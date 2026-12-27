@@ -180,9 +180,9 @@ fn test_link_thread_speaking(
     crossbeam_channel::Receiver<switch::Command>,
 ) {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
-    let origin = switch::Origin::Inbound {
+    let origin = switch::Origin {
         route: switch::Route::through(vec![]),
-        admitted: switch::Admitted::TextService,
+        opened: switch::Opened::Inbound(switch::Admitted::TextService),
     };
     link_thread_of(born(key, params, origin, switch::Served::Nobody), Instant::now())
 }
@@ -309,9 +309,9 @@ fn link_thread_construction() {
             key,
             inbox: Box::new(switch::Inbox { frames: frame_rx, ..switch::Inbox::silent() }),
             link_params: Box::new(test_link_params()),
-            origin: switch::Origin::Inbound {
+            origin: switch::Origin {
                 route: switch::Route::through(vec![]),
-                admitted: switch::Admitted::TextService,
+                opened: switch::Opened::Inbound(switch::Admitted::TextService),
             },
             served: Box::new(switch::Served::Nobody),
         },
@@ -621,9 +621,9 @@ fn a_link_made_after_carrier_was_up_gets_none_of_that_time() {
     lt.carrier(true, now);
     lt.carrier(false, now + ms(5000));
 
-    let origin = switch::Origin::Inbound {
+    let origin = switch::Origin {
         route: switch::Route::through(vec![]),
-        admitted: switch::Admitted::TextService,
+        opened: switch::Opened::Inbound(switch::Admitted::TextService),
     };
     let born = born(lt.key, test_link_params(), origin, switch::Served::Nobody);
     let mut later = LinkThread::build(born, lt.switch.clone(), now + ms(6000));
@@ -2786,7 +2786,10 @@ fn text_on_a_link_the_router_placed_reaches_no_listener_and_the_link_stays() {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let (router, mut router_session) = session::attach();
     let link_params = LinkParams { version: Version::V20, ..test_link_params() };
-    let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
+    let origin = switch::Origin {
+        route: switch::Route::through(std::vec![]),
+        opened: switch::Opened::Outbound,
+    };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
         born(key, link_params, origin, switch::Served::Router(router)),
         Instant::now(),
@@ -2830,7 +2833,8 @@ fn calling_n7lem_for_the_router(
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let (router, router_session) = session::attach();
     let link_params = LinkParams { version: Version::V20, ..test_link_params() };
-    let origin = switch::Origin::Outbound { route: switch::Route::through(vec![]) };
+    let origin =
+        switch::Origin { route: switch::Route::through(vec![]), opened: switch::Opened::Outbound };
     let (mut lt, frame_tx, _port_rx, _mgmt_rx) = link_thread_of(
         born(key, link_params, origin, switch::Served::Router(router)),
         Instant::now(),
@@ -3556,7 +3560,8 @@ fn calling(
 ) -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
     let (attachment, session) = session::attach();
     let link_params = LinkParams { version, ..test_link_params() };
-    let origin = switch::Origin::Outbound { route: switch::Route::through(through) };
+    let origin =
+        switch::Origin { route: switch::Route::through(through), opened: switch::Opened::Outbound };
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let (lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
         born(key, link_params, origin, switch::Served::Session(attachment, None)),
@@ -3797,8 +3802,9 @@ fn a_call_through_a_digipeater_is_addressed_through_it() {
     // addressed through the digipeaters, in the order it visits them,
     // none of them repeated yet.
     let link_params = LinkParams { version: Version::V20, ..test_link_params() };
-    let origin = switch::Origin::Outbound {
+    let origin = switch::Origin {
         route: switch::Route::through(std::vec![id("VK3XX"), id("VK2DOT")]),
+        opened: switch::Opened::Outbound,
     };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
         born(key, link_params, origin, switch::Served::Session(attachment, None)),
@@ -4107,8 +4113,9 @@ fn a_writer_that_outruns_the_link_is_made_to_wait() {
 fn a_users_link_is_answered_as_though_from_its_destination() {
     let via = [id("NJ7P"), id("201478")];
     let link_params = test_link_params();
-    let origin = switch::Origin::Access {
+    let origin = switch::Origin {
         route: switch::Route::along(via.iter().rev().copied().collect(), vec![]),
+        opened: switch::Opened::Access,
     };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
         born(
@@ -4300,7 +4307,10 @@ fn a_call_placed_after_one_refused_goes_when_two_frame_lifetimes_run_out() {
     let start = Instant::now();
     let link_params =
         LinkParams { version: Version::V20, frame_lifetime: Some(lifetime), ..test_link_params() };
-    let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
+    let origin = switch::Origin {
+        route: switch::Route::through(std::vec![]),
+        opened: switch::Opened::Outbound,
+    };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
         born(key, link_params, origin, switch::Served::Session(attachment, None)),
         start,
@@ -4341,9 +4351,9 @@ fn layer3_link() -> (
     crossbeam_channel::Receiver<switch::FromLink>,
 ) {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
-    let origin = switch::Origin::Inbound {
+    let origin = switch::Origin {
         route: switch::Route::through(vec![]),
-        admitted: switch::Admitted::NetworkLayer,
+        opened: switch::Opened::Inbound(switch::Admitted::NetworkLayer),
     };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
         born(key, test_link_params(), origin, switch::Served::Nobody),
@@ -5136,7 +5146,10 @@ fn a_call_placed_on_a_link_that_served_another_has_figures_of_its_own() {
     let start = Instant::now();
     let link_params =
         LinkParams { version: Version::V20, frame_lifetime: Some(lifetime), ..test_link_params() };
-    let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
+    let origin = switch::Origin {
+        route: switch::Route::through(std::vec![]),
+        opened: switch::Opened::Outbound,
+    };
     let (mut lt, frame_tx, _port_rx, _mgmt_rx) = link_thread_of(
         born(key, link_params, origin, switch::Served::Session(attachment, None)),
         start,
@@ -5307,7 +5320,10 @@ fn a_pid_circuits_write_past_n1_goes_out_in_segments_on_a_segmenting_v20_link() 
 fn a_frame_under_a_second_listed_pid_rings_on_a_link_this_station_placed() {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let link_params = LinkParams { version: Version::V20, ..test_link_params() };
-    let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
+    let origin = switch::Origin {
+        route: switch::Route::through(std::vec![]),
+        opened: switch::Opened::Outbound,
+    };
     let (attachment, _first) = session::attach();
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
         born(key, link_params, origin, switch::Served::Session(attachment, None)),
@@ -5832,7 +5848,10 @@ fn a_circuit_under_a_pid_joins_a_link_layer_3_uses() {
 fn text_on_a_link_placed_for_a_pid_reaches_no_listener_and_the_link_stays() {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let link_params = LinkParams { version: Version::V20, ..test_link_params() };
-    let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
+    let origin = switch::Origin {
+        route: switch::Route::through(std::vec![]),
+        opened: switch::Opened::Outbound,
+    };
     let (attachment, mut circuit) = session::attach();
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
         born(key, link_params, origin, switch::Served::Circuit(ip(), attachment, None)),
@@ -5853,7 +5872,10 @@ fn link_placed_for_a_pid()
 -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let link_params = LinkParams { version: Version::V20, ..test_link_params() };
-    let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
+    let origin = switch::Origin {
+        route: switch::Route::through(std::vec![]),
+        opened: switch::Opened::Outbound,
+    };
     let (attachment, mut circuit) = session::attach();
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
         born(key, link_params, origin, switch::Served::Circuit(ip(), attachment, None)),
@@ -5902,9 +5924,9 @@ fn text_arriving_on_a_pid_link_reaches_the_text_session_that_joined_it() {
 
 fn peers_link() -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>) {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
-    let origin = switch::Origin::Inbound {
+    let origin = switch::Origin {
         route: switch::Route::through(vec![]),
-        admitted: switch::Admitted::Peer,
+        opened: switch::Opened::Inbound(switch::Admitted::Peer),
     };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
         born(key, test_link_params(), origin, switch::Served::Nobody),
@@ -6705,7 +6727,10 @@ fn a_link_that_quiesces_does_not_wait_out_the_lifetime_of_a_call_given_up() {
     let (attachment, _session) = session::attach();
     let frame_lifetime = Some(Duration::from_secs(60));
     let link_params = LinkParams { version: Version::V20, frame_lifetime, ..test_link_params() };
-    let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
+    let origin = switch::Origin {
+        route: switch::Route::through(std::vec![]),
+        opened: switch::Opened::Outbound,
+    };
     let served = switch::Served::Session(attachment, None);
     let (mut lt, frame_tx, port_rx, _mgmt_rx) =
         link_thread_of(born(key, link_params, origin, served), Instant::now());

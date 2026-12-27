@@ -323,7 +323,10 @@ fn inbound_born(
         key,
         inbox: Box::new(Inbox { frames, ..Inbox::silent() }),
         link_params: Box::new(test_link_params()),
-        origin: Origin::Inbound { route: Route::through(vec![]), admitted: Admitted::TextService },
+        origin: Origin {
+            route: Route::through(vec![]),
+            opened: Opened::Inbound(Admitted::TextService),
+        },
         served: Box::new(served),
     }
 }
@@ -974,7 +977,9 @@ fn a_sabm_to_the_node_from_a_rose_neighbor_is_the_network_layers() {
 
     assert!(port_rx.try_recv().is_err());
     match mgmt_rx.try_recv().expect("a NewLink") {
-        Command::NewLink(Born { origin: Origin::Inbound { admitted, .. }, .. }) => {
+        Command::NewLink(Born {
+            origin: Origin { opened: Opened::Inbound(admitted), .. }, ..
+        }) => {
             assert_eq!(admitted, Admitted::NetworkLayer);
         }
         other => panic!("expected an inbound NewLink, got {other:?}"),
@@ -1394,7 +1399,7 @@ fn calling_out_builds_a_link_that_places_the_call() {
         Command::NewLink(Born { origin, key, .. }) => {
             assert_eq!(
                 origin,
-                Origin::Outbound { route: Route::through(vec![]) },
+                Origin { route: Route::through(vec![]), opened: Opened::Outbound },
                 "we are placing this call"
             );
             assert_eq!(key, LinkKey::between(VHF, "W1AW", "NJ7P"));
@@ -1565,7 +1570,9 @@ fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_any
         handle.route_frame(VHF, &sabm.encode());
         match mgmt_rx.try_recv().expect("a NewLink") {
             Command::NewLink(Born {
-                origin: Origin::Inbound { admitted, .. }, registered, ..
+                origin: Origin { opened: Opened::Inbound(admitted), .. },
+                registered,
+                ..
             }) => (admitted, registered),
             other => panic!("expected an inbound NewLink, got {other:?}"),
         }
@@ -1583,7 +1590,9 @@ fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_any
     assert!(mgmt_rx.try_recv().is_err(), "a call for the text service is held, not linked");
     let _session = calls.accept_held();
     match mgmt_rx.try_recv().expect("a NewLink once accepted") {
-        Command::NewLink(Born { origin: Origin::Inbound { admitted, .. }, .. }) => {
+        Command::NewLink(Born {
+            origin: Origin { opened: Opened::Inbound(admitted), .. }, ..
+        }) => {
             assert_eq!(admitted, Admitted::TextService);
         }
         other => panic!("expected an inbound NewLink, got {other:?}"),
@@ -2378,7 +2387,10 @@ fn a_sabm_through_our_hop_to_an_address_is_answered_as_its_destination() {
     assert_eq!(born.key, USER_KEY());
     assert_eq!(
         born.origin,
-        Origin::Access { route: Route::along(test_ids(&["617385", "3020", "NJ7P"]), vec![]) }
+        Origin {
+            route: Route::along(test_ids(&["617385", "3020", "NJ7P"]), vec![]),
+            opened: Opened::Access
+        }
     );
     assert!(matches!(*born.served, Served::Session(..)));
     let user = users_rx.try_recv().expect("the user's link goes to ROSE");
@@ -2413,8 +2425,9 @@ fn the_users_own_digipeaters_are_ahead_of_its_links_frames() {
 
     assert_eq!(
         born(&mgmt_rx).origin,
-        Origin::Access {
+        Origin {
             route: Route::along(test_ids(&["VE7XX", "201478", "NJ7P"]), test_ids(&["W1XX"])),
+            opened: Opened::Access
         }
     );
     let user = users_rx.try_recv().expect("the user's link goes to ROSE");
@@ -3034,7 +3047,10 @@ fn a_call_is_dialed_with_the_options_it_gives() {
         panic!("a link is built");
     };
     assert_eq!(called, key);
-    assert_eq!(origin, Origin::Outbound { route: Route::through(vec![id("RELAY")]) });
+    assert_eq!(
+        origin,
+        Origin { route: Route::through(vec![id("RELAY")]), opened: Opened::Outbound }
+    );
     let expected = NegotiatedParams::v2_0_defaults()
         .with_max_info_len(NonZeroU16::new(128).unwrap())
         .with_max_retries(NonZeroU8::new(4).unwrap())
@@ -3267,7 +3283,9 @@ fn a_link_to_a_neighbor_is_placed_along_the_path_configured_to_it() {
         let _session =
             handle.place_trying(id(remote), local, None, |end| Served::Session(end, None)).unwrap();
         let born = born(&mgmt_rx);
-        let Origin::Outbound { route } = &born.origin else { panic!("not placed by us") };
+        let Origin { route, opened: Opened::Outbound } = &born.origin else {
+            panic!("not placed by us")
+        };
         route.ahead()
     };
     assert_eq!(path("W1AW"), [id("K1ABC"), id("K2ABC")]);
@@ -3356,7 +3374,7 @@ fn a_call_under_a_listed_pid_makes_a_link_where_there_is_none() {
         .expect("the call under 0xCC");
     let link = born(&mgmt_rx);
     assert!(matches!(*link.served, Served::Circuit(pid, _, None) if pid == ip()));
-    assert!(matches!(link.origin, Origin::Outbound { .. }));
+    assert!(matches!(link.origin, Origin { opened: Opened::Outbound, .. }));
     assert_eq!(handle.link_count(), 1);
 }
 
@@ -3455,7 +3473,9 @@ fn a_link_to_a_neighbor_with_segment_unnegotiated_says_so_whichever_end_places_i
 
 fn admitted_as(mgmt_rx: &crossbeam_channel::Receiver<Command>) -> Admitted {
     match mgmt_rx.try_recv().expect("a link is built") {
-        Command::NewLink(Born { origin: Origin::Inbound { admitted, .. }, .. }) => admitted,
+        Command::NewLink(Born {
+            origin: Origin { opened: Opened::Inbound(admitted), .. }, ..
+        }) => admitted,
         other => panic!("expected an inbound NewLink, got {other:?}"),
     }
 }
@@ -3561,7 +3581,7 @@ fn a_call_through_a_listening_digipeater_rings_it_with_the_path_on_either_side()
     let born = born(&mgmt_rx);
     assert_eq!(born.key, LinkKey::between(VHF, "W1AW", "VE7APU"));
     let route = Route::along(test_ids(&["175520", "2080", "NJ7P"]), vec![]);
-    assert_eq!(born.origin, Origin::Access { route });
+    assert_eq!(born.origin, Origin { route, opened: Opened::Access });
     assert_eq!(born.inbox.frames.try_recv().map(|frame| frame.encode()), Ok(sabm.encode()));
 
     let disc = command_along(Unnumbered::Disc, "W1AW", "VE7APU", USER_TO_NJ7P);
@@ -3583,7 +3603,7 @@ fn a_digipeater_that_repeated_before_the_endpoints_address_goes_back_unmarked_af
     assert_eq!(through.behind, test_ids(&["2080"]));
     let _session = held.answer().try_recv().ok().flatten().expect("the call is answered");
     let route = Route::along(test_ids(&["2080", "NJ7P"]), test_ids(&["W1XX"]));
-    assert_eq!(born(&mgmt_rx).origin, Origin::Access { route });
+    assert_eq!(born(&mgmt_rx).origin, Origin { route, opened: Opened::Access });
 }
 
 const THROUGH_RELAY_TO_NJ7P: &[(&str, bool)] =
@@ -3602,7 +3622,7 @@ fn a_call_through_our_own_hops_before_a_digipeater_endpoint_goes_back_with_them_
     let _session = held.answer().try_recv().ok().flatten().expect("the call is answered");
     let born = born(&mgmt_rx);
     let route = Route::along(test_ids(&["2080", "NJ7P", "RELAY"]), test_ids(&["W1XX"]));
-    assert_eq!(born.origin, Origin::Access { route });
+    assert_eq!(born.origin, Origin { route, opened: Opened::Access });
     assert!(born.inbox.frames.try_recv().is_ok(), "the SABM is the link's");
 
     let disc = command_along(Unnumbered::Disc, "W1AW", "VE7APU", THROUGH_RELAY_TO_NJ7P);
@@ -3714,7 +3734,10 @@ fn a_call_placed_through_a_digipeater_goes_marked_and_its_answers_reach_its_link
 
     let _session = handle.dial_along(key, route.clone(), None, &[]).expect("the call is placed");
     let born = born(&mgmt_rx);
-    assert_eq!((born.key, born.origin), (key, Origin::Outbound { route: route.clone() }));
+    assert_eq!(
+        (born.key, born.origin),
+        (key, Origin { route: route.clone(), opened: Opened::Outbound })
+    );
     assert_eq!(handle.dial_along(key, route, None, &[]).err(), Some(CallRefused::AlreadyLinked));
 
     let mut ua = Frame::response_u(id("W2VY"), id("VE7APU"), Unnumbered::Ua, Final::Final);
@@ -3938,7 +3961,7 @@ fn a_netrom_neighbors_sabm_to_the_ports_own_address_rings_the_endpoint_listening
     assert_eq!(born.key, LinkKey::between(VHF, PEER, "KZ2X-1"));
     assert_eq!(
         born.origin,
-        Origin::Inbound { route: Route::through(vec![]), admitted: Admitted::TextService }
+        Origin { route: Route::through(vec![]), opened: Opened::Inbound(Admitted::TextService) }
     );
 }
 
@@ -3985,7 +4008,7 @@ fn a_sabm_to_the_rose_node_from_no_neighbor_rings_an_endpoint_listening_there() 
     assert_eq!(born.key, LinkKey::between(VHF, "W1AW", "KZ2X-9"));
     assert_eq!(
         born.origin,
-        Origin::Inbound { route: Route::through(vec![]), admitted: Admitted::TextService }
+        Origin { route: Route::through(vec![]), opened: Opened::Inbound(Admitted::TextService) }
     );
 }
 
@@ -4018,7 +4041,7 @@ fn a_user_calls_a_rose_address_through_the_rose_nodes_own_address() {
     handle.route_frame(VHF, &user_sabm(&["KZ2X-9", "3020", "617385"]).encode());
     assert!(sent[&VHF].try_recv().is_err());
     let route = Route::along(test_ids(&["617385", "3020", "KZ2X-9"]), vec![]);
-    assert_eq!(born(&mgmt_rx).origin, Origin::Access { route });
+    assert_eq!(born(&mgmt_rx).origin, Origin { route, opened: Opened::Access });
     let user = users.try_recv().expect("the user's link goes to ROSE");
     assert_eq!(user.access.address(rose_address("3100123456")), rose_address("3020617385"));
 }
@@ -4159,7 +4182,7 @@ fn a_call_that_rang_when_the_router_asked_for_a_link_to_its_caller_is_refused_be
 
     let _placed = placed_by_the_router(&handle, "N7LEM").expect("a link once the call is over");
     let route = Route::through(vec![]);
-    assert_eq!(born(&mgmt_rx).origin, Origin::Outbound { route });
+    assert_eq!(born(&mgmt_rx).origin, Origin { route, opened: Opened::Outbound });
 }
 
 #[test]

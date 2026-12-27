@@ -2307,8 +2307,9 @@ fn a_call_no_listener_takes_is_put_through_to_the_user_on_the_user_port() {
     assert_eq!((key.remote, key.local), (id("W1AW"), id("VK2DOT")));
     assert_eq!(
         origin,
-        crate::switch::Origin::Outbound {
+        crate::switch::Origin {
             route: crate::switch::Route::along(ids(&["651002", "NJ7P-3"]), vec![]),
+            opened: crate::switch::Opened::Outbound
         }
     );
 
@@ -2333,8 +2334,9 @@ fn a_caller_from_another_dnic_is_put_through_with_its_dnic() {
     let (_, origin, _link) = link_to_the_user(&mgmt_rx);
     assert_eq!(
         origin,
-        crate::switch::Origin::Outbound {
+        crate::switch::Origin {
             route: crate::switch::Route::along(ids(&["617385", "3020", "NJ7P-3"]), vec![]),
+            opened: crate::switch::Opened::Outbound
         }
     );
 }
@@ -2448,7 +2450,10 @@ fn a_call_from_this_node_to_its_own_address_is_put_through_to_the_user_on_the_us
         let (key, origin, link) = link_to_the_user(&mgmt_rx);
         assert_eq!((key.remote, key.local), (id("W1AW"), id("VK2DOT")));
         let route = crate::switch::Route::along(ids(&["651001", "NJ7P-3"]), vec![]);
-        assert_eq!(origin, crate::switch::Origin::Outbound { route });
+        assert_eq!(
+            origin,
+            crate::switch::Origin { route, opened: crate::switch::Opened::Outbound }
+        );
         settle(&mut rose);
         assert_eq!(caller.try_recv(), None, "unanswered until the user answers");
 
