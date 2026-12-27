@@ -17,6 +17,8 @@ use crossbeam_channel::Sender;
 use tokio_stream::wrappers::ReceiverStream;
 use tracing::{error, info, warn};
 
+use crate::busy::Report;
+
 /// Channel capacity for per-port frame queues.
 const CHANNEL_CAPACITY: usize = 64;
 
@@ -46,8 +48,7 @@ pub(crate) struct PortHandle {
     pub(crate) rx: crossbeam_channel::Receiver<modem_api::Frame>,
     /// Send frames to modem for transmission on this port.
     pub(crate) tx: tokio::sync::mpsc::Sender<TransmitRequest>,
-    /// Receive DCD (carrier detect) state changes for this port.
-    pub(crate) dcd_rx: crossbeam_channel::Receiver<bool>,
+    pub(crate) channel_rx: crossbeam_channel::Receiver<Report>,
     pub(crate) modes_rx: crossbeam_channel::Receiver<Vec<Mode>>,
 }
 
@@ -219,7 +220,7 @@ fn connect(
     for spec in &modem.ports {
         let (in_tx, in_rx) = crossbeam_channel::bounded(CHANNEL_CAPACITY);
         let (out_tx, out_rx) = tokio::sync::mpsc::channel::<TransmitRequest>(CHANNEL_CAPACITY);
-        let (dcd_tx, dcd_rx) = crossbeam_channel::bounded(16);
+        let (channel_tx, channel_rx) = crossbeam_channel::unbounded();
         let (modes_tx, modes_rx) = crossbeam_channel::unbounded();
         listed.insert(spec.channel.clone(), modes_tx);
 
@@ -228,19 +229,20 @@ fn connect(
         // Spawn a transmit task for this port.
         let channel_name = spec.channel.to_string();
         let tx_client = client.clone();
+        let sending_tx = channel_tx.clone();
         runtime.spawn(async move {
-            transmit_loop(tx_client, channel_name, out_rx).await;
+            transmit_loop(tx_client, channel_name, out_rx, sending_tx).await;
         });
 
         // Spawn a DCD watch task for this port.
         let dcd_channel = spec.channel.to_string();
         let dcd_client = client.clone();
         runtime.spawn(async move {
-            dcd_watch_loop(dcd_client, dcd_channel, dcd_tx).await;
+            dcd_watch_loop(dcd_client, dcd_channel, channel_tx).await;
         });
 
         port_handles
-            .insert(spec.name.clone(), PortHandle { rx: in_rx, tx: out_tx, dcd_rx, modes_rx });
+            .insert(spec.name.clone(), PortHandle { rx: in_rx, tx: out_tx, channel_rx, modes_rx });
     }
 
     // Spawn the receive (demux) task.
@@ -371,12 +373,10 @@ async fn list_channels(
 async fn dcd_watch_loop(
     client: modem_api::modem_client::ModemClient<tonic::transport::Channel>,
     channel_name: String,
-    tx: Sender<bool>,
+    port: Sender<Report>,
 ) {
     let tell = |detected| {
-        if let Err(e) = tx.try_send(detected) {
-            warn!(channel = %channel_name, error = %e, "DCD channel full or disconnected");
-        }
+        let _ = port.send(Report::Carrier(detected));
     };
     streaming(
         DCD,
@@ -406,16 +406,18 @@ struct TransmitStream<'a> {
     frames: Option<tokio::sync::mpsc::Sender<modem_api::TransmitRequest>>,
     results: tonic::Streaming<modem_api::TransmitResponse>,
     unanswered: usize,
+    port: &'a Sender<Report>,
 }
 
 impl<'a> TransmitStream<'a> {
     async fn open(
         client: &mut modem_api::modem_client::ModemClient<tonic::transport::Channel>,
         channel: &'a str,
+        port: &'a Sender<Report>,
     ) -> Result<Self, tonic::Status> {
         let (frames, handed_over) = tokio::sync::mpsc::channel(MAX_UNANSWERED);
         let results = client.transmit(ReceiverStream::new(handed_over)).await?.into_inner();
-        Ok(Self { channel, frames: Some(frames), results, unanswered: 0 })
+        Ok(Self { channel, frames: Some(frames), results, unanswered: 0, port })
     }
 
     async fn carry(
@@ -453,6 +455,15 @@ impl<'a> TransmitStream<'a> {
         for _ in 0..self.unanswered {
             crate::metrics::record_frame_dropped("transmit_unanswered");
         }
+        self.unanswered_are(0);
+    }
+
+    fn unanswered_are(&mut self, frames: usize) {
+        let was_sending = self.unanswered > 0;
+        self.unanswered = frames;
+        if was_sending != (frames > 0) {
+            let _ = self.port.send(Report::Sending(frames > 0));
+        }
     }
 
     fn hand_over(&mut self, request: TransmitRequest) {
@@ -462,14 +473,14 @@ impl<'a> TransmitStream<'a> {
             framing: request.framing as i32,
             payload: request.payload,
         };
-        self.unanswered += 1;
+        self.unanswered_are(self.unanswered + 1);
         if let Some(frames) = &self.frames {
             let _ = frames.try_send(request);
         }
     }
 
     fn answered(&mut self, result: &modem_api::TransmitResponse) {
-        self.unanswered = self.unanswered.saturating_sub(1);
+        self.unanswered_are(self.unanswered.saturating_sub(1));
         if !result.accepted {
             warn!(channel = %self.channel, error = result.error, "transmit rejected by modem");
         }
@@ -487,9 +498,10 @@ async fn transmit_loop(
     mut client: modem_api::modem_client::ModemClient<tonic::transport::Channel>,
     channel_name: String,
     mut rx: tokio::sync::mpsc::Receiver<TransmitRequest>,
+    port: Sender<Report>,
 ) {
     while let Some(request) = rx.recv().await {
-        if let Some(stream) = open_transmit_stream(&mut client, &channel_name).await {
+        if let Some(stream) = open_transmit_stream(&mut client, &channel_name, &port).await {
             stream.carry(request, &mut rx).await;
         } else {
             crate::metrics::record_frame_dropped("transmit_retries_exhausted");
@@ -501,12 +513,13 @@ async fn transmit_loop(
 async fn open_transmit_stream<'a>(
     client: &mut modem_api::modem_client::ModemClient<tonic::transport::Channel>,
     channel: &'a str,
+    port: &'a Sender<Report>,
 ) -> Option<TransmitStream<'a>> {
     let mut backoff = retrying(Duration::from_secs(5));
     let mut attempts = 0;
     loop {
         attempts += 1;
-        let error = match TransmitStream::open(client, channel).await {
+        let error = match TransmitStream::open(client, channel, port).await {
             Ok(stream) => return Some(stream),
             Err(error) => error,
         };

@@ -405,7 +405,13 @@ impl Transmitting {
         let mut handle =
             connected_to(Listing { channels, carrier: reports, transmissions: opened }).await;
         let vhf = handle.ports.remove(&crate::port::name("vhf")).unwrap();
-        Self { port: vhf.tx, reports: vhf.channel_rx, transmissions, _list: list, _carrier: carrier }
+        Self {
+            port: vhf.tx,
+            reports: vhf.channel_rx,
+            transmissions,
+            _list: list,
+            _carrier: carrier,
+        }
     }
 
     fn transmit(&self, payload: &'static [u8]) {

@@ -346,7 +346,8 @@ fn a_port_offers_the_modes_its_modem_last_listed() {
     let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
     let (modes_tx, modes_rx) = crossbeam_channel::bounded(1);
-    let handle = PortHandle { rx: in_rx, tx: out_tx, channel_rx: crossbeam_channel::never(), modes_rx };
+    let handle =
+        PortHandle { rx: in_rx, tx: out_tx, channel_rx: crossbeam_channel::never(), modes_rx };
     let (mut port, _switch, _mgmt_rx) = port_on_switch(&PortConfig::for_tests("vhf"), handle);
     port.shutdown.store(true, Ordering::Relaxed);
     let il2p = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };

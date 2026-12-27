@@ -136,9 +136,7 @@ pub(crate) struct Mac {
     peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
     /// Transmit channel (hidden — use [`Mac::transmit`]).
     tx: crossbeam_channel::Sender<Leaving>,
-    /// Current DCD state for this port.  Updated by the modem adapter's
-    /// DCD watch loop.  Read by link threads to pause T1.
-    carrier: crate::sync::Mutex<crate::carrier::Clock>,
+    busy: crate::sync::Mutex<crate::busy::Clock>,
     /// How ARNGLL frames sent on this port are acknowledged.
     arngll: PortArngll,
     /// When the port's ARNGLL beacons go, and what they say.
@@ -180,7 +178,7 @@ impl Mac {
             frame_lifetime: config.ax25.frame_lifetime,
             peer_versions,
             tx,
-            carrier: crate::sync::Mutex::default(),
+            busy: crate::sync::Mutex::default(),
             beacons: crate::beacon::Beacons::new(&config.arngll, Instant::now()),
             arngll: config.arngll.clone(),
             dama_slave: config.ax25.dama_slave,
@@ -269,13 +267,12 @@ impl Mac {
         }
     }
 
-    pub(crate) fn carrier(&self, now: Instant) -> crate::carrier::Seen {
-        self.carrier.lock().read(now)
+    pub(crate) fn busy(&self, now: Instant) -> crate::busy::Seen {
+        self.busy.lock().read(now)
     }
 
-    /// Set DCD state.  Called by the DCD watch loop.
-    pub(crate) fn set_dcd(&self, active: bool, at: Instant) {
-        self.carrier.lock().edge(active, at);
+    pub(crate) fn hears_of_channel(&self, report: crate::busy::Report, at: Instant) -> bool {
+        self.busy.lock().hear(report, at)
     }
 
     /// The port's name.

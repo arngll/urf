@@ -111,12 +111,11 @@ impl Port {
                         self.transmit_to_modem(leaving);
                     }
                 }
-                recv(self.handle.dcd_rx) -> result => {
-                    if let Ok(active) = result {
-                        self.mac.set_dcd(active, Instant::now());
-                        if !active {
-                            self.switch.channel_clear(self.port_id);
-                        }
+                recv(self.handle.channel_rx) -> result => {
+                    if let Ok(report) = result
+                        && self.mac.hears_of_channel(report, Instant::now())
+                    {
+                        self.switch.channel_clear(self.port_id);
                     }
                 }
                 recv(self.handle.modes_rx) -> result => {

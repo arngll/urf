@@ -2028,40 +2028,52 @@ before the peer heard the enquiry, and the time since the enquiry went
 would then be shorter than the path (urf-73c.22).  It ends the enquiry
 and discards the timing (`TimerRecovery::answer_round_trip`), and only
 an RR, RNR or REJ with F set gives a sample.  Under a DAMA master T1 says nothing, and nothing
-is timed.  The time the channel was busy (DCD) while a round trip is
+is timed.  The time the channel was busy while a round trip is
 being timed is not part of the round trip: T1 is paused for it, so a
 sample that held it would count it twice.  Direwolf's is the same: its
 smoothed round trip is fed T1 less the time T1 had left, the pause
 given back first.
 
-**DCD-aware timer pausing (Direwolf model):** When the channel is
-busy (DCD reported by Timberwolf's `WatchDcd` stream), T1 countdown
-is paused — the peer cannot respond while the channel is occupied,
-so T1 expiry is not meaningful.  The T1 deadline is shifted forward by
-the DCD duration, preserving the remaining clear-channel time.  T1
-does not fire while DCD is active.  A port whose `WatchDcd` stream has
-ended or failed has no carrier until the stream is back ("Modem state:
-reconnect, health and gauges", below), so its links' T1 runs.
+**T1 is paused while the channel is busy.**  The peer cannot answer
+while the channel is occupied, so T1 does not run then.  A channel is
+busy for either of two reasons: the modem detects carrier on it, as its
+`WatchDcd` stream reports, or the modem has frames of the port's that it
+has not answered (urf-knn.68.530).  Carrier detect does not cover the
+second.  A modem does not detect its own transmission, and a frame may
+also wait at the modem for a clear channel and for TXDELAY.  At 1200 baud
+a window of four longest frames takes about twice as long to send as the
+least T1, so a T1 that ran meanwhile would poll a peer that had not yet
+heard the end of the window.
+
+The T1 deadline is shifted forward by the time the channel was busy,
+which preserves the remaining clear-channel time, and T1 does not fire
+while the channel is busy.  Time for which both reasons hold counts once.
+A port whose `WatchDcd` stream has ended or failed has no carrier until
+the stream is back, and one whose `Transmit` stream has ended has no
+frames unanswered ("Modem state: reconnect, health and gauges", below),
+so its links' T1 runs.
 
 How long the channel has been busy is the channel's to keep, not the
-link's (urf-knn.61).  The port thread stamps each edge as it hears it,
-and `port::Mac` keeps the total (`carrier::Clock`).  A link reads the
+link's (urf-knn.61).  The port thread stamps each change as it hears it,
+and `port::Mac` keeps the total (`busy::Clock`).  A link reads the
 total at every step and moves T1's deadline, and the start of the round
 trip it is timing, forward by what has been added since its last look.
 However late a link looks, T1 never fires before the clear-channel time
-it was started for has passed, and a carrier that came and went between
-two looks is counted.
+it was started for has passed, and a busy time that came and went
+between two looks is counted.
 
-When carrier drops, the port thread wakes the links on its port, so
-that each waits for T1 again from then (urf-knn.63).  Nothing wakes them
-when carrier rises: the next look counts it.  The wake has a channel of
-its own, one deep.  A second wake says no more than the first and may be
-dropped, but on the channel that tells a link to disconnect it could
-take the place of that word.
+When the channel becomes clear, the port thread wakes the links on its
+port, so that each waits for T1 again from then (urf-knn.63).  Nothing
+wakes them when it becomes busy: the next look counts it.  The wake has a
+channel of its own, one deep.  A second wake says no more than the first
+and may be dropped, but on the channel that tells a link to disconnect it
+could take the place of that word.
 
 T3 is *not* paused — it operates on minutes-scale idle supervision
-where DCD pausing is unnecessary.  Following Direwolf's approach
-(`pause_t1` / `resume_t1` in `ax25_link.c`).
+where pausing is unnecessary.  T2 is not either: it limits how long this
+station holds an acknowledgment back, and waits for nothing from the
+peer.  Pausing T1 follows Direwolf's approach (`pause_t1` / `resume_t1`
+in `ax25_link.c`).
 
 **T1 and T3 follow acknowledgments** on a link that is Connected
 (ukza-831.96), as SDL C4.7's "check I frames acknowledged" and Linux's
@@ -3990,11 +4002,15 @@ the table, and for each modem:
   transmission.
 
 The modem answers each frame when it has sent or refused it, in the order
-of the frames.  A refusal is logged, and nothing else in packetd depends
-on the answer: T1 runs from when the link thread sends the frame.  Each
-port has a stream of its own because the answers are in order, so on a
-shared stream a frame for a clear channel would be answered only after
-the frames ahead of it for a busy one.
+of the frames.  timberwolf answers all the frames of a transmission once
+it has unkeyed.  `axinetd` answers a frame when it has sent the datagram,
+and `ether` as soon as it takes the frame, since its carrier is up while
+the frame is on the air.  A refusal is logged.  The task tells the port
+thread when the modem has frames of the port's to answer, and when it has
+answered them all, and T1 is paused in between ("T1 is paused while the
+channel is busy", above).  Each port has a stream of its own because the
+answers are in order, so on a shared stream a frame for a clear channel
+would be answered only after the frames ahead of it for a busy one.
 
 At most 64 frames of a port are unanswered at a time (`MAX_UNANSWERED`).
 The limit is packetd's because a frame that has gone to the modem waits
@@ -4050,16 +4066,19 @@ follow from it (ukza-rvm, ukza-y09, ukza-y8o):
   on the way down: the outage may be short, and a link's own N2
   exhaustion is the honest end for one whose peer is really gone.
 
-A modem that is not there detects no carrier, and N2 is reached only if
-T1 runs.  So when a port's `WatchDcd` stream ends or fails, the adapter
-tells the port thread that no carrier is detected, over the channel that
-carries the modem's own reports, and says it again after every attempt
-to reopen the stream that comes to nothing.  A modem that last reported
-the channel busy therefore holds T1 no longer than until its stream goes
-(urf-73c.42): the time up to then counts as busy, and the links are woken
-as they are when any carrier drops.  The first message on a stream that
-is opened again is the channel's state at that moment, which the port
-follows as before.
+A modem that is not there detects no carrier and sends nothing, and N2 is
+reached only if T1 runs.  So when a port's `WatchDcd` stream ends or
+fails, the adapter tells the port thread that no carrier is detected,
+over the channel that carries the modem's own reports, and says it again
+after every attempt to reopen the stream that comes to nothing.  A modem
+that last reported the channel busy therefore holds T1 no longer than
+until its stream goes (urf-73c.42): the time up to then counts as busy,
+and the links are woken as they are when any carrier drops.  The first
+message on a stream that is opened again is the channel's state at that
+moment, which the port follows as before.  When a `Transmit` stream ends,
+the adapter tells the port thread that no frame is unanswered.  A frame
+that waits in packetd for a stream to be opened does not make the channel
+busy.
 
 Gauges beside the counters: `packetd.links.active` (an up-down counter,
 by port) moves with `record_link_created`/`record_link_torn_down`,

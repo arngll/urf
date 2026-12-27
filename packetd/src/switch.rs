@@ -1204,8 +1204,8 @@ impl Handle {
         self.mac(port).map_or_else(port::loopback_link, |mac| mac.link(mode))
     }
 
-    pub(crate) fn carrier(&self, port: port::Num, now: Instant) -> crate::carrier::Seen {
-        self.mac(port).map(|mac| mac.carrier(now)).unwrap_or_default()
+    pub(crate) fn busy(&self, port: port::Num, now: Instant) -> crate::busy::Seen {
+        self.mac(port).map(|mac| mac.busy(now)).unwrap_or_default()
     }
 
     pub(crate) fn modem_lists(&self, port: port::Num, modes: Vec<Mode>) {

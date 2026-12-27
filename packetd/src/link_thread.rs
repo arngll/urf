@@ -186,7 +186,7 @@ struct Timing {
     /// as long as it likes.
     kill_timeout: Option<Duration>,
     held_for_a_peer: Option<Instant>,
-    carrier: crate::carrier::Seen,
+    channel: crate::busy::Seen,
 }
 
 /// What the session wrote, waiting for the transmit window.
@@ -445,7 +445,7 @@ impl LinkThread {
     ///
     /// The `key` is (remote, local) — `LinkContext` takes (local, remote).
     pub(crate) fn build(born: switch::Born, switch: switch::Handle, now: Instant) -> Self {
-        let carrier = switch.carrier(born.key.port, now);
+        let channel = switch.busy(born.key.port, now);
         let switch::Origin { route, opened } = born.origin;
         let when_vacant = match opened {
             Opened::Inbound(Admitted::NetworkLayer) => WhenVacant::StaysForLayer3,
@@ -470,7 +470,7 @@ impl LinkThread {
                 round_trip_began: None,
                 kill_timeout: born.link_params.kill_timeout,
                 held_for_a_peer: (opened == Opened::Inbound(Admitted::Peer)).then_some(now),
-                carrier,
+                channel,
             },
             users: BTreeMap::new(),
             joined: 0,
@@ -755,18 +755,18 @@ impl LinkThread {
     }
 
     fn reckon_from(&mut self, now: Instant) {
-        let seen = self.switch.carrier(self.key.port, now);
-        let before = std::mem::replace(&mut self.timing.carrier, seen);
-        let busy = seen.busy.saturating_sub(before.busy);
+        let seen = self.switch.busy(self.key.port, now);
+        let before = std::mem::replace(&mut self.timing.channel, seen);
+        let busy = seen.total.saturating_sub(before.total);
         self.timing.now = now;
         self.timing.timers.shift(TimerId::T1, busy);
         if let Some(began) = &mut self.timing.round_trip_began {
             *began += busy;
         }
-        if seen.detected != before.detected {
+        if seen.busy != before.busy {
             debug!(
                 port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                carrier = seen.detected, busy_ms = busy.as_millis(), "carrier changed"
+                busy = seen.busy, busy_ms = busy.as_millis(), "channel changed"
             );
         }
     }
@@ -2547,10 +2547,10 @@ impl LinkThread {
         }
     }
 
-    /// The timers that do not run out now.  T1 is paused while carrier
-    /// is detected: it stays due, and is pushed back by the pause.
+    /// The timers that do not run out now.  T1 is paused while the
+    /// channel is busy: it stays due, and is pushed back by the pause.
     fn held(&self) -> &'static [TimerId] {
-        if self.timing.carrier.detected { &[TimerId::T1] } else { &[] }
+        if self.timing.channel.busy { &[TimerId::T1] } else { &[] }
     }
 
     fn fire_expired_timers(&mut self) {
