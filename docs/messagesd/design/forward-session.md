@@ -183,7 +183,10 @@ program is started.  A partner's queue is run without a call, and `FWD
 shutting down.  A program that is running goes on ([messages](messages.md)).
 
 When `messagesd` is quiesced or told to stop, it ends the programs that
-still run, and answers requests until they are gone.  Each gets SIGTERM,
+still run.  Quiesced, it takes no more requests from that moment, as
+before, so a program that asks for something while it is being ended is
+refused.  Told to stop without having been quiesced, it answers requests
+until the programs are gone.  Each gets SIGTERM,
 on which it disconnects from its partner in order, and is killed if it is
 still there five seconds later.  No failure is recorded for them, since
 the station's stopping says nothing about the partner.
