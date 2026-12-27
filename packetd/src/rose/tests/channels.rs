@@ -101,3 +101,70 @@ fn a_call_up_when_its_neighbors_limit_is_lowered_keeps_its_channel() {
     let state = rose.calls[&(l.via, lci(254))].call.state();
     assert_eq!(state, protocol::rose::state::State::DataTransfer);
 }
+
+fn called_on(
+    rose: &mut super::super::Rose,
+    neighbor: &Neighbor,
+) -> (Packet, crate::session::Reader) {
+    let (reader, _writer) = place_call(rose);
+    let [call] = &neighbor.heard()[..] else {
+        panic!("one CALL REQUEST");
+    };
+    assert_eq!(call.lci, lci(1));
+    (call.clone(), reader)
+}
+
+fn connected_on(reader: &mut crate::session::Reader) -> Lci {
+    use crate::session::{Established, Received};
+    match told(reader).last() {
+        Some(Received::Connected(Established::Rose { lci, .. })) => *lci,
+        other => panic!("connected, not {other:?}"),
+    }
+}
+
+#[test]
+fn a_call_that_collides_with_one_from_a_neighbor_of_lower_address_moves_to_another_channel() {
+    let (mut rose, l, r) = switching();
+    let (ours, mut reader) = called_on(&mut rose, &r);
+    let theirs = call_request(lci(1), "2080123456", "N7LEM");
+    r.sends(&mut rose, &theirs);
+    assert_eq!(r.heard(), vec![switched(&ours, lci(2))]);
+    assert_eq!(l.heard(), vec![switched(&theirs, lci(1))]);
+
+    r.sends(&mut rose, &on(lci(2), PacketBody::CallAccepted));
+    assert_eq!(connected_on(&mut reader), lci(2));
+}
+
+#[test]
+fn a_call_that_collides_with_one_from_a_neighbor_of_higher_address_keeps_its_channel() {
+    let (mut rose, _switch) = rose_at(HERE);
+    let w = Neighbor::linked(&mut rose, "W1XYZ");
+    let l = Neighbor::linked(&mut rose, "N0L");
+    rose.routes.add(address(THERE).prefix(10), w.via);
+    rose.routes.add(address(THERE).prefix(10), l.via);
+    let (_ours, mut reader) = called_on(&mut rose, &w);
+    w.sends(&mut rose, &call_request(lci(1), "2080123456", "N7LEM"));
+    assert_eq!(w.heard(), vec![]);
+    assert_eq!(l.heard(), vec![]);
+
+    w.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    assert_eq!(connected_on(&mut reader), lci(1));
+}
+
+#[test]
+fn a_call_that_must_move_and_has_no_other_channel_ends_and_the_neighbors_is_taken() {
+    use crate::session::{Closed, Received};
+    let (mut rose, l, r) = switching_one_call_at_a_time();
+    rose.routes.add(address("2080123456").prefix(10), l.via);
+    let (_ours, mut reader) = called_on(&mut rose, &r);
+    let PacketBody::CallRequest { facilities, .. } = call_request(lci(1), THERE, "VK2DOT").body
+    else {
+        panic!("a CALL REQUEST");
+    };
+    let theirs =
+        PacketBody::CallRequest { dest: address("2080123456"), src: address(THERE), facilities };
+    r.sends(&mut rose, &on(lci(1), theirs.clone()));
+    assert_eq!(told(&mut reader).last(), Some(&Received::Closed(Closed::Busy)));
+    assert_eq!(r.heard(), vec![]);
+    assert_eq!(l.heard(), vec![on(lci(1), theirs)]);
+}
