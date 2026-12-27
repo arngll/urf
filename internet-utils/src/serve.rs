@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::StreamExt;
-use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -23,6 +22,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::tls;
 use urf::silence::{Silent, unless_silent};
+use urf::stationd::open_files;
 use urf::tcp::Limits;
 
 /// Maximum concurrent connections in one [`Places`].
@@ -36,7 +36,7 @@ pub const MAX_FROM_ONE_ADDRESS: usize = 32;
 const DESCRIPTORS_KEPT_BACK: usize = 256;
 
 pub fn most_connections(name: &str, descriptors_each: usize) -> usize {
-    let limit = raised_descriptor_limit();
+    let limit = open_files::raise_limit();
     let most = room_for_connections(limit, descriptors_each);
     if most < MAX_CONNECTIONS {
         log::warn!(
@@ -45,19 +45,6 @@ pub fn most_connections(name: &str, descriptors_each: usize) -> usize {
         );
     }
     most
-}
-
-fn raised_descriptor_limit() -> usize {
-    let limit = getrlimit(Resource::Nofile);
-    let raised = Rlimit { current: limit.maximum, ..limit };
-    let limit = match setrlimit(Resource::Nofile, raised) {
-        Ok(()) => raised,
-        Err(e) => {
-            log::warn!("cannot raise the limit on open files: {e}");
-            limit
-        }
-    };
-    limit.current.and_then(|most| usize::try_from(most).ok()).unwrap_or(usize::MAX)
 }
 
 fn room_for_connections(limit: usize, descriptors_each: usize) -> usize {

@@ -545,8 +545,16 @@ each its 1024.
 
 The rule is in `internet_utils::serve` because `webd` needs it too.  What a
 connection costs is known only to the program that serves it, so each
-program states that itself.  The handlers and the sessions that stationd
-starts afterwards inherit the raised limit.
+program states that itself.
+
+The raised limit is only for the program that raised it.  A program that
+uses `select()` cannot use a descriptor above 1023, and it relies on the
+soft limit never to be given one.  `urf::stationd::open_files` therefore
+remembers the limit that it found before the raise, and
+`stationd_session::programs::command`, from which `stationd` and `webd`
+build every program that they start, sets it back in the child between
+`fork` and `exec`.  Each program starts with the soft limit that `stationd`
+was started with, and may raise it for itself, as `webd` does.
 
 ## Stopping
 
