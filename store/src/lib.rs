@@ -5,10 +5,12 @@
 
 pub mod actor;
 pub mod error;
+mod octets;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
 
 pub use error::StoreError;
+pub use octets::Octets;
 
 /// The path of the database called `name` in the directory `dir`, or
 /// `:memory:` if the station keeps its databases in memory.  The directory
