@@ -17,7 +17,6 @@ use crate::store::Stores;
 use crate::test_util::{served_as, stores};
 
 const WITHIN: Duration = Duration::from_secs(20);
-const WITHOUT_ONE: Duration = Duration::from_millis(300);
 
 fn id(text: &str) -> station::Id {
     text.parse().unwrap()
@@ -74,7 +73,6 @@ fn stores_with_a_message_for_w1aw_3() -> Stores {
 struct Station {
     messagesd: messagesd_client::Client,
     forward: Handle,
-    failures: u32,
 }
 
 impl Station {
@@ -86,7 +84,7 @@ impl Station {
         let station = running(stationd, path, longest).await;
         let served = served_as(stores_with_a_message_for_w1aw_3(), station);
         let messagesd = served.client;
-        Self { forward: messagesd.forward(), messagesd, failures: 0 }
+        Self { forward: messagesd.forward(), messagesd }
     }
 
     async fn call(&self, partner: &str) -> Called {
@@ -95,26 +93,20 @@ impl Station {
         tokio::time::timeout(WITHIN, called).await.unwrap().unwrap()
     }
 
-    async fn told_failed(&mut self) -> station::Id {
-        self.failures += 1;
-        let told = async {
+    async fn call_once_the_last_has_ended(&self, partner: &str) -> Called {
+        let called = async {
             loop {
-                let history = self.messagesd.hadr.destinations().await.unwrap();
-                if let [continent] = &history[..]
-                    && let [partner] = &continent.partners[..]
-                    && partner.fail_count == self.failures
-                {
-                    assert_eq!((&continent.dst, partner.success_count), (&"NA".into(), 0));
-                    return partner.id;
+                let called = self.call(partner).await;
+                if called != Called::AlreadyForwarding {
+                    return called;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         };
-        tokio::time::timeout(WITHIN, told).await.unwrap()
+        tokio::time::timeout(WITHIN, called).await.unwrap()
     }
 
-    async fn is_told_of_no_failure(&self) -> bool {
-        tokio::time::sleep(WITHOUT_ONE).await;
+    async fn has_no_history(&self) -> bool {
         self.messagesd.hadr.destinations().await.unwrap().is_empty()
     }
 
@@ -170,33 +162,35 @@ async fn each_program_is_given_the_packetd_client_that_stationd_has_when_it_is_s
 }
 
 #[tokio::test]
-async fn a_call_while_stationd_has_no_packetd_client_fails_and_starts_no_program() {
+async fn a_call_while_stationd_has_no_packetd_client_starts_no_program_and_is_not_recorded() {
     let dir = tempfile::tempdir().unwrap();
     let body = format!("echo \"$URF_PACKETD_CLIENT\" >> {}/started", dir.path().display());
     let stationd = Stationd::default();
-    let mut station = Station::started_by(&stationd, script(dir.path(), &body), LONGEST).await;
+    let station = Station::started_by(&stationd, script(dir.path(), &body), LONGEST).await;
     let why = "stationd is not registered with packetd";
     assert_eq!(station.call("W1AW-3").await, Called::Failed(why.to_owned()));
-    assert_eq!(station.told_failed().await, id("W1AW-3"));
     assert!(!dir.path().join("started").exists());
 
     stationd.registers_as(Client::made([0x0C]));
-    assert_eq!(station.call("W1AW-3").await, Called::Started);
+    assert_eq!(station.call_once_the_last_has_ended("W1AW-3").await, Called::Started);
     assert_eq!(text_of(&dir.path().join("started")).await, "0c\n");
+    assert!(station.has_no_history().await);
     station.stop().await;
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_call_while_stationd_does_not_answer_fails_after_five_seconds_and_starts_no_program() {
+async fn a_call_while_stationd_does_not_answer_fails_after_five_seconds_and_is_not_recorded() {
     let dir = tempfile::tempdir().unwrap();
     let program = script(dir.path(), &format!("echo > {}/started", dir.path().display()));
     let stationd = Stationd::that_does_not_answer();
-    let mut station = Station::started_by(&stationd, program, LONGEST).await;
+    let station = Station::started_by(&stationd, program, LONGEST).await;
     let began = Instant::now();
     let why = "stationd: no reply within 5s";
     assert_eq!(station.call("W1AW-3").await, Called::Failed(why.to_owned()));
     assert_eq!(began.elapsed().as_secs(), 5);
-    assert_eq!(station.told_failed().await, id("W1AW-3"));
+    let again = station.call_once_the_last_has_ended("W1AW-3").await;
+    assert_eq!(again, Called::Failed(why.to_owned()));
+    assert!(station.has_no_history().await);
     assert!(!dir.path().join("started").exists());
     station.stop().await;
 }
@@ -215,52 +209,37 @@ async fn a_partner_has_one_program_at_a_time_and_another_partner_has_its_own() {
 }
 
 #[tokio::test]
-async fn a_program_that_ends_well_has_told_its_outcome_itself() {
-    let dir = tempfile::tempdir().unwrap();
-    let station = Station::with(script(dir.path(), "exit 0"), LONGEST).await;
-    assert_eq!(station.call("W1AW-3").await, Called::Started);
-    assert!(station.is_told_of_no_failure().await);
-    station.stop().await;
-}
-
-#[tokio::test]
-async fn a_program_that_fails_is_a_failed_call_and_the_partner_can_be_called_again() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut station = Station::with(script(dir.path(), "exit 1"), LONGEST).await;
-    for _ in 0..2 {
-        while station.call("W1AW-3").await == Called::AlreadyForwarding {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert_eq!(station.told_failed().await, id("W1AW-3"));
+async fn however_a_program_ends_nothing_is_recorded_and_the_partner_can_be_called_again() {
+    for body in ["exit 0", "exit 1", "kill -KILL $$"] {
+        let dir = tempfile::tempdir().unwrap();
+        let station = Station::with(script(dir.path(), body), LONGEST).await;
+        assert_eq!(station.call("W1AW-3").await, Called::Started);
+        assert_eq!(station.call_once_the_last_has_ended("W1AW-3").await, Called::Started);
+        assert!(station.has_no_history().await, "{body}");
+        station.stop().await;
     }
-    station.stop().await;
 }
 
 #[tokio::test]
-async fn a_program_that_is_killed_is_a_failed_call() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut station = Station::with(script(dir.path(), "kill -KILL $$"), LONGEST).await;
-    assert_eq!(station.call("W1AW-3").await, Called::Started);
-    assert_eq!(station.told_failed().await, id("W1AW-3"));
-    station.stop().await;
-}
-
-#[tokio::test]
-async fn a_program_that_outlives_its_bound_is_ended_and_is_a_failed_call() {
+async fn a_program_that_outlives_its_bound_is_ended_and_nothing_is_recorded() {
     let dir = tempfile::tempdir().unwrap();
     let program = script(dir.path(), "exec sleep 60");
-    let mut station = Station::with(program, Duration::from_millis(200)).await;
+    let station = Station::with(program, Duration::from_millis(200)).await;
     assert_eq!(station.call("W1AW-3").await, Called::Started);
-    assert_eq!(station.told_failed().await, id("W1AW-3"));
+    assert_eq!(station.call_once_the_last_has_ended("W1AW-3").await, Called::Started);
+    assert!(station.has_no_history().await);
     station.stop().await;
 }
 
 #[tokio::test]
-async fn a_program_that_cannot_be_started_is_a_failed_call() {
-    let mut station = Station::with("/no/such/program".into(), LONGEST).await;
+async fn a_program_that_cannot_be_started_is_a_failed_call_that_is_not_recorded() {
+    let station = Station::with("/no/such/program".into(), LONGEST).await;
     let why = "cannot run /no/such/program: No such file or directory (os error 2)";
-    assert_eq!(station.call("W1AW-3").await, Called::Failed(why.to_owned()));
-    assert_eq!(station.told_failed().await, id("W1AW-3"));
+    for _ in 0..2 {
+        let called = station.call_once_the_last_has_ended("W1AW-3").await;
+        assert_eq!(called, Called::Failed(why.to_owned()));
+    }
+    assert!(station.has_no_history().await);
     station.stop().await;
 }
 
@@ -302,7 +281,7 @@ async fn once_no_more_programs_are_started_the_one_that_runs_goes_on_until_it_is
 }
 
 #[tokio::test]
-async fn a_messagesd_that_is_told_to_stop_ends_its_programs_and_records_no_failure() {
+async fn a_messagesd_that_is_told_to_stop_ends_its_programs_and_records_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let body = format!(
         "cd {}\ntrap 'echo > stopped; exit 1' TERM\necho > up\nwhile :; do sleep 0.1; done",
@@ -313,12 +292,12 @@ async fn a_messagesd_that_is_told_to_stop_ends_its_programs_and_records_no_failu
         crate::start(stores_with_a_message_for_w1aw_3(), station).unwrap();
     let socket = urf::stationd::testing::serving::on_this_runtime(router);
     let messagesd = messagesd_client::Client::over(socket).unwrap();
-    let station = Station { forward: messagesd.forward(), messagesd, failures: 0 };
+    let station = Station { forward: messagesd.forward(), messagesd };
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     text_of(&dir.path().join("up")).await;
 
     tokio::time::timeout(WITHIN, programs.end()).await.unwrap();
     assert_eq!(std::fs::read_to_string(dir.path().join("stopped")).unwrap(), "\n");
     assert_eq!(station.call("VK2DOT").await, stopping());
-    assert!(station.is_told_of_no_failure().await);
+    assert!(station.has_no_history().await);
 }

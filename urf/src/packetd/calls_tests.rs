@@ -82,6 +82,19 @@ fn a_call_that_did_not_connect_says_why() {
     let timed_out =
         packet::NotConnected::Failed(Cause::Protocol(netrom::wire::NotConnected::TimedOut));
     assert_eq!(not_connected::<Netrom>(timed_out), NotConnected::TimedOut);
+    let by_packetd = [
+        (packet::NotConnected::Failed(Cause::Local(Local::AlreadyLinked)), "already linked"),
+        (packet::NotConnected::Failed(Cause::Local(Local::Stopping)), "stopping"),
+        (packet::NotConnected::Error(Gone::Ended.into()), "packetd has ended it"),
+    ];
+    for (why, told) in by_packetd {
+        assert_eq!(not_connected::<Ax25>(why), NotConnected::Packetd(told.to_owned()));
+    }
+    let no_route = packet::NotConnected::Failed(Cause::Local(Local::NoRoute));
+    assert_eq!(not_connected::<Netrom>(no_route), NotConnected::NoRoute);
+    let port_down = packet::NotConnected::Failed(Cause::Local(Local::PortDown));
+    let told = "the port or the link beneath it is down".to_owned();
+    assert_eq!(not_connected::<Netrom>(port_down), NotConnected::Failed(told));
     let cleared = packet::NotConnected::Failed(Cause::Protocol(clear(13, 0, false)));
     assert_eq!(not_connected::<Rose>(cleared).to_string(), "cleared, cause 13 diagnostic 0");
     let out_of_order = packet::NotConnected::Failed(Cause::Protocol(clear(9, 0, true)));

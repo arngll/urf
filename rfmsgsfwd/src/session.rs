@@ -207,6 +207,7 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     use messagesd::test_util::Served;
+    use messagesd_client::fwd_history::{DestinationHistory, PartnerStats};
     use urf::circuit::pair;
     use urf::circuit::{Loss, Reset};
     use urf::packet::Handle;
@@ -294,8 +295,10 @@ mod tests {
         session.await.unwrap().unwrap();
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_partner_that_hangs_up_during_the_script_is_recorded_as_a_failed_session() {
+    async fn recorded_after(
+        script: &[&str],
+        hang_up: bool,
+    ) -> Vec<(String, station::Id, u32, u32)> {
         let (calls_tx, mut calls) = mpsc::channel(1);
         let messagesd = messagesd::test_util::served();
         let remote = "W1AW".parse::<station::Id>().unwrap();
@@ -303,20 +306,36 @@ mod tests {
         let queued = messagesd.stores.messages.create_message(new, "body").unwrap();
         messagesd.stores.messages.enqueue_for_remotes(queued, vec![remote], NOW).unwrap();
         let mut config = ForwardRemoteConfig::new(remote);
-        config.connect_script = vec!["C RELAY".to_owned(), "C W1AW".to_owned()];
+        config.connect_script = script.iter().map(|line| (*line).to_owned()).collect();
         let mut forward = forwarding(config, calls_tx);
         forward.messages = messagesd.client.forward();
         let session = tokio::spawn(forward.run(CancellationToken::new()));
         let (_, partner) = calls.recv().await.unwrap();
-        partner.disconnect();
-
+        if hang_up {
+            partner.disconnect();
+        }
         session.await.unwrap().unwrap();
-
         let destinations = messagesd.client.hadr.destinations().await.unwrap();
-        let [history] = &destinations[..] else { panic!("{destinations:?}") };
-        let [partner] = &history.partners[..] else { panic!("{history:?}") };
-        assert_eq!(history.dst, "VK2DOT");
-        assert_eq!((partner.id, partner.success_count, partner.fail_count), (remote, 0, 1));
+        let told = |DestinationHistory { dst, partners, .. }| {
+            let told =
+                move |p: PartnerStats| (dst.to_string(), p.id, p.success_count, p.fail_count);
+            partners.into_iter().map(told)
+        };
+        destinations.into_iter().flat_map(told).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_partner_that_hangs_up_during_the_script_is_recorded_as_a_failed_session() {
+        let w1aw = "W1AW".parse::<station::Id>().unwrap();
+        let recorded = recorded_after(&["C RELAY", "C W1AW"], true).await;
+        assert_eq!(recorded, [("VK2DOT".to_owned(), w1aw, 0, 1)]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_script_that_our_own_clock_or_port_does_not_let_run_is_not_recorded() {
+        for ours in ["TIMES 0100 0200", "INTERLOCK 1"] {
+            assert_eq!(recorded_after(&["C W1AW", ours, "C W1AW"], false).await, [], "{ours}");
+        }
     }
 
     struct Called {

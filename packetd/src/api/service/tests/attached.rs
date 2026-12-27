@@ -220,7 +220,7 @@ async fn a_program_that_acts_for_the_station_calls_from_its_address_and_ends_the
 
     let another = Attached::acting_for(&at.clone().into(), holder.client()).await;
     let refused = soon(another.connect(from_the_station())).await.err();
-    let in_use = NotConnected::Failed("another client holds that name".to_owned());
+    let in_use = NotConnected::Packetd("another client holds that name".to_owned());
     assert_eq!(refused, Some(ProtocolError::NotConnected(in_use)));
 
     let acting = Attached::acting_for(&at.into(), attached.protocol.client().unwrap()).await;

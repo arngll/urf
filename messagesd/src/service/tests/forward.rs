@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use bstr::BString;
 use bytes::Bytes;
+use futures_util::future::{BoxFuture, FutureExt};
 use messages_api::v1;
 use messagesd_client::Client;
 use messagesd_client::delivery::Accepted;
@@ -18,6 +19,8 @@ use messagesd_client::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use messagesd_client::message::Requester;
 use messagesd_client::wire::forward as codec;
 use tokio::net::UnixListener;
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 use tonic::Request;
 use urf::dial::Address;
 use urf::station;
@@ -33,6 +36,7 @@ use userd_client::sessions::{Opening, Terminal};
 use userd_client::wp;
 
 use crate::Station;
+use crate::calls::{Ended, Program};
 use crate::store::Stores;
 use crate::test_util::{
     Served, Started, served, served_as, served_with, socket, station, stores, stores_at,
@@ -612,6 +616,63 @@ fn messagesd_asking(userd: PathBuf, stores: Stores) -> UnixStream {
     })
 }
 
+#[derive(Default)]
+struct SlowToStop {
+    told: Arc<Notify>,
+    ended: Arc<Notify>,
+}
+
+#[tonic::async_trait]
+impl Program for SlowToStop {
+    async fn start(
+        &self,
+        _: &station::Id,
+        stopping: CancellationToken,
+    ) -> std::io::Result<BoxFuture<'static, Ended>> {
+        let (told, ended) = (self.told.clone(), self.ended.clone());
+        let running = async move {
+            stopping.cancelled().await;
+            told.notify_one();
+            ended.notified().await;
+            Ended::OutcomeTold
+        };
+        Ok(running.boxed())
+    }
+}
+
+#[tokio::test]
+async fn quiescing_takes_what_a_program_still_has_to_say_until_the_program_has_ended() {
+    let program = Arc::new(SlowToStop::default());
+    let w1aw = id("W1AW");
+    let mail = MailConfig {
+        forward_remotes: vec![ForwardRemoteConfig::new(w1aw)],
+        ..MailConfig::default()
+    };
+    let station = Station { mail, program: program.clone(), ..station(&id("N7LEM")) };
+    let Served { client, stores } = served_as(stores(), station);
+    let forward = client.forward();
+    let sent = stores.messages.create_message(super::note("VK2DOT", "Lunch"), "noon").unwrap();
+    stores.messages.enqueue_for_remotes(sent, vec![w1aw], super::NOW).unwrap();
+    assert_eq!(forward.forward_now(&w1aw).await.unwrap(), Called::Started);
+
+    let quiescing = tokio::spawn({
+        let client = client.clone();
+        async move { client.quiesce().await }
+    });
+    tokio::time::timeout(WITHIN, program.told.notified()).await.expect("the program is told");
+    forward.confirm_sent(sent, w1aw).await.unwrap();
+    let delivered = Outcome::Delivered { rtt: Duration::from_secs(2), bytes: 4 };
+    forward.session_ended(&w1aw, vec![sent], delivered).await.unwrap();
+    assert!(!quiescing.is_finished(), "the program still runs");
+
+    program.ended.notify_one();
+    let quiesced = tokio::time::timeout(WITHIN, quiescing).await.expect("the program has ended");
+    quiesced.unwrap().unwrap();
+    assert_eq!(stores.messages.pending_for_remote(&w1aw).unwrap(), []);
+    let late = forward.confirm_sent(sent, w1aw).await.unwrap_err();
+    assert_eq!(late.to_string(), STOPPING);
+}
+
 #[tokio::test]
 async fn quiescing_waits_for_the_request_in_progress_and_takes_no_more_once_it_has_answered() {
     let dir = tempfile::tempdir().unwrap();
@@ -631,13 +692,13 @@ async fn quiescing_waits_for_the_request_in_progress_and_takes_no_more_once_it_h
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!quiescing.is_finished(), "the message is not answered yet");
-    let late = tokio::spawn(async move { forward.receive_message(delivery("2_VK2DOT")).await });
 
     drop((userd, asking));
     assert_eq!(receiving.await.unwrap().unwrap(), message::Id(1));
     let quiesced = tokio::time::timeout(WITHIN, quiescing).await.expect("it has nothing to do");
     quiesced.unwrap().unwrap();
-    assert_eq!(late.await.unwrap().unwrap_err().to_string(), STOPPING);
+    let late = forward.receive_message(delivery("2_VK2DOT")).await.unwrap_err();
+    assert_eq!(late.to_string(), STOPPING);
     let created = client.messages.next_id().await.unwrap_err();
     assert_eq!(created.to_string(), STOPPING);
     assert_eq!(stores.messages.message_count().unwrap(), 1, "the late message is not stored");

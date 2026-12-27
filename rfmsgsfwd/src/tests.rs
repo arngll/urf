@@ -220,26 +220,33 @@ async fn closes(partner: &mut Circuit) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_program_told_to_stop_confirms_every_message_whose_receipt_it_has() {
+async fn a_program_told_to_stop_confirms_every_message_whose_receipt_it_has_and_reports_no_end() {
     let mut forwarding = Forwarding::stopped_while_messagesd_is_held_up_over_the_receipts().await;
     forwarding.held_up.released.notify_one();
     (&mut forwarding.forward).await.unwrap().unwrap();
     assert_eq!(forwarding.pending(), []);
-    assert_eq!(forwarding.outcomes().await, [(id("W1AW"), 0, 1)]);
+    assert_eq!(forwarding.outcomes().await, []);
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_program_told_to_stop_gives_a_messagesd_that_does_not_answer_two_seconds() {
     let mut forwarding = Forwarding::stopped_while_messagesd_is_held_up_over_the_receipts().await;
     let stopped = Instant::now();
-    let ended = (&mut forwarding.forward).await.unwrap();
-    assert!(matches!(ended, Err(Error::Stopped)), "{ended:?}");
+    (&mut forwarding.forward).await.unwrap().unwrap();
     assert_eq!(stopped.elapsed().as_secs(), 2);
     assert_eq!(forwarding.pending(), [message::Id(1), message::Id(2)]);
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_program_told_to_stop_while_its_call_is_placed_records_a_failed_forward() {
+async fn a_call_that_cannot_be_placed_for_want_of_packetd_reports_no_end() {
+    let mut forwarding = Forwarding::two_messages_over(Protocol::none());
+    (&mut forwarding.forward).await.unwrap().unwrap();
+    assert_eq!(forwarding.pending(), [message::Id(1), message::Id(2)]);
+    assert_eq!(forwarding.outcomes().await, []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_program_told_to_stop_while_its_call_is_placed_reports_no_end() {
     let (double, packetd) = double::Double::recording();
     packetd.identity_as(node_identity());
     packetd.hold_calls();
@@ -252,7 +259,7 @@ async fn a_program_told_to_stop_while_its_call_is_placed_records_a_failed_forwar
     forwarding.stopping.cancel();
     (&mut forwarding.forward).await.unwrap().unwrap();
     assert_eq!(forwarding.pending(), [message::Id(1), message::Id(2)]);
-    assert_eq!(forwarding.outcomes().await, [(id("W1AW"), 0, 1)]);
+    assert_eq!(forwarding.outcomes().await, []);
 }
 
 #[tokio::test(start_paused = true)]
@@ -286,8 +293,7 @@ async fn a_program_told_to_stop_while_it_tells_messagesd_the_outcome_waits_two_s
     let stopped = Instant::now();
     forwarding.stopping.cancel();
     let ended = tokio::time::timeout(Duration::from_secs(60), &mut forwarding.forward).await;
-    let ended = ended.expect("the program gives up on messagesd").unwrap();
-    assert!(matches!(ended, Err(Error::Stopped)), "{ended:?}");
+    ended.expect("the program gives up on messagesd").unwrap().unwrap();
     assert_eq!(stopped.elapsed().as_secs(), 2);
     assert_eq!(forwarding.pending(), []);
 }

@@ -354,8 +354,8 @@ mod tests {
     use crate::test_util::{Served, served, served_in};
     use messagesd::store::Stores;
     use messagesd::test_util::fail_to_confirm;
-    use urf::circuit::Close;
     use urf::circuit::pair;
+    use urf::circuit::{Close, Reason};
     use urf::telemetry::testing::{keep_warnings, warnings_about};
     use urf_forward::fbb::BBS_IDLE_TIME;
     use urf_forward::fbb::lzhuf;
@@ -818,7 +818,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn closing_a_ledger_confirms_what_the_partner_took_and_records_how_the_session_ended() {
+    async fn a_ledger_closed_before_the_session_ends_confirms_what_was_taken_and_records_nothing() {
         let Served { client, stores } = served();
         let fwd = client.forward();
         let remote = "VK2DOT".parse::<station::Id>().unwrap();
@@ -829,7 +829,7 @@ mod tests {
         ledger.close(&fwd, &remote).await.unwrap();
 
         assert_eq!(stores.messages.pending_for_remote(&remote).unwrap(), queued[1..]);
-        assert_eq!(successes_and_failures(&client).await, (0, 1));
+        assert_eq!(client.hadr.destinations().await.unwrap(), []);
     }
 
     #[tokio::test(start_paused = true)]
@@ -876,7 +876,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn closing_a_ledger_confirms_what_it_can_and_records_how_the_session_ended() {
+    async fn closing_a_ledger_confirms_what_it_can_and_says_how_many_it_could_not() {
         keep_warnings();
         let storage = tempfile::tempdir().unwrap();
         let Served { client, stores } = served_in(storage.path());
@@ -898,7 +898,6 @@ mod tests {
             ["Forward[VK2DOT-12]: confirming that #2 was sent: \
               messagesd: database: the disk is full"]
         );
-        assert_eq!(successes_and_failures(&client).await, (0, 1));
     }
 
     struct Called {
@@ -1013,6 +1012,35 @@ mod tests {
             let failed = PartnerStats { fail_count: 1, ..never_tried() };
             assert_eq!(history, [gb7xyz_through(failed)], "{why}");
         }
+    }
+
+    fn by_packetd() -> [Close; 2] {
+        [Reason::DaemonShutdown, Reason::DaemonFailure]
+            .map(|reason| Close { reason, detail: String::new() })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_whose_circuit_packetd_itself_ends_is_not_recorded() {
+        for close in by_packetd() {
+            let queue = vec![queued(1, "N7LEM", "GB7XYZ", 100)];
+            let heard = vec![greeting(), Received::Closed(close.clone())];
+            let Called { history, .. } = called(queue, heard, false, BBS_IDLE_TIME).await;
+            assert_eq!(history, [], "{close}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_send_that_fails_says_why_the_circuit_ended() {
+        for close in by_packetd() {
+            let (mut ours, partner) = linked(4);
+            partner.send(Bytes::from_static(b"unread")).await.unwrap();
+            partner.sender().close(close.clone());
+            let gone = ours.send(Bytes::from_static(b"FF\r")).await.unwrap_err();
+            assert_eq!(gone.to_string(), format!("packetd ended the circuit: {close}"));
+        }
+        let (mut ours, partner) = linked(4);
+        partner.disconnect();
+        assert_eq!(ours.send(Bytes::from_static(b"FF\r")).await, Err(Gone::HungUp));
     }
 
     #[tokio::test(start_paused = true)]
