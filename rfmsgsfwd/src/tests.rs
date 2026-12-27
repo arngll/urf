@@ -40,15 +40,9 @@ fn the_program_is_given_the_station_its_client_and_the_partner_it_calls() {
     let stanza = stanza();
     let variables =
         [("URF_STATION", "n7lem"), ("URF_PACKETD_CLIENT", "0ab1"), ("URF_STANZA", &stanza)];
-    let client = Client::new(bytes::Bytes::from_static(&[0x0A, 0xB1]));
+    let client = Client::made([0x0A, 0xB1]);
     let partner = mail().forward_remotes.remove(0);
     assert_eq!(read(&["w1aw-3"], &variables), Ok(Given { station: id("N7LEM"), client, partner }));
-}
-
-#[test]
-fn a_station_that_packetd_does_not_know_gives_no_client() {
-    let given = read(&["W1AW-3"], &[("URF_STATION", "N7LEM"), ("URF_STANZA", &stanza())]);
-    assert_eq!(given.unwrap().client, None);
 }
 
 #[test]
@@ -62,15 +56,17 @@ fn one_partner_is_named_and_no_more() {
 fn what_is_missing_or_wrong_is_named() {
     let stanza = stanza();
     let station = ("URF_STATION", "N7LEM");
+    let client = ("URF_PACKETD_CLIENT", "0ab1");
     let refused = |partner, variables: &[(&str, &str)]| read(&[partner], variables).unwrap_err();
     assert_eq!(refused("W1AW-3", &[]), "URF_STATION is not set");
-    assert_eq!(refused("W1AW-3", &[station]), "URF_STANZA is not set");
+    assert_eq!(refused("W1AW-3", &[station]), "URF_PACKETD_CLIENT is not set");
+    assert_eq!(refused("W1AW-3", &[station, client]), "URF_STANZA is not set");
     assert_eq!(
         refused("W1AW-3", &[station, ("URF_PACKETD_CLIENT", "xyz")]),
         "URF_PACKETD_CLIENT is not a client's descriptor in hexadecimal"
     );
     assert_eq!(
-        refused("VK2DOT", &[station, ("URF_STANZA", &stanza)]),
+        refused("VK2DOT", &[station, client, ("URF_STANZA", &stanza)]),
         "URF_STANZA does not describe VK2DOT"
     );
 }

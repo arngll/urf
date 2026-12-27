@@ -8,6 +8,7 @@ use super::Socket;
 
 pub mod heard;
 pub mod serving;
+pub mod stationd;
 
 pub async fn serve_station(router: Router, socket: UnixStream) {
     socket.set_nonblocking(true).expect("a nonblocking socket");

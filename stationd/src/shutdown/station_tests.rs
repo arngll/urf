@@ -112,7 +112,7 @@ fn bound(dir: &Path, service: Service, path: PathBuf) -> Services {
         config: None,
         takes_descriptors: false,
     };
-    let station = Station { started: jiff::Timestamp::UNIX_EPOCH };
+    let station = Station::started_at(jiff::Timestamp::UNIX_EPOCH);
     let telemetry = TelemetryConfig::default();
     let sockets = Locked::open(&dir.join("sockets")).unwrap();
     Services::bind(&sockets, vec![program], [], &telemetry, station).unwrap()

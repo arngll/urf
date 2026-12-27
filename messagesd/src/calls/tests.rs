@@ -3,10 +3,11 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use messagesd_client::Client;
 use messagesd_client::forward::Handle;
 use urf::dial::Address;
+use urf::station::wire::Client;
 use urf::stationd::lookup::Service;
+use urf::stationd::testing::stationd::Stationd;
 use urf_config::{ForwardRemoteConfig, MailConfig};
 use urf_mail::message::testing::{self, NOW, new_message};
 
@@ -38,14 +39,18 @@ fn mail() -> MailConfig {
     MailConfig { forward_remotes: partners.to_vec(), ..MailConfig::default() }
 }
 
-fn running(path: PathBuf, longest: Duration) -> crate::Station {
+fn registered() -> Stationd {
+    Stationd::registered_as(Client::made([0x0A, 0xB1]))
+}
+
+async fn running(stationd: &Stationd, path: PathBuf, longest: Duration) -> crate::Station {
     let messagesd_at = (Service::Messagesd, Address::Unix("/run/urf/messagesd.sock".into()));
     let program = Rfmsgsfwd::new(Settings {
         path,
         station: id("N7LEM"),
         mail: &mail(),
         directory: [messagesd_at].into_iter().collect(),
-        client: None,
+        stationd: stationd.socket().await,
         longest,
     });
     crate::Station {
@@ -67,14 +72,19 @@ fn stores_with_a_message_for_w1aw_3() -> Stores {
 }
 
 struct Station {
-    messagesd: Client,
+    messagesd: messagesd_client::Client,
     forward: Handle,
     failures: u32,
 }
 
 impl Station {
-    fn with(path: PathBuf, longest: Duration) -> Self {
-        let served = served_as(stores_with_a_message_for_w1aw_3(), running(path, longest));
+    async fn with(path: PathBuf, longest: Duration) -> Self {
+        Self::started_by(&registered(), path, longest).await
+    }
+
+    async fn started_by(stationd: &Stationd, path: PathBuf, longest: Duration) -> Self {
+        let station = running(stationd, path, longest).await;
+        let served = served_as(stores_with_a_message_for_w1aw_3(), station);
         let messagesd = served.client;
         Self { forward: messagesd.forward(), messagesd, failures: 0 }
     }
@@ -133,38 +143,54 @@ async fn a_call_starts_the_program_with_the_partner_the_station_socket_and_its_s
          env | grep '^URF_' | LC_ALL=C sort; }} > part\nmv part given",
         dir.path().display()
     );
-    let station = Station::with(script(dir.path(), &body), LONGEST);
+    let station = Station::with(script(dir.path(), &body), LONGEST).await;
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     assert_eq!(
         text_of(&dir.path().join("given")).await,
-        "W1AW-3\nstation\nURF_STANZA=rfmsgsfwd {\nURF_STATION=N7LEM\n"
+        "W1AW-3\nstation\nURF_PACKETD_CLIENT=0ab1\nURF_STANZA=rfmsgsfwd {\nURF_STATION=N7LEM\n"
     );
     station.stop().await;
 }
 
 #[tokio::test]
-async fn the_program_is_given_the_packetd_client_that_messagesd_was_given() {
+async fn each_program_is_given_the_packetd_client_that_stationd_has_when_it_is_started() {
     let dir = tempfile::tempdir().unwrap();
-    let body =
-        format!("cd {}\necho \"$URF_PACKETD_CLIENT\" > part\nmv part given", dir.path().display());
-    let program = Rfmsgsfwd::new(Settings {
-        path: script(dir.path(), &body),
-        station: id("N7LEM"),
-        mail: &mail(),
-        directory: Directory::default(),
-        client: Some("0ab1".to_owned()),
-        longest: LONGEST,
-    });
-    let ended = program.start(&id("VK2DOT"), CancellationToken::new()).unwrap();
-    assert_eq!(tokio::time::timeout(WITHIN, ended).await, Ok(Ended::OutcomeTold));
-    assert_eq!(text_of(&dir.path().join("given")).await, "0ab1\n");
+    let body = format!(
+        "cd {}\necho \"$URF_PACKETD_CLIENT\" > part.$1\nmv part.$1 $1",
+        dir.path().display()
+    );
+    let stationd = registered();
+    let station = Station::started_by(&stationd, script(dir.path(), &body), LONGEST).await;
+    assert_eq!(station.call("W1AW-3").await, Called::Started);
+    assert_eq!(text_of(&dir.path().join("W1AW-3")).await, "0ab1\n");
+    stationd.registers_as(Client::made([0x0C]));
+    assert_eq!(station.call("VK2DOT").await, Called::Started);
+    assert_eq!(text_of(&dir.path().join("VK2DOT")).await, "0c\n");
+    station.stop().await;
+}
+
+#[tokio::test]
+async fn a_call_while_stationd_has_no_packetd_client_fails_and_starts_no_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = format!("echo \"$URF_PACKETD_CLIENT\" >> {}/started", dir.path().display());
+    let stationd = Stationd::default();
+    let mut station = Station::started_by(&stationd, script(dir.path(), &body), LONGEST).await;
+    let why = "stationd is not registered with packetd";
+    assert_eq!(station.call("W1AW-3").await, Called::Failed(why.to_owned()));
+    assert_eq!(station.told_failed().await, id("W1AW-3"));
+    assert!(!dir.path().join("started").exists());
+
+    stationd.registers_as(Client::made([0x0C]));
+    assert_eq!(station.call("W1AW-3").await, Called::Started);
+    assert_eq!(text_of(&dir.path().join("started")).await, "0c\n");
+    station.stop().await;
 }
 
 #[tokio::test]
 async fn a_partner_has_one_program_at_a_time_and_another_partner_has_its_own() {
     let dir = tempfile::tempdir().unwrap();
     let body = format!("echo \"$1\" >> {}/started\nexec sleep 60", dir.path().display());
-    let station = Station::with(script(dir.path(), &body), LONGEST);
+    let station = Station::with(script(dir.path(), &body), LONGEST).await;
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     assert_eq!(text_of(&dir.path().join("started")).await, "W1AW-3\n");
     assert_eq!(station.call("W1AW-3").await, Called::AlreadyForwarding);
@@ -176,7 +202,7 @@ async fn a_partner_has_one_program_at_a_time_and_another_partner_has_its_own() {
 #[tokio::test]
 async fn a_program_that_ends_well_has_told_its_outcome_itself() {
     let dir = tempfile::tempdir().unwrap();
-    let station = Station::with(script(dir.path(), "exit 0"), LONGEST);
+    let station = Station::with(script(dir.path(), "exit 0"), LONGEST).await;
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     assert!(station.is_told_of_no_failure().await);
     station.stop().await;
@@ -185,7 +211,7 @@ async fn a_program_that_ends_well_has_told_its_outcome_itself() {
 #[tokio::test]
 async fn a_program_that_fails_is_a_failed_call_and_the_partner_can_be_called_again() {
     let dir = tempfile::tempdir().unwrap();
-    let mut station = Station::with(script(dir.path(), "exit 1"), LONGEST);
+    let mut station = Station::with(script(dir.path(), "exit 1"), LONGEST).await;
     for _ in 0..2 {
         while station.call("W1AW-3").await == Called::AlreadyForwarding {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -198,7 +224,7 @@ async fn a_program_that_fails_is_a_failed_call_and_the_partner_can_be_called_aga
 #[tokio::test]
 async fn a_program_that_is_killed_is_a_failed_call() {
     let dir = tempfile::tempdir().unwrap();
-    let mut station = Station::with(script(dir.path(), "kill -KILL $$"), LONGEST);
+    let mut station = Station::with(script(dir.path(), "kill -KILL $$"), LONGEST).await;
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     assert_eq!(station.told_failed().await, id("W1AW-3"));
     station.stop().await;
@@ -208,7 +234,7 @@ async fn a_program_that_is_killed_is_a_failed_call() {
 async fn a_program_that_outlives_its_bound_is_ended_and_is_a_failed_call() {
     let dir = tempfile::tempdir().unwrap();
     let program = script(dir.path(), "exec sleep 60");
-    let mut station = Station::with(program, Duration::from_millis(200));
+    let mut station = Station::with(program, Duration::from_millis(200)).await;
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     assert_eq!(station.told_failed().await, id("W1AW-3"));
     station.stop().await;
@@ -216,7 +242,7 @@ async fn a_program_that_outlives_its_bound_is_ended_and_is_a_failed_call() {
 
 #[tokio::test]
 async fn a_program_that_cannot_be_started_is_a_failed_call() {
-    let mut station = Station::with("/no/such/program".into(), LONGEST);
+    let mut station = Station::with("/no/such/program".into(), LONGEST).await;
     let why = "cannot run /no/such/program: No such file or directory (os error 2)";
     assert_eq!(station.call("W1AW-3").await, Called::Failed(why.to_owned()));
     assert_eq!(station.told_failed().await, id("W1AW-3"));
@@ -230,7 +256,7 @@ async fn stopping_ends_the_programs_that_run() {
         "cd {}\ntrap 'echo > stopped; exit 0' TERM\necho > up\nwhile :; do sleep 0.1; done",
         dir.path().display()
     );
-    let station = Station::with(script(dir.path(), &body), LONGEST);
+    let station = Station::with(script(dir.path(), &body), LONGEST).await;
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     text_of(&dir.path().join("up")).await;
     station.stop().await;
@@ -245,7 +271,7 @@ async fn once_no_more_programs_are_started_the_one_that_runs_goes_on_until_it_is
          while :; do [ -e ask ] && echo > answered; sleep 0.1; done",
         dir.path().display()
     );
-    let station = Station::with(script(dir.path(), &body), LONGEST);
+    let station = Station::with(script(dir.path(), &body), LONGEST).await;
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     text_of(&dir.path().join("started")).await;
 
@@ -267,11 +293,11 @@ async fn a_messagesd_that_is_told_to_stop_ends_its_programs_and_records_no_failu
         "cd {}\ntrap 'echo > stopped; exit 1' TERM\necho > up\nwhile :; do sleep 0.1; done",
         dir.path().display()
     );
-    let station = running(script(dir.path(), &body), LONGEST);
+    let station = running(&registered(), script(dir.path(), &body), LONGEST).await;
     let crate::Started { router, programs } =
         crate::start(stores_with_a_message_for_w1aw_3(), station).unwrap();
     let socket = urf::stationd::testing::serving::on_this_runtime(router);
-    let messagesd = Client::over(socket).unwrap();
+    let messagesd = messagesd_client::Client::over(socket).unwrap();
     let station = Station { forward: messagesd.forward(), messagesd, failures: 0 };
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     text_of(&dir.path().join("up")).await;

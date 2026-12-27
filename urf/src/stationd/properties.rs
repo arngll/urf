@@ -6,7 +6,8 @@ use station_api::v1;
 
 use super::heard::{self, Entry};
 use super::lookup::Service;
-use super::started;
+use super::{packetd_client, started};
+use crate::station::wire::Client;
 use crate::{port, station};
 
 fn mode() -> impl Strategy<Value = heard::Mode> {
@@ -77,6 +78,15 @@ proptest! {
     ) {
         let at = jiff::Timestamp::new(seconds, nanos).unwrap();
         prop_assert_eq!(started::read(&started::reply(at)).ok(), Some(at));
+    }
+
+    #[test]
+    fn the_packetd_client_of_the_station_comes_back(
+        descriptor in proptest::option::of(proptest::collection::vec(any::<u8>(), 1..=64)),
+    ) {
+        let client = descriptor.map(|descriptor| Client::new(descriptor.into()).unwrap());
+        let reply = packetd_client::reply(client.clone());
+        prop_assert_eq!(packetd_client::read(reply).ok(), Some(client));
     }
 
     #[test]

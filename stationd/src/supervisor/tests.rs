@@ -63,7 +63,7 @@ fn operated(dir: &Path, name: &'static str, args: &[&str], body: &str) -> Progra
 fn bound(dir: &Path, programs: Vec<ServiceProgram>) -> Services {
     let packetd = (Service::Packetd, "unix:/run/packetd.sock".parse().unwrap());
     let telemetry = TelemetryConfig::default();
-    let station = Station { started: jiff::Timestamp::UNIX_EPOCH };
+    let station = Station::started_at(jiff::Timestamp::UNIX_EPOCH);
     let sockets = Locked::open(&dir.join("sockets")).unwrap();
     Services::bind(&sockets, programs, [packetd], &telemetry, station).unwrap()
 }
@@ -349,27 +349,6 @@ fn messagesd_has_time_to_end_the_programs_that_forward_before_it_stops() {
     let dir = tempfile::tempdir().unwrap();
     let services = bound(dir.path(), vec![script(dir.path(), Service::Messagesd, UNTIL_KILLED)]);
     assert_eq!(services.programs[0].stop_limit, 10 * S);
-}
-
-#[tokio::test]
-async fn the_service_that_acts_for_stationds_packetd_client_and_no_other_is_told_which_it_is() {
-    let (double, _recorder) = urf::packet::double::Double::recording();
-    let packetd = urf::packet::double::serve_at(double).await;
-    let client = urf::station::wire::Client::made([0x0A, 0xB1]);
-    let packet = Arc::new(Protocol::acting_for(&packetd, client).await);
-    let dir = tempfile::tempdir().unwrap();
-    let body = |service| {
-        format!("echo \"client ${{URF_PACKETD_CLIENT-unset}}\" > {service}\n{UNTIL_KILLED}")
-    };
-    let services = [Service::Userd, Service::Messagesd]
-        .map(|service| script(dir.path(), service, &body(service)));
-    let mut services = bound(dir.path(), services.into());
-    services.acts_for(Service::Messagesd, &packet);
-    let supervisor = started(services.programs);
-    let written = |text: &str| text.ends_with('\n');
-    assert_eq!(holds(dir.path().join("userd"), written).await, "client unset\n");
-    assert_eq!(holds(dir.path().join("messagesd"), written).await, "client 0ab1\n");
-    supervisor.stop().await;
 }
 
 #[tokio::test]
