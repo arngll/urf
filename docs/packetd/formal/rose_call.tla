@@ -79,7 +79,7 @@
 \* call on it as X.25 has a restart do.  Both are Lost, in any state
 \* but Ready.  A call not yet accepted with an alternative route left
 \* is not lost but redirected (src/rose.rs call_lost,
-\* redirect_to_next; ukza-831.96.73, .76): it stays in Awaiting Call
+\* redirect_to_next): it stays in Awaiting Call
 \* Accepted with T1 started again, which changes nothing the model
 \* holds, so Lost is the case with none left.  A CALL REQUEST from the
 \* neighbor on the channel of a call not yet accepted (on_call_collision)
@@ -471,7 +471,7 @@ OutOfTurn ==
 \* acknowledged goes again, at once as far as the window allows.  At
 \* most MaxRejects times in a row with nothing acknowledged since:
 \* past that it is a reset, as BadNr is, the far end not following
-\* the sequence at all (ukza-1nl.27; the code's bound is the modulus).
+\* the sequence at all (the code's bound is the modulus).
 PeerRej ==
     /\ state = "DataTransfer"
     /\ Tick

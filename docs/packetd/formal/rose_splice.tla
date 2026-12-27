@@ -166,8 +166,8 @@ ToUser ==
 
 \* The user's link is gone: the call is cleared, once what the user
 \* wrote has gone into it (the session's goodbye).  A call not yet
-\* accepted waits for the CALL ACCEPTED to send it (Call::goodbye,
-\* ukza-831.96.66), and only T1 drops it (CallTimesOut).
+\* accepted waits for the CALL ACCEPTED to send it (Call::goodbye),
+\* and only T1 drops it (CallTimesOut).
 Clear ==
     /\ link = "gone"
     /\ CallLive
