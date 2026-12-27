@@ -749,8 +749,8 @@ async fn a_frame_is_refused_once_the_tcp_peers_connection_has_ended() {
     let mut heard = hearing(&axinetd).await;
 
     let mut peer = calling(loopback(1), at).await;
-    peer.write_all(&fended(&Framing::Trailer.body(b"a frame"))).await.unwrap();
-    assert_eq!(next(&mut heard).await.payload, b"a frame".to_vec());
+    peer.write_all(&fended(&Framing::Trailer.body(b"from the peer"))).await.unwrap();
+    assert_eq!(next(&mut heard).await.payload, b"from the peer".to_vec());
     drop(peer);
     tokio::time::timeout(Duration::from_secs(5), async {
         while connected(&axinetd) {
