@@ -224,6 +224,7 @@ fn base64(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bstr::ByteSlice as _;
     use urf_config::Credentials;
 
     fn make_smtp() -> SmtpAccount {
@@ -249,10 +250,11 @@ mod tests {
             attachments,
             message_id: "42.1700000000@ubbnode.local".into(),
             date: Timestamp::constant(1_700_000_000, 0),
+            charset: Charset::default(),
         }
     }
 
-    fn data_sent(c: &mut Client) -> String {
+    fn data_sent(c: &mut Client) -> BString {
         c.process_line("220 OK");
         c.process_line("250 OK");
         c.process_line("334 user");
@@ -270,18 +272,137 @@ mod tests {
         let mut c = Client::new(make_smtp(), make_email());
         assert_eq!(
             data_sent(&mut c),
-            "Message-ID: <42.1700000000@ubbnode.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: Test\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHello\r\n.\r\n"
+            "Message-ID: <42.1700000000@ubbnode.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: Test\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"us-ascii\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHello\r\n.\r\n"
         );
     }
 
+    fn in_octets(subject: &[u8], body: &[u8], charset: &str) -> OutboundEmail {
+        OutboundEmail {
+            subject: subject.into(),
+            body: Bytes::copy_from_slice(body),
+            charset: charset.parse().unwrap(),
+            ..make_email()
+        }
+    }
+
+    fn sent_to(ehlo: &[&str], email: OutboundEmail) -> (Action, BString) {
+        let smtp = SmtpAccount { login: None, ..make_smtp() };
+        let mut c = Client::new(smtp, email);
+        c.process_line("220 OK");
+        let (last, first) = ehlo.split_last().unwrap();
+        for line in first {
+            assert_eq!(c.process_line(line), []);
+        }
+        let mail_from = c.process_line(last).remove(0);
+        c.process_line("250 OK");
+        c.process_line("250 OK");
+        let Action::Send(message) = c.process_line("354 Go").remove(0) else {
+            panic!("the message is not sent")
+        };
+        (mail_from, message)
+    }
+
+    const EIGHT_BIT: [&str; 3] = ["250-mail.example.com", "250-SIZE 52428800", "250 8BITMIME"];
+
+    const FIELDS: &str = "Message-ID: <42.1700000000@ubbnode.local>\r\n\
+         Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+         From: <bbs@example.com>\r\n\
+         To: <user@example.com>\r\n";
+
     #[test]
-    fn a_body_that_is_not_utf_8_is_sent_as_its_bytes_in_no_named_charset() {
-        let latin_1 = bytes::Bytes::from_static(b"caf\xe9");
-        let mut c = Client::new(make_smtp(), OutboundEmail { body: latin_1, ..make_email() });
-        assert_eq!(
-            data_sent(&mut c),
-            "Message-ID: <42.1700000000@ubbnode.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: Test\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"unknown-8bit\"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\ncaf=E9\r\n.\r\n"
-        );
+    fn text_that_is_not_utf_8_is_sent_as_its_octets_to_a_server_that_takes_8_bits() {
+        let email = in_octets(b"Tr\xE8s bien", b"caf\xE9\n.\nbar", "iso-8859-1");
+        let (mail_from, message) = sent_to(&EIGHT_BIT, email);
+        assert_eq!(mail_from, Action::Send("MAIL FROM:<bbs@example.com> BODY=8BITMIME\r\n".into()));
+        let expected = [
+            FIELDS.as_bytes(),
+            b"Subject: =?iso-8859-1?Q?Tr=E8s_bien?=\r\n\
+              MIME-Version: 1.0\r\n\
+              Content-Type: text/plain; charset=\"iso-8859-1\"\r\n\
+              Content-Transfer-Encoding: 8bit\r\n\
+              \r\n\
+              caf\xE9\r\n..\r\nbar\r\n.\r\n",
+        ];
+        assert_eq!(message, expected.concat());
+    }
+
+    #[test]
+    fn text_that_is_not_utf_8_is_quoted_printable_to_a_server_that_does_not_take_8_bits() {
+        let email = in_octets(b"\xF0\xD2", b"caf\xC1", "koi8-r");
+        let (mail_from, message) = sent_to(&["250 mail.example.com"], email);
+        assert_eq!(mail_from, Action::Send("MAIL FROM:<bbs@example.com>\r\n".into()));
+        let expected = "Subject: =?koi8-r?Q?=F0=D2?=\r\n\
+             MIME-Version: 1.0\r\n\
+             Content-Type: text/plain; charset=\"koi8-r\"\r\n\
+             Content-Transfer-Encoding: quoted-printable\r\n\
+             \r\n\
+             caf=C1\r\n.\r\n";
+        assert_eq!(message, format!("{FIELDS}{expected}"));
+    }
+
+    #[test]
+    fn text_that_8bit_does_not_allow_is_sent_in_ascii_to_every_server() {
+        let longest = [vec![b'a'; 997], b"\xE9".to_vec()].concat();
+        let too_long = [vec![b'a'; 998], b"\xE9".to_vec()].concat();
+        for (body, mail_from) in [
+            (longest.as_slice(), "MAIL FROM:<bbs@example.com> BODY=8BITMIME\r\n"),
+            (&too_long, "MAIL FROM:<bbs@example.com>\r\n"),
+            (b"a\rb\xE9", "MAIL FROM:<bbs@example.com>\r\n"),
+            (b"a\0b\xE9", "MAIL FROM:<bbs@example.com>\r\n"),
+        ] {
+            let (sent, message) = sent_to(&EIGHT_BIT, in_octets(b"x", body, "iso-8859-1"));
+            assert_eq!(sent, Action::Send(mail_from.into()));
+            let is_8_bit = mail_from.ends_with(" BODY=8BITMIME\r\n");
+            assert_eq!(message.contains_str("Content-Transfer-Encoding: 8bit\r\n"), is_8_bit);
+            assert_eq!(message.is_ascii(), !is_8_bit);
+        }
+    }
+
+    #[test]
+    fn text_in_utf_8_is_labeled_utf_8_whatever_the_configured_character_set() {
+        let email = in_octets(b"\xC3\xA9", b"caf\xC3\xA9", "koi8-r");
+        let (mail_from, message) = sent_to(&EIGHT_BIT, email);
+        assert_eq!(mail_from, Action::Send("MAIL FROM:<bbs@example.com>\r\n".into()));
+        let expected = "Subject: =?utf-8?B?w6k=?=\r\n\
+             MIME-Version: 1.0\r\n\
+             Content-Type: text/plain; charset=\"utf-8\"\r\n\
+             Content-Transfer-Encoding: quoted-printable\r\n\
+             \r\n\
+             caf=C3=A9\r\n.\r\n";
+        assert_eq!(message, format!("{FIELDS}{expected}"));
+    }
+
+    #[test]
+    fn a_file_whose_name_is_not_utf_8_is_named_in_the_configured_character_set() {
+        let file = Attachment::octet_stream(b"\xE9t\xE9.bin".into(), vec![1, 2, 3]);
+        let email =
+            OutboundEmail { attachments: vec![file], ..in_octets(b"x", b"caf\xE9", "iso-8859-1") };
+        let (_, message) = sent_to(&EIGHT_BIT, email);
+        let (_, after) = message.split_once_str("boundary=\"").unwrap();
+        let (boundary, _) = after.split_once_str("\"").unwrap();
+        let expected = [
+            FIELDS.as_bytes(),
+            b"Subject: x\r\n\
+              MIME-Version: 1.0\r\n\
+              Content-Type: multipart/mixed;\r\n boundary=\"B\"\r\n\
+              Content-Transfer-Encoding: 8bit\r\n\
+              \r\n\
+              --B\r\n\
+              Content-Type: text/plain; charset=\"iso-8859-1\"\r\n\
+              Content-Transfer-Encoding: 8bit\r\n\
+              \r\n\
+              caf\xE9\r\n\
+              --B\r\n\
+              Content-Type: application/octet-stream\r\n\
+              Content-Disposition: attachment; filename*=iso-8859-1''%E9t%E9.bin\r\n\
+              Content-Transfer-Encoding: base64\r\n\
+              \r\n\
+              AQID\r\n\
+              \r\n\
+              --B--\r\n\
+              .\r\n",
+        ];
+        assert_eq!(message.replace(boundary, "B").as_bstr(), expected.concat().as_bstr());
     }
 
     fn make_client() -> Client {
@@ -378,7 +499,7 @@ mod tests {
         assert_eq!(
             c.process_line("354 Start mail input"),
             vec![Action::Send(
-                "Message-ID: <42.1700000000@ubbnode.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: Test\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHello\r\n.\r\n".into()
+                "Message-ID: <42.1700000000@ubbnode.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: Test\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"us-ascii\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHello\r\n.\r\n".into()
             )]
         );
     }
@@ -436,7 +557,7 @@ mod tests {
         assert_eq!(
             c.process_line("354 Go"),
             vec![Action::Send(
-                "Message-ID: <42.1700000000@ubbnode.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: dots\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\n..leading dot\r\nnormal line\r\n.\r\n".into()
+                "Message-ID: <42.1700000000@ubbnode.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: dots\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"us-ascii\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\n..leading dot\r\nnormal line\r\n.\r\n".into()
             )]
         );
     }
@@ -452,7 +573,7 @@ mod tests {
             ),
         );
         let sent = data_sent(&mut c);
-        let raw = sent.strip_suffix("\r\n.\r\n").unwrap_or(&sent);
+        let raw = sent.strip_suffix(b"\r\n.\r\n").unwrap_or(&sent);
         let message = mail_parser::MessageParser::default().parse(raw).unwrap();
         assert_eq!(message.subject(), Some("att"));
         assert_eq!(message.body_text(0).as_deref(), Some("see attached"));

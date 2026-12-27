@@ -659,11 +659,14 @@ mod tests {
         messagesd.stores.messages.create_message(elsewhere, "text").unwrap();
         let config = IspConfig { remote_email: message::At::new("ampr.org"), ..config() };
 
-        let to_send = collect_queued_outbound(&messagesd.client.messages, &config).await;
+        let koi8_r = "koi8-r".parse::<Charset>().unwrap();
+        let to_send = collect_queued_outbound(&messagesd.client.messages, &config, &koi8_r).await;
 
-        let to_send: Vec<(message::Id, String)> =
-            to_send.into_iter().map(|outbound| (outbound.msg_id, outbound.email.to)).collect();
-        assert_eq!(to_send, [(message::Id(1), "vk2dot@ampr.org".to_owned())]);
+        let to_send: Vec<(message::Id, String, Charset)> = to_send
+            .into_iter()
+            .map(|IspOutbound { msg_id, email }| (msg_id, email.to, email.charset))
+            .collect();
+        assert_eq!(to_send, [(message::Id(1), "vk2dot@ampr.org".to_owned(), koi8_r)]);
     }
 
     #[tokio::test]
@@ -686,7 +689,7 @@ mod tests {
         let id = stored_and_routed(&messagesd, new).await;
         let config = config();
         let to_send = async || -> Vec<(message::Id, Vec<urf_mail::Attachment>)> {
-            collect_queued_outbound(messages, &config)
+            collect_queued_outbound(messages, &config, &Charset::default())
                 .await
                 .into_iter()
                 .map(|outbound| (outbound.msg_id, outbound.email.attachments))
@@ -1009,8 +1012,13 @@ mod tests {
         let messagesd = served().client;
         let forward = messagesd.forward();
         let start = tokio::time::Instant::now();
-        let gateway =
-            start_isp_gateway(config, messagesd.messages, forward, CancellationToken::new());
+        let gateway = start_isp_gateway(
+            config,
+            Charset::default(),
+            messagesd.messages,
+            forward,
+            CancellationToken::new(),
+        );
         let _silent = accepted_and_never_answered(&listener).await;
         let _again = within_an_hour(listener.accept()).await.unwrap();
         assert_eq!(start.elapsed().as_secs(), 660);
@@ -1111,7 +1119,8 @@ mod tests {
         let forward = client.forward();
         let cancel = CancellationToken::new();
 
-        let gateway = start_isp_gateway(config, client.messages, forward, cancel.clone());
+        let gateway =
+            start_isp_gateway(config, Charset::default(), client.messages, forward, cancel.clone());
         serving.await.unwrap();
         cancel.cancel();
         gateway.await.unwrap();
@@ -1165,6 +1174,7 @@ mod tests {
                 attachments: Vec::new(),
                 message_id: "1.1700000000@example.org".into(),
                 date: NOW,
+                charset: Charset::default(),
             },
         };
         let tls = internet_utils::tls::testing::trust_anything();
@@ -1195,7 +1205,7 @@ mod tests {
         let (port, serving) = server(script).await;
         let forward = client.forward();
         let config = IspConfig { smtp: Some(smtp_without_login(port)), ..config() };
-        let mut gateway = Gateway::new(config, client.messages, forward);
+        let mut gateway = Gateway::new(config, Charset::default(), client.messages, forward);
         let confirmed = || {
             let forwarded = stores.messages.get_header(sent).unwrap().unwrap().forwarded_at;
             (forwarded, stores.messages.pending_for_remote(&internet_gateway()).unwrap())
@@ -1270,6 +1280,7 @@ mod tests {
                 attachments: Vec::new(),
                 message_id: "1.1700000000@example.com".into(),
                 date: jiff::Timestamp::constant(1_700_000_000, 0),
+                charset: Charset::default(),
             },
         };
 
