@@ -8,7 +8,7 @@ use urf::time;
 use urf_forward::fbb::proposal::{self, Kind, Proposal};
 use urf_forward::fbb::sid::{Offer, SidFlags};
 use urf_forward::session::TxEntry;
-use urf_mail::message;
+use urf_mail::message::{self, NotSendable};
 use urf_mail::{Attachment, Caller, Delivery};
 
 use super::{
@@ -93,7 +93,8 @@ pub fn rejected<E>(rejection: Rejection<E>) -> Result<v1::Verdict, E> {
         Rejection::Filtered => Verdict::Filtered(v1::Filtered {}),
         Rejection::DuplicateBid(bid) => Verdict::DuplicateBid(bid.to_vec()),
         Rejection::NoGateway => Verdict::NoGateway(v1::NoGateway {}),
-        Rejection::NotACallsign(message::NotACallsign(to)) => Verdict::NotACallsign(to.to_vec()),
+        Rejection::NotSendable(NotSendable::NotACallsign(to)) => Verdict::NotACallsign(to.to_vec()),
+        Rejection::NotSendable(NotSendable::NoArea(to)) => Verdict::NoArea(to.to_vec()),
         Rejection::Store(e) => return Err(e),
     };
     Ok(v1::Verdict { verdict: Some(verdict) })
@@ -109,9 +110,9 @@ pub(crate) fn read_verdict(
         Verdict::Filtered(v1::Filtered {}) => Err(Rejection::Filtered),
         Verdict::NoGateway(v1::NoGateway {}) => Err(Rejection::NoGateway),
         Verdict::NotACallsign(to) => {
-            let to = read_addressee("not_a_callsign", &to)?;
-            Err(message::NotACallsign(to).into())
+            Err(NotSendable::NotACallsign(read_addressee("not_a_callsign", &to)?).into())
         }
+        Verdict::NoArea(to) => Err(NotSendable::NoArea(read_addressee("no_area", &to)?).into()),
         Verdict::DuplicateBid(bid) => Err(Rejection::DuplicateBid(read_bid(&bid)?)),
     })
 }

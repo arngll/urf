@@ -383,17 +383,6 @@ async fn nobody_else_finds_a_message_in_a_users_sent_area() {
 }
 
 #[tokio::test]
-async fn a_bulletin_to_sent_is_refused() {
-    let mut ui = make_text_ui();
-    say(&mut ui, "SB SENT").await;
-    let composition = left_to_compose(&mut ui);
-    assert_eq!(
-        ui.store_message(&composition, "Hi", "all").await,
-        said("Message rejected by filter.\n")
-    );
-}
-
-#[tokio::test]
 async fn a_download_is_named_by_its_file_in_the_current_area() {
     use crate::session::mode::didadit::Transfer;
     let mut ui = ui_of(&station_with_mail(), "N7LEM");

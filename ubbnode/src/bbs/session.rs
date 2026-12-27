@@ -225,7 +225,7 @@ impl Bbs {
             }
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),
             Err(Rejection::NoGateway) => Ok(SendResult::Unsent(Unsent::NoGateway)),
-            Err(Rejection::NotACallsign(why)) => Ok(SendResult::Unsent(why.into())),
+            Err(Rejection::NotSendable(why)) => Ok(SendResult::Unsent(why.into())),
             Err(Rejection::DuplicateBid(bid)) => Err(Refusal::DuplicateBid(bid).into()),
             Err(Rejection::Store(e)) => Err(e),
         }
@@ -282,7 +282,7 @@ pub(crate) enum Unsent {
     #[error("Internet mail is not configured on this BBS")]
     NoGateway,
     #[error(transparent)]
-    NotACallsign(#[from] message::NotACallsign),
+    NotSendable(#[from] message::NotSendable),
     #[error(transparent)]
     NotProved(#[from] NotProved),
 }

@@ -281,10 +281,12 @@ stored is therefore always in at least one area.  One to an Internet
 address is refused, with an answer of its own, when the station has no
 gateway to an Internet provider.
 
-Mail is kept by callsign, so `messagesd` also refuses a personal message
-that was composed here to an address with an SSID, such as `K1ABC-7`.  It
-would be filed in an area of that name, which K1ABC never sees.  The rule is
-`Destination::may_be_sent`.  The BBS and the SMTP server ask it as well, as
+The sender of a message composed here is told why it is refused, where a
+partner gets the answer of a filter.  Mail is kept by callsign, so
+`messagesd` also refuses a personal message that was composed here to an
+address with an SSID, such as `K1ABC-7`.  It would be filed in an area of
+that name, which K1ABC never sees.  `Destination::may_be_sent` decides both
+for a message composed here.  The BBS and the SMTP server ask it as well, as
 soon as they have the address, so that the sender is told before typing the
 message or sending its text.  A message that a partner forwards, or that
 comes through the gateway, is taken whatever its addressee, because its

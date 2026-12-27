@@ -49,7 +49,7 @@ pub enum Rejection<E = Error> {
     #[error("the station has no gateway to Internet mail")]
     NoGateway,
     #[error(transparent)]
-    NotACallsign(#[from] message::NotACallsign),
+    NotSendable(#[from] message::NotSendable),
     #[error("{0}")]
     Store(E),
 }

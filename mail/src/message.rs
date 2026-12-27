@@ -393,8 +393,12 @@ pub enum NotADestination {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("Mail goes to a callsign, and {0:?} has an SSID")]
-pub struct NotACallsign(pub Recipient);
+pub enum NotSendable {
+    #[error("Mail goes to a callsign, and {0:?} has an SSID")]
+    NotACallsign(Recipient),
+    #[error("Mail cannot go to {0:?}, because no area can have that name")]
+    NoArea(Recipient),
+}
 
 impl Destination {
     pub fn parse(text: impl AsRef<[u8]>) -> Result<Self, NotADestination> {
@@ -406,11 +410,14 @@ impl Destination {
         Ok(Self::Station { to, at })
     }
 
-    pub fn may_be_sent(&self, kind: Type) -> Result<(), NotACallsign> {
+    pub fn may_be_sent(&self, kind: Type) -> Result<(), NotSendable> {
         let Self::Station { to, .. } = self else { return Ok(()) };
+        if !is_addressable(self) {
+            return Err(NotSendable::NoArea(to.clone()));
+        }
         match octets::parse::<station::Id>(to) {
             Some(address) if kind == Type::Personal && !to.is(address.operator().as_str()) => {
-                Err(NotACallsign(to.clone()))
+                Err(NotSendable::NotACallsign(to.clone()))
             }
             _ => Ok(()),
         }

@@ -205,6 +205,7 @@ message Verdict {
     bytes duplicate_bid = 4;
     NoGateway no_gateway = 5;
     bytes not_a_callsign = 6;
+    bytes no_area = 7;
   }
 }
 
