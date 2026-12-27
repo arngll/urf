@@ -16,7 +16,7 @@ use super::{arrives, bridge};
 use crate::codec::{self, TelnetStream};
 use testkit::messagesd::{TestStation, spawn_station};
 use testkit::stationd::Station;
-use urf::circuit::{Circuit, Close, Received, Terminal, pair};
+use urf::circuit::{Circuit, Close, Reason, Received, Terminal, pair};
 use urf::hangup::Watch;
 use urf::station;
 use urf::station::testing::{id, who};
@@ -220,7 +220,18 @@ async fn typing_before_a_hangup_reaches_a_program_whose_output_can_no_longer_be_
         assert_eq!(circuit.recv().await, data(b"b"));
         assert_eq!(circuit.recv().await, Received::Terminal(Terminal::LocalEcho(false)));
     }
-    assert_eq!(circuit.recv().await, Received::Closed(Close::normal()));
+    let broken = Close { reason: Reason::LinkFailure, detail: "broken pipe".to_owned() };
+    assert_eq!(circuit.recv().await, Received::Closed(broken));
+}
+
+#[tokio::test(start_paused = true)]
+async fn typing_reaches_a_program_whose_output_the_caller_does_not_take() {
+    let (mut caller, mut circuit, _bridge) = bridged_with_room(1, &[]).await;
+    circuit.send(Bytes::from_static(b"73")).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    caller.write_all(b"x").await.unwrap();
+    let typed = tokio::time::timeout(Duration::from_secs(60), circuit.recv()).await;
+    assert_eq!(typed.expect("what was typed"), data(b"x"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -318,23 +329,30 @@ impl AsyncWrite for Unwritable {
     }
 }
 
+async fn ends_as_a_broken_link_after_a_minute(caller: Unwritable, ours: Circuit, theirs: Circuit) {
+    let mut theirs = theirs;
+    let began = Instant::now();
+    bridge(TelnetStream::new(caller), ours, &std::sync::OnceLock::new(), pending()).await;
+    assert_eq!(began.elapsed().as_secs(), 60);
+    let broken = Close { reason: Reason::LinkFailure, detail: "broken pipe".to_owned() };
+    assert_eq!(theirs.recv().await, Received::Closed(broken));
+}
+
 async fn unwritable_ends_its_circuit(sent: Option<Terminal>) {
-    let (ours, mut theirs) = pair(8);
+    let (ours, theirs) = pair(8);
     match sent {
         Some(terminal) => theirs.sender().set_terminal(terminal).await.unwrap(),
         None => theirs.send(Bytes::from_static(b"lost")).await.unwrap(),
     }
-    let caller = Unwritable { typed: Vec::new() };
-    bridge(TelnetStream::new(caller), ours, &std::sync::OnceLock::new(), pending()).await;
-    assert_eq!(theirs.recv().await, Received::Closed(Close::normal()));
+    ends_as_a_broken_link_after_a_minute(Unwritable { typed: Vec::new() }, ours, theirs).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn data_the_caller_cannot_be_sent_ends_its_circuit() {
     unwritable_ends_its_circuit(None).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn binary_the_caller_cannot_be_asked_for_ends_its_circuit() {
     unwritable_ends_its_circuit(Some(Terminal::Binary(true))).await;
 }
@@ -342,9 +360,12 @@ async fn binary_the_caller_cannot_be_asked_for_ends_its_circuit() {
 #[tokio::test]
 async fn a_negotiation_the_caller_cannot_be_answered_ends_its_circuit() {
     let (ours, mut theirs) = pair(8);
-    let caller = Unwritable { typed: vec![IAC, WILL, SGA] };
+    let caller = Unwritable { typed: vec![b'a', IAC, WILL, SGA, b'b'] };
     bridge(TelnetStream::new(caller), ours, &std::sync::OnceLock::new(), pending()).await;
-    assert_eq!(theirs.recv().await, Received::Closed(Close::normal()));
+    assert_eq!(theirs.recv().await, data(b"a"));
+    assert_eq!(theirs.recv().await, data(b"b"));
+    let broken = Close { reason: Reason::LinkFailure, detail: "broken pipe".to_owned() };
+    assert_eq!(theirs.recv().await, Received::Closed(broken));
 }
 
 const UNCHECKED: &str = "The station cannot check who you are right now. Call again later.\r\n";

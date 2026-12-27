@@ -921,6 +921,24 @@ mod channel_adapter_tests {
         assert_eq!(theirs.recv().await, Received::Closed(Close::normal()));
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_relay_that_cannot_write_ends_after_a_minute_as_a_broken_link() {
+        use tokio::io::AsyncWriteExt;
+        let (ours, mut theirs) = pair(4);
+        let (near, mut far) = tokio::io::duplex(64);
+        theirs.send(Bytes::from_static(b"lost")).await.unwrap();
+        let relaying = tokio::spawn(relay(ours, tokio::io::join(near, Shut)));
+        let began = tokio::time::Instant::now();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        far.write_all(b"73").await.unwrap();
+        assert_eq!(theirs.recv().await, Received::Data(Bytes::from_static(b"73")));
+        let relayed = tokio::time::timeout(Duration::from_secs(600), relaying).await;
+        relayed.expect("the relay ends").unwrap();
+        assert_eq!(began.elapsed().as_secs(), 60);
+        let broken = Close { reason: Reason::LinkFailure, detail: "broken pipe".to_owned() };
+        assert_eq!(theirs.recv().await, Received::Closed(broken));
+    }
+
     struct Clearing(tokio::sync::oneshot::Receiver<()>);
 
     #[async_trait::async_trait]

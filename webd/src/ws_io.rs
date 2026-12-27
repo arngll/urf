@@ -120,7 +120,7 @@ mod tests {
     use tokio::sync::oneshot;
     use tokio::time::Instant;
     use tokio_tungstenite::tungstenite::Message as Sent;
-    use urf::circuit::Close;
+    use urf::circuit::{Close, Reason};
 
     use super::*;
 
@@ -186,6 +186,28 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_browser_is_told_that_its_websocket_closes_when_the_session_ends() {
+        let (ours, theirs) = urf::circuit::pair(4);
+        let (mut browser, over) = bridged(ours, 4096, pending()).await;
+        theirs.send(Bytes::from_static(b"73")).await.unwrap();
+        drop(theirs);
+        for expected in [Sent::Binary("73".into()), Sent::Close(None)] {
+            let shown = tokio::time::timeout(WITHIN, browser.next()).await.expect("a message");
+            assert_eq!(shown.unwrap().unwrap(), expected);
+        }
+        over.cancelled().await;
+    }
+
+    #[tokio::test]
+    async fn a_browser_closing_its_websocket_ends_its_circuit_as_normal() {
+        let (ours, mut theirs) = urf::circuit::pair(4);
+        let (mut browser, over) = bridged(ours, 4096, pending()).await;
+        browser.close(None).await.unwrap();
+        assert_eq!(theirs.recv().await, Received::Closed(Close::normal()));
+        over.cancelled().await;
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_browser_that_takes_nothing_is_given_up_a_minute_after_the_circuit_closes() {
         const ROOM: usize = 4096;
@@ -201,6 +223,7 @@ mod tests {
         assert_eq!(closed.elapsed().as_secs(), 60);
     }
 
+    const UNCLOSED: &str = "WebSocket protocol error: Connection reset without closing handshake";
     const LINES: [&str; 4] = ["1\r", "2\r", "3\r", "4\r"];
 
     struct TypedAhead {
@@ -230,11 +253,12 @@ mod tests {
         assert_eq!(began.elapsed().as_secs(), 60);
     }
 
-    async fn reads_every_line_and_the_close(circuit: &mut Circuit) {
+    async fn reads_every_line_and_a_link_failure(circuit: &mut Circuit, detail: &str) {
         for line in LINES {
             assert_eq!(circuit.recv().await, Received::Data(line.into()));
         }
-        assert_eq!(circuit.recv().await, Received::Closed(Close::normal()));
+        let close = Close { reason: Reason::LinkFailure, detail: detail.to_owned() };
+        assert_eq!(circuit.recv().await, Received::Closed(close));
     }
 
     #[tokio::test(start_paused = true)]
@@ -255,7 +279,7 @@ mod tests {
         drop(browser);
         hangs_up.cancel();
         tokio::time::sleep(Duration::from_secs(50)).await;
-        reads_every_line_and_the_close(&mut circuit).await;
+        reads_every_line_and_a_link_failure(&mut circuit, UNCLOSED).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -267,7 +291,7 @@ mod tests {
             circuit.send(Bytes::from_static(b"hi")).await.unwrap();
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        reads_every_line_and_the_close(&mut circuit).await;
+        reads_every_line_and_a_link_failure(&mut circuit, "IO error: broken pipe").await;
     }
 
     #[tokio::test(start_paused = true)]
