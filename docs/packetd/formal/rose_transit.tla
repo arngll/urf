@@ -1,791 +1,396 @@
 ---- MODULE rose_transit ----
-\* Transit switching at one ROSE node: a call from one neighbor for
-\* another node's address is switched onto a channel to a neighbor
-\* the routes name, and the two channels are paired until the call is
-\* cleared, a link goes or a neighbor restarts.  Matches src/rose.rs:
-\* on_neighbors_frame's held, paired and free branches, switch_call,
-\* call_on_switched, onward, ask_next, refuse, end_transit,
-\* link_lost, on_channel_zero and calls_lost.  The neighbors are Sides,
-\* each with a few channels; any may send anything on any channel while its link is up, any link may
-\* go down and come back, and any neighbor may restart its interface
-\* while its link is up, which clears every call on it as X.25 has a
-\* restart do.  This node's own calls are not modeled: they only make
-\* a channel busy, which a pairing does too.
+\* Calls switched through one ROSE node: how they are set up, routed
+\* among alternatives, cleared and lost.  A switched call is two calls,
+\* the one this node answered from the caller's neighbor and the one it
+\* placed to the next, each the other's user.  Matches rose.rs in
+\* packetd and the call machine it drives; the design is
+\* rose-x25-interfaces.md, "A switched call".  What passes between the
+\* two calls once both are up (data, interrupts, resets, RNR, and the
+\* clear that follows data still held) is in rose_transit_data.tla:
+\* neither needs the other's state, and the two together would multiply.
 \*
-\* A switched call not yet accepted has, on the side it was sent to,
-\* the alternatives the routes name after that neighbor, of which any
-\* subset may be left: those passed over, their links not to be had,
-\* are not tried.  Nor is one marked out of order: a neighbor whose
-\* link fails or cannot be placed is marked so (W2VY:
-\* the most preferred switch "that is not listed as Out of Order";
-\* forget_link, next_leg), until its link comes up or the period
-\* runs out (Unmark).  With none left a refusal there crosses to the
-\* caller as any clear does.  A network-level refusal where some are
-\* left, "No Path" or "Out of Order" (W2VY, "The ROSE X.25 Packet Switch", Routing), is
-\* confirmed and the call sent to an alternative with its link up and
-\* a free channel, the caller's pairing moved to it, while neither side
-\* has a clear out; only when none remains does the refusal cross to
-\* the caller, as any clear does.  With Retry FALSE every refusal
-\* crosses, as the code did before ukza-831.96.73, and
-\* rose_transit_unretried.cfg shows NetClearOnlyWhenNoAlternative
-\* fails.  A neighbor whose calls are lost before it accepts one has
-\* not established network-level communications, which W2VY's switch
-\* takes as the neighbor out of order: the call goes to an alternative
-\* the same way, and only when none can take it is the caller told.
-\* With RetryOnLoss FALSE the caller is told at once, as the code did
-\* before ukza-831.96.76, and rose_transit_lost_unretried.cfg shows
-\* LossTriesAnAlternative fails.
+\* The neighbors are Sides, each with N channels.  A neighbor may send
+\* any packet on any channel while its link is up, so nothing is assumed
+\* of it.  A link may go down and come back, and a neighbor may restart
+\* its interface, which clears every call on it.
 \*
-\* The channel a call was sent to is trying until the neighbor accepts
-\* or refuses it.  A CALL REQUEST there is a call collision (X.25, state
-\* p3): the call sent goes to an alternative, or its caller is cleared,
-\* and the neighbor's is taken.  A CALL REQUEST on a paired channel in
-\* any other state is not valid there: it is discarded, and both halves
-\* are cleared, but for one that has a clear out already.
+\* A channel is in one of the design's states.  Ready is a free channel,
+\* Asking is Awaiting Call Accepted, Held is Deferred Call Acceptance,
+\* Up is Data Transfer with Awaiting Reset Confirmation, and Clearing is
+\* Awaiting Clear Confirmation.
 \*
-\* On a free channel a CLEAR REQUEST is confirmed, and anything else but
-\* a CALL REQUEST, a CLEAR CONFIRMATION included, is answered with a
-\* CLEAR REQUEST and the channel held.
+\* A call placed for a caller has the alternatives the routes name after
+\* the neighbor asked, of which any subset may be left.  The next is one
+\* whose link is up with a channel free; the ones passed over are not
+\* tried again.  A neighbor marked out of order is one with no link to be
+\* had, since the mark goes when its link comes up, so here it is a
+\* neighbor that is down.  A route is any neighbor but the caller's own.
 \*
-\* A channel this node has sent a CLEAR REQUEST on is not free until
-\* the neighbor confirms it, or the confirmation would end whatever
-\* call was placed on the channel since.  A paired channel a clear has
-\* gone to, forwarded across the pairing or this node's refusal of the
-\* call come back on it, is clearing; a channel with a clear out and
-\* no pairing, a refusal or the other side of a pairing that ended
-\* with its clear out, is held, as Linux holds the half route.  X.25
-\* has a DCE awaiting a clear confirmation drop the rest, and this
-\* node drops everything else that arrives on either, a CALL REQUEST
-\* included, and sends no second clear on a channel that has one out;
-\* but a CLEAR REQUEST crossing this node's on a held channel ends the
-\* call there, nothing being sent, and the channel is crossed: the
-\* neighbor may never confirm the clear it was sent, and its CALL REQUEST
-\* there is taken.  Another CLEAR REQUEST on a crossed channel is
-\* confirmed as on a free one.  Anything else but a CLEAR CONFIRMATION
-\* clears a crossed channel again, which is rose_call.tla's Unfit and is
-\* taken for dropped here.  That is a neighbor with the
-\* confirms-collisions option.  Without it the channel is free as soon
-\* as the clears cross, and a confirmation that arrives afterwards is
-\* answered as on any free channel; the model has the option on.
-\* A neighbor may drop the clear on any channel, clearing or held, crossed
-\* or not, as a Linux node drops one for a call it no longer has; the
-\* channel is then unconfirmed, and stays so if its pairing ends and it is
-\* held.  T3 running out frees it, and the clear is not sent again
-\* (never_confirmed).  If the channel is paired the pairing ends: the
-\* partner, whose clear it was, is sent the CLEAR CONFIRMATION it waits
-\* for, or, when the clear refused a loop, is handled as when the refusal
-\* is confirmed.  T3 is taken to outlast the neighbor's reading of
-\* the clear, so it runs out only on an unconfirmed channel.  A
-\* confirmation that comes later still is one on a free channel or on
-\* the next call's, which a neighbor may send at any time.  A link
-\* delivers in order, so it comes before the neighbor accepts or refuses
-\* a call this node sent on the channel since, and it is dropped while
-\* the channel is trying (confirms_an_earlier_clear).  A channel
-\* held because its call was dropped unanswered has no clear out and no
-\* T3, and is not modeled.
+\* Two CALL REQUESTs that cross on one channel are settled by address.
+\* Below is the neighbors whose address sorts above this node's: there
+\* this node's call stands and the neighbor's is discarded.  From any
+\* other neighbor the call that arrives is taken, and the one placed goes
+\* to another channel, that neighbor's own first among them, or its caller
+\* is cleared.
 \*
-\* Left out are resets, interrupts and the numbers of Data packets.  The
-\* switch resets both halves of a call for a Data packet it may not
-\* pass, which ends no pairing, and drops a packet with no type.
+\* Every call has an identity, the calling address, callsigns and random
+\* number together.  One that arrives with the identity of a call
+\* placed from here that is not over has looped, and is refused.
 \*
-\* What is checked is safety: a pairing is symmetric, joins channels
-\* on two different neighbors, and never doubles a channel; a channel
-\* that is trying is paired, and one with alternatives left is trying,
-\* and they name neither end; every CLEAR REQUEST not yet answered is on a channel that is clearing or
-\* held, so none is paired again before its confirmation, and no
-\* channel has two out at once; a neighbor whose calls are lost, its
-\* link gone or its interface restarted, is left no pairing, and the
-\* step sends exactly one CLEAR REQUEST to each partner left unpaired
-\* that had none out and a CALL REQUEST for each call moved to an
-\* alternative; a pairing ends only when a CLEAR CONFIRMATION crosses
-\* it or is sent on it, a CALL REQUEST lands on it, its calls are
-\* lost, or T3 runs out on a loop's refusal; no CLEAR CONFIRMATION
-\* reaches the caller while its call is trying with no clear out there;
-\* and a network-level refusal, or a loss before CALL ACCEPTED,
-\* reaches the caller only when no alternative remains.  And liveness:
-\* once a CLEAR REQUEST is out on a paired channel, the pairing ends,
-\* and a held channel is freed, given only that a neighbor reads what it
-\* is sent.  A neighbor's CLEAR
-\* CONFIRMATION on a held or clearing channel is its answer, Answers;
-\* it sends none there otherwise.
+\* T1 and T3 may run out at any time, which allows more than the clocks
+\* do.  A confirmation later than T3 is one a neighbor may send on any
+\* channel.  A call T1 clears stays joined to its caller until its own
+\* clear is over, and only then is the caller told.
 \*
-\* The neighbors' answers do not count as events, so the count that
-\* bounds the state space bounds what the neighbors start, not what
-\* they must finish.  It bounds what waits for a link too: a start
-\* sends at most N packets to each neighbor and an answer only moves
-\* one, so no constraint on what waits cuts a behavior short.
+\* When a neighbor's calls are lost they are taken one at a time, and
+\* nothing else happens before the last (losing).
+\*
+\* Left out are calls to and from this node, which only make a channel
+\* busy; the option confirms-collisions, which concerns one channel and
+\* is in rose_call.tla; and the count of clears confirmed in a row.
 \*
 \* To check: tlc -deadlock -config rose_transit.cfg rose_transit
 
-EXTENDS Naturals, Sequences, FiniteSets
+EXTENDS Naturals, FiniteSets
 
 CONSTANTS
-    Sides,      \* the neighbors
-    N,          \* channels per neighbor
-    MaxEvents,  \* bound on what the neighbors and the links start
-    Retry,      \* whether a network-level refusal tries an alternative
-    RetryOnLoss, \* whether a call lost before acceptance tries one
-    ForwardsLoop
+    Sides,          \* the neighbors
+    N,              \* channels per neighbor
+    Below,          \* the neighbors whose address sorts above this node's
+    Ids,            \* the identities calls have
+    MaxEvents,      \* bound on what the neighbors and the links start
+    Retry,          \* whether a refusal by the network tries an alternative
+    RetryOnLoss,    \* whether a call lost before acceptance tries one
+    RefusesLoops,   \* whether a call that has looped is refused
+    TellsPartner    \* whether the end of one call clears the other
 
 ASSUME Cardinality(Sides) >= 2 /\ N >= 1 /\ MaxEvents >= 1
-ASSUME Retry \in BOOLEAN /\ RetryOnLoss \in BOOLEAN /\ ForwardsLoop \in BOOLEAN
+ASSUME Below \subseteq Sides /\ Ids \subseteq Nat \ {0}
+ASSUME {Retry, RetryOnLoss, RefusesLoops, TellsPartner} \subseteq BOOLEAN
 
 Chan == 1..N
 Key == [side: Sides, ch: Chan]
-Kinds == {"CallRequest", "CallAccepted", "Data", "ClearRequest",
-          "ClearConfirmation"}
-Packet == [ch: Chan, kind: Kinds]
-\* Not a Key: channel 0 is the restart channel.
+\* Not a Key: channel 0 carries no call.
 NoKey == [side |-> CHOOSE s \in Sides : TRUE, ch |-> 0]
+States == {"Ready", "Asking", "Held", "Up", "Clearing"}
+Causes == {"None", "NotObtainable", "OutOfOrder", "NetworkCongestion",
+           "LocalProcedure", "RemoteProcedure", "Other"}
+Kinds == {"CallRequest", "CallAccepted", "ClearRequest", "ClearConfirmation"}
+Happenings == {"Nothing", "CallRequest", "CallAccepted", "NetworkRefusal",
+               "ClearRequest", "ClearConfirmation", "Unfit", "Lost", "T1", "T3"}
 
 VARIABLES
-    pair,       \* each channel's partner, or NoKey
+    calls,      \* what is on each channel
     up,         \* whether each neighbor's link is up
-    out,        \* what has been sent to each neighbor, oldest first
-    clearing,   \* the paired channels a CLEAR REQUEST is out to
-    held,       \* the channels with a CLEAR REQUEST out and no pairing
-    crossed,
-    unconfirmed, \* the channels clearing or held whose CLEAR REQUEST the neighbor dropped
-    trying,     \* the channels a call was sent to and is not yet accepted on
-    alts,       \* each channel's alternatives left, while its call is not yet accepted
-    lost,       \* the neighbor whose calls this step lost, or "none": a ghost
-    refused,    \* the channel whose network-level refusal this step sent back, or NoKey: a ghost
-    marked,     \* the neighbors marked out of order
-    looped,
-    landed,
-    crossing,
+    losing,     \* the channels whose loss is still to be handled
+    sent,       \* the packets this step sent: a ghost
+    did,        \* what this step handled, and on which channel: a ghost
     events
 
-vars == <<pair, up, out, clearing, held, crossed, unconfirmed, trying, alts, lost, refused, marked, looped, landed, crossing, events>>
+vars == <<calls, up, losing, sent, did, events>>
+
+\* `other` is the call this one is joined to, `alts` the alternatives
+\* left, and `id` the identity of a call placed from here, 0 for any other.
+OnChannel == [st: States, other: Key \cup {NoKey}, alts: SUBSET Sides, id: Ids \cup {0}]
+Free == [st |-> "Ready", other |-> NoKey, alts |-> {}, id |-> 0]
 
 TypeOK ==
-    /\ pair \in [Key -> Key \cup {NoKey}]
+    /\ calls \in [Key -> OnChannel]
     /\ up \in [Sides -> BOOLEAN]
-    /\ out \in [Sides -> Seq(Packet)]
-    /\ clearing \subseteq Key
-    /\ held \subseteq Key
-    /\ crossed \subseteq held
-    /\ unconfirmed \subseteq clearing \cup held
-    /\ trying \subseteq Key
-    /\ alts \in [Key -> SUBSET Sides]
-    /\ lost \in Sides \cup {"none"}
-    /\ refused \in Key \cup {NoKey}
-    /\ marked \subseteq Sides
-    /\ looped \subseteq Key
-    /\ landed \in Key \cup {NoKey}
-    /\ crossing \in {"None", "OutOfOrder"}
+    /\ losing \subseteq Key
+    /\ sent \subseteq [on: Key, kind: Kinds, cause: Causes]
+    /\ did \in [what: Happenings, on: Key \cup {NoKey}]
     /\ events \in 0..MaxEvents
 
 KeyOf(s, ch) == [side |-> s, ch |-> ch]
-Paired(k) == pair[k] # NoKey
-Free(s) == {ch \in Chan : ~Paired(KeyOf(s, ch)) /\ KeyOf(s, ch) \notin held}
-Sent(s, ch, kind) ==
-    out' = [out EXCEPT ![s] = Append(@, [ch |-> ch, kind |-> kind])]
-\* The CLEAR REQUESTs out to s on channel ch.
-ClearsOut(s, ch) ==
-    {i \in 1..Len(out[s]) : out[s][i] = [ch |-> ch, kind |-> "ClearRequest"]}
+Joined(c, k) == c[k].other # NoKey
+To(k, kind) == [on |-> k, kind |-> kind, cause |-> "None"]
+ClearTo(k, cause) == [on |-> k, kind |-> "ClearRequest", cause |-> cause]
 
-Unpair(k) == [pair EXCEPT ![k] = NoKey, ![pair[k]] = NoKey]
-
-\* The pairing of k is over: both sides are free, but a partner a
-\* clear is out to is held until it is confirmed (end_transit), and
-\* neither side has alternatives left.
-EndPairing(k) ==
-    /\ pair' = Unpair(k)
-    /\ clearing' = clearing \ {k, pair[k]}
-    /\ held' = IF pair[k] \in clearing THEN held \cup {pair[k]} ELSE held
-    /\ trying' = trying \ {k, pair[k]}
-    /\ alts' = [alts EXCEPT ![k] = {}, ![pair[k]] = {}]
-    /\ looped' = looped \ {k, pair[k]}
-
-\* A switched call not yet accepted with alternatives left on k.
-Pending(k) == alts[k] # {}
-
-\* Whether a call could go to neighbor t now: its link is up and it is
-\* not marked out of order (next_leg).
-Open(t) == up[t] /\ t \notin marked
-
-\* The alternatives channel k could go to now: a neighbor
-\* left to it that is open with a channel free (next_leg).
-Reachable(k) == {t \in alts[k] : Open(t) /\ Free(t) # {}}
+\* The channels of neighbor t a call could go to now (next_leg).
+FreeOn(c, t) == IF up[t] THEN {k \in Key : k.side = t /\ c[k].st = "Ready"} ELSE {}
+Open(c, from) == {t \in from : FreeOn(c, t) # {}}
 
 Init ==
-    /\ pair = [k \in Key |-> NoKey]
+    /\ calls = [k \in Key |-> Free]
     /\ up = [s \in Sides |-> TRUE]
-    /\ out = [s \in Sides |-> <<>>]
-    /\ clearing = {}
-    /\ held = {}
-    /\ crossed = {}
-    /\ unconfirmed = {}
-    /\ trying = {}
-    /\ alts = [k \in Key |-> {}]
-    /\ lost = "none"
-    /\ refused = NoKey
-    /\ marked = {}
-    /\ looped = {}
-    /\ landed = NoKey
-    /\ crossing = "None"
+    /\ losing = {}
+    /\ sent = {}
+    /\ did = [what |-> "Nothing", on |-> NoKey]
     /\ events = 0
 
-\* --- what a neighbor sends -------------------------------------
+\* --- what becomes of the two calls ------------------------------------
+\*
+\* Each of these gives the possible outcomes of one thing: the calls after
+\* it and the packets it sent.
 
-\* A CALL REQUEST on a free channel, switched: a free channel on
-\* another neighbor, whose link is up (one open_link places counts as
-\* LinkUp first; one it cannot place is passed over, and none left is
-\* Refuse's out of order), the two paired, the request sent on, and
-\* the channel there trying, with the alternatives left after it.
-Switch(s, ch, t, ch2) ==
-    LET k2 == KeyOf(t, ch2) IN
-    /\ t # s
-    /\ up[t]
-    /\ ch \in Free(s)
-    /\ ch2 \in Free(t)
-    /\ pair' = [pair EXCEPT ![KeyOf(s, ch)] = k2, ![k2] = KeyOf(s, ch)]
-    /\ Sent(t, ch2, "CallRequest")
-    /\ trying' = trying \cup {k2}
-    /\ \E rest \in SUBSET (Sides \ {s, t}) : alts' = [alts EXCEPT ![k2] = rest]
-    /\ UNCHANGED <<up, clearing, held, looped>>
+Outcome(c, p) == [calls |-> c, sent |-> p]
 
-\* A CALL REQUEST on a free channel, refused: no route, a call
-\* looping back, no link to be had, or no free channel; or a packet
-\* for no call, a CLEAR CONFIRMATION included, cleared as not valid on a
-\* free channel (drive_channel).  The channel is held until the
-\* refusal is confirmed.
-Refuse(s, ch) ==
-    /\ ch \in Free(s)
-    /\ Sent(s, ch, "ClearRequest")
-    /\ held' = held \cup {KeyOf(s, ch)}
-    /\ UNCHANGED <<pair, up, clearing, trying, alts, looped>>
+ToClear == [st |-> "Clearing", other |-> NoKey, alts |-> {}, id |-> 0]
 
-\* The very call a pairing was made for, back on one of its channels
-\* with no clear out: a loop, refused not obtainable with the pairing
-\* kept (Linux rose_same_call); the channel is clearing.
-LoopOnPaired(s, ch) ==
-    LET k == KeyOf(s, ch) IN
-    /\ Paired(k)
-    /\ k \notin clearing
-    /\ Sent(s, ch, "ClearRequest")
-    /\ clearing' = clearing \cup {k}
-    /\ looped' = looped \cup {k}
-    /\ UNCHANGED <<pair, up, held, trying, alts>>
+\* The call on k is over and leaves `left` on its channel; the call it was
+\* joined to is cleared for `cause`, unless its own clear is out.
+EndsAs(c, k, left, cause) ==
+    LET o == c[k].other
+        alone == [c EXCEPT ![k] = left]
+    IN IF o = NoKey \/ ~TellsPartner
+         THEN Outcome(IF o = NoKey THEN alone ELSE [alone EXCEPT ![o].other = NoKey], {})
+       ELSE Outcome([alone EXCEPT ![o] = ToClear],
+                    IF c[o].st = "Clearing" THEN {} ELSE {ClearTo(o, cause)})
 
-DeadLeg(k, retry, o) ==
-    LET c == pair[k] IN
-    IF retry /\ Pending(k) /\ c \notin clearing /\ Reachable(k) # {}
-      THEN \E t \in Reachable(k), ch2 \in Chan :
-             LET k2 == KeyOf(t, ch2) IN
-             /\ ch2 \in Free(t)
-             /\ pair' = [pair EXCEPT ![k] = NoKey, ![c] = k2, ![k2] = c]
-             /\ out' = [o EXCEPT ![t] = Append(@, [ch |-> ch2, kind |-> "CallRequest"])]
-             /\ trying' = (trying \ {k}) \cup {k2}
-             /\ \E rest \in SUBSET (alts[k] \ {t}) :
-                  alts' = [alts EXCEPT ![k] = {}, ![k2] = rest]
-             /\ clearing' = clearing \ {k}
-             /\ looped' = looped \ {k}
-             /\ UNCHANGED held
-      ELSE /\ pair' = Unpair(k)
-           /\ clearing' = clearing \ {k, c}
-           /\ looped' = looped \ {k, c}
-           /\ held' = held \cup {c}
-           /\ out' = IF c \in clearing THEN o
-                     ELSE [o EXCEPT ![c.side] = Append(@, [ch |-> c.ch, kind |-> "ClearRequest"])]
-           /\ trying' = trying \ {k, c}
-           /\ alts' = [alts EXCEPT ![k] = {}, ![c] = {}]
+\* A packet that does not fit the state of k, with no call or with one:
+\* CLEAR REQUEST there, and the other call cleared as well.
+Fault(c, k) ==
+    LET over == EndsAs(c, k, ToClear, "RemoteProcedure")
+    IN Outcome(over.calls, over.sent \cup {ClearTo(k, "LocalProcedure")})
 
-\* Both halves of a pairing cleared and held, the partner told nothing
-\* more when a clear is out to it already (clear_switched_for).
-ClearBoth(k) ==
-    LET c == pair[k]
-        told == IF c \in clearing THEN {k} ELSE {k, c}
-    IN
-    /\ pair' = Unpair(k)
-    /\ clearing' = clearing \ {k, c}
-    /\ looped' = looped \ {k, c}
-    /\ held' = held \cup {k, c}
-    /\ trying' = trying \ {k, c}
-    /\ alts' = [alts EXCEPT ![k] = {}, ![c] = {}]
-    /\ out' = [t \in Sides |->
-                 IF \E h \in told : h.side = t
-                   THEN LET p == CHOOSE q \in told : q.side = t
-                        IN Append(out[t], [ch |-> p.ch, kind |-> "ClearRequest"])
-                   ELSE out[t]]
+\* The call asked for on k is asked for again of a neighbor among `from`
+\* with a channel free, and k is free: every way that can go
+\* (redirect_to_next).
+MovedAmong(c, k, from) ==
+    {Outcome([c EXCEPT ![k] = Free,
+                       ![to] = [st |-> "Asking", other |-> c[k].other,
+                                alts |-> rest, id |-> c[k].id],
+                       ![c[k].other].other = to],
+             {To(to, "CallRequest")}) :
+        <<to, rest>> \in {<<to, rest>> \in
+                            (UNION {FreeOn(c, t) : t \in from}) \X (SUBSET c[k].alts) :
+                          to.side \notin rest}}
 
-\* Any other CALL REQUEST on a paired channel no clear is out on.  On
-\* the channel a call was sent to and is not yet accepted on, the two
-\* calls collide: the pairing is over there, and the request is a new
-\* call, the next step's Switch or Refuse.  On any other it is
-\* discarded, and both halves are cleared (invalid_call_on_switched).
-CallOnPaired(s, ch) ==
-    LET k == KeyOf(s, ch) IN
-    /\ Paired(k)
-    /\ k \notin clearing
-    /\ IF k \in trying THEN DeadLeg(k, RetryOnLoss, out) ELSE ClearBoth(k)
-    /\ UNCHANGED up
+\* A CALL REQUEST with identity i on the free channel k: refused for a
+\* loop; refused because no route reaches the address, or none can take
+\* the call; or switched (on_call_request, switch_call).
+NewCall(c, k, i) ==
+    LET refused(cause) == Outcome([c EXCEPT ![k] = ToClear], {ClearTo(k, cause)})
+        beyond == Sides \ {k.side}
+    IN IF RefusesLoops /\ \E j \in Key : c[j].id = i
+         THEN {refused("NotObtainable")}
+       ELSE {refused(cause) : cause \in {"NotObtainable", "OutOfOrder", "NetworkCongestion"}}
+            \cup
+            {Outcome([c EXCEPT ![k] = [st |-> "Held", other |-> to, alts |-> {}, id |-> 0],
+                               ![to] = [st |-> "Asking", other |-> k, alts |-> rest, id |-> i]],
+                     {To(to, "CallRequest")}) :
+                <<to, rest>> \in {<<to, rest>> \in
+                                    (UNION {FreeOn(c, t) : t \in beyond}) \X (SUBSET beyond) :
+                                  to.side \notin rest}}
 
-\* Anything else on a paired channel goes to the partner under its
-\* channel, but a second clear for a partner with one out; a CLEAR
-\* REQUEST makes the partner clearing, and a CLEAR CONFIRMATION ends
-\* the pairing as it goes, but one on a channel that is trying.  CALL ACCEPTED, or a clear this node does
-\* not try an alternative on, ends the trying (onward).
-Forward(s, ch, kind) ==
-    LET k == KeyOf(s, ch) IN
-    /\ Paired(k)
-    /\ kind # "CallRequest"
-    /\ ~(kind = "ClearRequest" /\ pair[k] \in clearing)
-    /\ ~(kind = "ClearConfirmation" /\ k \in clearing \cup trying)
-    /\ Sent(pair[k].side, pair[k].ch, kind)
-    /\ IF kind = "ClearConfirmation"
-         THEN EndPairing(k)
-         ELSE /\ pair' = pair
-              /\ held' = held
-              /\ looped' = looped
-              /\ clearing' = IF kind = "ClearRequest"
-                               THEN clearing \cup {pair[k]}
-                               ELSE clearing
-              /\ trying' = IF kind \in {"CallAccepted", "ClearRequest"}
-                             THEN trying \ {k}
-                             ELSE trying
-              /\ alts' = IF kind \in {"CallAccepted", "ClearRequest"}
-                           THEN [alts EXCEPT ![k] = {}]
-                           ELSE alts
-    /\ UNCHANGED up
+\* The neighbor calls on the channel of a call placed to it
+\* (on_call_collision).
+Collision(c, k, i) ==
+    LET from == c[k].alts \cup {k.side}
+        settled == IF Open(c, from) # {}
+                     THEN MovedAmong(c, k, from)
+                     ELSE {EndsAs(c, k, Free, "NetworkCongestion")}
+    IN IF k.side \in Below
+         THEN {Outcome(c, {})}
+       ELSE UNION {{Outcome(new.calls, first.sent \cup new.sent) :
+                       new \in NewCall(first.calls, k, i)} : first \in settled}
 
-\* A network-level refusal on a channel with alternatives left, neither
-\* side of the pairing having a clear out: confirmed, and the call sent
-\* on to an alternative that can take it, the caller's pairing moved to
-\* that channel, which is given the alternatives after it
-\* (cause_to_pass_on, ask_next); with
-\* none, or with Retry FALSE, it crosses to the caller as any clear
-\* does, and the step names the channel it came on.
-NetRefusal(s, ch) ==
-    LET k == KeyOf(s, ch)
-        c == pair[k]
-    IN
-    /\ Pending(k)
-    /\ k \notin clearing
-    /\ c \notin clearing
-    /\ UNCHANGED marked
-    /\ IF Retry /\ Reachable(k) # {}
-         THEN \E t \in Reachable(k), ch2 \in Chan :
-                LET k2 == KeyOf(t, ch2) IN
-                /\ ch2 \in Free(t)
-                /\ pair' = [pair EXCEPT ![k] = NoKey, ![c] = k2, ![k2] = c]
-                /\ out' = [out EXCEPT
-                             ![s] = Append(@, [ch |-> ch, kind |-> "ClearConfirmation"]),
-                             ![t] = Append(@, [ch |-> ch2, kind |-> "CallRequest"])]
-                /\ trying' = (trying \ {k}) \cup {k2}
-                /\ \E rest \in SUBSET (alts[k] \ {t}) :
-                     alts' = [alts EXCEPT ![k] = {}, ![k2] = rest]
-                /\ refused' = NoKey
-                /\ crossing' = "None"
-                /\ UNCHANGED <<up, clearing, held, looped>>
-         ELSE /\ Forward(s, ch, "ClearRequest")
-              /\ refused' = k
-              /\ crossing' = "OutOfOrder"
+\* --- the table, for a call request, its answers and its clears --------
 
-\* A CLEAR REQUEST for a free channel is confirmed, and the channel
-\* stays free; or it is dropped, which the code does with one that
-\* follows two it has confirmed there, so that a neighbor that answers
-\* each confirmation with a clear is not answered for ever
-\* (repeats_a_clear).  The model does not count them.
-ClearOnFree(s, ch) ==
-    /\ ch \in Free(s)
-    /\ Sent(s, ch, "ClearConfirmation") \/ UNCHANGED out
-    /\ UNCHANGED <<pair, up, clearing, held, trying, alts, looped>>
+OnCallRequest(c, k, i) ==
+    CASE c[k].st = "Ready" -> NewCall(c, k, i)
+      [] c[k].st = "Asking" -> Collision(c, k, i)
+      [] c[k].st \in {"Held", "Up"} -> {Fault(c, k)}
+      [] c[k].st = "Clearing" -> {Outcome(c, {})}
 
-Crosses(s, ch) ==
-    LET k == KeyOf(s, ch) IN
-    /\ k \in held \ crossed
-    /\ crossed' = crossed \cup {k}
-    /\ UNCHANGED <<pair, up, out, clearing, held, trying, alts, looped>>
+OnCallAccepted(c, k) ==
+    CASE c[k].st = "Asking" ->
+           {Outcome([c EXCEPT ![k] = [@ EXCEPT !.st = "Up", !.alts = {}],
+                              ![c[k].other].st = "Up"],
+                    {To(c[k].other, "CallAccepted")})}
+      [] c[k].st \in {"Ready", "Held", "Up"} -> {Fault(c, k)}
+      [] c[k].st = "Clearing" -> {Outcome(c, {})}
 
-\* Another CLEAR REQUEST where the clears crossed is confirmed; one that
-\* is dropped, as on a free channel, is Ignored.
-ClearOnCrossed(s, ch) ==
-    /\ KeyOf(s, ch) \in crossed
-    /\ Sent(s, ch, "ClearConfirmation")
-    /\ UNCHANGED <<pair, up, clearing, held, trying, alts, looped>>
+Confirmed(k, outcome) ==
+    Outcome(outcome.calls, outcome.sent \cup {To(k, "ClearConfirmation")})
 
-CallOnCrossed(s, ch) ==
-    LET k == KeyOf(s, ch) IN
-    /\ k \in crossed
-    /\ ClearsOut(s, ch) = {}
-    /\ held' = held \ {k}
-    /\ crossed' = crossed \ {k}
-    /\ unconfirmed' = unconfirmed \ {k}
-    /\ UNCHANGED <<pair, up, out, clearing, trying, alts, looped>>
+\* This node's clear is over: confirmed, crossed, or T3 ran out.  A call
+\* T1 cleared tells its caller now.
+ClearIsOver(c, k) == EndsAs(c, k, Free, "RemoteProcedure")
 
-\* What arrives on a held channel, or a CALL REQUEST or a second
-\* CLEAR REQUEST on a clearing one, is dropped, and so is a CLEAR
-\* CONFIRMATION on one that is trying with no clear out.  That second
-\* clear is the neighbor's refusal all the same, and ends the trying there.
-Ignored(s, ch, kind) ==
-    LET k == KeyOf(s, ch) IN
-    /\ \/ /\ k \in held
-          /\ kind # "ClearConfirmation"
-          /\ kind = "ClearRequest" => k \in crossed
-          /\ kind = "CallRequest" => k \notin crossed
-       \/ k \in clearing /\ kind = "CallRequest"
-       \/ k \in trying \ clearing /\ kind = "ClearConfirmation"
-       \/ Paired(k) /\ pair[k] \in clearing /\ kind = "ClearRequest"
-    /\ IF Paired(k) /\ kind = "ClearRequest"
-         THEN trying' = trying \ {k} /\ alts' = [alts EXCEPT ![k] = {}]
-         ELSE UNCHANGED <<trying, alts>>
-    /\ UNCHANGED <<pair, up, out, clearing, held, looped>>
+\* A CLEAR REQUEST for a cause that is not the network's.
+OnClearRequest(c, k) ==
+    IF c[k].st = "Clearing"
+      THEN {ClearIsOver(c, k)}
+      ELSE {Confirmed(k, EndsAs(c, k, Free, "Other"))}
 
-\* --- the links ----------------------------------------------------
+\* A CLEAR REQUEST not obtainable or out of order on the channel of a
+\* call not yet accepted (cause_to_pass_on).
+OnNetworkRefusal(c, k) ==
+    IF Retry /\ Open(c, c[k].alts) # {}
+      THEN {Confirmed(k, moved) : moved \in MovedAmong(c, k, c[k].alts)}
+      ELSE {Confirmed(k, EndsAs(c, k, Free, "OutOfOrder"))}
 
-RECURSIVE Packets(_, _)
-Packets(S, kind) ==
-    IF S = {} THEN <<>>
-    ELSE LET p == CHOOSE p \in S : TRUE
-         IN Append(Packets(S \ {p}, kind), [ch |-> p.ch, kind |-> kind])
+OnClearConfirmation(c, k) ==
+    IF c[k].st = "Clearing" THEN {ClearIsOver(c, k)} ELSE {Fault(c, k)}
 
-\* The calls on s not yet accepted, neither side with a clear out,
-\* which try an alternative when the calls on s are lost.
-Retriable(s) ==
-    IF RetryOnLoss
-      THEN {k \in Key : k.side = s /\ Pending(k) /\ k \notin clearing
-                                   /\ pair[k] \notin clearing}
-      ELSE {}
+\* Any other packet: DATA, a reset, a type this node does not know.  In
+\* Data Transfer it is taken or resets the call, and ends nothing.
+OnUnfit(c, k) ==
+    IF c[k].st \in {"Up", "Clearing"} THEN {Outcome(c, {})} ELSE {Fault(c, k)}
 
-\* Every call on neighbor s is over: what waited for it is dropped
-\* with what was held on it, and every pairing on it ends.  A call not
-\* yet accepted goes to an alternative that can take it, a channel
-\* there for each (moved, to), the caller's pairing moved to it and the
-\* CALL REQUEST sent (calls_lost, ask_next); one that cannot
-\* is left only when every channel its alternatives have free went to
-\* another.  The partner of each other call is held, told the call is
-\* out of order unless a clear is out to it already.
+\* The call on k is lost with its neighbor's link or its interface
+\* (call_lost).
+OnLoss(c, k) ==
+    IF c[k].st = "Asking" /\ RetryOnLoss /\ Open(c, c[k].alts) # {}
+      THEN MovedAmong(c, k, c[k].alts)
+      ELSE {EndsAs(c, k, Free, "OutOfOrder")}
+
+\* --- the steps --------------------------------------------------------
+
+Becomes(outcomes, what, k) ==
+    /\ \E outcome \in outcomes : calls' = outcome.calls /\ sent' = outcome.sent
+    /\ did' = [what |-> what, on |-> k]
+
+Receives(k) ==
+    \/ \E i \in Ids : Becomes(OnCallRequest(calls, k, i), "CallRequest", k)
+    \/ Becomes(OnCallAccepted(calls, k), "CallAccepted", k)
+    \/ Becomes(OnClearRequest(calls, k), "ClearRequest", k)
+    \/ /\ calls[k].st = "Asking"
+       /\ Becomes(OnNetworkRefusal(calls, k), "NetworkRefusal", k)
+    \/ Becomes(OnClearConfirmation(calls, k), "ClearConfirmation", k)
+    \/ Becomes(OnUnfit(calls, k), "Unfit", k)
+
+Quiet ==
+    /\ sent' = {}
+    /\ did' = [what |-> "Nothing", on |-> NoKey]
+
 CallsLost(s) ==
-    LET gone == {k \in Key : k.side = s /\ Paired(k)}
-    IN \E moved \in SUBSET Retriable(s) :
-       \E to \in [moved -> Key], rest \in [moved -> SUBSET Sides] :
-       LET partners == {pair[k] : k \in gone \ moved}
-           callers == {pair[k] : k \in moved}
-           asked == {to[k] : k \in moved}
-           Mover(c) == CHOOSE k \in moved : pair[k] = c
-           Asker(n) == CHOOSE k \in moved : to[k] = n
-       IN /\ \A k \in moved :
-               /\ to[k].side \in alts[k]
-               /\ Open(to[k].side)
-               /\ to[k].ch \in Free(to[k].side)
-               /\ rest[k] \subseteq alts[k] \ {to[k].side}
-          /\ \A j, k \in moved : j # k => to[j] # to[k]
-          /\ \A k \in Retriable(s) \ moved :
-               \A t \in alts[k] : Open(t) => Free(t) \subseteq {n.ch : n \in {m \in asked : m.side = t}}
-          /\ pair' = [k \in Key |->
-                        CASE k \in gone \cup partners -> NoKey
-                          [] k \in callers -> to[Mover(k)]
-                          [] k \in asked -> pair[Asker(k)]
-                          [] OTHER -> pair[k]]
-          /\ clearing' = clearing \ (gone \cup partners)
-          /\ looped' = looped \ (gone \cup partners)
-          /\ held' = {k \in held : k.side # s} \cup partners
-          /\ crossed' = {k \in crossed : k.side # s}
-          /\ unconfirmed' = {k \in unconfirmed : k.side # s}
-          /\ out' = [t \in Sides |->
-                       IF t = s THEN <<>>
-                       ELSE out[t] \o Packets({p \in partners \ clearing : p.side = t}, "ClearRequest")
-                                   \o Packets({n \in asked : n.side = t}, "CallRequest")]
-          /\ trying' = (trying \ (gone \cup partners)) \cup asked
-          /\ alts' = [k \in Key |->
-                        CASE k \in gone \cup partners -> {}
-                          [] k \in asked -> rest[Asker(k)]
-                          [] OTHER -> alts[k]]
-          /\ lost' = s
+    /\ losing' = {k \in Key : k.side = s /\ calls[k].st # "Ready"}
+    /\ UNCHANGED calls
+    /\ Quiet
 
-\* A neighbor's link goes, and every call on it with it.
-LinkDown(s) ==
-    /\ up[s]
-    /\ up' = [up EXCEPT ![s] = FALSE]
-    /\ CallsLost(s)
+LinkDown(s) == up[s] /\ up' = [up EXCEPT ![s] = FALSE] /\ CallsLost(s)
+NeighborRestart(s) == up[s] /\ UNCHANGED up /\ CallsLost(s)
+LinkUp(s) == ~up[s] /\ up' = [up EXCEPT ![s] = TRUE] /\ UNCHANGED <<calls, losing>> /\ Quiet
 
-\* A neighbor restarts its live interface, which clears every call on
-\* it as X.25 has a restart do.  The neighbor ignores what it was sent
-\* before it has our confirmation, as X.25 has a DTE awaiting one do,
-\* so what waited for it counts as dropped.  A restart that answers or
-\* crosses ours on a link just up is not this: no call is on it yet.
-NeighborRestart(s) ==
-    /\ up[s]
-    /\ UNCHANGED up
-    /\ CallsLost(s)
-
-\* A link that comes up clears the neighbor's mark (neighbor_of,
-\* poll_links).
-LinkUp(s) ==
-    /\ ~up[s]
-    /\ up' = [up EXCEPT ![s] = TRUE]
-    /\ marked' = marked \ {s}
-    /\ UNCHANGED <<pair, out, clearing, held, crossed, unconfirmed, trying, alts, looped>>
-
-\* The period a neighbor is marked out of order for runs out.
-Unmark(s) ==
-    /\ s \in marked
-    /\ marked' = marked \ {s}
-    /\ UNCHANGED <<pair, up, out, clearing, held, crossed, unconfirmed, trying, alts, looped>>
-
-\* --- what a neighbor does with what it is sent -------------------
-
-\* A neighbor answers a CLEAR REQUEST at the head of what it was sent
-\* with a CLEAR CONFIRMATION on that channel, which this node handles
-\* as it handles any: forwarded across the pairing, ending it, or
-\* freeing a held channel.
-Answers(s) ==
-    /\ up[s]
-    /\ Len(out[s]) > 0
-    /\ Head(out[s]).kind = "ClearRequest"
-    /\ LET ch == Head(out[s]).ch
-           k == KeyOf(s, ch)
-       IN IF Paired(k) /\ k \in looped /\ ~ForwardsLoop
-            THEN DeadLeg(k, Retry, [out EXCEPT ![s] = Tail(@)])
-          ELSE IF Paired(k)
-            THEN /\ out' = [out EXCEPT
-                              ![s] = Tail(@),
-                              ![pair[k].side] = Append(@, [ch |-> pair[k].ch,
-                                                            kind |-> "ClearConfirmation"])]
-                 /\ EndPairing(k)
-            ELSE /\ out' = [out EXCEPT ![s] = Tail(@)]
-                 /\ held' = held \ {k}
-                 /\ UNCHANGED <<pair, clearing, trying, alts, looped>>
-    /\ crossed' = crossed \ {KeyOf(s, Head(out[s]).ch)}
-    /\ UNCHANGED <<up, unconfirmed, marked, events>>
-    /\ lost' = "none"
-    /\ refused' = NoKey
-    /\ landed' = NoKey
-    /\ crossing' = "None"
-
-\* A neighbor reads anything else it was sent.
-Reads(s) ==
-    /\ up[s]
-    /\ Len(out[s]) > 0
-    /\ Head(out[s]).kind # "ClearRequest"
-    /\ out' = [out EXCEPT ![s] = Tail(@)]
-    /\ UNCHANGED <<pair, up, clearing, held, crossed, unconfirmed, trying, alts, marked, looped, events>>
-    /\ lost' = "none"
-    /\ refused' = NoKey
-    /\ landed' = NoKey
-    /\ crossing' = "None"
-
-\* A neighbor drops the CLEAR REQUEST for a clearing or held channel and
-\* never confirms it.
-Swallows(s) ==
-    /\ up[s]
-    /\ Len(out[s]) > 0
-    /\ Head(out[s]).kind = "ClearRequest"
-    /\ KeyOf(s, Head(out[s]).ch) \in clearing \cup held
-    /\ unconfirmed' = unconfirmed \cup {KeyOf(s, Head(out[s]).ch)}
-    /\ out' = [out EXCEPT ![s] = Tail(@)]
-    /\ UNCHANGED <<pair, up, clearing, held, crossed, trying, alts, marked, looped, events>>
-    /\ lost' = "none"
-    /\ refused' = NoKey
-    /\ landed' = NoKey
-    /\ crossing' = "None"
-
-\* T3 runs out on a channel whose clear the neighbor dropped: the channel
-\* is free, and that neighbor is sent nothing.  A pairing on it ends: the
-\* partner is sent the confirmation of the clear it asked for, or, when
-\* the clear refused a loop, the leg is dead (never_confirmed).
-T3Expires(k) ==
-    /\ k \in unconfirmed
-    /\ crossed' = crossed \ {k}
-    /\ unconfirmed' = unconfirmed \ {k}
-    /\ IF k \in looped
-         THEN DeadLeg(k, Retry, out)
-       ELSE IF Paired(k)
-         THEN /\ Sent(pair[k].side, pair[k].ch, "ClearConfirmation")
-              /\ EndPairing(k)
-         ELSE /\ held' = held \ {k}
-              /\ UNCHANGED <<pair, out, clearing, trying, alts, looped>>
-    /\ UNCHANGED <<up, marked, events>>
-    /\ lost' = "none"
-    /\ refused' = NoKey
-    /\ landed' = NoKey
-    /\ crossing' = "None"
-
-\* --- the whole ------------------------------------------------------
-
-\* A neighbor sends only over its link, which is up: the code adopts a
-\* neighbor's link with the first frame off it (neighbor_of).
 Starts ==
+    /\ losing = {}
     /\ events < MaxEvents
     /\ events' = events + 1
-    /\ \/ \E s \in Sides: /\ LinkDown(s) /\ refused' = NoKey /\ landed' = NoKey
-                             /\ crossing' = "None"
-                             /\ \E m \in BOOLEAN : marked' = IF m THEN marked \cup {s} ELSE marked
-       \/ \E s \in Sides: NeighborRestart(s) /\ refused' = NoKey
-                                /\ UNCHANGED marked /\ landed' = NoKey /\ crossing' = "None"
-       \/ /\ lost' = "none"
-          /\ \/ \E s \in Sides, ch \in Chan:
-                  /\ up[s]
-                  /\ \/ NetRefusal(s, ch) /\ landed' = NoKey /\ UNCHANGED <<crossed, unconfirmed>>
-                     \/ /\ refused' = NoKey /\ landed' = NoKey /\ crossing' = "None"
-                        /\ Refuse(s, ch)
-                        /\ UNCHANGED <<crossed, unconfirmed>>
-                        /\ \E t \in Sides \ {s}, m \in BOOLEAN :
-                             marked' = IF m THEN marked \cup {t} ELSE marked
-                     \/ /\ refused' = NoKey
-                        /\ crossing' = "None"
-                        /\ UNCHANGED marked
-                        /\ \/ CallOnPaired(s, ch) /\ landed' = KeyOf(s, ch)
-                              /\ UNCHANGED <<crossed, unconfirmed>>
-                           \/ Crosses(s, ch) /\ landed' = NoKey /\ UNCHANGED unconfirmed
-                           \/ CallOnCrossed(s, ch) /\ landed' = NoKey
-                           \/ /\ landed' = NoKey
-                              /\ UNCHANGED <<crossed, unconfirmed>>
-                              /\ \/ \E t \in Sides, ch2 \in Chan: Switch(s, ch, t, ch2)
-                                 \/ LoopOnPaired(s, ch)
-                                 \/ \E kind \in Kinds: Forward(s, ch, kind)
-                                 \/ ClearOnFree(s, ch)
-                                 \/ ClearOnCrossed(s, ch)
-                                 \/ \E kind \in Kinds: Ignored(s, ch, kind)
-             \/ \E s \in Sides: LinkUp(s) /\ refused' = NoKey /\ landed' = NoKey /\ crossing' = "None"
-             \/ \E s \in Sides: Unmark(s) /\ refused' = NoKey /\ landed' = NoKey /\ crossing' = "None"
+    /\ \/ \E k \in Key : up[k.side] /\ Receives(k) /\ UNCHANGED <<up, losing>>
+       \/ \E s \in Sides : LinkDown(s) \/ NeighborRestart(s) \/ LinkUp(s)
+
+Loses ==
+    \E k \in losing :
+        /\ Becomes(OnLoss(calls, k), "Lost", k)
+        /\ losing' = losing \ {k}
+        /\ UNCHANGED <<up, events>>
+
+T1Expires(k) ==
+    /\ losing = {}
+    /\ calls[k].st = "Asking"
+    /\ calls' = [calls EXCEPT ![k] = [@ EXCEPT !.st = "Clearing", !.alts = {}]]
+    /\ sent' = {ClearTo(k, "Other")}
+    /\ did' = [what |-> "T1", on |-> k]
+    /\ UNCHANGED <<up, losing, events>>
+
+T3Expires(k) ==
+    /\ losing = {}
+    /\ calls[k].st = "Clearing"
+    /\ Becomes({ClearIsOver(calls, k)}, "T3", k)
+    /\ UNCHANGED <<up, losing, events>>
 
 Next ==
     \/ Starts
-    \/ \E s \in Sides: Answers(s) \/ Reads(s) \/ Swallows(s)
-    \/ \E k \in Key: T3Expires(k)
+    \/ Loses
+    \/ \E k \in Key : T1Expires(k) \/ T3Expires(k)
 
 Spec ==
     /\ Init
     /\ [][Next]_vars
-    /\ \A s \in Sides: WF_vars(Answers(s)) /\ WF_vars(Reads(s))
-    /\ \A k \in Key: WF_vars(T3Expires(k))
+    /\ WF_vars(Loses)
+    /\ \A k \in Key : WF_vars(T1Expires(k)) /\ WF_vars(T3Expires(k))
 
 \* --- what is checked --------------------------------------------------
 
-\* A pairing joins channels on two different neighbors, both ways; a
-\* channel is paired with at most one.
+\* Two calls are joined both ways, on two different neighbors, and in
+\* states that belong together.  The last pair is a call T1 cleared and
+\* the caller not yet told.
+JoinedStates == {{"Asking", "Held"}, {"Up"}, {"Clearing", "Held"}}
 Symmetric ==
-    \A k \in Key:
-        Paired(k) => /\ pair[k] \in Key
-                     /\ pair[k].side # k.side
-                     /\ pair[pair[k]] = k
+    \A k \in Key : Joined(calls, k) =>
+        LET o == calls[k].other IN
+        /\ calls[o].other = k
+        /\ o.side # k.side
+        /\ {calls[k].st, calls[o].st} \in JoinedStates
 
-\* A channel that is trying is paired; one with alternatives left is
-\* trying, and none of them is either end of the pairing.
-PendingIsPaired ==
-    /\ \A k \in trying : Paired(k)
-    /\ \A k \in Key :
-        Pending(k) => /\ k \in trying
-                      /\ k.side \notin alts[k]
-                      /\ pair[k].side \notin alts[k]
+\* A call that is not over has the other half of it.
+NoHalfAlone ==
+    \A k \in Key : calls[k].st \in {"Asking", "Held", "Up"} => Joined(calls, k)
 
-\* A neighbor whose link is down has no pairing, no held channel and
-\* nothing waiting for it.
+\* Only a call asked for and not accepted has alternatives, and they name
+\* neither of its two neighbors.
+AlternativesWhileAsking ==
+    \A k \in Key : calls[k].alts # {} =>
+        /\ calls[k].st = "Asking"
+        /\ calls[k].alts \cap {k.side, calls[k].other.side} = {}
+
+\* One call is not placed from here twice.
+PlacedOnce ==
+    \A j, k \in Key : j # k /\ calls[j].id # 0 => calls[j].id # calls[k].id
+
+\* A neighbor whose link is down has nothing on its channels.
 DownIsEmpty ==
-    \A s \in Sides :
-        ~up[s] => /\ out[s] = <<>>
-                  /\ \A k \in Key : k.side = s => ~Paired(k) /\ k \notin held
+    losing = {} => \A k \in Key : ~up[k.side] => calls[k] = Free
 
-\* Every CLEAR REQUEST not yet answered is on a channel clearing or
-\* held, and so is not paired again until its confirmation or until T3
-\* runs out; each such channel has exactly one out, but an unconfirmed
-\* one, whose clear the neighbor dropped, has none.
-ClearsAreHeld ==
-    /\ clearing \subseteq {k \in Key : Paired(k)}
-    /\ \A k \in held : ~Paired(k)
-    /\ \A k \in Key :
-         Cardinality(ClearsOut(k.side, k.ch)) =
-             IF k \in (clearing \cup held) \ unconfirmed THEN 1 ELSE 0
+\* A CLEAR REQUEST goes when a channel begins to wait for its
+\* confirmation, and at no other time.
+OneClearEach ==
+    [][\A k \in Key :
+        (\E p \in sent' : p.on = k /\ p.kind = "ClearRequest")
+            <=> (calls[k].st # "Clearing" /\ calls'[k].st = "Clearing")]_vars
 
-\* A neighbor whose calls are lost, its link gone or its interface
-\* restarted, is left no pairing, and the partner of each is unpaired
-\* or paired with a channel on another neighbor; what each other
-\* neighbor was sent gains, in that step, exactly one CLEAR REQUEST for
-\* each of its partners left unpaired that had none out already, one
-\* CALL REQUEST for each channel on it a call went to, and nothing else.
-LossTellsPartners ==
-    [][\A s \in Sides:
-        lost' = s =>
-            LET gone == {k \in Key : k.side = s /\ Paired(k)}
-                callers == {pair[k] : k \in gone}
-            IN /\ \A k \in gone : pair'[k] = NoKey
-               /\ \A c \in callers :
-                    pair'[c] = NoKey \/ pair'[c].side \notin {s, c.side}
-               /\ \A t \in Sides \ {s} :
-                    LET told == {c \in callers \ clearing :
-                                   c.side = t /\ pair'[c] = NoKey}
-                        asked == {pair'[c] : c \in callers} \cap {n \in Key : n.side = t}
-                        added == Len(out'[t]) - Len(out[t])
-                        Sends(p, kind) ==
-                            \E i \in 1..added :
-                                out'[t][Len(out[t]) + i] = [ch |-> p.ch, kind |-> kind]
-                    IN /\ added = Cardinality(told) + Cardinality(asked)
-                       /\ SubSeq(out'[t], 1, Len(out[t])) = out[t]
-                       /\ \A p \in told : Sends(p, "ClearRequest")
-                       /\ \A n \in asked : Sends(n, "CallRequest")]_vars
+\* A CLEAR CONFIRMATION answers the CLEAR REQUEST taken in the same step,
+\* on the same channel.
+ConfirmsOnlyAClear ==
+    [][\A p \in sent' : p.kind = "ClearConfirmation" =>
+        did'.on = p.on /\ did'.what \in {"ClearRequest", "NetworkRefusal"}]_vars
 
-\* A pairing ends only when a CLEAR CONFIRMATION crosses it or is sent
-\* on it, a CALL REQUEST lands on it, its calls are lost, or T3 runs out
-\* on the refusal of a loop there.
-EndsOnlyOnClearOrCallOrLoss ==
-    [][\A k \in Key:
-        (Paired(k) /\ pair'[k] = NoKey) =>
-            \/ \E s \in Sides: lost' = s
-            \/ \E t \in Sides:
-                 /\ Len(out'[t]) >= Len(out[t]) + 1
-                 /\ \E i \in Len(out[t]) + 1..Len(out'[t]) :
-                      out'[t][i].kind = "ClearConfirmation"
-            \/ \E t \in Sides :
-                 /\ out[t] # <<>>
-                 /\ Head(out[t]).kind = "ClearRequest"
-                 /\ KeyOf(t, Head(out[t]).ch) \in {k, pair[k]}
-            \/ \E j \in {k, pair[k]} : j \in looped \cap unconfirmed /\ j \notin unconfirmed'
-            \/ landed' # NoKey]_vars
+\* The caller is told its call is accepted when, and only when, the call
+\* placed for it is.
+AcceptedTogether ==
+    [][\A p \in sent' : p.kind = "CallAccepted" =>
+        /\ calls[p.on].st = "Held" /\ calls'[p.on].st = "Up"
+        /\ calls[p.on].other = did'.on /\ calls'[did'.on].st = "Up"]_vars
 
-\* A network-level refusal reaches the caller only when no alternative
-\* is left that could take the call.
+\* A packet that fits no state clears both halves, the one it came on
+\* for a local procedure error and the other for a remote one.
+FaultClearsBoth ==
+    [][\A p \in sent' :
+        (p.cause = "LocalProcedure" /\ Joined(calls, p.on)) =>
+            LET o == calls[p.on].other IN
+            calls[o].st = "Clearing" \/ ClearTo(o, "RemoteProcedure") \in sent']_vars
+
+\* A refusal by the network reaches the caller only when no alternative
+\* is left that could take the call, and then as out of order.
 NetClearOnlyWhenNoAlternative ==
-    [][\A k \in Key : refused' = k => Reachable(k) = {}]_vars
+    [][\A k \in Key :
+        (did' = [what |-> "NetworkRefusal", on |-> k] /\ ~Joined(calls', calls[k].other)) =>
+            /\ Open(calls, calls[k].alts) = {}
+            /\ ClearTo(calls[k].other, "OutOfOrder") \in sent']_vars
 
-\* A call not yet accepted, neither side with a clear out, whose
-\* neighbor's calls are lost, is left unpaired only when no alternative
-\* left to it could take the call: every channel free on one that is
-\* open went to another call.
+\* A call lost before it is accepted is given up only when no alternative
+\* left to it could take it.
 LossTriesAnAlternative ==
-    [][\A s \in Sides : lost' = s =>
-        \A k \in Key :
-            (/\ k.side = s
-             /\ Pending(k)
-             /\ k \notin clearing
-             /\ pair[k] \notin clearing
-             /\ pair'[pair[k]] = NoKey)
-            => \A t \in alts[k] : Open(t) =>
-                 \A ch \in Free(t) : \E c \in Key \ {pair[k]} : pair'[c] = KeyOf(t, ch)]_vars
+    [][\A k \in Key :
+        (/\ did' = [what |-> "Lost", on |-> k]
+         /\ calls[k].st = "Asking"
+         /\ ~Joined(calls', calls[k].other))
+            => Open(calls, calls[k].alts) = {}]_vars
 
-ExhaustedIsOutOfOrder == refused # NoKey => crossing = "OutOfOrder"
+\* A call request on the channel of a call not yet accepted leaves that
+\* call there, or moves it while there is a channel for it.
+CollisionKeepsTheCall ==
+    [][\A k \in Key :
+        (did' = [what |-> "CallRequest", on |-> k] /\ calls[k].st = "Asking") =>
+            \/ Joined(calls', calls[k].other)
+            \/ Open(calls, calls[k].alts \cup {k.side}) = {}]_vars
 
-NoConfirmationForALoop ==
-    [][\A t \in Sides :
-        (Len(out'[t]) > Len(out[t]) /\ out'[t][Len(out'[t])].kind = "ClearConfirmation")
-        => LET c == KeyOf(t, out'[t][Len(out'[t])].ch)
-           IN ~(Paired(c) /\ pair[c] \in looped)]_vars
-
-\* No CLEAR CONFIRMATION is sent to the caller of a call not yet accepted
-\* while no clear is out on the channel the call was sent to.
-NoConfirmationWhileTrying ==
-    [][\A k \in trying \ clearing :
-        LET c == pair[k] IN
-        \A i \in Len(out[c.side]) + 1..Len(out'[c.side]) :
-            out'[c.side][i] # [ch |-> c.ch, kind |-> "ClearConfirmation"]]_vars
-
-\* A CALL REQUEST on a paired channel leaves the partner cleared, or
-\* with the call it placed sent to an alternative; and the channel it
-\* came on is cleared too, but in a call collision.
-LandingTellsPartner ==
-    [][landed' # NoKey =>
-        LET c == pair[landed'] IN
-        /\ \/ c \in held'
-           \/ pair'[c] # NoKey /\ pair'[c].side \notin {landed'.side, c.side}
-        /\ landed' \notin trying => landed' \in held']_vars
-
-\* Once a CLEAR REQUEST is out on a paired channel, the pairing ends,
-\* whether or not the neighbor confirms.
-ClearedEnds == \A k \in Key: [](k \in clearing => <>(~Paired(k)))
-
-\* A held channel is freed, whether or not the neighbor confirms.
-HeldIsFreed == \A k \in Key: [](k \in held => <>(k \notin held))
+\* A call asked for is accepted, refused or given up, and a channel that
+\* waits for a confirmation is freed, whatever the neighbors do.
+AskingEnds == \A k \in Key : [](calls[k].st = "Asking" => <>(calls[k].st # "Asking"))
+ClearingEnds == \A k \in Key : [](calls[k].st = "Clearing" => <>(calls[k].st # "Clearing"))
 
 ====
