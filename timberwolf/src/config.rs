@@ -626,6 +626,8 @@ mod summary;
 mod tests {
     use super::*;
 
+    use std::time::Duration;
+
     #[test]
     fn kz2x_is_a_configuration() {
         let config =
@@ -882,7 +884,7 @@ channel "test" {
         );
     }
 
-    fn channel_with(keys: &str) -> Result<ChannelConfig> {
+    fn channel_of(body: &str) -> Result<ChannelConfig> {
         let input = format!(
             r#"
 server {{
@@ -892,13 +894,126 @@ server {{
 }}
 channel "vhf" {{
     device "hw:1,0"
-    sample-rate 44100
-    modulation {{ afsk1200 }}
-    {keys}
+    {body}
 }}
 "#
         );
         Ok(DaemonConfig::parse(&input)?.channels.remove(0))
+    }
+
+    fn channel_with(keys: &str) -> Result<ChannelConfig> {
+        channel_of(&format!("sample-rate 44100\nmodulation {{ afsk1200 }}\n{keys}"))
+    }
+
+    fn refusal(channel: Result<ChannelConfig>) -> String {
+        format!("{:#}", channel.unwrap_err())
+    }
+
+    #[test]
+    fn a_slot_time_is_from_10_ms_to_2550_ms() {
+        let slot_time = |time: &str| {
+            channel_with(&format!("framing \"hdlc\"\nslot-time \"{time}\""))
+                .map(|channel| channel.access.slot_time.duration())
+        };
+        assert_eq!(slot_time("10ms").unwrap(), Duration::from_millis(10));
+        assert_eq!(slot_time("2550ms").unwrap(), Duration::from_millis(2550));
+        for refused in ["0ms", "9ms", "2551ms"] {
+            assert_eq!(
+                format!("{:#}", slot_time(refused).unwrap_err()),
+                format!(
+                    "channel 'vhf': slot-time = \"{refused}\": \
+                     expected a duration from 10ms to 2550ms"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_tx_delay_is_at_most_1500_ms() {
+        let longest = channel_with("framing \"hdlc\"\ntx-delay \"1500ms\"").unwrap();
+        assert_eq!(longest.tx_delay, Some(Duration::from_millis(1500)));
+        assert_eq!(
+            refusal(channel_with("framing \"hdlc\"\ntx-delay \"1501ms\"")),
+            "channel 'vhf': tx-delay = \"1501ms\": expected a duration of at most 1500ms"
+        );
+    }
+
+    #[test]
+    fn a_tx_tail_is_at_most_500_ms() {
+        let longest = channel_with("framing \"hdlc\"\ntx-tail \"500ms\"").unwrap();
+        assert_eq!(longest.tx_tail, Some(Duration::from_millis(500)));
+        assert_eq!(
+            refusal(channel_with("framing \"hdlc\"\ntx-tail \"501ms\"")),
+            "channel 'vhf': tx-tail = \"501ms\": expected a duration of at most 500ms"
+        );
+    }
+
+    #[test]
+    fn a_channel_may_key_up_for_no_time() {
+        let channel = channel_with("framing \"hdlc\"\ntx-delay \"0ms\"\ntx-tail \"0ms\"").unwrap();
+        assert_eq!(
+            (channel.tx_delay, channel.tx_tail),
+            (Some(Duration::ZERO), Some(Duration::ZERO))
+        );
+    }
+
+    fn sampled_at(rate: &str) -> Result<ChannelConfig> {
+        channel_of(&format!("sample-rate {rate}\nmodulation {{ afsk1200 }}\nframing \"hdlc\""))
+    }
+
+    #[test]
+    fn a_sample_rate_is_at_least_7200() {
+        assert_eq!(sampled_at("7200").unwrap().sample_rate, 7200);
+        for refused in ["0", "7199", "-48000", "4294967296"] {
+            assert_eq!(
+                refusal(sampled_at(refused)),
+                format!(
+                    "channel 'vhf': sample-rate = \"{refused}\": \
+                     expected an integer from 7200 to 4294967295"
+                )
+            );
+        }
+    }
+
+    fn one_path(settings: &str) -> Result<ChannelConfig> {
+        channel_of(&format!(
+            "sample-rate 48000\nmodulation {{\nafsk1200 {{\npath {settings}\n}}\n}}\n\
+             framing \"hdlc\""
+        ))
+    }
+
+    #[test]
+    fn a_correlator_window_is_from_half_a_symbol_to_two() {
+        for window in [0.5, 2.0] {
+            assert_eq!(
+                one_path(&format!("window={window:?}")).unwrap().modulations,
+                [ModulationConfig::Afsk1200(vec![AfskPathConfig {
+                    pre_emphasis: false,
+                    dc_block: false,
+                    agc: false,
+                    window,
+                    phase_correction: 0.07,
+                }])]
+            );
+        }
+        for refused in ["0", "0.05", "0.49", "2.01", "-1"] {
+            assert_eq!(
+                refusal(one_path(&format!("window={refused}"))),
+                format!(
+                    "channel 'vhf': afsk1200 path window = \"{refused}\": \
+                     expected a number from 0.5 to 2"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_phase_correction_is_from_0_to_1() {
+        assert_eq!(
+            refusal(one_path("phase-correction=1.5")),
+            "channel 'vhf': afsk1200 path phase-correction = \"1.5\": \
+             expected a number from 0 to 1"
+        );
     }
 
     fn two_channels(names: [&str; 2], devices: [&str; 2]) -> Result<DaemonConfig> {
@@ -1223,7 +1338,7 @@ channel "test" {
 }
 "#;
         let err = DaemonConfig::parse(input).unwrap_err();
-        assert!(err.to_string().contains("device"), "{}", err);
+        assert_eq!(format!("{err:#}"), "channel 'test': missing 'device'");
     }
 
     #[test]
@@ -1583,7 +1698,10 @@ channel "vhf" {
 }
 "#;
         let err = format!("{:#}", DaemonConfig::parse(input).unwrap_err());
-        assert!(err.contains("invalid tx-delay 'soon'"), "{err}");
+        assert_eq!(
+            err,
+            "channel 'vhf': tx-delay = \"soon\": not a duration such as \"24h\" or \"90m\""
+        );
     }
 
     #[test]
@@ -1637,7 +1755,7 @@ channel "vhf" {
             ch.access,
             Access {
                 persistence: Persistence(127),
-                slot_time: std::time::Duration::from_millis(50),
+                slot_time: SlotTime::new(Duration::from_millis(50)).unwrap(),
                 duplex: Duplex::Full,
             }
         );
@@ -1706,7 +1824,10 @@ channel "vhf" {
 }
 "#;
         let err = format!("{:#}", DaemonConfig::parse(input).unwrap_err());
-        assert!(err.contains("invalid slot-time 'soon'"), "{err}");
+        assert_eq!(
+            err,
+            "channel 'vhf': slot-time = \"soon\": not a duration such as \"24h\" or \"90m\""
+        );
     }
 
     #[test]

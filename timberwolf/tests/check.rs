@@ -77,7 +77,7 @@ fn check_names_what_it_refuses_and_fails() {
             Some(1),
             "",
             format!(
-                "Error: parsing config file: {}\n\nCaused by:\n    channel '2m': missing 'device'\n",
+                "Error: parsing config file: {}\n\nCaused by:\n    0: channel '2m'\n    1: missing 'device'\n",
                 config.display()
             )
             .as_str()

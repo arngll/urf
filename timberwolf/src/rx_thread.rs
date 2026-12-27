@@ -515,6 +515,19 @@ mod tests {
     }
 
     #[test]
+    fn the_shortest_window_at_the_lowest_sample_rate_is_three_samples() {
+        let path = config::AfskPathConfig {
+            pre_emphasis: false,
+            dc_block: false,
+            agc: false,
+            window: *config::WINDOWS.start(),
+            phase_correction: 0.07,
+        };
+        let specs = afsk_paths_to_specs(&[path], config::LOWEST_SAMPLE_RATE as f32);
+        assert_eq!(specs[0].corr.window_len, 3);
+    }
+
+    #[test]
     fn demod_thread_does_not_write_signal_telemetry() {
         // The audio channel is already closed, so run_channel exits without
         // writing the signal fields.

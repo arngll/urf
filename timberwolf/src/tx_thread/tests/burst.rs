@@ -199,6 +199,23 @@ fn two_full_packets_queued_as_fx25_share_a_keying_and_a_third_waits_for_the_next
     assert_eq!(sent.replies, vec![TxResult::Accepted; 3]);
 }
 
+#[test]
+fn a_full_packet_fits_in_a_transmission_with_the_longest_tx_delay_and_tx_tail() {
+    let channel = Transmitting {
+        channel_id: "burst-test".into(),
+        modulations: vec![ModulationConfig::Afsk1200(vec![])],
+        stream: MONO,
+        tx_delay: Some(config::LONGEST_TX_DELAY),
+        tx_tail: Some(config::LONGEST_TX_TAIL),
+        il2p_fec_level_bit: config::FecLevelBit::Clear,
+    };
+    let most_stuffed = [&FIRST[..16], &[0xff; 255][..]].concat();
+    for packet in [most_stuffed, full_packet(8)] {
+        let sent = transmit_on(&channel, Modulation::Afsk1200, &[(&packet, config::Framing::Hdlc)]);
+        assert_eq!(sent.replies, vec![TxResult::Accepted]);
+    }
+}
+
 const UI: &[u8] = b"\x86\xa2\x40\x40\x40\x40\x60\x96\x96\x68\x90\x8a\x94\xff\x03\xf0";
 
 fn sends_ui_as(il2p_fec_level_bit: config::FecLevelBit, frame: &[u8]) {

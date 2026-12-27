@@ -86,11 +86,7 @@ fn transmitter(
     ptt_active: &Arc<AtomicBool>,
 ) -> Transmitter {
     Transmitter {
-        access: Access {
-            persistence: Persistence(255),
-            slot_time: Duration::from_millis(100),
-            duplex: Duplex::Half,
-        },
+        access: Access { persistence: Persistence(255), ..Access::default() },
         dcd: Arc::clone(dcd),
         dcd_muted: Arc::clone(dcd_muted),
         clock: Box::new(Clock { start: Instant::now(), elapsed: Duration::ZERO }),

@@ -82,9 +82,19 @@ mod tests {
             Access::default(),
             Access {
                 persistence: Persistence(63),
-                slot_time: Duration::from_millis(100),
+                slot_time: SlotTime::new(Duration::from_millis(100)).unwrap(),
                 duplex: Duplex::Half,
             }
         );
+    }
+
+    #[test]
+    fn a_slot_is_one_to_255_of_kiss_s_10_ms_units() {
+        let slot = |ms| SlotTime::new(Duration::from_millis(ms)).map(SlotTime::duration);
+        assert_eq!(slot(10), Some(Duration::from_millis(10)));
+        assert_eq!(slot(2550), Some(Duration::from_millis(2550)));
+        assert_eq!(slot(0), None);
+        assert_eq!(slot(9), None);
+        assert_eq!(slot(2551), None);
     }
 }
