@@ -94,6 +94,7 @@ impl Input {
 
 #[cfg(test)]
 mod tests {
+    use std::future::pending;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -106,6 +107,7 @@ mod tests {
     use tokio::time::Instant;
     use tokio_tungstenite::tungstenite::Message as Sent;
     use tokio_util::sync::CancellationToken;
+    use urf::circuit::Close;
 
     use super::*;
 
@@ -113,14 +115,18 @@ mod tests {
 
     type Browser = tokio_tungstenite::WebSocketStream<DuplexStream>;
 
-    async fn bridged(circuit: Circuit, room: usize) -> (Browser, CancellationToken) {
-        let circuit = Arc::new(Mutex::new(Some(circuit)));
+    async fn bridged(
+        circuit: Circuit,
+        room: usize,
+        hung_up: impl Future<Output = ()> + Send + 'static,
+    ) -> (Browser, CancellationToken) {
+        let bridging = Arc::new(Mutex::new(Some((circuit, hung_up))));
         let over = CancellationToken::new();
         let bridge_over = over.clone();
         let upgrade = move |ws: WebSocketUpgrade| {
-            let circuit = circuit.lock().unwrap().take().unwrap();
+            let (circuit, hung_up) = bridging.lock().unwrap().take().unwrap();
             let upgraded = ws.on_upgrade(async move |socket| {
-                ws_bridge(socket, circuit).await;
+                ws_bridge(socket, circuit, hung_up).await;
                 bridge_over.cancel();
             });
             std::future::ready(upgraded)
@@ -139,7 +145,7 @@ mod tests {
     #[tokio::test]
     async fn output_reaches_a_browser_that_has_typed_more_than_the_circuit_holds_and_is_flushed() {
         let (ours, mut theirs) = urf::circuit::pair(1);
-        let (mut browser, _over) = bridged(ours, 4096).await;
+        let (mut browser, _over) = bridged(ours, 4096, pending()).await;
         for line in ["1", "2", "3", "4"] {
             browser.send(Sent::Text(line.into())).await.unwrap();
         }
@@ -160,7 +166,7 @@ mod tests {
     async fn a_browser_that_takes_nothing_is_given_up_a_minute_after_the_circuit_closes() {
         const ROOM: usize = 4096;
         let (ours, theirs) = urf::circuit::pair(4);
-        let (_browser, over) = bridged(ours, ROOM).await;
+        let (_browser, over) = bridged(ours, ROOM, pending()).await;
         theirs.send(Bytes::from(vec![b'7'; 2 * ROOM])).await.unwrap();
         tokio::time::sleep(Duration::from_secs(600)).await;
         assert!(!over.is_cancelled());
@@ -169,6 +175,84 @@ mod tests {
         let ended = tokio::time::timeout(Duration::from_secs(600), over.cancelled()).await;
         ended.expect("the browser is given up");
         assert_eq!(closed.elapsed().as_secs(), 60);
+    }
+
+    const LINES: [&str; 4] = ["1\r", "2\r", "3\r", "4\r"];
+
+    struct TypedAhead {
+        browser: Browser,
+        circuit: Circuit,
+        hangs_up: CancellationToken,
+        over: CancellationToken,
+    }
+
+    async fn typed_ahead_of_a_program_that_reads_nothing() -> TypedAhead {
+        let (ours, circuit) = urf::circuit::pair(1);
+        let hangs_up = CancellationToken::new();
+        let hung_up = hangs_up.clone().cancelled_owned();
+        let (mut browser, over) = bridged(ours, 4096, hung_up).await;
+        for line in LINES {
+            browser.send(Sent::Text(line.into())).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert!(!over.is_cancelled());
+        TypedAhead { browser, circuit, hangs_up, over }
+    }
+
+    async fn is_given_up_after_a_minute(over: &CancellationToken) {
+        let began = Instant::now();
+        let ended = tokio::time::timeout(Duration::from_secs(600), over.cancelled()).await;
+        ended.expect("the browser is given up");
+        assert_eq!(began.elapsed().as_secs(), 60);
+    }
+
+    async fn reads_every_line_and_the_close(circuit: &mut Circuit) {
+        for line in LINES {
+            assert_eq!(circuit.recv().await, Received::Data(line.into()));
+        }
+        assert_eq!(circuit.recv().await, Received::Closed(Close::normal()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_browser_hanging_up_behind_unread_typing_ends_its_circuit_after_a_minute() {
+        let TypedAhead { browser, mut circuit, hangs_up, over } =
+            typed_ahead_of_a_program_that_reads_nothing().await;
+        drop(browser);
+        hangs_up.cancel();
+        is_given_up_after_a_minute(&over).await;
+        assert_eq!(circuit.recv().await, Received::Data(LINES[0].into()));
+        assert_eq!(circuit.recv().await, Received::Closed(Close::normal()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn typing_before_a_hangup_reaches_a_program_that_reads_within_the_minute() {
+        let TypedAhead { browser, mut circuit, hangs_up, over: _over } =
+            typed_ahead_of_a_program_that_reads_nothing().await;
+        drop(browser);
+        hangs_up.cancel();
+        tokio::time::sleep(Duration::from_secs(50)).await;
+        reads_every_line_and_the_close(&mut circuit).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn typing_reaches_a_program_whose_output_can_no_longer_be_written() {
+        let TypedAhead { browser, mut circuit, hangs_up: _never, over: _over } =
+            typed_ahead_of_a_program_that_reads_nothing().await;
+        drop(browser);
+        for _ in 0..3 {
+            circuit.send(Bytes::from_static(b"hi")).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        reads_every_line_and_the_close(&mut circuit).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_browser_that_output_cannot_be_written_to_has_hung_up() {
+        let TypedAhead { browser, circuit, hangs_up: _never, over } =
+            typed_ahead_of_a_program_that_reads_nothing().await;
+        drop(browser);
+        circuit.send(Bytes::from_static(b"hi")).await.unwrap();
+        is_given_up_after_a_minute(&over).await;
     }
 
     #[test]

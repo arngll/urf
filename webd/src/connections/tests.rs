@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: ISC
 
+use std::any::Any;
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::os::fd::AsFd;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::http::{Request, StatusCode, Version};
 use axum::response::Response;
 use axum::routing::{get, post};
+use axum::{Extension, Router};
 use futures_util::{SinkExt, StreamExt, stream};
 use http_body_util::BodyExt;
 use hyper::client::conn::http2::{self, SendRequest};
@@ -19,11 +21,13 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use rustix::net::sockopt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_util::either::Either;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::AbortOnDropHandle;
 
 use super::{
     Arrived, BODY_TIMEOUT, Certificates, Connections, HEAD_TIMEOUT, presented_at, serve_http1,
@@ -32,6 +36,7 @@ use super::{
 use crate::HttpState;
 use crate::test_util::{browser_over_http2, websocket_over_http2};
 use internet_utils::tls::testing::{generate_self_signed, trust_anything};
+use urf::hangup::Watch;
 use urf::service::passing::{self, Passed, Passer};
 
 const WITHIN: Duration = Duration::from_secs(20);
@@ -249,6 +254,67 @@ async fn tcp_ends_a_connection_whose_browser_has_vanished_or_does_not_read() {
     assert!(sockopt::socket_keepalive(stream).unwrap());
     assert_eq!(sockopt::tcp_keepidle(stream).unwrap(), Duration::from_secs(300));
     assert_eq!(sockopt::tcp_user_timeout(stream).unwrap(), 900_000);
+}
+
+struct Terminal {
+    browser: Box<dyn Any + Send>,
+    opened: oneshot::Receiver<()>,
+    hung_up: oneshot::Receiver<()>,
+}
+
+async fn a_terminal_that_reads_nothing(offered: Option<&[u8]>) -> Terminal {
+    let (stationd, mut connections) = passing(8).await;
+    let (opens, opened) = oneshot::channel();
+    let (hangs_up, hung_up) = oneshot::channel();
+    let tells = Arc::new(Mutex::new(Some((opens, hangs_up))));
+    let terminal = async move |upgrade: WebSocketUpgrade,
+                               Extension(watch): Extension<Arc<Watch>>| {
+        let (opens, hangs_up) = tells.lock().unwrap().take().unwrap();
+        upgrade.on_upgrade(async move |_unread| {
+            opens.send(()).unwrap();
+            watch.hung_up().await;
+            hangs_up.send(()).unwrap();
+        })
+    };
+    let router = Router::new().route("/ws", get(terminal.clone()).connect(terminal));
+    tokio::spawn(async move {
+        let (connection, arrived) = connections.accept().await;
+        connection.serve(arrived, router, CancellationToken::new()).await
+    });
+    let browser: Box<dyn Any + Send> = match offered {
+        None => {
+            let browser = stationd.passes(HTTP).await;
+            let opening = tokio_tungstenite::client_async("ws://localhost/ws", browser);
+            let (mut socket, _) = opening.await.unwrap();
+            socket.send(Message::Text("typed ahead".into())).await.unwrap();
+            Box::new(socket)
+        }
+        Some(protocol) => {
+            let (agreed, secured) = secured(&stationd, &[protocol]).await;
+            assert_eq!(agreed.as_deref(), Some(protocol));
+            let connection = http2::handshake(TokioExecutor::new(), TokioIo::new(secured));
+            let (mut browser, connection) = connection.await.unwrap();
+            let connected = tokio::spawn(connection);
+            let request = Request::builder().uri("https://localhost/ws");
+            let mut socket = websocket_over_http2(&mut browser, request).await;
+            socket.send(Message::Text("typed ahead".into())).await.unwrap();
+            Box::new((AbortOnDropHandle::new(connected), browser, socket))
+        }
+    };
+    Terminal { browser, opened, hung_up }
+}
+
+#[tokio::test]
+async fn a_websocket_can_learn_that_its_browser_hung_up_without_reading_what_it_typed() {
+    for offered in [None, Some(&b"h2"[..])] {
+        let Terminal { browser, opened, mut hung_up } =
+            a_terminal_that_reads_nothing(offered).await;
+        tokio::time::timeout(WITHIN, opened).await.expect("a terminal in time").unwrap();
+        let while_there = tokio::time::timeout(Duration::from_millis(100), &mut hung_up).await;
+        assert!(while_there.is_err());
+        drop(browser);
+        tokio::time::timeout(WITHIN, hung_up).await.expect("the hangup in time").unwrap();
+    }
 }
 
 #[tokio::test]

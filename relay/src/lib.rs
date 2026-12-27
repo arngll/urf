@@ -401,9 +401,11 @@ mod tests {
     use urf::station::testing::who;
 
     use messagesd_client::message::Requester;
+    use std::future::pending;
     use std::sync::Arc;
     use tokio::net::{TcpListener, TcpStream};
     use tokio_util::codec::LinesCodec;
+    use urf::hangup::Watch;
     use urf::packetd::Protocol;
     use urf_config::{ForwardRemoteConfig, Forwarding, MailConfig};
     use urf_forward::fbb::transfer;
@@ -433,10 +435,9 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let (stream, remote) = listener.accept().await.unwrap();
-        let serving =
-            tokio::spawn(
-                async move { serve(stream, remote, &auth, &packet, forward.as_ref()).await },
-            );
+        let serving = tokio::spawn(async move {
+            serve(stream, pending(), remote, &auth, &packet, forward.as_ref()).await
+        });
         (client, serving)
     }
 
@@ -705,15 +706,24 @@ mod tests {
         );
     }
 
-    async fn joined(
-        room: usize,
-    ) -> (tokio::io::DuplexStream, circuit::Circuit, tokio::task::JoinHandle<io::Result<()>>) {
+    type Serving = tokio::task::JoinHandle<io::Result<()>>;
+
+    async fn joined(room: usize) -> (tokio::io::DuplexStream, circuit::Circuit, Serving) {
+        let (near, client) = tokio::io::duplex(room);
+        joined_over(near, pending(), client).await
+    }
+
+    async fn joined_over<C: AsyncRead + AsyncWrite + Unpin>(
+        near: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+        hung_up: impl Future<Output = ()> + Send + 'static,
+        mut client: C,
+    ) -> (C, circuit::Circuit, Serving) {
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
         let packet = urf::packetd::testing::Double::answering(calls_tx).protocol();
-        let (near, mut client) = tokio::io::duplex(room);
         let addr: SocketAddr = "127.0.0.1:6300".parse().unwrap();
         let auth = users().await;
-        let serving = tokio::spawn(async move { serve(near, addr, &auth, &packet, None).await });
+        let serving =
+            tokio::spawn(async move { serve(near, hung_up, addr, &auth, &packet, None).await });
         client.write_all(b"K1ABC\r\nsecret$7$W1AW\r\n").await.unwrap();
         let mut greeting = [0; 31];
         client.read_exact(&mut greeting).await.unwrap();
@@ -755,6 +765,77 @@ mod tests {
         client.read_to_string(&mut heard).await.unwrap();
         assert_eq!(heard, "FC EM 1_W1AW 73 73 0\r".repeat(16));
         serving.await.unwrap().unwrap();
+    }
+
+    const TYPED: usize = 20;
+    const HELD: usize = 16;
+
+    async fn typed_ahead_of_a_station_that_takes_nothing() -> (TcpStream, Circuit, Serving) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let (near, _) = listener.accept().await.unwrap();
+        let watch = Watch::of(&near).unwrap();
+        let hung_up = async move { watch.hung_up().await };
+        let (mut client, far, serving) = joined_over(near, hung_up, client).await;
+        client.set_nodelay(true).unwrap();
+        for _ in 0..TYPED {
+            client.write_all(b"x").await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+        assert!(!serving.is_finished());
+        (client, far, serving)
+    }
+
+    async fn hears(far: &mut Circuit, packets: usize) {
+        for _ in 0..packets {
+            assert_eq!(far.recv().await, Received::Data(bytes::Bytes::from_static(b"x")));
+        }
+        assert_eq!(far.recv().await, Received::Closed(Close::normal()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_ends_a_minute_after_its_caller_hung_up_behind_typing_that_is_not_taken() {
+        let (client, mut far, serving) = typed_ahead_of_a_station_that_takes_nothing().await;
+        drop(client);
+        tokio::time::sleep(std::time::Duration::from_secs(59)).await;
+        assert_eq!(far.send(bytes::Bytes::from_static(b"FF\r")).await, Ok(()));
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let late = far.send(bytes::Bytes::from_static(b"FF\r")).await;
+        assert_eq!(late, Err(circuit::Error::Disconnected));
+
+        tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+        assert!(!serving.is_finished());
+        hears(&mut far, HELD).await;
+        drop(far);
+        serving.await.unwrap().unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn typing_before_a_hangup_reaches_a_station_that_takes_it_within_the_minute() {
+        let (client, mut far, serving) = typed_ahead_of_a_station_that_takes_nothing().await;
+        drop(client);
+        tokio::time::sleep(std::time::Duration::from_secs(50)).await;
+        for _ in 0..=HELD {
+            assert_eq!(far.recv().await, Received::Data(bytes::Bytes::from_static(b"x")));
+        }
+        let mut rest = Vec::new();
+        while let Received::Data(data) = far.recv().await {
+            rest.extend_from_slice(&data);
+        }
+        assert_eq!(rest, vec![b'x'; TYPED - HELD - 1]);
+        drop(far);
+        serving.await.unwrap().unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_station_that_never_takes_what_its_call_holds_is_left_fifteen_minutes_after_that() {
+        let (client, _far, serving) = typed_ahead_of_a_station_that_takes_nothing().await;
+        let hung_up = tokio::time::Instant::now();
+        drop(client);
+        let served = tokio::time::timeout(std::time::Duration::from_secs(3600), serving).await;
+        served.expect("the relay leaves the call").unwrap().unwrap();
+        assert_eq!(hung_up.elapsed().as_secs(), 60 + 900);
     }
 
     #[tokio::test]
@@ -834,7 +915,7 @@ mod tests {
         let (packet, forward) = (Protocol::none(), forward_with_no_partner());
         let auth = users().await;
         let start = tokio::time::Instant::now();
-        let served = serve(near, addr, &auth, &packet, Some(&forward));
+        let served = serve(near, pending(), addr, &auth, &packet, Some(&forward));
         let served = tokio::time::timeout(std::time::Duration::from_secs(3600), served)
             .await
             .expect("the relay gives the caller up");
@@ -869,7 +950,7 @@ mod tests {
         let auth = users().await;
         let serving = tokio::spawn(async move {
             let (packet, forward) = (Protocol::none(), forward_with_no_partner());
-            serve(near, addr, &auth, &packet, Some(&forward)).await
+            serve(near, pending(), addr, &auth, &packet, Some(&forward)).await
         });
         client.write_all(b"K1ABC\r").await.unwrap();
         let mut asked = [0; 12];

@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: ISC
 
-use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Extension;
 use axum::http::{Request, header};
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::connections::{Arrived, serve_http2};
+use crate::connections::{Arrived, serve_http1, serve_http2};
 use crate::metrics::Metrics;
 use crate::test_util::{browser_over_http2, websocket_over_http2};
 use testkit::messagesd::TestStation;
+use urf::hangup::Watch;
 use urf::station::testing::who;
 use userd_client::auth::Role;
 
@@ -44,9 +46,16 @@ async fn station_with_a_sysop(directory: &Path) -> (TestStation, HttpState) {
     (ts, state)
 }
 
-async fn connected(at: SocketAddr) -> WebSocketStream<tokio::net::TcpStream> {
-    let stream = tokio::net::TcpStream::connect(at).await.unwrap();
-    let mut request = format!("ws://{at}/ws").into_client_request().unwrap();
+async fn browser_and_watched_stream() -> (TcpStream, TcpStream, Extension<Arc<Watch>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let browser = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+    let (stream, _) = listener.accept().await.unwrap();
+    let watch = Watch::of(&stream).unwrap();
+    (browser, stream, Extension(Arc::new(watch)))
+}
+
+async fn connected(stream: TcpStream) -> WebSocketStream<TcpStream> {
+    let mut request = "ws://localhost/ws".into_client_request().unwrap();
     request.headers_mut().insert("authorization", SYSOP.parse().unwrap());
     tokio_tungstenite::client_async(request, stream).await.unwrap().0
 }
@@ -56,14 +65,13 @@ async fn a_sysops_websocket_is_the_terminal_of_a_node_program_of_its_own() {
     let directory = tempfile::tempdir().unwrap();
     let (_ts, state) = station_with_a_sysop(directory.path()).await;
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let local = listener.local_addr().unwrap();
+    let (browser, stream, watch) = browser_and_watched_stream().await;
     let remote = "192.0.2.7:50000".parse().unwrap();
-    let arrived = ConnectInfo(Arrived { local, remote, secure: false });
-    let app = router(state).layer(axum::Extension(arrived));
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let arrived = Arrived { local: "192.0.2.1:80".parse().unwrap(), remote, secure: false };
+    let site = router(state).layer(watch);
+    tokio::spawn(serve_http1(stream, arrived, site, CancellationToken::new()));
 
-    assert_is_the_terminal(connected(local).await).await;
+    assert_is_the_terminal(connected(browser).await).await;
 }
 
 #[tokio::test]
@@ -75,8 +83,8 @@ async fn a_websocket_over_http2_is_the_same_terminal() {
         remote: "192.0.2.7:50000".parse().unwrap(),
         secure: true,
     };
-    let site = crate::routes::build_router(state, Arc::new(Metrics::new()));
-    let (browser, stream) = tokio::io::duplex(4096);
+    let (browser, stream, watch) = browser_and_watched_stream().await;
+    let site = crate::routes::build_router(state, Arc::new(Metrics::new())).layer(watch);
     tokio::spawn(serve_http2(stream, arrived, site, CancellationToken::new()));
 
     let mut browser = browser_over_http2(browser).await;
