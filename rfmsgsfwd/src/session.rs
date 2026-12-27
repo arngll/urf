@@ -511,6 +511,16 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_script_ends_at_a_line_that_does_not_end() {
+        let unended = Received::Data(Bytes::from(vec![b'a'; 1025]));
+        let ended = scripted(&["C RELAY", "C W1AW"], vec![unended]).await;
+        assert_eq!(
+            ended.unwrap_err().to_string(),
+            "a line is longer than 1024 octets during the script"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_script_pausing_ends_on_a_reset_a_loss_or_a_close() {
         let ended =
             scripted(&["PAUSE 5", "C RELAY", "C W1AW"], vec![Received::Reset(reset())]).await;

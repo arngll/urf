@@ -1182,6 +1182,21 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_partner_whose_line_does_not_end_is_told_so_and_let_go() {
+        let started = Instant::now();
+        let queue = vec![queued(1, "N7LEM", "GB7XYZ", 100)];
+        let unended = Received::Data(Bytes::from(vec![b'a'; 1025]));
+        let Called { end, sent, .. } =
+            called(queue, vec![greeting(), unended], false, BBS_IDLE_TIME).await;
+        assert_eq!(
+            end.unwrap_err().to_string(),
+            "protocol error: a line is longer than 1024 octets"
+        );
+        assert!(sent.ends_with(b"\r*** a line is longer than 1024 octets\r"));
+        assert_eq!(started.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_forward_that_hears_nothing_for_its_idle_time_hangs_up_and_is_recorded_as_failed() {
         let idle = Duration::from_secs(300);
         let queue = vec![queued(1, "N7LEM", "GB7XYZ", 100)];

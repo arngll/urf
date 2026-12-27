@@ -52,19 +52,31 @@ pub fn take_line(buf: &mut Vec<u8>) -> Option<Line> {
 
 #[cfg(test)]
 mod take_line_tests {
-    use super::{Line, take_line};
+    use super::{Line, LineTooLong, take_line};
 
     #[test]
     fn a_crlf_ended_line_takes_its_lf_with_it() {
         let mut buf = b"F> 5A\r\n\x01\x10title".to_vec();
-        assert_eq!(take_line(&mut buf), Some(Line::new("F> 5A")));
+        assert_eq!(take_line(&mut buf), Ok(Some(Line::new("F> 5A"))));
         assert_eq!(buf, b"\x01\x10title");
         let mut buf = b"FF\rFQ\n".to_vec();
-        assert_eq!(take_line(&mut buf), Some(Line::new("FF")));
-        assert_eq!(take_line(&mut buf), Some(Line::new("FQ")));
-        assert_eq!(take_line(&mut buf), None);
+        assert_eq!(take_line(&mut buf), Ok(Some(Line::new("FF"))));
+        assert_eq!(take_line(&mut buf), Ok(Some(Line::new("FQ"))));
+        assert_eq!(take_line(&mut buf), Ok(None));
         let mut buf = b"\r\n\r\nFS +\r\n".to_vec();
-        assert_eq!(take_line(&mut buf), Some(Line::new("FS +")));
+        assert_eq!(take_line(&mut buf), Ok(Some(Line::new("FS +"))));
         assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn a_line_holds_1024_octets_and_no_more() {
+        let longest = [b'a'; 1024];
+        assert_eq!(take_line(&mut longest.to_vec()), Ok(None));
+        let mut ended = [&longest[..], b"\r"].concat();
+        assert_eq!(take_line(&mut ended), Ok(Some(Line::new(longest))));
+        let longer = [b'a'; 1025];
+        assert_eq!(take_line(&mut longer.to_vec()), Err(LineTooLong));
+        assert_eq!(take_line(&mut [&longer[..], b"\r"].concat()), Err(LineTooLong));
+        assert_eq!(LineTooLong.to_string(), "a line is longer than 1024 octets");
     }
 }

@@ -255,6 +255,17 @@ mod tests {
     }
 
     #[test]
+    fn a_body_without_an_end_is_read_up_to_ten_mebibytes() {
+        let largest = vec![b'a'; 10 * 1024 * 1024];
+        let encoded = encode(&"Large".into(), &largest, 0).unwrap();
+        let unended = &encoded[..encoded.len() - 2];
+        assert_eq!(decode(unended), Err(TransferError::TruncatedFrame));
+        let longer = [unended, &[MARKER_DATA, 1, b'a']].concat();
+        assert_eq!(decode(&longer), Err(TransferError::BodyTooLarge));
+        assert_eq!(TransferError::BodyTooLarge.to_string(), "the body is larger than 10 MiB");
+    }
+
+    #[test]
     fn a_restart_past_the_end_is_refused() {
         assert_eq!(
             encode(&"Resume Test".into(), b"data", 5),
