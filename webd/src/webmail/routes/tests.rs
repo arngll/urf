@@ -773,6 +773,10 @@ fn build_multipart_body(parts: &[(&str, Option<&str>, &[u8])]) -> (String, Vec<u
 
 async fn test_parse(parts: &[(&str, Option<&str>, &[u8])]) -> Result<ComposeFields, String> {
     let (content_type, body) = build_multipart_body(parts);
+    parse_body(content_type, body).await
+}
+
+async fn parse_body(content_type: String, body: Vec<u8>) -> Result<ComposeFields, String> {
     let mut request = axum::http::Request::builder()
         .method("POST")
         .uri("/compose")
@@ -855,6 +859,25 @@ async fn compose_parse_attachment_no_filename_skipped() {
     .unwrap();
 
     assert!(fields.attachments.is_empty());
+}
+
+#[tokio::test]
+async fn a_form_with_an_attachment_whose_name_is_missing_or_not_utf_8_is_refused() {
+    for parameter in [&b"; filename=\"\xE9t\xE9.bin\""[..], b""] {
+        let body = [
+            b"--b\r\nContent-Disposition: form-data; name=\"attachment\"",
+            parameter,
+            b"\r\nContent-Type: application/octet-stream\r\n\r\ndata\r\n--b--\r\n",
+        ]
+        .concat();
+        let refused = parse_body("multipart/form-data; boundary=b".to_owned(), body).await;
+        assert_eq!(
+            refused.unwrap_err(),
+            "The name of an attachment is missing or is not UTF-8",
+            "{}",
+            parameter.escape_ascii()
+        );
+    }
 }
 
 #[tokio::test]
