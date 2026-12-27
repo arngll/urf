@@ -166,7 +166,7 @@ message Ended {
     REASON_TIMED_OUT = 3;          // N2 polls unanswered
     REASON_FRAME_REJECT = 4;       // FRMR the link could not recover from
     REASON_SHUTDOWN = 5;           // our disconnect finished: UA in answer to our DISC
-    REASON_SHUTDOWN_UNACKNOWLEDGED = 6;  // our DISC went unanswered
+    REASON_SHUTDOWN_UNACKNOWLEDGED = 6;  // our disconnect was not acknowledged: the far end took nothing more of our data, or did not answer our DISC
     REASON_DM_ALL_ACKNOWLEDGED = 7;
   }
   Reason reason = 1;
