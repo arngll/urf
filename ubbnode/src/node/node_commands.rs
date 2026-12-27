@@ -279,7 +279,7 @@ impl Bound for NodeCommands {
                 }),
             },
             "connect" => {
-                Self::Connect(Target::parse(&bound.text_opt("target")?.unwrap_or_default())?)
+                Self::Connect(Target::parse(bound.text_opt("target")?.unwrap_or_default())?)
             }
             "version" => Self::Version,
             "date" => Self::Date,

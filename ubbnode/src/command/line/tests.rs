@@ -209,7 +209,7 @@ impl Outbound for Gone {
 
 async fn read_two(outbound: Option<Arc<dyn Outbound>>) -> (Vec<(String, u64)>, Vec<String>) {
     let message = |number: u32| {
-        let name = message::testing::name(&format!("WX/{number}"));
+        let name = message::testing::name(format!("WX/{number}"));
         Response::Message(name, format!("message {number}\n").into())
     };
     let greeter = Greeter::saying(vec![message(1), message(2)]);

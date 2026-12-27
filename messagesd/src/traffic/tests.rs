@@ -136,7 +136,7 @@ fn waiting(id: u32, created: &str, claim: Option<&str>) -> Radiogram {
     let created = when(created);
     Radiogram {
         entry: entry(
-            &format!("19147/{id}"),
+            format!("19147/{id}"),
             header(id, message::Type::Traffic, "W1AW", "19147", "Philadelphia", created),
         ),
         claim: claim.map(|by| Claim { by: who(by), since: when("2026-12-02T00:00:00Z") }),

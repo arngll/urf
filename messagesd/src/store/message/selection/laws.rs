@@ -654,7 +654,7 @@ fn filing() -> impl Strategy<Value = Filing> {
 }
 
 fn saved_by(user: &str) -> message::Area {
-    urf_mail::message::testing::area(&format!("{user}/SAVED"))
+    urf_mail::message::testing::area(format!("{user}/SAVED"))
 }
 
 fn file(store: &Handle, id: message::Id, filing: Filing) {

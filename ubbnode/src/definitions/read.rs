@@ -115,7 +115,7 @@ enum Unread {
 const SEPARATORS: [u8; 8] = *b" \t\r\n[]\"/";
 
 fn quoted(input: &mut &[u8]) -> ModalResult<BString> {
-    let inside = alt((preceded(b'\\', any), none_of([b'"', b'\\'])));
+    let inside = alt((preceded(b'\\', any), none_of(*b"\"\\")));
     delimited(b'"', repeat(0.., inside), b'"')
         .map(|octets: Vec<u8>| octets.into())
         .parse_next(input)
@@ -846,7 +846,7 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
     fn a_line_of_thousands_of_brackets_is_not_read_to_its_end() {
         let t = commands();
         assert_eq!(
-            read(&"[".repeat(4000), &t).unwrap_err().to_bstring(),
+            read("[".repeat(4000), &t).unwrap_err().to_bstring(),
             "*** Stopped reading after 64 calls"
         );
         let text = "[".repeat(4000);
@@ -861,9 +861,9 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
     fn the_calls_among_the_pieces_of_a_computed_form_are_counted() {
         let t = commands();
         let nested = |n| format!("list {}{}", "[[pick list] ".repeat(n), "]".repeat(n));
-        assert!(read(&nested(20), &t).is_ok());
+        assert!(read(nested(20), &t).is_ok());
         assert_eq!(
-            read(&nested(40), &t).unwrap_err().to_bstring(),
+            read(nested(40), &t).unwrap_err().to_bstring(),
             "*** Stopped reading after 64 calls"
         );
     }

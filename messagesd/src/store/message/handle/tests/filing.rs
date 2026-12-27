@@ -560,7 +560,7 @@ proptest! {
                 numbers_before
                     .iter()
                     .find(|(area, _, id)| area == AREAS[from] && *id == message)
-                    .map(|(area, number, _)| name(&format!("{area}/{number}")))
+                    .map(|(area, number, _)| name(format!("{area}/{number}")))
             };
             let kz2x = user("KZ2X");
             let touched = match step {

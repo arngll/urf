@@ -9,7 +9,7 @@ use urf_mail::message::testing::area;
 use urf_mail::message::{Id, Type};
 
 fn mailboxes(made: &[&str], bulletins: &[&str]) -> Mailboxes {
-    let areas = |paths: &[&str]| paths.iter().map(|path| area(path)).collect::<Vec<_>>();
+    let areas = |paths: &[&str]| paths.iter().map(area).collect::<Vec<_>>();
     Mailboxes::new(who("N7LEM"), areas(made), areas(bulletins))
 }
 
@@ -167,11 +167,11 @@ fn a_level() -> impl Strategy<Value = &'static str> {
 
 fn an_area_made() -> impl Strategy<Value = Area> {
     prop::collection::vec(a_level(), 1..4)
-        .prop_map(|levels| area(&format!("/N7LEM/{}", levels.join("/"))))
+        .prop_map(|levels| area(format!("/N7LEM/{}", levels.join("/"))))
 }
 
 fn a_bulletin_area() -> impl Strategy<Value = Area> {
-    a_level().prop_map(|level| area(&format!("/{level}")))
+    a_level().prop_map(|level| area(format!("/{level}")))
 }
 
 proptest! {

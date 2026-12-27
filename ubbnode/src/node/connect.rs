@@ -259,7 +259,7 @@ mod tests {
 
             #[test]
             fn a_target_reads_back_as_it_is_typed(target in target()) {
-                prop_assert_eq!(Target::parse(&typed(&target)).map_err(|e| e.to_bstring()), Ok(target));
+                prop_assert_eq!(Target::parse(typed(&target)).map_err(|e| e.to_bstring()), Ok(target));
             }
 
             #[test]

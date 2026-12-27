@@ -195,7 +195,7 @@ mod tests {
             let kept = cut(text, max);
             prop_assert!(text.starts_with(kept));
             prop_assert!(widths(kept).map(|(_, columns)| columns).sum::<usize>() <= max);
-            prop_assert_eq!(&padded(text, max)[..text.len()], &text[..]);
+            prop_assert_eq!(&padded(text, max)[..text.len()], text);
         }
     }
 }
