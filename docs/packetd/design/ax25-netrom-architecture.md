@@ -1452,7 +1452,10 @@ dropped and logged at warn, and the write behind it goes in its place.  A
 link the peer was
 asked to let go (DISC) before it is asked for again is a new link to
 both ends: nothing goes again on it, and the router and ROSE are told
-that it is up, on which ROSE restarts its interface.
+that it is up, on which ROSE restarts its interface.  A circuit under a
+listed PID stays on such a link, and because what the peer had not
+acknowledged of its writes is lost, it is told of a reset, as the text
+session is (urf-knn.68.431).
 
 Every transition that consumes a link that is up hands out what its
 receive window held before the indication that ends or resets it:
@@ -6581,8 +6584,12 @@ it so in time, because the event waits its turn behind data that the
 client has not read, and the figures do not.  While this station waits
 for the answer to its own SABM after a FRMR, the link keeps reporting
 what was unacknowledged when it went down.  A circuit under a listed PID
-counts no resets and is told of none, because the new link sends again
-what the old one had not delivered for it.
+counts no reset and is told of none when the new link sends again what
+the old one had not delivered for it.  Nothing goes again on a link that
+was let go with DISC after a FRMR and then asked for again, so there the
+circuit counts the reset and is told of it.  If its client has left it no
+room, it hears of the reset before the next frame or before `Closed`, as
+it hears of the frames dropped (urf-knn.68.431).
 
 Why a circuit ended travels with the figures as well.  The thread that
 served it reports the reason as it lets the session go

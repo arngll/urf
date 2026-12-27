@@ -49,13 +49,14 @@ struct User {
     end: session::Attachment,
     told_up: bool,
     taken: u64,
+    resets: u64,
     paclen: Option<NonZeroU16>,
     polls_without_progress: u8,
 }
 
 impl User {
     fn new(end: session::Attachment, paclen: Option<NonZeroU16>) -> Self {
-        Self { end, told_up: false, taken: 0, paclen, polls_without_progress: 0 }
+        Self { end, told_up: false, taken: 0, resets: 0, paclen, polls_without_progress: 0 }
     }
 
     fn tell_up(&mut self, up: session::Established) -> Result<bool, session::Gone> {
@@ -77,23 +78,48 @@ struct Owned {
 struct Circuit {
     user: User,
     dropped: u64,
+    reset: bool,
     leaving: bool,
 }
 
 impl Circuit {
     fn new(end: session::Attachment, paclen: Option<NonZeroU16>) -> Self {
-        Self { user: User::new(end, paclen), dropped: 0, leaving: false }
+        Self { user: User::new(end, paclen), dropped: 0, reset: false, leaving: false }
+    }
+
+    fn start_over(&mut self) {
+        self.user.resets += 1;
+        self.reset = true;
+        self.tell_untold();
+    }
+
+    fn tell(&self, received: session::Received) -> bool {
+        let Ok(Some(slot)) = self.user.end.room() else {
+            return false;
+        };
+        slot.send(received);
+        true
+    }
+
+    fn tell_untold(&mut self) -> bool {
+        if self.dropped > 0 {
+            if !self.tell(session::Received::Dropped { count: self.dropped }) {
+                return false;
+            }
+            self.dropped = 0;
+        }
+        if self.reset {
+            if !self.tell(session::Received::Reset(session::Reset::FrameReject)) {
+                return false;
+            }
+            self.reset = false;
+        }
+        true
     }
 
     fn take(&mut self, received: session::Received) {
-        if self.dropped > 0 {
-            match self.user.end.room() {
-                Ok(Some(slot)) => {
-                    slot.send(session::Received::Dropped { count: self.dropped });
-                }
-                Ok(None) | Err(session::Gone) => return self.lose(),
-            }
-            self.dropped = 0;
+        if !self.tell_untold() {
+            return self.lose();
         }
         match self.user.end.room() {
             Ok(Some(slot)) => {
@@ -110,10 +136,13 @@ impl Circuit {
     }
 
     fn close(self, why: session::Closed) {
-        let unread = (self.dropped > 0)
-            .then_some(session::Received::Dropped { count: self.dropped })
-            .into_iter()
-            .collect();
+        let mut unread = Vec::new();
+        if self.dropped > 0 {
+            unread.push(session::Received::Dropped { count: self.dropped });
+        }
+        if self.reset {
+            unread.push(session::Received::Reset(session::Reset::FrameReject));
+        }
         self.user.end.finish(unread, why);
     }
 }
@@ -149,6 +178,7 @@ pub(crate) struct LinkThread {
     /// frames reach it by the tap.
     owners: [Option<Owned>; 2],
     circuits: BTreeMap<ClientPid, Circuit>,
+    let_go: bool,
     queued: Queued,
     /// Reassembly of PID 0x08 segments from the peer, and the
     /// segmenting of what the session writes.
@@ -501,6 +531,7 @@ impl LinkThread {
             session: None,
             owners: [None, None],
             circuits: BTreeMap::new(),
+            let_go: false,
             queued: Queued::default(),
             segments: SegmentSession::new(),
             reassembles: false,
@@ -564,7 +595,6 @@ impl LinkThread {
     pub(crate) fn attach(&mut self, session: session::Attachment, paclen: Option<NonZeroU16>) {
         let up = self.is_up();
         self.session = Some(User::new(session, paclen));
-        self.figures.resets = 0;
         if up {
             self.timing.last_data = Some(self.timing.now);
             self.tell_up();
@@ -1153,6 +1183,7 @@ impl LinkThread {
     }
 
     fn let_go_of_the_link(&mut self) {
+        self.let_go = true;
         self.queued.sent.clear();
         self.owners.iter_mut().flatten().for_each(|owned| owned.user.told_up = false);
     }
@@ -1446,18 +1477,18 @@ impl LinkThread {
 
     fn give_figures(&self) {
         for (by, user) in self.users() {
-            user.end.report_figures(self.figures_of(by, user.taken));
+            user.end.report_figures(self.figures_of(by, user));
         }
     }
 
-    fn figures_of(&self, by: Writer, taken: u64) -> session::Figures {
+    fn figures_of(&self, by: Writer, user: &User) -> session::Figures {
         let unsent = self.queued.waiting_from(by);
         session::Figures {
-            taken,
+            taken: user.taken,
             sending: session::Sending { unsent, ..self.figures.sending },
             paclen: self.paclen_in_force(by),
             link: self.figures.link.map(|link| by.carried_by(link)),
-            resets: if by == Writer::Text { self.figures.resets } else { 0 },
+            resets: user.resets,
             ..self.figures
         }
     }
@@ -2113,8 +2144,14 @@ impl LinkThread {
     /// The link is up, with the parameters XID settled on: what sits
     /// above the window starts afresh with them.
     fn link_came_up(&mut self) {
-        if self.text_told_up() {
-            self.figures.resets += 1;
+        if let Some(text) = &mut self.session
+            && text.told_up
+        {
+            text.resets += 1;
+        }
+        if std::mem::take(&mut self.let_go) {
+            let told_up = self.circuits.values_mut().filter(|circuit| circuit.user.told_up);
+            told_up.for_each(Circuit::start_over);
         }
         self.report_figures();
         self.cut_short();
@@ -2177,7 +2214,6 @@ impl LinkThread {
                 );
                 self.session = Some(User::new(attachment, None));
                 self.timing.last_data = Some(self.timing.now);
-                self.figures.resets = 0;
                 true
             }
             Err(_) if self.others_use() || self.origin.admitted_for_a_peer() => {
