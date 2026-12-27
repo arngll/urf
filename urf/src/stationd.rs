@@ -26,6 +26,8 @@ pub enum Error {
     Taken,
     #[error("descriptor {station} is not a socket: {0}", station = descriptors::STATION)]
     NotASocket(std::io::Error),
+    #[error("cannot watch the station socket: {0}")]
+    Watch(std::io::Error),
     #[error("the station socket: {0}")]
     Transport(#[from] tonic::transport::Error),
     #[error("stationd: {0}")]

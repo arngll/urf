@@ -46,8 +46,6 @@ pub enum Error {
     NotASocket(#[source] std::io::Error),
     #[error("cannot reach stationd")]
     Station(#[from] stationd::Error),
-    #[error("cannot watch the connection to stationd")]
-    Watch(#[source] std::io::Error),
     #[error("cannot serve")]
     Serve(#[from] tonic::transport::Error),
 }
@@ -57,26 +55,40 @@ pub struct Service {
     pub station: stationd::Socket,
     listener: Bound,
     until: Until,
+    _telemetry: TelemetryGuard,
 }
 
 pub struct Program {
     pub stanza: KdlDocument,
     pub station: stationd::Socket,
     until: Until,
-}
-
-struct Until {
-    signals: Signals,
-    stationd: AsyncFd<OwnedFd>,
     _telemetry: TelemetryGuard,
 }
 
+pub struct Until {
+    pub station: stationd::Socket,
+    signals: Signals,
+    watched: AsyncFd<OwnedFd>,
+}
+
 impl Until {
-    async fn told_to_stop(&mut self) {
+    pub async fn attached(signals: Signals) -> Result<Self, stationd::Error> {
+        let station = stationd::inherited_descriptor()?;
+        let watched = station.try_clone().map_err(stationd::Error::Watch)?;
+        let station = stationd::Socket::over(station).await?;
+        // SAFETY: `watched` is an open `OwnedFd` that we give to the `AsyncFd`,
+        // so it stays open as long as the `AsyncFd` does and always names the
+        // same socket.
+        let watched = unsafe { AsyncFd::register_with_interest(watched, Interest::READABLE) }
+            .map_err(|e| stationd::Error::Watch(e.into()))?;
+        Ok(Self { station, signals, watched })
+    }
+
+    pub async fn told_to_stop(&mut self) {
         let asked = async { while self.signals.next().await != Asked::Stop {} };
         tokio::select! {
             () = asked => log::info!("asked to stop"),
-            () = closed(&self.stationd) => log::warn!("stationd has gone; stopping"),
+            () = closed(&self.watched) => log::warn!("the station socket has closed; stopping"),
         }
     }
 }
@@ -93,17 +105,10 @@ impl Program {
         signals: Signals,
         telemetry: TelemetryGuard,
     ) -> Result<Self, Error> {
-        let station = stationd::inherited_descriptor()?;
-        let watched = station.try_clone().map_err(Error::Watch)?;
-        let station = stationd::Socket::over(station).await?;
-        // SAFETY: `watched` is an open `OwnedFd` that we give to the `AsyncFd`,
-        // so it stays open as long as the `AsyncFd` does and always names the
-        // same socket.
-        let stationd = unsafe { AsyncFd::register_with_interest(watched, Interest::READABLE) }
-            .map_err(|e| Error::Watch(e.into()))?;
+        let until = Until::attached(signals).await?;
         let text = std::io::read_to_string(std::io::stdin()).map_err(Error::Stanza)?;
         let stanza = stanza(name, &text).map_err(Error::NotKdl)?;
-        Ok(Self { stanza, station, until: Until { signals, stationd, _telemetry: telemetry } })
+        Ok(Self { stanza, station: until.station.clone(), until, _telemetry: telemetry })
     }
 
     pub async fn told_to_stop(&mut self) {
@@ -116,9 +121,9 @@ impl Service {
         let signals = Signals::register().map_err(Error::Signals)?;
         let telemetry = crate::telemetry::init(name, &TelemetryConfig::default())?;
         let listener = inherited_listener()?;
-        let Program { stanza, station, until } =
+        let Program { stanza, station, until, _telemetry } =
             Program::attached(name, signals, telemetry).await?;
-        Ok(Self { stanza, station, listener, until })
+        Ok(Self { stanza, station, listener, until, _telemetry })
     }
 
     pub fn passed(&self) -> Result<passing::Passed, Error> {
@@ -229,8 +234,8 @@ where
     }
 }
 
-async fn closed(stationd: &AsyncFd<OwnedFd>) {
-    while let Ok(mut ready) = stationd.readable().await {
+async fn closed(station: &AsyncFd<OwnedFd>) {
+    while let Ok(mut ready) = station.readable().await {
         if ready.ready().is_read_closed() {
             return;
         }

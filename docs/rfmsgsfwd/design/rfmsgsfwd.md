@@ -102,12 +102,16 @@ the session's idle time, the program aborts the circuit and exits
 ([forward-session](../../messagesd/design/forward-session.md), "When a
 Partner Is Quiet").
 
-SIGTERM stops the program before the forward is over.  It leaves the
-session where it is, disconnects from the partner, and exits once packetd
-says that the circuit is closed.  The partner then sees a disconnect and
-not a link that has died.  A call that is still being placed is given up.
-The program tells `messagesd` nothing about such a forward and exits with
-status 1.
+Two things stop the program before the forward is over: SIGTERM, and the
+closing of its station socket, which happens when `messagesd` is killed or
+crashes.  They are the two reasons for which a service of stationd stops,
+and `urf::service::Until` waits for either of them in both cases
+([supervision](../../stationd/design/supervision.md)).  The program leaves
+the session where it is, disconnects from the partner, and exits once
+packetd says that the circuit is closed.  The partner then sees a
+disconnect and not a link that has died.  A call that is still being placed
+is given up.  The program tells `messagesd` nothing about such a forward
+and exits with status 1.
 
 ## How the outcome reaches `messagesd`
 
@@ -131,12 +135,43 @@ where they were, and the next call offers them again.
 
 If `messagesd` itself does not answer when a session ends, the program logs
 that and exits with status 0, and the history lacks that one session.
+The history also lacks a session that was cut off because `messagesd`
+died, since the next `messagesd` does not know of the program.
+
+A message that the partner had acknowledged may still be in the queue
+then, if `messagesd` died before it had marked the message.  So may one
+whose body the partner has and has not yet acknowledged.  The next session
+offers such a message again, the partner refuses it because it has the
+BID, and the refusal takes it out of the queue.  A partner that is sent
+plain text (MBL) is told no BID, so it can receive one message twice.
 
 ## One at a time, and for how long
 
 `messagesd` runs one `rfmsgsfwd` for a partner at a time.  A request to call
 a partner whose program is still running is answered with "already
 forwarding".  Different partners are called side by side.
+
+The record of the programs that run is in `messagesd`'s memory, so a
+`messagesd` that is started after another has died does not know of the
+programs that the other started.  Those have left their sessions by then,
+because their sockets closed when the first `messagesd` died, and stationd
+waits at least a second before it starts the next.  One may still be
+disconnecting, which takes as long as packetd needs to deliver what was
+already written, and at most the session's idle time after the partner has
+stopped acknowledging.  If the new `messagesd` calls the partner in that
+time, what happens depends on how the partner is reached:
+
+- Over AX.25 there can be only one link between two addresses on a port,
+  and the first program's circuit still holds it.  The call fails at once
+  with `ALREADY_LINKED`.  It is recorded as a failed session, as any call
+  that fails is, the messages stay queued, and the partner is called again
+  when its timer next runs out.
+- A NET/ROM circuit excludes no other, so the call goes through and the
+  partner has two circuits from this station for a while.  Only the second
+  has a session on it.  The first carries what was written before the
+  program stopped and is then disconnected.  A message whose body was in
+  that is offered again in the second session, and the partner recognizes
+  it by its BID.
 
 The protocols end a session whose partner falls silent, so a program
 normally ends by itself.  In case one does not, `messagesd` ends it after

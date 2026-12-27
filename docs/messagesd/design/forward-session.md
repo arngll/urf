@@ -189,7 +189,10 @@ refused.  Told to stop without having been quiesced, it answers requests
 until the programs are gone.  Each gets SIGTERM,
 on which it disconnects from its partner in order, and is killed if it is
 still there five seconds later.  No failure is recorded for them, since
-the station's stopping says nothing about the partner.
+the station's stopping says nothing about the partner.  When `messagesd`
+is killed or crashes, the station sockets of its programs close, and each
+program stops by itself in the same way
+([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)).
 
 ### Session Startup
 
@@ -657,7 +660,8 @@ The session runner is given only the handles it needs:
 All session I/O is async on the circuit, and nothing blocks.
 stationd's timers stop on the station's cancellation token.  `messagesd`
 ends the programs that forward when it is quiesced or told to stop.  A
-session ends when its circuit does, or when its program is told to stop.
+session ends when its circuit does, when its program is told to stop, or
+when the `messagesd` that started the program is gone.
 
 ## Configuration
 

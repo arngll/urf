@@ -104,7 +104,11 @@ takes the third.  `Service::serve` serves a tonic router on the
 listening socket until the service is told to stop.  A service's `main`
 is these calls and whatever is particular to the service in between.
 `Program::started` and `Program::told_to_stop` are the same for
-lsockemud, which has no listening socket from stationd.  All three
+lsockemud, which has no listening socket from stationd.
+`urf::service::Until` is the part of both that takes the station socket and
+waits until the program is to stop.  `rfmsgsfwd` uses it directly, because
+its block is in its environment, its standard input is empty, and its log
+goes to standard error.  All three
 descriptors are closed in any program that the service starts, as `webd`
 starts `ubbnode` for a terminal.  The module is in `urf` and not in a
 crate of its own because it consists of parts of `urf` (the station
@@ -115,7 +119,9 @@ A service stops for either of two reasons.  The first is SIGTERM, which
 is how stationd asks.  The second is that its connection to stationd has
 closed, which happens when stationd dies without asking.  Without the
 second a service would outlive the stationd that started it, and the
-next stationd would start another beside it.  In both cases the requests
+next stationd would start another beside it.  An `rfmsgsfwd` stops for the
+same two reasons, and the other end of its station socket is
+`messagesd`'s.  When a service stops, for either reason, the requests
 in progress have one second to finish.  A request that lasts as long as
 a session, as `userd`'s do, is cut off when that second is over.
 A service may have something to finish before that second begins, for which

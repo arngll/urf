@@ -31,7 +31,7 @@ pub enum Error {
     Queue(#[from] messagesd_client::Error),
     #[error("the connect script calls {call:?}: {why}")]
     FirstCall { call: String, why: station::Error },
-    #[error("asked to stop before the forward was over")]
+    #[error("stopped before the forward was over")]
     Stopped,
 }
 
@@ -92,7 +92,7 @@ impl Forward {
             }
         };
         let Some(outcome) = stopping.run_until_cancelled(session).await else {
-            log::info!("Forward[{remote}]: asked to stop, disconnecting from {dst}");
+            log::info!("Forward[{remote}]: stopping; disconnecting from {dst}");
             link.hang_up().await;
             return Err(Error::Stopped);
         };
