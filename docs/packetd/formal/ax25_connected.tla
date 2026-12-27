@@ -234,7 +234,7 @@ VARIABLES
     rejects,                \* REJ-driven retransmits in a row with nothing acknowledged since
     disconnect_requested,   \* The session hung up while AwaitingConnection: its request waits for the answer
     disc_owed,              \* The peer's DISC, crossing ours, has had no answer
-    reestablishes,          \* FRMR re-establishments since the peer last acknowledged ours
+    reestablishes,          \* times asked for again since the peer last acknowledged ours
     acknowledged,           \* The peer has acknowledged an I frame of ours since the link came up
     recall,                 \* AwaitingRelease asks for the link again once released, after an FRMR
     requeued,
@@ -1305,6 +1305,32 @@ PeerFrmrWhileConnected ==
                     delivered, up, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, acknowledged>>
 
+\* Connected or TimerRecovery: the session asks for the link again (C4.4a,
+\* C4.5a's DL-CONNECT request).  The link goes as after an FRMR, except
+\* that it is never given up: a session asks only when it has been told
+\* of data lost elsewhere, and so nothing the peer does repeats it.
+SessionAsksAgain ==
+    /\ UNCHANGED requeued
+    /\ link_state \in {"Connected", "TimerRecovery"}
+    /\ total_events < MaxFrames
+    /\ reestablishes' = 1
+    /\ IF RecallsUnacknowledged /\ ~acknowledged
+       THEN /\ link_state' = "AwaitingRelease"
+            /\ recall' = TRUE
+       ELSE /\ link_state' = "AwaitingConnection"
+            /\ UNCHANGED recall
+    /\ retry_count' = 0
+    /\ decompress_buf' = 0
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other, outbox_polls,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
+                    window_size, flow_state, reject_vars,
+                    peer_vs, peer_va, peer_sent,
+                    compression_losses, peer_in_batch,
+                    delivered, up, last_consumed>>
+    /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, acknowledged>>
+
 \* Connected or TimerRecovery: peer sends SABM — link reset (Error F),
 \* which SDL C4.5b has in recovery as in Connected.  A copy within the
 \* frame lifetime, or a repeat before the peer's first I frame, is
@@ -1484,6 +1510,7 @@ LinkStep(wb) ==
     \/ PeerSabmWhileConnected
     \/ PeerSabmeRefused
     \/ PeerFrmrWhileConnected
+    \/ SessionAsksAgain
     \/ PeerResponseWhileRelease
     \/ HangUpWhileRecalling
     \/ PeerCommandWhileRelease

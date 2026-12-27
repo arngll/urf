@@ -91,7 +91,8 @@ Other ==
     \/ PeerDmWhileAwaiting \/ AwaitingT1Expired \/ HangUpWhileAwaiting
     \/ PeerUaWhileHungUp \/ PeerCommandWhileAwaiting \/ DisconnectRequest
     \/ PeerDiscWhileConnected \/ PeerDmWhileConnected \/ PeerSabmWhileConnected
-    \/ PeerSabmeRefused \/ PeerFrmrWhileConnected \/ PeerResponseWhileRelease
+    \/ PeerSabmeRefused \/ PeerFrmrWhileConnected \/ SessionAsksAgain
+    \/ PeerResponseWhileRelease
     \/ HangUpWhileRecalling \/ PeerCommandWhileRelease \/ PeerDiscWhileRelease
     \/ ReleaseT1Expired
 

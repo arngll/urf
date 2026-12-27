@@ -3049,11 +3049,11 @@ fn a_v20_link_that_takes_the_peers_sabm_is_up_at_once() {
 #[test]
 fn a_link_asked_for_after_an_frmr_that_comes_up_on_a_crossing_sabm_keeps_its_bound() {
     let mut ctx = link_context();
-    let awaiting = SabmSent { after_frmr: true, ..SabmSent::new() };
+    let awaiting = SabmSent { asked_again: true, ..SabmSent::new() };
     let sabm = Frame::command_u(ctx.local_id, ctx.remote_id, Unnumbered::Sabm, Poll::Poll);
 
     let (connected, _) = up(awaiting.on_peer_same(&mut ctx, &sabm));
-    assert_eq!(connected.taken, Taken::NothingSinceFrmr);
+    assert_eq!(connected.taken, Taken::NothingSinceAskedAgain);
     assert_eq!(
         refused_call(connected.on_frmr(&mut ctx)),
         Effects {

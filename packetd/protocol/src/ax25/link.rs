@@ -802,21 +802,8 @@ impl Connected {
     fn dispatch(self, ctx: &mut LinkContext, event: Event) -> Transition {
         let mut s = self;
         match event {
-            Event::FrameReceived(frame) => {
-                let xid = s.xid_answered.take();
-                match *frame.body() {
-                    Body::I { ns, nr, pid, ref info, .. } => {
-                        let i = IFrame::new(ns, nr, frame.is_poll(), pid, info.clone());
-                        let out = s.on_i_frame(ctx, i);
-                        Transition::Up(Up::Connected(s), out)
-                    }
-                    Body::S { kind, nr, .. } => {
-                        let out = s.on_s_frame(ctx, SFrame::new(&frame, kind, nr));
-                        Transition::Up(Up::Connected(s), out)
-                    }
-                    Body::U { kind, .. } => unnumbered_on(s, xid, ctx, &frame, kind, Up::Connected),
-                }
-            }
+            Event::FrameReceived(frame) => s.dispatch_frame(ctx, &frame),
+            Event::ConnectRequest => Transition::Asked(s.on_connect_request(ctx)),
             Event::DataRequest(pid, data) => match s.on_data_request(ctx, pid, data) {
                 Ok(out) => Transition::Up(Up::Connected(s), out),
                 Err(data) => Transition::Up(Up::Connected(s), handed_back(pid, data)),
@@ -844,9 +831,23 @@ impl Connected {
                 let (tr, out) = s.on_t3_expired(ctx);
                 Transition::Up(Up::TimerRecovery(tr), out)
             }
-            Event::ConnectRequest | Event::Polled => {
-                Transition::Up(Up::Connected(s), WindowEffects::NONE)
+            Event::Polled => Transition::Up(Up::Connected(s), WindowEffects::NONE),
+        }
+    }
+
+    fn dispatch_frame(mut self, ctx: &mut LinkContext, frame: &Frame) -> Transition {
+        let xid = self.xid_answered.take();
+        match *frame.body() {
+            Body::I { ns, nr, pid, ref info, .. } => {
+                let i = IFrame::new(ns, nr, frame.is_poll(), pid, info.clone());
+                let out = self.on_i_frame(ctx, i);
+                Transition::Up(Up::Connected(self), out)
             }
+            Body::S { kind, nr, .. } => {
+                let out = self.on_s_frame(ctx, SFrame::new(frame, kind, nr));
+                Transition::Up(Up::Connected(self), out)
+            }
+            Body::U { kind, .. } => unnumbered_on(self, xid, ctx, frame, kind, Up::Connected),
         }
     }
 }
@@ -856,16 +857,19 @@ impl TimerRecovery {
         let mut tr = self;
         match event {
             Event::FrameReceived(frame) => tr.dispatch_frame(ctx, &frame),
+            Event::ConnectRequest => Transition::Asked(tr.inner.on_connect_request(ctx)),
             // A session that hangs up while the link is recovering
             // still hangs up: DISC goes as from Connected.
             Event::DisconnectRequest => {
                 let (next, out) = tr.inner.on_disconnect_request(ctx);
                 Transition::AwaitingRelease(next, out)
             }
-            Event::DataRequest(pid, data) => match tr.on_data_request(ctx, pid, data) {
-                Ok(out) => Transition::Up(Up::TimerRecovery(tr), out),
-                Err(data) => Transition::Up(Up::TimerRecovery(tr), handed_back(pid, data)),
-            },
+            Event::DataRequest(pid, data) => {
+                let out = tr
+                    .on_data_request(ctx, pid, data)
+                    .unwrap_or_else(|data| handed_back(pid, data));
+                Transition::Up(Up::TimerRecovery(tr), out)
+            }
             Event::T1Expired => enquired(tr.on_t1_expired(ctx)),
             // What arrived during recovery is owed its acknowledgment as
             // in Connected (SDL C4.5's LM-SEIZE confirm).
@@ -877,7 +881,7 @@ impl TimerRecovery {
                 let out = tr.inner.on_lifetime_expired();
                 Transition::Up(Up::TimerRecovery(tr), out)
             }
-            Event::ConnectRequest | Event::T3Expired | Event::Polled => {
+            Event::T3Expired | Event::Polled => {
                 Transition::Up(Up::TimerRecovery(tr), WindowEffects::NONE)
             }
         }
@@ -916,6 +920,7 @@ impl Negotiating {
         let mut s = self;
         let out = match event {
             Event::FrameReceived(frame) => return s.dispatch_frame(ctx, &frame),
+            Event::ConnectRequest => return Transition::Asked(s.inner.on_connect_request(ctx)),
             Event::DisconnectRequest => {
                 let (next, out) = s.inner.on_disconnect_request(ctx);
                 return Transition::AwaitingRelease(next, out);
@@ -927,7 +932,7 @@ impl Negotiating {
                 WindowEffects::NONE
             }
             Event::LifetimeExpired => s.inner.on_lifetime_expired(),
-            Event::ConnectRequest | Event::T3Expired | Event::Polled => WindowEffects::NONE,
+            Event::T3Expired | Event::Polled => WindowEffects::NONE,
         };
         Transition::Up(Up::Negotiating(s), out)
     }

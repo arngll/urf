@@ -1414,6 +1414,14 @@ difference.  A session that hangs up meanwhile has the release
 confirmed and nothing asked for again, and N2 unanswered DISCs end the
 link with error H as they would any release.
 
+The session can ask for the same.  A connect request on a link that is
+up (DL-CONNECT Request, C4.4a and C4.5a) starts the link over as an FRMR
+does, by SABM(E) or by DISC and a new call, with no error to report
+(`Connected::on_connect_request`).  It is never given up for having been
+asked before.  C4.5a leaves the link in Timer Recovery after the SABM(E),
+where C4.4a has it await the connection; the link awaits the connection
+in both.  The model has the transition as `SessionAsksAgain`.
+
 The link thread turns either reset -- error F, or the link
 confirmed a second time under a session -- into
 `Received::Reset(Reset::Remote)` for the session (`reset_session`),
@@ -5644,10 +5652,10 @@ In its own FRMR state LinBPQ was worse: it checks a SABM on an up link
 state (line 1995): it answers UA, stays in that state and FRMRs our
 next I frame, and a link that asked for itself again on every FRMR
 would loop.  The DISC that now goes to a peer that has taken nothing
-of ours clears that state.  A link asked for again after an FRMR, by
+of ours clears that state.  A link asked for again, by
 SABM(E) or by DISC and a new call, and brought up by the peer's UA or
 by its own SABM(E) crossing ours (`Asking::bound`), still remembers it
-(`Asking::after_frmr`, `Taken::NothingSinceFrmr`) until the peer
+(`Asking::asked_again`, `Taken::NothingSinceAskedAgain`) until the peer
 acknowledges an I frame of ours on it, and an FRMR before then gives
 it up, as N2 expiries would: DISC goes, the session hears error K and
 then that the link failed (`Indication::Failed`, closed as a link

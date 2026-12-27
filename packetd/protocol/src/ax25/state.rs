@@ -999,18 +999,18 @@ pub struct Asking<M: Asked> {
     /// request rather than drop it, so the UA that answers is answered
     /// with DISC.
     pub(crate) disconnect_requested: bool,
-    /// This asks for a link again after the peer's FRMR on it (C4.4b's
-    /// establish data link), at once or once the peer let the link go.
+    /// This asks for a link again (C4.4b's establish data link), at
+    /// once or once the peer let the link go.
     /// The link it brings up is given up on, not asked for again, if
     /// the peer FRMRs it before taking anything of ours
     /// (ukza-831.96.78).
-    pub(crate) after_frmr: bool,
+    pub(crate) asked_again: bool,
 }
 
 impl<M: Asked> Asking<M> {
     /// The first request, with nothing asked of it yet.
     pub(crate) fn new() -> Self {
-        Self { retry_count: 0, asked: PhantomData, disconnect_requested: false, after_frmr: false }
+        Self { retry_count: 0, asked: PhantomData, disconnect_requested: false, asked_again: false }
     }
 }
 
@@ -1150,10 +1150,10 @@ pub(crate) enum Taken {
     /// until it has had an I frame from us, and keeps its numbers.  An
     /// FRMR releases the link and asks for it again.
     Nothing,
-    /// Nothing, on a link asked for again after an FRMR.  Another FRMR
+    /// Nothing, on a link asked for again.  An FRMR
     /// gives the link up rather than asking for it again, the one thing
     /// that bounds a peer that FRMRs whatever we send.
-    NothingSinceFrmr,
+    NothingSinceAskedAgain,
     /// An I frame: the peer holds the link, and an FRMR asks for it
     /// again with SABM(E), which the peer starts over on.
     Something,
@@ -2068,19 +2068,30 @@ impl Connected {
     pub(crate) fn on_frmr(mut self, ctx: &mut LinkContext) -> ConnectRequestResult {
         let mut indications = self.undelivered();
         indications.push(Indication::Error { code: ErrorCode::K });
-        match self.taken {
-            Taken::Something => {
-                asked_again(ctx, self.modulus(), Timers::stop(TimerId::T3), indications)
-            }
-            Taken::Nothing => {
-                let modulus = self.modulus();
-                let (mut released, mut effects) = self.on_disconnect_request(ctx);
-                released.recall = Some(modulus);
-                effects.indications = indications;
-                ConnectRequestResult::Released(released, effects)
-            }
-            Taken::NothingSinceFrmr => self.given_up(ctx, indications),
+        if self.taken == Taken::NothingSinceAskedAgain {
+            return self.given_up(ctx, indications);
         }
+        self.ask_again(ctx, indications)
+    }
+
+    pub(crate) fn on_connect_request(mut self, ctx: &mut LinkContext) -> ConnectRequestResult {
+        let undelivered = self.undelivered();
+        self.ask_again(ctx, undelivered)
+    }
+
+    fn ask_again(
+        self,
+        ctx: &mut LinkContext,
+        indications: Vec<Indication>,
+    ) -> ConnectRequestResult {
+        let modulus = self.modulus();
+        if self.taken == Taken::Something {
+            return asked_again(ctx, modulus, Timers::stop(TimerId::T3), indications);
+        }
+        let (mut released, mut effects) = self.on_disconnect_request(ctx);
+        released.recall = Some(modulus);
+        effects.indications = indications;
+        ConnectRequestResult::Released(released, effects)
     }
 
     /// A link the peer has FRMRed again before taking anything on it,
@@ -3196,11 +3207,12 @@ fn asked_again(
     };
     match modulus {
         Modulus::Mod8 => {
-            ConnectRequestResult::Sabm(SabmSent { after_frmr: true, ..SabmSent::new() }, effects)
+            ConnectRequestResult::Sabm(SabmSent { asked_again: true, ..SabmSent::new() }, effects)
         }
-        Modulus::Mod128 => {
-            ConnectRequestResult::Sabme(SabmeSent { after_frmr: true, ..SabmeSent::new() }, effects)
-        }
+        Modulus::Mod128 => ConnectRequestResult::Sabme(
+            SabmeSent { asked_again: true, ..SabmeSent::new() },
+            effects,
+        ),
     }
 }
 
@@ -3457,17 +3469,17 @@ impl<M: Asked> Asking<M> {
         M::MODULUS == Modulus::Mod128
             && matches!(ctx.version, Version::Auto | Version::V22Minus)
             && !ctx.negotiated
-            && !self.after_frmr
+            && !self.asked_again
             && !matches!(ctx.dama, Dama::UnderMaster { .. })
     }
 
     /// The link this request brought up, by the peer's UA or its own
-    /// request crossing ours.  One asked for again after an FRMR is
+    /// request crossing ours.  One asked for again is
     /// given up, not asked for again, if the peer FRMRs it before
     /// taking anything of ours (ukza-831.96.78).
     fn bound(&self, mut up: Connected) -> Connected {
-        if self.after_frmr {
-            up.taken = Taken::NothingSinceFrmr;
+        if self.asked_again {
+            up.taken = Taken::NothingSinceAskedAgain;
         }
         up
     }
@@ -3549,7 +3561,7 @@ impl<M: Asked> Asking<M> {
             retry_count: self.retry_count,
             asked: PhantomData,
             disconnect_requested: self.disconnect_requested,
-            after_frmr: self.after_frmr,
+            asked_again: self.asked_again,
         }
     }
 
@@ -3583,7 +3595,7 @@ impl<M: Asked> Asking<M> {
         let by_n2 = u16::from(ctx.params.max_retries) + 1;
         let by_call = ctx
             .call
-            .filter(|_| !self.after_frmr)
+            .filter(|_| !self.asked_again)
             .map(|call| u16::from(self.retry_count) + u16::from(call.left()));
         Attempt {
             number: u16::from(self.retry_count) + 1,
@@ -3592,7 +3604,7 @@ impl<M: Asked> Asking<M> {
     }
 
     fn out_of_tries(&self, ctx: &mut LinkContext) -> bool {
-        self.retry_count >= ctx.params.max_retries || (!self.after_frmr && ctx.call_spent())
+        self.retry_count >= ctx.params.max_retries || (!self.asked_again && ctx.call_spent())
     }
 }
 
