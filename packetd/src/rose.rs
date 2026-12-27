@@ -1524,11 +1524,11 @@ impl Rose {
                     "ROSE: call held");
                 self.take_call(key, &facilities.calling.address, attachment);
             }
-            Err(why) => self.not_taken(key, facilities, why),
+            Err(why) => self.not_taken(key, &facilities, why),
         }
     }
 
-    fn not_taken(&mut self, key: CallKey, facilities: Facilities, why: NotTaken) {
+    fn not_taken(&mut self, key: CallKey, facilities: &Facilities, why: NotTaken) {
         self.holding.release(key);
         match why {
             NotTaken::Refused => self.nobody_listens(key, facilities),
@@ -1540,7 +1540,7 @@ impl Rose {
 
     /// A call for this switch that no listener took: put through to the
     /// station it calls on the user port, or, with none, refused.
-    fn nobody_listens(&mut self, key: CallKey, facilities: Facilities) {
+    fn nobody_listens(&mut self, key: CallKey, facilities: &Facilities) {
         if let Some(port) = self.user_port {
             self.put_through_to_user(key, port, facilities);
         } else {
@@ -1572,8 +1572,8 @@ impl Rose {
     /// calling address and this switch, the calling DNIC named when it
     /// is not this switch's (W2VY, Addressing), so the user can call
     /// back the way the call came; the two are spliced.
-    fn put_through_to_user(&mut self, key: CallKey, port: port::Num, facilities: Facilities) {
-        match self.link_for_call(port, &facilities) {
+    fn put_through_to_user(&mut self, key: CallKey, port: port::Num, facilities: &Facilities) {
+        match self.link_for_call(port, facilities) {
             Ok(link) => {
                 let (attachment, call) = session::attach();
                 self.splices.push(Splice::holding(call, link, Unanswered::Call(key)));
