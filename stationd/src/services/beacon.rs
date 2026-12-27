@@ -130,8 +130,14 @@ mod tests {
         let packet = Protocol::double(Scripted { ports: offered, ..Scripted::default() });
         let wanted: Vec<port::Name> =
             wanted.iter().map(|p| port::Name::parse(p).unwrap()).collect();
-        let ui = Ui { src: id("KZ2X-1"), dst: id("ID"), via: &[], ports: &wanted };
-        send(&packet, what, &ui, &Bytes::from("KZ2X-1/N")).await;
+        let ui = ui(&packet, what, &wanted);
+        for port in ui.offered_ports() {
+            ui.send_on(&port, Bytes::from("KZ2X-1/N")).await;
+        }
+    }
+
+    fn ui<'a>(packet: &'a Protocol, what: &str, ports: &'a [port::Name]) -> Ui<'a> {
+        Ui { packet, what: what.to_owned(), src: id("KZ2X-1"), dst: id("ID"), via: &[], ports }
     }
 
     #[tokio::test]
@@ -161,6 +167,32 @@ mod tests {
         assert_eq!(
             warnings_about("mail beacon to REFUSED"),
             ["mail beacon to REFUSED was not sent on port 2m: no packetd configured"]
+        );
+    }
+
+    #[tokio::test]
+    async fn sending_says_whether_the_frame_was_sent() {
+        let two_meters = port::Name::parse("2m").unwrap();
+        let taking =
+            Protocol::double(Scripted { ui: Some(Box::new(|_| Ok(()))), ..Scripted::default() });
+        let sent = ui(&taking, "beacon ID", &[]).send_on(&two_meters, Bytes::new()).await;
+        assert_eq!(sent, Outcome::Sent);
+        let refusing = Protocol::none();
+        let sent = ui(&refusing, "beacon ID", &[]).send_on(&two_meters, Bytes::new()).await;
+        assert_eq!(sent, Outcome::NotSent);
+    }
+
+    #[tokio::test]
+    async fn a_warning_says_why_the_largest_frame_of_a_port_is_not_known() {
+        keep_warnings();
+        let packet = Protocol::none();
+        let largest = ui(&packet, "beacon UNMEASURED", &[])
+            .largest_frame(&port::Name::parse("2m").unwrap())
+            .await;
+        assert_eq!(largest, None);
+        assert_eq!(
+            warnings_about("beacon UNMEASURED"),
+            ["beacon UNMEASURED was not sent on port 2m: no packetd configured"]
         );
     }
 }

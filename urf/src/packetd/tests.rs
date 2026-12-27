@@ -21,7 +21,7 @@ use crate::packet::double::{
     Double, Recorder, channel, connection, serve_at, serve_control, serve_descriptors, serve_on,
 };
 use crate::packet::identity::File;
-use crate::packet::{Handed, Rung};
+use crate::packet::{Handed, Rung, link};
 use crate::rose;
 use crate::rose::Address;
 use crate::session::Ringing;
@@ -293,9 +293,33 @@ async fn a_station_with_no_packetd_places_no_call_and_offers_no_port() {
     assert_eq!(protocol.connect(endpoint).await.err(), Some(ProtocolError::NotConfigured));
     let sent = protocol.send_ui(&vhf(), id("N7LEM"), id("ID"), &[], Bytes::new()).await;
     assert_eq!(sent, Err(ProtocolError::NotConfigured));
+    assert_eq!(protocol.largest_frame(&vhf()).await, Err(ProtocolError::NotConfigured));
     assert_eq!(protocol.routes().await.err(), Some(ProtocolError::NotConfigured));
     assert_eq!(protocol.status().await.err(), Some(ProtocolError::NotConfigured));
     assert!(protocol.ports().is_empty());
+}
+
+#[tokio::test]
+async fn the_largest_frame_of_a_port_is_what_packetd_says_of_it_when_asked() {
+    let offering = |largest_frame| link::Port {
+        name: vhf(),
+        offers: link::Offers::Wire,
+        bit_rate: 1200,
+        largest_frame,
+        arngll_protocol: None,
+    };
+    let (double, packetd) = Double::recording();
+    packetd.ports_as(vec![offering(256)]);
+    let protocol = Protocol::attach(&serve_at(double).await, broadcast::channel(4).0);
+    soon(protocol.until_attached()).await;
+    assert_eq!(protocol.largest_frame(&vhf()).await, Ok(256));
+    packetd.ports_as(vec![offering(172)]);
+    assert_eq!(protocol.largest_frame(&vhf()).await, Ok(172));
+    let uhf = port::Name::parse("uhf").unwrap();
+    assert_eq!(
+        protocol.largest_frame(&uhf).await,
+        Err(ProtocolError::Failed("packetd offers no such port".to_owned()))
+    );
 }
 
 fn two_meters() -> BTreeMap<port::Num, Port> {
