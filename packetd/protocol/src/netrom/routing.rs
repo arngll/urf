@@ -722,18 +722,63 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// makes sure a node that spoke to us can be answered.  A locked
     /// destination is left as configured.
     pub fn learn(&mut self, node: station::Id, via: Via<P>, port: Port) {
-        if via.id == self.params.node || self.is_our_own(node) {
-            return;
+        if let Some(neighbor) = self.neighbor(via, port) {
+            let quality = neighbor.quality;
+            self.hear_netrom(node, via, Some(quality));
         }
-        let neighbor =
-            self.neighbors.entry(via).or_insert_with(|| Neighbor::new(via, port.quality));
-        let quality = neighbor.quality;
-        let obsolescence = Obsolescence::Count(self.params.obsolescence_init);
-        if let Some(d) = self.make_destination(node)
-            && !d.locked
-        {
+    }
+
+    fn neighbor(&mut self, via: Via<P>, port: Port) -> Option<&mut Neighbor<P>> {
+        if via.id == self.params.node {
+            return None;
+        }
+        Some(self.neighbors.entry(via).or_insert_with(|| Neighbor::new(via, port.quality)))
+    }
+
+    fn hear_netrom(
+        &mut self,
+        node: station::Id,
+        via: Via<P>,
+        quality: Option<Quality>,
+    ) -> Option<&mut Destination<P>> {
+        let Params { min_quality, obsolescence_init, .. } = self.params;
+        let Some(quality) = quality.filter(|quality| quality.get() >= min_quality) else {
+            if let Some(d) = self.destinations.get_mut(&node) {
+                d.withdraw(via);
+            }
+            return None;
+        };
+        let d = self.make_destination(node)?;
+        if !d.locked {
+            let obsolescence = Obsolescence::Count(obsolescence_init);
             d.offer(Route { via, quality, obsolescence });
         }
+        Some(d)
+    }
+
+    fn hear_inp3(
+        &mut self,
+        node: station::Id,
+        via: Via<P>,
+        metric: Metric,
+    ) -> Option<&mut Destination<P>> {
+        let metric = self.params.inp3?.limited(metric);
+        if metric == Metric::Unreachable {
+            if let Some(d) = self.destinations.get_mut(&node) {
+                d.lose_inp3(via);
+            }
+            return None;
+        }
+        let known = self.destinations.contains_key(&node);
+        let d = self.make_destination(node)?;
+        // A lock is the NET/ROM route's (LinBPQ locks by
+        // obsolescence count); the INP3 way to a configured
+        // neighbor is learned like any other.
+        if !known {
+            d.new = true;
+        }
+        d.offer_inp3(Inp3Route { via, metric });
+        Some(d)
     }
 
     /// A NODES broadcast heard from `from` on a port with this policy.
@@ -741,12 +786,9 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// a sender is a destination reachable through itself.  Our
     /// own broadcast, heard again through a digipeater, is nothing.
     pub fn heard_nodes(&mut self, from: Via<P>, port: Port, nodes: &Nodes) {
-        let node = self.params.node;
-        if from.id == node {
+        let Some(neighbor) = self.neighbor(from, port) else {
             return;
-        }
-        let neighbor =
-            self.neighbors.entry(from).or_insert_with(|| Neighbor::new(from, port.quality));
+        };
         if !neighbor.locked {
             neighbor.quality = port.quality;
         }
@@ -754,7 +796,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         self.sender_reachable(from, nodes.alias, neighbor_quality);
 
         for entry in &nodes.entries {
-            if entry.destination == node {
+            if entry.destination == self.params.node {
                 self.heard_of_ourselves(from, entry);
                 continue;
             }
@@ -764,33 +806,26 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                 continue;
             }
             let quality = self.quality_through(from, port, entry, neighbor_quality);
-            if let Some(q) = quality
-                && q.get() < self.params.min_quality
+            let obsolescence = self.params.obsolescence_init.get();
+            if let Some(d) = self.hear_netrom(entry.destination, from, quality)
+                && (entry.best_neighbor == from.id || d.believes(from))
             {
-                continue;
+                d.called(entry.alias, Heard::Nodes { obsolescence });
             }
-            self.offer_or_withdraw(from, entry, quality);
         }
     }
 
     /// The sender of a broadcast is a destination reachable through
     /// itself, at the neighbor's quality, under the alias it gives.
     fn sender_reachable(&mut self, from: Via<P>, alias: Alias, neighbor_quality: Quality) {
-        let Params { obsolescence_init, .. } = self.params;
-        let Some(sender) = self.make_destination(from.id) else {
-            return;
-        };
-        if !sender.locked {
-            sender.offer(Route {
-                via: from,
-                quality: neighbor_quality,
-                obsolescence: Obsolescence::Count(obsolescence_init),
-            });
-        }
+        self.hear_netrom(from.id, from, Some(neighbor_quality));
         // An alias learned here is learned nowhere else: a
         // RIF that repeats it would find it set and tell no
         // neighbor of it.
-        sender.called(alias, Heard::Nodes { obsolescence: obsolescence_init.get() });
+        let obsolescence = self.params.obsolescence_init.get();
+        if let Some(sender) = self.destinations.get_mut(&from.id) {
+            sender.called(alias, Heard::Nodes { obsolescence });
+        }
     }
 
     /// The other end's entry for us says what it thinks of its link
@@ -836,32 +871,6 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                 )
             }
             _ => Some(quality),
-        }
-    }
-
-    /// Offer the route an entry gives through the sender, or withdraw
-    /// the sender's route when the entry withdraws it.  A withdrawal
-    /// of what we never had is nothing.
-    fn offer_or_withdraw(&mut self, from: Via<P>, entry: &NodesEntry, quality: Option<Quality>) {
-        let Params { obsolescence_init, .. } = self.params;
-        let Some(quality) = quality else {
-            if let Some(destination) = self.destinations.get_mut(&entry.destination) {
-                destination.withdraw(from);
-            }
-            return;
-        };
-        let Some(destination) = self.make_destination(entry.destination) else {
-            return;
-        };
-        if !destination.locked {
-            destination.offer(Route {
-                via: from,
-                quality,
-                obsolescence: Obsolescence::Count(obsolescence_init),
-            });
-        }
-        if entry.best_neighbor == from.id || destination.believes(from) {
-            destination.called(entry.alias, Heard::Nodes { obsolescence: obsolescence_init.get() });
         }
     }
 
@@ -943,8 +952,9 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// The interlink to `via` is measured: it is an INP3 neighbor
     /// with this transport time and these limits, made one if new.
     pub fn interlink(&mut self, via: Via<P>, peer: Peer, port: Port) {
-        let neighbor =
-            self.neighbors.entry(via).or_insert_with(|| Neighbor::new(via, port.quality));
+        let Some(neighbor) = self.neighbor(via, port) else {
+            return;
+        };
         let before = neighbor.inp3.replace(peer);
         // Made again at another transport time, what was learned at
         // the old one moves to the new.
@@ -967,22 +977,20 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     }
 
     fn move_routes_through(&mut self, via: Via<P>, before: Duration, after: Duration) {
-        let Some(inp3) = self.params.inp3.filter(|_| before != after) else {
+        if before == after {
             return;
+        }
+        let moved_route = |d: &Destination<P>| {
+            let route = d.inp3.iter().find(|r| r.via == via)?;
+            let Metric::Reachable { time, hops } = route.metric else {
+                return None;
+            };
+            let said = time.duration().saturating_sub(before);
+            Some((d.id, Metric::new(said + after, hops.get())))
         };
-        for d in self.destinations.values_mut() {
-            let mut moved = false;
-            for r in d.inp3.iter_mut().filter(|r| r.via == via) {
-                let Metric::Reachable { time, hops } = r.metric else {
-                    continue;
-                };
-                let said = time.duration().saturating_sub(before);
-                r.metric = inp3.limited(Metric::new(said + after, hops.get()));
-                moved = true;
-            }
-            if moved {
-                d.sort_inp3();
-            }
+        let moved: Vec<_> = self.destinations.values().filter_map(moved_route).collect();
+        for (node, metric) in moved {
+            self.hear_inp3(node, via, metric);
         }
     }
 
@@ -1007,41 +1015,22 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// the node, so every unlocked route through it goes, the NET/ROM
     /// one included.
     pub fn heard_rif(&mut self, from: Via<P>, rif: &Rif) {
-        let Some(inp3) = self.params.inp3 else {
-            return;
-        };
         let Some(peer) = self.neighbors.get(&from).and_then(|n| n.inp3) else {
             return;
         };
         for rip in &rif.rips {
-            if self.is_our_own(rip.node) {
-                continue;
+            if rip.metric == Metric::Unreachable {
+                self.hear_netrom(rip.node, from, None);
             }
-            let metric = inp3.limited(rip.metric.plus(peer.transport));
-            let Metric::Reachable { hops, .. } = metric else {
-                if let Some(d) = self.destinations.get_mut(&rip.node) {
-                    d.lose_inp3(from);
-                    if rip.metric == Metric::Unreachable {
-                        d.withdraw(from);
-                    }
-                }
+            let Some(d) = self.hear_inp3(rip.node, from, rip.metric.plus(peer.transport)) else {
                 continue;
             };
-            let known = self.destinations.contains_key(&rip.node);
-            let Some(d) = self.make_destination(rip.node) else {
-                continue;
-            };
-            // A lock is the NET/ROM route's (LinBPQ locks by
-            // obsolescence count); the INP3 way to a configured
-            // neighbor is learned like any other.
-            if !known {
-                d.new = true;
-            }
             if !rip.options.is_empty() {
                 d.options = rip.options.clone();
             }
-            d.offer_inp3(Inp3Route { via: from, metric });
-            if hops.get() == 1 || d.believes(from) {
+            let the_nodes_own =
+                matches!(rip.metric, Metric::Reachable { hops, .. } if hops.get() == 1);
+            if the_nodes_own || d.believes(from) {
                 d.called(rip.alias().unwrap_or(Alias::BLANK), Heard::Rif);
             }
         }

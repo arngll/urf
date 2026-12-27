@@ -2429,8 +2429,7 @@ own broadcast heard again is ignored.
 
 Logic: the sender becomes a neighbor and a destination through
 itself, and a neighbor that is not configured is put back at the port's
-quality, which undoes what lost links took from it; the minimum quality
-gate lets withdrawals through; a withdrawal
+quality, which undoes what lost links took from it; a withdrawal
 of what we never had is nothing; a locked destination learns its alias
 and nothing else; a full table evicts the worst unlocked, inactive
 destination (one with no routes first, then the one whose way there ranks
@@ -2444,6 +2443,16 @@ paclen)` advertises each destination's best route at or above the
 minimum quality, a route on the same port at 230/256 of itself, after the
 node's own applications.  `own_nodes(paclen)` advertises the applications
 alone.
+Everything a neighbor teaches the table comes in by one of two methods,
+so that a rule for what may be held is written once.  `hear_netrom` takes
+what a neighbor is worth as a way to a node, whether an entry of a NODES
+broadcast says so, the broadcast itself or a frame the neighbor passed
+on.  A way worth less than the minimum quality, or one withdrawn, is not
+held, and one already held through that neighbor goes.  `hear_inp3`
+takes the time and hops of a way, from a RIP or from a change in the
+transport time, and holds none past our limits.  The minimum does not
+apply to a configured route, which is the operator's word, nor to a
+route derated since it was heard, which is only put behind the others.
 `route(frame)` is `Local`, `Forward { via, frame }` one hop older,
 `Expired`, or `NoRoute`; the frame's origin becomes a destination with
 no routes so what it says later has a home.  `lock(via, quality)` is a
