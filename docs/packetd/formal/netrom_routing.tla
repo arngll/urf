@@ -36,7 +36,11 @@
 \* transport time, a relayed frame, a configured route) happens at most
 \* Events times, so what is checked to hold in the end holds once these
 \* have stopped.  That a queue is full when a RIF is due counts as one of
-\* them: the link has fallen behind, which it does not do for ever.
+\* them: the link has fallen behind, which it does not do for ever.  With
+\* one destination a telling is one RIF, so a queue that is empty has room
+\* for it.  In the code a telling is as many RIFs as the table needs.
+\* TellingFits is FALSE where everything there is to tell is more than the
+\* queue holds even when it is empty (urf-knn.68.503).
 \*
 \* Properties:
 \*
@@ -122,7 +126,8 @@ CONSTANTS
     LeastWithdraws,     \* urf-knn.68.466: too low a quality withdraws
     KeepsOtherLock,     \* urf-knn.68.458: the other configured route locks
     TellsRestart,       \* urf-knn.68.500: the router hears of a restart
-    LockForgetsLearned  \* urf-knn.68.501: a configured route stands alone
+    LockForgetsLearned, \* urf-knn.68.501: a configured route stands alone
+    TellingFits         \* urf-knn.68.503: an empty queue takes a telling
 
 ASSUME /\ {Horizon, Limit, PeerLimit, MaxTransport, Cap, MaxQuality, MinQuality,
            Obsolescence} \subseteq Nat \ {0}
@@ -132,7 +137,7 @@ ASSUME /\ {Horizon, Limit, PeerLimit, MaxTransport, Cap, MaxQuality, MinQuality,
        /\ MinQuality < MaxQuality
        /\ {Inp3, Nodes, Locks, LimitWithdraws, MoveIsLimited, WithheldWithdraws,
            PassesOverLost, FullEndsLink, LearnOnlyAdds, LeastWithdraws, KeepsOtherLock,
-           TellsRestart, LockForgetsLearned} \subseteq BOOLEAN
+           TellsRestart, LockForgetsLearned, TellingFits} \subseteq BOOLEAN
 
 Node == {"a", "b"}
 Via == {"peer", "rest"}
@@ -267,7 +272,8 @@ ToTell(s, telling) ==
 Tell(s, q, telling) ==
     LET time == ToTell(s, telling) IN
     IF time = 0 THEN [node |-> s, queue |-> q]
-    ELSE IF Len(q) < Cap THEN [node |-> [s EXCEPT !.told = time], queue |-> Append(q, time)]
+    ELSE IF Len(q) < Cap /\ (TellingFits \/ telling # "everything")
+    THEN [node |-> [s EXCEPT !.told = time], queue |-> Append(q, time)]
     ELSE IF FullEndsLink THEN [node |-> Lost(s), queue |-> <<>>]
     ELSE [node |-> [s EXCEPT !.told = time], queue |-> q]
 
@@ -277,7 +283,7 @@ Becomes(n, told) ==
 
 Happens == events < Events /\ events' = events + 1
 
-FullFor(n, telling) == Len(queue[n]) = Cap /\ ToTell(node[n], telling) # 0
+FullFor(n, s, telling) == Len(queue[n]) = Cap /\ ToTell(s, telling) # 0
 
 ----
 \* The link.
@@ -308,14 +314,16 @@ BothUp == \A n \in Node : node[n].up
 \* The node's RTT message comes back.  The other end has seen it, so it
 \* takes this node for an INP3 neighbor if it had not.
 Measures(n) ==
-    LET told == Tell([node[n] EXCEPT !.measured = TRUE, !.inp3 = TRUE], queue[n], "everything")
+    LET measured == [node[n] EXCEPT !.measured = TRUE, !.inp3 = TRUE]
+        told == Tell(measured, queue[n], "everything")
     IN
     /\ Inp3
     /\ BothUp
     /\ ~node[n].measured
     /\ node' = [node EXCEPT ![n] = told.node, ![Other(n)].inp3 = TRUE]
     /\ queue' = [queue EXCEPT ![n] = told.queue]
-    /\ UNCHANGED <<offers, events>>
+    /\ IF FullFor(n, measured, "everything") THEN Happens ELSE UNCHANGED events
+    /\ UNCHANGED offers
 
 TransportChanges(n) ==
     LET s == node[n]
@@ -383,13 +391,13 @@ RestLost(n) ==
 NegativeDue(n) ==
     LET told == Tell(node[n], queue[n], "negative") IN
     /\ Inp3
-    /\ IF FullFor(n, "negative") THEN Happens ELSE UNCHANGED events
+    /\ IF FullFor(n, node[n], "negative") THEN Happens ELSE UNCHANGED events
     /\ Becomes(n, [told EXCEPT !.node = ForgetNegative(@)])
     /\ UNCHANGED offers
 
 PositiveDue(n) ==
     /\ Inp3
-    /\ IF FullFor(n, "positive") THEN Happens ELSE UNCHANGED events
+    /\ IF FullFor(n, node[n], "positive") THEN Happens ELSE UNCHANGED events
     /\ Becomes(n, Tell(node[n], queue[n], "positive"))
     /\ UNCHANGED offers
 
