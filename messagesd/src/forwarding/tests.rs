@@ -1025,7 +1025,7 @@ fn a_queue_with_a_message_whose_stored_addressee_is_not_one_is_the_stores_error(
     store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
     rusqlite::Connection::open(dir.path().join("messages.db"))
         .unwrap()
-        .execute("UPDATE message_headers SET to_call = ?1", [b"ALL\rK 1"])
+        .execute("UPDATE message_headers SET to_call = ?1", ["ALL\rK 1"])
         .unwrap();
 
     let queue = forwarding_to(vec![], id("KZ2X")).build_tx_queue(&id("W1AW"), &store);

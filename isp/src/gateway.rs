@@ -1670,7 +1670,7 @@ mod tests {
         let db = rusqlite::Connection::open(dir.path().join("messages.db")).unwrap();
         db.execute_batch(
             "CREATE TRIGGER none_for_n7lem BEFORE INSERT ON message_headers \
-             WHEN NEW.to_call = CAST('N7LEM' AS BLOB) \
+             WHEN NEW.to_call = 'N7LEM' \
              BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;",
         )
         .unwrap();

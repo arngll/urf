@@ -73,7 +73,7 @@ fn only_a_body_and_the_data_of_a_file_are_blobs() {
     };
     let id = store.create_message(new, "text").unwrap();
     store.enqueue_and_mark_routed(id, vec![], NOW).unwrap();
-    let saved = message::Area::parse(b"/KZ2X/M\xDCLL").unwrap();
+    let saved = message::Area::parse(b"/KZ2X/SAVED").unwrap();
     store.make_area(&saved.try_into().unwrap(), user("KZ2X")).unwrap();
     let line = Line::parse(b"par t\xE9l\xE9phone").unwrap();
     let disposed = Act::Disposed(Disposition { kind: Kind::Delivered, line });
