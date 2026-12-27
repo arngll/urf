@@ -54,7 +54,7 @@ fn a_switched_call_whose_callers_link_goes_keeps_its_called_side_until_that_clea
 }
 
 #[test]
-fn a_switched_call_whose_called_link_goes_keeps_its_calling_side_when_both_clears_cross() {
+fn a_switched_call_whose_called_link_goes_keeps_its_calling_side_until_the_clears_cross() {
     let (mut rose, l, r) = switching();
     accepted_from_l_to_r(&mut rose, &l, &r);
     r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
@@ -62,8 +62,6 @@ fn a_switched_call_whose_called_link_goes_keeps_its_calling_side_when_both_clear
     let calling_alone = call(Some(n7lem_on_7(&l)), None);
     assert_eq!(rose.switched_calls(), [calling_alone]);
     l.sends(&mut rose, &on(lci(7), clear_request(Cause::DteOriginated)));
-    assert_eq!(rose.switched_calls(), [calling_alone]);
-    l.sends(&mut rose, &on(lci(7), PacketBody::ClearConfirmation));
     assert_eq!(rose.switched_calls(), []);
 }
 
