@@ -7,6 +7,7 @@ use messagesd_client::Refusal;
 use std::time::Duration;
 use tempfile::TempDir;
 use urf::station;
+use urf_config::Lifetimes;
 use urf_config::MailFilterConfig;
 use urf_config::ReverseForwarding;
 use urf_mail::message::testing::{originator, recipient};
@@ -762,6 +763,20 @@ async fn route_new_message_without_wp_no_match() {
 
     forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).await.unwrap();
     assert_eq!(store.pending_for_remote(&id("W1AW")).unwrap(), vec![]);
+}
+
+#[test]
+fn a_message_is_kept_for_as_many_days_as_the_configuration_says() {
+    let lifetimes = Lifetimes { personal: 2, ..Lifetimes::default() };
+    let mail = MailConfig { lifetimes, ..MailConfig::default() };
+    let forwarding = Forwarding::new(&mail, id("TEST"), None);
+    let store = stores_at(&id("KZ2X")).messages;
+    let mut hdr = make_message("VK2DOT", "NOAM", message::Type::Personal);
+    hdr.created = ts(0);
+    store.create_message(hdr, "are you there").unwrap();
+
+    assert_eq!(forwarding.run_housekeeping(&store, ts(172_800)).expired, 0);
+    assert_eq!(forwarding.run_housekeeping(&store, ts(172_801)).expired, 1);
 }
 
 #[test]
