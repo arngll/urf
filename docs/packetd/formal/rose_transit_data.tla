@@ -358,11 +358,17 @@ Next ==
     \/ LSendsData \/ LInterrupts \/ LClears \/ LResets \/ LReads
     \/ RResets \/ RAcknowledges \/ RReads
 
-Spec ==
-    /\ Init
-    /\ [][Next]_vars
-    /\ WF_vars(ReadsFromL) /\ WF_vars(ReadsFromR) /\ WF_vars(AcknowledgesL)
-    /\ WF_vars(LReads) /\ WF_vars(RReads) /\ WF_vars(RAcknowledges)
+\* What must go on happening: every packet sent is read and every
+\* acknowledgment held back goes.  The ends start a bounded number of
+\* things, and each comes to a bounded number of steps, so a behavior
+\* stops changing in the end, and fairness says only that it does not stop
+\* while one of these can happen.  One condition for all of them therefore
+\* says the same as one for each, and gives TLC less to check.
+Proceeds ==
+    \/ ReadsFromL \/ ReadsFromR \/ AcknowledgesL
+    \/ LReads \/ RReads \/ RAcknowledges
+
+Spec == Init /\ [][Next]_vars /\ WF_vars(Proceeds)
 
 \* --- what is checked --------------------------------------------------
 
