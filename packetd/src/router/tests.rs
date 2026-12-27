@@ -3199,3 +3199,28 @@ fn an_empty_message_crosses_a_circuit_in_each_direction() {
     let empty = Received::Data { pid: Pid::NoLayer3, data: Bytes::new() };
     assert_eq!(told(&mut caller), vec![empty]);
 }
+
+#[test]
+fn a_far_end_that_hangs_up_when_its_connect_acknowledgment_was_lost_ends_the_call_and_is_told() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (link, session) = session::attach();
+    router.links.adopt(link_to(via), session);
+    let (_, mut caller) = places(&mut router, calling(via.id, id("N7LEM")));
+    let circuit = *router.served.keys().next().expect("the circuit is served");
+    assert_eq!(opcodes_sent(&link), [Opcode::ConnectRequest]);
+
+    router.on_local(via, &said_on(circuit, via, Opcode::DisconnectRequest, (0, 0), b""));
+    let last = told(&mut caller).pop();
+    assert_eq!(last, Some(Received::Closed(session::Closed::Peer)));
+    assert!(router.circuits.is_empty());
+    let names = (circuit.index, circuit.id);
+    assert_eq!(
+        netrom_frames_sent(&link),
+        [Frame::new(
+            NetworkHeader::new(id("NJ7P-1").into(), via.id.into(), 7),
+            &TransportHeader::new(names.0, names.1, names.0, names.1, Opcode::Reset),
+            b""
+        )]
+    );
+}

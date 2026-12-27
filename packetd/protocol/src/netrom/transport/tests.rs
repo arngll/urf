@@ -1028,6 +1028,44 @@ fn a_disconnect_ack_or_a_refusal_while_connected_ends_the_circuit() {
     assert!(c.is_closed());
 }
 
+#[test]
+fn a_disconnect_request_that_overtakes_a_lost_connect_ack_ends_both_circuits() {
+    let (mut calling, mut called) = (Circuits::default(), Circuits::default());
+    let (ours, asks) = calling.connect(id("N7LEM"), id("W1AW"), id("NJ7P"), params()).unwrap();
+    let [request] = &asks.transmit[..] else {
+        panic!("one connect request");
+    };
+    let hears = |circuits: &mut Circuits, from: &str, to: &str, frame: &Outgoing| {
+        let info = frame.info.clone();
+        circuits.on_frame(t0(), id(from), id(to), &frame.header, info, &params())
+    };
+    let Demuxed::Asked(theirs, _) = hears(&mut called, "NJ7P", "N7LEM", request) else {
+        panic!("a new circuit");
+    };
+    let _lost = called.drive(theirs, Circuit::accept).unwrap();
+    let hangs_up = called.drive(theirs, Circuit::disconnect).unwrap();
+
+    let Demuxed::On { circuit, effects, .. } =
+        hears(&mut calling, "N7LEM", "NJ7P", &hangs_up.transmit[0])
+    else {
+        panic!("our circuit");
+    };
+    assert_eq!(circuit, ours);
+    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Peer)]);
+    assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
+    let [answer] = &effects.transmit[..] else {
+        panic!("one answer");
+    };
+    assert_eq!(answer.header, reset(ours));
+
+    let Demuxed::On { circuit, effects, .. } = hears(&mut called, "NJ7P", "N7LEM", answer) else {
+        panic!("their circuit");
+    };
+    assert_eq!(circuit, theirs);
+    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Local)]);
+    assert!(calling.is_empty() && called.is_empty());
+}
+
 /// A reset while our connect request is out names the pair the request
 /// named, ours, in either place; it ends the circuit.
 #[test]
