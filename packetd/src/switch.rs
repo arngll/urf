@@ -957,13 +957,15 @@ impl Handle {
 
     /// Whether `via` is a station this node knows as a neighbor.
     fn is_neighbor(&self, via: &Via<port::Num>) -> bool {
-        let known = self.shared.neighbors.read();
-        known.netrom.contains(via) || known.rose.contains(via)
+        Owner::ALL.iter().any(|&owner| self.is_neighbor_of(owner, via))
     }
 
-    pub(crate) fn is_rose_neighbor(&self, via: &Via<port::Num>) -> bool {
+    pub(crate) fn is_neighbor_of(&self, owner: Owner, via: &Via<port::Num>) -> bool {
         let known = self.shared.neighbors.read();
-        known.rose.contains(via)
+        match owner {
+            Owner::Netrom => known.netrom.contains(via),
+            Owner::Rose => known.rose.contains(via),
+        }
     }
 
     /// The listener table this switch consults before answering a call.

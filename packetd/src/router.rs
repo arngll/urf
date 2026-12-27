@@ -689,7 +689,8 @@ impl served::Thread for Router {
             }
             Picked::Session(id, Err(session::Gone)) => self.session_gone(id),
             Picked::Aborted(id, clear) => self.aborted(id, clear),
-            Picked::Tap(FromLink::Up(_)) | Picked::Nothing => {}
+            Picked::Tap(FromLink::Up(via)) => self.link_started_over(via),
+            Picked::Nothing => {}
         }
         self.fire_timers();
         self.tend();
@@ -810,6 +811,20 @@ impl Router {
         info!(neighbor = %via.id, port = %via.port, "INP3: measuring the interlink");
         *probe = Some(Probe::new(params, self.now));
         self.poll_probes();
+    }
+
+    fn link_started_over(&mut self, via: Via<port::Num>) {
+        let was_measured = self.links.own_mut(via).is_some_and(|probe| probe.take().is_some());
+        self.forget_interlink(via);
+        if was_measured {
+            self.start_probe(via);
+        }
+    }
+
+    fn forget_interlink(&mut self, via: Via<port::Num>) {
+        if self.table.interlink_lost(via) {
+            self.tell_what_is_gone();
+        }
     }
 
     /// An RTT message: ours reflected, which measures the interlink,
@@ -1764,9 +1779,7 @@ impl Linked<Option<Probe>> for Router {
             }
         }
         self.table.link_lost(via);
-        if self.table.interlink_lost(via) {
-            self.tell_what_is_gone();
-        }
+        self.forget_interlink(via);
         self.relink_later(via);
     }
 }

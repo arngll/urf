@@ -474,8 +474,7 @@ struct Pending {
     /// A NET/ROM or ROSE frame its tap had no room for, with the
     /// tap's name; what is behind it fills the receive window as
     /// text does.
-    tap: Option<(Owner, switch::FromLink)>,
-    up_for_rose: bool,
+    tap: VecDeque<(Owner, switch::FromLink)>,
 }
 
 fn rejects(control: ControlField) -> bool {
@@ -978,8 +977,7 @@ impl LinkThread {
     /// frame for a tap, text, or a reset for the session, or frames the
     /// receive window holds for them.
     fn waiting_for_room(&self) -> bool {
-        self.pending.tap.is_some()
-            || self.pending.up_for_rose
+        !self.pending.tap.is_empty()
             || !self.pending.text.is_empty()
             || self.link.connected().is_some_and(|link| link.next_rx_pid().is_some())
     }
@@ -1631,7 +1629,7 @@ impl LinkThread {
     }
 
     fn take_the_window(&mut self) {
-        while self.pending.tap.is_none()
+        while self.pending.tap.is_empty()
             && let Some((pid, data, effects)) = self.link.take_rx_data(&self.ctx)
         {
             self.process_effects(effects);
@@ -1699,13 +1697,7 @@ impl LinkThread {
     /// refused, and text, a loss or a reset the session had no room
     /// for.  False when something still has to wait.
     fn flush_pending(&mut self) -> bool {
-        self.tell_rose_up();
-        if let Some((owner, from_link)) = self.pending.tap.take()
-            && !self.offer_tap(owner, from_link)
-        {
-            return false;
-        }
-        self.flush_text()
+        self.flush_taps() && self.flush_text()
     }
 
     fn flush_text(&mut self) -> bool {
@@ -2025,21 +2017,12 @@ impl LinkThread {
         self.report_figures();
         self.cut_short();
         self.queued.for_a_new_link();
-        self.pending.up_for_rose = self.switch.is_rose_neighbor(&self.key.far_end());
-        self.tell_rose_up();
-    }
-
-    fn tell_rose_up(&mut self) {
-        if !self.pending.up_for_rose {
-            return;
+        let via = self.key.far_end();
+        for owner in Owner::ALL {
+            if self.switch.is_neighbor_of(owner, &via) {
+                self.offer_tap(owner, switch::FromLink::Up(via));
+            }
         }
-        let Some(rose) = &self.taps.rose else {
-            self.pending.up_for_rose = false;
-            return;
-        };
-        let up = switch::FromLink::Up(self.key.far_end());
-        self.pending.up_for_rose =
-            matches!(rose.try_send(up), Err(crossbeam_channel::TrySendError::Full(_)));
     }
 
     /// Offer the connection to whoever listens for the address the
@@ -2206,27 +2189,35 @@ impl LinkThread {
         );
     }
 
+    fn offer_tap(&mut self, owner: Owner, from_link: switch::FromLink) {
+        self.pending.tap.push_back((owner, from_link));
+        self.flush_taps();
+    }
+
     /// A frame to its tap: taken, or kept for the next try while the
     /// tap has no room.  Whether the drain may go on.
-    fn offer_tap(&mut self, owner: Owner, from_link: switch::FromLink) -> bool {
-        let Some(tap) = self.taps.get(owner) else {
-            return true;
-        };
-        match tap.try_send(from_link) {
-            Ok(()) => true,
-            Err(crossbeam_channel::TrySendError::Full(from_link)) => {
-                self.pending.tap = Some((owner, from_link));
-                false
-            }
-            Err(crossbeam_channel::TrySendError::Disconnected(_)) => {
-                crate::metrics::record_frame_dropped("tap_gone");
-                warn!(
-                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                    tap = owner.name(), "tap gone; frame lost"
-                );
-                true
+    fn flush_taps(&mut self) -> bool {
+        while let Some((owner, from_link)) = self.pending.tap.pop_front() {
+            let Some(tap) = self.taps.get(owner) else {
+                continue;
+            };
+            match tap.try_send(from_link) {
+                Ok(()) => {}
+                Err(crossbeam_channel::TrySendError::Full(from_link)) => {
+                    self.pending.tap.push_front((owner, from_link));
+                    return false;
+                }
+                Err(crossbeam_channel::TrySendError::Disconnected(_)) => {
+                    crate::metrics::record_frame_dropped("tap_gone");
+                    warn!(
+                        port = %self.port_name, remote = %self.key.remote,
+                        local = %self.key.local,
+                        tap = owner.name(), "tap gone; frame lost"
+                    );
+                }
             }
         }
+        true
     }
 
     fn effective(&self, by: Writer) -> session::Effective {

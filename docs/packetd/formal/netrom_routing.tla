@@ -95,13 +95,9 @@
 \*
 \* A constant named for a rule is TRUE where the rule is kept.  With one
 \* of them FALSE the model has a fault, and a configuration shows the
-\* property that fails.  Two of the rules are not kept by the code yet, so
-\* a configuration with these TRUE shows what the code is to do:
+\* property that fails.  One of the rules is not kept by the code yet, so
+\* a configuration with it TRUE shows what the code is to do:
 \*
-\*   - TellsRestart (urf-knn.68.500): when the other end asks for a link this end still
-\*     has, the link starts over and the router is not told.  It keeps the
-\*     routes it learned, but the other end has forgotten what it told and
-\*     does not withdraw them.
 \*   - LockForgetsLearned (urf-knn.68.501): a route configured to a destination that has
 \*     learned routes leaves them as they are.  No later broadcast changes
 \*     them, and one of them can outrank the configured route.

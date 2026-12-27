@@ -1444,9 +1444,9 @@ what the old link gave it has no room to be told, so the Reset
 waits (`pending_reset`), delivered after that data and before the
 new link's, rather than being dropped.
 
-The router and ROSE are not told, and nothing they wrote is lost.  The
-link thread keeps each of their writes until the peer has acknowledged
-all of it (`Sent`), and one that was not acknowledged when the link
+The sessions of the router and ROSE are not told, and nothing that they
+wrote is lost.  The link thread keeps each write until the peer has
+acknowledged all of it (`Sent`), and one that was not acknowledged when the link
 started over goes again on the new link, whole, ahead of what was
 waiting.  NET/ROM would send a lost frame again from its transport
 layer, but ROSE's packet layer has no timer for data and relies on the
@@ -3437,6 +3437,9 @@ have placed it, or the neighbor, or a client, while ROSE has no end of
 it; that the neighbor answers is what the mark denies.  So the thread of
 a link to a station the ROSE routes name says on ROSE's tap that the
 link is up (`switch::FromLink::Up`), waiting for room if the tap is full.
+The router is told the same of its own neighbors, and uses it for INP3
+(see "INP3" below).  The word goes in the tap's order, behind the frames
+that the old link carried and ahead of those of the new one.
 The ROSE thread first reads what its own links have said, so that the end
 of an attempt that failed before does not mark the neighbor again, and
 then ends the mark (`Rose::neighbor_reached`, urf-knn.68.106).  The next call to the
@@ -4199,8 +4202,17 @@ INP3 specification's interlink failure has it: the neighbor, whose
 own probe of us may never have failed, then drops what we told it as
 we drop what it told us, and both start the interlink over.  Without
 that, its own RIP, which goes only in a full RIF, would not come
-again until its hourly refresh (ukza-831.111).  The interlink starts
-over in the same way when a RIF finds no room in the link's queue.  The
+again until its hourly refresh (ukza-831.111).
+
+The interlink also starts over whenever the link does, even if this end
+never saw the link go.  A neighbor that restarts asks for its link again
+while we still have the old one, and it has forgotten both what it told
+us and what we told it.  It would never withdraw a route that we kept
+from before.  So when the link thread says on the router's tap that the
+link is up (`Router::link_started_over`), the routes through the neighbor
+are told negative and forgotten, and an interlink that was being measured
+is measured and told everything again (urf-knn.68.500).  The interlink
+starts over as well when a RIF finds no room in the link's queue.  The
 table has recorded what the RIF says as told and would not say it again,
 and the INP3 specification re-establishes an interlink that cannot carry
 word of a lost route in time.  The link is placed again
