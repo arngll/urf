@@ -128,6 +128,21 @@ async fn the_attachments_of_a_message_are_read_in_the_order_of_its_header() {
 }
 
 #[tokio::test]
+async fn each_attachment_has_the_name_and_type_in_the_header_and_the_data_of_its_file() {
+    let Served { client, stores } = served();
+    let map = Attachment::new("map.gif".into(), "image/gif".into(), vec![1, 2]);
+    let notes = Attachment::new("notes.txt".into(), "text/plain".into(), vec![3]);
+    let new =
+        message::New { attachments: vec![map.clone(), notes.clone()], ..note("VK2DOT", "Maps") };
+    let id = stores.messages.create_message(new, "a map and notes").unwrap();
+    let header = client.messages.get_header(id, Requester::Station).await.unwrap();
+    assert_eq!(
+        client.messages.attachments(&header, Requester::Station).await.unwrap(),
+        [map, notes]
+    );
+}
+
+#[tokio::test]
 async fn a_message_to_and_from_internet_addresses_keeps_them() {
     let Served { client, stores } = served();
     let dst = message::Destination::Email("ann@example.org".parse().unwrap());
