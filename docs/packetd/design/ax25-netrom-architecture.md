@@ -6928,11 +6928,35 @@ up until `kill-timeout` ends it.
 A network layer that has finished with a link tells the link so and
 keeps its end of it, since the link may stay up for a text circuit or
 for the other network layer, and what ROSE knows of the neighbor's
-restart holds for as long as the link is up.  The next NET/ROM or ROSE
-frame on the link, in either direction, puts it in use again.  When the
-link does come down, DISC waits until what was sent has been
+restart holds for as long as the link is up and the network layer has
+nothing to send.  A NET/ROM or ROSE frame from the neighbor puts the link
+in use again, and brings the network layer a new end of it.  When the
+network layer itself next has something for the neighbor, it does not
+write to the end it has finished with, since the DISC may already be out.
+It asks for the link as it would ask for one to a neighbor it has none
+to, and keeps what it has to send until it is told that the link is up.
+Where no DISC has gone, because somebody else uses the link or
+the neighbor has not acknowledged everything, the link stays up and the
+network layer is told so at once.  Where the DISC is out, the request
+waits until the neighbor has answered it, or has been given up on, and a
+new link is then placed.  ROSE restarts the interface in both cases,
+which clears nothing, because it lets go only of a link that has no call.
+When the link does come down, DISC waits until what was sent has been
 acknowledged, and the router does not count the end as a loss: the
 neighbor keeps its quality, and so do the routes through it.
+
+A client's call to a station whose link has its DISC out waits in the
+same way.  The link's thread leaves requests for the link where they are
+while it waits for the answer to its DISC, and hands them back to the
+switch when the link has ended, so each is placed as a call to a station
+there is no link to.  When packetd is stopping, no new link is placed and
+the call is told so.
+
+When the configuration removes ROSE, or builds it again, its end of each
+link goes as any other does.  The CLEAR REQUEST packets it gave the link
+for the calls it had are sent, and acknowledged, before a DISC.  If the
+link stays up for somebody else, they go before anything that the ROSE
+built in its place writes.
 
 A far end's DISC or DM ends the link, its text circuit, and every
 circuit under a listed PID on it.  NET/ROM

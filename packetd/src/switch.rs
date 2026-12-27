@@ -2262,15 +2262,42 @@ impl Handle {
         serve: impl FnOnce(session::Attachment) -> Served,
         if_linked: IfLinked,
     ) -> Result<session::Session, CallRefused> {
+        let (attachment, session) = session::attach();
+        let rides = self.place_for(key, route, given, tune, serve(attachment), if_linked)?;
+        Ok(if rides { session.riding() } else { session })
+    }
+
+    pub(crate) fn place_next(
+        &self,
+        key: LinkKey,
+        route: Route,
+        given: Option<Mode>,
+        served: Served,
+    ) {
+        if let Err(why) = self.place_for(key, route, given, |params| params, served, IfLinked::Ride)
+        {
+            warn!(remote = %key.remote, local = %key.local, ?why,
+                "cannot place a link for a call that waited for the last one to end");
+        }
+    }
+
+    fn place_for(
+        &self,
+        key: LinkKey,
+        route: Route,
+        given: Option<Mode>,
+        tune: impl FnOnce(LinkParams) -> LinkParams,
+        served: Served,
+        if_linked: IfLinked,
+    ) -> Result<bool, CallRefused> {
         if self.takes_no_more() {
             return Err(CallRefused::Stopping);
         }
         let Unplaced { entry, inbox, params } = self.unplaced(&key, &route, given);
-        let (attachment, session) = session::attach();
         let registered = match self.get_or_insert_link(key, Entry::Link(entry)) {
             InsertOutcome::Inserted(registered) => registered,
             InsertOutcome::Existing(existing) => {
-                return if_linked.join(&existing, serve(attachment)).and(Ok(session.riding()));
+                return if_linked.join(&existing, served).and(Ok(true));
             }
             InsertOutcome::Held => return Err(CallRefused::AlreadyLinked),
             InsertOutcome::AtCapacity => return Err(CallRefused::AtCapacity),
@@ -2282,9 +2309,9 @@ impl Handle {
             inbox: Box::new(inbox),
             link_params: Box::new(tune(params)),
             origin: Origin::Outbound { route },
-            served: Box::new(serve(attachment)),
+            served: Box::new(served),
         });
-        Ok(session)
+        Ok(false)
     }
 
     /// Request creation of a new link thread.

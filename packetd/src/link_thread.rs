@@ -718,7 +718,8 @@ impl LinkThread {
     /// Told the link is up as a session would be; an owner already
     /// on the link keeps it.
     pub(crate) fn attach_owner(&mut self, owner: Owner, attachment: session::Attachment) {
-        if self.has(owner) {
+        self.hear_out(owner);
+        if self.uses(owner) {
             attachment.send_closed(session::Closed::AlreadyLinked);
             return;
         }
@@ -726,6 +727,20 @@ impl LinkThread {
         self.owners[owner as usize] = Some(User::new(attachment, None));
         if up {
             self.tell_up();
+        }
+    }
+
+    fn hear_out(&mut self, owner: Owner) {
+        let by = Writer::Layer3(owner);
+        while let Some(user) = self.user(by) {
+            let asked = match user.end.requests().try_recv() {
+                Ok(asked) => Ok(asked.into()),
+                Err(crossbeam_channel::TryRecvError::Empty) => return,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    Err(crossbeam_channel::RecvError)
+                }
+            };
+            self.on_asked(by, asked);
         }
     }
 
@@ -762,6 +777,7 @@ const INBOXED: usize = 5;
 
 struct Receivers<'a> {
     inbox: &'a switch::Inbox,
+    attach: &'a crossbeam_channel::Receiver<switch::Served>,
     aborts: Vec<(Writer, &'a crossbeam_channel::Receiver<Option<session::Clear>>)>,
     requests: Vec<(Writer, &'a crossbeam_channel::Receiver<session::Asked>)>,
 }
@@ -771,7 +787,7 @@ impl<'a> Receivers<'a> {
         let inbox = self.inbox;
         let mut select = crossbeam_channel::Select::new();
         select.recv(&inbox.control);
-        select.recv(&inbox.attach);
+        select.recv(self.attach);
         select.recv(&inbox.clear);
         select.recv(&inbox.polled);
         select.recv(&inbox.frames);
@@ -801,7 +817,7 @@ impl<'a> Receivers<'a> {
     fn inboxed(&self, op: crossbeam_channel::SelectedOperation<'_>, index: usize) -> Woke {
         match index {
             0 => Woke::Control(op.recv(&self.inbox.control)),
-            1 => Woke::Attach(op.recv(&self.inbox.attach)),
+            1 => Woke::Attach(op.recv(self.attach)),
             2 => {
                 let _ = op.recv(&self.inbox.clear);
                 Woke::ChannelClear
@@ -871,8 +887,10 @@ impl LinkThread {
 
     fn wait_in_turn(&self, patience: Duration) -> Woke {
         let requests = |(by, _)| Some((by, self.requests_of(by)?));
+        let nobody = crossbeam_channel::never();
         let receivers = Receivers {
             inbox: &self.inbox,
+            attach: if self.awaits_release() { &nobody } else { &self.inbox.attach },
             aborts: self.users().map(|(by, user)| (by, user.end.aborts())).collect(),
             requests: self.users().filter_map(requests).collect(),
         };
@@ -915,6 +933,7 @@ impl LinkThread {
                 port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 "link finished"
             );
+            self.pass_on_calls();
             return false;
         }
         true
@@ -957,7 +976,6 @@ impl LinkThread {
         asked: Result<session::Request, crossbeam_channel::RecvError>,
     ) {
         if let Ok(request) = asked {
-            self.set_leaving(by, false);
             self.handle_request(request, by);
             return;
         }
@@ -967,14 +985,14 @@ impl LinkThread {
         }
     }
 
-    fn set_leaving(&mut self, by: Writer, leaving: bool) {
+    fn set_leaving(&mut self, by: Writer) {
         if let Some(user) = self.user_mut(by) {
-            user.leaving = leaving;
+            user.leaving = true;
         }
     }
 
     fn goes(&mut self, by: Writer) {
-        self.set_leaving(by, true);
+        self.set_leaving(by);
         self.kept_for_layer3 &= by.is_client();
     }
 
@@ -1028,6 +1046,17 @@ impl LinkThread {
             _ => false,
         };
         self.registered.is_none() || self.session.is_none() && down
+    }
+
+    fn awaits_release(&self) -> bool {
+        matches!(self.link, Link::AwaitingRelease(_)) && self.quiescing == Quiescing::No
+    }
+
+    fn pass_on_calls(&mut self) {
+        self.registered = None;
+        for served in self.inbox.attach.try_iter() {
+            self.switch.place_next(self.key, self.route.clone(), self.mode, served);
+        }
     }
 
     fn leave_if_finished(&mut self) {
@@ -1184,7 +1213,7 @@ impl LinkThread {
                     port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     ?by, "asked to disconnect"
                 );
-                self.set_leaving(by, true);
+                self.set_leaving(by);
             }
         }
     }
@@ -2080,7 +2109,11 @@ impl LinkThread {
     }
 
     fn an_owner_uses(&self) -> bool {
-        self.owners.iter().flatten().any(|user| !user.leaving)
+        Owner::ALL.into_iter().any(|owner| self.uses(owner))
+    }
+
+    fn uses(&self, owner: Owner) -> bool {
+        self.owners[owner as usize].as_ref().is_some_and(|user| !user.leaving)
     }
 
     /// Whether the router or ROSE uses this link.
@@ -2127,8 +2160,7 @@ impl LinkThread {
             return;
         }
         self.timing.last_data = Some(self.timing.now);
-        let session = if self.has(owner) {
-            self.set_leaving(Writer::Layer3(owner), false);
+        let session = if self.uses(owner) {
             None
         } else {
             let (attachment, session) = session::attach();

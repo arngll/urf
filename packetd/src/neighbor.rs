@@ -64,11 +64,6 @@ impl<T: Default> Link<T> {
         let now = self.reader.figures().link;
         now.and_then(|link| largest_unit(&session::Established::Ax25(link))).or(self.largest_unit)
     }
-
-    fn used(&mut self) {
-        self.quiet_since = None;
-        self.let_go = false;
-    }
 }
 
 /// The links an owner has to its neighbors, by the neighbor and the
@@ -216,7 +211,7 @@ impl<T: Default> Links<T> {
         switch: &switch::Handle,
         tries: Option<NonZeroU8>,
     ) -> bool {
-        if self.links.contains_key(&via) {
+        if self.links.get(&via).is_some_and(|link| !link.let_go) {
             return true;
         }
         let Some(local) = switch.identity(self.local, Some(via.port)) else {
@@ -248,7 +243,8 @@ impl<T: Default> Links<T> {
                 link.local = key.local;
                 (link.reader, link.writer) = session.split();
                 link.up = true;
-                link.used();
+                link.quiet_since = None;
+                link.let_go = false;
             }
             None => {
                 self.links.insert(via, Link::new(key.local, session, true));
@@ -312,7 +308,7 @@ impl<T: Default> Links<T> {
     pub(crate) fn queue(&mut self, via: Via<port::Num>, bytes: Bytes) -> bool {
         match self.links.get_mut(&via) {
             Some(link) => {
-                link.used();
+                link.quiet_since = None;
                 link.queued.push_back(bytes);
                 true
             }
@@ -322,7 +318,7 @@ impl<T: Default> Links<T> {
 
     pub(crate) fn heard(&mut self, via: Via<port::Num>) {
         if let Some(link) = self.links.get_mut(&via) {
-            link.used();
+            link.quiet_since = None;
         }
     }
 
