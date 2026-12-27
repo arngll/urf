@@ -1092,7 +1092,7 @@ mod tests {
             assert!(matches!(&end, Err(Error::Gone(gone)) if *gone == why), "{end:?}");
             assert_eq!(
                 String::from_utf8(sent).unwrap(),
-                format!("[ubb-{}-FHBD$]\rFF\r", env!("CARGO_PKG_VERSION"))
+                format!("[ubb-{}-FHB$]\rFF\r", env!("CARGO_PKG_VERSION"))
             );
         }
     }

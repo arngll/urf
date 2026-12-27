@@ -384,7 +384,7 @@ async fn bbs_normal_command_after_welcome() {
         [
             "N7LEM > ".to_owned(),
             format!(
-                "[ubb-{}-FHBD$]\nWelcome to the BBS, W1AW.\n0 messages, 0 new for you.\n",
+                "[ubb-{}-FHB$]\nWelcome to the BBS, W1AW.\n0 messages, 0 new for you.\n",
                 env!("CARGO_PKG_VERSION")
             ),
             "W1AW BBS>\n".to_owned(),
@@ -576,7 +576,7 @@ async fn a_sid_at_the_bbs_enters_the_forwarding_protocol() {
         [
             "N7LEM > ".to_owned(),
             format!(
-                "[ubb-{}-FHBD$]\nWelcome to the BBS, W1AW.\n0 messages, 0 new for you.\n",
+                "[ubb-{}-FHB$]\nWelcome to the BBS, W1AW.\n0 messages, 0 new for you.\n",
                 env!("CARGO_PKG_VERSION")
             ),
             "W1AW BBS>\n".to_owned(),
@@ -632,10 +632,7 @@ async fn a_telnet_caller_who_proved_a_partners_callsign_is_sent_what_waits_for_t
 
     assert_eq!(
         io.take_output().await[1..3],
-        [
-            "[ubb-0.1.0-FHBD$]\nWelcome to the BBS, W1AW.\n1 message, 0 new for you.\n",
-            "W1AW BBS>\n",
-        ]
+        ["[ubb-0.1.0-FHB$]\nWelcome to the BBS, W1AW.\n1 message, 0 new for you.\n", "W1AW BBS>\n",]
     );
     assert_eq!(
         ts.store.messages.pending_for_remote(&id("W1AW")).unwrap(),

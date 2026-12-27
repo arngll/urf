@@ -303,7 +303,7 @@ mod tests {
         }
         assert_eq!(
             String::from_utf8(heard).unwrap(),
-            format!("[ubb-{}-FHBD$]\rFF\r", env!("CARGO_PKG_VERSION"))
+            format!("[ubb-{}-FHB$]\rFF\r", env!("CARGO_PKG_VERSION"))
         );
         partner.send(Bytes::from_static(b"FQ\r")).await.unwrap();
         session.await.unwrap().unwrap();

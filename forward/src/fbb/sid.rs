@@ -226,6 +226,9 @@ mod tests {
     fn a_partner_is_offered_1_2_and_d_as_its_block_allows() {
         let version = env!("CARGO_PKG_VERSION");
         let mut partner = ForwardRemoteConfig::new("W1AW".parse::<urf::station::Id>().unwrap());
+        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHB$]"));
+        partner.forwarding =
+            Forwarding::Fbb { allow_b1: false, allow_b2: false, allow_didadit: true };
         assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHBD$]"));
         partner.forwarding =
             Forwarding::Fbb { allow_b1: true, allow_b2: false, allow_didadit: true };
@@ -242,9 +245,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_partner_forwarded_fbb_style_is_offered_didadit() {
+    fn only_a_partner_whose_block_allows_it_is_offered_didadit() {
         let fbb = ForwardRemoteConfig::new("W1AW".parse::<urf::station::Id>().unwrap());
-        assert!(SidFlags::offered_to(Some(&fbb)).contains(SidFlags::DIDADIT));
+        assert!(!SidFlags::offered_to(Some(&fbb)).contains(SidFlags::DIDADIT));
         let mbl = ForwardRemoteConfig {
             forwarding: Forwarding::Mbl { ctrl_z: true },
             ..ForwardRemoteConfig::new("W1AW".parse::<urf::station::Id>().unwrap())
