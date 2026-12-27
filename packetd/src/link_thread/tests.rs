@@ -4586,6 +4586,52 @@ fn a_link_one_network_layer_has_finished_with_stays_up_for_the_other() {
     assert_eq!(controls(&port_rx), vec![disc()]);
 }
 
+fn router_goes_from_a_link_rose_has_finished_with()
+-> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
+    let (mut lt, frame_tx, port_rx, session, router) = shared_link();
+    let (attachment, mut rose) = session::attach();
+    lt.attach_owner(Owner::Rose, attachment);
+    assert_eq!(rest(&mut rose), vec![up()]);
+    drop(session);
+    rose.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    let _ = controls(&port_rx);
+
+    drop(router);
+    let woke = lt.wait(Duration::ZERO);
+    assert!(matches!(woke, Woke::Owner(Owner::Netrom, Err(_))));
+    assert!(lt.step(woke, Instant::now()), "the link waits for the answer to its DISC");
+    assert_eq!(controls(&port_rx), vec![disc()]);
+    assert_eq!(rest(&mut rose), vec![]);
+    (lt, frame_tx, port_rx, rose)
+}
+
+#[test]
+fn a_link_its_last_network_layer_goes_from_sends_disc_again_and_closes_the_other_at_the_ua() {
+    let (mut lt, frame_tx, port_rx, mut rose) = router_goes_from_a_link_rose_has_finished_with();
+    t1_runs_out(&mut lt);
+    assert_eq!(controls(&port_rx), vec![disc()]);
+    assert_eq!(rest(&mut rose), vec![]);
+
+    answers(&mut lt, &frame_tx, Unnumbered::Ua);
+    assert_eq!(rest(&mut rose), vec![Received::Closed(Closed::Normal)]);
+    assert!(lt.finished());
+}
+
+#[test]
+fn a_link_its_last_network_layer_goes_from_is_given_up_after_n2_more_discs() {
+    let (mut lt, _frame_tx, port_rx, mut rose) = router_goes_from_a_link_rose_has_finished_with();
+    for _ in 0..10 {
+        t1_runs_out(&mut lt);
+        assert_eq!(controls(&port_rx), vec![disc()]);
+    }
+    assert_eq!(rest(&mut rose), vec![]);
+    let due = lt.timing.timers.at(TimerId::T1).expect("T1 runs");
+    assert!(!lt.step(Woke::Timeout, due), "the link is finished");
+    assert_eq!(controls(&port_rx), vec![]);
+    assert_eq!(rest(&mut rose), vec![Received::Closed(Closed::Timeout)]);
+}
+
 #[test]
 fn a_link_accepted_for_layer3_stays_up_when_layer3_has_finished_with_it() {
     let (mut lt, frame_tx, port_rx, netrom_rx) = layer3_link();
