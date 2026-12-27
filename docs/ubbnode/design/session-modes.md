@@ -438,7 +438,7 @@ and clock.
 - **Relay port** (raw TCP): served by the program `relay`
   (`relay/src/lib.rs`), with no ubbnode process and no mode
   ([below](#relay-port-from-bpq32-telnetv6c-analysis))
-- **Outgoing forwarding**: carried by `rfmsgsfwd`, which stationd starts
+- **Outgoing forwarding**: carried by `rfmsgsfwd`, which `messagesd` starts
   ([forward-session.md](../../messagesd/design/forward-session.md))
 
 ## BBS/Forwarding protocol flow

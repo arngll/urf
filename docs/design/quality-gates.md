@@ -202,12 +202,12 @@ in its design document. `tools/verify-build.sh` runs
 `testkit/src/simulation.rs` is a deterministic simulation of two
 stations, N7LEM and NJ7P, forwarding mail to each other in one process.
 Each has in-memory stores and `messagesd`'s forward task. The test that
-runs the simulation gives it what places a station's calls and what
-answers the other's. There are two such tests, because the code that
+runs the simulation gives it the program that carries a station's calls
+and what answers the other's. There are two such tests, because the code that
 answers a partner by ABTP is ubbnode's, and stationd does not depend on
 ubbnode. In stationd's (`stationd/src/sim_tests.rs`), stationd's timers
-and the task that starts a forward for each call place the calls, and
-the answering side's FBB protocol (`messagesd_client::forward::session`)
+run the queues, the forward task starts a forward for each call, and the
+answering side's FBB protocol (`messagesd_client::forward::session`)
 answers them. In ubbnode's (`ubbnode/src/sim_tests.rs`), a loop runs a
 forward each minute while anything is queued, and ubbnode's answering of
 ABTP (`ubbnode/src/session/mode/abtp/answering.rs`) answers.

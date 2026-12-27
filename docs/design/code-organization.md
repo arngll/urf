@@ -273,7 +273,7 @@ its state and to hear of new messages.  An RF call works the same way.
 An incoming forward is a session like any other, so FBB runs in the
 handler that took the call, and that handler calls `messagesd`.  An
 outgoing forward is a program too, `rfmsgsfwd`: when the queue is to be
-run, stationd starts it for each partner.  The protocol stays
+run, `messagesd` starts it for each partner.  The protocol stays
 out of the store's process, and both directions share one library.
 
 stationd's periodic work is therefore its own `cron`.  The

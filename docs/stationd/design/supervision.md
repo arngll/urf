@@ -77,12 +77,18 @@ depends on which program happened to start first.
   service whose work needs all of it and not one block, which is
   `webd`.  Its `ServiceProgram` says so.  For any other service the
   variable is not set.
+- **`URF_PACKETD_CLIENT` is the descriptor of stationd's client at
+  packetd**, for a service that acts for that client, which is
+  `messagesd`.  It passes the descriptor on to each `rfmsgsfwd` it starts
+  ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)).  The variable is not
+  set if stationd has no client at that moment.
 
 A variable whose name begins with `URF_` says something about the one
 program it was set for.  If stationd was itself started with such a
 variable, it does not pass it on to a service, to lsockemud, to a
-program with its own configuration, to a handler or to `rfmsgsfwd`.
-`stationd_session::command` makes the command for all of them.  Nor is it passed
+program with its own configuration or to a handler.
+`stationd_session::command` makes the command for all of them, and for the
+`rfmsgsfwd` that `messagesd` starts.  Nor is it passed
 on to the program of a session, which `stationd_session::session` starts.
 Both begin with `stationd_session::programs::command`, which removes these
 variables.
@@ -117,6 +123,9 @@ second a service would outlive the stationd that started it, and the
 next stationd would start another beside it.  In both cases the requests
 in progress have one second to finish.  A request that lasts as long as
 a session, as `userd`'s do, is cut off when that second is over.
+A service may have something to finish before that second begins, for which
+it goes on serving (`Service::serve_and_finish`).  `messagesd` ends the
+programs that forward.
 
 ## The services' sockets
 
@@ -213,9 +222,10 @@ in the order listed above and with `lsockemud` last.  packetd has the
 station's identity by then, and the address of each of lsockemud's
 interfaces is in it.
 
-stationd waits for packetd before it starts the services, but only for
-five seconds.  A station whose packetd does not answer still has its
-Internet side to serve, so stationd logs that there is no packet radio
+stationd waits for packetd before it starts the services, whether it
+started packetd itself or not, because `messagesd` is given stationd's
+client at packetd when it starts.  It waits only for five seconds.  A
+station whose packetd does not answer still has its Internet side to serve, so stationd logs that there is no packet radio
 yet, starts everything else, and keeps trying packetd.  The clients of
 packetd are different, since they can do nothing without it: they are
 started when packetd first serves clients, however long that takes, and
@@ -279,10 +289,9 @@ stops listening on packetd, so a call over the air is
 refused as it is at an address where nobody listens.  It asks `userd` to
 open no more sessions.  A caller who was already on the way in is told
 `The station is shutting down.` and disconnected, and no program is
-started for them.  It asks `messagesd` to name no more partners to call
+started for them.  It asks `messagesd` to call no more partners
 ([messages](../../messagesd/design/messages.md)), and stops its own
-timers for forwarding and beacons.  It starts `rfmsgsfwd` for no more
-partners.  The sessions that are open go on as before, and so do an
+timers for forwarding and beacons.  The sessions that are open go on as before, and so do an
 `rfmsgsfwd` that is running and the connections that `webd` already has.
 
 stationd then waits until the last session has ended, but no longer than
@@ -294,16 +303,16 @@ with no session open, there is no wait.
 
 Last, stationd ends what is left, from the callers inward:
 
-1. It sends SIGTERM to the programs it started for callers, to the
-   handlers ([handlers](handlers.md)) and to every `rfmsgsfwd`
-   ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)), and kills those
-   that are still there after five seconds.  A handler has twelve,
+1. It sends SIGTERM to the programs it started for callers and to the
+   handlers ([handlers](handlers.md)), and kills those that are still
+   there after five seconds.  A handler has twelve,
    because `telnet` and `ssh` have to end the caller's program before
    they close the connection.  It stops `webd` at the same time, ahead
    of the other services, because the web terminals are callers too and
    the programs they run belong to `webd`.
-2. It has `messagesd` finish the requests it is serving and take no
-   more, so that the message store is at rest before its process is
+2. It has `messagesd` end every `rfmsgsfwd` that still runs
+   ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)), finish the requests
+   it is serving and take no more, so that the message store is at rest before its process is
    told to stop.
 3. It has packetd disconnect every circuit and link in the ordinary way
    ([control-socket](../../packetd/design/control-socket.md)), so that
@@ -321,7 +330,8 @@ Last, stationd ends what is left, from the callers inward:
    It sends SIGTERM to one, waits up to five seconds for it to exit,
    kills it if it has not, and then goes on to the one before.  packetd
    has disconnected its links by now, so the five seconds do not cut
-   that short.  A modem has 25 seconds (`MODEM_STOP` in
+   that short.  `messagesd` has ten seconds (`MESSAGESD_STOP`), because it
+   may first have to end programs that have five.  A modem has 25 seconds (`MODEM_STOP` in
    `stationd/src/supervisor.rs`).  packetd has only handed the last
    frames to it, among them the disconnects that the far stations are
    waiting for, and the modem still has to wait for a clear channel and

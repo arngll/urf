@@ -58,7 +58,12 @@ pub struct Simulated {
     pub cancel: CancellationToken,
 }
 
-pub type Programs = fn(Simulated) -> Arc<dyn Router>;
+pub struct Parts {
+    pub answers: Arc<dyn Router>,
+    pub calls: Arc<dyn messagesd::calls::Program>,
+}
+
+pub type Programs = fn(Simulated) -> Parts;
 
 fn draws(seed: u64, channel: u64, n: u64) -> StdRng {
     let mut hasher = DefaultHasher::new();
@@ -427,29 +432,33 @@ async fn station(
     let packet = Arc::new(line.protocol());
     let cancel = CancellationToken::new();
     let partners = vec![partner(&peer, forwarding)];
-    let Served { client: messagesd, stores } = messagesd::test_util::served_as(
-        messagesd::test_util::stores_at(&me),
-        messagesd::Station {
-            mail: config.mail().cloned().unwrap_or_default(),
-            gateway: crate::messagesd::gateway(&config),
-            users: users.clone(),
-            clock: clock.clone(),
-            ..messagesd::test_util::station(&me)
-        },
-    );
-    let forward = messagesd.forward();
-    let router = programs(Simulated {
+    let unserved = messagesd::test_util::unserved();
+    let forward = unserved.client.forward();
+    let Parts { answers, calls } = programs(Simulated {
         id: me,
         partners,
         packet,
         forward: forward.clone(),
-        hadr: messagesd.hadr,
-        auth: users.auth,
-        clock,
+        hadr: unserved.client.hadr.clone(),
+        auth: users.auth.clone(),
+        clock: clock.clone(),
         rng: draws(air.seed, CONNECTS, n + 100),
         cancel: cancel.clone(),
     });
-    (Station { id: me, messages: messagesd.messages, stores, forward, line, router }, cancel)
+    let Served { client: messagesd, stores } = unserved.serve(
+        messagesd::test_util::stores_at(&me),
+        messagesd::Station {
+            mail: config.mail().cloned().unwrap_or_default(),
+            gateway: crate::messagesd::gateway(&config),
+            users,
+            clock,
+            program: calls,
+            ..messagesd::test_util::station(&me)
+        },
+    );
+    let station =
+        Station { id: me, messages: messagesd.messages, stores, forward, line, router: answers };
+    (station, cancel)
 }
 
 fn station_config(

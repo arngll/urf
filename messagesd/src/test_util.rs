@@ -2,9 +2,13 @@
 
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use futures_util::future::{BoxFuture, FutureExt};
 use messagesd_client::Client;
+use tokio_util::sync::CancellationToken;
+use tonic::transport::server::Router;
 use urf::dial::Address;
 use urf::station;
 use urf::station::testing::id;
@@ -16,6 +20,7 @@ use urf_config::MailConfig;
 use urf_mail::message::testing::NOW;
 use userd_client::sessions::Sessions;
 
+use crate::calls::{Ended, Program};
 #[cfg(test)]
 use crate::forwarding::Forwarding;
 use crate::store::Stores;
@@ -25,6 +30,47 @@ use crate::{Station, forward, service};
 pub struct Served {
     pub client: Client,
     pub stores: Stores,
+}
+
+pub struct Unserved {
+    pub client: Client,
+    socket: UnixStream,
+}
+
+pub fn unserved() -> Unserved {
+    let (socket, theirs) = UnixStream::pair().expect("a socket pair");
+    Unserved { client: Client::over(theirs).expect("a client over the socket"), socket }
+}
+
+impl Unserved {
+    pub fn serve(self, stores: Stores, station: Station) -> Served {
+        serving::over(self.socket, router_on_this_runtime(stores.clone(), station));
+        Served { client: self.client, stores }
+    }
+}
+
+#[derive(Default)]
+pub struct Started(Mutex<Vec<station::Id>>);
+
+impl Started {
+    pub fn partners(&self) -> Vec<station::Id> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl Program for Started {
+    fn start(
+        &self,
+        partner: &station::Id,
+        stopping: CancellationToken,
+    ) -> std::io::Result<BoxFuture<'static, Ended>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).push(*partner);
+        let running = async move {
+            stopping.cancelled().await;
+            Ended::OutcomeUntold
+        };
+        Ok(running.boxed())
+    }
 }
 
 pub fn stores() -> Stores {
@@ -65,6 +111,7 @@ pub fn station(bbs: &station::Id) -> Station {
         users: absent_users(),
         sessions: absent_sessions(),
         clock: Clock::fixed(NOW),
+        program: Arc::new(Started::default()),
     }
 }
 
@@ -95,15 +142,17 @@ pub fn served_with(mail: MailConfig) -> Served {
 }
 
 pub fn served_as(stores: Stores, station: Station) -> Served {
-    let socket = socket_on_this_runtime(stores.clone(), station);
-    let client = Client::over(socket).expect("a client over the socket");
-    Served { client, stores }
+    unserved().serve(stores, station)
+}
+
+fn router_on_this_runtime(stores: Stores, station: Station) -> Router {
+    let clock = station.clock.clone();
+    let forward = forward::spawn(forward::Setup::of(station, stores.clone()));
+    service::router(stores, clock, forward)
 }
 
 pub fn socket_on_this_runtime(stores: Stores, station: Station) -> UnixStream {
-    let clock = station.clock.clone();
-    let forward = forward::spawn(forward::Setup::of(station, stores.clone()));
-    serving::on_this_runtime(service::router(stores, clock, forward))
+    serving::on_this_runtime(router_on_this_runtime(stores, station))
 }
 
 pub fn socket() -> UnixStream {

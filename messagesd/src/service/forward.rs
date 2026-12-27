@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: ISC
 
 use std::pin::Pin;
-use std::time::Duration;
 
 use messages_api::v1;
 use messagesd_client::delivery::Accepted;
-use messagesd_client::forward::{Call, Called, Partner};
+use messagesd_client::forward::Partner;
 use messagesd_client::wire;
 use messagesd_client::wire::forward as codec;
 use tokio::sync::mpsc;
@@ -18,8 +17,6 @@ use urf_mail::message;
 use super::{read_delivery, verdict, well_formed};
 use crate::forward::{Error, Handle};
 use crate::status;
-
-const PLACED_WITHIN: Duration = Duration::from_secs(10);
 
 pub(super) struct Forward {
     pub(super) handle: Handle,
@@ -36,38 +33,6 @@ fn partner(text: &str) -> Result<station::Id, Status> {
 
 fn listed(partner: &Partner) -> v1::Partner {
     v1::Partner { partner: partner.id.to_string(), queued: wire::count(partner.queued) }
-}
-
-async fn relay(
-    mut calls: mpsc::Receiver<Call>,
-    mut placed: Streaming<v1::PlacedCall>,
-    to_place: mpsc::Sender<Result<v1::CallToPlace, Status>>,
-) {
-    while let Some(Call { remote, reply }) = calls.recv().await {
-        let asked = v1::CallToPlace { partner: remote.to_string() };
-        if to_place.send(Ok(asked)).await.is_err() {
-            return;
-        }
-        let Some(called) = outcome(&remote, &mut placed).await else { return };
-        let _ = reply.send(called);
-    }
-}
-
-async fn outcome(remote: &station::Id, placed: &mut Streaming<v1::PlacedCall>) -> Option<Called> {
-    match tokio::time::timeout(PLACED_WITHIN, placed.message()).await {
-        Ok(Ok(Some(outcome))) => codec::read_called(outcome.outcome())
-            .inspect_err(|e| log::warn!("Forward[{remote}]: how the call went: {e}"))
-            .ok(),
-        Ok(Ok(None)) => None,
-        Ok(Err(status)) => {
-            log::warn!("Forward[{remote}]: what places calls has gone: {}", status.message());
-            None
-        }
-        Err(_) => {
-            log::warn!("Forward[{remote}]: what places calls did not answer");
-            None
-        }
-    }
 }
 
 #[tonic::async_trait]
@@ -226,11 +191,9 @@ impl v1::forward_server::Forward for Forward {
 
     async fn place_calls(
         &self,
-        request: Request<Streaming<v1::PlacedCall>>,
+        _: Request<Streaming<v1::PlacedCall>>,
     ) -> Result<Response<Self::PlaceCallsStream>, Status> {
-        let calls = self.handle.place_calls().await.map_err(|e| refused(&e))?;
-        let (to_place, asked) = mpsc::channel(1);
-        tokio::spawn(relay(calls, request.into_inner(), to_place));
-        Ok(Response::new(ReceiverStream::new(asked)))
+        let (_, none) = mpsc::channel(1);
+        Ok(Response::new(ReceiverStream::new(none)))
     }
 }

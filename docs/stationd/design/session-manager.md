@@ -545,7 +545,7 @@ terminal.  All other shared state and station services are in stationd.
 | the chat rooms and CONVERS channels | `chatd` | `chatd-client`, at the address `Lookup` gives, and the `PUB` socket |
 | chat links to other nodes, and CONVERS host links | `chatd` | — |
 | partners' timers | stationd | — |
-| outbound forward sessions, connect scripts | `rfmsgsfwd`, one process per call ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)) | `messagesd`, which asks stationd to place a call |
+| outbound forward sessions, connect scripts | `rfmsgsfwd`, one process per call ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)) | `messagesd`, which starts it |
 | outgoing calls for a session | the session's ubbnode (4.5) | — |
 | beacons, mail beacons, MHEARD updater, heard trimming, WP housekeeping, ISP gateway | stationd | — |
 | HTTP (pages, webmail, admin, webconfig, logs, APRS pages, metrics, web terminal) | `webd` ([webd](../../webd/design/webd.md)) | — |
@@ -586,11 +586,12 @@ of a call that is handed over and the client of `Tty`.  The
 types of a message and its parts are in a library of their own,
 `urf-mail`, and the FBB, B1/B2, ABTP and DIDADIT protocols are in
 another, `urf-forward`.  What only stationd uses is in stationd: the partners'
-timers and the starting of `rfmsgsfwd` (`stationd/src/forward/`),
+timers (`stationd/src/forward/`),
 the slots of TTY-Link (`stationd/src/ttylink/`), and the database of the
 heard list (`stationd/src/mheard.rs`).  The rules about messages are in `messagesd`:
 filters, routing, R: lines, expiry, the White Pages messages and the
-forwarding queue ([messages](../../messagesd/design/messages.md)).  The
+forwarding queue ([messages](../../messagesd/design/messages.md)), and so
+is the starting of `rfmsgsfwd` (`messagesd/src/calls.rs`).  The
 requests that the BBS and the web mail make of it are in
 `messagesd-client`, and so is the session that answers a partner in FBB.
 The node, the BBS, the command language and the session modes are in

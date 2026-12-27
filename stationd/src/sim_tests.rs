@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -8,18 +7,18 @@ use bytes::Bytes;
 
 use messagesd_client::forward::Handle;
 use messagesd_client::forward::session::CircuitLink;
-use testkit::simulation::{Forwarding, Simulated};
+use testkit::simulation::{Forwarding, Parts, Simulated};
 use urf::circuit::{Circuit, Received};
 use urf::session::{Ringing, Router};
 use urf::station;
 
-use crate::forward::{calls, in_process, schedule};
+use crate::forward::{in_process, schedule};
 
 fn forwarding(seed: u64) -> Forwarding {
     [Forwarding::Fbb, Forwarding::B1, Forwarding::B2][usize::try_from(seed % 3).unwrap_or(0)]
 }
 
-fn programs(station: Simulated) -> Arc<dyn Router> {
+fn programs(station: Simulated) -> Parts {
     let Simulated { id, partners, packet, forward, hadr, clock, rng, cancel, .. } = station;
     let program = in_process::InProcess {
         station: id,
@@ -29,15 +28,6 @@ fn programs(station: Simulated) -> Arc<dyn Router> {
         clock: clock.clone(),
         rng: Mutex::new(rng),
     };
-    calls::spawn(
-        calls::Setup {
-            forward: forward.clone(),
-            partners: partners.iter().map(|partner| partner.id).collect::<HashSet<_>>(),
-            program: Arc::new(program),
-        },
-        cancel.child_token(),
-        cancel.child_token(),
-    );
     schedule::spawn(
         schedule::Setup {
             forward: forward.clone(),
@@ -49,7 +39,7 @@ fn programs(station: Simulated) -> Arc<dyn Router> {
         },
         &cancel,
     );
-    Arc::new(Answerer { me: id, forward })
+    Parts { answers: Arc::new(Answerer { me: id, forward }), calls: Arc::new(program) }
 }
 
 const IDLE: Duration = Duration::from_secs(900);

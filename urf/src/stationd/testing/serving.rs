@@ -19,9 +19,13 @@ async fn serve_over(socket: UnixStream, router: Router) {
 
 pub fn on_this_runtime(router: Router) -> UnixStream {
     let (ours, theirs) = UnixStream::pair().expect("a socket pair");
-    ours.set_nonblocking(true).expect("a nonblocking socket");
-    tokio::spawn(serve_over(ours, router));
+    over(ours, router);
     theirs
+}
+
+pub fn over(socket: UnixStream, router: Router) {
+    socket.set_nonblocking(true).expect("a nonblocking socket");
+    tokio::spawn(serve_over(socket, router));
 }
 
 pub fn over_a_pair(name: &str, router: impl FnOnce() -> Router + Send + 'static) -> UnixStream {

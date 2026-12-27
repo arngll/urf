@@ -136,7 +136,15 @@ impl Service {
         passing::Passed::over(socket.into()).map_err(Error::NotASocket)
     }
 
-    pub async fn serve(mut self, router: Router) -> Result<(), Error> {
+    pub async fn serve(self, router: Router) -> Result<(), Error> {
+        self.serve_and_finish(router, std::future::ready(())).await
+    }
+
+    pub async fn serve_and_finish(
+        mut self,
+        router: Router,
+        finishing: impl Future<Output = ()>,
+    ) -> Result<(), Error> {
         let finish = CancellationToken::new();
         let serving = router.serve_with_incoming_shutdown(
             self.listener.incoming(),
@@ -145,7 +153,10 @@ impl Service {
         tokio::pin!(serving);
         tokio::select! {
             served = &mut serving => return Ok(served?),
-            () = self.until.told_to_stop() => {}
+            () = async {
+                self.until.told_to_stop().await;
+                finishing.await;
+            } => {}
         }
         finish.cancel();
         match tokio::time::timeout(FINISH, serving).await {

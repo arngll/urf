@@ -2,7 +2,7 @@
 
 //! A task that forwards mail to one remote.
 //!
-//! stationd starts this program when messagesd asks for a call.
+//! messagesd starts this program for each call.
 //! It connects to the remote through packetd, runs the FBB protocol, and
 //! asks messagesd to store the messages it receives and to mark the ones
 //! it sent.

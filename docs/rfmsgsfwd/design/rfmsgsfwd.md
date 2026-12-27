@@ -2,21 +2,19 @@
 
 `rfmsgsfwd` calls one forwarding partner over the air, exchanges messages
 with it in FBB, DIDADIT or ABTP, and exits when the session is over.
-stationd starts it for each call that `messagesd` asks for.  It is to an
-outgoing forward what `ubbnode` is to a caller of the BBS: one process,
-one session, and a failure that ends that session and nothing else.
+`messagesd` starts it for each call.  It is to an outgoing forward what
+`ubbnode` is to a caller of the BBS: one process, one session, and a failure that ends that session and nothing else.
 
 ## Who does what
 
 `messagesd` keeps the messages and the queue of what waits for each
 partner, and it decides when a partner is to be called
-([messages](../../messagesd/design/messages.md)).  It cannot start
-programs and has no attachment to packetd, so it names the partner to
-stationd.
+([messages](../../messagesd/design/messages.md)).  It starts one
+`rfmsgsfwd` for each call and follows it to its end.  It has no attachment
+to packetd and carries none of the session's data.
 
-stationd keeps the partners' timers, asks `messagesd` for the calls to
-place, and starts one `rfmsgsfwd` for each.  It carries none of the
-session's data.
+stationd keeps the partners' timers, and tells `messagesd` when one has
+run out.
 
 `rfmsgsfwd` does the rest.  It asks `messagesd` what is queued, places the
 call through packetd, runs the partner's connect script, and carries the
@@ -34,16 +32,17 @@ rfmsgsfwd PARTNER
 
 The argument is the partner's address.  Descriptor 3 is a station socket,
 on which `Lookup` says where `messagesd` and packetd are.  Standard input
-is `/dev/null`, and the log goes to standard error, which is stationd's
+is `/dev/null`, and the log goes to standard error, which `messagesd` has
+from stationd, with the settings that stationd gave `messagesd` for its
 own.  Three variables describe the forward:
 
 | Variable | What it is |
 |---|---|
 | `URF_STATION` | the station's address, from which the call is placed |
 | `URF_STANZA` | an `rfmsgsfwd` block that has the partner's `forward_remote` block, and the setting that says how hierarchical addresses in it are written |
-| `URF_PACKETD_CLIENT` | the descriptor, in hexadecimal, of the packetd client for which the program acts; absent when stationd has none |
+| `URF_PACKETD_CLIENT` | the descriptor, in hexadecimal, of the packetd client for which the program acts; absent when stationd had none when it started `messagesd` |
 
-stationd and `rfmsgsfwd` both take these names from
+stationd, `messagesd` and `rfmsgsfwd` all take these names from
 `urf::stationd::variables`.
 
 The program needs nothing else of the station's configuration, so it is
@@ -60,7 +59,8 @@ that called from it would be refused.
 
 A client of packetd is known by its descriptor and not by its connection
 ([packet-api](../../packetd/design/packet-api.md), "Clients").
-stationd therefore gives `rfmsgsfwd` the descriptor of its own client.
+stationd therefore gives the descriptor of its own client to `messagesd`,
+which gives it to `rfmsgsfwd`.
 `rfmsgsfwd` makes its own connection to packetd and places the call on it
 as that client (`Protocol::acting_for`).  It does not register, and it
 does not end the client's registration when it exits.  What the program
@@ -73,13 +73,23 @@ gets by acting for stationd's client is this:
   `rfmsgsfwd`'s connection.  When `rfmsgsfwd` dies, packetd ends the call.
 
 The call also ends when stationd's registration ends, since the
-client is then gone.  A forward does not outlive stationd in any case.
+client is then gone.  A forward does not outlive stationd in any case,
+because `messagesd` stops when stationd has gone and ends its programs
+first.  When packetd restarts, stationd registers anew and its client has
+another descriptor.  `messagesd` goes on giving out the one it was started
+with, which packetd does not know, so every call fails until `messagesd`
+is started again.
+
+An endpoint is a different matter from a circuit.  It belongs to the
+client that bound it, and the program binds one for each call and closes
+it afterwards.  If the program is killed in between, the endpoint stays
+until stationd's client ends.
 
 Giving the program an address of its own was considered.  A partner's BBS
 knows the station by the address that calls it, so that would have
 changed what every partner has configured.
 
-When stationd has no client at packetd, the program is still started.  Its
+When `messagesd` was given no client, the program is still started.  Its
 call fails at once and is reported like any other call that fails.
 
 Before it exits, the program waits until packetd has taken everything that
@@ -110,9 +120,8 @@ and reported it.  That includes a partner that did not answer, which is an
 outcome like any other.  Any other end means that `messagesd` may not have
 heard how the forward went: the program could not read what it was given,
 could not reach `messagesd`, was told to stop, was killed, or never
-started.  stationd then
-asks `messagesd` what is still queued for the partner and records a failed
-session for it.  If nothing is queued there is nothing to record.
+started.  `messagesd` then looks at what is still queued for the partner
+and records a failed session for it.  If nothing is queued there is nothing to record.
 
 The messages need no repair in any of these cases.  They leave the queue
 only when the partner has taken them, so a program that dies leaves them
@@ -123,28 +132,28 @@ that and exits with status 0, and the history lacks that one session.
 
 ## One at a time, and for how long
 
-stationd runs one `rfmsgsfwd` for a partner at a time.  A request to call
+`messagesd` runs one `rfmsgsfwd` for a partner at a time.  A request to call
 a partner whose program is still running is answered with "already
 forwarding".  Different partners are called side by side.
 
 The protocols end a session whose partner falls silent, so a program
-normally ends by itself.  In case one does not, stationd ends it after six
-hours: it sends SIGTERM, waits up to five seconds, and then sends SIGKILL.
+normally ends by itself.  In case one does not, `messagesd` ends it after
+six hours: it sends SIGTERM, waits up to five seconds, and then sends SIGKILL.
 At 300 bit/s six hours carry at most about 800 kB, which is more than a
 station on such a channel queues for one partner, and a program that hangs
 does not keep the partner from being called for a whole day.  When the
-station shuts down, stationd starts no more of these programs, and one
+station shuts down, `messagesd` starts no more of these programs, and one
 that is running goes on while the station waits for its sessions to end
-([supervision](../../stationd/design/supervision.md)).  stationd ends
-those that are left in the same way
-as at the bound, and records no failure for them, since the station's
+([supervision](../../stationd/design/supervision.md)).  When stationd then
+quiesces `messagesd`, or stops it, `messagesd` ends those that are left in
+the same way as at the bound, and records no failure for them, since the station's
 stopping says nothing about the partner.
 
 ## Tests
 
 `rfmsgsfwd/tests/program.rs` runs the program as a child, with a stand-in
 for packetd and a served `messagesd`.
-`stationd/src/forward/calls/tests.rs` runs stationd's side with shell
+`messagesd/src/calls/tests.rs` runs `messagesd`'s side with shell
 scripts in the program's place.  The mail simulation
 ([quality-gates](../../design/quality-gates.md)) runs the program's library in one process, and the live tests of
 stationd in `interop/tests` run everything together.

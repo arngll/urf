@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use messagesd_client::forward::Handle;
 use messagesd_client::forward::session::{CircuitLink, Link};
 use rfmsgsfwd::Forward;
-use testkit::simulation::Simulated;
+use testkit::simulation::{Parts, Simulated};
 use urf::session::{Ringing, Router};
 use userd_client::auth::AuthService;
 
@@ -19,11 +19,14 @@ use crate::session::mode::abtp::answering::{Answering, answer};
 const CALL_EVERY: Duration = Duration::from_secs(60);
 const IDLE: Duration = Duration::from_secs(900);
 
-fn programs(station: Simulated) -> Arc<dyn Router> {
+fn programs(station: Simulated) -> Parts {
     let answerer = Answerer { forward: station.forward.clone(), auth: station.auth.clone() };
     let cancel = station.cancel.clone();
     tokio::spawn(async move { cancel.run_until_cancelled(call_partners(station)).await });
-    Arc::new(answerer)
+    Parts {
+        answers: Arc::new(answerer),
+        calls: Arc::new(messagesd::test_util::Started::default()),
+    }
 }
 
 async fn call_partners(station: Simulated) {

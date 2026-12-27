@@ -163,8 +163,8 @@ user proved their callsign.
 
 `messagesd` has no attachment to packetd, and the only service it calls
 is `userd` ("What it asks userd", below).  The sessions
-that carry forwarding are in `rfmsgsfwd`, which stationd starts to call a
-partner, and in `ubbnode` and `relay`, which answer them.  They ask
+that carry forwarding are in `rfmsgsfwd`, which `messagesd` starts to call
+a partner, and in `ubbnode` and `relay`, which answer them.  They ask
 `messagesd` what to offer and tell it what was accepted and what was sent
 ([forward-session](forward-session.md)).
 
@@ -364,9 +364,8 @@ of its proposals to accept, `Receive` takes a message from it,
 
 stationd's timers use `RoutePending`, which routes what has not been
 routed, `RunHousekeeping`, and `RunQueue`, which says that it is time to
-call a partner.  `PlaceCalls` is how `messagesd` has a partner called:
-stationd opens it once, each partner to call comes down one stream, and
-what became of the call goes back up the other.  `ListPartners`,
+call a partner.  `messagesd` places the call
+([forward-session](forward-session.md)).  `ListPartners`,
 `GetPartner`, `QueueFor`, `ForwardNow` and `Reroute` are the sysop's.
 
 **`History`** is about the forwarding history.  `SetHops` records how far
@@ -388,12 +387,12 @@ describes them.
 
 **`Control`** is about `messagesd` itself, and stationd uses it when the
 station shuts down ([supervision](../../stationd/design/supervision.md)).
-`StopForwarding` says that no partner is to be called any more.  The
-stream of `PlaceCalls` ends, `RunQueue` names nobody, and `ForwardNow`
-answers that the call failed.  Messages are still routed and queued, so
+`StopForwarding` says that no partner is to be called any more.
+`RunQueue` calls nobody, and `ForwardNow` answers that the call failed.  Messages are still routed and queued, so
 that the partners are called for them when the station is next up, and a
 session with a partner that has already begun goes on.  `Quiesce` brings
-the stores to rest.  `messagesd` finishes the requests that it is
+the stores to rest.  `messagesd` first ends the programs that forward and
+waits until they are gone.  It then finishes the requests that it is
 serving, including one whose caller has stopped waiting for the answer,
 and refuses every other request with a text that says the station is
 shutting down.  It answers `Quiesce` when the last of them has finished,

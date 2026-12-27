@@ -4,56 +4,50 @@ use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::{BoxFuture, FutureExt};
 use tokio_util::sync::CancellationToken;
 
-use stationd::supervisor::STOP;
 use stationd_session::child::terminate;
 use stationd_session::command::{self, Process};
 use stationd_session::station_socket::Directory;
-use urf::packetd::Protocol;
 use urf::station;
 use urf::stationd::variables;
-use urf::telemetry::TelemetryConfig;
 use urf_config::MailConfig;
 
 use super::{Ended, Program};
 
-pub(crate) const LONGEST: Duration = Duration::from_secs(6 * 60 * 60);
+pub const LONGEST: Duration = Duration::from_secs(6 * 60 * 60);
+const STOP: Duration = Duration::from_secs(5);
 
-pub(crate) struct Settings<'a> {
-    pub(crate) path: PathBuf,
-    pub(crate) station: station::Id,
-    pub(crate) mail: &'a MailConfig,
-    pub(crate) directory: Directory,
-    pub(crate) packet: Arc<Protocol>,
-    pub(crate) telemetry: &'a TelemetryConfig,
-    pub(crate) longest: Duration,
+pub struct Settings<'a> {
+    pub path: PathBuf,
+    pub station: station::Id,
+    pub mail: &'a MailConfig,
+    pub directory: Directory,
+    pub client: Option<String>,
+    pub longest: Duration,
 }
 
-pub(crate) struct Rfmsgsfwd {
+pub struct Rfmsgsfwd {
     path: PathBuf,
     station: station::Id,
     stanzas: HashMap<station::Id, String>,
     directory: Directory,
-    packet: Arc<Protocol>,
-    environment: command::Environment,
+    client: Option<String>,
     longest: Duration,
 }
 
 impl Rfmsgsfwd {
-    pub(crate) fn new(settings: Settings<'_>) -> Self {
-        let Settings { path, station, mail, directory, packet, telemetry, longest } = settings;
+    pub fn new(settings: Settings<'_>) -> Self {
+        let Settings { path, station, mail, directory, client, longest } = settings;
         let stanzas = mail
             .forward_remotes
             .iter()
             .map(|partner| (partner.id, mail.rfmsgsfwd_stanza(partner)))
             .collect();
-        let environment = command::environment(telemetry, |name| std::env::var_os(name).is_some());
-        Self { path, station, stanzas, directory, packet, environment, longest }
+        Self { path, station, stanzas, directory, client, longest }
     }
 
     fn launch(&self, partner: &station::Id) -> io::Result<Process> {
@@ -61,15 +55,13 @@ impl Rfmsgsfwd {
             .stanzas
             .get(partner)
             .ok_or_else(|| io::Error::other(format!("{partner} is not configured")))?;
-        let mut command = command::new(&self.path, &self.environment);
+        let mut command = command::new(&self.path, &[]);
         command
             .arg(partner.to_string())
             .stdin(Stdio::null())
             .env(variables::STATION, self.station.to_string())
-            .env(variables::STANZA, stanza);
-        if let Some(client) = self.packet.client() {
-            command.env(variables::PACKETD_CLIENT, hex::encode(client));
-        }
+            .env(variables::STANZA, stanza)
+            .envs(self.client.iter().map(|client| (variables::PACKETD_CLIENT, client)));
         command::spawn(command, &self.directory)
     }
 }

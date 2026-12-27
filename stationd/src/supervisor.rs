@@ -20,6 +20,7 @@ use stationd_session::child::terminate;
 use stationd_session::command::{self, Environment};
 use stationd_session::station_socket::Directory;
 use urf::dial::Address;
+use urf::packetd::Protocol;
 use urf::retry::Backoff;
 use urf::service::{Inherited, passing};
 use urf::stationd::lookup::Service;
@@ -29,7 +30,8 @@ use urf::telemetry::TelemetryConfig;
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 const SETTLED: Duration = Duration::from_secs(60);
-pub const STOP: Duration = Duration::from_secs(5);
+const STOP: Duration = Duration::from_secs(5);
+const MESSAGESD_STOP: Duration = Duration::from_secs(10);
 const MODEM_STOP: Duration = Duration::from_secs(25);
 
 #[derive(Debug)]
@@ -187,8 +189,10 @@ impl Services {
                     directory: directory.clone(),
                     environment: environment.clone(),
                     station,
+                    acts_for: None,
                 });
-                Program { name: service.to_string(), path, given, stop_limit: STOP }
+                let stop_limit = if service == Service::Messagesd { MESSAGESD_STOP } else { STOP };
+                Program { name: service.to_string(), path, given, stop_limit }
             })
             .collect();
         Ok(Self { directory, programs, passers, environment, station })
@@ -203,8 +207,19 @@ impl Services {
             directory: self.directory.clone(),
             environment: self.environment.clone(),
             station: self.station,
+            acts_for: None,
         });
         Program { name: name.into(), path, given, stop_limit: STOP }
+    }
+
+    pub fn acts_for(&mut self, service: Service, packetd: &Arc<Protocol>) {
+        for program in &mut self.programs {
+            if let Given::Attached(attached) = &mut program.given
+                && attached.answering.as_ref().is_some_and(|a| a.service == service)
+            {
+                attached.acts_for = Some(packetd.clone());
+            }
+        }
     }
 
     pub fn passer(&self, service: Service) -> Option<Passer> {
@@ -287,6 +302,7 @@ struct Attached {
     directory: Directory,
     environment: Environment,
     station: Station,
+    acts_for: Option<Arc<Protocol>>,
 }
 
 struct Connected {
@@ -301,9 +317,11 @@ impl Attached {
         let listener = self.answering.as_ref().map(|a| a.listener.try_clone()).transpose()?;
         let inherited =
             Inherited { station: station.into(), listener: listener.map(Into::into), passed };
+        let client = self.acts_for.as_ref().and_then(|packetd| packetd.client());
         command
             .stdin(Stdio::piped())
-            .envs(self.config.iter().map(|path| (variables::CONFIG, path)));
+            .envs(self.config.iter().map(|path| (variables::CONFIG, path)))
+            .envs(client.map(|client| (variables::PACKETD_CLIENT, hex::encode(client))));
         urf::service::pass(inherited, command.as_std_mut())?;
         let mut child = command.spawn()?;
         if let Some(mut stdin) = child.stdin.take() {

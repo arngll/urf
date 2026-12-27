@@ -21,7 +21,7 @@ explicitly not a goal.
 | Session | `telnet`, `ssh` | Each serves one Internet connection: it logs the caller in and spawns a program for the session.  `ssh` also starts `sftp` for a client that asks for files. |
 | Session | webd | The station's HTTP/HTTPS server: the web pages, webmail and the web terminal, for which it spawns a program as `telnet` and `ssh` do.  stationd starts it and passes it each connection. |
 | Application | ubbnode | The node/BBS program, one process for each session, spawned like any other program.  It answers a call over the air itself, or holds the session on standard input and output, and reaches the station's services through the station socket. |
-| Application | `rfmsgsfwd` | Calls one forwarding partner and exchanges messages with it.  stationd starts one for each call to a partner. |
+| Application | `rfmsgsfwd` | Calls one forwarding partner and exchanges messages with it.  `messagesd` starts one for each call to a partner. |
 | Application | `term` | Answers a call over the air for a program that has no packetd client, and runs that program on a PTY or a socket.  stationd starts one for each such call. |
 
 [session-manager.md](session-manager.md) describes the session and

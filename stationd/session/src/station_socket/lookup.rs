@@ -30,8 +30,15 @@ impl FromIterator<(Service, Address)> for Directory {
 
 impl Directory {
     pub async fn found_by(lookup: &Lookup) -> Result<Self, Error> {
+        Self::of(Service::iter(), lookup).await
+    }
+
+    pub async fn of(
+        services: impl IntoIterator<Item = Service>,
+        lookup: &Lookup,
+    ) -> Result<Self, Error> {
         let mut running = BTreeMap::new();
-        for service in Service::iter() {
+        for service in services {
             match lookup.find(service).await {
                 Ok(address) => {
                     running.insert(service, address);

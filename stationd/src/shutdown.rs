@@ -169,7 +169,7 @@ impl Shutdown {
             answered(self.within.answered, self.forward.stop_forwarding()),
         );
         if let Err(e) = forwarding {
-            log::warn!("messagesd may still name partners to call: {e}");
+            log::warn!("messagesd may still call partners: {e}");
         }
         match drained {
             Ok(begun) if begun.sessions == 0 => Outcome::Empty,

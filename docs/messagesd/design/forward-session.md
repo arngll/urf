@@ -6,7 +6,7 @@ A forward session exchanges messages with a remote BBS, a *partner*, in
 the FBB forwarding protocol.  `messagesd` decides what each partner is
 sent and keeps the queue
 ([messages](messages.md)), and other programs
-carry the sessions.  stationd starts `rfmsgsfwd` to call each partner on a
+carry the sessions.  `messagesd` starts `rfmsgsfwd` to call each partner on a
 configurable schedule
 ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)).  When a partner calls
 us, the BBS session it reaches is a ubbnode process.  All of them ask
@@ -14,11 +14,9 @@ us, the BBS session it reaches is a ubbnode process.  All of them ask
 
 1. **Forwarding** (`messagesd/src/forwarding.rs`) keeps the partners'
    configuration, and builds each transmit (TX) queue.  The **forward
-   task** (`messagesd/src/forward.rs`) owns it, and answers the requests
-   one at a time.
-2. **stationd** (`stationd/src/forward/`)
-   keeps the timers, and starts `rfmsgsfwd` for each call that `messagesd`
-   asks for.
+   task** (`messagesd/src/forward.rs`) owns it, answers the requests one
+   at a time, and starts `rfmsgsfwd` for each call.
+2. **stationd** (`stationd/src/forward/`) keeps the partners' timers.
 3. The **state machine** (`urf_forward::session`) is the protocol logic,
    with no I/O.
 4. The **session runner** (`messagesd_client::forward::session`, and
@@ -37,7 +35,7 @@ us, the BBS session it reaches is a ubbnode process.  All of them ask
 | Session runner   | `messagesd/client/src/forward/session.rs` |
 | Partners' timers | `stationd/src/forward/timers.rs`          |
 | The periodic requests | `stationd/src/forward/schedule.rs`   |
-| Starting the program for a call | `stationd/src/forward/calls.rs` |
+| Starting the program for a call | `messagesd/src/calls.rs`, `messagesd/src/calls/program.rs` |
 | Outgoing call and connect script | `rfmsgsfwd/src/session.rs`, `rfmsgsfwd/src/script/` |
 | State machine    | `forward/src/session.rs`                  |
 | Receive over a session | `ubbnode/src/session/mode/fbb_relay.rs` |
@@ -107,10 +105,8 @@ of these requests is a method of the handle by which a program asks
   message that is accepted here is one that a session will offer.
 - `reroute`: route again every message routed and not yet sent, for the
   sysop's `REROUTEMSGS`.
-- `run_queue`: a partner's timer has run out.  A call is asked for if
-  something can be sent to the partner or a reverse call is due.
-- `place_calls`: stationd asks for the calls to place, and gets each as
-  it is wanted (see below).
+- `run_queue`: a partner's timer has run out.  The partner is called if
+  something can be sent to it or a reverse call is due.
 - `tx_queue`: give a session the messages waiting for its partner.
 - `stop_forwarding`: call no partner from now on.  stationd sends it as
   the station shuts down.  Messages are still routed and queued, and a
@@ -121,6 +117,14 @@ of these requests is a method of the handle by which a program asks
 
 ## Connection Flow
 
+`messagesd` decides that a partner is to be called, for one of three
+reasons: the partner's timer ran out and something can be sent or a
+reverse call is due; a message arrived for a partner that has `send_new`;
+or the sysop typed `FWD <partner> NOW`.  It places the call by starting
+`rfmsgsfwd <partner>` itself, so it is the one program that knows whether
+a partner is being called.  stationd keeps the timers and nothing else of
+forwarding.
+
 ```
 stationd: timer tick fires
   ↓
@@ -129,34 +133,56 @@ timers.timer_tick(elapsed, now) → ready partners
 For each ready partner: run_queue(partner)
   ↓
 messagesd: nothing queued and no reverse call due → skip
-           otherwise → a call to place
-  ↓
-stationd, for each call to place:
+           otherwise → call the partner
+  ├─ the station is stopping → failed
   ├─ a program for the partner is still running → already forwarding
   └─ else start `rfmsgsfwd <partner>`
+       ├─ it runs → started
+       └─ it cannot be started → failed
   ↓
 rfmsgsfwd:
   ├─ a block with `abtp` → abtp::session(...)
   └─ else session::session(...)
 ```
 
-`messagesd` cannot place a call, because it has no attachment to
-packetd and starts no programs.  stationd therefore asks for the calls to
-place once, with `place_calls`, and keeps the answer open.  `messagesd` sends the partner
-to call down it, whether the reason is a timer, a new message for a
-partner with `send_new`, or the sysop's `FWD <partner> NOW`, and
-stationd replies with what became of the call: started, already
-forwarding, or failed.  That reply is what the sysop is told.  When
-nothing has asked to place calls, or a reply takes more than ten
-seconds, the call has failed and the messages stay queued.  When
-`messagesd` restarts the stream ends, and stationd asks again after five
-seconds.  If two programs ask, the calls go to the one that asked last.
+What happens is the same for each of the three reasons.  The forward task
+owns a `Calls` (`messagesd/src/calls.rs`), which has the program that is
+running for each partner, and asks it to call the partner.  The sysop's
+`FWD <partner> NOW` is told the answer directly, since it is `messagesd`
+that the BBS asked.
 
-`stop_forwarding` ends that stream and is not undone while `messagesd`
-runs.  After it, a partner's queue is run without a call being asked for,
-`FWD <partner> NOW` is told that the call failed, and a program that asks
-for the calls to place gets a stream that ends at once
-([messages](messages.md)).
+The forward task also waits for the programs to end.  A program that has
+carried its forward to the end has reported the outcome itself.  When one
+ends without having done so, because it failed, was killed or could not
+be started, the forward task records a failed session for the messages
+that are still queued for the partner.
+
+`rfmsgsfwd` needs three things that a program which stationd starts is
+given, and `messagesd` passes each of them on
+([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)):
+
+- The station's address and the partner's block of the configuration.
+  Both are in the stanza that `messagesd` reads.
+- A station socket, on which the program finds `messagesd` and packetd.
+  `messagesd` makes one for each program and answers `Lookup` on it for
+  those two services, with the code by which stationd does the same
+  (`stationd_session::command`).
+- The descriptor of stationd's packetd client, because the address that
+  the program calls from belongs to that client, and an address belongs to
+  one client at a time.  stationd gives it to `messagesd` in the variable
+  in which `messagesd` gives it to the program.  `messagesd` has the
+  descriptor that stationd's client had when stationd started it.
+
+After `stop_forwarding`, which is not undone while `messagesd` runs, no
+program is started.  A partner's queue is run without a call, and `FWD
+<partner> NOW` is told that the call failed.  A program that is running
+goes on ([messages](messages.md)).
+
+When `messagesd` is quiesced or told to stop, it ends the programs that
+still run, and answers requests until they are gone.  Each gets SIGTERM,
+on which it disconnects from its partner in order, and is killed if it is
+still there five seconds later.  No failure is recorded for them, since
+the station's stopping says nothing about the partner.
 
 ### Session Startup
 
@@ -258,8 +284,8 @@ tests of other programs ask a `messagesd` that is served inside the test
 (`messagesd::test_util::served`), with its stores in memory.
 
 `receive_message(delivery)`, `route_pending()`, `confirm_sent(msg_id,
-remote)`, `run_housekeeping()`, `run_queue(remote)`, `place_calls()`,
-`stop_forwarding()`, `reached(remote)`, `session_ended(remote,
+remote)`, `run_housekeeping()`, `run_queue(remote)`, `stop_forwarding()`,
+ `reached(remote)`, `session_ended(remote,
 messages, outcome)` and `offer(remote)` do what is said of them above.
 A station is a partner (`is_partner(remote)`) if it has an offer.  Of the
 rest:
@@ -622,9 +648,9 @@ The session runner is given only the handles it needs:
 ### Pure Async I/O
 
 All session I/O is async on the circuit, and nothing blocks.
-stationd's timers and the task that starts `rfmsgsfwd` stop on the
-station's cancellation token, which also ends the programs that run.  A
-session ends when its circuit does.
+stationd's timers stop on the station's cancellation token.  `messagesd`
+ends the programs that forward when it is quiesced or told to stop.  A
+session ends when its circuit does, or when its program is told to stop.
 
 ## Configuration
 

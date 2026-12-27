@@ -12,13 +12,14 @@
 //! wraps the command channel.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
 use messagesd_client::delivery::Accepted;
-use messagesd_client::forward::{Call, Called, HousekeepingResult, Queuing};
+use messagesd_client::forward::{Called, HousekeepingResult, Queuing};
 use messagesd_client::fwd_history::Outcome;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 use urf::station;
 use urf::time::Clock;
 use urf_config::{AutofwdConfig, WpConfig};
@@ -29,6 +30,7 @@ use urf_store::StoreError;
 use userd_client::sessions::Sessions;
 use userd_client::{profile, wp};
 
+use crate::calls::{Calls, Program, Untold};
 use crate::delivery::Rejection;
 use crate::forwarding::Forwarding;
 use crate::routing::{self, History};
@@ -48,12 +50,12 @@ use notice::Notice;
 mod tests;
 
 const THREAD: &str = "forward";
-const CALLS: usize = 16;
 
 /// Default staleness threshold for discarding old HADR entries.
 const STALE_AFTER: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 pub(crate) struct Setup {
+    pub(crate) program: Arc<dyn Program>,
     pub(crate) clock: Clock,
     pub(crate) forwarding: Forwarding,
     pub(crate) profiles: profile::Handle,
@@ -67,8 +69,9 @@ pub(crate) struct Setup {
 
 impl Setup {
     pub(crate) fn of(station: Station, stores: Stores) -> Self {
-        let Station { id, mail, users, sessions, clock, gateway } = station;
+        let Station { id, mail, users, sessions, clock, gateway, program } = station;
         Self {
+            program,
             clock,
             forwarding: Forwarding::new(&mail, id, gateway),
             profiles: users.profiles,
@@ -110,13 +113,7 @@ struct ForwardTask {
     hadr: hadr::Handle,
     autofwd: AutofwdConfig,
     my_id: station::Id,
-    placing: Placing,
-}
-
-enum Placing {
-    Nobody,
-    By(mpsc::Sender<Call>),
-    Stopped,
+    calls: Calls,
 }
 
 struct Learned<'a> {
@@ -154,13 +151,33 @@ impl ForwardTask {
             hadr: setup.stores.hadr,
             autofwd: setup.autofwd,
             my_id: setup.my_id,
-            placing: Placing::Nobody,
+            calls: Calls::new(setup.program),
         }
     }
 
     async fn run(mut self, mut received: mpsc::Receiver<Command>) {
-        while let Some(command) = received.recv().await {
-            self.process(command).await;
+        loop {
+            tokio::select! {
+                biased;
+                untold = self.calls.untold() => self.record_untold(&untold),
+                command = received.recv() => match command {
+                    Some(command) => self.process(command).await,
+                    None => return,
+                },
+            }
+        }
+    }
+
+    fn record_untold(&self, Untold { remote, after }: &Untold) {
+        let queued = match self.forwarding.build_tx_queue(remote, &self.messages) {
+            Ok(queued) => queued.iter().map(|entry| entry.msg_id).collect::<Vec<_>>(),
+            Err(e) => {
+                log::warn!("Forward[{remote}]: what is still queued: {e}");
+                return;
+            }
+        };
+        if let Err(e) = self.session_ended(*remote, &queued, Outcome::Failed { rtt: *after }) {
+            log::warn!("Forward[{remote}]: recording that the forward failed: {e}");
         }
     }
 
@@ -200,8 +217,10 @@ impl ForwardTask {
                 return;
             }
         };
-        for (to, id) in wp_config.broadcast_to.iter().zip(created) {
+        for (to, id) in wp_config.broadcast_to.iter().zip(&created) {
             log::info!("Housekeeping: White Pages broadcast to {to} is message {id}");
+        }
+        for id in created {
             self.route_or_leave(id).await;
         }
         if let Err(e) = self.wp.clear_changed(&said.records).await {
@@ -234,12 +253,12 @@ impl ForwardTask {
                 let _ = reply.send(self.housekeep(self.clock.now()).await);
             }
             Command::Partners { reply } => answer(reply, self.forwarding.partners(&self.messages)),
-            Command::PlaceCalls { reply } => {
-                let _ = reply.send(self.placed_by());
-            }
             Command::StopForwarding { reply } => {
-                self.placing = Placing::Stopped;
+                self.calls.start_no_more();
                 let _ = reply.send(());
+            }
+            Command::EndCalls { reply } => {
+                let _ = reply.send(self.calls.end());
             }
             Command::Partner { remote, request } => {
                 let partner = self.forwarding.partner_id(&remote).copied().unwrap_or(remote);
@@ -270,7 +289,9 @@ impl ForwardTask {
                 let config = self.forwarding.remote_config(&partner);
                 let _ = reply.send(config.map(|c| Offer::to(Some(c.as_ref()))));
             }
-            PartnerRequest::ForwardNow { reply } => self.forward_now(partner, reply),
+            PartnerRequest::ForwardNow { reply } => {
+                let _ = reply.send(self.forward_now(&partner));
+            }
             PartnerRequest::RunQueue { reply } => answer(reply, self.run_queue(partner)),
             PartnerRequest::QueueFor { msg_ids, reply } => {
                 answer(reply, self.queue_for(partner, &msg_ids));
@@ -278,7 +299,7 @@ impl ForwardTask {
         }
     }
 
-    async fn submit(&self, delivery: &Delivery) -> Result<Accepted, Rejection> {
+    async fn submit(&mut self, delivery: &Delivery) -> Result<Accepted, Rejection> {
         let now = self.clock.now();
         let accepted = self.forwarding.submit(delivery, &self.messages, now)?;
         self.mark_sent(accepted.id(), &delivery.from);
@@ -311,7 +332,7 @@ impl ForwardTask {
         Ok(accepted.id())
     }
 
-    async fn learn_and_route(&self, accepted: &Accepted, delivery: &Delivery, now: Timestamp) {
+    async fn learn_and_route(&mut self, accepted: &Accepted, delivery: &Delivery, now: Timestamp) {
         if let Accepted::Stored(msg_id) = accepted {
             self.learn(*msg_id, &delivery.from, &delivery.dst, &delivery.body, now).await;
         }
@@ -371,46 +392,21 @@ impl ForwardTask {
         Ok(())
     }
 
-    fn placed_by(&mut self) -> mpsc::Receiver<Call> {
-        let (placer, calls) = mpsc::channel(CALLS);
-        if !matches!(self.placing, Placing::Stopped) {
-            self.placing = Placing::By(placer);
-        }
-        calls
-    }
-
-    fn place(&self, call: Call) {
-        let remote = call.remote;
-        let placed = match &self.placing {
-            Placing::By(placer) => placer.try_send(call).is_ok(),
-            Placing::Nobody => false,
-            Placing::Stopped => {
-                log::debug!("Forward[{remote}]: not called, the station is shutting down");
-                return;
-            }
-        };
-        if !placed {
-            log::warn!("Forward[{remote}]: nothing is placing calls");
-        }
-    }
-
     /// Start an outgoing forward session to a remote now, without waiting
     /// for its timer.
-    fn forward_now(&self, remote: station::Id, reply: oneshot::Sender<Called>) {
-        if self.forwarding.remote_config(&remote).is_none() {
-            let _ = reply.send(Called::NotAPartner);
-            return;
+    fn forward_now(&mut self, remote: &station::Id) -> Called {
+        if self.forwarding.remote_config(remote).is_none() {
+            return Called::NotAPartner;
         }
-        self.place(Call { remote, reply });
+        self.calls.call(remote)
     }
 
-    fn run_queue(&self, remote: station::Id) -> Result<(), StoreError> {
-        if !self.forwarding.is_due(&remote, &self.messages, self.clock.now())? {
+    fn run_queue(&mut self, remote: station::Id) -> Result<(), StoreError> {
+        if self.forwarding.is_due(&remote, &self.messages, self.clock.now())? {
+            self.calls.call(&remote);
+        } else {
             log::debug!("Forward[{remote}]: no messages for {remote}, skipping");
-            return Ok(());
         }
-        let (reply, _) = oneshot::channel();
-        self.place(Call { remote, reply });
         Ok(())
     }
 
@@ -427,7 +423,7 @@ impl ForwardTask {
         Ok(Queuing::Queued(queued.collect::<Result<_, _>>()?))
     }
 
-    async fn reroute(&self) -> Result<usize, routing::Error> {
+    async fn reroute(&mut self) -> Result<usize, routing::Error> {
         let unsent: HashSet<message::Id> = self.messages.unroute_unsent()?.into_iter().collect();
         self.route_unrouted(&unsent).await?;
         Ok(unsent.len())
@@ -439,12 +435,12 @@ impl ForwardTask {
     /// Both stationd's timer and [`Command::RoutePending`]
     /// end up here, so a message reaches its partners even if whatever
     /// stored it did not ask for it to be routed.
-    async fn route_pending(&self) -> Result<usize, routing::Error> {
+    async fn route_pending(&mut self) -> Result<usize, routing::Error> {
         self.route_unrouted(&HashSet::new()).await
     }
 
     async fn route_unrouted(
-        &self,
+        &mut self,
         routed_before: &HashSet<message::Id>,
     ) -> Result<usize, routing::Error> {
         let pending = self.messages.unrouted()?;
@@ -474,7 +470,7 @@ impl ForwardTask {
         Ok(pending.len())
     }
 
-    async fn route_or_leave(&self, msg_id: message::Id) {
+    async fn route_or_leave(&mut self, msg_id: message::Id) {
         match self.route(msg_id).await {
             Ok(Some(local)) => self.tell_addressee(&local),
             Ok(None) => {}
@@ -494,7 +490,10 @@ impl ForwardTask {
     }
 
     /// Route a newly received message to forward partners.
-    async fn route(&self, msg_id: message::Id) -> Result<Option<message::Header>, routing::Error> {
+    async fn route(
+        &mut self,
+        msg_id: message::Id,
+    ) -> Result<Option<message::Header>, routing::Error> {
         let Some(hdr) = self.messages.get_header(msg_id)? else { return Ok(None) };
         let now = self.clock.now();
         let history = Learned { hadr: &self.hadr, reselect: self.autofwd.reselect_interval, now };

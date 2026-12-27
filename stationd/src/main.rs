@@ -210,15 +210,15 @@ struct Until {
 struct Callers {
     server: Server,
     handlers: Handlers,
-    running: Vec<tokio::task::JoinHandle<()>>,
+    gateway: Option<tokio::task::JoinHandle<()>>,
     until: Until,
 }
 
 impl Callers {
     async fn end(self) {
         self.until.cancel.cancel();
-        let running = futures_util::future::join_all(self.running);
-        tokio::join!(self.server.end_callers(), running, self.handlers.stop());
+        let gateway = futures_util::future::OptionFuture::from(self.gateway);
+        tokio::join!(self.server.end_callers(), gateway, self.handlers.stop());
     }
 }
 
@@ -280,7 +280,7 @@ async fn main() -> anyhow::Result<()> {
     let ttylink = destinations.ttylink().map(|port| (port, socket_dir.path().join("ttylink.sock")));
     let station = Station { started: jiff::Timestamp::now() };
     let ttylink_at = ttylink.as_ref().map(|(_, path)| Address::Unix(path.clone()));
-    let services =
+    let mut services =
         services(sc, &socket_dir, &config_path, Address::Unix(heard), ttylink_at, station)?;
     clients_of_packetd.extend(lsockemud(sc, sockets.as_ref(), &services)?);
     if let Some((port, path)) = &ttylink {
@@ -293,10 +293,13 @@ async fn main() -> anyhow::Result<()> {
     stationd::host_key::prepare(sc)?;
     let chatd = chatd(&services);
     let webd = services.passer(Service::Webd);
-    let Services { directory, programs: services, .. } = services;
     let mut supervisor = Supervisor::default();
     supervisor.start(packetd_and_its_modems);
     let packetd = sockets.map(|sockets| Arc::new(packetd(sc, sockets, &destinations, &monitor)));
+    if let Some(packetd) = &packetd {
+        services.acts_for(Service::Messagesd, packetd);
+    }
+    let Services { directory, programs: services, .. } = services;
     let refused = packetd
         .as_ref()
         .map_or_else(|| urf::packetd::Protocol::none().refused(), |packetd| packetd.refused());
@@ -380,7 +383,7 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
     } = starting;
     let my_id = sc.station.id;
     let Until { arriving, cancel } = &until;
-    if let Some(packetd) = packetd.as_ref().filter(|_| sc.programs.packetd.is_some()) {
+    if let Some(packetd) = &packetd {
         until_packetd_answers(packetd).await;
     }
     supervisor.start(services);
@@ -399,10 +402,8 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
         mheard: &mheard,
         messagesd: &messagesd,
         monitor,
-        directory: &directory,
-        rfmsgsfwd: beside("rfmsgsfwd")?,
     };
-    let running = services::start(&station, arriving, cancel);
+    let gateway = services::start(&station, arriving, cancel);
     let mut handlers = Handlers::new(
         stationd::handlers::Station { id: my_id, config: config_path.clone() },
         directory.clone(),
@@ -452,5 +453,5 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
     }
 
     listeners.publish(invocation.port_file.as_deref())?;
-    Ok(Up { shutdown, callers: Callers { server, handlers, running, until } })
+    Ok(Up { shutdown, callers: Callers { server, handlers, gateway, until } })
 }

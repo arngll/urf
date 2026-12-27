@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: ISC
 
 use messagesd_client::delivery::Accepted;
-use messagesd_client::forward::{Call, Called, HousekeepingResult, Partner, Queuing};
+use messagesd_client::forward::{Called, HousekeepingResult, Partner, Queuing};
 use messagesd_client::fwd_history::Outcome;
 use tokio::sync::{mpsc, oneshot};
+use tokio_util::task::TaskTracker;
 use urf::station;
 use urf_forward::fbb::proposal::{Disposition, Proposal};
 use urf_forward::fbb::sid::Offer;
@@ -58,14 +59,14 @@ pub(super) enum Command {
         remote: station::Id,
         request: PartnerRequest,
     },
-    PlaceCalls {
-        reply: oneshot::Sender<mpsc::Receiver<Call>>,
-    },
     Reroute {
         reply: Reply<usize, routing::Error>,
     },
     StopForwarding {
         reply: oneshot::Sender<()>,
+    },
+    EndCalls {
+        reply: oneshot::Sender<TaskTracker>,
     },
 }
 
@@ -226,19 +227,11 @@ impl Handle {
     }
 
     pub(crate) async fn forward_now(&self, remote: &station::Id) -> Result<Called, Error> {
-        let (reply, called) = oneshot::channel();
-        let request = PartnerRequest::ForwardNow { reply };
-        let asked = Command::Partner { remote: *remote, request };
-        self.commands.send(asked).await.map_err(|_| Error::Gone)?;
-        Ok(called.await.unwrap_or(Called::Failed))
+        self.ask_about(remote, |reply| PartnerRequest::ForwardNow { reply }).await
     }
 
     pub(crate) async fn run_queue(&self, remote: &station::Id) -> Result<(), Error> {
         Ok(self.ask_about(remote, |reply| PartnerRequest::RunQueue { reply }).await??)
-    }
-
-    pub(crate) async fn place_calls(&self) -> Result<mpsc::Receiver<Call>, Error> {
-        self.ask(|reply| Command::PlaceCalls { reply }).await
     }
 
     pub(crate) async fn queue_for(
@@ -255,5 +248,10 @@ impl Handle {
 
     pub(crate) async fn stop_forwarding(&self) -> Result<(), Error> {
         self.ask(|reply| Command::StopForwarding { reply }).await
+    }
+
+    pub(crate) async fn end_calls(&self) -> Result<(), Error> {
+        self.ask(|reply| Command::EndCalls { reply }).await?.wait().await;
+        Ok(())
     }
 }
