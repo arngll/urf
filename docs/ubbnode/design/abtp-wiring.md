@@ -124,9 +124,17 @@ has none.  A NUL cannot occur inside JSON, so the first NUL is the
 separator.  The lengths must add up to exactly the octets that follow it,
 and a payload in which they do not is refused.
 
-A JSON string is UTF-8, so text of the header that is not UTF-8 goes with
-U+FFFD in place of what cannot be written.  The body and the files are
-octets and go as they are.  The receiver stores the files as the
+The `bid` is written with one character for each octet of the BID, the
+character whose number the octet is.  A BID in ASCII reads as itself, and the
+octet 0xDC is written `Ü`, which JSON may also spell `\u00dc`.  The receiver
+turns each character back into its octet, and refuses a `bid` with a character
+above U+00FF.  Every BID therefore arrives as the octets it was sent with.
+It must, because the BID is how a station knows that it already has a
+message.
+
+A JSON string is UTF-8, so the rest of the header's text goes with U+FFFD in
+place of what is not UTF-8.  The body and the files are octets and go as
+they are.  The receiver stores the files as the
 message's attachments, as it does those of a B2 container, and puts a
 space in place of a control character in a content type, as it does in a
 subject and in a file's name.

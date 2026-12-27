@@ -480,16 +480,6 @@ pub trait Word: Sized {
     fn as_bstr(&self) -> &BStr;
 }
 
-impl Word for Bid {
-    fn new(text: &[u8]) -> Option<Self> {
-        Self::new(text)
-    }
-
-    fn as_bstr(&self) -> &BStr {
-        Self::as_bstr(self)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0:?} is not a word")]
 pub struct NotAWord(BString);
@@ -1358,18 +1348,18 @@ mod selection_tests {
         #[serde(with = "blank_or")]
         at: Option<At>,
         #[serde(with = "blank_or")]
-        bid: Option<Bid>,
+        to: Option<Recipient>,
     }
 
     #[test]
     fn a_word_that_may_be_absent_is_written_blank_when_it_is() {
-        let words = Words { at: At::new("VK2RZA"), bid: Bid::new("12345_N7LEM") };
-        let json = r#"{"at":"VK2RZA","bid":"12345_N7LEM"}"#;
+        let words = Words { at: At::new("VK2RZA"), to: Recipient::new("N7LEM") };
+        let json = r#"{"at":"VK2RZA","to":"N7LEM"}"#;
         assert_eq!(serde_json::to_string(&words).unwrap(), json);
         assert_eq!(serde_json::from_str::<Words>(json).unwrap(), words);
-        let blank = r#"{"at":"","bid":""}"#;
-        assert_eq!(serde_json::to_string(&Words { at: None, bid: None }).unwrap(), blank);
-        assert_eq!(serde_json::from_str::<Words>(blank).unwrap(), Words { at: None, bid: None });
+        let blank = r#"{"at":"","to":""}"#;
+        assert_eq!(serde_json::to_string(&Words { at: None, to: None }).unwrap(), blank);
+        assert_eq!(serde_json::from_str::<Words>(blank).unwrap(), Words { at: None, to: None });
     }
 
     #[test]

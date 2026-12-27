@@ -145,8 +145,10 @@ and the like stay strings.  (`api/messages`, `api/chat`, `api/user` and
   (urf-knn.68.290).  A JSON string is UTF-8, so this is the one place
   where text is converted: a field of the header with an octet that is
   not UTF-8 goes with U+FFFD in its place.  The owner accepted that for
-  this envelope on 2026-12-26.  The body and the files are octets and go
-  as they are.
+  this envelope on 2026-12-26.  The BID is the exception, because it is
+  compared: it goes with one character for each octet, and reads back as
+  the octets it was ([abtp-wiring](../ubbnode/design/abtp-wiring.md)).
+  The body and the files are octets and go as they are.
 - **A terminal line.**  A line that a caller types is octets from the
   line discipline to the command that reads it.  A command's name and
   its keywords are ASCII, and so are the names of a macro and of its

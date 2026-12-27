@@ -78,8 +78,26 @@ pub struct Header {
     #[serde(rename = "at", with = "message::blank_or")]
     pub at_bbs: Option<message::At>,
     /// Bulletin ID for duplicate detection.
-    #[serde(with = "message::word")]
+    #[serde(with = "a_character_an_octet")]
     pub bid: Bid,
+}
+
+mod a_character_an_octet {
+    use super::Bid;
+    use serde::{Deserialize, Deserializer, Serializer, de};
+
+    pub fn serialize<S: Serializer>(bid: &Bid, serializer: S) -> Result<S::Ok, S::Error> {
+        let text: String = bid.iter().copied().map(char::from).collect();
+        serializer.serialize_str(&text)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Bid, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let octets: Option<Vec<u8>> = text.chars().map(|c| u8::try_from(c).ok()).collect();
+        octets
+            .and_then(Bid::new)
+            .ok_or_else(|| de::Error::custom(format_args!("{text:?} is not a BID")))
+    }
 }
 
 impl Header {
