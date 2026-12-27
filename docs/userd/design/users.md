@@ -214,7 +214,9 @@ and password, and `userd_client::PasswordLogin` does it for all of them.
 The program makes one for the connection, and it holds the count.  It asks
 `userd` about a callsign and a password and answers with a
 `userd_client::Checked`.  The user is logged in, or the login was refused,
-or `userd` did not answer.  A refusal has already been delayed when the
+or `userd` did not answer.  When the user is logged in, the count starts
+again from nothing, which matters to FTP, whose client may log in again on
+the same connection.  A refusal has already been delayed when the
 program gets it, and says whether to hang up.  It does not say whether the
 password was wrong or the user is disabled, because these programs answer
 both alike.  A name that is not a callsign never reaches `userd`, so the

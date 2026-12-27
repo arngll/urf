@@ -28,7 +28,10 @@ impl PasswordLogin {
     pub async fn check(&mut self, operator: &station::Callsign, password: &str) -> Checked {
         let login = self.auth.log_in(self.service, operator, password);
         match unless_answered(*operator, login).await {
-            Ok(Ok(login)) => Checked::LoggedIn(login),
+            Ok(Ok(login)) => {
+                self.failed_logins = FailedLogins::default();
+                Checked::LoggedIn(login)
+            }
             Ok(Err(Refused::WrongPassword | Refused::Disabled)) => {
                 Checked::Refused(self.refuse().await)
             }
