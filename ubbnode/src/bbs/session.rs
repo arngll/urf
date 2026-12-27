@@ -192,6 +192,7 @@ impl Bbs {
             }
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),
             Err(Rejection::NoGateway) => Ok(SendResult::NoGateway),
+            Err(Rejection::NotACallsign(why)) => Ok(SendResult::NotACallsign(why)),
             Err(Rejection::DuplicateBid(bid)) => Err(Refusal::DuplicateBid(bid).into()),
             Err(Rejection::Store(e)) => Err(e),
         }
@@ -251,4 +252,5 @@ pub(crate) enum SendResult {
     /// Message was rejected by a filter.
     Rejected,
     NoGateway,
+    NotACallsign(message::NotACallsign),
 }

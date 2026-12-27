@@ -93,6 +93,7 @@ pub fn rejected<E>(rejection: Rejection<E>) -> Result<v1::Verdict, E> {
         Rejection::Filtered => Verdict::Filtered(v1::Filtered {}),
         Rejection::DuplicateBid(bid) => Verdict::DuplicateBid(bid.to_vec()),
         Rejection::NoGateway => Verdict::NoGateway(v1::NoGateway {}),
+        Rejection::NotACallsign(message::NotACallsign(to)) => Verdict::NotACallsign(to.to_vec()),
         Rejection::Store(e) => return Err(e),
     };
     Ok(v1::Verdict { verdict: Some(verdict) })
@@ -107,6 +108,10 @@ pub(crate) fn read_verdict(
         Verdict::Held(id) => Ok(Accepted::Held(message::Id(id))),
         Verdict::Filtered(v1::Filtered {}) => Err(Rejection::Filtered),
         Verdict::NoGateway(v1::NoGateway {}) => Err(Rejection::NoGateway),
+        Verdict::NotACallsign(to) => {
+            let to = read_addressee("not_a_callsign", &to)?;
+            Err(message::NotACallsign(to).into())
+        }
         Verdict::DuplicateBid(bid) => Err(Rejection::DuplicateBid(read_bid(&bid)?)),
     })
 }

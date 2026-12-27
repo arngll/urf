@@ -73,6 +73,7 @@ pub(crate) fn format_send_result(result: &SendResult) -> BString {
         SendResult::Held(None) => "Message held for review.\n".into(),
         SendResult::Rejected => "Message rejected by filter.\n".into(),
         SendResult::NoGateway => "*** Internet mail is not configured on this BBS\n".into(),
+        SendResult::NotACallsign(why) => format!("*** {why}\n").into(),
     }
 }
 

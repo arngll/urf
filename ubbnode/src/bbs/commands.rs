@@ -1123,6 +1123,10 @@ impl Commands for BbsCommands {
         let requester = context.bbs.requester(state.proven);
         let evaluated = self.perform(&context.bbs, requester, &mut context.area, &listed).await?;
         if let Control::Compose(composition) = &evaluated.control {
+            if let Err(why) = composition.dst.may_be_sent(composition.kind) {
+                let refused = SendResult::NotACallsign(why);
+                return Ok(Evaluated::text(format::format_send_result(&refused)));
+            }
             let gateway = context.bbs.config.gateway.as_ref();
             let is_email = matches!(composition.dst, message::Destination::Email(_));
             if is_email && gateway.is_none() {

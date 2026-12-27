@@ -204,6 +204,7 @@ message Verdict {
     Filtered filtered = 3;
     bytes duplicate_bid = 4;
     NoGateway no_gateway = 5;
+    bytes not_a_callsign = 6;
   }
 }
 

@@ -329,6 +329,7 @@ fn recipient(
         }
         email @ message::Destination::Email(_) => email,
     };
+    dst.may_be_sent(message::Type::Personal).map_err(|e| format!("553 {e}"))?;
     match dst {
         message::Destination::Email(_) if !isp_gateway => {
             Err("550 Internet mail is not configured on this BBS".to_owned())

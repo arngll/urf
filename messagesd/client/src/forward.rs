@@ -47,6 +47,8 @@ pub enum Rejection<E = Error> {
     DuplicateBid(message::Bid),
     #[error("the station has no gateway to Internet mail")]
     NoGateway,
+    #[error(transparent)]
+    NotACallsign(#[from] message::NotACallsign),
     #[error("{0}")]
     Store(E),
 }

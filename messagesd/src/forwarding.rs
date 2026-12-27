@@ -245,6 +245,7 @@ impl Forwarding {
         if !self.routes.has_gateway() && matches!(delivery.dst, message::Destination::Email(_)) {
             return Err(Rejection::NoGateway);
         }
+        delivery.dst.may_be_sent(delivery.msg_type)?;
         self.accept(delivery, None, store, now)
     }
 

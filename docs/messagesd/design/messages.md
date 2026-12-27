@@ -281,6 +281,15 @@ stored is therefore always in at least one area.  One to an Internet
 address is refused, with an answer of its own, when the station has no
 gateway to an Internet provider.
 
+Mail is kept by callsign, so `messagesd` also refuses a personal message
+that was composed here to an address with an SSID, such as `K1ABC-7`.  It
+would be filed in an area of that name, which K1ABC never sees.  The rule is
+`Destination::may_be_sent`.  The BBS and the SMTP server ask it as well, as
+soon as they have the address, so that the sender is told before typing the
+message or sending its text.  A message that a partner forwards, or that
+comes through the gateway, is taken whatever its addressee, because its
+sender is at another station and cannot be asked for another one.
+
 `GetHeader`, `ReadBody` and `ReadAttachment` read a message; the header
 lists the attachments but does not hold them.  `FindHeader` answers with
 the header of the message that has a number in an area, for a program such
