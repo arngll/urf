@@ -3160,7 +3160,14 @@ built without `M_BIT` sends every write.  A call with the
 (`Workarounds::MESSAGE_PER_PACKET`, set by `Rose::params_through`) sends
 each message as one DATA packet with no M bit whatever its paclen, and
 reports as its largest packet the most one DATA packet carries on the
-link (`Rose::paclen_link_carries`), so a longer write is refused.  A DATA packet longer than the
+link (`Rose::paclen_link_carries`), so a longer write is refused.  The
+call keeps each message whole and cuts a packet from it when the packet
+goes out (`Call::next_piece`), so a message written before the call is
+accepted is cut for the neighbor that accepts it, with that neighbor's
+options and at no more than its link carries
+(`Rose::fit_what_waits_to_link`), whichever neighbor the call was first
+placed through.  `Call::send_piece` takes data of which more follows,
+and every packet cut from that has the M bit.  A DATA packet longer than the
 link's N1 goes down it in AX.25 segments where the link segments
 (`ax25::segment`), and is not sent on a link that does not.  What arrives
 is held to paclen, the packet size in force, as X.25 holds a DATA
@@ -3229,7 +3236,7 @@ brought down to it; with a paclen no longer, it reports the largest
 packet, and cuts what is longer at paclen.  A paclen set later goes no
 higher than what the link carries, and a call whose link comes to carry
 less, because its neighbor lost the `segment-unnegotiated` option, has
-its paclen brought down before its next message is cut
+its paclen brought down before it takes its next message
 (`Rose::fit_paclen_to_link`).  A call switched through passes on
 the packets it takes as they came.
 

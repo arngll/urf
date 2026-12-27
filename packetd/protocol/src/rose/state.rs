@@ -134,6 +134,11 @@ impl Params {
             _ => self.paclen,
         }
     }
+
+    fn packets_for(&self, message: &Piece) -> usize {
+        let length = message.data.len();
+        length.div_ceil(self.longest_piece(length).get()).max(1)
+    }
 }
 
 /// The six states, numbered as Linux numbers them.
@@ -197,24 +202,10 @@ pub enum Closed {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Piece {
-    data: Bytes,
-    qualified: bool,
-    first: bool,
-    more: bool,
-}
-
-fn pieces(mut data: Bytes, qualified: bool, paclen: NonZeroUsize) -> impl Iterator<Item = Piece> {
-    let mut first = true;
-    let mut last = false;
-    std::iter::from_fn(move || {
-        if last {
-            return None;
-        }
-        last = data.len() <= paclen.get();
-        let data = data.split_to(data.len().min(paclen.get()));
-        Some(Piece { data, qualified, first: std::mem::take(&mut first), more: !last })
-    })
+pub struct Piece {
+    pub data: Bytes,
+    pub qualified: bool,
+    pub more: bool,
 }
 
 fn failed_at(facilities: &[u8]) -> Option<Failed> {
@@ -358,9 +349,10 @@ pub struct Call {
     rejects: u8,
     /// Data the window has not yet taken.
     outbox: VecDeque<Piece>,
+    mid_message: bool,
     interrupts: Interrupts,
     interrupt_in: InterruptIn,
-    again: usize,
+    again: VecDeque<Piece>,
     sent_again: u64,
     /// The session has said goodbye and the CLEAR REQUEST is waiting
     /// on what it wrote; see `goodbye`.
@@ -435,9 +427,10 @@ impl Call {
             own_busy: false,
             kept_without_room: None,
             outbox: VecDeque::new(),
+            mid_message: false,
             interrupts: Interrupts::NoneOut,
             interrupt_in: InterruptIn::NoneIn,
-            again: 0,
+            again: VecDeque::new(),
             sent_again: 0,
             goodbye: None,
             clearing: None,
@@ -491,15 +484,16 @@ impl Call {
 
     /// Pieces waiting for the window.
     pub fn queued(&self) -> usize {
-        self.outbox.len()
+        let unsent = self.outbox.iter().map(|message| self.params.packets_for(message));
+        self.again.len() + unsent.sum::<usize>()
     }
 
     pub fn unsent(&self) -> usize {
-        self.outbox.iter().skip(self.again).filter(|piece| !piece.more).count()
+        self.outbox.iter().filter(|message| !message.more).count()
     }
 
     pub fn outstanding(&self) -> usize {
-        self.again + usize::from(self.window.outstanding())
+        self.again.len() + usize::from(self.window.outstanding())
     }
 
     pub fn sequence(&self) -> SequenceNumbers {
@@ -561,7 +555,7 @@ impl Call {
 
     /// What the far end has yet to acknowledge, queued and sent alike.
     fn owed(&self) -> usize {
-        self.outbox.len() + usize::from(self.window.outstanding())
+        self.outbox.len() + self.outstanding()
     }
 
     /// Refuse a deferred call, or clear one, for `cause`: CLEAR
@@ -610,6 +604,10 @@ impl Call {
     /// last marked M: queued, and sent while the window has room and
     /// the far end is not busy.
     pub fn send(&mut self, data: Bytes, qualified: bool) -> Effects {
+        self.send_piece(Piece { data, qualified, more: false })
+    }
+
+    pub fn send_piece(&mut self, piece: Piece) -> Effects {
         let mut out = Effects::default();
         if self.goodbye.is_some()
             || self.state == State::Ready
@@ -617,8 +615,7 @@ impl Call {
         {
             return out;
         }
-        let longest = self.params.longest_piece(data.len());
-        self.outbox.extend(pieces(data, qualified, longest));
+        self.outbox.push_back(piece);
         self.kick(&mut out);
         out
     }
@@ -975,23 +972,15 @@ impl Call {
     fn kick(&mut self, out: &mut Effects) {
         if self.state != State::DataTransfer
             || self.peer_busy
-            || self.outbox.is_empty()
+            || self.queued() == 0
             || self.window.is_full()
         {
             return;
         }
-        while let Some(piece) = self.outbox.pop_front() {
-            let ns = match self.window.send(piece.clone()) {
-                Ok(ns) => ns,
-                Err(piece) => {
-                    self.outbox.push_front(piece);
-                    break;
-                }
-            };
-            if self.again > 0 {
-                self.again -= 1;
-                self.sent_again += 1;
-            }
+        while !self.window.is_full()
+            && let Some(piece) = self.next_piece()
+            && let Ok(ns) = self.window.send(piece.clone())
+        {
             out.transmit.push(self.packet(PacketBody::Data {
                 ns,
                 nr: self.vr,
@@ -1006,6 +995,23 @@ impl Call {
             self.ack_pending = false;
             out.timers.timer = Some(TimerChange::Stop);
         }
+    }
+
+    fn next_piece(&mut self) -> Option<Piece> {
+        if let Some(piece) = self.again.pop_front() {
+            self.sent_again += 1;
+            return Some(piece);
+        }
+        let message = self.outbox.front_mut()?;
+        let length = message.data.len();
+        let data = message.data.split_to(length.min(self.params.longest_piece(length).get()));
+        let cut = !message.data.is_empty();
+        let piece = Piece { data, qualified: message.qualified, more: cut || message.more };
+        if !cut {
+            self.outbox.pop_front();
+        }
+        self.mid_message = piece.more;
+        Some(piece)
     }
 
     /// RR, or RNR while we have no room, at V(R) (rose_enquiry_response).
@@ -1030,18 +1036,20 @@ impl Call {
 
     fn discard(&mut self) {
         self.window.restart();
-        self.outbox.drain(..self.again);
-        self.again = 0;
-        while self.outbox.pop_front_if(|piece| !piece.first).is_some() {}
+        self.again.clear();
+        while std::mem::take(&mut self.mid_message)
+            && let Some(rest) = self.outbox.pop_front()
+        {
+            self.mid_message = rest.more;
+        }
     }
 
     /// What was sent and not acknowledged goes again from V(A)
     /// (rose_requeue_frames).
     fn requeue(&mut self) {
         let mut again = self.window.withdraw();
-        self.again += again.len();
-        again.append(&mut self.outbox);
-        self.outbox = again;
+        again.append(&mut self.again);
+        self.again = again;
     }
 
     /// An N(R) that acknowledges nothing, or an N(S) out of sequence:
@@ -1085,7 +1093,8 @@ impl Call {
     /// either (rose_clear_queues).
     fn clear_queues(&mut self, out: &mut Effects) {
         self.outbox.clear();
-        self.again = 0;
+        self.mid_message = false;
+        self.again.clear();
         self.interrupt_in = InterruptIn::NoneIn;
         self.window.restart();
         self.crossed = None;

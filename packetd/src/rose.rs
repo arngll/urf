@@ -1285,11 +1285,15 @@ impl Rose {
         if let Some(served) = self.served_mut(key) {
             served.heard(now);
         }
-        if let PacketBody::ClearRequest { cause, .. } = &mut packet.body {
-            let Some(passed_on) = self.cause_to_pass_on(key, *cause) else {
-                return;
-            };
-            *cause = passed_on;
+        match &mut packet.body {
+            PacketBody::ClearRequest { cause, .. } => {
+                let Some(passed_on) = self.cause_to_pass_on(key, *cause) else {
+                    return;
+                };
+                *cause = passed_on;
+            }
+            PacketBody::CallAccepted => self.fit_what_waits_to_link(key),
+            _ => {}
         }
         self.drive(key, |c| c.on_packet(&packet));
     }
@@ -2145,6 +2149,12 @@ impl Rose {
         };
         self.drive(key, |c| c.retune(state::Params { paclen: carried, ..params }));
         true
+    }
+
+    fn fit_what_waits_to_link(&mut self, key: CallKey) {
+        if self.calls.get(&key).is_some_and(|served| served.call.queued() > 0) {
+            self.fit_paclen_to_link(key);
+        }
     }
 
     fn params_through(
