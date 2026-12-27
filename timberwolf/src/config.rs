@@ -25,6 +25,9 @@ pub const LOWEST_SAMPLE_RATE: u32 = 7200;
 pub const LONGEST_TX_DELAY: Duration = Duration::from_millis(1500);
 pub const LONGEST_TX_TAIL: Duration = Duration::from_millis(500);
 pub const WINDOWS: RangeInclusive<f32> = 0.5..=2.0;
+pub const LOWEST_G3RUH_SAMPLE_RATE: u32 = 44_100;
+pub const SAMPLES_PER_SYMBOL: RangeInclusive<f64> = 3.0..=40.0;
+pub const ROLL_OFFS: RangeInclusive<f32> = 0.1..=1.0;
 
 /// Top-level daemon configuration.
 #[derive(Debug, Clone)]
@@ -157,7 +160,7 @@ pub enum Modulation {
 pub struct PskConfig {
     /// Symbol rate in baud.
     pub symbol_rate: f32,
-    /// RRC roll-off factor (0.0–1.0, default 0.25).
+    /// RRC roll-off factor (0.1–1.0, default 0.25).
     pub rrc_alpha: f32,
     /// FEC type.
     pub fec: Code,
@@ -369,7 +372,7 @@ fn parse_channel(id: &str, children: &KdlDocument) -> Result<ChannelConfig> {
     let sample_rate =
         ranged("sample-rate", sample_rate, LOWEST_SAMPLE_RATE.into(), u32::MAX.into())?;
 
-    let modulations = parse_modulations(children)?;
+    let modulations = parse_modulations(children, sample_rate)?;
 
     ensure!(!modulations.is_empty(), "at least one modulation required");
 
@@ -425,7 +428,10 @@ fn parse_channel(id: &str, children: &KdlDocument) -> Result<ChannelConfig> {
 ///
 /// Each child node is a modulation type.  Simple types (afsk1200, g3ruh9600)
 /// are leaf nodes.  PSK types (qpsk, oqpsk) have a child block with parameters.
-fn parse_modulations(channel_children: &KdlDocument) -> Result<Vec<ModulationConfig>> {
+fn parse_modulations(
+    channel_children: &KdlDocument,
+    sample_rate: u32,
+) -> Result<Vec<ModulationConfig>> {
     let mod_node = channel_children.get("modulation").context("missing 'modulation' block")?;
 
     let children = mod_node.children().context("'modulation' must have a body")?;
@@ -437,13 +443,20 @@ fn parse_modulations(channel_children: &KdlDocument) -> Result<Vec<ModulationCon
                 let paths = parse_afsk_paths(child)?;
                 mods.push(ModulationConfig::Afsk1200(paths));
             }
-            "g3ruh9600" => mods.push(ModulationConfig::G3ruh9600),
+            "g3ruh9600" => {
+                if sample_rate < LOWEST_G3RUH_SAMPLE_RATE {
+                    let reason =
+                        format!("expected at least {LOWEST_G3RUH_SAMPLE_RATE} for g3ruh9600");
+                    return Err(invalid("sample-rate", sample_rate, reason).into());
+                }
+                mods.push(ModulationConfig::G3ruh9600);
+            }
             "qpsk" => {
-                let psk = parse_psk_config(child)?;
+                let psk = parse_psk_config(child, sample_rate)?;
                 mods.push(ModulationConfig::Qpsk(psk));
             }
             "oqpsk" => {
-                let psk = parse_psk_config(child)?;
+                let psk = parse_psk_config(child, sample_rate)?;
                 mods.push(ModulationConfig::Oqpsk(psk));
             }
             other => bail!("unknown modulation type: '{}'", other),
@@ -477,13 +490,24 @@ fn number_within(
     }
 }
 
-fn parse_psk_config(node: &kdl::KdlNode) -> Result<PskConfig> {
+fn parse_psk_config(node: &kdl::KdlNode, sample_rate: u32) -> Result<PskConfig> {
     let children = node.children().context("PSK modulation requires a configuration block")?;
 
     let symbol_rate = number(children.get_arg("symbol-rate"), "symbol-rate")?
         .context("PSK requires 'symbol-rate'")?;
+    let samples_per_symbol = f64::from(sample_rate) / f64::from(symbol_rate);
+    if samples_per_symbol.fract() != 0.0 || !SAMPLES_PER_SYMBOL.contains(&samples_per_symbol) {
+        let reason = format!(
+            "expected {sample_rate}, the sample rate, divided by a whole number \
+             from {} to {}",
+            SAMPLES_PER_SYMBOL.start(),
+            SAMPLES_PER_SYMBOL.end()
+        );
+        return Err(invalid("symbol-rate", symbol_rate, reason).into());
+    }
 
-    let rrc_alpha = number(children.get_arg("rrc-alpha"), "rrc-alpha")?.unwrap_or(0.25);
+    let rrc_alpha =
+        number_within(children.get_arg("rrc-alpha"), "rrc-alpha", ROLL_OFFS)?.unwrap_or(0.25);
 
     let fec = match kdl_str(children, "fec")? {
         None => Code::None,
@@ -502,6 +526,15 @@ fn parse_psk_config(node: &kdl::KdlNode) -> Result<PskConfig> {
                 "carrier" => {
                     let hz = number(bb_node.get(1), "baseband carrier")?
                         .context("'baseband carrier' requires a frequency argument")?;
+                    let half_width = symbol_rate * (1.0 + rrc_alpha) / 2.0;
+                    let half_sample_rate = sample_rate as f32 / 2.0;
+                    if !(half_width..=half_sample_rate - half_width).contains(&hz) {
+                        let reason = format!(
+                            "expected at least {half_width} Hz, half the signal's width, \
+                             from both 0 and {half_sample_rate} Hz"
+                        );
+                        return Err(invalid("baseband carrier", hz, reason).into());
+                    }
                     IqMode::Carrier { carrier_hz: hz }
                 }
                 other => bail!("unknown baseband mode: '{}'", other),

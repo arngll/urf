@@ -1510,8 +1510,8 @@ channel "vhf-psk" {
     framing "hdlc"
     modulation {
         qpsk {
-            symbol-rate 16000
-            baseband "direct"     // or "carrier" 1700
+            symbol-rate 1600
+            baseband "carrier" 1700     // or "direct"
         }
     }
 }
@@ -1527,6 +1527,35 @@ to use.
 A block with no `baseband` node uses the direct path.  `"carrier"` has
 no default frequency, and the configuration is rejected if it does not
 give one.
+
+### Limits on the settings
+
+timberwolf refuses to start when a PSK block asks for a signal that the
+modem cannot make or receive at the channel's sample rate.
+
+The sample rate must be a whole multiple of `symbol-rate`, with 3 to 40
+samples to a symbol.  The transmitter makes every symbol the same whole
+number of samples long, so at any other ratio it would send at a rate
+other than the configured one.  With two samples to a symbol, the
+symbol-rate line that the preamble measurement and the timing depend on
+falls at or beyond half the sample rate, and three is the fewest that is
+tested.  At the other end, the RRC filters have a fixed length, which
+covers fewer symbols the longer a symbol is, and 40 samples is the
+longest symbol with which a test receives a frame.
+
+`rrc-alpha` must be from 0.1 to 1.  A signal with no excess bandwidth
+has no symbol-rate line, which leaves the timing nothing to measure, and
+0.1 is the smallest roll-off for which the properties of the filter are
+tested ([dsp-properties.md](dsp-properties.md)).
+
+On the audio path, a signal of symbol rate R and roll-off α extends
+R(1 + α)/2 to either side of its carrier.  The carrier must be at least
+that far above 0 and that far below half the sample rate, because beyond
+either of them the signal overlaps its own mirror image.  At 1600
+symbols a second and the default roll-off of 0.25 that is 1000 Hz, so a
+1700 Hz carrier can be used.  At 16000 symbols a second it is 10000 Hz,
+which a voice passband cannot hold, and such a channel uses the direct
+path.
 
 ## Occupied bandwidth
 

@@ -51,6 +51,11 @@ correlators still have three samples to work with.  A path's
 `phase-correction` must be from 0 to 1.  timberwolf refuses to start with a
 value outside these ranges.
 
+A channel with `g3ruh9600` needs a `sample-rate` of at least 44100, the
+lowest at which the G3RUH modem is tested.  The bounds on a PSK
+modulation's settings are given in
+[qpsk-iq-modem.md](qpsk-iq-modem.md#limits-on-the-settings).
+
 In the third, a discriminator scales the space tone by its space gain
 and subtracts it from the mark tone, either as powers or as magnitudes
 (the square roots of the powers, which is what pymodem's detector uses).

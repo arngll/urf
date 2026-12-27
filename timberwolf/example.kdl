@@ -83,7 +83,7 @@ channel "vhf" {
 //             symbol-rate 16000
 //             rrc-alpha 0.25
 //             fec "viterbi-k7"
-//             baseband "carrier" 1700
+//             baseband "direct"
 //         }
 //     }
 //     framing "hdlc"
