@@ -253,7 +253,7 @@ pub(crate) trait Serving<K: Copy> {
     fn aborted(&mut self, key: K, clear: Option<Clear>) {
         self.abort(key, clear);
         if let Some(served) = self.served_mut(key) {
-            served.finish(session::Closed::Normal);
+            served.finish(session::Closed::Local);
         }
     }
 

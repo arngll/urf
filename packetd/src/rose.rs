@@ -2061,24 +2061,23 @@ fn log_a_diagnostic(via: Via<port::Num>, body: &PacketBody) {
     }
 }
 
-/// What a far end's clear means to the session: a link out of order
-/// is a clear of our own, an address not obtainable is no route, a busy
-/// number or a congested network is busy, and the rest is the far
-/// end hanging up.
+/// What a clear of our own means to the session: an address not
+/// obtainable is no route, a busy number or a congested network is
+/// busy, and the rest is a clear of our own.
 fn closed_for(cause: Cause) -> session::Closed {
     match cause {
-        Cause::OutOfOrder => {
-            session::Closed::Cleared { cause, diagnostic: 0, failed_at: None, local: true }
-        }
         Cause::NotObtainable => session::Closed::NoRoute,
         Cause::NumberBusy | Cause::NetworkCongestion => session::Closed::Busy,
-        Cause::DteOriginated
+        Cause::OutOfOrder
+        | Cause::DteOriginated
         | Cause::InvalidFacility
         | Cause::AccessBarred
         | Cause::RemoteProcedure
         | Cause::LocalProcedure
         | Cause::ShipAbsent
-        | Cause::Other(_) => session::Closed::Normal,
+        | Cause::Other(_) => {
+            session::Closed::Cleared { cause, diagnostic: 0, failed_at: None, local: true }
+        }
     }
 }
 

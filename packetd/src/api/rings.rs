@@ -832,12 +832,13 @@ impl Rings for Rose {
                 failed_at: failed_at
                     .map(|at| rose::wire::Station { address: at.address, ax25: at.call }),
             },
-            Reason::TimedOut | Reason::ShutdownUnacknowledged => unexplained(true),
+            Reason::TimedOut | Reason::Shutdown | Reason::ShutdownUnacknowledged => {
+                unexplained(true)
+            }
             Reason::Disconnected
             | Reason::AllAcknowledged
             | Reason::Reset
-            | Reason::FrameReject
-            | Reason::Shutdown => unexplained(false),
+            | Reason::FrameReject => unexplained(false),
         }
     }
 }
