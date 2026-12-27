@@ -1079,6 +1079,47 @@ fn a_disconnect_request_that_overtakes_a_lost_connect_ack_ends_both_circuits() {
     assert!(calling.is_empty() && called.is_empty());
 }
 
+#[test]
+fn a_circuit_a_late_copy_of_our_request_made_is_ended_when_it_acknowledges_the_request() {
+    let (mut calling, mut called) = (Circuits::default(), Circuits::default());
+    let at_the_caller = |circuits: &mut Circuits, frame: &Outgoing| {
+        let info = frame.info.clone();
+        circuits.on_frame(t0(), id("N7LEM"), id("NJ7P"), &frame.header, info, &params())
+    };
+    let at_the_called = |circuits: &mut Circuits, frame: &Outgoing| {
+        let info = frame.info.clone();
+        circuits.on_frame(t0(), id("NJ7P"), id("N7LEM"), &frame.header, info, &params())
+    };
+    let (ours, asks) = calling.connect(id("N7LEM"), id("W1AW"), id("NJ7P"), params()).unwrap();
+    let Demuxed::Asked(first, _) = at_the_called(&mut called, &asks.transmit[0]) else {
+        panic!("a new circuit");
+    };
+    let accepted = called.drive(first, Circuit::accept).unwrap();
+    let _ = at_the_caller(&mut calling, &accepted.transmit[0]);
+    let Demuxed::On { circuit, effects, .. } =
+        at_the_caller(&mut calling, &accepted.transmit[0])
+    else {
+        panic!("our circuit");
+    };
+    assert_eq!((circuit, effects), (ours, Effects::default()));
+
+    let writes = calling.drive(ours, |c| c.send(t0(), Bytes::from_static(b"73"))).unwrap();
+    let _ = at_the_called(&mut called, &writes.transmit[0]);
+    let Demuxed::AskedAnew { circuit: second, .. } =
+        at_the_called(&mut called, &asks.transmit[0])
+    else {
+        panic!("the copy of the request makes a circuit");
+    };
+    let accepted = called.drive(second, Circuit::accept).unwrap();
+    let ends_it = TransportHeader::new(second.index, second.id, 0, 0, Opcode::DisconnectRequest);
+    assert_eq!(
+        at_the_caller(&mut calling, &accepted.transmit[0]),
+        Demuxed::Unknown { named: ours, answer: Some(ends_it) }
+    );
+    let _ = at_the_called(&mut called, &Outgoing { header: ends_it, info: Bytes::new() });
+    assert!(called.is_empty());
+}
+
 /// A reset while our connect request is out names the pair the request
 /// named, ours, in either place; it ends the circuit.
 #[test]
