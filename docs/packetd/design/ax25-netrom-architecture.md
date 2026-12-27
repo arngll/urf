@@ -4589,7 +4589,9 @@ the link ends first: number busy for a user that refused it, ship
 absent (0x39, Linux's `ROSE_SHIP_ABSENT`, `include/uapi/linux/rose.h`)
 for one that never answered or a link that failed.  Neither is a
 network-level cause, so no switch before this one tries another route
-for it.
+for it.  When the caller clears first, the link to the user is let go,
+and what becomes of that link is no answer to any call: the neighbor may
+have placed another on the same channel by then.
 
 A call placed at this node, by a client or by a user through the switch,
 is treated as one off the air is when the address is this node's own or

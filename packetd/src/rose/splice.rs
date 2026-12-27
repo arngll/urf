@@ -124,6 +124,9 @@ impl Splice {
     /// The held call and what became of it, once the user's link is up
     /// or has ended, whether or not it came up first.
     pub(super) fn answered(&mut self) -> Option<(Unanswered, Answer)> {
+        if self.call.ended.is_some() {
+            return None;
+        }
         // A link that came up and ended before this look has ended:
         // accepting the call then would leave it with no link to splice
         // it to.
