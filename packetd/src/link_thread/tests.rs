@@ -2064,6 +2064,31 @@ fn a_quiet_pid_circuit_on_a_link_a_network_layer_uses_ends_as_idle_and_the_link_
 }
 
 #[test]
+fn what_an_idle_pid_circuit_had_queued_is_dropped_and_the_next_under_its_pid_starts_with_nothing() {
+    let (mut lt, frame_tx, port_rx, mut circuit) = link_with_a_pid_circuit();
+    let (attachment, _rose) = session::attach();
+    lt.attach_owner(Owner::Rose, attachment);
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"old")).unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(circuit.figures().sending.unsent, 1);
+
+    lt.reap_if_idle_at(Instant::now() + KILL_TIMEOUT);
+    assert_eq!(rest(&mut circuit), vec![Received::Closed(Closed::Idle)]);
+
+    let (attachment, later) = session::attach();
+    lt.serve(switch::Served::Circuit(ip(), attachment, None));
+    later.send(Pid::from(ip()), Bytes::from_static(b"new")).unwrap();
+    stepped(&mut lt, Instant::now());
+    let figures = later.figures();
+    assert_eq!((figures.taken, figures.sending.unsent), (1, 1));
+
+    let _ = controls(&port_rx);
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 0));
+    assert_eq!(i_frames_of(&port_rx), [(ip().into(), Bytes::from_static(b"new"))]);
+}
+
+#[test]
 fn a_link_started_over_after_a_frmr_says_so() {
     let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(up()));
