@@ -419,6 +419,7 @@ port "vhf" {
             nointerrupts
             resend-after-reset
             confirms-collisions
+            nodiagnostics
         }
     }
 }
@@ -489,14 +490,16 @@ rose {
 }
 
 #[test]
-fn every_call_option_is_read_in_a_prefix_block_by_its_name() {
+fn every_call_option_but_nodiagnostics_is_read_in_a_prefix_block_by_its_name() {
     let every = "long-data-packets; message-per-packet; nointerrupts; resend-after-reset; \
                  confirms-collisions";
     assert_eq!(
         prefixes_given(&format!("prefix \"2080\" {{ options {{ {every}; }}; }}")),
         Ok(rose::wire::FarEnds::from([(
             x121("2080000000").prefix(4),
-            rose::wire::Workaround::iter().collect()
+            rose::wire::Workaround::iter()
+                .filter(|option| *option != rose::wire::Workaround::NoDiagnostics)
+                .collect()
         )]))
     );
 }
@@ -514,6 +517,11 @@ fn an_option_a_prefix_cannot_have_is_refused_saying_why() {
     assert_eq!(
         refused("segment-unnegotiated"),
         "invalid value for rose prefix 2080 options: 'segment-unnegotiated' \
+         (a neighbor's option, not a prefix's)"
+    );
+    assert_eq!(
+        refused("nodiagnostics"),
+        "invalid value for rose prefix 2080 options: 'nodiagnostics' \
          (a neighbor's option, not a prefix's)"
     );
     assert_eq!(

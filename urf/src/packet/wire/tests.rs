@@ -149,8 +149,13 @@ fn a_far_end_that_is_not_one_is_refused_naming_it() {
         named("far_ends[0].options[1]", "message-per-packet is listed twice")
     );
     assert_eq!(
-        refusal(wire_far_end(4, vec![6])),
-        named("far_ends[0].options[0]", "6 names no option")
+        refusal(wire_far_end(4, vec![7])),
+        named("far_ends[0].options[0]", "7 names no option")
+    );
+    let nodiagnostics = 6;
+    assert_eq!(
+        refusal(wire_far_end(4, vec![1, nodiagnostics])),
+        named("far_ends[0].options[1]", "6 names no option")
     );
     assert_eq!(
         refusal(wire_far_end(11, vec![1])),
@@ -595,6 +600,7 @@ fn each_rose_option_has_its_name_and_number() {
         ("nointerrupts".into(), 3),
         ("resend-after-reset".into(), 4),
         ("confirms-collisions".into(), 5),
+        ("nodiagnostics".into(), 6),
     ];
     assert_eq!(options, expected);
 }
@@ -632,7 +638,7 @@ fn a_neighbor_lists_each_option_of_each_kind_once() {
         (neighbor(vec![1, 3], vec![]), "link_options[1]", "3 names no option"),
         (neighbor(vec![], vec![3, 3]), "call_options[1]", "nointerrupts is listed twice"),
         (neighbor(vec![], vec![0]), "call_options[0]", "0 names no option"),
-        (neighbor(vec![], vec![5, 6]), "call_options[1]", "6 names no option"),
+        (neighbor(vec![], vec![6, 7]), "call_options[1]", "7 names no option"),
     ];
     for (given, place, why) in refusals {
         assert_eq!(refused::<Neighbor, _>(given), named(place, why));

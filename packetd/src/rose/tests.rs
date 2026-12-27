@@ -4162,6 +4162,7 @@ fn a_call_through_a_neighbor_with_other_options_is_reset_for_a_longer_data_packe
             Workaround::NoInterrupts,
             Workaround::ResendAfterReset,
             Workaround::ConfirmsCollisions,
+            Workaround::NoDiagnostics,
         ]),
     };
     let (mut rose, _l, r) = switching_through_n0r_with(others);
@@ -4526,6 +4527,29 @@ fn a_packet_with_an_invalid_general_format_identifier_is_answered_with_a_diagnos
     assert_eq!(r.heard_octets(), vec![vec![0x10, 0x00, 0xF1, 0x28, 0x30, 0x01, 0x0B]]);
     r.sends_octets(&mut rose, &[0x20, 0x05, 0x00]);
     assert_eq!(r.heard_octets(), vec![vec![0x10, 0x00, 0xF1, 0x28, 0x20, 0x05, 0x00]]);
+}
+
+#[test]
+fn a_neighbor_with_nodiagnostics_is_sent_none() {
+    let (mut rose, _l, r) = switching_between_with(&call_option(Workaround::NoDiagnostics));
+    let too_short_for_a_channel: &[u8] = &[0x10];
+    let invalid_general_format_identifier: &[u8] = &[0x30, 0x01, 0x0B];
+    let clear_confirmation_on_channel_zero: &[u8] = &[0x10, 0x00, 0x17];
+    for octets in [
+        too_short_for_a_channel,
+        invalid_general_format_identifier,
+        clear_confirmation_on_channel_zero,
+    ] {
+        r.sends_octets(&mut rose, octets);
+        assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+    }
+}
+
+#[test]
+fn a_neighbor_with_nodiagnostics_is_sent_a_clear_for_a_packet_that_does_not_fit_a_free_channel() {
+    let (mut rose, _l, r) = switching_between_with(&call_option(Workaround::NoDiagnostics));
+    r.sends_octets(&mut rose, &[0x10, 0x09, 0x07]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x09, 0x13, 0x13, 0x21]]);
 }
 
 #[test]
