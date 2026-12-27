@@ -104,7 +104,7 @@ fn a_call_is_placed_over_the_protocol_named() {
     assert_eq!(
         asked("N7LEM --from KZ2X --port vhf --via RELAY"),
         Ok(call(Dial::Ax25 {
-            from: ax25::wire::Name::new(id("KZ2X").into(), vec![vhf()]),
+            from: ax25::wire::Name::calls_only(id("KZ2X"), vec![vhf()]),
             dial: ax25::wire::Dial {
                 destination: id("N7LEM"),
                 ssid: None,
