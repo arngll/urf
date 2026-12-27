@@ -3312,6 +3312,7 @@ fn a_session_is_given_the_figures_of_its_call() {
     });
     let all_out = Figures {
         taken: 3,
+        acknowledged: 0,
         link: None,
         paclen: None,
         call: Some(quiet),
