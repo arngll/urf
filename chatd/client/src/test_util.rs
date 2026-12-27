@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: ISC
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use bstr::BString;
 use chat_api::v1;
 use tokio_stream::StreamExt;
@@ -53,6 +56,7 @@ pub struct FakeConferences {
     answers: Shared,
     publisher: zmq::Socket,
     subscriptions: usize,
+    away: Arc<AtomicBool>,
 }
 
 const SUBSCRIPTIONS: usize = 2;
@@ -76,6 +80,10 @@ impl FakeConferences {
 
     pub fn links(&self, links: Vec<ChatLink>) {
         answers(&self.answers).links = links;
+    }
+
+    pub fn goes_away(&self) {
+        self.away.store(true, Ordering::Relaxed);
     }
 
     pub fn close(&self) {
@@ -292,9 +300,17 @@ pub async fn fake_conferences() -> (Conferences, FakeConferences) {
     let service = Conferring { asked, answers: shared.clone(), endpoint };
     let (ours, theirs) = tokio::net::UnixStream::pair().expect("a socket pair");
     let incoming = tokio_stream::once(Ok::<_, std::io::Error>(ours)).chain(tokio_stream::pending());
-    let router = tonic::transport::Server::builder()
-        .add_service(v1::conferences_server::ConferencesServer::new(service));
+    let away = Arc::new(AtomicBool::new(false));
+    let is_away = away.clone();
+    let answers_unless_away = move |request| match is_away.load(Ordering::Relaxed) {
+        true => Err(Status::unavailable("away")),
+        false => Ok(request),
+    };
+    let served =
+        v1::conferences_server::ConferencesServer::with_interceptor(service, answers_unless_away);
+    let router = tonic::transport::Server::builder().add_service(served);
     tokio::spawn(router.serve_with_incoming(incoming));
-    let fake = FakeConferences { asked: asked_rx, answers: shared, publisher, subscriptions: 0 };
+    let fake =
+        FakeConferences { asked: asked_rx, answers: shared, publisher, subscriptions: 0, away };
     (Conferences::over(urf::dial::over(theirs)), fake)
 }

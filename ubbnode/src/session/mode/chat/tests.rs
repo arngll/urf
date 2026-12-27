@@ -13,7 +13,7 @@ use crate::session::mock_io::MockIo;
 use crate::session::mode::Leave;
 use crate::session::mode::Mode;
 use crate::session::mode::conference_tests::{asked, down, here, me, said, shown};
-use crate::session::mode::relay::{Relay, Then};
+use crate::session::mode::relay::{self, Relay, Then};
 
 fn id(text: &str) -> station::Id {
     text.parse().unwrap()
@@ -377,4 +377,37 @@ async fn slash_k_p_and_f_show_the_known_nodes_the_links_and_force_them_up() {
     );
     feed.send(Bytes::from_static(b"/B\r")).await.unwrap();
     assert_eq!(running.await.unwrap().0, Some(Leave::Back));
+}
+
+async fn shows(mode: &mut ChatMode, line: &str) -> BString {
+    match relay::FarEnd::typed(mode, line.into()).await {
+        Then::Show(Some(shown)) => shown,
+        _ => panic!("{line:?} shows something"),
+    }
+}
+
+#[tokio::test]
+async fn a_caller_is_told_of_what_chatd_did_not_answer_and_it_changes_nothing() {
+    let (conferences, fake) = chatd_client::test_util::fake_conferences().await;
+    let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
+    let mut mode = ChatMode::join(conferences, joining).await.unwrap();
+    fake.goes_away();
+    for line in [
+        "hello",
+        "/s KZ2X hello",
+        "/users",
+        "/topic",
+        "/topic WX",
+        "/name Percy",
+        "/qth Newington",
+        "/known",
+        "/ports",
+        "/history",
+        "/force",
+    ] {
+        assert_eq!(shows(&mut mode, line).await, "Chat is not available.\n", "{line}");
+    }
+    assert_eq!(shows(&mut mode, "/name").await, "Name: Hiram\n");
+    assert_eq!(shows(&mut mode, "/qth").await, "QTH: Hartford\n");
+    assert_eq!(shows(&mut mode, "/topic General").await, "Topic changed to: General\n");
 }

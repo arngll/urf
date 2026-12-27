@@ -17,7 +17,7 @@ use crate::session::mock_io::MockIo;
 use crate::session::mode::Leave;
 use crate::session::mode::Mode;
 use crate::session::mode::conference_tests::{asked, down, here, me, said, shown};
-use crate::session::mode::relay::{Relay, Then};
+use crate::session::mode::relay::{self, Relay, Then};
 
 fn id(text: &str) -> station::Id {
     text.parse().unwrap()
@@ -162,7 +162,7 @@ async fn a_caller_whose_callsign_someone_here_goes_by_must_choose_another_name()
 
 async fn answered(mode: &mut ConversMode, line: impl AsRef<[u8]>) -> BString {
     let line = line.as_ref().as_bstr();
-    match mode.typed(line).await {
+    match relay::FarEnd::typed(mode, line).await {
         Then::Show(Some(shown)) => shown,
         _ => panic!("{line:?} shows something"),
     }
@@ -198,7 +198,7 @@ async fn what_is_typed_and_what_is_heard_are_octets() {
     );
     assert_eq!(asked(&mut fake).await, Asked::Topics { conference: Which::Convers });
     assert_eq!(asked(&mut fake).await, Asked::Rename { name: b"Andr\xE9".into() });
-    mode.typed(b"Tr\xE8s bien\r".into()).await;
+    relay::FarEnd::typed(&mut mode, b"Tr\xE8s bien\r".into()).await;
     let text = b"Tr\xE8s bien".into();
     let said_here = Asked::Say { topic: channel(0), kind: Kind::Line, text, to: None };
     assert_eq!(asked(&mut fake).await, said_here);
@@ -256,7 +256,7 @@ async fn another_session_of_the_callers_address_is_shown_as_anyone_else_is() {
     let (conferences, _fake) = chatd_client::test_util::fake_conferences().await;
     let mut mode =
         ConversMode::join(conferences, id("W1AW"), conference(), Entry::Address).await.unwrap();
-    mode.typed("/name hiram".into()).await;
+    relay::FarEnd::typed(&mut mode, "/name hiram".into()).await;
     let mut heard = |event: Event| mode.heard(&down(event));
     let line = |from, to| said(&channel(0), from, "hello", to);
 
@@ -408,4 +408,25 @@ fn the_definitions_are_held_to_the_command_set() {
     let defs = crate::definitions::Definitions::parse(super::CONVERS).unwrap();
     assert_eq!(defs.binds(), Some("ConversCommands"));
     assert_eq!(defs.aligned_with(ConversCommands::signatures()), Ok(()));
+}
+
+#[tokio::test]
+async fn a_caller_is_told_of_what_chatd_did_not_answer_and_it_changes_nothing() {
+    let (conferences, fake) = chatd_client::test_util::fake_conferences().await;
+    let mut mode =
+        ConversMode::join(conferences, id("W1AW"), conference(), Entry::Address).await.unwrap();
+    assert_eq!(answered(&mut mode, "/name hiram").await, "*** You are hiram on channel 0.\n");
+    fake.goes_away();
+    for line in [
+        "hello",
+        "/msg dan hello",
+        "/who",
+        "/channel 3",
+        "/name percy",
+        "/personal QRL",
+        "/invite dan",
+    ] {
+        assert_eq!(answered(&mut mode, line).await, "CONVERS is not available.\n", "{line}");
+    }
+    assert_eq!(answered(&mut mode, "/channel").await, "*** You are on channel 0.\n");
 }

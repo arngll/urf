@@ -559,6 +559,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn wp_says_that_userd_did_not_answer() {
+        let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
+        let handles = WpHandles { wp: userd_client::Client::at(&nowhere).wp };
+        let mut stack = CommandStack::new(vec![Box::new(DefinitionsParser::<WpCommands>::new(
+            Binding::compiled_in(WP),
+            handles,
+        ))]);
+        for line in ["wp", "wp k1abc"] {
+            assert_eq!(
+                stack.dispatch(line, &mut test_state()).await,
+                vec![Response::Output(
+                    "*** WP: userd: No such file or directory (os error 2)\n".into()
+                )],
+                "{line}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn the_status_commands_are_worth_their_text() {
         let (shared, cancel) = crate::test_util::spawn_station();
         std::mem::forget(cancel);

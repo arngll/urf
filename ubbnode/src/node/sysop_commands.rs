@@ -161,9 +161,16 @@ mod tests {
     fn sysop_stack_over(
         sessions: userd_client::sessions::Sessions,
     ) -> (CommandStack, std::sync::Arc<urf_config::Config>) {
-        let config = urf_config::testing::config();
-        let config = std::sync::Arc::new(config);
         let messagesd = messagesd::test_util::served().client;
+        stack_of(urf_config::testing::config(), sessions, &messagesd)
+    }
+
+    fn stack_of(
+        config: urf_config::Config,
+        sessions: userd_client::sessions::Sessions,
+        messagesd: &messagesd_client::Client,
+    ) -> (CommandStack, std::sync::Arc<urf_config::Config>) {
+        let config = std::sync::Arc::new(config);
         let handles = SysopHandles {
             aprs: None,
             config: std::sync::Arc::clone(&config),
@@ -222,6 +229,20 @@ mod tests {
             stack.dispatch("SEND 1 hello", &mut state).await,
             vec![Response::Output(
                 "*** SEND: userd: No such file or directory (os error 2)\n".into()
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn fwdstat_says_that_messagesd_did_not_give_the_destinations() {
+        let nowhere = urf::dial::Address::Unix("/nonexistent/messagesd.sock".into());
+        let config = urf_config::testing::config_with_bbs();
+        let messagesd = messagesd_client::Client::at(&nowhere);
+        let (mut stack, _config) = stack_of(config, userd::test_util::sessions(), &messagesd);
+        assert_eq!(
+            stack.dispatch("FWDSTAT", &mut test_state()).await,
+            vec![Response::Output(
+                "*** FWDSTAT: messagesd: No such file or directory (os error 2)\n".into()
             )]
         );
     }
