@@ -114,8 +114,8 @@ async fn refused(line: &str) -> String {
 }
 
 #[tokio::test]
-async fn a_partners_send_line_without_a_sender_or_a_bid_is_answered_no_and_begins_no_message() {
-    assert_eq!(refused("SP VK2DOT").await, "NO - MISSING SENDER\n");
+async fn a_partners_send_line_with_only_one_of_a_sender_and_a_bid_is_answered_no_and_begins_no_message()
+ {
     assert_eq!(refused("SP VK2DOT @ N7LEM $7_W1AW").await, "NO - MISSING SENDER\n");
     assert_eq!(refused("SP VK2DOT @ N7LEM < K1ABC").await, "NO - MISSING BID\n");
 }
@@ -123,6 +123,25 @@ async fn a_partners_send_line_without_a_sender_or_a_bid_is_answered_no_and_begin
 #[tokio::test]
 async fn a_partners_send_line_with_a_bid_that_is_too_long_is_answered_no() {
     assert_eq!(refused("SP VK2DOT @ N7LEM < K1ABC $1234567_W1AWX").await, "NO - INVALID BID\n");
+}
+
+#[tokio::test]
+async fn a_person_under_a_partners_callsign_begins_a_message_with_any_of_the_send_commands() {
+    for (command, msg_type) in [
+        ("S", message::Type::Personal),
+        ("SP", message::Type::Personal),
+        ("SB", message::Type::Bulletin),
+        ("ST", message::Type::Traffic),
+    ] {
+        let t = a_bbs_that_refuses_mail_to_spam();
+        let line = format!("{command} VK2DOT @ NOAM");
+        answers(&t, Some(text_offer()), vec![&line, "Lunch", "At noon.", "/EX"]).await;
+        let header = stored(&t, 1).await;
+        assert_eq!(header.from, originator("W1AW"), "{command}");
+        assert_eq!(header.dst, station("VK2DOT", "NOAM"), "{command}");
+        assert_eq!(header.msg_type, msg_type, "{command}");
+        assert_eq!(header.subject, "Lunch".into(), "{command}");
+    }
 }
 
 #[tokio::test]

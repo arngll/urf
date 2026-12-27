@@ -48,13 +48,18 @@ fn refusal(line: impl AsRef<[u8]>) -> String {
 
 #[test]
 fn a_send_line_that_lacks_a_name_says_which() {
-    assert_eq!(refusal("SB"), "MISSING RECIPIENT");
-    assert_eq!(refusal("SB WANT @ USA"), "MISSING SENDER");
     assert_eq!(refusal("SB WANT @ USA $1029_N0XYZ"), "MISSING SENDER");
     assert_eq!(refusal("SB WANT @ USA $1029_N0XYZ <"), "MISSING SENDER");
     assert_eq!(refusal("SB WANT @ USA < W8AAA"), "MISSING BID");
     assert_eq!(refusal("SB WANT @ USA < W8AAA $"), "MISSING BID");
     assert_eq!(refusal("SB WANT < W8AAA $1029_N0XYZ @"), "MISSING BBS");
+}
+
+#[test]
+fn a_line_that_marks_neither_a_sender_nor_a_bid_is_a_persons_command() {
+    for line in ["S", "SB", "SP VK2DOT", "st VK2DOT@N7LEM", "SB WANT @ USA"] {
+        assert_eq!(parse_send_line(line), None, "{line:?}");
+    }
 }
 
 #[test]
