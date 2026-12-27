@@ -204,13 +204,13 @@ fn plain_reads(linking: Linking) {
     let output = monitoring(&program, "plain", &infos);
     let expected = format!(
         "{SOCK_PACKET}\
-         lowest free descriptor: 3\n\
+         \x20 descriptors gained: 1\n\
          read: 20 EDOM\n\
          \x20 frame: {HEADER} 6f 6e 65\n\
          recvfrom(NULL): 20 EDOM\n\
          \x20 frame: {HEADER} 74 77 6f\n\
          frames: 100\n\
-         lowest free descriptor: 3\n\
+         \x20 descriptors gained: 1\n\
          close: 0 EDOM\n"
     );
     assert_eq!(output, expected);
