@@ -363,10 +363,10 @@ async fn mail_routed_before_the_station_had_the_gateway_goes_to_it_when_routed_a
     assert_eq!(client.messages.pending_for_remote(&id("W1AW-1")).await.unwrap(), []);
 }
 
-fn placed_at_ab8pa(call: &str, wp_type: wp::Type) -> Option<wp::Record> {
+fn placed_at_ab8pa(call: &str, wp_type: wp::Type) -> wp::Record {
     let dated = Some(jiff::Timestamp::constant(1_699_992_000, 0));
     let at = message::At::new("AB8PA.MI.USA.NA");
-    Some(wp::Record {
+    wp::Record {
         wp_type,
         changed: true,
         seen_count: 1,
@@ -375,7 +375,7 @@ fn placed_at_ab8pa(call: &str, wp_type: wp::Type) -> Option<wp::Record> {
         first_homebbs: at.clone(),
         second_homebbs: at,
         ..wp::Record::new(call.parse().unwrap())
-    })
+    }
 }
 
 #[tokio::test]
@@ -393,8 +393,8 @@ async fn the_white_pages_learn_from_the_r_lines_of_a_message_a_user_submits() {
         let call = call.parse::<station::Callsign>().unwrap();
         users.wp.lookup(&call).await.unwrap()
     };
-    assert_eq!(known("VK2DOT").await, placed_at_ab8pa("VK2DOT", wp::Type::Guessed));
-    assert_eq!(known("AB8PA").await, placed_at_ab8pa("AB8PA", wp::Type::Inferred));
+    assert_eq!(known("VK2DOT").await, Some(placed_at_ab8pa("VK2DOT", wp::Type::Guessed)));
+    assert_eq!(known("AB8PA").await, Some(placed_at_ab8pa("AB8PA", wp::Type::Inferred)));
 }
 
 #[tokio::test]
@@ -416,8 +416,8 @@ async fn the_white_pages_learn_from_a_users_message_that_a_filter_held_once_it_i
     };
     assert_eq!((known("VK2DOT").await, known("AB8PA").await), (None, None));
     client.messages.unhold_message(message::Id(1), Requester::Station).await.unwrap();
-    assert_eq!(known("VK2DOT").await, placed_at_ab8pa("VK2DOT", wp::Type::Guessed));
-    assert_eq!(known("AB8PA").await, placed_at_ab8pa("AB8PA", wp::Type::Inferred));
+    assert_eq!(known("VK2DOT").await, Some(placed_at_ab8pa("VK2DOT", wp::Type::Guessed)));
+    assert_eq!(known("AB8PA").await, Some(placed_at_ab8pa("AB8PA", wp::Type::Inferred)));
 }
 
 #[tokio::test]
