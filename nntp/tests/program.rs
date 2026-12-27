@@ -71,3 +71,11 @@ async fn nntp_turns_a_client_away_with_400_while_a_service_is_away() {
         assert!(nntp.ended().await.success());
     }
 }
+
+#[tokio::test]
+async fn nntp_turns_a_client_away_with_400_when_it_cannot_read_the_configuration() {
+    let station = Station::running().configured("no_such_block {\n}\n");
+    let mut nntp = nntp(&station).await;
+    assert_eq!(nntp.rest().await, "400 Service not available\r\n");
+    assert!(nntp.ended().await.success());
+}

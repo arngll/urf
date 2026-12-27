@@ -88,12 +88,12 @@ async fn a_message_submitted_to_smtp_is_held_when_its_r_lines_name_the_station_t
 }
 
 #[tokio::test]
-async fn smtp_takes_internet_mail_when_the_configuration_has_an_isp() {
+async fn smtp_takes_internet_mail_when_messagesd_has_a_gateway() {
     let refused = "550 Internet mail is not configured on this BBS\r\n";
     for (settings, answer) in
         [("", refused), ("isp {\n    smtp_host \"mail.example.com\"\n}\n", "250 OK\r\n")]
     {
-        let station = Station::running().configured(settings);
+        let station = Station::running_as(settings);
         let mut smtp = logged_in(&station).await;
         smtp.is_told("MAIL FROM:<k1abc@n7lem>\r\n").await;
         smtp.is_told("RCPT TO:<smtp/hiram@example.com>\r\nQUIT\r\n").await;
@@ -118,11 +118,9 @@ async fn smtp_turns_a_client_away_with_421_while_a_service_is_away() {
 }
 
 #[tokio::test]
-async fn smtp_turns_a_client_away_with_421_when_it_cannot_read_the_configuration() {
+async fn smtp_serves_a_client_when_the_configuration_cannot_be_read() {
     let station = Station::running().configured("no_such_block {\n}\n");
-    let mut smtp = smtp(&station).await;
-    assert_eq!(
-        smtp.rest().await,
-        "421 N7LEM Service not available, closing transmission channel\r\n"
-    );
+    let mut smtp = logged_in(&station).await;
+    smtp.is_told("QUIT\r\n").await;
+    assert_eq!(smtp.rest().await, format!("{LOGGED_IN}221 N7LEM closing connection\r\n"));
 }

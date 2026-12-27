@@ -214,9 +214,9 @@ different processes ([session-manager](session-manager.md) 4.8).
 `telnet` and `ssh` find its socket through `Lookup`, say who the party is,
 and then carry bytes.
 
-If the configuration cannot be read, or stationd names no `userd`, there
-is nothing the caller could be offered, so the handler logs the reason and
-closes the connection.
+If the configuration that `telnet` or `ssh` needs cannot be read, or
+stationd names no `userd`, there is nothing the caller could be offered, so
+the handler logs the reason and closes the connection.
 
 ### The SSH host key
 
@@ -240,8 +240,9 @@ stationd holds the socket of each service open while the service is down
 seconds, the handler sends its protocol's reply for a service that is not
 available, closes the connection, and logs the reason.  The replies are
 `421` in SMTP and FTP, `-ERR` in POP3, `* BYE` in IMAP and `400` in NNTP.
-They do the same if they cannot read the file that `URF_CONFIG` names.
-`relay`, which has no such reply, hangs up.
+The four that read the file that `URF_CONFIG` names, which are all but
+`smtp`, do the same if they cannot read it.  `relay`, which has no such
+reply, hangs up.
 
 `relay` asks `userd` the question, and hangs up without a word if there
 is no answer.  If `messagesd` is away it hangs up once the client has

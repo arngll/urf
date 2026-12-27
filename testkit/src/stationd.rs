@@ -26,7 +26,6 @@ use urf::station::testing::id;
 use urf::stationd::lookup::Service;
 use urf::stationd::testing::serving::Listening;
 use urf::time::Clock;
-use urf_config::MailConfig;
 use userd_client::sessions::Sessions;
 
 const WITHIN: Duration = Duration::from_secs(20);
@@ -42,13 +41,25 @@ pub struct Station {
     dir: TempDir,
 }
 
+fn configure(path: &Path, settings: &str) {
+    let text = format!("station {{\n    id \"{}\"\n}}\n{settings}", id("N7LEM"));
+    std::fs::write(path, text).expect("the station's configuration");
+}
+
 fn bound(path: &Path) -> UnixListener {
     UnixListener::bind(path).expect("a socket for the service")
 }
 
 impl Station {
     pub fn running() -> Self {
+        Self::running_as("")
+    }
+
+    pub fn running_as(settings: &str) -> Self {
         let dir = tempfile::tempdir().expect("a directory for the station");
+        let path = dir.path().join("station.kdl");
+        configure(&path, settings);
+        let config = urf_config::load(&path).expect("the station's configuration");
         let (users_at, messages_at) =
             (dir.path().join("userd.sock"), dir.path().join("messagesd.sock"));
         let userd = userd::test_util::listening(bound(&users_at), Path::new(":memory:"));
@@ -59,7 +70,8 @@ impl Station {
             bound(&messages_at),
             store.clone(),
             messagesd::Station {
-                mail: MailConfig::default(),
+                mail: config.mail().cloned().unwrap_or_default(),
+                gateway: config.internet_gateway(),
                 users: users.clone(),
                 sessions: Sessions::at(&users_at),
                 clock: Clock::system(),
@@ -67,22 +79,20 @@ impl Station {
             },
         );
         let messages_at = Address::Unix(messages_at);
-        let station = Self {
+        Self {
             users,
             messagesd: messagesd_client::Client::at(&messages_at),
             store,
             running: [(Service::Userd, users_at), (Service::Messagesd, messages_at)].into(),
-            config: dir.path().join("station.kdl"),
+            config: path,
             services: vec![userd, messagesd],
             dir,
-        };
-        station.configured("")
+        }
     }
 
     #[must_use]
     pub fn configured(self, settings: &str) -> Self {
-        let text = format!("station {{\n    id \"{}\"\n}}\n{settings}", id("N7LEM"));
-        std::fs::write(&self.config, text).expect("the station's configuration");
+        configure(&self.config, settings);
         self
     }
 
