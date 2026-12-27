@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use crate::api::rings::Rings as _;
 use crate::identity::StaticRoute;
 use crate::served::Thread as _;
 use protocol::netrom::routing::Hop;
@@ -3148,4 +3149,34 @@ fn a_frame_a_neighbor_passed_on_does_not_make_it_a_better_way_than_its_broadcast
     let header = TransportHeader::new(5, 9, 0, 0, Opcode::Information);
     hears(&mut router, worse, Frame::new(network, &header, b"73").encode(), None);
     assert!(goes_by(&mut router, "W1AW", &to_better));
+}
+
+#[test]
+fn a_session_that_asked_to_disconnect_is_told_whether_the_far_end_had_taken_everything() {
+    use urf::netrom::wire::Ended;
+    use urf::packet::calls::{Cause, Netrom};
+    let far_end_hangs_up = (Opcode::DisconnectRequest, (0, 0));
+    let far_end_acknowledges = (Opcode::InformationAck, (0, 1));
+    let disconnect_finishes = (Opcode::DisconnectAck, (0, 0));
+    for (said, why) in [
+        (vec![far_end_hangs_up], Ended::Disconnected),
+        (vec![far_end_acknowledges, far_end_hangs_up], Ended::Shutdown),
+        (vec![far_end_acknowledges, disconnect_finishes], Ended::Shutdown),
+    ] {
+        let (mut router, small, _large, _frames) = test_router();
+        let via = Via { id: id("VK2AAA"), port: small };
+        let (circuit, _link, mut caller) = circuit_up_to(&mut router, via);
+        let _ = told(&mut caller);
+        let now = router.now;
+        let last = Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"73") };
+        assert!(router.step(Picked::Session(circuit, Ok(last)), now));
+        assert!(router.step(Picked::Session(circuit, Ok(Request::Disconnect(None))), now));
+        for &(opcode, numbers) in &said {
+            router.on_local(via, &said_on(circuit, via, opcode, numbers, b""));
+        }
+        let [Received::Closed(closed)] = told(&mut caller)[..] else {
+            panic!("the circuit has ended");
+        };
+        assert_eq!(Netrom::shut(closed), Cause::Protocol(why), "{said:?}");
+    }
 }

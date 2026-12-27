@@ -13,7 +13,7 @@ mod identity;
 mod names;
 mod outbox;
 mod ringing;
-mod rings;
+pub(crate) mod rings;
 mod route;
 mod service;
 mod serving;
