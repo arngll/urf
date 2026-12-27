@@ -34,6 +34,7 @@ use bytes::Bytes;
 
 use super::annex_c::{self, Action, PACKET_TOO_SHORT, Received, UNIDENTIFIABLE};
 use crate::seq::{Unacknowledgeable, Unacknowledged};
+use urf::rose::Address;
 use urf::rose::codec::facility::{Facilities, Failed};
 use urf::rose::codec::packet::{Cause, InterruptData, Lci, Packet, PacketBody, ResetCause};
 use urf_protocol::seq::{Mod8, Seq, SequenceNumbers};
@@ -332,6 +333,33 @@ impl Effects {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallRequest {
+    called: Address,
+    calling: Address,
+    facilities_and_user_data: Bytes,
+}
+
+impl CallRequest {
+    pub fn new(facilities: &Facilities, user_data: &[u8]) -> Self {
+        Self {
+            called: facilities.called.address,
+            calling: facilities.calling.address,
+            facilities_and_user_data: [&facilities.encode()[..], user_data].concat().into(),
+        }
+    }
+}
+
+impl From<CallRequest> for PacketBody {
+    fn from(request: CallRequest) -> Self {
+        Self::CallRequest {
+            dest: request.called,
+            src: request.calling,
+            facilities: request.facilities_and_user_data,
+        }
+    }
+}
+
 /// A virtual call.
 ///
 /// The three booleans are independent flags, each set and cleared by
@@ -344,8 +372,6 @@ pub struct Call {
     state: State,
     params: Params,
     longest_taken: NonZeroUsize,
-    facilities: Facilities,
-    user_data: Bytes,
     /// What is out: V(A) to V(S) and the pieces between them.
     window: Unacknowledged<Mod8, Piece>,
     /// V(R), and V(L): the last N(R) we sent.
@@ -376,16 +402,10 @@ pub struct Call {
 
 impl Call {
     /// Place a call on `lci`: CALL REQUEST goes, T1 runs.
-    pub fn request(
-        lci: Lci,
-        facilities: Facilities,
-        user_data: Bytes,
-        params: Params,
-    ) -> (Self, Effects) {
-        let mut call = Self::new(lci, facilities, params, State::AwaitingCallAccepted);
-        call.user_data = user_data;
+    pub fn request(lci: Lci, request: CallRequest, params: Params) -> (Self, Effects) {
+        let call = Self::new(lci, params, State::AwaitingCallAccepted);
         let mut out = Effects::default();
-        call.ask(&mut out);
+        call.ask(request, &mut out);
         (call, out)
     }
 
@@ -394,31 +414,27 @@ impl Call {
     /// accepting it: CALL REQUEST goes there, T1 runs afresh, and what
     /// the session wrote still waits for CALL ACCEPTED.  A call past
     /// Awaiting Call Accepted stays where it is.
-    pub fn redirect(&mut self, lci: Lci) -> Effects {
+    pub fn redirect(&mut self, lci: Lci, request: CallRequest) -> Effects {
         let mut out = Effects::default();
         if self.state == State::AwaitingCallAccepted {
             self.lci = lci;
-            self.ask(&mut out);
+            self.ask(request, &mut out);
         }
         out
     }
 
     /// CALL REQUEST, and T1.
-    fn ask(&self, out: &mut Effects) {
-        out.transmit.push(self.packet(PacketBody::CallRequest {
-            dest: self.facilities.called.address,
-            src: self.facilities.calling.address,
-            facilities: Bytes::from([self.facilities.encode(), self.user_data.to_vec()].concat()),
-        }));
+    fn ask(&self, request: CallRequest, out: &mut Effects) {
+        out.transmit.push(self.packet(request.into()));
         out.timers.timer = Some(TimerChange::Start(self.params.t1));
     }
 
     /// A call placed to us on `lci`: held for `accept` or `clear`.
-    pub fn incoming(lci: Lci, facilities: Facilities, params: Params) -> Self {
-        Self::new(lci, facilities, params, State::DeferredCallAcceptance)
+    pub fn incoming(lci: Lci, params: Params) -> Self {
+        Self::new(lci, params, State::DeferredCallAcceptance)
     }
 
-    fn new(lci: Lci, facilities: Facilities, params: Params, state: State) -> Self {
+    fn new(lci: Lci, params: Params, state: State) -> Self {
         let window =
             Unacknowledged::new(Mod8, params.window.into()).expect("a window is one to seven");
         Self {
@@ -426,8 +442,6 @@ impl Call {
             state,
             params,
             longest_taken: params.paclen,
-            facilities,
-            user_data: Bytes::new(),
             window,
             vr: Seq::zero(Mod8),
             vl: Seq::zero(Mod8),
@@ -476,11 +490,6 @@ impl Call {
     /// Where the call is.
     pub fn state(&self) -> State {
         self.state
-    }
-
-    /// Who is called and who calls.
-    pub fn facilities(&self) -> &Facilities {
-        &self.facilities
     }
 
     /// Whether the call is over.

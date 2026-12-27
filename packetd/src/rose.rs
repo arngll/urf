@@ -46,7 +46,7 @@ use protocol::rose::far_end;
 use protocol::rose::held::{Heard, HeldFor};
 use protocol::rose::neighbor::Neighbor;
 use protocol::rose::route::Routes;
-use protocol::rose::state::{self, Call, Closed, Indication, Unreadable};
+use protocol::rose::state::{self, Call, CallRequest, Closed, Indication, Unreadable};
 use protocol::seq::Unacknowledged;
 use protocol::timers::TimerChange;
 use tokio::sync::oneshot;
@@ -318,9 +318,21 @@ struct Served {
     call: Call,
     /// The session the call is for, and what it has not taken yet.
     session: served::Served,
+    placed: Option<Placed>,
+}
+
+struct Placed {
+    facilities: Facilities,
+    user_data: UserData,
     /// The neighbors left to try, in order, should the one asked
     /// refuse the call before accepting it.
     alternatives: VecDeque<Via<port::Num>>,
+}
+
+impl Placed {
+    fn request(&self) -> CallRequest {
+        CallRequest::new(&self.facilities, &self.user_data)
+    }
 }
 
 impl Served {
@@ -1308,8 +1320,11 @@ impl Rose {
     fn redirect_to_next(&mut self, key: CallKey) -> Option<CallKey> {
         let mut served = self.calls.remove(&key)?;
         let asking = served.asking();
-        let next = asking.then(|| self.next_leg(&mut served.alternatives).ok()).flatten();
-        let Some(next) = next else {
+        let next = served.placed.as_mut().filter(|_| asking).and_then(|placed| {
+            let next = self.next_leg(&mut placed.alternatives).ok()?;
+            Some((next, placed.facilities.called.address, placed.request()))
+        });
+        let Some((next, remote, request)) = next else {
             self.calls.insert(key, served);
             return None;
         };
@@ -1319,9 +1334,8 @@ impl Rose {
             self.timers.cancel(Timer::Goodbye(key));
             self.timers.set(Timer::Goodbye(next), at);
         }
-        let remote = served.call.facilities().called.address;
         served.call.run_as(self.params_through(next.0, &remote, served.call.params()));
-        let effects = served.call.redirect(next.1);
+        let effects = served.call.redirect(next.1, request);
         self.calls.insert(next, served);
         self.report_requested(next);
         self.apply(next, effects);
@@ -1498,7 +1512,7 @@ impl Rose {
                 info!(neighbor = %via.id, %lci, calling = %facilities.calling.address.hyphenated(),
                     user = facilities.calling.call.map(display), called_call = facilities.called.call.map(display),
                     "ROSE: call held");
-                self.take_call(key, facilities, attachment);
+                self.take_call(key, &facilities.calling.address, attachment);
             }
             Err(why) => self.not_taken(key, facilities, why),
         }
@@ -1533,17 +1547,11 @@ impl Rose {
     }
 
     /// Take the call on `key` for `attachment`: held unanswered.
-    fn take_call(&mut self, key: CallKey, facilities: Facilities, attachment: Attachment) {
-        let params = self.params_through(key.0, &facilities.calling.address, self.params);
-        let call = Call::incoming(key.1, facilities, params);
-        self.calls.insert(
-            key,
-            Served {
-                call,
-                session: served::Served::new(attachment),
-                alternatives: VecDeque::new(),
-            },
-        );
+    fn take_call(&mut self, key: CallKey, calling: &Address, attachment: Attachment) {
+        let params = self.params_through(key.0, calling, self.params);
+        let call = Call::incoming(key.1, params);
+        let session = served::Served::new(attachment);
+        self.calls.insert(key, Served { call, session, placed: None });
     }
 
     /// A call for this switch that no listener took, put through to the
@@ -1559,7 +1567,7 @@ impl Rose {
             Ok(link) => {
                 let (attachment, call) = session::attach();
                 self.splices.push(Splice::holding(call, link, Unanswered::Call(key)));
-                self.take_call(key, facilities, attachment);
+                self.take_call(key, &facilities.calling.address, attachment);
             }
             Err(clear) => self.refuse(key, clear),
         }
@@ -1971,10 +1979,11 @@ impl Rose {
         };
         info!(dst = %dst.hyphenated(), %called, %user, neighbor = %via.id, %lci, "ROSE: placing a call");
         let params = self.params_through(via, &dst, tuned(self.params, &placing.options));
-        let (call, effects) = Call::request(lci, facilities, placing.user_data.into(), params);
+        let placed = Placed { facilities, user_data: placing.user_data, alternatives };
+        let (call, effects) = Call::request(lci, placed.request(), params);
         let key = (via, lci);
-        self.calls
-            .insert(key, Served { call, session: served::Served::new(attachment), alternatives });
+        let session = served::Served::new(attachment);
+        self.calls.insert(key, Served { call, session, placed: Some(placed) });
         self.report_requested(key);
         self.apply(key, effects);
     }
@@ -2118,7 +2127,7 @@ impl Rose {
         let Some(served) = self.calls.get(&key) else { return };
         let (via, lci) = key;
         let through = self.links.key(via);
-        let random_number = served.call.facilities().rand;
+        let random_number = served.placed.as_ref().and_then(|placed| placed.facilities.rand);
         served.session.progress(Progress::Requested { through, lci, random_number });
         if self.links.is_up(via) {
             served.session.progress(Progress::Linked(through));
