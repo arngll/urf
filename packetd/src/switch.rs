@@ -372,26 +372,33 @@ impl LinkEntry {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Origin {
+    /// The route our frames on this link go by.
+    pub(crate) route: Route,
+    pub(crate) opened: Opened,
+}
+
 /// How a link came to exist.
 ///
 /// An inbound link already has the caller's SABM queued and answers
 /// it.  An outbound link has nothing queued and must send its own.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Origin {
-    /// A peer called us, and our frames go back by `route`: the path
-    /// its frames took, in reverse.  `admitted` says what above the
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Opened {
+    /// A peer called us, and our frames go back by the path
+    /// its frames took, in reverse.  What it holds says what above the
     /// link layer was in service on the station ID it dialled, since
     /// that is what let the link exist.
-    Inbound { route: Route, admitted: Admitted },
+    Inbound(Admitted),
     /// A user called a ROSE address through this node, a ROSE switch
     /// (W2VY, "The ROSE X.25 Packet Switch", Addressing), or a peer
     /// called through a client's digipeater endpoint.  This node
-    /// answers the link as its far end: its frames go back by `route`.
-    Access { route: Route },
-    /// We are calling out, by `route`: through the digipeaters the
+    /// answers the link as its far end.
+    Access,
+    /// We are calling out: through the digipeaters the
     /// caller named, or, for a ROSE switch putting a call through to a
     /// user, as though through the switch and the calling address.
-    Outbound { route: Route },
+    Outbound,
 }
 
 /// The digipeaters a link's frames go by, each with whether they go
@@ -524,7 +531,7 @@ impl Held {
     fn accept(mut self, settings: Settings<Setting>) -> Option<crate::session::Session> {
         let (heard, origin) = self.call.take()?;
         let Unplaced { entry, inbox, params } =
-            self.switch.unplaced(&self.key, &origin.route(), heard.mode);
+            self.switch.unplaced(&self.key, &origin.route, heard.mode);
         let frames = entry.tx.clone();
         let outcome = self.switch.place_answered(self.key, self.serial, entry)?;
         let (attachment, session) = crate::session::attach();
@@ -635,32 +642,6 @@ pub(crate) enum Admitted {
     /// way, and is nobody's until its first frame says whose.
     NetworkLayer,
     Peer,
-}
-
-impl Origin {
-    /// The route our frames on this link go by.
-    pub(crate) fn route(&self) -> Route {
-        match self {
-            Self::Inbound { route, .. } | Self::Access { route } | Self::Outbound { route } => {
-                route.clone()
-            }
-        }
-    }
-
-    /// Whether a text service is what admitted this link, and so
-    /// whether it is offered one when it comes up.  A link we placed
-    /// has its session from birth and is offered to nobody.
-    pub(crate) fn admitted_by_a_text_service(&self) -> bool {
-        matches!(self, Self::Inbound { admitted: Admitted::TextService, .. })
-    }
-
-    pub(crate) fn admitted_for_layer3(&self) -> bool {
-        matches!(self, Self::Inbound { admitted: Admitted::NetworkLayer, .. })
-    }
-
-    pub(crate) fn admitted_for_a_peer(&self) -> bool {
-        matches!(self, Self::Inbound { admitted: Admitted::Peer, .. })
-    }
 }
 
 /// Who a new link is made for.
@@ -1514,7 +1495,7 @@ impl Handle {
             self.refuse_along(heard, &route);
             return;
         }
-        let origin = Origin::Access { route: route.clone() };
+        let origin = Origin { route: route.clone(), opened: Opened::Access };
         let through = Some(Through { digipeater, behind });
         self.ring(heard, Ringing { modulus, origin, via, through, refusal: route });
     }
@@ -1580,7 +1561,7 @@ impl Handle {
             self.refuse_along(heard, route);
             return;
         }
-        let origin = Origin::Access { route: route.clone() };
+        let origin = Origin { route: route.clone(), opened: Opened::Access };
         let served = Served::Session(attachment.carrying(Carries::RoseUser), None);
         if let Some(heard) = self.open_inbound(heard, origin, served, &Settings::default()) {
             self.refuse_along(heard, route);
@@ -1924,7 +1905,8 @@ impl Handle {
     fn hold(&self, heard: Heard, modulus: Modulus) {
         let refusal = self.way_back_from_here(&heard.frame);
         let via = refusal.ahead();
-        let origin = Origin::Inbound { route: refusal.clone(), admitted: Admitted::TextService };
+        let origin =
+            Origin { route: refusal.clone(), opened: Opened::Inbound(Admitted::TextService) };
         self.ring(heard, Ringing { modulus, origin, via, through: None, refusal });
     }
 
@@ -2026,7 +2008,10 @@ impl Handle {
     /// none.
     fn open_link(&self, heard: Heard, admitted: Admitted) {
         // The way the request came is the way our frames go back.
-        let origin = Origin::Inbound { route: self.way_back_from_here(&heard.frame), admitted };
+        let origin = Origin {
+            route: self.way_back_from_here(&heard.frame),
+            opened: Opened::Inbound(admitted),
+        };
         let as_configured = Settings::default();
         if let Some(heard) = self.open_inbound(heard, origin, Served::Nobody, &as_configured) {
             self.answer_disconnected(heard);
@@ -2045,9 +2030,10 @@ impl Handle {
         settings: &[Setting],
     ) -> Option<Heard> {
         let key = heard.key;
-        let Unplaced { entry, inbox, params } = self.unplaced(&key, &origin.route(), heard.mode);
+        let Unplaced { entry, inbox, params } = self.unplaced(&key, &origin.route, heard.mode);
         let link_tx = entry.tx.clone();
-        let awaits_call = origin.admitted_by_a_text_service() && calls_at(&heard.frame).is_none();
+        let awaits_call = origin.opened == Opened::Inbound(Admitted::TextService)
+            && calls_at(&heard.frame).is_none();
         let entry = if awaits_call { Entry::AwaitsCall(entry) } else { Entry::Link(entry) };
 
         let registered = match self.get_or_insert_link(key, entry) {
@@ -2308,7 +2294,7 @@ impl Handle {
             key,
             inbox: Box::new(inbox),
             link_params: Box::new(tune(params)),
-            origin: Origin::Outbound { route },
+            origin: Origin { route, opened: Opened::Outbound },
             served: Box::new(served),
         });
         Ok(false)

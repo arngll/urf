@@ -1359,7 +1359,7 @@ fn the_link_of_a_call_through_our_own_digipeat_address_sends_as_repeated_by_it()
     let _session = calls.accept_held();
 
     let route = Route::along(vec![id("RELAY")], vec![id("W7AAA")]);
-    assert_eq!(born(&mgmt_rx).origin.route(), route);
+    assert_eq!(born(&mgmt_rx).origin.route, route);
 }
 
 #[tokio::test]

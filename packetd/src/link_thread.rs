@@ -28,7 +28,7 @@ use urf_protocol::ax25::{ControlField, Modulus, Pid, SupervisoryKind};
 
 use crate::deadlines::Deadlines;
 use crate::session;
-use crate::switch::{self, LinkKey, Owner};
+use crate::switch::{self, Admitted, LinkKey, Opened, Owner};
 
 /// Whether the session can take a message now.
 enum Room {
@@ -199,7 +199,7 @@ pub(crate) struct LinkThread {
     /// named, or, for a link a peer opened, the way its request came,
     /// the other way about.
     route: switch::Route,
-    origin: switch::Origin,
+    opened: Opened,
     registered: Option<switch::Registered>,
 }
 
@@ -504,6 +504,7 @@ impl LinkThread {
     /// The `key` is (remote, local) — `LinkContext` takes (local, remote).
     pub(crate) fn build(born: switch::Born, switch: switch::Handle, now: Instant) -> Self {
         let carrier = switch.carrier(born.key.port, now);
+        let switch::Origin { route, opened } = born.origin;
         let mut lt = Self {
             registered: Some(*born.registered),
             key: born.key,
@@ -522,13 +523,13 @@ impl LinkThread {
                 last_data: None,
                 round_trip_began: None,
                 kill_timeout: born.link_params.kill_timeout,
-                held_for_a_peer: born.origin.admitted_for_a_peer().then_some(now),
+                held_for_a_peer: (opened == Opened::Inbound(Admitted::Peer)).then_some(now),
                 carrier,
             },
             session: None,
             owners: [None, None],
             circuits: BTreeMap::new(),
-            kept_for_layer3: born.origin.admitted_for_layer3(),
+            kept_for_layer3: opened == Opened::Inbound(Admitted::NetworkLayer),
             vacated: false,
             let_go: false,
             queued: Queued::default(),
@@ -539,8 +540,8 @@ impl LinkThread {
             ends_as: None,
             quiescing: Quiescing::default(),
             figures: session::Figures::default(),
-            route: born.origin.route(),
-            origin: born.origin,
+            route,
+            opened,
         };
         lt.switch.numbered(&lt.key, lt.ctx.modulus());
         // A link not yet up owes nobody an offer: it makes its own when
@@ -557,11 +558,15 @@ impl LinkThread {
     /// neighbor's link was admitted by the network layer and is
     /// nobody's until its first frame says whose.
     fn admitted_by_a_text_service(&self) -> bool {
-        self.origin.admitted_by_a_text_service()
+        self.opened == Opened::Inbound(Admitted::TextService)
+    }
+
+    fn admitted_for_a_peer(&self) -> bool {
+        self.opened == Opened::Inbound(Admitted::Peer)
     }
 
     fn placed_by_us(&self) -> bool {
-        matches!(self.origin, switch::Origin::Outbound { .. })
+        self.opened == Opened::Outbound
     }
 
     /// Whether the link is up: the peer has answered and the windows
@@ -1839,7 +1844,7 @@ impl LinkThread {
         let call = crate::listener::Incoming::Link {
             key: self.key,
             mode: self.mode,
-            via: self.origin.route().ahead(),
+            via: self.route.ahead(),
             modulus: self.ctx.modulus(),
             session,
             rides_link: true,
@@ -2051,10 +2056,10 @@ impl LinkThread {
         let call = crate::listener::Incoming::Link {
             key: self.key,
             mode: self.mode,
-            via: self.origin.route().ahead(),
+            via: self.route.ahead(),
             modulus: self.ctx.modulus(),
             session,
-            rides_link: self.layer3_uses() || self.origin.admitted_for_a_peer(),
+            rides_link: self.layer3_uses() || self.admitted_for_a_peer(),
             pid: ClientPid::TEXT,
         };
         match self.offer(call) {
@@ -2101,7 +2106,7 @@ impl LinkThread {
     /// link: on a link the router uses, the link is worth more than
     /// the text.
     fn outlasts_text(&self) -> bool {
-        self.layer3_uses() || !self.circuits.is_empty() || self.origin.admitted_for_a_peer()
+        self.layer3_uses() || !self.circuits.is_empty() || self.admitted_for_a_peer()
     }
 
     fn layer3_uses(&self) -> bool {

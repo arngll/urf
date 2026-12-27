@@ -6082,13 +6082,13 @@ forwards them to the modem.
       nothing would repeat a frame for them (packetd hears none of
       its own transmissions); `ours_from` finds where they begin, for
       these calls and for ROSE users' alike.  Last comes ROSE user access.  A digipeater
-      call that is accepted opens its link with `Origin::Access`, as
+      call that is accepted opens its link with `Opened::Access`, as
       `answer_user` opens a user's: the route marks `behind`, the
       endpoint's address and this station's hops before it as repeated
       and leaves the path back still to repeat, so the link addresses every frame it sends that way, and
       a call that is refused or goes unanswered is refused along the
       same route.  A call placed from a digipeater endpoint
-      (`dial_along`) is `Origin::Outbound` with a route of the same
+      (`dial_along`) is `Opened::Outbound` with a route of the same
       shape, and it fails as already linked rather than ride a link
       the station has between its two ends.
    b. If digipeated and the frame is not for us: retransmit on the
@@ -6115,7 +6115,7 @@ forwards them to the modem.
       INP3, ROSE -- which this node runs on the NET/ROM node's address
       and the ROSE node's, and which a neighbor reaches by opening a link
       to either.  The link
-      thread is built with `Origin::Inbound`, the SABM waiting in its
+      thread is built with `Opened::Inbound`, the SABM waiting in its
       queue and no session yet; the way the request came is the way
       the link's frames go back, digipeaters and all, in reverse.  If
       the request came last through digipeat addresses of this
@@ -6142,7 +6142,7 @@ forwards them to the modem.
       that is refused, goes unanswered, or is answered when there is no
       room for another link, is refused with DM by the way the link
       would have gone, back through the caller's digipeaters in
-      reverse (`Origin::route`).  A link the
+      reverse (the `route` of its `Origin`).  A link the
       network layer admitted is nobody's until its first frame says
       whose: a neighbor's NET/ROM goes to the tap, and text on it asks
       the listeners then.  Text with nobody to take it is dropped and
@@ -6238,8 +6238,8 @@ window, and the writes the transmit window has not taken.  Holds a
 `switch::Handle` and its `port::Num` (not the `Arc<Mac>` directly —
 all transmit routes through the switch).  Built by the management
 thread from `NewLink { key, port, frame_rx, link_params, origin,
-session }`: with `Origin::Inbound` it answers the SABM waiting in its
-queue; with `Origin::Outbound` it calls, and the session hears
+session }`: with `Opened::Inbound` it answers the SABM waiting in its
+queue; with `Opened::Outbound` it calls, and the session hears
 `Connected` or `Closed`.  Runs in its own OS thread with
 `crossbeam::select!`:
 
