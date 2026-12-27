@@ -113,6 +113,7 @@ fn workaround(option: Workaround) -> state::Workarounds {
         Workaround::MessagePerPacket => state::Workarounds::MESSAGE_PER_PACKET,
         Workaround::NoInterrupts => state::Workarounds::NO_INTERRUPTS,
         Workaround::ResendAfterReset => state::Workarounds::RESEND_AFTER_RESET,
+        Workaround::ConfirmsCollisions => state::Workarounds::CONFIRMS_COLLISIONS,
     }
 }
 
@@ -1406,13 +1407,13 @@ impl Rose {
 
     fn refuse_as(&mut self, key: CallKey, clear: Clear, switched: Option<Switched>) {
         let Clear { cause, diagnostic } = clear;
-        let (call, effects) = Call::refused(key.1, cause, diagnostic, self.params);
+        let (call, effects) = Call::refused(key.1, cause, diagnostic, self.params_on(key.0));
         self.calls.insert(key, Served::for_nobody(call, switched));
         self.apply(key, effects);
     }
 
     fn unanswered(&self, key: CallKey, switched: Option<Switched>) -> Served {
-        Served::for_nobody(Call::incoming(key.1, self.params), switched)
+        Served::for_nobody(Call::incoming(key.1, self.params_on(key.0)), switched)
     }
 
     /// A CALL REQUEST on a free channel: for us, offered to the
@@ -1768,7 +1769,7 @@ impl Rose {
 
     fn await_clear_confirmation(&mut self, key: CallKey, switched: Switched) {
         let Clear { cause, diagnostic } = GOODBYE;
-        let (call, _already_sent) = Call::refused(key.1, cause, diagnostic, self.params);
+        let (call, _already_sent) = Call::refused(key.1, cause, diagnostic, self.params_on(key.0));
         self.calls.insert(key, Served::for_nobody(call, Some(switched)));
         if let Some(at) = self.timers.deadline(Timer::Clear(key)) {
             self.timers.cancel(Timer::Clear(key));
@@ -2010,7 +2011,8 @@ impl Rose {
     // --- calls ---
 
     fn drive_channel(&mut self, key: CallKey, act: impl FnOnce(&mut Call) -> state::Effects) {
-        let free = || Served::for_nobody(Call::free(key.1, self.params), None);
+        let params = self.params_on(key.0);
+        let free = || Served::for_nobody(Call::free(key.1, params), None);
         self.calls.entry(key).or_insert_with(free);
         self.drive(key, act);
     }
@@ -2140,6 +2142,10 @@ impl Rose {
         if self.calls.get(&key).is_some_and(|served| served.call.queued() > 0) {
             self.fit_paclen_to_link(key);
         }
+    }
+
+    fn params_on(&self, via: Via<port::Num>) -> state::Params {
+        state::Params { workarounds: self.neighbor_workarounds(via), ..self.params }
     }
 
     fn params_through(

@@ -803,9 +803,34 @@ fn a_call_before_the_link_is_restarted_is_discarded_and_taken_once_it_is() {
     assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
 }
 
+fn switching_between_neighbors_that_confirm_collisions() -> (super::Rose, Neighbor, Neighbor) {
+    switching_between_with(&call_option(Workaround::ConfirmsCollisions))
+}
+
+#[test]
+fn a_clear_crossing_ours_on_a_channel_no_call_is_left_on_frees_it_with_nothing_sent() {
+    let (mut rose, l, r) = switching();
+    is_refused_on_channel_1(&mut rose, &r);
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
+    assert_eq!(r.heard(), vec![]);
+    assert_eq!(rose.calls.len(), 0);
+    assert_eq!(rose.deadline(), None);
+    is_switched_onto(&mut rose, &l, &r, "N7LEM", 7, 1);
+}
+
+#[test]
+fn a_confirmation_on_a_refused_calls_channel_whose_clears_crossed_is_cleared_with_diagnostic_20() {
+    let (mut rose, _l, r) = switching();
+    is_refused_on_channel_1(&mut rose, &r);
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
+    assert_eq!(r.heard(), vec![]);
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x13, 0x13, 0x14]]);
+}
+
 #[test]
 fn a_clear_crossing_ours_on_a_channel_no_call_is_left_on_is_not_confirmed() {
-    let (mut rose, l, r) = switching();
+    let (mut rose, l, r) = switching_between_neighbors_that_confirm_collisions();
     let first = call_request(lci(7), "2080123456", "N7LEM");
     l.sends(&mut rose, &first);
     assert_eq!(r.heard(), vec![switched(&first, lci(1))]);
@@ -828,8 +853,57 @@ fn a_clear_crossing_ours_on_a_channel_no_call_is_left_on_is_not_confirmed() {
 }
 
 #[test]
-fn a_call_of_ours_whose_clears_cross_leaves_its_channel_until_the_neighbor_confirms() {
+fn a_call_of_ours_whose_clears_cross_frees_its_channel_at_once() {
     let (mut rose, _l, r) = switching();
+    let call = place_call(&mut rose);
+    assert_eq!(called_on(&r), lci(1));
+    drop(call);
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::NumberBusy)));
+    assert_eq!(r.heard(), vec![]);
+    assert_eq!(rose.pairings(), 0);
+
+    let _call = place_call(&mut rose);
+    assert_eq!(called_on(&r), lci(1));
+}
+
+fn called_on(neighbor: &Neighbor) -> Lci {
+    let [Packet { lci, body: PacketBody::CallRequest { .. } }] = neighbor.heard()[..] else {
+        panic!("one CALL REQUEST");
+    };
+    lci
+}
+
+fn a_reset_of_ours_crosses_the_neighbors(rose: &mut super::Rose, r: &Neighbor) {
+    r.sends_octets(rose, &[0x10, 0x01, 0xA1]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x05, 0x02]]);
+    r.sends_octets(rose, &[0x10, 0x01, 0x1B, 0x00, 0x00]);
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn a_reset_confirmation_after_resets_that_crossed_is_reset_with_diagnostic_27() {
+    let (mut rose, r, _reader) = call_accepted_through_n0r_with(NeighborOptions::default());
+    a_reset_of_ours_crosses_the_neighbors(&mut rose, &r);
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0x1F]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x05, 0x1B]]);
+}
+
+#[test]
+fn a_neighbor_with_confirms_collisions_may_confirm_a_reset_that_crossed_ours_once() {
+    let (mut rose, r, _reader) =
+        call_accepted_through_n0r_with(call_option(Workaround::ConfirmsCollisions));
+    a_reset_of_ours_crosses_the_neighbors(&mut rose, &r);
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0x1F]);
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0x1F]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x05, 0x1B]]);
+}
+
+#[test]
+fn a_call_of_ours_whose_clears_cross_leaves_its_channel_until_the_neighbor_confirms() {
+    let (mut rose, _l, r) = switching_between_neighbors_that_confirm_collisions();
     let channel_called = |rose: &mut super::Rose| {
         let call = place_call(rose);
         let heard = r.heard();
@@ -854,7 +928,7 @@ fn a_call_of_ours_whose_clears_cross_leaves_its_channel_until_the_neighbor_confi
 
 #[test]
 fn data_on_a_channel_whose_clears_crossed_is_cleared_as_invalid_for_state_p1() {
-    let (mut rose, _l, r) = switching();
+    let (mut rose, _l, r) = switching_between_neighbors_that_confirm_collisions();
     is_refused_on_channel_1(&mut rose, &r);
     r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
     assert_eq!(r.heard(), vec![]);
@@ -864,7 +938,7 @@ fn data_on_a_channel_whose_clears_crossed_is_cleared_as_invalid_for_state_p1() {
 
 #[test]
 fn a_call_on_a_channel_whose_clears_crossed_is_taken() {
-    let (mut rose, l, r) = switching();
+    let (mut rose, l, r) = switching_between_neighbors_that_confirm_collisions();
     rose.routes.add(address("2080123456").prefix(10), l.via);
     r.sends(&mut rose, &on(lci(9), data(0, 0, b"73")));
     assert_eq!(r.heard(), vec![on(lci(9), invalid_for_state_p1())]);
@@ -964,7 +1038,7 @@ fn a_neighbors_restart_stops_t3_on_its_held_channels() {
 
 #[test]
 fn a_clear_crossing_ours_on_a_held_channel_leaves_t3_running() {
-    let (mut rose, l, r) = switching();
+    let (mut rose, l, r) = switching_between_neighbors_that_confirm_collisions();
     let cleared = rose.now;
     is_refused_on_channel_1(&mut rose, &r);
     step_at(&mut rose, cleared + Duration::from_secs(60));
@@ -979,7 +1053,7 @@ fn a_clear_crossing_ours_on_a_held_channel_leaves_t3_running() {
 
 #[test]
 fn a_call_of_ours_whose_clears_cross_leaves_its_channel_until_t3_runs_out() {
-    let (mut rose, l, r) = switching();
+    let (mut rose, l, r) = switching_between_neighbors_that_confirm_collisions();
     let call = place_call(&mut rose);
     let [Packet { lci: channel, body: PacketBody::CallRequest { .. } }] = r.heard()[..] else {
         panic!("one CALL REQUEST");
@@ -4087,6 +4161,7 @@ fn a_call_through_a_neighbor_with_other_options_is_reset_for_a_longer_data_packe
             Workaround::MessagePerPacket,
             Workaround::NoInterrupts,
             Workaround::ResendAfterReset,
+            Workaround::ConfirmsCollisions,
         ]),
     };
     let (mut rose, _l, r) = switching_through_n0r_with(others);

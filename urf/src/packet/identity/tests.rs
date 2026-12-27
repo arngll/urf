@@ -418,6 +418,7 @@ port "vhf" {
             message-per-packet
             nointerrupts
             resend-after-reset
+            confirms-collisions
         }
     }
 }
@@ -489,7 +490,8 @@ rose {
 
 #[test]
 fn every_call_option_is_read_in_a_prefix_block_by_its_name() {
-    let every = "long-data-packets; message-per-packet; nointerrupts; resend-after-reset";
+    let every = "long-data-packets; message-per-packet; nointerrupts; resend-after-reset; \
+                 confirms-collisions";
     assert_eq!(
         prefixes_given(&format!("prefix \"2080\" {{ options {{ {every}; }}; }}")),
         Ok(rose::wire::FarEnds::from([(

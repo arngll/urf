@@ -95,11 +95,11 @@ packetd's options are for errata that show on the air, and they are of
 two kinds.  `long-info-fields` and `segment-unnegotiated` are for errata
 in AX.25.  These affect the link between packetd and its neighbor, so
 the options can be set only on a neighbor.  `long-data-packets`,
-`message-per-packet`, `nointerrupts` and `resend-after-reset` are for
-errata in ROSE.  These affect a call, and depend on the station at the
-far end of it, which may be the neighbor or may be several nodes beyond
-it.  The ROSE options can therefore be set either on a neighbor or on a
-prefix of the far end's address.
+`message-per-packet`, `nointerrupts`, `resend-after-reset` and
+`confirms-collisions` are for errata in ROSE.  These affect a call, and
+depend on the station at the far end of it, which may be the neighbor or
+may be several nodes beyond it.  The ROSE options can therefore be set
+either on a neighbor or on a prefix of the far end's address.
 
 A neighbor's options go in an `options` block under the neighbor's line,
 inside the block for its port in the identity file.  That file is read
@@ -116,6 +116,7 @@ port "vhf" {
             message-per-packet
             nointerrupts
             resend-after-reset
+            confirms-collisions
         }
     }
 }
@@ -147,6 +148,7 @@ rose {
 | `message-per-packet` | neighbor or prefix | R3, R4 | packetd sends each message of a call as one DATA packet with the M bit clear |
 | `nointerrupts` | neighbor or prefix | R5 | packetd originates no INTERRUPT packet on a call, and refuses a client's request to send one |
 | `resend-after-reset` | neighbor or prefix | R12 | after a call is reset, packetd retransmits the DATA packets that were unacknowledged, unless the far end reset the call because it refused the packet itself |
+| `confirms-collisions` | neighbor or prefix | R15, R16 | packetd discards one CLEAR CONFIRMATION after a clear collision, and one RESET CONFIRMATION after a reset collision if it is the next packet to arrive |
 
 If the neighbor is itself a Linux node, the operator sets the ROSE
 options on the neighbor, and they apply to every call that goes through
@@ -246,8 +248,8 @@ it is reproduced here.
 | R12 | After a reset ROSE retransmits every DATA packet that was unacknowledged, whatever the reset's diagnostic | X.25 4.4.3 | packetd discards them; if `resend-after-reset` is set for the call's neighbor or far end, it retransmits them unless the far end's reset refused the packet |
 | R13 | Two refusals of a call do not give the reason: one for a call without its address facilities, and one for a call whose possible neighbors all have their links down | X.25 annex E; W2VY 1989 | packetd clears the first with cause 0x03 and diagnostic 76, and the second with cause 0x09 and diagnostic 0 |
 | R14 | A CALL REQUEST with six digipeaters counts six in its facilities and holds five | the facility's own length octet | packetd refuses the block, and clears the call with cause 0x03 and diagnostic 76 |
-| R15 | A socket that has sent a CLEAR REQUEST answers one that crosses it with a CLEAR CONFIRMATION | X.25 4.1.9 | packetd sends no confirmation after a clear collision, and discards the one that Linux sends |
-| R16 | A socket that has sent a RESET REQUEST answers one that crosses it with a RESET CONFIRMATION | X.25 4.4.3.3 | packetd sends no confirmation after a reset collision, and discards one that arrives before anything else |
+| R15 | A socket that has sent a CLEAR REQUEST answers one that crosses it with a CLEAR CONFIRMATION | X.25 4.1.9 | packetd sends no confirmation after a clear collision, and answers one with a CLEAR REQUEST, diagnostic 20; if `confirms-collisions` is set, it discards the one that Linux sends |
+| R16 | A socket that has sent a RESET REQUEST answers one that crosses it with a RESET CONFIRMATION | X.25 4.4.3.3 | packetd sends no confirmation after a reset collision, and answers one with a RESET REQUEST, diagnostic 27; if `confirms-collisions` is set, it discards one that arrives before anything else |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, except that it drops the first octet of a frame from a neighbor with `drop-first-datagram-octet` |
 | L1 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | lsockemud writes the file as the kernel did |
 | L2 | libax25's `rs_config_get_paclen` returns 128 for any name | its own header | Nothing: the function uses nothing that lsockemud provides |
@@ -1111,13 +1113,18 @@ which the neighbor answers with a CLEAR REQUEST, diagnostic 20.  If the
 neighbor has placed another call on the channel by then, the
 confirmation arrives in that call and clears it.
 
-**packetd.**  After a clear collision packetd sends nothing, as the
-standard specifies, and discards one CLEAR CONFIRMATION on the channel.
-It places no call of its own there until that confirmation arrives, the
-neighbor places a call on the channel, or T3 runs out.  It does this for
-every neighbor, so there is no option.  A neighbor that follows the
-standard sends no confirmation, and the cost with such a neighbor is one
-channel that packetd does not use for up to T3, 180 seconds by default.
+**packetd.**  After a clear collision packetd sends nothing, and the
+channel is ready at once, as the standard specifies.  A CLEAR
+CONFIRMATION that arrives then is answered as table C.3 has it.
+
+With the `confirms-collisions` option set for the neighbor or far end,
+packetd discards one CLEAR CONFIRMATION on the channel after a clear
+collision.  It places no call of its own there until that confirmation
+arrives, the neighbor places a call on the channel, or T3 runs out.  A
+channel on which packetd refused a call has the neighbor's options and
+not a prefix's.  With a neighbor that follows the standard and sends no
+confirmation, the option costs one channel that packetd does not use for
+up to T3, 180 seconds by default.
 
 **To reproduce.**  With a call up to a Linux program, close the
 program's socket, and when its CLEAR REQUEST arrives answer it with a
@@ -1146,12 +1153,14 @@ transfer when the confirmation arrives, and resets the call a second
 time.  Data sent since the first reset can be lost.
 
 **packetd.**  After a reset collision packetd sends nothing, as the
-standard specifies.  If the next packet on the channel is a RESET
-CONFIRMATION, packetd discards it.  Any other packet shows that no
+standard specifies, and answers a RESET CONFIRMATION that arrives then
+with a RESET REQUEST, diagnostic 27.
+
+With the `confirms-collisions` option set for the call's neighbor or far
+end, packetd discards a RESET CONFIRMATION that is the next packet on the
+channel after a reset collision.  Any other packet shows that no
 confirmation is coming, because a link delivers in order, and a RESET
-CONFIRMATION after that is answered with diagnostic 27.  There is no
-option, because the rule has no effect with a neighbor that follows the
-standard.
+CONFIRMATION after that is answered with diagnostic 27.
 
 **To reproduce.**  With a call up to a Linux program, send a DATA packet
 whose P(S) is out of sequence, and when the RESET REQUEST arrives answer

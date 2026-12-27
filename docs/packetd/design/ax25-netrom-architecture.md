@@ -3082,8 +3082,9 @@ reject for every resend goes as DTE originated, diagnostic 0.  Two
 that cross are one reset: the far end's completes ours, and no
 confirmation is sent (4.4.3.3).  Linux does send one (R16 of
 linux-ax25-errata.md), and it arrives in Data Transfer, where the table
-answers it with a reset.  So after resets that crossed the call discards
-one RESET CONFIRMATION, provided nothing else has arrived first.
+answers it with a reset.  On a call with the `confirms-collisions` option
+(`Workarounds::CONFIRMS_COLLISIONS`), one RESET CONFIRMATION is discarded
+after resets that crossed, provided nothing else has arrived first.
 An INTERRUPT that arrives in Data Transfer is handed to the session
 (`Indication::Interrupt`), and confirmed when the session has taken it
 (`Call::confirm_interrupt`): at once when the session has room, and
@@ -3194,7 +3195,7 @@ came from has the `long-data-packets` option
 longer DATA packet resets both halves of the call, as described with
 the switch below.
 
-These four options work around the ROSE implementation at the far end
+These five options work around the ROSE implementation at the far end
 of a call, and an operator sets them on a neighbor or on a prefix of the
 far end's address.  The prefixes are a table in the identity's
 `rose.Node` (`rose::far_end::Table`), apart from the routes.
@@ -3555,13 +3556,16 @@ has two clears out at once, and losing a neighbor's calls sends none to a
 partner with one out already.
 
 A CLEAR REQUEST that crosses this node's own ends the call, and no
-confirmation is sent.  The channel is not given to a call this node
-places yet, because a Linux neighbor confirms the clear it was sent even
-so (R15 of linux-ax25-errata.md).  One CLEAR CONFIRMATION is discarded
-there, and T3 goes on running from when the clear was sent.  A CALL
-REQUEST from the neighbor is taken there, because a link delivers in
-order and a neighbor that calls on the channel has done with the clear.
-Any other packet finds the channel free.
+confirmation is sent.  The channel is free, and a CLEAR CONFIRMATION
+that arrives there is answered with a clear, diagnostic 20.  A Linux
+neighbor confirms the clear it was sent even so (R15 of
+linux-ax25-errata.md), so with the `confirms-collisions` option the
+channel is not yet given to a call this node places.  One CLEAR
+CONFIRMATION is discarded there, and T3 goes on running from when the
+clear was sent.  A CALL REQUEST from the neighbor is taken there,
+because a link delivers in order and a neighbor that calls on the
+channel has done with the clear. Any other packet finds the channel
+free.
 
 A neighbor may never confirm a clear: Linux drops one for a call it no
 longer has (`rose_unknown_lci`).  Every CLEAR REQUEST this node has out
@@ -3694,8 +3698,9 @@ acknowledgment is owed, and the idle timer exactly in Data Transfer
 when one is set; data goes only in Data Transfer, and interrupts are
 unconfirmed only there; a closed call has nothing queued, and no timer
 but T3 after two clears crossed; one confirmation is discarded after a
-crossing, a CLEAR CONFIRMATION only on a free channel and a RESET
-CONFIRMATION only in Data Transfer; a call has a user until the user is
+crossing when the far end confirms collisions
+(`rose_call_resend.cfg`) and none otherwise (`rose_call.cfg`), a CLEAR
+CONFIRMATION only on a free channel and a RESET CONFIRMATION only in Data Transfer; a call has a user until the user is
 told that it is over, which is before the CLEAR CONFIRMATION when the
 clear was for a fault of the far end's; everything the session wrote is
 acknowledged, out, queued or discarded by a reset; by default a reset

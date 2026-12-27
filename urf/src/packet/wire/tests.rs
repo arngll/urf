@@ -594,6 +594,7 @@ fn each_rose_option_has_its_name_and_number() {
         ("message-per-packet".into(), 2),
         ("nointerrupts".into(), 3),
         ("resend-after-reset".into(), 4),
+        ("confirms-collisions".into(), 5),
     ];
     assert_eq!(options, expected);
 }
@@ -631,7 +632,7 @@ fn a_neighbor_lists_each_option_of_each_kind_once() {
         (neighbor(vec![1, 3], vec![]), "link_options[1]", "3 names no option"),
         (neighbor(vec![], vec![3, 3]), "call_options[1]", "nointerrupts is listed twice"),
         (neighbor(vec![], vec![0]), "call_options[0]", "0 names no option"),
-        (neighbor(vec![], vec![4, 5]), "call_options[1]", "5 names no option"),
+        (neighbor(vec![], vec![5, 6]), "call_options[1]", "6 names no option"),
     ];
     for (given, place, why) in refusals {
         assert_eq!(refused::<Neighbor, _>(given), named(place, why));

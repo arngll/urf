@@ -80,6 +80,7 @@ enum Workaround {
   WORKAROUND_MESSAGE_PER_PACKET = 2;
   WORKAROUND_NO_INTERRUPTS = 3;
   WORKAROUND_RESEND_AFTER_RESET = 4;
+  WORKAROUND_CONFIRMS_COLLISIONS = 5;
 }
 
 // The calling or called station: the X.121 address and the AX.25 one,

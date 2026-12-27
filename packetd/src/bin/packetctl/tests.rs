@@ -398,7 +398,7 @@ fn every_option_is_added_by_its_name() {
         changed(
             "neighbor add W2XYZ vhf --option long-info-fields --option segment-unnegotiated \
              --option long-data-packets --option message-per-packet --option nointerrupts \
-             --option resend-after-reset"
+             --option resend-after-reset --option confirms-collisions"
         ),
         Ok(Change::NeighborAdd(k2abc))
     );

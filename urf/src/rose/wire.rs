@@ -589,6 +589,7 @@ pub enum Workaround {
     #[strum(serialize = "nointerrupts")]
     NoInterrupts,
     ResendAfterReset,
+    ConfirmsCollisions,
 }
 
 impl Workaround {
@@ -599,6 +600,7 @@ impl Workaround {
             v1::rose::Workaround::MessagePerPacket => Some(Self::MessagePerPacket),
             v1::rose::Workaround::NoInterrupts => Some(Self::NoInterrupts),
             v1::rose::Workaround::ResendAfterReset => Some(Self::ResendAfterReset),
+            v1::rose::Workaround::ConfirmsCollisions => Some(Self::ConfirmsCollisions),
         }
     }
 }
@@ -610,6 +612,7 @@ impl From<Workaround> for i32 {
             Workaround::MessagePerPacket => v1::rose::Workaround::MessagePerPacket,
             Workaround::NoInterrupts => v1::rose::Workaround::NoInterrupts,
             Workaround::ResendAfterReset => v1::rose::Workaround::ResendAfterReset,
+            Workaround::ConfirmsCollisions => v1::rose::Workaround::ConfirmsCollisions,
         };
         wire.into()
     }

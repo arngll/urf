@@ -284,7 +284,7 @@ The ROSE node, in the same grammar as `packetctl.kdl`.
 | `rose.route` | prefix, `via=`, `port=`, `mask=`, repeats | none | A static ROSE route: `route "3100" via="VK2DOT" port="vhf" mask=4`, the prefix 1 to 10 digits, the mask 0 to 10 significant digits and by default the prefix's length. |
 | `rose.route.options` | refused | none | A route has no options.  The options of a call depend on the far end's address, and are set in `rose.prefix`. |
 | `rose.prefix` | prefix, `mask=`, `options`, repeats | none | A prefix block sets the options for calls whose far end has an X.121 address beginning with the prefix: `prefix "2080" { options { message-per-packet } }`.  The prefix is 1 to 10 digits.  The mask, 0 to 10, is the number of digits that must match, by default all that are written.  Each prefix may appear only once.  A call gets the options of the longest prefix that matches its far end's address, whatever route it takes, and also those of its neighbor (packet-api.md, "Identity"). |
-| `rose.prefix.options` | option names, one to a line | required in the block | The options for those calls, each a workaround for an erratum of the ROSE implementation at the far end.  The names are `long-data-packets`, `message-per-packet`, `nointerrupts` and `resend-after-reset`, which a neighbor may also have; a neighbor's other options are refused here (linux-ax25-errata.md, "Options"). |
+| `rose.prefix.options` | option names, one to a line | required in the block | The options for those calls, each a workaround for an erratum of the ROSE implementation at the far end.  The names are `long-data-packets`, `message-per-packet`, `nointerrupts`, `resend-after-reset` and `confirms-collisions`, which a neighbor may also have; a neighbor's other options are refused here (linux-ax25-errata.md, "Options"). |
 
 ## `arngll` (stationd)
 
@@ -425,7 +425,7 @@ never connects to packetd's control socket.
 | `port.address` | station ID | the NET/ROM node's address, else the ROSE node's `ax25` | The port's address. |
 | `port.digipeat` | station IDs | none | The addresses the port repeats for: `digipeat "N7LEM-7" "RELAY"`. |
 | `port.neighbor` | neighbor, `via=`, `mode=`, `max-calls=`, repeats | none | How a neighbor on the port is reached: `neighbor "VK2DOT" via="RELAY,W1XX" mode="G3RUH9600 IL2PC"`, the digipeaters on the way and the modulation and framing its links use.  A neighbor that is named by a NET/ROM or ROSE route but has no such line is reached directly, in the port's default mode.  `max-calls=254` sets the highest channel, 1 to 4095, that packetd takes for a ROSE call to the neighbor.  Without it packetd takes any channel up to 4095.  A RATS ROSE switch accepts channels only up to 254. |
-| `port.neighbor.options` | option names, one to a line | none | The neighbor's options, each a workaround for an erratum of the neighbor's: `neighbor "VK2DOT" { options { long-info-fields } }`.  The names are `long-info-fields`, `segment-unnegotiated`, `long-data-packets`, `message-per-packet`, `nointerrupts` and `resend-after-reset` (linux-ax25-errata.md, "Options"; packet-api.md, "Neighbors"). |
+| `port.neighbor.options` | option names, one to a line | none | The neighbor's options, each a workaround for an erratum of the neighbor's: `neighbor "VK2DOT" { options { long-info-fields } }`.  The names are `long-info-fields`, `segment-unnegotiated`, `long-data-packets`, `message-per-packet`, `nointerrupts`, `resend-after-reset` and `confirms-collisions` (linux-ax25-errata.md, "Options"; packet-api.md, "Neighbors"). |
 
 ## `tls` (stationd)
 

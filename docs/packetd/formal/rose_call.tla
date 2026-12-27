@@ -17,11 +17,15 @@
 \* crossed.
 \*
 \* Two clears that cross end the call with nothing sent, and two resets
-\* that cross are one reset with nothing sent.  Linux confirms both all
-\* the same, so one confirmation is discarded after each (`crossed`):
-\* a CLEAR CONFIRMATION until T3, which goes on running, runs out
+\* that cross are one reset with nothing sent.  A confirmation that
+\* arrives after either does not belong there, and is Unfit or BadNr as
+\* the table has it.  Linux confirms both all the same, so with the
+\* call's confirms-collisions option (ConfirmsCollisions) one
+\* confirmation is discarded after each (`crossed`): a CLEAR
+\* CONFIRMATION until T3, which goes on running, runs out
 \* (LateClearConfirm), and a RESET CONFIRMATION only if it is the first
-\* packet to arrive since (LateResetConfirm).
+\* packet to arrive since (LateResetConfirm).  rose_call.cfg is without
+\* the option and rose_call_resend.cfg with it.
 \*
 \* A call cleared for a fault of the far end's has told its user at once
 \* that it is over, and waits for the CLEAR CONFIRMATION with nobody
@@ -90,6 +94,7 @@ CONSTANTS
     MaxInterrupts, \* bound on the session's interrupts unconfirmed at once
     MaxRejects, \* REJs in a row with nothing acknowledged before a reset
     Requeue,    \* resend-after-reset: whether a reset sends again what was unacknowledged
+    ConfirmsCollisions, \* confirms-collisions: whether the far end confirms a clear or reset that crossed its own
     IdleTimeout \* whether the operator set an idle timeout
 
 ASSUME Window >= 1 /\ Window <= 7
@@ -97,6 +102,7 @@ ASSUME MaxEvents >= 1
 ASSUME MaxInterrupts >= 1
 ASSUME MaxRejects >= 1
 ASSUME Requeue \in BOOLEAN
+ASSUME ConfirmsCollisions \in BOOLEAN
 ASSUME IdleTimeout \in BOOLEAN
 
 States == {"Ready", "AwaitingCallAccepted", "AwaitingClearConfirmation",
@@ -332,12 +338,13 @@ PeerAccept ==
     /\ idle' = IdleTimeout
 
 \* The far end's CLEAR REQUEST: confirmed, or, crossing ours, taken as
-\* the end of the call with nothing sent and T3 left running.  On a free
-\* channel it is confirmed and changes nothing, which is no step.
+\* the end of the call with nothing sent, T3 being left running where the
+\* far end may yet confirm ours.  On a free channel it is confirmed and
+\* changes nothing, which is no step.
 PeerClear ==
     /\ state # "Ready"
     /\ Tick
-    /\ EndAfter(IF state = "AwaitingClearConfirmation" THEN "clears" ELSE "none")
+    /\ EndAfter(IF state = "AwaitingClearConfirmation" /\ ConfirmsCollisions THEN "clears" ELSE "none")
     /\ UNCHANGED <<va, vr, vl>>
     /\ UNCHANGED rejects
 
@@ -518,7 +525,7 @@ PeerResetConfirm ==
     /\ state = "AwaitingResetConfirmation"
     /\ Tick
     /\ state' = "DataTransfer"
-    /\ crossed' \in {"none", "resets"}
+    /\ crossed' \in {"none"} \cup (IF ConfirmsCollisions THEN {"resets"} ELSE {})
     /\ UNCHANGED <<interrupts, user>>
     /\ LET n == IF outbox < Window THEN outbox ELSE Window IN
        /\ vs' = va + n
@@ -672,8 +679,10 @@ ClosedIsFinal ==
 \* Interrupts are unconfirmed only in Data Transfer.
 InterruptsOnlyInTransfer == interrupts > 0 => state = "DataTransfer"
 
-\* A confirmation is discarded only where a crossing left the call.
+\* A confirmation is discarded only where a crossing left the call, and
+\* only from a far end that confirms collisions.
 CrossedFitsState ==
+    /\ crossed # "none" => ConfirmsCollisions
     /\ crossed = "clears" => state = "Ready"
     /\ crossed = "resets" => state = "DataTransfer"
 

@@ -63,7 +63,10 @@
 \* there is taken.  Another CLEAR REQUEST on a crossed channel is
 \* confirmed as on a free one.  Anything else but a CLEAR CONFIRMATION
 \* clears a crossed channel again, which is rose_call.tla's Unfit and is
-\* taken for dropped here.
+\* taken for dropped here.  That is a neighbor with the
+\* confirms-collisions option.  Without it the channel is free as soon
+\* as the clears cross, and a confirmation that arrives afterwards is
+\* answered as on any free channel; the model has the option on.
 \* A neighbor may drop the clear on any channel, clearing or held, crossed
 \* or not, as a Linux node drops one for a call it no longer has; the
 \* channel is then unconfirmed, and stays so if its pairing ends and it is

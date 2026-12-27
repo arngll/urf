@@ -135,16 +135,19 @@ the same standard and when it runs Linux.
 has each end take the other's as the end of the call and send no
 confirmation.  Linux, awaiting a confirmation, answers a CLEAR REQUEST
 with a CLEAR CONFIRMATION.  That confirmation then arrives on a
-channel which is free, where the table says Clear 20.  So after a
-clear collision the channel discards one CLEAR CONFIRMATION: it stays
-unavailable for a new call of ours until one arrives, a CALL REQUEST
-arrives, or T3 runs out.
+channel which is free, where the table says Clear 20, and this node
+answers it so.  The per-neighbor option `confirms-collisions` is for a
+neighbor that does as Linux does.  With it, after a clear collision the
+channel discards one CLEAR CONFIRMATION: it stays unavailable for a new
+call of ours until one arrives, a CALL REQUEST arrives, or T3 runs out.
+Without it the channel is free as soon as the clears cross.
 
 **Resets.**  The same, inside Data Transfer.  X.25 4.4.3.3 has the
 reset complete at both ends with no confirmation.  Linux answers with
 a RESET CONFIRMATION, which arrives in Data Transfer, where the table
-says Reset 27.  After a reset collision the call discards one RESET
-CONFIRMATION that arrives before anything else on the channel.
+says Reset 27, and this node answers it so.  With
+`confirms-collisions`, after a reset collision the call discards one
+RESET CONFIRMATION that arrives before anything else on the channel.
 
 **Calls.**  Our CALL REQUEST and the neighbor's name the same channel.
 This happens when RESTART REQUESTs crossed and both ends number their
@@ -216,18 +219,20 @@ how long it lives.
 
 Acknowledgments are per hop where they were end to end.  A caller's
 window opens when this node has taken its data, not when the far end
-has.  A clear and a reset are confirmed by this node when it takes
-them, where the confirmation used to come from the far end.  A reset
-that crosses ours draws no confirmation.  Packets that do not fit
-their channel's state are answered as the table says where some were
-dropped.  DIAGNOSTIC packets go to neighbors that are not marked
-`nodiagnostics`.
+has.  A clear and a reset are confirmed by this node when it takes them,
+where the confirmation used to come from the far end.  A reset or a
+clear that crosses ours draws no confirmation, and a confirmation that a
+neighbor sends after such a crossing is an error, unless the neighbor
+has the option `confirms-collisions`.  Packets that do not fit their
+channel's state are answered as the table says where some were dropped.
+DIAGNOSTIC packets go to neighbors that are not marked `nodiagnostics`.
 
-None of this asks anything new of Linux.  A Linux end sees a neighbor
-that confirms promptly and acknowledges promptly.  A Linux switch
-between this node and the far end relays every packet of a call with
-its channel rewritten, so this node's half and the far end run the
-call between them as two ends do.
+None of this asks anything new of a Linux neighbor that has the option
+`confirms-collisions`.  A Linux end sees a neighbor that confirms
+promptly and acknowledges promptly.  A Linux switch between this node
+and the far end relays every packet of a call with its channel
+rewritten, so this node's half and the far end run the call between them
+as two ends do.
 
 ## Timers
 
@@ -246,12 +251,13 @@ packets its new neighbor takes.
 ## Models
 
 `rose_call.tla` is one channel against a neighbor that may send
-anything.  Its actions follow the table, the two confirmations
-discarded after a collision included.  `rose_transit.tla` is two such
-channels with this node between them, and the routing of a call among
-alternatives; its properties about alternatives, loops and lost links
-are stated over the two calls.  `rose_splice.tla` is the splice of a
-call to a user's AX.25 link and does not change.
+anything.  Its actions follow the table, and it is checked both with
+`confirms-collisions`, where one confirmation is discarded after a
+collision, and without.  `rose_transit.tla` is two such channels with
+this node between them, and the routing of a call among alternatives;
+its properties about alternatives, loops and lost links are stated over
+the two calls.  `rose_splice.tla` is the splice of a call to a user's
+AX.25 link and does not change.
 
 ## Order of work
 

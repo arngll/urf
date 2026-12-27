@@ -72,6 +72,7 @@ bitflags::bitflags! {
         const MESSAGE_PER_PACKET = 1 << 1;
         const NO_INTERRUPTS = 1 << 2;
         const RESEND_AFTER_RESET = 1 << 3;
+        const CONFIRMS_COLLISIONS = 1 << 4;
     }
 }
 
@@ -815,8 +816,7 @@ impl Call {
             }
             PacketBody::ClearConfirmation => self.end(out, self.clearing),
             PacketBody::ResetRequest { .. } if self.state == State::AwaitingResetConfirmation => {
-                self.reset_done(out);
-                self.crossed = Some(Crossed::Resets);
+                self.resets_crossed(out);
             }
             PacketBody::ResetRequest { cause, diagnostic } => {
                 self.on_reset_request(*cause, *diagnostic, out);
@@ -858,8 +858,17 @@ impl Call {
 
     fn clears_crossed(&mut self, out: &mut Effects) {
         self.end(out, self.clearing);
-        self.crossed = Some(Crossed::Clears);
-        out.timers.timer = None;
+        if self.params.has(Workarounds::CONFIRMS_COLLISIONS) {
+            self.crossed = Some(Crossed::Clears);
+            out.timers.timer = None;
+        }
+    }
+
+    fn resets_crossed(&mut self, out: &mut Effects) {
+        self.reset_done(out);
+        if self.params.has(Workarounds::CONFIRMS_COLLISIONS) {
+            self.crossed = Some(Crossed::Resets);
+        }
     }
 
     fn on_reset_request(&mut self, cause: ResetCause, diagnostic: u8, out: &mut Effects) {
