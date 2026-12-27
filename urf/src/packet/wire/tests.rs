@@ -658,6 +658,30 @@ fn a_neighbor_that_is_sent_no_diagnostic_packets_is_the_same_both_ways() {
     assert_eq!(v1::Neighbor::from(given), wire);
 }
 
+#[test]
+fn an_inp3_neighbor_is_given_a_limit_or_none_or_ten_seconds_and_never_zero() {
+    use crate::netrom::wire::{Inp3Settings, NegativeLimit, NeighborSettings};
+    use v1::netrom::inp3_settings::NegativeLimit as Wire;
+    let given = |negative_limit| {
+        let inp3 = Some(v1::netrom::Inp3Settings { negative_limit });
+        NeighborSettings::try_from(v1::netrom::NeighborSettings { quality: None, inp3 })
+    };
+    let with = |negative_limit| NeighborSettings {
+        quality: None,
+        inp3: Some(Inp3Settings { negative_limit }),
+    };
+    let within = |seconds| Some(Wire::Within(prost_types::Duration { seconds, nanos: 0 }));
+    let after = |seconds| NegativeLimit::after(Duration::from_secs(seconds)).unwrap();
+    assert_eq!(given(None).unwrap(), with(after(10)));
+    assert_eq!(given(within(30)).unwrap(), with(after(30)));
+    let none = given(Some(Wire::None(v1::netrom::NoLimit {})));
+    assert_eq!(none.unwrap(), with(NegativeLimit::NONE));
+    assert_eq!(
+        given(within(0)).unwrap_err().to_string(),
+        "inp3.negative_limit: a time more than zero is expected"
+    );
+}
+
 fn wire_neighbor_with_max_calls(max_calls: u32) -> v1::Neighbor {
     v1::Neighbor {
         port: "vhf".into(),

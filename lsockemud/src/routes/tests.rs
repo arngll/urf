@@ -8,7 +8,7 @@ use urf::ax25;
 use urf::ax25::wire::Path;
 use urf::dial::SocketPath;
 use urf::netrom::routing::Quality;
-use urf::netrom::wire::NeighborSettings;
+use urf::netrom::wire::{Inp3Settings, NegativeLimit, NeighborSettings};
 use urf::packet::double::{Double, Recorder, serve_control};
 use urf::packet::link::{Framing, Mode, Modulation};
 use urf::packet::wire::Bounded;
@@ -81,7 +81,7 @@ fn status(neighbor: Neighbor, configured: bool) -> NeighborStatus {
     }
 }
 
-fn netrom(quality: u8, inp3: bool) -> NeighborSettings {
+fn netrom(quality: u8, inp3: Option<Inp3Settings>) -> NeighborSettings {
     NeighborSettings { quality: Quality::new(quality), inp3 }
 }
 
@@ -126,7 +126,7 @@ async fn an_ax25_route_to_a_neighbor_packetd_lacks_adds_it_by_its_digipeaters() 
 async fn an_ax25_route_to_a_configured_neighbor_changes_its_digipeaters_and_keeps_the_rest() {
     let configured = Neighbor {
         mode: Some(g3ruh()),
-        netrom: Some(netrom(200, true)),
+        netrom: Some(netrom(200, Some(Inp3Settings::default()))),
         max_calls: None,
         options: with_long_info_fields(),
         ..neighbor("N0CALL", &[])
@@ -158,15 +158,16 @@ async fn a_netrom_neighbor_packetd_lacks_is_added_with_its_quality_and_digipeate
     };
     assert_eq!(change.make(&packetd.control).await, Ok(()));
     let expected =
-        Neighbor { netrom: Some(netrom(192, false)), ..neighbor("N0CALL-7", &["G4KLX"]) };
+        Neighbor { netrom: Some(netrom(192, None)), ..neighbor("N0CALL-7", &["G4KLX"]) };
     assert_eq!(recorder.neighbors_added(), [added(expected)]);
 }
 
 #[tokio::test]
 async fn a_configured_netrom_neighbor_takes_the_quality_and_keeps_its_digipeaters_mode_and_inp3() {
+    let inp3 = Some(Inp3Settings { negative_limit: NegativeLimit::NONE });
     let configured = Neighbor {
         mode: Some(g3ruh()),
-        netrom: Some(netrom(100, true)),
+        netrom: Some(netrom(100, inp3)),
         max_calls: None,
         options: with_long_info_fields(),
         ..neighbor("N0CALL-7", &["RELAY"])
@@ -179,7 +180,7 @@ async fn a_configured_netrom_neighbor_takes_the_quality_and_keeps_its_digipeater
         quality: Quality::new(192).unwrap(),
     };
     assert_eq!(change.make(&packetd.control).await, Ok(()));
-    let expected = Neighbor { netrom: Some(netrom(192, true)), ..configured };
+    let expected = Neighbor { netrom: Some(netrom(192, inp3)), ..configured };
     assert_eq!(recorder.neighbors_added(), [added(expected)]);
 }
 

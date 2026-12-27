@@ -5,6 +5,7 @@ use crate::api::rings;
 use crate::identity::StaticRoute;
 use crate::served::Thread as _;
 use protocol::netrom::routing::Hop;
+use urf::netrom::wire::{Inp3Settings, NegativeLimit};
 use urf::packet::calls::{Cause, Netrom};
 use urf::station::testing::id;
 
@@ -72,7 +73,7 @@ fn commanded_router_with(
             neighbor: call.parse::<station::Id>().expect("a station"),
             port: small,
             quality: Some(Quality::new(200).expect("a quality")),
-            inp3: false,
+            inp3: None,
         })
         .collect();
     let mut config = test_config();
@@ -136,7 +137,7 @@ fn a_configured_neighbor_is_taken_for_netrom_as_soon_as_the_router_is_built() {
             neighbor,
             port: vhf,
             quality: Some(Quality::new(200).expect("a quality")),
-            inp3: false,
+            inp3: None,
         }],
         ports: BTreeMap::from([(vhf, PortNetrom::default())]),
         tap: tapped,
@@ -985,7 +986,7 @@ fn a_neighbor_measured_before_the_node_answers_is_told_the_node_once_it_does() {
             neighbor: via.id,
             port: large,
             quality: Some(Quality::new(200).expect("a quality")),
-            inp3: true,
+            inp3: Some(Default::default()),
         });
     });
     let (link, session) = session::attach();
@@ -1028,7 +1029,7 @@ fn a_node_and_its_inp3_neighbor_say_their_90_second_limits_in_units_of_10_ms() {
     let via = Via { id: id("VK2EEE"), port: port::num(2) };
     let (mut router, _small, _large, _frames) = test_router_with(|config, routes| {
         config.inp3 = Some(Inp3Config { max_rtt: Duration::from_secs(90), ..Default::default() });
-        routes.push(StaticRoute { inp3: true, ..route_to("VK2EEE") });
+        routes.push(StaticRoute { inp3: Some(Default::default()), ..route_to("VK2EEE") });
     });
     let (link, session) = session::attach();
     router.links.adopt(link_to(via), session);
@@ -1066,7 +1067,7 @@ struct Inp3Node {
 }
 
 fn inp3_node(node: &str, neighbor: &str) -> Inp3Node {
-    node_with_route(node, StaticRoute { inp3: true, ..route_to(neighbor) })
+    node_with_route(node, StaticRoute { inp3: Some(Default::default()), ..route_to(neighbor) })
 }
 
 fn route_to(neighbor: &str) -> StaticRoute {
@@ -1074,7 +1075,7 @@ fn route_to(neighbor: &str) -> StaticRoute {
         neighbor: id(neighbor),
         port: port::num(2),
         quality: Some(quality(200)),
-        inp3: false,
+        inp3: None,
     }
 }
 
@@ -1436,7 +1437,7 @@ fn a_neighbor_made_an_inp3_one_while_its_link_is_up_is_measured_at_once() {
     let via = Via { id: id("N0L"), port: port::num(2) };
     let (n0l, session) = session::attach();
     c.router.links.adopt(c.key(via.id), session);
-    let route = StaticRoute { neighbor: via.id, port: via.port, quality: None, inp3: true };
+    let route = StaticRoute { neighbor: via.id, port: via.port, quality: None, inp3: Some(Default::default()) };
     let (told, _switch_told) = crossbeam_channel::bounded(1);
     c.router.on_command(Command::Route(RouteCommand::Lock { route, told }));
     let asked: Vec<station::Id> =
@@ -1455,7 +1456,7 @@ fn a_neighbor_a_route_names_as_its_quiet_link_ends_is_called_at_once() {
     let quiet = start + Duration::from_secs(300);
     assert!(c.router.step(Picked::Nothing, quiet));
     assert_eq!(n0l.all_asked(), [Request::Disconnect(None)]);
-    let route = StaticRoute { neighbor: via.id, port: via.port, quality: None, inp3: true };
+    let route = StaticRoute { neighbor: via.id, port: via.port, quality: None, inp3: Some(Default::default()) };
     let (told, _switch_told) = crossbeam_channel::bounded(1);
     n0l.send_closed(session::Closed::Normal);
     c.router.on_command(Command::Route(RouteCommand::Lock { route, told }));
@@ -2209,7 +2210,7 @@ fn a_static_route_is_worth_what_it_was_given_else_its_ports_quality_else_the_nod
     let [given, on_port, node] = [90, 150, 200].map(|worth| Quality::new(worth).unwrap());
     let port = PortNetrom { quality: Some(on_port), ..PortNetrom::default() };
     let ports = BTreeMap::from([(port::num(1), port), (port::num(2), PortNetrom::default())]);
-    let route = |port, quality| StaticRoute { neighbor: id("VK2AAA"), port, quality, inp3: false };
+    let route = |port, quality| StaticRoute { neighbor: id("VK2AAA"), port, quality, inp3: None };
     assert_eq!(worth(&route(port::num(1), Some(given)), &ports, node), given);
     assert_eq!(worth(&route(port::num(1), None), &ports, node), on_port);
     assert_eq!(worth(&route(port::num(2), None), &ports, node), node);
@@ -3091,7 +3092,7 @@ fn a_neighbor_still_configured_on_one_port_after_the_other_is_removed_is_reached
                 neighbor,
                 port,
                 quality: Some(quality(q)),
-                inp3: false,
+                inp3: None,
             }));
         });
     let (to_it, link) = session::attach();
@@ -3411,6 +3412,54 @@ fn an_interlink_that_takes_no_word_of_a_lost_node_for_ten_seconds_is_taken_down(
     passes(&mut router, 1);
     assert!(!router.links.is_up(b));
     assert_eq!(to_b.aborts().try_recv(), Ok(None));
+}
+
+fn has_the_limit(router: &mut Router, via: Via<port::Num>, negative_limit: NegativeLimit) {
+    let inp3 = Some(Inp3Settings { negative_limit });
+    let route = StaticRoute { neighbor: via.id, port: via.port, quality: None, inp3 };
+    let (told, _switch_told) = crossbeam_channel::bounded(1);
+    router.on_command(Command::Route(RouteCommand::Lock { route, told }));
+}
+
+fn word_of_a_lost_node_waits_for(
+    router: &mut Router,
+    a: Via<port::Num>,
+    (b, to_b): (Via<port::Num>, &Attachment),
+) {
+    hears(router, a, way_to_w1aw(1, 100).encode(), None);
+    assert_eq!(told_within_10_s(router, to_b), [way_to_w1aw(2, 101)]);
+    let _ = passed_on_to(router, b, 8);
+    hears(router, a, way_to_w1aw(31, 60_000).encode(), None);
+    passes(router, 10);
+}
+
+#[test]
+fn a_neighbor_given_a_longer_limit_has_that_long_to_take_word_of_a_lost_node() {
+    let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
+    let (a, _to_a) = interlinked(&mut router, "K1ABC", "$N");
+    let (b, to_b) = interlinked(&mut router, "K7ABC", "$N");
+    has_the_limit(&mut router, b, NegativeLimit::after(Duration::from_secs(30)).unwrap());
+    word_of_a_lost_node_waits_for(&mut router, a, (b, &to_b));
+    passes(&mut router, 29);
+    assert!(router.links.is_up(b));
+    passes(&mut router, 1);
+    assert!(!router.links.is_up(b));
+}
+
+#[test]
+fn a_neighbor_with_no_limit_keeps_its_link_and_is_told_first_when_it_takes_something() {
+    let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
+    let (a, _to_a) = interlinked(&mut router, "K1ABC", "$N");
+    let (b, to_b) = interlinked(&mut router, "K7ABC", "$N");
+    has_the_limit(&mut router, b, NegativeLimit::NONE);
+    word_of_a_lost_node_waits_for(&mut router, a, (b, &to_b));
+    let frame = passed_on_to(&mut router, b, 1);
+    passes(&mut router, 40);
+    assert!(router.links.is_up(b));
+    assert_eq!(netrom_frames(&to_b), vec![frame.clone(); 8]);
+    passes(&mut router, 1);
+    let gone = Bytes::from(way_to_w1aw(31, 60_000).encode());
+    assert_eq!(netrom_frames(&to_b), [gone, frame]);
 }
 
 #[test]

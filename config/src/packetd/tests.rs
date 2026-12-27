@@ -4,7 +4,7 @@ use crate::Config;
 use crate::destinations::Destinations;
 use urf::ax25::wire::Path;
 use urf::netrom::routing::Quality;
-use urf::netrom::wire::NeighborSettings;
+use urf::netrom::wire::{Inp3Settings, NegativeLimit, NeighborSettings};
 use urf::netrom::{self, Alias};
 use urf::packet::identity::Identity;
 use urf::packet::wire::Bounded;
@@ -33,7 +33,7 @@ fn vhf() -> port::Name {
     "vhf".parse().unwrap()
 }
 
-fn vk2dot(inp3: bool) -> Neighbor {
+fn vk2dot(inp3: Option<Inp3Settings>) -> Neighbor {
     Neighbor {
         port: vhf(),
         address: id("VK2DOT"),
@@ -65,7 +65,7 @@ fn the_identity_and_routes_are_what_the_configuration_names() {
 netrom {
     id "N7LEM-3"
     alias "LEMNOD"
-    route "VK2DOT" port="vhf" quality=200 inp3=#true
+    route "VK2DOT" port="vhf" quality=200 inp3=#true negative-limit="none"
 }
 rose {
     ax25 "N7LEM"
@@ -95,7 +95,7 @@ port "vhf" {
                 address: Some(id("N7LEM-1")),
             }],
         },
-        neighbors: vec![vk2dot(true)],
+        neighbors: vec![vk2dot(Some(Inp3Settings { negative_limit: NegativeLimit::NONE }))],
         routes: vec![rose::wire::Route {
             prefix: "3100000000".parse::<Address>().unwrap(),
             digits: Bounded::new(4).unwrap(),
@@ -118,7 +118,7 @@ netrom {
 fn station_kdl_and_packetctl_kdl_read_one_netrom_block_alike() {
     let expected = Identity {
         station: station::wire::Identity { netrom: Some(lemnod()), ..Default::default() },
-        neighbors: vec![vk2dot(false)],
+        neighbors: vec![vk2dot(None)],
         routes: Vec::new(),
     };
     assert_eq!(stated(NETROM).unwrap(), expected);
@@ -290,7 +290,7 @@ fn the_kz2x_example_gives_packetd_its_neighbors_and_its_rose_route() {
         .neighbors
         .iter()
         .map(|Neighbor { address, port, netrom, .. }| {
-            (address.to_string(), port.to_string(), netrom.unwrap().inp3)
+            (address.to_string(), port.to_string(), netrom.unwrap().inp3.is_some())
         })
         .collect();
     let expected = [

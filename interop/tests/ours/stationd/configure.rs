@@ -120,7 +120,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
         address: id("VK2DOT"),
         via: Path::DIRECT,
         mode: None,
-        netrom: Some(NeighborSettings { quality: Some(Quality::new(200).unwrap()), inp3: false }),
+        netrom: Some(NeighborSettings { quality: Some(Quality::new(200).unwrap()), inp3: None }),
         max_calls: None,
         options: NeighborOptions::default(),
     };

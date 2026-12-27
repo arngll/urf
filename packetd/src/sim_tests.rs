@@ -443,7 +443,7 @@ fn netrom_setup(
             neighbor: neighbor.parse::<station::Id>().expect("a callsign"),
             port: PORT,
             quality: Some(quality(200)),
-            inp3: false,
+            inp3: None,
         }],
         ports: BTreeMap::from([(PORT, PortNetrom::default())]),
         tap,

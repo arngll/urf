@@ -233,7 +233,7 @@ async fn the_neighbor_table_is_the_stations_configured_and_heard_with_what_was_o
     let station = station_with(true, true);
     let client = station.registered().await;
     station.configure(&client, identity(), None).await.unwrap();
-    let settings = NeighborSettings { quality: Quality::new(150), inp3: false };
+    let settings = NeighborSettings { quality: Quality::new(150), inp3: None };
     let via = Via::new(vec![id("K1ABC")]).unwrap();
     let relayed = Neighbor { via, netrom: Some(settings), ..direct("N7LEM") };
     let on_uhf = Neighbor { port: port_named("uhf"), ..direct("W1AW") };

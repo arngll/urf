@@ -677,7 +677,7 @@ fn neighbor_heard(address: &str, port: &str, quality: Option<u8>) -> NeighborSta
 
 fn neighbors_heard() -> Vec<NeighborStatus> {
     let mut locked = neighbor_heard("N0CALL", "hf", Some(150));
-    locked.neighbor.netrom = Some(NeighborSettings { quality: Quality::new(150), inp3: false });
+    locked.neighbor.netrom = Some(NeighborSettings { quality: Quality::new(150), inp3: None });
     vec![neighbor_heard("KZ2Y", "vhf", Some(192)), locked, neighbor_heard("W1AW", "vhf", None)]
 }
 

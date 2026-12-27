@@ -429,6 +429,7 @@ netrom {
     alias "KZNODE"
     route "KZ2Y-7" port="vhf" quality=200 inp3=#true
     route "KZ2Z" port="uhf" quality=120
+    route "KZ2W" port="uhf" quality=120 inp3=#true negative-limit="none"
 }
 rose {
     ax25 "KZ2X-9"
@@ -451,6 +452,7 @@ lsockemud {
                 "netrom: KZ2X-3 alias KZNODE",
                 "netrom route KZ2Y-7: on port vhf, quality 200, inp3",
                 "netrom route KZ2Z: on port uhf, quality 120",
+                "netrom route KZ2W: on port uhf, quality 120, inp3, negative-limit none",
                 "rose: KZ2X-9 at 3100617001, covers 3100617005, 3100617002, 3100617003",
                 "rose route 2080: via KZ2Y-11 on port vhf",
                 "rose route 3100555123: via KZ2Z-11 on port uhf",

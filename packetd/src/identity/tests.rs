@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use urf::netrom::wire::Inp3Settings;
 use urf::station::testing::id;
 
 use super::*;
@@ -173,7 +174,8 @@ fn with_neighbors(calls: &[&str]) -> Routes {
 
 #[test]
 fn a_neighbor_added_again_takes_its_new_settings_and_is_not_doubled() {
-    let netrom = |quality, inp3| {
+    let netrom = |quality, inp3: bool| {
+        let inp3 = inp3.then(Inp3Settings::default);
         let netrom = Some(NeighborSettings { quality: Quality::new(quality), inp3 });
         Neighbor { netrom, ..Neighbor::direct(at("VK2DOT")) }
     };
@@ -183,8 +185,8 @@ fn a_neighbor_added_again_takes_its_new_settings_and_is_not_doubled() {
     let elsewhere = Via { port: port::num(2), ..at("VK2DOT") };
     assert_eq!(routes.add_neighbor(Neighbor::direct(elsewhere)), None);
     assert_eq!(routes.neighbors().count(), 2);
-    let quality = Quality::new(200);
-    let route = StaticRoute { neighbor: id("VK2DOT"), port: port::num(1), quality, inp3: true };
+    let (quality, inp3) = (Quality::new(200), Some(Inp3Settings::default()));
+    let route = StaticRoute { neighbor: id("VK2DOT"), port: port::num(1), quality, inp3 };
     assert_eq!(routes.static_routes(), [route]);
     assert_eq!(routes.remove_neighbor(at("VK2DOT")), Ok(netrom(200, true)));
     assert_eq!(routes.remove_neighbor(at("VK2DOT")), Err(NotRemoved::Unknown));

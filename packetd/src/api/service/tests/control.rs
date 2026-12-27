@@ -253,7 +253,7 @@ async fn nothing_is_sent_until_the_ports_are_started_and_kept_links_are_placed_t
     let control = station.control().await;
     let configure = station_wire::Configure { identity: identity(), expected_generation: None };
     control.configure(configure).await.unwrap();
-    let settings = NeighborSettings { quality: Some(Quality::new(200).unwrap()), inp3: false };
+    let settings = NeighborSettings { quality: Some(Quality::new(200).unwrap()), inp3: None };
     let gate = Neighbor { netrom: Some(settings), ..direct("W1AW") };
     control.neighbor_add(gate).await.unwrap();
     assert_eq!(control.neighbors().await.unwrap().len(), 1);

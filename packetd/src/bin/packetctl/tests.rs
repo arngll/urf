@@ -44,7 +44,7 @@ fn w2xyz() -> Neighbor {
         address: id("W2XYZ"),
         via: Path::new(vec![id("RELAY"), id("WIDE1-1")]).unwrap(),
         mode: Some(Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p }),
-        netrom: Some(NeighborSettings { quality: Some(quality(192)), inp3: true }),
+        netrom: Some(NeighborSettings { quality: Some(quality(192)), inp3: Some(Default::default()) }),
         max_calls: None,
         options: NeighborOptions::default(),
     }
@@ -236,11 +236,8 @@ fn the_identity_in_force_is_shown_with_its_generation() {
     );
 }
 
-#[test]
-fn a_neighbor_is_shown_with_its_settings_and_what_was_observed_of_it() {
-    let learned =
-        Neighbor { via: Path::DIRECT, mode: None, netrom: None, address: id("N7LEM"), ..w2xyz() };
-    let status = |neighbor, configured| NeighborStatus {
+fn status(neighbor: Neighbor, configured: bool) -> NeighborStatus {
+    NeighborStatus {
         neighbor,
         configured,
         heard_in: None,
@@ -252,7 +249,13 @@ fn a_neighbor_is_shown_with_its_settings_and_what_was_observed_of_it() {
         conditions: None,
         quality: None,
         rose: None,
-    };
+    }
+}
+
+#[test]
+fn a_neighbor_is_shown_with_its_settings_and_what_was_observed_of_it() {
+    let learned =
+        Neighbor { via: Path::DIRECT, mode: None, netrom: None, address: id("N7LEM"), ..w2xyz() };
     let heard = NeighborStatus {
         heard_in: Some(Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc }),
         last_heard: Some("2026-12-16T12:00:00Z".parse().unwrap()),
@@ -432,10 +435,33 @@ fn an_option_given_twice_is_refused_naming_it() {
 }
 
 #[test]
+fn an_inp3_neighbor_is_added_with_a_limit_or_none_and_shown_with_it() {
+    let add = "neighbor add W2XYZ vhf --netrom --inp3";
+    for (given, shown) in [
+        ("", ""),
+        (" --negative-limit 10s", ""),
+        (" --negative-limit 30s", " negative-limit 30s"),
+        (" --negative-limit none", " negative-limit none"),
+    ] {
+        let Ok(Change::NeighborAdd(neighbor)) = changed(&format!("{add}{given}")) else {
+            panic!("a neighbor is added with {given:?}");
+        };
+        let line = format!(
+            "neighbor W2XYZ port vhf netrom inp3{shown} configured sent 4 received 5\n"
+        );
+        assert_eq!(plan::neighbors(&[status(neighbor, true)]), line);
+    }
+    let zero = "neighbor add W2XYZ vhf --netrom --inp3 --negative-limit 0s";
+    assert_eq!(changed(zero), Err("invalid value for one of the arguments".into()));
+}
+
+#[test]
 fn netrom_settings_need_netrom() {
     let missing = "one or more required arguments were not provided";
     assert_eq!(changed("neighbor add W2XYZ vhf --quality 192"), Err(missing.into()));
     assert_eq!(changed("neighbor add W2XYZ vhf --inp3"), Err(missing.into()));
+    let limit = "neighbor add W2XYZ vhf --netrom --negative-limit 30s";
+    assert_eq!(changed(limit), Err(missing.into()));
 }
 
 #[test]

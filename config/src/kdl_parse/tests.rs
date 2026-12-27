@@ -1081,6 +1081,7 @@ fn userd_is_given_where_its_files_are_and_what_a_password_costs_to_hash() {
 // checked.
 
 use crate::parse_kdl_station_config;
+use urf::netrom::wire::{Inp3Settings, NegativeLimit};
 use urf::packet::wire::Bounded;
 use urf::rose;
 use urf::station::wire::PortIdentity;
@@ -2067,7 +2068,7 @@ fn the_station_names_its_identity_and_static_routes_for_packetd() {
 netrom {
     id "N7LEM-3"
     alias "LEMNOD"
-    route "VK2DOT" port="vhf" quality=200 inp3=#true
+    route "VK2DOT" port="vhf" quality=200 inp3=#true negative-limit="1m 30s"
     route "G8BPQ-2" port="hf" quality=1
 }
 rose {
@@ -2094,6 +2095,7 @@ port "hf" {}
     let port = |text: &str| text.parse::<urf::port::Name>().unwrap();
     let x121 = |text: &str| text.parse::<urf::rose::Address>().unwrap();
     let quality = |worth| urf::netrom::routing::Quality::new(worth).unwrap();
+    let negative_limit = NegativeLimit::after(Duration::from_secs(90)).unwrap();
     assert_eq!(
         config.netrom,
         Some(identity::Netrom {
@@ -2104,13 +2106,13 @@ port "hf" {}
                     neighbor: id("VK2DOT"),
                     port: port("vhf"),
                     quality: quality(200),
-                    inp3: true
+                    inp3: Some(Inp3Settings { negative_limit })
                 },
                 identity::NetromRoute {
                     neighbor: id("G8BPQ-2"),
                     port: port("hf"),
                     quality: quality(1),
-                    inp3: false
+                    inp3: None
                 },
             ],
         })

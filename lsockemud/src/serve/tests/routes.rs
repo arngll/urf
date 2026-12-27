@@ -148,7 +148,7 @@ async fn siocaddrt_for_a_netrom_neighbor_adds_it_with_its_quality_and_a_node_is_
     assert_eq!(lsockemud.call(&socket, neighbor_added).await, done(&[]));
     let node = ioctl(SIOCADDRT, &nr_route(NETROM_NODE, 192));
     assert_eq!(lsockemud.call(&socket, node).await, failed(libc::EOPNOTSUPP));
-    let settings = NeighborSettings { quality: Quality::new(192), inp3: false };
+    let settings = NeighborSettings { quality: Quality::new(192), inp3: None };
     let expected = Neighbor { netrom: Some(settings), ..neighbor("N0CALL", &["G4KLX"]) };
     assert_eq!(recorder.neighbors_added(), [added(expected)]);
 }

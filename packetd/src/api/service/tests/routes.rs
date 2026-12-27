@@ -133,7 +133,7 @@ async fn a_learned_node_is_forgotten_until_a_broadcast_names_it_again_and_a_neig
     let refused = station.removes_route(&client, early).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::RouteNotFound, "NET/ROM has not started");
     station.configure(&client, identity(), None).await.unwrap();
-    let settings = NeighborSettings { quality: Some(quality(200)), inp3: false };
+    let settings = NeighborSettings { quality: Some(quality(200)), inp3: None };
     let gate = Neighbor { netrom: Some(settings), ..direct("W1AW") };
     station.adds_neighbor(&client, gate).await.unwrap();
 

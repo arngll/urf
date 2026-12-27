@@ -105,7 +105,7 @@ fn heard(address: &str, on: &str, via: &[&str], quality: Option<u8>) -> Neighbor
 
 fn neighbors_heard() -> Vec<NeighborStatus> {
     let mut locked = heard("N0CALL", "hf", &["RELAY"], Some(200));
-    locked.neighbor.netrom = Some(NeighborSettings { quality: Quality::new(200), inp3: true });
+    locked.neighbor.netrom = Some(NeighborSettings { quality: Quality::new(200), inp3: Some(Default::default()) });
     vec![heard("KZ2Y", "vhf", &[], Some(192)), locked, heard("W1AW", "vhf", &[], None)]
 }
 

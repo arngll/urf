@@ -22,6 +22,7 @@ use crate::{
 };
 use urf::ax25::wire::Path;
 use urf::netrom::routing::Quality;
+use urf::netrom::wire::{Inp3Settings, NegativeLimit};
 use urf::packet::identity;
 use urf::packet::link::{Framing, Mode, Modulation};
 use urf::packet::wire::Bounded;
@@ -829,8 +830,14 @@ fn rose_node() -> impl Strategy<Value = rose::wire::Node> {
     )
 }
 
+fn negative_limit() -> impl Strategy<Value = NegativeLimit> {
+    option::of(spanned())
+        .prop_map(|limit| limit.and_then(NegativeLimit::after).unwrap_or(NegativeLimit::NONE))
+}
+
 fn identity() -> BoxedStrategy<Identity> {
-    let netrom_route = (any::<station::Id>(), port_name(), 1u8..=255, any::<bool>()).prop_map(
+    let inp3 = option::of(negative_limit().prop_map(|negative_limit| Inp3Settings { negative_limit }));
+    let netrom_route = (any::<station::Id>(), port_name(), 1u8..=255, inp3).prop_map(
         |(neighbor, port, quality, inp3)| identity::NetromRoute {
             neighbor,
             port,

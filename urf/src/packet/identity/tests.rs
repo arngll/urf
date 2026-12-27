@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use packet_api::v1;
 use proptest::prelude::*;
@@ -9,6 +10,7 @@ use strum::IntoEnumIterator;
 
 use super::*;
 use crate::ax25;
+use crate::netrom::wire::NegativeLimit;
 use crate::packet::double::{Double, serve_control};
 use crate::packet::link::{Framing, Modulation};
 use crate::packet::wire::Bounded;
@@ -60,7 +62,7 @@ fn status(neighbor: Neighbor, configured: bool) -> NeighborStatus {
 }
 
 fn quality(quality: u8) -> NeighborSettings {
-    NeighborSettings { quality: Quality::new(quality), inp3: false }
+    NeighborSettings { quality: Quality::new(quality), inp3: None }
 }
 
 fn route(prefix: &str, neighbor: &str) -> rose::wire::Route {
@@ -152,7 +154,7 @@ fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it
             neighbors: vec![
                 neighbor(
                     "W2XYZ",
-                    Some(NeighborSettings { quality: Quality::new(192), inp3: true })
+                    Some(NeighborSettings { quality: Quality::new(192), inp3: Some(Default::default()) })
                 ),
                 neighbor("K2ABC-7", None),
             ],
@@ -782,6 +784,10 @@ fn what_is_not_an_identity_is_refused_naming_it() {
         "invalid value for netrom route: '300' (a quality is 1 to 255)"
     );
     assert_eq!(
+        refused("netrom {\n    id \"KZ2X\"\n    route \"W2XYZ\" port=\"vhf\" quality=192 negative-limit=\"30s\"\n}\n"),
+        "invalid value for netrom route: '30s' (negative-limit is for a neighbor with inp3=#true)"
+    );
+    assert_eq!(
         refused("netrom {\n    id \"KZ2X\"\n    own_address \"KZ2X-5\"\n}\n"),
         "configuration does not match the schema:\n  line 3: unknown key \"own_address\" in netrom"
     );
@@ -831,5 +837,41 @@ proptest! {
                 prop_assert!(!refused.to_string().is_empty());
             }
         }
+    }
+}
+
+fn negative_limit(settings: &str) -> Result<NegativeLimit, String> {
+    let route = format!("route \"W2XYZ\" port=\"vhf\" quality=192 inp3=#true {settings}");
+    let file = File::parse(&format!("netrom {{\n    id \"KZ2X\"\n    {route}\n}}\n"));
+    let neighbors = file.map_err(|e| e.to_string())?.identity.neighbors;
+    Ok(neighbors[0].netrom.unwrap().inp3.unwrap().negative_limit)
+}
+
+#[test]
+fn an_inp3_neighbor_has_ten_seconds_for_word_of_a_lost_route_unless_the_file_says_otherwise() {
+    let after = |millis| NegativeLimit::after(Duration::from_millis(millis)).unwrap();
+    assert_eq!(negative_limit(""), Ok(after(10_000)));
+    assert_eq!(negative_limit("negative-limit=\"30s\""), Ok(after(30_000)));
+    assert_eq!(negative_limit("negative-limit=\"1m 500ms\""), Ok(after(60_500)));
+    assert_eq!(negative_limit("negative-limit=\"none\""), Ok(NegativeLimit::NONE));
+}
+
+#[test]
+fn a_negative_limit_that_is_zero_or_not_a_time_is_refused() {
+    for (given, shown) in [("\"0s\"", "0s"), ("\"-5s\"", "-5s"), ("\"soon\"", "soon"), ("30", "30")] {
+        assert_eq!(
+            negative_limit(&format!("negative-limit={given}")),
+            Err(format!(
+                "invalid value for netrom route: '{shown}' \
+                 (a negative-limit is a time more than zero, such as \"30s\", or \"none\")"
+            ))
+        );
+    }
+}
+
+#[test]
+fn a_negative_limit_is_shown_as_it_is_written() {
+    for text in ["10s", "1m 30s", "500ms", "none"] {
+        assert_eq!(text.parse::<NegativeLimit>().unwrap().to_string(), text);
     }
 }

@@ -288,7 +288,7 @@ fn a_neighbor_whose_netrom_settings_are_taken_away_is_no_static_route() {
     let station = station();
     station.stack.configure(None, answering_on_vhf(Some(node()))).expect("configured");
     let quality = Quality::new(90);
-    let netrom = Some(urf::netrom::wire::NeighborSettings { quality, inp3: false });
+    let netrom = Some(urf::netrom::wire::NeighborSettings { quality, inp3: None });
     station.stack.add_neighbor(netrom_to_vk2aaa()).expect("the node does NET/ROM");
     let worth = || {
         let router = station.stack.router().expect("running");

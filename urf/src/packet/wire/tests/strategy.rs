@@ -15,6 +15,7 @@ use crate::monitor::testing::any_frame;
 use crate::monitor::wire::{ArngllFilter, Ax25Filter, How, Kind, Observed, Seen, Watch};
 use crate::monitor::{self, Hop};
 use crate::netrom::routing::{self, Obsolescence, Quality, Word};
+use crate::netrom::wire::{Inp3Settings, NegativeLimit};
 use crate::packet::calls::{
     Abort, Answer, Attach, AttachEvent, AttachRequest, Ax25, Bind, Bound, Call, Cause, Circuit,
     CircuitStatus, ConnectEvent, ConnectRequest, Connected, Control, Dialed, DialedStatus,
@@ -1261,7 +1262,12 @@ fn some_of<T: IntoEnumIterator + Clone + Ord + std::fmt::Debug + 'static>()
 }
 
 pub(super) fn any_neighbor() -> impl Strategy<Value = Neighbor> {
-    let settings = any::<(Option<std::num::NonZeroU8>, bool)>().prop_map(|(quality, inp3)| {
+    let limit = prop::option::of(length()).prop_map(|limit| {
+        let negative_limit = limit.and_then(NegativeLimit::after).unwrap_or(NegativeLimit::NONE);
+        Inp3Settings { negative_limit }
+    });
+    let settings = (any::<Option<std::num::NonZeroU8>>(), prop::option::of(limit));
+    let settings = settings.prop_map(|(quality, inp3)| {
         let quality = quality.and_then(|worth| Quality::new(worth.get()));
         netrom::wire::NeighborSettings { quality, inp3 }
     });
