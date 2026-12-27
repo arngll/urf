@@ -39,7 +39,7 @@ fn check_says_what_a_psk_channel_would_run() {
         "server {\n    listen {\n        unix \"/run/timberwolf/modem.sock\"\n    }\n}\n\
          channel \"uhf\" {\n    device \"default\"\n    sample-rate 48000\n    modulation {\n        \
          g3ruh9600\n        oqpsk {\n            symbol-rate 1600\n            fec \"viterbi-k7\"\n        \
-         }\n    }\n    ptt {\n        gpio 17\n    }\n    framing \"hdlc\" \"il2pc\"\n}\n",
+         }\n    }\n    ptt {\n        gpio \"/dev/gpiochip0\" 17\n    }\n    framing \"hdlc\" \"il2pc\"\n}\n",
     )
     .unwrap();
     let output = check(config.to_str().unwrap());
@@ -49,7 +49,7 @@ fn check_says_what_a_psk_channel_would_run() {
             Some(0),
             "listen: unix /run/timberwolf/modem.sock\n\
              channel uhf: device default at 48000 Hz; g3ruh9600; oqpsk 1600 baud fec viterbi-k7 baseband direct; \
-             framing hdlc il2pc; ptt gpio 17\n"
+             framing hdlc il2pc; ptt gpio /dev/gpiochip0 17\n"
         ),
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)

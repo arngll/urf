@@ -406,3 +406,54 @@ fn the_loss_and_the_return_of_a_port_are_each_logged_once() {
         ]
     );
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Level {
+    High,
+    Low,
+}
+
+struct Pin(Arc<Mutex<Vec<Level>>>);
+
+impl embedded_hal::digital::ErrorType for Pin {
+    type Error = std::convert::Infallible;
+}
+
+impl OutputPin for Pin {
+    fn set_high(&mut self) -> Result<(), Self::Error> {
+        self.0.lock().unwrap().push(Level::High);
+        Ok(())
+    }
+
+    fn set_low(&mut self) -> Result<(), Self::Error> {
+        self.0.lock().unwrap().push(Level::Low);
+        Ok(())
+    }
+}
+
+#[test]
+fn a_gpio_line_is_high_while_keyed_and_low_after() {
+    let levels = Arc::new(Mutex::new(Vec::new()));
+    let mut ptt = GpioPtt { pin: Pin(levels.clone()) };
+    ptt.key().unwrap();
+    ptt.unkey().unwrap();
+    assert_eq!(*levels.lock().unwrap(), [Level::High, Level::Low]);
+}
+
+#[test]
+fn a_gpio_line_dropped_while_keyed_is_lowered() {
+    let levels = Arc::new(Mutex::new(Vec::new()));
+    let mut ptt = GpioPtt { pin: Pin(levels.clone()) };
+    ptt.key().unwrap();
+    drop(ptt);
+    assert_eq!(*levels.lock().unwrap(), [Level::High, Level::Low]);
+}
+
+#[test]
+fn a_gpio_chip_that_cannot_be_opened_is_refused_with_the_systems_reason() {
+    let refused = GpioPtt::open(Path::new("/nonexistent/gpiochip0"), 17).err().unwrap();
+    assert_eq!(
+        format!("{refused:#}"),
+        "taking line 17 of GPIO chip /nonexistent/gpiochip0: No such file or directory (os error 2)"
+    );
+}
