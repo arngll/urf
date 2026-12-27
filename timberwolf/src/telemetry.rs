@@ -272,6 +272,27 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_is_compared_with_the_latest_one_on_the_channel() {
+        let mut t = ChannelTelemetry::new();
+        t.record_arrival(100_000_000, b"first");
+        t.record_arrival(40_000_000, b"second");
+        assert_eq!(
+            t.record_arrival(130_000_000, b"third"),
+            Arrival { collided: true, since_last: Some(Duration::from_millis(30)) }
+        );
+    }
+
+    #[test]
+    fn collision_count_accumulates() {
+        let mut t = ChannelTelemetry::new();
+        t.record_arrival(0, b"a");
+        t.record_arrival(1_000_000, b"b"); // collision
+        t.record_arrival(100_000_000, b"c"); // no collision (99ms gap)
+        t.record_arrival(101_000_000, b"d"); // collision (1ms gap)
+        assert_eq!(t.collisions, 2);
+    }
+
+    #[test]
     fn percentile_empty() {
         let t = ChannelTelemetry::new();
         assert_eq!(t.inter_frame_p50_ns(), 0);
@@ -281,16 +302,18 @@ mod tests {
     }
 
     #[test]
-    fn percentile_ordering() {
+    fn percentiles_are_of_the_intervals_between_arrivals() {
         let mut t = ChannelTelemetry::new();
-        // Record frames with small sleeps to create intervals.
-        for _ in 0..10 {
-            t.record_frame(config::Framing::Hdlc, config::Modulation::Afsk1200, 0);
-            std::thread::sleep(std::time::Duration::from_micros(100));
+        let mut arrival_ns = 0;
+        t.record_arrival(arrival_ns, b"frame");
+        for interval_ms in (1..=101).rev() {
+            arrival_ns += interval_ms * 1_000_000;
+            t.record_arrival(arrival_ns, b"frame");
         }
-        assert!(t.inter_frame_p50_ns() <= t.inter_frame_p95_ns());
-        assert!(t.inter_frame_p95_ns() <= t.inter_frame_p99_ns());
-        assert!(t.inter_frame_window() > 0);
+        assert_eq!(t.inter_frame_p50_ns(), 51_000_000);
+        assert_eq!(t.inter_frame_p95_ns(), 96_000_000);
+        assert_eq!(t.inter_frame_p99_ns(), 100_000_000);
+        assert_eq!(t.inter_frame_window(), 101);
     }
 
     #[test]

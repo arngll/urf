@@ -70,50 +70,32 @@ mod tests {
 
     #[test]
     fn no_collision_with_gap() {
-        let mut det = CollisionDetector::new(50);
-
         // Two frames 100ms apart — no collision.
-        assert!(!det.record_frame(0, b"frame1"));
-        assert!(!det.record_frame(100_000_000, b"frame2"));
-        assert_eq!(det.collisions, 0);
+        let first = Frame::new(0, b"frame1");
+        let second = Frame::new(100_000_000, b"frame2");
+        assert!(!second.collided_with(&first));
     }
 
     #[test]
     fn collision_when_close() {
-        let mut det = CollisionDetector::new(50);
-
         // Two different frames 10ms apart — collision.
-        assert!(!det.record_frame(0, b"frame1"));
-        assert!(det.record_frame(10_000_000, b"frame2"));
-        assert_eq!(det.collisions, 1);
+        let first = Frame::new(0, b"frame1");
+        let second = Frame::new(10_000_000, b"frame2");
+        assert!(second.collided_with(&first));
+    }
+
+    #[test]
+    fn frames_50_ms_apart_did_not_collide() {
+        let first = Frame::new(0, b"frame1");
+        assert!(Frame::new(49_999_999, b"frame2").collided_with(&first));
+        assert!(!Frame::new(50_000_000, b"frame2").collided_with(&first));
     }
 
     #[test]
     fn no_collision_for_same_frame() {
-        let mut det = CollisionDetector::new(50);
-
         // Same frame content close together — dedup, not collision.
-        assert!(!det.record_frame(0, b"same"));
-        assert!(!det.record_frame(5_000_000, b"same"));
-        assert_eq!(det.collisions, 0);
-    }
-
-    #[test]
-    fn collision_count_accumulates() {
-        let mut det = CollisionDetector::new(50);
-
-        det.record_frame(0, b"a");
-        det.record_frame(1_000_000, b"b"); // collision
-        det.record_frame(100_000_000, b"c"); // no collision (100ms gap)
-        det.record_frame(101_000_000, b"d"); // collision (1ms gap)
-
-        assert_eq!(det.collisions, 2);
-    }
-
-    #[test]
-    fn first_frame_never_collides() {
-        let mut det = CollisionDetector::new(50);
-        assert!(!det.record_frame(0, b"first"));
-        assert_eq!(det.collisions, 0);
+        let first = Frame::new(0, b"same");
+        let second = Frame::new(5_000_000, b"same");
+        assert!(!second.collided_with(&first));
     }
 }
