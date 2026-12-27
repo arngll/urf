@@ -7510,6 +7510,13 @@ that.  NET/ROM has no DM.  The cause is worked out once, when the end is
 first heard of or asked about, and is kept: a client may write, or abort,
 before it has read of the end, and neither changes why the circuit ended.
 
+What happened is one thing, and everyone on the call is told it.  When
+packetd can start no thread for a link or for a loopback call,
+`served::thread_for` gives back what the thread was to serve, and the
+caller, the listener that it rings and whoever has joined the link since
+are all told `NoRoom`.  A peer whose request asked for the link is answered
+with DM (urf-knn.68.523).
+
 ### PID Multiplexing and Head-of-Line Blocking
 
 AX.25 PID is per-frame, not per-link.  A single connected-mode link

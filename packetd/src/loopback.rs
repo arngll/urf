@@ -34,7 +34,7 @@ use urf_protocol::ax25::Pid;
 
 use crate::listener::{Incoming, Listeners, NotTaken};
 use crate::port;
-use crate::served::{Abandoning, Decision, Held, LARGEST_PACKET, Reply};
+use crate::served::{Abandoning, Decision, Held, LARGEST_PACKET, Reply, thread_for};
 use crate::session::{
     self, Ask, Asked, Attachment, Clear, Closed, Established, Figures, Received, Request, Tuning,
 };
@@ -191,23 +191,18 @@ impl<S: Loops + Send + 'static> Ringing<S> {
     }
 
     fn start(self, called: Option<Attachment>) {
-        let (hand, handed) = crossbeam_channel::bounded::<(Self, Option<Attachment>)>(1);
-        let started = std::thread::Builder::new()
-            .name(format!("loopback {}", self.dialled))
-            .spawn(move || handed.into_iter().for_each(|(ringing, called)| ringing.run(called)));
-        match started {
-            Ok(_) => drop(hand.send((self, called))),
-            Err(why) => self.not_started(&why, called),
+        let name = format!("loopback {}", self.dialled);
+        let started = thread_for(name, (self, called), |(ringing, called)| ringing.run(called));
+        if let Err((why, (ringing, called))) = started {
+            ringing.not_started(&why, called);
         }
     }
 
     fn not_started(self, why: &std::io::Error, called: Option<Attachment>) {
         error!(dialled = %self.dialled, %why, "cannot start a thread for a loopback call");
-        self.abandoning.abandon(Closed::Normal);
-        self.caller.send_closed(Closed::NoRoom);
-        if let Some(called) = called {
-            called.send_closed(Closed::NoRoom);
-        }
+        let ended = Closed::NoRoom;
+        self.abandoning.abandon(ended);
+        std::iter::once(self.caller).chain(called).for_each(|end| end.send_closed(ended));
     }
 
     fn run(self, called: Option<Attachment>) {

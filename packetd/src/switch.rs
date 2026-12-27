@@ -37,7 +37,7 @@ use crate::heard::Arrival;
 use crate::listener::{Listeners, NotTaken, Through};
 use crate::pids::{Carries, Unlisted};
 use crate::port;
-use crate::served::Abandoning;
+use crate::served::{Abandoning, thread_for};
 use crate::session;
 use crate::sync::{AtomicBool, AtomicU64, Mutex, RwLock};
 
@@ -661,6 +661,19 @@ pub(crate) enum Served {
     Rose(crate::session::Attachment),
     Circuit(urf::ax25::wire::ClientPid, crate::session::Attachment, Option<NonZeroU16>),
     Called(crate::session::Attachment, Box<urf::ax25::codec::Addressed>, Settings<Setting>),
+}
+
+impl Served {
+    fn attachment(self) -> Option<session::Attachment> {
+        match self {
+            Self::Nobody => None,
+            Self::Session(attachment, _)
+            | Self::Router(attachment)
+            | Self::Rose(attachment)
+            | Self::Circuit(_, attachment, _)
+            | Self::Called(attachment, ..) => Some(attachment),
+        }
+    }
 }
 
 fn serving(
@@ -2512,6 +2525,23 @@ pub(crate) struct Born {
     pub(crate) served: Box<Served>,
 }
 
+impl Born {
+    fn not_started(self, why: &std::io::Error, switch: &Handle) {
+        let Self { registered, key, inbox, link_params, origin, served } = self;
+        tracing::error!(
+            remote = %key.remote, local = %key.local, %why, "cannot start a thread for a link"
+        );
+        for frame in inbox.frames.try_iter() {
+            switch.refuse_along(Heard { key, mode: link_params.mode, frame }, &origin.route);
+        }
+        drop(registered);
+        std::iter::once(*served)
+            .chain(inbox.attach.try_iter())
+            .filter_map(Served::attachment)
+            .for_each(|attachment| attachment.send_closed(session::Closed::NoRoom));
+    }
+}
+
 /// The link threads management has spawned, by link, with the port
 /// each serves.
 #[derive(Default)]
@@ -2523,10 +2553,10 @@ impl Links for LinkThreads {
         let key = born.key;
         let port_name = switch.port_name(key.port).unwrap_or(crate::port::Name::numbered(key.port));
         let thread_name = format!("link-{}-{}-{}", key.port, key.remote, key.local);
-        let spawned = std::thread::Builder::new().name(thread_name).spawn(move || {
+        let started = thread_for(thread_name, (born, switch), |(born, switch)| {
             crate::link_thread::LinkThread::build(born, switch, Instant::now()).run();
         });
-        match spawned {
+        match started {
             Ok(jh) => {
                 tracing::info!(
                     port = %port_name, remote = %key.remote, local = %key.local,
@@ -2534,9 +2564,7 @@ impl Links for LinkThreads {
                 );
                 self.0.insert(key, (port_name, jh));
             }
-            Err(e) => {
-                tracing::error!(error = %e, "failed to spawn link thread");
-            }
+            Err((why, (born, switch))) => born.not_started(&why, &switch),
         }
     }
 

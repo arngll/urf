@@ -593,6 +593,26 @@ pub(crate) fn spawn<H, T: Send + 'static>(
     Ok((handle, thread))
 }
 
+pub(crate) fn thread_for<T: Send + 'static>(
+    name: String,
+    served: T,
+    run: impl FnOnce(T) + Send + 'static,
+) -> Result<std::thread::JoinHandle<()>, (std::io::Error, T)> {
+    let (hand, handed) = crossbeam_channel::bounded(1);
+    let started = std::thread::Builder::new().name(name).spawn(move || {
+        if let Ok(served) = handed.recv() {
+            run(served);
+        }
+    });
+    match started {
+        Ok(thread) => {
+            let _ = hand.send(served);
+            Ok(thread)
+        }
+        Err(why) => Err((why, served)),
+    }
+}
+
 pub(crate) async fn ask<C, T>(
     commands: &crossbeam_channel::Sender<C>,
     command: impl FnOnce(tokio::sync::oneshot::Sender<T>) -> C,
