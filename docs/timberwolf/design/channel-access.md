@@ -85,6 +85,29 @@ design](qpsk-iq-modem.md)).  For IEEE 802.15.4 it is the zero octet,
 which is that standard's preamble symbol (IEEE Std 802.15.4-2003
 6.3.1.1).
 
+## How frames reach the queue
+
+A client sends its frames on the request stream of the `Transmit` call
+(`api/modem/proto/modem.proto`).  timberwolf puts each one in the queue of
+its channel's TX thread as it arrives, without waiting for the frames before
+it to be played, so frames that a client sends together can go out in one
+burst.  timberwolf answers a frame on the response stream once the radio has
+unkeyed after the burst that carried it, or when it refuses the frame.  The
+answers come in the order of the frames, so neither needs a number.  A
+refused frame, such as one for a channel that does not exist or one that is
+too long, is answered in its place, and the stream goes on.
+
+The frames of a window arrive one after another.  When the channel is
+already clear and the TX thread wins its first draw, it may modulate the
+burst before the second frame has arrived.  The first frame then goes out
+alone, and the others wait for the next burst.
+
+timberwolf reads no more of a stream while 256 of its frames are unanswered
+(`QUEUED_PER_STREAM` in `timberwolf/src/service.rs`), so that a client that
+never stops sending cannot fill timberwolf's memory.  When a stream ends
+early, the frames that timberwolf has read from it are still sent, and their
+results are discarded.
+
 ## The times a channel may set
 
 timberwolf refuses to start with a time that could not work, and the

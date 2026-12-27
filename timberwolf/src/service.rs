@@ -8,11 +8,12 @@ use crate::tx::{TxRequest, TxResult};
 use std::pin::Pin;
 use std::sync::Arc;
 
+use futures::TryStreamExt;
 use modem_api::modem_server::Modem;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
-use tonic::{Request, Response, Status};
+use tonic::{Request, Response, Status, Streaming};
 
 /// Converts a broadcast receiver into a gRPC stream.  If the client lags,
 /// the items it missed are dropped.
@@ -29,6 +30,11 @@ fn broadcast_to_stream<T: Clone + Send + 'static>(
         }
     })
 }
+
+const QUEUED_PER_STREAM: usize = 256;
+
+type Answers = Pin<Box<dyn Stream<Item = Result<modem_api::TransmitResponse, Status>> + Send>>;
+
 /// The gRPC service implementation.
 pub struct ModemService {
     frame_tx: broadcast::Sender<modem_api::Frame>,
@@ -39,6 +45,65 @@ impl ModemService {
     pub fn new(frame_tx: broadcast::Sender<modem_api::Frame>, channels: Arc<ChannelMap>) -> Self {
         Self { frame_tx, channels }
     }
+
+    pub(crate) fn answers(
+        &self,
+        requests: impl Stream<Item = Result<modem_api::TransmitRequest, Status>> + Send + 'static,
+    ) -> Answers {
+        let channels = Arc::clone(&self.channels);
+        let answers = requests
+            .map_ok(move |request| answer(queue(&channels, request)))
+            .try_buffered(QUEUED_PER_STREAM);
+        Box::pin(answers)
+    }
+}
+
+fn queue(
+    channels: &ChannelMap,
+    request: modem_api::TransmitRequest,
+) -> Result<oneshot::Receiver<TxResult>, String> {
+    let handle = channels
+        .get(&request.channel)
+        .ok_or_else(|| format!("unknown channel: '{}'", request.channel))?;
+
+    let modulation = match modem_api::Modulation::try_from(request.modulation) {
+        Ok(modem_api::Modulation::Afsk1200) => config::Modulation::Afsk1200,
+        Ok(modem_api::Modulation::G3ruh9600) => config::Modulation::G3ruh9600,
+        Ok(modem_api::Modulation::Qpsk) => config::Modulation::Qpsk,
+        Ok(modem_api::Modulation::Oqpsk) => config::Modulation::Oqpsk,
+        _ => return Err("unknown modulation".into()),
+    };
+
+    let framing = match modem_api::Framing::try_from(request.framing) {
+        Ok(modem_api::Framing::Hdlc) => config::Framing::Hdlc,
+        Ok(modem_api::Framing::Fx25) => config::Framing::Fx25,
+        Ok(modem_api::Framing::Il2p) => config::Framing::Il2p(config::TrailingCrc::Absent),
+        Ok(modem_api::Framing::Il2pc) => config::Framing::Il2p(config::TrailingCrc::Present),
+        Ok(modem_api::Framing::Ieee802154) => config::Framing::Ieee802154,
+        _ => return Err("unknown framing".into()),
+    };
+
+    let (reply, result) = oneshot::channel();
+    handle
+        .tx_sender
+        .send(TxRequest { payload: request.payload, framing, modulation, reply })
+        .map_err(|_| "channel processing thread not running")?;
+    Ok(result)
+}
+
+async fn answer(
+    queued: Result<oneshot::Receiver<TxResult>, String>,
+) -> Result<modem_api::TransmitResponse, Status> {
+    let result = match queued {
+        Ok(result) => result
+            .await
+            .unwrap_or_else(|_| TxResult::Error("processing thread dropped reply".into())),
+        Err(refusal) => TxResult::Error(refusal),
+    };
+    Ok(match result {
+        TxResult::Accepted => modem_api::TransmitResponse { accepted: true, error: String::new() },
+        TxResult::Error(error) => modem_api::TransmitResponse { accepted: false, error },
+    })
 }
 
 #[tonic::async_trait]
@@ -54,71 +119,13 @@ impl Modem for ModemService {
         Ok(Response::new(Box::pin(stream)))
     }
 
+    type TransmitStream = Answers;
+
     async fn transmit(
         &self,
-        req: Request<modem_api::TransmitRequest>,
-    ) -> Result<Response<modem_api::TransmitResponse>, Status> {
-        let inner = req.into_inner();
-
-        let channel = &inner.channel;
-        let Some(handle) = self.channels.get(channel) else {
-            return Ok(Response::new(modem_api::TransmitResponse {
-                accepted: false,
-                error: format!("unknown channel: '{}'", channel),
-            }));
-        };
-
-        let modulation = match modem_api::Modulation::try_from(inner.modulation) {
-            Ok(modem_api::Modulation::Afsk1200) => config::Modulation::Afsk1200,
-            Ok(modem_api::Modulation::G3ruh9600) => config::Modulation::G3ruh9600,
-            Ok(modem_api::Modulation::Qpsk) => config::Modulation::Qpsk,
-            Ok(modem_api::Modulation::Oqpsk) => config::Modulation::Oqpsk,
-            _ => {
-                return Ok(Response::new(modem_api::TransmitResponse {
-                    accepted: false,
-                    error: "unknown modulation".into(),
-                }));
-            }
-        };
-
-        let framing = match modem_api::Framing::try_from(inner.framing) {
-            Ok(modem_api::Framing::Hdlc) => config::Framing::Hdlc,
-            Ok(modem_api::Framing::Fx25) => config::Framing::Fx25,
-            Ok(modem_api::Framing::Il2p) => config::Framing::Il2p(config::TrailingCrc::Absent),
-            Ok(modem_api::Framing::Il2pc) => config::Framing::Il2p(config::TrailingCrc::Present),
-            Ok(modem_api::Framing::Ieee802154) => config::Framing::Ieee802154,
-            _ => {
-                return Ok(Response::new(modem_api::TransmitResponse {
-                    accepted: false,
-                    error: "unknown framing".into(),
-                }));
-            }
-        };
-
-        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
-
-        let tx_req = TxRequest { payload: inner.payload, framing, modulation, reply: reply_tx };
-
-        if handle.tx_sender.send(tx_req).is_err() {
-            return Ok(Response::new(modem_api::TransmitResponse {
-                accepted: false,
-                error: "channel processing thread not running".into(),
-            }));
-        }
-
-        match reply_rx.await {
-            Ok(TxResult::Accepted) => Ok(Response::new(modem_api::TransmitResponse {
-                accepted: true,
-                error: String::new(),
-            })),
-            Ok(TxResult::Error(e)) => {
-                Ok(Response::new(modem_api::TransmitResponse { accepted: false, error: e }))
-            }
-            Err(_) => Ok(Response::new(modem_api::TransmitResponse {
-                accepted: false,
-                error: "processing thread dropped reply".into(),
-            })),
-        }
+        req: Request<Streaming<modem_api::TransmitRequest>>,
+    ) -> Result<Response<Self::TransmitStream>, Status> {
+        Ok(Response::new(self.answers(req.into_inner())))
     }
 
     async fn get_channel_stats(

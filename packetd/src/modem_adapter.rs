@@ -14,6 +14,7 @@ use urf::packet::link::Mode;
 use urf::retry::Backoff;
 
 use crossbeam_channel::Sender;
+use tokio_stream::wrappers::ReceiverStream;
 use tracing::{error, info, warn};
 
 /// Channel capacity for per-port frame queues.
@@ -395,77 +396,134 @@ async fn dcd_watch_loop(
     .await;
 }
 
-/// Maximum attempts to transmit a single frame before dropping it.
+/// Maximum attempts to open a stream for a frame before dropping it.
 const MAX_TRANSMIT_ATTEMPTS: u32 = 5;
+
+const MAX_UNANSWERED: usize = 64;
+
+struct TransmitStream<'a> {
+    channel: &'a str,
+    frames: Option<tokio::sync::mpsc::Sender<modem_api::TransmitRequest>>,
+    results: tonic::Streaming<modem_api::TransmitResponse>,
+    unanswered: usize,
+}
+
+impl<'a> TransmitStream<'a> {
+    async fn open(
+        client: &mut modem_api::modem_client::ModemClient<tonic::transport::Channel>,
+        channel: &'a str,
+    ) -> Result<Self, tonic::Status> {
+        let (frames, handed_over) = tokio::sync::mpsc::channel(MAX_UNANSWERED);
+        let results = client.transmit(ReceiverStream::new(handed_over)).await?.into_inner();
+        Ok(Self { channel, frames: Some(frames), results, unanswered: 0 })
+    }
+
+    async fn carry(
+        mut self,
+        first: TransmitRequest,
+        rx: &mut tokio::sync::mpsc::Receiver<TransmitRequest>,
+    ) {
+        self.hand_over(first);
+        loop {
+            let takes_another = self.frames.is_some() && self.unanswered < MAX_UNANSWERED;
+            tokio::select! {
+                biased;
+                result = self.results.message() => match result {
+                    Ok(Some(result)) => self.answered(&result),
+                    Ok(None) => break,
+                    Err(error) => {
+                        crate::metrics::record_grpc_error("transmit_stream");
+                        warn!(channel = %self.channel, %error, "transmit stream error");
+                        break;
+                    }
+                },
+                request = rx.recv(), if takes_another => match request {
+                    Some(request) => self.hand_over(request),
+                    None => self.frames = None,
+                },
+            }
+        }
+        if self.unanswered > 0 {
+            warn!(
+                channel = %self.channel,
+                frames = self.unanswered,
+                "transmit stream ended before the modem answered every frame"
+            );
+        }
+        for _ in 0..self.unanswered {
+            crate::metrics::record_frame_dropped("transmit_unanswered");
+        }
+    }
+
+    fn hand_over(&mut self, request: TransmitRequest) {
+        let request = modem_api::TransmitRequest {
+            channel: self.channel.to_owned(),
+            modulation: request.modulation as i32,
+            framing: request.framing as i32,
+            payload: request.payload,
+        };
+        self.unanswered += 1;
+        if let Some(frames) = &self.frames {
+            let _ = frames.try_send(request);
+        }
+    }
+
+    fn answered(&mut self, result: &modem_api::TransmitResponse) {
+        self.unanswered = self.unanswered.saturating_sub(1);
+        if !result.accepted {
+            warn!(channel = %self.channel, error = result.error, "transmit rejected by modem");
+        }
+    }
+}
 
 /// Read transmit requests from a port's outbound channel and send via gRPC.
 ///
 /// On consecutive failures, backs off briefly to avoid log spam and
 /// give the connection time to recover.  The tonic Channel handles
-/// underlying reconnection for unary RPCs.  Each frame is retried up
-/// to `MAX_TRANSMIT_ATTEMPTS` times before being dropped.
+/// underlying reconnection.  A stream is tried up to
+/// `MAX_TRANSMIT_ATTEMPTS` times for a frame before the frame is
+/// dropped.
 async fn transmit_loop(
     mut client: modem_api::modem_client::ModemClient<tonic::transport::Channel>,
     channel_name: String,
     mut rx: tokio::sync::mpsc::Receiver<TransmitRequest>,
 ) {
-    let mut backoff = retrying(Duration::from_secs(5));
-
-    while let Some(req) = rx.recv().await {
-        // Build the gRPC request once; a retry clones it, and the
-        // payload it shares is a reference count.
-        let grpc_req = modem_api::TransmitRequest {
-            channel: channel_name.clone(),
-            modulation: req.modulation as i32,
-            framing: req.framing as i32,
-            payload: req.payload,
-        };
-
-        let mut attempts = 0u32;
-        loop {
-            attempts += 1;
-
-            match client.transmit(grpc_req.clone()).await {
-                Ok(resp) => {
-                    backoff.reset();
-                    let resp = resp.into_inner();
-                    if !resp.accepted {
-                        warn!(
-                            channel = %channel_name,
-                            error = resp.error,
-                            "transmit rejected by modem"
-                        );
-                    }
-                    break;
-                }
-                Err(e) => {
-                    crate::metrics::record_grpc_error("transmit");
-                    if attempts >= MAX_TRANSMIT_ATTEMPTS {
-                        error!(
-                            channel = %channel_name,
-                            error = %e,
-                            attempts,
-                            "transmit failed — frame dropped after max retries"
-                        );
-                        crate::metrics::record_frame_dropped("transmit_retries_exhausted");
-                        // Start fresh for the next frame.
-                        backoff.reset();
-                        break;
-                    }
-                    warn!(
-                        channel = %channel_name,
-                        error = %e,
-                        attempts,
-                        max = MAX_TRANSMIT_ATTEMPTS,
-                        "transmit RPC failed — retrying"
-                    );
-                    let delay = backoff.wait();
-                    tokio::time::sleep(delay).await;
-                }
-            }
+    while let Some(request) = rx.recv().await {
+        if let Some(stream) = open_transmit_stream(&mut client, &channel_name).await {
+            stream.carry(request, &mut rx).await;
+        } else {
+            crate::metrics::record_frame_dropped("transmit_retries_exhausted");
         }
     }
     // Sender dropped — port is shutting down.
+}
+
+async fn open_transmit_stream<'a>(
+    client: &mut modem_api::modem_client::ModemClient<tonic::transport::Channel>,
+    channel: &'a str,
+) -> Option<TransmitStream<'a>> {
+    let mut backoff = retrying(Duration::from_secs(5));
+    let mut attempts = 0;
+    loop {
+        attempts += 1;
+        let error = match TransmitStream::open(client, channel).await {
+            Ok(stream) => return Some(stream),
+            Err(error) => error,
+        };
+        crate::metrics::record_grpc_error("transmit_stream_open");
+        if attempts >= MAX_TRANSMIT_ATTEMPTS {
+            error!(%channel, %error, attempts, "no transmit stream — frame dropped after max retries");
+            return None;
+        }
+        warn!(
+            %channel,
+            %error,
+            attempts,
+            max = MAX_TRANSMIT_ATTEMPTS,
+            "failed to open transmit stream — retrying"
+        );
+        tokio::time::sleep(backoff.wait()).await;
+    }
 }
 
 // ---------------------------------------------------------------------------

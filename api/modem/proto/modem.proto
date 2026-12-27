@@ -9,8 +9,8 @@ service Modem {
   // Subscribe to decoded frames as they arrive.
   rpc ReceiveFrames (ReceiveRequest) returns (stream Frame);
 
-  // Transmit a frame.
-  rpc Transmit (TransmitRequest) returns (TransmitResponse);
+  // Transmit frames.
+  rpc Transmit (stream TransmitRequest) returns (stream TransmitResponse);
 
   // Query per-channel statistics.
   rpc GetChannelStats (ChannelStatsRequest) returns (ChannelStatsResponse);

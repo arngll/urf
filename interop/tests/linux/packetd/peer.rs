@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use modem_api::modem_client::ModemClient;
-use modem_api::{Framing, Modulation, ReceiveRequest, TransmitRequest};
+use modem_api::{Framing, Modulation, ReceiveRequest, TransmitRequest, TransmitResponse};
 use tokio::sync::mpsc;
-use tonic::transport::Channel;
+use tonic::Streaming;
 use urf::ax25::codec::{Frame, Unnumbered};
 use urf::station;
 use urf_protocol::ax25::{
@@ -21,7 +21,8 @@ const ANSWER: Duration = Duration::from_secs(3);
 const HEARD: Duration = Duration::from_secs(30);
 
 pub struct Peer {
-    modem: ModemClient<Channel>,
+    transmitting: mpsc::Sender<TransmitRequest>,
+    results: Streaming<TransmitResponse>,
     channel: String,
     local: station::Id,
     remote: station::Id,
@@ -38,6 +39,9 @@ impl Peer {
         let mut client = ModemClient::connect(modem.url()).await.expect("the modem answers");
         let mut received =
             client.receive_frames(ReceiveRequest {}).await.expect("frames").into_inner();
+        let (transmitting, mut requests) = mpsc::channel(1);
+        let requests = futures_util::stream::poll_fn(move |cx| requests.poll_recv(cx));
+        let results = client.transmit(requests).await.expect("a transmit stream").into_inner();
         let (forward, frames) = mpsc::channel(64);
         let listened = channel.to_owned();
         tokio::spawn(async move {
@@ -54,7 +58,8 @@ impl Peer {
             }
         });
         Self {
-            modem: client,
+            transmitting,
+            results,
             channel: channel.to_owned(),
             local,
             remote,
@@ -72,8 +77,10 @@ impl Peer {
             framing: Framing::Hdlc.into(),
             payload: frame.encode(),
         };
-        let sent = self.modem.transmit(request).await.expect("the modem takes the frame");
-        assert!(sent.get_ref().accepted, "the modem refused a frame: {}", sent.get_ref().error);
+        self.transmitting.send(request).await.expect("the modem takes the frame");
+        let answer = self.results.message().await.expect("the modem answers the frame");
+        let sent = answer.expect("the transmit stream goes on");
+        assert!(sent.accepted, "the modem refused a frame: {}", sent.error);
     }
 
     async fn answer(&mut self, kind: Unnumbered) {

@@ -58,7 +58,7 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_stream::{Stream, StreamExt};
 use tokio_util::codec::FramedRead;
-use tonic::{Request, Response, Status};
+use tonic::{Request, Response, Status, Streaming};
 use urf::kiss::{Delimited, FEND, fended, longest_escaped, unescaped};
 
 pub use modem_api as modem;
@@ -645,6 +645,16 @@ impl Axinetd {
         }
         Err(refusal.unwrap_or_else(|| "the channel has no address to send to".to_owned()))
     }
+
+    async fn transmit_frame(&self, request: modem::TransmitRequest) -> modem::TransmitResponse {
+        let Some(channel) = self.channels.get(&request.channel) else {
+            return refused(unknown_channel(&request.channel));
+        };
+        match self.send_on(channel, &request.payload).await {
+            Ok(()) => accepted(),
+            Err(error) => refused(error),
+        }
+    }
 }
 
 /// A TCP channel's connection, made or taken again whenever it is
@@ -717,33 +727,36 @@ async fn serve(
     }
 }
 
+struct Service(Arc<Axinetd>);
+
 #[tonic::async_trait]
-impl Modem for Axinetd {
+impl Modem for Service {
     type ReceiveFramesStream = Pin<Box<dyn Stream<Item = Result<modem::Frame, Status>> + Send>>;
 
     async fn receive_frames(
         &self,
         _: Request<modem::ReceiveRequest>,
     ) -> Result<Response<Self::ReceiveFramesStream>, Status> {
-        let mut subscriptions = self.channels.values().map(|c| c.reception.received.subscribe());
+        let mut subscriptions = self.0.channels.values().map(|c| c.reception.received.subscribe());
         // At least one channel, by construction: a peer is required.
         let first = subscriptions.next().expect("a peer is required");
         let stream = every_channel(first, subscriptions).map(Ok);
         Ok(Response::new(Box::pin(stream)))
     }
 
+    type TransmitStream =
+        Pin<Box<dyn Stream<Item = Result<modem::TransmitResponse, Status>> + Send>>;
+
     async fn transmit(
         &self,
-        request: Request<modem::TransmitRequest>,
-    ) -> Result<Response<modem::TransmitResponse>, Status> {
-        let request = request.into_inner();
-        let Some(channel) = self.channels.get(&request.channel) else {
-            return Ok(refused(unknown_channel(&request.channel)));
-        };
-        match self.send_on(channel, &request.payload).await {
-            Ok(()) => Ok(accepted()),
-            Err(error) => Ok(refused(error)),
-        }
+        request: Request<Streaming<modem::TransmitRequest>>,
+    ) -> Result<Response<Self::TransmitStream>, Status> {
+        let axinetd = Arc::clone(&self.0);
+        let results = request.into_inner().then(move |request| {
+            let axinetd = Arc::clone(&axinetd);
+            async move { Ok(axinetd.transmit_frame(request?).await) }
+        });
+        Ok(Response::new(Box::pin(results)))
     }
 
     type WatchDcdStream = Pin<Box<dyn Stream<Item = Result<modem::DcdEvent, Status>> + Send>>;
@@ -753,7 +766,7 @@ impl Modem for Axinetd {
         request: Request<modem::DcdRequest>,
     ) -> Result<Response<Self::WatchDcdStream>, Status> {
         let channel = request.into_inner().channel;
-        if !self.channels.contains_key(&channel) {
+        if !self.0.channels.contains_key(&channel) {
             return Err(no_channel(&channel));
         }
         // No carrier on the Internet: say so once and stay silent.
@@ -767,7 +780,7 @@ impl Modem for Axinetd {
         request: Request<modem::DcdRequest>,
     ) -> Result<Response<modem::DcdEvent>, Status> {
         let channel = request.into_inner().channel;
-        if !self.channels.contains_key(&channel) {
+        if !self.0.channels.contains_key(&channel) {
             return Err(no_channel(&channel));
         }
         Ok(Response::new(carrier_event(&channel, false)))
@@ -777,7 +790,7 @@ impl Modem for Axinetd {
         &self,
         _: Request<modem::ListChannelsRequest>,
     ) -> Result<Response<modem::ListChannelsResponse>, Status> {
-        Ok(modems::channel_list(self.channels.keys().cloned(), "udp"))
+        Ok(modems::channel_list(self.0.channels.keys().cloned(), "udp"))
     }
 
     async fn get_channel_stats(
@@ -808,7 +821,7 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("axinetd is receiving on {}", socket.local_addr()?);
     }
     let listeners = axinetd.listeners.clone();
-    let modem = ModemServer::from_arc(axinetd);
+    let modem = ModemServer::new(Service(axinetd));
     let port_file = args.port_file.as_deref();
     tokio::select! {
         served = modems::serve("axinetd", &config.listen, modem, listeners, port_file) => served,

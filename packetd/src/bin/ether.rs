@@ -45,7 +45,7 @@ use std::time::Duration;
 use clap::Parser;
 use tokio::sync::{broadcast, watch};
 use tokio_stream::{Stream, StreamExt};
-use tonic::{Request, Response, Status};
+use tonic::{Request, Response, Status, Streaming};
 
 pub use modem_api as modem;
 
@@ -328,6 +328,7 @@ impl Channels {
     }
 }
 
+#[derive(Clone)]
 struct Ether {
     channels: std::sync::Arc<Channels>,
     seed: u64,
@@ -364,38 +365,17 @@ impl Ether {
             }
         });
     }
-}
 
-#[tonic::async_trait]
-impl Modem for Ether {
-    type ReceiveFramesStream = Pin<Box<dyn Stream<Item = Result<modem::Frame, Status>> + Send>>;
-
-    async fn receive_frames(
+    fn transmit_from(
         &self,
-        request: Request<modem::ReceiveRequest>,
-    ) -> Result<Response<Self::ReceiveFramesStream>, Status> {
-        // One stream delivers every channel, as the real modem does;
-        // each frame says which channel it came off.  What this
-        // connection transmitted itself is not delivered back to it.
-        let own = connection_of(&request)?;
-        let mut subscriptions = self.channels.by_name.values().map(|c| c.listeners.subscribe());
-        let first = subscriptions.next().expect("at least one channel");
-        let stream = every_channel(first, subscriptions)
-            .filter_map(move |OnAir { from, frame }| (from != own).then_some(Ok(frame)));
-        Ok(Response::new(Box::pin(stream)))
-    }
-
-    async fn transmit(
-        &self,
-        request: Request<modem::TransmitRequest>,
-    ) -> Result<Response<modem::TransmitResponse>, Status> {
-        let from = connection_of(&request)?;
-        let request = request.into_inner();
+        from: Connection,
+        request: modem::TransmitRequest,
+    ) -> modem::TransmitResponse {
         let Ok(channel) = self.channel(&request.channel) else {
-            return Ok(refused(unknown_channel(&request.channel)));
+            return refused(unknown_channel(&request.channel));
         };
         // The air took it either way; what it does with it is below.
-        let accepted = Ok(accepted());
+        let accepted = accepted();
         let nth = channel.transmitted.fetch_add(1, Ordering::Relaxed);
         if channel.air.lost(self.seed, channel.index, nth) {
             tracing::debug!(
@@ -436,6 +416,40 @@ impl Modem for Ether {
             self.deliver_after(channel, on_air.clone(), wait);
         }
         accepted
+    }
+}
+
+#[tonic::async_trait]
+impl Modem for Ether {
+    type ReceiveFramesStream = Pin<Box<dyn Stream<Item = Result<modem::Frame, Status>> + Send>>;
+
+    async fn receive_frames(
+        &self,
+        request: Request<modem::ReceiveRequest>,
+    ) -> Result<Response<Self::ReceiveFramesStream>, Status> {
+        // One stream delivers every channel, as the real modem does;
+        // each frame says which channel it came off.  What this
+        // connection transmitted itself is not delivered back to it.
+        let own = connection_of(&request)?;
+        let mut subscriptions = self.channels.by_name.values().map(|c| c.listeners.subscribe());
+        let first = subscriptions.next().expect("at least one channel");
+        let stream = every_channel(first, subscriptions)
+            .filter_map(move |OnAir { from, frame }| (from != own).then_some(Ok(frame)));
+        Ok(Response::new(Box::pin(stream)))
+    }
+
+    type TransmitStream =
+        Pin<Box<dyn Stream<Item = Result<modem::TransmitResponse, Status>> + Send>>;
+
+    async fn transmit(
+        &self,
+        request: Request<Streaming<modem::TransmitRequest>>,
+    ) -> Result<Response<Self::TransmitStream>, Status> {
+        let from = connection_of(&request)?;
+        let ether = self.clone();
+        let results =
+            request.into_inner().map(move |request| Ok(ether.transmit_from(from, request?)));
+        Ok(Response::new(Box::pin(results)))
     }
 
     type WatchDcdStream = Pin<Box<dyn Stream<Item = Result<modem::DcdEvent, Status>> + Send>>;

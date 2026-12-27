@@ -3829,16 +3829,41 @@ the table, and for each modem:
   frame, with the modulation and framing it was heard with, to the
   port's `crossbeam::channel::Sender` by the frame's `channel`.
 - One `WatchDcd` stream per port, on its channel.
-- Each port thread holds a `crossbeam::channel::Sender` for outbound
-  frames.  A dedicated tokio task per port drains these channels and
-  calls the `Transmit` RPC with the port's channel name and the
-  modulation and framing the port chose for the frame.
+- Each port thread holds the `tokio::sync::mpsc::Sender` of a queue of
+  outbound frames.  A dedicated tokio task per port takes them from the
+  queue and sends them on the port's own `Transmit` stream, each with the
+  port's channel name and the modulation and framing the port chose for
+  it.  The task does not wait for the modem to answer one frame before
+  it sends the next, so the modem can send a window of I frames in one
+  transmission.
+
+The modem answers each frame when it has sent or refused it, in the order
+of the frames.  A refusal is logged, and nothing else in packetd depends
+on the answer: T1 runs from when the link thread sends the frame.  Each
+port has a stream of its own because the answers are in order, so on a
+shared stream a frame for a clear channel would be answered only after
+the frames ahead of it for a busy one.
+
+At most 64 frames of a port are unanswered at a time (`MAX_UNANSWERED`).
+The limit is packetd's because a frame that has gone to the modem waits
+where packetd cannot see it.  Further frames wait in the port's queue, and
+when that is full the port drops a frame and logs it.  The flow control of
+the stream would not do instead, since it counts octets and lets thousands
+of short frames through before it stops the sender.
 
 Reconnection is per modem: each receive stream reconnects with its
 own backoff, so one modem going away does not touch the others.  A
 modem not there yet when packetd starts is one that has gone away:
 its client dials lazily, the daemon serves NOT_SERVING, and its
 ports carry frames once its stream opens (ukza-831.125).
+
+A port opens its `Transmit` stream when it has a frame to send and none is
+open.  If the stream cannot be opened after five tries, the frame is
+dropped and the next one is tried.  When a stream ends, the frames that
+the modem has not answered are counted as dropped and are not sent again.
+packetd cannot tell which of them went out, and a UI frame sent twice
+would be received twice, while a link recovers a lost I frame itself.  The
+frames still in the port's queue go on the next stream.
 
 No async types leak into port threads or protocol logic.  The
 adapter and the `packet.v1` server (`v1`) are the two async
@@ -4614,7 +4639,7 @@ call is placed from an address, and when the identity changes.
                          └────────┬─────────────┘
                                   │
                     ReceiveFrames (single stream, all channels)
-                           Transmit (per frame, specifies channel)
+                           Transmit (stream per port, frames name the channel)
                                   │
                          ┌────────┴─────────────┐
                          │   modem.rs (tokio)    │
