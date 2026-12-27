@@ -183,6 +183,7 @@ mod tests {
     use super::*;
     use crate::session::Proven;
     use crate::test_util::OnePacketEvery;
+    use bstr::BString;
     use bytes::Bytes;
     use messagesd::test_util::{Served, make_places_unreadable, served, served_in};
     use tokio::sync::{mpsc, oneshot};
@@ -259,7 +260,7 @@ mod tests {
         messagesd: Served,
         answer: Vec<u8>,
         told: Action,
-        said: String,
+        said: BString,
     }
 
     async fn next_write(wire: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> Vec<u8> {
@@ -312,7 +313,7 @@ mod tests {
             answer = next_write(&mut wire).await;
             sender.receive_bytes(&answer);
         };
-        let said = String::from_utf8(next_write(&mut wire).await).unwrap();
+        let said = BString::from(next_write(&mut wire).await);
         assert_eq!(receiving.await.unwrap(), Some(Leave::Back));
         Uploaded { messagesd, answer, told, said }
     }
@@ -327,6 +328,23 @@ mod tests {
         assert_eq!(upload.said, "*** DIDADIT: stored notes.txt as message /VK2DOT/SENT/1");
         let stored = upload.messagesd.stores.messages.read_body(message::Id(1)).unwrap();
         assert_eq!(stored, "notes");
+    }
+
+    #[tokio::test]
+    async fn an_upload_whose_name_is_not_utf_8_keeps_the_octets_of_its_name() {
+        let info = urf_forward::didadit::block::decode_info(
+            b"FILENAME=Gr\xFC\xDFe.txt\rFILESIZE=5\r\
+              FILEMD5=4358b5009c67d0e31d7fbf1663fcd3bf\rVERSION=1\r",
+        );
+        let upload = upload_announced(served(), info.unwrap()).await;
+        assert_eq!(upload.told, Action::Complete);
+        assert_eq!(
+            upload.said,
+            &b"*** DIDADIT: stored Gr\xFC\xDFe.txt as message /VK2DOT/SENT/1"[..]
+        );
+        let headers = upload.messagesd.stores.messages.all_headers().unwrap();
+        let [header] = &headers[..] else { panic!("{headers:?}") };
+        assert_eq!(header.subject.as_bstr(), &b"Gr\xFC\xDFe.txt"[..]);
     }
 
     #[tokio::test]

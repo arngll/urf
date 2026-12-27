@@ -578,6 +578,20 @@ mod tests {
         assert!(matches!(decode_info(payload), Err(BlockError::MissingField("FILEMD5"))));
     }
 
+    #[test]
+    fn a_file_name_that_is_not_utf_8_is_read_and_written_as_its_octets() {
+        let payload = b"FILENAME=Gr\xFC\xDFe.txt\rFILESIZE=0\rFILEMD5=d41d8cd98f00b204e9800998ecf8427e\rVERSION=1\r";
+        assert_eq!(encode_info(&decode_info(payload).unwrap()).payload, payload);
+    }
+
+    #[test]
+    fn a_number_that_is_not_utf_8_is_an_invalid_value_of_its_field() {
+        let info =
+            b"FILENAME=x\rFILESIZE=\xB2\rFILEMD5=d41d8cd98f00b204e9800998ecf8427e\rVERSION=1\r";
+        assert!(matches!(decode_info(info), Err(BlockError::InvalidField("FILESIZE"))));
+        assert!(matches!(decode_start(b"OFFSET=\xB2\r"), Err(BlockError::InvalidField("OFFSET"))));
+    }
+
     // -- START encode/decode --
 
     #[test]

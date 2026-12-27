@@ -1377,6 +1377,30 @@ fn didadit_fs_accept_starts_sender() {
 }
 
 #[test]
+fn a_bid_that_is_not_utf_8_names_the_file_by_its_octets() {
+    let mut entry = crate::test_util::tx_entry(1, "BID1", "VK2DOT", b"Hello");
+    entry.proposal.header.bid = message::Bid::new(b"1_M\xDCLLER").unwrap();
+    let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
+    let (_, next) = greeted(session, DIDADIT_SID);
+    let (actions, next) = step_line(expect_line(next), "FS +");
+    let Transition::Binary(mut sending) = next else { panic!("expected Binary phase") };
+    let mut heard = collect_sends(&actions);
+    let mut receiver = DidaditSession::new_receiver(5);
+    receiver.on_connected();
+    while !heard.windows(9).any(|window| window == b"FILENAME=") {
+        receiver.receive_bytes(&heard);
+        let mut answer = collect_sends_didadit(&receiver.drain_actions());
+        assert!(!answer.is_empty(), "no INFO was sent");
+        let (actions, next) = sending.process_data(&mut answer);
+        let Transition::Binary(phase) = next else { panic!("expected Binary phase") };
+        sending = phase;
+        heard = collect_sends(&actions);
+    }
+    let name = b"FILENAME=1_M\xDCLLER\r";
+    assert!(heard.windows(name.len()).any(|window| window == name), "{}", heard.escape_ascii());
+}
+
+#[test]
 fn didadit_send_reject_skip() {
     let e1 = crate::test_util::tx_entry(1, "BID1", "VK2DOT", b"msg1");
     let e2 = crate::test_util::tx_entry(2, "BID2", "W1AW", b"msg2");
