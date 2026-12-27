@@ -1011,9 +1011,7 @@ impl LinkThread {
             || self.link.connected().is_some_and(|link| link.next_rx_pid().is_some())
     }
 
-    /// Act on what woke the link.  False when the link is finished
-    /// with: its frame channel or its session let go.
-    fn on_asked(&mut self, woke: Woke) -> bool {
+    fn on_asked(&mut self, woke: Woke) {
         match woke {
             Woke::Session(Ok(request)) => self.handle_request(request, Writer::Text),
             Woke::Owner(owner, Ok(session::Request::Disconnect(_))) => self.uses(owner, false),
@@ -1025,12 +1023,15 @@ impl LinkThread {
             Woke::Circuit(pid, Ok(request)) => self.handle_request(request, Writer::Client(pid)),
             Woke::Circuit(pid, Err(_)) => self.circuit_gone(pid),
             Woke::Session(Err(_)) => self.session_gone(),
-            Woke::Owner(owner, Err(_)) => return !self.owner_gone(owner),
+            Woke::Owner(owner, Err(_)) => {
+                self.owner_gone(owner);
+            }
             _ => {}
         }
-        true
     }
 
+    /// Act on what woke the link.  False when the link is finished
+    /// with: its frame channel let go.
     fn on_woke(&mut self, woke: Woke) -> bool {
         match woke {
             Woke::Control(Ok(switch::Control::Disconnect)) => {
@@ -1054,7 +1055,7 @@ impl LinkThread {
                 return false;
             }
             asked @ (Woke::Session(_) | Woke::Owner(..) | Woke::Circuit(..)) => {
-                return self.on_asked(asked);
+                self.on_asked(asked);
             }
             Woke::Aborted => self.abort(),
             Woke::CircuitAborted(pid) => self.abort_circuit(pid),

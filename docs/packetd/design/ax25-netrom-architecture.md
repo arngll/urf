@@ -7260,7 +7260,10 @@ answer the other's for as long as the link stays up (ukza-831.124).
 The router's writes go through the link
 thread like a session's, and never block the router: `Writer::try_send`
 hands data back when the link has all it can hold.  When the router
-lets go of a link that has no text session, the link comes down.
+lets go of a link that has no text session, the link comes down.  The
+link thread sends DISC and waits for the answer, sending it again when T1
+runs out, up to N2 times, and a network layer that still has its end of
+the link hears `Closed` when that wait is over (urf-knn.68.432).
 
 One link per pair of stations on a port, shared: a call to a station a
 link on that port already reaches does not build another.  While a call
