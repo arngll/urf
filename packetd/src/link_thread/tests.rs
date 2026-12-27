@@ -6062,7 +6062,8 @@ fn a_disconnect_that_finishes_after_a_reset_lost_text_is_not_told_as_the_far_end
     let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
     session.send(Pid::NoLayer3, Bytes::from_static(b"73")).unwrap();
     stepped(&mut lt, Instant::now());
-    deliver(&mut lt, &frame_tx, &sabm_frame());
+    peer_starts_the_link_over(&mut lt, &frame_tx);
+    assert_eq!(session.figures().resets, 1);
     session.disconnect().unwrap();
     stepped(&mut lt, Instant::now());
     answers(&mut lt, &frame_tx, Unnumbered::Ua);
