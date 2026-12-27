@@ -120,7 +120,9 @@ audio is the same however the burst is divided.  Only the end of the burst
 sends what a channel code or a pulse filter still holds: the tail of the K=7
 code, a partial LDPC block, and the end of the last pulse.  When a keying is
 cut off, the TX thread ends the burst in the modulator and discards that
-audio, so that the next burst starts clean.
+audio, so that the next burst starts clean.  A PSK modulator that has ended
+a burst is in the state of a new one, down to the position in its filters,
+so the audio of a burst does not depend on what was sent before it.
 
 If the radio does not key, or the card stops during the preamble, only the
 first frame is refused, because the others have not been taken from the

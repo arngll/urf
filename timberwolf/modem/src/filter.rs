@@ -170,6 +170,10 @@ impl Fir {
         self.push(sample);
         self.output()
     }
+
+    pub fn clear(&mut self) {
+        self.delay.clear();
+    }
 }
 
 pub struct Envelope<T> {

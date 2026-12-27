@@ -67,6 +67,9 @@ impl Tx {
                 let q = self.rrc_q.process(0.0);
                 self.output_buf.push(iq(i, self.q_delay.push(q)));
             }
+            self.rrc_i.clear();
+            self.rrc_q.clear();
+            self.q_delay = Delay::new(self.mode.delay(self.samples_per_symbol as f32));
         }
         &self.output_buf
     }

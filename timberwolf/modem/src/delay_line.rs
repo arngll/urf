@@ -30,6 +30,11 @@ impl DelayLine {
         }
     }
 
+    pub(crate) fn clear(&mut self) {
+        self.samples.fill(0.0);
+        self.next = 0;
+    }
+
     /// Returns the samples from oldest to newest, as two consecutive
     /// slices.
     pub(crate) fn oldest_first(&self) -> (&[f32], &[f32]) {
