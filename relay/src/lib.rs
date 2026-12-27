@@ -821,10 +821,8 @@ mod tests {
         let late = far.send(bytes::Bytes::from_static(b"FF\r")).await;
         assert_eq!(late, Err(circuit::Error::Disconnected));
 
-        tokio::time::sleep(std::time::Duration::from_secs(600)).await;
-        assert!(!serving.is_finished());
+        assert!(serving.is_finished());
         hears(&mut far, HELD).await;
-        drop(far);
         serving.await.unwrap().unwrap();
     }
 
@@ -846,13 +844,13 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_station_that_never_takes_what_its_call_holds_is_left_fifteen_minutes_after_that() {
+    async fn a_station_that_never_takes_what_its_call_holds_is_left_a_minute_after_the_hangup() {
         let (client, _far, serving) = typed_ahead_of_a_station_that_takes_nothing().await;
         let hung_up = tokio::time::Instant::now();
         drop(client);
         let served = tokio::time::timeout(std::time::Duration::from_secs(3600), serving).await;
         served.expect("the relay leaves the call").unwrap().unwrap();
-        assert_eq!(hung_up.elapsed().as_secs(), 60 + 900);
+        assert_eq!(hung_up.elapsed().as_secs(), 60);
     }
 
     #[tokio::test]
