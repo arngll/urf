@@ -106,7 +106,7 @@ async fn a_message_kept_known_or_refused_by_the_filters_is_settled_and_a_failed_
 fn broadcasting_white_pages_of(userd: &Path, userd_within: Duration, at: &Path) -> Listening {
     let broadcast_to = vec!["WP@W1AW".parse().unwrap()];
     let station = Station {
-        mail: Some(MailConfig { wp: Some(WpConfig { broadcast_to }), ..MailConfig::default() }),
+        mail: MailConfig { wp: Some(WpConfig { broadcast_to }), ..MailConfig::default() },
         users: userd_client::Client::at_within(&Address::Unix(userd.into()), userd_within),
         ..station(&id("N7LEM"))
     };

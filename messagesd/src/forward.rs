@@ -21,7 +21,7 @@ use messagesd_client::fwd_history::Outcome;
 use tokio::sync::{mpsc, oneshot};
 use urf::station;
 use urf::time::Clock;
-use urf_config::{AutofwdConfig, MailConfig, WpConfig};
+use urf_config::{AutofwdConfig, WpConfig};
 use urf_forward::fbb::sid::Offer;
 use urf_mail::Delivery;
 use urf_mail::message;
@@ -31,7 +31,6 @@ use userd_client::{profile, wp};
 
 use crate::delivery::Rejection;
 use crate::forwarding::Forwarding;
-use crate::housekeeping::HousekeepingConfig;
 use crate::routing::{self, History};
 use crate::store::{self, Stores, hadr, message as message_store};
 use crate::wp::broadcast;
@@ -57,7 +56,6 @@ const STALE_AFTER: SignedDuration = SignedDuration::from_hours(30 * 24);
 pub(crate) struct Setup {
     pub(crate) clock: Clock,
     pub(crate) forwarding: Forwarding,
-    pub(crate) housekeeping: HousekeepingConfig,
     pub(crate) profiles: profile::Handle,
     pub(crate) wp: wp::Handle,
     pub(crate) sessions: Sessions,
@@ -72,19 +70,14 @@ impl Setup {
         let Station { id, mail, users, sessions, clock, gateway } = station;
         Self {
             clock,
-            forwarding: Forwarding::of(
-                mail.as_ref().unwrap_or(&MailConfig::default()),
-                id,
-                gateway,
-            ),
-            housekeeping: mail.as_ref().map(HousekeepingConfig::of).unwrap_or_default(),
+            forwarding: Forwarding::new(&mail, id, gateway),
             profiles: users.profiles,
             wp: users.wp,
             sessions,
             stores,
-            autofwd: mail.as_ref().map(|mail| mail.autofwd.clone()).unwrap_or_default(),
+            autofwd: mail.autofwd,
             my_id: id,
-            wp_config: mail.and_then(|mail| mail.wp),
+            wp_config: mail.wp,
         }
     }
 }
@@ -109,7 +102,6 @@ pub(crate) fn spawn(setup: Setup) -> Handle {
 struct ForwardTask {
     clock: Clock,
     forwarding: Forwarding,
-    hk_config: HousekeepingConfig,
     messages: message_store::Handle,
     profiles: profile::Handle,
     wp: wp::Handle,
@@ -154,7 +146,6 @@ impl ForwardTask {
         Self {
             clock: setup.clock,
             forwarding: setup.forwarding,
-            hk_config: setup.housekeeping,
             messages: setup.stores.messages,
             profiles: setup.profiles,
             wp: setup.wp,
@@ -174,7 +165,7 @@ impl ForwardTask {
     }
 
     async fn housekeep(&mut self, now: Timestamp) -> HousekeepingResult {
-        let result = self.forwarding.run_housekeeping(&self.messages, &self.hk_config, now);
+        let result = self.forwarding.run_housekeeping(&self.messages, now);
         if let Err(e) = self.hadr.discard_stale(now, STALE_AFTER) {
             log::error!("Housekeeping: discarding stale forwarding history: {e}");
         }
@@ -507,13 +498,7 @@ impl ForwardTask {
         let history: Option<&dyn History> = self.autofwd.enabled.then_some(&history);
         let queued = self
             .forwarding
-            .route_new_message_with_profiles(
-                &hdr,
-                Some(&self.profiles),
-                history,
-                &self.messages,
-                now,
-            )
+            .route_new_message_with_profiles(&hdr, &self.profiles, history, &self.messages, now)
             .await?;
         if queued.is_empty() {
             return Ok(Some(hdr));

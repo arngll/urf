@@ -33,7 +33,7 @@ pub const USERD_WITHIN: Duration = Duration::from_secs(5);
 
 pub struct Station {
     pub id: station::Id,
-    pub mail: Option<MailConfig>,
+    pub mail: MailConfig,
     pub gateway: Option<Gateway>,
     pub users: userd_client::Client,
     pub sessions: userd_client::sessions::Sessions,

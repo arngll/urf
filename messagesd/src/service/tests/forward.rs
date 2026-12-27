@@ -138,7 +138,7 @@ async fn assert_the_second_partner_is_chosen_once_it_has_carried_two(at: &str) {
     };
     let ab8pb = id("AB8PB");
     let Served { client, stores } =
-        served_as(stores_at(&ab8pb), Station { mail: Some(mail), ..station(&ab8pb) });
+        served_as(stores_at(&ab8pb), Station { mail, ..station(&ab8pb) });
     let messages = stores.messages;
     let forward = client.forward(&partners);
     let [n1aa, n7lem] = partners.map(|partner| partner.id);
@@ -324,7 +324,7 @@ fn with_a_gateway_and_a_partner() -> Served {
     };
     let mail = MailConfig { forward_remotes: vec![partner], ..Default::default() };
     let gateway = Gateway { bbs: message::At::new("ampr.org") };
-    let station = Station { mail: Some(mail), gateway: Some(gateway), ..station(&id("N7LEM")) };
+    let station = Station { mail, gateway: Some(gateway), ..station(&id("N7LEM")) };
     served_as(stores(), station)
 }
 
@@ -524,7 +524,7 @@ async fn the_white_pages_learn_from_a_message_that_a_filter_holds_when_it_is_rel
     let users = userd::test_util::served().client;
     let filters = MailFilterConfig { bad_words: vec!["spam".into()], ..Default::default() };
     let mail = MailConfig { filters, ..Default::default() };
-    let station = Station { mail: Some(mail), users: users.clone(), ..station(&id("N7LEM")) };
+    let station = Station { mail, users: users.clone(), ..station(&id("N7LEM")) };
     let Served { client, .. } = served_as(stores(), station);
     let body = "R:231114/2200Z 1@AB8PA.MI.USA.NA ubbnode0.1.0\r\n\r\nspam\r\n";
     let offer = Delivery { body: Bytes::from_static(body.as_bytes()), ..delivery("1_AB8PA") };

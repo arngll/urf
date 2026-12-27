@@ -36,7 +36,7 @@ impl TestBbs {
     pub(super) fn new() -> Self {
         let users = userd::test_util::served().client;
         let station = messagesd::Station {
-            mail: Some(mail_with_w1aw()),
+            mail: mail_with_w1aw(),
             users: users.clone(),
             ..messagesd::test_util::station(&urf::station::testing::id("N7LEM"))
         };

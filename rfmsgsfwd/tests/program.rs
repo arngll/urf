@@ -98,10 +98,8 @@ fn started(answers: bool) -> Running {
     let serving = Listening::on("messagesd", UnixListener::bind(&path).unwrap(), {
         let stores = stores.clone();
         move || {
-            let station = messagesd::Station {
-                mail: Some(mail()),
-                ..messagesd::test_util::station(&id("N7LEM"))
-            };
+            let station =
+                messagesd::Station { mail: mail(), ..messagesd::test_util::station(&id("N7LEM")) };
             messagesd::router(stores, station).unwrap()
         }
     });

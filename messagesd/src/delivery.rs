@@ -25,7 +25,7 @@ impl From<store::Error> for Rejection {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Rules {
     pub filters: MailFilterConfig,
     pub sysop: Address,

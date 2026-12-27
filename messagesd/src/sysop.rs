@@ -6,9 +6,8 @@ use urf::station;
 use urf_config::MailConfig;
 use urf_mail::message;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Address {
-    #[default]
     Mailbox,
     Operator(station::Callsign),
 }

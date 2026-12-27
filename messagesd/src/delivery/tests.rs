@@ -10,6 +10,10 @@ fn store() -> Handle {
     crate::test_util::stores().messages
 }
 
+fn rules() -> Rules {
+    Rules::of(&MailConfig::default(), &station::testing::id("N7LEM"))
+}
+
 fn note(body: &'static [u8]) -> Delivery {
     Delivery {
         msg_type: message::Type::Personal,
@@ -94,7 +98,7 @@ fn a_held_message_is_answered_as_held_when_the_notice_to_the_sysop_cannot_be_sto
     let store = Stores::open(dir.path(), &station::testing::id("N7LEM")).unwrap().messages;
     crate::test_util::make_places_unreadable(dir.path());
 
-    let held = Rules::default().accept(&store, &note(b"hi"), Some(Hold::Looping), NOW).unwrap();
+    let held = rules().accept(&store, &note(b"hi"), Some(Hold::Looping), NOW).unwrap();
 
     assert_eq!(held, Accepted::Held(message::Id(1)));
     assert!(store.get_header(message::Id(1)).unwrap().unwrap().held());
@@ -118,7 +122,7 @@ fn a_message_from_a_name_with_a_slash_is_refused_and_not_stored_even_if_a_filter
 
 #[test]
 fn a_message_addressed_to_what_names_no_addressees_area_is_refused() {
-    let rules = Rules::default();
+    let rules = rules();
     for (msg_type, to) in [
         (message::Type::Bulletin, "SENT"),
         (message::Type::Bulletin, "sent"),

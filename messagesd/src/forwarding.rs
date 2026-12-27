@@ -21,7 +21,7 @@ use urf_forward::fbb::proposal::Kind;
 use crate::Gateway;
 use crate::delivery::{Rejection, Rules};
 use crate::filters::{self, what_to_do};
-use crate::housekeeping::{self, Expiry, HousekeepingConfig};
+use crate::housekeeping::{self, Expiry};
 use crate::r_line;
 use crate::routing;
 use crate::store::{self, message as message_store};
@@ -31,6 +31,7 @@ use messagesd_client::forward::{HousekeepingResult, Partner};
 use urf::station;
 use urf_config::FilterResult;
 use urf_config::ForwardRemoteConfig;
+use urf_config::Lifetimes;
 use urf_config::MailConfig;
 use urf_forward::fbb::proposal::Proposal;
 use urf_forward::session::TxEntry;
@@ -50,6 +51,7 @@ pub struct Forwarding {
     local: station::Id,
     bbs: r_line::Bbs,
     horizon: r_line::Horizon,
+    lifetimes: Lifetimes,
     partners: Vec<Scheduled>,
     /// The routing table: which partner a message goes to.
     routes: routing::Routes,
@@ -57,48 +59,20 @@ pub struct Forwarding {
 }
 
 impl Forwarding {
-    #[cfg(test)]
-    pub(crate) fn new(partners: Vec<ForwardRemoteConfig>, local: station::Id) -> Self {
-        Self::with_routing(partners, local, routing::Settings::default())
-    }
-
-    pub(crate) fn with_routing(
-        partners: Vec<ForwardRemoteConfig>,
-        local: station::Id,
-        settings: routing::Settings,
-    ) -> Self {
-        let settings = routing::Settings { local: Some(local), ..settings };
-        let bbs = r_line::Bbs::of(local.operator(), settings.hierarchical_address.as_ref());
-        let routes = routing::Routes::new(&partners, &settings);
-        let partners = partners
-            .into_iter()
-            .map(|config| Scheduled { reached: None, config: Arc::new(config) })
-            .collect();
+    pub(crate) fn new(mail: &MailConfig, local: station::Id, gateway: Option<Gateway>) -> Self {
+        let lifetimes = mail.lifetimes.clone();
         Self {
             local,
-            bbs,
-            horizon: {
-                let lifetimes = urf_config::Lifetimes::default();
-                r_line::Horizon::of(lifetimes.bid, lifetimes.max_age)
-            },
-            partners,
-            routes,
-            rules: Rules::default(),
-        }
-    }
-
-    pub fn of(mail: &MailConfig, local: station::Id, gateway: Option<Gateway>) -> Self {
-        let settings = routing::Settings {
-            hierarchical_address: mail.hierarchical_address.clone(),
-            continents: mail.continents,
-            forward_personal_to_many: mail.forward_personal_to_many,
-            gateway,
-            ..Default::default()
-        };
-        Self {
+            bbs: r_line::Bbs::of(local.operator(), mail.hierarchical_address.as_ref()),
+            horizon: r_line::Horizon::of(lifetimes.bid, lifetimes.max_age),
+            lifetimes,
+            partners: mail
+                .forward_remotes
+                .iter()
+                .map(|config| Scheduled { reached: None, config: Arc::new(config.clone()) })
+                .collect(),
+            routes: routing::Routes::new(mail, local, gateway),
             rules: Rules::of(mail, &local),
-            horizon: r_line::Horizon::of(mail.lifetimes.bid, mail.lifetimes.max_age),
-            ..Self::with_routing(mail.forward_remotes.clone(), local, settings)
         }
     }
 
@@ -128,7 +102,7 @@ impl Forwarding {
     pub(crate) async fn route_new_message_with_profiles(
         &self,
         msg: &message::Header,
-        profiles: Option<&profile::Handle>,
+        profiles: &profile::Handle,
         history: Option<&dyn routing::History>,
         store: &message_store::Handle,
         now: Timestamp,
@@ -321,13 +295,12 @@ impl Forwarding {
     pub(crate) fn run_housekeeping(
         &self,
         store: &message_store::Handle,
-        config: &HousekeepingConfig,
         now: Timestamp,
     ) -> HousekeepingResult {
         let mut result = HousekeepingResult::default();
 
         // 1. Find and kill expired messages
-        match store.expired(&config.lifetimes(now)) {
+        match store.expired(&housekeeping::lifetimes(&self.lifetimes, now)) {
             Ok(expired) => {
                 let Expiry { ids, non_delivery_reports } = housekeeping::expire(&expired, now);
                 let killed = ids.len();
@@ -347,7 +320,7 @@ impl Forwarding {
 
         // 2. Purge killed messages (removes headers + body files + send_queue entries)
         // 3. Expire old BIDs
-        match store.run_housekeeping(config.bid, now) {
+        match store.run_housekeeping(housekeeping::days(self.lifetimes.bid), now) {
             Ok((purged, expired)) => {
                 result.purged = purged.len();
                 result.bids_removed = expired;

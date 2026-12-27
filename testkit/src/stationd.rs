@@ -59,7 +59,7 @@ impl Station {
             bound(&messages_at),
             store.clone(),
             messagesd::Station {
-                mail: Some(MailConfig::default()),
+                mail: MailConfig::default(),
                 users: users.clone(),
                 sessions: Sessions::at(&users_at),
                 clock: Clock::system(),

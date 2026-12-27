@@ -18,7 +18,7 @@ pub struct Config {
     pub id: station::Id,
     pub storage: PathBuf,
     pub gateway: Option<Gateway>,
-    pub mail: Option<MailConfig>,
+    pub mail: MailConfig,
 }
 
 impl Config {
@@ -32,7 +32,10 @@ impl Config {
             id: station::Id::parse(&id).map_err(|e| invalid("messagesd.id", &id, e.to_string()))?,
             storage: storage.into(),
             gateway: kdl_node(stanza, "isp_gateway").map(gateway).transpose()?,
-            mail: kdl_children(stanza, "bbs").map(MailConfig::parse).transpose()?,
+            mail: kdl_children(stanza, "bbs")
+                .map(MailConfig::parse)
+                .transpose()?
+                .unwrap_or_default(),
         })
     }
 }

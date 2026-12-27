@@ -10,10 +10,14 @@ use urf::station;
 use urf::station::testing::id;
 use urf::stationd::testing::serving::{self, Listening};
 use urf::time::Clock;
+#[cfg(test)]
+use urf_config::ForwardRemoteConfig;
 use urf_config::MailConfig;
 use urf_mail::message::testing::NOW;
 use userd_client::sessions::Sessions;
 
+#[cfg(test)]
+use crate::forwarding::Forwarding;
 use crate::store::Stores;
 use crate::{Station, forward, service};
 
@@ -35,6 +39,12 @@ fn opened(storage: &Path, bbs: &station::Id) -> Stores {
     Stores::open(storage, bbs).expect("the stores")
 }
 
+#[cfg(test)]
+pub(crate) fn forwarding_to(partners: Vec<ForwardRemoteConfig>, local: station::Id) -> Forwarding {
+    let mail = MailConfig { forward_remotes: partners, ..MailConfig::default() };
+    Forwarding::new(&mail, local, None)
+}
+
 fn nowhere() -> Address {
     Address::Unix("/nonexistent/userd.sock".into())
 }
@@ -50,7 +60,7 @@ pub(crate) fn absent_sessions() -> Sessions {
 pub fn station(bbs: &station::Id) -> Station {
     Station {
         id: *bbs,
-        mail: None,
+        mail: MailConfig::default(),
         gateway: None,
         users: absent_users(),
         sessions: absent_sessions(),
@@ -81,7 +91,7 @@ pub fn make_places_unreadable(storage: &Path) {
 }
 
 pub fn served_with(mail: MailConfig) -> Served {
-    served_as(stores(), Station { mail: Some(mail), ..station(&id("N7LEM")) })
+    served_as(stores(), Station { mail, ..station(&id("N7LEM")) })
 }
 
 pub fn served_as(stores: Stores, station: Station) -> Served {

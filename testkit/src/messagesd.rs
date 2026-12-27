@@ -31,7 +31,7 @@ pub fn spawn_station_with_config(config: urf_config::Config) -> (TestStation, Ca
     let Served { client, stores } = served_as(
         stores_at(&my_id),
         Station {
-            mail: config.mail().cloned(),
+            mail: config.mail().cloned().unwrap_or_default(),
             gateway: gateway(&config),
             users: users.clone(),
             ..messagesd::test_util::station(&my_id)

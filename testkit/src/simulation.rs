@@ -431,7 +431,7 @@ async fn station(
     let Served { client: messagesd, stores } = messagesd::test_util::served_as(
         messagesd::test_util::stores_at(&me),
         messagesd::Station {
-            mail: config.mail().cloned(),
+            mail: config.mail().cloned().unwrap_or_default(),
             gateway: crate::messagesd::gateway(&config),
             users: users.clone(),
             clock: clock.clone(),

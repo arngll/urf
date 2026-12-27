@@ -9,7 +9,7 @@ use urf_mail::message::testing::{originator, recipient};
 use userd_client::sessions::{Opened, Opening, Terminal};
 
 use super::*;
-use crate::test_util::{absent_sessions, absent_users, stores};
+use crate::test_util::{absent_sessions, absent_users, forwarding_to, stores};
 
 const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
@@ -27,7 +27,6 @@ fn setup(forwarding: Forwarding, users: userd_client::Client) -> Setup {
     Setup {
         clock: Clock::fixed(NOW),
         forwarding,
-        housekeeping: HousekeepingConfig::default(),
         profiles: users.profiles,
         wp: users.wp,
         sessions: absent_sessions(),
@@ -45,7 +44,7 @@ fn scheduled(setup: Setup) -> Scheduled {
 
 fn scheduling(partners: Vec<ForwardRemoteConfig>, local: &str) -> Scheduled {
     let users = userd::test_util::served().client;
-    scheduled(setup(Forwarding::new(partners, id(local)), users))
+    scheduled(setup(forwarding_to(partners, id(local)), users))
 }
 
 fn note(to: &str, subject: &str) -> message::New {
@@ -285,7 +284,7 @@ fn taking_part_in_the_white_pages() -> Scheduled {
     let users = userd::test_util::served().client;
     scheduled(Setup {
         wp_config: Some(WpConfig { broadcast_to: Vec::new() }),
-        ..setup(Forwarding::new(vec![], id("N7LEM")), users)
+        ..setup(forwarding_to(vec![], id("N7LEM")), users)
     })
 }
 
@@ -522,7 +521,7 @@ async fn with_a_changed_white_pages_record(wp_enabled: bool) -> Scheduled {
     let broadcast_to = vec!["WP@W1AW".parse().unwrap(), "WP@VK2DOT".parse().unwrap()];
     let schedule = scheduled(Setup {
         wp_config: wp_enabled.then_some(WpConfig { broadcast_to }),
-        ..setup(Forwarding::new(vec![], id("N7LEM")), users)
+        ..setup(forwarding_to(vec![], id("N7LEM")), users)
     });
     schedule
         .wp
@@ -654,7 +653,7 @@ async fn a_message_waits_unrouted_until_the_users_it_depends_on_can_be_asked() {
         to_calls: vec![recipient("W1AW")],
         ..ForwardRemoteConfig::new(id("W1AW"))
     };
-    let forwarding = Forwarding::new(vec![partner], id("N7LEM"));
+    let forwarding = forwarding_to(vec![partner], id("N7LEM"));
     let Scheduled { forward, messages, .. } = scheduled(setup(forwarding, absent_users()));
     let unknown = messages.create_message(note("VK2DOT", "Where are you"), "hello").unwrap();
 
@@ -666,7 +665,7 @@ async fn a_message_waits_unrouted_until_the_users_it_depends_on_can_be_asked() {
 
 #[tokio::test]
 async fn a_message_is_taken_while_userd_does_not_answer() {
-    let forwarding = Forwarding::new(vec![], id("N7LEM"));
+    let forwarding = forwarding_to(vec![], id("N7LEM"));
     let Scheduled { forward, messages, .. } = scheduled(setup(forwarding, absent_users()));
 
     let kept = forward
@@ -760,7 +759,7 @@ fn telling(sessions: &Sessions) -> Scheduled {
         ha_patterns: vec!["WW".into()],
         ..ForwardRemoteConfig::new(id("W1AW"))
     };
-    let forwarding = Forwarding::new(vec![partner], id("N7LEM"));
+    let forwarding = forwarding_to(vec![partner], id("N7LEM"));
     let users = userd::test_util::served().client;
     scheduled(Setup { sessions: sessions.clone(), ..setup(forwarding, users) })
 }

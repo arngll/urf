@@ -8,6 +8,7 @@ use messagesd_client::forward::internet_gateway;
 use urf::station;
 use urf_config::AtCall;
 use urf_config::ForwardRemoteConfig;
+use urf_config::MailConfig;
 use urf_mail::ha::{Address, Continents};
 use urf_mail::message;
 use urf_store::StoreError;
@@ -19,15 +20,6 @@ pub enum Error {
     Store(#[from] StoreError),
     #[error(transparent)]
     Userd(#[from] userd_client::Error),
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Settings {
-    pub local: Option<station::Id>,
-    pub hierarchical_address: Option<Address>,
-    pub continents: Continents,
-    pub forward_personal_to_many: bool,
-    pub gateway: Option<Gateway>,
 }
 
 struct Partner {
@@ -56,15 +48,18 @@ impl Addressed<'_> {
 }
 
 impl Partner {
-    fn of(config: &ForwardRemoteConfig, settings: &Settings) -> Option<Self> {
+    fn of(
+        config: &ForwardRemoteConfig,
+        local: &station::Id,
+        continents: Continents,
+    ) -> Option<Self> {
         if !config.enabled {
             return None;
         }
         let id = config.id;
-        if settings.local.as_ref() == Some(&id) {
+        if id == *local {
             return None;
         }
-        let continents = settings.continents;
         let route = |text: &String| Address::of_route(text, continents);
         let bulletin_routes: Vec<Address> = config.ha_patterns.iter().filter_map(route).collect();
         let directed_routes: Vec<Address> = if config.ha_patterns_personal.is_empty() {
@@ -148,7 +143,7 @@ impl Gateway {
 }
 
 pub struct Routes {
-    local: Option<station::Id>,
+    local: station::Id,
     partners: Vec<Partner>,
     here: Address,
     continents: Continents,
@@ -157,14 +152,19 @@ pub struct Routes {
 }
 
 impl Routes {
-    pub fn new(partners: &[ForwardRemoteConfig], settings: &Settings) -> Self {
+    pub fn new(mail: &MailConfig, local: station::Id, gateway: Option<Gateway>) -> Self {
+        let continents = mail.continents;
         Self {
-            local: settings.local,
-            partners: partners.iter().filter_map(|p| Partner::of(p, settings)).collect(),
-            here: settings.hierarchical_address.clone().unwrap_or_else(Address::world),
-            continents: settings.continents,
-            to_every_best: settings.forward_personal_to_many,
-            gateway: settings.gateway.clone(),
+            local,
+            partners: mail
+                .forward_remotes
+                .iter()
+                .filter_map(|partner| Partner::of(partner, &local, continents))
+                .collect(),
+            here: mail.hierarchical_address.clone().unwrap_or_else(Address::world),
+            continents,
+            to_every_best: mail.forward_personal_to_many,
+            gateway,
         }
     }
 
@@ -175,7 +175,7 @@ impl Routes {
     pub async fn for_message(
         &self,
         msg: &message::Header,
-        profiles: Option<&profile::Handle>,
+        profiles: &profile::Handle,
         history: Option<&dyn History>,
     ) -> Result<Vec<station::Id>, userd_client::Error> {
         if self.gateway.as_ref().is_some_and(|gateway| gateway.carries(&msg.dst)) {
@@ -188,7 +188,6 @@ impl Routes {
             return Ok(taken);
         }
         let Ok(to_call) = station::Callsign::of(to) else { return Ok(taken) };
-        let Some(profiles) = profiles else { return Ok(taken) };
         let Some(home) = profiles.home_bbs(&to_call).await? else { return Ok(taken) };
         Ok(self.decide(msg.msg_type, to, Some(&home.value), &destination, history))
     }
@@ -209,9 +208,7 @@ impl Routes {
         destination: &str,
         history: Option<&dyn History>,
     ) -> Vec<station::Id> {
-        if let (Some(at), Some(local)) = (at, &self.local)
-            && at.is_at_bbs(local.operator())
-        {
+        if at.is_some_and(|at| at.is_at_bbs(self.local.operator())) {
             return Vec::new();
         }
         let area = at.and_then(|at| Address::of_message(at, self.continents));
@@ -339,6 +336,7 @@ impl Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::absent_users;
     use jiff::Timestamp;
     use urf::station;
     use urf::station::testing::who;
@@ -381,9 +379,16 @@ mod tests {
         }
     }
 
-    fn with_a_gateway(bbs: Option<&str>) -> Settings {
+    fn routing_to(partners: &[ForwardRemoteConfig], mail: MailConfig) -> Routes {
+        let mail = MailConfig { forward_remotes: partners.to_vec(), ..mail };
+        Routes::new(&mail, id("TEST"), None)
+    }
+
+    fn with_a_gateway(bbs: Option<&str>) -> Routes {
+        let mail =
+            MailConfig { forward_remotes: vec![takes_everything()], ..MailConfig::default() };
         let gateway = Gateway { bbs: bbs.and_then(message::At::new) };
-        Settings { gateway: Some(gateway), ..Settings::default() }
+        Routes::new(&mail, id("TEST"), Some(gateway))
     }
 
     fn to_ann() -> message::Header {
@@ -401,7 +406,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_gateway_takes_email_and_the_mail_for_its_bbs_and_no_partner_does() {
-        let routes = Routes::new(&[takes_everything()], &with_a_gateway(Some("ampr.org")));
+        let routes = with_a_gateway(Some("ampr.org"));
 
         assert_eq!(sent(&routes, &to_ann()).await, ["SMTP"]);
         assert_eq!(sent(&routes, &personal("VK2DOT", "AMPR.ORG")).await, ["SMTP"]);
@@ -412,7 +417,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_gateway_that_carries_no_bbs_takes_email_alone() {
-        let routes = Routes::new(&[takes_everything()], &with_a_gateway(None));
+        let routes = with_a_gateway(None);
 
         assert_eq!(sent(&routes, &to_ann()).await, ["SMTP"]);
         assert_eq!(sent(&routes, &personal("VK2DOT", "AMPR.ORG")).await, ["W1AW"]);
@@ -426,29 +431,35 @@ mod tests {
             at_calls: vec!["EXAMPLE.COM".parse().unwrap()],
             ..make_partner("N1AA")
         };
-        let routes = Routes::new(&[partner], &Settings::default());
+        let routes = routing_to(&[partner], MailConfig::default());
         let packet = make_header(message::Type::Personal, "N7LEM", "user", "example.com");
         let email = message::Header {
             dst: message::Destination::Email("user@example.com".parse().unwrap()),
             ..packet.clone()
         };
 
-        assert_eq!(routes.for_message(&packet, None, None).await.unwrap(), vec![id("N1AA")]);
         assert_eq!(
-            routes.for_message(&email, None, None).await.unwrap(),
+            routes.for_message(&packet, &absent_users().profiles, None).await.unwrap(),
+            vec![id("N1AA")]
+        );
+        assert_eq!(
+            routes.for_message(&email, &absent_users().profiles, None).await.unwrap(),
             Vec::<station::Id>::new()
         );
     }
 
     #[tokio::test]
     async fn a_partner_reached_at_its_bbs_address_is_named_by_at_its_callsign() {
-        let routes = Routes::new(&[make_partner("AB8PB-1")], &Settings::default());
+        let routes = routing_to(&[make_partner("AB8PB-1")], MailConfig::default());
         let at_bbs = make_header(message::Type::Personal, "KD8XYZ", "KD8QQQ", "AB8PB");
         let elsewhere = make_header(message::Type::Personal, "KD8XYZ", "KD8QQQ", "AB8PC");
 
-        assert_eq!(routes.for_message(&at_bbs, None, None).await.unwrap(), vec![id("AB8PB-1")]);
         assert_eq!(
-            routes.for_message(&elsewhere, None, None).await.unwrap(),
+            routes.for_message(&at_bbs, &absent_users().profiles, None).await.unwrap(),
+            vec![id("AB8PB-1")]
+        );
+        assert_eq!(
+            routes.for_message(&elsewhere, &absent_users().profiles, None).await.unwrap(),
             Vec::<station::Id>::new()
         );
     }
@@ -459,13 +470,19 @@ mod tests {
             ForwardRemoteConfig { to_calls: vec![recipient("W1AW")], ..make_partner("N1AA") };
         let second =
             ForwardRemoteConfig { to_calls: vec![recipient("W1AW")], ..make_partner("N2BB") };
-        let routes = Routes::new(&[first, second], &Settings::default());
+        let routes = routing_to(&[first, second], MailConfig::default());
         let msg = make_header(message::Type::Personal, "N7LEM", "W1AW", "");
 
-        assert_eq!(routes.for_message(&msg, None, None).await.unwrap(), vec![id("N1AA")]);
+        assert_eq!(
+            routes.for_message(&msg, &absent_users().profiles, None).await.unwrap(),
+            vec![id("N1AA")]
+        );
 
         let prefers = Prefers { partner: id("N2BB"), asked: std::sync::Mutex::default() };
-        assert_eq!(routes.for_message(&msg, None, Some(&prefers)).await.unwrap(), vec![id("N2BB")]);
+        assert_eq!(
+            routes.for_message(&msg, &absent_users().profiles, Some(&prefers)).await.unwrap(),
+            vec![id("N2BB")]
+        );
         assert_eq!(prefers.asked.lock().unwrap().as_slice(), ["W1AW"]);
 
         let at_bbs = make_header(message::Type::Personal, "N7LEM", "W1AW", "GB7XYZ");
@@ -473,10 +490,10 @@ mod tests {
             at_calls: vec!["GB7XYZ".parse().unwrap()],
             ..make_partner(call)
         };
-        let routes = Routes::new(&[keeps("N1AA"), keeps("N2BB")], &Settings::default());
+        let routes = routing_to(&[keeps("N1AA"), keeps("N2BB")], MailConfig::default());
         let prefers = Prefers { partner: id("N2BB"), asked: std::sync::Mutex::default() };
         assert_eq!(
-            routes.for_message(&at_bbs, None, Some(&prefers)).await.unwrap(),
+            routes.for_message(&at_bbs, &absent_users().profiles, Some(&prefers)).await.unwrap(),
             vec![id("N2BB")]
         );
         assert_eq!(prefers.asked.lock().unwrap().as_slice(), ["GB7XYZ"]);
@@ -490,11 +507,11 @@ mod tests {
             at_calls: vec!["W1AW".parse().unwrap()],
             ..make_partner(call)
         };
-        let routes = Routes::new(&[keeps("N1AA"), keeps("N2BB")], &Settings::default());
+        let routes = routing_to(&[keeps("N1AA"), keeps("N2BB")], MailConfig::default());
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let prefers = Prefers { partner: id("N2BB"), asked: std::sync::Mutex::default() };
         assert_eq!(
-            routes.for_message(&msg, Some(&profiles), Some(&prefers)).await.unwrap(),
+            routes.for_message(&msg, &profiles, Some(&prefers)).await.unwrap(),
             vec![id("N2BB")]
         );
         assert_eq!(prefers.asked.lock().unwrap().as_slice(), ["N7LEM"]);
@@ -525,8 +542,8 @@ mod tests {
 
         // Message to N7LEM with no AT — should find W1AW via WP
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = Routes::new(&[p], &Settings::default())
-            .for_message(&msg, Some(&profiles), None)
+        let result = routing_to(&[p], MailConfig::default())
+            .for_message(&msg, &profiles, None)
             .await
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]);
@@ -552,8 +569,8 @@ mod tests {
 
         // Message with AT already set — WP not consulted
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "VK2RZ");
-        let result = Routes::new(&[p], &Settings::default())
-            .for_message(&msg, Some(&profiles), None)
+        let result = routing_to(&[p], MailConfig::default())
+            .for_message(&msg, &profiles, None)
             .await
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]);
@@ -568,8 +585,8 @@ mod tests {
 
         // Message to unknown call — WP has no record
         let msg = make_header(message::Type::Personal, "VK2DOT", "UNKNOWN", "");
-        let result = Routes::new(&[p], &Settings::default())
-            .for_message(&msg, Some(&profiles), None)
+        let result = routing_to(&[p], MailConfig::default())
+            .for_message(&msg, &profiles, None)
             .await
             .unwrap();
         assert!(result.is_empty());
@@ -595,8 +612,8 @@ mod tests {
 
         // Message to N7LEM with no AT — WP gives "W1AW.NOAM.USA", matches HA pattern "USA"
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = Routes::new(&[p], &Settings::default())
-            .for_message(&msg, Some(&profiles), None)
+        let result = routing_to(&[p], MailConfig::default())
+            .for_message(&msg, &profiles, None)
             .await
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]);
@@ -621,23 +638,11 @@ mod tests {
         p.at_calls = vec!["W1AW".parse().unwrap()];
 
         let msg = make_header(message::Type::Traffic, "VK2DOT", "N7LEM", "");
-        let result = Routes::new(&[p], &Settings::default())
-            .for_message(&msg, Some(&profiles), None)
+        let result = routing_to(&[p], MailConfig::default())
+            .for_message(&msg, &profiles, None)
             .await
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]);
-    }
-
-    #[tokio::test]
-    async fn wp_none_has_no_effect() {
-        let mut p = make_partner("RELAY");
-        p.at_calls = vec!["W1AW".parse().unwrap()];
-
-        // No WP, no AT — can't route
-        let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result =
-            Routes::new(&[p], &Settings::default()).for_message(&msg, None, None).await.unwrap();
-        assert!(result.is_empty());
     }
 
     // --- Profile HomeBBS routing tests ---
@@ -673,8 +678,8 @@ mod tests {
         partner.at_calls = vec!["W1AW".parse().unwrap()];
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = Routes::new(&[partner], &Settings::default())
-            .for_message(&msg, Some(&profiles), None)
+        let result = routing_to(&[partner], MailConfig::default())
+            .for_message(&msg, &profiles, None)
             .await
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]);
@@ -694,8 +699,8 @@ mod tests {
         partner.at_calls = vec!["PROFILE_BBS".parse().unwrap()];
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = Routes::new(&[partner], &Settings::default())
-            .for_message(&msg, Some(&profiles), None)
+        let result = routing_to(&[partner], MailConfig::default())
+            .for_message(&msg, &profiles, None)
             .await
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]); // Profile HB used, not WP
@@ -714,8 +719,8 @@ mod tests {
         partner.at_calls = vec!["WP_BBS".parse().unwrap()];
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = Routes::new(&[partner], &Settings::default())
-            .for_message(&msg, Some(&profiles), None)
+        let result = routing_to(&[partner], MailConfig::default())
+            .for_message(&msg, &profiles, None)
             .await
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]); // WP fallback works
@@ -731,8 +736,8 @@ mod tests {
         partner.at_calls = vec!["WP_BBS".parse().unwrap()];
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = Routes::new(&[partner], &Settings::default())
-            .for_message(&msg, Some(&profiles), None)
+        let result = routing_to(&[partner], MailConfig::default())
+            .for_message(&msg, &profiles, None)
             .await
             .unwrap();
         assert_eq!(result, vec![]);
@@ -747,8 +752,8 @@ mod tests {
 
         // No profile, no WP — can't route
         let msg = make_header(message::Type::Personal, "VK2DOT", "UNKNOWN", "");
-        let result = Routes::new(&[partner], &Settings::default())
-            .for_message(&msg, Some(&profiles), None)
+        let result = routing_to(&[partner], MailConfig::default())
+            .for_message(&msg, &profiles, None)
             .await
             .unwrap();
         assert!(result.is_empty());
@@ -761,16 +766,16 @@ mod tests {
         }
     }
 
-    fn here(hierarchical_address: &str) -> Settings {
-        Settings {
+    fn here(hierarchical_address: &str) -> MailConfig {
+        MailConfig {
             hierarchical_address: Address::of_route(hierarchical_address, Continents::TwoLetter),
-            ..Settings::default()
+            ..MailConfig::default()
         }
     }
 
     async fn sent(routes: &Routes, msg: &message::Header) -> Vec<String> {
         routes
-            .for_message(msg, None, None)
+            .for_message(msg, &absent_users().profiles, None)
             .await
             .unwrap()
             .iter()
@@ -799,7 +804,7 @@ mod tests {
 
         // We are in Britain.  A bulletin to Europe has arrived, and
         // goes to everyone in Europe.
-        let routes = Routes::new(&partners, &here("W1AW.GBR.EU"));
+        let routes = routing_to(&partners, here("W1AW.GBR.EU"));
         assert_eq!(sent(&routes, &bulletin("EU")).await, ["G8BPQ", "DB0FOO"]);
 
         // A bulletin to Germany has not arrived yet, so it follows the
@@ -810,7 +815,7 @@ mod tests {
         // At a station in Germany the same bulletin has arrived, so it
         // goes to every partner in Germany, whether or not the partner
         // has a route for a personal message.
-        let routes = Routes::new(&partners, &here("DB0BAR.DEU.EU"));
+        let routes = routing_to(&partners, here("DB0BAR.DEU.EU"));
         assert_eq!(sent(&routes, &bulletin("DEU.EU")).await, ["DB0FOO", "DB0BAZ"]);
     }
 
@@ -823,7 +828,7 @@ mod tests {
         let mut nowhere = make_partner("VK2DOT");
         nowhere.ha_patterns = vec!["WW".into()];
         let partners = vec![in_britain, in_america, nowhere];
-        let routes = Routes::new(&partners, &here("GB7XXX.GBR.EU"));
+        let routes = routing_to(&partners, here("GB7XXX.GBR.EU"));
 
         assert_eq!(
             sent(&routes, &bulletin("EU")).await,
@@ -845,7 +850,7 @@ mod tests {
         let mut wide = at_home("GB7XXX", "GB7XXX.GBR.EU");
         wide.ha_patterns = vec!["EU".into()];
         let partners = vec![narrow, wide];
-        let routes = Routes::new(&partners, &here("GB7YYY.GBR.EU"));
+        let routes = routing_to(&partners, here("GB7YYY.GBR.EU"));
 
         assert_eq!(
             sent(&routes, &bulletin("EU")).await,
@@ -866,7 +871,7 @@ mod tests {
         let mut deep = make_partner("VK3XX");
         deep.ha_patterns_personal = vec!["AUS.OC".into()];
         let partners = vec![by_call, by_bbs, shallow, deep];
-        let routes = Routes::new(&partners, &here("W1AW.CT.USA.NA"));
+        let routes = routing_to(&partners, here("W1AW.CT.USA.NA"));
 
         assert_eq!(
             sent(&routes, &personal("N7LEM", "VK2DOT.NSW.AUS")).await,
@@ -900,12 +905,12 @@ mod tests {
         let partners = vec![one, two];
         let msg = personal("VK2ABC", "VK2DOT.NSW.AUS");
 
-        let routes = Routes::new(&partners, &here("W1AW.CT.USA.NA"));
+        let routes = routing_to(&partners, here("W1AW.CT.USA.NA"));
         assert_eq!(sent(&routes, &msg).await, ["VK3XX"], "the first of them");
 
-        let routes = Routes::new(
+        let routes = routing_to(
             &partners,
-            &Settings { forward_personal_to_many: true, ..here("W1AW.CT.USA.NA") },
+            MailConfig { forward_personal_to_many: true, ..here("W1AW.CT.USA.NA") },
         );
         assert_eq!(sent(&routes, &msg).await, ["VK3XX", "VK5YY"]);
     }
@@ -916,9 +921,9 @@ mod tests {
         one.ha_patterns_personal = vec!["AUS.OC".into()];
         let mut two = make_partner("VK5YY");
         two.ha_patterns_personal = vec!["AUS.OC".into()];
-        let routes = Routes::new(
+        let routes = routing_to(
             &[one, two],
-            &Settings { forward_personal_to_many: true, ..here("W1AW.CT.USA.NA") },
+            MailConfig { forward_personal_to_many: true, ..here("W1AW.CT.USA.NA") },
         );
         let traffic = make_header(message::Type::Traffic, "N7LEM", "VK2ABC", "VK2DOT.NSW.AUS");
         assert_eq!(sent(&routes, &traffic).await, ["VK3XX"]);
@@ -930,7 +935,7 @@ mod tests {
         first.at_calls = vec!["VK*".parse().unwrap()];
         let mut second = make_partner("VK3XX");
         second.at_calls = vec!["VK*".parse().unwrap()];
-        let routes = Routes::new(&[first, second], &here("W1AW.CT.USA.NA"));
+        let routes = routing_to(&[first, second], here("W1AW.CT.USA.NA"));
         assert_eq!(sent(&routes, &personal("VK2ABC", "VK2DOT.NSW.AUS")).await, ["G8BPQ"]);
     }
 
@@ -941,7 +946,7 @@ mod tests {
         let mut long = make_partner("VK3XX");
         long.at_calls = vec!["VK2*".parse().unwrap()];
         let partners = vec![short, long];
-        let routes = Routes::new(&partners, &here("W1AW.CT.USA.NA"));
+        let routes = routing_to(&partners, here("W1AW.CT.USA.NA"));
 
         assert_eq!(sent(&routes, &personal("VK2ABC", "VK2DOT.NSW.AUS")).await, ["VK3XX"]);
         assert_eq!(sent(&routes, &personal("VK5ABC", "VK5ZZZ.SA.AUS")).await, ["G8BPQ"]);
@@ -960,7 +965,7 @@ mod tests {
         let mut in_europe = at_home("DB0FOO", "DB0FOO.DEU.EU");
         in_europe.ha_patterns = vec!["WW".into()];
         let partners = vec![named, in_europe];
-        let routes = Routes::new(&partners, &here("GB7XXX.GBR.EU"));
+        let routes = routing_to(&partners, here("GB7XXX.GBR.EU"));
 
         assert_eq!(
             sent(&routes, &bulletin("")).await,
@@ -977,15 +982,16 @@ mod tests {
         only.ha_patterns_personal = vec!["WW".into()];
         only.to_calls = vec![recipient("ALL")];
         let partners = vec![only];
-        let routes = Routes::new(&partners, &here("GB7XXX.GBR.EU"));
+        let routes = routing_to(&partners, here("GB7XXX.GBR.EU"));
 
         assert!(sent(&routes, &bulletin("EU")).await.is_empty());
         assert!(sent(&routes, &bulletin("DEU.EU")).await.is_empty());
         assert_eq!(sent(&routes, &personal("N7LEM", "W1AW.CT.USA")).await, ["G8BPQ"]);
     }
 
-    fn at_n7lem() -> Settings {
-        Settings { local: Some(id("N7LEM-1")), ..here("N7LEM.CT.USA.NOAM") }
+    fn at_n7lem(partners: &[ForwardRemoteConfig]) -> Routes {
+        let mail = MailConfig { forward_remotes: partners.to_vec(), ..here("N7LEM.CT.USA.NOAM") };
+        Routes::new(&mail, id("N7LEM-1"), None)
     }
 
     fn takes_the_world(call: &str) -> ForwardRemoteConfig {
@@ -994,7 +1000,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_personal_message_at_our_hierarchical_address_goes_to_no_partner() {
-        let routes = Routes::new(&[takes_the_world("VK2DOT")], &at_n7lem());
+        let routes = at_n7lem(&[takes_the_world("VK2DOT")]);
 
         assert!(sent(&routes, &personal("KZ2X", "N7LEM.CT.USA.NOAM")).await.is_empty());
         assert_eq!(sent(&routes, &personal("KZ2X", "W1AW.CT.USA.NOAM")).await, ["VK2DOT"]);
@@ -1006,7 +1012,7 @@ mod tests {
             ForwardRemoteConfig { to_calls: vec![recipient("KZ2X")], ..make_partner("W1AW") };
         let by_start =
             ForwardRemoteConfig { at_calls: vec!["N*".parse().unwrap()], ..make_partner("VK2DOT") };
-        let routes = Routes::new(&[by_call, by_start], &at_n7lem());
+        let routes = at_n7lem(&[by_call, by_start]);
 
         assert!(sent(&routes, &personal("KZ2X", "N7LEM")).await.is_empty());
         assert_eq!(sent(&routes, &personal("KZ2X", "N1AA")).await, ["W1AW"]);
@@ -1015,7 +1021,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_message_at_our_callsign_with_an_ssid_goes_to_no_partner() {
-        let routes = Routes::new(&[takes_the_world("VK2DOT")], &at_n7lem());
+        let routes = at_n7lem(&[takes_the_world("VK2DOT")]);
 
         assert!(sent(&routes, &personal("KZ2X", "N7LEM-1.CT.USA.NOAM")).await.is_empty());
         assert!(sent(&routes, &personal("KZ2X", "N7LEM-7.CT.USA.NOAM")).await.is_empty());
@@ -1023,14 +1029,14 @@ mod tests {
 
     #[tokio::test]
     async fn a_message_at_our_callsign_in_another_area_goes_to_no_partner() {
-        let routes = Routes::new(&[takes_the_world("VK2DOT")], &at_n7lem());
+        let routes = at_n7lem(&[takes_the_world("VK2DOT")]);
 
         assert!(sent(&routes, &personal("KZ2X", "N7LEM.NSW.AUS.OC")).await.is_empty());
     }
 
     #[tokio::test]
     async fn traffic_at_our_hierarchical_address_goes_to_no_partner() {
-        let routes = Routes::new(&[takes_the_world("VK2DOT")], &at_n7lem());
+        let routes = at_n7lem(&[takes_the_world("VK2DOT")]);
         let traffic = |at: &str| make_header(message::Type::Traffic, "K1ABC", "06111", at);
 
         assert!(sent(&routes, &traffic("N7LEM.CT.USA.NOAM")).await.is_empty());
@@ -1041,7 +1047,7 @@ mod tests {
     async fn a_bulletin_at_our_bbs_goes_to_no_partner() {
         let partner =
             ForwardRemoteConfig { to_calls: vec![recipient("ALL")], ..takes_the_world("VK2DOT") };
-        let routes = Routes::new(&[partner], &at_n7lem());
+        let routes = at_n7lem(&[partner]);
 
         assert!(sent(&routes, &bulletin("N7LEM")).await.is_empty());
         assert!(sent(&routes, &bulletin("N7LEM.CT.USA.NOAM")).await.is_empty());
@@ -1053,10 +1059,10 @@ mod tests {
     async fn a_message_for_a_user_whose_home_bbs_is_ours_goes_to_no_partner() {
         let profiles = make_profile_store();
         at_home_at(&profiles, "N7LEM.CT.USA.NOAM").await;
-        let routes = Routes::new(&[takes_the_world("VK2DOT")], &at_n7lem());
+        let routes = at_n7lem(&[takes_the_world("VK2DOT")]);
         let msg = make_header(message::Type::Personal, "K1ABC", "N7LEM", "");
 
-        let result = routes.for_message(&msg, Some(&profiles), None).await.unwrap();
+        let result = routes.for_message(&msg, &profiles, None).await.unwrap();
 
         assert_eq!(result, vec![]);
     }
@@ -1064,6 +1070,8 @@ mod tests {
     mod laws {
         use super::*;
         use proptest::prelude::*;
+        use std::sync::LazyLock;
+        use tokio::runtime::Runtime;
 
         const STATIONS: &[&str] = &["N7LEM", "N7LEM-1", "W1AW", "G8BPQ", "VK2DOT-2", "DB0FOO"];
         const CALLS: &[&str] = &["N7LEM", "W1AW", "G8BPQ", "VK2DOT", "ALL", "WX"];
@@ -1122,19 +1130,19 @@ mod tests {
                 })
         }
 
-        fn settings() -> impl Strategy<Value = Settings> {
+        fn mail() -> impl Strategy<Value = MailConfig> {
             (
-                prop::option::of(station()),
+                prop::collection::vec(partner(), 0..6),
                 prop::option::of(prop::sample::select(AREAS)),
                 prop::sample::select(vec![Continents::TwoLetter, Continents::FourLetter]),
                 any::<bool>(),
             )
-                .prop_map(|(local, here, continents, many)| Settings {
-                    local,
+                .prop_map(|(partners, here, continents, many)| MailConfig {
+                    forward_remotes: partners,
                     hierarchical_address: here.and_then(|h| Address::of_route(h, continents)),
                     continents,
                     forward_personal_to_many: many,
-                    gateway: None,
+                    ..MailConfig::default()
                 })
         }
 
@@ -1161,16 +1169,22 @@ mod tests {
             }
         }
 
+        static USERD: LazyLock<(Runtime, profile::Handle)> = LazyLock::new(|| {
+            let runtime = Runtime::new().unwrap();
+            let profiles = runtime.block_on(async { make_profile_store() });
+            (runtime, profiles)
+        });
+
         fn routed(
-            partners: &[ForwardRemoteConfig],
-            settings: &Settings,
+            mail: &MailConfig,
+            local: station::Id,
             msg: &message::Header,
             history: bool,
         ) -> Vec<station::Id> {
             let history: Option<&dyn History> = if history { Some(&Picks) } else { None };
-            let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-            let routes = Routes::new(partners, settings);
-            runtime.block_on(routes.for_message(msg, None, history)).unwrap()
+            let (runtime, profiles) = &*USERD;
+            let routes = Routes::new(mail, local, None);
+            runtime.block_on(routes.for_message(msg, profiles, history)).unwrap()
         }
 
         proptest! {
@@ -1178,44 +1192,41 @@ mod tests {
 
             #[test]
             fn routing_never_chooses_the_local_station(
-                partners in prop::collection::vec(partner(), 0..6),
-                settings in settings(),
+                mail in mail(),
+                local in station(),
                 msg in header(),
                 history in any::<bool>(),
             ) {
-                let local = settings.local;
-                let chosen = routed(&partners, &settings, &msg, history);
+                let chosen = routed(&mail, local, &msg, history);
                 prop_assert!(
-                    local.as_ref().is_none_or(|local| !chosen.contains(local)),
-                    "{chosen:?} includes {local:?}"
+                    !chosen.contains(&local),
+                    "{chosen:?} includes {local}"
                 );
             }
 
             #[test]
             fn a_message_at_the_local_bbs_goes_to_no_partner(
-                partners in prop::collection::vec(partner(), 0..6),
-                settings in settings(),
+                mail in mail(),
                 local in station(),
                 area in prop::sample::select(vec!["", "-7", ".WW", ".CT.USA", ".NSW.AUS.OC"]),
                 to in prop::sample::select(CALLS),
                 msg in header(),
                 history in any::<bool>(),
             ) {
-                let settings = Settings { local: Some(local), ..settings };
                 let at = format!("{}{area}", local.callsign());
                 let msg = make_header(msg.msg_type, "KD8XYZ", to, &at);
-                prop_assert_eq!(routed(&partners, &settings, &msg, history), vec![]);
+                prop_assert_eq!(routed(&mail, local, &msg, history), vec![]);
             }
 
             #[test]
             fn routing_never_floods_personal_mail(
-                partners in prop::collection::vec(partner(), 0..6),
-                settings in settings(),
+                mail in mail(),
+                local in station(),
                 msg in header(),
                 history in any::<bool>(),
             ) {
-                let settings = Settings { forward_personal_to_many: false, ..settings };
-                let chosen = routed(&partners, &settings, &msg, history);
+                let mail = MailConfig { forward_personal_to_many: false, ..mail };
+                let chosen = routed(&mail, local, &msg, history);
                 if msg.msg_type != message::Type::Bulletin {
                     prop_assert!(chosen.len() <= 1, "{chosen:?}");
                 }
@@ -1223,13 +1234,13 @@ mod tests {
 
             #[test]
             fn routing_gives_the_same_answer_for_equal_inputs(
-                partners in prop::collection::vec(partner(), 0..6),
-                settings in settings(),
+                mail in mail(),
+                local in station(),
                 msg in header(),
                 history in any::<bool>(),
             ) {
-                let first = routed(&partners, &settings, &msg, history);
-                let again = routed(&partners.clone(), &settings.clone(), &msg.clone(), history);
+                let first = routed(&mail, local, &msg, history);
+                let again = routed(&mail.clone(), local, &msg.clone(), history);
                 prop_assert_eq!(first, again);
             }
         }

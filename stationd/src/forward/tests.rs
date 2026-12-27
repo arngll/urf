@@ -34,7 +34,7 @@ fn answered_task_for(partner: ForwardRemoteConfig) -> (Handle, Calls, Cancellati
     let partners = vec![partner];
     let mail = MailConfig { forward_remotes: partners.clone(), ..Default::default() };
     let station = messagesd::Station {
-        mail: Some(mail),
+        mail,
         clock: Clock::fixed(NOW),
         ..messagesd::test_util::station(&id("N7LEM"))
     };

@@ -6,55 +6,11 @@
 //! store and passes in what was read from it.
 
 use jiff::{SignedDuration, Timestamp};
-use urf_config::{LifetimeOverride, MailConfig};
+use urf_config::{LifetimeOverride, Lifetimes};
 use urf_mail::message;
 
 use crate::store::message as message_store;
 use crate::sysop;
-
-/// Configuration for housekeeping lifetimes.
-#[derive(Debug, Clone)]
-pub struct HousekeepingConfig {
-    pub personal: SignedDuration,
-    pub bulletin: SignedDuration,
-    pub traffic: SignedDuration,
-    pub bid: SignedDuration,
-    /// Per-sender lifetime overrides (bulletin only).
-    pub lifetime_from: Vec<LifetimeOverride>,
-    /// Per-recipient lifetime overrides (bulletin only).
-    pub lifetime_to: Vec<LifetimeOverride>,
-    /// Per-BBS (via/@) lifetime overrides (bulletin only).
-    pub lifetime_at: Vec<LifetimeOverride>,
-}
-
-impl Default for HousekeepingConfig {
-    fn default() -> Self {
-        Self {
-            personal: SignedDuration::from_hours(24 * 30),
-            bulletin: SignedDuration::from_hours(24 * 30),
-            traffic: SignedDuration::from_hours(24 * 30),
-            bid: SignedDuration::from_hours(24 * 60),
-            lifetime_from: Vec::new(),
-            lifetime_to: Vec::new(),
-            lifetime_at: Vec::new(),
-        }
-    }
-}
-
-impl HousekeepingConfig {
-    /// Build housekeeping configuration from station config.
-    pub fn of(m: &MailConfig) -> Self {
-        Self {
-            personal: days(m.lifetimes.personal),
-            bulletin: days(m.lifetimes.bulletin),
-            traffic: days(m.lifetimes.traffic),
-            bid: days(m.lifetimes.bid),
-            lifetime_from: m.lifetimes.from.clone(),
-            lifetime_to: m.lifetimes.to.clone(),
-            lifetime_at: m.lifetimes.at.clone(),
-        }
-    }
-}
 
 /// Generate a traffic report showing per-type message counts.
 pub(crate) fn generate_traffic_report(traffic: &messagesd_client::message::Traffic) -> String {
@@ -69,23 +25,21 @@ pub(crate) fn generate_traffic_report(traffic: &messagesd_client::message::Traff
     )
 }
 
-fn days(days: u32) -> SignedDuration {
+pub(crate) fn days(days: u32) -> SignedDuration {
     SignedDuration::from_hours(24 * i64::from(days))
 }
 
-impl HousekeepingConfig {
-    pub(crate) fn lifetimes(&self, now: Timestamp) -> message_store::Lifetimes {
-        let named = |overrides: &[LifetimeOverride]| {
-            overrides.iter().map(|over| (over.call.clone(), now - days(over.days))).collect()
-        };
-        message_store::Lifetimes {
-            personal: now - self.personal,
-            traffic: now - self.traffic,
-            bulletin: now - self.bulletin,
-            bulletin_from: named(&self.lifetime_from),
-            bulletin_to: named(&self.lifetime_to),
-            bulletin_at: named(&self.lifetime_at),
-        }
+pub(crate) fn lifetimes(kept: &Lifetimes, now: Timestamp) -> message_store::Lifetimes {
+    let named = |overrides: &[LifetimeOverride]| {
+        overrides.iter().map(|over| (over.call.clone(), now - days(over.days))).collect()
+    };
+    message_store::Lifetimes {
+        personal: now - days(kept.personal),
+        traffic: now - days(kept.traffic),
+        bulletin: now - days(kept.bulletin),
+        bulletin_from: named(&kept.from),
+        bulletin_to: named(&kept.to),
+        bulletin_at: named(&kept.at),
     }
 }
 
@@ -145,11 +99,7 @@ mod tests {
         urf_mail::message::testing::header(id.0, mt, "N7LEM", "VK2DOT", "Test", created)
     }
 
-    fn expire_in_store(
-        headers: &[message::Header],
-        config: &HousekeepingConfig,
-        now: Timestamp,
-    ) -> Expiry {
+    fn expire_in_store(headers: &[message::Header], config: &Lifetimes, now: Timestamp) -> Expiry {
         let store = crate::test_util::stores().messages;
         for header in headers {
             let new = message::New {
@@ -169,90 +119,61 @@ mod tests {
                 store.kill_by_ids(&[id], Requester::Station).unwrap();
             }
         }
-        expire(&store.expired(&config.lifetimes(now)).unwrap(), now)
+        expire(&store.expired(&lifetimes(config, now)).unwrap(), now)
     }
 
-    fn secs(s: i64) -> SignedDuration {
-        SignedDuration::from_secs(s)
-    }
-
-    fn days(d: i64) -> SignedDuration {
-        SignedDuration::from_hours(24 * d)
+    fn day(number: i64) -> Timestamp {
+        ts(number * 86_400)
     }
 
     #[test]
     fn expire_personal_old() {
-        let now = ts(100_000);
+        let now = day(1000);
         // The message has not been read, so its age counts from when it
         // was created.
-        let config = HousekeepingConfig {
-            personal: secs(1000),
-            bulletin: days(30),
-            traffic: days(30),
-            bid: days(60),
-            ..Default::default()
-        };
-        let headers = vec![make_header(message::Id(1), message::Type::Personal, ts(98_000))];
+        let config =
+            Lifetimes { personal: 10, bulletin: 30, traffic: 30, bid: 60, ..Default::default() };
+        let headers = vec![make_header(message::Id(1), message::Type::Personal, day(980))];
         let expired = expire_in_store(&headers, &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)]);
     }
 
     #[test]
     fn skip_young_personal() {
-        let now = ts(100_000);
-        let config = HousekeepingConfig {
-            personal: secs(5000),
-            bulletin: days(30),
-            traffic: days(30),
-            bid: days(60),
-            ..Default::default()
-        };
-        let headers = vec![make_header(message::Id(1), message::Type::Personal, ts(99_000))];
+        let now = day(1000);
+        let config =
+            Lifetimes { personal: 50, bulletin: 30, traffic: 30, bid: 60, ..Default::default() };
+        let headers = vec![make_header(message::Id(1), message::Type::Personal, day(990))];
         let expired = expire_in_store(&headers, &config, now).ids;
         assert!(expired.is_empty());
     }
 
     #[test]
     fn expire_bulletin() {
-        let now = ts(100_000);
-        let config = HousekeepingConfig {
-            personal: days(30),
-            bulletin: secs(500),
-            traffic: days(30),
-            bid: days(60),
-            ..Default::default()
-        };
-        let headers = vec![make_header(message::Id(1), message::Type::Bulletin, ts(99_000))];
+        let now = day(1000);
+        let config =
+            Lifetimes { personal: 30, bulletin: 5, traffic: 30, bid: 60, ..Default::default() };
+        let headers = vec![make_header(message::Id(1), message::Type::Bulletin, day(990))];
         let expired = expire_in_store(&headers, &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)]);
     }
 
     #[test]
     fn expire_traffic() {
-        let now = ts(100_000);
-        let config = HousekeepingConfig {
-            personal: days(30),
-            bulletin: days(30),
-            traffic: secs(500),
-            bid: days(60),
-            ..Default::default()
-        };
-        let headers = vec![make_header(message::Id(1), message::Type::Traffic, ts(99_000))];
+        let now = day(1000);
+        let config =
+            Lifetimes { personal: 30, bulletin: 30, traffic: 5, bid: 60, ..Default::default() };
+        let headers = vec![make_header(message::Id(1), message::Type::Traffic, day(990))];
         let expired = expire_in_store(&headers, &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)]);
     }
 
     #[test]
     fn skip_already_killed() {
-        let now = ts(100_000);
-        let config = HousekeepingConfig {
-            personal: secs(100),
-            bulletin: days(30),
-            traffic: days(30),
-            bid: days(60),
-            ..Default::default()
-        };
-        let mut hdr = make_header(message::Id(1), message::Type::Personal, ts(99_800));
+        let now = day(1000);
+        let config =
+            Lifetimes { personal: 1, bulletin: 30, traffic: 30, bid: 60, ..Default::default() };
+        let mut hdr = make_header(message::Id(1), message::Type::Personal, day(998));
         hdr.killed = true;
         let expired = expire_in_store(&[hdr], &config, now).ids;
         assert!(expired.is_empty());
@@ -260,8 +181,8 @@ mod tests {
 
     #[test]
     fn a_message_created_after_the_present_time_is_kept() {
-        let now = ts(100_000);
-        let config = HousekeepingConfig::default();
+        let now = day(1000);
+        let config = Lifetimes::default();
         let headers = vec![
             make_header(message::Id(1), message::Type::Personal, now + days(1)),
             make_header(message::Id(2), message::Type::Personal, now + days(30)),
@@ -274,20 +195,15 @@ mod tests {
 
     #[test]
     fn mixed_types() {
-        let now = ts(100_000);
-        // personal=5000s, bulletin=500s, traffic=1000s
-        let config = HousekeepingConfig {
-            personal: secs(5000),
-            bulletin: secs(500),
-            traffic: secs(1000),
-            bid: days(60),
-            ..Default::default()
-        };
+        let now = day(1000);
+        // personal=50 days, bulletin=5 days, traffic=10 days
+        let config =
+            Lifetimes { personal: 50, bulletin: 5, traffic: 10, bid: 60, ..Default::default() };
         let headers = vec![
-            make_header(message::Id(1), message::Type::Personal, ts(99_000)), // young, keep
-            make_header(message::Id(2), message::Type::Bulletin, ts(99_000)), // old, expire
-            make_header(message::Id(3), message::Type::Traffic, ts(98_000)),  // old, expire
-            make_header(message::Id(4), message::Type::Personal, ts(94_000)), // old, expire
+            make_header(message::Id(1), message::Type::Personal, day(990)), // young, keep
+            make_header(message::Id(2), message::Type::Bulletin, day(990)), // old, expire
+            make_header(message::Id(3), message::Type::Traffic, day(980)),  // old, expire
+            make_header(message::Id(4), message::Type::Personal, day(940)), // old, expire
         ];
         let expired = expire_in_store(&headers, &config, now).ids;
         assert_eq!(expired, vec![message::Id(2), message::Id(3), message::Id(4)]);
@@ -295,115 +211,110 @@ mod tests {
 
     #[test]
     fn empty_store() {
-        let config = HousekeepingConfig::default();
-        let expired = expire_in_store(&[], &config, ts(100_000)).ids;
+        let config = Lifetimes::default();
+        let expired = expire_in_store(&[], &config, day(1000)).ids;
         assert!(expired.is_empty());
     }
 
     #[test]
     fn exact_boundary_not_expired() {
-        let now = ts(100_000);
-        let config = HousekeepingConfig {
-            personal: secs(1000),
-            bulletin: days(30),
-            traffic: days(30),
-            bid: days(60),
-            ..Default::default()
-        };
+        let now = day(1000);
+        let config =
+            Lifetimes { personal: 10, bulletin: 30, traffic: 30, bid: 60, ..Default::default() };
         // Exactly at boundary — age == lifetime, not > lifetime
-        let headers = vec![make_header(message::Id(1), message::Type::Personal, ts(99_000))];
+        let headers = vec![make_header(message::Id(1), message::Type::Personal, day(990))];
         let expired = expire_in_store(&headers, &config, now).ids;
         assert!(expired.is_empty());
     }
 
     #[test]
     fn personal_read_uses_read_at() {
-        let now = ts(100_000);
-        // The lifetime is 500s, but the message was read at now-100.
-        let config = HousekeepingConfig { personal: secs(500), ..Default::default() };
-        let mut hdr = make_header(message::Id(1), message::Type::Personal, ts(90_000));
-        hdr.read_at = Some(ts(99_900)); // read recently
+        let now = day(1000);
+        // The lifetime is 5 days, but the message was read 1 day ago.
+        let config = Lifetimes { personal: 5, ..Default::default() };
+        let mut hdr = make_header(message::Id(1), message::Type::Personal, day(900));
+        hdr.read_at = Some(day(999)); // read recently
         let expired = expire_in_store(&[hdr], &config, now).ids;
         assert!(expired.is_empty(), "should not expire: read_at is recent");
     }
 
     #[test]
     fn personal_read_expires_from_read_at() {
-        let now = ts(100_000);
-        let config = HousekeepingConfig { personal: secs(500), ..Default::default() };
-        let mut hdr = make_header(message::Id(1), message::Type::Personal, ts(90_000));
-        hdr.read_at = Some(ts(99_000)); // read long ago
+        let now = day(1000);
+        let config = Lifetimes { personal: 5, ..Default::default() };
+        let mut hdr = make_header(message::Id(1), message::Type::Personal, day(900));
+        hdr.read_at = Some(day(990)); // read long ago
         let expired = expire_in_store(&[hdr], &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)]);
     }
 
     #[test]
     fn personal_forwarded_uses_forwarded_at() {
-        let now = ts(100_000);
-        let config = HousekeepingConfig { personal: secs(500), ..Default::default() };
-        let mut hdr = make_header(message::Id(1), message::Type::Personal, ts(90_000));
-        hdr.forwarded_at = Some(ts(99_900)); // forwarded recently
+        let now = day(1000);
+        let config = Lifetimes { personal: 5, ..Default::default() };
+        let mut hdr = make_header(message::Id(1), message::Type::Personal, day(900));
+        hdr.forwarded_at = Some(day(999)); // forwarded recently
         let expired = expire_in_store(&[hdr], &config, now).ids;
         assert!(expired.is_empty(), "forwarded recently, should keep");
     }
 
     #[test]
     fn traffic_forwarded_uses_forwarded_at() {
-        let now = ts(100_000);
-        let config = HousekeepingConfig { traffic: secs(500), ..Default::default() };
-        let mut hdr = make_header(message::Id(1), message::Type::Traffic, ts(90_000));
-        hdr.forwarded_at = Some(ts(99_000)); // forwarded long ago
+        let now = day(1000);
+        let config = Lifetimes { traffic: 5, ..Default::default() };
+        let mut hdr = make_header(message::Id(1), message::Type::Traffic, day(900));
+        hdr.forwarded_at = Some(day(990)); // forwarded long ago
         let expired = expire_in_store(&[hdr], &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)]);
     }
 
     #[test]
     fn traffic_delivered_uses_read_at() {
-        let now = ts(100_000);
-        let config = HousekeepingConfig { traffic: secs(500), ..Default::default() };
-        let mut hdr = make_header(message::Id(1), message::Type::Traffic, ts(90_000));
-        hdr.read_at = Some(ts(99_900)); // delivered recently
+        let now = day(1000);
+        let config = Lifetimes { traffic: 5, ..Default::default() };
+        let mut hdr = make_header(message::Id(1), message::Type::Traffic, day(900));
+        hdr.read_at = Some(day(999)); // delivered recently
         let expired = expire_in_store(&[hdr], &config, now).ids;
         assert!(expired.is_empty());
     }
 
     #[test]
     fn bulletin_forwarded_always_uses_created() {
-        let now = ts(100_000);
-        let config = HousekeepingConfig { bulletin: secs(5000), ..Default::default() };
+        let now = day(1000);
+        let config = Lifetimes { bulletin: 50, ..Default::default() };
         // LinBPQ also uses datecreated, not datechanged, for a forwarded
         // bulletin.
-        let mut hdr = make_header(message::Id(1), message::Type::Bulletin, ts(90_000));
-        hdr.forwarded_at = Some(ts(99_900)); // forwarded recently, but created long ago
+        let mut hdr = make_header(message::Id(1), message::Type::Bulletin, day(900));
+        hdr.forwarded_at = Some(day(999)); // forwarded recently, but created long ago
         let expired = expire_in_store(&[hdr], &config, now).ids;
-        // Should expire based on created (10000 > 5000), not forwarded_at
+        // Should expire based on created (100 days > 50 days), not forwarded_at
         assert_eq!(expired, vec![message::Id(1)]);
     }
 
     #[test]
     fn a_personal_message_lives_from_the_timestamp_its_stage_names() {
-        let now = ts(100_000);
-        let config = HousekeepingConfig { personal: secs(5000), ..Default::default() };
-        let h1 = make_header(message::Id(1), message::Type::Personal, ts(97_000));
-        let mut h2 = make_header(message::Id(2), message::Type::Personal, ts(80_000));
-        h2.read_at = Some(ts(97_000));
-        let mut h3 = make_header(message::Id(3), message::Type::Personal, ts(80_000));
-        h3.forwarded_at = Some(ts(94_000));
+        let now = day(1000);
+        let config = Lifetimes { personal: 50, ..Default::default() };
+        let h1 = make_header(message::Id(1), message::Type::Personal, day(970));
+        let mut h2 = make_header(message::Id(2), message::Type::Personal, day(800));
+        h2.read_at = Some(day(970));
+        let mut h3 = make_header(message::Id(3), message::Type::Personal, day(800));
+        h3.forwarded_at = Some(day(940));
 
         let expired = expire_in_store(&[h1, h2, h3], &config, now).ids;
         assert_eq!(
             expired,
             vec![message::Id(3)],
-            "created 3000 ago and read 3000 ago live; forwarded 6000 ago is over"
+            "created 30 days ago and read 30 days ago live; forwarded 60 days ago is over"
         );
     }
 
     #[test]
     fn a_personal_message_past_its_life_is_reported_undelivered() {
-        let now = ts(100_000);
-        let config = HousekeepingConfig { personal: secs(3000), ..Default::default() };
-        let young = make_header(message::Id(1), message::Type::Personal, ts(97_500));
-        let old = make_header(message::Id(2), message::Type::Personal, ts(96_000));
+        let now = day(1000);
+        let config = Lifetimes { personal: 30, ..Default::default() };
+        let young = make_header(message::Id(1), message::Type::Personal, day(975));
+        let old = make_header(message::Id(2), message::Type::Personal, day(960));
 
         let expiry = expire_in_store(&[young, old], &config, now);
         assert_eq!(expiry.ids, vec![message::Id(2)]);
@@ -419,11 +330,11 @@ mod tests {
 
     #[test]
     fn a_personal_message_that_was_read_or_forwarded_expires_without_a_report() {
-        let now = ts(100_000);
-        let config = HousekeepingConfig { personal: secs(3000), ..Default::default() };
-        let old = |id| make_header(message::Id(id), message::Type::Personal, ts(90_000));
-        let read = message::Header { read_at: Some(ts(91_000)), ..old(1) };
-        let forwarded = message::Header { forwarded_at: Some(ts(91_000)), ..old(2) };
+        let now = day(1000);
+        let config = Lifetimes { personal: 30, ..Default::default() };
+        let old = |id| make_header(message::Id(id), message::Type::Personal, day(900));
+        let read = message::Header { read_at: Some(day(910)), ..old(1) };
+        let forwarded = message::Header { forwarded_at: Some(day(910)), ..old(2) };
 
         let expiry = expire_in_store(&[read, forwarded], &config, now);
         assert_eq!(expiry.ids, vec![message::Id(1), message::Id(2)]);
@@ -435,15 +346,10 @@ mod tests {
     #[test]
     fn ltfrom_override_extends_bulletin_lifetime() {
         let now = ts(200 * 86400); // ~200 days in epoch
-        let mut config = HousekeepingConfig {
-            personal: days(30),
-            bulletin: days(30),
-            traffic: days(30),
-            bid: days(60),
-            ..Default::default()
-        };
+        let mut config =
+            Lifetimes { personal: 30, bulletin: 30, traffic: 30, bid: 60, ..Default::default() };
         // lifetime_from: messages from N7LEM get 90-day lifetime
-        config.lifetime_from = vec![LifetimeOverride { call: "N7LEM".into(), days: 90 }];
+        config.from = vec![LifetimeOverride { call: "N7LEM".into(), days: 90 }];
 
         // Bulletin from N7LEM, 50 days old — within 90-day override, should NOT expire
         let mut h1 = make_header(message::Id(1), message::Type::Bulletin, now - days(50));
@@ -462,15 +368,10 @@ mod tests {
     #[test]
     fn ltto_override_extends_bulletin_lifetime() {
         let now = ts(200 * 86400);
-        let mut config = HousekeepingConfig {
-            personal: days(30),
-            bulletin: days(30),
-            traffic: days(30),
-            bid: days(60),
-            ..Default::default()
-        };
+        let mut config =
+            Lifetimes { personal: 30, bulletin: 30, traffic: 30, bid: 60, ..Default::default() };
         // lifetime_to: messages to WX get 60-day lifetime
-        config.lifetime_to = vec![LifetimeOverride { call: "WX".into(), days: 60 }];
+        config.to = vec![LifetimeOverride { call: "WX".into(), days: 60 }];
 
         // Bulletin to WX, 45 days old — within 60-day override
         let mut h1 = make_header(message::Id(1), message::Type::Bulletin, now - days(45));
@@ -487,15 +388,10 @@ mod tests {
     #[test]
     fn ltat_override_extends_bulletin_lifetime() {
         let now = ts(200 * 86400);
-        let mut config = HousekeepingConfig {
-            personal: days(30),
-            bulletin: days(30),
-            traffic: days(30),
-            bid: days(60),
-            ..Default::default()
-        };
+        let mut config =
+            Lifetimes { personal: 30, bulletin: 30, traffic: 30, bid: 60, ..Default::default() };
         // lifetime_at: messages at ARRL get 120-day lifetime
-        config.lifetime_at = vec![LifetimeOverride { call: "ARRL".into(), days: 120 }];
+        config.at = vec![LifetimeOverride { call: "ARRL".into(), days: 120 }];
 
         // Bulletin at ARRL, 100 days old — within 120-day override
         let mut h1 = make_header(message::Id(1), message::Type::Bulletin, now - days(100));
@@ -512,17 +408,12 @@ mod tests {
     #[test]
     fn ltfrom_takes_priority_over_ltto() {
         let now = ts(200 * 86400);
-        let mut config = HousekeepingConfig {
-            personal: days(30),
-            bulletin: days(30),
-            traffic: days(30),
-            bid: days(60),
-            ..Default::default()
-        };
+        let mut config =
+            Lifetimes { personal: 30, bulletin: 30, traffic: 30, bid: 60, ..Default::default() };
         // lifetime_from: from N7LEM gets 10 days
-        config.lifetime_from = vec![LifetimeOverride { call: "N7LEM".into(), days: 10 }];
+        config.from = vec![LifetimeOverride { call: "N7LEM".into(), days: 10 }];
         // lifetime_to: to WX gets 90 days
-        config.lifetime_to = vec![LifetimeOverride { call: "WX".into(), days: 90 }];
+        config.to = vec![LifetimeOverride { call: "WX".into(), days: 90 }];
 
         // Bulletin from N7LEM to WX, 15 days old
         // lifetime_from (10 days) should take priority over lifetime_to (90 days)
@@ -541,15 +432,10 @@ mod tests {
     #[test]
     fn override_shortens_bulletin_lifetime() {
         let now = ts(200 * 86400);
-        let mut config = HousekeepingConfig {
-            personal: days(30),
-            bulletin: days(30),
-            traffic: days(30),
-            bid: days(60),
-            ..Default::default()
-        };
+        let mut config =
+            Lifetimes { personal: 30, bulletin: 30, traffic: 30, bid: 60, ..Default::default() };
         // Override: messages from SPAM get only 3-day lifetime
-        config.lifetime_from = vec![LifetimeOverride { call: "SPAM".into(), days: 3 }];
+        config.from = vec![LifetimeOverride { call: "SPAM".into(), days: 3 }];
 
         let mut h = make_header(message::Id(1), message::Type::Bulletin, now - days(5));
         h.from = originator("SPAM");
@@ -561,15 +447,10 @@ mod tests {
     #[test]
     fn override_does_not_affect_personal_messages() {
         let now = ts(200 * 86400);
-        let mut config = HousekeepingConfig {
-            personal: days(30),
-            bulletin: days(30),
-            traffic: days(30),
-            bid: days(60),
-            ..Default::default()
-        };
+        let mut config =
+            Lifetimes { personal: 30, bulletin: 30, traffic: 30, bid: 60, ..Default::default() };
         // lifetime_from override — only applies to bulletins
-        config.lifetime_from = vec![LifetimeOverride { call: "N7LEM".into(), days: 3 }];
+        config.from = vec![LifetimeOverride { call: "N7LEM".into(), days: 3 }];
 
         // Personal message from N7LEM, 10 days old — should use default 30-day personal lifetime
         let h = make_header(message::Id(1), message::Type::Personal, now - days(10));
@@ -585,15 +466,10 @@ mod tests {
     #[test]
     fn override_applies_to_bnf_bulletins() {
         let now = ts(200 * 86400);
-        let mut config = HousekeepingConfig {
-            personal: days(30),
-            bulletin: days(30),
-            traffic: days(30),
-            bid: days(60),
-            ..Default::default()
-        };
+        let mut config =
+            Lifetimes { personal: 30, bulletin: 30, traffic: 30, bid: 60, ..Default::default() };
         // lifetime_to: bulletins to WX get 60-day lifetime — applies to BNF too
-        config.lifetime_to = vec![LifetimeOverride { call: "WX".into(), days: 60 }];
+        config.to = vec![LifetimeOverride { call: "WX".into(), days: 60 }];
 
         // Unforwarded bulletin to WX, 45 days old
         let mut h = make_header(message::Id(1), message::Type::Bulletin, now - days(45));
@@ -607,15 +483,10 @@ mod tests {
     #[test]
     fn no_override_uses_default() {
         let now = ts(200 * 86400);
-        let mut config = HousekeepingConfig {
-            personal: days(30),
-            bulletin: days(30),
-            traffic: days(30),
-            bid: days(60),
-            ..Default::default()
-        };
+        let mut config =
+            Lifetimes { personal: 30, bulletin: 30, traffic: 30, bid: 60, ..Default::default() };
         // Overrides exist but don't match this message
-        config.lifetime_from = vec![LifetimeOverride { call: "SOMEONE".into(), days: 90 }];
+        config.from = vec![LifetimeOverride { call: "SOMEONE".into(), days: 90 }];
 
         let h = make_header(message::Id(1), message::Type::Bulletin, now - days(50));
         let expired = expire_in_store(&[h], &config, now).ids;
