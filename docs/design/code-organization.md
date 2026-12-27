@@ -223,9 +223,9 @@ terminal depends only on what it runs:
 
 1. *The program runs on a pseudo-terminal.*  The kernel's discipline
    does the work.  The front end has the master side and translates its
-   own protocol: the window size from telnet's NAWS, SSH's window change
-   or the web terminal's resize becomes the pseudo-terminal's size, and
-   bytes pass through.  Nothing else is needed.
+   own protocol: the window size from telnet's NAWS or SSH's window
+   change becomes the pseudo-terminal's size, and bytes pass through.
+   Nothing else is needed.
 2. *The program talks over a byte stream.*  There is no discipline.
 3. *The program is `ubbnode`.*  It runs its own discipline, because it
    changes modes during a session, for a mail transfer for example.
