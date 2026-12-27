@@ -23,7 +23,7 @@ use protocol::timers::{Attempt, TimerChange};
 use urf::ax25;
 use urf::ax25::codec::Addressed;
 use urf::ax25::wire::{ClientPid, OptionName, Setting};
-use urf::packet::wire::Bounded;
+use urf::packet::wire::{Bounded, ResetRefused};
 use urf_protocol::ax25::{ControlField, Modulus, Pid, SupervisoryKind};
 
 use crate::deadlines::Deadlines;
@@ -83,6 +83,7 @@ impl User {
     fn returns_by(&mut self, end: session::Attachment) {
         std::mem::replace(&mut self.end, end).send_closed(session::Closed::Local);
         self.told_up = false;
+        self.asked_for_reset = false;
         self.leaving = false;
         self.polls_without_progress = 0;
         self.unread.clear();
@@ -1094,12 +1095,14 @@ impl LinkThread {
         match request {
             session::Request::Data { pid, data } => self.take_data(pid, data, by),
             session::Request::Ax25(tuning) => self.tune(tuning, by),
-            session::Request::Reset { .. } if by == Writer::Text => self.reset_asked_by(by),
+            session::Request::Reset(resetting) if by == Writer::Text => {
+                resetting.answer(self.reset_asked_by(by));
+            }
             session::Request::Qualified(_)
             | session::Request::Netrom(_)
             | session::Request::Rose(_)
             | session::Request::Interrupt(_)
-            | session::Request::Reset { .. } => debug!(
+            | session::Request::Reset(_) => debug!(
                 port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 ?request, "not AX.25's; dropped"
             ),
@@ -1113,14 +1116,20 @@ impl LinkThread {
         }
     }
 
-    fn reset_asked_by(&mut self, by: Writer) {
-        if !self.is_up() {
-            return;
+    fn reset_asked_by(&mut self, by: Writer) -> Result<(), ResetRefused> {
+        if self.is_being_ended() {
+            return Err(ResetRefused::NotReady);
         }
-        if let Some(user) = self.users.get_mut(&by) {
-            user.asked_for_reset = true;
+        let user = self.users.get_mut(&by).filter(|user| user.told_up && !user.leaving);
+        user.ok_or(ResetRefused::NotReady)?.asked_for_reset = true;
+        if self.is_up() {
+            self.start_over();
         }
-        self.start_over();
+        Ok(())
+    }
+
+    fn is_being_ended(&self) -> bool {
+        self.ends_as.is_some() || self.quiescing == Quiescing::Asked
     }
 
     fn start_over(&mut self) {

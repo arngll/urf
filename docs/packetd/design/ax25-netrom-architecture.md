@@ -1429,6 +1429,13 @@ it writes after the request goes on the new link.  It is not told that
 the link started over, since it asked.  The router's, ROSE's and the
 other circuits' writes on the link go again as after any other reset.
 
+The request is answered as soon as the link takes it, and not when the
+peer has confirmed the new link.  A request that finds the link already
+starting over, after an FRMR or for an earlier request, is part of that
+reset: nothing more is sent, and the session is told of it by the answer
+alone.  The answer is that the circuit is not ready when the session has
+not been told that the link is up, and when the link is being ended.
+
 The link thread turns either reset -- error F, or the link
 confirmed a second time under a session -- into
 `Received::Reset(Reset::Remote)` for the session (`link_came_up`),
