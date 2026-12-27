@@ -133,6 +133,35 @@ async fn sysops_command_of_a_user(
 }
 
 #[tokio::test]
+async fn a_personal_message_to_an_address_with_an_ssid_is_refused_before_it_is_typed() {
+    let t = TestBbs::new();
+    let from_an_address = new_message(
+        message::Type::Personal,
+        "KZ2X-7",
+        "N7LEM",
+        "Lunch",
+        urf_mail::message::testing::NOW,
+    );
+    t.stores.messages.create_message(from_an_address, "noon").unwrap();
+    let mut ui = t.ui("N7LEM");
+    for (line, address) in [
+        ("SP K1ABC-7", "K1ABC-7"),
+        ("S k1abc-7", "K1ABC-7"),
+        ("SEND K1ABC-7 @ W1AW", "K1ABC-7"),
+        ("SR 1", "KZ2X-7"),
+        ("SC 1 VK2DOT-5", "VK2DOT-5"),
+    ] {
+        let refused = format!("*** Mail goes to a callsign, and \"{address}\" has an SSID\n");
+        assert_eq!(say(&mut ui, line).await, said(refused), "{line}");
+        assert!(ui.to_collect().is_none(), "{line} leaves nothing to compose");
+    }
+    assert_eq!(t.messages.message_count().await.unwrap(), 1);
+
+    assert!(say(&mut ui, "SB WX-1").await.is_empty());
+    assert!(ui.to_collect().is_some(), "a bulletin's category is no address");
+}
+
+#[tokio::test]
 async fn a_user_who_reached_the_sysops_hold_would_be_refused() {
     let t = with_a_message_for_k1abc(message::Type::Personal);
     assert_eq!(

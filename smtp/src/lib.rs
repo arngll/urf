@@ -1289,6 +1289,15 @@ mod tests {
     }
 
     #[test]
+    fn a_recipient_with_an_ssid_is_553() {
+        let node = "N7LEM-1".parse::<station::Id>().unwrap();
+        let refused = Err(r#"553 Mail goes to a callsign, and "K1ABC-7" has an SSID"#.to_owned());
+        for address in ["k1abc-7@n7lem", "K1ABC-7", "k1abc-7@w1aw"] {
+            assert_eq!(recipient(address, &node, false), refused, "{address}");
+        }
+    }
+
+    #[test]
     fn an_email_recipient_needs_the_isp_gateway() {
         let mut session = authenticated();
         session.process_line("MAIL FROM:<sysop@n7lem>");

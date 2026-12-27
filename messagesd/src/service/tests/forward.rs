@@ -314,6 +314,47 @@ async fn a_message_submitted_is_kept_held_or_refused_by_the_rules_messagesd_was_
 }
 
 #[tokio::test]
+async fn a_personal_message_composed_here_to_an_address_with_an_ssid_is_refused() {
+    let Served { client, .. } = served_with(MailConfig::default());
+    let to = |msg_type, to: &str, at: &str, bid: &str| Delivery {
+        msg_type,
+        dst: urf_mail::message::testing::station(to, at),
+        ..delivery(bid)
+    };
+    let personal = message::Type::Personal;
+    for (addressee, at) in [("K1ABC-7", ""), ("K1ABC-7", "W1AW"), ("K1ABC-0", "")] {
+        let refused = client.messages.submit(to(personal, addressee, at, "1_X")).await;
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            format!("Mail goes to a callsign, and \"{addressee}\" has an SSID")
+        );
+    }
+    assert_eq!(client.messages.message_count().await.unwrap(), 0);
+
+    for (letter, id) in [
+        (to(personal, "K1ABC", "", "2_X"), 1),
+        (to(personal, "K1ABC", "W1AW-1", "3_X"), 2),
+        (to(personal, "NET-CONTROL", "", "4_X"), 3),
+        (to(message::Type::Bulletin, "WX-1", "", "5_X"), 4),
+    ] {
+        assert_eq!(
+            client.messages.submit(letter).await.unwrap(),
+            Accepted::Stored(message::Id(id))
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_message_from_a_partner_to_an_address_with_an_ssid_is_taken() {
+    let Served { client, .. } = served_with(MailConfig::default());
+    let dst = urf_mail::message::testing::station("K1ABC-7", "");
+    let forwarded = Delivery { dst: dst.clone(), ..delivery("1_X") };
+    let received = client.forward().receive_message(forwarded).await.unwrap();
+    let kept = client.messages.get_header(received, Requester::Station).await.unwrap();
+    assert_eq!(kept.dst, dst);
+}
+
+#[tokio::test]
 async fn a_message_submitted_is_queued_for_the_partner_that_takes_it() {
     let (served, _forward) = with_a_partner();
     let dst = urf_mail::message::testing::station("VK2DOT", "");

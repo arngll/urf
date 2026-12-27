@@ -735,6 +735,15 @@ async fn a_message_composed_to_an_addressee_with_a_line_break_in_it_is_refused()
 }
 
 #[tokio::test]
+async fn a_message_composed_to_an_address_with_an_ssid_is_refused() {
+    let (status, page, stored) = composed_to(b"k1abc-7").await;
+    assert_eq!(status, StatusCode::OK);
+    let refused = "Mail goes to a callsign, and &quot;K1ABC-7&quot; has an SSID";
+    assert!(page.contains(refused), "{page}");
+    assert_eq!(stored, 2);
+}
+
+#[tokio::test]
 async fn a_message_composed_to_nobody_is_refused() {
     let (status, page, stored) = composed_to(b" ").await;
     assert_eq!(status, StatusCode::OK);
