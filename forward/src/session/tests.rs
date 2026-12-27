@@ -1844,26 +1844,51 @@ fn said(actions: &[FwdAction]) -> String {
         .collect()
 }
 
-#[test]
-fn a_partner_that_offers_no_blocks_is_sent_plain_text_at_its_prompt() {
-    let queue = vec![
+fn sent(octets: &[u8]) -> FwdAction {
+    FwdAction::Send(octets.to_vec())
+}
+
+fn forwarded(msg_id: u32) -> FwdAction {
+    FwdAction::MarkForwarded { msg_id: message::Id(msg_id) }
+}
+
+fn refused(msg_id: u32) -> FwdAction {
+    FwdAction::MarkRefused { msg_id: message::Id(msg_id) }
+}
+
+fn two_messages() -> Vec<TxEntry> {
+    vec![
         crate::test_util::tx_entry(1, "1_N7LEM", "K1ABC", b"first\r"),
         crate::test_util::tx_entry(2, "2_N7LEM", "VK2DOT", b"second\r"),
-    ];
-    let phase = AwaitingSid::new_outgoing(&mbl_partner(false), queue);
+    ]
+}
+
+fn first_mbl_turn(ctrl_z: bool, queue: Vec<TxEntry>) -> (Vec<FwdAction>, LinePhase) {
+    let session = AwaitingSid::new_outgoing(&mbl_partner(ctrl_z), queue);
+    let (actions, next) = greeted(session, "[MBL-2.0-H$]");
+    (actions, expect_line(next))
+}
+
+#[test]
+fn a_partner_that_offers_no_blocks_is_sent_plain_text_at_its_prompt() {
+    let phase = AwaitingSid::new_outgoing(&mbl_partner(false), two_messages());
     let (actions, next) = step_line(LinePhase::AwaitingSid(phase), "[MBL-2.0-H$]");
     assert_eq!(said(&actions), "", "nothing goes until the prompt comes");
 
     let (actions, next) = step_line(expect_line(next), "W1AW >");
     assert_eq!(
         said(&actions),
-        "[ubb-0.1.0-H$]\rSP K1ABC @ NOAM\r1_N7LEM\rfirst\r/EX\r"
+        "[ubb-0.1.0-H$]\rSP K1ABC @ NOAM < N7LEM $1_N7LEM\r"
             .replace("0.1.0", env!("CARGO_PKG_VERSION")),
         "our SID offers neither F nor B"
     );
+    let (actions, next) = step_line(expect_line(next), "OK");
+    assert_eq!(said(&actions), "1_N7LEM\rfirst\r/EX\r");
 
     let (actions, next) = step_line(expect_line(next), "W1AW >");
-    assert_eq!(said(&actions), "SP VK2DOT @ NOAM\r2_N7LEM\rsecond\r/EX\r");
+    assert_eq!(said(&actions), "SP VK2DOT @ NOAM < N7LEM $2_N7LEM\r");
+    let (actions, next) = step_line(expect_line(next), "OK");
+    assert_eq!(said(&actions), "2_N7LEM\rsecond\r/EX\r");
 
     let (actions, done) = step_line(expect_line(next), "W1AW >");
     assert_eq!(said(&actions), "B\r");
@@ -1873,107 +1898,169 @@ fn a_partner_that_offers_no_blocks_is_sent_plain_text_at_its_prompt() {
 #[test]
 fn a_partner_that_asks_for_it_ends_a_body_with_ctrl_z() {
     let queue = vec![crate::test_util::tx_entry(1, "1_N7LEM", "K1ABC", b"only\r")];
-    let phase = AwaitingSid::new_outgoing(&mbl_partner(true), queue);
-    let (_, next) = step_line(LinePhase::AwaitingSid(phase), "[MBL-2.0-H$]");
-    let (actions, _) = step_line(expect_line(next), "W1AW >");
-    assert_eq!(
-        said(&actions),
-        "[ubb-0.1.0-H$]\rSP K1ABC @ NOAM\r1_N7LEM\ronly\r\u{1a}"
-            .replace("0.1.0", env!("CARGO_PKG_VERSION"))
-    );
+    let (_, phase) = first_mbl_turn(true, queue);
+    let (actions, _) = step_line(phase, "OK");
+    assert_eq!(actions, [sent(b"1_N7LEM\ronly\r\x1a")]);
 }
 
 #[test]
 fn an_mbl_message_is_marked_forwarded_on_the_prompt_after_it() {
-    let queue = vec![
-        crate::test_util::tx_entry(1, "1_N7LEM", "K1ABC", b"first\r"),
-        crate::test_util::tx_entry(2, "2_N7LEM", "VK2DOT", b"second\r"),
-    ];
-    let phase = AwaitingSid::new_outgoing(&mbl_partner(false), queue);
-    let (_, next) = step_line(LinePhase::AwaitingSid(phase), "[MBL-2.0-H$]");
+    let (actions, phase) = first_mbl_turn(false, two_messages());
+    assert_eq!(actions, [sent(b"SP K1ABC @ NOAM < N7LEM $1_N7LEM\r")]);
+    let (actions, next) = step_line(phase, "OK");
+    assert_eq!(actions, [sent(b"1_N7LEM\rfirst\r/EX\r")]);
 
     let (actions, next) = step_line(expect_line(next), "W1AW >");
-    assert_eq!(
-        actions,
-        vec![
-            FwdAction::Send(format!("[ubb-{}-H$]\r", env!("CARGO_PKG_VERSION")).into_bytes()),
-            FwdAction::Send(b"SP K1ABC @ NOAM\r1_N7LEM\rfirst\r/EX\r".to_vec()),
-        ]
-    );
-
-    let (actions, next) = step_line(expect_line(next), "W1AW >");
-    assert_eq!(
-        actions,
-        vec![
-            FwdAction::MarkForwarded { msg_id: message::Id(1) },
-            FwdAction::Send(b"SP VK2DOT @ NOAM\r2_N7LEM\rsecond\r/EX\r".to_vec()),
-        ]
-    );
+    assert_eq!(actions, [forwarded(1), sent(b"SP VK2DOT @ NOAM < N7LEM $2_N7LEM\r")]);
+    let (actions, next) = step_line(expect_line(next), "OK");
+    assert_eq!(actions, [sent(b"2_N7LEM\rsecond\r/EX\r")]);
 
     let (actions, done) = step_line(expect_line(next), "W1AW >");
-    assert_eq!(
-        actions,
-        vec![FwdAction::MarkForwarded { msg_id: message::Id(2) }, FwdAction::Send(b"B\r".to_vec())]
-    );
+    assert_eq!(actions, [forwarded(2), sent(b"B\r")]);
     expect_done(&done, End::Disconnect);
+}
+
+#[test]
+fn an_mbl_partner_that_prompts_for_the_title_and_the_body_is_sent_them_once() {
+    let (_, phase) = first_mbl_turn(false, two_messages());
+    let (actions, next) = step_line(phase, "Enter Title (only):");
+    assert_eq!(actions, [sent(b"1_N7LEM\rfirst\r/EX\r")]);
+
+    let (actions, next) = step_line(expect_line(next), "Enter Message Text");
+    assert_eq!(actions, []);
+
+    let (actions, _) = step_line(expect_line(next), "W1AW >");
+    assert_eq!(actions, [forwarded(1), sent(b"SP VK2DOT @ NOAM < N7LEM $2_N7LEM\r")]);
+}
+
+fn the_first_is_refused_and_the_second_sent(answer: &str) {
+    let (_, phase) = first_mbl_turn(false, two_messages());
+    let (actions, next) = step_line(phase, answer);
+    assert_eq!(actions, [refused(1)]);
+
+    let (actions, next) = step_line(expect_line(next), "W1AW >");
+    assert_eq!(actions, [sent(b"SP VK2DOT @ NOAM < N7LEM $2_N7LEM\r")]);
+    let (actions, next) = step_line(expect_line(next), "OK");
+    assert_eq!(actions, [sent(b"2_N7LEM\rsecond\r/EX\r")]);
+
+    let (actions, done) = step_line(expect_line(next), "W1AW >");
+    assert_eq!(actions, [forwarded(2), sent(b"B\r")]);
+    expect_done(&done, End::Disconnect);
+}
+
+#[test]
+fn an_mbl_partner_that_has_the_bid_is_sent_no_title_or_body_and_then_the_next_message() {
+    the_first_is_refused_and_the_second_sent("NO - BID");
+}
+
+#[test]
+fn an_mbl_partner_that_rejects_a_message_is_sent_no_title_or_body_and_then_the_next_message() {
+    the_first_is_refused_and_the_second_sent("NO - REJECTED");
+}
+
+#[test]
+fn an_mbl_partner_may_refuse_a_message_in_lower_case() {
+    the_first_is_refused_and_the_second_sent("no - bid");
+}
+
+#[test]
+fn an_mbl_session_whose_last_message_is_refused_says_b_at_the_prompt() {
+    let queue = vec![crate::test_util::tx_entry(1, "1_N7LEM", "K1ABC", b"only\r")];
+    let (_, phase) = first_mbl_turn(false, queue);
+    let (actions, next) = step_line(phase, "NO - BID");
+    assert_eq!(actions, [refused(1)]);
+    let (actions, done) = step_line(expect_line(next), "W1AW >");
+    assert_eq!(actions, [sent(b"B\r")]);
+    expect_done(&done, End::Disconnect);
+}
+
+fn send_line(header: proposal::Header) -> FwdAction {
+    let mut entry = crate::test_util::tx_entry(1, "1_N7LEM", "K1ABC", b"Hello");
+    entry.proposal.header = header;
+    let (mut actions, _) = first_mbl_turn(false, vec![entry]);
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    actions.remove(0)
+}
+
+fn wanted() -> proposal::Header {
+    proposal::Header {
+        msg_type: message::Type::Bulletin,
+        from: originator("W8AAA"),
+        to: recipient("WANT"),
+        at_bbs: message::At::new("USA"),
+        bid: message::Bid::new("1029_N0XYZ").unwrap(),
+    }
+}
+
+#[test]
+fn an_mbl_send_line_names_the_sender_and_the_bid() {
+    assert_eq!(send_line(wanted()), sent(b"SB WANT @ USA < W8AAA $1029_N0XYZ\r"));
+}
+
+#[test]
+fn an_mbl_send_line_for_a_message_at_no_bbs_has_no_at() {
+    let header = proposal::Header { at_bbs: None, ..wanted() };
+    assert_eq!(send_line(header), sent(b"SB WANT < W8AAA $1029_N0XYZ\r"));
+}
+
+#[test]
+fn an_mbl_send_line_has_the_octets_of_the_sender_and_the_bid() {
+    let header = proposal::Header {
+        from: originator(b"J\xD6RG"),
+        bid: message::Bid::new(b"10\xE9_N0XYZ").unwrap(),
+        ..wanted()
+    };
+    assert_eq!(send_line(header), sent(b"SB WANT @ USA < J\xD6RG $10\xE9_N0XYZ\r"));
+}
+
+#[test]
+fn an_mbl_send_line_names_a_sender_on_the_internet_as_a_proposal_does() {
+    let header = proposal::Header { from: originator("SMTP:ann@example.org"), ..wanted() };
+    assert_eq!(send_line(header), sent(b"SB WANT @ USA < SMTP: $1029_N0XYZ\r"));
 }
 
 fn sent_as_text(ctrl_z: bool, subject: impl AsRef<[u8]>, body: &[u8]) -> FwdAction {
     let mut entry = crate::test_util::tx_entry(1, "1_N7LEM", "K1ABC", body);
     entry.subject = subject.into();
-    let phase = AwaitingSid::new_outgoing(&mbl_partner(ctrl_z), vec![entry]);
-    let (mut actions, _) = greeted(phase, "[MBL-2.0-H$]");
+    let (_, phase) = first_mbl_turn(ctrl_z, vec![entry]);
+    let (mut actions, _) = step_line(phase, "OK");
     assert_eq!(actions.len(), 1, "{actions:?}");
     actions.remove(0)
 }
 
 #[test]
 fn an_mbl_body_with_no_final_line_end_is_ended_on_a_line_of_its_own() {
-    assert_eq!(
-        sent_as_text(false, "Hi", b"Hello"),
-        FwdAction::Send(b"SP K1ABC @ NOAM\rHi\rHello\r/EX\r".to_vec())
-    );
+    assert_eq!(sent_as_text(false, "Hi", b"Hello"), sent(b"Hi\rHello\r/EX\r"));
 }
 
 #[test]
 fn an_mbl_body_that_ends_in_a_line_feed_is_given_no_other_line_end() {
-    assert_eq!(
-        sent_as_text(false, "Hi", b"Hello\r\n"),
-        FwdAction::Send(b"SP K1ABC @ NOAM\rHi\rHello\r\n/EX\r".to_vec())
-    );
+    assert_eq!(sent_as_text(false, "Hi", b"Hello\r\n"), sent(b"Hi\rHello\r\n/EX\r"));
 }
 
 #[test]
 fn an_mbl_message_without_a_subject_is_titled_by_its_bid() {
     assert_eq!(
         sent_as_text(false, "", b"R:241226/1200Z 1@N7LEM ubb\r\nHello\r\n"),
-        FwdAction::Send(
-            b"SP K1ABC @ NOAM\r1_N7LEM\rR:241226/1200Z 1@N7LEM ubb\r\nHello\r\n/EX\r".to_vec()
-        )
+        sent(b"1_N7LEM\rR:241226/1200Z 1@N7LEM ubb\r\nHello\r\n/EX\r")
     );
 }
 
 #[test]
 fn an_mbl_message_is_sent_with_the_octets_of_its_words_and_its_subject() {
-    assert_eq!(
-        sent_as_text(false, b"Tr\xE8s bien", b"Hello"),
-        FwdAction::Send(b"SP K1ABC @ NOAM\rTr\xE8s bien\rHello\r/EX\r".to_vec())
-    );
+    assert_eq!(sent_as_text(false, b"Tr\xE8s bien", b"Hello"), sent(b"Tr\xE8s bien\rHello\r/EX\r"));
 }
 
 #[test]
 fn an_mbl_subject_with_line_breaks_in_it_is_one_line() {
-    assert_eq!(
-        sent_as_text(false, "x\r/EX\rK 1", b"Hello"),
-        FwdAction::Send(b"SP K1ABC @ NOAM\rx /EX K 1\rHello\r/EX\r".to_vec())
-    );
+    assert_eq!(sent_as_text(false, "x\r/EX\rK 1", b"Hello"), sent(b"x /EX K 1\rHello\r/EX\r"));
 }
 
 #[test]
 fn an_end_mark_in_the_body_of_an_mbl_message_does_not_end_it() {
     assert_eq!(
         sent_as_text(false, "Hi", b"Hello\r\n/EX\r\nK 1\r\nSB ALL\r\n"),
-        FwdAction::Send(b"SP K1ABC @ NOAM\rHi\rHello\r\n>/EX\r\nK 1\r\nSB ALL\r\n/EX\r".to_vec())
+        sent(b"Hi\rHello\r\n>/EX\r\nK 1\r\nSB ALL\r\n/EX\r")
     );
 }
 
@@ -1981,20 +2068,17 @@ fn an_end_mark_in_the_body_of_an_mbl_message_does_not_end_it() {
 fn an_end_mark_in_any_case_with_spaces_around_it_or_as_the_last_line_is_still_text() {
     assert_eq!(
         sent_as_text(false, "Hi", b"/ex  \r/EXIT\r /Ex\n/EX"),
-        FwdAction::Send(b"SP K1ABC @ NOAM\rHi\r>/ex  \r/EXIT\r> /Ex\n>/EX\r/EX\r".to_vec())
+        sent(b"Hi\r>/ex  \r/EXIT\r> /Ex\n>/EX\r/EX\r")
     );
 }
 
 #[test]
 fn a_ctrl_z_in_the_body_of_an_mbl_message_is_not_sent() {
     let body = b"Hello\r\n\x1aK 1\r\n/\x1aEX\r\nSB ALL\r\n";
-    assert_eq!(
-        sent_as_text(true, "Hi", body),
-        FwdAction::Send(b"SP K1ABC @ NOAM\rHi\rHello\r\nK 1\r\n>/EX\r\nSB ALL\r\n\x1a".to_vec())
-    );
+    assert_eq!(sent_as_text(true, "Hi", body), sent(b"Hi\rHello\r\nK 1\r\n>/EX\r\nSB ALL\r\n\x1a"));
     assert_eq!(
         sent_as_text(false, "Hi", body),
-        FwdAction::Send(b"SP K1ABC @ NOAM\rHi\rHello\r\nK 1\r\n>/EX\r\nSB ALL\r\n/EX\r".to_vec())
+        sent(b"Hi\rHello\r\nK 1\r\n>/EX\r\nSB ALL\r\n/EX\r")
     );
 }
 
@@ -2168,16 +2252,12 @@ fn over_mbl_a_message_with_a_file_stays_queued_and_the_next_is_sent() {
     assert_eq!(actions, [left_queued(1)]);
 
     let (actions, next) = step_line(expect_line(next), "W1AW >");
-    assert_eq!(
-        actions[1..],
-        [FwdAction::Send(b"SP VK2DOT @ NOAM\r2_N7LEM\rsecond\r/EX\r".to_vec())]
-    );
+    assert_eq!(actions[1..], [sent(b"SP VK2DOT @ NOAM < N7LEM $2_N7LEM\r")]);
+    let (actions, next) = step_line(expect_line(next), "OK");
+    assert_eq!(actions, [sent(b"2_N7LEM\rsecond\r/EX\r")]);
 
     let (actions, next) = step_line(expect_line(next), "W1AW >");
-    assert_eq!(
-        actions,
-        [FwdAction::MarkForwarded { msg_id: message::Id(2) }, FwdAction::Send(b"B\r".to_vec())]
-    );
+    assert_eq!(actions, [forwarded(2), sent(b"B\r")]);
     expect_done(&next, End::Disconnect);
 }
 
