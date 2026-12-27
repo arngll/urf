@@ -988,6 +988,99 @@ channel "vhf" {{
         assert_eq!(refusal(channel_of(body)), "channel 'vhf': fec = \"7\": expected a string");
     }
 
+    fn qpsk(settings: &str) -> Result<ChannelConfig> {
+        channel_of(&format!(
+            "sample-rate 48000\nframing \"hdlc\"\nmodulation {{\nqpsk {{\n{settings}\n}}\n}}"
+        ))
+    }
+
+    fn only_psk(channel: ChannelConfig) -> PskConfig {
+        match channel.modulations.as_slice() {
+            [ModulationConfig::Qpsk(psk)] => psk.clone(),
+            other => panic!("expected one Qpsk, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_psk_symbol_is_a_whole_number_of_samples_from_3_to_40() {
+        for rate in [16000.0, 1600.0, 1200.0] {
+            let psk = only_psk(qpsk(&format!("symbol-rate {rate}")).unwrap());
+            assert_eq!(psk.symbol_rate, rate);
+        }
+        for refused in ["0", "-1600", "62500", "24000", "7000", "1800", "1000"] {
+            assert_eq!(
+                refusal(qpsk(&format!("symbol-rate {refused}"))),
+                format!(
+                    "channel 'vhf': symbol-rate = \"{refused}\": expected 48000, \
+                     the sample rate, divided by a whole number from 3 to 40"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn an_rrc_roll_off_is_from_a_tenth_to_one() {
+        for alpha in [0.1, 1.0] {
+            let psk = only_psk(qpsk(&format!("symbol-rate 1600\nrrc-alpha {alpha:?}")).unwrap());
+            assert_eq!(psk.rrc_alpha, alpha);
+        }
+        for refused in ["0", "0.09", "1.01", "-0.25"] {
+            assert_eq!(
+                refusal(qpsk(&format!("symbol-rate 1600\nrrc-alpha {refused}"))),
+                format!(
+                    "channel 'vhf': rrc-alpha = \"{refused}\": expected a number from 0.1 to 1"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_carrier_leaves_room_for_the_signal_above_0_and_below_half_the_sample_rate() {
+        for carrier_hz in [1000.0, 1700.0, 23000.0] {
+            let settings = format!("symbol-rate 1600\nbaseband \"carrier\" {carrier_hz}");
+            let psk = only_psk(qpsk(&settings).unwrap());
+            assert_eq!(psk.baseband, IqMode::Carrier { carrier_hz });
+        }
+        for refused in ["-1700", "0", "999", "23001"] {
+            let settings = format!("symbol-rate 1600\nbaseband \"carrier\" {refused}");
+            assert_eq!(
+                refusal(qpsk(&settings)),
+                format!(
+                    "channel 'vhf': baseband carrier = \"{refused}\": expected at least \
+                     1000 Hz, half the signal's width, from both 0 and 24000 Hz"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_wider_signal_needs_a_higher_carrier() {
+        assert_eq!(
+            refusal(qpsk("symbol-rate 16000\nbaseband \"carrier\" 1700")),
+            "channel 'vhf': baseband carrier = \"1700\": expected at least \
+             10000 Hz, half the signal's width, from both 0 and 24000 Hz"
+        );
+    }
+
+    #[test]
+    fn g3ruh9600_needs_at_least_44100_samples_a_second() {
+        let g3ruh_at = |rate: u32| {
+            channel_of(&format!(
+                "sample-rate {rate}\nmodulation {{ g3ruh9600; }}\nframing \"hdlc\""
+            ))
+        };
+        assert_eq!(g3ruh_at(44100).unwrap().sample_rate, 44100);
+        for refused in [9600, 22050, 44099] {
+            assert_eq!(
+                refusal(g3ruh_at(refused)),
+                format!(
+                    "channel 'vhf': sample-rate = \"{refused}\": \
+                     expected at least 44100 for g3ruh9600"
+                )
+            );
+        }
+    }
+
     #[test]
     fn a_ptt_block_that_names_two_lines_is_refused() {
         let ptt = "ptt {\nserial-rts \"/dev/ttyS0\"\nserial-dtr \"/dev/ttyS0\"\n}";
@@ -1317,7 +1410,7 @@ channel "psk" {
     framing "hdlc"
     modulation {
         qpsk {
-            symbol-rate 16000
+            symbol-rate 1600
             rrc-alpha 0.25
             fec "viterbi-k7"
             baseband "carrier" 1700
@@ -1331,7 +1424,7 @@ channel "psk" {
         assert_eq!(ch.modulations.len(), 1);
         match &ch.modulations[0] {
             ModulationConfig::Qpsk(psk) => {
-                assert!((psk.symbol_rate - 16000.0).abs() < 1.0);
+                assert!((psk.symbol_rate - 1600.0).abs() < 1.0);
                 assert!((psk.rrc_alpha - 0.25).abs() < 0.01);
                 assert_eq!(psk.fec, Code::ViterbiK7);
                 assert_eq!(psk.baseband, IqMode::Carrier { carrier_hz: 1700.0 });
@@ -1378,7 +1471,7 @@ channel "sdr" {
     framing "hdlc"
     modulation {
         oqpsk {
-            symbol-rate 62500
+            symbol-rate 16000
             baseband "direct"
         }
     }
@@ -1387,7 +1480,7 @@ channel "sdr" {
         let cfg = DaemonConfig::parse(input).unwrap();
         match &cfg.channels[0].modulations[0] {
             ModulationConfig::Oqpsk(psk) => {
-                assert!((psk.symbol_rate - 62500.0).abs() < 1.0);
+                assert!((psk.symbol_rate - 16000.0).abs() < 1.0);
                 assert!((psk.rrc_alpha - 0.25).abs() < 0.01); // default
                 assert_eq!(psk.fec, Code::None); // default
                 assert_eq!(psk.baseband, IqMode::Direct);
@@ -1524,7 +1617,7 @@ channel "zigbee" {
     sample-rate 48000
     modulation {
         oqpsk {
-            symbol-rate 62500
+            symbol-rate 16000
             baseband "direct"
         }
     }
