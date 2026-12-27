@@ -42,6 +42,20 @@ const FORWARD_TO_BPQ: &str = r#"        forward_remote {
         }
 "#;
 
+const TEXT_TO_BPQ: &str = r#"        forward_remote {
+            id "W9BPQ"
+            at_calls {
+                - "W9BPQ"
+            }
+            mbl
+            fwd_interval 0
+            ax25 port="udp"
+            connect_script {
+                - "C W9BPQ-1"
+            }
+        }
+"#;
+
 fn station_config(data: &Path, tnc: &str, bbs: &str, services: &str) -> String {
     format!(
         r#"{}{tnc}services {{
@@ -70,7 +84,7 @@ fn bpq_chat_config(other_chat_nodes: &str) -> String {
     )
 }
 
-fn bpq_mail_config() -> String {
+fn bpq_mail_config(filters: &str) -> String {
     let stats = ",".repeat(25);
     format!(
         r#"main :
@@ -87,7 +101,7 @@ fn bpq_mail_config() -> String {
   ExpertPrompt = "de W9BPQ>\r\n";
   MaxTXSize = 99999;
   MaxRXSize = 99999;
-}};
+{filters}}};
 BBSForwarding :
 {{
   N7LEM :
@@ -190,7 +204,7 @@ impl Network {
         children.push(packetd.child);
 
         let data = dir.path().join("data");
-        std::fs::create_dir_all(&data).unwrap();
+        support::add_sysop(&data, "N7LEM", "s3cret");
         let config = station_config(&data, &tnc, setup.bbs, setup.services);
         let mut stationd = support::stationd_up(dir.path(), &config, support::DEBUG);
         let ours_telnet = stationd.bound("telnet", Duration::from_secs(20)).port();
@@ -266,6 +280,55 @@ impl Network {
     }
 }
 
+impl Network {
+    fn sysop(&self) -> Telnet {
+        let mut telnet = support::with_a_password(self.ours_telnet, "N7LEM", "s3cret").unwrap();
+        telnet.expect("N7LEM > ", WITHIN);
+        telnet
+    }
+
+    fn linbpq_bbs_log(&self) -> String {
+        let Ok(logs) = std::fs::read_dir(self.dir.path().join("linbpq/logs")) else {
+            return String::new();
+        };
+        let mut paths: Vec<_> = logs
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.to_string_lossy().ends_with("_BBS.txt"))
+            .collect();
+        paths.sort();
+        paths.iter().map(|path| std::fs::read_to_string(path).unwrap()).collect()
+    }
+}
+
+fn post(bbs: &mut Telnet, number: u32, to: &str, subject: &str, text: &str) {
+    bbs.say(&format!("SP {to} @ W9BPQ"));
+    bbs.expect("Subject:", WITHIN);
+    bbs.say(subject);
+    bbs.expect("/EX", WITHIN);
+    bbs.say(text);
+    bbs.say("/EX");
+    bbs.expect(&format!("Message /K1ABC/SENT/{number} saved.\r\nK1ABC BBS>"), WITHIN);
+}
+
+fn exchanged_after(our_sid: &str, bbs_log: &str) -> Vec<String> {
+    bbs_log
+        .lines()
+        .filter_map(|line| {
+            let (flag, rest) = line.get("YYMMDD HH:MM:SS ".len()..)?.split_at_checked(1)?;
+            let text = rest.strip_prefix("N7LEM     ")?;
+            matches!(flag, "<" | ">").then(|| format!("{flag}{}", without_the_time(text)))
+        })
+        .skip_while(|line| line.strip_prefix('<') != Some(our_sid))
+        .collect()
+}
+
+fn without_the_time(line: &str) -> &str {
+    match line.split_once(' ') {
+        Some((stamp, rest)) if stamp.starts_with("R:") => rest,
+        _ => line,
+    }
+}
+
 const UNSAID: &str = "\u{0}never";
 
 fn undated(read: &str) -> Vec<&str> {
@@ -301,7 +364,7 @@ fn linbpq_calls_our_node_bbs_and_chat_and_each_answers_in_a_process_of_its_own()
 fn a_message_posted_on_each_bbs_reaches_the_other() {
     let network = Network::start(&Setup {
         applications: &[BPQ_BBS],
-        bpq_files: vec![("linmail.cfg", bpq_mail_config())],
+        bpq_files: vec![("linmail.cfg", bpq_mail_config(""))],
         bbs: FORWARD_TO_BPQ,
         ..plain()
     });
@@ -389,6 +452,180 @@ fn a_message_posted_on_each_bbs_reaches_the_other() {
             "K1ABC BBS>",
         ],
         "{read:?}"
+    );
+}
+
+#[test]
+fn as_text_linbpq_takes_two_new_messages_and_refuses_a_known_bid_and_a_filtered_addressee() {
+    let network = Network::start(&Setup {
+        applications: &[BPQ_BBS],
+        bpq_files: vec![("linmail.cfg", bpq_mail_config("  RejTo = \"SPAM\";\n"))],
+        bbs: TEXT_TO_BPQ,
+        ..plain()
+    });
+
+    let mut theirs = network.operator();
+    theirs.say("BBS");
+    theirs
+        .try_expect("de W9BPQ>", WITHIN)
+        .unwrap_or_else(|why| panic!("{why}\n{}", network.logs()));
+    theirs.say("SP VK3XX @ W9BPQ $1_N7LEM");
+    theirs.expect("Enter Title (only):", WITHIN);
+    theirs.say("Already here");
+    theirs.expect("Enter Message Text (end with /ex or ctrl/z)", WITHIN);
+    theirs.say("Posted on W9BPQ.");
+    theirs.say("/EX");
+    theirs.expect("Message: 1 Bid:  1_N7LEM Size: 18\r\nde W9BPQ>", WITHIN);
+
+    let mut ours = network.ours("K1ABC");
+    ours.say("BBS");
+    ours.expect("K1ABC BBS>", WITHIN);
+    post(&mut ours, 1, "VK3XX", "Known BID", "The first text.");
+    post(&mut ours, 2, "VK3XX", "New", "The second text.");
+    post(&mut ours, 3, "SPAM", "Filtered", "The third text.");
+    post(&mut ours, 4, "VK3XX", "New again", "The fourth and last text.");
+
+    let mut sysop = network.sysop();
+    sysop.say("BBS");
+    sysop.expect("N7LEM BBS>", WITHIN);
+    sysop.say("FWD W9BPQ NOW");
+    sysop.expect("Forwarding Started\r\n", WITHIN);
+
+    let bbs_log = network.until_listed_on(|| network.linbpq_bbs_log(), "<N7LEM     B\r\n");
+    let version = env!("CARGO_PKG_VERSION");
+    let exchanged = exchanged_after(&format!("[ubb-{version}-H$]"), &bbs_log);
+    assert_eq!(
+        exchanged,
+        [
+            format!("<[ubb-{version}-H$]").as_str(),
+            ">>",
+            "<SP VK3XX @ W9BPQ < K1ABC $1_N7LEM",
+            ">NO - BID",
+            ">>",
+            "<SP VK3XX @ W9BPQ < K1ABC $2_N7LEM",
+            ">OK",
+            "<New",
+            &format!("<2@N7LEM ubb{version}"),
+            "<",
+            "<The second text.",
+            "</EX",
+            ">>",
+            "<SP SPAM @ W9BPQ < K1ABC $3_N7LEM",
+            ">NO - REJECTED",
+            ">>",
+            "<SP VK3XX @ W9BPQ < K1ABC $4_N7LEM",
+            ">OK",
+            "<New again",
+            &format!("<4@N7LEM ubb{version}"),
+            "<",
+            "<The fourth and last text.",
+            "</EX",
+            ">>",
+            "<B",
+        ],
+        "LinBPQ's log:\n{bbs_log}\n{}",
+        network.logs()
+    );
+
+    let mut read = |number: u32| {
+        theirs.say(&format!("R {number}"));
+        theirs
+            .try_expect("de W9BPQ>", WITHIN)
+            .unwrap_or_else(|why| panic!("{why}\nLinBPQ's log:\n{bbs_log}"))
+    };
+    assert_eq!(
+        undated(&read(1)),
+        [
+            "",
+            "From: VK3XX",
+            "To: VK3XX",
+            "Type/Status: PN",
+            "Bid: 1_N7LEM",
+            "Title: Already here",
+            "",
+            "Posted on W9BPQ.",
+            "",
+            "",
+            "[End of Message #1 from VK3XX]",
+            "de W9BPQ>",
+        ],
+        "LinBPQ's log:\n{bbs_log}"
+    );
+    assert_eq!(
+        undated(&read(2)),
+        [
+            "",
+            "From: K1ABC",
+            "To: VK3XX",
+            "Type/Status: PN",
+            "Bid: 2_N7LEM",
+            "Title: New",
+            "",
+            "",
+            "The second text.",
+            "",
+            "",
+            "[End of Message #2 from K1ABC]",
+            "de W9BPQ>",
+        ],
+        "LinBPQ's log:\n{bbs_log}"
+    );
+    assert_eq!(
+        undated(&read(3)),
+        [
+            "",
+            "From: K1ABC",
+            "To: VK3XX",
+            "Type/Status: PN",
+            "Bid: 4_N7LEM",
+            "Title: New again",
+            "",
+            "",
+            "The fourth and last text.",
+            "",
+            "",
+            "[End of Message #3 from K1ABC]",
+            "de W9BPQ>",
+        ],
+        "LinBPQ's log:\n{bbs_log}"
+    );
+    assert_eq!(
+        undated(&read(4)),
+        ["", "Message 4 not found", "de W9BPQ>"],
+        "LinBPQ's log:\n{bbs_log}"
+    );
+
+    let mut node = network.sysop();
+    let history = network.until_listed_on(
+        || {
+            node.say("FWDSTAT");
+            node.expect("N7LEM > ", WITHIN)
+        },
+        "Dest: W9BPQ\r\n",
+    );
+    let partner = history.lines().find(|line| line.starts_with("  W9BPQ "));
+    let columns: Vec<&str> = partner.unwrap_or_default().split_whitespace().collect();
+    let [partner, _round_trip, delivered, failed, rate, _hops, bytes] = columns[..] else {
+        panic!("no line of W9BPQ: {history}\nLinBPQ's log:\n{bbs_log}");
+    };
+    assert_eq!(
+        [partner, delivered, failed, rate, bytes],
+        ["W9BPQ", "1", "0", "100%", "111"],
+        "{history}\nLinBPQ's log:\n{bbs_log}"
+    );
+
+    ours.say("L SENT/1-4");
+    let listed = ours.expect("K1ABC BBS>", WITHIN);
+    let sent: Vec<&str> = listed.lines().filter(|line| line.contains(" K1ABC ")).collect();
+    assert_eq!(
+        sent,
+        [
+            "    1 P   F    K1ABC      VK3XX      Known BID",
+            "    2 P   F    K1ABC      VK3XX      New",
+            "    3 P   F    K1ABC      SPAM       Filtered",
+            "    4 P   F    K1ABC      VK3XX      New again",
+        ],
+        "{listed}\nLinBPQ's log:\n{bbs_log}"
     );
 }
 
