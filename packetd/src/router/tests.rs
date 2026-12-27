@@ -3190,6 +3190,18 @@ fn a_session_that_asked_to_disconnect_is_told_whether_the_far_end_had_taken_ever
 }
 
 #[test]
+fn a_session_whose_last_write_the_circuit_had_not_taken_is_told_the_far_end_did_not_take_it() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (circuit, _link, mut caller) = circuit_up_to(&mut router, via);
+    let _ = told(&mut caller);
+    caller.send(Pid::NoLayer3, Bytes::from_static(b"73")).unwrap();
+    caller.disconnect().unwrap();
+    router.on_local(via, &said_on(circuit, via, Opcode::DisconnectRequest, (0, 0), b""));
+    assert_eq!(told(&mut caller), vec![Received::Closed(session::Closed::Unacknowledged)]);
+}
+
+#[test]
 fn an_empty_message_crosses_a_circuit_in_each_direction() {
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };

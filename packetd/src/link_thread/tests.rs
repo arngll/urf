@@ -3904,7 +3904,7 @@ fn a_peer_that_hangs_up_on_a_session_that_has_hung_up_leaves_it_all_it_sent() {
 
     deliver(&mut lt, &frame_tx, &disc_frame());
     assert!(lt.finished());
-    read_the_rest_and_then(&mut session, Closed::Normal);
+    read_the_rest_and_then(&mut session, Closed::Unacknowledged);
 }
 
 fn disc() -> ControlField {
@@ -5783,6 +5783,64 @@ fn a_far_ends_disc_ends_every_circuit_on_the_link() {
     deliver(&mut lt, &frame_tx, &disc_frame());
     assert_eq!(rest(&mut text).last(), Some(&Received::Closed(Closed::Normal)));
     assert_eq!(rest(&mut circuit).last(), Some(&Received::Closed(Closed::Normal)));
+}
+
+fn far_end_hangs_up(lt: &mut LinkThread) {
+    let disc = Addressed::parse(&disc_frame().encode()).unwrap();
+    assert!(lt.step(Woke::Frame(Ok(disc)), Instant::now()));
+}
+
+#[test]
+fn a_circuit_that_asked_to_disconnect_is_told_whether_the_far_end_had_taken_everything() {
+    use crate::api::rings::Rings as _;
+    use urf::ax25::wire::Ended;
+    use urf::packet::calls::{Ax25, Cause};
+    for (acknowledged, closed, why) in [
+        (false, Closed::Unacknowledged, Ended::Disconnected),
+        (true, Closed::Normal, Ended::Shutdown),
+    ] {
+        let (mut lt, frame_tx, _port_rx, mut circuit) = link_with_a_pid_circuit();
+        circuit.send(Pid::from(ip()), Bytes::from_static(b"73")).unwrap();
+        stepped(&mut lt, Instant::now());
+        if acknowledged {
+            deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
+        }
+        circuit.disconnect().unwrap();
+        far_end_hangs_up(&mut lt);
+        assert_eq!(rest(&mut circuit), vec![Received::Closed(closed)]);
+        assert_eq!(Ax25::shut(closed), Cause::Protocol(why));
+    }
+}
+
+#[test]
+fn a_circuit_whose_last_write_the_link_had_not_taken_is_told_the_far_end_did_not_take_it() {
+    let (mut lt, _frame_tx, port_rx, mut circuit) = link_with_a_pid_circuit();
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"73")).unwrap();
+    circuit.disconnect().unwrap();
+    far_end_hangs_up(&mut lt);
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), []);
+    assert_eq!(rest(&mut circuit), vec![Received::Closed(Closed::Unacknowledged)]);
+}
+
+#[test]
+fn a_circuit_is_not_told_of_what_another_on_its_link_was_owed() {
+    let (mut lt, _frame_tx, _port_rx, [mut text, mut circuit]) = beside_a_pid_circuit();
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"73")).unwrap();
+    stepped(&mut lt, Instant::now());
+    text.disconnect().unwrap();
+    circuit.disconnect().unwrap();
+    far_end_hangs_up(&mut lt);
+    assert_eq!(rest(&mut text), vec![Received::Closed(Closed::Normal)]);
+    assert_eq!(rest(&mut circuit), vec![Received::Closed(Closed::Unacknowledged)]);
+}
+
+#[test]
+fn a_circuit_that_did_not_ask_to_disconnect_is_told_only_that_the_far_end_did() {
+    let (mut lt, _frame_tx, _port_rx, mut circuit) = link_with_a_pid_circuit();
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"73")).unwrap();
+    stepped(&mut lt, Instant::now());
+    far_end_hangs_up(&mut lt);
+    assert_eq!(rest(&mut circuit), vec![Received::Closed(Closed::Normal)]);
 }
 
 #[test]
