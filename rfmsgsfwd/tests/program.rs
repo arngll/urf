@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -60,6 +61,7 @@ struct Running {
     packetd: Recorder,
     messagesd: messagesd_client::Client,
     queued: message::Id,
+    station: UnixStream,
     _serving: Listening,
     _sockets: tempfile::TempDir,
     runtime: tokio::runtime::Runtime,
@@ -126,11 +128,21 @@ fn started(answers: bool) -> Running {
     let (ours, theirs) = UnixStream::pair().unwrap();
     urf::stationd::pass(theirs.into(), &mut command).unwrap();
     let child = command.spawn().unwrap();
+    let station = ours.try_clone().unwrap();
     let directory = Directory { messagesd: at, packetd: packetd_at };
-    let station = tonic::transport::Server::builder()
+    let lookup = tonic::transport::Server::builder()
         .add_service(v1::lookup_server::LookupServer::new(directory));
-    runtime.spawn(async move { urf::stationd::testing::serve_station(station, ours).await });
-    Running { child, packetd, messagesd, queued, _serving: serving, _sockets: sockets, runtime }
+    runtime.spawn(async move { urf::stationd::testing::serve_station(lookup, ours).await });
+    Running {
+        child,
+        packetd,
+        messagesd,
+        queued,
+        station,
+        _serving: serving,
+        _sockets: sockets,
+        runtime,
+    }
 }
 
 fn until<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
@@ -255,18 +267,31 @@ fn a_program_killed_during_a_forward_leaves_the_message_queued() {
     assert_eq!(running.outcomes(), []);
 }
 
-#[test]
-fn a_program_told_to_stop_disconnects_in_order_and_records_no_outcome() {
+fn assert_a_forward_is_left_in_order_after(stop: impl FnOnce(&Running)) {
     let mut running = started(true);
     running.is_called();
     running.hears(GREETING);
     running.says("F> ");
-    let pid = rustix::process::Pid::from_child(&running.child);
-    rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
+    stop(&running);
     until("the disconnect", || (running.packetd.disconnects(0) == 1).then_some(()));
     running.packetd.close(0);
     assert_eq!(running.ended().code(), Some(1));
     assert_eq!(running.packetd.aborts(0), 0);
     assert!(running.still_queued());
     assert_eq!(running.outcomes(), []);
+}
+
+#[test]
+fn a_program_told_to_stop_disconnects_in_order_and_records_no_outcome() {
+    assert_a_forward_is_left_in_order_after(|running| {
+        let pid = rustix::process::Pid::from_child(&running.child);
+        rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
+    });
+}
+
+#[test]
+fn a_program_whose_station_socket_closes_disconnects_in_order_and_records_no_outcome() {
+    assert_a_forward_is_left_in_order_after(|running| {
+        running.station.shutdown(Shutdown::Both).unwrap();
+    });
 }
