@@ -935,6 +935,10 @@
     "round_trip": "urf-mail message::area::tests::an_areas_path_of_any_octets_reads_back",
     "never_panics": "urf-mail message::area::tests::no_text_panics_the_parser"
   },
+  "mail/src/message/area.rs::Name": {
+    "round_trip": "urf-mail message::area::tests::a_name_reads_back_as_it_is_written",
+    "never_panics": "urf-mail message::area::tests::no_text_panics_the_parser"
+  },
   "mail/src/message/area.rs::Numbers": {
     "round_trip": "urf-mail message::area::tests::numbers_read_back_as_they_are_written",
     "never_panics": "urf-mail message::area::tests::no_text_panics_the_parser"

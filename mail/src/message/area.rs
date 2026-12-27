@@ -758,9 +758,12 @@ mod tests {
         }
 
         #[test]
-        fn a_name_reads_back_as_it_is_written(path in PATH, n in 1u32..) {
-            let written = Name { area: area(&path), number: number(n) };
-            prop_assert_eq!(written.to_string().parse::<Name>(), Ok(written));
+        fn a_name_reads_back_as_it_is_written(
+            levels in prop::collection::vec(crate::message::testing::level(), 1..4),
+            n in 1u32..,
+        ) {
+            let written = Name { area: area(levels.join(&b'/')), number: number(n) };
+            prop_assert_eq!(Name::parse(written.to_bstring()), Ok(written));
         }
 
         #[test]
@@ -771,6 +774,7 @@ mod tests {
             let _ = Area::parse(&octets);
             let _ = text.parse::<Area>();
             let _ = text.parse::<Name>();
+            let _ = Name::parse(&octets);
             let _ = Numbers::parse(&octets);
             let _ = TypedArea::parse(&octets);
         }
