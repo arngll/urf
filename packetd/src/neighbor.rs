@@ -454,14 +454,14 @@ impl<T: Default> Links<T> {
                         link.largest_unit = largest_unit(&up);
                         polled.up.push(*via);
                     }
+                    Ok(Some(Received::Reset(_))) => polled.up.push(*via),
                     // Neither reaches an owner: data goes by the tap,
-                    // and a reset is a session's.
+                    // and a loss is a session's.
                     Ok(Some(
                         Received::Progress(_)
                         | Received::Data { .. }
                         | Received::Qualified(_)
                         | Received::Interrupt(_)
-                        | Received::Reset(_)
                         | Received::Lost(_)
                         | Received::Dropped { .. },
                     )) => {}

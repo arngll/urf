@@ -30,13 +30,6 @@ use crate::deadlines::Deadlines;
 use crate::session;
 use crate::switch::{self, Admitted, LinkKey, Opened, Owner};
 
-/// Whether the session can take a message now.
-enum Room {
-    Slot(tokio::sync::mpsc::OwnedPermit<session::Received>),
-    None,
-    Gone,
-}
-
 /// How soon what a full session or tap could not take is offered again.
 /// A reader or a tap that makes room does not wake the link, so the
 /// link looks again this soon.
@@ -45,33 +38,54 @@ const ROOM_RETRY: Duration = Duration::from_millis(20);
 /// How often to check for channel disconnect when no timers are pending.
 const SHUTDOWN_CHECK: Duration = Duration::from_secs(1);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Number(u64);
+
 struct User {
+    number: Number,
     end: session::Attachment,
     told_up: bool,
     taken: u64,
     acknowledged: u64,
     resets: u64,
+    asked_for_reset: bool,
     paclen: Option<NonZeroU16>,
     polls_without_progress: u8,
     leaving: bool,
+    /// What the session reads next that it had no room for, in
+    /// order: text put together from segments or decompressed, what
+    /// the receive window held when the peer hung up, a reset, and
+    /// what the peer sent that could not be read.
+    unread: VecDeque<session::Received>,
 }
 
 impl User {
-    fn new(end: session::Attachment, paclen: Option<NonZeroU16>) -> Self {
+    fn new(number: Number, end: session::Attachment, paclen: Option<NonZeroU16>) -> Self {
         Self {
+            number,
             end,
             told_up: false,
             taken: 0,
             acknowledged: 0,
             resets: 0,
+            asked_for_reset: false,
             paclen,
             polls_without_progress: 0,
             leaving: false,
+            unread: VecDeque::new(),
         }
     }
 
     fn asked_to_leave(&self) -> bool {
         self.leaving || self.end.leaving()
+    }
+
+    fn returns_by(&mut self, end: session::Attachment) {
+        std::mem::replace(&mut self.end, end).send_closed(session::Closed::Local);
+        self.told_up = false;
+        self.leaving = false;
+        self.polls_without_progress = 0;
+        self.unread.clear();
     }
 
     fn tell_up(&mut self, up: session::Established) -> Result<bool, session::Gone> {
@@ -83,76 +97,28 @@ impl User {
         }
         Ok(self.told_up)
     }
-}
 
-struct Circuit {
-    user: User,
-    dropped: u64,
-    reset: bool,
-}
-
-impl Circuit {
-    fn new(end: session::Attachment, paclen: Option<NonZeroU16>) -> Self {
-        Self { user: User::new(end, paclen), dropped: 0, reset: false }
-    }
-
-    fn start_over(&mut self) {
-        self.user.resets += 1;
-        self.reset = true;
-        self.tell_untold();
-    }
-
-    fn tell(&self, received: session::Received) -> bool {
-        let Ok(Some(slot)) = self.user.end.room() else {
-            return false;
-        };
-        slot.send(received);
-        true
-    }
-
-    fn tell_untold(&mut self) -> bool {
-        if self.dropped > 0 {
-            if !self.tell(session::Received::Dropped { count: self.dropped }) {
-                return false;
-            }
-            self.dropped = 0;
+    fn start_over(&mut self, why: session::Reset) {
+        if !self.told_up {
+            return;
         }
-        if self.reset {
-            if !self.tell(session::Received::Reset(session::Reset::FrameReject)) {
-                return false;
-            }
-            self.reset = false;
-        }
-        true
-    }
-
-    fn take(&mut self, received: session::Received) {
-        if !self.tell_untold() {
-            return self.lose();
-        }
-        match self.user.end.room() {
-            Ok(Some(slot)) => {
-                slot.send(received);
-            }
-            Ok(None) => self.lose(),
-            Err(session::Gone) => crate::metrics::record_frame_dropped("circuit_gone"),
+        self.resets += 1;
+        if !std::mem::take(&mut self.asked_for_reset) {
+            self.unread.push_back(session::Received::Reset(why));
         }
     }
 
-    fn lose(&mut self) {
-        self.dropped += 1;
+    fn drop_one(&mut self) {
+        if let Some(session::Received::Dropped { count }) = self.unread.back_mut() {
+            *count += 1;
+        } else {
+            self.unread.push_back(session::Received::Dropped { count: 1 });
+        }
         crate::metrics::record_frame_dropped("circuit_full");
     }
 
     fn close(self, why: session::Closed) {
-        let mut unread = Vec::new();
-        if self.dropped > 0 {
-            unread.push(session::Received::Dropped { count: self.dropped });
-        }
-        if self.reset {
-            unread.push(session::Received::Reset(session::Reset::FrameReject));
-        }
-        self.user.end.finish(unread, why);
+        self.end.finish(self.unread.into(), why);
     }
 }
 
@@ -172,18 +138,10 @@ pub(crate) struct LinkThread {
     /// Shared switch handle for transmitting and management.
     switch: switch::Handle,
     timing: Timing,
-    /// The session using this link, once one is attached.
-    session: Option<User>,
-    /// The router's end of this link, for NET/ROM: made with the
-    /// first NET/ROM frame tapped off the link, or given when the
-    /// router placed the link.  Its writes go down the link like the
-    /// session's; what it hears is that the link is up or gone, since
-    /// frames reach it by the tap.
-    owners: [Option<User>; 2],
-    circuits: BTreeMap<ClientPid, Circuit>,
+    users: BTreeMap<Writer, User>,
+    joined: u64,
     when_vacant: WhenVacant,
     let_go: bool,
-    reset_asked: bool,
     queued: Queued,
     /// Reassembly of PID 0x08 segments from the peer, and the
     /// segmenting of what the session writes.
@@ -193,7 +151,10 @@ pub(crate) struct LinkThread {
     compression: CompressSession,
     /// Where NET/ROM and ROSE frames go; text goes to the session.
     taps: switch::Taps,
-    pending: Pending,
+    /// A NET/ROM or ROSE frame its tap had no room for, with the
+    /// tap's name; what is behind it fills the receive window as
+    /// text does.
+    untapped: VecDeque<(Owner, switch::FromLink)>,
     ends_as: Option<session::Closed>,
     quiescing: Quiescing,
     figures: session::Figures,
@@ -272,7 +233,7 @@ enum Uncut {
     LongerThanN1 { len: usize, n1: u16 },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Writer {
     Text,
     Layer3(Owner),
@@ -282,6 +243,10 @@ pub(crate) enum Writer {
 impl Writer {
     fn is_client(self) -> bool {
         !matches!(self, Self::Layer3(_))
+    }
+
+    fn loses_what_is_on_the_air(self, let_go: bool) -> bool {
+        self == Self::Text || let_go
     }
 
     fn carried_by(self, link: session::Effective) -> session::Effective {
@@ -295,15 +260,9 @@ impl Writer {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Taker {
-    Session,
-    Owner(Owner),
-    Circuit,
-}
-
 struct Written {
     by: Writer,
+    user: Number,
     pid: Pid,
     data: Bytes,
     paclen: Option<NonZeroU16>,
@@ -312,7 +271,7 @@ struct Written {
 
 impl Written {
     fn joins(&self, first: &Self) -> bool {
-        (self.by, self.pid, self.paclen) == (first.by, first.pid, first.paclen)
+        (self.user, self.pid, self.paclen) == (first.user, first.pid, first.paclen)
     }
 
     fn without_slot(&self) -> Self {
@@ -326,8 +285,8 @@ struct Batch {
 }
 
 impl Batch {
-    fn by(&self) -> Writer {
-        self.first.by
+    fn user(&self) -> Number {
+        self.first.user
     }
 
     fn writes(&self) -> usize {
@@ -373,9 +332,9 @@ impl Queued {
             + self.waiting.len()
     }
 
-    fn waiting_from(&self, by: Writer) -> usize {
-        let held = self.held.as_ref().map(|held| &held.batch).filter(|batch| batch.by() == by);
-        let waiting = self.waiting.iter().filter(|written| written.by == by).count();
+    fn waiting_from(&self, user: Number) -> usize {
+        let held = self.held.as_ref().map(|held| &held.batch).filter(|batch| batch.user() == user);
+        let waiting = self.waiting.iter().filter(|written| written.user == user).count();
         held.map_or(0, Batch::writes) + waiting
     }
 
@@ -401,19 +360,19 @@ impl Queued {
         self.sent.pop_front_if(|first| first.pieces == 0).map(|sent| sent.batch)
     }
 
-    fn take_acknowledged(&mut self, outstanding: usize) -> Vec<Writer> {
+    fn take_acknowledged(&mut self, outstanding: usize) -> Vec<Number> {
         let all: usize = self.sent.iter().map(|sent| sent.pieces).sum();
         let mut taken = all.saturating_sub(outstanding);
-        let mut writers = Vec::new();
+        let mut users = Vec::new();
         for sent in &mut self.sent {
             let pieces = sent.pieces.min(taken);
             if pieces > 0 {
-                writers.push(sent.batch.by());
+                users.push(sent.batch.user());
             }
             sent.pieces -= pieces;
             taken -= pieces;
         }
-        writers
+        users
     }
 
     fn put_back(&mut self, piece: (Pid, Bytes)) {
@@ -422,35 +381,24 @@ impl Queued {
         }
     }
 
-    fn for_a_new_link(&mut self) {
+    fn for_a_new_link(&mut self, sent_again_for: &[Number]) {
         let unacknowledged = self.sent.drain(..).flat_map(|sent| sent.batch.into_writes());
         let whole = self.held.take().filter(|held| !held.offered).map(|held| held.batch);
         let waiting = std::mem::take(&mut self.waiting);
         self.waiting = unacknowledged
-            .filter(|written| written.by != Writer::Text)
+            .filter(|written| sent_again_for.contains(&written.user))
             .chain(whole.into_iter().flat_map(Batch::into_writes))
             .chain(waiting)
             .collect();
     }
 
-    fn drop_from(&mut self, by: Writer) {
-        self.held = self.held.take().filter(|held| held.batch.by() != by);
-        self.waiting.retain(|written| written.by != by);
+    fn drop_from(&mut self, user: Number) {
+        self.held = self.held.take().filter(|held| held.batch.user() != user);
+        self.waiting.retain(|written| written.user != user);
     }
 
-    fn writers(&self) -> impl Iterator<Item = Writer> {
-        let held = self.held.iter().map(|held| held.batch.by());
-        let waiting = self.waiting.iter().map(|written| written.by);
-        let sent = self.sent.iter().map(|sent| sent.batch.by());
-        held.chain(waiting).chain(sent)
-    }
-
-    fn all_from(&self, by: Writer) -> bool {
-        self.writers().all(|writer| writer == by)
-    }
-
-    fn any_from(&self, by: Writer) -> bool {
-        self.writers().any(|writer| writer == by)
+    fn any_from(&self, user: Number) -> bool {
+        self.waiting_from(user) > 0 || self.sent.iter().any(|sent| sent.batch.user() == user)
     }
 
     fn drop_all(&mut self) {
@@ -458,21 +406,6 @@ impl Queued {
         self.waiting.clear();
         self.sent.clear();
     }
-}
-
-/// What was heard but could not be delivered yet.  The drain stops
-/// at each until it can.
-#[derive(Default)]
-struct Pending {
-    /// What the session reads next that it had no room for, in
-    /// order: text put together from segments or decompressed, what
-    /// the receive window held when the peer hung up, a reset, and
-    /// what the peer sent that could not be read.
-    text: VecDeque<session::Received>,
-    /// A NET/ROM or ROSE frame its tap had no room for, with the
-    /// tap's name; what is behind it fills the receive window as
-    /// text does.
-    tap: VecDeque<(Owner, switch::FromLink)>,
 }
 
 fn rejects(control: ControlField) -> bool {
@@ -533,17 +466,15 @@ impl LinkThread {
                 held_for_a_peer: (opened == Opened::Inbound(Admitted::Peer)).then_some(now),
                 carrier,
             },
-            session: None,
-            owners: [None, None],
-            circuits: BTreeMap::new(),
+            users: BTreeMap::new(),
+            joined: 0,
             when_vacant,
             let_go: false,
-            reset_asked: false,
             queued: Queued::default(),
             segments: SegmentSession::new(),
             reassembles: false,
             compression: CompressSession::new(),
-            pending: Pending::default(),
+            untapped: VecDeque::new(),
             ends_as: None,
             quiescing: Quiescing::default(),
             figures: session::Figures::default(),
@@ -595,11 +526,12 @@ impl LinkThread {
     }
 
     fn in_use(&self) -> bool {
-        self.layer3_uses() || self.clients().any(|(_, user)| !user.leaving)
+        self.when_vacant == WhenVacant::StaysForLayer3
+            || self.users.values().any(|user| !user.leaving)
     }
 
     fn has_been_used(&self) -> bool {
-        self.when_vacant != WhenVacant::AwaitsFirstUser || self.users().next().is_some()
+        self.when_vacant != WhenVacant::AwaitsFirstUser || !self.users.is_empty()
     }
 
     fn unused(&self) -> bool {
@@ -612,13 +544,21 @@ impl LinkThread {
     /// must never have to infer the connection from the first byte.
     /// A link still coming up tells the session when it does.
     pub(crate) fn attach(&mut self, session: session::Attachment, paclen: Option<NonZeroU16>) {
-        let up = self.is_up();
-        self.session = Some(User::new(session, paclen));
-        if up {
+        self.join(Writer::Text, session, paclen);
+        self.drain_to_session();
+    }
+
+    fn join(&mut self, by: Writer, end: session::Attachment, paclen: Option<NonZeroU16>) {
+        if let Some(user) = self.users.get_mut(&by) {
+            user.returns_by(end);
+        } else {
+            self.joined += 1;
+            self.users.insert(by, User::new(Number(self.joined), end, paclen));
+        }
+        if self.is_up() {
             self.timing.last_data = Some(self.timing.now);
             self.tell_up();
         }
-        self.drain_to_session();
     }
 
     /// Someone to serve on a link that already exists: a session or
@@ -627,32 +567,40 @@ impl LinkThread {
     pub(crate) fn serve(&mut self, served: switch::Served) {
         match served {
             switch::Served::Nobody => {}
-            switch::Served::Session(session, paclen) => self.serve_session(session, paclen),
+            switch::Served::Session(session, paclen) => {
+                self.serve_as(Writer::Text, session, paclen);
+            }
             switch::Served::Called(session, frame, settings) => {
                 self.serve_called(session, *frame, &settings);
             }
             switch::Served::Router(router) => {
-                self.attach_owner(Owner::Netrom, router);
-                self.call_if_settling();
+                self.serve_as(Writer::Layer3(Owner::Netrom), router, None);
             }
-            switch::Served::Rose(rose) => {
-                self.attach_owner(Owner::Rose, rose);
-                self.call_if_settling();
-            }
+            switch::Served::Rose(rose) => self.serve_as(Writer::Layer3(Owner::Rose), rose, None),
             switch::Served::Circuit(pid, attachment, paclen) => {
-                self.serve_circuit(pid, attachment, paclen);
+                self.serve_as(Writer::Client(pid), attachment, paclen);
             }
         }
     }
 
-    fn serve_session(&mut self, session: session::Attachment, paclen: Option<NonZeroU16>) {
-        if self.session.is_some() {
-            session.send_closed(session::Closed::AlreadyLinked);
-        } else if self.has_owner() {
-            session.send_closed(session::Closed::InternodeLink);
-        } else {
-            self.attach(session, paclen);
-            self.call_if_settling();
+    fn serve_as(&mut self, by: Writer, end: session::Attachment, paclen: Option<NonZeroU16>) {
+        if !by.is_client() {
+            self.hear_out(by);
+        }
+        if let Some(why) = self.refuses(by) {
+            end.send_closed(why);
+            return;
+        }
+        self.join(by, end, paclen);
+        self.call_if_settling();
+    }
+
+    fn refuses(&self, by: Writer) -> Option<session::Closed> {
+        match by {
+            Writer::Layer3(owner) => self.uses(owner).then_some(session::Closed::AlreadyLinked),
+            _ if self.has(by) => Some(session::Closed::AlreadyLinked),
+            Writer::Text => self.has_owner().then_some(session::Closed::InternodeLink),
+            Writer::Client(_) => None,
         }
     }
 
@@ -669,24 +617,6 @@ impl LinkThread {
         self.handle_frame(frame);
     }
 
-    fn serve_circuit(
-        &mut self,
-        pid: ClientPid,
-        attachment: session::Attachment,
-        paclen: Option<NonZeroU16>,
-    ) {
-        if self.circuits.contains_key(&pid) {
-            attachment.send_closed(session::Closed::AlreadyLinked);
-            return;
-        }
-        self.circuits.insert(pid, Circuit::new(attachment, paclen));
-        if self.is_up() {
-            self.timing.last_data = Some(self.timing.now);
-            self.tell_up();
-        }
-        self.call_if_settling();
-    }
-
     /// A call placed on a link settling after one it gave up: asked
     /// for now, it goes when the frame lifetime runs out
     /// (ukza-831.96.71).
@@ -697,62 +627,24 @@ impl LinkThread {
     }
 
     fn users(&self) -> impl Iterator<Item = (Writer, &User)> {
-        let circuits =
-            self.circuits.iter().map(|(&pid, circuit)| (Writer::Client(pid), &circuit.user));
-        let owners = Owner::ALL.into_iter().filter_map(move |owner| {
-            Some((Writer::Layer3(owner), self.owners[owner as usize].as_ref()?))
-        });
-        let text = self.session.iter().map(|text| (Writer::Text, text));
-        circuits.chain(owners).chain(text)
+        self.users.iter().map(|(&by, user)| (by, user))
     }
 
     fn clients(&self) -> impl Iterator<Item = (Writer, &User)> {
         self.users().filter(|(by, _)| by.is_client())
     }
 
-    fn user(&self, by: Writer) -> Option<&User> {
-        self.users().find(|(writer, _)| *writer == by).map(|(_, user)| user)
+    fn with_number(&mut self, number: Number) -> Option<&mut User> {
+        self.users.values_mut().find(|user| user.number == number)
     }
 
-    fn user_mut(&mut self, by: Writer) -> Option<&mut User> {
-        match by {
-            Writer::Text => self.session.as_mut(),
-            Writer::Layer3(owner) => self.owners[owner as usize].as_mut(),
-            Writer::Client(pid) => self.circuits.get_mut(&pid).map(|circuit| &mut circuit.user),
-        }
-    }
-
-    fn text_told_up(&self) -> bool {
-        self.session.as_ref().is_some_and(|text| text.told_up)
-    }
-
-    /// Give this link `owner`'s end, for a link placed to a neighbor.
-    /// Told the link is up as a session would be; an owner already
-    /// on the link keeps it.
-    pub(crate) fn attach_owner(&mut self, owner: Owner, attachment: session::Attachment) {
-        self.hear_out(owner);
-        if self.uses(owner) {
-            attachment.send_closed(session::Closed::AlreadyLinked);
-            return;
-        }
-        let up = self.is_up();
-        self.owners[owner as usize] = Some(User::new(attachment, None));
-        if up {
-            self.tell_up();
-        }
-    }
-
-    fn hear_out(&mut self, owner: Owner) {
-        let by = Writer::Layer3(owner);
-        while let Some(user) = self.user(by) {
-            let asked = match user.end.requests().try_recv() {
-                Ok(asked) => Ok(asked.into()),
+    fn hear_out(&mut self, by: Writer) {
+        while let Some(user) = self.users.get(&by) {
+            match user.end.requests().try_recv() {
+                Ok(asked) => self.handle_request(asked.into(), by),
                 Err(crossbeam_channel::TryRecvError::Empty) => return,
-                Err(crossbeam_channel::TryRecvError::Disconnected) => {
-                    Err(crossbeam_channel::RecvError)
-                }
-            };
-            self.on_asked(by, asked);
+                Err(crossbeam_channel::TryRecvError::Disconnected) => return self.goes(by),
+            }
         }
     }
 
@@ -917,9 +809,9 @@ impl LinkThread {
     /// window has taken everything it wrote before: a request would
     /// otherwise wait in its channel.
     fn requests_of(&self, by: Writer) -> Option<&crossbeam_channel::Receiver<session::Asked>> {
-        let user = self.user(by)?;
-        let said_goodbye = by.is_client() && user.leaving;
-        (!said_goodbye && self.queued.waiting_from(by) == 0).then(|| user.end.requests())
+        let user = self.users.get(&by)?;
+        let reads = !user.leaving && self.queued.waiting_from(user.number) == 0;
+        reads.then(|| user.end.requests())
     }
 
     /// One wake's work, done at `now`: `Timeout` when a deadline came
@@ -976,8 +868,8 @@ impl LinkThread {
     /// frame for a tap, text, or a reset for the session, or frames the
     /// receive window holds for them.
     fn waiting_for_room(&self) -> bool {
-        !self.pending.tap.is_empty()
-            || !self.pending.text.is_empty()
+        !self.untapped.is_empty()
+            || self.users.values().any(|user| !user.unread.is_empty())
             || self.link.connected().is_some_and(|link| link.next_rx_pid().is_some())
     }
 
@@ -986,18 +878,14 @@ impl LinkThread {
         by: Writer,
         asked: Result<session::Request, crossbeam_channel::RecvError>,
     ) {
-        if let Ok(request) = asked {
-            self.handle_request(request, by);
-            return;
-        }
-        self.goes(by);
-        if !by.is_client() {
-            self.close_user(by, session::Closed::Local);
+        match asked {
+            Ok(request) => self.handle_request(request, by),
+            Err(_) => self.goes(by),
         }
     }
 
     fn set_leaving(&mut self, by: Writer) {
-        if let Some(user) = self.user_mut(by) {
+        if let Some(user) = self.users.get_mut(&by) {
             user.leaving = true;
         }
     }
@@ -1058,7 +946,7 @@ impl LinkThread {
             Link::Settling(_) => self.quiescing != Quiescing::No,
             _ => false,
         };
-        self.registered.is_none() || self.session.is_none() && down
+        self.registered.is_none() || self.users.is_empty() && down
     }
 
     fn awaits_release(&self) -> bool {
@@ -1161,19 +1049,13 @@ impl LinkThread {
         }
 
         if matches!(new_link, Link::AwaitingRelease(_)) {
-            self.let_go_of_the_link();
+            self.let_go = true;
         }
 
         self.link = new_link;
         self.report_asking(&effects, negotiating);
         self.process_effects(effects);
         self.reassembles = self.ctx.segments();
-    }
-
-    fn let_go_of_the_link(&mut self) {
-        self.let_go = true;
-        self.queued.sent.clear();
-        self.owners.iter_mut().flatten().for_each(|user| user.told_up = false);
     }
 
     fn renumbered(&self, before: Modulus) {
@@ -1186,35 +1068,27 @@ impl LinkThread {
     fn take_data(&mut self, pid: Pid, data: bytes::Bytes, by: Writer) {
         // Accepted here and answered for later: the session is
         // entitled to assume we keep what we take.
-        let paclen = self.paclen_asked(by);
+        let Some(user) = self.users.get_mut(&by) else {
+            return;
+        };
         let pid = match by {
             Writer::Client(listed) => listed.into(),
             Writer::Text | Writer::Layer3(_) => pid,
         };
-        self.queued.waiting.push_back(Written { by, pid, data, paclen, _slot: None });
-        self.count_taken(by);
-    }
-
-    fn count_taken(&mut self, by: Writer) {
-        match by {
-            Writer::Text | Writer::Client(_) => {
-                if let Some(user) = self.user_mut(by) {
-                    user.taken += 1;
-                }
-            }
-            Writer::Layer3(_) => {}
-        }
+        user.taken += 1;
+        let (paclen, user) = (user.paclen, user.number);
+        self.queued.waiting.push_back(Written { by, user, pid, data, paclen, _slot: None });
     }
 
     fn paclen_asked(&self, by: Writer) -> Option<NonZeroU16> {
-        self.user(by).and_then(|user| user.paclen)
+        self.users.get(&by).and_then(|user| user.paclen)
     }
 
     fn handle_request(&mut self, request: session::Request, by: Writer) {
         match request {
             session::Request::Data { pid, data } => self.take_data(pid, data, by),
             session::Request::Ax25(tuning) => self.tune(tuning, by),
-            session::Request::Reset { .. } if by == Writer::Text => self.start_over(),
+            session::Request::Reset { .. } if by == Writer::Text => self.reset_asked_by(by),
             session::Request::Qualified(_)
             | session::Request::Netrom(_)
             | session::Request::Rose(_)
@@ -1233,11 +1107,13 @@ impl LinkThread {
         }
     }
 
-    fn start_over(&mut self) {
+    fn reset_asked_by(&mut self, by: Writer) {
         if !self.is_up() {
             return;
         }
-        self.reset_asked = true;
+        if let Some(user) = self.users.get_mut(&by) {
+            user.asked_for_reset = true;
+        }
         self.handle_event(Event::ConnectRequest);
         self.segments.reset();
         self.compression.reset();
@@ -1255,7 +1131,7 @@ impl LinkThread {
     fn set(&mut self, setting: &Setting, by: Writer) {
         match setting {
             Setting::Paclen(_) => {
-                if let Some(user) = self.user_mut(by) {
+                if let Some(user) = self.users.get_mut(&by) {
                     user.paclen = switch::paclen(std::slice::from_ref(setting));
                 }
             }
@@ -1273,10 +1149,10 @@ impl LinkThread {
             }
             Setting::EveryPid(true) if by == Writer::Text => {
                 let carries = self.switch.every_pid_of(&self.key);
-                self.session = self
-                    .session
-                    .take()
-                    .map(|text| User { end: text.end.carrying(carries), ..text });
+                if let Some(user) = self.users.remove(&by) {
+                    let end = user.end.carrying(carries);
+                    self.users.insert(by, User { end, ..user });
+                }
             }
             Setting::Version(_)
             | Setting::N1(_)
@@ -1362,9 +1238,11 @@ impl LinkThread {
         for (data, slot) in asked.drain(..more - from_waiting).filter_map(session::Asked::into_text)
         {
             gathered.push(Written { data, _slot: slot, ..*first });
-            self.count_taken(first.by);
+            if let Some(user) = self.with_number(first.user) {
+                user.taken += 1;
+            }
         }
-        if let Some(text) = &self.session {
+        if let Some(text) = self.users.get(&Writer::Text) {
             text.end.put_back(asked);
         }
         Some(cut?.frames.into())
@@ -1372,13 +1250,11 @@ impl LinkThread {
 
     fn asked_behind(&self, first: &Written) -> Vec<session::Asked> {
         let mut behind = self.queued.waiting.iter().skip_while(|next| next.joins(first));
-        let next_is_asked = first.by == Writer::Text
-            && first.paclen == self.paclen_asked(Writer::Text)
-            && behind.all(|next| next.by != Writer::Text);
-        match &self.session {
-            Some(text) if next_is_asked => text.end.take_waiting(),
-            _ => Vec::new(),
-        }
+        let text = self.users.get(&Writer::Text).filter(|text| {
+            (text.number, text.paclen) == (first.user, first.paclen)
+                && behind.all(|next| next.user != text.number)
+        });
+        text.map_or_else(Vec::new, |text| text.end.take_waiting())
     }
 
     fn cuts_plainly(&self, by: Writer) -> bool {
@@ -1469,7 +1345,7 @@ impl LinkThread {
     }
 
     fn figures_of(&self, by: Writer, user: &User) -> session::Figures {
-        let unsent = self.queued.waiting_from(by);
+        let unsent = self.queued.waiting_from(user.number);
         session::Figures {
             taken: user.taken,
             acknowledged: user.acknowledged,
@@ -1501,14 +1377,14 @@ impl LinkThread {
             return true;
         }
         self.has_been_used()
-            && !self.layer3_uses()
-            && self.clients().all(|(_, user)| user.asked_to_leave())
+            && self.when_vacant != WhenVacant::StaysForLayer3
+            && self.users.values().all(User::asked_to_leave)
     }
 
     fn disconnect_if_sent(&mut self) {
         self.forget_acknowledged();
-        self.close_clients_if_sent();
-        self.give_up_on_clients();
+        self.close_if_sent();
+        self.give_up_on_the_leaving();
         if !self.unused() || self.holds_data() {
             return;
         }
@@ -1521,37 +1397,37 @@ impl LinkThread {
         self.handle_event(Event::DisconnectRequest);
     }
 
-    fn close_clients_if_sent(&mut self) {
+    fn close_if_sent(&mut self) {
         if matches!(self.link, Link::AwaitingRelease(_)) {
             return;
         }
         let sent: Vec<Writer> = self
-            .clients()
-            .filter(|&(by, user)| user.leaving && !self.queued.any_from(by))
+            .users()
+            .filter(|(_, user)| user.leaving && !self.queued.any_from(user.number))
             .map(|(by, _)| by)
             .collect();
         for by in sent {
             if !self.takes_the_link_down(by) {
-                self.close_user(by, session::Closed::Local);
+                self.drop_user(by, session::Closed::Local);
             }
         }
     }
 
     fn takes_the_link_down(&self, by: Writer) -> bool {
         !matches!(self.link, Link::Disconnected(_) | Link::Settling(_))
-            && !self.layer3_uses()
-            && self.clients().all(|(other, _)| other == by)
+            && self.when_vacant != WhenVacant::StaysForLayer3
+            && self.users.keys().all(|&other| other == by)
     }
 
-    fn give_up_on_clients(&mut self) {
+    fn give_up_on_the_leaving(&mut self) {
         if !self.link.take_polled() || self.disconnect_pending() {
             return;
         }
         let n2 = self.ctx.params().max_retries();
         let leaving: Vec<Writer> =
-            self.clients().filter(|(_, user)| user.asked_to_leave()).map(|(by, _)| by).collect();
+            self.users().filter(|(_, user)| user.asked_to_leave()).map(|(by, _)| by).collect();
         for by in leaving {
-            let Some(user) = self.user_mut(by) else {
+            let Some(user) = self.users.get_mut(&by) else {
                 continue;
             };
             if user.polls_without_progress < n2 {
@@ -1560,7 +1436,7 @@ impl LinkThread {
             }
             info!(
                 port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                ?by, "the peer has acknowledged nothing of a circuit that is leaving; closing it"
+                ?by, "the peer has acknowledged nothing of a user that is leaving; closing it"
             );
             self.drop_user(by, session::Closed::Timeout);
         }
@@ -1591,63 +1467,38 @@ impl LinkThread {
 
     fn forget_acknowledged(&mut self) {
         if self.is_up() {
-            let writers = self.queued.take_acknowledged(self.link.outstanding().into());
-            self.progressed(&writers);
+            for user in self.queued.take_acknowledged(self.link.outstanding().into()) {
+                if let Some(user) = self.with_number(user) {
+                    user.polls_without_progress = 0;
+                }
+            }
             while let Some(batch) = self.queued.acknowledged() {
-                if let Some(user) = self.user_mut(batch.by()) {
+                if let Some(user) = self.with_number(batch.user()) {
                     user.acknowledged += batch.writes() as u64;
                 }
             }
         }
     }
 
-    fn progressed(&mut self, writers: &[Writer]) {
-        for &by in writers {
-            if let Some(user) = self.user_mut(by) {
-                user.polls_without_progress = 0;
-            }
-        }
-    }
-
     fn drop_user(&mut self, by: Writer, why: session::Closed) {
-        self.queued.drop_from(by);
-        self.close_user(by, why);
-    }
-
-    fn close_user(&mut self, by: Writer, why: session::Closed) {
         if self.when_vacant == WhenVacant::AwaitsFirstUser {
             self.when_vacant = WhenVacant::Disconnects;
         }
         self.give_figures();
         let why = self.ended_here(why);
-        match by {
-            Writer::Text => self.close_text(why),
-            Writer::Layer3(owner) => {
-                if let Some(user) = self.owners[owner as usize].take() {
-                    user.end.send_closed(why);
-                }
-            }
-            Writer::Client(pid) => {
-                if let Some(circuit) = self.circuits.remove(&pid) {
-                    circuit.close(why);
-                }
-            }
+        if by == Writer::Text {
+            self.take_the_window();
+            self.cut_text_short();
         }
-    }
-
-    fn close_text(&mut self, why: session::Closed) {
-        self.take_the_window();
-        self.cut_text_short();
-        let unread = std::mem::take(&mut self.pending.text);
-        let text = self.session.take();
-        self.leave_if_finished();
-        if let Some(text) = text {
-            text.end.finish(unread.into(), why);
+        if let Some(user) = self.users.remove(&by) {
+            self.queued.drop_from(user.number);
+            self.leave_if_finished();
+            user.close(why);
         }
     }
 
     fn take_the_window(&mut self) {
-        while self.pending.tap.is_empty()
+        while self.untapped.is_empty()
             && let Some((pid, data, effects)) = self.link.take_rx_data(&self.ctx)
         {
             self.process_effects(effects);
@@ -1660,13 +1511,19 @@ impl LinkThread {
             port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             ?by, "aborted"
         );
-        self.queued.drop_from(by);
+        if let Some(user) = self.users.get(&by) {
+            self.queued.drop_from(user.number);
+        }
         self.goes(by);
         self.forget_acknowledged();
-        if self.unused() && self.queued.all_from(by) {
+        if self.unused() && !self.others_wait_for_the_peer(by) {
             self.handle_event(Event::DisconnectRequest);
         }
-        self.close_user(by, session::Closed::Local);
+        self.drop_user(by, session::Closed::Local);
+    }
+
+    fn others_wait_for_the_peer(&self, by: Writer) -> bool {
+        self.users().any(|(other, user)| other != by && self.queued.any_from(user.number))
     }
 
     fn discard(&self, received: &session::Received) {
@@ -1715,13 +1572,25 @@ impl LinkThread {
     /// refused, and text, a loss or a reset the session had no room
     /// for.  False when something still has to wait.
     fn flush_pending(&mut self) -> bool {
-        self.flush_taps() && self.flush_text()
+        self.flush_taps() && self.flush_unread()
     }
 
-    fn flush_text(&mut self) -> bool {
-        while let Some(received) = self.pending.text.pop_front() {
-            match self.text_room() {
-                Room::Slot(slot) => {
+    fn flush_unread(&mut self) -> bool {
+        let unread = self.users().filter(|(_, user)| !user.unread.is_empty());
+        for by in unread.map(|(by, _)| by).collect::<Vec<_>>() {
+            if !self.flush_user(by) && by == Writer::Text {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn flush_user(&mut self, by: Writer) -> bool {
+        while let Some(user) = self.users.get_mut(&by)
+            && let Some(received) = user.unread.pop_front()
+        {
+            match user.end.room() {
+                Ok(Some(slot)) => {
                     trace!(
                         port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                         "delivering to session"
@@ -1731,40 +1600,40 @@ impl LinkThread {
                     }
                     slot.send(received);
                 }
-                Room::None => {
-                    self.pending.text.push_front(received);
+                Ok(None) => {
+                    user.unread.push_front(received);
                     return false;
                 }
-                Room::Gone => {
-                    if self.outlasts_text() {
-                        self.discard(&received);
-                    }
-                    crate::metrics::record_frame_dropped("no_session");
-                    debug!(
-                        port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                        "what the peer sent is dropped: nobody is reading"
-                    );
-                }
+                Err(session::Gone) => self.nobody_reads(&received),
             }
         }
         true
     }
 
-    fn taker(&self, pid: Pid) -> Taker {
-        let owner = Owner::of(pid);
-        let claimed = match owner {
-            Some(owner) => self.has(owner),
-            None => self.circuits.keys().any(|&listed| Pid::from(listed) == pid),
-        };
-        if pid == Pid::NoLayer3 || !claimed && self.session_carries(pid) {
-            Taker::Session
-        } else {
-            owner.map_or(Taker::Circuit, Taker::Owner)
+    fn nobody_reads(&self, received: &session::Received) {
+        if self.outlasts_text() {
+            self.discard(received);
         }
+        crate::metrics::record_frame_dropped("no_session");
+        debug!(
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+            "what the peer sent is dropped: nobody is reading"
+        );
     }
 
-    fn session_carries(&self, pid: Pid) -> bool {
-        self.session.as_ref().is_some_and(|text| text.end.carries().check(pid).is_ok())
+    fn taker(&self, pid: Pid) -> Option<Writer> {
+        if pid == Pid::NoLayer3 {
+            return Some(Writer::Text);
+        }
+        let listed = || ClientPid::try_from(u8::from(pid)).ok().map(Writer::Client);
+        let place = Owner::of(pid).map(Writer::Layer3).or_else(listed);
+        let claimed = place.is_some_and(|by| self.has(by));
+        if !claimed && self.text_carries(pid) { Some(Writer::Text) } else { place }
+    }
+
+    fn text_carries(&self, pid: Pid) -> bool {
+        let text = self.users.get(&Writer::Text);
+        text.is_some_and(|text| text.end.carries().check(pid).is_ok())
     }
 
     /// Take the next frame out of the receive window and hand it to
@@ -1779,10 +1648,13 @@ impl LinkThread {
         // Text is taken only when the session has room for it.
         // On a link the router uses, text nobody serves is taken
         // and dropped, so what follows it is not held up.
-        match self.taker(head) {
-            Taker::Owner(owner) if self.tap_is_full(owner) => return false,
-            Taker::Session if !self.takes_text() => return false,
-            Taker::Session | Taker::Owner(_) | Taker::Circuit => {}
+        let has_room = match self.taker(head) {
+            Some(Writer::Layer3(owner)) => !self.tap_is_full(owner),
+            Some(Writer::Text) => self.takes_text(),
+            Some(Writer::Client(_)) | None => true,
+        };
+        if !has_room {
+            return false;
         }
         // In recovery too: that is about the peer answering our
         // poll, and what it sent before is delivered as the model
@@ -1796,19 +1668,22 @@ impl LinkThread {
         let Some((pid, data)) = self.readable(pid, data) else {
             return true;
         };
-        match self.taker(pid) {
-            Taker::Session => self.deliver_text(session::Received::Data { pid, data }),
-            Taker::Owner(owner) => {
-                self.tap(owner, data);
-                true
-            }
-            Taker::Circuit => {
-                self.heard_for_a_peer();
-                self.ring_if_new(pid);
-                self.pass_to_circuit(pid, data);
-                true
-            }
+        if let Some(Writer::Client(_)) | None = self.taker(pid) {
+            self.heard_for_a_peer();
+            self.ring_if_new(pid);
         }
+        self.deliver(pid, data)
+    }
+
+    fn deliver(&mut self, pid: Pid, data: Bytes) -> bool {
+        match self.taker(pid) {
+            Some(Writer::Text) => {
+                return self.deliver_text(session::Received::Data { pid, data });
+            }
+            Some(Writer::Layer3(owner)) => self.tap(owner, data),
+            Some(Writer::Client(_)) | None => self.pass_to_circuit(pid, data),
+        }
+        true
     }
 
     fn heard_for_a_peer(&mut self) {
@@ -1837,15 +1712,15 @@ impl LinkThread {
 
     fn ring_if_new(&mut self, pid: Pid) {
         if let Ok(listed) = ClientPid::try_from(u8::from(pid))
-            && !self.circuits.contains_key(&listed)
+            && !self.has(Writer::Client(listed))
         {
             self.ring(listed);
         }
     }
 
     fn pass_to_circuit(&mut self, pid: Pid, data: Bytes) {
-        let listed = ClientPid::try_from(u8::from(pid)).ok();
-        let Some(listed) = listed.filter(|listed| self.circuits.contains_key(listed)) else {
+        let listed = ClientPid::try_from(u8::from(pid)).ok().map(Writer::Client);
+        let Some(by) = listed.filter(|&by| self.has(by)) else {
             crate::metrics::record_frame_dropped("no_consumer");
             debug!(
                 port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
@@ -1854,8 +1729,16 @@ impl LinkThread {
             return;
         };
         self.timing.last_data = Some(self.timing.now);
-        if let Some(circuit) = self.circuits.get_mut(&listed) {
-            circuit.take(session::Received::Data { pid, data });
+        let has_read = self.flush_user(by);
+        let Some(user) = self.users.get_mut(&by) else {
+            return;
+        };
+        match user.end.room() {
+            Ok(Some(slot)) if has_read => {
+                slot.send(session::Received::Data { pid, data });
+            }
+            Ok(_) => user.drop_one(),
+            Err(session::Gone) => crate::metrics::record_frame_dropped("circuit_gone"),
         }
     }
 
@@ -1876,17 +1759,20 @@ impl LinkThread {
         if self.switch.listeners().offer(call).is_err() {
             return;
         }
-        let mut circuit = Circuit::new(attachment, None);
-        let _ = circuit.user.tell_up(self.established(Writer::Client(pid)));
-        self.circuits.insert(pid, circuit);
+        self.join(Writer::Client(pid), attachment, None);
     }
 
     /// What waits for room already goes first, so this waits behind it.
     /// False when the session has no room and the text waits.
     fn deliver_text(&mut self, received: session::Received) -> bool {
-        let waits_behind = !self.pending.text.is_empty();
-        self.pending.text.push_back(received);
-        !waits_behind && self.flush_text()
+        if !self.has(Writer::Text) && !self.offer_connection(true) {
+            self.nobody_reads(&received);
+            return true;
+        }
+        if let Some(text) = self.users.get_mut(&Writer::Text) {
+            text.unread.push_back(received);
+        }
+        self.flush_user(Writer::Text)
     }
 
     /// A frame off the wire as the session reads it, or `None` when
@@ -1904,7 +1790,7 @@ impl LinkThread {
 
     fn reassembled_where_segmenting(&mut self, pid: Pid, data: Bytes) -> Option<(Pid, Bytes)> {
         if !self.reassembles {
-            if pid == Pid::SegmentationFragment && self.taker(pid) != Taker::Session {
+            if pid == Pid::SegmentationFragment && self.taker(pid) != Some(Writer::Text) {
                 warn!(
                     port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     len = data.len(), option = %ax25::wire::Workaround::SegmentUnnegotiated,
@@ -1960,7 +1846,8 @@ impl LinkThread {
             port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             %error, "what the peer sent cannot be read; the session is told it is lost"
         );
-        self.deliver_text(session::Received::Lost(loss));
+        self.text_is_lost(loss);
+        self.flush_user(Writer::Text);
     }
 
     /// Hand over what the peer sent before the link went.
@@ -1974,13 +1861,7 @@ impl LinkThread {
         let Some((pid, data)) = self.readable(pid, data) else {
             return;
         };
-        match self.taker(pid) {
-            Taker::Session => {
-                self.deliver_text(session::Received::Data { pid, data });
-            }
-            Taker::Owner(owner) => self.tap(owner, data),
-            Taker::Circuit => self.pass_to_circuit(pid, data),
-        }
+        self.deliver(pid, data);
     }
 
     fn cut_short(&mut self) {
@@ -1989,7 +1870,7 @@ impl LinkThread {
     }
 
     fn cut_text_short(&mut self) {
-        let is_the_sessions = |pid| carries_text(pid) || self.taker(pid) == Taker::Session;
+        let is_the_sessions = |pid| carries_text(pid) || self.taker(pid) == Some(Writer::Text);
         let segments = self.segments.pid_under_way().is_some_and(is_the_sessions);
         let batch = self.compression.pid_under_way().is_none_or(is_the_sessions);
         if segments {
@@ -2015,26 +1896,26 @@ impl LinkThread {
     }
 
     fn text_is_lost(&mut self, loss: session::Loss) {
-        if self.session.is_some() {
-            self.pending.text.push_back(session::Received::Lost(loss));
+        if let Some(text) = self.users.get_mut(&Writer::Text) {
+            text.unread.push_back(session::Received::Lost(loss));
         }
     }
 
     /// The link is up, with the parameters XID settled on: what sits
     /// above the window starts afresh with them.
-    fn link_came_up(&mut self) {
-        if let Some(text) = &mut self.session
-            && text.told_up
-        {
-            text.resets += 1;
-        }
-        if std::mem::take(&mut self.let_go) {
-            let told_up = self.circuits.values_mut().filter(|circuit| circuit.user.told_up);
-            told_up.for_each(Circuit::start_over);
-        }
-        self.report_figures();
+    fn link_came_up(&mut self, why: session::Reset) {
+        let let_go = std::mem::take(&mut self.let_go);
         self.cut_short();
-        self.queued.for_a_new_link();
+        let mut sent_again_for = Vec::new();
+        for (by, user) in &mut self.users {
+            if by.loses_what_is_on_the_air(let_go) {
+                user.start_over(why);
+            } else {
+                sent_again_for.push(user.number);
+            }
+        }
+        self.queued.for_a_new_link(&sent_again_for);
+        self.report_figures();
         let via = self.key.far_end();
         for owner in Owner::ALL {
             if self.switch.is_neighbor_of(owner, &via) {
@@ -2082,8 +1963,7 @@ impl LinkThread {
                     port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     "connection offered"
                 );
-                self.session = Some(User::new(attachment, None));
-                self.timing.last_data = Some(self.timing.now);
+                self.join(Writer::Text, attachment, None);
                 true
             }
             Err(_) if self.outlasts_text() => {
@@ -2120,7 +2000,9 @@ impl LinkThread {
     /// link: on a link the router uses, the link is worth more than
     /// the text.
     fn outlasts_text(&self) -> bool {
-        self.layer3_uses() || !self.circuits.is_empty() || self.admitted_for_a_peer()
+        self.layer3_uses()
+            || self.users.keys().any(|by| matches!(by, Writer::Client(_)))
+            || self.admitted_for_a_peer()
     }
 
     fn layer3_uses(&self) -> bool {
@@ -2132,16 +2014,16 @@ impl LinkThread {
     }
 
     fn uses(&self, owner: Owner) -> bool {
-        self.owners[owner as usize].as_ref().is_some_and(|user| !user.leaving)
+        self.users.get(&Writer::Layer3(owner)).is_some_and(|user| !user.leaving)
     }
 
     /// Whether the router or ROSE uses this link.
     fn has_owner(&self) -> bool {
-        self.owners.iter().any(Option::is_some)
+        Owner::ALL.into_iter().any(|owner| self.has(Writer::Layer3(owner)))
     }
 
-    fn has(&self, owner: Owner) -> bool {
-        self.owners[owner as usize].is_some()
+    fn has(&self, by: Writer) -> bool {
+        self.users.contains_key(&by)
     }
 
     /// Whether `owner`'s tap can take nothing more now.
@@ -2150,25 +2032,11 @@ impl LinkThread {
     }
 
     fn takes_text(&mut self) -> bool {
-        self.session.is_none() && self.outlasts_text() || !matches!(self.text_room(), Room::None)
-    }
-
-    /// A slot in the session's channel, if the session has room.
-    fn text_room(&mut self) -> Room {
-        if self.session.is_none() {
-            if !self.offer_connection(true) {
-                return Room::Gone;
-            }
-            self.tell_up();
+        if !self.has(Writer::Text) && (self.outlasts_text() || !self.offer_connection(true)) {
+            return true;
         }
-        let Some(text) = &self.session else {
-            return Room::Gone;
-        };
-        match text.end.room() {
-            Ok(Some(slot)) => Room::Slot(slot),
-            Ok(None) => Room::None,
-            Err(session::Gone) => Room::Gone,
-        }
+        let text = self.users.get(&Writer::Text);
+        text.is_none_or(|text| !matches!(text.end.room(), Ok(None)))
     }
 
     /// A frame of `owner`'s to its tap.  The first one off a link the
@@ -2183,8 +2051,7 @@ impl LinkThread {
             None
         } else {
             let (attachment, session) = session::attach();
-            self.owners[owner as usize] = Some(User::new(attachment, None));
-            self.tell_up();
+            self.join(Writer::Layer3(owner), attachment, None);
             Some(session)
         };
         let tapped = switch::Tapped { key: self.key, data, session };
@@ -2208,21 +2075,21 @@ impl LinkThread {
     }
 
     fn offer_tap(&mut self, owner: Owner, from_link: switch::FromLink) {
-        self.pending.tap.push_back((owner, from_link));
+        self.untapped.push_back((owner, from_link));
         self.flush_taps();
     }
 
     /// A frame to its tap: taken, or kept for the next try while the
     /// tap has no room.  Whether the drain may go on.
     fn flush_taps(&mut self) -> bool {
-        while let Some((owner, from_link)) = self.pending.tap.pop_front() {
+        while let Some((owner, from_link)) = self.untapped.pop_front() {
             let Some(tap) = self.taps.get(owner) else {
                 continue;
             };
             match tap.try_send(from_link) {
                 Ok(()) => {}
                 Err(crossbeam_channel::TrySendError::Full(from_link)) => {
-                    self.pending.tap.push_front((owner, from_link));
+                    self.untapped.push_front((owner, from_link));
                     return false;
                 }
                 Err(crossbeam_channel::TrySendError::Disconnected(_)) => {
@@ -2256,7 +2123,7 @@ impl LinkThread {
     }
 
     fn progress(&self, progress: session::Progress) {
-        if let Some(text) = &self.session {
+        if let Some(text) = self.users.get(&Writer::Text) {
             text.end.progress(progress);
         }
     }
@@ -2295,7 +2162,7 @@ impl LinkThread {
             self.users().filter(|(_, user)| !user.told_up).map(|(by, _)| by).collect();
         for by in untold {
             let up = self.established(by);
-            let Some(user) = self.user_mut(by) else { continue };
+            let Some(user) = self.users.get_mut(&by) else { continue };
             if user.tell_up(up) == Ok(false) && by == Writer::Text {
                 warn!(
                     port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
@@ -2303,33 +2170,6 @@ impl LinkThread {
                 );
             }
         }
-    }
-
-    /// Tell the session the link is up: Connected the first time, and
-    /// a reset after that, since a link that comes up under a session
-    /// already on it is one started over, unless the session asked for it.
-    fn came_up(&mut self, again: session::Reset) {
-        let asked = std::mem::take(&mut self.reset_asked);
-        let started_over = self.text_told_up();
-        self.tell_up();
-        if started_over && !asked {
-            self.reset_session(again);
-        }
-    }
-
-    /// The link started over under the session: what was in flight
-    /// is gone, and the session is told once it has read what the old
-    /// link gave it.
-    fn reset_session(&mut self, why: session::Reset) {
-        if self.session.is_none() {
-            return;
-        }
-        info!(
-            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-            ?why, "link reset; the session is told"
-        );
-        self.pending.text.push_back(session::Received::Reset(why));
-        self.drain_to_session();
     }
 
     /// Send a DisconnectRequest through the state machine so DISC
@@ -2477,19 +2317,23 @@ impl LinkThread {
         // waiting to be spoken to first.  A neighbor's link
         // was admitted by the network layer and waits for its
         // first frame to say whose it is.
-        if self.session.is_none() && self.admitted_by_a_text_service() {
+        if !self.has(Writer::Text) && self.admitted_by_a_text_service() {
             self.offer_connection(false);
         }
     }
 
     fn handle_indication(&mut self, ind: Indication) {
-        if matches!(
-            ind,
-            Indication::Connect { .. }
-                | Indication::ConnectConfirm
-                | Indication::Error { code: ErrorCode::F }
-        ) {
-            self.link_came_up();
+        let came_up = match ind {
+            // The peer's SABM(E) on a link that was up: the
+            // link is up again, from zero.
+            Indication::Connect { .. } | Indication::Error { code: ErrorCode::F } => {
+                Some(session::Reset::Remote)
+            }
+            Indication::ConnectConfirm => Some(session::Reset::FrameReject),
+            _ => None,
+        };
+        if let Some(why) = came_up {
+            self.link_came_up(why);
         }
         let remote = &self.key.remote;
         let local = &self.key.local;
@@ -2498,13 +2342,10 @@ impl LinkThread {
                 info!(port = %self.port_name, %r, %local, "link connected");
                 self.timing.last_data = Some(self.timing.now);
                 self.offer_to_a_text_service();
-                self.came_up(session::Reset::Remote);
-                self.drain_to_session();
             }
             Indication::ConnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "connection confirmed");
                 self.timing.last_data = Some(self.timing.now);
-                self.came_up(session::Reset::FrameReject);
             }
             Indication::Disconnect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link disconnected");
@@ -2575,6 +2416,10 @@ impl LinkThread {
                 self.queued.refused = Some((pid, data));
             }
         }
+        if came_up.is_some() {
+            self.tell_up();
+            self.drain_to_session();
+        }
     }
 
     fn link_error(&mut self, code: ErrorCode) {
@@ -2583,10 +2428,6 @@ impl LinkThread {
                 Fatal::RetriesExhausted => self.link_ended_here(session::Closed::Timeout),
                 Fatal::NoMachine => self.close_session(session::Closed::LinkFailure),
             }
-        } else if matches!(code, ErrorCode::F) {
-            // The peer's SABM(E) on a link that was up: the
-            // link is up again, from zero.
-            self.reset_session(session::Reset::Remote);
         }
     }
 
@@ -2608,19 +2449,10 @@ impl LinkThread {
         self.report_figures();
         self.figures = session::Figures::default();
         self.cut_short();
-        let unread = std::mem::take(&mut self.pending.text);
-        let text = self.session.take();
+        let users = std::mem::take(&mut self.users);
         self.leave_if_finished();
-        if let Some(text) = text {
-            text.end.finish(unread.into(), why);
-        }
-        for owner in Owner::ALL {
-            if let Some(user) = self.owners[owner as usize].take() {
-                user.end.send_closed(why);
-            }
-        }
-        for circuit in std::mem::take(&mut self.circuits).into_values() {
-            circuit.close(why);
+        for user in users.into_values() {
+            user.close(why);
         }
         // Nothing left to send it to.
         self.queued.drop_all();

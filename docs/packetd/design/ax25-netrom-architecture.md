@@ -1422,7 +1422,7 @@ asked before.  C4.5a leaves the link in Timer Recovery after the SABM(E),
 where C4.4a has it await the connection; the link awaits the connection
 in both.  The model has the transition as `SessionAsksAgain`.
 
-A session asks with `Request::Reset` (`LinkThread::start_over`).  What it
+A session asks with `Request::Reset` (`LinkThread::reset_asked_by`).  What it
 wrote before the request and the peer has not acknowledged is dropped,
 waiting or sent, and so is a unit the peer had sent only part of.  What
 it writes after the request goes on the new link.  It is not told that
@@ -1431,7 +1431,7 @@ other circuits' writes on the link go again as after any other reset.
 
 The link thread turns either reset -- error F, or the link
 confirmed a second time under a session -- into
-`Received::Reset(Reset::Remote)` for the session (`reset_session`),
+`Received::Reset(Reset::Remote)` for the session (`link_came_up`),
 after starting segments and compression over as it does for a
 first connect.  The session stays on the link; what the old receive
 window held that the session had not taken is handed to it first,
@@ -7654,7 +7654,10 @@ in one function for all of them:
 - **It joins.**  `Served` says the place, the end and the paclen.  A place
   that is taken is refused with `AlreadyLinked`, and a text circuit where a
   network layer has its end is refused with `InternodeLink`.  The user is
-  told that the link is up, now or when it comes up.
+  told that the link is up, now or when it comes up.  A network layer that
+  has asked to leave and is still waiting for its last acknowledgment is not
+  refused: it is the same user with a new end, and what it wrote by the old
+  one goes first.
 - **It writes.**  The queue holds each write with the number of the user
   that wrote it, and not only its place.  A frame on the air cannot be
   taken back, so writes of a user that has gone may still be acknowledged
@@ -7684,7 +7687,16 @@ circuit keeps up, and does not wait to hear that link end.  A later frame
 of its protocol, or a later call of its own, gives it a new end, as the
 first did.
 
-Three things differ by kind, and each is a method of `Writer`:
+The end of a network layer that finished is `Closed`, as it is for any
+user, and `neighbor::Links` takes it for a link that it let go and not for
+one that failed.  A restart that lost what a network layer had on the air
+reaches it as a reset, which `Links::poll` takes as the link being up again:
+its tap has the restart in its place among the frames, and at the reset
+ROSE restarts its interface to the neighbor, and NET/ROM measures the
+interlink again.
+
+Three things differ by kind, and each is decided from the user's place in
+one function:
 
 | | Text | Under a PID | Network layer |
 |---|---|---|---|
@@ -7695,7 +7707,9 @@ Three things differ by kind, and each is a method of `Writer`:
 What a user has still to read is one queue of its own: text put together
 from segments, a loss, a reset, or a count of frames dropped.  It is read
 in the order in which those things happened, and closing the user gives it
-the rest.  The network layers read their frames from their taps, and hear
+the rest.  While something waits there the link looks again every 20 ms for
+room, so a user that starts to read is told without waiting for the peer to
+send more.  The network layers read their frames from their taps, and hear
 of every restart there as well (`FromLink::Up`), because the restart has to
 stand between the frames before it and the frames after it, and the order
 of a tap and a session is not known.
@@ -7730,7 +7744,7 @@ not be read, wait in order while the session has no room, and the
 drain stops there until it does.
 
 The router's end of a link (`Tapped.session`, and the link thread's
-`netrom` attachment): the first NET/ROM frame tapped off a link the
+user in the place `Layer3(Netrom)`): the first NET/ROM frame tapped off a link the
 router did not place brings the router a `session::Session` for that
 link, made once, on which it writes NET/ROM back down the link and
 hears the link come up or go; a link the router places for a

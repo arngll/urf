@@ -150,7 +150,9 @@ pub(crate) fn nodes_address() -> station::Id {
 /// Who besides its text session may own a link: the NET/ROM router,
 /// or ROSE.  Each has a PID whose frames are its, and a tap they go
 /// to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::IntoStaticStr)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, strum::Display, strum::IntoStaticStr,
+)]
 #[strum(serialize_all = "lowercase")]
 pub(crate) enum Owner {
     Netrom,

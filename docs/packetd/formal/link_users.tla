@@ -143,6 +143,16 @@ Write(p) ==
     /\ waiting' = [waiting EXCEPT ![p] = @ + 1]
     /\ UNCHANGED <<user, joins, air, acked, lost, known, stale, link, restarts>>
 
+\* A network layer that is leaving is given a new end, by a frame of its
+\* protocol or a call of its own.  It is the same user, and what it wrote
+\* before goes first.
+Return(p) ==
+    /\ link = "up"
+    /\ p \in Layers
+    /\ user[p] = "leaving"
+    /\ user' = [user EXCEPT ![p] = "on"]
+    /\ UNCHANGED <<joins, writes, link, restarts>>
+
 Ask(p) ==
     /\ user[p] = "on"
     /\ user' = [user EXCEPT ![p] = "leaving"]
@@ -239,7 +249,7 @@ LinkFails == link = "up" /\ Over
 
 Next ==
     \/ \E p \in Places :
-        \/ Join(p) \/ Write(p) \/ Ask(p) \/ ClosesAlone(p) \/ Abort(p)
+        \/ Join(p) \/ Return(p) \/ Write(p) \/ Ask(p) \/ ClosesAlone(p) \/ Abort(p)
         \/ Send(p) \/ Acknowledge(p)
     \/ \E letGo \in BOOLEAN : StartsOver(letGo)
     \/ Disconnects \/ Disconnected \/ LinkFails
