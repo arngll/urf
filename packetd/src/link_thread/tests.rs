@@ -82,20 +82,17 @@ impl LinkThread {
             self.drain_to_session();
             self.offer_held();
             self.disconnect_if_sent();
-            if self.queued.disconnect_when_sent {
-                return;
-            }
             let Some(requests) = self.requests_of(Writer::Text) else {
                 return;
             };
-            match requests.try_recv() {
-                Ok(asked) => self.handle_request(asked.into(), Writer::Text),
+            let asked = match requests.try_recv() {
+                Ok(asked) => Ok(asked.into()),
                 Err(crossbeam_channel::TryRecvError::Empty) => return,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
-                    self.on_woke(Woke::Session(Err(crossbeam_channel::RecvError)));
-                    return;
+                    Err(crossbeam_channel::RecvError)
                 }
-            }
+            };
+            self.on_woke(Woke::Asked(Writer::Text, asked));
         }
     }
 }
@@ -1045,7 +1042,7 @@ fn a_link_that_ends_leaves_the_link_table_before_anyone_is_told() {
     let (attachment, mut session) = session::attach();
     lt.attach(attachment, None);
     let (router, mut routing) = session::attach();
-    lt.owners[0] = Some(Owned::new(router));
+    lt.owners[0] = Some(User::new(router, None));
     for frame in [sabm_frame(), disc_frame()] {
         assert!(lt.switch.lookup_link(&key).is_some());
         frame_tx.send(&frame).unwrap();
@@ -2438,7 +2435,7 @@ fn the_first_netrom_frame_brings_the_router_an_end_that_writes_down_the_link() {
     // The router lets go: with no session, the link comes down,
     // and the router's end hears it.
     drop(router);
-    lt.drain_to_session();
+    stepped(&mut lt, Instant::now());
     assert!(
         controls(&port_rx)
             .iter()
@@ -2486,7 +2483,7 @@ impl Layer3 {
             Owner::Rose => Pid::X25Plp,
         };
         let request = session::Request::Data { pid, data: data.clone() };
-        assert!(self.lt.step(Woke::Owner(owner, Ok(request)), Instant::now()));
+        assert!(self.lt.step(Woke::Asked(Writer::Layer3(owner), Ok(request)), Instant::now()));
     }
 
     fn types(&mut self, data: &Bytes) {
@@ -2712,7 +2709,7 @@ fn a_layer_3_write_waiting_for_the_window_outlasts_the_text_circuit() {
     let nodes = Bytes::from_static(b"nodes");
     link.writes(Owner::Netrom, &nodes);
     assert_eq!(link.sent(), vec![]);
-    assert!(link.lt.step(Woke::Aborted, Instant::now()));
+    assert!(link.lt.step(Woke::Aborted(Writer::Text), Instant::now()));
     link.hears(&peer_says(SupervisoryKind::Rr, 0));
     assert_eq!(link.sent(), vec![(Pid::NetRom, nodes)]);
 }
@@ -3939,7 +3936,7 @@ fn a_session_that_aborts_is_closed_at_once_and_what_it_wrote_is_not_waited_for()
 
     writer.abort(None);
     let woke = lt.wait(Duration::ZERO);
-    assert!(matches!(woke, Woke::Aborted));
+    assert!(matches!(woke, Woke::Aborted(Writer::Text)));
     assert!(lt.step(woke, Instant::now()));
     assert_eq!(controls(&port_rx), vec![disc()]);
     read_the_rest_and_then(&mut (reader, writer).into(), Closed::Normal);
@@ -3969,7 +3966,7 @@ fn a_text_circuit_that_aborts_on_a_link_layer3_uses_closes_at_once_without_disc(
     let (mut reader, writer) = session.split();
     writer.abort(None);
     let woke = lt.wait(Duration::ZERO);
-    assert!(matches!(woke, Woke::Aborted));
+    assert!(matches!(woke, Woke::Aborted(Writer::Text)));
     assert!(lt.step(woke, Instant::now()));
     let mut read = Vec::new();
     while let Ok(Some(received)) = reader.try_recv() {
@@ -4425,7 +4422,7 @@ fn text_that_waited_for_a_session_that_has_gone_is_counted_as_dropped() {
     let (mut lt, _frame_tx, _port_rx, session) = connected_with_session();
     lt.pending.text.push_back(data_x());
     drop(session);
-    let log = logged_at(tracing::Level::DEBUG, || assert!(!lt.flush_pending()));
+    let log = logged_at(tracing::Level::DEBUG, || assert!(lt.flush_pending()));
     let line = "DEBUG what the peer sent is dropped: nobody is reading \
                 port=vhf remote=N7LEM local=NJ7P\n";
     assert_eq!(log, line);
@@ -4499,7 +4496,7 @@ fn a_text_circuit_that_hangs_up_on_a_link_layer3_uses_closes_once_acknowledged_w
     assert!(matches!(lt.link, Link::Connected(_)));
 
     drop(router);
-    lt.drain_to_session();
+    stepped(&mut lt, Instant::now());
     assert_eq!(
         controls(&port_rx),
         vec![ControlField::U {
@@ -4599,7 +4596,7 @@ fn router_goes_from_a_link_rose_has_finished_with()
 
     drop(router);
     let woke = lt.wait(Duration::ZERO);
-    assert!(matches!(woke, Woke::Owner(Owner::Netrom, Err(_))));
+    assert!(matches!(woke, Woke::Asked(Writer::Layer3(Owner::Netrom), Err(_))));
     assert!(lt.step(woke, Instant::now()), "the link waits for the answer to its DISC");
     assert_eq!(controls(&port_rx), vec![disc()]);
     assert_eq!(rest(&mut rose), vec![]);
@@ -6060,7 +6057,7 @@ fn a_link_that_is_up_segments_while_its_neighbor_has_segment_unnegotiated() {
     let packet = Bytes::from(vec![0x20; 700]);
     let writes = |lt: &mut LinkThread| {
         let request = session::Request::Data { pid: Pid::X25Plp, data: packet.clone() };
-        assert!(lt.step(Woke::Owner(Owner::Rose, Ok(request)), Instant::now()));
+        assert!(lt.step(Woke::Asked(Writer::Layer3(Owner::Rose), Ok(request)), Instant::now()));
         i_frames_of(&port_rx).iter().map(|(_, info)| info.len()).collect::<Vec<_>>()
     };
     n7lem_is_given(&lt, &[ax25::wire::Workaround::SegmentUnnegotiated]);
@@ -6276,10 +6273,11 @@ fn each_circuit_on_a_link_has_the_links_figures_and_counts_its_own_writes() {
 
 #[test]
 fn a_text_circuit_that_follows_another_on_a_link_counts_its_writes_from_none() {
-    let (mut lt, _frame_tx, _port_rx, text, _rose) = link_rose_and_text_use();
+    let (mut lt, frame_tx, _port_rx, text, _rose) = link_rose_and_text_use();
     text.send(Pid::NoLayer3, Bytes::from_static(b"one")).unwrap();
     stepped(&mut lt, Instant::now());
     assert_eq!(text.figures().taken, 1);
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 1)).unwrap();
     drop(text);
     stepped(&mut lt, Instant::now());
     let (attachment, later) = session::attach();

@@ -3216,7 +3216,7 @@ diagnostic the session gives, or DTE originated.  X.25 clears an
 SVC abruptly and says undelivered data may go with it, which is what
 the D bit is for and what Linux and FPAC do; the session interface
 promises the other thing, that a goodbye follows what was written, as
-it does on an AX.25 link (`disconnect_when_sent`) and a NET/ROM
+it does on an AX.25 link (`disconnect_if_sent`) and a NET/ROM
 circuit (`goodbye`), and a client cannot see which of
 the three protocols is under its session.  The interface's promise
 wins.  Every other reason to clear -- a refused call, an invalid
@@ -5672,13 +5672,23 @@ the answer, after what had already come for it.  A circuit on a link
 that something else still uses, whether it carries text or a client's own
 PID, ends either way without a DISC, and what the transmit window had
 already taken of it still goes.  One that disconnects is closed once the
-far end has acknowledged what it wrote, and reads until then.  A circuit
-under a client's PID counts as using the link until it is closed, so if
-it is the last thing on the link, DISC goes when its data has been
-acknowledged and the circuit is closed when the far end answers.  When
-the last circuit on a link is aborted, DISC goes at once, unless a
-circuit or a network layer that finished before it is still owed the
-acknowledgment of what it wrote; then DISC waits for that.
+far end has acknowledged what it wrote, and reads until then.  If it is
+the last circuit on the link and neither NET/ROM nor ROSE uses the link,
+DISC goes when everything sent on the link has been acknowledged, and the
+circuit is closed when the far end answers.  When the last circuit on a
+link is aborted, DISC goes at once, unless a circuit or a network layer
+that finished before it is still owed the acknowledgment of what it
+wrote; then DISC waits for that.
+
+These rules are the same for every user of a link: a text session, a
+circuit under a client's PID, and the end that NET/ROM or ROSE has.  A
+user that drops its end without a word is one that asked to disconnect.
+What it wrote is still sent, and DISC waits until that is acknowledged
+(urf-knn.68.432).  What arrives meanwhile for a session or circuit that
+has gone is dropped, so it holds up nobody else on the link
+(urf-knn.68.434).  An abort closes only the user that asked for it.  A
+network layer that has finished with the link but still has its end hears
+`Closed` when the far end has answered the DISC (urf-knn.68.435).
 
 What a session asks of its link waits in a queue until the link takes
 it.  A write needs one of eight places in that queue
@@ -6206,9 +6216,10 @@ crossbeam::select! {
 
 A session's disconnect waits for what it wrote.  DISC discards both
 the pieces still held for the transmit window and those in it the
-peer has not acknowledged, so `Request::Disconnect` with anything
-owed (`owed_to_the_peer`) sets `disconnect_when_sent` instead of
-firing `Event::DisconnectRequest`, and the DISC goes when the last
+peer has not acknowledged, so `Request::Disconnect` marks the user that
+asked as leaving (`User::leaving`) instead of firing
+`Event::DisconnectRequest`, and the DISC goes when nothing else uses the
+link and nothing is owed (`owed_to_the_peer`), which is when the last
 acknowledgment arrives (`disconnect_if_sent`, called wherever an
 ack or a read may have made progress).  Nothing further is taken
 from the session meanwhile -- the goodbye was the last thing it had
@@ -6241,9 +6252,9 @@ closes normally at once, even while a write of another circuit's waits
 for a busy peer (urf-knn.68.386).
 
 A session that goes while its goodbye waits keeps it: gone is the
-model's `SessionGone`, which stops delivery to the session and leaves
-the link to come down when the session's requests end, and a session
-whose goodbye waits has no requests left to read (ukza-831.99; see
+model's `SessionGone`, which stops delivery to the session.  One that
+goes without a goodbye is marked as leaving when its requests end, so
+what it wrote before it went is read and sent first (ukza-831.99; see
 Session Boundary).
 
 A NET/ROM circuit's disconnect waits the same way, one layer up.
@@ -7318,10 +7329,14 @@ answer the other's for as long as the link stays up (ukza-831.124).
 The router's writes go through the link
 thread like a session's, and never block the router: `Writer::try_send`
 hands data back when the link has all it can hold.  When the router
-lets go of a link that has no text session, the link comes down.  The
-link thread sends DISC and waits for the answer, sending it again when T1
-runs out, up to N2 times, and a network layer that still has its end of
-the link hears `Closed` when that wait is over (urf-knn.68.432).
+drops its end of a link that nothing else uses, the link comes down once
+the neighbor has acknowledged what the router wrote.  When the router or
+ROSE gives up a link, as it does for a neighbor that answers no RTT
+message or takes nothing of what it is sent, it aborts instead
+(`neighbor::Links::forget`), and what waits is dropped.  Both hold for a
+link that the neighbor placed as well.  The link thread sends DISC and
+waits for the answer, sending it again when T1 runs out, up to N2 times,
+and a network layer that still has its end of the link hears `Closed` when that wait is over (urf-knn.68.432).
 
 One link per pair of stations on a port, shared: a call to a station a
 link on that port already reaches does not build another.  While a call

@@ -440,13 +440,8 @@ impl<T: Default> Links<T> {
         };
         info!(owner = self.owner.name(), neighbor = %via.id, port = %via.port,
             queued = link.queued.len(), "link to neighbor gone");
+        link.writer.abort(None);
         true
-    }
-
-    pub(crate) fn close(&mut self, via: Via<port::Num>) {
-        if let Some(link) = self.links.remove(&via) {
-            let _ = link.writer.disconnect();
-        }
     }
 
     pub(crate) fn clear(&mut self) {
