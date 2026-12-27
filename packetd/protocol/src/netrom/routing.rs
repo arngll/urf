@@ -1069,13 +1069,16 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             let Some(best) = d.inp3.first().copied() else {
                 continue;
             };
-            if best.via == to {
+            let offered = best.metric.a_hop_further();
+            let withheld = best.via == to || !within(peer, offered);
+            let last = d.told.get(&to).copied();
+            let has_our_route = last.is_some_and(|told| told < Metric::Unreachable.target_time());
+            if withheld && !has_our_route {
                 continue;
             }
-            let metric = best.metric.a_hop_further();
+            let metric = if withheld { Metric::Unreachable } else { offered };
             let time = metric.target_time();
-            let last = d.told.get(&to).copied();
-            if !wanted(d.new, last, telling, time, inp3) || !within(peer, metric) {
+            if !wanted(d.new, last, telling, time, inp3) {
                 continue;
             }
             d.told.insert(to, time);

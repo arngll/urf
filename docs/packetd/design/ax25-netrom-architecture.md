@@ -2556,7 +2556,11 @@ by LinBPQ's thresholds (a change of 3 ticks and 120 or 80 percent
 of what that neighbor was last told), never a route back the way it
 came (split horizon, which the spec allows in place of poison reverse),
 never the neighbor itself, and never a route past the neighbor's own
-limits, a negative route going at the horizon with 31 hops.
+limits, a negative route going at the horizon with 31 hops.  A neighbor
+that was told of a route which must now be kept from it is told that the
+node is unreachable.  Otherwise it would keep the route, since an INP3
+route does not age, and once it lost its own way to the node, frames for
+the node would go back and forth between us.
 `own_rifs_for` takes the same arguments and leaves out every address that
 is not the station's own.
 `forget_negative` drops what was told as negative; `interlink_lost`
