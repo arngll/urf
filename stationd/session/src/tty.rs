@@ -63,7 +63,14 @@ async fn heard(
     resets: watch::Sender<u64>,
 ) {
     loop {
-        match reader.recv().await {
+        let received = reader.recv().await;
+        if matches!(received, Received::Reset(_) | Received::Lost(_))
+            && circuit.unless_given_up(is_raw(&writer)).await == Some(true)
+        {
+            circuit.disconnect();
+            break;
+        }
+        match received {
             Received::Data(data) => {
                 if !matches!(circuit.unless_given_up(feed.send(data)).await, Some(Ok(()))) {
                     break;
@@ -87,10 +94,12 @@ async fn heard(
     hung_up.cancel();
 }
 
+async fn is_raw(writer: &TtyWriter) -> bool {
+    writer.settings().await.is_ok_and(|settings| settings.mode == Mode::Raw)
+}
+
 async fn show(writer: &TtyWriter, line: String) {
-    if writer.settings().await.is_ok_and(|settings| settings.mode == Mode::Cooked) {
-        let _ = writer.write_str(&(line + "\n")).await;
-    }
+    let _ = writer.write_str(&(line + "\n")).await;
 }
 
 #[cfg(test)]

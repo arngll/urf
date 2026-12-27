@@ -156,9 +156,17 @@ The other has called this station, and what they typed may be what is
 missing.  Whoever typed a line is the one who can type it again, so the
 terminal that `tty::attach` puts on the circuit sends them the line, as it
 tells them of a line that is too long.  That holds for a caller on TTY-Link
-too, and the operator is not told.  While the terminal is raw the caller is a
-program in the middle of a transfer, which the line would corrupt, and nothing is
-sent.
+too, and the operator is not told.
+
+While the terminal is raw, a program reads a protocol from it, such as FBB, YAPP
+or DIDADIT.  The line would corrupt a transfer, and a program that read on past
+the gap could store a damaged message as whole.  So a reset or a loss ends the
+session there.  The program reads what came before the gap and then the end of
+its input, the circuit is disconnected, and nothing is written to the caller.
+Such a reset is not counted in `Attachment::resets`, because there is no session
+left to pass it on.  The node also makes the terminal raw while it places a call
+for a person, so that it hears a ^C at once, and a reset then ends that person's
+session too.
 
 ### Joining a circuit to a connection
 
