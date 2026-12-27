@@ -12,7 +12,7 @@ use userd_client::auth::Roles;
 use userd_client::profile;
 
 use super::*;
-use crate::bbs::session::Placed;
+use crate::bbs::session::{Placed, ServiceError};
 use crate::command::eval::{Commands, Control, Evaluated};
 use crate::definitions::Value;
 
@@ -204,10 +204,17 @@ async fn a_message_whose_body_is_not_shown_is_not_seen() {
     bbs.reply_to(&name("WX/1"), n7lem).await.unwrap();
     let vk2dot = "VK2DOT".parse::<station::Id>().unwrap();
     bbs.copy_to(&name("DX/1"), &vk2dot, n7lem).await.unwrap();
-    assert!(read(&bbs, "ALL/1").await.header.killed);
+    let refused = bbs.read(&name("ALL/1"), n7lem).await;
+    assert!(
+        matches!(&refused, Err(ServiceError::Killed(gone)) if *gone == name("ALL/1")),
+        "{refused:?}"
+    );
     let refused = bbs.read(&name("K1ABC/1"), n7lem).await;
     assert!(
-        matches!(refused, Err(Error::Refused(Refusal::NotYours(message::Id(4))))),
+        matches!(
+            refused,
+            Err(ServiceError::Messagesd(Error::Refused(Refusal::NotYours(message::Id(4)))))
+        ),
         "{refused:?}"
     );
     t.messages.unkill_message(killed, Requester::Station).await.unwrap();
@@ -291,7 +298,10 @@ async fn a_number_that_the_area_does_not_have_is_not_found() {
     let absent = name("N7LEM/999");
     let refused = bbs.read(&absent, user("N7LEM")).await;
     assert!(
-        matches!(&refused, Err(Error::Refused(Refusal::NoneAt(at))) if *at == absent),
+        matches!(
+            &refused,
+            Err(ServiceError::Messagesd(Error::Refused(Refusal::NoneAt(at)))) if *at == absent
+        ),
         "{refused:?}"
     );
 }

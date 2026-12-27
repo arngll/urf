@@ -14,6 +14,7 @@ use userd_client::profile;
 
 use super::SendResult;
 use super::commands::store_error;
+use super::session::ServiceError;
 use crate::definitions::Diagnostic;
 
 pub(super) fn said_of(name: &message::Name, said: &str) -> BString {
@@ -27,9 +28,6 @@ pub(super) fn said_of_area(area: &message::Area, said: &str) -> BString {
 /// Format a read message (header + body) as text.
 pub(crate) fn format_message(content: &MessageContent) -> BString {
     let MessageContent { name, header, body } = content;
-    if header.killed {
-        return said_of(name, "has been killed.");
-    }
     let columns = header.dst.columns();
     let at = if columns.at.is_empty() {
         BString::default()
@@ -96,6 +94,14 @@ pub(super) enum Command<'a> {
 
 pub(super) fn not_found(message: impl AsRef<[u8]>) -> BString {
     octets::between("Message ", message, " not found.\n")
+}
+
+pub(super) fn unread(why: &ServiceError, command: Command<'_>) -> Result<BString, Diagnostic> {
+    match why {
+        ServiceError::Killed(name) => Ok(said_of(name, "has been killed.")),
+        ServiceError::Messagesd(why) => refused(why, command),
+        ServiceError::Userd(e) => Err(store_error(e)),
+    }
 }
 
 pub(super) fn refused(why: &Error, command: Command<'_>) -> Result<BString, Diagnostic> {

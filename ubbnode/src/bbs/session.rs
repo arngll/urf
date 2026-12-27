@@ -71,8 +71,20 @@ impl Bbs {
         &self,
         name: &message::Name,
         requester: Requester,
-    ) -> Result<MessageContent, Error> {
-        self.mail.messages.read(name, requester).await
+    ) -> Result<MessageContent, ServiceError> {
+        let content = self.mail.messages.read(name, requester).await?;
+        not_killed(name, &content.header)?;
+        Ok(content)
+    }
+
+    pub(super) async fn header(
+        &self,
+        name: &message::Name,
+        requester: Requester,
+    ) -> Result<message::Header, ServiceError> {
+        let header = self.mail.messages.get_named(name, requester).await?;
+        not_killed(name, &header)?;
+        Ok(header)
     }
 
     pub(super) async fn mark_shown(&self, name: &message::Name, requester: Requester) {
@@ -97,7 +109,7 @@ impl Bbs {
         name: &message::Name,
         requester: Requester,
     ) -> Result<(Composition, Option<Placed>), ServiceError> {
-        let header = self.mail.messages.get_named(name, requester).await?;
+        let header = self.header(name, requester).await?;
         let subject = prefixed(&header.subject, "Re:").into();
         let (dst, placed) = self.placed(message::Type::Personal, (&header.from).into()).await?;
         let composition =
@@ -110,10 +122,10 @@ impl Bbs {
         name: &message::Name,
         to: &station::Id,
         requester: Requester,
-    ) -> Result<SendResult, Error> {
-        let MessageContent { header, body, .. } = self.mail.messages.read(name, requester).await?;
+    ) -> Result<SendResult, ServiceError> {
+        let MessageContent { header, body, .. } = self.read(name, requester).await?;
         let attachments = self.mail.messages.attachments(&header, requester).await?;
-        self.submit(Delivery {
+        let copy = Delivery {
             msg_type: message::Type::Personal,
             from: (&self.user).into(),
             dst: message::Destination::Station { to: to.into(), at: None },
@@ -121,8 +133,8 @@ impl Bbs {
             subject: header.subject,
             body,
             attachments,
-        })
-        .await
+        };
+        Ok(self.submit(copy).await?)
     }
 
     async fn placed(
@@ -201,8 +213,14 @@ impl Bbs {
     }
 }
 
+fn not_killed(name: &message::Name, header: &message::Header) -> Result<(), ServiceError> {
+    if header.killed { Err(ServiceError::Killed(name.clone())) } else { Ok(()) }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub(super) enum ServiceError {
+    #[error("message {0} has been killed")]
+    Killed(message::Name),
     #[error(transparent)]
     Messagesd(#[from] Error),
     #[error(transparent)]

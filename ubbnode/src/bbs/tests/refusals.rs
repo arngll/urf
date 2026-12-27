@@ -116,7 +116,7 @@ async fn a_killed_message_is_said_to_be_killed_by_each_command_that_would_read_i
         assert_eq!(say_as(&mut ui, "K1ABC", line).await, killed, "{line}");
         assert!(ui.to_collect().is_none(), "{line} leaves nothing to compose");
     }
-    assert_eq!(t.messages.message_count().await.unwrap(), 1, "nothing was copied");
+    assert_eq!(t.messages.message_count().await.unwrap(), 0, "nothing was copied");
 
     say_as(&mut ui, "K1ABC", "UNK 1").await;
     let copied = said("Message /K1ABC/SENT/1 saved.\n");

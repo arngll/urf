@@ -11,7 +11,7 @@
 use super::filing;
 use super::format;
 use super::format::Command;
-use super::session::{Bbs, Placed, SendResult, ServiceError};
+use super::session::{Bbs, Placed, SendResult};
 use super::traffic::steps_taken;
 use crate::command::eval::Commands;
 use crate::command::eval::Control;
@@ -639,10 +639,7 @@ async fn reply(
                 control: Control::Compose(Box::new(composition)),
             })
         }
-        Err(ServiceError::Messagesd(why)) => {
-            format::refused(&why, Command::Reply).map(Evaluated::text)
-        }
-        Err(ServiceError::Userd(e)) => Err(store_error(&e)),
+        Err(why) => format::unread(&why, Command::Reply).map(Evaluated::text),
     }
 }
 
@@ -827,9 +824,9 @@ async fn download(
     let Some(name) = filed(bbs, current, file) else {
         return Ok(Evaluated::text(format::not_found(file)));
     };
-    let header = match bbs.mail.messages.get_named(&name, requester).await {
+    let header = match bbs.header(&name, requester).await {
         Ok(header) => header,
-        Err(why) => return format::refused(&why, Command::Download).map(Evaluated::text),
+        Err(why) => return format::unread(&why, Command::Download).map(Evaluated::text),
     };
     let file = urf_mail::file::name(name.number, &header);
     Ok(Evaluated {
@@ -858,14 +855,11 @@ impl BbsCommands {
                 each_chosen(bbs, &which, requester, |name| async move {
                     let read = match bbs.read(&name, requester).await {
                         Ok(read) => read,
-                        Err(why) => return Ok(format::refused(&why, Command::Read)?.into()),
+                        Err(why) => return Ok(format::unread(&why, Command::Read)?.into()),
                     };
                     let mut text = format::format_message(&read);
-                    let shows_body = !read.header.killed;
-                    if shows_body {
-                        text.extend_from_slice(&steps_taken(bbs, &name, requester).await?);
-                    }
-                    Ok(Part { text, message: shows_body.then_some(name) })
+                    text.extend_from_slice(&steps_taken(bbs, &name, requester).await?);
+                    Ok(Part { text, message: Some(name) })
                 })
                 .await
             }
@@ -907,7 +901,7 @@ impl BbsCommands {
                 each_chosen(bbs, std::slice::from_ref(&which), requester, |name| async move {
                     match bbs.copy_to(&name, &to, requester).await {
                         Ok(sent) => Ok(format::format_send_result(&sent)),
-                        Err(why) => format::refused(&why, Command::Copy),
+                        Err(why) => format::unread(&why, Command::Copy),
                     }
                 })
                 .await

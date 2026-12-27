@@ -517,6 +517,11 @@ message that `READ` could not show, because it is killed or belongs to
 someone else, is not marked, and neither is one that `READ` returned as the
 argument of another command.
 
+Each command that uses a message's header or text, which are `READ`,
+`REPLY`, `COPY` and `DD`, answers for a killed message that it has been
+killed, and does nothing with it.  The message can be used again after
+`UNKILL`.
+
 A command over several messages stops at the first that `messagesd` fails
 to handle, and its diagnostic (`Diagnostic::Partway`) carries what was done
 before.  Print shows that first and then the reason for stopping, so `K 1 2
