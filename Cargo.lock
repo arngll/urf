@@ -3380,6 +3380,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6379255df2007202a5aa9999f2fccbff6d74607e04a5692d708eda01c366a1c7"
 dependencies = [
  "encodify",
+ "encoding_rs",
  "hashify",
  "memchr",
  "simdutf8",
