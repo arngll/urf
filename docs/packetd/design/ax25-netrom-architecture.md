@@ -26,7 +26,7 @@ protocols over ARNGLL are deferred.
 |----------|--------|-----------|
 | Node role | Digipeater, bridge, NET/ROM router | Infrastructure node; user-facing gateway deferred |
 | Protocols | AX.25 (v2.0/v2.2) + ARNGLL | Multi-protocol from day one keeps abstractions honest |
-| Port topology | Multi-port, static config, protocol-agnostic | Ports are the operator's: numbered and named in config, each on one channel of one modem in the `modem` table |
+| Port topology | Multi-port, static config, protocol-agnostic | Ports are the operator's: named in config and numbered by their order there, each on one channel of one modem in the `modem` table |
 | Config format | KDL | Consistent with timberwolf |
 | AX.25 version | v2.2, negotiated by XID before connecting; a tentative SABME where the peer answers the XID with DM or not at all, and the XID again once that brings the link up; v2.0 where the peer refuses the SABME or ignores that too | 6.3.2 of the 2017 revision and C5.2; Linux, JNOS2 and Direwolf answer no XID without a link and take the SABME at modulo 128 |
 | Workspace | Two crates: `protocol` (lib) + `packetd` (bin) | Functional core / imperative shell |
@@ -3797,12 +3797,12 @@ KDL configuration file parsed into typed structs via `kdl` crate.
 Digipeat aliases are parsed and validated as `Vec<station::Id>` at
 config load time (parse, don't validate).
 
-Every port has a `number`, from 1 to 65535 and unique among the
-ports.  It is the operator's, so adding a port renumbers nothing; it
-is the `port::Num` the switch routes by.  `packet.v1` names a port by
-its name alone (TY8), and the server turns a name into the `port::Num`
-at the boundary; one no port has is
-refused as an invalid argument that names it.
+A port is numbered by its place in the file: the first `port` block is
+port 1 and the next is port 2, to at most 65534.  The number is the
+`port::Num` the switch routes by, and the one `digipeat-to` takes.
+`packet.v1` names a port by its name alone (TY8), and the server turns
+the name into the `port::Num` at the boundary; a name no port has is
+refused as an invalid argument that says which name it was.
 
 Ports are protocol-agnostic — they have both AX.25 and ARNGLL
 identities.  Any protocol can arrive on any port; the frame classifier
@@ -3832,7 +3832,6 @@ modem "udp" {
 }
 
 port "vhf" {
-    number 1                // the operator's; unique, 1-65535
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -3868,7 +3867,6 @@ port "vhf" {
 }
 
 port "uhf" {
-    number 2
     modem "tw"
     channel "70cm"
     modulation "G3RUH9600"
@@ -3876,7 +3874,6 @@ port "uhf" {
 }
 
 port "axip" {
-    number 3
     modem "udp"
     channel "vk2rza"
     rate 64000              // bits per second: a wire has no modulation
@@ -6203,9 +6200,9 @@ Port callsign overrides node_id when present.
 registration.  Port reads identity from `self.mac` — it has no
 duplicate identity fields.
 
-Ports are identified by `port::Num`, the operator's number for the
-port (see `config`), not by name strings.  Names are for logs and
-`Ports`; routing uses the number.
+Ports are identified by `port::Num`, the port's place in the
+configuration file (see `config`), not by name strings.  Names are for
+logs and `Ports`; routing uses the number.
 
 #### switch::Handle
 
