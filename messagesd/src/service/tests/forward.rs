@@ -498,6 +498,32 @@ async fn mail_to_a_user_whose_home_bbs_the_gateway_carries_is_not_taken_from_who
 }
 
 #[tokio::test]
+async fn mail_from_who_proved_nothing_stays_here_when_its_addressee_moves_to_the_gateways_bbs() {
+    let users = userd::test_util::served().client;
+    let white_pages = users.wp.clone();
+    let gateway = Some(Gateway { bbs: message::At::new("ampr.org") });
+    let Served { client, .. } =
+        served_as(stores(), Station { gateway, users, ..station(&id("N7LEM")) });
+    let forward = client.forward();
+    let callers = [Caller::Unproved, Caller::Proved, Caller::OverTheAir];
+    for (caller, bid) in callers.into_iter().zip(["1_X", "2_X", "3_X"]) {
+        client.messages.submit(caller, letter_to("K1ABC", bid)).await.unwrap();
+    }
+    for (caller, bid) in callers.into_iter().zip(["4_X", "5_X", "6_X"]) {
+        forward.receive_message(caller, letter_to("K1ABC", bid)).await.unwrap();
+    }
+    let home = wp::UpdateInfo { homebbs: message::At::new("AMPR.ORG"), ..Default::default() };
+    let k1abc = "K1ABC".parse().unwrap();
+    white_pages.update(&k1abc, wp::Type::User, &home, super::NOW).await.unwrap();
+
+    for _ in 0..2 {
+        assert_eq!(forward.reroute().await.unwrap(), 6);
+        let waiting = client.messages.pending_for_remote(&internet_gateway()).await.unwrap();
+        assert_eq!(waiting, [2, 3, 5, 6].map(message::Id));
+    }
+}
+
+#[tokio::test]
 async fn a_message_submitted_is_stored_with_the_home_bbs_of_its_addressee() {
     let Served { client, .. } = with_a_user_at_the_gateways_bbs().await;
     let submitted = client.messages.submit(Caller::Proved, letter_to("K1ABC", "1_X")).await;
