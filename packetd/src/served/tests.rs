@@ -171,7 +171,7 @@ async fn an_aborted_circuit_is_brought_down_as_its_session_asks_and_closes_at_on
     table.poll_aborts();
     assert_eq!(table.aborted, vec![(7, Some(clear))]);
     assert_eq!(reader.recv().await, Some(received("unread")));
-    assert_eq!(reader.recv().await, Some(Received::Closed(session::Closed::Normal)));
+    assert_eq!(reader.recv().await, Some(Received::Closed(session::Closed::Local)));
     assert_eq!(reader.recv().await, None);
 }
 

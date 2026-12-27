@@ -86,6 +86,20 @@ fn each_protocol_has_a_name_for_every_reason_a_circuit_ends_for() {
 }
 
 #[test]
+fn a_rose_call_that_ended_because_this_end_asked_or_gave_up_is_said_to_be_cleared_here() {
+    for (reason, local) in [
+        (Reason::Disconnected, false),
+        (Reason::Shutdown, true),
+        (Reason::ShutdownUnacknowledged, true),
+        (Reason::TimedOut, true),
+    ] {
+        let cause = rose::wire::Cause { cause: 0, diagnostic: 0 };
+        let cleared = rose::wire::Cleared { cause, local, failed_at: None };
+        assert_eq!(Rose::ended(reason), cleared, "{reason:?}");
+    }
+}
+
+#[test]
 fn a_netrom_circuits_largest_packet_is_the_one_it_was_established_with() {
     let at = |call| netrom::wire::Address { node: id(call), user: id(call) };
     let established = netrom::wire::Established {

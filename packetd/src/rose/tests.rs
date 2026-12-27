@@ -3333,7 +3333,7 @@ fn a_session_that_aborts_its_call_is_closed_at_once_and_the_call_cleared_as_it_a
     writer.abort(Some(crate::session::Clear { cause: Cause::RemoteProcedure, diagnostic: 3 }));
     let now = rose.now;
     assert!(rose.step(Picked::Nothing, now));
-    let closed = crate::session::Received::Closed(crate::session::Closed::Normal);
+    let closed = crate::session::Received::Closed(crate::session::Closed::Local);
     assert_eq!(told(&mut reader), vec![closed]);
     let cause = Cause::RemoteProcedure;
     let clear = PacketBody::ClearRequest { cause, diagnostic: 3, facilities: bytes::Bytes::new() };

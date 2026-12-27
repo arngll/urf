@@ -2060,7 +2060,7 @@ fn a_session_that_aborts_its_circuit_is_closed_at_once_and_the_far_end_asked_to_
 
     writer.abort(None);
     assert!(router.step(Picked::Nothing, now));
-    assert_eq!(reader.try_recv(), Ok(Some(Received::Closed(session::Closed::Normal))));
+    assert_eq!(reader.try_recv(), Ok(Some(Received::Closed(session::Closed::Local))));
     let sent = netrom_frames_sent(&to_a);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].transport().unwrap().0.opcode(), Opcode::DisconnectRequest);
