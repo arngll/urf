@@ -6,8 +6,8 @@ use super::*;
 use urf::dial::Address;
 use urf::packet::double::{Double, serve_at};
 use urf::station::wire::Client;
-use urf::stationd::lookup::Service;
 use urf::stationd::Socket;
+use urf::stationd::lookup::Service;
 
 const STARTED: Timestamp = Timestamp::constant(1_760_000_000, 0);
 

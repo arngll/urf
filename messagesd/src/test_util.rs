@@ -58,8 +58,9 @@ impl Started {
     }
 }
 
+#[tonic::async_trait]
 impl Program for Started {
-    fn start(
+    async fn start(
         &self,
         partner: &station::Id,
         stopping: CancellationToken,

@@ -12,7 +12,6 @@ futures-util.workspace = true
 log = { workspace = true }
 rand = { workspace = true }
 rusqlite.workspace = true
-hex.workspace = true
 ssh-key.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true }

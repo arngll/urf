@@ -18,8 +18,9 @@ pub enum Ended {
     OutcomeUntold,
 }
 
+#[tonic::async_trait]
 pub trait Program: Send + Sync {
-    fn start(
+    async fn start(
         &self,
         partner: &station::Id,
         stopping: CancellationToken,
@@ -50,7 +51,7 @@ impl Calls {
         }
     }
 
-    pub(crate) fn call(&mut self, remote: &station::Id) -> Called {
+    pub(crate) async fn call(&mut self, remote: &station::Id) -> Called {
         if !self.starting {
             log::debug!("Forward[{remote}]: not called, the station is shutting down");
             return Called::Failed("the station is shutting down".to_owned());
@@ -59,7 +60,7 @@ impl Calls {
             return Called::AlreadyForwarding;
         }
         let started = Instant::now();
-        let (called, ending) = match self.program.start(remote, self.stopping.clone()) {
+        let (called, ending) = match self.program.start(remote, self.stopping.clone()).await {
             Ok(ending) => (Called::Started, ending),
             Err(e) => {
                 log::error!("Forward[{remote}]: cannot start: {e}");

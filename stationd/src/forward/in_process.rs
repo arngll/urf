@@ -24,8 +24,9 @@ pub(crate) struct InProcess {
     pub(crate) rng: Mutex<StdRng>,
 }
 
+#[async_trait::async_trait]
 impl Program for InProcess {
-    fn start(
+    async fn start(
         &self,
         partner: &station::Id,
         stopping: CancellationToken,

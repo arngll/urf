@@ -13,7 +13,7 @@ use stationd_session::child::terminate;
 use stationd_session::command::{self, Process};
 use stationd_session::station_socket::Directory;
 use urf::station;
-use urf::stationd::variables;
+use urf::stationd::{Socket, variables};
 use urf_config::MailConfig;
 
 use super::{Ended, Program};
@@ -26,7 +26,7 @@ pub struct Settings<'a> {
     pub station: station::Id,
     pub mail: &'a MailConfig,
     pub directory: Directory,
-    pub client: Option<String>,
+    pub stationd: Socket,
     pub longest: Duration,
 }
 
@@ -35,46 +35,53 @@ pub struct Rfmsgsfwd {
     station: station::Id,
     stanzas: HashMap<station::Id, String>,
     directory: Directory,
-    client: Option<String>,
+    stationd: Socket,
     longest: Duration,
 }
 
 impl Rfmsgsfwd {
     pub fn new(settings: Settings<'_>) -> Self {
-        let Settings { path, station, mail, directory, client, longest } = settings;
+        let Settings { path, station, mail, directory, stationd, longest } = settings;
         let stanzas = mail
             .forward_remotes
             .iter()
             .map(|partner| (partner.id, mail.rfmsgsfwd_stanza(partner)))
             .collect();
-        Self { path, station, stanzas, directory, client, longest }
+        Self { path, station, stanzas, directory, stationd, longest }
     }
 
-    fn launch(&self, partner: &station::Id) -> io::Result<Process> {
+    async fn launch(&self, partner: &station::Id) -> io::Result<Process> {
         let stanza = self
             .stanzas
             .get(partner)
             .ok_or_else(|| io::Error::other(format!("{partner} is not configured")))?;
+        let client = self
+            .stationd
+            .packetd_client()
+            .await
+            .map_err(io::Error::other)?
+            .ok_or_else(|| io::Error::other("stationd is not registered with packetd"))?;
         let mut command = command::new(&self.path, &[]);
         command
             .arg(partner.to_string())
             .stdin(Stdio::null())
             .env(variables::STATION, self.station.to_string())
             .env(variables::STANZA, stanza)
-            .envs(self.client.iter().map(|client| (variables::PACKETD_CLIENT, client)));
-        command::spawn(command, &self.directory)
+            .env(variables::PACKETD_CLIENT, hex::encode(client));
+        command::spawn(command, &self.directory).map_err(|e| {
+            io::Error::new(e.kind(), format!("cannot run {}: {e}", self.path.display()))
+        })
     }
 }
 
+#[tonic::async_trait]
 impl Program for Rfmsgsfwd {
-    fn start(
+    async fn start(
         &self,
         partner: &station::Id,
         stopping: CancellationToken,
     ) -> io::Result<BoxFuture<'static, Ended>> {
-        let process = self.launch(partner).map_err(|e| {
-            io::Error::new(e.kind(), format!("cannot run {}: {e}", self.path.display()))
-        })?;
+        let process = self.launch(partner).await?;
         let pid = process.child.id().unwrap_or_default();
         log::info!("rfmsgsfwd ({}): pid {pid} for {partner}", self.path.display());
         Ok(run(process, *partner, self.longest, stopping).boxed())

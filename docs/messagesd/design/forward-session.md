@@ -136,6 +136,7 @@ messagesd: nothing queued and no reverse call due → skip
            otherwise → call the partner
   ├─ the station is stopping → failed, for that reason
   ├─ a program for the partner is still running → already forwarding
+  ├─ stationd is not registered with packetd → failed, for that reason
   └─ else start `rfmsgsfwd <partner>`
        ├─ it runs → started
        └─ it cannot be started → failed, with the reason
@@ -169,9 +170,12 @@ given, and `messagesd` passes each of them on
   (`stationd_session::command`).
 - The descriptor of stationd's packetd client, because the address that
   the program calls from belongs to that client, and an address belongs to
-  one client at a time.  stationd gives it to `messagesd` in the variable
-  in which `messagesd` gives it to the program.  `messagesd` has the
-  descriptor that stationd's client had when stationd started it.
+  one client at a time.  stationd has a new client after packetd restarts,
+  so `messagesd` asks for the descriptor on its own station socket each
+  time it starts a program
+  ([session-manager](../../stationd/design/session-manager.md) 4.4).  When
+  stationd has no client, because packetd is down, no program is started.
+  The call fails, and that is the reason given.
 
 After `stop_forwarding`, which is not undone while `messagesd` runs, no
 program is started.  A partner's queue is run without a call, and `FWD

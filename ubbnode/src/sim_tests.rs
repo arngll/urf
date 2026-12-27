@@ -23,10 +23,7 @@ fn programs(station: Simulated) -> Parts {
     let answerer = Answerer { forward: station.forward.clone(), auth: station.auth.clone() };
     let cancel = station.cancel.clone();
     tokio::spawn(async move { cancel.run_until_cancelled(call_partners(station)).await });
-    Parts {
-        answers: Arc::new(answerer),
-        calls: Arc::new(messagesd::test_util::Started::default()),
-    }
+    Parts { answers: Arc::new(answerer), calls: Arc::new(messagesd::test_util::Started::default()) }
 }
 
 async fn call_partners(station: Simulated) {

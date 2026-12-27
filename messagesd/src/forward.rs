@@ -262,12 +262,12 @@ impl ForwardTask {
             }
             Command::Partner { remote, request } => {
                 let partner = self.forwarding.partner_id(&remote).copied().unwrap_or(remote);
-                self.process_for(partner, request);
+                self.process_for(partner, request).await;
             }
         }
     }
 
-    fn process_for(&mut self, partner: station::Id, request: PartnerRequest) {
+    async fn process_for(&mut self, partner: station::Id, request: PartnerRequest) {
         match request {
             PartnerRequest::ConfirmSent { msg_id, reply } => {
                 answer(reply, self.messages.confirm_sent(msg_id, &partner, self.clock.now()));
@@ -290,9 +290,9 @@ impl ForwardTask {
                 let _ = reply.send(config.map(|c| Offer::to(Some(c.as_ref()))));
             }
             PartnerRequest::ForwardNow { reply } => {
-                let _ = reply.send(self.forward_now(&partner));
+                let _ = reply.send(self.forward_now(&partner).await);
             }
-            PartnerRequest::RunQueue { reply } => answer(reply, self.run_queue(partner)),
+            PartnerRequest::RunQueue { reply } => answer(reply, self.run_queue(partner).await),
             PartnerRequest::QueueFor { msg_ids, reply } => {
                 answer(reply, self.queue_for(partner, &msg_ids));
             }
@@ -394,16 +394,16 @@ impl ForwardTask {
 
     /// Start an outgoing forward session to a remote now, without waiting
     /// for its timer.
-    fn forward_now(&mut self, remote: &station::Id) -> Called {
+    async fn forward_now(&mut self, remote: &station::Id) -> Called {
         if self.forwarding.remote_config(remote).is_none() {
             return Called::NotAPartner;
         }
-        self.calls.call(remote)
+        self.calls.call(remote).await
     }
 
-    fn run_queue(&mut self, remote: station::Id) -> Result<(), StoreError> {
+    async fn run_queue(&mut self, remote: station::Id) -> Result<(), StoreError> {
         if self.forwarding.is_due(&remote, &self.messages, self.clock.now())? {
-            self.calls.call(&remote);
+            self.calls.call(&remote).await;
         } else {
             log::debug!("Forward[{remote}]: no messages for {remote}, skipping");
         }
@@ -507,7 +507,7 @@ impl ForwardTask {
         }
         for remote in queued {
             if self.forwarding.remote_config(&remote).is_some_and(|cfg| cfg.send_new) {
-                self.run_queue(remote)?;
+                self.run_queue(remote).await?;
             }
         }
         Ok(None)

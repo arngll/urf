@@ -26,7 +26,7 @@ pub enum Error {
 #[derive(Debug, PartialEq)]
 pub struct Given {
     pub station: station::Id,
-    pub client: Option<Client>,
+    pub client: Client,
     pub partner: ForwardRemoteConfig,
 }
 
@@ -50,7 +50,7 @@ impl Given {
         let partner = parsed("PARTNER", partner)?;
         let given = |name| variable(name).ok_or(Error::Missing(name));
         let station = parsed(STATION, given(STATION)?)?;
-        let client = variable(PACKETD_CLIENT).map(|text| client(&text)).transpose()?;
+        let client = client(&given(PACKETD_CLIENT)?)?;
         let stanza = urf::service::stanza("rfmsgsfwd", &given(STANZA)?)?;
         let partner = MailConfig::parse(&stanza)?
             .forward_remotes

@@ -278,10 +278,10 @@ async fn main() -> anyhow::Result<()> {
     mheard::socket::serve(&heard, mheard.clone())
         .with_context(|| format!("cannot serve the heard list on {}", heard.display()))?;
     let ttylink = destinations.ttylink().map(|port| (port, socket_dir.path().join("ttylink.sock")));
-    let station = Station { started: jiff::Timestamp::now() };
+    let station = Station::started_at(jiff::Timestamp::now());
     let ttylink_at = ttylink.as_ref().map(|(_, path)| Address::Unix(path.clone()));
-    let mut services =
-        services(sc, &socket_dir, &config_path, Address::Unix(heard), ttylink_at, station)?;
+    let services =
+        services(sc, &socket_dir, &config_path, Address::Unix(heard), ttylink_at, station.clone())?;
     clients_of_packetd.extend(lsockemud(sc, sockets.as_ref(), &services)?);
     if let Some((port, path)) = &ttylink {
         ttylink::socket::serve(path, (*port).clone())
@@ -293,13 +293,13 @@ async fn main() -> anyhow::Result<()> {
     stationd::host_key::prepare(sc)?;
     let chatd = chatd(&services);
     let webd = services.passer(Service::Webd);
+    let Services { directory, programs: services, .. } = services;
     let mut supervisor = Supervisor::default();
     supervisor.start(packetd_and_its_modems);
     let packetd = sockets.map(|sockets| Arc::new(packetd(sc, sockets, &destinations, &monitor)));
     if let Some(packetd) = &packetd {
-        services.acts_for(Service::Messagesd, packetd);
+        station.reaches_packetd_by(packetd);
     }
-    let Services { directory, programs: services, .. } = services;
     let refused = packetd
         .as_ref()
         .map_or_else(|| urf::packetd::Protocol::none().refused(), |packetd| packetd.refused());
@@ -383,7 +383,7 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
     } = starting;
     let my_id = sc.station.id;
     let Until { arriving, cancel } = &until;
-    if let Some(packetd) = &packetd {
+    if let Some(packetd) = packetd.as_ref().filter(|_| sc.programs.packetd.is_some()) {
         until_packetd_answers(packetd).await;
     }
     supervisor.start(services);

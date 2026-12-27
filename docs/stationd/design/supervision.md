@@ -55,8 +55,8 @@ depends on which program happened to start first.
 
 - **Descriptor 3 is a connection to stationd**, the station socket
   ([session-manager](session-manager.md) 4.4).  On it a service can ask
-  for the address of another service (`Lookup`) and for when the station
-  started (`Station`).
+  for the address of another service (`Lookup`), for when the station
+  started, and for stationd's client at packetd (`Station`).
 - **Descriptor 4 is the service's listening socket.**  The service
   accepts connections on it and does not bind an address for itself.
   `chatd` also publishes, on a second socket that it does bind.
@@ -77,11 +77,6 @@ depends on which program happened to start first.
   service whose work needs all of it and not one block, which is
   `webd`.  Its `ServiceProgram` says so.  For any other service the
   variable is not set.
-- **`URF_PACKETD_CLIENT` is the descriptor of stationd's client at
-  packetd**, for a service that acts for that client, which is
-  `messagesd`.  It passes the descriptor on to each `rfmsgsfwd` it starts
-  ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)).  The variable is not
-  set if stationd has no client at that moment.
 
 A variable whose name begins with `URF_` says something about the one
 program it was set for.  If stationd was itself started with such a
@@ -222,10 +217,9 @@ in the order listed above and with `lsockemud` last.  packetd has the
 station's identity by then, and the address of each of lsockemud's
 interfaces is in it.
 
-stationd waits for packetd before it starts the services, whether it
-started packetd itself or not, because `messagesd` is given stationd's
-client at packetd when it starts.  It waits only for five seconds.  A
-station whose packetd does not answer still has its Internet side to serve, so stationd logs that there is no packet radio
+stationd waits for packetd before it starts the services, but only for
+five seconds.  A station whose packetd does not answer still has its
+Internet side to serve, so stationd logs that there is no packet radio
 yet, starts everything else, and keeps trying packetd.  The clients of
 packetd are different, since they can do nothing without it: they are
 started when packetd first serves clients, however long that takes, and

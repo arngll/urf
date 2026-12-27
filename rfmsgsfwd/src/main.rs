@@ -23,13 +23,8 @@ async fn main() -> anyhow::Result<()> {
     let lookup = Socket::inherited().await.context("cannot reach messagesd")?.lookup();
     let messagesd = lookup.find(Service::Messagesd).await.context("cannot find messagesd")?;
     let messages = messagesd_client::Client::at(&messagesd).forward();
-    let packet = if let Some(client) = client {
-        let packetd = lookup.find(Service::Packetd).await.context("cannot find packetd")?;
-        Protocol::acting_for(&packetd, client).await
-    } else {
-        log::warn!("the station is not registered with packetd");
-        Protocol::none()
-    };
+    let packetd = lookup.find(Service::Packetd).await.context("cannot find packetd")?;
+    let packet = Protocol::acting_for(&packetd, client).await;
     let forward = Forward {
         station,
         partner: Arc::new(partner),

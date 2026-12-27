@@ -12,7 +12,6 @@ use stationd_session::programs;
 use stationd_session::station_socket::Directory;
 use urf::service::Service;
 use urf::stationd::lookup::Service as Found;
-use urf::stationd::variables;
 use urf::time::Clock;
 
 #[tokio::main]
@@ -32,7 +31,7 @@ async fn main() -> anyhow::Result<()> {
         directory: Directory::of([Found::Messagesd, Found::Packetd], &lookup)
             .await
             .context("cannot find what rfmsgsfwd needs")?,
-        client: std::env::var(variables::PACKETD_CLIENT).ok(),
+        stationd: service.station.clone(),
         longest: LONGEST,
     });
     let station = Station {

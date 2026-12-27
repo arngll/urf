@@ -40,7 +40,7 @@ own.  Three variables describe the forward:
 |---|---|
 | `URF_STATION` | the station's address, from which the call is placed |
 | `URF_STANZA` | an `rfmsgsfwd` block that has the partner's `forward_remote` block, and the setting that says how hierarchical addresses in it are written |
-| `URF_PACKETD_CLIENT` | the descriptor, in hexadecimal, of the packetd client for which the program acts; absent when stationd had none when it started `messagesd` |
+| `URF_PACKETD_CLIENT` | the descriptor, in hexadecimal, of the packetd client for which the program acts |
 
 stationd, `messagesd` and `rfmsgsfwd` all take these names from
 `urf::stationd::variables`.
@@ -59,8 +59,8 @@ that called from it would be refused.
 
 A client of packetd is known by its descriptor and not by its connection
 ([packet-api](../../packetd/design/packet-api.md), "Clients").
-stationd therefore gives the descriptor of its own client to `messagesd`,
-which gives it to `rfmsgsfwd`.
+`messagesd` therefore asks stationd for the descriptor of stationd's own
+client each time it starts an `rfmsgsfwd`, and gives it to the program.
 `rfmsgsfwd` makes its own connection to packetd and places the call on it
 as that client (`Protocol::acting_for`).  It does not register, and it
 does not end the client's registration when it exits.  What the program
@@ -76,9 +76,8 @@ The call also ends when stationd's registration ends, since the
 client is then gone.  A forward does not outlive stationd in any case,
 because `messagesd` stops when stationd has gone and ends its programs
 first.  When packetd restarts, stationd registers anew and its client has
-another descriptor.  `messagesd` goes on giving out the one it was started
-with, which packetd does not know, so every call fails until `messagesd`
-is started again.
+another descriptor.  The forwards that were running then have lost their
+calls, and the next program is given the new descriptor.
 
 An endpoint is a different matter from a circuit.  It belongs to the
 client that bound it, and the program binds one for each call and closes
@@ -89,8 +88,11 @@ Giving the program an address of its own was considered.  A partner's BBS
 knows the station by the address that calls it, so that would have
 changed what every partner has configured.
 
-When `messagesd` was given no client, the program is still started.  Its
-call fails at once and is reported like any other call that fails.
+While stationd is not registered with packetd, which is so when packetd is
+down, no call can be placed.  `messagesd` then starts no program, and the
+call fails for that reason
+([forward-session](../../messagesd/design/forward-session.md),
+"Connection Flow").
 
 Before it exits, the program waits until packetd has taken everything that
 was written and says that the circuit is closed.  Exiting sooner

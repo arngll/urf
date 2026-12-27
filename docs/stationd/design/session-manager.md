@@ -614,8 +614,19 @@ that their `Lookup` gives from their own station sockets.  The services:
 - **`Lookup`**: the address of a service that the station runs
   ([supervision](supervision.md), "Finding a service").
 
-The station socket of a service has `Lookup` and `Station`, which says
-when the station started.  A service has no session, and so no `Tty`.
+The station socket of a service has `Lookup` and `Station`.  A service has
+no session, and so no `Tty`.  `Station` says when the station
+started, and gives the descriptor of the client that stationd has at
+packetd.  `messagesd` asks for the descriptor each time it starts an
+`rfmsgsfwd`, which acts for that client
+([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)).  stationd has a new
+client whenever packetd has restarted, so a program asks when it needs the
+descriptor and does not keep it.  While packetd is down stationd has no
+client, and the answer says so.
+
+The descriptor is not something to find with `Lookup`.  `Lookup` gives
+addresses, which stay the same while stationd runs, and it is served to
+the programs of callers too, which have no use for stationd's client.
 
 ### 4.5 Outgoing calls
 

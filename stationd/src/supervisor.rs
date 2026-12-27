@@ -20,7 +20,6 @@ use stationd_session::child::terminate;
 use stationd_session::command::{self, Environment};
 use stationd_session::station_socket::Directory;
 use urf::dial::Address;
-use urf::packetd::Protocol;
 use urf::retry::Backoff;
 use urf::service::{Inherited, passing};
 use urf::stationd::lookup::Service;
@@ -188,8 +187,7 @@ impl Services {
                     passer: passers.get(&service).cloned(),
                     directory: directory.clone(),
                     environment: environment.clone(),
-                    station,
-                    acts_for: None,
+                    station: station.clone(),
                 });
                 let stop_limit = if service == Service::Messagesd { MESSAGESD_STOP } else { STOP };
                 Program { name: service.to_string(), path, given, stop_limit }
@@ -206,20 +204,9 @@ impl Services {
             passer: None,
             directory: self.directory.clone(),
             environment: self.environment.clone(),
-            station: self.station,
-            acts_for: None,
+            station: self.station.clone(),
         });
         Program { name: name.into(), path, given, stop_limit: STOP }
-    }
-
-    pub fn acts_for(&mut self, service: Service, packetd: &Arc<Protocol>) {
-        for program in &mut self.programs {
-            if let Given::Attached(attached) = &mut program.given
-                && attached.answering.as_ref().is_some_and(|a| a.service == service)
-            {
-                attached.acts_for = Some(packetd.clone());
-            }
-        }
     }
 
     pub fn passer(&self, service: Service) -> Option<Passer> {
@@ -302,7 +289,6 @@ struct Attached {
     directory: Directory,
     environment: Environment,
     station: Station,
-    acts_for: Option<Arc<Protocol>>,
 }
 
 struct Connected {
@@ -312,16 +298,14 @@ struct Connected {
 
 impl Attached {
     fn spawn(&self, mut command: Command) -> std::io::Result<(Child, Connected)> {
-        let (station, ended) = station_socket::service(&self.directory, self.station)?;
+        let (station, ended) = station_socket::service(&self.directory, self.station.clone())?;
         let (passing, passed) = self.passer.as_ref().map(Passer::open).transpose()?.unzip();
         let listener = self.answering.as_ref().map(|a| a.listener.try_clone()).transpose()?;
         let inherited =
             Inherited { station: station.into(), listener: listener.map(Into::into), passed };
-        let client = self.acts_for.as_ref().and_then(|packetd| packetd.client());
         command
             .stdin(Stdio::piped())
-            .envs(self.config.iter().map(|path| (variables::CONFIG, path)))
-            .envs(client.map(|client| (variables::PACKETD_CLIENT, hex::encode(client))));
+            .envs(self.config.iter().map(|path| (variables::CONFIG, path)));
         urf::service::pass(inherited, command.as_std_mut())?;
         let mut child = command.spawn()?;
         if let Some(mut stdin) = child.stdin.take() {
