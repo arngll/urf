@@ -22,7 +22,7 @@ use winnow::token::rest;
 use bstr::BString;
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio_util::codec::{Framed, LinesCodec};
+use tokio_util::codec::{AnyDelimiterCodec, Framed};
 
 use urf::silence::unless_silent;
 use urf::station;
@@ -45,15 +45,15 @@ enum Query {
 }
 
 /// Parse a Finger query line (the part before `\r\n`).
-fn parse_query(line: &str) -> Result<Query, station::Error> {
-    let mut input = line.trim();
+fn parse_query(line: &[u8]) -> Option<Query> {
+    let mut input = line.trim_ascii();
     let call = preceded(opt(("/W", space1)), rest::<_, ContextError>)
         .parse_next(&mut input)
         .unwrap_or_default();
     if call.is_empty() {
-        Ok(Query::ListUsers)
+        Some(Query::ListUsers)
     } else {
-        station::Callsign::of(call.trim()).map(Query::User)
+        octets::parse::<station::Id>(call.trim_ascii()).map(|id| Query::User(id.callsign()))
     }
 }
 
@@ -152,7 +152,9 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     addr: SocketAddr,
     state: &State,
 ) -> io::Result<()> {
-    let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_QUERY_LEN));
+    let codec =
+        AnyDelimiterCodec::new_with_max_length(b"\n".to_vec(), b"\r\n".to_vec(), MAX_QUERY_LEN);
+    let mut framed = Framed::new(stream, codec);
 
     let line = match unless_silent("the client", SILENCE, framed.next()).await? {
         Some(Ok(line)) => line,
@@ -164,16 +166,11 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         None => return Ok(()), // EOF before any data.
     };
 
-    let query = match parse_query(&line) {
-        Ok(query) => query,
-        Err(e) => {
-            log::debug!("Finger {addr}: {line:?} is not a query: {e}");
-            framed
-                .get_mut()
-                .write_all(format!("{}: not a callsign.\r\n", line.trim()).as_bytes())
-                .await?;
-            return framed.get_mut().shutdown().await;
-        }
+    let Some(query) = parse_query(&line) else {
+        log::debug!("Finger {addr}: {line:?} is not a query");
+        let refused = octets::between("", line.trim_ascii(), ": not a callsign.\r\n");
+        framed.get_mut().write_all(&refused).await?;
+        return framed.get_mut().shutdown().await;
     };
     log::debug!("Finger {addr}: {query:?}");
 
