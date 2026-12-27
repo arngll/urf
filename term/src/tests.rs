@@ -97,3 +97,13 @@ async fn what_a_process_left_behind_goes_on_writing_is_sent_past_the_limit_to_a_
     assert_eq!(within_an_hour(caller.hang_up()).await, Ok(()));
     assert_eq!(ending.await.unwrap(), vec![b'.'; 100]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_program_that_goes_on_after_its_input_has_ended_is_terminated_though_the_circuit_is_not_clear()
+ {
+    let Called { caller, program: _program, far, over } = called(4, packets(0, 60));
+    let mut child = Command::new("sleep").arg("600").kill_on_drop(true).spawn().unwrap();
+    drop(far);
+    within_an_hour(caller.until_exit(&mut child)).await.unwrap();
+    assert!(!over.is_cancelled());
+}

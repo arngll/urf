@@ -576,7 +576,8 @@ mod channel_adapter_tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::circuit::testing::OnePacketEvery;
+    use crate::circuit::testing::{OnePacketEvery, Scripted};
+    use crate::circuit::{Loss, Reset, ResetReason};
 
     const LIMIT: Duration = Duration::from_secs(300);
 
@@ -1012,6 +1013,61 @@ mod channel_adapter_tests {
 
         async fn closed(&mut self) {
             let _ = (&mut self.0).await;
+        }
+    }
+
+    fn from_packetd(received: Vec<Received>) -> (Circuit, CancellationToken) {
+        let (script, scripted) = mpsc::channel(8);
+        for next in received {
+            script.try_send(next).unwrap();
+        }
+        tokio::spawn(async move { script.closed().await });
+        let closed = CancellationToken::new();
+        let (sent, mut to_send) = mpsc::channel(8);
+        tokio::spawn(async move { while to_send.recv().await.is_some() {} });
+        let sender = Sender::new(sent, closed.clone());
+        (Circuit::new(sender, Box::new(Scripted(scripted))), closed)
+    }
+
+    fn with_a_gap(gap: Received) -> Vec<Received> {
+        let data = |text| Received::Data(Bytes::from_static(text));
+        vec![data(b"before"), gap, data(b"after")]
+    }
+
+    fn gaps() -> [Received; 2] {
+        let reset = Reset { reason: ResetReason::Remote, detail: String::new() };
+        [Received::Reset(reset), Received::Lost(Loss::Reassembly)]
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_relayed_program_reads_end_of_file_where_its_circuit_was_reset_or_lost_data() {
+        use tokio::io::AsyncReadExt;
+        for gap in gaps() {
+            let (circuit, closed) = from_packetd(with_a_gap(gap.clone()));
+            let (near, mut far) = tokio::io::duplex(64);
+            let relaying = tokio::spawn(relay(circuit, near, pending()));
+            let mut read = Vec::new();
+            let reading = tokio::time::timeout(LIMIT, far.read_to_end(&mut read)).await;
+            reading.expect("the program reads end of file").unwrap();
+            assert_eq!(read, b"before", "{gap:?}");
+            assert!(closed.is_cancelled(), "{gap:?}");
+            relaying.await.unwrap();
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pumped_program_reads_end_of_file_where_its_circuit_was_reset_or_lost_data() {
+        use tokio::io::AsyncReadExt;
+        for gap in gaps() {
+            let (circuit, closed) = from_packetd(with_a_gap(gap.clone()));
+            let (near, mut far) = tokio::io::duplex(64);
+            let pumped = pump(circuit, near);
+            let mut read = Vec::new();
+            let reading = tokio::time::timeout(LIMIT, far.read_to_end(&mut read)).await;
+            reading.expect("the program reads end of file").unwrap();
+            assert_eq!(read, b"before", "{gap:?}");
+            assert!(closed.is_cancelled(), "{gap:?}");
+            assert!(pumped.hung_up.is_cancelled(), "{gap:?}");
         }
     }
 
