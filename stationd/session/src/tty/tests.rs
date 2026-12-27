@@ -5,7 +5,8 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use super::*;
-use urf::circuit::{Close, Reason};
+use urf::circuit::testing::{Script, Scripted};
+use urf::circuit::{Close, Loss, Reason, Reset, ResetReason, Sent};
 use urf_term::{Change, Charset, Error, LineEnding, Read};
 
 const HOLD: Duration = Duration::from_millis(20);
@@ -129,6 +130,54 @@ async fn a_line_typed_on_a_radio_circuit_is_read_once_and_not_echoed() {
     assert_eq!(read, Ok(Read::Line(Bytes::from_static(b"USERS"))));
     attachment.writer.write_str("done\n").await.unwrap();
     assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"done\r")));
+}
+
+fn scripted() -> (Attachment, Script, mpsc::Receiver<Sent>) {
+    let (script, received) = mpsc::channel(4);
+    let (sent, written) = mpsc::channel(4);
+    let sender = Sender::new(sent, CancellationToken::new());
+    let circuit = Circuit::new(sender, Box::new(Scripted(received)));
+    (attach(circuit, Terminal::radio(Duration::ZERO)), script, written)
+}
+
+fn reset() -> Received {
+    Received::Reset(Reset { reason: ResetReason::Remote, detail: String::new() })
+}
+
+async fn next_written(written: &mut mpsc::Receiver<Sent>) -> Bytes {
+    match written.recv().await {
+        Some(Sent::Data(data)) => data,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_caller_is_told_of_a_reset_and_of_a_loss_and_the_session_goes_on() {
+    let (mut attachment, script, mut written) = scripted();
+    script.send(reset()).await.unwrap();
+    let told = Bytes::from_static(b"*** Reset (by remote); text may be missing.\r");
+    assert_eq!(next_written(&mut written).await, told);
+    script.send(Received::Lost(Loss::Reassembly)).await.unwrap();
+    let told = Bytes::from_static(b"*** Text was lost (reassembly failed).\r");
+    assert_eq!(next_written(&mut written).await, told);
+
+    script.send(Received::Data(Bytes::from_static(b"USERS\r"))).await.unwrap();
+    let read = attachment.reader.read(80).await;
+    assert_eq!(read, Ok(Read::Line(Bytes::from_static(b"USERS"))));
+}
+
+#[tokio::test]
+async fn a_caller_on_a_raw_terminal_is_sent_no_line_for_a_reset() {
+    let (mut attachment, script, mut written) = scripted();
+    attachment.writer.apply(Change::Mode(Mode::Raw)).await.unwrap();
+    let raw = written.recv().await;
+    assert!(matches!(raw, Some(Sent::Terminal(circuit::Terminal::Binary(true)))));
+    script.send(reset()).await.unwrap();
+    script.send(Received::Data(Bytes::from_static(b"block"))).await.unwrap();
+    let read = attachment.reader.read(80).await;
+    assert_eq!(read, Ok(Read::Raw(Bytes::from_static(b"block"))));
+    attachment.writer.write_str("next").await.unwrap();
+    assert_eq!(next_written(&mut written).await, Bytes::from_static(b"next"));
 }
 
 #[tokio::test]

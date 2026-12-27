@@ -345,7 +345,12 @@ mod tests {
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(
             io.take_output().await,
-            ["Connected\n", "Reset by remote\n", "still here\n", "Disconnected by remote\n"]
+            [
+                "Connected\n",
+                "*** Reset (by remote); text may be missing.\n",
+                "still here\n",
+                "Disconnected by remote\n"
+            ]
         );
     }
 
@@ -368,7 +373,7 @@ mod tests {
             io.take_output().await,
             [
                 "Connected\n",
-                "Data lost: bound exceeded\n",
+                "*** Text was lost (bound exceeded).\n",
                 "still here\n",
                 "Disconnected by remote\n"
             ]

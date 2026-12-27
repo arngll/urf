@@ -142,6 +142,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_person_is_shown_one_line_for_a_reset_and_one_for_a_loss() {
+        let reset = |detail: &str| Reset { reason: ResetReason::Remote, detail: detail.to_owned() };
+        assert_eq!(reset_shown(reset("")), "*** Reset (by remote); text may be missing.");
+        assert_eq!(
+            reset_shown(reset("cause 5 diagnostic 9")),
+            "*** Reset (by remote: cause 5 diagnostic 9); text may be missing."
+        );
+        assert_eq!(loss_shown(Loss::Reassembly), "*** Text was lost (reassembly failed).");
+    }
+
+    #[test]
     fn a_close_reads_as_its_reason_and_what_packetd_added() {
         let bare = Close { reason: Reason::LinkFailure, detail: String::new() };
         assert_eq!(bare.to_string(), "link failure");
