@@ -1314,6 +1314,26 @@ fn a_route_that_changed_is_told_to_every_other_neighbor() {
 }
 
 #[test]
+fn a_rip_past_our_limits_takes_away_the_inp3_route_and_leaves_the_netrom_one() {
+    for past_our_limits in [rip("W1AW", 5, 100), rip("W1AW", 1, 9_000), rip("W1AW", 1, 59_995)] {
+        let mut t = table();
+        let (a, b) = (via("N0X", 1), via("N1X", 1));
+        t.interlink(a, peer(10), PORT);
+        t.interlink(b, peer(10), PORT);
+        t.heard_nodes(a, port_at(200), &nodes(vec![entry("W1AW", "K1A", 192)]));
+        t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+        assert_eq!(told(&t.rifs_for(b, Telling::Positive, 236)), [(id("W1AW"), 2, 110)]);
+        t.heard_rif(a, &rif(vec![past_our_limits]));
+        assert_eq!(inp3(&t, "W1AW"), [(a, 31, 60_000)]);
+        assert_eq!(qualities(&t, "W1AW"), [(a, 150)]);
+        assert_eq!(
+            told(&t.rifs_for(b, Telling::Negative { always: false }, 236)),
+            [(id("W1AW"), 31, 60_000)]
+        );
+    }
+}
+
+#[test]
 fn new_nodes_are_told_once_and_changes_past_the_thresholds() {
     let mut t = table();
     let a = via("N0X", 1);
