@@ -98,7 +98,7 @@ async fn forward_now(
         Ok(Called::Started) => "Forwarding Started\n".to_owned(),
         Ok(Called::AlreadyForwarding) => "Already Connected\n".to_owned(),
         Ok(Called::NotAPartner) => format!("BBS {partner} not found\n"),
-        Ok(Called::Failed) => "Start Forwarding failed\n".to_owned(),
+        Ok(Called::Failed(why)) => format!("Start Forwarding failed: {why}\n"),
         Err(e) => format!("*** FWD: {e}\n"),
     };
     Ok(Evaluated::text(said))

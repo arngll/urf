@@ -13,10 +13,7 @@ use bytes::Bytes;
 use messages_api::v1;
 use messages_api::v1::control_client::ControlClient;
 use messages_api::v1::forward_client::ForwardClient;
-use tokio::sync::{mpsc, oneshot};
 use tokio_stream::StreamExt;
-use tokio_stream::wrappers::ReceiverStream;
-use tonic::Streaming;
 use tonic::transport::Channel;
 
 use urf::calls::{Calls, Service};
@@ -125,18 +122,12 @@ impl std::fmt::Display for HousekeepingResult {
     }
 }
 
-#[derive(Debug)]
-pub struct Call {
-    pub remote: station::Id,
-    pub reply: oneshot::Sender<Called>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Called {
     Started,
     AlreadyForwarding,
     NotAPartner,
-    Failed,
+    Failed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -331,7 +322,7 @@ impl Handle {
         let request = v1::ForwardNowRequest { partner: remote.to_string() };
         let reply =
             self.forward.ask(|mut client| async move { client.forward_now(request).await }).await?;
-        wire::replied(codec::read_called(reply.outcome()))
+        wire::replied(codec::read_called(reply))
     }
 
     pub async fn run_queue(&self, remote: &station::Id) -> Result<(), Error> {
@@ -340,23 +331,6 @@ impl Handle {
             .ask(|mut client| async move { client.run_queue(request).await })
             .await
             .map(drop)
-    }
-
-    pub async fn place_calls(&self) -> Result<mpsc::Receiver<Call>, Error> {
-        let (outcomes, placed) = mpsc::channel(1);
-        let to_place = self
-            .forward
-            .ask(|mut client| async move { client.place_calls(ReceiverStream::new(placed)).await })
-            .await?;
-        let (calls, placing) = mpsc::channel(1);
-        let handle = self.clone();
-        tokio::spawn(async move {
-            if let Err(e) = relay(to_place, &outcomes, &calls).await {
-                log::warn!("the calls to place have ended: {e}");
-            }
-            drop(handle);
-        });
-        Ok(placing)
     }
 
     pub async fn queue_for(
@@ -388,26 +362,6 @@ impl Handle {
     pub async fn is_partner(&self, remote: &station::Id) -> Result<bool, Error> {
         Ok(self.offer(remote).await?.is_some())
     }
-}
-
-async fn relay(
-    mut to_place: Streaming<v1::CallToPlace>,
-    outcomes: &mpsc::Sender<v1::PlacedCall>,
-    calls: &mpsc::Sender<Call>,
-) -> Result<(), Error> {
-    while let Some(call) = to_place.message().await.map_err(wire::error)? {
-        let remote = wire::replied(wire::read_partner("partner", &call.partner))?;
-        let (reply, placed) = oneshot::channel();
-        if calls.send(Call { remote, reply }).await.is_err() {
-            return Ok(());
-        }
-        let called = placed.await.unwrap_or(Called::Failed);
-        let outcome = v1::PlacedCall { outcome: codec::called(called).into() };
-        if outcomes.send(outcome).await.is_err() {
-            return Ok(());
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

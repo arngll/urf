@@ -53,7 +53,7 @@ impl Calls {
     pub(crate) fn call(&mut self, remote: &station::Id) -> Called {
         if !self.starting {
             log::debug!("Forward[{remote}]: not called, the station is shutting down");
-            return Called::Failed;
+            return Called::Failed("the station is shutting down".to_owned());
         }
         if self.running.contains_key(remote) {
             return Called::AlreadyForwarding;
@@ -63,7 +63,7 @@ impl Calls {
             Ok(ending) => (Called::Started, ending),
             Err(e) => {
                 log::error!("Forward[{remote}]: cannot start: {e}");
-                (Called::Failed, std::future::ready(Ended::OutcomeUntold).boxed())
+                (Called::Failed(e.to_string()), std::future::ready(Ended::OutcomeUntold).boxed())
             }
         };
         let ending = async move { (ending.await, started.elapsed()) };

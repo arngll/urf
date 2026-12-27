@@ -134,11 +134,11 @@ For each ready partner: run_queue(partner)
   ↓
 messagesd: nothing queued and no reverse call due → skip
            otherwise → call the partner
-  ├─ the station is stopping → failed
+  ├─ the station is stopping → failed, for that reason
   ├─ a program for the partner is still running → already forwarding
   └─ else start `rfmsgsfwd <partner>`
        ├─ it runs → started
-       └─ it cannot be started → failed
+       └─ it cannot be started → failed, with the reason
   ↓
 rfmsgsfwd:
   ├─ a block with `abtp` → abtp::session(...)
@@ -175,8 +175,8 @@ given, and `messagesd` passes each of them on
 
 After `stop_forwarding`, which is not undone while `messagesd` runs, no
 program is started.  A partner's queue is run without a call, and `FWD
-<partner> NOW` is told that the call failed.  A program that is running
-goes on ([messages](messages.md)).
+<partner> NOW` is told that the call failed because the station is
+shutting down.  A program that is running goes on ([messages](messages.md)).
 
 When `messagesd` is quiesced or told to stop, it ends the programs that
 still run, and answers requests until they are gone.  Each gets SIGTERM,
@@ -297,7 +297,7 @@ rest:
   addressee has a name that a message may not have
   ([messages](messages.md)).
 - `forward_now(remote)`: started, already forwarding, not a partner, or
-  failed.
+  failed and why.
 - `queue_for(remote, msg_ids)`: a result per message, or that there is
   no such partner.
 - `tx_queue(remote)`: the `TxEntry` of each message waiting for the

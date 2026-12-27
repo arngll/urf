@@ -50,12 +50,8 @@ pub struct Ledger {
 
 impl Ledger {
     pub fn open(tx_queue: &[TxEntry]) -> Self {
-        Self::since(tokio::time::Instant::now(), tx_queue)
-    }
-
-    pub fn since(started: tokio::time::Instant, tx_queue: &[TxEntry]) -> Self {
         Self {
-            started,
+            started: tokio::time::Instant::now(),
             sizes: tx_queue
                 .iter()
                 .map(|entry| (entry.msg_id, entry.proposal.size as u64))

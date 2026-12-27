@@ -289,22 +289,24 @@ pub(crate) fn read_housekept(
     })
 }
 
-pub fn called(called: Called) -> v1::CallOutcome {
-    match called {
-        Called::Started => v1::CallOutcome::Started,
-        Called::AlreadyForwarding => v1::CallOutcome::AlreadyForwarding,
-        Called::NotAPartner => v1::CallOutcome::NotAPartner,
-        Called::Failed => v1::CallOutcome::Failed,
-    }
+pub fn called(called: Called) -> v1::ForwardNowReply {
+    use v1::forward_now_reply::Outcome;
+    let outcome = match called {
+        Called::Started => Outcome::Started(v1::CallStarted {}),
+        Called::AlreadyForwarding => Outcome::AlreadyForwarding(v1::AlreadyForwarding {}),
+        Called::NotAPartner => Outcome::NotAPartner(v1::NotAPartner {}),
+        Called::Failed(why) => Outcome::Failed(v1::CallFailed { why }),
+    };
+    v1::ForwardNowReply { outcome: Some(outcome) }
 }
 
-pub fn read_called(called: v1::CallOutcome) -> Result<Called, Malformed> {
-    match called {
-        v1::CallOutcome::Unspecified => Err(Malformed::absent("outcome")),
-        v1::CallOutcome::Started => Ok(Called::Started),
-        v1::CallOutcome::AlreadyForwarding => Ok(Called::AlreadyForwarding),
-        v1::CallOutcome::NotAPartner => Ok(Called::NotAPartner),
-        v1::CallOutcome::Failed => Ok(Called::Failed),
+pub fn read_called(reply: v1::ForwardNowReply) -> Result<Called, Malformed> {
+    use v1::forward_now_reply::Outcome;
+    match reply.outcome.ok_or_else(|| Malformed::absent("outcome"))? {
+        Outcome::Started(v1::CallStarted {}) => Ok(Called::Started),
+        Outcome::AlreadyForwarding(v1::AlreadyForwarding {}) => Ok(Called::AlreadyForwarding),
+        Outcome::NotAPartner(v1::NotAPartner {}) => Ok(Called::NotAPartner),
+        Outcome::Failed(v1::CallFailed { why }) => Ok(Called::Failed(why)),
     }
 }
 

@@ -60,7 +60,6 @@ service Forward {
   rpc QueueFor(QueueForRequest) returns (QueueForReply);
   rpc ForwardNow(ForwardNowRequest) returns (ForwardNowReply);
   rpc RunQueue(RunQueueRequest) returns (RunQueueReply);
-  rpc PlaceCalls(stream PlacedCall) returns (stream CallToPlace);
 }
 
 service Control {
@@ -701,20 +700,25 @@ enum QueuedOutcome {
   QUEUED_OUTCOME_TO_INTERNET = 7;
 }
 
-enum CallOutcome {
-  CALL_OUTCOME_UNSPECIFIED = 0;
-  CALL_OUTCOME_STARTED = 1;
-  CALL_OUTCOME_ALREADY_FORWARDING = 2;
-  CALL_OUTCOME_NOT_A_PARTNER = 3;
-  CALL_OUTCOME_FAILED = 4;
-}
-
 message ForwardNowRequest {
   string partner = 1;
 }
 
 message ForwardNowReply {
-  CallOutcome outcome = 1;
+  oneof outcome {
+    CallStarted started = 1;
+    AlreadyForwarding already_forwarding = 2;
+    NotAPartner not_a_partner = 3;
+    CallFailed failed = 4;
+  }
+}
+
+message CallStarted {}
+
+message AlreadyForwarding {}
+
+message CallFailed {
+  string why = 1;
 }
 
 message RunQueueRequest {
@@ -722,14 +726,6 @@ message RunQueueRequest {
 }
 
 message RunQueueReply {}
-
-message CallToPlace {
-  string partner = 1;
-}
-
-message PlacedCall {
-  CallOutcome outcome = 1;
-}
 
 message DeliveredOutcome {
   google.protobuf.Duration round_trip = 1;

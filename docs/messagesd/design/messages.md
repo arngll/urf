@@ -388,7 +388,8 @@ describes them.
 **`Control`** is about `messagesd` itself, and stationd uses it when the
 station shuts down ([supervision](../../stationd/design/supervision.md)).
 `StopForwarding` says that no partner is to be called any more.
-`RunQueue` calls nobody, and `ForwardNow` answers that the call failed.  Messages are still routed and queued, so
+`RunQueue` calls nobody, and `ForwardNow` answers that the call failed
+because the station is shutting down.  Messages are still routed and queued, so
 that the partners are called for them when the station is next up, and a
 session with a partner that has already begun goes on.  `Quiesce` brings
 the stores to rest.  `messagesd` first ends the programs that forward and

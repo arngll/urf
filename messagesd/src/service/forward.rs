@@ -7,10 +7,8 @@ use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Partner;
 use messagesd_client::wire;
 use messagesd_client::wire::forward as codec;
-use tokio::sync::mpsc;
 use tokio_stream::Stream;
-use tokio_stream::wrappers::ReceiverStream;
-use tonic::{Request, Response, Status, Streaming};
+use tonic::{Request, Response, Status};
 use urf::station;
 use urf_mail::message;
 
@@ -39,7 +37,6 @@ fn listed(partner: &Partner) -> v1::Partner {
 impl v1::forward_server::Forward for Forward {
     type ListOutgoingStream =
         Pin<Box<dyn Stream<Item = Result<v1::OutgoingMessage, Status>> + Send>>;
-    type PlaceCallsStream = ReceiverStream<Result<v1::CallToPlace, Status>>;
 
     async fn receive(
         &self,
@@ -177,7 +174,7 @@ impl v1::forward_server::Forward for Forward {
     ) -> Result<Response<v1::ForwardNowReply>, Status> {
         let remote = partner(&request.into_inner().partner)?;
         let called = self.handle.forward_now(&remote).await.map_err(|e| refused(&e))?;
-        Ok(Response::new(v1::ForwardNowReply { outcome: codec::called(called).into() }))
+        Ok(Response::new(codec::called(called)))
     }
 
     async fn run_queue(
@@ -187,13 +184,5 @@ impl v1::forward_server::Forward for Forward {
         let remote = partner(&request.into_inner().partner)?;
         self.handle.run_queue(&remote).await.map_err(|e| refused(&e))?;
         Ok(Response::new(v1::RunQueueReply {}))
-    }
-
-    async fn place_calls(
-        &self,
-        _: Request<Streaming<v1::PlacedCall>>,
-    ) -> Result<Response<Self::PlaceCallsStream>, Status> {
-        let (_, none) = mpsc::channel(1);
-        Ok(Response::new(ReceiverStream::new(none)))
     }
 }

@@ -93,7 +93,8 @@ LinBPQ's (`BBSUtilities.c` 13012-13035, `MailCommands.c` 504-640).
   LinBPQ.
 - `FWD <partner> NOW` calls the partner at once, and says `Forwarding
   Started`, `Already Connected`, `BBS X not found` or `Start Forwarding
-  failed`, as LinBPQ's `FWD BBSCALL NOW` does.  The interval and flag
+  failed`, as LinBPQ's `FWD BBSCALL NOW` does.  After `failed` it adds the
+  reason, which LinBPQ does not say.  The interval and flag
   forms of LinBPQ's `FWD` are not supported, because they would change
   the configuration from the prompt.
 - `FWD <partner> SEND <msglist>` queues the messages for the partner
