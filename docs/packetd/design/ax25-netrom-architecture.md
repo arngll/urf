@@ -3836,13 +3836,13 @@ port "vhf" {
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
-    framing "HDLC" "FX25" "IL2P"  // multiple supported; first is default
+    framing "HDLC"          // what the port sends; it hears every framing its modem does
     // AX.25 parameters (used when AX.25 frames are received)
     t1 "3s"
     t2 "1s"
     t3 "30s"
     n2 10
-    max-frame-size 256
+    max-frame-size 256      // the information field; at most 178 with framing "FX25"
     window-size 7
     digipeat "on"           // every frame; "ui-only" as LinBPQ's DIGIFLAG -1, or "off"
     digipeat-trace "WIDE" hops=2   // n-N aliases repeated with our call inserted
@@ -3911,6 +3911,19 @@ beacon.
 
 Port numbers and modulation/framing are validated as the config is
 parsed.
+
+A port with `framing "FX25"` is refused, by `--check` and at start, unless
+`max-frame-size` is at most 178.  That is the longest information field
+that is sure to fit an FX.25 block whatever its bits are, on a link with no
+digipeaters (`urf_protocol::fx25::largest_sure_info`;
+[fx25-framing.md](/docs/timberwolf/design/fx25-framing.md) has the
+arithmetic).  When `max-frame-size` is unset it is 256, so such a port has
+to give it.  The bound is that of modulo 128, whose control field has two
+octets, because any port may have a link at modulo 128: a station's version
+is set in `peers` or found when it is called, and not by the port.  At
+modulo 8 one octet more would fit.  A longer frame can still go out on the
+port, such as one with digipeaters in its path or one repeated for another
+station, and timberwolf sends it as plain HDLC, without error correction.
 
 A port's frames go over a medium (`config::Medium`): a radio, which
 names the modulation and framing it transmits with unless a frame has

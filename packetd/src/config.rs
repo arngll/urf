@@ -14,13 +14,15 @@ use urf::arngll::HamAddr;
 use urf::ax25::{N2, T1};
 use urf::netrom::routing::Quality;
 use urf::station;
+use urf_protocol::ax25::Modulus;
+use urf_protocol::fx25::largest_sure_info;
 
 use urf::kdl::{
     Error, Invalid, argument, block, bounded, invalid, kdl_bool, kdl_bounded, kdl_duration,
     kdl_integer, kdl_node, kdl_str, nodes_named, ranged, required, string_of,
 };
 
-use urf::packet::link::Mode;
+use urf::packet::link::{Framing, Mode};
 use urf::port;
 
 mod schema;
@@ -798,7 +800,7 @@ fn parse_port(
     let label = format!("port \"{name}\"");
     let children = block(node, &label)?;
     let read = || -> Result<PortConfig, Error> {
-        Ok(PortConfig {
+        let port = PortConfig {
             number,
             modem: required(kdl_str(children, "modem")?, "modem")?.into(),
             channel: required(kdl_str(children, "channel")?, "channel")?.into(),
@@ -813,9 +815,31 @@ fn parse_port(
             netrom: parse_port_netrom(children)?,
             arngll: parse_port_arngll(children)?,
             name: name.clone(),
-        })
+        };
+        check_an_fx25_block_holds(&port.medium, port.ax25.link.max_info_len)?;
+        Ok(port)
     };
     read().map_err(|e| e.under(&label))
+}
+
+fn check_an_fx25_block_holds(medium: &Medium, max_info_len: NonZeroU16) -> Result<(), Invalid> {
+    let largest = largest_sure_info(Modulus::Mod128);
+    match medium {
+        Medium::Radio(Mode { framing: Framing::Fx25, .. })
+            if usize::from(max_info_len.get()) > largest =>
+        {
+            Err(invalid(
+                "max-frame-size",
+                max_info_len,
+                format!(
+                    "an FX.25 block is sure to hold at most {largest}; set max-frame-size to \
+                     {largest} or less, or a framing other than \"{}\"",
+                    Framing::Fx25
+                ),
+            ))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// A radio port's modulation and framing.

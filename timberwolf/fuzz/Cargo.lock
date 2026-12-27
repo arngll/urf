@@ -2726,6 +2726,7 @@ dependencies = [
  "crc",
  "gf256",
  "thiserror 2.0.21",
+ "urf-protocol",
 ]
 
 [[package]]

@@ -43,12 +43,12 @@ pub struct Setup {
     peers: String,
     neighbor: Option<String>,
     medium: Medium,
-    timers: &'static str,
+    port_lines: &'static str,
 }
 
 impl Setup {
     pub fn with_long_timers(mut self) -> Self {
-        self.timers = LONG_TIMERS;
+        self.port_lines = LONG_TIMERS;
         self
     }
 
@@ -71,6 +71,7 @@ impl Setup {
 
     pub fn over_audio(mut self, mode: Mode) -> Self {
         self.medium = Medium::Audio(mode);
+        self.port_lines = "max-frame-size 178";
         self
     }
 
@@ -80,7 +81,7 @@ impl Setup {
         let Joined { modem, agw, patience, programs } = self.medium.join(&bins, &dir);
 
         let config = Station::new(PACKETD, &modem)
-            .port_in(PORT, PORT, self.medium.mode(), self.timers)
+            .port_in(PORT, PORT, self.medium.mode(), self.port_lines)
             .block(&self.peers);
         let packetd = Packetd::start(&bins, &dir, "packetd", &config);
         let sessions = packetd.sessions.url();

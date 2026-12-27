@@ -19,16 +19,30 @@ own packing.
 
 The largest FX.25 block holds 239 octets of data. The whole HDLC frame
 has to fit in them: two flags, the AX.25 header, the information, the FCS
-and the stuffed bits. With two addresses, a one-octet control field and a
-PID, that leaves room for at most 219 octets of information, and for fewer
-once bits are stuffed or digipeaters are added, so an I frame with
-255 octets never fits. A frame that fits no block is sent as the
+and the stuffed bits. How many bits are stuffed depends on the contents of
+the frame. At worst there is one for every five bits, so of the 237 octets
+between the flags five sixths, or 197, are sure to be free for the frame
+itself. With two addresses (14 octets), a two-octet control field (modulo
+128), a PID and the FCS, 178 octets of information are sure to fit, or 179
+with the one-octet control field of modulo 8. Each digipeater in the path
+takes 7 more. A longer frame may fit when few of its bits are stuffed, up
+to 219 octets of information at modulo 8 when none are, so an I frame with
+255 octets never fits.
+
+packetd refuses a port with FX.25 framing whose `max-frame-size` is over
+178, so that the I frames of a link without digipeaters always have their
+error correction. The size of the block and the bound are in
+`urf_protocol::fx25`, which `twl2`'s table of tags and packetd's
+configuration both use.
+
+Longer frames still come to the modem: a frame with digipeaters in its
+path, a frame that packetd repeats for another station, and a frame that
+packetd sends in FX.25 on a port with another framing, because it answers a
+station the way it last heard it. A frame that fits no block is sent as the
 plain HDLC frame. FX.25 is meant to share a channel with stations that
 know only HDLC, and an FX.25 station reads HDLC frames too, so the frame
-still arrives and loses only its error correction. The alternatives were to
-refuse the frame, which ends a connection once the retries are used up,
-and to limit the length in packetd, which cannot know the limit because it
-depends on the stuffing.
+still arrives and loses only its error correction. The alternative was to
+refuse the frame, which ends a connection once the retries are used up.
 
 `frame`, in `timberwolf/modem/src/framing.rs`, makes this choice when it
 encodes the frame. It is the only function that turns a payload into the

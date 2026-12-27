@@ -13,6 +13,7 @@ bytes.workspace = true
 crc = { workspace = true }
 gf256 = "0.3"
 thiserror.workspace = true
+urf-protocol.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
