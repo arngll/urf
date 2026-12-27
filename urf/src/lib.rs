@@ -45,6 +45,8 @@ pub mod codec;
 pub mod dial;
 #[cfg(feature = "packet-api")]
 pub mod handover;
+#[cfg(feature = "full")]
+pub mod hangup;
 #[cfg(feature = "kdl")]
 pub mod kdl;
 #[cfg(feature = "circuit")]

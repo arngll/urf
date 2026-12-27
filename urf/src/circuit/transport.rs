@@ -519,6 +519,23 @@ mod channel_adapter_tests {
         assert_eq!(far.recv().await, Received::Closed(Close::normal()));
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn what_is_not_finished_a_minute_after_the_caller_has_gone_is_given_up() {
+        let began = Instant::now();
+        let gone = tokio::time::sleep(Duration::from_secs(600));
+        assert_eq!(unless_long_gone(gone, std::future::pending::<()>()).await, None);
+        assert_eq!(began.elapsed().as_secs(), 660);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_is_finished_within_a_minute_of_the_caller_going_is_not_given_up() {
+        let carrying = async {
+            tokio::time::sleep(Duration::from_secs(59)).await;
+            "73"
+        };
+        assert_eq!(unless_long_gone(std::future::ready(()), carrying).await, Some("73"));
+    }
+
     #[tokio::test]
     async fn what_was_sent_before_hanging_up_is_still_read() {
         let (a, mut b) = pair(4);

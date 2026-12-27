@@ -241,6 +241,47 @@ async fn a_caller_who_logs_in_just_before_five_minutes_are_up_is_kept() {
     session.channel_open_session().await.unwrap();
 }
 
+const READS_NOTHING: &str = r#"
+services {
+    spawn "DEAF" {
+        command "/bin/sh" "-c" "echo up; exec sleep 600"
+        address tcp "127.0.0.1" 8012
+        attach "socket"
+    }
+}
+"#;
+
+async fn passes(seconds: u64) {
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_secs(seconds)).await;
+    tokio::time::resume();
+}
+
+#[tokio::test]
+async fn a_program_that_reads_nothing_is_ended_a_minute_after_its_channel_alone_is_closed() {
+    let station = Station::running().configured(READS_NOTHING);
+    let deaf = Destination::Service(Name::given("DEAF"));
+    let (client, served) = serving_for(&station, deaf);
+    let mut session = connected_over(client).await;
+    logs_in(&station, &mut session).await;
+    let mut channel = session.channel_open_session().await.unwrap();
+    channel.request_shell(true).await.unwrap();
+    hears(&mut channel, "up\n").await;
+    channel.data(&vec![b'x'; 1536 * 1024][..]).await.unwrap();
+    channel.close().await.unwrap();
+    passes(50).await;
+    let sessions = station.sessions();
+    assert_eq!(sessions.list().await.unwrap().len(), 1);
+    passes(15).await;
+    let ended = async {
+        while !sessions.list().await.unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), ended).await.expect("the program ends");
+    assert!(!served.is_finished());
+}
+
 struct Shells {
     circuit: Option<Circuit>,
     channel: Option<Channel<Msg>>,

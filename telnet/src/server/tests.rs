@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: ISC
 
+use std::future::pending;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -15,6 +17,7 @@ use crate::codec::{self, TelnetStream};
 use testkit::messagesd::{TestStation, spawn_station};
 use testkit::stationd::Station;
 use urf::circuit::{Circuit, Close, Received, Terminal, pair};
+use urf::hangup::Watch;
 use urf::station;
 use urf::station::testing::{id, who};
 use urf::telemetry::testing::{keep_warnings, warnings_about};
@@ -38,7 +41,7 @@ async fn bridged_with_room(room: usize, typed: &[u8]) -> (DuplexStream, Circuit,
     let (ours, theirs) = pair(8);
     caller.write_all(typed).await.unwrap();
     let broke: &'static std::sync::OnceLock<String> = Box::leak(Box::default());
-    let bridge = tokio::spawn(bridge(TelnetStream::new(station), ours, broke));
+    let bridge = tokio::spawn(bridge(TelnetStream::new(station), ours, broke, pending()));
     (caller, theirs, bridge)
 }
 
@@ -156,6 +159,70 @@ async fn a_caller_hanging_up_ends_its_circuit() {
     assert_eq!(circuit.recv().await, Received::Closed(Close::normal()));
 }
 
+struct TypedAhead {
+    caller: TcpStream,
+    circuit: Circuit,
+    bridge: JoinHandle<()>,
+}
+
+async fn typed_ahead_of_a_program_that_reads_nothing() -> TypedAhead {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut caller = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+    let (station, _) = listener.accept().await.unwrap();
+    let watch = Watch::of(&station).unwrap();
+    let (ours, circuit) = pair(1);
+    let broke: &'static std::sync::OnceLock<String> = Box::leak(Box::default());
+    caller.write_all(&[b'a', IAC, DONT, ECHO, b'b', IAC, DO, ECHO]).await.unwrap();
+    let hung_up = async move { watch.hung_up().await };
+    let bridge = tokio::spawn(bridge(TelnetStream::new(station), ours, broke, hung_up));
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert!(!bridge.is_finished());
+    TypedAhead { caller, circuit, bridge }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_hanging_up_behind_unread_typing_ends_its_circuit_after_a_minute() {
+    let TypedAhead { caller, mut circuit, bridge } =
+        typed_ahead_of_a_program_that_reads_nothing().await;
+    let hung_up = Instant::now();
+    drop(caller);
+    let ended = tokio::time::timeout(Duration::from_secs(600), bridge).await;
+    ended.expect("the caller is given up").unwrap();
+    assert_eq!(hung_up.elapsed().as_secs(), 60);
+    assert_eq!(circuit.recv().await, data(b"a"));
+    assert_eq!(circuit.recv().await, Received::Closed(Close::normal()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn typing_before_a_hangup_reaches_a_program_that_reads_within_the_minute() {
+    let TypedAhead { caller, mut circuit, bridge } =
+        typed_ahead_of_a_program_that_reads_nothing().await;
+    drop(caller);
+    tokio::time::sleep(Duration::from_secs(50)).await;
+    assert_eq!(circuit.recv().await, data(b"a"));
+    assert_eq!(circuit.recv().await, Received::Terminal(Terminal::LocalEcho(true)));
+    assert_eq!(circuit.recv().await, data(b"b"));
+    assert_eq!(circuit.recv().await, Received::Terminal(Terminal::LocalEcho(false)));
+    assert_eq!(circuit.recv().await, Received::Closed(Close::normal()));
+    bridge.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn typing_before_a_hangup_reaches_a_program_whose_output_can_no_longer_be_written() {
+    let typed = [b'a', IAC, DONT, ECHO, b'b', IAC, DO, ECHO].repeat(5);
+    let (caller, mut circuit, _bridge) = bridged(&typed).await;
+    drop(caller);
+    circuit.send(Bytes::from_static(b"hi")).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    for _ in 0..5 {
+        assert_eq!(circuit.recv().await, data(b"a"));
+        assert_eq!(circuit.recv().await, Received::Terminal(Terminal::LocalEcho(true)));
+        assert_eq!(circuit.recv().await, data(b"b"));
+        assert_eq!(circuit.recv().await, Received::Terminal(Terminal::LocalEcho(false)));
+    }
+    assert_eq!(circuit.recv().await, Received::Closed(Close::normal()));
+}
+
 #[tokio::test(start_paused = true)]
 async fn output_queued_when_the_circuit_closes_reaches_a_caller_who_goes_on_typing() {
     let (mut caller, station) = tokio::io::duplex(4);
@@ -165,7 +232,7 @@ async fn output_queued_when_the_circuit_closes_reaches_a_caller_who_goes_on_typi
     }
     drop(theirs);
     let broke = std::sync::OnceLock::new();
-    let bridged = bridge(TelnetStream::new(station), ours, &broke);
+    let bridged = bridge(TelnetStream::new(station), ours, &broke, pending());
     let caller = async {
         caller.write_all(b"BYE\r").await.unwrap();
         let mut heard = String::new();
@@ -257,8 +324,8 @@ async fn unwritable_ends_its_circuit(sent: Option<Terminal>) {
         Some(terminal) => theirs.sender().set_terminal(terminal).await.unwrap(),
         None => theirs.send(Bytes::from_static(b"lost")).await.unwrap(),
     }
-    bridge(TelnetStream::new(Unwritable { typed: Vec::new() }), ours, &std::sync::OnceLock::new())
-        .await;
+    let caller = Unwritable { typed: Vec::new() };
+    bridge(TelnetStream::new(caller), ours, &std::sync::OnceLock::new(), pending()).await;
     assert_eq!(theirs.recv().await, Received::Closed(Close::normal()));
 }
 
@@ -276,7 +343,7 @@ async fn binary_the_caller_cannot_be_asked_for_ends_its_circuit() {
 async fn a_negotiation_the_caller_cannot_be_answered_ends_its_circuit() {
     let (ours, mut theirs) = pair(8);
     let caller = Unwritable { typed: vec![IAC, WILL, SGA] };
-    bridge(TelnetStream::new(caller), ours, &std::sync::OnceLock::new()).await;
+    bridge(TelnetStream::new(caller), ours, &std::sync::OnceLock::new(), pending()).await;
     assert_eq!(theirs.recv().await, Received::Closed(Close::normal()));
 }
 
