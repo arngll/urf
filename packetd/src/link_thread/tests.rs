@@ -23,6 +23,7 @@ use urf_protocol::ax25::{ControlField, Final, Modulus, Poll, PollFinal, Seq, Sup
 use super::*;
 use crate::api::rings;
 use crate::neighbor::tests::{logged, logged_at};
+use crate::pids::Carries;
 use crate::port;
 use crate::switch::LinkParams;
 
@@ -2338,6 +2339,93 @@ fn a_first_segment_while_reassembling_is_read_after_the_lost_unit() {
         ]
     );
     assert!(matches!(peer.lt.link, Link::Connected(_)));
+}
+
+fn peer_of_a_rose_user(carries: Carries) -> Peer {
+    let mut peer = Peer::connected(false);
+    let user = peer.lt.users.remove(&Writer::Text).expect("the text circuit");
+    let end = user.end.carrying(carries);
+    peer.lt.users.insert(Writer::Text, User { end, ..user });
+
+    peer.session.send(Pid::NoLayer3, Bytes::from_static(b"taken")).unwrap();
+    peer.lt.process_requests();
+    let one = Seq::new(1, Modulus::Mod128).unwrap();
+    let taken =
+        Frame::response_s(id("NJ7P"), id("N7LEM"), SupervisoryKind::Rr, one, Final::NotFinal);
+    deliver(&mut peer.lt, &peer.frame_tx, &taken);
+    while peer.port_rx.try_recv().is_ok() {}
+    peer
+}
+
+fn held_in_the_window(peer: &mut Peer, pieces: &[(Pid, Bytes)]) {
+    for frame in peer_i_frames(pieces, peer.ns, Modulus::Mod128) {
+        peer.lt.handle_frame(Addressed::parse(&frame.encode()).unwrap());
+    }
+    peer.ns += pieces.len();
+}
+
+fn cut_off_by_text() -> [(Pid, Bytes); 3] {
+    let (_, cut_off) = segments_of(b'y');
+    let text = |data| (Pid::NoLayer3, Bytes::from_static(data));
+    [cut_off[0].clone(), text(b"after"), text(b"more")]
+}
+
+fn told_but_progress(session: &mut session::Session) -> Vec<Received> {
+    let mut told = rest(session);
+    told.retain(|received| !matches!(received, Received::Progress(_)));
+    told
+}
+
+fn sabme() -> ControlField {
+    ControlField::U { kind: UnnumberedKind::Sabme, poll_final: PollFinal::Poll(Poll::Poll) }
+}
+
+#[test]
+fn a_rose_users_link_that_loses_a_unit_starts_over_and_says_so_once() {
+    let mut peer = peer_of_a_rose_user(Carries::RoseUser);
+    held_in_the_window(&mut peer, &cut_off_by_text());
+    peer.lt.drain_to_session();
+    assert_eq!(controls(&peer.port_rx), vec![sabme()]);
+    assert_eq!(told_but_progress(&mut peer.session), vec![], "nothing from after the gap");
+
+    answers(&mut peer.lt, &peer.frame_tx, Unnumbered::Ua);
+    let reset = vec![Received::Reset(Reset::FrameReject)];
+    assert_eq!(told_but_progress(&mut peer.session), reset);
+    assert_eq!(controls(&peer.port_rx), vec![]);
+
+    peer.ns = 0;
+    let (data, pieces) = segments_of(b'x');
+    assert_eq!(peer.sends(&pieces), vec![Received::Data { pid: Pid::NoLayer3, data }]);
+}
+
+#[test]
+fn a_unit_a_rose_user_lost_on_a_link_that_ends_is_told_before_the_end() {
+    let mut peer = peer_of_a_rose_user(Carries::RoseUser);
+    held_in_the_window(&mut peer, &cut_off_by_text());
+    deliver(&mut peer.lt, &peer.frame_tx, &disc_frame());
+    let text = |data| Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(data) };
+    let told = [
+        Received::Lost(session::Loss::Reassembly),
+        text(b"after"),
+        text(b"more"),
+        Received::Closed(Closed::Normal),
+    ];
+    assert_eq!(rest(&mut peer.session), told);
+}
+
+#[test]
+fn a_rose_users_link_that_is_being_let_go_does_not_start_over_at_a_loss() {
+    let mut peer = peer_of_a_rose_user(Carries::RoseUser);
+    peer.session.send(Pid::NoLayer3, Bytes::from_static(b"goodbye")).unwrap();
+    peer.session.disconnect().unwrap();
+    peer.lt.process_requests();
+    while peer.port_rx.try_recv().is_ok() {}
+    held_in_the_window(&mut peer, &cut_off_by_text()[..2]);
+    peer.lt.drain_to_session();
+    assert_eq!(controls(&peer.port_rx), vec![]);
+    let after = Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"after") };
+    let told = vec![Received::Lost(session::Loss::Reassembly), after];
+    assert_eq!(rest(&mut peer.session), told);
 }
 
 #[test]
