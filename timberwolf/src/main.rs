@@ -89,7 +89,7 @@ struct Args {
 fn build_router(
     frame_tx: broadcast::Sender<modem_api::Frame>,
     channels: Arc<ChannelMap>,
-    tls: &Option<TlsConfig>,
+    tls: Option<&TlsConfig>,
 ) -> Result<tonic::transport::server::Router> {
     let mut server = tonic::transport::Server::builder();
 
@@ -400,7 +400,7 @@ async fn main() -> Result<()> {
         }
     }
 
-    if let Some(ref tls_cfg) = cfg.server.tls {
+    if let Some(tls_cfg) = cfg.server.listen.iter().find_map(|addr| cfg.server.tls_for(addr)) {
         if tls_cfg.client_ca.is_some() {
             tracing::info!("TLS enabled with mTLS (client certificates required)");
         } else {
@@ -420,7 +420,8 @@ async fn main() -> Result<()> {
 
         tracing::info!("listening on {}", listen);
 
-        let router = build_router(frame_tx.clone(), Arc::clone(&channels), &cfg.server.tls)?;
+        let router =
+            build_router(frame_tx.clone(), Arc::clone(&channels), cfg.server.tls_for(addr))?;
         futures.push(tokio::spawn(async move {
             urf::listen::serve(bound.incoming(), router)
                 .await

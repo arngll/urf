@@ -71,6 +71,15 @@ pub struct ServerConfig {
     pub telemetry: bool,
 }
 
+impl ServerConfig {
+    pub fn tls_for(&self, address: &ListenAddr) -> Option<&TlsConfig> {
+        match address {
+            ListenAddr::Tcp { .. } => self.tls.as_ref(),
+            ListenAddr::Unix(_) => None,
+        }
+    }
+}
+
 /// A configured receive/transmit channel.
 #[derive(Debug, Clone)]
 pub struct ChannelConfig {
