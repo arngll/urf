@@ -515,6 +515,8 @@ enum ComposeError {
     Attachment(MultipartError),
     #[error("Too many attachments (maximum {})", MAX_ATTACHMENT_COUNT)]
     TooManyAttachments,
+    #[error("The name of an attachment is missing or is not UTF-8")]
+    AttachmentName,
     #[error("Attachment '{name}' exceeds maximum size of {} bytes", MAX_ATTACHMENT_SIZE)]
     AttachmentTooLarge { name: String },
     #[error("Total attachment size exceeds maximum of {} bytes", MAX_TOTAL_ATTACHMENT_SIZE)]
@@ -565,16 +567,17 @@ async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFiel
                     return Err(ComposeError::TooManyAttachments);
                 }
 
-                let file_name = field.file_name().unwrap_or("").to_string();
+                let file_name = field.file_name().map(str::to_owned);
                 let content_type =
                     field.content_type().unwrap_or("application/octet-stream").to_string();
 
                 let data = field.bytes().await.map_err(ComposeError::Attachment)?;
 
                 // Skip empty attachments or those with no filename.
-                if data.is_empty() || file_name.is_empty() {
+                if data.is_empty() || file_name.as_deref() == Some("") {
                     continue;
                 }
+                let file_name = file_name.ok_or(ComposeError::AttachmentName)?;
 
                 if data.len() > MAX_ATTACHMENT_SIZE {
                     return Err(ComposeError::AttachmentTooLarge { name: file_name });
