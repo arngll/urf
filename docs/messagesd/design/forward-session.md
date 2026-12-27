@@ -506,10 +506,30 @@ body (`session::can_transfer`) leaves the partner at the BBS prompt, where
 it gives a send line for each message.
 
 `urf_forward::mbl::parse_send_line` reads the line, which must name the
-sender after `<` and the BID after `$`.  A line without both is an
-ordinary `SEND` command, and so is every send line of a caller who is not
-a partner.  `SEND` refuses `< from`, because otherwise any user could
-write a message in another station's name.
+sender after `<` and the BID after `$`.  From a partner, every line whose
+first word is `S`, `SP`, `SB` or `ST` is a send line, and none is read as
+the `SEND` command.  If the BBS cannot take the line, it answers with one
+line that says why, prompts again and stores nothing:
+
+| Answer | What is wrong with the line |
+|---|---|
+| `NO - MISSING SENDER` | It has no `<`, or nothing after it |
+| `NO - MISSING BID` | It has no `$`, or nothing after it |
+| `NO - MISSING RECIPIENT` | Nothing follows the first word |
+| `NO - MISSING BBS` | Nothing follows `@` |
+| `NO - INVALID SENDER`, `BID`, `RECIPIENT` or `BBS` | What the line gives there cannot be such a name.  A BID, for example, has at most 12 octets |
+| `NO - EXTRA WORD` | It has a word that none of `<`, `@` and `$` marks |
+
+The answer begins with `NO` because a sender takes most other answers as
+leave to send the title and the body, which the BBS would then run as
+commands.  The words after `NO -` do not begin with `BID`, which would say
+that we have the message.  LinBPQ reads only the first letter of the
+answer.  It counts the message as forwarded, so a message refused in this
+way is not offered again.
+
+The send line of a caller who is not a partner is an ordinary `SEND`
+command.  `SEND` refuses `< from`, because otherwise any user could write a
+message in another station's name.
 
 The BBS asks `ForwardHandle::decide` about the message before the partner
 sends it, and answers `OK`, `NO - BID` when we have the BID, or

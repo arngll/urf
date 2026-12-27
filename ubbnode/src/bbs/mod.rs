@@ -246,8 +246,13 @@ impl TextUi {
             return vec![Response::Back];
         }
         if self.partner.is_some() {
-            if let Some(header) = mbl::parse_send_line(line) {
-                return self.answer_send_line(header, session).await;
+            match mbl::parse_send_line(line) {
+                Some(Ok(header)) => return self.answer_send_line(header, session).await,
+                Some(Err(malformed)) => {
+                    log::warn!("BBS {}: refused {line:?}: {malformed}", session.id);
+                    return vec![Response::Output(format!("NO - {malformed}\n").into())];
+                }
+                None => {}
             }
             if line.eq_ignore_ascii_case(b"F>") {
                 return vec![Response::Disconnect];
