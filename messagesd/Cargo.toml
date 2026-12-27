@@ -46,6 +46,7 @@ proptest.workspace = true
 prost-types.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
 urf-config = { workspace = true, features = ["test-util"] }
 urf-forward = { workspace = true, features = ["test-util"] }

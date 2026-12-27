@@ -186,6 +186,21 @@ async fn a_call_while_stationd_has_no_packetd_client_fails_and_starts_no_program
     station.stop().await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_call_while_stationd_does_not_answer_fails_after_five_seconds_and_starts_no_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = script(dir.path(), &format!("echo > {}/started", dir.path().display()));
+    let stationd = Stationd::that_does_not_answer();
+    let mut station = Station::started_by(&stationd, program, LONGEST).await;
+    let began = Instant::now();
+    let why = "stationd: no reply within 5s";
+    assert_eq!(station.call("W1AW-3").await, Called::Failed(why.to_owned()));
+    assert_eq!(began.elapsed().as_secs(), 5);
+    assert_eq!(station.told_failed().await, id("W1AW-3"));
+    assert!(!dir.path().join("started").exists());
+    station.stop().await;
+}
+
 #[tokio::test]
 async fn a_partner_has_one_program_at_a_time_and_another_partner_has_its_own() {
     let dir = tempfile::tempdir().unwrap();

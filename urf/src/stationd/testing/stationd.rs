@@ -13,15 +13,31 @@ use crate::station::wire::Client;
 use crate::stationd::{Socket, packetd_client, started};
 
 #[derive(Clone, Default)]
-pub struct Stationd(Arc<Mutex<Option<Client>>>);
+enum PacketdClient {
+    #[default]
+    Unregistered,
+    Registered(Client),
+    Unanswered,
+}
+
+#[derive(Clone, Default)]
+pub struct Stationd(Arc<Mutex<PacketdClient>>);
 
 impl Stationd {
     pub fn registered_as(client: Client) -> Self {
-        Self(Arc::new(Mutex::new(Some(client))))
+        Self::with(PacketdClient::Registered(client))
+    }
+
+    pub fn that_does_not_answer() -> Self {
+        Self::with(PacketdClient::Unanswered)
+    }
+
+    fn with(client: PacketdClient) -> Self {
+        Self(Arc::new(Mutex::new(client)))
     }
 
     pub fn registers_as(&self, client: Client) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(client);
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = PacketdClient::Registered(client);
     }
 
     pub async fn socket(&self) -> Socket {
@@ -43,6 +59,11 @@ impl Station for Stationd {
         _: Request<v1::PacketdClientRequest>,
     ) -> Result<Response<v1::PacketdClientReply>, Status> {
         let client = self.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let client = match client {
+            PacketdClient::Unregistered => None,
+            PacketdClient::Registered(client) => Some(client),
+            PacketdClient::Unanswered => std::future::pending().await,
+        };
         Ok(Response::new(packetd_client::reply(client)))
     }
 }
