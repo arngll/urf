@@ -56,7 +56,17 @@ const FROM_STATION: &str = from_station!();
 
 const AT_STATION: &str = concat!("(NOT ", email_dst!(), " AND at_bbs = ?)");
 
-pub(super) const READABLE_BY_ANYONE: &str = "(msg_type = 'B' AND readable_at IS NOT NULL)";
+macro_rules! open {
+    () => {
+        "killed = 0 AND readable_at IS NOT NULL"
+    };
+}
+
+pub(super) const OPEN: &str = open!();
+
+pub(super) const HELD: &str = "killed = 0 AND readable_at IS NULL";
+
+const READABLE_BY_ANYONE: &str = "(msg_type = 'B' AND readable_at IS NOT NULL)";
 
 const READABLE_BY_USER: &str = concat!(
     "((msg_type <> 'T' AND ",
@@ -203,8 +213,15 @@ pub(super) fn mark(
 }
 
 fn owned(name: &Name, scope: &Scope) -> Vec<Param> {
-    let operator =
-        scope.requester.callsign().map_or(Param::Null, |call| Param::text(call.as_str()));
+    sequence_of(scope.requester.callsign(), name)
+}
+
+pub(super) fn seen_by(operator: Option<&station::Callsign>) -> Vec<Param> {
+    sequence_of(operator, &Name::seen())
+}
+
+fn sequence_of(operator: Option<&station::Callsign>, name: &Name) -> Vec<Param> {
+    let operator = operator.map_or(Param::Null, |call| Param::text(call.as_str()));
     vec![operator, Param::text(name.as_str())]
 }
 
@@ -271,12 +288,16 @@ fn json(spans: Vec<serde_json::Value>) -> Param {
     Param::text(serde_json::Value::from(spans).to_string())
 }
 
+pub(super) fn shown_to(requester: &Requester) -> Filter {
+    base(&Scope { requester: *requester, killed: false })
+}
+
 fn base(scope: &Scope) -> Filter {
     let killed = Filter::new("killed = ?", vec![Param::Integer(scope.killed.into())]);
     Filter::joined(killed, "AND", readable_by(&scope.requester))
 }
 
-pub(super) fn readable_by(requester: &Requester) -> Filter {
+fn readable_by(requester: &Requester) -> Filter {
     match requester {
         Requester::Sysop(_) | Requester::Station => Filter::new("1", Vec::new()),
         Requester::User(operator) => own_or_open(READABLE_BY_USER, operator),
@@ -372,18 +393,16 @@ fn by_header(which: &Selection, scope: &Scope, now: Timestamp) -> Filter {
 fn status_sql(status: message::Status) -> &'static str {
     match status {
         message::Status::Killed => "killed = 1",
-        message::Status::Held => "killed = 0 AND readable_at IS NULL",
-        message::Status::Done => "killed = 0 AND readable_at IS NOT NULL AND done = 1",
+        message::Status::Held => HELD,
+        message::Status::Done => concat!(open!(), " AND done = 1"),
         message::Status::Forwarded => {
-            "killed = 0 AND readable_at IS NOT NULL AND done = 0 AND forwarded_at IS NOT NULL"
+            concat!(open!(), " AND done = 0 AND forwarded_at IS NOT NULL")
         }
         message::Status::Read => {
-            "killed = 0 AND readable_at IS NOT NULL AND done = 0 AND forwarded_at IS NULL \
-             AND read_at IS NOT NULL"
+            concat!(open!(), " AND done = 0 AND forwarded_at IS NULL AND read_at IS NOT NULL")
         }
         message::Status::New => {
-            "killed = 0 AND readable_at IS NOT NULL AND done = 0 AND forwarded_at IS NULL \
-             AND read_at IS NULL"
+            concat!(open!(), " AND done = 0 AND forwarded_at IS NULL AND read_at IS NULL")
         }
     }
 }

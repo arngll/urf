@@ -328,7 +328,9 @@ kind of message (`LB`, `LB WX`, `LP`), which is that kind wherever it is.
 ([traffic-queue](../messagesd/design/traffic-queue.md)).  `LC` lists the bulletin areas with how many messages of each are
 new, so a user reads by looking at `LC`, going to an area and listing it.
 After them it lists the areas the user has made, under their full names,
-with the same two counts.
+with the same two counts.  Both count what the user is shown there, so a
+message from someone else that the sysop holds after the user filed it is in
+neither.
 
 `MKAREA name` makes an area and `RMAREA name` removes one.  `FILE n area`
 puts messages in an area as well, `MOVE n area` takes them out of the area

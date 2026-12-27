@@ -5,7 +5,7 @@ use messagesd_client::Refusal;
 use messagesd_client::message::{AreaCounts, AreaListing, Reference, Requester, Scope};
 use rusqlite::{OptionalExtension, Transaction, params, params_from_iter};
 use urf::station;
-use urf_mail::message::{self, Area, MadeArea, sequence};
+use urf_mail::message::{self, Area, MadeArea};
 use urf_store::actor::Reader;
 use urf_store::error::StoreError;
 use urf_store::{Octets, column_usize};
@@ -14,7 +14,8 @@ use super::{
     Handle, Marking, add_place, area, do_get_header, do_mark, do_places, entries, number, readable,
 };
 use crate::store::Error;
-use crate::store::message::{permission, selection};
+use crate::store::message::permission;
+use crate::store::message::selection::{self, Param};
 
 impl Handle {
     pub fn make_area(&self, made: &MadeArea, requester: Requester) -> Result<(), Error> {
@@ -162,20 +163,22 @@ fn do_made_areas(
     user: &station::Callsign,
     requester: &Requester,
 ) -> Result<Vec<AreaCounts>, StoreError> {
-    let mut stmt = conn.prepare_cached(
+    let shown = selection::shown_to(requester);
+    let sql = format!(
         "SELECT made_areas.name, COUNT(id), COUNT(id) - COUNT(sequences.msg_id) \
          FROM made_areas \
          LEFT JOIN places ON places.area = made_areas.name \
-         LEFT JOIN message_headers ON id = places.msg_id AND killed = 0 \
-         LEFT JOIN sequences ON operator = ?2 AND sequences.area = made_areas.name \
-         AND sequences.name = ?3 AND sequences.msg_id = id \
-         WHERE made_areas.name LIKE ?1 || '/%' \
+         LEFT JOIN message_headers ON id = places.msg_id AND {} \
+         LEFT JOIN sequences ON operator = ? AND sequences.area = made_areas.name \
+         AND sequences.name = ? AND sequences.msg_id = id \
+         WHERE made_areas.name LIKE ? || '/%' \
          GROUP BY made_areas.name ORDER BY made_areas.name",
-    )?;
-    let path = Octets(Area::of_user(user).path());
-    let operator = requester.callsign().map(|call| call.to_string());
-    let seen = sequence::Name::seen();
-    let rows = stmt.query_map(params![path, operator, seen.as_str()], |row| {
+        shown.sql
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let path = Param::text(Area::of_user(user).path());
+    let params = [shown.params, selection::seen_by(requester.callsign()), vec![path]].concat();
+    let rows = stmt.query_map(params_from_iter(params), |row| {
         Ok(AreaCounts {
             area: area(row, 0)?,
             count: column_usize(row.get(1)?)?,

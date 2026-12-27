@@ -128,10 +128,11 @@ are in `messagesd/src/store/message/permission.rs`:
 - A message that is held for the sysop is read and listed by the sysop and
   by its sender, and by nobody else until the sysop releases it.  A user is
   therefore not told of a held message as new mail, and a held bulletin is
-  not among those that NNTP and FTP list.  The listings and the count of new
-  mail take this from the same filter that says which messages a reader may
-  read (`readable_by` in `selection.rs`), which is `may_read` written in
-  SQL.
+  not among those that NNTP and FTP list.  Every listing and every count
+  made for a reader takes the messages from one filter (`shown_to` in
+  `selection.rs`): those that are not killed and that the reader may read,
+  which is `may_read` written in SQL.  A count therefore never says more
+  than the listing shows.
 - Nobody does anything to a message that they may not read, so `allow`
   begins with `may_read`.  Until the sysop releases a held message, its
   addressee can therefore not kill it or mark it read or unread, and is told
