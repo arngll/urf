@@ -4,8 +4,8 @@
 //! configured modulations, and plays through the output of the channel's
 //! sound card, which the reader replaces when it reopens the card.  It
 //! receives TxRequests, encodes their frames and waits for a clear channel.
-//! Requests that can be sent together are gathered into one burst while its
-//! preamble plays, and the thread modulates and plays the burst with PTT
+//! Requests that can be sent together are gathered into one burst until its
+//! tail begins, and the thread modulates and plays the burst with PTT
 //! keyed.  It then replies to the requests.
 //!
 //! Design: [channel-access](/docs/timberwolf/design/channel-access.md)
@@ -388,7 +388,8 @@ struct Burst<'a> {
     encoder: &'a mut TxEncoder,
     preamble: Vec<bool>,
     tail: Vec<bool>,
-    frames: Vec<Vec<bool>>,
+    frames: Vec<bool>,
+    sent: usize,
     replies: Vec<tokio::sync::oneshot::Sender<TxResult>>,
 }
 
@@ -418,6 +419,7 @@ impl<'a> Burst<'a> {
             preamble: framing::preamble(request.framing, air, channel.tx_delay),
             tail: framing::tail(request.framing, air, channel.tx_tail),
             frames: Vec::new(),
+            sent: 0,
             replies: Vec::new(),
         };
         match burst.take(request) {
@@ -461,16 +463,13 @@ impl<'a> Burst<'a> {
         if !self.fits(&frame) {
             return Some(request);
         }
-        self.frames.push(frame);
+        self.frames.extend(frame);
         self.replies.push(request.reply);
         None
     }
 
     fn fits(&self, frame: &[bool]) -> bool {
-        let bits = self.preamble.len()
-            + self.frames.iter().map(Vec::len).sum::<usize>()
-            + frame.len()
-            + self.tail.len();
+        let bits = self.preamble.len() + self.frames.len() + frame.len() + self.tail.len();
         self.encoder.air.airtime(bits.next_multiple_of(8)) <= LONGEST_BURST
     }
 
@@ -479,8 +478,23 @@ impl<'a> Burst<'a> {
         keyed.wait_until_almost_dry()
     }
 
+    fn whole_octets(&self) -> usize {
+        self.frames.len() - self.frames.len() % 8
+    }
+
+    fn has_unsent_frames(&self) -> bool {
+        self.sent < self.whole_octets()
+    }
+
     fn send_frames(&mut self, keyed: &mut Keyed) -> Result<(), CutOff> {
-        let bits = framing::burst(&[], &self.frames, &self.tail);
+        let end = self.whole_octets();
+        self.encoder.send(&self.frames[self.sent..end], self.framing, keyed)?;
+        self.sent = end;
+        keyed.wait_until_almost_dry()
+    }
+
+    fn send_tail(&mut self, keyed: &mut Keyed) -> Result<(), CutOff> {
+        let bits = framing::burst(&[], &[self.frames[self.sent..].to_vec()], &self.tail);
         self.encoder.send(&bits, self.framing, keyed)?;
         keyed.queue(&self.encoder.finish())
     }
@@ -532,8 +546,14 @@ pub fn run_tx(
         }
         let result = transmitter.transmit(&channel.channel_id, |keyed| {
             burst.send_preamble(keyed)?;
-            next = burst.gather(rx);
-            burst.send_frames(keyed)
+            while next.is_none() {
+                next = burst.gather(rx);
+                if !burst.has_unsent_frames() {
+                    break;
+                }
+                burst.send_frames(keyed)?;
+            }
+            burst.send_tail(keyed)
         });
         if result != TxResult::Accepted {
             burst.discard_unsent();
