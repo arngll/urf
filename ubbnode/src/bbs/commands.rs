@@ -8,8 +8,6 @@
 //!
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
-use std::fmt::Write as _;
-
 use super::filing;
 use super::format;
 use super::format::Command;
@@ -32,6 +30,7 @@ use crate::session::State;
 use crate::session::mode::Next;
 use crate::session::mode::didadit::Transfer;
 use async_trait::async_trait;
+use bstr::{BStr, BString, ByteSlice};
 use messagesd_client::message::{AreaCounts, Category, Requester, Scope, SequenceMark};
 use urf::station;
 use urf_mail::message;
@@ -88,14 +87,14 @@ pub(crate) enum BbsCommands {
     Date {
         days: i64,
     },
-    Name(Option<String>),
+    Name(Option<BString>),
     HomeBbs(Option<message::At>),
-    Qth(Option<String>),
-    Zip(Option<String>),
-    SetPassword(String),
+    Qth(Option<BString>),
+    Zip(Option<BString>),
+    SetPassword(BString),
     Profile,
     Download {
-        file: String,
+        file: BString,
     },
     Upload,
     MakeArea(TypedArea),
@@ -293,40 +292,37 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "unfile", params: WHICH, quals: &[] },
 ];
 
-fn current(what: &str, value: &str) -> Evaluated {
-    if value.is_empty() {
+fn current(what: &str, value: impl AsRef<[u8]>) -> Evaluated {
+    if value.as_ref().is_empty() {
         Evaluated::text(format!("{what} is not set\n"))
     } else {
-        Evaluated::text(format!("{what} is {value}\n"))
+        Evaluated::text(octets::between(&format!("{what} is "), value, "\n"))
     }
 }
 
 pub(super) fn store_error(e: &impl std::fmt::Display) -> Diagnostic {
     log::error!("BBS store error: {e}");
-    Diagnostic::Malformed {
-        verb: "BBS".to_owned(),
-        what: "system error, please try again".to_owned(),
-    }
+    Diagnostic::Malformed { verb: "BBS".to_owned(), what: "system error, please try again".into() }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Lookup {
     Operator(station::Callsign),
     At(message::At),
-    Zip(String),
-    Home(String),
+    Zip(BString),
+    Home(BString),
     Nobody,
 }
 
 fn lookup(bound: &Invocation<'_>) -> Result<Lookup, Diagnostic> {
     if let Some(Value::Word(bbs)) = bound.qual("at")? {
-        return Ok(Lookup::At(at_word(bound, bbs)?));
+        return Ok(Lookup::At(at_word(bound, bbs.as_ref())?));
     }
     if let Some(Value::Word(zip)) = bound.qual("zip")? {
-        return Ok(Lookup::Zip(zip.to_ascii_uppercase()));
+        return Ok(Lookup::Zip(zip.to_ascii_uppercase().into()));
     }
     if let Some(Value::Word(area)) = bound.qual("home")? {
-        return Ok(Lookup::Home(area.to_ascii_uppercase()));
+        return Ok(Lookup::Home(area.to_ascii_uppercase().into()));
     }
     match bound.param("call")? {
         Some(Value::Station(id)) => Ok(Lookup::Operator(*id.operator())),
@@ -335,17 +331,17 @@ fn lookup(bound: &Invocation<'_>) -> Result<Lookup, Diagnostic> {
 }
 
 /// Parse the BBS named in a selection as an AT address.
-fn at_word(bound: &Invocation<'_>, word: &str) -> Result<message::At, Diagnostic> {
+fn at_word(bound: &Invocation<'_>, word: &BStr) -> Result<message::At, Diagnostic> {
     message::At::new(word).ok_or_else(|| Diagnostic::Malformed {
         verb: bound.verb.name.clone(),
-        what: format!("{word:?} is not a BBS"),
+        what: octets::between("\"", word, "\" is not a BBS"),
     })
 }
 
-fn category(bound: &Invocation<'_>, word: &str) -> Result<message::Recipient, Diagnostic> {
+fn category(bound: &Invocation<'_>, word: &BStr) -> Result<message::Recipient, Diagnostic> {
     message::Recipient::new(word).ok_or_else(|| Diagnostic::Malformed {
         verb: bound.verb.name.clone(),
-        what: format!("{word:?} is not a bulletin category"),
+        what: octets::between("\"", word, "\" is not a bulletin category"),
     })
 }
 
@@ -360,7 +356,7 @@ fn kind_listed(bound: &Invocation<'_>) -> Result<Option<Selection>, Diagnostic> 
         return Ok(None);
     }
     let category = match bound.qual("bulletin")? {
-        Some(Value::Word(word)) => Some(category(bound, word)?),
+        Some(Value::Word(word)) => Some(category(bound, word.as_ref())?),
         _ => None,
     };
     Ok(Some(Selection::Bulletins(category)))
@@ -382,7 +378,7 @@ fn listed(bound: &Invocation<'_>) -> Result<Listing, Diagnostic> {
         by.push(Selection::From(id.into()));
     }
     if let Some(Value::Word(bbs)) = bound.qual("at")? {
-        by.push(Selection::At(at_word(bound, bbs)?));
+        by.push(Selection::At(at_word(bound, bbs.as_ref())?));
     }
     let last = match bound.qual("last")? {
         Some(Value::Int(n)) => Some(usize::try_from(*n).unwrap_or(usize::MAX)),
@@ -391,10 +387,10 @@ fn listed(bound: &Invocation<'_>) -> Result<Listing, Diagnostic> {
     Ok(Listing { place, by, last, reversed: bound.flag("reverse")? })
 }
 
-fn sequence_name(bound: &Invocation<'_>, word: &str) -> Result<sequence::Name, Diagnostic> {
-    word.parse().map_err(|e: sequence::NotAName| Diagnostic::Malformed {
+fn sequence_name(bound: &Invocation<'_>, word: &BStr) -> Result<sequence::Name, Diagnostic> {
+    sequence::Name::parse(word).map_err(|e| Diagnostic::Malformed {
         verb: bound.verb.name.clone(),
-        what: e.to_string(),
+        what: e.to_string().into(),
     })
 }
 
@@ -404,7 +400,7 @@ fn mark(bound: &Invocation<'_>) -> Result<BbsCommands, Diagnostic> {
     let Some(name) = bound.word_opt("name")? else {
         return if delete { Err(usage()) } else { Ok(BbsCommands::Sequences) };
     };
-    let name = sequence_name(bound, &name)?;
+    let name = sequence_name(bound, name.as_ref())?;
     let which = bound.msg_lists("which")?;
     if which.is_empty() {
         return Err(usage());
@@ -414,14 +410,14 @@ fn mark(bound: &Invocation<'_>) -> Result<BbsCommands, Diagnostic> {
 }
 
 pub(super) fn date(bound: &Invocation<'_>, name: &str) -> Result<DateSpec, Diagnostic> {
-    let bad = |got: String| Diagnostic::BadValue {
+    let bad = |got: BString| Diagnostic::BadValue {
         verb: bound.verb.name.clone(),
         place: name.to_owned(),
         expected: ValueType::Date.expected().to_owned(),
         got,
     };
     let Value::Date(date) = bound.required(name)? else {
-        return Err(bad(bound.required(name)?.to_string()));
+        return Err(bad(bound.required(name)?.to_bstring()));
     };
     Ok(*date)
 }
@@ -441,11 +437,11 @@ fn status(bound: &Invocation<'_>) -> Result<message::Status, Diagnostic> {
 /// The BBS named by `@ bbs` after SEND's station, if there is one.
 fn route(bound: &Invocation<'_>) -> Result<Option<message::At>, Diagnostic> {
     let Some(route) = bound.text_opt("route")? else { return Ok(None) };
-    let route = route.trim();
-    let at = route.strip_prefix('@').ok_or_else(|| Diagnostic::Usage(bound.verb.usage()))?;
+    let route = route.trim_ascii();
+    let at = route.strip_prefix(b"@").ok_or_else(|| Diagnostic::Usage(bound.verb.usage()))?;
     message::At::new(at).map(Some).ok_or_else(|| Diagnostic::Malformed {
         verb: bound.verb.name.clone(),
-        what: format!("{route:?} does not name a BBS"),
+        what: octets::between("\"", route, "\" does not name a BBS"),
     })
 }
 
@@ -475,7 +471,7 @@ async fn send(
     dst: message::Destination,
 ) -> Result<Evaluated, Diagnostic> {
     if matches!(dst, message::Destination::Email(_)) && !bbs.config.isp_gateway {
-        return Ok(Evaluated::text("*** Internet mail is not configured on this BBS\n".to_owned()));
+        return Ok(Evaluated::text("*** Internet mail is not configured on this BBS\n"));
     }
     let (composition, placed) = bbs.compose(kind, dst).await.map_err(|e| store_error(&e))?;
     Ok(Evaluated {
@@ -484,13 +480,13 @@ async fn send(
     })
 }
 
-fn placed_note(placed: &Placed) -> String {
+fn placed_note(placed: &Placed) -> BString {
     use userd_client::profile::Source;
     let from = match placed.from {
         Source::Profile => "HomeBBS",
         Source::WhitePages => "WP",
     };
-    format!("Address @{} added from {from}\n", octets::lossy(&placed.at))
+    octets::between("Address @", &*placed.at, &format!(" added from {from}\n"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -499,11 +495,11 @@ pub(super) enum Chosen {
     NoSuchSerial(message::Id),
 }
 
-impl std::fmt::Display for Chosen {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Chosen {
+    pub(super) fn to_bstring(&self) -> BString {
         match self {
-            Self::Placed(name) => write!(f, "{name}"),
-            Self::NoSuchSerial(id) => write!(f, "#{id}"),
+            Self::Placed(name) => name.to_bstring(),
+            Self::NoSuchSerial(id) => format!("#{id}").into(),
         }
     }
 }
@@ -564,13 +560,13 @@ where
 {
     let chosen = chosen_all(bbs, which, requester).await?;
     if chosen.is_empty() {
-        return Ok(Evaluated::text("No messages.\n".to_owned()));
+        return Ok(Evaluated::text("No messages.\n"));
     }
     let mut parts = Vec::new();
     for message in chosen {
         let answer = match message {
             Chosen::Placed(name) => one(name).await.map(Into::into),
-            missing @ Chosen::NoSuchSerial(_) => Ok(format::not_found(&missing).into()),
+            missing @ Chosen::NoSuchSerial(_) => Ok(format::not_found(missing.to_bstring()).into()),
         };
         match answer {
             Ok(part) => add(&mut parts, part),
@@ -584,14 +580,14 @@ fn answered(parts: Vec<Part>) -> Value {
     if parts.iter().any(|part| part.message.is_some()) {
         Value::Parts(parts)
     } else {
-        Value::Text(parts.into_iter().map(|part| part.text).collect())
+        Value::Text(bstr::concat(parts.iter().map(|part| &part.text)).into())
     }
 }
 
 fn add(parts: &mut Vec<Part>, part: Part) {
     match parts.last_mut() {
         Some(last) if last.message.is_none() && part.message.is_none() => {
-            last.text.push_str(&part.text);
+            last.text.extend_from_slice(&part.text);
         }
         _ => parts.push(part),
     }
@@ -614,7 +610,7 @@ async fn mark_each(
         match bbs.mail.messages.mark_sequence(name, selection, mark, &scope).await {
             Ok(more) => changed += more,
             Err(e) => {
-                let done = (before > 0).then(|| Value::Text(said(changed)));
+                let done = (before > 0).then(|| Value::Text(said(changed).into()));
                 return Err(store_error(&e).after(done));
             }
         }
@@ -630,20 +626,19 @@ async fn reply(
     let name = match chosen(bbs, which, requester).await?.into_iter().next() {
         Some(Chosen::Placed(name)) => name,
         Some(missing @ Chosen::NoSuchSerial(_)) => {
-            return Ok(Evaluated::text(format::not_found(&missing)));
+            return Ok(Evaluated::text(format::not_found(missing.to_bstring())));
         }
-        None => return Ok(Evaluated::text("No messages.\n".to_owned())),
+        None => return Ok(Evaluated::text("No messages.\n")),
     };
     match bbs.reply_to(&name, requester).await {
         Ok((composition, placed)) => {
-            let said = format!(
-                "{}Reply to {} -- Subject: {}\n",
+            let said = bstr::concat([
                 placed.as_ref().map(placed_note).unwrap_or_default(),
-                octets::lossy(&composition.dst.to_bstring()),
-                octets::lossy(composition.subject.as_deref().unwrap_or_default())
-            );
+                octets::between("Reply to ", composition.dst.to_bstring(), " -- Subject: "),
+                octets::between("", composition.subject.as_deref().unwrap_or_default(), "\n"),
+            ]);
             Ok(Evaluated {
-                value: Some(Value::Text(said)),
+                value: Some(Value::Text(said.into())),
                 control: Control::Compose(Box::new(composition)),
             })
         }
@@ -663,7 +658,10 @@ async fn change_profile(
         Ok(()) => Ok(Evaluated::text(said.to_owned())),
         Err(unanswered @ WriteError::Unanswered) => {
             log::warn!("BBS: {}'s profile: {unanswered}", bbs.user());
-            Err(Diagnostic::Malformed { verb: "BBS".to_owned(), what: unanswered.to_string() })
+            Err(Diagnostic::Malformed {
+                verb: "BBS".to_owned(),
+                what: unanswered.to_string().into(),
+            })
         }
         Err(WriteError::Failed(e)) => Err(store_error(&e)),
     }
@@ -681,7 +679,7 @@ async fn area(
     let own = [message::Area::of_user(user), message::Area::sent_by(user)];
     let may_be_empty = own.contains(&area) || is_made(bbs, &area, requester).await?;
     if name.is_some() && counts.count == 0 && !may_be_empty {
-        return Ok(Evaluated::text(format!("No area {area}.\n")));
+        return Ok(Evaluated::text(octets::between("No area ", area.path(), ".\n")));
     }
     *current = area;
     Ok(Evaluated::text(area_line(&counts)))
@@ -703,9 +701,9 @@ pub(super) async fn area_counts(
     })
 }
 
-pub(super) fn area_line(AreaCounts { area, count, new }: &AreaCounts) -> String {
+pub(super) fn area_line(AreaCounts { area, count, new }: &AreaCounts) -> BString {
     let messages = if *count == 1 { "message" } else { "messages" };
-    format!("Area {area}: {count} {messages}, {new} new.\n")
+    octets::between("Area ", area.path(), &format!(": {count} {messages}, {new} new.\n"))
 }
 
 async fn is_made(
@@ -723,23 +721,21 @@ async fn categories(bbs: &Bbs, requester: Requester) -> Result<Evaluated, Diagno
     let bulletins = messages.categories(Some(bbs.user())).await.map_err(|e| store_error(&e))?;
     let made = messages.made_areas(bbs.user(), requester).await.map_err(|e| store_error(&e))?;
     if bulletins.is_empty() && made.is_empty() {
-        return Ok(Evaluated::text("No bulletins.\n".to_owned()));
+        return Ok(Evaluated::text("No bulletins.\n"));
     }
-    let mut out = String::new();
-    for Category { name, count, new, .. } in bulletins {
-        if let Some(area) = message::Area::addressed_to(&name) {
-            let _ = writeln!(out, "{area:<10} {count:>5} {new:>5}");
-        }
-    }
-    for AreaCounts { area, count, new } in made {
-        let _ = writeln!(out, "{area:<10} {count:>5} {new:>5}");
-    }
-    Ok(Evaluated::text(out))
+    let bulletins = bulletins.into_iter().filter_map(|Category { name, count, new, .. }| {
+        Some(AreaCounts { area: message::Area::addressed_to(&name)?, count, new })
+    });
+    let lines = bulletins.chain(made).map(|AreaCounts { area, count, new }| {
+        let area = octets::padded(area.path().as_ref(), 10);
+        octets::between("", area, &format!(" {count:>5} {new:>5}\n"))
+    });
+    Ok(Evaluated::text(bstr::concat(lines)))
 }
 
 fn ask_operator(bbs: &Bbs) -> Evaluated {
     let Some(dst) = bbs.config.operator else {
-        return Evaluated::text("*** Nobody to talk to here.  Leave mail instead.\n".to_owned());
+        return Evaluated::text("*** Nobody to talk to here.  Leave mail instead.\n");
     };
     // The BBS calls the talk service as a client rather than keeping a
     // second copy of it.  Because the call names no port, packetd
@@ -747,7 +743,7 @@ fn ask_operator(bbs: &Bbs) -> Evaluated {
     // whether anyone answers.
     let called = urf::transport::Called::Ax25 { port: None, dst, via: Vec::new() };
     Evaluated {
-        value: Some(Value::Text(format!("Asking for a person at {called}...\n"))),
+        value: Some(Value::Text(format!("Asking for a person at {called}...\n").into())),
         control: Control::Transition(Next::Call(called)),
     }
 }
@@ -756,7 +752,7 @@ async fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
     use userd_client::profile::Query;
     let profiles = &bbs.mail.profiles;
     let (found, nobody) = match lookup {
-        Lookup::Nobody => return Ok(Evaluated::text("Who?\n".to_owned())),
+        Lookup::Nobody => return Ok(Evaluated::text("Who?\n")),
         Lookup::Operator(operator) => (
             profiles.known(&operator).await.map(|known| known.into_iter().collect()),
             "Nobody here by that name",
@@ -765,12 +761,14 @@ async fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
             profiles.known_by(&Query::HomeBbs(bbs_call)).await,
             "Nobody here whose home BBS is that",
         ),
-        Lookup::Zip(zip) => {
-            (profiles.known_by(&Query::Zip(zip)).await, "Nobody here in that postal code")
-        }
-        Lookup::Home(area) => {
-            (profiles.known_by(&Query::Area(area)).await, "Nobody here in that area")
-        }
+        Lookup::Zip(zip) => (
+            profiles.known_by(&Query::Zip(octets::lossy(&zip))).await,
+            "Nobody here in that postal code",
+        ),
+        Lookup::Home(area) => (
+            profiles.known_by(&Query::Area(octets::lossy(&area))).await,
+            "Nobody here in that area",
+        ),
     };
     let found: Vec<profile::Known> = found.map_err(|e| store_error(&e))?;
     if found.is_empty() {
@@ -790,14 +788,14 @@ pub(super) fn calendar(
         verb: verb.to_owned(),
         place: place.to_owned(),
         expected: ValueType::Date.expected().to_owned(),
-        got: format!("{month:02}{day:02}"),
+        got: format!("{month:02}{day:02}").into(),
     })
 }
 
 fn today_plus(today: jiff::civil::Date, days: i64) -> Result<Evaluated, Diagnostic> {
-    let date = today
-        .checked_add(jiff::Span::new().days(days))
-        .map_err(|e| Diagnostic::Malformed { verb: "DATE".to_owned(), what: e.to_string() })?;
+    let date = today.checked_add(jiff::Span::new().days(days)).map_err(|e| {
+        Diagnostic::Malformed { verb: "DATE".to_owned(), what: e.to_string().into() }
+    })?;
     Ok(Evaluated::value(Value::Date(DateSpec {
         year: Some(date.year()),
         month: date.month(),
@@ -805,9 +803,9 @@ fn today_plus(today: jiff::civil::Date, days: i64) -> Result<Evaluated, Diagnost
     })))
 }
 
-fn filed(bbs: &Bbs, current: &message::Area, file: &str) -> Option<message::Name> {
-    let (area, file) = match file.rsplit_once('/') {
-        Some((area, file)) => (area.parse::<TypedArea>().ok()?.of(bbs.user()), file),
+fn filed(bbs: &Bbs, current: &message::Area, file: &BStr) -> Option<message::Name> {
+    let (area, file) = match file.rsplit_once_str(b"/") {
+        Some((area, file)) => (TypedArea::parse(area).ok()?.of(bbs.user()), file.as_bstr()),
         None => (current.clone(), file),
     };
     let number = urf_mail::file::number(file)?;
@@ -817,11 +815,11 @@ fn filed(bbs: &Bbs, current: &message::Area, file: &str) -> Option<message::Name
 async fn download(
     bbs: &Bbs,
     current: &message::Area,
-    file: &str,
+    file: &BStr,
     requester: Requester,
 ) -> Result<Evaluated, Diagnostic> {
     let Some(name) = filed(bbs, current, file) else {
-        return Ok(Evaluated::text(format::not_found(&file)));
+        return Ok(Evaluated::text(format::not_found(file)));
     };
     let header = match bbs.mail.messages.get_named(&name, requester).await {
         Ok(header) => header,
@@ -829,7 +827,7 @@ async fn download(
     };
     let file = urf_mail::file::name(name.number, &header);
     Ok(Evaluated {
-        value: Some(Value::Text(format!("Sending {file} over DIDADIT.\n"))),
+        value: Some(Value::Text(format!("Sending {file} over DIDADIT.\n").into())),
         control: Control::Transition(Next::Didadit(Box::new(Transfer::Download {
             message: name,
             file,
@@ -846,7 +844,7 @@ impl BbsCommands {
         listed: &[userd_client::sessions::Session],
     ) -> Result<Evaluated, Diagnostic> {
         match self {
-            Self::SetPassword(_) => Ok(Evaluated::text("Password updated.\n".to_owned())),
+            Self::SetPassword(_) => Ok(Evaluated::text("Password updated.\n")),
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Operator => Ok(ask_operator(bbs)),
             Self::Send { kind, dst } => send(bbs, kind, dst).await,
@@ -859,7 +857,7 @@ impl BbsCommands {
                     let mut text = format::format_message(&read);
                     let shows_body = !read.header.killed;
                     if shows_body {
-                        text.push_str(&steps_taken(bbs, &name, requester).await?);
+                        text.extend_from_slice(&steps_taken(bbs, &name, requester).await?);
                     }
                     Ok(Part { text, message: shows_body.then_some(name) })
                 })
@@ -868,7 +866,7 @@ impl BbsCommands {
             Self::Kill { which } => {
                 each_chosen(bbs, &which, requester, |name| async move {
                     match bbs.mail.messages.kill_message(name.clone(), requester).await {
-                        Ok(()) => Ok(format!("Message {name} killed.\n")),
+                        Ok(()) => Ok(format::said_of(&name, "killed.")),
                         Err(why) => format::refused(&why, Command::Kill),
                     }
                 })
@@ -877,7 +875,7 @@ impl BbsCommands {
             Self::Unkill { which } => {
                 each_chosen(bbs, &which, requester, |name| async move {
                     match bbs.mail.messages.unkill_message(name.clone(), requester).await {
-                        Ok(()) => Ok(format!("Message {name} restored.\n")),
+                        Ok(()) => Ok(format::said_of(&name, "restored.")),
                         Err(why) => format::refused(&why, Command::Unkill),
                     }
                 })
@@ -925,7 +923,10 @@ impl BbsCommands {
                 &crate::commands::users(listed, bbs.now()),
             ))),
             Self::Name(Some(name)) => {
-                let change = profile::Change { name: Some(name), ..profile::Change::default() };
+                let change = profile::Change {
+                    name: Some(octets::lossy(&name)),
+                    ..profile::Change::default()
+                };
                 change_profile(bbs, &change, "Name updated.\n").await
             }
             Self::Name(None) => {
@@ -938,17 +939,23 @@ impl BbsCommands {
             }
             Self::HomeBbs(None) => {
                 let homebbs = bbs.profile().await.map_err(|e| store_error(&e))?.homebbs;
-                Ok(current("HomeBBS", &octets::lossy(homebbs.as_deref().unwrap_or_default())))
+                Ok(current("HomeBBS", homebbs.as_deref().unwrap_or_default()))
             }
             Self::Qth(Some(qth)) => {
-                let change = profile::Change { qth: Some(qth), ..profile::Change::default() };
+                let change = profile::Change {
+                    qth: Some(octets::lossy(&qth)),
+                    ..profile::Change::default()
+                };
                 change_profile(bbs, &change, "QTH updated.\n").await
             }
             Self::Qth(None) => {
                 Ok(current("QTH", &bbs.profile().await.map_err(|e| store_error(&e))?.qth))
             }
             Self::Zip(Some(zip)) => {
-                let change = profile::Change { zip: Some(zip), ..profile::Change::default() };
+                let change = profile::Change {
+                    zip: Some(octets::lossy(&zip)),
+                    ..profile::Change::default()
+                };
                 change_profile(bbs, &change, "ZIP updated.\n").await
             }
             Self::Zip(None) => {
@@ -957,9 +964,9 @@ impl BbsCommands {
             Self::Profile => Ok(Evaluated::text(format::format_profile(
                 &bbs.profile().await.map_err(|e| store_error(&e))?,
             ))),
-            Self::Download { file } => download(bbs, here, &file, requester).await,
+            Self::Download { file } => download(bbs, here, file.as_ref(), requester).await,
             Self::Upload => Ok(Evaluated {
-                value: Some(Value::Text("Send your file over DIDADIT.\n".to_owned())),
+                value: Some(Value::Text("Send your file over DIDADIT.\n".into())),
                 control: Control::Transition(Next::Didadit(Box::new(Transfer::Upload))),
             }),
             Self::MakeArea(name) => filing::make_area(bbs, &name.of(bbs.user()), requester).await,
@@ -1018,9 +1025,10 @@ impl Bound for BbsCommands {
             "status" => Self::Select(Selection::Status(status(bound)?)),
             "select-all" => Self::Select(Selection::All),
             "select-new" => Self::Select(Selection::New),
-            "sequence" => {
-                Self::Select(Selection::Sequence(sequence_name(bound, &bound.word("name")?)?))
-            }
+            "sequence" => Self::Select(Selection::Sequence(sequence_name(
+                bound,
+                bound.word("name")?.as_ref(),
+            )?)),
             "within" => Self::Within(bound.area("name")?),
             "select-mine" => Self::Select(Selection::Mine),
             "last" => Self::Select(Selection::Last(
@@ -1032,9 +1040,12 @@ impl Bound for BbsCommands {
             "date" => Self::Date { days: bound.int_opt("days")?.unwrap_or(0) },
             "from" => Self::Select(Selection::From((&call(bound)?).into())),
             "to" => Self::Select(Selection::To((&call(bound)?).into())),
-            "at" => Self::Select(Selection::At(at_word(bound, &bound.word("bbs")?)?)),
+            "at" => Self::Select(Selection::At(at_word(bound, bound.word("bbs")?.as_ref())?)),
             "bulletins" => Self::Select(Selection::Bulletins(
-                bound.word_opt("category")?.map(|word| category(bound, &word)).transpose()?,
+                bound
+                    .word_opt("category")?
+                    .map(|word| category(bound, word.as_ref()))
+                    .transpose()?,
             )),
             "and" => Self::Select(Selection::And(
                 Box::new(bound.msg_list("a")?),
@@ -1046,9 +1057,9 @@ impl Bound for BbsCommands {
             )),
             "not" => Self::Select(Selection::Not(Box::new(bound.msg_list("a")?))),
             "name" => Self::Name(bound.text_opt("name")?),
-            "homebbs" => {
-                Self::HomeBbs(bound.word_opt("bbs")?.map(|home| at_word(bound, &home)).transpose()?)
-            }
+            "homebbs" => Self::HomeBbs(
+                bound.word_opt("bbs")?.map(|home| at_word(bound, home.as_ref())).transpose()?,
+            ),
             "qth" => Self::Qth(bound.text_opt("location")?),
             "zip" => Self::Zip(bound.word_opt("code")?),
             "password" => Self::SetPassword(bound.text("password")?),
@@ -1060,7 +1071,7 @@ impl Bound for BbsCommands {
             "file" => Self::File { which: bound.msg_list("which")?, into: bound.area("area")? },
             "move" => Self::Move { which: bound.msg_list("which")?, into: bound.area("area")? },
             "unfile" => Self::Unfile { which: bound.msg_lists("which")? },
-            other => return Err(Diagnostic::Unknown(other.to_owned())),
+            other => return Err(Diagnostic::unknown(other)),
         })
     }
 }
@@ -1095,11 +1106,20 @@ impl Commands for BbsCommands {
                 return Err(Diagnostic::Malformed {
                     verb: "PASSWORD".to_owned(),
                     what: "first prove your callsign with PASSWORD at the node, or log in by SSH"
-                        .to_owned(),
+                        .into(),
                 });
             }
-            context.bbs.mail.auth.set_password(context.bbs.user(), password).await.map_err(
-                |e| Diagnostic::Malformed { verb: "PASSWORD".to_owned(), what: e.to_string() },
+            let Some(password) = octets::parse::<String>(password) else {
+                return Err(Diagnostic::Malformed {
+                    verb: "PASSWORD".to_owned(),
+                    what: "a password is text in ASCII or UTF-8".into(),
+                });
+            };
+            context.bbs.mail.auth.set_password(context.bbs.user(), &password).await.map_err(
+                |e| Diagnostic::Malformed {
+                    verb: "PASSWORD".to_owned(),
+                    what: e.to_string().into(),
+                },
             )?;
         }
         let listed = match &self {

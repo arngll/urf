@@ -12,6 +12,7 @@ use chatd_client::conference::{
 };
 use urf::netrom;
 use urf::station;
+use urf_mail::octets;
 use urf_term::Tty;
 
 use super::relay::{self, Attached, Relay, Then};
@@ -91,12 +92,12 @@ impl Bound for ChatCommands {
     }
 
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
-        let word = |name| bound.word_opt(name).map(Option::unwrap_or_default);
-        let text = |name| bound.text_opt(name).map(Option::unwrap_or_default);
+        let word = |name| bound.word_opt(name).map(|word| octets::lossy(&word.unwrap_or_default()));
+        let text = |name| bound.text_opt(name).map(|text| octets::lossy(&text.unwrap_or_default()));
         Ok(match operation {
             "topic" => Self::Topic(word("topic")?),
             "users" => Self::Users,
-            "send" => Self::Send(bound.station("call")?, bound.text("text")?),
+            "send" => Self::Send(bound.station("call")?, octets::lossy(&bound.text("text")?)),
             "name" => Self::Name(text("name")?),
             "qth" => Self::Qth(text("qth")?),
             "echo" => Self::Echo,
@@ -110,7 +111,7 @@ impl Bound for ChatCommands {
             "help" => Self::Help,
             "bye" => Self::Bye,
             "quit" => Self::Quit,
-            other => return Err(Diagnostic::Unknown(other.to_owned())),
+            other => return Err(Diagnostic::unknown(other)),
         })
     }
 }
@@ -362,11 +363,11 @@ impl Relay for ChatMode {
         };
         let bound = match definitions().resolve(command) {
             Ok(bound) => bound,
-            Err(shown) => return Then::Show(Some(format!("{shown}\n"))),
+            Err(shown) => return Then::Show(Some(octets::lossy(&shown.line()))),
         };
         match ChatCommands::bind(&bound.verb.bind, &bound) {
             Ok(command) => self.command(command).await,
-            Err(shown) => Then::Show(Some(format!("{shown}\n"))),
+            Err(shown) => Then::Show(Some(octets::lossy(&shown.line()))),
         }
     }
 

@@ -11,26 +11,29 @@
 
 use std::collections::BTreeMap;
 
+use bstr::{BStr, BString, ByteSlice};
 use winnow::ascii::multispace0;
 use winnow::combinator::{alt, delimited, opt, peek, preceded, repeat, terminated};
 use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{any, none_of, one_of, rest, take_while};
 
-use super::{Check, Command, Diagnostic, Param, Value, ValueType};
+use urf_mail::octets;
+
+use super::{Abbrev, Check, Command, Diagnostic, Param, Value, ValueType};
 
 /// Where a word is looked up: one definitions file, or all of those on a
 /// stack.  A word names a command, in full or truncated, or an
 /// abbreviation, which is matched whole.
 pub(crate) trait Defined {
-    fn named(&self, word: &str) -> Option<Named>;
+    fn named(&self, word: &BStr) -> Option<Named>;
 }
 
 /// What a word names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Named {
     Command(Command),
-    Abbrev(String),
+    Abbrev(Abbrev),
 }
 
 /// A form as read.  It is either a call bound to its command, or a call
@@ -45,7 +48,7 @@ pub(crate) enum Form {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Computed {
     pub operator: Box<Form>,
-    pub pieces: String,
+    pub pieces: BString,
 }
 
 impl Form {
@@ -98,77 +101,69 @@ pub(crate) enum Arg {
 enum Piece {
     Open,
     Close,
-    Quoted(String),
-    Qual(String),
-    Word(String),
+    Quoted(BString),
+    Qual(BString),
+    Word(BString),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Unread {
     Unterminated,
-    Unreadable(String),
+    Unreadable(BString),
 }
 
-const SEPARATORS: [char; 8] = [' ', '\t', '\r', '\n', '[', ']', '"', '/'];
+const SEPARATORS: [u8; 8] = *b" \t\r\n[]\"/";
 
-fn quoted(input: &mut &str) -> ModalResult<String> {
-    delimited(
-        '"',
-        repeat(0.., alt((preceded('\\', any), none_of(['"', '\\'])))).fold(
-            String::new,
-            |mut s, c| {
-                s.push(c);
-                s
-            },
-        ),
-        '"',
-    )
-    .parse_next(input)
+fn quoted(input: &mut &[u8]) -> ModalResult<BString> {
+    let inside = alt((preceded(b'\\', any), none_of([b'"', b'\\'])));
+    delimited(b'"', repeat(0.., inside), b'"')
+        .map(|octets: Vec<u8>| octets.into())
+        .parse_next(input)
 }
 
-fn qual(input: &mut &str) -> ModalResult<String> {
+fn qual(input: &mut &[u8]) -> ModalResult<BString> {
     preceded(
-        '/',
+        b'/',
         (
-            one_of(|c: char| c.is_ascii_alphabetic()),
-            take_while(0.., |c: char| c.is_ascii_alphanumeric() || c == '*'),
-            opt('='),
+            one_of(|c: u8| c.is_ascii_alphabetic()),
+            take_while(0.., |c: u8| c.is_ascii_alphanumeric() || c == b'*'),
+            opt(b'='),
         )
             .take(),
     )
-    .map(str::to_owned)
+    .map(BString::from)
     .parse_next(input)
 }
 
-fn has_a_number(text: &str) -> bool {
-    let word = text.split([' ', '\t', '\r', '\n', '[', ']', '"', '=']).next().unwrap_or_default();
-    word.split('/').skip(1).any(|part| part.starts_with(|c: char| c.is_ascii_digit()))
+fn has_a_number(text: &[u8]) -> bool {
+    let word = text.split(|c| b" \t\r\n[]\"=".contains(c)).next().unwrap_or_default();
+    word.split(|c| *c == b'/').skip(1).any(|part| part.first().is_some_and(u8::is_ascii_digit))
 }
 
-fn word(input: &mut &str) -> ModalResult<String> {
-    let from_the_root = terminated('/', peek(rest.verify(has_a_number)));
+fn word(input: &mut &[u8]) -> ModalResult<BString> {
+    let from_the_root = terminated(b'/', peek(rest.verify(has_a_number)));
     let first = alt((none_of(SEPARATORS), from_the_root)).parse_next(input)?;
-    let within = preceded(peek(rest.verify(has_a_number)), '/');
-    repeat(0.., alt(("[[".value('['), none_of(SEPARATORS), within)))
+    let within = preceded(peek(rest.verify(has_a_number)), b'/');
+    repeat(0.., alt((b"[[".value(b'['), none_of(SEPARATORS), within)))
         .fold(
-            move || String::from(first),
-            |mut s, c| {
-                s.push(c);
-                s
+            move || BString::from([first]),
+            |mut word, octet| {
+                word.push(octet);
+                word
             },
         )
         .parse_next(input)
 }
 
-fn piece(input: &mut &str) -> Result<Option<Piece>, Unread> {
+fn piece(input: &mut &[u8]) -> Result<Option<Piece>, Unread> {
     let _ = multispace0::<_, ContextError>.parse_next(input);
     if input.is_empty() {
         return Ok(None);
     }
     let unread = *input;
     let parsed = alt((
-        '['.value(Piece::Open),
-        ']'.value(Piece::Close),
+        b'['.value(Piece::Open),
+        b']'.value(Piece::Close),
         quoted.map(Piece::Quoted),
         word.map(Piece::Word),
         qual.map(Piece::Qual),
@@ -176,10 +171,10 @@ fn piece(input: &mut &str) -> Result<Option<Piece>, Unread> {
     .parse_next(input);
     match parsed {
         Ok(piece) => Ok(Some(piece)),
-        Err(_) if unread.starts_with('"') => Err(Unread::Unterminated),
+        Err(_) if unread.starts_with(b"\"") => Err(Unread::Unterminated),
         Err(_) => {
-            let chunk = unread.split_whitespace().next().unwrap_or_default();
-            Err(Unread::Unreadable(chunk.to_owned()))
+            let chunk = unread.split(u8::is_ascii_whitespace).next().unwrap_or_default();
+            Err(Unread::Unreadable(chunk.into()))
         }
     }
 }
@@ -202,31 +197,33 @@ impl Reader<'_> {
 }
 
 /// Read `line`, and any calls nested in it, as a form.
-pub(crate) fn read(line: &str, defined: &dyn Defined) -> Result<Form, Diagnostic> {
-    let mut input = line;
+pub(crate) fn read(line: impl AsRef<[u8]>, defined: &dyn Defined) -> Result<Form, Diagnostic> {
+    let mut input = line.as_ref();
     read_form(&mut input, &mut Reader { defined, calls: 0 }, false, None)
 }
 
-fn malformed(verb: &str, what: &str) -> Diagnostic {
-    Diagnostic::Malformed { verb: verb.to_owned(), what: what.to_owned() }
+fn malformed(verb: &str, what: impl Into<BString>) -> Diagnostic {
+    Diagnostic::Malformed { verb: verb.to_owned(), what: what.into() }
 }
 
 /// The next piece of the input, or a diagnostic if it cannot be read.
-fn next_piece(input: &mut &str, verb: &str) -> Result<Option<Piece>, Diagnostic> {
+fn next_piece(input: &mut &[u8], verb: &str) -> Result<Option<Piece>, Diagnostic> {
     piece(input).map_err(|unread| match unread {
         Unread::Unterminated => malformed(verb, "a \" without its \""),
-        Unread::Unreadable(chunk) => malformed(verb, &format!("cannot read \"{chunk}\"")),
+        Unread::Unreadable(chunk) => {
+            malformed(verb, octets::between("cannot read \"", chunk, "\""))
+        }
     })
 }
 
-fn area_name(input: &mut &str) -> ModalResult<String> {
-    let in_a_name = |c: char| c == '/' || !SEPARATORS.contains(&c);
-    preceded(multispace0, take_while(1.., in_a_name)).map(str::to_owned).parse_next(input)
+fn area_name(input: &mut &[u8]) -> ModalResult<BString> {
+    let in_a_name = |c: u8| c == b'/' || !SEPARATORS.contains(&c);
+    preceded(multispace0, take_while(1.., in_a_name)).map(BString::from).parse_next(input)
 }
 
 fn next_piece_for(
     param: Option<&Param>,
-    input: &mut &str,
+    input: &mut &[u8],
     verb: &str,
 ) -> Result<Option<Piece>, Diagnostic> {
     if param.is_some_and(|param| param.ty == ValueType::Area)
@@ -240,21 +237,21 @@ fn next_piece_for(
 /// The rest of the call, unparsed: up to the end of the line, or for a
 /// nested call up to the `]` that closes it, with any brackets inside it
 /// balanced.  Advances the input past it.
-fn raw_rest(input: &mut &str, nested: bool, verb: &str) -> Result<String, Diagnostic> {
-    let rest = input.trim_start();
+fn raw_rest(input: &mut &[u8], nested: bool, verb: &str) -> Result<BString, Diagnostic> {
+    let rest = input.trim_ascii_start();
     if !nested {
-        *input = "";
-        return Ok(rest.trim_end().to_owned());
+        *input = b"";
+        return Ok(rest.trim_ascii_end().into());
     }
     let mut depth = 0usize;
-    for (i, c) in rest.char_indices() {
+    for (i, c) in rest.iter().enumerate() {
         match c {
-            '[' => depth += 1,
-            ']' if depth == 0 => {
+            b'[' => depth += 1,
+            b']' if depth == 0 => {
                 *input = &rest[i + 1..];
-                return Ok(rest[..i].trim_end().to_owned());
+                return Ok(rest[..i].trim_ascii_end().into());
             }
-            ']' => depth -= 1,
+            b']' => depth -= 1,
             _ => {}
         }
     }
@@ -263,7 +260,7 @@ fn raw_rest(input: &mut &str, nested: bool, verb: &str) -> Result<String, Diagno
 
 /// An argument as read: a literal or a nested form.
 enum Read {
-    Literal(String),
+    Literal(BString),
     Call(Box<Form>),
 }
 
@@ -277,7 +274,7 @@ fn typed(
     verb: &Command,
     place: &str,
 ) -> Result<Arg, Diagnostic> {
-    let bad = |expected: String, got: String| Diagnostic::BadValue {
+    let bad = |expected: String, got: BString| Diagnostic::BadValue {
         verb: verb.name.clone(),
         place: place.to_owned(),
         expected,
@@ -309,7 +306,7 @@ fn typed(
                 } else {
                     Err(bad(
                         ty.expected().to_owned(),
-                        format!("[{}]", call.verb.name.to_ascii_lowercase()),
+                        format!("[{}]", call.verb.name.to_ascii_lowercase()).into(),
                     ))
                 }
             }
@@ -319,17 +316,17 @@ fn typed(
 
 /// Read a default in the same way as a value on the line.
 fn default(
-    text: &str,
+    text: &[u8],
     ty: ValueType,
     check: &Check,
     verb: &Command,
     place: &str,
     reader: &mut Reader<'_>,
 ) -> Result<Arg, Diagnostic> {
-    let read = if let Some(mut inner) = text.strip_prefix('[') {
+    let read = if let Some(mut inner) = text.strip_prefix(b"[") {
         Read::Call(Box::new(read_form(&mut inner, reader, true, None)?))
     } else {
-        Read::Literal(text.to_owned())
+        Read::Literal(text.into())
     };
     typed(read, ty, check, verb, place)
 }
@@ -338,7 +335,7 @@ fn default(
 /// which is read to its end.
 fn read_arg(
     piece: Piece,
-    input: &mut &str,
+    input: &mut &[u8],
     reader: &mut Reader<'_>,
     verb: &str,
 ) -> Result<Read, Diagnostic> {
@@ -348,7 +345,7 @@ fn read_arg(
             .map(|f| Read::Call(Box::new(f)))
             .map_err(|e| match e {
                 Diagnostic::Malformed { what, .. } if what == "a [ without its ]" => {
-                    malformed(verb, &what)
+                    malformed(verb, what)
                 }
                 other => other,
             }),
@@ -358,7 +355,7 @@ fn read_arg(
 }
 
 fn read_form(
-    input: &mut &str,
+    input: &mut &[u8],
     reader: &mut Reader<'_>,
     nested: bool,
     expanded: Option<&str>,
@@ -373,38 +370,38 @@ fn read_form(
             {
                 return Err(malformed(
                     &format!("[{}]", call.verb.name.to_ascii_lowercase()),
-                    &format!(
+                    format!(
                         "gives {}, not a command",
                         call.verb.returns.map_or("nothing", ValueType::expected)
                     ),
                 ));
             }
             let pieces = raw_rest(input, nested, &operator.name())?;
-            reader.count(pieces.matches('[').count())?;
+            reader.count(pieces.iter().filter(|octet| **octet == b'[').count())?;
             Ok(Form::Computed(Computed { operator: Box::new(operator), pieces }))
         }
         Some(Piece::Close) | None if nested => Err(malformed("", "a [ with no command in it")),
-        None => Err(Diagnostic::Unknown(String::new())),
+        None => Err(Diagnostic::Unknown(BString::default())),
         Some(other) => Err(Diagnostic::Unknown(shown(&other))),
     }
 }
 
 fn verb_named(
-    word: String,
-    input: &mut &str,
+    word: BString,
+    input: &mut &[u8],
     reader: &mut Reader<'_>,
     nested: bool,
     expanded: Option<&str>,
 ) -> Result<Result<Command, Form>, Diagnostic> {
-    match reader.defined.named(&word) {
+    match reader.defined.named(word.as_bstr()) {
         Some(Named::Command(verb)) => Ok(Ok(verb)),
         Some(Named::Abbrev(_)) if let Some(typed) = expanded => {
-            Err(malformed(&typed.to_ascii_uppercase(), "an abbreviation of an abbreviation"))
+            Err(malformed(typed, "an abbreviation of an abbreviation"))
         }
-        Some(Named::Abbrev(expansion)) => {
-            let spliced = format!("{expansion} {input}");
-            let mut inner: &str = &spliced;
-            let form = read_form(&mut inner, reader, nested, Some(&word))?;
+        Some(Named::Abbrev(Abbrev { name, expansion })) => {
+            let spliced = [expansion.as_bytes(), b" ", input].concat();
+            let mut inner = &spliced[..];
+            let form = read_form(&mut inner, reader, nested, Some(&name))?;
             let consumed = spliced.len() - inner.len();
             *input = &input[consumed.saturating_sub(expansion.len() + 1)..];
             Ok(Err(form))
@@ -414,15 +411,15 @@ fn verb_named(
 }
 
 fn read_qual(
-    spelled: &str,
-    input: &mut &str,
+    spelled: &[u8],
+    input: &mut &[u8],
     reader: &mut Reader<'_>,
     verb: &Command,
     quals: &mut BTreeMap<String, Arg>,
     given: &mut Vec<String>,
 ) -> Result<Option<Piece>, Diagnostic> {
     let usage = || Diagnostic::Usage(verb.usage());
-    let (qname, has_value) = match spelled.strip_suffix('=') {
+    let (qname, has_value) = match spelled.strip_suffix(b"=") {
         Some(n) => (n, true),
         None => (spelled, false),
     };
@@ -430,8 +427,9 @@ fn read_qual(
         (q, false)
     } else {
         let rest = qname
-            .strip_prefix(['n', 'N'])
-            .and_then(|n| n.strip_prefix(['o', 'O']))
+            .split_at_checked(2)
+            .filter(|(no, _)| no.eq_ignore_ascii_case(b"no"))
+            .map(|(_, rest)| rest)
             .ok_or_else(usage)?;
         let q = verb
             .quals
@@ -474,8 +472,8 @@ fn read_qual(
 }
 
 fn read_call(
-    word: String,
-    input: &mut &str,
+    word: BString,
+    input: &mut &[u8],
     reader: &mut Reader<'_>,
     nested: bool,
     expanded: Option<&str>,
@@ -560,8 +558,8 @@ fn in_place(
     reader: &mut Reader<'_>,
 ) -> Result<Arg, Diagnostic> {
     match &read {
-        Read::Literal(word) if let Some(stands_for) = param.stands_for(word) => {
-            default(stands_for, param.ty, &param.check, verb, &param.name, reader)
+        Read::Literal(word) if let Some(stands_for) = param.stands_for(word.as_bstr()) => {
+            default(stands_for.as_bytes(), param.ty, &param.check, verb, &param.name, reader)
         }
         _ => typed(read, param.ty, &param.check, verb, &param.name),
     }
@@ -622,13 +620,13 @@ fn settled(
     Ok(Form::Call(Box::new(Call { verb, params, quals, given })))
 }
 
-fn shown(piece: &Piece) -> String {
+fn shown(piece: &Piece) -> BString {
     match piece {
         Piece::Open => "[".into(),
         Piece::Close => "]".into(),
-        Piece::Quoted(s) => format!("\"{s}\""),
-        Piece::Qual(q) => format!("/{q}"),
-        Piece::Word(w) => w.clone(),
+        Piece::Quoted(text) => octets::between("\"", text, "\""),
+        Piece::Qual(name) => octets::between("/", name, ""),
+        Piece::Word(word) => word.clone(),
     }
 }
 

@@ -37,10 +37,10 @@ trait CommandParser: Send + Sync {
     fn names(&self) -> Vec<String>;
 
     /// The command this parser has for `word`.
-    fn command(&self, word: &str) -> Option<Command>;
+    fn command(&self, word: &BStr) -> Option<Command>;
 
     /// What `word` abbreviates in this parser's definitions.
-    fn abbrev(&self, word: &str) -> Option<String>;
+    fn abbrev(&self, word: &BStr) -> Option<Abbrev>;
 
     fn area(&self) -> Option<message::Area>;
 
@@ -210,7 +210,7 @@ impl CommandStack {
     fn push_front(&mut self, parser: Box<dyn CommandParser>) { .. }
 
     /// Read, eval, print: `line` through the stack.
-    async fn dispatch(&mut self, line: &str, state: &mut State) -> Vec<Response> { .. }
+    async fn dispatch(&mut self, line: impl AsRef<[u8]>, state: &mut State) -> Vec<Response> { .. }
 }
 ```
 

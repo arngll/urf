@@ -3,6 +3,8 @@
 use std::fmt;
 use std::str::FromStr;
 
+use bstr::BString;
+
 const SEEN: &str = "seen";
 const NEW: &str = "new";
 
@@ -14,6 +16,21 @@ impl Name {
         Self(SEEN.to_owned())
     }
 
+    pub fn parse(text: impl AsRef<[u8]>) -> Result<Self, NotAName> {
+        let text = text.as_ref();
+        let malformed = || NotAName::Malformed(text.into());
+        let name = std::str::from_utf8(text).map_err(|_| malformed())?;
+        let starts_with_a_letter = name.starts_with(|c: char| c.is_ascii_alphabetic());
+        if !starts_with_a_letter || !name.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(malformed());
+        }
+        let name = name.to_ascii_lowercase();
+        if name == NEW {
+            return Err(NotAName::New);
+        }
+        Ok(Self(name))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -22,7 +39,7 @@ impl Name {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NotAName {
     #[error("a sequence's name is a letter followed by letters and digits, not {0:?}")]
-    Malformed(String),
+    Malformed(BString),
     #[error("new is every message not in seen, and cannot name a sequence")]
     New,
 }
@@ -31,15 +48,7 @@ impl FromStr for Name {
     type Err = NotAName;
 
     fn from_str(text: &str) -> Result<Self, NotAName> {
-        let starts_with_a_letter = text.starts_with(|c: char| c.is_ascii_alphabetic());
-        if !starts_with_a_letter || !text.chars().all(|c| c.is_ascii_alphanumeric()) {
-            return Err(NotAName::Malformed(text.to_owned()));
-        }
-        let name = text.to_ascii_lowercase();
-        if name == NEW {
-            return Err(NotAName::New);
-        }
-        Ok(Self(name))
+        Self::parse(text)
     }
 }
 

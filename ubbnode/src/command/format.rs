@@ -7,13 +7,14 @@
 //! for text-based transports (telnet, SSH, radio).
 
 use crate::command;
+use bstr::BString;
 use std::fmt::Write as _;
 use urf_mail::octets;
 
 /// Render a structured command response as plain text.
 pub(crate) trait ResponseFormat {
     /// Produce a plain-text rendering suitable for BBS/terminal transports.
-    fn format(&self) -> String;
+    fn format(&self) -> BString;
 }
 
 /// Format a digipeater path as `" via A,B,C"`, or an empty string if the
@@ -37,7 +38,7 @@ fn format_age(td: jiff::SignedDuration) -> String {
 }
 
 impl ResponseFormat for command::InfoData {
-    fn format(&self) -> String {
+    fn format(&self) -> BString {
         let mut out = urf::netrom::label(&self.node_id, self.alias.as_ref());
         out.push('\n');
         if !self.info_msg.is_empty() {
@@ -45,12 +46,12 @@ impl ResponseFormat for command::InfoData {
             out.push('\n');
         }
         let _ = writeln!(out, "Sessions: {}", self.session_count);
-        out
+        out.into()
     }
 }
 
 impl ResponseFormat for command::UsersData {
-    fn format(&self) -> String {
+    fn format(&self) -> BString {
         let mut out = format!("Sessions: {}\n", self.sessions.len());
         for entry in &self.sessions {
             let on_for = urf::duration::elapsed(
@@ -70,12 +71,12 @@ impl ResponseFormat for command::UsersData {
                 }
             }
         }
-        out
+        out.into()
     }
 }
 
 impl ResponseFormat for [command::LinkedEntry] {
-    fn format(&self) -> String {
+    fn format(&self) -> BString {
         let mut out = String::from("Linked Sessions:\n");
         if self.is_empty() {
             out.push_str("  (none)\n");
@@ -84,12 +85,12 @@ impl ResponseFormat for [command::LinkedEntry] {
                 let _ = writeln!(out, "  {} -> {}", e.caller, e.called);
             }
         }
-        out
+        out.into()
     }
 }
 
 impl ResponseFormat for command::MheardDisplay {
-    fn format(&self) -> String {
+    fn format(&self) -> BString {
         if self.entries.is_empty() {
             return "MHeard: (none)\n".into();
         }
@@ -115,12 +116,12 @@ impl ResponseFormat for command::MheardDisplay {
             out.push_str(&line);
             out.push('\n');
         }
-        out
+        out.into()
     }
 }
 
 impl ResponseFormat for command::MheardExtDisplay {
-    fn format(&self) -> String {
+    fn format(&self) -> BString {
         if self.entries.is_empty() {
             return "MHeard: (none)\n".into();
         }
@@ -154,54 +155,52 @@ impl ResponseFormat for command::MheardExtDisplay {
             out.push_str(&line);
             out.push('\n');
         }
-        out
+        out.into()
     }
 }
 
 impl ResponseFormat for command::StatsData {
-    fn format(&self) -> String {
+    fn format(&self) -> BString {
         let mut out = String::new();
         let sys = &self.system;
         let _ = writeln!(out, "Session age: {}", format_age(sys.session_age));
         let _ = writeln!(out, "Sessions: {}", sys.sessions);
         let _ = writeln!(out, "packetd: {}", self.packetd);
-        out
+        out.into()
     }
 }
 
 impl ResponseFormat for command::WpResult {
-    fn format(&self) -> String {
+    fn format(&self) -> BString {
         match self {
             Self::Summary { record_count } => {
-                format!("WP database: {record_count} records\nUsage: WP <callsign>\n")
+                format!("WP database: {record_count} records\nUsage: WP <callsign>\n").into()
             }
             Self::Found(rec) => {
-                let mut out = format!("WP Record for {}:\n", rec.id);
-                let _ = writeln!(out, "  Type: {}", rec.wp_type);
-                if !rec.name.is_empty() {
-                    let _ = writeln!(out, "  Name: {}", rec.name);
-                }
-                if let Some(homebbs) = &rec.homebbs {
-                    let _ = writeln!(out, "  Home BBS: {}", octets::lossy(homebbs));
-                }
-                if !rec.qth.is_empty() {
-                    let _ = writeln!(out, "  QTH: {}", rec.qth);
-                }
-                if !rec.zip.is_empty() {
-                    let _ = writeln!(out, "  ZIP: {}", rec.zip);
-                }
-                let _ = writeln!(out, "  Seen: {} times", rec.seen_count);
-                out
+                let known = |label: &str, text: &[u8]| {
+                    if text.is_empty() {
+                        BString::default()
+                    } else {
+                        octets::between(&format!("  {label}: "), text, "\n")
+                    }
+                };
+                bstr::concat([
+                    format!("WP Record for {}:\n  Type: {}\n", rec.id, rec.wp_type).into(),
+                    known("Name", rec.name.as_bytes()),
+                    known("Home BBS", rec.homebbs.as_deref().unwrap_or_default()),
+                    known("QTH", rec.qth.as_bytes()),
+                    known("ZIP", rec.zip.as_bytes()),
+                    format!("  Seen: {} times\n", rec.seen_count).into(),
+                ])
+                .into()
             }
-            Self::NotFound { call } => {
-                format!("WP: {call} not found\n")
-            }
+            Self::NotFound { call } => format!("WP: {call} not found\n").into(),
         }
     }
 }
 
 impl ResponseFormat for command::AprsData {
-    fn format(&self) -> String {
+    fn format(&self) -> BString {
         let mut out = format!("APRS: {} stations tracked\n", self.station_count);
         let _ = writeln!(out, "Messages pending: {}", self.messages_pending);
         for st in &self.stations {
@@ -222,12 +221,12 @@ impl ResponseFormat for command::AprsData {
                 st.last_port.as_deref().unwrap_or_default(),
             );
         }
-        out
+        out.into()
     }
 }
 
 impl ResponseFormat for command::DumpData {
-    fn format(&self) -> String {
+    fn format(&self) -> BString {
         let mut out = String::from("=== Node State Dump ===\n");
         let _ = writeln!(out, "Call: {}", urf::netrom::label(&self.node_id, self.alias.as_ref()));
         let _ = writeln!(out, "Sessions: {}", self.session_count);
@@ -242,12 +241,12 @@ impl ResponseFormat for command::DumpData {
             let _ = writeln!(out, "  {} -> {}", s.caller, s.service);
         }
 
-        out
+        out.into()
     }
 }
 
 impl ResponseFormat for command::NodesData {
-    fn format(&self) -> String {
+    fn format(&self) -> BString {
         let mut out = String::from("Nodes:\n");
         if self.nodes.is_empty() {
             out.push_str("  (none)\n");
@@ -258,12 +257,12 @@ impl ResponseFormat for command::NodesData {
             out.push_str(line.concat().trim_end());
             out.push('\n');
         }
-        out
+        out.into()
     }
 }
 
 impl ResponseFormat for command::NodeRoutes {
-    fn format(&self) -> String {
+    fn format(&self) -> BString {
         use urf::netrom::routing::Word;
         let mut out = format!("Routes to {}\n", self.node);
         for (i, route) in self.routes.iter().enumerate() {
@@ -280,12 +279,12 @@ impl ResponseFormat for command::NodeRoutes {
                 route.quality, route.port, route.neighbor
             );
         }
-        out
+        out.into()
     }
 }
 
 impl ResponseFormat for command::LinksData {
-    fn format(&self) -> String {
+    fn format(&self) -> BString {
         let mut out = String::from("Links:\n");
         if self.circuits.is_empty() {
             out.push_str("  (none)\n");
@@ -301,12 +300,12 @@ impl ResponseFormat for command::LinksData {
                 c.circuit, c.remote, c.local, c.protocol
             );
         }
-        out
+        out.into()
     }
 }
 
 impl ResponseFormat for command::RoutesData {
-    fn format(&self) -> String {
+    fn format(&self) -> BString {
         let mut out = String::from("Routes:\n");
         if self.neighbors.is_empty() {
             out.push_str("  (none)\n");
@@ -316,69 +315,66 @@ impl ResponseFormat for command::RoutesData {
             let locked = if n.locked { "!" } else { "" };
             let _ = writeln!(out, "{} {} {} {}{locked}", n.port, n.station, n.quality, entry.nodes);
         }
-        out
+        out.into()
     }
 }
 
 impl ResponseFormat for command::NodeCtext {
-    fn format(&self) -> String {
+    fn format(&self) -> BString {
         match &self.ctext {
-            Some(text) => format!("CTEXT: {text}\n"),
+            Some(text) => format!("CTEXT: {text}\n").into(),
             None => "CTEXT: (not set)\n".into(),
         }
     }
 }
 
 impl ResponseFormat for command::FwdStatData {
-    fn format(&self) -> String {
-        let mut out = String::new();
+    fn format(&self) -> BString {
         let state = if self.enabled { "ON" } else { "OFF" };
-        let _ = writeln!(out, "AutoFWD: {state}");
-        let _ = writeln!(out, "Tracked destinations: {}", self.destinations.len());
-
-        if self.destinations.is_empty() {
-            return out;
+        let tracked = self.destinations.len();
+        let mut out = format!("AutoFWD: {state}\nTracked destinations: {tracked}\n").into_bytes();
+        if !self.destinations.is_empty() {
+            out.push(b'\n');
         }
-
-        out.push('\n');
         for dst in &self.destinations {
-            let _ = write!(out, "Dest: {}", octets::lossy(&dst.dst));
-            if let Some(ref sp) = dst.selected_partner {
-                let _ = write!(out, "  (selected: {sp})");
-            }
-            out.push('\n');
-
-            if dst.partners.is_empty() {
-                out.push_str("  (no partners)\n");
-            } else {
-                out.push_str("  Partner      Avg RTT  Success  Fail  Rate    Hops  Bytes\n");
-                for p in &dst.partners {
-                    let rate = p
-                        .success_rate()
-                        .map_or_else(|| "-".into(), |rate| format!("{:.0}%", rate * 100.0));
-                    let _ = writeln!(
-                        out,
-                        "  {:<12} {:>5}ms  {:>5}    {:>4}  {:>4}  {:>4}  {}",
-                        p.id,
-                        p.avg_rtt.as_millis(),
-                        p.success_count,
-                        p.fail_count,
-                        rate,
-                        p.hops,
-                        p.total_bytes,
-                    );
-                }
-            }
+            let selected = dst.selected_partner.as_ref();
+            let selected = selected.map(|partner| format!("  (selected: {partner})"));
+            let ends = selected.unwrap_or_default() + "\n";
+            out.extend_from_slice(&octets::between("Dest: ", &dst.dst, &ends));
+            out.extend_from_slice(partners(&dst.partners).as_bytes());
         }
-        out
+        out.into()
     }
+}
+
+fn partners(partners: &[messagesd_client::fwd_history::PartnerStats]) -> String {
+    if partners.is_empty() {
+        return "  (no partners)\n".to_owned();
+    }
+    let mut out = String::from("  Partner      Avg RTT  Success  Fail  Rate    Hops  Bytes\n");
+    for p in partners {
+        let rate =
+            p.success_rate().map_or_else(|| "-".into(), |rate| format!("{:.0}%", rate * 100.0));
+        let _ = writeln!(
+            out,
+            "  {:<12} {:>5}ms  {:>5}    {:>4}  {:>4}  {:>4}  {}",
+            p.id,
+            p.avg_rtt.as_millis(),
+            p.success_count,
+            p.fail_count,
+            rate,
+            p.hops,
+            p.total_bytes,
+        );
+    }
+    out
 }
 
 impl<T> ResponseFormat for Vec<T>
 where
     [T]: ResponseFormat,
 {
-    fn format(&self) -> String {
+    fn format(&self) -> BString {
         self.as_slice().format()
     }
 }

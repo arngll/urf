@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use async_trait::async_trait;
+use bstr::{BStr, BString};
 
 use crate::command::stack::CommandStack;
 use crate::session::mode::{Leave, Mode, Next};
@@ -12,8 +13,8 @@ use urf_term::{LINE_TOO_LONG, Tty, Typed};
 #[derive(Debug, PartialEq)]
 pub(crate) enum Response {
     /// Text to send to the user.
-    Output(String),
-    Message(message::Name, String),
+    Output(BString),
+    Message(message::Name, BString),
     /// End the session (BYE / QUIT).
     Disconnect,
     /// Switch to another session mode.
@@ -42,7 +43,7 @@ pub(crate) trait LineUi: Send {
 
     fn prompt(&self, state: &State) -> String;
 
-    async fn process_line(&mut self, line: &str, state: &mut State) -> Vec<Response>;
+    async fn process_line(&mut self, line: &BStr, state: &mut State) -> Vec<Response>;
 
     async fn shown(&mut self, name: &message::Name, state: &State) {
         let _ = (name, state);
@@ -55,7 +56,7 @@ pub(crate) trait LineUi: Send {
     async fn collected(
         &mut self,
         collect: &mut Self::Collect,
-        line: &str,
+        line: &BStr,
         state: &mut State,
     ) -> Collected;
 
@@ -126,7 +127,7 @@ impl<U: LineUi> LineMode<U> {
         &mut self,
         tty: &mut Tty,
         state: &mut State,
-    ) -> Result<String, Option<Leave>> {
+    ) -> Result<BString, Option<Leave>> {
         let mut output = state.output(tty);
         loop {
             let deadline = state.idle_deadline();
@@ -145,7 +146,7 @@ impl<U: LineUi> LineMode<U> {
             match got {
                 Got::Typed(Typed::Line(line)) => {
                     state.touch();
-                    return Ok(String::from_utf8_lossy(&line).into_owned());
+                    return Ok(BString::from(&line[..]));
                 }
                 Got::Typed(Typed::TooLong) => {
                     state.touch();
@@ -181,14 +182,14 @@ impl<U: LineUi> LineMode<U> {
                 tell(state, tty, prompt).await?;
             }
             let line = self.next_line(tty, state).await?;
-            let said = self.ui.process_line(&line, state).await;
+            let said = self.ui.process_line(line.as_ref(), state).await;
             self.say(tty, state, said).await?;
             if let Some(mut collect) = self.ui.to_collect() {
                 let said = self.ui.begin(&collect);
                 self.say(tty, state, said).await?;
                 loop {
                     let line = self.next_line(tty, state).await?;
-                    match self.ui.collected(&mut collect, &line, state).await {
+                    match self.ui.collected(&mut collect, line.as_ref(), state).await {
                         Collected::More => {}
                         Collected::Said(said) => self.say(tty, state, said).await?,
                         Collected::Done(said) => {

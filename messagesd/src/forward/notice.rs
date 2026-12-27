@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::{BString, ByteSlice};
 use urf::station;
 use urf_mail::message::{Destination, Header, Status, Type};
 use urf_mail::octets;
@@ -10,7 +11,7 @@ const CUT: &str = "...";
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Notice {
     pub(super) user: station::Callsign,
-    pub(super) text: String,
+    pub(super) text: BString,
 }
 
 impl Notice {
@@ -20,21 +21,18 @@ impl Notice {
         }
         let Destination::Station { to, .. } = &header.dst else { return None };
         let user = octets::parse::<station::Callsign>(to)?;
-        let said = format!(
-            "*** {bbs}: new message from {}: {}",
-            octets::lossy(&header.from.to_bstring()),
-            octets::lossy(&header.subject)
-        );
-        Some(Self { user, text: format!("\n{}\n", cut(said)) })
+        let from = octets::between("new message from ", header.from.to_bstring(), ": ");
+        let begun = octets::between(&format!("*** {bbs}: "), from, "");
+        let said = bstr::concat([begun.as_bstr(), &header.subject]);
+        Some(Self { user, text: octets::between("\n", cut(said.into()), "\n") })
     }
 }
 
-fn cut(line: String) -> String {
-    if line.chars().count() <= COLUMNS {
+fn cut(line: BString) -> BString {
+    if octets::cut(line.as_bstr(), COLUMNS).len() == line.len() {
         return line;
     }
-    let kept: String = line.chars().take(COLUMNS - CUT.len()).collect();
-    format!("{kept}{CUT}")
+    octets::between("", octets::cut(line.as_bstr(), COLUMNS - CUT.len()), CUT)
 }
 
 #[cfg(test)]

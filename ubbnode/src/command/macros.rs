@@ -11,6 +11,9 @@
 
 use std::collections::BTreeMap;
 
+use bstr::{BStr, BString, ByteSlice};
+use urf_mail::octets;
+
 use super::eval::Expansion;
 use crate::definitions::HelpEntry;
 use crate::definitions::read::{self, Defined, Named};
@@ -23,7 +26,7 @@ use crate::definitions::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Macro {
     pub verb: Command,
-    pub body: Vec<String>,
+    pub body: Vec<BString>,
 }
 
 /// A definition in progress: the signature from the `def` line, and the
@@ -32,7 +35,7 @@ pub(crate) struct Macro {
 pub(crate) struct Definition {
     verb: Command,
     scope: Definitions,
-    body: Vec<String>,
+    body: Vec<BString>,
 }
 
 /// The result of adding a line to a definition.
@@ -43,15 +46,26 @@ pub(crate) enum Step {
 }
 
 /// Why a definition, or a line of one, was refused.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub(crate) struct Error(pub String);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Error(pub BString);
+
+impl From<BString> for Error {
+    fn from(why: BString) -> Self {
+        Self(why)
+    }
+}
+
+impl From<String> for Error {
+    fn from(why: String) -> Self {
+        Self(why.into())
+    }
+}
 
 /// The macros defined in a session.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Macros {
     definitions: Definitions,
-    bodies: BTreeMap<String, Vec<String>>,
+    bodies: BTreeMap<String, Vec<BString>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,19 +80,24 @@ struct Scoped<'a> {
 }
 
 impl Defined for Scoped<'_> {
-    fn named(&self, word: &str) -> Option<Named> {
+    fn named(&self, word: &BStr) -> Option<Named> {
         let inner = self.inner.iter().find(|command| command.answers_to(word));
         inner.cloned().map(Named::Command).or_else(|| self.outer.named(word))
     }
 }
 
+fn ascii(name: &[u8]) -> Result<&str, Error> {
+    let ascii = std::str::from_utf8(name).ok().filter(|name| name.is_ascii());
+    ascii.ok_or_else(|| octets::between("", name, " is not a name in ASCII").into())
+}
+
 /// Split a name at the `*` that marks its least truncation.
 fn named(name: &str) -> Result<(String, usize), Error> {
     if is_special_form(&name.replace('*', "")) {
-        return Err(Error(format!("{name} is a special form")));
+        return Err(format!("{name} is a special form").into());
     }
     crate::definitions::truncated(name)
-        .ok_or_else(|| Error(format!("{name} needs a * at its least truncation")))
+        .ok_or_else(|| format!("{name} needs a * at its least truncation").into())
 }
 
 impl Definition {
@@ -86,10 +105,11 @@ impl Definition {
     /// least truncation marked, then `name:type[=default]` for each
     /// positional parameter and `/name[:type][=default]` for each
     /// qualifier.  A qualifier with no type is a bool.
-    pub(crate) fn start(signature: &str) -> Result<Self, Error> {
-        let mut items = signature.split_whitespace();
+    pub(crate) fn start(signature: impl AsRef<[u8]>) -> Result<Self, Error> {
+        let words = signature.as_ref().split(u8::is_ascii_whitespace);
+        let mut items = words.filter(|word| !word.is_empty());
         let name = items.next().ok_or_else(|| Error("def needs a name".into()))?;
-        let (name, least) = named(name)?;
+        let (name, least) = named(ascii(name)?)?;
         let mut verb = Command {
             bind: name.to_ascii_lowercase(),
             name,
@@ -107,7 +127,7 @@ impl Definition {
         }
         let mut in_scope = parameters(&verb);
         in_scope.push(verb.clone());
-        let scope = Definitions::from_commands(in_scope).map_err(|e| Error(e.to_string()))?;
+        let scope = Definitions::from_commands(in_scope).map_err(|e| e.to_string())?;
         Ok(Self { verb, scope, body: Vec::new() })
     }
 
@@ -120,9 +140,13 @@ impl Definition {
     /// returns what its last line returns.  Any other line is read at once,
     /// looking names up in the parameters and the macro itself before
     /// `outer`.
-    pub(crate) fn line(&mut self, line: &str, outer: &dyn Defined) -> Result<Step, Diagnostic> {
-        let line = line.trim();
-        if line.eq_ignore_ascii_case("end") {
+    pub(crate) fn line(
+        &mut self,
+        line: impl AsRef<[u8]>,
+        outer: &dyn Defined,
+    ) -> Result<Step, Diagnostic> {
+        let line = line.as_ref().trim_ascii();
+        if line.eq_ignore_ascii_case(b"end") {
             let defined = Macro { verb: self.verb.clone(), body: self.body.clone() };
             return Ok(Step::Done(Box::new(defined)));
         }
@@ -131,7 +155,7 @@ impl Definition {
         }
         let form = read::read(line, &Scoped { inner: self.scope.commands(), outer })?;
         self.verb.returns = form.returns();
-        self.body.push(line.to_owned());
+        self.body.push(line.into());
         Ok(Step::More)
     }
 }
@@ -139,26 +163,26 @@ impl Definition {
 /// Add one signature item to `verb`.  `name:type[=default]` is a positional
 /// parameter and `/name[:type][=default]` is a qualifier, which is a bool
 /// if it has no type.
-fn arg(verb: &mut Command, item: &str) -> Result<(), Error> {
-    let (spec, default) = match item.split_once('=') {
-        Some((s, d)) => (s, Some(d.to_owned())),
+fn arg(verb: &mut Command, item: &[u8]) -> Result<(), Error> {
+    let (spec, default) = match item.split_once_str(b"=") {
+        Some((spec, default)) => (spec, Some(BString::from(default))),
         None => (item, None),
     };
+    let spec = ascii(spec)?;
     let (name, ty) = match spec.split_once(':') {
         Some((n, t)) => (n, Some(t)),
         None => (spec, None),
     };
     let ty = match ty {
         None => None,
-        Some(t) => {
-            Some(ValueType::named(t).ok_or_else(|| Error(format!("{name} has no type \"{t}\"")))?)
-        }
+        Some(t) => Some(ValueType::named(t).ok_or_else(|| format!("{name} has no type \"{t}\""))?),
     };
     if let (Some(ty), Some(d)) = (ty, &default)
-        && !d.starts_with('[')
+        && !d.starts_with(b"[")
         && ty.parse(d).is_none()
     {
-        return Err(Error(format!("{name} takes {}, not \"{d}\"", ty.expected())));
+        let takes = format!("{name} takes {}, not \"", ty.expected());
+        return Err(octets::between(&takes, d, "\"").into());
     }
     if let Some(qual) = name.strip_prefix('/') {
         let (qname, least) =
@@ -173,7 +197,7 @@ fn arg(verb: &mut Command, item: &str) -> Result<(), Error> {
             help: None,
         });
     } else {
-        let ty = ty.ok_or_else(|| Error(format!("{name} needs a type")))?;
+        let ty = ty.ok_or_else(|| format!("{name} needs a type"))?;
         verb.params.push(Param {
             name: name.to_owned(),
             ty,
@@ -221,13 +245,13 @@ impl Macros {
             .cloned()
             .collect();
         verbs.push(macro_.verb.clone());
-        self.definitions = Definitions::from_commands(verbs).map_err(|e| Error(e.to_string()))?;
+        self.definitions = Definitions::from_commands(verbs).map_err(|e| e.to_string())?;
         self.bodies.insert(macro_.verb.name.clone(), macro_.body);
         Ok(())
     }
 
     /// The macro that `word` names, if there is one.
-    pub(crate) fn command(&self, word: &str) -> Option<&Command> {
+    pub(crate) fn command(&self, word: impl AsRef<[u8]>) -> Option<&Command> {
         self.definitions.command(word)
     }
 

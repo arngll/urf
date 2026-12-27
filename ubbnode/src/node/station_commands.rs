@@ -13,6 +13,7 @@
 use crate::definitions::Binding;
 use crate::definitions::parsed_once;
 use async_trait::async_trait;
+use bstr::BString;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -62,7 +63,7 @@ pub(crate) enum StationCommands {
     Ports,
     Heard { port: Option<port::Num> },
     HeardSince { clock: Clock, verbose: bool, port: Option<port::Num> },
-    Nodes { node: Option<String> },
+    Nodes { node: Option<BString> },
     Links,
     Routes,
 }
@@ -162,7 +163,7 @@ impl Bound for StationCommands {
             "nodes" => Self::Nodes { node: bound.word_opt("node")? },
             "links" => Self::Links,
             "routes" => Self::Routes,
-            other => return Err(Diagnostic::Unknown(other.to_owned())),
+            other => return Err(Diagnostic::unknown(other)),
         })
     }
 }
@@ -182,7 +183,7 @@ impl Commands for StationCommands {
                 Ok(entries) => {
                     command::MheardDisplay { entries, now: context.clock.now() }.format()
                 }
-                Err(said) => said,
+                Err(said) => said.into(),
             })),
             Self::HeardSince { clock, verbose, port } => {
                 let entries = match heard_on(context, port).await {
@@ -197,21 +198,21 @@ impl Commands for StationCommands {
             }
             Self::Nodes { node } => {
                 Ok(Evaluated::text(match tables(&context.packet, "nodes").await {
-                    Err(why) => why,
+                    Err(why) => why.into(),
                     Ok(tables) => match node {
                         None => commands::cmd_nodes(&tables).format(),
                         Some(name) => commands::cmd_node(&tables, &name)
-                            .map_or_else(|| "Not found\n".to_owned(), |routes| routes.format()),
+                            .map_or_else(|| "Not found\n".into(), |routes| routes.format()),
                     },
                 }))
             }
             Self::Links => Ok(Evaluated::text(match context.packet.status().await {
                 Ok(status) => commands::cmd_links(&status, context.clock.now()).format(),
-                Err(why) => absent("links", &why),
+                Err(why) => absent("links", &why).into(),
             })),
             Self::Routes => Ok(Evaluated::text(match tables(&context.packet, "routes").await {
                 Ok(tables) => commands::cmd_routes(&tables).format(),
-                Err(why) => why,
+                Err(why) => why.into(),
             })),
         }
     }

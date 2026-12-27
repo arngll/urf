@@ -21,6 +21,7 @@ serde.workspace = true
 sha2-11.workspace = true
 strum.workspace = true
 thiserror.workspace = true
+unicode-width.workspace = true
 urf.workspace = true
 winnow.workspace = true
 

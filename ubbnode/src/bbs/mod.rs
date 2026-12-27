@@ -51,6 +51,7 @@ use crate::session::Proven;
 use crate::session::State;
 use crate::session::mode::Next;
 use async_trait::async_trait;
+use bstr::{BStr, BString, ByteSlice};
 use commands::{BbsCommands, BbsContext};
 use urf_forward::fbb::sid;
 use urf_forward::fbb::sid::Offer;
@@ -80,7 +81,7 @@ parsed_once! {
 /// `definitions/ui.kdl`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum BbsUiCommands {
-    Help(Option<String>),
+    Help(Option<BString>),
 }
 
 const SIGNATURES: &[Signature] = &[Signature {
@@ -99,7 +100,7 @@ impl Bound for BbsUiCommands {
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
             "help" => Ok(Self::Help(bound.word_opt("command")?)),
-            other => Err(Diagnostic::Unknown(other.to_owned())),
+            other => Err(Diagnostic::unknown(other)),
         }
     }
 }
@@ -107,7 +108,7 @@ impl Bound for BbsUiCommands {
 pub(crate) struct Composer {
     composition: Composition,
     subject: Option<message::Subject>,
-    lines: Vec<String>,
+    lines: Vec<BString>,
     total: usize,
 }
 
@@ -202,18 +203,18 @@ impl TextUi {
 
     pub(crate) async fn process_line(
         &mut self,
-        line: &str,
+        line: impl AsRef<[u8]>,
         session: &mut crate::session::State,
     ) -> Vec<Response> {
         self.admit_sysop_once_proved(session.proven);
         if self.stack.defining() {
             return self.stack.dispatch(line, session).await;
         }
-        let line = line.trim();
+        let line = line.as_ref().trim_ascii().as_bstr();
         if self.stage == Stage::Offered {
             self.stage = Stage::Serving;
             if let Some(theirs) = sid::parse_sid(line) {
-                log::info!("BBS {}: remote sent SID, entering FBB relay: {line}", session.id);
+                log::info!("BBS {}: remote sent SID, entering FBB relay: {line:?}", session.id);
                 return vec![Response::Transition(Next::FbbRelay {
                     partner: self.partner,
                     theirs,
@@ -230,9 +231,9 @@ impl TextUi {
             Ok(bound) => match BbsUiCommands::bind(&bound.verb.bind, &bound) {
                 Ok(BbsUiCommands::Help(None)) => self.help(),
                 Ok(BbsUiCommands::Help(Some(word))) => vec![Response::Output(
-                    crate::command::stack::help_on(&word, &self.own, &self.stack),
+                    crate::command::stack::help_on(word.as_ref(), &self.own, &self.stack),
                 )],
-                Err(shown) => vec![Response::Output(format!("{shown}\n"))],
+                Err(shown) => vec![Response::Output(shown.line())],
             },
             Err(Diagnostic::Unknown(_)) => {
                 let steps = self.stack.run(line, session).await;
@@ -243,23 +244,22 @@ impl TextUi {
                 }
                 steps.into_iter().flat_map(crate::command::stack::print).collect()
             }
-            Err(shown) => vec![Response::Output(format!("{shown}\n"))],
+            Err(shown) => vec![Response::Output(shown.line())],
         }
     }
 
     fn help(&self) -> Vec<Response> {
         let mut entries = self.own.help();
         entries.extend(self.stack.help_entries());
-        vec![Response::Output(crate::command::stack::format_help(&entries))]
+        vec![Response::Output(crate::command::stack::format_help(&entries).into())]
     }
 
     pub(crate) async fn store_message(
         &mut self,
         composition: &Composition,
         subject: impl Into<message::Subject>,
-        body: &str,
+        body: impl Into<bytes::Bytes>,
     ) -> Vec<Response> {
-        let body = body.to_owned();
         match self.bbs.store(composition.kind, composition.dst.clone(), subject, body).await {
             Ok(result) => vec![Response::Output(format::format_send_result(&result))],
             Err(e) => {
@@ -290,7 +290,7 @@ impl LineUi for TextUi {
         Self::prompt(self)
     }
 
-    async fn process_line(&mut self, line: &str, state: &mut State) -> Vec<Response> {
+    async fn process_line(&mut self, line: &BStr, state: &mut State) -> Vec<Response> {
         Self::process_line(self, line, state).await
     }
 
@@ -310,11 +310,11 @@ impl LineUi for TextUi {
     async fn collected(
         &mut self,
         composer: &mut Composer,
-        line: &str,
+        line: &BStr,
         _state: &mut State,
     ) -> Collected {
         let Some(subject) = &composer.subject else {
-            let subject = line.trim();
+            let subject = line.trim_ascii();
             if subject.is_empty() {
                 return Collected::Said(vec![
                     Response::Output("Subject cannot be empty\n".into()),
@@ -324,15 +324,14 @@ impl LineUi for TextUi {
             composer.subject = Some(subject.into());
             return Collected::Said(vec![Response::Output(BODY_PROMPT.into())]);
         };
-        let trimmed = line.trim();
-        let upper = trimmed.to_ascii_uppercase();
-        if upper == "/EX" || trimmed == "\x1A" {
-            let body = composer.lines.join("\n");
+        let trimmed = line.trim_ascii();
+        if trimmed.eq_ignore_ascii_case(b"/EX") || trimmed == b"\x1A" {
+            let body = bstr::join("\n", &composer.lines);
             return Collected::Done(
-                self.store_message(&composer.composition, subject.clone(), &body).await,
+                self.store_message(&composer.composition, subject.clone(), body).await,
             );
         }
-        if upper == "/ABORT" {
+        if trimmed.eq_ignore_ascii_case(b"/ABORT") {
             return Collected::Done(vec![Response::Output("Message aborted.\n".into())]);
         }
         composer.total += line.len() + 1;

@@ -312,3 +312,14 @@ async fn a_report_of_an_empty_station_says_that_nothing_waits() {
         )
         .await;
 }
+
+#[tokio::test]
+async fn a_line_with_a_control_character_is_refused_and_shown_with_the_character_escaped() {
+    let t = with_one().await;
+    let mut w1aw = Session::handler(&t, "W1AW");
+    let typed = b"DELIVERED 19147/1 to\x1bJ\xD6RG";
+    assert_eq!(
+        say_in(&mut w1aw.ui, &mut w1aw.state, typed).await,
+        said(b"*** DELIVERED: line takes one line of text, not \"to\\x1bJ\xD6RG\"\n")
+    );
+}

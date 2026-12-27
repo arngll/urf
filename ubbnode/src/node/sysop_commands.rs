@@ -27,6 +27,8 @@ use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
 use crate::session::State;
 use async_trait::async_trait;
+use bstr::BString;
+use urf_mail::octets;
 
 /// The definitions of the sysop's commands.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
@@ -52,7 +54,7 @@ pub(crate) enum SysopCommands {
     /// Send text to a session, numbered as in USERS.
     Say {
         which: usize,
-        text: String,
+        text: BString,
     },
     Maintenance,
     ForwardStats,
@@ -88,7 +90,7 @@ impl Bound for SysopCommands {
                 which: usize::try_from(bound.int("session")?).unwrap_or(0),
                 text: bound.text("text")?,
             }),
-            other => Err(Diagnostic::Unknown(other.to_owned())),
+            other => Err(Diagnostic::unknown(other)),
         }
     }
 }
@@ -115,7 +117,7 @@ impl Commands for SysopCommands {
             Self::ForwardStats => Ok(Evaluated::text(if context.config.mail().is_some() {
                 crate::commands::cmd_fwdstat(&context.config, &context.hadr).await.format()
             } else {
-                format!("{}\n", crate::command::error::MailDisabled)
+                format!("{}\n", crate::command::error::MailDisabled).into()
             })),
             Self::Say { which, text: said } => {
                 let listed = match context.sessions.list().await {
@@ -129,7 +131,9 @@ impl Commands for SysopCommands {
                 // The notice is on a line of its own, so that it does not
                 // land in the middle of what the user is typing, and names
                 // the station, so that they know who is talking to them.
-                let notice = format!("\n*** {}: {said}\n", context.config.station.id);
+                let notice =
+                    octets::between(&format!("\n*** {}: ", context.config.station.id), said, "\n");
+                let notice = octets::lossy(&notice);
                 Ok(Evaluated::text(match context.sessions.tell(session.number, &notice).await {
                     Ok(()) => format!("Told {user}.\n"),
                     Err(e) => format!("*** SEND: {user}: {e}\n"),

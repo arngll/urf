@@ -28,7 +28,7 @@ urf-mail.workspace = true
 urf-term.workspace = true
 userd-client.workspace = true
 messagesd-client.workspace = true
-unicode-width.workspace = true
+bstr.workspace = true
 winnow.workspace = true
 
 [target.'cfg(ubbnode_loom)'.dependencies]

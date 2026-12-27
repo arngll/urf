@@ -425,7 +425,11 @@ commands itself.
 A line goes through the three steps of a classic REPL.
 
 **Read** parses the whole line, brackets included, into a tree, and does
-nothing else.  The pieces of a line are separated by whitespace:
+nothing else.  A line is octets, and what they stand for beyond ASCII is
+not known ([octets](/docs/design/octets.md)): the names of commands and
+qualifiers are ASCII, and a word, a string literal and a `text` parameter
+are the octets that were typed.  The pieces of a line are separated by
+ASCII white space:
 
 - `[` and `]` nest a call.  `[[` at the start of a piece opens two
   calls, as in the computed form below.

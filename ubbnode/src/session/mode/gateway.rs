@@ -56,9 +56,7 @@ impl GatewayMode {
                     match line {
                         Ok(Typed::Line(line)) => {
                             state.touch();
-                            let text = String::from_utf8_lossy(&line);
-                            let trimmed = text.trim();
-                            if super::is_bye(trimmed) {
+                            if super::is_bye(&line) {
                                 log::debug!("gateway relay: user /B → back");
                                 return Some(Leave::Back);
                             }

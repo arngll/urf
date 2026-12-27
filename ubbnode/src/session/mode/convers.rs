@@ -13,6 +13,7 @@ use chatd_client::conference::{
 };
 use chatd_client::convers::{Channel, Name, REVISION};
 use urf::station;
+use urf_mail::octets;
 use urf_term::Tty;
 
 use super::relay::{self, Attached, Relay, Then};
@@ -85,28 +86,31 @@ impl Bound for ConversCommands {
     }
 
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
-        let text = |name| bound.text_opt(name).map(Option::unwrap_or_default);
+        let text = |name| bound.text_opt(name).map(|text| octets::lossy(&text.unwrap_or_default()));
         Ok(match operation {
             "bye" => Self::Bye,
-            "channel" => Self::Channel(bound.word_opt("which")?),
+            "channel" => Self::Channel(bound.word_opt("which")?.map(|which| octets::lossy(&which))),
             "help" => Self::Help,
             "invite" => Self::Invite {
                 who: addressee(operation, bound)?,
                 channel: bound.int_opt_as("channel")?.map(Channel),
             },
-            "msg" => Self::Message { who: addressee(operation, bound)?, text: bound.text("text")? },
+            "msg" => Self::Message {
+                who: addressee(operation, bound)?,
+                text: octets::lossy(&bound.text("text")?),
+            },
             "name" => Self::Name(Name::parse(&text("name")?)),
             "personal" => Self::Personal(text("text")?),
             "version" => Self::Version,
             "who" => Self::Who,
-            other => return Err(Diagnostic::Unknown(other.to_owned())),
+            other => return Err(Diagnostic::unknown(other)),
         })
     }
 }
 
 fn addressee(verb: &str, bound: &Invocation<'_>) -> Result<Name, Diagnostic> {
     let got = bound.word("who")?;
-    Name::parse(&got).ok_or_else(|| Diagnostic::BadValue {
+    Name::parse(&octets::lossy(&got)).ok_or_else(|| Diagnostic::BadValue {
         verb: verb.to_owned(),
         place: "who".to_owned(),
         expected: "a name".to_owned(),
@@ -391,7 +395,7 @@ impl Relay for ConversMode {
         };
         let command = match command(typed) {
             Ok(command) => command,
-            Err(shown) => return Then::Show(Some(format!("{shown}\n"))),
+            Err(shown) => return Then::Show(Some(octets::lossy(&shown.line()))),
         };
         let named = !self.attributes.name.is_empty();
         if !named

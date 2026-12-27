@@ -9,14 +9,14 @@
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::fmt::Write as _;
 
+use bstr::{BStr, BString};
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use read::{Defined, Named};
 use urf::station;
-use urf_mail::message;
+use urf_mail::{message, octets};
 
 pub(crate) mod bind;
 pub(crate) mod listing;
@@ -52,8 +52,8 @@ pub(crate) struct DateSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Value {
     Int(i64),
-    Word(String),
-    Text(String),
+    Word(BString),
+    Text(BString),
     Station(station::Id),
     Date(DateSpec),
     MsgList(message::Selection),
@@ -66,12 +66,12 @@ pub(crate) enum Value {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Part {
-    pub text: String,
+    pub text: BString,
     pub message: Option<message::Name>,
 }
 
-impl From<String> for Part {
-    fn from(text: String) -> Self {
+impl From<BString> for Part {
+    fn from(text: BString) -> Self {
         Self { text, message: None }
     }
 }
@@ -90,7 +90,7 @@ pub(crate) struct Check {
 pub(crate) struct Param {
     pub name: String,
     pub ty: ValueType,
-    pub default: Option<String>,
+    pub default: Option<BString>,
     pub min: usize,
     pub max: usize,
     pub check: Check,
@@ -105,10 +105,10 @@ pub(crate) struct Spcval {
 }
 
 impl Param {
-    pub(crate) fn stands_for(&self, word: &str) -> Option<&str> {
+    pub(crate) fn stands_for(&self, word: &BStr) -> Option<&str> {
         self.spcvals
             .iter()
-            .find(|spcval| spcval.word.eq_ignore_ascii_case(word))
+            .find(|spcval| spcval.word.as_bytes().eq_ignore_ascii_case(word))
             .map(|spcval| spcval.stands_for.as_str())
     }
 }
@@ -120,7 +120,7 @@ pub(crate) struct Qual {
     pub name: String,
     pub least: usize,
     pub ty: ValueType,
-    pub default: Option<String>,
+    pub default: Option<BString>,
     pub check: Check,
     pub optional: bool,
     pub help: Option<String>,
@@ -242,14 +242,14 @@ impl Invocation<'_> {
         }
     }
 
-    pub(crate) fn word(&self, name: &str) -> Result<String, Diagnostic> {
+    pub(crate) fn word(&self, name: &str) -> Result<BString, Diagnostic> {
         match self.required(name)? {
             Value::Word(w) => Ok(w.clone()),
             other => Err(self.mistyped(name, ValueType::Word, other)),
         }
     }
 
-    pub(crate) fn word_opt(&self, name: &str) -> Result<Option<String>, Diagnostic> {
+    pub(crate) fn word_opt(&self, name: &str) -> Result<Option<BString>, Diagnostic> {
         match self.param(name)? {
             None => Ok(None),
             Some(Value::Word(w)) => Ok(Some(w.clone())),
@@ -257,14 +257,14 @@ impl Invocation<'_> {
         }
     }
 
-    pub(crate) fn text(&self, name: &str) -> Result<String, Diagnostic> {
+    pub(crate) fn text(&self, name: &str) -> Result<BString, Diagnostic> {
         match self.required(name)? {
             Value::Text(t) => Ok(t.clone()),
             other => Err(self.mistyped(name, ValueType::Text, other)),
         }
     }
 
-    pub(crate) fn text_opt(&self, name: &str) -> Result<Option<String>, Diagnostic> {
+    pub(crate) fn text_opt(&self, name: &str) -> Result<Option<BString>, Diagnostic> {
         match self.param(name)? {
             None => Ok(None),
             Some(Value::Text(t)) => Ok(Some(t.clone())),
@@ -339,7 +339,7 @@ impl Invocation<'_> {
                 expected: declared
                     .and_then(|p| p.check.expected())
                     .unwrap_or_else(|| ValueType::Int.expected().to_owned()),
-                got: n.to_string(),
+                got: n.to_string().into(),
             }
         })
     }
@@ -347,7 +347,7 @@ impl Invocation<'_> {
     fn undeclared(&self, name: &str) -> Diagnostic {
         Diagnostic::Malformed {
             verb: self.verb.name.clone(),
-            what: format!("its operation reads {name}, which it does not declare"),
+            what: format!("its operation reads {name}, which it does not declare").into(),
         }
     }
 
@@ -356,7 +356,7 @@ impl Invocation<'_> {
             verb: self.verb.name.clone(),
             place: name.to_owned(),
             expected: ty.expected().to_owned(),
-            got: got.to_string(),
+            got: got.to_bstring(),
         }
     }
 }
@@ -422,11 +422,11 @@ impl<C> std::ops::Deref for Binding<C> {
 /// The error shown to the user for a line that could not be evaluated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Diagnostic {
-    Unknown(String),
+    Unknown(BString),
     Usage(String),
-    BadValue { verb: String, place: String, expected: String, got: String },
+    BadValue { verb: String, place: String, expected: String, got: BString },
     Exclusive { verb: String, quals: Vec<String> },
-    Malformed { verb: String, what: String },
+    Malformed { verb: String, what: BString },
     TooManyCalls { limit: usize },
     Stopped { verb: String, lines: usize },
     Partway { done: Box<Value>, why: Box<Diagnostic> },
@@ -434,7 +434,7 @@ pub(crate) enum Diagnostic {
 
 impl Diagnostic {
     pub(crate) fn unknown(operation: &str) -> Self {
-        Self::Unknown(operation.to_owned())
+        Self::Unknown(operation.into())
     }
 
     pub(crate) fn after(self, done: Option<Value>) -> Self {
@@ -443,50 +443,56 @@ impl Diagnostic {
             None => self,
         }
     }
-}
 
-impl fmt::Display for Diagnostic {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    pub(crate) fn to_bstring(&self) -> BString {
         match self {
-            Self::Unknown(word) => write!(f, "*** Unknown command: {word}"),
-            Self::Usage(usage) => write!(f, "*** Usage: {usage}"),
+            Self::Unknown(word) => octets::between("*** Unknown command: ", word, ""),
+            Self::Usage(usage) => format!("*** Usage: {usage}").into(),
             Self::BadValue { verb, place, expected, got } => {
-                write!(f, "*** {verb}: {place} takes {expected}, not \"{got}\"")
+                octets::between(&format!("*** {verb}: {place} takes {expected}, not \""), got, "\"")
             }
             Self::Exclusive { verb, quals } => {
                 let named: Vec<String> = quals.iter().map(|q| format!("/{q}")).collect();
-                write!(f, "*** {verb}: only one of {}", named.join(", "))
+                format!("*** {verb}: only one of {}", named.join(", ")).into()
             }
-            Self::Malformed { verb, what } => write!(f, "*** {verb}: {what}"),
-            Self::TooManyCalls { limit } => write!(f, "*** Stopped reading after {limit} calls"),
-            Self::Stopped { verb, lines } => write!(f, "*** {verb} stopped after {lines} lines"),
-            Self::Partway { done, why } => write!(f, "{done}{why}"),
+            Self::Malformed { verb, what } => octets::between(&format!("*** {verb}: "), what, ""),
+            Self::TooManyCalls { limit } => {
+                format!("*** Stopped reading after {limit} calls").into()
+            }
+            Self::Stopped { verb, lines } => {
+                format!("*** {verb} stopped after {lines} lines").into()
+            }
+            Self::Partway { done, why } => {
+                bstr::concat([done.to_bstring(), why.to_bstring()]).into()
+            }
         }
     }
-}
 
-impl fmt::Display for Value {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Int(n) => write!(f, "{n}"),
-            Self::Word(s) | Self::Text(s) => f.write_str(s),
-            Self::MsgList(selection) => write!(f, "{selection}"),
-            Self::Numbers(numbers) => write!(f, "{numbers}"),
-            Self::Area(area) => write!(f, "{area}"),
-            Self::Station(id) => write!(f, "{id}"),
-            Self::Date(DateSpec { year: Some(y), month, day }) => {
-                write!(f, "{y:04}{month:02}{day:02}")
-            }
-            Self::Date(DateSpec { year: None, month, day }) => write!(f, "{month:02}{day:02}"),
-            Self::Bool(true) => f.write_str("yes"),
-            Self::Bool(false) => f.write_str("no"),
-            Self::Command(name) => f.write_str(name),
-            Self::Parts(parts) => parts.iter().try_for_each(|part| f.write_str(&part.text)),
-        }
+    pub(crate) fn line(&self) -> BString {
+        octets::between("", self.to_bstring(), "\n")
     }
 }
 
 impl Value {
+    pub(crate) fn to_bstring(&self) -> BString {
+        match self {
+            Self::Int(n) => n.to_string().into(),
+            Self::Word(text) | Self::Text(text) => text.clone(),
+            Self::MsgList(selection) => selection.to_bstring(),
+            Self::Numbers(numbers) => numbers.to_bstring(),
+            Self::Area(area) => area.to_bstring(),
+            Self::Station(id) => id.to_string().into(),
+            Self::Date(DateSpec { year: Some(y), month, day }) => {
+                format!("{y:04}{month:02}{day:02}").into()
+            }
+            Self::Date(DateSpec { year: None, month, day }) => format!("{month:02}{day:02}").into(),
+            Self::Bool(true) => "yes".into(),
+            Self::Bool(false) => "no".into(),
+            Self::Command(name) => name.as_str().into(),
+            Self::Parts(parts) => bstr::concat(parts.iter().map(|part| &part.text)).into(),
+        }
+    }
+
     /// The type this value is.
     pub(crate) fn ty(&self) -> ValueType {
         match self {
@@ -522,7 +528,7 @@ impl Value {
             Self::Numbers(numbers) => {
                 Self::MsgList(message::Selection::Numbered(vec![numbers.placed(current, user)]))
             }
-            Self::Parts(_) => Self::Text(self.to_string()),
+            Self::Parts(_) => Self::Text(self.to_bstring()),
             value => value,
         }
     }
@@ -572,24 +578,25 @@ impl ValueType {
         }
     }
 
-    pub(crate) fn parse(self, text: &str) -> Option<Value> {
+    pub(crate) fn parse(self, text: impl AsRef<[u8]>) -> Option<Value> {
+        let text = text.as_ref();
         Some(match self {
-            Self::Int => Value::Int(text.parse().ok()?),
-            Self::Word => Value::Word(text.to_owned()),
-            Self::Text => Value::Text(text.to_owned()),
-            Self::Station => Value::Station(text.parse::<station::Id>().ok()?),
-            Self::Date => Value::Date(date(text)?),
-            Self::MsgList => match text.strip_prefix('#') {
-                Some(serial) => Value::MsgList(message::Selection::Serial(serial.parse().ok()?)),
-                None => Value::Numbers(text.parse().ok()?),
+            Self::Int => Value::Int(octets::parse(text)?),
+            Self::Word => Value::Word(text.into()),
+            Self::Text => Value::Text(text.into()),
+            Self::Station => Value::Station(octets::parse(text)?),
+            Self::Date => Value::Date(date(std::str::from_utf8(text).ok()?)?),
+            Self::MsgList => match text.strip_prefix(b"#") {
+                Some(serial) => Value::MsgList(message::Selection::Serial(octets::parse(serial)?)),
+                None => Value::Numbers(message::Numbers::parse(text).ok()?),
             },
-            Self::Area => Value::Area(text.parse().ok()?),
-            Self::Bool => Value::Bool(match text.to_ascii_lowercase().as_str() {
-                "yes" | "true" | "on" => true,
-                "no" | "false" | "off" => false,
+            Self::Area => Value::Area(message::TypedArea::parse(text).ok()?),
+            Self::Bool => Value::Bool(match &text.to_ascii_lowercase()[..] {
+                b"yes" | b"true" | b"on" => true,
+                b"no" | b"false" | b"off" => false,
                 _ => return None,
             }),
-            Self::Command => Value::Command(text.to_ascii_uppercase()),
+            Self::Command => Value::Command(octets::parse::<String>(text)?.to_ascii_uppercase()),
         })
     }
 }
@@ -612,7 +619,8 @@ impl Check {
         match value {
             Value::Int(n) => self.range.is_none_or(|(lo, hi)| (lo..=hi).contains(n)),
             Value::Word(w) => {
-                self.values.is_empty() || self.values.iter().any(|v| v.eq_ignore_ascii_case(w))
+                self.values.is_empty()
+                    || self.values.iter().any(|v| v.as_bytes().eq_ignore_ascii_case(w))
             }
             _ => true,
         }
@@ -646,13 +654,10 @@ pub(crate) fn truncated(name: &str) -> Option<(String, usize)> {
 }
 
 /// Whether `word` is `name` or an accepted truncation of it.
-fn answers(name: &str, least: usize, word: &str) -> bool {
+fn answers(name: &str, least: usize, word: &[u8]) -> bool {
     word.len() >= least
         && word.len() <= name.len()
-        && name
-            .as_bytes()
-            .get(..word.len())
-            .is_some_and(|head| head.eq_ignore_ascii_case(word.as_bytes()))
+        && name.as_bytes().get(..word.len()).is_some_and(|head| head.eq_ignore_ascii_case(word))
 }
 
 /// The name with the part that may be left off in brackets: `L[IST]`.
@@ -680,13 +685,13 @@ fn string_prop(node: &KdlNode, key: &str) -> Option<String> {
     node.get(key).and_then(KdlValue::as_string).map(str::to_owned)
 }
 
-fn default_prop(node: &KdlNode) -> Option<String> {
+fn default_prop(node: &KdlNode) -> Option<BString> {
     match node.get("default")? {
-        KdlValue::String(s) => Some(s.clone()),
-        KdlValue::Bool(true) => Some("yes".to_owned()),
-        KdlValue::Bool(false) => Some("no".to_owned()),
+        KdlValue::String(s) => Some(s.as_str().into()),
+        KdlValue::Bool(true) => Some("yes".into()),
+        KdlValue::Bool(false) => Some("no".into()),
         KdlValue::Null => None,
-        other => Some(other.to_string()),
+        other => Some(other.to_string().into()),
     }
 }
 
@@ -756,8 +761,8 @@ fn check_of(node: &KdlNode, command: &str, what: &str) -> Result<Check, Error> {
 impl Command {
     /// Whether `word` is this command's name or an accepted truncation of
     /// it.
-    pub(crate) fn answers_to(&self, word: &str) -> bool {
-        answers(&self.name, self.least, word)
+    pub(crate) fn answers_to(&self, word: impl AsRef<[u8]>) -> bool {
+        answers(&self.name, self.least, word.as_ref())
     }
 
     /// The name with the part that may be left off in brackets: `L[IST]`.
@@ -954,8 +959,8 @@ impl Qual {
         bracketed(&self.name, self.least)
     }
 
-    pub(crate) fn answers_to(&self, word: &str) -> bool {
-        answers(&self.name, self.least, word)
+    pub(crate) fn answers_to(&self, word: impl AsRef<[u8]>) -> bool {
+        answers(&self.name, self.least, word.as_ref())
     }
 }
 
@@ -1133,11 +1138,8 @@ impl Definitions {
     }
 
     /// What `word` abbreviates, when it is an abbreviation.
-    pub(crate) fn abbrev(&self, word: &str) -> Option<&str> {
-        self.abbrevs
-            .iter()
-            .find(|a| a.name.eq_ignore_ascii_case(word))
-            .map(|a| a.expansion.as_str())
+    pub(crate) fn abbrev(&self, word: impl AsRef<[u8]>) -> Option<&Abbrev> {
+        self.abbrevs.iter().find(|a| a.name.as_bytes().eq_ignore_ascii_case(word.as_ref()))
     }
 
     pub(crate) fn commands(&self) -> &[Command] {
@@ -1151,13 +1153,14 @@ impl Definitions {
     }
 
     /// The command that `word` names, in full or truncated.
-    pub(crate) fn command(&self, word: &str) -> Option<&Command> {
+    pub(crate) fn command(&self, word: impl AsRef<[u8]>) -> Option<&Command> {
+        let word = word.as_ref();
         self.commands.iter().find(|c| c.answers_to(word))
     }
 
     /// Read `line` against these commands, accepting only literal values.
     /// A nested call is an error, because evaluating it needs the stack.
-    pub(crate) fn resolve(&self, line: &str) -> Result<Invocation<'_>, Diagnostic> {
+    pub(crate) fn resolve(&self, line: impl AsRef<[u8]>) -> Result<Invocation<'_>, Diagnostic> {
         use read::{Arg, Form, read};
         let call = match read(line, self)? {
             Form::Call(call) => call,
@@ -1176,7 +1179,8 @@ impl Definitions {
                 what: format!(
                     "[{}] needs the stack to be worth anything",
                     form.name().to_ascii_lowercase()
-                ),
+                )
+                .into(),
             }),
         };
         let params = call.params.into_iter().map(only).collect::<Result<Vec<_>, _>>()?;
@@ -1227,9 +1231,10 @@ impl Abbrev {
 }
 
 impl Defined for Definitions {
-    fn named(&self, word: &str) -> Option<Named> {
+    fn named(&self, word: &BStr) -> Option<Named> {
         Self::abbrev(self, word)
-            .map(|a| Named::Abbrev(a.to_owned()))
+            .cloned()
+            .map(Named::Abbrev)
             .or_else(|| Self::command(self, word).cloned().map(Named::Command))
     }
 }

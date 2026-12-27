@@ -13,6 +13,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use bstr::{BStr, BString, ByteSlice};
 use tokio::sync::broadcast;
 
 use crate::command::line::Aside;
@@ -23,6 +24,7 @@ use crate::session::Proven;
 use crate::session::State;
 use urf::monitor::wire::Event;
 use urf::station;
+use urf_mail::octets;
 use userd_client::auth::{FailedLogins, Roles};
 use userd_client::{delay_refusal, unless_answered};
 
@@ -39,8 +41,8 @@ crate::definitions::parsed_once! {
 /// `definitions/ui.kdl`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum UiCommands {
-    Help(Option<String>),
-    Names(Option<String>),
+    Help(Option<BString>),
+    Names(Option<BString>),
     Password,
 }
 
@@ -67,7 +69,7 @@ impl crate::definitions::bind::Bound for UiCommands {
             "help" => Ok(Self::Help(bound.word_opt("command")?)),
             "names" => Ok(Self::Names(bound.word_opt("command")?)),
             "password" => Ok(Self::Password),
-            other => Err(crate::definitions::Diagnostic::Unknown(other.to_owned())),
+            other => Err(crate::definitions::Diagnostic::unknown(other)),
         }
     }
 }
@@ -92,7 +94,7 @@ impl Asked {
 async fn refuse(session: &mut State, refusal: &str) -> Vec<Response> {
     let next = delay_refusal(&mut session.failed_logins).await;
     session.touch();
-    let mut said = vec![Response::Output(refusal.to_owned())];
+    let mut said = vec![Response::Output(refusal.into())];
     if next.is_break() {
         said.push(Response::Disconnect);
     }
@@ -147,16 +149,20 @@ impl TextUi {
     ///
     /// The commands that change only this session (LISTEN, PACLEN,
     /// IDLETIME) modify `session` directly.
-    pub(crate) async fn process_line(&mut self, line: &str, session: &mut State) -> Vec<Response> {
+    pub(crate) async fn process_line(
+        &mut self,
+        line: impl AsRef<[u8]>,
+        session: &mut State,
+    ) -> Vec<Response> {
         if self.stack.defining() {
             return self.stack.dispatch(line, session).await;
         }
-        self.dispatch_normal(line, session).await
+        self.dispatch_normal(line.as_ref(), session).await
     }
 
     pub(crate) async fn proving(
         &mut self,
-        line: &str,
+        line: &BStr,
         session: &mut State,
         asked: &Asked,
     ) -> Vec<Response> {
@@ -167,8 +173,8 @@ impl TextUi {
     }
 
     /// Dispatch a line when no macro is being defined.
-    async fn dispatch_normal(&mut self, line: &str, session: &mut State) -> Vec<Response> {
-        let trimmed = line.trim();
+    async fn dispatch_normal(&mut self, line: &[u8], session: &mut State) -> Vec<Response> {
+        let trimmed = line.trim_ascii();
         if trimmed.is_empty() {
             return Vec::new();
         }
@@ -183,15 +189,16 @@ impl TextUi {
                 Ok(UiCommands::Help(None)) => return self.format_help(),
                 Ok(UiCommands::Names(None)) => return self.format_names(),
                 Ok(UiCommands::Help(Some(word)) | UiCommands::Names(Some(word))) => {
-                    let said = crate::command::stack::help_on(&word, &self.own, &self.stack);
+                    let said =
+                        crate::command::stack::help_on(word.as_ref(), &self.own, &self.stack);
                     return vec![Response::Output(said)];
                 }
                 Err(shown) => {
-                    return vec![Response::Output(format!("{shown}\n"))];
+                    return vec![Response::Output(shown.line())];
                 }
             },
             Err(crate::definitions::Diagnostic::Unknown(_)) => {}
-            Err(shown) => return vec![Response::Output(format!("{shown}\n"))],
+            Err(shown) => return vec![Response::Output(shown.line())],
         }
 
         self.stack.dispatch(trimmed, session).await
@@ -202,7 +209,7 @@ impl TextUi {
         let mut entries = self.own.help();
         entries.extend(self.stack.help_entries());
         let text = crate::command::stack::format_help(&entries);
-        vec![Response::Output(text)]
+        vec![Response::Output(text.into())]
     }
 
     fn format_names(&self) -> Vec<Response> {
@@ -210,7 +217,7 @@ impl TextUi {
         names.extend(
             self.own.commands().iter().filter(|c| c.bind != "names").map(|c| c.name.clone()),
         );
-        vec![Response::Output(crate::command::stack::format_names(names))]
+        vec![Response::Output(crate::command::stack::format_names(names).into())]
     }
 
     /// Handle the PASSWORD command, with which the caller proves who they
@@ -219,8 +226,10 @@ impl TextUi {
         let id = session.id;
         let asked = match unless_answered(id, Asked::of(&self.auth, id.operator())).await {
             Ok(Some(asked)) => asked,
-            Ok(None) => return vec![Response::Output(format!("{id} has nothing to prove with\n"))],
-            Err(unanswered) => return vec![Response::Output(format!("{unanswered}\n"))],
+            Ok(None) => {
+                return vec![Response::Output(format!("{id} has nothing to prove with\n").into())];
+            }
+            Err(unanswered) => return vec![Response::Output(format!("{unanswered}\n").into())],
         };
         let line = match &asked {
             Asked::Code => "TOTP\n".to_owned(),
@@ -229,7 +238,7 @@ impl TextUi {
             }
         };
         self.collect = Some(asked);
-        vec![Response::Output(line)]
+        vec![Response::Output(line.into())]
     }
 
     pub(crate) fn admit_sysop(&mut self) {
@@ -250,13 +259,13 @@ impl TextUi {
     /// Check the caller's answer to the SRP challenge.
     async fn verify_proof(
         &mut self,
-        line: &str,
+        line: &BStr,
         session: &mut State,
         token: userd_client::auth::Token,
     ) -> Vec<Response> {
         let offered = line
-            .trim()
-            .split_once(' ')
+            .trim_ascii()
+            .split_once_str(b" ")
             .and_then(|(a_pub, m1)| Some((hex::decode(a_pub).ok()?, hex::decode(m1).ok()?)));
         let proven = match offered {
             Some((a_pub, m1)) => {
@@ -264,7 +273,7 @@ impl TextUi {
                 match unless_answered(session.id, checked).await {
                     Ok(proven) => proven,
                     Err(unanswered) => {
-                        return vec![Response::Output(format!("{unanswered}\n"))];
+                        return vec![Response::Output(format!("{unanswered}\n").into())];
                     }
                 }
             }
@@ -277,15 +286,15 @@ impl TextUi {
         self.admit(session, accepted, proven.roles)
     }
 
-    async fn verify_code(&mut self, line: &str, session: &mut State) -> Vec<Response> {
-        let Ok(code) = line.trim().parse() else {
+    async fn verify_code(&mut self, line: &BStr, session: &mut State) -> Vec<Response> {
+        let Some(code) = octets::parse(line.trim_ascii()) else {
             return refuse(session, "TOTP FAIL\n").await;
         };
         let checked = self.auth.check_code(session.id.operator(), code);
         match unless_answered(session.id, checked).await {
             Ok(Some(login)) => self.admit(session, "TOTP OK\n".into(), login.roles),
             Ok(None) => refuse(session, "TOTP FAIL\n").await,
-            Err(unanswered) => vec![Response::Output(format!("{unanswered}\n"))],
+            Err(unanswered) => vec![Response::Output(format!("{unanswered}\n").into())],
         }
     }
 
@@ -293,7 +302,7 @@ impl TextUi {
     /// the front of the command stack, so that the sysop's commands are
     /// only available after authentication.
     fn admit(&mut self, session: &mut State, accepted: String, roles: Roles) -> Vec<Response> {
-        let mut said = vec![Response::Output(accepted)];
+        let mut said = vec![Response::Output(accepted.into())];
         session.failed_logins = FailedLogins::default();
         let admitted = session.proven.sysop();
         session.proven = Proven::Callsign(roles);
@@ -338,7 +347,7 @@ impl LineUi for TextUi {
         state.prompt()
     }
 
-    async fn process_line(&mut self, line: &str, state: &mut State) -> Vec<Response> {
+    async fn process_line(&mut self, line: &BStr, state: &mut State) -> Vec<Response> {
         Self::process_line(self, line, state).await
     }
 
@@ -353,7 +362,7 @@ impl LineUi for TextUi {
     async fn collected(
         &mut self,
         asked: &mut Self::Collect,
-        line: &str,
+        line: &BStr,
         state: &mut State,
     ) -> Collected {
         Collected::Done(self.proving(line, state, asked).await)

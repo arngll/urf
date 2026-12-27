@@ -503,9 +503,9 @@ impl Cache {
 
 /// Whether a line typed by the caller asks to go back: `/B` or `/BYE`, in
 /// any case.
-pub(crate) fn is_bye(line: &str) -> bool {
-    let line = line.trim();
-    line.eq_ignore_ascii_case("/B") || line.eq_ignore_ascii_case("/BYE")
+pub(crate) fn is_bye(line: impl AsRef<[u8]>) -> bool {
+    let line = line.as_ref().trim_ascii();
+    line.eq_ignore_ascii_case(b"/B") || line.eq_ignore_ascii_case(b"/BYE")
 }
 
 #[cfg(test)]

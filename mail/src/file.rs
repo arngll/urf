@@ -23,9 +23,9 @@ pub fn name(number: crate::message::Number, hdr: &crate::message::Header) -> Str
 }
 
 /// Parse a message number from a virtual filename like "42_subject.txt".
-pub fn number(filename: &str) -> Option<crate::message::Number> {
-    let mut input = filename;
-    terminated(dec_uint::<_, u32, ContextError>, alt(('_'.void(), eof.void())))
+pub fn number(filename: impl AsRef<[u8]>) -> Option<crate::message::Number> {
+    let mut input = filename.as_ref();
+    terminated(dec_uint::<_, u32, ContextError>, alt((b'_'.void(), eof.void())))
         .parse_next(&mut input)
         .ok()
         .and_then(crate::message::Number::new)

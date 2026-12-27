@@ -7,10 +7,12 @@
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
 use async_trait::async_trait;
+use bstr::BStr;
 
 use super::stack::CommandParser;
 use crate::command::eval::Commands;
 use crate::command::eval::Evaluated;
+use crate::definitions::Abbrev;
 use crate::definitions::Binding;
 use crate::definitions::Command;
 use crate::definitions::Diagnostic;
@@ -43,11 +45,11 @@ impl<C: Commands> CommandParser for DefinitionsParser<C> {
         self.definitions.commands().iter().map(|c| c.name.clone()).collect()
     }
 
-    fn abbrev(&self, word: &str) -> Option<String> {
-        self.definitions.abbrev(word).map(str::to_owned)
+    fn abbrev(&self, word: &BStr) -> Option<Abbrev> {
+        self.definitions.abbrev(word).cloned()
     }
 
-    fn command(&self, word: &str) -> Option<Command> {
+    fn command(&self, word: &BStr) -> Option<Command> {
         self.definitions.command(word).cloned()
     }
 

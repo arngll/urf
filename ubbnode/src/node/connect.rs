@@ -6,9 +6,11 @@
 //! callsign after them, is a ROSE circuit.
 
 use crate::definitions::Diagnostic;
+use bstr::BString;
 use urf::port;
 use urf::rose;
 use urf::station;
+use urf_mail::octets;
 use winnow::ascii::multispace1;
 use winnow::combinator::{delimited, preceded, separated};
 use winnow::prelude::*;
@@ -28,8 +30,8 @@ fn usage() -> Diagnostic {
     Diagnostic::Usage(USAGE.to_owned())
 }
 
-fn malformed(what: String) -> Diagnostic {
-    Diagnostic::Malformed { verb: "CONNECT".to_owned(), what }
+fn malformed(what: impl Into<BString>) -> Diagnostic {
+    Diagnostic::Malformed { verb: "CONNECT".to_owned(), what: what.into() }
 }
 
 fn station_id(raw: &str) -> Result<station::Id, Diagnostic> {
@@ -41,8 +43,10 @@ fn station_id(raw: &str) -> Result<station::Id, Diagnostic> {
 
 impl Target {
     /// Parse the text after CONNECT.
-    pub(crate) fn parse(text: &str) -> Result<Self, Diagnostic> {
-        let mut input = text.trim();
+    pub(crate) fn parse(text: impl AsRef<[u8]>) -> Result<Self, Diagnostic> {
+        let text = text.as_ref().trim_ascii();
+        let mut input = std::str::from_utf8(text)
+            .map_err(|_| malformed(octets::between("bad address '", text, "'")))?;
         let first = word.parse_next(&mut input).map_err(|_| usage())?;
         if first.bytes().all(|b| b.is_ascii_digit()) {
             if let Ok(dst) = rose::Address::parse(first) {

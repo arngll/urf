@@ -485,7 +485,7 @@ impl ForwardTask {
         let id = local.id;
         let sessions = self.sessions.clone();
         tokio::spawn(async move {
-            if let Err(e) = sessions.tell_user(&user, &text).await {
+            if let Err(e) = sessions.tell_user(&user, &octets::lossy(&text)).await {
                 log::info!("Forward: {user} is not told of message {id}: {e}");
             }
         });

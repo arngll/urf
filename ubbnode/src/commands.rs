@@ -174,14 +174,15 @@ pub(crate) fn cmd_nodes(tables: &urf::netrom::routing::Tables) -> NodesData {
     NodesData { nodes }
 }
 
-fn called(dest: &Destination, name: &str) -> Option<NodeName> {
-    let is_the_call = dest.station.to_string().eq_ignore_ascii_case(name);
+fn called(dest: &Destination, name: &[u8]) -> Option<NodeName> {
+    let is_the_call = dest.station.to_string().as_bytes().eq_ignore_ascii_case(name);
     node_names(dest).into_iter().find(|node| {
-        is_the_call || node.alias.is_some_and(|alias| alias.as_str().eq_ignore_ascii_case(name))
+        is_the_call
+            || node.alias.is_some_and(|alias| alias.as_str().as_bytes().eq_ignore_ascii_case(name))
     })
 }
 
-pub(crate) fn cmd_node(tables: &urf::netrom::routing::Tables, name: &str) -> Option<NodeRoutes> {
+pub(crate) fn cmd_node(tables: &urf::netrom::routing::Tables, name: &[u8]) -> Option<NodeRoutes> {
     let node = tables.destinations.iter().find_map(|dest| called(dest, name))?;
     let of_node = |dest: &&Destination| called(dest, name).is_some();
     let mut routes: Vec<_> = tables.destinations.iter().filter(of_node).cloned().collect();

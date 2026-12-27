@@ -5,9 +5,9 @@
 //! These functions render structured data from messagesd and userd
 //! into text suitable for an interactive terminal session.
 
+use bstr::{BString, ByteSlice};
 use messagesd_client::message::{MessageContent, Sequence};
 use messagesd_client::{Error, Refusal};
-use std::fmt::{Display, Write as _};
 use urf::station;
 use urf_mail::{message, octets};
 use userd_client::profile;
@@ -16,65 +16,62 @@ use super::SendResult;
 use super::commands::store_error;
 use crate::definitions::Diagnostic;
 
-/// Format a read message (header + body) as text.
-pub(crate) fn format_message(content: &MessageContent) -> String {
-    let header = &content.header;
-    let name = &content.name;
-
-    if header.killed {
-        return format!("Message {name} has been killed.\n");
-    }
-
-    let columns = header.dst.columns();
-    let mut out = format!(
-        "Message {name} {} {}\nFrom: {}\nTo: {}{}\nSubject: {}\n\n{}\n",
-        header.msg_type,
-        header.status(),
-        octets::lossy(&header.from.to_bstring()),
-        octets::lossy(&columns.to),
-        if columns.at.is_empty() {
-            String::new()
-        } else {
-            format!(" @ {}", octets::lossy(&columns.at))
-        },
-        octets::lossy(&header.subject),
-        content.text(),
-    );
-
-    if !header.attachments.is_empty() {
-        out.push_str("\nAttachments:\n");
-        for (i, att) in header.attachments.iter().enumerate() {
-            let _ = writeln!(
-                out,
-                "  {}. {} ({}, {} bytes)",
-                i + 1,
-                octets::lossy(&att.name),
-                att.content_type,
-                att.size,
-            );
-        }
-    }
-
-    out
+pub(super) fn said_of(name: &message::Name, said: &str) -> BString {
+    octets::between("Message ", name.to_bstring(), &format!(" {said}\n"))
 }
 
-pub(crate) fn format_sequences(sequences: &[Sequence]) -> String {
+pub(super) fn said_of_area(area: &message::Area, said: &str) -> BString {
+    octets::between("Area ", area.path(), &format!(" {said}\n"))
+}
+
+/// Format a read message (header + body) as text.
+pub(crate) fn format_message(content: &MessageContent) -> BString {
+    let MessageContent { name, header, body } = content;
+    if header.killed {
+        return said_of(name, "has been killed.");
+    }
+    let columns = header.dst.columns();
+    let at = if columns.at.is_empty() {
+        BString::default()
+    } else {
+        octets::between(" @ ", &columns.at, "")
+    };
+    let files = header.attachments.iter().zip(1..).map(|(file, n)| {
+        let kind = format!(" ({}, {} bytes)\n", file.content_type, file.size);
+        octets::between(&format!("  {n}. "), &*file.name, &kind)
+    });
+    let mut out = bstr::concat([
+        said_of(name, &format!("{} {}", header.msg_type, header.status())),
+        octets::between("From: ", header.from.to_bstring(), "\n"),
+        octets::between("To: ", &columns.to, ""),
+        octets::between("", at, "\n"),
+        octets::between("Subject: ", &*header.subject, "\n\n"),
+        octets::between("", body, "\n"),
+    ]);
+    if !header.attachments.is_empty() {
+        out.extend_from_slice(b"\nAttachments:\n");
+        out.extend(files.flat_map(Vec::from));
+    }
+    out.into()
+}
+
+pub(crate) fn format_sequences(sequences: &[Sequence]) -> BString {
     if sequences.is_empty() {
-        return "No sequences.\n".to_owned();
+        return "No sequences.\n".into();
     }
-    let mut out = String::new();
-    for Sequence { area, name, members } in sequences {
-        let _ = writeln!(out, "{area:<12} {name:<10} {members:>5}");
-    }
-    out
+    let line = |Sequence { area, name, members }: &Sequence| {
+        let area = octets::padded(area.path().as_bstr(), 12);
+        octets::between("", area, &format!(" {name:<10} {members:>5}\n"))
+    };
+    bstr::concat(sequences.iter().map(line)).into()
 }
 
 /// Format the result of a send operation.
-pub(crate) fn format_send_result(result: &SendResult) -> String {
+pub(crate) fn format_send_result(result: &SendResult) -> BString {
     match result {
-        SendResult::Saved(Some(name)) => format!("Message {name} saved.\n"),
+        SendResult::Saved(Some(name)) => said_of(name, "saved."),
         SendResult::Saved(None) => "Message saved.\n".into(),
-        SendResult::Held(Some(name)) => format!("Message {name} held for review.\n"),
+        SendResult::Held(Some(name)) => said_of(name, "held for review."),
         SendResult::Held(None) => "Message held for review.\n".into(),
         SendResult::Rejected => "Message rejected by filter.\n".into(),
         SendResult::NoGateway => "*** Internet mail is not configured on this BBS\n".into(),
@@ -97,96 +94,96 @@ pub(super) enum Command<'a> {
     RemoveArea,
 }
 
-pub(super) fn not_found(message: &impl Display) -> String {
-    format!("Message {message} not found.\n")
+pub(super) fn not_found(message: impl AsRef<[u8]>) -> BString {
+    octets::between("Message ", message, " not found.\n")
 }
 
-pub(super) fn refused(why: &Error, command: Command<'_>) -> Result<String, Diagnostic> {
+pub(super) fn refused(why: &Error, command: Command<'_>) -> Result<BString, Diagnostic> {
     let Error::Refused(refusal) = why else { return Err(store_error(why)) };
     Ok(match (refusal, command) {
-        (Refusal::NotFound(id), _) => not_found(&format_args!("#{id}")),
-        (Refusal::NoneAt(name), _) => not_found(name),
+        (Refusal::NotFound(id), _) => not_found(format!("#{id}")),
+        (Refusal::NoneAt(name), _) => not_found(name.to_bstring()),
         (Refusal::NotYours(_), Command::Read | Command::Traffic(_)) => {
-            "Not authorized to read this message.\n".to_owned()
+            "Not authorized to read this message.\n".into()
         }
         (Refusal::NotYours(_), Command::Reply | Command::Copy | Command::Download) => {
-            "That message is not yours.\n".to_owned()
+            "That message is not yours.\n".into()
         }
-        (Refusal::NotYours(_), Command::Kill) => {
-            "Not authorized to kill this message.\n".to_owned()
-        }
+        (Refusal::NotYours(_), Command::Kill) => "Not authorized to kill this message.\n".into(),
         (Refusal::NotYours(_), Command::Unkill) => {
-            "Not authorized to restore this message.\n".to_owned()
+            "Not authorized to restore this message.\n".into()
         }
         (Refusal::NotYours(_), Command::Hold(_) | Command::Unhold(_)) => {
-            "Not authorized to hold or release this message.\n".to_owned()
+            "Not authorized to hold or release this message.\n".into()
         }
-        (Refusal::NotYours(_), Command::File) => {
-            "Not authorized to file this message.\n".to_owned()
-        }
-        (Refusal::WrongState(_), Command::Hold(name)) => {
-            format!("Message {name} was already held\n")
-        }
-        (Refusal::WrongState(_), Command::Unhold(name)) => format!("Message {name} was not held\n"),
+        (Refusal::NotYours(_), Command::File) => "Not authorized to file this message.\n".into(),
+        (Refusal::WrongState(_), Command::Hold(name)) => said_of(name, "was already held"),
+        (Refusal::WrongState(_), Command::Unhold(name)) => said_of(name, "was not held"),
         (Refusal::Radiogram { why, .. }, Command::Traffic(name)) => {
-            format!("Message {name} {why}.\n")
+            said_of(name, &format!("{why}."))
         }
-        (Refusal::NotAHandler, _) => "Only a traffic handler can do that.\n".to_owned(),
+        (Refusal::NotAHandler, _) => "Only a traffic handler can do that.\n".into(),
         (Refusal::LastPlace(name), _) => {
-            format!("Message {name} is in no other area of its user's.  Move it or kill it.\n")
+            said_of(name, "is in no other area of its user's.  Move it or kill it.")
         }
-        (Refusal::AreaNotYours(area), _) => format!("Area {area} is not yours.\n"),
-        (Refusal::AreaExists(area), _) => format!("There is already an area {area}.\n"),
-        (Refusal::NoSuchArea(area), _) => format!("No area {area}.\n"),
-        (Refusal::AreaNotEmpty(area), _) => format!("Area {area} is not empty.\n"),
+        (Refusal::AreaNotYours(area), _) => said_of_area(area, "is not yours."),
+        (Refusal::AreaExists(area), _) => {
+            octets::between("There is already an area ", area.path(), ".\n")
+        }
+        (Refusal::NoSuchArea(area), _) => octets::between("No area ", area.path(), ".\n"),
+        (Refusal::AreaNotEmpty(area), _) => said_of_area(area, "is not empty."),
         (Refusal::NotFiledIn(area), _) => {
-            format!("Area {area} takes only the messages that belong in it.\n")
+            said_of_area(area, "takes only the messages that belong in it.")
         }
         (Refusal::NotMakeable(area), Command::MakeArea(user)) => {
-            format!("No area can be made with the name {area}.  A name is like /{user}/SAVED.\n")
+            let instead = format!(".  A name is like /{user}/SAVED.\n");
+            octets::between("No area can be made with the name ", area.path(), &instead)
         }
         (Refusal::NotMakeable(area), Command::RemoveArea) => {
-            format!("Area {area} cannot be removed.\n")
+            said_of_area(area, "cannot be removed.")
         }
         _ => return Err(store_error(why)),
     })
 }
 
 /// Format a user profile for display.
-pub(crate) fn format_profile(p: &profile::Profile) -> String {
-    format!(
-        "Call: {}\nName: {}\nHomeBBS: {}\nQTH: {}\nZIP: {}\n",
-        p.call,
-        if p.name.is_empty() { "(not set)" } else { &p.name },
-        p.homebbs.as_ref().map_or_else(|| "(not set)".to_owned(), |bbs| octets::lossy(bbs)),
-        if p.qth.is_empty() { "(not set)" } else { &p.qth },
-        if p.zip.is_empty() { "(not set)" } else { &p.zip },
-    )
+pub(crate) fn format_profile(p: &profile::Profile) -> BString {
+    let line = |label: &str, text: &[u8]| {
+        let text = if text.is_empty() { b"(not set)" } else { text };
+        octets::between(&format!("{label}: "), text, "\n")
+    };
+    bstr::concat([
+        line("Call", p.call.as_str().as_bytes()),
+        line("Name", p.name.as_bytes()),
+        line("HomeBBS", p.homebbs.as_deref().unwrap_or_default()),
+        line("QTH", p.qth.as_bytes()),
+        line("ZIP", p.zip.as_bytes()),
+    ])
+    .into()
 }
 
-pub(crate) fn format_known(found: &[profile::Known]) -> String {
+pub(crate) fn format_known(found: &[profile::Known]) -> BString {
     use userd_client::profile::Said;
 
-    let said = |field: &Option<Said<String>>| {
-        field.as_ref().map_or_else(|| "-".to_owned(), |said| said.value.clone())
-    };
-    let mut out =
-        String::from("Callsign   Name             Home BBS         QTH              Zip\n");
-    for known in found {
-        let _ = writeln!(
-            out,
-            "{:<10} {:<16} {:<16} {:<16} {}",
-            known.call,
-            said(&known.name),
-            known
-                .homebbs
-                .as_ref()
-                .map_or_else(|| "-".to_owned(), |home| octets::lossy(&home.value)),
-            said(&known.qth),
-            said(&known.zip),
-        );
+    fn said<T>(field: Option<&Said<T>>) -> &[u8]
+    where
+        T: AsRef<[u8]>,
+    {
+        field.map_or(b"-", |said| said.value.as_ref())
     }
-    out
+    let line = |known: &profile::Known| {
+        let columns = [
+            (known.call.as_str().as_bytes(), 10),
+            (said(known.name.as_ref()), 16),
+            (known.homebbs.as_ref().map_or(b"-", |home| &home.value[..]), 16),
+            (said(known.qth.as_ref()), 16),
+        ];
+        let columns = columns.map(|(text, width)| octets::padded(text.as_bstr(), width));
+        let columns = bstr::join(" ", columns.iter().chain([&said(known.zip.as_ref()).into()]));
+        octets::between("", columns, "\n")
+    };
+    let headings = "Callsign   Name             Home BBS         QTH              Zip\n";
+    bstr::concat(std::iter::once(headings.into()).chain(found.iter().map(line))).into()
 }
 
 #[cfg(test)]

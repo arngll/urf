@@ -7,6 +7,8 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use bstr::BString;
+
 use crate::bbs::Composition;
 use crate::definitions::bind::Bound;
 use crate::definitions::{Command, Diagnostic, Value};
@@ -47,7 +49,7 @@ pub(crate) enum Outcome {
 /// A fully expanded command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Expansion {
-    pub body: Vec<String>,
+    pub body: Vec<BString>,
     pub scope: Vec<(Command, Option<Value>)>,
 }
 
@@ -68,7 +70,7 @@ impl Evaluated {
         Self { value: None, control: Control::Stay }
     }
 
-    pub(crate) fn text(text: impl Into<String>) -> Self {
+    pub(crate) fn text(text: impl Into<BString>) -> Self {
         Self::value(Value::Text(text.into()))
     }
 

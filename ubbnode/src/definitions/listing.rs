@@ -1,53 +1,38 @@
 // SPDX-License-Identifier: ISC
 
-use unicode_width::UnicodeWidthChar;
+use bstr::{BStr, BString, ByteSlice};
 use urf_mail::message::{Destination, Entry};
 use urf_mail::octets;
 
+const HEADINGS: &str = "   ID Typ Stat From       To         Subject\n";
+
 /// A list of message headers as the BBS shows it, or "No messages."
-pub(crate) fn message_list(entries: &[Entry]) -> String {
+pub(crate) fn message_list(entries: &[Entry]) -> BString {
     if entries.is_empty() {
         return "No messages.\n".into();
     }
-    let mut out = String::new();
-    out.push_str(&listing_line("ID", "Typ", "Stat", "From", "To", "Subject"));
-    for Entry { name, header } in entries {
-        let to = match &header.dst {
-            Destination::Station { to, .. } => octets::lossy(to),
-            Destination::Email(address) => address.to_string(),
-        };
-        out.push_str(&listing_line(
-            name.number,
-            header.msg_type,
-            header.status(),
-            cut(&octets::lossy(&header.from.to_bstring()), 10),
-            cut(&to, 10),
-            cut(&octets::lossy(&header.subject), 40),
-        ));
-    }
-    out
+    std::iter::once(HEADINGS.into())
+        .chain(entries.iter().map(listing_line))
+        .collect::<Vec<_>>()
+        .concat()
+        .into()
 }
 
-fn listing_line(
-    id: impl std::fmt::Display,
-    kind: impl std::fmt::Display,
-    status: impl std::fmt::Display,
-    from: &str,
-    to: &str,
-    subject: &str,
-) -> String {
-    format!("{id:>5} {kind:<3} {status:<4} {from:<10} {to:<10} {subject}\n")
+fn listing_line(Entry { name, header }: &Entry) -> BString {
+    let to = match &header.dst {
+        Destination::Station { to, .. } => to.as_bstr().to_owned(),
+        Destination::Email(address) => address.to_string().into(),
+    };
+    let numbered = format!("{:>5} {:<3} {:<4} ", name.number, header.msg_type, header.status());
+    let from = column(header.from.to_bstring().as_bstr(), 10);
+    let subject = octets::cut(&header.subject, 40);
+    [numbered.as_bytes(), &from, b" ", &column(to.as_bstr(), 10), b" ", subject, b"\n"]
+        .concat()
+        .into()
 }
 
-pub(crate) fn cut(s: &str, max: usize) -> &str {
-    let mut width = 0;
-    for (i, ch) in s.char_indices() {
-        width += ch.width().unwrap_or(1);
-        if width > max {
-            return &s[..i];
-        }
-    }
-    s
+fn column(text: &BStr, width: usize) -> BString {
+    octets::padded(octets::cut(text, width), width)
 }
 
 #[cfg(test)]

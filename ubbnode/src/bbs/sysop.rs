@@ -3,6 +3,7 @@
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
 use async_trait::async_trait;
+use bstr::BString;
 
 use crate::definitions::Binding;
 use crate::definitions::parsed_once;
@@ -26,6 +27,7 @@ use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf_mail::message;
 use urf_mail::message::Selection;
+use urf_mail::octets;
 
 use super::commands::{Chosen, chosen_all, each_chosen, store_error};
 use super::format;
@@ -65,9 +67,9 @@ const SIGNATURES: &[Signature] = &[
 fn fwd(bound: &Invocation<'_>) -> Result<BbsSysopCommands, Diagnostic> {
     let partner = bound.station("partner")?;
     let which = bound.msg_lists("which")?;
-    match (bound.word("action")?.to_ascii_lowercase().as_str(), which.is_empty()) {
-        ("now", true) => Ok(BbsSysopCommands::ForwardNow(partner)),
-        ("send", false) => Ok(BbsSysopCommands::QueueFor(partner, which)),
+    match (&bound.word("action")?.to_ascii_lowercase()[..], which.is_empty()) {
+        (b"now", true) => Ok(BbsSysopCommands::ForwardNow(partner)),
+        (b"send", false) => Ok(BbsSysopCommands::QueueFor(partner, which)),
         _ => Err(Diagnostic::Usage(bound.verb.usage())),
     }
 }
@@ -85,7 +87,7 @@ impl Bound for BbsSysopCommands {
             "unhold" => Ok(Self::Unhold(bound.msg_lists("which")?)),
             "fwd" => fwd(bound),
             "reroute" => Ok(Self::Reroute),
-            other => Err(Diagnostic::Unknown(other.to_owned())),
+            other => Err(Diagnostic::unknown(other)),
         }
     }
 }
@@ -110,22 +112,27 @@ async fn queue_for(
     chosen: Vec<(Chosen, Option<message::Id>)>,
 ) -> Result<Evaluated, Diagnostic> {
     if chosen.is_empty() {
-        return Ok(Evaluated::text("No messages.\n".to_owned()));
+        return Ok(Evaluated::text("No messages.\n"));
     }
     let ids = chosen.iter().filter_map(|(_, id)| *id).collect();
     let said = match forward.queue_for(partner, ids).await {
-        Ok(Queuing::NotAPartner) => format!("BBS {partner} not found\n"),
-        Ok(Queuing::Queued(queued)) => chosen
-            .iter()
-            .map(|(message, id)| match queued.iter().find(|queued| Some(queued.id()) == *id) {
-                Some(Queued::Queued(_)) => format!("Message {message} queued for {partner}\n"),
-                Some(Queued::Unsendable { why, .. }) => {
-                    format!("Message {message} {why}, so it is not queued for {partner}\n")
-                }
-                Some(Queued::NotFound(_)) | None => format::not_found(message),
-            })
-            .collect(),
-        Err(e) => format!("*** FWD: {e}\n"),
+        Ok(Queuing::NotAPartner) => format!("BBS {partner} not found\n").into(),
+        Ok(Queuing::Queued(queued)) => {
+            let line = |(message, id): &(Chosen, Option<message::Id>)| {
+                let done = match queued.iter().find(|queued| Some(queued.id()) == *id) {
+                    Some(Queued::Queued(_)) => format!(" queued for {partner}\n"),
+                    Some(Queued::Unsendable { why, .. }) => {
+                        format!(" {why}, so it is not queued for {partner}\n")
+                    }
+                    Some(Queued::NotFound(_)) | None => {
+                        return format::not_found(message.to_bstring());
+                    }
+                };
+                octets::between("Message ", message.to_bstring(), &done)
+            };
+            BString::from(bstr::concat(chosen.iter().map(line)))
+        }
+        Err(e) => format!("*** FWD: {e}\n").into(),
     };
     Ok(Evaluated::text(said))
 }
@@ -165,7 +172,7 @@ impl Commands for BbsSysopCommands {
             Self::Hold(which) => {
                 each_chosen(bbs, &which, requester, |name| async move {
                     match bbs.mail.messages.hold_message(name.clone(), requester).await {
-                        Ok(()) => Ok(format!("Message {name} held\n")),
+                        Ok(()) => Ok(format::said_of(&name, "held")),
                         Err(why) => format::refused(&why, Command::Hold(&name)),
                     }
                 })
@@ -174,7 +181,7 @@ impl Commands for BbsSysopCommands {
             Self::Unhold(which) => {
                 each_chosen(bbs, &which, requester, |name| async move {
                     match bbs.mail.messages.unhold_message(name.clone(), requester).await {
-                        Ok(()) => Ok(format!("Message {name} Unheld\n")),
+                        Ok(()) => Ok(format::said_of(&name, "Unheld")),
                         Err(why) => format::refused(&why, Command::Unhold(&name)),
                     }
                 })

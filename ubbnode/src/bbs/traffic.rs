@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 use async_trait::async_trait;
+use bstr::BString;
 use jiff::Timestamp;
 use messagesd_client::message::Requester;
 use messagesd_client::traffic::{
@@ -16,7 +17,7 @@ use urf_mail::message::Selection;
 use urf_mail::octets;
 
 use super::commands::{calendar, date, each_chosen, store_error};
-use super::format::{Command, refused};
+use super::format::{Command, refused, said_of};
 use super::session::Bbs;
 use crate::command::eval::Commands;
 use crate::command::eval::Evaluated;
@@ -28,7 +29,6 @@ use crate::definitions::ValueType;
 use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
-use crate::definitions::listing::cut;
 use crate::definitions::parsed_once;
 use crate::session::State;
 
@@ -78,10 +78,22 @@ fn disposed(bound: &Invocation<'_>, kind: Kind) -> Result<TrafficCommands, Diagn
         verb: bound.verb.name.clone(),
         place: "line".to_owned(),
         expected: "one line of text".to_owned(),
-        got: text.escape_debug().to_string(),
+        got: with_controls_escaped(&text),
     })?;
     let which = vec![bound.msg_list("which")?];
     Ok(TrafficCommands::Record { which, act: Act::Disposed(Disposition { kind, line }) })
+}
+
+fn with_controls_escaped(text: &[u8]) -> BString {
+    let mut out = Vec::with_capacity(text.len());
+    for octet in text {
+        if octet.is_ascii_control() {
+            out.extend(octet.escape_ascii());
+        } else {
+            out.push(*octet);
+        }
+    }
+    out.into()
 }
 
 fn date_opt(bound: &Invocation<'_>, name: &str) -> Result<Option<DateSpec>, Diagnostic> {
@@ -111,7 +123,7 @@ impl Bound for TrafficCommands {
                 first: date_opt(bound, "first")?,
                 last: date_opt(bound, "last")?,
             }),
-            other => Err(Diagnostic::Unknown(other.to_owned())),
+            other => Err(Diagnostic::unknown(other)),
         }
     }
 }
@@ -155,7 +167,7 @@ impl Commands for TrafficCommands {
             }
             Self::Report { first, last } => {
                 let Some(period) = period(bbs, first, last)? else {
-                    return Ok(Evaluated::text("The first day is after the last.\n".to_owned()));
+                    return Ok(Evaluated::text("The first day is after the last.\n"));
                 };
                 let report = traffic.report(period).await.map_err(|e| store_error(&e))?;
                 Ok(Evaluated::text(format_report(&report, bbs.now())))
@@ -168,72 +180,74 @@ fn format_recorded(
     recorded: Result<(), Error>,
     act: &Act,
     name: &message::Name,
-) -> Result<String, Diagnostic> {
+) -> Result<BString, Diagnostic> {
     Ok(match recorded {
         Ok(()) => match act {
-            Act::Tagged => format!("Message {name} tagged as a radiogram.\n"),
-            Act::Untagged => format!("Message {name} is no longer tagged as a radiogram.\n"),
-            Act::Claimed => format!("Message {name} claimed.\n"),
-            Act::Unclaimed => format!("Message {name} unclaimed.\n"),
-            Act::Disposed(Disposition { kind, .. }) => format!("Message {name} noted as {kind}.\n"),
-            Act::Done => format!("Message {name} done.\n"),
+            Act::Tagged => said_of(name, "tagged as a radiogram."),
+            Act::Untagged => said_of(name, "is no longer tagged as a radiogram."),
+            Act::Claimed => said_of(name, "claimed."),
+            Act::Unclaimed => said_of(name, "unclaimed."),
+            Act::Disposed(Disposition { kind, .. }) => said_of(name, &format!("noted as {kind}.")),
+            Act::Done => said_of(name, "done."),
         },
         Err(why) => return refused(&why, Command::Traffic(name)),
     })
 }
 
-fn format_queue(mut waiting: Vec<Radiogram>, user: &station::Callsign, now: Timestamp) -> String {
+fn format_queue(mut waiting: Vec<Radiogram>, user: &station::Callsign, now: Timestamp) -> BString {
     if waiting.is_empty() {
-        return "No radiogram waits for a handler.\n".to_owned();
+        return "No radiogram waits for a handler.\n".into();
     }
     waiting.sort_by_key(|radiogram| radiogram.claim.is_none_or(|claim| claim.by != *user));
-    let mut out = String::from("Radiogram     Age Claimed by  For Last      Subject\n");
-    for Radiogram { entry, claim, last } in waiting {
-        let _ = writeln!(
-            out,
-            "{:<12} {:>4} {:<10} {:>4} {:<9} {}",
-            entry.name.to_string(),
+    let line = |Radiogram { entry, claim, last }: &Radiogram| {
+        let columns = format!(
+            " {:>4} {:<10} {:>4} {:<9} ",
             Age::of(entry.header.created, now),
             claim.map_or("-".to_owned(), |claim| claim.by.to_string()),
             claim.map_or("-".to_owned(), |claim| Age::of(claim.since, now).to_string()),
             last.map_or("-".to_owned(), |last| last.to_string()),
-            cut(&octets::lossy(&entry.header.subject), 36),
         );
-    }
-    out
+        let name = octets::padded(entry.name.to_bstring().as_ref(), 12);
+        let subject = octets::cut(&entry.header.subject, 36);
+        bstr::concat([&name[..], columns.as_bytes(), subject, b"\n"]).into()
+    };
+    let headings = "Radiogram     Age Claimed by  For Last      Subject\n";
+    let lines: Vec<BString> =
+        std::iter::once(headings.into()).chain(waiting.iter().map(line)).collect();
+    bstr::concat(lines).into()
 }
 
 pub(super) async fn steps_taken(
     bbs: &Bbs,
     name: &message::Name,
     requester: Requester,
-) -> Result<String, Diagnostic> {
+) -> Result<BString, Diagnostic> {
     match bbs.traffic.steps(name.clone(), requester).await {
         Ok(steps) => Ok(format_steps(&steps)),
-        Err(Error::Refused(Refusal::NotAHandler)) => Ok(String::new()),
+        Err(Error::Refused(Refusal::NotAHandler)) => Ok(BString::default()),
         Err(e) => Err(store_error(&e)),
     }
 }
 
-fn format_steps(steps: &[Step]) -> String {
+fn format_steps(steps: &[Step]) -> BString {
     if steps.is_empty() {
-        return String::new();
+        return BString::default();
     }
-    let mut out = String::from("\nSteps taken:\n");
-    for Step { at, handler, act } in steps {
-        let _ = write!(out, "  {} {handler} ", at.strftime("%Y-%m-%d %H:%MZ"));
-        let _ = match act {
-            Act::Tagged => writeln!(out, "tagged"),
-            Act::Untagged => writeln!(out, "untagged"),
-            Act::Claimed => writeln!(out, "claimed"),
-            Act::Unclaimed => writeln!(out, "unclaimed"),
+    let line = |Step { at, handler, act }: &Step| {
+        let taken = match act {
+            Act::Tagged => "tagged".into(),
+            Act::Untagged => "untagged".into(),
+            Act::Claimed => "claimed".into(),
+            Act::Unclaimed => "unclaimed".into(),
             Act::Disposed(Disposition { kind, line }) => {
-                writeln!(out, "{kind}: {}", octets::lossy(line.as_bstr()))
+                octets::between(&format!("{kind}: "), line.as_bstr(), "")
             }
-            Act::Done => writeln!(out, "done"),
+            Act::Done => "done".into(),
         };
-    }
-    out
+        let begun = format!("  {} {handler} ", at.strftime("%Y-%m-%d %H:%MZ"));
+        octets::between(&begun, taken, "\n")
+    };
+    bstr::concat(std::iter::once("\nSteps taken:\n".into()).chain(steps.iter().map(line))).into()
 }
 
 fn format_report(report: &Report, now: Timestamp) -> String {

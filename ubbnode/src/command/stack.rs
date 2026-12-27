@@ -9,6 +9,7 @@
 //! in order, and the first one that knows a command handles it.
 
 use async_trait::async_trait;
+use bstr::{BStr, BString};
 
 use super::line::Response;
 use crate::command::eval::BoxFuture;
@@ -17,10 +18,12 @@ use crate::command::eval::Evaluated;
 use crate::command::eval::Expansion;
 use crate::command::eval::Outcome;
 use crate::command::macros::Definition;
+use crate::command::macros::Error;
 use crate::command::macros::Macro;
 use crate::command::macros::Macros;
 use crate::command::macros::Step;
 use crate::command::macros::Unreadable;
+use crate::definitions::Abbrev;
 use crate::definitions::Command;
 use crate::definitions::Diagnostic;
 use crate::definitions::HelpEntry;
@@ -36,7 +39,7 @@ use crate::definitions::read::Defined;
 use crate::definitions::read::Form;
 use crate::definitions::read::Named;
 use crate::session;
-use urf_mail::message;
+use urf_mail::{message, octets};
 
 /// A command parser that can attempt to handle a line of input.
 ///
@@ -51,10 +54,10 @@ pub(crate) trait CommandParser: Send + Sync {
     fn names(&self) -> Vec<String>;
 
     /// The command this parser has for `word`.
-    fn command(&self, word: &str) -> Option<Command>;
+    fn command(&self, word: &BStr) -> Option<Command>;
 
     /// What `word` abbreviates in this parser's definitions.
-    fn abbrev(&self, word: &str) -> Option<String>;
+    fn abbrev(&self, word: &BStr) -> Option<Abbrev>;
 
     fn area(&self) -> Option<message::Area>;
 
@@ -94,7 +97,7 @@ impl CommandStack {
         self.parsers.insert(0, parser);
     }
 
-    fn define(&mut self, macro_: Macro) -> Result<Vec<Unreadable>, crate::command::macros::Error> {
+    fn define(&mut self, macro_: Macro) -> Result<Vec<Unreadable>, Error> {
         self.macros.define(macro_)?;
         for _ in self.macros.names() {
             let changed = self.macros.changed_returns(&*self);
@@ -116,7 +119,7 @@ impl CommandStack {
     /// to send and act on.
     pub(crate) async fn dispatch(
         &mut self,
-        line: &str,
+        line: impl AsRef<[u8]>,
         state: &mut session::State,
     ) -> Vec<Response> {
         self.run(line, state).await.into_iter().flat_map(print).collect()
@@ -124,11 +127,11 @@ impl CommandStack {
 
     pub(crate) async fn run(
         &mut self,
-        line: &str,
+        line: impl AsRef<[u8]>,
         state: &mut session::State,
     ) -> Vec<Result<Evaluated, Diagnostic>> {
         if let Some(mut definition) = self.defining.take() {
-            return match definition.line(line, &*self) {
+            return match definition.line(&line, &*self) {
                 Ok(Step::More) => {
                     self.defining = Some(definition);
                     Vec::new()
@@ -137,13 +140,14 @@ impl CommandStack {
                     let name = defined.verb.name.clone();
                     let said = match self.define(*defined) {
                         Ok(unreadable) => {
-                            let mut said = format!("{name} defined\n");
-                            for Unreadable { name, why } in unreadable {
-                                said.push_str(&format!("{name} can no longer be read:\n{why}\n"));
-                            }
-                            said
+                            let defined = format!("{name} defined\n").into();
+                            let unread = unreadable.into_iter().map(|Unreadable { name, why }| {
+                                let what = format!("{name} can no longer be read:\n");
+                                octets::between(&what, why.to_bstring(), "\n")
+                            });
+                            bstr::concat(std::iter::once(defined).chain(unread)).into()
                         }
-                        Err(e) => format!("*** {e}\n"),
+                        Err(Error(why)) => octets::between("*** ", why, "\n"),
                     };
                     vec![Ok(Evaluated::text(said))]
                 }
@@ -153,23 +157,26 @@ impl CommandStack {
                 }
             };
         }
-        let trimmed = line.trim();
-        let (word, rest) = trimmed.split_once(char::is_whitespace).unwrap_or((trimmed, ""));
-        if word.eq_ignore_ascii_case("def") {
+        let trimmed = line.as_ref().trim_ascii();
+        let end = trimmed.iter().position(u8::is_ascii_whitespace).unwrap_or(trimmed.len());
+        let (word, rest) = trimmed.split_at(end);
+        if word.eq_ignore_ascii_case(b"def") {
             return match Definition::start(rest) {
                 Ok(definition) => {
                     let name = definition.name().to_owned();
                     self.defining = Some(definition);
                     vec![Ok(Evaluated::text(format!("Defining {name}; end ends it\n")))]
                 }
-                Err(e) => vec![Ok(Evaluated::text(format!("*** {e}\n")))],
+                Err(Error(why)) => {
+                    vec![Ok(Evaluated::text(octets::between("*** ", why, "\n")))]
+                }
             };
         }
-        if word.eq_ignore_ascii_case("end") {
+        if word.eq_ignore_ascii_case(b"end") {
             return vec![Ok(Evaluated::text("*** end outside a definition\n"))];
         }
         self.steps = 0;
-        let form = match read::read(line, &*self) {
+        let form = match read::read(&line, &*self) {
             Ok(form) => form,
             Err(shown) => return vec![Err(shown)],
         };
@@ -201,11 +208,12 @@ impl CommandStack {
                                 what: format!(
                                     "gives {}, not a command",
                                     other.map_or("nothing", |v| v.ty().expected())
-                                ),
+                                )
+                                .into(),
                             });
                         }
                     };
-                    let line = format!("{name} {}", computed.pieces);
+                    let line = octets::between(&format!("{name} "), &computed.pieces, "");
                     let bound = read::read(&line, &*self)?;
                     self.eval_form(&bound, state).await
                 }
@@ -270,7 +278,7 @@ impl CommandStack {
                 return Ok(Outcome::Value(result?));
             }
         }
-        Err(Diagnostic::Unknown(call.verb.name.clone()))
+        Err(Diagnostic::unknown(&call.verb.name))
     }
 
     fn scoped(
@@ -310,10 +318,10 @@ impl CommandStack {
                         verb: verb.to_owned(),
                         place: place.to_owned(),
                         expected: ty.expected().to_owned(),
-                        got: "nothing".to_owned(),
+                        got: "nothing".into(),
                     });
                 };
-                let shown = value.to_string();
+                let shown = value.to_bstring();
                 let widened = match arg {
                     Arg::Widened(..) => value.widen(ty),
                     _ => (value.ty() == ty).then_some(value),
@@ -431,7 +439,7 @@ pub(crate) fn print(step: Result<Evaluated, Diagnostic>) -> Vec<Response> {
             out.extend(print(Err(*why)));
             out
         }
-        Err(shown) => vec![Response::Output(format!("{shown}\n"))],
+        Err(shown) => vec![Response::Output(shown.line())],
     }
 }
 
@@ -447,7 +455,7 @@ fn said(value: Value) -> Vec<Response> {
 }
 
 impl Defined for CommandStack {
-    fn named(&self, word: &str) -> Option<Named> {
+    fn named(&self, word: &BStr) -> Option<Named> {
         self.scoped(|(c, _)| c.answers_to(word))
             .map(|(c, _)| Named::Command(c.clone()))
             .or_else(|| self.macros.command(word).cloned().map(Named::Command))
@@ -482,13 +490,13 @@ const CATEGORY_ORDER: &[&str] = &[
 ];
 
 /// A value as text ending in one newline, for printing.
-fn printed(value: &Value) -> String {
+fn printed(value: &Value) -> BString {
     let mut text = match value {
         Value::MsgList(message::Selection::Listed(entries)) => listing::message_list(entries),
-        value => value.to_string(),
+        value => value.to_bstring(),
     };
-    if !text.ends_with('\n') {
-        text.push('\n');
+    if !text.ends_with(b"\n") {
+        text.push(b'\n');
     }
     text
 }
@@ -530,13 +538,15 @@ pub(crate) fn format_help(entries: &[HelpEntry]) -> String {
     output
 }
 
-pub(crate) fn help_on(word: &str, own: &dyn Defined, stack: &dyn Defined) -> String {
+pub(crate) fn help_on(word: &BStr, own: &dyn Defined, stack: &dyn Defined) -> BString {
     match own.named(word).or_else(|| stack.named(word)) {
-        Some(Named::Command(command)) => format!("{}\n  {}\n", command.usage(), command.help),
-        Some(Named::Abbrev(stands_for)) => {
-            format!("{} stands for {stands_for}\n", word.to_ascii_uppercase())
+        Some(Named::Command(command)) => {
+            format!("{}\n  {}\n", command.usage(), command.help).into()
         }
-        None => format!("*** Unknown command: {word}\n"),
+        Some(Named::Abbrev(Abbrev { name, expansion })) => {
+            format!("{name} stands for {expansion}\n").into()
+        }
+        None => Diagnostic::Unknown(word.into()).line(),
     }
 }
 

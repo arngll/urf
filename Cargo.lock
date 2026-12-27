@@ -7292,6 +7292,7 @@ dependencies = [
  "aprsd-client",
  "async-trait",
  "bitflags 2.13.2",
+ "bstr",
  "bytes",
  "chatd",
  "chatd-client",
@@ -7315,7 +7316,6 @@ dependencies = [
  "tokio-stream",
  "tokio-util",
  "tonic",
- "unicode-width 0.2.3",
  "urf",
  "urf-config",
  "urf-forward",
@@ -7623,6 +7623,7 @@ dependencies = [
  "sha2 0.11.3",
  "strum",
  "thiserror 2.0.21",
+ "unicode-width 0.2.3",
  "urf",
  "winnow 1.0.5",
 ]

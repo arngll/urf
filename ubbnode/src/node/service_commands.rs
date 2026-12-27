@@ -26,7 +26,9 @@ use crate::definitions::parsed_once;
 use crate::session::State;
 use crate::session::mode::Next;
 use async_trait::async_trait;
+use bstr::BString;
 use urf::station;
+use urf_mail::octets;
 
 pub(crate) const WP: &str = include_str!("definitions/wp.kdl");
 pub(crate) const CMS: &str = include_str!("definitions/cms.kdl");
@@ -133,8 +135,8 @@ impl Commands for CmsCommands {
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         Ok(Evaluated::text(match self {
-            Self::Cms => "CMS status: not running\n".to_owned(),
-            Self::Flmsg => "FLMSG: not configured\n".to_owned(),
+            Self::Cms => "CMS status: not running\n",
+            Self::Flmsg => "FLMSG: not configured\n",
         }))
     }
 }
@@ -177,7 +179,7 @@ impl Commands for Enter {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AprsCommands {
     Status,
-    Send { call: station::Id, text: String },
+    Send { call: station::Id, text: BString },
 }
 
 const APRS_SIGNATURES: &[Signature] = &[
@@ -222,7 +224,7 @@ impl Commands for AprsCommands {
         match self {
             Self::Status => Ok(Evaluated::text(status(context).await)),
             Self::Send { call, text: message } => {
-                match context.aprs.send_message(call.to_string(), message).await {
+                match context.aprs.send_message(call.to_string(), octets::lossy(&message)).await {
                     Ok(msg_no) => {
                         Ok(Evaluated::text(format!("APRS message {msg_no} to {call} queued\n")))
                     }
@@ -236,7 +238,7 @@ impl Commands for AprsCommands {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AprsSysopCommands {
     Status,
-    KillObject { name: String },
+    KillObject { name: BString },
 }
 
 const APRS_SYSOP_SIGNATURES: &[Signature] = &[Signature {
@@ -260,8 +262,8 @@ impl Bound for AprsSysopCommands {
         if operation != "aprs" {
             return Err(Diagnostic::unknown(operation));
         }
-        let said = |word: &Option<String>, is: &str| {
-            word.as_deref().is_some_and(|w| w.eq_ignore_ascii_case(is))
+        let said = |word: &Option<BString>, is: &str| {
+            word.as_ref().is_some_and(|word| word.eq_ignore_ascii_case(is.as_bytes()))
         };
         match (bound.word_opt("what")?, bound.word_opt("action")?, bound.text_opt("name")?) {
             (None, None, None) => Ok(Self::Status),
@@ -285,10 +287,10 @@ impl Commands for AprsSysopCommands {
         match self {
             Self::Status => Ok(Evaluated::text(status(context).await)),
             Self::KillObject { name } => {
-                Ok(Evaluated::text(match context.aprs.kill_object(&name).await {
-                    Ok(true) => format!("APRS object {name} killed\n"),
-                    Ok(false) => format!("*** APRS: there is no object {name}\n"),
-                    Err(e) => format!("*** APRS: {e}\n"),
+                Ok(Evaluated::text(match context.aprs.kill_object(&octets::lossy(&name)).await {
+                    Ok(true) => octets::between("APRS object ", name, " killed\n"),
+                    Ok(false) => octets::between("*** APRS: there is no object ", name, "\n"),
+                    Err(e) => format!("*** APRS: {e}\n").into(),
                 }))
             }
         }
@@ -302,10 +304,10 @@ pub(crate) struct AprsHandles {
 }
 
 /// The APRS service's status, for the APRS command to show.
-async fn status(handles: &AprsHandles) -> String {
+async fn status(handles: &AprsHandles) -> BString {
     match tracked(handles).await {
         Ok(data) => data.format(),
-        Err(e) => format!("*** APRS: {e}\n"),
+        Err(e) => format!("*** APRS: {e}\n").into(),
     }
 }
 

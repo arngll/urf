@@ -13,7 +13,7 @@ impl State {
     pub(crate) async fn deliver(
         &mut self,
         tty: &mut Tty,
-        text: &str,
+        text: &[u8],
     ) -> Result<Delivered, Stopped> {
         let resets = match &self.outbound {
             Some(outbound) => outbound.outgoing().await.ok().map(|before| before.resets),

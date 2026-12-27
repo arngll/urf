@@ -82,6 +82,12 @@ impl Span {
         (self.first..=self.last).contains(&number)
     }
 
+    fn read(text: &[u8]) -> Option<Self> {
+        let (first, last) = text.split_once_str(b"-").unwrap_or((text, text));
+        let number = |text: &[u8]| octets::parse::<Number>(text.trim_ascii());
+        Self::new(number(first)?, number(last)?)
+    }
+
     fn follows(self, number: Number) -> bool {
         self.last.0.checked_add(1) == Some(number.0)
     }
@@ -90,19 +96,6 @@ impl Span {
 impl From<Number> for Span {
     fn from(number: Number) -> Self {
         Self { first: number, last: number }
-    }
-}
-
-impl FromStr for Span {
-    type Err = NotAList;
-
-    fn from_str(text: &str) -> Result<Self, NotAList> {
-        let (first, last) = text.split_once('-').unwrap_or((text, text));
-        let number = |text: &str| text.trim().parse::<Number>().ok();
-        number(first)
-            .zip(number(last))
-            .and_then(|(first, last)| Self::new(first, last))
-            .ok_or_else(|| NotAList(text.to_owned()))
     }
 }
 
@@ -116,14 +109,8 @@ impl fmt::Display for Span {
     }
 }
 
-fn write_spans(f: &mut fmt::Formatter<'_>, spans: &[Span]) -> fmt::Result {
-    for (i, span) in spans.iter().enumerate() {
-        if i > 0 {
-            f.write_str(",")?;
-        }
-        write!(f, "{span}")?;
-    }
-    Ok(())
+fn listed(spans: &[Span]) -> String {
+    spans.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -259,31 +246,26 @@ pub enum TypedArea {
 }
 
 impl TypedArea {
+    pub fn parse(text: impl AsRef<[u8]>) -> Result<Self, NotAnArea> {
+        let text = text.as_ref();
+        if text.trim_ascii().eq_ignore_ascii_case(SENT.as_bytes()) {
+            Ok(Self::OwnSent)
+        } else {
+            Area::parse(text).map(Self::Named)
+        }
+    }
+
+    pub fn to_bstring(&self) -> BString {
+        match self {
+            Self::OwnSent => SENT.into(),
+            Self::Named(area) => area.path(),
+        }
+    }
+
     pub fn of(&self, user: &Callsign) -> Area {
         match self {
             Self::OwnSent => Area::sent_by(user),
             Self::Named(area) => area.clone(),
-        }
-    }
-}
-
-impl FromStr for TypedArea {
-    type Err = NotAnArea;
-
-    fn from_str(text: &str) -> Result<Self, NotAnArea> {
-        if text.trim().eq_ignore_ascii_case(SENT) {
-            Ok(Self::OwnSent)
-        } else {
-            text.parse().map(Self::Named)
-        }
-    }
-}
-
-impl fmt::Display for TypedArea {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::OwnSent => f.pad(SENT),
-            Self::Named(area) => fmt::Display::fmt(area, f),
         }
     }
 }
@@ -349,10 +331,9 @@ impl From<Name> for Numbered {
     }
 }
 
-impl fmt::Display for Numbered {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/", self.area)?;
-        write_spans(f, &self.spans)
+impl Numbered {
+    pub fn to_bstring(&self) -> BString {
+        octets::between("", self.area.path(), &format!("/{}", listed(&self.spans)))
     }
 }
 
@@ -378,6 +359,34 @@ pub struct Numbers {
 }
 
 impl Numbers {
+    pub fn parse(text: impl AsRef<[u8]>) -> Result<Self, NotAList> {
+        let text = text.as_ref();
+        Self::read(text).ok_or_else(|| NotAList(text.into()))
+    }
+
+    fn read(text: &[u8]) -> Option<Self> {
+        let (area, spans) = match text.rsplit_once_str(b"/") {
+            Some((area, spans)) => {
+                let is_a_word = octets::word(area).is_some_and(|word| !word.contains(&b','));
+                let area = is_a_word.then(|| TypedArea::parse(area).ok())??;
+                (Some(area), spans)
+            }
+            None => (None, text),
+        };
+        let spans = spans.split(|octet| *octet == b',').map(Span::read).collect::<Option<_>>()?;
+        Some(Self { area, spans })
+    }
+
+    pub fn to_bstring(&self) -> BString {
+        let mut out = Vec::new();
+        if let Some(area) = &self.area {
+            out.extend_from_slice(&area.to_bstring());
+            out.push(b'/');
+        }
+        out.extend_from_slice(listed(&self.spans).as_bytes());
+        out.into()
+    }
+
     pub fn placed(&self, current: &Area, user: &Callsign) -> Numbered {
         let area = match &self.area {
             Some(area) => area.of(user),
@@ -393,43 +402,8 @@ impl From<Number> for Numbers {
     }
 }
 
-impl FromStr for Numbers {
-    type Err = NotAList;
-
-    fn from_str(text: &str) -> Result<Self, NotAList> {
-        let bad = || NotAList(text.to_owned());
-        let not_a_word = |c: char| c.is_whitespace() || c == ',';
-        let (area, spans) = match text.rsplit_once('/') {
-            Some((area, _)) if area.trim().contains(not_a_word) => return Err(bad()),
-            Some((area, spans)) => (Some(area.parse().map_err(|_| bad())?), spans),
-            None => (None, text),
-        };
-        let spans = spans
-            .split(',')
-            .map(str::parse::<Span>)
-            .collect::<Result<_, _>>()
-            .map_err(|_| bad())?;
-        Ok(Self { area, spans })
-    }
-}
-
-impl fmt::Display for Numbers {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(area) = &self.area {
-            write!(f, "{area}/")?;
-        }
-        write_spans(f, &self.spans)
-    }
-}
-
-pub(super) fn write_numbered(f: &mut fmt::Formatter<'_>, areas: &[Numbered]) -> fmt::Result {
-    for (i, numbered) in areas.iter().enumerate() {
-        if i > 0 {
-            f.write_str(" ")?;
-        }
-        write!(f, "{numbered}")?;
-    }
-    Ok(())
+pub(super) fn numbered(areas: &[Numbered]) -> BString {
+    bstr::join(" ", areas.iter().map(Numbered::to_bstring)).into()
 }
 
 #[cfg(test)]

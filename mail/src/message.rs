@@ -798,36 +798,38 @@ impl Selection {
 
 /// Why a message list literal is not one.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0} is not a message list")]
-pub struct NotAList(pub String);
+#[error("{0:?} is not a message list")]
+pub struct NotAList(pub BString);
 
-impl fmt::Display for Selection {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Selection {
+    pub fn to_bstring(&self) -> BString {
+        let of = |name: &str, text: &[u8]| octets::between(&format!("[{name} "), text, "]");
+        let both = |name: &str, a: &Self, b: &Self| {
+            of(name, &bstr::join(" ", [a.to_bstring(), b.to_bstring()]))
+        };
         match self {
-            Self::All => f.write_str("[all]"),
-            Self::New => f.write_str("[new]"),
-            Self::Sequence(name) => write!(f, "[sequence {name}]"),
-            Self::Mine => f.write_str("[mine]"),
-            Self::Numbered(areas) => area::write_numbered(f, areas),
-            Self::Serial(id) => write!(f, "#{id}"),
-            Self::Area(area) => write!(f, "[within {area}]"),
-            Self::From(call) => write!(f, "[from {}]", octets::lossy(call)),
-            Self::To(call) => write!(f, "[to {}]", octets::lossy(call)),
-            Self::At(bbs) => write!(f, "[at {}]", octets::lossy(bbs)),
-            Self::Kind(kind) => write!(f, "[kind {kind}]"),
-            Self::Status(status) => write!(f, "[status {status}]"),
-            Self::Bulletins(None) => f.write_str("[bulletins]"),
-            Self::Bulletins(Some(category)) => {
-                write!(f, "[bulletins {}]", octets::lossy(category))
-            }
-            Self::OlderThan(days) => write!(f, "[older {days}]"),
-            Self::Since(date) => write!(f, "[since {}]", date.strftime("%Y%m%d")),
-            Self::Last(n, of) => write!(f, "[last {n} {of}]"),
-            Self::And(a, b) => write!(f, "[and {a} {b}]"),
-            Self::Or(a, b) => write!(f, "[or {a} {b}]"),
-            Self::Not(a) => write!(f, "[not {a}]"),
-            Self::Reversed(a) => write!(f, "[reverse {a}]"),
-            Self::Listed(entries) => area::write_numbered(f, &numbers_of(entries)),
+            Self::All => "[all]".into(),
+            Self::New => "[new]".into(),
+            Self::Sequence(name) => of("sequence", name.as_str().as_bytes()),
+            Self::Mine => "[mine]".into(),
+            Self::Numbered(areas) => area::numbered(areas),
+            Self::Serial(id) => format!("#{id}").into(),
+            Self::Area(area) => of("within", &area.path()),
+            Self::From(call) => of("from", call),
+            Self::To(call) => of("to", call),
+            Self::At(bbs) => of("at", bbs),
+            Self::Kind(kind) => format!("[kind {kind}]").into(),
+            Self::Status(status) => format!("[status {status}]").into(),
+            Self::Bulletins(None) => "[bulletins]".into(),
+            Self::Bulletins(Some(category)) => of("bulletins", category),
+            Self::OlderThan(days) => format!("[older {days}]").into(),
+            Self::Since(date) => format!("[since {}]", date.strftime("%Y%m%d")).into(),
+            Self::Last(n, last) => of(&format!("last {n}"), &last.to_bstring()),
+            Self::And(a, b) => both("and", a, b),
+            Self::Or(a, b) => both("or", a, b),
+            Self::Not(a) => of("not", &a.to_bstring()),
+            Self::Reversed(a) => of("reverse", &a.to_bstring()),
+            Self::Listed(entries) => area::numbered(&numbers_of(entries)),
         }
     }
 }

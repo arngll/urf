@@ -1,6 +1,7 @@
 # Text from the air is octets
 
-**Status: approved on 2026-12-27.  Step 1 of the order below is built.**
+**Status: approved on 2026-12-27.  Steps 1 and 3 of the order below
+are built.**
 
 ## The problem
 
@@ -111,8 +112,9 @@ which one is not, so a field that carries station text cannot be a
 recipient, an at-BBS, a BID, a subject, an attachment's name, an area's
 name, a destination of the forwarding history and the line of a traffic
 step are `bytes`; in the chat interface the text of a message, a name, a QTH and
-a topic; in the user interface the name, the QTH and the text of a
-profile line.  Fields for callsigns, addresses, areas' kinds and the
+a topic; in the user interface the name, the QTH, the text of a
+profile line and the line that is shown to a session, as the notice of
+new mail is.  Fields for callsigns, addresses, areas' kinds and the
 like stay strings.  (`api/messages`, `api/chat` and `api/user` have the
 definitions.)
 
@@ -132,8 +134,12 @@ definitions.)
   as they are.
 - **A terminal line.**  A line that a caller types is octets from the
   line discipline to the command that reads it.  A command's name and
-  its keywords are ASCII; its arguments are octets (the text of a
-  subject, a chat line, a name).  `urf-term`'s `Charset` stays: it says
+  its keywords are ASCII, and so are the names of a macro and of its
+  parameters; its arguments are octets (the text of a subject, a chat
+  line, a name).  What separates them is ASCII white space.  An answer
+  that quotes what was typed quotes the octets.  A listing cuts and pads
+  its columns by the width of the text on the screen, and an octet that
+  is not UTF-8 is one column wide.  `urf-term`'s `Charset` stays: it says
   how many octets one erase removes from the line, which is a matter of
   the caller's terminal, not of what is stored.
 - **CONVERS and chat.**  A line of a conference is octets from the link
@@ -197,7 +203,8 @@ working:
 4. The Internet's servers and the ISP gateway: labels, encoded words,
    areas' names as `%XX`.
 5. webd: display, forms, the terminal's binary frames.
-6. Chat, CONVERS, userd's names and QTHs, and their interfaces.
+6. Chat, CONVERS, userd's names and QTHs, the lines shown to a session,
+   and their interfaces.
 
 ## Examples
 

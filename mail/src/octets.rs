@@ -2,7 +2,8 @@
 
 use std::str::FromStr;
 
-use bstr::BString;
+use bstr::{BStr, BString, ByteSlice};
+use unicode_width::UnicodeWidthChar;
 
 pub fn one_line(text: impl AsRef<[u8]>) -> BString {
     let blanked = |octet: &u8| if octet.is_ascii_control() { b' ' } else { *octet };
@@ -17,6 +18,38 @@ pub fn word(text: &[u8]) -> Option<&[u8]> {
 
 pub fn parse<T: FromStr>(text: &[u8]) -> Option<T> {
     std::str::from_utf8(text).ok()?.parse().ok()
+}
+
+pub fn between(before: &str, text: impl AsRef<[u8]>, after: &str) -> BString {
+    [before.as_bytes(), text.as_ref(), after.as_bytes()].concat().into()
+}
+
+fn widths(text: &BStr) -> impl Iterator<Item = (usize, usize)> {
+    text.utf8_chunks().flat_map(|chunk| {
+        let valid = chunk.valid().chars().map(|ch| (ch.len_utf8(), ch.width().unwrap_or(1)));
+        valid.chain(chunk.invalid().iter().map(|_| (1, 1)))
+    })
+}
+
+pub fn cut(text: &BStr, max: usize) -> &BStr {
+    let mut width = 0;
+    let mut end = 0;
+    for (octets, columns) in widths(text) {
+        width += columns;
+        if width > max {
+            break;
+        }
+        end += octets;
+    }
+    text[..end].as_bstr()
+}
+
+pub fn padded(text: &BStr, width: usize) -> BString {
+    let shown: usize = widths(text).map(|(_, columns)| columns).sum();
+    let mut out = text.to_owned();
+    let padded = out.len() + width.saturating_sub(shown);
+    out.resize(padded, b' ');
+    out
 }
 
 pub fn lossy(text: &[u8]) -> String {

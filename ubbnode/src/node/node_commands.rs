@@ -29,9 +29,11 @@ use crate::session::PortSet;
 use crate::session::State;
 use crate::session::mode::Next;
 use async_trait::async_trait;
+use bstr::ByteSlice as _;
 use urf::port;
 use urf::station;
 use urf::transport::Called;
+use urf_mail::octets;
 use userd_client::sessions::Sessions;
 
 /// The definitions of the node's own commands.
@@ -120,15 +122,15 @@ fn listen_ports(bound: &Invocation<'_>) -> Result<Option<PortSet>, Diagnostic> {
         return Ok(None);
     }
     let mut ports = PortSet::default();
-    for word in words.iter().map(ToString::to_string) {
-        for word in word.split(',').filter(|w| !w.is_empty()) {
-            if word.eq_ignore_ascii_case("off") || word == "0" {
+    for word in words.iter().map(Value::to_bstring) {
+        for word in word.split_str(",").filter(|w| !w.is_empty()) {
+            if word.eq_ignore_ascii_case(b"off") || word == b"0" {
                 return Ok(Some(PortSet::default()));
             }
-            ports = word.parse::<port::Num>().ok().and_then(|port| ports.with(port)).ok_or_else(
+            ports = octets::parse::<port::Num>(word).and_then(|port| ports.with(port)).ok_or_else(
                 || Diagnostic::Malformed {
                     verb: "LISTEN".to_owned(),
-                    what: format!("{word} is not a port (1-16) or OFF"),
+                    what: octets::between("", word, " is not a port (1-16) or OFF"),
                 },
             )?;
         }
@@ -144,7 +146,7 @@ fn paclen_of(bound: &Invocation<'_>) -> Result<Option<NonZeroU16>, Diagnostic> {
                 verb: bound.verb.name.clone(),
                 place: "length".to_owned(),
                 expected: "1..256".to_owned(),
-                got: n.to_string(),
+                got: n.to_string().into(),
             })
         })
         .transpose()
@@ -205,7 +207,7 @@ impl NodeCommands {
                     Target::Rose { dst, called } => Called::Rose { dst, called },
                 };
                 Ok(Evaluated {
-                    value: Some(Value::Text(format!("Connecting to {called}...\n"))),
+                    value: Some(Value::Text(format!("Connecting to {called}...\n").into())),
                     control: Control::Transition(Next::Call(called)),
                 })
             }
@@ -286,7 +288,7 @@ impl Bound for NodeCommands {
             "stats" => Self::Stats,
             "dump" => Self::Dump,
             "linked" => Self::Linked,
-            other => return Err(Diagnostic::Unknown(other.to_owned())),
+            other => return Err(Diagnostic::unknown(other)),
         })
     }
 }

@@ -924,9 +924,24 @@
     "round_trip": "urf-mail message::area::tests::an_areas_path_of_any_octets_reads_back",
     "never_panics": "urf-mail message::area::tests::no_text_panics_the_parser"
   },
+  "mail/src/message/area.rs::Numbers": {
+    "round_trip": "urf-mail message::area::tests::numbers_read_back_as_they_are_written",
+    "never_panics": "urf-mail message::area::tests::no_text_panics_the_parser"
+  },
+  "mail/src/message/area.rs::Span": {
+    "covered_by": "mail/src/message/area.rs::Numbers"
+  },
+  "mail/src/message/area.rs::TypedArea": {
+    "round_trip": "urf-mail message::area::tests::a_typed_area_reads_back_as_it_is_written",
+    "never_panics": "urf-mail message::area::tests::no_text_panics_the_parser"
+  },
   "mail/src/message/area/made.rs::MadeArea": {
     "round_trip": "urf-mail message::area::tests::a_made_area_reads_back_as_it_is_written",
     "never_panics": "urf-mail message::area::tests::any_area_is_one_a_user_makes_or_is_given_back_refused"
+  },
+  "mail/src/message/sequence.rs::Name": {
+    "round_trip": "urf-mail message::sequence::tests::a_name_reads_back_as_it_is_written",
+    "never_panics": "urf-mail message::sequence::tests::any_text_is_a_name_or_is_refused"
   },
   "mail/src/message/subject.rs::Subject": {
     "round_trip": "urf-mail message::subject::tests::text_without_a_control_character_is_the_subject_unchanged",
