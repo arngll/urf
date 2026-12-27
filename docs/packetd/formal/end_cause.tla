@@ -139,7 +139,11 @@ TypeOK ==
     /\ stopping \in BOOLEAN
 
 Init ==
-    /\ \A f \in {written, taken, sent, acked, lost} : f = [u \in Users |-> 0]
+    /\ written = [u \in Users |-> 0]
+    /\ taken = [u \in Users |-> 0]
+    /\ sent = [u \in Users |-> 0]
+    /\ acked = [u \in Users |-> 0]
+    /\ lost = [u \in Users |-> 0]
     /\ asked = [u \in Users |-> FALSE]
     /\ why = [u \in Users |-> "none"]
     /\ owing = [u \in Users |-> FALSE]
