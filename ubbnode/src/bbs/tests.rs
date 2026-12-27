@@ -668,6 +668,37 @@ async fn a_bare_listing_is_what_is_new_in_the_current_area_until_it_is_read() {
 }
 
 #[tokio::test]
+async fn a_command_takes_the_messages_of_a_listing_in_the_order_the_listing_shows_them() {
+    let mut ui = make_text_ui();
+    three_bulletins(&mut ui).await;
+    say(&mut ui, "AREA WX").await;
+    say(&mut ui, "R 1 2").await;
+    let read = async |ui: &mut TextUi, line: &str| {
+        let answer = say(ui, line).await;
+        let [Response::Output(text)] = &answer[..] else { panic!("{line}: {answer:?}") };
+        text.clone()
+    };
+    let rain = read(&mut ui, "R 1").await;
+    let snow = read(&mut ui, "R 2").await;
+    let oldest_first = bstr::concat([&rain, &snow]);
+    let newest_first = bstr::concat([&snow, &rain]);
+    for (line, shown) in [
+        ("R [L 1-2]", &oldest_first),
+        ("R [LR]", &newest_first),
+        ("R [LIST /LAST=2 /REVERSE]", &newest_first),
+        ("R [LIST [LR]]", &newest_first),
+    ] {
+        assert_eq!(read(&mut ui, line).await, shown.as_bstr(), "{line}");
+    }
+    let listed = say(&mut ui, "LR").await;
+    assert_eq!(say(&mut ui, "L [LR]").await, listed);
+    assert_eq!(
+        say(&mut ui, "K [LR]").await,
+        said("Message /WX/2 killed.\nMessage /WX/1 killed.\n")
+    );
+}
+
+#[tokio::test]
 async fn no_other_listing_changes_what_a_bare_one_shows() {
     let mut ui = make_text_ui();
     three_bulletins(&mut ui).await;
