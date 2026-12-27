@@ -5,7 +5,7 @@ use tokio::time::{Duration, Instant};
 use messagesd_client::forward::Gone;
 use messagesd_client::forward::abtp::Frames;
 use messagesd_client::forward::abtp::framed;
-use messagesd_client::forward::session::{CircuitLink, Ledger, Link};
+use messagesd_client::forward::session::{CircuitLink, Failure, Ledger, Link};
 use urf::circuit::Idle;
 use urf::station;
 use urf_forward::abtp::Outbound;
@@ -124,6 +124,17 @@ pub(crate) enum Error {
     Outbound(#[from] urf_forward::abtp::Error),
     #[error(transparent)]
     Gone(#[from] Gone),
+}
+
+impl Failure for Error {
+    fn is_ours(&self) -> bool {
+        match self {
+            Self::Handshake(_) | Self::Outbound(_) => false,
+            Self::NoHandshake(gone) | Self::Unanswered { gone, .. } | Self::Gone(gone) => {
+                gone.is_ours()
+            }
+        }
+    }
 }
 
 #[cfg(test)]

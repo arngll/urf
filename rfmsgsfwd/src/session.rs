@@ -16,7 +16,7 @@ use std::borrow::Cow;
 use messagesd_client::forward::Gone;
 use messagesd_client::forward::Handle as ForwardHandle;
 use messagesd_client::forward::session as forward;
-use messagesd_client::forward::session::CircuitLink;
+use messagesd_client::forward::session::{CircuitLink, Failure, send_on};
 use urf::circuit::Circuit;
 use urf::circuit::Received;
 use urf::station;
@@ -31,19 +31,29 @@ use urf_mail::octets;
 use crate::script::Script;
 use crate::script::ScriptFlags;
 use crate::script::executor::Port;
+use crate::script::executor::Reason;
 use crate::script::executor::Running;
 use crate::script::parse_script;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
-    #[error("{0} during the script")]
-    Transport(#[from] urf::circuit::Error),
     #[error("script: {0}")]
-    Script(String),
+    Script(Reason),
     #[error("{0} during the script")]
     Gone(#[from] Gone),
     #[error(transparent)]
     Session(#[from] forward::Error),
+}
+
+impl Failure for Error {
+    fn is_ours(&self) -> bool {
+        match self {
+            Self::Script(Reason::OutsideTimeBand | Reason::PortBusy) => true,
+            Self::Script(Reason::NotConnected) => false,
+            Self::Gone(gone) => gone.is_ours(),
+            Self::Session(why) => why.is_ours(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -156,7 +166,7 @@ async fn run_script_phase(
 
 async fn send_all(l4: &mut Circuit, sends: Vec<Vec<u8>>) -> Result<(), Error> {
     for data in sends {
-        l4.send(Bytes::from(data)).await?;
+        send_on(l4, Bytes::from(data)).await?;
     }
     Ok(())
 }

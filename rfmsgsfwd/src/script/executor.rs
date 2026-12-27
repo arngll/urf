@@ -45,7 +45,17 @@ pub enum Running {
     Done(ScriptFlags),
     Greeted { flags: ScriptFlags, sid: String },
     Retry { delay: Duration, script: Script },
-    Failed(String),
+    Failed(Reason),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Reason {
+    #[error("Outside time band")]
+    OutsideTimeBand,
+    #[error("Interlocked port is busy")]
+    PortBusy,
+    #[error("Connection failed, no ELSE DELAY")]
+    NotConnected,
 }
 
 #[derive(Debug, PartialEq)]
@@ -117,7 +127,7 @@ impl Script {
             if let ScriptCommand::Times(band) = cmd
                 && !band.admits(now)
             {
-                return (Vec::new(), Running::Failed("Outside time band".into()));
+                return (Vec::new(), Running::Failed(Reason::OutsideTimeBand));
             }
         }
         Run {
@@ -173,7 +183,7 @@ impl Interlock {
     pub fn found(self, port: Port) -> (Vec<Vec<u8>>, Running) {
         match port {
             Port::Free => self.0.advance(),
-            Port::Busy => (Vec::new(), Running::Failed("Interlocked port is busy".into())),
+            Port::Busy => (Vec::new(), Running::Failed(Reason::PortBusy)),
         }
     }
 }
@@ -286,7 +296,7 @@ impl Run {
             }
         }
 
-        Running::Failed("Connection failed, no ELSE DELAY".into())
+        Running::Failed(Reason::NotConnected)
     }
 }
 
@@ -377,7 +387,7 @@ mod tests {
         let (_, running) = started(&["C RELAY", "C W1AW"]);
         assert_eq!(
             waiting(running).line("FAILURE connecting to W1AW"),
-            (vec![], Running::Failed("Connection failed, no ELSE DELAY".into()))
+            (vec![], Running::Failed(Reason::NotConnected))
         );
     }
 
@@ -398,7 +408,7 @@ mod tests {
         assert!(matches!(started(&["TIMES 0800 2300", "C W1AW"]).1, Running::Done(_)));
         assert_eq!(
             script(&["TIMES 0800 2300", "C W1AW"]).start(Timestamp::constant(3 * 3600, 0)),
-            (vec![], Running::Failed("Outside time band".into()))
+            (vec![], Running::Failed(Reason::OutsideTimeBand))
         );
     }
 
@@ -581,7 +591,7 @@ mod tests {
         let (_, running) = started(&["C RELAY", "INTERLOCK 2", "C W1AW"]);
         assert_eq!(
             interlocked(running).found(Port::Busy),
-            (vec![], Running::Failed("Interlocked port is busy".into()))
+            (vec![], Running::Failed(Reason::PortBusy))
         );
     }
 }

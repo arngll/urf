@@ -18,7 +18,7 @@ use tokio_stream::StreamExt;
 use tonic::transport::Channel;
 
 use urf::calls::{Calls, Service};
-use urf::circuit::{Idle, Loss, Received, Reset};
+use urf::circuit::{Close, Idle, Loss, Reason, Received, Reset};
 use urf::station;
 use urf_forward::fbb::proposal::Disposition;
 use urf_forward::fbb::proposal::Proposal;
@@ -85,6 +85,8 @@ pub enum Gone {
     Lost(Loss),
     #[error("the partner hung up")]
     HungUp,
+    #[error("packetd ended the circuit: {0}")]
+    Packetd(Close),
     #[error("{0}")]
     Malformed(String),
 }
@@ -102,7 +104,14 @@ impl Gone {
             Received::Terminal(_) => Ok(None),
             Received::Reset(reset) => Err(Self::Reset(reset)),
             Received::Lost(loss) => Err(Self::Lost(loss)),
-            Received::Closed(_) => Err(Self::HungUp),
+            Received::Closed(close) => Err(Self::closed(close)),
+        }
+    }
+
+    fn closed(close: Close) -> Self {
+        match close.reason {
+            Reason::DaemonShutdown | Reason::DaemonFailure => Self::Packetd(close),
+            _ => Self::HungUp,
         }
     }
 }

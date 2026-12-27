@@ -7,7 +7,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 use tokio_util::sync::CancellationToken;
 
-use messagesd::calls::{Ended, Program};
+use messagesd::calls::Program;
 use messagesd_client::forward::Handle;
 use rfmsgsfwd::Forward;
 use urf::packetd::Protocol;
@@ -30,7 +30,7 @@ impl Program for InProcess {
         &self,
         partner: &station::Id,
         stopping: CancellationToken,
-    ) -> std::io::Result<BoxFuture<'static, Ended>> {
+    ) -> std::io::Result<BoxFuture<'static, ()>> {
         let partner = self.partners.iter().find(|described| described.id == *partner);
         let partner = partner.ok_or(std::io::ErrorKind::NotFound)?;
         let mut rng = self.rng.lock().unwrap_or_else(PoisonError::into_inner);
@@ -43,9 +43,8 @@ impl Program for InProcess {
             rng: StdRng::from_rng(&mut *rng),
         };
         let running = async move {
-            match forward.run(stopping).await {
-                Ok(()) => Ended::OutcomeTold,
-                Err(_) => Ended::OutcomeUntold,
+            if let Err(e) = forward.run(stopping).await {
+                log::warn!("the forward could not be carried out: {e}");
             }
         };
         Ok(running.boxed())

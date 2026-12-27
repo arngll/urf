@@ -9,7 +9,7 @@ use tokio::sync::{Notify, broadcast, mpsc};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use messagesd::calls::{Ended, Program};
+use messagesd::calls::Program;
 use messagesd::test_util::Served;
 use urf::circuit::{Circuit, Received};
 use urf::packet::Handle as Packetd;
@@ -126,7 +126,7 @@ impl Program for HeldUp {
         &self,
         _: &station::Id,
         _: CancellationToken,
-    ) -> std::io::Result<Pin<Box<dyn Future<Output = Ended> + Send>>> {
+    ) -> std::io::Result<Pin<Box<dyn Future<Output = ()> + Send>>> {
         self.begun.notify_one();
         self.released.notified().await;
         Err(std::io::Error::other("released"))

@@ -398,10 +398,11 @@ because the station is shutting down.  Messages are still routed and queued, so
 that the partners are called for them when the station is next up, and a
 session with a partner that has already begun goes on.  `Quiesce` brings
 the stores to rest.  `messagesd` first ends the programs that forward and
-waits until they are gone.  It then finishes the requests that it is
-serving, including one whose caller has stopped waiting for the answer,
-and refuses every other request with a text that says the station is
-shutting down.  It answers `Quiesce` when the last of them has finished,
+waits until they are gone, and answers requests in the meantime, so that a
+program can still confirm what its partner has taken.  It then finishes
+the requests that it is serving, including one whose caller has stopped
+waiting for the answer, and refuses every other request with a text that
+says the station is shutting down.  It answers `Quiesce` when the last of them has finished,
 and from then on nothing reads or writes the stores.  Neither request is
 undone, except by starting `messagesd` again, and asking for either a
 second time does no harm.

@@ -17,7 +17,7 @@ use urf::station;
 use urf::stationd::{Socket, variables};
 use urf_config::MailConfig;
 
-use super::{Ended, Program};
+use super::Program;
 use crate::ANSWER_WITHIN;
 
 pub const LONGEST: Duration = Duration::from_secs(6 * 60 * 60);
@@ -82,7 +82,7 @@ impl Program for Rfmsgsfwd {
         &self,
         partner: &station::Id,
         stopping: CancellationToken,
-    ) -> io::Result<BoxFuture<'static, Ended>> {
+    ) -> io::Result<BoxFuture<'static, ()>> {
         let process = self.launch(partner).await?;
         let pid = process.child.id().unwrap_or_default();
         log::info!("rfmsgsfwd ({}): pid {pid} for {partner}", self.path.display());
@@ -95,7 +95,7 @@ async fn run(
     partner: station::Id,
     longest: Duration,
     stopping: CancellationToken,
-) -> Ended {
+) {
     let ended = tokio::select! {
         ended = process.child.wait() => ended,
         () = stopping.cancelled() => terminate(&mut process.child, STOP).await,
@@ -105,17 +105,8 @@ async fn run(
         }
     };
     match ended {
-        Ok(status) if status.success() => {
-            log::info!("rfmsgsfwd for {partner} ended: {status}");
-            Ended::OutcomeTold
-        }
-        Ok(status) => {
-            log::warn!("rfmsgsfwd for {partner} ended: {status}");
-            Ended::OutcomeUntold
-        }
-        Err(e) => {
-            log::warn!("rfmsgsfwd for {partner}: cannot learn how it ended: {e}");
-            Ended::OutcomeUntold
-        }
+        Ok(status) if status.success() => log::info!("rfmsgsfwd for {partner} ended: {status}"),
+        Ok(status) => log::warn!("rfmsgsfwd for {partner} ended: {status}"),
+        Err(e) => log::warn!("rfmsgsfwd for {partner}: cannot learn how it ended: {e}"),
     }
 }

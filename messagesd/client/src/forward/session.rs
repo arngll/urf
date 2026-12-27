@@ -7,9 +7,9 @@ use crate::forward::Gone;
 use crate::forward::Handle as ForwardHandle;
 use crate::forward::Rejection;
 use crate::fwd_history::Outcome;
-use urf::circuit;
 use urf::circuit::Circuit;
 use urf::circuit::Received;
+use urf::packetd::{NotConnected, ProtocolError};
 use urf::station;
 use urf_config::ForwardRemoteConfig;
 use urf_forward::fbb::HANGUP_WAIT;
@@ -37,6 +37,37 @@ pub enum Error {
     Gone(#[from] Gone),
 }
 
+pub trait Failure {
+    fn is_ours(&self) -> bool;
+}
+
+impl Failure for Error {
+    fn is_ours(&self) -> bool {
+        match self {
+            Self::Forward(_) | Self::Refused(_) => true,
+            Self::Session(_) => false,
+            Self::Gone(gone) => gone.is_ours(),
+        }
+    }
+}
+
+impl Failure for Gone {
+    fn is_ours(&self) -> bool {
+        matches!(self, Self::Packetd(_))
+    }
+}
+
+impl Failure for ProtocolError {
+    fn is_ours(&self) -> bool {
+        match self {
+            Self::NotConfigured
+            | Self::Failed(_)
+            | Self::NotConnected(NotConnected::Packetd(_)) => true,
+            Self::NotConnected(_) => false,
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Untold {
     #[error("{0} message(s) are not confirmed")]
@@ -45,12 +76,18 @@ pub enum Untold {
     Outcome(#[from] crate::Error),
 }
 
+#[derive(Clone, Copy)]
+enum Ended {
+    Completed,
+    Failed,
+}
+
 pub struct Ledger {
     started: tokio::time::Instant,
     sizes: std::collections::HashMap<message::Id, u64>,
     delivered: u64,
     unconfirmed: Vec<message::Id>,
-    completed: bool,
+    ended: Option<Ended>,
 }
 
 impl Ledger {
@@ -63,7 +100,7 @@ impl Ledger {
                 .collect(),
             delivered: 0,
             unconfirmed: Vec::new(),
-            completed: false,
+            ended: None,
         }
     }
 
@@ -81,7 +118,13 @@ impl Ledger {
     }
 
     pub fn completed(&mut self) {
-        self.completed = true;
+        self.ended = Some(Ended::Completed);
+    }
+
+    pub fn failed(&mut self, why: &impl Failure) {
+        if !why.is_ours() {
+            self.ended = Some(Ended::Failed);
+        }
     }
 
     pub async fn confirm(&mut self, fwd: &ForwardHandle, remote: &station::Id) {
@@ -98,11 +141,12 @@ impl Ledger {
     pub async fn close(mut self, fwd: &ForwardHandle, remote: &station::Id) -> Result<(), Untold> {
         let rtt = self.started.elapsed();
         self.confirm(fwd, remote).await;
-        if !self.sizes.is_empty() {
-            let outcome = if self.completed {
-                Outcome::Delivered { rtt, bytes: self.delivered }
-            } else {
-                Outcome::Failed { rtt }
+        if let Some(ended) = self.ended
+            && !self.sizes.is_empty()
+        {
+            let outcome = match ended {
+                Ended::Completed => Outcome::Delivered { rtt, bytes: self.delivered },
+                Ended::Failed => Outcome::Failed { rtt },
             };
             let messages = self.sizes.into_keys().collect();
             fwd.session_ended(remote, messages, outcome).await?;
@@ -147,6 +191,17 @@ impl CircuitLink {
     }
 }
 
+pub async fn send_on(circuit: &mut Circuit, data: Bytes) -> Result<(), Gone> {
+    if circuit.send(data).await.is_ok() {
+        return Ok(());
+    }
+    loop {
+        if let Received::Closed(close) = circuit.recv().await {
+            return Err(Gone::closed(close));
+        }
+    }
+}
+
 impl Link for CircuitLink {
     async fn recv(&mut self) -> Result<Received, Gone> {
         let output = self.circuit.output();
@@ -158,11 +213,8 @@ impl Link for CircuitLink {
 
     async fn send(&mut self, data: Bytes) -> Result<(), Gone> {
         let output = self.circuit.output();
-        let sent = self.circuit.send(data);
-        output
-            .unless_idle(&mut self.last_activity, self.idle, sent)
-            .await?
-            .map_err(|circuit::Error::Disconnected| Gone::HungUp)
+        let sent = send_on(&mut self.circuit, data);
+        output.unless_idle(&mut self.last_activity, self.idle, sent).await?
     }
 
     async fn close(&mut self) {
@@ -209,7 +261,7 @@ pub async fn call<L: Link>(
     run_phases(fwd, phase, &partner.id, l4, ledger, heard).await
 }
 
-pub async fn finish<L: Link, E>(
+pub async fn finish<L: Link, E: Failure>(
     l4: &mut L,
     ledger: &mut Ledger,
     outcome: Result<End, E>,
@@ -219,7 +271,10 @@ pub async fn finish<L: Link, E>(
             ledger.completed();
             *end
         }
-        Err(_) => End::Disconnect,
+        Err(why) => {
+            ledger.failed(why);
+            End::Disconnect
+        }
     };
     hang_up(l4, end).await;
     outcome

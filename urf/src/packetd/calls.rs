@@ -328,9 +328,12 @@ pub(super) fn received<P: Carries>(received: packet::Received<P>) -> Option<Rece
 pub(super) fn not_connected<P: Carries>(why: packet::NotConnected<P>) -> NotConnected {
     match why {
         packet::NotConnected::Failed(Cause::Local(Local::NoRoute)) => NotConnected::NoRoute,
-        packet::NotConnected::Failed(Cause::Local(why)) => NotConnected::Failed(why.to_string()),
+        packet::NotConnected::Failed(Cause::Local(why @ Local::PortDown)) => {
+            NotConnected::Failed(why.to_string())
+        }
         packet::NotConnected::Failed(Cause::Protocol(why)) => P::not_connected(why),
-        packet::NotConnected::Error(why) => NotConnected::Failed(why.to_string()),
+        packet::NotConnected::Failed(Cause::Local(why)) => NotConnected::Packetd(why.to_string()),
+        packet::NotConnected::Error(why) => NotConnected::Packetd(why.to_string()),
     }
 }
 

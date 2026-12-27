@@ -36,7 +36,7 @@ use userd_client::sessions::{Opening, Terminal};
 use userd_client::wp;
 
 use crate::Station;
-use crate::calls::{Ended, Program};
+use crate::calls::Program;
 use crate::store::Stores;
 use crate::test_util::{
     Served, Started, served, served_as, served_with, socket, station, stores, stores_at,
@@ -628,13 +628,12 @@ impl Program for SlowToStop {
         &self,
         _: &station::Id,
         stopping: CancellationToken,
-    ) -> std::io::Result<BoxFuture<'static, Ended>> {
+    ) -> std::io::Result<BoxFuture<'static, ()>> {
         let (told, ended) = (self.told.clone(), self.ended.clone());
         let running = async move {
             stopping.cancelled().await;
             told.notify_one();
             ended.notified().await;
-            Ended::OutcomeTold
         };
         Ok(running.boxed())
     }

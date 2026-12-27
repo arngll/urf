@@ -115,13 +115,11 @@ is given up.
 After it has asked packetd to disconnect, and before it waits for the
 circuit to close, the program tells `messagesd` of every message whose
 receipt it has from the partner and which `messagesd` has not yet
-confirmed, and then that the forward failed.  If `messagesd` has confirmed
-every message and recorded the forward, the program exits with status 0.
-It waits two seconds at most (`TELL_WITHIN` in `rfmsgsfwd/src/lib.rs`),
-because `messagesd` may have been killed, and because a `messagesd` that
-is ending the program kills it after five.  If `messagesd` refuses any of
-the requests, as it does once it has been quiesced, or does not answer in
-that time, the program exits with status 1.
+confirmed.  It does not report how the forward ended, because its being
+stopped says nothing about the partner.  It waits two seconds at most
+(`TELL_WITHIN` in `rfmsgsfwd/src/lib.rs`), because `messagesd` may have
+been killed, and because a `messagesd` that is ending the program kills it
+after five.
 
 The program may be told to stop when the session is already completed and
 only its end is left.  If it has said `FQ` and is waiting for the partner
@@ -139,24 +137,20 @@ received, and at the end whether the session succeeded.  A message is
 marked sent when the partner acknowledges it, not when the session ends,
 so what was delivered before a failure is not sent again.
 
-The program exits with status 0 when it has carried the forward to its end
-and reported it.  That includes a partner that did not answer, which is an
-outcome like any other.  Any other end means that `messagesd` may not have
-heard how the forward went: the program could not read what it was given,
-could not reach `messagesd`, was told to stop and could not tell
-`messagesd` everything, was killed, or never started.  `messagesd` then
-looks at what is still queued for the partner and records a failed session
-for it.  If nothing is queued there is nothing to record.  A program that
-is ended at the six-hour bound below, and that reported the end of its
-forward but could not have every message confirmed, is counted as two
-failed sessions.
+A partner that did not answer is an outcome like any other.  A forward
+that fails for a reason of our own station's is logged and not reported
+([forward-session](../../messagesd/design/forward-session.md), "Whose
+Failure It Is").  Nor does `messagesd` record anything for a program that
+could not read what it was given, was killed, or never started.  The exit
+status is only for the log: 0 when the program has placed its call or been
+told to stop, and 1 when it could not begin.
 
 The messages need no repair in any of these cases.  They leave the queue
 only when the partner has taken them, so a program that dies leaves them
 where they were, and the next call offers them again.
 
 If `messagesd` itself does not answer when a session ends, the program logs
-that and exits with status 0, and the history lacks that one session.
+that, and the history lacks that one session.
 The history also lacks a session that was cut off because `messagesd`
 died, since the next `messagesd` does not know of the program, unless the
 next one is up in time to answer it in the two seconds that it waits.
@@ -188,8 +182,8 @@ time, what happens depends on how the partner is reached:
 
 - Over AX.25 there can be only one link between two addresses on a port,
   and the first program's circuit still holds it.  The call fails at once
-  with `ALREADY_LINKED`.  It is recorded as a failed session, as any call
-  that fails is, the messages stay queued, and the partner is called again
+  with `ALREADY_LINKED`.  That is not the partner's doing and is not
+  recorded.  The messages stay queued, and the partner is called again
   when its timer next runs out.
 - A NET/ROM circuit excludes no other, so the call goes through and the
   partner has two circuits from this station for a while.  Only the second
@@ -209,10 +203,7 @@ these programs, and one that is running goes on while the station waits
 for its sessions to end
 ([supervision](../../stationd/design/supervision.md)).  When stationd
 then quiesces `messagesd`, or stops it, `messagesd` ends those that are
-left in the same way as at the bound, and records no failure for them
-itself, since the station's stopping says nothing about the partner.  A
-program that `messagesd` still answers, which is so when it is stopped
-without having been quiesced, has by then reported how its forward
+left in the same way as at the bound, and answers them until they have
 ended.
 
 ## Tests

@@ -153,11 +153,10 @@ running for each partner, and asks it to call the partner.  The sysop's
 `FWD <partner> NOW` is told the answer directly, since it is `messagesd`
 that the BBS asked.
 
-The forward task also waits for the programs to end.  A program that has
-carried its forward to the end has reported the outcome itself.  When one
-ends without having done so, because it failed, was killed or could not
-be started, the forward task records a failed session for the messages
-that are still queued for the partner.
+The history of a partner has only what a session reports about it (see
+"Whose Failure It Is").  When a program could not be started, failed or was
+killed, `messagesd` logs that and records nothing.  The messages are still
+queued, and the partner can be called again.
 
 `rfmsgsfwd` needs three things that a program which stationd starts is
 given, and `messagesd` passes each of them on
@@ -189,17 +188,14 @@ program is started.  A partner's queue is run without a call, and `FWD
 shutting down.  A program that is running goes on ([messages](messages.md)).
 
 When `messagesd` is quiesced or told to stop, it ends the programs that
-still run.  Quiesced, it takes no more requests from that moment, as
-before, so a program that asks for something while it is being ended is
-refused.  Told to stop without having been quiesced, it answers requests
-until the programs are gone.  Each gets SIGTERM, on which it disconnects
-from its partner in order, and is killed if it is still there five
-seconds later.  `messagesd` records no failure for them itself, since
-the station's stopping says nothing about the partner.  A program whose
-requests are still answered confirms the messages whose receipts it has,
-and reports its forward as failed unless the session was already
-completed.  When `messagesd` is killed or crashes, the station sockets
-of its programs close, and each program stops by itself in the same way
+still run, and it answers their requests until they are gone.  Each gets
+SIGTERM, on which it disconnects from its partner in order, and is killed
+if it is still there five seconds later.  In that time a program confirms
+the messages whose receipts it has, and reports its forward if the session
+was already completed.  A `messagesd` that is being quiesced refuses
+requests only after that ([messages](messages.md)).  When `messagesd` is
+killed or crashes, the station sockets of its programs close, and each
+program stops by itself in the same way
 ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)).
 
 ### Session Startup
@@ -635,7 +631,7 @@ confirmations that are missing, and then reports how the session ended,
 even if some are missing still.  How the session went is a fact about the
 partner, and the history from which `autofwd` chooses partners needs it
 whether or not a message has left our queue.  `rfmsgsfwd` closes it in the
-same way when the call fails and when it is told to stop
+same way when the call fails and when it is told to stop during a session
 ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)), so a receipt is not
 lost because the session ended while `messagesd` was being asked.
 Confirming a message a second time changes nothing.
@@ -643,14 +639,14 @@ Confirming a message a second time changes nothing.
 Only `Transition::Done` without an error is the end of the protocol: one
 side said `FQ`, or an MBL session said `B`.  The `Ledger` then
 reports to `messagesd` that the forward was delivered.  A session that
-ends in any other way is reported as failed, even if the partner had
-taken some of the messages, because the history from which `autofwd`
-chooses partners must not favor a partner that hangs up
+the partner or the way to it cut off is reported as failed, even if the
+partner had taken some of the messages, because the history from which
+`autofwd` chooses partners must not favor a partner that hangs up
 ([mail-routing](mail-routing.md)).  The messages it did take were
 confirmed one by one and are not sent again.  The program's log says
 what cut the session off.
 
-It carries out each action through a handle:
+The runner carries out each action through a handle:
 
 - `Send(data)` goes to the circuit.
 - `StoreMessage` calls `fwd.store(...)`, which the ABTP answerer uses
@@ -664,6 +660,39 @@ It carries out each action through a handle:
 - `LeaveQueued` logs a warning, and the message is left out of what the
   session reports (see "Messages with Files").
 - `Error` becomes the runner's own `Error`, and the session ends.
+
+### Whose Failure It Is
+
+The history is there to choose the partner that carries mail best, so a
+fault of our own station must not count against a partner.  The `Ledger`
+decides this for every session, whether we called the partner or it called
+us.  It is told either that the session was completed or why it failed, and
+each error says whether the fault is ours (`Failure::is_ours` in
+`messagesd/client/src/forward/session.rs`).  A session that failed for a
+reason of ours, or that was stopped before it had ended, reports nothing.
+
+These are ours:
+
+- `messagesd` does not answer, or its store refuses or fails.
+- packetd is not configured or is out of reach, or it does not place the
+  call for a reason of its own, such as an address that another client
+  holds or a link to the partner that is up already.
+- packetd ends the circuit because it is stopping or has failed.
+- The connect script does not run because of a `TIMES` band or because
+  `INTERLOCK` finds the port busy.
+
+These are the partner's, or belong to the way to it:
+
+- The call is refused or times out, there is no route, or the port or the
+  link beneath the circuit is down.
+- The partner falls silent, hangs up, resets the link, or breaks the
+  protocol.
+- Its part of the ABTP handshake fails.
+- The connect script hears that a call failed, or hears nothing in time.
+
+A `Link` says that the partner hung up unless it knows better.  Only
+`CircuitLink` has the reason that packetd gives.  The links of `ubbnode`
+and `relay` see that the connection has closed and not why.
 
 ## When a Partner Is Quiet
 
@@ -688,7 +717,7 @@ far as it can know what has become of our output.
   begins after our last write has ended.  A write fails when the connection
   has taken nothing more for that time.
 
-A session that a link ends in this way is recorded as failed, and the
+A session that a link ends in this way is reported as failed, and the
 messages the partner had not acknowledged stay queued.
 
 ## Message Confirmation Flow

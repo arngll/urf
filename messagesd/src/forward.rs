@@ -32,7 +32,7 @@ use urf_store::StoreError;
 use userd_client::sessions::Sessions;
 use userd_client::{profile, wp};
 
-use crate::calls::{Calls, Program, Untold};
+use crate::calls::{Calls, Program};
 use crate::delivery::Rejection;
 use crate::forwarding::Forwarding;
 use crate::routing::{self, History};
@@ -158,28 +158,8 @@ impl ForwardTask {
     }
 
     async fn run(mut self, mut received: mpsc::Receiver<Command>) {
-        loop {
-            tokio::select! {
-                biased;
-                untold = self.calls.untold() => self.record_untold(&untold),
-                command = received.recv() => match command {
-                    Some(command) => self.process(command).await,
-                    None => return,
-                },
-            }
-        }
-    }
-
-    fn record_untold(&self, Untold { remote, after }: &Untold) {
-        let queued = match self.forwarding.build_tx_queue(remote, &self.messages) {
-            Ok(queued) => queued.iter().map(|entry| entry.msg_id).collect::<Vec<_>>(),
-            Err(e) => {
-                log::warn!("Forward[{remote}]: what is still queued: {e}");
-                return;
-            }
-        };
-        if let Err(e) = self.session_ended(*remote, &queued, Outcome::Failed { rtt: *after }) {
-            log::warn!("Forward[{remote}]: recording that the forward failed: {e}");
+        while let Some(command) = received.recv().await {
+            self.process(command).await;
         }
     }
 

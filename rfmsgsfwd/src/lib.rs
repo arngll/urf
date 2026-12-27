@@ -34,8 +34,6 @@ pub enum Error {
     Queue(#[from] messagesd_client::Error),
     #[error("the connect script calls {call:?}: {why}")]
     FirstCall { call: String, why: station::Error },
-    #[error("stopped before the forward was over, and messagesd could not be told everything")]
-    Stopped,
 }
 
 pub struct Forward {
@@ -63,13 +61,15 @@ impl Forward {
         let connecting = stopping.run_until_cancelled(packet.connect(endpoint));
         let Some(connected) = connecting.await else {
             log::info!("Forward[{remote}]: stopping; no longer connecting to {dst}");
-            return tell(&messages, remote, ledger, &stopping).await;
+            return Ok(());
         };
         let circuit = match connected {
             Ok(established) => established.circuit,
             Err(e) => {
                 log::warn!("Forward[{remote}]: connect to {dst} failed: {e}");
-                return tell(&messages, remote, ledger, &stopping).await;
+                ledger.failed(&e);
+                tell(&messages, remote, ledger, &stopping).await;
+                return Ok(());
             }
         };
         log::info!("Forward[{remote}]: connected to {dst}");
@@ -77,26 +77,19 @@ impl Forward {
         let idle = if partner.abtp.is_some() { abtp::ANSWER_WAIT } else { BBS_IDLE_TIME };
         let mut link = CircuitLink::new(circuit, idle);
         let session = async {
-            let outcome = match &partner.abtp {
-                Some(abtp) => {
-                    let caller = Caller::new(&mut rng, &station, abtp.password.as_str());
-                    abtp::session(&messages, remote, caller, tx_queue, &mut link, &mut ledger)
-                        .await
-                        .map_err(anyhow::Error::from)
-                }
-                None => session::session(
-                    &messages,
-                    &partner,
-                    tx_queue,
-                    &mut link,
-                    &mut ledger,
-                    &packet,
-                    now,
+            let ledger = &mut ledger;
+            if let Some(abtp) = &partner.abtp {
+                let caller = Caller::new(&mut rng, &station, abtp.password.as_str());
+                let outcome =
+                    abtp::session(&messages, remote, caller, tx_queue, &mut link, ledger).await;
+                finish(&mut link, ledger, outcome).await.map_err(anyhow::Error::from)
+            } else {
+                let outcome = session::session(
+                    &messages, &partner, tx_queue, &mut link, ledger, &packet, now,
                 )
-                .await
-                .map_err(anyhow::Error::from),
-            };
-            finish(&mut link, &mut ledger, outcome).await
+                .await;
+                finish(&mut link, ledger, outcome).await.map_err(anyhow::Error::from)
+            }
         };
         let ended = stopping.run_until_cancelled(session).await;
         match ended {
@@ -107,9 +100,9 @@ impl Forward {
                 link.close().await;
             }
         }
-        let told = tell(&messages, remote, ledger, &stopping).await;
+        tell(&messages, remote, ledger, &stopping).await;
         link.hang_up().await;
-        told
+        Ok(())
     }
 }
 
@@ -118,23 +111,21 @@ async fn tell(
     remote: &station::Id,
     ledger: Ledger,
     stopping: &CancellationToken,
-) -> Result<(), Error> {
+) {
     let too_late = async {
         stopping.cancelled().await;
         tokio::time::sleep(TELL_WITHIN).await;
     };
     tokio::select! {
-        told = ledger.close(messages, remote) => match told {
-            Ok(()) => return Ok(()),
-            Err(e) => {
+        told = ledger.close(messages, remote) => {
+            if let Err(e) = told {
                 log::warn!("Forward[{remote}]: telling messagesd how the forward ended: {e}");
             }
-        },
+        }
         () = too_late => {
             log::warn!("Forward[{remote}]: messagesd did not answer in {TELL_WITHIN:?}");
         }
     }
-    if stopping.is_cancelled() { Err(Error::Stopped) } else { Ok(()) }
 }
 
 fn first_call(partner: &ForwardRemoteConfig) -> Result<station::Id, Error> {

@@ -21,7 +21,7 @@ use urf_mail::message;
 use urf_mail::message::testing::NOW;
 use userd_client::sessions::Sessions;
 
-use crate::calls::{Ended, Program};
+use crate::calls::Program;
 #[cfg(test)]
 use crate::forwarding::Forwarding;
 use crate::store::Stores;
@@ -65,13 +65,9 @@ impl Program for Started {
         &self,
         partner: &station::Id,
         stopping: CancellationToken,
-    ) -> std::io::Result<BoxFuture<'static, Ended>> {
+    ) -> std::io::Result<BoxFuture<'static, ()>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).push(*partner);
-        let running = async move {
-            stopping.cancelled().await;
-            Ended::OutcomeUntold
-        };
-        Ok(running.boxed())
+        Ok(stopping.cancelled_owned().boxed())
     }
 }
 

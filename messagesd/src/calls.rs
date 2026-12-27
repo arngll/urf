@@ -4,19 +4,12 @@ pub mod program;
 
 use std::sync::Arc;
 
-use futures_util::future::{BoxFuture, FutureExt};
-use tokio::time::{Duration, Instant};
+use futures_util::future::BoxFuture;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::{JoinMap, TaskTracker};
 
 use messagesd_client::forward::Called;
 use urf::station;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ended {
-    OutcomeTold,
-    OutcomeUntold,
-}
 
 #[tonic::async_trait]
 pub trait Program: Send + Sync {
@@ -24,17 +17,12 @@ pub trait Program: Send + Sync {
         &self,
         partner: &station::Id,
         stopping: CancellationToken,
-    ) -> std::io::Result<BoxFuture<'static, Ended>>;
-}
-
-pub(crate) struct Untold {
-    pub(crate) remote: station::Id,
-    pub(crate) after: Duration,
+    ) -> std::io::Result<BoxFuture<'static, ()>>;
 }
 
 pub(crate) struct Calls {
     program: Arc<dyn Program>,
-    running: JoinMap<station::Id, (Ended, Duration)>,
+    running: JoinMap<station::Id, ()>,
     unfinished: TaskTracker,
     starting: bool,
     stopping: CancellationToken,
@@ -56,33 +44,18 @@ impl Calls {
             log::debug!("Forward[{remote}]: not called, the station is shutting down");
             return Called::Failed("the station is shutting down".to_owned());
         }
+        while self.running.try_join_next().is_some() {}
         if self.running.contains_key(remote) {
             return Called::AlreadyForwarding;
         }
-        let started = Instant::now();
-        let (called, ending) = match self.program.start(remote, self.stopping.clone()).await {
-            Ok(ending) => (Called::Started, ending),
+        match self.program.start(remote, self.stopping.clone()).await {
+            Ok(running) => {
+                self.running.spawn(*remote, self.unfinished.track_future(running));
+                Called::Started
+            }
             Err(e) => {
                 log::error!("Forward[{remote}]: cannot start: {e}");
-                (Called::Failed(e.to_string()), std::future::ready(Ended::OutcomeUntold).boxed())
-            }
-        };
-        let ending = async move { (ending.await, started.elapsed()) };
-        self.running.spawn(*remote, self.unfinished.track_future(ending));
-        called
-    }
-
-    pub(crate) async fn untold(&mut self) -> Untold {
-        loop {
-            let Some((remote, ended)) = self.running.join_next().await else {
-                return std::future::pending().await;
-            };
-            let (ended, after) = ended.unwrap_or_else(|e| {
-                log::error!("Forward[{remote}]: cannot learn how its program ended: {e}");
-                (Ended::OutcomeUntold, Duration::ZERO)
-            });
-            if ended == Ended::OutcomeUntold && !self.stopping.is_cancelled() {
-                return Untold { remote, after };
+                Called::Failed(e.to_string())
             }
         }
     }

@@ -60,6 +60,8 @@ pub enum NotConnected {
     NoRoute,
     #[error("{0}")]
     Failed(String),
+    #[error("{0}")]
+    Packetd(String),
 }
 
 #[derive(Debug, Clone)]

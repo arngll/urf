@@ -17,7 +17,7 @@ use messagesd::test_util::Served;
 use messagesd_client::message::{self as message_store, Requester};
 use messagesd_client::{forward, hadr};
 use urf::circuit::{self, Circuit, Close, Received, Sender, Sent};
-use urf::packetd::ProtocolError;
+use urf::packetd::{NotConnected, ProtocolError};
 use urf::port::Ports;
 use urf::session::{Established, Info, Link, Ringing, Router};
 use urf::station;
@@ -320,7 +320,7 @@ impl Ringing for Call {
         &self.info
     }
 
-    async fn answer(self: Box<Self>) -> Result<Established, urf::packetd::NotConnected> {
+    async fn answer(self: Box<Self>) -> Result<Established, NotConnected> {
         let protocol = self.info.protocol;
         let port = self.info.port().cloned();
         Ok(Established { id: self.id, protocol, port, circuit: self.far_end })
@@ -336,10 +336,10 @@ impl Line {
         let (dst, protocol) = match &endpoint.called {
             Called::Netrom { dst } => (*dst, Protocol::Netrom),
             Called::Ax25 { dst, .. } => (*dst, Protocol::Ax25),
-            other => return Err(ProtocolError::Failed(format!("{other} is not on the air"))),
+            _ => return Err(NotConnected::NoRoute.into()),
         };
         let Some(far) = self.far.get().filter(|_| self.answers.contains(&dst)) else {
-            return Err(ProtocolError::Failed(format!("{dst} does not answer")));
+            return Err(NotConnected::TimedOut.into());
         };
         let call = self.air.call();
         let refused = self.air.faulty()
@@ -350,7 +350,7 @@ impl Line {
                 .random_ratio(1, 8);
         if refused {
             self.air.note(&format!("{call} {} to {dst} refused", self.me));
-            return Err(ProtocolError::Failed(format!("{dst} did not answer")));
+            return Err(NotConnected::TimedOut.into());
         }
         self.air.note(&format!("{call} {} to {dst} answered", self.me));
         let (near, far_end) = circuit_between(&self.air, call);

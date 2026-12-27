@@ -27,7 +27,8 @@ impl v1::control_server::Control for Control {
         &self,
         _: Request<v1::QuiesceRequest>,
     ) -> Result<Response<v1::QuiesceReply>, Status> {
-        let (ended, ()) = tokio::join!(self.forward.end_calls(), self.gate.close());
+        let ended = self.forward.end_calls().await;
+        self.gate.close().await;
         ended.map_err(|e| refused(&e))?;
         log::info!("the stores are at rest, and no more requests are taken");
         Ok(Response::new(v1::QuiesceReply {}))
