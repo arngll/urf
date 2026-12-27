@@ -387,19 +387,22 @@ exchange between two BBSes in TLA+.
   sender the partner would take the message as written by our station,
   and without the BID it could not refuse a message that it already has.
   We then wait for the partner's answer, because after a refusal it is
-  back at its prompt and would run a title and a body as commands.  An
-  answer whose first word is `NO`, in any case, is a refusal.  LinBPQ says
-  `NO - BID` when it has the BID and `NO - REJECTED` when a filter
-  refuses the message, and either settles the message as a `-` in an
-  `FS` line does (`MarkRefused`).  The next message then waits for the
-  prompt that follows the refusal.  Any other line, whether `OK` or a
-  request for the title, is leave to go on, and we send the title, the
-  body and the end mark together.  The body does not wait for another
-  line, because the partner has nothing left to refuse, and one that
-  does not ask for the body would otherwise hold the session until the
-  idle time ran out.  A line in which a partner does ask for the body is
-  passed over, and the first line after the text that ends with `>` is
-  its prompt and the receipt.
+  back at its prompt and would run a title and a body as commands.  The
+  first word of the answer, in capitals or not, says what it is.  `OK` is leave
+  to go on, and it is what LinBPQ and JNOS2 both say to a BBS whose message
+  they take.  We then send the title, the body and the end mark together.
+  The body does not wait for another line, because the partner has nothing
+  left to refuse.  `NO` is a refusal.  LinBPQ says `NO - BID` when it has
+  the BID, `NO - REJECTED` when a filter refuses the message and
+  `NO - BULLS NOT ACCEPTED` when it takes no bulletins, and JNOS2 says `NO -`
+  and its reason.  A refusal settles the message as a `-` in an `FS` line
+  does (`MarkRefused`), and the next message waits for the prompt that
+  follows it.  Any other line is an answer that we cannot read, such as an
+  error or the request for a title that a partner sends to a caller it does
+  not take for a BBS.  The session then ends (see "A Session That Fails"),
+  no text is sent, and the message stays queued.  After the text, the first
+  line that ends with `>` is the partner's prompt and the receipt, and a
+  line before it is passed over.
 
   The end mark is `/EX` or a Ctrl-Z, as the partner's configuration
   says.  The title is the one that the FBB transfer header has, which is

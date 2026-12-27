@@ -85,6 +85,8 @@ pub enum Error {
     Line(#[from] LineTooLong),
     #[error("{0} is out of turn")]
     OutOfTurn(BString),
+    #[error("{0:?} is no answer to a send line")]
+    NoAnswer(BString),
     #[error("DIDADIT {side}: {reason:?}")]
     Didadit { side: &'static str, reason: BString },
     #[error("DIDADIT send: the sender was given data")]
@@ -392,10 +394,10 @@ impl SendingMbl {
         let prompted = line.trim_ascii_end().ends_with(b">");
         match self.awaiting {
             Awaiting::Answer { msg_id, text } => {
-                let (action, awaiting) = if refuses(line) {
-                    (FwdAction::MarkRefused { msg_id }, Awaiting::Prompt)
-                } else {
-                    (FwdAction::Send(text), Awaiting::Receipt { msg_id })
+                let (action, awaiting) = match Answer::of(line) {
+                    Some(Answer::Ok) => (FwdAction::Send(text), Awaiting::Receipt { msg_id }),
+                    Some(Answer::No) => (FwdAction::MarkRefused { msg_id }, Awaiting::Prompt),
+                    None => return failed(Vec::new(), Error::NoAnswer(line.to_owned())),
                 };
                 (vec![action], Self { awaiting, ..self }.into())
             }
@@ -440,9 +442,20 @@ impl From<SendingMbl> for Transition {
     }
 }
 
-fn refuses(answer: &BStr) -> bool {
-    let first_word = answer.split(|octet| !octet.is_ascii_alphanumeric()).next();
-    first_word.is_some_and(|word| word.eq_ignore_ascii_case(b"NO"))
+enum Answer {
+    Ok,
+    No,
+}
+
+impl Answer {
+    fn of(line: &BStr) -> Option<Self> {
+        let first_word = line.split(|octet| !octet.is_ascii_alphanumeric()).next()?;
+        match first_word.to_ascii_uppercase().as_slice() {
+            b"OK" => Some(Self::Ok),
+            b"NO" => Some(Self::No),
+            _ => None,
+        }
+    }
 }
 
 const CTRL_Z: u8 = 0x1a;
