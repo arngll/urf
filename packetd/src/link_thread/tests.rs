@@ -2432,15 +2432,16 @@ fn the_first_netrom_frame_brings_the_router_an_end_that_writes_down_the_link() {
     lt.offer_held();
     assert_eq!(i_frames_of(&port_rx), vec![(Pid::NetRom, Bytes::from_static(b"reply"))]);
 
-    // The router lets go: with no session, the link comes down,
-    // and the router's end hears it.
+    // The router lets go: with no session, the link comes down.
     drop(router);
     stepped(&mut lt, Instant::now());
-    assert!(
-        controls(&port_rx)
-            .iter()
-            .any(|c| matches!(c, ControlField::U { kind: UnnumberedKind::Disc, .. }))
-    );
+    assert_eq!(i_frames_of(&port_rx), vec![(Pid::NetRom, Bytes::from_static(b"reply"))]);
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 1)).unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![], "one reply is not acknowledged");
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 2)).unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![disc()]);
 }
 
 fn i_frames_of(port_rx: &crossbeam_channel::Receiver<crate::port::Leaving>) -> Vec<(Pid, Bytes)> {
