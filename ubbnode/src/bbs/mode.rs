@@ -229,6 +229,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_macro_that_begins_two_messages_collects_each_in_turn() {
+        let t = TestBbs::new();
+        let mut mode = LineMode::new(t.ui("N7LEM"));
+        let mut state = test_state();
+        let begin = ["DEF NET", "S VK2DOT", "SB WX", "END", "NET"];
+        let texts = ["Tonight", "At eight", "/EX", "Rain", "All day", "/EX", "R WX/1", "/B"];
+        let mut io = MockIo::with_input([&begin[..], &texts[..]].concat());
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
+        assert_eq!(
+            io.take_output().await,
+            [
+                "[ubb-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
+                "N7LEM BBS> ",
+                "Defining NET; end ends it\n",
+                "NET defined\n",
+                "N7LEM BBS> ",
+                "Subject:\n",
+                "Enter message body. /EX to send, /ABORT to cancel.\n",
+                "Message /N7LEM/SENT/1 saved.\n",
+                "Subject:\n",
+                "Enter message body. /EX to send, /ABORT to cancel.\n",
+                "Message /N7LEM/SENT/2 saved.\n",
+                "N7LEM BBS> ",
+                "Message /WX/1 B N\nFrom: N7LEM\nTo: WX\nSubject: Rain\n\nAll day\n",
+                "N7LEM BBS> ",
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn collecting_a_body_does_not_prompt() {
         let mut mode = make_bbs_mode();
         let mut state = test_state();
