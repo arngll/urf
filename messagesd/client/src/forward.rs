@@ -24,6 +24,7 @@ use urf_forward::fbb::proposal::Disposition;
 use urf_forward::fbb::proposal::Proposal;
 use urf_forward::fbb::sid::Offer;
 use urf_forward::session::TxEntry;
+use urf_mail::Caller;
 use urf_mail::Delivery;
 use urf_mail::message;
 
@@ -262,9 +263,15 @@ impl Handle {
 
     /// Decide which of a partner's proposals to accept: a known BID
     /// is declined.
-    pub async fn decide(&self, proposals: Vec<Proposal>) -> Result<Vec<Decision>, Error> {
-        let request =
-            v1::DecideRequest { proposals: proposals.iter().map(codec::proposal).collect() };
+    pub async fn decide(
+        &self,
+        caller: Caller,
+        proposals: Vec<Proposal>,
+    ) -> Result<Vec<Decision>, Error> {
+        let request = v1::DecideRequest {
+            proposals: proposals.iter().map(codec::proposal).collect(),
+            caller: codec::caller(caller).into(),
+        };
         let reply =
             self.forward.ask(|mut client| async move { client.decide(request).await }).await?;
         wire::replied(reply.decisions.into_iter().map(codec::read_decision).collect())

@@ -544,8 +544,16 @@ message Encapsulated {
   uint64 compressed_size = 3;
 }
 
+enum Caller {
+  CALLER_UNSPECIFIED = 0;
+  CALLER_OVER_THE_AIR = 1;
+  CALLER_PROVED = 2;
+  CALLER_UNPROVED = 3;
+}
+
 message DecideRequest {
   repeated Proposal proposals = 1;
+  Caller caller = 2;
 }
 
 message Decision {

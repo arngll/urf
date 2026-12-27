@@ -34,6 +34,7 @@ use urf_config::MailConfig;
 use urf_forward::fbb::proposal::Proposal;
 use urf_forward::session::TxEntry;
 use urf_mail::Attachment;
+use urf_mail::Caller;
 use urf_mail::Delivery;
 use urf_mail::Gateway;
 use urf_mail::message;
@@ -189,17 +190,19 @@ impl Forwarding {
     }
 
     /// Decide which of a partner's proposals to accept.  A proposal is
-    /// declined if `Rules::accept` would throw the message away or the store
-    /// already knows its BID, and deferred if the store cannot be read.
+    /// declined if `Rules::accept` would throw the message away, the caller
+    /// may not send it, or the store already knows its BID, and deferred if
+    /// the store cannot be read.
     pub(crate) fn decide(
         &self,
+        caller: Caller,
         proposals: &[Proposal],
         store: &message_store::Handle,
     ) -> Vec<Decision> {
         proposals
             .iter()
             .map(|prop| {
-                let would_throw_away = match prop {
+                let refused = match prop {
                     Proposal::Message(m) => {
                         let proposed = filters::Message {
                             kind: m.header.msg_type,
@@ -216,11 +219,13 @@ impl Forwarding {
                             body: Default::default(),
                             length: m.size,
                         };
-                        self.rules.what_to_do(&proposed, &m.header.dst()) == FilterResult::Reject
+                        let dst = m.header.dst();
+                        self.routes.admits(caller, &dst).is_err()
+                            || self.rules.what_to_do(&proposed, &dst) == FilterResult::Reject
                     }
                     Proposal::Encapsulated { .. } => false,
                 };
-                if would_throw_away {
+                if refused {
                     return Decision::Filtered;
                 }
                 let bid = prop.bid();

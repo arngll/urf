@@ -9,7 +9,7 @@ use urf_forward::fbb::proposal::{self, Kind, Proposal};
 use urf_forward::fbb::sid::{Offer, SidFlags};
 use urf_forward::session::TxEntry;
 use urf_mail::message;
-use urf_mail::{Attachment, Delivery};
+use urf_mail::{Attachment, Caller, Delivery};
 
 use super::{
     count, delivered, destination, failed_after, ids, kind, read_addressee, read_bbs, read_bid,
@@ -184,6 +184,23 @@ fn read_proposal(proposal: v1::Proposal) -> Result<Proposal, Malformed> {
             }
         }
     })
+}
+
+pub(crate) fn caller(caller: Caller) -> v1::Caller {
+    match caller {
+        Caller::OverTheAir => v1::Caller::OverTheAir,
+        Caller::Proved => v1::Caller::Proved,
+        Caller::Unproved => v1::Caller::Unproved,
+    }
+}
+
+pub fn read_caller(caller: v1::Caller) -> Result<Caller, Malformed> {
+    match caller {
+        v1::Caller::Unspecified => Err(Malformed::absent("caller")),
+        v1::Caller::OverTheAir => Ok(Caller::OverTheAir),
+        v1::Caller::Proved => Ok(Caller::Proved),
+        v1::Caller::Unproved => Ok(Caller::Unproved),
+    }
 }
 
 pub fn read_proposals(proposals: Vec<v1::Proposal>) -> Result<Vec<Proposal>, Malformed> {

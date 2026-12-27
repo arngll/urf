@@ -244,7 +244,10 @@ fn proposals_and_what_is_decided_of_each_round_trip() {
     let encapsulated = v1::Encapsulated { bid: "8_KZ2X".into(), size: 9, compressed_size: 5 };
     let proposals = [Proposal::Message(a_proposal()), Proposal::Encapsulated(encapsulated)]
         .map(|proposal| v1::Proposal { proposal: Some(proposal) });
-    round_trip(&v1::DecideRequest { proposals: proposals.into() });
+    round_trip(&v1::DecideRequest {
+        proposals: proposals.into(),
+        caller: v1::Caller::Unproved.into(),
+    });
     let decisions = [
         Decision::Accept(v1::Accept {}),
         Decision::KnownBid(v1::KnownBid {}),

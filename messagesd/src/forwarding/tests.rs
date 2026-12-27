@@ -10,6 +10,7 @@ use urf::station;
 use urf_config::Lifetimes;
 use urf_config::MailFilterConfig;
 use urf_config::ReverseForwarding;
+use urf_mail::Caller;
 use urf_mail::message::testing::{originator, recipient};
 
 fn id(s: &str) -> station::Id {
@@ -615,7 +616,8 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
         })
     };
 
-    let decided = forwarding.decide(&[proposal("KNOWN"), proposal("NEW")], &store);
+    let decided =
+        forwarding.decide(Caller::OverTheAir, &[proposal("KNOWN"), proposal("NEW")], &store);
 
     assert_eq!(decided, [Decision::KnownBid, Decision::Accept]);
 }
@@ -636,7 +638,7 @@ fn a_proposal_from_a_name_with_a_slash_is_declined() {
         size: 4,
     });
 
-    assert_eq!(forwarding.decide(&[slashed], &store), [Decision::Filtered]);
+    assert_eq!(forwarding.decide(Caller::OverTheAir, &[slashed], &store), [Decision::Filtered]);
 }
 
 #[test]
@@ -656,7 +658,7 @@ fn a_message_entered_here_and_proposed_back_is_declined() {
         size: 4,
     });
 
-    assert_eq!(forwarding.decide(&[back], &store), [Decision::KnownBid]);
+    assert_eq!(forwarding.decide(Caller::OverTheAir, &[back], &store), [Decision::KnownBid]);
 }
 
 #[test]
@@ -678,7 +680,10 @@ fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
         })
     };
 
-    assert_eq!(forwarding.decide(&[proposal("UNCHECKED")], &store), [Decision::Defer]);
+    assert_eq!(
+        forwarding.decide(Caller::OverTheAir, &[proposal("UNCHECKED")], &store),
+        [Decision::Defer]
+    );
 }
 
 #[test]
@@ -1081,6 +1086,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
 
     assert_eq!(
         forwarding.decide(
+            Caller::OverTheAir,
             &[
                 proposed(message::Type::Bulletin, "K1ABC", 6000),
                 proposed(message::Type::Bulletin, "K1ABC", 100),

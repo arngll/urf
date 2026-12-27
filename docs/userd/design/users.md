@@ -568,9 +568,9 @@ other BBS.
 `Caller::is_believed` says whether the station takes the caller's word for
 the callsign, and `Caller::may_send_to_the_internet` applies that to mail for
 the Internet.  `urf_mail::Gateway::carries` says which mail that is, and
-routing asks it the same question.  The BBS asks both as soon as the address
-is known, before it takes the body, and gives the caller the reason if the
-answer is no.  Nothing is stored.
+routing asks it the same question.  `Gateway::admits` puts the two together.
+The BBS asks it as soon as the address is known, before it takes the body,
+and gives the caller the reason if the answer is no.  Nothing is stored.
 In `ubbnode` the answer can change during a session, because a telnet
 caller who proves the callsign with `PASSWORD` at the node may send to the
 Internet from then on.  SMTP and the web's mail form take messages only
@@ -579,8 +579,12 @@ article cannot be addressed to the Internet at all.
 
 A forwarding partner is not held to this rule.  What a partner forwards
 was entered at another station, and it is routed whatever its address.  A
-user's own program that speaks the FBB protocol is not offered B2, and the
-other forms of the protocol cannot name an Internet address.
+user's own program that speaks the FBB protocol is held to it as the user
+is.  The program is not offered B2, and the other forms of the protocol
+cannot name an Internet address, but a proposal can name the BBS that the
+gateway carries.  `messagesd` is told who the caller is when it is asked
+about the proposals, and it refuses that one with `-`, as it does one that a
+filter refuses.
 
 Because a partner may do more than a user, a caller is taken for one only
 if the caller is believed.  Anybody can type a partner's callsign at the

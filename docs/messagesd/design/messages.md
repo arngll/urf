@@ -370,7 +370,8 @@ an Internet provider, which stores what it fetches with
 `ReceiveFromInternet`.  A session with a partner uses most of it.
 `GetOffer` says what to offer the partner and how large a block of mail
 to propose to it at once, and that a caller is one.  `Decide` says which
-of its proposals to accept, `Receive` takes a message from it,
+of its proposals to accept, given whether the caller has proved who they
+are ([users](../../userd/design/users.md)), `Receive` takes a message from it,
 `ListOutgoing` answers with a stream of what waits for it, and
 `ConfirmSent` takes a message out of its queue once it has it.
 `NoteReached` and `EndSession` report how the session went, and

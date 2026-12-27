@@ -8,7 +8,7 @@ use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf_forward::fbb::proposal::{self, Proposal};
 use urf_mail::message;
-use urf_mail::{Delivery, octets, prefixed};
+use urf_mail::{Caller, Delivery, octets, prefixed};
 use userd_client::profile;
 
 use super::BbsConfig;
@@ -174,10 +174,14 @@ impl Bbs {
         .await
     }
 
-    pub(super) async fn decide(&self, header: &proposal::Header) -> Result<Decision, Error> {
+    pub(super) async fn decide(
+        &self,
+        caller: Caller,
+        header: &proposal::Header,
+    ) -> Result<Decision, Error> {
         let proposed =
             proposal::Message { format: proposal::Kind::Ascii, header: header.clone(), size: 0 };
-        let decisions = self.mail.forward.decide(vec![Proposal::Message(proposed)]).await?;
+        let decisions = self.mail.forward.decide(caller, vec![Proposal::Message(proposed)]).await?;
         Ok(decisions.first().copied().unwrap_or(Decision::Defer))
     }
 

@@ -291,7 +291,7 @@ impl TextUi {
         header: proposal::Header,
         session: &State,
     ) -> Vec<Response> {
-        match self.bbs.decide(&header).await {
+        match self.bbs.decide(session.caller(), &header).await {
             Ok(Decision::Accept) => {
                 self.collect = Some(Composer::forwarded(header));
                 Vec::new()

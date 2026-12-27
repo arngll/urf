@@ -1132,8 +1132,8 @@ impl Commands for BbsCommands {
             if is_email && gateway.is_none() {
                 return Ok(Evaluated::text(format::format_send_result(&SendResult::NoGateway)));
             }
-            let for_the_internet = gateway.is_some_and(|gateway| gateway.carries(&composition.dst));
-            if for_the_internet && let Err(refused) = state.caller().may_send_to_the_internet() {
+            let admitted = gateway.map(|gateway| gateway.admits(state.caller(), &composition.dst));
+            if let Some(Err(refused)) = admitted {
                 return Ok(Evaluated::text(format!("*** {refused}\n")));
             }
         }

@@ -24,6 +24,7 @@ use urf_forward::session::LinePhase;
 use urf_forward::session::Transition;
 use urf_forward::session::TxEntry;
 use urf_forward::session::unreadable;
+use urf_mail::Caller;
 use urf_mail::message;
 
 #[derive(Debug, thiserror::Error)]
@@ -236,6 +237,7 @@ impl Link for CircuitLink {
 pub async fn answer<L: Link>(
     fwd: &ForwardHandle,
     remote: &station::Id,
+    caller: Caller,
     l4: &mut L,
     offer: Option<Offer>,
     theirs: &SidFlags,
@@ -249,7 +251,7 @@ pub async fn answer<L: Link>(
     let outcome = async {
         let (actions, phase) = LinePhase::answering(ours, *theirs, tx_queue)?;
         dispatch_fwd_actions(fwd, actions, remote, l4, &mut ledger).await?;
-        run_phases(fwd, phase, remote, l4, &mut ledger, Vec::new()).await
+        run_phases(fwd, phase, remote, caller, l4, &mut ledger, Vec::new()).await
     }
     .await;
     let outcome = finish(l4, &mut ledger, outcome).await;
@@ -269,7 +271,7 @@ pub async fn call<L: Link>(
 ) -> Result<End, Error> {
     // Create and start the forward session state machine.
     let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(partner, tx_queue));
-    run_phases(fwd, phase, &partner.id, l4, ledger, heard).await
+    run_phases(fwd, phase, &partner.id, Caller::OverTheAir, l4, ledger, heard).await
 }
 
 pub async fn finish<L: Link, E: Failure>(
@@ -308,6 +310,7 @@ async fn run_phases<L: Link>(
     fwd: &ForwardHandle,
     phase: LinePhase,
     remote: &station::Id,
+    caller: Caller,
     l4: &mut L,
     ledger: &mut Ledger,
     mut buf: Vec<u8>,
@@ -341,7 +344,7 @@ async fn run_phases<L: Link>(
                     Transition::Binary(bp) => break Phase::Binary(bp),
                     Transition::Decide(deciding) => {
                         let proposals = deciding.proposals().cloned().collect();
-                        let decisions = fwd.decide(proposals).await?;
+                        let decisions = fwd.decide(caller, proposals).await?;
                         let dispositions = decisions.into_iter().map(Disposition::from).collect();
                         (actions, next) = deciding.decide(dispositions);
                     }
@@ -452,7 +455,8 @@ mod tests {
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
         let session = tokio::spawn(async move {
-            answer(&fwd, &remote, &mut ours, Some(Offer::to(None)), &theirs).await
+            answer(&fwd, &remote, Caller::OverTheAir, &mut ours, Some(Offer::to(None)), &theirs)
+                .await
         });
 
         assert_eq!(partner.recv().await, Received::Data(Bytes::from_static(b"FQ\r")));
@@ -494,7 +498,7 @@ mod tests {
         let fwd = messagesd.client.forward();
         let from = "VK2DOT".parse::<station::Id>().unwrap();
         let receiving = tokio::spawn(async move {
-            answer(&fwd, &from, &mut ours, Some(Offer::to(None)), &theirs).await
+            answer(&fwd, &from, Caller::OverTheAir, &mut ours, Some(Offer::to(None)), &theirs).await
         });
         let proposed = b"FB P DL1ABC M\xDCNCHEN J\xD6RG 1_M\xDCLLER 4\rF> 6A\r";
         partner.send(Bytes::from_static(proposed)).await.unwrap();
@@ -526,7 +530,7 @@ mod tests {
         let (mut ours, mut partner) = linked(8);
         let fwd = messagesd.client.forward();
         let sending = tokio::spawn(async move {
-            answer(&fwd, &next, &mut ours, Some(Offer::to(None)), &theirs).await
+            answer(&fwd, &next, Caller::OverTheAir, &mut ours, Some(Offer::to(None)), &theirs).await
         });
         partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
         let proposal = read_until(&mut partner, b"\r").await;
@@ -578,7 +582,15 @@ mod tests {
 
         let end = tokio::time::timeout(
             Duration::from_secs(60),
-            run_phases(&fwd, phase, &remote, &mut ours, &mut Ledger::open(&[]), Vec::new()),
+            run_phases(
+                &fwd,
+                phase,
+                &remote,
+                Caller::OverTheAir,
+                &mut ours,
+                &mut Ledger::open(&[]),
+                Vec::new(),
+            ),
         )
         .await
         .expect("the session must not wait for a line it already has")
@@ -596,7 +608,8 @@ mod tests {
         let remote = "VK2DOT".parse::<station::Id>().unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         let session = tokio::spawn(async move {
-            answer(&fwd, &remote, &mut ours, Some(Offer::to(None)), &theirs).await
+            answer(&fwd, &remote, Caller::OverTheAir, &mut ours, Some(Offer::to(None)), &theirs)
+                .await
         });
         partner
             .send(Bytes::from_static(b"FB P VK2DOT NOAM N7LEM BID456 4 0\rF> 21\r"))
@@ -645,7 +658,7 @@ mod tests {
         let remote = "VK2DOT".parse::<station::Id>().unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         let session = tokio::spawn(async move {
-            answer(&fwd, &remote, &mut ours, Some(Offer::to(None)), &theirs)
+            answer(&fwd, &remote, Caller::OverTheAir, &mut ours, Some(Offer::to(None)), &theirs)
                 .await
                 .map_err(|e| e.to_string())
         });
@@ -791,8 +804,17 @@ mod tests {
             queue,
         ));
 
-        let end =
-            run_phases(&fwd, phase, &remote, &mut ours, &mut ledger, Vec::new()).await.unwrap();
+        let end = run_phases(
+            &fwd,
+            phase,
+            &remote,
+            Caller::OverTheAir,
+            &mut ours,
+            &mut ledger,
+            Vec::new(),
+        )
+        .await
+        .unwrap();
 
         assert_eq!(end, End::PartnerDisconnects);
         assert_eq!(partner.await.unwrap(), b"FQ\r");
@@ -818,7 +840,8 @@ mod tests {
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
         let session = tokio::spawn(async move {
-            answer(&fwd, &remote, &mut ours, Some(Offer::to(None)), &theirs).await
+            answer(&fwd, &remote, Caller::OverTheAir, &mut ours, Some(Offer::to(None)), &theirs)
+                .await
         });
 
         assert_eq!(partner.recv().await, Received::Data(Bytes::from_static(b"FQ\r")));
@@ -843,8 +866,9 @@ mod tests {
         stores.messages.enqueue_for_remotes(waiting, vec![remote], NOW).unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         caller.send(Bytes::from_static(b"FF\r")).await.unwrap();
-        let session =
-            tokio::spawn(async move { answer(&fwd, &remote, &mut ours, None, &theirs).await });
+        let session = tokio::spawn(async move {
+            answer(&fwd, &remote, Caller::OverTheAir, &mut ours, None, &theirs).await
+        });
 
         assert_eq!(caller.recv().await, Received::Data(Bytes::from_static(b"FQ\r")));
         caller.disconnect();
@@ -914,7 +938,8 @@ mod tests {
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         partner.send(Bytes::from_static(b"FF\rFS +++\rFF\r")).await.unwrap();
         let session = tokio::spawn(async move {
-            answer(&fwd, &remote, &mut ours, Some(Offer::to(None)), &theirs).await
+            answer(&fwd, &remote, Caller::OverTheAir, &mut ours, Some(Offer::to(None)), &theirs)
+                .await
         });
 
         let mut heard = Vec::new();
@@ -1126,7 +1151,9 @@ mod tests {
         stores.messages.enqueue_for_remotes(queued, vec![remote], NOW).unwrap();
         let theirs = sid::parse_sid("[XYZ-1.0-H$]").unwrap();
 
-        let end = answer(&fwd, &remote, &mut ours, Some(Offer::to(None)), &theirs).await;
+        let end =
+            answer(&fwd, &remote, Caller::OverTheAir, &mut ours, Some(Offer::to(None)), &theirs)
+                .await;
 
         assert_eq!(
             end.unwrap_err().to_string(),
@@ -1154,7 +1181,9 @@ mod tests {
         let offer = Offer { max_block_size: 1, ..Offer::to(None) };
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
-        let answering = async move { answer(&fwd, &remote, &mut ours, Some(offer), &theirs).await };
+        let answering = async move {
+            answer(&fwd, &remote, Caller::OverTheAir, &mut ours, Some(offer), &theirs).await
+        };
         tokio::spawn(answering);
 
         let mut said = String::new();

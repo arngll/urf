@@ -63,8 +63,10 @@ impl v1::forward_server::Forward for Forward {
         &self,
         request: Request<v1::DecideRequest>,
     ) -> Result<Response<v1::DecideReply>, Status> {
-        let proposals = well_formed(codec::read_proposals(request.into_inner().proposals))?;
-        let decided = self.handle.decide(proposals).await.map_err(|e| refused(&e))?;
+        let request = request.into_inner();
+        let caller = well_formed(codec::read_caller(request.caller()))?;
+        let proposals = well_formed(codec::read_proposals(request.proposals))?;
+        let decided = self.handle.decide(caller, proposals).await.map_err(|e| refused(&e))?;
         let decisions = decided.into_iter().map(codec::decision).collect();
         Ok(Response::new(v1::DecideReply { decisions }))
     }

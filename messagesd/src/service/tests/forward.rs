@@ -31,7 +31,7 @@ use urf_forward::fbb::proposal::{self, Proposal};
 use urf_forward::fbb::sid::Offer;
 use urf_mail::message;
 use urf_mail::message::testing::{originator, recipient};
-use urf_mail::{Delivery, Gateway};
+use urf_mail::{Caller, Delivery, Gateway};
 use userd_client::sessions::{Opening, Terminal};
 use userd_client::wp;
 
@@ -108,7 +108,8 @@ async fn a_session_reaches_the_schedule_through_the_socket_of_messagesd() {
             compressed_size: 5,
         },
     ];
-    assert_eq!(forward.decide(proposals).await.unwrap(), [Decision::KnownBid, Decision::Accept]);
+    let decided = forward.decide(Caller::OverTheAir, proposals).await.unwrap();
+    assert_eq!(decided, [Decision::KnownBid, Decision::Accept]);
 
     forward.confirm_sent(rain, vk2dot).await.unwrap();
     assert_eq!(messages.pending_for_remote(&vk2dot).unwrap(), []);
@@ -539,7 +540,11 @@ fn a_malformed_request_about_forwarding_is_refused_with_the_field_at_fault() {
     let received = runtime.block_on(forward.receive(Request::new(v1::ReceiveRequest::default())));
     assert_eq!(refused(received), "delivery: is absent");
     let proposals = vec![v1::Proposal { proposal: None }];
-    let decided = runtime.block_on(forward.decide(Request::new(v1::DecideRequest { proposals })));
+    let nobodys = v1::DecideRequest { proposals: Vec::new(), caller: 0 };
+    let decided = runtime.block_on(forward.decide(Request::new(nobodys)));
+    assert_eq!(refused(decided), "caller: is absent");
+    let empty = v1::DecideRequest { proposals, caller: v1::Caller::Proved.into() };
+    let decided = runtime.block_on(forward.decide(Request::new(empty)));
     assert_eq!(refused(decided), "proposals[0].proposal: is absent");
     let found = v1::GetPartnerRequest { partner: partner() };
     assert_eq!(refused(runtime.block_on(forward.get_partner(Request::new(found)))), not_a_partner);

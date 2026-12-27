@@ -9,6 +9,7 @@ use urf::station;
 use urf_forward::fbb::proposal::Proposal;
 use urf_forward::fbb::sid::Offer;
 use urf_forward::session::TxEntry;
+use urf_mail::Caller;
 use urf_mail::Delivery;
 use urf_mail::message;
 
@@ -41,6 +42,7 @@ pub(super) enum Command {
     },
     /// Decide which of a partner's proposals to accept.
     Decide {
+        caller: Caller,
         proposals: Vec<Proposal>,
         reply: oneshot::Sender<Vec<Decision>>,
     },
@@ -173,8 +175,12 @@ impl Handle {
         Ok(self.ask(|reply| Command::Released { msg_id, reply }).await??)
     }
 
-    pub(crate) async fn decide(&self, proposals: Vec<Proposal>) -> Result<Vec<Decision>, Error> {
-        self.ask(|reply| Command::Decide { proposals, reply }).await
+    pub(crate) async fn decide(
+        &self,
+        caller: Caller,
+        proposals: Vec<Proposal>,
+    ) -> Result<Vec<Decision>, Error> {
+        self.ask(|reply| Command::Decide { caller, proposals, reply }).await
     }
 
     pub(crate) async fn route_pending(&self) -> Result<usize, Error> {

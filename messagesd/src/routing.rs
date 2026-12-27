@@ -10,8 +10,9 @@ use urf::station;
 use urf_config::AtCall;
 use urf_config::ForwardRemoteConfig;
 use urf_config::MailConfig;
+use urf_mail::caller::NotProved;
 use urf_mail::ha::{Address, Continents};
-use urf_mail::{Gateway, message, octets};
+use urf_mail::{Caller, Gateway, message, octets};
 use urf_store::StoreError;
 use userd_client::profile;
 
@@ -157,6 +158,10 @@ impl Routes {
 
     pub fn has_gateway(&self) -> bool {
         self.gateway.is_some()
+    }
+
+    pub fn admits(&self, caller: Caller, dst: &message::Destination) -> Result<(), NotProved> {
+        self.gateway.as_ref().map_or(Ok(()), |gateway| gateway.admits(caller, dst))
     }
 
     pub async fn for_message(
