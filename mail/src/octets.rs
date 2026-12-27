@@ -26,8 +26,17 @@ pub fn lossy(text: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
+    use urf::station::{Callsign, Id, Ssid};
 
     use super::*;
+
+    fn callsign() -> impl Strategy<Value = Callsign> {
+        "[A-Z0-9]{1,6}".prop_map(|text| text.parse().unwrap())
+    }
+
+    fn id() -> impl Strategy<Value = Id> {
+        (callsign(), 0u8..=15).prop_map(|(call, ssid)| Id::new(call, Ssid::try_from(ssid).unwrap()))
+    }
 
     #[test]
     fn each_control_character_in_a_line_is_a_space() {
@@ -93,6 +102,26 @@ mod tests {
         ) {
             let text = [&before[..], &[breaks], &after[..]].concat();
             prop_assert_eq!(word(&text), None);
+        }
+
+        #[test]
+        fn the_octets_of_a_values_text_are_that_value(
+            id in id(),
+            call in callsign(),
+            number in any::<u32>(),
+        ) {
+            prop_assert_eq!(parse(id.to_string().as_bytes()), Some(id));
+            prop_assert_eq!(parse(call.to_string().as_bytes()), Some(call));
+            prop_assert_eq!(parse(number.to_string().as_bytes()), Some(number));
+        }
+
+        #[test]
+        fn any_octets_are_a_value_or_are_none(
+            text in prop::collection::vec(any::<u8>(), 0..12),
+        ) {
+            let same_text = String::from_utf8(text.clone()).ok();
+            prop_assert_eq!(parse::<String>(&text), same_text.clone());
+            prop_assert_eq!(parse::<Id>(&text), same_text.and_then(|text| text.parse().ok()));
         }
     }
 }

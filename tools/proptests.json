@@ -936,7 +936,8 @@
     "not_a_codec": "header makes the header of a message for a test out of its fields; it reads no bytes"
   },
   "mail/src/octets.rs::parse": {
-    "not_a_codec": "parse hands octets that are UTF-8 to the FromStr of the type asked for, which is the codec"
+    "round_trip": "urf-mail octets::tests::the_octets_of_a_values_text_are_that_value",
+    "never_panics": "urf-mail octets::tests::any_octets_are_a_value_or_are_none"
   },
   "messagesd/client/src/traffic.rs::Line": {
     "round_trip": "messagesd-client wire::traffic::tests::every_step_reads_back_as_it_was",
