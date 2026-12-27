@@ -14,6 +14,7 @@ use urf_config::ttylink::{Operator, TtyLink};
 
 use super::{Call, Port};
 use stationd_session::tty::{Terminal, attach};
+use urf_term::TtyWriter;
 
 pub(super) fn id(text: &str) -> station::Id {
     station::Id::parse(text).unwrap()
@@ -102,6 +103,38 @@ async fn answered(port: &Port, operator: &mut End, caller: &str) -> End {
     let notice = format!("\x07*** TTY-Link call from {caller} by AX.25 at 2026-10-16 18:05Z\r\n");
     operator.hears(notice.as_bytes()).await;
     call
+}
+
+struct Conversation {
+    operator: End,
+    to_operator: TtyWriter,
+    call: End,
+    to_caller: TtyWriter,
+}
+
+async fn conversation(port: &Port) -> Conversation {
+    let (ours, theirs) = pair(32);
+    let opened = port.open(theirs).await.unwrap();
+    let slot = opened.slot;
+    let to_operator = opened.attached.writer.clone();
+    tokio::spawn(opened.operate());
+    let mut operator = End { circuit: ours, heard: Vec::new() };
+    let call = answered(port, &mut operator, "N0CALL").await;
+    let to_caller = port.slots.typed(slot).await.unwrap();
+    Conversation { operator, to_operator, call, to_caller }
+}
+
+async fn write_until_full(writer: &TtyWriter) -> String {
+    let line = format!("{}\n", "x".repeat(4096));
+    let mut written = String::new();
+    while tokio::time::timeout(Duration::from_secs(1), writer.write_str(&line)).await.is_ok() {
+        written.push_str(&line);
+    }
+    written
+}
+
+async fn settle() {
+    tokio::time::sleep(Duration::from_secs(1)).await;
 }
 
 #[tokio::test]
@@ -213,4 +246,74 @@ async fn a_channel_past_the_slots_is_closed() {
     let mut second = operator(&port).await;
     second.hears(b"*** Every slot is open already.\r\n").await;
     second.is_hung_up().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_operator_hanging_up_frees_the_slot_while_the_caller_reads_nothing() {
+    let port = port(1);
+    let mut first = conversation(&port).await;
+    let unread = write_until_full(&first.to_caller).await;
+    first.operator.types("hello\r").await;
+    settle().await;
+    first.operator.circuit.disconnect();
+    settle().await;
+    let mut operator = operator(&port).await;
+    let _next = answered(&port, &mut operator, "W1AW").await;
+    let heard = format!("{unread}*** The operator has left.\n").replace('\n', "\r");
+    first.call.hears(heard.as_bytes()).await;
+    first.call.is_hung_up().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_hanging_up_frees_the_slot_while_the_operator_reads_nothing() {
+    let port = port(1);
+    let mut first = conversation(&port).await;
+    let unread = write_until_full(&first.to_operator).await;
+    first.call.types("hello\r").await;
+    settle().await;
+    first.call.circuit.disconnect();
+    settle().await;
+    let mut next = calls(&port, "W1AW");
+    next.hears(b"Welcome to TTY-Link at KZ2X\r").await;
+    let heard = format!(
+        "{unread}*** N0CALL disconnected\n\
+         \x07*** TTY-Link call from W1AW by AX.25 at 2026-10-16 18:05Z\n"
+    );
+    first.operator.hears(heard.replace('\n', "\r\n").as_bytes()).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_operator_leaving_with_lines_unread_ends_the_call_and_frees_the_slot() {
+    let port = port(1);
+    let mut first = conversation(&port).await;
+    write_until_full(&first.to_operator).await;
+    first.call.types("hello\r").await;
+    settle().await;
+    first.operator.circuit.disconnect();
+    first.call.hears(b"*** The operator has left.\r").await;
+    first.call.is_hung_up().await;
+    let mut operator = operator(&port).await;
+    let _next = answered(&port, &mut operator, "W1AW").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_operator_who_reads_again_is_told_of_a_call_that_came_and_went_meanwhile() {
+    let port = port(1);
+    let mut first = conversation(&port).await;
+    let unread = write_until_full(&first.to_operator).await;
+    first.call.circuit.disconnect();
+    settle().await;
+    let mut missed = calls(&port, "W1AW");
+    missed.hears(b"Welcome to TTY-Link at KZ2X\r").await;
+    missed.circuit.disconnect();
+    settle().await;
+    let mut next = calls(&port, "K1ABC");
+    next.hears(b"Welcome to TTY-Link at KZ2X\r").await;
+    let heard = format!(
+        "{unread}*** N0CALL disconnected\n\
+         \x07*** TTY-Link call from W1AW by AX.25 at 2026-10-16 18:05Z\n\
+         *** W1AW disconnected\n\
+         \x07*** TTY-Link call from K1ABC by AX.25 at 2026-10-16 18:05Z\n"
+    );
+    first.operator.hears(heard.replace('\n', "\r\n").as_bytes()).await;
 }
