@@ -4490,6 +4490,27 @@ fn a_packet_of_an_unidentifiable_type_on_channel_zero_is_answered_with_a_diagnos
 }
 
 #[test]
+fn a_packet_for_a_call_on_channel_zero_is_answered_with_diagnostic_36() {
+    let interrupt_with_no_user_data = [0x10, 0x00, 0x23];
+    let data_with_the_d_bit = [0x50, 0x00, 0x00];
+    let clear_confirmation = [0x10, 0x00, 0x17];
+    for octets in [interrupt_with_no_user_data, data_with_the_d_bit, clear_confirmation] {
+        let (mut rose, _l, r) = switching();
+        r.sends_octets(&mut rose, &octets);
+        let diagnostic = [&[0x10, 0x00, 0xF1, 0x24], &octets[..]].concat();
+        assert_eq!(r.heard_octets(), vec![diagnostic]);
+    }
+}
+
+#[test]
+fn a_call_request_on_channel_zero_is_answered_with_diagnostic_36_and_not_taken() {
+    let (mut rose, l, r) = switching();
+    l.sends(&mut rose, &call_request(Lci::ZERO, "2080123456", "N7LEM"));
+    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x00, 0xF1, 0x24, 0x10, 0x00, 0x0B]]);
+    assert_eq!(r.heard(), vec![]);
+}
+
+#[test]
 fn a_packet_too_short_for_a_channel_is_answered_with_a_diagnostic_packet() {
     let (mut rose, _l, r) = switching();
     r.sends_octets(&mut rose, &[0x10]);

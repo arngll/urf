@@ -64,11 +64,40 @@ fn a_neighbors_new_limit_applies_to_the_next_call_on_a_link_already_up() {
 }
 
 #[test]
-fn a_call_from_a_neighbor_on_a_channel_above_its_limit_is_switched() {
+fn a_call_from_a_neighbor_on_a_channel_above_its_limit_is_answered_with_diagnostic_36() {
     let (mut rose, l, r) = with_n0l_limited_to_254();
     route_through(&mut rose, &r);
-    let call = call_request(lci(255), "2080123456", "N7LEM");
+    l.sends(&mut rose, &call_request(lci(255), "2080123456", "N7LEM"));
+    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x00, 0xF1, 0x24, 0x10, 0xFF, 0x0B]]);
+    assert_eq!(r.heard(), vec![]);
+}
+
+#[test]
+fn a_packet_with_no_type_on_a_channel_above_a_neighbors_limit_is_answered_with_diagnostic_36() {
+    let (mut rose, l, _r) = with_n0l_limited_to_254();
+    l.sends_octets(&mut rose, &[0x10, 0xFF]);
+    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x00, 0xF1, 0x24, 0x10, 0xFF]]);
+}
+
+#[test]
+fn a_call_from_a_neighbor_on_its_limits_top_channel_is_switched() {
+    let (mut rose, l, r) = with_n0l_limited_to_254();
+    route_through(&mut rose, &r);
+    let call = call_request(lci(254), "2080123456", "N7LEM");
     l.sends(&mut rose, &call);
     assert_eq!(r.heard(), vec![switched(&call, lci(4095))]);
     assert_eq!(l.heard(), vec![]);
+}
+
+#[test]
+fn a_call_up_when_its_neighbors_limit_is_lowered_keeps_its_channel() {
+    let (mut rose, l, _r) = with_n0l_limited_to_254();
+    route_through(&mut rose, &l);
+    let _call = place_call(&mut rose);
+    assert_eq!(channels_heard(&l), vec![lci(254)]);
+    one_neighbor_is_limited(&rose.switch, "N0L", 100);
+    l.sends(&mut rose, &on(lci(254), PacketBody::CallAccepted));
+    assert_eq!(l.heard(), vec![]);
+    let state = rose.calls[&(l.via, lci(254))].call.state();
+    assert_eq!(state, protocol::rose::state::State::DataTransfer);
 }
