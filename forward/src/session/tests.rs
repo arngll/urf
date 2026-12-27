@@ -329,6 +329,21 @@ fn a_partner_asking_for_a_restart_is_sent_the_body_from_there() {
 }
 
 #[test]
+fn a_restart_past_the_end_of_a_body_ends_the_session_after_the_bodies_before_it() {
+    let queue = vec![hello(), crate::test_util::tx_entry(43, "BID124", "VK2DOT", b"Again")];
+    let (actions, next) = after_fs(queue, "FS +!9999");
+    let wire = |body| lzhuf::compress(body, lzhuf::Framing::B0).unwrap();
+    let first = transfer::encode(&"BID123".into(), &wire(b"Hello"), 0).unwrap();
+    let len = wire(b"Again").len();
+    let why = Error::Encode(transfer::TransferError::RestartPastEnd { offset: 9999, len });
+    let notice =
+        format!("*** encoding a body: restart at 9999 is past the end of a {len} byte body");
+    let [notice, why] = ends_saying(&notice, why);
+    assert_eq!(actions, [FwdAction::Send(first), notice, why]);
+    expect_done(&next, End::Disconnect);
+}
+
+#[test]
 fn a_partner_that_quits_after_the_bodies_confirms_them_and_we_hang_up() {
     let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello world");
     let (_, next) = after_fs(vec![entry], "FS +");
@@ -701,7 +716,8 @@ fn a_partner_whose_sid_offers_no_compression_is_refused() {
     let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello world");
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
     let (actions, next) = greeted(session, "[OLD-1.0-FH$]");
-    assert_eq!(actions, vec![FwdAction::Error(Error::NoCompressedForwarding)]);
+    let notice = "*** the partner's SID offers no compressed forwarding";
+    assert_eq!(actions, ends_saying(notice, Error::NoCompressedForwarding));
     expect_done(&next, End::Disconnect);
 }
 

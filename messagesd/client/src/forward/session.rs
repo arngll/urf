@@ -1139,8 +1139,8 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn an_answered_session_whose_sids_allow_no_compressed_forwarding_is_recorded_as_failed() {
-        let (mut ours, _partner) = linked(4);
+    async fn an_answered_session_whose_sids_allow_no_compressed_forwarding_says_so_and_failed() {
+        let (mut ours, mut partner) = linked(4);
         let Served { client, stores } = served();
         let fwd = client.forward();
         let remote = "VK2DOT".parse::<station::Id>().unwrap();
@@ -1159,6 +1159,10 @@ mod tests {
         assert_eq!(
             end.unwrap_err().to_string(),
             "protocol error: the partner's SID offers no compressed forwarding"
+        );
+        assert_eq!(
+            read_to_close(&mut partner).await,
+            b"*** the partner's SID offers no compressed forwarding\r"
         );
         let failed = PartnerStats { fail_count: 1, ..never_tried() };
         assert_eq!(client.hadr.destinations().await.unwrap(), [gb7xyz_through(failed)]);
