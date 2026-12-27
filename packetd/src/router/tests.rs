@@ -2985,3 +2985,15 @@ fn a_neighbor_is_told_a_way_we_gave_it_has_gone_once_it_is_past_the_hops_it_take
     assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(31, 60_000)]);
     assert_eq!(told_within_10_s(&mut router, &to_b), []);
 }
+
+#[test]
+fn a_frame_goes_by_the_next_inp3_neighbor_as_soon_as_the_fastest_says_the_node_is_gone() {
+    let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
+    let (a, to_a) = asks_for_inp3(&mut router, "K1ABC", "$N");
+    let (b, to_b) = asks_for_inp3(&mut router, "K7ABC", "$N");
+    hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
+    hears(&mut router, b, way_to_w1aw(1, 200).encode(), None);
+    assert!(goes_by(&mut router, "W1AW", &to_a));
+    hears(&mut router, a, way_to_w1aw(31, 60_000).encode(), None);
+    assert!(goes_by(&mut router, "W1AW", &to_b));
+}
