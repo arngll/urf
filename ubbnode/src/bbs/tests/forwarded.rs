@@ -107,6 +107,38 @@ async fn a_partner_is_told_no_for_a_bid_we_have_and_for_what_the_filters_refuse(
     assert_eq!(stored(&t, 2).await.bid.as_bstr(), "9_W1AW");
 }
 
+async fn refused(line: &str) -> String {
+    let t = a_bbs_that_refuses_mail_to_spam();
+    let said = answers(&t, Some(text_offer()), vec![line]).await;
+    assert_eq!(t.messages.message_count().await.unwrap(), 0);
+    let [welcome, prompt, answer, next_prompt] = said.try_into().unwrap();
+    assert_eq!([welcome.as_str(), &prompt, &next_prompt], [WELCOME, PROMPT, PROMPT]);
+    answer
+}
+
+#[tokio::test]
+async fn a_partners_send_line_without_a_sender_or_a_bid_is_answered_no_and_begins_no_message() {
+    assert_eq!(refused("SP VK2DOT").await, "NO - MISSING SENDER\n");
+    assert_eq!(refused("SP VK2DOT @ N7LEM $7_W1AW").await, "NO - MISSING SENDER\n");
+    assert_eq!(refused("SP VK2DOT @ N7LEM < K1ABC").await, "NO - MISSING BID\n");
+}
+
+#[tokio::test]
+async fn a_partners_send_line_with_a_bid_that_is_too_long_is_answered_no() {
+    assert_eq!(refused("SP VK2DOT @ N7LEM < K1ABC $1234567_W1AWX").await, "NO - INVALID BID\n");
+}
+
+#[tokio::test]
+async fn a_caller_who_is_no_partner_begins_a_message_with_a_line_that_has_no_sender_and_no_bid() {
+    let t = a_bbs_that_refuses_mail_to_spam();
+    let lines = vec!["SB WX @ NOAM", "Rain", "It will rain.", "/EX"];
+    answers(&t, None, lines).await;
+    let header = stored(&t, 1).await;
+    assert_eq!(header.from, originator("W1AW"));
+    assert_eq!(header.dst, station("WX", "NOAM"));
+    assert_eq!(header.subject, "Rain".into());
+}
+
 #[tokio::test]
 async fn a_caller_who_is_no_partner_cannot_name_another_sender() {
     let t = a_bbs_that_refuses_mail_to_spam();

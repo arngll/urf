@@ -16,25 +16,25 @@ fn wanted() -> proposal::Header {
 
 #[test]
 fn a_send_line_names_the_sender_and_the_bid_of_what_is_sent() {
-    assert_eq!(parse_send_line("SB WANT @ USA < W8AAA $1029_N0XYZ"), Some(wanted()));
+    assert_eq!(parse_send_line("SB WANT @ USA < W8AAA $1029_N0XYZ"), Some(Ok(wanted())));
 }
 
 #[test]
 fn a_send_line_may_have_its_marks_joined_to_the_names_and_be_in_lowercase() {
-    assert_eq!(parse_send_line("sb want @usa <w8aaa $1029_N0XYZ"), Some(wanted()));
+    assert_eq!(parse_send_line("sb want @usa <w8aaa $1029_N0XYZ"), Some(Ok(wanted())));
 }
 
 #[test]
 fn a_send_line_without_a_bbs_is_for_a_message_at_no_bbs() {
     let header = proposal::Header { at_bbs: None, ..wanted() };
-    assert_eq!(parse_send_line("SB WANT < W8AAA $1029_N0XYZ"), Some(header));
+    assert_eq!(parse_send_line("SB WANT < W8AAA $1029_N0XYZ"), Some(Ok(header)));
 }
 
 #[test]
 fn a_send_line_without_a_type_is_for_a_personal_message_and_st_for_traffic() {
     let sent = |command: &str| {
         let line = format!("{command} WANT @ USA < W8AAA $1029_N0XYZ");
-        parse_send_line(line).map(|header| header.msg_type)
+        parse_send_line(line).map(|read| read.unwrap().msg_type)
     };
     assert_eq!(sent("S"), Some(message::Type::Personal));
     assert_eq!(sent("SP"), Some(message::Type::Personal));
@@ -42,17 +42,32 @@ fn a_send_line_without_a_type_is_for_a_personal_message_and_st_for_traffic() {
     assert_eq!(sent("SR"), None);
 }
 
-#[test]
-fn a_line_that_lacks_the_sender_or_the_bid_forwards_nothing() {
-    assert_eq!(parse_send_line("SB WANT @ USA"), None);
-    assert_eq!(parse_send_line("SB WANT @ USA $1029_N0XYZ"), None);
-    assert_eq!(parse_send_line("SB WANT @ USA < W8AAA"), None);
-    assert_eq!(parse_send_line("SB WANT @ USA < W8AAA $"), None);
+fn refusal(line: impl AsRef<[u8]>) -> String {
+    parse_send_line(line).unwrap().unwrap_err().to_string()
 }
 
 #[test]
-fn a_line_with_a_word_that_nothing_marks_forwards_nothing() {
-    assert_eq!(parse_send_line("SB WANT @ USA < W8AAA $1029_N0XYZ more"), None);
+fn a_send_line_that_lacks_a_name_says_which() {
+    assert_eq!(refusal("SB"), "MISSING RECIPIENT");
+    assert_eq!(refusal("SB WANT @ USA"), "MISSING SENDER");
+    assert_eq!(refusal("SB WANT @ USA $1029_N0XYZ"), "MISSING SENDER");
+    assert_eq!(refusal("SB WANT @ USA $1029_N0XYZ <"), "MISSING SENDER");
+    assert_eq!(refusal("SB WANT @ USA < W8AAA"), "MISSING BID");
+    assert_eq!(refusal("SB WANT @ USA < W8AAA $"), "MISSING BID");
+    assert_eq!(refusal("SB WANT < W8AAA $1029_N0XYZ @"), "MISSING BBS");
+}
+
+#[test]
+fn a_send_line_with_a_word_that_is_no_name_says_which() {
+    assert_eq!(refusal("SB WA\0NT @ USA < W8AAA $1029_N0XYZ"), "INVALID RECIPIENT");
+    assert_eq!(refusal("SB WANT @ USA < W8\0AAA $1029_N0XYZ"), "INVALID SENDER");
+    assert_eq!(refusal("SB WANT @ U\0SA < W8AAA $1029_N0XYZ"), "INVALID BBS");
+    assert_eq!(refusal("SB WANT @ USA < W8AAA $1029_N0XYZ_LONG"), "INVALID BID");
+}
+
+#[test]
+fn a_send_line_with_a_word_that_nothing_marks_is_refused() {
+    assert_eq!(refusal("SB WANT @ USA < W8AAA $1029_N0XYZ more"), "EXTRA WORD");
 }
 
 fn word(longest: usize) -> impl Strategy<Value = Vec<u8>> {
@@ -82,7 +97,7 @@ proptest! {
 
     #[test]
     fn a_send_line_written_reads_back(header in header()) {
-        prop_assert_eq!(parse_send_line(send_line(&header)), Some(header));
+        prop_assert_eq!(parse_send_line(send_line(&header)), Some(Ok(header)));
     }
 
     #[test]
