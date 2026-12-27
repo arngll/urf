@@ -446,6 +446,11 @@ impl Mac {
         neighbors.get(&neighbor).map(|known| known.options.call.clone()).unwrap_or_default()
     }
 
+    pub(crate) fn no_diagnostics(&self, neighbor: station::Id) -> bool {
+        let neighbors = self.neighbors.read();
+        neighbors.get(&neighbor).is_some_and(|known| known.options.no_diagnostics)
+    }
+
     pub(crate) fn max_calls(&self, neighbor: station::Id) -> Option<MaxCalls> {
         let neighbors = self.neighbors.read();
         neighbors.get(&neighbor)?.max_calls

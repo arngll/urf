@@ -230,6 +230,7 @@ pub struct Neighbor {
 pub struct NeighborOptions {
     pub link: BTreeSet<ax25::wire::Workaround>,
     pub call: BTreeSet<rose::wire::Workaround>,
+    pub no_diagnostics: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -240,9 +241,13 @@ pub enum OptionRefused {
     Twice,
 }
 
+const NO_DIAGNOSTICS: &str = "nodiagnostics";
+
 impl NeighborOptions {
     pub fn add_named(&mut self, name: &str) -> Result<(), OptionRefused> {
-        let added = if let Ok(option) = name.parse() {
+        let added = if name == NO_DIAGNOSTICS {
+            !std::mem::replace(&mut self.no_diagnostics, true)
+        } else if let Ok(option) = name.parse() {
             self.link.insert(option)
         } else {
             self.call.insert(name.parse().map_err(|_| OptionRefused::Unknown)?)
@@ -252,14 +257,18 @@ impl NeighborOptions {
 
     pub fn names(&self) -> Vec<String> {
         let link = self.link.iter().map(ToString::to_string);
-        link.chain(self.call.iter().map(ToString::to_string)).collect()
+        let call = self.call.iter().map(ToString::to_string);
+        let no_diagnostics = self.no_diagnostics.then(|| NO_DIAGNOSTICS.to_owned());
+        link.chain(call).chain(no_diagnostics).collect()
     }
 }
 
-fn neighbor_options(link: &[i32], call: &[i32]) -> Result<NeighborOptions, Malformed> {
+fn neighbor_options(neighbor: &v1::Neighbor) -> Result<NeighborOptions, Malformed> {
+    let v1::Neighbor { link_options, call_options, no_diagnostics, .. } = neighbor;
     Ok(NeighborOptions {
-        link: options("link_options", link, ax25::wire::Workaround::known)?,
-        call: options("call_options", call, rose::wire::Workaround::known)?,
+        link: options("link_options", link_options, ax25::wire::Workaround::known)?,
+        call: options("call_options", call_options, rose::wire::Workaround::known)?,
+        no_diagnostics: *no_diagnostics,
     })
 }
 
@@ -271,7 +280,8 @@ impl TryFrom<v1::Neighbor> for Neighbor {
     type Error = Malformed;
 
     fn try_from(neighbor: v1::Neighbor) -> Result<Self, Malformed> {
-        let (port, address) = neighbor_at(&neighbor.port, neighbor.address)?;
+        let (port, address) = neighbor_at(&neighbor.port, neighbor.address.clone())?;
+        let options = neighbor_options(&neighbor)?;
         Ok(Self {
             port,
             address,
@@ -279,7 +289,7 @@ impl TryFrom<v1::Neighbor> for Neighbor {
             mode: optional(neighbor.mode, "mode")?,
             netrom: optional(neighbor.netrom, "netrom")?,
             max_calls: neighbor.max_calls.map(max_calls).transpose()?,
-            options: neighbor_options(&neighbor.link_options, &neighbor.call_options)?,
+            options,
         })
     }
 }
@@ -295,6 +305,7 @@ impl From<Neighbor> for v1::Neighbor {
             max_calls: neighbor.max_calls.map(|limit| limit.get().into()),
             link_options: neighbor.options.link.into_iter().map(i32::from).collect(),
             call_options: neighbor.options.call.into_iter().map(i32::from).collect(),
+            no_diagnostics: neighbor.options.no_diagnostics,
         }
     }
 }

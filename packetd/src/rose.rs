@@ -120,7 +120,6 @@ fn workaround(option: Workaround) -> state::Workarounds {
         Workaround::NoInterrupts => state::Workarounds::NO_INTERRUPTS,
         Workaround::ResendAfterReset => state::Workarounds::RESEND_AFTER_RESET,
         Workaround::ConfirmsCollisions => state::Workarounds::CONFIRMS_COLLISIONS,
-        Workaround::NoDiagnostics => state::Workarounds::empty(),
     }
 }
 
@@ -898,7 +897,7 @@ impl Rose {
     }
 
     fn send_diagnostic(&mut self, via: Via<port::Num>, code: u8, octets: &Bytes) {
-        if self.call_options(via).contains(&Workaround::NoDiagnostics) {
+        if self.switch.mac(via.port).is_some_and(|mac| mac.no_diagnostics(via.id)) {
             debug!(from = %via.id, code, "ROSE: a packet that the neighbor's nodiagnostics leaves unanswered");
             return;
         }

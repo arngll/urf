@@ -401,6 +401,7 @@ port "vhf" {
     let options = NeighborOptions {
         link: BTreeSet::from([ax25::wire::Workaround::LongInfoFields]),
         call: BTreeSet::from([rose::wire::Workaround::NoInterrupts]),
+        no_diagnostics: false,
     };
     let k2abc = Neighbor { options, ..neighbor("K2ABC-7", None) };
     assert_eq!(file.identity.neighbors, [k2abc, neighbor("W2XYZ", None)]);
@@ -428,6 +429,7 @@ port "vhf" {
     let options = NeighborOptions {
         link: ax25::wire::Workaround::iter().collect(),
         call: rose::wire::Workaround::iter().collect(),
+        no_diagnostics: true,
     };
     assert_eq!(file.identity.neighbors, [Neighbor { options, ..neighbor("K2ABC-7", None) }]);
 }
@@ -490,16 +492,14 @@ rose {
 }
 
 #[test]
-fn every_call_option_but_nodiagnostics_is_read_in_a_prefix_block_by_its_name() {
+fn every_call_option_is_read_in_a_prefix_block_by_its_name() {
     let every = "long-data-packets; message-per-packet; nointerrupts; resend-after-reset; \
                  confirms-collisions";
     assert_eq!(
         prefixes_given(&format!("prefix \"2080\" {{ options {{ {every}; }}; }}")),
         Ok(rose::wire::FarEnds::from([(
             x121("2080000000").prefix(4),
-            rose::wire::Workaround::iter()
-                .filter(|option| *option != rose::wire::Workaround::NoDiagnostics)
-                .collect()
+            rose::wire::Workaround::iter().collect()
         )]))
     );
 }

@@ -148,6 +148,7 @@ async fn a_neighbor_is_listed_with_its_options() {
     let options = NeighborOptions {
         link: BTreeSet::from([ax25::wire::Workaround::LongInfoFields]),
         call: BTreeSet::from([rose::wire::Workaround::LongDataPackets]),
+        no_diagnostics: true,
     };
     let optioned = Neighbor { options, ..direct("W1AW") };
     station.adds_neighbor(&client, optioned.clone()).await.unwrap();

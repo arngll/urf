@@ -319,6 +319,7 @@ message Neighbor {
   repeated ax25.Workaround link_options = 6;
   repeated rose.Workaround call_options = 7;
   optional uint32 max_calls = 8;
+  bool no_diagnostics = 9;
 }
 
 message NeighborAddRequest { Neighbor neighbor = 1; }

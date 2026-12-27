@@ -329,6 +329,7 @@ fn a_neighbor_is_added_with_its_options_and_shown_with_them() {
         options: NeighborOptions {
             link: BTreeSet::from([ax25::wire::Workaround::LongInfoFields]),
             call: BTreeSet::from([rose::wire::Workaround::NoInterrupts]),
+            no_diagnostics: false,
         },
         ..w2xyz()
     };
@@ -392,6 +393,7 @@ fn every_option_is_added_by_its_name() {
     let options = NeighborOptions {
         link: ax25::wire::Workaround::iter().collect(),
         call: rose::wire::Workaround::iter().collect(),
+        no_diagnostics: true,
     };
     let k2abc = Neighbor { via: Path::DIRECT, mode: None, netrom: None, options, ..w2xyz() };
     assert_eq!(

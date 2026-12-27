@@ -438,6 +438,7 @@ fn a_port_takes_260_octets_only_on_a_link_to_a_neighbor_with_long_info_fields() 
     let others = NeighborOptions {
         link: BTreeSet::from([ax25::wire::Workaround::SegmentUnnegotiated]),
         call: rose::wire::Workaround::iter().collect(),
+        no_diagnostics: true,
     };
     station.stack.add_neighbor(vk2aaa_with(others)).unwrap();
     assert_eq!(mac.least_receive_limit(id("VK2AAA")), 256);

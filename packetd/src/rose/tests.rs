@@ -296,6 +296,10 @@ fn call_option(option: Workaround) -> NeighborOptions {
     NeighborOptions { call: BTreeSet::from([option]), ..NeighborOptions::default() }
 }
 
+fn no_diagnostics() -> NeighborOptions {
+    NeighborOptions { no_diagnostics: true, ..NeighborOptions::default() }
+}
+
 // --- a running thread with one neighbor ---
 
 /// A ROSE thread at [`HERE`], VK2DOT at [`THERE`] its neighbor: the
@@ -4162,8 +4166,8 @@ fn a_call_through_a_neighbor_with_other_options_is_reset_for_a_longer_data_packe
             Workaround::NoInterrupts,
             Workaround::ResendAfterReset,
             Workaround::ConfirmsCollisions,
-            Workaround::NoDiagnostics,
         ]),
+        no_diagnostics: true,
     };
     let (mut rose, _l, r) = switching_through_n0r_with(others);
     let (mut reader, _writer) = place_call(&mut rose);
@@ -4191,6 +4195,7 @@ fn a_call_through_a_neighbor_with_message_per_packet_sends_each_message_as_one_d
     let options = NeighborOptions {
         link: BTreeSet::from([ax25::wire::Workaround::SegmentUnnegotiated]),
         call: BTreeSet::from([Workaround::MessagePerPacket]),
+        ..NeighborOptions::default()
     };
     let (mut rose, _l, r) = switching_through_n0r_with(options);
     let (mut reader, _writer) = place_call(&mut rose);
@@ -4531,7 +4536,7 @@ fn a_packet_with_an_invalid_general_format_identifier_is_answered_with_a_diagnos
 
 #[test]
 fn a_neighbor_with_nodiagnostics_is_sent_none() {
-    let (mut rose, _l, r) = switching_between_with(&call_option(Workaround::NoDiagnostics));
+    let (mut rose, _l, r) = switching_between_with(&no_diagnostics());
     let too_short_for_a_channel: &[u8] = &[0x10];
     let invalid_general_format_identifier: &[u8] = &[0x30, 0x01, 0x0B];
     let clear_confirmation_on_channel_zero: &[u8] = &[0x10, 0x00, 0x17];
@@ -4547,7 +4552,7 @@ fn a_neighbor_with_nodiagnostics_is_sent_none() {
 
 #[test]
 fn a_neighbor_with_nodiagnostics_is_sent_a_clear_for_a_packet_that_does_not_fit_a_free_channel() {
-    let (mut rose, _l, r) = switching_between_with(&call_option(Workaround::NoDiagnostics));
+    let (mut rose, _l, r) = switching_between_with(&no_diagnostics());
     r.sends_octets(&mut rose, &[0x10, 0x09, 0x07]);
     assert_eq!(r.heard_octets(), vec![vec![0x10, 0x09, 0x13, 0x13, 0x21]]);
 }
@@ -4615,6 +4620,7 @@ fn a_call_has_the_options_of_its_neighbor_and_of_its_far_end() {
     let neighbor = NeighborOptions {
         link: BTreeSet::from([ax25::wire::Workaround::SegmentUnnegotiated]),
         call: BTreeSet::from([Workaround::LongDataPackets]),
+        ..NeighborOptions::default()
     };
     let (mut rose, _l, r) = switching_through_n0r_with(neighbor);
     rose.far_ends = far_end(THERE, 10, Workarounds::MESSAGE_PER_PACKET);
