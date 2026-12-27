@@ -24,7 +24,7 @@ pub(crate) use transport::Ending;
 #[cfg(feature = "circuit")]
 pub use transport::{
     Circuit, Error, Outbound, Outgoing, Pumped, Reader, Sender, line, lines, pair, pump,
-    pump_resized, relay,
+    pump_resized, relay, unless_long_gone,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

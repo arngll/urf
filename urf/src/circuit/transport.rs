@@ -125,15 +125,7 @@ impl Sender {
     }
 
     pub async fn unless_given_up<T>(&self, write: impl Future<Output = T>) -> Option<T> {
-        let given_up = async {
-            self.ending.closed.cancelled().await;
-            tokio::time::sleep(STALLED).await;
-        };
-        tokio::select! {
-            biased;
-            written = write => Some(written),
-            () = given_up => None,
-        }
+        unless_long_gone(self.ending.closed.cancelled(), write).await
     }
 
     #[cfg(feature = "full")]
@@ -283,6 +275,21 @@ impl Circuit {
 
 const QUIET: Duration = Duration::from_secs(5);
 const STALLED: Duration = Duration::from_secs(60);
+
+pub async fn unless_long_gone<T>(
+    gone: impl Future<Output = ()>,
+    carrying: impl Future<Output = T>,
+) -> Option<T> {
+    let long_gone = async {
+        gone.await;
+        tokio::time::sleep(STALLED).await;
+    };
+    tokio::select! {
+        biased;
+        carried = carrying => Some(carried),
+        () = long_gone => None,
+    }
+}
 
 pub struct Pumped {
     pub hung_up: CancellationToken,

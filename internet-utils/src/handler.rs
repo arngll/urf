@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::serve::{self, Connection};
 use crate::tls::{self, HandshakeError, TlsError, TlsState};
+use urf::hangup::Watch;
 use urf::shutdown::Signals;
 use urf::station;
 use urf::stationd::variables::{CONFIG, PROTOCOL, STANZA, STATION};
@@ -191,6 +192,13 @@ pub enum Opened {
 }
 
 impl Opened {
+    pub fn watched(&self) -> std::io::Result<Watch> {
+        match self {
+            Self::Plain { stream, upgrade: _ } => Watch::of(stream),
+            Self::Secured(stream) => Watch::of(stream.get_ref().0),
+        }
+    }
+
     pub fn into_connection(self) -> Connection {
         match self {
             Self::Plain { stream, upgrade: _ } => Either::Left(stream),

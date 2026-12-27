@@ -7,12 +7,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use kdl::KdlDocument;
-use tokio::io::Interest;
-use tokio::io::unix::AsyncFd;
 use tokio_util::sync::CancellationToken;
 use tonic::Status;
 use tonic::transport::server::Router;
 
+use crate::hangup;
 use crate::listen::Bound;
 use crate::packet::wire::Malformed;
 use crate::shutdown::{Asked, Signals};
@@ -68,19 +67,14 @@ pub struct Program {
 pub struct Until {
     pub station: stationd::Socket,
     signals: Signals,
-    watched: AsyncFd<OwnedFd>,
+    watched: hangup::Watch,
 }
 
 impl Until {
     pub async fn attached(signals: Signals) -> Result<Self, stationd::Error> {
         let station = stationd::inherited_descriptor()?;
-        let watched = station.try_clone().map_err(stationd::Error::Watch)?;
+        let watched = hangup::Watch::of(&station).map_err(stationd::Error::Watch)?;
         let station = stationd::Socket::over(station).await?;
-        // SAFETY: `watched` is an open `OwnedFd` that we give to the `AsyncFd`,
-        // so it stays open as long as the `AsyncFd` does and always names the
-        // same socket.
-        let watched = unsafe { AsyncFd::register_with_interest(watched, Interest::READABLE) }
-            .map_err(|e| stationd::Error::Watch(e.into()))?;
         Ok(Self { station, signals, watched })
     }
 
@@ -88,7 +82,7 @@ impl Until {
         let asked = async { while self.signals.next().await != Asked::Stop {} };
         tokio::select! {
             () = asked => log::info!("asked to stop"),
-            () = closed(&self.watched) => log::warn!("the station socket has closed; stopping"),
+            () = self.watched.hung_up() => log::warn!("the station socket has closed; stopping"),
         }
     }
 }
@@ -231,15 +225,6 @@ where
             refusal(&e)
         }),
         Err(e) => Err(Status::internal(e.to_string())),
-    }
-}
-
-async fn closed(station: &AsyncFd<OwnedFd>) {
-    while let Ok(mut ready) = station.readable().await {
-        if ready.ready().is_read_closed() {
-            return;
-        }
-        ready.clear_ready();
     }
 }
 

@@ -116,11 +116,12 @@ other end of what they read, and a circuit from packetd has no flush for its
 reader to answer.
 
 A relay that can no longer write has not kept the promise for what it could
-not write, and must see that no later flush succeeds.  `telnet` and `webd`
-stop reading the circuit when a write fails, which drops the reader and with
-it every flush still in the queue.  `pump` and `relay` have to go on
-reading, because they learn from the circuit when to hang up, so they call
-`Reader::refuse_flushes` before they ask for the next item.  From then on the
+not write, and must see that no later flush succeeds.  `webd` stops reading
+the circuit when a write fails, which drops the reader and with it every
+flush still in the queue.  `pump`, `relay` and `telnet` have to go on
+reading.  They learn from the circuit when to hang up, and a program that is
+still to read what its caller typed may first have to be rid of its output.
+They call `Reader::refuse_flushes` before they ask for the next item.  From then on the
 reader drops each flush it comes to, which its asker sees as a failure, and
 still returns everything else.  A flush also fails if either end closes the
 circuit before the reader comes to it.
@@ -196,10 +197,43 @@ to the session's line discipline in the same way, through
 `Sender::unless_given_up`.  A session that reads no input is therefore told
 that its caller has hung up a minute after the circuit's token is canceled.
 
-`ssh` also has to end when its connection is gone, although the channel does
-not tell a write that waits for window.  A minute after the connection ends
-it drops each channel's relay.  Until then what the client had sent is still
-delivered to the program.
+A caller may also hang up while the circuit is full of typing that the
+program has not read.  The relay then reads nothing from the caller, so it
+does not come to the end of what the caller sent, and the circuit is still
+open.  `telnet` and `ssh` therefore learn of the hangup by another way than
+reading, and the limit is the same: the program has a minute from the hangup
+to take what the caller typed.  If it does, the relay comes to the end and
+closes the circuit as usual.  If it does not, the relay is dropped, which
+closes the circuit, and what is left is discarded.  The minute covers all
+that is left and does not begin again with each write.  Both programs wrap
+their relay in `urf::circuit::unless_long_gone`, and
+`Sender::unless_given_up` is the same function with the circuit's token as
+the hangup.
+
+`ssh` is told of a hangup by the SSH library, which goes on reading the
+connection while a channel is full and calls the handler when the client
+closes a channel.  Each channel has a token, which is canceled then or when
+the whole connection ends.  A client that has sent the end of its input but
+keeps the channel open has not hung up, since it may still be reading.
+
+`telnet` has only the connection, and `urf::hangup::Watch` watches it.  The
+watch has a second descriptor for the socket, registered with tokio
+separately, and waits until the kernel reports that the other end will send
+no more.  It reads nothing, so the typing stays in the kernel until the
+circuit has room.  It works on the TCP connection, so it does not matter
+whether there is TLS above.  A service watches its station socket with it
+too, to see that stationd has gone.  If the caller typed more than the
+kernel's receive buffer holds as well, TCP can't deliver the end of the
+connection behind it, and the watch sees the hangup only when the connection
+is reset or a keepalive probe finds that nobody has it any more.
+
+A program often writes when it reads, if only to echo, and a write to a
+caller who has gone fails.  `telnet` therefore goes on after a failed write
+with what the caller typed before, and discards the program's output.  It
+hangs up when it has passed on everything that had arrived.
+
+`webd` and the relay port do not watch for a hangup, so there a caller who
+hangs up behind a full circuit is noticed only when the program reads.
 
 ### Where circuits come from
 

@@ -1,5 +1,33 @@
 // SPDX-License-Identifier: ISC
 
+use std::io;
+use std::os::fd::{AsFd, OwnedFd};
+
+use tokio::io::Interest;
+use tokio::io::unix::AsyncFd;
+
+pub struct Watch(AsyncFd<OwnedFd>);
+
+impl Watch {
+    pub fn of(socket: impl AsFd) -> io::Result<Self> {
+        let watched = socket.as_fd().try_clone_to_owned()?;
+        // SAFETY: `watched` is an open `OwnedFd` that we give to the `AsyncFd`,
+        // so it stays open as long as the `AsyncFd` does and always names the
+        // same socket.
+        let watched = unsafe { AsyncFd::register_with_interest(watched, Interest::READABLE) }?;
+        Ok(Self(watched))
+    }
+
+    pub async fn hung_up(&self) {
+        while let Ok(mut ready) = self.0.readable().await {
+            if ready.ready().is_read_closed() {
+                return;
+            }
+            ready.clear_ready();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;

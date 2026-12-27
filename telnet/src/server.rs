@@ -15,7 +15,9 @@ use tokio_util::sync::CancellationToken;
 use crate::codec::{self, TelnetStream};
 use internet_utils::handler::Given;
 use stationd_session::answering::{Answering, Visitor};
-use urf::circuit::{Circuit, Close, Queued, Reason, Received, Sender, Size, Terminal, pair};
+use urf::circuit::{
+    Circuit, Close, Queued, Reason, Received, Sender, Size, Terminal, pair, unless_long_gone,
+};
 use urf::station;
 use urf::transport::Protocol;
 use urf_config::listener;
@@ -30,6 +32,7 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub async fn serve<S>(
     stream: S,
+    hung_up: impl Future<Output = ()>,
     given: &Given,
     settings: &listener::Telnet,
     answering: &Answering,
@@ -58,7 +61,7 @@ where
     let (ours, theirs) = pair(CIRCUIT_QUEUE);
     tokio::join!(
         answering.answer(&settings.destination, visitor, theirs),
-        bridge(telnet, ours, &broke)
+        bridge(telnet, ours, &broke, hung_up)
     );
     Ok(())
 }
@@ -251,7 +254,18 @@ where
     }
 }
 
-async fn bridge<S>(mut telnet: TelnetStream<S>, circuit: Circuit, broke: &OnceLock<String>)
+async fn bridge<S>(
+    telnet: TelnetStream<S>,
+    circuit: Circuit,
+    broke: &OnceLock<String>,
+    hung_up: impl Future<Output = ()>,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    unless_long_gone(hung_up, carry(telnet, circuit, broke)).await;
+}
+
+async fn carry<S>(mut telnet: TelnetStream<S>, circuit: Circuit, broke: &OnceLock<String>)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -262,15 +276,17 @@ where
     }
     let (sender, mut reader) = circuit.split();
     let mut typed = Queued::default();
+    let mut writable = true;
     loop {
         let all_sent = typed.is_empty();
         let got = tokio::select! {
             received = reader.recv() => Got::Received(received),
             () = typed.send(&sender), if !all_sent => Got::Sent,
-            event = telnet.reader.next(), if all_sent => Got::Event(event),
+            event = next_event(&mut telnet, writable), if all_sent => Got::Event(event),
         };
         let bridging = async {
             match got {
+                Got::Received(Received::Data(_) | Received::Terminal(_)) if !writable => Ok(()),
                 Got::Received(received) => deliver(&mut telnet, received).await,
                 Got::Sent => Ok(()),
                 Got::Event(event) => relay(&mut telnet, &mut typed, event).await,
@@ -278,7 +294,11 @@ where
         };
         match sender.unless_given_up(bridging).await {
             Some(Ok(())) => {}
-            Some(Err(Ended::Broken)) => {
+            Some(Err(Ended::Unwritable)) => {
+                writable = false;
+                reader.refuse_flushes();
+            }
+            Some(Err(Ended::Unreadable)) => {
                 hang_up(&sender, broke);
                 return;
             }
@@ -288,8 +308,20 @@ where
 }
 
 enum Ended {
-    Broken,
+    Unwritable,
+    Unreadable,
     Closed,
+}
+
+async fn next_event<S>(
+    telnet: &mut TelnetStream<S>,
+    writable: bool,
+) -> Option<Result<TelnetEvent, nectar::error::TelnetError>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let next = telnet.reader.next();
+    if writable { next.await } else { next.now_or_never().flatten() }
 }
 
 async fn deliver<S>(telnet: &mut TelnetStream<S>, received: Received) -> Result<(), Ended>
@@ -297,9 +329,9 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     match received {
-        Received::Data(data) => telnet.write_raw(&data).await.map_err(|_| Ended::Broken),
+        Received::Data(data) => telnet.write_raw(&data).await.map_err(|_| Ended::Unwritable),
         Received::Terminal(Terminal::Binary(binary)) => {
-            telnet.set_binary(binary).await.map_err(|_| Ended::Broken)
+            telnet.set_binary(binary).await.map_err(|_| Ended::Unwritable)
         }
         Received::Reset(_)
         | Received::Lost(_)
@@ -317,7 +349,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let Some(Ok(event)) = event else {
-        return Err(Ended::Broken);
+        return Err(Ended::Unreadable);
     };
     let after = match event {
         TelnetEvent::Character(ch) => {
@@ -360,7 +392,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let echoed = telnet.echo;
-    telnet.answer(event).await.map_err(|_| Ended::Broken)?;
+    telnet.answer(event).await.map_err(|_| Ended::Unwritable)?;
     if telnet.echo != echoed {
         typed.set_terminal(Terminal::LocalEcho(!telnet.echo));
     }

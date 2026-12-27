@@ -838,10 +838,14 @@ program drops the call.  stationd learns of that at once, however much of
 the party's typing is still unread.  It allows the terminal another minute
 to take what is queued, as it does when a caller over the air hangs up,
 and then ends the conversation.  The slot is therefore free about two
-minutes after the program sees the hangup.  The program sees it only while
-it still has room for what the party types: once the stream to stationd,
-which holds about a megabyte, and the program's own queue are full, it
-reads no more from the party either.
+minutes after the party hangs up.
+
+Once the stream to stationd, which holds about a megabyte, and the program's
+own queue are full, the program reads no more from the party either.  It
+still sees the party hang up, and gives stationd a minute to make room for
+the rest of the typing before it ends its stream
+([session-wiring](session-wiring.md), "Joining a circuit to a connection").
+The slot is then free about three minutes after the hangup.
 
 Whoever can open the socket is believed about who the party is.  The
 directory admits only the station's user, as for the other services

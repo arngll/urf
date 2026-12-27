@@ -14,7 +14,7 @@ use tokio_util::task::TaskTracker;
 
 use internet_utils::handler::Given;
 use stationd_session::answering::{Answering, Visitor};
-use urf::circuit::{Circuit, Sender, Size, Terminal, pair, relay};
+use urf::circuit::{Circuit, Sender, Size, Terminal, pair, relay, unless_long_gone};
 use urf::station;
 use urf::transport::Protocol;
 use urf_config::listener::Serves;
@@ -25,7 +25,6 @@ const CIRCUIT_QUEUE: usize = 32;
 const MOST_ATTEMPTS: usize = 20;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 const CLOSES_WITHIN: Duration = Duration::from_secs(1);
-const CARRIED_WITHIN: Duration = Duration::from_secs(60);
 
 pub async fn serve<S>(
     stream: S,
@@ -98,6 +97,13 @@ where
 struct Opened {
     channel: Option<Channel<Msg>>,
     size: watch::Sender<Option<Size>>,
+    closed: CancellationToken,
+}
+
+struct Taken {
+    user: station::Id,
+    channel: Channel<Msg>,
+    closed: CancellationToken,
 }
 
 struct Caller {
@@ -141,15 +147,8 @@ async fn resize(mut size: watch::Receiver<Option<Size>>, circuit: Sender) {
     }
 }
 
-async fn carry(circuit: Circuit, channel: Channel<Msg>, over: CancellationToken) {
-    let long_over = async {
-        over.cancelled().await;
-        tokio::time::sleep(CARRIED_WITHIN).await;
-    };
-    tokio::select! {
-        () = relay(circuit, channel.into_stream()) => {}
-        () = long_over => {}
-    }
+async fn carry(circuit: Circuit, channel: Channel<Msg>, closed: CancellationToken) {
+    unless_long_gone(closed.cancelled(), relay(circuit, channel.into_stream())).await;
 }
 
 impl Caller {
@@ -192,10 +191,11 @@ impl Caller {
         Auth::Accept
     }
 
-    fn taken(&mut self, id: ChannelId) -> Option<(station::Id, Channel<Msg>)> {
+    fn taken(&mut self, id: ChannelId) -> Option<Taken> {
         let user = self.user?;
-        let channel = self.channels.get_mut(&id)?.channel.take()?;
-        Some((user, channel))
+        let opened = self.channels.get_mut(&id)?;
+        let channel = opened.channel.take()?;
+        Some(Taken { user, channel, closed: opened.closed.clone() })
     }
 
     fn resized(&self, id: ChannelId, size: Size) {
@@ -253,7 +253,8 @@ impl russh::server::Handler for Caller {
             return Ok(());
         }
         let size = watch::Sender::new(None);
-        self.channels.insert(channel.id(), Opened { channel: Some(channel), size });
+        let closed = self.over.child_token();
+        self.channels.insert(channel.id(), Opened { channel: Some(channel), size, closed });
         reply.accept().await;
         Ok(())
     }
@@ -263,7 +264,9 @@ impl russh::server::Handler for Caller {
         channel: ChannelId,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
-        self.channels.remove(&channel);
+        if let Some(opened) = self.channels.remove(&channel) {
+            opened.closed.cancel();
+        }
         Ok(())
     }
 
@@ -300,7 +303,7 @@ impl russh::server::Handler for Caller {
         channel_id: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        let Some((user, channel)) = self.taken(channel_id) else {
+        let Some(Taken { user, channel, closed }) = self.taken(channel_id) else {
             return session.channel_failure(channel_id);
         };
         let (ours, theirs) = pair(CIRCUIT_QUEUE);
@@ -321,7 +324,7 @@ impl russh::server::Handler for Caller {
             }
         }
         session.channel_success(channel_id)?;
-        self.running.spawn(carry(ours, channel, self.over.clone()));
+        self.running.spawn(carry(ours, channel, closed));
         Ok(())
     }
 
@@ -332,7 +335,7 @@ impl russh::server::Handler for Caller {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         let sftp = name == "sftp" && matches!(self.serves, Serves::Destination(_));
-        let Some((user, channel)) = self.taken(channel_id).filter(|_| sftp) else {
+        let Some(Taken { user, channel, closed }) = self.taken(channel_id).filter(|_| sftp) else {
             return session.channel_failure(channel_id);
         };
         let (ours, theirs) = pair(CIRCUIT_QUEUE);
@@ -340,7 +343,7 @@ impl russh::server::Handler for Caller {
         let visitor = visitor(user, Protocol::Sftp, None);
         self.running.spawn(async move { answering.sftp(visitor, theirs).await });
         session.channel_success(channel_id)?;
-        self.running.spawn(carry(ours, channel, self.over.clone()));
+        self.running.spawn(carry(ours, channel, closed));
         Ok(())
     }
 }
