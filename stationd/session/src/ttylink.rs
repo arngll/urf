@@ -88,13 +88,15 @@ async fn typed(mut reader: Box<dyn Reader>) -> Option<(v1::attach_request::Said,
 }
 
 impl Attached {
-    pub async fn carry(mut self) {
-        while let Ok(Some(v1::AttachReply { data })) = self.shown.message().await {
-            if self.sender.send(Bytes::from(data)).await.is_err() {
-                break;
+    pub async fn carry(self) {
+        let Self { mut shown, sender } = self;
+        let showing = async {
+            while let Ok(Some(v1::AttachReply { data })) = shown.message().await {
+                let _ = sender.send(Bytes::from(data)).await;
             }
-        }
-        self.sender.disconnect();
+        };
+        sender.unless_given_up(showing).await;
+        sender.disconnect();
     }
 }
 

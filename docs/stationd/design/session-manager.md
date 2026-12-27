@@ -814,6 +814,23 @@ talk by ending its stream.  The two programs use
 `stationd_session::ttylink`, and stationd's side is
 `stationd/src/ttylink/socket.rs`.
 
+The end of a party's stream comes after everything the party typed, and
+stationd stops reading the stream while a line waits for a party who reads
+nothing and the queues behind that line are full.  It then cannot see that
+the party who typed has hung up.  The program at the other end of the
+socket can, because it has the party's connection.  When the party hangs
+up, the program ends its stream and goes on taking what stationd sends,
+which nobody reads any more, so that stationd has time to read what the
+party typed last.  If stationd has not ended the talk a minute later, the
+program drops the call.  stationd learns of that at once, however much of
+the party's typing is still unread.  It allows the terminal another minute
+to take what is queued, as it does when a caller over the air hangs up,
+and then ends the conversation.  The slot is therefore free about two
+minutes after the program sees the hangup.  The program sees it only while
+it still has room for what the party types: once the stream to stationd,
+which holds about a megabyte, and the program's own queue are full, it
+reads no more from the party either.
+
 Whoever can open the socket is believed about who the party is.  The
 directory admits only the station's user, as for the other services
 ([supervision](supervision.md)).
