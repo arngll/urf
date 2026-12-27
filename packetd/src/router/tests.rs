@@ -3099,3 +3099,36 @@ fn a_node_that_a_slower_round_trip_puts_past_our_time_limit_is_sent_no_more_fram
     assert!(!goes_by(&mut router, "W1AW", &to_a));
     assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(31, 60_000)]);
 }
+
+#[test]
+fn no_way_worth_less_than_the_minimum_is_held_whatever_told_us_of_it() {
+    let (mut router, _small, large, _frames) = test_router_with(|config, _| {
+        config.quality = quality(9);
+    });
+    let from = Via { id: id("VK2EEE"), port: large };
+    let (to_it, link) = session::attach();
+    router.links.adopt(link_to(from), link);
+    let way_there = |router: &Router, node: &str| router.table.hop(id(node)).map(|hop| hop.via());
+
+    hears_a_broadcast(&mut router, from, &[("W1AW", 255)]);
+    assert_eq!(way_there(&router, "W1AW"), None, "an entry of its broadcast");
+    assert_eq!(way_there(&router, "VK2EEE"), None, "the broadcast itself");
+
+    let network = NetworkHeader::new(id("VK2FFF").into(), id("VK2AAA").into(), 7);
+    let header = TransportHeader::new(5, 9, 0, 0, Opcode::Information);
+    hears(&mut router, from, Frame::new(network, &header, b"73").encode(), None);
+    assert_eq!(way_there(&router, "VK2FFF"), None, "a frame it passed on");
+    assert!(!goes_by(&mut router, "VK2FFF", &to_it));
+}
+
+#[test]
+fn a_node_that_a_broadcast_says_is_now_below_the_minimum_is_sent_no_more_frames() {
+    let (mut router, small, _large, _frames) = test_router();
+    let from = Via { id: id("VK2BBB"), port: small };
+    let (to_it, link) = session::attach();
+    router.links.adopt(link_to(from), link);
+    hears_a_broadcast(&mut router, from, &[("W1AW", 200)]);
+    assert!(goes_by(&mut router, "W1AW", &to_it));
+    hears_a_broadcast(&mut router, from, &[("W1AW", 12)]);
+    assert!(!goes_by(&mut router, "W1AW", &to_it));
+}
