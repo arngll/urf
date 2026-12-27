@@ -28,8 +28,10 @@ impl crate::ptt::Ptt for Radio {
     }
 }
 
-const FIRST: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0first";
-const SECOND: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0second";
+pub(super) const FIRST: &[u8] =
+    b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0first";
+pub(super) const SECOND: &[u8] =
+    b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0second";
 
 struct Sent {
     ptt: Vec<Ptt>,
@@ -42,7 +44,7 @@ struct Transmitted {
     audio: Vec<f32>,
 }
 
-fn on_afsk(il2p_fec_level_bit: config::FecLevelBit) -> Transmitting {
+pub(super) fn on_afsk(il2p_fec_level_bit: config::FecLevelBit) -> Transmitting {
     Transmitting {
         channel_id: "burst-test".into(),
         modulations: vec![ModulationConfig::Afsk1200(vec![])],
@@ -100,7 +102,7 @@ fn transmit_queued(
     Transmitted { ptt: Arc::try_unwrap(ptt).unwrap().into_inner().unwrap(), audio }
 }
 
-fn afsk() -> TxEncoder {
+pub(super) fn afsk() -> TxEncoder {
     build_encoders(&[ModulationConfig::Afsk1200(vec![])], MONO)
         .remove(&Modulation::Afsk1200)
         .unwrap()

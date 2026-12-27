@@ -748,6 +748,22 @@ mod tests {
     }
 
     #[test]
+    fn an_output_runs_dry_when_its_ring_holds_less_than_a_period() {
+        let millis = Duration::from_millis;
+        for (config, samples_per_ms) in [(MONO, 48), (STEREO, 96)] {
+            let mut output = output_to(&Fake { period: 960, ..CODEC }, "hw:1,0", &config).unwrap();
+            assert_eq!(output.runs_dry_in(), Duration::ZERO);
+            output.write(&vec![0.5; 70 * samples_per_ms]);
+            assert_eq!(output.runs_dry_in(), millis(50));
+            output._stream.play_samples(20 * samples_per_ms);
+            assert_eq!(output.runs_dry_in(), millis(30));
+            output._stream.play_samples(20 * samples_per_ms);
+            output._stream.play_samples(20 * samples_per_ms);
+            assert_eq!(output.runs_dry_in(), Duration::ZERO);
+        }
+    }
+
+    #[test]
     fn a_ring_holds_a_tenth_of_a_second_or_four_periods_if_they_are_longer() {
         assert_eq!(ring_frames(512, 48000), Some(4800));
         assert_eq!(ring_frames(1200, 48000), Some(4800));

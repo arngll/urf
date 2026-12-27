@@ -200,6 +200,34 @@ mod tests {
     }
 
     #[test]
+    fn a_carrier_signal_converted_in_parts_is_the_signal_converted_whole() {
+        let carrier = IqMode::Carrier { carrier_hz: 1700.0 };
+        let baseband: Vec<Iq> =
+            (0..9600).map(|n| iq((n as f32 * 0.01).cos(), (n as f32 * 0.01).sin())).collect();
+        let mut whole = vec![0.0; baseband.len()];
+        IqAdapter::new(carrier, 48000.0).from_iq(&baseband, &mut whole);
+
+        let mut adapter = IqAdapter::new(carrier, 48000.0);
+        let mut parts = vec![0.0; baseband.len()];
+        for (samples, real) in baseband.chunks(1000).zip(parts.chunks_mut(1000)) {
+            adapter.from_iq(samples, real);
+        }
+        assert!(parts == whole);
+    }
+
+    #[test]
+    fn a_carrier_stays_on_its_frequency_for_a_whole_burst() {
+        const FOUR_SECONDS: usize = 4 * 48000;
+        let mut audio = vec![0.0; FOUR_SECONDS];
+        IqAdapter::new(IqMode::Carrier { carrier_hz: 1700.0 }, 48000.0)
+            .from_iq(&vec![iq(1.0, 0.0); FOUR_SECONDS], &mut audio);
+        for (n, &sample) in audio.iter().enumerate() {
+            let expected = (std::f64::consts::TAU * 1700.0 * n as f64 / 48000.0).cos();
+            assert!((f64::from(sample) - expected).abs() < 0.1, "sample {n}: {sample}");
+        }
+    }
+
+    #[test]
     fn a_mode_is_shown_as_the_configuration_summary_spells_it() {
         assert_eq!(IqMode::Direct.to_string(), "direct");
         assert_eq!(IqMode::Carrier { carrier_hz: 1700.0 }.to_string(), "carrier 1700 Hz");

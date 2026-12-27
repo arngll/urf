@@ -22,7 +22,8 @@ fn encoder(fec: twmodem::psk::coding::Code, oqpsk: bool, rate: f32) -> TxEncoder
 fn expected(data: &[u8], parity: &[u8], oqpsk: bool, rate: f32) -> Vec<f32> {
     let marker = [0x03, 0x47, 0x76, 0xc7, 0x27, 0x28, 0x95, 0xb0];
     let wire: Vec<u8> = marker.iter().chain(data).chain(parity).chain(&[0; 8]).copied().collect();
-    encoder(twmodem::psk::coding::Code::None, oqpsk, rate).encode(&bits(&wire))
+    encoder(twmodem::psk::coding::Code::None, oqpsk, rate)
+        .burst(&bits(&wire), config::Framing::Hdlc)
 }
 
 #[test]
@@ -35,9 +36,11 @@ fn configured_ldpc_transmits_the_exact_upstream_codeword() {
     ];
     for oqpsk in [false, true] {
         for rate in [1600.0, 16000.0] {
-            let actual =
-                encoder(twmodem::psk::coding::Code::LdpcTc512, oqpsk, rate).encode(&bits(&data));
-            assert_eq!(actual.len(), (640.0 * 48000.0 / rate) as usize);
+            let actual = encoder(twmodem::psk::coding::Code::LdpcTc512, oqpsk, rate)
+                .burst(&bits(&data), config::Framing::Hdlc);
+            let samples_per_symbol = (48000.0 / rate) as usize;
+            let stagger = if oqpsk { samples_per_symbol.div_ceil(2) } else { 0 };
+            assert_eq!(actual.len(), 640 * samples_per_symbol + 2 * (64 + stagger));
             assert_eq!(actual, expected(&data, &parity, oqpsk, rate));
         }
     }
@@ -45,8 +48,8 @@ fn configured_ldpc_transmits_the_exact_upstream_codeword() {
 
 #[test]
 fn configured_ldpc_pads_a_partial_information_block() {
-    let actual =
-        encoder(twmodem::psk::coding::Code::LdpcTc512, false, 16000.0).encode(&[false; 17]);
-    assert_eq!(actual.len(), 1920);
+    let actual = encoder(twmodem::psk::coding::Code::LdpcTc512, false, 16000.0)
+        .burst(&[false; 17], config::Framing::Hdlc);
+    assert_eq!(actual.len(), 1920 + 2 * 64);
     assert_eq!(actual, expected(&[0; 32], &[0; 32], false, 16000.0));
 }

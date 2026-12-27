@@ -13,7 +13,9 @@ fn signal(mode: Mode, rate: f32) -> Vec<f32> {
         .collect();
     let bits: Vec<bool> = twl2::bits::msb_first(&bytes).collect();
     let mut tx = Tx::new(rate, 48000.0, 0.25, 65, twmodem::psk::coding::Code::ViterbiK7).mode(mode);
-    tx.modulate(&bits).iter().flat_map(|iq| [iq.re, iq.im]).collect()
+    let mut samples = tx.modulate(&bits).to_vec();
+    samples.extend_from_slice(tx.finish());
+    samples.iter().flat_map(|iq| [iq.re, iq.im]).collect()
 }
 
 fn receive(mode: Mode, rate: f32, chunk: usize) -> Vec<Vec<u8>> {

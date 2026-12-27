@@ -47,6 +47,10 @@ impl AudioOutput for BufferedCard {
     fn unplayed(&self) -> Duration {
         self.sounding_until.saturating_sub(self.clock.elapsed())
     }
+
+    fn runs_dry_in(&self) -> Duration {
+        self.unplayed().saturating_sub(LATENCY)
+    }
 }
 
 struct Radio {

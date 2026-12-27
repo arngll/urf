@@ -496,6 +496,7 @@ mod tests {
     mod burst;
     mod drain;
     mod dsss;
+    mod growing;
     mod keying;
     mod latency;
     mod ldpc;
