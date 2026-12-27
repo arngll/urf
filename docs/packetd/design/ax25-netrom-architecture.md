@@ -7651,7 +7651,8 @@ The invariants are these:
   dialed call never reads `Connected`.
 * **CauseKept** (LC7).  A closed circuit's cause does not change.
 * **RingsAListener** (AN6).  A call rings only while the `Listen` stream of
-  its endpoint is open.
+  its endpoint is open.  A call that has been handed over is not in this
+  specification.
 * **Owned** (OW1).  Every established link belongs to a circuit of a
   live client that is attached to it, or has yet to attach and has read
   that it connected or still can, or else is being torn down by packetd.
@@ -7662,6 +7663,23 @@ The invariants are these:
 
 Each negative configuration changes one thing and must violate what its
 manifest names.
+
+#### The hand-over specification
+
+[call_handover.tla](/docs/packetd/formal/call_handover.tla) specifies a
+ringing call that is handed from one client to another (AN9, `Hand` in
+[packet-api.md](packet-api.md)).  Its commentary lists the properties.  It
+is a module of its own because `circuit_lifecycle.tla` has one client, and
+in that module a call may ring only while that client listens.
+
+The new client's end of the connection may never be read, may be read by a
+program that ends before it registers, or may be registered on, and the
+client that had the call may still have an answer, a refusal or a second
+hand-over on its way.  The code settles all of these by having one task
+own the call (`api::ringing::Call`).  The task takes one request at a time.
+To hand the call over it replaces its mailbox, so that what waited in the
+old one is answered `ENDED`, and goes on with the same caller and the same
+answer time, under the new client's end in place of the endpoint's.
 
 #### The end-cause specification
 
