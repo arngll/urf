@@ -1944,6 +1944,19 @@ fn a_white_pages_address_with_a_blank_bbs_is_refused() {
 }
 
 #[test]
+fn the_character_set_of_mail_from_the_air_is_iso_8859_1_unless_charset_names_another() {
+    let charset = |bbs: &str| parse(bbs).unwrap().mail_charset().to_string();
+    assert_eq!(charset("services { bbs { charset \"koi8-r\" } }"), "koi8-r");
+    assert_eq!(charset("services { bbs { } }"), "iso-8859-1");
+    assert_eq!(charset(""), "iso-8859-1");
+    assert_eq!(
+        value_error("services { bbs { charset \"latin 1\" } }"),
+        "charset = \"latin 1\": the name of a character set is 1 to 40 letters, digits, -, _, + \
+         and dots"
+    );
+}
+
+#[test]
 fn a_hierarchical_address_the_routing_tables_cannot_read_is_refused() {
     assert_eq!(
         parse("services { bbs { hierarchical_address \"W1AW.CT.USA.NA\" } }")

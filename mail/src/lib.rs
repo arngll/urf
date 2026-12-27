@@ -8,6 +8,7 @@
 pub mod abtp;
 pub mod attachment;
 pub mod caller;
+pub mod charset;
 mod delivery;
 pub mod email;
 pub mod file;

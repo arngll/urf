@@ -31,6 +31,7 @@ use urf::rose::testing::max_calls;
 use urf::station;
 use urf::station::wire::{NeighborOptions, PortIdentity};
 use urf::{ax25, netrom, port, rose};
+use urf_mail::charset::Charset;
 use urf_mail::message;
 use urf_mail::{abtp, ha};
 
@@ -441,7 +442,12 @@ type MailSettings = (
     Option<cfg::MaintConfig>,
     Option<cfg::MailBeaconConfig>,
     Option<ha::Address>,
+    Charset,
 );
+
+fn charset() -> impl Strategy<Value = Charset> {
+    "[A-Za-z0-9._+-]{1,40}".prop_map(|name| name.parse().unwrap())
+}
 
 fn mail_settings(continents: ha::Continents) -> impl Strategy<Value = MailSettings> {
     (
@@ -452,6 +458,7 @@ fn mail_settings(continents: ha::Continents) -> impl Strategy<Value = MailSettin
         option::of(maint()),
         option::of(mail_beacon()),
         option::of(route(continents)),
+        charset(),
     )
 }
 
@@ -487,7 +494,7 @@ fn mail() -> BoxedStrategy<MailConfig> {
         .prop_flat_map(|continents| {
             (mail_settings(continents), mail_rest(continents)).prop_map(
                 move |(
-                    (srp, operator, wp, lifetimes, maint, beacon, hierarchical_address),
+                    (srp, operator, wp, lifetimes, maint, beacon, hierarchical_address, charset),
                     (
                         forward_personal_to_many,
                         sys_messages_to_sysop,
@@ -506,6 +513,7 @@ fn mail() -> BoxedStrategy<MailConfig> {
                     maint,
                     beacon,
                     hierarchical_address,
+                    charset,
                     continents,
                     forward_personal_to_many,
                     sys_messages_to_sysop,
