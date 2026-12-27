@@ -29,19 +29,6 @@ pub enum NameError {
 }
 
 impl Name {
-    pub fn parse(text: &str) -> Result<Self, NameError> {
-        if let Some(bad) =
-            text.chars().find(|c| !(c.is_ascii_alphanumeric() || *c == '-' || *c == '_'))
-        {
-            return Err(NameError::BadChar(bad));
-        }
-        match text.len() {
-            0 => Err(NameError::Empty),
-            1..=NAME_CHARS => Ok(Self(Arc::from(text))),
-            _ => Err(NameError::TooLong(text.to_owned())),
-        }
-    }
-
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -75,11 +62,20 @@ impl PartialEq<&str> for Name {
     }
 }
 
-impl TryFrom<&str> for Name {
-    type Error = NameError;
+impl FromStr for Name {
+    type Err = NameError;
 
-    fn try_from(text: &str) -> Result<Self, NameError> {
-        Self::parse(text)
+    fn from_str(text: &str) -> Result<Self, NameError> {
+        if let Some(bad) =
+            text.chars().find(|c| !(c.is_ascii_alphanumeric() || *c == '-' || *c == '_'))
+        {
+            return Err(NameError::BadChar(bad));
+        }
+        match text.len() {
+            0 => Err(NameError::Empty),
+            1..=NAME_CHARS => Ok(Self(Arc::from(text))),
+            _ => Err(NameError::TooLong(text.to_owned())),
+        }
     }
 }
 
@@ -87,7 +83,7 @@ impl TryFrom<String> for Name {
     type Error = NameError;
 
     fn try_from(text: String) -> Result<Self, NameError> {
-        Self::parse(&text)
+        text.parse()
     }
 }
 

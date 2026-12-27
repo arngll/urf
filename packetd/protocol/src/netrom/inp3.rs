@@ -465,7 +465,7 @@ fn message(input: &mut Input<'_>) -> Result<RttMessage, NotRtt> {
 
 /// The node an RTT message is addressed to.
 pub fn l3rtt() -> station::Id {
-    station::Id::try_from("L3RTT").expect("a callsign")
+    "L3RTT".parse().expect("a callsign")
 }
 
 /// The TTL an RTT message goes out with: one hop, and one back.

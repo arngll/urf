@@ -18,7 +18,7 @@ impl Notice {
             return None;
         }
         let Destination::Station { to, .. } = &header.dst else { return None };
-        let user = station::Callsign::new(to).ok()?;
+        let user = to.parse::<station::Callsign>().ok()?;
         let said = format!("*** {bbs}: new message from {}: {}", header.from, header.subject);
         Some(Self { user, text: format!("\n{}\n", cut(said)) })
     }

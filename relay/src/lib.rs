@@ -95,7 +95,7 @@ pub(crate) fn login_mode(password: &str) -> Result<Mode, Refusal> {
     if port.is_empty() || call.is_empty() {
         return Ok(Mode::Relay);
     }
-    let remote = station::Id::parse(call).map_err(|_| Refusal::NotAnAddress(call.to_owned()))?;
+    let remote = call.parse::<station::Id>().map_err(|_| Refusal::NotAnAddress(call.to_owned()))?;
     let port = match port {
         "0" => None,
         number => Some(number.parse().map_err(|_| Refusal::NotAPort(number.to_owned()))?),
@@ -260,7 +260,8 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
         return Ok(());
     }
 
-    let call = station::Id::parse(&address_str)
+    let call = address_str
+        .parse::<station::Id>()
         .map_err(|e| io::Error::other(format!("invalid address: {e}")))?;
 
     framed.get_mut().write_all(b"Password :\r\n").await?;

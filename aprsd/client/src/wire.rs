@@ -36,7 +36,7 @@ fn port(name: &str) -> Result<Option<urf::port::Name>, Fault> {
     if name.is_empty() {
         return Ok(None);
     }
-    urf::port::Name::parse(name).map(Some).map_err(|_| Fault::Port)
+    name.parse::<urf::port::Name>().map(Some).map_err(|_| Fault::Port)
 }
 
 fn to_wire(p: &Position) -> pb::Position {

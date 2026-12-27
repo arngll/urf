@@ -398,7 +398,7 @@ fn ax25_address(text: &str) -> Result<Option<station::Id>, Error> {
     if text == NO_AX25_ADDRESS {
         return Ok(None);
     }
-    station::Id::try_from(text).map(Some).map_err(|_| Error::BadAx25Address(text.to_owned()))
+    text.parse::<station::Id>().map(Some).map_err(|_| Error::BadAx25Address(text.to_owned()))
 }
 
 fn ax25_address_text(call: Option<station::Id>) -> String {

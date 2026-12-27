@@ -17,7 +17,7 @@ use crate::{ax25, netrom, port, rose};
 const RINGING: Bytes = Bytes::from_static(b"ringing");
 
 fn vhf() -> Link {
-    let port = port::Name::parse("vhf").unwrap();
+    let port = "vhf".parse::<port::Name>().unwrap();
     Link { port, medium: Medium::Wire, bit_rate: 1200, largest_frame: 256 }
 }
 
@@ -76,7 +76,7 @@ fn through_w1aw() -> NeighborLinked {
 }
 
 fn ip_at(digits: &str) -> rose::wire::Party {
-    Station { address: Address::parse_str(digits).unwrap(), ax25: id("IP") }.into()
+    Station { address: digits.parse::<Address>().unwrap(), ax25: id("IP") }.into()
 }
 
 pub fn rose_caller() -> rose::wire::Caller {

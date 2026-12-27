@@ -25,7 +25,7 @@ pub(crate) async fn member(
     call: &str,
     attributes: Attributes,
 ) -> Listener {
-    let caller = station::Id::parse(call).expect("an address");
+    let caller = call.parse::<station::Id>().expect("an address");
     let conference: Conference = topic.conference();
     let mut subscription =
         Subscription::open(publisher.endpoint(), conference, call).expect("subscribed");

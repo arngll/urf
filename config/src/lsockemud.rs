@@ -153,7 +153,7 @@ impl Addressing {
     fn ax25(block: &KdlDocument) -> Result<Self, Error> {
         let port = required(kdl_str(block, "port")?, "port")?;
         let port =
-            port::Name::parse(&port).map_err(|why| invalid("port", &port, why.to_string()))?;
+            port.parse::<port::Name>().map_err(|why| invalid("port", &port, why.to_string()))?;
         Ok(Self::Ax25 { port, id: id(block)? })
     }
 
@@ -169,7 +169,8 @@ impl Addressing {
 
     fn rose(block: &KdlDocument) -> Result<Self, Error> {
         let address = required(kdl_str(block, "address")?, "address")?;
-        let address = rose::Address::parse_str(&address)
+        let address = address
+            .parse::<rose::Address>()
             .map_err(|why| invalid("address", &address, why.to_string()))?;
         Ok(Self::Rose { address })
     }
@@ -177,8 +178,7 @@ impl Addressing {
 
 fn id(block: &KdlDocument) -> Result<station::Id, Error> {
     let id = required(kdl_str(block, "id")?, "id")?;
-    let parsed =
-        station::Id::try_from(id.as_str()).map_err(|why| invalid("id", &id, why.to_string()))?;
+    let parsed = id.parse::<station::Id>().map_err(|why| invalid("id", &id, why.to_string()))?;
     Ok(parsed)
 }
 
@@ -191,7 +191,8 @@ impl User {
         };
         let uid: u32 = ranged("user", integer_of("user", uid)?, 0, Self::MAX_UID)?;
         let address = string_of("user", address)?;
-        let id = station::Id::try_from(address.as_str())
+        let id = address
+            .parse::<station::Id>()
             .map_err(|why| invalid("user", &address, why.to_string()))?;
         Ok(Self { uid: Uid::from_raw(uid), id })
     }
@@ -202,7 +203,8 @@ impl Neighbors {
         let mut neighbors = BTreeMap::new();
         for node in nodes_named(doc, "neighbor") {
             let named = argument(node, "neighbor")?;
-            let address = station::Id::try_from(named.as_str())
+            let address = named
+                .parse::<station::Id>()
                 .map_err(|why| invalid("neighbor", &named, why.to_string()))?;
             if neighbors.insert(address, errata(address, node)?).is_some() {
                 return Err(invalid("neighbor", address, "named twice"));

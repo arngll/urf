@@ -102,7 +102,7 @@ impl Station for station::Id {
     }
 
     fn from_form(form: Eui48) -> Option<Self> {
-        let id = Self::parse(&form.ham_addr()?.to_callsign()).ok()?;
+        let id: Self = form.ham_addr()?.to_callsign().parse().ok()?;
         (id.form() == Some(form)).then_some(id)
     }
 }

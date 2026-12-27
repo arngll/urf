@@ -100,7 +100,8 @@ fn first_call(partner: &ForwardRemoteConfig) -> Result<station::Id, Error> {
     // one instead of the remote.
     let script = Script::new(parse_script(&partner.connect_script));
     let Some(first_call) = script.first_connect_call() else { return Ok(remote) };
-    let id = station::Id::parse(first_call)
+    let id = first_call
+        .parse::<station::Id>()
         .map_err(|why| Error::FirstCall { call: first_call.to_owned(), why })?;
     log::info!("Forward[{remote}]: script overrides L4 target: {remote} → {id}");
     Ok(id)

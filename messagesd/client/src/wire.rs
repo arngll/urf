@@ -45,7 +45,7 @@ pub fn read_area(field: &str, path: &str) -> Result<message::Area, Malformed> {
 }
 
 pub fn read_partner(field: &str, text: &str) -> Result<station::Id, Malformed> {
-    station::Id::parse(text)
+    text.parse::<station::Id>()
         .map_err(|_| Malformed::new(field, format!("{text:?} is not an address")))
 }
 
@@ -674,7 +674,7 @@ fn refused(status: &Status) -> Option<Refusal> {
         v1::ErrorReason::NotARadiogram => radiogram(Refused::NotARadiogram),
         v1::ErrorReason::NotWaiting => radiogram(Refused::NotWaiting),
         v1::ErrorReason::Claimed => {
-            radiogram(Refused::ClaimedBy(station::Callsign::new(said("handler")?).ok()?))
+            radiogram(Refused::ClaimedBy(said("handler")?.parse::<station::Callsign>().ok()?))
         }
         v1::ErrorReason::NotClaimed => radiogram(Refused::NotClaimed),
         v1::ErrorReason::NoDisposition => radiogram(Refused::NoDisposition),

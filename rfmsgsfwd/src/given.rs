@@ -31,7 +31,7 @@ pub struct Given {
 }
 
 fn parsed(name: &'static str, text: String) -> Result<station::Id, Error> {
-    station::Id::parse(&text).map_err(|why| Error::Station { name, text, why })
+    text.parse::<station::Id>().map_err(|why| Error::Station { name, text, why })
 }
 
 fn client(text: &str) -> Result<Client, Error> {

@@ -125,12 +125,13 @@ enum Change {
 }
 
 fn id(text: &str) -> anyhow::Result<station::Id> {
-    station::Id::try_from(text).map_err(|e| anyhow::anyhow!("{text}: {e}"))
+    text.parse::<station::Id>().map_err(|e| anyhow::anyhow!("{text}: {e}"))
 }
 
 impl Named {
     fn parse(&self) -> anyhow::Result<(station::Id, port::Name)> {
-        let port = port::Name::parse(&self.port).map_err(|e| anyhow::anyhow!("{}: {e}", self.port));
+        let port =
+            self.port.parse::<port::Name>().map_err(|e| anyhow::anyhow!("{}: {e}", self.port));
         Ok((id(&self.neighbor)?, port?))
     }
 }

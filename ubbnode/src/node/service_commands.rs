@@ -318,7 +318,7 @@ async fn tracked(handles: &AprsHandles) -> Result<command::AprsData, aprsd_clien
         .into_iter()
         .take(20)
         .filter_map(|st| {
-            let id = station::Id::parse(&st.id).ok()?;
+            let id = st.id.parse::<station::Id>().ok()?;
             Some(command::AprsStation {
                 id,
                 pos: st.pos.map(|p| (p.lat, p.lon)),

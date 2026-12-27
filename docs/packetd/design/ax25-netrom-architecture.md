@@ -254,7 +254,7 @@ return `FrameError`.
 #### `callsign` (top-level primitive)
 
 - **`Callsign`** — newtype over `[u8; 6]`, uppercase ASCII only.
-  `TryFrom<&str>` validates and pads.  Display impl strips padding.
+  `FromStr` validates and pads.  Display impl strips padding.
   The operator's license call.  This is the fundamental atom of
   amateur radio identity — used in station IDs, NET/ROM node
   identities, routing tables, ARNCE encoding, and config.
@@ -2870,7 +2870,7 @@ announcement, the route exchange at `FPACRT` and the White Pages at
 
 - **`RoseAddress`** — 10-digit BCD address (5 bytes).  First 4 digits
   are the DNIC (Data Network Identification Code), remaining 6 are
-  the node address.  Display as `"1234-567890"`.  `TryFrom<&str>`
+  the node address.  Display as `"1234-567890"`.  `FromStr`
   parses decimal digit strings.
 
 ##### `rose::packet`

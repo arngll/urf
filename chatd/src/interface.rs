@@ -24,7 +24,8 @@ fn topic(topic: Option<v1::Topic>) -> Result<Topic, Status> {
 }
 
 fn caller(caller: &str) -> Result<station::Id, Status> {
-    station::Id::parse(caller)
+    caller
+        .parse::<station::Id>()
         .map_err(|e| Status::invalid_argument(format!("caller {caller:?}: {e}")))
 }
 

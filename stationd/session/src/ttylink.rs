@@ -39,13 +39,12 @@ impl TryFrom<v1::Party> for Party {
 
     fn try_from(party: v1::Party) -> Result<Self, Malformed> {
         match party.party.ok_or_else(|| Malformed::absent("party"))? {
-            v1::party::Party::Operator(v1::Operator { callsign }) => {
-                station::Callsign::new(&callsign)
-                    .map(Self::Operator)
-                    .map_err(|e| Malformed::new("callsign", e))
-            }
+            v1::party::Party::Operator(v1::Operator { callsign }) => callsign
+                .parse::<station::Callsign>()
+                .map(Self::Operator)
+                .map_err(|e| Malformed::new("callsign", e)),
             v1::party::Party::Caller(v1::Caller { id, protocol, local_echo }) => Ok(Self::Caller {
-                id: station::Id::parse(&id).map_err(|e| Malformed::new("id", e))?,
+                id: id.parse::<station::Id>().map_err(|e| Malformed::new("id", e))?,
                 protocol: protocol.parse().map_err(|e| Malformed::new("protocol", e))?,
                 local_echo,
             }),

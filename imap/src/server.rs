@@ -332,7 +332,7 @@ impl Connection<'_> {
         }
         let user = std::str::from_utf8(username).unwrap_or("");
         let pass = std::str::from_utf8(password).unwrap_or("");
-        let Ok(operator) = station::Callsign::new(user) else {
+        let Ok(operator) = user.parse::<station::Callsign>() else {
             log::info!("IMAP: auth failed for {user}");
             let next = self.password_login.refuse().await;
             return self.refuse_login(tag, next);

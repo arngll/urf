@@ -512,7 +512,7 @@ const DIGI: Symbol = match Symbol::try_new(b'/', b'#') {
 impl Default for AprsBeacon {
     fn default() -> Self {
         let wide = ["WIDE1-1", "WIDE2-1"]
-            .map(|hop| station::Id::parse(hop).expect("WIDE1-1 and WIDE2-1 are station IDs"));
+            .map(|hop| hop.parse::<station::Id>().expect("WIDE1-1 and WIDE2-1 are station IDs"));
         Self {
             interval: std::time::Duration::from_secs(1800),
             path: Path::new(wide.to_vec()).expect("a path holds two hops"),
@@ -675,7 +675,7 @@ fn weather(block: &kdl::KdlDocument) -> Result<Option<AprsWeather>, Error> {
 fn port_names(block: &kdl::KdlDocument) -> Result<Vec<urf::port::Name>, Error> {
     let names = kdl_strings(block, "ports")?;
     let parsed = names.iter().map(|name| {
-        urf::port::Name::parse(name).map_err(|e| invalid("ports", name, e.to_string()))
+        name.parse::<urf::port::Name>().map_err(|e| invalid("ports", name, e.to_string()))
     });
     Ok(parsed.collect::<Result<_, _>>()?)
 }
@@ -684,7 +684,7 @@ fn path(block: &kdl::KdlDocument, key: &str) -> Result<Path, Error> {
     let given = kdl_strings(block, "path")?;
     let hops = given
         .iter()
-        .map(|hop| station::Id::parse(hop).map_err(|e| invalid(key, hop, e.to_string())))
+        .map(|hop| hop.parse::<station::Id>().map_err(|e| invalid(key, hop, e.to_string())))
         .collect::<Result<Vec<_>, _>>()?;
     let too_long = |_| invalid(key, given.join(" "), "expected at most 8 digipeaters");
     Ok(Path::new(hops).map_err(too_long)?)

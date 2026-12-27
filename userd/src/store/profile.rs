@@ -128,7 +128,7 @@ impl Handle {
 
 fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<profile::Profile> {
     let call: String = row.get("call")?;
-    let call = station::Callsign::new(&call).map_err(|e| {
+    let call = call.parse::<station::Callsign>().map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(
             0,
             rusqlite::types::Type::Text,
@@ -284,7 +284,8 @@ fn like_literal(text: &str) -> String {
 
 fn row_to_known(row: &rusqlite::Row<'_>) -> rusqlite::Result<profile::Known> {
     let call: String = row.get("call")?;
-    let call = station::Callsign::new(&call)
+    let call = call
+        .parse::<station::Callsign>()
         .map_err(|e| urf_store::error::corrupt(format!("callsign {call:?}: {e}")))?;
     let homebbs = match said(row, "homebbs", "homebbs_heard")? {
         Some(home) => read_homebbs(&call, "homebbs", &home.value)?

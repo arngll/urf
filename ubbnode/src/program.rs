@@ -89,7 +89,7 @@ impl Caller {
         let session = std::env::var(SESSION).ok();
         let is_true = |name: &str| std::env::var(name).is_ok_and(|value| value == "true");
         Ok(Self {
-            id: station::Id::parse(&user).map_err(|e| anyhow::anyhow!("{REMOTE_USER}: {e}"))?,
+            id: user.parse::<station::Id>().map_err(|e| anyhow::anyhow!("{REMOTE_USER}: {e}"))?,
             protocol: protocol
                 .parse()
                 .map_err(|_| anyhow::anyhow!("{PROTOCOL} {protocol:?} names no protocol"))?,
@@ -305,7 +305,7 @@ services {
         assert_eq!(
             first("RMS").unwrap(),
             Next::Call(Called::Ax25 {
-                port: Some(port::Name::parse("hf0").unwrap()),
+                port: Some("hf0".parse::<port::Name>().unwrap()),
                 dst: id("GB7XYZ-10"),
                 via: vec![id("RELAY"), id("WIDE1-1")],
             })

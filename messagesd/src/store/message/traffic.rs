@@ -141,7 +141,8 @@ fn row_to_step(row: &Row<'_>) -> rusqlite::Result<Step> {
     let handler: String = row.get("handler")?;
     Ok(Step {
         at: parse_db_timestamp(&row.get::<_, String>("at")?)?,
-        handler: Callsign::new(&handler)
+        handler: handler
+            .parse::<Callsign>()
             .map_err(|_| corrupt(format!("a step by {handler:?}, which is not a callsign")))?,
         act: read_act(&row.get::<_, String>("act")?, row.get("line")?)?,
     })

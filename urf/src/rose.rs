@@ -13,6 +13,7 @@
 //! never re-checks its length or that it is all digits.
 
 use std::fmt;
+use std::str::FromStr;
 
 use winnow::combinator::{preceded, repeat};
 use winnow::error::{ContextError, ParserError};
@@ -115,12 +116,6 @@ pub enum ParseError {
 }
 
 impl Address {
-    /// Parse from a 10-character decimal string (with optional hyphen
-    /// after the 4th digit for readability).
-    pub fn parse_str(s: &str) -> Result<Self, ParseError> {
-        Self::parser(&mut { s })
-    }
-
     /// Ten digits, to the end of the text.  Hyphens between them are
     /// skipped.
     fn parser(input: &mut &str) -> Result<Self, ParseError> {
@@ -202,7 +197,7 @@ impl Address {
         if let Some(bad) = input.chars().next() {
             return Err(Error::NotNumeric(bad));
         }
-        Self::parse_str(digits).map_err(|_| Error::Length(digits.len()))
+        digits.parse::<Self>().map_err(|_| Error::Length(digits.len()))
     }
 
     pub fn hyphenated(&self) -> String {
@@ -296,10 +291,13 @@ impl fmt::Debug for Address {
     }
 }
 
-impl TryFrom<&str> for Address {
-    type Error = ParseError;
-    fn try_from(s: &str) -> Result<Self, Self::Error> {
-        Self::parse_str(s)
+impl FromStr for Address {
+    type Err = ParseError;
+
+    /// Parse from a 10-character decimal string (with optional hyphen
+    /// after the 4th digit for readability).
+    fn from_str(s: &str) -> Result<Self, ParseError> {
+        Self::parser(&mut { s })
     }
 }
 

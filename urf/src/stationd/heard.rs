@@ -164,7 +164,7 @@ impl From<Entry> for v1::HeardStation {
 }
 
 fn read_id(id: &str) -> Result<station::Id, Error> {
-    station::Id::parse(id).map_err(|_| Error::Malformed("station ID"))
+    id.parse::<station::Id>().map_err(|_| Error::Malformed("station ID"))
 }
 
 impl TryFrom<v1::HeardStation> for Entry {
@@ -172,7 +172,7 @@ impl TryFrom<v1::HeardStation> for Entry {
 
     fn try_from(station: v1::HeardStation) -> Result<Self, Error> {
         let mode = station.mode().try_into()?;
-        let port = station.port.as_deref().map(port::Name::parse).transpose();
+        let port = station.port.as_deref().map(str::parse::<port::Name>).transpose();
         let last_heard = station.last_heard.ok_or(Error::Malformed("time"))?;
         Ok(Self {
             id: read_id(&station.id)?,

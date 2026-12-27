@@ -577,7 +577,7 @@ impl ValueType {
             Self::Int => Value::Int(text.parse().ok()?),
             Self::Word => Value::Word(text.to_owned()),
             Self::Text => Value::Text(text.to_owned()),
-            Self::Station => Value::Station(station::Id::parse(text).ok()?),
+            Self::Station => Value::Station(text.parse::<station::Id>().ok()?),
             Self::Date => Value::Date(date(text)?),
             Self::MsgList => match text.strip_prefix('#') {
                 Some(serial) => Value::MsgList(message::Selection::Serial(serial.parse().ok()?)),

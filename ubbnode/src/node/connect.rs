@@ -36,7 +36,7 @@ fn station_id(raw: &str) -> Result<station::Id, Diagnostic> {
     if raw.eq_ignore_ascii_case("via") {
         return Err(usage());
     }
-    station::Id::parse(raw).map_err(|e| malformed(format!("bad address '{raw}': {e}")))
+    raw.parse::<station::Id>().map_err(|e| malformed(format!("bad address '{raw}': {e}")))
 }
 
 impl Target {

@@ -144,7 +144,7 @@ pub(crate) enum FromLink {
 }
 
 pub(crate) fn nodes_address() -> station::Id {
-    station::Id::try_from("NODES").expect("a callsign")
+    "NODES".parse().expect("a callsign")
 }
 
 /// Who besides its text session may own a link: the NET/ROM router,

@@ -134,7 +134,7 @@ pub fn reserve(doc: &KdlDocument) -> Result<Reserve, Refused> {
             (address.to_string(), reserve.rose.insert(address))
         } else {
             let address =
-                station::Id::parse(text).map_err(|e| invalid(&key, text, e.to_string()))?;
+                text.parse::<station::Id>().map_err(|e| invalid(&key, text, e.to_string()))?;
             (address.to_string(), reserve.netrom.insert(address))
         };
         if !first {
@@ -169,7 +169,7 @@ fn named_string<'a>(node: &'a KdlNode, key: &str, name: &str) -> Result<&'a str,
 }
 
 fn station_id_of(key: &str, text: &str) -> Result<station::Id, Refused> {
-    station::Id::parse(text).map_err(|e| invalid(key, text, format!("not an address: {e}")))
+    text.parse::<station::Id>().map_err(|e| invalid(key, text, format!("not an address: {e}")))
 }
 
 fn kdl_station_id(doc: &KdlDocument, key: &str) -> Result<Option<station::Id>, Refused> {
@@ -177,7 +177,7 @@ fn kdl_station_id(doc: &KdlDocument, key: &str) -> Result<Option<station::Id>, R
 }
 
 fn port_named(key: &str, text: &str) -> Result<port::Name, Refused> {
-    port::Name::parse(text).map_err(|e| invalid(key, text, e.to_string()))
+    text.parse::<port::Name>().map_err(|e| invalid(key, text, e.to_string()))
 }
 
 fn x121(key: &str, text: &str) -> Result<Address, Refused> {

@@ -106,8 +106,7 @@ impl Port {
         })?
         .unwrap_or_default();
         let id = required(kdl_str(block, "id")?, "id")?;
-        let id =
-            station::Id::try_from(id.as_str()).map_err(|e| invalid("id", &id, e.to_string()))?;
+        let id = id.parse::<station::Id>().map_err(|e| invalid("id", &id, e.to_string()))?;
         let port = required(kdl_str(block, "port")?, "port")?;
         if port.is_empty() {
             return Err(invalid("port", "", "expected a port's name").into());

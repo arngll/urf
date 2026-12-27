@@ -33,7 +33,7 @@ pub enum Error {
 
 impl Alias {
     pub fn new(name: &str, hops: u8, kind: Kind) -> Result<Self, Error> {
-        let name = Callsign::new(name)?;
+        let name = name.parse::<Callsign>()?;
         if name.len() > MAX_NAME {
             return Err(Error::TooLong(name.to_string()));
         }

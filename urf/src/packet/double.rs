@@ -1451,7 +1451,7 @@ fn ports(recording: Option<&Recorder>) -> Vec<v1::Port> {
     if let Some(set) = recording.and_then(|recorder| recorder.recorded().ports.clone()) {
         return set.into_iter().map(Into::into).collect();
     }
-    let vhf = port::Name::parse("vhf").expect("a port name");
+    let vhf = "vhf".parse::<port::Name>().expect("a port name");
     vec![wire(vhf), wire(port::Name::local())]
 }
 

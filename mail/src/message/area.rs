@@ -175,7 +175,7 @@ impl Area {
     }
 
     pub fn user(&self) -> Option<Callsign> {
-        Callsign::new(&self.top.0).ok()
+        self.top.0.parse::<Callsign>().ok()
     }
 
     pub fn above(&self) -> Option<Self> {

@@ -71,7 +71,7 @@ pub struct Registration {
 /// use urf::station::Callsign;
 /// use userd_client::srp;
 ///
-/// let username = Callsign::new("N7LEM").unwrap();
+/// let username = "N7LEM".parse::<Callsign>().unwrap();
 /// let reg = srp::register(&mut rand::rng(), &username, b"s3cret");
 /// assert_eq!(reg.salt.len(), 32);
 /// assert!(!reg.verifier.is_empty());
@@ -113,7 +113,7 @@ pub enum AuthError {
 /// use userd_client::srp::{self, ServerSession, ClientSession};
 ///
 /// let mut rng = rand::rng();
-/// let username = Callsign::new("N7LEM").unwrap();
+/// let username = "N7LEM".parse::<Callsign>().unwrap();
 ///
 /// // Registration (one-time)
 /// let reg = srp::register(&mut rng, &username, b"s3cret");

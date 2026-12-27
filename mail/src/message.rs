@@ -167,7 +167,7 @@ impl At {
         self.0
             .split('.')
             .next()
-            .and_then(|first| station::Id::parse(first).ok())
+            .and_then(|first| first.parse::<station::Id>().ok())
             .is_some_and(|id| id.operator() == bbs)
     }
 }

@@ -24,7 +24,7 @@ async fn main() -> anyhow::Result<()> {
     let channel = channel().context("sftp serves the channel on descriptor 0")?;
     let user = std::env::var(REMOTE_USER).with_context(|| format!("{REMOTE_USER} is unset"))?;
     let user =
-        station::Id::parse(&user).with_context(|| format!("{REMOTE_USER} is no station ID"))?;
+        user.parse::<station::Id>().with_context(|| format!("{REMOTE_USER} is no station ID"))?;
     let config = std::env::var_os(CONFIG).with_context(|| format!("{CONFIG} is unset"))?;
     let config = urf_config::load(&PathBuf::from(config))?;
     let station = Socket::inherited().await?;

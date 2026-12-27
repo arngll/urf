@@ -69,12 +69,12 @@ fn watch(ports: Vec<port::Name>) -> Watch {
 }
 
 fn source(igate: &Igate) -> anyhow::Result<Id> {
-    Id::parse(&igate.config().id).context("the APRS address")
+    igate.config().id.parse::<Id>().context("the APRS address")
 }
 
 fn destination(igate: &Igate) -> anyhow::Result<Id> {
     let dst = &igate.config().dest;
-    Id::parse(dst).with_context(|| format!("the APRS destination {dst}"))
+    dst.parse::<Id>().with_context(|| format!("the APRS destination {dst}"))
 }
 
 struct Outlets {

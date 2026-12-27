@@ -158,7 +158,7 @@ fn parse_mode(s: &str) -> rusqlite::Result<Mode> {
 
 fn port_of(port: &str) -> rusqlite::Result<Option<port::Name>> {
     (!port.is_empty())
-        .then(|| port::Name::parse(port).map_err(|e| corrupt(format!("bad port {port:?}: {e}"))))
+        .then(|| port.parse::<port::Name>().map_err(|e| corrupt(format!("bad port {port:?}: {e}"))))
         .transpose()
 }
 
@@ -168,7 +168,8 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
     let station: String = row.get("station")?;
     let last_heard: String = row.get("last_heard")?;
     Ok(Entry {
-        id: station::Id::parse(&station)
+        id: station
+            .parse::<station::Id>()
             .map_err(|_| corrupt(format!("bad station ID: {station}")))?,
         port: port_of(&port)?,
         count: row.get("count")?,
@@ -219,8 +220,8 @@ fn parse_digi_path(s: &str) -> rusqlite::Result<Vec<station::Id>> {
 }
 
 fn digis(input: &mut &str) -> ModalResult<Vec<station::Id>> {
-    let digi =
-        take_while(1.., |c: char| !c.is_whitespace()).verify_map(|d| station::Id::parse(d).ok());
+    let digi = take_while(1.., |c: char| !c.is_whitespace())
+        .verify_map(|d: &str| d.parse::<station::Id>().ok());
     delimited(multispace0, separated(0.., digi, multispace1), multispace0).parse_next(input)
 }
 

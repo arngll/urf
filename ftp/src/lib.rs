@@ -106,7 +106,7 @@ impl Authenticator for Auth {
     ) -> Result<Principal, AuthenticationError> {
         let password = creds.password.as_deref().unwrap_or("");
         let mut password_login = self.password_login.lock().await;
-        let (refusal, next) = match urf::station::Callsign::new(username) {
+        let (refusal, next) = match username.parse::<urf::station::Callsign>() {
             Ok(operator) => match password_login.check(&operator, password).await {
                 Checked::LoggedIn(_) => {
                     return Ok(Principal { username: username.to_ascii_uppercase() });
@@ -132,7 +132,9 @@ impl UserDetailProvider for UserProvider {
     type User = User;
 
     async fn provide_user_detail(&self, principal: &Principal) -> Result<User, UserDetailError> {
-        let call = station::Callsign::new(&principal.username)
+        let call = principal
+            .username
+            .parse::<station::Callsign>()
             .map_err(|e| UserDetailError::with_source("not a callsign", e))?;
         Ok(User { call })
     }

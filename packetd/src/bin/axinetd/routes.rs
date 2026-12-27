@@ -26,9 +26,9 @@ impl FromStr for Station {
             return Ok(Self::Any);
         }
         if text.contains('-') {
-            return Ok(Self::Named(Id::parse(text)?.into()));
+            return Ok(Self::Named(text.parse::<Id>()?.into()));
         }
-        Ok(Self::Named(Pattern { callsign: Callsign::new(text)?, ssid: None }))
+        Ok(Self::Named(Pattern { callsign: text.parse::<Callsign>()?, ssid: None }))
     }
 }
 

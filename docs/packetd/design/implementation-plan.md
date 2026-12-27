@@ -127,7 +127,7 @@ jj new
 - Modify: `protocol/src/lib.rs`
 
 The `Callsign` is the fundamental atom.  Newtype over `[u8; 6]`,
-uppercase ASCII alphanumeric + space (for padding).  `TryFrom<&str>`
+uppercase ASCII alphanumeric + space (for padding).  `FromStr`
 validates: 1-6 chars, uppercase alpha/digit only, right-padded with
 spaces.  `Display` strips trailing spaces.  `Eq`/`Hash` for use as
 map keys.
@@ -144,8 +144,8 @@ Test vectors from the AX.25 spec:
 - `""` → error (empty)
 - `"TOOLONG1"` → error (>6 chars)
 - `"lower"` → error (lowercase)
-- Display: `Callsign::try_from("NJ7P")?.to_string()` == `"NJ7P"`
-- Equality: `Callsign::try_from("NJ7P") == Callsign::try_from("NJ7P")`
+- Display: `"NJ7P".parse::<Callsign>()?.to_string()` == `"NJ7P"`
+- Equality: `"NJ7P".parse::<Callsign>() == "NJ7P".parse::<Callsign>()`
 
 Mark tests `#[ignore]`.
 
@@ -158,7 +158,7 @@ Expected: exit 0 (ignored tests don't fail), ignored count > 0.
 
 Key decisions:
 - Store as `[u8; 6]` (already padded, ASCII bytes).
-- `TryFrom<&str>`: validate length 1-6, all chars `A-Z` or `0-9`,
+- `FromStr`: validate length 1-6, all chars `A-Z` or `0-9`,
   pad with `b' '`.
 - `Display`: write chars up to last non-space.
 - Derive `Clone, Copy, PartialEq, Eq, Hash, Debug`.
@@ -188,7 +188,7 @@ jj new
 - Modify: `protocol/src/lib.rs`
 
 `Ssid` is a newtype over `u8`, range 0-15.  `station::Id` is
-`Callsign` + `Ssid`.  `TryFrom<&str>` parses `"CALL-N"` format
+`Callsign` + `Ssid`.  `FromStr` parses `"CALL-N"` format
 (SSID defaults to 0 if omitted).  `Display` omits `-0`.
 
 - [ ] **Step 1: Write failing tests**
@@ -196,13 +196,13 @@ jj new
 - `Ssid::try_from(0u8)` → ok
 - `Ssid::try_from(15u8)` → ok
 - `Ssid::try_from(16u8)` → error
-- `Id::try_from("NJ7P")` → `Id { call: "NJ7P", ssid: 0 }`
-- `Id::try_from("NJ7P-7")` → `Id { call: "NJ7P", ssid: 7 }`
-- `Id::try_from("NJ7P-0")` → `Id { call: "NJ7P", ssid: 0 }`
-- `Id::try_from("NJ7P-16")` → error
-- Display: `Id::try_from("NJ7P-0")?.to_string()` == `"NJ7P"`
-- Display: `Id::try_from("NJ7P-7")?.to_string()` == `"NJ7P-7"`
-- Equality: `Id::try_from("NJ7P") == Id::try_from("NJ7P-0")`
+- `"NJ7P".parse::<Id>()` → `Id { call: "NJ7P", ssid: 0 }`
+- `"NJ7P-7".parse::<Id>()` → `Id { call: "NJ7P", ssid: 7 }`
+- `"NJ7P-0".parse::<Id>()` → `Id { call: "NJ7P", ssid: 0 }`
+- `"NJ7P-16".parse::<Id>()` → error
+- Display: `"NJ7P-0".parse::<Id>()?.to_string()` == `"NJ7P"`
+- Display: `"NJ7P-7".parse::<Id>()?.to_string()` == `"NJ7P-7"`
+- Equality: `"NJ7P".parse::<Id>() == "NJ7P-0".parse::<Id>()`
 
 Mark tests `#[ignore]`.
 

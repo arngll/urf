@@ -107,7 +107,8 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<wp::Record> {
         .and_then(wp::Type::from_char)
         .ok_or_else(|| corrupt(format!("wp_type {wp_type:?}")))?;
     let callsign: String = row.get("callsign")?;
-    let callsign = station::Callsign::new(&callsign)
+    let callsign = callsign
+        .parse::<station::Callsign>()
         .map_err(|e| corrupt(format!("callsign {callsign:?}: {e}")))?;
     let homebbs = |column: &str| {
         let text: String = row.get(column)?;

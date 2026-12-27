@@ -165,7 +165,7 @@ impl std::str::FromStr for Address {
         if let Ok(number) = rose::Address::parse(text) {
             return Ok(Self::X121(number));
         }
-        station::Id::parse(text).map(Self::Station).map_err(|_| NotAnAddress(text.to_owned()))
+        text.parse::<station::Id>().map(Self::Station).map_err(|_| NotAnAddress(text.to_owned()))
     }
 }
 

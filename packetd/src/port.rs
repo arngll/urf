@@ -36,7 +36,7 @@ pub(crate) const fn num(n: u16) -> Num {
 
 #[cfg(test)]
 pub(crate) fn name(text: &str) -> Name {
-    Name::parse(text).unwrap()
+    text.parse().unwrap()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

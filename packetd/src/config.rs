@@ -785,7 +785,7 @@ fn parse_medium(children: &kdl::KdlDocument) -> Result<Medium, Error> {
 }
 
 fn port_name(text: &str) -> Result<port::Name, Invalid> {
-    port::Name::parse(text).map_err(|e| invalid("port", text, e.to_string()))
+    text.parse::<port::Name>().map_err(|e| invalid("port", text, e.to_string()))
 }
 
 fn parse_port(
@@ -1088,7 +1088,8 @@ fn parse_peers(
         let mut peers = BTreeMap::new();
         for entry in children.nodes() {
             let address = entry.name().value();
-            let id = station::Id::try_from(address)
+            let id = address
+                .parse::<station::Id>()
                 .map_err(|e| invalid("address", address, e.to_string()))?;
             let mode = argument(entry, address)?;
             let mode = mode

@@ -290,7 +290,7 @@ fn score(stats: &PartnerStats) -> Option<f64> {
 /// Parse a station ID read from `column`.  A value that does not parse is
 /// reported as a corrupt row.
 fn id_column(column: &str, text: &str) -> rusqlite::Result<station::Id> {
-    station::Id::parse(text)
+    text.parse::<station::Id>()
         .map_err(|e| urf_store::error::corrupt(format!("{column} {text:?}: {e}")))
 }
 

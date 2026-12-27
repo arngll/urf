@@ -79,7 +79,7 @@ impl Frame {
                 .parse_next(&mut input)
                 .ok()?;
         let fields = fields.map(|fields| frame_type.parse_fields(fields));
-        let node = station::Id::parse(node).ok()?;
+        let node = node.parse::<station::Id>().ok()?;
         Some(Self { frame_type, node, fields: fields.unwrap_or_default() })
     }
 

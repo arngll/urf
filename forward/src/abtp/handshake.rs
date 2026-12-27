@@ -117,7 +117,8 @@ pub fn hello(frame: &[u8]) -> Result<Hello, Error> {
         return Err(Error::Malformed(format!("expected a hello, got {kind:#04x}")));
     }
     let named = String::from_utf8_lossy(rest);
-    let id = station::Id::parse(&named)
+    let id = named
+        .parse::<station::Id>()
         .map_err(|_| Error::Malformed(format!("hello names {named:?}, which is not a station")))?;
     Ok(Hello { id })
 }

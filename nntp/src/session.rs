@@ -326,7 +326,7 @@ impl Session {
         let subcmd_upper = subcmd.to_ascii_uppercase();
         match subcmd_upper.as_str() {
             "USER" => {
-                let Ok(call) = station::Callsign::new(value) else {
+                let Ok(call) = value.parse::<station::Callsign>() else {
                     return vec![Response::RefuseLogin(format!("501 {value} is not a callsign"))];
                 };
                 self.pending_user = Some(call);

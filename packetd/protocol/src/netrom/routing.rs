@@ -630,7 +630,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
 
     /// A destination by callsign, or by alias.
     pub fn find(&self, name: &str) -> Option<&Destination<P>> {
-        if let Ok(id) = station::Id::try_from(name)
+        if let Ok(id) = name.parse::<station::Id>()
             && let Some(destination) = self.destinations.get(&id)
         {
             return Some(destination);

@@ -100,7 +100,7 @@ fn invalid(key: &str, value: impl std::fmt::Display, reason: impl Into<String>) 
 }
 
 fn station_id_of(key: &str, s: &str) -> Result<station::Id, ConfigError> {
-    station::Id::parse(s).map_err(|e| invalid(key, s, format!("not an address: {e}")))
+    s.parse::<station::Id>().map_err(|e| invalid(key, s, format!("not an address: {e}")))
 }
 
 /// The items of a comma-separated list, trimmed, with empty ones dropped.
@@ -109,7 +109,7 @@ fn comma_list(text: &str) -> impl Iterator<Item = &str> {
 }
 
 fn port_of(key: &str, text: &str) -> Result<urf::port::Name, ConfigError> {
-    urf::port::Name::parse(text).map_err(|e| invalid(key, text, e.to_string()))
+    text.parse::<urf::port::Name>().map_err(|e| invalid(key, text, e.to_string()))
 }
 
 fn port_list(key: &str, text: &str) -> Result<Vec<urf::port::Name>, ConfigError> {
@@ -290,7 +290,7 @@ fn parse_convers_config(doc: &KdlDocument) -> Result<crate::ConversConfig, Confi
         for entry in node.entries().iter().filter(|e| e.name().is_none()) {
             let text = string_of("convers link", entry.value())?;
             links.push(
-                station::Id::parse(&text)
+                text.parse::<station::Id>()
                     .map_err(|e| invalid("convers link", &text, e.to_string()))?,
             );
         }
@@ -719,7 +719,8 @@ fn parse_ttylink_operator(doc: &KdlDocument) -> Result<crate::ttylink::Operator,
 fn parse_ttylink_callsign(doc: &KdlDocument) -> Result<station::Callsign, ConfigError> {
     let callsign = kdl_str(doc, "callsign")?
         .ok_or_else(|| ConfigError::Missing("ttylink.operator.callsign".into()))?;
-    station::Callsign::new(&callsign)
+    callsign
+        .parse::<station::Callsign>()
         .map_err(|e| invalid("ttylink.operator.callsign", &callsign, e.to_string()))
 }
 
@@ -740,7 +741,8 @@ fn parse_address_block(doc: &KdlDocument) -> Result<Vec<crate::services::Address
                 addrs.push(crate::services::Address::Tcp(parse_tcp_binding_node(node)?));
             }
             "ax25" => {
-                let id = station::Id::parse(first)
+                let id = first
+                    .parse::<station::Id>()
                     .map_err(|e| invalid("address ax25", first, e.to_string()))?;
                 let ports = match node.get("ports").and_then(KdlValue::as_string) {
                     None => port::Ports::Every,
@@ -831,7 +833,8 @@ fn beacon_property(node: &KdlNode, key: &str) -> Option<String> {
 fn beacon_station(node: &KdlNode, key: &str) -> Result<Option<station::Id>, ConfigError> {
     beacon_property(node, key)
         .map(|s| {
-            station::Id::parse(&s).map_err(|e| invalid(&format!("beacon {key}"), s, e.to_string()))
+            s.parse::<station::Id>()
+                .map_err(|e| invalid(&format!("beacon {key}"), s, e.to_string()))
         })
         .transpose()
 }
@@ -947,7 +950,7 @@ fn parse_abtp_partner(doc: &KdlDocument) -> Result<Option<crate::AbtpPartner>, C
     };
     let id = match named("id") {
         Some(call) => Some(
-            station::Id::parse(call)
+            call.parse::<station::Id>()
                 .map_err(|e| invalid("forward_remote > abtp id", call, e.to_string()))?,
         ),
         None => None,

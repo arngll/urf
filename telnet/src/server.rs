@@ -168,7 +168,7 @@ where
         if typed.is_empty() {
             continue;
         }
-        let Ok(operator) = station::Callsign::new(typed) else {
+        let Ok(operator) = typed.parse::<station::Callsign>() else {
             refuse(telnet, &mut failed_logins, NOT_A_CALLSIGN).await?;
             telnet.write_raw(LOGIN_PROMPT).await?;
             continue;

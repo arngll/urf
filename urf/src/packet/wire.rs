@@ -240,7 +240,7 @@ pub fn octet(field: &str, n: u32) -> Result<u8, Malformed> {
 }
 
 pub(crate) fn port_name(field: &str, name: &str) -> Result<port::Name, Malformed> {
-    port::Name::parse(name).map_err(|why| Malformed::new(field, why))
+    name.parse::<port::Name>().map_err(|why| Malformed::new(field, why))
 }
 
 pub(crate) fn port_names(field: &str, names: &[String]) -> Result<Vec<port::Name>, Malformed> {
@@ -301,7 +301,8 @@ pub fn read_count(field: &str, n: u64) -> Result<usize, Malformed> {
 }
 
 pub fn read_callsign(field: &str, text: &str) -> Result<Callsign, Malformed> {
-    Callsign::new(text).map_err(|_| Malformed::new(field, format!("{text:?} is not a callsign")))
+    text.parse::<Callsign>()
+        .map_err(|_| Malformed::new(field, format!("{text:?} is not a callsign")))
 }
 
 macro_rules! reasons {

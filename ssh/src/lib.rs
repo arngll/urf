@@ -154,7 +154,7 @@ async fn carry(circuit: Circuit, channel: Channel<Msg>, over: CancellationToken)
 
 impl Caller {
     fn admits(&self, user: &str) -> Option<station::Callsign> {
-        let callsign = station::Callsign::new(user).ok()?;
+        let callsign = user.parse::<station::Callsign>().ok()?;
         match &self.serves {
             Serves::Operator(operator) if *operator != callsign => {
                 log::info!("SSH from {}: {callsign} is not the operator", self.given.remote);

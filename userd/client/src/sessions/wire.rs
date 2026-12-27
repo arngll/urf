@@ -59,7 +59,7 @@ fn read_port(text: &str) -> Result<Option<port::Name>, Error> {
     if text.is_empty() {
         return Ok(None);
     }
-    port::Name::parse(text).map(Some).map_err(|_| Error::Malformed("port"))
+    text.parse::<port::Name>().map(Some).map_err(|_| Error::Malformed("port"))
 }
 
 fn read_remote(text: &str) -> Result<Option<Address>, Error> {
@@ -70,7 +70,7 @@ fn read_remote(text: &str) -> Result<Option<Address>, Error> {
 }
 
 fn read_caller(text: &str) -> Result<station::Id, Error> {
-    station::Id::parse(text).map_err(|_| Error::Malformed("caller"))
+    text.parse::<station::Id>().map_err(|_| Error::Malformed("caller"))
 }
 
 fn read_since(since: Option<prost_types::Timestamp>) -> Result<Timestamp, Error> {

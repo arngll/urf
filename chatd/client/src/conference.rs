@@ -461,7 +461,7 @@ pub struct ChatLink {
 }
 
 fn station_id(id: &str) -> Result<station::Id, Error> {
-    station::Id::parse(id).map_err(malformed("node"))
+    id.parse::<station::Id>().map_err(malformed("node"))
 }
 
 fn alias(alias: &str) -> Result<Option<netrom::Alias>, Error> {
@@ -531,7 +531,7 @@ impl TryFrom<v1::User> for User {
 
     fn try_from(user: v1::User) -> Result<Self, Error> {
         Ok(Self {
-            id: station::Id::parse(&user.id).map_err(malformed("user"))?,
+            id: user.id.parse::<station::Id>().map_err(malformed("user"))?,
             name: user.name,
             qth: user.qth,
             node: station_id(&user.node)?,

@@ -77,7 +77,7 @@ impl Session {
             echo: true,
             monitor: false,
             unproto_dest: Path {
-                dst: station::Id::try_from("CQ").unwrap(),
+                dst: "CQ".parse::<station::Id>().unwrap(),
                 via: ax25::wire::Path::DIRECT,
             },
             stream_calls: vec![None; num],
@@ -216,7 +216,7 @@ impl Session {
                 format!("Link state is: {state} to {}\r\ncmd: ", shown(&self.stream_calls[s]));
             return vec![Action::Output(said.into_bytes())];
         }
-        let path = match Path::try_from(args) {
+        let path = match args.parse::<Path>() {
             Ok(path) => path,
             Err(e) => {
                 return vec![Action::Output(
@@ -251,7 +251,7 @@ impl Session {
             let said = format!("MYCALL {}\r\n", self.my_id);
             return vec![Action::Output(said.into_bytes()), prompt];
         }
-        match station::Id::try_from(args) {
+        match args.parse::<station::Id>() {
             Ok(id) => {
                 self.my_id = id;
                 vec![prompt]
@@ -290,7 +290,7 @@ impl Session {
             let said = format!("PACLEN {}\r\n", self.paclen);
             return vec![Action::Output(said.into_bytes()), prompt];
         }
-        let Ok(paclen) = Paclen::try_from(args) else {
+        let Ok(paclen) = args.parse::<Paclen>() else {
             let said = format!("?Bad PACLEN: {args}\r\n");
             return vec![Action::Output(said.into_bytes()), prompt];
         };
@@ -302,7 +302,7 @@ impl Session {
         if args.is_empty() {
             format!("UNPROTO {}\r\n", self.unproto_dest)
         } else {
-            match Path::try_from(args) {
+            match args.parse::<Path>() {
                 Ok(path) => {
                     self.unproto_dest = path;
                     String::new()
@@ -320,7 +320,7 @@ impl Session {
         if args.is_empty() {
             return format!("STREAMCALL {}\r\n", shown(&self.stream_calls[s]));
         }
-        match station::Id::try_from(args) {
+        match args.parse::<station::Id>() {
             Ok(id) => {
                 self.stream_calls[s] = Some(id);
                 String::new()

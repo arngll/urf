@@ -8,6 +8,7 @@
 
 use std::fmt;
 use std::ops::Deref;
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -39,7 +40,7 @@ pub enum Error {
 ///
 /// ```
 /// # use urf::station::Callsign;
-/// let call = Callsign::new("vk2dot").unwrap();
+/// let call = "vk2dot".parse::<Callsign>().unwrap();
 /// assert_eq!(call.as_str(), "VK2DOT");
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -50,15 +51,28 @@ impl TryFrom<String> for Callsign {
     type Error = Error;
 
     fn try_from(text: String) -> Result<Self, Error> {
-        Self::new(&text)
+        text.parse()
     }
 }
 
-impl TryFrom<&str> for Callsign {
-    type Error = Error;
+impl FromStr for Callsign {
+    type Err = Error;
 
-    fn try_from(text: &str) -> Result<Self, Error> {
-        Self::new(text)
+    /// Validate and construct a callsign, uppercasing the input.
+    fn from_str(s: &str) -> Result<Self, Error> {
+        if s.is_empty() {
+            return Err(Error::Empty);
+        }
+        if s.len() > 6 {
+            return Err(Error::TooLong(s.to_string()));
+        }
+        if let Some(bad) = s.chars().find(|c| !c.is_ascii_alphanumeric()) {
+            return Err(Error::InvalidChar(bad));
+        }
+        let mut bytes = [0u8; 6];
+        bytes[..s.len()].copy_from_slice(s.as_bytes());
+        bytes.make_ascii_uppercase();
+        Ok(Self(bytes))
     }
 }
 
@@ -75,23 +89,6 @@ impl From<Callsign> for Id {
 }
 
 impl Callsign {
-    /// Validate and construct a callsign, uppercasing the input.
-    pub fn new(s: &str) -> Result<Self, Error> {
-        if s.is_empty() {
-            return Err(Error::Empty);
-        }
-        if s.len() > 6 {
-            return Err(Error::TooLong(s.to_string()));
-        }
-        if let Some(bad) = s.chars().find(|c| !c.is_ascii_alphanumeric()) {
-            return Err(Error::InvalidChar(bad));
-        }
-        let mut bytes = [0u8; 6];
-        bytes[..s.len()].copy_from_slice(s.as_bytes());
-        bytes.make_ascii_uppercase();
-        Ok(Self(bytes))
-    }
-
     pub fn from_ascii(ascii: &[u8]) -> Result<Self, Error> {
         let mut bytes = [0u8; 6];
         if ascii.is_empty() {
@@ -124,7 +121,7 @@ impl Callsign {
     }
 
     pub fn of(text: &str) -> Result<Self, Error> {
-        Id::parse(text).map(|id| id.call)
+        text.parse::<Id>().map(|id| id.call)
     }
 }
 
@@ -252,7 +249,7 @@ impl fmt::Display for Ssid {
 ///
 /// ```
 /// # use urf::station::{Id, Ssid};
-/// let id = Id::parse("VK2DOT-5").unwrap();
+/// let id = "VK2DOT-5".parse::<Id>().unwrap();
 /// assert_eq!(id.callsign(), "VK2DOT");
 /// assert_eq!(id.ssid(), Ssid::S5);
 /// assert_eq!(id.to_string(), "VK2DOT-5");
@@ -269,21 +266,6 @@ impl Id {
 
     pub fn new(call: Callsign, ssid: Ssid) -> Self {
         Self { call, ssid }
-    }
-
-    /// Parse a text representation like `"VK2DOT-5"`.
-    pub fn parse(s: &str) -> Result<Self, Error> {
-        if s.is_empty() {
-            return Err(Error::Empty);
-        }
-        let (base, ssid) = match s.split_once('-') {
-            Some((base, digits)) => {
-                let n: u8 = digits.parse().map_err(|_| Error::InvalidSsid(digits.to_string()))?;
-                (base, Ssid::from_repr(n).ok_or(Error::SsidOutOfRange(n))?)
-            }
-            None => (s, Ssid::default()),
-        };
-        Ok(Self { call: Callsign::new(base)?, ssid })
     }
 
     /// The base callsign (without SSID).
@@ -344,10 +326,22 @@ impl fmt::Display for Id {
     }
 }
 
-impl TryFrom<&str> for Id {
-    type Error = Error;
-    fn try_from(s: &str) -> Result<Self, Self::Error> {
-        Self::parse(s)
+impl FromStr for Id {
+    type Err = Error;
+
+    /// Parse a text representation like `"VK2DOT-5"`.
+    fn from_str(s: &str) -> Result<Self, Error> {
+        if s.is_empty() {
+            return Err(Error::Empty);
+        }
+        let (base, ssid) = match s.split_once('-') {
+            Some((base, digits)) => {
+                let n: u8 = digits.parse().map_err(|_| Error::InvalidSsid(digits.to_string()))?;
+                (base, Ssid::from_repr(n).ok_or(Error::SsidOutOfRange(n))?)
+            }
+            None => (s, Ssid::default()),
+        };
+        Ok(Self { call: base.parse::<Callsign>()?, ssid })
     }
 }
 
@@ -361,7 +355,7 @@ impl TryFrom<String> for Id {
     type Error = Error;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
-        Self::parse(&text)
+        text.parse()
     }
 }
 

@@ -5,6 +5,7 @@
 
 use std::fmt;
 use std::num::NonZeroU16;
+use std::str::FromStr;
 
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
@@ -40,10 +41,10 @@ impl Default for Paclen {
     }
 }
 
-impl TryFrom<&str> for Paclen {
-    type Error = ();
+impl FromStr for Paclen {
+    type Err = ();
 
-    fn try_from(text: &str) -> Result<Self, ()> {
+    fn from_str(text: &str) -> Result<Self, ()> {
         match text.parse::<u16>() {
             Ok(0) => Ok(Self(NonZeroU16::new(Self::MAX).unwrap())),
             Ok(n) if n < Self::MAX => Ok(Self(NonZeroU16::new(n).unwrap())),
@@ -155,7 +156,7 @@ fn asked(port: &str, path: &Path, paclen: Option<Paclen>) -> Result<ax25::wire::
         destination: path.dst,
         ssid: None,
         via: path.via.clone(),
-        port: Some(port::Name::parse(port)?),
+        port: Some(port.parse::<port::Name>()?),
         mode: None,
         options: Settings::new(paclen.into_iter().collect())
             .map_err(|why| Error::Failed(why.to_string()))?,
@@ -211,7 +212,7 @@ pub(crate) async fn send_ui(
     data: &[u8],
 ) -> Result<(), Error> {
     let ui = ax25::wire::Send {
-        port: port::Name::parse(port)?,
+        port: port.parse::<port::Name>()?,
         source: src,
         destination: path.dst,
         via: path.via.clone(),
@@ -225,7 +226,7 @@ pub(crate) async fn send_ui(
 pub(crate) async fn monitor(client: &Client, port: &str) -> Result<packet::Monitor, Error> {
     let watch = Watch {
         watched: Watched::Frames,
-        ports: vec![port::Name::parse(port)?],
+        ports: vec![port.parse::<port::Name>()?],
         directions: vec![Direction::Received, Direction::Transmitted],
         ax25: Some(Ax25Filter::default()),
         arngll: None,

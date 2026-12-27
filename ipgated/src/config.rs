@@ -187,7 +187,7 @@ impl Ax25 {
     fn parse(block: &KdlDocument) -> Result<Self, Error> {
         let port = required(kdl_str(block, "port")?, "port")?;
         let port =
-            port::Name::parse(&port).map_err(|why| invalid("port", &port, why.to_string()))?;
+            port.parse::<port::Name>().map_err(|why| invalid("port", &port, why.to_string()))?;
         let id = self::id(block)?;
         let mode = kdl_str(block, "mode")?.map(|mode| self::mode(&mode, "mode")).transpose()?;
         let neighbors = neighbors(block)?;
@@ -214,7 +214,7 @@ impl Arngll {
     fn parse(block: &KdlDocument) -> Result<Self, Error> {
         let port = required(kdl_str(block, "port")?, "port")?;
         let port =
-            port::Name::parse(&port).map_err(|why| invalid("port", &port, why.to_string()))?;
+            port.parse::<port::Name>().map_err(|why| invalid("port", &port, why.to_string()))?;
         let address = required(kdl_str(block, "address")?, "address")?;
         let address = ham(&address, "address")?;
         let family = family(block, address)?;
@@ -262,7 +262,7 @@ fn ham(text: &str, key: &str) -> Result<arngll::Address, Invalid> {
 }
 
 fn x121(text: &str, key: &str) -> Result<rose::Address, Invalid> {
-    rose::Address::parse_str(text).map_err(|why| invalid(key, text, why.to_string()))
+    text.parse::<rose::Address>().map_err(|why| invalid(key, text, why.to_string()))
 }
 
 fn id(block: &KdlDocument) -> Result<station::Id, Error> {
@@ -326,7 +326,7 @@ fn neighbor(node: &KdlNode) -> Result<(station::Id, Neighbor), Error> {
 }
 
 fn station(text: &str, key: &str) -> Result<station::Id, Invalid> {
-    station::Id::try_from(text).map_err(|why| invalid(key, text, why.to_string()))
+    text.parse::<station::Id>().map_err(|why| invalid(key, text, why.to_string()))
 }
 
 fn mode(text: &str, key: &str) -> Result<Mode, Invalid> {

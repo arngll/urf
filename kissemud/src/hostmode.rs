@@ -102,7 +102,7 @@ impl Session {
                 })
                 .collect(),
             unproto: Path {
-                dst: station::Id::try_from("CQ").unwrap(),
+                dst: "CQ".parse::<station::Id>().unwrap(),
                 via: ax25::wire::Path::DIRECT,
             },
             filter: None,
@@ -146,7 +146,7 @@ impl Session {
                 Vec::new()
             }
             "I" => {
-                self.my_id = station::Id::try_from(args).unwrap_or(self.my_id);
+                self.my_id = args.parse::<station::Id>().unwrap_or(self.my_id);
                 Vec::new()
             }
             _ => Vec::new(),
@@ -299,7 +299,7 @@ impl Session {
         if args.is_empty() {
             return reply(channel, Code::Message, &self.my_id.to_string());
         }
-        match station::Id::try_from(args) {
+        match args.parse::<station::Id>() {
             Ok(id) => {
                 self.my_id = id;
                 reply(channel, Code::Ok, "")
@@ -313,7 +313,7 @@ impl Session {
             if args.is_empty() {
                 return reply(channel, Code::Message, &self.unproto.to_string());
             }
-            return match Path::try_from(args) {
+            return match args.parse::<Path>() {
                 Ok(path) => {
                     self.unproto = path;
                     reply(channel, Code::Ok, "")
@@ -333,7 +333,7 @@ impl Session {
             (Link::Calling(_) | Link::Up(_), false) => {
                 reply(channel, Code::Error, "CHANNEL ALREADY CONNECTED")
             }
-            (Link::Down, false) => match Path::try_from(args) {
+            (Link::Down, false) => match args.parse::<Path>() {
                 Ok(path) => {
                     c.link = Link::Calling(path.dst);
                     let mut actions = reply(channel, Code::Ok, "");

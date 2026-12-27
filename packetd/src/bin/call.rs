@@ -116,7 +116,7 @@ struct Args {
 }
 
 fn id(text: &str) -> Result<station::Id, station::Error> {
-    station::Id::try_from(text)
+    text.parse()
 }
 
 fn path(hops: &[String]) -> Result<Path, Refused> {
@@ -192,7 +192,7 @@ impl Args {
             let (Some(from), Some(port)) = (&self.from, &self.port) else {
                 return Err(Refused::RecvNeedsBind);
             };
-            let port = port::Name::parse(port)?;
+            let port = port.parse::<port::Name>()?;
             let bound = match self.protocol {
                 Protocol::Arngll => Bound::Arngll(arngll::wire::Name {
                     address: ham(from)?,
@@ -212,7 +212,7 @@ impl Args {
         let (Some(station), Some(from)) = (self.station, self.from) else {
             return Err(Refused::MsgNeedsStations);
         };
-        let port = port::Name::parse(&self.port.ok_or(Refused::MsgNeedsPort)?)?;
+        let port = self.port.ok_or(Refused::MsgNeedsPort)?.parse::<port::Name>()?;
         let send = match self.protocol {
             Protocol::Arngll => Outgoing::Arngll(arngll::wire::Send {
                 port,
@@ -244,7 +244,7 @@ impl Args {
         };
         let to = match self.protocol {
             Protocol::Ax25 => {
-                let port = self.port.as_deref().map(port::Name::parse).transpose()?;
+                let port = self.port.as_deref().map(str::parse::<port::Name>).transpose()?;
                 Dial::Ax25 {
                     from: ax25::wire::Name::new(id(&from)?.into(), port.iter().cloned().collect()),
                     dial: ax25::wire::Dial {

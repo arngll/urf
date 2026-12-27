@@ -142,7 +142,7 @@ async fn run(
         packet: &packet,
         what: format!("mail beacon to {dst}"),
         src,
-        dst: station::Id::parse(dst).expect("FBB and MAIL are addresses"),
+        dst: dst.parse::<station::Id>().expect("FBB and MAIL are addresses"),
         via: &[],
         ports: &config.ports,
     };

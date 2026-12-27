@@ -120,7 +120,7 @@ impl<F: Fn(&str) -> Option<OsString>> Variables<F> {
 
     fn station(&self) -> Result<station::Id, VariableError> {
         let text = self.text(STATION)?;
-        station::Id::parse(&text).map_err(|e| VariableError::malformed(STATION, &text, e))
+        text.parse::<station::Id>().map_err(|e| VariableError::malformed(STATION, &text, e))
     }
 
     fn tls(&self) -> Result<Option<Tls>, VariableError> {

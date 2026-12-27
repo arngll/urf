@@ -117,7 +117,7 @@ pub enum Tls {
 /// use urf::{netrom, station};
 ///
 /// let addrs = vec![
-///     Address::Ax25 { id: station::Id::parse("N7LEM-3").unwrap(), ports: Ports::Every },
+///     Address::Ax25 { id: "N7LEM-3".parse().unwrap(), ports: Ports::Every },
 ///     Address::Tcp(TcpBinding {
 ///         addr: "127.0.0.1:8023".parse().unwrap(),
 ///         tls: None,

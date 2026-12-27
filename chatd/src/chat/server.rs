@@ -626,7 +626,7 @@ impl Server {
             frame.fields.get(1).map(String::as_str).map(netrom::Alias::parse).and_then(Result::ok);
         let version = frame.fields.get(2).cloned();
 
-        let Ok(remote_id) = station::Id::parse(remote_node_str) else { return };
+        let Ok(remote_id) = remote_node_str.parse::<station::Id>() else { return };
         let heard = Node::heard(remote_id, alias, version);
         if remote_id == self.config.node_id || self.nodes.contains_key(&remote_id) {
             return self.heard_again(origin_link, heard);
@@ -702,7 +702,7 @@ impl Server {
     }
 
     fn handle_node_unlink_frame(&mut self, origin_link: LinkId, frame: &Frame) {
-        let Some(Ok(remote)) = frame.fields.first().map(|node| station::Id::parse(node)) else {
+        let Some(Ok(remote)) = frame.fields.first().map(|node| node.parse::<station::Id>()) else {
             return;
         };
         if self.known_on(&remote, origin_link) {
@@ -745,7 +745,7 @@ impl Server {
             return;
         };
 
-        let Ok(call) = station::Id::parse(call) else { return };
+        let Ok(call) = call.parse::<station::Id>() else { return };
         let key = (call, frame.node);
         if !self.users.rename(&key, name, qth) {
             return;

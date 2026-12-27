@@ -28,7 +28,7 @@ impl Heard for Handle {
         &self,
         request: Request<v1::ListHeardRequest>,
     ) -> Result<Response<v1::ListHeardReply>, Status> {
-        let port = request.into_inner().port.as_deref().map(port::Name::parse).transpose();
+        let port = request.into_inner().port.as_deref().map(str::parse::<port::Name>).transpose();
         let port = well_formed(port.map_err(|e| Malformed::new("port", e)))?;
         let heard = asked(self, unread, move |mheard| match &port {
             Some(port) => mheard.entries_for_port(port),

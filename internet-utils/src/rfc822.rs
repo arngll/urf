@@ -93,7 +93,7 @@ fn attachment(index: usize, part: mail_parser::MessagePart<'_>) -> urf_mail::Att
 
 /// The operator that an address names, if its local part is a callsign.
 pub fn operator(addr: &str) -> Result<station::Callsign, station::Error> {
-    station::Callsign::new(local_part(addr))
+    local_part(addr).parse()
 }
 
 fn message_id_atom(id: message::Id, node_id: &station::Id) -> String {

@@ -288,7 +288,7 @@ impl ForwardTask {
 
     fn mark_sent(&self, msg_id: message::Id, from: &message::Originator) {
         let message::Originator::Station(sender) = from else { return };
-        let Ok(sender) = station::Callsign::new(sender) else { return };
+        let Ok(sender) = sender.parse::<station::Callsign>() else { return };
         if let Err(e) = self.messages.mark_sent(msg_id, &sender) {
             log::warn!("Forward: marking message {msg_id} seen by {sender}, who sent it: {e}");
         }

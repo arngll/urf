@@ -701,7 +701,7 @@ abbrev "SS" "SK"
     }
 
     fn call(s: &str) -> station::Id {
-        station::Id::parse(s).unwrap()
+        s.parse().unwrap()
     }
 
     #[test]

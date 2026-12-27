@@ -301,7 +301,7 @@ async fn handle_login_submit(
     }
 
     // Verify credentials via the unified auth service.
-    let Ok(operator) = urf::station::Callsign::new(call) else {
+    let Ok(operator) = call.parse::<urf::station::Callsign>() else {
         return pages::page_login(node_id, Some("Invalid callsign or password")).into_response();
     };
     let checked = state.auth.log_in("WebMail", &operator, &password);

@@ -70,7 +70,7 @@ fn refuses(filters: &MailFilterConfig, message: &Message<'_>) -> bool {
 
 fn names_no_callsign(from: &message::Originator) -> bool {
     match from {
-        message::Originator::Station(sender) => station::Callsign::new(sender.as_str()).is_err(),
+        message::Originator::Station(sender) => sender.parse::<station::Callsign>().is_err(),
         message::Originator::Email(_) => false,
     }
 }

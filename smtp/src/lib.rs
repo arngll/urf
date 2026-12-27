@@ -260,7 +260,7 @@ impl Session {
             return vec![Response::Reply("501 Invalid base64".into())];
         };
 
-        let Ok(operator) = station::Callsign::new(username) else {
+        let Ok(operator) = username.parse::<station::Callsign>() else {
             return vec![Response::RefuseAuth];
         };
         if password.is_empty() {

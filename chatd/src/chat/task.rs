@@ -228,21 +228,21 @@ impl Chat {
 
     fn posted(&mut self, said: &Down) {
         let Event::Said { topic: Topic::Chat(room), from, text, .. } = &said.event else { return };
-        if let Ok(who) = station::Id::parse(&from.callsign) {
+        if let Ok(who) = from.callsign.parse::<station::Id>() {
             self.server.posted(&who, room.clone(), text);
         }
     }
 
     fn moved(&mut self, arrived: &Down) {
         let Event::Arrived { topic: Topic::Chat(room), member } = &arrived.event else { return };
-        if let Ok(who) = station::Id::parse(&member.callsign) {
+        if let Ok(who) = member.callsign.parse::<station::Id>() {
             self.server.moved(&who, room.clone());
         }
     }
 
     fn heard(&mut self, down: &Down) {
         let here = |member: &Member| {
-            member.node.is_here().then(|| station::Id::parse(&member.callsign).ok()).flatten()
+            member.node.is_here().then(|| member.callsign.parse::<station::Id>().ok()).flatten()
         };
         match &down.event {
             Event::Arrived { topic: Topic::Chat(room), member } => {

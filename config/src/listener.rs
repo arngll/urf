@@ -57,7 +57,7 @@ fn destination(settings: &KdlDocument) -> Result<Option<Destination>, ConfigErro
 
 fn operator(settings: &KdlDocument) -> Result<Option<station::Callsign>, ConfigError> {
     kdl_str(settings, "operator")?
-        .map(|text| station::Callsign::new(&text).map_err(|e| invalid("operator", text, e)))
+        .map(|text| text.parse::<station::Callsign>().map_err(|e| invalid("operator", text, e)))
         .transpose()
 }
 

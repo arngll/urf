@@ -31,7 +31,7 @@ impl Config {
             })
             .transpose()?;
         Ok(Self {
-            id: station::Id::parse(&id).map_err(|e| invalid("chatd.id", &id, e.to_string()))?,
+            id: id.parse::<station::Id>().map_err(|e| invalid("chatd.id", &id, e.to_string()))?,
             alias,
             publisher: publisher.into(),
             chat: kdl_children(stanza, "chat").map(ChatConfig::parse).transpose()?,

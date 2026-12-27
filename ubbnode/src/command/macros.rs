@@ -459,7 +459,7 @@ command "p*ick" returns="command" help="Pick" {
     fn a_call_is_worth_its_body_in_the_scope_of_its_parameters() {
         let mut macros = Macros::default();
         macros.define(sweep()).unwrap();
-        let k1abc = station::Id::parse("K1ABC").unwrap();
+        let k1abc = "K1ABC".parse::<station::Id>().unwrap();
         let bound = Invocation {
             given: Vec::new(),
             verb: macros.command("sw").unwrap(),

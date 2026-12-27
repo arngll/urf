@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::fmt;
+use std::str::FromStr;
 
 use urf::ax25;
 use urf::station;
@@ -23,10 +24,10 @@ pub(crate) enum Error {
 
 const MAX_VIA: usize = 8;
 
-impl TryFrom<&str> for Path {
-    type Error = Error;
+impl FromStr for Path {
+    type Err = Error;
 
-    fn try_from(text: &str) -> Result<Self, Error> {
+    fn from_str(text: &str) -> Result<Self, Error> {
         let mut words = text.split([' ', ',']).filter(|w| !w.is_empty()).peekable();
         let dst = words.next().ok_or(Error::Empty)?;
         if words
@@ -36,7 +37,7 @@ impl TryFrom<&str> for Path {
             words.next();
         }
         let call = |w: &str| {
-            station::Id::try_from(w).map_err(|e| Error::Callsign(w.to_owned(), e.to_string()))
+            w.parse::<station::Id>().map_err(|e| Error::Callsign(w.to_owned(), e.to_string()))
         };
         let dst = call(dst)?;
         let via = words.map(call).collect::<Result<Vec<_>, _>>()?;

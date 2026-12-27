@@ -29,7 +29,9 @@ impl Config {
         let id = required("id")?;
         let storage = required("storage")?;
         Ok(Self {
-            id: station::Id::parse(&id).map_err(|e| invalid("messagesd.id", &id, e.to_string()))?,
+            id: id
+                .parse::<station::Id>()
+                .map_err(|e| invalid("messagesd.id", &id, e.to_string()))?,
             storage: storage.into(),
             gateway: kdl_node(stanza, "isp_gateway").map(gateway).transpose()?,
             mail: kdl_children(stanza, "bbs")

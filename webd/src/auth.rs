@@ -62,7 +62,7 @@ async fn log_in(
     password: &str,
 ) -> Result<(station::Callsign, Login), Response> {
     let refused = || unauthorized_response(realm, state.node_id());
-    let operator = station::Callsign::new(name).map_err(|_| refused())?;
+    let operator = name.parse::<station::Callsign>().map_err(|_| refused())?;
     let login = state.auth().log_in("HTTP", &operator, password);
     match unless_answered(operator, login).await {
         Ok(Ok(login)) => Ok((operator, login)),

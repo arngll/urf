@@ -70,13 +70,13 @@ impl Message {
         let node = frame.node;
         match (frame.frame_type, frame.fields.as_slice()) {
             (FrameType::Data, [origin, text @ ..]) if !text.is_empty() => {
-                let origin = station::Id::parse(origin).ok()?;
+                let origin = origin.parse::<station::Id>().ok()?;
                 let text = text.join(" ");
                 Some(Self { origin, node, topic: Topic::default(), body: MessageBody::Text(text) })
             }
             (FrameType::Send, [origin, dst, text @ ..]) if !text.is_empty() => {
-                let origin = station::Id::parse(origin).ok()?;
-                let dst = station::Id::parse(dst).ok()?;
+                let origin = origin.parse::<station::Id>().ok()?;
+                let dst = dst.parse::<station::Id>().ok()?;
                 let text = text.join(" ");
                 Some(Self {
                     origin,
@@ -86,7 +86,7 @@ impl Message {
                 })
             }
             (FrameType::Join, [origin, rest @ ..]) => {
-                let origin = station::Id::parse(origin).ok()?;
+                let origin = origin.parse::<station::Id>().ok()?;
                 let name = rest.first().cloned().unwrap_or_default();
                 let qth = rest.get(1).cloned().unwrap_or_default();
                 Some(Self {
@@ -97,7 +97,7 @@ impl Message {
                 })
             }
             (FrameType::Leave, [origin, rest @ ..]) => {
-                let origin = station::Id::parse(origin).ok()?;
+                let origin = origin.parse::<station::Id>().ok()?;
                 let name = rest.first().cloned().unwrap_or_default();
                 let qth = rest.get(1).cloned().unwrap_or_default();
                 Some(Self {
@@ -108,7 +108,7 @@ impl Message {
                 })
             }
             (FrameType::Topic, [origin, topic, ..]) => {
-                let origin = station::Id::parse(origin).ok()?;
+                let origin = origin.parse::<station::Id>().ok()?;
                 let new_topic = Topic::new(topic);
                 Some(Self {
                     origin,

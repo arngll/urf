@@ -45,7 +45,7 @@ impl From<station::Id> for v1::ax25::Address {
 }
 
 fn callsign(text: &str) -> Result<station::Callsign, Malformed> {
-    station::Callsign::new(text).map_err(|why| Malformed::new("callsign", why))
+    text.parse::<station::Callsign>().map_err(|why| Malformed::new("callsign", why))
 }
 
 pub(crate) fn ssid_number(ssid: station::Ssid) -> u32 {

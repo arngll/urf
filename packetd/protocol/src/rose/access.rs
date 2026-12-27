@@ -85,7 +85,7 @@ impl Access {
 pub fn fields(address: Address, home: Address) -> Vec<station::Id> {
     let digits = address.digits();
     let (dnic, national) = digits.split_at(4);
-    let field = |digits: &str| station::Id::try_from(digits).expect("digits are a callsign");
+    let field = |digits: &str| digits.parse::<station::Id>().expect("digits are a callsign");
     if address.dnic() == home.dnic() {
         vec![field(national)]
     } else {

@@ -101,7 +101,7 @@ impl Session {
                     if arg.is_empty() {
                         return vec![Response::Reply("-ERR Missing username".into())];
                     }
-                    let Ok(call) = station::Callsign::new(arg) else {
+                    let Ok(call) = arg.parse::<station::Callsign>() else {
                         return vec![Response::RefuseLogin(format!(
                             "-ERR {arg} is not a callsign"
                         ))];

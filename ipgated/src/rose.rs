@@ -40,7 +40,7 @@ pub(crate) struct Side {
 }
 
 fn ax25_address() -> station::Id {
-    station::Id::try_from("IP").expect("IP is an address")
+    "IP".parse().expect("IP is an address")
 }
 
 fn ip() -> UserData {
