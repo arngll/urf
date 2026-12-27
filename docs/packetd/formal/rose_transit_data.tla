@@ -136,8 +136,6 @@ SaysRoom(s) ==
        ELSE [s EXCEPT !.f.busy = busy, !.f.vl = s.f.vr,
                       !.toL = Append(@, Pkt(IF busy THEN "RNR" ELSE "RR", s.f.vr))]
 
-Finishes(s) == SaysRoom(SaysGoodbye(SendsData(SendsInterrupt(s))))
-
 ResetFromL(f) ==
     [f EXCEPT !.vr = 0, !.vl = 0, !.busy = FALSE, !.interrupt = 0]
 DiscardUnsent(t) ==
@@ -220,14 +218,23 @@ PacketFromR(p) ==
       [] p.t = "RR" /\ ~toR.resetting -> RrFromR(p)
       [] p.t = "INTERRUPT CONFIRMATION" /\ ~toR.resetting -> ConfirmationFromR(p)
 
+\* What a packet comes to, and then what this node sends for it: the next
+\* interrupt, data, the goodbye, and whether there is room.  Each stage is
+\* bound to its value by a set of one.  TLC evaluates an operator's
+\* argument again at each use, and with the stages nested as arguments the
+\* first was evaluated many times over for one step.
 Does(result) ==
-    LET s == Finishes(result.s) IN
-    /\ fromL' = s.f
-    /\ toR' = s.t
-    /\ lIn' = lIn \o s.toL
-    /\ rIn' = rIn \o s.toR
-    /\ fault' = (fault \/ result.fault)
-    /\ UNCHANGED <<l, r, got, owed, confirmed, resets>>
+    \E taken \in {result} :
+    \E interrupted \in {SendsInterrupt(taken.s)} :
+    \E sent \in {SendsData(interrupted)} :
+    \E parted \in {SaysGoodbye(sent)} :
+    \E s \in {SaysRoom(parted)} :
+        /\ fromL' = s.f
+        /\ toR' = s.t
+        /\ lIn' = lIn \o s.toL
+        /\ rIn' = rIn \o s.toR
+        /\ fault' = (fault \/ taken.fault)
+        /\ UNCHANGED <<l, r, got, owed, confirmed, resets>>
 
 ReadsFromL == lOut # <<>> /\ lOut' = Tail(lOut) /\ UNCHANGED rOut /\ Does(PacketFromL(Head(lOut)))
 ReadsFromR == rOut # <<>> /\ rOut' = Tail(rOut) /\ UNCHANGED lOut /\ Does(PacketFromR(Head(rOut)))
