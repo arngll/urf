@@ -938,6 +938,53 @@ fn a_proposal_whose_bbs_is_not_a_word_is_refused_and_those_beside_it_are_taken()
     ]);
 }
 
+#[test]
+fn a_proposal_of_an_unknown_type_is_refused_and_those_beside_it_are_taken() {
+    the_second_is_refused_and_the_others_are_received(&[
+        "FB P VK2DOT NOAM N7LEM BID1 3",
+        "FB X VK2DOT NOAM N7LEM BID2 3",
+        "FB P VK2DOT NOAM N7LEM BID3 3",
+        "F> 95",
+    ]);
+}
+
+#[test]
+fn a_proposal_of_more_than_the_store_takes_is_refused_and_those_beside_it_are_taken() {
+    the_second_is_refused_and_the_others_are_received(&[
+        "FB P VK2DOT NOAM N7LEM BID1 3",
+        "FB P VK2DOT NOAM N7LEM BID2 10485761",
+        "FB P VK2DOT NOAM N7LEM BID3 3",
+        "F> 30",
+    ]);
+}
+
+#[test]
+fn a_container_of_more_than_the_store_takes_is_refused_and_those_beside_it_are_taken() {
+    the_second_is_refused_and_the_others_are_received(&[
+        "FB P VK2DOT NOAM N7LEM BID1 3",
+        "FC EM BID2 10485761 3 0",
+        "FB P VK2DOT NOAM N7LEM BID3 3",
+        "F> F2",
+    ]);
+}
+
+#[test]
+fn a_container_packed_to_more_than_the_store_takes_is_refused_and_those_beside_it_are_taken() {
+    the_second_is_refused_and_the_others_are_received(&[
+        "FB P VK2DOT NOAM N7LEM BID1 3",
+        "FC EM BID2 3 10485761 0",
+        "FB P VK2DOT NOAM N7LEM BID3 3",
+        "F> F2",
+    ]);
+}
+
+#[test]
+fn a_proposal_of_as_much_as_the_store_takes_is_asked_about() {
+    let deciding = after_the_octets(b"FB P VK2DOT NOAM N7LEM BID1 10485760\rF>\r".to_vec());
+    let asked: Vec<&BStr> = deciding.proposals().map(|p| p.bid().as_bstr()).collect();
+    assert_eq!(asked, ["BID1"]);
+}
+
 fn after_the_octets(mut block: Vec<u8>) -> Deciding {
     let session = AwaitingSid::new_outgoing(&partner(), vec![]);
     let (_, mut next) = greeted(session, "[FBB-7.0.10-FHB$]");

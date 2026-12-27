@@ -447,6 +447,7 @@ mod tests {
             parse_proposal_line("FC EM 1234567_N7LEM 5000 1234 0"),
             not_a_name("1234567_N7LEM")
         );
+        assert_eq!(parse_proposal_line("FB X N7LEM NOAM VK2DOT 1_N7LEM 4"), not_a_name("X"));
         assert_eq!(NotAName("N7\u{1b}LEM".into()).to_string(), r#""N7\x1bLEM" is not a name"#);
     }
 
@@ -490,8 +491,8 @@ mod tests {
             Err(ProposalError::MissingField("compressed_size (not a number)".into()))
         );
         assert_eq!(
-            parse_proposal_line("FB X N7\u{1b}LEM NOAM VK2DOT 1_N7LEM 4"),
-            Err(ProposalError::InvalidType('X'))
+            parse_proposal_line("FB X N7LEM NOAM VK2DOT 1_N7LEM four"),
+            Err(ProposalError::MissingField("size (not a number)".into()))
         );
         assert_eq!(
             parse_proposal_line("FC EM 1234567_N7LEM 5000 lots 0"),
@@ -655,14 +656,6 @@ mod tests {
         assert_eq!(
             parse_proposal_line("FD P F6FBB N7LEM NOAM BID 100 0"),
             Err(ProposalError::InvalidFormat("FD".into()))
-        );
-    }
-
-    #[test]
-    fn invalid_type_error() {
-        assert_eq!(
-            parse_proposal_line("FB X F6FBB N7LEM NOAM BID 100 0"),
-            Err(ProposalError::InvalidType('X'))
         );
     }
 
