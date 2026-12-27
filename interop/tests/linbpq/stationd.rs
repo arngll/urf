@@ -311,7 +311,7 @@ impl Network {
     }
 
     fn our_messages(&self) -> messagesd_client::message::Handle {
-        let socket = self.dir.path().join("data/sockets/messagesd.sock");
+        let socket = self.dir.path().join("sockets/messagesd.sock");
         messagesd_client::Client::at(&Address::Unix(socket)).messages
     }
 
