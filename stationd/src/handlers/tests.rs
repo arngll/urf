@@ -4,6 +4,7 @@ use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::*;
@@ -527,4 +528,48 @@ async fn a_handler_goes_on_after_no_more_connections_are_accepted_until_it_is_st
     assert_eq!(&heard, b"heard hello\n");
     handlers.stop().await;
     assert_eq!(rest(&mut client).await, "stopped\n");
+}
+
+#[tokio::test]
+async fn starting_the_handlers_raises_the_soft_limit_on_open_files_to_the_hard_limit() {
+    let limit = getrlimit(Resource::Nofile);
+    setrlimit(Resource::Nofile, Rlimit { current: Some(512), ..limit }).unwrap();
+    let (handlers, _) = handling("/no/such/program".into()).await;
+    let raised = getrlimit(Resource::Nofile);
+    assert_eq!(raised, Rlimit { current: limit.maximum, maximum: limit.maximum });
+    handlers.stop().await;
+}
+
+#[tokio::test]
+async fn listeners_share_the_connections_that_the_limit_on_open_files_leaves_room_for() {
+    let limit = Rlimit { current: Some(264), maximum: Some(264) };
+    setrlimit(Resource::Nofile, limit).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let program = script(dir.path(), "echo up\nread -r line");
+    let userd = (Service::Userd, Address::Unix("/run/urf/userd.sock".into()));
+    let mut handlers = Handlers::new(
+        station(),
+        [userd].into_iter().collect(),
+        &TelemetryConfig::default(),
+        CancellationToken::new(),
+    );
+    let named = |name: &str| Listener { name: name.to_owned(), ..listener(program.clone()) };
+    let mut published = Listeners::default();
+    handlers.start(vec![named("first"), named("second")], &mut published).await.unwrap();
+
+    let mut served = Vec::new();
+    for name in ["first", "second"] {
+        let at = published.at(name).unwrap();
+        for _ in 0..2 {
+            let mut client = TcpStream::connect(at).await.unwrap();
+            let mut up = [0; 3];
+            tokio::time::timeout(WITHIN, client.read_exact(&mut up)).await.unwrap().unwrap();
+            assert_eq!(&up, b"up\n");
+            served.push(client);
+        }
+        let mut beyond = TcpStream::connect(at).await.unwrap();
+        assert_eq!(rest(&mut beyond).await, "");
+    }
+    drop(served);
+    handlers.stop().await;
 }

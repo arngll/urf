@@ -6347,6 +6347,7 @@ dependencies = [
  "rand 0.10.5",
  "rfmsgsfwd",
  "rusqlite",
+ "rustix 1.1.6",
  "ssh-key",
  "station-api",
  "stationd-session",

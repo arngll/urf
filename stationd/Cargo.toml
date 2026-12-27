@@ -40,6 +40,7 @@ anyhow = { workspace = true }
 chatd = { workspace = true, features = ["test-util"] }
 internet-utils = { workspace = true, features = ["test-util"] }
 rfmsgsfwd.workspace = true
+rustix.workspace = true
 urf = { workspace = true, features = ["test-util"] }
 urf-config = { workspace = true, features = ["test-util"] }
 urf-forward.workspace = true
