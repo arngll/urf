@@ -26,17 +26,32 @@ enum Call {
     Closed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    Unplugged,
+    RefusesToLower,
+    RefusesToLowerAndToClose,
+}
+
 #[derive(Default)]
 struct Usb {
-    unplugged: bool,
+    fault: Option<Fault>,
     times_unplugged: usize,
     keyed: bool,
-    refuses_to_lower: bool,
-    refuses_to_close: bool,
     settings: Option<PortSettings>,
     reads_back: Option<PortSettings>,
     opened: Vec<PathBuf>,
     calls: Vec<Call>,
+}
+
+impl Usb {
+    fn lower(&mut self) -> Result<()> {
+        let refuses =
+            matches!(self.fault, Some(Fault::RefusesToLower | Fault::RefusesToLowerAndToClose));
+        anyhow::ensure!(!refuses, "the device does not answer");
+        self.keyed = false;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Default)]
@@ -50,13 +65,13 @@ impl Interface {
 
     pub(crate) fn unplug(&self) {
         let mut usb = self.usb();
-        usb.unplugged = true;
+        usb.fault = Some(Fault::Unplugged);
         usb.times_unplugged += 1;
         usb.keyed = false;
     }
 
     pub(crate) fn plug_in(&self) {
-        self.usb().unplugged = false;
+        self.usb().fault = None;
     }
 
     pub(crate) fn is_keyed(&self) -> bool {
@@ -70,7 +85,7 @@ impl Interface {
     fn open(&self, path: &Path) -> Result<Box<dyn SerialPort>> {
         let mut usb = self.usb();
         usb.opened.push(path.to_owned());
-        anyhow::ensure!(!usb.unplugged, "no such file");
+        anyhow::ensure!(usb.fault != Some(Fault::Unplugged), "no such file");
         usb.keyed = true;
         usb.calls.push(Call::Opened);
         Ok(Box::new(FakePort { interface: self.clone(), times_unplugged: usb.times_unplugged }))
@@ -98,19 +113,13 @@ impl Ptt for FakePort {
     }
 
     fn unkey(&mut self) -> Result<()> {
-        let mut usb = self.call(Call::Lowered)?;
-        anyhow::ensure!(!usb.refuses_to_lower, "the device does not answer");
-        usb.keyed = false;
-        Ok(())
+        self.call(Call::Lowered)?.lower()
     }
 }
 
 impl SerialPort for FakePort {
     fn clear_lines(&mut self) -> Result<()> {
-        let mut usb = self.call(Call::LinesCleared)?;
-        anyhow::ensure!(!usb.refuses_to_lower, "the device does not answer");
-        usb.keyed = false;
-        Ok(())
+        self.call(Call::LinesCleared)?.lower()
     }
 
     fn claim(&mut self, settings: PortSettings) -> Result<()> {
@@ -127,7 +136,7 @@ impl SerialPort for FakePort {
         let Ok(mut usb) = self.call(Call::Closed) else {
             return Ok(());
         };
-        anyhow::ensure!(!usb.refuses_to_close, "input/output error");
+        anyhow::ensure!(usb.fault != Some(Fault::RefusesToLowerAndToClose), "input/output error");
         if usb.settings.is_some_and(|settings| settings.lowers_lines_on_close) {
             usb.keyed = false;
         }
@@ -268,7 +277,7 @@ fn a_line_that_refuses_to_be_lowered_is_unkeyed_by_closing_its_port() {
     let mut ptt = interface.ptt();
     ptt.key().unwrap();
     interface.usb().calls.clear();
-    interface.usb().refuses_to_lower = true;
+    interface.usb().fault = Some(Fault::RefusesToLower);
     ptt.unkey().unwrap();
     assert!(!interface.is_keyed());
     assert_eq!(interface.usb().calls, [Call::Lowered, Call::Closed]);
@@ -279,8 +288,7 @@ fn a_port_that_neither_lowers_its_line_nor_closes_is_still_keyed_and_is_not_used
     let interface = Interface::default();
     let mut ptt = interface.ptt();
     ptt.key().unwrap();
-    interface.usb().refuses_to_lower = true;
-    interface.usb().refuses_to_close = true;
+    interface.usb().fault = Some(Fault::RefusesToLowerAndToClose);
     let still_keyed = "the serial port that keys PTT did not close: input/output error";
     assert_eq!(ptt.unkey().unwrap_err().to_string(), still_keyed);
     assert!(interface.is_keyed());

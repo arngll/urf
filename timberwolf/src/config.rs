@@ -664,7 +664,9 @@ fn parse_ptt(channel_children: &KdlDocument) -> Result<PttConfig> {
                 .get(1)
                 .and_then(|v| v.as_integer())
                 .context("'gpio' requires the number of a line on the chip")?;
-            let line = u32::try_from(line).context("GPIO line out of range")?;
+            let line = u32::try_from(line).ok().with_context(|| {
+                format!("GPIO line {line} is out of range: expected 0 to {}", u32::MAX)
+            })?;
             Ok(PttConfig::Gpio { chip: PathBuf::from(chip), line })
         }
         other => bail!("unknown PTT type: '{}'", other),
@@ -1628,9 +1630,10 @@ channel "uhf" {
         for (gpio, reason) in [
             ("17 17", "'gpio' requires the path of a GPIO chip"),
             ("\"/dev/gpiochip0\" \"17\"", "'gpio' requires the number of a line on the chip"),
+            ("\"/dev/gpiochip0\" -1", "GPIO line -1 is out of range: expected 0 to 4294967295"),
             (
-                "\"/dev/gpiochip0\" -1",
-                "GPIO line out of range: out of range integral type conversion attempted",
+                "\"/dev/gpiochip0\" 4294967296",
+                "GPIO line 4294967296 is out of range: expected 0 to 4294967295",
             ),
         ] {
             let refused = channel_with(&format!("framing \"hdlc\"\nptt {{\ngpio {gpio}\n}}"));
