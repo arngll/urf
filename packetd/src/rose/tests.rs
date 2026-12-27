@@ -751,6 +751,24 @@ fn a_packet_for_a_call_before_the_link_is_restarted_asks_for_a_restart() {
 }
 
 #[test]
+fn a_call_before_the_link_is_restarted_is_discarded_and_taken_once_it_is() {
+    let (mut rose, _switch) = rose_at(HERE);
+    let r = Neighbor::linked(&mut rose, "N0R");
+    rose.routes.add(address(THERE).prefix(10), r.via);
+    let (l, session) = Neighbor::new("N0L");
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    rose.on_tapped(l.tapped(Some(session), &call));
+    assert_eq!(l.heard(), vec![restart_request()]);
+    assert_eq!(r.heard(), vec![]);
+    assert_eq!(rose.pairings(), 0);
+
+    l.sends(&mut rose, &restart_confirmation());
+    l.sends(&mut rose, &call);
+    assert_eq!(l.heard(), vec![]);
+    assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
+}
+
+#[test]
 fn a_clear_crossing_ours_on_a_held_channel_is_confirmed_once() {
     let (mut rose, l, r) = switching();
     let first = call_request(lci(7), "2080123456", "N7LEM");
@@ -1426,6 +1444,27 @@ fn a_first_restart_leaves_the_calls_that_waited_for_it() {
     assert_eq!(heard[0], restart_confirmation());
     assert!(matches!(heard[1].body, PacketBody::CallRequest { .. }), "{heard:?}");
     assert_eq!(heard[1].lci, lci(4095));
+    assert_eq!(told(&mut reader), vec![requested_on(r.via, 4095, 0x00A5), linked(r.via)]);
+}
+
+#[test]
+fn a_clear_before_the_link_is_restarted_leaves_the_call_that_waits_for_the_restart() {
+    let (mut rose, _switch) = rose_at(HERE);
+    let (r, session) = Neighbor::new("N0R");
+    let stale = on(lci(4095), clear_request(Cause::DteOriginated));
+    rose.on_tapped(r.tapped(Some(session), &stale));
+    rose.routes.add(address(THERE).prefix(10), r.via);
+    let (mut reader, _writer) = place_call(&mut rose);
+    assert_eq!(r.heard(), vec![restart_request()]);
+
+    r.sends(&mut rose, &stale);
+    assert_eq!(r.heard(), vec![]);
+    r.sends(&mut rose, &restart_confirmation());
+    let heard = r.heard();
+    let [Packet { lci: channel, body: PacketBody::CallRequest { .. } }] = &heard[..] else {
+        panic!("one CALL REQUEST: {heard:?}");
+    };
+    assert_eq!(*channel, lci(4095));
     assert_eq!(told(&mut reader), vec![requested_on(r.via, 4095, 0x00A5), linked(r.via)]);
 }
 
