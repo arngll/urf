@@ -122,8 +122,8 @@ mod tests {
     #[test]
     fn what_the_operator_typed_is_named_whole_when_it_is_not_a_target() {
         assert_eq!(
-            Target::parse("2043-651001").unwrap_err().to_bstring(),
-            "*** CONNECT: bad address '2043-651001': invalid SSID format: 651001"
+            Target::parse("VK2DOT-651001").unwrap_err().to_bstring(),
+            "*** CONNECT: bad address 'VK2DOT-651001': invalid SSID format: 651001"
         );
     }
 
@@ -195,6 +195,10 @@ mod tests {
     fn ten_digits_are_a_rose_circuit_with_an_address_or_not() {
         assert_eq!(
             Target::parse("2043651001").unwrap(),
+            Target::Rose { dst: "2043651001".parse::<rose::Address>().unwrap(), called: None }
+        );
+        assert_eq!(
+            Target::parse("2043-651001").unwrap(),
             Target::Rose { dst: "2043651001".parse::<rose::Address>().unwrap(), called: None }
         );
         assert_eq!(
