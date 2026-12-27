@@ -68,6 +68,17 @@ async fn a_directory_is_not_made_from_a_station_that_does_not_answer() {
 }
 
 #[tokio::test]
+async fn a_program_given_the_directory_is_answered_lookups_and_nothing_else() {
+    let userd = Address::Unix("/run/urf/userd.sock".into());
+    let directory: Directory = [(Service::Userd, userd.clone())].into_iter().collect();
+    let (socket, _ended) = directory.serve().unwrap();
+    let socket = urf::stationd::Socket::over(socket.into()).await.unwrap();
+    assert_eq!(socket.lookup().find(Service::Userd).await.unwrap(), userd);
+    let (code, _) = refused(socket.started().await);
+    assert_eq!(code, Code::Unimplemented);
+}
+
+#[tokio::test]
 async fn a_request_that_names_no_service_is_refused() {
     let socket = asking(Directory::default()).await;
     let mut client = v1::lookup_client::LookupClient::new(socket.channel());

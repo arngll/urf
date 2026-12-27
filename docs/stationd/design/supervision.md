@@ -82,7 +82,7 @@ A variable whose name begins with `URF_` says something about the one
 program it was set for.  If stationd was itself started with such a
 variable, it does not pass it on to a service, to lsockemud, to a
 program with its own configuration, to a handler or to `rfmsgsfwd`.
-`stationd::command` makes the command for all of them.  Nor is it passed
+`stationd_session::command` makes the command for all of them.  Nor is it passed
 on to the program of a session, which `stationd_session::session` starts.
 Both begin with `stationd_session::programs::command`, which removes these
 variables.

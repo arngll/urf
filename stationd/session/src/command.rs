@@ -5,11 +5,10 @@ use std::path::Path;
 use tokio::process::{Child, Command};
 use tokio_util::sync::DropGuard;
 
-use stationd_session::programs;
-use stationd_session::station_socket::Directory;
 use urf::telemetry::TelemetryConfig;
 
-use crate::station_socket;
+use crate::programs;
+use crate::station_socket::Directory;
 
 pub type Environment = Vec<(&'static str, String)>;
 
@@ -40,7 +39,7 @@ pub struct Process {
 }
 
 pub fn spawn(mut command: Command, directory: &Directory) -> std::io::Result<Process> {
-    let (station, ended) = station_socket::lookup(directory)?;
+    let (station, ended) = directory.serve()?;
     urf::stationd::pass(station.into(), command.as_std_mut())?;
     Ok(Process { child: command.spawn()?, _station: ended })
 }

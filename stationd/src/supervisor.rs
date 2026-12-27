@@ -14,10 +14,10 @@ use tokio::process::{Child, Command};
 use tokio::time::Instant;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use crate::command::{self, Environment};
 use crate::sockets::Locked;
 use crate::station_socket::{self, Station};
 use stationd_session::child::terminate;
+use stationd_session::command::{self, Environment};
 use stationd_session::station_socket::Directory;
 use urf::dial::Address;
 use urf::retry::Backoff;

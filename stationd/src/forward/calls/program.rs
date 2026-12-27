@@ -10,9 +10,9 @@ use std::time::Duration;
 use futures_util::future::{BoxFuture, FutureExt};
 use tokio_util::sync::CancellationToken;
 
-use stationd::command::{self, Process};
 use stationd::supervisor::STOP;
 use stationd_session::child::terminate;
+use stationd_session::command::{self, Process};
 use stationd_session::station_socket::Directory;
 use urf::packetd::Protocol;
 use urf::station;

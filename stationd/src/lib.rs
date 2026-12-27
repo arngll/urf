@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-pub mod command;
 pub mod handlers;
 pub mod host_key;
 pub mod listening;

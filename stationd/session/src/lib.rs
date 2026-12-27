@@ -4,6 +4,7 @@ use std::time::Duration;
 
 pub mod answering;
 pub mod child;
+pub mod command;
 pub mod program;
 pub mod programs;
 pub mod pty;

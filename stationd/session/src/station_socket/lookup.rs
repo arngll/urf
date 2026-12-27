@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeMap;
+use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
 use station_api::v1;
+use station_api::v1::lookup_server::LookupServer;
 use strum::IntoEnumIterator;
+use tokio_util::sync::DropGuard;
+use tonic::transport::Server;
 use tonic::{Code, Request, Response, Status};
 
 use urf::dial::Address;
 use urf::stationd::Error;
 use urf::stationd::lookup::{Lookup, Service};
+
+use super::served;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Directory {
@@ -35,6 +41,10 @@ impl Directory {
             }
         }
         Ok(Self { running: Arc::new(running) })
+    }
+
+    pub fn serve(&self) -> std::io::Result<(UnixStream, DropGuard)> {
+        served(Server::builder().add_service(LookupServer::new(self.clone())))
     }
 
     pub fn get(&self, service: Service) -> Option<&Address> {
