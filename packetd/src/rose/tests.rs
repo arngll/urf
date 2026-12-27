@@ -2246,12 +2246,10 @@ fn call_through(from: &str, to: &str, user: &str, digis: &[&str]) -> Packet {
 fn link_to_the_user(
     mgmt_rx: &crossbeam_channel::Receiver<crate::switch::Command>,
 ) -> (crate::switch::LinkKey, crate::switch::Origin, crate::session::Attachment) {
-    match mgmt_rx.try_recv() {
-        Ok(crate::switch::Command::NewLink(born)) => match *born.served {
-            crate::switch::Served::Session(attachment, _) => (born.key, born.origin, attachment),
-            _ => panic!("a link for a session"),
-        },
-        other => panic!("expected a link to the user, got {other:?}"),
+    let born = new_link(mgmt_rx).expect("a link to the user");
+    match *born.served {
+        crate::switch::Served::Session(attachment, _) => (born.key, born.origin, attachment),
+        _ => panic!("a link for a session"),
     }
 }
 
