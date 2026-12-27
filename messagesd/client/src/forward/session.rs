@@ -832,6 +832,40 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_partner_is_proposed_no_more_at_once_than_the_largest_block_in_its_offer() {
+        let (mut ours, mut partner) = linked(4);
+        let Served { client, stores } = served();
+        let fwd = client.forward();
+        let remote = station::Id::parse("VK2DOT").unwrap();
+        for bid in ["1_K1ABC", "2_K1ABC"] {
+            let new = message::New {
+                dst: urf_mail::message::testing::station("N7LEM", "GB7XYZ"),
+                bid: message::Bid::new(bid),
+                ..new_message(message::Type::Personal, "K1ABC", "N7LEM", "Hello", NOW)
+            };
+            let queued = stores.messages.create_message(new, "body").unwrap();
+            stores.messages.enqueue_for_remotes(queued, vec![remote], NOW).unwrap();
+        }
+        let offer = Offer { max_block_size: 1, ..Offer::to(None) };
+        let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
+        partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
+        let _session = tokio::spawn(async move {
+            answer(&fwd, &remote, &mut ours, Some(offer), &theirs).await
+        });
+
+        let mut said = String::new();
+        while !said.contains("F>") {
+            match partner.recv().await {
+                Received::Data(d) => said.push_str(std::str::from_utf8(&d).unwrap()),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        let proposals = said.split('\r').filter(|line| line.starts_with("FB "));
+        let bids: Vec<&str> = proposals.filter_map(|line| line.split(' ').nth(5)).collect();
+        assert_eq!(bids, ["1_K1ABC"]);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_session_that_the_partner_ends_with_fq_is_recorded_as_delivered() {
         let queue = vec![queued(1, "N7LEM", "GB7XYZ", 100)];
         let quits = Received::Data(Bytes::from_static(b"FS -\rFQ\r"));

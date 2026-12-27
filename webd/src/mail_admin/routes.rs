@@ -599,7 +599,9 @@ async fn handle_next_save(
 
 #[cfg(test)]
 mod tests {
-    use urf_config::{AbtpPartner, ForwardRemoteConfig, Forwarding};
+    use std::time::Duration;
+
+    use urf_config::{AbtpPartner, Forwarding};
 
     use super::*;
 
@@ -645,19 +647,39 @@ mod tests {
         assert_eq!(asked_of(&state, message::Id(7), Action::Hold).await, StatusCode::NOT_FOUND);
     }
 
-    async fn page_about(partner: ForwardRemoteConfig) -> String {
-        let remote = partner.id;
+    fn forwarding_to(partner: ForwardRemoteConfig) -> (SysopAuth, HttpState) {
         let mut config = urf_config::testing::config_with_bbs();
         let mail = config.services.as_mut().and_then(|services| services.bbs.as_mut()).unwrap();
-        mail.forward_remotes = vec![partner.clone()];
+        mail.forward_remotes = vec![partner];
         let (ts, _cancel) = testkit::messagesd::spawn_station_with_config(config);
-        let forward = ts.messagesd.forward(&[partner]);
-        let state = HttpState { forward, ..crate::test_util::state_for(&ts) };
+        let state = crate::test_util::state_for(&ts);
         let sysop = SysopAuth {
             node_id: state.station.my_id,
             operator: urf::station::testing::who("KZ2X"),
         };
+        (sysop, state)
+    }
+
+    async fn page_about(partner: ForwardRemoteConfig) -> String {
+        let remote = partner.id;
+        let (sysop, state) = forwarding_to(partner);
         handle_fwd_detail(sysop, State(state), Path(remote)).await.unwrap().into_string()
+    }
+
+    #[tokio::test]
+    async fn the_list_of_partners_shows_the_timer_that_the_configuration_gives_each() {
+        let w1aw = ForwardRemoteConfig {
+            fwd_interval: Some(Duration::from_secs(7200)),
+            ..ForwardRemoteConfig::new(urf::station::testing::id("W1AW"))
+        };
+        let (sysop, state) = forwarding_to(w1aw);
+        let html = handle_fwd_list(sysop, State(state)).await.unwrap().into_string();
+        assert!(
+            html.contains(
+                "<tr><td><a href=\"/mail-admin/fwd/W1AW\">W1AW</a></td><td>0</td><td>2h</td><td>Yes</td></tr>"
+            ),
+            "{html}"
+        );
     }
 
     #[tokio::test]

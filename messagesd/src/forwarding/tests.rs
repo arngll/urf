@@ -731,13 +731,10 @@ fn the_partners_are_listed_in_order_with_what_waits_for_them() {
     let store = stores_at(&id("KZ2X")).messages;
     let partners = vec![make_partner("W1AW", 60), make_partner("VK2DOT", 120)];
     let forwarding = forwarding_to(partners, id("TEST"));
-    let listed: Vec<(station::Id, usize)> = forwarding
-        .partners(&store)
-        .unwrap()
-        .into_iter()
-        .map(|(id, partner)| (id, partner.queued))
-        .collect();
-    assert_eq!(listed, [(id("W1AW"), 0), (id("VK2DOT"), 0)]);
+    assert_eq!(
+        forwarding.partners(&store).unwrap(),
+        [Partner { id: id("W1AW"), queued: 0 }, Partner { id: id("VK2DOT"), queued: 0 }]
+    );
     assert_eq!(forwarding.partner(&store, &id("K1ABC")).unwrap(), None);
 }
 
@@ -1178,5 +1175,5 @@ fn a_message_to_an_internet_address_is_not_sent_to_a_partner_or_counted_for_it()
     assert_eq!(forwarding.build_tx_queue(&w1aw, &store).unwrap(), []);
     assert!(!forwarding.is_due(&w1aw, &store, ts(1000)).unwrap());
     assert_eq!(forwarding.partner(&store, &w1aw).unwrap().unwrap().queued, 0);
-    assert_eq!(forwarding.partners(&store).unwrap()[0].1.queued, 0);
+    assert_eq!(forwarding.partners(&store).unwrap()[0].queued, 0);
 }

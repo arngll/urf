@@ -9,7 +9,9 @@ use messages_api::v1;
 use messagesd_client::Client;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::session::{Completion, Ledger};
-use messagesd_client::forward::{Called, Handle, Queued, Queuing, Rejection, internet_gateway};
+use messagesd_client::forward::{
+    Called, Handle, Partner, Queued, Queuing, Rejection, internet_gateway,
+};
 use messagesd_client::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use messagesd_client::message::Requester;
 use messagesd_client::wire::forward as codec;
@@ -208,23 +210,30 @@ fn w1aw_1() -> ForwardRemoteConfig {
 }
 
 fn with_a_partner() -> (Served, Handle) {
-    let partners = vec![w1aw_1()];
-    let served =
-        served_with(MailConfig { forward_remotes: partners.clone(), ..Default::default() });
-    let forward = served.client.forward(&partners);
+    let served = served_with(MailConfig { forward_remotes: vec![w1aw_1()], ..Default::default() });
+    let forward = served.client.forward();
     (served, forward)
 }
 
 #[tokio::test]
-async fn a_partner_is_listed_with_its_block_and_what_waits_whichever_ssid_it_calls_from() {
+async fn the_offer_to_a_partner_has_the_largest_block_that_its_configuration_gives() {
+    let w1aw = ForwardRemoteConfig { max_fbb_block_size: 2_000, ..w1aw_1() };
+    let mail = MailConfig { forward_remotes: vec![w1aw], ..MailConfig::default() };
+    let forward = served_with(mail).client.forward();
+    let offer = forward.offer(&id("W1AW")).await.unwrap().expect("a partner has an offer");
+    assert_eq!(offer.max_block_size, 2_000);
+}
+
+#[tokio::test]
+async fn a_partner_is_listed_with_its_address_and_what_waits_whichever_ssid_it_calls_from() {
     let (served, forward) = with_a_partner();
     let sent = message::New { bid: None, ..super::note("VK2DOT", "Lunch") };
     let sent = served.stores.messages.create_message(sent, "noon").unwrap();
     assert_eq!(forward.route_pending().await.unwrap(), 1);
 
-    let partner = forward.partner(&id("W1AW")).await.unwrap().expect("a partner");
-    assert_eq!((&*partner.config, partner.queued), (&w1aw_1(), 1));
-    assert_eq!(forward.partners().await.unwrap(), [(id("W1AW-1"), partner)]);
+    let listed = Partner { id: id("W1AW-1"), queued: 1 };
+    assert_eq!(forward.partner(&id("W1AW")).await.unwrap(), Some(listed));
+    assert_eq!(forward.partners().await.unwrap(), [listed]);
     assert_eq!(forward.partner(&id("K1ABC")).await.unwrap(), None);
     assert!(forward.is_partner(&id("W1AW")).await.unwrap());
     assert!(!forward.is_partner(&id("K1ABC")).await.unwrap());

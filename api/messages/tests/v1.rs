@@ -315,6 +315,7 @@ fn what_is_asked_and_told_of_the_partners_and_their_queues_round_trips() {
                 didadit: false,
             }),
             open_for: Some(prost_types::Duration { seconds: 120, nanos: 0 }),
+            max_block_size: 10_000,
         }),
     });
     round_trip(&v1::QueueForRequest { partner: partner(), ids: vec![1, 9] });

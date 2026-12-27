@@ -197,20 +197,16 @@ fn exchange(
     let answer_partner = partner(answer_offers);
     let calling =
         AwaitingSid::new_outgoing(&caller_partner, queue('A', "N7LEM", "VK2DOT", outgoing));
-    let answer_sid = SidFlags::offered_to(Some(&answer_partner));
+    let answer_offer = Offer::to(Some(&answer_partner));
     let mut to_answerer = Vec::new();
     let mut caller =
         Peer::new(Phase::Line(LinePhase::AwaitingSid(calling)), decisions('B', incoming));
-    caller.inbox.extend(format!("{}\rVK2DOT BBS>\r", answer_sid.line()).into_bytes());
+    caller.inbox.extend(format!("{}\rVK2DOT BBS>\r", answer_offer.sid.line()).into_bytes());
     caller.hear(usize::MAX, &mut to_answerer);
     let theirs = sid::parse_sid(crate::fbb::take_line(&mut to_answerer).unwrap().text()).unwrap();
-    let (_, answering) = LinePhase::answering(
-        answer_sid,
-        theirs,
-        queue('B', "VK2DOT", "N7LEM", incoming),
-        Some(&answer_partner),
-    )
-    .expect("both offer compressed bodies");
+    let (_, answering) =
+        LinePhase::answering(answer_offer, theirs, queue('B', "VK2DOT", "N7LEM", incoming))
+            .expect("both offer compressed bodies");
     let mut answerer = Peer::new(Phase::Line(answering), decisions('A', outgoing));
     answerer.inbox = to_answerer;
     let mut rounds = 0;

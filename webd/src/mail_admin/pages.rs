@@ -710,16 +710,28 @@ mod tests {
 
     #[test]
     fn fwd_list_page() {
-        let partners = vec![FwdPartnerEntry {
-            id: station::Id::parse("W1AW").unwrap(),
-            queue_len: 5,
-            interval: Some(Duration::from_secs(3600)),
-            enabled: true,
-        }];
+        let w1aw = ForwardRemoteConfig {
+            fwd_interval: Some(Duration::from_secs(3600)),
+            ..ForwardRemoteConfig::new(id("W1AW"))
+        };
+        let partners = [FwdPartnerEntry { id: w1aw.id, queue_len: 5, config: Some(&w1aw) }];
         let html = page_fwd_list(&id("N7LEM"), &partners).into_string();
         assert!(
             html.contains(
                 "<tr><td><a href=\"/mail-admin/fwd/W1AW\">W1AW</a></td><td>5</td><td>1h</td><td>Yes</td></tr>"
+            ),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn a_partner_that_is_not_in_the_configuration_is_listed_with_its_queue() {
+        let partners = [FwdPartnerEntry { id: id("W1AW"), queue_len: 5, config: None }];
+        let html = page_fwd_list(&id("N7LEM"), &partners).into_string();
+        assert!(
+            html.contains(
+                "<tr><td><a href=\"/mail-admin/fwd/W1AW\">W1AW</a></td><td>5</td>\
+                 <td colspan=\"2\">(not in the configuration)</td></tr>"
             ),
             "{html}"
         );

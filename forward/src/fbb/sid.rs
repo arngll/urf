@@ -259,6 +259,16 @@ mod tests {
     }
 
     #[test]
+    fn an_offer_has_the_largest_block_of_the_partner() {
+        let partner = ForwardRemoteConfig {
+            max_fbb_block_size: 2_000,
+            ..ForwardRemoteConfig::new(urf::station::Id::parse("W1AW").unwrap())
+        };
+        assert_eq!(Offer::to(Some(&partner)).max_block_size, 2_000);
+        assert_eq!(Offer::to(None).max_block_size, 10_000);
+    }
+
+    #[test]
     fn a_caller_no_block_names_is_offered_blocked_compressed_forwarding() {
         let version = env!("CARGO_PKG_VERSION");
         assert_eq!(SidFlags::offered_to(None).line(), format!("[ubb-{version}-FHB$]"));
