@@ -6,7 +6,7 @@ use messagesd::test_util::{Served, make_places_unreadable, served_as, served_in,
 use messagesd_client::message::Requester;
 use urf::station;
 use urf::transport::Protocol;
-use urf_mail::message;
+use urf_mail::{Gateway, message};
 
 use super::*;
 use crate::command::line::LineMode;
@@ -1138,8 +1138,7 @@ async fn send_to_user_at_domain_is_a_station_at_a_bbs() {
 
 #[tokio::test]
 async fn send_to_an_email_address_composes_one_when_the_isp_gateway_runs() {
-    let t = TestBbs::configured(BbsConfig { isp_gateway: true, ..BbsConfig::default() });
-    let mut ui = t.ui("N7LEM");
+    let mut ui = with_isp_gateway().ui("N7LEM");
     assert!(say(&mut ui, "SP SMTP:John.Doe@Example.com").await.is_empty());
     assert_eq!(
         left_to_compose(&mut ui).dst,
@@ -1151,7 +1150,8 @@ const NOT_PROVED: &str =
     "*** You have not proved who you are, so you may not send mail to the Internet\n";
 
 fn with_isp_gateway() -> TestBbs {
-    TestBbs::configured(BbsConfig { isp_gateway: true, ..BbsConfig::default() })
+    let gateway = Gateway { bbs: message::At::new("ampr.org") };
+    TestBbs::configured(BbsConfig { gateway: Some(gateway), ..BbsConfig::default() })
 }
 
 #[tokio::test]
@@ -1160,6 +1160,25 @@ async fn send_to_an_email_address_is_refused_to_a_telnet_caller_who_proved_nothi
     let mut state = session_over(Protocol::Telnet, "N7LEM", Proven::Nothing);
     assert_eq!(say_in(&mut ui, &mut state, "SP SMTP:ann@example.org").await, said(NOT_PROVED));
     assert!(ui.to_collect().is_none(), "nothing is left to compose");
+}
+
+#[tokio::test]
+async fn mail_at_the_bbs_that_the_gateway_carries_is_refused_to_a_telnet_caller_who_proved_nothing()
+{
+    let mut ui = with_isp_gateway().ui("N7LEM");
+    let mut state = session_over(Protocol::Telnet, "N7LEM", Proven::Nothing);
+    assert_eq!(say_in(&mut ui, &mut state, "SP VK2DOT @ AMPR.ORG").await, said(NOT_PROVED));
+    assert!(ui.to_collect().is_none(), "nothing is left to compose");
+}
+
+#[tokio::test]
+async fn a_caller_over_the_air_may_send_to_the_bbs_that_the_gateway_carries() {
+    let mut ui = with_isp_gateway().ui("N7LEM");
+    assert!(say(&mut ui, "SP VK2DOT @ AMPR.ORG").await.is_empty());
+    assert_eq!(
+        left_to_compose(&mut ui).dst,
+        urf_mail::message::testing::station("VK2DOT", "AMPR.ORG")
+    );
 }
 
 #[tokio::test]

@@ -654,7 +654,7 @@ mod tests {
 
     fn with_a_gateway(storage: &std::path::Path) -> Served {
         let n7lem = urf::station::testing::id("N7LEM");
-        let gateway = Some(messagesd::Gateway { bbs: message::At::new("ampr.org") });
+        let gateway = Some(urf_mail::Gateway { bbs: message::At::new("ampr.org") });
         let station = messagesd::Station { gateway, ..messagesd::test_util::station(&n7lem) };
         messagesd::test_util::served_as(Stores::open(storage, &n7lem).unwrap(), station)
     }

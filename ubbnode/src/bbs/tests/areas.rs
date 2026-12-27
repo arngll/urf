@@ -28,7 +28,7 @@ fn arrives(stores: &Stores, kind: message::Type, from: &str, to: &str, subject: 
 pub(super) fn station_with_mail() -> Served {
     use messagesd::test_util::station;
     let gateway = messagesd::Station {
-        gateway: Some(messagesd::Gateway { bbs: None }),
+        gateway: Some(Gateway { bbs: None }),
         ..station(&urf::station::testing::id("N7LEM"))
     };
     let messagesd = served_as(stores(), gateway);
@@ -43,7 +43,7 @@ pub(super) fn station_with_mail() -> Served {
 }
 
 pub(super) fn ui_of(messagesd: &Served, call: &str) -> TextUi {
-    let config = BbsConfig { isp_gateway: true, ..BbsConfig::default() };
+    let config = BbsConfig { gateway: Some(Gateway { bbs: None }), ..BbsConfig::default() };
     TestBbs { config, ..TestBbs::over(messagesd.clone()) }.ui(call)
 }
 
