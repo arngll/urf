@@ -12,7 +12,7 @@ use messagesd_client::Client;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::session::{Completion, Ledger};
 use messagesd_client::forward::{
-    Called, Handle, Partner, Queued, Queuing, Rejection, internet_gateway,
+    Called, Decision, Handle, Partner, Queued, Queuing, Rejection, internet_gateway,
 };
 use messagesd_client::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use messagesd_client::message::Requester;
@@ -24,7 +24,7 @@ use urf::station;
 use urf::stationd::testing::serving::{self, Raw, raw, refused};
 use urf::transport::Protocol;
 use urf_config::{AutofwdConfig, ForwardRemoteConfig, MailConfig, MailFilterConfig};
-use urf_forward::fbb::proposal::{self, Disposition, Proposal};
+use urf_forward::fbb::proposal::{self, Proposal};
 use urf_forward::fbb::sid::Offer;
 use urf_mail::Delivery;
 use urf_mail::message;
@@ -104,10 +104,7 @@ async fn a_session_reaches_the_schedule_through_the_socket_of_messagesd() {
             compressed_size: 5,
         },
     ];
-    assert_eq!(
-        forward.dispositions(proposals).await.unwrap(),
-        [Disposition::Reject, Disposition::Accept]
-    );
+    assert_eq!(forward.decide(proposals).await.unwrap(), [Decision::KnownBid, Decision::Accept]);
 
     forward.confirm_sent(rain, vk2dot).await.unwrap();
     assert_eq!(messages.pending_for_remote(&vk2dot).unwrap(), []);

@@ -239,20 +239,20 @@ fn a_message_submitted_or_received_is_answered_with_what_became_of_it() {
 
 #[test]
 fn proposals_and_what_is_decided_of_each_round_trip() {
-    use v1::disposition::Disposition;
+    use v1::decision::Decision;
     use v1::proposal::Proposal;
     let encapsulated = v1::Encapsulated { bid: "8_KZ2X".into(), size: 9, compressed_size: 5 };
     let proposals = [Proposal::Message(a_proposal()), Proposal::Encapsulated(encapsulated)]
         .map(|proposal| v1::Proposal { proposal: Some(proposal) });
     round_trip(&v1::DecideRequest { proposals: proposals.into() });
-    let dispositions = [
-        Disposition::Accept(v1::Accept {}),
-        Disposition::Reject(v1::Reject {}),
-        Disposition::Defer(v1::Defer {}),
-        Disposition::Restart(512),
+    let decisions = [
+        Decision::Accept(v1::Accept {}),
+        Decision::KnownBid(v1::KnownBid {}),
+        Decision::Filtered(v1::Filtered {}),
+        Decision::Defer(v1::Defer {}),
     ]
-    .map(|disposition| v1::Disposition { disposition: Some(disposition) });
-    round_trip(&v1::DecideReply { dispositions: dispositions.into() });
+    .map(|decision| v1::Decision { decision: Some(decision) });
+    round_trip(&v1::DecideReply { decisions: decisions.into() });
 }
 
 #[test]

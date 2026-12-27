@@ -472,12 +472,10 @@ fn a_reference_to_a_message_reads_back_as_it_was_and_one_left_out_is_refused() {
 }
 
 #[test]
-fn a_disposition_reads_back_as_it_was() {
-    use urf_forward::fbb::proposal::Disposition;
-    for sent in
-        [Disposition::Accept, Disposition::Reject, Disposition::Defer, Disposition::Restart(512)]
-    {
-        let read = forward::read_disposition(over_the_wire(&forward::disposition(&sent)));
+fn a_decision_reads_back_as_it_was() {
+    use crate::forward::Decision;
+    for sent in [Decision::Accept, Decision::KnownBid, Decision::Filtered, Decision::Defer] {
+        let read = forward::read_decision(over_the_wire(&forward::decision(sent)));
         assert_eq!(read, Ok(sent));
     }
 }

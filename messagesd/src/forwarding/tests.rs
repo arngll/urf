@@ -615,9 +615,9 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
         })
     };
 
-    let decided = forwarding.dispositions(&[proposal("KNOWN"), proposal("NEW")], &store);
+    let decided = forwarding.decide(&[proposal("KNOWN"), proposal("NEW")], &store);
 
-    assert_eq!(decided, vec![Disposition::Reject, Disposition::Accept]);
+    assert_eq!(decided, [Decision::KnownBid, Decision::Accept]);
 }
 
 #[test]
@@ -636,7 +636,7 @@ fn a_proposal_from_a_name_with_a_slash_is_declined() {
         size: 4,
     });
 
-    assert_eq!(forwarding.dispositions(&[slashed], &store), vec![Disposition::Reject]);
+    assert_eq!(forwarding.decide(&[slashed], &store), [Decision::Filtered]);
 }
 
 #[test]
@@ -656,7 +656,7 @@ fn a_message_entered_here_and_proposed_back_is_declined() {
         size: 4,
     });
 
-    assert_eq!(forwarding.dispositions(&[back], &store), vec![Disposition::Reject]);
+    assert_eq!(forwarding.decide(&[back], &store), [Decision::KnownBid]);
 }
 
 #[test]
@@ -678,7 +678,7 @@ fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
         })
     };
 
-    assert_eq!(forwarding.dispositions(&[proposal("UNCHECKED")], &store), vec![Disposition::Defer]);
+    assert_eq!(forwarding.decide(&[proposal("UNCHECKED")], &store), [Decision::Defer]);
 }
 
 #[test]
@@ -1080,7 +1080,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
     };
 
     assert_eq!(
-        forwarding.dispositions(
+        forwarding.decide(
             &[
                 proposed(message::Type::Bulletin, "K1ABC", 6000),
                 proposed(message::Type::Bulletin, "K1ABC", 100),
@@ -1088,7 +1088,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
             ],
             &store,
         ),
-        vec![Disposition::Reject, Disposition::Accept, Disposition::Reject],
+        [Decision::Filtered, Decision::Accept, Decision::Filtered],
         "a proposal names its size and its sender, so what the station \
              would throw away is declined before the channel is spent on it"
     );
