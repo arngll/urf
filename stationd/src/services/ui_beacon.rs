@@ -420,7 +420,8 @@ mod tests {
         let (sent, mut heard) = mpsc::unbounded_channel();
         let packet = refusing(sent, &[("2m", 99), ("70cm", 256)], &[]);
         let bulletins = storm_rain_and_snow();
-        let newest = announce_bulletins(&to_fbb(&packet, "mail beacon"), &bulletins).await;
+        let newest =
+            announce_bulletins(&to_fbb(&packet, "mail beacon"), Bulletins::New(&bulletins)).await;
         assert_eq!(newest, Some(&bulletins[2]));
         assert_eq!(
             heard_on(&mut heard),
@@ -451,7 +452,8 @@ mod tests {
         let (sent, mut heard) = mpsc::unbounded_channel();
         let packet = refusing(sent, &[("2m", 60)], &[1]);
         let bulletins = storm_rain_and_snow();
-        let newest = announce_bulletins(&to_fbb(&packet, "mail beacon"), &bulletins).await;
+        let newest =
+            announce_bulletins(&to_fbb(&packet, "mail beacon"), Bulletins::New(&bulletins)).await;
         assert_eq!(newest, Some(&bulletins[0]));
         assert_eq!(
             heard_on(&mut heard),
@@ -464,7 +466,8 @@ mod tests {
         let (sent, mut heard) = mpsc::unbounded_channel();
         let packet = refusing(sent, &[("2m", 256), ("70cm", 256)], &[0]);
         let bulletins = [make_header(1, Type::Bulletin, "N7LEM", "WX", "Storm")];
-        let newest = announce_bulletins(&to_fbb(&packet, "mail beacon"), &bulletins).await;
+        let newest =
+            announce_bulletins(&to_fbb(&packet, "mail beacon"), Bulletins::New(&bulletins)).await;
         assert_eq!(newest, Some(&bulletins[0]));
         assert_eq!(
             heard_on(&mut heard),
@@ -478,7 +481,9 @@ mod tests {
         let (sent, mut heard) = mpsc::unbounded_channel();
         let packet = refusing(sent, &[("2m", 60)], &[]);
         let bulletins = [make_header(7, Type::Bulletin, "N7LEM", "WX", "Storm from the west")];
-        let newest = announce_bulletins(&to_fbb(&packet, "mail beacon LONG"), &bulletins).await;
+        let newest =
+            announce_bulletins(&to_fbb(&packet, "mail beacon LONG"), Bulletins::New(&bulletins))
+                .await;
         assert_eq!(newest, None);
         assert_eq!(heard_on(&mut heard), [] as [(String, String); 0]);
         assert_eq!(
@@ -512,7 +517,6 @@ mod tests {
             Arc::new(recording(sent)),
             "N7LEM".parse::<station::Id>().unwrap(),
             client.messages,
-            Timestamp::UNIX_EPOCH,
             cancel.clone(),
         );
 
@@ -556,7 +560,6 @@ mod tests {
             Arc::new(recording(sent)),
             "N7LEM".parse::<station::Id>().unwrap(),
             client.messages,
-            Timestamp::UNIX_EPOCH,
             cancel.clone(),
         );
 
@@ -595,7 +598,6 @@ mod tests {
             Arc::new(recording(sent)),
             "N7LEM".parse::<station::Id>().unwrap(),
             client.messages,
-            Timestamp::UNIX_EPOCH,
             cancel.clone(),
         );
 
@@ -625,7 +627,6 @@ mod tests {
             Arc::new(refusing(sent, &[("2m", 256)], &[0])),
             "N7LEM".parse::<station::Id>().unwrap(),
             client.messages,
-            Timestamp::UNIX_EPOCH,
             cancel.clone(),
         );
 
@@ -637,17 +638,45 @@ mod tests {
         cancel.cancel();
     }
 
+    #[tokio::test]
+    async fn the_newest_bulletins_on_hand_are_announced_in_at_most_four_frames_on_each_port() {
+        let (sent, mut heard) = mpsc::unbounded_channel();
+        let packet = refusing(sent, &[("2m", 60), ("70cm", 256)], &[]);
+        let bulletins =
+            [1, 2, 3, 4, 5, 6].map(|id| make_header(id, Type::Bulletin, "N7LEM", "WX", "Storm"));
+        let on_hand = Bulletins::OnHand(&bulletins);
+        let newest = announce_bulletins(&to_fbb(&packet, "mail beacon"), on_hand).await;
+        assert_eq!(newest, Some(&bulletins[5]));
+        assert_eq!(
+            heard_on(&mut heard),
+            [
+                on("2m", "3      B    100 WX            N7LEM  240304 Storm\r"),
+                on("2m", "4      B    100 WX            N7LEM  240304 Storm\r"),
+                on("2m", "5      B    100 WX            N7LEM  240304 Storm\r"),
+                on("2m", "6      B    100 WX            N7LEM  240304 Storm\r6      !!\r"),
+                on(
+                    "70cm",
+                    "1      B    100 WX            N7LEM  240304 Storm\r\
+                     2      B    100 WX            N7LEM  240304 Storm\r\
+                     3      B    100 WX            N7LEM  240304 Storm\r\
+                     4      B    100 WX            N7LEM  240304 Storm\r\
+                     5      B    100 WX            N7LEM  240304 Storm\r"
+                ),
+                on("70cm", "6      B    100 WX            N7LEM  240304 Storm\r6      !!\r"),
+            ]
+        );
+    }
+
     #[tokio::test(start_paused = true)]
-    async fn the_first_beacon_announces_the_bulletins_stored_since_the_station_started() {
+    async fn the_first_beacon_has_the_newest_bulletins_on_hand_and_the_next_has_every_new_one() {
         let Served { client, stores } = served();
-        let before = make_message(Type::Bulletin, "N7LEM", "WX", "Storm");
-        let started = before.created + jiff::SignedDuration::from_mins(1);
-        let after = urf_mail::message::New {
-            created: started + jiff::SignedDuration::from_mins(1),
-            ..make_message(Type::Bulletin, "N7LEM", "WX", "Snow")
+        let store = |subject: &str| {
+            let bulletin = make_message(Type::Bulletin, "N7LEM", "WX", subject);
+            stores.messages.create_message(bulletin, "rain").unwrap();
         };
-        stores.messages.create_message(before, "rain").unwrap();
-        stores.messages.create_message(after, "snow").unwrap();
+        for _ in 1..=5 {
+            store("Storm");
+        }
         let (sent, mut heard) = mpsc::unbounded_channel();
         let config = MailBeaconConfig {
             every: std::time::Duration::from_secs(600),
@@ -658,18 +687,34 @@ mod tests {
         let cancel = CancellationToken::new();
         spawn(
             &config,
-            Arc::new(recording(sent)),
+            Arc::new(refusing(sent, &[("2m", 60)], &[])),
             "N7LEM".parse::<station::Id>().unwrap(),
             client.messages,
-            started,
             cancel.clone(),
         );
 
-        let (_, _, payload) = heard.recv().await.unwrap();
-        assert_eq!(
-            String::from_utf8(payload).unwrap(),
-            "2      B      4 WX            N7LEM  240304 Snow\r2      !!\r"
-        );
+        for expected in [
+            "2      B      4 WX            N7LEM  240304 Storm\r",
+            "3      B      4 WX            N7LEM  240304 Storm\r",
+            "4      B      4 WX            N7LEM  240304 Storm\r",
+            "5      B      4 WX            N7LEM  240304 Storm\r5      !!\r",
+        ] {
+            let (_, _, payload) = heard.recv().await.unwrap();
+            assert_eq!(String::from_utf8(payload).unwrap(), expected);
+        }
+        for _ in 6..=10 {
+            store("Snow");
+        }
+        for expected in [
+            "6      B      4 WX            N7LEM  240304 Snow\r",
+            "7      B      4 WX            N7LEM  240304 Snow\r",
+            "8      B      4 WX            N7LEM  240304 Snow\r",
+            "9      B      4 WX            N7LEM  240304 Snow\r",
+            "10     B      4 WX            N7LEM  240304 Snow\r10     !!\r",
+        ] {
+            let (_, _, payload) = heard.recv().await.unwrap();
+            assert_eq!(String::from_utf8(payload).unwrap(), expected);
+        }
         cancel.cancel();
     }
 }
