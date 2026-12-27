@@ -23,12 +23,15 @@
 //! standard CRC-16/XMODEM in how the byte is incorporated.
 
 use std::fmt::Write as _;
+use std::io::Write as _;
 
+use bstr::{BString, ByteSlice};
 use winnow::Parser;
 use winnow::binary::{be_u8, le_u16};
-use winnow::combinator::separated;
 use winnow::error::ContextError;
-use winnow::token::{take, take_till};
+use winnow::token::take;
+
+use urf_mail::octets;
 
 /// Size of the wire header (8 bytes) plus 16-byte MD5 placeholder.
 const WIRE_HEADER_SIZE: usize = 24;
@@ -168,7 +171,7 @@ impl std::fmt::Display for Digest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InfoFields {
     /// Name of the file being transferred.
-    pub filename: String,
+    pub filename: BString,
     /// Total file size in bytes.
     pub file_size: u32,
     /// MD5 digest of the complete file.
@@ -187,7 +190,7 @@ pub struct TooLarge(pub usize);
 impl InfoFields {
     /// The INFO for sending `body` as `filename`.
     pub fn for_body(
-        filename: String,
+        filename: BString,
         body: &[u8],
         file_date: Option<u64>,
     ) -> Result<Self, TooLarge> {
@@ -214,33 +217,26 @@ pub struct StartFields {
 ///
 /// The payload uses `TAG=VALUE\r` text format.
 pub(crate) fn encode_info(fields: &InfoFields) -> Block {
-    let mut payload = String::new();
-    let _ = write!(payload, "FILENAME={}\r", fields.filename);
+    let mut payload = Vec::from(octets::between("FILENAME=", &fields.filename, "\r"));
     let _ = write!(payload, "FILESIZE={}\r", fields.file_size);
     let _ = write!(payload, "FILEMD5={}\r", fields.file_md5);
     if let Some(date) = fields.file_date {
         let _ = write!(payload, "FILEDATE={date}\r");
     }
     let _ = write!(payload, "VERSION={}\r", fields.protocol_version);
-    Block { block_type: BlockType::Info, payload: payload.into_bytes() }
-}
-
-/// The CR-ended lines of a payload.
-fn crlines<'a>(input: &mut &'a str) -> winnow::ModalResult<Vec<&'a str>> {
-    separated(0.., take_till(0.., '\r'), '\r').parse_next(input)
+    Block { block_type: BlockType::Info, payload }
 }
 
 /// The `TAG=VALUE` records of an INFO or START payload, one to a
 /// CR-ended line.  A line without `=` is ignored.
-fn records(payload: &[u8]) -> Result<Vec<(&str, &str)>, BlockError> {
-    let text = std::str::from_utf8(payload).map_err(|_| BlockError::InvalidText)?;
-    let lines = crlines.parse(text).map_err(|_| BlockError::InvalidText)?;
-    Ok(lines.into_iter().filter_map(|line| line.trim().split_once('=')).collect())
+fn records(payload: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    let lines = payload.split(|&octet| octet == b'\r');
+    lines.filter_map(|line| line.trim_ascii().split_once_str("="))
 }
 
 /// Parse the value of `tag`.
-fn field<T: std::str::FromStr>(tag: &'static str, value: &str) -> Result<T, BlockError> {
-    value.parse().map_err(|_| BlockError::InvalidField(tag))
+fn field<T: std::str::FromStr>(tag: &'static str, value: &[u8]) -> Result<T, BlockError> {
+    octets::parse(value).ok_or(BlockError::InvalidField(tag))
 }
 
 /// Parse an INFO block payload into metadata fields.
@@ -251,13 +247,13 @@ pub fn decode_info(payload: &[u8]) -> Result<InfoFields, BlockError> {
     let mut file_date = None;
     let mut protocol_version = None;
 
-    for (tag, value) in records(payload)? {
+    for (tag, value) in records(payload) {
         match tag {
-            "FILENAME" => filename = Some(value.to_owned()),
-            "FILESIZE" => file_size = Some(field("FILESIZE", value)?),
-            "FILEMD5" => file_md5 = Some(field("FILEMD5", value)?),
-            "FILEDATE" => file_date = Some(field("FILEDATE", value)?),
-            "VERSION" => protocol_version = Some(field("VERSION", value)?),
+            b"FILENAME" => filename = Some(BString::from(value)),
+            b"FILESIZE" => file_size = Some(field("FILESIZE", value)?),
+            b"FILEMD5" => file_md5 = Some(field("FILEMD5", value)?),
+            b"FILEDATE" => file_date = Some(field("FILEDATE", value)?),
+            b"VERSION" => protocol_version = Some(field("VERSION", value)?),
             _ => {} // Ignore unknown tags for forward compatibility.
         }
     }
@@ -285,10 +281,10 @@ pub(crate) fn encode_start(fields: &StartFields) -> Block {
 pub fn decode_start(payload: &[u8]) -> Result<StartFields, BlockError> {
     let mut offset = None;
     let mut part_md5 = None;
-    for (tag, value) in records(payload)? {
+    for (tag, value) in records(payload) {
         match tag {
-            "OFFSET" => offset = Some(field("OFFSET", value)?),
-            "PARTMD5" => part_md5 = Some(field("PARTMD5", value)?),
+            b"OFFSET" => offset = Some(field("OFFSET", value)?),
+            b"PARTMD5" => part_md5 = Some(field("PARTMD5", value)?),
             _ => {}
         }
     }
@@ -382,10 +378,6 @@ pub enum BlockError {
     /// Unknown block type byte.
     #[error("unknown block type: {0}")]
     UnknownBlockType(u8),
-
-    /// Payload is not valid UTF-8 text.
-    #[error("payload is not valid UTF-8")]
-    InvalidText,
 
     /// A required TAG=VALUE field is missing.
     #[error("missing required field: {0}")]

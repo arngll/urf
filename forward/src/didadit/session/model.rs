@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::num::NonZeroU16;
 
+use bstr::BString;
 use proptest::prelude::*;
 
 use super::{Action, DidaditSession, State};
@@ -64,7 +65,7 @@ struct Sender {
 
 #[derive(Debug, Default)]
 struct Receiver {
-    stored: Vec<(String, Vec<u8>)>,
+    stored: Vec<(BString, Vec<u8>)>,
     completed: usize,
     errors: Vec<String>,
 }
@@ -219,7 +220,7 @@ fn assert_model(t: &Transfer) {
         assert!(length > 0 && length <= u32::from(t.block_size), "sent {offset}+{length}");
         assert!(offset.checked_add(length).is_some_and(|end| end <= size), "sent {offset}");
     }
-    assert_eq!(t.receiver.stored, vec![("file.bin".to_owned(), t.file.clone())]);
+    assert_eq!(t.receiver.stored, vec![("file.bin".into(), t.file.clone())]);
     assert_eq!(t.receiver.completed, 1);
     assert_eq!(t.sender.sent, 1);
     assert_eq!(t.states, (State::Complete, State::Complete));

@@ -19,6 +19,11 @@ fn kind() -> impl Strategy<Value = BlockType> {
     ])
 }
 
+fn filename() -> impl Strategy<Value = BString> {
+    let octet = any::<u8>().prop_filter("a CR ends the record", |octet| *octet != b'\r');
+    prop::collection::vec(octet, 0..80).prop_map(|octets| octets.trim_ascii().into())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
@@ -35,7 +40,7 @@ proptest! {
 
     #[test]
     fn info_round_trip(
-        filename in "[A-Za-z0-9_.-][A-Za-z0-9_. -]{0,78}[A-Za-z0-9_.-]",
+        filename in filename(),
         file_size in any::<u32>(),
         digest in any::<[u8; 16]>(),
         file_date in prop::option::of(any::<u64>()),

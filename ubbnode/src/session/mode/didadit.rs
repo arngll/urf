@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::BString;
 use log::{info, warn};
 
 use messagesd_client::message::Requester;
@@ -8,7 +9,7 @@ use urf_forward::didadit::block::InfoFields;
 use urf_forward::didadit::session::Action;
 use urf_forward::didadit::session::DidaditSession;
 use urf_mail::Delivery;
-use urf_mail::message;
+use urf_mail::{message, octets};
 
 use super::{Leave, MailHandles, Mode};
 use crate::mail;
@@ -46,7 +47,7 @@ impl DidaditMode {
         Self { mail, transfer }
     }
 
-    fn uploaded(&self, state: &State, filename: String, received: Vec<u8>) -> Delivery {
+    fn uploaded(&self, state: &State, filename: BString, received: Vec<u8>) -> Delivery {
         let operator = state.id.operator();
         Delivery {
             msg_type: message::Type::Personal,
@@ -66,14 +67,14 @@ impl DidaditMode {
         }
     }
 
-    async fn run_inner(&self, tty: &mut Tty, state: &mut State) -> Result<String, Failed> {
+    async fn run_inner(&self, tty: &mut Tty, state: &mut State) -> Result<BString, Failed> {
         match self.transfer.clone() {
             Transfer::Download { message, file } => {
                 let operator = *state.id.operator();
                 let requester = Requester::logged_in(operator, state.proven.roles());
                 let body: Vec<u8> =
                     self.mail.messages.read_body(message.clone(), requester).await?.into();
-                let info = InfoFields::for_body(file.clone(), &body, None)
+                let info = InfoFields::for_body(file.clone().into(), &body, None)
                     .map_err(|e| Failed::Protocol(e.to_string()))?;
                 let mut session = DidaditSession::new_sender(info, body);
                 session.on_connected();
@@ -84,7 +85,7 @@ impl DidaditMode {
                 if let Err(e) = self.mail.messages.mark_shown(&message, now, requester).await {
                     warn!("marking message {message} read by {operator}: {e}");
                 }
-                Ok(format!("sent {file}"))
+                Ok(octets::between("sent ", file, ""))
             }
             Transfer::Upload => {
                 let mut session = DidaditSession::new_receiver(LARGEST);
@@ -104,8 +105,10 @@ impl DidaditMode {
                 let name = mail::name_as_sent(&self.mail.messages, stored?.id(), operator).await;
                 acknowledged?;
                 Ok(match name {
-                    Some(name) => format!("stored {filename} as message {name}"),
-                    None => format!("stored {filename}"),
+                    Some(name) => {
+                        octets::between("stored ", filename, &format!(" as message {name}"))
+                    }
+                    None => octets::between("stored ", filename, ""),
                 })
             }
         }
@@ -162,12 +165,12 @@ impl Mode for DidaditMode {
         tty.set_mode(urf_term::Mode::Cooked);
         let said = match outcome {
             Ok(done) => {
-                info!("DIDADIT {}: {done}", state.id);
-                format!("*** DIDADIT: {done}")
+                info!("DIDADIT {}: {done:?}", state.id);
+                octets::between("*** DIDADIT: ", done, "")
             }
             Err(e) => {
                 warn!("DIDADIT {}: {e}", state.id);
-                format!("*** DIDADIT failed: {e}")
+                format!("*** DIDADIT failed: {e}").into()
             }
         };
         let told = state.say(tty, said).await;
@@ -183,7 +186,6 @@ mod tests {
     use super::*;
     use crate::session::Proven;
     use crate::test_util::OnePacketEvery;
-    use bstr::BString;
     use bytes::Bytes;
     use messagesd::test_util::{Served, make_places_unreadable, served, served_in};
     use tokio::sync::{mpsc, oneshot};
@@ -435,7 +437,7 @@ mod tests {
     }
 
     struct Received {
-        filename: String,
+        filename: BString,
         body: Vec<u8>,
         acknowledgment: Bytes,
     }

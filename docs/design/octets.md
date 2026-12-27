@@ -124,6 +124,11 @@ definitions.)
   read as octets, with no check for U+FFFD and no conversion.  A proposal
   is refused for what
   FBB's own grammar refuses: a field that is missing, empty or too long.
+- **DIDADIT.**  The `FILENAME` of an INFO block is octets, up to the CR
+  that ends the record.  A forwarded message's file is named by the
+  octets of its BID, and a file that a caller uploads becomes a message
+  whose subject is the file's name.  The other records are numbers and
+  digests, which are ASCII, and one that is not is refused.
 - **The mail payload over ABTP.**  ABTP is the transport and does not
   look at what it carries.  The mail envelope it carries is ours: a JSON
   header, then the body and each file by the lengths the header gives

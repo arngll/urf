@@ -41,7 +41,7 @@ use crate::didadit::session::DidaditSession;
 use crate::fbb::transfer;
 use urf_config::ForwardRemoteConfig;
 use urf_config::Forwarding;
-use urf_mail::{message, octets};
+use urf_mail::message;
 
 // ---------------------------------------------------------------------------
 // Actions & TX entry
@@ -704,7 +704,7 @@ impl From<ReceivingProposals> for Transition {
 /// Start a DIDADIT sender for `entry` and begin its handshake.
 fn sender_for(entry: &Proposed) -> Result<DidaditSession, TooLarge> {
     let info = InfoFields::for_body(
-        octets::lossy(entry.proposal.bid()),
+        entry.proposal.bid().as_bstr().to_owned(),
         &entry.wire,
         u64::try_from(entry.created.as_second()).ok(),
     )?;

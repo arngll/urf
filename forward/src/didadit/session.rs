@@ -16,6 +16,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use super::block::{self, Block, BlockType, Digest, InfoFields, StartFields};
+use bstr::BString;
 use bytes::BytesMut;
 
 // ---------------------------------------------------------------------------
@@ -109,7 +110,7 @@ pub enum Action {
     /// Send raw bytes to the remote (SLIP-encoded block or handshake text).
     Send(Vec<u8>),
     Store {
-        filename: String,
+        filename: BString,
         body: Vec<u8>,
     },
     /// Transfer complete.
