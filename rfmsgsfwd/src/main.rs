@@ -16,11 +16,11 @@ use urf::telemetry::TelemetryConfig;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let given = Given::read(std::env::args().skip(1), |name| std::env::var(name).ok())
-        .context("rfmsgsfwd forwards to one partner, as stationd starts it")?;
+        .context("rfmsgsfwd forwards to one partner, as messagesd starts it")?;
     let _telemetry = urf::telemetry::init_to_stderr("rfmsgsfwd", &TelemetryConfig::default())?;
     let stopping = stopping().context("installing the signal handlers")?;
     let Given { station, client, partner } = given;
-    let lookup = Socket::inherited().await.context("cannot reach stationd")?.lookup();
+    let lookup = Socket::inherited().await.context("cannot reach messagesd")?.lookup();
     let messagesd = lookup.find(Service::Messagesd).await.context("cannot find messagesd")?;
     let messages = messagesd_client::Client::at(&messagesd).forward();
     let packet = if let Some(client) = client {
