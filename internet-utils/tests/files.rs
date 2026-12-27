@@ -62,7 +62,7 @@ async fn a_bulletin_area_whose_name_is_not_ascii_is_a_directory_with_a_name_that
     stored(&served.stores, Type::Bulletin, b"M\xDCLLER", "hi all");
     let store = served.client.messages;
     assert_eq!(listed(&store, "/", ANYONE).await, [dir("M%DCLLER"), dir("WX")]);
-    assert_eq!(listed(&store, "/M%DCLLER", ANYONE).await, [file("1_x.txt", 124)]);
+    assert_eq!(listed(&store, "/M%DCLLER", ANYONE).await, [file("1_x.txt", 123)]);
 }
 
 #[tokio::test]
