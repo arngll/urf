@@ -197,6 +197,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_channel_with_fx25_alone_hears_a_plain_hdlc_frame() {
+        assert_eq!(
+            stretches(&[Framing::Fx25], &flag_abort_and_figure_3_4()),
+            [(Framing::Hdlc, 52..344)]
+        );
+    }
+
+    #[test]
+    fn a_block_is_being_collected_from_the_end_of_its_tag_to_its_last_bit() {
+        let mut frames = Frames::new(&[Framing::Fx25], 2.0);
+        let mut collecting = Vec::new();
+        for (bit, ended) in
+            after_ten_zeros(FIGURE_3_4, Framing::Fx25).into_iter().zip((2..).step_by(2))
+        {
+            frames.push(bit, bit, f64::from(ended), &mut Vec::new());
+            collecting.extend(frames.block_began().map(|began| (ended, began)));
+        }
+        let expected: Vec<(i32, u64)> = (148..916).step_by(2).map(|ended| (ended, 148)).collect();
+        assert_eq!(collecting, expected);
+    }
+
     const RECEIVE_READY: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\xe0\x9c\x60\x86\x82\x98\x98\x61\x41";
 
     const UI_FRAME: &[u8] =

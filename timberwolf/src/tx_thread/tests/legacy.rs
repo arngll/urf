@@ -122,6 +122,31 @@ fn a_full_packet_queued_as_fx25_is_received_as_hdlc() {
 }
 
 #[test]
+fn a_full_packet_queued_as_fx25_is_heard_by_a_channel_with_fx25_alone() {
+    let packet: &'static [u8] = [&PAYLOAD[..16], &[b'x'; 255][..]].concat().leak();
+    for modulation in [ModulationConfig::Afsk1200(vec![]), ModulationConfig::G3ruh9600] {
+        let samples = transmit(modulation.clone(), config::Framing::Fx25, packet);
+        assert_eq!(
+            receive(&modulation, config::Framing::Fx25, &samples, 1024),
+            vec![(modem_api::Framing::Hdlc as i32, packet.to_vec())],
+            "{modulation:?}"
+        );
+    }
+}
+
+#[test]
+fn a_packet_in_an_fx25_block_is_received_as_fx25() {
+    for modulation in [ModulationConfig::Afsk1200(vec![]), ModulationConfig::G3ruh9600] {
+        let samples = transmit(modulation.clone(), config::Framing::Fx25, PAYLOAD);
+        assert_eq!(
+            receive(&modulation, config::Framing::Fx25, &samples, 1024),
+            vec![(modem_api::Framing::Fx25 as i32, PAYLOAD.to_vec())],
+            "{modulation:?}"
+        );
+    }
+}
+
+#[test]
 fn afsk_il2p() {
     recovers(
         &ModulationConfig::Afsk1200(vec![]),

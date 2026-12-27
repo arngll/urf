@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::ops::Range;
 use std::time::Duration;
 
 use proptest::prelude::*;
@@ -244,6 +245,141 @@ fn a_frame_too_long_for_a_block_is_reported_between_two_fx25_blocks_of_one_burst
         heard(Modulation::Afsk1200, &HDLC_AND_FX25, &air.signal),
         [UA.to_vec(), long, RECEIVE_READY.to_vec()]
     );
+}
+
+type Report = (Framing, Option<usize>, Vec<u8>);
+
+fn reports(events: Vec<Event>) -> Vec<Report> {
+    events
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Decoded { framing, payload, corrections, .. } => {
+                Some((framing, corrections, payload.to_vec()))
+            }
+            Event::Rejected(_) => None,
+        })
+        .collect()
+}
+
+fn keyed(framing: Framing, frames: &[Vec<bool>]) -> Signal {
+    let mut air = Air::new(Modulation::Afsk1200, SAMPLE_RATE);
+    air.key(framing, frames, None);
+    air.silence(2 * SAMPLE_RATE as usize);
+    air.signal
+}
+
+fn on_one_path(framings: &[Framing]) -> Receiver {
+    Receiver::afsk(&afsk_diversity_specs(SAMPLE_RATE)[..1], SAMPLE_RATE, framings)
+}
+
+fn reported_on_one_path(framings: &[Framing], signal: &Signal) -> Vec<Report> {
+    let mut receiver = on_one_path(framings);
+    signal.chunks(1024).flat_map(|samples| reports(receiver.process(samples))).collect()
+}
+
+const TAG_BITS: usize = 64;
+
+fn ua_in_a_block_with_errors_in(octets: Range<usize>) -> Vec<bool> {
+    let mut block = framing::frame(UA, Framing::Fx25, FecLevelBit::Clear).unwrap();
+    assert_eq!(block.len(), TAG_BITS + 48 * 8);
+    for octet in octets {
+        block[TAG_BITS + 8 * octet] ^= true;
+    }
+    block
+}
+
+#[test]
+fn an_fx25_transmission_is_reported_once_as_fx25_whether_or_not_the_channel_lists_hdlc() {
+    let signal = keyed(Framing::Fx25, &[ua_in_a_block_with_errors_in(0..0)]);
+    let expected = [(Framing::Fx25, Some(0), UA.to_vec())];
+    assert_eq!(reported_on_one_path(&[Framing::Fx25], &signal), expected);
+    assert_eq!(reported_on_one_path(&HDLC_AND_FX25, &signal), expected);
+}
+
+fn heard_as(modulation: Modulation, signal: &Signal) -> Vec<(Framing, Vec<u8>)> {
+    let mut receiver = Receiver::new(modulation, SAMPLE_RATE, &[Framing::Fx25]);
+    signal
+        .chunks(1024)
+        .flat_map(|samples| reports(receiver.process(samples)))
+        .map(|(framing, _, payload)| (framing, payload))
+        .collect()
+}
+
+#[test]
+fn an_fx25_transmission_that_every_afsk_path_hears_is_reported_once_as_fx25() {
+    let signal = keyed(Framing::Fx25, &[ua_in_a_block_with_errors_in(0..0)]);
+    assert_eq!(heard_as(Modulation::Afsk1200, &signal), [(Framing::Fx25, UA.to_vec())]);
+}
+
+#[test]
+fn errors_corrected_inside_the_frame_of_an_fx25_block_are_counted() {
+    let signal = keyed(Framing::Fx25, &[ua_in_a_block_with_errors_in(3..6)]);
+    assert_eq!(
+        reported_on_one_path(&[Framing::Fx25], &signal),
+        [(Framing::Fx25, Some(3), UA.to_vec())]
+    );
+}
+
+#[test]
+fn errors_corrected_in_the_check_octets_alone_are_counted() {
+    let signal = keyed(Framing::Fx25, &[ua_in_a_block_with_errors_in(32..40)]);
+    assert_eq!(
+        reported_on_one_path(&[Framing::Fx25], &signal),
+        [(Framing::Fx25, Some(8), UA.to_vec())]
+    );
+}
+
+#[test]
+fn an_intact_frame_in_a_block_that_cannot_be_corrected_is_reported_once_as_hdlc() {
+    let signal = keyed(Framing::Fx25, &[ua_in_a_block_with_errors_in(32..41)]);
+    assert_eq!(
+        reported_on_one_path(&[Framing::Fx25], &signal),
+        [(Framing::Hdlc, None, UA.to_vec())]
+    );
+}
+
+fn slices_until_reported(framings: &[Framing], signal: &Signal) -> (usize, Vec<Report>) {
+    let mut receiver = on_one_path(framings);
+    signal
+        .chunks(1024)
+        .map(|samples| reports(receiver.process(samples)))
+        .enumerate()
+        .find(|(_, reports)| !reports.is_empty())
+        .unwrap()
+}
+
+#[test]
+fn a_plain_hdlc_frame_is_reported_as_soon_on_an_fx25_channel_as_on_an_hdlc_channel() {
+    let frame = framing::frame(UA, Framing::Hdlc, FecLevelBit::Clear).unwrap();
+    let signal = keyed(Framing::Hdlc, &[frame]);
+    let on_fx25 = slices_until_reported(&[Framing::Fx25], &signal);
+    assert_eq!(on_fx25.1, [(Framing::Hdlc, None, UA.to_vec())]);
+    assert_eq!(on_fx25, slices_until_reported(&[Framing::Hdlc], &signal));
+}
+
+#[test]
+fn plain_hdlc_frames_after_a_tag_that_no_block_follows_are_reported_in_order() {
+    let largest_block = twl2::fx25::TAGS[0].value.to_le_bytes();
+    let tag: Vec<bool> = twl2::bits::lsb_first(&largest_block).collect();
+    let [ua, sabm] =
+        [UA, SABM].map(|frame| framing::frame(frame, Framing::Hdlc, FecLevelBit::Clear).unwrap());
+    let signal = keyed(Framing::Hdlc, &[tag, ua, sabm]);
+    assert_eq!(
+        reported_on_one_path(&[Framing::Fx25], &signal),
+        [(Framing::Hdlc, None, UA.to_vec()), (Framing::Hdlc, None, SABM.to_vec())]
+    );
+}
+
+#[test]
+fn a_block_sent_within_one_slice_of_samples_is_reported_once_as_fx25() {
+    let modulation = Modulation::Psk {
+        mode: Mode::Qpsk,
+        symbol_rate: 16000.0,
+        rrc_alpha: 0.25,
+        coding: Code::None,
+    };
+    let signal = sent(modulation, Framing::Fx25, &[UA], 0);
+    assert_eq!(heard_as(modulation, &signal), [(Framing::Fx25, UA.to_vec())]);
 }
 
 fn assert_a_repeat_is_reported(modulation: Modulation, framing: Framing, sample_rate: f32) {

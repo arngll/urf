@@ -118,6 +118,46 @@ mod tests {
         );
     }
 
+    fn in_a_block(payload: &'static [u8], corrections: usize, samples: Range<u64>) -> Event {
+        Event::Decoded {
+            framing: Framing::Fx25,
+            payload: Bytes::from_static(payload),
+            corrections: Some(corrections),
+            samples,
+        }
+    }
+
+    fn framed(events: Vec<Event>) -> Vec<(Framing, Vec<u8>, Option<usize>)> {
+        events
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Decoded { framing, payload, corrections, .. } => {
+                    Some((framing, payload.to_vec(), corrections))
+                }
+                Event::Rejected(_) => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn of_copies_reported_together_the_fx25_decode_is_kept_and_the_frames_stay_in_order() {
+        let reported = Receptions::default().report(vec![
+            decoded(b"SABM", 100..200),
+            decoded(b"UA", 316..416),
+            in_a_block(b"UA", 2, 300..700),
+            decoded(b"UA", 317..417),
+            decoded(b"DM", 720..820),
+        ]);
+        assert_eq!(
+            framed(reported),
+            [
+                (Framing::Hdlc, b"SABM".to_vec(), None),
+                (Framing::Fx25, b"UA".to_vec(), Some(2)),
+                (Framing::Hdlc, b"DM".to_vec(), None),
+            ]
+        );
+    }
+
     #[test]
     fn every_rejected_frame_is_reported() {
         assert_eq!(

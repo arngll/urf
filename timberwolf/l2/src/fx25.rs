@@ -319,6 +319,20 @@ mod tests {
     }
 
     #[test]
+    fn a_decoder_counts_the_bits_of_the_block_it_is_collecting() {
+        let mut decoder = Fx25Decoder::new();
+        for bit in crate::bits::lsb_first(&TAGS[3].value.to_le_bytes()) {
+            assert_eq!(decoder.collected_bits(), None);
+            decoder.push_bit(bit).unwrap();
+        }
+        for collected in 0..48 * 8 {
+            assert_eq!(decoder.collected_bits(), Some(collected));
+            let _ = decoder.push_bit(false);
+        }
+        assert_eq!(decoder.collected_bits(), None);
+    }
+
+    #[test]
     fn a_corrected_block_whose_frame_aborts_has_no_frame() {
         let tag = match_tag(0xB74DB7DF8A532F3E).unwrap();
         let mut block = vec![0u8; tag.k_radio];
