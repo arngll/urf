@@ -1334,6 +1334,39 @@ fn a_rip_past_our_limits_takes_away_the_inp3_route_and_leaves_the_netrom_one() {
 }
 
 #[test]
+fn a_neighbor_told_of_a_route_is_told_it_has_gone_once_the_best_way_is_through_it() {
+    let mut t = table();
+    let (a, b) = (via("N0X", 1), via("N1X", 1));
+    t.interlink(a, peer(10), PORT);
+    t.interlink(b, peer(10), PORT);
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+    assert_eq!(told(&t.rifs_for(b, Telling::Positive, 236)), [(id("W1AW"), 2, 110)]);
+    t.heard_rif(b, &rif(vec![rip("W1AW", 1, 50)]));
+    let worse = Telling::Negative { always: false };
+    assert_eq!(told(&t.rifs_for(b, worse, 236)), [(id("W1AW"), 31, 60_000)]);
+    assert_eq!(told(&t.rifs_for(b, worse, 236)), []);
+    t.heard_rif(b, &rif(vec![rip("W1AW", 31, 50)]));
+    t.forget_negative();
+    assert_eq!(told(&t.rifs_for(b, Telling::Positive, 236)), [(id("W1AW"), 2, 110)]);
+}
+
+#[test]
+fn a_neighbor_told_of_a_route_is_told_it_has_gone_once_it_is_past_the_neighbors_limits() {
+    for past_its_limits in [rip("W1AW", 2, 100), rip("W1AW", 1, 200)] {
+        let mut t = table();
+        let (a, b) = (via("N0X", 1), via("N1X", 1));
+        t.interlink(a, peer(10), PORT);
+        t.interlink(b, Peer::new(ticks(10), Some(2), Some(ticks(150))), PORT);
+        t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+        assert_eq!(told(&t.rifs_for(b, Telling::Positive, 236)), [(id("W1AW"), 2, 110)]);
+        t.heard_rif(a, &rif(vec![past_its_limits]));
+        let worse = Telling::Negative { always: false };
+        assert_eq!(told(&t.rifs_for(b, worse, 236)), [(id("W1AW"), 31, 60_000)]);
+        assert_eq!(told(&t.rifs_for(b, worse, 236)), []);
+    }
+}
+
+#[test]
 fn new_nodes_are_told_once_and_changes_past_the_thresholds() {
     let mut t = table();
     let a = via("N0X", 1);
