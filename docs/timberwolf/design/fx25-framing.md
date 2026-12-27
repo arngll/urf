@@ -37,8 +37,54 @@ the frame that goes out. One burst may contain FX.25 blocks and plain HDLC
 frames, because both have the flag as their idle octet and the modulators
 treat their bits alike. The transmitter keeps no count of the frames it sends by
 framing. A receiver reads the plain frame with its HDLC decoder and reports
-it as HDLC, so a channel that receives FX.25 should have `hdlc` in its
-`framing` as well as `fx25`.
+it as HDLC.
+
+## What a channel hears
+
+FX.25 is AX.25 with a wrapper, so a channel with `fx25` in its `framing`
+runs the HDLC decoder too, whether or not `hdlc` is listed. It hears
+stations that send plain HDLC, and the frames of FX.25 stations that are
+too long for a block.
+
+An FX.25 block contains a whole HDLC frame, and when the block arrives
+undamaged both decoders find that frame. The HDLC decoder finds it first,
+at the closing flag, while the padding and the check octets are still to
+come. If the frame were reported then, it would be reported as HDLC and
+without the count of corrected symbols, and packetd, which answers a
+station the way it was last heard, would answer an FX.25 station in plain
+HDLC. So an HDLC frame that began after a correlation tag is held until
+the block that the tag announced has been collected. If the block yields a
+frame, that frame is reported as FX.25 with its count of corrected
+symbols, and the HDLC frame is dropped as a copy of it. If the block
+cannot be corrected, or has no frame in it, the HDLC frame is reported as
+HDLC, since its own FCS was good. An HDLC frame that arrives while no
+block is being collected is reported at its closing flag.
+
+The delay does not hold up an answer, because the sending station is still
+transmitting the rest of the block. It lasts from the closing flag to the
+end of the block, which is at least the block's check octets: 16, 32 or 64
+octets, or 107, 213 or 427 ms at 1200 bits a second. It is longest for a
+short frame in a large block. The shortest AX.25 frame takes 19 octets as
+HDLC, so in the smallest block of 48 octets it waits for 29 more, or 193
+ms, and in a block of 255 octets it waits for 236, or 1.6 s. timberwolf
+sends each frame in the smallest block that holds it, for which the
+longest delay is 126 octets, or 840 ms.
+
+A tag may also match in noise or in the middle of other data. The decoder
+allows 5 of the tag's 64 bits to be wrong, so one of the 11 tags matches
+random bits about once in 2 × 10¹¹, which is about once in five years for
+one path at 1200 bits a second. The receiver then collects a block that is
+not there, and an HDLC frame that begins in that time is held to the end
+of it, which is at most 255 octets, or 1.7 s, after the tag. No frame is
+lost, and the frames held are reported in the order in which they arrived.
+A frame that had already begun when the tag matched cannot be inside the
+block, and is not held.
+
+`Receiver` holds the frames, and
+[modem-composition.md](modem-composition.md) explains why they are held
+there.
+
+## Decoding a block
 
 A shortened RS block is the data, an implicit zero fill, and the parity.
 Because the fill is not sent, the RS decoder never corrects it: a block

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use bytes::Bytes;
 
 use super::Event;
+use crate::framing::Framing;
 
 const REMEMBERED: usize = 512;
 
@@ -33,10 +34,8 @@ pub struct Receptions(Arc<Mutex<Recent>>);
 impl Receptions {
     pub(super) fn report(&self, mut events: Vec<Event>) -> Vec<Event> {
         let mut recent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        events.retain(|event| match event {
-            Event::Decoded { payload, samples, .. } => recent.is_new(payload, samples),
-            Event::Rejected(_) => true,
-        });
+        recent.retain_new(&mut events, |framing| framing == Framing::Fx25);
+        recent.retain_new(&mut events, |framing| framing != Framing::Fx25);
         events
     }
 }
@@ -45,6 +44,15 @@ impl Receptions {
 struct Recent(VecDeque<Reception>);
 
 impl Recent {
+    fn retain_new(&mut self, events: &mut Vec<Event>, among: impl Fn(Framing) -> bool) {
+        events.retain(|event| match event {
+            Event::Decoded { framing, payload, samples, .. } if among(*framing) => {
+                self.is_new(payload, samples)
+            }
+            Event::Decoded { .. } | Event::Rejected(_) => true,
+        });
+    }
+
     fn is_new(&mut self, payload: &Bytes, samples: &Range<u64>) -> bool {
         let known = self.0.iter_mut().find(|reception| reception.includes(payload, samples));
         if let Some(reception) = known {
@@ -62,7 +70,6 @@ impl Recent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::framing::Framing;
 
     fn decoded(payload: &'static [u8], samples: Range<u64>) -> Event {
         Event::Decoded {

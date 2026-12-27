@@ -188,6 +188,10 @@ impl Fx25Decoder {
         Self { shift_reg: 0, collecting: None }
     }
 
+    pub fn collected_bits(&self) -> Option<usize> {
+        self.collecting.as_ref().map(|state| state.block.len() * 8 + usize::from(state.bit_pos))
+    }
+
     pub fn push_bit(&mut self, bit: bool) -> Result<Option<Fx25Frame>, Fx25Error> {
         if let Some(ref mut state) = self.collecting {
             // Bits arrive LSB first, so shift right and insert each one at

@@ -20,6 +20,7 @@ use crate::nrzi::NrziDecoder;
 use crate::pipeline::{PathSpec, Pipeline, afsk_carrier_path, afsk_diversity_specs};
 use clock::SampleClock;
 use frames::Frames;
+use held::Held;
 
 const LONGEST_SLICE: usize = 1024;
 
@@ -46,6 +47,7 @@ impl Event {
 /// A receiver for one modulation.
 pub struct Receiver {
     demodulator: Demodulator,
+    held: Held,
     receptions: Receptions,
 }
 
@@ -66,7 +68,7 @@ impl Receiver {
     }
 
     fn reporting(demodulator: Demodulator) -> Self {
-        Self { demodulator, receptions: Receptions::default() }
+        Self { demodulator, held: Held::default(), receptions: Receptions::default() }
     }
 
     #[must_use]
@@ -77,7 +79,11 @@ impl Receiver {
     pub fn process(&mut self, samples: Samples<'_>) -> Vec<Event> {
         samples
             .chunks(LONGEST_SLICE)
-            .flat_map(|slice| self.receptions.report(self.demodulator.process(slice)))
+            .flat_map(|slice| {
+                let heard = self.demodulator.process(slice);
+                let settled = self.held.settle(heard, self.demodulator.block_began());
+                self.receptions.report(settled)
+            })
             .collect()
     }
 
@@ -121,6 +127,15 @@ impl Demodulator {
             (Self::Psk(rx), Samples::Iq(samples)) => rx.process(samples),
             (Self::Differential(rx), Samples::Iq(samples)) => rx.process(samples),
             _ => unreachable!("the transmitter and receiver of one modulation share a domain"),
+        }
+    }
+
+    fn block_began(&self) -> Option<u64> {
+        match self {
+            Self::Afsk(rx) => rx.paths.iter().filter_map(|(_, frames)| frames.block_began()).min(),
+            Self::G3ruh(rx) => rx.frames.block_began(),
+            Self::Psk(rx) => rx.block_began(),
+            Self::Differential(rx) => rx.block_began(),
         }
     }
 }

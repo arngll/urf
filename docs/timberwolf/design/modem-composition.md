@@ -158,9 +158,20 @@ they came from overlap, and two receptions if they do not.  `Receiver`
 keeps the receptions it reported most recently and drops a decode that
 is a copy of one of them.  It then widens that reception's stretch to
 include the copy's, so that a third copy is compared with everything
-already heard.  The first decode to arrive is the one reported.  For a
-clean FX.25 transmission that is the HDLC decode, which has no
-correction count.
+already heard.
+
+The first decode to arrive is the one reported, except that a frame
+found inside an FX.25 block is reported as FX.25.  The HDLC decode of
+such a frame arrives first, so `Receiver` holds each HDLC frame that
+began after the start of a block that one of its paths is still
+collecting.  When no path is collecting such a block any longer, the
+held frames are reported with whatever else was decoded, and an FX.25
+decode is preferred to its copies.  [fx25-framing.md](fx25-framing.md)
+says how long a frame may be held and why.  Each path's FX.25 decoder
+knows whether it is collecting a block, but a path cannot decide alone,
+because another path may have missed the correlation tag and still have
+decoded the frame inside the block.  The frames are therefore held where
+the decodes of all the paths meet.
 
 `Afsk`, `G3ruh`, `Psk` and `Differential`, which `Receiver` is built on,
 return every decode.  The decode check depends on this to count the
@@ -200,7 +211,10 @@ share one record of the receptions already reported (`Receptions`, which
 `Receiver::sharing` gives to a receiver), and a transmission is reported
 once, by the receiver that decodes it first.  Which one that is depends
 on how the threads are scheduled, and so do the reported modulation and
-correction count when the receivers differ in them.
+correction count when the receivers differ in them.  A receiver holds
+HDLC frames only for the blocks that it is collecting itself, so if one
+receiver finds a correlation tag that another misses, the frame may be
+reported as HDLC.
 
 Positions in the samples can be compared between receivers because the
 channel's reader sends every chunk of audio to every demodulator thread,

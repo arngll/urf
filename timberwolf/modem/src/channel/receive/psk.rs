@@ -45,6 +45,11 @@ impl Psk {
         self.hypotheses.settle(&mut events);
         events
     }
+
+    pub(super) fn block_began(&self) -> Option<u64> {
+        let paths = self.hypotheses.paths.iter();
+        paths.filter_map(|path| path.deframer.frames.block_began()).min()
+    }
 }
 
 fn demodulator(

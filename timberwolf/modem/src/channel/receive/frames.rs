@@ -17,12 +17,16 @@ pub(super) struct Frames {
     il2p: Option<Il2pDecoder>,
     buffer: [u8; 4096],
     samples_per_bit: f64,
+    ended: f64,
 }
 
 impl Frames {
     pub(super) fn new(framings: &[Framing], samples_per_bit: f64) -> Self {
         Self {
-            hdlc: framings.contains(&Framing::Hdlc).then(HdlcDecoder::new),
+            hdlc: framings
+                .iter()
+                .any(|framing| matches!(framing, Framing::Hdlc | Framing::Fx25))
+                .then(HdlcDecoder::new),
             fx25: framings.contains(&Framing::Fx25).then(Fx25Decoder::new),
             il2p: framings
                 .iter()
@@ -31,6 +35,7 @@ impl Frames {
                 .map(Il2pDecoder::new),
             buffer: [0; 4096],
             samples_per_bit,
+            ended: 0.0,
         }
     }
 
@@ -40,6 +45,11 @@ impl Frames {
 
     pub(super) fn hdlc_opening(&self) -> Option<Opening> {
         self.hdlc.as_ref().and_then(HdlcDecoder::opening)
+    }
+
+    pub(super) fn block_began(&self) -> Option<u64> {
+        let collected = self.fx25.as_ref()?.collected_bits()?;
+        Some(stretch(self.ended, collected, self.samples_per_bit).start)
     }
 
     pub(super) fn push(&mut self, decoded: bool, raw: bool, ended: f64, events: &mut Vec<Event>) {
@@ -65,6 +75,7 @@ impl Frames {
     }
 
     fn push_framed(&mut self, decoded: bool, ended: f64, events: &mut Vec<Event>) {
+        self.ended = ended;
         if let Some(hdlc) = &mut self.hdlc {
             let bits_since_opening = hdlc.opening().map_or(0, |opening| opening.age as usize + 1);
             match hdlc.push_bit(decoded, &mut self.buffer) {

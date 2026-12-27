@@ -46,6 +46,10 @@ impl Differential {
         }
         events
     }
+
+    pub(super) fn block_began(&self) -> Option<u64> {
+        self.paths.iter().filter_map(|path| path.frames.block_began()).min()
+    }
 }
 
 struct Path {

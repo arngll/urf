@@ -1,8 +1,37 @@
 // SPDX-License-Identifier: ISC
 
+use super::Event;
+use crate::framing::Framing;
+
+#[derive(Default)]
+pub(super) struct Held(Vec<Event>);
+
+impl Held {
+    pub(super) fn settle(&mut self, heard: Vec<Event>, block_began: Option<u64>) -> Vec<Event> {
+        let waiting = std::mem::take(&mut self.0);
+        let (held, settled) = waiting
+            .into_iter()
+            .chain(heard)
+            .partition(|event| block_began.is_some_and(|began| may_be_inside(event, began)));
+        self.0 = held;
+        settled
+    }
+}
+
+fn may_be_inside(event: &Event, block_began: u64) -> bool {
+    match event {
+        Event::Decoded { framing: Framing::Hdlc, samples, .. } => samples.start >= block_began,
+        Event::Decoded { .. } | Event::Rejected(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
+
     use super::*;
+    use bytes::Bytes;
+    use twl2::il2p::TrailingCrc;
 
     const UA: &[u8] = b"UA";
 
@@ -43,6 +72,13 @@ mod tests {
         let mut held = Held::default();
         let before = decoded(Framing::Hdlc, 100..148);
         assert_eq!(settled(&mut held, vec![before], Some(148)), [Framing::Hdlc]);
+    }
+
+    #[test]
+    fn an_hdlc_frame_that_had_begun_when_a_tag_matched_inside_it_is_not_held() {
+        let mut held = Held::default();
+        let around = decoded(Framing::Hdlc, 100..456);
+        assert_eq!(settled(&mut held, vec![around], Some(148)), [Framing::Hdlc]);
     }
 
     #[test]
