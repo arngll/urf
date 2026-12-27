@@ -94,7 +94,10 @@ replaced, as it has been before.
 
 An area's name is made from the words of an address
 (`docs/design/message-areas.md`), so an area's level is a word of octets
-too.  Three protocols need an area's name in a form of their own: an
+too.  The name of an area that somebody asks for may nevertheless hold
+spaces inside a level (`/N7LEM/TO DO`), so that a request to make that
+area is refused with the reason that no user can make it and not as text
+that names no area.  Three protocols need an area's name in a form of their own: an
 NNTP newsgroup, an IMAP mailbox, and a path over FTP or SFTP.  Each
 writes an octet of a level that is outside its own alphabet as `%XX`,
 and reads `%XX` back, so the mapping is exact in both directions and
