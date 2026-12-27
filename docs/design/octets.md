@@ -67,6 +67,12 @@ them:
   now; an octet above 0x7F is kept as it is and compared as it is.  A
   word that is a callsign is still parsed as one where the code asks for
   a callsign.
+  White space and control characters are the ASCII ones only: space, the
+  octets below it, and DEL.  An octet above 0x7F is part of the text,
+  because what character it stands for depends on a character set that
+  nobody has named.  A no-break space (`A0` in ISO 8859-1, `C2 A0` in
+  UTF-8) or a NEL (`85`, or `C2 85`) therefore does not end a word, and
+  a control character of the C1 set is not blanked from a line.
 - `attachment::Name` holds the name's octets as one line, by the same
   rule as a subject.
 - A White Pages line's name and QTH, which are learned from messages,
