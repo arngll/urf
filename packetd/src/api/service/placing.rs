@@ -74,6 +74,27 @@ impl Service {
         Ok(self.live().names.free_for(client, name)?)
     }
 
+    fn may_call_from(
+        &self,
+        client: Number,
+        name: &ax25::wire::Name,
+        dial: &ax25::wire::Dial,
+        (port, source): (port::Num, station::Id),
+    ) -> Result<(), Status> {
+        let pid = pid_given(&dial.options);
+        if matches!(name.role, ax25::wire::Role::CallsOnly(_)) {
+            return match pid {
+                None => Ok(()),
+                Some(_) => {
+                    let why = "a call from an endpoint that only places calls names no PID";
+                    Err(Malformed::new("dial.options", why).into())
+                }
+            };
+        }
+        let lists = Lists::Pid(pid.unwrap_or(ax25::wire::ClientPid::TEXT).into());
+        self.ours(client, Name::Ax25 { port, station: source.into(), lists })
+    }
+
     fn names_a_bound_port(
         &self,
         name: &ax25::wire::Name,
@@ -136,7 +157,9 @@ impl Service {
         dial: &ax25::wire::Dial,
     ) -> Result<Placing<Ax25>, Status> {
         match from.name.role {
-            ax25::wire::Role::Station { .. } => self.place_from_station(from, dial),
+            ax25::wire::Role::Station { .. } | ax25::wire::Role::CallsOnly(_) => {
+                self.place_from_station(from, dial)
+            }
             ax25::wire::Role::Digipeater(digipeater) => self.place_through(digipeater, from, dial),
         }
     }
@@ -201,10 +224,7 @@ impl Service {
         Ax25::may_be_given(name, &dial.options).map_err(|why| why.within("dial"))?;
         let listed = listed_pid(name, &dial.options)?;
         let pid = pid_given(&dial.options).unwrap_or(ax25::wire::ClientPid::TEXT);
-        self.ours(
-            client,
-            Name::Ax25 { port, station: source.into(), lists: Lists::Pid(pid.into()) },
-        )?;
+        self.may_call_from(client, name, dial, (port, source))?;
         let link = link_of(&self.0.switch);
         let caller = ax25::wire::Caller {
             remote: dial.destination,

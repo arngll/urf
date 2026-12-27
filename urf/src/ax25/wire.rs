@@ -421,31 +421,46 @@ impl Name {
     pub fn digipeater(id: station::Id, ports: Vec<port::Name>) -> Self {
         Self { role: Role::Digipeater(id), ports }
     }
+
+    pub fn calls_only(id: station::Id, ports: Vec<port::Name>) -> Self {
+        Self { role: Role::CallsOnly(id), ports }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Role {
     Station { station: station::Pattern, lists: Option<Listed> },
     Digipeater(station::Id),
+    CallsOnly(station::Id),
+}
+
+fn whole_address(name: v1::ax25::Name, who: &str) -> Result<station::Id, Malformed> {
+    let station: station::Pattern = required(name.station, "station")?;
+    let Some(ssid) = station.ssid else {
+        return Err(Malformed::new("station.ssid", format!("{who} names a whole address")));
+    };
+    if !name.pids.is_empty() {
+        return Err(Malformed::new("pids", format!("{who} lists no PIDs")));
+    }
+    if !name.peers.is_empty() {
+        return Err(Malformed::new("peers", format!("{who} names no peers")));
+    }
+    Ok(station::Id::new(station.callsign, ssid))
 }
 
 impl Role {
     fn parse(name: v1::ax25::Name) -> Result<Self, Malformed> {
-        let station: station::Pattern = required(name.station, "station")?;
-        if !name.digipeater {
-            let lists = Listed::parse(&name.pids, name.peers)?;
-            return Ok(Self::Station { station, lists });
+        match (name.digipeater, name.calls_only) {
+            (false, false) => Ok(Self::Station {
+                station: required(name.station, "station")?,
+                lists: Listed::parse(&name.pids, name.peers)?,
+            }),
+            (true, false) => whole_address(name, "a digipeater").map(Self::Digipeater),
+            (false, true) => {
+                whole_address(name, "an endpoint that only places calls").map(Self::CallsOnly)
+            }
+            (true, true) => Err(Malformed::new("calls_only", "a digipeater answers calls")),
         }
-        let Some(ssid) = station.ssid else {
-            return Err(Malformed::new("station.ssid", "a digipeater names a whole address"));
-        };
-        if !name.pids.is_empty() {
-            return Err(Malformed::new("pids", "a digipeater lists no PIDs"));
-        }
-        if !name.peers.is_empty() {
-            return Err(Malformed::new("peers", "a digipeater names no peers"));
-        }
-        Ok(Self::Digipeater(station::Id::new(station.callsign, ssid)))
     }
 }
 
@@ -468,6 +483,10 @@ impl From<Role> for v1::ax25::Name {
             Role::Digipeater(id) => {
                 let station = Some(station::Pattern::from(id).into());
                 Self { station, digipeater: true, ..Self::default() }
+            }
+            Role::CallsOnly(id) => {
+                let station = Some(station::Pattern::from(id).into());
+                Self { station, calls_only: true, ..Self::default() }
             }
         }
     }

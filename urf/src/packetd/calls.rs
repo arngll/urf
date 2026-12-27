@@ -122,7 +122,7 @@ impl Carries for Ax25 {
     fn named(name: &ax25::wire::Name) -> Option<station::Id> {
         match &name.role {
             ax25::wire::Role::Station { station, .. } => station.id(),
-            ax25::wire::Role::Digipeater(id) => Some(*id),
+            ax25::wire::Role::Digipeater(id) | ax25::wire::Role::CallsOnly(id) => Some(*id),
         }
     }
 
@@ -355,7 +355,7 @@ impl TryFrom<Endpoint> for Dial {
         let Endpoint { called, src } = endpoint;
         Ok(match called {
             Called::Ax25 { port, dst, via } => Self::Ax25 {
-                from: ax25::wire::Name::new(src.into(), Vec::new()),
+                from: ax25::wire::Name::calls_only(src, Vec::new()),
                 dial: ax25::wire::Dial {
                     destination: dst,
                     ssid: None,

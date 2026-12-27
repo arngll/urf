@@ -127,11 +127,14 @@ they change while the session lasts.
 
 Two sessions that ask at the same moment can still choose one address,
 because neither call has reached packetd when the other session asks.
-If both calls are over AX.25, or both over ROSE, packetd refuses the
-second, because another client holds the address until the first call is
-answered or fails.  Over NET/ROM both calls are placed, because packetd
-does not count the user a call is placed for as an address in use
-([packet-api](../../packetd/design/packet-api.md)).
+Over AX.25 and NET/ROM both calls are placed, because an endpoint that
+only places calls holds no address, and packetd does not count the user
+that a NET/ROM call is placed for as an address in use
+([packet-api](../../packetd/design/packet-api.md)).  Two AX.25 calls from
+one address to the same station on the same port would be one link, so
+packetd fails the second.  Over ROSE packetd refuses the second call,
+because the first session's client holds the address until its call is
+answered or fails.
 
 The choice is made by two functions without I/O.  `calls::sources`
 applies the rules that hold for the whole session.  It is a function of

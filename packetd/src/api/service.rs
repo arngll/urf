@@ -128,7 +128,7 @@ macro_rules! binds {
 }
 
 binds! {
-    Ax25 in ax25 by answer_calls: urf::ax25::wire::Name, ListenEvent<Ax25>, Bound<Ax25>, listener::Id;
+    Ax25 in ax25 by answer_calls: urf::ax25::wire::Name, ListenEvent<Ax25>, Bound<Ax25>, Option<listener::Id>;
     Netrom in netrom by answer_calls: netrom::wire::Name, ListenEvent<Netrom>, Bound<Netrom>, Option<listener::Id>;
     Rose in rose by answer_calls: rose::wire::Name, ListenEvent<Rose>, Bound<Rose>, listener::Id;
     Arngll in arngll by hear_packets: arngll::wire::Name, arngll::wire::ListenEvent, arngll::wire::Bound, listener::Id;
@@ -505,27 +505,52 @@ impl Service {
             .collect()
     }
 
-    fn ax25_answers(&self, name: &ax25::wire::Name, ports: Ports) -> Answers<ax25::wire::Name> {
+    fn bind_calls_only<P>(
+        &self,
+        contact: &Contact,
+        live: &mut Live,
+        name: <P as Binds>::Name,
+        asked: (Option<NonZeroUsize>, Option<Duration>),
+    ) -> Result<Bound<P>, Status>
+    where
+        P: Rung + Binds<Listener = Option<listener::Id>>,
+        Endpoint<P>: Descriptor,
+    {
+        let issued = self.0.clients.issue(contact.client())?;
+        Ok(self.put(live, issued, name, (Vec::new(), None), asked))
+    }
+
+    fn ax25_answers(
+        &self,
+        name: &ax25::wire::Name,
+        ports: Ports,
+    ) -> Option<Answers<ax25::wire::Name>> {
         match &name.role {
             ax25::wire::Role::Station { station, lists } => {
                 let names = self.ax25_names(&ports, *station, &ax25_lists(lists.as_ref()));
                 let takes = Takes::from(lists.as_ref());
-                Answers { name: name.clone(), address: pattern(*station), ports, takes, names }
+                let address = pattern(*station);
+                Some(Answers { name: name.clone(), address, ports, takes, names })
             }
             ax25::wire::Role::Digipeater(id) => {
                 let on = self.on_ports(&ports);
                 let names = on.into_iter().map(|port| Name::Digipeater { port, id: *id }).collect();
                 let address = Address::Digipeater(*id);
-                Answers { name: name.clone(), address, ports, takes: Takes::Rest, names }
+                Some(Answers { name: name.clone(), address, ports, takes: Takes::Rest, names })
             }
+            ax25::wire::Role::CallsOnly(_) => None,
         }
     }
 
-    fn bind_ax25(&self, contact: &Contact, bind: &Bind<Ax25>) -> Result<Bound<Ax25>, Status> {
+    fn bind_ax25(&self, contact: &Contact, bind: Bind<Ax25>) -> Result<Bound<Ax25>, Status> {
         let ports = self.ax25_ports(&bind.name)?;
         let answers = self.ax25_answers(&bind.name, ports);
         let asked = (backlog(bind.backlog), bind.answer_time);
-        Ok(self.answer_on(contact, &mut self.live(), answers, asked)?.0)
+        let mut live = self.live();
+        match answers {
+            Some(answers) => Ok(self.answer_on(contact, &mut live, answers, asked)?.0),
+            None => self.bind_calls_only(contact, &mut live, bind.name, asked),
+        }
     }
 
     fn alias_taken(&self, live: &Live, advertisement: Option<&Advertisement>) -> bool {
@@ -549,10 +574,7 @@ impl Service {
             NetromBinding::Datagrams(node, families) => {
                 self.bind_datagrams(contact, &mut live, (node, &families), name, asked)
             }
-            NetromBinding::CallsOnly => {
-                let issued = self.0.clients.issue(contact.client())?;
-                Ok(self.put(&mut live, issued, name, (Vec::new(), None), asked))
-            }
+            NetromBinding::CallsOnly => self.bind_calls_only(contact, &mut live, name, asked),
         }
     }
 
@@ -926,7 +948,7 @@ where
 {
     let open = P::endpoints(live).get_mut(number)?;
     let listener = open.listener.into().ok_or_else(|| {
-        Malformed::new("endpoint", "an endpoint that names no address hears no calls")
+        Malformed::new("endpoint", "an endpoint that only places calls hears none")
     })?;
     Ok((open, listener))
 }
@@ -976,7 +998,7 @@ impl Packet for Service {
         let asked = request.into_inner().protocol.ok_or_else(|| Malformed::absent("protocol"))?;
         let granted = match asked {
             Asked::Ax25(bind) => {
-                Granted::Ax25(self.bind_ax25(&contact, &within(bind, "ax25")?)?.into())
+                Granted::Ax25(self.bind_ax25(&contact, within(bind, "ax25")?)?.into())
             }
             Asked::Netrom(bind) => {
                 Granted::Netrom(self.bind_netrom(&contact, within(bind, "netrom")?)?.into())

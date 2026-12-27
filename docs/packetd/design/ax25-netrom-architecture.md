@@ -4324,8 +4324,11 @@ names.  An alias is withdrawn when the last endpoint that names it
 closes or goes with its client's registration; while another remains,
 the alias has the quality the latest of them gave it.  An alias that the
 identity gives the node is told to the router for no endpoint.  An
-endpoint with no address (`netrom::Name::CallsOnly`) has no listener and
-holds no name.  Closing an endpoint leaves the circuits it took up.  A
+endpoint with no address (`netrom::Name::CallsOnly`) only places calls,
+so it has no listener and holds no name.  AX.25 has the same kind of
+endpoint (`ax25::wire::Role::CallsOnly`), and both are bound by
+`Service::bind_calls_only`.  The AX.25 one does name an address, since
+that is where its calls come from.  Closing an endpoint leaves the circuits it took up.  A
 circuit is placed for the user that `Connect` names, and comes from the
 endpoint's address, or from the node's address if the endpoint names no
 whole address.  The user goes into the CONNECT REQUEST and is compared
@@ -6973,6 +6976,12 @@ endpoint leaves it open, and for ROSE an X.121 address and a callsign.
 An address belongs to the client whose endpoint is the most specific for
 it, so while one client holds `KZ2X` with any SSID and another has bound
 `KZ2X-7`, a call the first places as `KZ2X-7` is refused with `IN_USE`.
+An AX.25 endpoint that only places calls holds no address, so any number
+of clients may call from one address through such endpoints, also while
+another client answers there.  Its calls name no PID, because a listed
+PID belongs to the client that holds it.  A second link between the same
+two stations on a port still fails with `ALREADY_LINKED`, whoever asks
+for it.
 An AX.25 call that names a port must name one its endpoint is bound on,
 and one that names none is routed as though the station had no other
 ports; the loopback is open to every endpoint.  A ROSE endpoint may be

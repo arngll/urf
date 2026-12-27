@@ -50,7 +50,8 @@ impl Dials for Ax25 {
     fn source(name: &ax25::wire::Name, dial: &ax25::wire::Dial) -> Result<station::Id, Malformed> {
         match (&name.role, &dial.behalf, dial.ssid) {
             (ax25::wire::Role::Station { station, .. }, None, ssid) => whole(*station, ssid),
-            (ax25::wire::Role::Station { .. }, Some(_), _) => {
+            (ax25::wire::Role::CallsOnly(id), None, ssid) => whole((*id).into(), ssid),
+            (ax25::wire::Role::Station { .. } | ax25::wire::Role::CallsOnly(_), Some(_), _) => {
                 Err(Malformed::new("dial.source", "the endpoint is not a digipeater"))
             }
             (ax25::wire::Role::Digipeater(_), None, _) => Err(Malformed::new(

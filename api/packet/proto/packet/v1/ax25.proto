@@ -93,6 +93,7 @@ message Name {
   repeated uint32 pids = 3;
   repeated Address peers = 4;
   bool digipeater = 5;             // DG1: the station is a whole address, with no pids or peers
+  bool calls_only = 6;
 }
 
 message Dial {

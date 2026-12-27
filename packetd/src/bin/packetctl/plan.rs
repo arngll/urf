@@ -139,6 +139,7 @@ fn ax25_name(role: &ax25::wire::Role) -> String {
     match role {
         ax25::wire::Role::Station { station, .. } => station.to_string(),
         ax25::wire::Role::Digipeater(id) => format!("{id} digipeater"),
+        ax25::wire::Role::CallsOnly(id) => id.to_string(),
     }
 }
 

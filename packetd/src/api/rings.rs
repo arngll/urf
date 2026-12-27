@@ -461,7 +461,7 @@ impl Rings for Ax25 {
         let lists = Lists::Pid(pid_given(settings)?.into());
         let station = match endpoint.role {
             ax25::wire::Role::Station { .. } => caller.local,
-            ax25::wire::Role::Digipeater(id) => id,
+            ax25::wire::Role::Digipeater(id) | ax25::wire::Role::CallsOnly(id) => id,
         };
         Some(Name::Ax25 { port: port(&caller.link.port)?, station: station.into(), lists })
     }
@@ -491,7 +491,7 @@ impl Rings for Ax25 {
         }
         match endpoint.role {
             ax25::wire::Role::Digipeater(_) => Carries::Digipeated,
-            ax25::wire::Role::Station { .. } => {
+            ax25::wire::Role::Station { .. } | ax25::wire::Role::CallsOnly(_) => {
                 let port = switch.port_named(caller.link.port.as_ref()).unwrap_or(port::LOCAL);
                 switch.every_pid_of(&LinkKey { port, remote: caller.remote, local: caller.local })
             }
