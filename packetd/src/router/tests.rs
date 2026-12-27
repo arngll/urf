@@ -3132,3 +3132,20 @@ fn a_node_that_a_broadcast_says_is_now_below_the_minimum_is_sent_no_more_frames(
     hears_a_broadcast(&mut router, from, &[("W1AW", 12)]);
     assert!(!goes_by(&mut router, "W1AW", &to_it));
 }
+
+#[test]
+fn a_frame_a_neighbor_passed_on_does_not_make_it_a_better_way_than_its_broadcast_said() {
+    let (mut router, small, _large, _frames) = test_router();
+    let better = Via { id: id("VK2BBB"), port: small };
+    let worse = Via { id: id("VK2CCC"), port: small };
+    let (to_better, link) = session::attach();
+    router.links.adopt(link_to(better), link);
+    hears_a_broadcast(&mut router, better, &[("W1AW", 150)]);
+    hears_a_broadcast(&mut router, worse, &[("W1AW", 100)]);
+    assert!(goes_by(&mut router, "W1AW", &to_better));
+
+    let network = NetworkHeader::new(id("W1AW").into(), id("VK2BBB").into(), 6);
+    let header = TransportHeader::new(5, 9, 0, 0, Opcode::Information);
+    hears(&mut router, worse, Frame::new(network, &header, b"73").encode(), None);
+    assert!(goes_by(&mut router, "W1AW", &to_better));
+}

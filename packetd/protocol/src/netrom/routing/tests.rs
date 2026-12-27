@@ -938,6 +938,19 @@ fn a_frame_from_a_node_teaches_the_way_it_came() {
 }
 
 #[test]
+fn a_frame_renews_the_way_a_broadcast_taught_and_leaves_it_its_quality() {
+    let mut t = table();
+    let from = via("VK2RZA", 1);
+    t.heard_nodes(from, port_at(200), &nodes(vec![entry("W1AW", "W7XYZ", 128)]));
+    assert_eq!(qualities(&t, "W1AW"), vec![(from, 100)]);
+    t.age();
+    assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, count(5));
+    t.learn(id("W1AW"), from, port_at(200));
+    assert_eq!(qualities(&t, "W1AW"), vec![(from, 100)]);
+    assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, count(6));
+}
+
+#[test]
 fn a_same_port_route_at_quality_one_is_still_advertised_at_one() {
     let mut t = Table::new(Params { min_quality: 1, ..params() });
     t.heard_nodes(via("VK2RZA", 1), port_at(1), &nodes(vec![]));
