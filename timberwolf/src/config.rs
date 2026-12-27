@@ -1027,7 +1027,7 @@ channel "vhf" {{
         ))
     }
 
-    fn only_psk(channel: ChannelConfig) -> PskConfig {
+    fn only_psk(channel: &ChannelConfig) -> PskConfig {
         match channel.modulations.as_slice() {
             [ModulationConfig::Qpsk(psk)] => psk.clone(),
             other => panic!("expected one Qpsk, got {other:?}"),
@@ -1037,7 +1037,7 @@ channel "vhf" {{
     #[test]
     fn a_psk_symbol_is_a_whole_number_of_samples_from_3_to_40() {
         for rate in [16000.0, 1600.0, 1200.0] {
-            let psk = only_psk(qpsk(&format!("symbol-rate {rate}")).unwrap());
+            let psk = only_psk(&qpsk(&format!("symbol-rate {rate}")).unwrap());
             assert_eq!(psk.symbol_rate, rate);
         }
         for refused in ["0", "-1600", "62500", "24000", "7000", "1800", "1000"] {
@@ -1054,7 +1054,7 @@ channel "vhf" {{
     #[test]
     fn an_rrc_roll_off_is_from_a_tenth_to_one() {
         for alpha in [0.1, 1.0] {
-            let psk = only_psk(qpsk(&format!("symbol-rate 1600\nrrc-alpha {alpha:?}")).unwrap());
+            let psk = only_psk(&qpsk(&format!("symbol-rate 1600\nrrc-alpha {alpha:?}")).unwrap());
             assert_eq!(psk.rrc_alpha, alpha);
         }
         for refused in ["0", "0.09", "1.01", "-0.25"] {
@@ -1071,7 +1071,7 @@ channel "vhf" {{
     fn a_carrier_leaves_room_for_the_signal_above_0_and_below_half_the_sample_rate() {
         for carrier_hz in [1000.0, 1700.0, 23000.0] {
             let settings = format!("symbol-rate 1600\nbaseband \"carrier\" {carrier_hz}");
-            let psk = only_psk(qpsk(&settings).unwrap());
+            let psk = only_psk(&qpsk(&settings).unwrap());
             assert_eq!(psk.baseband, IqMode::Carrier { carrier_hz });
         }
         for refused in ["-1700", "0", "999", "23001"] {
