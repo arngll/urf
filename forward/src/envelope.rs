@@ -88,6 +88,7 @@ pub(crate) fn decode(payload: &[u8]) -> Result<Delivery, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bstr::ByteSlice;
     use urf_mail::message::testing::{originator, station};
 
     fn entry(body: &[u8]) -> TxEntry {
@@ -152,6 +153,32 @@ mod tests {
     }
 
     #[test]
+    fn a_bid_goes_with_a_character_for_each_octet_whatever_the_octet() {
+        for (bid, written) in [
+            (&b"12345_M\xDCLLER"[..], "12345_M\u{dc}LLER"),
+            ("\u{c9}_1".as_bytes(), "\u{c3}\u{89}_1"),
+        ] {
+            let bid = message::Bid::new(bid).unwrap();
+            let mut sent = entry(b"Hello");
+            sent.proposal.header.bid = bid.clone();
+            let payload = format!(
+                "{{\"msg_type\":\"P\",\"from\":\"N7LEM\",\"to\":\"VK2DOT\",\"at\":\"NOAM\",\
+                 \"bid\":\"{written}\",\"subject\":\"Test message\",\"length\":5,\"files\":[]}}\0Hello"
+            );
+            assert_eq!(encode(&sent).as_bstr(), payload.as_bytes().as_bstr());
+            let received = Delivery { bid: Some(bid), ..delivery(b"Hello") };
+            assert_eq!(decode(payload.as_bytes()), Ok(received));
+        }
+    }
+
+    #[test]
+    fn an_envelope_with_a_character_in_its_bid_that_is_no_octet_is_refused() {
+        let header = r#"{"msg_type":"P","from":"N7LEM","to":"VK2DOT","at":"","bid":"1_\u0100","subject":"Hi","length":0,"files":[]}"#;
+        let refused = received(header, b"").unwrap_err().to_string();
+        assert!(refused.starts_with("envelope: \"1_\u{100}\" is not a BID"), "{refused}");
+    }
+
+    #[test]
     fn an_empty_body_decodes_as_empty() {
         assert_eq!(decode(&encode(&entry(b""))), Ok(delivery(b"")));
     }
@@ -191,7 +218,7 @@ mod tests {
         let header = r#"{"msg_type":"P","from":"N7LEM","to":"VK2DOT","at":"","bid":"","subject":"Hi","length":0,"files":[]}"#;
         assert_eq!(
             received(header, b""),
-            Err(Error::Header(r#""" is not a word at line 1 column 99"#.into()))
+            Err(Error::Header(r#""" is not a BID at line 1 column 99"#.into()))
         );
     }
 
@@ -274,7 +301,8 @@ mod tests {
                 any::<String>()
                     .prop_filter_map("an addressee", |text| message::Recipient::new(&text)),
                 proptest::option::of("[^\\s]+"),
-                "[^\\s]{1,3}|[!-~]{1,12}".prop_filter_map("a BID", |bid| message::Bid::new(&bid)),
+                vec(prop_oneof![b'!'..=b'~', 0x80..=0xFFu8], 1..=12)
+                    .prop_map(|bid| message::Bid::new(bid).unwrap()),
             )
                 .prop_map(|(msg_type, from, to, at, bid)| proposal::Header {
                     msg_type,
