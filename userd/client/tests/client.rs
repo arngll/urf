@@ -112,6 +112,26 @@ async fn a_disabled_user_and_a_name_that_is_no_callsign_count_as_wrong_passwords
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_login_that_succeeds_ends_the_count_of_failed_ones() {
+    let auth = served().client.auth;
+    auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+    let mut login = PasswordLogin::new(auth, "TEST");
+    let start = tokio::time::Instant::now();
+    let refused = Checked::Refused(ControlFlow::Continue(()));
+    for _ in 0..4 {
+        assert_eq!(login.check(&who("K1ABC"), "wrong").await, refused);
+    }
+    assert_eq!(start.elapsed(), Duration::from_secs(5));
+    assert_eq!(login.check(&who("K1ABC"), "hunter2").await, Checked::LoggedIn(Login::default()));
+    for _ in 0..3 {
+        assert_eq!(login.check(&who("K1ABC"), "wrong").await, refused);
+    }
+    assert_eq!(start.elapsed(), Duration::from_secs(5));
+    assert_eq!(login.check(&who("K1ABC"), "wrong").await, refused);
+    assert_eq!(start.elapsed(), Duration::from_secs(10));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_login_that_userd_does_not_answer_is_not_counted_as_a_failed_one() {
     let (client, _asked) = client_withholding(&["LogIn"]);
     let mut login = PasswordLogin::new(client.auth, "TEST");
