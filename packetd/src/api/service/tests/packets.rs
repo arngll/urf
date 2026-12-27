@@ -11,6 +11,7 @@ use urf::packet::link::Reception;
 use urf_protocol::ax25::{PollFinal, Seq, SupervisoryKind};
 
 use super::*;
+use crate::busy::Report;
 
 type Sent = v1::send_pkt_reply::Protocol;
 
@@ -464,6 +465,76 @@ async fn an_arngll_message_to_a_station_is_sent_until_acknowledged_or_given_up()
     };
     let (sent, ()) = tokio::join!(asked, silent);
     assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: false, tries: 4 }));
+}
+
+fn hears_an_ack_of(station: &Station, sent: &port::Leaving) {
+    let (info, _) = FrameInfo::parse(sent).unwrap();
+    let ack = relay::generate_ack(&info, sent).unwrap();
+    station.switch.route_frame(VHF, &ack.to_vec(&[]));
+}
+
+#[tokio::test]
+async fn an_acknowledgment_is_waited_for_as_much_longer_as_the_channel_was_busy_meanwhile() {
+    let mut station = station();
+    let mut acks = std::mem::replace(&mut station.acks, mpsc::unbounded_channel().1);
+    let client = station.registered().await;
+    let mac = station.switch.mac(VHF).unwrap();
+    let asked = station.sends_arngll(&client, message(to_station("N7LEM")));
+    let answered = async {
+        let (waits, fire) = acks.recv().await.unwrap();
+        assert_eq!(waits, Duration::from_secs(3));
+        let sent_at = Instant::now();
+        for (report, after) in [
+            (Report::Sending(true), 0),
+            (Report::Carrier(true), 1),
+            (Report::Sending(false), 2),
+            (Report::Carrier(false), 5),
+        ] {
+            mac.hears_of_channel(report, sent_at + Duration::from_secs(after));
+        }
+        fire.send(()).unwrap();
+
+        let (waits, fire) = acks.recv().await.unwrap();
+        assert_eq!(waits, Duration::from_secs(5));
+        assert_eq!(station.vhf.try_iter().count(), 1);
+        fire.send(()).unwrap();
+
+        let (waits, _fire) = acks.recv().await.unwrap();
+        assert_eq!(waits, Duration::from_secs(3));
+        hears_an_ack_of(&station, &station.vhf.try_recv().unwrap());
+    };
+    let (sent, ()) = tokio::join!(asked, answered);
+    assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: true, tries: 2 }));
+}
+
+#[tokio::test]
+async fn an_arngll_message_is_not_sent_again_while_the_channel_is_busy() {
+    let mut station = station();
+    let mut acks = std::mem::replace(&mut station.acks, mpsc::unbounded_channel().1);
+    let client = station.registered().await;
+    let mac = station.switch.mac(VHF).unwrap();
+    let asked = station.sends_arngll(&client, message(to_station("N7LEM")));
+    let answered = async {
+        let (_, fire) = acks.recv().await.unwrap();
+        let second = Duration::from_secs(1);
+        let busy_since = Instant::now();
+        mac.hears_of_channel(Report::Sending(true), busy_since.checked_sub(second).unwrap());
+        fire.send(()).unwrap();
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert!(acks.try_recv().is_err());
+        let sent = station.vhf.try_recv().unwrap();
+        assert_eq!(station.vhf.try_iter().count(), 0);
+
+        mac.hears_of_channel(Report::Sending(false), Instant::now());
+        let (waits, _fire) = acks.recv().await.unwrap();
+        assert!(waits >= second, "{waits:?}");
+        assert_eq!(station.vhf.try_iter().count(), 0);
+        hears_an_ack_of(&station, &sent);
+    };
+    let (sent, ()) = tokio::join!(asked, answered);
+    assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: true, tries: 1 }));
 }
 
 fn under(protocol: u32, payload: &'static [u8]) -> arngll::wire::Send {
