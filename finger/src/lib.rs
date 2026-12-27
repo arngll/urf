@@ -192,18 +192,36 @@ mod tests {
     use urf::station::testing::who;
     use userd_client::sessions::Opening;
 
-    async fn asked(sessions: Sessions, query: &str) -> String {
+    async fn asked(sessions: Sessions, query: impl AsRef<[u8]>) -> BString {
         let state = State {
             node_id: "W1AW".parse::<station::Id>().unwrap(),
             sessions,
             profiles: userd::test_util::served().client.profiles,
         };
         let (mut client, server) = tokio::io::duplex(1024);
-        client.write_all(query.as_bytes()).await.unwrap();
+        client.write_all(query.as_ref()).await.unwrap();
         serve(server, SocketAddr::from(([127, 0, 0, 1], 79)), &state).await.unwrap();
-        let mut answer = String::new();
-        client.read_to_string(&mut answer).await.unwrap();
-        answer
+        let mut answer = Vec::new();
+        client.read_to_end(&mut answer).await.unwrap();
+        answer.into()
+    }
+
+    #[tokio::test]
+    async fn a_query_that_is_no_callsign_is_answered_with_its_octets() {
+        for (query, answer) in [
+            (&b"JOHN.DOE\r\n"[..], &b"JOHN.DOE: not a callsign.\r\n"[..]),
+            (b"M\xDCLLER\r\n", b"M\xDCLLER: not a callsign.\r\n"),
+            (b"/W Ren\xE9\r\n", b"/W Ren\xE9: not a callsign.\r\n"),
+        ] {
+            let answered = asked(userd::test_util::sessions(), query).await;
+            assert_eq!(answered, answer, "{}", query.escape_ascii());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_query_longer_than_256_octets_is_too_long() {
+        let query = [&[b'A'; 257][..], b"\r\n"].concat();
+        assert_eq!(asked(userd::test_util::sessions(), query).await, "Query too long.\r\n");
     }
 
     #[tokio::test]
@@ -256,21 +274,22 @@ mod tests {
 
     #[test]
     fn parse_empty_query() {
-        assert_eq!(parse_query(""), Ok(Query::ListUsers));
-        assert_eq!(parse_query("\r\n"), Ok(Query::ListUsers));
-        assert_eq!(parse_query("  \t  "), Ok(Query::ListUsers));
+        assert_eq!(parse_query(b""), Some(Query::ListUsers));
+        assert_eq!(parse_query(b"\r\n"), Some(Query::ListUsers));
+        assert_eq!(parse_query(b"  \t  "), Some(Query::ListUsers));
     }
 
     #[test]
     fn parse_callsign_query() {
-        assert_eq!(parse_query("G8BPQ\r\n"), Ok(Query::User(who("G8BPQ"))));
-        assert_eq!(parse_query("  g8bpq  "), Ok(Query::User(who("G8BPQ"))));
-        assert!(parse_query("not a call").is_err());
+        assert_eq!(parse_query(b"G8BPQ\r\n"), Some(Query::User(who("G8BPQ"))));
+        assert_eq!(parse_query(b"  g8bpq  "), Some(Query::User(who("G8BPQ"))));
+        assert_eq!(parse_query(b"not a call"), None);
+        assert_eq!(parse_query(b"M\xDCLLER"), None);
     }
 
     #[test]
     fn parse_verbose_flag() {
-        assert_eq!(parse_query("/W G8BPQ\r\n"), Ok(Query::User(who("G8BPQ"))));
+        assert_eq!(parse_query(b"/W G8BPQ\r\n"), Some(Query::User(who("G8BPQ"))));
     }
 
     #[test]
