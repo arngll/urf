@@ -159,8 +159,9 @@ fn ptt_for(ch: &config::ChannelConfig) -> Result<Box<dyn ptt::Ptt>> {
                     .with_context(|| format!("channel '{}': {line} PTT", ch.id))?,
             )
         }
-        config::PttConfig::Gpio(pin) => Box::new(
-            ptt::GpioPtt::new(*pin).with_context(|| format!("channel '{}': GPIO PTT", ch.id))?,
+        config::PttConfig::Gpio { chip, line } => Box::new(
+            ptt::GpioPtt::open(chip, *line)
+                .with_context(|| format!("channel '{}': GPIO PTT", ch.id))?,
         ),
     })
 }

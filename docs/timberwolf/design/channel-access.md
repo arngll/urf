@@ -482,8 +482,24 @@ The failure is logged once as an error and the recovery once, both with
 the channel and the port, however many transmissions were refused in
 between.  The port counts as recovered once it has keyed the radio.
 
-A GPIO pin is not opened again.  If it fails to unkey, the radio may still
-be keyed, so PTT stays reported on and carrier detect stays muted.
+## When PTT is a GPIO line
+
+The configuration names a GPIO line by the character device of its chip and the
+line's number on that chip, as in `gpio "/dev/gpiochip0" 17`.  timberwolf asks
+for the line as an output that is low, so taking the line does not key the
+radio.  A line belongs to the descriptor through which it was requested.
+`GpioPtt` lowers the line before it closes that descriptor, and the kernel takes
+the line back when timberwolf is killed.
+
+What level the line then has is up to the chip and the board, not to timberwolf:
+a chip may turn the line into an input, or leave it as it was.  The interface
+should therefore have a resistor that holds the line at the unkeyed level when
+nothing drives it, and the operator should check, with a dummy load, that the
+radio unkeys when timberwolf is killed while it transmits.
+
+A GPIO line is not opened again.  If it fails to unkey, the radio may still
+be keyed, so PTT stays reported on and carrier detect stays muted until the key
+timer ends timberwolf.
 
 ## Stopping
 
@@ -530,12 +546,12 @@ again only when it ends.  A panic in any of these threads therefore ends
 timberwolf with a failure status.
 
 The radio must be unkeyed first.  Linux lowers RTS and DTR when the process
-ends, but a GPIO pin stays as it was, so timberwolf cannot leave this to the
-kernel.  If a channel's TX thread is the one that panics while the radio is
-keyed, `PttGuard` unkeys as the panic unwinds the thread.  A panic does not
-stop the key timers, which run until the process ends.  The TX threads of the
-other channels know nothing of the panic, and unkey when their transmissions
-end.
+ends, but the level of a GPIO line is then up to its chip, so timberwolf does
+not leave this to the kernel.  If a channel's TX thread is the one that panics
+while the radio is keyed, `PttGuard` unkeys as the panic unwinds the thread.  A
+panic does not stop the key timers, which run until the process ends.  The TX
+threads of the other channels know nothing of the panic, and unkey when their
+transmissions end.
 
 Ending the process is up to `main`, which also ends it when a sound card is
 lost.  Every channel thread is started by `spawn`, in
@@ -548,7 +564,7 @@ stop also makes the exit a failure, as does a listener that fails or panics.
 
 This depends on panics that unwind.  With `panic = "abort"` in the Cargo
 profile the process would end at once, with a failure status, but no
-`PttGuard` would run: a channel keyed through GPIO would stay keyed, and the
+`PttGuard` would run: a channel keyed through GPIO could stay keyed, and the
 transmissions of all the others would be cut off.
 
 The stop lets frames that are already queued go out for up to

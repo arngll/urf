@@ -57,6 +57,6 @@ fn ptt(ptt: &PttConfig) -> String {
         PttConfig::Serial { line: SerialLine::Dtr, path } => {
             format!("serial-dtr {}", path.display())
         }
-        PttConfig::Gpio(pin) => format!("gpio {pin}"),
+        PttConfig::Gpio { chip, line } => format!("gpio {} {line}", chip.display()),
     }
 }

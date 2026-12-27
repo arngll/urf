@@ -11,7 +11,7 @@ twmodem = { path = "modem" }
 twl2 = { path = "l2" }
 modem-api.workspace = true
 
-linux-embedded-hal = "0.5"
+linux-embedded-hal = { version = "0.5", default-features = false, features = ["gpio_cdev"] }
 embedded-hal = "1"
 crossbeam-channel = "0.5"
 

@@ -132,8 +132,8 @@ pub enum PttConfig {
     NoOp,
     /// Assert RTS or DTR on a serial port.
     Serial { line: SerialLine, path: PathBuf },
-    /// Assert a GPIO pin (Linux sysfs).
-    Gpio(u32),
+    /// Assert a GPIO pin (Linux character device).
+    Gpio { chip: PathBuf, line: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
@@ -656,12 +656,16 @@ fn parse_ptt(channel_children: &KdlDocument) -> Result<PttConfig> {
         "serial-rts" => serial_ptt(child, "serial-rts", SerialLine::Rts),
         "serial-dtr" => serial_ptt(child, "serial-dtr", SerialLine::Dtr),
         "gpio" => {
-            let pin = child
+            let chip = child
                 .get(0)
+                .and_then(|v| v.as_string())
+                .context("'gpio' requires the path of a GPIO chip")?;
+            let line = child
+                .get(1)
                 .and_then(|v| v.as_integer())
-                .context("'gpio' requires a pin number")?;
-            let pin = u32::try_from(pin).context("GPIO pin out of range")?;
-            Ok(PttConfig::Gpio(pin))
+                .context("'gpio' requires the number of a line on the chip")?;
+            let line = u32::try_from(line).context("GPIO line out of range")?;
+            Ok(PttConfig::Gpio { chip: PathBuf::from(chip), line })
         }
         other => bail!("unknown PTT type: '{}'", other),
     }

@@ -53,7 +53,7 @@ static PTT: Section = Section {
         with("noop", Type::Value, values(0)),
         key("serial-rts", Type::Value),
         key("serial-dtr", Type::Value),
-        key("gpio", Type::Value),
+        with("gpio", Type::Value, values(2)),
     ],
 };
 

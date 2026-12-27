@@ -408,12 +408,12 @@ fn the_loss_and_the_return_of_a_port_are_each_logged_once() {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Level {
+enum PinLevel {
     High,
     Low,
 }
 
-struct Pin(Arc<Mutex<Vec<Level>>>);
+struct Pin(Arc<Mutex<Vec<PinLevel>>>);
 
 impl embedded_hal::digital::ErrorType for Pin {
     type Error = std::convert::Infallible;
@@ -421,12 +421,12 @@ impl embedded_hal::digital::ErrorType for Pin {
 
 impl OutputPin for Pin {
     fn set_high(&mut self) -> Result<(), Self::Error> {
-        self.0.lock().unwrap().push(Level::High);
+        self.0.lock().unwrap().push(PinLevel::High);
         Ok(())
     }
 
     fn set_low(&mut self) -> Result<(), Self::Error> {
-        self.0.lock().unwrap().push(Level::Low);
+        self.0.lock().unwrap().push(PinLevel::Low);
         Ok(())
     }
 }
@@ -437,7 +437,7 @@ fn a_gpio_line_is_high_while_keyed_and_low_after() {
     let mut ptt = GpioPtt { pin: Pin(levels.clone()) };
     ptt.key().unwrap();
     ptt.unkey().unwrap();
-    assert_eq!(*levels.lock().unwrap(), [Level::High, Level::Low]);
+    assert_eq!(*levels.lock().unwrap(), [PinLevel::High, PinLevel::Low]);
 }
 
 #[test]
@@ -446,7 +446,7 @@ fn a_gpio_line_dropped_while_keyed_is_lowered() {
     let mut ptt = GpioPtt { pin: Pin(levels.clone()) };
     ptt.key().unwrap();
     drop(ptt);
-    assert_eq!(*levels.lock().unwrap(), [Level::High, Level::Low]);
+    assert_eq!(*levels.lock().unwrap(), [PinLevel::High, PinLevel::Low]);
 }
 
 #[test]

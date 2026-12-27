@@ -11,7 +11,10 @@ use std::os::fd::{IntoRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
+use embedded_hal::digital::OutputPin;
 use libc::c_int;
+use linux_embedded_hal::CdevPin;
+use linux_embedded_hal::gpio_cdev::{Chip, LineRequestFlags};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock};
 use rustix::ioctl::{Opcode, Setter, ioctl};
 use rustix::termios::{
@@ -288,35 +291,40 @@ impl SerialPort for SerialLinePtt {
 }
 
 /// GPIO PTT: asserts a GPIO output pin through embedded-hal's OutputPin,
-/// using the Linux sysfs pin from `linux-embedded-hal`.
-pub struct GpioPtt {
-    pin: linux_embedded_hal::SysfsPin,
+/// using the Linux character device pin from `linux-embedded-hal`.
+pub(crate) struct GpioPtt<P: OutputPin> {
+    pin: P,
 }
 
-impl GpioPtt {
-    pub fn new(pin_num: u32) -> Result<Self> {
-        use embedded_hal::digital::OutputPin;
-        use linux_embedded_hal::SysfsPin;
-
-        let mut pin = SysfsPin::new(u64::from(pin_num));
-        pin.export().with_context(|| format!("exporting GPIO pin {}", pin_num))?;
-        pin.set_direction(linux_embedded_hal::sysfs_gpio::Direction::Out)
-            .with_context(|| format!("setting GPIO {} direction", pin_num))?;
-        // Start low (unkeyed).
-        pin.set_low().map_err(|e| anyhow::anyhow!("GPIO {} set low: {}", pin_num, e))?;
+impl GpioPtt<CdevPin> {
+    pub(crate) fn open(chip: &Path, line: u32) -> Result<Self> {
+        let pin = Chip::new(chip)
+            .and_then(|mut chip| chip.get_line(line))
+            .and_then(|line| line.request(LineRequestFlags::OUTPUT, 0, "timberwolf PTT"))
+            .and_then(CdevPin::new)
+            .map_err(|e| {
+                anyhow::anyhow!("taking line {line} of GPIO chip {}: {e}", chip.display())
+            })?;
         Ok(Self { pin })
     }
 }
 
-impl Ptt for GpioPtt {
+impl<P> Ptt for GpioPtt<P>
+where
+    P: OutputPin<Error: std::fmt::Display> + Send + 'static,
+{
     fn key(&mut self) -> Result<()> {
-        use embedded_hal::digital::OutputPin;
         self.pin.set_high().map_err(|e| anyhow::anyhow!("GPIO key: {}", e))
     }
 
     fn unkey(&mut self) -> Result<()> {
-        use embedded_hal::digital::OutputPin;
         self.pin.set_low().map_err(|e| anyhow::anyhow!("GPIO unkey: {}", e))
+    }
+}
+
+impl<P: OutputPin> Drop for GpioPtt<P> {
+    fn drop(&mut self) {
+        let _ = self.pin.set_low();
     }
 }
 

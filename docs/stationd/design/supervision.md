@@ -340,7 +340,8 @@ Last, stationd ends what is left, from the callers inward:
    within a fraction of a second if it has nothing to send, so the longer
    limit delays the station only when there is something to wait for.  A
    modem that is killed while it transmits cuts its frame off, and one
-   that keys the radio with a GPIO pin leaves it keyed.
+   that keys the radio with a GPIO line may leave it keyed, depending on
+   what the GPIO chip does with a line that nothing holds.
 
 No step can keep the station from stopping.  Each request has a limit on
 how long its answer may take, and a program that is not running, or does
