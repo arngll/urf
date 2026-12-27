@@ -192,11 +192,12 @@ pub enum Opened {
 }
 
 impl Opened {
-    pub fn watched(&self) -> std::io::Result<Watch> {
-        match self {
+    pub fn into_watched(self) -> std::io::Result<(Connection, impl Future<Output = ()> + Send)> {
+        let watch = match &self {
             Self::Plain { stream, upgrade: _ } => Watch::of(stream),
             Self::Secured(stream) => Watch::of(stream.get_ref().0),
-        }
+        }?;
+        Ok((self.into_connection(), async move { watch.hung_up().await }))
     }
 
     pub fn into_connection(self) -> Connection {

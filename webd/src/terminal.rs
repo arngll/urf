@@ -11,17 +11,19 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{ConnectInfo, State};
 use axum::response::IntoResponse;
 use axum::routing::get;
+use axum::{Extension, Router};
 use maud::{Html, html};
 
 use stationd_session::session::{self, Caller, Server};
 use stationd_session::tty::Terminal;
+use urf::hangup::Watch;
 use urf::station;
 use urf::transport::{Address, Protocol};
 use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
@@ -81,10 +83,12 @@ async fn handle_terminal_ws(
     auth: SysopAuth,
     ws: WebSocketUpgrade,
     ConnectInfo(arrived): ConnectInfo<Arrived>,
+    Extension(watch): Extension<Arc<Watch>>,
     State(state): State<HttpState>,
 ) -> impl IntoResponse {
     ws.on_upgrade(move |socket| {
-        run_terminal_session(socket, state.node, auth.operator, arrived.remote)
+        let hung_up = async move { watch.hung_up().await };
+        run_terminal_session(socket, hung_up, state.node, auth.operator, arrived.remote)
     })
 }
 
@@ -93,6 +97,7 @@ async fn handle_terminal_ws(
 /// Bridges the socket to one end of a circuit until either side closes.
 async fn run_terminal_session(
     socket: axum::extract::ws::WebSocket,
+    hung_up: impl Future<Output = ()>,
     node: Node,
     operator: station::Callsign,
     browser: SocketAddr,
@@ -101,7 +106,7 @@ async fn run_terminal_session(
     let (ours, theirs) = urf::circuit::pair(CIRCUIT_QUEUE);
     let running =
         node.server.run(session::node(&node.ubbnode), sysop(operator, browser), TERMINAL, theirs);
-    tokio::join!(running, super::ws_io::ws_bridge(socket, ours));
+    tokio::join!(running, super::ws_io::ws_bridge(socket, ours, hung_up));
     log::info!("WS terminal: session closed");
 }
 

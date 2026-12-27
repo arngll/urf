@@ -4,8 +4,7 @@ use anyhow::Context as _;
 
 use tokio::sync::broadcast;
 
-use internet_utils::handler::{Given, Handler};
-use internet_utils::serve::Connection;
+use internet_utils::handler::{Given, Handler, Opened};
 use internet_utils::services;
 use urf::packetd::Protocol;
 use urf::stationd::lookup::{Lookup, Service};
@@ -38,10 +37,11 @@ async fn packetd(lookup: &Lookup) -> Protocol {
     })
 }
 
-async fn converse(client: Connection, given: Given, lookup: Lookup) -> anyhow::Result<()> {
+async fn converse(opened: Opened, given: Given, lookup: Lookup) -> anyhow::Result<()> {
+    let (client, hung_up) = opened.into_watched()?;
     match Station::found(&given, &lookup).await {
         Ok(Station { auth, packet, bbs }) => {
-            urf_relay::serve(client, given.remote, &auth, &packet, bbs.as_ref()).await?;
+            urf_relay::serve(client, hung_up, given.remote, &auth, &packet, bbs.as_ref()).await?;
         }
         Err(why) => log::error!("Relay {}: hanging up: {why:#}", given.remote),
     }
@@ -54,6 +54,6 @@ async fn main() -> anyhow::Result<()> {
         Handler::started().await.context("relay serves one connection, as stationd starts it")?;
     let given = handler.given.clone();
     let lookup = handler.station.lookup();
-    handler.serve(|opened| converse(opened.into_connection(), given, lookup)).await;
+    handler.serve(|opened| converse(opened, given, lookup)).await;
     Ok(())
 }

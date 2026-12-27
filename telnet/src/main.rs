@@ -18,9 +18,7 @@ async fn main() -> anyhow::Result<()> {
     let answering = Answering::found(&given.config, given.remote, &lookup, stop.clone()).await?;
     handler
         .serve_until_stopped(|opened| async move {
-            let watch = opened.watched()?;
-            let hung_up = async move { watch.hung_up().await };
-            let connection = opened.into_connection();
+            let (connection, hung_up) = opened.into_watched()?;
             server::serve(connection, hung_up, &given, &settings, &answering, &stop).await
         })
         .await;

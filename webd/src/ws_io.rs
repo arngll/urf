@@ -12,16 +12,27 @@ use axum::extract::ws::{Message, Utf8Bytes, WebSocket};
 use bytes::Bytes;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
+use tokio_util::sync::CancellationToken;
 
-use urf::circuit::{Circuit, Reader, Received, Sender};
+use urf::circuit::{Circuit, Reader, Received, Sender, unless_long_gone};
 
-pub(crate) async fn ws_bridge(ws: WebSocket, circuit: Circuit) {
+pub(crate) async fn ws_bridge(ws: WebSocket, circuit: Circuit, hung_up: impl Future<Output = ()>) {
     let (ws_writer, ws_reader) = ws.split();
     let (sender, reader) = circuit.split();
-    tokio::select! {
-        () = send_output(reader, ws_writer, &sender) => {}
-        () = send_input(ws_reader, &sender) => {}
-    }
+    let unwritable = CancellationToken::new();
+    let gone = async {
+        tokio::select! {
+            () = hung_up => {}
+            () = unwritable.cancelled() => {}
+        }
+    };
+    let carrying = async {
+        tokio::select! {
+            () = send_output(reader, ws_writer, &sender, &unwritable) => {}
+            () = send_input(ws_reader, &sender) => {}
+        }
+    };
+    unless_long_gone(gone, carrying).await;
     sender.disconnect();
 }
 
@@ -29,17 +40,21 @@ async fn send_output(
     mut reader: Box<dyn Reader>,
     mut ws_writer: SplitSink<WebSocket, Message>,
     circuit: &Sender,
+    unwritable: &CancellationToken,
 ) {
     loop {
         let data = match reader.recv().await {
-            Received::Data(data) => data,
-            Received::Terminal(_) | Received::Reset(_) | Received::Lost(_) => continue,
+            Received::Data(data) if !unwritable.is_cancelled() => data,
+            Received::Data(_) | Received::Terminal(_) | Received::Reset(_) | Received::Lost(_) => {
+                continue;
+            }
             Received::Closed(_) => return,
         };
         let text = String::from_utf8_lossy(&data).into_owned();
         let write = ws_writer.send(Message::Text(text.into()));
         if !matches!(circuit.unless_given_up(write).await, Some(Ok(()))) {
-            return;
+            unwritable.cancel();
+            reader.refuse_flushes();
         }
     }
 }
@@ -106,7 +121,6 @@ mod tests {
     use tokio::sync::oneshot;
     use tokio::time::Instant;
     use tokio_tungstenite::tungstenite::Message as Sent;
-    use tokio_util::sync::CancellationToken;
     use urf::circuit::Close;
 
     use super::*;

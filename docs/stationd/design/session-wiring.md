@@ -200,13 +200,13 @@ that its caller has hung up a minute after the circuit's token is canceled.
 A caller may also hang up while the circuit is full of typing that the
 program has not read.  The relay then reads nothing from the caller, so it
 does not come to the end of what the caller sent, and the circuit is still
-open.  `telnet` and `ssh` therefore learn of the hangup by another way than
-reading, and the limit is the same: the program has a minute from the hangup
-to take what the caller typed.  If it does, the relay comes to the end and
-closes the circuit as usual.  If it does not, the relay is dropped, which
-closes the circuit, and what is left is discarded.  The minute covers all
-that is left and does not begin again with each write.  Both programs wrap
-their relay in `urf::circuit::unless_long_gone`, and
+open.  `telnet`, `ssh`, `webd` and the relay port therefore learn of the
+hangup by another way than reading, and the limit is the same: the program
+has a minute from the hangup to take what the caller typed.  If it does, the
+relay comes to the end and closes the circuit as usual.  If it does not, the
+relay is dropped, which closes the circuit, and what is left is discarded.
+The minute covers all that is left and does not begin again with each write.
+Each of the four wraps its relay in `urf::circuit::unless_long_gone`, and
 `Sender::unless_given_up` is the same function with the circuit's token as
 the hangup.
 
@@ -216,7 +216,7 @@ closes a channel.  Each channel has a token, which is canceled then or when
 the whole connection ends.  A client that has sent the end of its input but
 keeps the channel open has not hung up, since it may still be reading.
 
-`telnet` has only the connection, and `urf::hangup::Watch` watches it.  The
+The others have only the connection, and `urf::hangup::Watch` watches it.  The
 watch has a second descriptor for the socket, registered with tokio
 separately, and waits until the kernel reports that the other end will send
 no more.  It reads nothing, so the typing stays in the kernel until the
@@ -228,12 +228,22 @@ connection behind it, and the watch sees the hangup only when the connection
 is reset or a keepalive probe finds that nobody has it any more.
 
 A program often writes when it reads, if only to echo, and a write to a
-caller who has gone fails.  `telnet` therefore goes on after a failed write
-with what the caller typed before, and discards the program's output.  It
-hangs up when it has passed on everything that had arrived.
+caller who has gone fails.  `telnet`, `webd` and the relay port therefore go
+on after a failed write with what the caller typed before, and discard the
+program's output.  They hang up when they have passed on everything that had
+arrived.
 
-`webd` and the relay port do not watch for a hangup, so there a caller who
-hangs up behind a full circuit is noticed only when the program reads.
+`webd` makes the watch when it takes the connection from stationd, before
+HTTP begins, and each request finds it beside the connection's addresses.  A
+WebSocket can also end while its connection stays open, and `webd` then takes
+a failed write for the hangup
+([http-terminal](../../webd/design/http-terminal.md), "How a session runs").
+
+The relay port's circuit is a call that packetd carries, and the program exits
+when it is done with it.  When the minute has passed, `relay` therefore leaves
+the circuit as "Disconnect" below describes, so that what the circuit had
+taken from the client still goes to packetd.  If none of it moves for fifteen
+minutes, `relay` exits without waiting any longer.
 
 ### Where circuits come from
 

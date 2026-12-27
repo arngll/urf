@@ -138,7 +138,9 @@ the client's SID with `FQ` and hangs up.
 and places a call for a client that logs in to the PAT gateway.  When
 that client leaves, `relay` waits until packetd has taken the last of the
 data and the disconnect before it exits, because its attachment ends with
-it.  A station without packetd still has the relay, and a gateway login is
+it.  A called station that takes nothing does not hold it for good
+([session-wiring](session-wiring.md), "Joining a circuit to a connection").
+A station without packetd still has the relay, and a gateway login is
 told that no packetd is attached.
 
 ### Telnet and SSH

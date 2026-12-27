@@ -70,6 +70,17 @@ WebSocket the program sees its input end, and is sent a signal if it has
 not exited after five seconds.  When the program exits the WebSocket is
 closed and the page says that it is disconnected.
 
+A browser may go while the program is not reading and the circuit is full of
+what was typed.  `webd` watches the connection for this, and the program has a
+minute to take what is left
+([session-wiring](../../stationd/design/session-wiring.md), "Joining a circuit
+to a connection").  Over HTTP/2 the browser can close the WebSocket and keep
+the connection for its other requests, and the watch then sees nothing.  The
+end of the WebSocket waits behind the text that `webd` has not read, but
+output can no longer be written to it, so the minute begins at the program's
+next output.  A program that neither reads nor writes keeps its session until
+the browser closes the connection.
+
 The page tells `webd` nothing about its size, and the program is
 attached to a socket and not to a pseudo-terminal, so a session does not
 know how wide or high the page is.

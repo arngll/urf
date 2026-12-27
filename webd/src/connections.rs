@@ -25,6 +25,7 @@ use internet_utils::serve::{self, Full, MAX_FROM_ONE_ADDRESS, Place, Places};
 use internet_utils::tls::{self, HandshakeError, NoStationCertificate, TlsError, TlsState};
 use internet_utils::web::{NotAScheme, Scheme};
 use urf::handover::Record;
+use urf::hangup::Watch;
 use urf::service::passing::Passed;
 use urf::tcp::end_if_gone_or_unread;
 use urf_config::Config;
@@ -114,6 +115,7 @@ enum Refused {
 
 pub(crate) struct Connection {
     stream: serve::Connection,
+    watch: Arc<Watch>,
     _place: Place,
 }
 
@@ -128,6 +130,7 @@ impl Connection {
             Either::Left(_) => None,
             Either::Right(secured) => secured.get_ref().1.alpn_protocol(),
         };
+        let router = router.layer(Extension(self.watch.clone()));
         if agreed == Some(HTTP2) {
             serve_http2(self, arrived, router, stopping).await
         } else {
@@ -197,7 +200,7 @@ fn pages(router: Router, arrived: Arrived) -> Router {
     router.layer(RequestBodyTimeoutLayer::new(BODY_TIMEOUT)).layer(Extension(ConnectInfo(arrived)))
 }
 
-async fn serve_http1<I>(
+pub(crate) async fn serve_http1<I>(
     stream: I,
     arrived: Arrived,
     router: Router,
@@ -258,7 +261,7 @@ async fn admit(
 ) {
     let mut places = Places::new(most);
     while let Some(record) = passed.next().await {
-        let (stream, arrived) = match taken(record) {
+        let (stream, watch, arrived) = match taken(record) {
             Ok(taken) => taken,
             Err(e) => {
                 log::warn!("closing a connection that stationd passed: {e}");
@@ -284,7 +287,8 @@ async fn admit(
         tokio::spawn(async move {
             match opened(stream, arrived, &certificates).await {
                 Ok(stream) => {
-                    let _ = ready.send((Connection { stream, _place: place }, arrived)).await;
+                    let connection = Connection { stream, watch: Arc::new(watch), _place: place };
+                    let _ = ready.send((connection, arrived)).await;
                 }
                 Err(Refused::Handshake(browser, e)) => log::debug!("HTTPS: {browser}: {e}"),
                 Err(e) => log::warn!("closing a connection that stationd passed: {e}"),
@@ -293,7 +297,7 @@ async fn admit(
     }
 }
 
-fn taken(record: Record) -> Result<(TcpStream, Arrived), Refused> {
+fn taken(record: Record) -> Result<(TcpStream, Watch, Arrived), Refused> {
     let Record { number, connection } = record;
     let secure = match Scheme::try_from(number)? {
         Scheme::Http => false,
@@ -304,7 +308,8 @@ fn taken(record: Record) -> Result<(TcpStream, Arrived), Refused> {
     let stream = TcpStream::from_std(stream)?;
     let (local, remote) = (stream.local_addr()?, stream.peer_addr()?);
     end_if_gone_or_unread(&stream, serve::CLIENT_LIMITS)?;
-    Ok((stream, Arrived { local, remote, secure }))
+    let watch = Watch::of(&stream)?;
+    Ok((stream, watch, Arrived { local, remote, secure }))
 }
 
 async fn opened(
