@@ -3340,7 +3340,9 @@ above it with no call on it is one that X.25 calls unassigned, and any
 packet there is answered with a DIAGNOSTIC packet, diagnostic 36 (table
 C.1, `Rose::diagnostic_for`).  Linux takes a call on any channel, whatever
 its own limit is (`rose_new_lci`, `rose_route_frame`), so a Linux neighbor
-needs no setting here.
+needs no setting here.  One that is given a limit must be given at least
+its own `rose_maximum_vcs`, 50 by default, because it may place its first
+call on that channel.
 
 ##### `rose::far_end`
 

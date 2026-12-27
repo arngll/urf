@@ -165,6 +165,18 @@ shorter prefixes also match, their options are not added.  A prefix with
 a mask of 0 matches every address, so its options apply to every call
 that matches no other prefix.
 
+An operator who gives a Linux neighbor a `max-calls` has to allow for
+the channels Linux picks, although nothing is wrong with how it picks
+them.  `max-calls` is the range of channels agreed for the link, as X.25
+has it, and it binds both ends.  Linux numbers the calls it places from
+its sysctl `rose_maximum_vcs`, 50 by default, downward when it is the
+DTE of the link, and from 1 upward when it is the DCE (`rose_new_lci`,
+`net/rose/af_rose.c`), so its first call may arrive on channel 50.  If
+`max-calls` is lower, packetd answers that CALL REQUEST with a
+DIAGNOSTIC packet, diagnostic 36.  Linux does nothing about it, and its
+caller waits until its own timer runs out.  `max-calls` for a Linux
+neighbor must therefore be at least that system's `rose_maximum_vcs`.
+
 The options are kept separate from the routes because the operator does
 not always control the routes.  A program that lsockemud serves may
 clear every ROSE route and add its own, and Linux's route requests have

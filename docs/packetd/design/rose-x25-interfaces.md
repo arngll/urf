@@ -123,7 +123,12 @@ a DIAGNOSTIC packet (38, 40, 36 and 36) and changes no state.  On
 channel 0, a packet with no type draws 38 and one of a type this node
 does not know draws 33 (Table C.2).  packetd does the same.  A
 neighbor that has no DIAGNOSTIC packet is given the option
-`nodiagnostics`, and is then sent none.
+`nodiagnostics`, and is then sent none.  `max-calls` is the range of
+channels agreed for the link and binds both ends, so it must take in
+every channel the neighbor may choose.  A Linux neighbor may place its
+first call on the channel its `rose_maximum_vcs` names, 50 by default,
+and does nothing about the DIAGNOSTIC packet it draws when that is above
+`max-calls`.
 
 ## Where two packets cross
 
