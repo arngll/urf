@@ -296,6 +296,7 @@ static SERVICES_MAIL: Section = Section {
         key("nntp", Type::Block(&LISTENER)),
         key("imap", Type::Block(&LISTENER)),
         key("ftp", Type::Block(&FTP)),
+        key("charset", Type::Value),
         key("abtp", Type::Block(&ABTP)),
     ],
 };

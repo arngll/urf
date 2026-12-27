@@ -1,5 +1,60 @@
 // SPDX-License-Identifier: ISC
 
+use std::fmt;
+use std::str::FromStr;
+
+const LONGEST: usize = 40;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Charset(String);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "the name of a character set is 1 to {LONGEST} letters, digits, -, _, + and dots"
+)]
+pub struct NotACharset;
+
+impl Charset {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn label(&self, text: &[u8]) -> &str {
+        if text.is_ascii() {
+            "us-ascii"
+        } else if std::str::from_utf8(text).is_ok() {
+            "utf-8"
+        } else {
+            &self.0
+        }
+    }
+}
+
+impl Default for Charset {
+    fn default() -> Self {
+        Self("iso-8859-1".to_owned())
+    }
+}
+
+impl FromStr for Charset {
+    type Err = NotACharset;
+
+    fn from_str(name: &str) -> Result<Self, NotACharset> {
+        let allowed = |octet: u8| octet.is_ascii_alphanumeric() || b"-_+.".contains(&octet);
+        if (1..=LONGEST).contains(&name.len()) && name.bytes().all(allowed) {
+            Ok(Self(name.to_owned()))
+        } else {
+            Err(NotACharset)
+        }
+    }
+}
+
+impl fmt::Display for Charset {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(&self.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;

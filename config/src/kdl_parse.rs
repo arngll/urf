@@ -32,6 +32,7 @@ use urf::netrom;
 use urf::packet::identity;
 use urf::port;
 use urf::station;
+use urf_mail::charset::NotACharset;
 use urf_mail::message;
 
 use crate::ConfigError;
@@ -418,6 +419,11 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
     cfg.continents = continents;
     set_bool!(doc, cfg, forward_personal_to_many);
     set_bool!(doc, cfg, sys_messages_to_sysop);
+    if let Some(name) = kdl_str(doc, "charset")? {
+        cfg.charset = name.parse().map_err(|e: NotACharset| {
+            invalid("charset", &name, e.to_string())
+        })?;
+    }
     if let Some(d) = kdl_children(doc, "abtp") {
         cfg.abtp = Some(
             crate::services::AbtpService::new(parse_address_block(d)?)

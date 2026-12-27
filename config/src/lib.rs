@@ -37,6 +37,7 @@ pub(crate) use urf::geo::Position;
 use urf::packet::identity;
 use urf::port;
 use urf::station;
+use urf_mail::charset::Charset;
 use urf_mail::message;
 
 #[derive(Debug, Error)]
@@ -801,6 +802,7 @@ pub struct MailConfig {
     /// Where the BBS answers callers.
     pub address: Vec<services::Address>,
     pub listeners: Listeners,
+    pub charset: Charset,
     /// Where ABTP forwarding partners are answered.
     pub abtp: Option<services::AbtpService>,
 }
@@ -823,6 +825,7 @@ impl Default for MailConfig {
             autofwd: AutofwdConfig::default(),
             address: Vec::new(),
             listeners: Listeners::default(),
+            charset: Charset::default(),
             abtp: None,
         }
     }
@@ -1111,6 +1114,10 @@ impl Config {
     /// The BBS, when the station runs one.
     pub fn mail(&self) -> Option<&MailConfig> {
         self.services.as_ref()?.bbs.as_ref()
+    }
+
+    pub fn mail_charset(&self) -> Charset {
+        self.mail().map(|mail| mail.charset.clone()).unwrap_or_default()
     }
 
     pub fn bbs_id(&self) -> &station::Id {

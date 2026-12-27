@@ -11,6 +11,7 @@ use crate::{
 };
 use urf::dial::SocketPath;
 use urf::port::Ports;
+use urf_mail::charset::Charset;
 use urf_mail::ha;
 
 const PUBLISHER: &str = "conferences.sock";
@@ -221,6 +222,7 @@ fn rules(bbs: &MailConfig) -> MailConfig {
         beacon: None,
         address: Vec::new(),
         listeners: crate::Listeners::default(),
+        charset: Charset::default(),
         abtp: None,
         ..bbs.clone()
     }
@@ -414,6 +416,9 @@ pub(super) fn mail(mail: &MailConfig) -> KdlNode {
     ));
     c.extend(addresses(&mail.address));
     c.extend(listeners(&mail.listeners));
+    if mail.charset != Charset::default() {
+        c.push(value("charset", mail.charset.as_str()));
+    }
     c.extend(mail.maint.as_ref().map(maint));
     c.extend(mail.beacon.as_ref().map(mail_beacon));
     c.extend(mail.abtp.as_ref().map(|abtp| block("abtp", addresses(abtp.address()))));
