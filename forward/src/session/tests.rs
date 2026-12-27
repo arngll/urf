@@ -1866,6 +1866,8 @@ fn two_messages() -> Vec<TxEntry> {
 fn first_mbl_turn(ctrl_z: bool, queue: Vec<TxEntry>) -> (Vec<FwdAction>, LinePhase) {
     let session = AwaitingSid::new_outgoing(&mbl_partner(ctrl_z), queue);
     let (actions, next) = greeted(session, "[MBL-2.0-H$]");
+    assert_eq!(actions, []);
+    let (actions, next) = step_line(expect_line(next), ">");
     (actions, expect_line(next))
 }
 
@@ -1878,10 +1880,11 @@ fn a_partner_that_offers_no_blocks_is_sent_plain_text_at_its_prompt() {
     let (actions, next) = step_line(expect_line(next), "W1AW >");
     assert_eq!(
         said(&actions),
-        "[ubb-0.1.0-H$]\rSP K1ABC @ NOAM < N7LEM $1_N7LEM\r"
-            .replace("0.1.0", env!("CARGO_PKG_VERSION")),
-        "our SID offers neither F nor B"
+        "[ubb-0.1.0-H$]\r".replace("0.1.0", env!("CARGO_PKG_VERSION")),
+        "our SID offers neither F nor B, and the partner prompts again after it"
     );
+    let (actions, next) = step_line(expect_line(next), ">");
+    assert_eq!(said(&actions), "SP K1ABC @ NOAM < N7LEM $1_N7LEM\r");
     let (actions, next) = step_line(expect_line(next), "OK");
     assert_eq!(said(&actions), "1_N7LEM\rfirst\r/EX\r");
 
@@ -2265,8 +2268,9 @@ fn over_mbl_a_message_with_a_file_stays_queued_and_the_next_is_sent() {
     let (actions, next) = step_line(LinePhase::AwaitingSid(session), "[MBL-2.0-H$]");
     assert_eq!(actions, [left_queued(1)]);
 
-    let (actions, next) = step_line(expect_line(next), "W1AW >");
-    assert_eq!(actions[1..], [sent(b"SP VK2DOT @ NOAM < N7LEM $2_N7LEM\r")]);
+    let (_, next) = step_line(expect_line(next), "W1AW >");
+    let (actions, next) = step_line(expect_line(next), ">");
+    assert_eq!(actions, [sent(b"SP VK2DOT @ NOAM < N7LEM $2_N7LEM\r")]);
     let (actions, next) = step_line(expect_line(next), "OK");
     assert_eq!(actions, [sent(b"2_N7LEM\rsecond\r/EX\r")]);
 
