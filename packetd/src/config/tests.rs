@@ -1117,6 +1117,27 @@ fn error_max_frame_size_zero() {
 }
 
 #[test]
+fn a_port_with_fx25_framing_is_refused_a_max_frame_size_that_may_not_fit_a_block() {
+    let max_info_len = |framing: &str, line: &str| {
+        let framed = format!("framing \"{framing}\"");
+        Config::parse(&config_with_ax25(line).replace("framing \"HDLC\"", &framed))
+            .map(|cfg| cfg.ports["vhf"].ax25.link.max_info_len.get())
+            .map_err(|err| err.to_string())
+    };
+    let refused = |size: u16| {
+        Err(format!(
+            "port \"vhf\" max-frame-size = \"{size}\": an FX.25 block is sure to hold at most 178; set max-frame-size to 178 or less, or a framing other than \"FX25\""
+        ))
+    };
+    assert_eq!(max_info_len("FX25", "max-frame-size 178"), Ok(178));
+    assert_eq!(max_info_len("FX25", "max-frame-size 179"), refused(179));
+    assert_eq!(max_info_len("FX25", ""), refused(256));
+    for framing in ["HDLC", "IL2P", "IL2PC"] {
+        assert_eq!(max_info_len(framing, ""), Ok(256), "{framing}");
+    }
+}
+
+#[test]
 fn a_ports_t1_is_1_to_300_seconds_as_the_session_interface_has_it() {
     let t1 = |text: &str| {
         Config::parse(&config_with_ax25(&format!("t1 {text}\nt2 \"250ms\"")))

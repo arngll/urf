@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use twl2::fx25::{Fx25Decoder, Fx25Error};
+use twl2::fx25_encode::select_tag;
+use twl2::hdlc_encode::hdlc_encode;
 use twl2::rs::RsCodec;
 
 const HDLC: &[u8] = &[
@@ -80,4 +82,15 @@ fn a_correction_into_the_zero_fill_fails_the_block() {
         *byte ^= coefficient;
     }
     assert!(matches!(receive(&wire), Err(Fx25Error::RsDecodeFailed)));
+}
+
+#[test]
+fn a_frame_of_195_octets_fits_a_block_however_much_it_is_stuffed_and_one_of_196_may_not() {
+    let hdlc_octets = |frame: &[u8]| hdlc_encode(frame, &mut [0; 512]).unwrap();
+    let longest = hdlc_octets(&[0xff; 195]);
+    assert_eq!(longest, 238);
+    assert_eq!(select_tag(longest).map(|tag| tag.k_radio), Some(239));
+    let too_long = hdlc_octets(&[0xff; 196]);
+    assert_eq!(too_long, 240);
+    assert!(select_tag(too_long).is_none());
 }
