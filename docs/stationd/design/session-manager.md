@@ -744,6 +744,25 @@ disconnected` is sent on the channel and the slot is free again.  When
 the operator ends the channel, the call ends and the caller is told the
 operator has left.
 
+A party may stay connected and read nothing.  Once the queues toward them
+are full, a line for them waits until they read or leave, and stationd
+reads no more from whoever typed it.  If the one who typed the line hangs
+up meanwhile, the conversation ends, and the line is dropped with anything
+they typed after it.  A line that does not have to wait is still relayed
+after its sender has hung up, so a `73` sent just before disconnecting is
+read.
+
+The slot does not wait for the party who reads nothing.  When the operator
+leaves, the slot is closed and the operator can open another, although the
+caller has not yet read that the operator has left.  The caller is
+disconnected once they have read it.  When the caller leaves, the slot is
+free for the next call, although the operator has not yet read
+`*** <caller> disconnected`.  That line is put in the queue toward the
+operator before the slot is freed, so it comes ahead of the notice of the
+next call.  A caller who leaves before the notice of their own call could
+be written is still reported: the operator is sent the notice and the
+disconnection together.
+
 **Unanswered.**  If the operator is away, the call is sent the port's
 `away` text, and if the operator is busy, its `busy` text.  A missed
 call leaves mail, so both texts tell the caller to leave mail.  The

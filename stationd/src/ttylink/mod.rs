@@ -5,6 +5,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use stationd_session::session::internet_terminal;
 use stationd_session::tty::{Attachment, Terminal, attach};
+use tokio_util::sync::CancellationToken;
 use urf::circuit::Circuit;
 use urf::station;
 use urf::time::Clock;
@@ -45,6 +46,30 @@ async fn hang_up(attached: &Attachment, text: &str) {
     attached.sender.disconnect();
 }
 
+async fn next_line(tty: &mut Tty) -> Option<Bytes> {
+    loop {
+        match tty.read_line().await.ok()? {
+            Typed::Line(line) => return Some(line),
+            Typed::TooLong => {
+                let _ = tty.send(LINE_TOO_LONG).await;
+            }
+        }
+    }
+}
+
+struct HungUp;
+
+async fn unless_hung_up(
+    hung_up: &CancellationToken,
+    write: impl Future<Output = ()>,
+) -> Result<(), HungUp> {
+    tokio::select! {
+        biased;
+        () = write => Ok(()),
+        () = hung_up.cancelled() => Err(HungUp),
+    }
+}
+
 async fn relay(line: Bytes, to: &TtyWriter) {
     let _ = to.write_text(Bytes::from([&line[..], b"\n"].concat())).await;
 }
@@ -58,18 +83,12 @@ pub(crate) struct Operator {
 impl Operator {
     pub(crate) async fn operate(self) {
         let Self { slots, slot, attached } = self;
-        let Attachment { reader, writer, sender, .. } = attached;
+        let Attachment { reader, writer, sender, hung_up, .. } = attached;
         let mut tty = Tty::new(reader, writer);
-        while let Ok(typed) = tty.read_line().await {
-            match typed {
-                Typed::Line(line) => {
-                    if let Some(caller) = slots.typed(slot).await {
-                        relay(line, &caller).await;
-                    }
-                }
-                Typed::TooLong => {
-                    let _ = tty.send(LINE_TOO_LONG).await;
-                }
+        while let Some(line) = next_line(&mut tty).await {
+            let Some(caller) = slots.typed(slot).await else { continue };
+            if unless_hung_up(&hung_up, relay(line, &caller)).await.is_err() {
+                break;
             }
         }
         slots.close(slot).await;
@@ -115,33 +134,35 @@ impl Port {
 
     async fn talk(&self, call: Call, attached: Attachment, answered: Answered) {
         let Answered { slot, to_operator, left } = answered;
-        say(&attached.writer, &self.texts.welcome).await;
+        let Attachment { reader, writer, sender, hung_up, .. } = attached;
+        say(&writer, &self.texts.welcome).await;
         let at = urf::time::utc(self.clock.now(), "%Y-%m-%d %H:%MZ");
         let notice =
             format!("\x07*** TTY-Link call from {} by {} at {at}", call.caller, call.protocol);
-        say(&to_operator, &notice).await;
-        let Attachment { reader, writer, sender, .. } = attached;
-        let mut tty = Tty::new(reader, writer.clone());
-        loop {
-            tokio::select! {
-                typed = tty.read_line() => match typed {
-                    Ok(Typed::Line(line)) => relay(line, &to_operator).await,
-                    Ok(Typed::TooLong) => {
-                        let _ = writer.write_str(LINE_TOO_LONG).await;
-                    }
-                    Err(_) => break,
-                },
-                () = left.cancelled() => {
-                    say(&writer, "*** The operator has left.").await;
-                    let _ = writer.flush().await;
-                    sender.disconnect();
-                    return;
+        let disconnected = format!("*** {} disconnected", call.caller);
+        let conversation = async {
+            if unless_hung_up(&hung_up, say(&to_operator, &notice)).await.is_err() {
+                return format!("{notice}\n{disconnected}");
+            }
+            let mut tty = Tty::new(reader, writer.clone());
+            while let Some(line) = next_line(&mut tty).await {
+                if unless_hung_up(&hung_up, relay(line, &to_operator)).await.is_err() {
+                    break;
                 }
             }
-        }
-        say(&to_operator, &format!("*** {} disconnected", call.caller)).await;
-        self.slots.done(slot).await;
+            disconnected
+        };
+        let last_words = tokio::select! {
+            last_words = conversation => last_words,
+            () = left.cancelled() => {
+                say(&writer, "*** The operator has left.").await;
+                let _ = writer.flush().await;
+                sender.disconnect();
+                return;
+            }
+        };
         sender.disconnect();
+        tokio::join!(biased; say(&to_operator, &last_words), self.slots.done(slot));
     }
 }
 
