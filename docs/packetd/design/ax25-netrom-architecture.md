@@ -3441,7 +3441,12 @@ linux-ax25-errata.md R13 says so:
 | nobody listening for the called address and callsign | 0x05 network congestion, 120 | specification 7.3 |
 | no free logical channel toward the next switch | 0x05 network congestion, 71 | specification 7.4; X.25 annex E, 71 "No logical channel available" |
 | the call has come back to a switch that relays it | 0x0D not obtainable, 120 | specification 7.5 |
-| facilities that cannot be decoded | 0x03 invalid facility request, 76 | specification 7.4 |
+| facilities longer than the rest of the packet | 0x13 local procedure error, 38 | X.25 table C.3, list a, 10 |
+| a facility longer than what is left of the facilities | 0x13 local procedure error, 69 | the same list, 9 and 13 |
+| facilities that cannot be decoded for another reason | 0x03 invalid facility request, 76 | specification 7.4 |
+| a CALL REQUEST that ends inside its addresses | 0x13 local procedure error, 38 | X.25 table C.3, list a, 2 and 4 |
+| a called address with a digit above nine, or not of ten digits | 0x13 local procedure error, 67 | the same list, 5 and 7 |
+| a calling address with a digit above nine, or not of ten digits | 0x13 local procedure error, 68 | the same list, 5 and 6 |
 | no address facilities in the CALL REQUEST | 0x03 invalid facility request, 76 | X.25 annex E, 76 "Facility not provided when expected" |
 | every neighbor the routes name has its link down | 0x09 out of order, 0 | W2VY 1989, Routing: a switch out of alternatives clears with "a cause of 'Out of Order'" |
 | the last neighbor there was to try refused the call, not obtainable or out of order | 0x09 out of order, the neighbor's diagnostic | the same sentence |
@@ -3638,7 +3643,11 @@ One of an unknown type, or with no type, that names a channel is given to
 the call there (`Call::on_unreadable`), and clears a free channel with
 diagnostic 33 or 38.  A DATA packet with the D bit, and an INTERRUPT with
 too little or too much user data, is cleared on a free channel as any
-other of its type is.  None of this applies to a switched call, whose
+other of its type is.  A CALL REQUEST the codec refuses is a call that
+this node refuses, with the diagnostic in the table above, and on the
+channel of a call it is answered as any CALL REQUEST is there, except
+that it clears a call awaiting CALL ACCEPTED.  None of this applies to a
+switched call, whose
 packets are forwarded unread.  A DIAGNOSTIC packet from a neighbor is
 logged with its code and explanation, and not answered.  A neighbor with
 the `nodiagnostics` option is sent none (`Rose::send_diagnostic`).

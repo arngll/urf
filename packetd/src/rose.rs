@@ -42,7 +42,9 @@ use protocol::ax25::segment::SegmentSession;
 use protocol::netrom::routing::Via;
 use protocol::rose::access;
 use protocol::rose::annex_c::{
-    INVALID_GENERAL_FORMAT_IDENTIFIER, PACKET_TOO_SHORT, UNASSIGNED_LOGICAL_CHANNEL, UNIDENTIFIABLE,
+    INVALID_CALLED_ADDRESS, INVALID_CALLING_ADDRESS, INVALID_FACILITY_LENGTH,
+    INVALID_GENERAL_FORMAT_IDENTIFIER, PACKET_TOO_SHORT, UNASSIGNED_LOGICAL_CHANNEL,
+    UNIDENTIFIABLE,
 };
 use protocol::rose::far_end;
 use protocol::rose::neighbor::Neighbor;
@@ -54,7 +56,7 @@ use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
 use urf::ax25;
 use urf::packet::wire::Settings;
-use urf::rose::codec::facility::{Facilities, Failed, Party};
+use urf::rose::codec::facility::{self, Facilities, Failed, Party};
 use urf::rose::codec::packet::{
     Cause, DATA_HEADER, Error, Kind, Lci, Numbered, Packet, PacketBody, Refused, ResetCause, Unread,
 };
@@ -92,6 +94,7 @@ const INVALID_FOR_STATE_P4: u8 = 23;
 const INVALID_FOR_STATE_P6: u8 = 25;
 
 const EXPLANATION: usize = 3;
+const TEN_DIGITS: u8 = 10;
 
 const LONGEST_PACLEN: NonZeroUsize = NonZeroUsize::new(LARGEST_PACKET as usize).unwrap();
 
@@ -976,9 +979,18 @@ impl Rose {
             self.restart(key.0);
         } else if self.transits.contains_key(&key) {
             debug!(neighbor = %key.0.id, lci = %key.1, ?unreadable,
-                "ROSE: a packet on a switched channel with no type; dropped");
+                "ROSE: a packet on a switched channel that cannot be read; dropped");
         } else {
-            self.drive_channel(key, |c| c.on_unreadable(unreadable));
+            self.unreadable_for_call(key, unreadable);
+        }
+    }
+
+    fn unreadable_for_call(&mut self, key: CallKey, unreadable: Unreadable) {
+        match (unreadable, self.state_on(key)) {
+            (Unreadable::CallRequest { diagnostic }, state::State::Ready) => {
+                self.refuse(key, Clear { cause: Cause::LocalProcedure, diagnostic });
+            }
+            _ => self.drive_channel(key, |c| c.on_unreadable(unreadable)),
         }
     }
 
@@ -1477,7 +1489,7 @@ impl Rose {
             Ok((facilities, user_data)) => (facilities, user_data),
             Err(e) => {
                 warn!(neighbor = %via.id, %lci, error = %e, "ROSE: CALL REQUEST with facilities that do not parse");
-                self.refuse(key, BAD_FACILITIES);
+                self.refuse(key, clear_for_facilities(&e));
                 return;
             }
         };
@@ -2606,8 +2618,37 @@ fn unreadable(error: &Error) -> Option<Unreadable> {
         | Error::Modulo128
         | Error::CallRequestTruncated
         | Error::AddressLengths(_)
-        | Error::BadAddress => None,
+        | Error::BadCalledAddress
+        | Error::BadCallingAddress => {
+            malformed_call_request(error).map(|diagnostic| Unreadable::CallRequest { diagnostic })
+        }
     }
+}
+
+fn malformed_call_request(error: &Error) -> Option<u8> {
+    match error {
+        Error::CallRequestTruncated => Some(PACKET_TOO_SHORT),
+        Error::AddressLengths(lengths) if lengths & 0x0F == TEN_DIGITS => {
+            Some(INVALID_CALLING_ADDRESS)
+        }
+        Error::AddressLengths(_) | Error::BadCalledAddress => Some(INVALID_CALLED_ADDRESS),
+        Error::BadCallingAddress => Some(INVALID_CALLING_ADDRESS),
+        _ => None,
+    }
+}
+
+fn clear_for_facilities(error: &facility::Error) -> Clear {
+    let diagnostic = match error {
+        facility::Error::BadLength(1..) => PACKET_TOO_SHORT,
+        facility::Error::Truncated => INVALID_FACILITY_LENGTH,
+        facility::Error::BadLength(0)
+        | facility::Error::BadNsapLength(_)
+        | facility::Error::BadAx25Address(_)
+        | facility::Error::BadAddress
+        | facility::Error::BadDigis
+        | facility::Error::NoParty => return BAD_FACILITIES,
+    };
+    Clear { cause: Cause::LocalProcedure, diagnostic }
 }
 
 /// A CLEAR CONFIRMATION on `lci`.

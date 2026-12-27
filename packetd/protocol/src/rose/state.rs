@@ -296,6 +296,7 @@ pub enum Unreadable {
     DeliveryConfirmation,
     InterruptTooShort,
     InterruptTooLong,
+    CallRequest { diagnostic: u8 },
 }
 
 impl Unreadable {
@@ -303,6 +304,7 @@ impl Unreadable {
         match self {
             Self::Unidentifiable => Received::UnknownType,
             Self::NoType => Received::NoType,
+            Self::CallRequest { .. } => Received::CallRequest,
             Self::DeliveryConfirmation | Self::InterruptTooShort | Self::InterruptTooLong => {
                 Received::DataInterruptOrFlowControl
             }
@@ -731,6 +733,7 @@ impl Call {
             }
             Unreadable::InterruptTooShort => self.reset_for_error(PACKET_TOO_SHORT, out),
             Unreadable::InterruptTooLong => self.reset_for_error(PACKET_TOO_LONG, out),
+            Unreadable::CallRequest { diagnostic } => self.clear_for_error(diagnostic, out),
             Unreadable::Unidentifiable | Unreadable::NoType => {}
         }
     }

@@ -13,6 +13,9 @@ pub const UNIDENTIFIABLE: u8 = 33;
 pub const UNASSIGNED_LOGICAL_CHANNEL: u8 = 36;
 pub const PACKET_TOO_SHORT: u8 = 38;
 pub const INVALID_GENERAL_FORMAT_IDENTIFIER: u8 = 40;
+pub const INVALID_CALLED_ADDRESS: u8 = 67;
+pub const INVALID_CALLING_ADDRESS: u8 = 68;
+pub const INVALID_FACILITY_LENGTH: u8 = 69;
 const RESTART_ON_A_CALLS_CHANNEL: u8 = 41;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -5279,7 +5279,7 @@ fn a_call_request_cut_short_on_the_channel_of_a_call_up_clears_it_with_diagnosti
 
 #[test]
 fn a_call_request_cut_short_on_the_channel_of_a_call_not_accepted_clears_it_with_diagnostic_38() {
-    use crate::session::{Closed, Received};
+    use crate::session::{Clear, Closed, Received};
     let (mut rose, _l, r) = switching();
     let (mut reader, _writer) = place_call(&mut rose);
     let _ = r.heard();

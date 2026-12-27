@@ -548,8 +548,10 @@ pub enum Error {
     #[error("ROSE Call Request address lengths 0x{0:02X}, not two of ten digits")]
     AddressLengths(u8),
     /// An address in a CALL REQUEST with a digit above nine.
-    #[error("ROSE Call Request address with a digit above nine")]
-    BadAddress,
+    #[error("ROSE Call Request called address with a digit above nine")]
+    BadCalledAddress,
+    #[error("ROSE Call Request calling address with a digit above nine")]
+    BadCallingAddress,
     /// Unknown packet type identifier.
     #[error("unknown ROSE packet type: 0x{0:02X}")]
     UnknownType(u8),
@@ -615,8 +617,8 @@ fn call_request(input: &mut Input<'_>) -> Result<PacketBody, Error> {
         return Err(Error::AddressLengths(lengths));
     }
     Ok(PacketBody::CallRequest {
-        dest: Address::from_bytes(dest).map_err(|_| Error::BadAddress)?,
-        src: Address::from_bytes(src).map_err(|_| Error::BadAddress)?,
+        dest: Address::from_bytes(dest).map_err(|_| Error::BadCalledAddress)?,
+        src: Address::from_bytes(src).map_err(|_| Error::BadCallingAddress)?,
         facilities: Bytes::copy_from_slice(facilities),
     })
 }
