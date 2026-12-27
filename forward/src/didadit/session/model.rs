@@ -26,7 +26,6 @@ fn fate() -> impl Strategy<Value = Fate> {
         2 => Just(Fate::Lost),
         1 => Just(Fate::Doubled),
         1 => Just(Fate::Held),
-        1 => Just(Fate::Corrupted),
     ]
 }
 
@@ -73,6 +72,7 @@ struct Receiver {
 struct Link {
     fates: VecDeque<Fate>,
     held: Vec<Vec<u8>>,
+    corrupted: bool,
 }
 
 impl Link {
@@ -81,6 +81,7 @@ impl Link {
             Some(BlockType::Data) => {}
             Some(BlockType::Fin) => {
                 if self.fates.pop_front() == Some(Fate::Corrupted) {
+                    self.corrupted = true;
                     to.extend_from_slice(&corrupted(&frame));
                 } else {
                     to.extend_from_slice(&frame);
@@ -103,7 +104,10 @@ impl Link {
                 to.extend_from_slice(&frame);
             }
             Fate::Held => self.held.push(frame),
-            Fate::Corrupted => to.extend_from_slice(&corrupted(&frame)),
+            Fate::Corrupted => {
+                self.corrupted = true;
+                to.extend_from_slice(&corrupted(&frame));
+            }
         }
     }
 
@@ -121,6 +125,7 @@ struct Transfer {
     receiver: Receiver,
     rounds: usize,
     states: (State, State),
+    corrupted: bool,
 }
 
 struct Run {
@@ -188,7 +193,7 @@ fn transfer(file: Vec<u8>, block_size: NonZeroU16, fates: Vec<Fate>) -> Transfer
     let mut run = Run {
         tx: DidaditSession::with_block_size(info, file.clone(), block_size),
         rx: DidaditSession::new_receiver(LARGEST),
-        link: Link { fates: fates.into(), held: Vec::new() },
+        link: Link { fates: fates.into(), held: Vec::new(), corrupted: false },
         sender: Sender::default(),
         receiver: Receiver::default(),
     };
@@ -208,7 +213,18 @@ fn transfer(file: Vec<u8>, block_size: NonZeroU16, fates: Vec<Fate>) -> Transfer
         sender: run.sender,
         receiver: run.receiver,
         rounds,
+        corrupted: run.link.corrupted,
     }
+}
+
+fn assert_refused(t: &Transfer) {
+    assert!(t.rounds < 100_000, "the transfer never settled");
+    assert_eq!(t.receiver.stored, vec![]);
+    assert_eq!((t.receiver.completed, t.sender.sent), (0, 0));
+    let [why] = &t.receiver.errors[..] else { panic!("{:?}", t.receiver.errors) };
+    assert!(why.starts_with(b"bad block: CRC-16 mismatch: "), "{why:?}");
+    assert_eq!(t.sender.errors, [[&b"remote error: "[..], why].concat()]);
+    assert_eq!(t.states, (State::Failed, State::Failed));
 }
 
 fn assert_model(t: &Transfer) {
@@ -237,6 +253,21 @@ proptest! {
     ) {
         let t = transfer(file, NonZeroU16::new(block_size).unwrap(), fates);
         assert_model(&t);
+    }
+
+    #[test]
+    fn a_block_that_arrives_damaged_ends_the_transfer_at_both_ends(
+        file in proptest::collection::vec(any::<u8>(), 0..2048),
+        block_size in 1u16..=600,
+        mut fates in proptest::collection::vec(fate(), 0..8),
+    ) {
+        fates.push(Fate::Corrupted);
+        let t = transfer(file, NonZeroU16::new(block_size).unwrap(), fates);
+        if t.corrupted {
+            assert_refused(&t);
+        } else {
+            assert_model(&t);
+        }
     }
 
     #[test]

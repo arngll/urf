@@ -709,7 +709,7 @@ mod tests {
             receiver.drain_actions(),
             vec![
                 Action::Send(urf::kiss::fended(
-                    &block::encode_err("bad INFO: missing required field: FILESIZE").encode()
+                    &block::encode_err("bad INFO block: missing required field: FILESIZE").encode()
                 )),
                 Action::Error("bad INFO block: missing required field: FILESIZE".into()),
             ]
@@ -773,7 +773,7 @@ mod tests {
             sender.drain_actions(),
             vec![
                 Action::Send(urf::kiss::fended(
-                    &block::encode_err("bad START: invalid value for field: OFFSET").encode()
+                    &block::encode_err("bad START block: invalid value for field: OFFSET").encode()
                 )),
                 Action::Error("bad START block: invalid value for field: OFFSET".into()),
             ]
@@ -856,12 +856,9 @@ mod tests {
 
         let wire = block::encode_data(4000, b"xx").encode();
         receiver.receive_bytes(&urf::kiss::fended(&wire));
-        let actions = receiver.drain_actions();
-        assert!(!actions.iter().any(|a| matches!(a, Action::Store { .. })), "{actions:?}");
-        assert!(
-            actions.iter().any(|a| matches!(a, Action::Error(e) if e == "DATA at 4000 for 2 bytes is past the 10 bytes announced")),
-            "{actions:?}"
-        );
+        let why = "DATA at 4000 for 2 bytes is past the 10 bytes announced";
+        assert_eq!(receiver.drain_actions(), refused(why));
+        assert_eq!(receiver.state(), State::Failed);
     }
 
     #[test]
@@ -1284,99 +1281,66 @@ mod tests {
         Action::Send(urf::kiss::fended(&block::encode_req(entries).encode()))
     }
 
-    #[test]
-    fn a_data_block_that_fails_its_crc_is_dropped_and_asked_for_when_the_fin_comes() {
-        let file_data = b"0123456789";
-        let info = InfoFields::for_body("test.bin".into(), file_data, None).unwrap();
-        let mut sender = DidaditSession::with_block_size(
-            info,
-            file_data.to_vec(),
-            std::num::NonZeroU16::new(5).unwrap(),
-        );
-        let mut receiver = DidaditSession::new_receiver(LARGEST);
-        run_to_transferring(&mut sender, &mut receiver);
-        let sent = drained(&mut sender);
-
-        receiver.receive_bytes(&corrupt(&block::encode_data(0, &file_data[..5])));
-        assert_eq!(receiver.drain_actions(), vec![]);
-        assert_eq!(receiver.state(), State::Transferring);
-
-        receiver.receive_bytes(&collect_sends(&sent[1..]));
-        assert_eq!(receiver.drain_actions(), vec![req(&[(0, 5)])]);
+    fn refused(why: &str) -> Vec<Action> {
+        let err = urf::kiss::fended(&block::encode_err(why).encode());
+        vec![Action::Send(err), Action::Error(why.into())]
     }
 
-    fn settle(sender: &mut DidaditSession, receiver: &mut DidaditSession) -> Vec<Action> {
-        let mut heard = Vec::new();
-        loop {
-            let mut to_rx = Vec::new();
-            for action in sender.drain_actions() {
-                match action {
-                    Action::Send(bytes) => to_rx.extend_from_slice(&bytes),
-                    other => heard.push(other),
-                }
-            }
-            let mut answers = receiver.drain_actions();
-            if answers.iter().any(|a| matches!(a, Action::Store { .. })) {
-                receiver.stored();
-                answers.extend(receiver.drain_actions());
-            }
-            let mut to_tx = Vec::new();
-            for action in answers {
-                match action {
-                    Action::Send(bytes) => to_tx.extend_from_slice(&bytes),
-                    other => heard.push(other),
-                }
-            }
-            if to_rx.is_empty() && to_tx.is_empty() {
-                return heard;
-            }
-            receiver.receive_bytes(&to_rx);
-            sender.receive_bytes(&to_tx);
+    #[test]
+    fn a_block_that_fails_its_crc_ends_the_transfer_with_an_err_in_every_phase() {
+        let damaged = corrupt(&block::encode_data(0, b"01234"));
+        let why = "bad block: CRC-16 mismatch: header says 0xD625, computed 0xD624";
+
+        let mut awaiting_info = DidaditSession::new_receiver(LARGEST);
+        awaiting_info.receive_bytes(HANDSHAKE_INIT);
+        let mut awaiting_start = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
+        awaiting_start.receive_bytes(HANDSHAKE_OK);
+        let transferring = receiver_sent(&[]);
+        let sending = sending_in_fives();
+        let mut awaiting_fin_ack = sending_in_fives();
+        drained(&mut awaiting_fin_ack);
+
+        for (mut session, state) in [
+            (awaiting_info, State::AwaitInfo),
+            (awaiting_start, State::AwaitStart),
+            (transferring, State::Transferring),
+            (sending, State::Sending),
+            (awaiting_fin_ack, State::AwaitFinAck),
+        ] {
+            assert_eq!(session.state(), state);
+            session.actions.clear();
+            session.receive_bytes(&damaged);
+            assert_eq!(session.drain_actions(), refused(why), "{state:?}");
+            assert_eq!(session.state(), State::Failed, "{state:?}");
         }
     }
 
     #[test]
-    fn a_data_block_that_fails_its_crc_is_sent_again_and_the_transfer_completes() {
-        let file_data = b"0123456789";
-        let info = InfoFields::for_body("test.bin".into(), file_data, None).unwrap();
-        let mut sender = DidaditSession::with_block_size(
-            info,
-            file_data.to_vec(),
-            std::num::NonZeroU16::new(5).unwrap(),
-        );
-        let mut receiver = DidaditSession::new_receiver(LARGEST);
-        run_to_transferring(&mut sender, &mut receiver);
-        let sent = drained(&mut sender);
-        receiver.receive_bytes(&corrupt(&block::encode_data(0, &file_data[..5])));
-        receiver.receive_bytes(&collect_sends(&sent[1..]));
-
-        let heard = settle(&mut sender, &mut receiver);
-        assert_eq!(heard, vec![store(file_data), Action::Complete, Action::Complete]);
-        assert_eq!((sender.state(), receiver.state()), (State::Complete, State::Complete));
+    fn a_fin_that_fails_its_crc_ends_the_transfer_with_an_err() {
+        let mut receiver = receiver_sent(&corrupt(&block::encode_fin()));
+        let why = "bad block: CRC-16 mismatch: header says 0x0001, computed 0x0000";
+        assert_eq!(receiver.drain_actions(), refused(why));
+        assert_eq!(receiver.state(), State::Failed);
     }
 
     #[test]
-    fn a_fin_that_fails_its_crc_is_answered_with_what_is_missing_and_the_sender_ends_again() {
-        let file_data = b"0123456789";
-        let info = InfoFields::for_body("test.bin".into(), file_data, None).unwrap();
-        let mut sender = DidaditSession::new_sender(info, file_data.to_vec());
-        let mut receiver = DidaditSession::new_receiver(LARGEST);
-        run_to_transferring(&mut sender, &mut receiver);
-        let sent = drained(&mut sender);
-        assert_eq!(sender.state(), State::AwaitFinAck);
-        let Action::Send(data) = &sent[0] else { panic!("{sent:?}") };
-        receiver.receive_bytes(data);
-        receiver.receive_bytes(&corrupt(&block::encode_fin()));
-        let heard = receiver.drain_actions();
-        assert_eq!(heard.last(), Some(&req(&[])));
-        assert_eq!(receiver.state(), State::Transferring);
+    fn a_data_block_without_an_offset_ends_the_transfer_with_an_err() {
+        let short = Block { block_type: BlockType::Data, payload: b"xx".to_vec() };
+        let mut receiver = receiver_sent(&urf::kiss::fended(&short.encode()));
+        let why = "bad DATA block: data too short: need 4 bytes, got 2";
+        assert_eq!(receiver.drain_actions(), refused(why));
+        assert_eq!(receiver.state(), State::Failed);
+    }
 
-        sender.receive_bytes(&collect_sends(&heard));
-        step(&mut sender, &mut receiver);
-        assert_eq!(receiver.state(), State::Storing);
-        receiver.stored();
-        step(&mut receiver, &mut sender);
-        assert_eq!(sender.drain_actions(), vec![Action::Complete]);
+    #[test]
+    fn a_retransmit_request_that_will_not_parse_ends_the_transfer_with_an_err() {
+        let mut sender = sending_in_fives();
+        drained(&mut sender);
+        let short = Block { block_type: BlockType::Req, payload: vec![0; 7] };
+        sender.receive_bytes(&urf::kiss::fended(&short.encode()));
+        let why = "bad REQ block: REQ payload length 7 is not a multiple of 8";
+        assert_eq!(sender.drain_actions(), refused(why));
+        assert_eq!(sender.state(), State::Failed);
     }
 
     // -- End-to-end with SLIP framing --
