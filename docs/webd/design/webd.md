@@ -81,6 +81,17 @@ reverse proxy on another machine, share the 32.  Those behind a reverse
 proxy on this machine do not, because a loopback address is held only to
 the 1024.
 
+`webd` counts five descriptors for each connection: the connection, the
+watch that sees it hang up, and three for a terminal on it (the program's
+socket, its station socket and its process).  When it starts it raises its
+soft limit on open files to the hard limit, and if that leaves room for
+fewer than 1024 connections it serves only as many and logs the number.
+The rule is `internet_utils::serve::most_connections`
+([handlers](../../stationd/design/handlers.md), "Starting").  A hard limit
+of 5376 is enough for all 1024.  An HTTP/2 connection can carry several
+terminals, and those beyond the first come out of the 256 descriptors that
+are kept back.
+
 A browser can vanish without closing its connection, or stop reading what
 it is sent, and its connection must not keep a place for good.  `webd`
 therefore has TCP watch each connection as a handler does

@@ -529,6 +529,25 @@ done with one of their connections as soon as it has passed it to `webd`, so
 `webd` has a `Places` of its own for the connections that it serves
 ([webd](../../webd/design/webd.md)).
 
+Each running handler takes two of stationd's own descriptors: its end of
+the handler's station socket, and the one by which it learns that the
+process has ended.  Many programs are started with a soft limit of 1024
+open files (`RLIMIT_NOFILE`), which a single full listener would exceed.
+stationd would then fail to accept connections, and also to start sessions
+over the air and to reach packetd.  `serve::most_connections` therefore
+raises the soft limit to the hard limit, which needs no privilege, and
+works out how many connections the result has room for after 256
+descriptors are kept back for everything else the program does.  stationd
+divides that room equally among its listeners.  If it comes to fewer than
+1024 for each, that smaller number is the bound, and stationd logs it when
+it starts.  With `n` listeners, a hard limit of 256 + 2048 × `n` gives
+each its 1024.
+
+The rule is in `internet_utils::serve` because `webd` needs it too.  What a
+connection costs is known only to the program that serves it, so each
+program states that itself.  The handlers and the sessions that stationd
+starts afterwards inherit the raised limit.
+
 ## Stopping
 
 A handler exits when its conversation is over.  An exit status other than

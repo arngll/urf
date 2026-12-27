@@ -43,6 +43,11 @@ const GOING_AWAY: Limits = Limits { to_ask: HEAD_TIMEOUT, to_read: HEAD_TIMEOUT 
 
 const READY: usize = 16;
 
+const DESCRIPTORS_OF_A_STREAM_AND_ITS_WATCH: usize = 2;
+const DESCRIPTORS_OF_A_TERMINAL: usize = 3;
+pub const DESCRIPTORS_EACH: usize =
+    DESCRIPTORS_OF_A_STREAM_AND_ITS_WATCH + DESCRIPTORS_OF_A_TERMINAL;
+
 const HTTP2: &[u8] = b"h2";
 const HTTP1: &[u8] = b"http/1.1";
 

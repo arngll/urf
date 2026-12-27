@@ -28,6 +28,10 @@ use crate::host_key;
 use crate::listening::{Error, load};
 
 const ENDS_WITHIN: Duration = Duration::from_secs(12);
+const DESCRIPTORS_OF_THE_STATION_SOCKET: usize = 1;
+const DESCRIPTORS_OF_THE_PROCESS: usize = 1;
+const DESCRIPTORS_OF_A_HANDLER: usize =
+    DESCRIPTORS_OF_THE_STATION_SOCKET + DESCRIPTORS_OF_THE_PROCESS;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listener {
@@ -224,11 +228,15 @@ impl Handlers {
         listeners: Vec<Listener>,
         published: &mut Listeners,
     ) -> Result<(), Error> {
+        let most = serve::most_connections(
+            "each Internet listener",
+            DESCRIPTORS_OF_A_HANDLER * listeners.len(),
+        );
         for listener in listeners {
             listener.presentable()?;
             let (name, protocol) = (listener.name.clone(), listener.protocol);
             let addr = listener.addr;
-            match self.accept(listener).await {
+            match self.accept(listener, most).await {
                 Ok(local) => published.add(name, local),
                 Err(e) => log::error!("{protocol} server on {addr} failed to start: {e}"),
             }
@@ -236,7 +244,7 @@ impl Handlers {
         Ok(())
     }
 
-    async fn accept(&mut self, listener: Listener) -> std::io::Result<SocketAddr> {
+    async fn accept(&mut self, listener: Listener, most: usize) -> std::io::Result<SocketAddr> {
         let binding =
             serve::Binding { addr: listener.addr, cancel: self.arriving.clone(), tls: None };
         let bound = serve::bind(binding, &listener.protocol.to_string()).await?;
@@ -247,7 +255,7 @@ impl Handlers {
         let listener = Arc::new(listener);
         self.accepting.push(tokio::spawn(async move {
             let name = format!("{} on {local}", listener.protocol);
-            let running = serve::run_handlers(socket, &name, &arriving, |stream, remote| {
+            let running = serve::run_handlers(most, socket, &name, &arriving, |stream, remote| {
                 run(launcher.clone(), listener.clone(), stopping.clone(), stream, remote)
             })
             .await;

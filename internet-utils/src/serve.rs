@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::StreamExt;
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -28,9 +29,41 @@ use urf::tcp::Limits;
 ///
 /// A generous limit that prevents runaway resource exhaustion without
 /// meaningfully constraining normal operation on modern hardware.
-pub const MAX_CONNECTIONS: usize = 1024;
+const MAX_CONNECTIONS: usize = 1024;
 
 pub const MAX_FROM_ONE_ADDRESS: usize = 32;
+
+const DESCRIPTORS_KEPT_BACK: usize = 256;
+
+pub fn most_connections(name: &str, descriptors_each: usize) -> usize {
+    let limit = raised_descriptor_limit();
+    let most = room_for_connections(limit, descriptors_each);
+    if most < MAX_CONNECTIONS {
+        log::warn!(
+            "{name}: the limit of {limit} open files leaves room for {most} connections at once, \
+             not {MAX_CONNECTIONS}"
+        );
+    }
+    most
+}
+
+fn raised_descriptor_limit() -> usize {
+    let limit = getrlimit(Resource::Nofile);
+    let raised = Rlimit { current: limit.maximum, ..limit };
+    let limit = match setrlimit(Resource::Nofile, raised) {
+        Ok(()) => raised,
+        Err(e) => {
+            log::warn!("cannot raise the limit on open files: {e}");
+            limit
+        }
+    };
+    limit.current.and_then(|most| usize::try_from(most).ok()).unwrap_or(usize::MAX)
+}
+
+fn room_for_connections(limit: usize, descriptors_each: usize) -> usize {
+    let free = limit.saturating_sub(DESCRIPTORS_KEPT_BACK);
+    free.checked_div(descriptors_each).unwrap_or(MAX_CONNECTIONS).min(MAX_CONNECTIONS)
+}
 
 const PAUSE_WITHOUT_RESOURCES: Duration = Duration::from_secs(1);
 
@@ -79,19 +112,6 @@ impl Bound {
 }
 
 pub async fn run_handlers<F, Fut>(
-    listener: TcpListener,
-    name: &str,
-    cancel: &CancellationToken,
-    serve: F,
-) -> TaskTracker
-where
-    F: Fn(TcpStream, SocketAddr) -> Fut,
-    Fut: Future<Output = ()> + Send + 'static,
-{
-    run_at_most(MAX_CONNECTIONS, listener, name, cancel, serve).await
-}
-
-async fn run_at_most<F, Fut>(
     most: usize,
     listener: TcpListener,
     name: &str,
@@ -329,6 +349,21 @@ mod tests {
     }
 
     #[test]
+    fn the_limit_on_open_files_bounds_the_connections_and_leaves_256_for_the_rest() {
+        assert_eq!(room_for_connections(1024, 2), 384);
+        assert_eq!(room_for_connections(1024, 5), 153);
+        assert_eq!(room_for_connections(260, 5), 0);
+        assert_eq!(room_for_connections(100, 2), 0);
+    }
+
+    #[test]
+    fn there_are_at_most_1024_connections_however_many_files_may_be_open() {
+        assert_eq!(room_for_connections(5375, 5), 1023);
+        assert_eq!(room_for_connections(5376, 5), 1024);
+        assert_eq!(room_for_connections(usize::MAX, 1), 1024);
+    }
+
+    #[test]
     fn a_loopback_address_is_not_counted() {
         assert_eq!(counted("127.0.0.1"), None);
         assert_eq!(counted("127.0.0.2"), None);
@@ -390,7 +425,7 @@ mod tests {
         let (ended, endings) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             let cancel = CancellationToken::new();
-            run_at_most(most, listener, "greeting", &cancel, |stream, _| {
+            run_handlers(most, listener, "greeting", &cancel, |stream, _| {
                 greet(stream, ended.clone())
             })
             .await;

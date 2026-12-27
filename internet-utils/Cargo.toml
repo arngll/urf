@@ -25,7 +25,7 @@ mail-parser.workspace = true
 messagesd-client.workspace = true
 mime_guess.workspace = true
 rcgen.workspace = true
-rustix = { workspace = true, features = ["net", "stdio"] }
+rustix = { workspace = true, features = ["net", "process", "stdio"] }
 rustls.workspace = true
 rustls-pki-types.workspace = true
 strum.workspace = true
