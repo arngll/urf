@@ -50,8 +50,8 @@ fn table_c3_call_request() {
     assert_eq!(
         row_of(&body),
         Row {
-            ready: Action::Take,
-            awaiting_call_accepted: Action::Take,
+            ready: Action::NewCall,
+            awaiting_call_accepted: Action::CallCollision,
             deferred_call_acceptance: clear(21),
             data_transfer: clear(23),
             awaiting_reset_confirmation: clear(23),

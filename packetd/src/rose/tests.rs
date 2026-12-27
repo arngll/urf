@@ -761,6 +761,22 @@ fn a_clear_on_a_free_channel_is_confirmed_again_once_another_packet_has_come_on_
 }
 
 #[test]
+fn a_clear_on_a_free_channel_is_confirmed_again_once_a_packet_with_no_type_has_come_there() {
+    let (mut rose, _l, r) = switching();
+    let clear = on(lci(9), clear_request(Cause::NotObtainable));
+    for _ in 0..3 {
+        r.sends(&mut rose, &clear);
+    }
+    let confirmation = on(lci(9), PacketBody::ClearConfirmation);
+    assert_eq!(r.heard(), vec![confirmation.clone(), confirmation.clone()]);
+    r.sends_octets(&mut rose, &[0x10, 0x09]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x09, 0x13, 0x13, 38]]);
+    r.sends(&mut rose, &confirmation);
+    r.sends(&mut rose, &clear);
+    assert_eq!(r.heard(), vec![confirmation]);
+}
+
+#[test]
 fn a_packet_for_a_call_before_the_link_is_restarted_asks_for_a_restart() {
     let (mut rose, _switch) = rose_at(HERE);
     let (r, session) = Neighbor::new("N0R");

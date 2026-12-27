@@ -1760,6 +1760,29 @@ fn a_packet_that_cannot_be_read_before_our_call_is_accepted_clears_it() {
 }
 
 #[test]
+fn a_call_request_that_cannot_be_read_on_a_free_channel_is_refused_as_a_call_is() {
+    let here = Failed { call: id("NJ7P-3"), address: "3100123456".parse::<Address>().unwrap() };
+    let params = Params { cleared_at: Some(here), ..Params::default() };
+    let mut free = Call::free(lci(1), params);
+    let clear = PacketBody::ClearRequest {
+        cause: Cause::LocalProcedure,
+        diagnostic: 67,
+        facilities: here.encode().into(),
+    };
+    let refused = Effects {
+        transmit: vec![on_channel_1(clear)],
+        timers: Timers {
+            timer: Some(TimerChange::Start(Duration::from_secs(180))),
+            idle: Some(TimerChange::Stop),
+            goodbye: None,
+        },
+        indications: vec![],
+    };
+    assert_eq!(free.on_unreadable(Unreadable::CallRequest { diagnostic: 67 }), refused);
+    assert_eq!(free.state(), State::AwaitingClearConfirmation);
+}
+
+#[test]
 fn a_timer_on_a_call_gone_or_not_yet_taken_does_nothing() {
     let mut deferred = Call::incoming(lci(2), Params::default());
     assert_eq!(deferred.timer_expired(), Effects::default());
