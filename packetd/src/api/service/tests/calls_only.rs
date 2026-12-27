@@ -281,10 +281,11 @@ async fn clients_place_rose_calls_from_a_callsign_that_another_client_answers_at
     let called = station.bind_rose(&holder, at("2043651002", "N7LEM")).await.unwrap();
     let mut rings = station.listen_rose(&holder, called).await;
 
+    let mut calling = Vec::new();
     for client in [&one, &other] {
         let name = from_rose_address("2043651001");
         let endpoint = station.bind_rose_name(client, name).await.unwrap();
-        let _calling = station.connect_rose(client, endpoint, to_n7lem()).await.unwrap();
+        calling.push(station.connect_rose(client, endpoint, to_n7lem()).await.unwrap());
         let ring: Ring<Rose> = rung(&mut rings).await;
         assert_eq!(ring.caller.remote, source.into());
     }
