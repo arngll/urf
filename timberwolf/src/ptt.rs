@@ -117,11 +117,11 @@ impl SerialRtsPtt {
 
 impl Ptt for SerialRtsPtt {
     fn key(&mut self) -> Result<()> {
-        self.port.write_request_to_send(true).context("PTT key: RTS assert failed")
+        self.port.write_request_to_send(true).context("RTS assert failed")
     }
 
     fn unkey(&mut self) -> Result<()> {
-        self.port.write_request_to_send(false).context("PTT unkey: RTS deassert failed")
+        self.port.write_request_to_send(false).context("RTS deassert failed")
     }
 }
 
@@ -141,11 +141,11 @@ impl SerialDtrPtt {
 
 impl Ptt for SerialDtrPtt {
     fn key(&mut self) -> Result<()> {
-        self.port.write_data_terminal_ready(true).context("PTT key: DTR assert failed")
+        self.port.write_data_terminal_ready(true).context("DTR assert failed")
     }
 
     fn unkey(&mut self) -> Result<()> {
-        self.port.write_data_terminal_ready(false).context("PTT unkey: DTR deassert failed")
+        self.port.write_data_terminal_ready(false).context("DTR deassert failed")
     }
 }
 

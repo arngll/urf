@@ -50,7 +50,7 @@ impl Drop for PttGuard<'_> {
             Err(e) => {
                 // The radio may still be keyed, so set the flag again.
                 self.ptt_active.store(true, Ordering::Release);
-                tracing::error!(channel = %self.channel_id, error = %e, "PTT guard: failed to unkey — radio may be stuck keyed");
+                tracing::error!(channel = %self.channel_id, error = %format_args!("{e:#}"), "PTT guard: failed to unkey — radio may be stuck keyed");
             }
         }
     }
@@ -238,7 +238,7 @@ impl Transmitter {
         self.dcd_muted.store(true, Ordering::Release);
         if let Err(e) = self.ptt.key() {
             self.dcd_muted.store(false, Ordering::Release);
-            return TxResult::Error(format!("PTT key: {}", e));
+            return TxResult::Error(format!("PTT key: {e:#}"));
         }
         // Release ordering ensures that a thread that sees the flag set
         // also sees that the radio is keyed.
