@@ -648,9 +648,9 @@ impl ReceivingProposals {
         }
 
         if text.starts_with(b"F>") {
+            let mut actions = self.confirmed();
             return match self.checksum.verify(text) {
                 Ok(()) => {
-                    let actions = self.confirmed();
                     let deciding = Deciding {
                         transfer: self.transfer,
                         proposals: self.rx_proposals,
@@ -658,13 +658,12 @@ impl ReceivingProposals {
                     };
                     (actions, Transition::Decide(deciding))
                 }
-                Err(e) => (
-                    vec![
-                        FwdAction::Send(b"*** the proposal checksum does not match\r".to_vec()),
-                        FwdAction::Error(Error::Proposal(e)),
-                    ],
-                    Transition::Done(End::Disconnect),
-                ),
+                Err(e) => {
+                    let said = b"*** the proposal checksum does not match\r".to_vec();
+                    actions.push(FwdAction::Send(said));
+                    actions.push(FwdAction::Error(Error::Proposal(e)));
+                    (actions, Transition::Done(End::Disconnect))
+                }
             };
         }
 
