@@ -1391,8 +1391,10 @@ mod tests {
         assert_eq!(stored(&messagesd.stores), []);
         assert_eq!(
             warnings_about("From a name of two words"),
-            ["ISP: inbound message 'From a name of two words' not stored, left on the POP3 \
-              server: its From \"\"john doe\"@test.com\" is not an email address"]
+            [concat!(
+                r#"ISP: inbound message "From a name of two words" not stored, left on the POP3 "#,
+                r#"server: its From "\"john doe\"@test.com" is not an email address"#
+            )]
         );
     }
 
@@ -1542,13 +1544,14 @@ mod tests {
         assert_eq!(stored, [net_tonight_for("SYSOP", "ISP_RRHJZ84Q")]);
         assert_eq!(
             warnings_about("all k"),
-            [
-                "ISP: inbound message 'Net tonight': \"\\\"all k\\\"@example.org\" is not an addressee"
-            ]
+            [concat!(
+                r#"ISP: inbound message "Net tonight": "#,
+                r#""\"all k\"@example.org" is not an addressee"#
+            )]
         );
         assert_eq!(
             warnings_about("wx/ne"),
-            ["ISP: inbound message 'Net tonight': \"wx/ne@example.org\" is not an addressee"]
+            [r#"ISP: inbound message "Net tonight": "wx/ne@example.org" is not an addressee"#]
         );
     }
 
@@ -1603,10 +1606,10 @@ mod tests {
         assert_eq!(stored[99].dst, station("K100", ""));
         assert_eq!(
             warnings_about("Net for everybody"),
-            [
-                "ISP: inbound message 'Net for everybody' has more than 100 addressees here, the most \
-              that get a copy; addresses left out: 1"
-            ]
+            [concat!(
+                r#"ISP: inbound message "Net for everybody" has more than 100 addressees here, "#,
+                "the most that get a copy; addresses left out: 1"
+            )]
         );
     }
 
@@ -1620,7 +1623,8 @@ mod tests {
         let db = rusqlite::Connection::open(dir.path().join("messages.db")).unwrap();
         db.execute_batch(
             "CREATE TRIGGER none_for_n7lem BEFORE INSERT ON message_headers \
-             WHEN NEW.to_call = 'N7LEM' BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;",
+             WHEN NEW.to_call = CAST('N7LEM' AS BLOB) \
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;",
         )
         .unwrap();
 

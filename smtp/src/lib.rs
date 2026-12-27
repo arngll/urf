@@ -1212,7 +1212,7 @@ mod tests {
         assert_eq!(recipient("", &node, false), Err(r#"553 "" is not an addressee"#.to_owned()));
         assert_eq!(
             recipient("k1abc@w1\u{1b}aw", &node, false),
-            Err(r#"553 "k1abc@w1\u{1b}aw" is not an addressee"#.to_owned())
+            Err(r#"553 "k1abc@w1\x1baw" is not an addressee"#.to_owned())
         );
     }
 

@@ -384,7 +384,7 @@ mod tests {
         let receiving = tokio::spawn(async move {
             answer(&fwd, &from, &mut ours, Some(Offer::to(None)), &theirs).await
         });
-        let proposed = b"FB P M\xDCLLER M\xDCNCHEN J\xD6RG 1_M\xDCLLER 4\rF> 99\r";
+        let proposed = b"FB P DL1ABC M\xDCNCHEN J\xD6RG 1_M\xDCLLER 4\rF> 6A\r";
         partner.send(Bytes::from_static(proposed)).await.unwrap();
         assert_eq!(read_until(&mut partner, b"\r").await, b"FS +\r");
         let body = lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap();
@@ -403,7 +403,7 @@ mod tests {
 
         let headers = messages.all_headers().unwrap();
         let [header] = &headers[..] else { panic!("{headers:?}") };
-        assert_eq!(header.from.to_bstring(), b"M\xDCLLER");
+        assert_eq!(header.from.to_bstring(), "DL1ABC");
         let message::Columns { to, at } = header.dst.columns();
         assert_eq!((to, at), (b"J\xD6RG".into(), b"M\xDCNCHEN".into()));
         assert_eq!(header.bid.as_bstr(), b"1_M\xDCLLER");
@@ -419,7 +419,7 @@ mod tests {
         partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
         let proposal = read_until(&mut partner, b"\r").await;
         assert!(
-            proposal.starts_with(b"FB P M\xDCLLER M\xDCNCHEN J\xD6RG 1_M\xDCLLER "),
+            proposal.starts_with(b"FB P DL1ABC M\xDCNCHEN J\xD6RG 1_M\xDCLLER "),
             "{}",
             proposal.escape_ascii()
         );

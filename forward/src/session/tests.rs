@@ -1531,7 +1531,7 @@ fn a_body_over_didadit_may_be_as_large_as_one_that_is_compressed() {
 
 #[test]
 fn an_encapsulated_message_over_didadit_is_answered_with_an_err() {
-    let reason = "encapsulated DBID1 is not supported";
+    let reason = r#"encapsulated "DBID1" is not supported"#;
     let refusal = urf::kiss::fended(&crate::didadit::block::encode_err(reason).encode());
     assert_eq!(
         last_heard_over_didadit("FC EM DBID1 100 50 0", hello_over_didadit()),

@@ -831,6 +831,16 @@ mod tests {
     }
 
     #[test]
+    fn a_log_line_writes_mails_text_as_its_quoted_octets() {
+        assert_eq!(format!("{:?}", Bid::new(b"1_M\xDCLLER").unwrap()), r#""1_M\xdcLLER""#);
+        assert_eq!(format!("{:?}", At::new(b"M\xDCNCHEN").unwrap()), r#""M\xdcNCHEN""#);
+        assert_eq!(format!("{:?}", Recipient::new(b"J\xD6RG").unwrap()), r#""J\xd6RG""#);
+        assert_eq!(format!("{:?}", Sender::new("dl1abc").unwrap()), r#""DL1ABC""#);
+        assert_eq!(format!("{:?}", Subject::from(b"Tr\xE8s \"bien\"")), r#""Tr\xe8s \"bien\"""#);
+        assert_eq!(format!("{:?}", attachment::Name::from("Grüße.txt")), r#""Grüße.txt""#);
+    }
+
+    #[test]
     fn id_from_u32() {
         let id: Id = 42.into();
         assert_eq!(id.0, 42);
