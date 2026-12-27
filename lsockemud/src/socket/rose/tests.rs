@@ -271,7 +271,8 @@ fn a_rose_name_is_bound_at_packetd_as_its_station_with_no_identifiers() {
 #[test]
 fn a_rose_name_of_an_address_alone_is_bound_at_packetd_with_no_callsign() {
     let bound = Rose::bind(&every_callsign_at("3100123456"));
-    let name = rose::wire::Name { address: rose("3100123456"), ax25: None, identifiers: None };
+    let name =
+        rose::wire::Name::Station { address: rose("3100123456"), ax25: None, identifiers: None };
     assert_eq!(bound, Bind { name, backlog: None, answer_time: None });
     assert_eq!(every_callsign_at("3100123456").to_string(), "every callsign at 3100123456");
 }

@@ -286,7 +286,11 @@ fn the_routes_are_the_nodes_the_rose_routes_and_the_names_bound_here() {
             address: to_31().prefix,
             ax25: id("KZ2X"),
         })),
-        Loopback::Rose(rose::wire::Name { address: to_31().prefix, ax25: None, identifiers: None }),
+        Loopback::Rose(rose::wire::Name::Station {
+            address: to_31().prefix,
+            ax25: None,
+            identifiers: None,
+        }),
     ];
     let routes =
         Routes { destinations: vec![node, nameless], rose: vec![to_31()], loopback: bound };

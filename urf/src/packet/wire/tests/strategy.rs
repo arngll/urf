@@ -605,13 +605,13 @@ impl Sample for Rose {
             prop::collection::btree_set(any::<u8>(), 1..4)
                 .prop_map(|listed| rose::wire::Identifiers::new(listed).unwrap()),
         );
-        (rose_address(), prop::option::of(any::<station::Id>()), identifiers)
-            .prop_map(|(address, ax25, identifiers)| rose::wire::Name {
+        let listening = (rose_address(), prop::option::of(any::<station::Id>()), identifiers)
+            .prop_map(|(address, ax25, identifiers)| rose::wire::Name::Station {
                 address,
                 ax25,
                 identifiers,
-            })
-            .boxed()
+            });
+        prop_oneof![listening, Self::source().prop_map(rose::wire::Name::CallsOnly)].boxed()
     }
 
     fn setting() -> BoxedStrategy<rose::wire::Setting> {

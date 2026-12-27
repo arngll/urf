@@ -565,10 +565,16 @@ fn a_rose_name_lists_an_identifier_once() {
         address: Some(x121()),
         ax25: Some(wire_id("IP", 0)),
         identifiers,
+        calls_only: false,
     };
-    let listed = rose::wire::Name::try_from(name(vec![0xCD, 0xCC])).unwrap().identifiers.unwrap();
-    assert_eq!(listed.iter().collect::<Vec<_>>(), [0xCC, 0xCD]);
-    assert_eq!(rose::wire::Name::try_from(name(vec![])).unwrap().identifiers, None);
+    let listing = |identifiers| rose::wire::Name::Station {
+        address: "2403110100".parse::<crate::rose::Address>().unwrap(),
+        ax25: Some(id("IP")),
+        identifiers,
+    };
+    let both = rose::wire::Identifiers::new([0xCC, 0xCD]);
+    assert_eq!(rose::wire::Name::try_from(name(vec![0xCD, 0xCC])), Ok(listing(both)));
+    assert_eq!(rose::wire::Name::try_from(name(vec![])), Ok(listing(None)));
     assert_eq!(
         refused::<rose::wire::Name, _>(name(vec![0xCC, 0xCC])),
         named("identifiers[1]", "0xCC is listed twice")
@@ -1128,19 +1134,49 @@ fn a_rose_paclen_is_at_most_the_largest_packet() {
 #[test]
 fn a_rose_name_may_leave_its_ax25_address_unset() {
     let address = "2403110100".parse::<crate::rose::Address>().unwrap();
-    let name = |ax25| v1::rose::Name { address: Some(x121()), ax25, identifiers: vec![0xCC] };
+    let name = |ax25| v1::rose::Name {
+        address: Some(x121()),
+        ax25,
+        identifiers: vec![0xCC],
+        calls_only: false,
+    };
     let identifiers = rose::wire::Identifiers::new([0xCC]);
 
     let alone = rose::wire::Name::try_from(name(None)).unwrap();
-    assert_eq!(alone, rose::wire::Name { address, ax25: None, identifiers: identifiers.clone() });
+    let named_alone =
+        rose::wire::Name::Station { address, ax25: None, identifiers: identifiers.clone() };
+    assert_eq!(alone, named_alone);
     assert_eq!(v1::rose::Name::from(alone), name(None));
 
     let with_callsign = rose::wire::Name::try_from(name(Some(wire_id("IP", 0)))).unwrap();
-    assert_eq!(with_callsign, rose::wire::Name { address, ax25: Some(id("IP")), identifiers });
+    let named_with = rose::wire::Name::Station { address, ax25: Some(id("IP")), identifiers };
+    assert_eq!(with_callsign, named_with);
     assert_eq!(v1::rose::Name::from(with_callsign), name(Some(wire_id("IP", 0))));
 
     let unaddressed = v1::rose::Name { address: None, ..name(Some(wire_id("IP", 0))) };
     assert_eq!(refused::<rose::wire::Name, _>(unaddressed), named("address", "is absent"));
+}
+
+#[test]
+fn a_rose_name_that_calls_are_only_placed_from_is_a_callsign_at_an_address_and_lists_nothing() {
+    let address = "2403110100".parse::<crate::rose::Address>().unwrap();
+    let wire = v1::rose::Name {
+        address: Some(x121()),
+        ax25: Some(wire_id("NJ7P", 0)),
+        identifiers: vec![],
+        calls_only: true,
+    };
+    let name = rose::wire::Name::CallsOnly(rose::wire::Station { address, ax25: id("NJ7P") });
+    assert_eq!(v1::rose::Name::from(name.clone()), wire);
+    assert_eq!(rose::wire::Name::try_from(wire.clone()), Ok(name));
+
+    let nobody = v1::rose::Name { ax25: None, ..wire.clone() };
+    assert_eq!(refused::<rose::wire::Name, _>(nobody), named("ax25", "is absent"));
+    let listing = v1::rose::Name { identifiers: vec![0xCC], ..wire };
+    assert_eq!(
+        refused::<rose::wire::Name, _>(listing),
+        named("identifiers", "an endpoint that only places calls lists no identifiers")
+    );
 }
 
 fn arngll_name(protocols: Vec<u32>) -> v1::arngll::Name {

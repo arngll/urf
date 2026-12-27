@@ -839,7 +839,11 @@ mod rose_calls {
 
     fn name() -> rose::wire::Name {
         let Station { address, ax25 } = at("2403110100");
-        rose::wire::Name { address, ax25: Some(ax25), identifiers: Identifiers::new([0xCC]) }
+        rose::wire::Name::Station {
+            address,
+            ax25: Some(ax25),
+            identifiers: Identifiers::new([0xCC]),
+        }
     }
 
     fn user_data() -> UserData {
@@ -858,6 +862,28 @@ mod rose_calls {
         let client = client(double).await;
         bound(&recorder, &client).await;
         let bind = Bind::<Rose> { name: name(), backlog: None, answer_time: None };
+        let asked =
+            v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Rose(bind.into())) };
+        assert_eq!(recorder.binds(), vec![asked]);
+    }
+
+    #[tokio::test]
+    async fn a_rose_call_for_a_user_is_placed_from_an_endpoint_that_only_places_calls() {
+        let (double, recorder) = Double::recording();
+        recorder.identity_as(identity());
+        recorder.rose_circuits_as(Some(established()));
+        let client = client(double).await;
+        let dial = rose::wire::Dial {
+            destination: "2403110200".parse::<Address>().unwrap(),
+            called: Some(id("IP")),
+            via: Digipeaters::DIRECT,
+            options: Settings::default(),
+            user_data: user_data(),
+        };
+        client.call_rose(id("KZ2X-7"), dial).await.unwrap();
+        let from = Station { ax25: id("KZ2X-7"), ..at("2403110100") };
+        let name = rose::wire::Name::CallsOnly(from);
+        let bind = Bind::<Rose> { name, backlog: None, answer_time: None };
         let asked =
             v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Rose(bind.into())) };
         assert_eq!(recorder.binds(), vec![asked]);

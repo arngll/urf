@@ -1326,7 +1326,7 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
 }
 
 fn rose_address_alone(address: X121) -> v1::bind_request::Protocol {
-    let name = rose::wire::Name { address, ax25: None, identifiers: None };
+    let name = rose::wire::Name::Station { address, ax25: None, identifiers: None };
     v1::bind_request::Protocol::Rose(Bind::<Rose> { name, backlog: None, answer_time: None }.into())
 }
 
@@ -1952,8 +1952,15 @@ impl Station {
         client: &Client,
         name: rose::wire::Station,
     ) -> Result<Endpoint<Rose>, Status> {
-        let asked =
-            Bind::<Rose> { name: rose::wire::Name::new(name), backlog: None, answer_time: None };
+        self.bind_rose_name(client, rose::wire::Name::new(name)).await
+    }
+
+    async fn bind_rose_name(
+        &self,
+        client: &Client,
+        name: rose::wire::Name,
+    ) -> Result<Endpoint<Rose>, Status> {
+        let asked = Bind::<Rose> { name, backlog: None, answer_time: None };
         match self.bind(client, v1::bind_request::Protocol::Rose(asked.into())).await? {
             v1::bound::Protocol::Rose(bound) => {
                 Ok(Bound::<Rose>::try_from(bound).unwrap().endpoint)
@@ -1978,6 +1985,15 @@ impl Station {
         dial: rose::wire::Dial,
     ) -> Result<Events<v1::rose::ConnectEvent>, Status> {
         let endpoint = self.bind_rose(client, source).await?;
+        self.connect_rose(client, endpoint, dial).await
+    }
+
+    async fn connect_rose(
+        &self,
+        client: &Client,
+        endpoint: Endpoint<Rose>,
+        dial: rose::wire::Dial,
+    ) -> Result<Events<v1::rose::ConnectEvent>, Status> {
         let asked = ConnectRequest::<Rose> { endpoint, dial };
         let placed = rose_server::Rose::connect(&self.service, from(client, asked.into()));
         Ok(placed.await?.into_inner())

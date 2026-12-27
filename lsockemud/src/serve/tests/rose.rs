@@ -123,6 +123,7 @@ fn held(callsign: &str, ssid: u32) -> v1::BindRequest {
         address: Some(x121("3100", "123456")),
         ax25: Some(ax25_address(callsign, ssid)),
         identifiers: Vec::new(),
+        calls_only: false,
     };
     let bind = v1::rose::Bind { name: Some(name), backlog: None, answer_time: None };
     v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Rose(bind)) }
@@ -133,6 +134,7 @@ fn held_address() -> v1::BindRequest {
         address: Some(x121("3100", "123456")),
         ax25: None,
         identifiers: Vec::new(),
+        calls_only: false,
     };
     let bind = v1::rose::Bind { name: Some(name), backlog: None, answer_time: None };
     v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Rose(bind)) }

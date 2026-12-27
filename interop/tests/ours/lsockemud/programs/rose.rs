@@ -87,6 +87,7 @@ fn rose0_held() -> Vec<v1::BindRequest> {
         address: Some(x121("3100", "123456")),
         ax25: Some(address("KZ2X", 7)),
         identifiers: Vec::new(),
+        calls_only: false,
     };
     let bind = v1::rose::Bind { name: Some(name), backlog: None, answer_time: None };
     vec![v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Rose(bind)) }]

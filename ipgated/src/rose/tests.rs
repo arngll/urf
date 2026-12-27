@@ -90,7 +90,7 @@ fn ipv4(length: usize) -> Bytes {
 #[tokio::test]
 async fn the_endpoint_is_ip_at_the_interfaces_address_listing_0xcc() {
     let (_side, recorder) = side().await;
-    let name = rose::wire::Name {
+    let name = rose::wire::Name::Station {
         address: here(),
         ax25: Some(id("IP")),
         identifiers: Identifiers::new([0xCC]),

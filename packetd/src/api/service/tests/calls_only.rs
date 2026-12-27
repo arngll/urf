@@ -251,6 +251,82 @@ async fn a_call_from_an_endpoint_that_only_places_calls_names_no_pid_ssid_or_sou
     }
 }
 
+fn from_rose_address(address: &str) -> rose::wire::Name {
+    let address = address.parse::<X121>().unwrap();
+    rose::wire::Name::CallsOnly(rose::wire::Station { address, ax25: id("KZ2X-7") })
+}
+
+fn to_n7lem() -> rose::wire::Dial {
+    rose::wire::Dial {
+        destination: "2043651002".parse::<X121>().unwrap(),
+        called: Some(id("N7LEM")),
+        via: rose::wire::Digipeaters::DIRECT,
+        options: Settings::default(),
+        user_data: Default::default(),
+    }
+}
+
+#[tokio::test]
+async fn clients_place_rose_calls_from_a_callsign_that_another_client_answers_at() {
+    let station = station_with(false, true);
+    let holder = station.registered().await;
+    let (one, other) = (station.registered().await, station.registered().await);
+    station.configure(&holder, rose_alone(), None).await.unwrap();
+    let at = |address: &str, call| rose::wire::Station {
+        address: address.parse::<X121>().unwrap(),
+        ax25: id(call),
+    };
+    let source = at("2043651001", "KZ2X-7");
+    let _held = station.bind_rose(&holder, source).await.unwrap();
+    let called = station.bind_rose(&holder, at("2043651002", "N7LEM")).await.unwrap();
+    let mut rings = station.listen_rose(&holder, called).await;
+
+    for client in [&one, &other] {
+        let name = from_rose_address("2043651001");
+        let endpoint = station.bind_rose_name(client, name).await.unwrap();
+        let _calling = station.connect_rose(client, endpoint, to_n7lem()).await.unwrap();
+        let ring: Ring<Rose> = rung(&mut rings).await;
+        assert_eq!(ring.caller.remote, source.into());
+    }
+}
+
+#[tokio::test]
+async fn a_rose_endpoint_that_only_places_calls_hears_none_and_is_no_loopback_route() {
+    let station = station_with(false, true);
+    let client = station.registered().await;
+    station.configure(&client, rose_alone(), None).await.unwrap();
+    let endpoint = station.bind_rose_name(&client, from_rose_address("2043651001")).await.unwrap();
+    let asked = v1::rose::ListenRequest { endpoint: Some(endpoint.clone().into()) };
+    let listening = rose_server::Rose::listen(&station.service, from(&client, asked)).await;
+    let refused = listening.err().unwrap();
+    assert_eq!((reason(&refused), refused.message()), (ErrorReason::Malformed, HEARS_NONE));
+    let reply = station.service.route_stat(from(&client, v1::RouteStatRequest {})).await.unwrap();
+    let routes = station_wire::Routes::try_from(reply.into_inner()).unwrap();
+    assert_eq!(routes.loopback, []);
+    let close = || v1::close_request::Endpoint::Rose(endpoint.clone().into());
+    assert_eq!(station.close(&client, close()).await.unwrap(), Found::Live);
+    assert_eq!(station.close(&client, close()).await.unwrap(), Found::Ended);
+}
+
+#[tokio::test]
+async fn a_rose_endpoint_that_only_places_calls_is_at_an_address_of_the_stations_and_goes_with_it()
+{
+    let station = station_with(false, true);
+    let client = station.registered().await;
+    station.configure(&client, rose_alone(), None).await.unwrap();
+    let elsewhere = station.bind_rose_name(&client, from_rose_address("2043651003")).await;
+    let refused = elsewhere.unwrap_err();
+    let why = "the station has no ROSE address 2043651003";
+    assert_eq!((reason(&refused), refused.message()), (ErrorReason::AddressNotAvailable, why));
+
+    let endpoint = station.bind_rose_name(&client, from_rose_address("2043651002")).await.unwrap();
+    let mut moved = rose_alone();
+    moved.rose.as_mut().unwrap().coverage.clear();
+    station.configure(&client, moved, None).await.unwrap();
+    let endpoint = v1::close_request::Endpoint::Rose(endpoint.into());
+    assert_eq!(station.close(&client, endpoint).await.unwrap(), Found::Ended);
+}
+
 #[tokio::test]
 async fn a_client_that_goes_between_its_bind_and_its_close_leaves_no_endpoint() {
     let station = station();
