@@ -235,10 +235,10 @@ mod tests {
         Name::parse(name).unwrap()
     }
 
-    fn line(text: &str) -> Vec<u8> {
+    fn line(text: impl AsRef<[u8]>) -> Vec<u8> {
         let mut out = b"/".to_vec();
         out.extend_from_slice(&MARK);
-        out.extend_from_slice(text.as_bytes());
+        out.extend_from_slice(text.as_ref());
         out
     }
 
@@ -246,7 +246,7 @@ mod tests {
     fn a_host_line_needs_the_two_bytes_no_terminal_sends() {
         assert_eq!(
             host(&line("HOST kz2x 1.0")),
-            Some(Host::Hello { name: called("kz2x"), revision: "1.0".to_owned() })
+            Some(Host::Hello { name: called("kz2x"), revision: "1.0".into() })
         );
         assert_eq!(host(b"/HOST kz2x 1.0"), None, "a user typing /HOST is not another host");
     }
@@ -281,7 +281,7 @@ mod tests {
             Some(Host::Channel {
                 user: called("n7lem"),
                 channel: Channel(3),
-                text: "hello everyone, how copy?".to_owned()
+                text: "hello everyone, how copy?".into()
             })
         );
     }
@@ -293,14 +293,27 @@ mod tests {
             Some(Host::Personal {
                 from: called("n7lem"),
                 to: called("vk2dot"),
-                text: "are you there?".to_owned()
+                text: "are you there?".into()
             })
         );
     }
 
     #[test]
+    fn a_name_and_what_is_said_are_read_and_written_as_their_octets() {
+        let sent = line(b"CMSG Andr\xE9 3 Tr\xE8s  bien\x85\r");
+        let read = Host::Channel {
+            user: Name::parse(b"Andr\xE9").unwrap(),
+            channel: Channel(3),
+            text: b"Tr\xE8s  bien\x85".into(),
+        };
+        assert_eq!(host(&sent), Some(read.clone()));
+        assert_eq!(read.encode(), sent);
+    }
+
+    #[test]
     fn personal_data_of_nothing_is_an_at_sign() {
-        let none = Host::Data { user: called("n7lem"), host: called("kz2x"), text: String::new() };
+        let none =
+            Host::Data { user: called("n7lem"), host: called("kz2x"), text: BString::default() };
         assert_eq!(none.encode(), line("UDAT n7lem kz2x @\r"));
         assert_eq!(host(&line("UDAT n7lem kz2x @\r")), Some(none));
     }
@@ -314,7 +327,7 @@ mod tests {
     #[test]
     fn what_is_written_is_what_is_read() {
         let sent = [
-            Host::Hello { name: called("kz2x"), revision: "1.0".to_owned() },
+            Host::Hello { name: called("kz2x"), revision: "1.0".into() },
             Host::User {
                 user: called("n7lem"),
                 host: called("kz2x"),
@@ -333,8 +346,8 @@ mod tests {
                 timestamp: 17,
                 change: Change::Left(Channel(3)),
             },
-            Host::Channel { user: called("n7lem"), channel: Channel(3), text: "hello".to_owned() },
-            Host::Personal { from: called("a"), to: called("b"), text: "hi".to_owned() },
+            Host::Channel { user: called("n7lem"), channel: Channel(3), text: "hello".into() },
+            Host::Personal { from: called("a"), to: called("b"), text: "hi".into() },
             Host::Invite { from: called("a"), to: called("b"), channel: Channel(9) },
             Host::Loop { host: called("kz2x"), looped: called("k0far"), via: called("vk2dot") },
             Host::Ping,

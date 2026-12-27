@@ -312,7 +312,7 @@ const CHAT: &str = "services {\n    chat {\n        welcome \"Welcome to chat!\"
 
 async fn says_until_dropped(mut seated: Seated, topic: Topic, text: &str) {
     loop {
-        seated.say(&topic, Kind::Line, text, None).await.unwrap();
+        seated.say(&topic, Kind::Line, text.into(), None).await.unwrap();
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }

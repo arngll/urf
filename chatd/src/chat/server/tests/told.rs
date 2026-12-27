@@ -15,14 +15,14 @@ fn a_new_link_is_told_every_node_and_user_heard_on_the_others_and_they_of_it() {
     let (tx1, mut rx1) = link_queue();
     server.arrived(&id("K1LOC"), &named("Loc", ""), Room::default());
     server.link_connected(LinkId(0), tx0);
-    server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".into()));
     heard(&mut server, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
     heard(&mut server, 0, protocol::frame_join(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT"));
     heard(&mut server, 0, protocol::frame_topic(&id("VK2DOT"), &id("W1AW"), "DX"));
     drain(&mut rx0);
 
     server.link_connected(LinkId(1), tx1);
-    server.link_message_received(LinkId(1), LinkMessage::Handshake("OK".to_string()));
+    server.link_message_received(LinkId(1), LinkMessage::Handshake("OK".into()));
 
     assert_eq!(
         drain(&mut rx1),
@@ -211,8 +211,8 @@ async fn a_web_poster_is_told_to_have_left_no_sooner_than_three_seconds_after_it
     let (node, poster) = (id("N7LEM"), id("K9WEB"));
     let keepalive = framed(protocol::frame_keepalive(&node, &id("VK2DOT"), VERSION));
 
-    server.posted(&poster, Room::default(), "hello");
-    server.posted(&poster, Room::default(), "again");
+    server.posted(&poster, Room::default(), "hello".into());
+    server.posted(&poster, Room::default(), "again".into());
     assert_eq!(
         drain(&mut rx0),
         vec![
@@ -239,7 +239,7 @@ async fn a_web_poster_is_told_to_have_left_no_sooner_than_three_seconds_after_it
 async fn a_web_poster_who_joins_chat_stays_when_the_timer_comes_round() {
     let Linked2 { mut server, links: [mut rx0, _] } = linked_to_two();
     let (node, poster) = (id("N7LEM"), id("K9WEB"));
-    server.posted(&poster, Room::default(), "hello");
+    server.posted(&poster, Room::default(), "hello".into());
     drain(&mut rx0);
 
     server.arrived(&poster, &named("Ned", "ME"), Room::new("DX"));
@@ -260,7 +260,7 @@ async fn a_web_poster_who_joins_chat_stays_when_the_timer_comes_round() {
 fn a_web_post_from_a_user_in_chat_is_that_users_line_and_joins_no_one() {
     let Linked2 { mut server, links: [mut rx0, _] } = linked_to_two();
 
-    server.posted(&id("K1LOC"), Room::default(), "hello");
+    server.posted(&id("K1LOC"), Room::default(), "hello".into());
     server.timer_tick();
 
     assert_eq!(

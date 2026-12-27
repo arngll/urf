@@ -18,7 +18,7 @@ fn id(text: &str) -> station::Id {
 }
 
 fn here(callsign: &str, name: &str) -> Member {
-    Member { callsign: callsign.to_owned(), node: Node::Here, attributes: named(name) }
+    Member { callsign: callsign.into(), node: Node::Here, attributes: named(name) }
 }
 
 fn seated(seat: ClientId, callsign: &str, name: &str) -> Member {
@@ -26,7 +26,7 @@ fn seated(seat: ClientId, callsign: &str, name: &str) -> Member {
 }
 
 fn named(name: &str) -> Attributes {
-    Attributes { name: name.to_owned(), ..Attributes::default() }
+    Attributes { name: name.into(), ..Attributes::default() }
 }
 
 fn down(sequence: u64, event: Event) -> Down {
@@ -38,7 +38,7 @@ fn to_topic(topic: &Topic, down: Down) -> Sent {
 }
 
 fn to_station(call: &str, down: Down) -> Sent {
-    Sent { to: Address::Station(call.to_owned()), down }
+    Sent { to: Address::Station(call.into()), down }
 }
 
 fn line(topic: &Topic, from: Member, text: &str, to: Option<&str>) -> Event {
@@ -46,8 +46,8 @@ fn line(topic: &Topic, from: Member, text: &str, to: Option<&str>) -> Event {
         topic: topic.clone(),
         from,
         kind: Kind::Line,
-        text: text.to_owned(),
-        to: to.map(str::to_owned),
+        text: text.into(),
+        to: to.map(BString::from),
     }
 }
 
@@ -101,6 +101,30 @@ fn a_private_line_goes_to_the_addressee_and_the_sender_and_is_not_kept() {
     let said = down(2, line(&general(), seated(w1aw, "W1AW", "Hiram"), "psst", Some("kz2x")));
     assert_eq!(hub.take_sent(), [to_station("KZ2X", said.clone()), to_station("W1AW", said)]);
     assert_eq!(hub.history(&general()), []);
+}
+
+#[test]
+fn a_private_line_finds_its_addressee_by_the_octets_of_their_name() {
+    let mut hub = hub();
+    let w1aw = hub.seat(id("W1AW"));
+    let kz2x = hub.seat(id("KZ2X"));
+    let vk2dot = hub.seat(id("VK2DOT"));
+    let called = |name: &[u8]| Attributes { name: name.into(), ..Attributes::default() };
+    hub.join(w1aw, &general(), named("Hiram"));
+    hub.join(kz2x, &general(), called(b"M\xC4X"));
+    hub.join(vk2dot, &general(), called(b"M\xD6X"));
+    hub.take_sent();
+    let to = b"m\xD6x".into();
+    let said = hub.say(w1aw, general(), Kind::Line, b"Tr\xE8s bien".into(), Some(to)).unwrap();
+    let name = Address::Station(b"M\xD6X".into());
+    assert_eq!(
+        hub.take_sent(),
+        [
+            Sent { to: name, down: said.clone() },
+            to_station("VK2DOT", said.clone()),
+            to_station("W1AW", said),
+        ]
+    );
 }
 
 #[test]
@@ -230,7 +254,7 @@ fn an_invitation_goes_to_the_station_invited() {
     let w1aw = hub.seat(id("W1AW"));
     hub.join(w1aw, &general(), named("Hiram"));
     hub.take_sent();
-    hub.invite(w1aw, "kz2x", &dx());
+    hub.invite(w1aw, "kz2x".into(), &dx());
     let invited =
         Event::Invited { topic: dx(), from: seated(w1aw, "W1AW", "Hiram"), to: "kz2x".into() };
     assert_eq!(hub.take_sent(), [to_station("KZ2X", down(1, invited))]);

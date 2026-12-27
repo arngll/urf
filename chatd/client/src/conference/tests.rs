@@ -7,7 +7,11 @@ fn a_said_line_crosses_the_wire_unchanged() {
     let member = Member {
         callsign: "KZ2X".into(),
         node: Node::Seat(Seat(7)),
-        attributes: Attributes { name: "Dan".into(), ..Attributes::default() },
+        attributes: Attributes {
+            name: b"Andr\xE9".into(),
+            qth: b"Li\xE8ge".into(),
+            personal: b"\xE0 bient\xF4t".into(),
+        },
     };
     let down = Down {
         at: Timestamp::constant(1_760_000_000, 0),
@@ -17,11 +21,40 @@ fn a_said_line_crosses_the_wire_unchanged() {
             topic: Topic::Chat(Room::new("General")),
             from: member,
             kind: Kind::Line,
-            text: "hello".into(),
-            to: None,
+            text: b"Tr\xE8s bien".into(),
+            to: Some(b"Andr\xE9".into()),
         },
     };
     assert_eq!(Down::try_from(v1::Down::from(&down)).unwrap(), down);
+}
+
+#[test]
+fn a_topic_and_what_it_is_about_cross_the_wire_as_their_octets() {
+    let by =
+        Member { callsign: "KZ2X".into(), node: Node::Here, attributes: Attributes::default() };
+    let down = Down {
+        at: Timestamp::constant(1_760_000_000, 0),
+        origin: Node::Here,
+        sequence: 3,
+        event: Event::TopicSet {
+            topic: Topic::Chat(Room::new(b"Fran\xE7ais")),
+            by,
+            text: b"Tr\xE8s bien".into(),
+        },
+    };
+    assert_eq!(Down::try_from(v1::Down::from(&down)).unwrap(), down);
+    let asked = v1::topic::Conference::Chat(b" Fran\xE7ais ".to_vec());
+    let topic = Topic::try_from(v1::Topic { conference: Some(asked) }).unwrap();
+    assert_eq!(topic, Topic::Chat(Room::new(b"Fran\xE7ais")));
+}
+
+#[test]
+fn what_is_published_is_addressed_by_the_octets_of_a_topic_or_a_name() {
+    let room = Topic::Chat(Room::new(b"Fran\xE7ais"));
+    assert_eq!(Address::Topic(room).frame(), b"chat/Fran\xE7ais");
+    let channel = Topic::Convers(Number(3));
+    assert_eq!(Address::Topic(channel).frame(), b"convers/3");
+    assert_eq!(Address::Station(b"andr\xE9".into()).frame(), b"to/ANDR\xE9/");
 }
 
 #[test]
@@ -43,8 +76,8 @@ fn a_user_crosses_the_wire_with_the_link_they_are_known_through_or_none_when_her
     let id = |text: &str| text.parse::<station::Id>().unwrap();
     let bob = User {
         id: id("G4ABC"),
-        name: "Bob".into(),
-        qth: "UK".into(),
+        name: b"Andr\xE9".into(),
+        qth: b"Li\xE8ge".into(),
         node: id("VK2DOT"),
         topic: Room::new("General"),
         via: Via::Link(LinkId(0)),
@@ -52,8 +85,8 @@ fn a_user_crosses_the_wire_with_the_link_they_are_known_through_or_none_when_her
     let wire = v1::User::from(&bob);
     let expected = v1::User {
         id: "G4ABC".into(),
-        name: "Bob".into(),
-        qth: "UK".into(),
+        name: b"Andr\xE9".into(),
+        qth: b"Li\xE8ge".into(),
         node: "VK2DOT".into(),
         topic: "General".into(),
         link: Some(0),

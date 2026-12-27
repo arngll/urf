@@ -121,6 +121,19 @@ mod tests {
     }
 
     #[test]
+    fn a_name_is_octets_of_which_ten_characters_are_kept() {
+        assert_eq!(Name::parse(b"Andr\xE9 Dupont").unwrap().as_bstr(), b"Andr\xE9");
+        assert_eq!(Name::parse("GrüßeGrüße73").unwrap().as_bstr(), "GrüßeGrüße");
+        assert_eq!(
+            Name::parse(b"\xE9\xE8\xE0456789012").unwrap().as_bstr(),
+            b"\xE9\xE8\xE04567890"
+        );
+        assert_eq!(Name::parse(b"a\x85\xA0b c").unwrap().as_bstr(), b"a\x85\xA0b");
+        assert_ne!(Name::parse(b"M\xC4X"), Name::parse(b"M\xD6X"));
+        assert_eq!(Name::parse(b"andr\xE9"), Name::parse(b"ANDR\xE9"));
+    }
+
+    #[test]
     fn a_host_goes_by_its_configured_name_or_else_its_callsign_in_lower_case() {
         let station = "KZ2X-7".parse::<station::Id>().unwrap();
         assert_eq!(Name::of_host(Some(&called("newington")), &station).to_string(), "newington");
@@ -140,12 +153,14 @@ mod tests {
         #![proptest_config(ProptestConfig::with_cases(1024))]
 
         #[test]
-        fn a_name_is_one_word_the_wire_can_hold(text in any::<String>()) {
-            if let Some(name) = Name::parse(&text).map(|name| name.to_string()) {
+        fn a_name_is_one_word_the_wire_can_hold(text in prop::collection::vec(any::<u8>(), 0..40)) {
+            if let Some(name) = Name::parse(&text) {
+                let name = name.as_bstr();
                 prop_assert!(!name.is_empty() && name.chars().count() <= 10);
-                prop_assert!(!name.contains(char::is_whitespace));
+                prop_assert!(!name.iter().any(u8::is_ascii_whitespace));
+                prop_assert!(text.trim_ascii_start().starts_with(name));
             } else {
-                prop_assert_eq!(text.trim(), "");
+                prop_assert_eq!(text.trim_ascii(), b"");
             }
         }
     }

@@ -416,6 +416,16 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_is_read_and_written_as_its_octets() {
+        let wire = b"\x01DN7LEM W1AW Tr\xE8s bien\r";
+        let frame = frame_data(&id("N7LEM"), &id("W1AW"), b"Tr\xE8s bien");
+        assert_eq!(LinkMessage::parse(wire), Some(LinkMessage::Frame(frame.clone())));
+        assert_eq!(frame.encode(), wire);
+        let banner = b"[BPQChatServer Li\xE8ge]";
+        assert_eq!(LinkMessage::parse(banner), Some(LinkMessage::Handshake(banner.into())));
+    }
+
+    #[test]
     fn a_frame_is_read_only_as_linbpq_writes_it() {
         assert_eq!(
             Frame::parse(b"\x01DN7LEM W1AW Hello there"),

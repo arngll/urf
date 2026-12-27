@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::{BString, ByteSlice};
 use bytes::Bytes;
 use chatd_client::conference::{Address, Attributes, Conference, Event, Kind, Member, Node, Topic};
 use chatd_client::test_util::Asked;
@@ -12,7 +13,7 @@ use crate::session::mock_io::MockIo;
 use crate::session::mode::Leave;
 use crate::session::mode::Mode;
 use crate::session::mode::conference_tests::{asked, down, here, me, said, shown};
-use crate::session::mode::relay::Relay;
+use crate::session::mode::relay::{Relay, Then};
 
 fn id(text: &str) -> station::Id {
     text.parse().unwrap()
@@ -23,7 +24,7 @@ fn general() -> Topic {
 }
 
 fn hiram() -> Attributes {
-    Attributes { name: "Hiram".into(), qth: "Hartford".into(), personal: String::new() }
+    Attributes { name: "Hiram".into(), qth: "Hartford".into(), personal: BString::default() }
 }
 
 #[tokio::test]
@@ -83,6 +84,46 @@ async fn a_caller_joins_hears_and_says_in_bpq_form() {
 }
 
 #[tokio::test]
+async fn what_is_typed_and_what_is_heard_are_octets() {
+    let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
+    let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
+    let mut mode = ChatMode::join(conferences, joining).await.unwrap();
+    asked(&mut fake).await;
+    let french = Topic::Chat(chatd_client::chat::Topic::new(b"Fran\xE7ais"));
+
+    mode.typed(b" Tr\xE8s bien\x85".into()).await;
+    let text = b"Tr\xE8s bien\x85".into();
+    let said_here = Asked::Say { topic: general(), kind: Kind::Line, text, to: None };
+    assert_eq!(asked(&mut fake).await, said_here);
+    assert_eq!(typed(&mut mode, b"/N Andr\xE9").await, b"Name set to: Andr\xE9\n");
+    let andre = Attributes { name: b"Andr\xE9".into(), ..hiram() };
+    assert_eq!(
+        asked(&mut fake).await,
+        Asked::Update { topic: general(), attributes: andre.clone() }
+    );
+    fake.members(vec![here("KZ2X", "Dan")]);
+    assert_eq!(
+        typed(&mut mode, b"/T Fran\xE7ais").await,
+        b"Topic changed to: Fran\xE7ais\nUsers in topic Fran\xE7ais:\n  KZ2X\n"
+    );
+    assert_eq!(asked(&mut fake).await, Asked::Join { topic: french.clone(), attributes: andre });
+
+    let mut heard = |event| mode.heard(&down(event)).unwrap();
+    let line = said(&french, here("KZ2X", "Dan"), b"\xC0 bient\xF4t", None);
+    assert_eq!(heard(line), b"KZ2X: \xC0 bient\xF4t\n");
+    let by = here("KZ2X", "Dan");
+    let set = Event::TopicSet { topic: french.clone(), by, text: b"\xC0 table".into() };
+    assert_eq!(heard(set), b"*** KZ2X set the topic: \xC0 table\n");
+}
+
+async fn typed(mode: &mut ChatMode, line: &[u8]) -> BString {
+    match mode.typed(line.into()).await {
+        Then::Show(Some(shown)) => shown,
+        _ => panic!("{:?} shows something", line.as_bstr()),
+    }
+}
+
+#[tokio::test]
 async fn a_line_too_long_is_not_said_and_the_caller_stays() {
     let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
     let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
@@ -111,7 +152,7 @@ async fn a_private_line_reaches_a_caller_from_any_topic_and_a_public_one_only_fr
     let mut mode = ChatMode::join(conferences, joining).await.unwrap();
     let dx = Topic::Chat(chatd_client::chat::Topic::new("DX"));
     let mut heard = |to| mode.heard(&down(said(&dx, here("KZ2X", "Dan"), "psst", to)));
-    assert_eq!(heard(Some("hiram")), Some("*** Private from KZ2X: psst\n".to_owned()));
+    assert_eq!(heard(Some("hiram")), Some("*** Private from KZ2X: psst\n".into()));
     assert_eq!(heard(None), None);
 }
 
@@ -127,14 +168,14 @@ async fn another_session_of_the_callers_address_is_shown_as_anyone_else_is() {
     assert_eq!(heard(arrived(me("W1AW", "Hiram"))), None);
     assert_eq!(
         heard(arrived(here("W1AW", "Hiram"))),
-        Some("*** W1AW has joined the chat\n".to_owned())
+        Some("*** W1AW has joined the chat\n".into())
     );
     assert_eq!(heard(line(me("W1AW", "Hiram"), None)), None);
-    assert_eq!(heard(line(here("W1AW", "Hiram"), None)), Some("W1AW: hello\n".to_owned()));
+    assert_eq!(heard(line(here("W1AW", "Hiram"), None)), Some("W1AW: hello\n".into()));
     assert_eq!(heard(line(me("W1AW", "Hiram"), Some("W1AW"))), None);
     assert_eq!(
         heard(line(here("W1AW", "Hiram"), Some("W1AW"))),
-        Some("*** Private from W1AW: hello\n".to_owned())
+        Some("*** Private from W1AW: hello\n".into())
     );
     assert_eq!(
         heard(line(here("W1AW", "Hiram"), Some("KZ2X"))),
@@ -142,10 +183,7 @@ async fn another_session_of_the_callers_address_is_shown_as_anyone_else_is() {
         "what the other session says to somebody else"
     );
     let departed = |member| Event::Departed { topic: general(), member };
-    assert_eq!(
-        heard(departed(here("W1AW", "Hiram"))),
-        Some("*** W1AW has left the chat\n".to_owned())
-    );
+    assert_eq!(heard(departed(here("W1AW", "Hiram"))), Some("*** W1AW has left the chat\n".into()));
 }
 
 #[tokio::test]
@@ -155,15 +193,9 @@ async fn a_user_of_another_node_is_shown_with_the_node_when_they_join_and_leave(
     let mut mode = ChatMode::join(conferences, joining).await.unwrap();
     let member = Member { node: Node::Remote("VK2DOT".into()), ..here("W1AW", "Hiram") };
     let arrived = Event::Arrived { topic: general(), member: member.clone() };
-    assert_eq!(
-        mode.heard(&down(arrived)),
-        Some("*** W1AW (VK2DOT) has joined the chat\n".to_owned())
-    );
+    assert_eq!(mode.heard(&down(arrived)), Some("*** W1AW (VK2DOT) has joined the chat\n".into()));
     let departed = Event::Departed { topic: general(), member };
-    assert_eq!(
-        mode.heard(&down(departed)),
-        Some("*** W1AW (VK2DOT) has left the chat\n".to_owned())
-    );
+    assert_eq!(mode.heard(&down(departed)), Some("*** W1AW (VK2DOT) has left the chat\n".into()));
 }
 
 #[tokio::test]

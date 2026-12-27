@@ -40,6 +40,28 @@ fn a_chat_topic_is_a_room_and_a_convers_topic_is_a_channel_number() {
 }
 
 #[test]
+fn what_a_member_says_and_is_called_need_not_be_utf_8() {
+    let said = v1::Said {
+        topic: Some(v1::Topic {
+            conference: Some(v1::topic::Conference::Chat(b"Fran\xE7ais".to_vec())),
+        }),
+        from: Some(v1::Member {
+            callsign: b"Andr\xE9".to_vec(),
+            node: None,
+            attributes: Some(v1::Attributes {
+                name: b"Andr\xE9".to_vec(),
+                qth: b"Li\xE8ge".to_vec(),
+                personal: b"\xE0 bient\xF4t".to_vec(),
+            }),
+        }),
+        kind: v1::Kind::Line.into(),
+        text: b"Tr\xE8s bien".to_vec(),
+        to: Some(b"Ren\xE9".to_vec()),
+    };
+    round_trip(&said);
+}
+
+#[test]
 fn every_conference_request_and_reply_round_trips() {
     let attributes = member().attributes;
     round_trip(&v1::EndpointRequest {});

@@ -213,7 +213,7 @@ fn presence_agrees_once_the_loop_is_broken() {
 
 fn everyone_hears_everyone(mut network: Network) {
     for (speaker, user) in USERS.iter().enumerate() {
-        network.stations[speaker].server.said(&id(user), Kind::Line, "hello", None);
+        network.stations[speaker].server.said(&id(user), Kind::Line, "hello".into(), None);
         network.settle();
         network.stations[speaker].server.take_published();
         for listener in (0..NODES.len()).filter(|listener| *listener != speaker) {

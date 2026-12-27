@@ -25,12 +25,12 @@ fn id(text: &str) -> station::Id {
 }
 
 fn named(name: &str, qth: &str) -> Attributes {
-    Attributes { name: name.to_owned(), qth: qth.to_owned(), personal: String::new() }
+    Attributes { name: name.into(), qth: qth.into(), personal: BString::default() }
 }
 
 fn remote(call: &str, node: &str, name: &str, qth: &str) -> Member {
     Member {
-        callsign: call.to_owned(),
+        callsign: call.into(),
         node: Where::Remote(node.to_owned()),
         attributes: named(name, qth),
     }
@@ -65,7 +65,7 @@ fn framed(frame: Frame) -> Outbound {
 }
 
 fn line(text: &str) -> Outbound {
-    Outbound::Message(LinkMessage::Handshake(text.to_string()))
+    Outbound::Message(LinkMessage::Handshake(text.into()))
 }
 
 fn banner() -> Outbound {
@@ -88,7 +88,7 @@ fn linked_to_two() -> Linked2 {
     let (tx1, mut rx1) = link_queue();
     for (link, tx) in [(LinkId(0), tx0), (LinkId(1), tx1)] {
         server.link_connected(link, tx);
-        server.link_message_received(link, LinkMessage::Handshake("OK".to_string()));
+        server.link_message_received(link, LinkMessage::Handshake("OK".into()));
     }
     heard(&mut server, 0, protocol::frame_join(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT"));
     heard(&mut server, 1, protocol::frame_join(&id("VK2RZA"), &id("G4ABC"), "Bob", "UK"));
@@ -104,8 +104,8 @@ fn said(from: Member, text: &str, to: Option<&str>) -> Event {
         topic: general(),
         from,
         kind: Kind::Line,
-        text: text.to_owned(),
-        to: to.map(str::to_owned),
+        text: text.into(),
+        to: to.map(BString::from),
     }
 }
 
@@ -123,6 +123,42 @@ fn a_message_heard_on_two_links_is_published_and_relayed_once() {
     );
     assert_eq!(drain(&mut rx0), vec![]);
     assert_eq!(drain(&mut rx1), vec![framed(line)]);
+}
+
+#[test]
+fn a_line_a_name_and_a_topic_are_published_and_relayed_as_their_octets() {
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
+    let info = protocol::frame_user_info(&id("VK2DOT"), &id("W1AW"), b"Andr\xE9", b"Li\xE8ge");
+    let topic = protocol::frame_topic(&id("VK2DOT"), &id("W1AW"), b"Fran\xE7ais");
+    let line = protocol::frame_data(&id("VK2DOT"), &id("W1AW"), b"Tr\xE8s bien");
+    let french = Room::new(b"Fran\xE7ais");
+    heard(&mut server, 1, protocol::frame_topic(&id("VK2RZA"), &id("G4ABC"), b"Fran\xE7ais"));
+    drain(&mut rx0);
+    server.take_published();
+
+    for frame in [&info, &topic, &line] {
+        heard(&mut server, 0, frame.clone());
+    }
+
+    let andre = Member {
+        callsign: "W1AW".into(),
+        node: Where::Remote("VK2DOT".into()),
+        attributes: Attributes {
+            name: b"Andr\xE9".into(),
+            qth: b"Li\xE8ge".into(),
+            personal: BString::default(),
+        },
+    };
+    let said = Event::Said {
+        topic: Topic::Chat(french),
+        from: andre,
+        kind: Kind::Line,
+        text: b"Tr\xE8s bien".into(),
+        to: None,
+    };
+    assert_eq!(server.take_published().pop(), Some((id("VK2DOT"), said)));
+    assert_eq!(drain(&mut rx0), vec![]);
+    assert_eq!(drain(&mut rx1), [info, topic, line].map(framed).to_vec());
 }
 
 #[test]
@@ -264,7 +300,7 @@ fn a_line_said_here_goes_only_to_links_with_a_user_in_its_topic() {
     heard(&mut server, 1, protocol::frame_topic(&id("VK2RZA"), &id("G4ABC"), "DX"));
     drain(&mut rx0);
 
-    server.said(&id("K1LOC"), Kind::Line, "hi", None);
+    server.said(&id("K1LOC"), Kind::Line, "hi".into(), None);
     heard(&mut server, 0, protocol::frame_data(&id("VK2DOT"), &id("W1AW"), "Hello"));
 
     assert_eq!(
@@ -278,7 +314,7 @@ fn a_line_said_here_goes_only_to_links_with_a_user_in_its_topic() {
 fn a_notice_said_here_is_not_relayed() {
     let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
 
-    server.said(&id("K1LOC"), Kind::Notice, "topic changed", None);
+    server.said(&id("K1LOC"), Kind::Notice, "topic changed".into(), None);
 
     assert_eq!(drain(&mut rx0), vec![]);
     assert_eq!(drain(&mut rx1), vec![]);
@@ -512,7 +548,7 @@ fn link_ok_transitions_to_linked() {
     let mut server = Server::new(test_config_with_link());
     server.links[0].life = Life::Greeting;
 
-    server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".into()));
     assert!(server.links[0].life.is_linked());
 }
 
@@ -525,8 +561,8 @@ fn link_disconnected_cleanup() {
         user_key,
         User {
             id: "W1AW".parse::<station::Id>().unwrap(),
-            name: "Hiram".to_string(),
-            qth: String::new(),
+            name: "Hiram".into(),
+            qth: BString::default(),
             node: "VK2DOT".parse::<station::Id>().unwrap(),
             topic: Room::default(),
             via: Via::Link(LinkId(0)),
@@ -554,7 +590,7 @@ fn a_link_that_drops_and_comes_back_is_linked_again() {
     let mut server = Server::new(test_config_with_link());
     let (tx, mut rx) = link_queue();
     server.link_connected(LinkId(0), tx);
-    server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".into()));
     assert_eq!(server.links[0].life, Life::Linked);
     assert_eq!(drain(&mut rx), vec![line("*RTL"), Outbound::Linked]);
 
@@ -565,7 +601,7 @@ fn a_link_that_drops_and_comes_back_is_linked_again() {
     server.link_connected(LinkId(0), tx);
     assert_eq!(server.links[0].life, Life::Greeting, "greeting again");
     assert_eq!(drain(&mut rx), vec![line("*RTL")]);
-    server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".into()));
     assert_eq!(server.links[0].life, Life::Linked);
 }
 
@@ -597,7 +633,7 @@ fn an_answered_link_that_sends_rtl_is_linked_and_told_the_state() {
     assert_eq!(server.links[0].life.name(), "Answering");
     assert_eq!(drain(&mut rx), vec![banner()]);
 
-    server.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".to_string()));
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".into()));
     assert_eq!(
         drain(&mut rx),
         vec![
@@ -624,7 +660,7 @@ fn an_answered_link_from_a_node_already_known_is_refused() {
 
     let (tx0, mut rx0) = link_queue();
     server.link_answered(LinkId(0), tx0);
-    server.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".to_string()));
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".into()));
 
     assert_eq!(
         drain(&mut rx0),
@@ -644,11 +680,11 @@ fn an_answered_link_that_says_anything_but_rtl_is_closed() {
     let (tx, mut rx) = link_queue();
     server.link_answered(LinkId(0), tx);
 
-    let sid = LinkMessage::Handshake("[BPQChatServer-6.0.25.1]".to_string());
+    let sid = LinkMessage::Handshake("[BPQChatServer-6.0.25.1]".into());
     server.link_message_received(LinkId(0), sid);
     assert_eq!(drain(&mut rx), vec![banner()]);
 
-    server.link_message_received(LinkId(0), LinkMessage::Handshake("hello".to_string()));
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("hello".into()));
     assert_eq!(
         drain(&mut rx),
         vec![
@@ -663,7 +699,7 @@ fn an_answered_link_that_says_anything_but_rtl_is_closed() {
 fn a_private_line_goes_only_to_the_link_its_target_was_learned_on() {
     let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
 
-    server.said(&id("K1LOC"), Kind::Line, "hi", Some("g4abc"));
+    server.said(&id("K1LOC"), Kind::Line, "hi".into(), Some("g4abc".into()));
 
     assert_eq!(drain(&mut rx0), vec![]);
     assert_eq!(
@@ -703,7 +739,7 @@ fn a_keepalive_records_the_version_against_the_node_that_sent_it() {
 
     heard(&mut server, 0, protocol::frame_keepalive(&id("VK2DOT"), &id("N7LEM"), "6.0.25.1"));
 
-    assert_eq!(server.nodes[&id("VK2DOT")].version.as_deref(), Some("6.0.25.1"));
+    assert_eq!(server.nodes[&id("VK2DOT")].version, Some("6.0.25.1".into()));
 }
 
 #[test]
@@ -711,8 +747,8 @@ fn a_member_here_who_says_the_same_line_twice_is_heard_twice() {
     let Linked2 { mut server, links: [mut rx0, _] } = linked_to_two();
     let said = framed(protocol::frame_data(&id("N7LEM"), &id("K1LOC"), "hi"));
 
-    server.said(&id("K1LOC"), Kind::Line, "hi", None);
-    server.said(&id("K1LOC"), Kind::Line, "hi", None);
+    server.said(&id("K1LOC"), Kind::Line, "hi".into(), None);
+    server.said(&id("K1LOC"), Kind::Line, "hi".into(), None);
 
     assert_eq!(drain(&mut rx0), vec![said.clone(), said]);
 }
@@ -764,7 +800,7 @@ fn ok_from_a_node_that_became_known_meanwhile_drops_the_link() {
     drain(&mut rx0);
     drain(&mut rx1);
 
-    server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".into()));
 
     assert_eq!(drain(&mut rx0), vec![Outbound::Close(Ending::Looped)]);
     assert_eq!(drain(&mut rx1), vec![]);
@@ -778,7 +814,7 @@ fn rtl_on_a_link_stationd_dialed_is_not_answered() {
     server.link_connected(LinkId(0), tx);
     drain(&mut rx);
 
-    server.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".to_string()));
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".into()));
 
     assert_eq!(drain(&mut rx), vec![]);
     assert_eq!(server.links[0].life, Life::Greeting);
@@ -825,20 +861,32 @@ fn every_configured_link_is_one_the_task_runs() {
 #[test]
 fn duplicate_suppression() {
     let mut server = Server::new(test_config());
-    assert!(!server.is_duplicate(&id("W1AW"), "Hello"));
-    assert!(server.is_duplicate(&id("W1AW"), "Hello"));
-    assert!(!server.is_duplicate(&id("W1AW"), "World"));
-    assert!(!server.is_duplicate(&id("N7LEM"), "Hello"));
+    assert!(!server.is_duplicate(&id("W1AW"), "Hello".into()));
+    assert!(server.is_duplicate(&id("W1AW"), "Hello".into()));
+    assert!(!server.is_duplicate(&id("W1AW"), "World".into()));
+    assert!(!server.is_duplicate(&id("N7LEM"), "Hello".into()));
+}
+
+#[test]
+fn lines_that_differ_in_an_octet_of_their_first_99_characters_are_not_duplicates() {
+    let mut server = Server::new(test_config());
+    let line = |start: &[u8], filler: usize, end: &[u8]| -> BString {
+        [start, &vec![b'x'; filler], end].concat().into()
+    };
+    assert!(!server.is_duplicate(&id("W1AW"), line(b"\xE8", 98, b"a").as_ref()));
+    assert!(!server.is_duplicate(&id("W1AW"), line(b"\xE9", 98, b"a").as_ref()));
+    assert!(server.is_duplicate(&id("W1AW"), line(b"\xE8", 98, b"b").as_ref()));
+    assert!(!server.is_duplicate(&id("W1AW"), line(b"\xE8", 97, b"b").as_ref()));
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_repeated_message_is_a_duplicate_only_within_its_ttl() {
     let mut server = Server::new(test_config());
-    assert!(!server.is_duplicate(&id("W1AW"), "Hello"));
+    assert!(!server.is_duplicate(&id("W1AW"), "Hello".into()));
     tokio::time::advance(std::time::Duration::from_secs(DUP_TTL_SECS)).await;
-    assert!(server.is_duplicate(&id("W1AW"), "Hello"), "still within the ttl");
+    assert!(server.is_duplicate(&id("W1AW"), "Hello".into()), "still within the ttl");
     tokio::time::advance(std::time::Duration::from_secs(1)).await;
-    assert!(!server.is_duplicate(&id("W1AW"), "Hello"), "the ttl has passed");
+    assert!(!server.is_duplicate(&id("W1AW"), "Hello".into()), "the ttl has passed");
 }
 
 #[test]
@@ -851,7 +899,7 @@ fn the_known_nodes_begin_with_this_one_and_the_circuits_are_the_configured_links
         [KnownNode {
             id: id("N7LEM"),
             alias: Some(netrom::Alias::parse("LEM").unwrap()),
-            version: Some(VERSION.to_owned()),
+            version: Some(VERSION.into()),
             local: true,
         }]
     );

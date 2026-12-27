@@ -157,7 +157,7 @@ mod tests {
             origin: test_id("W1AW"),
             node: test_id("N7LEM"),
             topic: Topic::default(),
-            body: MessageBody::Text("Hello world".to_string()),
+            body: MessageBody::Text("Hello world".into()),
         };
         let frame = crate::chat::protocol::Frame::from(&msg);
         assert_eq!(frame.frame_type, crate::chat::protocol::FrameType::Data);
@@ -174,7 +174,7 @@ mod tests {
             origin: test_id("W1AW"),
             node: test_id("N7LEM"),
             topic: Topic::default(),
-            body: MessageBody::Private { dst: test_id("N7LEM-2"), text: "Secret".to_string() },
+            body: MessageBody::Private { dst: test_id("N7LEM-2"), text: "Secret".into() },
         };
         let frame = crate::chat::protocol::Frame::from(&msg);
         assert_eq!(frame.frame_type, crate::chat::protocol::FrameType::Send);
@@ -188,7 +188,7 @@ mod tests {
             origin: test_id("W1AW"),
             node: test_id("N7LEM"),
             topic: Topic::default(),
-            body: MessageBody::Join { name: "Hiram".to_string(), qth: "CT".to_string() },
+            body: MessageBody::Join { name: "Hiram".into(), qth: "CT".into() },
         };
         let frame = crate::chat::protocol::Frame::from(&msg);
         assert_eq!(frame.frame_type, crate::chat::protocol::FrameType::Join);
@@ -223,8 +223,13 @@ mod tests {
         use proptest::prelude::*;
 
         fn body() -> impl Strategy<Value = MessageBody> {
-            let text = || "[^\r]{0,64}";
-            let word = || "[^\r ]{0,10}";
+            let octets = |refused: &'static [u8], length| {
+                let octet =
+                    any::<u8>().prop_filter("not refused", |octet| !refused.contains(octet));
+                prop::collection::vec(octet, 0..length).prop_map(BString::from)
+            };
+            let text = || octets(b"\r", 65);
+            let word = || octets(b"\r ", 11);
             prop_oneof![
                 text().prop_map(MessageBody::Text),
                 (any::<station::Id>(), text())
@@ -254,8 +259,9 @@ mod tests {
             fn any_frame_is_a_message_or_is_not(
                 frame_type in frame_type(),
                 node in any::<station::Id>(),
-                fields in proptest::collection::vec(any::<String>(), 0..5),
+                fields in proptest::collection::vec(proptest::collection::vec(any::<u8>(), 0..40), 0..5),
             ) {
+                let fields = fields.into_iter().map(BString::from).collect();
                 let _ = Message::parse(&Frame { frame_type, node, fields });
             }
         }

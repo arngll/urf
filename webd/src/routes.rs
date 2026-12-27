@@ -635,6 +635,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_page_of_a_topic_that_is_not_utf_8_is_reached_and_posted_to_by_its_octets() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let directory = tempfile::tempdir().unwrap();
+        let config = chatd::test_util::config(directory.path(), "chat {\n}\n");
+        let clock = urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0));
+        let served = chatd::test_util::served(&config, None, &clock);
+        let french = chatd_client::conference::Topic::Chat(Topic::new(b"Fran\xE7ais"));
+        let kz2x = "KZ2X".parse::<urf::station::Id>().unwrap();
+        served.client.post(&kz2x, &french, b"Tr\xE8s bien".into()).await.unwrap();
+        let operator = urf::station::testing::who("W1AW");
+        ts.users.auth.set_password(&operator, "secret").await.unwrap();
+        let state = HttpState { chat: Some(served.client.clone()), ..state_for(&ts) };
+        let app = build_router(state, std::sync::Arc::new(super::metrics::Metrics::new()));
+
+        let post = Request::builder()
+            .method("POST")
+            .uri("/chat/send")
+            .header("authorization", "Basic VzFBVzpzZWNyZXQ=")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(axum::body::Body::from("topic=Fran%25E7ais&text=%C3%A0+toi"))
+            .unwrap();
+        let answer = app.clone().oneshot(post).await.unwrap();
+        let page = "/chat/messages?topic=Fran%25E7ais";
+        assert_eq!(answer.headers()[header::LOCATION], page);
+        let (status, body, _) = get_from(&app, page).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            body.contains(
+                "<tr><td>22:13 KZ2X: Très bien</td></tr><tr><td>22:13 W1AW: à toi</td></tr>"
+            ),
+            "{body}"
+        );
+        let said = served.client.history(&french).await.unwrap();
+        let chatd_client::conference::Event::Said { text, .. } = &said[1].event else {
+            panic!("a line: {said:?}")
+        };
+        assert_eq!(text, "à toi");
+        assert_eq!(get_from(&app, "/chat/messages?topic=%25").await.0, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
     async fn the_chat_pages_are_unavailable_while_chatd_does_not_answer() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let nowhere = urf::dial::Address::Unix("/nonexistent/chatd.sock".into());

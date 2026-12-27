@@ -178,7 +178,7 @@ mod tests {
                 attributes: Attributes {
                     name: "Hiram".into(),
                     qth: "Hartford".into(),
-                    personal: String::new()
+                    ..Attributes::default()
                 },
             })
         );

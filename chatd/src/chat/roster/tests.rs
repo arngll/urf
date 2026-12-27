@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
+use bstr::BString;
 use proptest::prelude::*;
 use urf::station;
 
@@ -15,8 +16,8 @@ fn id(text: &str) -> station::Id {
 fn user(call: &str, node: &str, topic: &str, via: Via) -> User {
     User {
         id: id(call),
-        name: call.to_string(),
-        qth: String::new(),
+        name: call.into(),
+        qth: BString::default(),
         node: id(node),
         topic: Topic::new(topic),
         via,

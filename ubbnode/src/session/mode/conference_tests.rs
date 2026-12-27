@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use bstr::BString;
 use chatd_client::conference::{Attributes, Down, Event, Kind, Member, Node, Seat, Topic};
 use chatd_client::test_util::Asked;
 
@@ -11,9 +12,9 @@ const ANOTHER: Seat = Seat(chatd_client::test_util::FAKE_SEAT.0 + 1);
 
 pub(crate) fn here(callsign: &str, name: &str) -> Member {
     Member {
-        callsign: callsign.to_owned(),
+        callsign: callsign.into(),
         node: Node::Seat(ANOTHER),
-        attributes: Attributes { name: name.to_owned(), ..Attributes::default() },
+        attributes: Attributes { name: name.into(), ..Attributes::default() },
     }
 }
 
@@ -25,13 +26,13 @@ pub(crate) fn down(event: Event) -> Down {
     Down { at: jiff::Timestamp::now(), origin: Node::Here, sequence: 1, event }
 }
 
-pub(crate) fn said(topic: &Topic, from: Member, text: &str, to: Option<&str>) -> Event {
+pub(crate) fn said(topic: &Topic, from: Member, text: impl AsRef<[u8]>, to: Option<&str>) -> Event {
     Event::Said {
         topic: topic.clone(),
         from,
         kind: Kind::Line,
-        text: text.to_owned(),
-        to: to.map(str::to_owned),
+        text: text.as_ref().into(),
+        to: to.map(BString::from),
     }
 }
 

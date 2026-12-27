@@ -534,13 +534,15 @@ mod tests {
 
     #[test]
     fn chat_topics_disabled() {
-        let body = page_chat_topics(&id("N7LEM"), None).into_string();
+        let body = page_chat_topics(&id("N7LEM"), &Charset::default(), None).into_string();
         assert!(body.contains("not enabled"));
     }
 
     #[test]
     fn chat_messages_has_send_form() {
-        let body = page_chat_messages(&id("N7LEM"), &Topic::default(), Some(&[])).into_string();
+        let body =
+            page_chat_messages(&id("N7LEM"), &Charset::default(), &Topic::default(), Some(&[]))
+                .into_string();
         assert!(body.contains("Send Message"));
         assert!(body.contains("/chat/send"));
         assert!(body.contains("name=\"text\""), "{body}");
@@ -710,7 +712,7 @@ mod tests {
     #[test]
     fn chat_topics_with_entries() {
         let topics = [(Topic::default(), 3), (Topic::new("DX"), 1)];
-        let body = page_chat_topics(&id("N7LEM"), Some(&topics)).into_string();
+        let body = page_chat_topics(&id("N7LEM"), &Charset::default(), Some(&topics)).into_string();
         assert!(body.contains("4 users in 2 topics"), "summary");
         assert!(body.contains("href=\"/chat/messages?topic=General\">General<"), "the lobby");
         assert!(body.contains(">3<"), "user count");
@@ -718,8 +720,23 @@ mod tests {
     }
 
     #[test]
+    fn a_topic_that_is_not_utf_8_is_shown_in_the_mail_character_set_and_linked_by_its_octets() {
+        let topics = [(Topic::new(b"Fran\xE7ais"), 1), (Topic::new("R&D 50%"), 1)];
+        let body = page_chat_topics(&id("N7LEM"), &Charset::default(), Some(&topics)).into_string();
+        assert!(body.contains("href=\"/chat/messages?topic=Fran%25E7ais\">Français<"), "{body}");
+        assert!(
+            body.contains("href=\"/chat/messages?topic=R%26D+50%2525\">R&amp;D 50%<"),
+            "{body}"
+        );
+        let body = page_chat_messages(&id("N7LEM"), &Charset::default(), &topics[0].0, Some(&[]))
+            .into_string();
+        assert!(body.contains("Chat &mdash; Français"), "{body}");
+        assert!(body.contains("name=\"topic\" value=\"Fran%E7ais\""), "{body}");
+    }
+
+    #[test]
     fn chat_messages_are_shown_oldest_first() {
-        let said = |minute: i64, text: &str| Down {
+        let said = |minute: i64, text: &[u8]| Down {
             at: Timestamp::constant(1_700_000_000 + minute * 60, 0),
             origin: chatd_client::conference::Node::Here,
             sequence: 1,
@@ -735,11 +752,13 @@ mod tests {
                 to: None,
             },
         };
-        let msgs = [said(0, "first"), said(1, "second")];
-        let body = page_chat_messages(&id("N7LEM"), &Topic::new("DX"), Some(&msgs)).into_string();
+        let msgs = [said(0, b"Tr\xE8s bien"), said(1, "grüße".as_bytes())];
+        let body =
+            page_chat_messages(&id("N7LEM"), &Charset::default(), &Topic::new("DX"), Some(&msgs))
+                .into_string();
         assert!(
             body.contains(
-                "<tr><td>22:13 N7LEM: first</td></tr><tr><td>22:14 N7LEM: second</td></tr>"
+                "<tr><td>22:13 N7LEM: Très bien</td></tr><tr><td>22:14 N7LEM: grüße</td></tr>"
             ),
             "{body}"
         );

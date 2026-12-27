@@ -152,15 +152,13 @@ mod tests {
     #[test]
     fn the_default_topic_is_general() {
         let t = Topic::default();
-        assert_eq!(t.as_str(), "General");
-        assert_eq!(t.to_string(), "General");
+        assert_eq!(t.as_bstr(), "General");
     }
 
     #[test]
     fn topic_new() {
         let t = Topic::new("DX");
-        assert_eq!(t.as_str(), "DX");
-        assert_eq!(t.to_string(), "DX");
+        assert_eq!(t.as_bstr(), "DX");
     }
 
     #[test]
@@ -174,6 +172,14 @@ mod tests {
         let t = Topic::new("General");
         assert_eq!(t, "General");
         assert_ne!(t, "Other");
+    }
+
+    #[test]
+    fn a_topic_is_the_octets_it_was_made_of_and_only_its_ascii_letters_match_in_either_case() {
+        let topic = Topic::new(b"Fran\xE7ais".to_vec());
+        assert_eq!(topic.as_bstr(), b"Fran\xE7ais");
+        assert_eq!(topic, Topic::new(b"FRAN\xE7AIS".to_vec()));
+        assert_ne!(topic, Topic::new(b"FRAN\xC7AIS".to_vec()));
     }
 
     #[test]

@@ -386,6 +386,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
+    use bstr::ByteSlice;
     use jiff::{SignedDuration, Timestamp};
 
     use super::*;
@@ -463,7 +464,7 @@ mod tests {
 
     async fn member(convers: &Handle, publisher: &Publisher, call: &str) -> Listener {
         let attributes = chatd_client::conference::Attributes {
-            name: call.to_ascii_lowercase(),
+            name: call.to_ascii_lowercase().into(),
             ..chatd_client::conference::Attributes::default()
         };
         let topic = Topic::Convers(Channel(0));
@@ -507,6 +508,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_line_reaches_another_session_and_the_convers_link_octet_for_octet() {
+        let publisher = listening::publisher();
+        let config = ConversConfig { links: vec![id("VK2DOT")], ..ConversConfig::default() };
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let convers =
+            spawn(&config, &id("KZ2X"), None, publisher.clone(), Clock::fixed(NOW), cancel.clone());
+        let kz2x = member(&convers, &publisher, "KZ2X").await;
+        let mut w1aw = member(&convers, &publisher, "W1AW").await;
+        let (near, mut far) = urf::circuit::pair(64);
+        assert!(convers.answer(&id("VK2DOT"), near).await.is_ok());
+        far.send(Bytes::from_static(b"/\xff\x80HOST vk2dot 1.0\r")).await.unwrap();
+        let mut held = Vec::new();
+        until(&mut far, &mut held, b"/\xff\x80USER w1aw kz2x 1760000000 -1 0").await;
+
+        let typed = Request::Say {
+            client: kz2x.client,
+            topic: Topic::Convers(Channel(0)),
+            kind: chatd_client::conference::Kind::Line,
+            text: b"Tr\xE8s bien".into(),
+            to: None,
+        };
+        convers.service().send(typed).await;
+        until(&mut far, &mut held, b"/\xff\x80CMSG kz2x 0 Tr\xE8s bien").await;
+        far.send(Bytes::from_static(b"/\xff\x80CMSG Andr\xE9 0 \xC0 bient\xF4t\r")).await.unwrap();
+
+        for expected in [&b"Tr\xE8s bien"[..], b"\xC0 bient\xF4t"] {
+            let Event::Said { text, .. } = w1aw.said().await.event else { panic!("a line") };
+            assert_eq!(text, expected);
+        }
+        cancel.cancel();
+    }
+
+    #[tokio::test]
     async fn a_line_said_here_crosses_the_convers_link_and_a_line_from_the_peer_is_heard_by_all() {
         let publisher = listening::publisher();
         let config = ConversConfig {
@@ -547,7 +581,10 @@ mod tests {
             let down = listener.said().await;
             assert_eq!(down.origin, Where::Remote("vk2dot".into()));
             let Event::Said { from, text, .. } = down.event else { panic!("a line") };
-            assert_eq!((from.callsign.as_str(), text.as_str()), ("VK2DOT", "hello from afar"));
+            assert_eq!(
+                (from.callsign.as_bstr(), text.as_bstr()),
+                ("VK2DOT".into(), "hello from afar".into())
+            );
         }
         cancel.cancel();
     }

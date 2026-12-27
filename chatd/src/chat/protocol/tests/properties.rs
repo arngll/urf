@@ -3,6 +3,11 @@
 use super::*;
 use proptest::prelude::*;
 
+fn octets_without(refused: &'static [u8], most: usize) -> impl Strategy<Value = BString> {
+    let octet = any::<u8>().prop_filter("not refused", |octet| !refused.contains(octet));
+    prop::collection::vec(octet, 0..=most).prop_map(BString::from)
+}
+
 fn frame() -> impl Strategy<Value = Frame> {
     let kind = prop::sample::select(vec![
         (FrameType::Join, 3),
@@ -19,8 +24,9 @@ fn frame() -> impl Strategy<Value = Frame> {
     ]);
     (kind, "[A-Z][A-Z0-9]{0,5}", 0u8..=15).prop_flat_map(|((frame_type, count), call, ssid)| {
         let node = format!("{call}-{ssid}").parse::<station::Id>().unwrap();
-        let trailing = if count == 1 { "[A-Z][A-Z0-9]{0,5}" } else { "[^\r]{0,128}" };
-        (prop::collection::vec("[A-Za-z0-9]{1,10}", count - 1), trailing).prop_map(
+        let call = "[A-Z][A-Z0-9]{0,5}".prop_map(BString::from);
+        let trailing = if count == 1 { call.boxed() } else { octets_without(b"\r", 128).boxed() };
+        (prop::collection::vec(octets_without(b"\r ", 10), count - 1), trailing).prop_map(
             move |(mut fields, last)| {
                 fields.push(last);
                 Frame { frame_type, node, fields }
@@ -77,7 +83,8 @@ proptest! {
     }
 
     #[test]
-    fn handshake_round_trip(text in "[^\u{1}\r]{1,128}") {
+    fn handshake_round_trip(text in octets_without(b"\x01\r", 128)) {
+        prop_assume!(!text.is_empty());
         let original = LinkMessage::Handshake(text);
         let encoded = original.encode();
         let line = encoded.strip_suffix(b"\r").unwrap();
@@ -85,8 +92,8 @@ proptest! {
     }
 
     #[test]
-    fn handshake_prefix_round_trip(prefix in prop::sample::select(vec!["OK", "*RTL"]), suffix in "[^\r]{1,128}") {
-        let original = LinkMessage::Handshake(format!("{prefix}{suffix}"));
+    fn handshake_prefix_round_trip(prefix in prop::sample::select(vec!["OK", "*RTL"]), suffix in octets_without(b"\r", 128)) {
+        let original = LinkMessage::Handshake(octets::between(prefix, suffix, ""));
         let encoded = original.encode();
         let line = encoded.strip_suffix(b"\r").unwrap();
         prop_assert_eq!(LinkMessage::parse(line), Some(original));

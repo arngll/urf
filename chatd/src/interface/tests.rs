@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use bstr::ByteSlice;
 use chat_api::v1::conferences_client::ConferencesClient;
 use tokio::net::UnixStream;
 use tonic::Code;
@@ -87,7 +88,7 @@ async fn a_member_who_joins_speaks_and_leaves_is_heard_doing_so_by_another() {
     let dan = member(&kz2x, "KZ2X", "Dan");
     let members = kz2x.join(&general(), &named("Dan")).await.unwrap();
     assert_eq!(members, [dan.clone(), member(&w1aw, "W1AW", "Hiram")]);
-    kz2x.say(&general(), Kind::Line, "hi", None).await.unwrap();
+    kz2x.say(&general(), Kind::Line, "hi".into(), None).await.unwrap();
     kz2x.leave(&general()).await.unwrap();
 
     let said = Event::Said {
@@ -110,6 +111,44 @@ async fn a_member_who_joins_speaks_and_leaves_is_heard_doing_so_by_another() {
 }
 
 #[tokio::test]
+async fn a_line_a_name_and_a_topic_reach_another_session_octet_for_octet() {
+    let chatd = chatd(BOTH);
+    let french = Topic::Chat(Room::new(b"Fran\xE7ais"));
+    let mut w1aw = seated(&chatd, "W1AW").await;
+    hears_everything(&mut w1aw, "Hiram").await;
+    w1aw.join(&french, &named("Hiram")).await.unwrap();
+    let mut kz2x = seated(&chatd, "KZ2X").await;
+    let andre = Attributes {
+        name: b"Andr\xE9".into(),
+        qth: b"Li\xE8ge".into(),
+        personal: b"\xE0 bient\xF4t".into(),
+    };
+    kz2x.join(&french, &andre).await.unwrap();
+    kz2x.say(&french, Kind::Line, b"Tr\xE8s bien".into(), None).await.unwrap();
+    kz2x.set_topic(&french, b"\xC0 table".into()).await.unwrap();
+
+    let from = Member { callsign: "KZ2X".into(), node: Node::Seat(kz2x.seat()), attributes: andre };
+    let said = Event::Said {
+        topic: french.clone(),
+        from: from.clone(),
+        kind: Kind::Line,
+        text: b"Tr\xE8s bien".into(),
+        to: None,
+    };
+    let set = Event::TopicSet { topic: french.clone(), by: from, text: b"\xC0 table".into() };
+    let mut heard_in_french = Vec::new();
+    while heard_in_french.len() < 2 {
+        let event = heard(&mut w1aw).await;
+        if matches!(event, Event::Said { .. } | Event::TopicSet { .. }) {
+            heard_in_french.push(event);
+        }
+    }
+    assert_eq!(heard_in_french, [said.clone(), set]);
+    let history = chatd.served.client.history(&french).await.unwrap();
+    assert_eq!(history.into_iter().map(|down| down.event).collect::<Vec<_>>(), [said]);
+}
+
+#[tokio::test]
 async fn a_station_socket_joins_and_speaks_as_its_sessions_caller() {
     let chatd = chatd("chat {\n}\n");
     let mut kz2x = seated(&chatd, "KZ2X").await;
@@ -118,7 +157,7 @@ async fn a_station_socket_joins_and_speaks_as_its_sessions_caller() {
     let kz2x_named_w1aw = member(&kz2x, "KZ2X", "W1AW");
     assert_eq!(members, std::slice::from_ref(&kz2x_named_w1aw));
     let said = loop {
-        kz2x.say(&general(), Kind::Line, "hi", None).await.unwrap();
+        kz2x.say(&general(), Kind::Line, "hi".into(), None).await.unwrap();
         let heard = tokio::time::timeout(PROBE, kz2x.next()).await;
         if let Ok(Some(down)) = heard
             && matches!(down.event, Event::Said { .. })
@@ -172,16 +211,16 @@ async fn a_member_is_told_when_the_conference_closes() {
 async fn a_post_is_kept_and_its_poster_is_one_of_the_users() {
     let chatd = chatd(BOTH);
     let client = &chatd.served.client;
-    client.post(&id("K9WEB"), &general(), "hello").await.unwrap();
+    client.post(&id("K9WEB"), &general(), "hello".into()).await.unwrap();
     let history = client.history(&general()).await.unwrap();
     let [Down { event: Event::Said { from, text, .. }, .. }] = history.as_slice() else {
         panic!("one line: {history:?}")
     };
-    assert_eq!((from.callsign.as_str(), text.as_str()), ("K9WEB", "hello"));
+    assert_eq!((from.callsign.as_bstr(), text.as_bstr()), ("K9WEB".into(), "hello".into()));
     let k9web = User {
         id: id("K9WEB"),
         name: "K9WEB".into(),
-        qth: String::new(),
+        qth: BString::default(),
         node: id("N7LEM"),
         topic: Room::default(),
         via: Via::Local,

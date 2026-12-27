@@ -191,19 +191,19 @@ mod tests {
             &mut self.attached
         }
 
-        async fn rejoin(&mut self) -> Result<Option<String>, chatd_client::Error> {
+        async fn rejoin(&mut self) -> Result<Option<BString>, chatd_client::Error> {
             Ok(None)
         }
 
-        async fn typed(&mut self, _line: &str) -> Then {
+        async fn typed(&mut self, _line: &BStr) -> Then {
             Then::Show(None)
         }
 
-        fn heard(&mut self, _down: &Down) -> Option<String> {
+        fn heard(&mut self, _down: &Down) -> Option<BString> {
             if let Some(heard) = self.heard.take() {
                 let _ = heard.send(());
             }
-            Some("KZ2X: hello\n".to_owned())
+            Some("KZ2X: hello\n".into())
         }
     }
 

@@ -142,8 +142,7 @@ mod tests {
             user("N7LEM", "John", "Portland", Via::Link(LinkId(0))),
             user("KZ2X", "Dan", "", Via::Local),
         ];
-        let html =
-            page_chat_status(&"N7LEM-5".parse::<station::Id>().unwrap(), &users, &[]).into_string();
+        let html = page_chat_status(&id("N7LEM-5"), &Charset::default(), &users, &[]).into_string();
         assert!(
             html.contains(
                 "<tr><td>N7LEM</td><td>RAZOR</td><td>John</td><td>general</td><td>Portland</td></tr>"
@@ -154,24 +153,36 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_users_name_topic_and_qth_are_shown_in_the_mail_character_set() {
+        let andre = User {
+            name: b"Andr\xE9".into(),
+            topic: Topic::new(b"Fran\xE7ais"),
+            qth: b"Li\xE8ge".into(),
+            ..user("N7LEM", "", "", Via::Local)
+        };
+        let html = page_chat_status(&id("N7LEM"), &Charset::default(), &[andre], &[]).into_string();
+        assert!(html.contains("<td>André</td><td>Français</td><td>Liège</td>"), "{html}");
+    }
+
+    #[test]
     fn a_chat_link_row_says_open_or_its_state() {
         let vk2dot = "VK2DOT".parse::<Id>().unwrap();
         let links =
             [Life::Linked, Life::Idle].map(|life| ChatLink { id: vk2dot, alias: None, life });
-        let html = page_chat_status(&id("N7LEM"), &[], &links).into_string();
+        let html = page_chat_status(&id("N7LEM"), &Charset::default(), &[], &links).into_string();
         assert!(html.contains("<tr><td>VK2DOT</td><td>Open</td></tr>"), "{html}");
         assert!(html.contains("<tr><td>VK2DOT</td><td>Idle</td></tr>"), "{html}");
     }
 
     #[test]
     fn chat_status_page_auto_refresh() {
-        let html = page_chat_status(&id("N7LEM"), &[], &[]).into_string();
+        let html = page_chat_status(&id("N7LEM"), &Charset::default(), &[], &[]).into_string();
         assert!(html.contains("setTimeout(function() { location.reload(true); }, 10000);"));
     }
 
     #[test]
     fn chat_status_empty_tables() {
-        let html = page_chat_status(&id("N7LEM"), &[], &[]).into_string();
+        let html = page_chat_status(&id("N7LEM"), &Charset::default(), &[], &[]).into_string();
         assert!(html.contains("no users connected"));
         assert!(html.contains("no links configured"));
         assert!(html.contains("0 local user(s)"));
@@ -180,7 +191,7 @@ mod tests {
     #[test]
     fn chat_status_escapes_user_input() {
         let users = [user("N7LEM", "Name&bad", "", Via::Local)];
-        let html = page_chat_status(&id("N7LEM"), &users, &[]).into_string();
+        let html = page_chat_status(&id("N7LEM"), &Charset::default(), &users, &[]).into_string();
         assert!(html.contains("Name&amp;bad"));
     }
 }

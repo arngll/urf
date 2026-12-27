@@ -4,14 +4,22 @@ use super::*;
 use proptest::prelude::*;
 
 fn name() -> impl Strategy<Value = Name> {
-    "\\S{1,10}".prop_map(|text| called(&text))
+    word(1..=10).prop_map(|text| Name::parse(text).unwrap())
 }
 
-fn text() -> impl Strategy<Value = String> {
-    "(\\S[^\r\n]{0,127})?"
+fn word(length: std::ops::RangeInclusive<usize>) -> impl Strategy<Value = BString> {
+    let octet = any::<u8>().prop_filter("no white space", |octet| !octet.is_ascii_whitespace());
+    prop::collection::vec(octet, length).prop_map(BString::from)
 }
 
-fn personal() -> impl Strategy<Value = String> {
+fn text() -> impl Strategy<Value = BString> {
+    let octet = any::<u8>().prop_filter("no end of line", |octet| !b"\r\n".contains(octet));
+    let rest = prop::collection::vec(octet, 0..128);
+    let text = (word(1..=1), rest).prop_map(|(first, rest)| [&first[..], &rest].concat().into());
+    prop_oneof![Just(BString::default()), text]
+}
+
+fn personal() -> impl Strategy<Value = BString> {
     text().prop_filter("an at sign alone stands for no data", |text| text != NO_DATA)
 }
 
@@ -26,7 +34,7 @@ fn change() -> impl Strategy<Value = Change> {
 
 fn message() -> impl Strategy<Value = Host> {
     prop_oneof![
-        (name(), "\\S{0,16}").prop_map(|(name, revision)| Host::Hello { name, revision }),
+        (name(), word(0..=16)).prop_map(|(name, revision)| Host::Hello { name, revision }),
         (name(), name(), any::<u64>(), change()).prop_map(|(user, host, timestamp, change)| {
             Host::User { user, host, timestamp, change }
         }),
@@ -55,7 +63,7 @@ fn leading_separators_are_not_text() {
         Some(Host::Channel {
             user: called("n7lem"),
             channel: Channel(3),
-            text: "hello  there  ".to_owned()
+            text: "hello  there  ".into()
         })
     );
 }

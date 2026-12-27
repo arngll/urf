@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use bstr::BString;
+
 use super::super::server::VERSION;
 use super::*;
 use crate::chat::protocol::{self, Frame};
@@ -59,11 +61,11 @@ fn general() -> Topic {
 }
 
 async fn member(chat: &Handle, publisher: &Publisher, call: &str) -> Listener {
-    let attributes = Attributes { name: call.to_owned(), ..Attributes::default() };
+    let attributes = Attributes { name: call.into(), ..Attributes::default() };
     listening::member(chat.service(), publisher, &general(), call, attributes).await
 }
 
-fn said(down: Down) -> (Where, Member, String) {
+fn said(down: Down) -> (Where, Member, BString) {
     let Event::Said { from, text, .. } = down.event else { panic!("a line") };
     (down.origin, from, text)
 }
@@ -84,7 +86,7 @@ async fn a_configured_link_and_a_node_heard_of_are_answered_and_nobody_else() {
     let (near, far) = urf::circuit::pair(64);
     assert!(chat.answer(&id("VK2DOT"), near).await.is_ok());
     let mut peer = Peer { circuit: far, held: Vec::new() };
-    peer.until(&LinkMessage::Handshake(format!("[BPQChatServer-{VERSION}]"))).await;
+    peer.until(&LinkMessage::Handshake(format!("[BPQChatServer-{VERSION}]").into())).await;
     peer.says(LinkMessage::Handshake("*RTL".into())).await;
     peer.until(&LinkMessage::Handshake("OK".into())).await;
     let linked = protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, "");
@@ -111,7 +113,7 @@ async fn a_line_said_here_crosses_the_chat_link_and_a_line_from_the_peer_is_hear
     let (near, far) = urf::circuit::pair(64);
     assert!(chat.answer(&id("VK2DOT"), near).await.is_ok());
     let mut peer = Peer { circuit: far, held: Vec::new() };
-    peer.until(&LinkMessage::Handshake(format!("[BPQChatServer-{VERSION}]"))).await;
+    peer.until(&LinkMessage::Handshake(format!("[BPQChatServer-{VERSION}]").into())).await;
     peer.says(LinkMessage::Handshake("*RTL".into())).await;
     peer.until(&LinkMessage::Handshake("OK".into())).await;
 
@@ -123,7 +125,7 @@ async fn a_line_said_here_crosses_the_chat_link_and_a_line_from_the_peer_is_hear
     peer.says(LinkMessage::Frame(protocol::frame_join(&id("VK2DOT"), &id("G4ABC"), "Bob", "UK")))
         .await;
     kz2x.arrived("G4ABC").await;
-    let text = "hello the link".to_owned();
+    let text = "hello the link".into();
     let say =
         Request::Say { client: kz2x.client, topic: general(), kind: Kind::Line, text, to: None };
     chat.service().send(say).await;
@@ -139,12 +141,16 @@ async fn a_line_said_here_crosses_the_chat_link_and_a_line_from_the_peer_is_hear
     let bob = Member {
         callsign: "G4ABC".into(),
         node: Where::Remote("VK2DOT".into()),
-        attributes: Attributes { name: "Bob".into(), qth: "UK".into(), personal: String::new() },
+        attributes: Attributes {
+            name: "Bob".into(),
+            qth: "UK".into(),
+            personal: BString::default(),
+        },
     };
-    let heard = (Where::Remote("VK2DOT".into()), bob, "hello from afar".to_owned());
+    let heard = (Where::Remote("VK2DOT".into()), bob, "hello from afar".into());
     assert_eq!(
         said(kz2x.said().await),
-        (Where::Here, here(kz2x.client, "KZ2X"), "hello the link".to_owned())
+        (Where::Here, here(kz2x.client, "KZ2X"), "hello the link".into())
     );
     assert_eq!(said(kz2x.said().await), heard);
     let first = w1aw.said().await;
@@ -156,9 +162,9 @@ async fn a_line_said_here_crosses_the_chat_link_and_a_line_from_the_peer_is_hear
 
 fn here(seat: ClientId, call: &str) -> Member {
     Member {
-        callsign: call.to_owned(),
+        callsign: call.into(),
         node: Where::Seat(seat),
-        attributes: Attributes { name: call.to_owned(), ..Attributes::default() },
+        attributes: Attributes { name: call.into(), ..Attributes::default() },
     }
 }
 
@@ -236,7 +242,7 @@ async fn two_sessions_of_one_address_are_one_user_on_the_chat_link_until_the_las
         client,
         topic: topic.clone(),
         kind: Kind::Line,
-        text: text.to_owned(),
+        text: text.into(),
         to: None,
     };
     service.join(first, general(), hiram.clone()).await.unwrap();
