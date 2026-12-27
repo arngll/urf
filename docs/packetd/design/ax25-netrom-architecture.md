@@ -6797,12 +6797,15 @@ has finished with a link, the timer ends only what clients have on it.
 When a text circuit, or a circuit under a listed PID, is on such a link
 and the link has carried no data for the length of `kill-timeout`, the
 circuit ends as idle, no DISC is sent, and the link stays up for the
-network layer.  A circuit that starts later has the whole of
-`kill-timeout` from its start.  So the link to a neighbor that a ROSE
-route or a static NET/ROM route names stays up however quiet it is.  A
-link that this node placed to any other NET/ROM neighbor is disconnected
-as soon as the router has finished with it, if no client has a circuit
-on it.  One that the neighbor placed stays up until `kill-timeout` ends it.
+network layer.  What the circuit wrote that the transmit window had not
+taken is dropped, so it does not go out after the circuit has closed or
+hold up a later circuit under the same PID (urf-knn.68.433).  A circuit
+that starts later has the whole of `kill-timeout` from its start.  So the
+link to a neighbor that a ROSE route or a static NET/ROM route names
+stays up however quiet it is.  A link that this node placed to any other
+NET/ROM neighbor is disconnected as soon as the router has finished with
+it, if no client has a circuit on it.  One that the neighbor placed stays
+up until `kill-timeout` ends it.
 
 A network layer that has finished with a link tells the link so and
 keeps its end of it, since the link may stay up for a text circuit or

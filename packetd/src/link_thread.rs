@@ -2535,7 +2535,8 @@ impl LinkThread {
         if self.session.is_some() {
             self.release_session(session::Closed::Idle);
         }
-        self.close_circuits(self.ended_here(session::Closed::Idle));
+        let idle: Vec<ClientPid> = self.circuits.keys().copied().collect();
+        idle.into_iter().for_each(|pid| self.drop_circuit(pid, session::Closed::Idle));
     }
 }
 
@@ -2775,15 +2776,11 @@ impl LinkThread {
         for owned in self.owners.iter_mut().filter_map(Option::take) {
             owned.user.end.send_closed(why);
         }
-        self.close_circuits(why);
-        // Nothing left to send it to.
-        self.queued.drop_all();
-    }
-
-    fn close_circuits(&mut self, why: session::Closed) {
         for circuit in std::mem::take(&mut self.circuits).into_values() {
             circuit.close(why);
         }
+        // Nothing left to send it to.
+        self.queued.drop_all();
     }
 }
 
