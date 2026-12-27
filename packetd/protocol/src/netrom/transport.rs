@@ -196,6 +196,8 @@ pub enum Closed {
     /// The far end asked.
     #[strum(serialize = "disconnected by the far end")]
     Peer,
+    #[strum(serialize = "disconnected by the far end with data unacknowledged")]
+    Unacknowledged,
     #[strum(serialize = "reset by the far end")]
     Reset,
     /// We asked, and it is done.
@@ -703,7 +705,8 @@ impl Circuit {
         match self.state {
             State::AwaitingDisconnectAck { .. } => self.close(effects, self.ends_as),
             State::Connected { .. } | State::AwaitingAccept { .. } | State::AwaitingAck { .. } => {
-                self.close(effects, Closed::Peer);
+                let taken = self.owed_to_the_far_end() == 0;
+                self.close(effects, if taken { Closed::Peer } else { Closed::Unacknowledged });
             }
             State::Closed => {}
         }

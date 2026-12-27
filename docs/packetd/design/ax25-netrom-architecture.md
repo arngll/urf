@@ -2679,7 +2679,7 @@ indications), and the router owns the timers.  Model:
   far end's request waits on the session's `accept` or `refuse`),
   Connected, AwaitingDisconnectAck, Closed.  The circuit is gone
   exactly when `Indication::Closed` has been given, with why:
-  `Refused`, `Peer`, `Reset`, `Local`, `Timeout`, `Idle`, `CutOff`.  A
+  `Refused`, `Peer`, `Unacknowledged`, `Reset`, `Local`, `Timeout`, `Idle`, `CutOff`.  A
   retransmitted connect request gets its acknowledgment again.  A connect request that names
   a circuit we hold and is not a repeat comes from a node that has
   forgotten that circuit, most often because it restarted and numbers
@@ -2709,7 +2709,8 @@ indications), and the router owns the timers.  Model:
   reset naming its pair in the index and id bytes and, as LinBPQ has
   it, the sequence bytes; a reset from a circuit's far node naming
   its far pair either way closes it, `Local` if ours was asking to
-  disconnect and `Peer` otherwise (ukza-831.55).  While our connect
+  disconnect and otherwise `Peer`, or `Unacknowledged` if the far end had
+not acknowledged all that the session wrote (ukza-831.55).  While our connect
   request is out the far end has named no pair, so a reset naming
   ours, which the request named, closes it, as Linux finds a reset by
   its own pair.  A disconnect request that names it closes it too: the
@@ -4136,12 +4137,13 @@ unchokes it.  The link beneath a circuit is named to its session by a
 links to several of the station's addresses and each may be in a mode of
 its own; ROSE names the link beneath a call the same way.  A session
 that lets go brings its circuit down.  `Closed` ends the session with
-why: `Timeout`, `Idle`, `Reset` and `Peer` as such, `CutOff` as
-`LinkFailure`, the rest as `Normal`, except while packetd is stopping
-(see Shutdown, below).  A session's disconnect request goes out only once the far end has
-acknowledged all of its data, so a circuit that ends as `Peer` ended
-before that, and the client is told `DISCONNECTED` even if it had asked
-to disconnect; `SHUTDOWN` says that everything arrived.  The router takes a
+why: `Timeout`, `Idle` and `Reset` as such, `CutOff` as `LinkFailure`, the
+rest as `Normal`, except while packetd is stopping (see Shutdown, below).
+A session that has asked to disconnect, and whose circuit the far end
+ends before it has acknowledged all of the session's data, hears
+`Unacknowledged`, and the client is told `DISCONNECTED`.  So `SHUTDOWN`
+says that the far end acknowledged everything, whichever end hung up
+first (urf-knn.68.464).  The router takes a
 circuit's session's writes only while the circuit has fewer than 8
 pieces waiting for its window.
 

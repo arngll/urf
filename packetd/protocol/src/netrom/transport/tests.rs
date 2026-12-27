@@ -1019,13 +1019,24 @@ fn a_disconnect_ack_or_a_refusal_while_connected_ends_the_circuit() {
     for frame in [&ack, &refused] {
         let mut c = connected(params());
         let _ = c.send(t0(), Bytes::from_static(b"a"));
-        assert_eq!(c.on_frame(t0(), frame, Bytes::new()), closed(Closed::Peer), "{frame:?}");
+        let ended = c.on_frame(t0(), frame, Bytes::new());
+        assert_eq!(ended, closed(Closed::Unacknowledged), "{frame:?}");
         assert!(c.is_closed());
     }
     let mut c = connected(params());
     let _ = c.disconnect();
     assert_eq!(c.on_frame(t0(), &refused, Bytes::new()), closed(Closed::Local));
     assert!(c.is_closed());
+}
+
+#[test]
+fn a_far_end_that_disconnects_before_it_acknowledges_our_data_leaves_it_unacknowledged() {
+    let request = hdr(LOCAL, 0, 0, Opcode::DisconnectRequest);
+    let mut c = connected(params());
+    let _ = c.send(t0(), Bytes::from_static(b"73"));
+    let effects = c.on_frame(t0(), &request, Bytes::new());
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::DisconnectAck, &b""[..])]);
+    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Unacknowledged)]);
 }
 
 #[test]

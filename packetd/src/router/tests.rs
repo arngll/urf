@@ -1570,7 +1570,7 @@ async fn a_node_that_disconnects_a_circuit_held_abandons_it() {
     assert_eq!((window, through), (4, LinkKey::between(small, "VK2BBB", "NJ7P-1")));
     let leaving = TransportHeader::new(1, 1, 5, 9, Opcode::DisconnectRequest);
     router.on_local(neighbor, &from_vk2aaa(leaving, b""));
-    assert_eq!(held.abandoned().await, session::Closed::Peer);
+    assert_eq!(held.abandoned().await, session::Closed::Normal);
 }
 
 fn asked_by(user: &str, dialled: &str) -> Frame {
@@ -1727,7 +1727,7 @@ async fn a_connect_request_from_another_user_takes_the_place_of_one_not_answered
     };
 
     router.on_local(via, &asked_by("VK2AAA-4", "NJ7P-1"));
-    assert_eq!(held.abandoned().await, session::Closed::Peer);
+    assert_eq!(held.abandoned().await, session::Closed::Normal);
     let (user, _second) = answers(&mut router, &calls);
     assert_eq!(user, id("VK2AAA-4"));
     assert_eq!(router.circuits.len(), 1);
@@ -2431,7 +2431,7 @@ fn the_figures_a_session_ends_with_count_the_frames_that_ended_its_circuit() {
     let disc = TransportHeader::new(circuit.index, circuit.id, 0, 0, Opcode::DisconnectRequest);
     router.on_local(via, &Frame::new(network, &disc, &[]));
     let last = std::iter::from_fn(|| caller.try_recv()).last();
-    assert_eq!(last, Some(Received::Closed(session::Closed::Peer)));
+    assert_eq!(last, Some(Received::Closed(session::Closed::Normal)));
     let session::Frames { sent, received, .. } = caller.figures().frames;
     assert_eq!((sent, received), (2, 2));
 }
@@ -2832,7 +2832,7 @@ fn a_circuit_being_disconnected_as_idle_when_the_router_quiesces_says_it_is_stop
 fn a_circuit_the_far_end_ends_while_the_router_quiesces_says_what_the_far_end_did() {
     let far_ends_circuit = (5, 9);
     for (opcode, numbers, why) in [
-        (Opcode::DisconnectRequest, (0, 0), session::Closed::Peer),
+        (Opcode::DisconnectRequest, (0, 0), session::Closed::Normal),
         (Opcode::Reset, far_ends_circuit, session::Closed::Reset),
     ] {
         let (mut router, small, _large, _frames) = test_router();
@@ -3179,6 +3179,7 @@ fn a_session_that_asked_to_disconnect_is_told_whether_the_far_end_had_taken_ever
         let now = router.now;
         let last = Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"73") };
         assert!(router.step(Picked::Session(circuit, Ok(last)), now));
+        caller.disconnect().unwrap();
         assert!(router.step(Picked::Session(circuit, Ok(Request::Disconnect(None))), now));
         for &(opcode, numbers) in &said {
             router.on_local(via, &said_on(circuit, via, opcode, numbers, b""));
@@ -3221,7 +3222,7 @@ fn a_far_end_that_hangs_up_when_its_connect_acknowledgment_was_lost_ends_the_cal
 
     router.on_local(via, &said_on(circuit, via, Opcode::DisconnectRequest, (0, 0), b""));
     let last = told(&mut caller).pop();
-    assert_eq!(last, Some(Received::Closed(session::Closed::Peer)));
+    assert_eq!(last, Some(Received::Closed(session::Closed::Normal)));
     assert!(router.circuits.is_empty());
     let names = (circuit.index, circuit.id);
     assert_eq!(
