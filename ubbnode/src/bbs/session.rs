@@ -45,13 +45,17 @@ impl Bbs {
     }
 
     /// The messages that `which` selects from those the user may see, in
-    /// id order.  Each call queries the store, so the result includes
-    /// changes made since the last command.
+    /// the order a listing shows them.  Each call queries the store, so the
+    /// result includes changes made since the last command, except that a
+    /// listing's messages are the ones it showed.
     pub(super) async fn select(
         &self,
         which: &message::Selection,
         requester: Requester,
     ) -> Result<Vec<message::Entry>, Error> {
+        if let message::Selection::Listed(entries) = which {
+            return Ok(entries.clone());
+        }
         self.mail.messages.select(which, &Scope { requester, killed: which.killed() }).await
     }
 

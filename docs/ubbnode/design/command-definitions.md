@@ -344,7 +344,9 @@ given is taken as written.  `READ`, `KILL` and `UNKILL` take up to sixteen,
 as LinBPQ's `R` and `K` take space-separated numbers, and so do the traffic
 commands that have no line after the numbers, and `MARK` after its name, so `k 1 3 7-9`, `r [list [mine]]` and `k
 [older 30]` all work.  `LIST` returns the messages it showed, as a `Listed`
-selection that prints as the listing.  A message the user sent to a station
+selection that prints as the listing.  A command that is given one takes
+the messages in the order they were shown, so `R [LR]` reads the newest
+first.  A message the user sent to a station
 has two names, one in its addressee's area and one in the user's sent area.
 A listing of an area shows the message's number there, and one across areas
 its number in the addressee's area, or in the sent area when it went to an
