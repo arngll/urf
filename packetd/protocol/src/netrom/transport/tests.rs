@@ -2125,6 +2125,28 @@ fn a_circuit_is_accepted_as_it_is_asked_to_be_run() {
 }
 
 #[test]
+fn a_t1_shorter_than_the_default_is_used_before_a_round_trip_is_measured() {
+    let short = Params { min_rto: Duration::from_secs(2), ..params() };
+    for (theirs, first) in [(None, 2), (Some(5), 5), (Some(1), 2)] {
+        let (header, info) = request(4);
+        let info = ConnectRequestInfo {
+            t1: theirs.map(|seconds| CircuitT1::new(seconds).unwrap()),
+            ..info
+        };
+        let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), id("NJ7P"), &header, &info, params());
+        c.run_as(short.clone());
+        let _ = c.accept();
+        let sent = c.send(t0(), Bytes::from_static(b"x"));
+        let started = Some(TimerChange::Start(Duration::from_secs(first)));
+        assert_eq!(sent.timers.t1, started, "{theirs:?}");
+    }
+    let mut c = connected(params());
+    let _ = c.retune(t0(), short);
+    let sent = c.send(t0(), Bytes::from_static(b"x"));
+    assert_eq!(sent.timers.t1, Some(TimerChange::Start(Duration::from_secs(2))));
+}
+
+#[test]
 fn a_window_changed_on_a_circuit_bounds_what_is_out_and_never_passes_the_one_agreed() {
     let mut c = connected(params());
     assert_eq!(c.at_once().get(), 4);

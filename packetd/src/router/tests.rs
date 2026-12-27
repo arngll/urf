@@ -3044,3 +3044,42 @@ fn a_node_reached_by_inp3_stays_in_a_full_table_that_has_a_netrom_route_to_give_
     assert!(goes_by(&mut router, "W1AW", &to_a));
     assert!(router.table.find("VK3XX").is_none());
 }
+
+#[test]
+fn a_circuit_answered_with_a_t1_of_two_seconds_sends_again_after_two_seconds() {
+    use futures_util::FutureExt;
+    let (mut router, small, _large, _frames) = test_router();
+    let (_listener, calls) = router.switch.listeners().open(
+        Kind::Netrom,
+        crate::listener::Address::Station(id("NJ7P-1")),
+        crate::listener::Ports::Every,
+    );
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (link, session) = session::attach();
+    let request = urf::netrom::codec::header::ConnectRequestInfo {
+        window: 4,
+        user: id("VK2AAA-3"),
+        node: via.id,
+        t1: None,
+    };
+    let asks = TransportHeader::new(5, 9, 0, 0, Opcode::ConnectRequest);
+    let network = NetworkHeader::new(via.id.into(), id("NJ7P-1").into(), 7);
+    hears(&mut router, via, Frame::new(network, &asks, &request.encode()).encode(), Some(session));
+    let Some(Incoming::Circuit { held, .. }) = calls.try_take() else {
+        panic!("offered to its listener");
+    };
+    let two_seconds = Settings::new(vec![Setting::T1(Duration::from_secs(2))]).unwrap();
+    let mut accepting = Box::pin(held.accept(two_seconds));
+    assert!(accepting.as_mut().now_or_never().is_none());
+    let start = router.now;
+    assert!(router.step(Picked::Nothing, start));
+    let _caller = accepting.now_or_never().expect("answered").expect("accepted");
+    assert_eq!(opcodes_sent(&link), [Opcode::ConnectAck]);
+
+    let circuit = *router.served.keys().next().expect("the circuit is served");
+    let written = Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"73") };
+    assert!(router.step(Picked::Session(circuit, Ok(written)), start));
+    assert_eq!(opcodes_sent(&link), [Opcode::Information]);
+    assert!(router.step(Picked::Nothing, start + Duration::from_secs(2)));
+    assert_eq!(opcodes_sent(&link), [Opcode::Information]);
+}
