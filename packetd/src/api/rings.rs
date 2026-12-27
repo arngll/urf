@@ -138,6 +138,8 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
 
     fn reset(why: session::Reset) -> Option<Self::Reset>;
 
+    fn may_reset(own: &[Self::Setting]) -> bool;
+
     fn lost(why: session::Loss) -> Self::Lost;
 
     fn dropped(_count: u64) -> Option<Self::Drops> {
@@ -524,6 +526,10 @@ impl Rings for Ax25 {
         match data {}
     }
 
+    fn may_reset(own: &[ax25::wire::Setting]) -> bool {
+        Self::pid(own) == Pid::NoLayer3
+    }
+
     fn reset(why: session::Reset) -> Option<ax25::wire::Restarted> {
         match why {
             session::Reset::Remote => Some(ax25::wire::Restarted::Remote),
@@ -679,6 +685,10 @@ impl Rings for Netrom {
         match data {}
     }
 
+    fn may_reset(_own: &[netrom::wire::Setting]) -> bool {
+        false
+    }
+
     fn reset(_why: session::Reset) -> Option<Never> {
         None
     }
@@ -800,6 +810,10 @@ impl Rings for Rose {
         answer: Result<(), rose::wire::InterruptRefused>,
     ) -> Option<Result<(), rose::wire::InterruptRefused>> {
         Some(answer)
+    }
+
+    fn may_reset(_own: &[rose::wire::Setting]) -> bool {
+        true
     }
 
     fn reset(why: session::Reset) -> Option<rose::wire::Cause> {

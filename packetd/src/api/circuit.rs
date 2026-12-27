@@ -15,9 +15,9 @@ use urf::packet::calls::{
     Attach, AttachEvent, AttachRequest, Cause, CircuitStatus, Control, Figures, Response, Unfit,
 };
 use urf::packet::status;
-use urf::packet::wire::{Found, Local, Malformed, OptionRefused, Setting, State};
+use urf::packet::wire::{Found, Local, Malformed, OptionRefused, ResetRefused, Setting, State};
 use urf::rose;
-use urf::rose::codec::packet::InterruptData;
+use urf::rose::codec::packet::{InterruptData, ResetCause};
 use urf_protocol::ax25::Pid;
 
 use super::calls::Table;
@@ -131,6 +131,7 @@ type Answer<P> = oneshot::Receiver<Option<<P as urf::packet::calls::Protocol>::S
 enum Asked<P: Rings> {
     Option(Answer<P>),
     Interrupt(oneshot::Receiver<Result<(), rose::wire::InterruptRefused>>),
+    Reset(oneshot::Receiver<Result<(), ResetRefused>>),
 }
 
 impl<P: Rings> Asked<P> {
@@ -140,6 +141,9 @@ impl<P: Rings> Asked<P> {
             Self::Interrupt(answer) => {
                 answer.await.ok().and_then(P::interrupted).map(Response::Interrupted)
             }
+            Self::Reset(answer) => {
+                Some(Response::Reset(answer.await.unwrap_or(Err(ResetRefused::NotReady))))
+            }
         }
     }
 
@@ -148,6 +152,7 @@ impl<P: Rings> Asked<P> {
             Self::Option(_) => Some(answered(None)),
             Self::Interrupt(_) => P::interrupted(Err(rose::wire::InterruptRefused::NotReady))
                 .map(Response::Interrupted),
+            Self::Reset(_) => Some(Response::Reset(Err(ResetRefused::NotReady))),
         }
     }
 }
@@ -673,6 +678,7 @@ impl<P: Rings> Task<P> {
             AttachRequest::Control(Control::Set(setting)) => self.tune(Ask::Set(setting)),
             AttachRequest::Control(Control::Get(name)) => self.tune(Ask::Get(name)),
             AttachRequest::Control(Control::Interrupt(data)) => self.interrupt(P::interrupt(data)),
+            AttachRequest::Control(Control::Reset(why)) => self.reset(why.map(P::clear)),
         }
     }
 
@@ -697,6 +703,17 @@ impl<P: Rings> Task<P> {
         let (interrupting, replied) = session::Interrupting::new(data);
         self.input.queue.push_back(Request::Interrupt(interrupting));
         self.input.asked = Some(Asked::Interrupt(replied));
+    }
+
+    fn reset(&mut self, why: Option<Clear>) {
+        if !P::may_reset(&self.own) {
+            return self.respond(Response::Reset(Err(ResetRefused::NoReset)));
+        }
+        let cause = why.map_or(ResetCause::DteOriginated, |clear| u8::from(clear.cause).into());
+        let diagnostic = why.map_or(0, |clear| clear.diagnostic);
+        let (resetting, replied) = session::Resetting::new(cause, diagnostic);
+        self.input.queue.push_back(Request::Reset(resetting));
+        self.input.asked = Some(Asked::Reset(replied));
     }
 
     fn write(&mut self, length: usize, request: Request) {

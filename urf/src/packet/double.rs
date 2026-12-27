@@ -188,6 +188,25 @@ fn netrom_event(event: v1::netrom::attach_event::Event) -> v1::netrom::AttachEve
     v1::netrom::AttachEvent { event: Some(event) }
 }
 
+fn ax25_asked(request: v1::ax25::AttachRequest) -> Asked {
+    match request.message {
+        Some(v1::ax25::attach_request::Message::Data(packet)) => written(packet),
+        Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
+            request: Some(v1::ax25::control::Request::SetOption(option)),
+        })) => Asked::Set(Setting::Ax25(option)),
+        Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
+            request: Some(v1::ax25::control::Request::GetOption(_)),
+        })) => Asked::Get,
+        Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
+            request: Some(v1::ax25::control::Request::Disconnect(_)),
+        })) => Asked::Disconnect(None),
+        Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
+            request: Some(v1::ax25::control::Request::Reset(_)),
+        })) => Asked::Reset(v1::rose::ResetRequest::default()),
+        _ => Asked::Other,
+    }
+}
+
 fn netrom_asked(request: v1::netrom::AttachRequest) -> Asked {
     match request.message {
         Some(v1::netrom::attach_request::Message::Data(data)) => Asked::Data(data),
@@ -200,6 +219,9 @@ fn netrom_asked(request: v1::netrom::AttachRequest) -> Asked {
         Some(v1::netrom::attach_request::Message::Control(v1::netrom::Control {
             request: Some(v1::netrom::control::Request::Disconnect(_)),
         })) => Asked::Disconnect(None),
+        Some(v1::netrom::attach_request::Message::Control(v1::netrom::Control {
+            request: Some(v1::netrom::control::Request::Reset(_)),
+        })) => Asked::Reset(v1::rose::ResetRequest::default()),
         _ => Asked::Other,
     }
 }
@@ -220,6 +242,9 @@ fn rose_asked(request: v1::rose::AttachRequest) -> Asked {
         Some(v1::rose::attach_request::Message::Control(v1::rose::Control {
             request: Some(v1::rose::control::Request::Interrupt(data)),
         })) => Asked::Interrupt(data),
+        Some(v1::rose::attach_request::Message::Control(v1::rose::Control {
+            request: Some(v1::rose::control::Request::Reset(reset)),
+        })) => Asked::Reset(reset),
         _ => Asked::Other,
     }
 }
@@ -354,6 +379,30 @@ impl Carriage {
         }
     }
 
+    fn resetting(&self) {
+        match self {
+            Self::Ax25(to) => {
+                let resetting = v1::ax25::control_response::Response::Resetting(v1::Resetting {});
+                let response = v1::ax25::ControlResponse { response: Some(resetting) };
+                let _ =
+                    to.send(Ok(attach_event(v1::ax25::attach_event::Event::Response(response))));
+            }
+            Self::Netrom(to) => {
+                let reason = v1::reset_refused::Reason::NoReset.into();
+                let refused = v1::ResetRefused { reason };
+                let refused = v1::netrom::control_response::Response::ResetRefused(refused);
+                let response = v1::netrom::ControlResponse { response: Some(refused) };
+                let _ =
+                    to.send(Ok(netrom_event(v1::netrom::attach_event::Event::Response(response))));
+            }
+            Self::Rose(to) => {
+                let resetting = v1::rose::control_response::Response::Resetting(v1::Resetting {});
+                let response = v1::rose::ControlResponse { response: Some(resetting) };
+                let _ = to.send(Ok(rose_event(v1::rose::attach_event::Event::Response(response))));
+            }
+        }
+    }
+
     fn disconnecting(&self) {
         match self {
             Self::Ax25(to) => {
@@ -414,6 +463,7 @@ enum Asked {
     Under(ax25::wire::Under),
     Qualified(Bytes),
     Interrupt(Bytes),
+    Reset(v1::rose::ResetRequest),
     Set(Setting),
     Get,
     Disconnect(Option<v1::rose::Clear>),
@@ -428,6 +478,7 @@ struct Line {
     written_under: Vec<ax25::wire::Under>,
     qualified: Vec<Bytes>,
     interrupts: Vec<Bytes>,
+    resets: Vec<v1::rose::ResetRequest>,
     options: Vec<Setting>,
     disconnects: usize,
     aborts: usize,
@@ -453,6 +504,13 @@ impl Line {
         self.interrupts.push(data);
         if let Some(to_client) = &self.to_client {
             to_client.interrupting();
+        }
+    }
+
+    fn reset(&mut self, asked: v1::rose::ResetRequest) {
+        self.resets.push(asked);
+        if let Some(to_client) = &self.to_client {
+            to_client.resetting();
         }
     }
 }
@@ -574,6 +632,7 @@ impl Recorded {
             written_under: Vec::new(),
             qualified: Vec::new(),
             interrupts: Vec::new(),
+            resets: Vec::new(),
             options: Vec::new(),
             disconnects: 0,
             aborts: 0,
@@ -1025,6 +1084,10 @@ impl Recorder {
         self.recorded().lines.get(circuit).map(|line| line.interrupts.clone()).unwrap_or_default()
     }
 
+    pub fn resets_asked(&self, circuit: usize) -> Vec<v1::rose::ResetRequest> {
+        self.recorded().lines.get(circuit).map(|line| line.resets.clone()).unwrap_or_default()
+    }
+
     pub fn rose_clears(&self, circuit: usize) -> Vec<Option<v1::rose::Clear>> {
         self.recorded().lines.get(circuit).map(|line| line.clears.clone()).unwrap_or_default()
     }
@@ -1341,6 +1404,7 @@ impl Recorder {
             Asked::Under(packet) => line.written_under.push(packet),
             Asked::Qualified(data) => line.qualified.push(data),
             Asked::Interrupt(data) => line.interrupted(data),
+            Asked::Reset(asked) => line.reset(asked),
             Asked::Set(option) => {
                 line.options.push(option);
                 if let Some(to_client) = &line.to_client {
@@ -1941,21 +2005,7 @@ impl v1::ax25::ax25_server::Ax25 for Double {
         let Some(Waiting::Ax25(stream)) = recorder.waiting(&descriptor) else {
             return Err(Status::not_found("no such circuit"));
         };
-        recorder.carry(from_client, descriptor, |request: v1::ax25::AttachRequest| {
-            match request.message {
-                Some(v1::ax25::attach_request::Message::Data(packet)) => written(packet),
-                Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
-                    request: Some(v1::ax25::control::Request::SetOption(option)),
-                })) => Asked::Set(Setting::Ax25(option)),
-                Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
-                    request: Some(v1::ax25::control::Request::GetOption(_)),
-                })) => Asked::Get,
-                Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
-                    request: Some(v1::ax25::control::Request::Disconnect(_)),
-                })) => Asked::Disconnect(None),
-                _ => Asked::Other,
-            }
-        });
+        recorder.carry(from_client, descriptor, ax25_asked);
         Ok(Response::new(Box::pin(UnboundedReceiverStream::new(stream))))
     }
 }

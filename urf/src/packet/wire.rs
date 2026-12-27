@@ -374,6 +374,10 @@ reasons! {
         OutOfRange = "out of range",
         NotLive = "not live",
     }
+    ResetRefused = v1::reset_refused::Reason {
+        NoReset = "no reset",
+        NotReady = "not ready",
+    }
     Found = v1::Found {
         Live = "live",
         Connected = "connected",
@@ -390,6 +394,7 @@ reasons! {
 reason_messages! {
     Local = v1::Local,
     OptionRefused = v1::OptionRefused,
+    ResetRefused = v1::ResetRefused,
     ax25::wire::NotConnected = v1::ax25::NotConnected,
     ax25::wire::Ended = v1::ax25::Ended,
     ax25::wire::Restarted = v1::ax25::Restarted,

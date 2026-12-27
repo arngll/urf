@@ -78,6 +78,17 @@ message OptionRefused {
   Reason reason = 1;
 }
 
+message Resetting {}
+
+message ResetRefused {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_NO_RESET = 1;
+    REASON_NOT_READY = 2;
+  }
+  Reason reason = 1;
+}
+
 message Local {
   enum Reason {
     REASON_UNSPECIFIED = 0;

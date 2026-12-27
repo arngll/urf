@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use tracing::{debug, error, info};
 use urf::packet::wire::{Bounded, Setting, Settings};
+use urf::rose::codec::packet::ResetCause;
 use urf::station;
 use urf::{ax25, netrom, rose};
 use urf_protocol::ax25::Pid;
@@ -54,6 +55,10 @@ pub(crate) trait Loops: Setting {
     fn paclen(&self) -> Option<Paclen>;
     fn idles(idle: Option<Duration>) -> Self;
     fn cuts(paclen: Paclen) -> Self;
+
+    fn reset_as(_cause: ResetCause, _diagnostic: u8) -> session::Reset {
+        session::Reset::Remote
+    }
 
     fn every_pid(&self) -> bool {
         false
@@ -98,7 +103,11 @@ loops! {
         }
     }
     netrom {}
-    rose {}
+    rose {
+        fn reset_as(cause: ResetCause, diagnostic: u8) -> session::Reset {
+            session::Reset::Rose { cause, diagnostic }
+        }
+    }
 }
 
 /// Serve a call to one of this station's own addresses.
@@ -231,7 +240,10 @@ enum Rung<S> {
     GivenUp(Option<Clear>),
 }
 
-fn ring<S>(ours: &Attachment, decided: &crossbeam_channel::Receiver<Decision<S>>) -> Rung<S> {
+fn ring<S: Loops>(
+    ours: &Attachment,
+    decided: &crossbeam_channel::Receiver<Decision<S>>,
+) -> Rung<S> {
     let mut written = Vec::new();
     let full = crossbeam_channel::never();
     loop {
@@ -249,8 +261,10 @@ fn ring<S>(ours: &Attachment, decided: &crossbeam_channel::Receiver<Decision<S>>
                 Ok(Request::Interrupt(interrupting)) => {
                     interrupting.answer(Err(urf::rose::wire::InterruptRefused::NotReady));
                 }
-                Ok(Request::Reset { cause, diagnostic }) => {
-                    written.push(Received::Reset(session::Reset::Rose { cause, diagnostic }));
+                Ok(Request::Reset(resetting)) => {
+                    let reset = S::reset_as(resetting.cause, resetting.diagnostic);
+                    written.push(Received::Reset(reset));
+                    resetting.answer(Ok(()));
                 }
                 Ok(Request::Ax25(_) | Request::Netrom(_) | Request::Rose(_)) => {}
                 Ok(Request::Disconnect(clear)) => return Rung::GivenUp(clear),
@@ -266,6 +280,7 @@ struct End {
     idle: Option<Duration>,
     paclen: Paclen,
     every_pid: bool,
+    reset_as: fn(ResetCause, u8) -> session::Reset,
     used: Instant,
     figures: Figures,
 }
@@ -279,6 +294,7 @@ impl End {
             idle: None,
             paclen: LONGEST,
             every_pid: settings.iter().any(Loops::every_pid),
+            reset_as: S::reset_as,
             used: Instant::now(),
             figures: Figures::default(),
         };
@@ -322,8 +338,10 @@ impl End {
                 interrupting.answer(Ok(()));
                 to.take(Received::Interrupt(data));
             }
-            Request::Reset { cause, diagnostic } => {
-                to.take(Received::Reset(session::Reset::Rose { cause, diagnostic }));
+            Request::Reset(resetting) => {
+                let reset = (self.reset_as)(resetting.cause, resetting.diagnostic);
+                resetting.answer(Ok(()));
+                to.take(Received::Reset(reset));
             }
             Request::Ax25(tuning) => self.tune(tuning),
             Request::Netrom(tuning) => self.tune(tuning),

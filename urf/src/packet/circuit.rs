@@ -17,7 +17,7 @@ use crate::packet::calls::{
     self, Abort, Attach, AttachEvent, AttachRequest, Cause, CircuitStatus, Connected, Control,
     Response,
 };
-use crate::packet::wire::{Found, Malformed, OptionRefused, Setting};
+use crate::packet::wire::{Found, Malformed, OptionRefused, ResetRefused, Setting};
 
 const UP: usize = 8;
 const WRITES: usize = 4;
@@ -62,6 +62,7 @@ pub enum Unsent {
 enum Asker<P: Calls> {
     Option(oneshot::Sender<Result<P::Setting, OptionRefused>>),
     Interrupt(oneshot::Sender<P::Interrupted>),
+    Reset(oneshot::Sender<Result<(), ResetRefused>>),
     Disconnect(oneshot::Sender<()>),
 }
 
@@ -242,6 +243,15 @@ impl<P: Calls> Writer<P> {
         let (asker, answer) = oneshot::channel();
         self.control(Control::Interrupt(data), Asker::Interrupt(asker)).await?;
         answer.await.map_err(|_| Unsent::Closed)
+    }
+
+    pub async fn reset(
+        &self,
+        why: Option<P::Clear>,
+    ) -> Result<oneshot::Receiver<Result<(), ResetRefused>>, Unsent> {
+        let (asker, answer) = oneshot::channel();
+        self.control(Control::Reset(why), Asker::Reset(asker)).await?;
+        Ok(answer)
     }
 
     async fn control(&self, control: Control<P>, asker: Asker<P>) -> Result<(), Unsent> {
@@ -478,6 +488,14 @@ impl<P: Calls> Attachment<P> {
             }
             (Some(Asker::Interrupt(asker)), Response::Interrupted(answer)) => {
                 drop(asker.send(answer));
+            }
+            (Some(Asker::Reset(asker)), Response::Reset(answer)) => {
+                if answer.is_ok() {
+                    self.largest.reset();
+                }
+                if let Err(Err(why)) = asker.send(answer) {
+                    ::log::debug!("a reset of a circuit was refused: {why}");
+                }
             }
             (asker, response) => {
                 ::log::debug!("a response to nothing asked of its kind: {response:?}");

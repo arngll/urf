@@ -52,7 +52,7 @@ use protocol::rose::state::{
 use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
 use urf::ax25;
-use urf::packet::wire::Settings;
+use urf::packet::wire::{ResetRefused, Settings};
 use urf::rose::codec::facility::{self, Facilities, Failed, Party};
 use urf::rose::codec::packet::{Cause, DATA_HEADER, Error, Lci, Packet, PacketBody, Refused};
 use urf::rose::wire::{
@@ -744,10 +744,7 @@ impl Rose {
             Request::Qualified(data) => self.on_written(key, data, true),
             Request::Rose(tuning) => self.tune(key, tuning),
             Request::Interrupt(interrupting) => self.interrupt(key, interrupting),
-            Request::Reset { cause, diagnostic } => {
-                self.served_mut(key).into_iter().for_each(served::Served::drop_partial);
-                self.drive(key, |c| c.reset_with_partner(cause, diagnostic));
-            }
+            Request::Reset(resetting) => self.reset(key, resetting),
             Request::Disconnect(clear) => {
                 let Clear { cause, diagnostic } = clear.unwrap_or(GOODBYE);
                 self.drive(key, |c| c.goodbye(cause, diagnostic));
@@ -808,6 +805,14 @@ impl Rose {
             Err(state::InterruptRefused::NotReady) => Err(InterruptRefused::NotReady),
         };
         interrupting.answer(answer);
+    }
+
+    fn reset(&mut self, key: CallKey, resetting: session::Resetting) {
+        let session::Resetting { cause, diagnostic, .. } = resetting;
+        let ready = self.calls.get(&key).is_some_and(|served| served.call.may_be_reset());
+        self.served_mut(key).into_iter().for_each(served::Served::drop_partial);
+        self.drive(key, |c| c.reset_with_partner(cause, diagnostic));
+        resetting.answer(if ready { Ok(()) } else { Err(ResetRefused::NotReady) });
     }
 
     // --- inputs ---

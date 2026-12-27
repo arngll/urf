@@ -430,11 +430,15 @@ message Abort {
   Circuit circuit = 1;
 }
 
+message ResetRequest {
+}
+
 message Control {
   oneof request {
     Option set_option = 1;
     OptionName get_option = 2;
     Disconnect disconnect = 3;             // LC2
+    ResetRequest reset = 5;
   }
 }
 
@@ -453,6 +457,8 @@ message ControlResponse {
     Option option = 1;
     packet.v1.OptionRefused refused = 2;
     Disconnecting disconnecting = 3;
+    packet.v1.Resetting resetting = 6;
+    packet.v1.ResetRefused reset_refused = 7;
   }
 }
 

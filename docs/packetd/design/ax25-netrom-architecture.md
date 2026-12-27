@@ -4853,9 +4853,27 @@ resets for ever.  A reset is heard by the side that lost data when it
 happens, and that side may still be sent some of what was written before
 it, ahead of the gap.  A call not yet accepted cannot be reset (X.25
 4.4.3).  What the user wrote into it before the reset is dropped, and the
-far end gets what the user writes after.  A session of a client has no
-such request, so the far end of a call that a client joins to another is
-not told.
+far end gets what the user writes after.
+
+A client asks for a reset with the same request, and is answered
+(`session::Resetting`).  A client that joins two circuits can therefore
+pass a reset from one to the other as the splice does.  A ROSE call is
+reset the same way for a client as for its other half or its splice
+(`Rose::reset`).  A request while a reset of the call is under way is part
+of that reset: what was written before the request is discarded, and
+nothing more is sent.  The answer is that the circuit is not ready when
+the call is being cleared or has ended (`Call::may_be_reset`).  A client
+that asked is told of the reset by the answer alone.  If the far end's
+RESET REQUEST crosses the client's, the two are one reset (X.25 4.4.3.3)
+and the client is not told of the other.
+
+A NET/ROM circuit has no reset that leaves it up, and an AX.25 circuit
+under a PID does not own the link it is on, whose reset would lose what
+the link's other users had sent.  The session interface refuses both
+itself (`Rings::may_reset`), and neither the router nor the link hears of
+the request.  On a call within this station the loopback delivers the
+reset in order to the other end, as a reset by the peer on an AX.25 link
+and with its cause and diagnostic on a ROSE call.
 
 An INTERRUPT for a user is confirmed and dropped.  AX.25 has nothing that
 corresponds to it, and its octets, sent as text, would be taken for the

@@ -39,7 +39,7 @@ use bytes::Bytes;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use urf::packet::calls::SequenceNumbers;
-use urf::packet::wire::{Bounded, Setting, Settings};
+use urf::packet::wire::{Bounded, ResetRefused, Setting, Settings};
 use urf::rose::codec::facility::Failed;
 use urf::rose::codec::packet::{Cause, InterruptData, Lci, ResetCause};
 use urf::station;
@@ -75,12 +75,15 @@ pub(crate) enum Request {
     Netrom(Tuning<netrom::wire::Setting>),
     Rose(Tuning<rose::wire::Setting>),
     Interrupt(Interrupting),
-    Reset {
-        cause: ResetCause,
-        diagnostic: u8,
-    },
+    Reset(Resetting),
     /// Take the link down.
     Disconnect(Option<Clear>),
+}
+
+impl Request {
+    pub(crate) fn reset(cause: ResetCause, diagnostic: u8) -> Self {
+        Self::Reset(Resetting::new(cause, diagnostic).0)
+    }
 }
 
 #[derive(Debug)]
@@ -109,6 +112,35 @@ impl PartialEq for Interrupting {
 }
 
 impl Eq for Interrupting {}
+
+#[derive(Debug)]
+pub(crate) struct Resetting {
+    pub(crate) cause: ResetCause,
+    pub(crate) diagnostic: u8,
+    reply: oneshot::Sender<Result<(), ResetRefused>>,
+}
+
+impl Resetting {
+    pub(crate) fn new(
+        cause: ResetCause,
+        diagnostic: u8,
+    ) -> (Self, oneshot::Receiver<Result<(), ResetRefused>>) {
+        let (reply, replied) = oneshot::channel();
+        (Self { cause, diagnostic, reply }, replied)
+    }
+
+    pub(crate) fn answer(self, answer: Result<(), ResetRefused>) {
+        let _ = self.reply.send(answer);
+    }
+}
+
+impl PartialEq for Resetting {
+    fn eq(&self, other: &Self) -> bool {
+        (self.cause, self.diagnostic) == (other.cause, other.diagnostic)
+    }
+}
+
+impl Eq for Resetting {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ask<S: Setting> {

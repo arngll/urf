@@ -86,12 +86,18 @@ message Abort {
 [clear]  optional Clear clear = 2;
 }
 
+message ResetRequest {
+[clear]  optional uint32 cause = 1;
+[clear]  optional uint32 diagnostic = 2;
+}
+
 message Control {
   oneof request {
     Option set_option = 1;
     OptionName get_option = 2;
     Disconnect disconnect = 3;             // LC2
 [interrupt]    bytes interrupt = 4;
+    ResetRequest reset = 5;
   }
 }
 
@@ -113,6 +119,8 @@ message ControlResponse {
     Disconnecting disconnecting = 3;
 [interrupt]    Interrupting interrupting = 4;
 [interrupt]    InterruptRefused interrupt_refused = 5;
+    packet.v1.Resetting resetting = 6;
+    packet.v1.ResetRefused reset_refused = 7;
   }
 }
 

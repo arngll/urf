@@ -763,6 +763,11 @@ impl Call {
         }
     }
 
+    pub fn may_be_reset(&self) -> bool {
+        matches!(self.state, State::DataTransfer | State::AwaitingResetConfirmation)
+            && self.goodbye.is_none()
+    }
+
     pub fn reset_with_partner(&mut self, cause: ResetCause, diagnostic: u8) -> Effects {
         let mut out = Effects::default();
         self.discard_unsent();

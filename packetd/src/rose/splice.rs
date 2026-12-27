@@ -175,16 +175,14 @@ fn asked_of_the_other(said: Received) -> Option<Request> {
 
 fn reset(why: session::Reset) -> Request {
     match why {
-        session::Reset::Rose { cause, diagnostic } => Request::Reset { cause, diagnostic },
-        session::Reset::Remote => {
-            Request::Reset { cause: ResetCause::DteOriginated, diagnostic: 0 }
-        }
+        session::Reset::Rose { cause, diagnostic } => Request::reset(cause, diagnostic),
+        session::Reset::Remote => Request::reset(ResetCause::DteOriginated, 0),
         session::Reset::FrameReject => reset_for_a_loss(),
     }
 }
 
 fn reset_for_a_loss() -> Request {
-    Request::Reset { cause: ResetCause::RemoteProcedure, diagnostic: 0 }
+    Request::reset(ResetCause::RemoteProcedure, 0)
 }
 
 fn across(pid: Pid, data: Bytes) -> Request {
