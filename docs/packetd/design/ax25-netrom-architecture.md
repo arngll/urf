@@ -2433,7 +2433,8 @@ quality, which undoes what lost links took from it; the minimum quality
 gate lets withdrawals through; a withdrawal
 of what we never had is nothing; a locked destination learns its alias
 and nothing else; a full table evicts the worst unlocked, inactive
-destination (one with no routes first) or takes nothing.  `age()` steps
+destination (one with no routes first, then the one whose way there ranks
+last, INP3's word before NET/ROM's) or takes nothing.  `age()` steps
 every unlocked route's obsolescence down and forgets a destination with
 no routes unless it is active.  `link_lost(via)` derates the neighbor and
 every unlocked route through it to two thirds, never below 1, so another

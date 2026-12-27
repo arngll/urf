@@ -1223,7 +1223,7 @@ fn reach<'a, P: Copy + Ord + fmt::Debug>(
             let victim = destinations
                 .values()
                 .filter(|d| !d.locked && !d.active)
-                .min_by_key(|d| d.best().map(|r| r.quality))?
+                .min_by_key(|d| d.hop().map(|hop| Reverse(hop.rank())))?
                 .id;
             let evicted = destinations.remove(&victim);
             gone.extend(evicted.and_then(|d| d.id_if_told()));
