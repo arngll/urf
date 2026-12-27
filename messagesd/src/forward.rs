@@ -294,7 +294,7 @@ impl ForwardTask {
         let Addressed { dst, .. } =
             routes.addressed(caller, delivery.msg_type, delivery.dst, &self.profiles).await?;
         let delivery = Delivery { dst, ..delivery };
-        let accepted = self.forwarding.receive_message(&delivery, &self.messages, now)?;
+        let accepted = self.forwarding.receive_message(caller, &delivery, &self.messages, now)?;
         self.mark_sent(accepted.id(), &delivery.from);
         self.learn_and_route(&accepted, &delivery, now).await;
         Ok(accepted)
@@ -316,7 +316,7 @@ impl ForwardTask {
         let now = self.clock.now();
         let routes = self.forwarding.routes();
         routes.admits(caller, delivery.msg_type, &delivery.dst, &self.profiles).await?;
-        let accepted = self.forwarding.receive_message(delivery, &self.messages, now)?;
+        let accepted = self.forwarding.receive_message(caller, delivery, &self.messages, now)?;
         self.learn_and_route(&accepted, delivery, now).await;
         Ok(accepted.id())
     }

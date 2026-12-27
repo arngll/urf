@@ -229,7 +229,7 @@ fn a_body_that_is_not_utf_8_is_forwarded_as_it_arrived() {
         "Hi",
         b"caf\xe9\r\n",
     );
-    forwarding.receive_message(&arrived, &store, ts(0)).unwrap();
+    forwarding.receive_message(Caller::OverTheAir, &arrived, &store, ts(0)).unwrap();
     store.enqueue_for_remotes(message::Id(1), vec![id("W1AW")], ts(0)).unwrap();
 
     let queue = forwarding.build_tx_queue(&id("W1AW"), &store).unwrap();
@@ -251,7 +251,7 @@ fn a_message_waits_for_its_partner_with_its_attachments() {
         attachments: attachments.clone(),
         ..delivery(message::Type::Personal, "KD8XYZ", "VK2DOT", "W1AW", "1_AB8PA", "Hi", b"Hello")
     };
-    forwarding.receive_message(&arrived, &store, ts(0)).unwrap();
+    forwarding.receive_message(Caller::OverTheAir, &arrived, &store, ts(0)).unwrap();
     store.enqueue_for_remotes(message::Id(1), vec![id("W1AW")], ts(0)).unwrap();
 
     let queue = forwarding.build_tx_queue(&id("W1AW"), &store).unwrap();
@@ -349,6 +349,7 @@ fn received_at_ab8pa(body: &[u8]) -> (message::Header, Option<(message::Header, 
     let store = stores_at(&id("AB8PA")).messages;
     let id = forwarding
         .receive_message(
+            Caller::OverTheAir,
             &delivery(
                 message::Type::Personal,
                 "KD8XYZ",
@@ -449,6 +450,7 @@ fn the_oldest_r_line_date_taken_is_the_shorter_of_the_bid_lifetime_and_max_age()
     let received = |r_line: &str, bid: &str| {
         let id = forwarding
             .receive_message(
+                Caller::OverTheAir,
                 &delivery(
                     message::Type::Personal,
                     "KD8XYZ",
@@ -479,6 +481,7 @@ fn a_forwarded_message_the_mail_filters_hold_is_held() {
 
     let id = forwarding
         .receive_message(
+            Caller::OverTheAir,
             &delivery(
                 message::Type::Personal,
                 "VK2DOT",
@@ -508,6 +511,7 @@ fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured()
 
     let id = forwarding
         .receive_message(
+            Caller::OverTheAir,
             &delivery(
                 message::Type::Personal,
                 "VK2DOT",
@@ -545,7 +549,10 @@ fn a_bulletin_from_an_email_address_that_a_partner_forwards_is_not_held() {
     let from = "SMTP:ann@example.org";
     let bulletin = delivery(message::Type::Bulletin, from, "WX", "", "1_W1AW", "Snow", b"deep");
 
-    let id = forwarding.receive_message(&bulletin, &store, ts(100_000)).unwrap().id();
+    let id = forwarding
+        .receive_message(Caller::OverTheAir, &bulletin, &store, ts(100_000))
+        .unwrap()
+        .id();
 
     assert!(!store.get_header(id).unwrap().unwrap().held());
 }
@@ -570,6 +577,7 @@ fn receive_message_creates_in_store() {
     let store = stores_at(&id("KZ2X")).messages;
     let id = forwarding
         .receive_message(
+            Caller::OverTheAir,
             &delivery(
                 message::Type::Personal,
                 "VK2DOT",
@@ -598,6 +606,7 @@ async fn a_known_bid_is_declined_and_the_rest_accepted() {
     let store = stores_at(&id("KZ2X")).messages;
     forwarding
         .receive_message(
+            Caller::OverTheAir,
             &delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "KNOWN", "Weather", b"data"),
             &store,
             ts(100_000),
@@ -704,6 +713,7 @@ fn receive_message_bid_dedup() {
     let store = stores_at(&id("KZ2X")).messages;
     forwarding
         .receive_message(
+            Caller::OverTheAir,
             &delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "BID123", "Weather", b"data"),
             &store,
             ts(100_000),
@@ -712,6 +722,7 @@ fn receive_message_bid_dedup() {
 
     // Second message with same BID should fail
     let result = forwarding.receive_message(
+        Caller::OverTheAir,
         &delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "BID123", "Weather2", b"data2"),
         &store,
         ts(100_000),

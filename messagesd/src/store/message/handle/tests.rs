@@ -266,7 +266,7 @@ fn a_store_of_another_schema_version_is_refused() {
     assert_eq!(
         refused.to_string(),
         format!(
-            "{}: the database has schema version 1, and this program needs version 5",
+            "{}: the database has schema version 1, and this program needs version 6",
             path.display()
         )
     );
@@ -583,10 +583,11 @@ fn a_row_with_an_address_in_to_or_at_reads_as_an_email_destination() {
     Connection::open(&path)
         .unwrap()
         .execute_batch(
-            "INSERT INTO message_headers (id, msg_type, from_call, to_call, at_bbs, bid, created) VALUES \
-                 (1, 'P', 'W1AW', 'USER@EXAMPLE.COM', '', '1_N7LEM', '2023-11-14T22:13:20Z'), \
-                 (2, 'P', 'W1AW', 'N7LEM', 'OPERATOR@EXAMPLE.NET', '2_N7LEM', '2023-11-14T22:13:20Z'), \
-                 (3, 'P', 'W1AW', 'N7LEM', 'NOAM', '3_N7LEM', '2023-11-14T22:13:20Z');",
+            "INSERT INTO message_headers (id, msg_type, from_call, to_call, at_bbs, bid, created, believed) \
+             VALUES \
+                 (1, 'P', 'W1AW', 'USER@EXAMPLE.COM', '', '1_N7LEM', '2023-11-14T22:13:20Z', 1), \
+                 (2, 'P', 'W1AW', 'N7LEM', 'OPERATOR@EXAMPLE.NET', '2_N7LEM', '2023-11-14T22:13:20Z', 1), \
+                 (3, 'P', 'W1AW', 'N7LEM', 'NOAM', '3_N7LEM', '2023-11-14T22:13:20Z', 1);",
         )
         .unwrap();
 

@@ -570,6 +570,12 @@ the callsign.  `messagesd` applies the rule, because only routing knows which
 mail goes to the Internet.  Every request that proposes, submits or delivers a
 message says who the caller is, and `Routes::admits` refuses it when the
 caller is not believed and routing would give the message to the gateway.
+The answer can change after the message is stored: its addressee moves to a
+BBS that the gateway carries, or the sysop configures a gateway and routes the
+mail again.  The store therefore keeps with each message whether its caller
+was believed, and routing never gives one whose caller was not to the gateway.
+Such a message stays at this station, where its addressee can read it, and its
+sender is told if it expires unread.  The log says so.
 Routing looks up the addressee's home BBS where the address names none
 ([mail-routing](../../messagesd/design/mail-routing.md)), so mail to somebody
 whose home BBS the gateway carries is held to the rule too, however the caller

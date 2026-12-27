@@ -7,7 +7,7 @@ use std::num::NonZeroI32;
 use urf_store::actor::Schema;
 
 pub const MESSAGE_SCHEMA: Schema = Schema {
-    version: NonZeroI32::new(5).unwrap(),
+    version: NonZeroI32::new(6).unwrap(),
     sql: "
 CREATE TABLE IF NOT EXISTS message_headers (
     id              INTEGER PRIMARY KEY,
@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS message_headers (
     forwarded_at    TEXT,
     killed          INTEGER NOT NULL DEFAULT 0,
     readable_at     TEXT,
-    routed_at       TEXT
+    routed_at       TEXT,
+    believed        INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS places (

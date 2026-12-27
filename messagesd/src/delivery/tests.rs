@@ -36,7 +36,10 @@ fn a_message_the_filters_refuse_is_not_stored() {
         ..Default::default()
     };
     let rules = Rules { filters, sysop: sysop::Address::Mailbox };
-    assert!(matches!(rules.accept(&store, &note(b"hi"), None, NOW), Err(Rejection::Filtered)));
+    assert!(matches!(
+        rules.accept(&store, Caller::OverTheAir, &note(b"hi"), None, NOW),
+        Err(Rejection::Filtered)
+    ));
     assert_eq!(store.get_header(message::Id(1)).unwrap(), None);
 }
 
@@ -45,7 +48,7 @@ fn a_message_is_stored_as_the_bytes_that_arrived() {
     let store = store();
     let rules = Rules { filters: MailFilterConfig::default(), sysop: sysop::Address::Mailbox };
     assert_eq!(
-        rules.accept(&store, &note(b"caf\xe9"), None, NOW).unwrap(),
+        rules.accept(&store, Caller::OverTheAir, &note(b"caf\xe9"), None, NOW).unwrap(),
         Accepted::Stored(message::Id(1))
     );
     assert_eq!(Vec::<u8>::from(store.read_body(message::Id(1)).unwrap()), b"caf\xe9");
@@ -58,7 +61,9 @@ fn a_message_from_an_email_address_is_not_refused_for_its_senders_callsign() {
     let rules = Rules { filters: MailFilterConfig::default(), sysop: sysop::Address::Mailbox };
     let from = urf_mail::message::testing::originator("SMTP:John.Doe@Example.com");
     assert_eq!(
-        rules.accept(&store, &Delivery { from, ..note(b"hi") }, None, NOW).unwrap(),
+        rules
+            .accept(&store, Caller::OverTheAir, &Delivery { from, ..note(b"hi") }, None, NOW)
+            .unwrap(),
         Accepted::Stored(message::Id(1))
     );
 }
@@ -69,7 +74,7 @@ fn a_bad_word_is_found_in_a_body_that_is_not_utf_8() {
     let filters = MailFilterConfig { bad_words: vec!["spam".into()], ..Default::default() };
     let rules = Rules { filters, sysop: sysop::Address::Mailbox };
     assert_eq!(
-        rules.accept(&store, &note(b"caf\xe9 spam"), None, NOW).unwrap(),
+        rules.accept(&store, Caller::OverTheAir, &note(b"caf\xe9 spam"), None, NOW).unwrap(),
         Accepted::Held(message::Id(1))
     );
     assert_eq!(Vec::<u8>::from(store.read_body(message::Id(1)).unwrap()), b"caf\xe9 spam");
@@ -85,7 +90,9 @@ fn a_hold_the_filters_or_the_caller_name_holds_it_and_tells_the_sysop_why() {
         let store = store();
         let rules = Rules { filters, sysop: sysop::Address::Mailbox };
         let body = Bytes::copy_from_slice(body);
-        let held = rules.accept(&store, &Delivery { body, ..note(b"") }, also, NOW).unwrap();
+        let held = rules
+            .accept(&store, Caller::OverTheAir, &Delivery { body, ..note(b"") }, also, NOW)
+            .unwrap();
         assert_eq!(held, Accepted::Held(message::Id(1)));
         assert!(store.get_header(message::Id(1)).unwrap().unwrap().held());
         assert_eq!(
@@ -101,7 +108,8 @@ fn a_held_message_is_answered_as_held_when_the_notice_to_the_sysop_cannot_be_sto
     let store = Stores::open(dir.path(), &station::testing::id("N7LEM")).unwrap().messages;
     crate::test_util::make_places_unreadable(dir.path());
 
-    let held = rules().accept(&store, &note(b"hi"), Some(Hold::Looping), NOW).unwrap();
+    let held =
+        rules().accept(&store, Caller::OverTheAir, &note(b"hi"), Some(Hold::Looping), NOW).unwrap();
 
     assert_eq!(held, Accepted::Held(message::Id(1)));
     assert!(store.get_header(message::Id(1)).unwrap().unwrap().held());
@@ -118,7 +126,7 @@ fn a_message_from_a_name_with_a_slash_is_refused_and_not_stored_even_if_a_filter
         dst: message::Destination::Email("ann@example.org".parse().unwrap()),
         ..note(b"spam")
     };
-    let refused = rules.accept(&store, &to_ann, None, NOW);
+    let refused = rules.accept(&store, Caller::OverTheAir, &to_ann, None, NOW);
     assert!(matches!(refused, Err(Rejection::Filtered)), "{refused:?}");
     assert_eq!(store.message_count().unwrap(), 0);
 }
@@ -137,7 +145,7 @@ fn a_message_addressed_to_what_names_no_addressees_area_is_refused() {
         let store = store();
         let dst = urf_mail::message::testing::station(to, "");
         let addressed = Delivery { msg_type, dst, ..note(b"hi") };
-        let refused = rules.accept(&store, &addressed, None, NOW);
+        let refused = rules.accept(&store, Caller::OverTheAir, &addressed, None, NOW);
         assert!(matches!(refused, Err(Rejection::Filtered)), "{to}: {refused:?}");
         assert_eq!(store.get_header(message::Id(1)).unwrap(), None);
     }

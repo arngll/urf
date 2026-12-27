@@ -107,7 +107,16 @@ impl Forwarding {
         store: &message_store::Handle,
         now: Timestamp,
     ) -> Result<Vec<station::Id>, routing::Error> {
-        let remote_ids = self.routes.for_message(msg.msg_type, &msg.dst, profiles, history).await?;
+        let mut remote_ids =
+            self.routes.for_message(msg.msg_type, &msg.dst, profiles, history).await?;
+        if routing::goes_to_the_internet(&remote_ids) && !store.is_from_a_believed_caller(msg.id)? {
+            log::warn!(
+                "Message {} stays here: its sender had not proved who they are, so it may not \
+                 go to the Internet",
+                msg.id
+            );
+            remote_ids.clear();
+        }
         // We queue the message and mark it routed together, even when it
         // is for no remote.  A message found to be local is as finished
         // as a queued one, and the scan for unrouted messages must not
@@ -237,11 +246,12 @@ impl Forwarding {
     /// BID is a duplicate or a filter rejects it.
     pub(crate) fn receive_message(
         &self,
+        caller: Caller,
         delivery: &Delivery,
         store: &message_store::Handle,
         now: Timestamp,
     ) -> Result<Accepted, Rejection> {
-        self.accept(delivery, None, store, now)
+        self.accept(caller, delivery, None, store, now)
     }
 
     pub(crate) fn receive_from_internet(
@@ -250,18 +260,19 @@ impl Forwarding {
         store: &message_store::Handle,
         now: Timestamp,
     ) -> Result<Accepted, Rejection> {
-        self.accept(delivery, Hold::from_internet(delivery.msg_type), store, now)
+        self.accept(Caller::Proved, delivery, Hold::from_internet(delivery.msg_type), store, now)
     }
 
     fn accept(
         &self,
+        caller: Caller,
         delivery: &Delivery,
         also: Option<Hold>,
         store: &message_store::Handle,
         now: Timestamp,
     ) -> Result<Accepted, Rejection> {
         let hold = self.traveled(&delivery.body, now).or(also);
-        self.rules.accept(store, delivery, hold, now)
+        self.rules.accept(store, caller, delivery, hold, now)
     }
 
     fn traveled(&self, body: &[u8], now: Timestamp) -> Option<Hold> {

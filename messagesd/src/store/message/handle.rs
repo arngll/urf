@@ -29,6 +29,7 @@ use messagesd_client::message::{
     Category, Found, Reference, Requester, Scope, Sequence, SequenceMark, Traffic,
 };
 use urf::station;
+use urf_mail::Caller;
 use urf_mail::message;
 use urf_mail::message::sequence;
 use urf_store::actor::{DbActor, Reader, Syncs};
@@ -161,9 +162,26 @@ impl Handle {
         new: message::New,
         body: impl AsRef<[u8]>,
     ) -> Result<message::Id, Error> {
+        self.create_message_from(Caller::Proved, new, body)
+    }
+
+    pub(crate) fn create_message_from(
+        &self,
+        caller: Caller,
+        new: message::New,
+        body: impl AsRef<[u8]>,
+    ) -> Result<message::Id, Error> {
         let body = body.as_ref().to_vec();
         let bbs = self.bbs;
-        self.db.write(move |conn| do_create_message(conn, &bbs, &new, &body))
+        self.db.write(move |conn| do_create_message(conn, &bbs, caller, &new, &body))
+    }
+
+    pub(crate) fn is_from_a_believed_caller(&self, id: message::Id) -> Result<bool, StoreError> {
+        self.db.read(move |conn| {
+            Ok(conn
+                .prepare_cached("SELECT believed FROM message_headers WHERE id = ?1")?
+                .query_row(params![id.0], |row| row.get(0))?)
+        })
     }
 
     pub fn create_messages(
@@ -792,6 +810,7 @@ fn add_place(
 fn do_create_message(
     tx: &Transaction<'_>,
     bbs: &station::Id,
+    caller: Caller,
     new: &message::New,
     body: &[u8],
 ) -> Result<message::Id, Error> {
@@ -801,7 +820,7 @@ fn do_create_message(
         None => first_unused_bid(&Reader::of(tx), next, bbs)?,
     };
     record_bid(tx, &bid, new.created)?;
-    insert_message(tx, id, &bid, new, body)?;
+    insert_message(tx, id, &bid, caller, new, body)?;
     Ok(id)
 }
 
@@ -810,7 +829,10 @@ fn do_create_messages(
     bbs: &station::Id,
     messages: &[(message::New, BString)],
 ) -> Result<Vec<message::Id>, Error> {
-    messages.iter().map(|(new, text)| do_create_message(tx, bbs, new, text)).collect()
+    messages
+        .iter()
+        .map(|(new, text)| do_create_message(tx, bbs, Caller::Proved, new, text))
+        .collect()
 }
 
 fn first_unused_bid(
@@ -847,6 +869,7 @@ fn insert_message(
     tx: &Transaction<'_>,
     id: message::Id,
     bid: &message::Bid,
+    caller: Caller,
     new: &message::New,
     body: &[u8],
 ) -> Result<(), StoreError> {
@@ -860,8 +883,8 @@ fn insert_message(
     tx.prepare_cached(
         "INSERT INTO message_headers \
          (id, msg_type, from_call, to_call, at_bbs, bid, subject, \
-          body_length, created, readable_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+          body_length, created, readable_at, believed) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
     )?
     .execute(params![
         id_val,
@@ -874,6 +897,7 @@ fn insert_message(
         param_usize(body.len()),
         created,
         readable_at,
+        caller.is_believed(),
     ])?;
     for area in message::areas_of(&new.from, &stored_destination(id.0, dst)?) {
         add_place(tx, &area, id)?;

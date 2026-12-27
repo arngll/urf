@@ -140,6 +140,10 @@ async fn at_home(
     }))
 }
 
+pub(crate) fn goes_to_the_internet(partners: &[station::Id]) -> bool {
+    partners.contains(&internet_gateway())
+}
+
 pub trait History: Sync {
     fn best_partner(&self, dst: &BStr, among: &[station::Id]) -> Option<station::Id>;
 }
@@ -207,7 +211,7 @@ impl Routes {
             log::warn!("where {:?} reads mail is not known now: {e}", dst.to_bstring());
             Unsent::Unanswered
         })?;
-        if partners.contains(&internet_gateway()) {
+        if goes_to_the_internet(&partners) {
             return Err(NotProved.into());
         }
         Ok(())

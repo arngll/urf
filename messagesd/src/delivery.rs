@@ -5,8 +5,8 @@ use messagesd_client::Refusal;
 use messagesd_client::delivery::Accepted;
 use urf::station;
 use urf_config::{FilterResult, MailConfig, MailFilterConfig};
-use urf_mail::Delivery;
 use urf_mail::message;
+use urf_mail::{Caller, Delivery};
 
 use crate::filters;
 use crate::store::{self, message::Handle};
@@ -66,6 +66,7 @@ impl Rules {
     pub fn accept(
         &self,
         store: &Handle,
+        caller: Caller,
         delivery: &Delivery,
         also: Option<Hold>,
         now: jiff::Timestamp,
@@ -97,7 +98,7 @@ impl Rules {
             attachments: attachments.clone(),
             held: hold.is_some(),
         };
-        let id = store.create_message(header, &delivery.body)?;
+        let id = store.create_message_from(caller, header, &delivery.body)?;
         let Some(why) = hold else { return Ok(Accepted::Stored(id)) };
         log::info!("Message from {:?} to {:?} held: {why}", from.to_bstring(), dst.to_bstring());
         if let Err(e) = self.report_held(store, id, why, now) {

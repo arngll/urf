@@ -77,7 +77,9 @@ without a gateway, a message to an email address goes nowhere, and one
 A message is routed once, so one that was routed before the gateway or its
 BBS name was configured stays in the queues it was given.  The sysop's
 `REROUTEMSGS` routes it again, and moves it to the gateway's queue as it
-would move it to a new partner's.
+would move it to a new partner's.  A message whose caller had proved nothing
+is never moved there, and stays here instead
+([users](../../userd/design/users.md), "Who may send mail to the Internet").
 
 **A message at this BBS stays here.**  The first element of an `@BBS` is
 the callsign of a BBS, and when that callsign is ours the message has
