@@ -1,6 +1,6 @@
 # Text from the air is octets
 
-**Status: approved on 2026-12-27.  Steps 1, 3 and 4 of the order
+**Status: approved on 2026-12-27.  Steps 1, 3, 4 and 5 of the order
 below are built.**
 
 ## The problem

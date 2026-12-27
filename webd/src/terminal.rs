@@ -26,6 +26,7 @@ use stationd_session::tty::Terminal;
 use urf::hangup::Watch;
 use urf::station;
 use urf::transport::{Address, Protocol};
+use urf_mail::charset;
 use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
 
 use super::HttpState;
@@ -75,7 +76,7 @@ async fn handle_terminal_page(
     _auth: SysopAuth,
     State(state): State<HttpState>,
 ) -> impl IntoResponse {
-    client_html(&state.station.my_id)
+    client_html(&state.station.my_id, &state.station.config.mail_charset())
 }
 
 /// GET or CONNECT /terminal/ws — upgrade to a WebSocket and run a session on it.
@@ -119,10 +120,11 @@ html, body { height: 100%; background: #000; color: #0f0; font-family: monospace
 #cmd { flex: 1; background: #111; color: #0f0; border: 1px solid #333; padding: 4px; \
 font-family: monospace; font-size: 14px; outline: none; }\
 #cmd:focus { border-color: #0f0; }\
-#status { color: #666; padding: 2px 4px; font-size: 12px; }";
+#status, #settings { color: #666; padding: 2px 4px; font-size: 12px; }";
 
 /// Generate the terminal client HTML page.
-fn client_html(node_id: &station::Id) -> maud::Html {
+fn client_html(node_id: &station::Id, mail: &charset::Charset) -> maud::Html {
+    let mail = mail.as_str();
     let js = client_js();
     html! {
         (maud::DOCTYPE)
@@ -137,6 +139,13 @@ fn client_html(node_id: &station::Id) -> maud::Html {
                     div id="input-row" {
                         input type="text" id="cmd" autocomplete="off" autofocus
                             placeholder="Type a command..." {}
+                    }
+                    div id="settings" {
+                        label for="charset" { "Character set: " }
+                        select id="charset" autocomplete="off" {
+                            option { "utf-8" }
+                            @if !mail.eq_ignore_ascii_case("utf-8") { option { (mail) } }
+                        }
                     }
                     div id="status" { "Connecting..." }
                 }
@@ -156,6 +165,25 @@ fn client_js() -> &'static str {
     const output = document.getElementById('output');
     const input = document.getElementById('cmd');
     const status = document.getElementById('status');
+    const charset = document.getElementById('charset');
+
+    function canDecode(name) {
+        try {
+            new TextDecoder(name);
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+    for (const option of Array.from(charset.options)) {
+        if (!canDecode(option.value)) option.remove();
+    }
+
+    let decoder = new TextDecoder(charset.value);
+    charset.addEventListener('change', function() {
+        decoder = new TextDecoder(charset.value);
+        input.focus();
+    });
 
     // Command history
     const history = [];
@@ -183,6 +211,7 @@ fn client_js() -> &'static str {
     // WebSocket connection
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(proto + '//' + location.host + '/terminal/ws');
+    ws.binaryType = 'arraybuffer';
 
     ws.onopen = function() {
         status.textContent = 'Connected';
@@ -191,7 +220,7 @@ fn client_js() -> &'static str {
     };
 
     ws.onmessage = function(e) {
-        appendOutput(e.data);
+        appendOutput(decoder.decode(e.data, { stream: true }));
     };
 
     ws.onclose = function() {

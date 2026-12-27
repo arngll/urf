@@ -50,8 +50,7 @@ async fn send_output(
             }
             Received::Closed(_) => return,
         };
-        let text = String::from_utf8_lossy(&data).into_owned();
-        let write = ws_writer.send(Message::Text(text.into()));
+        let write = ws_writer.send(Message::Binary(data));
         if !matches!(circuit.unless_given_up(write).await, Some(Ok(()))) {
             unwritable.cancel();
             reader.refuse_flushes();

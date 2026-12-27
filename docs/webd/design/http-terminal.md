@@ -57,11 +57,13 @@ line would be lost.  The LF is therefore passed on as CR, as is each LF
 that comes straight after it, whether in the same message or in the next.
 `telnet` has the same rule for an LF after a pair
 ([tty](../../stationd/design/tty.md), "Telnet Considerations").  A binary
-message is sent as it is.  Output goes to the browser as text messages, with
-any octets that are not UTF-8 replaced.  Each message is written to the
-connection before the next output is taken from the session's circuit, so
-when the program's flush succeeds, its text has been written to the browser's
-connection ([session-wiring](../../stationd/design/session-wiring.md),
+message is sent as it is.  Output goes to the browser as binary messages,
+which have the octets that the session wrote, because what a session shows
+may be mail in any character set ([octets](../../design/octets.md)).  Each
+message is written to the connection before the next output is taken from the
+session's circuit, so when the program's flush succeeds, its text has been
+written to the browser's connection
+([session-wiring](../../stationd/design/session-wiring.md),
 "Flushing a circuit").  The two directions are carried separately, so output
 still reaches a browser whose input the program is not reading.
 
@@ -86,6 +88,17 @@ attached to a socket and not to a pseudo-terminal, so a session does not
 know how wide or high the page is.
 
 ## The page
+
+The page has a choice of the character set in which its script decodes the
+output.  It offers UTF-8, with which it begins, and the character set of mail
+from the air (`services.bbs.charset`), unless the browser cannot decode that
+one.  A browser knows the names in the WHATWG Encoding Standard, which has
+`koi8-r` and `ibm866`, for example, but not `ibm850`.  A change applies to the
+output that follows it.  A character whose octets come in two messages is
+shown when the second arrives.  A browser sends the text of a text message in
+UTF-8, so what the user types is UTF-8 whatever the choice, and with another
+character set chosen the echo of a letter that is not ASCII shows as the
+characters its octets stand for there.
 
 The script keeps the last hundred commands for the arrow keys.  It
 scrolls to new output unless the user has scrolled back, and it sends
