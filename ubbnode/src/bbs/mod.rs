@@ -205,14 +205,15 @@ impl TextUi {
     pub(crate) async fn welcome(&self, proven: Proven) -> String {
         let sid = self.offer().sid.line();
         let bbs = &self.bbs;
-        let total = bbs.mail.messages.message_count().await.unwrap_or(0);
-        let new_count = bbs.mail.messages.count_new_for(bbs.user()).await.unwrap_or(0);
         let sysop = if proven.sysop() { " [Sysop]" } else { "" };
-        let messages = if total == 1 { "message" } else { "messages" };
-        format!(
-            "{sid}\nWelcome to the BBS, {}{sysop}.\n{total} {messages}, {new_count} new for you.\n",
-            bbs.user(),
-        )
+        let messages = &bbs.mail.messages;
+        let counts = tokio::try_join!(messages.message_count(), messages.count_new_for(bbs.user()));
+        let waiting = match counts {
+            Ok((1, new)) => format!("1 message, {new} new for you.\n"),
+            Ok((total, new)) => format!("{total} messages, {new} new for you.\n"),
+            Err(e) => commands::store_error(&e).line().to_string(),
+        };
+        format!("{sid}\nWelcome to the BBS, {}{sysop}.\n{waiting}", bbs.user())
     }
 
     pub(crate) async fn process_line(

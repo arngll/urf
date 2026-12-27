@@ -58,6 +58,11 @@ and that the message must be written again.  If it was stored but
 `messagesd` cannot then say where, the BBS says that the message was
 saved, or held for review, and leaves out its name.
 
+The welcome says how many messages the station has and how many are new for
+the user.  If `messagesd` does not answer, the welcome says that there was a
+system error instead of the counts, as a command does, and the session goes
+on.
+
 ## Parse, Don't Validate — Applied to Arguments
 
 The UI recognizes a command by its definition, and binds the operation
