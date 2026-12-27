@@ -2,6 +2,7 @@
 
 use aprsd::igate::ReceiveOnly;
 use aprsd_client::Station;
+use bstr::BString;
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 use urf::monitor::wire::Observed;
@@ -25,7 +26,7 @@ pub(crate) enum Command {
     },
     SendMessage {
         addressee: String,
-        text: String,
+        text: BString,
         reply: oneshot::Sender<Result<String, ReceiveOnly>>,
     },
     KillObject {
@@ -74,7 +75,7 @@ impl Handle {
     pub(crate) async fn send_message(
         &self,
         addressee: String,
-        text: String,
+        text: BString,
     ) -> Result<Result<String, ReceiveOnly>, Gone> {
         self.ask(|reply| Command::SendMessage { addressee, text, reply }).await
     }

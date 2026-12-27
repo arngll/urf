@@ -224,7 +224,7 @@ impl Commands for AprsCommands {
         match self {
             Self::Status => Ok(Evaluated::text(status(context).await)),
             Self::Send { call, text: message } => {
-                match context.aprs.send_message(call.to_string(), octets::lossy(&message)).await {
+                match context.aprs.send_message(call.to_string(), &message).await {
                     Ok(msg_no) => {
                         Ok(Evaluated::text(format!("APRS message {msg_no} to {call} queued\n")))
                     }
@@ -287,7 +287,7 @@ impl Commands for AprsSysopCommands {
         match self {
             Self::Status => Ok(Evaluated::text(status(context).await)),
             Self::KillObject { name } => {
-                Ok(Evaluated::text(match context.aprs.kill_object(&octets::lossy(&name)).await {
+                Ok(Evaluated::text(match context.aprs.kill_object(&name).await {
                     Ok(true) => octets::between("APRS object ", name, " killed\n"),
                     Ok(false) => octets::between("*** APRS: there is no object ", name, "\n"),
                     Err(e) => format!("*** APRS: {e}\n").into(),

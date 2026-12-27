@@ -17,6 +17,7 @@ nmea = { version = "0.8", default-features = false, features = ["std", "GGA", "R
 
 aprs-api.workspace = true
 aprsd-client.workspace = true
+bstr.workspace = true
 bytes.workspace = true
 jiff.workspace = true
 kdl.workspace = true

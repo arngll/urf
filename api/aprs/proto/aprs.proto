@@ -37,7 +37,7 @@ message MessagesPendingReply {
 
 message SendMessageRequest {
   string addressee = 1;
-  string text = 2;
+  bytes text = 2;
 }
 
 message SendMessageReply {
@@ -46,7 +46,7 @@ message SendMessageReply {
 }
 
 message KillObjectRequest {
-  string name = 1;
+  bytes name = 1;
 }
 
 message KillObjectReply {

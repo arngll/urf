@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use bstr::BString;
 use bytes::Bytes;
 
 use crate::beacon;
@@ -388,7 +389,7 @@ impl Igate {
             Some(port) => {
                 Action::TransmitRf { port: port.clone(), via: self.path(), info: info.into_bytes() }
             }
-            None => Action::SendToIs { line: self.beaconed(&info) },
+            None => Action::SendToIs { line: self.beaconed(info.as_bytes()) },
         }
     }
 
@@ -483,19 +484,20 @@ impl Igate {
         self.config.beacon.as_ref().map_or(ax25::wire::Path::DIRECT, |beacon| beacon.path.clone())
     }
 
-    fn beaconed(&self, info: &str) -> Bytes {
+    fn beaconed(&self, info: &[u8]) -> Bytes {
         let line = Tnc2 {
             src: self.config.id.clone(),
             dst: self.config.dest.clone(),
             path: Path(vec![Hop { call: "TCPIP".to_owned(), repeated: true }]),
-            info: Bytes::copy_from_slice(info.as_bytes()),
+            info: Bytes::copy_from_slice(info),
         };
         line.to_bytes()
     }
 
-    fn announce(&self, actions: &mut Vec<Action>, info: &str) {
+    fn announce(&self, actions: &mut Vec<Action>, info: impl AsRef<[u8]>) {
+        let info = info.as_ref();
         actions.push(Action::SendToIs { line: self.beaconed(info) });
-        self.transmit_on_all_ports(actions, info.as_bytes());
+        self.transmit_on_all_ports(actions, info);
     }
 
     /// Transmit data on all configured APRS ports.
@@ -519,7 +521,8 @@ impl Igate {
         for ma in msg_actions {
             match ma {
                 MessageAction::SendMessage { addressee, text, msg_no } => {
-                    let info = format!(":{}:{}{{{}", pad_addressee(&addressee), text, msg_no);
+                    let to = format!(":{}:", pad_addressee(&addressee));
+                    let info = [to.as_bytes(), &text, b"{", msg_no.as_bytes()].concat();
                     self.announce(&mut actions, &info);
                 }
                 MessageAction::Delivered { msg_no } => {
@@ -580,7 +583,7 @@ impl Igate {
 
         // IGate status beacon, sent hourly
         if !self.config.rx_only && due(&mut self.next_status, now, STATUS_BEACON_INTERVAL) {
-            actions.push(Action::SendToIs { line: self.beaconed(&self.status(now)) });
+            actions.push(Action::SendToIs { line: self.beaconed(self.status(now).as_bytes()) });
         }
 
         if due(&mut self.next_aging, now, STATION_AGING_INTERVAL) {
@@ -599,7 +602,7 @@ impl Igate {
     pub fn queue_message(
         &mut self,
         addressee: &str,
-        text: &str,
+        text: impl Into<BString>,
         now: u64,
     ) -> Result<String, ReceiveOnly> {
         if self.config.rx_only {

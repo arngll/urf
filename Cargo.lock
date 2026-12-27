@@ -202,6 +202,7 @@ dependencies = [
  "anyhow",
  "aprs-api",
  "aprsd-client",
+ "bstr",
  "bytes",
  "camino",
  "clap",

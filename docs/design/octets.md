@@ -114,9 +114,10 @@ name, a destination of the forwarding history and the line of a traffic
 step are `bytes`; in the chat interface the text of a message, a name, a
 QTH and a topic; in the user interface the name, the QTH, the postal
 code, the home BBS and the line that is shown to a session, as the
-notice of new mail is.  Fields for callsigns, addresses, areas' kinds
-and the like stay strings.  (`api/messages`, `api/chat` and `api/user`
-have the definitions.)
+notice of new mail is; in the APRS interface the text of a message and
+the name of an object.  Fields for callsigns, addresses, areas' kinds
+and the like stay strings.  (`api/messages`, `api/chat`, `api/user` and
+`api/aprs` have the definitions.)
 
 ### What is read from a partner or a caller
 

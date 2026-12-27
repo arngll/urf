@@ -189,7 +189,7 @@ async fn run(
                     let _ = reply.send(igate.messages.pending_count());
                 }
                 Command::SendMessage { addressee, text, reply } => {
-                    let _ = reply.send(igate.queue_message(&addressee, &text, unix_now()));
+                    let _ = reply.send(igate.queue_message(&addressee, text, unix_now()));
                 }
                 Command::KillObject { name, reply } => {
                     let killed = igate.kill_object(&name, unix_now());

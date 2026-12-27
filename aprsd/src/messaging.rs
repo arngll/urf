@@ -5,6 +5,8 @@
 //! Tracks outbound messages until they are acknowledged, and retries them
 //! at increasing intervals.
 
+use bstr::BString;
+
 /// Maximum number of times a message is sent.
 const MAX_RETRIES: u8 = 5;
 /// Base retry interval in seconds.  After the nth transmission, the wait is
@@ -15,7 +17,7 @@ const BASE_RETRY_SECS: u64 = 30;
 #[derive(Debug, Clone)]
 struct QueuedMessage {
     addressee: String,
-    text: String,
+    text: BString,
     msg_no: String,
     retries: u8,
     next_send: u64,
@@ -25,7 +27,7 @@ struct QueuedMessage {
 #[derive(Debug, Clone, PartialEq)]
 pub enum MessageAction {
     /// Send a message packet.
-    SendMessage { addressee: String, text: String, msg_no: String },
+    SendMessage { addressee: String, text: BString, msg_no: String },
     /// Send an ACK for a received message.
     SendAck { addressee: String, msg_no: String },
     /// A message was delivered (ACK received).
@@ -55,13 +57,13 @@ impl MessageQueue {
     }
 
     /// Queue a new outbound message and return its message number.
-    pub fn queue_message(&mut self, addressee: &str, text: &str, now: u64) -> String {
+    pub fn queue_message(&mut self, addressee: &str, text: impl Into<BString>, now: u64) -> String {
         let msg_no = format!("{}", self.next_msg_no);
         self.next_msg_no += 1;
 
         self.outbound.push(QueuedMessage {
             addressee: addressee.to_string(),
-            text: text.to_string(),
+            text: text.into(),
             msg_no: msg_no.clone(),
             retries: 0,
             next_send: now,

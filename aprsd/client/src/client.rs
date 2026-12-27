@@ -69,15 +69,19 @@ impl Client {
     }
 
     /// Queue an APRS message to `addressee` and return its message number.
-    pub async fn send_message(&self, addressee: String, text: String) -> Result<String, Error> {
-        let reply =
-            self.inner.clone().send_message(pb::SendMessageRequest { addressee, text }).await?;
+    pub async fn send_message(
+        &self,
+        addressee: String,
+        text: impl AsRef<[u8]>,
+    ) -> Result<String, Error> {
+        let request = pb::SendMessageRequest { addressee, text: text.as_ref().to_vec() };
+        let reply = self.inner.clone().send_message(request).await?;
         Ok(reply.into_inner().number)
     }
 
-    pub async fn kill_object(&self, name: &str) -> Result<bool, Error> {
-        let reply =
-            self.inner.clone().kill_object(pb::KillObjectRequest { name: name.to_owned() }).await?;
+    pub async fn kill_object(&self, name: impl AsRef<[u8]>) -> Result<bool, Error> {
+        let request = pb::KillObjectRequest { name: name.as_ref().to_vec() };
+        let reply = self.inner.clone().kill_object(request).await?;
         Ok(reply.into_inner().killed)
     }
 }

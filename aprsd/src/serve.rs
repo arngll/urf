@@ -60,7 +60,7 @@ impl Aprs for Service {
         let pb::SendMessageRequest { addressee, text } = request.into_inner();
         let number = self
             .handle
-            .send_message(addressee, text)
+            .send_message(addressee, text.into())
             .await
             .map_err(gone)?
             .map_err(|refused| Status::failed_precondition(refused.to_string()))?;
@@ -71,7 +71,10 @@ impl Aprs for Service {
         &self,
         request: Request<pb::KillObjectRequest>,
     ) -> Result<Response<pb::KillObjectReply>, Status> {
-        let killed = self.handle.kill_object(request.into_inner().name).await.map_err(gone)?;
+        let Ok(name) = String::from_utf8(request.into_inner().name) else {
+            return Ok(Response::new(pb::KillObjectReply { killed: false }));
+        };
+        let killed = self.handle.kill_object(name).await.map_err(gone)?;
         Ok(Response::new(pb::KillObjectReply { killed }))
     }
 }
