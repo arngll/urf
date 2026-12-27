@@ -898,6 +898,36 @@ channel "vhf" {{
         Ok(DaemonConfig::parse(&input)?.channels.remove(0))
     }
 
+    fn two_channels(names: [&str; 2], devices: [&str; 2]) -> Result<DaemonConfig> {
+        let channel = |at: usize| {
+            format!(
+                "channel \"{}\" {{\n device \"{}\"\n sample-rate 48000\n \
+                 modulation {{ afsk1200 }}\n framing \"hdlc\"\n}}\n",
+                names[at], devices[at]
+            )
+        };
+        let server = "server {\n listen {\n unix \"/run/timberwolf/modem.sock\"\n }\n}\n";
+        DaemonConfig::parse(&[server, &channel(0), &channel(1)].concat())
+    }
+
+    #[test]
+    fn two_channels_with_one_name_are_refused() {
+        let err = two_channels(["2m", "2m"], ["hw:1,0", "hw:2,0"]).unwrap_err();
+        assert_eq!(
+            format!("{err:#}"),
+            "two channels have the name '2m': expected a different one for each"
+        );
+    }
+
+    #[test]
+    fn two_channels_with_one_device_are_refused() {
+        let err = two_channels(["2m", "aprs"], ["hw:1,0", "hw:1,0"]).unwrap_err();
+        assert_eq!(
+            format!("{err:#}"),
+            "two channels have the device 'hw:1,0': expected a different one for each"
+        );
+    }
+
     #[test]
     fn a_channel_with_il2p_or_il2pc_may_set_the_fec_level_bit() {
         for framing in ["il2p", "il2pc"] {
