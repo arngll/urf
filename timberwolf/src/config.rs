@@ -950,6 +950,50 @@ channel "vhf" {{
     }
 
     #[test]
+    fn a_device_or_sample_rate_of_the_wrong_type_is_refused_as_such() {
+        let input = MINIMAL.replacen("device \"hw:1,0\"", "device 5", 1);
+        assert_eq!(
+            format!("{:#}", DaemonConfig::parse(&input).unwrap_err()),
+            "channel 'vhf': device = \"5\": expected a string"
+        );
+        assert_eq!(
+            refusal(channel_of("sample-rate \"fast\"\nmodulation { afsk1200 }\nframing \"hdlc\"")),
+            "channel 'vhf': sample-rate = \"fast\": expected an integer"
+        );
+    }
+
+    #[test]
+    fn an_afsk_path_setting_that_is_not_a_boolean_is_refused() {
+        for key in ["pre-emphasis", "dc-block", "agc"] {
+            let body = format!(
+                "sample-rate 44100\nmodulation {{ afsk1200 {{ path {key}=\"yes\"; }}; }}\n\
+                 framing \"hdlc\""
+            );
+            assert_eq!(
+                refusal(channel_of(&body)),
+                format!("channel 'vhf': afsk1200 path {key} = \"yes\": expected #true or #false")
+            );
+        }
+    }
+
+    #[test]
+    fn a_psk_fec_that_is_not_a_string_is_refused() {
+        let body = "sample-rate 48000\nframing \"hdlc\"\n\
+                    modulation { qpsk { symbol-rate 1600; fec 7; }; }";
+        assert_eq!(refusal(channel_of(body)), "channel 'vhf': fec = \"7\": expected a string");
+    }
+
+    #[test]
+    fn a_ptt_block_that_names_two_lines_is_refused() {
+        let ptt = "ptt {\nserial-rts \"/dev/ttyS0\"\nserial-dtr \"/dev/ttyS0\"\n}";
+        assert_eq!(
+            refusal(channel_with(&format!("framing \"hdlc\"\n{ptt}"))),
+            "channel 'vhf': ptt = \"serial-rts, serial-dtr\": \
+             expected one of noop, serial-rts, serial-dtr or gpio"
+        );
+    }
+
+    #[test]
     fn a_tx_delay_is_at_most_1500_ms() {
         let longest = channel_with("framing \"hdlc\"\ntx-delay \"1500ms\"").unwrap();
         assert_eq!(longest.tx_delay, Some(Duration::from_millis(1500)));
@@ -1100,7 +1144,10 @@ channel "vhf" {{
     #[test]
     fn a_fec_level_bit_that_is_not_a_boolean_is_refused() {
         let err = channel_with("framing \"il2p\"\nil2p-max-fec-bit \"yes\"").unwrap_err();
-        assert_eq!(format!("{err:#}"), "channel 'vhf': il2p-max-fec-bit must be #true or #false");
+        assert_eq!(
+            format!("{err:#}"),
+            "channel 'vhf': il2p-max-fec-bit = \"yes\": expected #true or #false"
+        );
     }
 
     #[test]
@@ -1216,6 +1263,33 @@ channel "test" {
 "#;
         let cfg = DaemonConfig::parse(input).unwrap();
         assert!(cfg.server.telemetry);
+    }
+
+    fn server_refusal(keys: &str) -> String {
+        let input = MINIMAL.replacen("server {", &format!("server {{\n{keys}"), 1);
+        format!("{:#}", DaemonConfig::parse(&input).unwrap_err())
+    }
+
+    #[test]
+    fn a_telemetry_that_is_not_a_boolean_is_refused() {
+        assert_eq!(
+            server_refusal("telemetry \"yes\""),
+            "telemetry = \"yes\": expected #true or #false"
+        );
+    }
+
+    #[test]
+    fn a_tls_path_that_is_not_a_string_is_refused() {
+        for (keys, refused) in [
+            ("cert 5\nkey \"k\"", "tls cert"),
+            ("cert \"c\"\nkey 5", "tls key"),
+            ("cert \"c\"\nkey \"k\"\nclient-ca 5", "tls client-ca"),
+        ] {
+            assert_eq!(
+                server_refusal(&format!("tls {{\n{keys}\n}}")),
+                format!("{refused} = \"5\": expected a string")
+            );
+        }
     }
 
     #[test]
@@ -1805,7 +1879,7 @@ channel "vhf" {
 }
 "#;
         let err = format!("{:#}", DaemonConfig::parse(input).unwrap_err());
-        assert_eq!(err, "channel 'vhf': persist must be 0 to 255, not 256");
+        assert_eq!(err, "channel 'vhf': persist = \"256\": expected an integer from 0 to 255");
     }
 
     #[test]
@@ -1825,7 +1899,7 @@ channel "vhf" {
 }
 "#;
         let err = format!("{:#}", DaemonConfig::parse(input).unwrap_err());
-        assert_eq!(err, "channel 'vhf': full-duplex must be #true or #false");
+        assert_eq!(err, "channel 'vhf': full-duplex = \"yes\": expected #true or #false");
     }
 
     #[test]
