@@ -11,6 +11,8 @@ const NEIGHBOR: &str = "W1AW";
 const USER: &str = "W1ABC";
 
 const NODE_ON_AIR: [u8; 7] = [0x9c, 0x94, 0x6e, 0xa0, 0x40, 0x40, 0x60];
+const HEARS_NONE: &str = "endpoint: an endpoint that only places calls hears none";
+
 const USER_ON_AIR: [u8; 7] = [0xae, 0x62, 0x82, 0x84, 0x86, 0x40, 0x60];
 
 fn node() -> station_wire::Identity {
@@ -126,7 +128,7 @@ async fn an_endpoint_with_no_address_hears_no_calls_and_is_closed_as_any_other()
     let bound = station.bind_calls_only(&client).await.unwrap();
     let refused = station.listen_netrom(&client, &bound.endpoint).await.err().unwrap();
     assert_eq!(reason(&refused), ErrorReason::Malformed);
-    assert_eq!(refused.message(), "endpoint: an endpoint that names no address hears no calls");
+    assert_eq!(refused.message(), HEARS_NONE);
     let endpoint = || v1::close_request::Endpoint::Netrom(bound.endpoint.clone().into());
     assert_eq!(station.close(&client, endpoint()).await.unwrap(), Found::Live);
     assert_eq!(station.close(&client, endpoint()).await.unwrap(), Found::Ended);
@@ -141,6 +143,126 @@ async fn an_endpoint_with_no_address_is_no_loopback_route() {
     let reply = station.service.route_stat(from(&client, v1::RouteStatRequest {})).await.unwrap();
     let routes = station_wire::Routes::try_from(reply.into_inner()).unwrap();
     assert_eq!(routes.loopback, []);
+}
+
+fn from_address(call: &str) -> Bind<Ax25> {
+    Bind { name: ax25::wire::Name::calls_only(id(call), vec![]), ..ax25(call) }
+}
+
+impl Station {
+    async fn sends_sabm(&self) -> (station::Id, station::Id) {
+        let is_sabm = |frame: &Frame| {
+            matches!(frame.control(), ControlField::U { kind: UnnumberedKind::Sabm, .. })
+        };
+        let sabm = self.sends_frame(is_sabm).await;
+        (*sabm.src_id(), *sabm.dst_id())
+    }
+}
+
+#[tokio::test]
+async fn clients_place_calls_from_an_ax25_address_that_another_client_answers_at() {
+    let station = station();
+    let holder = station.registered().await;
+    let (one, other) = (station.registered().await, station.registered().await);
+    let held = station.bind_ax25(&holder, ax25("KZ2X")).await.unwrap().endpoint;
+    let mut rings = station.listen(&holder, &held).await.unwrap();
+    let first = station.bind_ax25(&one, from_address("KZ2X")).await.unwrap().endpoint;
+    let second = station.bind_ax25(&other, from_address("KZ2X")).await.unwrap().endpoint;
+
+    let _first = station.connect_ax25(&one, &first, to_w1aw()).await.unwrap();
+    assert_eq!(station.sends_sabm().await, (id("KZ2X"), id("W1AW")));
+    let to_k1abc = ax25::wire::Dial { destination: id("K1ABC"), ..to_w1aw() };
+    let _second = station.connect_ax25(&other, &second, to_k1abc).await.unwrap();
+    assert_eq!(station.sends_sabm().await, (id("KZ2X"), id("K1ABC")));
+
+    station.hears(&sabm("N7LEM", "KZ2X"));
+    let ring: Ring<Ax25> = rung(&mut rings).await;
+    assert_eq!(ring.caller.remote, id("N7LEM"));
+}
+
+#[tokio::test]
+async fn an_address_that_calls_are_only_placed_from_is_free_for_another_client_to_bind() {
+    let station = station();
+    let (one, other) = (station.registered().await, station.registered().await);
+    station.bind_ax25(&one, from_address("KZ2X")).await.unwrap();
+    let bound = station.bind_ax25(&other, ax25("KZ2X")).await.unwrap();
+    let _rings = station.listen(&other, &bound.endpoint).await.unwrap();
+}
+
+#[tokio::test]
+async fn two_clients_cannot_call_one_station_from_one_address_on_a_port() {
+    let station = station();
+    let (one, other) = (station.registered().await, station.registered().await);
+    let first = station.bind_ax25(&one, from_address("KZ2X")).await.unwrap().endpoint;
+    let second = station.bind_ax25(&other, from_address("KZ2X")).await.unwrap().endpoint;
+    let _first = station.connect_ax25(&one, &first, to_w1aw()).await.unwrap();
+    let again = ax25::wire::Dial { options: Settings::default(), ..to_w1aw() };
+    let mut events = station.connect_ax25(&other, &second, again).await.unwrap();
+    let _: calls::Dialed<Ax25> = dialing(&mut events).await;
+    let linked = Outcome::<Ax25>::Failed(Cause::Local(Local::AlreadyLinked));
+    assert_eq!(outcome(&mut events).await, linked);
+}
+
+#[tokio::test]
+async fn an_ax25_endpoint_that_only_places_calls_hears_none_and_is_no_loopback_route() {
+    let station = station();
+    let client = station.registered().await;
+    let endpoint = station.bind_ax25(&client, from_address("KZ2X")).await.unwrap().endpoint;
+    let refused = station.listen(&client, &endpoint).await.err().unwrap();
+    assert_eq!(reason(&refused), ErrorReason::Malformed);
+    assert_eq!(refused.message(), HEARS_NONE);
+    let reply = station.service.route_stat(from(&client, v1::RouteStatRequest {})).await.unwrap();
+    let routes = station_wire::Routes::try_from(reply.into_inner()).unwrap();
+    assert_eq!(routes.loopback, []);
+    assert_eq!(station.close_ax25(&client, &endpoint).await.unwrap(), Found::Live);
+    assert_eq!(station.close_ax25(&client, &endpoint).await.unwrap(), Found::Ended);
+}
+
+#[tokio::test]
+async fn a_call_from_an_endpoint_that_only_places_calls_names_no_pid_ssid_or_source() {
+    let station = station();
+    let client = station.registered().await;
+    let name = on(&["vhf"], from_address("KZ2X"));
+    let endpoint = station.bind_ax25(&client, name).await.unwrap().endpoint;
+    let ip = ax25::wire::Setting::Pid(ax25::wire::ClientPid::try_from(0xCC).unwrap());
+    let behalf = ax25::wire::Behalf { source: id("N7LEM"), behind: vec![] };
+    let uhf = Some("uhf".parse::<port::Name>().unwrap());
+    let refusals = [
+        (
+            ax25::wire::Dial { options: Settings::new(vec![ip]).unwrap(), ..to_w1aw() },
+            "dial.options: a call from an endpoint that only places calls names no PID",
+        ),
+        (
+            ax25::wire::Dial { ssid: Some(id("KZ2X-7").ssid()), ..to_w1aw() },
+            "dial.ssid: the endpoint names its SSID",
+        ),
+        (
+            ax25::wire::Dial { behalf: Some(behalf), ..to_w1aw() },
+            "dial.source: the endpoint is not a digipeater",
+        ),
+        (
+            ax25::wire::Dial { port: uhf, ..to_w1aw() },
+            "dial.port: the endpoint is not bound on port uhf",
+        ),
+    ];
+    for (dial, why) in refusals {
+        let refused = station.connect_ax25(&client, &endpoint, dial).await.err().unwrap();
+        assert_eq!((reason(&refused), refused.message()), (ErrorReason::Malformed, why));
+    }
+}
+
+#[tokio::test]
+async fn a_client_that_goes_between_its_bind_and_its_close_leaves_no_endpoint() {
+    let station = station();
+    let (gone, other) = (station.registered().await, station.registered().await);
+    station.bind_ax25(&gone, from_address("KZ2X")).await.unwrap();
+    assert_eq!(station.objects(&other).await.ax25.endpoints.len(), 1);
+    station.leaves(&gone);
+    station
+        .until("the endpoint goes", async || {
+            station.objects(&other).await.ax25.endpoints.is_empty().then_some(())
+        })
+        .await;
 }
 
 #[tokio::test]

@@ -141,7 +141,7 @@ fn each_protocols_dial_names_the_source_of_the_call() {
     else {
         panic!("an AX.25 call");
     };
-    assert_eq!(from, ax25::wire::Name::new(n7lem.into(), vec![]));
+    assert_eq!(from, ax25::wire::Name::calls_only(n7lem, vec![]));
     assert_eq!((dial.destination, dial.port), (w1aw, Some(vhf)));
     assert_eq!(dial.via, ax25::wire::Path::new(vec![id("RELAY")]).unwrap());
 

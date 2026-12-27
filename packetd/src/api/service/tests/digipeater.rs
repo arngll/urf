@@ -272,6 +272,7 @@ fn wire_digipeater(
         pids,
         peers,
         digipeater: true,
+        calls_only: false,
     };
     v1::bind_request::Protocol::Ax25(v1::ax25::Bind {
         name: Some(name),

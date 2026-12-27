@@ -52,6 +52,7 @@ fn digipeater_bound(ssid: u32) -> v1::BindRequest {
         pids: Vec::new(),
         peers: Vec::new(),
         digipeater: true,
+        calls_only: false,
     };
     let bind = v1::ax25::Bind { name: Some(name), backlog: None, answer_time: None };
     v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Ax25(bind)) }

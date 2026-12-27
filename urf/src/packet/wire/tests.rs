@@ -443,6 +443,7 @@ fn a_backlog_is_one_to_a_thousand_and_twenty_four() {
             pids: vec![],
             peers: vec![],
             digipeater: false,
+            calls_only: false,
         }),
         backlog: Some(backlog),
         answer_time: None,
@@ -1388,13 +1389,14 @@ fn wire_name(pids: Vec<u32>, peers: Vec<v1::ax25::Address>) -> v1::ax25::Name {
         pids,
         peers,
         digipeater: false,
+        calls_only: false,
     }
 }
 
 fn lists(name: ax25::wire::Name) -> Option<ax25::wire::Listed> {
     match name.role {
         ax25::wire::Role::Station { lists, .. } => lists,
-        ax25::wire::Role::Digipeater(id) => panic!("{id} is bound as a digipeater"),
+        other => panic!("{other:?} lists no PIDs"),
     }
 }
 
@@ -1438,6 +1440,7 @@ fn wire_digipeater(ssid: Option<u32>) -> v1::ax25::Name {
         pids: vec![],
         peers: vec![],
         digipeater: true,
+        calls_only: false,
     }
 }
 
@@ -1463,6 +1466,40 @@ fn a_digipeater_names_its_ssid_and_lists_no_pids_and_no_peers() {
     assert_eq!(
         refused::<ax25::wire::Name, _>(expecting),
         named("peers", "a digipeater names no peers")
+    );
+}
+
+fn wire_calls_only(ssid: Option<u32>) -> v1::ax25::Name {
+    v1::ax25::Name { digipeater: false, calls_only: true, ..wire_digipeater(ssid) }
+}
+
+#[test]
+fn a_name_that_calls_are_only_placed_from_is_a_whole_address_on_its_ports_both_ways() {
+    let name = ax25::wire::Name::calls_only(id("NJ7P"), vec!["vhf".parse::<port::Name>().unwrap()]);
+    assert_eq!(v1::ax25::Name::from(name.clone()), wire_calls_only(Some(0)));
+    assert_eq!(ax25::wire::Name::try_from(wire_calls_only(Some(0))), Ok(name));
+}
+
+#[test]
+fn a_name_that_calls_are_only_placed_from_lists_nothing_and_is_no_digipeater() {
+    assert_eq!(
+        refused::<ax25::wire::Name, _>(wire_calls_only(None)),
+        named("station.ssid", "an endpoint that only places calls names a whole address")
+    );
+    let listing = v1::ax25::Name { pids: vec![0xCC], ..wire_calls_only(Some(0)) };
+    assert_eq!(
+        refused::<ax25::wire::Name, _>(listing),
+        named("pids", "an endpoint that only places calls lists no PIDs")
+    );
+    let expecting = v1::ax25::Name { peers: vec![wire_id("W1AW", 0)], ..wire_calls_only(Some(0)) };
+    assert_eq!(
+        refused::<ax25::wire::Name, _>(expecting),
+        named("peers", "an endpoint that only places calls names no peers")
+    );
+    let both = v1::ax25::Name { digipeater: true, ..wire_calls_only(Some(0)) };
+    assert_eq!(
+        refused::<ax25::wire::Name, _>(both),
+        named("calls_only", "a digipeater answers calls")
     );
 }
 

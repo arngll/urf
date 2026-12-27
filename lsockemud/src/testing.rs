@@ -108,6 +108,7 @@ fn ax25_name(callsign: &str, ssid: u32, ports: &[&str]) -> v1::ax25::Name {
         pids: Vec::new(),
         peers: Vec::new(),
         digipeater: false,
+        calls_only: false,
     }
 }
 

@@ -279,8 +279,11 @@ impl Sample for Ax25 {
     fn name() -> BoxedStrategy<ax25::wire::Name> {
         let station = (pattern(), prop::option::of(listed()))
             .prop_map(|(station, lists)| ax25::wire::Role::Station { station, lists });
-        let role =
-            prop_oneof![station, any::<station::Id>().prop_map(ax25::wire::Role::Digipeater)];
+        let role = prop_oneof![
+            station,
+            any::<station::Id>().prop_map(ax25::wire::Role::Digipeater),
+            any::<station::Id>().prop_map(ax25::wire::Role::CallsOnly),
+        ];
         (role, few(port_name())).prop_map(|(role, ports)| ax25::wire::Name { role, ports }).boxed()
     }
 
