@@ -124,7 +124,7 @@ async fn conversation(port: &Port) -> Conversation {
     Conversation { operator, to_operator, call, to_caller }
 }
 
-async fn write_until_full(writer: &TtyWriter) -> String {
+pub(super) async fn write_until_full(writer: &TtyWriter) -> String {
     let line = format!("{}\n", "x".repeat(4096));
     let mut written = String::new();
     while tokio::time::timeout(Duration::from_secs(1), writer.write_str(&line)).await.is_ok() {

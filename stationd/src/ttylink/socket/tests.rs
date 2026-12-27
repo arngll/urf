@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: ISC
 
+use std::time::Duration;
+
 use station_api::v1;
 use stationd_session::ttylink::attach;
 use tonic::Code;
 
-use super::super::tests::{End, id, port};
+use super::super::tests::{End, id, port, write_until_full};
 use super::*;
 use urf::circuit;
 use urf::circuit::pair;
@@ -19,10 +21,14 @@ struct Station {
 
 impl Station {
     fn with_slots(slots: usize) -> Self {
+        Self::serving(port(slots))
+    }
+
+    fn serving(port: Port) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ttylink.sock");
         std::fs::write(&path, "left by an earlier run").unwrap();
-        serve(&path, port(slots)).unwrap();
+        serve(&path, port).unwrap();
         Self { address: Address::Unix(path), _dir: dir }
     }
 
@@ -107,6 +113,26 @@ async fn an_operator_past_the_slots_is_told_so_and_hung_up_on() {
     let mut second = station.operator().await;
     second.hears(b"*** Every slot is open already.\r\n").await;
     second.is_hung_up().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_hanging_up_behind_much_unread_typing_frees_the_slot() {
+    let port = port(1);
+    let station = Station::serving(port.clone());
+    let (_unread, theirs) = pair(32);
+    let operator = port.open(theirs).await.unwrap();
+    let to_operator = operator.attached.writer.clone();
+    tokio::spawn(operator.operate());
+    let mut call = station.caller("W1AW", true).await;
+    call.hears(b"Welcome to TTY-Link at KZ2X\r\n").await;
+    write_until_full(&to_operator).await;
+    for _ in 0..200 {
+        call.types("hello\r").await;
+    }
+    call.circuit.disconnect();
+    tokio::time::sleep(Duration::from_secs(150)).await;
+    let mut next = station.caller("N0CALL", true).await;
+    next.hears(b"Welcome to TTY-Link at KZ2X\r\n").await;
 }
 
 #[tokio::test]

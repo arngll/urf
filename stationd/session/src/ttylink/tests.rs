@@ -142,3 +142,76 @@ async fn a_station_that_does_not_answer_leaves_the_party_unattached() {
     let refused = attach(&nobody, Party::Operator(who("KZ2X")), theirs).await.err().unwrap();
     assert_eq!(refused.code(), Code::Unavailable);
 }
+
+struct Attaching {
+    requests: Streaming<v1::AttachRequest>,
+    replies: mpsc::Sender<Result<v1::AttachReply, Status>>,
+}
+
+struct IdleStation {
+    attaching: mpsc::UnboundedSender<Attaching>,
+}
+
+#[tonic::async_trait]
+impl v1::tty_link_server::TtyLink for IdleStation {
+    type AttachStream = tokio_stream::wrappers::ReceiverStream<Result<v1::AttachReply, Status>>;
+
+    async fn attach(
+        &self,
+        request: Request<Streaming<v1::AttachRequest>>,
+    ) -> Result<Response<Self::AttachStream>, Status> {
+        let (replies, shown) = mpsc::channel(4);
+        self.attaching.send(Attaching { requests: request.into_inner(), replies }).unwrap();
+        Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(shown)))
+    }
+}
+
+async fn attached_to_idle_station(party: Circuit) -> (Attached, Attaching) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ttylink.sock");
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let (attaching, mut attachings) = mpsc::unbounded_channel();
+    let server = v1::tty_link_server::TtyLinkServer::new(IdleStation { attaching });
+    let router = tonic::transport::Server::builder().add_service(server);
+    tokio::spawn(router.serve_with_incoming(UnixListenerStream::new(listener)));
+    let operator = Party::Operator(who("KZ2X"));
+    let attached = attach(&Address::Unix(path), operator, party).await.unwrap();
+    (attached, next(&mut attachings).await)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_party_who_hangs_up_leaves_a_station_that_reads_nothing_after_a_minute() {
+    let (ours, theirs) = pair(8);
+    let (attached, station) = attached_to_idle_station(theirs).await;
+    ours.send(Bytes::from_static(b"hello\r")).await.unwrap();
+    ours.disconnect();
+    let hung_up = tokio::time::Instant::now();
+    attached.carry().await;
+    assert_eq!(hung_up.elapsed(), Duration::from_secs(60));
+    tokio::time::timeout(WITHIN, station.replies.closed()).await.expect("the station is told");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_after_a_party_hangs_up_does_not_cut_off_what_it_typed() {
+    let (ours, theirs) = pair(8);
+    let (attached, station) = attached_to_idle_station(theirs).await;
+    let Attaching { mut requests, replies } = station;
+    ours.send(Bytes::from_static(b"73\r")).await.unwrap();
+    ours.disconnect();
+    let hung_up = tokio::time::Instant::now();
+    let carried = tokio::spawn(attached.carry());
+    replies.send(Ok(v1::AttachReply { data: b"73\r\n".to_vec() })).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!replies.is_closed());
+    let mut said = Vec::new();
+    while let Some(request) = requests.message().await.unwrap() {
+        said.push(request.said.unwrap());
+    }
+    use v1::attach_request::Said;
+    let operator = v1::Operator { callsign: "KZ2X".to_owned() };
+    let party = v1::Party { party: Some(v1::party::Party::Operator(operator)) };
+    assert_eq!(said, [Said::Party(party), Said::Data(b"73\r".to_vec())]);
+    drop(replies);
+    carried.await.unwrap();
+    assert_eq!(hung_up.elapsed(), Duration::from_secs(1));
+}
