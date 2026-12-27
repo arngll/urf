@@ -34,14 +34,6 @@ static void frame_of(const unsigned char *frame, ssize_t length)
 		octets("frame", frame, length);
 }
 
-static void lowest_free(void)
-{
-	int fd = dup(0);
-
-	printf("lowest free descriptor: %d\n", fd);
-	close(fd);
-}
-
 static void heard_pkt(int fd)
 {
 	unsigned char frame[ROOM];
@@ -209,9 +201,10 @@ static void plain(void)
 	unsigned char frame[ROOM];
 	ssize_t received = -1;
 	int frames = 0;
+	int open_before = descriptors_open();
 	int fd = packet_socket("socket(AF_PACKET, SOCK_PACKET, htons(ETH_P_AX25))", SOCK_PACKET);
 
-	lowest_free();
+	printf("  descriptors gained: %d\n", descriptors_open() - open_before);
 	CALL("read", received = read(fd, frame, room));
 	frame_of(frame, received);
 	CALL("recvfrom(NULL)", received = recvfrom(fd, frame, room, 0, NULL, NULL));
@@ -219,7 +212,7 @@ static void plain(void)
 	for (int turn = 0; turn < FRAMES; turn++)
 		frames += received_in_turn(fd, turn) > 0;
 	printf("frames: %d\n", frames);
-	lowest_free();
+	printf("  descriptors gained: %d\n", descriptors_open() - open_before);
 	CALL("close", close(fd));
 }
 
