@@ -63,6 +63,8 @@ pub mod shutdown;
 pub mod silence;
 #[cfg(feature = "full")]
 mod sync;
+#[cfg(feature = "tcp")]
+pub mod tcp;
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
 #[cfg(feature = "packet-api")]

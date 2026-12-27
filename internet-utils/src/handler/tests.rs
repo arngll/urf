@@ -320,6 +320,8 @@ async fn as_handler() {
     assert!(rustix::net::sockopt::socket_keepalive(&handler.stream).unwrap());
     let probed_after = rustix::net::sockopt::tcp_keepidle(&handler.stream).unwrap();
     assert_eq!(probed_after, Duration::from_secs(300));
+    let probed_every = rustix::net::sockopt::tcp_keepintvl(&handler.stream).unwrap();
+    assert_eq!(probed_every, Duration::from_secs(75));
     let unread_for = rustix::net::sockopt::tcp_user_timeout(&handler.stream).unwrap();
     assert_eq!(unread_for, 900_000);
     let chatd = handler.station.lookup().find(Service::Chatd).await.unwrap();

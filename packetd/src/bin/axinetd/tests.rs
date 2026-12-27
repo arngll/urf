@@ -2,11 +2,12 @@
 
 use super::*;
 use bytes::BytesMut;
+use rustix::net::sockopt;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Mutex;
 use tokio::io::AsyncReadExt;
-use tokio::net::{TcpSocket, UdpSocket};
+use tokio::net::{TcpListener, TcpSocket, UdpSocket};
 use tokio::time::Instant;
 use tokio_util::codec::Decoder;
 
@@ -227,11 +228,14 @@ async fn a_tcp_peer_with_a_host_name_is_connected_to_at_the_address_the_name_has
     both_connected(&slave, &master).await;
 }
 
-async fn both_connected(slave: &Axinetd, master: &Axinetd) {
-    let connected = |axinetd: &Axinetd| match &axinetd.channels["link"].peers[0] {
-        Peer::Tcp { connected, .. } => connected.load(Ordering::SeqCst),
+fn connected(axinetd: &Axinetd) -> bool {
+    match &axinetd.channels["link"].peers[0] {
+        Peer::Tcp { outbox, .. } => !outbox.borrow().is_closed(),
         Peer::Udp { .. } => false,
-    };
+    }
+}
+
+async fn both_connected(slave: &Axinetd, master: &Axinetd) {
     tokio::time::timeout(Duration::from_secs(5), async {
         while !(connected(slave) && connected(master)) {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -672,6 +676,120 @@ channel "kiss" { route "n7lem" kiss listen "tcp0" "n3hym.example.net"; }
     let mut nobody = calling(loopback(3), at).await;
     let closed = tokio::time::timeout(Duration::from_secs(5), nobody.read(&mut [0; 1])).await;
     assert_eq!(closed.expect("the connection is closed").unwrap(), 0);
+}
+
+async fn read_exactly(stream: &mut TcpStream, expected: &[u8]) {
+    let mut read = vec![0; expected.len()];
+    tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut read))
+        .await
+        .expect("the peer is sent a frame")
+        .unwrap();
+    assert_eq!(read, expected);
+}
+
+#[tokio::test]
+async fn a_newer_connection_of_a_tcp_peer_takes_the_place_of_the_one_being_served() {
+    let config = file(
+        r#"
+socket "tcp0" bind tcp "127.0.0.1" 0
+channel "link" { route "kw1u" tcp listen "tcp0" "127.0.0.1"; }
+"#,
+    );
+    let axinetd = started(&config, no_names());
+    let at = axinetd.listeners.at("socket.tcp0").unwrap();
+    let mut heard = hearing(&axinetd).await;
+
+    let mut older = calling(loopback(1), at).await;
+    older.write_all(&fended(&Framing::Trailer.body(b"from the older"))).await.unwrap();
+    assert_eq!(next(&mut heard).await.payload, b"from the older".to_vec());
+
+    let mut newer = calling(loopback(1), at).await;
+    newer.write_all(&fended(&Framing::Trailer.body(b"from the newer"))).await.unwrap();
+    assert_eq!(next(&mut heard).await.payload, b"from the newer".to_vec());
+
+    assert!(transmitted(&axinetd, b"to the newer").await.accepted);
+    read_exactly(&mut newer, &fended(&Framing::Trailer.body(b"to the newer"))).await;
+
+    let mut left = Vec::new();
+    let closed = tokio::time::timeout(Duration::from_secs(5), older.read_to_end(&mut left)).await;
+    closed.expect("the older connection is closed").unwrap();
+    assert_eq!(left, b"");
+}
+
+#[tokio::test]
+async fn a_newer_connection_is_served_when_the_older_one_reads_nothing() {
+    let arguments = ["--kiss-listen=link=127.0.0.1:0", "--mtu=60001"];
+    let axinetd = started(&options(&arguments), no_names());
+    let at = axinetd.listeners.at("channel.link").unwrap();
+    let mut heard = hearing(&axinetd).await;
+
+    let mut older = calling(loopback(1), at).await;
+    older.write_all(&fended(&Framing::Kiss.body(b"from the older"))).await.unwrap();
+    assert_eq!(next(&mut heard).await.payload, b"from the older".to_vec());
+    let refused = loop {
+        let answer = transmitted(&axinetd, &[0; 60_000]).await;
+        if !answer.accepted {
+            break answer.error;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    };
+    assert_eq!(refused, "the TCP peer is not keeping up");
+
+    let mut newer = calling(loopback(1), at).await;
+    newer.write_all(&fended(&Framing::Kiss.body(b"from the newer"))).await.unwrap();
+    assert_eq!(next(&mut heard).await.payload, b"from the newer".to_vec());
+    assert!(transmitted(&axinetd, b"to the newer").await.accepted);
+    read_exactly(&mut newer, &fended(&Framing::Kiss.body(b"to the newer"))).await;
+}
+
+#[tokio::test]
+async fn a_frame_is_refused_once_the_tcp_peers_connection_has_ended() {
+    let axinetd = started(&options(&["--tcp-listen=link=127.0.0.1:0"]), no_names());
+    let at = axinetd.listeners.at("channel.link").unwrap();
+    let mut heard = hearing(&axinetd).await;
+
+    let mut peer = calling(loopback(1), at).await;
+    peer.write_all(&fended(&Framing::Trailer.body(b"a frame"))).await.unwrap();
+    assert_eq!(next(&mut heard).await.payload, b"a frame".to_vec());
+    drop(peer);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while connected(&axinetd) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the connection ends");
+
+    let answer = transmitted(&axinetd, b"too late").await;
+    assert_eq!((answer.accepted, answer.error.as_str()), (false, "the TCP peer is not connected"));
+}
+
+fn assert_ended_after_ninety_seconds(stream: &TcpStream) {
+    assert!(sockopt::socket_keepalive(stream).unwrap());
+    assert_eq!(sockopt::tcp_keepidle(stream).unwrap(), Duration::from_secs(30));
+    assert_eq!(sockopt::tcp_keepintvl(stream).unwrap(), Duration::from_secs(15));
+    assert_eq!(sockopt::tcp_user_timeout(stream).unwrap(), 90_000);
+}
+
+#[tokio::test]
+async fn tcp_ends_an_accepted_connection_whose_peer_has_been_gone_for_ninety_seconds() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let (connections, mut accepted) = mpsc::channel(1);
+    let expected = [Expected { caller: config::Caller::Anyone, connections }];
+    tokio::spawn(accept(listener, Arc::new(expected), no_names()));
+
+    let _peer = TcpStream::connect(at).await.unwrap();
+    let stream = tokio::time::timeout(Duration::from_secs(5), accepted.recv()).await;
+    assert_ended_after_ninety_seconds(&stream.expect("a connection in time").unwrap());
+}
+
+#[tokio::test]
+async fn tcp_ends_a_connection_axinetd_made_whose_peer_has_been_gone_for_ninety_seconds() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = Address::Ip(listener.local_addr().unwrap());
+    let mut connecting = Connecting::To { peer, names: no_names() };
+    assert_ended_after_ninety_seconds(&connecting.next().await.unwrap());
 }
 
 const OPEN: &str = r#"

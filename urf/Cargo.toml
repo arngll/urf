@@ -20,6 +20,7 @@ telemetry = [
     "dep:tracing-subscriber",
 ]
 shutdown = ["dep:tokio"]
+tcp = ["dep:rustix"]
 dial = ["dep:tokio", "dep:tonic", "dep:tower", "dep:hyper-util", "dep:http"]
 listen = ["dep:tokio", "dep:tonic", "dep:tokio-stream"]
 port-file = ["dep:camino", "dep:port-file", "dep:serde_json"]
@@ -43,6 +44,7 @@ full = [
     "circuit",
     "telemetry",
     "shutdown",
+    "tcp",
     "dial",
     "listen",
     "packet-api",
