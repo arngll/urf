@@ -53,6 +53,7 @@ fn setup_at(
         clock: switched_at,
         coverage: vec![],
         user_port: None,
+        user_link_resets: true,
         users: crossbeam_channel::never(),
         tap,
     };
@@ -1983,12 +1984,17 @@ fn to_the_user(pid: urf_protocol::ax25::Pid, data: &'static [u8]) -> crate::sess
 
 fn user_connected_through_r() -> (super::Rose, Neighbor, crate::session::Attachment) {
     let (mut rose, _l, r) = switching();
-    let link = user_calls(&mut rose, &["651002"]);
-    link.say(link_up());
-    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
-    settle(&mut rose);
-    let _ = r.heard();
+    let link = user_connected_through(&mut rose, &r);
     (rose, r, link)
+}
+
+fn user_connected_through(rose: &mut super::Rose, r: &Neighbor) -> crate::session::Attachment {
+    let link = user_calls(rose, &["651002"]);
+    link.say(link_up());
+    r.sends(rose, &on(lci(1), PacketBody::CallAccepted));
+    settle(rose);
+    let _ = r.heard();
+    link
 }
 
 #[test]
@@ -2283,6 +2289,30 @@ fn a_call_that_is_reset_resets_the_link_to_its_user_in_order_and_the_call_only_o
 }
 
 #[test]
+fn with_user_link_resets_off_a_reset_of_the_call_is_not_passed_to_the_users_link() {
+    let (mut rose, _l, r) = switching();
+    rose.user_link_resets = false;
+    let link = user_connected_through(&mut rose, &r);
+    let _ = asked_of_the_link(&link);
+    let (cause, diagnostic) = (ResetCause::NetworkCongestion, 9);
+    r.sends(&mut rose, &on(lci(1), data(0, 0, b"before")));
+    r.sends(&mut rose, &on(lci(1), PacketBody::ResetRequest { cause, diagnostic }));
+    r.sends(&mut rose, &on(lci(1), data(0, 0, b"after")));
+    settle(&mut rose);
+    assert_eq!(asked_of_the_link(&link), vec![text("before"), text("after")]);
+}
+
+#[test]
+fn with_user_link_resets_off_a_users_link_that_starts_over_still_resets_the_call() {
+    let (mut rose, _l, r) = switching();
+    rose.user_link_resets = false;
+    let link = user_connected_through(&mut rose, &r);
+    link.say(crate::session::Received::Reset(crate::session::Reset::Remote));
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![on(lci(1), STARTED_OVER)]);
+}
+
+#[test]
 fn an_interrupt_for_a_user_is_confirmed_and_neither_reaches_the_link_nor_resets_either_side() {
     let (mut rose, r, link) = user_connected_through_r();
     let _ = asked_of_the_link(&link);
@@ -2332,6 +2362,26 @@ fn a_reset_crosses_a_call_from_this_node_to_the_user_on_the_user_port_either_way
         link.requests().try_recv().ok().map(Request::from)
     });
     assert_eq!(heard, Some(asked));
+}
+
+#[test]
+fn with_user_link_resets_off_a_reset_of_a_call_to_the_user_port_is_not_passed_to_the_users_link() {
+    use crate::session::Request;
+    let (mut rose, _r, mgmt_rx) = user_port_switch();
+    rose.user_link_resets = false;
+    let mut caller = connected_here(&mut rose, HERE);
+    let (_, _, link) = link_to_the_user(&mgmt_rx);
+    link.say(link_up());
+    assert_eq!(says(&mut rose, &mut caller), Some(link_up()));
+
+    let (cause, diagnostic) = (ResetCause::NetworkCongestion, 9);
+    caller.try_ask(Request::Reset { cause, diagnostic }).unwrap();
+    caller.try_ask(text("after")).unwrap();
+    let heard = testkit::polled(HEARD_WITHIN, || {
+        settle(&mut rose);
+        link.requests().try_recv().ok().map(Request::from)
+    });
+    assert_eq!(heard, Some(text("after")));
 }
 
 #[test]

@@ -1991,10 +1991,10 @@ mod properties {
 fn a_rose_switch_puts_calls_through_to_users_on_the_port_it_names() {
     let rose = |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n{lines}}}\n");
     let user_access = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().user_access;
-    assert_eq!(user_access(""), Some(UserAccess { port: None }));
+    assert_eq!(user_access(""), Some(UserAccess { port: None, link_resets: true }));
     assert_eq!(
         user_access("    user-port \"vhf\"\n"),
-        Some(UserAccess { port: Some(port::Num::new(1).unwrap()) })
+        Some(UserAccess { port: Some(port::Num::new(1).unwrap()), link_resets: true })
     );
     assert_eq!(
         Config::parse(&rose("    user-port \"uhf\"\n")).unwrap_err().to_string(),
@@ -2006,9 +2006,31 @@ fn a_rose_switch_puts_calls_through_to_users_on_the_port_it_names() {
 fn a_rose_switch_gives_users_access_unless_its_configuration_leaves_that_to_a_client() {
     let rose = |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n{lines}}}\n");
     let user_access = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().user_access;
-    assert_eq!(user_access(""), Some(UserAccess { port: None }));
-    assert_eq!(user_access("    user-access #true\n"), Some(UserAccess { port: None }));
+    assert_eq!(user_access(""), Some(UserAccess { port: None, link_resets: true }));
+    assert_eq!(
+        user_access("    user-access #true\n"),
+        Some(UserAccess { port: None, link_resets: true })
+    );
     assert_eq!(user_access("    user-access #false\n"), None);
+}
+
+#[test]
+fn a_rose_switch_resets_its_users_links_unless_its_configuration_says_not_to() {
+    let rose = |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n{lines}}}\n");
+    let user_access = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().user_access;
+    let access = |link_resets| Some(UserAccess { port: None, link_resets });
+    assert_eq!(user_access("    user-link-resets #true\n"), access(true));
+    assert_eq!(user_access("    user-link-resets #false\n"), access(false));
+}
+
+#[test]
+fn a_user_link_resets_with_user_access_left_to_a_client_is_refused() {
+    let both = "rose {\n    user-access #false\n    user-link-resets #false\n}\n";
+    assert_eq!(
+        refusal(&format!("{MINIMAL_CONFIG}{both}")),
+        "rose user-link-resets = \"#false\": user-access #false leaves ROSE users to a client, \
+         and packetd resets no link of theirs"
+    );
 }
 
 #[test]
