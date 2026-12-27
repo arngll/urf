@@ -3,9 +3,6 @@
 use urf_mail::message::testing::{new_message, originator, station};
 
 use super::*;
-use crate::command::line::LineMode;
-use crate::session::mock_io::MockIo;
-use crate::session::mode::Mode as _;
 
 const WELCOME: &str = "[ubb-0.1.0-H$]\nWelcome to the BBS, W1AW.\n0 messages, 0 new for you.\n";
 const PROMPT: &str = "W1AW BBS>\n";

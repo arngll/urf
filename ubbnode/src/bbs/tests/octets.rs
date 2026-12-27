@@ -2,9 +2,6 @@
 
 use super::areas::HEADER;
 use super::*;
-use crate::command::line::LineMode;
-use crate::session::mock_io::MockIo;
-use crate::session::mode::Mode as _;
 
 async fn typed(t: &TestBbs, input: &[u8]) -> BString {
     let mut io = MockIo::with_bytes(vec![input]);

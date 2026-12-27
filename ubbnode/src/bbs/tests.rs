@@ -9,8 +9,11 @@ use urf::transport::Protocol;
 use urf_mail::message;
 
 use super::*;
+use crate::command::line::LineMode;
 use crate::session::Proven;
+use crate::session::mock_io::MockIo;
 use crate::session::mode::MailHandles;
+use crate::session::mode::Mode as _;
 use crate::test_util::{mail_with_w1aw, w1aw};
 use userd_client::auth::{Role, Roles};
 
@@ -1344,12 +1347,31 @@ async fn a_message_sent_from_the_bbs_is_in_messagesd_and_is_listed_read_and_kill
     assert!(messages.get_header(message::Id(1), Requester::Station).await.unwrap().killed);
 }
 
-#[tokio::test]
-async fn a_command_says_so_when_messagesd_cannot_be_reached() {
+fn without_messagesd() -> TestBbs {
     let dir = tempfile::tempdir().unwrap();
     let nowhere = urf::dial::Address::Unix(dir.path().join("messagesd.sock"));
     let client = messagesd_client::Client::at(&nowhere);
-    let mut ui = TestBbs::over(Served { client, stores: stores() }).ui("N7LEM");
+    TestBbs::over(Served { client, stores: stores() })
+}
+
+#[tokio::test]
+async fn the_welcome_says_so_when_messagesd_cannot_be_reached() {
+    let mut mode = LineMode::new(without_messagesd().ui("N7LEM"));
+    let mut io = MockIo::with_input(vec!["/B"]);
+    mode.run(io.tty(), &mut session_of("N7LEM", Proven::Nothing)).await;
+    assert_eq!(
+        io.take_output().await,
+        [
+            "[ubb-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n\
+             *** BBS: system error, please try again\n",
+            "N7LEM BBS> "
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_command_says_so_when_messagesd_cannot_be_reached() {
+    let mut ui = without_messagesd().ui("N7LEM");
 
     assert_eq!(say(&mut ui, "L 1").await, said("*** BBS: system error, please try again\n"));
 }
@@ -1361,10 +1383,7 @@ fn message_to_k1abc() -> Composition {
 
 #[tokio::test]
 async fn a_message_that_is_not_stored_is_said_to_be_lost() {
-    let dir = tempfile::tempdir().unwrap();
-    let nowhere = urf::dial::Address::Unix(dir.path().join("messagesd.sock"));
-    let client = messagesd_client::Client::at(&nowhere);
-    let mut ui = TestBbs::over(Served { client, stores: stores() }).ui("N7LEM");
+    let mut ui = without_messagesd().ui("N7LEM");
 
     assert_eq!(
         ui.store_message(&message_to_k1abc(), "Hi", "Hello").await,
