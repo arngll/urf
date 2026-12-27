@@ -29,6 +29,8 @@ use winnow::binary::{length_take, u8 as byte};
 use winnow::error::{ContextError, ErrMode};
 use winnow::prelude::*;
 
+use crate::fbb::bodies;
+
 /// Marker byte for the header frame.
 const MARKER_HEADER: u8 = 0x01;
 /// Marker byte for a data block frame.
@@ -60,6 +62,8 @@ pub enum TransferError {
         "data block checksum mismatch: the data and the checksum byte sum to 0x{sum:02X}, not 0"
     )]
     ChecksumMismatch { sum: u8 },
+    #[error("the body is larger than 10 MiB")]
+    BodyTooLarge,
     /// The title exceeds `MAX_TITLE_LEN` bytes.
     #[error("title exceeds {MAX_TITLE_LEN} bytes")]
     TitleTooLong,
@@ -192,6 +196,9 @@ pub fn decode(data: &[u8]) -> Result<(Body, usize), TransferError> {
                         .map_err(truncated)?;
                 sum = block.iter().fold(sum, |sum, b| sum.wrapping_add(*b));
                 body.extend_from_slice(block);
+                if body.len() > bodies::LIMIT {
+                    return Err(TransferError::BodyTooLarge);
+                }
             }
             MARKER_END => {
                 let check = byte.parse_next(&mut input).map_err(truncated)?;

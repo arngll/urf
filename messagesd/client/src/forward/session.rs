@@ -23,6 +23,7 @@ use urf_forward::session::FwdAction;
 use urf_forward::session::LinePhase;
 use urf_forward::session::Transition;
 use urf_forward::session::TxEntry;
+use urf_forward::session::unreadable;
 use urf_mail::message;
 
 #[derive(Debug, thiserror::Error)]
@@ -307,14 +308,14 @@ async fn run_phases<L: Link>(
         loop {
             let binary = matches!(phase, Phase::Binary(_));
             let (mut actions, mut next) = match phase {
-                Phase::Line(lp) => {
-                    if let Some(line) = take_line(&mut buf) {
-                        lp.process_line(&line)
-                    } else {
+                Phase::Line(lp) => match take_line(&mut buf) {
+                    Ok(Some(line)) => lp.process_line(&line),
+                    Ok(None) => {
                         phase = Phase::Line(lp);
                         break;
                     }
-                }
+                    Err(too_long) => unreadable(Vec::new(), too_long.into()),
+                },
                 Phase::Binary(bp) => {
                     if buf.is_empty() {
                         phase = Phase::Binary(bp);

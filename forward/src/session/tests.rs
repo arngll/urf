@@ -988,7 +988,7 @@ fn a_proposal_of_as_much_as_the_store_takes_is_asked_about() {
 fn after_the_octets(mut block: Vec<u8>) -> Deciding {
     let session = AwaitingSid::new_outgoing(&partner(), vec![]);
     let (_, mut next) = greeted(session, "[FBB-7.0.10-FHB$]");
-    while let Some(line) = crate::fbb::take_line(&mut block) {
+    while let Some(line) = crate::fbb::take_line(&mut block).unwrap() {
         let (actions, after) = expect_line(next).process_line(&line);
         assert_eq!(actions, vec![], "{line:?}");
         next = after;
@@ -1883,7 +1883,7 @@ fn hear(mut side: Side, chunk: &[u8], unheard: &mut Vec<u8>) -> (Vec<FwdAction>,
                 unheard.append(&mut buf);
                 return (actions, Side::Done(end));
             }
-            Side::Line(lp) => match crate::fbb::take_line(&mut buf) {
+            Side::Line(lp) => match crate::fbb::take_line(&mut buf).unwrap() {
                 Some(line) => lp.process_line(&line),
                 None => return (actions, Side::Line(lp)),
             },

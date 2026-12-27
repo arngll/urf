@@ -449,6 +449,12 @@ partner a line that begins with `***` and gives the reason, reports the
 same error to the runner, and disconnects.  DIDADIT has a notice of its
 own, the ERR block, which its session sends in place of that line.
 
+What does not end cannot be read either, and holding it would let a
+partner fill our memory.  `take_line` takes a line of at most 1024 octets,
+and `transfer::decode` a body of at most 10 MiB, which is the limit in
+the store.  A connect script reads the partner's lines with the same
+`take_line`, and a line that is too long fails the script.
+
 `proposal::Command` tells the protocol's lines from the others by their
 first two characters, in either case.  A line that is none of the
 protocol's commands is text for a person, such as a prompt, a greeting or

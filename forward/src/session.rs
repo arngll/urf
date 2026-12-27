@@ -20,6 +20,7 @@ use bstr::{BStr, BString, ByteSlice};
 use jiff::Timestamp;
 
 use crate::fbb::Line;
+use crate::fbb::LineTooLong;
 use crate::fbb::bodies::{self, Bodies};
 use crate::fbb::lzhuf;
 use crate::fbb::proposal;
@@ -78,6 +79,8 @@ pub enum Error {
     Encode(transfer::TransferError),
     #[error("{0}")]
     Proposal(ProposalError),
+    #[error(transparent)]
+    Line(#[from] LineTooLong),
     #[error("{0} is out of turn")]
     OutOfTurn(BString),
     #[error("DIDADIT {side}: {reason:?}")]

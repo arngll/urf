@@ -38,16 +38,24 @@ impl Line {
     }
 }
 
+const LONGEST_LINE: usize = 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a line is longer than {LONGEST_LINE} octets")]
+pub struct LineTooLong;
+
 /// Take the first non-empty line out of `buf`.  A line ends in
 /// CR, LF or CRLF.
 ///
 /// Both bytes of a CRLF are removed with the line, because a binary frame
 /// may follow a proposal batch directly and the frame decoder would
 /// refuse a stray LF.
-pub fn take_line(buf: &mut Vec<u8>) -> Option<Line> {
-    std::iter::from_fn(|| urf::circuit::line(buf, b"\r\n"))
+pub fn take_line(buf: &mut Vec<u8>) -> Result<Option<Line>, LineTooLong> {
+    let line = std::iter::from_fn(|| urf::circuit::line(buf, b"\r\n"))
         .map(Line::new)
-        .find(|line| !line.text().is_empty())
+        .find(|line| !line.text().is_empty());
+    let held = line.as_ref().map_or(buf.len(), |line| line.octets().len());
+    if held > LONGEST_LINE { Err(LineTooLong) } else { Ok(line) }
 }
 
 #[cfg(test)]

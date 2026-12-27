@@ -131,7 +131,7 @@ impl Peer {
                     return;
                 }
                 Phase::Line(lp) => {
-                    let Some(line) = crate::fbb::take_line(&mut self.heard) else {
+                    let Some(line) = crate::fbb::take_line(&mut self.heard).unwrap() else {
                         self.phase = Phase::Line(lp);
                         return;
                     };
@@ -203,7 +203,8 @@ fn exchange(
         Peer::new(Phase::Line(LinePhase::AwaitingSid(calling)), decisions('B', incoming));
     caller.inbox.extend(format!("{}\rVK2DOT BBS>\r", answer_offer.sid.line()).into_bytes());
     caller.hear(usize::MAX, &mut to_answerer);
-    let theirs = sid::parse_sid(crate::fbb::take_line(&mut to_answerer).unwrap().text()).unwrap();
+    let theirs =
+        sid::parse_sid(crate::fbb::take_line(&mut to_answerer).unwrap().unwrap().text()).unwrap();
     let (_, answering) =
         LinePhase::answering(answer_offer, theirs, queue('B', "VK2DOT", "N7LEM", incoming))
             .expect("both offer compressed bodies");

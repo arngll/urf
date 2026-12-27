@@ -23,6 +23,7 @@ use urf::station;
 use urf_config::ForwardRemoteConfig;
 use urf_config::Forwarding;
 use urf_forward::fbb::BBS_IDLE_TIME;
+use urf_forward::fbb::LineTooLong;
 use urf_forward::fbb::take_line;
 use urf_forward::session::End;
 use urf_forward::session::TxEntry;
@@ -37,6 +38,8 @@ use crate::script::parse_script;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
+    #[error("{0} during the script")]
+    Line(#[from] LineTooLong),
     #[error("script: {0}")]
     Script(Reason),
     #[error("{0} during the script")]
@@ -50,6 +53,7 @@ impl Failure for Error {
         match self {
             Self::Script(Reason::OutsideTimeBand | Reason::PortBusy) => true,
             Self::Script(Reason::NotConnected) => false,
+            Self::Line(_) => false,
             Self::Gone(gone) => gone.is_ours(),
             Self::Session(why) => why.is_ours(),
         }
@@ -150,7 +154,7 @@ async fn run_script_phase(
                 next
             }
             Running::AwaitingLine(waiting) => {
-                let Some(line) = take_line(&mut line_buf) else {
+                let Some(line) = take_line(&mut line_buf)? else {
                     script_heard(l4.recv().await, &mut line_buf)?;
                     running = Running::AwaitingLine(waiting);
                     continue;
