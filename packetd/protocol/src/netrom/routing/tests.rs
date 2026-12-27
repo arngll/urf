@@ -500,6 +500,24 @@ fn a_locked_route_is_configured_and_nothing_heard_moves_it() {
 }
 
 #[test]
+fn a_route_configured_to_a_node_takes_the_place_of_the_netrom_routes_learned() {
+    let mut t = table();
+    let configured = via("N0X", 1);
+    for (neighbor, quality) in [("N1X", 100), ("N2X", 150), ("N3X", 200)] {
+        t.heard_nodes(via(neighbor, 1), PORT, &nodes(vec![entry("N0X", "N0X", quality)]));
+    }
+    t.interlink(via("N1X", 1), peer(10), PORT);
+    t.heard_rif(via("N1X", 1), &rif(vec![rip("N0X", 1, 1)]));
+    t.lock(configured, q(50));
+    assert_eq!(qualities(&t, "N0X"), vec![(configured, 50)]);
+    assert_eq!(inp3(&t, "N0X"), vec![(via("N1X", 1), 1, 11)]);
+
+    let on_another_port = via("N0X", 2);
+    t.lock(on_another_port, q(60));
+    assert_eq!(qualities(&t, "N0X"), vec![(on_another_port, 60), (configured, 50)]);
+}
+
+#[test]
 fn a_locked_route_is_never_the_one_replaced_and_a_withdrawal_leaves_it() {
     let mut t = table();
     let locked = via("N0X", 1);
