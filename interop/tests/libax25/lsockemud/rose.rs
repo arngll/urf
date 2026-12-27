@@ -269,6 +269,18 @@ struct Answering {
     stdout: BufReader<ChildStdout>,
 }
 
+fn sockets_of(process: u32) -> Vec<u64> {
+    let shown = std::fs::read_dir(format!("/proc/{process}/fd"))
+        .unwrap()
+        .filter_map(|entry| std::fs::read_link(entry.unwrap().path()).ok());
+    shown
+        .filter_map(|shown| {
+            let inode = shown.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?;
+            Some(inode.parse().unwrap())
+        })
+        .collect()
+}
+
 impl Answering {
     async fn start(near: &support::Lsockemud) -> Self {
         Self::start_as(near, "rose").await
@@ -296,16 +308,9 @@ impl Answering {
     }
 
     fn sockets(&self) -> Vec<u64> {
-        let descriptors = format!("/proc/{}/fd", self.program.id().expect("the program runs"));
-        let shown = std::fs::read_dir(descriptors)
-            .unwrap()
-            .filter_map(|entry| std::fs::read_link(entry.unwrap().path()).ok());
-        shown
-            .filter_map(|shown| {
-                let inode = shown.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?;
-                Some(inode.parse().unwrap())
-            })
-            .collect()
+        let inherited = sockets_of(std::process::id());
+        let open = sockets_of(self.program.id().expect("the program runs"));
+        open.into_iter().filter(|inode| !inherited.contains(inode)).collect()
     }
 
     async fn printed(&mut self) -> String {
