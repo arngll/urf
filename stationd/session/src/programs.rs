@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use tokio::process::Command;
+use urf::stationd::open_files;
 
 pub fn directory() -> std::io::Result<PathBuf> {
     let me = std::env::current_exe()?;
@@ -16,6 +17,7 @@ pub fn command(program: &Path) -> Command {
             command.env_remove(name);
         }
     }
+    open_files::restore_limit(command.as_std_mut());
     command
 }
 
@@ -24,7 +26,6 @@ mod tests {
     use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 
     use super::*;
-    use crate::open_files;
 
     #[test]
     fn the_stations_programs_are_beside_the_one_that_is_running() {

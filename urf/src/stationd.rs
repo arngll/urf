@@ -3,6 +3,7 @@
 pub(crate) mod descriptors;
 pub mod heard;
 pub mod lookup;
+pub mod open_files;
 pub mod packetd_client;
 pub mod started;
 pub mod variables;
