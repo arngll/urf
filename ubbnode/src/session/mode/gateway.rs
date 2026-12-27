@@ -9,10 +9,10 @@
 //! remote station with a trailing CR.
 
 use bstr::BStr;
-use urf::circuit::{Close, Queued, Reason, Received, loss_shown, reset_shown};
+use urf::circuit::{Close, Queued, Reason, Received, Reset, loss_shown, reset_shown};
 
 use crate::calls::Placed;
-use crate::session::{Paclen, State};
+use crate::session::{CallersCircuit, Paclen, State};
 use urf_term::Tty;
 
 use super::relay::{self, FarEnd, Then};
@@ -39,31 +39,71 @@ struct Call {
     placed: Placed,
     typed: Queued,
     paclen: Paclen,
+    caller: Option<CallersCircuit>,
+    reset: Option<Reset>,
+}
+
+enum Heard {
+    Called(Received),
+    CallerReset,
+    PassedOn(Reset),
+    Nothing,
+}
+
+impl Call {
+    async fn hear(&mut self) -> Heard {
+        let sender = self.placed.circuit.sender();
+        let all_sent = self.typed.is_empty();
+        tokio::select! {
+            () = self.typed.send(&sender), if !all_sent => Heard::Nothing,
+            received = self.placed.circuit.recv() => Heard::Called(received),
+            () = was_reset(&mut self.caller) => Heard::CallerReset,
+        }
+    }
+}
+
+async fn was_reset(caller: &mut Option<CallersCircuit>) {
+    match caller {
+        Some(caller) => caller.was_reset().await,
+        None => std::future::pending().await,
+    }
 }
 
 impl FarEnd for Call {
-    type Heard = Option<Received>;
+    type Heard = Heard;
 
     fn takes_typing(&self) -> bool {
         self.typed.is_empty()
     }
 
-    async fn next(&mut self) -> Option<Received> {
-        let sender = self.placed.circuit.sender();
-        let all_sent = self.typed.is_empty();
-        tokio::select! {
-            () = self.typed.send(&sender), if !all_sent => None,
-            received = self.placed.circuit.recv() => Some(received),
+    async fn next(&mut self) -> Heard {
+        let Some(reset) = &self.reset else { return self.hear().await };
+        if let Some(caller) = &self.caller {
+            caller.reset().await;
         }
+        Heard::PassedOn(reset.clone())
     }
 
-    fn heard(&mut self, heard: Option<Received>) -> Then {
+    fn heard(&mut self, heard: Heard) -> Then {
         match heard {
-            Some(Received::Data(data)) => Then::Show(Some(data.to_vec().into())),
-            Some(Received::Reset(reset)) => Then::Show(Some((reset_shown(reset) + "\n").into())),
-            Some(Received::Lost(loss)) => Then::Show(Some((loss_shown(loss) + "\n").into())),
-            Some(Received::Closed(close)) => Then::End(disconnected(&close).into()),
-            Some(Received::Terminal(_)) | None => Then::Show(None),
+            Heard::Called(Received::Data(data)) => Then::Show(Some(data.to_vec().into())),
+            Heard::Called(Received::Reset(reset)) => {
+                self.reset = Some(reset);
+                Then::Show(None)
+            }
+            Heard::PassedOn(reset) => {
+                self.reset = None;
+                Then::Show(Some((reset_shown(reset) + "\n").into()))
+            }
+            Heard::Called(Received::Lost(loss)) => {
+                Then::Show(Some((loss_shown(loss) + "\n").into()))
+            }
+            Heard::Called(Received::Closed(close)) => Then::End(disconnected(&close).into()),
+            Heard::CallerReset => {
+                self.typed.push_reset();
+                Then::Show(None)
+            }
+            Heard::Called(Received::Terminal(_)) | Heard::Nothing => Then::Show(None),
         }
     }
 
@@ -93,7 +133,13 @@ fn disconnected(close: &Close) -> String {
 impl Mode for GatewayMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         let placed = self.placed.take()?;
-        let mut call = Call { placed, typed: Queued::default(), paclen: state.paclen.clone() };
+        let mut call = Call {
+            placed,
+            typed: Queued::default(),
+            paclen: state.paclen.clone(),
+            caller: state.callers_circuit(),
+            reset: None,
+        };
         let left = match state.say(tty, "Connected\n").await {
             Ok(()) => relay::relay(&mut call, tty, state).await,
             Err(_) => None,

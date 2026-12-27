@@ -17,7 +17,7 @@ use urf::transport::Protocol;
 use urf_term::{Mode, Tty, TtyWriter};
 use userd_client::sessions::{FIRST_WAIT, LONGEST_WAIT, Seat};
 
-use crate::session::{Call, State};
+use crate::session::{Call, CallersCircuit, State};
 
 const GRACE: Duration = Duration::from_secs(5);
 
@@ -26,6 +26,7 @@ pub(crate) struct Terminal {
     pub(crate) line: Line,
     pub(crate) outbound: Option<Arc<dyn Outbound>>,
     pub(crate) call: Option<Call>,
+    pub(crate) circuit: Option<CallersCircuit>,
     pub(crate) protocol: Protocol,
     pub(crate) packet: Packetd,
 }
@@ -49,10 +50,11 @@ pub(crate) async fn handed(
     let handed::Call { info, circuit, link, protocol, .. } =
         handed::Call::answer(connection, monitor).await?;
     let outbound = circuit.outbound();
-    let tty::Attachment { reader, writer, sender, hung_up, hearing } =
+    let tty::Attachment { reader, writer, sender, hung_up, resets, hearing } =
         tty::attach(circuit, tty::Terminal::radio(hold));
     Ok(Terminal {
         tty: Tty::new(reader, writer),
+        circuit: Some(CallersCircuit::new(sender.clone(), resets)),
         line: Line::Circuit(Carried { sender, hearing, hung_up }),
         outbound,
         protocol: info.protocol,
@@ -73,7 +75,15 @@ pub(crate) async fn relayed(
         log::info!("cannot find packetd, so this session places no calls: {e}");
         Packetd::none()
     });
-    Terminal { tty, line: Line::Relayed, outbound: None, call: None, protocol, packet }
+    Terminal {
+        tty,
+        line: Line::Relayed,
+        outbound: None,
+        call: None,
+        circuit: None,
+        protocol,
+        packet,
+    }
 }
 
 impl Line {
@@ -158,7 +168,7 @@ mod tests {
 
     fn called() -> Called {
         let (ours, far) = pair(4);
-        let tty::Attachment { reader, writer, sender, hung_up, hearing } =
+        let tty::Attachment { reader, writer, sender, hung_up, hearing, .. } =
             tty::attach(ours, tty::Terminal::radio(Duration::ZERO));
         let line = Line::Circuit(Carried { sender, hearing, hung_up });
         Called { tty: Tty::new(reader, writer), line, far }

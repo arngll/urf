@@ -143,6 +143,7 @@ pub enum Sent {
     Data(Bytes),
     Terminal(Terminal),
     Flush(tokio::sync::oneshot::Sender<()>),
+    Reset,
 }
 
 #[cfg(test)]

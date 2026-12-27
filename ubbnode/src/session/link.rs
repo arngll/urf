@@ -2,6 +2,7 @@
 
 use tokio::sync::watch;
 
+use urf::circuit::Sender;
 use urf::monitor::layer3::Layer3;
 use urf::monitor::wire::{Frame, Observed};
 use urf::session::{Info, Link};
@@ -33,6 +34,34 @@ impl Call {
             _ => false,
         };
         on_its_link || between_its_nodes
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct CallersCircuit {
+    sender: Sender,
+    resets: watch::Receiver<u64>,
+}
+
+impl CallersCircuit {
+    pub(crate) fn new(sender: Sender, resets: watch::Receiver<u64>) -> Self {
+        Self { sender, resets }
+    }
+
+    pub(crate) fn from_now(&self) -> Self {
+        let mut from_now = self.clone();
+        from_now.resets.mark_unchanged();
+        from_now
+    }
+
+    pub(crate) async fn reset(&self) {
+        let _ = self.sender.reset().await;
+    }
+
+    pub(crate) async fn was_reset(&mut self) {
+        if self.resets.changed().await.is_err() {
+            std::future::pending().await
+        }
     }
 }
 

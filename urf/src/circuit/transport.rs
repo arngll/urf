@@ -115,6 +115,10 @@ impl Sender {
         self.put(Sent::Flush(written)).await
     }
 
+    pub async fn reset(&self) -> Result<(), Error> {
+        self.put(Sent::Reset).await
+    }
+
     async fn put(&self, sent: Sent) -> Result<(), Error> {
         if self.ending.closed.is_cancelled() {
             return Err(Error::Disconnected);
@@ -524,6 +528,7 @@ impl Reader for ChannelReader {
                         let _ = written.send(());
                     }
                 }
+                Some(Sent::Reset) => {}
                 None => return Received::Closed(self.ending.closed_as()),
             }
         }

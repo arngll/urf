@@ -35,7 +35,7 @@ use userd_client::sessions::{Lines, Seat, Sessions};
 
 use urf_term::Tty;
 
-pub(crate) use link::Call;
+pub(crate) use link::{Call, CallersCircuit};
 pub(crate) use output::Stopped;
 
 /// A session on a [`Tty`], with the loop that switches between modes.
@@ -219,6 +219,7 @@ pub(crate) struct State {
     doing: Option<doing::Doing>,
     outbound: Option<Arc<dyn Outbound>>,
     call: Option<Call>,
+    circuit: Option<CallersCircuit>,
     /// The ports that LISTEN monitors for this session.
     pub listen: PortSet,
     /// The packet length for this session, or the default if PACLEN has not
@@ -246,6 +247,7 @@ impl State {
             doing: None,
             outbound: None,
             call: None,
+            circuit: None,
             listen: PortSet::default(),
             paclen: Paclen::default(),
             idle_timeout: Self::DEFAULT_IDLE_TIMEOUT,
@@ -274,6 +276,14 @@ impl State {
 
     pub(crate) fn on_call(self, call: Option<Call>) -> Self {
         Self { call, ..self }
+    }
+
+    pub(crate) fn on_circuit(self, circuit: Option<CallersCircuit>) -> Self {
+        Self { circuit, ..self }
+    }
+
+    pub(crate) fn callers_circuit(&self) -> Option<CallersCircuit> {
+        self.circuit.as_ref().map(CallersCircuit::from_now)
     }
 
     pub(crate) fn is_carried_in(&self, seen: &Observed) -> bool {

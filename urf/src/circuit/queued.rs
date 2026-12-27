@@ -7,11 +7,20 @@ use bytes::Bytes;
 use super::Sender;
 
 #[derive(Default)]
-pub struct Queued(VecDeque<Bytes>);
+pub struct Queued(VecDeque<Waiting>);
+
+enum Waiting {
+    Data(Bytes),
+    Reset,
+}
 
 impl Queued {
     pub fn push(&mut self, data: Bytes) {
-        self.0.push_back(data);
+        self.0.push_back(Waiting::Data(data));
+    }
+
+    pub fn push_reset(&mut self) {
+        self.0.push_back(Waiting::Reset);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -20,7 +29,11 @@ impl Queued {
 
     pub async fn send(&mut self, circuit: &Sender) {
         while let Some(next) = self.0.front() {
-            if circuit.send(next.clone()).await.is_err() {
+            let sent = match next {
+                Waiting::Data(data) => circuit.send(data.clone()).await,
+                Waiting::Reset => circuit.reset().await,
+            };
+            if sent.is_err() {
                 self.0.clear();
                 return;
             }

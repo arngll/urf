@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use bytes::Bytes;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -38,6 +38,7 @@ pub struct Attachment {
     pub writer: TtyWriter,
     pub sender: Sender,
     pub hung_up: CancellationToken,
+    pub resets: watch::Receiver<u64>,
     pub hearing: AbortHandle,
 }
 
@@ -46,10 +47,11 @@ pub fn attach(circuit: Circuit, terminal: Terminal) -> Attachment {
     let (tty_reader, writer, feed) =
         urf_term::spawn(terminal.config, Network::new(sender.clone(), terminal.hold));
     let hung_up = CancellationToken::new();
+    let (reset, resets) = watch::channel(0);
     let hearing =
-        tokio::spawn(heard(reader, feed, sender.clone(), writer.clone(), hung_up.clone()))
+        tokio::spawn(heard(reader, feed, sender.clone(), writer.clone(), hung_up.clone(), reset))
             .abort_handle();
-    Attachment { reader: tty_reader, writer, sender, hung_up, hearing }
+    Attachment { reader: tty_reader, writer, sender, hung_up, resets, hearing }
 }
 
 async fn heard(
@@ -58,6 +60,7 @@ async fn heard(
     circuit: Sender,
     writer: TtyWriter,
     hung_up: CancellationToken,
+    resets: watch::Sender<u64>,
 ) {
     loop {
         match reader.recv().await {
@@ -71,6 +74,7 @@ async fn heard(
                 let _ = writer.set_echo(echo).await;
             }
             Received::Reset(reset) => {
+                resets.send_modify(|heard| *heard += 1);
                 circuit.unless_given_up(show(&writer, reset_shown(reset))).await;
             }
             Received::Lost(loss) => {

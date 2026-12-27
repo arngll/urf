@@ -92,6 +92,11 @@ async fn write<P: Carries>(
             Sent::Flush(written) => {
                 let _ = written.send(());
             }
+            Sent::Reset => {
+                if writer.reset(None).await.is_err() {
+                    return;
+                }
+            }
         }
     }
     writer.leave(None).await;

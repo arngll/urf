@@ -48,12 +48,14 @@ pub trait Reader: Send + Sync {
 A circuit has two halves.  Every transport sends in the same way,
 through a bounded channel and a cancellation token, so the sending half
 is one concrete type, cloned wherever something writes.  What it sends
-is data, a change to the terminal or a flush (`Sent`), on one channel so
-that they stay in order.  Only the reading half differs (an in-memory
-pair's `mpsc::Receiver`, or the gRPC stream from packetd), so it is a
-trait.  Its `recv` takes `&mut self` because the one task that reads owns
-it, and no receiver has to be kept behind a lock.  Where one task writes
-and another reads, `Circuit::split` gives each its half.
+is data, a change to the terminal, a flush or a request for a reset
+(`Sent`), on one channel so that they stay in order.  An in-memory pair
+has nothing to reset and passes over the request.  Only the reading half
+differs (an in-memory pair's `mpsc::Receiver`, or the gRPC stream from
+packetd), so it is a trait.  Its `recv` takes `&mut self` because the one
+task that reads owns it, and no receiver has to be kept behind a lock.
+Where one task writes and another reads, `Circuit::split` gives each its
+half.
 
 Every circuit closes by the same rule, which is in `Ending`.  Whoever
 ends the circuit gives the reason, if there is one, and cancels the
@@ -199,7 +201,14 @@ program, because a stream of bytes has no place to say it.
 
 The gateway of the node is not a relay to a connection.  It reads lines from a
 person's terminal, looks for `/B`, tells the user of resets and losses, and
-has the session's idle limit.  It keeps what the circuit had no room for in a
+has the session's idle limit.  A caller over the air has a circuit of their
+own, and then a reset of either circuit resets the other.  When the call is
+reset, the gateway asks for a reset of the caller's circuit and then shows the
+line.  When the caller's circuit is reset, `tty::attach` counts it
+(`Attachment::resets`), and the gateway asks for a reset of the call, which goes
+out behind what the caller typed before it.  A reset asked for is not reported to
+whoever asked, so none comes back.  A loss is shown to the user and passed on to
+nobody.  It keeps what the circuit had no room for in a
 `Queued`, reads no more from the user until the circuit has taken it, and goes
 on with output meanwhile, so one line is the most it holds.  If the circuit
 takes no more, `Queued` drops what is left, and the gateway goes on until the

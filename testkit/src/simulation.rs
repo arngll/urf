@@ -189,6 +189,7 @@ impl Direction {
                 Some(Sent::Flush(written)) => {
                     let _ = written.send(());
                 }
+                Some(Sent::Reset) => {}
                 None => {
                     self.air.note(&format!("{} {} hung up", self.call, self.name));
                     let _ = self.to.send(Received::Closed(Close::normal()));
