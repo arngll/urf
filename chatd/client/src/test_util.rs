@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::BString;
 use chat_api::v1;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::UnboundedReceiverStream;
@@ -15,11 +16,11 @@ use crate::conference::{
 pub enum Asked {
     Join { topic: Topic, attributes: Attributes },
     Leave { topic: Topic },
-    Say { topic: Topic, kind: Kind, text: String, to: Option<String> },
+    Say { topic: Topic, kind: Kind, text: BString, to: Option<BString> },
     Update { topic: Topic, attributes: Attributes },
-    Rename { name: String },
-    Invite { to: String, topic: Topic },
-    SetTopic { topic: Topic, text: String },
+    Rename { name: BString },
+    Invite { to: BString, topic: Topic },
+    SetTopic { topic: Topic, text: BString },
     Members { topic: Topic },
     History { topic: Topic },
     Topics { conference: Conference },
@@ -167,7 +168,8 @@ impl v1::conferences_server::Conferences for Conferring {
             .try_into()
             .map_err(|e: Error| Status::invalid_argument(e.to_string()))?;
         let topic = topic_of(request.topic)?;
-        Ok(self.heard(Asked::Say { topic, kind, text: request.text, to: request.to }))
+        let (text, to) = (request.text.into(), request.to.map(BString::from));
+        Ok(self.heard(Asked::Say { topic, kind, text, to }))
     }
 
     async fn update(
@@ -184,7 +186,7 @@ impl v1::conferences_server::Conferences for Conferring {
         &self,
         request: Request<v1::RenameRequest>,
     ) -> Result<Response<v1::Done>, Status> {
-        Ok(self.heard(Asked::Rename { name: request.into_inner().name }))
+        Ok(self.heard(Asked::Rename { name: request.into_inner().name.into() }))
     }
 
     async fn invite(
@@ -193,7 +195,7 @@ impl v1::conferences_server::Conferences for Conferring {
     ) -> Result<Response<v1::Done>, Status> {
         let request = request.into_inner();
         let topic = topic_of(request.topic)?;
-        Ok(self.heard(Asked::Invite { to: request.to, topic }))
+        Ok(self.heard(Asked::Invite { to: request.to.into(), topic }))
     }
 
     async fn set_topic(
@@ -202,7 +204,7 @@ impl v1::conferences_server::Conferences for Conferring {
     ) -> Result<Response<v1::Done>, Status> {
         let request = request.into_inner();
         let topic = topic_of(request.topic)?;
-        Ok(self.heard(Asked::SetTopic { topic, text: request.text }))
+        Ok(self.heard(Asked::SetTopic { topic, text: request.text.into() }))
     }
 
     async fn members(

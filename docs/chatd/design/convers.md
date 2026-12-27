@@ -41,8 +41,13 @@ a user typing `/who`.  They are written below as `/..` for readability.
 | `/..LOOP <host> <looped> <via>` | Loop detection.  `<host>` sends it when a user at the host `<looped>` arrives on this link while users there are already heard through the neighbor `<via>`.  Both ends then drop the link. |
 | `/..PING` | Answered with `/..PONG -1`. |
 
-Names and hosts are truncated to ten characters.  The fields are
-separated by spaces, so a name or a host cannot contain one.  A line
+Names, hosts and text are octets, which go to the members here and to the
+other hosts as they arrived, whether or not they are UTF-8
+(`docs/design/octets.md`).  Names and hosts are truncated to ten
+characters, of which an octet that is not UTF-8 is one, and two of them
+are the same if they differ only in the case of ASCII letters.  The
+fields are separated by ASCII white space, so a name or a host cannot
+contain any.  A line
 that lacks a name it needs is ignored here, and so is a message or
 invitation from a user nobody has announced on a link whose host has not
 greeted us, because nothing says which host the user is at.

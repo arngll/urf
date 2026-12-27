@@ -2,6 +2,7 @@
 
 use std::pin::Pin;
 
+use bstr::BString;
 use chat_api::v1;
 use futures_util::{Stream, StreamExt};
 use tonic::{Request, Response, Status};
@@ -122,7 +123,7 @@ impl v1::conferences_server::Conferences for Conferences {
         let request = request.into_inner();
         let kind = request.kind().try_into().map_err(malformed)?;
         let (client, topic) = (ClientId(request.seat), topic(request.topic)?);
-        let (text, to) = (request.text, request.to);
+        let (text, to) = (request.text.into(), request.to.map(BString::from));
         self.request(topic.conference(), Asked::Say { client, topic, kind, text, to }).await
     }
 
@@ -141,7 +142,11 @@ impl v1::conferences_server::Conferences for Conferences {
         request: Request<v1::RenameRequest>,
     ) -> Result<Response<v1::Done>, Status> {
         let v1::RenameRequest { seat, name } = request.into_inner();
-        self.request(Conference::Convers, Asked::Rename { client: ClientId(seat), name }).await
+        self.request(
+            Conference::Convers,
+            Asked::Rename { client: ClientId(seat), name: name.into() },
+        )
+        .await
     }
 
     async fn invite(
@@ -150,7 +155,8 @@ impl v1::conferences_server::Conferences for Conferences {
     ) -> Result<Response<v1::Done>, Status> {
         let request = request.into_inner();
         let (client, topic) = (ClientId(request.seat), topic(request.topic)?);
-        self.request(topic.conference(), Asked::Invite { client, to: request.to, topic }).await
+        self.request(topic.conference(), Asked::Invite { client, to: request.to.into(), topic })
+            .await
     }
 
     async fn set_topic(
@@ -159,8 +165,11 @@ impl v1::conferences_server::Conferences for Conferences {
     ) -> Result<Response<v1::Done>, Status> {
         let request = request.into_inner();
         let (client, topic) = (ClientId(request.seat), topic(request.topic)?);
-        self.request(topic.conference(), Asked::SetTopic { client, topic, text: request.text })
-            .await
+        self.request(
+            topic.conference(),
+            Asked::SetTopic { client, topic, text: request.text.into() },
+        )
+        .await
     }
 
     async fn members(
@@ -215,7 +224,8 @@ impl v1::conferences_server::Conferences for Conferences {
     async fn post(&self, request: Request<v1::PostRequest>) -> Result<Response<v1::Done>, Status> {
         let request = request.into_inner();
         let (caller, topic) = (caller(&request.caller)?, topic(request.topic)?);
-        self.request(topic.conference(), Asked::Post { caller, topic, text: request.text }).await
+        self.request(topic.conference(), Asked::Post { caller, topic, text: request.text.into() })
+            .await
     }
 
     async fn is_partner(

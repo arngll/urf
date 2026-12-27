@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::{BStr, BString, ByteSlice};
 use chatd_client::conference::{Attributes, Conferences, Down, Member, Node, Seated, Topic};
 use urf::station;
 use urf_term::{LINE_TOO_LONG, Tty, Typed};
@@ -8,8 +9,12 @@ use super::{Kind, Leave, unavailable};
 use crate::session::State;
 
 pub(super) enum Then {
-    Show(Option<String>),
+    Show(Option<BString>),
     Leave(Option<Leave>),
+}
+
+pub(super) fn of_two(before: &str, who: &BStr, between: &str, text: &BStr) -> BString {
+    [before.as_bytes(), who, between.as_bytes(), text, b"\n"].concat().into()
 }
 
 pub(super) struct Attached {
@@ -50,8 +55,8 @@ impl Attached {
         member.node == Node::Seat(self.seated.seat())
     }
 
-    pub(super) fn answers_to(&self, who: &str, attributes: &Attributes) -> bool {
-        who.eq_ignore_ascii_case(&self.caller.to_string())
+    pub(super) fn answers_to(&self, who: &BStr, attributes: &Attributes) -> bool {
+        who.eq_ignore_ascii_case(self.caller.to_string().as_bytes())
             || (!attributes.name.is_empty() && who.eq_ignore_ascii_case(&attributes.name))
     }
 
@@ -88,11 +93,11 @@ impl Attached {
 pub(super) trait Relay: Send {
     fn attached(&mut self) -> &mut Attached;
 
-    async fn rejoin(&mut self) -> Result<Option<String>, chatd_client::Error>;
+    async fn rejoin(&mut self) -> Result<Option<BString>, chatd_client::Error>;
 
-    async fn typed(&mut self, line: &str) -> Then;
+    async fn typed(&mut self, line: &BStr) -> Then;
 
-    fn heard(&mut self, down: &Down) -> Option<String>;
+    fn heard(&mut self, down: &Down) -> Option<BString>;
 }
 
 pub(super) async fn renew<M: Relay>(
@@ -132,11 +137,11 @@ pub(super) async fn relay<M: Relay>(
                 let Ok(typed) = typed else { return None };
                 state.touch();
                 match typed {
-                    Typed::Line(line) => match mode.typed(&String::from_utf8_lossy(&line)).await {
+                    Typed::Line(line) => match mode.typed(line.as_bstr()).await {
                         Then::Show(shown) => shown,
                         Then::Leave(leave) => return leave,
                     },
-                    Typed::TooLong => Some(LINE_TOO_LONG.to_owned()),
+                    Typed::TooLong => Some(LINE_TOO_LONG.into()),
                 }
             }
             heard = mode.attached().heard() => {

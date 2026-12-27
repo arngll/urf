@@ -839,6 +839,7 @@ name = "chatd"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bstr",
  "bytes",
  "chat-api",
  "chatd-client",
@@ -859,6 +860,7 @@ dependencies = [
  "tonic",
  "urf",
  "urf-config",
+ "urf-mail",
  "winnow 1.0.5",
  "zmq",
 ]
@@ -867,6 +869,7 @@ dependencies = [
 name = "chatd-client"
 version = "0.1.0"
 dependencies = [
+ "bstr",
  "chat-api",
  "jiff",
  "proptest",

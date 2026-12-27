@@ -42,15 +42,15 @@ enum Conference {
 
 message Topic {
   oneof conference {
-    string chat = 1;
+    bytes chat = 1;
     uint32 convers = 2;
   }
 }
 
 message Attributes {
-  string name = 1;
-  string qth = 2;
-  string personal = 3;
+  bytes name = 1;
+  bytes qth = 2;
+  bytes personal = 3;
 }
 
 message Node {
@@ -64,7 +64,7 @@ message Node {
 message Here {}
 
 message Member {
-  string callsign = 1;
+  bytes callsign = 1;
   Node node = 2;
   Attributes attributes = 3;
 }
@@ -106,8 +106,8 @@ message SayRequest {
   uint64 seat = 1;
   Topic topic = 2;
   Kind kind = 3;
-  string text = 4;
-  optional string to = 5;
+  bytes text = 4;
+  optional bytes to = 5;
 }
 
 message UpdateRequest {
@@ -118,19 +118,19 @@ message UpdateRequest {
 
 message RenameRequest {
   uint64 seat = 1;
-  string name = 2;
+  bytes name = 2;
 }
 
 message InviteRequest {
   uint64 seat = 1;
-  string to = 2;
+  bytes to = 2;
   Topic topic = 3;
 }
 
 message SetTopicRequest {
   uint64 seat = 1;
   Topic topic = 2;
-  string text = 3;
+  bytes text = 3;
 }
 
 message MembersRequest {
@@ -150,7 +150,7 @@ message NodesRequest {}
 message KnownNode {
   string id = 1;
   string alias = 2;
-  optional string version = 3;
+  optional bytes version = 3;
   bool local = 4;
 }
 
@@ -185,10 +185,10 @@ message UsersRequest {}
 
 message User {
   string id = 1;
-  string name = 2;
-  string qth = 3;
+  bytes name = 2;
+  bytes qth = 3;
   string node = 4;
-  string topic = 5;
+  bytes topic = 5;
   optional uint32 link = 6;
 }
 
@@ -199,7 +199,7 @@ message UserList {
 message PostRequest {
   string caller = 1;
   Topic topic = 2;
-  string text = 3;
+  bytes text = 3;
 }
 
 message IsPartnerRequest {
@@ -244,8 +244,8 @@ message Said {
   Topic topic = 1;
   Member from = 2;
   Kind kind = 3;
-  string text = 4;
-  optional string to = 5;
+  bytes text = 4;
+  optional bytes to = 5;
 }
 
 message Changed {
@@ -256,13 +256,13 @@ message Changed {
 message Invited {
   Topic topic = 1;
   Member from = 2;
-  string to = 3;
+  bytes to = 3;
 }
 
 message TopicSet {
   Topic topic = 1;
   Member by = 2;
-  string text = 3;
+  bytes text = 3;
 }
 
 message TopicList {

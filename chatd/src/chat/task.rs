@@ -32,6 +32,7 @@ use urf::circuit::Received;
 use urf::circuit::lines;
 use urf::packetd::ProtocolError;
 use urf::transport::{Called, Endpoint};
+use urf_mail::octets;
 
 const HISTORY: usize = 1440;
 
@@ -228,21 +229,21 @@ impl Chat {
 
     fn posted(&mut self, said: &Down) {
         let Event::Said { topic: Topic::Chat(room), from, text, .. } = &said.event else { return };
-        if let Ok(who) = from.callsign.parse::<station::Id>() {
-            self.server.posted(&who, room.clone(), text);
+        if let Some(who) = octets::parse::<station::Id>(&from.callsign) {
+            self.server.posted(&who, room.clone(), text.as_ref());
         }
     }
 
     fn moved(&mut self, arrived: &Down) {
         let Event::Arrived { topic: Topic::Chat(room), member } = &arrived.event else { return };
-        if let Ok(who) = member.callsign.parse::<station::Id>() {
+        if let Some(who) = octets::parse::<station::Id>(&member.callsign) {
             self.server.moved(&who, room.clone());
         }
     }
 
     fn heard(&mut self, down: &Down) {
         let here = |member: &Member| {
-            member.node.is_here().then(|| member.callsign.parse::<station::Id>().ok()).flatten()
+            member.node.is_here().then(|| octets::parse::<station::Id>(&member.callsign)).flatten()
         };
         match &down.event {
             Event::Arrived { topic: Topic::Chat(room), member } => {
@@ -263,7 +264,7 @@ impl Chat {
             Event::Said { topic: Topic::Chat(room), from, kind, text, to } => {
                 if let Some(who) = here(from) {
                     self.server.moved(&who, room.clone());
-                    self.server.said(&who, *kind, text, to.as_deref());
+                    self.server.said(&who, *kind, text.as_ref(), to.as_ref().map(AsRef::as_ref));
                 }
             }
             _ => {}

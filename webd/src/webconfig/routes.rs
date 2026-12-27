@@ -42,12 +42,12 @@ async fn handle_chat_status(
     _auth: SysopAuth,
     State(state): State<HttpState>,
 ) -> Result<Html, StatusCode> {
-    let call = &state.station.my_id;
+    let (call, charset) = (&state.station.my_id, &state.station.config.mail_charset());
     let Some(ref chat) = state.chat else {
-        return Ok(pages::page_chat_status(call, &[], &[]));
+        return Ok(pages::page_chat_status(call, charset, &[], &[]));
     };
 
     let users = chat.users().await.map_err(|e| crate::no_chatd(&e))?;
     let links = chat.links().await.map_err(|e| crate::no_chatd(&e))?;
-    Ok(pages::page_chat_status(call, &users, &links))
+    Ok(pages::page_chat_status(call, charset, &users, &links))
 }

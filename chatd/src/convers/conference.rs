@@ -9,6 +9,8 @@
 
 use std::collections::BTreeMap;
 
+use bstr::{BStr, BString};
+
 use super::protocol::{Change, Host};
 use crate::hub::ClientId;
 use chatd_client::conference::{Attributes, Event, Kind, Member as Seen, Node as Where, Topic};
@@ -23,7 +25,7 @@ pub(crate) struct Member {
     pub name: Name,
     pub host: Name,
     pub channel: Channel,
-    pub personal: String,
+    pub personal: BString,
 }
 
 impl Member {
@@ -39,7 +41,7 @@ impl Member {
 struct Caller {
     name: Option<Name>,
     channel: Channel,
-    personal: String,
+    personal: BString,
 }
 
 impl Caller {
@@ -97,11 +99,11 @@ struct Remote {
 
 fn seen(member: &Member) -> Seen {
     Seen {
-        callsign: member.name.to_string(),
+        callsign: (&member.name).into(),
         node: Where::Remote(member.host.to_string()),
         attributes: Attributes {
-            name: member.name.to_string(),
-            qth: String::new(),
+            name: (&member.name).into(),
+            qth: BString::default(),
             personal: member.personal.clone(),
         },
     }
@@ -211,8 +213,8 @@ impl Conference {
         &self,
         client: ClientId,
         kind: Kind,
-        text: &str,
-        to: Option<&str>,
+        text: &BStr,
+        to: Option<&BStr>,
     ) -> Vec<Say> {
         let Some(member) = self.local_member(client) else { return Vec::new() };
         if kind == Kind::Notice {
@@ -234,13 +236,13 @@ impl Conference {
         }
     }
 
-    pub(crate) fn invited(&self, client: ClientId, to: &str, channel: Channel) -> Vec<Say> {
+    pub(crate) fn invited(&self, client: ClientId, to: &BStr, channel: Channel) -> Vec<Say> {
         let Some(member) = self.local_member(client) else { return Vec::new() };
         let Some(to) = self.elsewhere(to) else { return Vec::new() };
         vec![Say::Hosts(Host::Invite { from: member.name, to, channel })]
     }
 
-    fn elsewhere(&self, who: &str) -> Option<Name> {
+    fn elsewhere(&self, who: &BStr) -> Option<Name> {
         Name::parse(who).filter(|name| self.remote.contains_key(name))
     }
 
@@ -309,7 +311,7 @@ impl Conference {
     }
 
     fn greeting(&self) -> Host {
-        Host::Hello { name: self.host.clone(), revision: REVISION.to_owned() }
+        Host::Hello { name: self.host.clone(), revision: REVISION.into() }
     }
 
     fn members_for(&self, link: Id) -> impl Iterator<Item = Host> + '_ {
@@ -331,7 +333,7 @@ impl Conference {
             return Some(known.member.clone());
         }
         let host = self.linked.get(&link)?.name.clone()?;
-        Some(Member { name: name.clone(), host, channel: Channel(0), personal: String::new() })
+        Some(Member { name: name.clone(), host, channel: Channel(0), personal: BString::default() })
     }
 
     fn line_from(
@@ -339,7 +341,7 @@ impl Conference {
         link: Id,
         from: &Name,
         channel: Channel,
-        text: &str,
+        text: &BStr,
         to: Option<&Name>,
     ) -> Option<Say> {
         let sender = self.sender(link, from)?;
@@ -348,22 +350,19 @@ impl Conference {
             from: seen(&sender),
             kind: Kind::Line,
             text: text.to_owned(),
-            to: to.map(Name::to_string),
+            to: to.map(BString::from),
         };
         Some(Say::Bus(sender.host, event))
     }
 
     fn invitation_from(&self, link: Id, from: &Name, to: &Name, channel: Channel) -> Option<Say> {
         let sender = self.sender(link, from)?;
-        let event = Event::Invited {
-            topic: Topic::Convers(channel),
-            from: seen(&sender),
-            to: to.to_string(),
-        };
+        let event =
+            Event::Invited { topic: Topic::Convers(channel), from: seen(&sender), to: to.into() };
         Some(Say::Bus(sender.host, event))
     }
 
-    fn personal_of(&self, name: &Name, host: &Name) -> String {
+    fn personal_of(&self, name: &Name, host: &Name) -> BString {
         self.remote
             .get(name)
             .filter(|known| known.member.host == *host)
@@ -454,13 +453,14 @@ impl Conference {
                 said
             }
             Host::Channel { ref user, channel, ref text } => self
-                .line_from(link, user, channel, text, None)
+                .line_from(link, user, channel, text.as_ref(), None)
                 .map(|line| vec![line, Say::Hosts(message)])
                 .unwrap_or_default(),
             Host::Personal { ref from, ref to, ref text } => match self.local_named(to) {
-                Some(here) => {
-                    self.line_from(link, from, here.channel, text, Some(to)).into_iter().collect()
-                }
+                Some(here) => self
+                    .line_from(link, from, here.channel, text.as_ref(), Some(to))
+                    .into_iter()
+                    .collect(),
                 None if self.remote.contains_key(to) => vec![Say::Hosts(message)],
                 None => Vec::new(),
             },

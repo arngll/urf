@@ -14,6 +14,7 @@ test-util = []
 
 [dependencies]
 anyhow.workspace = true
+bstr.workspace = true
 bytes.workspace = true
 chat-api.workspace = true
 chatd-client.workspace = true
@@ -32,6 +33,7 @@ tokio-util.workspace = true
 tonic.workspace = true
 urf.workspace = true
 urf-config.workspace = true
+urf-mail.workspace = true
 winnow.workspace = true
 zmq.workspace = true
 

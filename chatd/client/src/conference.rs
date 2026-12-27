@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::{BStr, BString};
 use chat_api::v1;
 use jiff::Timestamp;
 use tonic::transport::Channel;
@@ -33,20 +34,11 @@ impl Topic {
     }
 }
 
-impl std::fmt::Display for Topic {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Chat(room) => write!(f, "chat/{room}"),
-            Self::Convers(channel) => write!(f, "convers/{channel}"),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Attributes {
-    pub name: String,
-    pub qth: String,
-    pub personal: String,
+    pub name: BString,
+    pub qth: BString,
+    pub personal: BString,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -67,13 +59,13 @@ impl Node {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
-    pub callsign: String,
+    pub callsign: BString,
     pub node: Node,
     pub attributes: Attributes,
 }
 
 impl Member {
-    pub fn answers_to(&self, who: &str) -> bool {
+    pub fn answers_to(&self, who: &BStr) -> bool {
         self.callsign.eq_ignore_ascii_case(who) || self.attributes.name.eq_ignore_ascii_case(who)
     }
 }
@@ -89,10 +81,10 @@ pub enum Kind {
 pub enum Event {
     Arrived { topic: Topic, member: Member },
     Departed { topic: Topic, member: Member },
-    Said { topic: Topic, from: Member, kind: Kind, text: String, to: Option<String> },
+    Said { topic: Topic, from: Member, kind: Kind, text: BString, to: Option<BString> },
     Changed { topic: Topic, member: Member },
-    Invited { topic: Topic, from: Member, to: String },
-    TopicSet { topic: Topic, by: Member, text: String },
+    Invited { topic: Topic, from: Member, to: BString },
+    TopicSet { topic: Topic, by: Member, text: BString },
 }
 
 impl Event {
@@ -115,14 +107,19 @@ impl Event {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Address {
     Topic(Topic),
-    Station(String),
+    Station(BString),
 }
 
 impl Address {
-    pub fn frame(&self) -> String {
+    pub fn frame(&self) -> Vec<u8> {
         match self {
-            Self::Topic(topic) => topic.to_string(),
-            Self::Station(call) => format!("to/{}/", call.to_ascii_uppercase()),
+            Self::Topic(Topic::Chat(room)) => {
+                [Conference::Chat.prefix().as_bytes(), room.as_bstr()].concat()
+            }
+            Self::Topic(Topic::Convers(channel)) => {
+                format!("{}{channel}", Conference::Convers.prefix()).into_bytes()
+            }
+            Self::Station(call) => ["to/".as_bytes(), &call.to_ascii_uppercase(), b"/"].concat(),
         }
     }
 }
@@ -198,8 +195,8 @@ impl TryFrom<v1::Topic> for Topic {
 
     fn try_from(topic: v1::Topic) -> Result<Self, Error> {
         match topic.conference.ok_or(Error::Malformed("topic"))? {
-            v1::topic::Conference::Chat(room) if !room.trim().is_empty() => {
-                Ok(Self::Chat(Room::new(room.trim())))
+            v1::topic::Conference::Chat(room) if !room.trim_ascii().is_empty() => {
+                Ok(Self::Chat(Room::new(room.trim_ascii())))
             }
             v1::topic::Conference::Chat(_) => Err(Error::Malformed("chat room")),
             v1::topic::Conference::Convers(number) => Ok(Self::Convers(Number(number))),
@@ -210,7 +207,7 @@ impl TryFrom<v1::Topic> for Topic {
 impl From<&Topic> for v1::Topic {
     fn from(topic: &Topic) -> Self {
         let conference = match topic {
-            Topic::Chat(room) => v1::topic::Conference::Chat(room.as_str().to_owned()),
+            Topic::Chat(room) => v1::topic::Conference::Chat(room.as_bstr().to_vec()),
             Topic::Convers(Number(number)) => v1::topic::Conference::Convers(*number),
         };
         Self { conference: Some(conference) }
@@ -223,16 +220,20 @@ fn topic(topic: Option<v1::Topic>) -> Result<Topic, Error> {
 
 impl From<v1::Attributes> for Attributes {
     fn from(attributes: v1::Attributes) -> Self {
-        Self { name: attributes.name, qth: attributes.qth, personal: attributes.personal }
+        Self {
+            name: attributes.name.into(),
+            qth: attributes.qth.into(),
+            personal: attributes.personal.into(),
+        }
     }
 }
 
 impl From<&Attributes> for v1::Attributes {
     fn from(attributes: &Attributes) -> Self {
         Self {
-            name: attributes.name.clone(),
-            qth: attributes.qth.clone(),
-            personal: attributes.personal.clone(),
+            name: attributes.name.to_vec(),
+            qth: attributes.qth.to_vec(),
+            personal: attributes.personal.to_vec(),
         }
     }
 }
@@ -265,7 +266,7 @@ impl TryFrom<v1::Member> for Member {
 
     fn try_from(member: v1::Member) -> Result<Self, Error> {
         Ok(Self {
-            callsign: member.callsign,
+            callsign: member.callsign.into(),
             node: member.node.ok_or(Error::Malformed("member node"))?.try_into()?,
             attributes: member.attributes.unwrap_or_default().into(),
         })
@@ -275,7 +276,7 @@ impl TryFrom<v1::Member> for Member {
 impl From<&Member> for v1::Member {
     fn from(member: &Member) -> Self {
         Self {
-            callsign: member.callsign.clone(),
+            callsign: member.callsign.to_vec(),
             node: Some((&member.node).into()),
             attributes: Some((&member.attributes).into()),
         }
@@ -334,8 +335,8 @@ impl TryFrom<v1::Down> for Down {
                 kind: said.kind().try_into()?,
                 topic: topic(said.topic)?,
                 from: member(said.from)?,
-                text: said.text,
-                to: said.to,
+                text: said.text.into(),
+                to: said.to.map(BString::from),
             },
             M::Changed(changed) => {
                 Event::Changed { topic: topic(changed.topic)?, member: member(changed.member)? }
@@ -343,11 +344,13 @@ impl TryFrom<v1::Down> for Down {
             M::Invited(invited) => Event::Invited {
                 topic: topic(invited.topic)?,
                 from: member(invited.from)?,
-                to: invited.to,
+                to: invited.to.into(),
             },
-            M::TopicSet(set) => {
-                Event::TopicSet { topic: topic(set.topic)?, by: member(set.by)?, text: set.text }
-            }
+            M::TopicSet(set) => Event::TopicSet {
+                topic: topic(set.topic)?,
+                by: member(set.by)?,
+                text: set.text.into(),
+            },
         };
         Ok(Self { at, origin: origin(down.origin)?, sequence: down.sequence, event })
     }
@@ -376,17 +379,17 @@ impl From<&Down> for v1::Down {
                 topic,
                 from: Some(from.into()),
                 kind: v1::Kind::from(*kind).into(),
-                text: text.clone(),
-                to: to.clone(),
+                text: text.to_vec(),
+                to: to.as_ref().map(|to| to.to_vec()),
             }),
             Event::Changed { member, .. } => {
                 M::Changed(v1::Changed { topic, member: Some(member.into()) })
             }
             Event::Invited { from, to, .. } => {
-                M::Invited(v1::Invited { topic, from: Some(from.into()), to: to.clone() })
+                M::Invited(v1::Invited { topic, from: Some(from.into()), to: to.to_vec() })
             }
             Event::TopicSet { by, text, .. } => {
-                M::TopicSet(v1::TopicSet { topic, by: Some(by.into()), text: text.clone() })
+                M::TopicSet(v1::TopicSet { topic, by: Some(by.into()), text: text.to_vec() })
             }
         };
         Self {
@@ -412,8 +415,8 @@ impl Subscription {
         socket.set_rcvtimeo(LISTENING).map_err(malformed("subscription"))?;
         socket.connect(endpoint).map_err(malformed("subscription"))?;
         socket.set_subscribe(conference.prefix().as_bytes()).map_err(malformed("subscription"))?;
-        let private = Address::Station(me.to_owned()).frame();
-        socket.set_subscribe(private.as_bytes()).map_err(malformed("subscription"))?;
+        let private = Address::Station(me.into()).frame();
+        socket.set_subscribe(&private).map_err(malformed("subscription"))?;
         let (heard, downs) = tokio::sync::mpsc::channel(HEARD);
         std::thread::spawn(move || listen(&socket, &heard));
         Ok(Self { downs })
@@ -442,14 +445,14 @@ fn listen(socket: &zmq::Socket, heard: &tokio::sync::mpsc::Sender<Down>) {
 
 pub fn frames(address: &Address, down: &Down) -> [Vec<u8>; 2] {
     use prost::Message as _;
-    [address.frame().into_bytes(), v1::Down::from(down).encode_to_vec()]
+    [address.frame(), v1::Down::from(down).encode_to_vec()]
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownNode {
     pub id: station::Id,
     pub alias: Option<netrom::Alias>,
-    pub version: Option<String>,
+    pub version: Option<BString>,
     pub local: bool,
 }
 
@@ -482,7 +485,7 @@ impl TryFrom<v1::KnownNode> for KnownNode {
         Ok(Self {
             id: station_id(&node.id)?,
             alias: alias(&node.alias)?,
-            version: node.version,
+            version: node.version.map(BString::from),
             local: node.local,
         })
     }
@@ -493,7 +496,7 @@ impl From<&KnownNode> for v1::KnownNode {
         Self {
             id: node.id.to_string(),
             alias: alias_text(node.alias.as_ref()),
-            version: node.version.clone(),
+            version: node.version.as_ref().map(|version| version.to_vec()),
             local: node.local,
         }
     }
@@ -532,8 +535,8 @@ impl TryFrom<v1::User> for User {
     fn try_from(user: v1::User) -> Result<Self, Error> {
         Ok(Self {
             id: user.id.parse::<station::Id>().map_err(malformed("user"))?,
-            name: user.name,
-            qth: user.qth,
+            name: user.name.into(),
+            qth: user.qth.into(),
             node: station_id(&user.node)?,
             topic: Room::new(user.topic),
             via: user.link.map_or(Via::Local, |link| Via::Link(LinkId(link))),
@@ -545,10 +548,10 @@ impl From<&User> for v1::User {
     fn from(user: &User) -> Self {
         Self {
             id: user.id.to_string(),
-            name: user.name.clone(),
-            qth: user.qth.clone(),
+            name: user.name.to_vec(),
+            qth: user.qth.to_vec(),
             node: user.node.to_string(),
-            topic: user.topic.as_str().to_owned(),
+            topic: user.topic.as_bstr().to_vec(),
             link: match user.via {
                 Via::Local => None,
                 Via::Link(LinkId(link)) => Some(link),
@@ -640,11 +643,16 @@ impl Conferences {
         list.users.into_iter().map(User::try_from).collect()
     }
 
-    pub async fn post(&self, caller: &station::Id, topic: &Topic, text: &str) -> Result<(), Error> {
+    pub async fn post(
+        &self,
+        caller: &station::Id,
+        topic: &Topic,
+        text: &BStr,
+    ) -> Result<(), Error> {
         let request = v1::PostRequest {
             caller: caller.to_string(),
             topic: Some(topic.into()),
-            text: text.to_owned(),
+            text: text.to_vec(),
         };
         self.client.clone().post(request).await?;
         Ok(())
@@ -707,15 +715,15 @@ impl Seated {
         &mut self,
         topic: &Topic,
         kind: Kind,
-        text: &str,
-        to: Option<&str>,
+        text: &BStr,
+        to: Option<&BStr>,
     ) -> Result<(), Error> {
         let request = v1::SayRequest {
             seat: self.seat.0,
             topic: Some(topic.into()),
             kind: v1::Kind::from(kind).into(),
-            text: text.to_owned(),
-            to: to.map(str::to_owned),
+            text: text.to_vec(),
+            to: to.map(|to| to.to_vec()),
         };
         self.client.say(request).await?;
         Ok(())
@@ -731,23 +739,23 @@ impl Seated {
         Ok(())
     }
 
-    pub async fn rename(&mut self, name: &str) -> Result<(), Error> {
-        self.client.rename(v1::RenameRequest { seat: self.seat.0, name: name.to_owned() }).await?;
+    pub async fn rename(&mut self, name: &BStr) -> Result<(), Error> {
+        self.client.rename(v1::RenameRequest { seat: self.seat.0, name: name.to_vec() }).await?;
         Ok(())
     }
 
-    pub async fn invite(&mut self, to: &str, topic: &Topic) -> Result<(), Error> {
+    pub async fn invite(&mut self, to: &BStr, topic: &Topic) -> Result<(), Error> {
         let request =
-            v1::InviteRequest { seat: self.seat.0, to: to.to_owned(), topic: Some(topic.into()) };
+            v1::InviteRequest { seat: self.seat.0, to: to.to_vec(), topic: Some(topic.into()) };
         self.client.invite(request).await?;
         Ok(())
     }
 
-    pub async fn set_topic(&mut self, topic: &Topic, text: &str) -> Result<(), Error> {
+    pub async fn set_topic(&mut self, topic: &Topic, text: &BStr) -> Result<(), Error> {
         let request = v1::SetTopicRequest {
             seat: self.seat.0,
             topic: Some(topic.into()),
-            text: text.to_owned(),
+            text: text.to_vec(),
         };
         self.client.set_topic(request).await?;
         Ok(())

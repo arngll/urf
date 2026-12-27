@@ -8,13 +8,10 @@
 //! four-letter verb.  Those two bytes distinguish a host command from a
 //! user typing `/who`, because no terminal sends them.
 
-use winnow::ascii::multispace0;
-use winnow::combinator::{opt, preceded};
-use winnow::error::ContextError;
-use winnow::prelude::*;
-use winnow::token::{one_of, rest, take_till};
+use bstr::{BStr, BString, ByteSlice};
 
 use chatd_client::convers::{Channel, Name};
+use urf_mail::octets;
 
 /// The two bytes that mark a line as a host's, not a user's.
 pub(crate) const MARK: [u8; 2] = [0xFF, 0x80];
@@ -55,7 +52,7 @@ pub enum Host {
     /// The greeting: who the peer is.  Only the name is required.
     Hello {
         name: Name,
-        revision: String,
+        revision: BString,
     },
     /// A user appeared, moved, or left.  `change` says which.
     User {
@@ -68,19 +65,19 @@ pub enum Host {
     Channel {
         user: Name,
         channel: Channel,
-        text: String,
+        text: BString,
     },
     /// What a user said to one other user.
     Personal {
         from: Name,
         to: Name,
-        text: String,
+        text: BString,
     },
     /// A user's personal data, for `/who` elsewhere.
     Data {
         user: Name,
         host: Name,
-        text: String,
+        text: BString,
     },
     /// An invitation to a channel.
     Invite {
@@ -99,17 +96,28 @@ pub enum Host {
     Pong,
 }
 
-fn split_first(text: &str) -> (&str, Option<&str>) {
-    let mut input = text;
-    preceded(
-        multispace0,
-        (
-            take_till::<_, _, ContextError>(0.., |c: char| c.is_whitespace()),
-            opt(preceded(one_of(|c: char| c.is_whitespace()), rest)),
-        ),
-    )
-    .parse_next(&mut input)
-    .unwrap_or_else(|_| (text.trim(), None))
+struct Fields<'a>(&'a [u8]);
+
+impl<'a> Fields<'a> {
+    fn field(&mut self) -> &'a [u8] {
+        let text = self.0;
+        let end = text.iter().position(u8::is_ascii_whitespace).unwrap_or(text.len());
+        let (field, rest) = text.split_at(end);
+        self.0 = rest.trim_ascii_start();
+        field
+    }
+
+    fn name(&mut self) -> Option<Name> {
+        Name::parse(self.field())
+    }
+
+    fn channel(&mut self) -> Option<Channel> {
+        octets::parse(self.field())
+    }
+
+    fn rest(self) -> &'a BStr {
+        self.0.as_bstr()
+    }
 }
 
 fn after_mark(line: &[u8]) -> Option<&[u8]> {
@@ -118,77 +126,42 @@ fn after_mark(line: &[u8]) -> Option<&[u8]> {
 
 /// Parse a line another host sent, if it is a host command.
 pub fn host(line: &[u8]) -> Option<Host> {
-    let rest = after_mark(line)?;
-    let text = String::from_utf8_lossy(rest);
-    let text = text.trim_end_matches(['\r', '\n']);
-    let (verb, tail) = split_first(text);
-    let tail = tail.unwrap_or_default();
-    let mut field = tail.split_whitespace();
-    let word = |f: &mut std::str::SplitWhitespace<'_>| f.next().unwrap_or_default().to_owned();
+    let text = after_mark(line)?.trim_end_with(|c| matches!(c, '\r' | '\n'));
+    let mut fields = Fields(text.trim_ascii_start());
 
-    Some(match verb.to_ascii_lowercase().as_str() {
-        "host" => Host::Hello { name: next_name(&mut field)?, revision: word(&mut field) },
-        "user" => {
-            let user = next_name(&mut field)?;
-            let host = next_name(&mut field)?;
-            let timestamp = field.next().and_then(|t| t.parse().ok()).unwrap_or(0);
-            let mut channel = || field.next().and_then(|c| c.parse().ok());
-            let (from, to) = (channel(), channel());
-            Host::User { user, host, timestamp, change: Change::read(from, to)? }
+    Some(match fields.field().to_ascii_lowercase().as_slice() {
+        b"host" => Host::Hello { name: fields.name()?, revision: fields.field().into() },
+        b"user" => Host::User {
+            user: fields.name()?,
+            host: fields.name()?,
+            timestamp: octets::parse(fields.field()).unwrap_or(0),
+            change: Change::read(fields.channel(), fields.channel())?,
+        },
+        b"cmsg" => Host::Channel {
+            user: fields.name()?,
+            channel: fields.channel().unwrap_or_default(),
+            text: fields.rest().to_owned(),
+        },
+        b"umsg" => Host::Personal {
+            from: fields.name()?,
+            to: fields.name()?,
+            text: fields.rest().to_owned(),
+        },
+        b"udat" => {
+            let (user, host, text) = (fields.name()?, fields.name()?, fields.rest());
+            let text = if text == NO_DATA { BString::default() } else { text.to_owned() };
+            Host::Data { user, host, text }
         }
-        "cmsg" => {
-            let user = next_name(&mut field)?;
-            let channel = field.next().and_then(|c| c.parse().ok()).unwrap_or_default();
-            Host::Channel { user, channel, text: after(tail, 2).to_owned() }
-        }
-        "umsg" => Host::Personal {
-            from: next_name(&mut field)?,
-            to: next_name(&mut field)?,
-            text: after(tail, 2).to_owned(),
+        b"invi" => Host::Invite {
+            from: fields.name()?,
+            to: fields.name()?,
+            channel: fields.channel().unwrap_or_default(),
         },
-        "udat" => Host::Data {
-            user: next_name(&mut field)?,
-            host: next_name(&mut field)?,
-            text: data_from_wire(after(tail, 2)).to_owned(),
-        },
-        "invi" => Host::Invite {
-            from: next_name(&mut field)?,
-            to: next_name(&mut field)?,
-            channel: field.next().and_then(|c| c.parse().ok()).unwrap_or_default(),
-        },
-        "loop" => Host::Loop {
-            host: next_name(&mut field)?,
-            looped: next_name(&mut field)?,
-            via: next_name(&mut field)?,
-        },
-        "ping" => Host::Ping,
-        "pong" => Host::Pong,
+        b"loop" => Host::Loop { host: fields.name()?, looped: fields.name()?, via: fields.name()? },
+        b"ping" => Host::Ping,
+        b"pong" => Host::Pong,
         _ => return None,
     })
-}
-
-fn next_name(field: &mut std::str::SplitWhitespace<'_>) -> Option<Name> {
-    field.next().and_then(Name::parse)
-}
-
-fn data_from_wire(text: &str) -> &str {
-    if text == NO_DATA { "" } else { text }
-}
-
-fn data_to_wire(text: &str) -> &str {
-    if text.is_empty() { NO_DATA } else { text }
-}
-
-/// What follows the first `fields` whitespace-separated words.
-fn after(text: &str, fields: usize) -> &str {
-    let mut rest = text.trim_start();
-    for _ in 0..fields {
-        rest = match rest.split_once(char::is_whitespace) {
-            Some((_, tail)) => tail.trim_start(),
-            None => "",
-        };
-    }
-    rest
 }
 
 impl Host {
@@ -199,29 +172,44 @@ impl Host {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = b"/".to_vec();
         out.extend_from_slice(&MARK);
-        out.extend_from_slice(self.body().as_bytes());
+        out.extend_from_slice(&self.body());
         // CR ends a line on the air, and it is the only terminator a
         // cooked TTY recognizes.
         out.push(b'\r');
         out
     }
 
-    fn body(&self) -> String {
-        match self {
-            Self::Hello { name, revision } => format!("HOST {name} {revision}"),
+    fn body(&self) -> Vec<u8> {
+        let fields: Vec<BString> = match self {
+            Self::Hello { name, revision } => vec!["HOST".into(), name.into(), revision.clone()],
             Self::User { user, host, timestamp, change } => {
-                format!("USER {user} {host} {timestamp} {change}")
+                vec![
+                    "USER".into(),
+                    user.into(),
+                    host.into(),
+                    format!("{timestamp} {change}").into(),
+                ]
             }
-            Self::Channel { user, channel, text } => format!("CMSG {user} {channel} {text}"),
-            Self::Personal { from, to, text } => format!("UMSG {from} {to} {text}"),
+            Self::Channel { user, channel, text } => {
+                vec!["CMSG".into(), user.into(), channel.to_string().into(), text.clone()]
+            }
+            Self::Personal { from, to, text } => {
+                vec!["UMSG".into(), from.into(), to.into(), text.clone()]
+            }
             Self::Data { user, host, text } => {
-                format!("UDAT {user} {host} {}", data_to_wire(text))
+                let text = if text.is_empty() { NO_DATA.into() } else { text.clone() };
+                vec!["UDAT".into(), user.into(), host.into(), text]
             }
-            Self::Invite { from, to, channel } => format!("INVI {from} {to} {channel}"),
-            Self::Loop { host, looped, via } => format!("LOOP {host} {looped} {via}"),
-            Self::Ping => "PING".to_owned(),
-            Self::Pong => "PONG -1".to_owned(),
-        }
+            Self::Invite { from, to, channel } => {
+                vec!["INVI".into(), from.into(), to.into(), channel.to_string().into()]
+            }
+            Self::Loop { host, looped, via } => {
+                vec!["LOOP".into(), host.into(), looped.into(), via.into()]
+            }
+            Self::Ping => vec!["PING".into()],
+            Self::Pong => vec!["PONG -1".into()],
+        };
+        bstr::join(" ", fields)
     }
 }
 

@@ -13,6 +13,7 @@ workspace = true
 test-util = ["dep:tokio-stream"]
 
 [dependencies]
+bstr.workspace = true
 chat-api.workspace = true
 jiff.workspace = true
 prost.workspace = true

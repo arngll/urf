@@ -103,8 +103,11 @@ fn chat_mode_factory(
         let greeting = greeting(&config, &id);
         Box::pin(async move {
             let (name, qth) = name_and_qth(&profiles, &id).await;
-            let attributes =
-                chatd_client::conference::Attributes { name, qth, personal: String::new() };
+            let attributes = chatd_client::conference::Attributes {
+                name: name.into(),
+                qth: qth.into(),
+                ..chatd_client::conference::Attributes::default()
+            };
             let mode = ChatMode::join(conferences, Joining { caller: id, attributes, greeting })
                 .await
                 .map_err(unavailable(Kind::Chat))?;

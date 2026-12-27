@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
+use bstr::BStr;
 use urf::station;
 
 use chatd_client::chat::{LinkId, Topic, User, Via};
@@ -105,7 +106,7 @@ impl Roster {
         self.edit(key, |user| std::mem::replace(&mut user.topic, topic))
     }
 
-    pub(crate) fn rename(&mut self, key: &Key, name: &str, qth: &str) -> bool {
+    pub(crate) fn rename(&mut self, key: &Key, name: &BStr, qth: &BStr) -> bool {
         let Some(user) = self.users.get_mut(key) else { return false };
         let changed = user.name != name || user.qth != qth;
         name.clone_into(&mut user.name);

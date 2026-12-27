@@ -245,10 +245,10 @@ impl Convers {
             }
             Event::Changed { member, .. } => self.conference.changed(client, &member.attributes),
             Event::Said { kind, text, to, .. } => {
-                self.conference.said(client, *kind, text, to.as_deref())
+                self.conference.said(client, *kind, text.as_ref(), to.as_ref().map(AsRef::as_ref))
             }
             Event::Invited { topic: Topic::Convers(channel), to, .. } => {
-                self.conference.invited(client, to, *channel)
+                self.conference.invited(client, to.as_ref(), *channel)
             }
             _ => Vec::new(),
         }
@@ -271,7 +271,9 @@ impl Convers {
                 Say::ToHost(id, message) => {
                     if let Host::Loop { looped, via, .. } = &message {
                         log::warn!(
-                            "the conference closed a link that loops: {looped} was already heard through {via}"
+                            "the conference closed a link that loops: {:?} was already heard through {:?}",
+                            looped.as_bstr(),
+                            via.as_bstr()
                         );
                     }
                     self.say(id, Bytes::from(message.encode()));

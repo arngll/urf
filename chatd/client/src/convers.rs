@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::{BStr, BString, ByteSlice};
 use urf::station;
 
 /// The revision given in our greeting.
@@ -30,22 +31,28 @@ const NAMELEN: usize = 10;
 /// truncated to the length limit.  It keeps the case it was given, but
 /// names that differ only in case are equal.
 #[derive(Debug, Clone)]
-pub struct Name(String);
+pub struct Name(BString);
 
 impl Name {
-    pub fn parse(text: &str) -> Option<Self> {
-        let word = text.split_whitespace().next()?;
-        Some(Self(word.chars().take(NAMELEN).collect()))
+    pub fn parse(text: impl AsRef<[u8]>) -> Option<Self> {
+        let text = text.as_ref();
+        let word = text.split(u8::is_ascii_whitespace).find(|word| !word.is_empty())?;
+        let end = word.char_indices().nth(NAMELEN).map_or(word.len(), |(start, _, _)| start);
+        Some(Self(word[..end].into()))
+    }
+
+    pub fn as_bstr(&self) -> &BStr {
+        self.0.as_bstr()
     }
 
     pub fn of_host(configured: Option<&Self>, station: &station::Id) -> Self {
         configured
             .cloned()
-            .unwrap_or_else(|| Self(station.operator().to_string().to_ascii_lowercase()))
+            .unwrap_or_else(|| Self(station.operator().to_string().to_ascii_lowercase().into()))
     }
 
     fn folded(&self) -> impl Iterator<Item = u8> + '_ {
-        self.0.bytes().map(|b| b.to_ascii_uppercase())
+        self.0.iter().map(u8::to_ascii_uppercase)
     }
 }
 
@@ -89,9 +96,15 @@ impl std::hash::Hash for Name {
     }
 }
 
+impl From<&Name> for BString {
+    fn from(name: &Name) -> Self {
+        name.0.clone()
+    }
+}
+
 impl std::fmt::Display for Name {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.pad(&self.0)
+        f.pad(&self.0.to_str_lossy())
     }
 }
 

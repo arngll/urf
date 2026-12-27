@@ -12,6 +12,7 @@ use maud::{Html, html};
 use aprsd_client::Station;
 use chatd_client::chat::Topic;
 use chatd_client::conference::{Down, Event};
+use internet_utils::percent;
 use internet_utils::rfc822::decoded;
 use urf::monitor::DecodedFrame;
 use urf::monitor::wire::Direction;
@@ -284,7 +285,15 @@ pub(crate) fn page_monitor(node_id: &station::Id, entries: &[DecodedFrame]) -> H
     layout::page("Monitor", node_id, &body)
 }
 
-pub(crate) fn page_chat_topics(node_id: &station::Id, topics: Option<&[(Topic, usize)]>) -> Html {
+pub(crate) fn topic_param(topic: &Topic) -> String {
+    percent::encode(topic.as_bstr(), |octet| octet.is_ascii_graphic() || octet == b' ')
+}
+
+pub(crate) fn page_chat_topics(
+    node_id: &station::Id,
+    charset: &Charset,
+    topics: Option<&[(Topic, usize)]>,
+) -> Html {
     let body = html! {
         h2 { "Chat Topics" }
         @match topics {
@@ -298,8 +307,9 @@ pub(crate) fn page_chat_topics(node_id: &station::Id, topics: Option<&[(Topic, u
                     tr { td colspan="2" { "(no active topics)" } }
                 } @else {
                     @for (topic, user_count) in topics {
+                        @let messages = super::link("/chat/messages", &[("topic", &topic_param(topic))]);
                         tr {
-                            td { a href=(format!("/chat/messages?topic={}", topic.as_str())) { (topic) } }
+                            td { a href=(messages) { (decoded(topic.as_bstr(), charset)) } }
                             td { (user_count) }
                         }
                     }
@@ -311,18 +321,20 @@ pub(crate) fn page_chat_topics(node_id: &station::Id, topics: Option<&[(Topic, u
     layout::page("Chat", node_id, &body)
 }
 
-fn said(down: &Down) -> Option<String> {
+fn said(down: &Down, charset: &Charset) -> Option<String> {
     let Event::Said { from, text, .. } = &down.event else { return None };
-    Some(format!("{} {}: {text}", urf::time::utc(down.at, "%H:%M"), from.callsign))
+    let (from, text) = (decoded(&from.callsign, charset), decoded(text, charset));
+    Some(format!("{} {from}: {text}", urf::time::utc(down.at, "%H:%M")))
 }
 
 pub(crate) fn page_chat_messages(
     node_id: &station::Id,
+    charset: &Charset,
     topic: &Topic,
     messages: Option<&[Down]>,
 ) -> Html {
     let body = html! {
-        h2 { "Chat " (Html::from_already_escaped_const("&mdash;")) " " (topic) }
+        h2 { "Chat " (Html::from_already_escaped_const("&mdash;")) " " (decoded(topic.as_bstr(), charset)) }
         @match messages {
             None => { p { "Chat is not enabled" } }
             Some(messages) => {
@@ -331,14 +343,14 @@ pub(crate) fn page_chat_messages(
                 @if messages.is_empty() {
                     tr { td { "(no messages)" } }
                 } @else {
-                    @for line in messages.iter().filter_map(said) {
+                    @for line in messages.iter().filter_map(|down| said(down, charset)) {
                         tr { td { (line) } }
                     }
                 }
             }
             h3 { "Send Message" }
             form method="post" action="/chat/send" {
-                input type="hidden" name="topic" value=(topic.as_str()) {}
+                input type="hidden" name="topic" value=(topic_param(topic)) {}
                 label { "Message: " input type="text" name="text" size="50" {} }
                 input type="submit" value="Send" {}
             }

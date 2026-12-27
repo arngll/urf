@@ -156,7 +156,9 @@ Join, Leave, UserInfo, Send and NodeLink have three fields; Data, Topic,
 Keepalive and NodeUnlink have two; Poll and PollResp have one.  The
 final field keeps its complete text, including spaces.  A QTH, topic,
 message or version string of several words therefore reaches the server,
-and is relayed, intact.  This matches the field splitting in LinBPQ's
+and is relayed, intact.  Nothing on the link says which character set a
+field is in, so a field is the octets that arrived, whether or not they
+are UTF-8 (`docs/design/octets.md`).  This matches the field splitting in LinBPQ's
 `HanksRT.c` `chkctl`.
 
 ```

@@ -4,8 +4,10 @@
 //!
 //! Frame format: `\x01` (`^A`) + type byte + `NODE FIELD1 FIELD2...` + `\r`
 
+use bstr::{BString, ByteSlice};
 use urf::netrom;
 use urf::station;
+use urf_mail::octets;
 use winnow::binary::u8 as byte;
 use winnow::combinator::{opt, preceded};
 use winnow::error::ContextError;
@@ -44,13 +46,13 @@ pub enum FrameType {
 }
 
 impl FrameType {
-    fn parse_fields(self, text: &str) -> Vec<String> {
+    fn parse_fields(self, text: &[u8]) -> Vec<BString> {
         let count = match self {
             Self::Join | Self::Leave | Self::NodeLink | Self::Send | Self::UserInfo => 3,
             Self::Data | Self::Topic | Self::Keepalive | Self::NodeUnlink => 2,
             Self::Poll | Self::PollResp => 1,
         };
-        text.splitn(count, ' ').map(str::to_owned).collect()
+        text.splitn(count, |octet| *octet == b' ').map(BString::from).collect()
     }
 }
 
@@ -59,7 +61,7 @@ impl FrameType {
 pub struct Frame {
     pub frame_type: FrameType,
     pub node: station::Id,
-    pub fields: Vec<String>,
+    pub fields: Vec<BString>,
 }
 
 impl Frame {
@@ -72,14 +74,13 @@ impl Frame {
         let frame_type = preceded(FORMAT, byte::<_, ContextError>.verify_map(FrameType::from_repr))
             .parse_next(&mut input)
             .ok()?;
-        let text = std::str::from_utf8(input).ok()?.trim_end_matches('\r');
-        let mut input = text;
-        let (node, fields): (&str, Option<&str>) =
-            (take_till::<_, _, ContextError>(1.., ' '), opt(preceded(' ', rest)))
+        let mut input = input.trim_end_with(|c| c == '\r');
+        let (node, fields): (&[u8], Option<&[u8]>) =
+            (take_till::<_, _, ContextError>(1.., b' '), opt(preceded(b' ', rest)))
                 .parse_next(&mut input)
                 .ok()?;
         let fields = fields.map(|fields| frame_type.parse_fields(fields));
-        let node = node.parse::<station::Id>().ok()?;
+        let node = octets::parse::<station::Id>(node)?;
         Some(Self { frame_type, node, fields: fields.unwrap_or_default() })
     }
 
@@ -91,7 +92,7 @@ impl Frame {
         out.extend_from_slice(self.node.to_string().as_bytes());
         for field in &self.fields {
             out.push(b' ');
-            out.extend_from_slice(field.as_bytes());
+            out.extend_from_slice(field);
         }
         out.push(b'\r');
         out
@@ -108,7 +109,7 @@ pub enum LinkMessage {
     Frame(Frame),
     /// Handshake text (`*RTL`, `OK`, or connect-script lines).
     /// Sent on the wire as `{text}\r`.
-    Handshake(String),
+    Handshake(BString),
 }
 
 impl From<&Frame> for LinkMessage {
@@ -119,7 +120,7 @@ impl From<&Frame> for LinkMessage {
 
 impl From<&str> for LinkMessage {
     fn from(text: &str) -> Self {
-        Self::Handshake(text.to_string())
+        Self::Handshake(text.into())
     }
 }
 
@@ -143,7 +144,7 @@ impl LinkMessage {
             Self::Frame(frame) => frame.encode(),
             Self::Handshake(text) => {
                 let mut out = Vec::with_capacity(text.len() + 1);
-                out.extend_from_slice(text.as_bytes());
+                out.extend_from_slice(text);
                 out.push(b'\r');
                 out
             }
@@ -157,56 +158,72 @@ impl LinkMessage {
         if data.is_empty() {
             return None;
         }
-        Some(Frame::parse(data).map_or_else(
-            || Self::Handshake(String::from_utf8_lossy(data).into_owned()),
-            LinkMessage::Frame,
-        ))
+        Some(Frame::parse(data).map_or_else(|| Self::Handshake(data.into()), LinkMessage::Frame))
     }
 }
 
 /// Build a Join frame.
-pub fn frame_join(node: &station::Id, user: &station::Id, name: &str, qth: &str) -> Frame {
+pub fn frame_join(
+    node: &station::Id,
+    user: &station::Id,
+    name: impl AsRef<[u8]>,
+    qth: impl AsRef<[u8]>,
+) -> Frame {
     Frame {
         frame_type: FrameType::Join,
         node: *node,
-        fields: vec![user.to_string(), name.to_string(), qth.to_string()],
+        fields: vec![user.to_string().into(), name.as_ref().into(), qth.as_ref().into()],
     }
 }
 
 /// Build a Leave frame.
-pub fn frame_leave(node: &station::Id, user: &station::Id, name: &str, qth: &str) -> Frame {
+pub fn frame_leave(
+    node: &station::Id,
+    user: &station::Id,
+    name: impl AsRef<[u8]>,
+    qth: impl AsRef<[u8]>,
+) -> Frame {
     Frame {
         frame_type: FrameType::Leave,
         node: *node,
-        fields: vec![user.to_string(), name.to_string(), qth.to_string()],
+        fields: vec![user.to_string().into(), name.as_ref().into(), qth.as_ref().into()],
     }
 }
 
 /// Build a Data (chat message) frame.
-pub fn frame_data(node: &station::Id, user: &station::Id, text: &str) -> Frame {
+pub fn frame_data(node: &station::Id, user: &station::Id, text: impl AsRef<[u8]>) -> Frame {
     Frame {
         frame_type: FrameType::Data,
         node: *node,
-        fields: vec![user.to_string(), text.to_string()],
+        fields: vec![user.to_string().into(), text.as_ref().into()],
     }
 }
 
 /// Build a Send (private message) frame.
-pub fn frame_send(node: &station::Id, from: &station::Id, to: &station::Id, text: &str) -> Frame {
+pub fn frame_send(
+    node: &station::Id,
+    from: &station::Id,
+    to: &station::Id,
+    text: impl AsRef<[u8]>,
+) -> Frame {
     Frame {
         frame_type: FrameType::Send,
         node: *node,
-        fields: vec![from.to_string(), to.to_string(), text.to_string()],
+        fields: vec![from.to_string().into(), to.to_string().into(), text.as_ref().into()],
     }
 }
 
 /// Build a Topic change frame.
-pub fn frame_topic(node: &station::Id, user: &station::Id, topic: &str) -> Frame {
+pub fn frame_topic(node: &station::Id, user: &station::Id, topic: impl AsRef<[u8]>) -> Frame {
     Frame {
         frame_type: FrameType::Topic,
         node: *node,
-        fields: vec![user.to_string(), topic.to_string()],
+        fields: vec![user.to_string().into(), topic.as_ref().into()],
     }
+}
+
+fn alias_field(alias: Option<&netrom::Alias>) -> BString {
+    alias.map(ToString::to_string).unwrap_or_default().into()
 }
 
 /// Build a NodeLink frame.
@@ -214,11 +231,12 @@ pub fn frame_node_link(
     node: &station::Id,
     remote: &station::Id,
     alias: Option<&netrom::Alias>,
-    version: &str,
+    version: impl AsRef<[u8]>,
 ) -> Frame {
-    let mut fields = vec![remote.to_string(), alias.map_or_else(String::new, ToString::to_string)];
+    let version = version.as_ref();
+    let mut fields = vec![remote.to_string().into(), alias_field(alias)];
     if !version.is_empty() {
-        fields.push(version.to_string());
+        fields.push(version.into());
     }
     Frame { frame_type: FrameType::NodeLink, node: *node, fields }
 }
@@ -229,30 +247,39 @@ pub fn frame_node_unlink(
     remote: &station::Id,
     alias: Option<&netrom::Alias>,
 ) -> Frame {
-    let fields = vec![remote.to_string(), alias.map_or_else(String::new, ToString::to_string)];
+    let fields = vec![remote.to_string().into(), alias_field(alias)];
     Frame { frame_type: FrameType::NodeUnlink, node: *node, fields }
 }
 
 /// Build a Keepalive frame.
-pub fn frame_keepalive(node: &station::Id, remote: &station::Id, version: &str) -> Frame {
+pub fn frame_keepalive(
+    node: &station::Id,
+    remote: &station::Id,
+    version: impl AsRef<[u8]>,
+) -> Frame {
     Frame {
         frame_type: FrameType::Keepalive,
         node: *node,
-        fields: vec![remote.to_string(), version.to_string()],
+        fields: vec![remote.to_string().into(), version.as_ref().into()],
     }
 }
 
 /// Build a PollResp frame.
 pub fn frame_poll_resp(node: &station::Id, remote: &station::Id) -> Frame {
-    Frame { frame_type: FrameType::PollResp, node: *node, fields: vec![remote.to_string()] }
+    Frame { frame_type: FrameType::PollResp, node: *node, fields: vec![remote.to_string().into()] }
 }
 
 /// Build a UserInfo frame.
-pub fn frame_user_info(node: &station::Id, user: &station::Id, name: &str, qth: &str) -> Frame {
+pub fn frame_user_info(
+    node: &station::Id,
+    user: &station::Id,
+    name: impl AsRef<[u8]>,
+    qth: impl AsRef<[u8]>,
+) -> Frame {
     Frame {
         frame_type: FrameType::UserInfo,
         node: *node,
-        fields: vec![user.to_string(), name.to_string(), qth.to_string()],
+        fields: vec![user.to_string().into(), name.as_ref().into(), qth.as_ref().into()],
     }
 }
 

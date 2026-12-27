@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use bstr::{BStr, BString};
 use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 
@@ -34,7 +35,7 @@ struct Seat {
 struct Room {
     sequence: u64,
     local: BTreeSet<ClientId>,
-    remote: BTreeMap<(String, Node), Member>,
+    remote: BTreeMap<(BString, Node), Member>,
 }
 
 impl Room {
@@ -43,8 +44,8 @@ impl Room {
     }
 }
 
-fn key(member: &Member) -> (String, Node) {
-    (member.callsign.to_ascii_uppercase(), member.node.clone())
+fn key(member: &Member) -> (BString, Node) {
+    (member.callsign.to_ascii_uppercase().into(), member.node.clone())
 }
 
 pub(crate) struct Hub {
@@ -125,7 +126,7 @@ impl Hub {
         let left = before.and_then(|old| self.leave(client, &old));
         let Some(seat) = self.seats.get_mut(&client) else { return (Vec::new(), None) };
         let node = Node::Seat(client);
-        let member = Member { callsign: seat.caller.to_string(), node, attributes };
+        let member = Member { callsign: seat.caller.to_string().into(), node, attributes };
         seat.joined.insert(topic.clone(), member.clone());
         self.rooms.entry(topic.clone()).or_default().local.insert(client);
         let arrived = self.here(Event::Arrived { topic: topic.clone(), member });
@@ -153,8 +154,8 @@ impl Hub {
         client: ClientId,
         topic: Topic,
         kind: Kind,
-        text: String,
-        to: Option<String>,
+        text: BString,
+        to: Option<BString>,
     ) -> Option<Down> {
         let from = self.joined_as(client, &topic)?;
         let down = self.here(Event::Said { topic, from, kind, text, to });
@@ -162,10 +163,10 @@ impl Hub {
         Some(down)
     }
 
-    pub(crate) fn post(&mut self, caller: station::Id, topic: Topic, text: String) -> Down {
+    pub(crate) fn post(&mut self, caller: station::Id, topic: Topic, text: BString) -> Down {
         let (topic, from) = self.present(&caller).unwrap_or_else(|| {
             let attributes = Attributes::default();
-            (topic, Member { callsign: caller.to_string(), node: Node::Here, attributes })
+            (topic, Member { callsign: caller.to_string().into(), node: Node::Here, attributes })
         });
         let down = self.here(Event::Said { topic, from, kind: Kind::Line, text, to: None });
         self.deliver_said(&down);
@@ -196,7 +197,7 @@ impl Hub {
         Some(down)
     }
 
-    pub(crate) fn rename(&mut self, client: ClientId, name: &str) -> Vec<Here> {
+    pub(crate) fn rename(&mut self, client: ClientId, name: &BStr) -> Vec<Here> {
         let topics = self.joined(client);
         let changed = topics.iter().filter_map(|topic| {
             self.change(client, topic, |member| member.attributes.name = name.to_owned())
@@ -208,7 +209,7 @@ impl Hub {
         &mut self,
         client: ClientId,
         topic: Topic,
-        text: String,
+        text: BString,
     ) -> Option<Down> {
         let by = self.joined_as(client, &topic)?;
         let down = self.here(Event::TopicSet { topic, by, text });
@@ -216,12 +217,12 @@ impl Hub {
         Some(down)
     }
 
-    pub(crate) fn invite(&mut self, client: ClientId, to: &str, topic: &Topic) -> Option<Down> {
+    pub(crate) fn invite(&mut self, client: ClientId, to: &BStr, topic: &Topic) -> Option<Down> {
         let seat = self.seats.get(&client)?;
         let from =
             seat.joined.get(topic).or_else(|| seat.joined.values().next()).cloned().unwrap_or_else(
                 || Member {
-                    callsign: seat.caller.to_string(),
+                    callsign: seat.caller.to_string().into(),
                     node: Node::Seat(client),
                     attributes: Attributes::default(),
                 },
@@ -270,7 +271,7 @@ impl Hub {
         let down = self.stamp(Node::Remote(node), at, event);
         match &down.event {
             Event::Said { .. } => self.deliver_said(&down),
-            Event::Invited { to, .. } => self.send_to(self.stations(to), &down),
+            Event::Invited { to, .. } => self.send_to(self.stations(to.as_ref()), &down),
             _ => self.publish(&down),
         }
         self.forget_if_empty(&topic);
@@ -297,18 +298,18 @@ impl Hub {
         self.sent.push(Sent { to, down: down.clone() });
     }
 
-    fn stations(&self, who: &str) -> BTreeSet<String> {
-        let mut calls: BTreeSet<String> = self
+    fn stations(&self, who: &BStr) -> BTreeSet<BString> {
+        let mut calls: BTreeSet<BString> = self
             .seats
             .values()
             .filter(|seat| seat.joined.values().any(|member| member.answers_to(who)))
-            .map(|seat| seat.caller.to_string())
+            .map(|seat| seat.caller.to_string().into())
             .collect();
-        calls.insert(who.to_ascii_uppercase());
+        calls.insert(who.to_ascii_uppercase().into());
         calls
     }
 
-    fn send_to(&mut self, calls: BTreeSet<String>, down: &Down) {
+    fn send_to(&mut self, calls: BTreeSet<BString>, down: &Down) {
         for call in calls {
             self.sent.push(Sent { to: Address::Station(call), down: down.clone() });
         }
@@ -322,8 +323,8 @@ impl Hub {
                 self.publish(down);
             }
             Some(who) => {
-                let mut calls = self.stations(who);
-                calls.insert(from.callsign.to_ascii_uppercase());
+                let mut calls = self.stations(who.as_ref());
+                calls.insert(from.callsign.to_ascii_uppercase().into());
                 self.send_to(calls, down);
             }
         }
@@ -366,8 +367,8 @@ pub enum Request {
         client: ClientId,
         topic: Topic,
         kind: Kind,
-        text: String,
-        to: Option<String>,
+        text: BString,
+        to: Option<BString>,
     },
     Update {
         client: ClientId,
@@ -376,17 +377,17 @@ pub enum Request {
     },
     Rename {
         client: ClientId,
-        name: String,
+        name: BString,
     },
     Invite {
         client: ClientId,
-        to: String,
+        to: BString,
         topic: Topic,
     },
     SetTopic {
         client: ClientId,
         topic: Topic,
-        text: String,
+        text: BString,
     },
     Members {
         topic: Topic,
@@ -402,7 +403,7 @@ pub enum Request {
     Post {
         caller: station::Id,
         topic: Topic,
-        text: String,
+        text: BString,
     },
 }
 
@@ -429,8 +430,10 @@ impl Hub {
             Request::Update { client, topic, attributes } => {
                 one(client, self.change(client, &topic, |member| member.attributes = attributes))
             }
-            Request::Rename { client, name } => self.rename(client, &name),
-            Request::Invite { client, to, topic } => one(client, self.invite(client, &to, &topic)),
+            Request::Rename { client, name } => self.rename(client, name.as_ref()),
+            Request::Invite { client, to, topic } => {
+                one(client, self.invite(client, to.as_ref(), &topic))
+            }
             Request::SetTopic { client, topic, text } => {
                 one(client, self.set_topic(client, topic, text))
             }

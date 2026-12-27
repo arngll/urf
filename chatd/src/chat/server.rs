@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroUsize;
 use tokio::time::Instant;
 
+use bstr::{BStr, BString, ByteSlice};
 use lru::LruCache;
 
 use super::message::{Message, MessageBody};
@@ -32,6 +33,7 @@ use chatd_client::conference::{
 use urf::netrom;
 use urf::station;
 use urf_config::services::Address;
+use urf_mail::octets;
 
 /// Version string sent in keepalives and link handshakes.
 pub(crate) const VERSION: &str = concat!("unode-", env!("CARGO_PKG_VERSION"));
@@ -87,7 +89,7 @@ pub(crate) struct Server {
     links: Vec<Link>,
 
     /// Duplicate suppression cache.
-    dup_cache: LruCache<(station::Id, String), Instant>,
+    dup_cache: LruCache<(station::Id, BString), Instant>,
 
     /// The queue of messages to send on each link, read by the link's task.
     link_txs: HashMap<LinkId, backlog::Writer<Outbound>>,
@@ -97,12 +99,12 @@ pub(crate) struct Server {
 
 fn member_of(user: &User) -> Member {
     Member {
-        callsign: user.id.to_string(),
+        callsign: user.id.to_string().into(),
         node: Where::Remote(user.node.to_string()),
         attributes: Attributes {
             name: user.name.clone(),
             qth: user.qth.clone(),
-            personal: String::new(),
+            personal: BString::default(),
         },
     }
 }
@@ -149,7 +151,7 @@ impl Server {
         let here = KnownNode {
             id: self.config.node_id,
             alias: self.config.alias,
-            version: Some(VERSION.to_owned()),
+            version: Some(VERSION.into()),
             local: true,
         };
         let heard = self.nodes.values().map(|node| KnownNode {
@@ -223,11 +225,11 @@ impl Server {
         self.tell_links();
     }
 
-    pub(crate) fn posted(&mut self, who: &station::Id, room: Room, text: &str) {
+    pub(crate) fn posted(&mut self, who: &station::Id, room: Room, text: &BStr) {
         if self.users.contains_key(&self.here(who)) {
             self.moved(who, room);
         } else {
-            let attributes = Attributes { name: who.to_string(), ..Attributes::default() };
+            let attributes = Attributes { name: who.to_string().into(), ..Attributes::default() };
             self.arrived(who, &attributes, room);
             self.posters.insert(*who, Instant::now() + POSTER_STAYS);
         }
@@ -264,7 +266,7 @@ impl Server {
 
     pub(crate) fn changed(&mut self, who: &station::Id, attributes: &Attributes) {
         let key = self.here(who);
-        if !self.users.rename(&key, &attributes.name, &attributes.qth) {
+        if !self.users.rename(&key, attributes.name.as_ref(), attributes.qth.as_ref()) {
             return;
         }
         let frame =
@@ -272,7 +274,7 @@ impl Server {
         self.send_to_all_links(&frame);
     }
 
-    pub(crate) fn said(&mut self, who: &station::Id, kind: Kind, text: &str, to: Option<&str>) {
+    pub(crate) fn said(&mut self, who: &station::Id, kind: Kind, text: &BStr, to: Option<&BStr>) {
         let Some(user) = self.users.get(&self.here(who)) else { return };
         if kind == Kind::Notice {
             return;
@@ -292,7 +294,7 @@ impl Server {
         let Some((dst, Via::Link(link))) = self
             .users
             .values()
-            .find(|u| u.id.to_string().eq_ignore_ascii_case(to))
+            .find(|u| to.eq_ignore_ascii_case(u.id.to_string().as_bytes()))
             .map(|u| (u.id, u.via))
         else {
             return;
@@ -338,7 +340,7 @@ impl Server {
     fn answering(&mut self, link_id: LinkId, msg: &LinkMessage) {
         match msg {
             LinkMessage::Handshake(text) if text == "*RTL" => self.handle_rtl(link_id),
-            LinkMessage::Handshake(text) if text.starts_with('[') && text.ends_with(']') => {}
+            LinkMessage::Handshake(text) if text.starts_with(b"[") && text.ends_with(b"]") => {}
             _ => self.close_link(
                 link_id,
                 "Unexpected line on a chat link; disconnecting.",
@@ -521,7 +523,7 @@ impl Server {
     fn handle_data_frame(&mut self, frame: &Frame) {
         let Some(mut msg) = Message::parse(frame) else { return };
         let MessageBody::Text(ref text) = msg.body else { return };
-        if self.is_duplicate(&msg.origin, text) {
+        if self.is_duplicate(&msg.origin, text.as_ref()) {
             return;
         }
         // Resolve the user's current topic from our local state.
@@ -610,7 +612,7 @@ impl Server {
                     from,
                     kind: Kind::Line,
                     text: text.clone(),
-                    to: Some(dst.to_string()),
+                    to: Some(dst.to_string().into()),
                 };
                 self.publish(msg.node, said);
             }
@@ -623,10 +625,10 @@ impl Server {
             return;
         };
         let alias =
-            frame.fields.get(1).map(String::as_str).map(netrom::Alias::parse).and_then(Result::ok);
+            frame.fields.get(1).and_then(|alias| netrom::Alias::parse(alias.to_str().ok()?).ok());
         let version = frame.fields.get(2).cloned();
 
-        let Ok(remote_id) = remote_node_str.parse::<station::Id>() else { return };
+        let Some(remote_id) = octets::parse::<station::Id>(remote_node_str) else { return };
         let heard = Node::heard(remote_id, alias, version);
         if remote_id == self.config.node_id || self.nodes.contains_key(&remote_id) {
             return self.heard_again(origin_link, heard);
@@ -697,12 +699,13 @@ impl Server {
             &self.config.node_id,
             &node.id,
             node.alias.as_ref(),
-            node.version.as_deref().unwrap_or(""),
+            node.version.as_ref().map(|version| version.as_bstr()).unwrap_or_default(),
         )
     }
 
     fn handle_node_unlink_frame(&mut self, origin_link: LinkId, frame: &Frame) {
-        let Some(Ok(remote)) = frame.fields.first().map(|node| node.parse::<station::Id>()) else {
+        let Some(remote) = frame.fields.first().and_then(|node| octets::parse::<station::Id>(node))
+        else {
             return;
         };
         if self.known_on(&remote, origin_link) {
@@ -745,9 +748,9 @@ impl Server {
             return;
         };
 
-        let Ok(call) = call.parse::<station::Id>() else { return };
+        let Some(call) = octets::parse::<station::Id>(call) else { return };
         let key = (call, frame.node);
-        if !self.users.rename(&key, name, qth) {
+        if !self.users.rename(&key, name.as_ref(), qth.as_ref()) {
             return;
         }
         if let Some(user) = self.users.get(&key) {
@@ -826,7 +829,7 @@ impl Server {
                 was.users.get(key).is_some_and(|told| told.topic != joined.topic)
             })
             .map(|(key @ (id, node), joined)| {
-                let frame = protocol::frame_topic(node, id, joined.topic.as_str());
+                let frame = protocol::frame_topic(node, id, joined.topic.as_bstr());
                 (Change::Join(*key, joined.clone()), vec![frame])
             });
         let leaves = was.users.iter().filter(|(key, _)| !now.users.contains_key(key)).map(
@@ -878,9 +881,10 @@ impl Server {
     // Duplicate Suppression
     // ========================================================================
 
-    fn is_duplicate(&mut self, id: &station::Id, text: &str) -> bool {
+    fn is_duplicate(&mut self, id: &station::Id, text: &BStr) -> bool {
         let now = Instant::now();
-        let key = (*id, text.chars().take(99).collect::<String>());
+        let end = text.char_indices().nth(99).map_or(text.len(), |(start, _, _)| start);
+        let key = (*id, BString::from(&text[..end]));
         let fresh = self
             .dup_cache
             .get(&key)
@@ -965,7 +969,7 @@ impl Server {
 fn join_frames((id, node): &(station::Id, station::Id), joined: &Joined) -> [Frame; 2] {
     [
         protocol::frame_join(node, id, &joined.name, &joined.qth),
-        protocol::frame_topic(node, id, joined.topic.as_str()),
+        protocol::frame_topic(node, id, joined.topic.as_bstr()),
     ]
 }
 

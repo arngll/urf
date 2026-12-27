@@ -10,7 +10,9 @@ use maud::{Html, html};
 use crate::layout;
 use chatd_client::chat::{User, Via};
 use chatd_client::conference::ChatLink;
+use internet_utils::rfc822::decoded;
 use urf::station;
+use urf_mail::charset::Charset;
 
 /// Module-specific CSS rules for config pages.
 const EXTRA_CSS: &str = r#"
@@ -63,7 +65,12 @@ pub(crate) fn page_config_index(node_id: &station::Id) -> Html {
 
 // -- Chat status page --
 
-pub(crate) fn page_chat_status(node_id: &station::Id, users: &[User], links: &[ChatLink]) -> Html {
+pub(crate) fn page_chat_status(
+    node_id: &station::Id,
+    charset: &Charset,
+    users: &[User],
+    links: &[ChatLink],
+) -> Html {
     let local = users.iter().filter(|u| u.via == Via::Local).count();
     let body = html! {
         h2 { "Chat Status" }
@@ -79,9 +86,9 @@ pub(crate) fn page_chat_status(node_id: &station::Id, users: &[User], links: &[C
                         tr {
                             td { (u.id) }
                             td { (u.node) }
-                            td { (u.name) }
-                            td { (u.topic) }
-                            td { (u.qth) }
+                            td { (decoded(&u.name, charset)) }
+                            td { (decoded(u.topic.as_bstr(), charset)) }
+                            td { (decoded(&u.qth, charset)) }
                         }
                     }
                 }

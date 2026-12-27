@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::{BStr, BString, ByteSlice};
 use urf::station;
 
 /// An opaque chat topic.
@@ -7,17 +8,17 @@ use urf::station;
 /// Topics partition the chat namespace: users subscribe to a topic and see
 /// only messages in that topic.
 #[derive(Debug, Clone)]
-pub struct Topic(String);
+pub struct Topic(BString);
 
 impl Topic {
     /// Create a new topic from a string.
-    pub fn new(s: impl Into<String>) -> Self {
+    pub fn new(s: impl Into<BString>) -> Self {
         Self(s.into())
     }
 
-    /// The topic as a string slice.
-    pub fn as_str(&self) -> &str {
-        &self.0
+    /// The topic as a `BStr`.
+    pub fn as_bstr(&self) -> &BStr {
+        self.0.as_bstr()
     }
 }
 
@@ -37,8 +38,7 @@ impl std::hash::Hash for Topic {
 
 impl Ord for Topic {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        let (ours, theirs) = (self.0.bytes(), other.0.bytes());
-        ours.map(|b| b.to_ascii_lowercase()).cmp(theirs.map(|b| b.to_ascii_lowercase()))
+        self.0.to_ascii_lowercase().cmp(&other.0.to_ascii_lowercase())
     }
 }
 
@@ -54,13 +54,7 @@ impl Default for Topic {
     }
 }
 
-impl std::fmt::Display for Topic {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl<S: Into<String>> From<S> for Topic {
+impl<S: Into<BString>> From<S> for Topic {
     fn from(s: S) -> Self {
         Self(s.into())
     }
@@ -68,13 +62,13 @@ impl<S: Into<String>> From<S> for Topic {
 
 impl PartialEq<str> for Topic {
     fn eq(&self, other: &str) -> bool {
-        self.0.eq_ignore_ascii_case(other)
+        self.0.eq_ignore_ascii_case(other.as_bytes())
     }
 }
 
 impl PartialEq<&str> for Topic {
     fn eq(&self, other: &&str) -> bool {
-        self.0.eq_ignore_ascii_case(other)
+        self.0.eq_ignore_ascii_case(other.as_bytes())
     }
 }
 
@@ -88,9 +82,9 @@ pub struct User {
     /// Station ID.
     pub id: station::Id,
     /// Friendly name.
-    pub name: String,
+    pub name: BString,
     /// Location (QTH).
-    pub qth: String,
+    pub qth: BString,
     /// Node where this user resides.
     pub node: station::Id,
     /// Current topic.

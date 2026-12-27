@@ -8,8 +8,10 @@
 //! local delivery and history, and builds them from the wire
 //! [`Frame`](crate::chat::protocol::Frame)s it receives.
 
+use bstr::BString;
 use chatd_client::chat::Topic;
 use urf::station;
+use urf_mail::octets;
 
 /// A semantic chat message, the unit of the pub/sub interface.
 ///
@@ -30,27 +32,27 @@ pub struct Message {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessageBody {
     /// A regular chat message broadcast to the topic.
-    Text(String),
+    Text(BString),
     /// A private message directed at a specific user.
     Private {
         /// The intended recipient.
         dst: station::Id,
         /// The message text.
-        text: String,
+        text: BString,
     },
     /// A user joined the chat system.
     Join {
         /// The user's friendly name.
-        name: String,
+        name: BString,
         /// The user's QTH (location).
-        qth: String,
+        qth: BString,
     },
     /// A user left the chat system.
     Leave {
         /// The user's friendly name.
-        name: String,
+        name: BString,
         /// The user's QTH (location).
-        qth: String,
+        qth: BString,
     },
     /// A user changed their topic.
     TopicChange {
@@ -70,14 +72,14 @@ impl Message {
         let node = frame.node;
         match (frame.frame_type, frame.fields.as_slice()) {
             (FrameType::Data, [origin, text @ ..]) if !text.is_empty() => {
-                let origin = origin.parse::<station::Id>().ok()?;
-                let text = text.join(" ");
+                let origin = octets::parse::<station::Id>(origin)?;
+                let text = BString::from(bstr::join(" ", text));
                 Some(Self { origin, node, topic: Topic::default(), body: MessageBody::Text(text) })
             }
             (FrameType::Send, [origin, dst, text @ ..]) if !text.is_empty() => {
-                let origin = origin.parse::<station::Id>().ok()?;
-                let dst = dst.parse::<station::Id>().ok()?;
-                let text = text.join(" ");
+                let origin = octets::parse::<station::Id>(origin)?;
+                let dst = octets::parse::<station::Id>(dst)?;
+                let text = BString::from(bstr::join(" ", text));
                 Some(Self {
                     origin,
                     node,
@@ -86,7 +88,7 @@ impl Message {
                 })
             }
             (FrameType::Join, [origin, rest @ ..]) => {
-                let origin = origin.parse::<station::Id>().ok()?;
+                let origin = octets::parse::<station::Id>(origin)?;
                 let name = rest.first().cloned().unwrap_or_default();
                 let qth = rest.get(1).cloned().unwrap_or_default();
                 Some(Self {
@@ -97,7 +99,7 @@ impl Message {
                 })
             }
             (FrameType::Leave, [origin, rest @ ..]) => {
-                let origin = origin.parse::<station::Id>().ok()?;
+                let origin = octets::parse::<station::Id>(origin)?;
                 let name = rest.first().cloned().unwrap_or_default();
                 let qth = rest.get(1).cloned().unwrap_or_default();
                 Some(Self {
@@ -108,8 +110,8 @@ impl Message {
                 })
             }
             (FrameType::Topic, [origin, topic, ..]) => {
-                let origin = origin.parse::<station::Id>().ok()?;
-                let new_topic = Topic::new(topic);
+                let origin = octets::parse::<station::Id>(origin)?;
+                let new_topic = Topic::new(topic.clone());
                 Some(Self {
                     origin,
                     node,
@@ -137,7 +139,7 @@ impl From<&Message> for crate::chat::protocol::Frame {
                 crate::chat::protocol::frame_leave(node, origin, name, qth)
             }
             MessageBody::TopicChange { new_topic } => {
-                crate::chat::protocol::frame_topic(node, origin, new_topic.as_str())
+                crate::chat::protocol::frame_topic(node, origin, new_topic.as_bstr())
             }
         }
     }

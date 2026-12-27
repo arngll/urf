@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use aprsd_client::Station;
 use chatd_client::chat::Topic;
+use internet_utils::percent;
 use messagesd_client::message::{Requester, Scope};
 use urf::stationd::heard::Entry;
 use urf_mail::message;
@@ -193,9 +194,9 @@ async fn handle_monitor(State(state): State<HttpState>) -> Html {
 
 /// GET /chat/ -- topic list page.
 async fn handle_chat_topics(State(state): State<HttpState>) -> Result<Html, StatusCode> {
-    let call = &state.station.my_id;
+    let (call, charset) = (&state.station.my_id, &state.station.config.mail_charset());
     let Some(ref chat) = state.chat else {
-        return Ok(pages::page_chat_topics(call, None));
+        return Ok(pages::page_chat_topics(call, charset, None));
     };
 
     let mut topics: BTreeMap<Topic, usize> = BTreeMap::new();
@@ -203,7 +204,11 @@ async fn handle_chat_topics(State(state): State<HttpState>) -> Result<Html, Stat
         *topics.entry(user.topic).or_default() += 1;
     }
     let topics: Vec<_> = topics.into_iter().collect();
-    Ok(pages::page_chat_topics(call, Some(&topics)))
+    Ok(pages::page_chat_topics(call, charset, Some(&topics)))
+}
+
+fn topic_named(param: &str) -> Result<Topic, StatusCode> {
+    percent::decode(param.as_bytes()).map(Topic::new).ok_or(StatusCode::BAD_REQUEST)
 }
 
 /// Query parameters for chat messages.
@@ -220,17 +225,17 @@ async fn handle_chat_messages(
     State(state): State<HttpState>,
     Query(params): Query<ChatMessagesQuery>,
 ) -> Result<Html, StatusCode> {
-    let call = &state.station.my_id;
-    let topic = Topic::new(params.topic);
+    let (call, charset) = (&state.station.my_id, &state.station.config.mail_charset());
+    let topic = topic_named(&params.topic)?;
 
     let Some(ref chat) = state.chat else {
-        return Ok(pages::page_chat_messages(call, &topic, None));
+        return Ok(pages::page_chat_messages(call, charset, &topic, None));
     };
 
     let room = chatd_client::conference::Topic::Chat(topic.clone());
     let said = chat.history(&room).await.map_err(|e| super::no_chatd(&e))?;
     let shown = &said[said.len().saturating_sub(MESSAGES_SHOWN)..];
-    Ok(pages::page_chat_messages(call, &topic, Some(shown)))
+    Ok(pages::page_chat_messages(call, charset, &topic, Some(shown)))
 }
 
 #[derive(Deserialize)]
@@ -247,13 +252,13 @@ async fn handle_chat_send(
     axum::Form(form): axum::Form<ChatSendForm>,
 ) -> Result<Response, StatusCode> {
     let text = form.text.trim().to_owned();
-    let room = Topic::new(form.topic.clone());
+    let room = topic_named(&form.topic)?;
     if !text.is_empty()
         && let Some(chat) = &state.chat
     {
         let caller = urf::station::Id::from(auth.operator);
         let room = chatd_client::conference::Topic::Chat(room);
-        chat.post(&caller, &room, &text).await.map_err(|e| super::no_chatd(&e))?;
+        chat.post(&caller, &room, text.as_str().into()).await.map_err(|e| super::no_chatd(&e))?;
     }
     let back = super::link("/chat/messages", &[("topic", &form.topic)]);
     Ok(axum::response::Redirect::to(&back).into_response())

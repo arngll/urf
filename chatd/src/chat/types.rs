@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
+use bstr::BString;
 use tokio::time::Instant;
 
 use urf::netrom;
@@ -20,7 +21,7 @@ pub(crate) struct Node {
     /// Node alias.
     pub alias: Option<netrom::Alias>,
     /// The node's software version, if it has reported one.
-    pub version: Option<String>,
+    pub version: Option<BString>,
     pub refs: BTreeMap<LinkId, NonZeroU32>,
 }
 
@@ -28,7 +29,7 @@ impl Node {
     pub(crate) fn heard(
         id: station::Id,
         alias: Option<netrom::Alias>,
-        version: Option<String>,
+        version: Option<BString>,
     ) -> Self {
         Self { id, alias, version, refs: BTreeMap::new() }
     }
@@ -97,8 +98,8 @@ pub(crate) enum Change {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Joined {
-    pub name: String,
-    pub qth: String,
+    pub name: BString,
+    pub qth: BString,
     pub topic: Topic,
 }
 
