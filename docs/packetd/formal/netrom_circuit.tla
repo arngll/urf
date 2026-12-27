@@ -418,9 +418,11 @@ Disconnect ==
                    vr, last_acked, reseq, peer_vs, misdelivered>>
 
 \* on_frame DisconnectRequest: acknowledged and closed, wherever the
-\* circuit was but Closed and AwaitingAck.
+\* circuit was but Closed.  In AwaitingAck the far end's connect
+\* acknowledgment was lost, and the answer is a reset naming our own
+\* pair, the far end's being unknown.
 PeerDisconnectRequest ==
-    /\ state \in {"Connected", "AwaitingAccept", "AwaitingDisconnectAck"}
+    /\ state \in {"AwaitingAck", "Connected", "AwaitingAccept", "AwaitingDisconnectAck"}
     /\ Tick
     /\ Close
     /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks, naked,

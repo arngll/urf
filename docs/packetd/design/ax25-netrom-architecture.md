@@ -2712,7 +2712,11 @@ indications), and the router owns the timers.  Model:
   disconnect and `Peer` otherwise (ukza-831.55).  While our connect
   request is out the far end has named no pair, so a reset naming
   ours, which the request named, closes it, as Linux finds a reset by
-  its own pair.  A disconnect acknowledgment, or a connect
+  its own pair.  A disconnect request that names it closes it too: the
+  far end answered our request and has hung up since, and its connect
+  acknowledgment was lost.  A disconnect acknowledgment must name the
+  far end's pair, which that lost frame carried, so the answer is a
+  reset naming ours, by which the far end finds its circuit.  A disconnect acknowledgment, or a connect
   acknowledgment with choke, on a circuit already made ends it the
   same way, as Linux and LinBPQ have it (ukza-831.96.58).
 - **Window.**  V(S), V(A), V(R) mod 256 under a `Window` of 1 to 127,

@@ -795,6 +795,10 @@ impl Circuit {
                 Self::send_disconnect_ack(&mut effects, remote);
                 self.end(&mut effects);
             }
+            (State::AwaitingAck { .. }, Opcode::DisconnectRequest) => {
+                effects.send(reset(self.local), Bytes::new());
+                self.end(&mut effects);
+            }
             (
                 State::Connected { .. } | State::AwaitingDisconnectAck { .. },
                 Opcode::DisconnectAck,
