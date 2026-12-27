@@ -1108,6 +1108,17 @@ fn an_obsolescence_init_of_zero_is_refused() {
 }
 
 #[test]
+fn the_example_in_the_architecture_document_is_a_configuration() {
+    let document = include_str!("../../../docs/packetd/design/ax25-netrom-architecture.md");
+    let section = document.split("\n#### `config`\n").nth(1).unwrap();
+    let example = section.split("```kdl\n").nth(1).and_then(|r| r.split("```").next()).unwrap();
+    let config = Config::parse(example).unwrap();
+    let ports: Vec<_> =
+        config.ports.values().map(|port| (port.number.get(), port.name.to_string())).collect();
+    assert_eq!(ports, [(3, "axip".to_owned()), (2, "uhf".to_owned()), (1, "vhf".to_owned())]);
+}
+
+#[test]
 fn error_max_frame_size_zero() {
     let err = Config::parse(&config_with_ax25("max-frame-size 0")).unwrap_err();
     assert_eq!(
