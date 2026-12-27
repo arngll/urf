@@ -11,7 +11,9 @@ use crate::port;
 pub(crate) enum Carries {
     #[default]
     OnePid,
-    RoseUser,
+    RoseUser {
+        link_resets: bool,
+    },
     Digipeated,
     Station(Unlisted),
 }
@@ -35,11 +37,15 @@ impl Carries {
         !matches!(self, Self::OnePid)
     }
 
+    pub(crate) fn resets_at_a_gap(&self) -> bool {
+        matches!(self, Self::RoseUser { link_resets: true })
+    }
+
     pub(crate) fn check(&self, pid: Pid) -> Result<(), NotCarried> {
         match self {
             Self::OnePid => Err(NotCarried::OnePid),
             _ if pid == Pid::NoLayer3 => Ok(()),
-            Self::RoseUser => Ok(()),
+            Self::RoseUser { .. } => Ok(()),
             Self::Digipeated if pid == Pid::SegmentationFragment => Err(NotCarried::Providers),
             Self::Digipeated => Ok(()),
             Self::Station(unlisted) => unlisted.check(pid),

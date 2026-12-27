@@ -4624,8 +4624,9 @@ over, 60 to 600 seconds and 120 when unset, Linux's `link_fail_timeout` bounds a
 `#true` when unset; `user-port`, the port a call for this switch
 that no listener takes is put through to its user on (W2VY's
 USERPORT), none when unset, when such a call is refused as before; and
-`user-link-resets`, whether a reset of a user's call starts the user's
-AX.25 link over, `#true` when unset.
+`user-link-resets`, whether a reset of a user's call, or the loss of
+something the user sent, starts the user's AX.25 link over, `#true` when
+unset.
 
 A node that refuses a call says where it failed.  A CLEAR REQUEST it
 sends for a call it cannot take -- facilities it cannot read, an
@@ -4788,24 +4789,39 @@ told whenever an error recovery may have lost data (4.6.1), and to the
 far end of the call the user's link is part of the call.  So when the
 user's TNC starts its link over with a SABM(E), the call is reset with
 the cause DTE originated, which is what a reset by the user is.  When the
-link starts over after an FRMR, or loses a unit it could not put
-together, the call is reset with the cause Remote Procedure Error.  The
-diagnostic is 0, no additional information, in each case.  The other
-way, a reset of the call starts the user's link over.  A link has no
-other way to say that data was lost: a line of text would be taken for
-the far user's, and a disconnect would end a call that goes on.  The
-user's TNC discards what it had not sent, and tells its user what it
+link starts over after an FRMR, the call is reset with the cause Remote
+Procedure Error.  The diagnostic is 0, no additional information, in each
+case.  The other way, a reset of the call starts the user's link over.  A
+link has no other way to say that data was lost: a line of text would be
+taken for the far user's, and a disconnect would end a call that goes on.
+The user's TNC discards what it had not sent, and tells its user what it
 tells of any link that is reset.
+
+A user's link may also lose a unit without starting over: segments, or a
+compressed batch, that do not make a whole.  To reset only the call then
+would drop what the far end had on its way without a word to the user, and
+to ask the link to start over after the call was reset would lose more of
+what the user sent, behind the one reset that the far end was told of.  So
+the link thread that finds the gap starts the link over there and then,
+before anything from behind the gap is read, and says so once, as it does
+after an FRMR; the splice sees a link that started over and nothing else.
+The start is an event of its own, after the frame that showed the gap has
+been handled (`LinkThread::drain_to_session`).  The switch marks a user's
+end of a link for this (`Carries::RoseUser`); any other client is told of
+the loss, and its link goes on.  A link that is ending, or that the peer
+starts over, is not started over for a gap found in what it still held:
+the loss is told, and then the end or the reset.
 
 With `user-link-resets #false` in the `rose` block, a reset of the call
 is not passed to the user's link.  Linux tells a program nothing of a
 reset (linux-ax25-errata.md, R17), and a station that wants its users to
 see what they saw through a Linux node sets it.  The user then reads on
 past the gap and is told of no loss; packetd logs the reset at debug.  A
-user's link that starts over or loses data resets the call whatever the
-setting.  It is a setting of the switch and not of a neighbor or a
-prefix, because a user is any station that names the switch as a
-digipeater, and has no entry in the configuration.
+user's link that starts over or loses data still resets the call, but a
+link that loses data is not started over for it.  It is a setting of the
+switch and not of a neighbor or a prefix, because a user is any station
+that names the switch as a digipeater, and has no entry in the
+configuration.
 
 The splice asks each side with the same request (`Request::Reset`), and
 the request goes in order behind what was said before it.  A user's link

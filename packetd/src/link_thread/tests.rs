@@ -2382,7 +2382,7 @@ fn sabme() -> ControlField {
 
 #[test]
 fn a_rose_users_link_that_loses_a_unit_starts_over_and_says_so_once() {
-    let mut peer = peer_of_a_rose_user(Carries::RoseUser);
+    let mut peer = peer_of_a_rose_user(Carries::RoseUser { link_resets: true });
     held_in_the_window(&mut peer, &cut_off_by_text());
     peer.lt.drain_to_session();
     assert_eq!(controls(&peer.port_rx), vec![sabme()]);
@@ -2400,7 +2400,7 @@ fn a_rose_users_link_that_loses_a_unit_starts_over_and_says_so_once() {
 
 #[test]
 fn a_unit_a_rose_user_lost_on_a_link_that_ends_is_told_before_the_end() {
-    let mut peer = peer_of_a_rose_user(Carries::RoseUser);
+    let mut peer = peer_of_a_rose_user(Carries::RoseUser { link_resets: true });
     held_in_the_window(&mut peer, &cut_off_by_text());
     deliver(&mut peer.lt, &peer.frame_tx, &disc_frame());
     let text = |data| Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(data) };
@@ -2414,8 +2414,19 @@ fn a_unit_a_rose_user_lost_on_a_link_that_ends_is_told_before_the_end() {
 }
 
 #[test]
+fn a_rose_users_link_is_left_alone_at_a_loss_with_user_link_resets_off() {
+    let mut peer = peer_of_a_rose_user(Carries::RoseUser { link_resets: false });
+    held_in_the_window(&mut peer, &cut_off_by_text()[..2]);
+    peer.lt.drain_to_session();
+    assert_eq!(controls(&peer.port_rx), vec![]);
+    let after = Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"after") };
+    let told = vec![Received::Lost(session::Loss::Reassembly), after];
+    assert_eq!(rest(&mut peer.session), told);
+}
+
+#[test]
 fn a_rose_users_link_that_is_being_let_go_does_not_start_over_at_a_loss() {
-    let mut peer = peer_of_a_rose_user(Carries::RoseUser);
+    let mut peer = peer_of_a_rose_user(Carries::RoseUser { link_resets: true });
     peer.session.send(Pid::NoLayer3, Bytes::from_static(b"goodbye")).unwrap();
     peer.session.disconnect().unwrap();
     peer.lt.process_requests();

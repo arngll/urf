@@ -141,7 +141,9 @@ UserWrites ==
     /\ toCall' = Append(toCall, userWrote + 1)
     /\ UNCHANGED <<link, call, wasUp, told, farWrote, toUser, farGot, userGot, resets>>
 
-\* The user starts its link over, or an FRMR does, and the user knows.
+\* The user starts its link over, or an FRMR does, or the link thread does
+\* when what the user sent does not make a whole, and the user knows.  What
+\* was behind the gap is dropped with the piece that is lost.
 LinkResets ==
     /\ link = "up"
     /\ resets < Resets

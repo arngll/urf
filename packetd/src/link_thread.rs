@@ -260,6 +260,12 @@ impl Writer {
     }
 }
 
+enum Took {
+    Frame,
+    Nothing,
+    GapToStartOverAt,
+}
+
 struct Written {
     by: Writer,
     user: Number,
@@ -1114,6 +1120,10 @@ impl LinkThread {
         if let Some(user) = self.users.get_mut(&by) {
             user.asked_for_reset = true;
         }
+        self.start_over();
+    }
+
+    fn start_over(&mut self) {
         self.handle_event(Event::ConnectRequest);
         self.segments.reset();
         self.compression.reset();
@@ -1565,7 +1575,22 @@ impl LinkThread {
     /// window, and the peer hears RNR; nothing is lost.  A PID nobody
     /// consumes is dropped and counted.
     fn drain_to_session(&mut self) {
-        while self.flush_pending() && self.take_one() {}
+        while self.flush_pending() {
+            match self.take_one() {
+                Took::Frame => {}
+                Took::Nothing => return,
+                Took::GapToStartOverAt => return self.start_over_at_a_gap(),
+            }
+        }
+    }
+
+    fn start_over_at_a_gap(&mut self) {
+        info!(
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+            "a unit of a ROSE user's was lost; the link starts over"
+        );
+        while self.link.take_rx_data(&self.ctx).is_some() {}
+        self.start_over();
     }
 
     /// Deliver what an earlier drain could not: a frame a full tap
@@ -1637,13 +1662,13 @@ impl LinkThread {
     }
 
     /// Take the next frame out of the receive window and hand it to
-    /// whoever consumes its PID.  False when the window is empty or
+    /// whoever consumes its PID.  Nothing when the window is empty or
     /// its head must wait for room.
-    fn take_one(&mut self) -> bool {
+    fn take_one(&mut self) -> Took {
         let Some(head) =
             self.link.connected().and_then(protocol::ax25::state::Connected::next_rx_pid)
         else {
-            return false;
+            return Took::Nothing;
         };
         // Text is taken only when the session has room for it.
         // On a link the router uses, text nobody serves is taken
@@ -1654,25 +1679,37 @@ impl LinkThread {
             Some(Writer::Client(_)) | None => true,
         };
         if !has_room {
-            return false;
+            return Took::Nothing;
         }
         // In recovery too: that is about the peer answering our
         // poll, and what it sent before is delivered as the model
         // has it (SessionConsumes in TimerRecovery).
         let Some((pid, data, effects)) = self.link.take_rx_data(&self.ctx) else {
-            return false;
+            return Took::Nothing;
         };
         // The drain may have cleared the busy condition, in which
         // case these effects hold the RR that says so.
         self.process_effects(effects);
-        let Some((pid, data)) = self.readable(pid, data) else {
-            return true;
+        let mut lost = Vec::new();
+        let read = self.readable(pid, data, &mut lost);
+        if !lost.is_empty() && self.starts_over_at_a_gap() {
+            return Took::GapToStartOverAt;
+        }
+        lost.into_iter().for_each(|loss| self.text_is_lost(loss));
+        let Some((pid, data)) = read else {
+            return Took::Frame;
         };
         if let Some(Writer::Client(_)) | None = self.taker(pid) {
             self.heard_for_a_peer();
             self.ring_if_new(pid);
         }
-        self.deliver(pid, data)
+        if self.deliver(pid, data) { Took::Frame } else { Took::Nothing }
+    }
+
+    fn starts_over_at_a_gap(&self) -> bool {
+        self.users
+            .get(&Writer::Text)
+            .is_some_and(|text| text.end.carries().resets_at_a_gap() && !text.asked_to_leave())
     }
 
     fn deliver(&mut self, pid: Pid, data: Bytes) -> bool {
@@ -1780,15 +1817,25 @@ impl LinkThread {
     ///
     /// Segments are put back together, then what was agreed compressed
     /// is decompressed; a piece of either is not delivered.  What does
-    /// not fit what came before is discarded and the session is told
-    /// it was lost; the frame that cut a unit off is then read as it
+    /// not fit what came before is discarded and its loss is added to
+    /// `lost`; the frame that cut a unit off is then read as it
     /// would have been (AX.25 2.2 C6.3.2).
-    fn readable(&mut self, pid: Pid, data: Bytes) -> Option<(Pid, Bytes)> {
-        let (pid, data) = self.reassembled_where_segmenting(pid, data)?;
-        self.decompressed(pid, data)
+    fn readable(
+        &mut self,
+        pid: Pid,
+        data: Bytes,
+        lost: &mut Vec<session::Loss>,
+    ) -> Option<(Pid, Bytes)> {
+        let (pid, data) = self.reassembled_where_segmenting(pid, data, lost)?;
+        self.decompressed(pid, data, lost)
     }
 
-    fn reassembled_where_segmenting(&mut self, pid: Pid, data: Bytes) -> Option<(Pid, Bytes)> {
+    fn reassembled_where_segmenting(
+        &mut self,
+        pid: Pid,
+        data: Bytes,
+        lost: &mut Vec<session::Loss>,
+    ) -> Option<(Pid, Bytes)> {
         if !self.reassembles {
             if pid == Pid::SegmentationFragment && self.taker(pid) != Some(Writer::Text) {
                 warn!(
@@ -1800,23 +1847,30 @@ impl LinkThread {
             }
             return Some((pid, data));
         }
-        self.reassembled(pid, data)
+        self.reassembled(pid, data, lost)
     }
 
     /// A frame with its segments put back together, or `None` while
     /// a unit is being put together or when the frame was lost.
-    fn reassembled(&mut self, pid: Pid, data: Bytes) -> Option<(Pid, Bytes)> {
+    fn reassembled(
+        &mut self,
+        pid: Pid,
+        data: Bytes,
+        lost: &mut Vec<session::Loss>,
+    ) -> Option<(Pid, Bytes)> {
         match self.segments.reassemble_inbound(pid, data) {
             ReassembleResult::Data(pid, data) | ReassembleResult::Reassembled(pid, data) => {
                 Some((pid, data))
             }
             ReassembleResult::Accumulating => None,
             ReassembleResult::Error(e) => {
-                self.lose(session::Loss::Reassembly, &e);
+                self.warn_of_a_loss(&e);
+                lost.push(session::Loss::Reassembly);
                 None
             }
-            ReassembleResult::Abandoned { lost, then } => {
-                self.lose(session::Loss::Reassembly, &lost);
+            ReassembleResult::Abandoned { lost: error, then } => {
+                self.warn_of_a_loss(&error);
+                lost.push(session::Loss::Reassembly);
                 then
             }
         }
@@ -1824,30 +1878,34 @@ impl LinkThread {
 
     /// A frame decompressed if it closes a compressed batch, or
     /// `None` while a batch is being put together or when it was lost.
-    fn decompressed(&mut self, pid: Pid, data: Bytes) -> Option<(Pid, Bytes)> {
+    fn decompressed(
+        &mut self,
+        pid: Pid,
+        data: Bytes,
+        lost: &mut Vec<session::Loss>,
+    ) -> Option<(Pid, Bytes)> {
         match self.compression.decompress_inbound(pid, data) {
             DecompressResult::Data(data) => Some((pid, data)),
             DecompressResult::Decompressed(pid, data) => Some((pid, data)),
             DecompressResult::Accumulating => None,
             DecompressResult::Error(e) => {
-                self.lose(loss_of(&e), &e);
+                self.warn_of_a_loss(&e);
+                lost.push(loss_of(&e));
                 None
             }
-            DecompressResult::Abandoned { lost, then } => {
-                self.lose(loss_of(&lost), &lost);
+            DecompressResult::Abandoned { lost: error, then } => {
+                self.warn_of_a_loss(&error);
+                lost.push(loss_of(&error));
                 Some((pid, then))
             }
         }
     }
 
-    /// Tell the session that what the peer sent was lost, and why.
-    fn lose(&mut self, loss: session::Loss, error: &dyn std::fmt::Display) {
+    fn warn_of_a_loss(&self, error: &dyn std::fmt::Display) {
         warn!(
             port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-            %error, "what the peer sent cannot be read; the session is told it is lost"
+            %error, "what the peer sent cannot be read and is lost"
         );
-        self.text_is_lost(loss);
-        self.flush_user(Writer::Text);
     }
 
     /// Hand over what the peer sent before the link went.
@@ -1858,7 +1916,10 @@ impl LinkThread {
     /// session has no room for waits for it as any other does, and
     /// the session hears the link is gone after it (ukza-831.100).
     fn deliver_last(&mut self, pid: Pid, data: Bytes) {
-        let Some((pid, data)) = self.readable(pid, data) else {
+        let mut lost = Vec::new();
+        let read = self.readable(pid, data, &mut lost);
+        lost.into_iter().for_each(|loss| self.text_is_lost(loss));
+        let Some((pid, data)) = read else {
             return;
         };
         self.deliver(pid, data);
@@ -1895,6 +1956,7 @@ impl LinkThread {
         }
     }
 
+    /// Tell the session that what the peer sent was lost, and why.
     fn text_is_lost(&mut self, loss: session::Loss) {
         if let Some(text) = self.users.get_mut(&Writer::Text) {
             text.unread.push_back(session::Received::Lost(loss));

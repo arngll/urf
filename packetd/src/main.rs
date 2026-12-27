@@ -318,7 +318,10 @@ fn switch_over(
             netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
             rose: config.rose.as_ref().map(|_| rose_tap_tx),
         })
-        .with_rose_users(user_access.map(|_| rose_users_tx));
+        .with_rose_users(user_access.map(|access| switch::RoseUsers {
+            links: rose_users_tx,
+            link_resets: access.link_resets,
+        }));
     (switch, mgmt_rx)
 }
 

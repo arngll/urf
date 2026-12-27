@@ -52,7 +52,7 @@ fn a_circuit_through_a_digipeater_carries_every_pid_but_a_segments() {
 
 #[test]
 fn a_circuit_put_through_to_a_user_carries_every_pid() {
-    let carries = Carries::RoseUser;
+    let carries = Carries::RoseUser { link_resets: true };
     assert!(carries.every_pid());
     assert_eq!(checked(&carries, PIDS), [Ok(()); 6]);
 }

@@ -445,6 +445,12 @@ impl Route {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct RoseUsers {
+    pub(crate) links: Sender<UserLink>,
+    pub(crate) link_resets: bool,
+}
+
 /// A user's link a ROSE switch answered as its far end, for the ROSE
 /// thread: where it is, the call the user asks for, the digipeaters
 /// between the user and this node in the order the user's frames
@@ -870,7 +876,7 @@ struct Shared {
     taps: Taps,
     /// Where the links of users calling a ROSE address through this
     /// node go, when it is a ROSE switch taking them.
-    rose_users: Option<Sender<UserLink>>,
+    rose_users: Option<RoseUsers>,
     /// Who is watching frames pass and stations heard.
     monitor: crate::monitor::Subscribers,
     /// Who is waiting for an ARNGLL acknowledgment.
@@ -955,7 +961,7 @@ impl Handle {
 
     /// Where users' links to a ROSE address through this node go: the
     /// ROSE thread, which places their calls.  Set before any clone.
-    pub(crate) fn with_rose_users(mut self, users: Option<Sender<UserLink>>) -> Self {
+    pub(crate) fn with_rose_users(mut self, users: Option<RoseUsers>) -> Self {
         Arc::make_mut(&mut self.shared).rose_users = users;
         self
     }
@@ -1571,7 +1577,7 @@ impl Handle {
         let key = heard.key;
         let user = UserLink { key, access, digis, session };
         let taken =
-            self.shared.rose_users.as_ref().is_some_and(|users| users.try_send(user).is_ok());
+            self.shared.rose_users.as_ref().is_some_and(|users| users.links.try_send(user).is_ok());
         if !taken {
             warn!(port = %heard.key.port, remote = %key.remote, local = %key.local,
                 "ROSE is not taking users' links; refusing");
@@ -1579,7 +1585,7 @@ impl Handle {
             return;
         }
         let origin = Origin { route: route.clone(), opened: Opened::Access };
-        let served = Served::Session(attachment.carrying(Carries::RoseUser), None);
+        let served = Served::Session(attachment.carrying(self.a_rose_user()), None);
         if let Some(heard) = self.open_inbound(heard, origin, served, &Settings::default()) {
             self.refuse_along(heard, route);
         }
@@ -2198,8 +2204,13 @@ impl Handle {
         route: Route,
     ) -> Result<session::Session, CallRefused> {
         let key = LinkKey { port, remote, local };
-        let serve = serving(Carries::RoseUser, None);
+        let serve = serving(self.a_rose_user(), None);
         self.place_on(key, route, None, |params| params, serve, IfLinked::Ride)
+    }
+
+    fn a_rose_user(&self) -> Carries {
+        let users = self.shared.rose_users.as_ref();
+        Carries::RoseUser { link_resets: users.is_none_or(|users| users.link_resets) }
     }
 
     pub(crate) fn every_pid_of(&self, key: &LinkKey) -> Carries {
