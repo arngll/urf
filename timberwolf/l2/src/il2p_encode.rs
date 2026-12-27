@@ -35,7 +35,7 @@ fn rs_block(data: &[u8], check_symbols: usize) -> Vec<u8> {
     let mut rs_input = vec![0u8; 255 - check_symbols];
     let pad = rs_input.len() - data.len();
     rs_input[pad..].copy_from_slice(&block);
-    block.extend(RsCodec::new(check_symbols, 0, 1).encode(&rs_input));
+    block.extend(RsCodec::new(check_symbols, 0).encode(&rs_input));
     block
 }
 
@@ -93,7 +93,7 @@ mod tests {
         let payload = vec![0xAA; 100];
         let encoded = il2p_encode(&payload, TrailingCrc::Absent, FecLevelBit::Clear).unwrap();
 
-        let header_rs = RsCodec::new(HEADER_NROOTS, 0, 1);
+        let header_rs = RsCodec::new(HEADER_NROOTS, 0);
         let mut block255 = [0u8; 255];
         let pad = 255 - HEADER_WIRE_BYTES;
         block255[pad..].copy_from_slice(&encoded[3..3 + HEADER_WIRE_BYTES]);

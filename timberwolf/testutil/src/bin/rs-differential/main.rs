@@ -98,7 +98,7 @@ impl Sampler {
         let mut trial = Trial { code, fill, received: [0; 255] };
         let start = trial.first_sent();
         self.0.fill_bytes(&mut trial.received[start..start + data]);
-        let parity = RsCodec::new(code.parity, code.first_root, 1).encode(&trial.received[..k]);
+        let parity = RsCodec::new(code.parity, code.first_root).encode(&trial.received[..k]);
         trial.received[k..].copy_from_slice(&parity);
         let mut sent: Vec<usize> = (0..255).filter(|p| !trial.fill.contains(p)).collect();
         for chosen in 0..errors {
@@ -119,7 +119,7 @@ impl Trial<'_> {
 
     fn timberwolf(&self) -> Outcome {
         let mut block = self.received;
-        let rs = RsCodec::new(self.code.parity, self.code.first_root, 1);
+        let rs = RsCodec::new(self.code.parity, self.code.first_root);
         let corrected = rs.decode(&mut block, self.fill.clone()).ok()?;
         Some((corrected, block[self.first_sent()..].to_vec()))
     }

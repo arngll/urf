@@ -4,9 +4,8 @@
 //! The field arithmetic comes from `gf256`, with the primitive polynomial
 //! 0x11d.  The encoder is systematic, and the decoder uses the
 //! Berlekamp-Massey and Forney algorithms.  The first consecutive root
-//! (first_root) and the step between roots (root_step) are configurable:
-//! FX.25 uses first_root=1, root_step=1, and IL2P uses first_root=0,
-//! root_step=1.
+//! (first_root) is configurable: FX.25 uses first_root=1, and IL2P uses
+//! first_root=0.
 //!
 //! Design: [RS correction boundary](/docs/timberwolf/design/rs-boundary.md)
 
@@ -23,44 +22,36 @@ pub struct RsCodec {
     generator_polynomial: Vec<gf256>,
     /// First consecutive root index.
     first_root: u8,
-    /// Step between consecutive roots.
-    root_step: u8,
 }
 
 impl RsCodec {
     /// Create an RS(255, 255-check_symbols) codec.
     ///
     /// Generator polynomial has roots at alpha^(first_root),
-    /// alpha^(first_root+root_step), ...,
-    /// alpha^(first_root + (check_symbols-1)*root_step).
-    pub fn new(check_symbols: usize, first_root: u8, root_step: u8) -> Self {
+    /// alpha^(first_root+1), ...,
+    /// alpha^(first_root + check_symbols-1).
+    pub fn new(check_symbols: usize, first_root: u8) -> Self {
         assert!(check_symbols > 0 && check_symbols < 255);
-        let generator_polynomial =
-            Self::build_generator_polynomial(check_symbols, first_root, root_step);
-        Self { check_symbols, generator_polynomial, first_root, root_step }
+        let generator_polynomial = Self::build_generator_polynomial(check_symbols, first_root);
+        Self { check_symbols, generator_polynomial, first_root }
     }
 
-    /// Create the codec that FX.25 uses: first_root=1, root_step=1.
+    /// Create the codec that FX.25 uses: first_root=1.
     pub fn fx25(check_symbols: usize) -> Self {
-        Self::new(check_symbols, 1, 1)
+        Self::new(check_symbols, 1)
     }
 
     /// Build the generator polynomial.
     ///
     /// G(x) = prod_{i=0}^{check_symbols-1}
-    ///            (x - alpha^(first_root + i*root_step))
-    fn build_generator_polynomial(
-        check_symbols: usize,
-        first_root: u8,
-        root_step: u8,
-    ) -> Vec<gf256> {
+    ///            (x - alpha^(first_root + i))
+    fn build_generator_polynomial(check_symbols: usize, first_root: u8) -> Vec<gf256> {
         let mut g = vec![gf256::new(0); check_symbols + 1];
         g[0] = gf256::new(1);
 
         for i in 0..check_symbols {
-            // Multiply g by (x - alpha^(first_root + i*root_step)).
-            let root =
-                gf256::GENERATOR.pow(first_root.wrapping_add((i as u8).wrapping_mul(root_step)));
+            // Multiply g by (x - alpha^(first_root + i)).
+            let root = gf256::GENERATOR.pow(first_root.wrapping_add(i as u8));
 
             // Shift up and add.
             for j in (1..=i + 1).rev() {
@@ -256,8 +247,7 @@ impl RsCodec {
     fn syndromes(&self, block: &[u8]) -> Vec<gf256> {
         (0..self.check_symbols)
             .map(|i| {
-                let root = gf256::GENERATOR
-                    .pow(self.first_root.wrapping_add((i as u8).wrapping_mul(self.root_step)));
+                let root = gf256::GENERATOR.pow(self.first_root.wrapping_add(i as u8));
                 block.iter().fold(gf256::new(0), |s, &byte| s * root + gf256::new(byte))
             })
             .collect()

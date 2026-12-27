@@ -25,7 +25,7 @@ fuzz_target!(|data: &[u8]| {
     } else {
         let roots = IL2P_ROOTS[usize::from(selector / 2) % IL2P_ROOTS.len()];
         let sent = roots + 1 + usize::from(*length) % (255 - roots);
-        (RsCodec::new(roots, 0, 1), 0..255 - sent)
+        (RsCodec::new(roots, 0), 0..255 - sent)
     };
     let mut codeword = [0u8; 255];
     for (symbol, &byte) in codeword

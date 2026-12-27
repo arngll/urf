@@ -16,7 +16,7 @@
 //! The decoder watches the bit stream for the sync word with a 24-bit shift
 //! register, and accepts a Hamming distance of 1, or of 2 if there is a
 //! trailing CRC. The RS codes of the header and of the payload blocks both
-//! have first_root=0 and root_step=1. The header has check_symbols=2 and
+//! have first_root=0. The header has check_symbols=2 and
 //! each payload block has check_symbols=16.
 //!
 //! Design: [IL2P wire decoding](/docs/timberwolf/design/il2p-wire.md)
@@ -362,7 +362,7 @@ fn reassemble(
     header_rs_corrections: usize,
     crc: TrailingCrc,
 ) -> Result<Il2pFrame, Il2pError> {
-    let rs = RsCodec::new(PAYLOAD_NROOTS, 0, 1);
+    let rs = RsCodec::new(PAYLOAD_NROOTS, 0);
     let mut packet = header.prefix();
     let mut rs_corrections = header_rs_corrections;
     let mut blocks = wire;
@@ -536,7 +536,7 @@ fn process_header(
 
 fn headers(received: &Received, crc: TrailingCrc) -> Result<Vec<(usize, HeaderInfo)>, Il2pError> {
     let wire = &received.wire;
-    let rs = RsCodec::new(HEADER_NROOTS, 0, 1);
+    let rs = RsCodec::new(HEADER_NROOTS, 0);
     let plain = correct_header(&rs, wire)
         .ok_or(Il2pError::HeaderRsFailed)
         .and_then(|(corrections, data)| Ok((corrections, header::parse(&data, crc)?)));
