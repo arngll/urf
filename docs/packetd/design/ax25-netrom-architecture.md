@@ -1044,28 +1044,19 @@ thought up was ignored, so the link polled a station that had none
 with us.  Both bring the link down now (`on_disconnect_request` from
 recovery too, `Connected::on_peer_dm`, the SDL's error E).
 
-What the session is told of that DM depends on whether this end is owed
-anything (`Connected::peer_let_go`).  The usual way to come by one is
-that the far end hung up and its DISC was lost: it is waiting for the UA
-when this end polls, and it answers the poll with DM and F set.  Where
-the far end has acknowledged every frame this end sent, the session is
-told so by a reason of its own, `DmAllAcknowledged`, and packetd's own
-clients take the call to have ended as its caller ended it, as they do
-at a DISC.  With a frame still unacknowledged this end cannot know that
-the frame arrived, and the session is told of a reset.  The session is
-told of a reset as well when the link thread still holds something it
-wrote that the send window had not taken, because the far end was busy
-or the window was full: that never went out at all.  A DM says nothing
-of what the far end had left to send, and neither does a DISC.
+What the session is told of that DM is `NoLink`: the far end has no link
+with this station.  The usual way to come by one is that the far end hung
+up and its DISC was lost: it is waiting for the UA when this end polls,
+and it answers the poll with DM and F set.  A DM says nothing of what the
+far end had left to send, and neither does a DISC.
 
 A DISC from the far end discards what this end had sent and it had not
-acknowledged.  A circuit that had not asked to disconnect is told that
-the far end did, whatever was owed.  A circuit that had asked is waiting
-to learn whether the far end took what it wrote, so it is told
-`Unacknowledged` if any of its writes was unacknowledged, unsent, or
-still in its queue, and `Normal` if none was (urf-knn.68.493).  Each
-circuit on the link is answered for its own writes.  NET/ROM has the
-same rule, and both take it from `session::Attachment::hung_up_on`.
+acknowledged, and so does a DM.  The machine does not say whether that was
+anything.  The link carries the writes of several users, some of a user's
+writes may not have gone out, and others may not have reached the link
+thread, so only the user can say what it is still owed.  It works that out
+from the count of its writes that the link thread reports as acknowledged
+(see The end of a circuit, below).
 
 Because the retry count starts over only when everything is
 acknowledged, a link can be given up on although nothing was lost.  A
@@ -2698,7 +2689,7 @@ indications), and the router owns the timers.  Model:
   far end's request waits on the session's `accept` or `refuse`),
   Connected, AwaitingDisconnectAck, Closed.  The circuit is gone
   exactly when `Indication::Closed` has been given, with why:
-  `Refused`, `Peer`, `Unacknowledged`, `Reset`, `Local`, `Timeout`, `Idle`, `CutOff`.  A
+  `Refused`, `Peer`, `Reset`, `Local`, `Timeout`, `Idle`, `CutOff`.  A
   retransmitted connect request gets its acknowledgment again.  A connect request that names
   a circuit we hold and is not a repeat comes from a node that has
   forgotten that circuit, most often because it restarted and numbers
@@ -2728,8 +2719,7 @@ indications), and the router owns the timers.  Model:
   reset naming its pair in the index and id bytes and, as LinBPQ has
   it, the sequence bytes; a reset from a circuit's far node naming
   its far pair either way closes it, `Local` if ours was asking to
-  disconnect and otherwise `Peer`, or `Unacknowledged` if the far end had
-not acknowledged all that the session wrote (ukza-831.55).  While our connect
+  disconnect and otherwise `Peer` (ukza-831.55).  While our connect
   request is out the far end has named no pair, so a reset naming
   ours, which the request named, closes it, as Linux finds a reset by
   its own pair.  A disconnect request that names it closes it too: the
@@ -4143,15 +4133,11 @@ unchokes it.  The link beneath a circuit is named to its session by a
 links to several of the station's addresses and each may be in a mode of
 its own; ROSE names the link beneath a call the same way.  A session
 that lets go brings its circuit down.  `Closed` ends the session with
-why: `Timeout`, `Idle` and `Reset` as such, `CutOff` as `LinkFailure`, the
-rest as `Normal`, except while packetd is stopping (see Shutdown, below).
-A session that has asked to disconnect, and whose circuit the far end
-ends before it has acknowledged all of the session's data, hears
-`Unacknowledged` by the rule an AX.25 link follows at a DISC, and the
-client is told `DISCONNECTED`.  So `SHUTDOWN` says that the far end
-acknowledged everything, whichever end hung up first
-(urf-knn.68.464).  The router takes a
-circuit's session's writes only while the circuit has fewer than 8
+why: `Timeout`, `Idle`, `Reset` and `Local` as such, `CutOff` as
+`LinkFailure`, and `Peer` and `Refused` as `Normal`, except while packetd
+is stopping (see Shutdown, below).  A write counts as acknowledged when the
+far end has acknowledged the last frame it was split into.  The router
+takes a circuit's session's writes only while the circuit has fewer than 8
 pieces waiting for its window.
 
 **NODES.**  Two seconds after start and every `broadcast-interval`
@@ -5772,22 +5758,21 @@ that serves all their neighbors, and when a user's link is spliced to a
 ROSE call, the ROSE thread is also the one that takes requests from the
 call's queue, so if it waited for a place there it would wait forever.
 
-`Closed` says which way the link went where the far end can tell them
-apart: `Normal` for its DISC, or for a call it refused with DM;
-`Unacknowledged` for its DISC or DISCONNECT REQUEST when the session had
-asked to disconnect and was still owed an acknowledgment;
-`DmAllAcknowledged` for a DM on a link that was up with everything the
-session wrote sent and acknowledged; `Reset` for a DM with something
-unacknowledged or not yet sent, a SABME this end does not speak, or a
-NET/ROM reset of a circuit that was up; `FrameReject` for an FRMR the
-link was given up on; `Timeout` for N2 tries unanswered; and `Idle` for
-a link, circuit or call taken down for being idle, however the far end
-then answers.  On a ROSE call `Cleared` carries the cause and diagnostic,
-whether the CLEAR REQUEST was this end's, as it is when the session
-hangs up or when a far end that ignores RNR is cleared for congestion,
-and where the call failed when the far end's facilities say so.  `Reset`,
-on a link that carries on, tells the peer's SABM(E) apart from an FRMR
-that this end recovered from by asking for the link again.
+`Closed` says which way the link went and who ended it.  `Normal` is the
+far end's DISC or DISCONNECT REQUEST, or a call it refused with DM, and
+`Local` is a disconnect of this end's that has finished.  `NoLink` is a DM
+on a link that was up.  `Reset` is a SABME this end does not speak or a
+NET/ROM reset of a circuit that was up; `FrameReject` is an FRMR the link
+was given up on; `Timeout` is N2 tries unanswered; and `Idle` is a link,
+circuit or call taken down for being idle, however the far end then
+answers.  `LinkFailure` is the loss of the port or of the link beneath, and
+of a link disconnected because its modem came back without it
+(urf-knn.68.515).  On a ROSE call `Cleared` carries the cause and
+diagnostic, whether the CLEAR REQUEST was this end's, as it is when the
+session hangs up or when a far end that ignores RNR is cleared for
+congestion, and where the call failed when the far end's facilities say so.
+On a link that carries on, `Reset` tells the peer's SABM(E) apart from an
+FRMR that this end recovered from by asking for the link again.
 
 **A session hears how its call is going.**  Before `Connected`, a link,
 a circuit or a ROSE call tells its session what happens on the way, as
@@ -6375,10 +6360,8 @@ under a ROSE call or under its own session, is still told as a link failure
 The protocols' machines know nothing of this.  It is applied where what a
 machine says becomes the reason a session is told: `Rose::call_closed`, the
 router's handling of `Indication::Closed`, and `LinkThread::ended_here`.
-They are three places because a session is told `Normal` both of a
-disconnect of ours and of one of the far end's, so past that point the two
-cannot be told apart, and before it each protocol says why it ended in its
-own terms.  NET/ROM and ROSE each have a `Closed`, and the AX.25 machine has
+They are three places because each protocol says why it ended in its own
+terms.  NET/ROM and ROSE each have a `Closed`, and the AX.25 machine has
 none: its indications say how a link ended, and the link thread itself ends
 a circuit whose link stays up.
 
@@ -7395,7 +7378,48 @@ client is told when its circuit ends (urf-knn.68.496).  Its commentary
 lists the events beneath the circuit and the properties, which are taken
 from [packet-api.md](packet-api.md).  It covers a text circuit, a circuit
 under a PID of its own and a network layer on one AX.25 link, a NET/ROM
-circuit, and a call over the loopback.
+circuit, and a call over the loopback.  The code that it specifies is
+described next.
+
+#### The end of a circuit
+
+The cause a client is told depends on three things: what happened, whether
+the client had asked to disconnect, and whether the far end still owed it
+an acknowledgment.  The first is `session::Closed`, which the link thread,
+the router, the ROSE thread or the loopback gives.  The other two belong to
+the client, and the task that serves its circuit knows them
+(`api::circuit::Task`).  `rings::Ended` holds the three, and
+`Ended::cause` is the one place where they become a cause.  Each protocol
+only names the result as its own messages do (`Rings::ended`)
+(urf-knn.68.499).
+
+A write may wait in the circuit's task, in the session's queue, in the
+link's or the circuit's queue, or on the air, and nothing below the task
+sees all four.  So no layer is asked whether its queue is empty.  The task
+counts the writes it has accepted, and the link thread, the router and the
+loopback report how many of them the far end has acknowledged
+(`session::Figures::acknowledged`).  The client is owed something if the
+first number is greater than the second.  A write that is split into
+several frames counts once the last of them is acknowledged, and a write
+that is lost, as when the far end resets the link, never counts.  The
+figures are reported before the end is, so the task has the last count when
+it hears of the end.  On the loopback a write is acknowledged when it is
+passed to the other end.  A ROSE call does not count, since a client is
+told the cause and diagnostic of the clear, and these say nothing of
+acknowledgment.
+
+| What happened | The client had not asked | It had asked, and is owed nothing | It had asked, and is owed something |
+|---|---|---|---|
+| `Normal` | disconnected | shut down | disconnected |
+| `NoLink` | DM, all acknowledged; reset if it is owed something | shut down | reset |
+| `Local` | shut down | shut down | shut down |
+| `Timeout` | timed out | shut down, unacknowledged | shut down, unacknowledged |
+
+`Reset`, `FrameReject` and `Cleared` are told as they are, and a reason of
+packetd's own, such as `LinkFailure`, `Idle` or `DaemonShutdown`, is told as
+that.  NET/ROM has no DM.  The cause is worked out once, when the end is
+first heard of or asked about, and is kept: a client may write, or abort,
+before it has read of the end, and neither changes why the circuit ended.
 
 ### PID Multiplexing and Head-of-Line Blocking
 

@@ -1424,10 +1424,9 @@ impl Router {
                         transport::Closed::Timeout => session::Closed::Timeout,
                         transport::Closed::Idle => session::Closed::Idle,
                         transport::Closed::Reset => session::Closed::Reset,
-                        transport::Closed::Peer => self.hung_up_on(id, false),
-                        transport::Closed::Unacknowledged => self.hung_up_on(id, true),
                         transport::Closed::CutOff => session::Closed::LinkFailure,
-                        transport::Closed::Refused | transport::Closed::Local => {
+                        transport::Closed::Local => session::Closed::Local,
+                        transport::Closed::Refused | transport::Closed::Peer => {
                             session::Closed::Normal
                         }
                     };
@@ -1439,11 +1438,6 @@ impl Router {
         self.settle(id);
     }
 
-    fn hung_up_on(&self, id: CircuitId, unacknowledged: bool) -> session::Closed {
-        let attachment = self.served.get(&id).and_then(Served::attachment);
-        attachment.map_or(session::Closed::Normal, |session| session.hung_up_on(unacknowledged))
-    }
-
     fn report_figures(&mut self, id: CircuitId, effects: &Effects) {
         let Some(served) = self.served.get_mut(&id) else {
             return;
@@ -1452,6 +1446,7 @@ impl Router {
         match self.circuits.get(id) {
             Some(circuit) => {
                 served.report_call(Some(reported_call(circuit, &self.timers)));
+                served.acknowledged(circuit.messages_acknowledged());
                 served.report(circuit.sent_again(), sending(circuit));
             }
             None => served.report_frames(),

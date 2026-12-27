@@ -205,9 +205,6 @@ pub enum Indication {
         /// The peer.
         remote: station::Id,
     },
-    DmAllAcknowledged {
-        remote: station::Id,
-    },
     NoLink {
         remote: station::Id,
     },
@@ -271,7 +268,6 @@ impl Indication {
     pub fn is_terminal(&self) -> bool {
         match self {
             Self::Disconnect { .. }
-            | Self::DmAllAcknowledged { .. }
             | Self::NoLink { .. }
             | Self::DisconnectConfirm
             | Self::ConnectRefused
@@ -2000,21 +1996,13 @@ impl Connected {
     /// there is nobody to send it to.
     pub(crate) fn on_peer_dm(mut self, ctx: &LinkContext) -> (Disconnected, Effects) {
         let mut indications = self.undelivered();
-        indications.push(self.peer_let_go(ctx.remote_id));
+        indications.push(Indication::NoLink { remote: ctx.remote_id });
         let effects = Effects {
             timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
             indications,
             ..Effects::EMPTY
         };
         (Disconnected, effects)
-    }
-
-    fn peer_let_go(&self, remote: station::Id) -> Indication {
-        if self.windows.outstanding() == 0 {
-            Indication::DmAllAcknowledged { remote }
-        } else {
-            Indication::NoLink { remote }
-        }
     }
 
     /// Peer sends DISC — disconnect.

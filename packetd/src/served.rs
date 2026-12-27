@@ -67,6 +67,10 @@ impl Served {
         self.figures.taken += 1;
     }
 
+    pub(crate) fn acknowledged(&mut self, writes: u64) {
+        self.figures.acknowledged = writes;
+    }
+
     pub(crate) fn heard(&mut self, at: Instant) {
         self.figures.frames.hear(at);
     }

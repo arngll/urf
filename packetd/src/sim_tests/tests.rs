@@ -336,7 +336,10 @@ fn counted_as_the_sdl_counts_them_retries_end_a_rose_call_whose_links_delivered_
     let outcome = run(163, plan);
     assert_eq!(outcome.heard[1], (0..40).collect::<Vec<u32>>());
     assert_eq!(outcome.heard[0], (1_000_000..1_000_040).collect::<Vec<u32>>());
-    assert_eq!(outcome.closed, [Some(Cause::Local(Local::PortDown)), Some(Cause::Local(Local::PortDown))]);
+    assert_eq!(
+        outcome.closed,
+        [Some(Cause::Local(Local::PortDown)), Some(Cause::Local(Local::PortDown))]
+    );
 }
 
 /// An I-frame from N7LEM to NJ7P at modulo 128: N(S) 5, N(R) 3, no

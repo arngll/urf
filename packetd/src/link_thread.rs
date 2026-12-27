@@ -49,6 +49,7 @@ struct User {
     end: session::Attachment,
     told_up: bool,
     taken: u64,
+    acknowledged: u64,
     resets: u64,
     paclen: Option<NonZeroU16>,
     polls_without_progress: u8,
@@ -61,6 +62,7 @@ impl User {
             end,
             told_up: false,
             taken: 0,
+            acknowledged: 0,
             resets: 0,
             paclen,
             polls_without_progress: 0,
@@ -355,10 +357,6 @@ impl Held {
     }
 }
 
-fn closed_by_dm_with_nothing_outstanding(unsent: usize) -> session::Closed {
-    if unsent == 0 { session::Closed::DmAllAcknowledged } else { session::Closed::Reset }
-}
-
 impl Queued {
     fn is_empty(&self) -> bool {
         self.held.is_none() && self.waiting.is_empty()
@@ -394,13 +392,12 @@ impl Queued {
         }
     }
 
-    fn acknowledged(&mut self, outstanding: usize) -> Vec<Writer> {
-        let progressed = self.take_acknowledged(outstanding);
+    fn acknowledged(&mut self) -> Option<Batch> {
         let being_cut = usize::from(self.held.as_ref().is_some_and(|held| held.offered));
-        while self.sent.len() > being_cut
-            && self.sent.pop_front_if(|first| first.pieces == 0).is_some()
-        {}
-        progressed
+        if self.sent.len() <= being_cut {
+            return None;
+        }
+        self.sent.pop_front_if(|first| first.pieces == 0).map(|sent| sent.batch)
     }
 
     fn take_acknowledged(&mut self, outstanding: usize) -> Vec<Writer> {
@@ -993,7 +990,7 @@ impl LinkThread {
         }
         self.goes(by);
         if !by.is_client() {
-            self.close_user(by, session::Closed::Normal);
+            self.close_user(by, session::Closed::Local);
         }
     }
 
@@ -1015,7 +1012,7 @@ impl LinkThread {
     fn on_woke(&mut self, woke: Woke) -> bool {
         match woke {
             Woke::Control(Ok(switch::Control::Disconnect)) => {
-                self.handle_event(Event::DisconnectRequest);
+                self.disconnect_as(session::Closed::LinkFailure);
             }
             Woke::Control(Ok(switch::Control::Quiesce)) => {
                 if self.quiescing == Quiescing::No {
@@ -1461,6 +1458,7 @@ impl LinkThread {
         let unsent = self.queued.waiting_from(by);
         session::Figures {
             taken: user.taken,
+            acknowledged: user.acknowledged,
             sending: session::Sending { unsent, ..self.figures.sending },
             paclen: self.paclen_in_force(by),
             link: self.figures.link.map(|link| by.carried_by(link)),
@@ -1520,7 +1518,7 @@ impl LinkThread {
             .collect();
         for by in sent {
             if !self.takes_the_link_down(by) {
-                self.close_user(by, session::Closed::Normal);
+                self.close_user(by, session::Closed::Local);
             }
         }
     }
@@ -1579,8 +1577,13 @@ impl LinkThread {
 
     fn forget_acknowledged(&mut self) {
         if self.is_up() {
-            let writers = self.queued.acknowledged(self.link.outstanding().into());
+            let writers = self.queued.take_acknowledged(self.link.outstanding().into());
             self.progressed(&writers);
+            while let Some(batch) = self.queued.acknowledged() {
+                if let Some(user) = self.user_mut(batch.by()) {
+                    user.acknowledged += batch.writes() as u64;
+                }
+            }
         }
     }
 
@@ -1601,6 +1604,7 @@ impl LinkThread {
         if self.when_vacant == WhenVacant::AwaitsFirstUser {
             self.when_vacant = WhenVacant::Disconnects;
         }
+        self.give_figures();
         let why = self.ended_here(why);
         match by {
             Writer::Text => self.close_text(why),
@@ -1648,7 +1652,7 @@ impl LinkThread {
         if self.unused() && self.queued.all_from(by) {
             self.handle_event(Event::DisconnectRequest);
         }
-        self.close_user(by, session::Closed::Normal);
+        self.close_user(by, session::Closed::Local);
     }
 
     fn discard(&self, received: &session::Received) {
@@ -2349,8 +2353,15 @@ impl LinkThread {
             port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             "kill timer: disconnecting idle link"
         );
-        self.ends_as = Some(session::Closed::Idle);
+        self.disconnect_as(session::Closed::Idle);
+    }
+
+    fn disconnect_as(&mut self, why: session::Closed) {
+        self.ends_as = Some(why);
         self.handle_event(Event::DisconnectRequest);
+        if matches!(self.link, Link::Disconnected(_) | Link::Settling(_)) {
+            self.ends_as = None;
+        }
     }
 
     fn end_idle_circuits(&mut self) {
@@ -2482,7 +2493,7 @@ impl LinkThread {
             }
             Indication::Disconnect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link disconnected");
-                self.close_each(|session, unacknowledged| session.hung_up_on(unacknowledged));
+                self.close_session(session::Closed::Normal);
             }
             Indication::ConnectRefused => {
                 info!(
@@ -2498,21 +2509,13 @@ impl LinkThread {
                 );
                 self.close_session(session::Closed::FrameReject);
             }
-            Indication::DmAllAcknowledged { remote: ref r } => {
-                let unsent = self.queued.unsent();
-                info!(
-                    port = %self.port_name, %r, %local, unsent,
-                    "peer has no link with us and has acknowledged all we sent"
-                );
-                self.close_session(closed_by_dm_with_nothing_outstanding(unsent));
-            }
             Indication::NoLink { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "peer has no link with us");
-                self.close_session(session::Closed::Reset);
+                self.close_session(session::Closed::NoLink);
             }
             Indication::DisconnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "disconnect confirmed");
-                self.link_ended_here(session::Closed::Normal);
+                self.link_ended_here(session::Closed::Local);
             }
             Indication::Data { pid, data } => {
                 self.deliver_last(pid, data);
@@ -2587,11 +2590,6 @@ impl LinkThread {
     /// Tell the session, and the router, the link is down, once: the
     /// session after what it has not yet read.
     fn close_session(&mut self, why: session::Closed) {
-        self.close_each(|_, _| why);
-    }
-
-    fn close_each(&mut self, why: impl Fn(&session::Attachment, bool) -> session::Closed) {
-        let why = |by, user: &User, queued: &Queued| why(&user.end, queued.any_from(by));
         self.report_figures();
         self.figures = session::Figures::default();
         self.cut_short();
@@ -2599,17 +2597,14 @@ impl LinkThread {
         let text = self.session.take();
         self.leave_if_finished();
         if let Some(text) = text {
-            let why = why(Writer::Text, &text, &self.queued);
             text.end.finish(unread.into(), why);
         }
         for owner in Owner::ALL {
             if let Some(user) = self.owners[owner as usize].take() {
-                let why = why(Writer::Layer3(owner), &user, &self.queued);
                 user.end.send_closed(why);
             }
         }
-        for (pid, circuit) in std::mem::take(&mut self.circuits) {
-            let why = why(Writer::Client(pid), &circuit.user, &self.queued);
+        for circuit in std::mem::take(&mut self.circuits).into_values() {
             circuit.close(why);
         }
         // Nothing left to send it to.

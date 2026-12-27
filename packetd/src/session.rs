@@ -250,10 +250,10 @@ pub(crate) enum Loss {
 /// Why a link went down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Closed {
-    /// Either end disconnected cleanly.
+    /// The far end disconnected cleanly.
     Normal,
-    Unacknowledged,
-    DmAllAcknowledged,
+    Local,
+    NoLink,
     Reset,
     FrameReject,
     /// Retries exhausted with no answer.
@@ -364,6 +364,7 @@ pub(crate) fn tries(t1: Option<Instant>, retries: u8) -> u32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Figures {
     pub(crate) taken: u64,
+    pub(crate) acknowledged: u64,
     pub(crate) frames: Frames,
     pub(crate) sending: Sending,
     pub(crate) paclen: Option<Bounded<1, 65_535>>,
@@ -414,10 +415,6 @@ pub(crate) struct Slot {
 }
 
 impl Asked {
-    fn is_data(&self) -> bool {
-        matches!(self.request, Request::Data { .. })
-    }
-
     pub(crate) fn text(&self) -> Option<&Bytes> {
         match &self.request {
             Request::Data { pid: Pid::NoLayer3, data } => Some(data),
@@ -578,14 +575,6 @@ impl Attachment {
 
     pub(crate) fn leaving(&self) -> bool {
         self.leaving.asked() || self.gone()
-    }
-
-    pub(crate) fn hung_up_on(&self, unacknowledged: bool) -> Closed {
-        if self.leaving() && (unacknowledged || self.take_waiting().iter().any(Asked::is_data)) {
-            Closed::Unacknowledged
-        } else {
-            Closed::Normal
-        }
     }
 
     /// Tell the session the link is gone.

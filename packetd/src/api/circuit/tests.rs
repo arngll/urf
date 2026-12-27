@@ -823,6 +823,7 @@ async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_report
     let heard = std::time::Instant::now().checked_sub(Duration::from_secs(60)).unwrap();
     up.link.report_figures(session::Figures {
         taken: 1,
+        acknowledged: 1,
         frames: session::Frames { sent: 9, again: 3, received: 8, rejects: 2, heard: Some(heard) },
         sending: session::Sending {
             round_trip: Some(Duration::from_secs(4)),

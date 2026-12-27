@@ -3930,7 +3930,8 @@ proptest! {
             circuit.disconnect().unwrap();
         }
         let dm = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Dm, Final::NotFinal);
-        far_end_ends_it(&mut lt, if by_dm { &dm } else { &disc_frame() });
+        let disc = disc_frame();
+        far_end_ends_it(&mut lt, if by_dm { &dm } else { &disc });
         for (by, circuit) in circuits.iter_mut().enumerate() {
             let expected = match (by_dm, asked[by], written[by] == acknowledged[by]) {
                 (_, true, true) => Ended::Shutdown,
@@ -5122,6 +5123,7 @@ fn a_session_is_given_the_figures_of_its_link() {
     stepped(&mut lt, start);
     let both_out = Figures {
         taken: 2,
+        acknowledged: 0,
         frames: Frames { sent: 3, again: 0, received: 2, rejects: 0, heard: Some(start) },
         sending: Sending {
             round_trip: None,
@@ -5149,6 +5151,7 @@ fn a_session_is_given_the_figures_of_its_link() {
     stepped(&mut lt, after(3));
     let round_trip = Some(Duration::from_secs(3));
     let one_acknowledged = Figures {
+        acknowledged: 1,
         frames: Frames { received: 3, heard: Some(after(3)), ..both_out.frames },
         sending: Sending {
             round_trip,

@@ -16,7 +16,7 @@ use urf::{ax25, netrom, rose};
 use super::calls::Table;
 use super::circuit::Up;
 use super::descriptor::Names;
-use super::rings::{self, Rings, neighbor_linked};
+use super::rings::{self, Ended, Reason, Rings, neighbor_linked};
 use super::{Number, Refused};
 use crate::pids::Carries;
 use crate::session::{self, Clear, Received, Session};
@@ -86,12 +86,19 @@ impl Dials for Ax25 {
     }
 
     fn failed(why: session::Closed) -> Cause<ax25::wire::NotConnected> {
-        let ended = match why {
-            session::Closed::Timeout => ax25::wire::NotConnected::TimedOut,
-            session::Closed::FrameReject => ax25::wire::NotConnected::FrameReject,
-            _ => ax25::wire::NotConnected::Refused,
-        };
-        rings::local(why).map_or(Cause::Protocol(ended), Cause::Local)
+        Cause::Protocol(match Ended::from(why).cause() {
+            Cause::Local(why) => return Cause::Local(why),
+            Cause::Protocol(Reason::TimedOut) => ax25::wire::NotConnected::TimedOut,
+            Cause::Protocol(Reason::FrameReject) => ax25::wire::NotConnected::FrameReject,
+            Cause::Protocol(
+                Reason::Disconnected
+                | Reason::AllAcknowledged
+                | Reason::Reset
+                | Reason::Shutdown
+                | Reason::ShutdownUnacknowledged
+                | Reason::Cleared { .. },
+            ) => ax25::wire::NotConnected::Refused,
+        })
     }
 }
 
@@ -129,11 +136,19 @@ impl Dials for Netrom {
     }
 
     fn failed(why: session::Closed) -> Cause<netrom::wire::NotConnected> {
-        let ended = match why {
-            session::Closed::Timeout => netrom::wire::NotConnected::TimedOut,
-            _ => netrom::wire::NotConnected::Refused,
-        };
-        rings::local(why).map_or(Cause::Protocol(ended), Cause::Local)
+        Cause::Protocol(match Ended::from(why).cause() {
+            Cause::Local(why) => return Cause::Local(why),
+            Cause::Protocol(Reason::TimedOut) => netrom::wire::NotConnected::TimedOut,
+            Cause::Protocol(
+                Reason::Disconnected
+                | Reason::AllAcknowledged
+                | Reason::Reset
+                | Reason::FrameReject
+                | Reason::Shutdown
+                | Reason::ShutdownUnacknowledged
+                | Reason::Cleared { .. },
+            ) => netrom::wire::NotConnected::Refused,
+        })
     }
 }
 
@@ -171,7 +186,7 @@ impl Dials for Rose {
     fn failed(why: session::Closed) -> Cause<rose::wire::Cleared> {
         match why {
             session::Closed::Busy => Cause::Local(Local::NoRoom),
-            _ => Self::ended(why),
+            _ => Ended::from(why).told::<Self>(),
         }
     }
 }

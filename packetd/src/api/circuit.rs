@@ -23,7 +23,7 @@ use urf_protocol::ax25::Pid;
 use super::calls::Table;
 use super::names::InUse;
 use super::outbox::WAITING;
-use super::rings::Rings;
+use super::rings::{Ended, Rings};
 use super::{Number, Refused};
 use crate::pids::{Carries, NotCarried};
 use crate::session::{
@@ -317,6 +317,7 @@ struct Task<P: Rings> {
     established: P::Established,
     switch: switch::Handle,
     ending: Option<Ending>,
+    ended: Option<Cause<P::Ended>>,
     over: bool,
 }
 
@@ -357,6 +358,7 @@ pub(crate) fn start<P: Rings>(setup: Setup<P>, established: &P::Established) {
         established: established.clone(),
         switch,
         ending: None,
+        ended: None,
         over: false,
     };
     tokio::spawn(async move {
@@ -419,7 +421,8 @@ impl<P: Rings> Task<P> {
         Some(self.reader.figures().closed.unwrap_or(Closed::DaemonShutdown))
     }
 
-    fn status(&self) -> CircuitStatus<P> {
+    fn status(&mut self) -> CircuitStatus<P> {
+        let ended = self.closed().map(|why| self.ended(why));
         CircuitStatus {
             number: self.number.0,
             circuit: None,
@@ -430,7 +433,7 @@ impl<P: Rings> Task<P> {
             established: self.current(),
             figures: self.figures(),
             call: self.call_status(),
-            ended: self.closed().map(|why| self.ended(why)),
+            ended,
         }
     }
 
@@ -595,13 +598,15 @@ impl<P: Rings> Task<P> {
         }
     }
 
-    fn ended(&self, why: Closed) -> Cause<P::Ended> {
-        match self.ending {
+    fn ended(&mut self, why: Closed) -> Cause<P::Ended> {
+        let owed = self.accepted.packets > self.reader.figures().acknowledged;
+        let cause = || match self.ending {
             Some(Ending::Aborted) => Cause::Local(Local::Aborted),
             Some(Ending::OwnerGone) => Cause::Local(Local::OwnerGone),
-            Some(Ending::Disconnecting) => P::shut(why),
-            None => P::ended(why),
-        }
+            Some(Ending::Disconnecting) => Ended { why, asked: true, owed }.told::<P>(),
+            None => Ended { why, asked: false, owed }.told::<P>(),
+        };
+        self.ended.get_or_insert_with(cause).clone()
     }
 
     fn respond(&mut self, response: Response<P>) {

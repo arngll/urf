@@ -196,8 +196,6 @@ pub enum Closed {
     /// The far end asked.
     #[strum(serialize = "disconnected by the far end")]
     Peer,
-    #[strum(serialize = "disconnected by the far end with data unacknowledged")]
-    Unacknowledged,
     #[strum(serialize = "reset by the far end")]
     Reset,
     /// We asked, and it is done.
@@ -376,6 +374,7 @@ pub struct Circuit {
     /// bounded by N2 as T1 expiries are.
     naks: u8,
     sent_again: u64,
+    messages_acknowledged: u64,
     t1_running: bool,
 
     // Receiving.
@@ -432,6 +431,7 @@ impl Circuit {
             backoff: 0,
             naks: 0,
             sent_again: 0,
+            messages_acknowledged: 0,
             t1_running: false,
             last_acked: Seq::zero(Mod256),
             choked: false,
@@ -566,6 +566,10 @@ impl Circuit {
 
     pub fn sequence(&self) -> SequenceNumbers {
         SequenceNumbers::new(self.unacked.vs(), self.reseq.vr(), self.unacked.va())
+    }
+
+    pub fn messages_acknowledged(&self) -> u64 {
+        self.messages_acknowledged
     }
 
     pub fn sent_again(&self) -> u64 {
@@ -705,8 +709,7 @@ impl Circuit {
         match self.state {
             State::AwaitingDisconnectAck { .. } => self.close(effects, self.ends_as),
             State::Connected { .. } | State::AwaitingAccept { .. } | State::AwaitingAck { .. } => {
-                let taken = self.owed_to_the_far_end() == 0;
-                self.close(effects, if taken { Closed::Peer } else { Closed::Unacknowledged });
+                self.close(effects, Closed::Peer);
             }
             State::Closed => {}
         }
@@ -1079,10 +1082,12 @@ impl Circuit {
     ) {
         self.may_ask_again = None;
         let va = self.unacked.va();
+        let messages = self.messages_unacknowledged();
         let Ok(count) = self.unacked.acknowledge(crate::seq::wire(nr)) else {
             // Not an acknowledgment of anything we sent.
             return;
         };
+        self.messages_acknowledged += messages - self.messages_unacknowledged();
         if count > 0 {
             self.acknowledged(now, effects, va, count);
         }
@@ -1099,6 +1104,10 @@ impl Circuit {
             self.resend_oldest(effects, remote);
         }
         self.pump(now, effects, remote);
+    }
+
+    fn messages_unacknowledged(&self) -> u64 {
+        self.unacked.held().map(|(_, held)| u64::from(!held.more_follows)).sum()
     }
 
     fn acknowledged(&mut self, now: Instant, effects: &mut Effects, va: Seq<Mod256>, count: u8) {

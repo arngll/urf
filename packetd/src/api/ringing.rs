@@ -13,7 +13,7 @@ use super::calls::Table;
 use super::circuit::Up;
 use super::descriptor::Names;
 use super::handed::Taker;
-use super::rings::Rings;
+use super::rings::{Ended, Rings};
 use super::{Number, Refused};
 use crate::acks::Elapsing;
 use crate::listener::Answer;
@@ -242,7 +242,7 @@ impl<P: Rings> Call<P> {
         loop {
             let command = tokio::select! {
                 biased;
-                why = self.waiting.abandoned() => return Over::Abandoned(P::ended(why)),
+                why = self.waiting.abandoned() => return Over::Abandoned(Ended::from(why).told::<P>()),
                 why = &mut end => return Over::Abandoned(Cause::Local(why)),
                 Some(command) = self.mailbox.0.recv() => command,
                 () = &mut answer_time => return Over::Unanswered,
@@ -305,7 +305,7 @@ impl<P: Rings> Call<P> {
         let carries = P::carries(&rang.name, &rang.caller, &settings, &switch);
         let (up, held) = match waiting.accept(settings.clone(), carries).await {
             Ok(accepted) => accepted,
-            Err(why) => return Over::Failed(P::ended(why), reply),
+            Err(why) => return Over::Failed(Ended::from(why).told::<P>(), reply),
         };
         let established =
             P::established(&rang.caller, &up, &settings, |beneath| switch.link_on(beneath));

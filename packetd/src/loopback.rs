@@ -224,7 +224,7 @@ impl<S: Loops + Send + 'static> Ringing<S> {
             Rung::Refused(clear) => caller.send_closed(clear.map_or(refused, Closed::from)),
             Rung::GivenUp(clear) => {
                 abandoning.abandon(clear.map_or(Closed::Normal, Closed::from));
-                caller.send_closed(Closed::Normal);
+                caller.send_closed(Closed::Local);
             }
         }
     }
@@ -335,6 +335,7 @@ impl End {
     fn writes(&mut self, to: &mut Self, received: Received) {
         self.used = Instant::now();
         self.figures.taken += 1;
+        self.figures.acknowledged += 1;
         if self.every_pid && !to.every_pid && !is_text(&received) {
             debug!(?received, "the far end carries one PID; dropped");
             return;
@@ -384,6 +385,7 @@ impl End {
     }
 
     fn finish(self, why: Closed) {
+        self.attachment.report_figures(self.figures);
         self.attachment.finish(self.unread.into(), why);
     }
 }
@@ -423,10 +425,10 @@ fn wait(a: &mut End, b: &mut End) -> Option<(Closed, Closed)> {
     let due = [a.due(), b.due()].into_iter().flatten().min();
     let patience = due.map_or(PATIENCE, |due| due.saturating_duration_since(Instant::now()));
     crossbeam_channel::select! {
-        recv(a.attachment.aborts()) -> clear => Some((Closed::Normal, told(clear.ok().flatten()))),
-        recv(b.attachment.aborts()) -> clear => Some((told(clear.ok().flatten()), Closed::Normal)),
-        recv(from_a) -> asked => carry(asked, a, b).map(|why| (Closed::Normal, why)),
-        recv(from_b) -> asked => carry(asked, b, a).map(|why| (why, Closed::Normal)),
+        recv(a.attachment.aborts()) -> clear => Some((Closed::Local, told(clear.ok().flatten()))),
+        recv(b.attachment.aborts()) -> clear => Some((told(clear.ok().flatten()), Closed::Local)),
+        recv(from_a) -> asked => carry(asked, a, b).map(|why| (Closed::Local, why)),
+        recv(from_b) -> asked => carry(asked, b, a).map(|why| (why, Closed::Local)),
         recv(a_reads) -> _ => None,
         recv(b_reads) -> _ => None,
         recv(a.attachment.left()) -> _ => None,

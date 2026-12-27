@@ -6,7 +6,8 @@ use bytes::Bytes;
 use urf::packet::calls::{Ax25, Cause, HandedCall, Netrom, Never, Protocol, Ring, Rose};
 use urf::packet::link::Link;
 use urf::packet::wire::{Bounded, Local, Malformed, Setting, Via};
-use urf::rose::codec::packet::InterruptData;
+use urf::rose::codec::facility::Failed;
+use urf::rose::codec::packet::{Cause as ClearCause, InterruptData};
 use urf::station;
 use urf::{ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
@@ -76,11 +77,7 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
         link: impl Fn(Beneath) -> Link,
     ) -> Self::Established;
 
-    fn ended(why: session::Closed) -> Cause<Self::Ended>;
-
-    fn shut(why: session::Closed) -> Cause<Self::Ended> {
-        Self::ended(why)
-    }
+    fn ended(reason: Reason) -> Self::Ended;
 
     fn current(
         established: &Self::Established,
@@ -158,24 +155,64 @@ fn left(deadline: Option<Instant>, now: Instant) -> Option<Duration> {
     deadline.map(|at| at.saturating_duration_since(now))
 }
 
-pub(crate) fn local(why: session::Closed) -> Option<Local> {
-    match why {
-        session::Closed::LinkFailure => Some(Local::PortDown),
-        session::Closed::Idle => Some(Local::Idle),
-        session::Closed::DaemonShutdown => Some(Local::Stopping),
-        session::Closed::NoRoute => Some(Local::NoRoute),
-        session::Closed::NoRoom => Some(Local::NoRoom),
-        session::Closed::AlreadyLinked | session::Closed::InternodeLink => {
-            Some(Local::AlreadyLinked)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ended {
+    pub(crate) why: session::Closed,
+    pub(crate) asked: bool,
+    pub(crate) owed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reason {
+    Disconnected,
+    AllAcknowledged,
+    Reset,
+    FrameReject,
+    TimedOut,
+    Shutdown,
+    ShutdownUnacknowledged,
+    Cleared { cause: ClearCause, diagnostic: u8, failed_at: Option<Failed>, local: bool },
+}
+
+impl From<session::Closed> for Ended {
+    fn from(why: session::Closed) -> Self {
+        Self { why, asked: false, owed: false }
+    }
+}
+
+impl Ended {
+    pub(crate) fn cause(self) -> Cause<Reason> {
+        use session::Closed;
+        let Self { why, asked, owed } = self;
+        Cause::Protocol(match why {
+            Closed::LinkFailure => return Cause::Local(Local::PortDown),
+            Closed::Idle => return Cause::Local(Local::Idle),
+            Closed::DaemonShutdown => return Cause::Local(Local::Stopping),
+            Closed::NoRoute => return Cause::Local(Local::NoRoute),
+            Closed::NoRoom => return Cause::Local(Local::NoRoom),
+            Closed::AlreadyLinked | Closed::InternodeLink => {
+                return Cause::Local(Local::AlreadyLinked);
+            }
+            Closed::Local => Reason::Shutdown,
+            Closed::Normal | Closed::NoLink if asked && !owed => Reason::Shutdown,
+            Closed::Normal | Closed::Busy => Reason::Disconnected,
+            Closed::NoLink if owed => Reason::Reset,
+            Closed::NoLink => Reason::AllAcknowledged,
+            Closed::Timeout if asked => Reason::ShutdownUnacknowledged,
+            Closed::Timeout => Reason::TimedOut,
+            Closed::Reset => Reason::Reset,
+            Closed::FrameReject => Reason::FrameReject,
+            Closed::Cleared { cause, diagnostic, failed_at, local } => {
+                Reason::Cleared { cause, diagnostic, failed_at, local }
+            }
+        })
+    }
+
+    pub(crate) fn told<P: Rings>(self) -> Cause<P::Ended> {
+        match self.cause() {
+            Cause::Local(why) => Cause::Local(why),
+            Cause::Protocol(reason) => Cause::Protocol(P::ended(reason)),
         }
-        session::Closed::Normal
-        | session::Closed::Unacknowledged
-        | session::Closed::DmAllAcknowledged
-        | session::Closed::Reset
-        | session::Closed::FrameReject
-        | session::Closed::Timeout
-        | session::Closed::Busy
-        | session::Closed::Cleared { .. } => None,
     }
 }
 
@@ -399,17 +436,15 @@ impl Rings for Ax25 {
         match clear {}
     }
 
-    fn ended(why: session::Closed) -> Cause<ax25::wire::Ended> {
-        local(why).map_or_else(|| Cause::Protocol(ended_on_the_link(why)), Cause::Local)
-    }
-
-    fn shut(why: session::Closed) -> Cause<ax25::wire::Ended> {
-        match why {
-            session::Closed::Normal | session::Closed::DmAllAcknowledged => {
-                Cause::Protocol(ax25::wire::Ended::Shutdown)
-            }
-            session::Closed::Timeout => Cause::Protocol(ax25::wire::Ended::ShutdownUnacknowledged),
-            why => Self::ended(why),
+    fn ended(reason: Reason) -> ax25::wire::Ended {
+        match reason {
+            Reason::Disconnected | Reason::Cleared { .. } => ax25::wire::Ended::Disconnected,
+            Reason::AllAcknowledged => ax25::wire::Ended::DmAllAcknowledged,
+            Reason::Reset => ax25::wire::Ended::Reset,
+            Reason::FrameReject => ax25::wire::Ended::FrameReject,
+            Reason::TimedOut => ax25::wire::Ended::TimedOut,
+            Reason::Shutdown => ax25::wire::Ended::Shutdown,
+            Reason::ShutdownUnacknowledged => ax25::wire::Ended::ShutdownUnacknowledged,
         }
     }
 
@@ -616,24 +651,15 @@ impl Rings for Netrom {
         match clear {}
     }
 
-    fn ended(why: session::Closed) -> Cause<netrom::wire::Ended> {
-        local(why).map_or(
-            Cause::Protocol(match why {
-                session::Closed::Timeout => netrom::wire::Ended::TimedOut,
-                session::Closed::Reset => netrom::wire::Ended::Reset,
-                _ => netrom::wire::Ended::Disconnected,
-            }),
-            Cause::Local,
-        )
-    }
-
-    fn shut(why: session::Closed) -> Cause<netrom::wire::Ended> {
-        match why {
-            session::Closed::Normal => Cause::Protocol(netrom::wire::Ended::Shutdown),
-            session::Closed::Timeout => {
-                Cause::Protocol(netrom::wire::Ended::ShutdownUnacknowledged)
+    fn ended(reason: Reason) -> netrom::wire::Ended {
+        match reason {
+            Reason::Disconnected | Reason::AllAcknowledged | Reason::Cleared { .. } => {
+                netrom::wire::Ended::Disconnected
             }
-            why => Self::ended(why),
+            Reason::Reset | Reason::FrameReject => netrom::wire::Ended::Reset,
+            Reason::TimedOut => netrom::wire::Ended::TimedOut,
+            Reason::Shutdown => netrom::wire::Ended::Shutdown,
+            Reason::ShutdownUnacknowledged => netrom::wire::Ended::ShutdownUnacknowledged,
         }
     }
 
@@ -793,38 +819,31 @@ impl Rings for Rose {
         session::Clear { cause: cause.into(), diagnostic }
     }
 
-    fn ended(why: session::Closed) -> Cause<rose::wire::Cleared> {
-        let (cause, failed_at, ours) = match why {
-            session::Closed::Cleared { cause, diagnostic, failed_at, local } => {
-                (rose::wire::Cause { cause: cause.into(), diagnostic }, failed_at, local)
-            }
-            _ => (
-                rose::wire::Cause { cause: 0, diagnostic: 0 },
-                None,
-                why == session::Closed::Timeout,
-            ),
+    fn ended(reason: Reason) -> rose::wire::Cleared {
+        let unexplained = |local| rose::wire::Cleared {
+            cause: rose::wire::Cause { cause: 0, diagnostic: 0 },
+            local,
+            failed_at: None,
         };
-        let failed_at =
-            failed_at.map(|at| rose::wire::Station { address: at.address, ax25: at.call });
-        local(why).map_or(
-            Cause::Protocol(rose::wire::Cleared { cause, local: ours, failed_at }),
-            Cause::Local,
-        )
+        match reason {
+            Reason::Cleared { cause, diagnostic, failed_at, local } => rose::wire::Cleared {
+                cause: rose::wire::Cause { cause: cause.into(), diagnostic },
+                local,
+                failed_at: failed_at
+                    .map(|at| rose::wire::Station { address: at.address, ax25: at.call }),
+            },
+            Reason::TimedOut | Reason::ShutdownUnacknowledged => unexplained(true),
+            Reason::Disconnected
+            | Reason::AllAcknowledged
+            | Reason::Reset
+            | Reason::FrameReject
+            | Reason::Shutdown => unexplained(false),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests;
-
-fn ended_on_the_link(why: session::Closed) -> ax25::wire::Ended {
-    match why {
-        session::Closed::Timeout => ax25::wire::Ended::TimedOut,
-        session::Closed::DmAllAcknowledged => ax25::wire::Ended::DmAllAcknowledged,
-        session::Closed::Reset => ax25::wire::Ended::Reset,
-        session::Closed::FrameReject => ax25::wire::Ended::FrameReject,
-        _ => ax25::wire::Ended::Disconnected,
-    }
-}
 
 fn largest_packet(up: &session::Effective) -> u32 {
     u32::try_from(up.largest_packet).unwrap_or(u32::MAX)

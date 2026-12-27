@@ -2287,6 +2287,7 @@ fn a_session_is_given_the_figures_of_its_circuit() {
     }
     let window_full = Figures {
         taken: 3,
+        acknowledged: 0,
         frames: Frames { sent: 3, again: 0, received: 1, rejects: 0, heard: Some(start) },
         sending: Sending {
             round_trip: None,
@@ -2311,6 +2312,7 @@ fn a_session_is_given_the_figures_of_its_circuit() {
     hears(&mut router, 3, says(0, 2, Opcode::InformationAck), &[]);
     let at = |seconds| Some(start + Duration::from_secs(seconds));
     let all_out = Figures {
+        acknowledged: 2,
         frames: Frames { sent: 4, received: 2, heard: at(3), ..window_full.frames },
         sending: Sending {
             round_trip: Some(Duration::from_secs(3)),

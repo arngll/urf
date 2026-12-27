@@ -3576,10 +3576,7 @@ fn a_dm_on_a_link_that_is_up_hands_out_what_the_peer_sent_first() {
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
         assert_eq!(
             (link.to_string(), effects.indications),
-            (
-                "Disconnected".to_string(),
-                vec![unread(), Indication::NoLink { remote: remote() }]
-            )
+            ("Disconnected".to_string(), vec![unread(), Indication::NoLink { remote: remote() }])
         );
     }
 }

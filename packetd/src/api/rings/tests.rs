@@ -31,17 +31,9 @@ fn what_a_client_is_told_follows_from_why_it_ended_whether_it_asked_and_whether_
     for (why, reasons) in [
         (
             Closed::Normal,
-            [
-                Reason::Disconnected,
-                Reason::Disconnected,
-                Reason::Shutdown,
-                Reason::Disconnected,
-            ],
+            [Reason::Disconnected, Reason::Disconnected, Reason::Shutdown, Reason::Disconnected],
         ),
-        (
-            Closed::NoLink,
-            [Reason::AllAcknowledged, Reason::Reset, Reason::Shutdown, Reason::Reset],
-        ),
+        (Closed::NoLink, [Reason::AllAcknowledged, Reason::Reset, Reason::Shutdown, Reason::Reset]),
         (Closed::Local, same(Reason::Shutdown)),
         (
             Closed::Timeout,
