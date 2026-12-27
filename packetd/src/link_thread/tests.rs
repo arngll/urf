@@ -2938,32 +2938,46 @@ fn rose_is_not_told_of_a_link_to_a_station_that_is_no_rose_neighbor() {
     assert_eq!(next_link_up(&rose_rx), None);
 }
 
+fn peer_starts_the_link_over(lt: &mut LinkThread, frame_tx: &FrameTx) {
+    deliver(lt, frame_tx, &peer_says(SupervisoryKind::Rr, 0));
+    deliver(lt, frame_tx, &sabm_frame());
+}
+
+fn check_the_router_is_told_that_the_link_started_over(starts_over: fn(&mut Layer3)) {
+    let mut link = Layer3::beside_text();
+    let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+    link.lt.taps.netrom = Some(netrom_tx);
+    link.lt.switch.netrom_neighbors_are([n7lem()].into());
+    starts_over(&mut link);
+    assert!(link.lt.is_up());
+    assert_eq!(next_link_up(&netrom_rx), Some(n7lem()));
+    assert_eq!(next_link_up(&netrom_rx), None);
+}
+
 #[test]
-fn the_router_is_told_that_the_link_to_a_neighbor_started_over() {
-    let ways: [fn(&mut Layer3); 3] = [
-        |link| link.hears(&sabm_frame()),
-        |link| {
-            link.writes(Owner::Netrom, &Bytes::from_static(b"taken"));
-            link.hears(&peer_says(SupervisoryKind::Rr, 1));
-            link.hears_response(Unnumbered::Frmr);
-            link.hears_response(Unnumbered::Ua);
-        },
-        |link| {
-            link.hears_response(Unnumbered::Frmr);
-            link.hears_response(Unnumbered::Ua);
-            link.hears_response(Unnumbered::Ua);
-        },
-    ];
-    for start_over in ways {
-        let mut link = Layer3::beside_text();
-        let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
-        link.lt.taps.netrom = Some(netrom_tx);
-        link.lt.switch.netrom_neighbors_are([n7lem()].into());
-        start_over(&mut link);
-        assert!(link.lt.is_up());
-        assert_eq!(next_link_up(&netrom_rx), Some(n7lem()));
-        assert_eq!(next_link_up(&netrom_rx), None);
-    }
+fn the_router_is_told_that_a_neighbor_started_the_link_over() {
+    check_the_router_is_told_that_the_link_started_over(|link| {
+        peer_starts_the_link_over(&mut link.lt, &link.frame_tx);
+    });
+}
+
+#[test]
+fn the_router_is_told_that_a_link_a_neighbor_had_taken_something_on_started_over_after_a_frmr() {
+    check_the_router_is_told_that_the_link_started_over(|link| {
+        link.writes(Owner::Netrom, &Bytes::from_static(b"taken"));
+        link.hears(&peer_says(SupervisoryKind::Rr, 1));
+        link.hears_response(Unnumbered::Frmr);
+        link.hears_response(Unnumbered::Ua);
+    });
+}
+
+#[test]
+fn the_router_is_told_that_a_link_a_neighbor_had_taken_nothing_on_started_over_after_a_frmr() {
+    check_the_router_is_told_that_the_link_started_over(|link| {
+        link.hears_response(Unnumbered::Frmr);
+        link.hears_response(Unnumbered::Ua);
+        link.hears_response(Unnumbered::Ua);
+    });
 }
 
 #[test]
