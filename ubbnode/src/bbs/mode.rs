@@ -12,8 +12,10 @@
 use crate::command::line::LineMode;
 use crate::session::mode::AppModeFactory;
 use crate::session::mode::AppModeFuture;
+use crate::session::mode::Kind;
 use crate::session::mode::MailHandles;
 use crate::session::mode::Mode;
+use crate::session::mode::unavailable;
 
 use super::session::Bbs;
 use super::{BbsConfig, TextUi};
@@ -33,14 +35,8 @@ pub(crate) fn factory(
         let believed = state.caller().is_believed();
         let bbs = Bbs::new(*id.operator(), mail.clone(), traffic.clone(), config.clone());
         Box::pin(async move {
-            let partner = if believed {
-                bbs.mail.forward.offer(&id).await.unwrap_or_else(|e| {
-                    log::warn!("BBS {id}: asking the forward task whether it is a partner: {e}");
-                    None
-                })
-            } else {
-                None
-            };
+            let offer = bbs.mail.forward.offer(&id).await.map_err(unavailable(Kind::Bbs))?;
+            let partner = offer.filter(|_| believed);
             if let Err(e) = bbs.mail.profiles.record_login(id.operator(), bbs.now()).await {
                 log::warn!("BBS {id}: the login is not recorded: {e}");
             }

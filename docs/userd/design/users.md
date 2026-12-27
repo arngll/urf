@@ -595,11 +595,11 @@ telnet prompt, and if the callsign has no password here they are admitted
 under it.  The BBS serves such a caller as it serves anyone who is no
 partner: they are offered what any user's program is offered, and the mail
 that waits for the partner is neither sent to them nor marked as sent.
-The BBS decides this once, when the session enters it, by asking
-`Caller::is_believed` and then `messagesd` for the offer it makes to the
-partner.  The welcome, the prompt and the forwarding session all use the
-answer, so a session that was not greeted as a partner's cannot be sent
-the partner's mail.  How the BBS reads a send line depends on it too, so
+The BBS decides this once, when the session enters it.  It asks
+`messagesd` for the offer it makes to the caller, and uses it only if
+`Caller::is_believed`.  The welcome, the prompt and the forwarding session
+all use the answer, so a session that was not greeted as a partner's cannot
+be sent the partner's mail.  How the BBS reads a send line depends on it too, so
 only a partner can send a message in another station's name.  A caller from the Internet who proves the callsign
 with `PASSWORD` at the node must therefore do so before entering the BBS.
 

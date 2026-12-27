@@ -167,7 +167,7 @@ pub(crate) enum Kind {
     Convers,
 }
 
-pub(crate) fn unavailable(kind: Kind) -> impl FnOnce(chatd_client::Error) -> String {
+pub(crate) fn unavailable<E: std::fmt::Display>(kind: Kind) -> impl FnOnce(E) -> String {
     move |e| {
         log::warn!("{kind}: {e}");
         format!("{kind} is not available.\n")

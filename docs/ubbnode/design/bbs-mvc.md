@@ -58,10 +58,19 @@ and that the message must be written again.  If it was stored but
 `messagesd` cannot then say where, the BBS says that the message was
 saved, or held for review, and leaves out its name.
 
+When a caller enters the BBS, it asks `messagesd` for the offer that the
+station makes to the caller as a forwarding partner.  If `messagesd` does not
+answer, the caller is told "BBS is not available" and goes back to the node.
+A caller who called the BBS itself has no node to go back to and is
+disconnected.  This holds for every caller, because without the answer the BBS
+cannot tell a partner from anyone else.  A partner that was served as an
+ordinary user would not get its mail, and one that is turned away calls again
+later.
+
 The welcome says how many messages the station has and how many are new for
-the user.  If `messagesd` does not answer, the welcome says that there was a
-system error instead of the counts, as a command does, and the session goes
-on.
+the user.  If `messagesd` cannot give the counts once the caller is in the
+BBS, the welcome says that there was a system error instead, as a command
+does, and the session goes on.
 
 ## Parse, Don't Validate — Applied to Arguments
 
