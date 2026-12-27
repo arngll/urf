@@ -92,6 +92,7 @@ fn queue(
     queued
 }
 
+#[derive(Clone, Copy)]
 enum Packetd {
     Connects,
     TimesOut,

@@ -83,13 +83,11 @@ impl Service {
     ) -> Result<(), Status> {
         let pid = pid_given(&dial.options);
         if matches!(name.role, ax25::wire::Role::CallsOnly(_)) {
-            return match pid {
-                None => Ok(()),
-                Some(_) => {
-                    let why = "a call from an endpoint that only places calls names no PID";
-                    Err(Malformed::new("dial.options", why).into())
-                }
-            };
+            if pid.is_some() {
+                let why = "a call from an endpoint that only places calls names no PID";
+                return Err(Malformed::new("dial.options", why).into());
+            }
+            return Ok(());
         }
         let lists = Lists::Pid(pid.unwrap_or(ax25::wire::ClientPid::TEXT).into());
         self.ours(client, Name::Ax25 { port, station: source.into(), lists })

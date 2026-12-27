@@ -34,10 +34,7 @@ fn id(call: &str) -> station::Id {
     call.parse().unwrap()
 }
 
-#[tokio::test]
-async fn packetds_ports_are_numbered_as_it_lists_them() {
-    let address = serve_at(Double::default()).await;
-    let protocol = Protocol::attach(&address, broadcast::channel(4).0);
+async fn ports_listed(protocol: &Protocol) -> Vec<(u16, String)> {
     let listed = tokio::time::timeout(Duration::from_secs(10), async {
         while protocol.ports().is_empty() {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -45,10 +42,14 @@ async fn packetds_ports_are_numbered_as_it_lists_them() {
         protocol.ports()
     });
     let listed = listed.await.unwrap();
-    assert_eq!(
-        listed.values().map(|p| (p.num.get(), p.name.to_string())).collect::<Vec<_>>(),
-        [(1, "vhf".to_owned()), (2, "LOCAL".to_owned())]
-    );
+    listed.values().map(|p| (p.num.get(), p.name.to_string())).collect()
+}
+
+#[tokio::test]
+async fn packetds_ports_are_numbered_as_it_lists_them() {
+    let address = serve_at(Double::default()).await;
+    let protocol = Protocol::attach(&address, broadcast::channel(4).0);
+    assert_eq!(ports_listed(&protocol).await, [(1, "vhf".to_owned()), (2, "LOCAL".to_owned())]);
 }
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -74,8 +75,7 @@ async fn lookup(packetd: Option<crate::dial::Address>) -> Lookup {
 async fn a_program_attaches_to_the_packetd_that_the_lookup_service_finds() {
     let lookup = lookup(Some(serve_at(Double::default()).await)).await;
     let protocol = Protocol::found_by(&lookup, broadcast::channel(4).0).await.unwrap();
-    soon(protocol.until_attached()).await;
-    assert!(protocol.status().await.is_ok());
+    assert_eq!(ports_listed(&protocol).await, [(1, "vhf".to_owned()), (2, "LOCAL".to_owned())]);
 }
 
 #[tokio::test]
