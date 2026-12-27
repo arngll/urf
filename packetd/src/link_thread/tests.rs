@@ -4595,7 +4595,8 @@ fn what_a_network_layer_wrote_before_its_end_was_dropped_goes_before_what_its_ne
     rose.send(Pid::X25Plp, Bytes::from_static(b"clear 2 ")).unwrap();
     drop(rose);
     let (attachment, mut rebuilt) = session::attach();
-    lt.serve(switch::Served::Rose(attachment));
+    let served = Woke::Attach(Ok(switch::Served::Rose(attachment)));
+    assert!(lt.step(served, Instant::now()));
     assert_eq!(rest(&mut rebuilt), vec![up()]);
     rebuilt.send(Pid::X25Plp, Bytes::from_static(b"restart")).unwrap();
     stepped(&mut lt, Instant::now());
