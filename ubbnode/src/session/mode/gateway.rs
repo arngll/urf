@@ -9,7 +9,7 @@
 //! remote station with a trailing CR.
 
 use bstr::BStr;
-use urf::circuit::{Close, Loss, Queued, Reason, Received, Reset};
+use urf::circuit::{Close, Queued, Reason, Received, loss_shown, reset_shown};
 
 use crate::calls::Placed;
 use crate::session::{Paclen, State};
@@ -60,8 +60,8 @@ impl FarEnd for Call {
     fn heard(&mut self, heard: Option<Received>) -> Then {
         match heard {
             Some(Received::Data(data)) => Then::Show(Some(data.to_vec().into())),
-            Some(Received::Reset(reset)) => Then::Show(Some(was_reset(&reset).into())),
-            Some(Received::Lost(loss)) => Then::Show(Some(was_lost(loss).into())),
+            Some(Received::Reset(reset)) => Then::Show(Some((reset_shown(reset) + "\n").into())),
+            Some(Received::Lost(loss)) => Then::Show(Some((loss_shown(loss) + "\n").into())),
             Some(Received::Closed(close)) => Then::End(disconnected(&close).into()),
             Some(Received::Terminal(_)) | None => Then::Show(None),
         }
@@ -87,14 +87,6 @@ fn disconnected(close: &Close) -> String {
         }
         _ => format!("Disconnected: {close}\n"),
     }
-}
-
-fn was_reset(reset: &Reset) -> String {
-    format!("Reset {reset}\n")
-}
-
-fn was_lost(loss: Loss) -> String {
-    format!("Data lost: {loss}\n")
 }
 
 #[async_trait]
@@ -127,10 +119,10 @@ mod tests {
     use crate::session::mock_io::MockIo;
     use crate::test_util::{test_state, within_an_hour};
     use urf::circuit::Circuit;
-    use urf::circuit::ResetReason;
     use urf::circuit::Sender;
     use urf::circuit::pair;
     use urf::circuit::testing::{Script, Scripted};
+    use urf::circuit::{Loss, Reset, ResetReason};
     use urf::packet::Handle;
     use urf::packet::calls::Figures;
     use urf::packet::double::example::{netrom_established, node_identity};

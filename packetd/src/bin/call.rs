@@ -21,6 +21,7 @@ use std::io::Write;
 use bytes::Bytes;
 use clap::Parser;
 use urf::ax25::wire::{ClientPid, Path};
+use urf::circuit::{loss_shown, reset_shown};
 use urf::dial;
 use urf::packet;
 use urf::packet::calls::{Ax25, Bind, Netrom, Rose};
@@ -423,7 +424,9 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
-trait Called: packet::Calls<NotConnected: Display, Ended: Display> {
+trait Called:
+    packet::Calls<NotConnected: Display, Ended: Display, Reset: Display, Lost: Display>
+{
     const PROTOCOL: &str;
     fn link(established: &Self::Established) -> &Link;
 }
@@ -498,17 +501,29 @@ async fn deliver<P: Called>(mut circuit: packet::Circuit<P>, seconds: u64) -> an
                     eprintln!("\nthe call ended: {closed}");
                     break;
                 }
-                packet::Received::Under(_)
-                | packet::Received::Qualified(_)
-                | packet::Received::Interrupt(_)
-                | packet::Received::Reset(_)
-                | packet::Received::Lost(_)
-                | packet::Received::Dropped(_)
-                | packet::Received::Through(_) => {}
+                event => {
+                    if let Some(line) = shown(&event) {
+                        eprintln!("\n{line}");
+                    }
+                }
             }
         }
     }
     Ok(())
+}
+
+fn shown<P: Called>(event: &packet::Received<P>) -> Option<String> {
+    match event {
+        packet::Received::Reset(why) => Some(reset_shown(why)),
+        packet::Received::Lost(why) => Some(loss_shown(why)),
+        packet::Received::Packet(_)
+        | packet::Received::Closed(_)
+        | packet::Received::Under(_)
+        | packet::Received::Qualified(_)
+        | packet::Received::Interrupt(_)
+        | packet::Received::Dropped(_)
+        | packet::Received::Through(_) => None,
+    }
 }
 
 #[cfg(test)]

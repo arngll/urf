@@ -139,6 +139,25 @@ On a circuit from packetd the task that writes to packetd answers the flush
 after it has given packetd the data.  How much of that has gone out over
 the air is what `Outbound` is for.
 
+### Telling a person of a reset or a loss
+
+A circuit from packetd can be reset, or lose data that could not be put back
+together or decompressed, and go on.  Text may then be missing.  A person is
+shown one line for it, which `urf::circuit` makes, so that every program says
+the same: `reset_shown` gives `*** Reset (by remote); text may be missing.`
+and `loss_shown` gives `*** Text was lost (reassembly failed).`, each with
+its reason.
+
+Two kinds of person see it.  One has placed a call and reads what comes back:
+`call` prints the line, and the gateway of the node shows it to its user.
+The other has called this station, and what they typed may be what is
+missing.  Whoever typed a line is the one who can type it again, so the
+terminal that `tty::attach` puts on the circuit sends them the line, as it
+tells them of a line that is too long.  That holds for a caller on TTY-Link
+too, and the operator is not told.  While the terminal is raw the caller is a
+program in the middle of a transfer, which the line would corrupt, and nothing is
+sent.
+
 ### Joining a circuit to a connection
 
 A program that has a circuit on one side and a caller's connection on the

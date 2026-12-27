@@ -129,6 +129,14 @@ fn reason_and_detail(
     if detail.is_empty() { write!(f, "{reason}") } else { write!(f, "{reason}: {detail}") }
 }
 
+pub fn reset_shown(why: impl std::fmt::Display) -> String {
+    format!("*** Reset ({why}); text may be missing.")
+}
+
+pub fn loss_shown(why: impl std::fmt::Display) -> String {
+    format!("*** Text was lost ({why}).")
+}
+
 #[cfg(feature = "circuit")]
 #[derive(Debug)]
 pub enum Sent {

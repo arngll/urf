@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
-use urf::circuit::{self, Circuit, Reader, Received, Sender, Size};
+use urf::circuit::{self, Circuit, Reader, Received, Sender, Size, loss_shown, reset_shown};
 use urf_term::{Charset, Config, EchoPolicy, LineEnding, Mode, TtyReader, TtyWriter};
 
 mod network;
@@ -70,11 +70,23 @@ async fn heard(
                 let echo = (!local).then_some(EchoPolicy::Character);
                 let _ = writer.set_echo(echo).await;
             }
-            Received::Terminal(_) | Received::Reset(_) | Received::Lost(_) => {}
+            Received::Reset(reset) => {
+                circuit.unless_given_up(show(&writer, reset_shown(reset))).await;
+            }
+            Received::Lost(loss) => {
+                circuit.unless_given_up(show(&writer, loss_shown(loss))).await;
+            }
+            Received::Terminal(_) => {}
             Received::Closed(_) => break,
         }
     }
     hung_up.cancel();
+}
+
+async fn show(writer: &TtyWriter, line: String) {
+    if writer.settings().await.is_ok_and(|settings| settings.mode == Mode::Cooked) {
+        let _ = writer.write_str(&(line + "\n")).await;
+    }
 }
 
 #[cfg(test)]

@@ -47,6 +47,12 @@ pub trait Protocol: Value + Copy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Never {}
 
+impl fmt::Display for Never {
+    fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {}
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Ax25;
 
