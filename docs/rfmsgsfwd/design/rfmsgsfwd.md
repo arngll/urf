@@ -118,10 +118,18 @@ receipt it has from the partner and which `messagesd` has not yet
 confirmed, and then that the forward failed.  If `messagesd` has confirmed
 every message and recorded the forward, the program exits with status 0.
 It waits two seconds at most (`TELL_WITHIN` in `rfmsgsfwd/src/lib.rs`),
-because `messagesd` may have been killed, and because a `messagesd` that is ending the program kills it
-after five.  If `messagesd` refuses any of the requests, as it does once it
-has been quiesced, or does not answer in that time, the program exits with
-status 1.
+because `messagesd` may have been killed, and because a `messagesd` that
+is ending the program kills it after five.  If `messagesd` refuses any of
+the requests, as it does once it has been quiesced, or does not answer in
+that time, the program exits with status 1.
+
+The program may be told to stop when the session is already completed and
+only its end is left.  If it has said `FQ` and is waiting for the partner
+to hang up, it stops waiting and disconnects, and reports the forward as
+delivered, because the protocol had come to its end.  If it is already
+telling `messagesd` how the forward ended, it does not begin again, since
+the history could then count the session twice.  It goes on waiting for the
+answer, for two seconds from when it was told to stop.
 
 ## How the outcome reaches `messagesd`
 
@@ -191,19 +199,21 @@ time, what happens depends on how the partner is reached:
   it by its BID.
 
 The protocols end a session whose partner falls silent, so a program
-normally ends by itself.  In case one does not, `messagesd` ends it after
-six hours: it sends SIGTERM, waits up to five seconds, and then sends SIGKILL.
-At 300 bit/s six hours carry at most about 800 kB, which is more than a
-station on such a channel queues for one partner, and a program that hangs
-does not keep the partner from being called for a whole day.  When the
-station shuts down, `messagesd` starts no more of these programs, and one
-that is running goes on while the station waits for its sessions to end
-([supervision](../../stationd/design/supervision.md)).  When stationd then
-quiesces `messagesd`, or stops it, `messagesd` ends those that are left in
-the same way as at the bound, and records no failure for them itself,
-since the station's stopping says nothing about the partner.  A program that `messagesd` still
-answers, which is so when it is stopped without having been quiesced, has
-by then reported its forward as failed.
+normally ends by itself.  In case one does not, `messagesd` ends it
+after six hours: it sends SIGTERM, waits up to five seconds, and then
+sends SIGKILL.  At 300 bit/s six hours carry at most about 800 kB, which
+is more than a station on such a channel queues for one partner, and a
+program that hangs does not keep the partner from being called for a
+whole day.  When the station shuts down, `messagesd` starts no more of
+these programs, and one that is running goes on while the station waits
+for its sessions to end
+([supervision](../../stationd/design/supervision.md)).  When stationd
+then quiesces `messagesd`, or stops it, `messagesd` ends those that are
+left in the same way as at the bound, and records no failure for them
+itself, since the station's stopping says nothing about the partner.  A
+program that `messagesd` still answers, which is so when it is stopped
+without having been quiesced, has by then reported how its forward
+ended.
 
 ## Tests
 

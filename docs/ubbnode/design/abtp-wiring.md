@@ -87,8 +87,9 @@ An ABTP forward has the same steps as an FBB one:
    are counted from when our output has gone out
    ([forward-session](../../messagesd/design/forward-session.md), "When a
    Partner Is Quiet").
-5. `messagesd_client::forward::session::finish` hangs up and closes the
-   `Ledger`.
+5. `messagesd_client::forward::session::finish` enters in the `Ledger`
+   whether the session was completed and hangs up.  `Forward::run` then
+   closes the `Ledger`.
 
 ### Message Framing over ABTP
 

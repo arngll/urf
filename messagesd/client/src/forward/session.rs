@@ -45,17 +45,12 @@ pub enum Untold {
     Outcome(#[from] crate::Error),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Completion {
-    Complete,
-    Incomplete,
-}
-
 pub struct Ledger {
     started: tokio::time::Instant,
     sizes: std::collections::HashMap<message::Id, u64>,
     delivered: u64,
     unconfirmed: Vec<message::Id>,
+    completed: bool,
 }
 
 impl Ledger {
@@ -68,6 +63,7 @@ impl Ledger {
                 .collect(),
             delivered: 0,
             unconfirmed: Vec::new(),
+            completed: false,
         }
     }
 
@@ -84,6 +80,10 @@ impl Ledger {
         self.sizes.remove(&msg_id);
     }
 
+    pub fn completed(&mut self) {
+        self.completed = true;
+    }
+
     pub async fn confirm(&mut self, fwd: &ForwardHandle, remote: &station::Id) {
         for msg_id in self.unconfirmed.clone() {
             match fwd.confirm_sent(msg_id, *remote).await {
@@ -95,18 +95,14 @@ impl Ledger {
         }
     }
 
-    pub async fn close(
-        mut self,
-        fwd: &ForwardHandle,
-        remote: &station::Id,
-        completion: Completion,
-    ) -> Result<(), Untold> {
+    pub async fn close(mut self, fwd: &ForwardHandle, remote: &station::Id) -> Result<(), Untold> {
         let rtt = self.started.elapsed();
         self.confirm(fwd, remote).await;
         if !self.sizes.is_empty() {
-            let outcome = match completion {
-                Completion::Complete => Outcome::Delivered { rtt, bytes: self.delivered },
-                Completion::Incomplete => Outcome::Failed { rtt },
+            let outcome = if self.completed {
+                Outcome::Delivered { rtt, bytes: self.delivered }
+            } else {
+                Outcome::Failed { rtt }
             };
             let messages = self.sizes.into_keys().collect();
             fwd.session_ended(remote, messages, outcome).await?;
@@ -193,7 +189,11 @@ pub async fn answer<L: Link>(
         run_phases(fwd, phase, remote, l4, &mut ledger, Vec::new()).await
     }
     .await;
-    finish(fwd, remote, l4, ledger, outcome).await
+    let outcome = finish(l4, &mut ledger, outcome).await;
+    if let Err(e) = ledger.close(fwd, remote).await {
+        log::warn!("Forward[{remote}]: telling messagesd how the session ended: {e}");
+    }
+    outcome
 }
 
 pub async fn call<L: Link>(
@@ -210,20 +210,18 @@ pub async fn call<L: Link>(
 }
 
 pub async fn finish<L: Link, E>(
-    fwd: &ForwardHandle,
-    remote: &station::Id,
     l4: &mut L,
-    ledger: Ledger,
+    ledger: &mut Ledger,
     outcome: Result<End, E>,
 ) -> Result<End, E> {
-    let (end, completion) = match &outcome {
-        Ok(end) => (*end, Completion::Complete),
-        Err(_) => (End::Disconnect, Completion::Incomplete),
+    let end = match &outcome {
+        Ok(end) => {
+            ledger.completed();
+            *end
+        }
+        Err(_) => End::Disconnect,
     };
     hang_up(l4, end).await;
-    if let Err(e) = ledger.close(fwd, remote, completion).await {
-        log::warn!("Forward[{remote}]: telling messagesd how the session ended: {e}");
-    }
     outcome
 }
 
@@ -828,7 +826,7 @@ mod tests {
         let mut ledger = Ledger::open(&fwd.tx_queue(&remote).await.unwrap());
         ledger.taken(queued[0]);
 
-        ledger.close(&fwd, &remote, Completion::Incomplete).await.unwrap();
+        ledger.close(&fwd, &remote).await.unwrap();
 
         assert_eq!(stores.messages.pending_for_remote(&remote).unwrap(), queued[1..]);
         assert_eq!(successes_and_failures(&client).await, (0, 1));
@@ -891,7 +889,7 @@ mod tests {
             ledger.taken(msg_id);
         }
 
-        let closed = ledger.close(&fwd, &remote, Completion::Incomplete).await;
+        let closed = ledger.close(&fwd, &remote).await;
 
         assert_eq!(closed.unwrap_err().to_string(), "1 message(s) are not confirmed");
         assert_eq!(stores.messages.pending_for_remote(&remote).unwrap(), [queued[1]]);
@@ -948,7 +946,8 @@ mod tests {
         let partner = ForwardRemoteConfig::new("VK2DOT".parse::<station::Id>().unwrap());
         let mut ledger = Ledger::open(&queue);
         let outcome = call(&fwd, &mut ours, &partner, queue, &mut ledger, Vec::new()).await;
-        let end = finish(&fwd, &partner.id, &mut ours, ledger, outcome).await;
+        let end = finish(&mut ours, &mut ledger, outcome).await;
+        ledger.close(&fwd, &partner.id).await.unwrap();
         drop(ours);
         let mut sent = Vec::new();
         while let Received::Data(data) = far.recv().await {

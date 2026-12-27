@@ -192,14 +192,14 @@ When `messagesd` is quiesced or told to stop, it ends the programs that
 still run.  Quiesced, it takes no more requests from that moment, as
 before, so a program that asks for something while it is being ended is
 refused.  Told to stop without having been quiesced, it answers requests
-until the programs are gone.  Each gets SIGTERM,
-on which it disconnects from its partner in order, and is killed if it is
-still there five seconds later.  `messagesd` records no failure for them
-itself, since the station's stopping says nothing about the partner.  A
-program whose requests are still answered confirms the messages whose
-receipts it has, and reports its forward as failed.  When `messagesd`
-is killed or crashes, the station sockets of its programs close, and each
-program stops by itself in the same way
+until the programs are gone.  Each gets SIGTERM, on which it disconnects
+from its partner in order, and is killed if it is still there five
+seconds later.  `messagesd` records no failure for them itself, since
+the station's stopping says nothing about the partner.  A program whose
+requests are still answered confirms the messages whose receipts it has,
+and reports its forward as failed unless the session was already
+completed.  When `messagesd` is killed or crashes, the station sockets
+of its programs close, and each program stops by itself in the same way
 ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)).
 
 ### Session Startup
@@ -589,9 +589,17 @@ circuit and dispatches to the current phase:
 `messagesd_client::forward::session::finish` ends the session, whether
 we called or answered.  It takes the result of the session's steps, and
 that result is an error if a connect script failed or the two SIDs allow
-no compressed forwarding.  It calls `hang_up`, which disconnects, after
-waiting up to `HANGUP_WAIT` for the partner to close if `end` is
-`PartnerDisconnects`.  Then it closes the session's `Ledger`.
+no compressed forwarding.  If it is not an error, `finish` enters in the
+session's `Ledger` that the session was completed.  It then calls
+`hang_up`, which disconnects, after waiting up to `HANGUP_WAIT` for the
+partner to close if `end` is `PartnerDisconnects`.  The caller of `finish`
+closes the `Ledger` afterwards.
+
+The `Ledger` knows whether the session was completed before `finish` waits,
+so the wait can be cut short at any moment and nothing is lost.
+`rfmsgsfwd` runs the session and `finish` together and drops both when it
+is told to stop.  A program that is stopped while it waits for the partner
+to hang up therefore reports the forward as delivered.
 
 The `Ledger` has the messages that the partner has answered for and
 `messagesd` has not yet confirmed.  The runner enters every receipt in it
@@ -790,10 +798,10 @@ ABTP partner is not called this way, because an ABTP caller only sends.
 
 A partner whose block has `abtp` is called for the same reasons and with
 the same TX queue.  `Forward::run` (`rfmsgsfwd/src/lib.rs`) opens the
-session's `Ledger`, places the call, runs the FBB session or the ABTP one
-(`rfmsgsfwd/src/abtp.rs`), and passes the result to `finish`.  The
-protocol is
-`urf_forward::abtp::Outbound` over `urf_forward::abtp::AbtpSession`.  See
+session's `Ledger`, places the call, runs the FBB session or the ABTP
+one (`rfmsgsfwd/src/abtp.rs`), passes the result to `finish`, and closes
+the `Ledger`.  The protocol is `urf_forward::abtp::Outbound` over
+`urf_forward::abtp::AbtpSession`.  See
 [abtp-wiring.md](../../ubbnode/design/abtp-wiring.md).
 
 ## DIDADIT

@@ -10,7 +10,7 @@ use bytes::Bytes;
 use messages_api::v1;
 use messagesd_client::Client;
 use messagesd_client::delivery::Accepted;
-use messagesd_client::forward::session::{Completion, Ledger};
+use messagesd_client::forward::session::Ledger;
 use messagesd_client::forward::{
     Called, Decision, Handle, Partner, Queued, Queuing, Rejection, internet_gateway,
 };
@@ -155,7 +155,9 @@ async fn assert_the_second_partner_is_chosen_once_it_has_carried_two(at: &str) {
     messages.enqueue_for_remotes(first, vec![n7lem], super::NOW).unwrap();
     for _ in 0..2 {
         let queue = forward.tx_queue(&n7lem).await.unwrap();
-        Ledger::open(&queue).close(&forward, &n7lem, Completion::Complete).await.unwrap();
+        let mut ledger = Ledger::open(&queue);
+        ledger.completed();
+        ledger.close(&forward, &n7lem).await.unwrap();
     }
 
     let next = stored("Next");
