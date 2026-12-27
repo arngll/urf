@@ -2449,8 +2449,8 @@ alone.
 no routes so what it says later has a home.  `lock(via, quality)` is a
 configured route: neighbor and destination locked, never aged, derated,
 or replaced.  A station configured on two ports has two such routes, and
-its destination is locked until both are gone.  A route's `Obsolescence` is one of two things, `Locked`
-or a count of the broadcast intervals it has left, which is never
+its destination is locked until both are gone.  A route's
+`Obsolescence` is one of two things, `Locked` or a count of the broadcast intervals it has left, which is never
 zero, since a route is dropped when its count gets there.  NET/ROM
 itself writes a locked route as one with a count of zero, and LinBPQ
 as one with a count of 128 or more; the table keeps the state apart
@@ -2578,8 +2578,8 @@ address is advertised here by then.  An address advertised here is told
 as this node's own, one hop away, whatever is known of another way to it.
 `transport_changed` moves every route through a neighbor with its
 transport time, and a route that this puts past our limits is
-unreachable, as one heard past them is.  A NODES broadcast says an INP3-only destination at
-`inp3_quality` (LinBPQ's inp3_tt2qual: 254 less a twentieth of the
+unreachable, as one heard past them is.  A NODES broadcast says an
+INP3-only destination at `inp3_quality` (LinBPQ's inp3_tt2qual: 254 less a twentieth of the
 time, and never more than 254 less the hops).
 
 #### `netrom::inp3`
@@ -2759,9 +2759,9 @@ indications), and the router owns the timers.  Model:
 - **T1.**  From a Jacobson/Karels estimate of the round trip
   (`ax25::timer::JacobsonKarels`), never under `min_rto` (a measured
   round trip of nothing must not make T1 a millisecond).  Until a round
-trip is measured T1 is the one the far end's connect request gave, if it
-gave one, and never under `min_rto`, which is the T1 option and so may
-change while the circuit is up.  T1 is doubled on
+  trip is measured T1 is the one the far end's connect request gave, if
+  it gave one, and never under `min_rto`, which is the T1 option and so
+  may change while the circuit is up.  T1 is doubled on
   each expiry up to 2^4 and `max_rto` (600 s), and reset when a
   round trip is measured again (Karn).  Expiry sends everything unacknowledged again; a
   retransmitted frame's round trip is not measured (Karn).  After N2
