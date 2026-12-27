@@ -65,7 +65,7 @@ pub struct Server {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("The station is shutting down.")]
-struct ShuttingDown;
+pub struct ShuttingDown;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Errors {

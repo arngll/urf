@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use stationd_session::session::internet_terminal;
+use stationd_session::session::{ShuttingDown, internet_terminal};
 use stationd_session::tty::{Attachment, Terminal, attach};
 use tokio_util::sync::CancellationToken;
 use urf::circuit::Circuit;
@@ -129,7 +129,26 @@ impl Port {
             Ok(answered) => self.talk(call, attached, answered).await,
             Err(Unanswered::Busy) => hang_up(&attached, &self.texts.busy).await,
             Err(Unanswered::Away) => hang_up(&attached, &self.texts.away).await,
+            Err(Unanswered::ShuttingDown) => hang_up(&attached, &ShuttingDown.to_string()).await,
         }
+    }
+
+    pub async fn tell(&self, line: &str) -> usize {
+        let conversations = self.slots.conversations().await;
+        let told = conversations.len();
+        for end in conversations.into_iter().flatten() {
+            let line = line.to_owned();
+            tokio::spawn(async move { end.write_str(&line).await });
+        }
+        told
+    }
+
+    pub async fn take_no_more(&self) -> usize {
+        self.slots.take_no_more().await
+    }
+
+    pub async fn last_is_over(&self) {
+        self.slots.last_is_over().await;
     }
 
     async fn talk(&self, call: Call, attached: Attachment, answered: Answered) {

@@ -416,6 +416,7 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
         forward: messagesd.forward(),
         messagesd: messagesd.clone(),
         packetd: stops(sc, packetd.as_ref()),
+        ttylink: destinations.ttylink().cloned(),
         arriving: arriving.clone(),
     };
     let handled =

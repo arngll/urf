@@ -772,6 +772,14 @@ defaults are `The operator is away.  Leave mail for <operator> at
 <bbs>.`.  stationd disconnects once the text is delivered.  No call
 waits for a slot.
 
+**When the station shuts down**, both ends of a conversation are sent the
+line that every session is sent, and the station waits for the
+conversation as it does for a session ([supervision](supervision.md),
+"Stopping").  One that goes on when the time is up is disconnected with
+the other callers.  A call that comes after the line was sent is told
+`The station is shutting down.` and disconnected.  An operator with no
+call is told nothing.
+
 **Configuration**, in the station configuration:
 
 ```kdl

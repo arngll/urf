@@ -281,7 +281,11 @@ started if packetd has not served clients yet.
 First stationd asks `userd` to tell every session one line, which says
 that the station is shutting down and how long there is.  This is a
 single request, and `userd` skips the sessions that have no terminal to
-write to ([sessions](../../userd/design/sessions.md)).
+write to ([sessions](../../userd/design/sessions.md)).  stationd gives the
+same line to the two ends of every TTY-Link conversation, which it relays
+itself and which `userd` knows nothing of
+([session-manager](session-manager.md), 4.8).  A caller of N7LEM reads, for
+example, `*** N7LEM: the station is shutting down in 1m`.
 
 Then the station takes nobody new.  stationd closes its Internet
 listeners, among them the one whose connections it passes to `webd`, and
@@ -289,17 +293,18 @@ stops listening on packetd, so a call over the air is
 refused as it is at an address where nobody listens.  It asks `userd` to
 open no more sessions.  A caller who was already on the way in is told
 `The station is shutting down.` and disconnected, and no program is
-started for them.  It asks `messagesd` to call no more partners
+started for them.  TTY-Link answers a call the same way.  stationd asks
+`messagesd` to call no more partners
 ([messages](../../messagesd/design/messages.md)), and stops its own
 timers for forwarding and beacons.  The sessions that are open go on as before, and so do an
 `rfmsgsfwd` that is running and the connections that `webd` already has.
 
-stationd then waits until the last session has ended, but no longer than
-the station's `shutdown_grace` ([config](../config.md)), which is a
-minute unless the configuration says otherwise and is counted from the
-moment of the signal.  `userd` says when the last session has gone, so
+stationd then waits until the last session and the last TTY-Link
+conversation have ended, but no longer than the station's
+`shutdown_grace` ([config](../config.md)), which is a minute unless the
+configuration says otherwise and is counted from the moment of the signal.  `userd` says when the last session has gone, so
 stationd does not ask repeatedly.  With a `shutdown_grace` of zero, or
-with no session open, there is no wait.
+with no session and no conversation open, there is no wait.
 
 Last, stationd ends what is left, from the callers inward:
 
@@ -349,8 +354,8 @@ not answer in time, is passed over with a line in the log.  A service
 that is not running does not use up that limit: stationd has closed its
 socket ("The services' sockets", above), so the request fails at once.
 If `userd` does not answer there is no way to learn when the sessions
-end, so stationd does not wait for them.  A second signal, before the
-grace period is over, ends it at once: stationd goes on to end what is
+end, so stationd waits for the TTY-Link conversations alone.  A second
+signal, before the grace period is over, ends it at once: stationd goes on to end what is
 left, and that is done in full.
 
 A signal that arrives while stationd is still starting is acted on at
@@ -364,10 +369,10 @@ It reads no clock and makes no request.  `Shutdown::run` makes the
 requests, and is told how to end the callers' programs by the part of
 stationd that runs them.
 
-An outgoing forwarding session, a TTY-Link conversation, and a
-connection to one of the mail or file protocols are not sessions in
-`userd`.  They are not told of the shutdown, and the station does not
-wait for them, though they go on for as long as it waits for others.
+An outgoing forwarding session and a connection to one of the mail or
+file protocols are not told of the shutdown, because a program is at the
+other end.  The station does not wait for them, though they go on for as
+long as it waits for others.
 
 A stationd that is killed cannot do this.  The services and lsockemud
 see their connection to stationd close and stop by themselves.  The

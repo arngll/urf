@@ -18,6 +18,7 @@ use urf::stationd::lookup::Service;
 use userd_client::sessions::{Draining, Sessions};
 
 use crate::supervisor::Supervisor;
+use crate::ttylink;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -109,6 +110,7 @@ pub struct Shutdown {
     pub forward: messagesd_client::forward::Handle,
     pub messagesd: messagesd_client::Client,
     pub packetd: Option<Packetd>,
+    pub ttylink: Option<ttylink::Port>,
     pub arriving: CancellationToken,
 }
 
@@ -130,7 +132,7 @@ impl Shutdown {
             let outcome = match step {
                 Step::Announce => unless(&hurry, self.announce()).await,
                 Step::TakeNoMore => unless(&hurry, self.take_no_more(&mut draining)).await,
-                Step::Wait(left) => unless(&hurry, wait(draining.take(), left)).await,
+                Step::Wait(left) => unless(&hurry, self.wait(draining.take(), left)).await,
                 Step::EndCallers => self.end_callers(end_callers.take(), supervisor.as_mut()).await,
                 Step::QuiesceMessagesd => self.quiesce_messagesd().await,
                 Step::QuiescePacketd => self.quiesce_packetd().await,
@@ -142,6 +144,10 @@ impl Shutdown {
 
     async fn announce(&self) -> Outcome {
         let line = announcement(&self.station, self.grace);
+        if let Some(ttylink) = &self.ttylink {
+            let told = ttylink.tell(&line).await;
+            log::info!("{told} TTY-Link conversation(s) told that the station is shutting down");
+        }
         let told = answered(self.within.answered, self.sessions.tell_all(&line)).await;
         match told {
             Ok(told) => {
@@ -164,6 +170,10 @@ impl Shutdown {
 
     async fn take_no_more(&self, draining: &mut Option<Draining>) -> Outcome {
         self.close();
+        let conversations = match &self.ttylink {
+            Some(ttylink) => ttylink.take_no_more().await,
+            None => 0,
+        };
         let (drained, forwarding) = tokio::join!(
             answered(self.within.answered, self.sessions.drain()),
             answered(self.within.answered, self.forward.stop_forwarding()),
@@ -171,7 +181,7 @@ impl Shutdown {
         if let Err(e) = forwarding {
             log::warn!("messagesd may still call partners: {e}");
         }
-        match drained {
+        let sessions = match drained {
             Ok(begun) if begun.sessions == 0 => Outcome::Empty,
             Ok(begun) => {
                 log::info!("waiting for {} session(s) to end", begun.sessions);
@@ -182,7 +192,27 @@ impl Shutdown {
                 log::warn!("no session is waited for: userd: {e}");
                 Outcome::Skipped
             }
+        };
+        if conversations == 0 {
+            return sessions;
         }
+        log::info!("waiting for {conversations} TTY-Link conversation(s) to end");
+        Outcome::Done
+    }
+
+    async fn wait(&self, draining: Option<Draining>, left: Duration) -> Outcome {
+        let conversations = async {
+            if let Some(ttylink) = &self.ttylink {
+                ttylink.last_is_over().await;
+            }
+        };
+        let everyone_has_gone = async { tokio::join!(last_has_gone(draining), conversations) };
+        if tokio::time::timeout(left, everyone_has_gone).await.is_ok() {
+            log::info!("the last session has ended");
+            return Outcome::Empty;
+        }
+        log::info!("the time to end is up; ending the sessions that are left");
+        Outcome::Done
     }
 
     async fn end_callers(
@@ -237,20 +267,12 @@ async fn stop(supervisor: Option<Supervisor>) -> Outcome {
     Outcome::Done
 }
 
-async fn wait(draining: Option<Draining>, left: Duration) -> Outcome {
-    let last_has_gone = async {
-        let Some(draining) = draining else { return std::future::pending().await };
-        if let Err(e) = draining.drained().await {
-            log::warn!("userd will not say when the last session has ended: {e}");
-            std::future::pending::<()>().await;
-        }
-    };
-    if tokio::time::timeout(left, last_has_gone).await.is_ok() {
-        log::info!("the last session has ended");
-        return Outcome::Empty;
+async fn last_has_gone(draining: Option<Draining>) {
+    let Some(draining) = draining else { return };
+    if let Err(e) = draining.drained().await {
+        log::warn!("userd will not say when the last session has ended: {e}");
+        std::future::pending::<()>().await;
     }
-    log::info!("the time to end is up; ending the sessions that are left");
-    Outcome::Done
 }
 
 async fn unless(

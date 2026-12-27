@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 use urf_term::TtyWriter;
 
@@ -30,17 +30,19 @@ pub(crate) struct Answered {
 pub(crate) enum Unanswered {
     Busy,
     Away,
+    ShuttingDown,
 }
 
 struct Table {
     open: BTreeMap<Slot, Open>,
     next: u64,
     slots: NonZeroUsize,
+    takes_calls: bool,
 }
 
 impl Table {
     fn new(slots: NonZeroUsize) -> Self {
-        Self { open: BTreeMap::new(), next: 0, slots }
+        Self { open: BTreeMap::new(), next: 0, slots, takes_calls: true }
     }
 
     fn open(&mut self, to_operator: TtyWriter) -> Option<Slot> {
@@ -60,6 +62,9 @@ impl Table {
     }
 
     fn answer(&mut self, to_caller: TtyWriter) -> Result<Answered, Unanswered> {
+        if !self.takes_calls {
+            return Err(Unanswered::ShuttingDown);
+        }
         if self.open.is_empty() {
             return Err(Unanswered::Away);
         }
@@ -85,6 +90,18 @@ impl Table {
             open.call = Call::Free;
         }
     }
+
+    fn conversations(&self) -> Vec<[TtyWriter; 2]> {
+        let ends = |open: &Open| match &open.call {
+            Call::Talking { to_caller, .. } => Some([to_caller.clone(), open.to_operator.clone()]),
+            Call::Free => None,
+        };
+        self.open.values().filter_map(ends).collect()
+    }
+
+    fn talking(&self) -> usize {
+        self.open.values().filter(|open| matches!(open.call, Call::Talking { .. })).count()
+    }
 }
 
 enum Command {
@@ -93,16 +110,20 @@ enum Command {
     Answer { to_caller: TtyWriter, reply: oneshot::Sender<Result<Answered, Unanswered>> },
     Typed { slot: Slot, reply: oneshot::Sender<Option<TtyWriter>> },
     Done(Slot),
+    Conversations(oneshot::Sender<Vec<[TtyWriter; 2]>>),
+    TakeNoMore(oneshot::Sender<usize>),
 }
 
 #[derive(Clone)]
 pub(crate) struct Slots {
     commands: mpsc::Sender<Command>,
+    talking: watch::Receiver<usize>,
 }
 
 impl Slots {
     pub(crate) fn spawn(slots: NonZeroUsize) -> Self {
         let (commands, mut received) = mpsc::channel(64);
+        let (counted, talking) = watch::channel(0);
         tokio::spawn(async move {
             let mut table = Table::new(slots);
             while let Some(command) = received.recv().await {
@@ -118,10 +139,18 @@ impl Slots {
                         let _ = reply.send(table.typed(slot));
                     }
                     Command::Done(slot) => table.done(slot),
+                    Command::Conversations(reply) => {
+                        let _ = reply.send(table.conversations());
+                    }
+                    Command::TakeNoMore(reply) => {
+                        table.takes_calls = false;
+                        let _ = reply.send(table.talking());
+                    }
                 }
+                counted.send_replace(table.talking());
             }
         });
-        Self { commands }
+        Self { commands, talking }
     }
 
     async fn ask<T>(&self, command: impl FnOnce(oneshot::Sender<T>) -> Command) -> Option<T> {
@@ -150,6 +179,18 @@ impl Slots {
 
     pub(crate) async fn done(&self, slot: Slot) {
         let _ = self.commands.send(Command::Done(slot)).await;
+    }
+
+    pub(crate) async fn conversations(&self) -> Vec<[TtyWriter; 2]> {
+        self.ask(Command::Conversations).await.unwrap_or_default()
+    }
+
+    pub(crate) async fn take_no_more(&self) -> usize {
+        self.ask(Command::TakeNoMore).await.unwrap_or_default()
+    }
+
+    pub(crate) async fn last_is_over(&self) {
+        let _ = self.talking.clone().wait_for(|&talking| talking == 0).await;
     }
 }
 
