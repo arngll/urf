@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, VecDeque};
 use super::block::{self, Block, BlockType, Digest, InfoFields, StartFields};
 use bstr::BString;
 use bytes::BytesMut;
+use urf_mail::octets;
 
 // ---------------------------------------------------------------------------
 // Handshake tokens
@@ -116,7 +117,7 @@ pub enum Action {
     /// Transfer complete.
     Complete,
     /// Transfer failed.
-    Error(String),
+    Error(BString),
 }
 
 // ---------------------------------------------------------------------------
@@ -295,7 +296,7 @@ impl DidaditSession {
                 }
             }
             Err(e) => {
-                self.actions.push(Action::Error(format!("block decode error: {e}")));
+                self.actions.push(Action::Error(format!("block decode error: {e}").into()));
             }
         }
         phase
@@ -311,7 +312,7 @@ impl DidaditSession {
         // Handle ERR in any state.
         if block.block_type == BlockType::Err {
             let msg = block::decode_err(&block.payload);
-            self.actions.push(Action::Error(format!("remote error: {msg}")));
+            self.actions.push(Action::Error(octets::between("remote error: ", msg, "")));
             return Phase::Failed;
         }
 
@@ -389,16 +390,17 @@ impl DidaditSession {
         let (offset, data) = match block::decode_data(payload) {
             Ok(result) => result,
             Err(e) => {
-                self.actions.push(Action::Error(format!("bad DATA block: {e}")));
+                self.actions.push(Action::Error(format!("bad DATA block: {e}").into()));
                 return;
             }
         };
         let announced = file.info.file_size;
         let Some(end) = reach(offset, data.len(), announced) else {
-            self.actions.push(Action::Error(format!(
+            let why = format!(
                 "DATA at {offset} for {} bytes is past the {announced} bytes announced",
                 data.len()
-            )));
+            );
+            self.actions.push(Action::Error(why.into()));
             return;
         };
         file.accept(offset, end, &data);
@@ -458,13 +460,13 @@ impl DidaditSession {
 
     fn refuse_malformed(&mut self, what: &str, e: &block::BlockError) -> Phase {
         self.send_block(&block::encode_err(&format!("bad {what}: {e}")));
-        self.actions.push(Action::Error(format!("bad {what} block: {e}")));
+        self.actions.push(Action::Error(format!("bad {what} block: {e}").into()));
         Phase::Failed
     }
 
     fn refuse(&mut self, why: String) -> Phase {
         self.send_block(&block::encode_err(&why));
-        self.actions.push(Action::Error(why));
+        self.actions.push(Action::Error(why.into()));
         Phase::Failed
     }
 

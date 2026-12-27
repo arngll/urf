@@ -350,8 +350,8 @@ pub(crate) fn encode_err(msg: &str) -> Block {
 }
 
 /// Extract the error message from an ERR block payload.
-pub fn decode_err(payload: &[u8]) -> String {
-    String::from_utf8_lossy(payload).into_owned()
+pub fn decode_err(payload: &[u8]) -> BString {
+    payload.into()
 }
 
 /// Errors that arise from block encoding or decoding.

@@ -33,8 +33,8 @@ enum Failed {
     Store(#[from] Error),
     #[error(transparent)]
     Rejected(#[from] messagesd_client::forward::Rejection),
-    #[error("{0}")]
-    Protocol(String),
+    #[error("{0:?}")]
+    Protocol(BString),
 }
 
 pub(super) struct DidaditMode {
@@ -75,7 +75,7 @@ impl DidaditMode {
                 let body: Vec<u8> =
                     self.mail.messages.read_body(message.clone(), requester).await?.into();
                 let info = InfoFields::for_body(file.clone().into(), &body, None)
-                    .map_err(|e| Failed::Protocol(e.to_string()))?;
+                    .map_err(|e| Failed::Protocol(e.to_string().into()))?;
                 let mut session = DidaditSession::new_sender(info, body);
                 session.on_connected();
                 let Action::Complete = exchange(&mut session, tty, state).await? else {
@@ -170,7 +170,10 @@ impl Mode for DidaditMode {
             }
             Err(e) => {
                 warn!("DIDADIT {}: {e}", state.id);
-                format!("*** DIDADIT failed: {e}").into()
+                match e {
+                    Failed::Protocol(why) => octets::between("*** DIDADIT failed: ", why, ""),
+                    e => format!("*** DIDADIT failed: {e}").into(),
+                }
             }
         };
         let told = state.say(tty, said).await;

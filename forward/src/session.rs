@@ -78,8 +78,8 @@ pub enum Error {
     Encode(transfer::TransferError),
     #[error("{0}")]
     Proposal(ProposalError),
-    #[error("DIDADIT {side}: {reason}")]
-    Didadit { side: &'static str, reason: String },
+    #[error("DIDADIT {side}: {reason:?}")]
+    Didadit { side: &'static str, reason: BString },
     #[error("DIDADIT send: the sender was given data")]
     SenderGivenData,
     #[error("binary transfer: {0}")]
@@ -770,7 +770,7 @@ impl SendingDidadit {
         let didadit = match sender_for(&tx_queue[first]) {
             Ok(didadit) => didadit,
             Err(e) => {
-                let reason = e.to_string();
+                let reason = e.to_string().into();
                 return (
                     vec![FwdAction::Error(Error::Didadit { side: "send", reason })],
                     Transition::Done(End::Disconnect),
@@ -806,7 +806,7 @@ impl SendingDidadit {
                                 None
                             }
                             Err(e) => {
-                                let reason = e.to_string();
+                                let reason = e.to_string().into();
                                 fwd.push(FwdAction::Error(Error::Didadit { side: "send", reason }));
                                 Some(Leave::Failed)
                             }

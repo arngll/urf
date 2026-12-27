@@ -128,7 +128,9 @@ definitions.)
   that ends the record.  A forwarded message's file is named by the
   octets of its BID, and a file that a caller uploads becomes a message
   whose subject is the file's name.  The other records are numbers and
-  digests, which are ASCII, and one that is not is refused.
+  digests, which are ASCII, and one that is not is refused.  The text of
+  an ERR block is octets too.  A log line shows it with bstr's Debug, and
+  a caller whose upload or download it ended is sent it as it came.
 - **The mail payload over ABTP.**  ABTP is the transport and does not
   look at what it carries.  The mail envelope it carries is ours: a JSON
   header, then the body and each file by the lengths the header gives
