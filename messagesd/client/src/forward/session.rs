@@ -1167,6 +1167,21 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_partner_whose_answers_cannot_be_read_is_told_so_and_let_go_at_once() {
+        let started = Instant::now();
+        let queue = vec![queued(1, "N7LEM", "GB7XYZ", 100)];
+        let unreadable = Received::Data(Bytes::from_static(b"FS ?\r"));
+        let Called { end, sent, .. } =
+            called(queue, vec![greeting(), unreadable], false, BBS_IDLE_TIME).await;
+        assert_eq!(
+            end.unwrap_err().to_string(),
+            r#"protocol error: cannot read the answers in "FS ?""#
+        );
+        assert!(sent.ends_with(b"\r*** cannot read the answers in \"FS ?\"\r"));
+        assert_eq!(started.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_forward_that_hears_nothing_for_its_idle_time_hangs_up_and_is_recorded_as_failed() {
         let idle = Duration::from_secs(300);
         let queue = vec![queued(1, "N7LEM", "GB7XYZ", 100)];

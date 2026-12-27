@@ -248,6 +248,77 @@ fn the_partners_next_line_after_the_bodies_confirms_them() {
     expect_done(&next, End::PartnerDisconnects);
 }
 
+fn ends_saying(notice: &str, why: Error) -> [FwdAction; 2] {
+    [FwdAction::Send(format!("{notice}\r").into_bytes()), FwdAction::Error(why)]
+}
+
+fn hello() -> TxEntry {
+    crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello")
+}
+
+#[test]
+fn an_fs_line_that_cannot_be_read_ends_the_session() {
+    let (actions, next) = after_fs(vec![hello()], "FS ?");
+    let why = Error::Proposal(ProposalError::Answers("FS ?".into()));
+    assert_eq!(actions, ends_saying(r#"*** cannot read the answers in "FS ?""#, why));
+    expect_done(&next, End::Disconnect);
+}
+
+#[test]
+fn a_line_that_is_not_the_answer_to_our_proposals_ends_the_session() {
+    for line in ["FF", "FQ", "FB P VK2DOT NOAM N7LEM BID456 4", "F> 21"] {
+        let (actions, next) = after_fs(vec![hello()], line);
+        let notice = format!("*** {} is out of turn", &line[..2]);
+        assert_eq!(actions, ends_saying(&notice, Error::OutOfTurn(line[..2].into())), "{line}");
+        expect_done(&next, End::Disconnect);
+    }
+}
+
+#[test]
+fn an_fs_line_in_the_partners_turn_ends_the_session_and_confirms_nothing() {
+    let (_, next) = after_fs(vec![hello()], "FS +");
+    let (actions, next) = step_line(expect_line(next), "FS +");
+    assert_eq!(actions, ends_saying("*** FS is out of turn", Error::OutOfTurn("FS".into())));
+    expect_done(&next, End::Disconnect);
+}
+
+#[test]
+fn the_partners_lines_are_read_in_lower_case_too() {
+    let (actions, next) = after_fs(vec![hello()], "fs -");
+    assert_eq!(actions, [FwdAction::MarkRefused { msg_id: message::Id(42) }]);
+    let (_, next) = step_line(expect_line(next), "fb p vk2dot noam n7lem BID456 4");
+    let (actions, next) = step_line(expect_line(next), "f>");
+    assert_eq!(actions, []);
+    let deciding = expect_decide(next);
+    let bids: Vec<&BStr> = deciding.proposals().map(|p| p.bid().as_bstr()).collect();
+    assert_eq!(bids, ["BID456"]);
+}
+
+#[test]
+fn a_comment_or_a_prompt_between_the_lines_of_the_protocol_is_passed_over() {
+    for text in ["; VK2DOT DE N7LEM", ">", "N7LEM BBS>"] {
+        let (actions, next) = after_fs(vec![hello()], text);
+        assert_eq!(actions, []);
+        let (_, next) = step_line(expect_line(next), "FS +");
+        let (actions, next) = step_line(expect_line(next), text);
+        assert_eq!(actions, []);
+        let (actions, _) = step_line(expect_line(next), "FF");
+        assert_eq!(actions, [FwdAction::MarkForwarded { msg_id: message::Id(42) }, fq()]);
+    }
+}
+
+#[test]
+fn a_body_that_is_damaged_ends_the_session() {
+    let deciding = after_the_octets(b"FB P VK2DOT NOAM N7LEM THEIRS 4\rF>\r".to_vec());
+    let (_, next) = deciding.decide(vec![Disposition::Accept]);
+    let Transition::Binary(receiving) = next else { panic!("{next:?}") };
+    let (actions, next) = receiving.process_data(&mut b"\x07".to_vec());
+    let why = Error::Transfer(transfer::TransferError::InvalidMarker(7));
+    let notice = "*** binary transfer: invalid transfer marker: 0x07";
+    assert_eq!(actions, ends_saying(notice, why));
+    expect_done(&next, End::Disconnect);
+}
+
 #[test]
 fn a_partner_asking_for_a_restart_is_sent_the_body_from_there() {
     let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello world");
@@ -716,7 +787,9 @@ fn a_wrong_proposal_checksum_ends_the_session() {
     assert_eq!(
         actions,
         vec![
-            FwdAction::Send(b"*** the proposal checksum does not match\r".to_vec()),
+            FwdAction::Send(
+                b"*** proposal checksum mismatch: lines sum to DF, trailer 00\r".to_vec()
+            ),
             FwdAction::Error(Error::Proposal(proposal::ProposalError::ChecksumMismatch {
                 sum: 0xDF,
                 trailer: 0x00
@@ -737,7 +810,9 @@ fn a_wrong_checksum_on_the_partners_first_line_ends_the_session_after_the_receip
         actions,
         vec![
             FwdAction::MarkForwarded { msg_id: message::Id(42) },
-            FwdAction::Send(b"*** the proposal checksum does not match\r".to_vec()),
+            FwdAction::Send(
+                b"*** proposal checksum mismatch: lines sum to 00, trailer 01\r".to_vec()
+            ),
             FwdAction::Error(Error::Proposal(proposal::ProposalError::ChecksumMismatch {
                 sum: 0x00,
                 trailer: 0x01
@@ -758,7 +833,7 @@ fn a_proposal_short_of_its_bid_ends_the_session() {
         actions,
         vec![
             FwdAction::MarkForwarded { msg_id: message::Id(42) },
-            FwdAction::Send(b"*** the proposal is malformed\r".to_vec()),
+            FwdAction::Send(b"*** missing field: expected 7 fields\r".to_vec()),
             FwdAction::Error(Error::Proposal(proposal::ProposalError::MissingField(
                 "expected 7 fields".into()
             ))),
@@ -777,7 +852,7 @@ fn a_proposal_whose_sender_has_a_space_in_it_ends_the_session() {
     assert_eq!(
         actions,
         vec![
-            FwdAction::Send(b"*** the proposal is malformed\r".to_vec()),
+            FwdAction::Send(b"*** missing field: size (not a number)\r".to_vec()),
             FwdAction::Error(Error::Proposal(proposal::ProposalError::MissingField(
                 "size (not a number)".into()
             ))),
@@ -1262,8 +1337,10 @@ fn b2_receive_bad_compression_returns_error() {
     let framed = transfer::encode(&"BAD_BID".into(), &bad_data, 0).unwrap();
     let (actions, _) = binary_phase.process_data(&mut framed.clone());
 
-    assert_eq!(actions.len(), 1);
-    assert!(matches!(&actions[0], FwdAction::Error(Error::Body(_))), "{actions:?}");
+    let [FwdAction::Send(notice), FwdAction::Error(why @ Error::Body(_))] = &actions[..] else {
+        panic!("{actions:?}")
+    };
+    assert_eq!(notice.as_bstr(), format!("*** {why}\r"));
 }
 
 #[test]
