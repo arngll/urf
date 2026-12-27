@@ -119,9 +119,11 @@ Table C.1 and Table C.2 cover what is not on a call's channel: a
 packet of fewer than two octets, a general format identifier ROSE
 does not use, a channel number above the neighbor's `max-calls`, and
 anything but a restart packet on channel 0.  X.25 answers these with
-a DIAGNOSTIC packet (38, 40, 36 and 36) and changes no state.  packetd
-does the same.  A neighbor that has no DIAGNOSTIC packet is given the
-option `nodiagnostics`, and is then sent none.
+a DIAGNOSTIC packet (38, 40, 36 and 36) and changes no state.  On
+channel 0, a packet with no type draws 38 and one of a type this node
+does not know draws 33 (Table C.2).  packetd does the same.  A
+neighbor that has no DIAGNOSTIC packet is given the option
+`nodiagnostics`, and is then sent none.
 
 ## Where two packets cross
 
