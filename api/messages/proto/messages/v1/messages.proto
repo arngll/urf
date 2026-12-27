@@ -618,6 +618,7 @@ message GetOfferReply {
 message Offer {
   SidFlags sid = 1;
   google.protobuf.Duration open_for = 2;
+  uint64 max_block_size = 3;
 }
 
 message SidFlags {

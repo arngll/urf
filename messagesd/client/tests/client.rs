@@ -60,7 +60,7 @@ async fn forwarding_with_nothing_at_the_socket_or_nothing_answering_is_an_error_
     let path = dir.path().join("messagesd");
     let within = Duration::from_millis(200);
     let client = Client::at_within(&Address::Unix(path.clone()), within);
-    let forward = client.forward(&[]);
+    let forward = client.forward();
     let asked = Instant::now();
     let error = forward.route_pending().await.unwrap_err().to_string();
     assert!(error.starts_with("messagesd: "), "{error}");
@@ -68,7 +68,7 @@ async fn forwarding_with_nothing_at_the_socket_or_nothing_answering_is_an_error_
 
     let _silent = UnixListener::bind(&path).unwrap();
     let client = Client::at_within(&Address::Unix(path), within);
-    let forward = client.forward(&[]);
+    let forward = client.forward();
     assert_eq!(
         forward.route_pending().await.unwrap_err().to_string(),
         "messagesd: no reply within 200ms"
@@ -83,7 +83,7 @@ async fn a_message_kept_known_or_refused_by_the_filters_is_settled_and_a_failed_
         ..Default::default()
     };
     let Served { client, stores } = served_with(MailConfig { filters, ..Default::default() });
-    let forward = client.forward(&[]);
+    let forward = client.forward();
     let vk2dot = id("VK2DOT");
     let to = |to: &str| Delivery {
         msg_type: message::Type::Personal,
@@ -126,7 +126,7 @@ async fn housekeeping_is_waited_for_after_the_time_that_any_other_request_has() 
     let within = Duration::from_millis(200);
     let client = Client::at_within(&Address::Unix(messagesd), within);
     let asked = Instant::now();
-    let result = client.forward(&[]).run_housekeeping().await.unwrap();
+    let result = client.forward().run_housekeeping().await.unwrap();
     assert!(asked.elapsed() >= held_back, "{:?}", asked.elapsed());
     assert_eq!(result, HousekeepingResult::default());
 }
@@ -138,7 +138,7 @@ async fn housekeeping_is_waited_for_no_longer_than_the_connection_to_messagesd_l
     let silent = UnixListener::bind(&userd).unwrap();
     let serving = broadcasting_white_pages_of(&userd, BOUND * 6, &messagesd);
     let client = Client::at(&Address::Unix(messagesd));
-    let forward = client.forward(&[]);
+    let forward = client.forward();
     let asked = tokio::spawn(async move { forward.run_housekeeping().await });
     let _under_way = tokio::task::spawn_blocking(move || silent.accept()).await.unwrap().unwrap();
     drop(serving);

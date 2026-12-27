@@ -39,7 +39,7 @@ fn answered_task_for(partner: ForwardRemoteConfig) -> (Handle, Calls, Cancellati
         ..messagesd::test_util::station(&id("N7LEM"))
     };
     let messagesd = served_as(stores(), station).client;
-    let forward = messagesd.forward(&partners);
+    let forward = messagesd.forward();
     let (calls_tx, calls) = tokio::sync::mpsc::channel(4);
     let cancel = CancellationToken::new();
     let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
@@ -149,7 +149,7 @@ async fn a_partners_hops_are_learned_from_the_route_table_once_a_session_has_end
     let new = new_message(message::Type::Personal, "N7LEM", "VK2DOT", "Hello", NOW);
     let sent = stores.messages.create_message(new, "hello").unwrap();
     let hadr = messagesd.hadr.clone();
-    let forward = messagesd.forward(&[]);
+    let forward = messagesd.forward();
     let cancel = CancellationToken::new();
     schedule::spawn(
         schedule::Setup {
@@ -198,7 +198,7 @@ async fn housekeeping_is_asked_for_once_an_interval() {
     let cancel = CancellationToken::new();
     schedule::spawn(
         schedule::Setup {
-            forward: messagesd.client.forward(&[]),
+            forward: messagesd.client.forward(),
             hadr: messagesd.client.hadr,
             partners: vec![],
             maint_interval: Some(Duration::from_secs(3600)),

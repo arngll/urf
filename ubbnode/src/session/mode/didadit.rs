@@ -220,7 +220,7 @@ mod tests {
                 )),
                 messages: ts.messagesd.messages.clone(),
                 profiles: ts.users.profiles.clone(),
-                forward: ts.messagesd.forward(&[]),
+                forward: ts.messagesd.forward(),
                 auth: ts.users.auth.clone(),
             },
             Transfer::Upload,
@@ -281,7 +281,7 @@ mod tests {
             clock: urf::time::Clock::fixed(clock),
             messages: messagesd.client.messages.clone(),
             profiles: users.profiles.clone(),
-            forward: messagesd.client.forward(&[]),
+            forward: messagesd.client.forward(),
             auth: users.auth.clone(),
         };
         let (mut tty, feed, mut wire) = wired();
@@ -449,7 +449,7 @@ mod tests {
             clock: urf::time::Clock::fixed(NOW),
             messages: messages.clone(),
             profiles: ts.users.profiles.clone(),
-            forward: ts.messagesd.forward(&[]),
+            forward: ts.messagesd.forward(),
             auth: ts.users.auth.clone(),
         };
         let (mut tty, feed, wire) = wired();

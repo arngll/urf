@@ -225,7 +225,7 @@ mod tests {
             station: station::Id::parse("N7LEM").unwrap(),
             partner: Arc::new(partner),
             packet: Arc::new(urf::packetd::testing::Double::answering(calls).protocol()),
-            messages: messagesd::test_util::served().client.forward(&[]),
+            messages: messagesd::test_util::served().client.forward(),
             now: Timestamp::UNIX_EPOCH,
             rng: StdRng::seed_from_u64(0),
         }
@@ -301,7 +301,7 @@ mod tests {
         let mut config = ForwardRemoteConfig::new(remote);
         config.connect_script = vec!["C RELAY".to_owned(), "C W1AW".to_owned()];
         let mut forward = forwarding(config, calls_tx);
-        forward.messages = messagesd.client.forward(&[]);
+        forward.messages = messagesd.client.forward();
         let session = tokio::spawn(forward.run());
         let (_, partner) = calls.recv().await.unwrap();
         partner.disconnect();
@@ -338,7 +338,7 @@ mod tests {
                 station: station::Id::parse("N7LEM").unwrap(),
                 partner: Arc::new(ForwardRemoteConfig::new(remote)),
                 packet: Arc::new(packet),
-                messages: messagesd.client.forward(&[]),
+                messages: messagesd.client.forward(),
                 now: Timestamp::UNIX_EPOCH,
                 rng: StdRng::seed_from_u64(0),
             };

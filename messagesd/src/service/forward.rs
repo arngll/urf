@@ -35,7 +35,7 @@ fn partner(text: &str) -> Result<station::Id, Status> {
 }
 
 fn listed(partner: &Partner) -> v1::Partner {
-    v1::Partner { partner: partner.config.id.to_string(), queued: wire::count(partner.queued) }
+    v1::Partner { partner: partner.id.to_string(), queued: wire::count(partner.queued) }
 }
 
 async fn relay(
@@ -136,7 +136,7 @@ impl v1::forward_server::Forward for Forward {
         _: Request<v1::ListPartnersRequest>,
     ) -> Result<Response<v1::ListPartnersReply>, Status> {
         let partners = self.handle.partners().await.map_err(|e| refused(&e))?;
-        let partners = partners.iter().map(|(_, partner)| listed(partner)).collect();
+        let partners = partners.iter().map(listed).collect();
         Ok(Response::new(v1::ListPartnersReply { partners }))
     }
 

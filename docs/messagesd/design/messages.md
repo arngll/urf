@@ -355,11 +355,13 @@ Routing is what puts a message in it ([mail-routing](mail-routing.md)).
 
 **`Forward`** is about the forwarding partners, and about the gateway to
 an Internet provider, which stores what it fetches with
-`ReceiveFromInternet`.  A session with a partner uses most of it.  `GetOffer` says what to offer the partner, and that a
-caller is one.  `Decide` says which of its proposals to accept, `Receive`
-takes a message from it, `ListOutgoing` answers with a stream of what
-waits for it, and `ConfirmSent` takes a message out of its queue once it
-has it.  `NoteReached` and `EndSession` report how the session went, and
+`ReceiveFromInternet`.  A session with a partner uses most of it.
+`GetOffer` says what to offer the partner and how large a block of mail
+to propose to it at once, and that a caller is one.  `Decide` says which
+of its proposals to accept, `Receive` takes a message from it,
+`ListOutgoing` answers with a stream of what waits for it, and
+`ConfirmSent` takes a message out of its queue once it has it.
+`NoteReached` and `EndSession` report how the session went, and
 `EndSession` names the messages that the session had for the partner.
 
 stationd's timers use `RoutePending`, which routes what has not been
@@ -458,9 +460,9 @@ would have been put together in memory before anything was stored.
 
 `messagesd-client` (`messagesd/client`) is the library that other
 programs use.  A `Client` has three handles, `messages`, `hadr` and
-`traffic`, and `Client::forward` makes a fourth for forwarding from the partners'
-configuration.  Their methods take and return the types in `urf-mail` and
-the library's own, such as those of the forwarding history
+`traffic`, and `Client::forward` makes a fourth for forwarding.  Their
+methods take and return the types in `urf-mail` and the library's own,
+such as those of the forwarding history
 (`messagesd_client::fwd_history`).  `Client::quiesce` belongs to no
 handle, because it concerns the whole service.
 

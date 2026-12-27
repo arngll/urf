@@ -21,6 +21,7 @@ use winnow::error::{ContextError, ErrMode};
 use winnow::prelude::*;
 use winnow::token::take_while;
 
+use urf_config::DEFAULT_MAX_FBB_BLOCK_SIZE;
 use urf_config::ForwardRemoteConfig;
 
 use urf_config::Forwarding;
@@ -29,6 +30,7 @@ use urf_config::Forwarding;
 pub struct Offer {
     pub sid: SidFlags,
     pub open_for: Duration,
+    pub max_block_size: usize,
 }
 
 impl Offer {
@@ -36,6 +38,7 @@ impl Offer {
         Self {
             sid: SidFlags::offered_to(partner),
             open_for: partner.map_or(Duration::from_secs(120), |p| p.con_timeout),
+            max_block_size: partner.map_or(DEFAULT_MAX_FBB_BLOCK_SIZE, |p| p.max_fbb_block_size),
         }
     }
 }

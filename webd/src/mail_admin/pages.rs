@@ -11,7 +11,7 @@ use userd_client::{WriteError, wp};
 
 use std::time::Duration;
 use urf::station;
-use urf_config::Forwarding;
+use urf_config::{ForwardRemoteConfig, Forwarding};
 
 use maud::{Html, html};
 
@@ -347,15 +347,14 @@ pub(crate) fn page_user_detail(
 }
 
 /// Forwarding partner list entry.
-pub(crate) struct FwdPartnerEntry {
+pub(crate) struct FwdPartnerEntry<'a> {
     pub id: station::Id,
     pub queue_len: usize,
-    pub interval: Option<Duration>,
-    pub enabled: bool,
+    pub config: Option<&'a ForwardRemoteConfig>,
 }
 
 /// Forwarding overview page.
-pub(crate) fn page_fwd_list(bbs_id: &station::Id, partners: &[FwdPartnerEntry]) -> Html {
+pub(crate) fn page_fwd_list(bbs_id: &station::Id, partners: &[FwdPartnerEntry<'_>]) -> Html {
     let body = html! {
         h2 { "Forwarding Partners (" (partners.len()) ")" }
         table {
@@ -367,8 +366,12 @@ pub(crate) fn page_fwd_list(bbs_id: &station::Id, partners: &[FwdPartnerEntry]) 
                     tr {
                         td { a href=(format!("/mail-admin/fwd/{}", p.id)) { (p.id) } }
                         td { (p.queue_len) }
-                        td { (timer(p.interval)) }
-                        td { @if p.enabled { "Yes" } @else { "No" } }
+                        @if let Some(config) = p.config {
+                            td { (timer(config.fwd_interval)) }
+                            td { @if config.enabled { "Yes" } @else { "No" } }
+                        } @else {
+                            td colspan="2" { "(not in the configuration)" }
+                        }
                     }
                 }
             }

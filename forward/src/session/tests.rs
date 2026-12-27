@@ -7,7 +7,6 @@ use crate::fbb::b2;
 use crate::fbb::lzhuf;
 use crate::fbb::proposal::Kind;
 use crate::fbb::proposal::Message;
-use crate::fbb::sid::Offer;
 use urf_mail::message::testing::{originator, recipient};
 
 fn fbb() -> SidFlags {

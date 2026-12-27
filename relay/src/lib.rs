@@ -409,7 +409,7 @@ mod tests {
     use urf_mail::message;
 
     fn forward_with_no_partner() -> messagesd_client::forward::Handle {
-        messagesd::test_util::served().client.forward(&[])
+        messagesd::test_util::served().client.forward()
     }
 
     fn messagesd_forwarding_to(partner: ForwardRemoteConfig) -> messagesd_client::Client {
@@ -765,7 +765,7 @@ mod tests {
             ..ForwardRemoteConfig::new(station::Id::parse("K1ABC").unwrap())
         };
         let messagesd = messagesd_forwarding_to(k1abc);
-        let forward = messagesd.forward(&[]);
+        let forward = messagesd.forward();
         let (mut client, serving) =
             connected(users().await, Arc::new(Protocol::none()), Some(forward)).await;
         client
@@ -909,7 +909,7 @@ mod tests {
             forwarding: Forwarding::Fbb { allow_b1: false, allow_b2: true, allow_didadit: true },
             ..ForwardRemoteConfig::new(station::Id::parse("VK2DOT").unwrap())
         };
-        let forward = messagesd_forwarding_to(vk2dot).forward(&[]);
+        let forward = messagesd_forwarding_to(vk2dot).forward();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local_addr = listener.local_addr().unwrap();
         let caller = tokio::spawn(async move {

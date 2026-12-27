@@ -20,7 +20,6 @@ use messages_api::v1::control_client::ControlClient;
 use messages_api::v1::messages_client::MessagesClient;
 use urf::calls::{Calls, WITHIN};
 use urf::dial::Address;
-use urf_config::ForwardRemoteConfig;
 
 pub use error::{Error, Refusal};
 
@@ -62,8 +61,8 @@ impl Client {
         self.calls.ask(next_id).await.map(drop).map_err(wire::failed)
     }
 
-    pub fn forward(&self, partners: &[ForwardRemoteConfig]) -> forward::Handle {
-        forward::Handle::new(self.calls.clone(), partners)
+    pub fn forward(&self) -> forward::Handle {
+        forward::Handle::new(self.calls.clone())
     }
 
     pub async fn quiesce(&self) -> Result<(), Error> {

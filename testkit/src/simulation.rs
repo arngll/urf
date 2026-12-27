@@ -438,7 +438,7 @@ async fn station(
             ..messagesd::test_util::station(&me)
         },
     );
-    let forward = messagesd.forward(&partners);
+    let forward = messagesd.forward();
     let router = programs(Simulated {
         id: me,
         partners,

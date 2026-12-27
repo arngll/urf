@@ -342,13 +342,13 @@ impl Forwarding {
     pub(crate) fn partners(
         &self,
         store: &message_store::Handle,
-    ) -> Result<Vec<(station::Id, Partner)>, StoreError> {
+    ) -> Result<Vec<Partner>, StoreError> {
         self.partners
             .iter()
             .map(|partner| {
-                let id = &partner.config.id;
-                let queued = store.pending_for_partner(id)?.len();
-                Ok((*id, Partner { config: partner.config.clone(), queued }))
+                let id = partner.config.id;
+                let queued = store.pending_for_partner(&id)?.len();
+                Ok(Partner { id, queued })
             })
             .collect()
     }
@@ -360,7 +360,7 @@ impl Forwarding {
     ) -> Result<Option<Partner>, StoreError> {
         let Some(partner) = self.find(remote) else { return Ok(None) };
         let queued = store.pending_for_partner(remote)?.len();
-        Ok(Some(Partner { config: partner.config.clone(), queued }))
+        Ok(Some(Partner { id: partner.config.id, queued }))
     }
 
     pub(crate) fn partner_id(&self, caller: &station::Id) -> Option<&station::Id> {

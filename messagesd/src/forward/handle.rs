@@ -52,7 +52,7 @@ pub(super) enum Command {
         reply: oneshot::Sender<HousekeepingResult>,
     },
     Partners {
-        reply: Reply<Vec<(station::Id, Partner)>>,
+        reply: Reply<Vec<Partner>>,
     },
     Partner {
         remote: station::Id,
@@ -195,7 +195,7 @@ impl Handle {
         self.ask(|reply| Command::RunHousekeeping { reply }).await
     }
 
-    pub(crate) async fn partners(&self) -> Result<Vec<(station::Id, Partner)>, Error> {
+    pub(crate) async fn partners(&self) -> Result<Vec<Partner>, Error> {
         Ok(self.ask(|reply| Command::Partners { reply }).await??)
     }
 

@@ -234,17 +234,20 @@ interval, because only the session can find out what the partner takes.
 
 `messagesd_client::forward::Handle`, which the session code imports as
 `ForwardHandle`, is how a program asks the forward task for something.
-`messagesd_client::Client::forward` makes one, given the partners that the
-program's configuration names, and a clone of it asks over the same
-connection.  Each method makes one request of `messagesd`'s `Forward`
-service, except `stop_forwarding`, which is a request of `Control`, and
-returns what the service replied.  A request that is not answered within
-thirty seconds fails, except that housekeeping may take as long as it
-needs.  A failure is a `messagesd_client::Error`, the same as from the
-handles to the message store and to the forwarding history.
-`receive_message` and `store` fail with a `Rejection` instead, which says
-whether the message was refused, and why, or whether `messagesd` could not
-be asked or could not store it.
+`messagesd_client::Client::forward` makes one, and a clone of it asks
+over the same connection.  A program needs no list of the partners to
+ask about them, because `messagesd` has their configuration.  What a
+session that answers a partner needs from it, which is our SID, how long
+to wait for the partner's and the partner's `max_fbb_block_size`, comes
+in the `Offer`.  Each method makes one request of `messagesd`'s
+`Forward` service, except `stop_forwarding`, which is a request of
+`Control`, and returns what the service replied.  A request that is not
+answered within thirty seconds fails, except that housekeeping may take
+as long as it needs.  A failure is a `messagesd_client::Error`, the same
+as from the handles to the message store and to the forwarding history.
+`receive_message` and `store` fail with a `Rejection` instead, which
+says whether the message was refused, and why, or whether `messagesd`
+could not be asked or could not store it.
 
 Inside `messagesd` the service passes each request to the forward task
 through a handle of the task's own (`messagesd/src/forward/handle.rs`),
@@ -274,8 +277,9 @@ rest:
 - `tx_queue(remote)`: the `TxEntry` of each message waiting for the
   partner.
 - `reroute()`: how many messages were routed again.
-- `partners()`, `partner(remote)`: each partner's configuration and what
-  waits for it.
+- `partners()`, `partner(remote)`: each partner's address and how many
+  messages wait for it.  `webd` shows a partner's configuration from its
+  own copy of the station's.
 
 ## State Machine
 

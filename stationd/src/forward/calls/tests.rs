@@ -53,7 +53,7 @@ impl Station {
             longest,
         });
         let messagesd = messagesd_that_also_knows_k1abc(mail);
-        let forward = messagesd.forward(&[]);
+        let forward = messagesd.forward();
         let (arriving, stopping) = (CancellationToken::new(), CancellationToken::new());
         let placing = spawn(
             Setup {
@@ -295,7 +295,7 @@ async fn whoever_places_calls_asks_again_after_messagesd_has_restarted() {
             panic!("asked to call {partner}")
         }
     }
-    let forward = served().client.forward(&[]);
+    let forward = served().client.forward();
     let stopping = CancellationToken::new();
     spawn(
         Setup { forward: forward.clone(), partners: HashSet::new(), program: Arc::new(Nothing) },

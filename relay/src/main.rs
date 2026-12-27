@@ -25,7 +25,7 @@ impl Station {
         let auth = services::userd(lookup).await?.auth;
         let messagesd = lookup.find(Service::Messagesd).await.context("cannot find messagesd")?;
         let messagesd = messagesd_client::Client::at(&messagesd);
-        let bbs = config.mail().map(|mail| messagesd.forward(&mail.forward_remotes));
+        let bbs = config.mail().map(|_| messagesd.forward());
         Ok(Self { auth, packet: packetd(lookup).await, bbs })
     }
 }

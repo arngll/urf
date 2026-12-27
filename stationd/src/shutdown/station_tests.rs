@@ -164,7 +164,7 @@ impl Running {
             grace,
             within: Within::default(),
             sessions: sessions.clone(),
-            forward: messagesd.forward(&[]),
+            forward: messagesd.forward(),
             messagesd,
             packetd: Some(Packetd { protocol: packetd(journal.clone()), started_here: true }),
             arriving: arriving.clone(),
@@ -178,7 +178,7 @@ impl Running {
         let silent = urf::dial::Address::Unix(path);
         let messagesd = messagesd_client::Client::at(&silent);
         self.shutdown.sessions = Sessions::at(&silent);
-        self.shutdown.forward = messagesd.forward(&[]);
+        self.shutdown.forward = messagesd.forward();
         self.shutdown.messagesd = messagesd;
         let refused = || Err(ProtocolError::Failed("packetd did not answer".to_owned()));
         let protocol =
@@ -305,7 +305,7 @@ async fn a_messagesd_that_is_not_running_is_passed_over_at_once() {
         HOUR,
     );
     running.supervisor.start(services.programs);
-    running.shutdown.forward = messagesd.forward(&[]);
+    running.shutdown.forward = messagesd.forward();
     running.shutdown.messagesd = messagesd;
     running.shutdown.within = Within { answered: HOUR, callers: HOUR, messagesd: HOUR };
     let (log, _dir) = running.shut_down(std::future::pending()).await;

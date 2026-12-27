@@ -39,7 +39,7 @@ fn forward(
     let sc = station.config;
     let maint_interval = sc.mail().and_then(|m| m.maint.as_ref()).map(|maint| maint.interval);
     let partners = sc.mail().map(|mail| mail.forward_remotes.clone()).unwrap_or_default();
-    let forward = station.messagesd.forward(&partners);
+    let forward = station.messagesd.forward();
     let clock = urf::time::Clock::system();
     let running = sc.mail().map(|mail| {
         let program = Rfmsgsfwd::new(program::Settings {

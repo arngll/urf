@@ -86,7 +86,7 @@ fn make_ui_asking(auth: AuthService) -> TextUi {
             config: std::sync::Arc::clone(&shared.config),
             sessions: shared.sessions.clone(),
             hadr: shared.messagesd.hadr.clone(),
-            forward: shared.messagesd.forward(&[]),
+            forward: shared.messagesd.forward(),
         },
         stack,
         None,

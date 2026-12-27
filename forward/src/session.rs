@@ -28,7 +28,7 @@ use crate::fbb::proposal::NotAName;
 use crate::fbb::proposal::Proposal;
 use crate::fbb::proposal::ProposalError;
 use crate::fbb::sid;
-use crate::fbb::sid::SidFlags;
+use crate::fbb::sid::{Offer, SidFlags};
 use urf_mail::Attachment;
 use urf_mail::Delivery;
 
@@ -37,7 +37,6 @@ use crate::didadit::block::TooLarge;
 use crate::didadit::session::Action as DidaditAction;
 use crate::didadit::session::DidaditSession;
 use crate::fbb::transfer;
-use urf_config::DEFAULT_MAX_FBB_BLOCK_SIZE;
 use urf_config::ForwardRemoteConfig;
 use urf_config::Forwarding;
 use urf_mail::message;
@@ -513,14 +512,12 @@ impl AwaitingPrompt {
 
 impl LinePhase {
     pub fn answering(
-        ours: SidFlags,
+        ours: Offer,
         theirs: SidFlags,
         tx_queue: Vec<TxEntry>,
-        partner: Option<&ForwardRemoteConfig>,
     ) -> Result<(Vec<FwdAction>, Self), Error> {
-        let transfer = Transfer::agreed(ours, theirs).ok_or(Error::NoCompressedForwarding)?;
-        let max_block = partner.map_or(DEFAULT_MAX_FBB_BLOCK_SIZE, |p| p.max_fbb_block_size);
-        let mut queue = Queue { entries: tx_queue, max_block };
+        let transfer = Transfer::agreed(ours.sid, theirs).ok_or(Error::NoCompressedForwarding)?;
+        let mut queue = Queue { entries: tx_queue, max_block: ours.max_block_size };
         let left = queue.leave_what_cannot_go_by(&Agreed::Transfer(transfer));
         let phase = ReceivingProposals::new(transfer, Vec::new(), queue);
         Ok((left, Self::ReceivingProposals(phase)))

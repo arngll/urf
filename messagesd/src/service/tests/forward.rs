@@ -59,9 +59,9 @@ async fn a_session_reaches_the_schedule_through_the_socket_of_messagesd() {
     let vk2dot = id("VK2DOT");
     let partners = vec![ForwardRemoteConfig::new(vk2dot)];
     let Served { client, stores } =
-        served_with(MailConfig { forward_remotes: partners.clone(), ..Default::default() });
+        served_with(MailConfig { forward_remotes: partners, ..Default::default() });
     let messages = stores.messages;
-    let forward = client.forward(&partners);
+    let forward = client.forward();
     let rain = message::New {
         msg_type: message::Type::Bulletin,
         dst: urf_mail::message::testing::station("WX", "WW"),
@@ -142,7 +142,7 @@ async fn assert_the_second_partner_is_chosen_once_it_has_carried_two(at: &str) {
     let Served { client, stores } =
         served_as(stores_at(&ab8pb), Station { mail, ..station(&ab8pb) });
     let messages = stores.messages;
-    let forward = client.forward(&partners);
+    let forward = client.forward();
     let [n1aa, n7lem] = partners.map(|partner| partner.id);
     let stored = |subject| {
         let dst = urf_mail::message::testing::station("KZ2X", at);
@@ -362,7 +362,7 @@ async fn mail_routed_before_the_station_had_the_gateway_goes_to_it_when_routed_a
     let email = message::Destination::Email("ann@example.org".parse().unwrap());
     let email = stored(email, vec![]);
 
-    assert_eq!(client.forward(&[]).reroute().await.unwrap(), 2);
+    assert_eq!(client.forward().reroute().await.unwrap(), 2);
 
     let waiting = client.messages.pending_for_remote(&internet_gateway()).await.unwrap();
     assert_eq!(waiting, [to_the_bbs, email]);
@@ -473,7 +473,7 @@ fn a_malformed_request_about_forwarding_is_refused_with_the_field_at_fault() {
 async fn a_message_that_needs_userd_to_be_routed_fails_naming_it_when_it_does_not_answer() {
     let Served { client, stores } = served();
     stores.messages.create_message(super::note("VK2DOT", "Lunch"), "noon").unwrap();
-    let error = client.forward(&[]).route_pending().await.unwrap_err().to_string();
+    let error = client.forward().route_pending().await.unwrap_err().to_string();
     assert!(error.starts_with("messagesd: userd: "), "{error}");
 }
 
@@ -543,7 +543,7 @@ async fn the_white_pages_learn_from_a_message_that_a_filter_holds_when_it_is_rel
         record.map(|record| (record.first_homebbs, record.last_seen, record.seen_count))
     };
 
-    let held = client.forward(&[]).receive_message(offer).await.unwrap();
+    let held = client.forward().receive_message(offer).await.unwrap();
     assert_eq!((known("VK2DOT").await, known("AB8PA").await), (None, None));
 
     client.messages.unhold_message(held, Requester::Station).await.unwrap();
@@ -570,7 +570,7 @@ async fn quiescing_waits_for_the_request_in_progress_and_takes_no_more_once_it_h
     let stores = stores();
     let socket = messagesd_asking(dir.path().join("userd"), stores.clone());
     let client = Client::over(socket).unwrap();
-    let forward = client.forward(&[]);
+    let forward = client.forward();
     let receiving = tokio::spawn({
         let forward = forward.clone();
         async move { forward.receive_message(delivery("1_VK2DOT")).await }

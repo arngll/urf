@@ -24,7 +24,7 @@ fn linked() -> (CircuitLink, CircuitLink) {
 async fn a_partner_is_told_to_call_again_when_userd_gives_no_challenge_within_five_seconds() {
     keep_warnings();
     let (users, _asked) = userd::test_util::client_withholding(&["Challenge"]);
-    let forward = served().client.forward(&[]);
+    let forward = served().client.forward();
     let (mut ours, mut theirs) = linked();
     let remote = id("G4KLX-7");
     let answering = Answering { forward: &forward, auth: &users.auth, remote };
@@ -47,7 +47,7 @@ async fn a_partner_is_told_to_call_again_when_the_proof_is_not_checked_within_fi
     keep_warnings();
     let (users, _asked) = userd::test_util::client_withholding(&["Prove"]);
     users.auth.set_password(&who("VK2DOT"), "s3cret").await.unwrap();
-    let forward = served().client.forward(&[]);
+    let forward = served().client.forward();
     let (mut ours, mut theirs) = linked();
     let remote = id("VK2DOT-3");
     let answering = Answering { forward: &forward, auth: &users.auth, remote };

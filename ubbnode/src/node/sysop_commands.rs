@@ -166,7 +166,7 @@ mod tests {
             config: std::sync::Arc::clone(&config),
             sessions,
             hadr: messagesd.hadr.clone(),
-            forward: messagesd.forward(&[]),
+            forward: messagesd.forward(),
         };
         let parser =
             DefinitionsParser::<SysopCommands>::new(Binding::compiled_in(DEFINITIONS), handles);

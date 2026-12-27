@@ -642,7 +642,7 @@ mod tests {
 
     async fn stored_and_routed(messagesd: &Served, new: message::New) -> message::Id {
         let id = messagesd.stores.messages.create_message(new, "text").unwrap();
-        messagesd.client.forward(&[]).route_pending().await.unwrap();
+        messagesd.client.forward().route_pending().await.unwrap();
         id
     }
 
@@ -808,7 +808,7 @@ mod tests {
         messagesd: &Served,
     ) -> (Result<(), String>, Vec<urf_mail::Delivery>) {
         let (port, served) = server(script).await;
-        let forward = messagesd.client.forward(&[]);
+        let forward = messagesd.client.forward();
         let tls = internet_utils::tls::testing::trust_anything();
 
         let polled = poll_pop3(&pop3(port, security), &tls, &forward, &config()).await;
@@ -962,7 +962,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let account = pop3(listener.local_addr().unwrap().port(), security);
         let config = config();
-        let forward = served().client.forward(&[]);
+        let forward = served().client.forward();
         let tls = internet_utils::tls::testing::trust_anything();
         let start = tokio::time::Instant::now();
         let (polled, _server) = within_an_hour(async {
@@ -1003,7 +1003,7 @@ mod tests {
             remote_email: None,
         };
         let messagesd = served().client;
-        let forward = messagesd.forward(&[]);
+        let forward = messagesd.forward();
         let start = tokio::time::Instant::now();
         let gateway =
             start_isp_gateway(config, messagesd.messages, forward, CancellationToken::new());
@@ -1104,7 +1104,7 @@ mod tests {
         let sent = stored_and_routed(&messagesd, email_to_the_operator()).await;
         let Served { client, stores } = messagesd;
         let config = IspConfig { smtp: Some(smtp_without_login(port)), ..config() };
-        let forward = client.forward(&[]);
+        let forward = client.forward();
         let cancel = CancellationToken::new();
 
         let gateway = start_isp_gateway(config, client.messages, forward, cancel.clone());
@@ -1189,7 +1189,7 @@ mod tests {
         let mut script = up_to_the_acceptance();
         script.push(Expect("QUIT"));
         let (port, serving) = server(script).await;
-        let forward = client.forward(&[]);
+        let forward = client.forward();
         let config = IspConfig { smtp: Some(smtp_without_login(port)), ..config() };
         let mut gateway = Gateway::new(config, client.messages, forward);
         let confirmed = || {
@@ -1368,7 +1368,7 @@ mod tests {
     #[tokio::test]
     async fn the_sender_of_an_email_is_its_address_as_written_and_a_reply_goes_to_it() {
         let messagesd = served();
-        let forward = messagesd.client.forward(&[]);
+        let forward = messagesd.client.forward();
         let email = received("John.Doe@Example.com", "Hello", "hello");
         assert_eq!(deliver_inbound(&forward, &email, &config(), "user").await, ServerCopy::Delete);
         let stored = stored(&messagesd.stores);
@@ -1383,7 +1383,7 @@ mod tests {
         use urf::telemetry::testing::{keep_warnings, warnings_about};
         keep_warnings();
         let messagesd = served();
-        let forward = messagesd.client.forward(&[]);
+        let forward = messagesd.client.forward();
         let email = received("\"john doe\"@test.com", "From a name of two words", "hello");
         assert_eq!(deliver_inbound(&forward, &email, &config(), "user").await, ServerCopy::Keep);
         assert_eq!(stored(&messagesd.stores), []);
@@ -1445,7 +1445,7 @@ mod tests {
         account: &str,
     ) -> (ServerCopy, Vec<urf_mail::Delivery>) {
         let messagesd = served();
-        let forward = messagesd.client.forward(&[]);
+        let forward = messagesd.client.forward();
         let copy = deliver_inbound(&forward, email, config, account).await;
         (copy, stored(&messagesd.stores))
     }
@@ -1465,7 +1465,7 @@ mod tests {
     async fn an_email_to_a_station_is_not_held() {
         let Served { client, stores } = served();
         let email = net_tonight(&["k1abc@example.org"]);
-        deliver_inbound(&client.forward(&[]), &email, &config(), "user").await;
+        deliver_inbound(&client.forward(), &email, &config(), "user").await;
         assert!(!stores.messages.get_header(message::Id(1)).unwrap().unwrap().held());
         assert_eq!(stored(&stores), [net_tonight_for("K1ABC", "ISP_E39PVNJ0")]);
     }
@@ -1474,7 +1474,7 @@ mod tests {
     async fn an_email_to_a_bulletin_category_is_held_and_the_sysop_is_told() {
         let Served { client, stores } = served();
         let email = net_tonight(&["bull/allusa@example.org"]);
-        let copy = deliver_inbound(&client.forward(&[]), &email, &config(), "user").await;
+        let copy = deliver_inbound(&client.forward(), &email, &config(), "user").await;
         assert_eq!(copy, ServerCopy::Delete);
         let bulletin = stores.messages.get_header(message::Id(1)).unwrap().unwrap();
         assert_eq!(
@@ -1492,7 +1492,7 @@ mod tests {
     async fn an_email_of_nts_traffic_is_held_and_the_sysop_is_told() {
         let Served { client, stores } = served();
         let email = net_tonight(&["nts/w1aw@example.org"]);
-        let copy = deliver_inbound(&client.forward(&[]), &email, &config(), "user").await;
+        let copy = deliver_inbound(&client.forward(), &email, &config(), "user").await;
         assert_eq!(copy, ServerCopy::Delete);
         let traffic = stores.messages.get_header(message::Id(1)).unwrap().unwrap();
         assert_eq!(
@@ -1613,7 +1613,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let Served { client, stores } =
             messagesd::test_util::served_in(dir.path(), &urf::station::testing::id("N7LEM"));
-        let forward = client.forward(&[]);
+        let forward = client.forward();
         let email = net_tonight(&["k1abc@example.org", "n7lem@example.org"]);
         let db = rusqlite::Connection::open(dir.path().join("messages.db")).unwrap();
         db.execute_batch(

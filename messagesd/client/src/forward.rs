@@ -6,7 +6,6 @@
 pub mod abtp;
 pub mod session;
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -23,7 +22,6 @@ use tonic::transport::Channel;
 use urf::calls::{Calls, Service};
 use urf::circuit::{Idle, Loss, Received, Reset};
 use urf::station;
-use urf_config::ForwardRemoteConfig;
 use urf_forward::fbb::proposal::Disposition;
 use urf_forward::fbb::proposal::Proposal;
 use urf_forward::fbb::sid::Offer;
@@ -93,9 +91,9 @@ impl Gone {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Partner {
-    pub config: Arc<ForwardRemoteConfig>,
+    pub id: station::Id,
     pub queued: usize,
 }
 
@@ -181,17 +179,12 @@ pub enum Unsendable {
 pub struct Handle {
     calls: Calls,
     forward: Service<ForwardClient<Channel>, Error>,
-    partners: Arc<[Arc<ForwardRemoteConfig>]>,
 }
 
 impl Handle {
-    pub(crate) fn new(calls: Calls, partners: &[ForwardRemoteConfig]) -> Self {
+    pub(crate) fn new(calls: Calls) -> Self {
         let client = ForwardClient::new(calls.channel()).max_decoding_message_size(usize::MAX);
-        Self {
-            calls: calls.clone(),
-            forward: Service::new(calls, client, wire::failed),
-            partners: partners.iter().cloned().map(Arc::new).collect(),
-        }
+        Self { calls: calls.clone(), forward: Service::new(calls, client, wire::failed) }
     }
 
     /// Tell the task to route every message it has not yet considered.
@@ -279,21 +272,20 @@ impl Handle {
         wire::replied(codec::read_housekept(reply.get_ref()))
     }
 
-    pub async fn partners(&self) -> Result<Vec<(station::Id, Partner)>, Error> {
+    pub async fn partners(&self) -> Result<Vec<Partner>, Error> {
         let request = v1::ListPartnersRequest {};
         let reply = self
             .forward
             .ask(|mut client| async move { client.list_partners(request).await })
             .await?;
-        reply.partners.iter().filter_map(|listed| self.configured(listed).transpose()).collect()
+        wire::replied(reply.partners.iter().map(codec::read_listed).collect())
     }
 
     pub async fn partner(&self, remote: &station::Id) -> Result<Option<Partner>, Error> {
         let request = v1::GetPartnerRequest { partner: remote.to_string() };
         let reply =
             self.forward.ask(|mut client| async move { client.get_partner(request).await }).await?;
-        let Some(listed) = reply.partner else { return Ok(None) };
-        Ok(self.configured(&listed)?.map(|(_, partner)| partner))
+        wire::replied(reply.partner.as_ref().map(codec::read_listed).transpose())
     }
 
     pub async fn tx_queue(&self, remote: &station::Id) -> Result<Vec<TxEntry>, Error> {
@@ -395,13 +387,6 @@ impl Handle {
 
     pub async fn is_partner(&self, remote: &station::Id) -> Result<bool, Error> {
         Ok(self.offer(remote).await?.is_some())
-    }
-
-    fn configured(&self, listed: &v1::Partner) -> Result<Option<(station::Id, Partner)>, Error> {
-        let id = wire::replied(wire::read_partner("partner", &listed.partner))?;
-        let queued = wire::replied(wire::read_count("queued", listed.queued))?;
-        let config = self.partners.iter().find(|config| config.id == id);
-        Ok(config.map(|config| (id, Partner { config: config.clone(), queued })))
     }
 }
 

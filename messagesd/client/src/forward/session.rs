@@ -151,15 +151,14 @@ pub async fn answer<L: Link>(
     offer: Option<Offer>,
     theirs: &SidFlags,
 ) -> Result<End, Error> {
-    let (tx_queue, partner) = match offer {
-        Some(_) => (fwd.tx_queue(remote).await?, fwd.partner(remote).await?),
-        None => (Vec::new(), None),
+    let tx_queue = match offer {
+        Some(_) => fwd.tx_queue(remote).await?,
+        None => Vec::new(),
     };
-    let ours = offer.unwrap_or_else(|| Offer::to(None)).sid;
+    let ours = offer.unwrap_or_else(|| Offer::to(None));
     let mut ledger = Ledger::open(&tx_queue);
-    let config = partner.as_ref().map(|p| &*p.config);
     let outcome = async {
-        let (actions, phase) = LinePhase::answering(ours, *theirs, tx_queue, config)?;
+        let (actions, phase) = LinePhase::answering(ours, *theirs, tx_queue)?;
         dispatch_fwd_actions(fwd, actions, remote, l4, &mut ledger).await?;
         run_phases(fwd, phase, remote, l4, &mut ledger, Vec::new()).await
     }
@@ -340,7 +339,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_answering_session_says_fq_to_a_partner_with_nothing_and_waits_for_it_to_hang_up() {
         let (mut ours, mut partner) = linked(4);
-        let fwd = served().client.forward(&[]);
+        let fwd = served().client.forward();
         let remote = station::Id::parse("VK2DOT").unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
@@ -369,7 +368,7 @@ mod tests {
     async fn the_partners_ff_in_the_same_chunk_as_the_last_body_is_heard() {
         let (mut ours, mut partner) = linked(8);
         let messagesd = served();
-        let fwd = messagesd.client.forward(&[]);
+        let fwd = messagesd.client.forward();
         let remote = station::Id::parse("VK2DOT").unwrap();
         let partner = tokio::spawn(async move {
             partner
@@ -416,7 +415,7 @@ mod tests {
     async fn a_body_in_two_pieces() -> Vec<String> {
         let (mut ours, mut partner) = linked(8);
         let messagesd = served();
-        let fwd = messagesd.client.forward(&[]);
+        let fwd = messagesd.client.forward();
         let remote = station::Id::parse("VK2DOT").unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         let session = tokio::spawn(async move {
@@ -465,7 +464,7 @@ mod tests {
     ) -> (Vec<u8>, bool, Result<End, String>) {
         let (mut ours, mut partner) = linked(8);
         let messagesd = served();
-        let fwd = messagesd.client.forward(&[]);
+        let fwd = messagesd.client.forward();
         let remote = station::Id::parse("VK2DOT").unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         let session = tokio::spawn(async move {
@@ -580,7 +579,7 @@ mod tests {
     async fn a_message_the_partner_refuses_leaves_its_queue_and_is_not_counted_as_delivered() {
         let (mut ours, mut partner) = linked(8);
         let Served { client, stores } = served();
-        let fwd = client.forward(&[]);
+        let fwd = client.forward();
         let remote = station::Id::parse("VK2DOT").unwrap();
         let new = message::New {
             dst: urf_mail::message::testing::station("N7LEM", "GB7XYZ"),
@@ -630,7 +629,7 @@ mod tests {
         keep_warnings();
         let (mut ours, mut partner) = linked(4);
         let Served { client, stores } = served();
-        let fwd = client.forward(&[]);
+        let fwd = client.forward();
         let remote = station::Id::parse("VK2DOT-9").unwrap();
         let new = message::New {
             dst: urf_mail::message::testing::station("N7LEM", "GB7XYZ"),
@@ -660,7 +659,7 @@ mod tests {
     async fn a_caller_that_is_made_no_partners_offer_is_not_sent_what_waits_for_the_callsign() {
         let (mut ours, mut caller) = linked(4);
         let Served { client, stores } = served();
-        let fwd = client.forward(&[]);
+        let fwd = client.forward();
         let remote = station::Id::parse("W1AW").unwrap();
         let new = new_message(message::Type::Personal, "K1ABC", "N7LEM", "Hello", NOW);
         let waiting = stores.messages.create_message(new, "body").unwrap();
@@ -731,7 +730,7 @@ mod tests {
             };
             assert_eq!(stores.messages.create_message(new, "").unwrap(), entry.msg_id);
         }
-        let fwd = messagesd.forward(&[]);
+        let fwd = messagesd.forward();
         let partner = ForwardRemoteConfig::new(station::Id::parse("VK2DOT").unwrap());
         let mut ledger = Ledger::open(&queue);
         let outcome = call(&fwd, &mut ours, &partner, queue, &mut ledger, Vec::new()).await;
@@ -811,7 +810,7 @@ mod tests {
     async fn an_answered_session_whose_sids_allow_no_compressed_forwarding_is_recorded_as_failed() {
         let (mut ours, _partner) = linked(4);
         let Served { client, stores } = served();
-        let fwd = client.forward(&[]);
+        let fwd = client.forward();
         let remote = station::Id::parse("VK2DOT").unwrap();
         let new = message::New {
             dst: urf_mail::message::testing::station("N7LEM", "GB7XYZ"),
@@ -849,9 +848,8 @@ mod tests {
         let offer = Offer { max_block_size: 1, ..Offer::to(None) };
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
-        let _session = tokio::spawn(async move {
-            answer(&fwd, &remote, &mut ours, Some(offer), &theirs).await
-        });
+        let answering = async move { answer(&fwd, &remote, &mut ours, Some(offer), &theirs).await };
+        tokio::spawn(answering);
 
         let mut said = String::new();
         while !said.contains("F>") {

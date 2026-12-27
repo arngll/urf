@@ -17,7 +17,7 @@ use super::{
     read_originator, read_partner,
 };
 use crate::delivery::Accepted;
-use crate::forward::{Called, HousekeepingResult, Queued, Queuing, Rejection, Unsendable};
+use crate::forward::{Called, HousekeepingResult, Partner, Queued, Queuing, Rejection, Unsendable};
 use crate::fwd_history::Outcome;
 use crate::{LARGEST, Refusal};
 
@@ -381,6 +381,7 @@ pub fn offer(offer: &Offer) -> v1::Offer {
             didadit: sid.contains(SidFlags::DIDADIT),
         }),
         open_for: Some(span(offer.open_for)),
+        max_block_size: count(offer.max_block_size),
     }
 }
 
@@ -393,5 +394,16 @@ pub(crate) fn read_offer(offer: v1::Offer) -> Result<Offer, Malformed> {
     flags.set(SidFlags::B1, sid.b1);
     flags.set(SidFlags::B2, sid.b2);
     flags.set(SidFlags::DIDADIT, sid.didadit);
-    Ok(Offer { sid: flags, open_for: length("open_for", offer.open_for)? })
+    Ok(Offer {
+        sid: flags,
+        open_for: length("open_for", offer.open_for)?,
+        max_block_size: read_count("max_block_size", offer.max_block_size)?,
+    })
+}
+
+pub(crate) fn read_listed(listed: &v1::Partner) -> Result<Partner, Malformed> {
+    Ok(Partner {
+        id: read_partner("partner", &listed.partner)?,
+        queued: read_count("queued", listed.queued)?,
+    })
 }

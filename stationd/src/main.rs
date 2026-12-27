@@ -415,7 +415,7 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
         grace: sc.station.shutdown_grace,
         within: shutdown::Within::default(),
         sessions,
-        forward: messagesd.forward(&[]),
+        forward: messagesd.forward(),
         messagesd: messagesd.clone(),
         packetd: stops(sc, packetd.as_ref()),
         arriving: arriving.clone(),

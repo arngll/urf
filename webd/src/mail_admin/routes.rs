@@ -20,6 +20,7 @@ use userd_client::{Unanswered, WriteError, unless_answered};
 
 use crate::HttpState;
 use urf::station;
+use urf_config::ForwardRemoteConfig;
 use urf_mail::message;
 use userd_client::auth::{Flags, Role, Roles};
 use userd_client::profile::{Change, Profile};
@@ -112,16 +113,20 @@ async fn handle_index(_auth: SysopAuth, State(state): State<HttpState>) -> Page 
     Ok(pages::page_index(state.station.bbs_id(), msg_count, user_count, next_id))
 }
 
-async fn partners(state: &HttpState) -> Result<Vec<(station::Id, Partner)>, Error> {
+async fn partners(state: &HttpState) -> Result<Vec<Partner>, Error> {
     let mut partners = state.forward.partners().await?;
-    partners.sort_by_key(|(id, _)| id.to_string());
+    partners.sort_by_key(|partner| partner.id.to_string());
     Ok(partners)
+}
+
+fn configuration(state: &HttpState, partner: station::Id) -> Option<&ForwardRemoteConfig> {
+    state.station.config.mail()?.forward_remotes.iter().find(|config| config.id == partner)
 }
 
 async fn handle_status(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
     let partners = partners(&state).await?;
     let fwd_queues: Vec<(station::Id, usize)> =
-        partners.iter().map(|(id, partner)| (*id, partner.queued)).collect();
+        partners.iter().map(|partner| (partner.id, partner.queued)).collect();
     let msg_count = state.messagesd.messages.message_count().await?;
     Ok(pages::page_status(state.station.bbs_id(), msg_count, partners.len(), &fwd_queues))
 }
@@ -477,11 +482,10 @@ async fn handle_fwd_list(_auth: SysopAuth, State(state): State<HttpState>) -> Pa
     let partners: Vec<pages::FwdPartnerEntry> = partners(&state)
         .await?
         .into_iter()
-        .map(|(id, partner)| pages::FwdPartnerEntry {
+        .map(|Partner { id, queued }| pages::FwdPartnerEntry {
             id,
-            queue_len: partner.queued,
-            interval: partner.config.fwd_interval,
-            enabled: partner.config.enabled,
+            queue_len: queued,
+            config: configuration(&state, id),
         })
         .collect();
     Ok(pages::page_fwd_list(state.station.bbs_id(), &partners))
@@ -492,10 +496,9 @@ async fn handle_fwd_detail(
     State(state): State<HttpState>,
     Path(remote): Path<station::Id>,
 ) -> Page {
-    let partner = state.forward.partner(&remote).await?;
-    let Some(Partner { config: cfg, queued }) = partner else {
-        return Err(Error::not_found(format!("Forward remote {remote}"), "/mail-admin/fwd"));
-    };
+    let not_found = || Error::not_found(format!("Forward remote {remote}"), "/mail-admin/fwd");
+    let Partner { id, queued } = state.forward.partner(&remote).await?.ok_or_else(not_found)?;
+    let cfg = configuration(&state, id).ok_or_else(not_found)?;
     let detail = pages::FwdPartnerDetail {
         id: remote,
         to_calls: cfg.to_calls.iter().map(ToString::to_string).collect::<Vec<_>>().join(","),

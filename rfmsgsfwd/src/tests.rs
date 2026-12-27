@@ -82,7 +82,7 @@ async fn refused_first_call(line: &str) -> String {
         station: id("N7LEM"),
         partner: Arc::new(partner),
         packet: Arc::new(Protocol::none()),
-        messages: messagesd::test_util::served().client.forward(&[]),
+        messages: messagesd::test_util::served().client.forward(),
         now: Timestamp::UNIX_EPOCH,
         rng: StdRng::seed_from_u64(0),
     };

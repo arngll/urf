@@ -264,14 +264,13 @@ async fn a_reroute_leaves_a_claimed_radiogram_that_is_on_hold_where_it_is() {
         to_calls: vec![urf_mail::message::testing::recipient("19147")],
         ..ForwardRemoteConfig::new(partner("W1AW"))
     };
-    let partners = vec![route];
-    let mail = MailConfig { forward_remotes: partners.clone(), ..MailConfig::default() };
+    let mail = MailConfig { forward_remotes: vec![route], ..MailConfig::default() };
     let board = Board { served: served_with(mail) };
     assert_eq!(board.arrives(Type::Traffic, NOW), ONE);
     let store = &board.served.stores.messages;
     board.does(k1abc(), Act::Claimed).await;
     store.hold_message(ONE).unwrap();
-    assert_eq!(board.served.client.forward(&partners).reroute().await.unwrap(), 0);
+    assert_eq!(board.served.client.forward().reroute().await.unwrap(), 0);
     store.unhold_message(ONE, NOW).unwrap();
     assert_eq!(store.pending_for_remote(&partner("W1AW")).unwrap(), []);
     let claim = Claim { by: who("K1ABC"), since: STATION_NOW };

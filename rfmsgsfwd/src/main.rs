@@ -19,7 +19,7 @@ async fn main() -> anyhow::Result<()> {
     let Given { station, client, partner } = given;
     let lookup = Socket::inherited().await.context("cannot reach stationd")?.lookup();
     let messagesd = lookup.find(Service::Messagesd).await.context("cannot find messagesd")?;
-    let messages = messagesd_client::Client::at(&messagesd).forward(std::slice::from_ref(&partner));
+    let messages = messagesd_client::Client::at(&messagesd).forward();
     let packet = if let Some(client) = client {
         let packetd = lookup.find(Service::Packetd).await.context("cannot find packetd")?;
         Protocol::acting_for(&packetd, client).await

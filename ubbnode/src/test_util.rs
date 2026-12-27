@@ -138,14 +138,9 @@ impl TestStation {
             clock: urf::time::Clock::fixed(Timestamp::constant(1_700_000_000, 0)),
             messages: self.messagesd.messages.clone(),
             profiles: self.users.profiles.clone(),
-            forward: self.forward(),
+            forward: self.messagesd.forward(),
             auth: self.users.auth.clone(),
         }
-    }
-
-    fn forward(&self) -> messagesd_client::forward::Handle {
-        let partners = self.config.mail().map_or(&[][..], |mail| &mail.forward_remotes);
-        self.messagesd.forward(partners)
     }
 
     /// Build an [`AppModes`](crate::session::mode::AppModes) registry with

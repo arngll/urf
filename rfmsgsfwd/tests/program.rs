@@ -84,7 +84,7 @@ fn queue(
     };
     let queued = stores.messages.create_message(new, "At noon?\n").unwrap();
     runtime.block_on(async {
-        client.forward(&mail().forward_remotes).route_pending().await.unwrap();
+        client.forward().route_pending().await.unwrap();
         assert_eq!(client.messages.pending_for_remote(&id("W1AW")).await.unwrap(), [queued]);
     });
     queued

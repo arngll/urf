@@ -275,7 +275,7 @@ mod tests {
         let (mut near, far) = linked(pair(8));
         let partner = partner(far, "s3cret", Ok(()));
         let messagesd = messagesd_holding(2);
-        let fwd = messagesd.client.forward(&[]);
+        let fwd = messagesd.client.forward();
         let queue = vec![entry(1, b"first"), entry(2, b"second")];
 
         session(
@@ -299,7 +299,7 @@ mod tests {
         let (mut near, far) = linked(pair(8));
         let partner = partner(far, "s3cret", Ok(()));
         let messagesd = messagesd_holding(1);
-        let fwd = messagesd.client.forward(&[]);
+        let fwd = messagesd.client.forward();
 
         let err = session(
             &fwd,
@@ -323,7 +323,7 @@ mod tests {
         let (mut near, far) = linked(pair(8));
         let partner = partner(far, "s3cret", Err("no room".into()));
         let messagesd = messagesd_holding(1);
-        let fwd = messagesd.client.forward(&[]);
+        let fwd = messagesd.client.forward();
 
         session(
             &fwd,
@@ -345,7 +345,7 @@ mod tests {
     async fn a_partner_that_hangs_up_during_the_handshake_ends_the_session() {
         let (mut near, mut far) = linked(pair(8));
         let messagesd = messagesd_holding(1);
-        let fwd = messagesd.client.forward(&[]);
+        let fwd = messagesd.client.forward();
         let hangup = tokio::spawn(async move {
             let Ok(Received::Data(_)) = far.recv().await else { panic!() };
             far.close().await;
@@ -371,7 +371,7 @@ mod tests {
     async fn a_partner_that_hangs_up_mid_exchange_leaves_the_rest_unanswered() {
         let (mut near, mut far) = linked(pair(8));
         let messagesd = messagesd_holding(1);
-        let fwd = messagesd.client.forward(&[]);
+        let fwd = messagesd.client.forward();
         let reg = srp::register(&mut rand::rng(), id("N7LEM").operator(), b"s3cret");
         let hangup = tokio::spawn(async move {
             let mut frames = Frames::default();
@@ -400,7 +400,7 @@ mod tests {
     async fn a_silent_partner_is_given_up_on() {
         let (mut near, far) = linked(pair(8));
         let messagesd = messagesd_holding(1);
-        let fwd = messagesd.client.forward(&[]);
+        let fwd = messagesd.client.forward();
         let t0 = tokio::time::Instant::now();
 
         let err = session(
@@ -424,7 +424,7 @@ mod tests {
         let (mut near, far) = linked(pair(8));
         let partner = partner_losing(far, "s3cret", Ok(()), Some(1));
         let messagesd = messagesd_holding(1);
-        let fwd = messagesd.client.forward(&[]);
+        let fwd = messagesd.client.forward();
         let t0 = tokio::time::Instant::now();
 
         session(
@@ -449,7 +449,7 @@ mod tests {
     async fn a_partner_silent_after_the_handshake_is_sent_the_message_again_then_given_up_on() {
         let (mut near, mut far) = linked(pair(8));
         let messagesd = messagesd_holding(1);
-        let fwd = messagesd.client.forward(&[]);
+        let fwd = messagesd.client.forward();
         let reg = srp::register(&mut rand::rng(), id("N7LEM").operator(), b"s3cret");
         let silent = tokio::spawn(async move {
             let mut frames = Frames::default();
@@ -492,7 +492,7 @@ mod tests {
         };
         let (mut near, mut far) = linked((near.observed_by(Arc::new(slow)), far));
         let messagesd = messagesd_holding(1);
-        let fwd = messagesd.client.forward(&[]);
+        let fwd = messagesd.client.forward();
         let reg = srp::register(&mut rand::rng(), id("N7LEM").operator(), b"s3cret");
         let t0 = tokio::time::Instant::now();
         let silent = tokio::spawn(async move {
@@ -526,7 +526,7 @@ mod tests {
     async fn a_partner_that_stops_reading_is_given_up_on_at_the_limit() {
         let (mut near, mut far) = linked(pair(1));
         let messagesd = messagesd_holding(1);
-        let fwd = messagesd.client.forward(&[]);
+        let fwd = messagesd.client.forward();
         let reg = srp::register(&mut rand::rng(), id("N7LEM").operator(), b"s3cret");
         let stalled = tokio::spawn(async move {
             partner_handshake(&mut far, &mut Frames::default(), &reg).await.unwrap();
@@ -560,7 +560,7 @@ mod tests {
         let (mut near, far) = linked(pair(8));
         let partner = partner(far, "s3cret", Ok(()));
         let messagesd = messagesd_holding(0);
-        let fwd = messagesd.client.forward(&[]);
+        let fwd = messagesd.client.forward();
 
         session(
             &fwd,

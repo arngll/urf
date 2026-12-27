@@ -49,7 +49,7 @@ impl TestBbs {
 
     fn with(Served { client, stores }: Served, users: userd_client::Client) -> Self {
         Self {
-            forward: client.forward(&[w1aw()]),
+            forward: client.forward(),
             messages: client.messages,
             stores,
             traffic: client.traffic,
@@ -1062,7 +1062,7 @@ async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a
 #[tokio::test]
 async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
     let offer = urf_forward::fbb::sid::parse_sid("[ubb-0.1.0-FHB12$]").unwrap();
-    let partner = Some(Offer { sid: offer, open_for: std::time::Duration::from_secs(120) });
+    let partner = Some(Offer { sid: offer, ..Offer::to(None) });
     let welcome = TestBbs::new().ui_for("N7LEM", partner).welcome(Proven::Nothing).await;
     let sid = format!("[ubb-{}-FHB12$]\n", env!("CARGO_PKG_VERSION"));
     assert!(welcome.starts_with(&sid), "got: {welcome}");

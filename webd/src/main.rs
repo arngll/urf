@@ -64,7 +64,6 @@ async fn state(
     let messagesd = messagesd_client::Client::at(messagesd);
     let heard =
         directory.get(lookup::Service::Heard).context("the station serves no heard list")?;
-    let partners = config.mail().map_or(&[][..], |mail| &mail.forward_remotes);
     let chat = config.services.as_ref().and_then(|services| services.chat.as_ref());
     let monitor_log = MonitorLog::new(MONITOR_LOG_CAPACITY);
     Ok(HttpState {
@@ -73,7 +72,7 @@ async fn state(
         sessions: sessions.clone(),
         users: userd_client::Client::at(userd),
         mheard: urf::stationd::heard::List::at(heard),
-        forward: messagesd.forward(partners),
+        forward: messagesd.forward(),
         messagesd,
         aprs: aprs(&config),
         chat: chat
