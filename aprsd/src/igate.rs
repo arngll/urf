@@ -713,6 +713,24 @@ mod tests {
     }
 
     #[test]
+    fn a_queued_message_that_is_not_utf_8_is_sent_octet_for_octet() {
+        let mut igate = Igate::new(test_config());
+        assert_eq!(igate.queue_message("W1AW", b"Tr\xE8s bien", 1000), Ok("1".to_owned()));
+        let transmitted: Vec<Bytes> = igate
+            .tick(1000)
+            .into_iter()
+            .filter_map(|action| match action {
+                Action::TransmitRf { info, .. } => Some(info.into()),
+                Action::SendToIs { .. }
+                | Action::MessageDelivered { .. }
+                | Action::MessageTimedOut { .. }
+                | Action::AskWeather(_) => None,
+            })
+            .collect();
+        assert_eq!(transmitted, [&b":W1AW     :Tr\xE8s bien{1"[..]]);
+    }
+
+    #[test]
     fn a_queued_message_is_sent_with_its_number_and_acknowledged_by_the_addressee() {
         let mut igate = Igate::new(test_config());
         assert_eq!(igate.queue_message("W1AW", "hello there", 1000), Ok("1".to_owned()));

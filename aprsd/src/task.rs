@@ -396,7 +396,10 @@ mod tests {
         let mut client = client_of(tx).await;
         let killed = client.kill_object(aprs_api::KillObjectRequest { name: "LEMFEST".into() });
         assert_eq!(killed.await.unwrap().into_inner(), aprs_api::KillObjectReply { killed: true });
-        let killed = client.kill_object(aprs_api::KillObjectRequest { name: "NOSUCH".into() });
-        assert_eq!(killed.await.unwrap().into_inner(), aprs_api::KillObjectReply { killed: false });
+        for unknown in [&b"NOSUCH"[..], b"F\xCATE"] {
+            let killed = client.kill_object(aprs_api::KillObjectRequest { name: unknown.into() });
+            let reply = killed.await.unwrap().into_inner();
+            assert_eq!(reply, aprs_api::KillObjectReply { killed: false });
+        }
     }
 }

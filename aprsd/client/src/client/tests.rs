@@ -62,7 +62,7 @@ impl Aprs for Daemon {
             "W2XX" => Err(Status::unavailable("the APRS task is gone")),
             "W3XX" => Err(Status::unimplemented("no messages")),
             _ => Ok(Response::new(aprs_api::SendMessageReply {
-                number: format!("{addressee} {text}"),
+                number: format!("{addressee} {}", text.escape_ascii()),
             })),
         }
     }
@@ -72,7 +72,7 @@ impl Aprs for Daemon {
         request: Request<aprs_api::KillObjectRequest>,
     ) -> Result<Response<aprs_api::KillObjectReply>, Status> {
         Ok(Response::new(aprs_api::KillObjectReply {
-            killed: request.into_inner().name == "LEMFEST",
+            killed: request.into_inner().name == b"LEMFEST",
         }))
     }
 }
@@ -95,7 +95,10 @@ async fn the_client_asks_the_daemon_each_question() {
     assert_eq!(client.station("W1AW-9").await, Ok(Some(station())));
     assert_eq!(client.station("N0CALL").await, Ok(None));
     assert_eq!(client.messages_pending().await, Ok(2));
-    assert_eq!(client.send_message("N7LEM".into(), "hi".into()).await, Ok("N7LEM hi".into()));
+    assert_eq!(
+        client.send_message("N7LEM".into(), b"Tr\xE8s bien").await,
+        Ok("N7LEM Tr\\xe8s bien".into())
+    );
     assert_eq!(client.kill_object("LEMFEST").await, Ok(true));
     assert_eq!(client.kill_object("NOSUCH").await, Ok(false));
 }
@@ -110,7 +113,7 @@ async fn the_client_drops_a_station_it_cannot_read() {
 #[tokio::test]
 async fn the_client_says_why_a_message_was_refused() {
     let client = serve().await;
-    let refused = async |to: &str| client.send_message(to.into(), "hi".into()).await.unwrap_err();
+    let refused = async |to: &str| client.send_message(to.into(), "hi").await.unwrap_err();
     assert_eq!(refused("W1AW").await, Error::ReceiveOnly);
     assert_eq!(refused("W2XX").await, Error::Gone);
     assert_eq!(refused("W3XX").await, Error::Refused("no messages".to_owned()));
@@ -135,6 +138,6 @@ async fn a_daemon_that_is_not_there_is_gone() {
     assert_eq!(client.stations().await, Err(Error::Gone));
     assert_eq!(client.station("W1AW-9").await, Err(Error::Gone));
     assert_eq!(client.messages_pending().await, Err(Error::Gone));
-    assert_eq!(client.send_message("N7LEM".into(), "hi".into()).await, Err(Error::Gone));
+    assert_eq!(client.send_message("N7LEM".into(), "hi").await, Err(Error::Gone));
     assert_eq!(client.kill_object("LEMFEST").await, Err(Error::Gone));
 }
