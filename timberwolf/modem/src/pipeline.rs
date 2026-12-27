@@ -580,13 +580,7 @@ mod tests {
             PathSpec {
                 cond: CondSpec { dc_block: false, agc: false, pre_emphasis: false },
                 corr: CorrSpec { window_len: 8, mark_hz: 1200, space_hz: 2200 },
-                disc: DiscSpec {
-                    discriminator: Discriminator::Correlator {
-                        detector: Detector::Power,
-                        space_gain: 1.0
-                    },
-                    lowpass: false,
-                },
+                disc: DiscSpec { detector: Detector::Power, space_gain: 1.0, lowpass: false },
                 timing: TimingSpec { phase_correction: 0.07, interpolate: false },
             }
         );
@@ -597,17 +591,6 @@ mod tests {
     fn the_single_path_decodes_a_clean_frame_at_each_sample_rate() {
         for rate in [7200.0, 9600.0, 11025.0, 12000.0, 22050.0, 24000.0, 44100.0, 48000.0] {
             assert_every_path_decodes_a_clean_frame(&[afsk_single_path(rate)], rate);
-        }
-    }
-
-    #[test]
-    fn an_envelope_discriminator_path_decodes_a_clean_frame_at_each_sample_rate() {
-        for rate in [7200.0, 9600.0, 11025.0, 12000.0, 22050.0, 24000.0, 44100.0, 48000.0] {
-            let specs = [false, true].map(|lowpass| PathSpec {
-                disc: DiscSpec { discriminator: Discriminator::Envelope { q: 2.0 }, lowpass },
-                ..afsk_single_path(rate)
-            });
-            assert_every_path_decodes_a_clean_frame(&specs, rate);
         }
     }
 

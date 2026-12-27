@@ -13,8 +13,7 @@ use std::hint::black_box;
 use criterion::{Criterion, criterion_group, criterion_main};
 
 use twmodem::pipeline::{
-    CondSpec, CorrSpec, DiscSpec, Discriminator, PathSpec, Pipeline, afsk_diversity_specs,
-    afsk_single_path,
+    CondSpec, CorrSpec, PathSpec, Pipeline, afsk_diversity_specs, afsk_single_path,
 };
 
 const SR: f32 = 48000.0;
@@ -92,21 +91,6 @@ fn bench_demod_with_all_conditioning(c: &mut Criterion) {
     });
 }
 
-fn bench_demod_envelope(c: &mut Criterion) {
-    let samples = afsk_chunk(CHUNK);
-
-    // The envelope discriminator, which has bandpass filters and envelope
-    // detectors.  Comparing this with the baseline, which uses the
-    // correlator, shows the difference in cost between the two.
-    c.bench_function("afsk/demod_envelope_1024", |b| {
-        let mut d = demod(PathSpec {
-            disc: DiscSpec { discriminator: Discriminator::Envelope { q: 2.0 }, lowpass: false },
-            ..afsk_single_path(SR)
-        });
-        b.iter(|| black_box(d.process(&samples)[0].len()));
-    });
-}
-
 fn bench_demod_wide_window(c: &mut Criterion) {
     let samples = afsk_chunk(CHUNK);
     let single = afsk_single_path(SR);
@@ -164,7 +148,6 @@ criterion_group!(
     bench_demod_with_dc_block,
     bench_demod_with_agc,
     bench_demod_with_all_conditioning,
-    bench_demod_envelope,
     bench_demod_wide_window,
     bench_pipeline,
     bench_chunk_scaling,

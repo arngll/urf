@@ -463,7 +463,20 @@ mod rrc_properties {
 }
 
 mod envelope {
+    use proptest::prelude::*;
+
     use crate::filter::Envelope;
+    use crate::strategy;
+
+    const RELATIVE_TOLERANCE: f64 = 1e-4;
+
+    fn coefficient() -> impl Strategy<Value = f32> {
+        prop::sample::select(vec![0.145, 0.157, 0.290, 0.544])
+    }
+
+    fn at_rest(coefficient: f32) -> Envelope<f32> {
+        Envelope { attack: coefficient, release: coefficient, level: 0.0 }
+    }
 
     #[test]
     fn a_follower_rises_at_its_attack_and_falls_at_its_release_over_magnitudes() {
@@ -478,5 +491,51 @@ mod envelope {
         let mut envelope = Envelope { attack: 0.5f64, release: 0.25, level: 2.0 };
         assert_eq!(envelope.push(-1.0), 1.75);
         assert_eq!(envelope.push(4.0), 2.875);
+    }
+
+    proptest! {
+        #![proptest_config(strategy::config())]
+
+        #[test]
+        fn the_envelope_stays_between_zero_and_the_largest_magnitude_so_far(
+            coefficient in coefficient(),
+            x in prop::collection::vec(-10.0f32..=10.0, 1..=2048),
+        ) {
+            let mut envelope = at_rest(coefficient);
+            let mut high = 0.0f32;
+            for sample in x {
+                high = high.max(sample.abs());
+                let level = envelope.push(sample);
+                prop_assert!((0.0..=high).contains(&level), "envelope {level} over {high}");
+            }
+        }
+
+        #[test]
+        fn a_constant_magnitude_is_approached_at_the_attack_rate(
+            coefficient in coefficient(),
+            magnitude in 1e-3f32..=10.0,
+            signs in prop::collection::vec(any::<bool>(), 1..=2048),
+        ) {
+            let mut envelope = at_rest(coefficient);
+            let keep = 1.0 - f64::from(coefficient);
+            for (n, positive) in signs.into_iter().enumerate() {
+                let level = envelope.push(if positive { magnitude } else { -magnitude });
+                let expected = f64::from(magnitude) * (1.0 - keep.powi(n as i32 + 1));
+                prop_assert!((f64::from(level) - expected).abs() <= RELATIVE_TOLERANCE * expected,
+                    "sample {n}: {level} against {expected}");
+            }
+        }
+
+        #[test]
+        fn an_input_never_weaker_than_another_never_has_the_lower_envelope(
+            coefficient in coefficient(),
+            pairs in prop::collection::vec((-1.0f32..=1.0, 0.0f32..=1.0), 1..=2048),
+        ) {
+            let (mut stronger, mut weaker) = (at_rest(coefficient), at_rest(coefficient));
+            for (n, (sample, fraction)) in pairs.into_iter().enumerate() {
+                let (high, low) = (stronger.push(sample), weaker.push(sample * fraction));
+                prop_assert!(high >= low, "sample {n}: {high} under {low}");
+            }
+        }
     }
 }
