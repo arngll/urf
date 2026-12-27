@@ -2348,6 +2348,29 @@ fn a_reset_discards_the_rest_of_a_message_whose_first_piece_it_discarded() {
     );
 }
 
+#[test]
+fn a_reset_discards_the_rest_of_a_message_whose_pieces_sent_were_all_acknowledged() {
+    let params = Params {
+        window: Window::new(1).unwrap(),
+        paclen: NonZeroUsize::new(4).unwrap(),
+        ..Params::default()
+    };
+    let (mut a, _b) = connected_with(params);
+    let first = a.send(Bytes::from_static(b"abcdefghij"), false);
+    assert_eq!(first.transmit, vec![data_of_bytes(0, true, b"abcd")]);
+    let _ = a.send(Bytes::from_static(b"xy"), false);
+    let busy = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rnr { nr: seq(1) } });
+    assert_eq!(busy.transmit, vec![]);
+    let reset = a.on_packet(&far_end_reset(ResetCause::DteOriginated, 0));
+    assert_eq!(
+        reset.transmit,
+        vec![
+            Packet { lci: lci(1), body: PacketBody::ResetConfirmation },
+            data_of_bytes(0, false, b"xy"),
+        ]
+    );
+}
+
 fn with_resend_a_far_end_reset_for_diagnostic_sends_nothing_again(diagnostic: u8) {
     let (mut a, _b) = connected_with(resending());
     let _ = a.send(Bytes::from_static(b"one"), false);
