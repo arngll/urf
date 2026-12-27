@@ -2447,7 +2447,8 @@ alone.
 `Expired`, or `NoRoute`; the frame's origin becomes a destination with
 no routes so what it says later has a home.  `lock(via, quality)` is a
 configured route: neighbor and destination locked, never aged, derated,
-or replaced.  A route's `Obsolescence` is one of two things, `Locked`
+or replaced.  A station configured on two ports has two such routes, and
+its destination is locked until both are gone.  A route's `Obsolescence` is one of two things, `Locked`
 or a count of the broadcast intervals it has left, which is never
 zero, since a route is dropped when its count gets there.  NET/ROM
 itself writes a locked route as one with a count of zero, and LinBPQ

@@ -701,9 +701,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         neighbor.locked = false;
         for d in self.destinations.values_mut() {
             d.routes.retain(|r| !(r.is_locked() && r.via == via));
-            if d.id == via.id {
-                d.locked = false;
-            }
+            d.locked = d.routes.iter().any(Route::is_locked);
         }
         self.destinations.retain(|_, d| d.is_kept());
         true
