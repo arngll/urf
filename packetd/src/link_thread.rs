@@ -1234,7 +1234,6 @@ impl LinkThread {
     }
 
     fn start_over(&mut self) {
-        self.queued.drop_from(Writer::Text);
         if !self.is_up() {
             return;
         }

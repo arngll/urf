@@ -2122,6 +2122,11 @@ fn a_session_that_asks_for_a_reset_starts_the_link_over_and_is_told_of_none() {
     session.try_ask(reset_request()).unwrap();
     session.send(Pid::NoLayer3, Bytes::from_static(b"after")).unwrap();
     lt.process_requests();
+    assert_eq!(controls(&port_rx), [], "the reset waits behind what was written before it");
+
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
+    assert_eq!(i_frame_info(&port_rx), b"before");
+    lt.process_requests();
     let sabm =
         ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) };
     assert_eq!(controls(&port_rx), [sabm]);

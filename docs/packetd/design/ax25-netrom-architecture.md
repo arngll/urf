@@ -4692,7 +4692,10 @@ prefix, because a user is any station that names the switch as a
 digipeater, and has no entry in the configuration.
 
 The splice asks each side with the same request (`Request::Reset`), and
-the request goes in order behind what was said before it.  The side that
+the request goes in order behind what was said before it.  A user's link
+takes a request once its window has taken everything written before, so a
+user whose TNC is busy reads that first, and the link then starts over.
+What the TNC had not acknowledged by then is dropped.  The side that
 is asked says nothing of the reset to the splice, so a reset crosses a
 splice once, and two switches with a user each do not answer each other's
 resets for ever.  A reset is heard by the side that lost data when it
