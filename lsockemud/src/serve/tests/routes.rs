@@ -55,7 +55,7 @@ fn rose_route() -> Vec<u8> {
 }
 
 fn vhf() -> port::Name {
-    port::Name::parse("vhf").unwrap()
+    "vhf".parse().unwrap()
 }
 
 fn neighbor(address: &str, via: &[&str]) -> Neighbor {

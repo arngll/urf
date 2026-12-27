@@ -26,7 +26,7 @@ fn caller() -> Caller {
         local: id("KZ2X-7"),
         via: Digipeaters::new(vec![id("G4KLX")]).unwrap(),
         link: Link {
-            port: port::Name::parse("vhf").unwrap(),
+            port: "vhf".parse::<port::Name>().unwrap(),
             medium: Medium::Wire,
             bit_rate: 1200,
             largest_frame: 330,

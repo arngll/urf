@@ -220,7 +220,7 @@ mod tests {
     use userd_client::wp;
 
     fn call(text: &str) -> station::Callsign {
-        station::Callsign::new(text).unwrap()
+        text.parse().unwrap()
     }
 
     fn at(secs: i64) -> Timestamp {

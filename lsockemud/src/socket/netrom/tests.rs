@@ -131,7 +131,7 @@ fn caller() -> Caller {
         through: NeighborLinked {
             neighbor: id("G4KLX"),
             link: Medium {
-                port: port::Name::parse("vhf").unwrap(),
+                port: "vhf".parse::<port::Name>().unwrap(),
                 medium: Wire::Wire,
                 bit_rate: 1200,
                 largest_frame: 330,
@@ -863,7 +863,7 @@ fn as_superuser(call: Call) -> Decision<Seqpacket> {
 }
 
 fn vhf() -> port::Name {
-    port::Name::parse("vhf").unwrap()
+    "vhf".parse().unwrap()
 }
 
 #[test]

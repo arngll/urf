@@ -405,8 +405,8 @@ mod tests {
     async fn seeded() -> SftpSession {
         SftpSession::new(
             testkit::files::filed().client.messages,
-            station::Id::parse("N7LEM").unwrap(),
-            station::Callsign::new("N7LEM").unwrap(),
+            "N7LEM".parse::<station::Id>().unwrap(),
+            "N7LEM".parse::<station::Callsign>().unwrap(),
         )
     }
 
@@ -436,8 +436,8 @@ mod tests {
     #[tokio::test]
     async fn a_user_makes_and_removes_directories_and_moves_messages_and_deletes_none() {
         use russh_sftp::server::Handler;
-        let node_id = station::Id::parse("N7LEM").unwrap();
-        let sender = station::Callsign::new("W1AW").unwrap();
+        let node_id = "N7LEM".parse::<station::Id>().unwrap();
+        let sender = "W1AW".parse::<station::Callsign>().unwrap();
         let mut session =
             SftpSession::new(testkit::files::filed().client.messages, node_id, sender);
         for (path, answered) in [
@@ -470,9 +470,12 @@ mod tests {
     #[tokio::test]
     async fn the_sent_directory_has_what_the_user_sent() {
         let messages = testkit::files::filed().client.messages;
-        let node_id = station::Id::parse("N7LEM").unwrap();
-        let mut sender =
-            SftpSession::new(messages.clone(), node_id, station::Callsign::new("W1AW").unwrap());
+        let node_id = "N7LEM".parse::<station::Id>().unwrap();
+        let mut sender = SftpSession::new(
+            messages.clone(),
+            node_id,
+            "W1AW".parse::<station::Callsign>().unwrap(),
+        );
         let names = async |session: &SftpSession, path: &str| -> Vec<String> {
             let entries = session.build_dir_entries(Path::new(path)).await.unwrap();
             entries.into_iter().map(|entry| entry.filename).collect()
@@ -482,7 +485,7 @@ mod tests {
         assert_eq!(names(&sender, "/W1AW/SENT").await, [".", "..", "1_x.txt", "2_x.txt"]);
         assert_eq!(opened(&mut sender, "/W1AW/SENT/1_x.txt").await, Ok(()));
         let mut other =
-            SftpSession::new(messages, node_id, station::Callsign::new("N7LEM").unwrap());
+            SftpSession::new(messages, node_id, "N7LEM".parse::<station::Callsign>().unwrap());
         assert_eq!(names(&other, "/N7LEM/SENT").await, [".", ".."]);
         assert_eq!(opened(&mut other, "/N7LEM/SENT/1_x.txt").await, Err(StatusCode::NoSuchFile));
     }
@@ -492,8 +495,8 @@ mod tests {
         use russh_sftp::server::Handler;
         let mut session = SftpSession::new(
             testkit::files::filed_with_an_attachment().client.messages,
-            station::Id::parse("N7LEM").unwrap(),
-            station::Callsign::new("N7LEM").unwrap(),
+            "N7LEM".parse::<station::Id>().unwrap(),
+            "N7LEM".parse::<station::Callsign>().unwrap(),
         );
         for (path, size) in [("/WX/1_x.txt", 118), ("/WX/2_x.txt", 480)] {
             let stat = session.stat(1, path.to_owned()).await.unwrap();

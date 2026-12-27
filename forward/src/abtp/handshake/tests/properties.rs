@@ -13,7 +13,7 @@ proptest! {
         password in "[!-~]{1,32}", seed in any::<[u8; 32]>(),
         input in prop::collection::vec(any::<u8>(), 0..128),
     ) {
-        let id = station::Id::parse(&format!("{name}-{ssid}")).unwrap();
+        let id = format!("{name}-{ssid}").parse::<station::Id>().unwrap();
         let mut rng = rand::rngs::StdRng::from_seed(seed);
         let reg = srp::register(&mut rng, id.operator(), password.as_bytes());
         let caller = Caller::new(&mut rng, &id, &password);

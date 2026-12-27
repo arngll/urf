@@ -14,7 +14,7 @@ fn dx() -> Topic {
 }
 
 fn id(text: &str) -> station::Id {
-    station::Id::parse(text).unwrap()
+    text.parse().unwrap()
 }
 
 fn here(callsign: &str, name: &str) -> Member {

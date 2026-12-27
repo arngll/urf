@@ -51,7 +51,7 @@ fn connect_request_from_w1aw(to: [u8; 7]) -> Vec<u8> {
 }
 
 fn x121(address: &str) -> X121 {
-    X121::parse_str(address).unwrap()
+    address.parse().unwrap()
 }
 
 fn any_ssid_of(call: &str) -> netrom::wire::Name {

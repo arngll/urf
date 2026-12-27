@@ -3,7 +3,7 @@
 use urf::station;
 
 fn node() -> station::Id {
-    station::Id::parse("N0CALL").expect("N0CALL is a station")
+    "N0CALL".parse().expect("N0CALL is a station")
 }
 
 fn lines(data: &[u8]) -> impl Iterator<Item = &[u8]> {

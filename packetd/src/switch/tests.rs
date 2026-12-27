@@ -2348,7 +2348,7 @@ fn user_sabm(via: &[&str]) -> Frame {
 const USER_KEY: fn() -> LinkKey = || LinkKey::between(VHF, "W1AW", "VE7APU");
 
 fn rose_address(digits: &str) -> urf::rose::Address {
-    urf::rose::Address::parse_str(digits).expect("an address")
+    digits.parse().expect("an address")
 }
 
 /// The link management was asked to build.

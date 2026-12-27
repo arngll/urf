@@ -190,7 +190,7 @@ mod tests {
             status: String::new(),
             last_heard: 1_000,
             packet_count: 42,
-            last_port: Some(urf::port::Name::parse("vhf0").unwrap()),
+            last_port: Some("vhf0".parse::<urf::port::Name>().unwrap()),
             position_history: std::collections::VecDeque::default(),
         }
     }

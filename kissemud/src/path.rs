@@ -61,26 +61,26 @@ mod tests {
     use super::*;
 
     fn id(s: &str) -> station::Id {
-        station::Id::try_from(s).unwrap()
+        s.parse().unwrap()
     }
 
     #[test]
     fn a_path_is_a_callsign_and_up_to_eight_digipeaters() {
-        assert_eq!(Path::try_from("cq"), Ok(Path { dst: id("CQ"), via: ax25::wire::Path::DIRECT }));
+        assert_eq!("cq".parse::<Path>(), Ok(Path { dst: id("CQ"), via: ax25::wire::Path::DIRECT }));
         let aprs = Path {
             dst: id("APRS"),
             via: ax25::wire::Path::new(vec![id("WIDE1-1"), id("WIDE2-1")]).unwrap(),
         };
-        assert_eq!(Path::try_from("APRS VIA WIDE1-1,WIDE2-1"), Ok(aprs.clone()));
-        assert_eq!(Path::try_from("aprs v wide1-1, wide2-1"), Ok(aprs.clone()));
-        assert_eq!(Path::try_from("aprs wide1-1 wide2-1"), Ok(aprs.clone()));
+        assert_eq!("APRS VIA WIDE1-1,WIDE2-1".parse::<Path>(), Ok(aprs.clone()));
+        assert_eq!("aprs v wide1-1, wide2-1".parse::<Path>(), Ok(aprs.clone()));
+        assert_eq!("aprs wide1-1 wide2-1".parse::<Path>(), Ok(aprs.clone()));
         assert_eq!(aprs.to_string(), "APRS VIA WIDE1-1,WIDE2-1");
         assert_eq!(Path { dst: id("CQ"), via: ax25::wire::Path::DIRECT }.to_string(), "CQ");
-        assert_eq!(Path::try_from("  "), Err(Error::Empty));
-        assert_eq!(Path::try_from("CQ VIA A1,A2,A3,A4,A5,A6,A7,A8,A9"), Err(Error::TooLong));
-        let reason = station::Id::try_from("1234567890").unwrap_err().to_string();
+        assert_eq!("  ".parse::<Path>(), Err(Error::Empty));
+        assert_eq!("CQ VIA A1,A2,A3,A4,A5,A6,A7,A8,A9".parse::<Path>(), Err(Error::TooLong));
+        let reason = "1234567890".parse::<station::Id>().unwrap_err().to_string();
         assert_eq!(
-            Path::try_from("CQ VIA 1234567890"),
+            "CQ VIA 1234567890".parse::<Path>(),
             Err(Error::Callsign("1234567890".into(), reason))
         );
     }

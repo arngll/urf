@@ -73,7 +73,7 @@ fn at() -> impl Strategy<Value = jiff::Timestamp> {
 }
 
 fn port_name() -> impl Strategy<Value = port::Name> {
-    "[A-Za-z0-9_-]{1,32}".prop_map(|name| port::Name::parse(&name).unwrap())
+    "[A-Za-z0-9_-]{1,32}".prop_map(|name| name.parse::<port::Name>().unwrap())
 }
 
 fn via<const MOST: usize>() -> impl Strategy<Value = Via<MOST>> {

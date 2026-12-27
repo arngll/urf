@@ -653,7 +653,7 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use urf::circuit::Received;
         use urf::transport::{Called, Endpoint};
-        let id = |s: &str| station::Id::parse(s).unwrap();
+        let id = |s: &str| s.parse::<station::Id>().unwrap();
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
         let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
 
@@ -668,7 +668,7 @@ mod tests {
             endpoint,
             Endpoint {
                 called: Called::Ax25 {
-                    port: Some(urf::port::Name::parse("hf0").unwrap()),
+                    port: Some("hf0".parse::<urf::port::Name>().unwrap()),
                     dst: id("W1AW"),
                     via: Vec::new(),
                 },
@@ -762,7 +762,7 @@ mod tests {
         use urf_forward::fbb::lzhuf;
         let k1abc = ForwardRemoteConfig {
             forwarding: Forwarding::Fbb { allow_b1: true, allow_b2: false, allow_didadit: true },
-            ..ForwardRemoteConfig::new(station::Id::parse("K1ABC").unwrap())
+            ..ForwardRemoteConfig::new("K1ABC".parse::<station::Id>().unwrap())
         };
         let messagesd = messagesd_forwarding_to(k1abc);
         let forward = messagesd.forward();
@@ -811,7 +811,7 @@ mod tests {
         });
         let framed = Framed::new(near, Lines::default());
         let addr: SocketAddr = "127.0.0.1:6300".parse().unwrap();
-        let call = station::Id::parse("VK2DOT").unwrap();
+        let call = "VK2DOT".parse::<station::Id>().unwrap();
         let t0 = tokio::time::Instant::now();
 
         tokio::time::timeout(
@@ -907,7 +907,7 @@ mod tests {
     async fn the_relay_greets_a_partner_with_the_sid_its_block_allows() {
         let vk2dot = ForwardRemoteConfig {
             forwarding: Forwarding::Fbb { allow_b1: false, allow_b2: true, allow_didadit: true },
-            ..ForwardRemoteConfig::new(station::Id::parse("VK2DOT").unwrap())
+            ..ForwardRemoteConfig::new("VK2DOT".parse::<station::Id>().unwrap())
         };
         let forward = messagesd_forwarding_to(vk2dot).forward();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -919,7 +919,7 @@ mod tests {
         });
         let (stream, addr) = listener.accept().await.unwrap();
         let framed = Framed::new(stream, Lines::default());
-        let call = station::Id::parse("VK2DOT").unwrap();
+        let call = "VK2DOT".parse::<station::Id>().unwrap();
 
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -944,11 +944,14 @@ mod tests {
     fn a_pat_login_names_the_port_and_the_station_and_port_zero_is_netrom() {
         assert_eq!(
             login_mode("CMSTelnet$2$w1aw"),
-            Ok(Mode::Pat { port: port::Num::new(2), remote: station::Id::parse("W1AW").unwrap() })
+            Ok(Mode::Pat {
+                port: port::Num::new(2),
+                remote: "W1AW".parse::<station::Id>().unwrap()
+            })
         );
         assert_eq!(
             login_mode("CMSTelnet$0$W1AW"),
-            Ok(Mode::Pat { port: None, remote: station::Id::parse("W1AW").unwrap() })
+            Ok(Mode::Pat { port: None, remote: "W1AW".parse::<station::Id>().unwrap() })
         );
         assert_eq!(
             login_mode("pass$3$W1AW$extra"),
@@ -986,7 +989,7 @@ mod tests {
         });
         let (stream, addr) = listener.accept().await.unwrap();
         let framed = Framed::new(stream, Lines::default());
-        let call = station::Id::parse("VK2DOT").unwrap();
+        let call = "VK2DOT".parse::<station::Id>().unwrap();
 
         tokio::time::timeout(
             std::time::Duration::from_secs(5),

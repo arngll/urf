@@ -202,7 +202,7 @@ async fn a_message_whose_body_is_not_shown_is_not_seen() {
     t.messages.kill_message(killed, Requester::Station).await.unwrap();
 
     bbs.reply_to(&name("WX/1"), n7lem).await.unwrap();
-    let vk2dot = station::Id::parse("VK2DOT").unwrap();
+    let vk2dot = "VK2DOT".parse::<station::Id>().unwrap();
     bbs.copy_to(&name("DX/1"), &vk2dot, n7lem).await.unwrap();
     assert!(read(&bbs, "ALL/1").await.header.killed);
     let refused = bbs.read(&name("K1ABC/1"), n7lem).await;
@@ -231,7 +231,7 @@ async fn a_copy_of_a_message_has_the_bytes_of_the_original() {
     };
     t.messages.submit(original).await.unwrap();
 
-    let vk2dot = station::Id::parse("VK2DOT").unwrap();
+    let vk2dot = "VK2DOT".parse::<station::Id>().unwrap();
     t.bbs("N7LEM").copy_to(&name("WX/1"), &vk2dot, user("N7LEM")).await.unwrap();
     let copy = t.messages.read_body(message::Id(2), Requester::Station).await.unwrap();
     assert_eq!(Vec::<u8>::from(copy), b"caf\xe9");
@@ -254,7 +254,7 @@ async fn a_copy_of_a_message_carries_its_files() {
     };
     t.messages.submit(original).await.unwrap();
 
-    let vk2dot = station::Id::parse("VK2DOT").unwrap();
+    let vk2dot = "VK2DOT".parse::<station::Id>().unwrap();
     t.bbs("N7LEM").copy_to(&name("WX/1"), &vk2dot, user("N7LEM")).await.unwrap();
     let copy = t.messages.get_header(message::Id(2), Requester::Station).await.unwrap();
     assert_eq!(
@@ -361,7 +361,7 @@ async fn a_message_to_the_internet_is_refused_when_messagesd_has_no_gateway() {
 async fn a_message_sent_here_is_queued_for_its_partner() {
     let t = TestBbs::new();
     let bbs = t.bbs("N7LEM");
-    let partner = station::Id::try_from("W1AW").unwrap();
+    let partner = "W1AW".parse::<station::Id>().unwrap();
     assert_eq!(
         t.messages.pending_for_remote(&partner).await.unwrap(),
         [],
@@ -388,7 +388,7 @@ async fn a_message_sent_here_is_queued_for_its_partner() {
 async fn a_message_stored_behind_the_forward_task_is_routed_on_the_next_scan() {
     let t = TestBbs::new();
     let forward = t.mail().forward;
-    let partner = station::Id::try_from("W1AW").unwrap();
+    let partner = "W1AW".parse::<station::Id>().unwrap();
 
     // Write straight to the store, as another producer might, without
     // telling the forward task.
@@ -417,7 +417,7 @@ async fn a_message_for_a_local_user_is_queued_for_no_one() {
     let sent = t.bbs("N7LEM").store(Personal, to("N7LEM", ""), "To myself", "body").await.unwrap();
     assert_eq!(sent, SendResult::Saved(Some(name("N7LEM/SENT/1"))));
     assert_eq!(
-        t.messages.pending_for_remote(&station::Id::try_from("W1AW").unwrap()).await.unwrap(),
+        t.messages.pending_for_remote(&"W1AW".parse::<station::Id>().unwrap()).await.unwrap(),
         [],
         "a message for a local user goes to no partner"
     );
@@ -552,7 +552,7 @@ async fn a_copy_goes_to_another_station_word_for_word() {
     let bbs = t.bbs("K1ABC");
     bbs.store(Personal, to("K1ABC", ""), "a notice", "the body\nof it").await.unwrap();
 
-    let vk2dot = station::Id::parse("VK2DOT").unwrap();
+    let vk2dot = "VK2DOT".parse::<station::Id>().unwrap();
     let copied = bbs.copy_to(&name("K1ABC/1"), &vk2dot, user("K1ABC")).await.unwrap();
 
     assert_eq!(copied, SendResult::Saved(Some(name("K1ABC/SENT/2"))));

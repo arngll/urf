@@ -24,7 +24,7 @@ fn sftp() -> Program {
 
 fn caller(callsign: &str) -> Caller {
     Caller {
-        id: station::Id::parse(callsign).unwrap(),
+        id: callsign.parse::<station::Id>().unwrap(),
         protocol: Protocol::Sftp,
         authenticated: true,
         may_transmit: true,

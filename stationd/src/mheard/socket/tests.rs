@@ -27,7 +27,7 @@ fn station() -> Station {
 fn heard(call: &str, port: &str, at: i64) -> heard::Heard {
     heard::Heard {
         id: id(call),
-        port: Some(port::Name::parse(port).unwrap()),
+        port: Some(port.parse::<port::Name>().unwrap()),
         mode: Mode::Packet,
         timestamp: jiff::Timestamp::from_second(at).unwrap(),
         digis: Vec::new(),
@@ -66,7 +66,7 @@ async fn the_newest_stations_are_listed_for_every_port_or_for_one() {
         ..entry("KZ2X-7", "vhf0")
     };
     assert_eq!(list.entries(None).await.unwrap(), [kz2x.clone(), w1aw]);
-    let vhf0 = port::Name::parse("vhf0").unwrap();
+    let vhf0 = "vhf0".parse::<port::Name>().unwrap();
     assert_eq!(list.entries(Some(&vhf0)).await.unwrap(), [kz2x, n7lem]);
 }
 

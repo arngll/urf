@@ -102,7 +102,7 @@ fn axctl_kill_ends_a_live_connection_and_a_second_finds_none() {
     let far = runtime.block_on(async {
         timeout(PATIENCE, echoed).await.expect("the far station's circuit closes").unwrap()
     });
-    assert_eq!(far.caller, station::Id::try_from("KZ2X-1").unwrap());
+    assert_eq!(far.caller, "KZ2X-1".parse::<station::Id>().unwrap());
     assert_eq!(far.heard, [&b""[..]; 0]);
     let call = Exited::from(call.wait_with_output().unwrap());
     assert_eq!(call, Exited::succeeded(""));

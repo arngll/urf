@@ -63,7 +63,7 @@ pub(crate) mod fixtures {
     use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, PollFinal, Seq, UnnumberedKind};
 
     pub(crate) fn id(s: &str) -> station::Id {
-        station::Id::try_from(s).unwrap()
+        s.parse().unwrap()
     }
 
     fn frame(src: &str, dst: &str, via: &[(&str, bool)], control: ControlField) -> Frame {

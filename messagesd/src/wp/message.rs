@@ -98,7 +98,7 @@ mod tests {
         assert_eq!(
             parse_wp_message("On 260101 N7LEM/U @ w1aw.ct.usa.noam zip 06001 John Connecticut"),
             vec![WpUpdateEntry {
-                callsign: station::Callsign::new("N7LEM").unwrap(),
+                callsign: "N7LEM".parse::<station::Callsign>().unwrap(),
                 wp_type: wp::Type::User,
                 homebbs: message::At::new("W1AW.CT.USA.NOAM"),
                 zip: "06001".into(),
@@ -114,7 +114,7 @@ mod tests {
         assert_eq!(
             parse_wp_message("On 260101 N7LEM/U @ W1AW zip 06001 John Connecticut\n"),
             vec![WpUpdateEntry {
-                callsign: station::Callsign::new("N7LEM").unwrap(),
+                callsign: "N7LEM".parse::<station::Callsign>().unwrap(),
                 wp_type: wp::Type::User,
                 homebbs: message::At::new("W1AW"),
                 zip: "06001".into(),

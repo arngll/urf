@@ -62,7 +62,7 @@ pub(crate) fn identity() -> Identity {
         netrom::wire::Node { id: id("KZ2X"), alias: None, addresses: [id("KZ2X-2")].into() };
     let rose = Node {
         ax25: id("KZ2X"),
-        address: rose::Address::parse_str("3100123456").unwrap(),
+        address: "3100123456".parse::<rose::Address>().unwrap(),
         coverage: Vec::new(),
         far_ends: Default::default(),
     };

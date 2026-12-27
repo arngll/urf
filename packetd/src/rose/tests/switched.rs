@@ -130,7 +130,7 @@ fn a_running_rose_thread_answers_with_the_calls_it_switches() {
 #[test]
 fn a_switched_call_is_reported_with_its_ports_by_name() {
     let (_, l, r) = switching();
-    let vhf = port::Name::parse("vhf").expect("a name");
+    let vhf = "vhf".parse::<port::Name>().expect("a name");
     let named = |number: port::Num| (number == port::num(1)).then(|| vhf.clone());
     let reported = |neighbor: &str, on: u16, at: &str, user: &str| {
         let station = Party { address: address(at), ax25: Some(id(user)) };

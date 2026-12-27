@@ -76,7 +76,7 @@ fn the_designs_configuration_parses() {
             Interface {
                 name: name("ax0"),
                 addressing: Addressing::Ax25 {
-                    port: port::Name::parse("vhf").unwrap(),
+                    port: "vhf".parse::<port::Name>().unwrap(),
                     id: id("KZ2X-1"),
                 },
             },
@@ -90,7 +90,7 @@ fn the_designs_configuration_parses() {
             Interface {
                 name: name("rose0"),
                 addressing: Addressing::Rose {
-                    address: rose::Address::parse_str("3100123456").unwrap(),
+                    address: "3100123456".parse::<rose::Address>().unwrap(),
                 },
             },
         ],
@@ -417,10 +417,10 @@ fn neighbors() -> impl Strategy<Value = Neighbors> {
 
 fn addressing() -> impl Strategy<Value = Addressing> {
     let alias = "[A-Z0-9]{1,6}".prop_map(|alias| Alias::parse(&alias).unwrap());
-    let digits = "[0-9]{10}".prop_map(|digits| rose::Address::parse_str(&digits).unwrap());
+    let digits = "[0-9]{10}".prop_map(|digits| digits.parse::<rose::Address>().unwrap());
     prop_oneof![
         ("[A-Za-z0-9_-]{1,32}", any::<station::Id>()).prop_map(|(port, id)| Addressing::Ax25 {
-            port: port::Name::parse(&port).unwrap(),
+            port: port.parse::<port::Name>().unwrap(),
             id,
         }),
         (any::<station::Id>(), proptest::option::of(alias))

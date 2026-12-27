@@ -11,7 +11,7 @@ fn a_stanza_names_the_station_and_where_the_files_are() {
     assert_eq!(
         parsed("id \"n7lem-1\"\nstorage \"/var/lib/station\"\n").unwrap(),
         Config {
-            id: station::Id::parse("N7LEM-1").unwrap(),
+            id: "N7LEM-1".parse::<station::Id>().unwrap(),
             storage: "/var/lib/station".into(),
             gateway: None,
             mail: MailConfig::default(),

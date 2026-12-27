@@ -25,7 +25,7 @@ pub fn monitor(data: &[u8]) {
         UnnumberedKind::Test,
     ];
     let station =
-        |byte: u8| station::Id::parse(STATIONS[usize::from(byte % 4)]).expect("a station");
+        |byte: u8| STATIONS[usize::from(byte % 4)].parse::<station::Id>().expect("a station");
     let mut bytes = data.iter().copied();
     let mut next = || bytes.next().unwrap_or(0);
     let (src, dst) = (station(next()), station(next()));
@@ -54,7 +54,7 @@ pub fn monitor(data: &[u8]) {
     let pid = (flags & 8 != 0).then(|| Pid::from(next()));
     let frame = crate::monitor::Frame { src, dst, via, control, pid, info: bytes.collect() };
     let seen = Observed {
-        port: port::Name::parse("1").expect("a port"),
+        port: "1".parse::<port::Name>().expect("a port"),
         at: jiff::Timestamp::UNIX_EPOCH,
         how: if flags & 16 != 0 { How::Transmitted(None) } else { How::Received(None) },
         frame: monitor::wire::Frame::Ax25(Seen { frame, modulus_known: true }),

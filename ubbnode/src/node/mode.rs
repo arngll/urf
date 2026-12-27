@@ -184,8 +184,8 @@ mod tests {
     fn ui_frame(src: &str, dst: &str, text: &[u8]) -> urf::monitor::Frame {
         use urf_protocol::ax25::{ControlField, Poll, PollFinal, UnnumberedKind};
         urf::monitor::Frame {
-            src: station::Id::parse(src).unwrap(),
-            dst: station::Id::parse(dst).unwrap(),
+            src: src.parse::<station::Id>().unwrap(),
+            dst: dst.parse::<station::Id>().unwrap(),
             via: Vec::new(),
             control: ControlField::U {
                 kind: UnnumberedKind::Ui,
@@ -198,7 +198,7 @@ mod tests {
 
     fn passed(port: &str, how: How, seen: Seen) -> Event {
         Event::Observed(Box::new(Observed {
-            port: port::Name::parse(port).unwrap(),
+            port: port.parse::<port::Name>().unwrap(),
             at: jiff::Timestamp::from_second(45296).unwrap(),
             how,
             frame: Frame::Ax25(seen),
@@ -303,7 +303,7 @@ mod tests {
     }
 
     fn link_to(port: &str, neighbor: &str) -> Link {
-        Link { port: port::Name::parse(port).unwrap(), local: id("N7LEM"), remote: id(neighbor) }
+        Link { port: port.parse().unwrap(), local: id("N7LEM"), remote: id(neighbor) }
     }
 
     fn call_on(protocol: Protocol, link: watch::Receiver<Link>) -> Call {
@@ -434,7 +434,7 @@ mod tests {
             &ts.mheard,
             &services,
         );
-        let id = station::Id::parse("N7LEM").unwrap();
+        let id = "N7LEM".parse::<station::Id>().unwrap();
         let mut state =
             State::new(id, Proven::Callsign(Role::Sysop.into()), id, userd::test_util::sessions());
         let mut mode = make(&state).await.expect("node factory always succeeds");

@@ -1221,7 +1221,7 @@ fn the_addresses_are_one_path_whichever_way_the_frame_is_held() {
 // --- Digipeating: the next unrepeated hop, if it is ours ---
 
 fn wire(s: &str, c_or_h: bool) -> WireId {
-    WireId::new(station::Id::try_from(s).unwrap(), c_or_h)
+    WireId::new(s.parse::<station::Id>().unwrap(), c_or_h)
 }
 
 /// NJ7P <- N7LEM, with `digipeaters` on the way.

@@ -1010,7 +1010,7 @@ mod selection_tests {
     }
     #[test]
     fn an_assigned_bid_is_the_number_and_the_bbs_or_a_hash_of_them_when_that_is_too_long() {
-        let bbs = |text| station::Id::parse(text).unwrap();
+        let bbs = |text: &str| text.parse::<station::Id>().unwrap();
         assert_eq!(Bid::assigned(Id(1234), &bbs("N7LEM-1")).as_str(), "1234_N7LEM-1");
         assert_eq!(Bid::assigned(Id(12345), &bbs("N7LEM-1")).as_str(), "BBS_ENFG8KVZ");
         assert_eq!(Bid::assigned(Id(u32::MAX), &bbs("N7LEM")).as_str(), "BBS_2TD6Y0AS");
@@ -1188,7 +1188,7 @@ mod selection_tests {
     #[test]
     fn an_at_is_at_the_bbs_whose_callsign_it_starts_with_whatever_ssid_or_area_follows() {
         let is_at_n7lem =
-            |text| At::new(text).unwrap().is_at_bbs(&station::Callsign::new("N7LEM").unwrap());
+            |text| At::new(text).unwrap().is_at_bbs(&"N7LEM".parse::<station::Callsign>().unwrap());
         assert!(is_at_n7lem("N7LEM"));
         assert!(is_at_n7lem("n7lem-7"));
         assert!(is_at_n7lem("N7LEM.CT.USA.NOAM"));
@@ -1230,7 +1230,7 @@ mod selection_tests {
 
     #[test]
     fn an_originator_is_written_as_a_station_or_as_smtp_and_an_address() {
-        let station = Originator::from(&station::Id::parse("N7LEM-1").unwrap());
+        let station = Originator::from(&"N7LEM-1".parse::<station::Id>().unwrap());
         assert_eq!(station, Originator::Station(sender("N7LEM-1")));
         assert_eq!(station.to_string(), "N7LEM-1");
         assert_eq!(serde_json::to_string(&station).unwrap(), "\"N7LEM-1\"");
@@ -1335,13 +1335,13 @@ mod selection_tests {
         let from = sender("w1aw");
         assert_eq!(&*from, "W1AW");
         assert!(from == *"W1AW");
-        let call = station::Callsign::new("N7LEM").unwrap();
+        let call = "N7LEM".parse::<station::Callsign>().unwrap();
         assert_eq!(At::from(&call).as_str(), "N7LEM");
     }
 
     #[test]
     fn every_selection_is_written_as_it_would_be_typed() {
-        let call = station::Id::try_from("W1AW").unwrap();
+        let call = "W1AW".parse::<station::Id>().unwrap();
         assert_eq!(Selection::All.to_string(), "[all]");
         assert_eq!(Selection::New.to_string(), "[new]");
         let todo = "todo".parse().unwrap();

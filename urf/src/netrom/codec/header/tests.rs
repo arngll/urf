@@ -4,10 +4,8 @@ use super::*;
 use crate::station::testing::id;
 
 fn make_node_addr(call: &str, ssid: u8) -> [u8; 7] {
-    let id = station::Id::try_from(
-        if ssid == 0 { call.to_string() } else { format!("{call}-{ssid}") }.as_str(),
-    )
-    .unwrap();
+    let text = if ssid == 0 { call.to_string() } else { format!("{call}-{ssid}") };
+    let id = text.parse::<station::Id>().unwrap();
     let na = NodeAddress { id };
     na.encode()
 }

@@ -18,7 +18,7 @@ use super::*;
 use crate::config::{self, Mode, Neighbor, Path};
 
 fn vhf() -> port::Name {
-    port::Name::parse("vhf").unwrap()
+    "vhf".parse().unwrap()
 }
 
 fn interface() -> config::Ax25 {

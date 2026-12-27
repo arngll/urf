@@ -236,7 +236,7 @@ mod tests {
     }
 
     fn call(s: &str) -> station::Id {
-        station::Id::parse(s).unwrap()
+        s.parse().unwrap()
     }
 
     fn ts(secs: i64) -> Timestamp {
@@ -247,7 +247,7 @@ mod tests {
     fn heard(port: &str, call_str: &str, mode: Mode, when: Timestamp) -> Heard {
         Heard {
             id: call(call_str),
-            port: Some(port::Name::parse(port).unwrap()),
+            port: Some(port.parse::<port::Name>().unwrap()),
             mode,
             timestamp: when,
             digis: Vec::new(),
@@ -275,7 +275,7 @@ mod tests {
         let store = open_memory();
         store.update(&heard("vhf0", "N7LEM", Mode::Packet, ts(1000))).unwrap();
 
-        let entries = store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap();
+        let entries = store.entries_for_port(&"vhf0".parse::<urf::port::Name>().unwrap()).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].id, call("N7LEM"));
         assert_eq!(entries[0].count, 1);
@@ -290,7 +290,7 @@ mod tests {
         store.update(&heard("vhf0", "N7LEM", Mode::Packet, ts(2000))).unwrap();
         store.update(&heard("vhf0", "N7LEM", Mode::Packet, ts(3000))).unwrap();
 
-        let entries = store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap();
+        let entries = store.entries_for_port(&"vhf0".parse::<urf::port::Name>().unwrap()).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].count, 3);
         assert_eq!(entries[0].last_heard, ts(3000));
@@ -302,7 +302,7 @@ mod tests {
         store.update(&heard("vhf0", "N7LEM", Mode::Packet, ts(1000))).unwrap();
         store.update(&heard("vhf0", "N7LEM", Mode::Connected, ts(2000))).unwrap();
 
-        let entries = store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap();
+        let entries = store.entries_for_port(&"vhf0".parse::<urf::port::Name>().unwrap()).unwrap();
         assert_eq!(entries.len(), 2);
     }
 
@@ -314,11 +314,11 @@ mod tests {
         store.update(&heard("vhf0", "CC3CC", Mode::Packet, ts(3000))).unwrap();
 
         assert_eq!(
-            store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap().len(),
+            store.entries_for_port(&"vhf0".parse::<urf::port::Name>().unwrap()).unwrap().len(),
             2
         );
         assert_eq!(
-            store.entries_for_port(&urf::port::Name::parse("vhf1").unwrap()).unwrap().len(),
+            store.entries_for_port(&"vhf1".parse::<urf::port::Name>().unwrap()).unwrap().len(),
             1
         );
     }
@@ -344,7 +344,7 @@ mod tests {
         store.update(&heard("vhf0", "BB2BB", Mode::Packet, ts(3000))).unwrap();
         store.update(&heard("vhf0", "CC3CC", Mode::Packet, ts(2000))).unwrap();
 
-        let entries = store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap();
+        let entries = store.entries_for_port(&"vhf0".parse::<urf::port::Name>().unwrap()).unwrap();
         assert_eq!(entries[0].id, call("BB2BB")); // most recent
         assert_eq!(entries[1].id, call("CC3CC"));
         assert_eq!(entries[2].id, call("AA1AA")); // oldest
@@ -358,10 +358,10 @@ mod tests {
         store.update(&h).unwrap();
 
         assert_eq!(
-            store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap(),
+            store.entries_for_port(&"vhf0".parse::<urf::port::Name>().unwrap()).unwrap(),
             vec![Entry {
                 id: call("N7LEM"),
-                port: Some(urf::port::Name::parse("vhf0").unwrap()),
+                port: Some("vhf0".parse::<urf::port::Name>().unwrap()),
                 count: 1,
                 last_heard: ts(1000),
                 mode: Mode::Packet,
@@ -376,7 +376,7 @@ mod tests {
     fn a_station_heard_with_no_frequency_or_locator_reads_back_with_none() {
         let store = open_memory();
         store.update(&heard("vhf0", "N7LEM", Mode::Heard, ts(1000))).unwrap();
-        let entries = store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap();
+        let entries = store.entries_for_port(&"vhf0".parse::<urf::port::Name>().unwrap()).unwrap();
         assert_eq!((entries[0].frequency.as_deref(), entries[0].locator.as_deref()), (None, None));
     }
 
@@ -388,7 +388,7 @@ mod tests {
         h.locator = Some("FN20".into());
         store.update(&h).unwrap();
 
-        let entries = store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap();
+        let entries = store.entries_for_port(&"vhf0".parse::<urf::port::Name>().unwrap()).unwrap();
         assert_eq!(entries[0].frequency.as_deref(), Some("14.076500"));
         assert_eq!(entries[0].locator.as_deref(), Some("FN20"));
         assert_eq!(entries[0].mode, Mode::Heard);
@@ -407,7 +407,7 @@ mod tests {
         h2.locator = Some("EM48".into());
         store.update(&h2).unwrap();
 
-        let entries = store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap();
+        let entries = store.entries_for_port(&"vhf0".parse::<urf::port::Name>().unwrap()).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].count, 2);
         assert_eq!(entries[0].frequency.as_deref(), Some("7.038"));
@@ -435,7 +435,7 @@ mod tests {
         let when = "2026-03-04T14:30:00Z".parse::<Timestamp>().unwrap();
         store.update(&heard("vhf0", "N7LEM", Mode::Packet, when)).unwrap();
 
-        let entries = store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap();
+        let entries = store.entries_for_port(&"vhf0".parse::<urf::port::Name>().unwrap()).unwrap();
         assert_eq!(entries[0].last_heard, when);
     }
 
@@ -450,7 +450,7 @@ mod tests {
         assert_eq!(store.count().unwrap(), 15, "nothing is deleted as a station is heard");
 
         let shown: Vec<String> = store
-            .entries_for_port(&urf::port::Name::parse("vhf0").unwrap())
+            .entries_for_port(&"vhf0".parse::<urf::port::Name>().unwrap())
             .unwrap()
             .iter()
             .map(|e| e.id.to_string())

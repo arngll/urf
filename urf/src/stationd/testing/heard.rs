@@ -40,7 +40,7 @@ pub fn list_of(heard: Vec<Entry>) -> List {
 pub fn entry(call: &str, port: &str) -> Entry {
     Entry {
         id: id(call),
-        port: Some(port::Name::parse(port).expect("a port's name")),
+        port: Some(port.parse::<port::Name>().expect("a port's name")),
         count: 1,
         last_heard: Timestamp::constant(1_700_000_000, 0),
         mode: Mode::Packet,

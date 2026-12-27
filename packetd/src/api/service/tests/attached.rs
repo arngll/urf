@@ -105,7 +105,7 @@ async fn answered(station: &Station, kind: Kind, called: Called) {
 }
 
 fn x121(digits: &str) -> X121 {
-    X121::parse_str(digits).unwrap()
+    digits.parse().unwrap()
 }
 
 fn kz2x_7() -> Endpoint {
@@ -151,7 +151,7 @@ async fn a_call_placed_is_named_by_its_ends_and_is_cut_into_packets_of_the_circu
 async fn text_for_a_link_that_segments_still_goes_out_in_packets_of_the_links_paclen() {
     let station = station();
     let attached = Attachment::to(&station, &station.serve().await, "").await;
-    let vhf = port::Name::parse("vhf").unwrap();
+    let vhf = "vhf".parse::<port::Name>().unwrap();
     let endpoint = Endpoint {
         called: transport::Called::Ax25 { port: Some(vhf), dst: id("W1AW"), via: vec![] },
         src: id("N7LEM"),
@@ -251,7 +251,7 @@ async fn a_call_that_fails_says_busy_or_that_there_is_no_route() {
     assert_eq!(failed(attached.protocol.connect(nowhere)).await, "no route");
     let too_far = Endpoint {
         called: transport::Called::Ax25 {
-            port: Some(port::Name::parse("vhf").unwrap()),
+            port: Some("vhf".parse::<port::Name>().unwrap()),
             dst: id("W1AW"),
             via: vec![id("RELAY"); 9],
         },
@@ -418,7 +418,7 @@ async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
         .configure(station_wire::Configure { identity: identity(), expected_generation: None })
         .await
         .unwrap();
-    let vhf = port::Name::parse("vhf").unwrap();
+    let vhf = "vhf".parse::<port::Name>().unwrap();
     for call in ["W1AW", "N7LEM"] {
         let neighbor = station_wire::Neighbor {
             port: vhf.clone(),
@@ -515,7 +515,7 @@ async fn the_stations_status_counts_its_endpoints_and_lists_its_circuits() {
 async fn a_ui_frame_is_sent_from_a_callsign_nobody_has_bound_and_is_seen_by_the_monitor() {
     let station = station();
     let mut attached = Attachment::to(&station, &station.serve().await, "").await;
-    let vhf = port::Name::parse("vhf").unwrap();
+    let vhf = "vhf".parse::<port::Name>().unwrap();
     let text = Bytes::from_static(b"N7LEM beacon");
     let seen = soon(async {
         loop {
@@ -558,5 +558,5 @@ services {
     let held = client.objects().await.unwrap().ax25.endpoints;
     let mut ports: Vec<_> = held.into_iter().map(|of| of.name.ports).collect();
     ports.sort_by_key(Vec::len);
-    assert_eq!(ports, [vec![], vec![port::Name::parse("uhf").unwrap()]]);
+    assert_eq!(ports, [vec![], vec!["uhf".parse::<port::Name>().unwrap()]]);
 }

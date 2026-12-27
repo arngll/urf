@@ -280,7 +280,7 @@ mod tests {
         stored(&served.stores, Type::Bulletin, "WX", "gale warning");
         stored(&served.stores, Type::Bulletin, "N7LEM", "hi all");
         let store = served.client.messages;
-        let reader = Requester::User(station::Callsign::new("N7LEM").unwrap());
+        let reader = Requester::User("N7LEM".parse::<station::Callsign>().unwrap());
         let found = async |path: &str| {
             let VPath::Message(name) = classify_path(Path::new(path)) else {
                 panic!("{path} is not a message's");

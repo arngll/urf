@@ -1377,7 +1377,7 @@ mod tests {
             bound("sc 7 VK2DOT"),
             BbsCommands::Copy {
                 which: selected("AX25/7"),
-                to: station::Id::parse("VK2DOT").unwrap()
+                to: "VK2DOT".parse::<station::Id>().unwrap()
             }
         );
     }

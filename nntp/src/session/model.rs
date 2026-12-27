@@ -249,7 +249,7 @@ impl Model {
     }
 
     fn auth_user(&mut self, call: &str) -> Vec<Response> {
-        match station::Callsign::new(call) {
+        match call.parse::<station::Callsign>() {
             Ok(user) => {
                 self.pending = Some(user);
                 vec![reply("381 Password required")]
@@ -348,7 +348,7 @@ proptest! {
         counts in [0usize..5, 0usize..5],
         ops in proptest::collection::vec((op(), any::<bool>()), 0..60),
     ) {
-        let mut session = Session::new(station::Id::parse("N7LEM").unwrap());
+        let mut session = Session::new("N7LEM".parse::<station::Id>().unwrap());
         let mut model = Model { counts, ..Model::default() };
         for (op, proves) in &ops {
             let mut said = session.process_line(&line(op), NOW);

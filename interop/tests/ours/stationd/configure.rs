@@ -48,11 +48,11 @@ services {
 "#;
 
 fn id(call: &str) -> station::Id {
-    station::Id::parse(call).unwrap()
+    call.parse().unwrap()
 }
 
 fn vhf() -> port::Name {
-    port::Name::parse("vhf").unwrap()
+    "vhf".parse().unwrap()
 }
 
 async fn configured(control: &Control, wanted: &Identity, said: impl Fn() -> String) {

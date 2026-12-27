@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn a_broadcast_is_a_bulletin_titled_wp_update() {
         let to: urf_config::WpAddress = "WP@W1AW".parse().unwrap();
-        let from = station::Id::parse("N7LEM").unwrap();
+        let from = "N7LEM".parse::<station::Id>().unwrap();
         let body = "On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n".to_owned();
 
         let (header, text) = broadcast_message(&from, &to, &body, ts(1000));

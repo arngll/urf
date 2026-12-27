@@ -11,7 +11,7 @@ fn ham(text: &str) -> urf::arngll::Address {
 }
 
 fn rose(digits: &str) -> urf::rose::Address {
-    urf::rose::Address::parse_str(digits).unwrap()
+    digits.parse().unwrap()
 }
 
 #[test]
@@ -102,7 +102,7 @@ proptest! {
 #[test]
 fn the_device_is_known_by_its_interfaces_address() {
     let ax25 = crate::config::Link::Ax25(crate::config::Ax25 {
-        port: urf::port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<urf::port::Name>().unwrap(),
         id: id("W1AW"),
         mode: crate::config::Mode::Datagram,
         neighbors: std::collections::BTreeMap::new(),

@@ -51,7 +51,7 @@ mod tests {
     const A_MILLISECOND_LATER: Timestamp = Timestamp::constant(1_700_000_000, 501_000_000);
 
     fn node() -> station::Id {
-        station::Id::parse("N7LEM").unwrap()
+        "N7LEM".parse().unwrap()
     }
 
     #[test]

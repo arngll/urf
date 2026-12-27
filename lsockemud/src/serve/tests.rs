@@ -391,7 +391,7 @@ fn established() -> ax25::wire::Established {
         },
         largest_packet: 256,
         link: Link {
-            port: port::Name::parse("vhf").unwrap(),
+            port: "vhf".parse::<port::Name>().unwrap(),
             medium: Medium::Wire,
             bit_rate: 1200,
             largest_frame: 330,
@@ -780,7 +780,7 @@ async fn siocgifflags_adds_up_and_running_to_each_interfaces_own_flags_while_it_
 async fn siocgifflags_gives_an_ax25_interface_whose_port_packetd_does_not_list_its_own_flags() {
     let (double, recorder) = Double::recording();
     let hf = Port {
-        name: port::Name::parse("hf").unwrap(),
+        name: "hf".parse::<port::Name>().unwrap(),
         offers: Offers::Wire,
         bit_rate: 1200,
         largest_frame: 330,
@@ -1783,7 +1783,7 @@ fn caller() -> ax25::wire::Caller {
         local: id("KZ2X-7"),
         via: Digipeaters::new(vec![id("G4KLX")]).unwrap(),
         link: Link {
-            port: port::Name::parse("vhf").unwrap(),
+            port: "vhf".parse::<port::Name>().unwrap(),
             medium: Medium::Wire,
             bit_rate: 1200,
             largest_frame: 330,

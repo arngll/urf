@@ -13,12 +13,12 @@ use urf::station::testing::id;
 fn facilities() -> Facilities {
     Facilities {
         called: Party {
-            address: Address::parse_str("2080931214").unwrap(),
+            address: "2080931214".parse::<Address>().unwrap(),
             call: Some(id("VK2DOT")),
             digis: vec![],
         },
         calling: Party {
-            address: Address::parse_str("2080123456").unwrap(),
+            address: "2080123456".parse::<Address>().unwrap(),
             call: Some(id("N7LEM")),
             digis: vec![],
         },
@@ -1771,7 +1771,7 @@ fn a_call_says_what_it_is_run_as() {
 
 #[test]
 fn a_clear_that_names_where_the_call_failed_says_so() {
-    let failed = Failed { call: id("VK2XYZ"), address: Address::parse_str("2080999999").unwrap() };
+    let failed = Failed { call: id("VK2XYZ"), address: "2080999999".parse::<Address>().unwrap() };
     let clear = Packet {
         lci: lci(1),
         body: PacketBody::ClearRequest {

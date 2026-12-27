@@ -16,7 +16,7 @@ const WITHIN: Duration = Duration::from_secs(20);
 fn opening(caller: &str) -> Opening {
     Opening {
         number: None,
-        caller: station::Id::parse(caller).unwrap(),
+        caller: caller.parse::<station::Id>().unwrap(),
         protocol: Protocol::Telnet,
         service: "node".to_owned(),
         pid: None,
@@ -180,7 +180,7 @@ async fn a_session_is_listed_with_its_process_what_it_is_doing_and_its_call() {
     let opened = sessions.open(&opening("KZ2X")).await.unwrap();
     let placed = Placed {
         protocol: Protocol::Netrom,
-        called: Address::Station(station::Id::parse("N7LEM").unwrap()),
+        called: Address::Station("N7LEM".parse::<station::Id>().unwrap()),
         port: None,
     };
     opened.seat.started(4242).await.unwrap();

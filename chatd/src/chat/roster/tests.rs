@@ -9,7 +9,7 @@ use urf::station;
 use super::*;
 
 fn id(text: &str) -> station::Id {
-    station::Id::parse(text).unwrap()
+    text.parse().unwrap()
 }
 
 fn user(call: &str, node: &str, topic: &str, via: Via) -> User {

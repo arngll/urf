@@ -58,7 +58,7 @@ fn a_hop_outside_one_to_n_to_the_alias_hops_is_not_passed() {
 
 #[test]
 fn an_alias_names_itself_without_its_n() {
-    assert_eq!(wide(2).name(), Callsign::new("WIDE").unwrap());
+    assert_eq!(wide(2).name(), "WIDE".parse::<Callsign>().unwrap());
 }
 
 fn trace(name: &str, hops: u8) -> Alias {
@@ -161,7 +161,7 @@ proptest! {
         kind in prop_oneof![Just(Kind::Trace), Just(Kind::Flood)],
     ) {
         let ours = id("VK3XX-1");
-        let call = Callsign::new(&format!("{name}{digit}")).unwrap();
+        let call = format!("{name}{digit}").parse::<Callsign>().unwrap();
         let hop = station::Id::new(call, left);
         let after = &after[..after.len().min(7 - repeated.len())];
         let before_hop = repeated.iter().map(|&id| (id, true));

@@ -112,7 +112,7 @@ mod tests {
     use super::*;
 
     fn id(s: &str) -> station::Id {
-        station::Id::parse(s).unwrap()
+        s.parse().unwrap()
     }
 
     #[test]
@@ -145,7 +145,7 @@ mod tests {
         );
         assert_eq!(
             Target::parse("V!").unwrap_err().to_string(),
-            format!("*** CONNECT: bad address 'V!': {}", station::Id::parse("V!").unwrap_err())
+            format!("*** CONNECT: bad address 'V!': {}", "V!".parse::<station::Id>().unwrap_err())
         );
     }
 

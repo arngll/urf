@@ -2141,7 +2141,7 @@ mod tests {
     }
 
     fn node() -> station::Id {
-        station::Id::parse("N7LEM").unwrap()
+        "N7LEM".parse().unwrap()
     }
 
     fn test_msg(id: u32) -> MailboxMessage {

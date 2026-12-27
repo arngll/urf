@@ -148,7 +148,7 @@ fn ax25_circuit(local: &str, remote: &str, inbound: bool) -> CircuitStatus {
         remote: Address::Station(id(remote)),
         local: Address::Station(id(local)),
         user: None,
-        port: Some(port::Name::parse("vhf0").unwrap()),
+        port: Some("vhf0".parse::<port::Name>().unwrap()),
         opened: jiff::Timestamp::constant(1_700_000_000, 0),
         inbound,
     }
@@ -217,7 +217,7 @@ async fn a_caller_with_no_free_ssid_is_told_so_and_no_call_is_placed() {
 
 #[tokio::test]
 async fn a_call_over_each_protocol_is_placed_from_the_callers_source() {
-    let port = port::Name::parse("vhf").unwrap();
+    let port = "vhf".parse::<port::Name>().unwrap();
     let number = urf::rose::Address::parse("2043651001").unwrap();
     let (src, n7lem, w1aw) = (id("KZ2X-8"), id("N7LEM"), id("W1AW"));
     for called in [

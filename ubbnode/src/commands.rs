@@ -249,7 +249,7 @@ mod tests {
     fn session(number: u64, caller: &str, protocol: urf::transport::Protocol) -> Session {
         Session {
             number: userd_client::sessions::Number::new(number).unwrap(),
-            caller: station::Id::parse(caller).unwrap(),
+            caller: caller.parse::<station::Id>().unwrap(),
             protocol,
             service: "NODE".to_owned(),
             pid: None,
@@ -266,7 +266,7 @@ mod tests {
         use urf::transport::Address;
         use urf::transport::Protocol;
         use userd_client::sessions::Placed;
-        let id = |s: &str| station::Id::parse(s).unwrap();
+        let id = |s: &str| s.parse::<station::Id>().unwrap();
         let now = jiff::Timestamp::constant(1_760_000_065, 0);
         let listed = [
             Session {
@@ -280,12 +280,12 @@ mod tests {
             },
             Session {
                 remote: Some(Address::Station(id("N7LEM"))),
-                port: Some(urf::port::Name::parse("vhf0").unwrap()),
+                port: Some("vhf0".parse::<urf::port::Name>().unwrap()),
                 doing: Some("call".to_owned()),
                 placed: Some(Placed {
                     protocol: Protocol::Ax25,
                     called: Address::Station(id("VK2DOT")),
-                    port: Some(urf::port::Name::parse("vhf0").unwrap()),
+                    port: Some("vhf0".parse::<urf::port::Name>().unwrap()),
                 }),
                 ..session(3, "N7LEM", Protocol::Ax25)
             },

@@ -105,7 +105,7 @@ fn wire_far_end(digits: u32, options: Vec<i32>) -> v1::rose::FarEnd {
 fn a_rose_node_has_the_options_of_each_far_end_prefix_and_each_option_once() {
     let given = wire_node(vec![wire_far_end(4, vec![3, 2]), wire_far_end(0, vec![4])]);
     let node = rose::wire::Node::try_from(given).unwrap();
-    let address = crate::rose::Address::parse_str("2403110100").unwrap();
+    let address = "2403110100".parse::<crate::rose::Address>().unwrap();
     let expected = rose::wire::FarEnds::from([
         (address.prefix(0), BTreeSet::from([rose::wire::Workaround::ResendAfterReset])),
         (
@@ -131,7 +131,7 @@ fn a_rose_node_has_the_options_of_each_far_end_prefix_and_each_option_once() {
 #[test]
 fn a_far_end_prefix_given_again_replaces_its_options() {
     let given = wire_node(vec![wire_far_end(4, vec![1]), wire_far_end(4, vec![2])]);
-    let address = crate::rose::Address::parse_str("2403110100").unwrap();
+    let address = "2403110100".parse::<crate::rose::Address>().unwrap();
     assert_eq!(
         rose::wire::Node::try_from(given).unwrap().far_ends,
         rose::wire::FarEnds::from([(
@@ -170,7 +170,7 @@ fn a_connect_request_is_the_call_it_describes_both_ways() {
             destination: id("W1AW"),
             ssid: Some(id("KZ2X-7").ssid()),
             via: Path::new(vec![id("K1ABC-1")]).unwrap(),
-            port: Some(port::Name::parse("vhf").unwrap()),
+            port: Some("vhf".parse::<port::Name>().unwrap()),
             mode: Some(Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2pc }),
             options: Settings::new(vec![
                 ax25::wire::Setting::Window(Bounded::new(4).unwrap()),
@@ -316,7 +316,7 @@ fn an_endpoint_with_an_open_ssid_advertises_nothing() {
     };
     assert_eq!(
         Bind::<Netrom>::try_from(name(None, vec![])).unwrap().name,
-        netrom::wire::Name::AnySsid(station::Callsign::new("KZ2X").unwrap())
+        netrom::wire::Name::AnySsid("KZ2X".parse::<station::Callsign>().unwrap())
     );
     assert!(Bind::<Netrom>::try_from(name(Some(1), vec![bbs.clone()])).is_ok());
     assert_eq!(
@@ -965,10 +965,10 @@ fn wire_switched_call() -> v1::rose::SwitchedCall {
 fn a_switched_call_with_one_side_left_is_the_same_both_ways() {
     let calling = rose::wire::SwitchedSide {
         neighbor: id("N0L"),
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         lci: Lci::try_from(4095).unwrap(),
         station: rose::wire::Party {
-            address: crate::rose::Address::parse_str("2080123456").unwrap(),
+            address: "2080123456".parse::<crate::rose::Address>().unwrap(),
             ax25: Some(id("N7LEM")),
         },
     };
@@ -1031,7 +1031,7 @@ fn wire_neighbor_link() -> v1::ax25::NeighborLink {
 fn a_link_to_a_neighbor_is_the_same_both_ways() {
     let link = ax25::wire::NeighborLink {
         neighbor: id("W1AW"),
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         local: id("NJ7P-2"),
         via: ax25::wire::Path::new(vec![id("RELAY")]).unwrap(),
         effective: Some(ax25::wire::Effective {
@@ -1079,10 +1079,10 @@ fn a_link_to_a_neighbor_with_a_sequence_number_past_255_is_refused() {
 #[test]
 fn two_rose_routes_are_the_same_as_far_as_the_mask_through_one_neighbor_and_port() {
     let route = |prefix: &str, digits: u32, neighbor: &str, port: &str| rose::wire::Route {
-        prefix: crate::rose::Address::parse_str(prefix).unwrap(),
+        prefix: prefix.parse::<crate::rose::Address>().unwrap(),
         digits: Bounded::new(digits).unwrap(),
         neighbor: id(neighbor),
-        port: port::Name::parse(port).unwrap(),
+        port: port.parse::<port::Name>().unwrap(),
     };
     let given = route("3100000000", 2, "K2ABC-7", "vhf");
     assert!(given.same_as(&route("3199000000", 2, "K2ABC-7", "vhf")));
@@ -1113,7 +1113,7 @@ fn a_rose_paclen_is_at_most_the_largest_packet() {
 
 #[test]
 fn a_rose_name_may_leave_its_ax25_address_unset() {
-    let address = crate::rose::Address::parse_str("2403110100").unwrap();
+    let address = "2403110100".parse::<crate::rose::Address>().unwrap();
     let name = |ax25| v1::rose::Name { address: Some(x121()), ax25, identifiers: vec![0xCC] };
     let identifiers = rose::wire::Identifiers::new([0xCC]);
 
@@ -1430,7 +1430,7 @@ fn wire_digipeater(ssid: Option<u32>) -> v1::ax25::Name {
 
 #[test]
 fn a_digipeater_is_named_by_a_whole_address_on_its_ports_both_ways() {
-    let name = ax25::wire::Name::digipeater(id("NJ7P"), vec![port::Name::parse("vhf").unwrap()]);
+    let name = ax25::wire::Name::digipeater(id("NJ7P"), vec!["vhf".parse::<port::Name>().unwrap()]);
     assert_eq!(v1::ax25::Name::from(name.clone()), wire_digipeater(Some(0)));
     assert_eq!(ax25::wire::Name::try_from(wire_digipeater(Some(0))), Ok(name));
 }
@@ -1662,7 +1662,7 @@ fn a_rose_party_without_a_callsign_says_so_both_ways() {
         address: Some(v1::rose::Address { dnic: "2080".to_owned(), number: "175502".to_owned() }),
         ax25: None,
     };
-    let party = rose::wire::Party { address: X121::parse_str("2080175502").unwrap(), ax25: None };
+    let party = rose::wire::Party { address: "2080175502".parse::<X121>().unwrap(), ax25: None };
     assert_eq!(rose::wire::Party::try_from(wire.clone()), Ok(party));
     assert_eq!(v1::rose::Station::from(party), wire);
     assert_eq!(refused::<rose::wire::Station, _>(wire), named("ax25", "is absent"));
@@ -1805,7 +1805,7 @@ fn a_nodes_route_is_locked_or_counts_its_obsolescence_from_1() {
         neighbor: id("W1AW"),
         quality: Quality::new(192).unwrap(),
         word: Word::Netrom { obsolescence },
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
     };
     let locked = Some(Wire::Locked(v1::netrom::Locked {}));
     assert_eq!(v1::netrom::Destination::from(route(Obsolescence::Locked)), wire(locked));
@@ -1842,7 +1842,7 @@ fn a_count_crosses_the_wire_unchanged() {
 
 #[test]
 fn a_callsign_is_read_in_upper_case_or_is_refused() {
-    let kz2x = station::Callsign::new("KZ2X").unwrap();
+    let kz2x = "KZ2X".parse::<station::Callsign>().unwrap();
     assert_eq!(read_callsign("callsign", "kz2x"), Ok(kz2x));
     assert_eq!(
         read_callsign("callsign", "not a call").unwrap_err().to_string(),

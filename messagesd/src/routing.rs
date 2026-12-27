@@ -360,11 +360,11 @@ mod tests {
     }
 
     fn id(s: &str) -> station::Id {
-        station::Id::parse(s).unwrap()
+        s.parse().unwrap()
     }
 
     fn make_partner(call: &str) -> ForwardRemoteConfig {
-        ForwardRemoteConfig::new(station::Id::parse(call).unwrap())
+        ForwardRemoteConfig::new(call.parse::<station::Id>().unwrap())
     }
 
     struct Prefers {
@@ -528,7 +528,7 @@ mod tests {
 
         // Add WP record for N7LEM → home BBS is W1AW
         wp.update(
-            &station::Callsign::new("N7LEM").unwrap(),
+            &"N7LEM".parse::<station::Callsign>().unwrap(),
             wp::Type::User,
             &wp::UpdateInfo { homebbs: message::At::new("W1AW"), ..Default::default() },
             jiff::Timestamp::UNIX_EPOCH,
@@ -556,7 +556,7 @@ mod tests {
         let profiles = make_profile_store();
         let wp = profiles.white_pages();
         wp.update(
-            &station::Callsign::new("N7LEM").unwrap(),
+            &"N7LEM".parse::<station::Callsign>().unwrap(),
             wp::Type::User,
             &wp::UpdateInfo { homebbs: message::At::new("W1AW"), ..Default::default() },
             jiff::Timestamp::UNIX_EPOCH,
@@ -599,7 +599,7 @@ mod tests {
         let profiles = make_profile_store();
         let wp = profiles.white_pages();
         wp.update(
-            &station::Callsign::new("N7LEM").unwrap(),
+            &"N7LEM".parse::<station::Callsign>().unwrap(),
             wp::Type::User,
             &wp::UpdateInfo { homebbs: message::At::new("W1AW.NOAM.USA"), ..Default::default() },
             jiff::Timestamp::UNIX_EPOCH,
@@ -626,7 +626,7 @@ mod tests {
         let profiles = make_profile_store();
         let wp = profiles.white_pages();
         wp.update(
-            &station::Callsign::new("N7LEM").unwrap(),
+            &"N7LEM".parse::<station::Callsign>().unwrap(),
             wp::Type::User,
             &wp::UpdateInfo { homebbs: message::At::new("W1AW"), ..Default::default() },
             jiff::Timestamp::UNIX_EPOCH,
@@ -1096,7 +1096,7 @@ mod tests {
             &["N7LEM", "W1AW", "G8BPQ", "VK2DOT", "DB0FOO", "GB7XYZ", "VK*", "G*"];
 
         fn station() -> impl Strategy<Value = station::Id> {
-            prop::sample::select(STATIONS).prop_map(|s| station::Id::parse(s).unwrap())
+            prop::sample::select(STATIONS).prop_map(|s| s.parse::<station::Id>().unwrap())
         }
 
         fn some<T: Clone + std::fmt::Debug + 'static>(

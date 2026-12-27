@@ -172,7 +172,7 @@ mod tests {
 
     #[test]
     fn the_loopback_is_not_a_port_aprs_is_heard_on() {
-        let vhf = port::Name::parse("vhf").unwrap();
+        let vhf = "vhf".parse::<port::Name>().unwrap();
         let port = |name| Port {
             name,
             offers: Offers::Wire,

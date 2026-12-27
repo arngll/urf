@@ -121,7 +121,7 @@ fn bound(dir: &Path, service: Service, path: PathBuf) -> Services {
 async fn calls(sessions: &Sessions, caller: &str) -> Result<Opened, Error> {
     let opening = Opening {
         number: None,
-        caller: station::Id::parse(caller).unwrap(),
+        caller: caller.parse::<station::Id>().unwrap(),
         protocol: Over::Telnet,
         service: "node".to_owned(),
         pid: None,
@@ -160,7 +160,7 @@ impl Running {
         let messagesd = messagesd(journal.clone());
         let arriving = CancellationToken::new();
         let shutdown = Shutdown {
-            station: station::Id::parse("N7LEM").unwrap(),
+            station: "N7LEM".parse::<station::Id>().unwrap(),
             grace,
             within: Within::default(),
             sessions: sessions.clone(),

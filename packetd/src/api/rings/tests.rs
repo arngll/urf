@@ -84,8 +84,8 @@ fn what_was_asked_for_is_in_force_within_what_the_link_settled() {
 
 #[test]
 fn a_rose_call_takes_an_option_that_only_its_setup_can_settle() {
-    let at = |address, call| rose::wire::Station {
-        address: Address::parse_str(address).unwrap(),
+    let at = |address: &str, call| rose::wire::Station {
+        address: address.parse::<Address>().unwrap(),
         ax25: id(call),
     };
     let caller = rose::wire::Caller {

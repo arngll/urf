@@ -369,7 +369,7 @@ pub(super) fn listing(call: &str, pids: &[u8]) -> Bind<Ax25> {
 }
 
 fn on(ports: &[&str], mut bind: Bind<Ax25>) -> Bind<Ax25> {
-    bind.name.ports = ports.iter().map(|name| port::Name::parse(name).unwrap()).collect();
+    bind.name.ports = ports.iter().map(|name| name.parse::<port::Name>().unwrap()).collect();
     bind
 }
 
@@ -384,7 +384,7 @@ fn disc(from: &str, to: &str) -> Frame {
 fn vhf() -> Link {
     let mode = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
     Link {
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         medium: Medium::Radio(Some(mode)),
         bit_rate: 1200,
         largest_frame: 256,
@@ -1137,7 +1137,7 @@ async fn a_call_is_placed_by_its_route_with_its_options_and_disconnected_when_gi
         destination: id("W1AW"),
         ssid: None,
         via: Via::DIRECT,
-        port: Some(port::Name::parse("vhf").unwrap()),
+        port: Some("vhf".parse::<port::Name>().unwrap()),
         mode: None,
         options: Settings::new(options).unwrap(),
         behalf: None,
@@ -1270,7 +1270,7 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
     let mut station = station_with(false, true);
     let client = station.registered().await;
     station.configure(&client, rose_alone(), None).await.unwrap();
-    let address = X121::parse_str("2043651001").unwrap();
+    let address = "2043651001".parse::<X121>().unwrap();
     let name = rose::wire::Name::new(rose::wire::Station { address, ax25: id("KZ2X-7") });
     let asked = Bind::<Rose> { name: name.clone(), backlog: None, answer_time: None };
     let bound = station.bind(&client, v1::bind_request::Protocol::Rose(asked.into())).await;
@@ -1278,7 +1278,7 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
     let request = from(&client, v1::rose::ListenRequest { endpoint: bound.endpoint });
     let listening = rose_server::Rose::listen(&station.service, request);
     let mut events = listening.await.unwrap().into_inner();
-    let calling = X121::parse_str("3100201002").unwrap();
+    let calling = "3100201002".parse::<X121>().unwrap();
     let (held, abandoning) = held();
     let call = Incoming::Rose {
         called: address,
@@ -1335,13 +1335,13 @@ async fn a_rose_endpoint_that_names_no_callsign_rings_with_the_callsign_called()
     let station = station_with(false, true);
     let client = station.registered().await;
     station.configure(&client, rose_alone(), None).await.unwrap();
-    let address = X121::parse_str("2043651001").unwrap();
+    let address = "2043651001".parse::<X121>().unwrap();
     let bound = station.bind(&client, rose_address_alone(address)).await;
     let Ok(v1::bound::Protocol::Rose(bound)) = bound else { panic!("bound {bound:?}") };
     let request = from(&client, v1::rose::ListenRequest { endpoint: bound.endpoint });
     let listening = rose_server::Rose::listen(&station.service, request);
     let mut events = listening.await.unwrap().into_inner();
-    let calling = X121::parse_str("3100201002").unwrap();
+    let calling = "3100201002".parse::<X121>().unwrap();
     let (held, _abandoning) = held();
     let call = Incoming::Rose {
         called: address,
@@ -1380,13 +1380,13 @@ async fn a_rose_call_that_gives_no_callsigns_rings_without_them() {
     let station = station_with(false, true);
     let client = station.registered().await;
     station.configure(&client, rose_alone(), None).await.unwrap();
-    let address = X121::parse_str("2043651001").unwrap();
+    let address = "2043651001".parse::<X121>().unwrap();
     let bound = station.bind(&client, rose_address_alone(address)).await;
     let Ok(v1::bound::Protocol::Rose(bound)) = bound else { panic!("bound {bound:?}") };
     let request = from(&client, v1::rose::ListenRequest { endpoint: bound.endpoint });
     let listening = rose_server::Rose::listen(&station.service, request);
     let mut events = listening.await.unwrap().into_inner();
-    let calling = X121::parse_str("3100201002").unwrap();
+    let calling = "3100201002".parse::<X121>().unwrap();
     let (held, _abandoning) = held();
     let call = Incoming::Rose {
         called: address,
@@ -1412,12 +1412,12 @@ async fn a_rose_address_alone_is_one_clients_and_a_callsign_there_another_client
     let station = station_with(false, true);
     let (one, two) = (station.registered().await, station.registered().await);
     station.configure(&one, rose_alone(), None).await.unwrap();
-    let address = X121::parse_str("2043651001").unwrap();
+    let address = "2043651001".parse::<X121>().unwrap();
     station.bind(&one, rose_address_alone(address)).await.unwrap();
     let refused = station.bind(&two, rose_address_alone(address)).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::InUse);
     station.bind_rose(&two, rose::wire::Station { address, ax25: id("KZ2X-7") }).await.unwrap();
-    let elsewhere = X121::parse_str("2043651002").unwrap();
+    let elsewhere = "2043651002".parse::<X121>().unwrap();
     station.bind(&two, rose_address_alone(elsewhere)).await.unwrap();
 }
 
@@ -1426,12 +1426,12 @@ async fn a_rose_endpoint_that_names_no_callsign_places_no_calls() {
     let station = station_with(false, true);
     let client = station.registered().await;
     station.configure(&client, rose_alone(), None).await.unwrap();
-    let address = X121::parse_str("2043651001").unwrap();
+    let address = "2043651001".parse::<X121>().unwrap();
     let bound = station.bind(&client, rose_address_alone(address)).await;
     let Ok(v1::bound::Protocol::Rose(bound)) = bound else { panic!("bound {bound:?}") };
     let endpoint = Bound::<Rose>::try_from(bound).unwrap().endpoint;
     let dial = rose::wire::Dial {
-        destination: X121::parse_str("3100201002").unwrap(),
+        destination: "3100201002".parse::<X121>().unwrap(),
         called: Some(id("VK2DOT")),
         via: rose::wire::Digipeaters::DIRECT,
         options: Settings::default(),
@@ -1556,8 +1556,8 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
     let station = station_with(false, true);
     let client = station.registered().await;
     station.configure(&client, rose_alone(), None).await.unwrap();
-    let address = X121::parse_str("2043651001").unwrap();
-    let calling = X121::parse_str("3100201002").unwrap();
+    let address = "2043651001".parse::<X121>().unwrap();
+    let calling = "3100201002".parse::<X121>().unwrap();
     let name = rose::wire::Name::new(rose::wire::Station { address, ax25: id("KZ2X-7") });
     let asked = Bind::<Rose> { name: name.clone(), backlog: None, answer_time: None };
     let bound = station.bind(&client, v1::bind_request::Protocol::Rose(asked.into())).await;
@@ -1664,16 +1664,16 @@ fn identity() -> station_wire::Identity {
         }),
         rose: Some(rose::wire::Node {
             ax25: id("NJ7P-1"),
-            address: X121::parse_str("2043651001").unwrap(),
-            coverage: vec![X121::parse_str("2043651002").unwrap()],
+            address: "2043651001".parse::<X121>().unwrap(),
+            coverage: vec!["2043651002".parse::<X121>().unwrap()],
             far_ends: rose::wire::FarEnds::from([(
-                X121::parse_str("2080000000").unwrap().prefix(4),
+                "2080000000".parse::<X121>().unwrap().prefix(4),
                 [rose::wire::Workaround::MessagePerPacket].into(),
             )]),
         }),
         arngll: Some(urf::arngll::Address::parse("NJ7P").unwrap()),
         ports: vec![station_wire::PortIdentity {
-            port: port::Name::parse("vhf").unwrap(),
+            port: "vhf".parse::<port::Name>().unwrap(),
             digipeat: vec![id("RELAY")],
             address: Some(id("NJ7P")),
         }],
@@ -1741,7 +1741,7 @@ async fn a_node_at_an_address_that_is_no_ports_own_is_taken() {
     let station = station_with(true, false);
     let client = station.registered().await;
     let elsewhere = |name: &str| station_wire::PortIdentity {
-        port: port::Name::parse(name).unwrap(),
+        port: name.parse::<port::Name>().unwrap(),
         digipeat: vec![],
         address: Some(id("NJ7P")),
     };
@@ -1768,7 +1768,7 @@ async fn an_identity_the_station_cannot_take_changes_nothing() {
         ports: names
             .iter()
             .map(|name| station_wire::PortIdentity {
-                port: port::Name::parse(name).unwrap(),
+                port: name.parse::<port::Name>().unwrap(),
                 digipeat: vec![],
                 address: None,
             })
@@ -1893,7 +1893,7 @@ fn to_w1aw() -> ax25::wire::Dial {
         destination: id("W1AW"),
         ssid: None,
         via: Via::DIRECT,
-        port: Some(port::Name::parse("vhf").unwrap()),
+        port: Some("vhf".parse::<port::Name>().unwrap()),
         mode: None,
         options: Settings::new(vec![ax25::wire::Setting::Version(ax25::wire::Version::V2_0)])
             .unwrap(),
@@ -2222,7 +2222,7 @@ async fn a_call_comes_from_an_address_no_other_client_holds() {
 async fn a_call_that_cannot_be_placed_is_refused_or_fails() {
     let station = station();
     let client = station.registered().await;
-    let hf = Some(port::Name::parse("hf").unwrap());
+    let hf = Some("hf".parse::<port::Name>().unwrap());
     let dial = ax25::wire::Dial { port: hf, ..to_w1aw() };
     let refused = station.dial_ax25(&client, "KZ2X-7", dial).await.err().unwrap();
     assert_eq!(reason(&refused), ErrorReason::NoSuchPort);
@@ -2362,7 +2362,7 @@ async fn a_rose_call_given_up_tells_the_called_station_the_cause() {
     let station = station_with(true, true);
     let client = station.registered().await;
     station.configure(&client, identity(), None).await.unwrap();
-    let address = X121::parse_str("2043651001").unwrap();
+    let address = "2043651001".parse::<X121>().unwrap();
     let name = rose::wire::Station { address, ax25: id("KZ2X-7") };
     let endpoint = station.bind_rose(&client, name).await.unwrap();
     let mut listening = station.listen_rose(&client, endpoint).await;
@@ -2373,11 +2373,11 @@ async fn a_rose_call_given_up_tells_the_called_station_the_cause() {
         options: Settings::default(),
         user_data: Default::default(),
     };
-    let elsewhere = X121::parse_str("2043651009").unwrap();
+    let elsewhere = "2043651009".parse::<X121>().unwrap();
     let source = rose::wire::Station { address: elsewhere, ax25: id("N7LEM") };
     let refused = station.dial_rose(&client, source, dial.clone()).await;
     assert_eq!(reason(&refused.err().unwrap()), ErrorReason::AddressNotAvailable);
-    let covered = X121::parse_str("2043651002").unwrap();
+    let covered = "2043651002".parse::<X121>().unwrap();
     let source = rose::wire::Station { address: covered, ..source };
     let mut events = station.dial_rose(&client, source, dial).await.unwrap();
     let dialed: calls::Dialed<Rose> = dialing(&mut events).await;

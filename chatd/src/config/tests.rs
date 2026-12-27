@@ -33,7 +33,7 @@ services {
     let stanza = urf::service::stanza("chatd", &station.chatd_stanza().unwrap()).unwrap();
     let services = station.services.unwrap();
     let expected = Config {
-        id: station::Id::parse("N7LEM").unwrap(),
+        id: "N7LEM".parse::<station::Id>().unwrap(),
         alias: Some(netrom::Alias::parse("LEMNOD").unwrap()),
         publisher: "/var/lib/urf/conferences.sock".into(),
         chat: services.chat,

@@ -19,7 +19,7 @@ fn mode() -> impl Strategy<Value = heard::Mode> {
 }
 
 fn entry() -> impl Strategy<Value = Entry> {
-    let port = "[A-Za-z0-9_-]{1,32}".prop_map(|name| port::Name::parse(&name).unwrap());
+    let port = "[A-Za-z0-9_-]{1,32}".prop_map(|name| name.parse::<port::Name>().unwrap());
     let last_heard = (0i64..253_402_207_200, 0i32..1_000_000_000)
         .prop_map(|(seconds, nanos)| jiff::Timestamp::new(seconds, nanos).unwrap());
     (

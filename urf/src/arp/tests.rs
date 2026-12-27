@@ -22,7 +22,7 @@ fn arp(operation: u8, sender: [u8; 7], target: [u8; 7]) -> Vec<u8> {
 }
 
 fn id(text: &str) -> station::Id {
-    station::Id::parse(text).unwrap()
+    text.parse().unwrap()
 }
 
 #[test]

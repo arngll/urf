@@ -17,7 +17,7 @@ use stationd_session::tty::{Terminal, attach};
 use urf_term::TtyWriter;
 
 pub(super) fn id(text: &str) -> station::Id {
-    station::Id::parse(text).unwrap()
+    text.parse().unwrap()
 }
 
 pub(super) fn port(slots: usize) -> Port {
@@ -25,7 +25,7 @@ pub(super) fn port(slots: usize) -> Port {
         addresses: vec![Address::Ax25 { id: id("KZ2X-4"), ports: Ports::Every }],
         operator: Operator {
             address: "127.0.0.1:9030".parse().unwrap(),
-            callsign: station::Callsign::new("KZ2X").unwrap(),
+            callsign: "KZ2X".parse::<station::Callsign>().unwrap(),
             slots: NonZeroUsize::new(slots).unwrap(),
             busy: None,
             away: None,

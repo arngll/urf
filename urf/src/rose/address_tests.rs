@@ -11,13 +11,13 @@ impl RoseAddress {
 
 #[test]
 fn parse_10_digits() {
-    let addr = RoseAddress::parse_str("2080931214").unwrap();
+    let addr = "2080931214".parse::<RoseAddress>().unwrap();
     assert_eq!(addr.0, [0x20, 0x80, 0x93, 0x12, 0x14]);
 }
 
 #[test]
 fn parse_with_hyphen() {
-    let addr = RoseAddress::parse_str("2080-931214").unwrap();
+    let addr = "2080-931214".parse::<RoseAddress>().unwrap();
     assert_eq!(addr.0, [0x20, 0x80, 0x93, 0x12, 0x14]);
 }
 
@@ -31,13 +31,13 @@ fn display() {
 #[test]
 fn roundtrip() {
     let original = "2080-931214";
-    let addr = RoseAddress::parse_str(original).unwrap();
+    let addr = original.parse::<RoseAddress>().unwrap();
     assert_eq!(addr.hyphenated(), original);
 }
 
 #[test]
 fn dnic() {
-    let addr = RoseAddress::parse_str("2080-931214").unwrap();
+    let addr = "2080-931214".parse::<RoseAddress>().unwrap();
     assert_eq!(addr.dnic(), 2080);
 }
 
@@ -49,30 +49,24 @@ fn null_address() {
 
 #[test]
 fn bad_length() {
-    assert_eq!(RoseAddress::parse_str("123"), Err(ParseError::BadLength(3)));
+    assert_eq!("123".parse::<RoseAddress>(), Err(ParseError::BadLength(3)));
 }
 
 #[test]
 fn bad_digit() {
-    assert_eq!(RoseAddress::parse_str("208093121X"), Err(ParseError::BadDigit('X')));
+    assert_eq!("208093121X".parse::<RoseAddress>(), Err(ParseError::BadDigit('X')));
 }
 
 #[test]
 fn all_nines() {
-    let addr = RoseAddress::parse_str("9999-999999").unwrap();
+    let addr = "9999-999999".parse::<RoseAddress>().unwrap();
     assert_eq!(addr.0, [0x99, 0x99, 0x99, 0x99, 0x99]);
     assert_eq!(addr.dnic(), 9999);
 }
 
 #[test]
-fn try_from_str() {
-    let addr = RoseAddress::try_from("2080-931214").unwrap();
-    assert_eq!(addr.dnic(), 2080);
-}
-
-#[test]
 fn equality() {
-    let a = RoseAddress::parse_str("2080-931214").unwrap();
+    let a = "2080-931214".parse::<RoseAddress>().unwrap();
     let b = RoseAddress::from_bytes([0x20, 0x80, 0x93, 0x12, 0x14]).unwrap();
     assert_eq!(a, b);
 }
@@ -131,10 +125,10 @@ fn debug_names_the_type_round_the_displayed_address() {
 
 #[test]
 fn a_prefix_is_as_many_of_an_addresss_digits_as_it_counts() {
-    let address = RoseAddress::parse_str("2080931214").unwrap();
+    let address = "2080931214".parse::<RoseAddress>().unwrap();
     let four = address.prefix(4);
     assert_eq!((four.to_string(), four.digits()), ("2080".into(), 4));
-    assert_eq!(four.address(), RoseAddress::parse_str("2080000000").unwrap());
+    assert_eq!(four.address(), "2080000000".parse::<RoseAddress>().unwrap());
     assert_eq!(address.prefix(0).to_string(), "");
     assert_eq!(address.prefix(10).to_string(), "2080931214");
     assert_eq!(address.prefix(11), address.prefix(10));
@@ -142,7 +136,7 @@ fn a_prefix_is_as_many_of_an_addresss_digits_as_it_counts() {
 
 #[test]
 fn prefixes_that_differ_only_in_digits_they_do_not_count_are_one() {
-    let address = |digits| RoseAddress::parse_str(digits).unwrap();
+    let address = |digits: &str| digits.parse::<RoseAddress>().unwrap();
     assert_eq!(address("2080000000").prefix(4), address("2080999999").prefix(4));
     assert_ne!(address("2080000000").prefix(4), address("2080000000").prefix(5));
     assert_ne!(address("2080000000").prefix(4), address("2081000000").prefix(4));

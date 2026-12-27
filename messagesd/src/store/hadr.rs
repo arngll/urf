@@ -372,7 +372,7 @@ mod tests {
     }
 
     fn partner(call: &str) -> station::Id {
-        station::Id::parse(call).unwrap()
+        call.parse().unwrap()
     }
 
     fn delivered_once(dst: &str, via: &str, rtt_ms: u64, bytes: u64) -> DestinationHistory {
@@ -948,7 +948,7 @@ mod tests {
     #[test]
     fn a_partner_scores_only_after_enough_successes_at_a_fair_rate() {
         let stats = |success_count, fail_count, avg_rtt_ms, hops| PartnerStats {
-            id: station::Id::parse("N7LEM").unwrap(),
+            id: "N7LEM".parse::<station::Id>().unwrap(),
             avg_rtt: Duration::from_millis(avg_rtt_ms),
             success_count,
             fail_count,

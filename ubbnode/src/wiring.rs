@@ -139,7 +139,7 @@ mod tests {
     use urf::station;
 
     fn id(text: &str) -> station::Id {
-        station::Id::parse(text).unwrap()
+        text.parse().unwrap()
     }
 
     #[tokio::test]

@@ -256,7 +256,7 @@ mod tests {
             neighbor: id(via),
             quality: quality(q),
             word: routing::Word::Netrom { obsolescence: routing::Obsolescence::count(6).unwrap() },
-            port: port::Name::parse(on).unwrap(),
+            port: on.parse::<port::Name>().unwrap(),
         }
     }
 
@@ -273,13 +273,13 @@ mod tests {
             neighbors: vec![
                 routing::Neighbor {
                     station: id("VK2ABC"),
-                    port: urf::port::Name::parse("vhf1").unwrap(),
+                    port: "vhf1".parse::<urf::port::Name>().unwrap(),
                     quality: quality(100),
                     locked: false,
                 },
                 routing::Neighbor {
                     station: id("VK2DOT-2"),
-                    port: urf::port::Name::parse("vhf0").unwrap(),
+                    port: "vhf0".parse::<urf::port::Name>().unwrap(),
                     quality: quality(192),
                     locked: true,
                 },
@@ -311,7 +311,7 @@ mod tests {
                     remote: Address::Station(id("VK2DOT-2")),
                     local: Address::Station(id("N7LEM")),
                     user: None,
-                    port: Some(urf::port::Name::parse("vhf0").unwrap()),
+                    port: Some("vhf0".parse::<urf::port::Name>().unwrap()),
                     opened,
                     inbound: true,
                 },
@@ -387,7 +387,7 @@ mod tests {
                 port::Num::new(num).unwrap(),
                 urf::transport::Port {
                     num: port::Num::new(num).unwrap(),
-                    name: urf::port::Name::parse(name).unwrap(),
+                    name: name.parse::<urf::port::Name>().unwrap(),
                 },
             )
         };

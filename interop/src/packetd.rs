@@ -116,15 +116,15 @@ pub fn bins() -> testkit::packetd::Bins {
 
 /// The station `call` names.
 pub fn station(call: &str) -> station::Id {
-    station::Id::try_from(call).unwrap()
+    call.parse().unwrap()
 }
 
 pub fn port_named(name: &str) -> port::Name {
-    port::Name::parse(name).unwrap()
+    name.parse().unwrap()
 }
 
 pub fn x121(address: &str) -> rose::Address {
-    rose::Address::parse_str(address).unwrap()
+    address.parse().unwrap()
 }
 
 fn bind<P: Calls>(name: P::Name) -> Bind<P> {

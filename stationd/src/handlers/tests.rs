@@ -362,7 +362,7 @@ fn a_listener_with_tls_presents_its_own_certificate_or_the_stations() {
 }
 
 fn station() -> Station {
-    Station { id: station::Id::parse("N7LEM").unwrap(), config: "/etc/urf/station.kdl".into() }
+    Station { id: "N7LEM".parse::<station::Id>().unwrap(), config: "/etc/urf/station.kdl".into() }
 }
 
 fn listener(program: PathBuf) -> Listener {

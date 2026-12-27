@@ -40,7 +40,7 @@ fn a_seat_is_no_origin() {
 
 #[test]
 fn a_user_crosses_the_wire_with_the_link_they_are_known_through_or_none_when_here() {
-    let id = |text| station::Id::parse(text).unwrap();
+    let id = |text: &str| text.parse::<station::Id>().unwrap();
     let bob = User {
         id: id("G4ABC"),
         name: "Bob".into(),

@@ -40,14 +40,14 @@ fn through(source: &str, behind: &[&str], digipeater: &str, via: &[&str]) -> Pla
         destination: id("N0CALL"),
         ssid: None,
         via,
-        port: Some(port::Name::parse("vhf").unwrap()),
+        port: Some("vhf".parse::<port::Name>().unwrap()),
         mode: None,
         options: Settings::default(),
         behalf: Some(Behalf { source: id(source), behind }),
     };
     let from = Name {
         address: id(digipeater),
-        ports: Ports::One(port::Name::parse("vhf").unwrap()),
+        ports: Ports::One("vhf".parse::<port::Name>().unwrap()),
         role: Role::Digipeater,
     };
     Place { from: Origin::Held(from), dial }
@@ -72,7 +72,7 @@ fn listen_with_ax25_iamdigi_holds_the_address_bound_as_a_digipeater_on_the_socke
     let holding = listener(Ports::One(vhf()), Iamdigi::On, 5);
     let name = Name {
         address: id("KZ2X-7"),
-        ports: Ports::One(port::Name::parse("vhf").unwrap()),
+        ports: Ports::One("vhf".parse::<port::Name>().unwrap()),
         role: Role::Digipeater,
     };
     assert_eq!(Seqpacket::name(&holding), name);
@@ -94,7 +94,7 @@ fn listen_without_ax25_iamdigi_holds_the_station_name_as_before() {
     assert_eq!(decide(&mut socket, listen(5)), Decision::HoldAndListen(station.clone()));
     let name = Name {
         address: id("KZ2X-7"),
-        ports: Ports::One(port::Name::parse("vhf").unwrap()),
+        ports: Ports::One("vhf".parse::<port::Name>().unwrap()),
         role: Role::Station,
     };
     assert_eq!(Seqpacket::name(&station), name);

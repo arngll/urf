@@ -179,7 +179,7 @@ mod tests {
     use userd_client::srp::ServerSession;
 
     fn n7lem() -> station::Id {
-        station::Id::parse("N7LEM").unwrap()
+        "N7LEM".parse().unwrap()
     }
 
     fn rng() -> rand::rngs::StdRng {
@@ -235,9 +235,9 @@ mod tests {
 
     #[test]
     fn a_caller_whose_id_has_an_ssid_proves_the_password_of_its_callsign() {
-        let kz2x = station::Callsign::new("KZ2X").unwrap();
+        let kz2x = "KZ2X".parse::<station::Callsign>().unwrap();
         let reg = srp::register(&mut rng(), &kz2x, b"s3cret");
-        let id = station::Id::parse("KZ2X-7").unwrap();
+        let id = "KZ2X-7".parse::<station::Id>().unwrap();
         let caller = Caller::new(&mut rng(), &id, "s3cret");
         assert_eq!(caller.hello(), b"\x01KZ2X-7");
         let session = ServerSession::new(&mut rng(), &reg.verifier);

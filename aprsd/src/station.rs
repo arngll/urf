@@ -159,7 +159,7 @@ mod tests {
     }
 
     fn vhf0() -> urf::port::Name {
-        urf::port::Name::parse("vhf0").unwrap()
+        "vhf0".parse().unwrap()
     }
 
     #[test]

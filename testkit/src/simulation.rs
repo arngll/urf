@@ -67,7 +67,7 @@ fn draws(seed: u64, channel: u64, n: u64) -> StdRng {
 }
 
 fn id(text: &str) -> station::Id {
-    station::Id::parse(text).unwrap_or_else(|e| panic!("{text}: {e}"))
+    text.parse::<station::Id>().unwrap_or_else(|e| panic!("{text}: {e}"))
 }
 
 #[derive(Default)]

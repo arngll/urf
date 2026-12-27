@@ -215,7 +215,7 @@ impl Model {
         let Some(password) = Self::decoded(op) else {
             return vec![reply("501 Invalid base64")];
         };
-        let Ok(operator) = station::Callsign::new(user) else {
+        let Ok(operator) = user.parse::<station::Callsign>() else {
             return vec![Response::RefuseAuth];
         };
         if password.is_empty() {
@@ -256,7 +256,7 @@ impl Model {
 }
 
 fn run(ops: &[(Op, bool)]) -> Result<(), TestCaseError> {
-    let node = station::Id::parse("N7LEM").unwrap();
+    let node = "N7LEM".parse::<station::Id>().unwrap();
     let mut session = Session::new(node, false);
     let mut model = Model { mode: Mode::Command, transaction: None, login: None };
     prop_assert_eq!(session.on_connect(), "220 N7LEM ubb SMTP Service Ready");

@@ -77,7 +77,7 @@ fn dropping_n0calls_first_octet() -> Neighbors {
 fn vhf() -> Port {
     Port {
         interface: interface::Name::parse("ax0").unwrap(),
-        name: port::Name::parse("vhf").unwrap(),
+        name: "vhf".parse::<port::Name>().unwrap(),
         id: id("KZ2X-1"),
     }
 }
@@ -113,7 +113,7 @@ fn send_to(flags: i32, address: Vec<u8>, payload: &[u8]) -> Call {
 
 fn packet(pid: ClientPid, info: &'static [u8]) -> Unconnected {
     Unconnected::Packet(Send {
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         source: id("KZ2X-7"),
         destination: id("N0CALL"),
         via: Path::new(vec![id("G4KLX")]).unwrap(),
@@ -129,7 +129,7 @@ fn sending(datagram: Unconnected, written: i64) -> Decision {
 
 fn received(destination: &str, port: &str, pid: u8, info: &'static [u8]) -> Received {
     Received {
-        port: port::Name::parse(port).unwrap(),
+        port: port.parse::<port::Name>().unwrap(),
         at: jiff::Timestamp::UNIX_EPOCH,
         source: id("N0CALL"),
         destination: id(destination),
@@ -318,7 +318,7 @@ fn a_datagram_under_a_pid_packetd_keeps_for_itself_is_sent_as_a_raw_ui_frame() {
         pid: Some(Pid::from(0xcf)),
         info: Bytes::from_static(b"nodes"),
     };
-    let raw = SendRaw { port: port::Name::parse("vhf").unwrap(), frame, mode: None };
+    let raw = SendRaw { port: "vhf".parse::<port::Name>().unwrap(), frame, mode: None };
     let decided = decide(&mut socket, send_to(0, to_n0call(), b"nodes"));
     assert_eq!(decided, sending(Unconnected::Raw(raw), 5));
 }
@@ -697,7 +697,7 @@ fn the_routing_ioctls_on_a_datagram_or_raw_socket_ask_packetd_as_on_a_sequenced_
         let decided =
             socket.decide(added, Association::AnyAddress, Privilege::Privileged, &interfaces());
         let change = Change::AddAx25 {
-            port: port::Name::parse("vhf").unwrap(),
+            port: "vhf".parse::<port::Name>().unwrap(),
             address: id("N0CALL"),
             via: Path::new(Vec::new()).unwrap(),
         };
@@ -705,8 +705,10 @@ fn the_routing_ioctls_on_a_datagram_or_raw_socket_ask_packetd_as_on_a_sequenced_
         let deleted = Call::Ioctl { request: 0x890c, argument: routes(KZ2X_1, N0CALL) };
         let decided =
             socket.decide(deleted, Association::AnyAddress, Privilege::Privileged, &interfaces());
-        let change =
-            Change::RemoveAx25 { port: port::Name::parse("vhf").unwrap(), address: id("N0CALL") };
+        let change = Change::RemoveAx25 {
+            port: "vhf".parse::<port::Name>().unwrap(),
+            address: id("N0CALL"),
+        };
         assert_eq!(decided, Decision::Route(change));
         let unprivileged = Call::Ioctl { request: 0x890b, argument: routes(KZ2X_1, N0CALL) };
         assert_eq!(decide(&mut socket, unprivileged), refused(Errno::PERM));

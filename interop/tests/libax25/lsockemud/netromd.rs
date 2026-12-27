@@ -19,7 +19,7 @@ const TRANSMITTING: &str = "syslog netromd <7>: transmitting NODES broadcast on 
 const FIRST_BROADCAST: Duration = Duration::from_secs(40);
 
 fn id(callsign: &str) -> station::Id {
-    station::Id::try_from(callsign).unwrap()
+    callsign.parse().unwrap()
 }
 
 fn netromd(near: &Lsockemud) -> Background {

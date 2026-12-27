@@ -91,7 +91,7 @@ mod tests {
         let aprs = daemon.aprs;
         assert_eq!(
             (aprs.id.as_str(), aprs.ports),
-            ("KZ2X-5", vec![urf::port::Name::parse("vhf1").unwrap()])
+            ("KZ2X-5", vec!["vhf1".parse::<urf::port::Name>().unwrap()])
         );
         let beacon = aprs.beacon.unwrap();
         assert_eq!(

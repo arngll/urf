@@ -16,7 +16,7 @@ use interop::lsockemud as support;
 use support::{Caller, Exited, FAR_X121, Heard, Listener, NEAR_X121, PATIENCE, ROSE_USER, x121};
 
 fn id(callsign: &str) -> station::Id {
-    station::Id::try_from(callsign).unwrap()
+    callsign.parse().unwrap()
 }
 
 #[test]

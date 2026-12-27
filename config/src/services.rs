@@ -440,7 +440,7 @@ mod tests {
     fn address_enum_variants() {
         let tcp = Address::Tcp(TcpBinding { addr: "127.0.0.1:8010".parse().unwrap(), tls: None });
         let ax25 =
-            Address::Ax25 { id: station::Id::parse("N7LEM-3").unwrap(), ports: Ports::Every };
+            Address::Ax25 { id: "N7LEM-3".parse::<station::Id>().unwrap(), ports: Ports::Every };
         let nr = Address::Netrom {
             alias: netrom::Alias::parse("WLNK").unwrap(),
             quality: netrom::routing::Quality::new(200).unwrap(),

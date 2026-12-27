@@ -51,7 +51,7 @@ fn the_designs_ax25_interface_parses() {
             name: Name::parse("ax0").unwrap(),
             tap: false,
             link: Link::Ax25(Ax25 {
-                port: port::Name::parse("vhf").unwrap(),
+                port: "vhf".parse::<port::Name>().unwrap(),
                 id: id("KZ2X-7"),
                 mode: Mode::Datagram,
                 neighbors,
@@ -192,7 +192,7 @@ const RS0: &str = r#"interface "rs0" {
 "#;
 
 fn x121(digits: &str) -> urf::rose::Address {
-    urf::rose::Address::parse_str(digits).unwrap()
+    digits.parse().unwrap()
 }
 
 #[test]
@@ -272,7 +272,7 @@ fn an_ipv6_interface_whose_address_has_no_eui64_form_is_refused() {
 
 #[test]
 fn the_designs_arngll_interfaces_parse() {
-    let uhf = port::Name::parse("uhf").unwrap();
+    let uhf = "uhf".parse::<port::Name>().unwrap();
     let expected = vec![
         Interface {
             name: Name::parse("ar4").unwrap(),

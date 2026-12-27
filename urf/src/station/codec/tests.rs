@@ -23,38 +23,38 @@ fn ssid_sixteen_is_error() {
 
 #[test]
 fn id_no_ssid_defaults_to_zero() {
-    let id = Id::try_from("NJ7P").unwrap();
-    assert_eq!(id, Id::new(Callsign::try_from("NJ7P").unwrap(), Ssid::from_repr(0).unwrap()));
+    let id = "NJ7P".parse::<Id>().unwrap();
+    assert_eq!(id, Id::new("NJ7P".parse::<Callsign>().unwrap(), Ssid::from_repr(0).unwrap()));
 }
 
 #[test]
 fn id_with_ssid_seven() {
-    let id = Id::try_from("NJ7P-7").unwrap();
-    assert_eq!(id, Id::new(Callsign::try_from("NJ7P").unwrap(), Ssid::from_repr(7).unwrap()));
+    let id = "NJ7P-7".parse::<Id>().unwrap();
+    assert_eq!(id, Id::new("NJ7P".parse::<Callsign>().unwrap(), Ssid::from_repr(7).unwrap()));
 }
 
 #[test]
 fn id_with_explicit_ssid_zero() {
-    let id = Id::try_from("NJ7P-0").unwrap();
-    assert_eq!(id, Id::new(Callsign::try_from("NJ7P").unwrap(), Ssid::from_repr(0).unwrap()));
+    let id = "NJ7P-0".parse::<Id>().unwrap();
+    assert_eq!(id, Id::new("NJ7P".parse::<Callsign>().unwrap(), Ssid::from_repr(0).unwrap()));
 }
 
 #[test]
 fn id_with_ssid_sixteen_is_error() {
-    assert!(Id::try_from("NJ7P-16").is_err());
+    assert!("NJ7P-16".parse::<Id>().is_err());
 }
 
 // --- Display ---
 
 #[test]
 fn display_omits_default_ssid() {
-    let id = Id::try_from("NJ7P-0").unwrap();
+    let id = "NJ7P-0".parse::<Id>().unwrap();
     assert_eq!(id.to_string(), "NJ7P");
 }
 
 #[test]
 fn display_includes_nonzero_ssid() {
-    let id = Id::try_from("NJ7P-7").unwrap();
+    let id = "NJ7P-7".parse::<Id>().unwrap();
     assert_eq!(id.to_string(), "NJ7P-7");
 }
 
@@ -62,8 +62,8 @@ fn display_includes_nonzero_ssid() {
 
 #[test]
 fn no_ssid_equals_ssid_zero() {
-    let a = Id::try_from("NJ7P").unwrap();
-    let b = Id::try_from("NJ7P-0").unwrap();
+    let a = "NJ7P".parse::<Id>().unwrap();
+    let b = "NJ7P-0".parse::<Id>().unwrap();
     assert_eq!(a, b);
 }
 
@@ -83,7 +83,7 @@ const DST7_BYTES: [u8; 7] = [0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xEE];
 #[test]
 fn wireid_decode_destination() {
     let (wire, ext) = WireId::decode(DST_BYTES).unwrap();
-    assert_eq!(wire.id, Id::try_from("NJ7P-0").unwrap());
+    assert_eq!(wire.id, "NJ7P-0".parse::<Id>().unwrap());
     assert!(wire.c_or_h);
     assert_eq!(wire.reserved, 3);
     assert!(!ext);
@@ -92,7 +92,7 @@ fn wireid_decode_destination() {
 #[test]
 fn wireid_decode_source() {
     let (wire, ext) = WireId::decode(SRC_BYTES).unwrap();
-    assert_eq!(wire.id, Id::try_from("N7LEM-0").unwrap());
+    assert_eq!(wire.id, "N7LEM-0".parse::<Id>().unwrap());
     assert!(!wire.c_or_h);
     assert_eq!(wire.reserved, 3);
     assert!(ext);
@@ -101,7 +101,7 @@ fn wireid_decode_source() {
 #[test]
 fn wireid_decode_destination_with_ssid_7() {
     let (wire, ext) = WireId::decode(DST7_BYTES).unwrap();
-    assert_eq!(wire.id, Id::try_from("NJ7P-7").unwrap());
+    assert_eq!(wire.id, "NJ7P-7".parse::<Id>().unwrap());
     assert!(wire.c_or_h);
     assert_eq!(wire.reserved, 3);
     assert!(!ext);
@@ -115,7 +115,7 @@ fn a_lowercase_subfield_decodes_folded_to_uppercase() {
     }
     bytes[6] = 0x60;
     let (wire, _) = WireId::decode(bytes).unwrap();
-    assert_eq!(wire.id, Id::try_from("N7LEM-0").unwrap());
+    assert_eq!(wire.id, "N7LEM-0".parse::<Id>().unwrap());
 }
 
 #[test]
@@ -133,13 +133,13 @@ fn a_decoded_ssid_is_the_number_in_bits_one_to_four() {
 
 #[test]
 fn wireid_encode_destination() {
-    let wire = WireId::new(Id::try_from("NJ7P-0").unwrap(), true);
+    let wire = WireId::new("NJ7P-0".parse::<Id>().unwrap(), true);
     assert_eq!(wire.encode(false), DST_BYTES);
 }
 
 #[test]
 fn wireid_encode_source() {
-    let wire = WireId::new(Id::try_from("N7LEM-0").unwrap(), false);
+    let wire = WireId::new("N7LEM-0".parse::<Id>().unwrap(), false);
     assert_eq!(wire.encode(true), SRC_BYTES);
 }
 
@@ -163,13 +163,13 @@ fn wireid_roundtrip_ssid7() {
 
 #[test]
 fn wireid_encode_c_or_h_set() {
-    let wire = WireId::new(Id::try_from("NJ7P-0").unwrap(), true);
+    let wire = WireId::new("NJ7P-0".parse::<Id>().unwrap(), true);
     assert_eq!(wire.encode(false)[6], 0xE0);
 }
 
 #[test]
 fn wireid_encode_c_or_h_clear() {
-    let wire = WireId::new(Id::try_from("NJ7P-0").unwrap(), false);
+    let wire = WireId::new("NJ7P-0".parse::<Id>().unwrap(), false);
     // bit 7 clear: 0x00 | reserved 0x60 | SSID 0x00 | ext 0x00 = 0x60
     assert_eq!(wire.encode(false)[6], 0x60);
 }
@@ -220,7 +220,7 @@ fn ssid_byte_holds_fifteen_and_leaves_the_other_bits_alone() {
 fn wireid_roundtrip_ssid15() {
     // The highest SSID an AX.25 station may have, and the only one that
     // sets all four bits.
-    let wire = WireId::new(Id::try_from("NJ7P-15").unwrap(), true);
+    let wire = WireId::new("NJ7P-15".parse::<Id>().unwrap(), true);
     let bytes = wire.encode(true);
     assert_eq!(bytes[6], 0x80 | 0x60 | 0x1E | 0x01);
     let (back, ext) = WireId::decode(bytes).unwrap();
@@ -266,7 +266,7 @@ fn a_subfield_is_read_where_it_lies_and_names_a_bad_byte_by_its_place_in_the_sub
     bytes[7 + 3] = 0x01;
     let mut input = Input::new(bytes.as_slice());
     let (dst, extension) = WireId::parser::<DecodeError>(&mut input).unwrap();
-    assert_eq!((dst.id, extension), (Id::try_from("NJ7P").unwrap(), false));
+    assert_eq!((dst.id, extension), ("NJ7P".parse::<Id>().unwrap(), false));
     assert_eq!(
         WireId::parser::<DecodeError>(&mut input),
         Err(DecodeError::InvalidChar { byte_index: 3, raw: 0x01 })
@@ -305,13 +305,13 @@ fn a_whole_input_parse_of_a_subfield_hands_back_the_subfields_own_error() {
 #[test]
 fn an_id_says_what_is_wrong_with_it() {
     for wrong in ["NJ7P-16", "NJ7P-x", "NJ7P-", "NJ7P-1x", "NJ7P-999", "NJ7P x", "", "NJ7PABC-1"] {
-        assert!(Id::try_from(wrong).is_err(), "{wrong:?}");
+        assert!(wrong.parse::<Id>().is_err(), "{wrong:?}");
     }
-    assert_eq!(Id::try_from("nj7p"), Id::try_from("NJ7P"));
-    assert_eq!(Id::try_from("vk2dot-5"), Id::try_from("VK2DOT-5"));
+    assert_eq!("nj7p".parse::<Id>(), "NJ7P".parse::<Id>());
+    assert_eq!("vk2dot-5".parse::<Id>(), "VK2DOT-5".parse::<Id>());
     assert_eq!(
-        Id::try_from("N7LEM0-15"),
-        Ok(Id::new(Callsign::try_from("N7LEM0").unwrap(), Ssid::S15))
+        "N7LEM0-15".parse::<Id>(),
+        Ok(Id::new("N7LEM0".parse::<Callsign>().unwrap(), Ssid::S15))
     );
 }
 
@@ -326,12 +326,12 @@ mod properties {
 
         #[test]
         fn a_station_reads_back_as_it_displays(id in any::<Id>()) {
-            prop_assert_eq!(Id::try_from(id.to_string().as_str()), Ok(id));
+            prop_assert_eq!(id.to_string().parse::<Id>(), Ok(id));
         }
 
         #[test]
         fn any_text_is_a_station_or_is_refused(text in ".{0,16}") {
-            let _ = Id::try_from(text.as_str());
+            let _ = text.parse::<Id>();
         }
 
         #[test]

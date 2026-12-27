@@ -334,7 +334,7 @@ mod tests {
 
     #[test]
     fn a_port_name_is_shared_by_reference_count() {
-        let name = Name::parse("vhf").unwrap();
+        let name = "vhf".parse::<Name>().unwrap();
         assert_eq!(name.shared(), std::sync::Arc::from("vhf"));
         assert_eq!(name, "vhf");
     }
@@ -350,13 +350,16 @@ mod tests {
         assert_eq!((LOCAL.get(), HIGHEST), (65535, 65534));
         assert_eq!(Name::local(), LOCAL_NAME);
         assert!(Name::local().is_local());
-        assert!(!Name::parse("vhf").unwrap().is_local());
+        assert!(!"vhf".parse::<Name>().unwrap().is_local());
         assert_eq!(Name::local().to_string(), "LOCAL");
     }
 
     #[test]
     fn port_names_join_as_their_text() {
-        assert_eq!([Name::parse("vhf").unwrap(), Name::parse("hf").unwrap()].join(", "), "vhf, hf");
+        assert_eq!(
+            ["vhf".parse::<Name>().unwrap(), "hf".parse::<Name>().unwrap()].join(", "),
+            "vhf, hf"
+        );
     }
 
     #[test]
@@ -507,45 +510,44 @@ mod name_tests {
     #[test]
     fn a_port_name_is_one_to_32_letters_digits_hyphens_and_underscores() {
         for good in ["vhf", "2m", "VHF_1", "port-2", "a", "A234567890123456789012345678901_"] {
-            assert_eq!(Name::parse(good).map(|name| name.to_string()), Ok(good.to_owned()));
+            assert_eq!(good.parse::<Name>().map(|name| name.to_string()), Ok(good.to_owned()));
         }
-        assert_eq!(Name::parse(""), Err(NameError::Empty));
+        assert_eq!("".parse::<Name>(), Err(NameError::Empty));
         assert_eq!(
-            Name::parse("A2345678901234567890123456789012x"),
+            "A2345678901234567890123456789012x".parse::<Name>(),
             Err(NameError::TooLong("A2345678901234567890123456789012x".to_owned()))
         );
-        assert_eq!(Name::parse("vhf$"), Err(NameError::BadChar('$')));
-        assert_eq!(Name::parse("v hf"), Err(NameError::BadChar(' ')));
-        assert_eq!(Name::parse("vhf.1"), Err(NameError::BadChar('.')));
-        assert_eq!(Name::parse("v\u{e9}hf"), Err(NameError::BadChar('\u{e9}')));
+        assert_eq!("vhf$".parse::<Name>(), Err(NameError::BadChar('$')));
+        assert_eq!("v hf".parse::<Name>(), Err(NameError::BadChar(' ')));
+        assert_eq!("vhf.1".parse::<Name>(), Err(NameError::BadChar('.')));
+        assert_eq!("v\u{e9}hf".parse::<Name>(), Err(NameError::BadChar('\u{e9}')));
     }
 
     #[test]
     fn a_port_name_keeps_its_case() {
-        assert_ne!(Name::parse("vhf"), Name::parse("VHF"));
-        assert_eq!(Name::parse("Vhf").map(|name| name.to_string()), Ok("Vhf".to_owned()));
+        assert_ne!("vhf".parse::<Name>(), "VHF".parse::<Name>());
+        assert_eq!("Vhf".parse::<Name>().map(|name| name.to_string()), Ok("Vhf".to_owned()));
     }
 
     #[test]
     fn a_refusal_says_what_was_wrong() {
         assert_eq!(NameError::Empty.to_string(), "a port name is empty");
         assert_eq!(
-            Name::parse("vhf$").unwrap_err().to_string(),
+            "vhf$".parse::<Name>().unwrap_err().to_string(),
             "a port name has a character outside A-Z, a-z, 0-9, - and _: '$'"
         );
         assert_eq!(
-            Name::parse(&"x".repeat(33)).unwrap_err().to_string(),
+            "x".repeat(33).parse::<Name>().unwrap_err().to_string(),
             format!("a port name is longer than 32 characters: {}", "x".repeat(33))
         );
     }
 
     #[test]
     fn a_port_name_is_read_from_text_and_from_configuration() {
-        assert_eq!(Name::try_from("vhf"), Name::parse("vhf"));
-        assert_eq!(Name::try_from("vhf".to_owned()), Name::parse("vhf"));
+        assert_eq!(Name::try_from("vhf".to_owned()), "vhf".parse::<Name>());
         assert_eq!(
             serde_json::from_value::<Name>(serde_json::json!("vhf")).ok(),
-            Name::parse("vhf").ok()
+            "vhf".parse::<Name>().ok()
         );
         assert!(serde_json::from_value::<Name>(serde_json::json!("v hf")).is_err());
     }
@@ -555,14 +557,14 @@ mod name_tests {
 
         #[test]
         fn a_port_name_parses_back(text in "[A-Za-z0-9_-]{1,32}") {
-            let name = Name::parse(&text).unwrap();
+            let name = text.parse::<Name>().unwrap();
             prop_assert_eq!(name.to_string(), text);
-            prop_assert_eq!(Name::parse(&name.to_string()), Ok(name));
+            prop_assert_eq!(name.to_string().parse::<Name>(), Ok(name));
         }
 
         #[test]
         fn any_text_is_a_port_name_or_is_refused(text in any::<String>()) {
-            if let Ok(name) = Name::parse(&text) {
+            if let Ok(name) = text.parse::<Name>() {
                 prop_assert_eq!(name.to_string(), text);
             }
         }

@@ -46,7 +46,7 @@ const ROSE_NEIGHBORS: &str = "addr  callsign  dev  count use mode restart  t0  t
 const ROSE_SOCKETS: &str = "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n";
 
 fn port(name: &str) -> port::Name {
-    port::Name::parse(name).unwrap()
+    name.parse().unwrap()
 }
 
 fn route(station: &str, aliases: &[&str], neighbor: &str, on: &str, quality: u8) -> Destination {
@@ -518,7 +518,7 @@ fn nr_has_its_header_then_a_line_for_each_netrom_socket_with_its_user_destinatio
 }
 
 fn rose_station(digits: &str, call: &str) -> Station {
-    Station { address: Address::parse_str(digits).unwrap(), ax25: id(call) }
+    Station { address: digits.parse::<Address>().unwrap(), ax25: id(call) }
 }
 
 fn rose0() -> rose::Sockaddr {
@@ -644,7 +644,7 @@ fn an_x121_address_of_ten_zeros_is_a_star_in_either_address_column_of_rose() {
 
 fn rose_route(prefix: &str, digits: u32, neighbor: &str, on: &str) -> urf::rose::wire::Route {
     urf::rose::wire::Route {
-        prefix: Address::parse_str(prefix).unwrap(),
+        prefix: prefix.parse::<Address>().unwrap(),
         digits: Bounded::new(digits).unwrap(),
         neighbor: id(neighbor),
         port: port(on),
@@ -767,7 +767,7 @@ fn switched_side(neighbor: &str, lci: u16, address: &str, callsign: Option<&str>
         port: port("vhf"),
         lci: Lci::try_from(lci).unwrap(),
         station: Party {
-            address: urf::rose::Address::parse_str(address).unwrap(),
+            address: address.parse::<urf::rose::Address>().unwrap(),
             ax25: callsign.map(id),
         },
     }

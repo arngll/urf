@@ -78,7 +78,7 @@ fn an_ifreqs_hardware_address_is_read_by_its_type() {
     let netrom = with_union(&[0x00, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x64]);
     assert_eq!(netrom.hardware_address(), Some(Address::Netrom(id("KZ2X-2"))));
     let rose = with_union(&[0x0e, 0x01, 0x31, 0x00, 0x12, 0x34, 0x56]);
-    let address = rose::Address::parse_str("3100123456").unwrap();
+    let address = "3100123456".parse::<rose::Address>().unwrap();
     assert_eq!(rose.hardware_address(), Some(Address::Rose(address)));
 }
 
@@ -150,7 +150,7 @@ fn a_netrom_hardware_address_is_arphrd_netrom_and_the_octets_nrattach_writes() {
 
 #[test]
 fn a_rose_hardware_address_is_arphrd_rose_and_five_bcd_octets() {
-    let address = rose::Address::parse_str("3100123456").unwrap();
+    let address = "3100123456".parse::<rose::Address>().unwrap();
     let written = ifreq(NAMED_AX0).with_hardware_address(Address::Rose(address));
     let expected: [u8; 40] = [
         b'a', b'x', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0e, 0x01, 0x31, 0x00, 0x12,
@@ -163,7 +163,7 @@ fn a_rose_hardware_address_is_arphrd_rose_and_five_bcd_octets() {
 fn a_hardware_address_leaves_the_octets_after_it_as_the_program_gave_them() {
     let mut given = [0xff; 40];
     given[..16].copy_from_slice(b"rose0\0\0\0\0\0\0\0\0\0\0\0");
-    let address = rose::Address::parse_str("3100123456").unwrap();
+    let address = "3100123456".parse::<rose::Address>().unwrap();
     let written = ifreq(given).with_hardware_address(Address::Rose(address));
     let expected: [u8; 40] = [
         b'r', b'o', b's', b'e', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0e, 0x01, 0x31, 0x00,
@@ -175,9 +175,9 @@ fn a_hardware_address_leaves_the_octets_after_it_as_the_program_gave_them() {
 
 fn links() -> [Addressing; 3] {
     [
-        Addressing::Ax25 { port: port::Name::parse("vhf").unwrap(), id: id("KZ2X-1") },
+        Addressing::Ax25 { port: "vhf".parse::<port::Name>().unwrap(), id: id("KZ2X-1") },
         Addressing::Netrom { id: id("KZ2X-2"), alias: None },
-        Addressing::Rose { address: rose::Address::parse_str("3100123456").unwrap() },
+        Addressing::Rose { address: "3100123456".parse::<rose::Address>().unwrap() },
     ]
 }
 

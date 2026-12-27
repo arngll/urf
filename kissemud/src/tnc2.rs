@@ -548,7 +548,7 @@ mod tests {
     use super::*;
 
     fn id(s: &str) -> station::Id {
-        station::Id::try_from(s).unwrap()
+        s.parse().unwrap()
     }
 
     fn make_session() -> Session {
@@ -617,7 +617,7 @@ mod tests {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
         let actions = s.process_input(b"C 1234567890\r");
-        let reason = station::Id::try_from("1234567890").unwrap_err();
+        let reason = "1234567890".parse::<station::Id>().unwrap_err();
         assert_eq!(
             actions,
             [Action::Output(
@@ -710,7 +710,7 @@ mod tests {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
         let actions = s.process_input(b"MYCALL 1234567890\r");
-        let reason = station::Id::try_from("1234567890").unwrap_err();
+        let reason = "1234567890".parse::<station::Id>().unwrap_err();
         assert_eq!(
             collect_output(&actions),
             format!("?Bad callsign: {reason}\r\ncmd: ").into_bytes()
@@ -810,13 +810,13 @@ mod tests {
         let mut s = make_session();
         assert_eq!(
             s.greeting(),
-            [Action::Paclen(Paclen::try_from("236").unwrap()), Action::Output(b"cmd: ".to_vec())]
+            [Action::Paclen("236".parse::<Paclen>().unwrap()), Action::Output(b"cmd: ".to_vec())]
         );
         s.process_input(b"ECHO OFF\r");
         connect(&mut s, "VK2DOT");
         assert_eq!(
             s.process_input(b"PACLEN 4\r"),
-            [Action::Paclen(Paclen::try_from("4").unwrap()), Action::Output(b"cmd: ".to_vec())]
+            [Action::Paclen("4".parse::<Paclen>().unwrap()), Action::Output(b"cmd: ".to_vec())]
         );
         s.process_input(b"CONV\r");
         let sent = |data: &[u8]| Action::SendData { stream: 0, data: data.to_vec() };
@@ -838,11 +838,11 @@ mod tests {
         assert_eq!(collect_output(&s.process_input(b"PACLEN\r")), b"PACLEN 236\r\ncmd: ");
         assert_eq!(
             s.process_input(b"PACLEN 0\r"),
-            [Action::Paclen(Paclen::try_from("0").unwrap()), Action::Output(b"cmd: ".to_vec())]
+            [Action::Paclen("0".parse::<Paclen>().unwrap()), Action::Output(b"cmd: ".to_vec())]
         );
         assert_eq!(collect_output(&s.process_input(b"PACLEN\r")), b"PACLEN 0\r\ncmd: ");
-        assert_eq!(Paclen::try_from("0").unwrap().get(), 256);
-        assert_eq!(Paclen::try_from("255").unwrap().get(), 255);
+        assert_eq!("0".parse::<Paclen>().unwrap().get(), 256);
+        assert_eq!("255".parse::<Paclen>().unwrap().get(), 255);
         s.process_input(b"TRANS\r");
         let data = [b'x'; 300];
         assert_eq!(s.process_input(&data), [Action::SendData { stream: 0, data: data.to_vec() }]);
@@ -886,7 +886,7 @@ mod tests {
     fn unproto_must_be_a_path_and_a_ui_frame_not_sent_is_reported() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
-        let reason = station::Id::try_from("1234567890").unwrap_err();
+        let reason = "1234567890".parse::<station::Id>().unwrap_err();
         assert_eq!(
             collect_output(&s.process_input(b"UNPROTO 1234567890\r")),
             format!("?Bad UNPROTO: 1234567890: {reason}\r\ncmd: ").into_bytes()

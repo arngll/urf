@@ -421,7 +421,7 @@ mod tests {
             bound("nc 1 vk2dot").unwrap(),
             NodeCommands::Connect(Target::Ax25 {
                 port: port::Num::new(1).unwrap(),
-                dst: station::Id::parse("VK2DOT").unwrap(),
+                dst: "VK2DOT".parse::<station::Id>().unwrap(),
                 via: vec![]
             })
         );
@@ -641,7 +641,7 @@ mod tests {
     async fn connect_names_where_it_goes_and_leaves_for_it() {
         let mut stack = session_stack();
         let mut state = test_state();
-        let vk2dot = station::Id::parse("VK2DOT").unwrap();
+        let vk2dot = "VK2DOT".parse::<station::Id>().unwrap();
         assert_eq!(
             say(&mut stack, &mut state, "connect VK2DOT").await,
             vec![
@@ -655,7 +655,7 @@ mod tests {
                 Response::Output("Connecting to N0CALL at 2043651001...\n".into()),
                 Response::Transition(Next::Call(Called::Rose {
                     dst: urf::rose::Address::parse("2043651001").unwrap(),
-                    called: Some(station::Id::parse("N0CALL").unwrap()),
+                    called: Some("N0CALL".parse::<station::Id>().unwrap()),
                 }))
             ]
         );
@@ -673,7 +673,7 @@ mod tests {
     /// table and a NET/ROM circuit is offered only to a NET/ROM listener.
     #[tokio::test]
     async fn a_connect_to_an_address_we_answer_at_names_no_port() {
-        let id = |s: &str| station::Id::parse(s).unwrap();
+        let id = |s: &str| s.parse::<station::Id>().unwrap();
         let mut config = urf_config::testing::config();
         // One of our services, on an SSID of its own.
         config.services.get_or_insert_with(Default::default).spawn =
@@ -734,9 +734,9 @@ mod tests {
     async fn a_session_that_proved_a_callsign_connects_out() {
         let mut stack = session_stack();
         let mut state = State::new(
-            station::Id::parse("K1ABC").unwrap(),
+            "K1ABC".parse::<station::Id>().unwrap(),
             Proven::Callsign(Roles::default()),
-            station::Id::parse("N7LEM").unwrap(),
+            "N7LEM".parse::<station::Id>().unwrap(),
             userd::test_util::sessions(),
         );
         assert_eq!(
@@ -744,7 +744,7 @@ mod tests {
             vec![
                 Response::Output("Connecting to VK2DOT...\n".into()),
                 Response::Transition(Next::Call(Called::Netrom {
-                    dst: station::Id::parse("VK2DOT").unwrap(),
+                    dst: "VK2DOT".parse::<station::Id>().unwrap(),
                 }))
             ]
         );

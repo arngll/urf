@@ -81,7 +81,7 @@ fn ports_named(ports: &[(u16, &str)]) -> BTreeMap<port::Num, transport::Port> {
         .iter()
         .map(|&(num, name)| {
             let num = port::Num::new(num).expect("a port number");
-            (num, transport::Port { num, name: port::Name::parse(name).unwrap() })
+            (num, transport::Port { num, name: name.parse::<port::Name>().unwrap() })
         })
         .collect()
 }

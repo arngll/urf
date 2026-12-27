@@ -47,14 +47,14 @@ mod tests {
     use urf::station;
 
     fn id(call: &str) -> station::Id {
-        station::Id::parse(call).unwrap()
+        call.parse().unwrap()
     }
 
     #[test]
     fn a_station_heard_is_recorded_on_its_port_with_its_path() {
         let at = jiff::Timestamp::from_second(45296).unwrap();
         let event = Heard {
-            port: urf::port::Name::parse("vhf0").unwrap(),
+            port: "vhf0".parse::<urf::port::Name>().unwrap(),
             at,
             station: Station::Ax25(id("W1AW")),
             via: vec![
@@ -66,7 +66,7 @@ mod tests {
             heard(&event),
             Some(urf::stationd::heard::Heard {
                 id: id("W1AW"),
-                port: Some(urf::port::Name::parse("vhf0").unwrap()),
+                port: Some("vhf0".parse::<urf::port::Name>().unwrap()),
                 mode: urf::stationd::heard::Mode::Packet,
                 timestamp: at,
                 digis: vec![id("RELAY"), id("WIDE2-1")],

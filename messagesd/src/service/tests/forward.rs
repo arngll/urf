@@ -39,7 +39,7 @@ const WITHIN: Duration = Duration::from_secs(20);
 const STOPPING: &str = "messagesd: the station is shutting down";
 
 fn id(text: &str) -> station::Id {
-    station::Id::parse(text).unwrap()
+    text.parse().unwrap()
 }
 
 fn delivery(bid: &str) -> Delivery {
@@ -383,7 +383,7 @@ async fn what_a_user_wrote_like_an_r_line_is_their_text() {
 
     assert_eq!(submitted, Accepted::Stored(message::Id(1)), "it is not held as looping");
     for call in ["VK2DOT", "AB8PA"] {
-        let call = station::Callsign::new(call).unwrap();
+        let call = call.parse::<station::Callsign>().unwrap();
         assert_eq!(users.wp.lookup(&call).await.unwrap(), None);
     }
 }
@@ -538,7 +538,7 @@ async fn the_white_pages_learn_from_a_message_that_a_filter_holds_when_it_is_rel
     let body = "R:231114/2200Z 1@AB8PA.MI.USA.NA ubbnode0.1.0\r\n\r\nspam\r\n";
     let offer = Delivery { body: Bytes::from_static(body.as_bytes()), ..delivery("1_AB8PA") };
     let known = async |call: &str| {
-        let call = station::Callsign::new(call).unwrap();
+        let call = call.parse::<station::Callsign>().unwrap();
         let record = users.wp.lookup(&call).await.unwrap();
         record.map(|record| (record.first_homebbs, record.last_seen, record.seen_count))
     };

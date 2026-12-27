@@ -5,7 +5,7 @@ use urf_term::Typed;
 use userd_client::auth::Role;
 
 fn id(s: &str) -> station::Id {
-    station::Id::parse(s).unwrap()
+    s.parse().unwrap()
 }
 
 #[tokio::test]

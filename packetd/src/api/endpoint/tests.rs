@@ -29,7 +29,7 @@ async fn an_endpoint_that_is_closed_gives_its_client_what_it_had_heard_and_then_
     let said = ["one", "two", "three"].map(|text| Bytes::from_static(text.as_bytes()));
     for payload in said.clone() {
         let packet = arngll::wire::Received {
-            port: port::Name::parse("vhf").unwrap(),
+            port: "vhf".parse::<port::Name>().unwrap(),
             at: Timestamp::now(),
             source: Address::parse("N7LEM").unwrap(),
             destination: arngll::wire::Destination::AllStations,

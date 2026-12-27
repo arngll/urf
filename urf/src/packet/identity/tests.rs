@@ -24,7 +24,7 @@ async fn control(double: Double) -> (tempfile::TempDir, Control) {
 }
 
 fn port(name: &str) -> port::Name {
-    port::Name::parse(name).unwrap()
+    name.parse().unwrap()
 }
 
 fn x121(digits: &str) -> Address {

@@ -850,7 +850,7 @@ mod tests {
                 Action::Monitor(true),
                 Action::Unproto {
                     src: id("N7LEM"),
-                    path: Path::try_from("CQ").unwrap(),
+                    path: "CQ".parse::<Path>().unwrap(),
                     data: b"hi".to_vec()
                 },
             ]

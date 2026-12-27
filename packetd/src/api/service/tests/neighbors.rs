@@ -12,7 +12,7 @@ use super::*;
 const IL2P: Mode = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };
 
 fn port_named(name: &str) -> port::Name {
-    port::Name::parse(name).unwrap()
+    name.parse().unwrap()
 }
 
 pub(super) fn direct(call: &str) -> Neighbor {
@@ -95,7 +95,7 @@ async fn a_neighbor_a_rose_route_names_is_not_removed() {
     let client = station.registered().await;
     station.adds_neighbor(&client, direct("W1AW")).await.unwrap();
     let route = crate::identity::RoseRoute {
-        prefix: urf::rose::Address::parse_str("3100000000").unwrap(),
+        prefix: "3100000000".parse::<urf::rose::Address>().unwrap(),
         digits: urf::packet::wire::Bounded::new(4).unwrap(),
         neighbor: id("W1AW"),
         port: VHF,
@@ -117,7 +117,7 @@ async fn a_neighbor_a_rose_route_names_is_listed_with_its_rose_state_and_another
         station.adds_neighbor(&client, direct(call)).await.unwrap();
     }
     let route = crate::identity::RoseRoute {
-        prefix: urf::rose::Address::parse_str("3100000000").unwrap(),
+        prefix: "3100000000".parse::<urf::rose::Address>().unwrap(),
         digits: urf::packet::wire::Bounded::new(4).unwrap(),
         neighbor: id("W1AW"),
         port: VHF,

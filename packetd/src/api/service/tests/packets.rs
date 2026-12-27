@@ -15,7 +15,7 @@ use super::*;
 type Sent = v1::send_pkt_reply::Protocol;
 
 fn vhf_port() -> port::Name {
-    port::Name::parse("vhf").unwrap()
+    "vhf".parse().unwrap()
 }
 
 pub(super) fn packet(from: &str, to: &str, info: &'static [u8]) -> ax25::wire::Send {
@@ -132,7 +132,7 @@ impl Station {
         groups: &[Group],
         protocols: &[u32],
     ) -> Result<Events<v1::arngll::ListenEvent>, Status> {
-        let port = port::Name::parse(port).unwrap();
+        let port = port.parse::<port::Name>().unwrap();
         let groups = groups.to_vec();
         let protocols =
             arngll::wire::Protocols::new(protocols.iter().map(|&n| Protocol::new(n).unwrap()));
@@ -185,7 +185,7 @@ async fn a_packet_the_station_cannot_send_is_refused_and_nothing_goes_out() {
     let (client, other) = (station.registered().await, station.registered().await);
     station.bind_ax25(&other, ax25("KZ2X-7")).await.unwrap();
     let plain = || packet("KZ2X-9", "QST", b"hello");
-    let on = |name: &str| ax25::wire::Send { port: port::Name::parse(name).unwrap(), ..plain() };
+    let on = |name: &str| ax25::wire::Send { port: name.parse::<port::Name>().unwrap(), ..plain() };
     let il2p = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };
     let long = Bytes::from(vec![0; 257]);
     for (asked, why, said) in [
@@ -241,7 +241,7 @@ async fn a_raw_frame_goes_out_as_given_from_an_endpoint_that_is_its_source_or_re
         assert_eq!(reason(&refused), ErrorReason::SourceNotBound);
     }
     let uhf = ax25::wire::SendRaw {
-        port: port::Name::parse("uhf").unwrap(),
+        port: "uhf".parse::<port::Name>().unwrap(),
         ..raw(frame("KZ2X-7", &[]))
     };
     let refused = station.sends_raw(&client, uhf).await.unwrap_err();
@@ -760,7 +760,7 @@ async fn an_endpoints_groups_are_replaced_while_it_listens() {
     let (a, b) = (Group::Ipv4([0, 0, 1]), Group::Ipv4([0, 0, 2]));
     let name = arngll::wire::Name {
         address: Address::parse("KZ2X").unwrap(),
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         groups: vec![a],
         protocols: None,
     };

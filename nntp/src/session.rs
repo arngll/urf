@@ -664,7 +664,7 @@ mod tests {
     const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
     fn make_session() -> Session {
-        let s = Session::new(station::Id::parse("N7LEM").unwrap());
+        let s = Session::new("N7LEM".parse::<station::Id>().unwrap());
         s.on_connect();
         s
     }
@@ -693,7 +693,7 @@ mod tests {
 
     #[test]
     fn the_greeting_names_the_node_and_mode_reader_answers_200() {
-        let mut session = Session::new(station::Id::parse("N7LEM").unwrap());
+        let mut session = Session::new("N7LEM".parse::<station::Id>().unwrap());
         assert_eq!(session.on_connect(), "200 N7LEM ubb NNTP server ready (posting ok)");
         assert_eq!(session.process_line("MODE READER", NOW), reply("200 N7LEM reader mode"));
         assert_eq!(session.process_line("MODE STREAM", NOW), reply("501 Unknown MODE"));

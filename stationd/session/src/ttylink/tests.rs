@@ -14,7 +14,7 @@ use urf::station::testing::id;
 const WITHIN: Duration = Duration::from_secs(20);
 
 fn who(callsign: &str) -> station::Callsign {
-    station::Callsign::new(callsign).unwrap()
+    callsign.parse().unwrap()
 }
 
 #[test]

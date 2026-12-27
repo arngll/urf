@@ -88,7 +88,7 @@ fn setsockopt(name: i32, value: u32) -> Call {
 }
 
 fn rose(digits: &str) -> urf::rose::Address {
-    urf::rose::Address::parse_str(digits).unwrap()
+    digits.parse().unwrap()
 }
 
 fn station(digits: &str, call: &str) -> Station {
@@ -179,7 +179,7 @@ fn caller() -> Caller {
         through: NeighborLinked {
             neighbor: id("N0CALL-7"),
             link: Medium {
-                port: port::Name::parse("vhf").unwrap(),
+                port: "vhf".parse::<port::Name>().unwrap(),
                 medium: Wire::Wire,
                 bit_rate: 1200,
                 largest_frame: 330,
@@ -1271,7 +1271,7 @@ fn routed_through_n0call_7() -> NeighborNumbers {
         prefix: rose("3100765432"),
         digits: Bounded::new(10).unwrap(),
         neighbor: id(neighbor),
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
     };
     RoseRouting::default().numbers(&[route("KZ2Y"), route("N0CALL-7")])
 }
@@ -1440,7 +1440,7 @@ fn route_to_far(digits: u32) -> rose::wire::Route {
         prefix: rose("3100765432"),
         digits: urf::packet::wire::Bounded::new(digits).unwrap(),
         neighbor: id("G4KLX"),
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
     }
 }
 

@@ -21,7 +21,7 @@ fn a_program_adds_and_removes_an_ax25_route_through_lsockemud() {
                     ioctl(SIOCDELRT, KZ2X-1): 0 EDOM\n\
                     ioctl(SIOCADDRT, KZ2X-9): -1 EINVAL\n";
     assert_eq!(output, expected);
-    let vhf = port::Name::parse("vhf").unwrap();
+    let vhf = "vhf".parse::<port::Name>().unwrap();
     let neighbor = Neighbor {
         port: vhf.clone(),
         address: id("N0CALL"),

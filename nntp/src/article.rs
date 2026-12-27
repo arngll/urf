@@ -86,7 +86,7 @@ mod tests {
     use super::*;
 
     fn node(call: &str) -> station::Id {
-        station::Id::parse(call).unwrap()
+        call.parse().unwrap()
     }
 
     fn make_header(id: message::Id, category: &str) -> message::Header {

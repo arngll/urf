@@ -368,7 +368,7 @@ pub async fn neighbor_added(at: &Packetd, address: &str, via: &[&str], options: 
     let control = control(at);
     let via = via.iter().map(|&digipeater| id(digipeater)).collect();
     let neighbor = Neighbor {
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         address: id(address),
         via: ax25::wire::Path::new(via).unwrap(),
         mode: None,
@@ -438,7 +438,7 @@ async fn client(sessions: &str) -> Handle {
 }
 
 fn name(callsign: &str) -> ax25::wire::Name {
-    ax25::wire::Name::new(station::Id::try_from(callsign).unwrap().into(), vec![])
+    ax25::wire::Name::new(callsign.parse::<station::Id>().unwrap().into(), vec![])
 }
 
 fn dial(to: &str) -> ax25::wire::Dial {
@@ -448,10 +448,10 @@ fn dial(to: &str) -> ax25::wire::Dial {
 fn dial_through(to: &str, via: &[&str]) -> ax25::wire::Dial {
     let via = via.iter().map(|&digipeater| id(digipeater)).collect();
     ax25::wire::Dial {
-        destination: station::Id::try_from(to).unwrap(),
+        destination: to.parse::<station::Id>().unwrap(),
         ssid: None,
         via: ax25::wire::Path::new(via).unwrap(),
-        port: Some(port::Name::parse("vhf").unwrap()),
+        port: Some("vhf".parse::<port::Name>().unwrap()),
         mode: None,
         options: Settings::default(),
         behalf: None,
@@ -654,9 +654,9 @@ impl Unconnected {
 
     pub async fn send(&self, from: &str, to: &str, info: &'static [u8]) {
         let packet = ax25::wire::Send {
-            port: port::Name::parse("vhf").unwrap(),
-            source: station::Id::try_from(from).unwrap(),
-            destination: station::Id::try_from(to).unwrap(),
+            port: "vhf".parse::<port::Name>().unwrap(),
+            source: from.parse::<station::Id>().unwrap(),
+            destination: to.parse::<station::Id>().unwrap(),
             via: ax25::wire::Path::DIRECT,
             pid: ax25::wire::ClientPid::TEXT,
             info: Bytes::from_static(info),
@@ -674,10 +674,10 @@ pub fn ui(
 ) -> ax25::wire::Received {
     let ax25::wire::Received { at, reception, .. } = timestamps_from;
     ax25::wire::Received {
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         at: *at,
-        source: station::Id::try_from(source).unwrap(),
-        destination: station::Id::try_from(destination).unwrap(),
+        source: source.parse::<station::Id>().unwrap(),
+        destination: destination.parse::<station::Id>().unwrap(),
         via: Vec::new(),
         pid: u8::from(ax25::wire::ClientPid::TEXT),
         command: true,
@@ -753,7 +753,7 @@ pub async fn rose_route_added(at: &Packetd, address: &str, neighbor: &str) {
         prefix: x121(address),
         digits: urf::packet::wire::Bounded::new(10).unwrap(),
         neighbor: id(neighbor),
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
     };
     control.route_add(route).await.unwrap_or_else(|why| panic!("{address} via {neighbor}: {why}"));
 }
@@ -888,7 +888,7 @@ async fn talk<C>(
 }
 
 fn id(callsign: &str) -> station::Id {
-    station::Id::try_from(callsign).unwrap()
+    callsign.parse().unwrap()
 }
 
 impl Listener<Ax25> {
@@ -961,7 +961,7 @@ impl Listener<RoseCalls> {
 }
 
 pub fn x121(address: &str) -> urf::rose::Address {
-    urf::rose::Address::parse_str(address).unwrap()
+    address.parse().unwrap()
 }
 
 impl<P: Calls> Listener<P> {
@@ -1028,7 +1028,7 @@ impl Heard {
         };
         let watch = Watch {
             watched: Watched::Frames,
-            ports: vec![port::Name::parse("vhf").unwrap()],
+            ports: vec!["vhf".parse::<port::Name>().unwrap()],
             directions: vec![Direction::Received],
             ax25: Some(filter),
             arngll: None,

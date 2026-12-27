@@ -348,14 +348,17 @@ mod tests {
         assert_eq!(
             AprsCommands::bind(&bound.verb.bind, &bound).unwrap(),
             AprsCommands::Send {
-                call: station::Id::parse("W1AW").unwrap(),
+                call: "W1AW".parse::<station::Id>().unwrap(),
                 text: "hello there".into()
             }
         );
         let bound = aprs_definitions().resolve("aprss w1aw-7 hi").unwrap();
         assert_eq!(
             AprsCommands::bind(&bound.verb.bind, &bound).unwrap(),
-            AprsCommands::Send { call: station::Id::parse("W1AW-7").unwrap(), text: "hi".into() }
+            AprsCommands::Send {
+                call: "W1AW-7".parse::<station::Id>().unwrap(),
+                text: "hi".into()
+            }
         );
     }
 

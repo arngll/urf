@@ -18,7 +18,7 @@ fn opened(dir: &Path) -> Stores {
 }
 
 fn partner(n: usize) -> station::Id {
-    station::Id::parse(&format!("K{n}HD")).unwrap()
+    format!("K{n}HD").parse().unwrap()
 }
 
 fn write_rounds(dir: &Path, writer: usize) {

@@ -6,7 +6,7 @@ use crate::station;
 use urf_protocol::netrom::Opcode;
 
 fn node(call: &str) -> NodeAddress {
-    NodeAddress::from(station::Id::try_from(call).unwrap())
+    NodeAddress::from(call.parse::<station::Id>().unwrap())
 }
 
 #[test]

@@ -336,14 +336,14 @@ mod tests {
 
     #[test]
     fn the_operator_is_the_local_part_as_a_callsign() {
-        assert_eq!(operator("<n7lem@bbs.local>"), station::Callsign::new("N7LEM"));
-        assert_eq!(operator("sender@test.com"), station::Callsign::new("SENDER"));
+        assert_eq!(operator("<n7lem@bbs.local>"), "N7LEM".parse::<station::Callsign>());
+        assert_eq!(operator("sender@test.com"), "SENDER".parse::<station::Callsign>());
         assert_eq!(operator("<>"), Err(station::Error::Empty));
         assert_eq!(operator("a.b@x"), Err(station::Error::InvalidChar('.')));
     }
 
     fn node() -> station::Id {
-        station::Id::parse("N7LEM-1").unwrap()
+        "N7LEM-1".parse().unwrap()
     }
 
     fn header() -> message::Header {

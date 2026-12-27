@@ -21,7 +21,7 @@ use crate::testing::{bind_request, close_request, digipeater_bind_request, until
 fn on(port: &str, address: &str) -> Name {
     Name {
         address: id(address),
-        ports: Ports::One(port::Name::parse(port).unwrap()),
+        ports: Ports::One(port.parse::<port::Name>().unwrap()),
         role: Role::Station,
     }
 }
@@ -44,7 +44,7 @@ fn caller() -> ax25::wire::Caller {
         local: id("KZ2X-7"),
         via: Via::DIRECT,
         link: Link {
-            port: port::Name::parse("vhf").unwrap(),
+            port: "vhf".parse::<port::Name>().unwrap(),
             medium: Medium::Wire,
             bit_rate: 1200,
             largest_frame: 330,
@@ -68,7 +68,7 @@ fn dial() -> ax25::wire::Dial {
         destination: id("N0CALL"),
         ssid: None,
         via: Via::DIRECT,
-        port: Some(port::Name::parse("vhf").unwrap()),
+        port: Some("vhf".parse::<port::Name>().unwrap()),
         mode: None,
         options: Settings::new(vec![ax25::wire::Setting::Pid(ax25::wire::ClientPid::TEXT)])
             .unwrap(),

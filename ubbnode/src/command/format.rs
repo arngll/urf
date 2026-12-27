@@ -404,7 +404,7 @@ mod tests {
 
     #[test]
     fn the_aprs_status_names_each_station_with_its_range_when_known() {
-        let id = |s: &str| urf::station::Id::parse(s).unwrap();
+        let id = |s: &str| s.parse::<urf::station::Id>().unwrap();
         let data = command::AprsData {
             station_count: 2,
             messages_pending: 1,
@@ -414,14 +414,14 @@ mod tests {
                     pos: Some((41.71, -72.73)),
                     range: Some(aprsd_client::geo::Range { km: 12.34, bearing: 245.6 }),
                     packet_count: 42,
-                    last_port: Some(urf::port::Name::parse("vhf0").unwrap()),
+                    last_port: Some("vhf0".parse::<urf::port::Name>().unwrap()),
                 },
                 command::AprsStation {
                     id: id("N0POS"),
                     pos: None,
                     range: None,
                     packet_count: 1,
-                    last_port: Some(urf::port::Name::parse("vhf0").unwrap()),
+                    last_port: Some("vhf0".parse::<urf::port::Name>().unwrap()),
                 },
             ],
         };
@@ -435,7 +435,7 @@ mod tests {
     use urf::station;
 
     fn id(s: &str) -> station::Id {
-        station::Id::parse(s).unwrap()
+        s.parse().unwrap()
     }
 
     #[test]
@@ -562,7 +562,7 @@ mod tests {
     fn mheard_entry(call: &str, port: &str) -> urf::stationd::heard::Entry {
         urf::stationd::heard::Entry {
             id: id(call),
-            port: Some(urf::port::Name::parse(port).unwrap()),
+            port: Some(port.parse::<urf::port::Name>().unwrap()),
             last_heard: "2026-03-04T14:30:00Z".parse::<jiff::Timestamp>().unwrap(),
             count: 42,
             mode: urf::stationd::heard::Mode::Packet,

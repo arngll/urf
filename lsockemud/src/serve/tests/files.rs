@@ -17,7 +17,7 @@ fn sixteen(call: [u8; 7]) -> Vec<u8> {
 fn neighbor_heard(address: &str, port: &str, via: &[&str]) -> NeighborStatus {
     NeighborStatus {
         neighbor: Neighbor {
-            port: port::Name::parse(port).unwrap(),
+            port: port.parse::<port::Name>().unwrap(),
             address: id(address),
             via: Digipeaters::new(via.iter().map(|hop| id(hop)).collect()).unwrap(),
             mode: None,
@@ -85,7 +85,7 @@ async fn proc_net_ax25_lists_packetds_links_to_its_neighbors_after_the_sockets()
     let (lsockemud, recorder) = recorded().await;
     recorder.neighbor_links_as(vec![NeighborLink {
         neighbor: id("W1AW"),
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         local: id("NJ7P-2"),
         via: Digipeaters::DIRECT,
         effective: None,

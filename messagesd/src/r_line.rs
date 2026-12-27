@@ -248,7 +248,7 @@ mod tests {
 
     #[test]
     fn this_bbs_is_its_callsign_and_its_address() {
-        let call = |text: &str| station::Callsign::new(text).unwrap();
+        let call = |text: &str| text.parse::<station::Callsign>().unwrap();
         let route = |text: &str| Address::of_route(text, Continents::TwoLetter).unwrap();
         assert_eq!(Bbs::of(&call("AB8PA"), None).0, "AB8PA");
         assert_eq!(Bbs::of(&call("GB7XXX"), Some(&route("GBR.EU"))).0, "GB7XXX.GBR.EU");

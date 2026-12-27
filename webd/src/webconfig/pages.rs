@@ -119,10 +119,10 @@ mod tests {
 
     fn user(id: &str, name: &str, qth: &str, via: Via) -> User {
         User {
-            id: Id::parse(id).unwrap(),
+            id: id.parse::<Id>().unwrap(),
             name: name.into(),
             qth: qth.into(),
-            node: Id::parse("RAZOR").unwrap(),
+            node: "RAZOR".parse::<Id>().unwrap(),
             topic: Topic::new("general"),
             via,
         }
@@ -143,7 +143,7 @@ mod tests {
             user("KZ2X", "Dan", "", Via::Local),
         ];
         let html =
-            page_chat_status(&station::Id::parse("N7LEM-5").unwrap(), &users, &[]).into_string();
+            page_chat_status(&"N7LEM-5".parse::<station::Id>().unwrap(), &users, &[]).into_string();
         assert!(
             html.contains(
                 "<tr><td>N7LEM</td><td>RAZOR</td><td>John</td><td>general</td><td>Portland</td></tr>"
@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn a_chat_link_row_says_open_or_its_state() {
-        let vk2dot = Id::parse("VK2DOT").unwrap();
+        let vk2dot = "VK2DOT".parse::<Id>().unwrap();
         let links =
             [Life::Linked, Life::Idle].map(|life| ChatLink { id: vk2dot, alias: None, life });
         let html = page_chat_status(&id("N7LEM"), &[], &links).into_string();

@@ -37,7 +37,7 @@ fn shell(script: &str) -> Program {
 
 fn w1aw() -> Caller {
     Caller {
-        id: station::Id::parse("W1AW").unwrap(),
+        id: "W1AW".parse::<station::Id>().unwrap(),
         protocol: Protocol::Telnet,
         authenticated: false,
         may_transmit: false,
@@ -133,8 +133,8 @@ fn handing_at(
     program: Program,
     connection: Option<OwnedFd>,
 ) -> tokio::task::JoinHandle<()> {
-    let kz2x_7 = station::Id::parse("KZ2X-7").unwrap();
-    let vhf = urf::port::Name::parse("vhf").unwrap();
+    let kz2x_7 = "KZ2X-7".parse::<station::Id>().unwrap();
+    let vhf = "vhf".parse::<urf::port::Name>().unwrap();
     let call = Rung {
         info: urf::session::Info {
             remote: Address::Station(w1aw().id),

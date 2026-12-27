@@ -11,7 +11,7 @@ fn when() -> impl Strategy<Value = Timestamp> {
 }
 
 fn call() -> impl Strategy<Value = station::Callsign> {
-    "[KNW][0-9][A-Z]{1,3}".prop_map(|call| station::Callsign::new(&call).unwrap())
+    "[KNW][0-9][A-Z]{1,3}".prop_map(|call| call.parse::<station::Callsign>().unwrap())
 }
 
 fn home() -> impl Strategy<Value = Option<message::At>> {
@@ -144,7 +144,7 @@ proptest! {
 
     #[test]
     fn every_change_to_a_profile_reads_back_as_it_was(sent in changes()) {
-        let callsign = station::Callsign::new("KZ2X").unwrap();
+        let callsign = "KZ2X".parse::<station::Callsign>().unwrap();
         let received = over_the_wire(&change(&callsign, &sent));
         prop_assert_eq!(&received.callsign, "KZ2X");
         prop_assert_eq!(read_change(received), Ok(sent));
@@ -160,7 +160,7 @@ proptest! {
         at in when(),
     ) {
         let info = UpdateInfo { name, homebbs, qth, zip };
-        let callsign = station::Callsign::new("KZ2X").unwrap();
+        let callsign = "KZ2X".parse::<station::Callsign>().unwrap();
         let received = over_the_wire(&update(&callsign, by, &info, at));
         prop_assert_eq!(read_callsign("callsign", &received.callsign), Ok(callsign));
         prop_assert_eq!(read_authority(received.authority()), Ok(by));

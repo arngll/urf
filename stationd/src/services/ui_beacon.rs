@@ -374,7 +374,7 @@ mod tests {
         ports: &[(&str, usize)],
         refused: &'static [usize],
     ) -> Protocol {
-        let named = |name: &str| port::Name::parse(name).unwrap();
+        let named = |name: &str| name.parse::<port::Name>().unwrap();
         let numbered = |(num, &(name, _)): (u16, &(&str, usize))| {
             let num = port::Num::new(num).unwrap();
             (num, Port { num, name: named(name) })
@@ -398,8 +398,8 @@ mod tests {
         Ui {
             packet,
             what: what.to_owned(),
-            src: station::Id::parse("N7LEM").unwrap(),
-            dst: station::Id::parse("FBB").unwrap(),
+            src: "N7LEM".parse::<station::Id>().unwrap(),
+            dst: "FBB".parse::<station::Id>().unwrap(),
             via: &[],
             ports: &[],
         }
@@ -502,7 +502,7 @@ mod tests {
         let (sent, mut heard) = mpsc::unbounded_channel();
         let config = MailBeaconConfig {
             every: std::time::Duration::from_secs(600),
-            ports: vec![urf::port::Name::parse("2m").unwrap()],
+            ports: vec!["2m".parse::<urf::port::Name>().unwrap()],
             headers: true,
             mail_for: true,
         };
@@ -510,26 +510,26 @@ mod tests {
         spawn(
             &config,
             Arc::new(recording(sent)),
-            station::Id::parse("N7LEM").unwrap(),
+            "N7LEM".parse::<station::Id>().unwrap(),
             client.messages,
             Timestamp::UNIX_EPOCH,
             cancel.clone(),
         );
 
-        let fbb = station::Id::parse("FBB").unwrap();
-        let mail = station::Id::parse("MAIL").unwrap();
+        let fbb = "FBB".parse::<station::Id>().unwrap();
+        let mail = "MAIL".parse::<station::Id>().unwrap();
         let header = "1      B      4 WX            N7LEM  240304 Storm\r1      !!\r";
         assert_eq!(
             heard.recv().await.unwrap(),
-            (urf::port::Name::parse("2m").unwrap(), fbb, header.as_bytes().to_vec())
+            ("2m".parse::<urf::port::Name>().unwrap(), fbb, header.as_bytes().to_vec())
         );
         assert_eq!(
             heard.recv().await.unwrap(),
-            (urf::port::Name::parse("2m").unwrap(), mail, b"Mail for: K1ABC\r".to_vec())
+            ("2m".parse::<urf::port::Name>().unwrap(), mail, b"Mail for: K1ABC\r".to_vec())
         );
         assert_eq!(
             heard.recv().await.unwrap(),
-            (urf::port::Name::parse("2m").unwrap(), mail, b"Mail for: K1ABC\r".to_vec()),
+            ("2m".parse::<urf::port::Name>().unwrap(), mail, b"Mail for: K1ABC\r".to_vec()),
             "the next beacon repeats who has mail and says nothing of the bulletin already announced"
         );
         cancel.cancel();
@@ -554,15 +554,15 @@ mod tests {
         spawn(
             &config,
             Arc::new(recording(sent)),
-            station::Id::parse("N7LEM").unwrap(),
+            "N7LEM".parse::<station::Id>().unwrap(),
             client.messages,
             Timestamp::UNIX_EPOCH,
             cancel.clone(),
         );
 
-        let fbb = station::Id::parse("FBB").unwrap();
+        let fbb = "FBB".parse::<station::Id>().unwrap();
         let on_two_meters =
-            |said: &str| (urf::port::Name::parse("2m").unwrap(), fbb, said.as_bytes().to_vec());
+            |said: &str| ("2m".parse::<urf::port::Name>().unwrap(), fbb, said.as_bytes().to_vec());
         assert_eq!(
             heard.recv().await.unwrap(),
             on_two_meters("2      B      4 WX            N7LEM  240304 Storm\r2      !!\r")
@@ -593,16 +593,16 @@ mod tests {
         spawn(
             &config,
             Arc::new(recording(sent)),
-            station::Id::parse("N7LEM").unwrap(),
+            "N7LEM".parse::<station::Id>().unwrap(),
             client.messages,
             Timestamp::UNIX_EPOCH,
             cancel.clone(),
         );
 
-        let mail = station::Id::parse("MAIL").unwrap();
+        let mail = "MAIL".parse::<station::Id>().unwrap();
         assert_eq!(
             heard.recv().await.unwrap(),
-            (urf::port::Name::parse("2m").unwrap(), mail, b"Mail for: K1ABC\r".to_vec())
+            ("2m".parse::<urf::port::Name>().unwrap(), mail, b"Mail for: K1ABC\r".to_vec())
         );
         cancel.cancel();
     }
@@ -623,7 +623,7 @@ mod tests {
         spawn(
             &config,
             Arc::new(refusing(sent, &[("2m", 256)], &[0])),
-            station::Id::parse("N7LEM").unwrap(),
+            "N7LEM".parse::<station::Id>().unwrap(),
             client.messages,
             Timestamp::UNIX_EPOCH,
             cancel.clone(),
@@ -659,7 +659,7 @@ mod tests {
         spawn(
             &config,
             Arc::new(recording(sent)),
-            station::Id::parse("N7LEM").unwrap(),
+            "N7LEM".parse::<station::Id>().unwrap(),
             client.messages,
             started,
             cancel.clone(),

@@ -31,7 +31,7 @@ fn check(text: &str) -> String {
 }
 
 fn vhf() -> port::Name {
-    port::Name::parse("vhf").unwrap()
+    "vhf".parse().unwrap()
 }
 
 fn quality(n: u8) -> Quality {

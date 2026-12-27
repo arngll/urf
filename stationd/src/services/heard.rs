@@ -28,8 +28,8 @@ mod tests {
 
     fn heard_on(call: &str, at: i64) -> heard_types::Heard {
         heard_types::Heard {
-            id: station::Id::parse(call).unwrap(),
-            port: Some(urf::port::Name::parse("vhf0").unwrap()),
+            id: call.parse::<station::Id>().unwrap(),
+            port: Some("vhf0".parse::<urf::port::Name>().unwrap()),
             mode: heard_types::Mode::Packet,
             timestamp: jiff::Timestamp::from_second(at).unwrap(),
             digis: Vec::new(),

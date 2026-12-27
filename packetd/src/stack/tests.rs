@@ -351,7 +351,7 @@ fn rose_node() -> Identity {
 }
 
 fn rose_node_with(far_ends: rose::wire::FarEnds) -> Identity {
-    let address = urf::rose::Address::parse_str("3100123456").expect("an address");
+    let address = "3100123456".parse::<urf::rose::Address>().expect("an address");
     let node =
         crate::identity::RoseNode { ax25: id("NJ7P-1"), address, coverage: vec![], far_ends };
     Identity { rose: Some(node), ..answering_on_vhf(None) }
@@ -385,7 +385,7 @@ fn rose_has_taken_every_command(station: &Station) {
 
 fn route_through(neighbor: &str) -> RoseRoute {
     RoseRoute {
-        prefix: urf::rose::Address::parse_str("5050000000").expect("an address"),
+        prefix: "5050000000".parse::<urf::rose::Address>().expect("an address"),
         digits: urf::packet::wire::Bounded::new(4).expect("a mask"),
         neighbor: id(neighbor),
         port: VHF,
@@ -486,7 +486,7 @@ impl RoseNeighbor {
 }
 
 fn dial_5050(station: &Station) -> session::Session {
-    let address = |digits| urf::rose::Address::parse_str(digits).expect("an address");
+    let address = |digits: &str| digits.parse::<urf::rose::Address>().expect("an address");
     let from = rose::wire::Station { address: address("3100123456"), ax25: id("NJ7P-1") };
     let dial = rose::wire::Dial {
         destination: address("5050123456"),
@@ -541,7 +541,7 @@ fn lengths_of_600_octets_sent(call: &Up, vk2aaa: &RoseNeighbor) -> Vec<usize> {
 }
 
 fn message_per_packet_at_5050() -> rose::wire::FarEnds {
-    let address = urf::rose::Address::parse_str("5050000000").expect("an address");
+    let address = "5050000000".parse::<urf::rose::Address>().expect("an address");
     let options = BTreeSet::from([rose::wire::Workaround::MessagePerPacket]);
     rose::wire::FarEnds::from([(address.prefix(4), options)])
 }
@@ -587,7 +587,7 @@ fn a_configure_that_changes_more_of_the_rose_node_than_its_far_ends_ends_its_cal
     let (station, vk2aaa) = routed_to_vk2aaa(rose_node());
     let mut call = call_up(&station, &vk2aaa);
     let mut identity = rose_node_with(message_per_packet_at_5050());
-    let covered = urf::rose::Address::parse_str("3100123457").expect("an address");
+    let covered = "3100123457".parse::<urf::rose::Address>().expect("an address");
     identity.rose.as_mut().expect("a ROSE node").coverage.push(covered);
     station.stack.configure(None, identity).unwrap();
     let told = std::iter::from_fn(|| call.reader.try_recv().ok().flatten());
@@ -701,7 +701,7 @@ fn a_call_on_a_link_the_neighbor_placed_to_the_rose_nodes_address_is_taken() {
     let from_us = |packet| (id("NJ7P-9"), id("VK2AAA"), packet);
     assert_eq!(on_the_air.next_rose_sent(), from_us(confirmation));
 
-    let address = |digits| urf::rose::Address::parse_str(digits).expect("an address");
+    let address = |digits: &str| digits.parse::<urf::rose::Address>().expect("an address");
     let (_listener, calls) = switch.listeners().open(
         crate::listener::Kind::Rose,
         crate::listener::Address::Rose { address: address("3100123456"), ax25: None },

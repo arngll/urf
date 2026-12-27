@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn qst_is_the_station_qst_with_no_ssid() {
-        assert_eq!(Id::QST, Id::parse("QST").unwrap());
+        assert_eq!(Id::QST, "QST".parse::<Id>().unwrap());
         assert_eq!(Id::QST.to_string(), "QST");
     }
 
@@ -381,7 +381,7 @@ mod tests {
         #[test]
         fn station_serde_agrees_with_parsing(text in "[a-zA-Z0-9 -]{0,10}") {
             let decoded = serde_json::from_value::<Id>(serde_json::json!(&text)).map_err(|e| e.to_string());
-            let expected = Id::parse(&text).map_err(|e| e.to_string());
+            let expected = text.parse::<Id>().map_err(|e| e.to_string());
             proptest::prop_assert_eq!(&decoded, &expected);
             if let Ok(station) = decoded {
                 proptest::prop_assert_eq!(serde_json::to_value(station).unwrap(), serde_json::json!(station.to_string()));
@@ -391,55 +391,55 @@ mod tests {
 
     #[test]
     fn a_callsign_fills_the_column_it_is_written_in() {
-        assert_eq!(format!("{:<10}|", Callsign::new("N7LEM").unwrap()), "N7LEM     |");
+        assert_eq!(format!("{:<10}|", "N7LEM".parse::<Callsign>().unwrap()), "N7LEM     |");
     }
 
     // ── Callsign tests ──────────────────────────────────────────
 
     #[test]
     fn callsign_valid() {
-        let c = Callsign::new("vk2dot").unwrap();
+        let c = "vk2dot".parse::<Callsign>().unwrap();
         assert_eq!(c.as_str(), "VK2DOT");
     }
 
     #[test]
     fn callsign_short() {
-        let c = Callsign::new("W1").unwrap();
+        let c = "W1".parse::<Callsign>().unwrap();
         assert_eq!(c.as_str(), "W1");
     }
 
     #[test]
     fn callsign_reject_empty() {
-        assert!(matches!(Callsign::new(""), Err(Error::Empty)));
+        assert!(matches!("".parse::<Callsign>(), Err(Error::Empty)));
     }
 
     #[test]
     fn callsign_reject_too_long() {
-        assert!(matches!(Callsign::new("VK2DOTX"), Err(Error::TooLong(_))));
+        assert!(matches!("VK2DOTX".parse::<Callsign>(), Err(Error::TooLong(_))));
     }
 
     #[test]
     fn callsign_reject_invalid_char() {
-        assert!(matches!(Callsign::new("VK2.OT"), Err(Error::InvalidChar('.'))));
+        assert!(matches!("VK2.OT".parse::<Callsign>(), Err(Error::InvalidChar('.'))));
     }
 
     #[test]
     fn callsign_display() {
-        let c = Callsign::new("n7lem").unwrap();
+        let c = "n7lem".parse::<Callsign>().unwrap();
         assert_eq!(c.to_string(), "N7LEM");
     }
 
     #[test]
     fn callsign_deref() {
-        let c = Callsign::new("VK2DOT").unwrap();
+        let c = "VK2DOT".parse::<Callsign>().unwrap();
         let s: &str = &c;
         assert_eq!(s, "VK2DOT");
     }
 
     #[test]
     fn callsign_ord() {
-        let a = Callsign::new("A1B").unwrap();
-        let b = Callsign::new("Z9X").unwrap();
+        let a = "A1B".parse::<Callsign>().unwrap();
+        let b = "Z9X".parse::<Callsign>().unwrap();
         assert!(a < b);
     }
 
@@ -478,7 +478,7 @@ mod tests {
 
     #[test]
     fn id_parse_simple() {
-        let id = Id::parse("VK2DOT").unwrap();
+        let id = "VK2DOT".parse::<Id>().unwrap();
         assert_eq!(id.callsign(), "VK2DOT");
         assert_eq!(id.ssid(), Ssid::S0);
         assert_eq!(id.to_string(), "VK2DOT");
@@ -486,7 +486,7 @@ mod tests {
 
     #[test]
     fn id_parse_with_ssid() {
-        let id = Id::parse("VK2DOT-5").unwrap();
+        let id = "VK2DOT-5".parse::<Id>().unwrap();
         assert_eq!(id.callsign(), "VK2DOT");
         assert_eq!(id.ssid(), Ssid::S5);
         assert_eq!(id.to_string(), "VK2DOT-5");
@@ -494,79 +494,79 @@ mod tests {
 
     #[test]
     fn id_parse_ssid_15() {
-        let id = Id::parse("N0CALL-15").unwrap();
+        let id = "N0CALL-15".parse::<Id>().unwrap();
         assert_eq!(id.ssid(), Ssid::S15);
     }
 
     #[test]
     fn id_parse_ssid_0_omitted() {
-        let id = Id::parse("N0CALL-0").unwrap();
+        let id = "N0CALL-0".parse::<Id>().unwrap();
         assert_eq!(id.ssid(), Ssid::S0);
         assert_eq!(id.to_string(), "N0CALL");
     }
 
     #[test]
     fn id_parse_lowercase() {
-        let id = Id::parse("vk2dot-5").unwrap();
+        let id = "vk2dot-5".parse::<Id>().unwrap();
         assert_eq!(id.to_string(), "VK2DOT-5");
     }
 
     #[test]
     fn id_reject_empty() {
-        assert!(matches!(Id::parse(""), Err(Error::Empty)));
+        assert!(matches!("".parse::<Id>(), Err(Error::Empty)));
     }
 
     #[test]
     fn id_reject_too_long() {
-        assert!(matches!(Id::parse("VK2DOTX-1"), Err(Error::TooLong(_))));
+        assert!(matches!("VK2DOTX-1".parse::<Id>(), Err(Error::TooLong(_))));
     }
 
     #[test]
     fn id_reject_ssid_out_of_range() {
-        assert!(matches!(Id::parse("VK2DOT-16"), Err(Error::SsidOutOfRange(16))));
+        assert!(matches!("VK2DOT-16".parse::<Id>(), Err(Error::SsidOutOfRange(16))));
     }
 
     #[test]
     fn id_reject_invalid_char() {
-        assert!(matches!(Id::parse("VK2.OT"), Err(Error::InvalidChar('.'))));
+        assert!(matches!("VK2.OT".parse::<Id>(), Err(Error::InvalidChar('.'))));
     }
 
     #[test]
     fn id_eq_is_identity_only() {
-        let a = Id::parse("VK2DOT-5").unwrap();
-        let b = Id::parse("VK2DOT-5").unwrap();
+        let a = "VK2DOT-5".parse::<Id>().unwrap();
+        let b = "VK2DOT-5".parse::<Id>().unwrap();
         assert_eq!(a, b);
     }
 
     #[test]
     fn id_ne_on_ssid() {
-        let a = Id::parse("VK2DOT-5").unwrap();
-        let b = Id::parse("VK2DOT-6").unwrap();
+        let a = "VK2DOT-5".parse::<Id>().unwrap();
+        let b = "VK2DOT-6".parse::<Id>().unwrap();
         assert_ne!(a, b);
     }
 
     #[test]
     fn id_ne_on_callsign() {
-        let a = Id::parse("VK2DOT-5").unwrap();
-        let b = Id::parse("W1AW-5").unwrap();
+        let a = "VK2DOT-5".parse::<Id>().unwrap();
+        let b = "W1AW-5".parse::<Id>().unwrap();
         assert_ne!(a, b);
     }
 
     #[test]
-    fn id_try_from_str() {
-        let id: Id = "VK2DOT-5".try_into().unwrap();
+    fn id_from_str() {
+        let id: Id = "VK2DOT-5".parse().unwrap();
         assert_eq!(id.to_string(), "VK2DOT-5");
     }
 
     #[test]
     fn id_new_with_ssid() {
-        let id = Id::new(Callsign::new("VK2DOT").unwrap(), Ssid::S5);
+        let id = Id::new("VK2DOT".parse::<Callsign>().unwrap(), Ssid::S5);
         assert_eq!(id.to_string(), "VK2DOT-5");
     }
 
     #[test]
     fn id_serde_roundtrip() {
-        let id = Id::parse("VK2DOT-5").unwrap();
+        let id = "VK2DOT-5".parse::<Id>().unwrap();
         let json = serde_json::to_string(&id).unwrap();
         assert_eq!(json, "\"VK2DOT-5\"");
         let back: Id = serde_json::from_str(&json).unwrap();
@@ -575,14 +575,14 @@ mod tests {
 
     #[test]
     fn a_callsign_serializes_and_debugs_as_its_text() {
-        let call = Callsign::new("vk2dot").unwrap();
+        let call = "vk2dot".parse::<Callsign>().unwrap();
         assert_eq!(serde_json::to_string(&call).unwrap(), "\"VK2DOT\"");
         assert_eq!(format!("{call:?}"), "Callsign(\"VK2DOT\")");
     }
 
     #[test]
     fn a_callsign_equals_its_text_and_no_other() {
-        let call = Callsign::new("vk2dot").unwrap();
+        let call = "vk2dot".parse::<Callsign>().unwrap();
         assert!(call == *"VK2DOT");
         assert!(call != *"W1AW");
         assert!(call == "VK2DOT");
@@ -623,7 +623,7 @@ mod tests {
 
     #[test]
     fn id_serde_no_ssid() {
-        let id = Id::parse("W1AW").unwrap();
+        let id = "W1AW".parse::<Id>().unwrap();
         let json = serde_json::to_string(&id).unwrap();
         assert_eq!(json, "\"W1AW\"");
     }
@@ -649,7 +649,7 @@ mod tests {
         /// Strategy for valid station::Id values.
         fn id_strategy() -> impl Strategy<Value = Id> {
             (callsign_strategy(), ssid_strategy())
-                .prop_map(|(call, ssid)| Id::new(Callsign::new(&call).unwrap(), ssid))
+                .prop_map(|(call, ssid)| Id::new(call.parse::<Callsign>().unwrap(), ssid))
         }
 
         proptest! {
@@ -657,21 +657,21 @@ mod tests {
 
             #[test]
             fn callsign_roundtrip(s in callsign_strategy()) {
-                let cs = Callsign::new(&s).unwrap();
+                let cs = s.parse::<Callsign>().unwrap();
                 prop_assert_eq!(cs.as_str(), &s);
             }
 
             #[test]
             fn id_parse_display_roundtrip(id in id_strategy()) {
                 let s = id.to_string();
-                let parsed = Id::parse(&s).unwrap();
+                let parsed = s.parse::<Id>().unwrap();
                 prop_assert_eq!(parsed, id);
             }
 
             #[test]
             fn any_text_is_a_station_or_is_refused(text in any::<String>()) {
-                if let Ok(id) = Id::parse(&text) {
-                    prop_assert_eq!(Id::parse(&id.to_string()), Ok(id));
+                if let Ok(id) = text.parse::<Id>() {
+                    prop_assert_eq!(id.to_string().parse::<Id>(), Ok(id));
                 }
             }
 

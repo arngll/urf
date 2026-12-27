@@ -29,7 +29,7 @@ fn through_kz2x_7() -> Caller {
         local: id("KZ2X-3"),
         via: Digipeaters::new(vec![id("G4KLX")]).unwrap(),
         link: Link {
-            port: port::Name::parse("vhf").unwrap(),
+            port: "vhf".parse::<port::Name>().unwrap(),
             medium: Medium::Wire,
             bit_rate: 1200,
             largest_frame: 330,

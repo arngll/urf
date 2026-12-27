@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn a_host_goes_by_its_configured_name_or_else_its_callsign_in_lower_case() {
-        let station = station::Id::parse("KZ2X-7").unwrap();
+        let station = "KZ2X-7".parse::<station::Id>().unwrap();
         assert_eq!(Name::of_host(Some(&called("newington")), &station).to_string(), "newington");
         assert_eq!(Name::of_host(None, &station).to_string(), "kz2x");
     }

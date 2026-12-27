@@ -297,11 +297,11 @@ mod tests {
     use super::*;
 
     fn id(s: &str) -> station::Id {
-        station::Id::parse(s).unwrap()
+        s.parse().unwrap()
     }
 
     fn udp0() -> port::Name {
-        port::Name::parse("udp0").unwrap()
+        "udp0".parse().unwrap()
     }
 
     fn number() -> rose::Address {

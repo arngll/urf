@@ -98,7 +98,12 @@ fn beacon_carried() -> Vec<u8> {
 }
 
 fn observed(port: &str, how: How, frame: Monitored) -> Observed {
-    Observed { port: port::Name::parse(port).unwrap(), at: jiff::Timestamp::UNIX_EPOCH, how, frame }
+    Observed {
+        port: port.parse::<port::Name>().unwrap(),
+        at: jiff::Timestamp::UNIX_EPOCH,
+        how,
+        frame,
+    }
 }
 
 fn heard_on(port: &str) -> Observed {
@@ -127,7 +132,7 @@ fn sockaddr_ll_heard(index: [u8; 4], pkttype: u8) -> Vec<u8> {
 
 fn transmit(port: &str, written: i64) -> Decision {
     Decision::Transmit(Transmit {
-        port: port::Name::parse(port).unwrap(),
+        port: port.parse::<port::Name>().unwrap(),
         frame: beacon(),
         written,
     })

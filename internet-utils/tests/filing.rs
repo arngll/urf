@@ -13,11 +13,11 @@ use urf_mail::message::Type;
 use urf_mail::message::testing::{area, name};
 
 fn user(call: &str) -> Requester {
-    Requester::User(station::Callsign::new(call).unwrap())
+    Requester::User(call.parse::<station::Callsign>().unwrap())
 }
 
 fn node() -> station::Id {
-    station::Id::parse("N7LEM").unwrap()
+    "N7LEM".parse().unwrap()
 }
 
 fn dir(name: &str) -> Entry {

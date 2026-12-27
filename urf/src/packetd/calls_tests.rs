@@ -93,12 +93,12 @@ fn a_call_that_did_not_connect_says_why() {
 
 #[test]
 fn a_rose_circuit_whose_caller_gave_no_callsign_has_no_user() {
-    let at = |digits, ax25| {
-        let address = crate::rose::Address::parse_str(digits).unwrap();
+    let at = |digits: &str, ax25| {
+        let address = digits.parse::<crate::rose::Address>().unwrap();
         rose::wire::Party { address, ax25 }
     };
     let link = crate::packet::link::Link {
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         medium: crate::packet::link::Medium::Wire,
         bit_rate: 1200,
         largest_frame: 330,
@@ -122,7 +122,7 @@ fn a_rose_circuit_whose_caller_gave_no_callsign_has_no_user() {
 #[test]
 fn each_protocols_dial_names_the_source_of_the_call() {
     let (n7lem, w1aw) = (id("N7LEM"), id("W1AW"));
-    let vhf = port::Name::parse("vhf").unwrap();
+    let vhf = "vhf".parse::<port::Name>().unwrap();
     let ax25 = Called::Ax25 { port: Some(vhf.clone()), dst: w1aw, via: vec![id("RELAY")] };
     let Ok(Dial::Ax25 { from, dial }) = Dial::try_from(Endpoint { called: ax25, src: n7lem })
     else {
@@ -139,7 +139,7 @@ fn each_protocols_dial_names_the_source_of_the_call() {
     };
     assert_eq!((name, user), (w1aw, n7lem));
 
-    let number = crate::rose::Address::parse_str("2080175502").unwrap();
+    let number = "2080175502".parse::<crate::rose::Address>().unwrap();
     let rose = Called::Rose { dst: number, called: Some(w1aw) };
     let Ok(Dial::Rose { user, dial }) = Dial::try_from(Endpoint { called: rose, src: n7lem })
     else {

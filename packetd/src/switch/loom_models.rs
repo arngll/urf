@@ -11,7 +11,7 @@ use super::{Entry, Handle, InsertOutcome, LinkEntry, LinkKey};
 use crate::port;
 
 fn call(s: &str) -> station::Id {
-    station::Id::try_from(s).expect("a station")
+    s.parse().expect("a station")
 }
 
 fn switch(max_links: usize) -> Handle {

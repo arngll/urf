@@ -49,7 +49,7 @@ fn path() -> impl Strategy<Value = PathBuf> {
 }
 
 fn port_name() -> impl Strategy<Value = port::Name> {
-    "[A-Za-z0-9_-]{1,32}".prop_map(|text| port::Name::parse(&text).unwrap())
+    "[A-Za-z0-9_-]{1,32}".prop_map(|text| text.parse::<port::Name>().unwrap())
 }
 
 fn socket() -> impl Strategy<Value = SocketAddr> {
@@ -1039,9 +1039,9 @@ fn the_relays_stanza_is_its_block_with_its_address() {
 
 #[test]
 fn rfmsgsfwds_stanza_describes_one_partner_and_reads_back_the_same() {
-    let mut w1aw = cfg::ForwardRemoteConfig::new(station::Id::parse("W1AW").unwrap());
+    let mut w1aw = cfg::ForwardRemoteConfig::new("W1AW".parse::<station::Id>().unwrap());
     w1aw.connect_script = vec!["C W1AW".to_owned()];
-    let vk2dot = cfg::ForwardRemoteConfig::new(station::Id::parse("VK2DOT").unwrap());
+    let vk2dot = cfg::ForwardRemoteConfig::new("VK2DOT".parse::<station::Id>().unwrap());
     let mail =
         cfg::MailConfig { forward_remotes: vec![w1aw.clone(), vk2dot], ..Default::default() };
     let stanza = urf::service::stanza("rfmsgsfwd", &mail.rfmsgsfwd_stanza(&w1aw)).unwrap();
@@ -1067,7 +1067,7 @@ fn a_rose_nodes_far_ends_are_written_as_prefix_blocks_with_their_options_in_one_
     let address = |digits| urf::rose::Address::parse(digits).unwrap();
     let rose = identity::Rose {
         node: rose::wire::Node {
-            ax25: station::Id::parse("KZ2X").unwrap(),
+            ax25: "KZ2X".parse::<station::Id>().unwrap(),
             address: address("3100123456"),
             coverage: vec![],
             far_ends: rose::wire::FarEnds::from([
@@ -1098,7 +1098,7 @@ fn a_rose_nodes_far_ends_are_written_as_prefix_blocks_with_their_options_in_one_
 #[test]
 fn a_ports_neighbors_limit_and_options_are_written_in_one_order() {
     let neighbor = identity::PortNeighbor {
-        address: station::Id::parse("K2ABC-7").unwrap(),
+        address: "K2ABC-7".parse::<station::Id>().unwrap(),
         via: Path::DIRECT,
         mode: None,
         max_calls: MaxCalls::try_from(254).ok(),
@@ -1112,7 +1112,7 @@ fn a_ports_neighbors_limit_and_options_are_written_in_one_order() {
     };
     let port = identity::Port {
         identity: PortIdentity {
-            port: port::Name::parse("vhf").unwrap(),
+            port: "vhf".parse::<port::Name>().unwrap(),
             address: None,
             digipeat: Vec::new(),
         },
@@ -1169,7 +1169,7 @@ fn an_ssh_listeners_stanza_says_its_host_key_and_the_node_its_service_or_its_ope
     let node = listener::Serves::Destination(services::Destination::Node);
     let service = services::Destination::Service(services::Name::given("ssh"));
     let service = listener::Serves::Destination(service);
-    let operator = listener::Serves::Operator(station::Callsign::new("KZ2X").unwrap());
+    let operator = listener::Serves::Operator("KZ2X".parse::<station::Callsign>().unwrap());
     let stanza = |serves| listener::Ssh { host_key: host_key.clone(), serves }.stanza();
     assert_eq!(stanza(node), "ssh {\n    host_key \"/var/lib/urf/ssh_host_key\"\n    node\n}\n");
     assert_eq!(
@@ -1251,7 +1251,7 @@ proptest! {
         serves in prop_oneof![
             destination().prop_map(listener::Serves::Destination),
             "[A-Z]{1,2}[0-9][A-Z]{1,3}".prop_map(|callsign| {
-                listener::Serves::Operator(station::Callsign::new(&callsign).unwrap())
+                listener::Serves::Operator(callsign.parse::<station::Callsign>().unwrap())
             }),
         ],
     ) {

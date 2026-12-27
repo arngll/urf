@@ -178,7 +178,7 @@ fn a_message_is_in_the_one_status_it_shows() {
             .create_message(new(message::Type::Traffic, "W1AW", dst("N7LEM", ""), NOW), "")
             .unwrap();
     }
-    let partner = station::Id::try_from("W1AW").unwrap();
+    let partner = "W1AW".parse::<station::Id>().unwrap();
     for id in [2, 3, 4, 5] {
         store.mark_read(message::Id(id), NOW).unwrap();
     }

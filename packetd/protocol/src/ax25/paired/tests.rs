@@ -111,7 +111,7 @@ const LIFETIME: usize = 3;
 
 impl End {
     fn new(local: &str, remote: &str, station: Station) -> Self {
-        let id = |call: &str| station::Id::try_from(call).expect("a station");
+        let id = |call: &str| call.parse::<station::Id>().expect("a station");
         let mut ctx = LinkContext::new(
             id(local),
             id(remote),

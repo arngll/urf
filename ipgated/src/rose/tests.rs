@@ -18,11 +18,11 @@ use urf::station::wire::Identity;
 use super::*;
 
 fn here() -> Address {
-    Address::parse_str("2403110100").unwrap()
+    "2403110100".parse().unwrap()
 }
 
 fn there() -> Address {
-    Address::parse_str("2403110200").unwrap()
+    "2403110200".parse().unwrap()
 }
 
 fn ip_at(address: Address) -> Station {
@@ -31,7 +31,7 @@ fn ip_at(address: Address) -> Station {
 
 fn through() -> NeighborLinked {
     let link = Link {
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         medium: Medium::Wire,
         bit_rate: 1200,
         largest_frame: 256,

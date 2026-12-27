@@ -42,7 +42,7 @@ mod tests {
     fn operator(busy: Option<&str>) -> Operator {
         Operator {
             address: "127.0.0.1:9030".parse().unwrap(),
-            callsign: station::Callsign::new("KZ2X").unwrap(),
+            callsign: "KZ2X".parse::<station::Callsign>().unwrap(),
             slots: NonZeroUsize::MIN,
             busy: busy.map(str::to_owned),
             away: None,

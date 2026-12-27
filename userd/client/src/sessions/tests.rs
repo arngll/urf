@@ -13,7 +13,7 @@ use urf::transport::{Address, Protocol};
 const NOW: Timestamp = Timestamp::constant(1_760_000_000, 0);
 
 fn id(text: &str) -> station::Id {
-    station::Id::parse(text).unwrap()
+    text.parse().unwrap()
 }
 
 fn session() -> Session {
@@ -25,7 +25,7 @@ fn session() -> Session {
         pid: Some(4242),
         since: NOW,
         remote: Some(Address::Station(id("KZ2X-7"))),
-        port: Some(port::Name::parse("vhf0").unwrap()),
+        port: Some("vhf0".parse::<port::Name>().unwrap()),
         doing: Some("call".into()),
         placed: Some(Placed {
             protocol: Protocol::Netrom,
@@ -124,7 +124,7 @@ fn address() -> impl Strategy<Value = Address> {
 }
 
 fn port() -> impl Strategy<Value = Option<port::Name>> {
-    proptest::option::of("[a-z][a-z0-9]{0,7}".prop_map(|name| port::Name::parse(&name).unwrap()))
+    proptest::option::of("[a-z][a-z0-9]{0,7}".prop_map(|name| name.parse::<port::Name>().unwrap()))
 }
 
 fn since() -> impl Strategy<Value = Timestamp> {

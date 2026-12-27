@@ -661,7 +661,7 @@ fn pad_addressee(call: &str) -> String {
 #[cfg(test)]
 mod tests {
     fn port(name: &str) -> urf::port::Name {
-        urf::port::Name::parse(name).unwrap()
+        name.parse().unwrap()
     }
 
     fn text(octets: &[u8]) -> &str {

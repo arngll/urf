@@ -7,7 +7,7 @@ use super::*;
 use crate::tests::strategy;
 
 fn x121(digits: &str) -> Address {
-    Address::parse_str(digits).unwrap()
+    digits.parse().unwrap()
 }
 
 fn table(entries: &[(&str, u32, Workarounds)]) -> Table {

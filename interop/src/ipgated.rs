@@ -183,7 +183,7 @@ pub async fn routed(sessions: &Path, node: &str) {
 pub async fn node(sessions: &Path, port: &str, station: &str) -> Endpoint<Ax25> {
     let address = urf::dial::Address::Unix(sessions.to_path_buf());
     let handle = Handle::register(urf::dial::dial(&address).await.unwrap()).await.unwrap();
-    let name = ax25::wire::Name::new(id(station).into(), vec![port::Name::parse(port).unwrap()]);
+    let name = ax25::wire::Name::new(id(station).into(), vec![port.parse::<port::Name>().unwrap()]);
     handle.bind::<Ax25>(Bind { name, backlog: None, answer_time: None }).await.unwrap()
 }
 
@@ -205,7 +205,7 @@ impl Text {
     pub async fn call(sessions: &Path, port: &str, from: &str, to: &str) -> Self {
         let address = urf::dial::Address::Unix(sessions.to_path_buf());
         let handle = Handle::register(urf::dial::dial(&address).await.unwrap()).await.unwrap();
-        let port = port::Name::parse(port).unwrap();
+        let port = port.parse::<port::Name>().unwrap();
         let name = ax25::wire::Name::new(id(from).into(), vec![port.clone()]);
         let dial = ax25::wire::Dial {
             destination: id(to),

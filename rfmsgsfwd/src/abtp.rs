@@ -151,7 +151,7 @@ mod tests {
     }
 
     fn id(s: &str) -> station::Id {
-        station::Id::parse(s).unwrap()
+        s.parse().unwrap()
     }
 
     fn n7lem_with(password: &str) -> Caller {

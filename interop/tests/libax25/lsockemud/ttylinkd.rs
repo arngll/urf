@@ -60,7 +60,7 @@ fn ttylinkd_answers_a_netrom_caller_and_gives_up_after_a_minute_with_no_talk_dae
         let _far_node = Listener::netrom(&far.sessions.url(), "KZ2Y", None).await;
         support::learned(&far, "KZ2X-2").await;
         support::learned(&near.packetd, "KZ2Y").await;
-        let called = Called::Node(station::Id::try_from("KZ2X-2").unwrap());
+        let called = Called::Node("KZ2X-2".parse::<station::Id>().unwrap());
         told_nobody_answers(Caller::netrom(&far, "KZ2Y-5", called).await).await;
     });
     ax25d.stop();

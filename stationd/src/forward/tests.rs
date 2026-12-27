@@ -25,7 +25,7 @@ use super::schedule;
 const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
 fn id(text: &str) -> station::Id {
-    station::Id::parse(text).unwrap()
+    text.parse().unwrap()
 }
 
 type Calls = tokio::sync::mpsc::Receiver<(Endpoint, urf::circuit::Circuit)>;
@@ -141,7 +141,7 @@ async fn a_partners_hops_are_learned_from_the_route_table_once_a_session_has_end
             neighbor: w1aw,
             quality: Quality::MAX,
             word: Word::Inp3 { hops: 3, rtt: Duration::from_millis(400) },
-            port: urf::port::Name::parse("vhf0").unwrap(),
+            port: "vhf0".parse::<urf::port::Name>().unwrap(),
         }],
         neighbors: Vec::new(),
     };

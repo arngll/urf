@@ -150,7 +150,7 @@ fn expect_done(transition: &Transition, end: End) {
 }
 
 fn w1aw() -> ForwardRemoteConfig {
-    ForwardRemoteConfig::new(urf::station::Id::parse("W1AW").unwrap())
+    ForwardRemoteConfig::new("W1AW".parse::<urf::station::Id>().unwrap())
 }
 
 fn partner() -> ForwardRemoteConfig {
@@ -1819,7 +1819,7 @@ fn didadit_fallback_no_flag() {
 fn mbl_partner(ctrl_z: bool) -> ForwardRemoteConfig {
     ForwardRemoteConfig {
         forwarding: urf_config::Forwarding::Mbl { ctrl_z },
-        ..ForwardRemoteConfig::new(urf::station::Id::parse("W1AW").unwrap())
+        ..ForwardRemoteConfig::new("W1AW".parse::<urf::station::Id>().unwrap())
     }
 }
 

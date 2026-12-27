@@ -9,7 +9,7 @@ fn frame(n: usize) -> DecodedFrame {
         frame_type: "UI".to_owned(),
         body: n.to_string(),
         full_text: n.to_string(),
-        port: port::Name::parse("port1").expect("a port"),
+        port: "port1".parse::<port::Name>().expect("a port"),
         direction: Direction::Received,
     }
 }

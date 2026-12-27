@@ -8,7 +8,7 @@ fn ids(calls: &[&str]) -> Vec<station::Id> {
 }
 
 fn address(digits: &str) -> Address {
-    Address::parse_str(digits).expect("an address")
+    digits.parse().expect("an address")
 }
 
 const HOME: &str = "3100555001";

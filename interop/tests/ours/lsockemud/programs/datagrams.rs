@@ -19,7 +19,7 @@ fn address(callsign: &str, ssid: u32) -> v1::ax25::Address {
 
 fn heard(destination: &str, info: &'static [u8]) -> Received {
     Received {
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         at: jiff::Timestamp::UNIX_EPOCH,
         source: id("N0CALL"),
         destination: id(destination),

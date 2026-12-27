@@ -23,7 +23,7 @@ const RSDWNLNK_ALARM: Duration = Duration::from_secs(60);
 const LATE: Duration = Duration::from_secs(75);
 
 fn id(callsign: &str) -> station::Id {
-    station::Id::try_from(callsign).unwrap()
+    callsign.parse().unwrap()
 }
 
 fn unrepeated(callsign: &str) -> Hop {

@@ -246,7 +246,7 @@ mod tests {
     use crate::station;
 
     fn id(s: &str) -> station::Id {
-        station::Id::parse(s).unwrap()
+        s.parse().unwrap()
     }
 
     fn at(seconds: i64) -> Timestamp {
@@ -286,7 +286,7 @@ mod tests {
 
     fn on(port: &str, frame: Frame) -> Observed {
         Observed {
-            port: port::Name::parse(port).unwrap(),
+            port: port.parse::<port::Name>().unwrap(),
             at: at(45296),
             how: How::Received(None),
             frame: monitor::wire::Frame::Ax25(Seen { frame, modulus_known: true }),

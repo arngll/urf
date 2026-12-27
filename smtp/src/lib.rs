@@ -520,7 +520,7 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let (server, mut client) = tokio::io::duplex(4096);
-        let node_id = station::Id::parse("N7LEM").unwrap();
+        let node_id = "N7LEM".parse::<station::Id>().unwrap();
         let served = tokio::spawn(async move {
             serve(server, &ts.users.auth, &node_id, &ts.messagesd.messages, false).await.is_ok()
         });
@@ -951,11 +951,11 @@ mod tests {
     }
 
     fn sysop() -> station::Callsign {
-        station::Callsign::new("SYSOP").unwrap()
+        "SYSOP".parse().unwrap()
     }
 
     fn connected() -> Session {
-        let mut session = Session::new(station::Id::parse("N7LEM").unwrap(), false);
+        let mut session = Session::new("N7LEM".parse::<station::Id>().unwrap(), false);
         session.on_connect();
         session.process_line("EHLO test");
         session
@@ -975,14 +975,14 @@ mod tests {
 
     #[test]
     fn the_greeting_names_the_node() {
-        let mut session = Session::new(station::Id::parse("N7LEM").unwrap(), false);
+        let mut session = Session::new("N7LEM".parse::<station::Id>().unwrap(), false);
         assert_eq!(session.on_connect(), "220 N7LEM ubb SMTP Service Ready");
     }
 
     #[test]
     fn ehlo_gives_the_largest_size_and_offers_auth_login_in_any_case() {
         for hello in ["EHLO client.local", "ehlo client.local", "HELO client.local"] {
-            let mut session = Session::new(station::Id::parse("N7LEM").unwrap(), false);
+            let mut session = Session::new("N7LEM".parse::<station::Id>().unwrap(), false);
             session.on_connect();
             assert_eq!(
                 session.process_line(hello),
@@ -1186,7 +1186,7 @@ mod tests {
 
     #[test]
     fn a_recipient_is_read_as_linbpq_reads_it() {
-        let node = station::Id::parse("N7LEM").unwrap();
+        let node = "N7LEM".parse::<station::Id>().unwrap();
         let email = |text: &str| message::Destination::Email(text.parse().unwrap());
         let station = urf_mail::message::testing::station;
         assert_eq!(recipient("vk2dot@n7lem", &node, false), Ok(station("VK2DOT", "")));
@@ -1204,7 +1204,7 @@ mod tests {
 
     #[test]
     fn a_recipient_that_is_not_one_word_is_553() {
-        let node = station::Id::parse("N7LEM").unwrap();
+        let node = "N7LEM".parse::<station::Id>().unwrap();
         assert_eq!(
             recipient("all\rk 1@n7lem", &node, false),
             Err(r#"553 "all\rk 1@n7lem" is not an addressee"#.to_owned())
@@ -1218,7 +1218,7 @@ mod tests {
 
     #[test]
     fn a_bbs_named_by_this_stations_callsign_is_this_one_whatever_the_ssid() {
-        let node = station::Id::parse("N7LEM-1").unwrap();
+        let node = "N7LEM-1".parse::<station::Id>().unwrap();
         let station = urf_mail::message::testing::station;
         assert_eq!(recipient("vk2dot@n7lem", &node, false), Ok(station("VK2DOT", "")));
         assert_eq!(recipient("vk2dot@n7lem-1", &node, false), Ok(station("VK2DOT", "")));

@@ -16,7 +16,7 @@ const IL2P: Mode = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il
 const G3RUH: Mode = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Hdlc };
 
 fn name(text: &str) -> port::Name {
-    port::Name::parse(text).unwrap()
+    text.parse().unwrap()
 }
 
 fn path(hops: &[&str]) -> Path {

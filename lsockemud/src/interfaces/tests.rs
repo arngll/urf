@@ -32,14 +32,14 @@ fn an_interfaces_index_counts_from_0x41580000_in_the_order_configured() {
 fn an_ax25_interface_is_found_by_its_port() {
     let interfaces = interfaces();
     assert_eq!(
-        names(interfaces.by_port(&port::Name::parse("vhf").unwrap())),
+        names(interfaces.by_port(&"vhf".parse::<port::Name>().unwrap())),
         Some(("ax0", 0x4158_0000))
     );
     assert_eq!(
-        names(interfaces.by_port(&port::Name::parse("hf").unwrap())),
+        names(interfaces.by_port(&"hf".parse::<port::Name>().unwrap())),
         Some(("ax1", 0x4158_0003))
     );
-    assert_eq!(names(interfaces.by_port(&port::Name::parse("uhf").unwrap())), None);
+    assert_eq!(names(interfaces.by_port(&"uhf".parse::<port::Name>().unwrap())), None);
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn an_interface_is_found_by_its_name() {
     assert_eq!(names(interfaces.by_name("rose0")), Some(("rose0", 0x4158_0002)));
     assert_eq!(
         interfaces.by_name("ax0").map(|interface| &interface.addressing),
-        Some(&Addressing::Ax25 { port: port::Name::parse("vhf").unwrap(), id: id("KZ2X-1") })
+        Some(&Addressing::Ax25 { port: "vhf".parse::<port::Name>().unwrap(), id: id("KZ2X-1") })
     );
     assert_eq!(names(interfaces.by_name("ax2")), None);
     assert_eq!(names(interfaces.by_name("AX0")), None);
@@ -81,9 +81,9 @@ fn an_interface_is_found_by_its_address_within_its_family() {
         Some(("nr0", 0x4158_0001))
     );
     assert_eq!(names(interfaces.by_address(Address::Netrom(id("KZ2X-1")))), None);
-    let rose0 = rose::Address::parse_str("3100123456").unwrap();
+    let rose0 = "3100123456".parse::<rose::Address>().unwrap();
     assert_eq!(names(interfaces.by_address(Address::Rose(rose0))), Some(("rose0", 0x4158_0002)));
-    let elsewhere = rose::Address::parse_str("3100654321").unwrap();
+    let elsewhere = "3100654321".parse::<rose::Address>().unwrap();
     assert_eq!(names(interfaces.by_address(Address::Rose(elsewhere))), None);
 }
 
@@ -155,7 +155,7 @@ fn an_interface_is_down_while_packetd_is_out_of_reach() {
 #[test]
 fn an_ax25_interface_is_up_while_packetd_lists_its_port() {
     let interfaces = interfaces();
-    let listed = Ports::Listed(vec![port::Name::parse("vhf").unwrap(), port::Name::local()]);
+    let listed = Ports::Listed(vec!["vhf".parse::<port::Name>().unwrap(), port::Name::local()]);
     let states: Vec<(&str, State)> = interfaces
         .iter()
         .map(|interface| (interface.name.as_str(), interface.state(&listed)))
@@ -241,8 +241,8 @@ fn netrom_node(node: &str, addresses: &[&str]) -> netrom::wire::Node {
 fn rose_node(address: &str, coverage: &[&str]) -> rose::wire::Node {
     rose::wire::Node {
         ax25: id("KZ2X"),
-        address: rose::Address::parse_str(address).unwrap(),
-        coverage: coverage.iter().map(|&to| rose::Address::parse_str(to).unwrap()).collect(),
+        address: address.parse::<rose::Address>().unwrap(),
+        coverage: coverage.iter().map(|&to| to.parse::<rose::Address>().unwrap()).collect(),
         far_ends: Default::default(),
     }
 }

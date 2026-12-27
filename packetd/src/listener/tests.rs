@@ -340,7 +340,7 @@ fn rung<'a>(endpoints: &[(&'a str, &Arrivals)]) -> Vec<&'a str> {
 }
 
 fn x121(address: &str) -> rose::Address {
-    rose::Address::parse_str(address).unwrap()
+    address.parse().unwrap()
 }
 
 #[test]

@@ -612,7 +612,7 @@ mod tests {
 
     #[test]
     fn index_page_contains_counts() {
-        let html = page_index(&station::Id::parse("N7LEM-1").unwrap(), 42, 10, message::Id(1))
+        let html = page_index(&"N7LEM-1".parse::<station::Id>().unwrap(), 42, 10, message::Id(1))
             .into_string();
         assert!(html.contains("<tr><td>BBS Callsign</td><td>N7LEM-1</td></tr>"), "{html}");
         assert!(html.contains("<tr><td>Messages</td><td>42</td></tr>"), "{html}");

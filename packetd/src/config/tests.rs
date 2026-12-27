@@ -15,7 +15,7 @@ impl PortConfig {
             digipeat: Digipeat::On,
             digipeat_n_n: Vec::new(),
             digipeat_preempt: None,
-            name: port::Name::parse(name).unwrap(),
+            name: name.parse::<port::Name>().unwrap(),
             number: port::Num::new(1).unwrap(),
             modem: "tw".into(),
             channel: "ch".into(),

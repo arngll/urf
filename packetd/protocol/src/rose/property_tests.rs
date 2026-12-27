@@ -34,7 +34,7 @@ proptest! {
         fields in prop::collection::vec(
             prop_oneof![
                 any::<station::Id>(),
-                "[0-9]{1,6}".prop_map(|digits| urf::station::Id::try_from(digits.as_str())
+                "[0-9]{1,6}".prop_map(|digits| digits.parse::<urf::station::Id>()
                     .expect("digits are a callsign")),
             ],
             0..6,
@@ -48,12 +48,12 @@ proptest! {
 
     #[test]
     fn an_address_reads_back_as_it_displays(address in rose_address()) {
-        prop_assert_eq!(Address::parse_str(&address.digits()), Ok(address));
+        prop_assert_eq!(address.digits().parse::<Address>(), Ok(address));
     }
 
     #[test]
     fn any_text_is_an_address_or_is_refused_and_an_address_displays(text in ".{0,16}") {
-        if let Ok(address) = Address::parse_str(&text) {
+        if let Ok(address) = text.parse::<Address>() {
             let _ = format!("{address} {address:?}");
         }
     }

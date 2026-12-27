@@ -160,12 +160,12 @@ fn far_called(options: Vec<v1::rose::Option>) -> v1::rose::ConnectRequest {
 }
 
 fn station(digits: &str, call: &str) -> Station {
-    Station { address: Address::parse_str(digits).unwrap(), ax25: id(call) }
+    Station { address: digits.parse::<Address>().unwrap(), ax25: id(call) }
 }
 
 fn through() -> NeighborLinked {
     let link = Link {
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         medium: Medium::Wire,
         bit_rate: 1200,
         largest_frame: 330,
@@ -792,7 +792,7 @@ async fn a_call_that_gives_no_callsigns_is_accepted_with_the_null_callsign_in_bo
     let (lsockemud, recorder) = recorded().await;
     recorder.rose_circuits_as(Some(circuit()));
     let listener = lsockemud.listening_on_rose0_for_every_callsign().await;
-    let unnamed = |digits| Party { address: Address::parse_str(digits).unwrap(), ax25: None };
+    let unnamed = |digits: &str| Party { address: digits.parse::<Address>().unwrap(), ax25: None };
     let call = Caller { remote: unnamed("3100765432"), local: unnamed("3100123456"), ..caller() };
     recorder.rose_rings(0, call);
     let Message { data, attached } = accept(&listener).await;
@@ -994,7 +994,7 @@ async fn siocrsgl2call_gives_the_callsign_of_the_stations_rose_node_from_packetd
     let (lsockemud, recorder) = recorded().await;
     let node = Node {
         ax25: id("KZ2X"),
-        address: Address::parse_str("3100123456").unwrap(),
+        address: "3100123456".parse::<Address>().unwrap(),
         coverage: Vec::new(),
         far_ends: Default::default(),
     };
@@ -1012,7 +1012,7 @@ async fn siocrssl2call_succeeds_for_the_callsign_of_the_stations_rose_node_and_i
     let (lsockemud, recorder) = recorded().await;
     let node = Node {
         ax25: id("KZ2X"),
-        address: Address::parse_str("3100123456").unwrap(),
+        address: "3100123456".parse::<Address>().unwrap(),
         coverage: Vec::new(),
         far_ends: Default::default(),
     };
@@ -1070,10 +1070,10 @@ async fn proc_net_rose_is_served_while_packetd_is_out_of_reach() {
 
 fn rose_route(prefix: &str, digits: u32, neighbor: &str, on: &str) -> Route {
     Route {
-        prefix: Address::parse_str(prefix).unwrap(),
+        prefix: prefix.parse::<Address>().unwrap(),
         digits: Bounded::new(digits).unwrap(),
         neighbor: id(neighbor),
-        port: port::Name::parse(on).unwrap(),
+        port: on.parse::<port::Name>().unwrap(),
     }
 }
 
@@ -1092,7 +1092,7 @@ fn rose_routes() -> Routes {
 fn rose_neighbor_heard(address: &str, port: &str, via: &[&str]) -> NeighborStatus {
     NeighborStatus {
         neighbor: Neighbor {
-            port: port::Name::parse(port).unwrap(),
+            port: port.parse::<port::Name>().unwrap(),
             address: id(address),
             via: Digipeaters::new(via.iter().map(|hop| id(hop)).collect()).unwrap(),
             mode: None,
@@ -1202,9 +1202,9 @@ async fn proc_net_rose_routes_is_the_calls_packetd_switches_with_the_numbers_ros
     recorder.routes_as(rose_routes());
     let side = |neighbor: &str, lci: u16, address: &str, callsign: &str| SwitchedSide {
         neighbor: id(neighbor),
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         lci: Lci::try_from(lci).unwrap(),
-        station: Party { address: Address::parse_str(address).unwrap(), ax25: Some(id(callsign)) },
+        station: Party { address: address.parse::<Address>().unwrap(), ax25: Some(id(callsign)) },
     };
     recorder.switched_as(vec![SwitchedCall {
         calling: Some(side("N0CALL", 7, "2080123456", "N7LEM")),

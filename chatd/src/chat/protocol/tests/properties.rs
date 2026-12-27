@@ -18,7 +18,7 @@ fn frame() -> impl Strategy<Value = Frame> {
         (FrameType::PollResp, 1),
     ]);
     (kind, "[A-Z][A-Z0-9]{0,5}", 0u8..=15).prop_flat_map(|((frame_type, count), call, ssid)| {
-        let node = station::Id::parse(&format!("{call}-{ssid}")).unwrap();
+        let node = format!("{call}-{ssid}").parse::<station::Id>().unwrap();
         let trailing = if count == 1 { "[A-Z][A-Z0-9]{0,5}" } else { "[^\r]{0,128}" };
         (prop::collection::vec("[A-Za-z0-9]{1,10}", count - 1), trailing).prop_map(
             move |(mut fields, last)| {

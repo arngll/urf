@@ -163,7 +163,7 @@ fn selections() -> impl Strategy<Value = Selection> {
 
 fn partner() -> impl Strategy<Value = station::Id> {
     ("[KNW][0-9][A-Z]{1,3}", 0u8..16)
-        .prop_map(|(call, ssid)| station::Id::parse(&format!("{call}-{ssid}")).unwrap())
+        .prop_map(|(call, ssid)| format!("{call}-{ssid}").parse::<station::Id>().unwrap())
 }
 
 fn stats() -> impl Strategy<Value = PartnerStats> {
@@ -534,7 +534,7 @@ fn a_line_break_in_a_delivery_is_read_as_a_space() {
 #[test]
 fn an_outcome_reads_back_as_it_was() {
     let rtt = Duration::from_millis(1_250);
-    let w1aw = station::Id::parse("W1AW-1").unwrap();
+    let w1aw = "W1AW-1".parse::<station::Id>().unwrap();
     for sent in [Outcome::Delivered { rtt, bytes: 40 }, Outcome::Failed { rtt }] {
         let messages = [message::Id(7), message::Id(8)];
         let request = over_the_wire(&forward::session_ended(&w1aw, &messages, sent));

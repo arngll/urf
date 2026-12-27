@@ -148,7 +148,7 @@ mod tests {
     use super::*;
 
     fn test_id(call: &str) -> station::Id {
-        station::Id::parse(call).unwrap()
+        call.parse().unwrap()
     }
 
     #[test]

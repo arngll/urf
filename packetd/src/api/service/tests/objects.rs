@@ -476,7 +476,7 @@ async fn objects_covers_each_protocol_and_the_text_nobody_took() {
     station.configure(&client, further(&["KZ2X-7"]), None).await.unwrap();
     let netrom = station.bind_netrom(&client, "KZ2X-7", &[]).await.unwrap();
     let at =
-        rose::wire::Station { address: X121::parse_str("2043651002").unwrap(), ax25: id("KZ2X") };
+        rose::wire::Station { address: "2043651002".parse::<X121>().unwrap(), ax25: id("KZ2X") };
     let asked = Bind::<Rose> { name: rose::wire::Name::new(at), backlog: None, answer_time: None };
     let asked = v1::bind_request::Protocol::Rose(asked.into());
     let v1::bound::Protocol::Rose(rose) = station.bind(&client, asked).await.unwrap() else {
@@ -484,7 +484,7 @@ async fn objects_covers_each_protocol_and_the_text_nobody_took() {
     };
     let name = arngll::wire::Name {
         address: urf::arngll::Address::parse("KZ2X").unwrap(),
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         groups: vec![urf::arngll::Group::Ipv4([0, 0, 251])],
         protocols: None,
     };
@@ -534,7 +534,7 @@ async fn objects_lists_a_link_to_a_netrom_neighbor() {
     assert_eq!((call.t1_left.is_some(), call.t2_left, call.tries), (true, None, 1));
     let expected = ax25::wire::NeighborLink {
         neighbor: id("W1AW"),
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         local: id("NJ7P"),
         via: Via::DIRECT,
         effective: Some(ax25::wire::Effective {

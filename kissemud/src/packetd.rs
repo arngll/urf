@@ -240,16 +240,16 @@ mod tests {
 
     #[test]
     fn a_call_goes_by_the_path_typed_at_the_tncs_paclen() {
-        let path = Path::try_from("W1AW VIA N1CALL").unwrap();
-        let id = |call| station::Id::parse(call).unwrap();
-        let paclen = Paclen::try_from("128").unwrap();
+        let path = "W1AW VIA N1CALL".parse::<Path>().unwrap();
+        let id = |call: &str| call.parse::<station::Id>().unwrap();
+        let paclen = "128".parse::<Paclen>().unwrap();
         assert_eq!(
             asked("vhf", &path, Some(paclen)).unwrap(),
             ax25::wire::Dial {
                 destination: id("W1AW"),
                 ssid: None,
                 via: ax25::wire::Path::new(vec![id("N1CALL")]).unwrap(),
-                port: Some(port::Name::parse("vhf").unwrap()),
+                port: Some("vhf".parse::<port::Name>().unwrap()),
                 mode: None,
                 options: Settings::new(vec![ax25::wire::Setting::Paclen(
                     Bounded::new(128).unwrap()

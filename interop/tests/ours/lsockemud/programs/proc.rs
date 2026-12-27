@@ -34,7 +34,7 @@ const ROSE_HEADER: &str = "  | dest_addr  dest_call src_addr   src_call  dev   l
 fn neighbor(address: &str, port: &str, via: &[&str]) -> NeighborStatus {
     NeighborStatus {
         neighbor: Neighbor {
-            port: port::Name::parse(port).unwrap(),
+            port: port.parse::<port::Name>().unwrap(),
             address: id(address),
             via: Digipeaters::new(via.iter().map(|hop| id(hop)).collect()).unwrap(),
             mode: None,

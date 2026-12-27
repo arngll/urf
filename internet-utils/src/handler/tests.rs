@@ -29,7 +29,7 @@ const WITHIN: Duration = Duration::from_secs(20);
 fn given() -> Given {
     Given {
         protocol: Protocol::Finger,
-        station: station::Id::parse("N7LEM-1").unwrap(),
+        station: "N7LEM-1".parse::<station::Id>().unwrap(),
         remote: "192.0.2.7:4711".parse().unwrap(),
         local: "[2001:db8::1]:79".parse().unwrap(),
         config: "/etc/urf/station.kdl".into(),

@@ -69,7 +69,7 @@ mod tests {
     fn the_success_rate_is_the_share_of_attempts_that_succeeded() {
         let rate = |success_count, fail_count| {
             PartnerStats {
-                id: station::Id::parse("N0ARY").unwrap(),
+                id: "N0ARY".parse::<station::Id>().unwrap(),
                 avg_rtt: Duration::ZERO,
                 success_count,
                 fail_count,

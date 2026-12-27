@@ -45,7 +45,7 @@ fn lsockemud_refuses_a_netrom_interface_whose_address_the_station_is_not_configu
 fn lsockemud_refuses_a_rose_interface_whose_address_the_station_is_not_configured_with() {
     let node = rose::wire::Node {
         ax25: id("KZ2X"),
-        address: Address::parse_str("3100123400").unwrap(),
+        address: "3100123400".parse::<Address>().unwrap(),
         coverage: Vec::new(),
         far_ends: Default::default(),
     };

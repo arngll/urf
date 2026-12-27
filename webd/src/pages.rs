@@ -357,7 +357,7 @@ mod tests {
     use userd_client::sessions::Number;
 
     fn n7lem() -> urf::station::Id {
-        urf::station::Id::parse("N7LEM").unwrap()
+        "N7LEM".parse().unwrap()
     }
 
     fn test_alias() -> urf::netrom::Alias {
@@ -392,7 +392,7 @@ mod tests {
             status: String::new(),
             last_heard: 1_700_000_000,
             packet_count: 15,
-            last_port: Some(urf::port::Name::parse("udp0").unwrap()),
+            last_port: Some("udp0".parse::<urf::port::Name>().unwrap()),
             position_history: std::collections::VecDeque::default(),
         }
     }
@@ -435,7 +435,7 @@ mod tests {
     fn a_stream_row_names_the_caller_the_service_how_it_arrived_and_how_long_ago() {
         let session = Session {
             number: Number::new(3).unwrap(),
-            caller: Id::parse("W1AW").unwrap(),
+            caller: "W1AW".parse::<Id>().unwrap(),
             protocol: urf::transport::Protocol::Netrom,
             service: "bbs".into(),
             pid: Some(77),
@@ -579,7 +579,7 @@ mod tests {
     fn an_mheard_row_counts_the_frames_and_says_how_long_ago_and_via_whom() {
         let direct = Entry { count: 3, ..entry("W1AW", "vhf1") };
         let digipeated =
-            Entry { digis: vec![Id::parse("VK2RZB").unwrap()], ..entry("VK2RZA", "vhf0") };
+            Entry { digis: vec!["VK2RZB".parse::<Id>().unwrap()], ..entry("VK2RZA", "vhf0") };
         let entries = [direct, digipeated];
 
         let body = page_mheard(&id("N7LEM"), &entries, Timestamp::constant(1_700_003_725, 0))
@@ -653,7 +653,7 @@ mod tests {
             frame_type: "I".into(),
             body: String::new(),
             full_text: "W1AW>N7LEM [P/F]".into(),
-            port: urf::port::Name::parse("vhf0").unwrap(),
+            port: "vhf0".parse::<urf::port::Name>().unwrap(),
             direction: Direction::Received,
         };
         let body = page_monitor(&id("N7LEM"), &[frame]).into_string();
@@ -710,7 +710,7 @@ mod tests {
     fn the_users_page_lists_each_session_by_caller_protocol_service_and_process() {
         let session = Session {
             number: Number::new(1).unwrap(),
-            caller: Id::parse("VK2DOT-7").unwrap(),
+            caller: "VK2DOT-7".parse::<Id>().unwrap(),
             protocol: urf::transport::Protocol::Rose,
             service: "node".into(),
             pid: Some(4242),

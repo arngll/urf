@@ -34,7 +34,7 @@ fn heard(info: &[u8]) -> Event {
         info: Bytes::copy_from_slice(info),
     };
     let observed = Observed {
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         at: jiff::Timestamp::UNIX_EPOCH,
         how: How::Received(None),
         frame: Monitored::Ax25(Seen { frame, modulus_known: false }),

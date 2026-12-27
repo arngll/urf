@@ -101,7 +101,7 @@ fn each_kind_of_service_runs_ubbnode_in_its_mode_or_its_own_program_or_ttylink()
         ("N7LEM-13", "/usr/local/bin/dxc --radio as DXC, Tty, Cooked"),
         ("N7LEM-10", "ttylink"),
     ] {
-        let called = Address::Station(urf::station::Id::parse(called).unwrap());
+        let called = Address::Station(called.parse::<urf::station::Id>().unwrap());
         assert_eq!(described(&destinations.service_for(&called)), expected, "{called}");
     }
 }

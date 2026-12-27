@@ -48,7 +48,7 @@ fn written_out(result: i64) -> Reply {
 
 fn ui(source: &str, destination: &str, pid: u8, info: &[u8]) -> ax25::wire::Received {
     ax25::wire::Received {
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         at: jiff::Timestamp::UNIX_EPOCH,
         source: id(source),
         destination: id(destination),

@@ -17,11 +17,11 @@ fn link_queue() -> (backlog::Writer<Outbound>, Queue) {
 }
 
 fn at(call: &str, node: &str) -> (station::Id, station::Id) {
-    (station::Id::parse(call).unwrap(), station::Id::parse(node).unwrap())
+    (call.parse::<station::Id>().unwrap(), node.parse::<station::Id>().unwrap())
 }
 
 fn id(text: &str) -> station::Id {
-    station::Id::parse(text).unwrap()
+    text.parse().unwrap()
 }
 
 fn named(name: &str, qth: &str) -> Attributes {
@@ -41,15 +41,15 @@ fn general() -> Topic {
 }
 
 fn test_config() -> Config {
-    Config { node_id: station::Id::parse("N7LEM").unwrap(), alias: None, links: vec![] }
+    Config { node_id: "N7LEM".parse::<station::Id>().unwrap(), alias: None, links: vec![] }
 }
 
 fn test_config_with_link() -> Config {
     Config {
-        node_id: station::Id::parse("N7LEM").unwrap(),
+        node_id: "N7LEM".parse::<station::Id>().unwrap(),
         alias: None,
         links: vec![LinkCfg {
-            id: station::Id::parse("VK2DOT").unwrap(),
+            id: "VK2DOT".parse::<station::Id>().unwrap(),
             alias: Some(netrom::Alias::parse("RAZOR").unwrap()),
         }],
     }
@@ -524,10 +524,10 @@ fn link_disconnected_cleanup() {
     server.users.insert(
         user_key,
         User {
-            id: station::Id::parse("W1AW").unwrap(),
+            id: "W1AW".parse::<station::Id>().unwrap(),
             name: "Hiram".to_string(),
             qth: String::new(),
-            node: station::Id::parse("VK2DOT").unwrap(),
+            node: "VK2DOT".parse::<station::Id>().unwrap(),
             topic: Room::default(),
             via: Via::Link(LinkId(0)),
         },
@@ -819,7 +819,7 @@ fn timer_tick_does_not_connect() {
 fn every_configured_link_is_one_the_task_runs() {
     let server = Server::new(test_config_with_link());
     let links: Vec<_> = server.links().collect();
-    assert_eq!(links, vec![(LinkId(0), &station::Id::parse("VK2DOT").unwrap())]);
+    assert_eq!(links, vec![(LinkId(0), &"VK2DOT".parse::<station::Id>().unwrap())]);
 }
 
 #[test]

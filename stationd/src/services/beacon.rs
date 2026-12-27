@@ -109,7 +109,7 @@ mod tests {
     use urf::transport::Port;
 
     fn id(s: &str) -> station::Id {
-        station::Id::parse(s).unwrap()
+        s.parse().unwrap()
     }
 
     fn beacon(name: &str, ports: &[&str]) -> BeaconConfig {
@@ -118,7 +118,7 @@ mod tests {
             from: Some(id("KZ2X-1")),
             to: id("ID"),
             via: Vec::new(),
-            ports: ports.iter().map(|p| urf::port::Name::parse(p).unwrap()).collect(),
+            ports: ports.iter().map(|p| p.parse::<urf::port::Name>().unwrap()).collect(),
             every: std::time::Duration::from_secs(1800),
             text: "KZ2X-1/N".into(),
         }
@@ -127,7 +127,7 @@ mod tests {
     fn ports() -> BTreeMap<port::Num, urf::transport::Port> {
         let port = |num: u16, name: &str| {
             let num = port::Num::new(num).unwrap();
-            (num, urf::transport::Port { num, name: urf::port::Name::parse(name).unwrap() })
+            (num, urf::transport::Port { num, name: name.parse::<urf::port::Name>().unwrap() })
         };
         BTreeMap::from([port(1, "2m"), port(2, "aprs"), port(3, "LOCAL")])
     }
@@ -136,13 +136,13 @@ mod tests {
     fn a_beacon_goes_out_on_the_ports_it_names_that_packetd_offers_or_on_all_but_the_loopback() {
         let names = |wanted: &[&str]| {
             let wanted: Vec<port::Name> =
-                wanted.iter().map(|p| port::Name::parse(p).unwrap()).collect();
+                wanted.iter().map(|p| p.parse::<port::Name>().unwrap()).collect();
             urf::transport::sending_ports(&ports(), &wanted)
         };
-        assert_eq!(names(&["2m"]), vec![port::Name::parse("2m").unwrap()]);
+        assert_eq!(names(&["2m"]), vec!["2m".parse::<port::Name>().unwrap()]);
         assert_eq!(
             names(&[]),
-            vec![port::Name::parse("2m").unwrap(), port::Name::parse("aprs").unwrap()]
+            vec!["2m".parse::<port::Name>().unwrap(), "aprs".parse::<port::Name>().unwrap()]
         );
         assert_eq!(names(&["70cm"]), Vec::<port::Name>::new());
     }
@@ -162,7 +162,7 @@ mod tests {
         keep_warnings();
         let packet = Protocol::double(Scripted { ports: offered, ..Scripted::default() });
         let wanted: Vec<port::Name> =
-            wanted.iter().map(|p| port::Name::parse(p).unwrap()).collect();
+            wanted.iter().map(|p| p.parse::<port::Name>().unwrap()).collect();
         let ui = ui(&packet, what, &wanted);
         for port in ui.offered_ports() {
             ui.send_on(&port, Bytes::from("KZ2X-1/N")).await;
@@ -205,7 +205,7 @@ mod tests {
 
     #[tokio::test]
     async fn sending_says_whether_the_frame_was_sent() {
-        let two_meters = port::Name::parse("2m").unwrap();
+        let two_meters = "2m".parse::<port::Name>().unwrap();
         let taking =
             Protocol::double(Scripted { ui: Some(Box::new(|_| Ok(()))), ..Scripted::default() });
         let sent = ui(&taking, "beacon ID", &[]).send_on(&two_meters, Bytes::new()).await;
@@ -220,7 +220,7 @@ mod tests {
         keep_warnings();
         let packet = Protocol::none();
         let largest = ui(&packet, "beacon UNMEASURED", &[])
-            .largest_frame(&port::Name::parse("2m").unwrap())
+            .largest_frame(&"2m".parse::<port::Name>().unwrap())
             .await;
         assert_eq!(largest, None);
         assert_eq!(

@@ -129,7 +129,7 @@ fn session_of(caller: &str, proven: Proven) -> State {
 }
 
 fn session_over(protocol: Protocol, caller: &str, proven: Proven) -> State {
-    let id = urf::station::Id::parse(caller).unwrap();
+    let id = caller.parse::<urf::station::Id>().unwrap();
     State::new(id, proven, id, userd::test_util::sessions()).called_over(protocol)
 }
 
@@ -1072,7 +1072,7 @@ async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
 async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
     let session = urf_forward::session::LinePhase::AwaitingSid(
         urf_forward::session::AwaitingSid::new_outgoing(
-            &urf_config::ForwardRemoteConfig::new(urf::station::Id::parse("W1AW").unwrap()),
+            &urf_config::ForwardRemoteConfig::new("W1AW".parse::<urf::station::Id>().unwrap()),
             Vec::new(),
         ),
     );

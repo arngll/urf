@@ -230,7 +230,7 @@ mod tests {
     use crate::handle::{Command, Handle};
 
     fn id(text: &str) -> urf::station::Id {
-        urf::station::Id::parse(text).unwrap()
+        text.parse().unwrap()
     }
 
     #[test]
@@ -261,7 +261,7 @@ mod tests {
 
     #[test]
     fn the_task_watches_for_the_ui_frames_of_pid_f0_heard_on_its_ports() {
-        let ports = vec![port::Name::parse("vhf0").unwrap()];
+        let ports = vec!["vhf0".parse::<port::Name>().unwrap()];
         assert_eq!(
             super::watch(ports.clone()),
             Watch {
@@ -283,7 +283,7 @@ mod tests {
     fn a_frame_heard_through_a_digipeater_is_gated_with_its_star() {
         let config = aprsd::config::AprsConfig {
             id: "N0CALL-5".to_owned(),
-            ports: vec![urf::port::Name::parse("vhf0").unwrap()],
+            ports: vec!["vhf0".parse::<urf::port::Name>().unwrap()],
             ..Default::default()
         };
         let mut igate = aprsd::igate::Igate::new(config);
@@ -300,7 +300,7 @@ mod tests {
             info: b">on the air".to_vec().into(),
         };
         let heard = Observed {
-            port: port::Name::parse("vhf0").unwrap(),
+            port: "vhf0".parse::<port::Name>().unwrap(),
             at: jiff::Timestamp::UNIX_EPOCH,
             how: How::Received(None),
             frame: monitor::wire::Frame::Ax25(Seen { frame, modulus_known: false }),

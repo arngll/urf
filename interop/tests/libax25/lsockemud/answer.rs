@@ -38,7 +38,7 @@ fn a_program_that_listens_through_lsockemud_answers_a_call_the_far_station_place
         assert_eq!(listening, "listening\n");
 
         let mut caller = Caller::call(&far, "KZ2Y", "KZ2X-1").await;
-        assert_eq!(caller.called(), station::Id::try_from("KZ2X-1").unwrap());
+        assert_eq!(caller.called(), "KZ2X-1".parse::<station::Id>().unwrap());
         assert_eq!(caller.heard().await, &b"hello from the near station\r"[..]);
         caller.send(b"hello from the far station\r").await;
         assert_eq!(caller.closed().await, b"");

@@ -47,7 +47,7 @@ fn a_netrom_node_only_gains_addresses_when_it_loses_none_and_nothing_else_differ
 
 #[test]
 fn a_rose_nodes_addresses_are_its_own_and_those_it_covers() {
-    let address = |digits| Address::parse_str(digits).unwrap();
+    let address = |digits: &str| digits.parse::<Address>().unwrap();
     let node = RoseNode {
         ax25: id("N7LEM-1"),
         address: address("3100123456"),
@@ -121,7 +121,7 @@ fn every_port_answers_at_the_rose_nodes_link_address_beside_its_own() {
     let identity = Identity {
         rose: Some(RoseNode {
             ax25: id("KZ2X-9"),
-            address: Address::parse_str("3100123456").unwrap(),
+            address: "3100123456".parse::<Address>().unwrap(),
             coverage: vec![],
             far_ends: FarEnds::new(),
         }),
@@ -156,7 +156,7 @@ fn at(call: &str) -> Via<port::Num> {
 
 fn rose(neighbor: &str) -> RoseRoute {
     RoseRoute {
-        prefix: Address::parse_str("3100000000").unwrap(),
+        prefix: "3100000000".parse::<Address>().unwrap(),
         digits: urf::packet::wire::Bounded::new(4).unwrap(),
         neighbor: id(neighbor),
         port: port::num(1),
@@ -216,7 +216,7 @@ fn rose_routes_keep_the_order_they_were_added_in() {
 fn rose_routes_that_differ_only_past_the_mask_are_one() {
     let mut routes = with_neighbors(&["K2ABC-7"]);
     let past_the_mask =
-        RoseRoute { prefix: Address::parse_str("3100999999").unwrap(), ..rose("K2ABC-7") };
+        RoseRoute { prefix: "3100999999".parse::<Address>().unwrap(), ..rose("K2ABC-7") };
     routes.add_rose(rose("K2ABC-7")).unwrap();
     routes.add_rose(past_the_mask.clone()).unwrap();
     assert_eq!(routes.rose(), &[rose("K2ABC-7")]);

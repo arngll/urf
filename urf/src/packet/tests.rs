@@ -96,7 +96,7 @@ mod recording {
         let (double, recorder) = Double::recording();
         let client = client(double).await;
         let sent = ax25::wire::Send {
-            port: port::Name::parse("vhf").unwrap(),
+            port: "vhf".parse::<port::Name>().unwrap(),
             source: id("KZ2X-7"),
             destination: id("QST"),
             via: Via::DIRECT,
@@ -162,7 +162,10 @@ async fn a_client_attaches_to_a_packetd_that_starts_after_it() {
     serve_on(Double::default(), reserved.listen(16).unwrap());
     let client = tokio::time::timeout(Duration::from_secs(10), attaching).await.unwrap().unwrap();
     let ports = client.ports().await.unwrap().into_iter().map(|port| port.name);
-    assert_eq!(ports.collect::<Vec<_>>(), [port::Name::parse("vhf").unwrap(), port::Name::local()]);
+    assert_eq!(
+        ports.collect::<Vec<_>>(),
+        ["vhf".parse::<port::Name>().unwrap(), port::Name::local()]
+    );
 }
 
 #[cfg(feature = "full")]
@@ -208,7 +211,7 @@ mod calling {
     }
 
     fn vhf() -> port::Name {
-        port::Name::parse("vhf").unwrap()
+        "vhf".parse().unwrap()
     }
 
     fn ip() -> Settings<ax25::wire::Setting> {
@@ -820,7 +823,7 @@ mod rose_calls {
     }
 
     fn at(digits: &str) -> Station {
-        Station { address: Address::parse_str(digits).unwrap(), ax25: id("IP") }
+        Station { address: digits.parse::<Address>().unwrap(), ax25: id("IP") }
     }
 
     pub(super) fn identity() -> Identity {
@@ -867,7 +870,7 @@ mod rose_calls {
         let client = client(double).await;
         let endpoint = bound(&recorder, &client).await;
         let dial = rose::wire::Dial {
-            destination: Address::parse_str("2403110200").unwrap(),
+            destination: "2403110200".parse::<Address>().unwrap(),
             called: Some(id("IP")),
             via: Digipeaters::DIRECT,
             options: Settings::default(),
@@ -913,7 +916,7 @@ mod rose_calls {
 
     fn dial() -> rose::wire::Dial {
         rose::wire::Dial {
-            destination: Address::parse_str("2403110200").unwrap(),
+            destination: "2403110200".parse::<Address>().unwrap(),
             called: Some(id("IP")),
             via: Digipeaters::DIRECT,
             options: Settings::default(),
@@ -1060,7 +1063,7 @@ mod rose_calls {
         let (double, recorder) = Double::recording();
         let node = Node {
             ax25: id("KZ2X-1"),
-            address: Address::parse_str("3100123456").unwrap(),
+            address: "3100123456".parse::<Address>().unwrap(),
             coverage: Vec::new(),
             far_ends: Default::default(),
         };
@@ -1109,7 +1112,7 @@ mod arngll_packets {
     }
 
     fn uhf() -> port::Name {
-        port::Name::parse("uhf").unwrap()
+        "uhf".parse().unwrap()
     }
 
     fn ham(text: &str) -> Address {
@@ -1261,7 +1264,7 @@ mod monitoring {
     }
 
     fn vhf() -> port::Name {
-        port::Name::parse("vhf").unwrap()
+        "vhf".parse().unwrap()
     }
 
     fn frames_on_vhf() -> Watch {
@@ -1373,7 +1376,7 @@ mod tables {
     }
 
     fn vhf() -> port::Name {
-        port::Name::parse("vhf").unwrap()
+        "vhf".parse().unwrap()
     }
 
     #[tokio::test]

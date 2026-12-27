@@ -15,12 +15,12 @@ fn quality(worth: u8) -> Quality {
 }
 
 fn vhf_name() -> port::Name {
-    port::Name::parse("vhf").unwrap()
+    "vhf".parse().unwrap()
 }
 
 fn rose_route(prefix: &str, digits: u32, neighbor: &str) -> rose::wire::Route {
     rose::wire::Route {
-        prefix: X121::parse_str(prefix).unwrap(),
+        prefix: prefix.parse::<X121>().unwrap(),
         digits: Bounded::new(digits).unwrap(),
         neighbor: id(neighbor),
         port: vhf_name(),
@@ -117,7 +117,7 @@ async fn a_route_names_a_port_there_is_and_a_protocol_the_station_does() {
         assert_eq!(reason(&refused), ErrorReason::ProtocolNotOffered);
     }
     let mut on_hf = route.clone();
-    on_hf.port = port::Name::parse("hf").unwrap();
+    on_hf.port = "hf".parse::<port::Name>().unwrap();
     let refused = station.adds_route(&client, &on_hf).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::NoSuchPort);
     assert_eq!(refused.message(), "rose.port: there is no port hf");
@@ -195,7 +195,7 @@ async fn each_bound_name_has_a_loopback_route_until_it_is_closed() {
     let bound = station.bind_ax25(&client, asked).await.unwrap();
     station.bind_netrom(&client, "KZ2X-8", &["CHAT"]).await.unwrap();
     let at =
-        rose::wire::Station { address: X121::parse_str("2043651001").unwrap(), ax25: id("KZ2X") };
+        rose::wire::Station { address: "2043651001".parse::<X121>().unwrap(), ax25: id("KZ2X") };
     let asked = Bind::<Rose> { name: rose::wire::Name::new(at), backlog: None, answer_time: None };
     station.bind(&client, v1::bind_request::Protocol::Rose(asked.into())).await.unwrap();
 

@@ -46,7 +46,7 @@ fn delivery(subject: &str, body: &str) -> Delivery {
 }
 
 fn partner(call: &str) -> station::Id {
-    station::Id::parse(call).unwrap()
+    call.parse().unwrap()
 }
 
 fn ids(entries: &[message::Entry]) -> Vec<u32> {

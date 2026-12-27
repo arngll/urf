@@ -20,7 +20,7 @@ fn when() -> impl Strategy<Value = Timestamp> {
 }
 
 fn call() -> impl Strategy<Value = Callsign> {
-    "[KNW][0-9][A-Z]{1,3}".prop_map(|call| Callsign::new(&call).unwrap())
+    "[KNW][0-9][A-Z]{1,3}".prop_map(|call| call.parse::<Callsign>().unwrap())
 }
 
 fn kinds() -> impl Strategy<Value = Kind> {

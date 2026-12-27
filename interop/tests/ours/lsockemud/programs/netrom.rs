@@ -26,7 +26,7 @@ const CALLER: &str = "  length: 72\n\
 
 fn through() -> NeighborLinked {
     let link = Link {
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         medium: Medium::Wire,
         bit_rate: 1200,
         largest_frame: 330,

@@ -522,7 +522,7 @@ mod tests {
     }
 
     fn connected() -> Session {
-        let session = Session::new(station::Id::parse("N7LEM").unwrap());
+        let session = Session::new("N7LEM".parse::<station::Id>().unwrap());
         session.on_connect();
         session
     }
@@ -543,7 +543,7 @@ mod tests {
 
     #[test]
     fn the_greeting_names_the_node() {
-        let session = Session::new(station::Id::parse("N7LEM").unwrap());
+        let session = Session::new("N7LEM".parse::<station::Id>().unwrap());
         assert_eq!(session.on_connect(), "+OK N7LEM ubb POP3 server ready");
     }
 

@@ -172,7 +172,7 @@ fn arrival(caller: &str, called: Address) -> Arrival {
 }
 
 async fn bar(users: &userd_client::Client, callsign: &str) {
-    let operator = station::Callsign::new(callsign).unwrap();
+    let operator = callsign.parse::<station::Callsign>().unwrap();
     users.auth.set_flags(&operator, userd_client::auth::Flags::DISABLED).await.unwrap();
 }
 
@@ -300,7 +300,7 @@ async fn a_call_for_ubbnode_is_handed_to_it_unanswered_and_listed_until_it_exits
     let session = &listed[0];
     assert_eq!(
         (session.caller, session.protocol, session.service.as_str(), &session.port),
-        (id("W1AW-5"), Protocol::Ax25, "node", &Some(urf::port::Name::parse("vhf").unwrap()))
+        (id("W1AW-5"), Protocol::Ax25, "node", &Some("vhf".parse::<urf::port::Name>().unwrap()))
     );
     assert_eq!(session.remote, Some(Address::Station(id("W1AW-5"))));
 
@@ -446,7 +446,7 @@ fn ringing(caller: &str, called: &str) -> (Circuit, Box<Rung>) {
         user: None,
         protocol: Protocol::Ax25,
         link: urf::session::Link {
-            port: urf::port::Name::parse("vhf").unwrap(),
+            port: "vhf".parse::<urf::port::Name>().unwrap(),
             local: id(called),
             remote: id(caller),
         },

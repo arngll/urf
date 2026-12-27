@@ -114,7 +114,7 @@ fn node_called(user: &str, options: Vec<v1::netrom::Option>) -> v1::netrom::Conn
 
 fn through() -> NeighborLinked {
     let link = Link {
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         medium: Medium::Wire,
         bit_rate: 1200,
         largest_frame: 330,
@@ -632,14 +632,15 @@ async fn with_a_backlog_of_1_and_two_calls_waiting_a_third_is_refused_until_one_
 }
 
 fn routes() -> Routes {
-    let route = |station, aliases: &[&str], neighbor, port, quality, obsolescence| Destination {
-        station: id(station),
-        aliases: aliases.iter().map(|alias| Alias::new(alias).unwrap()).collect(),
-        neighbor: id(neighbor),
-        quality: Quality::new(quality).unwrap(),
-        word: Word::Netrom { obsolescence: Obsolescence::count(obsolescence).unwrap() },
-        port: port::Name::parse(port).unwrap(),
-    };
+    let route =
+        |station, aliases: &[&str], neighbor, port: &str, quality, obsolescence| Destination {
+            station: id(station),
+            aliases: aliases.iter().map(|alias| Alias::new(alias).unwrap()).collect(),
+            neighbor: id(neighbor),
+            quality: Quality::new(quality).unwrap(),
+            word: Word::Netrom { obsolescence: Obsolescence::count(obsolescence).unwrap() },
+            port: port.parse::<port::Name>().unwrap(),
+        };
     Routes {
         destinations: vec![
             route("KZ2Y", &["KZYNOD"], "KZ2Y", "vhf", 192, 5),
@@ -653,7 +654,7 @@ fn routes() -> Routes {
 fn neighbor_heard(address: &str, port: &str, quality: Option<u8>) -> NeighborStatus {
     NeighborStatus {
         neighbor: Neighbor {
-            port: port::Name::parse(port).unwrap(),
+            port: port.parse::<port::Name>().unwrap(),
             address: id(address),
             via: Digipeaters::DIRECT,
             mode: None,

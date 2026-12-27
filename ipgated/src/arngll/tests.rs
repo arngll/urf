@@ -17,7 +17,7 @@ use super::*;
 use crate::config;
 
 fn uhf() -> port::Name {
-    port::Name::parse("uhf").unwrap()
+    "uhf".parse().unwrap()
 }
 
 fn ham(text: &str) -> Address {

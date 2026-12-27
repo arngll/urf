@@ -67,7 +67,7 @@ fn commanded_router_with(
     let mut routes: Vec<StaticRoute> = ["VK2AAA", "VK2BBB", "VK2CCC", "VK2DDD"]
         .into_iter()
         .map(|call| StaticRoute {
-            neighbor: station::Id::try_from(call).expect("a station"),
+            neighbor: call.parse::<station::Id>().expect("a station"),
             port: small,
             quality: Some(Quality::new(200).expect("a quality")),
             inp3: false,
@@ -157,7 +157,7 @@ fn a_destination_with_a_circuit_up_is_not_evicted_from_a_full_table() {
     // Four locked neighbors and room for two more: a better node
     // heard must push one out, and it is not the one in use.
     let (mut router, small, _large, _frames) = test_router_holding(6);
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let via = Via { id: call("VK2AAA"), port: small };
     let policy = PortPolicy { quality: Quality::new(200).expect("a quality"), normalize: false };
     let heard = |router: &mut Router, entries: &[(&str, u8)]| {
@@ -297,7 +297,7 @@ fn a_call_tells_its_session_each_attempt_the_first_neighbors_link_and_what_was_e
 #[test]
 fn a_session_that_lets_go_of_its_circuit_brings_it_down() {
     let (mut router, small, _large, _frames) = test_router();
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let via = Via { id: call("VK2AAA"), port: small };
     let policy = PortPolicy { quality: Quality::new(200).expect("a quality"), normalize: false };
     let nodes = Nodes {
@@ -340,7 +340,7 @@ fn a_session_that_lets_go_of_its_circuit_brings_it_down() {
 /// asked the table for a hop, and a local callsign has none.
 #[test]
 fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let (mut router, _small, _large, _frames) = test_router();
     router.table.addresses_are([call("NJ7P-2")].into());
     // A service of ours, advertised as this node answers for it.
@@ -389,7 +389,7 @@ fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
 /// A service that answers on no advertised alias is still ours.
 #[test]
 fn a_circuit_to_a_service_we_answer_for_but_do_not_advertise_is_served_here() {
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let (mut router, _small, _large, _frames) = test_router();
     router.table.addresses_are([call("NJ7P-4")].into());
     assert_eq!(router.table.advertised_here(Alias::new("CHAT").unwrap()), None);
@@ -475,7 +475,7 @@ fn a_broadcast_is_framed_at_the_smaller_of_the_ports_room_and_netroms() {
 /// answers at the node's NET/ROM callsign, the node says nothing.
 #[test]
 fn a_node_nothing_answers_at_sends_no_nodes() {
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let (mut router, _small, _large, frames) = test_router();
     router.broadcast();
     assert_eq!(frames.try_iter().count(), 0, "nothing listens at NJ7P-1");
@@ -670,7 +670,7 @@ fn a_neighbor_is_held_what_its_link_has_no_room_for_up_to_the_queue() {
 #[test]
 fn a_frame_for_no_circuit_is_answered_with_a_reset() {
     let (mut router, small, _large, _frames) = test_router();
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let via = Via { id: call("VK2AAA"), port: small };
     let (attachment, session) = session::attach();
     router.links.adopt(link_to(via), session);
@@ -696,7 +696,7 @@ fn a_frame_for_no_circuit_is_answered_with_a_reset() {
 #[test]
 fn a_transit_frame_goes_on_as_it_came_whatever_its_transport_says() {
     let (mut router, small, _large, _frames) = test_router();
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let to = |neighbor: &str| Via { id: call(neighbor), port: small };
     let nodes = Nodes {
         alias: Alias::BLANK,
@@ -777,7 +777,7 @@ fn hold_every_circuit_name(router: &mut Router, node: station::Id) {
 #[test]
 fn with_every_circuit_name_held_a_circuit_is_not_placed_and_a_request_is_refused() {
     let (mut router, small, _large, _frames) = test_router();
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let via = Via { id: call("VK2AAA"), port: small };
     hold_every_circuit_name(&mut router, call("VK2AAA"));
     let (session, _caller) = session::attach();
@@ -974,7 +974,7 @@ fn an_inp3_neighbor_on_a_port_that_broadcasts_its_own_is_told_no_learned_route()
 
 #[test]
 fn a_neighbor_measured_before_the_node_answers_is_told_the_node_once_it_does() {
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let large = port::Num::new(2).expect("a port");
     let via = Via { id: call("VK2EEE"), port: large };
     let (mut router, _small, _large, _frames) = test_router_with(|config, routes| {
@@ -1086,7 +1086,7 @@ type OverPorts = fn(
 ) -> (switch::Handle, crossbeam_channel::Receiver<switch::Command>);
 
 fn node_with_route_over(over: OverPorts, node: &str, route: StaticRoute) -> Inp3Node {
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let port = port::Num::new(2).expect("a port");
     let (tx, _rx) = crossbeam_channel::unbounded();
     let mac = std::sync::Arc::new(port::Mac::for_tests("uhf", call(node), tx));
@@ -1169,7 +1169,7 @@ impl Inp3Node {
 
     fn inp3_hop(&self, node: &str) -> bool {
         matches!(
-            self.router.table.hop(station::Id::try_from(node).expect("a station")),
+            self.router.table.hop(node.parse::<station::Id>().expect("a station")),
             Some(Hop::Inp3(_))
         )
     }
@@ -1457,7 +1457,7 @@ fn a_neighbor_made_an_inp3_one_as_its_quiet_link_ends_is_called_30_s_later() {
 #[test]
 fn a_circuit_asked_for_where_nobody_listens_yet_is_not_answered_until_asked_for_again() {
     let (mut router, small, _large, _frames) = test_router();
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let bound = router.switch.listeners().bind(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call("NJ7P-1")),
@@ -1528,7 +1528,7 @@ fn the_addresses_the_router_starts_with_are_the_stations_own() {
 #[tokio::test]
 async fn a_node_that_disconnects_a_circuit_held_abandons_it() {
     let (mut router, small, _large, _frames) = test_router();
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let (_listener, calls) = router.switch.listeners().open(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call("NJ7P-2")),
@@ -1726,7 +1726,7 @@ async fn a_connect_request_from_another_user_takes_the_place_of_one_not_answered
 #[test]
 fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
     let (mut router, small, _large, _frames) = test_router();
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let (_listener, calls) = router.switch.listeners().open(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call("NJ7P-2")),
@@ -2537,7 +2537,7 @@ fn a_link_to_a_neighbor_a_route_names_is_kept_however_quiet_it_is() {
 }
 
 fn datagram_from_vk2aaa(family: urf::netrom::codec::header::Family, info: &[u8]) -> Frame {
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     Frame::new(
         NetworkHeader::new(call("VK2AAA").into(), call("NJ7P-1").into(), 7),
         &TransportHeader::datagram(family, 0, 0),
@@ -2546,7 +2546,7 @@ fn datagram_from_vk2aaa(family: urf::netrom::codec::header::Family, info: &[u8])
 }
 
 fn datagrams_at_the_node(router: &Router) -> crate::listener::Arrivals {
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let takes = crate::listener::Takes::Families([urf::netrom::wire::ClientFamily::IP].into());
     router
         .switch
@@ -2563,7 +2563,7 @@ fn datagrams_at_the_node(router: &Router) -> crate::listener::Arrivals {
 #[test]
 fn a_datagram_for_this_node_goes_to_the_endpoint_that_lists_its_family() {
     let (mut router, small, _large, _frames) = test_router();
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let datagrams = datagrams_at_the_node(&router);
     let via = Via { id: call("VK2AAA"), port: small };
     router.on_local(via, &datagram_from_vk2aaa(urf::netrom::codec::header::Family::IP, b"ip"));
@@ -2577,7 +2577,7 @@ fn a_datagram_for_this_node_goes_to_the_endpoint_that_lists_its_family() {
 #[test]
 fn a_datagram_whose_family_nobody_lists_is_dropped_and_no_reset_is_sent() {
     let (mut router, small, _large, _frames) = test_router();
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let datagrams = datagrams_at_the_node(&router);
     let via = Via { id: call("VK2AAA"), port: small };
     let (attachment, session) = session::attach();
@@ -2591,7 +2591,7 @@ fn a_datagram_whose_family_nobody_lists_is_dropped_and_no_reset_is_sent() {
 #[test]
 fn a_datagram_from_a_node_with_a_circuit_up_leaves_the_circuit_alone() {
     let (mut router, small, _large, _frames) = test_router();
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let (_listener, calls) = router.switch.listeners().open(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call("NJ7P-1")),
@@ -2633,7 +2633,7 @@ fn a_datagram_from_a_node_with_a_circuit_up_leaves_the_circuit_alone() {
 #[test]
 fn a_connect_request_to_the_node_never_rings_a_datagram_endpoint() {
     let (mut router, small, _large, _frames) = test_router();
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let datagrams = datagrams_at_the_node(&router);
     let (attachment, session) = session::attach();
     let via = Via { id: call("VK2AAA"), port: small };
@@ -2661,7 +2661,7 @@ fn a_connect_request_to_the_node_never_rings_a_datagram_endpoint() {
 #[test]
 fn a_datagram_is_sent_toward_its_node_by_the_route_there_is() {
     let (mut router, small, _large, _frames) = test_router();
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let (attachment, session) = session::attach();
     router.links.adopt(link_to(Via { id: call("VK2AAA"), port: small }), session);
     let ip = urf::netrom::wire::ClientFamily::IP;
@@ -2679,7 +2679,7 @@ fn a_datagram_is_sent_toward_its_node_by_the_route_there_is() {
 #[test]
 fn a_datagram_to_a_node_with_no_route_is_refused() {
     let (mut router, small, _large, _frames) = test_router();
-    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let (attachment, session) = session::attach();
     router.links.adopt(link_to(Via { id: call("VK2AAA"), port: small }), session);
     let ip = urf::netrom::wire::ClientFamily::IP;

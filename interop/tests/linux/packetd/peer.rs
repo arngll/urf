@@ -34,8 +34,8 @@ pub struct Peer {
 
 impl Peer {
     pub async fn attach(modem: &Address, channel: &str, local: &str, remote: &str) -> Self {
-        let local = station::Id::try_from(local).unwrap();
-        let remote = station::Id::try_from(remote).unwrap();
+        let local = local.parse::<station::Id>().unwrap();
+        let remote = remote.parse::<station::Id>().unwrap();
         let mut client = ModemClient::connect(modem.url()).await.expect("the modem answers");
         let mut received =
             client.receive_frames(ReceiveRequest {}).await.expect("frames").into_inner();

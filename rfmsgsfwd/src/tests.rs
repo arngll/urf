@@ -9,13 +9,13 @@ use super::given::Given;
 use super::*;
 
 fn id(text: &str) -> station::Id {
-    station::Id::parse(text).unwrap()
+    text.parse().unwrap()
 }
 
 fn mail() -> MailConfig {
     let mut w1aw = ForwardRemoteConfig::new(id("W1AW-3"));
     w1aw.via = ForwardVia::Ax25 {
-        port: urf::port::Name::parse("vhf0").unwrap(),
+        port: "vhf0".parse::<urf::port::Name>().unwrap(),
         via: vec![id("N0ARY-1")],
     };
     w1aw.connect_script = vec!["C VK2DOT-1".to_owned(), "C W1AW-3".to_owned()];

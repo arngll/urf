@@ -147,7 +147,7 @@ struct Station {
 impl Station {
     fn new(call: &str, now: Instant, plan: &Plan) -> Self {
         let air = &plan.air;
-        let id = station::Id::try_from(call).expect("a callsign");
+        let id = call.parse::<station::Id>().expect("a callsign");
         let (wire_tx, wire) = crossbeam_channel::unbounded();
         let params = NegotiatedParams::v2_0_defaults().with_retries_restart(plan.retries);
         let mut mac = port::Mac::for_tests("vhf", id, wire_tx)
@@ -220,7 +220,7 @@ impl Layer {
         tap: crossbeam_channel::Receiver<switch::FromLink>,
         now: Instant,
     ) -> Self {
-        let id = station::Id::try_from(call).expect("a callsign");
+        let id = call.parse::<station::Id>().expect("a callsign");
         match protocol {
             Protocol::Ax25 => Self::Links,
             Protocol::Netrom => {
@@ -305,7 +305,7 @@ impl Protocol {
     /// The kind of call a listener for `call` takes, and where it
     /// listens: its callsign, or its ROSE address.
     fn listener(self, call: &str) -> (Kind, Address) {
-        let id = station::Id::try_from(call).expect("a callsign");
+        let id = call.parse::<station::Id>().expect("a callsign");
         match self {
             Self::Ax25 => (Kind::Ax25, Address::Station(id)),
             Self::Netrom => (Kind::Netrom, Address::Station(id)),
@@ -342,7 +342,7 @@ const X121: [(&str, &str); 3] =
 fn x121(call: &str) -> urf::rose::Address {
     let (_, digits) =
         X121.iter().find(|(station, _)| *station == call).expect("a station of the run");
-    urf::rose::Address::parse_str(digits).expect("an address")
+    digits.parse::<urf::rose::Address>().expect("an address")
 }
 
 /// A ROSE station's routes: the station whose address each is for,
@@ -366,7 +366,7 @@ fn rose_routes(
 
 /// `call` as a neighbor, on the one port.
 fn via(call: &str) -> Via<port::Num> {
-    Via { id: station::Id::try_from(call).expect("a callsign"), port: PORT }
+    Via { id: call.parse::<station::Id>().expect("a callsign"), port: PORT }
 }
 
 /// The ROSE neighbors `call`'s routes name.
@@ -395,7 +395,7 @@ fn rose_setup(
     rose::Setup {
         switch: switch.clone(),
         address: x121(call),
-        node: station::Id::try_from(call).expect("a callsign"),
+        node: call.parse::<station::Id>().expect("a callsign"),
         routes: table,
         far_ends: Default::default(),
         params: protocol::rose::state::Params::default(),
@@ -437,7 +437,7 @@ fn netrom_setup(
             inp3: None,
         },
         routes: vec![StaticRoute {
-            neighbor: station::Id::try_from(neighbor).expect("a callsign"),
+            neighbor: neighbor.parse::<station::Id>().expect("a callsign"),
             port: PORT,
             quality: Some(quality(200)),
             inp3: false,

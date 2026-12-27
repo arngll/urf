@@ -9,7 +9,7 @@ use super::{Address, Kind, Listeners, Ports, Takes};
 fn register(listeners: &Listeners, call: &str) -> super::Id {
     listeners.bind(
         Kind::Netrom,
-        Address::Station(station::Id::try_from(call).expect("a station")),
+        Address::Station(call.parse::<station::Id>().expect("a station")),
         Ports::Every,
         Takes::Rest,
     )

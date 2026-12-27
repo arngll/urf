@@ -356,7 +356,7 @@ mod tests {
     use urf::netrom::testing::alias;
 
     fn id(s: &str) -> station::Id {
-        station::Id::parse(s).unwrap()
+        s.parse().unwrap()
     }
 
     fn quality(q: u8) -> netrom::routing::Quality {
@@ -695,14 +695,14 @@ mod tests {
             ],
             operator: crate::ttylink::Operator {
                 address: "127.0.0.1:9030".parse().unwrap(),
-                callsign: urf::station::Callsign::new("N7LEM").unwrap(),
+                callsign: "N7LEM".parse::<urf::station::Callsign>().unwrap(),
                 slots: std::num::NonZeroUsize::MIN,
                 busy: None,
                 away: None,
             },
         });
         let table = Destinations::with_ttylink(&config, |port| port.operator.callsign).unwrap();
-        let port = urf::station::Callsign::new("N7LEM").unwrap();
+        let port = "N7LEM".parse::<urf::station::Callsign>().unwrap();
         assert_eq!(table.service_for(&at("N7LEM-6")), Service::TtyLink(port));
         assert_eq!(table.service_for(&at("LEMTLK")), Service::TtyLink(port));
         assert_eq!(table.service_named(&named("ttylink")), Service::TtyLink(port));

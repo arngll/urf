@@ -13,14 +13,14 @@ use urf_config::ReverseForwarding;
 use urf_mail::message::testing::{originator, recipient};
 
 fn id(s: &str) -> station::Id {
-    station::Id::parse(s).unwrap()
+    s.parse().unwrap()
 }
 
 fn make_partner(call: &str, interval_secs: u64) -> ForwardRemoteConfig {
     ForwardRemoteConfig {
         fwd_interval: Some(Duration::from_secs(interval_secs)),
         ha_patterns: vec!["WW".into()],
-        ..ForwardRemoteConfig::new(station::Id::parse(call).unwrap())
+        ..ForwardRemoteConfig::new(call.parse::<station::Id>().unwrap())
     }
 }
 
@@ -754,7 +754,7 @@ async fn route_new_message_with_wp_fallback() {
     let profiles = nobody_known();
     let wp = profiles.white_pages();
     wp.update(
-        &urf::station::Callsign::new("VK2DOT").unwrap(),
+        &"VK2DOT".parse::<urf::station::Callsign>().unwrap(),
         wp::Type::User,
         &wp::UpdateInfo { homebbs: message::At::new("RELAY"), ..Default::default() },
         jiff::Timestamp::UNIX_EPOCH,

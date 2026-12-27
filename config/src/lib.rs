@@ -1257,7 +1257,7 @@ mod config_tests {
 
     #[test]
     fn a_new_station_config_has_sensible_values() {
-        let sc = Config::new(StationConfig::new(station::Id::parse("N7LEM").unwrap()));
+        let sc = Config::new(StationConfig::new("N7LEM".parse::<station::Id>().unwrap()));
         assert_eq!(sc.station.id.to_string(), "N7LEM");
         // A config that names no services parses as `None`, not as the
         // station defaults.
@@ -1282,7 +1282,7 @@ mod config_tests {
     fn the_node_answers_over_ax25_on_the_first_address_its_service_names() {
         use services::{Address, NodeService, ServicesConfig};
         use urf::port::Ports;
-        let id = |text: &str| station::Id::parse(text).unwrap();
+        let id = |text: &str| text.parse::<station::Id>().unwrap();
         let mut sc = Config::new(StationConfig::new(id("N7LEM")));
         assert_eq!(sc.node_ax25_address(), None);
         sc.services = Some(ServicesConfig {
@@ -1326,7 +1326,7 @@ mod tests {
             let config = parse_kdl_station_config(seed).map(super::ParsedConfig::into_config);
             assert_eq!(
                 config.map(|config| config.station.id).map_err(|e| e.to_string()),
-                Ok(station::Id::parse("KZ2X").unwrap())
+                Ok("KZ2X".parse::<station::Id>().unwrap())
             );
         }
     }
@@ -1337,12 +1337,12 @@ mod tests {
             ttylink(TTYLINK).unwrap(),
             Some(ttylink::TtyLink {
                 addresses: vec![services::Address::Ax25 {
-                    id: station::Id::parse("KZ2X-4").unwrap(),
+                    id: "KZ2X-4".parse::<station::Id>().unwrap(),
                     ports: urf::port::Ports::Every,
                 }],
                 operator: ttylink::Operator {
                     address: "127.0.0.1:9030".parse().unwrap(),
-                    callsign: station::Callsign::new("KZ2X").unwrap(),
+                    callsign: "KZ2X".parse::<station::Callsign>().unwrap(),
                     slots: std::num::NonZeroUsize::new(2).unwrap(),
                     busy: None,
                     away: None,

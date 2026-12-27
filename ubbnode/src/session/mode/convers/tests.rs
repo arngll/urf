@@ -19,7 +19,7 @@ use crate::session::mode::conference_tests::{asked, down, here, me, said, shown}
 use crate::session::mode::relay::{Relay, Then};
 
 fn id(text: &str) -> station::Id {
-    station::Id::parse(text).unwrap()
+    text.parse().unwrap()
 }
 
 fn called(name: &str) -> Name {

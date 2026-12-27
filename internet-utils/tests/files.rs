@@ -18,11 +18,11 @@ fn seeded() -> Served {
 const ANYONE: Requester = Requester::Anonymous;
 
 fn user(call: &str) -> Requester {
-    Requester::User(station::Callsign::new(call).unwrap())
+    Requester::User(call.parse::<station::Callsign>().unwrap())
 }
 
 fn node() -> station::Id {
-    station::Id::parse("N7LEM").unwrap()
+    "N7LEM".parse().unwrap()
 }
 
 fn dir(name: &str) -> Entry {
@@ -212,7 +212,7 @@ async fn a_personal_message_is_not_served_to_another_user() {
 
 #[tokio::test]
 async fn a_personal_message_is_not_served_as_a_bulletin_even_to_the_sysop() {
-    let sysop = Requester::Sysop(station::Callsign::new("N7LEM").unwrap());
+    let sysop = Requester::Sysop("N7LEM".parse::<station::Callsign>().unwrap());
     assert_eq!(refusal_of("/K1ABC/1_x.txt", sysop).await, "not yours to read");
 }
 

@@ -5,7 +5,7 @@ use urf::monitor::Hop;
 use urf::station::testing::id;
 
 fn vhf() -> port::Name {
-    port::Name::parse("vhf").unwrap()
+    "vhf".parse().unwrap()
 }
 
 fn at() -> jiff::Timestamp {

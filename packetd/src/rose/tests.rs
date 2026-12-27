@@ -44,7 +44,7 @@ fn setup_at(
     let (tap_tx, tap) = crossbeam_channel::unbounded();
     let setup = super::Setup {
         switch: switch.clone(),
-        address: Address::parse_str(address).expect("an address"),
+        address: address.parse::<Address>().expect("an address"),
         node,
         routes: protocol::rose::route::Routes::default(),
         far_ends: Default::default(),
@@ -78,7 +78,7 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
     let (_listener, calls) = switch.listeners().open(
         crate::listener::Kind::Rose,
         crate::listener::Address::Rose {
-            address: Address::parse_str(here).expect("an address"),
+            address: here.parse::<Address>().expect("an address"),
             ax25: Some(id("NJ7P-3")),
         },
         crate::listener::Ports::Every,
@@ -94,7 +94,7 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
         panic!("a ROSE call over the loopback is a Rose");
     };
     assert_eq!(through.port, crate::port::LOCAL, "it arrived on the loopback");
-    assert_eq!(called, Address::parse_str(here).expect("an address"));
+    assert_eq!(called, here.parse::<Address>().expect("an address"));
 
     // And the caller is connected, not refused.
     let _callee = held.answer().blocking_recv().expect("answered").expect("accepted");
@@ -113,7 +113,7 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
 fn a_refusal_says_the_call_failed_at_this_node() {
     let at = Failed {
         call: id("NJ7P-3"),
-        address: Address::parse_str("2043651001").expect("an address"),
+        address: "2043651001".parse::<Address>().expect("an address"),
     };
     let packet = refused_here(Lci::try_from(9).expect("a channel"), Cause::NotObtainable, &at);
     let PacketBody::ClearRequest { cause, diagnostic, facilities } = &packet.body else {
@@ -150,7 +150,7 @@ fn dial(to: &str, called: station::Id) -> Dial {
 }
 
 fn address(digits: &str) -> Address {
-    Address::parse_str(digits).expect("an address")
+    digits.parse().expect("an address")
 }
 
 fn far_end(prefix: &str, digits: u32, workarounds: Workarounds) -> protocol::rose::far_end::Table {
@@ -203,7 +203,7 @@ impl Neighbor {
     /// with the first frame off it.
     fn new(call: &str) -> (Self, crate::session::Session) {
         let via = super::Via {
-            id: station::Id::try_from(call).expect("a station"),
+            id: call.parse::<station::Id>().expect("a station"),
             port: crate::port::num(1),
         };
         let (link, session) = crate::session::attach();
@@ -373,7 +373,7 @@ impl Neighbored {
         assert_eq!(neighbored.vk2dot.next_heard(), restart_confirmation());
         let party = |at: &str, call: &str| Party {
             address: address(at),
-            call: Some(station::Id::try_from(call).expect("a station")),
+            call: Some(call.parse::<station::Id>().expect("a station")),
             digis: vec![],
         };
         let facilities = Facilities {
@@ -539,7 +539,7 @@ fn call_request(on: Lci, from: &str, user: &str) -> Packet {
         called: Party { address: address(THERE), call: Some(id("VK2DOT")), digis: vec![] },
         calling: Party {
             address: address(from),
-            call: Some(station::Id::try_from(user).expect("a station")),
+            call: Some(user.parse::<station::Id>().expect("a station")),
             digis: vec![],
         },
         rand: None,
@@ -1766,7 +1766,7 @@ fn user_calls(rose: &mut super::Rose, fields: &[&str]) -> crate::session::Attach
     rose.users = users_rx;
     let (link, session) = crate::session::attach();
     let fields: Vec<station::Id> =
-        fields.iter().map(|field| station::Id::try_from(*field).expect("a field")).collect();
+        fields.iter().map(|field| field.parse::<station::Id>().expect("a field")).collect();
     users_tx
         .send(crate::switch::UserLink {
             key: crate::switch::LinkKey::between(crate::port::num(1), "W1AW", "VE7APU"),
@@ -2217,7 +2217,7 @@ fn link_to_the_user(
 }
 
 fn ids(calls: &[&str]) -> Vec<station::Id> {
-    calls.iter().map(|call| station::Id::try_from(*call).expect("a station")).collect()
+    calls.iter().map(|call| call.parse::<station::Id>().expect("a station")).collect()
 }
 
 /// A call for this switch no listener takes is held unanswered while
@@ -3624,7 +3624,7 @@ fn routes_through(
 ) -> protocol::rose::route::Routes<super::Via<crate::port::Num>> {
     let mut routes = protocol::rose::route::Routes::default();
     for &neighbor in neighbors {
-        routes.add(Address::parse_str("5050000000").expect("an address").prefix(4), neighbor);
+        routes.add("5050000000".parse::<Address>().expect("an address").prefix(4), neighbor);
     }
     routes
 }

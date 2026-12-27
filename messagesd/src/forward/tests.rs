@@ -14,7 +14,7 @@ use crate::test_util::{absent_sessions, absent_users, forwarding_to, stores};
 const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
 fn id(text: &str) -> station::Id {
-    station::Id::parse(text).unwrap()
+    text.parse().unwrap()
 }
 
 struct Scheduled {
@@ -255,7 +255,7 @@ async fn a_sender_is_seen_while_the_white_pages_are_not_broadcast() {
         .unwrap()
         .unwrap();
     let seen = wp
-        .lookup(&station::Callsign::new("VK2DOT").unwrap())
+        .lookup(&"VK2DOT".parse::<station::Callsign>().unwrap())
         .await
         .unwrap()
         .map(|record| (record.seen_count, record.last_seen));
@@ -277,7 +277,7 @@ async fn a_white_pages_update_is_not_taken_while_the_white_pages_are_not_broadca
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(wp.lookup(&station::Callsign::new("N7LEM").unwrap()).await.unwrap(), None);
+    assert_eq!(wp.lookup(&"N7LEM".parse::<station::Callsign>().unwrap()).await.unwrap(), None);
 }
 
 fn taking_part_in_the_white_pages() -> Scheduled {
@@ -299,7 +299,7 @@ async fn a_white_pages_line_dated_after_now_is_a_change_made_now() {
     let Scheduled { forward, wp, .. } = taking_part_in_the_white_pages();
     receive_wp_update(&forward, "On 681231 KZ2X/U @ W1AW zip ? Dan ?\r\n").await;
 
-    let kz2x = station::Callsign::new("KZ2X").unwrap();
+    let kz2x = "KZ2X".parse::<station::Callsign>().unwrap();
     let record = wp.lookup(&kz2x).await.unwrap().unwrap();
     assert_eq!((record.last_modified, record.last_seen), (Some(NOW), Some(NOW)));
     let said = broadcast::composed(&wp, broadcast::BROADCAST_AGE, NOW).await.unwrap().unwrap();
@@ -320,7 +320,7 @@ async fn a_white_pages_line_dated_before_now_keeps_its_date() {
     let Scheduled { forward, wp, .. } = taking_part_in_the_white_pages();
     receive_wp_update(&forward, "On 231101 KZ2X/U @ W1AW zip ? Dan ?\r\n").await;
 
-    let record = wp.lookup(&station::Callsign::new("KZ2X").unwrap()).await.unwrap().unwrap();
+    let record = wp.lookup(&"KZ2X".parse::<station::Callsign>().unwrap()).await.unwrap().unwrap();
     let the_first_of_november = Timestamp::constant(1_698_796_800, 0);
     assert_eq!(record.last_modified, Some(the_first_of_november));
 }
@@ -334,7 +334,7 @@ async fn a_carriage_return_in_the_qth_of_a_white_pages_line_is_kept_and_broadcas
     )
     .await;
 
-    let record = wp.lookup(&station::Callsign::new("KZ2X").unwrap()).await.unwrap().unwrap();
+    let record = wp.lookup(&"KZ2X".parse::<station::Callsign>().unwrap()).await.unwrap().unwrap();
     assert_eq!(record.first_qth, "Seattle On 231113 K1ABC/U @ N7LEM zip ? Ann ?");
     assert_eq!(record.second_qth, "Seattle On 231113 K1ABC/U @ N7LEM zip ? Ann ?");
     let said = broadcast::composed(&wp, broadcast::BROADCAST_AGE, NOW).await.unwrap().unwrap();
@@ -374,7 +374,7 @@ async fn a_reply_is_queued_for_ab8pa(forward: &Handle, messages: &message_store:
 async fn a_home_bbs_the_white_pages_know_routes_while_they_are_not_broadcast() {
     let Scheduled { forward, messages, wp } = forwarding_to_ab8pa();
     wp.update(
-        &station::Callsign::new("KD8XYZ").unwrap(),
+        &"KD8XYZ".parse::<station::Callsign>().unwrap(),
         userd_client::wp::Type::Guessed,
         &userd_client::wp::UpdateInfo { homebbs: message::At::new("AB8PA"), ..Default::default() },
         Timestamp::constant(1_699_000_000, 0),
@@ -402,7 +402,7 @@ async fn the_white_pages_learn_nothing_from_r_lines_dated_too_long_ago() {
         .unwrap();
 
     let home = async |call: &str| {
-        wp.lookup(&station::Callsign::new(call).unwrap())
+        wp.lookup(&call.parse::<station::Callsign>().unwrap())
             .await
             .unwrap()
             .map(|record| (record.first_homebbs, record.second_homebbs))
@@ -436,7 +436,7 @@ async fn a_reply_goes_to_the_bbs_the_r_lines_say_the_sender_is_at() {
 
     let heard = Some(Timestamp::constant(1_699_999_200, 0));
     let record = async |call: &str| {
-        wp.lookup(&station::Callsign::new(call).unwrap()).await.unwrap().map(|record| {
+        wp.lookup(&call.parse::<station::Callsign>().unwrap()).await.unwrap().map(|record| {
             (record.wp_type, record.first_homebbs, record.second_homebbs, record.last_modified)
         })
     };
@@ -526,7 +526,7 @@ async fn with_a_changed_white_pages_record(wp_enabled: bool) -> Scheduled {
     schedule
         .wp
         .update(
-            &station::Callsign::new("VK2DOT").unwrap(),
+            &"VK2DOT".parse::<station::Callsign>().unwrap(),
             userd_client::wp::Type::User,
             &userd_client::wp::UpdateInfo {
                 name: Some("Dan".into()),
@@ -618,7 +618,7 @@ async fn white_pages_changes_past_the_limit_of_one_broadcast_are_said_in_the_nex
             qth: Some("x".repeat(60_000)),
             ..Default::default()
         };
-        let call = station::Callsign::new(call).unwrap();
+        let call = call.parse::<station::Callsign>().unwrap();
         wp.update(&call, userd_client::wp::Type::User, &info, NOW).await.unwrap();
     }
     let still_changed = async || -> Vec<String> {

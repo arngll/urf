@@ -240,8 +240,8 @@ fn encode_roundtrip_call_request() {
     let pkt = Packet {
         lci: Lci::try_from(42).unwrap(),
         body: PacketBody::CallRequest {
-            dest: Address::parse_str("2080-931214").unwrap(),
-            src: Address::parse_str("2080-123456").unwrap(),
+            dest: "2080-931214".parse::<Address>().unwrap(),
+            src: "2080-123456".parse::<Address>().unwrap(),
             facilities: Bytes::from_static(&[0x00]),
         },
     };
@@ -290,7 +290,7 @@ fn a_clear_says_where_the_call_failed_and_a_plain_one_stays_five_bytes() {
     // which is what Linux does with a clear.
     let failed = crate::rose::codec::facility::Failed {
         call: id("VK2XYZ"),
-        address: Address::parse_str("2080999999").unwrap(),
+        address: "2080999999".parse::<Address>().unwrap(),
     };
     let pkt = Packet {
         lci: Lci::try_from(100).unwrap(),
@@ -366,8 +366,8 @@ fn a_call_request_is_truncated_at_thirteen_bytes_and_whole_at_fourteen() {
         Ok(Packet {
             lci: Lci::try_from(1).unwrap(),
             body: PacketBody::CallRequest {
-                dest: Address::parse_str("2080-931214").unwrap(),
-                src: Address::parse_str("2080-123456").unwrap(),
+                dest: "2080-931214".parse::<Address>().unwrap(),
+                src: "2080-123456".parse::<Address>().unwrap(),
                 facilities: Bytes::new(),
             },
         })

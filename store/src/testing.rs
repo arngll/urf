@@ -62,7 +62,7 @@ pub fn run_writers(test: &str, dir: &Path) {
 
 pub fn station(n: usize) -> station::Callsign {
     let suffix = ["A", "B", "C", "D", "E"][n / 10];
-    station::Callsign::new(&format!("W{}{suffix}", n % 10)).expect("a callsign")
+    format!("W{}{suffix}", n % 10).parse::<station::Callsign>().expect("a callsign")
 }
 
 pub fn at(round: usize) -> Timestamp {

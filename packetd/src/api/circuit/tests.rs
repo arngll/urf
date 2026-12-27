@@ -57,7 +57,7 @@ fn up_carrying<P: Rings>(established: &P::Established, carries: Carries) -> Up<P
 }
 
 fn cable() -> Link {
-    let port = port::Name::parse("cable").unwrap();
+    let port = "cable".parse::<port::Name>().unwrap();
     Link { port, medium: Medium::Wire, bit_rate: 0, largest_frame: 256 }
 }
 
@@ -107,8 +107,8 @@ fn over_netrom() -> netrom::wire::Established {
 }
 
 fn rose_up() -> Up<Rose> {
-    let at = |address, call| rose::wire::Station {
-        address: Address::parse_str(address).unwrap(),
+    let at = |address: &str, call| rose::wire::Station {
+        address: address.parse::<Address>().unwrap(),
         ax25: id(call),
     };
     up(&rose::wire::Established {

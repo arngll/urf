@@ -92,7 +92,7 @@ async fn an_aprs_client_sees_only_the_ui_frames_received_on_its_port() {
     let text = Ax25Filter { pids: vec![0xF0], kinds: vec![Kind::Ui], ..Ax25Filter::default() };
     let watch = Watch {
         watched: Watched::Frames,
-        ports: vec![port::Name::parse("vhf").unwrap()],
+        ports: vec!["vhf".parse::<port::Name>().unwrap()],
         directions: vec![Direction::Received],
         ax25: Some(text),
         arngll: None,
@@ -127,7 +127,7 @@ async fn a_watcher_that_falls_behind_reads_what_it_kept_and_then_how_many_it_los
 async fn a_monitor_names_its_port_and_asks_for_something_and_is_for_a_registered_client() {
     let station = station();
     let client = station.registered().await;
-    let nowhere = Watch { ports: vec![port::Name::parse("hf").unwrap()], ..everything() };
+    let nowhere = Watch { ports: vec!["hf".parse::<port::Name>().unwrap()], ..everything() };
     let refused = station.monitor(&client, nowhere).await.err().unwrap();
     assert_eq!(reason(&refused), ErrorReason::NoSuchPort);
     let nothing = from(&client, v1::MonitorRequest::default());

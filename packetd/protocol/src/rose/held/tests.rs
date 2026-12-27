@@ -16,8 +16,8 @@ fn clear_request() -> PacketBody {
 
 fn call_request() -> PacketBody {
     PacketBody::CallRequest {
-        dest: Address::parse_str("2080931214").unwrap(),
-        src: Address::parse_str("2080123456").unwrap(),
+        dest: "2080931214".parse::<Address>().unwrap(),
+        src: "2080123456".parse::<Address>().unwrap(),
         facilities: Bytes::new(),
     }
 }

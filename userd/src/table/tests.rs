@@ -22,7 +22,7 @@ fn table_over(stores: &Stores) -> Table {
 fn opening(caller: &str, pid: u32) -> Opening {
     Opening {
         number: None,
-        caller: station::Id::parse(caller).unwrap(),
+        caller: caller.parse::<station::Id>().unwrap(),
         protocol: Protocol::Telnet,
         service: "NODE".to_owned(),
         pid: Some(pid),
@@ -40,7 +40,7 @@ fn number(number: u64) -> Number {
 fn call(to: &str) -> Placed {
     Placed {
         protocol: Protocol::Netrom,
-        called: Address::Station(station::Id::parse(to).unwrap()),
+        called: Address::Station(to.parse::<station::Id>().unwrap()),
         port: None,
     }
 }

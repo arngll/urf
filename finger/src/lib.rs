@@ -194,7 +194,7 @@ mod tests {
 
     async fn asked(sessions: Sessions, query: &str) -> String {
         let state = State {
-            node_id: station::Id::parse("W1AW").unwrap(),
+            node_id: "W1AW".parse::<station::Id>().unwrap(),
             sessions,
             profiles: userd::test_util::served().client.profiles,
         };
@@ -211,7 +211,7 @@ mod tests {
         let sessions = userd::test_util::sessions();
         let opening = Opening {
             number: None,
-            caller: station::Id::parse("G8BPQ-2").unwrap(),
+            caller: "G8BPQ-2".parse::<station::Id>().unwrap(),
             protocol: urf::transport::Protocol::Telnet,
             service: "node".to_owned(),
             pid: None,
@@ -237,7 +237,7 @@ mod tests {
     async fn a_client_that_asks_nothing_for_a_minute_is_hung_up_on() {
         let served = userd::test_util::served();
         let state = State {
-            node_id: station::Id::parse("W1AW").unwrap(),
+            node_id: "W1AW".parse::<station::Id>().unwrap(),
             sessions: userd::test_util::sessions(),
             profiles: served.client.profiles,
         };
@@ -282,7 +282,7 @@ mod tests {
         profile.homebbs = urf_mail::message::At::new("G8BPQ");
         profile.last_connected = Some(at);
         assert_eq!(
-            format_user_response(&station::Id::parse("W1AW").unwrap(), Some((&profile, true))),
+            format_user_response(&"W1AW".parse::<station::Id>().unwrap(), Some((&profile, true))),
             "[G8BPQ] at W1AW\r\nName:     John Wiseman\r\nQTH:      Northampton\r\n\
              Home BBS: G8BPQ\r\nLast on:  2024-03-04 16:00 UTC\r\nStatus:   Online\r\n"
         );
@@ -291,7 +291,7 @@ mod tests {
     #[test]
     fn format_user_not_found() {
         assert_eq!(
-            format_user_response(&station::Id::parse("W1AW").unwrap(), None),
+            format_user_response(&"W1AW".parse::<station::Id>().unwrap(), None),
             "User not found.\r\n"
         );
     }
@@ -300,7 +300,7 @@ mod tests {
     fn format_user_never_connected() {
         let profile = profile::Profile::new(&who("NEW"), jiff::Timestamp::UNIX_EPOCH);
         assert_eq!(
-            format_user_response(&station::Id::parse("W1AW").unwrap(), Some((&profile, false))),
+            format_user_response(&"W1AW".parse::<station::Id>().unwrap(), Some((&profile, false))),
             "[NEW] at W1AW\r\nLast on:  Never\r\nStatus:   Offline\r\n"
         );
     }
@@ -308,7 +308,7 @@ mod tests {
     #[test]
     fn format_users_empty() {
         assert_eq!(
-            format_users_response(&station::Id::parse("W1AW").unwrap(), &[]),
+            format_users_response(&"W1AW".parse::<station::Id>().unwrap(), &[]),
             "Online users at W1AW:\r\n  (none)\r\n"
         );
     }
@@ -320,7 +320,7 @@ mod tests {
             OnlineUser { description: "M0ABC-1 RF Port 1".into() },
         ];
         assert_eq!(
-            format_users_response(&station::Id::parse("W1AW").unwrap(), &users),
+            format_users_response(&"W1AW".parse::<station::Id>().unwrap(), &users),
             "Online users at W1AW:\r\n  G8BPQ-2 Telnet\r\n  M0ABC-1 RF Port 1\r\n"
         );
     }

@@ -19,10 +19,10 @@ fuzz_target!(|data: &[u8]| {
         if let Ok(address) = HamAddr::try_from_callsign(text) {
             let _ = format!("{address} {address:?}");
         }
-        if let Ok(call) = Callsign::try_from(text) {
+        if let Ok(call) = text.parse::<Callsign>() {
             let _ = format!("{call} {call:?}");
         }
-        if let Ok(id) = station::Id::try_from(text) {
+        if let Ok(id) = text.parse::<station::Id>() {
             let _ = format!("{id} {id:?}");
         }
     }

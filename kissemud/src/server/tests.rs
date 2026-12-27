@@ -42,7 +42,7 @@ fn tnc(dir: &std::path::Path) -> (OwnedFd, Port) {
         enabled: true,
         pty_path,
         streams: Streams::default(),
-        id: station::Id::try_from("N7LEM-7").unwrap(),
+        id: "N7LEM-7".parse::<station::Id>().unwrap(),
         port: "vhf".into(),
         mode: Mode::Tnc2,
     };
@@ -92,8 +92,8 @@ async fn the_tnc_asks_packetd_for_no_listener_at_its_callsign_or_at_a_new_mycall
 
 fn established() -> Established {
     Established {
-        remote: station::Id::parse("W1AW").unwrap(),
-        local: station::Id::parse("N7LEM-7").unwrap(),
+        remote: "W1AW".parse::<station::Id>().unwrap(),
+        local: "N7LEM-7".parse::<station::Id>().unwrap(),
         via: Path::DIRECT,
         effective: Effective {
             version: Some(Version::V2_0),
@@ -106,7 +106,7 @@ fn established() -> Established {
         },
         largest_packet: 256,
         link: Link {
-            port: port::Name::parse("vhf").unwrap(),
+            port: "vhf".parse::<port::Name>().unwrap(),
             medium: Medium::Wire,
             bit_rate: 1200,
             largest_frame: 330,

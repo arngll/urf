@@ -45,7 +45,7 @@ mod tests {
     #[tokio::test]
     async fn housekeeping_promotes_by_the_time_it_is_given() {
         let store = userd::test_util::served().client.wp;
-        let n7lem = station::Callsign::new("N7LEM").unwrap();
+        let n7lem = "N7LEM".parse::<station::Callsign>().unwrap();
         let heard = Timestamp::from_second(2000).unwrap();
         store
             .update(&n7lem, wp::Type::User, &info("W1AW"), Timestamp::from_second(1000).unwrap())

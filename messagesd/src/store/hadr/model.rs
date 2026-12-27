@@ -68,7 +68,7 @@ struct Model {
 }
 
 fn id(partner: &str) -> station::Id {
-    station::Id::parse(partner).unwrap()
+    partner.parse().unwrap()
 }
 
 fn stats_of(partner: &str, s: &Stats) -> PartnerStats {

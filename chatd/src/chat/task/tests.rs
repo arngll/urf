@@ -12,7 +12,7 @@ use chatd_client::conference::{Attributes, Kind, Node as Where};
 const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_760_000_000, 0);
 
 fn id(text: &str) -> station::Id {
-    station::Id::parse(text).unwrap()
+    text.parse().unwrap()
 }
 
 struct Peer {

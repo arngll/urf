@@ -30,7 +30,7 @@ fn stated(kdl: &str) -> Option<Identity> {
 }
 
 fn vhf() -> port::Name {
-    port::Name::parse("vhf").unwrap()
+    "vhf".parse().unwrap()
 }
 
 fn vk2dot(inp3: bool) -> Neighbor {

@@ -321,7 +321,7 @@ fn stored(all: &[Stored], sequences: &Sequences) -> Handle {
     let messages =
         Handle::open(std::path::Path::new(":memory:"), &urf::station::testing::id("N7LEM"))
             .unwrap();
-    let partner = station::Id::try_from("W1AW").unwrap();
+    let partner = "W1AW".parse::<station::Id>().unwrap();
     for Stored { header: h, places } in all {
         let new = message::New {
             msg_type: h.msg_type,
@@ -760,7 +760,7 @@ fn a_listing_has_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
             let store = stores.messages;
             let roles: Roles = role.into_iter().collect();
             let requester = Requester::logged_in(station::Callsign::of(call).unwrap(), roles);
-            let partner = station::Id::try_from("W1AW").unwrap();
+            let partner = "W1AW".parse::<station::Id>().unwrap();
             for user in OPERATORS {
                 let saved = saved_by(user).try_into().unwrap();
                 store.make_area(&saved, Requester::Station).unwrap();

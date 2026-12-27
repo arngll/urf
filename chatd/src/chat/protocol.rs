@@ -263,7 +263,7 @@ mod tests {
     mod properties;
 
     fn id(text: &str) -> station::Id {
-        station::Id::parse(text).unwrap()
+        text.parse().unwrap()
     }
 
     #[test]

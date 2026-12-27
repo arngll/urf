@@ -28,7 +28,7 @@ mod tests {
     use crate::rose::Address;
 
     fn address(digits: &str) -> Address {
-        Address::parse_str(digits).unwrap()
+        digits.parse().unwrap()
     }
 
     #[test]

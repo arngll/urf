@@ -20,7 +20,7 @@ pub fn effective(version: Version) -> Effective {
 
 pub fn received(source: station::Id, destination: station::Id, pid: u8) -> Received {
     Received {
-        port: port::Name::parse("vhf").expect("a port"),
+        port: "vhf".parse::<port::Name>().expect("a port"),
         at: jiff::Timestamp::UNIX_EPOCH,
         source,
         destination,

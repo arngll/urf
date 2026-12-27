@@ -39,7 +39,7 @@ fn carried(info: &[u8]) -> Vec<u8> {
 
 fn observed(port: &str, how: How, info: &[u8]) -> Event {
     let frame = Monitored::Ax25(Seen { frame: beacon(info), modulus_known: false });
-    let port = port::Name::parse(port).unwrap();
+    let port = port.parse::<port::Name>().unwrap();
     Event::Observed(Box::new(Observed { port, at: jiff::Timestamp::UNIX_EPOCH, how, frame }))
 }
 

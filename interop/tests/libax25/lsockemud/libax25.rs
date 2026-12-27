@@ -376,7 +376,7 @@ fn a_circuit_and_a_listener_are_read(linking: Linking) {
         .block_on(async { timeout(PATIENCE, echoed).await })
         .expect("the circuit closes")
         .unwrap();
-    assert_eq!(far_end.caller.remote, station::Id::try_from("KZ2X-1").unwrap());
+    assert_eq!(far_end.caller.remote, "KZ2X-1".parse::<station::Id>().unwrap());
     assert_eq!(far_end.heard, Vec::<bytes::Bytes>::new());
 }
 
@@ -579,7 +579,7 @@ fn the_rose_files_are_read(linking: Linking) {
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
     assert_eq!(
         far_end.caller.remote,
-        RoseStation { address: x121(NEAR_X121), ax25: station::Id::try_from(ROSE_USER).unwrap() }
+        RoseStation { address: x121(NEAR_X121), ax25: ROSE_USER.parse::<station::Id>().unwrap() }
             .into()
     );
     assert_eq!(far_end.heard, Vec::<bytes::Bytes>::new());
@@ -666,8 +666,8 @@ fn the_netrom_files_are_read(linking: Linking) {
     );
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
     let caller = urf::netrom::wire::Address {
-        node: station::Id::try_from("KZ2X").unwrap(),
-        user: station::Id::try_from("KZ2X-2").unwrap(),
+        node: "KZ2X".parse::<station::Id>().unwrap(),
+        user: "KZ2X-2".parse::<station::Id>().unwrap(),
     };
     assert_eq!(far_end.caller.remote, caller);
     assert_eq!(far_end.heard, Vec::<bytes::Bytes>::new());

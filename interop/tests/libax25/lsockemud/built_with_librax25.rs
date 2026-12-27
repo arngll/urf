@@ -31,6 +31,6 @@ fn a_call_built_from_source_with_librax25_alone_connects_to_a_station_and_exchan
     assert!(conversation.status.success(), "{}: {}", conversation.status, conversation.stderr);
     assert_eq!(conversation.rest, "");
     assert_eq!(conversation.stderr, "");
-    assert_eq!(conversation.far.caller, station::Id::try_from("KZ2X-1").unwrap());
+    assert_eq!(conversation.far.caller, "KZ2X-1".parse::<station::Id>().unwrap());
     assert_eq!(conversation.far.heard, [&b"hello from call\r"[..]]);
 }

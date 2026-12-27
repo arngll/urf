@@ -69,7 +69,7 @@ fn a_group_is_the_end_of_its_ip_address_reversed_behind_its_family() {
 // N6DRC → 5CAC-70F8
 #[test]
 fn encode_n6drc() {
-    let call = Callsign::try_from("N6DRC").unwrap();
+    let call = "N6DRC".parse::<Callsign>().unwrap();
     let addr = HamAddr::try_from_callsign(&call.to_string()).unwrap();
     assert_eq!(addr.chunks(), [0x5CAC, 0x70F8, 0, 0]);
     assert_eq!(addr.to_string(), "5CAC-70F8");
@@ -79,7 +79,7 @@ fn encode_n6drc() {
 // D9K → 1EAB
 #[test]
 fn encode_d9k() {
-    let call = Callsign::try_from("D9K").unwrap();
+    let call = "D9K".parse::<Callsign>().unwrap();
     let addr = HamAddr::try_from_callsign(&call.to_string()).unwrap();
     assert_eq!(addr.chunks(), [0x1EAB, 0, 0, 0]);
     assert_eq!(addr.to_string(), "1EAB");
@@ -89,7 +89,7 @@ fn encode_d9k() {
 // NA1SS → 57C4-79B8
 #[test]
 fn encode_na1ss() {
-    let call = Callsign::try_from("NA1SS").unwrap();
+    let call = "NA1SS".parse::<Callsign>().unwrap();
     let addr = HamAddr::try_from_callsign(&call.to_string()).unwrap();
     assert_eq!(addr.chunks(), [0x57C4, 0x79B8, 0, 0]);
     assert_eq!(addr.to_string(), "57C4-79B8");
@@ -98,7 +98,7 @@ fn encode_na1ss() {
 // KJ6QOH → 4671-6CA0
 #[test]
 fn encode_kj6qoh() {
-    let call = Callsign::try_from("KJ6QOH").unwrap();
+    let call = "KJ6QOH".parse::<Callsign>().unwrap();
     let addr = HamAddr::try_from_callsign(&call.to_string()).unwrap();
     assert_eq!(addr.chunks(), [0x4671, 0x6CA0, 0, 0]);
     assert_eq!(addr.to_string(), "4671-6CA0");

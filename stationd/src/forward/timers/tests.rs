@@ -5,7 +5,7 @@ use urf_config::TimeBand;
 use super::*;
 
 fn id(s: &str) -> station::Id {
-    station::Id::parse(s).unwrap()
+    s.parse().unwrap()
 }
 
 fn make_partner(call: &str, interval_secs: u64) -> ForwardRemoteConfig {

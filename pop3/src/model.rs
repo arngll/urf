@@ -124,7 +124,7 @@ impl Model {
                 vec![reply("+OK Goodbye"), Response::Close]
             }
             (Stage::Authorization, Op::User("")) => vec![reply("-ERR Missing username")],
-            (Stage::Authorization, Op::User(call)) => match station::Callsign::new(call) {
+            (Stage::Authorization, Op::User(call)) => match call.parse::<station::Callsign>() {
                 Ok(call_) => {
                     self.stage = Stage::UserGiven(call_);
                     vec![reply(format!("+OK User {call} accepted"))]
@@ -221,7 +221,7 @@ proptest! {
         sizes in proptest::collection::vec(0usize..5000, 0..5),
         ops in proptest::collection::vec((op(), any::<bool>()), 0..60),
     ) {
-        let mut session = Session::new(station::Id::parse("N7LEM").unwrap());
+        let mut session = Session::new("N7LEM".parse::<station::Id>().unwrap());
         let mut model = Model { stage: Stage::Authorization, sizes, deleted: Vec::new() };
         prop_assert_eq!(session.on_connect(), "+OK N7LEM ubb POP3 server ready");
         for (op, proves) in &ops {

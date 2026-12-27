@@ -5,7 +5,7 @@ use proptest::prelude::*;
 use super::{Callsign, Id, Ssid};
 
 pub fn id(call: &str) -> Id {
-    Id::try_from(call).expect("a station")
+    call.parse().expect("a station")
 }
 
 pub fn who(text: &str) -> Callsign {
@@ -18,7 +18,7 @@ impl Arbitrary for Callsign {
     type Strategy = BoxedStrategy<Self>;
 
     fn arbitrary_with((): Self::Parameters) -> Self::Strategy {
-        "[A-Z0-9]{1,6}".prop_map(|text| Callsign::try_from(text.as_str()).unwrap()).boxed()
+        "[A-Z0-9]{1,6}".prop_map(|text| text.parse::<Callsign>().unwrap()).boxed()
     }
 }
 

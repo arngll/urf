@@ -4,7 +4,7 @@ use super::*;
 use crate::station::testing::id;
 
 fn x121(s: &str) -> Address {
-    Address::parse_str(s).unwrap()
+    s.parse().unwrap()
 }
 
 fn plain() -> Facilities {

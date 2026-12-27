@@ -101,7 +101,7 @@ fn offering(modes: &[Mode]) -> link::Port {
     let default = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
     let modes = std::iter::once(default).chain(modes.iter().copied()).collect();
     link::Port {
-        name: port::Name::parse("vhf").unwrap(),
+        name: "vhf".parse::<port::Name>().unwrap(),
         offers: link::Offers::Radio { default: Some(default), modes },
         bit_rate: 1200,
         largest_frame: 256,

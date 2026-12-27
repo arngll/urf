@@ -222,7 +222,7 @@ mod tests {
         calls: mpsc::Sender<(Endpoint, Circuit)>,
     ) -> Forward {
         Forward {
-            station: station::Id::parse("N7LEM").unwrap(),
+            station: "N7LEM".parse::<station::Id>().unwrap(),
             partner: Arc::new(partner),
             packet: Arc::new(urf::packetd::testing::Double::answering(calls).protocol()),
             messages: messagesd::test_util::served().client.forward(),
@@ -234,7 +234,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_outgoing_session_hangs_up_on_a_partner_silent_for_fifteen_minutes() {
         let (calls_tx, mut calls) = mpsc::channel(1);
-        let remote = station::Id::parse("VK2DOT").unwrap();
+        let remote = "VK2DOT".parse::<station::Id>().unwrap();
         let started = Instant::now();
         let session = tokio::spawn(forwarding(ForwardRemoteConfig::new(remote), calls_tx).run());
         let (_, mut partner) = calls.recv().await.unwrap();
@@ -267,7 +267,7 @@ mod tests {
 
     async fn assert_the_sid_is_answered(last_line: &str, said: &'static [u8]) {
         let (calls_tx, mut calls) = mpsc::channel(1);
-        let remote = station::Id::parse("W1AW").unwrap();
+        let remote = "W1AW".parse::<station::Id>().unwrap();
         let mut config = ForwardRemoteConfig::new(remote);
         config.connect_script = vec!["C RELAY".to_owned(), last_line.to_owned()];
         let session = tokio::spawn(forwarding(config, calls_tx).run());
@@ -294,7 +294,7 @@ mod tests {
     async fn a_partner_that_hangs_up_during_the_script_is_recorded_as_a_failed_session() {
         let (calls_tx, mut calls) = mpsc::channel(1);
         let messagesd = messagesd::test_util::served();
-        let remote = station::Id::parse("W1AW").unwrap();
+        let remote = "W1AW".parse::<station::Id>().unwrap();
         let new = new_message(message::Type::Personal, "N7LEM", "VK2DOT", "Hi", NOW);
         let queued = messagesd.stores.messages.create_message(new, "body").unwrap();
         messagesd.stores.messages.enqueue_for_remotes(queued, vec![remote], NOW).unwrap();
@@ -330,12 +330,12 @@ mod tests {
             let client = Handle::register(channel(double)).await.unwrap();
             let packet = urf::packetd::Protocol::over(client, broadcast::channel(4).0).await;
             let messagesd = messagesd::test_util::served();
-            let remote = station::Id::parse("W1AW").unwrap();
+            let remote = "W1AW".parse::<station::Id>().unwrap();
             let new = new_message(message::Type::Personal, "N7LEM", "VK2DOT", "Hi", NOW);
             let queued = messagesd.stores.messages.create_message(new, "body").unwrap();
             messagesd.stores.messages.enqueue_for_remotes(queued, vec![remote], NOW).unwrap();
             let forward = Forward {
-                station: station::Id::parse("N7LEM").unwrap(),
+                station: "N7LEM".parse::<station::Id>().unwrap(),
                 partner: Arc::new(ForwardRemoteConfig::new(remote)),
                 packet: Arc::new(packet),
                 messages: messagesd.client.forward(),
@@ -396,7 +396,7 @@ mod tests {
         let (mut ours, partner) = pair(4);
         let script = ["C RELAY".to_owned(), "PAUSE 30".to_owned(), "C W1AW".to_owned()];
         let began = Instant::now();
-        let remote = station::Id::parse("W1AW").unwrap();
+        let remote = "W1AW".parse::<station::Id>().unwrap();
         let none = urf::packetd::Protocol::none();
         let phase =
             run_script_phase(&remote, &script, &mut ours, &none, Timestamp::constant(12 * 3600, 0));
@@ -411,7 +411,7 @@ mod tests {
         let script = ["C RELAY".to_owned(), "PAUSE 30".to_owned(), "C W1AW".to_owned()];
         partner.send(Bytes::from_static(b"*** CONNECTED to W1AW\r")).await.unwrap();
         let completed = run_script_phase(
-            &station::Id::parse("W1AW").unwrap(),
+            &"W1AW".parse::<station::Id>().unwrap(),
             &script,
             &mut ours,
             &urf::packetd::Protocol::none(),
@@ -442,7 +442,7 @@ mod tests {
         let _held = (!hang_up).then_some(tx);
         let mut l4 = Circuit::new(sender, Box::new(urf::circuit::testing::Scripted(rx)));
         let lines: Vec<String> = script.iter().map(|line| (*line).to_owned()).collect();
-        let remote = station::Id::parse("W1AW").unwrap();
+        let remote = "W1AW".parse::<station::Id>().unwrap();
         let packet = urf::packetd::testing::Double::default().protocol();
         run_script_phase(&remote, &lines, &mut l4, &packet, Timestamp::UNIX_EPOCH)
             .await

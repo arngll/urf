@@ -273,7 +273,7 @@ async fn hears_until(circuit: &mut Circuit<Ax25>, end: &str) -> Result<String, S
 }
 
 async fn greeted(client: &Handle, called: &str, greeting: &str) -> Result<Circuit<Ax25>, String> {
-    let id = |call| station::Id::parse(call).unwrap();
+    let id = |call: &str| call.parse::<station::Id>().unwrap();
     let dial = ax25::wire::Dial {
         destination: id(called),
         ssid: None,

@@ -124,7 +124,7 @@ impl fib::Changes for Unchanging {
 }
 
 fn vhf() -> port::Name {
-    port::Name::parse("vhf").unwrap()
+    "vhf".parse().unwrap()
 }
 
 fn interface(call: &str, name: &str, port: port::Name) -> config::Interface {
@@ -679,7 +679,7 @@ async fn a_datagram_heard_comes_out_of_the_device() {
 }
 
 fn x121(digits: &str) -> urf::rose::Address {
-    urf::rose::Address::parse_str(digits).unwrap()
+    digits.parse().unwrap()
 }
 
 const ROSE_HOST: Ipv4Addr = Ipv4Addr::new(44, 0, 2, 20);
@@ -822,7 +822,7 @@ fn ar4() -> config::Interface {
         name: Name::parse("ar4").unwrap(),
         tap: false,
         link: config::Link::Arngll(config::Arngll {
-            port: port::Name::parse("uhf").unwrap(),
+            port: "uhf".parse::<port::Name>().unwrap(),
             address: urf::arngll::Address::parse("N6DRC").unwrap(),
             family: config::Family::Ipv4,
             neighbors: BTreeMap::new(),
@@ -832,7 +832,7 @@ fn ar4() -> config::Interface {
 
 fn uhf_carrying(protocol: u32, largest_frame: u32) -> urf::packet::link::Port {
     urf::packet::link::Port {
-        name: port::Name::parse("uhf").unwrap(),
+        name: "uhf".parse::<port::Name>().unwrap(),
         offers: urf::packet::link::Offers::Wire,
         bit_rate: 9600,
         largest_frame,
@@ -858,7 +858,7 @@ fn on_air(
     payload: Bytes,
 ) -> v1::SendPktRequest {
     let send = urf::arngll::wire::Send {
-        port: port::Name::parse("uhf").unwrap(),
+        port: "uhf".parse::<port::Name>().unwrap(),
         source: ham("N6DRC"),
         destination,
         relay: None,
@@ -872,7 +872,7 @@ fn on_air(
 
 fn heard_on_arngll(payload: Bytes) -> urf::arngll::wire::Received {
     urf::arngll::wire::Received {
-        port: port::Name::parse("uhf").unwrap(),
+        port: "uhf".parse::<port::Name>().unwrap(),
         at: jiff::Timestamp::UNIX_EPOCH,
         source: ham("NA1SS"),
         destination: urf::arngll::wire::Destination::Station(ham("N6DRC")),
@@ -983,7 +983,7 @@ fn ar6() -> config::Interface {
         name: Name::parse("ar6").unwrap(),
         tap: false,
         link: config::Link::Arngll(config::Arngll {
-            port: port::Name::parse("uhf").unwrap(),
+            port: "uhf".parse::<port::Name>().unwrap(),
             address,
             family: config::Family::Ipv6 { encapsulation, identifier },
             neighbors: BTreeMap::new(),
@@ -1109,7 +1109,7 @@ fn on_air_under(
     payload: Bytes,
 ) -> v1::SendPktRequest {
     let send = urf::arngll::wire::Send {
-        port: port::Name::parse("uhf").unwrap(),
+        port: "uhf".parse::<port::Name>().unwrap(),
         source: ham("KZ2X"),
         destination,
         relay: None,
@@ -1123,7 +1123,7 @@ fn on_air_under(
 
 fn heard6(source: &str, payload: Bytes) -> urf::arngll::wire::Received {
     urf::arngll::wire::Received {
-        port: port::Name::parse("uhf").unwrap(),
+        port: "uhf".parse::<port::Name>().unwrap(),
         at: jiff::Timestamp::UNIX_EPOCH,
         source: ham(source),
         destination: urf::arngll::wire::Destination::Station(ham("KZ2X")),

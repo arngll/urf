@@ -434,7 +434,7 @@ mod tests {
     const NOW: Timestamp = Timestamp::constant(1_760_000_000, 0);
 
     fn id(text: &str) -> station::Id {
-        station::Id::parse(text).unwrap()
+        text.parse().unwrap()
     }
 
     async fn heard_line(circuit: &mut Circuit, held: &mut Vec<u8>) -> Vec<u8> {

@@ -315,8 +315,8 @@ async fn a_rose_call_is_handed_over_with_its_user_data_and_cleared_with_the_caus
     let station = station_with(false, true);
     let first = station.registered().await;
     station.configure(&first, rose_alone(), None).await.unwrap();
-    let address = X121::parse_str("2043651001").unwrap();
-    let calling = X121::parse_str("3100201002").unwrap();
+    let address = "2043651001".parse::<X121>().unwrap();
+    let calling = "3100201002".parse::<X121>().unwrap();
     let name = rose::wire::Name::new(rose::wire::Station { address, ax25: id("KZ2X-7") });
     let asked = Bind::<Rose> { name, backlog: None, answer_time: None };
     let bound = station.bind(&first, v1::bind_request::Protocol::Rose(asked.into())).await;

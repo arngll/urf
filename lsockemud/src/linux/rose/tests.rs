@@ -47,7 +47,7 @@ fn full(address: [u8; 5], call: [u8; 7], count: u32, digipeaters: &[[u8; 7]]) ->
 }
 
 fn rose(digits: &str) -> Address {
-    Address::parse_str(digits).unwrap()
+    digits.parse().unwrap()
 }
 
 fn sockaddr(address: &str, call: Slot, digipeaters: &[Slot]) -> Sockaddr {

@@ -500,13 +500,13 @@ mod tests {
         let opened = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
         let mut storage = Storage::new(
             messages,
-            station::Id::parse("N7LEM").unwrap(),
+            "N7LEM".parse::<station::Id>().unwrap(),
             opened,
             TaskTracker::new().token(),
         );
         StorageBackend::<User>::enter(
             &mut storage,
-            &User { call: station::Callsign::new(call).unwrap() },
+            &User { call: call.parse::<station::Callsign>().unwrap() },
         )
         .unwrap();
         storage
@@ -514,7 +514,7 @@ mod tests {
 
     async fn fetched(storage: &Storage, path: &str) -> Result<String, storage::ErrorKind> {
         use tokio::io::AsyncReadExt;
-        let user = User { call: station::Callsign::new("N7LEM").unwrap() };
+        let user = User { call: "N7LEM".parse::<station::Callsign>().unwrap() };
         let mut reader = StorageBackend::<User>::get(storage, &user, Path::new(path), 0)
             .await
             .map_err(|e| e.kind())?;
@@ -573,7 +573,7 @@ mod tests {
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let (near, _) = listener.accept().await.unwrap();
         client.write_all(b"USER G4KLX\r\nPASS hunter2\r\n").await.unwrap();
-        let node_id = station::Id::parse("N7LEM").unwrap();
+        let node_id = "N7LEM".parse::<station::Id>().unwrap();
         let ports = PortRange::new(NonZeroU16::MIN, NonZeroU16::MAX).unwrap();
         let served =
             serve(near, None, ports, users.auth, node_id, testkit::files::filed().client.messages);
@@ -608,7 +608,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind((LOCALHOST, 0)).await.unwrap();
         let client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let (near, _) = listener.accept().await.unwrap();
-        let node_id = station::Id::parse("N7LEM").unwrap();
+        let node_id = "N7LEM".parse::<station::Id>().unwrap();
         let ports = PortRange::new(NonZeroU16::MIN, NonZeroU16::MAX).unwrap();
         let served = serve(near, None, ports, users.auth, node_id, messages);
         let start = tokio::time::Instant::now();
@@ -659,7 +659,7 @@ mod tests {
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let (near, _) = listener.accept().await.unwrap();
         client.write_all(b"USER K1ABC\r\nPASS hunter2\r\n").await.unwrap();
-        let node_id = station::Id::parse("N7LEM").unwrap();
+        let node_id = "N7LEM".parse::<station::Id>().unwrap();
         let ports = PortRange::new(NonZeroU16::MIN, NonZeroU16::MAX).unwrap();
         let served = serve(near, None, ports, away, node_id, messages);
         tokio::time::timeout(std::time::Duration::from_secs(10), served)
@@ -678,7 +678,7 @@ mod tests {
     #[tokio::test]
     async fn someone_elses_personal_message_is_not_served_under_any_path() {
         let storage = seeded().await;
-        let user = User { call: station::Callsign::new("N7LEM").unwrap() };
+        let user = User { call: "N7LEM".parse::<station::Callsign>().unwrap() };
         for (path, refusal) in [
             ("/N7LEM/1_x.txt", storage::ErrorKind::PermanentFileNotAvailable),
             ("/W1AW/SENT/1_x.txt", storage::ErrorKind::PermanentFileNotAvailable),
@@ -692,7 +692,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_sent_directory_has_what_the_user_sent() {
-        let user = User { call: station::Callsign::new("W1AW").unwrap() };
+        let user = User { call: "W1AW".parse::<station::Callsign>().unwrap() };
         let storage = seeded_for("W1AW").await;
         for (path, expected) in
             [("/", vec!["W1AW", "WX"]), ("/W1AW/SENT", vec!["1_x.txt", "2_x.txt"])]
@@ -718,7 +718,7 @@ mod tests {
     #[tokio::test]
     async fn cwd_goes_to_the_root_and_to_a_directory_that_stat_finds() {
         let storage = seeded().await;
-        let user = User { call: station::Callsign::new("N7LEM").unwrap() };
+        let user = User { call: "N7LEM".parse::<station::Callsign>().unwrap() };
         for path in ["/", "/WX", "/wx", "/N7LEM", "/N7LEM/SENT"] {
             StorageBackend::<User>::cwd(&storage, &user, Path::new(path)).await.unwrap();
         }
@@ -735,7 +735,7 @@ mod tests {
     #[tokio::test]
     async fn a_user_makes_and_removes_directories_and_moves_messages_and_deletes_and_puts_none() {
         let storage = seeded_for("W1AW").await;
-        let user = User { call: station::Callsign::new("W1AW").unwrap() };
+        let user = User { call: "W1AW".parse::<station::Callsign>().unwrap() };
         let made = async |path: &str| {
             StorageBackend::<User>::mkd(&storage, &user, Path::new(path))
                 .await
@@ -813,7 +813,7 @@ mod tests {
     async fn the_size_of_a_file_is_the_length_of_what_is_fetched() {
         let served = testkit::files::filed_with_an_attachment();
         let storage = storage_over(served.client.messages, "N7LEM");
-        let user = User { call: station::Callsign::new("N7LEM").unwrap() };
+        let user = User { call: "N7LEM".parse::<station::Callsign>().unwrap() };
         for (path, size) in [("/WX/1_x.txt", 118), ("/WX/2_x.txt", 480)] {
             let meta = StorageBackend::<User>::metadata(&storage, &user, Path::new(path)).await;
             assert_eq!(meta.unwrap().len(), size, "{path}");
@@ -836,7 +836,7 @@ mod tests {
         );
         served.stores.messages.create_message(new, b"caf\xe9").unwrap();
         let storage = storage_over(served.client.messages, "N7LEM");
-        let user = User { call: station::Callsign::new("N7LEM").unwrap() };
+        let user = User { call: "N7LEM".parse::<station::Callsign>().unwrap() };
         let path = Path::new("/WX/2_x.txt");
         let meta = StorageBackend::<User>::metadata(&storage, &user, path).await.unwrap();
         let text = fetched(&storage, "/WX/2_x.txt").await.unwrap();

@@ -40,7 +40,7 @@ impl Station {
     }
 
     async fn operator(&self) -> End {
-        self.attached(Party::Operator(station::Callsign::new("KZ2X").unwrap())).await
+        self.attached(Party::Operator("KZ2X".parse::<station::Callsign>().unwrap())).await
     }
 
     async fn caller(&self, caller: &str, local_echo: bool) -> End {

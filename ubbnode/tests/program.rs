@@ -264,7 +264,7 @@ async fn userd_at(path: &Path) -> Sessions {
 fn opening(terminal: Terminal) -> Opening {
     Opening {
         number: None,
-        caller: urf::station::Id::parse("KZ2X-7").unwrap(),
+        caller: "KZ2X-7".parse::<urf::station::Id>().unwrap(),
         protocol: Protocol::Ax25,
         service: "node".to_owned(),
         pid: None,
@@ -344,7 +344,7 @@ fn a_session_finds_chatd_through_stationd_chats_there_and_is_told_when_it_closes
         chatd::test_util::listening(&config, &path)
     };
     let general = Topic::Chat(chatd_client::chat::Topic::default());
-    let w1aw = urf::station::Id::parse("W1AW").unwrap();
+    let w1aw = "W1AW".parse::<urf::station::Id>().unwrap();
     let mut seated = runtime.block_on(served.client.sit(&w1aw, Conference::Chat)).unwrap();
     runtime.block_on(seated.join(&general, &Attributes::default())).unwrap();
 
@@ -591,7 +591,7 @@ fn observed(src: &str, dst: &str) -> wire::Event {
     use urf::station::testing::id;
     use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
     wire::Event::Observed(Box::new(Observed {
-        port: urf::port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<urf::port::Name>().unwrap(),
         at: jiff::Timestamp::constant(45296, 0),
         how: How::Received(None),
         frame: Frame::Ax25(Seen {

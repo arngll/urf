@@ -144,7 +144,7 @@ struct Model {
 }
 
 fn remote(index: usize) -> station::Id {
-    station::Id::parse(REMOTES[index]).unwrap()
+    REMOTES[index].parse().unwrap()
 }
 
 impl Model {

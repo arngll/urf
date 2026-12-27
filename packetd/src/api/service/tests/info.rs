@@ -82,7 +82,7 @@ async fn ports_describes_each_port_and_the_loopback() {
     station.switch.modem_lists(VHF, vec![il2p]);
     let reply = station.service.ports(from(&client, v1::PortsRequest {})).await;
     let radio = |name: &str, modes: Vec<Mode>| Port {
-        name: port::Name::parse(name).unwrap(),
+        name: name.parse::<port::Name>().unwrap(),
         offers: Offers::Radio { default: Some(hdlc), modes },
         bit_rate: 1200,
         largest_frame: 256,

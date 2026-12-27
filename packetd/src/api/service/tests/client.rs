@@ -463,7 +463,7 @@ async fn an_abort_does_not_wait_behind_packets_the_far_end_is_not_reading() {
 async fn a_request_packetd_refuses_gives_the_reason() {
     let station = station();
     let client = station.client().await;
-    let nowhere = port::Name::parse("hf").unwrap();
+    let nowhere = "hf".parse::<port::Name>().unwrap();
     let dial = ax25::wire::Dial { port: Some(nowhere), ..to_w1aw() };
     let refused = client.dial::<Ax25>(n7lem(), dial).await.err().unwrap();
     assert!(matches!(refused, Error::Refused(_)), "{refused:?}");
@@ -512,7 +512,7 @@ async fn an_arngll_endpoint_hears_the_packets_for_its_address() {
     use urf::arngll::wire::{Arngll, Bind, ListenEvent, Name};
     let station = station();
     let client = station.client().await;
-    let (address, port) = (Address::parse("KZ2X").unwrap(), port::Name::parse("vhf").unwrap());
+    let (address, port) = (Address::parse("KZ2X").unwrap(), "vhf".parse::<port::Name>().unwrap());
     let name = Name { address, port, groups: vec![], protocols: None };
     let mut endpoint = client.bind::<Arngll>(Bind { name }).await.unwrap();
     let raw = FrameInfo::data(ham("KZ2X"), ham("N7LEM"), None).to_vec(b"hello");
@@ -609,7 +609,7 @@ async fn the_monitor_gives_the_frames_asked_for_and_goes_on_after_the_connection
     let from = |call: &str| Ax25Filter { sources: vec![id(call).into()], ..Default::default() };
     let watch = Watch {
         watched: Watched::Frames,
-        ports: vec![port::Name::parse("vhf").unwrap()],
+        ports: vec!["vhf".parse::<port::Name>().unwrap()],
         directions: vec![Direction::Received],
         ax25: Some(from("N7LEM")),
         arngll: None,
@@ -648,7 +648,7 @@ async fn packets_are_sent_and_one_packetd_refuses_gives_the_reason() {
     let station = station();
     let client = station.client().await;
     let packet = ax25::wire::Send {
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         source: id("N7LEM"),
         destination: id("APRS"),
         via: Via::DIRECT,
@@ -693,7 +693,7 @@ async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
     assert_eq!(client.configuration().await.unwrap(), in_force);
     assert_eq!(control.configuration().await.unwrap(), in_force);
 
-    let vhf = port::Name::parse("vhf").unwrap();
+    let vhf = "vhf".parse::<port::Name>().unwrap();
     let neighbor = Neighbor {
         port: vhf.clone(),
         address: id("N7LEM"),
@@ -708,7 +708,7 @@ async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
     assert_eq!(neighbors.iter().map(|n| &n.neighbor).collect::<Vec<_>>(), [&neighbor]);
 
     let route = rose::wire::Route {
-        prefix: X121::parse_str("2043000000").unwrap(),
+        prefix: "2043000000".parse::<X121>().unwrap(),
         digits: Bounded::new(4).unwrap(),
         neighbor: id("N7LEM"),
         port: vhf.clone(),
@@ -771,7 +771,7 @@ async fn an_arngll_endpoints_groups_are_replaced_while_it_listens() {
     let station = station();
     let client = station.client().await;
     let (a, b) = (Group::Ipv4([0, 0, 1]), Group::Ipv4([0, 0, 2]));
-    let (address, port) = (Address::parse("KZ2X").unwrap(), port::Name::parse("vhf").unwrap());
+    let (address, port) = (Address::parse("KZ2X").unwrap(), "vhf".parse::<port::Name>().unwrap());
     let name = Name { address, port, groups: vec![a], protocols: None };
     let mut endpoint = client.bind::<Arngll>(Bind { name }).await.unwrap();
     endpoint.set_groups(vec![b]).await.unwrap();

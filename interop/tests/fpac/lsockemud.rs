@@ -15,7 +15,7 @@ use interop::lsockemud as support;
 use support::{AXPORTS, Caller, FAR_X121, Listener, NEAR_X121, NRPORTS, PATIENCE, RSPORTS, x121};
 
 fn id(callsign: &str) -> station::Id {
-    station::Id::try_from(callsign).unwrap()
+    callsign.parse().unwrap()
 }
 
 const FPAC_CONF: &str = "\

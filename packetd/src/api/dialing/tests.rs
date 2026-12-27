@@ -72,7 +72,7 @@ fn the_first_neighbors_link_coming_up_is_progress_above_ax25() {
     assert_eq!(said, Some(netrom::wire::Progress::Attempt(Attempt { number: 2, of: 3 })));
 
     let to_address = rose::wire::Dial {
-        destination: urf::rose::Address::parse_str("2043651001").unwrap(),
+        destination: "2043651001".parse::<urf::rose::Address>().unwrap(),
         called: None,
         via: rose::wire::Digipeaters::DIRECT,
         options: Settings::default(),

@@ -31,7 +31,7 @@ use crate::stationd::testing::station_socket;
 use crate::transport::{Address as Called, Endpoint, Port, Protocol as Over};
 
 fn id(call: &str) -> station::Id {
-    station::Id::parse(call).unwrap()
+    call.parse().unwrap()
 }
 
 #[tokio::test]
@@ -282,7 +282,7 @@ async fn a_packetd_that_restarts_while_it_is_configured_is_given_the_identity_on
 }
 
 fn vhf() -> port::Name {
-    port::Name::parse("vhf").unwrap()
+    "vhf".parse().unwrap()
 }
 
 #[tokio::test]
@@ -315,7 +315,7 @@ async fn the_largest_frame_of_a_port_is_what_packetd_says_of_it_when_asked() {
     assert_eq!(protocol.largest_frame(&vhf()).await, Ok(256));
     packetd.ports_as(vec![offering(172)]);
     assert_eq!(protocol.largest_frame(&vhf()).await, Ok(172));
-    let uhf = port::Name::parse("uhf").unwrap();
+    let uhf = "uhf".parse::<port::Name>().unwrap();
     assert_eq!(
         protocol.largest_frame(&uhf).await,
         Err(ProtocolError::Failed("packetd offers no such port".to_owned()))
@@ -324,7 +324,7 @@ async fn the_largest_frame_of_a_port_is_what_packetd_says_of_it_when_asked() {
 
 fn two_meters() -> BTreeMap<port::Num, Port> {
     let num = port::Num::new(1).unwrap();
-    BTreeMap::from([(num, Port { num, name: port::Name::parse("2m").unwrap() })])
+    BTreeMap::from([(num, Port { num, name: "2m".parse::<port::Name>().unwrap() })])
 }
 
 #[tokio::test]
@@ -345,7 +345,7 @@ async fn a_double_answers_from_a_circuit_pair_and_records_what_it_sends() {
     assert_eq!(asked, endpoint);
     far.sender().send(Bytes::from_static(b"hi")).await.unwrap();
     assert_eq!(placed.circuit.recv().await, Received::Data(Bytes::from_static(b"hi")));
-    let port = port::Name::parse("2m").unwrap();
+    let port = "2m".parse::<port::Name>().unwrap();
     protocol
         .send_ui(&port, id("N7LEM"), id("ID"), &[], Bytes::from_static(b"N7LEM"))
         .await

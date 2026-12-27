@@ -39,7 +39,7 @@ struct Packetd {
 }
 
 fn vhf() -> port::Name {
-    port::Name::parse("vhf").unwrap()
+    "vhf".parse().unwrap()
 }
 
 fn path(hops: &[&str]) -> Path {
@@ -99,7 +99,7 @@ fn removed(address: &str) -> v1::NeighborRemoveRequest {
 
 fn route_to(prefix: &str, neighbor: &str) -> Route {
     Route {
-        prefix: Address::parse_str(prefix).unwrap(),
+        prefix: prefix.parse::<Address>().unwrap(),
         digits: Bounded::new(6).unwrap(),
         neighbor: id(neighbor),
         port: vhf(),
@@ -237,10 +237,10 @@ async fn clearing_the_rose_routes_and_adding_one_leaves_the_far_ends_options_alo
     let (packetd, recorder) = packetd(vec![status(neighbor("G4KLX", &[]), true)]).await;
     let node = Node {
         ax25: id("KZ2X-7"),
-        address: Address::parse_str("3100123456").unwrap(),
+        address: "3100123456".parse::<Address>().unwrap(),
         coverage: Vec::new(),
         far_ends: FarEnds::from([(
-            Address::parse_str("3100760000").unwrap().prefix(6),
+            "3100760000".parse::<Address>().unwrap().prefix(6),
             BTreeSet::from([Workaround::NoInterrupts]),
         )]),
     };

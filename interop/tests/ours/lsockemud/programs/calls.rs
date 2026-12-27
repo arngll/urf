@@ -57,7 +57,7 @@ pub fn at_every_interface() -> Identity {
     let node = Node { id: id("KZ2X"), alias: None, addresses: [id("KZ2X-2")].into() };
     let rose = rose::wire::Node {
         ax25: id("KZ2X"),
-        address: Address::parse_str("3100123456").unwrap(),
+        address: "3100123456".parse::<Address>().unwrap(),
         coverage: Vec::new(),
         far_ends: Default::default(),
     };
@@ -85,7 +85,7 @@ pub fn established() -> Established {
         },
         largest_packet: 256,
         link: Link {
-            port: port::Name::parse("vhf").unwrap(),
+            port: "vhf".parse::<port::Name>().unwrap(),
             medium: Medium::Wire,
             bit_rate: 1200,
             largest_frame: 330,

@@ -63,8 +63,8 @@ fn answers_the_user(rose: &str) {
     let Started { switch, commands, sent, users } = started_with(rose, config::Digipeat::On);
     switch.route_frame(port::num(1), &a_users_sabm().encode());
     let asked = users.try_recv().expect("the user's link goes to ROSE");
-    let own = urf::rose::Address::parse_str("3100555001").unwrap();
-    let called = urf::rose::Address::parse_str("3020617385").unwrap();
+    let own = "3100555001".parse::<urf::rose::Address>().unwrap();
+    let called = "3020617385".parse::<urf::rose::Address>().unwrap();
     assert_eq!(asked.access.address(own), called);
     assert!(matches!(commands.try_recv(), Ok(switch::Command::NewLink(_))));
     assert!(sent.try_recv().is_err(), "the frame is not repeated");

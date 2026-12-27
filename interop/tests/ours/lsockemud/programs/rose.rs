@@ -34,12 +34,12 @@ const NEAR: &str = "  length: 64\n\
                     \x20 3100123456 KZ2X-7\n";
 
 fn station(digits: &str, call: &str) -> rose::wire::Station {
-    rose::wire::Station { address: Address::parse_str(digits).unwrap(), ax25: id(call) }
+    rose::wire::Station { address: digits.parse::<Address>().unwrap(), ax25: id(call) }
 }
 
 fn through() -> NeighborLinked {
     let link = Link {
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         medium: Medium::Wire,
         bit_rate: 1200,
         largest_frame: 330,

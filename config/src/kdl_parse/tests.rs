@@ -26,10 +26,10 @@ fn the_station_stanza_takes_a_source_for_links_this_node_places() {
             .parse()
             .unwrap();
     let cfg = parse_station_config(&doc).unwrap();
-    assert_eq!(cfg.station.id, station::Id::parse("N7LEM").unwrap());
+    assert_eq!(cfg.station.id, "N7LEM".parse::<station::Id>().unwrap());
     assert_eq!(
         cfg.services.unwrap().node.unwrap().ax25_address(),
-        Some(&station::Id::parse("N7LEM-5").unwrap())
+        Some(&"N7LEM-5".parse::<station::Id>().unwrap())
     );
 }
 
@@ -303,7 +303,7 @@ station {
     assert_eq!(
         cfg.station,
         crate::StationConfig {
-            id: station::Id::parse("N7LEM").unwrap(),
+            id: "N7LEM".parse::<station::Id>().unwrap(),
             ctext: Some("Welcome\r".into()),
             info: "A node in a shed".into(),
             locator: "FN20xx".into(),
@@ -418,7 +418,7 @@ services {
     assert_eq!(
         mail.address,
         vec![crate::services::Address::Ax25 {
-            id: station::Id::parse("N7LEM-1").unwrap(),
+            id: "N7LEM-1".parse::<station::Id>().unwrap(),
             ports: urf::port::Ports::Every
         }]
     );
@@ -467,7 +467,7 @@ services {
         svc.node.unwrap().address(),
         [
             crate::services::Address::Ax25 {
-                id: station::Id::parse("N7LEM-2").unwrap(),
+                id: "N7LEM-2".parse::<station::Id>().unwrap(),
                 ports: urf::port::Ports::Every
             },
             crate::services::Address::Tcp(crate::services::TcpBinding {
@@ -494,7 +494,7 @@ fn the_node_service_answers_where_its_address_block_says() {
         cfg.services.as_ref().unwrap().node,
         Some(
             crate::services::NodeService::new(vec![crate::services::Address::Ax25 {
-                id: station::Id::parse("N7LEM-2").unwrap(),
+                id: "N7LEM-2".parse::<station::Id>().unwrap(),
                 ports: urf::port::Ports::Every
             }])
             .unwrap()
@@ -770,8 +770,8 @@ fn mail_beacons_need_an_interval_and_send_both_kinds_unless_told_otherwise() {
         Some(crate::MailBeaconConfig {
             every: Duration::from_secs(1800),
             ports: vec![
-                urf::port::Name::parse("2m").unwrap(),
-                urf::port::Name::parse("70cm").unwrap()
+                "2m".parse::<urf::port::Name>().unwrap(),
+                "70cm".parse::<urf::port::Name>().unwrap()
             ],
             headers: true,
             mail_for: false,
@@ -1247,10 +1247,10 @@ services {
     assert_eq!(
         remotes[0].via,
         ForwardVia::Ax25 {
-            port: urf::port::Name::parse("vhf0").unwrap(),
+            port: "vhf0".parse::<urf::port::Name>().unwrap(),
             via: vec![
-                station::Id::try_from("G8BPQ-1").unwrap(),
-                station::Id::try_from("RELAY-7").unwrap(),
+                "G8BPQ-1".parse::<station::Id>().unwrap(),
+                "RELAY-7".parse::<station::Id>().unwrap(),
             ],
         }
     );
@@ -1290,7 +1290,7 @@ services {
         remotes[0].abtp,
         Some(crate::AbtpPartner {
             password: urf_mail::abtp::Password::new("s3cret").unwrap(),
-            id: Some(station::Id::parse("VK2DOT-3").unwrap()),
+            id: Some("VK2DOT-3".parse::<station::Id>().unwrap()),
         })
     );
     assert_eq!(
@@ -1384,7 +1384,7 @@ services {
         abtp.address(),
         [
             crate::services::Address::Ax25 {
-                id: station::Id::parse("N7LEM-3").unwrap(),
+                id: "N7LEM-3".parse::<station::Id>().unwrap(),
                 ports: urf::port::Ports::Every
             },
             crate::services::Address::Netrom {
@@ -1659,7 +1659,7 @@ services {
 #[test]
 fn a_gateway_service_names_the_call_it_places_and_where_it_answers() {
     use crate::services::{Address, GatewayCall, GatewayServiceConfig, Name};
-    let id = |s: &str| station::Id::parse(s).unwrap();
+    let id = |s: &str| s.parse::<station::Id>().unwrap();
     let sc = accept(
         r#"
 services {
@@ -1680,7 +1680,7 @@ services {
             GatewayServiceConfig {
                 name: Name::parse("RMS").unwrap(),
                 call: GatewayCall::Ax25 {
-                    port: urf::port::Name::parse("hf0").unwrap(),
+                    port: "hf0".parse::<urf::port::Name>().unwrap(),
                     dst: id("GB7XYZ-10"),
                     via: vec![id("RELAY"), id("WIDE1-1")],
                 },
@@ -1707,10 +1707,10 @@ fn an_ax25_address_may_answer_on_some_ports_only() {
     assert_eq!(
         sc.services.unwrap().spawn[0].address,
         vec![Address::Ax25 {
-            id: station::Id::parse("N7LEM-3").unwrap(),
+            id: "N7LEM-3".parse::<station::Id>().unwrap(),
             ports: Ports::Only(vec![
-                urf::port::Name::parse("vhf0").unwrap(),
-                urf::port::Name::parse("udp0").unwrap()
+                "vhf0".parse::<urf::port::Name>().unwrap(),
+                "udp0".parse::<urf::port::Name>().unwrap()
             ]),
         }]
     );
@@ -1823,8 +1823,8 @@ fn the_beacon_block_is_parsed_on_its_own() {
         crate::MailBeaconConfig {
             every: Duration::from_secs(30 * 60),
             ports: vec![
-                urf::port::Name::parse("2m").unwrap(),
-                urf::port::Name::parse("70cm").unwrap()
+                "2m".parse::<urf::port::Name>().unwrap(),
+                "70cm".parse::<urf::port::Name>().unwrap()
             ],
             headers: false,
             mail_for: true,
@@ -1984,7 +1984,7 @@ fn a_comma_list_is_trimmed_and_its_empty_items_dropped() {
     assert_eq!(comma_list(" vhf0, ,vhf1,").collect::<Vec<_>>(), ["vhf0", "vhf1"]);
     assert_eq!(
         station_list("via", "w1aw, k1abc-2").unwrap(),
-        [station::Id::parse("W1AW").unwrap(), station::Id::parse("K1ABC-2").unwrap()]
+        ["W1AW".parse::<station::Id>().unwrap(), "K1ABC-2".parse::<station::Id>().unwrap()]
     );
     assert_eq!(
         station_list("via", "W1AW,not a call").map_err(|e| e.to_string()).unwrap_err(),
@@ -2077,8 +2077,8 @@ port "vhf" {
 port "hf" {}
 "#,
     );
-    let id = |text: &str| station::Id::parse(text).unwrap();
-    let port = |text: &str| urf::port::Name::parse(text).unwrap();
+    let id = |text: &str| text.parse::<station::Id>().unwrap();
+    let port = |text: &str| text.parse::<urf::port::Name>().unwrap();
     let x121 = |text: &str| urf::rose::Address::parse(text).unwrap();
     let quality = |worth| urf::netrom::routing::Quality::new(worth).unwrap();
     assert_eq!(
@@ -2353,8 +2353,8 @@ services {
     .into_config();
     let services = config.services.unwrap();
     let (chat, convers) = (services.chat.unwrap(), services.convers.unwrap());
-    let vk2dot = station::Id::parse("VK2DOT").unwrap();
-    let vk2dot_1 = station::Id::parse("VK2DOT-1").unwrap();
+    let vk2dot = "VK2DOT".parse::<station::Id>().unwrap();
+    let vk2dot_1 = "VK2DOT-1".parse::<station::Id>().unwrap();
     assert_eq!((chat.links_to(&vk2dot), chat.links_to(&vk2dot_1)), (true, false));
     assert_eq!((convers.links_to(&vk2dot), convers.links_to(&vk2dot_1)), (false, true));
 }

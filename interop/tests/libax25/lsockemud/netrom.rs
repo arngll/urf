@@ -13,7 +13,7 @@ use interop::lsockemud as support;
 use support::{Caller, Listener, PATIENCE};
 
 fn id(callsign: &str) -> station::Id {
-    station::Id::try_from(callsign).unwrap()
+    callsign.parse().unwrap()
 }
 
 #[test]

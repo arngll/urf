@@ -19,7 +19,7 @@ const WITHIN: Duration = Duration::from_secs(20);
 const WITHOUT_ONE: Duration = Duration::from_millis(300);
 
 fn id(text: &str) -> station::Id {
-    station::Id::parse(text).unwrap()
+    text.parse().unwrap()
 }
 
 fn script(dir: &Path, body: &str) -> PathBuf {

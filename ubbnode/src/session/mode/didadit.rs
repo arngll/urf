@@ -206,7 +206,7 @@ mod tests {
     }
 
     fn id(s: &str) -> station::Id {
-        station::Id::parse(s).unwrap()
+        s.parse().unwrap()
     }
 
     #[tokio::test]

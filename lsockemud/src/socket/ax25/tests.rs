@@ -64,7 +64,7 @@ fn int(value: u32) -> [u8; 4] {
 fn port(interface: &str, name: &str, address: &str) -> Port {
     Port {
         interface: interface::Name::parse(interface).unwrap(),
-        name: port::Name::parse(name).unwrap(),
+        name: name.parse::<port::Name>().unwrap(),
         id: id(address),
     }
 }
@@ -97,7 +97,7 @@ fn bound_on_vhf() -> Seqpacket {
 fn from(address: &str, port: &str) -> Name {
     Name {
         address: id(address),
-        ports: Ports::One(port::Name::parse(port).unwrap()),
+        ports: Ports::One(port.parse::<port::Name>().unwrap()),
         role: Role::Station,
     }
 }
@@ -107,7 +107,7 @@ fn dial(via: Path, port: &str, options: Vec<Setting>) -> Dial {
         destination: id("N0CALL"),
         ssid: None,
         via,
-        port: Some(port::Name::parse(port).unwrap()),
+        port: Some(port.parse::<port::Name>().unwrap()),
         mode: None,
         options: Settings::new(options).unwrap(),
         behalf: None,
@@ -946,7 +946,7 @@ fn caller(port: &str) -> Caller {
         local: id("KZ2X-7"),
         via: Path::new(vec![id("G4KLX")]).unwrap(),
         link: Link {
-            port: port::Name::parse(port).unwrap(),
+            port: port.parse::<port::Name>().unwrap(),
             medium: Medium::Wire,
             bit_rate: 1200,
             largest_frame: 330,
@@ -1145,7 +1145,7 @@ fn with_options_set(mut socket: Seqpacket) -> Seqpacket {
 
 fn circuit_status() -> CircuitStatus<Ax25> {
     let link = Link {
-        port: port::Name::parse("vhf").unwrap(),
+        port: "vhf".parse::<port::Name>().unwrap(),
         medium: Medium::Wire,
         bit_rate: 1200,
         largest_frame: 330,
@@ -1450,7 +1450,7 @@ fn as_superuser(socket: &mut Seqpacket, call: Call) -> Decision<Seqpacket> {
 }
 
 fn vhf_name() -> port::Name {
-    port::Name::parse("vhf").unwrap()
+    "vhf".parse().unwrap()
 }
 
 #[test]
@@ -1471,7 +1471,7 @@ fn siocdelrt_asks_packetd_to_remove_the_neighbor_and_a_neighbor_it_lacks_is_no_e
     let mut socket = text();
     let deleted = ioctl_with(SIOCDELRT, routes(KZ2X_2, N0CALL, &[]));
     let change =
-        Change::RemoveAx25 { port: port::Name::parse("hf").unwrap(), address: id("N0CALL") };
+        Change::RemoveAx25 { port: "hf".parse::<port::Name>().unwrap(), address: id("N0CALL") };
     assert_eq!(as_superuser(&mut socket, deleted), Decision::Ask(Ask::Route(change)));
 }
 

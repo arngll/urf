@@ -303,7 +303,7 @@ fn a_bid_newer_than_the_cutoff_within_the_same_second_stays() {
 // -- Send queue tests ---------------------------------------------------
 
 fn remote(call: &str) -> station::Id {
-    station::Id::parse(call).unwrap()
+    call.parse().unwrap()
 }
 
 #[test]
@@ -839,7 +839,7 @@ fn a_stored_row_whose_subject_or_attachments_name_has_a_line_break_is_read_as_on
 #[test]
 fn a_reroute_takes_back_what_was_routed_and_not_sent_and_leaves_the_rest() {
     let store = test_store();
-    let old = station::Id::parse("N0OLD").unwrap();
+    let old = "N0OLD".parse::<station::Id>().unwrap();
     let create =
         || store.create_message(make_message("VK2DOT", message::Type::Personal), "a").unwrap();
     let (queued, sent, killed, done, never, local) =
