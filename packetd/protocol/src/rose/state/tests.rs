@@ -1651,6 +1651,8 @@ fn a_packet_that_cannot_be_read_before_our_call_is_accepted_clears_it() {
         (Unreadable::Unidentifiable, 33),
         (Unreadable::NoType, 38),
         (Unreadable::DeliveryConfirmation, 22),
+        (Unreadable::InterruptTooShort, 22),
+        (Unreadable::InterruptTooLong, 22),
     ] {
         let (mut call, _) = Call::request(lci(1), facilities(), Bytes::new(), Params::default());
         assert_eq!(call.on_unreadable(unreadable), cleared_for_fault(diagnostic));
@@ -2468,6 +2470,22 @@ fn a_data_packet_asking_for_delivery_confirmation_resets_the_call_as_incompatibl
         resetting_for(&a.on_unreadable(Unreadable::DeliveryConfirmation)),
         (vec![vec![0x10, 0x01, 0x1B, 0x11, 0x28]], vec![told])
     );
+}
+
+#[test]
+fn an_interrupt_with_no_user_data_resets_the_call_with_diagnostic_38_and_one_too_long_with_39() {
+    for (unreadable, diagnostic) in
+        [(Unreadable::InterruptTooShort, 38), (Unreadable::InterruptTooLong, 39)]
+    {
+        let (mut a, _b) = connected();
+        let told = Indication::Reset { cause: ResetCause::RemoteProcedure, diagnostic };
+        assert_eq!(
+            resetting_for(&a.on_unreadable(unreadable)),
+            (vec![vec![0x10, 0x01, 0x1B, 0x05, diagnostic]], vec![told])
+        );
+        assert_eq!(a.state(), State::AwaitingResetConfirmation);
+        assert_eq!(a.on_unreadable(unreadable), Effects::default());
+    }
 }
 
 #[test]

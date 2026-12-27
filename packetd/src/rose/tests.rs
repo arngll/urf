@@ -4297,6 +4297,30 @@ fn a_data_packet_with_the_d_bit_on_a_call_up_resets_it_as_incompatible_with_diag
 }
 
 #[test]
+fn an_interrupt_with_no_user_data_on_a_call_up_resets_it_with_diagnostic_38() {
+    let (mut rose, r, mut reader) = call_accepted_through_n0r_with(NeighborOptions::default());
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0x23]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x05, 0x26]]);
+    assert_eq!(told(&mut reader), vec![reset_told(38, ResetCause::RemoteProcedure)]);
+}
+
+#[test]
+fn an_interrupt_of_33_octets_on_a_call_up_resets_it_with_diagnostic_39() {
+    let (mut rose, r, mut reader) = call_accepted_through_n0r_with(NeighborOptions::default());
+    let interrupt = [vec![0x10, 0x01, 0x23], vec![0x41; 33]].concat();
+    r.sends_octets(&mut rose, &interrupt);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x05, 0x27]]);
+    assert_eq!(told(&mut reader), vec![reset_told(39, ResetCause::RemoteProcedure)]);
+}
+
+#[test]
+fn an_interrupt_with_no_user_data_on_a_free_channel_is_cleared_as_any_interrupt_is_there() {
+    let (mut rose, _l, r) = switching();
+    r.sends_octets(&mut rose, &[0x10, 0x09, 0x23]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x09, 0x13, 0x13, 0x14]]);
+}
+
+#[test]
 fn a_packet_of_an_unidentifiable_type_on_a_free_channel_is_cleared_with_diagnostic_33() {
     let (mut rose, _l, r) = switching();
     r.sends_octets(&mut rose, &[0x10, 0x09, 0x07]);
