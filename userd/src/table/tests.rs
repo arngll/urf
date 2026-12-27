@@ -221,12 +221,12 @@ async fn a_placed_call_is_listed_until_that_call_ends_and_a_stale_ending_clears_
 #[tokio::test]
 async fn a_session_is_told_something_or_the_reason_it_is_not_is_given() {
     let table = table_over(&in_memory());
-    let tell = async |to, text: &str| table.tell(number(to), text.to_owned()).await;
+    let tell = async |to, text: &str| table.tell(number(to), text.into()).await;
     let mut told = table.enter(opening("KZ2X", 100)).await.unwrap();
     let _mute =
         table.enter(Opening { terminal: Terminal::Absent, ..opening("N7LEM", 200) }).await.unwrap();
     assert_eq!(tell(1, "\n*** hello\n").await, Ok(()));
-    assert_eq!(told.told().await.as_deref(), Some("\n*** hello\n"));
+    assert_eq!(told.told().await, Some("\n*** hello\n".into()));
     assert_eq!(tell(2, "hello").await, Err(Refused::NoTerminal));
     assert_eq!(tell(4, "hello").await, Err(Refused::NoSession(number(4))));
     for _ in 0..TOLD {
@@ -242,11 +242,11 @@ async fn a_session_that_forwards_mail_or_transfers_a_file_is_not_told_until_it_h
     let table = table_over(&in_memory());
     let mut told = table.enter(opening("KZ2X", 100)).await.unwrap();
     table.doing(number(1), "FBB".to_owned(), Lines::Refused).await.unwrap();
-    assert_eq!(table.tell(number(1), "hello".to_owned()).await, Err(Refused::Transferring));
-    assert_eq!(table.tell_all("down in 1m\n".to_owned()).await, Ok(0));
+    assert_eq!(table.tell(number(1), "hello".into()).await, Err(Refused::Transferring));
+    assert_eq!(table.tell_all("down in 1m\n".into()).await, Ok(0));
     table.doing(number(1), "BBS".to_owned(), Lines::Shown).await.unwrap();
-    assert_eq!(table.tell(number(1), "\n*** hello\n".to_owned()).await, Ok(()));
-    assert_eq!(told.told().await.as_deref(), Some("\n*** hello\n"));
+    assert_eq!(table.tell(number(1), "\n*** hello\n".into()).await, Ok(()));
+    assert_eq!(told.told().await, Some("\n*** hello\n".into()));
 }
 
 fn served_by_its_program(caller: &str) -> Opening {
@@ -258,15 +258,15 @@ async fn what_a_session_is_told_before_its_program_listens_waits_for_the_program
     let table = table_over(&in_memory());
     let seat = table.enter(served_by_its_program("KZ2X")).await.unwrap();
     for _ in 0..TOLD {
-        assert_eq!(table.tell(seat.number(), "early".to_owned()).await, Ok(()));
+        assert_eq!(table.tell(seat.number(), "early".into()).await, Ok(()));
     }
-    assert_eq!(table.tell(seat.number(), "late".to_owned()).await, Err(Refused::Behind));
+    assert_eq!(table.tell(seat.number(), "late".into()).await, Err(Refused::Behind));
     let mut heard = table.hear(seat.number()).await.unwrap();
     for _ in 0..TOLD {
-        assert_eq!(heard.recv().await.as_deref(), Some("early"));
+        assert_eq!(heard.recv().await, Some("early".into()));
     }
-    assert_eq!(table.tell(seat.number(), "now".to_owned()).await, Ok(()));
-    assert_eq!(heard.recv().await.as_deref(), Some("now"));
+    assert_eq!(table.tell(seat.number(), "now".into()).await, Ok(()));
+    assert_eq!(heard.recv().await, Some("now".into()));
 }
 
 #[tokio::test]
@@ -276,10 +276,10 @@ async fn a_program_that_listens_again_takes_the_place_of_the_one_that_listened_b
     let mut first = table.hear(seat.number()).await.unwrap();
     let mut second = table.hear(seat.number()).await.unwrap();
     assert_eq!(first.recv().await, None);
-    assert_eq!(table.tell(seat.number(), "hello".to_owned()).await, Ok(()));
-    assert_eq!(second.recv().await.as_deref(), Some("hello"));
+    assert_eq!(table.tell(seat.number(), "hello".into()).await, Ok(()));
+    assert_eq!(second.recv().await, Some("hello".into()));
     drop(second);
-    assert_eq!(table.tell(seat.number(), "hello".to_owned()).await, Err(Refused::Gone));
+    assert_eq!(table.tell(seat.number(), "hello".into()).await, Err(Refused::Gone));
 }
 
 #[tokio::test]
@@ -314,11 +314,11 @@ async fn a_line_told_to_all_reaches_every_terminal_that_can_take_one_and_the_res
     let _mute = table.enter(mute).await.unwrap();
     let behind = table.enter(opening("VK2DOT", 400)).await.unwrap();
     for _ in 0..TOLD {
-        table.tell(behind.number(), "not read\n".to_owned()).await.unwrap();
+        table.tell(behind.number(), "not read\n".into()).await.unwrap();
     }
-    assert_eq!(table.tell_all("down in 1m\n".to_owned()).await, Ok(2));
-    assert_eq!(held.told().await.as_deref(), Some("down in 1m\n"));
-    assert_eq!(hearing.recv().await.as_deref(), Some("down in 1m\n"));
+    assert_eq!(table.tell_all("down in 1m\n".into()).await, Ok(2));
+    assert_eq!(held.told().await, Some("down in 1m\n".into()));
+    assert_eq!(hearing.recv().await, Some("down in 1m\n".into()));
 }
 
 #[tokio::test]

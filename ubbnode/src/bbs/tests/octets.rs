@@ -89,3 +89,33 @@ async fn what_is_refused_is_named_by_the_octets_typed() {
         assert_eq!(say(&mut ui, line).await, said(answer), "{}", line.escape_ascii());
     }
 }
+
+#[tokio::test]
+async fn what_a_user_says_of_themselves_is_kept_and_shown_octet_for_octet() {
+    let t = TestBbs::new();
+    let mut ui = t.ui("N7LEM");
+    for (line, answer) in [
+        (&b"NAME Ren\xE9"[..], &b"Name updated.\n"[..]),
+        (b"QTH M\xFCnchen", b"QTH updated.\n"),
+        (b"ZIP \xFC8", b"ZIP updated.\n"),
+        (b"NAME", b"Name is Ren\xE9\n"),
+        (b"QTH", b"QTH is M\xFCnchen\n"),
+        (b"ZIP", b"ZIP is \xFC8\n"),
+        (
+            b"PROFILE",
+            b"Call: N7LEM\nName: Ren\xE9\nHomeBBS: (not set)\nQTH: M\xFCnchen\nZIP: \xFC8\n",
+        ),
+        (
+            b"INFO N7LEM",
+            b"Callsign   Name             Home BBS         QTH              Zip\n\
+              N7LEM      Ren\xE9             -                M\xFCnchen          \xFC8\n",
+        ),
+    ] {
+        assert_eq!(say(&mut ui, line).await, said(answer), "{}", line.escape_ascii());
+    }
+    let profile = t.users.profiles.get(&who("N7LEM")).await.unwrap().unwrap();
+    assert_eq!(
+        (profile.name, profile.qth, profile.zip),
+        (b"Ren\xE9".into(), b"M\xFCnchen".into(), b"\xFC8".into())
+    );
+}

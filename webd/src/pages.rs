@@ -518,6 +518,22 @@ mod tests {
     }
 
     #[test]
+    fn what_a_user_says_of_themselves_is_shown_in_the_configured_character_set() {
+        let mut record = wp::Record::new(wp::callsign("W1AW").unwrap());
+        record.name = b"Ren\xE9".into();
+        record.first_qth = b"M\xFCnchen".into();
+        let page = page_wp(&id("N7LEM"), &LATIN_1, &[record]).into_string();
+        assert!(page.contains("<td>René</td><td>München</td>"), "{page}");
+        let mut profile =
+            profile::Profile::new(&who("N7LEM"), Timestamp::constant(1_700_000_000, 0));
+        profile.name = b"Ren\xE9".into();
+        profile.qth = b"M\xFCnchen".into();
+        profile.zip = b"\xFC8".into();
+        let page = page_profiles(&id("N7LEM"), &LATIN_1, &[profile]).into_string();
+        assert!(page.contains("<td>René</td><td></td><td>München</td><td>ü8</td>"), "{page}");
+    }
+
+    #[test]
     fn a_home_bbs_that_is_not_utf_8_is_shown_in_the_configured_character_set() {
         let mut record = wp::Record::new(wp::callsign("W1AW").unwrap());
         record.first_homebbs = message::At::new(b"M\xDCLLER");

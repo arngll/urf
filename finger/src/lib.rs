@@ -290,6 +290,19 @@ mod tests {
     }
 
     #[test]
+    fn what_a_user_says_of_themselves_is_answered_as_the_octets_they_are() {
+        let mut profile = profile::Profile::new(&who("G8BPQ"), jiff::Timestamp::UNIX_EPOCH);
+        profile.name = b"Ren\xE9".into();
+        profile.qth = b"M\xFCnchen".into();
+        profile.homebbs = urf_mail::message::At::new(b"M\xDCLLER");
+        assert_eq!(
+            format_user_response(&"W1AW".parse::<station::Id>().unwrap(), Some((&profile, false))),
+            b"[G8BPQ] at W1AW\r\nName:     Ren\xE9\r\nQTH:      M\xFCnchen\r\n\
+              Home BBS: M\xDCLLER\r\nLast on:  Never\r\nStatus:   Offline\r\n"
+        );
+    }
+
+    #[test]
     fn format_user_not_found() {
         assert_eq!(
             format_user_response(&"W1AW".parse::<station::Id>().unwrap(), None),

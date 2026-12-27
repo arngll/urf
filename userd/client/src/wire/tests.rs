@@ -5,6 +5,10 @@ use prost::Message as _;
 
 use super::*;
 
+fn octets(most: usize) -> impl Strategy<Value = BString> {
+    prop::collection::vec(any::<u8>(), 0..=most).prop_map(BString::from)
+}
+
 fn when() -> impl Strategy<Value = Timestamp> {
     (-60_000_000_000i64..250_000_000_000, 0i32..1_000_000_000)
         .prop_map(|(secs, nanos)| Timestamp::new(secs, nanos).unwrap())
@@ -14,13 +18,18 @@ fn call() -> impl Strategy<Value = station::Callsign> {
     "[KNW][0-9][A-Z]{1,3}".prop_map(|call| call.parse::<station::Callsign>().unwrap())
 }
 
+fn at_bbs() -> impl Strategy<Value = message::At> {
+    let octet = prop_oneof![0x21u8..0x7f, 0x80u8..];
+    prop::collection::vec(octet, 1..=12).prop_map(|text| message::At::new(text).unwrap())
+}
+
 fn home() -> impl Strategy<Value = Option<message::At>> {
-    prop::option::of("[A-Z0-9.#]{1,12}".prop_map(|text| message::At::new(&text).unwrap()))
+    prop::option::of(at_bbs())
 }
 
 fn profiles() -> impl Strategy<Value = Profile> {
     (
-        (call(), ".{0,12}", home(), ".{0,12}", ".{0,8}"),
+        (call(), octets(12), home(), octets(12), octets(8)),
         (any::<bool>(), any::<u16>(), any::<u32>()),
         (prop::option::of(when()), when()),
     )
@@ -50,17 +59,16 @@ fn said<T: std::fmt::Debug>(
 }
 
 fn known_of() -> impl Strategy<Value = Known> {
-    let at = "[A-Z0-9.#]{1,12}".prop_map(|text| message::At::new(&text).unwrap());
-    (call(), said(".{0,12}"), said(at), said(".{0,12}"), said(".{0,8}"))
+    (call(), said(octets(12)), said(at_bbs()), said(octets(12)), said(octets(8)))
         .prop_map(|(call, name, homebbs, qth, zip)| Known { call, name, homebbs, qth, zip })
 }
 
 fn changes() -> impl Strategy<Value = Change> {
     (
-        prop::option::of(".{0,12}"),
+        prop::option::of(octets(12)),
         prop::option::of(home()),
-        prop::option::of(".{0,12}"),
-        prop::option::of(".{0,8}"),
+        prop::option::of(octets(12)),
+        prop::option::of(octets(8)),
         prop::option::of(any::<u16>()),
         prop::option::of(any::<bool>()),
     )
@@ -80,10 +88,10 @@ fn authorities() -> impl Strategy<Value = Type> {
 
 fn records() -> impl Strategy<Value = Record> {
     (
-        (call(), ".{0,12}", authorities(), any::<bool>(), any::<u16>()),
+        (call(), octets(12), authorities(), any::<bool>(), any::<u16>()),
         (prop::option::of(when()), prop::option::of(when())),
-        (home(), ".{0,8}", ".{0,12}"),
-        (home(), ".{0,8}", ".{0,12}"),
+        (home(), octets(8), octets(12)),
+        (home(), octets(8), octets(12)),
     )
         .prop_map(|(named, (last_modified, last_seen), first, second)| {
             let (callsign, name, wp_type, changed, seen_count) = named;
@@ -109,9 +117,9 @@ fn records() -> impl Strategy<Value = Record> {
 
 fn queries() -> impl Strategy<Value = Query> {
     prop_oneof![
-        "[A-Z0-9.#]{1,12}".prop_map(|at| Query::HomeBbs(message::At::new(&at).unwrap())),
-        ".{0,12}".prop_map(Query::Area),
-        ".{0,8}".prop_map(Query::Zip),
+        at_bbs().prop_map(Query::HomeBbs),
+        octets(12).prop_map(Query::Area),
+        octets(8).prop_map(Query::Zip),
     ]
 }
 
@@ -152,10 +160,10 @@ proptest! {
 
     #[test]
     fn every_update_reads_back_as_it_was(
-        name in prop::option::of(".{0,12}"),
+        name in prop::option::of(octets(12)),
         homebbs in home(),
-        qth in prop::option::of(".{0,12}"),
-        zip in prop::option::of(".{0,8}"),
+        qth in prop::option::of(octets(12)),
+        zip in prop::option::of(octets(8)),
         by in authorities(),
         at in when(),
     ) {

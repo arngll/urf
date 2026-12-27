@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use bstr::ByteSlice;
 use messages_api::v1;
 use messages_api::v1::control_server::{Control, ControlServer};
 use tokio::sync::oneshot;
@@ -217,7 +218,7 @@ async fn a_station_shuts_down_in_four_steps_and_goes_on_when_the_last_session_ha
     let sessions = running.sessions.clone();
     let at_the_prompt = tokio::spawn(async move {
         let told = caller.told.next().await.unwrap().unwrap();
-        journal.write(told.trim());
+        journal.write(told.to_str().unwrap().trim());
         journal.has(NO_MORE).await;
         let refused = loop {
             match calls(&sessions, "W1AW").await {

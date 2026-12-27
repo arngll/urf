@@ -29,7 +29,7 @@ fn an_opened_session_names_its_caller_and_how_the_caller_arrived() {
     assert_eq!(opened.encode_to_vec(), [0x0a, 2, 0x08, 3]);
     round_trip(&opened);
     round_trip(&v1::SessionEvent {
-        event: Some(v1::session_event::Event::Told(v1::Told { text: "hello\n".into() })),
+        event: Some(v1::session_event::Event::Told(v1::Told { text: b"Tr\xE8s bien\n".into() })),
     });
 }
 
@@ -130,9 +130,9 @@ fn a_profile_and_a_white_pages_record_keep_every_field() {
     round_trip(&v1::GetProfileReply {
         profile: Some(v1::Profile {
             callsign: "KZ2X".into(),
-            name: "Hiram".into(),
+            name: b"Ren\xE9".into(),
             homebbs: "N7LEM.WA.USA.NOAM".into(),
-            qth: "Seattle".into(),
+            qth: b"Montr\xE9al".into(),
             zip: "98101".into(),
             expert: true,
             page_length: 24,
@@ -144,7 +144,7 @@ fn a_profile_and_a_white_pages_record_keep_every_field() {
     round_trip(&v1::LookUpReply {
         record: Some(v1::Record {
             callsign: "KZ2X".into(),
-            name: "Hiram".into(),
+            name: b"Ren\xE9".into(),
             authority: v1::Authority::User.into(),
             changed: true,
             seen: 4,
@@ -152,7 +152,7 @@ fn a_profile_and_a_white_pages_record_keep_every_field() {
             last_seen: Some(SINCE),
             stated: Some(v1::Whereabouts {
                 homebbs: "N7LEM".into(),
-                qth: "Seattle".into(),
+                qth: b"Montr\xE9al".into(),
                 zip: "98101".into(),
             }),
             heard: Some(v1::Whereabouts::default()),
@@ -176,10 +176,10 @@ fn a_change_to_a_profile_tells_a_field_left_alone_from_a_field_set_to_nothing() 
     round_trip(&alone);
     let emptied = v1::ChangeProfileRequest {
         callsign: "KZ2X".into(),
-        name: Some(String::new()),
-        homebbs: Some(String::new()),
-        qth: Some(String::new()),
-        zip: Some(String::new()),
+        name: Some(Vec::new()),
+        homebbs: Some(Vec::new()),
+        qth: Some(Vec::new()),
+        zip: Some(Vec::new()),
         page_length: Some(0),
         expert: Some(false),
     };
@@ -196,16 +196,16 @@ fn what_is_known_of_a_callsign_says_where_each_field_came_from() {
         v1::FindKnownRequest { callsign: "KZ2X".into() }.encode_to_vec(),
         [0x0a, 4, b'K', b'Z', b'2', b'X']
     );
-    let said = |value: &str, source: v1::Source| {
+    let said = |value: &[u8], source: v1::Source| {
         Some(v1::Said { value: value.into(), source: source.into() })
     };
     round_trip(&v1::FindKnownReply {
         known: Some(v1::Known {
             callsign: "KZ2X".into(),
-            name: said("Hiram", v1::Source::Profile),
-            homebbs: said("N7LEM.WA.USA.NOAM", v1::Source::WhitePages),
-            qth: said("Seattle", v1::Source::Profile),
-            zip: said("98101", v1::Source::WhitePages),
+            name: said(b"Hiram", v1::Source::Profile),
+            homebbs: said(b"N7LEM.WA.USA.NOAM", v1::Source::WhitePages),
+            qth: said(b"Seattle", v1::Source::Profile),
+            zip: said(b"98101", v1::Source::WhitePages),
         }),
     });
     round_trip(&v1::FindKnownReply {

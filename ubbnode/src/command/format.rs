@@ -494,6 +494,24 @@ mod tests {
     }
 
     #[test]
+    fn wp_found_shows_the_octets_of_the_record() {
+        let data = command::WpResult::Found(command::WpRecord {
+            id: "KZ2X".parse::<station::Id>().unwrap(),
+            wp_type: userd_client::wp::Type::User,
+            name: b"Ren\xE9".into(),
+            homebbs: urf_mail::message::At::new(b"M\xDCLLER"),
+            qth: b"Tr\xE8s loin".into(),
+            zip: b"\xFC8".into(),
+            seen_count: 3,
+        });
+        assert_eq!(
+            data.format(),
+            b"WP Record for KZ2X:\n  Type: U\n  Name: Ren\xE9\n  Home BBS: M\xDCLLER\n  \
+              QTH: Tr\xE8s loin\n  ZIP: \xFC8\n  Seen: 3 times\n"
+        );
+    }
+
+    #[test]
     fn wp_summary() {
         let data = command::WpResult::Summary { record_count: 42 };
         assert_eq!(data.format(), "WP database: 42 records\nUsage: WP <callsign>\n");

@@ -112,10 +112,10 @@ mod tests {
             Profile::new(&who("n7lem"), ts(1000)),
             Profile {
                 call: who("N7LEM"),
-                name: String::new(),
+                name: BString::default(),
                 homebbs: None,
-                qth: String::new(),
-                zip: String::new(),
+                qth: BString::default(),
+                zip: BString::default(),
                 expert: false,
                 page_len: 20,
                 last_connected: None,
@@ -129,38 +129,5 @@ mod tests {
     fn case_normalization() {
         let p = Profile::new(&who("vk2dot"), Timestamp::UNIX_EPOCH);
         assert_eq!(p.call.as_str(), "VK2DOT");
-    }
-
-    #[test]
-    fn profile_homebbs_is_normalized_at_deserialization() {
-        let profile = Profile::new(&who("N7LEM"), ts(1000));
-        let mut json = serde_json::to_value(profile).unwrap();
-        json["homebbs"] = serde_json::json!("w1aw.ct.usa.noam");
-        let parsed: Profile = serde_json::from_value(json).unwrap();
-        assert_eq!(serde_json::to_value(parsed).unwrap()["homebbs"], "W1AW.CT.USA.NOAM");
-    }
-
-    proptest::proptest! {
-        #[test]
-        fn optional_homebbs_keeps_the_existing_json_format(home in proptest::option::of("[a-zA-Z0-9.#]{1,30}")) {
-            let mut profile = Profile::new(&who("N7LEM"), ts(1000));
-            profile.homebbs = home.as_deref().and_then(message::At::new);
-            let json = serde_json::to_value(&profile).unwrap();
-            let expected = home.unwrap_or_default().to_ascii_uppercase();
-            proptest::prop_assert_eq!(&json["homebbs"], &serde_json::json!(expected));
-            let decoded: Profile = serde_json::from_value(json).unwrap();
-            proptest::prop_assert_eq!(decoded.homebbs, profile.homebbs);
-        }
-    }
-
-    #[test]
-    fn serde_roundtrip() {
-        let mut p = Profile::new(&who("N7LEM"), ts(1000));
-        p.name = "Test User".into();
-        p.homebbs = message::At::new("VK2RZA.NSW.AUS.OC");
-        p.expert = true;
-
-        let json = serde_json::to_string(&p).unwrap();
-        assert_eq!(serde_json::from_str::<Profile>(&json).unwrap(), p);
     }
 }

@@ -574,7 +574,7 @@ async fn a_user_is_told_of_a_message_as_soon_as_another_submits_it() {
     client.messages.submit(Delivery { dst, ..delivery("1_VK2DOT") }).await.unwrap();
 
     let told = tokio::time::timeout(WITHIN, kz2x.told.next()).await.expect("KZ2X is told");
-    assert_eq!(told.unwrap().as_deref(), Some("\n*** N7LEM: new message from VK2DOT: Hello\n"));
+    assert_eq!(told.unwrap(), Some("\n*** N7LEM: new message from VK2DOT: Hello\n".into()));
 }
 
 #[tokio::test]

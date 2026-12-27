@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn broadcast_homebbs_is_normalized_at_parsing() {
         assert_eq!(
-            parse_wp_message("On 260101 N7LEM/U @ w1aw.ct.usa.noam zip 06001 John Connecticut"),
+            parse_wp_message(b"On 260101 N7LEM/U @ w1aw.ct.usa.noam zip 06001 John Connecticut"),
             vec![WpUpdateEntry {
                 callsign: "N7LEM".parse::<station::Callsign>().unwrap(),
                 wp_type: wp::Type::User,
@@ -112,7 +112,7 @@ mod tests {
     #[test]
     fn parse_single_entry() {
         assert_eq!(
-            parse_wp_message("On 260101 N7LEM/U @ W1AW zip 06001 John Connecticut\n"),
+            parse_wp_message(b"On 260101 N7LEM/U @ W1AW zip 06001 John Connecticut\n"),
             vec![WpUpdateEntry {
                 callsign: "N7LEM".parse::<station::Callsign>().unwrap(),
                 wp_type: wp::Type::User,
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn parse_multi_entry() {
-        let body = "\
+        let body = b"\
 On 260101 N7LEM/U @ W1AW zip 06001 John Connecticut
 On 260215 VK2DOT/I @ VK2RZ zip 2000 Dave Sydney
 ";
@@ -140,7 +140,7 @@ On 260215 VK2DOT/I @ VK2RZ zip 2000 Dave Sydney
 
     #[test]
     fn parse_with_unknown_fields() {
-        let body = "On 260101 AB1CD/G @ ? zip ? ? ?\n";
+        let body = b"On 260101 AB1CD/G @ ? zip ? ? ?\n";
         let entries = parse_wp_message(body);
         assert_eq!(entries.len(), 1);
         let e = &entries[0];
@@ -152,20 +152,20 @@ On 260215 VK2DOT/I @ VK2RZ zip 2000 Dave Sydney
 
     #[test]
     fn parse_ignores_non_on_lines() {
-        let body = "Header text\nOn 260101 N7LEM/U @ W1AW zip 06001 John CT\nFooter\n";
+        let body = b"Header text\nOn 260101 N7LEM/U @ W1AW zip 06001 John CT\nFooter\n";
         let entries = parse_wp_message(body);
         assert_eq!(entries.len(), 1);
     }
 
     #[test]
     fn a_line_about_a_service_rather_than_a_station_is_skipped() {
-        assert_eq!(parse_wp_message("On 260101 SYSOP/U @ W1AW zip ? ? ?\n"), vec![]);
-        assert_eq!(parse_wp_message("On 260101 WP/U @ W1AW zip ? ? ?\n"), vec![]);
+        assert_eq!(parse_wp_message(b"On 260101 SYSOP/U @ W1AW zip ? ? ?\n"), vec![]);
+        assert_eq!(parse_wp_message(b"On 260101 WP/U @ W1AW zip ? ? ?\n"), vec![]);
     }
 
     #[test]
     fn parse_bad_format_skipped() {
-        let body = "On 260101 N7LEM/U\n"; // too few fields
+        let body = b"On 260101 N7LEM/U\n"; // too few fields
         let entries = parse_wp_message(body);
         assert!(entries.is_empty());
     }
@@ -194,6 +194,22 @@ On 260215 VK2DOT/I @ VK2RZ zip 2000 Dave Sydney
                 zip: "06001".into(),
                 name: "John".into(),
                 qth: "CT".into(),
+                timestamp: Some(Timestamp::from_second(1_767_225_600).unwrap()),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_line_that_is_not_utf_8_is_read_as_the_octets_it_is() {
+        assert_eq!(
+            parse_wp_message(b"On 260101 N7LEM/U @ m\xDCller zip \xFC8 Ren\xE9 Tr\xE8s loin\r\n"),
+            [WpUpdateEntry {
+                callsign: wp::callsign("N7LEM").unwrap(),
+                wp_type: wp::Type::User,
+                homebbs: message::At::new(b"M\xDCLLER"),
+                zip: b"\xFC8".into(),
+                name: b"Ren\xE9".into(),
+                qth: b"Tr\xE8s loin".into(),
                 timestamp: Some(Timestamp::from_second(1_767_225_600).unwrap()),
             }]
         );

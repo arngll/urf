@@ -106,10 +106,10 @@ mod tests {
 
     fn user_info(name: &str, homebbs: &str, qth: &str, zip: &str) -> wp::UpdateInfo {
         wp::UpdateInfo {
-            name: Some(name.to_string()),
+            name: Some(name.into()),
             homebbs: message::At::new(homebbs),
-            qth: Some(qth.to_string()),
-            zip: Some(zip.to_string()),
+            qth: Some(qth.into()),
+            zip: Some(zip.into()),
         }
     }
 
@@ -131,9 +131,8 @@ mod tests {
             composed(&wp, SignedDuration::MAX, ts(19737 * 86400))
                 .await
                 .unwrap()
-                .map(|said| said.body)
-                .as_deref(),
-            Some("On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n")
+                .map(|said| said.body),
+            Some("On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n".into())
         );
     }
 
@@ -165,8 +164,8 @@ mod tests {
         let now = ts(1_705_276_800);
         wp.housekeeping(now).await.unwrap();
         assert_eq!(
-            composed(&wp, BROADCAST_AGE, now).await.unwrap().map(|said| said.body).as_deref(),
-            Some("On 240115 N7LEM/G @ W1AW zip ? Hiram ?\r\n")
+            composed(&wp, BROADCAST_AGE, now).await.unwrap().map(|said| said.body),
+            Some("On 240115 N7LEM/G @ W1AW zip ? Hiram ?\r\n".into())
         );
     }
 
@@ -254,10 +253,28 @@ mod tests {
     }
 
     #[test]
+    fn a_broadcast_says_a_name_and_a_qth_as_the_octets_they_are() {
+        let record = wp::Record {
+            name: b"Ren\xE9 M\xFCller".into(),
+            wp_type: wp::Type::User,
+            changed: true,
+            last_modified: Some(ts(19737 * 86400)),
+            first_homebbs: message::At::new(b"M\xDCLLER"),
+            first_zip: b"\xFC8 1".into(),
+            first_qth: b"Tr\xE8s loin".into(),
+            ..make_record("KZ2X")
+        };
+
+        let said = create_broadcast([record], SignedDuration::MAX, ts(19737 * 86400)).unwrap();
+
+        assert_eq!(said.body, b"On 240115 KZ2X/U @ M\xDCLLER zip \xFC81 Ren\xE9 Tr\xE8s loin\r\n");
+    }
+
+    #[test]
     fn a_broadcast_names_the_records_it_says_and_not_those_past_its_limit() {
         let records = ["K1ABC", "N7LEM", "W1AW"].map(|call| wp::Record {
             first_homebbs: message::At::new("W1AW"),
-            first_qth: "x".repeat(60_000),
+            first_qth: "x".repeat(60_000).into(),
             last_modified: Some(ts(1000)),
             changed: true,
             ..make_record(call)
@@ -273,9 +290,9 @@ mod tests {
     fn a_broadcast_is_a_bulletin_titled_wp_update() {
         let to: urf_config::WpAddress = "WP@W1AW".parse().unwrap();
         let from = "N7LEM".parse::<station::Id>().unwrap();
-        let body = "On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n".to_owned();
+        let body = "On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n";
 
-        let (header, text) = broadcast_message(&from, &to, &body, ts(1000));
+        let (header, text) = broadcast_message(&from, &to, body.into(), ts(1000));
 
         assert_eq!(
             header,

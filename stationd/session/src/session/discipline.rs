@@ -246,7 +246,7 @@ mod tests {
         assert_eq!(tty.read_raw_bytes(&mut typed).await, Ok(6));
         tty.unread(&typed);
         assert_eq!(tty.read_line().await, Ok(typed_line("hello")));
-        assert_eq!(heard_during(&mut far, tty.flush()).await, (Ok(()), "hello\r\n".to_owned()));
+        assert_eq!(heard_during(&mut far, tty.flush()).await, (Ok(()), "hello\r\n".into()));
         far.send(Bytes::from_static(b"bye\r")).await.unwrap();
         assert_eq!(tty.read_line().await, Ok(typed_line("bye")));
         tty.send("73\n").await.unwrap();
@@ -289,12 +289,12 @@ mod tests {
         assert_eq!(lines.next_line().await.unwrap(), Some("next".to_owned()));
     }
 
-    async fn heard_during<T>(far: &mut Circuit, doing: impl Future<Output = T>) -> (T, String) {
+    async fn heard_during<T>(far: &mut Circuit, doing: impl Future<Output = T>) -> (T, BString) {
         tokio::pin!(doing);
         let mut heard = Vec::new();
         loop {
             let received = tokio::select! {
-                done = &mut doing => return (done, String::from_utf8(heard).unwrap()),
+                done = &mut doing => return (done, heard.into()),
                 received = far.recv() => received,
             };
             match received {
@@ -321,7 +321,7 @@ mod tests {
         let mut tty = urf_term::remote::spawn(input, output, parent, Mode::Cooked);
 
         tty.send("Message 1\n").await.unwrap();
-        assert_eq!(heard_during(&mut far, tty.flush()).await, (Ok(()), "Message 1\r\n".to_owned()));
+        assert_eq!(heard_during(&mut far, tty.flush()).await, (Ok(()), "Message 1\r\n".into()));
         far.disconnect();
         tty.send("Message 2\n").await.unwrap();
         assert_eq!(tty.flush().await, Err(urf_term::Error::Disconnected));
@@ -352,7 +352,7 @@ mod tests {
         tokio::pin!(flushing);
         assert!(tokio::time::timeout(Duration::from_secs(60), &mut flushing).await.is_err());
         let (flushed, heard) = heard_during(&mut far, flushing).await;
-        assert_eq!((flushed, heard.as_str()), (Ok(()), "Message 1\r\n"));
+        assert_eq!((flushed, heard), (Ok(()), "Message 1\r\n".into()));
     }
 
     #[tokio::test(start_paused = true)]
@@ -428,8 +428,8 @@ mod tests {
     #[tokio::test]
     async fn a_session_is_told_something_with_its_own_line_ending() {
         for (line_ending, expected) in [
-            (LineEnding::CrLf, "\r\n*** KZ2X: call from VK2DOT?\r\n"),
-            (LineEnding::Cr, "\r*** KZ2X: call from VK2DOT?\r"),
+            (LineEnding::CrLf, &b"\r\n*** KZ2X: Tr\xE8s bien\r\n"[..]),
+            (LineEnding::Cr, b"\r*** KZ2X: Tr\xE8s bien\r"),
         ] {
             let (near, mut far) = urf::circuit::pair(16);
             let (ours, _theirs) = tokio::net::UnixStream::pair().unwrap();
@@ -441,9 +441,9 @@ mod tests {
             };
             let terminal = Terminal { config, hold: Duration::ZERO, size: None };
             let bridged = start(near, ours, terminal);
-            let telling = bridged.discipline.tell("\n*** KZ2X: call from VK2DOT?\n");
+            let telling = bridged.discipline.tell(b"\n*** KZ2X: Tr\xE8s bien\n".into());
             let told = heard_during(&mut far, telling).await;
-            assert_eq!(told, (true, expected.to_owned()), "{line_ending:?}");
+            assert_eq!(told, (true, expected.into()), "{line_ending:?}");
         }
     }
 }

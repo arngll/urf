@@ -16,10 +16,10 @@ fn write_rounds(dir: &Path) {
         stores.profiles.change(&call, Change::default(), at(round)).unwrap();
         stores.profiles.record_login(&call, at(round)).unwrap();
         let info = wp::UpdateInfo {
-            name: Some("Dan".to_string()),
+            name: Some("Dan".into()),
             homebbs: message::At::new("N7LEM"),
-            qth: Some("Westchester".to_string()),
-            zip: Some("10601".to_string()),
+            qth: Some("Westchester".into()),
+            zip: Some("10601".into()),
         };
         stores.wp.update(&call, wp::Type::User, &info, at(round)).unwrap();
     }

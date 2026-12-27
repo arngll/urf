@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::BString;
 use messagesd_client::forward::{Queued, Unsendable};
 use messagesd_client::message::Requester;
 use messagesd_client::traffic::Act;
@@ -212,7 +213,7 @@ fn delivery(
     to: &str,
     at_bbs: &str,
     bid: &str,
-    subject: &str,
+    subject: impl Into<message::Subject>,
     body: &[u8],
 ) -> urf_mail::Delivery {
     urf_mail::Delivery {
@@ -292,16 +293,15 @@ fn taking_part_in_the_white_pages() -> Scheduled {
     })
 }
 
-async fn receive_wp_update(forward: &Handle, lines: &str) {
-    let update =
-        delivery(message::Type::Bulletin, "WP", "WW", "BID2", "WP Update", lines.as_bytes());
+async fn receive_wp_update(forward: &Handle, lines: &[u8]) {
+    let update = delivery(message::Type::Bulletin, "WP", "WW", "BID2", "WP Update", lines);
     forward.receive_message(update).await.unwrap().unwrap();
 }
 
 #[tokio::test]
 async fn a_white_pages_line_dated_after_now_is_a_change_made_now() {
     let Scheduled { forward, wp, .. } = taking_part_in_the_white_pages();
-    receive_wp_update(&forward, "On 681231 KZ2X/U @ W1AW zip ? Dan ?\r\n").await;
+    receive_wp_update(&forward, b"On 681231 KZ2X/U @ W1AW zip ? Dan ?\r\n").await;
 
     let kz2x = "KZ2X".parse::<station::Callsign>().unwrap();
     let record = wp.lookup(&kz2x).await.unwrap().unwrap();
@@ -322,7 +322,7 @@ async fn a_white_pages_line_dated_after_now_is_a_change_made_now() {
 #[tokio::test]
 async fn a_white_pages_line_dated_before_now_keeps_its_date() {
     let Scheduled { forward, wp, .. } = taking_part_in_the_white_pages();
-    receive_wp_update(&forward, "On 231101 KZ2X/U @ W1AW zip ? Dan ?\r\n").await;
+    receive_wp_update(&forward, b"On 231101 KZ2X/U @ W1AW zip ? Dan ?\r\n").await;
 
     let record = wp.lookup(&"KZ2X".parse::<station::Callsign>().unwrap()).await.unwrap().unwrap();
     let the_first_of_november = Timestamp::constant(1_698_796_800, 0);
@@ -334,7 +334,7 @@ async fn a_carriage_return_in_the_qth_of_a_white_pages_line_is_kept_and_broadcas
     let Scheduled { forward, wp, .. } = taking_part_in_the_white_pages();
     receive_wp_update(
         &forward,
-        "On 231113 KZ2X/U @ W1AW zip ? Dan Seattle\rOn 231113 K1ABC/U @ N7LEM zip ? Ann ?\r\n",
+        b"On 231113 KZ2X/U @ W1AW zip ? Dan Seattle\rOn 231113 K1ABC/U @ N7LEM zip ? Ann ?\r\n",
     )
     .await;
 
@@ -346,6 +346,21 @@ async fn a_carriage_return_in_the_qth_of_a_white_pages_line_is_kept_and_broadcas
         said.body,
         "On 231113 KZ2X/U @ W1AW zip ? Dan Seattle On 231113 K1ABC/U @ N7LEM zip ? Ann ?\r\n"
     );
+}
+
+#[tokio::test]
+async fn a_white_pages_line_that_is_not_utf_8_is_learned_and_said_again_octet_for_octet() {
+    let Scheduled { forward, wp, .. } = taking_part_in_the_white_pages();
+    let line = b"On 231113 KZ2X/U @ M\xDCLLER zip ? Ren\xE9 Tr\xE8s loin\r\n";
+    receive_wp_update(&forward, line).await;
+
+    let record = wp.lookup(&"KZ2X".parse::<station::Callsign>().unwrap()).await.unwrap().unwrap();
+    assert_eq!(
+        (record.name, record.first_qth, record.first_homebbs),
+        (b"Ren\xE9".into(), b"Tr\xE8s loin".into(), message::At::new(b"M\xDCLLER"))
+    );
+    let said = broadcast::composed(&wp, broadcast::BROADCAST_AGE, NOW).await.unwrap().unwrap();
+    assert_eq!(said.body, line);
 }
 
 fn forwarding_to_ab8pa() -> Scheduled {
@@ -621,7 +636,7 @@ async fn white_pages_changes_past_the_limit_of_one_broadcast_are_said_in_the_nex
     for call in ["K1ABC", "N7LEM"] {
         let info = userd_client::wp::UpdateInfo {
             homebbs: message::At::new("W1AW"),
-            qth: Some("x".repeat(60_000)),
+            qth: Some("x".repeat(60_000).into()),
             ..Default::default()
         };
         let call = call.parse::<station::Callsign>().unwrap();
@@ -762,7 +777,7 @@ fn telling(sessions: &Sessions) -> Scheduled {
     scheduled(Setup { sessions: sessions.clone(), ..setup(forwarding, users) })
 }
 
-async fn next_told(opened: &mut Opened) -> Option<String> {
+async fn next_told(opened: &mut Opened) -> Option<BString> {
     let told = tokio::time::timeout(Duration::from_secs(20), opened.told.next());
     told.await.expect("the session is told something").unwrap()
 }
@@ -777,8 +792,24 @@ async fn the_addressee_of_a_message_from_a_partner_is_told_of_it() {
     forward.receive_message(lunch).await.unwrap().unwrap();
 
     assert_eq!(
-        next_told(&mut kz2x).await.as_deref(),
-        Some("\n*** N7LEM: new message from VK2DOT: Lunch\n")
+        next_told(&mut kz2x).await,
+        Some("\n*** N7LEM: new message from VK2DOT: Lunch\n".into())
+    );
+}
+
+#[tokio::test]
+async fn the_addressee_is_told_of_a_subject_as_the_octets_it_is() {
+    let sessions = userd::test_util::sessions();
+    let mut kz2x = connected(&sessions, "KZ2X-7").await;
+    let Scheduled { forward, .. } = telling(&sessions);
+
+    let subject = b"Tr\xE8s bien";
+    let mail = delivery(message::Type::Personal, "KZ2X", "", "BID1", subject, b"oui");
+    forward.receive_message(mail).await.unwrap().unwrap();
+
+    assert_eq!(
+        next_told(&mut kz2x).await,
+        Some(b"\n*** N7LEM: new message from VK2DOT: Tr\xE8s bien\n".into())
     );
 }
 
@@ -794,8 +825,8 @@ async fn the_addressee_of_a_message_at_our_hierarchical_address_is_told_of_it() 
 
     assert_eq!(messages.pending_for_remote(&id("W1AW")).unwrap(), []);
     assert_eq!(
-        next_told(&mut kz2x).await.as_deref(),
-        Some("\n*** N7LEM: new message from VK2DOT: Lunch\n")
+        next_told(&mut kz2x).await,
+        Some("\n*** N7LEM: new message from VK2DOT: Lunch\n".into())
     );
 }
 
@@ -817,8 +848,8 @@ async fn nobody_is_told_of_a_message_that_is_not_new_personal_mail_for_a_user_he
 
     assert_eq!(messages.pending_for_remote(&id("W1AW")).unwrap(), [onward]);
     assert_eq!(
-        next_told(&mut vk2dot).await.as_deref(),
-        Some("\n*** N7LEM: new message from VK2DOT: To myself\n")
+        next_told(&mut vk2dot).await,
+        Some("\n*** N7LEM: new message from VK2DOT: To myself\n".into())
     );
     vk2dot.seat.hang_up().await.unwrap();
     assert_eq!(next_told(&mut vk2dot).await, None, "one line and no more");
@@ -832,16 +863,16 @@ async fn a_message_that_is_routed_again_is_not_told_again() {
     messages.create_message(note("VK2DOT", "Lunch"), "noon").unwrap();
     assert_eq!(forward.route_pending().await.unwrap(), 1);
     assert_eq!(
-        next_told(&mut vk2dot).await.as_deref(),
-        Some("\n*** N7LEM: new message from N7LEM: Lunch\n")
+        next_told(&mut vk2dot).await,
+        Some("\n*** N7LEM: new message from N7LEM: Lunch\n".into())
     );
 
     messages.create_message(note("VK2DOT", "Dinner"), "six").unwrap();
     assert_eq!(forward.reroute().await.unwrap(), 1);
 
     assert_eq!(
-        next_told(&mut vk2dot).await.as_deref(),
-        Some("\n*** N7LEM: new message from N7LEM: Dinner\n")
+        next_told(&mut vk2dot).await,
+        Some("\n*** N7LEM: new message from N7LEM: Dinner\n".into())
     );
     vk2dot.seat.hang_up().await.unwrap();
     assert_eq!(next_told(&mut vk2dot).await, None, "one line and no more");

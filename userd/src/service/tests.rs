@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::{BString, ByteSlice};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use tonic::Request;
@@ -320,10 +321,10 @@ async fn a_field_set_to_nothing_is_cleared_in_the_profile_and_kept_in_the_white_
     };
     profiles.change(&who("KZ2X"), &given).await.unwrap();
     let emptied = Change {
-        name: Some(String::new()),
+        name: Some(BString::default()),
         homebbs: Some(None),
-        qth: Some(String::new()),
-        zip: Some(String::new()),
+        qth: Some(BString::default()),
+        zip: Some(BString::default()),
         page_len: Some(0),
         expert: Some(false),
     };
@@ -588,4 +589,41 @@ async fn the_directory_answers_from_profiles_before_the_white_pages() {
     assert_eq!(found[0].call, who("K1ABC"));
     assert_eq!(found[0].name, Some(Said { value: "Dan".into(), source: Source::Profile }));
     assert_eq!(profiles.known(&who("K1ABC")).await.unwrap().as_ref(), Some(&found[0]));
+}
+
+#[tokio::test]
+async fn what_a_user_says_of_themselves_is_kept_and_found_octet_for_octet() {
+    let Client { profiles, wp, .. } = users();
+    let home = message::At::new(b"M\xDCLLER.BY.DEU.EU").unwrap();
+    let said = Change {
+        name: Some(b"Ren\xE9".into()),
+        homebbs: Some(Some(home.clone())),
+        qth: Some(b"M\xFCnchen".into()),
+        zip: Some(b"\xFC8".into()),
+        ..Change::default()
+    };
+    profiles.change(&who("KZ2X"), &said).await.unwrap();
+
+    let profile = profiles.get(&who("KZ2X")).await.unwrap().unwrap();
+    assert_eq!(
+        (profile.name, profile.homebbs, profile.qth, profile.zip),
+        (b"Ren\xE9".into(), Some(home.clone()), b"M\xFCnchen".into(), b"\xFC8".into())
+    );
+    let record = wp.lookup(&who("KZ2X")).await.unwrap().unwrap();
+    assert_eq!(
+        (record.name, record.first_homebbs, record.first_qth, record.first_zip),
+        (b"Ren\xE9".into(), Some(home), b"M\xFCnchen".into(), b"\xFC8".into())
+    );
+
+    let found = async |query: Query| -> Vec<BString> {
+        let found = profiles.known_by(&query).await.unwrap();
+        found.into_iter().filter_map(|known| known.name).map(|name| name.value).collect()
+    };
+    let home_bbs = |home: &[u8]| Query::HomeBbs(message::At::new(home).unwrap());
+    assert_eq!(found(home_bbs(b"M\xDCLLER.BY.DEU.EU")).await, [b"Ren\xE9".as_bstr()]);
+    assert_eq!(found(home_bbs(b"m\xDCller")).await, [b"Ren\xE9".as_bstr()]);
+    assert_eq!(found(home_bbs(b"M\xD6LLER")).await, [""; 0], "another octet is another BBS");
+    assert_eq!(found(Query::Area("deu.eu".into())).await, [b"Ren\xE9".as_bstr()]);
+    assert_eq!(found(Query::Zip(b"\xFC8".into())).await, [b"Ren\xE9".as_bstr()]);
+    assert_eq!(found(Query::Zip(b"\xE48".into())).await, [""; 0]);
 }

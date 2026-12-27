@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+use bstr::BStr;
 use chatd_client::conference::{Attributes, Conference, Conferences, Event, Kind, Seated, Topic};
 use station_api::v1;
 
@@ -519,11 +520,12 @@ impl HandedUbbnode {
         Self { packetd, child, _runtime: runtime, _serving, _dir: dir }
     }
 
-    fn sends(&self, circuit: usize, expected: &str) {
+    fn sends(&self, circuit: usize, expected: impl AsRef<[u8]>) {
+        let expected = BStr::new(expected.as_ref());
         let deadline = Instant::now() + WITHIN;
         loop {
             let sent = self.packetd.written(circuit).concat();
-            let sent = String::from_utf8_lossy(&sent);
+            let sent = BStr::new(&sent);
             if sent.len() >= expected.len() {
                 assert_eq!(sent, expected);
                 return;
@@ -695,6 +697,6 @@ fn what_a_handed_session_is_told_in_userd_is_sent_on_its_circuit() {
     let call = Some(handed_ax25(ax25_caller()));
     let ubbnode = HandedUbbnode::started(call, directory, Some(number));
     ubbnode.sends(0, "N7LEM > ");
-    runtime.block_on(sessions.tell(number, "\n*** W1AW: hello\n")).unwrap();
-    ubbnode.sends(0, "N7LEM > \r*** W1AW: hello\r");
+    runtime.block_on(sessions.tell(number, b"\n*** W1AW: Tr\xE8s bien\n")).unwrap();
+    ubbnode.sends(0, b"N7LEM > \r*** W1AW: Tr\xE8s bien\r");
 }

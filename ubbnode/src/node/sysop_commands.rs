@@ -198,10 +198,15 @@ mod tests {
             vec![Response::Output("Told W1AW.\n".into())]
         );
         assert_eq!(
-            w1aw.told.next().await.unwrap().as_deref(),
-            Some("\n*** N7LEM: call from VK2DOT?\n"),
+            w1aw.told.next().await.unwrap(),
+            Some("\n*** N7LEM: call from VK2DOT?\n".into()),
             "a line of its own, naming the station that said it"
         );
+        assert_eq!(
+            stack.dispatch(b"SEND 1 Tr\xE8s bien", &mut state).await,
+            vec![Response::Output("Told W1AW.\n".into())]
+        );
+        assert_eq!(w1aw.told.next().await.unwrap(), Some(b"\n*** N7LEM: Tr\xE8s bien\n".into()));
         assert_eq!(
             stack.dispatch("SEND 2 hello", &mut state).await,
             vec![Response::Output("*** SEND: there is no session 2\n".into())]

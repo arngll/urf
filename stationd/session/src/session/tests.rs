@@ -177,7 +177,7 @@ async fn a_call_handed_over_is_descriptor_0_of_its_program_whose_session_hears_f
     let listed = listed(&sessions, started).await;
     sessions.tell(listed[0].number, "\n*** KZ2X: hello\n").await.unwrap();
     let mut told = sessions.seat(listed[0].number).hear().await.unwrap();
-    assert_eq!(told.next().await.unwrap(), Some("\n*** KZ2X: hello\n".to_owned()));
+    assert_eq!(told.next().await.unwrap(), Some("\n*** KZ2X: hello\n".into()));
 
     packetd.write_all(b"bye\n").unwrap();
     tokio::time::timeout(WITHIN, running).await.expect("the session ends").unwrap();

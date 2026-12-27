@@ -99,10 +99,10 @@ async fn a_line_reaches_the_stream_of_the_session_it_is_told_to_and_no_other() {
     let sessions = crate::test_util::sessions();
     let mut dan = sessions.open(&opening("KZ2X")).await.unwrap();
     let mut hiram = sessions.open(&opening("W1AW")).await.unwrap();
-    sessions.tell(hiram.seat.number(), "for W1AW\n").await.unwrap();
+    sessions.tell(hiram.seat.number(), b"Tr\xE8s bien\n").await.unwrap();
     sessions.tell(dan.seat.number(), "for KZ2X\n").await.unwrap();
-    assert_eq!(hiram.told.next().await.unwrap().as_deref(), Some("for W1AW\n"));
-    assert_eq!(dan.told.next().await.unwrap().as_deref(), Some("for KZ2X\n"));
+    assert_eq!(hiram.told.next().await.unwrap(), Some(b"Tr\xE8s bien\n".into()));
+    assert_eq!(dan.told.next().await.unwrap(), Some("for KZ2X\n".into()));
     dan.seat.hang_up().await.unwrap();
     hiram.seat.hang_up().await.unwrap();
     assert_eq!(dan.told.next().await.unwrap(), None, "one line and no more");
@@ -142,7 +142,7 @@ async fn a_session_that_forwards_mail_is_not_told_and_is_told_again_when_it_has_
     assert_eq!(sessions.tell_user(&who("KZ2X"), "new mail\n").await.unwrap(), 0);
     opened.seat.doing("BBS", Lines::Shown).await.unwrap();
     sessions.tell(number, "\n*** hello\n").await.unwrap();
-    assert_eq!(opened.told.next().await.unwrap().as_deref(), Some("\n*** hello\n"));
+    assert_eq!(opened.told.next().await.unwrap(), Some("\n*** hello\n".into()));
 }
 
 #[tokio::test]
@@ -154,8 +154,8 @@ async fn a_session_whose_program_has_the_terminal_is_heard_by_that_program_alone
     sessions.tell(number, "early\n").await.unwrap();
     let mut heard = sessions.seat(number).hear().await.unwrap();
     sessions.tell(number, "late\n").await.unwrap();
-    assert_eq!(heard.next().await.unwrap().as_deref(), Some("early\n"));
-    assert_eq!(heard.next().await.unwrap().as_deref(), Some("late\n"));
+    assert_eq!(heard.next().await.unwrap(), Some("early\n".into()));
+    assert_eq!(heard.next().await.unwrap(), Some("late\n".into()));
     opened.seat.hang_up().await.unwrap();
     assert_eq!(heard.next().await.unwrap(), None);
     assert_eq!(opened.told.next().await.unwrap(), None);
@@ -248,9 +248,9 @@ async fn a_line_told_to_all_is_sent_once_for_every_session_and_the_answer_counts
     let _mute = sessions.open(&mute).await.unwrap();
     assert_eq!(sessions.tell_all("The station is shutting down.\n").await.unwrap(), 2);
     let mut heard = program.seat.hear().await.unwrap();
-    let line = Some("The station is shutting down.\n");
-    assert_eq!(dan.told.next().await.unwrap().as_deref(), line);
-    assert_eq!(heard.next().await.unwrap().as_deref(), line);
+    let line = Some("The station is shutting down.\n".into());
+    assert_eq!(dan.told.next().await.unwrap(), line);
+    assert_eq!(heard.next().await.unwrap(), line);
 }
 
 #[tokio::test]
@@ -264,15 +264,15 @@ async fn a_line_told_to_a_user_reaches_every_session_of_theirs_and_no_other_and_
     let mut hiram = sessions.open(&opening("W1AW")).await.unwrap();
     let mut heard = radio.seat.hear().await.unwrap();
 
-    assert_eq!(sessions.tell_user(&who("KZ2X"), "for KZ2X\n").await.unwrap(), 2);
+    assert_eq!(sessions.tell_user(&who("KZ2X"), b"Tr\xE8s bien\n").await.unwrap(), 2);
     assert_eq!(sessions.tell_user(&who("N7LEM"), "for N7LEM\n").await.unwrap(), 0);
 
     for seat in [&telnet.seat, &radio.seat, &hiram.seat] {
         seat.hang_up().await.unwrap();
     }
-    assert_eq!(telnet.told.next().await.unwrap().as_deref(), Some("for KZ2X\n"));
+    assert_eq!(telnet.told.next().await.unwrap(), Some(b"Tr\xE8s bien\n".into()));
     assert_eq!(telnet.told.next().await.unwrap(), None, "one line and no more");
-    assert_eq!(heard.next().await.unwrap().as_deref(), Some("for KZ2X\n"));
+    assert_eq!(heard.next().await.unwrap(), Some(b"Tr\xE8s bien\n".into()));
     assert_eq!(heard.next().await.unwrap(), None, "one line and no more");
     assert_eq!(hiram.told.next().await.unwrap(), None, "the line was not for W1AW");
 }

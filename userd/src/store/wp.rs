@@ -234,10 +234,10 @@ mod tests {
 
     fn user_info(name: &str, homebbs: &str, qth: &str, zip: &str) -> wp::UpdateInfo {
         wp::UpdateInfo {
-            name: Some(name.to_string()),
+            name: Some(name.into()),
             homebbs: message::At::new(homebbs),
-            qth: Some(qth.to_string()),
-            zip: Some(zip.to_string()),
+            qth: Some(qth.into()),
+            zip: Some(zip.into()),
         }
     }
 
@@ -287,18 +287,18 @@ mod tests {
         assert_eq!(
             (
                 rec.first_homebbs.as_deref().unwrap_or_default(),
-                rec.first_qth.as_str(),
-                rec.first_zip.as_str()
+                rec.first_qth.as_bstr(),
+                rec.first_zip.as_bstr()
             ),
-            ("W1AW".into(), "CT", "06117")
+            ("W1AW".into(), "CT".into(), "06117".into())
         );
         assert_eq!(
             (
                 rec.second_homebbs.as_deref().unwrap_or_default(),
-                rec.second_qth.as_str(),
-                rec.second_zip.as_str()
+                rec.second_qth.as_bstr(),
+                rec.second_zip.as_bstr()
             ),
-            ("W1AW".into(), "CT", "06117")
+            ("W1AW".into(), "CT".into(), "06117".into())
         );
     }
 
@@ -310,12 +310,12 @@ mod tests {
 
         let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!(
-            (rec.second_homebbs.as_deref().unwrap_or_default(), rec.second_qth.as_str()),
-            ("VK2DOT".into(), "NSW")
+            (rec.second_homebbs.as_deref().unwrap_or_default(), rec.second_qth.as_bstr()),
+            ("VK2DOT".into(), "NSW".into())
         );
         assert_eq!(
-            (rec.first_homebbs.as_deref().unwrap_or_default(), rec.first_qth.as_str()),
-            ("VK2DOT".into(), "NSW")
+            (rec.first_homebbs.as_deref().unwrap_or_default(), rec.first_qth.as_bstr()),
+            ("VK2DOT".into(), "NSW".into())
         );
     }
 
@@ -346,12 +346,12 @@ mod tests {
         let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!(
             (
-                rec.name.as_str(),
+                rec.name.as_bstr(),
                 rec.wp_type,
                 rec.first_homebbs.as_deref().unwrap_or_default(),
                 rec.second_homebbs.as_deref().unwrap_or_default()
             ),
-            ("Dan", wp::Type::User, "W1AW".into(), "VK2DOT".into())
+            ("Dan".into(), wp::Type::User, "W1AW".into(), "VK2DOT".into())
         );
     }
 
@@ -367,8 +367,8 @@ mod tests {
         assert!(!accepted);
         let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!(
-            (rec.name.as_str(), rec.first_homebbs.as_deref().unwrap_or_default()),
-            ("Dan", "W1AW".into())
+            (rec.name.as_bstr(), rec.first_homebbs.as_deref().unwrap_or_default()),
+            ("Dan".into(), "W1AW".into())
         );
         assert_eq!((rec.seen_count, rec.last_seen), (2, Some(at(2000))));
     }
@@ -448,10 +448,10 @@ mod tests {
         assert_eq!(
             (
                 rec.first_homebbs.as_deref().unwrap_or_default(),
-                rec.first_qth.as_str(),
-                rec.first_zip.as_str()
+                rec.first_qth.as_bstr(),
+                rec.first_zip.as_bstr()
             ),
-            ("VK2DOT".into(), "NSW", "2000")
+            ("VK2DOT".into(), "NSW".into(), "2000".into())
         );
     }
 
@@ -489,7 +489,7 @@ mod tests {
         store.clear_changed(&[said]).unwrap();
 
         let record = store.lookup(&call("N7LEM")).unwrap().unwrap();
-        assert_eq!((record.first_qth.as_str(), record.changed), ("Tacoma", true));
+        assert_eq!((record.first_qth.as_bstr(), record.changed), ("Tacoma".into(), true));
     }
 
     #[test]
@@ -582,7 +582,7 @@ mod tests {
         let store = open_store();
         let info = user_info("Dan", "W1AW", "CT", "06117");
         store.update(&call("N7LEM"), wp::Type::User, &info, at(1000)).unwrap();
-        let damage = format!("UPDATE wp_records SET {column} = 'W1 AW'");
+        let damage = format!("UPDATE wp_records SET {column} = CAST('W1 AW' AS BLOB)");
         store.db.write(move |conn| Ok::<_, StoreError>(conn.execute(&damage, [])?)).unwrap();
 
         assert_eq!(

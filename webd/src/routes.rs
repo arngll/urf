@@ -997,6 +997,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_profile_that_is_not_utf_8_is_shown_to_the_sysop_and_what_the_form_sends_is_kept() {
+        const PATH: &str = "/mail-admin/user/K1ABC";
+        const FORM: &str = "name=Ren%C3%A9&homebbs=&qth=K%C3%B6ln&zip=%C3%A48&page_len=20";
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        add_sysop(&ts).await;
+        let app = app_for(&ts);
+        let k1abc = urf::station::testing::who("K1ABC");
+        let said = userd_client::profile::Change {
+            name: Some(b"Ren\xE9".into()),
+            qth: Some(b"M\xFCnchen".into()),
+            zip: Some(b"\xFC8".into()),
+            ..Default::default()
+        };
+        ts.users.profiles.change(&k1abc, &said).await.unwrap();
+
+        let (_, page) = get_as_sysop(&app, PATH).await;
+        for shown in [
+            r#"<input type="text" name="name" value="René">"#,
+            r#"<input type="text" name="qth" value="München">"#,
+            r#"<input type="text" name="zip" value="ü8">"#,
+        ] {
+            assert!(page.contains(shown), "{shown} in {page}");
+        }
+
+        assert_eq!(post_as_sysop(&app, PATH, "same-origin", FORM).await, StatusCode::OK);
+        let kept = ts.users.profiles.get(&k1abc).await.unwrap().unwrap();
+        assert_eq!((kept.name, kept.qth, kept.zip), ("René".into(), "Köln".into(), "ä8".into()));
+    }
+
+    #[tokio::test]
     async fn the_expert_box_a_sysop_ticks_is_kept_until_it_is_cleared() {
         const TICKED: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20&expert=1";
         const CLEARED: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20";

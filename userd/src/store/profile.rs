@@ -402,10 +402,10 @@ mod tests {
         let store = open_memory();
         made(&store, "N7LEM");
         let change = profile::Change {
-            name: Some("Dan".to_string()),
+            name: Some("Dan".into()),
             homebbs: Some(message::At::new("W1AW")),
-            qth: Some("CT".to_string()),
-            zip: Some("06117".to_string()),
+            qth: Some("CT".into()),
+            zip: Some("06117".into()),
             page_len: Some(24),
             expert: Some(true),
         };
@@ -423,10 +423,8 @@ mod tests {
     #[test]
     fn a_qth_is_kept_as_one_line_in_the_profile_and_in_the_white_pages() {
         let store = open_memory();
-        let moved = || profile::Change {
-            qth: Some("Seattle\r\nWA".to_owned()),
-            ..profile::Change::default()
-        };
+        let moved =
+            || profile::Change { qth: Some("Seattle\r\nWA".into()), ..profile::Change::default() };
         store.change(&who("N7LEM"), moved(), now()).unwrap();
 
         assert_eq!(store.get(&who("N7LEM")).unwrap().unwrap().qth, "Seattle  WA");
@@ -441,12 +439,22 @@ mod tests {
     }
 
     #[test]
+    fn a_name_is_kept_as_one_line_in_the_profile_and_in_the_white_pages() {
+        let store = open_memory();
+        let named =
+            profile::Change { name: Some("Dan\r\nCross".into()), ..profile::Change::default() };
+        store.change(&who("N7LEM"), named, now()).unwrap();
+
+        assert_eq!(store.get(&who("N7LEM")).unwrap().unwrap().name, "Dan  Cross");
+        let record = store.white_pages().lookup(&who("N7LEM")).unwrap().unwrap();
+        assert_eq!(record.name, "Dan  Cross");
+    }
+
+    #[test]
     fn a_profile_is_not_changed_when_the_white_pages_cannot_be() {
         let store = open_memory();
-        let named = |name: &str| profile::Change {
-            name: Some(name.to_owned()),
-            ..profile::Change::default()
-        };
+        let named =
+            |name: &str| profile::Change { name: Some(name.into()), ..profile::Change::default() };
         store.change(&who("N7LEM"), named("Hiram"), now()).unwrap();
         store
             .db
@@ -482,7 +490,7 @@ mod tests {
             })
             .unwrap();
 
-        let change = profile::Change { qth: Some("CT".to_owned()), ..profile::Change::default() };
+        let change = profile::Change { qth: Some("CT".into()), ..profile::Change::default() };
         store.change(&who("N7LEM"), change, now()).unwrap_err();
         assert_eq!(store.get(&who("N7LEM")).unwrap(), None);
     }
@@ -491,14 +499,14 @@ mod tests {
     fn a_profile_for_a_reserved_name_makes_no_white_pages_record() {
         let store = open_memory();
         let change = profile::Change {
-            name: Some("Dan".to_owned()),
+            name: Some("Dan".into()),
             homebbs: Some(message::At::new("W1AW")),
             ..profile::Change::default()
         };
         store.change(&who("SYSOP"), change, now()).unwrap();
 
         let profile = store.get(&who("SYSOP")).unwrap().unwrap();
-        assert_eq!((profile.name.as_str(), profile.homebbs), ("Dan", message::At::new("W1AW")));
+        assert_eq!((profile.name, profile.homebbs), ("Dan".into(), message::At::new("W1AW")));
         assert_eq!(store.white_pages().all_records().unwrap(), []);
     }
 
@@ -582,9 +590,10 @@ mod tests {
         store
             .db
             .write(|conn| {
-                Ok::<_, StoreError>(
-                    conn.execute("UPDATE profiles SET homebbs = 'w1aw.ct.usa.noam'", [])?,
-                )
+                Ok::<_, StoreError>(conn.execute(
+                    "UPDATE profiles SET homebbs = CAST('w1aw.ct.usa.noam' AS BLOB)",
+                    [],
+                )?)
             })
             .unwrap();
         assert_eq!(
@@ -592,7 +601,7 @@ mod tests {
             Some("W1AW.CT.USA.NOAM".into())
         );
         store.change(&who("N7LEM"), homed(None), now()).unwrap();
-        let stored: String = store
+        let stored: Vec<u8> = store
             .db
             .read(|conn| {
                 Ok::<_, StoreError>(
@@ -600,7 +609,7 @@ mod tests {
                 )
             })
             .unwrap();
-        assert_eq!(stored, "");
+        assert_eq!(stored, b"");
         assert_eq!(store.lookup_homebbs(&who("N7LEM")).unwrap(), None);
     }
 
@@ -614,7 +623,7 @@ mod tests {
                                N7LEM: homebbs: \"W1 AW\" is not a BBS";
         let store = open_memory();
         store.change(&who("N7LEM"), homed(message::At::new("W1AW")), now()).unwrap();
-        damage(&store, "UPDATE profiles SET homebbs = 'W1 AW'");
+        damage(&store, "UPDATE profiles SET homebbs = CAST('W1 AW' AS BLOB)");
 
         let n7lem = who("N7LEM");
         assert_eq!(store.get(&n7lem).unwrap_err().to_string(), DAMAGED);
@@ -627,7 +636,7 @@ mod tests {
     fn what_is_known_from_a_white_pages_record_whose_home_bbs_is_not_one_is_an_error() {
         let store = open_memory();
         heard(&store, "K1ABC", "Ann", "W1AW");
-        damage(&store, "UPDATE wp_records SET first_homebbs = 'W1 AW'");
+        damage(&store, "UPDATE wp_records SET first_homebbs = CAST('W1 AW' AS BLOB)");
 
         assert_eq!(
             store.known(&who("K1ABC")).unwrap_err().to_string(),
@@ -651,18 +660,18 @@ mod tests {
 
     fn profiled(store: &Handle, call: &str, name: &str, homebbs: &str) {
         let mut profile = profile::Profile::new(&who(call), now());
-        profile.name = name.to_owned();
+        profile.name = name.into();
         profile.homebbs = message::At::new(homebbs);
-        profile.zip = "06111".to_owned();
+        profile.zip = "06111".into();
         store.db.write(move |conn| upsert_profile(conn, &profile)).unwrap();
     }
 
     fn heard(store: &Handle, call: &str, name: &str, homebbs: &str) {
         let info = userd_client::wp::UpdateInfo {
-            name: Some(name.to_owned()),
+            name: Some(name.into()),
             homebbs: message::At::new(homebbs),
-            qth: Some("Newington".to_owned()),
-            zip: Some("06111".to_owned()),
+            qth: Some("Newington".into()),
+            zip: Some("06111".into()),
         };
         let wp = store.white_pages();
         wp.update(&who(call), userd_client::wp::Type::User, &info, now()).unwrap();
@@ -680,13 +689,13 @@ mod tests {
     }
 
     fn known(call: &str, name: &str, homebbs: &str, source: profile::Source) -> profile::Known {
-        let said = |value: &str| Some(profile::Said { value: value.to_owned(), source });
+        let said = |value: &str| Some(profile::Said { value: value.into(), source });
         profile::Known {
             call: who(call),
             name: said(name),
             homebbs: Some(profile::Said { value: message::At::new(homebbs).unwrap(), source }),
             qth: Some(profile::Said {
-                value: "Newington".to_owned(),
+                value: "Newington".into(),
                 source: profile::Source::WhitePages,
             }),
             zip: said("06111"),
@@ -735,7 +744,7 @@ mod tests {
 
     #[test]
     fn a_percent_sign_an_underscore_or_a_backslash_in_an_area_matches_itself() {
-        let area = |area: &str| found(&Query::Area(area.to_owned()));
+        let area = |area: &str| found(&Query::Area(area.into()));
         assert_eq!(area("us%"), ["N7LEM"]);
         assert_eq!(area("US_"), ["VK2DOT"]);
         assert_eq!(area("US\\"), ["W1XYZ"]);
@@ -770,7 +779,7 @@ mod tests {
         assert_eq!(
             (found.name, found.homebbs),
             (
-                Some(profile::Said { value: "Hiram".to_owned(), source: profile::Source::Profile }),
+                Some(profile::Said { value: "Hiram".into(), source: profile::Source::Profile }),
                 Some(profile::Said {
                     value: message::At::new("W1AW.CT.USA.NOAM").unwrap(),
                     source: profile::Source::WhitePages

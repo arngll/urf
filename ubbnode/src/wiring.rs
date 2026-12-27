@@ -152,8 +152,8 @@ mod tests {
             Some(urf_config::ChatConfig::default());
         let (ts, _cancel) = spawn_station_with_config(config);
         let change = userd_client::profile::Change {
-            name: Some("Hiram".to_string()),
-            qth: Some("Hartford".to_string()),
+            name: Some(b"Ren\xE9".into()),
+            qth: Some(b"Montr\xE9al".into()),
             ..userd_client::profile::Change::default()
         };
         ts.users.profiles.change(id("W1AW").operator(), &change).await.unwrap();
@@ -179,8 +179,8 @@ mod tests {
             Some(Asked::Join {
                 topic: Topic::Chat(chatd_client::chat::Topic::default()),
                 attributes: Attributes {
-                    name: "Hiram".into(),
-                    qth: "Hartford".into(),
+                    name: b"Ren\xE9".into(),
+                    qth: b"Montr\xE9al".into(),
                     ..Attributes::default()
                 },
             })

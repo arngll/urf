@@ -851,6 +851,52 @@ mod tests {
     }
 
     #[test]
+    fn what_users_say_of_themselves_is_shown_in_the_configured_character_set() {
+        let user = UserListEntry {
+            call: urf::station::testing::who("KZ2X"),
+            name: b"Ren\xE9".into(),
+            homebbs: None,
+            last_connected: None,
+        };
+        let html = page_user_list(&id("N7LEM"), &LATIN_1, &[user]).into_string();
+        assert!(html.contains("<td>René</td>"), "{html}");
+        let listed = WpListEntry {
+            call: urf::station::testing::who("KZ2X"),
+            wp_type: wp::Type::User,
+            homebbs: None,
+            name: b"Ren\xE9".into(),
+            qth: b"M\xFCnchen".into(),
+            seen_count: 3,
+        };
+        let html = page_wp_list(&id("N7LEM"), &LATIN_1, &[listed]).into_string();
+        assert!(html.contains("<td>René</td><td>München</td>"), "{html}");
+        let detail = WpDetail {
+            call: urf::station::testing::who("KZ2X"),
+            wp_type: wp::Type::User,
+            first_homebbs: None,
+            second_homebbs: None,
+            name: b"Ren\xE9".into(),
+            first_qth: b"M\xFCnchen".into(),
+            second_qth: b"K\xF6ln".into(),
+            first_zip: b"\xFC8".into(),
+            second_zip: b"\xE48".into(),
+            seen_count: 3,
+            last_modified: None,
+            last_seen: None,
+        };
+        let html = page_wp_detail(&id("N7LEM"), &LATIN_1, &detail).into_string();
+        for shown in [
+            "<td>Name</td><td>René</td>",
+            "<td>Primary QTH</td><td>München</td>",
+            "<td>Secondary QTH</td><td>Köln</td>",
+            "<td>Primary ZIP</td><td>ü8</td>",
+            "<td>Secondary ZIP</td><td>ä8</td>",
+        ] {
+            assert!(html.contains(shown), "{shown} in {html}");
+        }
+    }
+
+    #[test]
     fn msg_detail_with_attachments() {
         let mut msg = header(10, message::Type::Personal, "N7LEM", "W1AW", "File", AT);
         msg.body_length = 500;
