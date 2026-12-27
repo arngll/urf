@@ -106,6 +106,23 @@ async fn a_message_that_is_not_there_is_said_to_be_missing_by_each_command() {
     assert_eq!(say(&mut ui, "DD 1").await, not_found);
 }
 
+#[tokio::test]
+async fn a_killed_message_is_said_to_be_killed_by_each_command_that_would_read_it() {
+    let t = with_a_message_for_k1abc(message::Type::Personal);
+    t.messages.kill_message(message::Id(1), Requester::Station).await.unwrap();
+    let mut ui = t.ui("K1ABC");
+    let killed = said("Message /K1ABC/1 has been killed.\n");
+    for line in ["R 1", "SR 1", "SC 1 VK2DOT", "DD 1_Theirs.txt"] {
+        assert_eq!(say_as(&mut ui, "K1ABC", line).await, killed, "{line}");
+        assert!(ui.to_collect().is_none(), "{line} leaves nothing to compose");
+    }
+    assert_eq!(t.messages.message_count().await.unwrap(), 1, "nothing was copied");
+
+    say_as(&mut ui, "K1ABC", "UNK 1").await;
+    let copied = said("Message /K1ABC/SENT/1 saved.\n");
+    assert_eq!(say_as(&mut ui, "K1ABC", "SC 1 VK2DOT").await, copied);
+}
+
 async fn sysops_command_of_a_user(
     t: &TestBbs,
     command: fn(Vec<Selection>) -> BbsSysopCommands,
