@@ -2675,8 +2675,13 @@ The circuit: a connection between two nodes' users, above the
 network layer and below the session.  Sans-IO, in the same spirit as
 `ax25::state`: `Circuit` is told the time and returns `Effects`
 (frames for the network layer, at most one change per timer, and
-indications), and the router owns the timers.  Model:
-`docs/packetd/formal/netrom_circuit.tla`, checked with TLC.
+indications), and the router owns the timers.  Two models, checked with
+TLC, describe it.  [netrom_circuit.tla](/docs/packetd/formal/netrom_circuit.tla)
+has one end of a circuit against a far end that may do anything, and checks
+its safety.  [netrom_ends.tla](/docs/packetd/formal/netrom_ends.tla) has both
+ends over a network that loses and reorders frames, and checks that both
+close after a goodbye and that neither runs out its retries while the other
+hears it (urf-knn.68.497).
 
 - **Names.**  `CircuitId` is an index and an id; the id tells one use
   of an index from the next, and `Allocator` skips id zero, which on
