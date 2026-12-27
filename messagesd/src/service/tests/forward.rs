@@ -430,6 +430,40 @@ async fn mail_routed_before_the_station_had_the_gateway_goes_to_it_when_routed_a
     assert_eq!(client.messages.pending_for_remote(&id("W1AW-1")).await.unwrap(), []);
 }
 
+async fn with_a_user_at_the_gateways_bbs() -> Served {
+    let users = userd::test_util::served().client;
+    let home = wp::UpdateInfo { homebbs: message::At::new("AMPR.ORG"), ..Default::default() };
+    let k1abc = "K1ABC".parse().unwrap();
+    users.wp.update(&k1abc, wp::Type::User, &home, super::NOW).await.unwrap();
+    let gateway = Some(Gateway { bbs: message::At::new("ampr.org") });
+    served_as(stores(), Station { gateway, users, ..station(&id("N7LEM")) })
+}
+
+fn proposed_to(to: &str) -> Proposal {
+    let header = proposal::Header {
+        msg_type: message::Type::Personal,
+        from: originator("KZ2X"),
+        to: recipient(to),
+        at_bbs: None,
+        bid: message::Bid::new("1_KZ2X").unwrap(),
+    };
+    Proposal::Message(proposal::Message { format: proposal::Kind::Ascii, header, size: 4 })
+}
+
+#[tokio::test]
+async fn a_proposal_to_a_user_whose_home_bbs_the_gateway_carries_is_refused_to_who_proved_nothing()
+{
+    let forward = with_a_user_at_the_gateways_bbs().await.client.forward();
+    let proposals = || vec![proposed_to("K1ABC"), proposed_to("VK2DOT")];
+
+    let unproved = forward.decide(Caller::Unproved, proposals()).await.unwrap();
+    assert_eq!(unproved, [Decision::Filtered, Decision::Accept]);
+    for believed in [Caller::OverTheAir, Caller::Proved] {
+        let decided = forward.decide(believed, proposals()).await.unwrap();
+        assert_eq!(decided, [Decision::Accept, Decision::Accept], "{believed:?}");
+    }
+}
+
 fn placed_at_ab8pa(call: &str, wp_type: wp::Type) -> wp::Record {
     let dated = Some(jiff::Timestamp::constant(1_699_992_000, 0));
     let at = message::At::new("AB8PA.MI.USA.NA");
