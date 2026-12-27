@@ -7,4 +7,5 @@ pub mod shutdown;
 pub mod sockets;
 pub mod station_socket;
 pub mod supervisor;
+pub mod ttylink;
 pub mod web;

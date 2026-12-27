@@ -52,8 +52,13 @@ fn station(kdl: &str, config_path: &Path) -> Station {
     )
     .unwrap();
     let users = userd::test_util::served().client;
-    let destinations = Destinations::with_ttylink(&config, |ttylink| {
-        crate::ttylink::Port::new(ttylink, &config.station.id, config.bbs_id(), Clock::fixed(NOW))
+    let destinations = Destinations::with_ttylink(&config, |config_of_ttylink| {
+        ttylink::Port::new(
+            config_of_ttylink,
+            &config.station.id,
+            config.bbs_id(),
+            Clock::fixed(NOW),
+        )
     })
     .unwrap();
     let chatd = config.chatd_stanza().map(|stanza| {

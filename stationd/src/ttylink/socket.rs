@@ -19,9 +19,9 @@ use urf::service::well_formed;
 
 const CIRCUIT_QUEUE: usize = 32;
 
-pub(crate) fn serve(path: &Path, port: Port) -> std::io::Result<()> {
+pub fn serve(path: &Path, port: Port) -> std::io::Result<()> {
     let router = tonic::transport::Server::builder().add_service(TtyLinkServer::new(port));
-    stationd::sockets::serve(path, router)
+    crate::sockets::serve(path, router)
 }
 
 fn who(first: Option<v1::AttachRequest>) -> Result<Party, Malformed> {

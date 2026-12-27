@@ -13,14 +13,14 @@ use urf::transport::Protocol;
 use urf_term::{LINE_TOO_LONG, Tty, TtyWriter, Typed};
 
 mod slots;
-pub(crate) mod socket;
+pub mod socket;
 
 use slots::{Answered, Slot, Slots, Unanswered};
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Call {
-    pub(crate) caller: station::Id,
-    pub(crate) protocol: Protocol,
+pub struct Call {
+    pub caller: station::Id,
+    pub protocol: Protocol,
 }
 
 struct Texts {
@@ -30,7 +30,7 @@ struct Texts {
 }
 
 #[derive(Clone)]
-pub(crate) struct Port {
+pub struct Port {
     slots: Slots,
     texts: Arc<Texts>,
     clock: Clock,
@@ -97,7 +97,7 @@ impl Operator {
 }
 
 impl Port {
-    pub(crate) fn new(
+    pub fn new(
         config: &urf_config::ttylink::TtyLink,
         station: &station::Id,
         bbs: &station::Id,
@@ -123,7 +123,7 @@ impl Port {
         Some(Operator { slots: self.slots.clone(), slot, attached })
     }
 
-    pub(crate) async fn answer(&self, call: Call, terminal: Terminal, circuit: Circuit) {
+    pub async fn answer(&self, call: Call, terminal: Terminal, circuit: Circuit) {
         let attached = attach(circuit, terminal);
         match self.slots.answer(attached.writer.clone()).await {
             Ok(answered) => self.talk(call, attached, answered).await,

@@ -9,6 +9,7 @@ use bytes::Bytes;
 
 use chatd_client::conference::{Conference, Conferences};
 use stationd::supervisor::Passer;
+use stationd::ttylink;
 use stationd_session::session::{Caller, Program, Refusal, Runs, Server};
 use stationd_session::tty::Terminal;
 use urf::circuit::Circuit;
@@ -24,7 +25,7 @@ const CHATD_ANSWERS: Duration = Duration::from_millis(250);
 
 enum Serving {
     Program(Program),
-    TtyLink(crate::ttylink::Port),
+    TtyLink(ttylink::Port),
 }
 
 struct Arrival {
@@ -46,7 +47,7 @@ pub(crate) struct Settings {
 }
 
 pub(crate) struct Router {
-    destinations: Destinations<crate::ttylink::Port>,
+    destinations: Destinations<ttylink::Port>,
     chatd: Option<Chatd>,
     auth: AuthService,
     mheard: crate::mheard::Handle,
@@ -69,7 +70,7 @@ pub(crate) fn hands_calls_over<T: Clone>(
 
 impl Router {
     pub(crate) fn new(
-        destinations: Destinations<crate::ttylink::Port>,
+        destinations: Destinations<ttylink::Port>,
         auth: AuthService,
         mheard: crate::mheard::Handle,
         server: Server,
@@ -183,9 +184,8 @@ impl Router {
         Terminal::radio(self.settings.max_data_wait)
     }
 
-    fn talk(port: crate::ttylink::Port, arrival: &Arrival, terminal: Terminal, circuit: Circuit) {
-        let call =
-            crate::ttylink::Call { caller: arrival.caller.id, protocol: arrival.caller.protocol };
+    fn talk(port: ttylink::Port, arrival: &Arrival, terminal: Terminal, circuit: Circuit) {
+        let call = ttylink::Call { caller: arrival.caller.id, protocol: arrival.caller.protocol };
         log::info!("{} called {}: TTY-Link", call.caller, arrival.called);
         tokio::spawn(async move { port.answer(call, terminal, circuit).await });
     }

@@ -9,7 +9,6 @@ mod services;
 #[cfg(test)]
 mod sim_tests;
 mod summary;
-mod ttylink;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,6 +24,7 @@ use stationd::shutdown::{self, Shutdown};
 use stationd::sockets::Locked;
 use stationd::station_socket::Station;
 use stationd::supervisor::{Passer, Program, ServiceProgram, Services, Supervisor};
+use stationd::ttylink;
 use stationd_session::session::Server;
 use stationd_session::station_socket::Directory;
 use urf::dial::Address;
