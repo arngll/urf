@@ -2187,6 +2187,17 @@ fn a_session_that_asks_for_a_reset_starts_the_link_over_and_is_told_of_none() {
     assert_eq!(rest(&mut session), [data, Received::Reset(Reset::Remote)]);
 }
 
+fn connected_to_a_peer_that_has_taken_text()
+-> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    session.send(Pid::NoLayer3, Bytes::from_static(b"taken")).unwrap();
+    lt.process_requests();
+    assert_eq!(i_frame_info(&port_rx), b"taken");
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
+    (lt, frame_tx, port_rx, session)
+}
+
 fn asks_for_a_reset(lt: &mut LinkThread) -> Result<(), ResetRefused> {
     let cause = urf::rose::codec::packet::ResetCause::DteOriginated;
     let (resetting, mut answer) = session::Resetting::new(cause, 0);
@@ -2196,8 +2207,7 @@ fn asks_for_a_reset(lt: &mut LinkThread) -> Result<(), ResetRefused> {
 
 #[test]
 fn a_reset_asked_for_while_the_link_starts_over_is_part_of_it_and_the_session_is_told_of_none() {
-    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
-    assert_eq!(session.try_recv(), Some(up()));
+    let (mut lt, frame_tx, port_rx, mut session) = connected_to_a_peer_that_has_taken_text();
     let frmr = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Frmr, Final::Final);
     deliver(&mut lt, &frame_tx, &frmr);
     let sabm =
@@ -2210,6 +2220,30 @@ fn a_reset_asked_for_while_the_link_starts_over_is_part_of_it_and_the_session_is
     deliver(&mut lt, &frame_tx, &ua);
     let attempt = Received::Progress(session::Progress::Attempt { number: 1, of: 11 });
     assert_eq!(rest(&mut session), [attempt]);
+    assert_eq!(session.figures().resets, 1);
+}
+
+#[test]
+fn a_reset_of_a_link_whose_peer_has_taken_nothing_calls_it_again_and_leaves_the_session_up() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    assert_eq!(asks_for_a_reset(&mut lt), Ok(()));
+    assert_eq!(controls(&port_rx), [disc()]);
+    session.send(Pid::NoLayer3, Bytes::from_static(b"after")).unwrap();
+    lt.process_requests();
+    assert_eq!(rest(&mut session), []);
+
+    let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
+    deliver(&mut lt, &frame_tx, &ua);
+    let sabm =
+        ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) };
+    assert_eq!(controls(&port_rx), [sabm]);
+    let attempt = Received::Progress(session::Progress::Attempt { number: 1, of: 11 });
+    assert_eq!(rest(&mut session), [attempt]);
+
+    deliver(&mut lt, &frame_tx, &ua);
+    assert_eq!(i_frame_info(&port_rx), b"after");
+    assert_eq!(rest(&mut session), []);
     assert_eq!(session.figures().resets, 1);
 }
 
@@ -2227,15 +2261,17 @@ fn a_reset_is_answered_when_the_link_is_up_and_refused_before_that_and_once_it_i
 
 #[test]
 fn a_session_that_joins_while_the_link_starts_over_for_the_last_one_is_told_of_the_next_reset() {
-    let (mut lt, frame_tx, _port_rx, _session) = connected_with_session();
+    let (mut lt, frame_tx, _port_rx, _session) = connected_to_a_peer_that_has_taken_text();
     assert_eq!(asks_for_a_reset(&mut lt), Ok(()));
     let (attachment, mut later) = session::attach();
     lt.attach(attachment, None);
     let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
     deliver(&mut lt, &frame_tx, &ua);
     assert_eq!(rest(&mut later), [up()]);
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"theirs"));
     deliver(&mut lt, &frame_tx, &sabm_frame());
-    assert_eq!(rest(&mut later), [Received::Reset(Reset::Remote)]);
+    let data = Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"theirs") };
+    assert_eq!(rest(&mut later), [data, Received::Reset(Reset::Remote)]);
 }
 
 #[test]
