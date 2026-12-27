@@ -243,6 +243,30 @@ fn an_interrupt_is_refused_before_the_call_is_accepted_and_reaches_the_far_end_a
 }
 
 #[test]
+fn a_reset_asked_at_one_end_reaches_the_other_in_order() {
+    use urf::rose::codec::packet::ResetCause;
+    let (cause, diagnostic) = (ResetCause::DteOriginated, 7);
+    let data = |octets| Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(octets) };
+    let (listeners, calls) = answering_at_nj7p_1();
+    let (_caller, to_callee) =
+        serve(&listeners, (id("NJ7P"), id("NJ7P-1")), Settings::default()).split();
+    let held = ringing(&calls);
+    let writes = |octets| to_callee.send(Pid::NoLayer3, Bytes::from_static(octets)).unwrap();
+    let resets = || to_callee.try_ask(Request::Reset { cause, diagnostic }).unwrap();
+    writes(b"one");
+    resets();
+    writes(b"two");
+    let (mut callee, _to_caller) = accepted(held).expect("the call is still there").split();
+    resets();
+    writes(b"three");
+    let reset = Received::Reset(session::Reset::Rose { cause, diagnostic });
+    let up = Received::Connected(Established::Loopback);
+    for expected in [up, data(b"one"), reset.clone(), data(b"two"), reset, data(b"three")] {
+        assert_eq!(told(&mut callee), Some(expected));
+    }
+}
+
+#[test]
 fn one_end_hanging_up_takes_the_other_down() {
     let ((mut caller, to_callee), (mut callee, _to_caller)) = connected();
 

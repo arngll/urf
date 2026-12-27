@@ -55,6 +55,10 @@ impl Session {
         self.writer.send(pid, data)
     }
 
+    pub(crate) fn try_ask(&self, request: Request) -> Result<(), NotTaken<Request>> {
+        self.writer.try_ask(request)
+    }
+
     /// Ask the link to come down.
     pub(crate) fn disconnect(&self) -> Result<(), Gone> {
         self.writer.disconnect()

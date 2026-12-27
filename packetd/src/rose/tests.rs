@@ -2201,6 +2201,111 @@ fn a_user_that_hangs_up_is_cleared_after_what_it_wrote() {
     assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
 }
 
+const STARTED_OVER: PacketBody =
+    PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 };
+
+#[test]
+fn a_users_link_that_starts_over_or_loses_data_resets_the_call_where_the_data_was_lost() {
+    use crate::session::{Loss, Received, Reset};
+    let faulty = PacketBody::ResetRequest { cause: ResetCause::RemoteProcedure, diagnostic: 0 };
+    for (lost, reset) in [
+        (Received::Reset(Reset::Remote), STARTED_OVER),
+        (Received::Reset(Reset::FrameReject), faulty.clone()),
+        (Received::Lost(Loss::Reassembly), faulty.clone()),
+        (Received::Dropped { count: 1 }, faulty),
+    ] {
+        let (mut rose, r, link) = user_connected_through_r();
+        let _ = asked_of_the_link(&link);
+        link.say(from_the_user(urf_protocol::ax25::Pid::NoLayer3, b"before"));
+        link.say(lost);
+        link.say(from_the_user(urf_protocol::ax25::Pid::NoLayer3, b"after"));
+        settle(&mut rose);
+        assert_eq!(r.heard(), vec![on(lci(1), data(0, 0, b"before")), on(lci(1), reset)]);
+        r.sends(&mut rose, &on(lci(1), PacketBody::ResetConfirmation));
+        settle(&mut rose);
+        assert_eq!(r.heard(), vec![on(lci(1), data(0, 0, b"after"))]);
+        assert_eq!(asked_of_the_link(&link), vec![], "the user's link is not reset in turn");
+    }
+}
+
+#[test]
+fn a_message_cut_short_by_a_reset_the_user_asked_for_is_not_joined_to_the_next() {
+    let (mut rose, r, link) = user_connected_through_r();
+    let _ = asked_of_the_link(&link);
+    let begun = PacketBody::Data {
+        ns: urf_protocol::seq::Seq::new(0, urf_protocol::seq::Mod8).unwrap(),
+        nr: urf_protocol::seq::Seq::new(0, urf_protocol::seq::Mod8).unwrap(),
+        q: false,
+        more: true,
+        data: bytes::Bytes::from_static(b"begun"),
+    };
+    r.sends(&mut rose, &on(lci(1), begun));
+    link.say(crate::session::Received::Reset(crate::session::Reset::Remote));
+    settle(&mut rose);
+    r.sends(&mut rose, &on(lci(1), PacketBody::ResetConfirmation));
+    r.sends(&mut rose, &on(lci(1), data(0, 0, b"whole")));
+    settle(&mut rose);
+    assert_eq!(asked_of_the_link(&link), vec![text("whole")]);
+}
+
+#[test]
+fn a_call_that_is_reset_resets_the_link_to_its_user_in_order_and_the_call_only_once() {
+    let (mut rose, r, link) = user_connected_through_r();
+    let _ = asked_of_the_link(&link);
+    let (cause, diagnostic) = (ResetCause::NetworkCongestion, 9);
+    r.sends(&mut rose, &on(lci(1), data(0, 0, b"before")));
+    r.sends(&mut rose, &on(lci(1), PacketBody::ResetRequest { cause, diagnostic }));
+    r.sends(&mut rose, &on(lci(1), data(0, 0, b"after")));
+    settle(&mut rose);
+    assert_eq!(
+        asked_of_the_link(&link),
+        vec![
+            text("before"),
+            crate::session::Request::Reset { cause, diagnostic },
+            text("after")
+        ]
+    );
+    let resets = r.heard().into_iter().filter(|sent| matches!(sent.body, PacketBody::ResetRequest { .. }));
+    assert_eq!(resets.count(), 0);
+}
+
+#[test]
+fn a_users_link_that_starts_over_before_the_call_is_accepted_leaves_what_it_wrote_out_of_the_call() {
+    let (mut rose, _l, r) = switching();
+    let link = user_calls(&mut rose, &["651002"]);
+    link.say(link_up());
+    link.say(from_the_user(urf_protocol::ax25::Pid::NoLayer3, b"before"));
+    link.say(crate::session::Received::Reset(crate::session::Reset::Remote));
+    link.say(from_the_user(urf_protocol::ax25::Pid::NoLayer3, b"after"));
+    settle(&mut rose);
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![on(lci(1), data(0, 0, b"after"))]);
+}
+
+#[test]
+fn a_reset_crosses_a_call_from_this_node_to_the_user_on_the_user_port_either_way() {
+    use crate::session::{Received, Request, Reset};
+    let (mut rose, _r, mgmt_rx) = user_port_switch();
+    let mut caller = connected_here(&mut rose, HERE);
+    let (_, _, link) = link_to_the_user(&mgmt_rx);
+    link.say(link_up());
+    assert_eq!(says(&mut rose, &mut caller), Some(link_up()));
+
+    link.say(Received::Reset(Reset::Remote));
+    let started_over = Reset::Rose { cause: ResetCause::DteOriginated, diagnostic: 0 };
+    assert_eq!(says(&mut rose, &mut caller), Some(Received::Reset(started_over)));
+
+    let asked = Request::Reset { cause: ResetCause::NetworkCongestion, diagnostic: 9 };
+    caller.try_ask(Request::Reset { cause: ResetCause::NetworkCongestion, diagnostic: 9 }).unwrap();
+    let heard = testkit::polled(HEARD_WITHIN, || {
+        settle(&mut rose);
+        link.requests().try_recv().ok().map(Request::from)
+    });
+    assert_eq!(heard, Some(asked));
+}
+
 #[test]
 fn a_user_that_hangs_up_with_its_calls_queue_full_does_not_stop_the_thread_and_is_cleared_last() {
     let (mut rose, r, link) = user_connected_through_r();
