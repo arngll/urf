@@ -1003,3 +1003,68 @@ fn a_message_posted_on_one_stationd_reaches_another_over_abtp() {
         "the sender did not hear the acknowledgment:\n{logs}"
     );
 }
+
+const CALLED_WITHIN: Duration = Duration::from_secs(150);
+
+const MAIL_FOR_W9BPQ: &str = r#"
+        filters {
+            rej_to {
+                - "SPAM"
+            }
+        }
+        forward_remote {
+            id "W9BPQ"
+            at_calls {
+                - "W9BPQ"
+            }
+            fwd_interval 60
+        }
+"#;
+
+fn send(bbs: &mut Telnet, to: &str, subject: &str) -> Result<String, String> {
+    bbs.say(&format!("sp {to}"));
+    bbs.hears("Subject:")?;
+    bbs.say(subject);
+    bbs.hears("Enter message body")?;
+    bbs.say("Noon at the club?");
+    bbs.say("/EX");
+    bbs.hears("K1ABC BBS>")
+}
+
+#[test]
+fn a_partner_is_called_for_what_waited_before_and_after_messagesd_was_killed() {
+    let mut stations = Stations::new(Bins::from_env());
+    let modem = stations.ether(&["2m"]);
+    let tnc = stations.for_stationd("N7LEM", "2m", &modem, |s| s);
+    let port = stations.stationd_as("N7LEM", &tnc, MAIL_FOR_W9BPQ, "");
+    let stationd = &stations.stationds[0];
+
+    support::against(stationd, || {
+        let mut k1abc = support::login(port, "K1ABC", "N7LEM")?;
+        k1abc.say("bbs");
+        k1abc.hears("K1ABC BBS>")?;
+        let said = send(&mut k1abc, "vk3xx @ w9bpq", "Lunch")?;
+        if !said.contains("Message /K1ABC/SENT/1 saved.") {
+            return Err(format!("sent: {said:?}"));
+        }
+        support::kill(support::pids(stationd, "messagesd")[0])?;
+        testkit::wait::tried(support::WITHIN, || {
+            support::pids(stationd, "messagesd")
+                .get(1)
+                .copied()
+                .ok_or("messagesd is not started again")
+        })?;
+
+        for (to, subject, answer) in [
+            ("spam", "Buy now", "Message rejected by filter."),
+            ("vk3xx @ w9bpq", "Supper", "Message /K1ABC/SENT/2 saved."),
+        ] {
+            let said = send(&mut k1abc, to, subject)?;
+            if !said.contains(answer) {
+                return Err(format!("{to}: {said:?}"));
+            }
+        }
+        Ok(())
+    });
+    stationd.says("Forward[W9BPQ]: connecting to W9BPQ (2 messages queued)", CALLED_WITHIN);
+}
