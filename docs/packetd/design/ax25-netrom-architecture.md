@@ -4505,9 +4505,11 @@ one packet);
 `out-of-order`, how long a neighbor that cannot be reached is passed
 over, 60 to 600 seconds and 120 when unset, Linux's `link_fail_timeout` bounds and default;
 `user-access`, whether packetd gives users access to the network itself,
-`#true` when unset; and `user-port`, the port a call for this switch
+`#true` when unset; `user-port`, the port a call for this switch
 that no listener takes is put through to its user on (W2VY's
-USERPORT), none when unset, when such a call is refused as before.
+USERPORT), none when unset, when such a call is refused as before; and
+`user-link-resets`, whether a reset of a user's call starts the user's
+AX.25 link over, `#true` when unset.
 
 A node that refuses a call says where it failed.  A CLEAR REQUEST it
 sends for a call it cannot take -- facilities it cannot read, an
@@ -4573,10 +4575,11 @@ way nothing answers, so the user's TNC gives up after its retries.  A
 call for this node's address or coverage that no listener takes is
 cleared at once as network congestion, diagnostic 120, as it is when no
 `user-port` is set, and a call placed at this node to such an address is
-refused in the same way.  `user-access #false` with a `user-port`
-contradicts itself and is refused when the configuration is read.  The
-two keys are read into one value, `Option<UserAccess>`, which holds the
-user port; the switch is given the way to the ROSE thread for users'
+refused in the same way.  `user-access #false` with a `user-port` or a
+`user-link-resets` contradicts itself and is refused when the
+configuration is read.  The three keys are read into one value,
+`Option<UserAccess>`, which holds the user port and whether links are
+reset; the switch is given the way to the ROSE thread for users'
 links only when there is one (`switch_over`), and the ROSE thread the
 user port (`Stack::restart_rose`), so neither looks at the setting
 again (urf-ln5.19.18).
@@ -4677,6 +4680,16 @@ other way to say that data was lost: a line of text would be taken for
 the far user's, and a disconnect would end a call that goes on.  The
 user's TNC discards what it had not sent, and tells its user what it
 tells of any link that is reset.
+
+With `user-link-resets #false` in the `rose` block, a reset of the call
+is not passed to the user's link.  Linux tells a program nothing of a
+reset (linux-ax25-errata.md, R17), and a station that wants its users to
+see what they saw through a Linux node sets it.  The user then reads on
+past the gap and is told of no loss; packetd logs the reset at debug.  A
+user's link that starts over or loses data resets the call whatever the
+setting.  It is a setting of the switch and not of a neighbor or a
+prefix, because a user is any station that names the switch as a
+digipeater, and has no entry in the configuration.
 
 The splice asks each side with the same request (`Request::Reset`), and
 the request goes in order behind what was said before it.  The side that

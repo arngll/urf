@@ -280,6 +280,7 @@ pub(crate) struct Setup {
     /// The port calls for this switch no listener takes are put through
     /// to its users on, if any.
     pub(crate) user_port: Option<port::Num>,
+    pub(crate) user_link_resets: bool,
     /// Where the switch sends the links of users calling a ROSE
     /// address through this node.
     pub(crate) users: crossbeam_channel::Receiver<switch::UserLink>,
@@ -539,6 +540,7 @@ pub(crate) struct Rose {
     out_of_order: BTreeMap<Via<port::Num>, Instant>,
     tap: crossbeam_channel::Receiver<FromLink>,
     user_port: Option<port::Num>,
+    user_link_resets: bool,
     users: crossbeam_channel::Receiver<switch::UserLink>,
     /// Users' links spliced to their calls, until both sides end.
     splices: Vec<Splice>,
@@ -578,6 +580,7 @@ impl Rose {
             out_of_order: BTreeMap::new(),
             tap: setup.tap,
             user_port: setup.user_port,
+            user_link_resets: setup.user_link_resets,
             users: setup.users,
             splices: Vec::new(),
             holding: served::Holding::default(),
@@ -1205,7 +1208,12 @@ impl Rose {
         match self.link_for_call(port, facilities) {
             Ok(link) => {
                 let (attachment, call) = session::attach();
-                self.splices.push(Splice::holding(call, link, Unanswered::Call(key)));
+                self.splices.push(Splice::holding(
+                    call,
+                    link,
+                    Unanswered::Call(key),
+                    self.user_link_resets,
+                ));
                 self.take_call(key, &facilities.calling.address, attachment);
             }
             Err(clear) => self.refuse(key, clear),
@@ -1463,7 +1471,7 @@ impl Rose {
             let dst = user.access.address(self.addresses.node());
             info!(%user_call, %called, dst = %dst.hyphenated(), %port, "ROSE: a user's call through this switch");
             let (attachment, call) = session::attach();
-            self.splices.push(Splice::new(call, user.session, called));
+            self.splices.push(Splice::new(call, user.session, called, self.user_link_resets));
             self.place(
                 Placing {
                     called: Station { address: dst, ax25: called },
@@ -1540,7 +1548,12 @@ impl Rose {
                     UNWANTED.into(),
                     options,
                 );
-                self.splices.push(Splice::holding(call, link, Unanswered::Here(held)));
+                self.splices.push(Splice::holding(
+                    call,
+                    link,
+                    Unanswered::Here(held),
+                    self.user_link_resets,
+                ));
             }
             Err(cause) => attachment.send_closed(closed_for(cause)),
         }

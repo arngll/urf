@@ -166,7 +166,7 @@ as it repeats any frame that names the station as a digipeater, if the
 port is set to digipeat.  A ROSE call to the station's address that no
 program is listening for is cleared at once, with the cause for network
 congestion (5) and diagnostic 120.  packetd refuses a configuration that
-has both `user-access #false` and a `user-port`.
+has `user-access #false` and also a `user-port` or a `user-link-resets`.
 
 `fpad` sets the station's ROSE routes.  When it starts, it clears the
 ROSE routing table and then adds the routes listed in its own

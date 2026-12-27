@@ -413,6 +413,7 @@ pub(crate) struct UserAccess {
     /// The port calls for this switch that no listener takes are put
     /// through to its users on, if any.
     pub(crate) port: Option<port::Num>,
+    pub(crate) link_resets: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1118,7 +1119,7 @@ fn port_named(
 /// lines (the mask is the prefix's digits unless `mask=` says), the
 /// call's timers in seconds (`t1`, `t2`, `t3`, `hold-back`, `idle`)
 /// and `window`, `paclen`, `out-of-order`, `coverage`,
-/// `user-access` and `user-port`.
+/// `user-access`, `user-port` and `user-link-resets`.
 fn parse_rose(
     doc: &kdl::KdlDocument,
     ports: &BTreeMap<port::Name, PortConfig>,
@@ -1142,19 +1143,28 @@ fn parse_user_access(
     ports: &BTreeMap<port::Name, PortConfig>,
 ) -> Result<Option<UserAccess>, Invalid> {
     let port = kdl_str(children, "user-port")?;
+    let link_resets = kdl_bool(children, "user-link-resets")?;
     if kdl_bool(children, "user-access")?.unwrap_or(true) {
         let port = port.map(|name| port_named(&name, "user-port", ports)).transpose()?;
-        return Ok(Some(UserAccess { port }));
+        return Ok(Some(UserAccess { port, link_resets: link_resets.unwrap_or(true) }));
     }
-    match port {
-        Some(name) => Err(invalid(
+    if let Some(name) = port {
+        return Err(invalid(
             "user-port",
             name,
             "user-access #false leaves ROSE users to a client, \
              and packetd puts no call through to one",
-        )),
-        None => Ok(None),
+        ));
     }
+    if let Some(link_resets) = link_resets {
+        return Err(invalid(
+            "user-link-resets",
+            format!("#{link_resets}"),
+            "user-access #false leaves ROSE users to a client, \
+             and packetd resets no link of theirs",
+        ));
+    }
+    Ok(None)
 }
 
 /// How long a ROSE neighbor that cannot be reached is out of order:

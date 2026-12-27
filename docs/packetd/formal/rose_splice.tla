@@ -24,7 +24,9 @@
 \* was asked says nothing of it, so a reset crosses the splice once.
 \* What was written into a call not yet accepted is dropped, since a
 \* call has nothing to reset before then (X.25 4.4.3).  A reset is the
-\* number 0 among the pieces.
+\* number 0 among the pieces.  This is the default: with
+\* `user-link-resets #false` a reset of the call is not asked of the
+\* user's link, and the user is not told of the gap.
 \*
 \* What is checked is safety: a held call is accepted only while its
 \* user's link is up; what the user wrote before its link ended has all

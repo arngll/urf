@@ -257,8 +257,9 @@ has sent it.  Nothing is combined: a half never joins two packets into
 one.
 
 A call whose user is an AX.25 link follows the same rule for a reset:
-one of the call starts the link over, and a link that starts over resets
-the call (ax25-netrom-architecture.md, "User access").
+one of the call starts the link over, unless `user-link-resets #false`
+is set, and a link that starts over resets the call
+(ax25-netrom-architecture.md, "User access").
 
 A reset discards what each half had sent and not seen acknowledged,
 as X.25 4.4.3 has it.  What a half takes after its own reset is

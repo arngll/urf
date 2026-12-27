@@ -132,6 +132,7 @@ static ROSE: Section = Section {
         key("out-of-order", Type::Value),
         key("user-access", Type::Value),
         key("user-port", Type::Value),
+        key("user-link-resets", Type::Value),
     ],
 };
 

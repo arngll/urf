@@ -37,12 +37,22 @@ struct End {
     placed_to: Option<station::Id>,
     ended: Option<session::Closed>,
     let_go: bool,
+    resets_the_other: bool,
 }
 
 impl End {
     fn new(session: session::Session) -> Self {
         let (reader, writer) = session.split();
-        Self { reader, writer, held: None, up: false, placed_to: None, ended: None, let_go: false }
+        Self {
+            reader,
+            writer,
+            held: None,
+            up: false,
+            placed_to: None,
+            ended: None,
+            let_go: false,
+            resets_the_other: true,
+        }
     }
 
     fn hands_on(&mut self, to: &Self) -> bool {
@@ -60,6 +70,14 @@ impl End {
                 self.ended = Some(why);
                 let unplaced = self.placed_to.filter(|_| !self.up);
                 self.held = unplaced.zip(reason(why)).map(|(called, why)| failure(called, why));
+            }
+            Received::Reset(_) | Received::Lost(_) | Received::Dropped { .. }
+                if !self.resets_the_other =>
+            {
+                debug!(
+                    ?said,
+                    "ROSE: a call was reset; its user's link is left as it is (user-link-resets #false)"
+                );
             }
             said => self.held = asked_of_the_other(said),
         }
@@ -92,8 +110,13 @@ pub(super) enum Answer {
 
 impl Splice {
     /// Splice the call's session end `call` to the user's link's `user`.
-    pub(super) fn new(call: session::Session, user: session::Session, called: station::Id) -> Self {
-        let call = End { placed_to: Some(called), ..End::new(call) };
+    pub(super) fn new(
+        call: session::Session,
+        user: session::Session,
+        called: station::Id,
+        resets_link: bool,
+    ) -> Self {
+        let call = End { placed_to: Some(called), resets_the_other: resets_link, ..End::new(call) };
         Self { call, user: End::new(user), holding: None }
     }
 
@@ -103,8 +126,10 @@ impl Splice {
         call: session::Session,
         user: session::Session,
         unanswered: Unanswered,
+        resets_link: bool,
     ) -> Self {
-        Self { call: End::new(call), user: End::new(user), holding: Some(unanswered) }
+        let call = End { resets_the_other: resets_link, ..End::new(call) };
+        Self { call, user: End::new(user), holding: Some(unanswered) }
     }
 
     /// Pass what each side has said to the other, as far as it takes

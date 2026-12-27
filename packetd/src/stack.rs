@@ -368,6 +368,7 @@ impl Inner {
             clock: jiff::Timestamp::now,
             coverage: node.coverage,
             user_port: rose.config.user_access.and_then(|access| access.port),
+            user_link_resets: rose.config.user_access.is_none_or(|access| access.link_resets),
             users: rose.users.clone(),
             tap: rose.tap.clone(),
         };

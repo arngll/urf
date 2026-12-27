@@ -35,7 +35,7 @@ which of those behaviors are defects unless someone identifies them, and
 doing so is the second purpose of this list.
 
 The kernel entries were found by reading the kernel source alongside the
-standards.  For each R entry except R15 and R16, and for A1, the steps under "To reproduce" were
+standards.  For each R entry except R15, R16 and R17, and for A1, the steps under "To reproduce" were
 then run on a kernel by the tests in
 `interop/tests/linux/packetd/errata.rs`, which run the out-of-tree
 modules, at the commit named under Sources, in a virtual machine.  Where
@@ -68,8 +68,9 @@ By default urf follows the standard, or the documentation of the
 interface where that is what applies.  Where the kernel does otherwise
 and a station has to match it to interoperate, Linux's behavior is a
 setting that an operator turns on.  Each setting is scoped as narrowly
-as it can be: to one neighbor, or to the ROSE addresses that begin with
-one prefix.  Nothing in
+as it can be: to one neighbor, to the ROSE addresses that begin with one
+prefix, or, for R17, to the users the station serves as a ROSE switch.
+Nothing in
 packetd, in stationd (the daemon that runs the station's services) or in
 timberwolf (the modem) follows Linux for a station that has not asked
 for it.
@@ -89,7 +90,10 @@ program what the kernel would have given it.
 A workaround for an erratum is an option that the operator sets for one
 neighbor or, if the erratum is in ROSE, for all addresses that begin
 with a given prefix.  Every option is off by default, and setting one
-changes nothing for any station other than those it was set for.
+changes nothing for any station other than those it was set for.  R17 is
+the exception: its workaround concerns the users of the station's ROSE
+switch and not a neighbor, and is `user-link-resets #false` in the
+`rose` block.
 
 packetd's options are for errata that show on the air, and they are of
 two kinds.  `long-info-fields` and `segment-unnegotiated` are for errata
@@ -267,6 +271,7 @@ it is reproduced here.
 | R14 | A CALL REQUEST with six digipeaters counts six in its facilities and holds five | the facility's own length octet | packetd refuses the block, and clears the call with cause 0x03 and diagnostic 76 |
 | R15 | A socket that has sent a CLEAR REQUEST answers one that crosses it with a CLEAR CONFIRMATION | X.25 4.1.9 | packetd sends no confirmation after a clear collision, and answers one with a CLEAR REQUEST, diagnostic 20; if `confirms-collisions` is set, it discards the one that Linux sends |
 | R16 | A socket that has sent a RESET REQUEST answers one that crosses it with a RESET CONFIRMATION | X.25 4.4.3.3 | packetd sends no confirmation after a reset collision, and answers one with a RESET REQUEST, diagnostic 27; if `confirms-collisions` is set, it discards one that arrives before anything else |
+| R17 | ROSE does not tell a program that its call was reset | X.25 4.6.1 | packetd tells a client of each reset, and starts over the AX.25 link of a user whose call is reset; with `user-link-resets #false` it leaves the user's link alone |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, except that it drops the first octet of a frame from a neighbor with `drop-first-datagram-octet` |
 | L1 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | lsockemud writes the file as the kernel did |
 | L2 | libax25's `rs_config_get_paclen` returns 128 for any name | its own header | Nothing: the function uses nothing that lsockemud provides |
@@ -1198,6 +1203,55 @@ CONFIRMATION after that is answered with diagnostic 27.
 whose P(S) is out of sequence, and when the RESET REQUEST arrives answer
 it with a RESET REQUEST.  The behavior was read in the source, and this
 was not run.
+
+## R17. A program is not told that its call was reset
+
+**Where.**  `net/rose/rose_in.c`, `rose_state3_machine`: the
+`ROSE_RESET_REQUEST` case, lines 122 to 132, and the places where the
+kernel resets a call itself, lines 144 to 152, 166 to 175 and 198.
+
+**The standard.**  A reset discards the DATA and INTERRUPT packets in
+transit in both directions (4.4.3), and X.25 leaves it to the layer
+above to recover what was lost.  That layer therefore has to be told
+whenever an error recovery at the packet layer may have lost data
+(4.6.1).
+
+**Linux.**  When a RESET REQUEST arrives, `rose_state3_machine` confirms
+it, sets the sequence variables to 0 and requeues the frames that were
+unacknowledged (R12).  It sets no error on the socket and does not wake
+the program.  The same is so where the kernel resets the call itself,
+for a P(R) that acknowledges nothing it sent or for a DATA packet with
+an unexpected P(S).
+
+**Effect.**  A program on a ROSE socket reads on across a reset and
+cannot know that data may be missing at that point.  A node program that
+joins a user's AX.25 link to a ROSE call cannot pass the reset on, so the
+user is not told either.
+
+**packetd.**  A client of packetd is told of every reset of its call,
+with its cause and diagnostic.  Where packetd is itself the ROSE switch
+for a user on an AX.25 link, a reset of the call starts the user's link
+over, which is the only way AX.25 has to say that data was lost.
+
+With `user-link-resets #false` in the `rose` block of its configuration,
+packetd leaves the user's link as it is when the call is reset, and the
+user is told nothing, as with Linux:
+
+```kdl
+rose {
+    user-link-resets #false
+}
+```
+
+The setting is for all the users the station serves as a switch, since a
+user is any station that connects through it and has no entry in the
+configuration.  A user's link that starts over resets the call with or
+without it.
+
+**To reproduce.**  With a call up to a Linux program that is blocked in
+`read`, send a RESET REQUEST.  The kernel answers it with a RESET
+CONFIRMATION, and `read` does not return until the next DATA packet.  The
+behavior was read in the source, and this was not run.
 
 ## A1. An AX.25 datagram socket loses the first octet of each frame
 
