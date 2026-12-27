@@ -20,7 +20,7 @@ use urf_forward::fbb::proposal::Kind;
 
 use crate::Gateway;
 use crate::delivery::{Rejection, Rules};
-use crate::filters::{self, what_to_do};
+use crate::filters;
 use crate::housekeeping::{self, Expiry};
 use crate::r_line;
 use crate::routing;
@@ -212,8 +212,7 @@ impl Forwarding {
                             body: "",
                             length: m.size,
                         };
-                        !message::is_deliverable(&m.header.from, &m.header.dst())
-                            || what_to_do(&self.rules.filters, &proposed) == FilterResult::Reject
+                        self.rules.what_to_do(&proposed, &m.header.dst()) == FilterResult::Reject
                     }
                     Proposal::Encapsulated { .. } => false,
                 };

@@ -328,14 +328,20 @@ fn filtered(filters: MailFilterConfig) -> Bbs {
 
 #[tokio::test]
 async fn a_message_that_a_filter_rejects_is_rejected() {
-    let bbs = filtered(MailFilterConfig { rej_to: vec!["BANNED".into()], ..Default::default() });
+    let bbs = filtered(MailFilterConfig {
+        reject: urf_config::MailPatterns { to: vec!["BANNED".into()], ..Default::default() },
+        ..Default::default()
+    });
     let sent = bbs.store(Personal, to("BANNED", ""), "Hello", "body").await.unwrap();
     assert_eq!(sent, SendResult::Rejected);
 }
 
 #[tokio::test]
 async fn a_message_that_a_filter_holds_is_held() {
-    let bbs = filtered(MailFilterConfig { hold_to: vec!["SUSPECT".into()], ..Default::default() });
+    let bbs = filtered(MailFilterConfig {
+        hold: urf_config::MailPatterns { to: vec!["SUSPECT".into()], ..Default::default() },
+        ..Default::default()
+    });
     let sent = bbs.store(Personal, to("SUSPECT", ""), "Hello", "body").await.unwrap();
     assert_eq!(sent, SendResult::Held(Some(name("N7LEM/SENT/1"))));
 }

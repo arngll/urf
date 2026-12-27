@@ -479,14 +479,14 @@ fn mail_beacon(beacon: &crate::MailBeaconConfig) -> KdlNode {
 
 fn filters(f: &crate::MailFilterConfig) -> KdlNode {
     let lists = [
-        ("rej_from", &f.rej_from),
-        ("rej_to", &f.rej_to),
-        ("rej_at", &f.rej_at),
-        ("rej_bid", &f.rej_bid),
-        ("hold_from", &f.hold_from),
-        ("hold_to", &f.hold_to),
-        ("hold_at", &f.hold_at),
-        ("hold_bid", &f.hold_bid),
+        ("rej_from", &f.reject.from),
+        ("rej_to", &f.reject.to),
+        ("rej_at", &f.reject.at),
+        ("rej_bid", &f.reject.bid),
+        ("hold_from", &f.hold.from),
+        ("hold_to", &f.hold.to),
+        ("hold_at", &f.hold.at),
+        ("hold_bid", &f.hold.bid),
         ("bad_words", &f.bad_words),
     ];
     let mut c: Vec<KdlNode> =

@@ -828,25 +828,19 @@ impl Default for MailConfig {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MailPatterns {
+    pub from: Vec<String>,
+    pub to: Vec<String>,
+    pub at: Vec<String>,
+    pub bid: Vec<String>,
+}
+
 /// Message rejection and hold filters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MailFilterConfig {
-    /// Reject messages from these senders.
-    pub rej_from: Vec<String>,
-    /// Reject messages to these recipients.
-    pub rej_to: Vec<String>,
-    /// Reject messages at (via) these BBSes.
-    pub rej_at: Vec<String>,
-    /// Reject messages with these BIDs.
-    pub rej_bid: Vec<String>,
-    /// Hold messages from these senders.
-    pub hold_from: Vec<String>,
-    /// Hold messages to these recipients.
-    pub hold_to: Vec<String>,
-    /// Hold messages at (via) these BBSes.
-    pub hold_at: Vec<String>,
-    /// Hold messages with these BIDs.
-    pub hold_bid: Vec<String>,
+    pub reject: MailPatterns,
+    pub hold: MailPatterns,
     /// Bad word list for content filtering.
     pub bad_words: Vec<String>,
     /// Filter WP bulletins.

@@ -1057,7 +1057,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
     let store = stores_at(&id("KZ2X")).messages;
     let mut forwarding = forwarding_to(Vec::new(), id("N7LEM"));
     forwarding.rules.filters = MailFilterConfig {
-        rej_from: vec!["W1AW".into()],
+        reject: urf_config::MailPatterns { from: vec!["W1AW".into()], ..Default::default() },
         fbb_filters: vec![urf_config::FbbFilterConfig {
             action: FilterResult::Reject,
             msg_type: Some(message::Type::Bulletin),

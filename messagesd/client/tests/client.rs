@@ -78,7 +78,10 @@ async fn forwarding_with_nothing_at_the_socket_or_nothing_answering_is_an_error_
 
 #[tokio::test]
 async fn a_message_kept_known_or_refused_by_the_filters_is_settled_and_a_failed_store_is_not() {
-    let filters = MailFilterConfig { rej_to: vec!["BANNED".into()], ..Default::default() };
+    let filters = MailFilterConfig {
+        reject: urf_config::MailPatterns { to: vec!["BANNED".into()], ..Default::default() },
+        ..Default::default()
+    };
     let Served { client, stores } = served_with(MailConfig { filters, ..Default::default() });
     let forward = client.forward(&[]);
     let vk2dot = id("VK2DOT");

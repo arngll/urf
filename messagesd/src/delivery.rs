@@ -7,7 +7,7 @@ use urf_config::{FilterResult, MailConfig, MailFilterConfig};
 use urf_mail::Delivery;
 use urf_mail::message;
 
-use crate::filters::{self, what_to_do};
+use crate::filters;
 use crate::store::{self, message::Handle};
 use crate::sysop::{Address, Hold};
 
@@ -36,6 +36,26 @@ impl Rules {
         Self { filters: mail.filters.clone(), sysop: Address::of(mail, local) }
     }
 
+    pub fn what_to_do(
+        &self,
+        message: &filters::Message<'_>,
+        dst: &message::Destination,
+    ) -> FilterResult {
+        let from = message.from;
+        if !message::is_deliverable(from, dst) {
+            log::info!(
+                "Message from {from} to {dst} refused: a sender or an addressee has a name that \
+                 no area can have"
+            );
+            return FilterResult::Reject;
+        }
+        let said = filters::what_to_do(&self.filters, message);
+        if said == FilterResult::Reject {
+            log::info!("Message from {from} to {dst} rejected by filter");
+        }
+        said
+    }
+
     pub fn accept(
         &self,
         store: &Handle,
@@ -43,21 +63,20 @@ impl Rules {
         also: Option<Hold>,
         now: jiff::Timestamp,
     ) -> Result<Accepted, Rejection> {
-        if !message::is_deliverable(&delivery.from, &delivery.dst) {
-            log::info!(
-                "Message from {} to {} refused: a sender or an addressee has a name that no area \
-                 can have",
-                delivery.from,
-                delivery.dst
-            );
-            return Err(Rejection::Filtered);
-        }
         let text = String::from_utf8_lossy(&delivery.body);
-        let hold = match self.filtered(delivery, &text) {
-            FilterResult::Reject => {
-                log::info!("Message from {} to {} rejected by filter", delivery.from, delivery.dst);
-                return Err(Rejection::Filtered);
-            }
+        let columns = delivery.dst.columns();
+        let message = filters::Message {
+            kind: delivery.msg_type,
+            from: &delivery.from,
+            to: &columns.to,
+            at: &columns.at,
+            bid: delivery.bid.as_ref(),
+            subject: delivery.subject.as_str(),
+            body: &text,
+            length: delivery.body.len(),
+        };
+        let hold = match self.what_to_do(&message, &delivery.dst) {
+            FilterResult::Reject => return Err(Rejection::Filtered),
             FilterResult::Hold => Some(Hold::Filter),
             FilterResult::Accept => also,
         };
@@ -94,22 +113,5 @@ impl Rules {
         let (notice, said) = self.sysop.held(name, &held, why, now);
         store.create_message(notice, &said)?;
         Ok(())
-    }
-
-    fn filtered(&self, delivery: &Delivery, text: &str) -> FilterResult {
-        let columns = delivery.dst.columns();
-        what_to_do(
-            &self.filters,
-            &filters::Message {
-                kind: delivery.msg_type,
-                from: &delivery.from,
-                to: &columns.to,
-                at: &columns.at,
-                bid: delivery.bid.as_ref(),
-                subject: delivery.subject.as_str(),
-                body: text,
-                length: delivery.body.len(),
-            },
-        )
     }
 }

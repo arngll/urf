@@ -121,7 +121,10 @@ async fn someone_elses_personal_message_is_neither_shown_nor_listed() {
 }
 
 async fn with_a_letter_held_for_kz2x() -> Served {
-    let filters = MailFilterConfig { hold_to: vec!["KZ2X".into()], ..Default::default() };
+    let filters = MailFilterConfig {
+        hold: urf_config::MailPatterns { to: vec!["KZ2X".into()], ..Default::default() },
+        ..Default::default()
+    };
     let served = served_with(MailConfig { filters, ..Default::default() });
     let letter = Delivery { dst: testing::station("KZ2X", ""), ..delivery("Lunch", "noon") };
     let submitted = served.client.messages.submit(letter).await.unwrap();

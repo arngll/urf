@@ -31,7 +31,10 @@ const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 0);
 #[test]
 fn a_message_the_filters_refuse_is_not_stored() {
     let store = store();
-    let filters = MailFilterConfig { rej_to: vec!["VK2DOT".into()], ..Default::default() };
+    let filters = MailFilterConfig {
+        reject: urf_config::MailPatterns { to: vec!["VK2DOT".into()], ..Default::default() },
+        ..Default::default()
+    };
     let rules = Rules { filters, sysop: sysop::Address::Mailbox };
     assert!(matches!(rules.accept(&store, &note(b"hi"), None, NOW), Err(Rejection::Filtered)));
     assert_eq!(store.get_header(message::Id(1)).unwrap(), None);

@@ -10,6 +10,7 @@ use urf::station;
 use urf_config::FbbFilterConfig;
 use urf_config::FilterResult;
 use urf_config::MailFilterConfig;
+use urf_config::MailPatterns;
 use urf_mail::message;
 
 #[derive(Debug, Clone, Copy)]
@@ -22,6 +23,15 @@ pub struct Message<'a> {
     pub subject: &'a str,
     pub body: &'a str,
     pub length: usize,
+}
+
+impl Message<'_> {
+    fn matches(&self, patterns: &MailPatterns) -> bool {
+        any(&patterns.from, &self.from.to_string())
+            || any(&patterns.to, self.to)
+            || any(&patterns.at, self.at)
+            || self.bid.is_some_and(|bid| any(&patterns.bid, bid))
+    }
 }
 
 fn matches(rule: &FbbFilterConfig, message: &Message<'_>) -> bool {
@@ -45,20 +55,6 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
 
 fn any(patterns: &[String], text: &str) -> bool {
     patterns.iter().any(|pattern| wildcard_match(pattern, text))
-}
-
-fn rejects(filters: &MailFilterConfig, message: &Message<'_>) -> bool {
-    any(&filters.rej_from, &message.from.to_string())
-        || any(&filters.rej_to, message.to)
-        || any(&filters.rej_at, message.at)
-        || message.bid.is_some_and(|bid| any(&filters.rej_bid, bid))
-}
-
-fn holds(filters: &MailFilterConfig, message: &Message<'_>) -> bool {
-    any(&filters.hold_from, &message.from.to_string())
-        || any(&filters.hold_to, message.to)
-        || any(&filters.hold_at, message.at)
-        || message.bid.is_some_and(|bid| any(&filters.hold_bid, bid))
 }
 
 fn says_a_bad_word(filters: &MailFilterConfig, message: &Message<'_>) -> bool {
@@ -93,10 +89,10 @@ pub fn what_to_do(filters: &MailFilterConfig, message: &Message<'_>) -> FilterRe
     if let Some(said) = by_rule(filters, message) {
         return said;
     }
-    if rejects(filters, message) {
+    if message.matches(&filters.reject) {
         return FilterResult::Reject;
     }
-    if says_a_bad_word(filters, message) || holds(filters, message) {
+    if says_a_bad_word(filters, message) || message.matches(&filters.hold) {
         return FilterResult::Hold;
     }
     FilterResult::Accept
@@ -150,10 +146,10 @@ mod tests {
         {
             let mut config = MailFilterConfig::default();
             match field {
-                "from" => config.rej_from = vec![pattern.into()],
-                "to" => config.rej_to = vec![pattern.into()],
-                "at" => config.rej_at = vec![pattern.into()],
-                _ => config.rej_bid = vec![pattern.into()],
+                "from" => config.reject.from = vec![pattern.into()],
+                "to" => config.reject.to = vec![pattern.into()],
+                "at" => config.reject.at = vec![pattern.into()],
+                _ => config.reject.bid = vec![pattern.into()],
             }
             assert_eq!(what_to_do(&config, &message()), FilterResult::Reject, "{field}");
         }
@@ -186,7 +182,7 @@ mod tests {
         let message = Message { from: &from, ..message() };
         assert_eq!(what_to_do(&MailFilterConfig::default(), &message), FilterResult::Accept);
         let refusing = MailFilterConfig {
-            rej_from: vec!["SMTP:*@example.com".into()],
+            reject: MailPatterns { from: vec!["SMTP:*@example.com".into()], ..Default::default() },
             ..MailFilterConfig::default()
         };
         assert_eq!(what_to_do(&refusing, &message), FilterResult::Reject);
@@ -194,8 +190,10 @@ mod tests {
 
     #[test]
     fn a_message_a_hold_pattern_names_waits_for_the_sysop() {
-        let config =
-            MailFilterConfig { hold_from: vec!["N7LEM".into()], ..MailFilterConfig::default() };
+        let config = MailFilterConfig {
+            hold: MailPatterns { from: vec!["N7LEM".into()], ..Default::default() },
+            ..MailFilterConfig::default()
+        };
         assert_eq!(what_to_do(&config, &message()), FilterResult::Hold);
     }
 
@@ -233,7 +231,7 @@ mod tests {
                 FbbFilterConfig { from: Some("N7LEM".into()), ..rule(FilterResult::Accept, None) },
                 rule(FilterResult::Reject, None),
             ],
-            rej_to: vec!["W1AW".into()],
+            reject: MailPatterns { to: vec!["W1AW".into()], ..Default::default() },
             ..MailFilterConfig::default()
         };
         assert_eq!(
@@ -309,8 +307,8 @@ mod tests {
     #[test]
     fn a_message_with_no_bid_is_not_held_by_a_bid_pattern() {
         let config = MailFilterConfig {
-            rej_bid: vec!["*".into()],
-            hold_bid: vec!["*".into()],
+            reject: MailPatterns { bid: vec!["*".into()], ..Default::default() },
+            hold: MailPatterns { bid: vec!["*".into()], ..Default::default() },
             ..MailFilterConfig::default()
         };
         let without = Message { bid: None, ..message() };

@@ -507,19 +507,26 @@ impl crate::FtpConfig {
     }
 }
 
+fn parse_mail_patterns(
+    doc: &KdlDocument,
+    prefix: &str,
+) -> Result<crate::MailPatterns, ConfigError> {
+    let patterns = |field: &str| kdl_string_list(doc, &format!("{prefix}_{field}"));
+    Ok(crate::MailPatterns {
+        from: patterns("from")?,
+        to: patterns("to")?,
+        at: patterns("at")?,
+        bid: patterns("bid")?,
+    })
+}
+
 fn parse_mail_filter_config(doc: &KdlDocument) -> Result<crate::MailFilterConfig, ConfigError> {
     let mut cfg = crate::MailFilterConfig {
+        reject: parse_mail_patterns(doc, "rej")?,
+        hold: parse_mail_patterns(doc, "hold")?,
         fbb_filters: kdl_collect_singular(doc, "fbb_filter", parse_fbb_filter_config)?,
         ..Default::default()
     };
-    set_string_list!(doc, cfg, rej_from);
-    set_string_list!(doc, cfg, rej_to);
-    set_string_list!(doc, cfg, rej_at);
-    set_string_list!(doc, cfg, rej_bid);
-    set_string_list!(doc, cfg, hold_from);
-    set_string_list!(doc, cfg, hold_to);
-    set_string_list!(doc, cfg, hold_at);
-    set_string_list!(doc, cfg, hold_bid);
     set_string_list!(doc, cfg, bad_words);
     set_bool!(doc, cfg, filter_wp_bulls);
     set_bool!(doc, cfg, dont_check_from_call);

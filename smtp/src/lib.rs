@@ -811,7 +811,7 @@ mod tests {
         use tokio::io::AsyncReadExt;
         let mut config = urf_config::testing::config_with_bbs();
         let mail = config.services.as_mut().and_then(|services| services.bbs.as_mut()).unwrap();
-        mail.filters.rej_to = vec!["VK2DOT".into()];
+        mail.filters.reject.to = vec!["VK2DOT".into()];
         let (ts, _cancel) = testkit::messagesd::spawn_station_with_config(config);
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {

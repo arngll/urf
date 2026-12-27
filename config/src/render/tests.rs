@@ -335,34 +335,24 @@ fn fbb_filter() -> BoxedStrategy<cfg::FbbFilterConfig> {
         .boxed()
 }
 
+fn patterns() -> BoxedStrategy<cfg::MailPatterns> {
+    (texts(), texts(), texts(), texts())
+        .prop_map(|(from, to, at, bid)| cfg::MailPatterns { from, to, at, bid })
+        .boxed()
+}
+
 fn filters() -> BoxedStrategy<cfg::MailFilterConfig> {
     (
-        (texts(), texts(), texts(), texts(), texts(), texts(), texts(), texts(), texts()),
+        (patterns(), patterns(), texts()),
         (any::<bool>(), any::<bool>(), any::<bool>(), vec(fbb_filter(), 0..2)),
     )
         .prop_map(
             |(
-                (
-                    rej_from,
-                    rej_to,
-                    rej_at,
-                    rej_bid,
-                    hold_from,
-                    hold_to,
-                    hold_at,
-                    hold_bid,
-                    bad_words,
-                ),
+                (reject, hold, bad_words),
                 (filter_wp_bulls, dont_check_from_call, refuse_bulls, fbb_filters),
             )| cfg::MailFilterConfig {
-                rej_from,
-                rej_to,
-                rej_at,
-                rej_bid,
-                hold_from,
-                hold_to,
-                hold_at,
-                hold_bid,
+                reject,
+                hold,
                 bad_words,
                 filter_wp_bulls,
                 dont_check_from_call,

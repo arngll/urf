@@ -278,7 +278,7 @@ async fn a_call_the_sysop_asks_for_is_placed_across_the_socket_and_its_outcome_r
 #[tokio::test]
 async fn a_message_submitted_is_kept_held_or_refused_by_the_rules_messagesd_was_given() {
     let filters = MailFilterConfig {
-        rej_to: vec!["BANNED".into()],
+        reject: urf_config::MailPatterns { to: vec!["BANNED".into()], ..Default::default() },
         bad_words: vec!["spam".into()],
         ..Default::default()
     };
