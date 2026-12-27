@@ -618,7 +618,11 @@ async fn mark_each(
     let mut changed = 0;
     for (before, selection) in which.iter().enumerate() {
         let scope = Scope { requester, killed: selection.killed() };
-        match bbs.mail.messages.mark_sequence(name, selection, mark, &scope).await {
+        let marked = async {
+            let which = bbs.settled(selection, &scope).await?;
+            bbs.mail.messages.mark_sequence(name, &which, mark, &scope).await
+        };
+        match marked.await {
             Ok(more) => changed += more,
             Err(e) => {
                 let done = (before > 0).then(|| Value::Text(said(changed).into()));

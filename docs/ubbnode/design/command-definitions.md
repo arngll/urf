@@ -346,7 +346,10 @@ commands that have no line after the numbers, and `MARK` after its name, so `k 1
 [older 30]` all work.  `LIST` returns the messages it showed, as a `Listed`
 selection that prints as the listing.  A command that is given one takes
 the messages in the order they were shown, so `R [LR]` reads the newest
-first.  A message the user sent to a station
+first.  So does a selection that takes its messages from a listing with
+`last`, `and` or a qualifier: `R [LAST 5 [LR]]` reads the last five lines of
+that listing.  `or` and `not` can add messages that the listing did not show,
+and what they select is in the order the messages arrived.  A message the user sent to a station
 has two names, one in its addressee's area and one in the user's sent area.
 A listing of an area shows the message's number there, and one across areas
 its number in the addressee's area, or in the sent area when it went to an

@@ -8,11 +8,12 @@ use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf_forward::fbb::proposal::{self, Proposal};
 use urf_mail::caller::NotProved;
-use urf_mail::message;
+use urf_mail::message::{self, Selection};
 use urf_mail::{Caller, Delivery, octets, prefixed};
 use userd_client::profile;
 
 use super::BbsConfig;
+use crate::command::eval::BoxFuture;
 use crate::mail;
 use crate::session::Proven;
 use crate::session::mode::MailHandles;
@@ -51,13 +52,63 @@ impl Bbs {
     /// listing's messages are the ones it showed.
     pub(super) async fn select(
         &self,
-        which: &message::Selection,
+        which: &Selection,
         requester: Requester,
     ) -> Result<Vec<message::Entry>, Error> {
-        if let message::Selection::Listed(entries) = which {
-            return Ok(entries.clone());
+        let scope = Scope { requester, killed: which.killed() };
+        match self.settled(which, &scope).await? {
+            Selection::Listed(shown) => Ok(shown),
+            which => self.mail.messages.select(&which, &scope).await,
         }
-        self.mail.messages.select(which, &Scope { requester, killed: which.killed() }).await
+    }
+
+    pub(super) fn settled<'a>(
+        &'a self,
+        which: &'a Selection,
+        scope: &'a Scope,
+    ) -> BoxFuture<'a, Result<Selection, Error>> {
+        Box::pin(async move {
+            Ok(match which {
+                Selection::Last(n, of) => match self.settled(of, scope).await? {
+                    Selection::Listed(mut shown) => {
+                        shown.drain(..shown.len().saturating_sub(*n));
+                        Selection::Listed(shown)
+                    }
+                    of => Selection::Last(*n, Box::new(of)),
+                },
+                Selection::Reversed(of) => match self.settled(of, scope).await? {
+                    Selection::Listed(mut shown) => {
+                        shown.reverse();
+                        Selection::Listed(shown)
+                    }
+                    of => Selection::Reversed(Box::new(of)),
+                },
+                Selection::And(a, b) => {
+                    let (a, b) = (self.settled(a, scope).await?, self.settled(b, scope).await?);
+                    self.in_both(a, b, scope).await?
+                }
+                Selection::Or(a, b) => Selection::Or(
+                    Box::new(self.settled(a, scope).await?),
+                    Box::new(self.settled(b, scope).await?),
+                ),
+                Selection::Not(of) => Selection::Not(Box::new(self.settled(of, scope).await?)),
+                leaf => leaf.clone(),
+            })
+        })
+    }
+
+    async fn in_both(&self, a: Selection, b: Selection, scope: &Scope) -> Result<Selection, Error> {
+        let order: Option<Vec<message::Id>> = match (&a, &b) {
+            (Selection::Listed(shown), _) | (_, Selection::Listed(shown)) => {
+                Some(shown.iter().map(|entry| entry.header.id).collect())
+            }
+            _ => None,
+        };
+        let both = Selection::And(Box::new(a), Box::new(b));
+        let Some(order) = order else { return Ok(both) };
+        let mut found = self.mail.messages.select(&both, scope).await?;
+        found.sort_by_cached_key(|entry| order.iter().position(|id| *id == entry.header.id));
+        Ok(Selection::Listed(found))
     }
 
     pub(super) async fn name_of(
