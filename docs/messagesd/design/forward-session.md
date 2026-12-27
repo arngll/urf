@@ -913,6 +913,14 @@ beginning of the token.  After it, octets that run past the length of the
 longest block, with every octet escaped, and hold no FEND are answered
 with an ERR and end the transfer.
 
+So does a block that cannot be read, in whatever phase it comes: one that
+fails its CRC, has a type that is not one, or has fields that do not
+parse or that name octets past the end of the file.  A link that carries
+a file delivers every octet or ends, so a damaged block is not something
+to recover from.  A block that never arrived is another matter.  The FIN
+shows the receiver that the block is missing, and the receiver asks for
+it with a REQ.
+
 The last limit belongs to `urf::kiss::Delimited`, which reads the frames
 of a stream for DIDADIT, for ABTP and for axinetd's TCP channels.
 Whoever makes one gives it the longest frame of its protocol, and a

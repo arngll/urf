@@ -285,21 +285,9 @@ impl DidaditSession {
 
     fn receive_frame(&mut self, phase: Phase, frame_data: &[u8]) -> Phase {
         match Block::decode(frame_data) {
-            Ok(block) => return self.process_block(phase, &block),
-            Err(block::BlockError::CrcMismatch { .. })
-                if let Phase::Transferring(file) = &phase =>
-            {
-                if frame_data.first().and_then(|&b| BlockType::try_from(b).ok())
-                    == Some(BlockType::Fin)
-                {
-                    self.ask_for_missing(file);
-                }
-            }
-            Err(e) => {
-                self.actions.push(Action::Error(format!("block decode error: {e}").into()));
-            }
+            Ok(block) => self.process_block(phase, &block),
+            Err(e) => self.refuse(format!("bad block: {e}")),
         }
-        phase
     }
 
     fn process_block(&mut self, phase: Phase, block: &Block) -> Phase {
@@ -370,12 +358,9 @@ impl DidaditSession {
 
     // -- Transferring --
 
-    fn process_transferring(&mut self, mut file: Incoming, block: &Block) -> Phase {
+    fn process_transferring(&mut self, file: Incoming, block: &Block) -> Phase {
         match block.block_type {
-            BlockType::Data => {
-                self.receive_data(&mut file, &block.payload);
-                Phase::Transferring(file)
-            }
+            BlockType::Data => self.receive_data(file, &block.payload),
             // Sender says all data sent. Check completeness.
             BlockType::Fin if file.hashed() == file.info.file_size => self.finish(file),
             BlockType::Fin => {
@@ -386,13 +371,10 @@ impl DidaditSession {
         }
     }
 
-    fn receive_data(&mut self, file: &mut Incoming, payload: &[u8]) {
+    fn receive_data(&mut self, mut file: Incoming, payload: &[u8]) -> Phase {
         let (offset, data) = match block::decode_data(payload) {
             Ok(result) => result,
-            Err(e) => {
-                self.actions.push(Action::Error(format!("bad DATA block: {e}").into()));
-                return;
-            }
+            Err(e) => return self.refuse_malformed("DATA", &e),
         };
         let announced = file.info.file_size;
         let Some(end) = reach(offset, data.len(), announced) else {
@@ -400,10 +382,10 @@ impl DidaditSession {
                 "DATA at {offset} for {} bytes is past the {announced} bytes announced",
                 data.len()
             );
-            self.actions.push(Action::Error(why.into()));
-            return;
+            return self.refuse(why);
         };
         file.accept(offset, end, &data);
+        Phase::Transferring(file)
     }
 
     fn finish(&mut self, file: Incoming) -> Phase {
@@ -426,8 +408,9 @@ impl DidaditSession {
             }
             BlockType::Req => {
                 // Retransmit requested blocks.
-                let Ok(entries) = block::decode_req(&block.payload) else {
-                    return Phase::AwaitFinAck(file);
+                let entries = match block::decode_req(&block.payload) {
+                    Ok(entries) => entries,
+                    Err(e) => return self.refuse_malformed("REQ", &e),
                 };
                 let announced = file.info.file_size;
                 for &(offset, length) in &entries {
@@ -459,9 +442,7 @@ impl DidaditSession {
     }
 
     fn refuse_malformed(&mut self, what: &str, e: &block::BlockError) -> Phase {
-        self.send_block(&block::encode_err(&format!("bad {what}: {e}")));
-        self.actions.push(Action::Error(format!("bad {what} block: {e}").into()));
-        Phase::Failed
+        self.refuse(format!("bad {what} block: {e}"))
     }
 
     fn refuse(&mut self, why: String) -> Phase {
