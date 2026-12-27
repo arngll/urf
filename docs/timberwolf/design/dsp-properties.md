@@ -55,13 +55,6 @@ leaves their state exactly zero.  Each is therefore exactly time
 invariant: the response to a delayed input is the delayed response, bit
 for bit.
 
-**Biquad bandpass** (centers from 300 Hz to 0.4 of the sample rate, Q
-0.5 to 5, at 9600, 22050, 44100 and 48000 Hz).  The coefficients are
-those of the RBJ cookbook bandpass with 0 dB peak gain, within 1e-6.
-Their response is exactly zero at DC and at Nyquist, and is 1 within
-1e-5 at the center.  Over 1024 samples the output matches the f64 direct
-form I filter within 1e-5, and superposition holds within 1e-5.
-
 **Pre-emphasis** (8 to 96 kHz). The impulse response is 1, then -α,
 then zeros, with α = e^(-2π·300/fs) within 1e-7. Each output is
 x[n] - α·x[n-1] within 1e-7 + 2u·(|x[n]| + |x[n-1]|), and
@@ -81,12 +74,12 @@ geometrically: after n samples it is A + (target - A)·(1 - c)^n, where c
 is the attack or release rate.  Each output is x·target/envelope within
 a relative 1e-4.
 
-**Envelope detector and discriminator.**  The envelope stays between
-zero and the largest input magnitude so far.  If the magnitude is a
-constant A, the envelope approaches it as A·(1 - (1 - attack)^n), within
-a relative 1e-4.  The envelope is monotone in its input.  As a result,
-if the mark is at least as strong as the space at every sample, the
-discriminator never decides space.
+**Envelope follower** (`filter::Envelope`, from rest, with equal attack
+and release).  The envelope stays between zero and the largest input
+magnitude so far.  If the magnitude is a constant A, the envelope
+approaches it as A·(1 - (1 - attack)^n), within a relative 1e-4.  The
+envelope is monotone in its input: if one input is at least as strong as
+another at every sample, its envelope is never the lower one.
 
 **Polyphase interpolator** (factor 2 to 5, 12 to 96 taps).  The output
 is the input with factor - 1 zeros inserted after each sample, filtered

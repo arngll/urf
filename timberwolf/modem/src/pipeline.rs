@@ -4,12 +4,10 @@
 //! Each unique path through the DAG produces a raw symbol stream.
 //! NRZI decoding and frame-level dedup are the caller's responsibility.
 
-use crate::afsk::bandpass::BiquadBandpass;
 use crate::afsk::correlator::{Correlator, Detector, Powers};
 use crate::afsk::decimate::Decimator;
-use crate::afsk::discriminator;
 use crate::afsk::emphasis::PreEmphasis;
-use crate::afsk::{BAUD_RATE, Decimation, LOWPASS_CUTOFF, MARK_FREQ, SPACE_FREQ, lowpass_taps};
+use crate::afsk::{BAUD_RATE, Decimation, LOWPASS_CUTOFF, lowpass_taps};
 use crate::clock_recovery::ClockRecovery;
 use crate::dc_block::{Agc, DcBlocker};
 use crate::filter::{self, Fir, Window};
@@ -32,14 +30,9 @@ pub struct CorrSpec {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DiscSpec {
-    pub discriminator: Discriminator,
+    pub detector: Detector,
+    pub space_gain: f32,
     pub lowpass: bool,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Discriminator {
-    Correlator { detector: Detector, space_gain: f32 },
-    Envelope { q: f32 },
 }
 
 /// Timing recovery configuration.
@@ -143,7 +136,7 @@ pub fn afsk_single_path(sample_rate: f32) -> PathSpec {
 }
 
 fn disc(detector: Detector, space_gain: f32, lowpass: bool) -> DiscSpec {
-    DiscSpec { discriminator: Discriminator::Correlator { detector, space_gain }, lowpass }
+    DiscSpec { detector, space_gain, lowpass }
 }
 
 fn timing(phase_correction: f32, interpolate: bool) -> TimingSpec {
@@ -193,21 +186,10 @@ struct CorrGroup {
 }
 
 struct DiscGroup {
-    front: Front,
+    detector: Detector,
+    space_gain: f32,
     lowpass: Option<Fir>,
     leaves: Vec<Leaf>,
-}
-
-enum Front {
-    Correlator {
-        detector: Detector,
-        space_gain: f32,
-    },
-    Envelope {
-        mark: BiquadBandpass,
-        space: BiquadBandpass,
-        envelopes: discriminator::Discriminator,
-    },
 }
 
 struct Leaf {
@@ -283,7 +265,7 @@ impl CorrGroup {
     fn process(&mut self, sample: f32, bits: &mut [Vec<bool>]) {
         let powers = self.correlator.powers(sample);
         for disc in &mut self.discs {
-            disc.process(sample, powers, bits);
+            disc.process(powers, bits);
         }
     }
 }
@@ -291,16 +273,8 @@ impl CorrGroup {
 impl DiscGroup {
     fn new(spec: &DiscSpec, leaves: &[(TimingSpec, usize)], rate: f32) -> Self {
         DiscGroup {
-            front: match spec.discriminator {
-                Discriminator::Correlator { detector, space_gain } => {
-                    Front::Correlator { detector, space_gain }
-                }
-                Discriminator::Envelope { q } => Front::Envelope {
-                    mark: BiquadBandpass::new(MARK_FREQ, q, rate),
-                    space: BiquadBandpass::new(SPACE_FREQ, q, rate),
-                    envelopes: discriminator::Discriminator::new(rate),
-                },
-            },
+            detector: spec.detector,
+            space_gain: spec.space_gain,
             lowpass: spec.lowpass.then(|| {
                 Fir::new(&filter::lowpass(
                     lowpass_taps(rate),
@@ -323,15 +297,8 @@ impl DiscGroup {
         }
     }
 
-    fn process(&mut self, sample: f32, powers: Powers, bits: &mut [Vec<bool>]) {
-        let discriminated = match &mut self.front {
-            Front::Correlator { detector, space_gain } => {
-                detector.discriminate(powers, *space_gain)
-            }
-            Front::Envelope { mark, space, envelopes } => {
-                envelopes.decide(mark.process(sample), space.process(sample))
-            }
-        };
+    fn process(&mut self, powers: Powers, bits: &mut [Vec<bool>]) {
+        let discriminated = self.detector.discriminate(powers, self.space_gain);
         let disc = match &mut self.lowpass {
             Some(lowpass) => lowpass.process(discriminated),
             None => discriminated,

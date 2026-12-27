@@ -12,10 +12,8 @@
 //! The modulator (TX) pipeline is:
 //! data bits → NRZI encode → continuous-phase sine synthesis → audio samples.
 
-pub(crate) mod bandpass;
 pub mod correlator;
 pub(crate) mod decimate;
-pub(crate) mod discriminator;
 pub(crate) mod emphasis;
 pub mod tx;
 

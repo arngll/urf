@@ -24,7 +24,7 @@ use twmodem::afsk::correlator::Detector;
 use twmodem::channel::Samples;
 use twmodem::channel::receive::{Receiver, Receptions};
 use twmodem::iq::Iq;
-use twmodem::pipeline::{CondSpec, CorrSpec, DiscSpec, Discriminator, PathSpec, TimingSpec};
+use twmodem::pipeline::{CondSpec, CorrSpec, DiscSpec, PathSpec, TimingSpec};
 
 use crate::card::{Card, Read};
 use crate::clock::Clock;
@@ -47,13 +47,7 @@ fn afsk_paths_to_specs(paths: &[config::AfskPathConfig], sample_rate: f32) -> Ve
                 mark_hz: 1200,
                 space_hz: 2200,
             },
-            disc: DiscSpec {
-                discriminator: Discriminator::Correlator {
-                    detector: Detector::Power,
-                    space_gain: 1.0,
-                },
-                lowpass: false,
-            },
+            disc: DiscSpec { detector: Detector::Power, space_gain: 1.0, lowpass: false },
             timing: TimingSpec { phase_correction: p.phase_correction, interpolate: false },
         })
         .collect()
