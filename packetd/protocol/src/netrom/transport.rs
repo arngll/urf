@@ -517,6 +517,12 @@ impl Circuit {
         }
     }
 
+    fn acknowledged_by_another(&self, header: &TransportHeader) -> bool {
+        header.opcode() == Opcode::ConnectAck
+            && !header.is_connection_refused()
+            && self.remote().is_some_and(|remote| remote != acknowledging(header))
+    }
+
     fn is_asked_again(&self, dialled: station::Id, user: station::Id) -> bool {
         self.local_node == dialled && self.may_ask_again == Some(user)
     }
@@ -840,7 +846,7 @@ impl Circuit {
         self.window = window;
         self.unacked = sending(window);
         self.reseq = receiving(window);
-        let remote = CircuitId::new(header.tx_seq(), header.rx_seq());
+        let remote = acknowledging(header);
         self.state = State::Connected { remote };
         effects.tell(Indication::Connected { window });
         self.stir(effects);
@@ -1267,15 +1273,16 @@ fn reset(pair: CircuitId) -> TransportHeader {
     TransportHeader::new(pair.index, pair.id, pair.index, pair.id, Opcode::Reset)
 }
 
+fn acknowledging(header: &TransportHeader) -> CircuitId {
+    CircuitId::new(header.tx_seq(), header.rx_seq())
+}
+
 fn stray(named: CircuitId, header: &TransportHeader) -> Option<TransportHeader> {
     match header.opcode() {
-        Opcode::ConnectAck if !header.is_connection_refused() => Some(TransportHeader::new(
-            header.tx_seq(),
-            header.rx_seq(),
-            0,
-            0,
-            Opcode::DisconnectRequest,
-        )),
+        Opcode::ConnectAck if !header.is_connection_refused() => {
+            let far = acknowledging(header);
+            Some(TransportHeader::new(far.index, far.id, 0, 0, Opcode::DisconnectRequest))
+        }
         Opcode::DisconnectAck => None,
         _ => Some(reset(named)),
     }
@@ -1374,7 +1381,7 @@ impl Circuits {
             }
             _ => named,
         };
-        self.drive_from(origin, header.opcode(), local, |c| c.on_frame(now, header, info))
+        self.drive_from(origin, header, local, |c| c.on_frame(now, header, info))
             .unwrap_or_else(|| Demuxed::Unknown { named, answer: stray(named, header) })
     }
 
@@ -1449,11 +1456,12 @@ impl Circuits {
     fn drive_from(
         &mut self,
         origin: station::Id,
-        opcode: Opcode,
+        header: &TransportHeader,
         local: CircuitId,
         act: impl FnOnce(&mut Circuit) -> Effects,
     ) -> Option<Demuxed> {
-        if !self.circuits.get_mut(&local)?.far.hears(origin, opcode) {
+        let circuit = self.circuits.get_mut(&local)?;
+        if circuit.acknowledged_by_another(header) || !circuit.far.hears(origin, header.opcode()) {
             return None;
         }
         self.driven(local, act)

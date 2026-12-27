@@ -2734,7 +2734,12 @@ hears it (urf-knn.68.497).
   circuit up on Linux, which ignores resets unless told otherwise, and
   on JNOS2, which has none (urf-1nm.6.6).  The disconnect
   acknowledgment that comes back names no circuit either, and is not
-  answered.  Any other frame naming no circuit
+  answered.  A connect acknowledgment that names a circuit here, but comes
+  from another circuit than the one ours is connected to, is answered the
+  same way.  It comes when the far end has taken a late copy of our request
+  as a new call, which ended the circuit it had for us; its disconnect
+  acknowledgment then ends ours (urf-knn.68.521).  Any other frame naming no
+  circuit
   here, but a reset or a connect request, is answered with a
   reset naming its pair in the index and id bytes and, as LinBPQ has
   it, the sequence bytes; a reset from a circuit's far node naming

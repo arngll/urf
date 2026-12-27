@@ -1096,8 +1096,7 @@ fn a_circuit_a_late_copy_of_our_request_made_is_ended_when_it_acknowledges_the_r
     };
     let accepted = called.drive(first, Circuit::accept).unwrap();
     let _ = at_the_caller(&mut calling, &accepted.transmit[0]);
-    let Demuxed::On { circuit, effects, .. } =
-        at_the_caller(&mut calling, &accepted.transmit[0])
+    let Demuxed::On { circuit, effects, .. } = at_the_caller(&mut calling, &accepted.transmit[0])
     else {
         panic!("our circuit");
     };
@@ -1105,8 +1104,7 @@ fn a_circuit_a_late_copy_of_our_request_made_is_ended_when_it_acknowledges_the_r
 
     let writes = calling.drive(ours, |c| c.send(t0(), Bytes::from_static(b"73"))).unwrap();
     let _ = at_the_called(&mut called, &writes.transmit[0]);
-    let Demuxed::AskedAnew { circuit: second, .. } =
-        at_the_called(&mut called, &asks.transmit[0])
+    let Demuxed::AskedAnew { circuit: second, .. } = at_the_called(&mut called, &asks.transmit[0])
     else {
         panic!("the copy of the request makes a circuit");
     };
