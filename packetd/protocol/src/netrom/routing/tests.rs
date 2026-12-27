@@ -1530,6 +1530,17 @@ fn a_neighbor_told_of_a_route_is_told_it_has_gone_once_it_is_past_the_neighbors_
 }
 
 #[test]
+fn a_route_we_may_use_is_not_told_to_a_neighbor_whose_limit_is_a_hop_short_of_it() {
+    let mut t = table();
+    let (from, to) = (via("K1A", 1), via("W1AW", 1));
+    interlinked(&mut t, from, peer(10));
+    t.measured(to, peer(10), PORT);
+    t.heard_rif(from, &rif(vec![rip("K1A", 4, 1), rip("K2B", 3, 1)]));
+    assert_eq!(inp3(&t, "K1A"), [(from, 4, 11)]);
+    assert_eq!(tells(&mut t, to, News::Better), [(id("K2B"), 4, 11), (id("NJ7P"), 1, 1)]);
+}
+
+#[test]
 fn the_next_inp3_route_is_the_way_there_as_soon_as_the_best_is_lost() {
     let mut t = table();
     let (a, b) = (via("N0X", 1), via("N1X", 1));
@@ -2169,6 +2180,10 @@ mod theorems {
         }
     }
 
+    fn within_limits((_, best): &(station::Id, &Inp3Route<u8>)) -> bool {
+        hops_and_ticks(best.metric.a_hop_further()).0 <= 4
+    }
+
     #[derive(Default)]
     struct Listener(BTreeMap<station::Id, (Duration, BTreeSet<Alias>)>);
 
@@ -2215,7 +2230,7 @@ mod theorems {
                 t.applications.keys().map(|(address, _)| *address).chain([id("NJ7P")]).collect();
             let learned = t.destinations().filter(|d| !ours.contains(&d.id));
             let learned: BTreeMap<_, _> =
-                learned.filter_map(|d| Some((d.id, d.best_inp3()?))).collect();
+                learned.filter_map(|d| Some((d.id, d.best_inp3()?))).filter(within_limits).collect();
             let expected: BTreeSet<_> = learned.keys().copied().chain(ours).collect();
             prop_assert_eq!(listener.0.keys().copied().collect::<BTreeSet<_>>(), expected);
             for (node, route) in learned {
