@@ -531,10 +531,16 @@ waiting up to `HANGUP_WAIT` for the partner to close if `end` is
 The `Ledger` has the messages that the partner has answered for and
 `messagesd` has not yet confirmed.  The runner enters every receipt in it
 as soon as it has read the partner's line, before it sends or asks
-anything, and a message leaves it when `messagesd` has answered.  Closing
-the `Ledger` first asks again for the confirmations that are missing, and
-then reports how the session ended.  `rfmsgsfwd` closes it in the same way
-when the call fails and when it is told to stop
+anything.  It then asks `messagesd` once to confirm each message that is in
+the `Ledger`.  Those that `messagesd` confirms leave it.  One that it does
+not, because its store failed or it did not answer, is logged and stays
+until the next receipt or the end of the session, and does not keep the
+others from being confirmed.  Closing the `Ledger` asks a last time for the
+confirmations that are missing, and then reports how the session ended,
+even if some are missing still.  How the session went is a fact about the
+partner, and the history from which `autofwd` chooses partners needs it
+whether or not a message has left our queue.  `rfmsgsfwd` closes it in the
+same way when the call fails and when it is told to stop
 ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)), so a receipt is not
 lost because the session ended while `messagesd` was being asked.
 Confirming a message a second time changes nothing.

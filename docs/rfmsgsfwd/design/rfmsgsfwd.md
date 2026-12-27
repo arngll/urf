@@ -115,12 +115,12 @@ is given up.
 After it has asked packetd to disconnect, and before it waits for the
 circuit to close, the program tells `messagesd` of every message whose
 receipt it has from the partner and which `messagesd` has not yet
-confirmed, and then that the forward failed.  If `messagesd` answers, the
-program exits with status 0.  It waits two seconds at most
-(`TELL_WITHIN` in `rfmsgsfwd/src/lib.rs`), because `messagesd` may have
-been killed, and because a `messagesd` that is ending the program kills it
-after five.  If `messagesd` refuses the requests, as it does once it has
-been quiesced, or does not answer in that time, the program exits with
+confirmed, and then that the forward failed.  If `messagesd` has confirmed
+every message and recorded the forward, the program exits with status 0.
+It waits two seconds at most (`TELL_WITHIN` in `rfmsgsfwd/src/lib.rs`),
+because `messagesd` may have been killed, and because a `messagesd` that is ending the program kills it
+after five.  If `messagesd` refuses any of the requests, as it does once it
+has been quiesced, or does not answer in that time, the program exits with
 status 1.
 
 ## How the outcome reaches `messagesd`
@@ -135,9 +135,13 @@ The program exits with status 0 when it has carried the forward to its end
 and reported it.  That includes a partner that did not answer, which is an
 outcome like any other.  Any other end means that `messagesd` may not have
 heard how the forward went: the program could not read what it was given,
-could not reach `messagesd`, was told to stop and got no answer from
-`messagesd`, was killed, or never started.  `messagesd` then looks at what is still queued for the partner
-and records a failed session for it.  If nothing is queued there is nothing to record.
+could not reach `messagesd`, was told to stop and could not tell
+`messagesd` everything, was killed, or never started.  `messagesd` then
+looks at what is still queued for the partner and records a failed session
+for it.  If nothing is queued there is nothing to record.  A program that
+is ended at the six-hour bound below, and that reported the end of its
+forward but could not have every message confirmed, is counted as two
+failed sessions.
 
 The messages need no repair in any of these cases.  They leave the queue
 only when the partner has taken them, so a program that dies leaves them

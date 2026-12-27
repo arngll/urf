@@ -35,7 +35,7 @@ pub enum Error {
     Queue(#[from] messagesd_client::Error),
     #[error("the connect script calls {call:?}: {why}")]
     FirstCall { call: String, why: station::Error },
-    #[error("stopped before the forward was over, and messagesd could not be told")]
+    #[error("stopped before the forward was over, and messagesd could not be told everything")]
     Stopped,
 }
 
