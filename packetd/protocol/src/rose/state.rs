@@ -78,6 +78,9 @@ bitflags::bitflags! {
     }
 }
 
+const HANGING_UP: ClearRequest =
+    ClearRequest { cause: Cause::DteOriginated, diagnostic: 0, failed: None };
+
 const GOODBYE_WAIT: Duration = Duration::from_secs(180);
 
 const PACLEN: NonZeroUsize = NonZeroUsize::new(253).unwrap();
@@ -262,18 +265,15 @@ pub enum Indication {
     Closed(Closed),
 }
 
-#[derive(Debug)]
-enum Interrupts {
-    NoneOut,
-    Out { waiting: VecDeque<InterruptData> },
+#[derive(Debug, Default)]
+struct Interrupts {
+    out: bool,
+    waiting: VecDeque<InterruptData>,
 }
 
 impl Interrupts {
     fn unconfirmed(&self) -> usize {
-        match self {
-            Self::NoneOut => 0,
-            Self::Out { waiting } => 1 + waiting.len(),
-        }
+        usize::from(self.out) + self.waiting.len()
     }
 }
 
@@ -351,6 +351,31 @@ impl CallRequest {
             facilities_and_user_data: [&facilities.encode()[..], user_data].concat().into(),
         }
     }
+
+    pub fn passed_on(called: Address, calling: Address, facilities_and_user_data: Bytes) -> Self {
+        Self { called, calling, facilities_and_user_data }
+    }
+
+    pub fn called(&self) -> Address {
+        self.called
+    }
+
+    pub fn calling(&self) -> Address {
+        self.calling
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClearRequest {
+    pub cause: Cause,
+    pub diagnostic: u8,
+    pub failed: Option<Failed>,
+}
+
+impl ClearRequest {
+    fn facilities(&self) -> Bytes {
+        self.failed.map(|at| at.encode().into()).unwrap_or_default()
+    }
 }
 
 impl From<CallRequest> for PacketBody {
@@ -423,7 +448,7 @@ pub struct Call {
     sent_again: u64,
     /// The session has said goodbye and the CLEAR REQUEST is waiting
     /// on what it wrote; see `goodbye`.
-    goodbye: Option<(Cause, u8)>,
+    goodbye: Option<ClearRequest>,
     /// How the call ends once the far end answers our CLEAR REQUEST:
     /// `Local`, `Timeout` when T1, T2 or `GOODBYE_WAIT` running out
     /// sent it, or `Idle` when the idle timer did.
@@ -468,7 +493,7 @@ impl Call {
     pub fn refused(lci: Lci, cause: Cause, diagnostic: u8, params: Params) -> (Self, Effects) {
         let mut call = Self::incoming(lci, params);
         let mut out = Effects::default();
-        call.request_clear(cause, diagnostic, call.failed_here(), &mut out);
+        call.request_clear(call.failed_here(cause, diagnostic), &mut out);
         (call, out)
     }
 
@@ -493,7 +518,7 @@ impl Call {
             own_busy: false,
             kept_without_room: None,
             outbox: Outbox::default(),
-            interrupts: Interrupts::NoneOut,
+            interrupts: Interrupts::default(),
             interrupt_in: InterruptIn::NoneIn,
             again: VecDeque::new(),
             sent_again: 0,
@@ -598,16 +623,20 @@ impl Call {
     /// A call refused while the goodbye waits tells the session so, and
     /// nothing it wrote was delivered.
     pub fn goodbye(&mut self, cause: Cause, diagnostic: u8) -> Effects {
+        self.goodbye_with(ClearRequest { cause, diagnostic, failed: None })
+    }
+
+    pub fn goodbye_with(&mut self, clear: ClearRequest) -> Effects {
         if !matches!(
             self.state,
             State::AwaitingCallAccepted | State::DataTransfer | State::AwaitingResetConfirmation
         ) || self.owed() == 0
         {
-            return self.clear(cause, diagnostic);
+            return self.clear_with(clear);
         }
         let mut out = Effects::default();
         if self.goodbye.is_none() {
-            self.goodbye = Some((cause, diagnostic));
+            self.goodbye = Some(clear);
             out.timers.goodbye = self.goodbye_start();
         }
         out
@@ -625,43 +654,48 @@ impl Call {
     /// Refuse a deferred call, or clear one, for `cause`: CLEAR
     /// REQUEST goes, T3 runs, and what is queued is dropped.
     pub fn clear(&mut self, cause: Cause, diagnostic: u8) -> Effects {
+        self.clear_with(ClearRequest { cause, diagnostic, failed: None })
+    }
+
+    pub fn clear_with(&mut self, clear: ClearRequest) -> Effects {
         let mut out = Effects::default();
-        self.clear_now(cause, diagnostic, Closed::Local { cause, diagnostic }, &mut out);
+        self.clear_as_asked(clear, &mut out);
         out
     }
 
-    fn clear_now(&mut self, cause: Cause, diagnostic: u8, clearing: Closed, out: &mut Effects) {
+    fn clear_as_asked(&mut self, clear: ClearRequest, out: &mut Effects) {
+        let ClearRequest { cause, diagnostic, .. } = clear;
+        self.clear_now(clear, Closed::Local { cause, diagnostic }, out);
+    }
+
+    fn clear_now(&mut self, clear: ClearRequest, clearing: Closed, out: &mut Effects) {
         match self.state {
             State::Ready | State::AwaitingClearConfirmation => return,
             _ => {}
         }
         self.clearing = Some(clearing);
-        self.request_clear(cause, diagnostic, Bytes::new(), out);
+        self.request_clear(clear, out);
     }
 
     fn clear_for_error(&mut self, diagnostic: u8, out: &mut Effects) {
-        let mut facilities = Bytes::new();
+        let mut clear = ClearRequest { cause: Cause::LocalProcedure, diagnostic, failed: None };
         if self.state != State::Ready {
             out.tell(Indication::Closed(Closed::Fault { diagnostic }));
-            facilities = self.failed_here();
+            clear = self.failed_here(clear.cause, diagnostic);
         }
         self.clearing = None;
-        self.request_clear(Cause::LocalProcedure, diagnostic, facilities, out);
+        self.request_clear(clear, out);
     }
 
-    fn failed_here(&self) -> Bytes {
-        self.params.cleared_at.map(|at| at.encode().into()).unwrap_or_default()
+    fn failed_here(&self, cause: Cause, diagnostic: u8) -> ClearRequest {
+        ClearRequest { cause, diagnostic, failed: self.params.cleared_at }
     }
 
-    fn request_clear(
-        &mut self,
-        cause: Cause,
-        diagnostic: u8,
-        facilities: Bytes,
-        out: &mut Effects,
-    ) {
+    fn request_clear(&mut self, clear: ClearRequest, out: &mut Effects) {
         self.clear_queues(out);
         self.state = State::AwaitingClearConfirmation;
+        let ClearRequest { cause, diagnostic, .. } = clear;
+        let facilities = clear.facilities();
         out.transmit.push(self.packet(PacketBody::ClearRequest { cause, diagnostic, facilities }));
         out.timers.timer = Some(TimerChange::Start(self.params.t3));
         out.timers.idle = Some(TimerChange::Stop);
@@ -695,22 +729,44 @@ impl Call {
         if self.state != State::DataTransfer || self.goodbye.is_some() {
             return Err(InterruptRefused::NotReady);
         }
-        let mut out = Effects::default();
-        match &mut self.interrupts {
-            Interrupts::NoneOut => self.send_interrupt(data, VecDeque::new(), &mut out),
-            Interrupts::Out { waiting } => waiting.push_back(data),
-        }
-        Ok(out)
+        Ok(self.pass_interrupt(data))
     }
 
-    fn send_interrupt(
-        &mut self,
-        data: InterruptData,
-        waiting: VecDeque<InterruptData>,
-        out: &mut Effects,
-    ) {
-        self.interrupts = Interrupts::Out { waiting };
-        out.transmit.push(self.packet(PacketBody::Interrupt { data }));
+    pub fn pass_interrupt(&mut self, data: InterruptData) -> Effects {
+        let mut out = Effects::default();
+        if matches!(self.state, State::DataTransfer | State::AwaitingResetConfirmation)
+            && self.goodbye.is_none()
+        {
+            self.interrupts.waiting.push_back(data);
+            self.send_next_interrupt(&mut out);
+        }
+        out
+    }
+
+    fn send_next_interrupt(&mut self, out: &mut Effects) {
+        if self.state == State::DataTransfer
+            && !self.interrupts.out
+            && let Some(data) = self.interrupts.waiting.pop_front()
+        {
+            self.interrupts.out = true;
+            out.transmit.push(self.packet(PacketBody::Interrupt { data }));
+        }
+    }
+
+    pub fn discard_unsent(&mut self) {
+        if !self.params.has(Workarounds::RESEND_AFTER_RESET) {
+            self.outbox = Outbox::default();
+            self.interrupts.waiting.clear();
+        }
+    }
+
+    pub fn reset_with_partner(&mut self, cause: ResetCause, diagnostic: u8) -> Effects {
+        let mut out = Effects::default();
+        self.discard_unsent();
+        if self.state == State::DataTransfer {
+            self.reset(cause, diagnostic, &mut out);
+        }
+        out
     }
 
     pub fn on_unreadable(&mut self, unreadable: Unreadable) -> Effects {
@@ -830,11 +886,12 @@ impl Call {
     }
 
     fn after_packet(&mut self, out: &mut Effects) {
+        self.send_next_interrupt(out);
         self.kick(out);
-        if let Some((cause, diagnostic)) = self.goodbye
+        if let Some(clear) = self.goodbye
             && self.owed() == 0
         {
-            self.clear_now(cause, diagnostic, Closed::Local { cause, diagnostic }, out);
+            self.clear_as_asked(clear, out);
         }
     }
 
@@ -907,17 +964,11 @@ impl Call {
     }
 
     fn on_interrupt_confirmation(&mut self, out: &mut Effects) {
-        match std::mem::replace(&mut self.interrupts, Interrupts::NoneOut) {
-            Interrupts::NoneOut => {
-                self.reset_for_error(UNAUTHORIZED_INTERRUPT_CONFIRMATION, out);
-            }
-            Interrupts::Out { mut waiting } => {
-                out.tell(Indication::InterruptConfirmed);
-                out.timers.goodbye = self.goodbye_start();
-                if let Some(next) = waiting.pop_front() {
-                    self.send_interrupt(next, waiting, out);
-                }
-            }
+        if std::mem::take(&mut self.interrupts.out) {
+            out.tell(Indication::InterruptConfirmed);
+            out.timers.goodbye = self.goodbye_start();
+        } else {
+            self.reset_for_error(UNAUTHORIZED_INTERRUPT_CONFIRMATION, out);
         }
     }
 
@@ -998,7 +1049,7 @@ impl Call {
     fn hand_over(&mut self, what: Indication, out: &mut Effects) -> bool {
         if self.kept_without_room == Some(KEPT_WITHOUT_ROOM) {
             let cause = Cause::NetworkCongestion;
-            self.clear_now(cause, 0, Closed::Local { cause, diagnostic: 0 }, out);
+            self.clear_as_asked(ClearRequest { cause, diagnostic: 0, failed: None }, out);
             return false;
         }
         self.kept_without_room = self.kept_without_room.map(|kept| kept + 1);
@@ -1015,7 +1066,7 @@ impl Call {
             State::AwaitingCallAccepted | State::AwaitingResetConfirmation => {
                 // The far end answering this clear does not make it
                 // ours: the call timed out, and the session is told so.
-                self.clear_now(Cause::DteOriginated, 0, Closed::Timeout, &mut out);
+                self.clear_now(HANGING_UP, Closed::Timeout, &mut out);
             }
             State::AwaitingClearConfirmation => self.end(&mut out, self.clearing),
             State::DataTransfer => {
@@ -1032,14 +1083,14 @@ impl Call {
     /// The idle timer ran out: the call is cleared.
     pub fn idle_expired(&mut self) -> Effects {
         let mut out = Effects::default();
-        self.clear_now(Cause::DteOriginated, 0, Closed::Idle, &mut out);
+        self.clear_now(HANGING_UP, Closed::Idle, &mut out);
         out
     }
 
     pub fn goodbye_expired(&mut self) -> Effects {
         let mut out = Effects::default();
-        if let Some((cause, diagnostic)) = self.goodbye {
-            self.clear_now(cause, diagnostic, Closed::Timeout, &mut out);
+        if let Some(clear) = self.goodbye {
+            self.clear_now(clear, Closed::Timeout, &mut out);
         }
         out
     }
@@ -1138,7 +1189,6 @@ impl Call {
 
     /// The reset is confirmed either way: back to Data Transfer.
     fn reset_done(&mut self, out: &mut Effects) {
-        self.zero();
         self.state = State::DataTransfer;
         out.timers.timer = Some(TimerChange::Stop);
         out.timers.idle = self.idle_start();
@@ -1160,7 +1210,7 @@ impl Call {
     fn clear_queues(&mut self, out: &mut Effects) {
         self.outbox = Outbox::default();
         self.again.clear();
-        self.interrupts = Interrupts::NoneOut;
+        self.interrupts = Interrupts::default();
         self.interrupt_in = InterruptIn::NoneIn;
         self.window.restart();
         self.crossed = None;
@@ -1170,7 +1220,7 @@ impl Call {
     }
 
     fn zero(&mut self) {
-        self.interrupts = Interrupts::NoneOut;
+        self.interrupts = Interrupts::default();
         self.interrupt_in = InterruptIn::NoneIn;
         self.rejects = 0;
         self.window.restart();
