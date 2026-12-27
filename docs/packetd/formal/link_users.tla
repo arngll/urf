@@ -1,0 +1,272 @@
+\* SPDX-License-Identifier: ISC
+---- MODULE link_users ----
+\* The users of one AX.25 link: how each joins it, writes on it, and leaves
+\* it, and what a link that starts over does to each of them.
+\*
+\* Matches packetd/src/link_thread.rs (serve, close_if_sent,
+\* give_up_on_the_leaving, drop_user, disconnect_if_sent, link_came_up) and
+\* its queue of writes (Queued).  end_cause.tla has the cause that each user
+\* is told, and ax25_connected.tla the frames beneath.
+\*
+\* A user has one place on the link: that of the text circuit, that of a
+\* circuit under a PID, or that of a network layer.  One user after another
+\* may have the same place.  The link stays up while any place is taken.
+\*
+\* A user's writes are counted, not told apart.  They wait in the link's
+\* queue (waiting), go on the air (air), and are done once the peer has
+\* acknowledged them (acked).  A frame on the air cannot be taken back, so
+\* what a user that has gone had there still has to be acknowledged (stale).
+\*
+\* A link starts over at the peer's SABM(E) or after an FRMR.  What a text
+\* circuit had on the air is then lost, and what the others had there goes
+\* again.  After an FRMR that found the peer busy the link is let go with
+\* DISC and asked for again, and then what everyone had on the air is lost.
+\*
+\* Properties:
+\*
+\*   Counts   every write of a user is waiting, on the air, acknowledged or
+\*            lost, and is counted for no other user.
+\*   Told     a user has been told of a reset since it last lost anything.
+\*   Empty    nothing waits in the queue for a user that has gone.
+\*   Apart    a text circuit does not join a link that a network layer uses.
+\*   Leaves   a user that asks to leave is closed in the end, whoever stays.
+\*   Ends     a link that nobody is left on comes down in the end.
+\*
+\* The code goes by itself, and not by AX.25, in all but the last: the
+\* standard has one user on a link.
+\*
+\* Left out: the order of the writes in the queue; what the peer sends, and
+\* how each kind of user is given it; and the options.  An acknowledgment
+\* that never comes ends the whole link (LinkFails).
+\*
+\* Each constant named for a rule is TRUE where the rule is kept, and a
+\* configuration with it FALSE shows the property that fails:
+\*
+\*   NamesUser    a write names the user, and not only its place (.526)
+\*   DropsQueued  what a user had waiting goes with it (.433)
+\*   TellsAll     each user that lost anything is told (.431)
+\*   ClosesAll    a network layer that has asked to leave is closed as any
+\*                other user is, and does not wait for the link's end
+\*
+\* The numbers are those of issues under urf-knn.68.
+
+EXTENDS Integers
+
+CONSTANTS
+    Text,           \* the place of the text circuit
+    Pids,           \* the places of circuits under PIDs
+    Layers,         \* the places of network layers
+    MaxWrite,       \* writes of each user
+    MaxJoins,       \* users that have each place, one after another
+    MaxRestarts,
+    NamesUser,
+    DropsQueued,
+    TellsAll,
+    ClosesAll
+
+Places == {Text} \cup Pids \cup Layers
+
+ASSUME /\ {MaxWrite, MaxJoins} \subseteq Nat \ {0}
+       /\ MaxRestarts \in Nat
+       /\ {NamesUser, DropsQueued, TellsAll, ClosesAll} \subseteq BOOLEAN
+
+VARIABLES
+    user,       \* "none", "on", or "leaving" once it has asked to leave
+    joins,      \* users that have had the place
+    taken,      \* the user's writes that the link took
+    waiting,
+    air,
+    acked,
+    lost,
+    known,      \* lost writes that the user was told of by a reset
+    stale,      \* writes on the air of users that have gone
+    link,       \* "up", "closing" once DISC is sent, or "down"
+    restarts
+
+writes == <<taken, waiting, air, acked, lost, known, stale>>
+vars == <<user, joins, writes, link, restarts>>
+
+Zero == [p \in Places |-> 0]
+
+TypeOK ==
+    /\ user \in [Places -> {"none", "on", "leaving"}]
+    /\ joins \in [Places -> 0 .. MaxJoins]
+    /\ taken \in [Places -> 0 .. MaxWrite]
+    /\ waiting \in [Places -> 0 .. MaxJoins * MaxWrite]
+    /\ air \in [Places -> 0 .. MaxJoins * MaxWrite]
+    /\ acked \in [Places -> 0 .. MaxJoins * MaxWrite]
+    /\ lost \in [Places -> 0 .. MaxJoins * MaxWrite]
+    /\ known \in [Places -> 0 .. MaxJoins * MaxWrite]
+    /\ stale \in [Places -> 0 .. MaxJoins * MaxWrite]
+    /\ link \in {"up", "closing", "down"}
+    /\ restarts \in 0 .. MaxRestarts
+
+Init ==
+    /\ user = [p \in Places |-> "none"]
+    /\ joins = Zero
+    /\ taken = Zero
+    /\ waiting = Zero
+    /\ air = Zero
+    /\ acked = Zero
+    /\ lost = Zero
+    /\ known = Zero
+    /\ stale = Zero
+    /\ link = "up"
+    /\ restarts = 0
+
+Users == {p \in Places : user[p] # "none"}
+Used == \E p \in Places : joins[p] > 0
+
+----
+\* The users.
+
+\* A place that is taken is refused, and so is a text circuit where a
+\* network layer is.  The counts are the new user's own.
+Join(p) ==
+    /\ link = "up"
+    /\ user[p] = "none"
+    /\ joins[p] < MaxJoins
+    /\ p = Text => Users \cap Layers = {}
+    /\ user' = [user EXCEPT ![p] = "on"]
+    /\ joins' = [joins EXCEPT ![p] = @ + 1]
+    /\ taken' = [taken EXCEPT ![p] = 0]
+    /\ acked' = [acked EXCEPT ![p] = 0]
+    /\ lost' = [lost EXCEPT ![p] = 0]
+    /\ known' = [known EXCEPT ![p] = 0]
+    /\ UNCHANGED <<waiting, air, stale, link, restarts>>
+
+Write(p) ==
+    /\ link = "up"
+    /\ user[p] = "on"
+    /\ taken[p] < MaxWrite
+    /\ taken' = [taken EXCEPT ![p] = @ + 1]
+    /\ waiting' = [waiting EXCEPT ![p] = @ + 1]
+    /\ UNCHANGED <<user, joins, air, acked, lost, known, stale, link, restarts>>
+
+Ask(p) ==
+    /\ user[p] = "on"
+    /\ user' = [user EXCEPT ![p] = "leaving"]
+    /\ UNCHANGED <<joins, writes, link, restarts>>
+
+\* The user goes, and the link stays.
+Close(p) ==
+    /\ user' = [user EXCEPT ![p] = "none"]
+    /\ waiting' = [waiting EXCEPT ![p] = IF DropsQueued THEN 0 ELSE @]
+    /\ stale' = [stale EXCEPT ![p] = @ + air[p]]
+    /\ air' = [air EXCEPT ![p] = 0]
+    /\ UNCHANGED <<joins, taken, acked, lost, known, link, restarts>>
+
+\* All that the user wrote is acknowledged, and others stay.  The last to
+\* leave is closed with the link.
+ClosesAlone(p) ==
+    /\ link = "up"
+    /\ user[p] = "leaving"
+    /\ waiting[p] = 0
+    /\ air[p] = 0
+    /\ Users # {p}
+    /\ p \in Layers => ClosesAll
+    /\ Close(p)
+
+\* The user aborts, or has asked to leave and the peer has taken nothing of
+\* its writes for N2 polls.
+Abort(p) ==
+    /\ link = "up"
+    /\ user[p] # "none"
+    /\ Close(p)
+
+----
+\* The link.
+
+Send(p) ==
+    /\ link = "up"
+    /\ waiting[p] > 0
+    /\ waiting' = [waiting EXCEPT ![p] = @ - 1]
+    /\ air' = [air EXCEPT ![p] = @ + 1]
+    /\ UNCHANGED <<user, joins, taken, acked, lost, known, stale, link, restarts>>
+
+\* What was sent first is acknowledged first.
+Acknowledge(p) ==
+    /\ link = "up"
+    /\ IF stale[p] > 0
+       THEN /\ stale' = [stale EXCEPT ![p] = @ - 1]
+            /\ acked' = [acked EXCEPT ![p] = IF NamesUser \/ user[p] = "none" THEN @ ELSE @ + 1]
+            /\ UNCHANGED air
+       ELSE /\ air[p] > 0
+            /\ air' = [air EXCEPT ![p] = @ - 1]
+            /\ acked' = [acked EXCEPT ![p] = @ + 1]
+            /\ UNCHANGED stale
+    /\ UNCHANGED <<user, joins, taken, waiting, lost, known, link, restarts>>
+
+\* letGo: DISC was sent and the link asked for again.
+StartsOver(letGo) ==
+    LET loses(p) == p = Text \/ letGo
+        \* What another user of the place had on the air.
+        again(p) == IF NamesUser THEN 0 ELSE stale[p]
+        hears(p) == p = Text \/ TellsAll
+        lostNow == [p \in Places |-> lost[p] + (IF loses(p) THEN air[p] ELSE 0)]
+    IN
+    /\ link = "up"
+    /\ restarts < MaxRestarts
+    /\ restarts' = restarts + 1
+    /\ waiting' = [p \in Places |->
+                    IF loses(p) THEN waiting[p] ELSE waiting[p] + air[p] + again(p)]
+    /\ lost' = lostNow
+    /\ known' = [p \in Places |-> IF loses(p) /\ hears(p) THEN lostNow[p] ELSE known[p]]
+    /\ air' = Zero
+    /\ stale' = Zero
+    /\ UNCHANGED <<user, joins, taken, acked, link>>
+
+\* Nobody stays, and the peer has acknowledged everything.
+Disconnects ==
+    /\ link = "up"
+    /\ Used
+    /\ \A p \in Places : user[p] # "on" /\ waiting[p] = 0 /\ air[p] = 0 /\ stale[p] = 0
+    /\ link' = "closing"
+    /\ UNCHANGED <<user, joins, writes, restarts>>
+
+Over ==
+    /\ link' = "down"
+    /\ user' = [p \in Places |-> "none"]
+    /\ waiting' = Zero
+    /\ air' = Zero
+    /\ stale' = Zero
+    /\ UNCHANGED <<joins, taken, acked, lost, known, restarts>>
+
+Disconnected == link = "closing" /\ Over
+
+\* The peer disconnects, or does not answer, or the port fails.
+LinkFails == link = "up" /\ Over
+
+Next ==
+    \/ \E p \in Places :
+        \/ Join(p) \/ Write(p) \/ Ask(p) \/ ClosesAlone(p) \/ Abort(p)
+        \/ Send(p) \/ Acknowledge(p)
+    \/ \E letGo \in BOOLEAN : StartsOver(letGo)
+    \/ Disconnects \/ Disconnected \/ LinkFails
+
+Fairness ==
+    /\ \A p \in Places :
+        /\ WF_vars(ClosesAlone(p))
+        /\ WF_vars(Send(p))
+        /\ WF_vars(Acknowledge(p))
+    /\ WF_vars(Disconnects)
+    /\ WF_vars(Disconnected)
+
+Spec == Init /\ [][Next]_vars /\ Fairness
+
+----
+Counts ==
+    \A p \in Users : taken[p] = waiting[p] + air[p] + acked[p] + lost[p]
+
+Told == \A p \in Users : known[p] = lost[p]
+
+Empty == \A p \in Places : user[p] = "none" => waiting[p] = 0
+
+Apart ==
+    [][user[Text] = "none" /\ user'[Text] = "on" => \A p \in Layers : user[p] = "none"]_vars
+
+Leaves == \A p \in Places : user[p] = "leaving" ~> user[p] # "leaving"
+
+Ends == (link = "up" /\ Used /\ Users = {}) ~> (link # "up" \/ Users # {})
+
+====

@@ -1466,11 +1466,10 @@ new link that does not segment.  It cannot be sent at all, so it is
 dropped and logged at warn, and the write behind it goes in its place.  A
 link the peer was
 asked to let go (DISC) before it is asked for again is a new link to
-both ends: nothing goes again on it, and the router and ROSE are told
-that it is up, on which ROSE restarts its interface.  A circuit under a
-listed PID stays on such a link, and because what the peer had not
-acknowledged of its writes is lost, it is told of a reset, as the text
-session is (urf-knn.68.431).
+both ends, and nothing goes again on it.  Whoever is on the link stays on
+it, and is told of a reset, as the text session is, because what the peer
+had not acknowledged is lost (urf-knn.68.431).  ROSE then restarts its
+interface.
 
 Every transition that consumes a link that is up hands out what its
 receive window held before the indication that ends or resets it:
@@ -7586,6 +7585,81 @@ packetd can start no thread for a link or for a loopback call,
 caller, the listener that it rings and whoever has joined the link since
 are all told `NoRoom`.  A peer whose request asked for the link is answered
 with DM (urf-knn.68.523).
+
+#### The users of a link
+
+Three kinds of user share an AX.25 link: a text circuit, circuits under
+the PIDs that endpoints list, and the two network layers, NET/ROM and
+ROSE.  AX.25 2.2 has one user above a link, so how several share it is this
+node's own rule (urf-knn.68.511).  The link thread keeps them in one
+collection, a map from the place a user has on the link (`Writer`: text, a
+network layer, or a PID) to the user.  A place has one user at a time.
+
+A user is the same thing whatever its kind.  It has its end of the session,
+the paclen it asked for, whether it has been told that the link is up,
+whether it has asked to leave, its counts of writes taken and acknowledged
+and of resets, and what it has still to read.  Each of these things is done
+in one function for all of them:
+
+- **It joins.**  `Served` says the place, the end and the paclen.  A place
+  that is taken is refused with `AlreadyLinked`, and a text circuit where a
+  network layer has its end is refused with `InternodeLink`.  The user is
+  told that the link is up, now or when it comes up.
+- **It writes.**  The queue holds each write with the number of the user
+  that wrote it, and not only its place.  A frame on the air cannot be
+  taken back, so writes of a user that has gone may still be acknowledged
+  after another has taken its place, and those acknowledgments are not the
+  new one's (urf-knn.68.526).
+- **The link starts over.**  Either what a user had on the air goes again,
+  or it is lost and the user is told of a reset, which its figures count.
+  The writes of the text circuit are lost on every restart, and everyone's
+  are lost when the link was let go with DISC and asked for again.  One
+  function decides this for the queue and for what the user is told, so the
+  two cannot disagree.  A circuit that asked for the reset has it counted
+  but not told.
+- **It leaves.**  A user that asks to leave, or drops its end, writes
+  nothing more.  Once all it wrote is acknowledged it is closed, if others
+  stay, and otherwise the link is disconnected and it is closed with the
+  link.  If the peer takes nothing of its writes for N2 polls it is given up
+  as a timeout.  One that aborts is closed at once.  Whatever closes it,
+  what it had waiting leaves the queue with it.
+- **The link ends.**  Every user is taken from the collection, the link
+  gives up its place in the switch's table, and then each user is given
+  what it has not read and the cause.  A client that has read `Closed` can
+  therefore call the same station again at once.
+
+A network layer that has finished with a link follows the same rule.  It is
+closed once what it wrote is acknowledged, also on a link that a text
+circuit keeps up, and does not wait to hear that link end.  A later frame
+of its protocol, or a later call of its own, gives it a new end, as the
+first did.
+
+Three things differ by kind, and each is a method of `Writer`:
+
+| | Text | Under a PID | Network layer |
+|---|---|---|---|
+| What the peer sent and the user has no room for | stays in the receive window, and the peer hears RNR | is dropped, and the user is told how much | stays in the window until the layer's tap has room |
+| What it had on the air when the link starts over | is lost | goes again | goes again |
+| Idle for the kill time | is ended | is ended | keeps the link up |
+
+What a user has still to read is one queue of its own: text put together
+from segments, a loss, a reset, or a count of frames dropped.  It is read
+in the order in which those things happened, and closing the user gives it
+the rest.  The network layers read their frames from their taps, and hear
+of every restart there as well (`FromLink::Up`), because the restart has to
+stand between the frames before it and the frames after it, and the order
+of a tap and a session is not known.
+
+An option is either the user's or the link's.  Paclen, and whether a text
+circuit takes every PID, are the user's and go when it does.  The others
+belong to the link, which has one window and one set of timers, and the
+last value set holds for everyone.
+
+[link_users.tla](/docs/packetd/formal/link_users.tla) specifies this: that
+every write is counted once and for its own user, that whoever loses
+something is told, that nothing waits for a user that has gone, that a user
+that asks to leave is closed whoever stays, and that a link nobody is left
+on comes down.
 
 ### PID Multiplexing and Head-of-Line Blocking
 

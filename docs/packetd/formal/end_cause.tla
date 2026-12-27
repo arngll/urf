@@ -27,7 +27,9 @@
 \* once the far end has acknowledged them (acked).  A link that starts over
 \* gives up what a text circuit had on the air, and tells it of a reset
 \* (lost).  What a circuit under a PID or a network layer had on the air is
-\* sent again.
+\* sent again, unless the link was let go with DISC first, and then it is
+\* lost and told of as a text circuit's is.  link_users.tla has how the
+\* users of a link join it and leave it.
 \*
 \* What ends a circuit is one of:
 \*
@@ -209,13 +211,15 @@ Acknowledge(u) ==
     /\ acked' = [acked EXCEPT ![u] = @ + 1]
     /\ UNCHANGED <<written, taken, sent, lost, asked, ends, told, provider>>
 
-\* The far end, or an FRMR, starts the link over.
-StartsOver ==
+\* The far end, or an FRMR, starts the link over.  letGo: DISC was sent and
+\* the link asked for again.
+StartsOver(letGo) ==
+    LET loses(u) == u \in Text \/ letGo IN
     /\ Protocol = "ax25"
     /\ lost' = [u \in Users |->
-                    IF Up(u) /\ u \in Text THEN sent[u] - acked[u] ELSE lost[u]]
+                    IF Up(u) /\ loses(u) THEN sent[u] - acked[u] ELSE lost[u]]
     /\ sent' = [u \in Users |->
-                    IF Up(u) /\ u \notin Text THEN acked[u] ELSE sent[u]]
+                    IF Up(u) /\ ~loses(u) THEN acked[u] + lost[u] ELSE sent[u]]
     /\ UNCHANGED <<written, taken, acked, asked, ends, told, provider>>
 
 ----
@@ -377,7 +381,7 @@ Next ==
     \/ \E u \in Users :
         \/ Write(u) \/ Ask(u) \/ Take(u) \/ Send(u) \/ Acknowledge(u)
         \/ FinishesAlone(u) \/ GivenUpAlone(u) \/ Tell(u)
-    \/ StartsOver
+    \/ \E letGo \in BOOLEAN : StartsOver(letGo)
     \/ FarEnds \/ FarHasNoLink \/ FarResets \/ GivenUpAfterReject
     \/ Finishes \/ GivenUp \/ LinkGoes \/ GivenUpWithNoLink
     \/ PortReturns \/ GoesIdle \/ LoopbackIdle \/ Stop \/ StopsAtOnce
