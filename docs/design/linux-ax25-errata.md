@@ -796,11 +796,12 @@ INDICATION with the cause "Local procedure error" and diagnostic 23,
 channel, and both ends of the call are told.
 
 **Linux.**  When a CALL REQUEST arrives on a channel whose call ends at
-a socket, `rose_route_frame` closes the socket's call without sending
-anything and then treats the request as a new call.  The program's call
-ends with "network congestion" recorded as its cause.  When the channel
-carries a switched call, Linux clears the other half of that call with
-the same cause and gives the channel to the new call.
+a socket, `rose_route_frame` (the block under the comment "Find an
+existing socket") sets the socket's cause to "network congestion", closes
+its call without sending anything, and then treats the request as a new
+call.  When the channel carries a switched call, Linux clears the other
+half of that call with the same cause and gives the channel to the new
+call.
 
 **On the air.**  This lets a neighbor that has lost track of its
 channels place a call anyway, at the cost of a call that was working.  A
@@ -1093,16 +1094,16 @@ shows.
 
 ## R15. A clear that crosses Linux's own is confirmed
 
-**Where.**  `net/rose/rose_in.c`, where a socket awaits a CLEAR
-CONFIRMATION.
+**Where.**  `net/rose/rose_in.c`, `rose_state2_machine`.
 
 **The standard.**  When the two ends of a channel each send a CLEAR
 REQUEST before they receive the other's, there is a clear collision.
 Each end takes the other's request as the end of the call, the channel
 is ready at once, and neither end sends a CLEAR CONFIRMATION (4.1.9).
 
-**Linux.**  A socket that has sent a CLEAR REQUEST and then receives one
-answers it with a CLEAR CONFIRMATION, and its call ends.
+**Linux.**  `rose_state2_machine` handles what a socket receives while it
+waits for a CLEAR CONFIRMATION.  It answers a CLEAR REQUEST with a CLEAR
+CONFIRMATION and ends the call.
 
 **On the air.**  The confirmation reaches a neighbor for which the
 channel is already ready.  In that state table C.3 makes it an error,
@@ -1120,13 +1121,13 @@ channel that packetd does not use for up to T3, 180 seconds by default.
 
 **To reproduce.**  With a call up to a Linux program, close the
 program's socket, and when its CLEAR REQUEST arrives answer it with a
-CLEAR REQUEST instead of a CLEAR CONFIRMATION.  This was not run on a
-kernel.
+CLEAR REQUEST instead of a CLEAR CONFIRMATION.  The behavior was read in
+the source, and this was not run.
 
 ## R16. A reset that crosses Linux's own is confirmed
 
-**Where.**  `net/rose/rose_in.c`, where a socket awaits a RESET
-CONFIRMATION.
+**Where.**  `net/rose/rose_in.c`, `rose_state4_machine` and
+`rose_state3_machine`.
 
 **The standard.**  When the two ends of a call each send a RESET REQUEST
 before they receive the other's, there is a reset collision.  The reset
@@ -1134,10 +1135,11 @@ is complete at both ends, and neither sends a RESET CONFIRMATION
 (4.4.3.3).  A RESET CONFIRMATION received in data transfer is an error,
 answered with a reset, diagnostic 27 (table C.4).
 
-**Linux.**  A socket that has sent a RESET REQUEST and then receives one
-answers it with a RESET CONFIRMATION and returns to data transfer.  In
-data transfer it ignores a RESET CONFIRMATION, so two Linux nodes do not
-notice the extra packet.
+**Linux.**  `rose_state4_machine` handles what a socket receives while it
+waits for a RESET CONFIRMATION.  It answers a RESET REQUEST with a RESET
+CONFIRMATION and returns the socket to data transfer (state 3).
+`rose_state3_machine` has no case for a RESET CONFIRMATION and ignores
+one, so two Linux nodes do not notice the extra packet.
 
 **On the air.**  A neighbor that follows table C.4 has returned to data
 transfer when the confirmation arrives, and resets the call a second
@@ -1153,7 +1155,8 @@ standard.
 
 **To reproduce.**  With a call up to a Linux program, send a DATA packet
 whose P(S) is out of sequence, and when the RESET REQUEST arrives answer
-it with a RESET REQUEST.  This was not run on a kernel.
+it with a RESET REQUEST.  The behavior was read in the source, and this
+was not run.
 
 ## A1. An AX.25 datagram socket loses the first octet of each frame
 
