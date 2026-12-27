@@ -207,8 +207,11 @@ is read, so an operation never checks it again:
 | `bool` | `yes` or `no`; a flag |
 | `command` | the name of a command, which only the operator of a computed form returns |
 
-`SINCE` resolves an omitted year when it executes, using the current
-UTC date by the BBS's clock. Command binding does not read the clock.
+A date typed without a year is the latest such day that is not after today,
+so `SINCE 1225` in January means last Christmas.  A day that is still ahead
+needs its year.  `SINCE` and the traffic board's `REPORT` resolve the
+omitted year when they execute, using the current UTC date by the BBS's
+clock. Command binding does not read the clock.
 Node and station commands receive a clock through their contexts; local
 heard-list times use the timezone supplied by the application wiring.
 

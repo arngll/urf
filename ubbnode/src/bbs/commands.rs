@@ -772,14 +772,25 @@ async fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
     Ok(Evaluated::text(format::format_known(&found)))
 }
 
+const MOST_YEARS_BETWEEN_LEAP_DAYS: i16 = 8;
+
+fn latest(month: i8, day: i8, today: jiff::civil::Date) -> Option<jiff::civil::Date> {
+    (0..=MOST_YEARS_BETWEEN_LEAP_DAYS)
+        .filter_map(|years_ago| jiff::civil::Date::new(today.year() - years_ago, month, day).ok())
+        .find(|date| *date <= today)
+}
+
 pub(super) fn calendar(
     bbs: &Bbs,
     verb: &str,
     place: &str,
     DateSpec { year, month, day }: DateSpec,
 ) -> Result<jiff::civil::Date, Diagnostic> {
-    let year = year.unwrap_or_else(|| bbs.today().year());
-    jiff::civil::Date::new(year, month, day).map_err(|_| Diagnostic::BadValue {
+    let date = match year {
+        Some(year) => jiff::civil::Date::new(year, month, day).ok(),
+        None => latest(month, day, bbs.today()),
+    };
+    date.ok_or_else(|| Diagnostic::BadValue {
         verb: verb.to_owned(),
         place: place.to_owned(),
         expected: ValueType::Date.expected().to_owned(),

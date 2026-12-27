@@ -246,9 +246,11 @@ so the next handler sees what was tried.
 A report covers this month so far, or the days the caller names, and is a
 count over the steps the station kept.  Days are in UTC.  At the BBS,
 `REPORT` is this month's, `REPORT 1101` runs from 1 November to today, and
-`REPORT 1101 1130` covers November.  Anyone who has logged in can ask for
-one, at the BBS and on the webmail page "Traffic", which covers this month
-until the reader gives it other days.  A report has callsigns and counts,
+`REPORT 1101 1130` covers November.  A day typed without a year is the latest
+such day that is not after today, so a period whose last day is still ahead
+needs that day's year.  Anyone who has logged in can ask for one, at the BBS
+and on the webmail page "Traffic", which covers this month until the reader
+gives it other days.  A report has callsigns and counts,
 and no line of any radiogram's text, so nothing in it needs the handler's
 role.  A coordinator, who may be the
 Section Traffic Manager's net manager for the board or a handler who
