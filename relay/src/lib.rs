@@ -485,6 +485,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_relay_passes_over_the_octets_that_a_partner_sends_before_its_sid() {
+        let forward = forward_with_no_partner();
+        let (mut client, _serving) =
+            connected(users().await, Arc::new(Protocol::none()), Some(forward)).await;
+        client.write_all(b"K1ABC\rsecret\r").await.unwrap();
+        client.write_all(b"\rGr\xFC\xDFe aus M\xFCnchen\r>\r").await.unwrap();
+        client.write_all(b"[FBB-7.00-FHB$]\rFF\r").await.unwrap();
+        assert_eq!(heard_until(&mut client, "FQ\r").await, FORWARDED);
+    }
+
+    #[tokio::test]
     async fn the_lf_of_a_pair_that_arrives_after_its_cr_is_neither_a_line_nor_data() {
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
         let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
