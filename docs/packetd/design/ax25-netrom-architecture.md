@@ -2470,7 +2470,11 @@ route derated since it was heard, which is only put behind the others.
 `Expired`, or `NoRoute`; the frame's origin becomes a destination with
 no routes so what it says later has a home.  `lock(via, quality)` is a
 configured route: neighbor and destination locked, never aged, derated,
-or replaced.  A station configured on two ports has two such routes, and
+or replaced.  It takes the place of the NET/ROM routes that were learned
+to the station before.  No broadcast changes a locked destination, so
+they would stay at their last quality and could outrank the configured
+route.  The INP3 routes stay, since INP3 goes on keeping them up to date
+(urf-knn.68.501).  A station configured on two ports has two such routes, and
 its destination is locked until both are gone.  A route's
 `Obsolescence` is one of two things, `Locked` or a count of the broadcast intervals it has left, which is never
 zero, since a route is dropped when its count gets there.  NET/ROM

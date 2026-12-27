@@ -696,6 +696,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         let destination =
             self.destinations.entry(via.id).or_insert_with(|| Destination::new(via.id));
         destination.locked = true;
+        destination.routes.retain(Route::is_locked);
         destination.offer(Route { via, quality, obsolescence: Obsolescence::Locked });
     }
 
