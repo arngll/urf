@@ -4549,23 +4549,80 @@ fn a_link_only_layer3_used_ends_once_it_has_finished_and_what_it_sent_is_acknowl
 
 #[test]
 fn a_layer3_frame_either_way_puts_a_link_layer3_had_finished_with_in_use_again() {
-    let heard = |lt: &mut LinkThread, frames: &FrameTx, _: &session::Session| {
+    let heard = |lt: &mut LinkThread, frames: &FrameTx| {
+        let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+        lt.taps.netrom = Some(netrom_tx);
+        stepped(lt, Instant::now());
         deliver(lt, frames, &i_frame_with(1, Pid::NetRom, b"more"));
+        next_tapped(&netrom_rx).session.expect("the router's end")
     };
-    let sent = |_: &mut LinkThread, _: &FrameTx, router: &session::Session| {
+    let sent = |lt: &mut LinkThread, _: &FrameTx| {
+        let (attachment, router) = session::attach();
+        lt.serve(switch::Served::Router(attachment));
         router.send(Pid::NetRom, Bytes::from_static(b"more")).unwrap();
+        router
     };
-    for again in [&heard as &dyn Fn(&mut LinkThread, &FrameTx, &session::Session), &sent] {
+    for again in [&heard as &dyn Fn(&mut LinkThread, &FrameTx) -> session::Session, &sent] {
         let (mut lt, frame_tx, port_rx, session, router) = shared_link();
         router.disconnect().unwrap();
-        stepped(&mut lt, Instant::now());
-        again(&mut lt, &frame_tx, &router);
+        let mut router = again(&mut lt, &frame_tx);
         stepped(&mut lt, Instant::now());
         drop(session);
         stepped(&mut lt, Instant::now());
         assert!(!controls(&port_rx).contains(&disc()));
         assert!(lt.is_up());
+        assert_eq!(rest(&mut router), vec![up()]);
     }
+}
+
+#[test]
+fn what_a_network_layer_wrote_before_its_end_was_dropped_goes_before_what_its_next_end_writes() {
+    let (mut lt, _frame_tx, port_rx, _session, _router) = shared_link();
+    let (attachment, rose) = session::attach();
+    lt.serve(switch::Served::Rose(attachment));
+    rose.send(Pid::X25Plp, Bytes::from_static(b"clear 1 ")).unwrap();
+    rose.send(Pid::X25Plp, Bytes::from_static(b"clear 2 ")).unwrap();
+    drop(rose);
+    let (attachment, mut rebuilt) = session::attach();
+    lt.serve(switch::Served::Rose(attachment));
+    assert_eq!(rest(&mut rebuilt), vec![up()]);
+    rebuilt.send(Pid::X25Plp, Bytes::from_static(b"restart")).unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(i_frame_info(&port_rx), b"clear 1 clear 2 restart");
+}
+
+fn new_link(mgmt_rx: &crossbeam_channel::Receiver<switch::Command>) -> Option<switch::Born> {
+    mgmt_rx.try_iter().find_map(|command| match command {
+        switch::Command::NewLink(born) => Some(born),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_call_for_a_link_whose_disc_is_out_waits_for_the_answer_and_is_placed_on_a_new_link() {
+    let (mut lt, frame_tx, port_rx, mgmt_rx) = test_link_thread();
+    let (attach_tx, attach_rx) = crossbeam_channel::bounded(4);
+    lt.inbox.attach = attach_rx;
+    let (attachment, first) = session::attach();
+    lt.serve(switch::Served::Router(attachment));
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    first.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert!(controls(&port_rx).contains(&disc()));
+
+    let (attachment, mut again) = session::attach();
+    assert!(attach_tx.send(switch::Served::Router(attachment)).is_ok());
+    stepped(&mut lt, Instant::now());
+    assert!(new_link(&mgmt_rx).is_none(), "the DISC is not answered yet");
+    let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
+    frame_tx.send(&ua).unwrap();
+    let woke = lt.poll().expect("the UA wakes the link");
+    assert!(!lt.step(woke, Instant::now()), "the link is finished");
+
+    let born = new_link(&mgmt_rx).expect("a link placed");
+    assert_eq!(born.key, lt.key);
+    assert!(matches!(*born.served, switch::Served::Router(_)));
+    assert_eq!(rest(&mut again), vec![], "it waits for the new link");
 }
 
 #[test]

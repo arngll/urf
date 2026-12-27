@@ -412,14 +412,53 @@ fn a_link_let_go_is_asked_once_to_end_and_its_end_is_no_loss() {
 }
 
 #[test]
-fn a_link_let_go_and_used_again_is_lost_when_it_goes() {
-    let heard = |links: &mut Links<u8>| links.heard(via());
-    let sent = |links: &mut Links<u8>| assert!(links.queue(via(), Bytes::from_static(b"one")));
-    for again in [&heard as &dyn Fn(&mut Links<u8>), &sent] {
-        let (mut links, attachment) = carrying();
-        links.let_go(via());
-        again(&mut links);
-        drop(attachment);
-        assert_eq!(links.poll(), Polled { up: vec![], lost: vec![via()], ended: vec![] });
-    }
+fn a_link_let_go_that_the_neighbor_places_or_uses_again_is_lost_when_it_goes() {
+    let (mut links, _let_go) = carrying();
+    *links.own_mut(via()).unwrap() = 7;
+    links.let_go(via());
+    let (attachment, session) = session::attach();
+    adopt(&mut links, via(), session);
+    assert_eq!(links.own(via()), Some(&7), "the link has been up all the while");
+    attachment.send_closed(session::Closed::Normal);
+    assert_eq!(links.poll(), Polled { up: vec![], lost: vec![via()], ended: vec![] });
+}
+
+#[test]
+fn what_goes_to_a_neighbor_whose_link_was_let_go_is_held_for_a_link_placed_anew() {
+    let (switch, mgmt) = switch_with_room_for(1);
+    let (mut links, first) = carrying();
+    *links.own_mut(via()).unwrap() = 7;
+    links.let_go(via());
+    assert!(open(&mut links, via(), &switch));
+    assert_eq!(links.own(via()), Some(&0), "nothing is known of the new link");
+    assert!(links.queue(via(), Bytes::from_static(b"one")));
+    assert!(!links.flush(via()));
+    assert_eq!(links.queued(via()), 1);
+    assert_eq!(first.all_asked(), vec![Request::Disconnect(None)]);
+    first.send_closed(session::Closed::Normal);
+    assert_eq!(links.poll(), Polled::default(), "the end of the old link is nobody's loss");
+
+    let Ok(switch::Command::NewLink(born)) = mgmt.try_recv() else { panic!("a link placed") };
+    let switch::Served::Router(second) = *born.served else { panic!("the router's end") };
+    let up = Received::Connected(session::Established::Loopback);
+    second.room().expect("the link is there").expect("room").send(up);
+    assert_eq!(links.poll(), Polled { up: vec![via()], lost: vec![], ended: vec![] });
+    assert!(!links.flush(via()));
+    assert!(matches!(
+        second.asked(),
+        Ok(Request::Data { data, .. }) if &data[..] == b"one"
+    ));
+}
+
+#[test]
+fn clearing_the_links_leaves_each_what_it_was_given_to_send() {
+    let (mut links, attachment) = carrying();
+    assert!(links.queue(via(), Bytes::from_static(b"clear")));
+    assert!(!links.flush(via()));
+    links.clear();
+    assert!(attachment.aborts().try_recv().is_err());
+    assert!(matches!(
+        attachment.asked(),
+        Ok(Request::Data { data, .. }) if &data[..] == b"clear"
+    ));
 }
