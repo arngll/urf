@@ -262,6 +262,18 @@ packets when it goes out, for the neighbor it goes to.  A call that
 moves to an alternative route before it is accepted therefore sends
 packets its new neighbor takes.
 
+No packet is cut longer than the AX.25 link to the neighbor carries: 128
+segments where the link segments, one frame where it does not.  The link
+knows this length, and the call cuts to it, because only the packet layer
+has the M bit that keeps the pieces one message.  X.25 has the network do
+the same where the receiving interface takes shorter packets than the
+sending one (4.3.5).  A reset with diagnostic 39 is for a packet longer
+than the interface it arrives on allows (4.3.2), and not for one that is
+too long for the next.  The rule is one for a call of a client and for a
+half of a switched call, and it comes before `message-per-packet`: a
+message too long for one packet on the link goes in several, since the
+other choice is to lose it.
+
 ## Models
 
 `rose_call.tla` is one channel against a neighbor that may send

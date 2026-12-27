@@ -3170,15 +3170,14 @@ call carries sends each as one DATA packet with no M bit, as Linux
 built without `M_BIT` sends every write.  A call with the
 `message-per-packet` option
 (`Workarounds::MESSAGE_PER_PACKET`, set by `Rose::params_through`) sends
-each message as one DATA packet with no M bit whatever its paclen, and
-reports as its largest packet the most one DATA packet carries on the
-link (`Rose::paclen_link_carries`), so a longer write is refused.  The
+each message as one DATA packet with no M bit whatever its paclen, if the
+link carries one that long, and reports as its largest packet the most
+one DATA packet carries on the link (`Rose::paclen_link_carries`), so a longer write is refused.  The
 call keeps each message whole and cuts a packet from it when the packet
 goes out (`Call::next_piece`), so a message written before the call is
 accepted is cut for the neighbor that accepts it, with that neighbor's
-options and at no more than its link carries
-(`Rose::fit_what_waits_to_link`), whichever neighbor the call was first
-placed through.  `Call::send_piece` takes data of which more follows,
+options, whichever neighbor the call was first placed through.
+`Call::send_piece` takes data of which more follows,
 and every packet cut from that has the M bit.  A DATA packet longer than the
 link's N1 goes down it in AX.25 segments where the link segments
 (`ax25::segment`), and is not sent on a link that does not.  What arrives
@@ -3229,7 +3228,14 @@ onward half's are found again when the call goes to another neighbor
 (`redirect_to_next`).
 
 A DATA packet can be no longer than the link to the neighbor carries,
-and its data three bytes less than that.  On a link that segments, its
+and its data three bytes less than that.  This binds every call, a
+session's and each half of a switched one, whatever its paclen and its
+options: a longer message goes in several packets, with the M bit on all
+but the last (`Params::link_carries`), as X.25 has a network segment a
+packet for an interface that takes only shorter ones (4.3.5).  The call
+does the cutting, because the M bit belongs to the packet layer and an
+AX.25 link that does not segment can only refuse what is too long for
+it.  On a link that segments, its
 XID exchange having agreed to it or its neighbor having the
 `segment-unnegotiated` option, that is what 128 segments carry at the
 link's N1 (`ax25::segment::SegmentSession::largest_unit`), 32,636
@@ -3242,11 +3248,12 @@ accepted with a paclen longer than that, it reports that as its largest
 packet, so a longer write is refused as too long, and its paclen is
 brought down to it; with a paclen no longer, it reports the largest
 packet, and cuts what is longer at paclen.  A paclen set later goes no
-higher than what the link carries, and a call whose link comes to carry
-less, because its neighbor lost the `segment-unnegotiated` option, has
-its paclen brought down before it takes its next message
-(`Rose::fit_paclen_to_link`).  Each half of a
-switched call cuts what it is given to send in the same way.
+higher than what the link carries.  A link may come to carry less while a
+call is up, because its neighbor lost the `segment-unnegotiated` option,
+so the call is told what the link carries before it takes a message
+(`Rose::fit_to_link`), and before a packet from the neighbor that may let
+what waits go (`Rose::fit_what_waits_to_link`).  A packet already cut and
+sent once is sent again at its old length.
 
 The session's goodbye is `goodbye`, not `clear`, and it waits: the
 CLEAR REQUEST goes when the far end has acknowledged everything the

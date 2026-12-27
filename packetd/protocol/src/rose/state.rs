@@ -63,6 +63,7 @@ pub struct Params {
     /// Frames unacknowledged at once.
     pub window: Window,
     pub paclen: NonZeroUsize,
+    pub link_carries: NonZeroUsize,
     pub workarounds: Workarounds,
     pub cleared_at: Option<Failed>,
 }
@@ -109,6 +110,7 @@ impl Default for Params {
             idle: None,
             window: Window::MAX,
             paclen: PACLEN,
+            link_carries: NonZeroUsize::MAX,
             workarounds: Workarounds::empty(),
             cleared_at: None,
         }
@@ -134,10 +136,11 @@ impl Params {
     }
 
     fn longest_piece(&self, message: usize) -> NonZeroUsize {
-        match NonZeroUsize::new(message) {
+        let asked = match NonZeroUsize::new(message) {
             Some(whole) if self.has(Workarounds::MESSAGE_PER_PACKET) => whole.max(self.paclen),
             _ => self.paclen,
-        }
+        };
+        asked.min(self.link_carries)
     }
 
     fn packets_for(&self, message: &Piece) -> usize {

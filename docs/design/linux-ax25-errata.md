@@ -149,7 +149,7 @@ rose {
 | `long-info-fields` | neighbor | R1 | packetd accepts information fields of up to 260 octets from the neighbor |
 | `segment-unnegotiated` | neighbor | R2 | packetd segments layer 3 packets longer than N1 and reassembles segments, although neither was negotiated |
 | `long-data-packets` | neighbor or prefix | R3 | packetd accepts a ROSE DATA packet of any length, on calls of its own clients and on calls it switches |
-| `message-per-packet` | neighbor or prefix | R3, R4 | packetd sends each message of a call as one DATA packet with the M bit clear |
+| `message-per-packet` | neighbor or prefix | R3, R4 | packetd sends each message of a call as one DATA packet with the M bit clear, if the link carries one that long |
 | `nointerrupts` | neighbor or prefix | R5 | packetd originates no INTERRUPT packet on a call, and refuses a client's request to send one |
 | `resend-after-reset` | neighbor or prefix | R12 | after a call is reset, packetd retransmits the DATA packets that were unacknowledged, unless the far end reset the call because it refused the packet itself |
 | `confirms-collisions` | neighbor or prefix | R15, R16 | packetd discards one CLEAR CONFIRMATION after a clear collision, and one RESET CONFIRMATION after a reset collision if it is the next packet to arrive |
@@ -526,7 +526,9 @@ other.  The option is applied to each half separately: if
 `long-data-packets` is set for the neighbor on one half, or for the
 address of the station at that half's far end, packetd accepts a DATA
 packet of any length from that half.  The other half sends it as it
-sends any data, in several packets unless it has `message-per-packet`.
+sends any data: in one packet if it has `message-per-packet` and its link
+carries one that long, and otherwise in several with the M bit set on all
+but the last.
 
 When sending, packetd follows X.25 by default: it splits a message into
 packets of the call's paclen, with the M bit set on all but the last.
@@ -534,9 +536,9 @@ The paclen is 253 octets unless the `rose` block or the call says
 otherwise.  A Linux program would read those packets as separate
 messages (R4).  If the neighbor or far end of a call has the
 `message-per-packet` option, packetd sends each message as one DATA
-packet with the M bit clear, whatever its length.  Such a call reports
-as its largest packet the most that one DATA packet can carry on the
-link, and packetd refuses a longer message.  lsockemud divides a longer
+packet with the M bit clear, up to the most that one can carry on the
+link.  A client's call reports that as its largest packet, and packetd
+refuses a longer message.  lsockemud divides a longer
 write from a program that it serves into messages of that size.  A
 client can also achieve this on
 any call by raising the call's `paclen` option.  lsockemud does not set

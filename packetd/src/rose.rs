@@ -725,7 +725,7 @@ impl served::Thread for Rose {
             Picked::Command(command) => self.on_command(command),
             Picked::Session(key, Ok(Request::Data { data, .. })) => {
                 self.served_mut(key).into_iter().for_each(served::Served::took);
-                self.fit_paclen_to_link(key);
+                self.fit_to_link(key);
                 self.drive(key, |c| c.send(data, false));
             }
             Picked::Session(key, Ok(Request::Rose(tuning))) => self.tune(key, tuning),
@@ -737,7 +737,7 @@ impl served::Thread for Rose {
             }
             Picked::Session(key, Ok(Request::Qualified(data))) => {
                 self.served_mut(key).into_iter().for_each(served::Served::took);
-                self.fit_paclen_to_link(key);
+                self.fit_to_link(key);
                 self.drive(key, |c| c.send(data, true));
             }
             Picked::Session(key, Ok(Request::Disconnect(clear))) => {
@@ -1037,6 +1037,7 @@ impl Rose {
             served.heard(now);
         }
         if self.goes_to_the_call(key, &mut packet.body) {
+            self.fit_what_waits_to_link(key);
             self.drive_channel(key, |c| c.on_packet(&packet));
         }
     }
@@ -1047,7 +1048,6 @@ impl Rose {
                 Some(passed_on) => *cause = passed_on,
                 None => return false,
             },
-            PacketBody::CallAccepted => self.fit_what_waits_to_link(key),
             PacketBody::ResetRequest { .. } if self.state_on(key) == state::State::DataTransfer => {
                 self.discard_unsent_by_half(key);
             }
@@ -1635,7 +1635,7 @@ impl Rose {
         match indication {
             Indication::Connected => self.drive(other, Call::accept),
             Indication::Data { data, qualified, more } => {
-                self.fit_paclen_to_link(other);
+                self.fit_to_link(other);
                 let piece = state::Piece { data, qualified, more };
                 self.drive(other, |call| call.send_piece(piece));
             }
@@ -1770,7 +1770,7 @@ impl Rose {
     fn deliver_connected(&mut self, key: CallKey) {
         let (via, lci) = key;
         let carried = self.paclen_link_carries(via);
-        let shortened = self.fit_paclen_to_link(key);
+        let shortened = self.fit_to_link(key);
         let one_packet = self
             .calls
             .get(&key)
@@ -1784,19 +1784,19 @@ impl Rose {
         self.deliver(key, Received::Connected(Established::Rose { lci, through, largest_packet }));
     }
 
-    fn fit_paclen_to_link(&mut self, key: CallKey) -> bool {
-        let carried = self.paclen_link_carries(key.0);
-        let params = self.calls.get(&key).map(|served| served.call.params());
-        let Some(params) = params.filter(|params| params.paclen > carried) else {
+    fn fit_to_link(&mut self, key: CallKey) -> bool {
+        let link_carries = self.paclen_link_carries(key.0);
+        let Some(params) = self.calls.get(&key).map(|served| served.call.params()) else {
             return false;
         };
-        self.drive(key, |c| c.retune(state::Params { paclen: carried, ..params }));
-        true
+        let paclen = params.paclen.min(link_carries);
+        self.drive(key, |c| c.retune(state::Params { paclen, link_carries, ..params }));
+        paclen < params.paclen
     }
 
     fn fit_what_waits_to_link(&mut self, key: CallKey) {
         if self.calls.get(&key).is_some_and(|served| served.call.queued() > 0) {
-            self.fit_paclen_to_link(key);
+            self.fit_to_link(key);
         }
     }
 
