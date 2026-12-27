@@ -471,6 +471,41 @@ fn a_call_request_on_the_channel_of_a_call_up_clears_it_with_diagnostic_23() {
     neighbored.stop();
 }
 
+fn is_told_the_call_was_cleared_for(diagnostic: u8, reader: &mut crate::session::Reader) {
+    let cleared = crate::session::Closed::Cleared {
+        cause: Cause::RemoteProcedure,
+        diagnostic,
+        failed_at: None,
+        local: false,
+    };
+    assert_eq!(told(reader).last(), Some(&crate::session::Received::Closed(cleared)));
+}
+
+#[test]
+fn data_on_a_call_not_yet_accepted_clears_it_with_diagnostic_22_and_its_channel_waits() {
+    let (mut rose, _l, r) = switching();
+    let (mut reader, _writer) = place_call(&mut rose);
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), data(0, 0, b"73")));
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::LocalProcedure, 22, &here())]);
+    is_told_the_call_was_cleared_for(22, &mut reader);
+
+    let (_reader, _writer) = place_call(&mut rose);
+    assert_eq!(r.heard()[0].lci, lci(2), "R has not confirmed the clear");
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    assert_eq!(r.heard(), vec![]);
+    let (_reader, _writer) = place_call(&mut rose);
+    assert_eq!(r.heard()[0].lci, lci(1));
+}
+
+#[test]
+fn a_clear_confirmation_on_a_call_up_clears_it_with_diagnostic_23() {
+    let (mut rose, r, mut reader) = call_accepted_through_n0r_with(NeighborOptions::default());
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::LocalProcedure, 23, &here())]);
+    is_told_the_call_was_cleared_for(23, &mut reader);
+}
+
 #[test]
 fn a_call_request_on_the_channel_of_a_call_not_yet_answered_clears_it_with_diagnostic_21() {
     let (neighbored, _held) = Neighbored::call_held();
@@ -4268,6 +4303,13 @@ fn a_packet_of_an_unidentifiable_type_on_a_free_channel_is_cleared_with_diagnost
     assert_eq!(r.heard_octets(), vec![vec![0x10, 0x09, 0x13, 0x13, 0x21]]);
     r.sends_octets(&mut rose, &[0x10, 0x09, 0x07]);
     assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new(), "the channel is held for our clear");
+}
+
+#[test]
+fn a_restart_packet_on_a_free_channel_other_than_0_is_cleared_with_diagnostic_41() {
+    let (mut rose, _l, r) = switching();
+    r.sends_octets(&mut rose, &[0x10, 0x09, 0xFF]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x09, 0x13, 0x13, 0x29]]);
 }
 
 #[test]

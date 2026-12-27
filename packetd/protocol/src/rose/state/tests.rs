@@ -1048,6 +1048,10 @@ fn why_a_call_closed_reads_as_text() {
         "cleared by the far end (NetworkCongestion, diagnostic 33)"
     );
     assert_eq!(CLEARED.to_string(), "cleared (DteOriginated, diagnostic 0)");
+    assert_eq!(
+        Closed::Fault { diagnostic: 23 }.to_string(),
+        "cleared for a procedure error of the far end's (diagnostic 23)"
+    );
     assert_eq!(Closed::Timeout.to_string(), "timed out");
     assert_eq!(Closed::Idle.to_string(), "idle");
 }
@@ -1443,30 +1447,178 @@ fn data_whose_n_r_acknowledges_nothing_sent_resets_the_call() {
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
 }
 
+fn on_channel_1(body: PacketBody) -> Packet {
+    Packet { lci: lci(1), body }
+}
+
+fn awaiting_reset_confirmation() -> Call {
+    let (mut call, _) = connected();
+    let _ = call.on_packet(&on_channel_1(PacketBody::Rr { nr: seq(5) }));
+    assert_eq!(call.state(), State::AwaitingResetConfirmation);
+    call
+}
+
+fn cleared_for_fault(diagnostic: u8) -> Effects {
+    let cause = Cause::LocalProcedure;
+    let facilities = Bytes::new();
+    Effects {
+        transmit: vec![on_channel_1(PacketBody::ClearRequest { cause, diagnostic, facilities })],
+        timers: Timers {
+            timer: Some(TimerChange::Start(Duration::from_secs(180))),
+            idle: Some(TimerChange::Stop),
+            goodbye: None,
+        },
+        indications: vec![Indication::Closed(Closed::Fault { diagnostic })],
+    }
+}
+
+fn reset_for_fault(diagnostic: u8) -> Effects {
+    let cause = ResetCause::LocalProcedure;
+    Effects {
+        transmit: vec![on_channel_1(PacketBody::ResetRequest { cause, diagnostic })],
+        timers: Timers {
+            timer: Some(TimerChange::Start(Duration::from_secs(180))),
+            idle: Some(TimerChange::Stop),
+            goodbye: None,
+        },
+        indications: vec![Indication::Reset { cause: ResetCause::RemoteProcedure, diagnostic }],
+    }
+}
+
 #[test]
-fn a_packet_a_state_has_no_answer_for_changes_nothing() {
-    let (mut waiting, _) = Call::request(lci(1), facilities(), Bytes::new(), Params::default());
-    assert_eq!(waiting.on_packet(&data_packet(0, 0)), Effects::default());
-    assert_eq!(waiting.state(), State::AwaitingCallAccepted);
+fn data_before_our_call_is_accepted_clears_it_with_diagnostic_22() {
+    let (mut call, _) = Call::request(lci(1), facilities(), Bytes::new(), Params::default());
+    let cleared = call.on_packet(&data_packet(0, 0));
+    assert_eq!(cleared, cleared_for_fault(22));
+    assert_eq!(cleared.transmit[0].encode(), [0x10, 0x01, 0x13, 0x13, 0x16]);
+    assert_eq!(call.state(), State::AwaitingClearConfirmation);
+}
 
-    let (mut a, _b) = connected();
-    let accepted = Packet { lci: lci(1), body: PacketBody::CallAccepted };
-    assert_eq!(a.on_packet(&accepted), Effects::default());
-    assert_eq!(a.state(), State::DataTransfer);
+#[test]
+fn data_before_the_session_takes_a_call_clears_it_with_diagnostic_21() {
+    let mut call = Call::incoming(lci(1), facilities(), Params::default());
+    assert_eq!(call.on_packet(&data_packet(0, 0)), cleared_for_fault(21));
+    assert_eq!(call.state(), State::AwaitingClearConfirmation);
+}
 
-    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
-    assert_eq!(a.state(), State::AwaitingResetConfirmation);
-    assert_eq!(a.on_packet(&data_packet(0, 0)), Effects::default());
-    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+#[test]
+fn a_call_accepted_on_a_call_already_up_clears_it_with_diagnostic_23() {
+    let (mut call, _) = connected();
+    let accepted = on_channel_1(PacketBody::CallAccepted);
+    assert_eq!(call.on_packet(&accepted), cleared_for_fault(23));
+    assert_eq!(call.state(), State::AwaitingClearConfirmation);
+}
 
-    let (mut a, _b) = connected();
-    let _ = a.clear(Cause::DteOriginated, 0);
-    assert_eq!(a.on_packet(&data_packet(0, 0)), Effects::default());
-    assert_eq!(a.state(), State::AwaitingClearConfirmation);
+#[test]
+fn a_clear_confirmation_we_did_not_ask_for_clears_the_call_with_diagnostic_23() {
+    let confirmation = on_channel_1(PacketBody::ClearConfirmation);
+    let (mut call, _) = connected();
+    assert_eq!(call.on_packet(&confirmation), cleared_for_fault(23));
 
-    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ClearConfirmation });
-    assert_eq!(a.on_packet(&data_packet(0, 0)), Effects::default());
-    assert_eq!(a.state(), State::Ready);
+    let mut resetting = awaiting_reset_confirmation();
+    assert_eq!(resetting.on_packet(&confirmation), cleared_for_fault(23));
+}
+
+#[test]
+fn a_call_cleared_for_a_fault_is_over_for_its_session_before_the_clear_is_confirmed() {
+    let (mut call, _) = connected();
+    let _ = call.on_packet(&on_channel_1(PacketBody::CallAccepted));
+    let confirmed = call.on_packet(&on_channel_1(PacketBody::ClearConfirmation));
+    let stop = Some(TimerChange::Stop);
+    let timers = Timers { timer: stop, idle: stop, goodbye: None };
+    assert_eq!(confirmed, Effects { timers, ..Effects::default() });
+    assert!(call.is_closed());
+}
+
+#[test]
+fn a_call_cleared_for_a_fault_says_where_it_failed() {
+    let here = Failed { call: id("NJ7P-3"), address: "2043651001".parse().unwrap() };
+    let (mut call, _) = connected_with(Params { cleared_at: Some(here), ..Params::default() });
+    let cleared = call.on_packet(&on_channel_1(PacketBody::CallAccepted));
+    let PacketBody::ClearRequest { facilities, .. } = &cleared.transmit[0].body else {
+        panic!("a CLEAR REQUEST");
+    };
+    assert_eq!(Failed::parse(facilities), Ok(Some(here)));
+}
+
+#[test]
+fn a_reset_confirmation_we_did_not_ask_for_resets_the_call_with_diagnostic_27() {
+    let (mut call, _) = connected();
+    let resetting = call.on_packet(&on_channel_1(PacketBody::ResetConfirmation));
+    assert_eq!(resetting, reset_for_fault(27));
+    assert_eq!(resetting.transmit[0].encode(), [0x10, 0x01, 0x1B, 0x05, 0x1B]);
+    assert_eq!(call.state(), State::AwaitingResetConfirmation);
+}
+
+#[test]
+fn a_restart_packet_on_a_calls_channel_resets_the_call_with_diagnostic_41() {
+    let (mut call, _) = connected();
+    let restarted = on_channel_1(PacketBody::RestartConfirmation);
+    assert_eq!(call.on_packet(&restarted), reset_for_fault(41));
+
+    let (mut asking, _) = Call::request(lci(1), facilities(), Bytes::new(), Params::default());
+    assert_eq!(asking.on_packet(&restarted), cleared_for_fault(41));
+}
+
+#[test]
+fn data_while_our_reset_or_our_clear_is_not_confirmed_is_discarded() {
+    let mut resetting = awaiting_reset_confirmation();
+    assert_eq!(resetting.on_packet(&data_packet(0, 0)), Effects::default());
+    assert_eq!(resetting.state(), State::AwaitingResetConfirmation);
+
+    let (mut clearing, _) = connected();
+    let _ = clearing.clear(Cause::DteOriginated, 0);
+    assert_eq!(clearing.on_packet(&data_packet(0, 0)), Effects::default());
+    assert_eq!(clearing.state(), State::AwaitingClearConfirmation);
+}
+
+fn gone() -> Call {
+    let (mut call, _) = connected();
+    let _ = call.clear(Cause::DteOriginated, 0);
+    let _ = call.on_packet(&on_channel_1(PacketBody::ClearConfirmation));
+    assert_eq!(call.state(), State::Ready);
+    call
+}
+
+#[test]
+fn data_on_a_free_channel_is_answered_with_a_clear_of_diagnostic_20_and_there_is_no_one_to_tell() {
+    let mut free = gone();
+    let answered = free.on_packet(&data_packet(0, 0));
+    assert_eq!(answered, Effects { indications: vec![], ..cleared_for_fault(20) });
+    assert_eq!(free.state(), State::AwaitingClearConfirmation);
+    let confirmed = free.on_packet(&on_channel_1(PacketBody::ClearConfirmation));
+    assert_eq!((confirmed.transmit, confirmed.indications), (vec![], vec![]));
+    assert_eq!(free.state(), State::Ready);
+}
+
+#[test]
+fn a_clear_on_a_free_channel_is_confirmed_and_the_channel_is_still_free() {
+    let mut free = gone();
+    let clear = on_channel_1(PacketBody::ClearRequest {
+        cause: Cause::DteOriginated,
+        diagnostic: 0,
+        facilities: Bytes::new(),
+    });
+    assert_eq!(
+        free.on_packet(&clear),
+        Effects {
+            transmit: vec![on_channel_1(PacketBody::ClearConfirmation)],
+            ..Effects::default()
+        }
+    );
+    assert_eq!(free.state(), State::Ready);
+}
+
+#[test]
+fn a_packet_that_cannot_be_read_before_our_call_is_accepted_clears_it() {
+    for (unreadable, diagnostic) in [
+        (Unreadable::Unidentifiable, 33),
+        (Unreadable::NoType, 38),
+        (Unreadable::DeliveryConfirmation, 22),
+    ] {
+        let (mut call, _) = Call::request(lci(1), facilities(), Bytes::new(), Params::default());
+        assert_eq!(call.on_unreadable(unreadable), cleared_for_fault(diagnostic));
+    }
 }
 
 #[test]
