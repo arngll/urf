@@ -169,7 +169,7 @@ impl Forwarding {
         Self { messagesd, held_up, stopping, forward }
     }
 
-    async fn stopped_while_messagesd_is_held_up_over_the_receipts() -> Self {
+    async fn with_both_messages_sent() -> (Self, Circuit) {
         let (calls_tx, mut calls) = mpsc::channel(1);
         let forwarding = Self::two_messages_over(Double::answering(calls_tx).protocol());
         let (_, mut partner) = calls.recv().await.unwrap();
@@ -177,7 +177,11 @@ impl Forwarding {
         says(b"[FBB-7.0.10-FHB$]\rW1AW BBS>\r").await.unwrap();
         says(b"FS ++\r").await.unwrap();
         hears(&mut partner, b"Lunch\0", 2).await;
+        (forwarding, partner)
+    }
 
+    async fn stopped_while_messagesd_is_held_up_over_the_receipts() -> Self {
+        let (forwarding, mut partner) = Self::with_both_messages_sent().await;
         let messages = forwarding.messagesd.client.forward();
         tokio::spawn(async move { messages.forward_now(&id("K1ABC")).await });
         forwarding.held_up.begun.notified().await;
@@ -185,8 +189,7 @@ impl Forwarding {
         tokio::time::sleep(Duration::from_secs(1)).await;
 
         forwarding.stopping.cancel();
-        let closed = async { while let Received::Data(_) = partner.recv().await {} };
-        let closed = tokio::time::timeout(Duration::from_secs(1), closed).await;
+        let closed = tokio::time::timeout(Duration::from_secs(1), closes(&mut partner)).await;
         closed.expect("the program disconnects before it has told messagesd");
         forwarding
     }
@@ -210,6 +213,10 @@ async fn hears(partner: &mut Circuit, needle: &[u8], times: usize) {
             other => panic!("unexpected {other:?} after {heard:?}"),
         }
     }
+}
+
+async fn closes(partner: &mut Circuit) {
+    while let Received::Data(_) = partner.recv().await {}
 }
 
 #[tokio::test(start_paused = true)]
@@ -246,4 +253,41 @@ async fn a_program_told_to_stop_while_its_call_is_placed_records_a_failed_forwar
     (&mut forwarding.forward).await.unwrap().unwrap();
     assert_eq!(forwarding.pending(), [message::Id(1), message::Id(2)]);
     assert_eq!(forwarding.outcomes().await, [(id("W1AW"), 0, 1)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_program_told_to_stop_does_not_wait_for_the_partner_to_hang_up_after_fq() {
+    let (mut forwarding, mut partner) = Forwarding::with_both_messages_sent().await;
+    partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
+    hears(&mut partner, b"FQ\r", 1).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(forwarding.outcomes().await, []);
+
+    let stopped = Instant::now();
+    forwarding.stopping.cancel();
+    closes(&mut partner).await;
+    (&mut forwarding.forward).await.unwrap().unwrap();
+    assert_eq!(stopped.elapsed().as_secs(), 0);
+    assert_eq!(forwarding.pending(), []);
+    assert_eq!(forwarding.outcomes().await, [(id("W1AW"), 1, 0)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_program_told_to_stop_while_it_tells_messagesd_the_outcome_waits_two_seconds_more() {
+    let (mut forwarding, mut partner) = Forwarding::with_both_messages_sent().await;
+    partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
+    hears(&mut partner, b"FQ\r", 1).await;
+    let messages = forwarding.messagesd.client.forward();
+    tokio::spawn(async move { messages.forward_now(&id("K1ABC")).await });
+    forwarding.held_up.begun.notified().await;
+    partner.disconnect();
+    tokio::time::sleep(Duration::from_secs(10)).await;
+
+    let stopped = Instant::now();
+    forwarding.stopping.cancel();
+    let ended = tokio::time::timeout(Duration::from_secs(60), &mut forwarding.forward).await;
+    let ended = ended.expect("the program gives up on messagesd").unwrap();
+    assert!(matches!(ended, Err(Error::Stopped)), "{ended:?}");
+    assert_eq!(stopped.elapsed().as_secs(), 2);
+    assert_eq!(forwarding.pending(), []);
 }
