@@ -177,18 +177,28 @@ async fn whoever_has_the_terminal_hears_of_each_reset_and_of_no_loss() {
     }
 }
 
-#[tokio::test]
-async fn a_caller_on_a_raw_terminal_is_sent_no_line_for_a_reset() {
-    let (mut attachment, script, mut written) = scripted();
-    attachment.writer.apply(Change::Mode(Mode::Raw)).await.unwrap();
-    let raw = written.recv().await;
-    assert!(matches!(raw, Some(Sent::Terminal(circuit::Terminal::Binary(true)))));
-    script.send(reset()).await.unwrap();
-    script.send(Received::Data(Bytes::from_static(b"block"))).await.unwrap();
-    let read = attachment.reader.read(80).await;
-    assert_eq!(read, Ok(Read::Raw(Bytes::from_static(b"block"))));
-    attachment.writer.write_str("next").await.unwrap();
-    assert_eq!(next_written(&mut written).await, Bytes::from_static(b"next"));
+#[tokio::test(start_paused = true)]
+async fn a_reset_or_a_loss_ends_the_session_of_a_program_that_reads_a_raw_terminal() {
+    for gap in [reset(), Received::Lost(Loss::Reassembly)] {
+        let (mut attachment, script, mut written) = scripted();
+        attachment.writer.apply(Change::Mode(Mode::Raw)).await.unwrap();
+        let raw = written.recv().await;
+        assert!(matches!(raw, Some(Sent::Terminal(circuit::Terminal::Binary(true)))));
+        let data = |text| Received::Data(Bytes::from_static(text));
+        for next in [data(b"before"), gap.clone(), data(b"after")] {
+            script.try_send(next).unwrap();
+        }
+
+        let hung_up = attachment.hung_up.cancelled();
+        let hung_up = tokio::time::timeout(Duration::from_secs(3600), hung_up).await;
+        hung_up.expect("the session is hung up on");
+        let read = attachment.reader.read(80).await;
+        assert_eq!(read, Ok(Read::Raw(Bytes::from_static(b"before"))), "{gap:?}");
+        assert_eq!(attachment.reader.read(80).await, Err(Error::Disconnected), "{gap:?}");
+        assert!(attachment.sender.send(Bytes::from_static(b"more")).await.is_err(), "{gap:?}");
+        assert!(written.try_recv().is_err(), "{gap:?}");
+        assert_eq!(*attachment.resets.borrow(), 0, "{gap:?}");
+    }
 }
 
 #[tokio::test]
