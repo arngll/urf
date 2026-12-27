@@ -778,7 +778,7 @@ mod tests {
                 "<div class=\"field\"><label>When We Call:</label><span>ABTP at VK2DOT-3</span></div>\
                  <div class=\"field\"><label>Allow B1 (LZH):</label><span>false</span></div>\
                  <div class=\"field\"><label>Allow B2:</label><span>false</span></div>\
-                 <div class=\"field\"><label>Allow DIDADIT:</label><span>true</span></div>\
+                 <div class=\"field\"><label>Allow DIDADIT:</label><span>false</span></div>\
                  <div class=\"field\"><label>Reverse Forward:</label>"
             ),
             "{html}"

@@ -233,7 +233,7 @@ mod tests {
         let t = TestBbs::new();
         let mut mode = LineMode::new(t.ui("N7LEM"));
         let mut state = test_state();
-        let begin = ["DEF NET", "S VK2DOT", "SB WX", "END", "NET"];
+        let begin = ["DEF N*ET", "S VK2DOT", "SB WX", "END", "NET"];
         let texts = ["Tonight", "At eight", "/EX", "Rain", "All day", "/EX", "R WX/1", "/B"];
         let mut io = MockIo::with_input([&begin[..], &texts[..]].concat());
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
