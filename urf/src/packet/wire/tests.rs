@@ -149,8 +149,8 @@ fn a_far_end_that_is_not_one_is_refused_naming_it() {
         named("far_ends[0].options[1]", "message-per-packet is listed twice")
     );
     assert_eq!(
-        refusal(wire_far_end(4, vec![5])),
-        named("far_ends[0].options[0]", "5 names no option")
+        refusal(wire_far_end(4, vec![6])),
+        named("far_ends[0].options[0]", "6 names no option")
     );
     assert_eq!(
         refusal(wire_far_end(11, vec![1])),
