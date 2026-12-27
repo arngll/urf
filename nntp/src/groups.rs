@@ -100,15 +100,26 @@ mod tests {
 
     #[test]
     fn a_groups_name_is_bbs_and_its_areas_levels_in_lowercase_joined_with_dots() {
-        assert_eq!(name_of(&area("/WX")), Some("bbs.wx".to_owned()));
-        assert_eq!(name_of(&area("/WX/NE")), Some("bbs.wx.ne".to_owned()));
-        assert_eq!(name_of(&area("/WX/NE/MA")), Some("bbs.wx.ne.ma".to_owned()));
+        assert_eq!(name_of(&area("/WX")), "bbs.wx");
+        assert_eq!(name_of(&area("/WX/NE")), "bbs.wx.ne");
+        assert_eq!(name_of(&area("/WX/NE/MA")), "bbs.wx.ne.ma");
     }
 
     #[test]
-    fn an_area_with_a_dot_in_a_level_has_no_group() {
-        assert_eq!(name_of(&area("/WX.NE")), None);
-        assert_eq!(name_of(&area("/WX/N.E")), None);
+    fn an_octet_that_is_no_letter_digit_plus_minus_or_underscore_is_written_in_hex() {
+        for (path, name) in [
+            (&b"/WX.NE"[..], "bbs.wx%2Ene"),
+            (b"/WX/N.E", "bbs.wx.n%2Ee"),
+            (b"/M\xDCLLER", "bbs.m%DCller"),
+            (b"/M\xC3\x9CLLER", "bbs.m%C3%9Cller"),
+            (b"/AT&T", "bbs.at%26t"),
+            (b"/50%", "bbs.50%25"),
+            (b"/C++_X-1", "bbs.c++_x-1"),
+        ] {
+            assert_eq!(name_of(&area(path)), name);
+            assert_eq!(area_of(name), Some(area(path)), "{name}");
+        }
+        assert_eq!(area_of("BBS.M%dcLLER"), Some(area(b"/M\xDCLLER")));
     }
 
     #[test]
@@ -120,8 +131,19 @@ mod tests {
 
     #[test]
     fn a_name_outside_bbs_or_with_an_empty_level_or_a_slash_names_no_area() {
-        for name in ["alt.test", "wx", "bbs", "bbs.", "bbs..wx", "bbs.wx.", "bbs.wx/ne", "bbs./wx"]
-        {
+        for name in [
+            "alt.test",
+            "wx",
+            "bbs",
+            "bbs.",
+            "bbs..wx",
+            "bbs.wx.",
+            "bbs.wx/ne",
+            "bbs./wx",
+            "bbs.wx%2Fne",
+            "bbs.50%",
+            "bbs.wx%2",
+        ] {
             assert_eq!(area_of(name), None, "{name}");
         }
     }
@@ -132,7 +154,9 @@ mod tests {
         assert_eq!(Group::named("bbs.wx"), Some(wx.clone()));
         assert_eq!(Group::named("BBS.WX"), Some(wx.clone()));
         assert_eq!(Group::of(&recipient("WX")), Some(wx));
-        assert_eq!(Group::of(&recipient("WX.NE")), None);
+        let dotted = Group { name: "bbs.wx%2Ene".to_owned(), category: recipient("WX.NE") };
+        assert_eq!(Group::of(&recipient("WX.NE")), Some(dotted.clone()));
+        assert_eq!(Group::named("bbs.wx%2ene"), Some(dotted));
     }
 
     #[test]
@@ -180,19 +204,22 @@ mod tests {
     }
 
     #[test]
-    fn a_category_with_a_dot_in_its_name_is_not_listed() {
+    fn a_category_with_a_dot_in_its_name_is_listed_with_the_dot_in_hex() {
         let groups = list_active_groups(&[category_of("WX", 1, 3), category_of("WX.NE", 4, 4)]);
         let names: Vec<&str> = groups.iter().map(|g| g.group.name.as_str()).collect();
-        assert_eq!(names, ["bbs.wx"]);
+        assert_eq!(names, ["bbs.wx", "bbs.wx%2Ene"]);
     }
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(1024))]
 
         #[test]
-        fn a_groups_name_reads_back_as_its_area(path in "/[A-Z0-9_-]{1,8}(/[A-Z0-9_-]{1,8}){0,3}") {
-            let written = area(&path);
-            let name = name_of(&written).unwrap();
+        fn a_groups_name_is_ascii_and_reads_back_as_its_area(
+            levels in prop::collection::vec(urf_mail::message::testing::level(), 1..5),
+        ) {
+            let written = Area::parse(bstr::join("/", levels)).unwrap();
+            let name = name_of(&written);
+            prop_assert!(name.is_ascii());
             prop_assert_eq!(area_of(&name), Some(written));
         }
     }

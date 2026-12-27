@@ -485,6 +485,27 @@ mod tests {
     }
 
     #[test]
+    fn the_local_part_for_a_word_has_what_no_address_may_hold_in_hex() {
+        assert_eq!(address(b"M\xDCLLER", &node()), "m%DCller@n7lem-1");
+        assert_eq!(address("Müller", &node()), "m%C3%BCller@n7lem-1");
+        assert_eq!(address("50%", &node()), "50%25@n7lem-1");
+        assert_eq!(address("A,B", &node()), "a%2Cb@n7lem-1");
+        assert_eq!(address("WX.NE", &node()), "wx.ne@n7lem-1");
+        assert_eq!(address("AT&T", &node()), "at&t@n7lem-1");
+    }
+
+    #[test]
+    fn an_addressee_is_read_from_the_hex_of_a_local_part() {
+        use urf_mail::message::testing::recipient;
+        let read = |local: &str| addressee(&recipient(local));
+        assert_eq!(read("w1aw"), Some(recipient("W1AW")));
+        assert_eq!(read("m%dcller"), Some(recipient(b"M\xDCLLER")));
+        for bad in ["50%", "m%zz", "a%20b", "%0d"] {
+            assert_eq!(read(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn a_message_id_is_the_number_at_the_node() {
         assert_eq!(message_id(message::Id(42), &node()), "<42@n7lem-1>");
     }
@@ -650,6 +671,17 @@ mod tests {
 
         proptest! {
             #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn the_local_part_for_a_word_is_ascii_and_reads_back_as_the_word(
+                word in urf_mail::message::testing::level()
+                    .prop_filter_map("not a word", message::Recipient::new),
+            ) {
+                let local = local_part_for(&word);
+                prop_assert!(local.is_ascii());
+                let written = message::Recipient::new(&local).unwrap();
+                prop_assert_eq!(addressee(&written), Some(word));
+            }
 
             #[test]
             fn a_message_id_reads_back_as_its_number(number in any::<u32>()) {

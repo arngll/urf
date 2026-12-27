@@ -5,7 +5,7 @@ use messagesd::test_util::{Served, served};
 use urf_mail::message::testing::new_message;
 use urf_mail::message::{New, Type};
 
-pub fn stored(stores: &Stores, msg_type: Type, to: &str, body: &str) {
+pub fn stored(stores: &Stores, msg_type: Type, to: impl AsRef<[u8]>, body: impl AsRef<[u8]>) {
     let new = New {
         msg_type,
         from: urf_mail::message::testing::originator("W1AW"),

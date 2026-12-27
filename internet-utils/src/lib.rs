@@ -3,6 +3,7 @@
 pub mod bid;
 pub mod files;
 pub mod handler;
+pub mod percent;
 pub mod rfc822;
 pub mod serve;
 pub mod services;

@@ -72,6 +72,26 @@ fn a_name_is_read_into_an_area_in_any_case_and_inbox_before_it_adds_nothing() {
 }
 
 #[test]
+fn an_octet_that_is_not_ascii_or_that_imap_gives_a_meaning_is_written_in_hex_in_a_name() {
+    for (path, name) in [
+        (&b"/M\xDCLLER"[..], "#bbs/M%DCLLER"),
+        (b"/M\xC3\x9CLLER", "#bbs/M%C3%9CLLER"),
+        (b"/AT&T", "#bbs/AT%26T"),
+        (b"/50%", "#bbs/50%25"),
+        (b"/A*", "#bbs/A%2A"),
+        (b"/WX.NE", "#bbs/WX.NE"),
+        (b"/N7LEM/OLD/M\xDCLLER", "OLD/M%DCLLER"),
+    ] {
+        assert_eq!(name_of(&area(path), &who("N7LEM")), name);
+        assert_eq!(area_named(name, &who("N7LEM")), Some(area(path)), "{name}");
+    }
+    assert_eq!(area_named("#bbs/m%dcller", &who("N7LEM")), Some(area(b"/M\xDCLLER")));
+    for bad in ["#bbs/WX%2FNE", "#bbs/50%", "#bbs/%zz", "%2FWX"] {
+        assert_eq!(area_named(bad, &who("N7LEM")), None, "{bad}");
+    }
+}
+
+#[test]
 fn a_mailbox_is_found_by_its_name_and_by_its_name_after_inbox() {
     let mailboxes = mailboxes(&["/N7LEM/SAVED", "/N7LEM/WX"], &["/DX", "/WX"]);
     for (name, path) in [
@@ -161,17 +181,21 @@ async fn a_user_of_an_empty_store_has_an_inbox_and_a_sent_mailbox() {
     assert_eq!(listed_from(&store).await, ["INBOX", "SENT"]);
 }
 
-fn a_level() -> impl Strategy<Value = &'static str> {
-    prop::sample::select(vec!["INBOX", "N7LEM", "WX", "DX", "OLD"])
+fn a_level() -> impl Strategy<Value = Vec<u8>> {
+    prop_oneof![
+        prop::sample::select(vec!["INBOX", "N7LEM", "WX", "DX", "OLD"])
+            .prop_map(|level| level.as_bytes().to_vec()),
+        urf_mail::message::testing::level(),
+    ]
 }
 
 fn an_area_made() -> impl Strategy<Value = Area> {
     prop::collection::vec(a_level(), 1..4)
-        .prop_map(|levels| area(format!("/N7LEM/{}", levels.join("/"))))
+        .prop_map(|levels| area([b"/N7LEM/".as_slice(), &levels.join(&b'/')].concat()))
 }
 
 fn a_bulletin_area() -> impl Strategy<Value = Area> {
-    a_level().prop_map(|level| area(format!("/{level}")))
+    a_level().prop_map(|level| area([b"/".as_slice(), &level].concat()))
 }
 
 proptest! {
@@ -196,6 +220,7 @@ proptest! {
             .collect();
         prop_assert_eq!(names.len(), expected);
         for name in &names {
+            prop_assert!(name.is_ascii());
             let found = mailboxes.find(name).map(|found| name_of(&found, &user));
             prop_assert_eq!(found.as_ref(), Some(name));
         }

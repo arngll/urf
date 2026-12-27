@@ -1348,6 +1348,27 @@ mod tests {
     }
 
     #[test]
+    fn a_callsign_or_a_category_that_is_not_ascii_is_in_hex_in_an_address() {
+        let to = |address: &str, gmail_mode| {
+            parse_email_routing(address, gmail_mode).map(|routing| routing.dst)
+        };
+        assert_eq!(to("m%dcller@example.com", false), Some(station(b"M\xDCLLER", "")));
+        assert_eq!(to("bull/m%DCller@example.com", false), Some(station(b"M\xDCLLER", "")));
+        assert_eq!(
+            to("user+m%DCller|w1aw@gmail.com", true),
+            Some(station(b"M\xDCLLER", "W1AW"))
+        );
+        assert_eq!(to("m%zz@example.com", false), None);
+
+        assert_eq!(from_email(&originator(b"M\xDCLLER"), "example.com"), "m%DCller@example.com");
+        let remote = message::At::new("ampr.org");
+        assert_eq!(
+            resolve_outbound_email(&station(b"M\xDCLLER", "AMPR.ORG"), remote.as_ref()),
+            Some("m%DCller@ampr.org".to_owned())
+        );
+    }
+
+    #[test]
     fn parse_routing_bracketed_address() {
         assert_eq!(
             parse_email_routing("<n7lem@ampr.org>", false),

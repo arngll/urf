@@ -269,6 +269,7 @@ pub async fn contents(
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
     use testkit::files::{filed, stored};
     use urf_mail::message::Type;
     use urf_mail::message::testing::{area, name};
@@ -328,8 +329,44 @@ mod tests {
     }
 
     #[test]
+    fn a_directory_is_named_with_the_octets_that_are_not_ascii_and_the_percent_sign_in_hex() {
+        for (path, name) in [
+            (&b"/M\xDCLLER"[..], "M%DCLLER"),
+            (b"/50%", "50%25"),
+            (b"/AT&T", "AT&T"),
+            (b"/WX.NE", "WX.NE"),
+            (b"/..", "%2E%2E"),
+            (b"/.", "%2E"),
+            (b"/...", "..."),
+        ] {
+            assert_eq!(Entry::dir(&area(path)).name, name);
+            let read = classify_path(&Path::new("/").join(name));
+            assert_eq!(read, VPath::Area(area(path)), "{name}");
+        }
+        let message = classify_path(Path::new("/m%dcller/42_x.txt"));
+        assert_eq!(message, VPath::Message(name(b"/M\xDCLLER/42")));
+        for bad in ["/WX%2FNE", "/50%", "/%zz/42_x.txt"] {
+            assert_eq!(classify_path(Path::new(bad)), VPath::NotFound, "{bad}");
+        }
+    }
+
+    #[test]
     fn a_path_with_an_empty_level_is_nothing() {
         assert_eq!(classify_path(Path::new("/ ")), VPath::NotFound);
         assert_eq!(classify_path(Path::new("/ /7_hello.txt")), VPath::NotFound);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn the_name_of_a_directory_is_ascii_and_reads_back_as_its_area(
+            level in urf_mail::message::testing::level(),
+        ) {
+            let area = area([b"/".as_slice(), &level].concat());
+            let name = Entry::dir(&area).name;
+            prop_assert!(name.is_ascii());
+            prop_assert_eq!(classify_path(&Path::new("/").join(name)), VPath::Area(area));
+        }
     }
 }

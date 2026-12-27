@@ -1203,6 +1203,21 @@ mod tests {
     }
 
     #[test]
+    fn a_recipient_with_octets_in_hex_is_the_word_of_those_octets() {
+        let node = "N7LEM".parse::<station::Id>().unwrap();
+        let station = urf_mail::message::testing::station;
+        assert_eq!(recipient("m%DCller@n7lem", &node, false), Ok(station(b"M\xDCLLER", "")));
+        assert_eq!(
+            recipient("m%c3%bcller@w1aw.noam", &node, false),
+            Ok(station("MüLLER", "W1AW.NOAM"))
+        );
+        assert_eq!(
+            recipient("m%zz@n7lem", &node, false),
+            Err(r#"553 "m%zz@n7lem" is not an addressee"#.to_owned())
+        );
+    }
+
+    #[test]
     fn a_recipient_that_is_not_one_word_is_553() {
         let node = "N7LEM".parse::<station::Id>().unwrap();
         assert_eq!(

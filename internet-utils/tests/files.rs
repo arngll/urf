@@ -55,6 +55,15 @@ async fn the_root_lists_a_users_own_area_once_when_it_has_bulletins_too() {
 }
 
 #[tokio::test]
+async fn a_bulletin_area_whose_name_is_not_ascii_is_a_directory_with_a_name_that_is() {
+    let served = filed();
+    stored(&served.stores, Type::Bulletin, b"M\xDCLLER", "hi all");
+    let store = served.client.messages;
+    assert_eq!(listed(&store, "/", ANYONE).await, [dir("M%DCLLER"), dir("WX")]);
+    assert_eq!(listed(&store, "/M%DCLLER", ANYONE).await, [file("1_x.txt", 124)]);
+}
+
+#[tokio::test]
 async fn a_bulletin_area_lists_its_bulletins_under_its_name_in_any_case() {
     let store = seeded().client.messages;
     for path in ["/WX", "/WX/", "/wx"] {

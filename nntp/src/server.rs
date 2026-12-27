@@ -997,19 +997,44 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_bulletin_to_a_name_with_a_dot_is_in_no_group() {
+    async fn a_bulletin_to_a_name_with_a_dot_is_in_the_group_with_the_dot_in_hex() {
         let bulletins = [("WX.NE", "Snow"), ("WX", "Forecast")];
-        let commands = "LIST\r\nNEWNEWS * 20230101 000000\r\nHEAD <1@n7lem>\r\nQUIT\r\n";
+        let commands = "LIST\r\nNEWNEWS * 20230101 000000\r\nGROUP bbs.wx%2ene\r\nSTAT 1\r\n\
+                        LIST NEWSGROUPS bbs.wx%2E*\r\nQUIT\r\n";
         assert_eq!(
             transcript_over(&bulletins, commands).await,
             "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
              215 List of newsgroups follows\r\n\
              bbs.wx 1 1 y\r\n\
+             bbs.wx%2Ene 1 1 y\r\n\
              .\r\n\
              230 List of new articles follows\r\n\
+             <1@n7lem>\r\n\
              <2@n7lem>\r\n\
              .\r\n\
-             430 No such article\r\n\
+             211 1 1 1 bbs.wx%2Ene\r\n\
+             223 1 <1@n7lem> article exists\r\n\
+             215 Descriptions of newsgroups follow\r\n\
+             bbs.wx%2Ene\tBulletins to WX.NE\r\n\
+             .\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_group_whose_category_is_not_ascii_is_named_and_described_in_hex() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        testkit::files::stored(&ts.store, message::Type::Bulletin, b"M\xDCLLER", "Sunny");
+        assert_eq!(
+            converse(&ts, "LIST\r\nLIST NEWSGROUPS\r\nGROUP bbs.m%DCller\r\nQUIT\r\n").await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             215 List of newsgroups follows\r\n\
+             bbs.m%DCller 1 1 y\r\n\
+             .\r\n\
+             215 Descriptions of newsgroups follow\r\n\
+             bbs.m%DCller\tBulletins to M%DCLLER\r\n\
+             .\r\n\
+             211 1 1 1 bbs.m%DCller\r\n\
              205 Goodbye\r\n"
         );
     }

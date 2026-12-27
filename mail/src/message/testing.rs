@@ -2,6 +2,7 @@
 
 use bstr::ByteSlice as _;
 use jiff::Timestamp;
+use proptest::prelude::*;
 
 use super::{
     Area, At, Bid, Destination, Entry, Header, Id, Name, New, Numbers, Originator, Recipient,
@@ -55,6 +56,13 @@ pub fn header(
 
 pub fn area(text: impl AsRef<[u8]>) -> Area {
     Area::parse(text).expect("the name of an area")
+}
+
+pub fn level() -> impl Strategy<Value = Vec<u8>> {
+    let octet = any::<u8>().prop_filter("a slash ends a level", |octet| *octet != b'/');
+    prop::collection::vec(octet, 1..9)
+        .prop_map(|octets| octets.trim_ascii().to_ascii_uppercase())
+        .prop_filter("a level is not blank", |level| !level.is_empty())
 }
 
 pub fn name(text: impl AsRef<[u8]>) -> Name {
