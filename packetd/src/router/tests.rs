@@ -3032,3 +3032,15 @@ fn a_neighbor_still_configured_on_one_port_after_the_other_is_removed_is_reached
     hears_a_broadcast(&mut router, Via { id: id("VK2BBB"), port: small }, &[("VK2EEE", 200)]);
     assert!(goes_by(&mut router, "VK2EEE", &to_it));
 }
+
+#[test]
+fn a_node_reached_by_inp3_stays_in_a_full_table_that_has_a_netrom_route_to_give_up() {
+    let Inp3Router { mut router, _frames, _listening } = inp3_router(6);
+    let (a, to_a) = asks_for_inp3(&mut router, "K1ABC", "$N");
+    hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
+    let from = Via { id: id("VK2CCC"), port: port::num(1) };
+    hears_a_broadcast(&mut router, from, &[("VK3XX", 100)]);
+    hears_a_broadcast(&mut router, from, &[("VK3YY", 150)]);
+    assert!(goes_by(&mut router, "W1AW", &to_a));
+    assert!(router.table.find("VK3XX").is_none());
+}
