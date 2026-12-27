@@ -326,9 +326,9 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
         netrom.chain(self.inp3.iter().map(|r| r.via))
     }
 
-    /// The fastest INP3 route, if it is a way there.
+    /// The fastest INP3 route that is a way there.
     pub fn best_inp3(&self) -> Option<&Inp3Route<P>> {
-        self.inp3.first().filter(|r| !r.is_negative())
+        self.inp3.iter().find(|r| !r.is_negative())
     }
 
     /// The way there: INP3's word before NET/ROM's.

@@ -2564,7 +2564,8 @@ the node would go back and forth between us.
 `own_rifs_for` takes the same arguments and leaves out every address that
 is not the station's own.
 `forget_negative` drops what was told as negative; `interlink_lost`
-keeps each lost best route at the horizon until then.  The table also
+keeps each lost best route at the horizon until then, and the fastest of
+the INP3 routes that are left is the way there meanwhile.  The table also
 drops an address that its neighbors were told of when a destination is
 forgotten, when a destination's address becomes one of the station's own,
 when a full table evicts a destination, and when the last alias of an
