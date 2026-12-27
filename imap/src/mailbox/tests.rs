@@ -137,22 +137,22 @@ fn an_area_named_inbox_under_the_users_own_is_no_mailbox_and_nor_is_what_is_unde
 
 #[test]
 fn a_percent_sign_stops_at_the_hierarchy_delimiter_and_an_asterisk_does_not() {
-    assert!(matches("*", "NETS/HF"));
-    assert!(matches("NE*F", "NETS/HF"));
-    assert!(matches("%/%", "NETS/HF"));
-    assert!(matches("NETS/%", "NETS/HF"));
-    assert!(matches("NETS/HF*", "NETS/HF"));
-    assert!(matches("%", "INBOX"));
-    assert!(matches("%", "WX"));
-    assert!(!matches("%", "NETS/HF"));
-    assert!(!matches("NETS", "NETS/HF"));
+    assert!(matches(b"*", "NETS/HF"));
+    assert!(matches(b"NE*F", "NETS/HF"));
+    assert!(matches(b"%/%", "NETS/HF"));
+    assert!(matches(b"NETS/%", "NETS/HF"));
+    assert!(matches(b"NETS/HF*", "NETS/HF"));
+    assert!(matches(b"%", "INBOX"));
+    assert!(matches(b"%", "WX"));
+    assert!(!matches(b"%", "NETS/HF"));
+    assert!(!matches(b"NETS", "NETS/HF"));
 }
 
 #[test]
 fn a_pattern_matches_a_name_in_any_case() {
-    assert!(matches("inbox", "INBOX"));
-    assert!(matches("Nets/Hf", "NETS/HF"));
-    assert!(matches("w%", "WX"));
+    assert!(matches(b"inbox", "INBOX"));
+    assert!(matches(b"Nets/Hf", "NETS/HF"));
+    assert!(matches(b"w%", "WX"));
 }
 
 #[tokio::test]

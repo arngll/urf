@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
-use internet_utils::rfc822;
 use internet_utils::wire;
+use internet_utils::{percent, rfc822};
 use urf::station;
-use urf_mail::{message, octets};
+use urf_mail::message;
 
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
@@ -403,7 +403,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             let line = match list {
                 GroupList::Active | GroupList::New => format!("{} {high} {low} y", group.name),
                 GroupList::Descriptions => {
-                    format!("{}\tBulletins to {}", group.name, octets::lossy(&group.category))
+                    let category =
+                        percent::encode(&group.category, |octet| octet.is_ascii_graphic());
+                    format!("{}\tBulletins to {category}", group.name)
                 }
             };
             self.line(&line).await?;

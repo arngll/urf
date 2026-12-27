@@ -21,8 +21,20 @@ use winnow::token::take_while;
 use urf::station;
 use urf_mail::{message, octets};
 
-pub(crate) fn address(call: &str, node_id: &station::Id) -> String {
-    format!("{}@{}", call.to_ascii_lowercase(), node_id.to_string().to_ascii_lowercase())
+use crate::percent;
+
+fn address(word: impl AsRef<[u8]>, node_id: &station::Id) -> String {
+    format!("{}@{}", local_part_for(word), node_id.to_string().to_ascii_lowercase())
+}
+
+pub fn local_part_for(word: impl AsRef<[u8]>) -> String {
+    const MARKS: &[u8] = b"!#$&'*+-/=?^_`{|}~.";
+    let word = word.as_ref().to_ascii_lowercase();
+    percent::encode(&word, |octet| octet.is_ascii_alphanumeric() || MARKS.contains(&octet))
+}
+
+pub fn addressee(local_part: &message::Recipient) -> Option<message::Recipient> {
+    message::Recipient::new(percent::decode(local_part)?)
 }
 
 /// The part of an address before the @, without brackets or blanks: for
@@ -135,7 +147,7 @@ pub fn subject(text: &str) -> String {
 
 pub fn sender_address(from: &message::Originator, node_id: &station::Id) -> String {
     match from {
-        message::Originator::Station(sender) => address(&octets::lossy(sender), node_id),
+        message::Originator::Station(sender) => address(sender.as_bstr(), node_id),
         message::Originator::Email(address) => address.to_string(),
     }
 }
@@ -146,7 +158,7 @@ pub fn from(originator: &message::Originator, node_id: &station::Id) -> String {
 
 pub fn recipient_address(dst: &message::Destination, node_id: &station::Id) -> String {
     match dst {
-        message::Destination::Station { to, .. } => address(&octets::lossy(to), node_id),
+        message::Destination::Station { to, .. } => address(to.as_bstr(), node_id),
         message::Destination::Email(address) => address.to_string(),
     }
 }
@@ -677,7 +689,7 @@ mod tests {
                 word in urf_mail::message::testing::level()
                     .prop_filter_map("not a word", message::Recipient::new),
             ) {
-                let local = local_part_for(&word);
+                let local = local_part_for(word.as_bstr());
                 prop_assert!(local.is_ascii());
                 let written = message::Recipient::new(&local).unwrap();
                 prop_assert_eq!(addressee(&written), Some(word));

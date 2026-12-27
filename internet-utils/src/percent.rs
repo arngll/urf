@@ -1,5 +1,36 @@
 // SPDX-License-Identifier: ISC
 
+use std::borrow::Cow;
+
+use encodify::hex::PERCENT;
+use urf_mail::message::Area;
+
+pub fn encode(octets: &[u8], is_literal: impl Fn(u8) -> bool) -> String {
+    let mut text = String::new();
+    for &octet in octets {
+        if octet.is_ascii() && octet != b'%' && is_literal(octet) {
+            text.push(char::from(octet));
+        } else {
+            text.push_str(&format!("%{octet:02X}"));
+        }
+    }
+    text
+}
+
+pub fn decode(text: &[u8]) -> Option<Vec<u8>> {
+    PERCENT.decode(text).ok().map(Cow::into_owned)
+}
+
+pub fn area<'a>(levels: impl IntoIterator<Item = &'a [u8]>) -> Option<Area> {
+    let mut path = Vec::new();
+    for level in levels {
+        let level = decode(level).filter(|level| !level.contains(&b'/'))?;
+        path.push(b'/');
+        path.extend(level);
+    }
+    Area::parse(path).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;

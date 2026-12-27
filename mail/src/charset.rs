@@ -9,9 +9,7 @@ const LONGEST: usize = 40;
 pub struct Charset(String);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "the name of a character set is 1 to {LONGEST} letters, digits, -, _, + and dots"
-)]
+#[error("the name of a character set is 1 to {LONGEST} letters, digits, -, _, + and dots")]
 pub struct NotACharset;
 
 impl Charset {

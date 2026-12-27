@@ -179,6 +179,13 @@ callsign, with any SSID or none.  It names this BBS, so the @ is dropped
 and the message stays here: `vk2dot@n7lem`, `vk2dot@n7lem-1` and
 `vk2dot@n7lem.ampr.org` are all VK2DOT here at N7LEM.
 
+The word in an address of this station, a callsign or a category, may hold
+octets that RFC 5321 does not allow before the `@`.  The Internet's servers
+and the gateway write each of those, and `%`, as `%` and two hexadecimal
+digits: mail to `M\xDCLLER` is mail to `m%DCller@n7lem`.  The SMTP server
+and the gateway read that back, so a reply reaches the same addressee.  A
+`%` without two hexadecimal digits after it makes the address no addressee.
+
 A message that the SMTP server accepts is a `Delivery`, whose
 destination is the same `Destination` that a header holds.  The server
 keeps the lines of a message as octets until the message is complete,

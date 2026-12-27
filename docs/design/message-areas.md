@@ -164,8 +164,19 @@ hierarchy:
 - NNTP separates the levels with `.`, as newsgroups do, and writes them in
   lowercase under `bbs`: `/WX` is `bbs.wx`, and an area under it would be
   `bbs.wx.ne`.  It serves the bulletin areas, as before, and a sent area
-  is no group.  An area that has a `.` in one of its levels has no group,
-  because the group's name would be read back as another area.
+  is no group.
+
+A level may hold octets that a protocol's names may not, because a message
+from the air may be addressed to any word.  IMAP, FTP, SFTP and NNTP write
+such an octet as `%` and its two hexadecimal digits, and read that back, so
+that a name always leads to the area it was written for.  The `%` itself is
+`%25` in all of them.  An IMAP name also does this to `*` and `&`, which
+have a meaning there, an FTP or SFTP directory to the dots of a level that
+is `.` or `..`, and a newsgroup to everything but letters, digits, `+`, `-`
+and `_`.  The area `/M\xDCLLER` is `#bbs/M%DCLLER` in IMAP, the directory
+`/M%DCLLER` and the group `bbs.m%DCller`, and `/WX.NE` is the group
+`bbs.wx%2Ene`.  A name that has a `%` without two hexadecimal digits after
+it, or that has a `/` written as `%2F`, names no area.
 
 ### Areas a user makes
 

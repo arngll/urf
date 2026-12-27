@@ -420,9 +420,8 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
     set_bool!(doc, cfg, forward_personal_to_many);
     set_bool!(doc, cfg, sys_messages_to_sysop);
     if let Some(name) = kdl_str(doc, "charset")? {
-        cfg.charset = name.parse().map_err(|e: NotACharset| {
-            invalid("charset", &name, e.to_string())
-        })?;
+        cfg.charset =
+            name.parse().map_err(|e: NotACharset| invalid("charset", &name, e.to_string()))?;
     }
     if let Some(d) = kdl_children(doc, "abtp") {
         cfg.abtp = Some(

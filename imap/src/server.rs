@@ -276,7 +276,7 @@ impl Connection<'_> {
         mailbox: &Mailbox<'_>,
     ) -> Option<Area> {
         let mailboxes = self.mailboxes(tag, operator).await?;
-        let found = mailboxes.find(&mailbox_name(mailbox));
+        let found = mailboxes.find(mailbox_name(mailbox));
         if found.is_none() {
             enqueue_no(&mut self.server, tag.clone(), "No such mailbox");
         }
@@ -360,7 +360,7 @@ impl Connection<'_> {
         })
     }
 
-    async fn list(&mut self, tag: Tag, pattern: &str, listing: Listing) {
+    async fn list(&mut self, tag: Tag, pattern: &[u8], listing: Listing) {
         let Some(operator) = self.authenticated(&tag) else { return };
         let Some(mailboxes) = self.mailboxes(&tag, &operator).await else { return };
         for name in mailboxes.matching(pattern) {
@@ -816,21 +816,21 @@ impl Listing {
     }
 }
 
-fn pattern(reference: &Mailbox<'_>, wildcard: &ListMailbox<'_>) -> String {
+fn pattern(reference: &Mailbox<'_>, wildcard: &ListMailbox<'_>) -> Vec<u8> {
     let wildcard = match wildcard {
         ListMailbox::Token(token) => token.as_ref(),
         ListMailbox::String(string) => string.as_ref(),
     };
     if wildcard.is_empty() {
-        return String::new();
+        return Vec::new();
     }
-    format!("{}{}", mailbox_name(reference), String::from_utf8_lossy(wildcard))
+    [mailbox_name(reference), wildcard].concat()
 }
 
-fn mailbox_name(mailbox: &Mailbox<'_>) -> String {
+fn mailbox_name<'a>(mailbox: &'a Mailbox<'_>) -> &'a [u8] {
     match mailbox {
-        Mailbox::Inbox => "INBOX".to_string(),
-        Mailbox::Other(other) => String::from_utf8_lossy(other.as_ref()).to_string(),
+        Mailbox::Inbox => b"INBOX",
+        Mailbox::Other(other) => other.as_ref(),
     }
 }
 
@@ -1228,20 +1228,20 @@ fn build_internal_date(msg: &MailboxMessage) -> Option<MessageDataItem<'static>>
 
 fn envelope_from(from: &message::Originator, node_id: &station::Id) -> Address<'static> {
     match from {
-        message::Originator::Station(sender) => make_address(&octets::lossy(sender), node_id),
+        message::Originator::Station(sender) => make_address(sender, node_id),
         message::Originator::Email(address) => mailbox(address.local(), address.domain()),
     }
 }
 
 fn envelope_to(dst: &message::Destination, node_id: &station::Id) -> Address<'static> {
     match dst {
-        message::Destination::Station { to, .. } => make_address(&octets::lossy(to), node_id),
+        message::Destination::Station { to, .. } => make_address(to, node_id),
         message::Destination::Email(address) => mailbox(address.local(), address.domain()),
     }
 }
 
-fn make_address(name: &str, node_id: &station::Id) -> Address<'static> {
-    mailbox(&name.to_ascii_lowercase(), &node_id.to_string().to_ascii_lowercase())
+fn make_address(word: &[u8], node_id: &station::Id) -> Address<'static> {
+    mailbox(&rfc822::local_part_for(word), &node_id.to_string().to_ascii_lowercase())
 }
 
 fn mailbox(local: &str, host: &str) -> Address<'static> {
@@ -2158,13 +2158,13 @@ mod tests {
 
     #[test]
     fn mailbox_name_inbox() {
-        assert_eq!(mailbox_name(&Mailbox::Inbox), "INBOX");
+        assert_eq!(mailbox_name(&Mailbox::Inbox), b"INBOX");
     }
 
     #[test]
     fn mailbox_name_other() {
         let mbox = Mailbox::try_from("INBOX/SENT".to_string()).unwrap();
-        assert_eq!(mailbox_name(&mbox), "INBOX/SENT");
+        assert_eq!(mailbox_name(&mbox), b"INBOX/SENT");
     }
 
     // ── sequence_set_to_ranges ───────────────────────────────

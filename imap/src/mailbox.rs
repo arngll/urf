@@ -3,11 +3,11 @@
 use std::iter;
 
 use bstr::BStr;
+use internet_utils::percent;
 use messagesd_client::Error;
 use messagesd_client::message::Requester;
 use urf::station;
 use urf_mail::message::Area;
-use urf_mail::octets;
 
 const INBOX: &str = "INBOX";
 
@@ -48,12 +48,13 @@ impl Mailboxes {
         Self { user, own, bulletin_areas }
     }
 
-    pub(crate) fn find(&self, name: &str) -> Option<Area> {
+    pub(crate) fn find(&self, name: impl AsRef<[u8]>) -> Option<Area> {
         let area = area_named(name, &self.user)?;
         (self.own.contains(&area) || self.bulletin_areas.contains(&area)).then_some(area)
     }
 
-    pub(crate) fn matching(&self, pattern: &str) -> Vec<Name> {
+    pub(crate) fn matching(&self, pattern: impl AsRef<[u8]>) -> Vec<Name> {
+        let pattern = pattern.as_ref();
         if pattern.is_empty() {
             return vec![Name { text: String::new(), selectable: false }];
         }
@@ -79,13 +80,18 @@ fn name_of(area: &Area, user: &station::Callsign) -> String {
         return INBOX.to_owned();
     }
     if area.is_of(user) {
-        return octets::lossy(&bstr::join("/", area.levels().skip(1)));
+        return area.levels().skip(1).map(encoded).collect::<Vec<_>>().join("/");
     }
-    format!("{BULLETINS}{area}")
+    let levels: Vec<String> = area.levels().map(encoded).collect();
+    format!("{BULLETINS}/{}", levels.join("/"))
 }
 
-pub(crate) fn area_named(name: &str, user: &station::Callsign) -> Option<Area> {
-    let path: Area = format!("/{name}").parse().ok()?;
+fn encoded(level: &BStr) -> String {
+    percent::encode(level, |octet| octet.is_ascii_graphic() && !b"*&".contains(&octet))
+}
+
+pub(crate) fn area_named(name: impl AsRef<[u8]>, user: &station::Callsign) -> Option<Area> {
+    let path = percent::area(name.as_ref().split(|octet| *octet == b'/'))?;
     let mut levels = path.levels().peekable();
     if levels.next_if(|top| top.eq_ignore_ascii_case(BULLETINS.as_bytes())).is_some() {
         let area: Area = Area::parse(bstr::join("/", levels)).ok()?;
@@ -95,11 +101,11 @@ pub(crate) fn area_named(name: &str, user: &station::Callsign) -> Option<Area> {
     Area::parse(bstr::join("/", iter::once(BStr::new(user.as_str())).chain(under))).ok()
 }
 
-fn matches(pattern: &str, name: &str) -> bool {
+fn matches(pattern: &[u8], name: &str) -> bool {
     let name = name.as_bytes();
     let mut reached = vec![false; name.len() + 1];
     reached[0] = true;
-    for wanted in pattern.bytes() {
+    for &wanted in pattern {
         let is_wildcard = matches!(wanted, b'*' | b'%');
         let mut next = if is_wildcard { reached.clone() } else { vec![false; reached.len()] };
         for (at, &octet) in name.iter().enumerate() {

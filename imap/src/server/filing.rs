@@ -27,7 +27,7 @@ impl Connection<'_> {
     pub(super) async fn create(&mut self, tag: Tag, mailbox: &Mailbox<'_>) {
         let Some(operator) = self.authenticated(&tag) else { return };
         let name = mailbox_name(mailbox);
-        let name = name.strip_suffix('/').unwrap_or(&name);
+        let name = name.strip_suffix(b"/").unwrap_or(name);
         let Some(mailboxes) = self.mailboxes(&tag, &operator).await else { return };
         if mailboxes.find(name).is_some() {
             enqueue_no(&mut self.server, tag, EXISTS);
@@ -124,7 +124,7 @@ impl Connection<'_> {
         let chosen = self.session.resolve_set(&ranges, uid);
         let names = self.session.names(area, &chosen);
         let mailboxes = self.mailboxes(tag, &operator).await?;
-        let Some(into) = mailboxes.find(&mailbox_name(mailbox)) else {
+        let Some(into) = mailboxes.find(mailbox_name(mailbox)) else {
             self.refuse_missing(tag.clone());
             return None;
         };

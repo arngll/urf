@@ -318,6 +318,15 @@ fn recipient(
         Err(_) => message::Destination::parse(address),
     }
     .map_err(|e| format!("553 {e}"))?;
+    let dst = match dst {
+        message::Destination::Station { to, at } => {
+            let to = internet_utils::rfc822::addressee(&to).ok_or_else(|| {
+                format!("553 {}", message::NotADestination::Station(address.into()))
+            })?;
+            message::Destination::Station { to, at }
+        }
+        email @ message::Destination::Email(_) => email,
+    };
     Caller::Proved.may_send_to(&dst).map_err(|e| format!("550 {e}"))?;
     match dst {
         message::Destination::Email(_) if !isp_gateway => {
@@ -1206,10 +1215,13 @@ mod tests {
     fn a_recipient_with_octets_in_hex_is_the_word_of_those_octets() {
         let node = "N7LEM".parse::<station::Id>().unwrap();
         let station = urf_mail::message::testing::station;
-        assert_eq!(recipient("m%DCller@n7lem", &node, false), Ok(station(b"M\xDCLLER", "")));
+        assert_eq!(
+            recipient("m%DCller@n7lem", &node, false),
+            Ok(station(b"M\xDCLLER".as_slice(), ""))
+        );
         assert_eq!(
             recipient("m%c3%bcller@w1aw.noam", &node, false),
-            Ok(station("MüLLER", "W1AW.NOAM"))
+            Ok(station("MüLLER".as_bytes(), "W1AW.NOAM"))
         );
         assert_eq!(
             recipient("m%zz@n7lem", &node, false),

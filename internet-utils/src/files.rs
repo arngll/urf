@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: ISC
 
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use messagesd_client::message::{self, LIST_LIMIT, Requester, Scope};
 use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf_mail::message::{self as types, Area, Header, Id, Name, Recipient, Selection, Type};
-use urf_mail::octets;
 
-use crate::rfc822;
+use crate::{percent, rfc822};
 
 mod changes;
 
@@ -65,14 +65,14 @@ enum VPath {
 }
 
 fn classify_path(path: &Path) -> VPath {
-    let components: Vec<&str> = path
+    let components: Vec<&[u8]> = path
         .components()
         .filter_map(|c| match c {
-            std::path::Component::Normal(s) => s.to_str(),
+            std::path::Component::Normal(s) => Some(s.as_bytes()),
             _ => None,
         })
         .collect();
-    let area = |levels: &[&str]| format!("/{}", levels.join("/")).parse::<Area>().ok();
+    let area = |levels: &[&[u8]]| percent::area(levels.iter().copied());
 
     let classified = match components.as_slice() {
         [] => Some(VPath::Root),
@@ -136,7 +136,10 @@ pub struct Entry {
 
 impl Entry {
     fn dir(area: &Area) -> Self {
-        let name = area.levels().last().map(|level| octets::lossy(level)).unwrap_or_default();
+        let level = area.levels().last().unwrap_or_default();
+        let is_dots = level == "." || level == "..";
+        let name =
+            percent::encode(level, |octet| octet.is_ascii_graphic() && !(is_dots && octet == b'.'));
         Self { name, kind: Kind::Dir }
     }
 }

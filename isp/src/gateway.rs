@@ -543,7 +543,7 @@ struct IspOutbound {
 fn from_email(from: &message::Originator, domain: &str) -> String {
     match from {
         message::Originator::Station(sender) => {
-            format!("{}@{domain}", octets::lossy(sender).to_ascii_lowercase())
+            format!("{}@{domain}", internet_utils::rfc822::local_part_for(sender.as_bstr()))
         }
         message::Originator::Email(address) => address.to_string(),
     }
@@ -558,7 +558,8 @@ fn resolve_outbound_email(
         message::Destination::Email(address) => Some(address.to_string()),
         message::Destination::Station { to, at: Some(at) } => {
             remote_email.filter(|remote| *remote == at).map(|remote| {
-                format!("{}@{}", octets::lossy(to), octets::lossy(remote)).to_ascii_lowercase()
+                let domain = octets::lossy(remote).to_ascii_lowercase();
+                format!("{}@{domain}", internet_utils::rfc822::local_part_for(to.as_bstr()))
             })
         }
         message::Destination::Station { at: None, .. } => None,
@@ -603,6 +604,7 @@ pub(crate) fn parse_email_routing(to: &str, gmail_mode: bool) -> Option<EmailRou
     let local = internet_utils::rfc822::local_part(to);
     let routed = |dst: &str, msg_type| {
         let (to, at) = message::parse_to_at(dst)?;
+        let to = internet_utils::rfc822::addressee(&to)?;
         let dst = message::Destination::Station { to, at };
         message::is_addressable(&dst).then_some(EmailRouting { dst, msg_type })
     };
@@ -1354,10 +1356,7 @@ mod tests {
         };
         assert_eq!(to("m%dcller@example.com", false), Some(station(b"M\xDCLLER", "")));
         assert_eq!(to("bull/m%DCller@example.com", false), Some(station(b"M\xDCLLER", "")));
-        assert_eq!(
-            to("user+m%DCller|w1aw@gmail.com", true),
-            Some(station(b"M\xDCLLER", "W1AW"))
-        );
+        assert_eq!(to("user+m%DCller|w1aw@gmail.com", true), Some(station(b"M\xDCLLER", "W1AW")));
         assert_eq!(to("m%zz@example.com", false), None);
 
         assert_eq!(from_email(&originator(b"M\xDCLLER"), "example.com"), "m%DCller@example.com");

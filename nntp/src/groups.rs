@@ -5,9 +5,9 @@
 //! Maps BBS bulletin categories (e.g. "WX") to NNTP newsgroup names
 //! (e.g. "bbs.wx") and vice versa.
 
+use internet_utils::percent;
 use messagesd_client::message::Category;
 use urf_mail::message::{self, Area, Recipient};
-use urf_mail::octets;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Group {
@@ -18,7 +18,7 @@ pub(crate) struct Group {
 
 impl Group {
     pub(crate) fn of(category: &Recipient) -> Option<Self> {
-        let name = name_of(&Area::addressed_to(category)?)?;
+        let name = name_of(&Area::addressed_to(category)?);
         Some(Self { name, category: category.clone() })
     }
 
@@ -33,16 +33,23 @@ impl Group {
     }
 }
 
-fn name_of(area: &Area) -> Option<String> {
-    let levels: Vec<String> = area.levels().map(|level| octets::lossy(level)).collect();
-    let reads_back = levels.iter().all(|level| !level.contains('.'));
-    reads_back.then(|| format!("bbs.{}", levels.join(".").to_ascii_lowercase()))
+fn name_of(area: &Area) -> String {
+    let mut name = "bbs".to_owned();
+    for level in area.levels() {
+        name.push('.');
+        name += &percent::encode(&level.to_ascii_lowercase(), |octet| {
+            octet.is_ascii_alphanumeric() || b"+-_".contains(&octet)
+        });
+    }
+    name
 }
 
 fn area_of(name: &str) -> Option<Area> {
-    let name = name.to_ascii_lowercase();
-    let levels = name.strip_prefix("bbs.").filter(|levels| !levels.contains('/'))?;
-    format!("/{}", levels.replace('.', "/")).parse().ok()
+    let (top, levels) = name.split_once('.')?;
+    if !top.eq_ignore_ascii_case("bbs") {
+        return None;
+    }
+    percent::area(levels.split('.').map(str::as_bytes))
 }
 
 /// Information about an active newsgroup.
@@ -217,7 +224,7 @@ mod tests {
         fn a_groups_name_is_ascii_and_reads_back_as_its_area(
             levels in prop::collection::vec(urf_mail::message::testing::level(), 1..5),
         ) {
-            let written = Area::parse(bstr::join("/", levels)).unwrap();
+            let written = Area::parse(levels.join(&b'/')).unwrap();
             let name = name_of(&written);
             prop_assert!(name.is_ascii());
             prop_assert_eq!(area_of(&name), Some(written));

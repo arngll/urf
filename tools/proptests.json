@@ -713,6 +713,13 @@
   "forward/src/fbb/transfer.rs::header": {
     "covered_by": "forward/src/fbb/transfer.rs::decode"
   },
+  "internet-utils/src/percent.rs::decode": {
+    "round_trip": "internet-utils percent::tests::any_octets_are_written_in_ascii_and_read_back_whatever_the_alphabet",
+    "never_panics": "internet-utils percent::tests::any_text_is_read_or_refused"
+  },
+  "internet-utils/src/percent.rs::encode": {
+    "covered_by": "internet-utils/src/percent.rs::decode"
+  },
   "internet-utils/src/rfc822.rs::Content": {
     "decode_only": "parse reads RFC 822 mail from SMTP and POP3 clients; outgoing mail is written by mail-builder",
     "never_panics": "internet-utils rfc822::tests::properties::any_text_is_content"
