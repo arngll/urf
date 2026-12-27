@@ -10,6 +10,8 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#define DESCRIPTORS_COUNTED 64
+
 static inline void report(const char *call, long result, int error)
 {
 	printf("%s: %ld %s\n", call, result, error == 0 ? "0" : strerrorname_np(error));
@@ -90,6 +92,16 @@ static inline void cloexec_of(int fd)
 static inline void nonblocking_of(int fd)
 {
 	printf("  non-blocking: %d\n", (fcntl(fd, F_GETFL) & O_NONBLOCK) != 0);
+}
+
+static inline int descriptors_open(void)
+{
+	int count = 0;
+
+	for (int fd = 0; fd < DESCRIPTORS_COUNTED; fd++)
+		if (fcntl(fd, F_GETFD) >= 0)
+			count++;
+	return count;
 }
 
 static inline void descriptor(const char *call, int fd, int error)

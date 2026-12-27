@@ -5,7 +5,7 @@
 
 #include "programs.h"
 
-enum { DESCRIPTORS_COUNTED = 64, SIGNALS_NAMED = 32 };
+enum { SIGNALS_NAMED = 32 };
 
 static const unsigned char kz2x_2[16] = {
 	0x03, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40,
@@ -14,16 +14,6 @@ static const unsigned char kz2x_2[16] = {
 
 static volatile sig_atomic_t open_in_handler;
 static sigset_t blocked_in_handler;
-
-static int descriptors_open(void)
-{
-	int open = 0;
-
-	for (int fd = 0; fd < DESCRIPTORS_COUNTED; fd++)
-		if (fcntl(fd, F_GETFD) >= 0)
-			open++;
-	return open;
-}
 
 static void look(int signal)
 {

@@ -8,16 +8,6 @@
 #define SO_PASSPIDFD 76
 #endif
 
-static int count_open(void)
-{
-	int count = 0;
-
-	for (int fd = 0; fd < 64; fd++)
-		if (fcntl(fd, F_GETFD) >= 0)
-			count++;
-	return count;
-}
-
 union control {
 	struct cmsghdr header;
 	char room[CMSG_SPACE(SENT * sizeof(int))];
@@ -110,8 +100,8 @@ int main(int argc, char **argv)
 		send_with_pidfd(ends[0], ends[1]);
 	else
 		send_two(ends[0]);
-	before = count_open();
+	before = descriptors_open();
 	status = receive(argv[1], ends[1]);
-	printf("  descriptors gained: %d\n", count_open() - before);
+	printf("  descriptors gained: %d\n", descriptors_open() - before);
 	return status;
 }

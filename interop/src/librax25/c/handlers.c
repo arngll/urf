@@ -12,7 +12,6 @@
 #define AX25_WINDOW 1
 #define SIOCAX25GETINFO 0x89ed
 #define PIECES 20
-#define DESCRIPTORS 64
 
 static const unsigned char kz2x_1[16] = {
 	0x03, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40,
@@ -67,16 +66,6 @@ void free(void *memory)
 		printf("%s: %s %s, %d allocations\n", call, result_ < 0 ? "-1" : "done", \
 		    strerrorname_np(error_), allocations_); \
 	} while (0)
-
-static int count_open(void)
-{
-	int count = 0;
-
-	for (int fd = 0; fd < DESCRIPTORS; fd++)
-		if (fcntl(fd, F_GETFD) >= 0)
-			count++;
-	return count;
-}
 
 static void names_and_options(int fd)
 {
@@ -188,7 +177,7 @@ static void bind_name(int fd)
 static void jumped_from(const char *call, void (*waits)(int), int fd)
 {
 	int held_before;
-	int open_before = count_open();
+	int open_before = descriptors_open();
 
 	printf("%s\n", call);
 	held_before = held;
@@ -198,7 +187,7 @@ static void jumped_from(const char *call, void (*waits)(int), int fd)
 		return;
 	}
 	printf("  left with %d allocations held, %d descriptors gained\n", held - held_before,
-	    count_open() - open_before);
+	    descriptors_open() - open_before);
 }
 
 static void jumps(int fd)
