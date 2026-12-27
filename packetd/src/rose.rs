@@ -41,7 +41,9 @@ use jiff::Timestamp;
 use protocol::ax25::segment::SegmentSession;
 use protocol::netrom::routing::Via;
 use protocol::rose::access;
-use protocol::rose::annex_c::{PACKET_TOO_SHORT, UNIDENTIFIABLE};
+use protocol::rose::annex_c::{
+    INVALID_GENERAL_FORMAT_IDENTIFIER, PACKET_TOO_SHORT, UNASSIGNED_LOGICAL_CHANNEL, UNIDENTIFIABLE,
+};
 use protocol::rose::far_end;
 use protocol::rose::neighbor::Neighbor;
 use protocol::rose::route::Routes;
@@ -88,7 +90,8 @@ const CLEARS_CONFIRMED_IN_A_ROW: u8 = 2;
 const INVALID_FOR_STATE_P2: u8 = 21;
 const INVALID_FOR_STATE_P4: u8 = 23;
 const INVALID_FOR_STATE_P6: u8 = 25;
-const INVALID_GENERAL_FORMAT_IDENTIFIER: u8 = 40;
+
+const EXPLANATION: usize = 3;
 
 const LONGEST_PACLEN: NonZeroUsize = NonZeroUsize::new(LARGEST_PACKET as usize).unwrap();
 
@@ -857,14 +860,47 @@ impl Rose {
         {
             return;
         }
-        let packet = match Packet::parse(&tapped.data) {
-            Ok(packet) => packet,
-            Err(refused) => {
-                debug!(from = %via.id, error = %refused, "ROSE packet that does not parse");
-                self.on_refused(via, &refused);
-                return;
+        let parsed = Packet::parse(&tapped.data);
+        if let Some(code) = self.diagnostic_for(via, &parsed) {
+            self.send_diagnostic(via, code, &tapped.data);
+            return;
+        }
+        match parsed {
+            Ok(packet) => self.on_packet(via, packet),
+            Err(refused) => self.on_refused(via, &refused),
+        }
+    }
+
+    fn diagnostic_for(&self, via: Via<port::Num>, parsed: &Result<Packet, Refused>) -> Option<u8> {
+        let named = match parsed {
+            Ok(packet) => Some(packet.lci),
+            Err(Refused { error: Error::BadGfi(_) | Error::Modulo128, .. }) => {
+                return Some(INVALID_GENERAL_FORMAT_IDENTIFIER);
             }
+            Err(refused) => refused.lci(),
         };
+        match named {
+            None => Some(PACKET_TOO_SHORT),
+            Some(Lci::ZERO) => diagnostic_on_channel_zero(parsed),
+            Some(lci) => self.is_unassigned((via, lci)).then_some(UNASSIGNED_LOGICAL_CHANNEL),
+        }
+    }
+
+    fn is_unassigned(&self, key: CallKey) -> bool {
+        let (via, lci) = key;
+        self.is_restarted(via)
+            && lci.value() > self.max_calls_with(via).get()
+            && !self.is_in_use(key)
+    }
+
+    fn send_diagnostic(&mut self, via: Via<port::Num>, code: u8, octets: &Bytes) {
+        debug!(from = %via.id, code, "ROSE: a packet answered with a DIAGNOSTIC packet");
+        let explanation = octets.slice(..octets.len().min(EXPLANATION));
+        let body = PacketBody::Diagnostic { code, explanation };
+        self.send_on(via, &Packet { lci: Lci::ZERO, body });
+    }
+
+    fn on_packet(&mut self, via: Via<port::Num>, packet: Packet) {
         debug!(from = %via.id, lci = %packet.lci, body = ?packet.body, "ROSE packet");
         if packet.lci == Lci::ZERO {
             self.on_channel_zero(via, &packet);
@@ -922,14 +958,11 @@ impl Rose {
     }
 
     fn on_refused(&mut self, via: Via<port::Num>, refused: &Refused) {
-        match refusal(refused) {
-            Refusal::Diagnostic(code) => {
-                let explanation = refused.header.clone();
-                let diagnostic = PacketBody::Diagnostic { code, explanation };
-                self.send_on(via, &Packet { lci: Lci::ZERO, body: diagnostic });
-            }
-            Refusal::OnChannel(lci, unreadable) => self.unreadable_on((via, lci), unreadable),
-            Refusal::Unanswered => {}
+        debug!(from = %via.id, error = %refused, "ROSE packet that does not parse");
+        if let Some(lci) = refused.lci()
+            && let Some(unreadable) = unreadable(&refused.error)
+        {
+            self.unreadable_on((via, lci), unreadable);
         }
     }
 
@@ -1735,11 +1768,12 @@ impl Rose {
     /// A free channel on the link to `via` for a new call: not one of
     /// ours, switched, or held.
     fn new_lci(&self, via: Via<port::Num>) -> Option<Lci> {
-        let in_use = |lci: Lci| {
-            let key = (via, lci);
-            self.calls.contains_key(&key) || self.transits.contains_key(&key)
-        };
+        let in_use = |lci| self.is_in_use((via, lci));
         self.links.own(via).and_then(|n| n.new_lci(self.max_calls_with(via), in_use))
+    }
+
+    fn is_in_use(&self, key: CallKey) -> bool {
+        self.calls.contains_key(&key) || self.transits.contains_key(&key)
     }
 
     fn max_calls_with(&self, via: Via<port::Num>) -> MaxCalls {
@@ -2527,24 +2561,18 @@ fn tries_next(cause: Cause) -> bool {
     matches!(cause, Cause::NotObtainable | Cause::OutOfOrder)
 }
 
-enum Refusal {
-    Diagnostic(u8),
-    OnChannel(Lci, Unreadable),
-    Unanswered,
-}
-
-fn refusal(refused: &Refused) -> Refusal {
-    let error = &refused.error;
-    if matches!(error, Error::BadGfi(_) | Error::Modulo128) {
-        return Refusal::Diagnostic(INVALID_GENERAL_FORMAT_IDENTIFIER);
-    }
-    match refused.lci().filter(|lci| *lci != Lci::ZERO) {
-        Some(lci) => {
-            unreadable(error).map_or(Refusal::Unanswered, |why| Refusal::OnChannel(lci, why))
-        }
-        None if *error == Error::TooShort => Refusal::Diagnostic(PACKET_TOO_SHORT),
-        None if matches!(error, Error::UnknownType(_)) => Refusal::Diagnostic(UNIDENTIFIABLE),
-        None => Refusal::Unanswered,
+fn diagnostic_on_channel_zero(parsed: &Result<Packet, Refused>) -> Option<u8> {
+    match parsed {
+        Ok(Packet {
+            body:
+                PacketBody::RestartRequest { .. }
+                | PacketBody::RestartConfirmation
+                | PacketBody::Diagnostic { .. },
+            ..
+        }) => None,
+        Err(Refused { error: Error::TooShort, .. }) => Some(PACKET_TOO_SHORT),
+        Err(Refused { error: Error::UnknownType(_), .. }) => Some(UNIDENTIFIABLE),
+        _ => Some(UNASSIGNED_LOGICAL_CHANNEL),
     }
 }
 

@@ -10,7 +10,9 @@ const INVALID_FOR_P3: u8 = 22;
 const INVALID_FOR_P4: u8 = 23;
 const INVALID_FOR_D1: u8 = 27;
 pub const UNIDENTIFIABLE: u8 = 33;
+pub const UNASSIGNED_LOGICAL_CHANNEL: u8 = 36;
 pub const PACKET_TOO_SHORT: u8 = 38;
+pub const INVALID_GENERAL_FORMAT_IDENTIFIER: u8 = 40;
 const RESTART_ON_A_CALLS_CHANNEL: u8 = 41;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

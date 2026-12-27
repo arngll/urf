@@ -3335,9 +3335,11 @@ channel and passes it to `new_lci`, so a neighbor that is declared again
 with another limit has it from the next call on, on a link that is
 already up too, and the calls already up keep their channels.  The limit
 bounds the channels this node chooses, for the calls it places and for
-those it switches to the neighbor, and not those it accepts: a neighbor
-may call on any channel from 1 to 4095.  Linux treats its own limit in
-the same way (`rose_new_lci`, `rose_route_frame`), so a Linux neighbor
+those it switches to the neighbor, and also those it accepts.  A channel
+above it with no call on it is one that X.25 calls unassigned, and any
+packet there is answered with a DIAGNOSTIC packet, diagnostic 36 (table
+C.1, `Rose::diagnostic_for`).  Linux takes a call on any channel, whatever
+its own limit is (`rose_new_lci`, `rose_route_frame`), so a Linux neighbor
 needs no setting here.
 
 ##### `rose::far_end`
@@ -3622,14 +3624,15 @@ A packet the codec refuses is answered as tables C.1 to C.4 say.  One
 too short to name a channel, one whose general format identifier is
 invalid, and one on channel zero of an unknown type or none are
 answered with a DIAGNOSTIC packet on channel zero, diagnostic 38, 40 or
-33, its explanation the first three octets received.  One of an
-unknown type, or with no type, that names a channel is given to the
-call there (`Call::on_unreadable`), and clears a free channel with diagnostic
-33 or 38.  A DATA packet
-with the D bit, and an INTERRUPT with too little or too much user data,
-is cleared on a free channel as any other of its type is.  None of
-this applies to a switched call, whose packets are forwarded unread.  A DIAGNOSTIC packet from a neighbor is logged with
-its code and explanation, and not answered.
+33, its explanation the first three octets received.  A packet that
+belongs to a call is answered so on channel zero too, with diagnostic 36.
+One of an unknown type, or with no type, that names a channel is given to
+the call there (`Call::on_unreadable`), and clears a free channel with
+diagnostic 33 or 38.  A DATA packet with the D bit, and an INTERRUPT with
+too little or too much user data, is cleared on a free channel as any
+other of its type is.  None of this applies to a switched call, whose
+packets are forwarded unread.  A DIAGNOSTIC packet from a neighbor is
+logged with its code and explanation, and not answered.
 
 A packet on a channel with no call, pairing or clear means the
 neighbor holds a call this node does not.  It is answered as X.25

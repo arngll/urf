@@ -928,7 +928,9 @@ it even though packetd does not.  A packet without a type is dropped.
 packetd sends a DIAGNOSTIC packet, with diagnostic 38, 40 or 33, in
 answer to a packet too short to name a channel, one with an invalid
 general format identifier, or one on channel zero that is of an unknown
-type or has none.  Its explanation field is the first three octets
+type or has none.  With diagnostic 36 it answers a packet on channel zero
+that belongs to a call, and a packet on a channel above the neighbor's
+`max-calls`.  Its explanation field is the first three octets
 received.  A DIAGNOSTIC packet that arrives is logged with its code and
 explanation and not answered.  There is no option, since Linux sends no
 packet type that packetd would then reject, and a DIAGNOSTIC packet does

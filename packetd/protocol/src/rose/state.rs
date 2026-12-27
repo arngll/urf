@@ -32,7 +32,9 @@ use crate::timers::TimerChange;
 
 use bytes::Bytes;
 
-use super::annex_c::{self, Action, PACKET_TOO_SHORT, Received, UNIDENTIFIABLE};
+use super::annex_c::{
+    self, Action, INVALID_GENERAL_FORMAT_IDENTIFIER, PACKET_TOO_SHORT, Received, UNIDENTIFIABLE,
+};
 use crate::seq::{Unacknowledgeable, Unacknowledged};
 use urf::rose::Address;
 use urf::rose::codec::facility::{Facilities, Failed};
@@ -89,8 +91,6 @@ const UNAUTHORIZED_INTERRUPT: u8 = 44;
 pub const INVALID_PS: u8 = 1;
 
 pub const INVALID_PR: u8 = 2;
-
-const INVALID_GENERAL_FORMAT_IDENTIFIER: u8 = 40;
 
 /// How many frames a call may have unacknowledged at once: one to
 /// seven, the modulus leaving no room for an eighth.
