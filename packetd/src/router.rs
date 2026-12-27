@@ -1406,9 +1406,10 @@ impl Router {
                         transport::Closed::Timeout => session::Closed::Timeout,
                         transport::Closed::Idle => session::Closed::Idle,
                         transport::Closed::Reset => session::Closed::Reset,
-                        transport::Closed::Refused
-                        | transport::Closed::Peer
-                        | transport::Closed::Local => session::Closed::Normal,
+                        transport::Closed::Peer => session::Closed::Peer,
+                        transport::Closed::Refused | transport::Closed::Local => {
+                            session::Closed::Normal
+                        }
                     };
                     self.holding.abandon(id, why);
                     self.session_closed(id, why);

@@ -169,6 +169,7 @@ pub(crate) fn local(why: session::Closed) -> Option<Local> {
             Some(Local::AlreadyLinked)
         }
         session::Closed::Normal
+        | session::Closed::Peer
         | session::Closed::DmAllAcknowledged
         | session::Closed::Reset
         | session::Closed::FrameReject

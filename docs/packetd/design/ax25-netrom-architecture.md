@@ -4076,8 +4076,12 @@ unchokes it.  The link beneath a circuit is named to its session by a
 links to several of the station's addresses and each may be in a mode of
 its own; ROSE names the link beneath a call the same way.  A session
 that lets go brings its circuit down.  `Closed` ends the session with
-why: `Timeout`, `Idle` and `Reset` as such, the rest as `Normal`, except
-while packetd is stopping (see Shutdown, below).  The router takes a
+why: `Timeout`, `Idle`, `Reset` and `Peer` as such, the rest as
+`Normal`, except while packetd is stopping (see Shutdown, below).  A
+session's disconnect request goes out only once the far end has
+acknowledged all of its data, so a circuit that ends as `Peer` ended
+before that, and the client is told `DISCONNECTED` even if it had asked
+to disconnect; `SHUTDOWN` says that everything arrived.  The router takes a
 circuit's session's writes only while the circuit has fewer than 8
 pieces waiting for its window.
 

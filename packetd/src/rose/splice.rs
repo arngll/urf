@@ -187,6 +187,7 @@ fn reason(why: session::Closed) -> Option<String> {
         Closed::Busy | Closed::NoRoom => Cause::NetworkCongestion,
         Closed::Cleared { cause, local, .. } if !local || cause == Cause::OutOfOrder => cause,
         Closed::Normal
+        | Closed::Peer
         | Closed::DmAllAcknowledged
         | Closed::Cleared { .. }
         | Closed::Reset
