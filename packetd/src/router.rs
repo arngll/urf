@@ -914,9 +914,13 @@ impl Router {
         }
         for via in lost {
             info!(neighbor = %via.id, "INP3: neighbor lost, no answer to RTT");
-            self.links.close(via);
-            self.link_lost(via);
+            self.start_over(via);
         }
+    }
+
+    fn start_over(&mut self, via: Via<port::Num>) {
+        self.links.close(via);
+        self.link_lost(via);
     }
 
     /// What a broadcast on `port` is framed at: the smaller of what
@@ -945,7 +949,11 @@ impl Router {
         };
         for rif in rifs {
             debug!(neighbor = %via.id, ?telling, rips = rif.rips.len(), "RIF sent");
-            self.send_via(via, Bytes::from(rif.encode()));
+            if !self.send_via(via, Bytes::from(rif.encode())) {
+                info!(neighbor = %via.id, "INP3: no room for a RIF; the interlink starts over");
+                self.start_over(via);
+                return;
+            }
         }
     }
 

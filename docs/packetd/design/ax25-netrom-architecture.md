@@ -4051,7 +4051,9 @@ router its end of that link; a frame for a neighbor the router has
 no link to has one placed (`Handle::place_trying`, no text
 session) and waits, queued up to 64 frames, until the link says it
 is up.  Writes never wait: a link that has all it can hold has the
-frame queued, and NET/ROM's own retransmission covers what is lost.
+frame queued.  A frame for a link with 64 waiting is dropped, and
+NET/ROM's own retransmission covers it, unless it is a RIF, which
+nothing sends again: the interlink then starts over (see "INP3", below).
 A link that closes derates its routes (`Table::link_lost`), unless the
 router had let it go for being quiet.  A circuit that went by the link
 carries on over another neighbor's route if the table has one.  A
@@ -4147,7 +4149,11 @@ INP3 specification's interlink failure has it: the neighbor, whose
 own probe of us may never have failed, then drops what we told it as
 we drop what it told us, and both start the interlink over.  Without
 that, its own RIP, which goes only in a full RIF, would not come
-again until its hourly refresh (ukza-831.111).  The link is placed again
+again until its hourly refresh (ukza-831.111).  The interlink starts
+over in the same way when a RIF finds no room in the link's queue.  The
+table has recorded what the RIF says as told and would not say it again,
+and the INP3 specification re-establishes an interlink that cannot carry
+word of a lost route in time.  The link is placed again
 as the link to any neighbor that a static route names is, and the new
 link is measured and told everything as the first was.  A neighbor
 configured for INP3 while its link is up is measured on that link at
