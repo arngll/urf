@@ -758,7 +758,7 @@ impl LinkThread {
     fn reckon_from(&mut self, now: Instant) {
         let seen = self.switch.busy(self.key.port, now);
         let before = std::mem::replace(&mut self.timing.channel, seen);
-        let busy = seen.total.saturating_sub(before.total);
+        let busy = seen.added_since(before);
         self.timing.now = now;
         self.timing.timers.shift(TimerId::T1, busy);
         if let Some(began) = &mut self.timing.round_trip_began {

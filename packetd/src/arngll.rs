@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::time::{Duration, Instant};
+
 use protocol::arngll::FrameInfo;
 use protocol::arngll::relay::{Ack, acknowledger, acknowledgment};
 use protocol::arngll::retry::{Expired, Transmit};
@@ -64,7 +66,7 @@ pub(crate) async fn send(
                     "ARNGLL: acknowledged");
                 return Ok(Sent { acknowledged: true, tries });
             }
-            () = timer.elapse(awaiting.ack_timeout()) => {}
+            () = elapse_clear(timer, mac, awaiting.ack_timeout()) => {}
         }
         match awaiting.expired() {
             Expired::Again(again) => transmit = again,
@@ -72,5 +74,18 @@ pub(crate) async fn send(
                 return Ok(Sent { acknowledged: false, tries: tries.get() });
             }
         }
+    }
+}
+
+async fn elapse_clear(timer: &dyn Timer, mac: &port::Mac, after: Duration) {
+    let mut left = after;
+    let mut seen = mac.busy(Instant::now());
+    loop {
+        timer.elapse(left).await;
+        left = mac.busy(Instant::now()).added_since(seen);
+        if left.is_zero() {
+            return;
+        }
+        seen = mac.clear().await;
     }
 }

@@ -6747,7 +6747,21 @@ whether it goes again or gives up, is `protocol::arngll::retry`:  a
 the caller reports that the try went, that its Ack came, or that its
 timeout passed, so the machine keeps no clock.  The session server
 measures each timeout with an `acks::Timer`, Tokio's clock, which its
-tests replace to end each timeout themselves.  An Ack names the
+tests replace to end each timeout themselves.
+
+`ack-timeout` is time for which the channel is clear, as T1 is on a link
+("T1 is paused while the channel is busy", above).  The frame may wait at
+the modem for a clear channel, and then takes its time on the air, and
+the other station cannot answer in that time or under another station's
+carrier.  When the timer has run, the sender asks the port's
+`busy::Clock` what was added meanwhile, waits until the channel is clear
+(`port::Mac::clear`), and lets the timer run for that much longer
+(`arngll::elapse_clear`).  The link and the ARNGLL sender take what was
+added from the same function, `busy::Seen::added_since`.  A link moves a
+deadline by it and a sender has no deadline to move, because a sender is
+a task that sleeps and not a thread that looks at its timers.
+
+An Ack names the
 station the frame was for, or its relay once the relay has sent it on
 (`arngll::relay::acknowledger`), so a sender's Ack names the frame's
 destination whether it went direct or through a relay: the relay, and

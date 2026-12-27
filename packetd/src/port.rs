@@ -8,6 +8,7 @@ use bytes::Bytes;
 
 use protocol::ax25::state::NegotiatedParams;
 use protocol::ax25::{n_n, preempt};
+use tokio::sync::watch;
 use urf::arngll::HamAddr;
 use urf::ax25::wire::Path;
 use urf::packet::link::{Mode, Offers};
@@ -136,7 +137,7 @@ pub(crate) struct Mac {
     peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
     /// Transmit channel (hidden — use [`Mac::transmit`]).
     tx: crossbeam_channel::Sender<Leaving>,
-    busy: crate::sync::Mutex<crate::busy::Clock>,
+    busy: watch::Sender<crate::busy::Clock>,
     /// How ARNGLL frames sent on this port are acknowledged.
     arngll: PortArngll,
     /// When the port's ARNGLL beacons go, and what they say.
@@ -178,7 +179,7 @@ impl Mac {
             frame_lifetime: config.ax25.frame_lifetime,
             peer_versions,
             tx,
-            busy: crate::sync::Mutex::default(),
+            busy: watch::Sender::default(),
             beacons: crate::beacon::Beacons::new(&config.arngll, Instant::now()),
             arngll: config.arngll.clone(),
             dama_slave: config.ax25.dama_slave,
@@ -268,11 +269,16 @@ impl Mac {
     }
 
     pub(crate) fn busy(&self, now: Instant) -> crate::busy::Seen {
-        self.busy.lock().read(now)
+        self.busy.borrow().read(now)
+    }
+
+    pub(crate) async fn clear(&self) -> crate::busy::Seen {
+        let _ = self.busy.subscribe().wait_for(|clock| !clock.is_busy()).await;
+        self.busy(Instant::now())
     }
 
     pub(crate) fn hears_of_channel(&self, report: crate::busy::Report, at: Instant) -> bool {
-        self.busy.lock().hear(report, at)
+        self.busy.send_if_modified(|clock| clock.hear(report, at))
     }
 
     /// The port's name.

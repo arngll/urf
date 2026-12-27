@@ -14,6 +14,12 @@ pub(crate) struct Seen {
     pub(crate) total: Duration,
 }
 
+impl Seen {
+    pub(crate) fn added_since(self, before: Self) -> Duration {
+        self.total.saturating_sub(before.total)
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Clock {
     carrier: bool,
@@ -40,10 +46,14 @@ impl Clock {
         false
     }
 
+    pub(crate) fn is_busy(&self) -> bool {
+        self.busy_since.is_some()
+    }
+
     pub(crate) fn read(&self, now: Instant) -> Seen {
         let current =
             self.busy_since.map_or(Duration::ZERO, |since| now.saturating_duration_since(since));
-        Seen { busy: self.busy_since.is_some(), total: self.past + current }
+        Seen { busy: self.is_busy(), total: self.past + current }
     }
 }
 

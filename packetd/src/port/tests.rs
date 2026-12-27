@@ -65,7 +65,7 @@ impl Mac {
             frame_lifetime: None,
             peer_versions: BTreeMap::new(),
             tx,
-            busy: crate::sync::Mutex::default(),
+            busy: watch::Sender::default(),
             beacons: crate::beacon::Beacons::new(&PortArngll::default(), Instant::now()),
             arngll: PortArngll::default(),
             dama_slave: false,
