@@ -26,7 +26,6 @@ use std::task::{Context, Poll, ready};
 use bytes::{Buf, BytesMut};
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
-use tokio::time::Instant;
 use tokio_util::codec::{Decoder, Framed};
 
 use urf::port;
@@ -275,7 +274,8 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
         Ok(Admitted::Relay) => {}
         Ok(Admitted::Pat { remote, circuit }) => {
             send_line(framed.get_mut(), &format!("Connected to {remote}")).await?;
-            carry(circuit, Wire::after_login(framed), hung_up).await;
+            let client = Wire::after_login(framed);
+            unless_long_gone(hung_up, circuit::relay(circuit, client)).await;
             return Ok(());
         }
         Err(refusal) => return send_line(framed.get_mut(), &refusal.to_string()).await,
@@ -284,21 +284,6 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
     log::info!("Relay {addr}: {call} connecting (FBB mail relay)");
 
     run_incoming_fbb(framed, addr, &call, forward).await
-}
-
-async fn carry<S>(circuit: Circuit, client: Wire<S>, hung_up: impl Future<Output = ()>)
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    let (sender, output) = (circuit.sender(), circuit.output());
-    if unless_long_gone(hung_up, circuit::relay(circuit, client)).await.is_some() {
-        return;
-    }
-    let mut last_activity = Instant::now();
-    let left = output.unless_idle(&mut last_activity, BBS_IDLE_TIME, sender.leave()).await;
-    if let Err(idle) = left {
-        log::info!("left a call before packetd had taken everything sent to it: {idle}");
-    }
 }
 
 enum Admitted {

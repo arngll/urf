@@ -246,10 +246,9 @@ a failed write for the hangup
 ([http-terminal](../../webd/design/http-terminal.md), "How a session runs").
 
 The relay port's circuit is a call that packetd carries, and the program exits
-when it is done with it.  When the minute has passed, `relay` therefore leaves
-the circuit as "Disconnect" below describes, so that what the circuit had
-taken from the client still goes to packetd.  If none of it moves for fifteen
-minutes, `relay` exits without waiting any longer.
+when it is done with it.  The minute is therefore also all the time that
+packetd has to take what the client had typed.  When it has passed, `relay`
+exits, and what packetd has not taken is lost.
 
 ### Where circuits come from
 
