@@ -55,7 +55,8 @@ The gateway decides nothing about where a message goes.  At each poll it
 lists its queue, reads each message in it and sends it, and
 `resolve_outbound_email` only writes the address: an email destination as
 it was written, and packet mail as the addressee at the name in
-`isp.remote_email`, in lower case.
+`isp.remote_email`, in lower case.  Packet mail in the queue may name no BBS,
+because routing found the name in the addressee's home BBS.
 
 ## What the ISP gateway does when a transfer fails
 

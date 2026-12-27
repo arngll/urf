@@ -170,22 +170,21 @@ impl Routes {
         profiles: &profile::Handle,
         history: Option<&dyn History>,
     ) -> Result<Vec<station::Id>, userd_client::Error> {
-        if self.gateway.as_ref().is_some_and(|gateway| gateway.carries(&msg.dst)) {
-            return Ok(vec![internet_gateway()]);
-        }
-        let message::Destination::Station { to, at } = &msg.dst else { return Ok(Vec::new()) };
-        let destination = self.destination(to, at.as_ref());
-        let taken = self.decide(msg.msg_type, to, at.as_ref(), destination.as_bstr(), history);
-        if !taken.is_empty() || at.is_some() || msg.msg_type == message::Type::Bulletin {
+        let destination = self.destination(&msg.dst);
+        let taken = self.decide(msg.msg_type, &msg.dst, destination.as_bstr(), history);
+        let message::Destination::Station { to, at: None } = &msg.dst else { return Ok(taken) };
+        if !taken.is_empty() || msg.msg_type == message::Type::Bulletin {
             return Ok(taken);
         }
         let Some(to_call) = octets::parse::<station::Id>(to) else { return Ok(taken) };
         let Some(home) = profiles.home_bbs(to_call.operator()).await? else { return Ok(taken) };
-        Ok(self.decide(msg.msg_type, to, Some(&home.value), destination.as_bstr(), history))
+        let at_home = message::Destination::Station { to: to.clone(), at: Some(home.value) };
+        Ok(self.decide(msg.msg_type, &at_home, destination.as_bstr(), history))
     }
 
-    pub fn destination(&self, to: &message::Recipient, at: Option<&message::At>) -> BString {
-        let area = at.and_then(|at| Address::of_message(at.as_bstr(), self.continents));
+    pub fn destination(&self, dst: &message::Destination) -> BString {
+        let message::Destination::Station { to, at } = dst else { return dst.to_bstring() };
+        let area = at.as_ref().and_then(|at| Address::of_message(at.as_bstr(), self.continents));
         match area.as_ref().map(Address::at_bbs) {
             Some(bbs) if !bbs.is_empty() => bbs.to_owned(),
             _ => to.as_bstr().to_owned(),
@@ -195,15 +194,18 @@ impl Routes {
     fn decide(
         &self,
         msg_type: message::Type,
-        to: &message::Recipient,
-        at: Option<&message::At>,
+        dst: &message::Destination,
         destination: &BStr,
         history: Option<&dyn History>,
     ) -> Vec<station::Id> {
-        if at.is_some_and(|at| at.is_at_bbs(self.local.operator())) {
+        if self.gateway.as_ref().is_some_and(|gateway| gateway.carries(dst)) {
+            return vec![internet_gateway()];
+        }
+        let message::Destination::Station { to, at } = dst else { return Vec::new() };
+        if at.as_ref().is_some_and(|at| at.is_at_bbs(self.local.operator())) {
             return Vec::new();
         }
-        let area = at.and_then(|at| Address::of_message(at.as_bstr(), self.continents));
+        let area = at.as_ref().and_then(|at| Address::of_message(at.as_bstr(), self.continents));
         let message = Addressed {
             to,
             area: area.as_ref(),

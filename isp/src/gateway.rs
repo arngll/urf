@@ -571,13 +571,12 @@ fn resolve_outbound_email(
 ) -> Option<String> {
     match dst {
         message::Destination::Email(address) => Some(address.to_string()),
-        message::Destination::Station { to, at: Some(at) } => {
-            remote_email.filter(|remote| *remote == at).map(|remote| {
+        message::Destination::Station { to, at } => {
+            remote_email.filter(|remote| at.as_ref().is_none_or(|at| at == *remote)).map(|remote| {
                 let domain = octets::lossy(remote).to_ascii_lowercase();
                 format!("{}@{domain}", internet_utils::rfc822::local_part_for(to.as_bstr()))
             })
         }
-        message::Destination::Station { at: None, .. } => None,
     }
 }
 

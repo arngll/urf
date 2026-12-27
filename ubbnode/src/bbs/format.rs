@@ -14,7 +14,7 @@ use userd_client::profile;
 
 use super::SendResult;
 use super::commands::store_error;
-use super::session::ServiceError;
+use super::session::{ServiceError, Unsent};
 use crate::definitions::Diagnostic;
 
 pub(super) fn said_of(name: &message::Name, said: &str) -> BString {
@@ -72,14 +72,18 @@ pub(crate) fn format_send_result(result: &SendResult) -> BString {
         SendResult::Held(Some(name)) => said_of(name, "held for review."),
         SendResult::Held(None) => "Message held for review.\n".into(),
         SendResult::Rejected => "Message rejected by filter.\n".into(),
-        SendResult::NoGateway => "*** Internet mail is not configured on this BBS\n".into(),
-        SendResult::NotACallsign(why) => format!("*** {why}\n").into(),
+        SendResult::Unsent(why) => unsent(why),
     }
+}
+
+fn unsent(why: &Unsent) -> BString {
+    format!("*** {why}\n").into()
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Command<'a> {
     Read,
+    Send,
     Reply,
     Copy,
     Download,
@@ -100,6 +104,7 @@ pub(super) fn not_found(message: impl AsRef<[u8]>) -> BString {
 pub(super) fn unread(why: &ServiceError, command: Command<'_>) -> Result<BString, Diagnostic> {
     match why {
         ServiceError::Killed(name) => Ok(said_of(name, "has been killed.")),
+        ServiceError::Unsent(why) => Ok(unsent(why)),
         ServiceError::Messagesd(why) => refused(why, command),
         ServiceError::Userd(e) => Err(store_error(e)),
     }
@@ -280,7 +285,7 @@ mod tests {
     #[test]
     fn send_to_the_internet_without_a_gateway() {
         assert_eq!(
-            format_send_result(&SendResult::NoGateway),
+            format_send_result(&SendResult::Unsent(Unsent::NoGateway)),
             "*** Internet mail is not configured on this BBS\n"
         );
     }

@@ -571,6 +571,9 @@ the Internet.  `urf_mail::Gateway::carries` says which mail that is, and
 routing asks it the same question.  `Gateway::admits` puts the two together.
 The BBS asks it as soon as the address is known, before it takes the body,
 and gives the caller the reason if the answer is no.  Nothing is stored.
+The BBS has filled in the addressee's home BBS by then, so mail to somebody
+whose home BBS the gateway carries is held to the rule too, and so is a file
+that the caller sends to their own area with `DDU`.
 In `ubbnode` the answer can change during a session, because a telnet
 caller who proves the callsign with `PASSWORD` at the node may send to the
 Internet from then on.  SMTP and the web's mail form take messages only

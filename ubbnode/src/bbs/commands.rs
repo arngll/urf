@@ -11,7 +11,7 @@
 use super::filing;
 use super::format;
 use super::format::Command;
-use super::session::{Bbs, Placed, SendResult};
+use super::session::{Bbs, Placed};
 use super::traffic::steps_taken;
 use crate::command::eval::Commands;
 use crate::command::eval::Control;
@@ -35,7 +35,7 @@ use messagesd_client::message::{AreaCounts, Category, Requester, Scope, Sequence
 use urf::station;
 use urf_mail::message;
 use urf_mail::message::{Selection, TypedArea, sequence};
-use urf_mail::octets;
+use urf_mail::{Caller, octets};
 use userd_client::WriteError;
 use userd_client::profile;
 
@@ -467,14 +467,28 @@ fn destination(bound: &Invocation<'_>) -> Result<message::Destination, Diagnosti
 
 async fn send(
     bbs: &Bbs,
+    caller: Caller,
     kind: message::Type,
     dst: message::Destination,
 ) -> Result<Evaluated, Diagnostic> {
-    let (composition, placed) = bbs.compose(kind, dst).await.map_err(|e| store_error(&e))?;
-    Ok(Evaluated {
-        value: placed.map(|placed| Value::Text(placed_note(&placed))),
-        control: Control::Compose(Box::new(composition)),
-    })
+    match bbs.compose(caller, kind, dst).await {
+        Ok((composition, placed)) => Ok(Evaluated {
+            value: placed.map(|placed| Value::Text(placed_note(&placed))),
+            control: Control::Compose(Box::new(composition)),
+        }),
+        Err(why) => format::unread(&why, Command::Send).map(Evaluated::text),
+    }
+}
+
+async fn upload(bbs: &Bbs, caller: Caller) -> Result<Evaluated, Diagnostic> {
+    let own = message::Destination::Station { to: bbs.user().into(), at: None };
+    match bbs.addressed(caller, message::Type::Personal, own).await {
+        Ok(_) => Ok(Evaluated {
+            value: Some(Value::Text("Send your file over DIDADIT.\n".into())),
+            control: Control::Transition(Next::Didadit(Box::new(Transfer::Upload))),
+        }),
+        Err(why) => format::unread(&why, Command::Send).map(Evaluated::text),
+    }
 }
 
 fn placed_note(placed: &Placed) -> BString {
@@ -618,6 +632,7 @@ async fn mark_each(
 async fn reply(
     bbs: &Bbs,
     which: &Selection,
+    caller: Caller,
     requester: Requester,
 ) -> Result<Evaluated, Diagnostic> {
     let name = match chosen(bbs, which, requester).await?.into_iter().next() {
@@ -627,7 +642,7 @@ async fn reply(
         }
         None => return Ok(Evaluated::text("No messages.\n")),
     };
-    match bbs.reply_to(&name, requester).await {
+    match bbs.reply_to(&name, caller, requester).await {
         Ok((composition, placed)) => {
             let said = bstr::concat([
                 placed.as_ref().map(placed_note).unwrap_or_default(),
@@ -842,6 +857,7 @@ impl BbsCommands {
     async fn perform(
         self,
         bbs: &Bbs,
+        caller: Caller,
         requester: Requester,
         here: &mut message::Area,
         listed: &[userd_client::sessions::Session],
@@ -850,7 +866,7 @@ impl BbsCommands {
             Self::SetPassword(_) => Ok(Evaluated::text("Password updated.\n")),
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Operator => Ok(ask_operator(bbs)),
-            Self::Send { kind, dst } => send(bbs, kind, dst).await,
+            Self::Send { kind, dst } => send(bbs, caller, kind, dst).await,
             Self::Read { which } => {
                 each_chosen(bbs, &which, requester, |name| async move {
                     let read = match bbs.read(&name, requester).await {
@@ -896,11 +912,14 @@ impl BbsCommands {
                 Ok(Evaluated::text(format::format_sequences(&sequences)))
             }
             Self::Categories => categories(bbs, requester).await,
-            Self::Reply { which } => reply(bbs, &which, requester).await,
+            Self::Reply { which } => reply(bbs, &which, caller, requester).await,
             Self::Copy { which, to } => {
                 each_chosen(bbs, std::slice::from_ref(&which), requester, |name| async move {
-                    match bbs.copy_to(&name, &to, requester).await {
-                        Ok(sent) => Ok(format::format_send_result(&sent)),
+                    match bbs.copy_to(&name, &to, caller, requester).await {
+                        Ok((sent, placed)) => {
+                            let note = placed.as_ref().map(placed_note).unwrap_or_default();
+                            Ok(bstr::concat([note, format::format_send_result(&sent)]).into())
+                        }
                         Err(why) => format::unread(&why, Command::Copy),
                     }
                 })
@@ -956,10 +975,7 @@ impl BbsCommands {
                 &bbs.profile().await.map_err(|e| store_error(&e))?,
             ))),
             Self::Download { file } => download(bbs, here, file.as_ref(), requester).await,
-            Self::Upload => Ok(Evaluated {
-                value: Some(Value::Text("Send your file over DIDADIT.\n".into())),
-                control: Control::Transition(Next::Didadit(Box::new(Transfer::Upload))),
-            }),
+            Self::Upload => upload(bbs, caller).await,
             Self::MakeArea(name) => filing::make_area(bbs, &name.of(bbs.user()), requester).await,
             Self::RemoveArea(name) => {
                 filing::remove_area(bbs, here, &name.of(bbs.user()), requester).await
@@ -1121,23 +1137,7 @@ impl Commands for BbsCommands {
             _ => Vec::new(),
         };
         let requester = context.bbs.requester(state.proven);
-        let evaluated = self.perform(&context.bbs, requester, &mut context.area, &listed).await?;
-        if let Control::Compose(composition) = &evaluated.control {
-            if let Err(why) = composition.dst.may_be_sent(composition.kind) {
-                let refused = SendResult::NotACallsign(why);
-                return Ok(Evaluated::text(format::format_send_result(&refused)));
-            }
-            let gateway = context.bbs.config.gateway.as_ref();
-            let is_email = matches!(composition.dst, message::Destination::Email(_));
-            if is_email && gateway.is_none() {
-                return Ok(Evaluated::text(format::format_send_result(&SendResult::NoGateway)));
-            }
-            let admitted = gateway.map(|gateway| gateway.admits(state.caller(), &composition.dst));
-            if let Some(Err(refused)) = admitted {
-                return Ok(Evaluated::text(format!("*** {refused}\n")));
-            }
-        }
-        Ok(evaluated)
+        self.perform(&context.bbs, state.caller(), requester, &mut context.area, &listed).await
     }
 }
 

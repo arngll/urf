@@ -62,6 +62,8 @@ The continent of a country is found through ISO 3166.
 **Mail for the Internet goes to the gateway.**  A message to an email
 address (`SMTP:user@domain`) is for the gateway, and so is one whose
 `@BBS` is the name in `isp.remote_email`, whatever kind of message it is.
+A message with no `@BBS` is for it as well when the home BBS that routing
+looks up for the recipient, as described below, has that name.
 Such a message goes in the gateway's queue and in no partner's.  This is
 decided before any of the rules below, because a partner whose `at_calls`
 has `*` would otherwise be sent a message that also goes out by email.
@@ -154,7 +156,7 @@ from the R: lines of the message being answered
 ([r-lines](r-lines.md)).
 
 The BBS fills in that `@BBS` when the message is sent, as LinBPQ's
-`DecodeSendParams` does.  When SEND or SR names a personal recipient
+`DecodeSendParams` does.  When SEND, SR or SC names a personal recipient
 with no `@`, the BBS asks `userd` the same question, uses the home BBS in
 the answer, and tells the sender where the answer came from:
 "Address @X added from HomeBBS" or "from WP".  The message then travels

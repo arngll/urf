@@ -4,6 +4,7 @@ use messagesd::test_util::served_with;
 use messagesd_client::message as store;
 use messagesd_client::{Error, Refusal};
 use urf_config::{MailConfig, MailFilterConfig};
+use urf_mail::Caller;
 use urf_mail::message::Selection;
 use urf_mail::message::Type::{Bulletin, Personal};
 use urf_mail::message::sequence::Name;
@@ -12,7 +13,7 @@ use userd_client::auth::Roles;
 use userd_client::profile;
 
 use super::*;
-use crate::bbs::session::{Placed, ServiceError};
+use crate::bbs::session::{Placed, ServiceError, Unsent};
 use crate::command::eval::{Commands, Control, Evaluated};
 use crate::definitions::Value;
 
@@ -201,9 +202,9 @@ async fn a_message_whose_body_is_not_shown_is_not_seen() {
     seed(&t.stores, Personal, "W1AW", "K1ABC", "Hi", "hi");
     t.messages.kill_message(killed, Requester::Station).await.unwrap();
 
-    bbs.reply_to(&name("WX/1"), n7lem).await.unwrap();
+    bbs.reply_to(&name("WX/1"), Caller::OverTheAir, n7lem).await.unwrap();
     let vk2dot = "VK2DOT".parse::<station::Id>().unwrap();
-    bbs.copy_to(&name("DX/1"), &vk2dot, n7lem).await.unwrap();
+    bbs.copy_to(&name("DX/1"), &vk2dot, Caller::OverTheAir, n7lem).await.unwrap();
     let refused = bbs.read(&name("ALL/1"), n7lem).await;
     assert!(
         matches!(&refused, Err(ServiceError::Killed(gone)) if *gone == name("ALL/1")),
@@ -239,7 +240,10 @@ async fn a_copy_of_a_message_has_the_bytes_of_the_original() {
     t.messages.submit(original).await.unwrap();
 
     let vk2dot = "VK2DOT".parse::<station::Id>().unwrap();
-    t.bbs("N7LEM").copy_to(&name("WX/1"), &vk2dot, user("N7LEM")).await.unwrap();
+    t.bbs("N7LEM")
+        .copy_to(&name("WX/1"), &vk2dot, Caller::OverTheAir, user("N7LEM"))
+        .await
+        .unwrap();
     let copy = t.messages.read_body(message::Id(2), Requester::Station).await.unwrap();
     assert_eq!(Vec::<u8>::from(copy), b"caf\xe9");
 }
@@ -262,7 +266,10 @@ async fn a_copy_of_a_message_carries_its_files() {
     t.messages.submit(original).await.unwrap();
 
     let vk2dot = "VK2DOT".parse::<station::Id>().unwrap();
-    t.bbs("N7LEM").copy_to(&name("WX/1"), &vk2dot, user("N7LEM")).await.unwrap();
+    t.bbs("N7LEM")
+        .copy_to(&name("WX/1"), &vk2dot, Caller::OverTheAir, user("N7LEM"))
+        .await
+        .unwrap();
     let copy = t.messages.get_header(message::Id(2), Requester::Station).await.unwrap();
     assert_eq!(
         copy.attachments,
@@ -377,7 +384,7 @@ async fn a_message_to_the_internet_is_refused_when_messagesd_has_no_gateway() {
     let t = TestBbs::new();
     let ann = message::Destination::Email("ann@example.org".parse().unwrap());
     let sent = t.bbs("N7LEM").store(Personal, ann, "Hello", "body").await.unwrap();
-    assert_eq!(sent, SendResult::NoGateway);
+    assert_eq!(sent, SendResult::Unsent(Unsent::NoGateway));
     assert_eq!(t.messages.message_count().await.unwrap(), 0);
 }
 
@@ -514,13 +521,13 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
     bbs.store(Personal, to("K1ABC", ""), "a question", "body").await.unwrap();
     let nowhere: Option<Placed> = None;
     assert_eq!(
-        bbs.reply_to(&name("K1ABC/1"), k1abc).await.unwrap(),
+        bbs.reply_to(&name("K1ABC/1"), Caller::OverTheAir, k1abc).await.unwrap(),
         (answer.clone(), nowhere.clone())
     );
 
     bbs.store(Personal, to("K1ABC", ""), "Re: a question", "body").await.unwrap();
     assert_eq!(
-        bbs.reply_to(&name("K1ABC/2"), k1abc).await.unwrap(),
+        bbs.reply_to(&name("K1ABC/2"), Caller::OverTheAir, k1abc).await.unwrap(),
         (answer, nowhere),
         "a reply to a reply does not stack up Re:"
     );
@@ -567,7 +574,7 @@ async fn a_reply_to_an_email_sender_goes_to_the_address_as_written() {
     let from = "SMTP:john.wiseman@ntlworld.com";
     seed(&t.stores, Personal, from, "K1ABC", "hello", "body");
     let (composing, placed) =
-        t.bbs("K1ABC").reply_to(&name("K1ABC/1"), user("K1ABC")).await.unwrap();
+        t.bbs("K1ABC").reply_to(&name("K1ABC/1"), Caller::OverTheAir, user("K1ABC")).await.unwrap();
     assert_eq!(placed, None);
     assert_eq!(composing.dst.to_bstring(), "SMTP:john.wiseman@ntlworld.com");
 }
@@ -579,9 +586,10 @@ async fn a_copy_goes_to_another_station_word_for_word() {
     bbs.store(Personal, to("K1ABC", ""), "a notice", "the body\nof it").await.unwrap();
 
     let vk2dot = "VK2DOT".parse::<station::Id>().unwrap();
-    let copied = bbs.copy_to(&name("K1ABC/1"), &vk2dot, user("K1ABC")).await.unwrap();
+    let copied =
+        bbs.copy_to(&name("K1ABC/1"), &vk2dot, Caller::OverTheAir, user("K1ABC")).await.unwrap();
 
-    assert_eq!(copied, SendResult::Saved(Some(name("K1ABC/SENT/2"))));
+    assert_eq!(copied, (SendResult::Saved(Some(name("K1ABC/SENT/2"))), None));
     let all = selected(&bbs, &Selection::All).await;
     assert_eq!(all.len(), 2);
     assert_eq!(all[1].header.dst, to("VK2DOT", ""));

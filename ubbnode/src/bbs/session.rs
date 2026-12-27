@@ -7,6 +7,7 @@ use messagesd_client::message::{MessageContent, Requester, Scope};
 use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf_forward::fbb::proposal::{self, Proposal};
+use urf_mail::caller::NotProved;
 use urf_mail::message;
 use urf_mail::{Caller, Delivery, octets, prefixed};
 use userd_client::profile;
@@ -101,23 +102,25 @@ impl Bbs {
     /// SEND gave.  The subject and body follow line by line.
     pub(super) async fn compose(
         &self,
+        caller: Caller,
         kind: message::Type,
         dst: message::Destination,
-    ) -> Result<(Composition, Option<Placed>), userd_client::Error> {
-        let (dst, placed) = self.placed(kind, dst).await?;
+    ) -> Result<(Composition, Option<Placed>), ServiceError> {
+        let (dst, placed) = self.addressed(caller, kind, dst).await?;
         Ok((Composition { kind, dst, subject: None }, placed))
     }
 
     pub(super) async fn reply_to(
         &self,
         name: &message::Name,
+        caller: Caller,
         requester: Requester,
     ) -> Result<(Composition, Option<Placed>), ServiceError> {
         let header = self.header(name, requester).await?;
         let subject = prefixed(&header.subject, "Re:").into();
-        let (dst, placed) = self.placed(message::Type::Personal, (&header.from).into()).await?;
-        let composition =
-            Composition { kind: message::Type::Personal, dst, subject: Some(subject) };
+        let kind = message::Type::Personal;
+        let (dst, placed) = self.addressed(caller, kind, (&header.from).into()).await?;
+        let composition = Composition { kind, dst, subject: Some(subject) };
         Ok((composition, placed))
     }
 
@@ -125,20 +128,42 @@ impl Bbs {
         &self,
         name: &message::Name,
         to: &station::Id,
+        caller: Caller,
         requester: Requester,
-    ) -> Result<SendResult, ServiceError> {
+    ) -> Result<(SendResult, Option<Placed>), ServiceError> {
         let MessageContent { header, body, .. } = self.read(name, requester).await?;
+        let msg_type = message::Type::Personal;
+        let to = message::Destination::Station { to: to.into(), at: None };
+        let (dst, placed) = self.addressed(caller, msg_type, to).await?;
         let attachments = self.mail.messages.attachments(&header, requester).await?;
         let copy = Delivery {
-            msg_type: message::Type::Personal,
+            msg_type,
             from: (&self.user).into(),
-            dst: message::Destination::Station { to: to.into(), at: None },
+            dst,
             bid: None,
             subject: header.subject,
             body,
             attachments,
         };
-        Ok(self.submit(copy).await?)
+        Ok((self.submit(copy).await?, placed))
+    }
+
+    pub(super) async fn addressed(
+        &self,
+        caller: Caller,
+        kind: message::Type,
+        dst: message::Destination,
+    ) -> Result<(message::Destination, Option<Placed>), ServiceError> {
+        let (dst, placed) = self.placed(kind, dst).await?;
+        dst.may_be_sent(kind).map_err(Unsent::from)?;
+        match &self.config.gateway {
+            Some(gateway) => gateway.admits(caller, &dst).map_err(Unsent::from)?,
+            None if matches!(dst, message::Destination::Email(_)) => {
+                return Err(Unsent::NoGateway.into());
+            }
+            None => {}
+        }
+        Ok((dst, placed))
     }
 
     async fn placed(
@@ -199,8 +224,8 @@ impl Bbs {
                 Ok(SendResult::Held(mail::name_as_sent(messages, id, &self.user).await))
             }
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),
-            Err(Rejection::NoGateway) => Ok(SendResult::NoGateway),
-            Err(Rejection::NotACallsign(why)) => Ok(SendResult::NotACallsign(why)),
+            Err(Rejection::NoGateway) => Ok(SendResult::Unsent(Unsent::NoGateway)),
+            Err(Rejection::NotACallsign(why)) => Ok(SendResult::Unsent(why.into())),
             Err(Rejection::DuplicateBid(bid)) => Err(Refusal::DuplicateBid(bid).into()),
             Err(Rejection::Store(e)) => Err(e),
         }
@@ -231,6 +256,8 @@ pub(super) enum ServiceError {
     #[error("message {0} has been killed")]
     Killed(message::Name),
     #[error(transparent)]
+    Unsent(#[from] Unsent),
+    #[error(transparent)]
     Messagesd(#[from] Error),
     #[error(transparent)]
     Userd(#[from] userd_client::Error),
@@ -250,6 +277,16 @@ pub(super) struct Placed {
     pub(super) from: profile::Source,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum Unsent {
+    #[error("Internet mail is not configured on this BBS")]
+    NoGateway,
+    #[error(transparent)]
+    NotACallsign(#[from] message::NotACallsign),
+    #[error(transparent)]
+    NotProved(#[from] NotProved),
+}
+
 /// Result of a send (create message) operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SendResult {
@@ -259,6 +296,5 @@ pub(crate) enum SendResult {
     Held(Option<message::Name>),
     /// Message was rejected by a filter.
     Rejected,
-    NoGateway,
-    NotACallsign(message::NotACallsign),
+    Unsent(Unsent),
 }

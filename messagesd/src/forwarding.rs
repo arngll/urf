@@ -124,9 +124,7 @@ impl Forwarding {
         let mut destinations = BTreeSet::new();
         for &msg_id in msg_ids {
             let Some(header) = store.get_header(msg_id)? else { continue };
-            if let message::Destination::Station { to, at } = &header.dst {
-                destinations.insert(self.routes.destination(to, at.as_ref()));
-            }
+            destinations.insert(self.routes.destination(&header.dst));
         }
         Ok(destinations)
     }
