@@ -540,7 +540,7 @@ fn b2_receive_fc_proposal() {
         Transition::Line(LinePhase::ReceivingProposals(ref rp)) => {
             assert_eq!(
                 rp.rx_proposals,
-                [Ok(Proposal::Encapsulated {
+                [Some(Proposal::Encapsulated {
                     bid: urf_mail::message::Bid::new("BID_REMOTE").unwrap(),
                     size: 5000,
                     compressed_size: 1234

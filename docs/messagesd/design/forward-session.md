@@ -362,8 +362,11 @@ exchange between two BBSes in TLA+.
   space at either end.  A sum that does not cancel ends the session, and
   so do a proposal without the fields of one, a size that is not a number
   and an `FS` line, which is no answer to anything here.  A line that has
-  the fields but names a sender, an addressee, an `@BBS` or
-  a BID that is not one is a proposal that we refuse.  The fields are
+  the fields but names a message type, a sender, an addressee, an `@BBS`
+  or a BID that is not one is a proposal that we refuse.  We also refuse
+  one that states a size over 10 MiB, which is the most that the store
+  takes; of the two sizes in an `FC` line, either may be the one that is
+  too large.  The fields are
   octets, and one that is not ASCII is part of a name like any other
   ([octets](../../design/octets.md)).  The line of a refused proposal
   counts in the checksum like any other.  Ending the session for it would leave the

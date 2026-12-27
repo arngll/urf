@@ -48,6 +48,13 @@ impl Proposal {
             Self::Encapsulated { bid, .. } => bid,
         }
     }
+
+    pub(crate) fn size(&self) -> usize {
+        match self {
+            Self::Message(message) => message.size,
+            Self::Encapsulated { size, compressed_size, .. } => *size.max(compressed_size),
+        }
+    }
 }
 
 /// An `FA` or `FB` proposal.
@@ -183,9 +190,6 @@ pub enum ProposalError {
     /// A required field is missing or cannot be parsed.
     #[error("missing field: {0}")]
     MissingField(String),
-    /// The message type character is not `P`, `B`, or `T`.
-    #[error("invalid message type: {0}")]
-    InvalidType(char),
     /// The `F>` trailer does not cancel the sum of the proposal lines.
     #[error("proposal checksum mismatch: lines sum to {sum:02X}, trailer {trailer:02X}")]
     ChecksumMismatch { sum: u8, trailer: u8 },
@@ -251,7 +255,7 @@ impl Checksum {
 /// # Errors
 ///
 /// Returns [`ProposalError`] if the line has too few fields, an unknown format
-/// prefix, an invalid message type, or unparseable size fields.
+/// prefix, a name or a message type that is not one, or unparseable size fields.
 pub fn parse_proposal_line(line: impl AsRef<[u8]>) -> Result<Proposal, ProposalError> {
     let mut input = line.as_ref().trim_ascii_start();
     let prefix =
@@ -286,16 +290,12 @@ fn message_proposal(format: Kind, input: &mut &[u8]) -> Result<Proposal, Proposa
     let (ty, from, at_bbs, to, bid, size_text) = (field, field, field, field, field, field)
         .parse_next(input)
         .map_err(|_| ProposalError::MissingField("expected 7 fields".into()))?;
-    let type_char =
-        ty.chars().next().ok_or_else(|| ProposalError::MissingField("message type".into()))?;
-    let msg_type =
-        message::Type::from_char(type_char).ok_or(ProposalError::InvalidType(type_char))?;
     let size = size(size_text, "size")?;
     if let Some(compressed) = opt(field).parse_next(input).unwrap_or(None) {
         self::size(compressed, "compressed_size")?;
     }
     let header = Header {
-        msg_type,
+        msg_type: name(ty, ty.chars().next().and_then(message::Type::from_char))?,
         from: name(from, message::Originator::parse(from).ok())?,
         to: name(to, message::Recipient::new(to))?,
         at_bbs: Some(name(at_bbs, message::At::new(at_bbs))?),

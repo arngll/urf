@@ -26,7 +26,6 @@ use crate::fbb::proposal;
 use crate::fbb::proposal::Checksum;
 use crate::fbb::proposal::Command;
 use crate::fbb::proposal::Disposition;
-use crate::fbb::proposal::NotAName;
 use crate::fbb::proposal::Proposal;
 use crate::fbb::proposal::ProposalError;
 use crate::fbb::sid;
@@ -259,7 +258,7 @@ pub struct AwaitingFs {
 #[derive(Debug)]
 pub struct ReceivingProposals {
     transfer: Transfer,
-    rx_proposals: Vec<Result<Proposal, NotAName>>,
+    rx_proposals: Vec<Option<Proposal>>,
     checksum: Checksum,
     sent: Vec<message::Id>,
     tx_queue: Queue,
@@ -270,7 +269,7 @@ pub struct ReceivingProposals {
 #[derive(Debug)]
 pub struct Deciding {
     transfer: Transfer,
-    proposals: Vec<Result<Proposal, NotAName>>,
+    proposals: Vec<Option<Proposal>>,
     tx_queue: Queue,
 }
 
@@ -287,8 +286,8 @@ impl Deciding {
         let answers: Vec<Disposition> = proposals
             .iter()
             .map(|proposal| match proposal {
-                Ok(_) => decided.next().unwrap_or(Disposition::Defer),
-                Err(NotAName(_)) => Disposition::Reject,
+                Some(_) => decided.next().unwrap_or(Disposition::Defer),
+                None => Disposition::Reject,
             })
             .collect();
         let fs_line = proposal::encode_fs_line(&answers);
@@ -297,7 +296,7 @@ impl Deciding {
             .into_iter()
             .zip(answers)
             .filter(|(_, d)| matches!(d, Disposition::Accept))
-            .filter_map(|(p, _)| p.ok())
+            .filter_map(|(p, _)| p)
             .collect();
         if accepted.is_empty() {
             let (mut more, next) = our_turn(transfer, tx_queue);
@@ -672,13 +671,13 @@ impl ReceivingProposals {
                 Err(e) => unreadable(actions, Error::Proposal(e)),
             },
             Command::Proposal => {
-                let proposal = match proposal::parse_proposal_line(text) {
-                    Ok(proposal) => Ok(proposal),
-                    Err(ProposalError::Name(not_a_name)) => Err(not_a_name),
+                let wanted = match proposal::parse_proposal_line(text) {
+                    Ok(proposal) => Some(proposal).filter(|p| p.size() <= bodies::LIMIT),
+                    Err(ProposalError::Name(_)) => None,
                     Err(e) => return unreadable(actions, Error::Proposal(e)),
                 };
                 self.checksum.add_line(line.octets());
-                self.rx_proposals.push(proposal);
+                self.rx_proposals.push(wanted);
                 (actions, self.into())
             }
         }

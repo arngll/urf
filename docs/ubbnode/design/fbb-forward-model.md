@@ -72,8 +72,9 @@ stored.
 - `ReadProps(b)`: `b` reads the partner's proposals, which are also
   the receipt for the bodies in its `sent`.  It answers `-` for a
   message whose BID it holds or that its filters refuse, and `+` or `=`
-  for any other.  A proposal with a name that is not one is answered `-`
-  too, and the model counts it among those that the filters refuse.
+  for any other.  A proposal with a name or a message type that is not
+  one, or with a size that the store does not take, is answered `-` too,
+  and the model counts it among those that the filters refuse.
   When to answer `=` is the environment's choice, and the number of
   deferrals is bounded.  If `b` accepted anything, it waits for the
   bodies, and otherwise it takes the turn.
