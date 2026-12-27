@@ -18,11 +18,12 @@ impl Address {
     pub(crate) const LONGEST_TEXT: usize = DIGITS;
 
     pub(crate) fn parse(text: &[u8]) -> Result<Self, NotAnAddress> {
-        if text.len() != DIGITS || !text.iter().all(u8::is_ascii_digit) {
+        let digits: Vec<u8> = text.iter().copied().filter(|&octet| octet != b'-').collect();
+        if digits.len() != DIGITS || !digits.iter().all(u8::is_ascii_digit) {
             return Err(NotAnAddress);
         }
         let mut octets = [0; 5];
-        for (octet, [high, low]) in octets.iter_mut().zip(text.as_chunks().0) {
+        for (octet, [high, low]) in octets.iter_mut().zip(digits.as_chunks().0) {
             *octet = (high - b'0') << 4 | (low - b'0');
         }
         Ok(Self(octets))

@@ -192,7 +192,7 @@ async fn a_call_is_not_placed_from_an_address_that_an_endpoint_or_a_call_being_s
 #[tokio::test]
 async fn a_call_is_not_placed_from_the_address_it_calls() {
     let kz2x_8 = id("KZ2X-8");
-    let number = urf::rose::Address::parse("2043651001").unwrap();
+    let number = "2043651001".parse::<urf::rose::Address>().unwrap();
     for called in [
         Called::Ax25 { port: None, dst: kz2x_8, via: vec![] },
         Called::Netrom { dst: kz2x_8 },
@@ -218,7 +218,7 @@ async fn a_caller_with_no_free_ssid_is_told_so_and_no_call_is_placed() {
 #[tokio::test]
 async fn a_call_over_each_protocol_is_placed_from_the_callers_source() {
     let port = "vhf".parse::<port::Name>().unwrap();
-    let number = urf::rose::Address::parse("2043651001").unwrap();
+    let number = "2043651001".parse::<urf::rose::Address>().unwrap();
     let (src, n7lem, w1aw) = (id("KZ2X-8"), id("N7LEM"), id("W1AW"));
     for called in [
         Called::Ax25 { port: Some(port), dst: w1aw, via: vec![n7lem] },

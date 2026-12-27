@@ -52,7 +52,7 @@ fn w2xyz() -> Neighbor {
 
 fn to_31() -> rose::wire::Route {
     rose::wire::Route {
-        prefix: urf::rose::Address::parse("3100000000").unwrap(),
+        prefix: "3100000000".parse::<urf::rose::Address>().unwrap(),
         digits: Bounded::new(4).unwrap(),
         neighbor: id("K2ABC-7"),
         port: vhf(),
@@ -454,7 +454,7 @@ fn a_rose_route_is_added_and_removed_and_a_node_forgotten() {
 
 #[test]
 fn the_rose_nodes_far_ends_are_shown_one_to_a_line_as_the_file_gives_them() {
-    let x121 = |digits| urf::rose::Address::parse(digits).unwrap();
+    let x121 = |digits: &str| digits.parse::<urf::rose::Address>().unwrap();
     let node = rose::wire::Node {
         ax25: id("KZ2X-7"),
         address: x121("3100123456"),

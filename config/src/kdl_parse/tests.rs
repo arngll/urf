@@ -2092,7 +2092,7 @@ port "hf" {}
     );
     let id = |text: &str| text.parse::<station::Id>().unwrap();
     let port = |text: &str| text.parse::<urf::port::Name>().unwrap();
-    let x121 = |text: &str| urf::rose::Address::parse(text).unwrap();
+    let x121 = |text: &str| text.parse::<urf::rose::Address>().unwrap();
     let quality = |worth| urf::netrom::routing::Quality::new(worth).unwrap();
     assert_eq!(
         config.netrom,

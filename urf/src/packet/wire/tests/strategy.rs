@@ -90,7 +90,7 @@ fn node_alias() -> impl Strategy<Value = netrom::Alias> {
 }
 
 fn rose_address() -> impl Strategy<Value = rose::Address> {
-    "[0-9]{10}".prop_map(|text| rose::Address::parse(&text).unwrap())
+    "[0-9]{10}".prop_map(|text| text.parse::<rose::Address>().unwrap())
 }
 
 fn rose_station() -> impl Strategy<Value = rose::wire::Station> {

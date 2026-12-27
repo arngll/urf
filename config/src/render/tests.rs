@@ -791,13 +791,13 @@ type Identity = (
 );
 
 fn x121() -> impl Strategy<Value = urf::rose::Address> {
-    "[0-9]{10}".prop_map(|digits| urf::rose::Address::parse(&digits).unwrap())
+    "[0-9]{10}".prop_map(|digits| digits.parse::<urf::rose::Address>().unwrap())
 }
 
 fn rose_route() -> impl Strategy<Value = rose::wire::Route> {
     ("[0-9]{1,10}", 0u32..=10, any::<station::Id>(), port_name()).prop_map(
         |(prefix, digits, neighbor, port)| rose::wire::Route {
-            prefix: urf::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),
+            prefix: format!("{prefix:0<10}").parse::<urf::rose::Address>().unwrap(),
             digits: Bounded::new(digits).unwrap(),
             neighbor,
             port,
@@ -1072,7 +1072,7 @@ fn a_station_block_says_how_long_a_shutdown_waits() {
 
 #[test]
 fn a_rose_nodes_far_ends_are_written_as_prefix_blocks_with_their_options_in_one_order() {
-    let address = |digits| urf::rose::Address::parse(digits).unwrap();
+    let address = |digits: &str| digits.parse::<urf::rose::Address>().unwrap();
     let rose = identity::Rose {
         node: rose::wire::Node {
             ax25: "KZ2X".parse::<station::Id>().unwrap(),

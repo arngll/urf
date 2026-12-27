@@ -84,7 +84,7 @@ port "vhf" {
             netrom: Some(lemnod()),
             rose: Some(rose::wire::Node {
                 ax25: id("N7LEM"),
-                address: Address::parse("3100555123").unwrap(),
+                address: "3100555123".parse::<Address>().unwrap(),
                 coverage: Vec::new(),
                 far_ends: Default::default(),
             }),
@@ -97,7 +97,7 @@ port "vhf" {
         },
         neighbors: vec![vk2dot(true)],
         routes: vec![rose::wire::Route {
-            prefix: Address::parse("3100000000").unwrap(),
+            prefix: "3100000000".parse::<Address>().unwrap(),
             digits: Bounded::new(4).unwrap(),
             neighbor: id("VK2DOT"),
             port: vhf(),
@@ -182,7 +182,7 @@ reserve {
 }
 "#,
     );
-    let x121 = |digits| Address::parse(digits).unwrap();
+    let x121 = |digits: &str| digits.parse::<Address>().unwrap();
     let listeners = listeners(&config);
     let node = super::identity(&config, &listeners).unwrap().station.rose.unwrap();
     assert_eq!(node.address, x121("3100555123"));
@@ -217,7 +217,7 @@ lsockemud {
 }
 "#,
     );
-    let x121 = |digits| Address::parse(digits).unwrap();
+    let x121 = |digits: &str| digits.parse::<Address>().unwrap();
     let listeners = listeners(&config);
     let station = super::identity(&config, &listeners).unwrap().station;
     let netrom = station.netrom.unwrap();
@@ -249,9 +249,9 @@ services {
     );
     let listeners = listeners(&config);
     let node = super::identity(&config, &listeners).unwrap().station.rose.unwrap();
-    let at = |digits, call| {
+    let at = |digits: &str, call| {
         rose::wire::Name::new(rose::wire::Station {
-            address: Address::parse(digits).unwrap(),
+            address: digits.parse::<Address>().unwrap(),
             ax25: id(call),
         })
     };
@@ -303,7 +303,7 @@ fn the_kz2x_example_gives_packetd_its_neighbors_and_its_rose_route() {
     let expected = expected.map(|(call, port, inp3)| (call.to_owned(), port.to_owned(), inp3));
     assert_eq!(neighbors, expected);
     let node = identity.station.rose.unwrap();
-    assert_eq!((node.ax25, node.address), (id("KZ2X"), Address::parse("2403110100").unwrap()));
+    assert_eq!((node.ax25, node.address), (id("KZ2X"), "2403110100".parse::<Address>().unwrap()));
     assert_eq!(identity.routes.len(), 1);
     assert_eq!(identity.station.arngll, Some(arngll::Address::parse("KZ2X").unwrap()));
 }

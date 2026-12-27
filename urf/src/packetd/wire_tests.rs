@@ -47,7 +47,7 @@ fn established<P: Protocol>(inbound: bool, established: P::Established) -> Circu
 }
 
 fn number() -> rose::Address {
-    rose::Address::parse("2043651001").unwrap()
+    "2043651001".parse::<rose::Address>().unwrap()
 }
 
 fn in_use(objects: &Objects) -> BTreeSet<station::Id> {

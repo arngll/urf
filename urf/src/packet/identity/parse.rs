@@ -181,7 +181,7 @@ fn port_named(key: &str, text: &str) -> Result<port::Name, Refused> {
 }
 
 fn x121(key: &str, text: &str) -> Result<Address, Refused> {
-    Address::parse(text).map_err(|e| invalid(key, text, e.to_string()))
+    text.parse::<Address>().map_err(|e| invalid(key, text, e.to_string()))
 }
 
 fn netrom_route(node: &KdlNode) -> Result<NetromRoute, Refused> {

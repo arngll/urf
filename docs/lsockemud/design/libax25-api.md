@@ -117,7 +117,9 @@ Rust but for one cast in `field`, from C characters to octets.
 - `ax25` and `rose` are the core of the address functions.  `ax25` has
   the seven-octet address, its reading from text and its text, the
   comparison of two addresses, and the path of a destination and up to
-  eight digipeaters.  `rose` has the five-octet ROSE address.
+  eight digipeaters.  `rose` has the five-octet ROSE address, which it
+  reads from ten digits, skipping any hyphens, as every program of the
+  station does: `3100-123456` is `3100123456`.
 - `address` is the shell over both.
 - `ports` is the core of the port files.  A `Table` is what one file
   says, with each port matched to its interface.  What AX.25, NET/ROM

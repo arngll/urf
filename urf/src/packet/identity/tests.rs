@@ -28,7 +28,7 @@ fn port(name: &str) -> port::Name {
 }
 
 fn x121(digits: &str) -> Address {
-    Address::parse(digits).unwrap()
+    digits.parse::<Address>().unwrap()
 }
 
 fn neighbor(callsign: &str, netrom: Option<NeighborSettings>) -> Neighbor {

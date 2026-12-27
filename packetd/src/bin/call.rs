@@ -172,7 +172,7 @@ enum Refused {
     #[error("{0}")]
     Station(#[from] station::Error),
     #[error("{0}")]
-    X121(#[from] rose::Error),
+    X121(#[from] rose::ParseError),
     #[error("{0}")]
     Ham(#[from] arngll::Error),
     #[error("{0}")]
@@ -262,7 +262,7 @@ impl Args {
             Protocol::Rose => Dial::Rose {
                 user: id(&from)?,
                 dial: x25::Dial {
-                    destination: rose::Address::parse(&station)?,
+                    destination: station.parse::<rose::Address>()?,
                     called: self.to_call.as_deref().map(id).transpose()?,
                     via: x25::Digipeaters::DIRECT,
                     user_data: x25::UserData::default(),

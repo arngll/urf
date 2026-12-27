@@ -291,7 +291,7 @@ mod tests {
                 ..session(3, "N7LEM", Protocol::Ax25)
             },
             Session {
-                remote: Some(Address::X121(urf::rose::Address::parse("2080110001").unwrap())),
+                remote: Some(Address::X121("2080110001".parse::<urf::rose::Address>().unwrap())),
                 ..session(4, "VK2DOT-7", Protocol::Rose)
             },
             session(5, "N7LEM", Protocol::Http),

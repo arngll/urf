@@ -659,7 +659,7 @@ mod tests {
             vec![
                 Response::Output("Connecting to N0CALL at 2043651001...\n".into()),
                 Response::Transition(Next::Call(Called::Rose {
-                    dst: urf::rose::Address::parse("2043651001").unwrap(),
+                    dst: "2043651001".parse::<urf::rose::Address>().unwrap(),
                     called: Some("N0CALL".parse::<station::Id>().unwrap()),
                 }))
             ]

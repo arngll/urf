@@ -101,7 +101,7 @@ fn an_ascii_digit_is_a_digit_and_nothing_else_is() {
 
 #[test]
 fn an_address_is_five_bcd_bytes_and_serializes_as_its_digits() {
-    let addr = Address::parse("2080931214").unwrap();
+    let addr = "2080931214".parse::<Address>().unwrap();
     assert_eq!(addr.as_bytes(), &[0x20, 0x80, 0x93, 0x12, 0x14]);
     assert_eq!(serde_json::to_string(&addr).unwrap(), "\"2080931214\"");
 }

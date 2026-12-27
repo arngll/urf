@@ -27,7 +27,9 @@ fn octets_that_are_no_digits_are_written_in_hexadecimal_capitals() {
 
 #[test]
 fn anything_but_ten_digits_is_refused() {
-    for text in ["", "310012345", "31001234567", "310012345x", "3100ABCDEF", "3100,12345", "3100-12345"] {
+    for text in
+        ["", "310012345", "31001234567", "310012345x", "3100ABCDEF", "3100,12345", "3100-12345"]
+    {
         assert_eq!(Address::parse(text.as_bytes()), Err(NotAnAddress), "{text}");
     }
 }

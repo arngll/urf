@@ -406,6 +406,8 @@ This is what urf does with the circuits that packetd gives it.
   `C 2043651001 VK2DOT-9`, beside `C <callsign>` and
   `C <port> <callsign> [VIA ...]`.  A port is 1-65535 and an address is
   ten digits, so ten digits are always an address and fewer are a port.
+  An address may have hyphens between its digits, as in `2043-651001`,
+  here and wherever else one is written as text; it is shown without.
   More than ten are neither, so an address typed with a digit too many
   is reported as such and not read as a port with leading zeros.
   `Target::parse` (`ubbnode/src/node/connect.rs`) decides this from the

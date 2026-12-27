@@ -162,7 +162,7 @@ impl std::str::FromStr for Address {
         if let Ok(socket) = text.parse() {
             return Ok(Self::Socket(socket));
         }
-        if let Ok(number) = rose::Address::parse(text) {
+        if let Ok(number) = text.parse::<rose::Address>() {
             return Ok(Self::X121(number));
         }
         text.parse::<station::Id>().map(Self::Station).map_err(|_| NotAnAddress(text.to_owned()))
@@ -305,7 +305,7 @@ mod tests {
     }
 
     fn number() -> rose::Address {
-        rose::Address::parse("2043651001").unwrap()
+        "2043651001".parse::<rose::Address>().unwrap()
     }
 
     #[test]

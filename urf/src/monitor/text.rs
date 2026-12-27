@@ -531,8 +531,8 @@ mod tests {
 
     #[test]
     fn a_rose_packet_says_its_channel_its_kind_and_its_parties() {
-        let party = |address, call| Party {
-            address: rose::Address::parse(address).unwrap(),
+        let party = |address: &str, call| Party {
+            address: address.parse::<rose::Address>().unwrap(),
             call,
             digis: Vec::new(),
         };

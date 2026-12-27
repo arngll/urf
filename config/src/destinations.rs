@@ -617,7 +617,7 @@ mod tests {
     fn a_number_reaches_the_node() {
         let table = Destinations::from_config(&configured()).unwrap();
         let number =
-            urf::transport::Address::X121(urf::rose::Address::parse("2043651001").unwrap());
+            urf::transport::Address::X121("2043651001".parse::<urf::rose::Address>().unwrap());
         assert_eq!(table.service_for(&number), Service::Node);
     }
 

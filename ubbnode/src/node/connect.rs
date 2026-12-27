@@ -48,14 +48,14 @@ impl Target {
         let mut input = std::str::from_utf8(text)
             .map_err(|_| malformed(octets::between("bad address '", text, "'")))?;
         let first = word.parse_next(&mut input).map_err(|_| usage())?;
-        if first.bytes().all(|b| b.is_ascii_digit()) {
-            if let Ok(dst) = rose::Address::parse(first) {
-                let called = next_word(&mut input).map(station_id).transpose()?;
-                if !input.trim().is_empty() {
-                    return Err(usage());
-                }
-                return Ok(Self::Rose { dst, called });
+        if let Ok(dst) = first.parse::<rose::Address>() {
+            let called = next_word(&mut input).map(station_id).transpose()?;
+            if !input.trim().is_empty() {
+                return Err(usage());
             }
+            return Ok(Self::Rose { dst, called });
+        }
+        if first.bytes().all(|b| b.is_ascii_digit()) {
             let port =
                 if first.len() < rose::DIGITS { first.parse::<port::Num>().ok() } else { None };
             let port = port.ok_or_else(|| {
@@ -195,19 +195,19 @@ mod tests {
     fn ten_digits_are_a_rose_circuit_with_an_address_or_not() {
         assert_eq!(
             Target::parse("2043651001").unwrap(),
-            Target::Rose { dst: rose::Address::parse("2043651001").unwrap(), called: None }
+            Target::Rose { dst: "2043651001".parse::<rose::Address>().unwrap(), called: None }
         );
         assert_eq!(
             Target::parse("0000000001 N0CALL").unwrap(),
             Target::Rose {
-                dst: rose::Address::parse("0000000001").unwrap(),
+                dst: "0000000001".parse::<rose::Address>().unwrap(),
                 called: Some(id("N0CALL"))
             }
         );
         assert_eq!(
             Target::parse("2043-651001 N0CALL").unwrap(),
             Target::Rose {
-                dst: rose::Address::parse("2043651001").unwrap(),
+                dst: "2043651001".parse::<rose::Address>().unwrap(),
                 called: Some(id("N0CALL"))
             }
         );
@@ -242,7 +242,7 @@ mod tests {
                     }
                 ),
                 ("[0-9]{10}", proptest::option::of(id())).prop_map(|(dst, called)| Target::Rose {
-                    dst: rose::Address::parse(&dst).unwrap(),
+                    dst: dst.parse::<rose::Address>().unwrap(),
                     called,
                 }),
             ]

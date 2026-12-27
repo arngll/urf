@@ -104,7 +104,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
         }),
         rose: Some(rose::wire::Node {
             ax25: id("N7LEM-3"),
-            address: Address::parse("3100555123").unwrap(),
+            address: "3100555123".parse::<Address>().unwrap(),
             coverage: vec![],
             far_ends: Default::default(),
         }),
@@ -125,7 +125,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
         options: NeighborOptions::default(),
     };
     let route = rose::wire::Route {
-        prefix: Address::parse("3100000000").unwrap(),
+        prefix: "3100000000".parse::<Address>().unwrap(),
         digits: Bounded::new(4).unwrap(),
         neighbor: id("VK2DOT"),
         port: vhf(),

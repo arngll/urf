@@ -606,7 +606,7 @@ async fn a_handed_call_is_answered_and_says_who_calls_over_what() {
         )
     );
     let info = took(handed_rose(rose_caller()), &packetd, double).await.info;
-    let number = |digits| Called::X121(Address::parse(digits).unwrap());
+    let number = |digits: &str| Called::X121(digits.parse::<Address>().unwrap());
     assert_eq!(info.port(), None);
     assert_eq!(info.nodes(), None);
     assert_eq!(
@@ -625,7 +625,7 @@ async fn a_handed_call_is_answered_and_says_who_calls_over_what() {
 #[tokio::test]
 async fn a_rose_call_that_names_no_station_says_the_number_it_called() {
     let (double, packetd) = Double::recording();
-    let address = Address::parse("2403110100").unwrap();
+    let address = "2403110100".parse::<Address>().unwrap();
     let caller =
         rose::wire::Caller { local: rose::wire::Party { address, ax25: None }, ..rose_caller() };
     let info = took(handed_rose(caller), &packetd, double).await.info;
@@ -974,7 +974,7 @@ async fn a_connection_that_carries_no_call_is_not_answered() {
 }
 
 fn rose_node(address: &str, far_ends: rose::wire::FarEnds) -> StationIdentity {
-    let address = Address::parse(address).unwrap();
+    let address = address.parse::<Address>().unwrap();
     let node = rose::wire::Node { ax25: id("N7LEM"), address, coverage: Vec::new(), far_ends };
     StationIdentity { rose: Some(node), ..Default::default() }
 }
@@ -988,7 +988,7 @@ fn rose_names_bound(packetd: &Recorder) -> Vec<rose::wire::Name> {
 }
 
 fn n7lem_at(address: &str) -> rose::wire::Name {
-    let address = Address::parse(address).unwrap();
+    let address = address.parse::<Address>().unwrap();
     rose::wire::Name::new(rose::wire::Station { address, ax25: id("N7LEM") })
 }
 
@@ -1010,7 +1010,7 @@ async fn a_change_of_far_end_options_alone_binds_no_rose_endpoint_again() {
     };
     tokio::time::timeout(WAIT, bound(1)).await.expect("the node's address is bound");
 
-    let prefix = Address::parse("2080000000").unwrap().prefix(4);
+    let prefix = "2080000000".parse::<Address>().unwrap().prefix(4);
     let options = [rose::wire::Workaround::MessagePerPacket].into();
     packetd.identity_as(rose_node("3100555123", [(prefix, options)].into()));
     while calls.try_recv().is_ok() {}

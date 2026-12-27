@@ -16,7 +16,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use winnow::combinator::{preceded, repeat};
-use winnow::error::{ContextError, ParserError};
+use winnow::error::ParserError;
 use winnow::prelude::*;
 use winnow::token::{one_of, take_while};
 
@@ -36,16 +36,6 @@ const DNIC_DIGITS: usize = 4;
 const STATION_DIGITS: usize = 6;
 
 pub const DIGITS: usize = DNIC_DIGITS + STATION_DIGITS;
-
-/// Why a string is not a ROSE address.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum Error {
-    /// X.121 addresses are decimal digits and nothing else.
-    #[error("ROSE address is not all digits: {0}")]
-    NotNumeric(char),
-    #[error("ROSE address must be {DIGITS} digits, got {0}")]
-    Length(usize),
-}
 
 /// A ROSE network address: 10-digit BCD in 5 bytes.
 ///
@@ -189,17 +179,6 @@ impl Address {
         &self.0
     }
 
-    pub fn parse(s: &str) -> Result<Self, Error> {
-        let mut input = s;
-        let digits = take_while::<_, _, ContextError>(0.., '0'..='9')
-            .parse_next(&mut input)
-            .unwrap_or_default();
-        if let Some(bad) = input.chars().next() {
-            return Err(Error::NotNumeric(bad));
-        }
-        digits.parse::<Self>().map_err(|_| Error::Length(digits.len()))
-    }
-
     pub fn hyphenated(&self) -> String {
         let digits = self.digits();
         format!("{}-{}", &digits[..DNIC_DIGITS], &digits[DNIC_DIGITS..])
@@ -294,18 +273,18 @@ impl fmt::Debug for Address {
 impl FromStr for Address {
     type Err = ParseError;
 
-    /// Parse from a 10-character decimal string (with optional hyphen
-    /// after the 4th digit for readability).
+    /// Parse from a 10-digit decimal string (with optional hyphens
+    /// between the digits for readability).
     fn from_str(s: &str) -> Result<Self, ParseError> {
         Self::parser(&mut { s })
     }
 }
 
 impl TryFrom<String> for Address {
-    type Error = Error;
+    type Error = ParseError;
 
-    fn try_from(s: String) -> Result<Self, Error> {
-        Self::parse(&s)
+    fn try_from(s: String) -> Result<Self, ParseError> {
+        s.parse()
     }
 }
 
@@ -321,7 +300,7 @@ mod tests {
 
     #[test]
     fn an_address_splits_into_network_and_station() {
-        let address = Address::parse("2043651001").unwrap();
+        let address = "2043651001".parse::<Address>().unwrap();
         assert_eq!(address.dnic(), 2043);
         assert_eq!(address.station(), "651001");
         assert_eq!(address.digits(), "2043651001");
@@ -329,24 +308,24 @@ mod tests {
 
     #[test]
     fn an_address_is_exactly_ten_digits() {
-        assert_eq!(Address::parse("2043"), Err(Error::Length(4)));
-        assert_eq!(Address::parse("204"), Err(Error::Length(3)));
-        assert_eq!(Address::parse("204365100"), Err(Error::Length(9)));
-        assert_eq!(Address::parse("20436510011"), Err(Error::Length(11)));
-        assert_eq!(Address::parse("20436510011234"), Err(Error::Length(14)));
-        assert_eq!(Address::parse("204365100112345"), Err(Error::Length(15)));
-        assert_eq!(Address::parse(""), Err(Error::Length(0)));
+        assert_eq!("2043".parse::<Address>(), Err(ParseError::BadLength(4)));
+        assert_eq!("204".parse::<Address>(), Err(ParseError::BadLength(3)));
+        assert_eq!("204365100".parse::<Address>(), Err(ParseError::BadLength(9)));
+        assert_eq!("20436510011".parse::<Address>(), Err(ParseError::BadLength(11)));
+        assert_eq!("20436510011234".parse::<Address>(), Err(ParseError::BadLength(14)));
+        assert_eq!("204365100112345".parse::<Address>(), Err(ParseError::BadLength(15)));
+        assert_eq!("".parse::<Address>(), Err(ParseError::BadLength(0)));
     }
 
     #[test]
     fn an_address_is_digits_and_nothing_else() {
-        assert_eq!(Address::parse("N7LEM"), Err(Error::NotNumeric('N')));
-        assert_eq!(Address::parse("2043 651001"), Err(Error::NotNumeric(' ')));
+        assert_eq!("N7LEM".parse::<Address>(), Err(ParseError::BadDigit('N')));
+        assert_eq!("2043 651001".parse::<Address>(), Err(ParseError::BadDigit(' ')));
     }
 
     #[test]
     fn leading_zeros_are_digits_too() {
-        let address = Address::parse("0000000001").unwrap();
+        let address = "0000000001".parse::<Address>().unwrap();
         assert_eq!(address.digits(), "0000000001");
         assert_eq!(address.dnic(), 0);
         assert_eq!(address.station(), "000001");
@@ -354,16 +333,16 @@ mod tests {
 
     #[test]
     fn surrounding_whitespace_is_refused() {
-        assert_eq!(Address::parse(" 2043651001\n"), Err(Error::NotNumeric(' ')));
-        assert_eq!(Address::parse("2043651001 "), Err(Error::NotNumeric(' ')));
-        assert_eq!(Address::parse("\t2043651001"), Err(Error::NotNumeric('\t')));
+        assert_eq!(" 2043651001\n".parse::<Address>(), Err(ParseError::BadDigit(' ')));
+        assert_eq!("2043651001 ".parse::<Address>(), Err(ParseError::BadDigit(' ')));
+        assert_eq!("\t2043651001".parse::<Address>(), Err(ParseError::BadDigit('\t')));
     }
 
     #[test]
     fn a_wrong_length_says_how_many_digits_it_got() {
-        assert_eq!(Error::Length(4).to_string(), "ROSE address must be 10 digits, got 4");
+        assert_eq!(ParseError::BadLength(4).to_string(), "ROSE address must be 10 digits, got 4");
         assert_eq!(
-            Address::parse("2043").unwrap_err().to_string(),
+            "2043".parse::<Address>().unwrap_err().to_string(),
             "ROSE address must be 10 digits, got 4"
         );
     }
@@ -380,15 +359,15 @@ mod tests {
                 ten in "[0-9]{10}",
                 other in "[0-9]{0,9}|[0-9]{11,24}",
             ) {
-                let address = Address::parse(&ten).unwrap();
+                let address = ten.parse::<Address>().unwrap();
                 prop_assert_eq!(address.digits(), ten);
-                prop_assert_eq!(Address::parse(&other), Err(Error::Length(other.len())));
+                prop_assert_eq!(other.parse::<Address>(), Err(ParseError::BadLength(other.len())));
             }
 
             #[test]
             fn any_text_is_an_address_or_is_refused(text in any::<String>()) {
-                if let Ok(address) = Address::parse(&text) {
-                    prop_assert_eq!(Address::parse(&address.digits()), Ok(address));
+                if let Ok(address) = text.parse::<Address>() {
+                    prop_assert_eq!(address.digits().parse::<Address>(), Ok(address));
                 }
             }
         }

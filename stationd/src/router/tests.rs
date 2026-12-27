@@ -510,7 +510,7 @@ async fn a_rose_caller_that_gives_no_ax25_address_gets_no_session() {
     let station = station(NODE, Path::new("/nonexistent/station.kdl"));
     let (mut circuit, mut call) = ringing("W1AW", "KZ2X-7");
     call.info.protocol = Protocol::Rose;
-    call.info.remote = Address::X121(urf::rose::Address::parse("2403110200").unwrap());
+    call.info.remote = Address::X121("2403110200".parse::<urf::rose::Address>().unwrap());
     station.router.route(call).await;
     assert_eq!(told(&mut circuit).await, "");
     assert_eq!(

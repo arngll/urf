@@ -659,7 +659,7 @@ async fn connect_rose_returns_transition() {
         vec![
             Response::Output("Connecting to 2043651001...\n".into()),
             Response::Transition(Next::Call(Called::Rose {
-                dst: rose::Address::parse("2043651001").unwrap(),
+                dst: "2043651001".parse::<rose::Address>().unwrap(),
                 called: None,
             })),
         ]
@@ -676,7 +676,7 @@ async fn connect_rose_keeps_leading_zeros_through_the_stack() {
         vec![
             Response::Output("Connecting to 0000000001...\n".into()),
             Response::Transition(Next::Call(Called::Rose {
-                dst: rose::Address::parse("0000000001").unwrap(),
+                dst: "0000000001".parse::<rose::Address>().unwrap(),
                 called: None,
             })),
         ]
@@ -692,7 +692,7 @@ async fn connect_rose_takes_an_address_after_the_number_and_nothing_else() {
         vec![
             Response::Output("Connecting to N0CALL at 2043651001...\n".into()),
             Response::Transition(Next::Call(Called::Rose {
-                dst: rose::Address::parse("2043651001").unwrap(),
+                dst: "2043651001".parse::<rose::Address>().unwrap(),
                 called: Some(id("N0CALL")),
             })),
         ]

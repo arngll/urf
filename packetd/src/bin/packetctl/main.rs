@@ -155,7 +155,8 @@ impl Prefixed {
         anyhow::ensure!((1..=10).contains(&prefix.len()), "{prefix}: a prefix is 1 to 10 digits");
         let digits = Bounded::new(u32::from(*mask))
             .with_context(|| format!("{mask}: a mask is 0 to 10 digits"))?;
-        let address = rose::Address::parse(&format!("{prefix:0<10}"))
+        let address = format!("{prefix:0<10}")
+            .parse::<rose::Address>()
             .map_err(|e| anyhow::anyhow!("{prefix}: {e}"))?;
         let (neighbor, port) = through.parse()?;
         Ok(Route { prefix: address, digits, neighbor, port })
