@@ -275,14 +275,14 @@ fn assert_a_forward_is_left_in_order_after(stop: impl FnOnce(&Running)) {
     stop(&running);
     until("the disconnect", || (running.packetd.disconnects(0) == 1).then_some(()));
     running.packetd.close(0);
-    assert_eq!(running.ended().code(), Some(1));
+    assert!(running.ended().success());
     assert_eq!(running.packetd.aborts(0), 0);
     assert!(running.still_queued());
-    assert_eq!(running.outcomes(), []);
+    assert_eq!(running.outcomes(), [("VK2DOT".to_owned(), id("W1AW"), 0, 1)]);
 }
 
 #[test]
-fn a_program_told_to_stop_disconnects_in_order_and_records_no_outcome() {
+fn a_program_told_to_stop_disconnects_in_order_and_records_a_failed_forward() {
     assert_a_forward_is_left_in_order_after(|running| {
         let pid = rustix::process::Pid::from_child(&running.child);
         rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
@@ -290,7 +290,7 @@ fn a_program_told_to_stop_disconnects_in_order_and_records_no_outcome() {
 }
 
 #[test]
-fn a_program_whose_station_socket_closes_disconnects_in_order_and_records_no_outcome() {
+fn a_program_whose_station_socket_closes_disconnects_in_order_and_records_a_failed_forward() {
     assert_a_forward_is_left_in_order_after(|running| {
         running.station.shutdown(Shutdown::Both).unwrap();
     });

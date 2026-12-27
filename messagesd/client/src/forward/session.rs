@@ -754,6 +754,31 @@ mod tests {
         assert_eq!(ledger.delivered, 290);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn closing_a_ledger_confirms_what_the_partner_took_and_records_how_the_session_ended() {
+        let Served { client, stores } = served();
+        let fwd = client.forward();
+        let remote = "VK2DOT".parse::<station::Id>().unwrap();
+        let [taken, left] = ["1_K1ABC", "2_K1ABC"].map(|bid| {
+            let new = message::New {
+                dst: urf_mail::message::testing::station("N7LEM", "GB7XYZ"),
+                bid: message::Bid::new(bid),
+                ..new_message(message::Type::Personal, "K1ABC", "N7LEM", "Hello", NOW)
+            };
+            let queued = stores.messages.create_message(new, "body").unwrap();
+            stores.messages.enqueue_for_remotes(queued, vec![remote], NOW).unwrap();
+            queued
+        });
+        let mut ledger = Ledger::open(&fwd.tx_queue(&remote).await.unwrap());
+        ledger.taken(taken);
+
+        ledger.close(&fwd, &remote, Completion::Incomplete).await.unwrap();
+
+        assert_eq!(stores.messages.pending_for_remote(&remote).unwrap(), [left]);
+        let failed = PartnerStats { fail_count: 1, ..never_tried() };
+        assert_eq!(client.hadr.destinations().await.unwrap(), [gb7xyz_through(failed)]);
+    }
+
     struct Called {
         end: Result<End, Error>,
         sent: Vec<u8>,
