@@ -177,9 +177,8 @@ async fn a_line_too_long_is_not_relayed_and_whoever_typed_it_is_told() {
     call.hears(b"*** That line is too long and was not taken.\r").await;
     operator.hears(b"hi there\r\n").await;
     operator.types(&format!("{long}\rhello\r")).await;
-    let echoed = "x".repeat(4097);
     operator
-        .hears(format!("{echoed}\r\n*** That line is too long and was not taken.\r\n").as_bytes())
+        .hears(format!("{long}\r\n*** That line is too long and was not taken.\r\n").as_bytes())
         .await;
     call.hears(b"hello\r").await;
 }

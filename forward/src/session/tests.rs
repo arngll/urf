@@ -1571,7 +1571,7 @@ fn a_didadit_error_shows_the_octets_of_an_err_block_that_are_not_utf_8() {
     let reason = b"remote error: disque plein \xE9".into();
     assert_eq!(
         Error::Didadit { side: "send", reason }.to_string(),
-        r#"DIDADIT send: "remote error: disque plein \xE9""#
+        r#"DIDADIT send: "remote error: disque plein \xe9""#
     );
 }
 

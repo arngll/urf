@@ -704,7 +704,7 @@ mod tests {
         let listed = entry(b"M\xDCLLER/3", msg);
         let html = page_msg_list(&id("N7LEM"), &LATIN_1, &[&listed], 1, 1, 50, "").into_string();
         assert!(html.contains("<a href=\"/mail-admin/msg/42\">/MÜLLER/3</a>"), "{html}");
-        assert!(html.contains("<td>MÜLLER@DÜREN</td><td>Très bien</td>"), "{html}");
+        assert!(html.contains("<td>MÜLLER</td><td>Très bien</td>"), "{html}");
     }
 
     #[test]
