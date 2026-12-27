@@ -3255,3 +3255,28 @@ fn a_call_still_being_placed_outlives_the_link_it_was_asked_on() {
     assert_eq!(told(&mut caller), vec![]);
     assert_eq!(router.circuits.len(), 1);
 }
+
+#[test]
+fn an_interlink_too_full_to_take_word_of_a_lost_node_is_taken_down_to_start_over() {
+    let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
+    let (a, _to_a) = asks_for_inp3(&mut router, "K1ABC", "$N");
+    let (b, to_b) = asks_for_inp3(&mut router, "K7ABC", "$N");
+    hears_a_broadcast(&mut router, b, &[]);
+    hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
+    assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(2, 101)]);
+
+    let from = Via { id: id("VK2AAA"), port: port::num(1) };
+    let network = NetworkHeader::new(from.id.into(), b.id.into(), 7);
+    let header = TransportHeader::new(5, 9, 0, 0, Opcode::Information);
+    let passed_on = Frame::new(network, &header, b"73").encode();
+    for _ in 0..80 {
+        hears(&mut router, from, passed_on.clone(), None);
+    }
+    assert_eq!(router.links.queued(b), 64);
+
+    hears(&mut router, a, way_to_w1aw(31, 60_000).encode(), None);
+    let now = router.now + Duration::from_secs(10);
+    assert!(router.step(Picked::Nothing, now));
+    assert!(!router.links.is_up(b));
+    assert!(let_go(&to_b));
+}
