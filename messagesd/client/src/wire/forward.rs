@@ -8,6 +8,7 @@ use urf::time;
 use urf_forward::fbb::proposal::{self, Kind, Proposal};
 use urf_forward::fbb::sid::{Offer, SidFlags};
 use urf_forward::session::TxEntry;
+use urf_mail::caller::NotProved;
 use urf_mail::message::{self, NotSendable};
 use urf_mail::{Attachment, Caller, Delivery};
 
@@ -16,7 +17,7 @@ use super::{
     read_count, read_delivered, read_destination, read_failed, read_ids, read_kind,
     read_originator, read_partner,
 };
-use crate::delivery::Accepted;
+use crate::delivery::{Accepted, Unsent};
 use crate::forward::{
     Called, Decision, HousekeepingResult, Partner, Queued, Queuing, Rejection, Unsendable,
 };
@@ -92,9 +93,7 @@ pub fn rejected<E>(rejection: Rejection<E>) -> Result<v1::Verdict, E> {
     let verdict = match rejection {
         Rejection::Filtered => Verdict::Filtered(v1::Filtered {}),
         Rejection::DuplicateBid(bid) => Verdict::DuplicateBid(bid.to_vec()),
-        Rejection::NoGateway => Verdict::NoGateway(v1::NoGateway {}),
-        Rejection::NotSendable(NotSendable::NotACallsign(to)) => Verdict::NotACallsign(to.to_vec()),
-        Rejection::NotSendable(NotSendable::NoArea(to)) => Verdict::NoArea(to.to_vec()),
+        Rejection::Unsent(why) => Verdict::Unsent(unsent(&why)),
         Rejection::Store(e) => return Err(e),
     };
     Ok(v1::Verdict { verdict: Some(verdict) })
@@ -108,12 +107,33 @@ pub(crate) fn read_verdict(
         Verdict::Stored(id) => Ok(Accepted::Stored(message::Id(id))),
         Verdict::Held(id) => Ok(Accepted::Held(message::Id(id))),
         Verdict::Filtered(v1::Filtered {}) => Err(Rejection::Filtered),
-        Verdict::NoGateway(v1::NoGateway {}) => Err(Rejection::NoGateway),
-        Verdict::NotACallsign(to) => {
-            Err(NotSendable::NotACallsign(read_addressee("not_a_callsign", &to)?).into())
-        }
-        Verdict::NoArea(to) => Err(NotSendable::NoArea(read_addressee("no_area", &to)?).into()),
+        Verdict::Unsent(why) => Err(read_unsent(why)?.into()),
         Verdict::DuplicateBid(bid) => Err(Rejection::DuplicateBid(read_bid(&bid)?)),
+    })
+}
+
+fn unsent(why: &Unsent) -> v1::Unsent {
+    use v1::unsent::Why;
+    let why = match why {
+        Unsent::NoGateway => Why::NoGateway(v1::NoGateway {}),
+        Unsent::NotSendable(NotSendable::NotACallsign(to)) => Why::NotACallsign(to.to_vec()),
+        Unsent::NotSendable(NotSendable::NoArea(to)) => Why::NoArea(to.to_vec()),
+        Unsent::NotProved(NotProved) => Why::NotProved(v1::NotProved {}),
+        Unsent::Unanswered => Why::Unanswered(v1::Unanswered {}),
+    };
+    v1::Unsent { why: Some(why) }
+}
+
+fn read_unsent(unsent: v1::Unsent) -> Result<Unsent, Malformed> {
+    use v1::unsent::Why;
+    Ok(match unsent.why.ok_or_else(|| Malformed::absent("unsent"))? {
+        Why::NoGateway(v1::NoGateway {}) => Unsent::NoGateway,
+        Why::NotACallsign(to) => {
+            NotSendable::NotACallsign(read_addressee("not_a_callsign", &to)?).into()
+        }
+        Why::NoArea(to) => NotSendable::NoArea(read_addressee("no_area", &to)?).into(),
+        Why::NotProved(v1::NotProved {}) => NotProved.into(),
+        Why::Unanswered(v1::Unanswered {}) => Unsent::Unanswered,
     })
 }
 

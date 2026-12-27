@@ -231,14 +231,17 @@ fn delivery(
 async fn fwd_receive_message_via_forward_handle() {
     let Scheduled { forward: fwd_handle, messages, .. } = scheduling(vec![], "N7LEM");
     let result = fwd_handle
-        .receive_message(delivery(
-            message::Type::Personal,
-            "N7LEM",
-            "NOAM",
-            "BID999",
-            "Test",
-            b"Hello from forward",
-        ))
+        .receive_message(
+            Caller::OverTheAir,
+            delivery(
+                message::Type::Personal,
+                "N7LEM",
+                "NOAM",
+                "BID999",
+                "Test",
+                b"Hello from forward",
+            ),
+        )
         .await;
     let header = messages.get_header(result.unwrap().unwrap()).unwrap().unwrap();
     assert_eq!(header.created, Timestamp::from_second(1_700_000_000).unwrap());
@@ -248,14 +251,10 @@ async fn fwd_receive_message_via_forward_handle() {
 async fn a_sender_is_seen_while_the_white_pages_are_not_broadcast() {
     let Scheduled { forward, wp, .. } = scheduling(vec![], "N7LEM");
     forward
-        .receive_message(delivery(
-            message::Type::Personal,
-            "N7LEM",
-            "NOAM",
-            "BID1",
-            "Test",
-            b"Hello",
-        ))
+        .receive_message(
+            Caller::OverTheAir,
+            delivery(message::Type::Personal, "N7LEM", "NOAM", "BID1", "Test", b"Hello"),
+        )
         .await
         .unwrap()
         .unwrap();
@@ -271,14 +270,17 @@ async fn a_sender_is_seen_while_the_white_pages_are_not_broadcast() {
 async fn a_white_pages_update_is_not_taken_while_the_white_pages_are_not_broadcast() {
     let Scheduled { forward, wp, .. } = scheduling(vec![], "N7LEM");
     forward
-        .receive_message(delivery(
-            message::Type::Bulletin,
-            "WP",
-            "WW",
-            "BID2",
-            "WP Update",
-            b"On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n",
-        ))
+        .receive_message(
+            Caller::OverTheAir,
+            delivery(
+                message::Type::Bulletin,
+                "WP",
+                "WW",
+                "BID2",
+                "WP Update",
+                b"On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n",
+            ),
+        )
         .await
         .unwrap()
         .unwrap();
@@ -295,7 +297,7 @@ fn taking_part_in_the_white_pages() -> Scheduled {
 
 async fn receive_wp_update(forward: &Handle, lines: &[u8]) {
     let update = delivery(message::Type::Bulletin, "WP", "WW", "BID2", "WP Update", lines);
-    forward.receive_message(update).await.unwrap().unwrap();
+    forward.receive_message(Caller::OverTheAir, update).await.unwrap().unwrap();
 }
 
 #[tokio::test]
@@ -408,14 +410,17 @@ async fn a_home_bbs_the_white_pages_know_routes_while_they_are_not_broadcast() {
 async fn the_white_pages_learn_nothing_from_r_lines_dated_too_long_ago() {
     let Scheduled { forward, messages, wp, .. } = forwarding_to_ab8pa();
     let held = forward
-        .receive_message(delivery(
-            message::Type::Personal,
-            "KD8QQQ",
-            "AB8PB",
-            "1_AB8PA",
-            "Old news",
-            b"R:230816/2213Z 1@AB8PA.MI.USA.NA ubbnode0.1.0\r\n\r\nHello\n",
-        ))
+        .receive_message(
+            Caller::OverTheAir,
+            delivery(
+                message::Type::Personal,
+                "KD8QQQ",
+                "AB8PB",
+                "1_AB8PA",
+                "Old news",
+                b"R:230816/2213Z 1@AB8PA.MI.USA.NA ubbnode0.1.0\r\n\r\nHello\n",
+            ),
+        )
         .await
         .unwrap()
         .unwrap();
@@ -441,14 +446,17 @@ async fn a_reply_goes_to_the_bbs_the_r_lines_say_the_sender_is_at() {
         env!("CARGO_PKG_VERSION")
     );
     forward
-        .receive_message(delivery(
-            message::Type::Personal,
-            "KD8QQQ",
-            "AB8PB",
-            "1_AB8PA",
-            "Playground test two",
-            body.as_bytes(),
-        ))
+        .receive_message(
+            Caller::OverTheAir,
+            delivery(
+                message::Type::Personal,
+                "KD8QQQ",
+                "AB8PB",
+                "1_AB8PA",
+                "Playground test two",
+                body.as_bytes(),
+            ),
+        )
         .await
         .unwrap()
         .unwrap();
@@ -504,26 +512,18 @@ async fn fwd_confirm_sent_via_forward_handle() {
 async fn fwd_receive_duplicate_bid_rejected() {
     let Scheduled { forward: fwd_handle, .. } = scheduling(vec![], "N7LEM");
     let result1 = fwd_handle
-        .receive_message(delivery(
-            message::Type::Bulletin,
-            "WX",
-            "WW",
-            "DUPBID",
-            "Weather",
-            b"data",
-        ))
+        .receive_message(
+            Caller::OverTheAir,
+            delivery(message::Type::Bulletin, "WX", "WW", "DUPBID", "Weather", b"data"),
+        )
         .await;
     assert!(matches!(result1, Ok(Ok(_))), "{result1:?}");
 
     let result2 = fwd_handle
-        .receive_message(delivery(
-            message::Type::Bulletin,
-            "WX",
-            "WW",
-            "DUPBID",
-            "Weather2",
-            b"data2",
-        ))
+        .receive_message(
+            Caller::OverTheAir,
+            delivery(message::Type::Bulletin, "WX", "WW", "DUPBID", "Weather2", b"data2"),
+        )
         .await;
     assert_eq!(result2.unwrap().unwrap_err().to_string(), "duplicate BID: DUPBID");
 }
@@ -690,7 +690,10 @@ async fn a_message_is_taken_while_userd_does_not_answer() {
     let Scheduled { forward, messages, .. } = scheduled(setup(forwarding, absent_users()));
 
     let kept = forward
-        .receive_message(delivery(message::Type::Personal, "KD8QQQ", "", "BID3", "Hi", b"Hello"))
+        .receive_message(
+            Caller::OverTheAir,
+            delivery(message::Type::Personal, "KD8QQQ", "", "BID3", "Hi", b"Hello"),
+        )
         .await
         .unwrap()
         .unwrap();
@@ -789,7 +792,7 @@ async fn the_addressee_of_a_message_from_a_partner_is_told_of_it() {
     let Scheduled { forward, .. } = telling(&sessions);
 
     let lunch = delivery(message::Type::Personal, "KZ2X", "", "BID1", "Lunch", b"noon");
-    forward.receive_message(lunch).await.unwrap().unwrap();
+    forward.receive_message(Caller::OverTheAir, lunch).await.unwrap().unwrap();
 
     assert_eq!(
         next_told(&mut kz2x).await,
@@ -805,7 +808,7 @@ async fn the_addressee_is_told_of_a_subject_as_the_octets_it_is() {
 
     let subject = b"Tr\xE8s bien";
     let mail = delivery(message::Type::Personal, "KZ2X", "", "BID1", subject, b"oui");
-    forward.receive_message(mail).await.unwrap().unwrap();
+    forward.receive_message(Caller::OverTheAir, mail).await.unwrap().unwrap();
 
     assert_eq!(
         next_told(&mut kz2x).await,
@@ -821,7 +824,7 @@ async fn the_addressee_of_a_message_at_our_hierarchical_address_is_told_of_it() 
 
     let personal = message::Type::Personal;
     let lunch = delivery(personal, "KZ2X", "N7LEM.CT.USA.NOAM", "BID1", "Lunch", b"noon");
-    forward.receive_message(lunch).await.unwrap().unwrap();
+    forward.receive_message(Caller::OverTheAir, lunch).await.unwrap().unwrap();
 
     assert_eq!(messages.pending_for_remote(&id("W1AW")).unwrap(), []);
     assert_eq!(
@@ -887,7 +890,10 @@ async fn a_message_is_stored_and_routed_without_waiting_for_userd_to_tell_its_ad
     let Scheduled { forward, messages, .. } = telling(&sessions);
 
     let lunch = delivery(message::Type::Personal, "KZ2X", "", "BID1", "Lunch", b"noon");
-    let receiving = tokio::time::timeout(urf::dial::REPLY / 2, forward.receive_message(lunch));
+    let receiving = tokio::time::timeout(
+        urf::dial::REPLY / 2,
+        forward.receive_message(Caller::OverTheAir, lunch),
+    );
     let received = receiving.await.expect("userd is not waited for").unwrap().unwrap();
 
     assert_eq!(messages.read_body(received).unwrap(), "noon");

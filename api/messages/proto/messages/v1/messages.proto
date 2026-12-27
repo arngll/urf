@@ -45,7 +45,7 @@ service Queue {
 
 service Forward {
   rpc Receive(ReceiveRequest) returns (ReceiveReply);
-  rpc ReceiveFromInternet(ReceiveRequest) returns (ReceiveReply);
+  rpc ReceiveFromInternet(ReceiveFromInternetRequest) returns (ReceiveReply);
   rpc Decide(DecideRequest) returns (DecideReply);
   rpc RoutePending(RoutePendingRequest) returns (RoutePendingReply);
   rpc Reroute(RerouteRequest) returns (RerouteReply);
@@ -203,18 +203,38 @@ message Verdict {
     uint32 held = 2;
     Filtered filtered = 3;
     bytes duplicate_bid = 4;
-    NoGateway no_gateway = 5;
-    bytes not_a_callsign = 6;
-    bytes no_area = 7;
+    Unsent unsent = 5;
   }
 }
 
 message Filtered {}
 
+message Unsent {
+  oneof why {
+    NoGateway no_gateway = 1;
+    bytes not_a_callsign = 2;
+    bytes no_area = 3;
+    NotProved not_proved = 4;
+    Unanswered unanswered = 5;
+  }
+}
+
 message NoGateway {}
+
+message NotProved {}
+
+message Unanswered {}
+
+enum Caller {
+  CALLER_UNSPECIFIED = 0;
+  CALLER_OVER_THE_AIR = 1;
+  CALLER_PROVED = 2;
+  CALLER_UNPROVED = 3;
+}
 
 message SubmitRequest {
   Delivery delivery = 1;
+  Caller caller = 2;
 }
 
 message SubmitReply {
@@ -510,6 +530,11 @@ message QueueListReply {
 
 message ReceiveRequest {
   Delivery delivery = 1;
+  Caller caller = 2;
+}
+
+message ReceiveFromInternetRequest {
+  Delivery delivery = 1;
 }
 
 message ReceiveReply {
@@ -543,13 +568,6 @@ message Encapsulated {
   bytes bid = 1;
   uint64 size = 2;
   uint64 compressed_size = 3;
-}
-
-enum Caller {
-  CALLER_UNSPECIFIED = 0;
-  CALLER_OVER_THE_AIR = 1;
-  CALLER_PROVED = 2;
-  CALLER_UNPROVED = 3;
 }
 
 message DecideRequest {

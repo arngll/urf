@@ -591,8 +591,8 @@ fn receive_message_creates_in_store() {
     assert!(store.has_bid(&message::Bid::new("BID123").unwrap()).unwrap());
 }
 
-#[test]
-fn a_known_bid_is_declined_and_the_rest_accepted() {
+#[tokio::test]
+async fn a_known_bid_is_declined_and_the_rest_accepted() {
     let forwarding = forwarding_to(vec![], id("TEST"));
     let store = stores_at(&id("KZ2X")).messages;
     forwarding
@@ -616,14 +616,15 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
         })
     };
 
-    let decided =
-        forwarding.decide(Caller::OverTheAir, &[proposal("KNOWN"), proposal("NEW")], &store);
+    let decided = forwarding
+        .decide(Caller::OverTheAir, &[proposal("KNOWN"), proposal("NEW")], &store, &nobody_known())
+        .await;
 
     assert_eq!(decided, [Decision::KnownBid, Decision::Accept]);
 }
 
-#[test]
-fn a_proposal_from_a_name_with_a_slash_is_declined() {
+#[tokio::test]
+async fn a_proposal_from_a_name_with_a_slash_is_declined() {
     let forwarding = forwarding_to(vec![], id("TEST"));
     let store = stores_at(&id("KZ2X")).messages;
     let slashed = Proposal::Message(proposal::Message {
@@ -638,11 +639,14 @@ fn a_proposal_from_a_name_with_a_slash_is_declined() {
         size: 4,
     });
 
-    assert_eq!(forwarding.decide(Caller::OverTheAir, &[slashed], &store), [Decision::Filtered]);
+    assert_eq!(
+        forwarding.decide(Caller::OverTheAir, &[slashed], &store, &nobody_known()).await,
+        [Decision::Filtered]
+    );
 }
 
-#[test]
-fn a_message_entered_here_and_proposed_back_is_declined() {
+#[tokio::test]
+async fn a_message_entered_here_and_proposed_back_is_declined() {
     let forwarding = forwarding_to(vec![], id("KZ2X"));
     let store = stores_at(&id("KZ2X")).messages;
     store.create_message(make_message("VK2DOT", "", message::Type::Personal), "a").unwrap();
@@ -658,11 +662,14 @@ fn a_message_entered_here_and_proposed_back_is_declined() {
         size: 4,
     });
 
-    assert_eq!(forwarding.decide(Caller::OverTheAir, &[back], &store), [Decision::KnownBid]);
+    assert_eq!(
+        forwarding.decide(Caller::OverTheAir, &[back], &store, &nobody_known()).await,
+        [Decision::KnownBid]
+    );
 }
 
-#[test]
-fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
+#[tokio::test]
+async fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
     let forwarding = forwarding_to(vec![], id("TEST"));
     let store = stores_at(&id("KZ2X")).messages;
     store.forget_bids_for_tests().unwrap();
@@ -681,7 +688,9 @@ fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
     };
 
     assert_eq!(
-        forwarding.decide(Caller::OverTheAir, &[proposal("UNCHECKED")], &store),
+        forwarding
+            .decide(Caller::OverTheAir, &[proposal("UNCHECKED")], &store, &nobody_known())
+            .await,
         [Decision::Defer]
     );
 }
@@ -1055,8 +1064,8 @@ fn remote_config_access() {
     assert!(forwarding.remote_config(&id("NOBODY")).is_none());
 }
 
-#[test]
-fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
+#[tokio::test]
+async fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
     let store = stores_at(&id("KZ2X")).messages;
     let mut forwarding = forwarding_to(Vec::new(), id("N7LEM"));
     forwarding.rules.filters = MailFilterConfig {
@@ -1085,15 +1094,18 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
     };
 
     assert_eq!(
-        forwarding.decide(
-            Caller::OverTheAir,
-            &[
-                proposed(message::Type::Bulletin, "K1ABC", 6000),
-                proposed(message::Type::Bulletin, "K1ABC", 100),
-                proposed(message::Type::Personal, "W1AW", 100),
-            ],
-            &store,
-        ),
+        forwarding
+            .decide(
+                Caller::OverTheAir,
+                &[
+                    proposed(message::Type::Bulletin, "K1ABC", 6000),
+                    proposed(message::Type::Bulletin, "K1ABC", 100),
+                    proposed(message::Type::Personal, "W1AW", 100),
+                ],
+                &store,
+                &nobody_known()
+            )
+            .await,
         [Decision::Filtered, Decision::Accept, Decision::Filtered],
         "a proposal names its size and its sender, so what the station \
              would throw away is declined before the channel is spent on it"

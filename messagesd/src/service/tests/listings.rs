@@ -3,6 +3,7 @@
 use bstr::BString;
 use messagesd_client::message::{Category, Scope, Sequence, SequenceMark};
 use urf_config::{MailConfig, MailFilterConfig};
+use urf_mail::Caller;
 use urf_mail::message::testing::{self, NOW as STATION_NOW};
 
 use super::*;
@@ -129,7 +130,7 @@ async fn with_a_letter_held_for_kz2x() -> Served {
     };
     let served = served_with(MailConfig { filters, ..Default::default() });
     let letter = Delivery { dst: testing::station("KZ2X", ""), ..delivery("Lunch", "noon") };
-    let submitted = served.client.messages.submit(letter).await.unwrap();
+    let submitted = served.client.messages.submit(Caller::Proved, letter).await.unwrap();
     assert_eq!(submitted, Accepted::Held(message::Id(1)));
     served
 }
@@ -433,8 +434,8 @@ async fn a_message_sent_is_seen_by_its_sender_in_every_area_but_their_own() {
     };
     let to = |to: &str| Delivery { dst: testing::station(to, ""), ..delivery("Hello", "noon") };
     let submitted = [
-        reader.messages.submit(to("K1ABC")).await.unwrap(),
-        reader.messages.submit(to("N7LEM")).await.unwrap(),
+        reader.messages.submit(Caller::Proved, to("K1ABC")).await.unwrap(),
+        reader.messages.submit(Caller::Proved, to("N7LEM")).await.unwrap(),
     ];
     assert_eq!(submitted, [message::Id(1), message::Id(2)].map(Accepted::Stored));
     assert_eq!(new_in("K1ABC").await, [] as [u32; 0]);

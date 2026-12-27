@@ -6,7 +6,7 @@ use messagesd::test_util::{Served, make_places_unreadable, served_as, served_in,
 use messagesd_client::message::Requester;
 use urf::station;
 use urf::transport::Protocol;
-use urf_mail::{Gateway, message};
+use urf_mail::{Caller, Gateway, message};
 
 use super::*;
 use crate::command::line::LineMode;
@@ -159,7 +159,7 @@ fn left_to_compose(ui: &mut TextUi) -> Composition {
 async fn compose(ui: &mut TextUi, name: &str, to: &str, subject: &str, body: &str) {
     say(ui, &format!("S {to}")).await;
     let composition = left_to_compose(ui);
-    let sent = ui.store_message(&composition, subject, body.to_owned()).await;
+    let sent = ui.store_message(&composition, subject, body.to_owned(), Caller::OverTheAir).await;
     assert_eq!(sent, said(format!("Message {name} saved.\n")));
 }
 
@@ -322,7 +322,8 @@ async fn send_settles_the_header_and_leaves_the_message_to_collect() {
     );
     assert_eq!(composition.subject, None, "SEND knows no subject; it is asked for");
 
-    let sent = ui.store_message(&composition, "Hello there", "Line 1\nLine 2").await;
+    let sent =
+        ui.store_message(&composition, "Hello there", "Line 1\nLine 2", Caller::OverTheAir).await;
     assert_eq!(sent, said("Message /N7LEM/SENT/1 saved.\n"));
 }
 
@@ -1505,7 +1506,7 @@ async fn a_message_that_is_not_stored_is_said_to_be_lost() {
     let mut ui = without_messagesd().ui("N7LEM");
 
     assert_eq!(
-        ui.store_message(&message_to_k1abc(), "Hi", "Hello").await,
+        ui.store_message(&message_to_k1abc(), "Hi", "Hello", Caller::OverTheAir).await,
         said("*** System error: the message was not stored and must be written again.\n")
     );
 }
@@ -1518,7 +1519,7 @@ async fn a_stored_message_is_said_to_be_stored_when_its_places_cannot_be_read() 
     let stores = served.stores.clone();
     let mut ui = TestBbs::over(served).ui("N7LEM");
 
-    let answer = ui.store_message(&message_to_k1abc(), "Hi", "Hello").await;
+    let answer = ui.store_message(&message_to_k1abc(), "Hi", "Hello", Caller::OverTheAir).await;
 
     assert_eq!(answer, said("Message saved.\n"));
     let stored = stores.messages.get_header(message::Id(1)).unwrap().unwrap();

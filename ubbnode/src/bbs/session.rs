@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
-use messagesd_client::delivery::Accepted;
+use messagesd_client::delivery::{Accepted, Unsent};
 use messagesd_client::forward::{Decision, Rejection};
 use messagesd_client::message::{MessageContent, Requester, Scope};
 use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf_forward::fbb::proposal::{self, Proposal};
-use urf_mail::caller::NotProved;
 use urf_mail::message::{self, Selection};
 use urf_mail::{Caller, Delivery, octets, prefixed};
 use userd_client::profile;
@@ -196,7 +195,7 @@ impl Bbs {
             body,
             attachments,
         };
-        Ok((self.submit(copy).await?, placed))
+        Ok((self.submit(caller, copy).await?, placed))
     }
 
     pub(super) async fn addressed(
@@ -237,12 +236,13 @@ impl Bbs {
 
     pub(super) async fn store(
         &self,
+        caller: Caller,
         kind: message::Type,
         dst: message::Destination,
         subject: impl Into<message::Subject>,
         body: impl Into<Bytes>,
     ) -> Result<SendResult, Error> {
-        self.submit(Delivery {
+        let delivery = Delivery {
             msg_type: kind,
             from: (&self.user).into(),
             dst,
@@ -250,8 +250,8 @@ impl Bbs {
             subject: subject.into(),
             body: body.into(),
             attachments: Vec::new(),
-        })
-        .await
+        };
+        self.submit(caller, delivery).await
     }
 
     pub(super) async fn decide(
@@ -265,9 +265,9 @@ impl Bbs {
         Ok(decisions.first().copied().unwrap_or(Decision::Defer))
     }
 
-    async fn submit(&self, delivery: Delivery) -> Result<SendResult, Error> {
+    async fn submit(&self, caller: Caller, delivery: Delivery) -> Result<SendResult, Error> {
         let messages = &self.mail.messages;
-        match messages.submit(delivery).await {
+        match messages.submit(caller, delivery).await {
             Ok(Accepted::Stored(id)) => {
                 Ok(SendResult::Saved(mail::name_as_sent(messages, id, &self.user).await))
             }
@@ -275,8 +275,7 @@ impl Bbs {
                 Ok(SendResult::Held(mail::name_as_sent(messages, id, &self.user).await))
             }
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),
-            Err(Rejection::NoGateway) => Ok(SendResult::Unsent(Unsent::NoGateway)),
-            Err(Rejection::NotSendable(why)) => Ok(SendResult::Unsent(why.into())),
+            Err(Rejection::Unsent(why)) => Ok(SendResult::Unsent(why)),
             Err(Rejection::DuplicateBid(bid)) => Err(Refusal::DuplicateBid(bid).into()),
             Err(Rejection::Store(e)) => Err(e),
         }
@@ -326,16 +325,6 @@ pub(crate) struct Composition {
 pub(super) struct Placed {
     pub(super) at: message::At,
     pub(super) from: profile::Source,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum Unsent {
-    #[error("Internet mail is not configured on this BBS")]
-    NoGateway,
-    #[error(transparent)]
-    NotSendable(#[from] message::NotSendable),
-    #[error(transparent)]
-    NotProved(#[from] NotProved),
 }
 
 /// Result of a send (create message) operation.

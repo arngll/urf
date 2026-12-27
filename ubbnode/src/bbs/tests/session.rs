@@ -13,9 +13,10 @@ use userd_client::auth::Roles;
 use userd_client::profile;
 
 use super::*;
-use crate::bbs::session::{Placed, ServiceError, Unsent};
+use crate::bbs::session::{Placed, ServiceError};
 use crate::command::eval::{Commands, Control, Evaluated};
 use crate::definitions::Value;
+use messagesd_client::delivery::Unsent;
 
 fn seed(
     stores: &Stores,
@@ -85,7 +86,10 @@ async fn a_held_message_is_noticed_to(noticed: &str, sys_messages_to_sysop: bool
     let t = TestBbs::over(served_with(mail));
     let bbs = t.bbs("KZ2X");
 
-    let held = bbs.store(Personal, to("VK2DOT", ""), "Offer", "cheap spam").await.unwrap();
+    let held = bbs
+        .store(Caller::OverTheAir, Personal, to("VK2DOT", ""), "Offer", "cheap spam")
+        .await
+        .unwrap();
 
     assert_eq!(held, SendResult::Held(Some(name("KZ2X/SENT/1"))));
     assert_eq!(new_in(&bbs, "VK2DOT").await, [] as [String; 0]);
@@ -136,7 +140,8 @@ async fn a_message_read_is_seen_and_stays_seen_in_a_later_session() {
 async fn a_message_is_seen_by_whoever_sent_it_and_new_to_whom_it_is_for() {
     let t = TestBbs::new();
     let sender = t.bbs("N7LEM");
-    let sent = sender.store(Personal, to("K1ABC", ""), "hello", "body").await.unwrap();
+    let sent =
+        sender.store(Caller::OverTheAir, Personal, to("K1ABC", ""), "hello", "body").await.unwrap();
 
     assert_eq!(sent, SendResult::Saved(Some(name("N7LEM/SENT/1"))));
     assert_eq!(new_messages(&sender).await, [] as [u32; 0]);
@@ -148,7 +153,8 @@ async fn a_message_is_seen_by_whoever_sent_it_and_new_to_whom_it_is_for() {
 #[tokio::test]
 async fn a_message_one_sends_to_oneself_is_new() {
     let bbs = TestBbs::new().bbs("N7LEM");
-    let sent = bbs.store(Personal, to("N7LEM", ""), "note", "body").await.unwrap();
+    let sent =
+        bbs.store(Caller::OverTheAir, Personal, to("N7LEM", ""), "note", "body").await.unwrap();
 
     assert_eq!(sent, SendResult::Saved(Some(name("N7LEM/SENT/1"))));
     assert_eq!(new_messages(&bbs).await, [1]);
@@ -160,7 +166,7 @@ async fn a_message_one_sends_to_oneself_is_new() {
 async fn a_bulletin_one_sends_is_new_to_others_and_not_to_oneself() {
     let t = TestBbs::new();
     let bbs = t.bbs("N7LEM");
-    bbs.store(Bulletin, to("WX", ""), "Rain", "wx").await.unwrap();
+    bbs.store(Caller::OverTheAir, Bulletin, to("WX", ""), "Rain", "wx").await.unwrap();
 
     assert_eq!(new_in(&bbs, "WX").await, [] as [String; 0]);
     assert_eq!(new_in(&bbs, "N7LEM/SENT").await, [] as [String; 0]);
@@ -237,7 +243,7 @@ async fn a_copy_of_a_message_has_the_bytes_of_the_original() {
         body: bytes::Bytes::from_static(b"caf\xe9"),
         attachments: Vec::new(),
     };
-    t.messages.submit(original).await.unwrap();
+    t.messages.submit(Caller::OverTheAir, original).await.unwrap();
 
     let vk2dot = "VK2DOT".parse::<station::Id>().unwrap();
     t.bbs("N7LEM")
@@ -263,7 +269,7 @@ async fn a_copy_of_a_message_carries_its_files() {
             urf_mail::Attachment::new("notes.txt".into(), "text/plain".into(), "QRV".as_bytes()),
         ],
     };
-    t.messages.submit(original).await.unwrap();
+    t.messages.submit(Caller::OverTheAir, original).await.unwrap();
 
     let vk2dot = "VK2DOT".parse::<station::Id>().unwrap();
     t.bbs("N7LEM")
@@ -350,7 +356,10 @@ async fn a_message_that_is_copied_or_replied_to_before_it_is_read_is_still_liste
 #[tokio::test]
 async fn a_message_that_no_filter_matches_is_saved() {
     let bbs = TestBbs::new().bbs("N7LEM");
-    let sent = bbs.store(Personal, to("W1AW", ""), "Hello", "body text").await.unwrap();
+    let sent = bbs
+        .store(Caller::OverTheAir, Personal, to("W1AW", ""), "Hello", "body text")
+        .await
+        .unwrap();
     assert_eq!(sent, SendResult::Saved(Some(name("N7LEM/SENT/1"))));
 }
 
@@ -365,7 +374,8 @@ async fn a_message_that_a_filter_rejects_is_rejected() {
         reject: urf_config::MailPatterns { to: vec!["BANNED".into()], ..Default::default() },
         ..Default::default()
     });
-    let sent = bbs.store(Personal, to("BANNED", ""), "Hello", "body").await.unwrap();
+    let sent =
+        bbs.store(Caller::OverTheAir, Personal, to("BANNED", ""), "Hello", "body").await.unwrap();
     assert_eq!(sent, SendResult::Rejected);
 }
 
@@ -375,7 +385,8 @@ async fn a_message_that_a_filter_holds_is_held() {
         hold: urf_config::MailPatterns { to: vec!["SUSPECT".into()], ..Default::default() },
         ..Default::default()
     });
-    let sent = bbs.store(Personal, to("SUSPECT", ""), "Hello", "body").await.unwrap();
+    let sent =
+        bbs.store(Caller::OverTheAir, Personal, to("SUSPECT", ""), "Hello", "body").await.unwrap();
     assert_eq!(sent, SendResult::Held(Some(name("N7LEM/SENT/1"))));
 }
 
@@ -383,7 +394,8 @@ async fn a_message_that_a_filter_holds_is_held() {
 async fn a_message_to_the_internet_is_refused_when_messagesd_has_no_gateway() {
     let t = TestBbs::new();
     let ann = message::Destination::Email("ann@example.org".parse().unwrap());
-    let sent = t.bbs("N7LEM").store(Personal, ann, "Hello", "body").await.unwrap();
+    let sent =
+        t.bbs("N7LEM").store(Caller::OverTheAir, Personal, ann, "Hello", "body").await.unwrap();
     assert_eq!(sent, SendResult::Unsent(Unsent::NoGateway));
     assert_eq!(t.messages.message_count().await.unwrap(), 0);
 }
@@ -401,7 +413,10 @@ async fn a_message_sent_here_is_queued_for_its_partner() {
         "nothing is queued before the send"
     );
 
-    let sent = bbs.store(Personal, to("W1AW", ""), "Hello", "body text").await.unwrap();
+    let sent = bbs
+        .store(Caller::OverTheAir, Personal, to("W1AW", ""), "Hello", "body text")
+        .await
+        .unwrap();
     assert_eq!(sent, SendResult::Saved(Some(name("N7LEM/SENT/1"))));
 
     assert_eq!(
@@ -447,7 +462,11 @@ async fn a_message_stored_behind_the_forward_task_is_routed_on_the_next_scan() {
 #[tokio::test]
 async fn a_message_for_a_local_user_is_queued_for_no_one() {
     let t = TestBbs::new();
-    let sent = t.bbs("N7LEM").store(Personal, to("N7LEM", ""), "To myself", "body").await.unwrap();
+    let sent = t
+        .bbs("N7LEM")
+        .store(Caller::OverTheAir, Personal, to("N7LEM", ""), "To myself", "body")
+        .await
+        .unwrap();
     assert_eq!(sent, SendResult::Saved(Some(name("N7LEM/SENT/1"))));
     assert_eq!(
         t.messages.pending_for_remote(&"W1AW".parse::<station::Id>().unwrap()).await.unwrap(),
@@ -518,14 +537,16 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
         dst: to("K1ABC", ""),
         subject: Some("Re: a question".into()),
     };
-    bbs.store(Personal, to("K1ABC", ""), "a question", "body").await.unwrap();
+    bbs.store(Caller::OverTheAir, Personal, to("K1ABC", ""), "a question", "body").await.unwrap();
     let nowhere: Option<Placed> = None;
     assert_eq!(
         bbs.reply_to(&name("K1ABC/1"), Caller::OverTheAir, k1abc).await.unwrap(),
         (answer.clone(), nowhere.clone())
     );
 
-    bbs.store(Personal, to("K1ABC", ""), "Re: a question", "body").await.unwrap();
+    bbs.store(Caller::OverTheAir, Personal, to("K1ABC", ""), "Re: a question", "body")
+        .await
+        .unwrap();
     assert_eq!(
         bbs.reply_to(&name("K1ABC/2"), Caller::OverTheAir, k1abc).await.unwrap(),
         (answer, nowhere),
@@ -583,7 +604,9 @@ async fn a_reply_to_an_email_sender_goes_to_the_address_as_written() {
 async fn a_copy_goes_to_another_station_word_for_word() {
     let t = TestBbs::new();
     let bbs = t.bbs("K1ABC");
-    bbs.store(Personal, to("K1ABC", ""), "a notice", "the body\nof it").await.unwrap();
+    bbs.store(Caller::OverTheAir, Personal, to("K1ABC", ""), "a notice", "the body\nof it")
+        .await
+        .unwrap();
 
     let vk2dot = "VK2DOT".parse::<station::Id>().unwrap();
     let copied =
@@ -607,7 +630,7 @@ async fn the_bbs_stamps_and_ages_messages_by_the_clock_it_is_given() {
     let long_ago = now - jiff::SignedDuration::from_hours(24 * 40);
     let old = new_message(Personal, "W1AW", "K1ABC", "long ago", long_ago);
     let old = t.stores.messages.create_message(old, "old").unwrap();
-    bbs.store(Personal, to("K1ABC", ""), "today", "new").await.unwrap();
+    bbs.store(Caller::OverTheAir, Personal, to("K1ABC", ""), "today", "new").await.unwrap();
 
     let all = selected(&bbs, &Selection::All).await;
     assert_eq!(all[1].header.created, now, "stored at the clock's moment");

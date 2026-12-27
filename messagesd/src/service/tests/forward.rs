@@ -78,11 +78,12 @@ async fn a_session_reaches_the_schedule_through_the_socket_of_messagesd() {
     let rain = messages.create_message(rain, "rain").unwrap();
     messages.enqueue_for_remotes(rain, vec![vk2dot], super::NOW).unwrap();
 
-    let received = forward.receive_message(delivery("1_VK2DOT")).await.unwrap();
+    let received = forward.receive_message(Caller::OverTheAir, delivery("1_VK2DOT")).await.unwrap();
     let header = messages.get_header(received).unwrap().unwrap();
     assert_eq!(header.bid.as_bstr(), "1_VK2DOT");
     assert_eq!(header.dst, urf_mail::message::testing::station("N7LEM", "WW"));
-    let refused = forward.receive_message(delivery("1_VK2DOT")).await.unwrap_err();
+    let refused =
+        forward.receive_message(Caller::OverTheAir, delivery("1_VK2DOT")).await.unwrap_err();
     assert_eq!(refused.to_string(), "duplicate BID: 1_VK2DOT");
 
     let waiting = forward.tx_queue(&vk2dot).await.unwrap();
@@ -300,17 +301,20 @@ async fn a_message_submitted_is_kept_held_or_refused_by_the_rules_messagesd_was_
     };
 
     assert_eq!(
-        messages.submit(to("N7LEM", "1_X", b"hi")).await.unwrap(),
+        messages.submit(Caller::Proved, to("N7LEM", "1_X", b"hi")).await.unwrap(),
         Accepted::Stored(message::Id(1))
     );
     let kept = messages.get_header(message::Id(1), Requester::Station).await.unwrap();
     assert_eq!((kept.created, kept.held()), (urf_mail::message::testing::NOW, false));
     assert_eq!(
-        messages.submit(to("N7LEM", "2_X", b"spam")).await.unwrap(),
+        messages.submit(Caller::Proved, to("N7LEM", "2_X", b"spam")).await.unwrap(),
         Accepted::Held(message::Id(2))
     );
-    assert!(matches!(messages.submit(to("BANNED", "3_X", b"hi")).await, Err(Rejection::Filtered)));
-    let known = messages.submit(to("N7LEM", "1_X", b"again")).await.unwrap_err();
+    assert!(matches!(
+        messages.submit(Caller::Proved, to("BANNED", "3_X", b"hi")).await,
+        Err(Rejection::Filtered)
+    ));
+    let known = messages.submit(Caller::Proved, to("N7LEM", "1_X", b"again")).await.unwrap_err();
     assert_eq!(known.to_string(), "duplicate BID: 1_X");
 }
 
@@ -324,7 +328,8 @@ async fn a_personal_message_composed_here_to_an_address_with_an_ssid_is_refused(
     };
     let personal = message::Type::Personal;
     for (addressee, at) in [("K1ABC-7", ""), ("K1ABC-7", "W1AW"), ("K1ABC-0", "")] {
-        let refused = client.messages.submit(to(personal, addressee, at, "1_X")).await;
+        let refused =
+            client.messages.submit(Caller::Proved, to(personal, addressee, at, "1_X")).await;
         assert_eq!(
             refused.unwrap_err().to_string(),
             format!("Mail goes to a callsign, and \"{addressee}\" has an SSID")
@@ -339,7 +344,7 @@ async fn a_personal_message_composed_here_to_an_address_with_an_ssid_is_refused(
         (to(message::Type::Bulletin, "WX-1", "", "5_X"), 4),
     ] {
         assert_eq!(
-            client.messages.submit(letter).await.unwrap(),
+            client.messages.submit(Caller::Proved, letter).await.unwrap(),
             Accepted::Stored(message::Id(id))
         );
     }
@@ -355,8 +360,10 @@ async fn a_message_composed_here_to_a_name_that_no_area_can_have_is_refused_with
         (message::Type::Bulletin, "WX/NE"),
     ] {
         let dst = urf_mail::message::testing::station(addressee, "");
-        let refused =
-            client.messages.submit(Delivery { msg_type: kind, dst, ..delivery("1_X") }).await;
+        let refused = client
+            .messages
+            .submit(Caller::Proved, Delivery { msg_type: kind, dst, ..delivery("1_X") })
+            .await;
         assert_eq!(
             refused.unwrap_err().to_string(),
             format!("Mail cannot go to \"{addressee}\", because no area can have that name")
@@ -370,7 +377,7 @@ async fn a_message_from_a_partner_to_an_address_with_an_ssid_is_taken() {
     let Served { client, .. } = served_with(MailConfig::default());
     let dst = urf_mail::message::testing::station("K1ABC-7", "");
     let forwarded = Delivery { dst: dst.clone(), ..delivery("1_X") };
-    let received = client.forward().receive_message(forwarded).await.unwrap();
+    let received = client.forward().receive_message(Caller::OverTheAir, forwarded).await.unwrap();
     let kept = client.messages.get_header(received, Requester::Station).await.unwrap();
     assert_eq!(kept.dst, dst);
 }
@@ -381,7 +388,7 @@ async fn a_message_submitted_is_queued_for_the_partner_that_takes_it() {
     let dst = urf_mail::message::testing::station("VK2DOT", "");
     let letter = Delivery { dst, ..delivery("1_X") };
     assert_eq!(
-        served.client.messages.submit(letter).await.unwrap(),
+        served.client.messages.submit(Caller::Proved, letter).await.unwrap(),
         Accepted::Stored(message::Id(1))
     );
     assert_eq!(served.stores.messages.pending_for_remote(&id("W1AW-1")).unwrap(), [message::Id(1)]);
@@ -402,7 +409,7 @@ fn with_a_gateway_and_a_partner() -> Served {
 async fn mail_for_the_bbs_that_the_gateway_carries_waits_for_it_and_for_no_partner() {
     let Served { client, .. } = with_a_gateway_and_a_partner();
     let dst = urf_mail::message::testing::station("VK2DOT", "AMPR.ORG");
-    client.messages.submit(Delivery { dst, ..delivery("1_X") }).await.unwrap();
+    client.messages.submit(Caller::Proved, Delivery { dst, ..delivery("1_X") }).await.unwrap();
 
     let waiting = client.messages.pending_for_remote(&internet_gateway()).await.unwrap();
     assert_eq!(waiting, [message::Id(1)]);
@@ -464,6 +471,63 @@ async fn a_proposal_to_a_user_whose_home_bbs_the_gateway_carries_is_refused_to_w
     }
 }
 
+const NOT_PROVED: &str =
+    "You have not proved who you are, so you may not send mail to the Internet";
+
+fn letter_to(to: &str, bid: &str) -> Delivery {
+    Delivery { dst: urf_mail::message::testing::station(to, ""), ..delivery(bid) }
+}
+
+#[tokio::test]
+async fn mail_to_a_user_whose_home_bbs_the_gateway_carries_is_not_taken_from_who_proved_nothing() {
+    let Served { client, .. } = with_a_user_at_the_gateways_bbs().await;
+    let forward = client.forward();
+    let unproved = Caller::Unproved;
+
+    let submitted = client.messages.submit(unproved, letter_to("K1ABC", "1_X")).await;
+    assert_eq!(submitted.unwrap_err().to_string(), NOT_PROVED);
+    let received = forward.receive_message(unproved, letter_to("K1ABC", "1_X")).await;
+    assert_eq!(received.unwrap_err().to_string(), NOT_PROVED);
+    let email = message::Destination::Email("ann@example.org".parse().unwrap());
+    let received = forward.receive_message(unproved, Delivery { dst: email, ..delivery("1_X") });
+    assert_eq!(received.await.unwrap_err().to_string(), NOT_PROVED);
+    assert_eq!(client.messages.message_count().await.unwrap(), 0);
+
+    let elsewhere = client.messages.submit(unproved, letter_to("VK2DOT", "2_X")).await;
+    assert_eq!(elsewhere.unwrap(), Accepted::Stored(message::Id(1)));
+}
+
+#[tokio::test]
+async fn a_message_submitted_is_stored_with_the_home_bbs_of_its_addressee() {
+    let Served { client, .. } = with_a_user_at_the_gateways_bbs().await;
+    let submitted = client.messages.submit(Caller::Proved, letter_to("K1ABC", "1_X")).await;
+    assert_eq!(submitted.unwrap(), Accepted::Stored(message::Id(1)));
+    let kept = client.messages.get_header(message::Id(1), Requester::Station).await.unwrap();
+    assert_eq!(kept.dst, urf_mail::message::testing::station("K1ABC", "AMPR.ORG"));
+    let waiting = client.messages.pending_for_remote(&internet_gateway()).await.unwrap();
+    assert_eq!(waiting, [message::Id(1)]);
+}
+
+#[tokio::test]
+async fn while_userd_does_not_answer_only_who_proved_nothing_waits_to_send_beside_a_gateway() {
+    let gateway = Some(Gateway { bbs: message::At::new("ampr.org") });
+    let Served { client, .. } = served_as(stores(), Station { gateway, ..station(&id("N7LEM")) });
+    let forward = client.forward();
+    let unproved = Caller::Unproved;
+
+    let decided = forward.decide(unproved, vec![proposed_to("K1ABC")]).await.unwrap();
+    assert_eq!(decided, [Decision::Defer]);
+    let submitted = client.messages.submit(unproved, letter_to("K1ABC", "1_X")).await;
+    assert_eq!(
+        submitted.unwrap_err().to_string(),
+        "The station cannot find out now where the addressee reads mail"
+    );
+    let decided = forward.decide(Caller::Proved, vec![proposed_to("K1ABC")]).await.unwrap();
+    assert_eq!(decided, [Decision::Accept]);
+    let submitted = client.messages.submit(Caller::Proved, letter_to("K1ABC", "1_X")).await;
+    assert_eq!(submitted.unwrap(), Accepted::Stored(message::Id(1)));
+}
+
 fn placed_at_ab8pa(call: &str, wp_type: wp::Type) -> wp::Record {
     let dated = Some(jiff::Timestamp::constant(1_699_992_000, 0));
     let at = message::At::new("AB8PA.MI.USA.NA");
@@ -487,7 +551,7 @@ async fn the_white_pages_learn_from_the_r_lines_of_a_message_a_user_submits() {
     let body = "R:231114/2000Z 1@AB8PA.MI.USA.NA ubb\r\n\r\nWhat is this?\r\n";
     let question = Delivery { body: Bytes::from_static(body.as_bytes()), ..delivery("1_X") };
 
-    let submitted = client.messages.submit(question).await.unwrap();
+    let submitted = client.messages.submit(Caller::Proved, question).await.unwrap();
 
     assert_eq!(submitted, Accepted::Stored(message::Id(1)));
     let known = async |call: &str| {
@@ -508,7 +572,7 @@ async fn the_white_pages_learn_from_a_users_message_that_a_filter_held_once_it_i
     let body = "R:231114/2000Z 1@AB8PA.MI.USA.NA ubb\r\n\r\nspam\r\n";
     let offer = Delivery { body: Bytes::from_static(body.as_bytes()), ..delivery("1_X") };
 
-    let submitted = client.messages.submit(offer).await.unwrap();
+    let submitted = client.messages.submit(Caller::Proved, offer).await.unwrap();
 
     assert_eq!(submitted, Accepted::Held(message::Id(1)));
     let known = async |call: &str| {
@@ -531,7 +595,7 @@ async fn a_message_a_user_submits_is_held_when_its_r_lines_name_this_station_twi
                 R:231114/2000Z 1@AB8PA.MI.USA.NA ubb\r\n\r\nWhat are these?\r\n";
     let question = Delivery { body: Bytes::from_static(body.as_bytes()), ..delivery("1_X") };
 
-    let submitted = client.messages.submit(question).await.unwrap();
+    let submitted = client.messages.submit(Caller::Proved, question).await.unwrap();
 
     assert_eq!(submitted, Accepted::Held(message::Id(1)));
     let notice = client.messages.read_body(message::Id(2), Requester::Station).await.unwrap();
@@ -546,7 +610,11 @@ async fn a_message_a_user_submits_is_held_when_its_r_lines_name_this_station_twi
 fn a_malformed_message_to_submit_is_refused_with_the_field_at_fault() {
     let Raw { runtime, channel } = raw(socket());
     let mut messages = v1::messages_client::MessagesClient::new(channel);
-    let absent = runtime.block_on(messages.submit(Request::new(v1::SubmitRequest::default())));
+    let nobodys = v1::SubmitRequest::default();
+    let nobodys = runtime.block_on(messages.submit(Request::new(nobodys)));
+    assert_eq!(refused(nobodys), "caller: is absent");
+    let absent = v1::SubmitRequest { delivery: None, caller: v1::Caller::Proved.into() };
+    let absent = runtime.block_on(messages.submit(Request::new(absent)));
     assert_eq!(refused(absent), "delivery: is absent");
     let whole = || codec::delivery(delivery("1_VK2DOT"));
     let nobody =
@@ -579,7 +647,8 @@ fn a_malformed_message_to_submit_is_refused_with_the_field_at_fault() {
         ),
     ];
     for (malformed, why) in cases {
-        let request = v1::SubmitRequest { delivery: Some(malformed) };
+        let request =
+            v1::SubmitRequest { delivery: Some(malformed), caller: v1::Caller::Proved.into() };
         assert_eq!(refused(runtime.block_on(messages.submit(Request::new(request)))), why);
     }
 }
@@ -591,8 +660,15 @@ fn a_malformed_request_about_forwarding_is_refused_with_the_field_at_fault() {
     let partner = || "?".to_owned();
     let not_a_partner = "partner: \"?\" is not an address";
 
-    let received = runtime.block_on(forward.receive(Request::new(v1::ReceiveRequest::default())));
-    assert_eq!(refused(received), "delivery: is absent");
+    let nobodys = v1::ReceiveRequest::default();
+    let nobodys = runtime.block_on(forward.receive(Request::new(nobodys)));
+    assert_eq!(refused(nobodys), "caller: is absent");
+    let absent = v1::ReceiveRequest { delivery: None, caller: v1::Caller::OverTheAir.into() };
+    let absent = runtime.block_on(forward.receive(Request::new(absent)));
+    assert_eq!(refused(absent), "delivery: is absent");
+    let absent = v1::ReceiveFromInternetRequest::default();
+    let absent = runtime.block_on(forward.receive_from_internet(Request::new(absent)));
+    assert_eq!(refused(absent), "delivery: is absent");
     let proposals = vec![v1::Proposal { proposal: None }];
     let nobodys = v1::DecideRequest { proposals: Vec::new(), caller: 0 };
     let decided = runtime.block_on(forward.decide(Request::new(nobodys)));
@@ -676,7 +752,7 @@ async fn a_user_is_told_of_a_message_as_soon_as_another_submits_it() {
         served_as(stores(), Station { users, sessions, ..station(&id("N7LEM")) });
     let dst = urf_mail::message::testing::station("KZ2X", "");
 
-    client.messages.submit(Delivery { dst, ..delivery("1_VK2DOT") }).await.unwrap();
+    client.messages.submit(Caller::Proved, Delivery { dst, ..delivery("1_VK2DOT") }).await.unwrap();
 
     let told = tokio::time::timeout(WITHIN, kz2x.told.next()).await.expect("KZ2X is told");
     assert_eq!(told.unwrap(), Some("\n*** N7LEM: new message from VK2DOT: Hello\n".into()));
@@ -697,7 +773,7 @@ async fn the_white_pages_learn_from_a_message_that_a_filter_holds_when_it_is_rel
         record.map(|record| (record.first_homebbs, record.last_seen, record.seen_count))
     };
 
-    let held = client.forward().receive_message(offer).await.unwrap();
+    let held = client.forward().receive_message(Caller::OverTheAir, offer).await.unwrap();
     assert_eq!((known("VK2DOT").await, known("AB8PA").await), (None, None));
 
     client.messages.unhold_message(held, Requester::Station).await.unwrap();
@@ -783,7 +859,7 @@ async fn quiescing_waits_for_the_request_in_progress_and_takes_no_more_once_it_h
     let forward = client.forward();
     let receiving = tokio::spawn({
         let forward = forward.clone();
-        async move { forward.receive_message(delivery("1_VK2DOT")).await }
+        async move { forward.receive_message(Caller::OverTheAir, delivery("1_VK2DOT")).await }
     });
     let asking = tokio::time::timeout(WITHIN, userd.accept()).await.expect("userd is asked");
     let quiescing = tokio::spawn({
@@ -797,7 +873,7 @@ async fn quiescing_waits_for_the_request_in_progress_and_takes_no_more_once_it_h
     assert_eq!(receiving.await.unwrap().unwrap(), message::Id(1));
     let quiesced = tokio::time::timeout(WITHIN, quiescing).await.expect("it has nothing to do");
     quiesced.unwrap().unwrap();
-    let late = forward.receive_message(delivery("2_VK2DOT")).await.unwrap_err();
+    let late = forward.receive_message(Caller::OverTheAir, delivery("2_VK2DOT")).await.unwrap_err();
     assert_eq!(late.to_string(), STOPPING);
     let created = client.messages.next_id().await.unwrap_err();
     assert_eq!(created.to_string(), STOPPING);
@@ -815,7 +891,10 @@ async fn quiescing_waits_for_a_request_whose_caller_has_stopped_waiting() {
     let channel = urf::dial::over(tokio::net::UnixStream::from_std(socket).unwrap());
     let mut forward = v1::forward_client::ForwardClient::new(channel.clone());
     let mut control = v1::control_client::ControlClient::new(channel);
-    let request = v1::ReceiveRequest { delivery: Some(codec::delivery(delivery("1_VK2DOT"))) };
+    let request = v1::ReceiveRequest {
+        delivery: Some(codec::delivery(delivery("1_VK2DOT"))),
+        caller: v1::Caller::OverTheAir.into(),
+    };
     let asked = tokio::spawn(async move { forward.receive(request).await });
     let asking = tokio::time::timeout(WITHIN, userd.accept()).await.expect("userd is asked");
     asked.abort();

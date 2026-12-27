@@ -24,11 +24,13 @@ pub(super) type Reply<T, E = store::Error> = oneshot::Sender<Result<T, E>>;
 #[derive(Debug)]
 pub(super) enum Command {
     Submit {
+        caller: Caller,
         delivery: Delivery,
         reply: Reply<Accepted, Rejection>,
     },
     /// Receive a message from a forward partner and store it.
     ReceiveMessage {
+        caller: Caller,
         delivery: Delivery,
         reply: Reply<message::Id, Rejection>,
     },
@@ -152,16 +154,18 @@ impl Handle {
 
     pub(crate) async fn submit(
         &self,
+        caller: Caller,
         delivery: Delivery,
     ) -> Result<Result<Accepted, Rejection>, Error> {
-        self.ask(|reply| Command::Submit { delivery, reply }).await
+        self.ask(|reply| Command::Submit { caller, delivery, reply }).await
     }
 
     pub(crate) async fn receive_message(
         &self,
+        caller: Caller,
         delivery: Delivery,
     ) -> Result<Result<message::Id, Rejection>, Error> {
-        self.ask(|reply| Command::ReceiveMessage { delivery, reply }).await
+        self.ask(|reply| Command::ReceiveMessage { caller, delivery, reply }).await
     }
 
     pub(crate) async fn receive_from_internet(

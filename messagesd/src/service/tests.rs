@@ -16,7 +16,7 @@ use urf::stationd::testing::serving::{Raw, raw, refused};
 use urf_mail::message::sequence::Name;
 use urf_mail::message::testing::{area, name, new_message, originator, selected};
 use urf_mail::message::{self, Selection};
-use urf_mail::{Attachment, Delivery};
+use urf_mail::{Attachment, Caller, Delivery};
 
 use crate::store::message::Lifetimes;
 use crate::test_util::{Served, served, socket};
@@ -433,7 +433,7 @@ async fn what_the_store_refuses_the_client_reports_as_the_store_does() {
 async fn a_store_that_fails_is_an_error_that_names_the_service() {
     let Served { client, stores } = served();
     stores.messages.forget_bids_for_tests().unwrap();
-    let submitted = client.messages.submit(delivery("Lunch", "noon")).await;
+    let submitted = client.messages.submit(Caller::Proved, delivery("Lunch", "noon")).await;
     assert_eq!(submitted.unwrap_err().to_string(), "messagesd: database: no such table: msg_bids");
 }
 
@@ -442,20 +442,20 @@ async fn a_message_of_the_largest_size_passes_and_a_larger_one_is_refused() {
     let Served { client, .. } = served();
     let messages = &client.messages;
     let mut body = "a".repeat(LARGEST);
-    let largest = messages.submit(delivery("Largest", &body)).await.unwrap();
+    let largest = messages.submit(Caller::Proved, delivery("Largest", &body)).await.unwrap();
     assert_eq!(largest, Accepted::Stored(message::Id(1)));
     assert!(messages.read_body(message::Id(1), Requester::Station).await.unwrap() == body);
 
     let data = vec![7u8; LARGEST];
     let all = Attachment::new("all.bin".into(), "application/octet-stream".into(), data.clone());
     let attached = Delivery { attachments: vec![all], ..delivery("Attached", "") };
-    let attached = messages.submit(attached).await.unwrap();
+    let attached = messages.submit(Caller::Proved, attached).await.unwrap();
     assert_eq!(attached, Accepted::Stored(message::Id(2)));
     assert!(messages.read_attachment(message::Id(2), 0, Requester::Station).await.unwrap() == data);
 
     body.push('a');
     assert_eq!(
-        messages.submit(delivery("Larger", &body)).await.unwrap_err().to_string(),
+        messages.submit(Caller::Proved, delivery("Larger", &body)).await.unwrap_err().to_string(),
         "a message of 67108865 bytes is larger than the 67108864 a message may be"
     );
     assert_eq!(messages.message_count().await.unwrap(), 2);

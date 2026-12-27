@@ -155,7 +155,14 @@ The White Pages can say where its recipient is, because they learned it
 from the R: lines of the message being answered
 ([r-lines](r-lines.md)).
 
-The BBS fills in that `@BBS` when the message is sent, as LinBPQ's
+`messagesd` fills in that `@BBS` itself when a personal message is submitted
+by a user of this station, from whatever program it comes, and stores the
+message with it (`Routes::addressed`).  If `userd` does not answer, the
+message is stored as it was addressed, and routing looks for the home BBS when
+`userd` answers.  A message that a partner forwards keeps the address that it
+came with.
+
+The BBS fills in the `@BBS` when the message is begun, as LinBPQ's
 `DecodeSendParams` does.  When SEND, SR or SC names a personal recipient
 with no `@`, the BBS asks `userd` the same question, uses the home BBS in
 the answer, and tells the sender where the answer came from:

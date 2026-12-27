@@ -61,7 +61,7 @@ use urf_forward::fbb::sid;
 use urf_forward::fbb::sid::Offer;
 use urf_forward::mbl;
 use urf_forward::session::can_transfer;
-use urf_mail::message;
+use urf_mail::{Caller, message};
 use urf_term::{LINE_TOO_LONG, MAX_LINE};
 
 /// Maximum total body size for user-composed messages (1 MiB).
@@ -319,7 +319,7 @@ impl TextUi {
         session: &State,
     ) -> Vec<Response> {
         let delivery = header.delivery(subject, body.into());
-        match self.bbs.mail.forward.store(delivery, &session.id).await {
+        match self.bbs.mail.forward.store(session.caller(), delivery, &session.id).await {
             Ok(()) => Vec::new(),
             Err(e) => {
                 log::error!("BBS {}: storing {:?}: {e}", session.id, header.bid);
@@ -333,8 +333,10 @@ impl TextUi {
         composition: &Composition,
         subject: impl Into<message::Subject>,
         body: impl Into<bytes::Bytes>,
+        caller: Caller,
     ) -> Vec<Response> {
-        match self.bbs.store(composition.kind, composition.dst.clone(), subject, body).await {
+        let dst = composition.dst.clone();
+        match self.bbs.store(caller, composition.kind, dst, subject, body).await {
             Ok(result) => vec![Response::Output(format::format_send_result(&result))],
             Err(e) => {
                 log::error!("BBS send error: {e}");
@@ -411,7 +413,7 @@ impl LineUi for TextUi {
             let body = bstr::join("\n", &composer.lines);
             return Collected::Done(match &composer.message {
                 Incoming::Composed(composition) => {
-                    self.store_message(composition, subject.clone(), body).await
+                    self.store_message(composition, subject.clone(), body, state.caller()).await
                 }
                 Incoming::Forwarded(header) => {
                     self.store_forwarded(header, subject.clone(), body, state).await

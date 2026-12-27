@@ -222,14 +222,28 @@ fn a_proposal() -> v1::ProposedMessage {
 
 #[test]
 fn a_message_submitted_or_received_is_answered_with_what_became_of_it() {
+    use v1::unsent::Why;
     use v1::verdict::Verdict;
-    round_trip(&v1::SubmitRequest { delivery: Some(a_delivery()) });
-    round_trip(&v1::ReceiveRequest { delivery: Some(a_delivery()) });
+    let unsent = |why| Verdict::Unsent(v1::Unsent { why: Some(why) });
+    round_trip(&v1::SubmitRequest {
+        delivery: Some(a_delivery()),
+        caller: v1::Caller::Proved.into(),
+    });
+    round_trip(&v1::ReceiveRequest {
+        delivery: Some(a_delivery()),
+        caller: v1::Caller::OverTheAir.into(),
+    });
+    round_trip(&v1::ReceiveFromInternetRequest { delivery: Some(a_delivery()) });
     for verdict in [
         Verdict::Stored(3),
         Verdict::Held(3),
         Verdict::Filtered(v1::Filtered {}),
         Verdict::DuplicateBid("1_KZ2X".into()),
+        unsent(Why::NoGateway(v1::NoGateway {})),
+        unsent(Why::NotACallsign("K1ABC-7".into())),
+        unsent(Why::NoArea("SENT".into())),
+        unsent(Why::NotProved(v1::NotProved {})),
+        unsent(Why::Unanswered(v1::Unanswered {})),
     ] {
         let verdict = Some(v1::Verdict { verdict: Some(verdict) });
         round_trip(&v1::SubmitReply { verdict: verdict.clone() });

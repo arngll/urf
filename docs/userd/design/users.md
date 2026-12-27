@@ -564,11 +564,18 @@ name that the gateway carries (`isp.remote_email`) goes to the Internet too
 holds for it.  Anybody may send to a station or to a bulletin category at any
 other BBS.
 
-`urf_mail::Caller` says which of the three a caller is.
+`urf_mail::Caller` says which of the three a caller is, and
 `Caller::is_believed` says whether the station takes the caller's word for
-the callsign, and `Caller::may_send_to_the_internet` applies that to mail for
-the Internet.  `urf_mail::Gateway::carries` says which mail that is, and
-routing asks it the same question.  `Gateway::admits` puts the two together.
+the callsign.  `messagesd` applies the rule, because only routing knows which
+mail goes to the Internet.  Every request that proposes, submits or delivers a
+message says who the caller is, and `Routes::admits` refuses it when the
+caller is not believed and routing would give the message to the gateway.
+Routing looks up the addressee's home BBS where the address names none
+([mail-routing](../../messagesd/design/mail-routing.md)), so mail to somebody
+whose home BBS the gateway carries is held to the rule too, however the caller
+sends it.  If `userd` does not answer when the home BBS is needed, a caller
+who has proved nothing cannot send the message then: a proposal is deferred,
+and a message is refused with that reason.
 The BBS asks it as soon as the address is known, before it takes the body,
 and gives the caller the reason if the answer is no.  Nothing is stored.
 The BBS has filled in the addressee's home BBS by then, so mail to somebody
@@ -585,9 +592,8 @@ was entered at another station, and it is routed whatever its address.  A
 user's own program that speaks the FBB protocol is held to it as the user
 is.  The program is not offered B2, and the other forms of the protocol
 cannot name an Internet address, but a proposal can name the BBS that the
-gateway carries.  `messagesd` is told who the caller is when it is asked
-about the proposals, and it refuses that one with `-`, as it does one that a
-filter refuses.
+gateway carries, or a user whose home BBS that is.  `messagesd` refuses such a
+proposal with `-`, as it does one that a filter refuses.
 
 Because a partner may do more than a user, a caller is taken for one only
 if the caller is believed.  Anybody can type a partner's callsign at the

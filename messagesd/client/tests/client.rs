@@ -95,12 +95,16 @@ async fn a_message_kept_known_or_refused_by_the_filters_is_settled_and_a_failed_
     };
 
     for delivery in [to("VK2DOT"), to("VK2DOT"), to("BANNED")] {
-        forward.store(delivery, &vk2dot).await.unwrap();
+        forward.store(urf_mail::Caller::OverTheAir, delivery, &vk2dot).await.unwrap();
         assert_eq!(stores.messages.all_headers().unwrap().len(), 1);
     }
     client.quiesce().await.unwrap();
     assert_eq!(
-        forward.store(to("VK2DOT"), &vk2dot).await.unwrap_err().to_string(),
+        forward
+            .store(urf_mail::Caller::OverTheAir, to("VK2DOT"), &vk2dot)
+            .await
+            .unwrap_err()
+            .to_string(),
         "messagesd: the station is shutting down"
     );
 }

@@ -14,8 +14,9 @@ use userd_client::profile;
 
 use super::SendResult;
 use super::commands::store_error;
-use super::session::{ServiceError, Unsent};
+use super::session::ServiceError;
 use crate::definitions::Diagnostic;
+use messagesd_client::delivery::Unsent;
 
 pub(super) fn said_of(name: &message::Name, said: &str) -> BString {
     octets::between("Message ", name.to_bstring(), &format!(" {said}\n"))

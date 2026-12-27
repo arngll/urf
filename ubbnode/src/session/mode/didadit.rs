@@ -95,7 +95,7 @@ impl DidaditMode {
                     return Err(Failed::Protocol("the receiver was told it had sent".into()));
                 };
                 let delivery = self.uploaded(state, filename.clone(), body);
-                let stored = self.mail.messages.submit(delivery).await;
+                let stored = self.mail.messages.submit(state.caller(), delivery).await;
                 match &stored {
                     Ok(_) => session.stored(),
                     Err(e) => session.not_stored(&e.to_string()),

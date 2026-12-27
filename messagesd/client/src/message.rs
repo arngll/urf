@@ -14,7 +14,7 @@ use urf::calls::{Calls, Service};
 use urf::station;
 use urf::time;
 use urf_mail::message;
-use urf_mail::{Attachment, Delivery};
+use urf_mail::{Attachment, Caller, Delivery};
 use userd_client::auth::{Role, Roles};
 
 use crate::delivery::Accepted;
@@ -162,9 +162,12 @@ impl Handle {
         }
     }
 
-    pub async fn submit(&self, delivery: Delivery) -> Result<Accepted, Rejection> {
+    pub async fn submit(&self, caller: Caller, delivery: Delivery) -> Result<Accepted, Rejection> {
         wire::forward::within_largest(&delivery).map_err(Error::from)?;
-        let request = v1::SubmitRequest { delivery: Some(wire::forward::delivery(delivery)) };
+        let request = v1::SubmitRequest {
+            delivery: Some(wire::forward::delivery(delivery)),
+            caller: wire::forward::caller(caller).into(),
+        };
         let reply =
             self.messages.ask(|mut client| async move { client.submit(request).await }).await?;
         wire::replied(wire::forward::read_verdict(reply.verdict))?

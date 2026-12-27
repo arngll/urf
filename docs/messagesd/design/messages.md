@@ -187,7 +187,10 @@ wanted it routed fails with an error that names `userd`, and the message
 is tried again at the next request.  Other messages are routed meanwhile,
 but a request stops once five seconds have been spent without an answer.
 A message that a partner sends or a user submits is stored whether or not
-`userd` answers.  What the White Pages would have learned from the message
+`userd` answers, unless the caller has proved nothing and the station has a
+gateway to an Internet provider, because `messagesd` then has to know that
+the message does not go there
+([users](../../userd/design/users.md)).  What the White Pages would have learned from the message
 is then lost, and the log says so.
 
 The White Pages learn from a message when it becomes readable.  A filter

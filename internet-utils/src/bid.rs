@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use messagesd_client::forward::Rejection;
 use urf::station;
-use urf_mail::message;
+use urf_mail::{Caller, message};
 
 pub fn of(
     origin: message::Origin,
@@ -32,7 +32,7 @@ pub async fn stored(
     messages: &messagesd_client::message::Handle,
     delivery: urf_mail::Delivery,
 ) -> Result<(), Rejection> {
-    match messages.submit(delivery).await {
+    match messages.submit(Caller::Proved, delivery).await {
         Ok(_) | Err(Rejection::DuplicateBid(_)) => Ok(()),
         Err(e) => Err(e),
     }

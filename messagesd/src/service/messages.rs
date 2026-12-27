@@ -140,8 +140,10 @@ impl v1::messages_server::Messages for Messages {
         &self,
         request: Request<v1::SubmitRequest>,
     ) -> Result<Response<v1::SubmitReply>, Status> {
-        let delivery = read_delivery(request.into_inner().delivery)?;
-        let submitted = self.forward.submit(delivery).await.map_err(|e| refused(&e))?;
+        let request = request.into_inner();
+        let caller = well_formed(wire::forward::read_caller(request.caller()))?;
+        let delivery = read_delivery(request.delivery)?;
+        let submitted = self.forward.submit(caller, delivery).await.map_err(|e| refused(&e))?;
         let verdict = verdict(submitted)?;
         Ok(Response::new(v1::SubmitReply { verdict: Some(verdict) }))
     }

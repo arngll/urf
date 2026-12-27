@@ -5,6 +5,7 @@ use messagesd_client::forward::abtp::{Frames, framed};
 use messagesd_client::forward::session::Link;
 use urf::station;
 use urf_forward::abtp::{Inbound, handshake, inbound};
+use urf_mail::Caller;
 use urf_mail::abtp::Key;
 use userd_client::auth::AuthService;
 use userd_client::{Unanswered, unless_answered};
@@ -62,7 +63,7 @@ pub async fn answer(answering: &Answering<'_>, link: &mut impl Link) {
             let out = match step {
                 inbound::Step::Send(frame) => vec![frame],
                 inbound::Step::Store(delivery) => {
-                    let outcome = answering.forward.store(delivery, &remote).await;
+                    let outcome = answering.forward.store(Caller::Proved, delivery, &remote).await;
                     match inbound.stored(outcome) {
                         Ok(frames) => frames,
                         Err(e) => {

@@ -5,6 +5,7 @@
 //! Design: [mail-routing](/docs/messagesd/design/mail-routing.md)
 
 use bstr::{BStr, BString, ByteSlice};
+use messagesd_client::delivery::{self, Unsent};
 use messagesd_client::forward::internet_gateway;
 use urf::station;
 use urf_config::AtCall;
@@ -126,6 +127,19 @@ impl Partner {
     }
 }
 
+async fn at_home(
+    dst: &message::Destination,
+    profiles: &profile::Handle,
+) -> Result<Option<delivery::Addressed>, userd_client::Error> {
+    let message::Destination::Station { to, at: None } = dst else { return Ok(None) };
+    let Some(addressee) = octets::parse::<station::Id>(to) else { return Ok(None) };
+    let home = profiles.home_bbs(addressee.operator()).await?;
+    Ok(home.map(|home| delivery::Addressed {
+        dst: message::Destination::Station { to: to.clone(), at: Some(home.value) },
+        home: Some(home.source),
+    }))
+}
+
 pub trait History: Sync {
     fn best_partner(&self, dst: &BStr, among: &[station::Id]) -> Option<station::Id>;
 }
@@ -156,30 +170,63 @@ impl Routes {
         }
     }
 
-    pub fn has_gateway(&self) -> bool {
-        self.gateway.is_some()
+    pub async fn addressed(
+        &self,
+        caller: Caller,
+        kind: message::Type,
+        dst: message::Destination,
+        profiles: &profile::Handle,
+    ) -> Result<delivery::Addressed, Unsent> {
+        dst.may_be_sent(kind)?;
+        if self.gateway.is_none() && matches!(dst, message::Destination::Email(_)) {
+            return Err(Unsent::NoGateway);
+        }
+        let at_home = match kind {
+            message::Type::Personal => at_home(&dst, profiles).await.unwrap_or_else(|e| {
+                log::warn!("the home BBS of {:?} is not known now: {e}", dst.to_bstring());
+                None
+            }),
+            message::Type::Bulletin | message::Type::Traffic => None,
+        };
+        let addressed = at_home.unwrap_or(delivery::Addressed { dst, home: None });
+        self.admits(caller, kind, &addressed.dst, profiles).await?;
+        Ok(addressed)
     }
 
-    pub fn admits(&self, caller: Caller, dst: &message::Destination) -> Result<(), NotProved> {
-        self.gateway.as_ref().map_or(Ok(()), |gateway| gateway.admits(caller, dst))
+    pub async fn admits(
+        &self,
+        caller: Caller,
+        kind: message::Type,
+        dst: &message::Destination,
+        profiles: &profile::Handle,
+    ) -> Result<(), Unsent> {
+        if caller.is_believed() || self.gateway.is_none() {
+            return Ok(());
+        }
+        let partners = self.for_message(kind, dst, profiles, None).await.map_err(|e| {
+            log::warn!("where {:?} reads mail is not known now: {e}", dst.to_bstring());
+            Unsent::Unanswered
+        })?;
+        if partners.contains(&internet_gateway()) {
+            return Err(NotProved.into());
+        }
+        Ok(())
     }
 
     pub async fn for_message(
         &self,
-        msg: &message::Header,
+        kind: message::Type,
+        dst: &message::Destination,
         profiles: &profile::Handle,
         history: Option<&dyn History>,
     ) -> Result<Vec<station::Id>, userd_client::Error> {
-        let destination = self.destination(&msg.dst);
-        let taken = self.decide(msg.msg_type, &msg.dst, destination.as_bstr(), history);
-        let message::Destination::Station { to, at: None } = &msg.dst else { return Ok(taken) };
-        if !taken.is_empty() || msg.msg_type == message::Type::Bulletin {
+        let destination = self.destination(dst);
+        let taken = self.decide(kind, dst, destination.as_bstr(), history);
+        if !taken.is_empty() || kind == message::Type::Bulletin {
             return Ok(taken);
         }
-        let Some(to_call) = octets::parse::<station::Id>(to) else { return Ok(taken) };
-        let Some(home) = profiles.home_bbs(to_call.operator()).await? else { return Ok(taken) };
-        let at_home = message::Destination::Station { to: to.clone(), at: Some(home.value) };
-        Ok(self.decide(msg.msg_type, &at_home, destination.as_bstr(), history))
+        let Some(at_home) = at_home(dst, profiles).await? else { return Ok(taken) };
+        Ok(self.decide(kind, &at_home.dst, destination.as_bstr(), history))
     }
 
     pub fn destination(&self, dst: &message::Destination) -> BString {
@@ -417,7 +464,10 @@ mod tests {
         for (carried, queues) in [("ampr.org", vec![id("SMTP")]), ("example.org", vec![])] {
             let gateway = Gateway { bbs: message::At::new(carried) };
             let routes = Routes::new(&MailConfig::default(), id("TEST"), Some(gateway));
-            assert_eq!(routes.for_message(&msg, &profiles, None).await.unwrap(), queues);
+            assert_eq!(
+                routes.for_message(msg.msg_type, &msg.dst, &profiles, None).await.unwrap(),
+                queues
+            );
         }
     }
 
@@ -445,11 +495,17 @@ mod tests {
         };
 
         assert_eq!(
-            routes.for_message(&packet, &absent_users().profiles, None).await.unwrap(),
+            routes
+                .for_message(packet.msg_type, &packet.dst, &absent_users().profiles, None)
+                .await
+                .unwrap(),
             vec![id("N1AA")]
         );
         assert_eq!(
-            routes.for_message(&email, &absent_users().profiles, None).await.unwrap(),
+            routes
+                .for_message(email.msg_type, &email.dst, &absent_users().profiles, None)
+                .await
+                .unwrap(),
             Vec::<station::Id>::new()
         );
     }
@@ -461,11 +517,17 @@ mod tests {
         let elsewhere = make_header(message::Type::Personal, "KD8XYZ", "KD8QQQ", "AB8PC");
 
         assert_eq!(
-            routes.for_message(&at_bbs, &absent_users().profiles, None).await.unwrap(),
+            routes
+                .for_message(at_bbs.msg_type, &at_bbs.dst, &absent_users().profiles, None)
+                .await
+                .unwrap(),
             vec![id("AB8PB-1")]
         );
         assert_eq!(
-            routes.for_message(&elsewhere, &absent_users().profiles, None).await.unwrap(),
+            routes
+                .for_message(elsewhere.msg_type, &elsewhere.dst, &absent_users().profiles, None)
+                .await
+                .unwrap(),
             Vec::<station::Id>::new()
         );
     }
@@ -480,13 +542,19 @@ mod tests {
         let msg = make_header(message::Type::Personal, "N7LEM", "W1AW", "");
 
         assert_eq!(
-            routes.for_message(&msg, &absent_users().profiles, None).await.unwrap(),
+            routes
+                .for_message(msg.msg_type, &msg.dst, &absent_users().profiles, None)
+                .await
+                .unwrap(),
             vec![id("N1AA")]
         );
 
         let prefers = Prefers { partner: id("N2BB"), asked: std::sync::Mutex::default() };
         assert_eq!(
-            routes.for_message(&msg, &absent_users().profiles, Some(&prefers)).await.unwrap(),
+            routes
+                .for_message(msg.msg_type, &msg.dst, &absent_users().profiles, Some(&prefers))
+                .await
+                .unwrap(),
             vec![id("N2BB")]
         );
         assert_eq!(prefers.asked.lock().unwrap().as_slice(), ["W1AW"]);
@@ -499,7 +567,10 @@ mod tests {
         let routes = routing_to(&[keeps("N1AA"), keeps("N2BB")], MailConfig::default());
         let prefers = Prefers { partner: id("N2BB"), asked: std::sync::Mutex::default() };
         assert_eq!(
-            routes.for_message(&at_bbs, &absent_users().profiles, Some(&prefers)).await.unwrap(),
+            routes
+                .for_message(at_bbs.msg_type, &at_bbs.dst, &absent_users().profiles, Some(&prefers))
+                .await
+                .unwrap(),
             vec![id("N2BB")]
         );
         assert_eq!(prefers.asked.lock().unwrap().as_slice(), ["GB7XYZ"]);
@@ -517,7 +588,7 @@ mod tests {
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let prefers = Prefers { partner: id("N2BB"), asked: std::sync::Mutex::default() };
         assert_eq!(
-            routes.for_message(&msg, &profiles, Some(&prefers)).await.unwrap(),
+            routes.for_message(msg.msg_type, &msg.dst, &profiles, Some(&prefers)).await.unwrap(),
             vec![id("N2BB")]
         );
         assert_eq!(prefers.asked.lock().unwrap().as_slice(), ["N7LEM"]);
@@ -549,7 +620,7 @@ mod tests {
         // Message to N7LEM with no AT — should find W1AW via WP
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let result = routing_to(&[p], MailConfig::default())
-            .for_message(&msg, &profiles, None)
+            .for_message(msg.msg_type, &msg.dst, &profiles, None)
             .await
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]);
@@ -576,7 +647,7 @@ mod tests {
         // Message with AT already set — WP not consulted
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "VK2RZ");
         let result = routing_to(&[p], MailConfig::default())
-            .for_message(&msg, &profiles, None)
+            .for_message(msg.msg_type, &msg.dst, &profiles, None)
             .await
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]);
@@ -592,7 +663,7 @@ mod tests {
         // Message to unknown call — WP has no record
         let msg = make_header(message::Type::Personal, "VK2DOT", "UNKNOWN", "");
         let result = routing_to(&[p], MailConfig::default())
-            .for_message(&msg, &profiles, None)
+            .for_message(msg.msg_type, &msg.dst, &profiles, None)
             .await
             .unwrap();
         assert!(result.is_empty());
@@ -619,7 +690,7 @@ mod tests {
         // Message to N7LEM with no AT — WP gives "W1AW.NOAM.USA", matches HA pattern "USA"
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let result = routing_to(&[p], MailConfig::default())
-            .for_message(&msg, &profiles, None)
+            .for_message(msg.msg_type, &msg.dst, &profiles, None)
             .await
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]);
@@ -645,7 +716,7 @@ mod tests {
 
         let msg = make_header(message::Type::Traffic, "VK2DOT", "N7LEM", "");
         let result = routing_to(&[p], MailConfig::default())
-            .for_message(&msg, &profiles, None)
+            .for_message(msg.msg_type, &msg.dst, &profiles, None)
             .await
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]);
@@ -685,7 +756,7 @@ mod tests {
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let result = routing_to(&[partner], MailConfig::default())
-            .for_message(&msg, &profiles, None)
+            .for_message(msg.msg_type, &msg.dst, &profiles, None)
             .await
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]);
@@ -706,7 +777,7 @@ mod tests {
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let result = routing_to(&[partner], MailConfig::default())
-            .for_message(&msg, &profiles, None)
+            .for_message(msg.msg_type, &msg.dst, &profiles, None)
             .await
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]); // Profile HB used, not WP
@@ -726,7 +797,7 @@ mod tests {
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let result = routing_to(&[partner], MailConfig::default())
-            .for_message(&msg, &profiles, None)
+            .for_message(msg.msg_type, &msg.dst, &profiles, None)
             .await
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]); // WP fallback works
@@ -743,7 +814,7 @@ mod tests {
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let result = routing_to(&[partner], MailConfig::default())
-            .for_message(&msg, &profiles, None)
+            .for_message(msg.msg_type, &msg.dst, &profiles, None)
             .await
             .unwrap();
         assert_eq!(result, vec![]);
@@ -759,7 +830,7 @@ mod tests {
         // No profile, no WP — can't route
         let msg = make_header(message::Type::Personal, "VK2DOT", "UNKNOWN", "");
         let result = routing_to(&[partner], MailConfig::default())
-            .for_message(&msg, &profiles, None)
+            .for_message(msg.msg_type, &msg.dst, &profiles, None)
             .await
             .unwrap();
         assert!(result.is_empty());
@@ -781,7 +852,7 @@ mod tests {
 
     async fn sent(routes: &Routes, msg: &message::Header) -> Vec<String> {
         routes
-            .for_message(msg, &absent_users().profiles, None)
+            .for_message(msg.msg_type, &msg.dst, &absent_users().profiles, None)
             .await
             .unwrap()
             .iter()
@@ -1068,7 +1139,7 @@ mod tests {
         let routes = at_n7lem(&[takes_the_world("VK2DOT")]);
         let msg = make_header(message::Type::Personal, "K1ABC", "N7LEM", "");
 
-        let result = routes.for_message(&msg, &profiles, None).await.unwrap();
+        let result = routes.for_message(msg.msg_type, &msg.dst, &profiles, None).await.unwrap();
 
         assert_eq!(result, vec![]);
     }
@@ -1190,7 +1261,7 @@ mod tests {
             let history: Option<&dyn History> = if history { Some(&Picks) } else { None };
             let (runtime, profiles) = &*USERD;
             let routes = Routes::new(mail, local, None);
-            runtime.block_on(routes.for_message(msg, profiles, history)).unwrap()
+            runtime.block_on(routes.for_message(msg.msg_type, &msg.dst, profiles, history)).unwrap()
         }
 
         proptest! {

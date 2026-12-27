@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use messagesd_client::delivery::Accepted;
+use messagesd_client::delivery::{Accepted, Unsent};
 use messagesd_client::forward::Rejection;
 use messagesd_client::message::{
     AttachmentContent, MessageContent, Requester, Scope, SequenceMark,
@@ -8,7 +8,7 @@ use messagesd_client::message::{
 use urf::station::testing::id;
 use urf_mail::message::Type;
 use urf_mail::message::testing::{NOW as STATION_NOW, area};
-use urf_mail::{Delivery, Gateway};
+use urf_mail::{Caller, Delivery, Gateway};
 
 use super::*;
 use crate::Station;
@@ -655,8 +655,8 @@ fn to_ann() -> Delivery {
 #[tokio::test]
 async fn a_message_to_an_internet_address_is_refused_when_the_station_has_no_gateway() {
     let Served { client, .. } = served();
-    let refused = client.messages.submit(to_ann()).await;
-    assert!(matches!(refused, Err(Rejection::NoGateway)), "{refused:?}");
+    let refused = client.messages.submit(Caller::Proved, to_ann()).await;
+    assert!(matches!(refused, Err(Rejection::Unsent(Unsent::NoGateway))), "{refused:?}");
     assert_eq!(client.messages.message_count().await.unwrap(), 0);
 }
 
@@ -664,7 +664,10 @@ async fn a_message_to_an_internet_address_is_refused_when_the_station_has_no_gat
 async fn a_message_to_an_internet_address_is_stored_when_the_station_has_a_gateway() {
     let gateway = Station { gateway: Some(Gateway { bbs: None }), ..station(&id("N7LEM")) };
     let Served { client, .. } = served_as(stores(), gateway);
-    assert_eq!(client.messages.submit(to_ann()).await.unwrap(), Accepted::Stored(ONE));
+    assert_eq!(
+        client.messages.submit(Caller::Proved, to_ann()).await.unwrap(),
+        Accepted::Stored(ONE)
+    );
 }
 
 #[test]

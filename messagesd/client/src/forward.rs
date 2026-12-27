@@ -29,7 +29,7 @@ use urf_mail::Delivery;
 use urf_mail::message;
 
 use crate::Error;
-use crate::delivery::Accepted;
+use crate::delivery::{Accepted, Unsent};
 use crate::fwd_history::Outcome;
 use crate::wire;
 use crate::wire::forward as codec;
@@ -46,10 +46,8 @@ pub enum Rejection<E = Error> {
     Filtered,
     #[error("duplicate BID: {}", .0.escape_bytes())]
     DuplicateBid(message::Bid),
-    #[error("the station has no gateway to Internet mail")]
-    NoGateway,
     #[error(transparent)]
-    NotSendable(#[from] message::NotSendable),
+    Unsent(#[from] Unsent),
     #[error("{0}")]
     Store(E),
 }
@@ -225,9 +223,16 @@ impl Handle {
     }
 
     /// Receive a forwarded message from a remote station.
-    pub async fn receive_message(&self, delivery: Delivery) -> Result<message::Id, Rejection> {
+    pub async fn receive_message(
+        &self,
+        caller: Caller,
+        delivery: Delivery,
+    ) -> Result<message::Id, Rejection> {
         codec::within_largest(&delivery).map_err(Error::from)?;
-        let request = v1::ReceiveRequest { delivery: Some(codec::delivery(delivery)) };
+        let request = v1::ReceiveRequest {
+            delivery: Some(codec::delivery(delivery)),
+            caller: codec::caller(caller).into(),
+        };
         let reply =
             self.forward.ask(|mut client| async move { client.receive(request).await }).await?;
         wire::replied(codec::read_verdict(reply.verdict))?.map(Accepted::id)
@@ -238,7 +243,7 @@ impl Handle {
         delivery: Delivery,
     ) -> Result<message::Id, Rejection> {
         codec::within_largest(&delivery).map_err(Error::from)?;
-        let request = v1::ReceiveRequest { delivery: Some(codec::delivery(delivery)) };
+        let request = v1::ReceiveFromInternetRequest { delivery: Some(codec::delivery(delivery)) };
         let reply = self
             .forward
             .ask(|mut client| async move { client.receive_from_internet(request).await })
@@ -246,14 +251,23 @@ impl Handle {
         wire::replied(codec::read_verdict(reply.verdict))?.map(Accepted::id)
     }
 
-    pub async fn store(&self, delivery: Delivery, remote: &station::Id) -> Result<(), Rejection> {
+    pub async fn store(
+        &self,
+        caller: Caller,
+        delivery: Delivery,
+        remote: &station::Id,
+    ) -> Result<(), Rejection> {
         let (from, dst) = (delivery.from.clone(), delivery.dst.clone());
-        match self.receive_message(delivery).await {
+        match self.receive_message(caller, delivery).await {
             Ok(msg_id) => {
                 log::info!("Forward[{remote}]: stored message #{msg_id} from {from:?} to {dst:?}");
                 Ok(())
             }
-            Err(refusal @ (Rejection::Filtered | Rejection::DuplicateBid(_))) => {
+            Err(
+                refusal @ (Rejection::Filtered
+                | Rejection::DuplicateBid(_)
+                | Rejection::Unsent(Unsent::NotProved(_))),
+            ) => {
                 log::info!("Forward[{remote}]: store refused: {refusal}");
                 Ok(())
             }

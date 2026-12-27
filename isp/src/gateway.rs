@@ -340,7 +340,7 @@ async fn deliver_inbound(
         match forward.receive_from_internet(delivery).await {
             Ok(msg_id) => log::info!("ISP: delivered inbound message #{msg_id}"),
             Err(
-                refusal @ (Rejection::Filtered | Rejection::NoGateway | Rejection::DuplicateBid(_)),
+                refusal @ (Rejection::Filtered | Rejection::Unsent(_) | Rejection::DuplicateBid(_)),
             ) => log::warn!("ISP: inbound message to {to:?} rejected: {refusal}"),
             Err(e) => {
                 log::warn!(
@@ -911,7 +911,7 @@ mod tests {
         script.extend(one_message_after_login());
 
         let messagesd = served();
-        messagesd.client.messages.submit(over_tls()).await.unwrap();
+        messagesd.client.messages.submit(urf_mail::Caller::Proved, over_tls()).await.unwrap();
         let (polled, delivered) = polled(script, Security::None, &messagesd).await;
 
         assert_eq!(polled, Ok(()));

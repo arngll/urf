@@ -42,15 +42,18 @@ impl v1::forward_server::Forward for Forward {
         &self,
         request: Request<v1::ReceiveRequest>,
     ) -> Result<Response<v1::ReceiveReply>, Status> {
-        let delivery = read_delivery(request.into_inner().delivery)?;
-        let received = self.handle.receive_message(delivery).await.map_err(|e| refused(&e))?;
+        let request = request.into_inner();
+        let caller = well_formed(codec::read_caller(request.caller()))?;
+        let delivery = read_delivery(request.delivery)?;
+        let received =
+            self.handle.receive_message(caller, delivery).await.map_err(|e| refused(&e))?;
         let verdict = verdict(received.map(Accepted::Stored))?;
         Ok(Response::new(v1::ReceiveReply { verdict: Some(verdict) }))
     }
 
     async fn receive_from_internet(
         &self,
-        request: Request<v1::ReceiveRequest>,
+        request: Request<v1::ReceiveFromInternetRequest>,
     ) -> Result<Response<v1::ReceiveReply>, Status> {
         let delivery = read_delivery(request.into_inner().delivery)?;
         let received =

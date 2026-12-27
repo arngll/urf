@@ -682,12 +682,11 @@ async fn handle_compose_submit(
         body: fields.body,
         attachments: fields.attachments,
     };
-    let why = match mailbox.messages.submit(delivery).await {
+    let why = match mailbox.messages.submit(urf_mail::Caller::Proved, delivery).await {
         Ok(Accepted::Stored(_) | Accepted::Held(_)) => {
             return Ok(Redirect::to("/webmail/list").into_response());
         }
         Err(Rejection::Filtered) => "The message was rejected by a filter".to_owned(),
-        Err(Rejection::NoGateway) => "Internet mail is not configured on this BBS".to_owned(),
         Err(rejection) => rejection.to_string(),
     };
     Ok(pages::page_error(&state.node_id, &why).into_response())

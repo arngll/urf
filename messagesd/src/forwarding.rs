@@ -24,7 +24,7 @@ use crate::r_line;
 use crate::routing;
 use crate::store::{self, message as message_store};
 use crate::sysop::Hold;
-use messagesd_client::delivery::Accepted;
+use messagesd_client::delivery::{Accepted, Unsent};
 use messagesd_client::forward::{Decision, HousekeepingResult, Partner};
 use urf::station;
 use urf_config::FilterResult;
@@ -107,7 +107,7 @@ impl Forwarding {
         store: &message_store::Handle,
         now: Timestamp,
     ) -> Result<Vec<station::Id>, routing::Error> {
-        let remote_ids = self.routes.for_message(msg, profiles, history).await?;
+        let remote_ids = self.routes.for_message(msg.msg_type, &msg.dst, profiles, history).await?;
         // We queue the message and mark it routed together, even when it
         // is for no remote.  A message found to be local is as finished
         // as a queued one, and the scan for unrouted messages must not
@@ -190,66 +190,46 @@ impl Forwarding {
     /// Decide which of a partner's proposals to accept.  A proposal is
     /// declined if `Rules::accept` would throw the message away, the caller
     /// may not send it, or the store already knows its BID, and deferred if
-    /// the store cannot be read.
-    pub(crate) fn decide(
+    /// the store cannot be read or userd does not answer.
+    pub(crate) async fn decide(
         &self,
         caller: Caller,
         proposals: &[Proposal],
         store: &message_store::Handle,
+        profiles: &profile::Handle,
     ) -> Vec<Decision> {
-        proposals
-            .iter()
-            .map(|prop| {
-                let refused = match prop {
-                    Proposal::Message(m) => {
-                        let proposed = filters::Message {
-                            kind: m.header.msg_type,
-                            from: &m.header.from,
-                            to: m.header.to.as_bstr(),
-                            at: m
-                                .header
-                                .at_bbs
-                                .as_ref()
-                                .map(message::At::as_bstr)
-                                .unwrap_or_default(),
-                            bid: Some(&m.header.bid),
-                            subject: Default::default(),
-                            body: Default::default(),
-                            length: m.size,
-                        };
-                        let dst = m.header.dst();
-                        self.routes.admits(caller, &dst).is_err()
-                            || self.rules.what_to_do(&proposed, &dst) == FilterResult::Reject
-                    }
-                    Proposal::Encapsulated { .. } => false,
-                };
-                if refused {
-                    return Decision::Filtered;
-                }
-                let bid = prop.bid();
-                match store.has_bid(bid) {
-                    Ok(true) => Decision::KnownBid,
-                    Ok(false) => Decision::Accept,
-                    Err(e) => {
-                        log::warn!("BID check failed for {:?}: {e}; deferring", bid.as_bstr());
-                        Decision::Defer
-                    }
-                }
-            })
-            .collect()
+        let mut decisions = Vec::with_capacity(proposals.len());
+        for proposal in proposals {
+            let refused = match proposal {
+                Proposal::Message(message) => self.refuses(caller, message, profiles).await,
+                Proposal::Encapsulated { .. } => None,
+            };
+            decisions.push(refused.unwrap_or_else(|| unless_known(proposal.bid(), store)));
+        }
+        decisions
     }
 
-    pub(crate) fn submit(
+    async fn refuses(
         &self,
-        delivery: &Delivery,
-        store: &message_store::Handle,
-        now: Timestamp,
-    ) -> Result<Accepted, Rejection> {
-        if !self.routes.has_gateway() && matches!(delivery.dst, message::Destination::Email(_)) {
-            return Err(Rejection::NoGateway);
+        caller: Caller,
+        message: &proposal::Message,
+        profiles: &profile::Handle,
+    ) -> Option<Decision> {
+        let dst = message.header.dst();
+        if self.rules.what_to_do(&proposed(message), &dst) == FilterResult::Reject {
+            return Some(Decision::Filtered);
         }
-        delivery.dst.may_be_sent(delivery.msg_type)?;
-        self.accept(delivery, None, store, now)
+        match self.routes.admits(caller, message.header.msg_type, &dst, profiles).await {
+            Ok(()) => None,
+            Err(Unsent::Unanswered) => Some(Decision::Defer),
+            Err(Unsent::NotProved(_) | Unsent::NoGateway | Unsent::NotSendable(_)) => {
+                Some(Decision::Filtered)
+            }
+        }
+    }
+
+    pub(crate) fn routes(&self) -> &routing::Routes {
+        &self.routes
     }
 
     /// Receive a message from a forward partner and create it in the store.
@@ -392,6 +372,31 @@ impl Forwarding {
     /// Get a reference to a remote's configuration.
     pub(crate) fn remote_config(&self, remote: &station::Id) -> Option<&Arc<ForwardRemoteConfig>> {
         self.find(remote).map(|partner| &partner.config)
+    }
+}
+
+fn proposed(message: &proposal::Message) -> filters::Message<'_> {
+    let header = &message.header;
+    filters::Message {
+        kind: header.msg_type,
+        from: &header.from,
+        to: header.to.as_bstr(),
+        at: header.at_bbs.as_ref().map(message::At::as_bstr).unwrap_or_default(),
+        bid: Some(&header.bid),
+        subject: Default::default(),
+        body: Default::default(),
+        length: message.size,
+    }
+}
+
+fn unless_known(bid: &message::Bid, store: &message_store::Handle) -> Decision {
+    match store.has_bid(bid) {
+        Ok(true) => Decision::KnownBid,
+        Ok(false) => Decision::Accept,
+        Err(e) => {
+            log::warn!("BID check failed for {:?}: {e}; deferring", bid.as_bstr());
+            Decision::Defer
+        }
     }
 }
 

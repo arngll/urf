@@ -250,7 +250,7 @@ pub async fn answer<L: Link>(
     let mut ledger = Ledger::open(&tx_queue);
     let outcome = async {
         let (actions, phase) = LinePhase::answering(ours, *theirs, tx_queue)?;
-        dispatch_fwd_actions(fwd, actions, remote, l4, &mut ledger).await?;
+        dispatch_fwd_actions(fwd, actions, remote, caller, l4, &mut ledger).await?;
         run_phases(fwd, phase, remote, caller, l4, &mut ledger, Vec::new()).await
     }
     .await;
@@ -338,7 +338,7 @@ async fn run_phases<L: Link>(
                 }
             };
             phase = loop {
-                dispatch_fwd_actions(fwd, actions, remote, l4, ledger).await?;
+                dispatch_fwd_actions(fwd, actions, remote, caller, l4, ledger).await?;
                 match next {
                     Transition::Line(lp) => break Phase::Line(lp),
                     Transition::Binary(bp) => break Phase::Binary(bp),
@@ -372,6 +372,7 @@ async fn dispatch_fwd_actions<L: Link>(
     fwd: &ForwardHandle,
     actions: Vec<FwdAction>,
     remote: &station::Id,
+    caller: Caller,
     l4: &mut L,
     ledger: &mut Ledger,
 ) -> Result<(), Error> {
@@ -399,7 +400,7 @@ async fn dispatch_fwd_actions<L: Link>(
             FwdAction::Send(data) => {
                 l4.send(Bytes::from(data)).await?;
             }
-            FwdAction::StoreMessage(delivery) => fwd.store(delivery, remote).await?,
+            FwdAction::StoreMessage(delivery) => fwd.store(caller, delivery, remote).await?,
             FwdAction::MarkForwarded { .. }
             | FwdAction::MarkRefused { .. }
             | FwdAction::Deferred { .. } => {}

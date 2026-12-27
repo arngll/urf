@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use bstr::BStr;
 use jiff::{SignedDuration, Timestamp};
-use messagesd_client::delivery::Accepted;
+use messagesd_client::delivery::{Accepted, Addressed};
 use messagesd_client::forward::{Called, HousekeepingResult, Queuing};
 use messagesd_client::fwd_history::Outcome;
 use tokio::sync::mpsc;
@@ -25,6 +25,7 @@ use urf::station;
 use urf::time::Clock;
 use urf_config::{AutofwdConfig, WpConfig};
 use urf_forward::fbb::sid::Offer;
+use urf_mail::Caller;
 use urf_mail::Delivery;
 use urf_mail::message;
 use urf_mail::octets;
@@ -212,18 +213,20 @@ impl ForwardTask {
 
     async fn process(&mut self, cmd: Command) {
         match cmd {
-            Command::Submit { delivery, reply } => {
-                let _ = reply.send(self.submit(&delivery).await);
+            Command::Submit { caller, delivery, reply } => {
+                let _ = reply.send(self.submit(caller, delivery).await);
             }
-            Command::ReceiveMessage { delivery, reply } => {
-                let _ = reply.send(self.receive(&delivery).await);
+            Command::ReceiveMessage { caller, delivery, reply } => {
+                let _ = reply.send(self.receive(caller, &delivery).await);
             }
             Command::ReceiveFromInternet { delivery, reply } => {
                 let _ = reply.send(self.receive_from_internet(&delivery).await);
             }
             Command::Released { msg_id, reply } => answer(reply, self.released(msg_id).await),
             Command::Decide { caller, proposals, reply } => {
-                let _ = reply.send(self.forwarding.decide(caller, &proposals, &self.messages));
+                let decided =
+                    self.forwarding.decide(caller, &proposals, &self.messages, &self.profiles);
+                let _ = reply.send(decided.await);
             }
             Command::RoutePending { reply } => {
                 let _ = reply.send(self.route_pending().await);
@@ -281,11 +284,15 @@ impl ForwardTask {
         }
     }
 
-    async fn submit(&mut self, delivery: &Delivery) -> Result<Accepted, Rejection> {
+    async fn submit(&mut self, caller: Caller, delivery: Delivery) -> Result<Accepted, Rejection> {
         let now = self.clock.now();
-        let accepted = self.forwarding.submit(delivery, &self.messages, now)?;
+        let routes = self.forwarding.routes();
+        let Addressed { dst, .. } =
+            routes.addressed(caller, delivery.msg_type, delivery.dst, &self.profiles).await?;
+        let delivery = Delivery { dst, ..delivery };
+        let accepted = self.forwarding.receive_message(&delivery, &self.messages, now)?;
         self.mark_sent(accepted.id(), &delivery.from);
-        self.learn_and_route(&accepted, delivery, now).await;
+        self.learn_and_route(&accepted, &delivery, now).await;
         Ok(accepted)
     }
 
@@ -297,8 +304,14 @@ impl ForwardTask {
         }
     }
 
-    async fn receive(&mut self, delivery: &Delivery) -> Result<message::Id, Rejection> {
+    async fn receive(
+        &mut self,
+        caller: Caller,
+        delivery: &Delivery,
+    ) -> Result<message::Id, Rejection> {
         let now = self.clock.now();
+        let routes = self.forwarding.routes();
+        routes.admits(caller, delivery.msg_type, &delivery.dst, &self.profiles).await?;
         let accepted = self.forwarding.receive_message(delivery, &self.messages, now)?;
         self.learn_and_route(&accepted, delivery, now).await;
         Ok(accepted.id())
