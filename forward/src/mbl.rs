@@ -24,21 +24,27 @@ pub enum Malformed {
 }
 
 pub fn parse_send_line(line: impl AsRef<[u8]>) -> Option<Result<proposal::Header, Malformed>> {
-    let mut words = line.as_ref().split(u8::is_ascii_whitespace).filter(|word| !word.is_empty());
+    let line = line.as_ref();
+    let names_sender_or_bid = line.iter().any(|octet| matches!(octet, b'<' | b'$'));
+    if !names_sender_or_bid {
+        return None;
+    }
+    let mut words = line.split(u8::is_ascii_whitespace).filter(|word| !word.is_empty());
     let msg_type = match words.next()?.to_ascii_uppercase().as_slice() {
         b"S" | b"SP" => message::Type::Personal,
         b"SB" => message::Type::Bulletin,
         b"ST" => message::Type::Traffic,
         _ => return None,
     };
-    Some(parse_header(msg_type, words))
+    let to = words.next()?;
+    Some(parse_header(msg_type, to, words))
 }
 
 fn parse_header<'a>(
     msg_type: message::Type,
+    to: &[u8],
     mut words: impl Iterator<Item = &'a [u8]>,
 ) -> Result<proposal::Header, Malformed> {
-    let to = words.next().ok_or(Malformed::Missing(Field::Recipient))?;
     let to = message::Recipient::new(to).ok_or(Malformed::Invalid(Field::Recipient))?;
     let mut from = None;
     let mut at_bbs = None;

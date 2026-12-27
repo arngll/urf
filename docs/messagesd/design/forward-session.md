@@ -531,16 +531,20 @@ body (`session::can_transfer`) leaves the partner at the BBS prompt, where
 it gives a send line for each message.
 
 `urf_forward::mbl::parse_send_line` reads the line, which must name the
-sender after `<` and the BID after `$`.  From a partner, every line whose
-first word is `S`, `SP`, `SB` or `ST` is a send line, and none is read as
-the `SEND` command.  If the BBS cannot take the line, it answers with one
+sender after `<` and the BID after `$`.  A person may be logged in under a
+partner's callsign, so what the line carries tells the two apart, and not
+who the caller is.  From a partner, a line whose first word is `S`, `SP`,
+`SB` or `ST` is a send line if it has a `<` or a `$` in it.  LinBPQ and our
+own `mbl::send_line` always write both.  A line with neither is the `SEND`
+command, which begins a message from the callsign that is logged in.  A
+line with only one of them can only be a send line that went wrong,
+because `SEND` takes neither, and it is refused.  If the BBS cannot take the line, it answers with one
 line that says why, prompts again and stores nothing:
 
 | Answer | What is wrong with the line |
 |---|---|
 | `NO - MISSING SENDER` | It has no `<`, or nothing after it |
 | `NO - MISSING BID` | It has no `$`, or nothing after it |
-| `NO - MISSING RECIPIENT` | Nothing follows the first word |
 | `NO - MISSING BBS` | Nothing follows `@` |
 | `NO - INVALID SENDER`, `BID`, `RECIPIENT` or `BBS` | What the line gives there cannot be such a name.  A BID, for example, has at most 12 octets |
 | `NO - EXTRA WORD` | It has a word that none of `<`, `@` and `$` marks |
