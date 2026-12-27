@@ -192,6 +192,18 @@ async fn a_party_who_hangs_up_leaves_a_station_that_reads_nothing_after_a_minute
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_station_with_no_room_for_what_a_party_typed_is_told_when_the_call_is_dropped() {
+    let (ours, theirs) = pair(1);
+    let (attached, station) = attached_to_idle_station(theirs).await;
+    let typed = Bytes::from(vec![b'x'; 64 * 1024]);
+    let within = Duration::from_secs(1);
+    while tokio::time::timeout(within, ours.send(typed.clone())).await.is_ok() {}
+    ours.disconnect();
+    attached.carry().await;
+    tokio::time::timeout(WITHIN, station.replies.closed()).await.expect("the station is told");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_reply_after_a_party_hangs_up_does_not_cut_off_what_it_typed() {
     let (ours, theirs) = pair(8);
     let (attached, station) = attached_to_idle_station(theirs).await;
