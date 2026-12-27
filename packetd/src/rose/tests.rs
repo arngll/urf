@@ -2283,6 +2283,20 @@ fn a_call_that_is_reset_resets_the_link_to_its_user_in_order_and_the_call_only_o
 }
 
 #[test]
+fn an_interrupt_for_a_user_is_confirmed_and_neither_reaches_the_link_nor_resets_either_side() {
+    let (mut rose, r, link) = user_connected_through_r();
+    let _ = asked_of_the_link(&link);
+    r.sends(&mut rose, &on(lci(1), data(0, 0, b"before")));
+    let interrupt = PacketBody::Interrupt { data: interrupt_data(b"\x07") };
+    r.sends(&mut rose, &on(lci(1), interrupt));
+    r.sends(&mut rose, &on(lci(1), data(1, 0, b"after")));
+    settle(&mut rose);
+    assert_eq!(asked_of_the_link(&link), vec![text("before"), text("after")]);
+    let said = r.heard().into_iter().filter(|sent| !matches!(sent.body, PacketBody::Rr { .. }));
+    assert_eq!(said.collect::<Vec<_>>(), vec![on(lci(1), PacketBody::InterruptConfirmation)]);
+}
+
+#[test]
 fn a_users_link_that_starts_over_before_the_call_is_accepted_leaves_what_it_wrote_out_of_the_call()
 {
     let (mut rose, _l, r) = switching();

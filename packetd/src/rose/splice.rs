@@ -140,10 +140,11 @@ fn asked_of_the_other(said: Received) -> Option<Request> {
         Received::Qualified(data) => carried(data),
         Received::Reset(why) => Some(reset(why)),
         Received::Lost(_) | Received::Dropped { .. } => Some(reset_for_a_loss()),
-        Received::Progress(_)
-        | Received::Interrupt(_)
-        | Received::Connected(_)
-        | Received::Closed(_) => None,
+        Received::Interrupt(data) => {
+            debug!(?data, "ROSE: an interrupt for a user, whose link has none; dropped");
+            None
+        }
+        Received::Progress(_) | Received::Connected(_) | Received::Closed(_) => None,
     }
 }
 

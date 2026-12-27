@@ -4690,6 +4690,16 @@ far end gets what the user writes after.  A session of a client has no
 such request, so the far end of a call that a client joins to another is
 not told.
 
+An INTERRUPT for a user is confirmed and dropped.  AX.25 has nothing that
+corresponds to it, and its octets, sent as text, would be taken for the
+far user's.  What a DTE says when it confirms an INTERRUPT is that it has
+received it (X.25 4.3.7), and the DTE at this end of the call is this
+switch and not the user's TNC.  An INTERRUPT left unconfirmed would keep
+the far end from sending another, and a clear that waits for it would run
+out its timer.  A reset would say that the INTERRUPT was lost, but it
+would also discard the text on its way in both directions and start the
+user's link over.
+
 A call between two users is transparent to the PID of their frames, so
 that two NET/ROM nodes or two IP stations can use one as they would a
 link (W2VY and N2DSY, 1992, Transparent PID Support,
