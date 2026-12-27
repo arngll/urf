@@ -145,7 +145,9 @@ impl names::Protocol for Rose {
     fn bind(name: &Name) -> Bind<Rose> {
         let name = match *name {
             Name::Station(station) => wire::Name::new(station),
-            Name::Address(address) => wire::Name { address, ax25: None, identifiers: None },
+            Name::Address(address) => {
+                wire::Name::Station { address, ax25: None, identifiers: None }
+            }
         };
         Bind { name, backlog: None, answer_time: None }
     }

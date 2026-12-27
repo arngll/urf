@@ -105,6 +105,7 @@ message Name {
   Address address = 1;
   packet.v1.ax25.Address ax25 = 2;
   repeated uint32 identifiers = 3;
+  bool calls_only = 4;
 }
 
 message Dial {

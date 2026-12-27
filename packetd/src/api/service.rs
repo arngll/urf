@@ -130,7 +130,7 @@ macro_rules! binds {
 binds! {
     Ax25 in ax25 by answer_calls: urf::ax25::wire::Name, ListenEvent<Ax25>, Bound<Ax25>, Option<listener::Id>;
     Netrom in netrom by answer_calls: netrom::wire::Name, ListenEvent<Netrom>, Bound<Netrom>, Option<listener::Id>;
-    Rose in rose by answer_calls: rose::wire::Name, ListenEvent<Rose>, Bound<Rose>, listener::Id;
+    Rose in rose by answer_calls: rose::wire::Name, ListenEvent<Rose>, Bound<Rose>, Option<listener::Id>;
     Arngll in arngll by hear_packets: arngll::wire::Name, arngll::wire::ListenEvent, arngll::wire::Bound, listener::Id;
 }
 
@@ -628,23 +628,17 @@ impl Service {
         identity.netrom.map(|node| node.alias)
     }
 
-    fn bind_rose(&self, contact: &Contact, bind: &Bind<Rose>) -> Result<Bound<Rose>, Status> {
+    fn bind_rose(&self, contact: &Contact, bind: Bind<Rose>) -> Result<Bound<Rose>, Status> {
         if !self.0.stack.offers_rose() {
             return Err(not_offered("ROSE"));
         }
-        let rose::wire::Name { address, ax25, .. } = bind.name;
         let mut live = self.live();
-        self.rose_node_at(address)?;
-        let (takes, names) = rose_names(&bind.name);
-        let answers = Answers {
-            name: bind.name.clone(),
-            address: Address::Rose { address, ax25 },
-            ports: Ports::Every,
-            takes,
-            names,
-        };
+        self.rose_node_at(bind.name.address())?;
         let asked = (backlog(bind.backlog), bind.answer_time);
-        Ok(self.answer_on(contact, &mut live, answers, asked)?.0)
+        match rose_answers(&bind.name) {
+            Some(answers) => Ok(self.answer_on(contact, &mut live, answers, asked)?.0),
+            None => self.bind_calls_only(contact, &mut live, bind.name, asked),
+        }
     }
 
     fn bind_arngll(
@@ -1004,7 +998,7 @@ impl Packet for Service {
                 Granted::Netrom(self.bind_netrom(&contact, within(bind, "netrom")?)?.into())
             }
             Asked::Rose(bind) => {
-                Granted::Rose(self.bind_rose(&contact, &within(bind, "rose")?)?.into())
+                Granted::Rose(self.bind_rose(&contact, within(bind, "rose")?)?.into())
             }
             Asked::Arngll(bind) => {
                 Granted::Arngll(self.bind_arngll(&contact, &within(bind, "arngll")?)?.into())
@@ -1301,8 +1295,18 @@ fn arngll_names(
     }
 }
 
-fn rose_names(name: &rose::wire::Name) -> (Takes, Vec<Name>) {
-    let rose::wire::Name { address, ax25, ref identifiers } = *name;
+fn rose_answers(name: &rose::wire::Name) -> Option<Answers<rose::wire::Name>> {
+    let rose::wire::Name::Station { address, ax25, identifiers } = name else { return None };
+    let (takes, names) = rose_names(*address, *ax25, identifiers.as_ref());
+    let at = Address::Rose { address: *address, ax25: *ax25 };
+    Some(Answers { name: name.clone(), address: at, ports: Ports::Every, takes, names })
+}
+
+fn rose_names(
+    address: rose::Address,
+    ax25: Option<station::Id>,
+    identifiers: Option<&rose::wire::Identifiers>,
+) -> (Takes, Vec<Name>) {
     let Some(listed) = identifiers else {
         return (Takes::Rest, vec![Name::Rose { address, ax25, identifier: None }]);
     };

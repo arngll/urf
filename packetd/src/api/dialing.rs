@@ -158,10 +158,10 @@ impl Dials for Rose {
         name: &rose::wire::Name,
         _dial: &rose::wire::Dial,
     ) -> Result<rose::wire::Station, Malformed> {
-        let ax25 = name.ax25.ok_or_else(|| {
+        let ax25 = name.ax25().ok_or_else(|| {
             Malformed::new("endpoint", "an endpoint that names no callsign places no calls")
         })?;
-        Ok(rose::wire::Station { address: name.address, ax25 })
+        Ok(rose::wire::Station { address: name.address(), ax25 })
     }
 
     fn progress(

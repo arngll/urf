@@ -119,7 +119,8 @@ impl Handle {
         user: station::Id,
         dial: rose::wire::Dial,
     ) -> Result<Circuit<Rose>, NotConnected<Rose>> {
-        self.call::<Rose>(rose::wire::Name::new(self.rose_station(user).await?), dial).await
+        let from = rose::wire::Name::CallsOnly(self.rose_station(user).await?);
+        self.call::<Rose>(from, dial).await
     }
 
     pub async fn dial<P: Calls>(&self, from: P::Name, dial: P::Dial) -> Result<Dialing<P>, Error> {

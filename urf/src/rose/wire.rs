@@ -205,15 +205,27 @@ impl Identifiers {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Name {
-    pub address: Address,
-    pub ax25: Option<station::Id>,
-    pub identifiers: Option<Identifiers>,
+pub enum Name {
+    Station { address: Address, ax25: Option<station::Id>, identifiers: Option<Identifiers> },
+    CallsOnly(Station),
 }
 
 impl Name {
-    pub fn new(station: Station) -> Self {
-        Self { address: station.address, ax25: Some(station.ax25), identifiers: None }
+    pub fn new(Station { address, ax25 }: Station) -> Self {
+        Self::Station { address, ax25: Some(ax25), identifiers: None }
+    }
+
+    pub fn address(&self) -> Address {
+        match *self {
+            Self::Station { address, .. } | Self::CallsOnly(Station { address, .. }) => address,
+        }
+    }
+
+    pub fn ax25(&self) -> Option<station::Id> {
+        match *self {
+            Self::Station { ax25, .. } => ax25,
+            Self::CallsOnly(Station { ax25, .. }) => Some(ax25),
+        }
     }
 }
 
@@ -221,19 +233,30 @@ impl TryFrom<v1::rose::Name> for Name {
     type Error = Malformed;
 
     fn try_from(name: v1::rose::Name) -> Result<Self, Malformed> {
-        Ok(Self {
-            address: required(name.address, "address")?,
-            ax25: optional(name.ax25, "ax25")?,
-            identifiers: Identifiers::parse(&name.identifiers)?,
-        })
+        let address = required(name.address, "address")?;
+        let identifiers = Identifiers::parse(&name.identifiers)?;
+        if !name.calls_only {
+            return Ok(Self::Station { address, ax25: optional(name.ax25, "ax25")?, identifiers });
+        }
+        if identifiers.is_some() {
+            let why = "an endpoint that only places calls lists no identifiers";
+            return Err(Malformed::new("identifiers", why));
+        }
+        Ok(Self::CallsOnly(Station { address, ax25: required(name.ax25, "ax25")? }))
     }
 }
 
 impl From<Name> for v1::rose::Name {
     fn from(name: Name) -> Self {
-        let identifiers =
-            name.identifiers.map_or_else(Vec::new, |listed| listed.iter().map(u32::from).collect());
-        Self { address: Some(name.address.into()), ax25: name.ax25.map(Into::into), identifiers }
+        let (address, ax25) = (Some(name.address().into()), name.ax25().map(Into::into));
+        match name {
+            Name::Station { identifiers, .. } => {
+                let identifiers = identifiers
+                    .map_or_else(Vec::new, |listed| listed.iter().map(u32::from).collect());
+                Self { address, ax25, identifiers, calls_only: false }
+            }
+            Name::CallsOnly(_) => Self { address, ax25, identifiers: Vec::new(), calls_only: true },
+        }
     }
 }
 

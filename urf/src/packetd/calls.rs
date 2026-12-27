@@ -267,7 +267,7 @@ impl Carries for Rose {
     }
 
     fn named(name: &rose::wire::Name) -> Option<station::Id> {
-        name.ax25
+        name.ax25()
     }
 
     fn dialed(source: &rose::wire::Station, dial: &rose::wire::Dial) -> Vec<station::Id> {

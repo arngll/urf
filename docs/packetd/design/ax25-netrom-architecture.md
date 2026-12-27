@@ -4350,10 +4350,13 @@ closes or goes with its client's registration; while another remains,
 the alias has the quality the latest of them gave it.  An alias that the
 identity gives the node is told to the router for no endpoint.  An
 endpoint with no address (`netrom::Name::CallsOnly`) only places calls,
-so it has no listener and holds no name.  AX.25 has the same kind of
-endpoint (`ax25::wire::Role::CallsOnly`), and both are bound by
-`Service::bind_calls_only`.  The AX.25 one does name an address, since
-that is where its calls come from.  Closing an endpoint leaves the circuits it took up.  A
+so it has no listener and holds no name.  AX.25 and ROSE have the same
+kind of endpoint (`ax25::wire::Role::CallsOnly` and
+`rose::wire::Name::CallsOnly`), and all three are bound by
+`Service::bind_calls_only`.  The AX.25 and ROSE ones do name an address,
+since that is where their calls come from, and the ROSE one is closed if
+the ROSE node no longer has its X.121 address.  Closing an endpoint leaves
+the circuits it took up.  A
 circuit is placed for the user that `Connect` names, and comes from the
 endpoint's address, or from the node's address if the endpoint names no
 whole address.  The user goes into the CONNECT REQUEST and is compared

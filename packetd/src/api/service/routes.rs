@@ -83,7 +83,7 @@ impl Service {
         let live = self.live();
         let ax25 = live.ax25.all().filter_map(|(_, open)| station_loopback(&open.name));
         let netrom = live.netrom.all().filter_map(|(_, open)| netrom_loopback(&open.name));
-        let rose = live.rose.all().map(|(_, open)| Loopback::Rose(open.name.clone()));
+        let rose = live.rose.all().filter_map(|(_, open)| rose_loopback(&open.name));
         ax25.chain(netrom).chain(rose).collect()
     }
 
@@ -107,4 +107,8 @@ fn netrom_loopback(name: &netrom::wire::Name) -> Option<Loopback> {
 
 fn station_loopback(name: &ax25::wire::Name) -> Option<Loopback> {
     matches!(name.role, ax25::wire::Role::Station { .. }).then(|| Loopback::Ax25(name.clone()))
+}
+
+fn rose_loopback(name: &rose::wire::Name) -> Option<Loopback> {
+    matches!(name, rose::wire::Name::Station { .. }).then(|| Loopback::Rose(name.clone()))
 }

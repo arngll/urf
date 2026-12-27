@@ -162,8 +162,8 @@ fn netrom_loopback(name: &netrom::wire::Name) -> String {
 }
 
 fn rose_loopback(name: &rose::wire::Name) -> String {
-    let at = name.address.hyphenated();
-    match name.ax25 {
+    let at = name.address().hyphenated();
+    match name.ax25() {
         Some(ax25) => format!("loopback rose {ax25} at {at}"),
         None => format!("loopback rose at {at}"),
     }

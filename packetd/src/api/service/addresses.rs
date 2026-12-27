@@ -87,7 +87,7 @@ fn netrom_elsewhere(live: &Live, ours: Option<&netrom::Addresses>) -> Vec<(Numbe
 fn rose_elsewhere(live: &Live, ours: Option<&rose::Addresses>) -> Vec<(Number, Address)> {
     let mut elsewhere = Vec::new();
     for (names, open) in live.rose.all() {
-        let address = open.name.address;
+        let address = open.name.address();
         if !ours.is_some_and(|ours| ours.contains(address)) {
             elsewhere.push((names.number, address));
         }
