@@ -1219,7 +1219,9 @@ mod paired {
                     .interrupts
                     .push(u32::from_be_bytes(data.as_bytes().try_into().expect("four bytes"))),
                 Indication::Closed(why) => self.closed = Some(why),
-                Indication::Connected | Indication::Reset { .. } => {}
+                Indication::Connected
+                | Indication::Reset { .. }
+                | Indication::InterruptConfirmed => {}
             }
         }
     }
@@ -2369,13 +2371,73 @@ fn a_sessions_next_interrupt_waits_for_the_confirmation_of_the_last() {
         Effects {
             transmit: vec![interrupt_packet(b"\x02")],
             timers: Timers::default(),
-            indications: vec![]
+            indications: vec![Indication::InterruptConfirmed],
         }
     );
     let confirmed = a.on_packet(&interrupt_confirmation());
     assert_eq!(confirmed.transmit, vec![interrupt_packet(b"\x03")]);
     assert_eq!(confirmed.transmit[0].encode(), [0x10, 0x01, 0x23, 0x03]);
-    assert_eq!(a.on_packet(&interrupt_confirmation()).transmit, vec![]);
+    let last = a.on_packet(&interrupt_confirmation());
+    assert_eq!(
+        last,
+        Effects { indications: vec![Indication::InterruptConfirmed], ..Effects::default() }
+    );
+}
+
+#[test]
+fn a_goodbye_waits_for_the_interrupts_written_before_it_to_be_confirmed() {
+    let (mut a, _b) = connected();
+    let _ = a.interrupt(interrupt_of(b"\x01")).unwrap();
+    let _ = a.interrupt(interrupt_of(b"\x02")).unwrap();
+    assert_eq!(a.goodbye(Cause::NumberBusy, 7), waiting());
+    assert_eq!(a.interrupt(interrupt_of(b"\x03")), Err(InterruptRefused::NotReady));
+
+    let first = a.on_packet(&interrupt_confirmation());
+    assert_eq!(first.transmit, vec![interrupt_packet(b"\x02")]);
+    assert_eq!(first.timers, waiting().timers);
+    assert_eq!(a.state(), State::DataTransfer);
+
+    let last = a.on_packet(&interrupt_confirmation());
+    let cause = Cause::NumberBusy;
+    let clear = PacketBody::ClearRequest { cause, diagnostic: 7, facilities: Bytes::new() };
+    assert_eq!(last.transmit, vec![Packet { lci: lci(1), body: clear }]);
+    assert_eq!(last.timers.goodbye, Some(TimerChange::Stop));
+    assert_eq!(a.state(), State::AwaitingClearConfirmation);
+}
+
+#[test]
+fn a_goodbye_waits_for_both_the_data_and_the_interrupts_written_before_it() {
+    let (mut a, _b) = connected();
+    let _ = a.send(Bytes::from_static(b"73"), false);
+    let _ = a.interrupt(interrupt_of(b"\x01")).unwrap();
+    assert_eq!(a.goodbye(Cause::DteOriginated, 0), waiting());
+    let acknowledged = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } });
+    assert_eq!(acknowledged, waiting());
+    assert_eq!(a.state(), State::DataTransfer);
+    let _ = a.on_packet(&interrupt_confirmation());
+    assert_eq!(a.state(), State::AwaitingClearConfirmation);
+}
+
+#[test]
+fn a_reset_that_discards_the_interrupt_a_goodbye_waits_on_lets_the_clear_go() {
+    let (mut a, _b) = connected();
+    let _ = a.interrupt(interrupt_of(b"\x01")).unwrap();
+    assert_eq!(a.goodbye(Cause::DteOriginated, 0), waiting());
+    let reset = a.on_packet(&far_end_reset(ResetCause::DteOriginated, 0));
+    assert_eq!(
+        reset.transmit,
+        vec![
+            Packet { lci: lci(1), body: PacketBody::ResetConfirmation },
+            Packet {
+                lci: lci(1),
+                body: PacketBody::ClearRequest {
+                    cause: Cause::DteOriginated,
+                    diagnostic: 0,
+                    facilities: Bytes::new(),
+                },
+            },
+        ]
+    );
 }
 
 #[test]

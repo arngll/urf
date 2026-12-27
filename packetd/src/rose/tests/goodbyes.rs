@@ -74,6 +74,17 @@ fn a_goodbye_is_given_180_seconds_more_when_part_of_what_it_waits_on_is_acknowle
 }
 
 #[test]
+fn a_goodbye_waits_180_seconds_for_an_interrupt_the_far_end_does_not_confirm() {
+    let (mut rose, _l, r) = switching();
+    let (mut reader, writer) = place_call(&mut rose);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    assert_eq!(interrupts(&mut rose, &r, b"\x01"), Ok(()));
+    let hung_up = hangs_up_after(&mut rose, &writer, &[]);
+    let _ = (r.heard(), told(&mut reader));
+    is_cleared_at(&mut rose, &r, hung_up + GOODBYE_WAIT);
+}
+
+#[test]
 fn a_goodbye_is_given_180_seconds_more_when_the_call_is_accepted() {
     let (mut rose, _l, r) = switching();
     let (_reader, writer) = place_call(&mut rose);
