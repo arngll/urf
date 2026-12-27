@@ -2582,32 +2582,69 @@ cannot reach the node.  A RIP past our limits takes away the INP3 route
 it would have replaced, because the specification has a node treat a time
 or a hop count over its limit as unreachable, and an INP3 route does not
 age.  The NET/ROM route through `from` stays, since the neighbor can
-still reach the node.  `rifs_for(to, telling,
-paclen)` is what to tell a neighbor, `Everything` (our node and
-applications at hops 1 and time 1, then every best route) for a new
-interlink and the periodic refresh, `New`, `Negative` and `Positive`
-by LinBPQ's thresholds (a change of 3 ticks and 120 or 80 percent
-of what that neighbor was last told), never a route back the way it
-came (split horizon, which the spec allows in place of poison reverse),
-never the neighbor itself, and never a route past the neighbor's own
-limits, a negative route going at the horizon with 31 hops.  A neighbor
-that was told of a route which must now be kept from it is told that the
-node is unreachable.  Otherwise it would keep the route, since an INP3
-route does not age, and once it lost its own way to the node, frames for
-the node would go back and forth between us.
-`own_rifs_for` takes the same arguments and leaves out every address that
-is not the station's own.
-`forget_negative` drops what was told as negative; `interlink_lost`
-keeps each lost best route at the horizon until then, and the fastest of
-the INP3 routes that are left is the way there meanwhile.  The table also
-drops an address that its neighbors were told of when a destination is
-forgotten, when a destination's address becomes one of the station's own,
-when a full table evicts a destination, and when the last alias of an
-application is withdrawn.  It keeps such an address in `gone` until the
-next `forget_negative`, and `Negative` tells every INP3 neighbor that it
-is unreachable, unless the table has learned a new INP3 way there or the
-address is advertised here by then.  An address advertised here is told
-as this node's own, one hop away, whatever is known of another way to it.
+still reach the node.  A route that is lost leaves the table at once, and
+the fastest of those that are left is the way there from then on.
+
+What an INP3 neighbor has still to be told is not marked anywhere.  It
+is the difference between two things: what that neighbor was last told,
+and what the table has for it now.
+
+What it was last told is kept with its interlink: for each node, the
+time, the aliases and the options that the RIFs we made for it have said.
+This record begins empty when our own RTT message first comes back,
+because the specification has no other data sent before then, and it goes
+when the interlink goes.  A new interlink therefore has everything to be
+told, and nothing else in the table has to be cleaned up after a lost
+one.  The record is kept apart from the destinations, so it outlives a
+destination that is evicted, forgotten or replaced by an address of the
+station's own.
+
+What the table has for a neighbor is computed by one function, which
+holds every rule of what may be told to whom.  It gives this node and its
+applications at one hop, and the fastest INP3 route to each destination a
+hop further, with these exceptions.  An address advertised here is told
+only as our own, whatever other way to it is known.  A neighbor is told
+nothing of itself, of a node whose way leads through it, or of a route
+past the limits it stated.  On a port whose `broadcast` is `"own"` only
+the station's own addresses are given.  A neighbor that was told of a
+node before its way came to lead through that neighbor now hears that the
+node cannot be reached, which is what the specification calls poison
+reverse.
+
+The difference is of four kinds:
+
+- *Worse*: the neighbor was told of a node that we no longer have for it,
+  or have at a time slower by the threshold (3 ticks, and 120 percent of
+  what it was told).  The first goes out at the horizon with 31 hops, and
+  the node then leaves the record.
+- *New*: we have a node that the neighbor was not told of, or an alias or
+  options that it was not told.  An alias that a node has given up is not
+  news, and it ages away at the neighbor as it did here.
+- *Better*: we have a time faster by the threshold (3 ticks, and 80
+  percent).
+- Anything smaller, a change of hops alone included, waits for the
+  refresh.
+
+When the fastest route is lost and a slower one is left, the neighbor is
+told the slower time, and not first that the node cannot be reached.  The
+specification counts a slower target time as negative information just as
+it does a loss, and lets a node offer the best route it has.
+
+`next_rif(to, news, paclen)` makes one RIF of the difference, and records
+what that RIF says, and nothing else, as told.  Worse news goes in first,
+then new, then better, and then whatever a refresh has still to repeat.
+The record is kept by alias as well as by node, so a node with more names
+than one RIF holds has the rest of them left as a difference.  When there
+is nothing to tell there is no RIF.  A refresh repeats everything the
+table has for the neighbor, in the order of the addresses, and keeps only
+the place it has reached.  Changes made while it runs are told in their
+own turn and need no other care.
+
+Options other than an alias are taken only from a RIP that carries some,
+and only from the neighbor on the best route.  The specification accepts
+the options of the primary route alone, and has a change in them told to
+every neighbor, which the difference does (urf-knn.68.525).
+
 `transport_changed` moves every route through a neighbor with its
 transport time, and a route that this puts past our limits is
 unreachable, as one heard past them is.  A NODES broadcast says an
@@ -2615,10 +2652,11 @@ INP3-only destination at `inp3_quality` (LinBPQ's inp3_tt2qual: 254 less a twent
 time, and never more than 254 less the hops).
 
 `docs/packetd/formal/netrom_routing.tla` models what two nodes tell each
-other of one destination, by NODES and by RIFs, over a link that is lost
-and made again.  It checks that the route in use is one the neighbor's
-latest word supports, and that in the end each node knows what the other
-has.
+other of a few destinations, by NODES and by RIFs, over a link that is
+lost and made again and whose queue holds less than there is to tell.  It
+checks that the route in use is one the neighbor's latest word supports,
+that the record of what a neighbor was told is what it has heard or is
+about to hear, and that in the end each node knows what the other has.
 
 #### `netrom::inp3`
 
@@ -4122,8 +4160,11 @@ no link to has one placed (`Handle::place_trying`, no text
 session) and waits, queued up to 64 frames, until the link says it
 is up.  Writes never wait: a link that has all it can hold has the
 frame queued.  A frame for a link with 64 waiting is dropped, and
-NET/ROM's own retransmission covers it, unless it is a RIF, which
-nothing sends again: the interlink then starts over (see "INP3", below).
+NET/ROM's own retransmission covers it.  Two kinds of frame are queued
+whatever is waiting, because nothing would send a RIF again and a dropped
+RTT request would count against a neighbor that never saw it: our RIFs, of
+which one waits at a time, and our RTT requests, of which there are at
+most three before the neighbor is lost (see "INP3", below).
 A link that closes derates its routes (`Table::link_lost`), unless the
 router had let it go for being quiet.  A circuit that went by the link
 carries on over another neighbor's route if the table has one.  A
@@ -4186,9 +4227,9 @@ then reach this node and its services, and they learn of no other node
 from it.  The port still learns neighbors and routes from what it hears.
 Linux's `nrbroadcast` has the same choice in its per-port `verbose` flag.
 A RIF goes to one neighbor on one port, so it follows the setting of that
-port: with `"own"` it is `Table::own_rifs_for`, which has this node and
-its applications, and says that an address is unreachable only if the
-address is the station's own.
+port: with `"own"` it has this node and its applications, and says that an
+address is unreachable only if the neighbor was told of it as the
+station's own.
 
 **INP3.**  With an `inp3` block the node does INP3 with the
 static routes whose `inp3` is set.  Each has its interlink
@@ -4203,13 +4244,44 @@ ours has measured it is taken, and is reflected with our transport
 time added; a reflection measures ours, smoothed 80/20
 (`inp3::Probe`), and the measurement, like any later change past
 LinBPQ's thresholds, moves every route through the neighbor
-(`transport_changed`).  A new interlink is told everything; the
-`negative-delay`, `positive-delay` and `rif-interval` timers tell
-each INP3 neighbor what changed, by the thresholds in `rifs_for`;
-a neighbor lost has its routes told negative at once and forgotten.
-So is a destination that `RouteRemove` or a new list of the station's own
-addresses drops, and an application's address when its endpoint closes;
-one evicted from a full table waits for the `negative-delay` timer.
+(`transport_changed`).
+
+Nothing sends a RIF directly.  The router keeps for each measured
+neighbor which news is due, and three things make some due: a new
+interlink makes everything due to that neighbor; a lost route, whether
+from a lost neighbor, `RouteRemove`, a new list of the station's own
+addresses or an endpoint that closes, makes worse news due to every
+neighbor at once; and the timers make worse and new news due every
+`negative-delay`, better news every `positive-delay`, and a refresh every
+`rif-interval`.  Better news is told with whatever worse and new news
+there is by then.  News stays due until `next_rif` has none left of it.
+
+The router asks for the next RIF when the link is up and no earlier RIF
+still waits in its queue.  It asks when news becomes
+due and each time the queue moves.  So a table of any size goes out as
+fast as the link takes it, one RIF at a time, each made from what is true
+when it is made: a route that is lost while a long telling is under way
+goes in the next RIF, and one that came and went meanwhile is never
+mentioned.  A RIF takes its place in the queue behind the frames that wait
+there, and the frames that come after it wait behind it, so neither the
+circuits nor the routing can keep the other from the link.
+
+A full queue says that the link is slower than what we have for it, and
+not that it has failed.  Whether it has failed is judged by whether it
+still carries anything.  AX.25 gives up a link whose peer acknowledges
+nothing, after N2 tries.  A peer that keeps answering that it is busy
+passes that test for good, but the RTT request waits on the same link, so
+it goes unanswered, and after `rtt-timeout` and its retries the neighbor
+is lost.  With the defaults that is 180 s, which is the specification's
+own limit for the answer.  The specification also asks that negative
+information reach the neighbor within about 10 s, or that the interlink be
+made again.  This node does not do that to a slow link that is working,
+because a link that is made again must be told everything, which is more
+to send than what it was already slow to take, and it would start over
+again and again (urf-knn.68.503).  A neighbor that takes nothing is
+instead noticed at the first RTT request that goes unanswered, at most
+`rtt-interval` and 180 s after it stopped.
+
 A neighbor lost because its RTT went unanswered also has its link
 taken down (`Links::close`), as LinBPQ does (BPQINP3.c, "No Response
 - Kill all Nodes via this link", which forces the DISC) and as the
@@ -4225,14 +4297,13 @@ while we still have the old one, and it has forgotten both what it told
 us and what we told it.  It would never withdraw a route that we kept
 from before.  So when the link thread says on the router's tap that the
 link is up (`Router::link_started_over`), the routes through the neighbor
-are told negative and forgotten, and an interlink that was being measured
-is measured and told everything again (urf-knn.68.500).  The interlink
-starts over as well when a RIF finds no room in the link's queue.  The
-table has recorded what the RIF says as told and would not say it again,
-and the INP3 specification re-establishes an interlink that cannot carry
-word of a lost route in time.  The link is placed again
-as the link to any neighbor that a static route names is, and the new
-link is measured and told everything as the first was.  A neighbor
+and the record of what it was told are forgotten, the other neighbors are
+told of the loss, and an interlink that was being measured is measured
+and told everything again (urf-knn.68.500).
+
+A link that is lost is placed again as the link to any neighbor that a
+static route names is, and the new link is measured and told everything
+as the first was.  A neighbor
 configured for INP3 while its link is up is measured on that link at
 once.
 
@@ -4257,11 +4328,10 @@ resets `L2RETRIES`.  `begin` places the first call the same way,
 since LinBPQ makes every activation of an INP3 route from
 `SendRIPTimer`.  `ax25_negotiation_call_tries.cfg` checks that a
 call is given up at its tries.
-What is new is told to every other neighbor before it is forgotten
-(`forget_new`), and a name is news: a destination whose alias arrives
-after its route, or this node's own alias or application set after a
-neighbor was told everything, goes in the next new-node RIF, so a
-name reaches the next hop without waiting for the periodic refresh.
+A name is news as a route is: a destination whose alias arrives after its
+route, or this node's own alias or an application advertised after a
+neighbor was told everything, goes out with the next new news, so a name
+reaches the next hop without waiting for the periodic refresh.
 A RIF off a link, an I-frame starting 0xFF, teaches the table
 (`heard_rif`).  `Routes` reports an INP3 route at `inp3_quality`
 with its hops and round-trip time, and a NET/ROM route as locked or
@@ -4282,11 +4352,8 @@ there counts from the time its client listens, and so do the aliases an
 endpoint advertises, though it reserves them from the time it is bound.  NODES and RIFs
 name the node by that callsign and a neighbor places circuits there,
 so while no listener of any kind names it the router sends neither.
-A neighbor it would have told meanwhile -- an interlink measured
-then, or a change the timers would have told -- is told everything
-at its next telling once something answers, since the node's own RIP
-goes only in a full RIF and the news it missed has been forgotten
-(ukza-831.110).
+News that becomes due meanwhile stays due, and the difference is told once
+something answers.
 A pure router therefore runs something at its callsign, as a session
 daemon's node does.  A station whose node answers at an address other
 than the station's configures that address as the NET/ROM node's, and

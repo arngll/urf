@@ -1,12 +1,12 @@
 ---- MODULE netrom_routing ----
-\* The routes two NET/ROM nodes hold to one destination, and what each
+\* The routes two NET/ROM nodes hold to a few destinations, and what each
 \* has told the other of them, by NODES broadcasts and by INP3's RIFs.
 \*
 \* Matches packetd/protocol/src/netrom/routing.rs (Table: heard_nodes,
 \* learn, lock, unlock, age, nodes_for, heard_rif, transport_changed,
-\* rifs_for, forget_negative, interlink, interlink_lost, link_lost) and
-\* what packetd/src/router.rs does with it (tell_rifs, tell_what_is_gone,
-\* fire_inp3, own_probe_reflected, on_tapped, link_lost).
+\* next_rif, interlink, interlink_lost, link_lost) and what
+\* packetd/src/router.rs does with it (fire_inp3, own_probe_reflected,
+\* on_tapped, link_lost).
 \*
 \* The nodes are a and b.  Each has two neighbors: the other node, "peer",
 \* and "rest", which stands for the rest of the network and may say
@@ -20,8 +20,14 @@
 \* link up and ask for it again while the other end still has it, and
 \* the other end's link then starts over.  What the end that gave up had
 \* queued is lost, and what the other end had queued is sent again.  A
-\* full queue takes no RIF.  A NODES broadcast is a UI frame, which the
-\* other node hears or does not.
+\* NODES broadcast is a UI frame, which the other node hears or does not.
+\*
+\* What a node has to tell the other is the difference between what it last
+\* told it and what it has for it now (Due).  A RIF is made only when the
+\* link's queue has room for it, from the difference at that moment, and
+\* what it says is then down as told.  Here a RIF has one RIP.  With more
+\* destinations than the queue has room for, a telling takes several RIFs
+\* and other things happen between them.
 \*
 \* An INP3 metric is one number here, the target time.  Hops are left
 \* out: they grow with each node as the time does, and have a limit of the
@@ -35,27 +41,24 @@
 \* What happens from outside (a new word from "rest", a loss, a change of
 \* transport time, a relayed frame, a configured route) happens at most
 \* Events times, so what is checked to hold in the end holds once these
-\* have stopped.  That a queue is full when a RIF is due counts as one of
-\* them: the link has fallen behind, which it does not do for ever.  With
-\* one destination a telling is one RIF, so a queue that is empty has room
-\* for it.  In the code a telling is as many RIFs as the table needs.
-\* TellingFits is FALSE where everything there is to tell is more than the
-\* queue holds even when it is empty (urf-knn.68.503).
+\* have stopped.
 \*
 \* Properties:
 \*
 \*   - InUse: every INP3 route a node holds that is not lost is what the
 \*     latest word of its neighbor makes it now, and is within the node's
-\*     limit; the node uses the fastest of them, also while the loss of a
-\*     faster one waits to be told.
+\*     limit; the node uses the fastest of them.
 \*   - Supported: a learned NET/ROM route is worth no more than the
 \*     latest word of its neighbor made it.  It may be worth less: the
 \*     loss of the link takes a third from it.
 \*   - Locked: the destination is locked exactly while a configured
 \*     route to it remains.
+\*   - KnowsTold: while the link is up, what a node has down as told is what
+\*     the other heard last, or what is on its way to it.
 \*   - NoneBack: no route is told to the neighbor it goes through.
 \*   - Settles: in the end what a node last heard of the other is the
-\*     route the other has for it, or that it has none; a node uses the
+\*     route the other has for it, under the name the other has for the
+\*     destination, or that it has none; a node uses the
 \*     fastest route it has been offered within its limit; and the two do
 \*     not use each other.  A route that a slower link put past the limit
 \*     comes back only at the neighbor's next refresh, so the second part
@@ -83,19 +86,30 @@
 \*     route.
 \*   - INP3 routes are used before NET/ROM ones, whatever their quality.
 \*   - A change in time is told when it is large enough, and a smaller one
-\*     at the next refresh.
-\*   - A RIF the link's queue has no room for ends the link.  The INP3
-\*     specification establishes the interlink again when bad news cannot
-\*     be sent in time (urf-knn.68.462).
+\*     at the next refresh.  The INP3 specification has no refresh; LinBPQ
+\*     has one.
+\*   - When the route in use is lost and another is left, the other node is
+\*     told the time of the one that is left, which is worse, and not first
+\*     that there is none.  The INP3 specification calls both negative
+\*     information, and has a node offer the best route it has.
+\*   - A node tells the other nothing until its own RTT message has come
+\*     back, but takes what it hears from the time it is taken for an INP3
+\*     neighbor.  The INP3 specification has it do neither.
+\*   - Bad news waits as long as the link takes nothing, and the link then
+\*     goes for want of an answer to an RTT message, which GivesUp stands
+\*     for.  The INP3 specification has the link go after about 10 s.
+\*   - A change of time alone is told without a name here.  The code
+\*     repeats the destination's first alias with it.
 \*
-\* Left out: aliases and options; the other neighbors a node tells, since
-\* nothing they are told comes back but as a word of "rest"; the
-\* limit of three routes, of which there are two here; eviction from a
-\* full table and `packetctl`'s forget; that a destination is new, since a
-\* neighbor never told of it is told at the same moment anyway; the
-\* provisional transport time before the first measurement; the derated
-\* quality of a neighbor itself, which the next broadcast restores; and
-\* normalization.
+\* Left out: options, and more than one name for a destination, both of
+\* which are told as a changed name is; the other neighbors a node tells,
+\* since nothing they are told comes back but as a word of "rest"; the limit
+\* of three routes, of which there are two here; eviction from a full table
+\* and `packetctl`'s forget, which take a route away as its loss does; the
+\* timers that say how soon each kind of news is told, of which only the
+\* order is kept; the provisional transport time before the first
+\* measurement; the derated quality of a neighbor itself, which the next
+\* broadcast restores; and normalization.
 \*
 \* A constant named for a rule is TRUE where the rule is kept.  With one
 \* of them FALSE the model has a fault, and a configuration shows the
@@ -104,6 +118,8 @@
 EXTENDS Integers, Sequences, FiniteSets
 
 CONSTANTS
+    Dests,              \* the destinations; NODES has only one of them
+    MaxName,            \* "rest" calls a destination by a name in 1..MaxName
     Inp3,               \* the nodes do INP3 with each other
     Nodes,              \* the nodes broadcast NODES
     Locks,              \* routes are configured and removed
@@ -119,30 +135,33 @@ CONSTANTS
     Events,
     LimitWithdraws,     \* urf-knn.68.455: a RIP past our limit withdraws
     MoveIsLimited,      \* urf-knn.68.468: so does a slower transport time
-    WithheldWithdraws,  \* urf-knn.68.456: a route withheld is withdrawn
-    PassesOverLost,     \* urf-knn.68.457: a lost route is passed over
-    FullEndsLink,       \* urf-knn.68.462: a RIF without room ends the link
+    WithdrawsTold,      \* urf-knn.68.456: what is told and gone is withdrawn
+    TellsWithRoom,      \* urf-knn.68.503: a RIF is made when there is room
     LearnOnlyAdds,      \* urf-knn.68.461: a frame changes no quality
     LeastWithdraws,     \* urf-knn.68.466: too low a quality withdraws
     KeepsOtherLock,     \* urf-knn.68.458: the other configured route locks
     TellsRestart,       \* urf-knn.68.500: the router hears of a restart
-    LockForgetsLearned, \* urf-knn.68.501: a configured route stands alone
-    TellingFits         \* urf-knn.68.503: an empty queue takes a telling
+    LockForgetsLearned  \* urf-knn.68.501: a configured route stands alone
 
 ASSUME /\ {Horizon, Limit, PeerLimit, MaxTransport, Cap, MaxQuality, MinQuality,
            Obsolescence} \subseteq Nat \ {0}
-       /\ {Slack, Events} \subseteq Nat
+       /\ {Slack, Events, MaxName} \subseteq Nat
+       /\ Dests # {} /\ IsFiniteSet(Dests)
        /\ PeerLimit <= Limit
        /\ Limit < Horizon
        /\ MinQuality < MaxQuality
-       /\ {Inp3, Nodes, Locks, LimitWithdraws, MoveIsLimited, WithheldWithdraws,
-           PassesOverLost, FullEndsLink, LearnOnlyAdds, LeastWithdraws, KeepsOtherLock,
-           TellsRestart, LockForgetsLearned, TellingFits} \subseteq BOOLEAN
+       /\ {Inp3, Nodes, Locks, LimitWithdraws, MoveIsLimited, WithdrawsTold,
+           TellsWithRoom, LearnOnlyAdds, LeastWithdraws, KeepsOtherLock,
+           TellsRestart, LockForgetsLearned} \subseteq BOOLEAN
 
 Node == {"a", "b"}
 Via == {"peer", "rest"}
 Other(n) == IF n = "a" THEN "b" ELSE "a"
 Min(s) == CHOOSE x \in s : \A y \in s : x <= y
+Max(s) == CHOOSE x \in s : \A y \in s : x >= y
+
+\* The destination that NODES and the configured routes are about.
+Listed == CHOOSE d \in Dests : TRUE
 
 VARIABLES
     node,    \* what each node keeps
@@ -155,30 +174,43 @@ vars == <<node, queue, offers, events>>
 NoRoute == [quality |-> 0, count |-> 0, locked |-> FALSE]
 
 \* up: the node has the link.  inp3: the other is an INP3 neighbor.
-\* measured: the node has its own RTT message back.  inp3_routes: in the
-\* order the table keeps them, a lost one at the horizon.  told: the time the
-\* other was last told, 0 for none.  said and word are not in the code:
-\* the latest time and quality each neighbor gave, 0 for none.
+\* measured: the node has its own RTT message back.  inp3_routes: the
+\* fastest first.  told: the time the other was last told, 0 for none, and
+\* told_name the name with it.  name: what "rest" calls the destination.
+\* walk: the destinations that a refresh has still to repeat.  said, word
+\* and heard_name are not in the code: the latest time and quality each
+\* neighbor gave and the name the other gave, 0 for none.
 NodeState ==
     [up : BOOLEAN, inp3 : BOOLEAN, measured : BOOLEAN,
      transport : 1..MaxTransport,
-     inp3_routes : UNION {[1..k -> [via : Via, time : 1..Horizon]] : k \in 0..2},
-     told : 0..Horizon,
-     said : [Via -> 0..Horizon],
+     inp3_routes : [Dests -> UNION {[1..k -> [via : Via, time : 1..Limit]] : k \in 0..2}],
+     told : [Dests -> 0..PeerLimit],
+     told_name : [Dests -> 0..MaxName],
+     name : [Dests -> 0..MaxName],
+     heard_name : [Dests -> 0..MaxName],
+     walk : SUBSET Dests,
+     said : [Dests -> [Via -> 0..Horizon]],
      routes : [Via -> [quality : 0..MaxQuality, count : 0..Obsolescence, locked : BOOLEAN]],
      locked : BOOLEAN,
      word : [Via -> 0..MaxQuality]]
 
 TypeOK ==
     /\ node \in [Node -> NodeState]
-    /\ \A n \in Node : Len(queue[n]) <= Cap /\ \A k \in 1..Len(queue[n]) : queue[n][k] \in 1..Horizon
+    /\ \A n \in Node :
+        /\ Len(queue[n]) <= Cap
+        /\ \A k \in 1..Len(queue[n]) :
+            queue[n][k] \in [dest : Dests, time : 1..Horizon, name : 0..MaxName]
     /\ offers \in [Node -> 0..MaxQuality]
     /\ events \in 0..Events
+
+None == [d \in Dests |-> 0]
 
 Init ==
     /\ node = [n \in Node |->
                 [up |-> TRUE, inp3 |-> FALSE, measured |-> FALSE, transport |-> 1,
-                 inp3_routes |-> <<>>, told |-> 0, said |-> [v \in Via |-> 0],
+                 inp3_routes |-> [d \in Dests |-> <<>>], told |-> None, told_name |-> None,
+                 name |-> None, heard_name |-> None, walk |-> {},
+                 said |-> [d \in Dests |-> [v \in Via |-> 0]],
                  routes |-> [v \in Via |-> NoRoute], locked |-> FALSE,
                  word |-> [v \in Via |-> 0]]]
     /\ queue = [n \in Node |-> <<>>]
@@ -186,18 +218,13 @@ Init ==
     /\ events = 0
 
 ----
-\* The INP3 routes of one node.
+\* The INP3 routes of one node to one destination.
 
 Through(rs, v) == {k \in 1..Len(rs) : rs[k].via = v}
 
 InOrder(rs) == IF Len(rs) = 2 /\ rs[2].time < rs[1].time THEN <<rs[2], rs[1]>> ELSE rs
 
-\* The first route is kept at the horizon until the loss is told; any
-\* other goes at once.
-Lose(rs, v) ==
-    IF Through(rs, v) = {} THEN rs
-    ELSE IF rs[1].via = v THEN [rs EXCEPT ![1].time = Horizon]
-    ELSE <<rs[1]>>
+Lose(rs, v) == SelectSeq(rs, LAMBDA r : r.via # v)
 
 Take(rs, v, time) ==
     LET route == [via |-> v, time |-> time] IN
@@ -210,9 +237,6 @@ HearTime(rs, v, time, limited) ==
     ELSE IF limited THEN Lose(rs, v)
     ELSE rs
 
-Usable(rs) ==
-    {k \in 1..Len(rs) : rs[k].time < Horizon /\ (PassesOverLost \/ k = 1)}
-
 \* The learned and configured NET/ROM routes of one node.
 Held(routes) == {v \in Via : routes[v].quality > 0}
 
@@ -221,69 +245,67 @@ Best(routes) == CHOOSE v \in Held(routes) : \A w \in Held(routes) :
 
 NoHop == [via |-> "none", time |-> 0]
 
-Inp3Hop(s) == IF Usable(s.inp3_routes) = {} THEN NoHop
-              ELSE s.inp3_routes[Min(Usable(s.inp3_routes))]
+Inp3Hop(s, d) == IF s.inp3_routes[d] = <<>> THEN NoHop ELSE s.inp3_routes[d][1]
 
 Withdraw(s, v) ==
     [s EXCEPT !.routes[v] = IF @.locked THEN @ ELSE NoRoute, !.word[v] = 0]
 
-ForgetNegative(s) ==
-    LET left == SelectSeq(s.inp3_routes, LAMBDA r : r.time < Horizon) IN
-    [s EXCEPT !.inp3_routes = left, !.told = IF left = <<>> THEN 0 ELSE @]
-
 TwoThirds(quality) == IF quality <= 1 THEN quality ELSE (2 * quality) \div 3
 
-\* Router::link_lost.  The other node is told nothing, being no INP3
-\* neighbor any more; those told of a lost best route are not modeled, and
-\* the route is then forgotten.
+\* Router::link_lost.  What the other node was told goes with the interlink.
 Lost(s) ==
-    LET wasBest == s.inp3_routes # <<>> /\ s.inp3_routes[1].via = "peer"
-        peer == s.routes["peer"]
-        after == [s EXCEPT !.up = FALSE, !.inp3 = FALSE, !.measured = FALSE, !.told = 0,
-                           !.said["peer"] = 0,
-                           !.inp3_routes = Lose(@, "peer"),
-                           !.routes["peer"].quality =
-                                IF peer.locked THEN @ ELSE TwoThirds(@)]
-    IN IF wasBest THEN ForgetNegative(after) ELSE after
+    [s EXCEPT !.up = FALSE, !.inp3 = FALSE, !.measured = FALSE,
+              !.told = None, !.told_name = None, !.heard_name = None, !.walk = {},
+              !.said = [d \in Dests |-> [@[d] EXCEPT !["peer"] = 0]],
+              !.inp3_routes = [d \in Dests |-> Lose(@[d], "peer")],
+              !.routes["peer"].quality = IF s.routes["peer"].locked THEN @ ELSE TwoThirds(@)]
 
 ----
-\* Table::rifs_for, for the one destination.  0 is nothing to tell.
+\* What a node has to tell the other.
 
-Withheld(route) == route.via = "peer" \/ (route.time < Horizon /\ route.time > PeerLimit)
+\* The time it has for the other, 0 for no route: none if the way there is
+\* through the other, or is slower than the other takes.
+ForPeer(s, d) ==
+    LET hop == Inp3Hop(s, d) IN
+    IF hop = NoHop \/ hop.via = "peer" \/ hop.time > PeerLimit THEN 0 ELSE hop.time
 
-Wanted(telling, told, time) ==
-    CASE telling = "everything" -> TRUE
-      [] telling = "negative" ->
-            told = 0 \/ (time > told /\ (time = Horizon \/ time - told > Slack))
-      [] telling = "negative always" -> told = 0 \/ time > told
-      [] telling = "positive" ->
-            told = 0 \/ (time < told /\ (told = Horizon \/ told - time > Slack))
+HasForPeer(s) == {d \in Dests : ForPeer(s, d) # 0}
+Told(s) == {d \in Dests : s.told[d] # 0}
 
-ToTell(s, telling) ==
-    IF ~s.inp3 \/ s.inp3_routes = <<>> THEN 0
-    ELSE LET first == s.inp3_routes[1]
-             hasOurs == s.told \in 1..(Horizon - 1)
-             time == IF Withheld(first) THEN Horizon ELSE first.time
-         IN IF Withheld(first) /\ ~(WithheldWithdraws /\ hasOurs) THEN 0
-            ELSE IF Wanted(telling, s.told, time) THEN time
-            ELSE 0
+Worse(s) ==
+    {d \in Told(s) : IF ForPeer(s, d) = 0 THEN WithdrawsTold ELSE ForPeer(s, d) - s.told[d] > Slack}
+News(s) ==
+    {d \in HasForPeer(s) : s.told[d] = 0 \/ s.told_name[d] # s.name[d]}
+Better(s) ==
+    {d \in Told(s) \cap HasForPeer(s) : s.told[d] - ForPeer(s, d) > Slack}
 
-\* Router::tell_rifs: the node and its queue afterwards.
-Tell(s, q, telling) ==
-    LET time == ToTell(s, telling) IN
-    IF time = 0 THEN [node |-> s, queue |-> q]
-    ELSE IF Len(q) < Cap /\ (TellingFits \/ telling # "everything")
-    THEN [node |-> [s EXCEPT !.told = time], queue |-> Append(q, time)]
-    ELSE IF FullEndsLink THEN [node |-> Lost(s), queue |-> <<>>]
-    ELSE [node |-> [s EXCEPT !.told = time], queue |-> q]
+\* The first kind of news of which there is any, bad news before all other.
+Due(s) ==
+    IF ~s.measured THEN {}
+    ELSE IF Worse(s) # {} THEN Worse(s)
+    ELSE IF News(s) # {} THEN News(s)
+    ELSE IF Better(s) # {} THEN Better(s)
+    ELSE s.walk \cap HasForPeer(s)
 
-Becomes(n, told) ==
-    /\ node' = [node EXCEPT ![n] = told.node]
-    /\ queue' = [queue EXCEPT ![n] = told.queue]
+\* A name goes with the first word of a destination, when it has changed and
+\* in a refresh.
+Rip(s, d) ==
+    LET time == ForPeer(s, d)
+        named == s.told[d] = 0 \/ s.told_name[d] # s.name[d] \/ d \in s.walk
+    IN [dest |-> d, time |-> IF time = 0 THEN Horizon ELSE time,
+        name |-> IF time # 0 /\ named THEN s.name[d] ELSE 0]
+
+Telling(s, d) ==
+    LET time == ForPeer(s, d)
+    IN [s EXCEPT !.told[d] = time,
+                 !.told_name[d] = IF time = 0 THEN 0 ELSE s.name[d],
+                 !.walk = @ \ {d}]
+
+Becomes(n, s, q) ==
+    /\ node' = [node EXCEPT ![n] = s]
+    /\ queue' = [queue EXCEPT ![n] = q]
 
 Happens == events < Events /\ events' = events + 1
-
-FullFor(n, s, telling) == Len(queue[n]) = Cap /\ ToTell(s, telling) # 0
 
 ----
 \* The link.
@@ -314,32 +336,26 @@ BothUp == \A n \in Node : node[n].up
 \* The node's RTT message comes back.  The other end has seen it, so it
 \* takes this node for an INP3 neighbor if it had not.
 Measures(n) ==
-    LET measured == [node[n] EXCEPT !.measured = TRUE, !.inp3 = TRUE]
-        told == Tell(measured, queue[n], "everything")
-    IN
     /\ Inp3
     /\ BothUp
     /\ ~node[n].measured
-    /\ node' = [node EXCEPT ![n] = told.node, ![Other(n)].inp3 = TRUE]
-    /\ queue' = [queue EXCEPT ![n] = told.queue]
-    /\ IF FullFor(n, measured, "everything") THEN Happens ELSE UNCHANGED events
-    /\ UNCHANGED offers
+    /\ node' = [node EXCEPT ![n].measured = TRUE, ![n].inp3 = TRUE, ![Other(n)].inp3 = TRUE]
+    /\ UNCHANGED <<queue, offers, events>>
 
 TransportChanges(n) ==
-    LET s == node[n]
-        at == Through(s.inp3_routes, "peer")
-    IN
+    LET s == node[n] IN
     /\ Inp3
     /\ s.measured
     /\ Happens
     /\ \E t \in (1..MaxTransport) \ {s.transport} :
-        LET moved(k) == s.inp3_routes[k].time - s.transport + t
-            routes ==
-                IF at = {} \/ s.inp3_routes[Min(at)].time = Horizon THEN s.inp3_routes
-                ELSE IF ~MoveIsLimited /\ moved(Min(at)) < Horizon
-                THEN Take(s.inp3_routes, "peer", moved(Min(at)))
-                ELSE HearTime(s.inp3_routes, "peer", moved(Min(at)), TRUE)
-        IN node' = [node EXCEPT ![n].transport = t, ![n].inp3_routes = routes]
+        LET moved(rs) ==
+                LET at == Through(rs, "peer")
+                    time == rs[Min(at)].time - s.transport + t
+                IN IF at = {} THEN rs
+                   ELSE IF ~MoveIsLimited /\ time <= Horizon THEN Take(rs, "peer", time)
+                   ELSE HearTime(rs, "peer", time, TRUE)
+        IN node' = [node EXCEPT ![n].transport = t,
+                                ![n].inp3_routes = [d \in Dests |-> moved(@[d])]]
     /\ UNCHANGED <<queue, offers>>
 
 ----
@@ -349,64 +365,77 @@ TransportChanges(n) ==
 HearsRif(n) ==
     LET p == Other(n)
         s == node[n]
-        time == Head(queue[p])
-        heard == [s EXCEPT !.said["peer"] = time,
-                           !.inp3_routes = HearTime(@, "peer",
-                                IF time = Horizon THEN Horizon ELSE time + s.transport,
+        rip == Head(queue[p])
+        d == rip.dest
+        none == rip.time = Horizon
+        heard == [s EXCEPT !.said[d]["peer"] = rip.time,
+                           !.heard_name[d] = IF none THEN 0 ELSE IF rip.name = 0 THEN @ ELSE rip.name,
+                           !.inp3_routes[d] = HearTime(@, "peer",
+                                IF none THEN Horizon ELSE rip.time + s.transport,
                                 LimitWithdraws)]
     IN
     /\ BothUp
     /\ queue[p] # <<>>
     /\ queue' = [queue EXCEPT ![p] = Tail(@)]
     /\ node' = [node EXCEPT ![n] = IF ~s.inp3 THEN s
-                                   ELSE IF time = Horizon THEN Withdraw(heard, "peer")
+                                   ELSE IF none /\ d = Listed THEN Withdraw(heard, "peer")
                                    ELSE heard]
     /\ UNCHANGED <<offers, events>>
 
 RestSays(n) ==
     /\ Inp3
     /\ Happens
-    /\ \E time \in (1..Horizon) \ {node[n].said["rest"]} :
-        LET heard == [node[n] EXCEPT !.said["rest"] = time,
-                                     !.inp3_routes = HearTime(@, "rest", time, LimitWithdraws)]
-        IN node' = [node EXCEPT ![n] = IF time = Horizon THEN Withdraw(heard, "rest") ELSE heard]
+    /\ \E d \in Dests : \E time \in (1..Horizon) \ {node[n].said[d]["rest"]} :
+        LET heard == [node[n] EXCEPT !.said[d]["rest"] = time,
+                                     !.inp3_routes[d] = HearTime(@, "rest", time, LimitWithdraws)]
+        IN node' = [node EXCEPT ![n] = IF time = Horizon /\ d = Listed
+                                       THEN Withdraw(heard, "rest") ELSE heard]
     /\ UNCHANGED <<queue, offers>>
 
-\* The link to "rest" goes, which is told at once if it had the best route.
+RestNames(n) ==
+    /\ Inp3
+    /\ Happens
+    /\ \E d \in Dests : \E name \in (1..MaxName) \ {node[n].name[d]} :
+        /\ node[n].said[d]["rest"] \in 1..(Horizon - 1)
+        /\ node' = [node EXCEPT ![n].name[d] = name]
+    /\ UNCHANGED <<queue, offers>>
+
+\* The link to "rest" goes.
 RestLost(n) ==
     LET s == node[n]
-        wasBest == s.inp3_routes # <<>> /\ s.inp3_routes[1].via = "rest"
-        after == [s EXCEPT !.said["rest"] = 0, !.inp3_routes = Lose(@, "rest"),
+        after == [s EXCEPT !.said = [d \in Dests |-> [@[d] EXCEPT !["rest"] = 0]],
+                           !.inp3_routes = [d \in Dests |-> Lose(@[d], "rest")],
                            !.routes["rest"].quality = IF s.routes["rest"].locked THEN @
                                                       ELSE TwoThirds(@)]
-        told == Tell(after, queue[n], "negative always")
     IN
     /\ Inp3
-    /\ s.said["rest"] # 0
+    /\ \E d \in Dests : s.said[d]["rest"] # 0
     /\ Happens
-    /\ IF wasBest THEN Becomes(n, [told EXCEPT !.node = ForgetNegative(@)])
-       ELSE Becomes(n, [node |-> after, queue |-> queue[n]])
-    /\ UNCHANGED offers
+    /\ node' = [node EXCEPT ![n] = after]
+    /\ UNCHANGED <<queue, offers>>
 
-NegativeDue(n) ==
-    LET told == Tell(node[n], queue[n], "negative") IN
+\* The next RIF.  With TellsWithRoom FALSE it is made whether or not the
+\* queue has room, and is dropped if it has none.
+Tells(n) ==
+    LET s == node[n]
+        room == Len(queue[n]) < Cap
+    IN
     /\ Inp3
-    /\ IF FullFor(n, node[n], "negative") THEN Happens ELSE UNCHANGED events
-    /\ Becomes(n, [told EXCEPT !.node = ForgetNegative(@)])
-    /\ UNCHANGED offers
-
-PositiveDue(n) ==
-    /\ Inp3
-    /\ IF FullFor(n, node[n], "positive") THEN Happens ELSE UNCHANGED events
-    /\ Becomes(n, Tell(node[n], queue[n], "positive"))
-    /\ UNCHANGED offers
+    /\ TellsWithRoom => room
+    /\ \E d \in Due(s) :
+        Becomes(n, Telling(s, d), IF room THEN Append(queue[n], Rip(s, d)) ELSE queue[n])
+    /\ UNCHANGED <<offers, events>>
 
 \* The refresh is minutes apart, so the link has sent what it had.
 RefreshDue(n) ==
+    LET s == node[n] IN
     /\ Inp3
+    /\ s.measured
     /\ queue[n] = <<>>
-    /\ Becomes(n, Tell(node[n], queue[n], "everything"))
-    /\ UNCHANGED <<offers, events>>
+    /\ Due(s) = {}
+    /\ HasForPeer(s) # {}
+    /\ node' = [node EXCEPT ![n].walk = HasForPeer(s)]
+    /\ UNCHANGED <<queue, offers, events>>
 
 ----
 \* NODES.
@@ -444,7 +473,7 @@ Aged(s) ==
 \* What a node's broadcast has for the destination: the way it uses and
 \* its quality, or nothing.
 Entry(s) ==
-    LET hop == Inp3Hop(s)
+    LET hop == Inp3Hop(s, Listed)
         way == IF hop # NoHop
                THEN [via |-> hop.via,
                      quality |-> IF hop.time < MaxQuality THEN MaxQuality - hop.time ELSE 0]
@@ -514,8 +543,8 @@ Unlock(n, v) ==
 Next ==
     \E n \in Node :
         \/ GivesUp(n) \/ Links(n) \/ Measures(n) \/ TransportChanges(n)
-        \/ HearsRif(n) \/ RestSays(n) \/ RestLost(n)
-        \/ NegativeDue(n) \/ PositiveDue(n) \/ RefreshDue(n)
+        \/ HearsRif(n) \/ RestSays(n) \/ RestNames(n) \/ RestLost(n)
+        \/ Tells(n) \/ RefreshDue(n)
         \/ RestOffers(n) \/ RestBroadcasts(n) \/ Broadcasts(n)
         \/ \E v \in Via : Learns(n, v) \/ Lock(n, v) \/ Unlock(n, v)
 
@@ -524,8 +553,7 @@ Fairness ==
         /\ WF_vars(Links(n))
         /\ WF_vars(Measures(n))
         /\ WF_vars(HearsRif(n))
-        /\ WF_vars(NegativeDue(n))
-        /\ WF_vars(PositiveDue(n))
+        /\ WF_vars(Tells(n))
         /\ WF_vars(RefreshDue(n))
         /\ WF_vars(RestBroadcasts(n))
         /\ WF_vars(Broadcasts(n))
@@ -533,24 +561,30 @@ Fairness ==
 Spec == Init /\ [][Next]_vars /\ Fairness
 
 ----
-Offer(s, v) == s.said[v] + (IF v = "peer" THEN s.transport ELSE 0)
+Offer(s, d, v) == s.said[d][v] + (IF v = "peer" THEN s.transport ELSE 0)
 
-Offered(s) ==
+Offered(s, d) ==
     {time \in 1..Limit : \E v \in Via :
-        s.said[v] \in 1..(Horizon - 1) /\ time = Offer(s, v)}
+        s.said[d][v] \in 1..(Horizon - 1) /\ time = Offer(s, d, v)}
 
 InUse ==
-    \A n \in Node :
+    \A n \in Node, d \in Dests :
         LET s == node[n]
-            left == {k \in 1..Len(s.inp3_routes) : s.inp3_routes[k].time < Horizon}
-            times == {s.inp3_routes[k].time : k \in left}
+            routes == s.inp3_routes[d]
+            times == {routes[k].time : k \in 1..Len(routes)}
         IN
-        /\ \A k \in left :
-            LET route == s.inp3_routes[k] IN
-            /\ s.said[route.via] \in 1..(Horizon - 1)
-            /\ route.time = Offer(s, route.via)
-            /\ route.time <= Limit
-        /\ Inp3Hop(s).time = IF times = {} THEN 0 ELSE Min(times)
+        /\ \A k \in 1..Len(routes) :
+            /\ s.said[d][routes[k].via] \in 1..(Horizon - 1)
+            /\ routes[k].time = Offer(s, d, routes[k].via)
+            /\ routes[k].time <= Limit
+        /\ Inp3Hop(s, d).time = IF times = {} THEN 0 ELSE Min(times)
+
+KnowsTold ==
+    \A n \in Node, d \in Dests :
+        LET waiting == {k \in 1..Len(queue[n]) : queue[n][k].dest = d}
+            last == IF waiting = {} THEN node[Other(n)].said[d]["peer"]
+                    ELSE queue[n][Max(waiting)].time
+        IN BothUp /\ node[n].measured => node[n].told[d] = IF last = Horizon THEN 0 ELSE last
 
 Supported ==
     \A n \in Node, v \in Via :
@@ -563,21 +597,22 @@ Locked ==
 \* routes in this order when it was told.
 NoneBack ==
     [][\A n \in Node :
-        LET q == queue'[n] IN
-        Len(q) > Len(queue[n]) /\ q[Len(q)] < Horizon => node[n].inp3_routes[1].via # "peer"]_vars
-
-\* What the other node should have heard, 0 for no route.
-ForPeer(s) ==
-    LET hop == Inp3Hop(s) IN
-    IF hop = NoHop \/ hop.via = "peer" \/ hop.time > PeerLimit THEN 0 ELSE hop.time
+        LET q == queue'[n]
+            rip == q[Len(q)]
+        IN Len(q) > Len(queue[n]) /\ rip.time < Horizon
+               => Inp3Hop(node[n], rip.dest).via # "peer"]_vars
 
 Agree ==
-    /\ \A n \in Node :
-        LET heard == node[Other(n)].said["peer"] IN
-        /\ ForPeer(node[n]) = IF heard = Horizon THEN 0 ELSE heard
-        /\ Inp3Hop(node[n]).time =
-                IF Offered(node[n]) = {} THEN 0 ELSE Min(Offered(node[n]))
-    /\ ~\A n \in Node : Inp3Hop(node[n]).via = "peer"
+    \A d \in Dests :
+        /\ \A n \in Node :
+            LET other == node[Other(n)]
+                heard == other.said[d]["peer"]
+            IN
+            /\ ForPeer(node[n], d) = IF heard = Horizon THEN 0 ELSE heard
+            /\ d \in HasForPeer(node[n]) => other.heard_name[d] = node[n].name[d]
+            /\ Inp3Hop(node[n], d).time =
+                    IF Offered(node[n], d) = {} THEN 0 ELSE Min(Offered(node[n], d))
+        /\ ~\A n \in Node : Inp3Hop(node[n], d).via = "peer"
 
 Settles == <>[]Agree
 
