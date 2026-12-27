@@ -468,11 +468,65 @@ async fn a_client_that_finishes_writing_has_asked_for_a_disconnect_and_reads_on(
     drop(writes);
     assert_eq!(up.asked().await, sent(0xF0, "bye"));
     assert_eq!(up.asked().await, Request::Disconnect(None));
+    up.link.report_figures(session::Figures { acknowledged: 1, ..session::Figures::default() });
     up.says(text("so long"));
     let mut client = Client { writes: mpsc::unbounded_channel().0, said };
     assert_eq!(client.reads().await, read("so long"));
-    up.link.send_closed(Closed::Normal);
+    up.link.send_closed(Closed::Local);
     client.closes(SHUTDOWN).await;
+}
+
+const RESET: Cause<ax25::wire::Ended> = Cause::Protocol(ax25::wire::Ended::Reset);
+const ALL_ACKNOWLEDGED: Cause<ax25::wire::Ended> =
+    Cause::Protocol(ax25::wire::Ended::DmAllAcknowledged);
+
+#[tokio::test]
+async fn a_client_is_owed_what_it_wrote_wherever_it_waits() {
+    let wrote = session::DOWN_CAPACITY as u64 + 1;
+    for (acknowledged, asks, why, told) in [
+        (wrote - 1, false, Closed::NoLink, RESET),
+        (wrote, false, Closed::NoLink, ALL_ACKNOWLEDGED),
+        (wrote - 1, true, Closed::Normal, DISCONNECTED),
+        (wrote, true, Closed::Normal, SHUTDOWN),
+    ] {
+        let up = ax25_up();
+        let mut client = up.attach().await;
+        for _ in 0..wrote {
+            client.writes(write("x"));
+        }
+        until_written(&up, wrote).await;
+        if asks {
+            drop(std::mem::replace(&mut client.writes, mpsc::unbounded_channel().0));
+            assert_eq!(up.asked().await, sent(0xF0, "x"));
+            soon("leaving", async {
+                while !up.link.leaving() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await;
+        }
+        up.link.report_figures(session::Figures { acknowledged, ..session::Figures::default() });
+        up.link.send_closed(why);
+        client.closes(told).await;
+    }
+}
+
+#[tokio::test]
+async fn a_cause_once_told_does_not_change_when_the_client_writes_again() {
+    let up = ax25_up();
+    let mut client = up.attach().await;
+    for unread in ["one", "two", "three"] {
+        up.says(text(unread));
+    }
+    let up = up.ends(Vec::new(), Closed::NoLink);
+    assert_eq!(up.ended().await, (State::Closed, Some(ALL_ACKNOWLEDGED)));
+    client.writes(write("late"));
+    until_written(&up, 1).await;
+    assert_eq!(up.ended().await, (State::Closed, Some(ALL_ACKNOWLEDGED)));
+    for unread in ["one", "two", "three"] {
+        assert_eq!(client.reads().await, read(unread));
+    }
+    client.closes(ALL_ACKNOWLEDGED).await;
 }
 
 #[tokio::test(start_paused = true)]

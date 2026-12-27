@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::api::rings::Rings as _;
+use crate::api::rings;
 use crate::identity::StaticRoute;
 use crate::served::Thread as _;
 use protocol::netrom::routing::Hop;
+use urf::packet::calls::{Cause, Netrom};
 use urf::station::testing::id;
 
 fn test_mac(
@@ -3197,10 +3198,21 @@ fn a_frame_a_neighbor_passed_on_does_not_make_it_a_better_way_than_its_broadcast
     assert!(goes_by(&mut router, "W1AW", &to_better));
 }
 
+fn told_at_its_end(
+    session: &mut session::Session,
+    asked: bool,
+    written: u64,
+) -> Cause<urf::netrom::wire::Ended> {
+    let Some(Received::Closed(why)) = told(session).pop() else {
+        panic!("the circuit has ended");
+    };
+    let owed = written > session.figures().acknowledged;
+    rings::Ended { why, asked, owed }.told::<Netrom>()
+}
+
 #[test]
 fn a_session_that_asked_to_disconnect_is_told_whether_the_far_end_had_taken_everything() {
     use urf::netrom::wire::Ended;
-    use urf::packet::calls::{Cause, Netrom};
     let far_end_hangs_up = (Opcode::DisconnectRequest, (0, 0));
     let far_end_acknowledges = (Opcode::InformationAck, (0, 1));
     let disconnect_finishes = (Opcode::DisconnectAck, (0, 0));
@@ -3221,10 +3233,7 @@ fn a_session_that_asked_to_disconnect_is_told_whether_the_far_end_had_taken_ever
         for &(opcode, numbers) in &said {
             router.on_local(via, &said_on(circuit, via, opcode, numbers, b""));
         }
-        let [Received::Closed(closed)] = told(&mut caller)[..] else {
-            panic!("the circuit has ended");
-        };
-        assert_eq!(Netrom::shut(closed), Cause::Protocol(why), "{said:?}");
+        assert_eq!(told_at_its_end(&mut caller, true, 1), Cause::Protocol(why), "{said:?}");
     }
 }
 
@@ -3237,7 +3246,22 @@ fn a_session_whose_last_write_the_circuit_had_not_taken_is_told_the_far_end_did_
     caller.send(Pid::NoLayer3, Bytes::from_static(b"73")).unwrap();
     caller.disconnect().unwrap();
     router.on_local(via, &said_on(circuit, via, Opcode::DisconnectRequest, (0, 0), b""));
-    assert_eq!(told(&mut caller), vec![Received::Closed(session::Closed::Unacknowledged)]);
+    let disconnected = Cause::Protocol(urf::netrom::wire::Ended::Disconnected);
+    assert_eq!(told_at_its_end(&mut caller, true, 1), disconnected);
+}
+
+#[test]
+fn a_message_in_two_pieces_counts_as_acknowledged_once_the_far_end_has_both() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (circuit, _link, caller) = circuit_up_to(&mut router, via);
+    let message = Bytes::from(vec![b'7'; 300]);
+    let written = Request::Data { pid: Pid::NoLayer3, data: message };
+    assert!(router.step(Picked::Session(circuit, Ok(written)), router.now));
+    for (nr, acknowledged) in [(1, 0), (2, 1)] {
+        router.on_local(via, &said_on(circuit, via, Opcode::InformationAck, (0, nr), b""));
+        assert_eq!(caller.figures().acknowledged, acknowledged);
+    }
 }
 
 #[test]
@@ -3286,7 +3310,6 @@ fn a_far_end_that_hangs_up_when_its_connect_acknowledgment_was_lost_ends_the_cal
 
 #[test]
 fn a_circuit_with_no_other_route_ends_with_port_down_when_its_link_does() {
-    use urf::packet::calls::{Cause, Netrom};
     use urf::packet::wire::Local;
     let (mut router, small, _large, _frames) = test_router();
     let (a, b) = (Via { id: id("VK2AAA"), port: small }, Via { id: id("VK2BBB"), port: small });
@@ -3295,10 +3318,7 @@ fn a_circuit_with_no_other_route_ends_with_port_down_when_its_link_does() {
     lose_link(&mut router, b);
     assert_eq!(told(&mut by_a), vec![], "another neighbor's link");
     lose_link(&mut router, a);
-    let [Received::Closed(why)] = told(&mut by_a)[..] else {
-        panic!("the circuit has ended");
-    };
-    assert_eq!(Netrom::ended(why), Cause::Local(Local::PortDown));
+    assert_eq!(told_at_its_end(&mut by_a, false, 0), Cause::Local(Local::PortDown));
     assert!(router.circuits.is_empty());
 }
 

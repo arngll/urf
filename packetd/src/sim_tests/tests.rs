@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use urf::packet::wire::Local;
 use urf::station::testing::id;
 
 /// Air that does nothing to frames, and no modem that goes away.
@@ -45,7 +46,7 @@ fn check(seed: u64, outcome: &Outcome) -> Result<(), String> {
         || outcome
             .closed
             .iter()
-            .any(|closed| closed.is_some_and(|why| !as_the_caller_ended_it(why)));
+            .any(|closed| closed.as_ref().is_some_and(|why| !as_the_caller_ended_it(why)));
     for (to, from) in [(0, 1), (1, 0)] {
         check_heard(&outcome.heard[to], &outcome.written[from], restarted, cut_short)
             .map_err(|failure| format!("seed {seed}: end {to} {failure}"))?;
@@ -111,7 +112,7 @@ fn a_clean_channel_carries_everything_both_ways_and_leaves_nothing_behind() {
     let outcome = run(7, clean(50));
     assert_eq!(outcome.heard[1], (0..50).collect::<Vec<u32>>());
     assert_eq!(outcome.heard[0], (1_000_000..1_000_050).collect::<Vec<u32>>());
-    assert_eq!(outcome.closed, [Some(session::Closed::Normal), Some(session::Closed::Normal)]);
+    assert_eq!(outcome.closed, AS_THE_CALLER_ENDED_IT.map(Some));
     assert_eq!(outcome.left, vec![(0, 0), (0, 0)]);
     assert_eq!(check(7, &outcome), Ok(()));
 }
@@ -218,7 +219,7 @@ fn a_clean_channel_carries_a_circuit_everything_both_ways_and_leaves_nothing_beh
     let outcome = run(7, clean_netrom(50));
     assert_eq!(outcome.heard[1], (0..50).collect::<Vec<u32>>());
     assert_eq!(outcome.heard[0], (1_000_000..1_000_050).collect::<Vec<u32>>());
-    assert_eq!(outcome.closed, [Some(session::Closed::Normal), Some(session::Closed::Normal)]);
+    assert_eq!(outcome.closed, AS_THE_CALLER_ENDED_IT.map(Some));
     assert_eq!(outcome.left, vec![(0, 0), (0, 0)]);
     assert_eq!(check(7, &outcome), Ok(()));
 }
@@ -247,13 +248,13 @@ fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
 fn a_called_end_that_missed_the_callers_disc_hears_dm_for_all_it_sent_acknowledged() {
     for seed in [163, 214] {
         check_ends_without_a_modem_reset(seed, |protocol| match protocol {
-            Protocol::Ax25 => [session::Closed::Normal, session::Closed::DmAllAcknowledged],
+            Protocol::Ax25 => [Reason::Shutdown, Reason::AllAcknowledged].map(Cause::Protocol),
             Protocol::Netrom | Protocol::Rose | Protocol::RoseTransit => ended(protocol),
         });
     }
 }
 
-fn check_ends_without_a_modem_reset(seed: u64, ended: fn(Protocol) -> [session::Closed; 2]) {
+fn check_ends_without_a_modem_reset(seed: u64, ended: fn(Protocol) -> [Cause<Reason>; 2]) {
     for plan in [faulty(40), faulty_netrom(40), faulty_rose(40), faulty_rose_transit(40)] {
         let outcome = run(seed, Plan { resets: false, ..plan });
         let protocol = plan.protocol;
@@ -269,28 +270,37 @@ fn a_called_end_whose_last_text_was_never_acknowledged_hears_a_reset_where_the_c
         let outcome = run(seed, Plan { resets: false, ..faulty(40) });
         assert_eq!(outcome.heard[1], outcome.written[0], "seed {seed}");
         assert_eq!(outcome.heard[0], outcome.written[1], "seed {seed}");
-        let closed = [session::Closed::Normal, session::Closed::Reset].map(Some);
+        let closed = [Reason::Shutdown, Reason::Reset].map(Cause::Protocol).map(Some);
         assert_eq!(outcome.closed, closed, "seed {seed}");
     }
 }
 
-fn as_the_caller_ended_it(why: session::Closed) -> bool {
-    matches!(why, session::Closed::Normal | session::Closed::DmAllAcknowledged)
+fn as_the_caller_ended_it(why: &Cause<Reason>) -> bool {
+    matches!(
+        why,
+        Cause::Protocol(Reason::Shutdown | Reason::Disconnected | Reason::AllAcknowledged)
+    )
 }
 
-fn ended(protocol: Protocol) -> [session::Closed; 2] {
+fn ended(protocol: Protocol) -> [Cause<Reason>; 2] {
     match protocol {
-        Protocol::Rose | Protocol::RoseTransit => [CLEARED, session::Closed::Normal],
-        Protocol::Ax25 | Protocol::Netrom => [session::Closed::Normal; 2],
+        Protocol::Rose | Protocol::RoseTransit => CLEARED,
+        Protocol::Ax25 | Protocol::Netrom => AS_THE_CALLER_ENDED_IT,
     }
 }
 
-const CLEARED: session::Closed = session::Closed::Cleared {
-    cause: urf::rose::codec::packet::Cause::DteOriginated,
-    diagnostic: 0,
-    failed_at: None,
-    local: true,
-};
+const AS_THE_CALLER_ENDED_IT: [Cause<Reason>; 2] =
+    [Cause::Protocol(Reason::Shutdown), Cause::Protocol(Reason::Disconnected)];
+
+const CLEARED: [Cause<Reason>; 2] = [
+    Cause::Protocol(Reason::Cleared {
+        cause: urf::rose::codec::packet::Cause::DteOriginated,
+        diagnostic: 0,
+        failed_at: None,
+        local: true,
+    }),
+    Cause::Protocol(Reason::Disconnected),
+];
 
 /// [`clean`], the call a ROSE call between the stations' switches.
 fn clean_rose(pieces: u32) -> Plan {
@@ -307,7 +317,7 @@ fn a_clean_channel_carries_a_rose_call_everything_both_ways_and_leaves_nothing_b
     let outcome = run(7, clean_rose(50));
     assert_eq!(outcome.heard[1], (0..50).collect::<Vec<u32>>());
     assert_eq!(outcome.heard[0], (1_000_000..1_000_050).collect::<Vec<u32>>());
-    assert_eq!(outcome.closed, [Some(CLEARED), Some(session::Closed::Normal)]);
+    assert_eq!(outcome.closed, CLEARED.map(Some));
     assert_eq!(outcome.left, vec![(0, 0), (0, 0)]);
     assert_eq!(check(7, &outcome), Ok(()));
 }
@@ -326,7 +336,7 @@ fn counted_as_the_sdl_counts_them_retries_end_a_rose_call_whose_links_delivered_
     let outcome = run(163, plan);
     assert_eq!(outcome.heard[1], (0..40).collect::<Vec<u32>>());
     assert_eq!(outcome.heard[0], (1_000_000..1_000_040).collect::<Vec<u32>>());
-    assert_eq!(outcome.closed, [Some(session::Closed::LinkFailure); 2]);
+    assert_eq!(outcome.closed, [Some(Cause::Local(Local::PortDown)), Some(Cause::Local(Local::PortDown))]);
 }
 
 /// An I-frame from N7LEM to NJ7P at modulo 128: N(S) 5, N(R) 3, no
@@ -397,7 +407,7 @@ fn a_clean_channel_carries_a_switched_rose_call_and_leaves_nothing_behind() {
     let outcome = run(7, clean_rose_transit(50));
     assert_eq!(outcome.heard[1], (0..50).collect::<Vec<u32>>());
     assert_eq!(outcome.heard[0], (1_000_000..1_000_050).collect::<Vec<u32>>());
-    assert_eq!(outcome.closed, [Some(CLEARED), Some(session::Closed::Normal)]);
+    assert_eq!(outcome.closed, CLEARED.map(Some));
     assert_eq!(outcome.left, vec![(0, 0), (0, 0), (0, 0)]);
     assert_eq!(outcome.pairings, 0);
     assert_eq!(check(7, &outcome), Ok(()));

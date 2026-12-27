@@ -28,10 +28,12 @@ use protocol::ax25::state::{NegotiatedParams, RetriesRestart};
 use protocol::netrom::routing::Via;
 use urf::arngll::HamAddr;
 use urf::ax25::codec::{Addressed, Frame};
+use urf::packet::calls::Cause;
 use urf::station;
 use urf::station::testing::id;
 use urf_protocol::ax25::{Modulus, Pid};
 
+use crate::api::rings::{Ended, Reason};
 use crate::config::{NetromConfig, PortNetrom};
 use crate::identity::StaticRoute;
 use crate::link_thread::{LinkThread, Woke};
@@ -469,7 +471,8 @@ struct End {
     written: Vec<u32>,
     heard: Vec<u32>,
     reset: bool,
-    closed: Option<session::Closed>,
+    asked: bool,
+    closed: Option<Cause<Reason>>,
     /// Reading stops until then, so the link's window fills and the
     /// far end is told to wait.
     paused_until: Option<Instant>,
@@ -491,7 +494,8 @@ impl End {
         };
         if self.hanging_up {
             self.hanging_up = false;
-            return writer.disconnect().is_ok();
+            self.asked = writer.disconnect().is_ok();
+            return self.asked;
         }
         let mut wrote = false;
         while let Some(&n) = self.to_write.front() {
@@ -567,7 +571,10 @@ impl End {
                 panic!("the link reported what it should not: {unexpected:?}")
             }
             Received::Closed(why) => {
-                self.closed = Some(why);
+                let acknowledged =
+                    self.reader.as_ref().map_or(0, |reader| reader.figures().acknowledged);
+                let owed = self.written.len() as u64 > acknowledged;
+                self.closed = Some(Ended { why, asked: self.asked, owed }.cause());
                 self.writer = None;
             }
         }
@@ -626,7 +633,7 @@ pub(crate) struct Outcome {
     pub(crate) heard: [Vec<u32>; 2],
     /// Whether each end was told its link started over.
     pub(crate) reset: [bool; 2],
-    pub(crate) closed: [Option<session::Closed>; 2],
+    pub(crate) closed: [Option<Cause<Reason>>; 2],
     /// How many times a station's modem went away and came back.
     pub(crate) modem_resets: usize,
     /// Links each station still has, stepped and in its table.

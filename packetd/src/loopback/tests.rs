@@ -127,7 +127,7 @@ fn a_caller_that_hangs_up_or_goes_abandons_the_call_it_rings() {
         serve(&listeners, (id("NJ7P"), id("NJ7P-1")), Settings::default()).split();
     let held = ringing(&calls);
     to_callee.disconnect().unwrap();
-    assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Normal)));
+    assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Local)));
     assert_eq!(accepted(held).err(), Some(Closed::Normal));
 
     drop(serve(&listeners, (id("NJ7P"), id("NJ7P-1")), Settings::default()));
@@ -244,27 +244,37 @@ fn an_interrupt_is_refused_before_the_call_is_accepted_and_reaches_the_far_end_a
 
 #[test]
 fn one_end_hanging_up_takes_the_other_down() {
-    let ((_caller, to_callee), (mut callee, _to_caller)) = connected();
+    let ((mut caller, to_callee), (mut callee, _to_caller)) = connected();
 
     to_callee.disconnect().unwrap();
+    assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Local)));
     assert_eq!(told(&mut callee), Some(Received::Closed(Closed::Normal)));
 }
 
 #[test]
 fn an_end_that_asked_to_disconnect_is_told_whether_the_other_left_something_it_wrote() {
+    use crate::api::rings::Ended;
+    use urf::packet::calls::{Ax25, Cause as EndCause};
     let end = || {
         let (attachment, session) = session::attach();
-        (End::new::<urf::ax25::wire::Setting>(attachment, &[]), session)
+        (End::new::<ax25::wire::Setting>(attachment, &[]), session)
     };
-    for (writes, closed) in [(true, Closed::Unacknowledged), (false, Closed::Normal)] {
+    for (taken, why) in
+        [(false, ax25::wire::Ended::Disconnected), (true, ax25::wire::Ended::Shutdown)]
+    {
         let ((mut a, caller), (mut b, callee)) = (end(), end());
-        if writes {
-            caller.send(Pid::NoLayer3, Bytes::from_static(b"73")).unwrap();
+        caller.send(Pid::NoLayer3, Bytes::from_static(b"73")).unwrap();
+        if taken {
+            let written = a.attachment.requests().recv();
+            assert_eq!(carry(written, &mut a, &mut b), None);
         }
         caller.disconnect().unwrap();
         callee.disconnect().unwrap();
         let goodbye = b.attachment.requests().recv();
-        assert_eq!(carry(goodbye, &mut b, &mut a), Some(closed));
+        let closed = carry(goodbye, &mut b, &mut a).expect("the call has ended");
+        a.finish(closed);
+        let ended = Ended { why: closed, asked: true, owed: caller.figures().acknowledged < 1 };
+        assert_eq!(ended.told::<Ax25>(), EndCause::Protocol(why));
     }
 }
 
@@ -335,7 +345,7 @@ fn an_end_that_aborts_takes_the_other_down_however_little_it_reads() {
     let ((mut caller, to_callee), (mut callee, _to_caller)) = connected();
     write_until_held_back(&to_callee);
     to_callee.abort(Some(Clear { cause: Cause::RemoteProcedure, diagnostic: 3 }));
-    assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Normal)));
+    assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Local)));
     let last = std::iter::from_fn(|| told(&mut callee)).last();
     let cleared = Closed::Cleared {
         cause: Cause::RemoteProcedure,
@@ -351,7 +361,7 @@ fn an_end_that_hangs_up_takes_the_other_down_however_little_it_reads() {
     let ((mut caller, to_callee), (mut callee, _to_caller)) = connected();
     let written = write_until_held_back(&to_callee);
     to_callee.disconnect().unwrap();
-    assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Normal)));
+    assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Local)));
     for n in 0..written {
         assert_eq!(told(&mut callee), Some(data(vec![n])));
     }
@@ -367,7 +377,7 @@ fn a_caller_that_aborts_abandons_the_call_it_rings_whatever_it_has_written() {
     write_until_held_back(&to_callee);
     to_callee.abort(None);
     assert_eq!(gives_up(&mut held), Closed::Normal);
-    assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Normal)));
+    assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Local)));
 }
 
 #[test]

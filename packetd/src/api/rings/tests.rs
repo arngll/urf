@@ -24,29 +24,73 @@ fn w1aw() -> ax25::wire::NeighborLinked {
 }
 
 #[test]
-fn a_circuit_that_closed_says_why_in_its_protocols_terms() {
+fn what_a_client_is_told_follows_from_why_it_ended_whether_it_asked_and_whether_it_was_owed() {
     use session::Closed;
-    let ax25 = |why| Cause::Protocol(why);
-    assert_eq!(Ax25::ended(Closed::Normal), ax25(ax25::wire::Ended::Disconnected));
-    assert_eq!(Ax25::ended(Closed::DmAllAcknowledged), ax25(ax25::wire::Ended::DmAllAcknowledged));
-    assert_eq!(Ax25::ended(Closed::Timeout), ax25(ax25::wire::Ended::TimedOut));
-    assert_eq!(Ax25::ended(Closed::Reset), ax25(ax25::wire::Ended::Reset));
-    assert_eq!(Ax25::ended(Closed::FrameReject), ax25(ax25::wire::Ended::FrameReject));
-    assert_eq!(Ax25::ended(Closed::Idle), Cause::Local(Local::Idle));
-
-    let netrom = |why| Cause::Protocol(why);
-    assert_eq!(Netrom::ended(Closed::Normal), netrom(netrom::wire::Ended::Disconnected));
-    assert_eq!(Netrom::ended(Closed::Timeout), netrom(netrom::wire::Ended::TimedOut));
-    assert_eq!(Netrom::ended(Closed::Reset), netrom(netrom::wire::Ended::Reset));
-    assert_eq!(Netrom::ended(Closed::LinkFailure), Cause::Local(Local::PortDown));
+    let every = [(false, false), (false, true), (true, false), (true, true)];
+    let same = |reason: Reason| [reason; 4];
+    for (why, reasons) in [
+        (
+            Closed::Normal,
+            [
+                Reason::Disconnected,
+                Reason::Disconnected,
+                Reason::Shutdown,
+                Reason::Disconnected,
+            ],
+        ),
+        (
+            Closed::NoLink,
+            [Reason::AllAcknowledged, Reason::Reset, Reason::Shutdown, Reason::Reset],
+        ),
+        (Closed::Local, same(Reason::Shutdown)),
+        (
+            Closed::Timeout,
+            [
+                Reason::TimedOut,
+                Reason::TimedOut,
+                Reason::ShutdownUnacknowledged,
+                Reason::ShutdownUnacknowledged,
+            ],
+        ),
+        (Closed::Reset, same(Reason::Reset)),
+        (Closed::FrameReject, same(Reason::FrameReject)),
+    ] {
+        for ((asked, owed), reason) in every.into_iter().zip(reasons) {
+            let ended = Ended { why, asked, owed };
+            assert_eq!(ended.cause(), Cause::Protocol(reason), "{ended:?}");
+        }
+    }
+    for (why, local) in [
+        (Closed::LinkFailure, Local::PortDown),
+        (Closed::Idle, Local::Idle),
+        (Closed::DaemonShutdown, Local::Stopping),
+    ] {
+        for (asked, owed) in every {
+            let ended = Ended { why, asked, owed };
+            assert_eq!(ended.cause(), Cause::Local(local), "{ended:?}");
+        }
+    }
 }
 
 #[test]
-fn a_circuit_we_were_disconnecting_is_shut_down_whether_the_far_end_answered_ua_disc_or_dm() {
-    use session::Closed;
-    let shut_down = Cause::Protocol(ax25::wire::Ended::Shutdown);
-    assert_eq!(Ax25::shut(Closed::Normal), shut_down);
-    assert_eq!(Ax25::shut(Closed::DmAllAcknowledged), shut_down);
+fn each_protocol_has_a_name_for_every_reason_a_circuit_ends_for() {
+    use ax25::wire::Ended as OnAx25;
+    use netrom::wire::Ended as OnNetrom;
+    for (reason, on_ax25, on_netrom) in [
+        (Reason::Disconnected, OnAx25::Disconnected, OnNetrom::Disconnected),
+        (Reason::AllAcknowledged, OnAx25::DmAllAcknowledged, OnNetrom::Disconnected),
+        (Reason::Reset, OnAx25::Reset, OnNetrom::Reset),
+        (Reason::FrameReject, OnAx25::FrameReject, OnNetrom::Reset),
+        (Reason::TimedOut, OnAx25::TimedOut, OnNetrom::TimedOut),
+        (Reason::Shutdown, OnAx25::Shutdown, OnNetrom::Shutdown),
+        (
+            Reason::ShutdownUnacknowledged,
+            OnAx25::ShutdownUnacknowledged,
+            OnNetrom::ShutdownUnacknowledged,
+        ),
+    ] {
+        assert_eq!((Ax25::ended(reason), Netrom::ended(reason)), (on_ax25, on_netrom));
+    }
 }
 
 #[test]
