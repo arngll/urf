@@ -258,7 +258,7 @@ async fn passes(seconds: u64) {
 }
 
 #[tokio::test]
-async fn a_program_that_reads_nothing_is_ended_a_minute_after_its_channel_alone_is_closed() {
+async fn a_program_that_reads_nothing_is_ended_two_minutes_after_its_channel_alone_is_closed() {
     let station = Station::running().configured(READS_NOTHING);
     let deaf = Destination::Service(Name::given("DEAF"));
     let (client, served) = serving_for(&station, deaf);
@@ -269,7 +269,7 @@ async fn a_program_that_reads_nothing_is_ended_a_minute_after_its_channel_alone_
     hears(&mut channel, "up\n").await;
     channel.data(&vec![b'x'; 1536 * 1024][..]).await.unwrap();
     channel.close().await.unwrap();
-    passes(50).await;
+    passes(110).await;
     let sessions = station.sessions();
     assert_eq!(sessions.list().await.unwrap().len(), 1);
     passes(15).await;

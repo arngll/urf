@@ -210,6 +210,12 @@ Each of the four wraps its relay in `urf::circuit::unless_long_gone`, and
 `Sender::unless_given_up` is the same function with the circuit's token as
 the hangup.
 
+The two limits follow one another.  The session that runs the program
+learns of the hangup when the relay's minute is over and the circuit
+closes, and then gives the program its own minute to read, as above.  A
+program that reads nothing is therefore ended two minutes after its caller
+hung up.
+
 `ssh` is told of a hangup by the SSH library, which goes on reading the
 connection while a channel is full and calls the handler when the client
 closes a channel.  Each channel has a token, which is canceled then or when
