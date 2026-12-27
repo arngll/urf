@@ -251,7 +251,7 @@ Establish ==
 \* Connected-mode actions
 \* ================================================================
 
-\* push_iframe: an I frame removes every plain RR queued.
+\* An I frame removes every plain RR queued.
 SendData ==
     /\ ~rt_active
     /\ link_state \in {"Connected", "TimerRecovery"}
@@ -427,7 +427,7 @@ T1Expired ==
 
 \* The answer to the enquiry: recovery ends only with nothing left
 \* unacknowledged, and otherwise, unless it is RNR, the rest goes again from V(A) (SDL
-\* C4.5b; state.rs, on_final_response; ukza-831.96.19).  An N(R)
+\* C4.5b; state.rs, on_final_response).  An N(R)
 \* outside the window is error J and changes nothing.
 FinalResponse ==
     /\ ~rt_active
@@ -595,8 +595,7 @@ RxBusyOnlyWhenFull == IsRxBusy(flow_state) => RecvWindowFull
 \* Every slot held is within the extent from the head, and the last of
 \* the extent is held.  Asking it of every pair of sequence numbers, as
 \* it did, followed from RecvWindowBounded and cost a modulus squared in
-\* each state, which at modulus 128 TLC could not get through
-\* (ukza-831.96).
+\* each state, which at modulus 128 TLC could not get through.
 RxNoAliasing ==
     /\ \A i \in 0..(window_size - 1) :
            recv_buf[i] => (i - recv_head + window_size) % window_size < RecvWindowExtent

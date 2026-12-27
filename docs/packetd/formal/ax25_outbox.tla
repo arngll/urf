@@ -18,7 +18,7 @@
 \* with the connected-mode state but models only the frame output path,
 \* not the full link state machine.
 \*
-\* What is modeled here rather than in ax25_tx_window (ukza-48x):
+\* What is modeled here rather than in ax25_tx_window:
 \* anything that needs the outbox to be a sequence -- the order of
 \* what is in it, and which frames are already queued.  That is a
 \* DAMA master's turn, which answers first and then sends every
@@ -99,7 +99,7 @@ FilterOut(seq, pred(_)) == SelectSeq(seq, LAMBDA e : ~pred(e))
 
 \* Predicate: entry is an RR that answers no poll.  An RR with F set
 \* answers one, and no later RR, REJ or I-frame supersedes it
-\* (is_plain_rr, tx_window.rs; ukza-831.96.40).
+\* (is_plain_rr, tx_window.rs).
 IsPlainRR(e) == e.type = "RR" /\ ~e.fin /\ ~e.poll
 
 \* How far an N(R) lags the receive state.  Every N(R) in the outbox
@@ -120,9 +120,9 @@ Newest(ob) ==
 \* An I-frame supersedes every plain RR queued: each was V(R) when it
 \* was pushed, the I-frame's N(R) is V(R) now, and V(R) only advances
 \* while anything is queued.  An RR with F set answers a poll, which an
-\* I-frame does not, so it stays (push_iframe, tx_window.rs).  The
+\* I-frame does not, so it stays (push, tx_window.rs).  The
 \* half-modulus test that stood here kept a plain RR lagging by more
-\* than half the modulus, as under a DAMA hold (ukza-831.96).
+\* than half the modulus, as under a DAMA hold.
 PushI(ob, ns_val, nr) ==
     LET filtered == FilterOut(ob, LAMBDA e : IsPlainRR(e))
     IN Append(filtered, IEntry(ns_val, nr))
@@ -261,7 +261,7 @@ ProduceRR ==
 \* A poll whose answer waits in the outbox: an RR with F set.  Off
 \* DAMA the next drain sends it; under a master it waits for the turn
 \* when the poll is not the master's, a P-command with the master bit
-\* set (ukza-831.96.40).
+\* set.
 AnswerPoll ==
     /\ total_events < MaxFrames
     /\ Len(outbox) < MaxOutbox
@@ -306,8 +306,7 @@ PushPieces(ob, k, n) ==
 \* link, then every unacknowledged frame from V(A) in N(S) order in
 \* place of any copy already queued, all transmitted together.  To a
 \* busy peer the answers go alone (answers, tx_window.rs), as Linux's
-\* ax25_ds_enquiry_response requeues nothing while it is busy
-\* (ukza-831.96.46).
+\* ax25_ds_enquiry_response requeues nothing while it is busy.
 Turn ==
     /\ mastered
     /\ total_events < MaxFrames
@@ -405,7 +404,7 @@ AtMostOneRR ==
 \* positional form broke when a DAMA turn reordered the outbox in
 \* place: an I-frame and a later RR with the same N(R) were
 \* reordered to put the RR first, which that form read as a
-\* superseded RR (ukza-48x).  An F-set RR is exempt here as it is in
+\* superseded RR.  An F-set RR is exempt here as it is in
 \* the suppression: it answers a poll, which no I-frame does.
 NoStaleRR ==
     \A i, j \in 1..Len(outbox) :
@@ -420,23 +419,23 @@ TurnAnswersFirst ==
         i < j /\ turn[i].type = "I" => turn[j].type = "I"
 
 \* A turn's I-frames go in N(S) order from V(A), which a turn leaves
-\* as it was (ukza-831.96.45), as Linux's ax25_ds_enquiry_response
+\* as it was, as Linux's ax25_ds_enquiry_response
 \* requeues the unacknowledged frames ahead of the new ones.
 TurnInOrder ==
     LET is == SelectSeq(turn, LAMBDA e : e.type = "I")
     IN  \A k \in 1..Len(is) : is[k].ns = ModAdd(va, k - 1)
 
-\* A turn sends no I-frame to a busy peer (ukza-831.96.46).  A turn
+\* A turn sends no I-frame to a busy peer.  A turn
 \* leaves the flow state as it was.
 NothingToBusyPeer ==
     peer_busy => \A i \in 1..Len(turn) : turn[i].type # "I"
 
 \* Under a DAMA master nothing is sent outside a turn: the link holds
-\* what it would send until the master polls (ukza-831.96.47).
+\* what it would send until the master polls.
 HeldUntilPolled ==
     mastered => ~drained
 
-\* A queued poll answer is sent, not suppressed (ukza-831.96.40).
+\* A queued poll answer is sent, not suppressed.
 AnswerSurvives ==
     answer_owed => \E i \in 1..Len(outbox) : outbox[i].fin
 
@@ -444,7 +443,7 @@ AnswerSurvives ==
 RnrCount(ob) == Cardinality({i \in 1..Len(ob) : ob[i].type = "RNR"})
 
 \* RNR is never removed by suppression: only a step that sends takes
-\* one out of the outbox (ukza-831.96).
+\* one out of the outbox.
 RnrSurvives ==
     [][RnrCount(outbox') < RnrCount(outbox) => transmitted' > transmitted]_vars
 

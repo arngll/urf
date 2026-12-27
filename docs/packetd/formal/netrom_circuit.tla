@@ -2,7 +2,7 @@
 \* The NET/ROM circuit: one end against a far end that may do anything
 \* a far end can.
 \*
-\* Matches protocol/src/netrom/transport.rs: connect, answer, accept,
+\* Matches packetd/protocol/src/netrom/transport.rs: connect, answer, accept,
 \* refuse, send, room, disconnect, on_frame, t1_expired, t2_expired,
 \* busy_expired.
 \* Sequence numbers are naturals here and go on the wire mod SeqMod,
@@ -33,7 +33,7 @@
 \* nothing; and room() outside Connected records our choke without
 \* sending it, so Room is only in Connected.
 \*
-\* docs/netrom1.pdf defines the six frames and what each means, and
+\* docs/packetd/netrom1.pdf defines the six frames and what each means, and
 \* no more.  Where it is silent the model follows a reference
 \* implementation, named here per behavior: Linux (net/netrom in
 \* reference/mod-orphan), LinBPQ (L4Code.c) and JNOS2 2.0q (nr4*.c).
@@ -70,7 +70,7 @@
 \*     LinBPQ L4Code.c:677-685 and 1273.  Linux clears it on T4
 \*     (nr_in.c:176-182, nr_timer.c:167-176; 180 s), JNOS2 on tchoke
 \*     (nr4subr.c:250-252; Nr4choketime, 180 s, nr4.c:42), and XNet
-\*     on BSYDelay (docs/specs/xnet-manual-v138.pdf, 4.3.14.3.1).
+\*     on BSYDelay (docs/packetd/specs/xnet-manual-v138.pdf, 4.3.14.3.1).
 \*   - At most N2 NAK-driven resends in a row without progress
 \*     (PeerAck) is packetd's own choice, against the class of
 \*     linux-netdev/mod-orphan PR 8.  Linux (nr_in.c:186-188,

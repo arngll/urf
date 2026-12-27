@@ -41,11 +41,11 @@
 \*
 \* AwaitingRelease answers what the peer sends and waits for the
 \* answer to its own DISC, which T1 asks for again up to N2
-\* (PeerCommandWhileRelease, ReleaseT1Expired, ukza-831.96.21).
+\* (PeerCommandWhileRelease, ReleaseT1Expired).
 \*
 \* AwaitingConnection answers the peer's DISC with DM and asks on, and
 \* a session that hangs up while it asks is released once the answer
-\* comes (HangUpWhileAwaiting, PeerUaWhileHungUp, ukza-831.96.33).
+\* comes (HangUpWhileAwaiting, PeerUaWhileHungUp).
 \*
 \* A session that hangs up while the link is up waits for what it wrote
 \* to be acknowledged before the DISC goes, and disconnect_pending says
@@ -58,20 +58,19 @@
 \* P and F are left out: the UA and DM that PeerUaWhileAwaiting,
 \* PeerDmWhileAwaiting and PeerResponseWhileRelease stand for answer a
 \* command sent with P set, so F is set on them.  One with F clear is
-\* error D or nothing in the code and moves no state (ukza-831.96.32,
-\* ukza-831.96.72).
+\* error D or nothing in the code and moves no state.
 \*
 \* An FRMR on a link that is up is error K and asks for the link again
-\* (PeerFrmrWhileConnected, ukza-831.96.24).
+\* (PeerFrmrWhileConnected).
 \* A link asked for again that way and FRMRed once more before the peer
 \* acknowledges an I frame of ours is given up (BoundReestablish,
-\* ReestablishBounded, ukza-831.96.78).
+\* ReestablishBounded).
 \* A link whose peer has acknowledged no I frame of ours since it came
 \* up may not be held at the far end: LinBPQ takes a SABM for a copy of
 \* the first until it has had an I frame from us, and keeps its
 \* numbers.  So an FRMR on it sends DISC, and the link is asked for
 \* again once the peer has let it go (RecallsUnacknowledged, recall,
-\* AskedAgainOnlyWhenAcknowledged, ukza-831.96.78).
+\* AskedAgainOnlyWhenAcknowledged).
 \*
 \* A frame is acknowledged when it arrives, not when the session
 \* reads it (4.2.2.4: V(R) is updated on the reception of an
@@ -85,9 +84,9 @@
 \* be reached, and TLC reported three and a half million states of
 \* nothing.  TLC says so out loud -- "the variable peer_va was changed
 \* while it is specified as UNCHANGED" -- and that warning is worth
-\* more than the state count under it (ukza-7fy.20).
+\* more than the state count under it.
 \*
-\* What the model leaves out (ukza-831.96.28):
+\* What the model leaves out:
 \*
 \*   - SREJ.  The receiver is in REJ mode throughout.
 \*   - The ambiguous band.  Both connected configs keep MaxWindowSize
@@ -121,7 +120,7 @@
 \*     bounded by UpCapacity, the window and what the drain holds for
 \*     a full channel (SessionBound), the frame that fills the window
 \*     sends RNR, and the take that empties a slot of a full window
-\*     sends RR (docs/audit-2026-09.md, ukza-831.9).  Which PID a
+\*     sends RR (docs/packetd/audit-2026-09.md).  Which PID a
 \*     taker serves is left out: NET/ROM and ROSE taps are text here.
 \*
 \* To check: tlc -deadlock -config ax25_connected.cfg ax25_connected
@@ -135,16 +134,16 @@ CONSTANTS
     MaxFrames,          \* Bound on total events (for finite model)
     MaxDecompressBuf,   \* Max compressed fragments before the batch is lost
     UpCapacity,         \* What the session channel holds (session.rs UP_CAPACITY)
-    AnswersCrossingDisc, \* Whether AwaitingRelease answers the peer's DISC
-                        \* (ukza-831.97); FALSE is what it did before
+    AnswersCrossingDisc, \* Whether AwaitingRelease answers the peer's DISC;
+                        \* FALSE leaves it unanswered
     BoundReestablish,   \* Whether a link asked for again after an FRMR is
                         \* given up on the next FRMR before an I frame of
-                        \* ours is acknowledged (ukza-831.96.78); FALSE is
-                        \* what it did before
+                        \* ours is acknowledged; FALSE asks again each
+                        \* time
     RecallsUnacknowledged \* Whether an FRMR on a link whose peer has
                         \* acknowledged no I frame of ours releases the
-                        \* link to ask for it again (ukza-831.96.78);
-                        \* FALSE asks with SABM(E) at once, as it did
+                        \* link to ask for it again; FALSE asks with
+                        \* SABM(E) at once
 
 ASSUME MaxWindowSize \in 1..(Modulus - 1)
 ASSUME Modulus \in {4, 8, 128}
@@ -162,7 +161,7 @@ LinkStates == {"Disconnected", "AwaitingConnection", "Connected",
 \* PID types for I-frames (compression).
 PidTypes == {"Normal", "CompressedMore", "CompressedFinal"}
 
-\* Flow control states (matches Rust FlowState enum).
+\* Flow control states (the Rust Busy, two flags).
 FlowStates == {"Ready", "RxBusy", "TxBusy", "BothBusy"}
 
 \* The REJ that asks for V(R), in the outbox: none, one that answers no
@@ -225,7 +224,7 @@ VARIABLES
     recv_read, recv_buf, recv_head, recv_high,
     recv_pid,               \* [Slots -> PidTypes]: PID per recv slot
     window_size,            \* Negotiated window size (variable)
-    flow_state,             \* FlowState enum
+    flow_state,             \* FlowStates
     reject_exception,
     rejected_at,            \* V(R) when the exception was set: what our REJ asked for
     waiting_rej,            \* WaitingRejs: the REJ that asks for V(R), while the outbox holds it
@@ -349,8 +348,8 @@ VrOf(buf, head, read) == (read + RunOf(buf, head)) % Modulus
 Vr == VrOf(recv_buf, recv_head, recv_read)
 
 \* What a frame out of sequence calls for: REJ at V(R) into the outbox,
-\* where it takes the place of a plain RR (push_rej), unless a REJ
-\* stands (reject_out_of_sequence).
+\* where it takes the place of a plain RR (TransmitWindow::push), unless
+\* a REJ stands (reject_out_of_sequence).
 RejectOutOfSequence ==
     IF reject_exception
     THEN UNCHANGED <<reject_vars, outbox_rr, outbox_other>>
@@ -370,7 +369,7 @@ InsertIFrame(ns, pid) ==
         rej == ns # Vr /\ ~reject_exception
         fills == FullAt(window_size, buf, recv_read, high)
     IN
-    \* Full window (enter_rx_busy).
+    \* Full window: busy (Busy::RX).
     IF RecvWindowFull
     THEN
         /\ flow_state' = SetRxBusy(flow_state)
@@ -395,7 +394,7 @@ InsertIFrame(ns, pid) ==
            ELSE IF reject_exception
            THEN UNCHANGED reject_vars
            ELSE reject_exception' = TRUE /\ rejected_at' = Vr /\ waiting_rej' = "Reject"
-        \* The frame that fills the window makes the link busy (file, enter_rx_busy).
+        \* The frame that fills the window makes the link busy (file).
         /\ outbox_rr' = IF rej THEN 0 ELSE outbox_rr
         /\ outbox_other' = outbox_other + (IF rej THEN 1 ELSE 0)
         /\ flow_state' = IF fills THEN SetRxBusy(flow_state) ELSE flow_state
@@ -516,10 +515,9 @@ PeerAcks ==
 \* on_s_kind(Rej): acknowledge up to N(R), TxBusy cleared, and what is
 \* still unacknowledged goes again from N(R) at once, into the outbox
 \* -- at most MaxRetries times in a row with nothing acknowledged
-\* since, past which the burst waits for T1 and recovery gives up as
-\* it always did (ukza-1nl.25; the class of linux-netdev/mod-orphan
-\* PR 8).  The same in TimerRecovery, whose non-final S frames go to
-\* the same code.  A REJ that leaves nothing outstanding is a plain
+\* since, past which the burst waits for T1 and recovery gives up
+\* (the class of linux-netdev/mod-orphan PR 8).  The same in
+\* TimerRecovery, whose non-final S frames go to the same code.  A REJ that leaves nothing outstanding is a plain
 \* acknowledgment and does not count (rejected).  The frames sent again
 \* take the place of a plain RR.
 PeerRej ==
@@ -551,7 +549,7 @@ PeerRej ==
 
 \* Peer sends RNR(nr): its N(R) is taken, as any S frame's is
 \* (on_s_frame; SDL C4.4b: RNR, V(A) <- N(R)), then enter_tx_busy.
-\* The model took none, which trace validation found (ukza-831.10).
+\* The model took none, which trace validation found.
 PeerSendsRnr ==
     /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
@@ -577,9 +575,9 @@ PeerSendsRnr ==
 \* Peer polls: an RR or I command with P=1.  Answered at once with
 \* an RR (or RNR) response, F=1, at V(R) (answer_poll), which nothing
 \* later takes out of the outbox; an RR takes the place of a plain one
-\* (push_rr), and any owed acknowledgment is discharged with it.  A REJ
-\* at V(R) that has not gone out yet is taken from the outbox and sent
-\* as the answer, F=1, unless we are busy (waiting_rej), and one that
+\* (TransmitWindow::push), and any owed acknowledgment is discharged
+\* with it.  A REJ at V(R) that has not gone out yet is taken from the
+\* outbox and sent as the answer, F=1, unless we are busy (waiting_rej), and one that
 \* waits as the answer to a poll before answers this one too, so that
 \* the peer is asked once for what it must send again.  The
 \* enquiry is answered in TimerRecovery too, without ending our own
@@ -632,7 +630,7 @@ Remember(wb, pid) ==
 
 \* The piggybacked N(R) of a peer's I frame: peer acknowledges our
 \* frames.  A frame whose N(R) is outside V(A)..V(S) is dropped with
-\* error J and changes nothing (ukza-831.96.23), so the model has no
+\* error J and changes nothing, so the model has no
 \* action for it.
 PiggybackedNr ==
     \E nr \in 0..(Modulus - 1) :
@@ -906,7 +904,7 @@ T3Expired ==
     /\ Enquire
 
 \* T1 expires in Connected.  It runs while frames are outstanding, and
-\* while the peer is busy with nothing outstanding (ukza-831.51), and
+\* while the peer is busy with nothing outstanding, and
 \* stops when everything is acknowledged and the peer is not busy
 \* (C4.7, Connected::acknowledged): the guard is when the code runs it.
 T1ExpiredConnected ==
@@ -1278,7 +1276,7 @@ PeerSabmeRefused ==
 \* asked for once the peer has let it go (recall).  A link already asked
 \* for again, whose peer has acknowledged no I frame of ours since, is
 \* given up instead under BoundReestablish: DISC, and nothing asks for
-\* it again (ukza-831.96.78).
+\* it again.
 PeerFrmrWhileConnected ==
     /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
@@ -1334,8 +1332,8 @@ SessionAsksAgain ==
 \* Connected or TimerRecovery: peer sends SABM — link reset (Error F),
 \* which SDL C4.5b has in recovery as in Connected.  A copy within the
 \* frame lifetime, or a repeat before the peer's first I frame, is
-\* answered again and changes nothing checked here (ukza-831.49,
-\* ukza-831.57), so the model has no action for it.
+\* answered again and changes nothing checked here, so the model has no
+\* action for it.
 \* Creates a new Connected with fresh state (potentially different modulus/window).
 PeerSabmWhileConnected ==
     /\ link_state \in {"Connected", "TimerRecovery"}
@@ -1353,7 +1351,7 @@ PeerSabmWhileConnected ==
 
 \* AwaitingRelease: peer responds UA or DM -> Disconnected, or, for a
 \* link released after an FRMR, AwaitingConnection: the link is asked
-\* for again (ukza-831.96.78).
+\* for again.
 PeerResponseWhileRelease ==
     /\ UNCHANGED requeued
     /\ link_state = "AwaitingRelease"
@@ -1410,8 +1408,8 @@ PeerCommandWhileRelease ==
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes, acknowledged, recall>>
 
 \* AwaitingRelease: the peer's DISC, crossing ours, is answered UA with
-\* F copying P, and the link waits on for the answer to its own
-\* (ukza-831.97).  Without the answer the peer's DISC is owed one, and
+\* F copying P, and the link waits on for the answer to its own.
+\* Without the answer the peer's DISC is owed one, and
 \* the peer waits out N2 T1 expiries for a disconnect that succeeded.
 PeerDiscWhileRelease ==
     /\ UNCHANGED requeued
@@ -1530,7 +1528,7 @@ Next == NextFor(FALSE)
 \* ================================================================
 
 \* Each variable's type.  The bounds a count must keep are invariants of
-\* their own below, checked rather than assumed here (ukza-831.96.27).
+\* their own below, checked rather than assumed here.
 TypeOK ==
     /\ tx_pending \in [Slots -> BOOLEAN]
     /\ tx_pid \in [Slots -> PidTypes]
@@ -1596,8 +1594,7 @@ AtMostOneRR ==
 \* No slot aliasing on transmit side: the slots held are exactly the
 \* run of TxOutstanding from the head, one for each frame outstanding.
 \* Asking it of every pair of sequence numbers, as it did, followed
-\* from TxSendWindowBounded and cost a modulus squared in each state
-\* (ukza-831.96).
+\* from TxSendWindowBounded and cost a modulus squared in each state.
 TxNoSlotAliasing ==
     ActiveLink =>
         \A i \in Slots :
@@ -1645,7 +1642,7 @@ RxNoAliasing ==
 
 \* A REJ that stands still asks for V(R): V(R) moves only when the
 \* frame it waits for arrives, and that frame ends the exception, so
-\* the next loss is rejected in its turn (ukza-831.96.17).
+\* the next loss is rejected in its turn.
 RejectAsksForVr ==
     ActiveLink /\ reject_exception => rejected_at = Vr
 
@@ -1666,13 +1663,13 @@ RejectsBounded == rejects <= MaxRetries
 RequeuedOnlyWhileAsking ==
     disconnect_requested => link_state = "AwaitingConnection"
 
-\* Every DISC the peer sends while ours is out is answered
-\* (ukza-831.104): ax25_connected_disc_ignored.cfg, where it is not,
+\* Every DISC the peer sends while ours is out is answered:
+\* ax25_connected_disc_ignored.cfg, where it is not,
 \* violates this.
 CrossingDiscAnswered == ~disc_owed
 
 \* A link is asked for again after an FRMR at most once before the peer
-\* acknowledges an I frame of ours (ukza-831.96.78): the re-establish
+\* acknowledges an I frame of ours: the re-establish
 \* cannot cycle.  ax25_connected_frmr_loops.cfg, without the bound,
 \* violates this.
 ReestablishBounded == reestablishes <= 1
@@ -1755,7 +1752,7 @@ SafetyInvariant ==
 
 \* Recovery ends only with nothing left unacknowledged (SDL C4.5b), so
 \* a peer that answers every enquiry and acknowledges nothing is given
-\* up on at N2 (ukza-831.96.19).
+\* up on at N2.
 RecoveryEndsAcknowledged ==
     [][link_state = "TimerRecovery" /\ link_state' = "Connected"
        => tx_low' = tx_high']_vars
@@ -1764,7 +1761,7 @@ RecoveryEndsAcknowledged ==
 \* has acknowledged an I frame of ours since it came up, and so holds
 \* the link and starts over on it; one whose peer may not hold it, as
 \* LinBPQ does not until it has had an I frame from us, is released and
-\* called afresh (ukza-831.96.78).
+\* called afresh.
 \* ax25_connected_frmr_unacknowledged.cfg, which asks at once, violates
 \* this.
 AskedAgainOnlyWhenAcknowledged ==
@@ -1773,7 +1770,7 @@ AskedAgainOnlyWhenAcknowledged ==
 \* Only the T1 that asks again counts in recovery, and only the final
 \* response that ends it starts the count over: an acknowledgment that
 \* reset it would keep a link whose peer acknowledges and never
-\* answers in recovery for ever (ukza-831.96.18).  While a disconnect is
+\* answers in recovery for ever.  While a disconnect is
 \* pending nothing new is written, so there is only so much to
 \* acknowledge, and an acknowledgment that takes some of it does start
 \* the count over; nothing else does.
@@ -1799,7 +1796,7 @@ RejBecomesAnswer ==
 
 \* Nothing queued but a plain RR is taken out of the outbox but by
 \* sending it: an answer to a poll, a REJ, an RNR, a DM and an I frame
-\* each go (ukza-831.96.40), the REJ a poll finds waiting as the answer
+\* each go, the REJ a poll finds waiting as the answer
 \* to it.  A link that starts over starts with none.
 QueuedFramesGo ==
     [][\/ outbox_i' < outbox_i

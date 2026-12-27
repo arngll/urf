@@ -2,7 +2,7 @@
 \* A NET/ROM circuit with both of its ends, over a network that loses
 \* frames and delivers them in any order.
 \*
-\* Matches protocol/src/netrom/transport.rs: Circuit::on_frame, accept,
+\* Matches packetd/protocol/src/netrom/transport.rs: Circuit::on_frame, accept,
 \* refuse, send, disconnect, t1_expired, idle_expired, pump, and
 \* Circuits::on_frame, requested, on_reset and stray, which answer a
 \* frame for a circuit that is not there.
@@ -45,9 +45,9 @@
 \* run they take turns.  The idle timer is longer than all the tries of T1,
 \* so it runs out only when no T1 runs.
 \*
-\* docs/netrom1.pdf defines the six frames, and gives no procedure for a
-\* frame that names no circuit or that comes in a state that does not expect
-\* it.  There the model follows the code:
+\* docs/packetd/netrom1.pdf defines the six frames, and gives no procedure
+\* for a frame that names no circuit or that comes in a state that does not
+\* expect it.  There the model follows the code:
 \*
 \*   - A frame that names no circuit is answered with a reset, a connect
 \*     acknowledgment with a disconnect request, and a disconnect

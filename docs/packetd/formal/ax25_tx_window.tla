@@ -2,13 +2,13 @@
 \* The transmit window: what is sent and not yet acknowledged, and the
 \* output queue with its supervisory-frame suppression.
 \*
-\* Matches protocol/src/ax25/tx_window.rs: send, acknowledge_up_to,
-\* retransmit_from, retransmit_one, hold_at_most, push and its
-\* push_iframe, push_rr, push_rej, push_srej and push_rnr, withdraw_rej,
-\* and take_frames.  The pieces
-\* outstanding are seq::Unacknowledged in the code, a deque from V(A)
-\* with V(S) beside it, which numbers what it holds from V(A) and so
-\* cannot alias; here they are V(A) and V(S) alone.
+\* Matches packetd/protocol/src/ax25/tx_window.rs: send, acknowledge_up_to,
+\* retransmit_from, retransmit_one, hold_at_most, push, withdraw_rej and
+\* take_frames.  push decides by the kind of frame it is given what
+\* that frame takes out of the queue; each kind has an action here.
+\* The pieces outstanding are seq::Unacknowledged in the code, a deque
+\* from V(A) with V(S) beside it, which numbers what it holds from V(A)
+\* and so cannot alias; here they are V(A) and V(S) alone.
 \*
 \* The output queue is counts: I frames, plain RRs, answers to a poll,
 \* REJs, and every other frame.  6.2: "The next response frame returned
@@ -16,8 +16,7 @@
 \* response with the F bit set to 1", and likewise to a supervisory
 \* command.  So an RR with F set is never suppressed: a later RR, a REJ
 \* or an I frame acknowledges as much but answers nothing
-\* (is_plain_rr, push_iframe, ukza-831.96.40).  A plain RR is removed
-\* by any of the three.
+\* (is_plain_rr, push).  A plain RR is removed by any of the three.
 \*
 \* What the queue must do:
 \*   AcknowledgmentQueued: an acknowledgment owed stays in the queue,
@@ -27,15 +26,14 @@
 \*     suppresses no RR.  SrejSuppresses is that rule broken, and
 \*     ax25_tx_window_srej.cfg violates this.
 \*   PollAnswered: an answer to a poll, once queued, goes out.
-\*     AnswerSuppressed is the rule before ukza-831.96.40, a later RR or
-\*     REJ removing any RR, and ax25_tx_window_answer_suppressed.cfg
-\*     violates this.
+\*     AnswerSuppressed is that rule broken, a later RR or REJ removing
+\*     any RR, and ax25_tx_window_answer_suppressed.cfg violates this.
 \*   SendsWithinWindow: a new piece goes only while fewer than k are
 \*     outstanding.  An XID on a link that is up may make k smaller than
 \*     what is outstanding, which stays outstanding, so what bounds
 \*     every state is the largest k (SendWindowBounded).
 \*
-\* Not modeled here, and why (ukza-48x):
+\* Not modeled here, and why:
 \*   the N(R) each frame carries -- whether an I frame's N(R) is at
 \*     least a queued RR's.  That needs the queue as a sequence, which
 \*     is ax25_outbox, and so does AtMostOneRR, which counts cannot
@@ -134,7 +132,7 @@ Init ==
 \* Actions
 \* ================================================================
 
-\* push_iframe: I frames queued; each acknowledges what a plain RR does
+\* I frames pushed: each acknowledges what a plain RR does
 \* and more, and answers no poll.
 IFramesQueued(n) ==
     /\ outbox_i' = outbox_i + n
@@ -185,7 +183,7 @@ RetransmitOne ==
     /\ UNCHANGED <<low, high, k, outbox_answers, outbox_rej, outbox_other, owed,
                    answers_lost>>
 
-\* push_rr: an RR, F clear or, answering a poll, set, replaces the
+\* An RR pushed, with F clear or, answering a poll, set, replaces the
 \* plain RR; an answer to a poll already queued stays.
 PushRR ==
     /\ Tick
@@ -197,15 +195,15 @@ PushRR ==
     /\ owed' = TRUE
     /\ UNCHANGED <<low, high, k, outbox_i, outbox_rej, outbox_other>>
 
-\* push_rej: a REJ, which acknowledges up to its N(R), removes the
-\* plain RR.
+\* A REJ pushed, which acknowledges up to its N(R), removes the plain
+\* RR.
 PushREJ ==
     /\ Tick
     /\ RRsRemoved
     /\ outbox_rej' = outbox_rej + 1
     /\ UNCHANGED <<low, high, k, outbox_i, outbox_other, owed>>
 
-\* withdraw_rej, then push_rej: a poll that finds a REJ waiting takes it
+\* withdraw_rej, then push: a poll that finds a REJ waiting takes it
 \* from the queue and queues it again as the answer, F set.
 AnswerWithREJ ==
     /\ Tick
@@ -214,7 +212,7 @@ AnswerWithREJ ==
     /\ owed' = TRUE
     /\ UNCHANGED <<low, high, k, outbox_i, outbox_rej, outbox_other>>
 
-\* push_srej: an SREJ, which removes no RR.
+\* An SREJ pushed, which removes no RR.
 PushSREJ ==
     /\ Tick
     /\ outbox_other' = outbox_other + 1
@@ -224,7 +222,7 @@ PushSREJ ==
     /\ UNCHANGED <<low, high, k, outbox_i, outbox_answers, outbox_rej, owed,
                    answers_lost>>
 
-\* push_rnr: an RNR, never suppressed and suppressing nothing.
+\* An RNR pushed, never suppressed and suppressing nothing.
 PushRNR ==
     /\ Tick
     /\ outbox_other' = outbox_other + 1
