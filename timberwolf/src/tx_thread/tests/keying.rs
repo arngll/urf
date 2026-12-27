@@ -253,7 +253,7 @@ struct Jammed;
 
 impl crate::ptt::Ptt for Jammed {
     fn key(&mut self) -> anyhow::Result<()> {
-        Err(anyhow::anyhow!("the relay is jammed"))
+        Err(anyhow::anyhow!("the relay is jammed").context("RTS assert failed"))
     }
 
     fn unkey(&mut self) -> anyhow::Result<()> {
@@ -268,7 +268,7 @@ fn a_radio_that_fails_to_key_leaves_carrier_detect_listening() {
     transmitter.ptt = Box::new(Jammed);
     assert_eq!(
         transmitter.play(&[0.0; 4], "keying-test"),
-        TxResult::Error("PTT key: the relay is jammed".into())
+        TxResult::Error("PTT key: RTS assert failed: the relay is jammed".into())
     );
     assert!(!transmitter.dcd_muted.load(Ordering::Relaxed));
 }

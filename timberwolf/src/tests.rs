@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use serialport::{SerialPort, TTYPort};
 use twaudio::backend::{AudioInput, AudioOutput, BackendError, Channels, DeviceInfo, StreamConfig};
 
 use super::*;
@@ -144,4 +145,53 @@ fn a_tls_block_applies_to_a_tcp_listener() {
 fn a_unix_listener_beside_a_tls_block_is_served_without_tls() {
     let server = server_with_missing_certificates(Some("/nonexistent/ca.crt"));
     assert_eq!(router_for(&server, &unix()), Ok(()));
+}
+
+fn ptt_refusal(line: &str, port: &str) -> String {
+    let config = DaemonConfig::parse(&format!(
+        r#"
+        server {{
+            listen {{
+                unix "/run/timberwolf/modem.sock"
+            }}
+        }}
+        channel "vhf" {{
+            device "hw:1,0"
+            sample-rate 48000
+            modulation {{ afsk1200 }}
+            framing "hdlc"
+            ptt {{
+                {line} "{port}"
+            }}
+        }}
+        "#
+    ))
+    .unwrap();
+    format!("{:#}", ptt_for(&config.channels[0]).err().unwrap())
+}
+
+#[test]
+fn a_ptt_port_that_cannot_be_opened_is_refused_with_the_systems_reason() {
+    for (line, name) in [("serial-rts", "RTS"), ("serial-dtr", "DTR")] {
+        assert_eq!(
+            ptt_refusal(line, "/nonexistent/ttyVHF0"),
+            format!(
+                "channel 'vhf': {name} PTT: opening serial port for PTT: /nonexistent/ttyVHF0: \
+                 No such file or directory"
+            )
+        );
+    }
+}
+
+#[test]
+fn a_ptt_port_whose_line_cannot_be_set_is_refused_with_the_systems_reason() {
+    for (line, name) in [("serial-rts", "RTS"), ("serial-dtr", "DTR")] {
+        let (_controller, terminal) = TTYPort::pair().unwrap();
+        let without_modem_lines = terminal.name().unwrap();
+        drop(terminal);
+        assert_eq!(
+            ptt_refusal(line, &without_modem_lines),
+            format!("channel 'vhf': {name} PTT: {name} deassert failed: Not a typewriter")
+        );
+    }
 }
