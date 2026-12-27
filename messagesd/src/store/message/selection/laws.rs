@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bstr::BString;
 use jiff::Timestamp;
-use messagesd_client::message::{Requester, Scope, SequenceMark};
+use messagesd_client::message::{AreaCounts, Requester, Scope, SequenceMark};
 use urf::station;
 use urf_mail::message;
 use urf_mail::message::testing::{originator, recipient, sender};
@@ -755,6 +755,53 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[Shown]) -> Vec<Shown> {
     }
 }
 
+fn made_areas_agree(
+    store: &Handle,
+    reader: &Reader,
+    stored: &[Stored],
+) -> Result<(), TestCaseError> {
+    let area = saved_by(reader.call);
+    let within = Selection::Area(area.clone());
+    let new = Selection::And(Box::new(within.clone()), Box::new(Selection::New));
+    let expected = AreaCounts {
+        area,
+        count: reference(reader, &within, stored).len(),
+        new: reference(reader, &new, stored).len(),
+    };
+    let user = station::Callsign::of(reader.call).unwrap();
+    prop_assert_eq!(store.made_areas(&user, reader.requester).unwrap(), [expected]);
+    Ok(())
+}
+
+fn sent_listing_agrees(store: &Handle, call: &str, stored: &[Stored]) -> Result<(), TestCaseError> {
+    let sender = station::Callsign::of(call).unwrap();
+    let within = Selection::Area(message::Area::sent_by(&sender));
+    let expected: Vec<(message::Id, message::Name)> =
+        shown(stored, &within, &Requester::User(sender), false)
+            .into_iter()
+            .filter(|m| mentions(&within, &m.listed_as))
+            .map(|m| (m.header.id, m.listed_as))
+            .collect();
+    let sent = store.list_sent(&sender, message::Id(0), stored.len()).unwrap();
+    let sent: Vec<_> = sent.into_iter().map(|entry| (entry.header.id, entry.name)).collect();
+    prop_assert_eq!(sent, expected);
+    Ok(())
+}
+
+fn categories_agree(store: &Handle, stored: &[Stored]) -> Result<(), TestCaseError> {
+    let mut expected: BTreeMap<BString, usize> = BTreeMap::new();
+    for m in shown(stored, &Selection::All, &Requester::Anonymous, false) {
+        if let Some(category) = m.header.category() {
+            *expected.entry(category.as_bstr().to_owned()).or_default() += 1;
+        }
+    }
+    let categories = store.categories(None).unwrap();
+    let counts: BTreeMap<BString, usize> =
+        categories.into_iter().map(|c| (c.name.as_bstr().to_owned(), c.count)).collect();
+    prop_assert_eq!(counts, expected);
+    Ok(())
+}
+
 #[test]
 fn a_listing_has_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
     let written = (odd_header(), any::<[bool; 5]>(), filing());
@@ -810,6 +857,9 @@ fn a_listing_has_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
                 .into_iter()
                 .map(|header| Stored { places: store.places(header.id).unwrap(), header })
                 .collect();
+            made_areas_agree(&store, &reader, &stored)?;
+            sent_listing_agrees(&store, call, &stored)?;
+            categories_agree(&store, &stored)?;
             let expected = reference(&reader, &which, &stored);
             let scope = Scope { requester, killed: which.killed() };
             let selected: Vec<(message::Id, message::Name)> = runtime

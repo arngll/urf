@@ -243,6 +243,22 @@ fn a_filed_message_has_a_place_more_and_a_moved_one_has_another_place() {
 }
 
 #[test]
+fn a_made_area_counts_the_messages_that_the_reader_is_shown_there() {
+    let store = mail_for_kz2x();
+    let saved = Selection::Area(area("KZ2X/SAVED"));
+    for from in ["KZ2X/1", "WX/1", "KZ2X/SENT/1"] {
+        file(&store, from, "KZ2X/SAVED").unwrap();
+    }
+    for id in 1..=3 {
+        store.hold_message(message::Id(id)).unwrap();
+    }
+    assert_eq!(picked(&store, &saved, user("KZ2X")), ["/KZ2X/SAVED/3"]);
+    assert_eq!(areas_under(&store, "KZ2X"), [counts("KZ2X/SAVED", 1, 1)]);
+    let sysops = store.made_areas(&who("KZ2X"), sysop()).unwrap();
+    assert_eq!(sysops, [counts("KZ2X/SAVED", 3, 3)]);
+}
+
+#[test]
 fn a_message_filed_where_it_is_already_keeps_the_number_it_has() {
     let store = mail_for_kz2x();
     file(&store, "WX/1", "KZ2X/SAVED").unwrap();
