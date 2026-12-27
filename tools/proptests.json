@@ -723,6 +723,9 @@
     "decode_only": "parse reads RFC 822 mail from SMTP and POP3 clients; outgoing mail is written by mail-builder",
     "never_panics": "internet-utils rfc822::tests::properties::any_text_is_content"
   },
+  "internet-utils/src/tls.rs::SelfSigned": {
+    "not_a_codec": "write puts the generated certificate and its key in PEM files, which rustls's own parser reads, so there is no decoder of ours to round-trip with"
+  },
   "stationd/session/src/ttylink.rs::Party": {
     "round_trip": "stationd-session ttylink::tests::a_party_comes_back",
     "never_panics": "stationd-session ttylink::tests::any_party_parses_or_is_refused"
@@ -837,6 +840,22 @@
   },
   "config/src/lsockemud.rs::User": {
     "covered_by": "config/src/lsockemud.rs::Config"
+  },
+  "config/src/kdl_parse.rs::crate::ChatConfig": {
+    "round_trip": "urf-config render::tests::a_station_config_parses_back_from_what_it_renders",
+    "never_panics": "urf-config render::tests::any_cut_of_a_rendered_config_parses_or_is_refused"
+  },
+  "config/src/kdl_parse.rs::MailConfig": {
+    "round_trip": "urf-config render::tests::a_station_config_parses_back_from_what_it_renders",
+    "never_panics": "urf-config render::tests::any_cut_of_a_rendered_config_parses_or_is_refused"
+  },
+  "config/src/kdl_parse.rs::crate::ConversConfig": {
+    "round_trip": "urf-config render::tests::a_station_config_parses_back_from_what_it_renders",
+    "never_panics": "urf-config render::tests::any_cut_of_a_rendered_config_parses_or_is_refused"
+  },
+  "config/src/kdl_parse.rs::crate::FtpConfig": {
+    "round_trip": "urf-config render::tests::a_station_config_parses_back_from_what_it_renders",
+    "never_panics": "urf-config render::tests::any_cut_of_a_rendered_config_parses_or_is_refused"
   },
   "config/src/lib.rs::Invocation": {
     "not_a_codec": "parse reads the command line a binary was started with, not bytes from a station or a client"
