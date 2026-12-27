@@ -368,7 +368,10 @@ in [message areas](../../design/message-areas.md).
 message goes to.  An `@` with nothing after it, or with more than one word,
 names no BBS, and `SEND` refuses the line and begins no message: `*** SEND:
 "@ no am" does not name a BBS`.  Taking the message without its route would
-file it here, where the sender did not mean it to stay.
+file it here, where the sender did not mean it to stay.  The send line of a
+forwarding partner, which also names the sender and the BID, is not read as
+this command
+([forward-session](../../messagesd/design/forward-session.md#receiving-text)).
 
 The LinBPQ spellings are abbreviations and bound commands over these:
 `LM`, `LN` … `LK` by status, `L>`, `L<`, `L@`, `LL n`, `LP`, `LB`,

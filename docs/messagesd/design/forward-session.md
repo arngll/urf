@@ -455,6 +455,8 @@ The first of these that applies is used:
 - None of these, but we called the partner and it is configured for MBL,
   or its connect script says `TEXTFORWARDING`: the messages are sent as
   text (`SendingMbl`), and nothing is received.
+- None of these, but the partner called our BBS: the partner may forward
+  as text ([below](#receiving-text)).
 - Otherwise the session ends with `the partner's SID offers no
   compressed forwarding`.  LinBPQ no longer accepts uncompressed
   blocked forwarding either.
@@ -475,8 +477,8 @@ say `allow_didadit #false`, whether we call or answer.  A caller that no
 block names is offered `FHB`.
 `ForwardHandle::offer` gives the offer for a callsign.
 
-We answer in two places: on the relay port, and when a partner responds
-to the BBS welcome with its SID.  Both greet with the offer and agree on
+We answer blocked forwarding in two places: on the relay port, and when a
+partner responds to the BBS welcome with its SID.  Both greet with the offer and agree on
 bodies in `LinePhase::answering`.  They then run the same state machine
 from the partner's turn (`messagesd_client::forward::session::answer`), so they
 take the partner's mail and then propose what is queued for it.  The
@@ -493,6 +495,40 @@ caller that no block names (`sid::Offer`).  A caller that has sent
 nothing by then is disconnected.  The BBS applies the limit to the
 caller's first line, and the relay to its SID.  LinBPQ's
 `SIDResponseTimer` does the same from `ConTimeout`.
+
+### Receiving Text
+
+A partner that calls our BBS may forward its messages as MBL text.  The
+BBS takes a caller for a partner as it does for blocked forwarding, by the
+offer that it asked for when the session began, so the caller has been
+believed.  A partner's SID that agrees with ours on no way to transfer a
+body (`session::can_transfer`) leaves the partner at the BBS prompt, where
+it gives a send line for each message.
+
+`urf_forward::mbl::parse_send_line` reads the line, which must name the
+sender after `<` and the BID after `$`.  A line without both is an
+ordinary `SEND` command, and so is every send line of a caller who is not
+a partner.  `SEND` refuses `< from`, because otherwise any user could
+write a message in another station's name.
+
+The BBS asks `ForwardHandle::decide` about the message before the partner
+sends it, and answers `OK`, `NO - BID` when we have the BID, or
+`NO - REJECTED` when the filters refuse the message.  The answer is `OK`
+and not a request for the title, because LinBPQ sends the title and the
+body only after an answer that begins with `O`.  A send line does not say
+how long the message is, so a filter on the length can refuse it only
+after the body has come.  After `OK` the first line is the title, and the
+body follows until `/EX` or a Ctrl-Z.  `/ABORT` is a line of the body like
+any other.  `ForwardHandle::store` stores the message as it stores one
+that came in blocks, with the partner's sender and BID.
+
+The partner takes the next prompt as our receipt.  If the message was not
+stored, or if `messagesd` could not say whether we have the BID, the BBS
+therefore disconnects without a prompt, and the partner keeps the message.
+
+LinBPQ says `F>` at the prompt when it has nothing more to send, which
+asks for our messages in turn.  We send our mail as text only when we
+call, so the BBS disconnects.
 
 ### Interface
 

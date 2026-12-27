@@ -447,7 +447,10 @@ The BBS **sends its SID first**, as part of its welcome and before it
 reads anything from the client.  If the client responds with a SID
 (`[...$]`), the session goes from BBS to FbbRelay.  If it sends a text
 command, the session stays in BBS mode.  This matches BPQ32's
-`ProcessLine` in BBSUtilities.c.
+`ProcessLine` in BBSUtilities.c.  The session also stays in BBS mode if a
+forwarding partner's SID offers no blocked forwarding that we do, because
+such a partner forwards its messages as text at the BBS prompt
+([forward-session](../../messagesd/design/forward-session.md#receiving-text)).
 
 FbbRelay is a mode of its own, not a sub-protocol of the BBS, though the
 BBS is the only way into it.  When the forwarding session is over, its

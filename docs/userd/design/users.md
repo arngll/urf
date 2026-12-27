@@ -587,7 +587,8 @@ The BBS decides this once, when the session enters it, by asking
 `Caller::is_believed` and then `messagesd` for the offer it makes to the
 partner.  The welcome, the prompt and the forwarding session all use the
 answer, so a session that was not greeted as a partner's cannot be sent
-the partner's mail.  A caller from the Internet who proves the callsign
+the partner's mail.  A send line that names a sender and a BID uses it
+too, so only a partner can send a message in another station's name.  A caller from the Internet who proves the callsign
 with `PASSWORD` at the node must therefore do so before entering the BBS.
 
 The relay port takes a caller for a partner by callsign alone, because

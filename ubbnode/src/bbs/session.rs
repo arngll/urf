@@ -2,10 +2,11 @@
 
 use bytes::Bytes;
 use messagesd_client::delivery::Accepted;
-use messagesd_client::forward::Rejection;
+use messagesd_client::forward::{Decision, Rejection};
 use messagesd_client::message::{MessageContent, Requester, Scope};
 use messagesd_client::{Error, Refusal};
 use urf::station;
+use urf_forward::fbb::proposal::{self, Proposal};
 use urf_mail::message;
 use urf_mail::{Delivery, octets, prefixed};
 use userd_client::profile;
@@ -168,6 +169,13 @@ impl Bbs {
             attachments: Vec::new(),
         })
         .await
+    }
+
+    pub(super) async fn decide(&self, header: &proposal::Header) -> Result<Decision, Error> {
+        let proposed =
+            proposal::Message { format: proposal::Kind::Ascii, header: header.clone(), size: 0 };
+        let decisions = self.mail.forward.decide(vec![Proposal::Message(proposed)]).await?;
+        Ok(decisions.first().copied().unwrap_or(Decision::Defer))
     }
 
     async fn submit(&self, delivery: Delivery) -> Result<SendResult, Error> {

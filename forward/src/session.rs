@@ -30,6 +30,7 @@ use crate::fbb::proposal::Proposal;
 use crate::fbb::proposal::ProposalError;
 use crate::fbb::sid;
 use crate::fbb::sid::{Offer, SidFlags};
+use crate::mbl;
 use urf_mail::Attachment;
 use urf_mail::Delivery;
 
@@ -162,6 +163,10 @@ impl Queue {
 enum Transfer {
     Blocks(Bodies),
     Didadit,
+}
+
+pub fn can_transfer(ours: SidFlags, theirs: SidFlags) -> bool {
+    Transfer::agreed(ours, theirs).is_some()
 }
 
 impl Transfer {
@@ -400,7 +405,7 @@ impl SendingMbl {
             actions.push(FwdAction::Send(b"B\r".to_vec()));
             return (actions, Transition::Done(End::Disconnect));
         };
-        actions.push(FwdAction::Send(send_line(&entry.proposal.header)));
+        actions.push(FwdAction::Send(mbl::send_line(&entry.proposal.header)));
         self.awaiting = Awaiting::Answer { msg_id: entry.msg_id, text: self.text(&entry) };
         (actions, self.into())
     }
@@ -426,21 +431,6 @@ impl From<SendingMbl> for Transition {
     fn from(phase: SendingMbl) -> Self {
         Self::Line(LinePhase::SendingMbl(phase))
     }
-}
-
-fn send_line(header: &proposal::Header) -> Vec<u8> {
-    let mut line = format!("S{} ", header.msg_type).into_bytes();
-    line.extend_from_slice(&header.to);
-    if let Some(at) = &header.at_bbs {
-        line.extend_from_slice(b" @ ");
-        line.extend_from_slice(at);
-    }
-    line.extend_from_slice(b" < ");
-    line.extend_from_slice(proposal::proposed_from(&header.from));
-    line.extend_from_slice(b" $");
-    line.extend_from_slice(&header.bid);
-    line.push(b'\r');
-    line
 }
 
 fn refuses(answer: &BStr) -> bool {

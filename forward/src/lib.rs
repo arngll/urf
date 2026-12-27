@@ -4,6 +4,7 @@ pub mod abtp;
 pub mod didadit;
 mod envelope;
 pub mod fbb;
+pub mod mbl;
 pub mod session;
 
 #[cfg(feature = "fuzz")]

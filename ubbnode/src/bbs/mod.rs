@@ -53,8 +53,12 @@ use crate::session::mode::Next;
 use async_trait::async_trait;
 use bstr::{BStr, BString, ByteSlice};
 use commands::{BbsCommands, BbsContext};
+use messagesd_client::forward::Decision;
+use urf_forward::fbb::proposal;
 use urf_forward::fbb::sid;
 use urf_forward::fbb::sid::Offer;
+use urf_forward::mbl;
+use urf_forward::session::can_transfer;
 use urf_mail::message;
 
 /// Maximum total body size for user-composed messages (1 MiB).
@@ -105,8 +109,13 @@ impl Bound for BbsUiCommands {
     }
 }
 
+enum Incoming {
+    Composed(Composition),
+    Forwarded(proposal::Header),
+}
+
 pub(crate) struct Composer {
-    composition: Composition,
+    message: Incoming,
     subject: Option<message::Subject>,
     lines: Vec<BString>,
     total: usize,
@@ -115,7 +124,11 @@ pub(crate) struct Composer {
 impl Composer {
     fn new(composition: Composition) -> Self {
         let subject = composition.subject.clone();
-        Self { composition, subject, lines: Vec::new(), total: 0 }
+        Self { message: Incoming::Composed(composition), subject, lines: Vec::new(), total: 0 }
+    }
+
+    fn forwarded(header: proposal::Header) -> Self {
+        Self { message: Incoming::Forwarded(header), subject: None, lines: Vec::new(), total: 0 }
     }
 }
 
@@ -214,6 +227,10 @@ impl TextUi {
         if self.stage == Stage::Offered {
             self.stage = Stage::Serving;
             if let Some(theirs) = sid::parse_sid(line) {
+                if self.partner.is_some_and(|offer| !can_transfer(offer.sid, theirs)) {
+                    log::info!("BBS {}: remote sent SID, forwards as text: {line:?}", session.id);
+                    return Vec::new();
+                }
                 log::info!("BBS {}: remote sent SID, entering FBB relay: {line:?}", session.id);
                 return vec![Response::Transition(Next::FbbRelay {
                     partner: self.partner,
@@ -226,6 +243,14 @@ impl TextUi {
         }
         if crate::session::mode::is_bye(line) {
             return vec![Response::Back];
+        }
+        if self.partner.is_some() {
+            if let Some(header) = mbl::parse_send_line(line) {
+                return self.answer_send_line(header, session).await;
+            }
+            if line.eq_ignore_ascii_case(b"F>") {
+                return vec![Response::Disconnect];
+            }
         }
         match self.own.resolve(line) {
             Ok(bound) => match BbsUiCommands::bind(&bound.verb.bind, &bound) {
@@ -252,6 +277,46 @@ impl TextUi {
         let mut entries = self.own.help();
         entries.extend(self.stack.help_entries());
         vec![Response::Output(crate::command::stack::format_help(&entries).into())]
+    }
+
+    async fn answer_send_line(
+        &mut self,
+        header: proposal::Header,
+        session: &State,
+    ) -> Vec<Response> {
+        match self.bbs.decide(&header).await {
+            Ok(Decision::Accept) => {
+                self.collect = Some(Composer::forwarded(header));
+                Vec::new()
+            }
+            Ok(Decision::KnownBid) => vec![Response::Output("NO - BID\n".into())],
+            Ok(Decision::Filtered) => vec![Response::Output("NO - REJECTED\n".into())],
+            Ok(Decision::Defer) => {
+                log::warn!("BBS {}: cannot tell whether {:?} is known", session.id, header.bid);
+                vec![Response::Disconnect]
+            }
+            Err(e) => {
+                log::error!("BBS {}: asking about {:?}: {e}", session.id, header.bid);
+                vec![Response::Disconnect]
+            }
+        }
+    }
+
+    async fn store_forwarded(
+        &self,
+        header: &proposal::Header,
+        subject: message::Subject,
+        body: Vec<u8>,
+        session: &State,
+    ) -> Vec<Response> {
+        let delivery = header.delivery(subject, body.into());
+        match self.bbs.mail.forward.store(delivery, &session.id).await {
+            Ok(()) => Vec::new(),
+            Err(e) => {
+                log::error!("BBS {}: storing {:?}: {e}", session.id, header.bid);
+                vec![Response::Disconnect]
+            }
+        }
     }
 
     pub(crate) async fn store_message(
@@ -303,7 +368,11 @@ impl LineUi for TextUi {
     }
 
     fn begin(&self, composer: &Composer) -> Vec<Response> {
-        let asked = if composer.subject.is_some() { BODY_PROMPT } else { "Subject:\n" };
+        let asked = match &composer.message {
+            Incoming::Forwarded(_) => "OK\n",
+            Incoming::Composed(_) if composer.subject.is_some() => BODY_PROMPT,
+            Incoming::Composed(_) => "Subject:\n",
+        };
         vec![Response::Output(asked.into())]
     }
 
@@ -311,10 +380,14 @@ impl LineUi for TextUi {
         &mut self,
         composer: &mut Composer,
         line: &BStr,
-        _state: &mut State,
+        state: &mut State,
     ) -> Collected {
         let Some(subject) = &composer.subject else {
             let subject = line.trim_ascii();
+            if matches!(composer.message, Incoming::Forwarded(_)) {
+                composer.subject = Some(subject.into());
+                return Collected::More;
+            }
             if subject.is_empty() {
                 return Collected::Said(vec![
                     Response::Output("Subject cannot be empty\n".into()),
@@ -327,15 +400,25 @@ impl LineUi for TextUi {
         let trimmed = line.trim_ascii();
         if trimmed.eq_ignore_ascii_case(b"/EX") || trimmed == b"\x1A" {
             let body = bstr::join("\n", &composer.lines);
-            return Collected::Done(
-                self.store_message(&composer.composition, subject.clone(), body).await,
-            );
+            return Collected::Done(match &composer.message {
+                Incoming::Composed(composition) => {
+                    self.store_message(composition, subject.clone(), body).await
+                }
+                Incoming::Forwarded(header) => {
+                    self.store_forwarded(header, subject.clone(), body, state).await
+                }
+            });
         }
-        if trimmed.eq_ignore_ascii_case(b"/ABORT") {
+        let forwarded = matches!(composer.message, Incoming::Forwarded(_));
+        if trimmed.eq_ignore_ascii_case(b"/ABORT") && !forwarded {
             return Collected::Done(vec![Response::Output("Message aborted.\n".into())]);
         }
         composer.total += line.len() + 1;
         if composer.total > MAX_BODY_BYTES {
+            if forwarded {
+                log::warn!("BBS {}: a forwarded message is too large", state.id);
+                return Collected::Done(vec![Response::Disconnect]);
+            }
             return Collected::Done(vec![Response::Output(
                 "Message too large — aborted.\n".into(),
             )]);
