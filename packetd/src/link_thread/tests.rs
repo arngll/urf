@@ -5759,6 +5759,7 @@ fn a_text_circuit_that_is_last_to_disconnect_is_closed_when_the_far_end_answers_
     let (mut lt, frame_tx, port_rx, mut text, router) = shared_link();
     router.send(Pid::NetRom, Bytes::from_static(b"last")).unwrap();
     router.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
     text.disconnect().unwrap();
     stepped(&mut lt, Instant::now());
     assert_eq!(i_frame_info(&port_rx), b"last");
