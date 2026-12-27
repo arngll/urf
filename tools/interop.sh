@@ -503,8 +503,8 @@ list_live() {
   list "$1" "$2" $selection --profile interop -E "($selected) & ($3)"
 }
 
-run_serially() {
-  cargo nextest run "$@" --test-threads 1 \
+run() {
+  cargo nextest run "$@" \
     --cargo-message-format json --message-format libtest-json-plus 2>>"$log"
 }
 
@@ -516,11 +516,11 @@ nextest_record() {
 live_tests() {
   : >"$log"
   # shellcheck disable=SC2086
-  run_serially $selection --profile interop -E "$1"
+  run $selection --profile interop -E "$1"
 }
 
 unit_tests() {
-  run_serially --workspace --run-ignored only --no-tests pass -E "not ($skip)"
+  run --workspace --test-threads 1 --run-ignored only --no-tests pass -E "not ($skip)"
 }
 
 {

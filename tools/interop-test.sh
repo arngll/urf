@@ -536,7 +536,7 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
   def direwolf_waits($why): {status: 2, passed: 40, failed: 0, direwolf: null, missing: $why,
                              missing_dependency: [needs("interop::direwolf"; "packetd::stands_direwolf_up"; "direwolf")]};
   [
-    {name: "every test of interop and every ignored test runs serially but the skipped, which are named",
+    {name: "every test of interop and every ignored test runs but the skipped, which are named",
      got: ($cached | counts + {skipped: .report.tests.skipped}),
      want: {status: 0, blocked: false, passed: 41, failed: 0, nextest: 0,
             skipped: skipped}},
