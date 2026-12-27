@@ -24,6 +24,7 @@ use crate::fbb::bodies::{self, Bodies};
 use crate::fbb::lzhuf;
 use crate::fbb::proposal;
 use crate::fbb::proposal::Checksum;
+use crate::fbb::proposal::Command;
 use crate::fbb::proposal::Disposition;
 use crate::fbb::proposal::NotAName;
 use crate::fbb::proposal::Proposal;
@@ -78,6 +79,8 @@ pub enum Error {
     Encode(transfer::TransferError),
     #[error("{0}")]
     Proposal(ProposalError),
+    #[error("{0} is out of turn")]
+    OutOfTurn(BString),
     #[error("DIDADIT {side}: {reason:?}")]
     Didadit { side: &'static str, reason: BString },
     #[error("DIDADIT send: the sender was given data")]
@@ -559,9 +562,14 @@ impl LinePhase {
 
 impl AwaitingFs {
     fn process_line(self, line: &BStr) -> (Vec<FwdAction>, Transition) {
+        match Command::of(line) {
+            None => return (Vec::new(), Transition::Line(LinePhase::AwaitingFs(self))),
+            Some(Command::Answers) => {}
+            Some(_) => return unreadable(Vec::new(), Error::OutOfTurn(line[..2].into())),
+        }
         let Some(mut disps) = proposal::parse_fs_line(line) else {
-            // Not an FS line — ignore, stay in AwaitingFs.
-            return (Vec::new(), Transition::Line(LinePhase::AwaitingFs(self)));
+            let why = ProposalError::Answers(line.to_owned());
+            return unreadable(Vec::new(), Error::Proposal(why));
         };
         // A malformed FS response may hold more dispositions than
         // proposals we sent; only the ones for proposals count.
@@ -633,23 +641,26 @@ impl ReceivingProposals {
 
     fn process_line(mut self, line: &Line) -> (Vec<FwdAction>, Transition) {
         let text = line.text();
-        if text.eq_ignore_ascii_case(b"FQ") {
-            return (self.confirmed(), Transition::Done(End::Disconnect));
-        }
-        if text.eq_ignore_ascii_case(b"FF") {
-            let mut actions = self.confirmed();
-            if self.tx_queue.is_empty() {
+        let Some(command) = Command::of(text) else {
+            return (Vec::new(), self.into());
+        };
+        let mut actions = match command {
+            Command::Answers => Vec::new(),
+            _ => self.confirmed(),
+        };
+        match command {
+            Command::Answers => unreadable(actions, Error::OutOfTurn(text[..2].into())),
+            Command::Quit => (actions, Transition::Done(End::Disconnect)),
+            Command::Finished if self.tx_queue.is_empty() => {
                 actions.push(FwdAction::Send(b"FQ\r".to_vec()));
-                return (actions, Transition::Done(End::PartnerDisconnects));
+                (actions, Transition::Done(End::PartnerDisconnects))
             }
-            let (mut more, next) = propose(self.transfer, self.tx_queue);
-            actions.append(&mut more);
-            return (actions, next);
-        }
-
-        if text.starts_with(b"F>") {
-            let mut actions = self.confirmed();
-            return match self.checksum.verify(text) {
+            Command::Finished => {
+                let (mut more, next) = propose(self.transfer, self.tx_queue);
+                actions.append(&mut more);
+                (actions, next)
+            }
+            Command::Trailer => match self.checksum.verify(&text[2..]) {
                 Ok(()) => {
                     let deciding = Deciding {
                         transfer: self.transfer,
@@ -658,30 +669,19 @@ impl ReceivingProposals {
                     };
                     (actions, Transition::Decide(deciding))
                 }
-                Err(e) => {
-                    let said = b"*** the proposal checksum does not match\r".to_vec();
-                    actions.push(FwdAction::Send(said));
-                    actions.push(FwdAction::Error(Error::Proposal(e)));
-                    (actions, Transition::Done(End::Disconnect))
-                }
-            };
-        }
-
-        // Try to parse as a proposal.
-        let proposal = match proposal::parse_proposal_line(text) {
-            Ok(proposal) => Ok(proposal),
-            Err(ProposalError::Name(not_a_name)) => Err(not_a_name),
-            Err(ProposalError::InvalidFormat(_)) => return (Vec::new(), self.into()),
-            Err(e) => {
-                let mut actions = self.confirmed();
-                actions.push(FwdAction::Send(b"*** the proposal is malformed\r".to_vec()));
-                actions.push(FwdAction::Error(Error::Proposal(e)));
-                return (actions, Transition::Done(End::Disconnect));
+                Err(e) => unreadable(actions, Error::Proposal(e)),
+            },
+            Command::Proposal => {
+                let proposal = match proposal::parse_proposal_line(text) {
+                    Ok(proposal) => Ok(proposal),
+                    Err(ProposalError::Name(not_a_name)) => Err(not_a_name),
+                    Err(e) => return unreadable(actions, Error::Proposal(e)),
+                };
+                self.checksum.add_line(line.octets());
+                self.rx_proposals.push(proposal);
+                (actions, self.into())
             }
-        };
-        self.checksum.add_line(line.octets());
-        self.rx_proposals.push(proposal);
-        (self.confirmed(), self.into())
+        }
     }
 
     fn confirmed(&mut self) -> Vec<FwdAction> {
@@ -852,10 +852,7 @@ impl ReceivingBlocks {
                 Err(transfer::TransferError::TruncatedFrame) => {
                     return (actions, Transition::Binary(BinaryPhase::ReceivingBlocks(self)));
                 }
-                Err(e) => {
-                    actions.push(FwdAction::Error(Error::Transfer(e)));
-                    return (actions, Transition::Done(End::Disconnect));
-                }
+                Err(e) => return unreadable(actions, Error::Transfer(e)),
             };
             buf.drain(..consumed);
 
@@ -867,10 +864,7 @@ impl ReceivingBlocks {
                 Ok(deliveries) => {
                     actions.extend(deliveries.into_iter().map(FwdAction::StoreMessage));
                 }
-                Err(e) => {
-                    actions.push(FwdAction::Error(e));
-                    return (actions, Transition::Done(End::Disconnect));
-                }
+                Err(e) => return unreadable(actions, e),
             }
 
             self.receiving.index += 1;
@@ -971,6 +965,12 @@ impl BinaryPhase {
 // ---------------------------------------------------------------------------
 // Free helper functions
 // ---------------------------------------------------------------------------
+
+pub fn unreadable(mut actions: Vec<FwdAction>, why: Error) -> (Vec<FwdAction>, Transition) {
+    actions.push(FwdAction::Send(format!("*** {why}\r").into_bytes()));
+    actions.push(FwdAction::Error(why));
+    (actions, Transition::Done(End::Disconnect))
+}
 
 /// How many messages a proposal batch holds: FBB sends at most five
 /// proposals before the block is closed.

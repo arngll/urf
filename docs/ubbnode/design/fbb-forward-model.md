@@ -171,9 +171,10 @@ The model leaves out:
   first six octets, and then the body from the offset on
   ([forward-session.md](../../messagesd/design/forward-session.md));
 - the body codecs;
-- a wrong `F>` checksum and a proposal line that does not parse.  The
-  partner's turn serves as the receipt first, and either error then ends
-  the session as a lost link does;
+- a wrong `F>` checksum, a proposal or an `FS` line that does not parse,
+  and a command out of turn.  Each ends the session as a lost link does.
+  The first two are in the partner's turn, which serves as the receipt
+  first;
 - DIDADIT, MBL and ABTP;
 - more than two BBSes, simultaneous sessions, call collisions and
   LinBPQ's TempBID `=`;

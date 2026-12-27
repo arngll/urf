@@ -350,19 +350,19 @@ exchange between two BBSes in TLA+.
   as LinBPQ's ends past `MaxFBBBlockSize`.  A message larger than that
   therefore goes alone.  Accepted bodies are encoded inline (FBB binary)
   or handed to `SendingDidadit` (DIDADIT).  The rest of the queue waits
-  here for our next turn.
+  here for our next turn.  An `FS` line that we cannot read, or a command
+  other than `FS`, ends the session (see "Input That Cannot Be Read").
 - `ReceivingProposals`: the partner's turn, in which it sends
-  `FA`/`FB`/`FC` lines and then `F>`, or else `FF` or `FQ`.  Its first
-  line is the receipt for the bodies we sent (`MarkForwarded`).  The
+  `FA`/`FB`/`FC` lines and then `F>`, or else `FF` or `FQ`.  The first of
+  these is the receipt for the bodies we sent (`MarkForwarded`).  The
   checksum in the `F>` trailer must cancel the byte sum of the proposal
   lines with their CRs (`proposal::Checksum`, LinBPQ's rule).  The sum
   is over the octets that the partner sent, so an `fbb::Line` keeps those
   as they came, and gives the fields' reader the same octets without the
-  space at either end.  If the sum does not cancel, we send `*** the proposal checksum does not match` and end
-  the session.  A line that does not have the fields of a proposal, or
-  has a size that is not a number, ends it too, after `*** the proposal
-  is malformed`, because we cannot tell what the partner meant by it.  A
-  line that has the fields but names a sender, an addressee, an `@BBS` or
+  space at either end.  A sum that does not cancel ends the session, and
+  so do a proposal without the fields of one, a size that is not a number
+  and an `FS` line, which is no answer to anything here.  A line that has
+  the fields but names a sender, an addressee, an `@BBS` or
   a BID that is not one is a proposal that we refuse.  The fields are
   octets, and one that is not ASCII is part of a name like any other
   ([octets](../../design/octets.md)).  The line of a refused proposal
@@ -433,6 +433,26 @@ proposals, and after its `FF`, as in LinBPQ (FBBRoutines.c,
 batch.  If not, we send `FF` after bodies and `FQ` after the partner's
 `FF`.  When the partner sends `FQ`, what is still queued waits for
 another session.
+
+### Input That Cannot Be Read
+
+One rule holds in every phase after the SIDs.  When the partner sends
+something that the phase cannot read, we no longer know what it takes the
+state of the session to be, so the session ends at once.  We do not wait
+for the partner to say it again, because it does not know that we could
+not read it, and both sides would then wait until the idle time.
+`session::unreadable` is the one place that does this.  It sends the
+partner a line that begins with `***` and gives the reason, reports the
+same error to the runner, and disconnects.  DIDADIT has a notice of its
+own, the ERR block, which its session sends in place of that line.
+
+`proposal::Command` tells the protocol's lines from the others by their
+first two characters, in either case.  A line that is none of the
+protocol's commands is text for a person, such as a prompt, a greeting or
+a comment that begins with `;`, and is passed over.
+
+A proposal that can be read and that we do not want is different.  The
+partner gets a `-` for that proposal alone, and the session goes on.
 
 ### Bodies
 

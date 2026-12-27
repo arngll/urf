@@ -26,7 +26,7 @@ use bstr::{BStr, BString, ByteSlice};
 use urf_mail::message;
 use urf_mail::message::Bid;
 use urf_mail::octets;
-use winnow::ascii::{digit0, multispace0};
+use winnow::ascii::{Caseless, digit0, multispace0};
 use winnow::combinator::{alt, opt, preceded, repeat, terminated};
 use winnow::error::ContextError;
 use winnow::prelude::*;
@@ -150,6 +150,30 @@ impl Disposition {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Command {
+    Proposal,
+    Trailer,
+    Answers,
+    Finished,
+    Quit,
+}
+
+impl Command {
+    pub(crate) fn of(line: &[u8]) -> Option<Self> {
+        let (code, rest) = line.split_at_checked(2)?;
+        let is_whole_word = rest.first().is_none_or(u8::is_ascii_whitespace);
+        match code.to_ascii_uppercase().as_slice() {
+            b"F>" => Some(Self::Trailer),
+            b"FS" => Some(Self::Answers),
+            b"FA" | b"FB" | b"FC" if is_whole_word => Some(Self::Proposal),
+            b"FF" if is_whole_word => Some(Self::Finished),
+            b"FQ" if is_whole_word => Some(Self::Quit),
+            _ => None,
+        }
+    }
+}
+
 /// Errors that can occur while parsing a proposal line.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ProposalError {
@@ -168,6 +192,8 @@ pub enum ProposalError {
     /// The `F>` trailer is not a hex byte.
     #[error("unreadable proposal checksum: {0:?}")]
     BadChecksum(BString),
+    #[error("cannot read the answers in {0:?}")]
+    Answers(BString),
     #[error(transparent)]
     Name(#[from] NotAName),
 }
@@ -232,11 +258,11 @@ pub fn parse_proposal_line(line: impl AsRef<[u8]>) -> Result<Proposal, ProposalE
         take_while::<_, &[u8], ContextError>(0.., |octet: u8| !octet.is_ascii_whitespace())
             .parse_next(&mut input)
             .unwrap_or_default();
-    match prefix {
+    match prefix.to_ascii_uppercase().as_slice() {
         b"FA" => message_proposal(Kind::Ascii, &mut input),
         b"FB" => message_proposal(Kind::Binary, &mut input),
         b"FC" => encapsulated_proposal(&mut input),
-        other => Err(ProposalError::InvalidFormat(other.into())),
+        _ => Err(ProposalError::InvalidFormat(prefix.into())),
     }
 }
 
@@ -347,7 +373,7 @@ pub fn parse_fs_line(line: impl AsRef<[u8]>) -> Option<Vec<Disposition>> {
 }
 
 fn fs_line(input: &mut &[u8]) -> ModalResult<Vec<Disposition>> {
-    preceded(("FS", multispace0), repeat(0.., terminated(disposition, multispace0)))
+    preceded((Caseless("FS"), multispace0), repeat(0.., terminated(disposition, multispace0)))
         .parse_next(input)
 }
 
