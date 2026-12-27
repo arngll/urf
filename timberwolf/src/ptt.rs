@@ -4,12 +4,19 @@
 //! receive and transmit.  Multiple backends support different hardware:
 //!
 //! - **NoOp**: no PTT control (receive-only or radio handles VOX).
-//! - **Serial**: assert RTS or DTR on a serial port via `serialport` crate.
+//! - **Serial**: assert RTS or DTR on a serial port via `rustix`.
 //! - **Gpio**: assert a GPIO pin via `embedded-hal` OutputPin trait.
 
+use std::os::fd::{IntoRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail, ensure};
+use libc::c_int;
+use rustix::fs::{FlockOperation, Mode, OFlags, flock};
+use rustix::ioctl::{Opcode, Setter, ioctl};
+use rustix::termios::{
+    ControlModes, OptionalActions, ioctl_tiocexcl, ioctl_tiocnxcl, tcgetattr, tcsetattr,
+};
 
 use crate::config::SerialLine;
 
@@ -33,35 +40,94 @@ impl Ptt for NoOpPtt {
     }
 }
 
-type OpenPort = Box<dyn FnMut(&Path) -> Result<Box<dyn Ptt>> + Send>;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PortSettings {
+    pub(crate) lowers_lines_on_close: bool,
+    pub(crate) ignores_modem_lines: bool,
+    pub(crate) hardware_flow_control: bool,
+}
 
-pub struct SerialPtt {
+const PTT_SETTINGS: PortSettings = PortSettings {
+    lowers_lines_on_close: true,
+    ignores_modem_lines: true,
+    hardware_flow_control: false,
+};
+
+pub(crate) trait SerialPort: Ptt {
+    fn claim(&mut self, settings: PortSettings) -> Result<()>;
+    fn settings(&mut self) -> Result<PortSettings>;
+    fn close(self: Box<Self>) -> Result<()>;
+}
+
+type OpenPort = Box<dyn FnMut(&Path) -> Result<Box<dyn SerialPort>> + Send>;
+
+enum Port {
+    Open(Box<dyn SerialPort>),
+    Closed,
+    StillKeyed(String),
+}
+
+impl Port {
+    fn closed(port: Box<dyn SerialPort>) -> Self {
+        match port.close() {
+            Ok(()) => Self::Closed,
+            Err(error) => {
+                Self::StillKeyed(format!("the serial port that keys PTT did not close: {error:#}"))
+            }
+        }
+    }
+}
+
+pub(crate) struct SerialPtt {
     channel_id: String,
     path: PathBuf,
     open: OpenPort,
-    port: Option<Box<dyn Ptt>>,
+    port: Port,
 }
 
 impl SerialPtt {
-    pub fn open(
+    pub(crate) fn open(
         channel_id: &str,
         path: &Path,
-        mut open: impl FnMut(&Path) -> Result<Box<dyn Ptt>> + Send + 'static,
+        open: impl FnMut(&Path) -> Result<Box<dyn SerialPort>> + Send + 'static,
     ) -> Result<Self> {
-        let mut port = open(path)?;
-        port.unkey()?;
-        Ok(Self {
+        let mut ptt = Self {
             channel_id: channel_id.to_owned(),
             path: path.to_owned(),
             open: Box::new(open),
-            port: Some(port),
-        })
+            port: Port::Closed,
+        };
+        ptt.port = Port::Open(ptt.open_unkeyed()?);
+        Ok(ptt)
+    }
+
+    fn open_unkeyed(&mut self) -> Result<Box<dyn SerialPort>> {
+        let mut port = (self.open)(&self.path)?;
+        let lowered = port.unkey();
+        let claimed = claim(port.as_mut());
+        match (lowered, claimed) {
+            (Ok(()), Ok(())) => Ok(port),
+            (Ok(()), Err(error)) => Err(error),
+            (Err(error), Ok(())) => {
+                self.port = Port::closed(port);
+                Err(error)
+            }
+            (Err(error), Err(_)) => {
+                self.port = Port::StillKeyed(format!(
+                    "the serial port that keys PTT was opened and could not be unkeyed: {error:#}"
+                ));
+                Err(error)
+            }
+        }
     }
 
     fn reopen_and_key(&mut self) -> Result<()> {
-        let mut port = (self.open)(&self.path)?;
-        port.key()?;
-        self.port = Some(port);
+        let mut port = self.open_unkeyed()?;
+        if let Err(error) = port.key() {
+            self.port = Port::closed(port);
+            return Err(error);
+        }
+        self.port = Port::Open(port);
         tracing::info!(
             channel = %self.channel_id,
             port = %self.path.display(),
@@ -71,7 +137,17 @@ impl SerialPtt {
     }
 
     fn close_failed(&mut self, error: &anyhow::Error) {
-        self.port = None;
+        if let Port::Open(port) = std::mem::replace(&mut self.port, Port::Closed) {
+            self.port = Port::closed(port);
+        }
+        if let Port::StillKeyed(reason) = &self.port {
+            tracing::error!(
+                channel = %self.channel_id,
+                port = %self.path.display(),
+                "the serial port that keys PTT has failed, and the radio may still be keyed: {error:#}; {reason}"
+            );
+            return;
+        }
         tracing::error!(
             channel = %self.channel_id,
             port = %self.path.display(),
@@ -80,57 +156,117 @@ impl SerialPtt {
     }
 }
 
+fn claim(port: &mut dyn SerialPort) -> Result<()> {
+    port.claim(PTT_SETTINGS)?;
+    let settings = port.settings()?;
+    ensure!(
+        settings == PTT_SETTINGS,
+        "the serial port did not take the settings that PTT needs: it has {settings:?}"
+    );
+    Ok(())
+}
+
 impl Ptt for SerialPtt {
     fn key(&mut self) -> Result<()> {
-        let Some(port) = &mut self.port else {
-            return self.reopen_and_key();
-        };
-        let keyed = port.key();
-        if let Err(error) = &keyed {
-            self.close_failed(error);
+        match &mut self.port {
+            Port::Open(port) => {
+                let keyed = port.key();
+                if let Err(error) = &keyed {
+                    self.close_failed(error);
+                }
+                keyed
+            }
+            Port::Closed => self.reopen_and_key(),
+            Port::StillKeyed(reason) => bail!("{reason}"),
         }
-        keyed
     }
 
     fn unkey(&mut self) -> Result<()> {
-        if let Some(port) = &mut self.port
+        if let Port::Open(port) = &mut self.port
             && let Err(error) = port.unkey()
         {
             self.close_failed(&error);
         }
-        Ok(())
+        match &self.port {
+            Port::Open(_) | Port::Closed => Ok(()),
+            Port::StillKeyed(reason) => bail!("{reason}"),
+        }
     }
 }
 
 /// Serial PTT: asserts RTS or DTR on a serial port to key the transmitter.
-pub struct SerialLinePtt {
-    port: Box<dyn serialport::SerialPort>,
+pub(crate) struct SerialLinePtt {
+    port: OwnedFd,
     line: SerialLine,
 }
 
 impl SerialLinePtt {
-    pub fn new(path: &Path, line: SerialLine) -> Result<Self> {
-        let port = serialport::new(path.to_string_lossy(), 9600)
-            .open()
+    pub(crate) fn new(path: &Path, line: SerialLine) -> Result<Self> {
+        let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let port = rustix::fs::open(path, flags, Mode::empty())
             .with_context(|| format!("opening serial port for PTT: {}", path.display()))?;
         Ok(Self { port, line })
     }
 
-    fn set(&mut self, asserted: bool) -> serialport::Result<()> {
+    fn line_bit(&self) -> c_int {
         match self.line {
-            SerialLine::Rts => self.port.write_request_to_send(asserted),
-            SerialLine::Dtr => self.port.write_data_terminal_ready(asserted),
+            SerialLine::Rts => libc::TIOCM_RTS,
+            SerialLine::Dtr => libc::TIOCM_DTR,
         }
+    }
+
+    fn raise(&self, lines: c_int) -> rustix::io::Result<()> {
+        // SAFETY: TIOCMBIS reads one C int through its pointer argument, and
+        // `Setter` passes a pointer to the C int it holds.
+        unsafe { ioctl(&self.port, Setter::<{ libc::TIOCMBIS as Opcode }, c_int>::new(lines)) }
+    }
+
+    fn lower(&self, lines: c_int) -> rustix::io::Result<()> {
+        // SAFETY: TIOCMBIC reads one C int through its pointer argument, and
+        // `Setter` passes a pointer to the C int it holds.
+        unsafe { ioctl(&self.port, Setter::<{ libc::TIOCMBIC as Opcode }, c_int>::new(lines)) }
     }
 }
 
 impl Ptt for SerialLinePtt {
     fn key(&mut self) -> Result<()> {
-        self.set(true).with_context(|| format!("{} assert failed", self.line))
+        self.raise(self.line_bit()).with_context(|| format!("{} assert failed", self.line))
     }
 
     fn unkey(&mut self) -> Result<()> {
-        self.set(false).with_context(|| format!("{} deassert failed", self.line))
+        self.lower(self.line_bit()).with_context(|| format!("{} deassert failed", self.line))
+    }
+}
+
+impl SerialPort for SerialLinePtt {
+    fn claim(&mut self, settings: PortSettings) -> Result<()> {
+        ioctl_tiocexcl(&self.port).context("taking exclusive use of the serial port")?;
+        flock(&self.port, FlockOperation::NonBlockingLockExclusive)
+            .context("locking the serial port")?;
+        let mut termios = tcgetattr(&self.port).context("reading the serial port's settings")?;
+        termios.make_raw();
+        termios.control_modes.set(ControlModes::HUPCL, settings.lowers_lines_on_close);
+        termios.control_modes.set(ControlModes::CLOCAL, settings.ignores_modem_lines);
+        termios.control_modes.set(ControlModes::CRTSCTS, settings.hardware_flow_control);
+        tcsetattr(&self.port, OptionalActions::Now, &termios)
+            .context("changing the serial port's settings")
+    }
+
+    fn settings(&mut self) -> Result<PortSettings> {
+        let termios = tcgetattr(&self.port).context("reading the serial port's settings back")?;
+        Ok(PortSettings {
+            lowers_lines_on_close: termios.control_modes.contains(ControlModes::HUPCL),
+            ignores_modem_lines: termios.control_modes.contains(ControlModes::CLOCAL),
+            hardware_flow_control: termios.control_modes.contains(ControlModes::CRTSCTS),
+        })
+    }
+
+    fn close(self: Box<Self>) -> Result<()> {
+        let _ = ioctl_tiocnxcl(&self.port);
+        let port = self.port.into_raw_fd();
+        // SAFETY: `into_raw_fd` gave up the only ownership of the descriptor,
+        // which is open, and nothing uses it after this call.
+        unsafe { rustix::io::try_close(port) }.context("closing the serial port")
     }
 }
 

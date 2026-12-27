@@ -151,7 +151,7 @@ fn ptt_for(ch: &config::ChannelConfig) -> Result<Box<dyn ptt::Ptt>> {
         config::PttConfig::NoOp => Box::new(ptt::NoOpPtt),
         config::PttConfig::Serial { line, path } => {
             let line = *line;
-            let open = move |path: &Path| -> Result<Box<dyn ptt::Ptt>> {
+            let open = move |path: &Path| -> Result<Box<dyn ptt::SerialPort>> {
                 Ok(Box::new(ptt::SerialLinePtt::new(path, line)?))
             };
             Box::new(

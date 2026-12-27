@@ -190,9 +190,9 @@ Assumptions:
   The mute has a flag of its own, separate from the reported PTT flag.
   The TX thread sets the mute flag before the radio keys, and clears it
   only once the radio has unkeyed.  A radio that fails to unkey
-  therefore stays muted, and one that fails to key does not.  (A serial
-  port that fails is closed, which unkeys the radio; see "When the serial
-  port that keys PTT fails" below.)  The
+  therefore stays muted, and one that fails to key and is then unkeyed does
+  not.  (A serial port that fails is closed, which unkeys the radio; see
+  "When the serial port that keys PTT fails" below.)  The
   reported PTT flag works the other way round: it is set once the radio
   has keyed, and cleared before it unkeys.  If the mute used that flag,
   carrier detect would not be muted in the time between key-up and the
@@ -391,8 +391,29 @@ If the port goes while the radio is keyed, RTS and DTR go with it, and the
 radio unkeys.  timberwolf finds out when it unkeys.  If the device is
 still there and only the call failed, closing the port lowers both lines,
 because Linux does so on the last close of a serial port whose HUPCL flag
-is set, as it is by default.  Unkeying a port that failed therefore counts
-as having unkeyed: PTT is reported off, and carrier detect listens again.
+is set (termios(3)).  timberwolf does not take that flag for granted.  It
+sets it when it opens the port, reads the settings back, and refuses the port
+if the flag is not there.  It also takes exclusive use of the port, because the
+lines are lowered only at the last close and a second program could hold the
+port open; only a program with the privilege CAP_SYS_ADMIN can still open it.
+Hardware flow control is turned off, since under it the driver would raise and
+lower RTS by itself.
+
+A line that could not be lowered therefore counts as keyed until its port has
+closed.  Once it has, the radio counts as unkeyed: PTT is reported off, and
+carrier detect listens again.  If closing the port reports an error, or a port
+that was just opened can neither be unkeyed nor given its settings, `SerialPtt`
+returns the failure from every later attempt to key or unkey.  PTT then stays
+reported on and carrier detect stays muted, and the key timer ends timberwolf.
+When stationd starts timberwolf again, it opens the port and lowers the line,
+and does not run if it cannot.
+
+The kernel closes the port of a process that is killed, so with HUPCL set a
+timberwolf that is killed while it transmits leaves the radio unkeyed.  What
+no program can see is whether the device obeyed the close.  An adapter that
+no longer answers but stays plugged in may ignore that too, and Linux does not
+report it.  The radio's time-out timer covers this case.
+
 The frame that was being sent is still reported as accepted if its audio
 played to the end, because timberwolf cannot tell when during the
 transmission the port went.

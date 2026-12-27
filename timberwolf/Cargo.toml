@@ -11,7 +11,6 @@ twmodem = { path = "modem" }
 twl2 = { path = "l2" }
 modem-api.workspace = true
 
-serialport = "4"
 linux-embedded-hal = "0.5"
 embedded-hal = "1"
 crossbeam-channel = "0.5"
@@ -31,6 +30,8 @@ fastrand.workspace = true
 futures.workspace = true
 bytes.workspace = true
 kdl.workspace = true
+libc.workspace = true
+rustix = { workspace = true, features = ["try_close"] }
 
 [dev-dependencies]
 proptest.workspace = true
