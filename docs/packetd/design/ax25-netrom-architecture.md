@@ -2544,7 +2544,11 @@ is the way there, INP3's word before NET/ROM's, and `route` uses it.
 our transport time added, within `Inp3Params` (max hops, max time),
 a negative RIP taking every unlocked route through `from` away, the
 NET/ROM one included, since it is the neighbor's own word that it
-cannot reach the node; `rifs_for(to, telling,
+cannot reach the node.  A RIP past our limits takes away the INP3 route
+it would have replaced, because the specification has a node treat a time
+or a hop count over its limit as unreachable, and an INP3 route does not
+age.  The NET/ROM route through `from` stays, since the neighbor can
+still reach the node.  `rifs_for(to, telling,
 paclen)` is what to tell a neighbor, `Everything` (our node and
 applications at hops 1 and time 1, then every best route) for a new
 interlink and the periodic refresh, `New`, `Negative` and `Positive`

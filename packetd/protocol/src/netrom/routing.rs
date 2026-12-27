@@ -458,6 +458,19 @@ pub struct Inp3Params {
     pub positive_percent: u16,
 }
 
+impl Inp3Params {
+    fn limited(&self, metric: Metric) -> Metric {
+        match metric {
+            Metric::Reachable { time, hops }
+                if hops.get() <= self.max_hops && time.duration() <= self.max_time =>
+            {
+                metric
+            }
+            Metric::Reachable { .. } | Metric::Unreachable => Metric::Unreachable,
+        }
+    }
+}
+
 impl Default for Inp3Params {
     fn default() -> Self {
         Self {
@@ -1006,20 +1019,16 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             if self.is_our_own(rip.node) {
                 continue;
             }
-            if rip.metric == Metric::Unreachable {
+            let metric = inp3.limited(rip.metric.plus(peer.transport));
+            let Metric::Reachable { hops, .. } = metric else {
                 if let Some(d) = self.destinations.get_mut(&rip.node) {
                     d.lose_inp3(from);
-                    d.withdraw(from);
+                    if rip.metric == Metric::Unreachable {
+                        d.withdraw(from);
+                    }
                 }
                 continue;
-            }
-            let metric = rip.metric.plus(peer.transport);
-            let Metric::Reachable { time, hops } = metric else {
-                continue;
             };
-            if hops.get() > inp3.max_hops || time.duration() > inp3.max_time {
-                continue;
-            }
             let known = self.destinations.contains_key(&rip.node);
             let Some(d) = self.make_destination(rip.node) else {
                 continue;
