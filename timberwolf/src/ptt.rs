@@ -15,7 +15,7 @@ use libc::c_int;
 use rustix::fs::{FlockOperation, Mode, OFlags, flock};
 use rustix::ioctl::{Opcode, Setter, ioctl};
 use rustix::termios::{
-    ControlModes, OptionalActions, ioctl_tiocexcl, ioctl_tiocnxcl, tcgetattr, tcsetattr,
+    ControlModes, OptionalActions, ioctl_tiocexcl, ioctl_tiocnxcl, speed, tcgetattr, tcsetattr,
 };
 
 use crate::config::SerialLine;
@@ -42,18 +42,25 @@ impl Ptt for NoOpPtt {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PortSettings {
+    pub(crate) input_baud: u32,
+    pub(crate) output_baud: u32,
     pub(crate) lowers_lines_on_close: bool,
     pub(crate) ignores_modem_lines: bool,
     pub(crate) hardware_flow_control: bool,
 }
 
+const BAUD_THAT_KEEPS_LINES_DOWN_AT_NEXT_OPEN: u32 = speed::B0;
+
 const PTT_SETTINGS: PortSettings = PortSettings {
+    input_baud: BAUD_THAT_KEEPS_LINES_DOWN_AT_NEXT_OPEN,
+    output_baud: BAUD_THAT_KEEPS_LINES_DOWN_AT_NEXT_OPEN,
     lowers_lines_on_close: true,
     ignores_modem_lines: true,
     hardware_flow_control: false,
 };
 
 pub(crate) trait SerialPort: Ptt {
+    fn clear_lines(&mut self) -> Result<()>;
     fn claim(&mut self, settings: PortSettings) -> Result<()>;
     fn settings(&mut self) -> Result<PortSettings>;
     fn close(self: Box<Self>) -> Result<()>;
@@ -103,9 +110,9 @@ impl SerialPtt {
 
     fn open_unkeyed(&mut self) -> Result<Box<dyn SerialPort>> {
         let mut port = (self.open)(&self.path)?;
-        let lowered = port.unkey();
+        let cleared = port.clear_lines();
         let claimed = claim(port.as_mut());
-        match (lowered, claimed) {
+        match (cleared, claimed) {
             (Ok(()), Ok(())) => Ok(port),
             (Ok(()), Err(error)) => Err(error),
             (Err(error), Ok(())) => {
@@ -239,12 +246,20 @@ impl Ptt for SerialLinePtt {
 }
 
 impl SerialPort for SerialLinePtt {
+    fn clear_lines(&mut self) -> Result<()> {
+        self.lower(libc::TIOCM_RTS | libc::TIOCM_DTR).context("clearing RTS and DTR")
+    }
+
     fn claim(&mut self, settings: PortSettings) -> Result<()> {
         ioctl_tiocexcl(&self.port).context("taking exclusive use of the serial port")?;
         flock(&self.port, FlockOperation::NonBlockingLockExclusive)
             .context("locking the serial port")?;
         let mut termios = tcgetattr(&self.port).context("reading the serial port's settings")?;
         termios.make_raw();
+        termios
+            .set_input_speed(settings.input_baud)
+            .and_then(|()| termios.set_output_speed(settings.output_baud))
+            .context("setting the serial port's baud rate")?;
         termios.control_modes.set(ControlModes::HUPCL, settings.lowers_lines_on_close);
         termios.control_modes.set(ControlModes::CLOCAL, settings.ignores_modem_lines);
         termios.control_modes.set(ControlModes::CRTSCTS, settings.hardware_flow_control);
@@ -255,6 +270,8 @@ impl SerialPort for SerialLinePtt {
     fn settings(&mut self) -> Result<PortSettings> {
         let termios = tcgetattr(&self.port).context("reading the serial port's settings back")?;
         Ok(PortSettings {
+            input_baud: termios.input_speed(),
+            output_baud: termios.output_speed(),
             lowers_lines_on_close: termios.control_modes.contains(ControlModes::HUPCL),
             ignores_modem_lines: termios.control_modes.contains(ControlModes::CLOCAL),
             hardware_flow_control: termios.control_modes.contains(ControlModes::CRTSCTS),

@@ -350,16 +350,76 @@ applies to it.
 
 ## When the serial port that keys PTT is opened
 
-Linux raises RTS and DTR when a serial port is opened, so an interface
-whose PTT is one of those lines keys the radio as soon as timberwolf opens
-the port.  `SerialPtt` therefore lowers the line that keys PTT right after
-it opens the port at start-up, and timberwolf does not start if that
-fails.  The radio is keyed for the moment between the two calls, which
-timberwolf cannot avoid.  The other of the two lines stays as Linux set
-it: timberwolf drives only the line the channel's `ptt` names.
+Linux raises RTS and DTR when a serial port is opened, so an interface whose
+PTT is one of those lines keys the radio as soon as timberwolf opens the port.
+No setting of the open call prevents this.  timberwolf does two things about
+it, and neither depends on the other.
 
-A port opened again after a failure is opened when a transmission is about
-to key, so the line is wanted raised and is set at once.
+The first call after the open clears both lines, before the port is locked or
+any setting is read.  This limits the pulse to the time between two system
+calls.  timberwolf does it each time it opens the port, whatever state the port
+was in.
+
+The port is then set to a baud rate of 0.  Linux raises the lines at an open
+only if the baud rate is not 0, and a USB serial port keeps its settings across
+closes for as long as the device exists.  A port that timberwolf has used once
+therefore opens with its lines down, whether timberwolf opens it again after a
+serial failure or is started again.  PTT sends no data, so the port needs no
+other rate, and RTS and DTR can be set at any rate.  timberwolf never sets
+another rate on this port, because some drivers raise both lines when the rate
+changes from 0.  It reads the settings back and refuses the port if the rate
+is not 0 in both directions.
+
+One pulse remains: the first open after the adapter has been plugged in, or
+after the machine has booted, happens before the port is at 0.  Another program
+that uses the port and sets a rate brings the pulse back for the next open.
+timberwolf opens the port once each time it runs, and again only after a serial
+failure.
+
+The operator should check two things on the radio before trusting an interface,
+by watching the transmit indicator or listening on a second receiver, with a
+dummy load on the antenna connector:
+
+* That the adapter drives RTS (or DTR, if that is the line that keys) while its
+  port is at a baud rate of 0.  The radio must key when timberwolf sends a frame
+  and unkey when the frame ends.
+* What the radio does when timberwolf starts for the first time after the
+  adapter was plugged in, and what it does when timberwolf is started again.
+  The first start may show a short pulse.  The second should show nothing.
+
+The other of the two lines stays low, since timberwolf drives only the line that
+the channel's `ptt` names.  An interface that takes its power from the other
+line does not work with timberwolf.
+
+If the lines cannot be cleared, or the port does not take its settings,
+timberwolf does not start.  A port that is opened again after a failure is
+opened when a transmission is about to key.  It goes through the same steps,
+and its line is raised only after them.
+
+### Other systems
+
+timberwolf is built for Linux.  Other systems differ in what they do when a
+serial port is opened:
+
+| System | At open | A way to keep the lines down |
+|--------|---------|------------------------------|
+| Linux | Raises RTS and DTR unless the baud rate is 0.  A USB serial port keeps its settings across closes. | Leave the port at a baud rate of 0. |
+| FreeBSD | Takes its settings from the port's initial-state device, such as `/dev/cuaU0.init`, at the first open, and raises RTS and DTR unless they contain `CNO_RTSDTR`. | `stty -f /dev/cuaU0.init -rtsdtr`, which prevents the pulse at the first open too. |
+| DragonFly | Raises RTS and DTR. | None. |
+| NetBSD, OpenBSD | The USB serial driver sets the default settings and raises DTR, and RTS with it (on OpenBSD, if hardware flow control is off). | None. |
+| illumos | The USB serial driver sets the default settings and raises RTS and DTR. | None for USB ports.  The driver for onboard ports, asy, has the property `rts-dtr-off`. |
+
+Clearing the lines in the first call after the open works on every one of these
+systems, and so does keying, because the calls that set RTS and DTR work at any
+baud rate.  The rate of 0 is a step for Linux only.  All of the others return
+the port to its default settings at each first open, and the CP210x drivers of
+FreeBSD, OpenBSD and DragonFly refuse a rate of 0.  In the code that step is the
+constant `BAUD_THAT_KEEPS_LINES_DOWN_AT_NEXT_OPEN`, which a port of timberwolf
+to another system would replace.  On a system that has no way to keep the lines
+down, the protections that remain are those of the first open on Linux (the
+lines are cleared by the first call after the open, and the port is opened once
+each time timberwolf runs) and an interface wired to key only when RTS is
+raised and DTR is not.
 
 ## When the serial port that keys PTT fails
 
