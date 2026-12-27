@@ -4848,6 +4848,27 @@ host as a KISS TNC's TCP port does, JNOS2's `winrpr` interface being one:
 each frame is a KISS data frame for TNC port 0, with no trailer, and a
 KISS command or a frame for another port is dropped (ukza-831.97).
 
+A route has one TCP connection at a time.  When the peer of a `tcp listen`
+or `kiss listen` route connects again, the new connection takes the place
+of the old one, which axinetd closes.  A peer that lost power, or whose
+NAT device forgot the connection, is therefore served as soon as it is
+back, although nothing told axinetd that the old connection had ended.
+Each connection has its own queue of frames to write.  The frames that
+were still in the queue of the old one are lost with it, as frames on the
+air are, and a frame that is accepted after the change goes to the new
+one.
+
+A peer may also vanish and not come back.  TCP on its own notices only
+when it has something to send, and then takes many minutes, so
+axinetd sets two limits on every connection that it makes or accepts
+(`PEER_LIMITS`, which `urf::tcp::end_if_gone_or_unread` applies).
+Keepalive asks the peer's host whether it is there when nothing has come
+from it for 30 seconds, and every 15 seconds after that.  The TCP user
+timeout ends the connection when the host has answered nothing for 90
+seconds, or has left what was sent to it unread for as long.  axinetd then
+connects again, or waits for the peer to, and refuses frames for the peer
+until there is a connection.
+
 That shared wire form is what lets `interop/tests/linbpq/packetd.rs` put
 packetd against LinBPQ itself, the switch these protocols came from:
 packetd's `axinetd` talks to LinBPQ's BPQAXIP port over loopback, so

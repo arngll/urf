@@ -358,7 +358,8 @@ silent.  If none answers, the kernel ends the connection about fifteen
 minutes after it last heard from that host.  `webd`
 ([webd](../../webd/design/webd.md)) is not a handler, but it treats the
 connections that stationd passes it in the same way.  Both call
-`internet_utils::serve::end_if_gone_or_unread`.
+`urf::tcp::end_if_gone_or_unread` with the times in
+`internet_utils::serve::CLIENT_LIMITS`.
 
 The wait is `urf::silence::unless_silent`, which `Lines` applies to each
 line it reads.  `telnet` and `ssh` give a caller five minutes to log in,
@@ -371,8 +372,8 @@ TCP then holds back what the handler writes, and because the client's host
 still answers the probes, keepalive does not end the connection.  A
 handler would wait to write its next line for as long as the client liked.
 
-`internet_utils::serve::end_if_unread` sets the time that TCP allows for
-this, which is 15 minutes (the `TCP_USER_TIMEOUT` option of Linux).  When
+`urf::tcp::end_if_unread` sets the time that TCP allows for this, which
+for a client is 15 minutes (the `TCP_USER_TIMEOUT` option of Linux).  When
 the client's host has accepted nothing for that long, although there is
 something to send, the kernel ends the connection and the handler's write
 fails.  A client that reads slowly is kept, because the time starts again

@@ -26,6 +26,7 @@ use internet_utils::tls::{self, HandshakeError, NoStationCertificate, TlsError, 
 use internet_utils::web::{NotAScheme, Scheme};
 use urf::handover::Record;
 use urf::service::passing::Passed;
+use urf::tcp::end_if_gone_or_unread;
 use urf_config::Config;
 
 use in_flight::{InFlight, Limits};
@@ -302,7 +303,7 @@ fn taken(record: Record) -> Result<(TcpStream, Arrived), Refused> {
     stream.set_nonblocking(true)?;
     let stream = TcpStream::from_std(stream)?;
     let (local, remote) = (stream.local_addr()?, stream.peer_addr()?);
-    serve::end_if_gone_or_unread(&stream)?;
+    end_if_gone_or_unread(&stream, serve::CLIENT_LIMITS)?;
     Ok((stream, Arrived { local, remote, secure }))
 }
 

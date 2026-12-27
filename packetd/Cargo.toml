@@ -24,7 +24,7 @@ tokio = { workspace = true, features = ["full"] }
 crossbeam-channel = "0.5"
 kdl.workspace = true
 tracing.workspace = true
-urf = { path = "../urf", default-features = false, features = ["telemetry", "dial", "listen", "packet-api", "port-file", "retry", "kdl", "circuit"] }
+urf = { path = "../urf", default-features = false, features = ["telemetry", "dial", "listen", "packet-api", "port-file", "retry", "kdl", "circuit", "tcp"] }
 anyhow.workspace = true
 clap = { workspace = true, features = ["derive"] }
 bytes.workspace = true

@@ -20,6 +20,7 @@ use crate::tls::{self, HandshakeError, TlsError, TlsState};
 use urf::shutdown::Signals;
 use urf::station;
 use urf::stationd::variables::{CONFIG, PROTOCOL, STANZA, STATION};
+use urf::tcp::end_if_gone_or_unread;
 use urf::telemetry::{TelemetryConfig, TelemetryError, TelemetryGuard};
 use urf_config::services::TlsConfig;
 
@@ -309,7 +310,7 @@ fn inherited_connection() -> std::io::Result<TcpStream> {
     rustix::stdio::dup2_stdout(&nowhere)?;
     let stream = std::net::TcpStream::from(connection);
     stream.local_addr()?;
-    serve::end_if_gone_or_unread(&stream)?;
+    end_if_gone_or_unread(&stream, serve::CLIENT_LIMITS)?;
     stream.set_nonblocking(true)?;
     TcpStream::from_std(stream)
 }

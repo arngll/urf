@@ -1,11 +1,33 @@
 // SPDX-License-Identifier: ISC
 
+use std::io;
+use std::os::fd::AsFd;
+use std::time::Duration;
+
+use rustix::net::sockopt;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub probe_after: Duration,
+    pub probe_every: Duration,
+    pub most_unread: Duration,
+}
+
+pub fn end_if_gone_or_unread(connection: impl AsFd, limits: Limits) -> io::Result<()> {
+    sockopt::set_socket_keepalive(&connection, true)?;
+    sockopt::set_tcp_keepidle(&connection, limits.probe_after)?;
+    sockopt::set_tcp_keepintvl(&connection, limits.probe_every)?;
+    end_if_unread(connection, limits.most_unread)
+}
+
+pub fn end_if_unread(socket: impl AsFd, most_unread: Duration) -> io::Result<()> {
+    let millis = u32::try_from(most_unread.as_millis()).map_err(io::Error::other)?;
+    Ok(sockopt::set_tcp_user_timeout(socket, millis)?)
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::{TcpListener, TcpStream};
-    use std::time::Duration;
-
-    use rustix::net::sockopt;
 
     use super::*;
 

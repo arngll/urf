@@ -46,13 +46,13 @@ use std::fmt::Display;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use clap::Parser;
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpStream, UdpSocket};
+use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -71,8 +71,9 @@ use packetd::modems::{
 use urf::listen;
 use urf::port_file::Listeners;
 use urf::retry::Backoff;
+use urf::tcp::{Limits, end_if_gone_or_unread};
 
-use callers::{Expected, WAITING_CONNECTIONS, accept};
+use callers::{Expected, accept};
 use config::{Bind, Config, DEFAULT_MTU, Reach, Remote, Socket};
 use modem::modem_server::{Modem, ModemServer};
 use peer::{NameLookup, SystemResolver};
@@ -114,6 +115,12 @@ const DATA: u8 = 0x00;
 const RECONNECT: Duration = Duration::from_secs(5);
 
 const FIRST_RECONNECT: Duration = Duration::from_millis(100);
+
+const PEER_LIMITS: Limits = Limits {
+    probe_after: Duration::from_secs(30),
+    probe_every: Duration::from_secs(15),
+    most_unread: Duration::from_secs(90),
+};
 
 /// What a frame is on the wire to a peer, before any escaping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -312,10 +319,9 @@ enum Peer {
         address: watch::Receiver<Option<SocketAddr>>,
     },
     /// The stream task writes what is put here while it holds a
-    /// connection, which `connected` says.
+    /// connection.  The outbox is closed while it holds none.
     Tcp {
-        outbox: mpsc::Sender<Vec<u8>>,
-        connected: Arc<AtomicBool>,
+        outbox: watch::Receiver<mpsc::Sender<Vec<u8>>>,
         framing: Framing,
     },
 }
@@ -338,22 +344,15 @@ impl Peer {
                 (Connecting::To { peer: peer.clone(), names }, Framing::Trailer)
             }
             Remote::TcpListen { socket, framing, caller } => {
-                let (connections, waiting) = mpsc::channel(WAITING_CONNECTIONS);
+                let (connections, waiting) = mpsc::channel(1);
                 opening.expected[*socket].push(Expected { caller: caller.clone(), connections });
                 (Connecting::From(waiting), *framing)
             }
         };
-        let (outbox, pending) = mpsc::channel(CHANNEL_DEPTH);
-        let connected = Arc::new(AtomicBool::new(false));
-        tokio::spawn(stream(
-            connecting,
-            framing,
-            pending,
-            Arc::clone(&connected),
-            Arc::clone(reception),
-            index,
-        ));
-        Self::Tcp { outbox, connected, framing }
+        let (closed, _) = mpsc::channel(1);
+        let (current, outbox) = watch::channel(closed);
+        tokio::spawn(stream(connecting, framing, current, Arc::clone(reception), index));
+        Self::Tcp { outbox, framing }
     }
 
     fn udp_address(&self) -> Option<SocketAddr> {
@@ -493,12 +492,21 @@ impl Connecting {
         match self {
             Self::To { peer, names } => {
                 let addrs = peer.resolve(&**names).await?;
-                TcpStream::connect(&addrs[..]).await
+                let stream = TcpStream::connect(&addrs[..]).await?;
+                end_if_gone_or_unread(&stream, PEER_LIMITS)?;
+                Ok(stream)
             }
             Self::From(connections) => connections
                 .recv()
                 .await
                 .ok_or_else(|| std::io::Error::other("the socket accepts no more connections")),
+        }
+    }
+
+    async fn newer(&mut self) -> Option<TcpStream> {
+        match self {
+            Self::To { .. } => None,
+            Self::From(connections) => connections.recv().await,
         }
     }
 }
@@ -597,14 +605,12 @@ impl Axinetd {
                 let address = (*address.borrow()).ok_or("the peer's address is not known")?;
                 self.send_udp(*socket, address, frame).await
             }
-            Peer::Tcp { outbox, connected, framing } => {
+            Peer::Tcp { outbox, framing } => {
                 let framed = self.framed(*framing, frame)?;
-                if !connected.load(Ordering::SeqCst) {
-                    return Err("the TCP peer is not connected".into());
-                }
-                outbox
-                    .try_send(fended(&framed))
-                    .map_err(|_| "the TCP peer is not keeping up".to_owned())
+                outbox.borrow().try_send(fended(&framed)).map_err(|e| match e {
+                    TrySendError::Closed(_) => "the TCP peer is not connected".to_owned(),
+                    TrySendError::Full(_) => "the TCP peer is not keeping up".to_owned(),
+                })
             }
         }
     }
@@ -642,21 +648,18 @@ impl Axinetd {
 }
 
 /// A TCP channel's connection, made or taken again whenever it is
-/// lost, for as long as the channel lives.  What was put in the outbox
-/// while there was none is dropped when one is made: those frames were
-/// refused, and anything left was for a connection that has gone.
+/// lost, for as long as the channel lives.
 async fn stream(
     mut connecting: Connecting,
     framing: Framing,
-    mut outbox: mpsc::Receiver<Vec<u8>>,
-    connected: Arc<AtomicBool>,
+    current: watch::Sender<mpsc::Sender<Vec<u8>>>,
     reception: Arc<Reception>,
     peer: usize,
 ) {
     let name = &reception.channel;
     let mut backoff = Backoff::spread(FIRST_RECONNECT, RECONNECT);
     loop {
-        let stream = match connecting.next().await {
+        let mut stream = match connecting.next().await {
             Ok(stream) => stream,
             Err(e) => {
                 tracing::debug!(channel = %name, error = %e, "no connection yet");
@@ -665,33 +668,52 @@ async fn stream(
             }
         };
         backoff.reset();
-        while outbox.try_recv().is_ok() {}
-        tracing::info!(channel = %name, "connected");
-        connected.store(true, Ordering::SeqCst);
-        let (reader, mut writer) = stream.into_split();
-        let mut frames = FramedRead::new(reader, delimited(framing));
         loop {
+            let (outbox, pending) = mpsc::channel(CHANNEL_DEPTH);
+            if current.send(outbox).is_err() {
+                return;
+            }
+            tracing::info!(channel = %name, "connected");
             tokio::select! {
-                frame = frames.next() => match frame {
-                    Some(Ok(frame)) => reception.heard(&frame, peer),
-                    Some(Err(e)) => {
-                        tracing::info!(channel = %name, error = %e, "cannot read the stream");
-                        break;
-                    }
-                    None => break,
-                },
-                out = outbox.recv() => match out {
-                    Some(bytes) => {
-                        if writer.write_all(&bytes).await.is_err() {
-                            break;
-                        }
-                    }
-                    None => return,
-                },
+                Some(newer) = connecting.newer() => {
+                    tracing::info!(channel = %name, "a newer connection replaces this one");
+                    stream = newer;
+                }
+                () = serve(stream, framing, pending, &reception, peer) => break,
+                () = current.closed() => return,
             }
         }
-        connected.store(false, Ordering::SeqCst);
         tracing::info!(channel = %name, "connection lost");
+    }
+}
+
+async fn serve(
+    stream: TcpStream,
+    framing: Framing,
+    mut pending: mpsc::Receiver<Vec<u8>>,
+    reception: &Reception,
+    peer: usize,
+) {
+    let name = &reception.channel;
+    let (reader, mut writer) = stream.into_split();
+    let mut frames = FramedRead::new(reader, delimited(framing));
+    loop {
+        tokio::select! {
+            frame = frames.next() => match frame {
+                Some(Ok(frame)) => reception.heard(&frame, peer),
+                Some(Err(e)) => {
+                    tracing::info!(channel = %name, error = %e, "cannot read the stream");
+                    return;
+                }
+                None => return,
+            },
+            Some(bytes) = pending.recv() => {
+                if let Err(e) = writer.write_all(&bytes).await {
+                    tracing::info!(channel = %name, error = %e, "cannot write to the stream");
+                    return;
+                }
+            }
+        }
     }
 }
 

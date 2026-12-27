@@ -6,11 +6,11 @@ use std::time::Duration;
 
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
+use urf::tcp::end_if_gone_or_unread;
 
+use super::PEER_LIMITS;
 use super::config::Caller;
 use super::peer::{Host, NameLookup};
-
-pub(crate) const WAITING_CONNECTIONS: usize = 16;
 
 const ACCEPT_AGAIN: Duration = Duration::from_secs(1);
 
@@ -37,8 +37,12 @@ pub(crate) async fn accept(
             tracing::debug!(%from, "a connection from nobody peered");
             continue;
         };
-        if one.connections.try_send(stream).is_err() {
-            tracing::debug!(%from, "too many connections of this peer are waiting");
+        if let Err(e) = end_if_gone_or_unread(&stream, PEER_LIMITS) {
+            tracing::warn!(%from, error = %e, "cannot set the limits of a connection");
+            continue;
+        }
+        if one.connections.send(stream).await.is_err() {
+            tracing::debug!(%from, "the channel of this peer has ended");
         }
     }
 }

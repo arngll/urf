@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
-use std::os::fd::AsFd;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,6 +22,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::tls;
 use urf::silence::{Silent, unless_silent};
+use urf::tcp::Limits;
 
 /// Maximum concurrent connections in one [`Places`].
 ///
@@ -203,19 +203,13 @@ pub async fn accept(
     }
 }
 
-const PROBED_AFTER: Duration = Duration::from_secs(300);
 pub const MOST_UNREAD: Duration = Duration::from_secs(15 * 60);
-const MOST_UNREAD_MILLIS: u32 = MOST_UNREAD.as_millis() as u32;
 
-pub fn end_if_gone_or_unread(connection: impl AsFd) -> std::io::Result<()> {
-    rustix::net::sockopt::set_socket_keepalive(&connection, true)?;
-    rustix::net::sockopt::set_tcp_keepidle(&connection, PROBED_AFTER)?;
-    end_if_unread(connection)
-}
-
-pub fn end_if_unread(socket: impl AsFd) -> std::io::Result<()> {
-    Ok(rustix::net::sockopt::set_tcp_user_timeout(socket, MOST_UNREAD_MILLIS)?)
-}
+pub const CLIENT_LIMITS: Limits = Limits {
+    probe_after: Duration::from_secs(300),
+    probe_every: Duration::from_secs(75),
+    most_unread: MOST_UNREAD,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

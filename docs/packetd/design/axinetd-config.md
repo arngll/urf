@@ -164,6 +164,9 @@ axinetd then knows the address as it knows a configured one: it learns
 the stations there, as the next section says, and sends them their
 frames and the channel's broadcasts.  The same host on a `tcp listen` or `kiss listen` route
 accepts a connection from anywhere.  A socket may have one such route.
+It has one connection at a time, as every TCP route does, and the newest
+takes the place of the one before it, whichever host each is from.  Hosts
+that are to be connected at the same time need a route each.
 
 A stranger is forgotten after an hour in which nothing arrived from its
 address, and axinetd keeps at most 64 of them for a socket, forgetting
