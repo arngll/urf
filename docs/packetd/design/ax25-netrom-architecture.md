@@ -3005,9 +3005,10 @@ descriptive specification); R10 and R12 of linux-ax25-errata.md say how
 its reset differs from this one.  An N(R) that acknowledges nothing we
 sent resets the call too.  A reset either way
 zeroes the numbers and, as X.25 4.4.3 has it, discards what was sent
-and not acknowledged, with the rest of a message whose piece it
-discarded (`Call::discard`); nothing is sent again, and the session,
-told of the reset, knows that what was in flight may be lost.  On a
+and not acknowledged, with the rest of a message partly sent, whether
+or not the pieces sent were acknowledged (`Call::discard`); nothing is
+sent again, and the session, told of the reset, knows that what was in
+flight may be lost.  On a
 call with the `resend-after-reset` option
 (`Workarounds::RESEND_AFTER_RESET`, linux-ax25-errata.md R12) a reset sends
 what was unacknowledged again from zero, as Linux's

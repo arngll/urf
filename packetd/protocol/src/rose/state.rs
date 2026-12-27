@@ -198,10 +198,12 @@ pub enum Closed {
 struct Piece {
     data: Bytes,
     qualified: bool,
+    first: bool,
     more: bool,
 }
 
 fn pieces(mut data: Bytes, qualified: bool, paclen: NonZeroUsize) -> impl Iterator<Item = Piece> {
+    let mut first = true;
     let mut last = false;
     std::iter::from_fn(move || {
         if last {
@@ -209,7 +211,7 @@ fn pieces(mut data: Bytes, qualified: bool, paclen: NonZeroUsize) -> impl Iterat
         }
         last = data.len() <= paclen.get();
         let data = data.split_to(data.len().min(paclen.get()));
-        Some(Piece { data, qualified, more: !last })
+        Some(Piece { data, qualified, first: std::mem::take(&mut first), more: !last })
     })
 }
 
@@ -943,16 +945,10 @@ impl Call {
     }
 
     fn discard(&mut self) {
-        let mut discarded = self.window.withdraw();
-        discarded.extend(self.outbox.drain(..self.again));
+        self.window.restart();
+        self.outbox.drain(..self.again);
         self.again = 0;
-        if discarded.back().is_some_and(|piece| piece.more) {
-            while let Some(piece) = self.outbox.pop_front() {
-                if !piece.more {
-                    break;
-                }
-            }
-        }
+        while self.outbox.pop_front_if(|piece| !piece.first).is_some() {}
     }
 
     /// What was sent and not acknowledged goes again from V(A)
