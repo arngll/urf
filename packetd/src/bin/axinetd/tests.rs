@@ -255,14 +255,15 @@ fn on_link(payload: &[u8]) -> modem::TransmitRequest {
 }
 
 async fn transmitted(axinetd: &Axinetd, payload: &[u8]) -> modem::TransmitResponse {
-    axinetd.transmit(Request::new(on_link(payload))).await.unwrap().into_inner()
+    axinetd.transmit_frame(on_link(payload)).await
 }
 
-async fn hearing(axinetd: &Axinetd) -> <Axinetd as Modem>::ReceiveFramesStream {
-    axinetd.receive_frames(Request::new(modem::ReceiveRequest {})).await.unwrap().into_inner()
+async fn hearing(axinetd: &Arc<Axinetd>) -> <Service as Modem>::ReceiveFramesStream {
+    let service = Service(Arc::clone(axinetd));
+    service.receive_frames(Request::new(modem::ReceiveRequest {})).await.unwrap().into_inner()
 }
 
-async fn next(stream: &mut <Axinetd as Modem>::ReceiveFramesStream) -> modem::Frame {
+async fn next(stream: &mut <Service as Modem>::ReceiveFramesStream) -> modem::Frame {
     tokio::time::timeout(Duration::from_secs(5), stream.next())
         .await
         .expect("a frame is heard")
@@ -298,6 +299,37 @@ async fn a_frame_transmitted_to_a_peer_is_received_there_as_it_was() {
     let too_big = transmitted(&a, &[0; 499]).await;
     assert!(!too_big.accepted);
     assert_eq!(too_big.error, "501 bytes with the trailer, and the peer reads 500");
+}
+
+#[tokio::test]
+async fn the_frames_of_a_stream_are_answered_in_order_and_a_refused_one_does_not_end_it() {
+    let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let link = [("link", Address::Ip(peer.local_addr().unwrap()))];
+    let axinetd = over_udp(&link, &no_names());
+    let bound = listen::bind(&"127.0.0.1:0".parse().unwrap()).await.unwrap();
+    let address = format!("http://{}", bound.at().unwrap()).parse().unwrap();
+    let router =
+        tonic::transport::Server::builder().add_service(ModemServer::new(Service(axinetd)));
+    tokio::spawn(listen::serve(bound.incoming(), router));
+
+    let mut client = modem::modem_client::ModemClient::new(urf::dial::dial_lazy(&address));
+    let elsewhere = modem::TransmitRequest { channel: "elsewhere".into(), ..on_link(b"lost") };
+    let frames =
+        tokio_stream::iter([on_link(b"first"), on_link(&[0; 499]), elsewhere, on_link(b"last")]);
+    let results = client.transmit(frames).await.unwrap().into_inner();
+    let results: Vec<_> = results.map(Result::unwrap).collect().await;
+    let too_big = "501 bytes with the trailer, and the peer reads 500";
+    assert_eq!(
+        results,
+        [
+            accepted(),
+            refused(too_big.to_owned()),
+            refused("unknown channel: 'elsewhere'".to_owned()),
+            accepted(),
+        ]
+    );
+    assert_eq!(received(&peer).await, with_trailer(b"first"));
+    assert_eq!(received(&peer).await, with_trailer(b"last"));
 }
 
 fn over_udp(channels: &[(&str, Address)], names: &Arc<Answers>) -> Arc<Axinetd> {
@@ -367,13 +399,11 @@ async fn a_name_that_does_not_resolve_leaves_its_channel_with_no_peer_and_the_ot
     let channels = [("link", Address::Ip(at)), ("lost", named_peer(at.port()))];
     let axinetd = over_udp(&channels, &names);
     let on_lost = || {
-        axinetd.transmit(Request::new(modem::TransmitRequest {
-            channel: "lost".into(),
-            ..on_link(b"found")
-        }))
+        axinetd
+            .transmit_frame(modem::TransmitRequest { channel: "lost".into(), ..on_link(b"found") })
     };
 
-    let refused = on_lost().await.unwrap().into_inner();
+    let refused = on_lost().await;
     assert_eq!(
         (refused.accepted, refused.error.as_str()),
         (false, "the peer's address is not known")
@@ -383,7 +413,7 @@ async fn a_name_that_does_not_resolve_leaves_its_channel_with_no_peer_and_the_ot
 
     names.become_these(Ok(vec![loopback(1)]));
     peer_address(&axinetd, "lost").wait_for(Option::is_some).await.unwrap();
-    assert!(on_lost().await.unwrap().into_inner().accepted);
+    assert!(on_lost().await.accepted);
     assert_eq!(received(&peer).await, with_trailer(b"found"));
 }
 

@@ -261,9 +261,10 @@ fn build_channel_stats(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::sync::{AtomicBool, Mutex};
+    use futures::FutureExt;
     use std::collections::HashMap;
     use std::sync::atomic::Ordering;
     use tokio_stream::StreamExt;
@@ -275,7 +276,7 @@ mod tests {
 
     /// Build a ModemService whose one channel has `framings` and sends
     /// transmit requests to `tx_sender`.
-    fn service_with(
+    pub(crate) fn service_with(
         framings: Vec<config::Framing>,
         tx_sender: std::sync::mpsc::Sender<TxRequest>,
     ) -> (ModemService, broadcast::Sender<modem_api::DcdEvent>, Arc<AtomicBool>) {
@@ -329,25 +330,70 @@ mod tests {
     async fn transmit_sends_il2pc_as_il2p_with_the_crc() {
         let (tx_sender, requests) = std::sync::mpsc::channel::<TxRequest>();
         let (svc, _, _) = service_with(vec![], tx_sender);
-        let channel = std::thread::spawn(move || {
-            let TxRequest { framing, reply, .. } = requests.recv().unwrap();
-            reply.send(TxResult::Accepted).unwrap();
-            framing
-        });
-        let response = svc
-            .transmit(Request::new(modem_api::TransmitRequest {
-                channel: "test-ch".into(),
-                modulation: modem_api::Modulation::Afsk1200 as i32,
-                framing: modem_api::Framing::Il2pc as i32,
-                payload: b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0"
-                    .to_vec()
-                    .into(),
-            }))
-            .await
-            .unwrap()
-            .into_inner();
-        assert_eq!((response.accepted, response.error), (true, String::new()));
-        assert_eq!(channel.join().unwrap(), config::Framing::Il2p(config::TrailingCrc::Present));
+        let request = modem_api::TransmitRequest {
+            framing: modem_api::Framing::Il2pc as i32,
+            ..on("test-ch", b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0")
+        };
+        let mut answers = svc.answers(tokio_stream::iter([Ok(request)]));
+        assert!(answers.next().now_or_never().is_none());
+        let TxRequest { framing, reply, .. } = requests.try_recv().unwrap();
+        assert_eq!(framing, config::Framing::Il2p(config::TrailingCrc::Present));
+        reply.send(TxResult::Accepted).unwrap();
+        assert_eq!(answers.next().await.unwrap().unwrap(), accepted());
+    }
+
+    pub(crate) fn on(channel: &str, payload: &'static [u8]) -> modem_api::TransmitRequest {
+        modem_api::TransmitRequest {
+            channel: channel.into(),
+            modulation: modem_api::Modulation::Afsk1200 as i32,
+            framing: modem_api::Framing::Hdlc as i32,
+            payload: bytes::Bytes::from_static(payload),
+        }
+    }
+
+    pub(crate) fn accepted() -> modem_api::TransmitResponse {
+        modem_api::TransmitResponse { accepted: true, error: String::new() }
+    }
+
+    fn refused(error: &str) -> modem_api::TransmitResponse {
+        modem_api::TransmitResponse { accepted: false, error: error.into() }
+    }
+
+    #[tokio::test]
+    async fn the_frames_of_a_stream_are_queued_at_once_and_answered_in_the_order_they_came() {
+        let (tx_sender, requests) = std::sync::mpsc::channel::<TxRequest>();
+        let (svc, _, _) = service_with(vec![], tx_sender);
+        let frames = [Ok(on("test-ch", b"first")), Ok(on("test-ch", b"second"))];
+        let mut answers = svc.answers(tokio_stream::iter(frames));
+        assert!(answers.next().now_or_never().is_none());
+        let first = requests.try_recv().unwrap();
+        let second = requests.try_recv().unwrap();
+        assert_eq!((&first.payload[..], &second.payload[..]), (&b"first"[..], &b"second"[..]));
+
+        second.reply.send(TxResult::Error("PTT key: the relay is jammed".into())).unwrap();
+        assert!(answers.next().now_or_never().is_none());
+        first.reply.send(TxResult::Accepted).unwrap();
+        let answers: Vec<_> = answers.map(Result::unwrap).collect().await;
+        assert_eq!(answers, [accepted(), refused("PTT key: the relay is jammed")]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_frame_is_answered_in_its_place_and_does_not_end_the_stream() {
+        let (tx_sender, requests) = std::sync::mpsc::channel::<TxRequest>();
+        let (svc, _, _) = service_with(vec![], tx_sender);
+        let unframed = modem_api::TransmitRequest { framing: 99, ..on("test-ch", b"unframed") };
+        let unmodulated =
+            modem_api::TransmitRequest { modulation: 99, ..on("test-ch", b"unmodulated") };
+        let frames = [on("bogus", b"lost"), unframed, unmodulated, on("test-ch", b"sent")];
+        let mut answers = svc.answers(tokio_stream::iter(frames.map(Ok)));
+        for refusal in ["unknown channel: 'bogus'", "unknown framing", "unknown modulation"] {
+            assert_eq!(answers.next().await.unwrap().unwrap(), refused(refusal));
+        }
+        let sent = requests.try_recv().unwrap();
+        assert_eq!(&sent.payload[..], b"sent");
+        sent.reply.send(TxResult::Accepted).unwrap();
+        assert_eq!(answers.next().await.unwrap().unwrap(), accepted());
+        assert!(answers.next().await.is_none());
     }
 
     #[tokio::test]

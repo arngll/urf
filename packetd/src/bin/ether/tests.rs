@@ -69,27 +69,51 @@ async fn frames_on_the_air_hold_the_carrier_up_and_a_shorter_wait_overtakes_a_lo
     assert!(!*carrier.borrow(), "nothing waited, so the carrier stayed down");
 }
 
+fn on(channel: &str, byte: u8) -> modem::TransmitRequest {
+    modem::TransmitRequest {
+        channel: channel.into(),
+        modulation: 0,
+        framing: 0,
+        payload: Bytes::from(vec![byte]),
+    }
+}
+
+#[tokio::test]
+async fn the_frames_of_a_stream_are_answered_in_order_and_a_refused_one_does_not_end_it() {
+    let names = ["2m".to_owned()];
+    let channels = Channels::new(&names, &[], &[], &[], &[], Duration::ZERO).unwrap();
+    let mut heard = channels.named("2m").unwrap().listeners.subscribe();
+    let bound = listen::bind(&"127.0.0.1:0".parse().unwrap()).await.unwrap();
+    let address = format!("http://{}", bound.at().unwrap()).parse().unwrap();
+    let router =
+        tonic::transport::Server::builder().add_service(ModemServer::new(Ether::new(channels, 1)));
+    tokio::spawn(listen::serve(bound.incoming(), router));
+
+    let mut client = modem::modem_client::ModemClient::new(urf::dial::dial_lazy(&address));
+    let frames = tokio_stream::iter([on("2m", 1), on("70cm", 2), on("2m", 3)]);
+    let results = client.transmit(frames).await.unwrap().into_inner();
+    let results: Vec<_> = results.map(Result::unwrap).collect().await;
+    let refusal = refused("unknown channel: '70cm'".to_owned());
+    assert_eq!(results, [accepted(), refusal, accepted()]);
+    assert_eq!(heard.recv().await.unwrap().frame.payload, vec![1]);
+    assert_eq!(heard.recv().await.unwrap().frame.payload, vec![3]);
+}
+
 #[tokio::test]
 async fn what_a_station_transmits_is_heard_by_the_others_and_not_by_itself() {
     let names = ["2m".to_owned()];
     let channels = Channels::new(&names, &[], &[], &[], &[], Duration::ZERO).unwrap();
     let ether = Ether::new(channels, 1);
-    let on = |connection: u64| {
+    let listening = |connection: u64| {
         let mut request = Request::new(modem::ReceiveRequest {});
         request.extensions_mut().insert(Connection::from(connection));
         request
     };
-    let mut one = ether.receive_frames(on(1)).await.unwrap().into_inner();
-    let mut two = ether.receive_frames(on(2)).await.unwrap().into_inner();
+    let mut one = ether.receive_frames(listening(1)).await.unwrap().into_inner();
+    let mut two = ether.receive_frames(listening(2)).await.unwrap().into_inner();
 
-    let mut transmit = Request::new(modem::TransmitRequest {
-        channel: "2m".into(),
-        modulation: 0,
-        framing: 0,
-        payload: Bytes::from_static(&[7]),
-    });
-    transmit.extensions_mut().insert(Connection::from(1));
-    ether.transmit(transmit).await.unwrap();
+    let transmitted = ether.transmit_from(Connection::from(1), on("2m", 7));
+    assert_eq!(transmitted, accepted());
 
     assert_eq!(two.next().await.unwrap().unwrap().payload, vec![7], "the other station hears it");
     assert!(

@@ -213,9 +213,18 @@ fn port_spec_fields() {
 
 type CarrierReport = Option<Result<bool, tonic::Status>>;
 
+struct Transmission {
+    frames: tonic::Streaming<modem_api::TransmitRequest>,
+    results: Results,
+}
+
+type Results =
+    tokio::sync::mpsc::UnboundedSender<Result<modem_api::TransmitResponse, tonic::Status>>;
+
 struct Listing {
     channels: tokio::sync::watch::Receiver<Vec<modem_api::ChannelInfo>>,
     carrier: tokio::sync::watch::Receiver<CarrierReport>,
+    transmissions: tokio::sync::mpsc::UnboundedSender<Transmission>,
 }
 
 type Streaming<T> =
@@ -225,6 +234,7 @@ type Streaming<T> =
 impl modem_api::modem_server::Modem for Listing {
     type ReceiveFramesStream = Streaming<modem_api::Frame>;
     type WatchDcdStream = Streaming<modem_api::DcdEvent>;
+    type TransmitStream = Streaming<modem_api::TransmitResponse>;
 
     async fn receive_frames(
         &self,
@@ -266,9 +276,14 @@ impl modem_api::modem_server::Modem for Listing {
 
     async fn transmit(
         &self,
-        _: tonic::Request<modem_api::TransmitRequest>,
-    ) -> Result<tonic::Response<modem_api::TransmitResponse>, tonic::Status> {
-        Err(tonic::Status::unimplemented("not asked for"))
+        request: tonic::Request<tonic::Streaming<modem_api::TransmitRequest>>,
+    ) -> Result<tonic::Response<Self::TransmitStream>, tonic::Status> {
+        let (results, answers) = tokio::sync::mpsc::unbounded_channel();
+        self.transmissions
+            .send(Transmission { frames: request.into_inner(), results })
+            .map_err(|_| tonic::Status::unavailable("the test takes no more streams"))?;
+        let answers = tokio_stream::wrappers::UnboundedReceiverStream::new(answers);
+        Ok(tonic::Response::new(Box::pin(answers)))
     }
 
     async fn get_channel_stats(
@@ -319,7 +334,8 @@ async fn each_time_a_modem_connects_it_is_asked_what_its_channels_can_do() {
         vec![channel("other", modem_api::Framing::Hdlc), channel("2m", modem_api::Framing::Il2p)];
     let (list, listing) = tokio::sync::watch::channel(first);
     let (_carrier, reports) = tokio::sync::watch::channel(Some(Ok(false)));
-    let handle = connected_to(Listing { channels: listing, carrier: reports }).await;
+    let (transmissions, _) = tokio::sync::mpsc::unbounded_channel();
+    let handle = connected_to(Listing { channels: listing, carrier: reports, transmissions }).await;
     let vhf = &handle.ports[&crate::port::name("vhf")];
     let told = async || {
         let asked = tokio::time::timeout(Duration::from_secs(10), async {
@@ -350,7 +366,8 @@ async fn hears_carrier(port: &PortHandle, detected: bool) {
 async fn carrier_is_clear_until_the_modem_is_back(gone: CarrierReport) {
     let (_list, channels) = tokio::sync::watch::channel(vec![]);
     let (carrier, reports) = tokio::sync::watch::channel(Some(Ok(true)));
-    let handle = connected_to(Listing { channels, carrier: reports }).await;
+    let (transmissions, _) = tokio::sync::mpsc::unbounded_channel();
+    let handle = connected_to(Listing { channels, carrier: reports, transmissions }).await;
     let vhf = &handle.ports[&crate::port::name("vhf")];
     hears_carrier(vhf, true).await;
     carrier.send(gone).unwrap();
@@ -368,4 +385,126 @@ async fn a_busy_channel_is_clear_once_the_carrier_stream_ends_and_busy_again_whe
 async fn a_busy_channel_is_clear_once_the_carrier_stream_fails_and_busy_again_when_it_is_back() {
     let failed = tonic::Status::unavailable("the sound card is gone");
     carrier_is_clear_until_the_modem_is_back(Some(Err(failed))).await;
+}
+
+const PATIENCE: Duration = Duration::from_secs(10);
+
+struct Transmitting {
+    port: tokio::sync::mpsc::Sender<TransmitRequest>,
+    transmissions: tokio::sync::mpsc::UnboundedReceiver<Transmission>,
+    _list: tokio::sync::watch::Sender<Vec<modem_api::ChannelInfo>>,
+    _carrier: tokio::sync::watch::Sender<CarrierReport>,
+}
+
+impl Transmitting {
+    async fn start() -> Self {
+        let (list, channels) = tokio::sync::watch::channel(vec![]);
+        let (carrier, reports) = tokio::sync::watch::channel(Some(Ok(false)));
+        let (opened, transmissions) = tokio::sync::mpsc::unbounded_channel();
+        let mut handle =
+            connected_to(Listing { channels, carrier: reports, transmissions: opened }).await;
+        let vhf = handle.ports.remove(&crate::port::name("vhf")).unwrap();
+        Self { port: vhf.tx, transmissions, _list: list, _carrier: carrier }
+    }
+
+    fn transmit(&self, payload: &'static [u8]) {
+        let request = TransmitRequest {
+            modulation: modem_api::Modulation::Afsk1200,
+            framing: modem_api::Framing::Fx25,
+            payload: Bytes::from_static(payload),
+        };
+        self.port.try_send(request).unwrap();
+    }
+
+    async fn opened(&mut self) -> Transmission {
+        let opened = tokio::time::timeout(PATIENCE, self.transmissions.recv()).await;
+        opened.expect("packetd opens a transmit stream").unwrap()
+    }
+}
+
+impl Transmission {
+    async fn frame(&mut self) -> modem_api::TransmitRequest {
+        let frame = tokio::time::timeout(PATIENCE, self.frames.message()).await;
+        frame.expect("packetd hands over a frame").unwrap().expect("the stream goes on")
+    }
+
+    fn answer(&self, accepted: bool, error: &str) {
+        let result = modem_api::TransmitResponse { accepted, error: error.to_owned() };
+        self.results.send(Ok(result)).unwrap();
+    }
+}
+
+fn on_2m(payload: &'static [u8]) -> modem_api::TransmitRequest {
+    modem_api::TransmitRequest {
+        channel: "2m".into(),
+        modulation: modem_api::Modulation::Afsk1200.into(),
+        framing: modem_api::Framing::Fx25.into(),
+        payload: Bytes::from_static(payload),
+    }
+}
+
+#[tokio::test]
+async fn the_second_frame_of_a_window_is_handed_over_before_the_first_is_answered() {
+    let mut transmitting = Transmitting::start().await;
+    transmitting.transmit(b"first");
+    transmitting.transmit(b"second");
+    let mut modem = transmitting.opened().await;
+    assert_eq!(modem.frame().await, on_2m(b"first"));
+    assert_eq!(modem.frame().await, on_2m(b"second"));
+}
+
+#[tokio::test]
+async fn a_frame_the_modem_refuses_does_not_end_the_stream() {
+    let mut transmitting = Transmitting::start().await;
+    transmitting.transmit(b"refused");
+    let mut modem = transmitting.opened().await;
+    assert_eq!(modem.frame().await, on_2m(b"refused"));
+    modem.answer(false, "the frame is too long");
+    transmitting.transmit(b"next");
+    assert_eq!(modem.frame().await, on_2m(b"next"));
+}
+
+#[tokio::test]
+async fn a_frame_waits_in_packetd_while_the_modem_has_as_many_unanswered_as_it_may() {
+    let mut transmitting = Transmitting::start().await;
+    transmitting.transmit(b"one of many");
+    let mut modem = transmitting.opened().await;
+    assert_eq!(modem.frame().await, on_2m(b"one of many"));
+    for _ in 1..64 {
+        transmitting.transmit(b"one of many");
+        assert_eq!(modem.frame().await, on_2m(b"one of many"));
+    }
+    transmitting.transmit(b"one too many");
+    let early = tokio::time::timeout(Duration::from_millis(100), modem.frames.message()).await;
+    assert!(early.is_err(), "handed over with 64 frames unanswered: {early:?}");
+    modem.answer(true, "");
+    assert_eq!(modem.frame().await, on_2m(b"one too many"));
+}
+
+#[tokio::test]
+async fn a_frame_unanswered_when_the_stream_ends_is_not_sent_again_and_the_next_opens_another() {
+    let mut transmitting = Transmitting::start().await;
+    transmitting.transmit(b"unanswered");
+    let Transmission { mut frames, results } = transmitting.opened().await;
+    assert_eq!(frames.message().await.unwrap(), Some(on_2m(b"unanswered")));
+    drop(results);
+    let closed = tokio::time::timeout(PATIENCE, frames.message()).await;
+    assert!(!matches!(closed.expect("packetd lets the stream go"), Ok(Some(_))));
+
+    transmitting.transmit(b"next");
+    assert_eq!(transmitting.opened().await.frame().await, on_2m(b"next"));
+}
+
+#[tokio::test]
+async fn the_frames_a_port_leaves_when_it_closes_are_handed_over_before_the_stream_ends() {
+    let mut transmitting = Transmitting::start().await;
+    transmitting.transmit(b"first");
+    transmitting.transmit(b"last");
+    let (port, _) = tokio::sync::mpsc::channel(1);
+    drop(std::mem::replace(&mut transmitting.port, port));
+    let mut modem = transmitting.opened().await;
+    assert_eq!(modem.frame().await, on_2m(b"first"));
+    assert_eq!(modem.frame().await, on_2m(b"last"));
+    let end = tokio::time::timeout(PATIENCE, modem.frames.message()).await;
+    assert_eq!(end.expect("the stream ends").unwrap(), None);
 }

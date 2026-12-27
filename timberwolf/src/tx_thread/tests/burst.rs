@@ -3,6 +3,9 @@
 use std::sync::Mutex;
 
 use super::*;
+use crate::service::tests::{accepted, on, service_with};
+use futures::FutureExt;
+use tokio_stream::StreamExt;
 use twaudio::backend::{AudioInput, loopback_pair};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -34,19 +37,27 @@ struct Sent {
     audio: Vec<f32>,
 }
 
-fn transmit(
-    il2p_fec_level_bit: config::FecLevelBit,
-    requests: &[(&[u8], config::Framing)],
-) -> Sent {
-    let channel = Transmitting {
+struct Transmitted {
+    ptt: Vec<Ptt>,
+    audio: Vec<f32>,
+}
+
+fn on_afsk(il2p_fec_level_bit: config::FecLevelBit) -> Transmitting {
+    Transmitting {
         channel_id: "burst-test".into(),
         modulations: vec![ModulationConfig::Afsk1200(vec![])],
         stream: MONO,
         tx_delay: None,
         tx_tail: None,
         il2p_fec_level_bit,
-    };
-    transmit_on(&channel, Modulation::Afsk1200, requests)
+    }
+}
+
+fn transmit(
+    il2p_fec_level_bit: config::FecLevelBit,
+    requests: &[(&[u8], config::Framing)],
+) -> Sent {
+    transmit_on(&on_afsk(il2p_fec_level_bit), Modulation::Afsk1200, requests)
 }
 
 fn transmit_on(
@@ -54,7 +65,6 @@ fn transmit_on(
     modulation: Modulation,
     requests: &[(&[u8], config::Framing)],
 ) -> Sent {
-    let (output, mut input) = loopback_pair(1 << 21);
     let (sender, receiver) = std::sync::mpsc::channel();
     let mut responses = Vec::new();
     for &(payload, framing) in requests {
@@ -70,18 +80,24 @@ fn transmit_on(
         responses.push(response);
     }
     drop(sender);
+    let Transmitted { ptt, audio } = transmit_queued(channel, &receiver);
+    let replies = responses.into_iter().map(|mut response| response.try_recv().unwrap()).collect();
+    Sent { ptt, replies, audio }
+}
+
+fn transmit_queued(
+    channel: &Transmitting,
+    requests: &std::sync::mpsc::Receiver<TxRequest>,
+) -> Transmitted {
+    let (output, mut input) = loopback_pair(1 << 21);
     let ptt = Arc::new(Mutex::new(Vec::new()));
     let mut transmitter = on_a_clear_channel(output);
     transmitter.ptt = Box::new(Radio(ptt.clone()));
-    run_tx(channel, transmitter, &receiver);
+    run_tx(channel, transmitter, requests);
     let mut audio = vec![0.0; 1 << 21];
     let count = input.read(&mut audio);
     audio.truncate(count);
-    Sent {
-        ptt: Arc::try_unwrap(ptt).unwrap().into_inner().unwrap(),
-        replies: responses.into_iter().map(|mut response| response.try_recv().unwrap()).collect(),
-        audio,
-    }
+    Transmitted { ptt: Arc::try_unwrap(ptt).unwrap().into_inner().unwrap(), audio }
 }
 
 fn afsk() -> TxEncoder {
@@ -90,21 +106,43 @@ fn afsk() -> TxEncoder {
         .unwrap()
 }
 
-#[test]
-fn frames_queued_together_go_out_in_one_keying() {
-    let framing = config::Framing::Hdlc;
-    let sent = transmit(config::FecLevelBit::Clear, &[(FIRST, framing), (SECOND, framing)]);
-    assert_eq!(sent.ptt, vec![Ptt::Keyed, Ptt::Unkeyed]);
-    assert_eq!(sent.replies, vec![TxResult::Accepted, TxResult::Accepted]);
-    let bits = twmodem::framing::burst(
+fn first_and_second(framing: config::Framing) -> Vec<bool> {
+    twmodem::framing::burst(
         &twmodem::framing::preamble(framing, twmodem::channel::Modulation::Afsk1200, None),
         &[
             twmodem::framing::frame(FIRST, framing, config::FecLevelBit::Clear).unwrap(),
             twmodem::framing::frame(SECOND, framing, config::FecLevelBit::Clear).unwrap(),
         ],
         &twmodem::framing::tail(framing, twmodem::channel::Modulation::Afsk1200, None),
-    );
-    assert_eq!(sent.audio, afsk().burst(&bits, framing));
+    )
+}
+
+#[test]
+fn frames_queued_together_go_out_in_one_keying() {
+    let framing = config::Framing::Hdlc;
+    let sent = transmit(config::FecLevelBit::Clear, &[(FIRST, framing), (SECOND, framing)]);
+    assert_eq!(sent.ptt, vec![Ptt::Keyed, Ptt::Unkeyed]);
+    assert_eq!(sent.replies, vec![TxResult::Accepted, TxResult::Accepted]);
+    assert_eq!(sent.audio, afsk().burst(&first_and_second(framing), framing));
+}
+
+#[tokio::test]
+async fn frames_a_client_sends_before_the_first_is_played_share_a_keying_and_are_each_answered() {
+    let (sender, requests) = std::sync::mpsc::channel();
+    let (service, _, _) = service_with(vec![], sender);
+    let frames = [Ok(on("test-ch", FIRST)), Ok(on("test-ch", SECOND))];
+    let mut answers = service.answers(tokio_stream::iter(frames));
+    assert!(answers.next().now_or_never().is_none());
+
+    let (sender, queued) = std::sync::mpsc::channel();
+    requests.try_iter().for_each(|request| sender.send(request).unwrap());
+    drop(sender);
+    let framing = config::Framing::Hdlc;
+    let sent = transmit_queued(&on_afsk(config::FecLevelBit::Clear), &queued);
+    assert_eq!(sent.ptt, vec![Ptt::Keyed, Ptt::Unkeyed]);
+    assert_eq!(sent.audio, afsk().burst(&first_and_second(framing), framing));
+    let answers: Vec<_> = answers.map(Result::unwrap).collect().await;
+    assert_eq!(answers, [accepted(), accepted()]);
 }
 
 #[test]
