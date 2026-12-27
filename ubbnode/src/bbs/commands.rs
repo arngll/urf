@@ -11,7 +11,7 @@
 use super::filing;
 use super::format;
 use super::format::Command;
-use super::session::{Bbs, Placed, ServiceError};
+use super::session::{Bbs, Placed, SendResult, ServiceError};
 use super::traffic::steps_taken;
 use crate::command::eval::Commands;
 use crate::command::eval::Control;
@@ -470,9 +470,6 @@ async fn send(
     kind: message::Type,
     dst: message::Destination,
 ) -> Result<Evaluated, Diagnostic> {
-    if matches!(dst, message::Destination::Email(_)) && !bbs.config.isp_gateway {
-        return Ok(Evaluated::text("*** Internet mail is not configured on this BBS\n"));
-    }
     let (composition, placed) = bbs.compose(kind, dst).await.map_err(|e| store_error(&e))?;
     Ok(Evaluated {
         value: placed.map(|placed| Value::Text(placed_note(&placed))),
@@ -1131,10 +1128,14 @@ impl Commands for BbsCommands {
         };
         let requester = context.bbs.requester(state.proven);
         let evaluated = self.perform(&context.bbs, requester, &mut context.area, &listed).await?;
-        if let Control::Compose(composition) = &evaluated.control
-            && let Err(refused) = state.caller().may_send_to(&composition.dst)
-        {
-            return Ok(Evaluated::text(format!("*** {refused}\n")));
+        if let Control::Compose(composition) = &evaluated.control {
+            let is_email = matches!(composition.dst, message::Destination::Email(_));
+            if is_email && !context.bbs.config.isp_gateway {
+                return Ok(Evaluated::text(format::format_send_result(&SendResult::NoGateway)));
+            }
+            if let Err(refused) = state.caller().may_send_to(&composition.dst) {
+                return Ok(Evaluated::text(format!("*** {refused}\n")));
+            }
         }
         Ok(evaluated)
     }
