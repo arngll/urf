@@ -41,7 +41,9 @@ pub(crate) fn factory(
             } else {
                 None
             };
-            let _ = bbs.mail.profiles.record_login(id.operator(), bbs.now()).await;
+            if let Err(e) = bbs.mail.profiles.record_login(id.operator(), bbs.now()).await {
+                log::warn!("BBS {id}: the login is not recorded: {e}");
+            }
             Ok(Box::new(LineMode::new(TextUi::new(bbs, partner))) as Box<dyn Mode>)
         })
     })

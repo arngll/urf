@@ -313,7 +313,9 @@ async fn handle_login_submit(
     let checked = state.auth.log_in("WebMail", &operator, &password);
     match unless_answered(operator, checked).await {
         Ok(Ok(_)) => {
-            let _ = state.profiles.record_login(&operator, state.clock.now()).await;
+            if let Err(e) = state.profiles.record_login(&operator, state.clock.now()).await {
+                log::warn!("WebMail {operator}: the login is not recorded: {e}");
+            }
             let session_key = if let Ok(mut store) = state.sessions.lock() {
                 store.expire();
                 store.create(&operator)
