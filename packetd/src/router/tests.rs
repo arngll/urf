@@ -1443,7 +1443,7 @@ fn a_neighbor_made_an_inp3_one_while_its_link_is_up_is_measured_at_once() {
 }
 
 #[test]
-fn a_neighbor_made_an_inp3_one_as_its_quiet_link_ends_is_called_30_s_later() {
+fn a_neighbor_a_route_names_as_its_quiet_link_ends_is_called_at_once() {
     let mut c = inp3_node("VK3XX", "VK2DOT");
     let start = c.router.now;
     let via = Via { id: id("N0L"), port: port::num(2) };
@@ -1458,8 +1458,6 @@ fn a_neighbor_made_an_inp3_one_as_its_quiet_link_ends_is_called_30_s_later() {
     n0l.send_closed(session::Closed::Normal);
     c.router.on_command(Command::Route(RouteCommand::Lock { route, told }));
     assert!(c.router.step(Picked::Nothing, quiet));
-    assert!(c.router.step(Picked::Nothing, quiet + Duration::from_secs(29)));
-    assert_eq!(calls_placed(&c), vec![]);
     assert!(c.router.step(Picked::Nothing, quiet + Duration::from_secs(30)));
     assert_eq!(calls_placed(&c), vec![std::num::NonZeroU8::new(2)]);
 }
