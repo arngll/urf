@@ -110,6 +110,27 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn every_caller_is_turned_away_when_messagesd_does_not_answer() {
+        let (ts, _cancel) = spawn_station_with_config(config_with_w1aw());
+        let dir = tempfile::tempdir().unwrap();
+        let nowhere = urf::dial::Address::Unix(dir.path().join("messagesd.sock"));
+        let messagesd = messagesd_client::Client::at(&nowhere);
+        let forward = messagesd.forward();
+        let mail = MailHandles { messages: messagesd.messages, forward, ..ts.mail() };
+        let make = factory(mail, messagesd.traffic, BbsConfig::default());
+
+        let callers =
+            [("W1AW", Protocol::Ax25), ("KZ2X", Protocol::Ax25), ("KZ2X", Protocol::Telnet)];
+        for (caller, over) in callers {
+            let state =
+                State::new(id(caller), Proven::Nothing, id("N7LEM"), userd::test_util::sessions())
+                    .called_over(over);
+            let told = make(&state).await.err();
+            assert_eq!(told.as_deref(), Some("BBS is not available.\n"), "{caller} over {over}");
+        }
+    }
+
     async fn welcome_of_kz2x_who_is_sysop_in_a_session_that_has(proven: Proven) -> String {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let kz2x = urf::station::testing::who("KZ2X");
