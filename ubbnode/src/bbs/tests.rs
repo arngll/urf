@@ -1217,6 +1217,35 @@ async fn mail_at_the_bbs_that_the_gateway_carries_is_refused_to_a_telnet_caller_
 }
 
 #[tokio::test]
+async fn mail_to_a_user_whose_home_bbs_the_gateway_carries_is_refused_to_who_proved_nothing() {
+    let t = with_isp_gateway();
+    say(&mut t.ui("N7LEM"), "HOMEBBS AMPR.ORG").await;
+    let lunch = urf_mail::message::testing::new_message(
+        message::Type::Personal,
+        "N7LEM",
+        "N7LEM",
+        "Lunch",
+        urf_mail::message::testing::NOW,
+    );
+    t.stores.messages.create_message(lunch, "noon").unwrap();
+
+    let mut ui = t.ui("N7LEM");
+    let mut state = session_over(Protocol::Telnet, "N7LEM", Proven::Nothing);
+    for line in ["SP N7LEM", "SR 1", "SC 1 N7LEM", "DDU"] {
+        assert_eq!(say_in(&mut ui, &mut state, line).await, said(NOT_PROVED), "{line}");
+        assert!(ui.to_collect().is_none(), "{line} leaves nothing to compose");
+    }
+    assert_eq!(t.messages.message_count().await.unwrap(), 1);
+
+    assert_eq!(
+        say(&mut ui, "SC 1 N7LEM").await,
+        said("Address @AMPR.ORG added from HomeBBS\nMessage /N7LEM/SENT/2 saved.\n")
+    );
+    let copy = t.messages.get_header(message::Id(2), Requester::Station).await.unwrap();
+    assert_eq!(copy.dst, urf_mail::message::testing::station("N7LEM", "AMPR.ORG"));
+}
+
+#[tokio::test]
 async fn a_caller_over_the_air_may_send_to_the_bbs_that_the_gateway_carries() {
     let mut ui = with_isp_gateway().ui("N7LEM");
     assert!(say(&mut ui, "SP VK2DOT @ AMPR.ORG").await.is_empty());

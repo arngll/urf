@@ -1768,6 +1768,12 @@ mod tests {
     }
 
     #[test]
+    fn resolve_outbound_addressee_whose_home_bbs_routing_looked_up() {
+        assert_eq!(resolve("N7LEM", "", Some("ampr.org")).as_deref(), Some("n7lem@ampr.org"));
+        assert_eq!(resolve("N7LEM", "", None), None);
+    }
+
+    #[test]
     fn resolve_outbound_local_domain_no_fwd() {
         assert_eq!(resolve("N7LEM", "ubbnode.local", None), None);
     }

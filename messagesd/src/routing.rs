@@ -408,6 +408,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_gateway_takes_the_mail_for_a_user_whose_home_bbs_it_carries() {
+        let profiles = make_profile_store();
+        at_home_at(&profiles, "AMPR.ORG").await;
+        let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
+        for (carried, queues) in [("ampr.org", vec![id("SMTP")]), ("example.org", vec![])] {
+            let gateway = Gateway { bbs: message::At::new(carried) };
+            let routes = Routes::new(&MailConfig::default(), id("TEST"), Some(gateway));
+            assert_eq!(routes.for_message(&msg, &profiles, None).await.unwrap(), queues);
+        }
+    }
+
+    #[tokio::test]
     async fn a_gateway_that_carries_no_bbs_takes_email_alone() {
         let routes = with_a_gateway(None);
 
