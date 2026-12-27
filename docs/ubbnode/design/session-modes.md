@@ -217,6 +217,14 @@ wraps its controller:
 - **Gateway mode** has no commands except `/B` (or `/BYE`).  It relays
   everything else.
 
+Chat, CONVERS and the gateway share one loop (`mode::relay`).  It reads the
+user's lines, shows what the far end says, and applies the idle limit.  The far
+end is a conference or a called station (`FarEnd`), and says what is next to
+show, what a typed line does, and whether it can take another line yet.  Only a
+called station ever says no to that: while its circuit has no room, the
+gateway keeps the user's last line and reads no more, and still shows what the
+station sends.
+
 ### Session State
 
 `State` belongs to the session, not to a mode, and holds the metadata

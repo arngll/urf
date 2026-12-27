@@ -8,12 +8,14 @@
 //! exit commands (`/B`, `/BYE`) itself, and sends all other input to the
 //! remote station with a trailing CR.
 
-use urf::circuit::{Circuit, Close, Loss, Queued, Reason, Received, Reset};
+use bstr::BStr;
+use urf::circuit::{Close, Loss, Queued, Reason, Received, Reset};
 
 use crate::calls::Placed;
-use crate::session::State;
-use urf_term::{LINE_TOO_LONG, Tty, Typed};
+use crate::session::{Paclen, State};
+use urf_term::Tty;
 
+use super::relay::{self, FarEnd, Then};
 use super::{Leave, Mode};
 use async_trait::async_trait;
 
@@ -31,88 +33,48 @@ impl GatewayMode {
     pub(crate) fn new(placed: Placed) -> Self {
         Self { placed: Some(placed) }
     }
+}
 
-    async fn connected(circuit: &mut Circuit, tty: &mut Tty, state: &mut State) -> Option<Leave> {
-        if state.say(tty, "Connected\n").await.is_err() {
-            return None;
-        }
-        Self::relay(circuit, tty, state).await
+struct Call {
+    placed: Placed,
+    typed: Queued,
+    paclen: Paclen,
+}
+
+impl FarEnd for Call {
+    type Heard = Option<Received>;
+
+    fn takes_typing(&self) -> bool {
+        self.typed.is_empty()
     }
 
-    /// Relay data in both directions until the user leaves, the call ends,
-    /// or the session is idle for too long.  Returns the transition to
-    /// make.
-    async fn relay(circuit: &mut Circuit, tty: &mut Tty, state: &mut State) -> Option<Leave> {
-        let mut output = state.output_once_quiet(tty);
-        let sender = circuit.sender();
-        let mut typed = Queued::default();
-        loop {
-            let idle_deadline = state.idle_deadline();
-            let all_sent = typed.is_empty();
-            tokio::select! {
-                () = typed.send(&sender), if !all_sent => {}
-
-                line = tty.read_line(), if all_sent => {
-                    match line {
-                        Ok(Typed::Line(line)) => {
-                            state.touch();
-                            if super::is_bye(&line) {
-                                log::debug!("gateway relay: user /B → back");
-                                return Some(Leave::Back);
-                            }
-                            let mut data = line.to_vec();
-                            data.push(b'\r');
-                            for piece in state.paclen.pieces(&data) {
-                                typed.push(piece);
-                            }
-                        }
-                        Ok(Typed::TooLong) => {
-                            state.touch();
-                            if let Err(stopped) = state.say(tty, LINE_TOO_LONG).await {
-                                log::debug!("gateway relay: {stopped} → None");
-                                return None;
-                            }
-                            output = state.output_once_quiet(tty);
-                        }
-                        Err(e) => {
-                            log::debug!("gateway relay: tty.read_line error: {e} → None");
-                            return None;
-                        }
-                    }
-                }
-
-                received = circuit.recv() => {
-                    let said = match received {
-                        Received::Data(data) => {
-                            state.touch();
-                            state.say(tty, data).await
-                        }
-                        Received::Reset(reset) => state.say(tty, was_reset(&reset)).await,
-                        Received::Lost(loss) => state.say(tty, was_lost(loss)).await,
-                        Received::Terminal(_) => Ok(()),
-                        Received::Closed(close) => {
-                            let told = state.say(tty, disconnected(&close)).await;
-                            log::debug!("gateway relay: Disconnected → back");
-                            return told.is_ok().then_some(Leave::Back);
-                        }
-                    };
-                    if let Err(stopped) = said {
-                        log::debug!("gateway relay: {stopped} → None");
-                        return None;
-                    }
-                    output = state.output_once_quiet(tty);
-                }
-
-                () = output.moved() => state.touch(),
-
-                () = tokio::time::sleep_until(idle_deadline) => {
-                    let told = state.timed_out(tty).await;
-                    state.touch();
-                    log::debug!("gateway relay: idle timeout → back");
-                    return told.is_ok().then_some(Leave::Back);
-                }
-            }
+    async fn next(&mut self) -> Option<Received> {
+        let sender = self.placed.circuit.sender();
+        let all_sent = self.typed.is_empty();
+        tokio::select! {
+            () = self.typed.send(&sender), if !all_sent => None,
+            received = self.placed.circuit.recv() => Some(received),
         }
+    }
+
+    fn heard(&mut self, heard: Option<Received>) -> Then {
+        match heard {
+            Some(Received::Data(data)) => Then::Show(Some(data.to_vec().into())),
+            Some(Received::Reset(reset)) => Then::Show(Some(was_reset(&reset).into())),
+            Some(Received::Lost(loss)) => Then::Show(Some(was_lost(loss).into())),
+            Some(Received::Closed(close)) => Then::End(disconnected(&close).into()),
+            Some(Received::Terminal(_)) | None => Then::Show(None),
+        }
+    }
+
+    async fn typed(&mut self, line: &BStr) -> Then {
+        if super::is_bye(line) {
+            return Then::Leave(Some(Leave::Back));
+        }
+        for piece in self.paclen.pieces(&[line, b"\r".as_slice()].concat()) {
+            self.typed.push(piece);
+        }
+        Then::Show(None)
     }
 }
 
@@ -138,9 +100,13 @@ fn was_lost(loss: Loss) -> String {
 #[async_trait]
 impl Mode for GatewayMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
-        let mut placed = self.placed.take()?;
-        let left = Self::connected(&mut placed.circuit, tty, state).await;
-        placed.leave().await;
+        let placed = self.placed.take()?;
+        let mut call = Call { placed, typed: Queued::default(), paclen: state.paclen.clone() };
+        let left = match state.say(tty, "Connected\n").await {
+            Ok(()) => relay::relay(&mut call, tty, state).await,
+            Err(_) => None,
+        };
+        call.placed.leave().await;
         log::debug!("gateway run: relay returned {left:?}");
         left
     }
@@ -160,6 +126,7 @@ mod tests {
     use crate::calls::{Calls, Placed, Transmit, sources};
     use crate::session::mock_io::MockIo;
     use crate::test_util::{test_state, within_an_hour};
+    use urf::circuit::Circuit;
     use urf::circuit::ResetReason;
     use urf::circuit::Sender;
     use urf::circuit::pair;

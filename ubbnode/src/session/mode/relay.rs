@@ -10,6 +10,7 @@ use crate::session::State;
 
 pub(super) enum Then {
     Show(Option<BString>),
+    End(BString),
     Leave(Option<Leave>),
 }
 
@@ -100,6 +101,44 @@ pub(super) trait Relay: Send {
     fn heard(&mut self, down: &Down) -> Option<BString>;
 }
 
+pub(super) trait FarEnd: Send {
+    type Heard: Send;
+
+    fn takes_typing(&self) -> bool;
+
+    async fn next(&mut self) -> Self::Heard;
+
+    fn heard(&mut self, heard: Self::Heard) -> Then;
+
+    async fn typed(&mut self, line: &BStr) -> Then;
+}
+
+impl<M: Relay> FarEnd for M {
+    type Heard = Option<Down>;
+
+    fn takes_typing(&self) -> bool {
+        true
+    }
+
+    async fn next(&mut self) -> Option<Down> {
+        self.attached().heard().await
+    }
+
+    fn heard(&mut self, heard: Option<Down>) -> Then {
+        match heard {
+            Some(down) => Then::Show(Relay::heard(self, &down)),
+            None => {
+                let kind = self.attached().kind;
+                Then::End(format!("*** {kind} has closed, so you have left it.\n").into())
+            }
+        }
+    }
+
+    async fn typed(&mut self, line: &BStr) -> Then {
+        Relay::typed(self, line).await
+    }
+}
+
 pub(super) async fn renew<M: Relay>(
     mode: &mut M,
     tty: &mut Tty,
@@ -124,38 +163,28 @@ pub(super) async fn renew<M: Relay>(
     }
 }
 
-pub(super) async fn relay<M: Relay>(
-    mode: &mut M,
+pub(super) async fn relay<F: FarEnd>(
+    far_end: &mut F,
     tty: &mut Tty,
     state: &mut State,
 ) -> Option<Leave> {
     let mut output = state.output_once_quiet(tty);
     loop {
         let idle_deadline = state.idle_deadline();
-        let shown = tokio::select! {
-            typed = tty.read_line() => {
+        let takes_typing = far_end.takes_typing();
+        let then = tokio::select! {
+            typed = tty.read_line(), if takes_typing => {
                 let Ok(typed) = typed else { return None };
                 state.touch();
                 match typed {
-                    Typed::Line(line) => match mode.typed(line.as_bstr()).await {
-                        Then::Show(shown) => shown,
-                        Then::Leave(leave) => return leave,
-                    },
-                    Typed::TooLong => Some(LINE_TOO_LONG.into()),
+                    Typed::Line(line) => far_end.typed(line.as_bstr()).await,
+                    Typed::TooLong => Then::Show(Some(LINE_TOO_LONG.into())),
                 }
             }
-            heard = mode.attached().heard() => {
-                let Some(down) = heard else {
-                    let kind = mode.attached().kind;
-                    let closed = format!("*** {kind} has closed, so you have left it.\n");
-                    let told = state.say(tty, closed).await;
-                    return told.is_ok().then_some(Leave::Back);
-                };
-                mode.heard(&down)
-            }
+            heard = far_end.next() => far_end.heard(heard),
             () = output.moved() => {
                 state.touch();
-                None
+                Then::Show(None)
             }
             () = tokio::time::sleep_until(idle_deadline) => {
                 let told = state.timed_out(tty).await;
@@ -163,12 +192,20 @@ pub(super) async fn relay<M: Relay>(
                 return told.is_ok().then_some(Leave::Back);
             }
         };
-        if let Some(text) = shown {
-            if let Err(stopped) = state.say(tty, text).await {
-                log::debug!("{}: {stopped}", mode.attached().kind);
-                return None;
+        match then {
+            Then::Show(None) => {}
+            Then::Show(Some(text)) => {
+                state.touch();
+                if let Err(stopped) = state.say(tty, text).await {
+                    log::debug!("{}: {stopped}", state.id);
+                    return None;
+                }
+                output = state.output_once_quiet(tty);
             }
-            output = state.output_once_quiet(tty);
+            Then::End(why) => {
+                return state.say(tty, why).await.is_ok().then_some(Leave::Back);
+            }
+            Then::Leave(leave) => return leave,
         }
     }
 }

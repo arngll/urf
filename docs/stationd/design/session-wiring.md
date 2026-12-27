@@ -184,7 +184,8 @@ has the session's idle limit.  It keeps what the circuit had no room for in a
 `Queued`, reads no more from the user until the circuit has taken it, and goes
 on with output meanwhile, so one line is the most it holds.  If the circuit
 takes no more, `Queued` drops what is left, and the gateway goes on until the
-circuit's reader says that it is closed.
+circuit's reader says that it is closed.  Chat and CONVERS have the same loop
+([session-modes](../../ubbnode/design/session-modes.md)).
 
 A caller who stays connected and reads nothing would keep `carry` and `pump`
 waiting to write after the circuit has closed.  Once it has closed they give
