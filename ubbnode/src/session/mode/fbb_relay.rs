@@ -67,16 +67,20 @@ mod tests {
     use std::time::Duration;
 
     use crate::bbs::BbsConfig;
+    use crate::session::Proven;
     use crate::session::mock_io::MockIo;
     use crate::test_util::{
-        OnePacketEvery, TestStation, spawn_station, test_state, within_an_hour,
+        OnePacketEvery, TestStation, spawn_station, spawn_station_with_config, test_state,
+        within_an_hour,
     };
     use bytes::Bytes;
     use messagesd_client::forward::session::Link;
     use tokio::time::Instant;
     use urf::circuit::Received;
+    use urf::transport::Protocol;
     use urf_forward::fbb::lzhuf;
     use urf_forward::fbb::sid;
+    use userd_client::auth::Roles;
 
     #[tokio::test]
     async fn a_kill_character_in_a_block_is_data() {
@@ -142,6 +146,35 @@ mod tests {
             b"N7LEM BBS> ",
         ];
         assert_eq!(io.take_octets().await, expected.concat());
+    }
+
+    #[tokio::test]
+    async fn mail_for_the_internet_is_refused_to_a_program_whose_caller_has_not_proved_who_they_are()
+     {
+        let mut config = urf_config::testing::config_with_bbs();
+        config.isp = Some(urf_config::IspConfig {
+            smtp: None,
+            pop3: None,
+            gmail_mode: false,
+            my_domain: String::new(),
+            poll_interval: Duration::from_secs(600),
+            remote_email: urf_mail::message::At::new("AMPR.ORG"),
+        });
+        let (station, _cancel) = spawn_station_with_config(config);
+        let proposals = b"FA P N7LEM AMPR.ORG VK2DOT 1_N7LEM 4\r\
+                          FA P N7LEM GB7XYZ VK2DOT 2_N7LEM 4\r\
+                          F>\r";
+        for (protocol, proven, answer) in [
+            (Protocol::Telnet, Proven::Nothing, "FS -+\r"),
+            (Protocol::Telnet, Proven::Callsign(Roles::default()), "FS ++\r"),
+            (Protocol::Ax25, Proven::Nothing, "FS ++\r"),
+        ] {
+            let mut state = test_state().called_over(protocol);
+            state.proven = proven;
+            let mut io = MockIo::with_bytes(vec![proposals]);
+            answering(&station).run(io.tty(), &mut state).await;
+            assert_eq!(io.take_octets().await, answer, "{protocol:?} {proven:?}");
+        }
     }
 
     #[tokio::test(start_paused = true)]
