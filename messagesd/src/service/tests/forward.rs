@@ -2,6 +2,7 @@
 
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -32,7 +33,7 @@ use userd_client::wp;
 
 use crate::store::Stores;
 use crate::test_util::{
-    Served, served, served_as, served_with, socket, station, stores, stores_at,
+    Served, Started, served, served_as, served_with, socket, station, stores, stores_at,
 };
 use crate::{Gateway, Station};
 
@@ -266,23 +267,15 @@ async fn the_sysop_queues_and_reroutes_messages_through_the_socket_of_messagesd(
 }
 
 #[tokio::test]
-async fn a_call_the_sysop_asks_for_is_placed_across_the_socket_and_its_outcome_returned() {
-    let (served, forward) = with_a_partner();
-    assert_eq!(forward.forward_now(&id("W1AW")).await.unwrap(), Called::Failed);
-
-    let mut calls = forward.place_calls().await.unwrap();
-    let w1aw = id("W1AW");
-    for outcome in [Called::Started, Called::AlreadyForwarding, Called::Failed] {
-        let placing = async {
-            let call = calls.recv().await.unwrap();
-            call.reply.send(outcome).unwrap();
-            call.remote
-        };
-        let (called, remote) = tokio::join!(forward.forward_now(&w1aw), placing);
-        assert_eq!((called.unwrap(), remote), (outcome, id("W1AW-1")));
-    }
+async fn what_became_of_a_call_the_sysop_asked_for_is_returned_across_the_socket() {
+    let started = Arc::new(Started::default());
+    let mail = MailConfig { forward_remotes: vec![w1aw_1()], ..Default::default() };
+    let station = Station { mail, program: started.clone(), ..station(&id("N7LEM")) };
+    let forward = served_as(stores(), station).client.forward();
+    assert_eq!(forward.forward_now(&id("W1AW")).await.unwrap(), Called::Started);
+    assert_eq!(forward.forward_now(&id("W1AW")).await.unwrap(), Called::AlreadyForwarding);
     assert_eq!(forward.forward_now(&id("K1ABC")).await.unwrap(), Called::NotAPartner);
-    drop(served);
+    assert_eq!(started.partners(), [id("W1AW-1")]);
 }
 
 #[tokio::test]
@@ -538,23 +531,16 @@ async fn a_message_that_needs_userd_to_be_routed_fails_naming_it_when_it_does_no
 }
 
 #[tokio::test]
-async fn once_told_to_start_no_new_forward_no_partner_is_named_and_a_session_goes_on() {
+async fn once_told_to_start_no_new_forward_no_partner_is_called_and_a_session_goes_on() {
     let (served, forward) = with_a_partner();
     let sent = message::New { bid: None, ..super::note("VK2DOT", "Lunch") };
     let sent = served.stores.messages.create_message(sent, "noon").unwrap();
     assert_eq!(forward.route_pending().await.unwrap(), 1);
-    let mut calls = forward.place_calls().await.unwrap();
 
     forward.stop_forwarding().await.unwrap();
 
     forward.run_queue(&id("W1AW")).await.unwrap();
     assert_eq!(forward.forward_now(&id("W1AW")).await.unwrap(), Called::Failed);
-    let named = tokio::time::timeout(WITHIN, calls.recv()).await.expect("the calls have ended");
-    assert!(named.is_none(), "{named:?}");
-    let mut again = forward.place_calls().await.unwrap();
-    assert_eq!(forward.forward_now(&id("W1AW")).await.unwrap(), Called::Failed);
-    let named = tokio::time::timeout(WITHIN, again.recv()).await.expect("there are none");
-    assert!(named.is_none(), "{named:?}");
 
     let waiting = forward.tx_queue(&id("W1AW")).await.unwrap();
     assert_eq!(waiting.iter().map(|entry| entry.msg_id).collect::<Vec<_>>(), [sent]);

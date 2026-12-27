@@ -60,7 +60,7 @@ impl Control for Journal {
         &self,
         _: Request<v1::StopForwardingRequest>,
     ) -> Result<Response<v1::StopForwardingReply>, Status> {
-        self.write("messagesd names no more partners");
+        self.write("messagesd calls no more partners");
         Ok(Response::new(v1::StopForwardingReply {}))
     }
 
@@ -199,7 +199,7 @@ impl Running {
     }
 }
 
-const NO_MORE: &str = "messagesd names no more partners";
+const NO_MORE: &str = "messagesd calls no more partners";
 const STOPPED: [&str; 6] = [
     "the callers are ended",
     "messagesd is quiesced",
@@ -314,7 +314,7 @@ async fn a_messagesd_that_is_not_running_is_passed_over_at_once() {
     assert_eq!(
         warnings_about("messagesd: Connection refused"),
         [
-            "messagesd may still name partners to call: \
+            "messagesd may still call partners: \
              messagesd: Connection refused (os error 111)",
             "messagesd is stopped without being quiesced: \
              messagesd: Connection refused (os error 111)",

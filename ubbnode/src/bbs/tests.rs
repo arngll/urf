@@ -1227,16 +1227,16 @@ async fn a_user_who_is_not_the_sysop_has_no_hold_or_unhold() {
 
 #[tokio::test]
 async fn a_sysop_starts_forwarding_to_a_partner_now_as_linbpq_answers() {
-    let t = TestBbs::new();
-    let mut calls = t.forward.place_calls().await.unwrap();
-    let placing = tokio::spawn(async move {
-        let call = calls.recv().await.unwrap();
-        call.reply.send(messagesd_client::forward::Called::Started).unwrap();
-        call.remote
-    });
-    let mut ui = t.ui("N7LEM");
+    let started = std::sync::Arc::new(messagesd::test_util::Started::default());
+    let station = messagesd::Station {
+        mail: mail_with_w1aw(),
+        program: started.clone(),
+        ..messagesd::test_util::station(&urf::station::testing::id("N7LEM"))
+    };
+    let mut ui = TestBbs::over(served_as(stores(), station)).ui("N7LEM");
     assert_eq!(say_as_sysop(&mut ui, "N7LEM", "FWD W1AW NOW").await, said("Forwarding Started\n"));
-    assert_eq!(placing.await.unwrap(), w1aw().id);
+    assert_eq!(say_as_sysop(&mut ui, "N7LEM", "FWD W1AW NOW").await, said("Already Connected\n"));
+    assert_eq!(started.partners(), [w1aw().id]);
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "fwd k1abc now").await,
         said("BBS K1ABC not found\n")

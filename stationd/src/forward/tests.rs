@@ -8,7 +8,7 @@ use tokio::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use messagesd::store::Stores;
-use messagesd::test_util::{Served, served, served_as, stores};
+use messagesd::test_util::{Served, served, stores, unserved};
 use messagesd_client::forward::{Called, Handle};
 use urf::netrom::routing::{Destination, Quality, Tables, Word};
 use urf::station;
@@ -18,7 +18,6 @@ use urf_config::{ForwardRemoteConfig, MailConfig};
 use urf_mail::message;
 use urf_mail::message::testing::new_message;
 
-use super::calls;
 use super::in_process::InProcess;
 use super::schedule;
 
@@ -33,13 +32,8 @@ type Calls = tokio::sync::mpsc::Receiver<(Endpoint, urf::circuit::Circuit)>;
 fn answered_task_for(partner: ForwardRemoteConfig) -> (Handle, Calls, CancellationToken) {
     let partners = vec![partner];
     let mail = MailConfig { forward_remotes: partners.clone(), ..Default::default() };
-    let station = messagesd::Station {
-        mail,
-        clock: Clock::fixed(NOW),
-        ..messagesd::test_util::station(&id("N7LEM"))
-    };
-    let messagesd = served_as(stores(), station).client;
-    let forward = messagesd.forward();
+    let unserved = unserved();
+    let forward = unserved.client.forward();
     let (calls_tx, calls) = tokio::sync::mpsc::channel(4);
     let cancel = CancellationToken::new();
     let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
@@ -51,15 +45,13 @@ fn answered_task_for(partner: ForwardRemoteConfig) -> (Handle, Calls, Cancellati
         clock: Clock::fixed(NOW),
         rng: Mutex::new(SeedableRng::seed_from_u64(0)),
     };
-    calls::spawn(
-        calls::Setup {
-            forward: forward.clone(),
-            partners: partners.iter().map(|partner| partner.id).collect(),
-            program: Arc::new(program),
-        },
-        cancel.clone(),
-        cancel.clone(),
-    );
+    let station = messagesd::Station {
+        mail,
+        clock: Clock::fixed(NOW),
+        program: Arc::new(program),
+        ..messagesd::test_util::station(&id("N7LEM"))
+    };
+    let messagesd = unserved.serve(stores(), station).client;
     schedule::spawn(
         schedule::Setup {
             forward: forward.clone(),
@@ -87,18 +79,6 @@ async fn calls_on_the_first_tick(
     call.ok().flatten().map(|(endpoint, _far)| endpoint)
 }
 
-async fn first_call(forward: &Handle, partner: &station::Id) -> Called {
-    let called = async {
-        loop {
-            match forward.forward_now(partner).await.unwrap() {
-                Called::Failed => tokio::time::sleep(Duration::from_millis(20)).await,
-                called => return called,
-            }
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(10), called).await.expect("calls are placed")
-}
-
 #[tokio::test]
 async fn a_partner_is_called_at_once_when_the_sysop_says_so_and_only_once() {
     let w1aw = id("W1AW");
@@ -106,7 +86,7 @@ async fn a_partner_is_called_at_once_when_the_sysop_says_so_and_only_once() {
         fwd_interval: None,
         ..ForwardRemoteConfig::new(w1aw)
     });
-    assert_eq!(first_call(&forward, &w1aw).await, Called::Started);
+    assert_eq!(forward.forward_now(&w1aw).await.unwrap(), Called::Started);
     let (endpoint, _far) =
         tokio::time::timeout(Duration::from_secs(10), calls.recv()).await.unwrap().unwrap();
     assert_eq!(
