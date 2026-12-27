@@ -118,6 +118,12 @@ C.3's list a gives the fault: 38, 67 or 68.  In Awaiting Call Accepted it
 is no call to collide with, and clears the call with that diagnostic.
 Everywhere else the table's own answer stands.
 
+"A new call" and "call collision" are actions of their own in the table.
+The machine of one channel cannot carry them out, since a new call needs
+the listeners and the routes, and a collision needs a second channel.
+The switch asks the table, and does those two itself.  Every other action
+is the call's.
+
 On a free channel "Clear n" has no call to end.  The CLEAR REQUEST
 goes, and the channel is a call in Awaiting Clear Confirmation with no
 user until the neighbor confirms or T3 runs out.
@@ -136,6 +142,40 @@ every channel the neighbor may choose.  A Linux neighbor may place its
 first call on the channel its `rose_maximum_vcs` names, 50 by default,
 and does nothing about the DIAGNOSTIC packet it draws when that is above
 `max-calls`.
+
+## What is decided outside the table
+
+The table knows the state of one channel and the kind of one packet.
+Three decisions about a packet need more than that and are made in
+`packetd/src/rose.rs`.
+
+**Which end keeps the channel in a call collision.**  This depends on
+the addresses of the two ends, and on whether the call placed here has
+another channel or another neighbor to go to.  The rule is under
+"Calls", below.
+
+**Where a refused call goes next.**  In Awaiting Call Accepted the table
+says that a CLEAR REQUEST is confirmed and the call was refused.  If the
+cause is Out of Order or Not Obtainable and the routes name another
+neighbor that can take the call, the clear is confirmed and the call
+moves there, so it is not over and the call's own machine is not given
+the clear.  If they name none, the call is given the clear with the cause
+Out of Order.  The table cannot say which, because it knows no routes.
+
+**When a free channel's clears are no longer confirmed.**  The table
+confirms a CLEAR REQUEST on a free channel each time.  An old Linux
+neighbor answers the confirmation with another CLEAR REQUEST, and the two
+would go on for as long as the link is up.  This node confirms two in a
+row on a free channel and drops those after them, until another packet
+comes on the channel or a call is placed there.  A neighbor that follows
+X.25 sends the CLEAR REQUEST of one call twice at most, so it is always
+confirmed.  The count is of what came before, and the table has no past.
+
+One thing is done before a call is given a packet and decides nothing
+about it.  When a neighbor resets one half of a switched call in Data
+Transfer, that half drops what it still holds unsent.  It has to be done
+first, since the call sends what it holds as soon as it has confirmed the
+reset, and what was written before a reset may not follow it.
 
 ## Where two packets cross
 

@@ -39,7 +39,7 @@ use protocol::ax25::segment::SegmentSession;
 use protocol::netrom::routing::Via;
 use protocol::rose::access;
 use protocol::rose::annex_c::{
-    INVALID_CALLED_ADDRESS, INVALID_CALLING_ADDRESS, INVALID_FACILITY_LENGTH,
+    self, Action, INVALID_CALLED_ADDRESS, INVALID_CALLING_ADDRESS, INVALID_FACILITY_LENGTH,
     INVALID_GENERAL_FORMAT_IDENTIFIER, PACKET_TOO_SHORT, UNASSIGNED_LOGICAL_CHANNEL,
     UNIDENTIFIABLE,
 };
@@ -905,16 +905,9 @@ impl Rose {
         if let Some(lci) = refused.lci()
             && let Some(unreadable) = unreadable(&refused.error)
         {
-            self.unreadable_for_call((via, lci), unreadable);
-        }
-    }
-
-    fn unreadable_for_call(&mut self, key: CallKey, unreadable: Unreadable) {
-        match (unreadable, self.state_on(key)) {
-            (Unreadable::CallRequest { diagnostic }, state::State::Ready) => {
-                self.refuse(key, Clear { cause: Cause::LocalProcedure, diagnostic });
-            }
-            _ => self.drive_channel(key, |c| c.on_unreadable(unreadable)),
+            let key = (via, lci);
+            self.clears_confirmed.remove(&key);
+            self.drive_channel(key, |c| c.on_unreadable(unreadable));
         }
     }
 
@@ -989,16 +982,16 @@ impl Rose {
 
     /// A packet on a channel a call of ours is on drives that call.
     fn for_call(&mut self, key: CallKey, packet: Packet) {
-        match (packet.body, self.state_on(key)) {
-            (PacketBody::CallRequest { dest, src, facilities }, state::State::Ready) => {
-                self.end_call(key, session::Closed::Normal);
+        let action = annex_c::action(self.state_on(key), (&packet.body).into());
+        match (action, packet.body) {
+            (Action::NewCall, PacketBody::CallRequest { dest, src, facilities }) => {
+                self.free_channel(key);
                 self.on_call_request(key, dest, src, facilities);
             }
-            (
-                PacketBody::CallRequest { dest, src, facilities },
-                state::State::AwaitingCallAccepted,
-            ) => self.on_call_collision(key, dest, src, facilities),
-            (body, _) => self.on_call_packet(key, Packet { lci: key.1, body }),
+            (Action::CallCollision, PacketBody::CallRequest { dest, src, facilities }) => {
+                self.on_call_collision(key, dest, src, facilities);
+            }
+            (_, body) => self.on_call_packet(key, Packet { lci: key.1, body }),
         }
     }
 
@@ -1888,10 +1881,14 @@ impl Rose {
     /// The call at `key` is over, `why`: its timers stop and its
     /// session is told and served no more.
     fn end_call(&mut self, key: CallKey, why: session::Closed) {
+        self.tell_closed(key, why);
+        self.free_channel(key);
+    }
+
+    fn free_channel(&mut self, key: CallKey) {
         self.timers.cancel(Timer::Call(key));
         self.timers.cancel(Timer::Idle(key));
         self.timers.cancel(Timer::Goodbye(key));
-        self.tell_closed(key, why);
         self.calls.remove(&key);
     }
 

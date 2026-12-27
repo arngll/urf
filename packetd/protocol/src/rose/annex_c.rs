@@ -56,6 +56,8 @@ impl From<&PacketBody> for Received {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Take,
+    NewCall,
+    CallCollision,
     Discard,
     Clear { diagnostic: u8 },
     Reset { diagnostic: u8 },
@@ -74,7 +76,8 @@ pub fn action(state: State, received: Received) -> Action {
 
 fn ready(received: Received) -> Action {
     match received {
-        Received::CallRequest | Received::ClearRequest => Action::Take,
+        Received::CallRequest => Action::NewCall,
+        Received::ClearRequest => Action::Take,
         Received::CallAccepted
         | Received::ClearConfirmation
         | Received::ResetRequest
@@ -88,7 +91,8 @@ fn ready(received: Received) -> Action {
 
 fn awaiting_call_accepted(received: Received) -> Action {
     match received {
-        Received::CallRequest | Received::CallAccepted | Received::ClearRequest => Action::Take,
+        Received::CallRequest => Action::CallCollision,
+        Received::CallAccepted | Received::ClearRequest => Action::Take,
         Received::ClearConfirmation
         | Received::ResetRequest
         | Received::ResetConfirmation

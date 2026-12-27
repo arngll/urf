@@ -792,6 +792,10 @@ impl Call {
             }
             Unreadable::InterruptTooShort => self.reset_for_error(PACKET_TOO_SHORT, out),
             Unreadable::InterruptTooLong => self.reset_for_error(PACKET_TOO_LONG, out),
+            Unreadable::CallRequest { diagnostic } if self.state == State::Ready => {
+                self.clearing = None;
+                self.request_clear(self.failed_here(Cause::LocalProcedure, diagnostic), out);
+            }
             Unreadable::CallRequest { diagnostic } => self.clear_for_error(diagnostic, out),
             Unreadable::Unidentifiable | Unreadable::NoType => {}
         }
@@ -841,7 +845,7 @@ impl Call {
             return false;
         }
         match annex_c::action(self.state, received) {
-            Action::Take => return true,
+            Action::Take | Action::NewCall | Action::CallCollision => return true,
             Action::Discard => {}
             Action::Clear { diagnostic } => self.clear_for_error(diagnostic, out),
             Action::Reset { diagnostic } => self.reset_for_error(diagnostic, out),
