@@ -30,39 +30,72 @@ async fn run(
     packet: Arc<urf::packetd::Protocol>,
     cancel: CancellationToken,
 ) {
-    let what = format!("beacon {}", beacon.name);
     let text = Bytes::from(beacon.text.clone());
-    let ui = Ui { src, dst: beacon.to, via: &beacon.via, ports: &beacon.ports };
+    let ui = Ui {
+        packet: &packet,
+        what: format!("beacon {}", beacon.name),
+        src,
+        dst: beacon.to,
+        via: &beacon.via,
+        ports: &beacon.ports,
+    };
     let mut ticks = super::periodic::Ticks::every(beacon.every, cancel);
     while ticks.next().await {
-        send(&packet, &what, &ui, &text).await;
+        for port in ui.offered_ports() {
+            ui.send_on(&port, text.clone()).await;
+        }
     }
 }
 
 pub(crate) struct Ui<'a> {
+    pub(crate) packet: &'a urf::packetd::Protocol,
+    pub(crate) what: String,
     pub(crate) src: station::Id,
     pub(crate) dst: station::Id,
     pub(crate) via: &'a [station::Id],
     pub(crate) ports: &'a [port::Name],
 }
 
-pub(crate) async fn send(
-    packet: &urf::packetd::Protocol,
-    what: &str,
-    ui: &Ui<'_>,
-    payload: &Bytes,
-) {
-    let ports = urf::transport::sending_ports(&packet.ports(), ui.ports);
-    if ui.ports.is_empty() && ports.is_empty() {
-        log::warn!("{what} was not sent: packetd offers no port to send on");
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Sent,
+    NotSent,
+}
+
+impl Ui<'_> {
+    pub(crate) fn offered_ports(&self) -> Vec<port::Name> {
+        let what = &self.what;
+        let ports = urf::transport::sending_ports(&self.packet.ports(), self.ports);
+        if self.ports.is_empty() && ports.is_empty() {
+            log::warn!("{what} was not sent: packetd offers no port to send on");
+        }
+        for port in self.ports.iter().filter(|port| !ports.contains(port)) {
+            log::warn!("{what} was not sent on port {port}: packetd offers no such port");
+        }
+        ports
     }
-    for port in ui.ports.iter().filter(|port| !ports.contains(port)) {
-        log::warn!("{what} was not sent on port {port}: packetd offers no such port");
+
+    pub(crate) async fn largest_frame(&self, port: &port::Name) -> Option<usize> {
+        match self.packet.largest_frame(port).await {
+            Ok(largest) => Some(largest),
+            Err(e) => {
+                log::warn!("{} was not sent on port {port}: {e}", self.what);
+                None
+            }
+        }
     }
-    for port in &ports {
-        match packet.send_ui(port, ui.src, ui.dst, ui.via, payload.clone()).await {
-            Ok(()) => log::debug!("{what} sent on port {port}"),
-            Err(e) => log::warn!("{what} was not sent on port {port}: {e}"),
+
+    pub(crate) async fn send_on(&self, port: &port::Name, payload: Bytes) -> Outcome {
+        let what = &self.what;
+        match self.packet.send_ui(port, self.src, self.dst, self.via, payload).await {
+            Ok(()) => {
+                log::debug!("{what} sent on port {port}");
+                Outcome::Sent
+            }
+            Err(e) => {
+                log::warn!("{what} was not sent on port {port}: {e}");
+                Outcome::NotSent
+            }
         }
     }
 }

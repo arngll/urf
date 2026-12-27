@@ -364,10 +364,9 @@ impl Line {
 
     fn protocol(self: &Arc<Self>) -> urf::packetd::Protocol {
         let line = Arc::clone(self);
-        let (ui, _unheard) = tokio::sync::mpsc::unbounded_channel();
         urf::packetd::Protocol::double(urf::packetd::Scripted {
             dial: Some(Box::new(move |endpoint| Box::pin(Arc::clone(&line).dial(endpoint)))),
-            ui: Some(ui),
+            ui: Some(Box::new(|_| Ok(()))),
             ..urf::packetd::Scripted::default()
         })
     }

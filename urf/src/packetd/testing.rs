@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use tokio::sync::mpsc;
 
-use super::{Dial, Protocol, Scripted, SentUi};
+use super::{Dial, Protocol, Scripted, SendUi, SentUi};
 use crate::circuit::{self, Circuit};
 use crate::netrom;
 use crate::port;
@@ -58,10 +58,17 @@ impl Double {
                 })
             })
         });
+        let ui = self.ui.map(|sent| -> SendUi {
+            Box::new(move |ui| {
+                let _ = sent.send(ui);
+                Ok(())
+            })
+        });
         Protocol::double(Scripted {
             ports: ports_named(&self.ports),
+            largest_frames: BTreeMap::new(),
             dial,
-            ui: self.ui,
+            ui,
             routes: self.routes,
             status: self.status,
             quiesce: None,

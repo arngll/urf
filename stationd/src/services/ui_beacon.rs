@@ -9,10 +9,8 @@
 //! - **Mail-for beacons** (destination `MAIL`): Lists callsigns that have
 //!   unread personal mail waiting.
 
-use std::fmt::Write as _;
 use std::sync::Arc;
 
-use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use messagesd_client::message as message_store;
@@ -20,9 +18,19 @@ use urf::station;
 use urf_config::MailBeaconConfig;
 use urf_mail::message;
 
-use super::beacon::{Ui, send};
+use super::beacon::{Outcome, Ui};
 
-/// Format a header beacon payload from recent message headers.
+struct HeaderBeacon<'a> {
+    frames: Vec<HeaderFrame<'a>>,
+    too_long: Vec<&'a message::Header>,
+}
+
+struct HeaderFrame<'a> {
+    payload: String,
+    newest: &'a message::Header,
+}
+
+/// Format header beacon payloads from recent message headers.
 ///
 /// Each message is formatted as:
 /// ```text
@@ -33,31 +41,51 @@ use super::beacon::{Ui, send};
 /// ```text
 /// <last_id> !!
 /// ```
-pub(crate) fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
-    let mut out = String::new();
-
+fn format_header_beacon(headers: &[message::Header], largest_frame: usize) -> HeaderBeacon<'_> {
+    let mut frames = Vec::new();
+    let mut too_long = Vec::new();
     for hdr in headers {
-        let ts = urf::time::utc(hdr.created, "%y%m%d");
-
-        let _ = write!(
-            out,
-            "{:<6} {} {:>6} {:<6}{:<7} {:<6} {} {}\r",
-            hdr.id.0,
-            hdr.msg_type.as_char(),
-            hdr.body_length,
-            hdr.dst.columns().to,
-            at_bbs(&hdr.dst),
-            hdr.from,
-            ts,
-            hdr.subject,
-        );
+        let line = header_line(hdr);
+        if line.len() > largest_frame {
+            too_long.push(hdr);
+        } else {
+            add_line(&mut frames, &line, hdr, largest_frame);
+        }
     }
-
     // Sentinel line
-    let last_id = headers.last().map_or(0, |h| h.id.0);
-    let _ = write!(out, "{last_id:<6} !!\r");
+    if let Some(newest) = frames.last().map(|frame| frame.newest) {
+        add_line(&mut frames, &format!("{:<6} !!\r", newest.id.0), newest, largest_frame);
+    }
+    HeaderBeacon { frames, too_long }
+}
 
-    out.into_bytes()
+fn add_line<'a>(
+    frames: &mut Vec<HeaderFrame<'a>>,
+    line: &str,
+    newest: &'a message::Header,
+    largest_frame: usize,
+) {
+    match frames.last_mut() {
+        Some(frame) if frame.payload.len() + line.len() <= largest_frame => {
+            frame.payload.push_str(line);
+            frame.newest = newest;
+        }
+        _ => frames.push(HeaderFrame { payload: line.to_owned(), newest }),
+    }
+}
+
+fn header_line(hdr: &message::Header) -> String {
+    format!(
+        "{:<6} {} {:>6} {:<6}{:<7} {:<6} {} {}\r",
+        hdr.id.0,
+        hdr.msg_type.as_char(),
+        hdr.body_length,
+        hdr.dst.columns().to,
+        at_bbs(&hdr.dst),
+        hdr.from,
+        urf::time::utc(hdr.created, "%y%m%d"),
+        hdr.subject,
+    )
 }
 
 fn at_bbs(dst: &message::Destination) -> String {
@@ -71,24 +99,24 @@ fn at_bbs(dst: &message::Destination) -> String {
     }
 }
 
-/// Format a mail-for beacon payload from a list of callsigns with unread mail.
+/// Format mail-for beacon payloads from a list of callsigns with unread mail.
 ///
-/// The output is a simple list:
+/// Each payload is a simple list:
 /// ```text
 /// Mail for: G8BPQ M0ABC VK2DOT
 /// ```
-pub(crate) fn format_mail_for_beacon(callsigns: &[urf_mail::message::Recipient]) -> Vec<u8> {
-    if callsigns.is_empty() {
-        return Vec::new();
-    }
-
-    let mut out = String::from("Mail for:");
+fn format_mail_for_beacon(callsigns: &[message::Recipient], largest_frame: usize) -> Vec<String> {
+    let mut lists: Vec<String> = Vec::new();
     for call in callsigns {
-        out.push(' ');
-        out.push_str(call);
+        let name = format!(" {call}");
+        match lists.last_mut() {
+            Some(list) if list.len() + name.len() + "\r".len() <= largest_frame => {
+                list.push_str(&name);
+            }
+            _ => lists.push(format!("Mail for:{name}")),
+        }
     }
-    out.push('\r');
-    out.into_bytes()
+    lists.into_iter().map(|list| list + "\r").collect()
 }
 
 pub fn spawn(
@@ -96,9 +124,10 @@ pub fn spawn(
     packet: Arc<urf::packetd::Protocol>,
     station: station::Id,
     messages: message_store::Handle,
+    started: jiff::Timestamp,
     cancel: CancellationToken,
 ) {
-    tokio::spawn(run(config.clone(), station, packet, messages, cancel));
+    tokio::spawn(run(config.clone(), station, packet, messages, started, cancel));
 }
 
 async fn run(
@@ -106,21 +135,27 @@ async fn run(
     src: station::Id,
     packet: Arc<urf::packetd::Protocol>,
     messages: message_store::Handle,
+    started: jiff::Timestamp,
     cancel: CancellationToken,
 ) {
-    let fbb = station::Id::parse("FBB").expect("FBB is an address");
-    let mail = station::Id::parse("MAIL").expect("MAIL is an address");
-    let mut last = (jiff::Timestamp::UNIX_EPOCH, message::Id(0));
+    let to = |dst: &str| Ui {
+        packet: &packet,
+        what: format!("mail beacon to {dst}"),
+        src,
+        dst: station::Id::parse(dst).expect("FBB and MAIL are addresses"),
+        via: &[],
+        ports: &config.ports,
+    };
+    let (fbb, mail) = (to("FBB"), to("MAIL"));
+    let mut last = (started, message::Id(0));
     let mut ticks = super::periodic::Ticks::every(config.every, cancel);
     while ticks.next().await {
-        let mut beacons: Vec<(&station::Id, Vec<u8>)> = Vec::new();
         if config.headers {
             let (since, after) = last;
             match messages.bulletins_since(since, after).await {
-                Ok(headers) => {
-                    if let Some(newest) = headers.last() {
+                Ok(bulletins) => {
+                    if let Some(newest) = announce_bulletins(&fbb, &bulletins).await {
                         last = (newest.readable_at.unwrap_or(since), newest.id);
-                        beacons.push((&fbb, format_header_beacon(&headers)));
                     }
                 }
                 Err(e) => log::warn!("mail beacon: reading the bulletins: {e}"),
@@ -128,18 +163,50 @@ async fn run(
         }
         if config.mail_for {
             match messages.who_has_unread().await {
-                Ok(calls) => {
-                    let payload = format_mail_for_beacon(&calls);
-                    if !payload.is_empty() {
-                        beacons.push((&mail, payload));
-                    }
-                }
+                Ok(callsigns) => announce_mail(&mail, &callsigns).await,
                 Err(e) => log::warn!("mail beacon: reading who has mail: {e}"),
             }
         }
-        for (dst, payload) in beacons {
-            let ui = Ui { src, dst: *dst, via: &[], ports: &config.ports };
-            send(&packet, &format!("mail beacon to {dst}"), &ui, &Bytes::from(payload)).await;
+    }
+}
+
+async fn announce_bulletins<'a>(
+    ui: &Ui<'_>,
+    bulletins: &'a [message::Header],
+) -> Option<&'a message::Header> {
+    if bulletins.is_empty() {
+        return None;
+    }
+    let mut announced = Vec::new();
+    for port in ui.offered_ports() {
+        let Some(largest_frame) = ui.largest_frame(&port).await else { continue };
+        let beacon = format_header_beacon(bulletins, largest_frame);
+        for bulletin in beacon.too_long {
+            log::warn!(
+                "{} leaves out bulletin {} on port {port}: \
+                 its line is longer than the {largest_frame} bytes of a frame",
+                ui.what,
+                bulletin.id
+            );
+        }
+        for frame in beacon.frames {
+            match ui.send_on(&port, frame.payload.into()).await {
+                Outcome::Sent => announced.push(frame.newest),
+                Outcome::NotSent => break,
+            }
+        }
+    }
+    announced.into_iter().max_by_key(|bulletin| (bulletin.readable_at, bulletin.id))
+}
+
+async fn announce_mail(ui: &Ui<'_>, callsigns: &[message::Recipient]) {
+    if callsigns.is_empty() {
+        return;
+    }
+    for port in ui.offered_ports() {
+        let Some(largest_frame) = ui.largest_frame(&port).await else { continue };
+        for payload in format_mail_for_beacon(callsigns, largest_frame) {
+            ui.send_on(&port, payload.into()).await;
         }
     }
 }

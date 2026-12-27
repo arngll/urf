@@ -192,6 +192,17 @@ impl Protocol {
         }
     }
 
+    pub async fn largest_frame(&self, port: &port::Name) -> Result<usize, ProtocolError> {
+        match &self.0 {
+            Inner::NotConfigured => Err(ProtocolError::NotConfigured),
+            Inner::Attached(attached) => attached.largest_frame(port).await,
+            #[cfg(any(test, feature = "test-util"))]
+            Inner::Scripted(scripted) => {
+                scripted.largest_frames.get(port).copied().ok_or_else(not_offered)
+            }
+        }
+    }
+
     pub async fn routes(&self) -> Result<netrom::routing::Tables, ProtocolError> {
         match &self.0 {
             Inner::NotConfigured => Err(ProtocolError::NotConfigured),
@@ -305,6 +316,9 @@ pub type Dial = Box<
 >;
 
 #[cfg(any(test, feature = "test-util"))]
+pub type SendUi = Box<dyn Fn(SentUi) -> Result<(), ProtocolError> + Send + Sync>;
+
+#[cfg(any(test, feature = "test-util"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SentUi {
     pub port: port::Name,
@@ -318,8 +332,9 @@ pub struct SentUi {
 #[derive(Default)]
 pub struct Scripted {
     pub ports: BTreeMap<port::Num, transport::Port>,
+    pub largest_frames: BTreeMap<port::Name, usize>,
     pub dial: Option<Dial>,
-    pub ui: Option<tokio::sync::mpsc::UnboundedSender<SentUi>>,
+    pub ui: Option<SendUi>,
     pub routes: Option<netrom::routing::Tables>,
     pub status: Option<transport::Status>,
     pub quiesce: Option<Quiesce>,
@@ -338,9 +353,8 @@ impl Scripted {
     }
 
     fn send_ui(&self, sent: SentUi) -> Result<(), ProtocolError> {
-        let ui = self.ui.as_ref().ok_or(ProtocolError::NotConfigured)?;
-        let _ = ui.send(sent);
-        Ok(())
+        let send = self.ui.as_ref().ok_or(ProtocolError::NotConfigured)?;
+        send(sent)
     }
 }
 
@@ -458,6 +472,13 @@ impl Attached {
         };
         self.handle()?.send(send).await.map_err(failed)
     }
+
+    async fn largest_frame(&self, port: &port::Name) -> Result<usize, ProtocolError> {
+        let ports = self.handle()?.ports().await.map_err(failed)?;
+        let described = ports.iter().find(|offered| offered.name == *port);
+        let largest = described.ok_or_else(not_offered)?.largest_frame;
+        Ok(usize::try_from(largest).unwrap_or(usize::MAX))
+    }
 }
 
 fn established<P: Carries>(
@@ -481,6 +502,10 @@ async fn answered_within<T>(
 
 fn failed(why: impl std::fmt::Display) -> ProtocolError {
     ProtocolError::Failed(why.to_string())
+}
+
+fn not_offered() -> ProtocolError {
+    failed("packetd offers no such port")
 }
 
 #[derive(Default)]

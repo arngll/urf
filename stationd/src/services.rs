@@ -92,6 +92,7 @@ fn beacons(station: &Station<'_>, my_id: &station::Id, cancel: &CancellationToke
             station.packet.clone(),
             *my_id,
             station.messagesd.messages.clone(),
+            urf::time::Clock::system().now(),
             cancel.child_token(),
         );
         log::info!("mail beacons every {}", urf::duration::friendly(beacon.every));
