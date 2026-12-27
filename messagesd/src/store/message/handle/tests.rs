@@ -266,7 +266,7 @@ fn a_store_of_another_schema_version_is_refused() {
     assert_eq!(
         refused.to_string(),
         format!(
-            "{}: the database has schema version 1, and this program needs version 4",
+            "{}: the database has schema version 1, and this program needs version 5",
             path.display()
         )
     );
@@ -566,12 +566,12 @@ fn an_email_destination_is_stored_with_no_to_and_the_address_at() {
     let id = store.create_message(header.clone(), "hi").unwrap();
 
     let db = Connection::open(&path).unwrap();
-    let columns: (Vec<u8>, Vec<u8>) = db
+    let columns: (String, String) = db
         .query_row("SELECT to_call, at_bbs FROM message_headers", [], |row| {
             Ok((row.get(0)?, row.get(1)?))
         })
         .unwrap();
-    assert_eq!(columns, (Vec::new(), b"John.Doe@Example.com".to_vec()));
+    assert_eq!(columns, (String::new(), "John.Doe@Example.com".to_owned()));
     assert_eq!(store.get_header(id).unwrap().unwrap().dst, header.dst);
 }
 
@@ -584,9 +584,9 @@ fn a_row_with_an_address_in_to_or_at_reads_as_an_email_destination() {
         .unwrap()
         .execute_batch(
             "INSERT INTO message_headers (id, msg_type, from_call, to_call, at_bbs, bid, created) VALUES \
-                 (1, 'P', CAST('W1AW' AS BLOB), CAST('USER@EXAMPLE.COM' AS BLOB), x'', CAST('1_N7LEM' AS BLOB), '2023-11-14T22:13:20Z'), \
-                 (2, 'P', CAST('W1AW' AS BLOB), CAST('N7LEM' AS BLOB), CAST('OPERATOR@EXAMPLE.NET' AS BLOB), CAST('2_N7LEM' AS BLOB), '2023-11-14T22:13:20Z'), \
-                 (3, 'P', CAST('W1AW' AS BLOB), CAST('N7LEM' AS BLOB), CAST('NOAM' AS BLOB), CAST('3_N7LEM' AS BLOB), '2023-11-14T22:13:20Z');",
+                 (1, 'P', 'W1AW', 'USER@EXAMPLE.COM', '', '1_N7LEM', '2023-11-14T22:13:20Z'), \
+                 (2, 'P', 'W1AW', 'N7LEM', 'OPERATOR@EXAMPLE.NET', '2_N7LEM', '2023-11-14T22:13:20Z'), \
+                 (3, 'P', 'W1AW', 'N7LEM', 'NOAM', '3_N7LEM', '2023-11-14T22:13:20Z');",
         )
         .unwrap();
 
@@ -663,10 +663,7 @@ fn stored_behind_its_back(column: &str, text: &str) -> (tempfile::TempDir, Handl
     store.create_message(make_message("W1AW", message::Type::Personal), "two").unwrap();
     Connection::open(&path)
         .unwrap()
-        .execute(
-            &format!("UPDATE message_headers SET {column} = ?1 WHERE id = 1"),
-            [text.as_bytes()],
-        )
+        .execute(&format!("UPDATE message_headers SET {column} = ?1 WHERE id = 1"), [text])
         .unwrap();
     (dir, store)
 }
@@ -722,9 +719,9 @@ fn a_damaged_addressee_is_named_when_the_addressees_alone_are_read() {
     Connection::open(&path)
         .unwrap()
         .execute_batch(
-            "UPDATE message_headers SET to_call = CAST('ALL' || char(13) || 'K 1' AS BLOB); \
-             UPDATE places SET area = CAST('/ALL' || char(13) || 'K 1' AS BLOB) \
-             WHERE area = CAST('/ALL' AS BLOB);",
+            "UPDATE message_headers SET to_call = 'ALL' || char(13) || 'K 1'; \
+             UPDATE places SET area = '/ALL' || char(13) || 'K 1' \
+             WHERE area = '/ALL';",
         )
         .unwrap();
     assert_eq!(store.categories(None).unwrap_err().to_string(), expected);
@@ -863,7 +860,7 @@ fn a_stored_row_whose_bid_is_blank_is_refused_as_corrupt() {
     let id = store.create_message(make_message("VK2DOT", message::Type::Personal), "a").unwrap();
     Connection::open(&db_path)
         .unwrap()
-        .execute_batch("UPDATE message_headers SET bid = x'' WHERE id = 1")
+        .execute_batch("UPDATE message_headers SET bid = '' WHERE id = 1")
         .unwrap();
 
     let err = store.get_header(id).unwrap_err();
@@ -885,8 +882,8 @@ fn a_stored_row_whose_subject_or_attachments_name_has_a_line_break_is_read_as_on
     Connection::open(&db_path)
         .unwrap()
         .execute_batch(
-            "UPDATE message_headers SET subject = CAST('x' || char(13) || 'K 1' AS BLOB); \
-             UPDATE attachments SET name = CAST('a' || char(10) || 'b' AS BLOB);",
+            "UPDATE message_headers SET subject = 'x' || char(13) || 'K 1'; \
+             UPDATE attachments SET name = 'a' || char(10) || 'b';",
         )
         .unwrap();
 

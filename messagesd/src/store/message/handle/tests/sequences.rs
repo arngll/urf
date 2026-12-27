@@ -51,7 +51,7 @@ fn sequence(area: &str, name: Name, members: usize) -> Sequence {
     Sequence { area: urf_mail::message::testing::area(area), name, members }
 }
 
-fn rows(store: &Handle) -> Vec<(String, Vec<u8>, String, u32)> {
+fn rows(store: &Handle) -> Vec<(String, String, String, u32)> {
     store
         .db
         .read(|conn| {
@@ -65,8 +65,8 @@ fn rows(store: &Handle) -> Vec<(String, Vec<u8>, String, u32)> {
         .unwrap()
 }
 
-fn row(operator: &str, area: &str, name: &str, id: u32) -> (String, Vec<u8>, String, u32) {
-    (operator.to_owned(), area.into(), name.to_owned(), id)
+fn row(operator: &str, area: &str, name: &str, id: u32) -> (String, String, String, u32) {
+    (operator.to_owned(), area.to_owned(), name.to_owned(), id)
 }
 
 fn mailbox() -> Handle {

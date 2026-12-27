@@ -7,7 +7,7 @@ use message::Selection;
 use message::Type::{Bulletin, Personal, Traffic};
 use message::sequence::Name as SequenceName;
 use messagesd_client::message::{AreaCounts, Requester, Scope, SequenceMark};
-use messagesd_client::traffic::Act;
+use messagesd_client::traffic::{Act, Disposition, Kind, Line};
 use proptest::prelude::*;
 use urf::station::testing::who;
 use urf_mail::message::testing::{NOW, area, name, new_message, selected};
@@ -44,6 +44,66 @@ fn mail_for_kz2x() -> Handle {
     send(&store, Personal, "W1AW", "KZ2X");
     store.make_area(&made("KZ2X/SAVED"), user("KZ2X")).unwrap();
     store
+}
+
+fn types(store: &Handle, table: &str, column: &str) -> Vec<String> {
+    let sql = format!("SELECT DISTINCT typeof({column}) FROM {table}");
+    store
+        .db
+        .read(move |conn| {
+            let types = conn
+                .prepare_cached(&sql)?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok::<_, StoreError>(types)
+        })
+        .unwrap()
+}
+
+#[test]
+fn only_a_body_and_the_data_of_a_file_are_blobs() {
+    let store = test_store();
+    let new = message::New {
+        from: urf_mail::message::testing::originator(b"M\xDCLLER"),
+        dst: urf_mail::message::testing::station(b"J\xD6RG", b"M\xDCNCHEN.DEU.EU"),
+        bid: message::Bid::new(b"1_M\xDCLLER"),
+        subject: b"Tr\xE8s bien".into(),
+        attachments: vec![urf_mail::Attachment::octet_stream(b"\xE9t\xE9.txt".into(), &b"73"[..])],
+        ..new_message(Traffic, "W1AW", "KZ2X", "Test", NOW)
+    };
+    let id = store.create_message(new, "text").unwrap();
+    store.enqueue_and_mark_routed(id, vec![], NOW).unwrap();
+    let saved = message::Area::parse(b"/KZ2X/M\xDCLL").unwrap();
+    store.make_area(&saved.try_into().unwrap(), user("KZ2X")).unwrap();
+    let line = Line::parse(b"par t\xE9l\xE9phone").unwrap();
+    let disposed = Act::Disposed(Disposition { kind: Kind::Delivered, line });
+    for act in [Act::Claimed, disposed.clone()] {
+        store.record(&id.into(), act, handler(), NOW).unwrap();
+    }
+    let scope = Scope { requester: sysop(), killed: false };
+    store
+        .mark_sequence(&SequenceName::seen(), &Selection::All, SequenceMark::Add, &scope, NOW)
+        .unwrap();
+
+    assert_eq!(store.steps(&id.into(), handler()).unwrap()[1].act, disposed);
+    for (table, column) in [
+        ("message_headers", "from_call"),
+        ("message_headers", "to_call"),
+        ("message_headers", "at_bbs"),
+        ("message_headers", "bid"),
+        ("message_headers", "subject"),
+        ("places", "area"),
+        ("areas", "name"),
+        ("made_areas", "name"),
+        ("attachments", "name"),
+        ("msg_bids", "bid"),
+        ("sequences", "area"),
+        ("traffic_steps WHERE line IS NOT NULL", "line"),
+    ] {
+        assert_eq!(types(&store, table, column), ["text"], "{column} of {table}");
+    }
+    assert_eq!(types(&store, "message_bodies", "body"), ["blob"]);
+    assert_eq!(types(&store, "attachment_data", "data"), ["blob"]);
 }
 
 fn file(store: &Handle, from: &str, into: &str) -> Result<Vec<String>, String> {

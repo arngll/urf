@@ -408,10 +408,31 @@ mod tests {
         assert_eq!(
             refused.to_string(),
             format!(
-                "{}: the database has schema version 1, and this program needs version 2",
+                "{}: the database has schema version 1, and this program needs version 3",
                 path.display()
             )
         );
+    }
+
+    #[test]
+    fn a_destination_is_kept_as_text_octet_for_octet() {
+        let store = open_store();
+        let delivered = Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 };
+        store.record_fwd(b"M\xDCNCHEN", &partner("W1AW"), delivered, ts(100)).unwrap();
+
+        assert_eq!(store.destinations().unwrap()[0].dst, b"M\xDCNCHEN");
+        let types: (String, String) = store
+            .db
+            .read(|conn| {
+                Ok::<_, StoreError>(conn.query_row(
+                    "SELECT typeof(p.dst), typeof(m.dst) \
+                     FROM partner_stats p JOIN destination_meta m ON m.dst = p.dst",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(types, ("text".to_owned(), "text".to_owned()));
     }
 
     #[test]
