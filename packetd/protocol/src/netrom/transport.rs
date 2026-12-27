@@ -669,9 +669,6 @@ impl Circuit {
 
     /// Queue `data`, split at paclen.
     fn enqueue(&mut self, data: Bytes) {
-        if data.is_empty() {
-            return;
-        }
         let paclen = self.params.paclen.get();
         let mut rest = data;
         while rest.len() > paclen {

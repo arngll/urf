@@ -2717,7 +2717,8 @@ indications), and the router owns the timers.  Model:
   same way, as Linux and LinBPQ have it (ukza-831.96.58).
 - **Window.**  V(S), V(A), V(R) mod 256 under a `Window` of 1 to 127,
   the smaller of what was proposed and ours.  `send` splits at
-  paclen with more-follows on every piece but the last, sends what
+  paclen with more-follows on every piece but the last, so an empty
+  message is one frame with no octets, sends what
   the window and the far end's choke allow, and queues the rest; an
   acknowledgment or a withdrawn choke sends more.  While our request
   is out, `send` queues all of it, to go on the connect
