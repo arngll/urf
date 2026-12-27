@@ -206,6 +206,8 @@ pub enum Closed {
     Timeout,
     #[strum(serialize = "idle")]
     Idle,
+    #[strum(serialize = "no way to the far end")]
+    CutOff,
 }
 
 /// A node's user asks for a circuit; `accept` or `refuse` answers.
@@ -744,6 +746,12 @@ impl Circuit {
         self.taken_while_choked = 0;
         self.take_received(&mut effects);
         self.ask_to_disconnect(&mut effects, remote);
+        effects
+    }
+
+    pub fn cut_off(&mut self) -> Effects {
+        let mut effects = Effects::default();
+        self.close(&mut effects, Closed::CutOff);
         effects
     }
 

@@ -429,7 +429,8 @@ PeerDisconnectRequest ==
                    vr, last_acked, peer_vs, misdelivered, goodbye>>
 
 \* A reset, the far end having no such circuit: closed wherever the
-\* circuit was but Closed, and not answered.
+\* circuit was but Closed, and not answered.  cut_off(), once the link
+\* has gone and no other route is left, is the same step.
 PeerReset ==
     /\ state \in {"AwaitingAck", "Connected", "AwaitingAccept", "AwaitingDisconnectAck"}
     /\ Tick

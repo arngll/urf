@@ -957,6 +957,12 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         self.destinations.get(&destination)?.hop()
     }
 
+    pub fn has_way_besides(&self, destination: station::Id, besides: Via<P>) -> bool {
+        self.destinations.get(&destination).is_some_and(|d| {
+            d.neighbors().any(|via| via != besides && d.hop_through(via).is_some())
+        })
+    }
+
     // --- INP3 ---
 
     /// The interlink to `via` is measured: it is an INP3 neighbor

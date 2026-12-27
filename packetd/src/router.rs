@@ -1407,6 +1407,7 @@ impl Router {
                         transport::Closed::Idle => session::Closed::Idle,
                         transport::Closed::Reset => session::Closed::Reset,
                         transport::Closed::Peer => session::Closed::Peer,
+                        transport::Closed::CutOff => session::Closed::LinkFailure,
                         transport::Closed::Refused | transport::Closed::Local => {
                             session::Closed::Normal
                         }
@@ -1740,9 +1741,19 @@ impl Linked<Option<Probe>> for Router {
 
     fn link_lost(&mut self, via: Via<port::Num>) {
         self.links.forget(via);
-        let circuits = &self.circuits;
-        let asking = |id: &CircuitId| circuits.get(*id).is_some_and(|c| c.attempt().is_some());
-        self.first_hops.retain(|id, hop| *hop != via || asking(id));
+        let on_it: Vec<(CircuitId, station::Id)> = self
+            .circuits
+            .iter()
+            .filter(|c| c.attempt().is_none())
+            .map(|c| (c.local(), c.remote_node()))
+            .filter(|&(id, remote)| self.hop(id, remote) == Some(via))
+            .collect();
+        for (id, remote) in on_it {
+            self.first_hops.remove(&id);
+            if !self.table.has_way_besides(remote, via) {
+                self.drive(id, Circuit::cut_off);
+            }
+        }
         self.table.link_lost(via);
         if self.table.interlink_lost(via) {
             self.tell_what_is_gone();

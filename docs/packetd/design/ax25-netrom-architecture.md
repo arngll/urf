@@ -2679,8 +2679,8 @@ indications), and the router owns the timers.  Model:
   far end's request waits on the session's `accept` or `refuse`),
   Connected, AwaitingDisconnectAck, Closed.  The circuit is gone
   exactly when `Indication::Closed` has been given, with why:
-  `Refused`, `Peer`, `Local`, `Timeout`.  A retransmitted connect
-  request gets its acknowledgment again.  A connect request that names
+  `Refused`, `Peer`, `Reset`, `Local`, `Timeout`, `Idle`, `CutOff`.  A
+  retransmitted connect request gets its acknowledgment again.  A connect request that names
   a circuit we hold and is not a repeat comes from a node that has
   forgotten that circuit, most often because it restarted and numbers
   its circuits from the start again.  A request is a repeat if it has
@@ -4052,8 +4052,13 @@ no link to has one placed (`Handle::place_trying`, no text
 session) and waits, queued up to 64 frames, until the link says it
 is up.  Writes never wait: a link that has all it can hold has the
 frame queued, and NET/ROM's own retransmission covers what is lost.
-A link that closes, or lets go, derates its routes
-(`Table::link_lost`).
+A link that closes derates its routes (`Table::link_lost`), unless the
+router had let it go for being quiet.  A circuit that went by the link
+carries on over another neighbor's route if the table has one.  A
+circuit that has none ends at once (`Circuit::cut_off`), and its session
+is told that the link failed, which the packet interface calls
+`PORT_DOWN`.  A call still being placed is left to its own tries, each
+of which places the link again.
 
 The link to a neighbor that a static route names is kept up.  It is
 placed when the router starts (`Router::begin`), or when a route first
@@ -4081,9 +4086,9 @@ unchokes it.  The link beneath a circuit is named to its session by a
 links to several of the station's addresses and each may be in a mode of
 its own; ROSE names the link beneath a call the same way.  A session
 that lets go brings its circuit down.  `Closed` ends the session with
-why: `Timeout`, `Idle`, `Reset` and `Peer` as such, the rest as
-`Normal`, except while packetd is stopping (see Shutdown, below).  A
-session's disconnect request goes out only once the far end has
+why: `Timeout`, `Idle`, `Reset` and `Peer` as such, `CutOff` as
+`LinkFailure`, the rest as `Normal`, except while packetd is stopping
+(see Shutdown, below).  A session's disconnect request goes out only once the far end has
 acknowledged all of its data, so a circuit that ends as `Peer` ended
 before that, and the client is told `DISCONNECTED` even if it had asked
 to disconnect; `SHUTDOWN` says that everything arrived.  The router takes a
@@ -7117,8 +7122,9 @@ used: rules 3 and 4 are one lookup.  A first neighbor the request names
 carries the call even where the table has no route through it.  Named
 without a port, it is the neighbor of that callsign, and if it is one on
 several ports the request does not say enough.  When the link to it
-fails, an established circuit carries on over the table's best route,
-while a call still being placed keeps to the neighbor it was given until
+fails, an established circuit carries on over another neighbor's route
+if the table has one, and ends with `PORT_DOWN` if it has none, while a
+call still being placed keeps to the neighbor it was given until
 its attempts run out.
 
 **How a frame was received** is what its modem reports.  A modem that
