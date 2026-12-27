@@ -457,7 +457,7 @@ mod tests {
     }
 
     fn placed(text: &str, current: &str) -> Selection {
-        let numbers = text.parse::<Numbers>().unwrap();
+        let numbers = Numbers::parse(text).unwrap();
         Selection::Numbered(vec![numbers.placed(&area(current), &who("N7LEM"))])
     }
 
@@ -553,10 +553,10 @@ mod tests {
             ("wx", "/WX"),
             ("/wx", "/WX"),
         ] {
-            let typed: TypedArea = text.parse().unwrap();
+            let typed = TypedArea::parse(text).unwrap();
             assert_eq!(typed.of(&who("N7LEM")).to_string(), path, "{text}");
         }
-        assert_eq!("WX/".parse::<TypedArea>(), Err(NotAnArea("WX/".into())));
+        assert_eq!(TypedArea::parse("WX/"), Err(NotAnArea("WX/".into())));
     }
 
     #[test]
@@ -677,6 +677,12 @@ mod tests {
         assert_eq!(placed("KZ2X/SENT/3", "AX25"), of("KZ2X/SENT", &[(3, 3)]));
         assert_eq!(placed("/N7LEM/SENT/3", "AX25"), of("N7LEM/SENT", &[(3, 3)]));
         assert_eq!(placed("1-4000000000", "WX"), of("WX", &[(1, 4_000_000_000)]));
+        assert_eq!(
+            Numbers::parse(b"j\xD6rg/3").unwrap().placed(&area("WX"), &who("N7LEM")),
+            Numbered { area: area(b"J\xD6RG"), spans: vec![span(3, 3)] }
+        );
+        assert_eq!(Numbers::parse(b"\xE8/3").unwrap().to_bstring(), b"/\xE8/3");
+        assert_eq!(Numbers::parse(b"3\xE8"), Err(NotAList(b"3\xE8".into())));
     }
 
     #[test]
@@ -703,21 +709,21 @@ mod tests {
             "/N7LEM/SENT",
         ] {
             assert_eq!(
-                bad.parse::<Numbers>().unwrap_err().to_string(),
-                format!("{bad} is not a message list")
+                Numbers::parse(bad).unwrap_err().to_string(),
+                format!("{bad:?} is not a message list")
             );
         }
     }
 
     #[test]
     fn a_selection_of_numbers_is_written_as_it_would_be_typed() {
-        assert_eq!(Numbers::from(number(3)).to_string(), "3");
-        assert_eq!("wx/1-3,7".parse::<Numbers>().unwrap().to_string(), "/WX/1-3,7");
-        assert_eq!("sent/1-3".parse::<Numbers>().unwrap().to_string(), "SENT/1-3");
-        assert_eq!(placed("1-3,7,9-10", "WX").to_string(), "/WX/1-3,7,9-10");
-        assert_eq!(placed("42", "N7LEM").to_string(), "/N7LEM/42");
-        assert_eq!(Selection::Area(area("WX")).to_string(), "[within /WX]");
-        assert_eq!(Selection::Area(area("N7LEM/SENT")).to_string(), "[within /N7LEM/SENT]");
+        assert_eq!(Numbers::from(number(3)).to_bstring(), "3");
+        assert_eq!(Numbers::parse("wx/1-3,7").unwrap().to_bstring(), "/WX/1-3,7");
+        assert_eq!(Numbers::parse("sent/1-3").unwrap().to_bstring(), "SENT/1-3");
+        assert_eq!(placed("1-3,7,9-10", "WX").to_bstring(), "/WX/1-3,7,9-10");
+        assert_eq!(placed("42", "N7LEM").to_bstring(), "/N7LEM/42");
+        assert_eq!(Selection::Area(area("WX")).to_bstring(), "[within /WX]");
+        assert_eq!(Selection::Area(area("N7LEM/SENT")).to_bstring(), "[within /N7LEM/SENT]");
     }
 
     #[test]
@@ -729,8 +735,8 @@ mod tests {
             numbers_of(&entries),
             [numbered("WX", &[(1, 2), (5, 5)]), numbered("N7LEM/SENT", &[(4, 4), (3, 3)])]
         );
-        assert_eq!(Selection::Listed(entries.to_vec()).to_string(), "/WX/1-2,5 /N7LEM/SENT/4,3");
-        assert_eq!(Selection::Listed(vec![]).to_string(), "");
+        assert_eq!(Selection::Listed(entries.to_vec()).to_bstring(), "/WX/1-2,5 /N7LEM/SENT/4,3");
+        assert_eq!(Selection::Listed(vec![]).to_bstring(), "");
     }
 
     const PATH: &str = "/?[A-Za-z0-9][A-Za-z0-9.-]{0,9}(/[A-Za-z0-9][A-Za-z0-9.-]{0,9}){0,3}";
@@ -746,7 +752,7 @@ mod tests {
             let spans: Vec<(u32, u32)> =
                 spans.into_iter().map(|(n, more)| (n, n.saturating_add(more))).collect();
             let numbered = numbered(&path, &spans);
-            let read = numbered.to_string().parse::<Numbers>().unwrap();
+            let read = Numbers::parse(numbered.to_bstring()).unwrap();
             prop_assert_eq!(read.placed(&area("AX25"), &who("KZ2X")), numbered);
         }
 
@@ -754,6 +760,15 @@ mod tests {
         fn an_area_reads_back_as_it_is_written(path in PATH) {
             let written = area(&path);
             prop_assert_eq!(written.to_string().parse::<Area>(), Ok(written));
+        }
+
+        #[test]
+        fn a_typed_area_reads_back_as_it_is_written(
+            level in prop::collection::vec(prop_oneof![0x30u8..0x7f, 0x80u8..], 1..8),
+            sent in any::<bool>(),
+        ) {
+            let typed = if sent { TypedArea::OwnSent } else { TypedArea::Named(area(&level)) };
+            prop_assert_eq!(TypedArea::parse(typed.to_bstring()), Ok(typed));
         }
 
         #[test]
@@ -785,7 +800,8 @@ mod tests {
             let _ = Area::parse(&octets);
             let _ = text.parse::<Area>();
             let _ = text.parse::<Name>();
-            let _ = text.parse::<Numbers>();
+            let _ = Numbers::parse(&octets);
+            let _ = TypedArea::parse(&octets);
         }
     }
 
@@ -847,7 +863,7 @@ mod tests {
             let path = format!("/N7LEM/{}", levels.join("/"));
             let made = path.parse::<Area>().ok().and_then(|area| MadeArea::try_from(area).ok());
             if let Some(made) = made {
-                let typed = format!("{made}/{n}").parse::<Numbers>();
+                let typed = Numbers::parse(format!("{made}/{n}"));
                 let placed = typed.unwrap().placed(&area("WX"), &who("N7LEM"));
                 let expected = Name { area: made.into(), number: number(n) };
                 prop_assert_eq!(placed, Numbered::from(expected));

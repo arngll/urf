@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::ByteSlice as _;
 use jiff::Timestamp;
 
 use super::{
@@ -52,16 +53,16 @@ pub fn header(
     }
 }
 
-pub fn area(text: &str) -> Area {
-    text.parse().expect("the name of an area")
+pub fn area(text: impl AsRef<[u8]>) -> Area {
+    Area::parse(text).expect("the name of an area")
 }
 
-pub fn name(text: &str) -> Name {
-    let (path, number) = text.rsplit_once('/').expect("an area and a number");
-    Name { area: area(path), number: number.parse().expect("a message's number") }
+pub fn name(text: impl AsRef<[u8]>) -> Name {
+    let (path, number) = text.as_ref().rsplit_once_str(b"/").expect("an area and a number");
+    Name { area: area(path), number: crate::octets::parse(number).expect("a message's number") }
 }
 
-pub fn entry(listed_as: &str, header: Header) -> Entry {
+pub fn entry(listed_as: impl AsRef<[u8]>, header: Header) -> Entry {
     Entry { name: name(listed_as), header }
 }
 
@@ -81,7 +82,7 @@ pub fn new_message(msg_type: Type, from: &str, to: &str, subject: &str, created:
 pub fn selected(names: &str) -> Selection {
     let user = urf::station::testing::who("N7LEM");
     let placed = |name: &str| {
-        let numbers: Numbers = name.parse().expect("an area and its numbers");
+        let numbers = Numbers::parse(name).expect("an area and its numbers");
         numbers.placed(&area("N7LEM"), &user)
     };
     Selection::Numbered(names.split_whitespace().map(placed).collect())

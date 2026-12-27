@@ -329,8 +329,8 @@ fn a_name_is_the_first_word_after_the_command_or_nothing() {
 #[test]
 fn a_word_that_is_no_command_is_refused() {
     assert_eq!(
-        command("xyzzy").map_err(|shown| shown.to_string()),
-        Err("*** Unknown command: xyzzy".to_owned())
+        command("xyzzy").map_err(|shown| shown.to_bstring()),
+        Err("*** Unknown command: xyzzy".into())
     );
 }
 

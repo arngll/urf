@@ -224,7 +224,7 @@ async fn a_message_moved_from_the_sent_area_is_listed_under_the_place_it_has() {
     );
     assert_eq!(
         say(&mut ui, "L [from n7lem]").await,
-        said(&format!("{HEADER}    1 P   N    N7LEM      a@b.exampl Hi\n"))
+        said(format!("{HEADER}    1 P   N    N7LEM      a@b.exampl Hi\n"))
     );
     assert_eq!(say(&mut ui, "AREA SENT").await, said("Area /N7LEM/SENT: 0 messages, 0 new.\n"));
 }

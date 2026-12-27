@@ -244,7 +244,7 @@ mod tests {
         );
         assert_eq!(
             stack.dispatch("fwdstat", &mut state).await,
-            vec![Response::Output(format!("{}\n", crate::command::error::MailDisabled))]
+            vec![Response::Output(format!("{}\n", crate::command::error::MailDisabled).into())]
         );
         assert_eq!(
             stack.dispatch("getportctext", &mut state).await,

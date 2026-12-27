@@ -57,13 +57,13 @@ async fn a_failure_partway_keeps_what_was_done_to_the_messages_before_it() {
         std::future::ready(if fails {
             Err(failed())
         } else {
-            Ok(format!("Message {name} killed.\n"))
+            Ok(BString::from(format!("Message {name} killed.\n")))
         })
     };
     let n7lem = bbs.requester(Proven::Nothing);
 
     let four = ["WX/1", "WX/2", "WX/3", "WX/4"].map(selected);
-    let done = Value::Text("Message /WX/1 killed.\nMessage /WX/2 killed.\n".to_owned());
+    let done = Value::Text("Message /WX/1 killed.\nMessage /WX/2 killed.\n".into());
     assert_eq!(
         each_chosen(&bbs, &four, n7lem, killed).await,
         Err(Diagnostic::Partway { done: Box::new(done), why: Box::new(failed()) })
@@ -120,7 +120,7 @@ async fn a_user_who_reached_the_sysops_hold_would_be_refused() {
     let t = with_a_message_for_k1abc(message::Type::Personal);
     assert_eq!(
         sysops_command_of_a_user(&t, BbsSysopCommands::Hold).await,
-        Some(Value::Text("Not authorized to hold or release this message.\n".to_owned()))
+        Some(Value::Text("Not authorized to hold or release this message.\n".into()))
     );
     assert!(!header(&t).await.held());
 }
@@ -131,7 +131,7 @@ async fn a_user_who_reached_the_sysops_unhold_would_be_refused() {
     t.messages.hold_message(message::Id(1), Requester::Station).await.unwrap();
     assert_eq!(
         sysops_command_of_a_user(&t, BbsSysopCommands::Unhold).await,
-        Some(Value::Text("Not authorized to hold or release this message.\n".to_owned()))
+        Some(Value::Text("Not authorized to hold or release this message.\n".into()))
     );
     assert!(header(&t).await.held());
 }

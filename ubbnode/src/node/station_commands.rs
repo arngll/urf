@@ -337,7 +337,7 @@ mod tests {
     }
 
     fn said(text: &str) -> Vec<Response> {
-        vec![Response::Output(text.to_owned())]
+        vec![Response::Output(text.into())]
     }
 
     #[test]

@@ -638,6 +638,7 @@ mod tests {
     use crate::definitions::DateSpec;
     use crate::definitions::Definitions;
     use urf::station;
+    use urf_mail::message;
 
     const COMMANDS: &str = r#"
 command "l*ist" category="Mail" help="List" returns="msglist" {
@@ -692,7 +693,7 @@ abbrev "SS" "SK"
                 Form::Call(call) => call,
                 computed => panic!("{}", computed.name()),
             },
-            Arg::Value(value) => panic!("{value}"),
+            Arg::Value(value) => panic!("{value:?}"),
         }
     }
 
@@ -706,21 +707,21 @@ abbrev "SS" "SK"
 
     #[test]
     fn a_piece_is_a_bracket_a_string_a_qualifier_or_a_word() {
-        let mut input = "  [ \"a \\\"quoted\\\" one\" /fr*om= wo[[rd ]";
+        let mut input = &b"  [ \"a \\\"quoted\\\" one\" /fr*om= wo[[rd ]"[..];
         assert_eq!(piece(&mut input), Ok(Some(Piece::Open)));
         assert_eq!(piece(&mut input), Ok(Some(Piece::Quoted("a \"quoted\" one".into()))));
         assert_eq!(piece(&mut input), Ok(Some(Piece::Qual("fr*om=".into()))));
         assert_eq!(piece(&mut input), Ok(Some(Piece::Word("wo[rd".into()))));
         assert_eq!(piece(&mut input), Ok(Some(Piece::Close)));
         assert_eq!(piece(&mut input), Ok(None));
-        assert_eq!(input, "");
+        assert_eq!(input, b"");
     }
 
     #[test]
     fn what_no_piece_reads_is_named() {
-        assert_eq!(piece(&mut "\"open ended"), Err(Unread::Unterminated));
-        assert_eq!(piece(&mut "/1st word"), Err(Unread::Unreadable("/1st".into())));
-        let mut input = "ok \"open";
+        assert_eq!(piece(&mut &b"\"open ended"[..]), Err(Unread::Unterminated));
+        assert_eq!(piece(&mut &b"/1st word"[..]), Err(Unread::Unreadable("/1st".into())));
+        let mut input = &b"ok \"open"[..];
         assert_eq!(piece(&mut input), Ok(Some(Piece::Word("ok".into()))));
         assert_eq!(piece(&mut input), Err(Unread::Unterminated));
     }
@@ -753,10 +754,10 @@ abbrev "SS" "SK"
             "the line goes on after the expanded call"
         );
         assert_eq!(
-            rd("ss hi", &t).unwrap_err().to_string(),
+            rd("ss hi", &t).unwrap_err().to_bstring(),
             "*** SS: an abbreviation of an abbreviation"
         );
-        assert_eq!(rd("sk", &t).unwrap_err().to_string(), "*** Usage: S[END] to subject");
+        assert_eq!(rd("sk", &t).unwrap_err().to_bstring(), "*** Usage: S[END] to subject");
     }
 
     #[test]
@@ -776,15 +777,18 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
         assert_eq!(held.params, vec![Arg::Value(Value::Word("H".into()))]);
         assert_eq!(bound(&rd("uh all", &t).unwrap().params[0]).verb.name, "STATUS");
         let mixed = rd("UH 3 ALL", &t).unwrap();
-        assert_eq!(mixed.params[0], Arg::Value(Value::Numbers("3".parse().unwrap())));
+        assert_eq!(
+            mixed.params[0],
+            Arg::Value(Value::Numbers(message::Numbers::parse("3").unwrap()))
+        );
         assert_eq!(bound(&mixed.params[1]).verb.name, "STATUS");
         assert_eq!(
-            rd("UH ALLX", &t).unwrap_err().to_string(),
+            rd("UH ALLX", &t).unwrap_err().to_bstring(),
             "*** UH: which takes a message list, not \"ALLX\"",
             "only the whole word"
         );
         assert_eq!(
-            rd("K ALL", &t).unwrap_err().to_string(),
+            rd("K ALL", &t).unwrap_err().to_bstring(),
             "*** KILL: which takes a message list, not \"ALL\"",
             "a word stands for something only where its parameter says so"
         );
@@ -818,7 +822,10 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
             panic!("a computed form in a msglist place is widened")
         };
         let Form::Computed(inner) = &**form else { panic!("computed") };
-        assert_eq!((inner.operator.name().as_str(), inner.pieces.as_str()), ("PICK", ""));
+        assert_eq!(
+            (inner.operator.name(), &inner.pieces),
+            ("PICK".to_owned(), &BString::default())
+        );
         assert_eq!(
             nested.quals["SINCE"],
             Arg::Value(Value::Date(DateSpec { year: None, month: 9, day: 1 }))
@@ -827,27 +834,27 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
         assert_eq!(twice.name(), "[[pick]]");
         assert_eq!(twice.returns(), None);
         assert_eq!(
-            read("[version] x", &t).unwrap_err().to_string(),
+            read("[version] x", &t).unwrap_err().to_bstring(),
             "*** [version]: gives a word, not a command"
         );
         assert_eq!(
-            read("[bye]", &t).unwrap_err().to_string(),
+            read("[bye]", &t).unwrap_err().to_bstring(),
             "*** [bye]: gives nothing, not a command"
         );
-        assert_eq!(read("[pick list", &t).unwrap_err().to_string(), "*** PICK: a [ without its ]");
+        assert_eq!(read("[pick list", &t).unwrap_err().to_bstring(), "*** PICK: a [ without its ]");
     }
 
     #[test]
     fn a_line_of_thousands_of_brackets_is_not_read_to_its_end() {
         let t = commands();
         assert_eq!(
-            read(&"[".repeat(4000), &t).unwrap_err().to_string(),
+            read(&"[".repeat(4000), &t).unwrap_err().to_bstring(),
             "*** Stopped reading after 64 calls"
         );
         let text = "[".repeat(4000);
         assert_eq!(
             rd(&format!("send k1abc {text}"), &t).unwrap().params[1],
-            Arg::Value(Value::Text(text)),
+            Arg::Value(Value::Text(text.into())),
             "a bracket in text calls nothing"
         );
     }
@@ -858,7 +865,7 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
         let nested = |n| format!("list {}{}", "[[pick list] ".repeat(n), "]".repeat(n));
         assert!(read(&nested(20), &t).is_ok());
         assert_eq!(
-            read(&nested(40), &t).unwrap_err().to_string(),
+            read(&nested(40), &t).unwrap_err().to_bstring(),
             "*** Stopped reading after 64 calls"
         );
     }
@@ -872,7 +879,7 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
         let exact = rd("list [new]", &t).unwrap();
         assert!(matches!(exact.params[0], Arg::Call(_)), "msglist to msglist is not widened");
         assert_eq!(
-            rd("list [version]", &t).unwrap_err().to_string(),
+            rd("list [version]", &t).unwrap_err().to_bstring(),
             "*** LIST: range takes a message list, not \"[version]\""
         );
     }
@@ -892,7 +899,7 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
         );
         let tight = rd("list /since=[new]/from=[me]", &t).unwrap_err();
         assert_eq!(
-            tight.to_string(),
+            tight.to_bstring(),
             "*** LIST: /SINCE takes a date, MMDD or YYYYMMDD, not \"[new]\""
         );
         let tight = rd("list/from=[me]", &t).unwrap();
@@ -920,16 +927,19 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
         let t = commands();
         for typed in ["WX/3", "WX/1-5", "/WX/3", "N7LEM/SENT/3,7", "/N7LEM/SENT/3"] {
             let got = rd(&format!("list {typed}/from=k1abc"), &t).unwrap();
-            assert_eq!(got.params, vec![Arg::Value(Value::Numbers(typed.parse().unwrap()))]);
+            assert_eq!(
+                got.params,
+                vec![Arg::Value(Value::Numbers(message::Numbers::parse(typed).unwrap()))]
+            );
             assert_eq!(got.quals["FROM"], Arg::Value(Value::Station(call("K1ABC"))));
         }
         assert_eq!(
-            rd("list /3", &t).unwrap_err().to_string(),
+            rd("list /3", &t).unwrap_err().to_bstring(),
             "*** LIST: cannot read \"/3\"",
             "no area has an empty name"
         );
         assert_eq!(
-            rd("list WX/", &t).unwrap_err().to_string(),
+            rd("list WX/", &t).unwrap_err().to_bstring(),
             "*** LIST: range takes a message list, not \"WX\""
         );
     }
@@ -938,7 +948,7 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
     fn an_area_is_read_with_every_slash_of_its_name() {
         let t = commands();
         for typed in ["WX", "/WX", "n7lem/sent", "/N7LEM/SENT", "SENT"] {
-            let place = vec![Arg::Value(Value::Area(typed.parse().unwrap()))];
+            let place = vec![Arg::Value(Value::Area(message::TypedArea::parse(typed).unwrap()))];
             assert_eq!(rd(&format!("go {typed}"), &t).unwrap().params, place, "{typed}");
             let quoted = rd(&format!("go \"{typed}\""), &t).unwrap();
             assert_eq!(quoted.params, place, "{typed}");
@@ -949,10 +959,10 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
             assert_eq!(quiet.quals["QUIET"], Arg::Value(Value::Bool(true)));
         }
         assert_eq!(
-            rd("go WX/", &t).unwrap_err().to_string(),
+            rd("go WX/", &t).unwrap_err().to_bstring(),
             "*** GO: place takes an area's name, not \"WX/\""
         );
-        assert_eq!(rd("go", &t).unwrap_err().to_string(), "*** Usage: G[O] place [/Q[UIET]]");
+        assert_eq!(rd("go", &t).unwrap_err().to_bstring(), "*** Usage: G[O] place [/Q[UIET]]");
     }
 
     #[test]
@@ -986,12 +996,12 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
         for typed in ["42", "1-3,7"] {
             assert_eq!(
                 rd(&format!("list {typed}"), &t).unwrap().params[0],
-                Arg::Value(Value::Numbers(typed.parse().unwrap())),
+                Arg::Value(Value::Numbers(message::Numbers::parse(typed).unwrap())),
                 "{typed}"
             );
         }
         assert_eq!(
-            rd("list x", &t).unwrap_err().to_string(),
+            rd("list x", &t).unwrap_err().to_bstring(),
             "*** LIST: range takes a message list, not \"x\""
         );
     }
@@ -1000,21 +1010,21 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
     fn what_a_call_gives_must_be_what_its_place_takes() {
         let t = commands();
         assert_eq!(
-            rd("list [version]", &t).unwrap_err().to_string(),
+            rd("list [version]", &t).unwrap_err().to_bstring(),
             "*** LIST: range takes a message list, not \"[version]\""
         );
         assert_eq!(
-            rd("list /from=[list]", &t).unwrap_err().to_string(),
+            rd("list /from=[list]", &t).unwrap_err().to_bstring(),
             "*** LIST: /FROM takes a station ID, not \"[list]\""
         );
         assert_eq!(
-            rd("list [bye]", &t).unwrap_err().to_string(),
+            rd("list [bye]", &t).unwrap_err().to_bstring(),
             "*** LIST: range takes a message list, not \"[bye]\""
         );
-        assert_eq!(rd("list [zz]", &t).unwrap_err().to_string(), "*** Unknown command: zz");
-        assert_eq!(rd("list [me x]", &t).unwrap_err().to_string(), "*** Usage: M[E]");
-        assert_eq!(rd("list [new", &t).unwrap_err().to_string(), "*** LIST: a [ without its ]");
-        assert_eq!(rd("list \"x", &t).unwrap_err().to_string(), "*** LIST: a \" without its \"");
-        assert_eq!(rd("list ]", &t).unwrap_err().to_string(), "*** LIST: a ] without its [");
+        assert_eq!(rd("list [zz]", &t).unwrap_err().to_bstring(), "*** Unknown command: zz");
+        assert_eq!(rd("list [me x]", &t).unwrap_err().to_bstring(), "*** Usage: M[E]");
+        assert_eq!(rd("list [new", &t).unwrap_err().to_bstring(), "*** LIST: a [ without its ]");
+        assert_eq!(rd("list \"x", &t).unwrap_err().to_bstring(), "*** LIST: a \" without its \"");
+        assert_eq!(rd("list ]", &t).unwrap_err().to_bstring(), "*** LIST: a ] without its [");
     }
 }

@@ -11,7 +11,7 @@ const LUNCH: &str = "    2 P   N    KZ2X       N7LEM      Lunch\n";
 const OPENING: &str = "    1 B   N    W1AW       DX         Opening\n";
 
 pub(super) fn listing(lines: &[&str]) -> Vec<Response> {
-    said(&format!("{HEADER}{}", lines.concat()))
+    said(format!("{HEADER}{}", lines.concat()))
 }
 
 fn arrives(stores: &Stores, kind: message::Type, from: &str, to: &str, subject: &str) {
@@ -168,7 +168,7 @@ async fn a_bare_number_is_a_message_of_the_current_area() {
     assert_eq!(say(&mut ui, "R 3").await, said("Message /WX/3 not found.\n"));
     assert_eq!(
         say(&mut ui, "R 1-9").await,
-        said(&format!("{rain}{snow}")),
+        said(format!("{rain}{snow}")),
         "a range is what there is in it"
     );
     assert_eq!(say(&mut ui, "R 3-9").await, said("No messages.\n"));
@@ -260,8 +260,8 @@ async fn a_list_of_several_areas_shows_each_message_once_in_its_addressees_area(
 async fn either_name_of_a_message_reads_and_kills_it_and_is_the_name_in_the_answer() {
     let mut ui = n7lem_who_has_sent_four(&station_with_mail()).await;
     let rest = "P N\nFrom: N7LEM\nTo: K1ABC\nSubject: Yes\n\nAt noon\n";
-    assert_eq!(say(&mut ui, "R SENT/1").await, said(&format!("Message /N7LEM/SENT/1 {rest}")));
-    assert_eq!(say(&mut ui, "R K1ABC/2").await, said(&format!("Message /K1ABC/2 {rest}")));
+    assert_eq!(say(&mut ui, "R SENT/1").await, said(format!("Message /N7LEM/SENT/1 {rest}")));
+    assert_eq!(say(&mut ui, "R K1ABC/2").await, said(format!("Message /K1ABC/2 {rest}")));
     assert_eq!(say(&mut ui, "K SENT/1").await, said("Message /N7LEM/SENT/1 killed.\n"));
     assert_eq!(say(&mut ui, "R K1ABC/2").await, said("Message /K1ABC/2 has been killed.\n"));
     assert_eq!(say(&mut ui, "UNK K1ABC/2").await, said("Message /K1ABC/2 restored.\n"));
@@ -399,7 +399,7 @@ async fn a_download_is_named_by_its_file_in_the_current_area() {
     let mut ui = ui_of(&station_with_mail(), "N7LEM");
     let sending = |message: &str, file: &str| {
         vec![
-            Response::Output(format!("Sending {file} over DIDADIT.\n")),
+            Response::Output(format!("Sending {file} over DIDADIT.\n").into()),
             Response::Transition(Next::Didadit(Box::new(Transfer::Download {
                 message: urf_mail::message::testing::name(message),
                 file: file.to_owned(),
@@ -433,7 +433,7 @@ async fn a_message_is_read_by_the_serial_that_the_header_beacon_gives() {
     assert_eq!(say(&mut ui, "R #3").await, said(snow));
     assert_eq!(say(&mut ui, "AREA WX").await, said("Area /WX: 2 messages, 1 new.\n"));
     let opening = "Message /DX/1 B N\nFrom: W1AW\nTo: DX\nSubject: Opening\n\ntext\n";
-    assert_eq!(say(&mut ui, "R #6 #3").await, said(&format!("{opening}{snow}")));
+    assert_eq!(say(&mut ui, "R #6 #3").await, said(format!("{opening}{snow}")));
 }
 
 #[tokio::test]
@@ -479,12 +479,12 @@ async fn a_serial_names_a_message_by_the_first_of_its_places_that_the_user_may_o
     say(&mut ui, "MKAREA N7LEM/SAVED").await;
     say(&mut ui, "MOVE 1 N7LEM/SAVED").await;
     let hello = "P N\nFrom: W1AW\nTo: N7LEM\nSubject: Hello\n\ntext\n";
-    assert_eq!(say(&mut ui, "R #2").await, said(&format!("Message /N7LEM/SAVED/1 {hello}")));
+    assert_eq!(say(&mut ui, "R #2").await, said(format!("Message /N7LEM/SAVED/1 {hello}")));
     let mut sender = ui_of(&messagesd, "W1AW");
     let read = hello.replacen("P N", "P Y", 1);
     assert_eq!(
         say_as(&mut sender, "W1AW", "R #2").await,
-        said(&format!("Message /W1AW/SENT/2 {read}"))
+        said(format!("Message /W1AW/SENT/2 {read}"))
     );
     assert_eq!(say_as(&mut sender, "W1AW", "R #10").await, said("Message #10 not found.\n"));
     let mut sysop = ui_of(&messagesd, "KZ2X");

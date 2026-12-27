@@ -64,10 +64,39 @@ mod tests {
     }
 
     #[test]
+    fn text_between_two_of_our_own_is_the_octets_it_was() {
+        assert_eq!(between("Area ", b"/M\xDCLLER", " made.\n"), b"Area /M\xDCLLER made.\n");
+        assert_eq!(between("", "", ""), "");
+    }
+
+    #[test]
     fn octets_that_are_not_the_text_of_a_value_are_not_that_value() {
         assert_eq!(parse::<u32>(b"42"), Some(42));
         assert_eq!(parse::<u32>(b"4x"), None);
         assert_eq!(parse::<String>(b"\xE8"), None);
+    }
+
+    #[test]
+    fn a_column_is_cut_by_what_it_shows_not_by_its_bytes() {
+        let cut = |text: &'static str, max| cut(text.into(), max);
+        assert_eq!(cut("N7LEM", 10), "N7LEM");
+        assert_eq!(cut("abcdefghijkl", 10), "abcdefghij");
+        assert_eq!(cut("日本語の件名", 5), "日本");
+        assert_eq!(cut("übung", 2), "üb");
+    }
+
+    #[test]
+    fn an_octet_that_is_not_utf_8_is_one_column_wide_and_is_not_changed() {
+        assert_eq!(cut(b"Tr\xE8s bien".into(), 3), b"Tr\xE8".as_bstr());
+        assert_eq!(cut(b"\xE9\xE8\xE0 \xFC".into(), 2), b"\xE9\xE8".as_bstr());
+        assert_eq!(padded(b"\xE9t\xE9".into(), 5), b"\xE9t\xE9  ".as_bstr());
+    }
+
+    #[test]
+    fn a_column_is_padded_to_its_width_as_shown_and_never_cut() {
+        assert_eq!(padded("WX".into(), 4), "WX  ");
+        assert_eq!(padded("日本".into(), 5), "日本 ");
+        assert_eq!(padded("N7LEM".into(), 3), "N7LEM");
     }
 
     proptest! {
@@ -122,6 +151,18 @@ mod tests {
             let same_text = String::from_utf8(text.clone()).ok();
             prop_assert_eq!(parse::<String>(&text), same_text.clone());
             prop_assert_eq!(parse::<Id>(&text), same_text.and_then(|text| text.parse().ok()));
+        }
+
+        #[test]
+        fn what_is_cut_begins_the_text_and_is_no_wider_than_its_column(
+            text in prop::collection::vec(any::<u8>(), 0..40),
+            max in 0usize..20,
+        ) {
+            let text = text.as_bstr();
+            let kept = cut(text, max);
+            prop_assert!(text.starts_with(kept));
+            prop_assert!(widths(kept).map(|(_, columns)| columns).sum::<usize>() <= max);
+            prop_assert_eq!(&padded(text, max)[..text.len()], &text[..]);
         }
     }
 }

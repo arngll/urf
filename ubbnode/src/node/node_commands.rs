@@ -369,7 +369,7 @@ mod tests {
             ]
         );
         assert_eq!(defs.command("q").unwrap().bind, "bye");
-        assert_eq!(defs.abbrev("nc"), Some("connect"));
+        assert_eq!(defs.abbrev("nc").unwrap().expansion, "connect");
         assert_eq!(defs.command("c").unwrap().usage(), "C[ONNECT] [target]");
         assert_eq!(defs.command("lis").unwrap().usage(), "LIS[TEN] [port...]");
         assert!(defs.command("l").is_none(), "L is no session command");
@@ -399,7 +399,7 @@ mod tests {
             NodeCommands::Listen { ports: Some(PortSet::default()) }
         );
         assert_eq!(
-            bound("listen 17").unwrap_err().to_string(),
+            bound("listen 17").unwrap_err().to_bstring(),
             "*** LISTEN: 17 is not a port (1-16) or OFF"
         );
         assert_eq!(
@@ -426,7 +426,7 @@ mod tests {
             })
         );
         assert_eq!(
-            bound("c").unwrap_err().to_string(),
+            bound("c").unwrap_err().to_bstring(),
             format!("*** Usage: {}", crate::node::connect::USAGE)
         );
     }
@@ -496,10 +496,13 @@ mod tests {
             let mut stack = CommandStack::new(vec![Box::new(parser)]);
             assert_eq!(
                 say(&mut stack, &mut test_state(), "dump").await,
-                vec![Response::Output(format!(
-                    "=== Node State Dump ===\nCall: N7LEM\nSessions: 0\n\
+                vec![Response::Output(
+                    format!(
+                        "=== Node State Dump ===\nCall: N7LEM\nSessions: 0\n\
                      MHeard: {expected}\npacketd: not attached\n\n--- Active Sessions ---\n"
-                ))]
+                    )
+                    .into()
+                )]
             );
         }
     }
@@ -575,7 +578,7 @@ mod tests {
         state.started_at = jiff::Timestamp::constant(1_699_996_339, 0);
         assert_eq!(
             say(&mut stack, &mut state, "version").await,
-            vec![Response::Output(format!("ubbnode {}\n", env!("CARGO_PKG_VERSION")))]
+            vec![Response::Output(format!("ubbnode {}\n", env!("CARGO_PKG_VERSION")).into())]
         );
         assert_eq!(
             say(&mut stack, &mut state, "date").await,
@@ -590,7 +593,7 @@ mod tests {
         for line in ["users", "info", "dump", "linked"] {
             let responses = say(&mut stack, &mut state, line).await;
             assert!(
-                matches!(&responses[..], [Response::Output(text)] if text.ends_with('\n') && !text.ends_with("\n\n")),
+                matches!(&responses[..], [Response::Output(text)] if text.ends_with(b"\n") && !text.ends_with(b"\n\n")),
                 "{line}: {responses:?}"
             );
         }

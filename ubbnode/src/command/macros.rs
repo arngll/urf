@@ -296,6 +296,7 @@ mod tests {
     use crate::definitions::Value;
     use crate::definitions::read::{Arg, Form};
     use urf::station;
+    use urf_mail::message;
 
     const OUTER: &str = r#"
 command "l*ist" returns="msglist" help="List" {
@@ -321,7 +322,7 @@ command "p*ick" returns="command" help="Pick" {
 "#;
 
     fn numbers(typed: &str) -> Value {
-        Value::Numbers(typed.parse().unwrap())
+        Value::Numbers(message::Numbers::parse(typed).unwrap())
     }
 
     fn outer() -> Definitions {
@@ -351,7 +352,7 @@ command "p*ick" returns="command" help="Pick" {
 
     fn shown(arg: &Arg) -> String {
         match arg {
-            Arg::Value(v) => v.to_string(),
+            Arg::Value(v) => v.to_bstring().to_string(),
             Arg::Call(f) | Arg::Widened(f, _) => format!("[{}]", f.name()),
         }
     }
@@ -431,7 +432,7 @@ command "p*ick" returns="command" help="Pick" {
 
     #[test]
     fn a_signature_or_a_line_the_definition_cannot_take_is_refused() {
-        let refused = |signature: &str| Definition::start(signature).unwrap_err().to_string();
+        let refused = |signature: &str| Definition::start(signature).unwrap_err().0;
         assert_eq!(refused(""), "def needs a name");
         assert_eq!(refused("sweep"), "sweep needs a * at its least truncation");
         assert_eq!(refused("if x:int"), "if is a special form");
@@ -443,11 +444,11 @@ command "p*ick" returns="command" help="Pick" {
         let outer = outer();
         let mut d = Definition::start("sw*eep range:msglist who:station").unwrap();
         assert_eq!(
-            d.line("nosuch [range]", &outer).unwrap_err().to_string(),
+            d.line("nosuch [range]", &outer).unwrap_err().to_bstring(),
             "*** Unknown command: nosuch"
         );
         assert_eq!(
-            d.line("list [who]", &outer).unwrap_err().to_string(),
+            d.line("list [who]", &outer).unwrap_err().to_bstring(),
             "*** LIST: range takes a message list, not \"[who]\""
         );
         assert_eq!(d.line("list [range]", &outer).unwrap(), Step::More);
@@ -513,7 +514,7 @@ command "p*ick" returns="command" help="Pick" {
         let mut d = Definition::start("sw*ing").unwrap();
         let Step::Done(again) = d.line("end", &outer).unwrap() else { panic!("done") };
         assert_eq!(
-            macros.define(*again).unwrap_err().to_string(),
+            macros.define(*again).unwrap_err().0,
             "commands SWEEP and SWING both answer to SW"
         );
         let mut d = Definition::start("sw*eep").unwrap();

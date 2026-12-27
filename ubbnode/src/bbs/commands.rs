@@ -1130,7 +1130,7 @@ mod tests {
     const BBS: &str = include_str!("definitions/bbs.kdl");
 
     fn todo() -> sequence::Name {
-        "todo".parse().unwrap()
+        sequence::Name::parse("todo").unwrap()
     }
 
     #[test]
@@ -1149,8 +1149,8 @@ mod tests {
         );
         assert_eq!(defs.command("r").unwrap().usage(), "R[EAD] which...");
         assert_eq!(defs.command("last").unwrap().usage(), "LAST n [of]");
-        assert_eq!(defs.abbrev("lm"), Some("list [mine]"));
-        assert_eq!(defs.abbrev("LN"), Some("list [status N]"));
+        assert_eq!(defs.abbrev("lm").unwrap().expansion, "list [mine]");
+        assert_eq!(defs.abbrev("LN").unwrap().expansion, "list [status N]");
         assert!(defs.command("la").is_none(), "LAST is spelled out");
         assert_eq!(defs.command("bul").unwrap().name, "BULLETINS");
         assert_eq!(defs.command("b").unwrap().name, "BYE");
@@ -1277,7 +1277,7 @@ mod tests {
         let defs = Definitions::parse(BBS).unwrap();
         let bad = defs.resolve("s vk2dot noam").unwrap();
         assert_eq!(
-            BbsCommands::bind("send", &bad).unwrap_err().to_string(),
+            BbsCommands::bind("send", &bad).unwrap_err().to_bstring(),
             "*** Usage: S[END] to [route] [/P[ERSONAL]] [/B[ULLETIN]] [/T[RAFFIC]]"
         );
     }
@@ -1287,7 +1287,7 @@ mod tests {
         let defs = Definitions::parse(BBS).unwrap();
         let refused = |line: &str| {
             let bound = defs.resolve(line).unwrap();
-            BbsCommands::bind(&bound.verb.bind, &bound).unwrap_err().to_string()
+            BbsCommands::bind(&bound.verb.bind, &bound).unwrap_err().to_bstring()
         };
         assert_eq!(
             refused("send \"all k\""),

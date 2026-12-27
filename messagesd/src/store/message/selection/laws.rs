@@ -481,7 +481,7 @@ fn a_selection_picks_what_a_naive_filter_over_each_header_admits() {
     runner()
         .run(&(boolean(), mail(), any::<bool>()), |(which, all, killed)| {
             let case = Case::new(all, killed);
-            prop_assert_eq!(case.listed(&which), case.naive(&which), "{}", which);
+            prop_assert_eq!(case.listed(&which), case.naive(&which), "{:?}", which);
             Ok(())
         })
         .unwrap();
@@ -818,7 +818,7 @@ fn a_listing_has_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
                 .into_iter()
                 .map(|entry| (entry.header.id, entry.name))
                 .collect();
-            prop_assert_eq!(selected, expected, "{}", which);
+            prop_assert_eq!(selected, expected, "{:?}", which);
             Ok(())
         })
         .unwrap();

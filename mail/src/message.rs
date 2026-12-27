@@ -988,18 +988,18 @@ mod selection_tests {
 
     #[test]
     fn a_selection_is_written_as_it_would_be_typed() {
-        assert_eq!(Selection::Mine.to_string(), "[mine]");
+        assert_eq!(Selection::Mine.to_bstring(), "[mine]");
         assert_eq!(
             Selection::And(Box::new(Selection::Mine), Box::new(Selection::OlderThan(30)))
-                .to_string(),
+                .to_bstring(),
             "[and [mine] [older 30]]"
         );
-        assert_eq!(Selection::Last(20, Box::new(Selection::All)).to_string(), "[last 20 [all]]");
-        assert_eq!(Selection::Bulletins(Some(recipient("WX"))).to_string(), "[bulletins WX]");
-        assert_eq!(Selection::Kind(Type::Traffic).to_string(), "[kind T]");
-        assert_eq!(Selection::Status(Status::New).to_string(), "[status N]");
+        assert_eq!(Selection::Last(20, Box::new(Selection::All)).to_bstring(), "[last 20 [all]]");
+        assert_eq!(Selection::Bulletins(Some(recipient("WX"))).to_bstring(), "[bulletins WX]");
+        assert_eq!(Selection::Kind(Type::Traffic).to_bstring(), "[kind T]");
+        assert_eq!(Selection::Status(Status::New).to_bstring(), "[status N]");
         assert_eq!(
-            Selection::Since(jiff::civil::Date::new(2026, 9, 1).unwrap()).to_string(),
+            Selection::Since(jiff::civil::Date::new(2026, 9, 1).unwrap()).to_bstring(),
             "[since 20260901]"
         );
     }
@@ -1380,29 +1380,29 @@ mod selection_tests {
     #[test]
     fn every_selection_is_written_as_it_would_be_typed() {
         let call = "W1AW".parse::<station::Id>().unwrap();
-        assert_eq!(Selection::All.to_string(), "[all]");
-        assert_eq!(Selection::New.to_string(), "[new]");
+        assert_eq!(Selection::All.to_bstring(), "[all]");
+        assert_eq!(Selection::New.to_bstring(), "[new]");
         let todo = "todo".parse().unwrap();
-        assert_eq!(Selection::Sequence(todo).to_string(), "[sequence todo]");
-        assert_eq!(Selection::From(Sender::from(&call)).to_string(), "[from W1AW]");
-        assert_eq!(Selection::To(Recipient::from(&call)).to_string(), "[to W1AW]");
-        assert_eq!(Selection::At(At::new("ALLUS").unwrap()).to_string(), "[at ALLUS]");
-        assert_eq!(Selection::Serial(Id(1234)).to_string(), "#1234");
-        assert_eq!(Selection::Bulletins(None).to_string(), "[bulletins]");
+        assert_eq!(Selection::Sequence(todo).to_bstring(), "[sequence todo]");
+        assert_eq!(Selection::From(Sender::from(&call)).to_bstring(), "[from W1AW]");
+        assert_eq!(Selection::To(Recipient::from(&call)).to_bstring(), "[to W1AW]");
+        assert_eq!(Selection::At(At::new("ALLUS").unwrap()).to_bstring(), "[at ALLUS]");
+        assert_eq!(Selection::Serial(Id(1234)).to_bstring(), "#1234");
+        assert_eq!(Selection::Bulletins(None).to_bstring(), "[bulletins]");
         assert_eq!(
-            Selection::Or(Box::new(Selection::New), Box::new(Selection::Mine)).to_string(),
+            Selection::Or(Box::new(Selection::New), Box::new(Selection::Mine)).to_bstring(),
             "[or [new] [mine]]"
         );
-        assert_eq!(Selection::Not(Box::new(Selection::New)).to_string(), "[not [new]]");
-        assert_eq!(Selection::Reversed(Box::new(Selection::All)).to_string(), "[reverse [all]]");
+        assert_eq!(Selection::Not(Box::new(Selection::New)).to_bstring(), "[not [new]]");
+        assert_eq!(Selection::Reversed(Box::new(Selection::All)).to_bstring(), "[reverse [all]]");
         assert_eq!(
             Selection::Listed(vec![testing::entry(
                 "/W1AW/SENT/1",
                 testing::header(1, Type::Personal, "W1AW", "K1ABC", "", Timestamp::UNIX_EPOCH)
             )])
-            .to_string(),
+            .to_bstring(),
             "/W1AW/SENT/1"
         );
-        assert_eq!(Selection::Listed(vec![]).to_string(), "");
+        assert_eq!(Selection::Listed(vec![]).to_bstring(), "");
     }
 }

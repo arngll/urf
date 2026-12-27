@@ -66,6 +66,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
+    use crate::bbs::BbsConfig;
     use crate::session::mock_io::MockIo;
     use crate::test_util::{
         OnePacketEvery, TestStation, spawn_station, test_state, within_an_hour,
@@ -74,6 +75,7 @@ mod tests {
     use messagesd_client::forward::session::Link;
     use tokio::time::Instant;
     use urf::circuit::Received;
+    use urf_forward::fbb::lzhuf;
     use urf_forward::fbb::sid;
 
     #[tokio::test]
@@ -101,6 +103,45 @@ mod tests {
     fn answering(station: &TestStation) -> FbbRelayMode {
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         FbbRelayMode::new(station.mail(), None, theirs)
+    }
+
+    #[tokio::test]
+    async fn a_message_that_a_partner_forwards_is_listed_and_read_at_the_prompt_as_it_arrived() {
+        let (station, _cancel) = spawn_station();
+        let body = lzhuf::compress(b"D\xE9j\xE0", lzhuf::Framing::B0).unwrap();
+        let sum = body.iter().fold(0u8, |sum, octet| sum.wrapping_add(*octet));
+        let length = u8::try_from(body.len()).unwrap();
+        let forwarded = [
+            &b"FB B VK2DOT M\xDCNCHEN J\xD6RG 1_VK2DOT 4\rF> E3\r"[..],
+            b"\x01\x11Tr\xE8s bien\x00000000\x00",
+            &[0x02, length],
+            &body,
+            &[0x04, sum.wrapping_neg()],
+            b"FQ\r",
+        ];
+        let mut io = MockIo::with_bytes(vec![&forwarded.concat()]);
+        answering(&station).run(io.tty(), &mut test_state()).await;
+        assert_eq!(io.take_octets().await, "FS +\rFF\r");
+
+        let make = crate::bbs::mode::factory(
+            station.mail(),
+            station.messagesd.traffic.clone(),
+            BbsConfig::default(),
+        );
+        let mut state = test_state();
+        let mut mode = make(&state).await.unwrap();
+        let mut io = MockIo::with_bytes(vec![b"AREA j\xD6rg\rL\rR 1\r/B\r"]);
+        mode.run(io.tty(), &mut state).await;
+        let expected: [&[u8]; 7] = [
+            b"[ubb-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n1 message, 0 new for you.\nN7LEM BBS> ",
+            b"Area /J\xD6RG: 1 message, 1 new.\nN7LEM BBS> ",
+            b"   ID Typ Stat From       To         Subject\n",
+            b"    1 B   N    VK2DOT     J\xD6RG       Tr\xE8s bien\nN7LEM BBS> ",
+            b"Message /J\xD6RG/1 B N\nFrom: VK2DOT\nTo: J\xD6RG @ M\xDCNCHEN\n",
+            b"Subject: Tr\xE8s bien\n\nD\xE9j\xE0\n",
+            b"N7LEM BBS> ",
+        ];
+        assert_eq!(io.take_octets().await, expected.concat());
     }
 
     #[tokio::test(start_paused = true)]

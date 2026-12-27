@@ -529,7 +529,7 @@ async fn reply_returns_the_message_it_begins_and_says_whom_it_answers() {
     assert_eq!(
         reply.run(&mut context, &mut state).await,
         Ok(Evaluated {
-            value: Some(Value::Text(said.to_owned())),
+            value: Some(Value::Text(said.into())),
             control: Control::Compose(Box::new(begun))
         })
     );

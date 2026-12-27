@@ -43,7 +43,10 @@ proptest! {
     }
 
     #[test]
-    fn any_text_is_a_value_or_is_refused(kind in value_type(), text in any::<String>()) {
+    fn any_text_is_a_value_or_is_refused(
+        kind in value_type(),
+        text in prop::collection::vec(any::<u8>(), 0..40),
+    ) {
         let _ = kind.parse(&text);
     }
 }

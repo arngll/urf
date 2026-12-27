@@ -544,7 +544,7 @@ async fn the_messages_under_some_numbers_are_named_killed_or_not_whoever_they_ar
     stores.messages.create_message(another, "text").unwrap();
     messages.kill_message(ONE, Requester::Station).await.unwrap();
     let under = async |numbers: &str, requester| {
-        let numbers: message::Numbers = numbers.parse().unwrap();
+        let numbers = message::Numbers::parse(numbers).unwrap();
         let numbered = numbers.placed(&area("KZ2X"), &who("N7LEM"));
         messages.numbered(&numbered, requester).await.unwrap()
     };

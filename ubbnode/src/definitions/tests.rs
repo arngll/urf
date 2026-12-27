@@ -3,7 +3,7 @@
 use super::*;
 
 fn numbers(typed: &str) -> Value {
-    Value::Numbers(typed.parse().unwrap())
+    Value::Numbers(message::Numbers::parse(typed).unwrap())
 }
 
 const MAIL: &str = r#"
@@ -70,8 +70,8 @@ fn a_name_without_a_star_is_required_whole() {
                 .unwrap();
         assert_eq!(t.resolve("ddu").unwrap().verb.name, "DDU", "{spelling}");
         assert_eq!(t.resolve("DDU").unwrap().verb.name, "DDU", "{spelling}");
-        assert_eq!(t.resolve("dd").unwrap_err().to_string(), "*** Unknown command: dd");
-        assert_eq!(t.resolve("ddux").unwrap_err().to_string(), "*** Unknown command: ddux");
+        assert_eq!(t.resolve("dd").unwrap_err().to_bstring(), "*** Unknown command: dd");
+        assert_eq!(t.resolve("ddux").unwrap_err().to_bstring(), "*** Unknown command: ddux");
     }
     assert_eq!(bracketed("DDU", 3), "DDU");
 }
@@ -82,8 +82,8 @@ fn a_command_answers_to_its_truncations_and_nothing_else() {
     for word in ["l", "LI", "lis", "List"] {
         assert_eq!(t.resolve(word).unwrap().verb.name, "LIST", "{word}");
     }
-    assert_eq!(t.resolve("lisx").unwrap_err().to_string(), "*** Unknown command: lisx");
-    assert_eq!(t.resolve("lists 1").unwrap_err().to_string(), "*** Unknown command: lists");
+    assert_eq!(t.resolve("lisx").unwrap_err().to_bstring(), "*** Unknown command: lisx");
+    assert_eq!(t.resolve("lists 1").unwrap_err().to_bstring(), "*** Unknown command: lists");
 }
 
 #[test]
@@ -131,24 +131,24 @@ fn a_line_that_does_not_fit_its_command_shows_the_usage() {
     let t = mail();
     let usage =
         "*** Usage: L[IST] [range] [/SI[NCE]=date] [/FR[OM]=station] [/MI[NE]] [/PA[GE]=int]";
-    assert_eq!(t.resolve("l /sx=1").unwrap_err().to_string(), usage);
-    assert_eq!(t.resolve("l 1 2").unwrap_err().to_string(), usage);
-    assert_eq!(t.resolve("l /s=0901").unwrap_err().to_string(), usage);
-    assert_eq!(t.resolve("r").unwrap_err().to_string(), "*** Usage: R[EAD] range");
+    assert_eq!(t.resolve("l /sx=1").unwrap_err().to_bstring(), usage);
+    assert_eq!(t.resolve("l 1 2").unwrap_err().to_bstring(), usage);
+    assert_eq!(t.resolve("l /s=0901").unwrap_err().to_bstring(), usage);
+    assert_eq!(t.resolve("r").unwrap_err().to_bstring(), "*** Usage: R[EAD] range");
     assert_eq!(
-        t.resolve("l /pa=lots").unwrap_err().to_string(),
+        t.resolve("l /pa=lots").unwrap_err().to_bstring(),
         "*** LIST: /PAGE takes an integer, not \"lots\""
     );
     assert_eq!(
-        t.resolve("l /fr=not-a-call").unwrap_err().to_string(),
+        t.resolve("l /fr=not-a-call").unwrap_err().to_bstring(),
         "*** LIST: /FROM takes a station ID, not \"not-a-call\""
     );
     assert_eq!(
-        t.resolve("l /si=0931").unwrap_err().to_string(),
+        t.resolve("l /si=0931").unwrap_err().to_bstring(),
         "*** LIST: /SINCE takes a date, MMDD or YYYYMMDD, not \"0931\""
     );
     assert_eq!(
-        t.resolve("s toolongcall x").unwrap_err().to_string(),
+        t.resolve("s toolongcall x").unwrap_err().to_bstring(),
         "*** SEND: to takes a station ID, not \"toolongcall\""
     );
 }
@@ -274,11 +274,11 @@ fn a_boolean_qualifier_is_given_denied_or_negated() {
     let bare = d.resolve("l").unwrap();
     assert_eq!(bare.quals["MINE"], Value::Bool(false), "the default");
     assert_eq!(
-        d.resolve("l /mine=maybe").unwrap_err().to_string(),
+        d.resolve("l /mine=maybe").unwrap_err().to_bstring(),
         "*** LIST: /MINE takes yes or no, not \"maybe\""
     );
     assert_eq!(
-        d.resolve("l /nopage").unwrap_err().to_string(),
+        d.resolve("l /nopage").unwrap_err().to_bstring(),
         "*** Usage: L[IST] [range] [/SI[NCE]=date] [/FR[OM]=station] [/MI[NE]] [/PA[GE]=int]"
     );
 }
@@ -287,22 +287,22 @@ fn a_boolean_qualifier_is_given_denied_or_negated() {
 fn the_rules_a_definition_declares_are_held() {
     let d = settled();
     assert_eq!(
-        d.resolve("s /personal /bulletin k1abc hi").unwrap_err().to_string(),
+        d.resolve("s /personal /bulletin k1abc hi").unwrap_err().to_bstring(),
         "*** SEND: only one of /PERSONAL, /BULLETIN, /TRAFFIC"
     );
     assert!(d.resolve("s /bulletin k1abc hi").is_ok());
     assert_eq!(
-        d.resolve("l /page=70000").unwrap_err().to_string(),
+        d.resolve("l /page=70000").unwrap_err().to_bstring(),
         "*** LIST: /PAGE takes 0..65535, not \"70000\""
     );
     assert_eq!(
-        d.resolve("what other").unwrap_err().to_string(),
+        d.resolve("what other").unwrap_err().to_bstring(),
         "*** WHAT: which takes one of personal, bulletin, not \"other\""
     );
     assert_eq!(d.resolve("what bulletin").unwrap().params[0], Value::Word("bulletin".into()));
     assert_eq!(d.resolve("k 1 2 3").unwrap().params.len(), 3);
-    assert_eq!(d.resolve("k 1 2 3 4").unwrap_err().to_string(), "*** Usage: K[ILL] range...");
-    assert_eq!(d.resolve("k").unwrap_err().to_string(), "*** Usage: K[ILL] range...");
+    assert_eq!(d.resolve("k 1 2 3 4").unwrap_err().to_bstring(), "*** Usage: K[ILL] range...");
+    assert_eq!(d.resolve("k").unwrap_err().to_bstring(), "*** Usage: K[ILL] range...");
 }
 
 #[test]
@@ -350,7 +350,7 @@ fn a_command_is_a_value() {
     assert_eq!(ValueType::named("command"), Some(ValueType::Command));
     assert_eq!(ValueType::Command.expected(), "a command");
     assert_eq!(ValueType::Command.parse("list"), Some(Value::Command("LIST".into())));
-    assert_eq!(Value::Command("LIST".into()).to_string(), "LIST");
+    assert_eq!(Value::Command("LIST".into()).to_bstring(), "LIST");
     assert_eq!(Value::Command("LIST".into()).ty(), ValueType::Command);
     assert_eq!(Value::Int(7).widen(ValueType::MsgList), Some(numbers("7")));
     assert_eq!(Value::Word("hi".into()).widen(ValueType::Text), Some(Value::Text("hi".into())));
@@ -360,6 +360,19 @@ fn a_command_is_a_value() {
     )
     .unwrap();
     assert_eq!(t.resolve("run list").unwrap().params, vec![Value::Command("LIST".into())]);
+}
+
+#[test]
+fn an_argument_is_the_octets_typed_and_a_name_is_matched_without_regard_to_case() {
+    let t = mail();
+    let sent = t.resolve(b"seND k1abc Tr\xE8s  [[bien]]\xA0").unwrap();
+    assert_eq!(sent.verb.name, "SEND");
+    assert_eq!(sent.params[1], Value::Text(b"Tr\xE8s  [[bien]]\xA0".into()));
+    assert_eq!(
+        t.resolve(b"s J\xD6RG hi").unwrap_err().to_bstring(),
+        b"*** SEND: to takes a station ID, not \"J\xD6RG\""
+    );
+    assert_eq!(t.resolve(b"\xE8").unwrap_err().to_bstring(), b"*** Unknown command: \xE8");
 }
 
 #[test]
@@ -376,7 +389,7 @@ fn an_area_is_a_value_of_its_own_type() {
     assert_eq!(named, Value::Area(message::TypedArea::Named(area)));
     assert_eq!(ValueType::Area.parse("sent"), Some(Value::Area(message::TypedArea::OwnSent)));
     assert_eq!(ValueType::Area.parse("WX/"), None);
-    assert_eq!(named.to_string(), "/N7LEM/SENT");
+    assert_eq!(named.to_bstring(), "/N7LEM/SENT");
     assert_eq!(named.ty(), ValueType::Area);
     assert_eq!(ValueType::named("area"), Some(ValueType::Area));
     assert_eq!(ValueType::Area.name(), "area");
@@ -411,8 +424,8 @@ abbrev "sp" "send /personal"
 "#,
     )
     .unwrap();
-    assert_eq!(t.abbrev("lm"), Some("list /mine"));
-    assert_eq!(t.abbrev("SP"), Some("send /personal"));
+    assert_eq!(t.abbrev("lm").unwrap().expansion, "list /mine");
+    assert_eq!(t.abbrev("SP").unwrap().expansion, "send /personal");
     assert_eq!(t.abbrev("l"), None, "an abbreviation is matched whole");
     assert_eq!(t.abbrev("s"), None);
     let help = t.help();
@@ -457,7 +470,7 @@ fn message_lists_are_read_whole_one_or_from_a_parameter_on() {
     assert_eq!(placed("k 3 dx/4").msg_lists("range"), Ok(vec![selected("WX/3"), selected("DX/4")]));
     let sent = t.resolve("s KZ2X hello").unwrap();
     assert_eq!(
-        sent.msg_list_opt("to").unwrap_err().to_string(),
+        sent.msg_list_opt("to").unwrap_err().to_bstring(),
         "*** SEND: to takes a message list, not \"KZ2X\""
     );
 }
@@ -478,11 +491,11 @@ fn an_integer_is_narrowed_to_the_type_its_operation_takes() {
     assert_eq!(older.int_opt_as::<u16>("page"), Ok(Some(7)));
     assert_eq!(t.resolve("older 30").unwrap().int_opt_as::<u16>("page"), Ok(None));
     assert_eq!(
-        t.resolve("older -1").unwrap().int_as::<u32>("days").unwrap_err().to_string(),
+        t.resolve("older -1").unwrap().int_as::<u32>("days").unwrap_err().to_bstring(),
         "*** OLDER: days takes -36500..36500, not \"-1\""
     );
     assert_eq!(
-        t.resolve("older 1 -1").unwrap().int_opt_as::<u16>("page").unwrap_err().to_string(),
+        t.resolve("older 1 -1").unwrap().int_opt_as::<u16>("page").unwrap_err().to_bstring(),
         "*** OLDER: page takes an integer, not \"-1\""
     );
 }
@@ -578,7 +591,7 @@ mod laws {
             prop_assert_eq!(answering, vec![command.name.as_str()], "{} in {}", word, path);
             prop_assert_eq!(definitions.abbrev(&word), None, "{} in {}", word, path);
             prop_assert!(
-                matches!(Defined::named(definitions, &word), Some(Named::Command(c)) if c == *command),
+                matches!(Defined::named(definitions, word.as_str().into()), Some(Named::Command(c)) if c == *command),
                 "{} in {}",
                 word,
                 path

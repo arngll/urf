@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::ByteVec as _;
 use messagesd::store::Stores;
 use messagesd::test_util::{Served, make_places_unreadable, served_as, served_in, stores};
 use messagesd_client::message::Requester;
@@ -15,6 +16,7 @@ use userd_client::auth::{Role, Roles};
 
 mod areas;
 mod filing;
+mod octets;
 mod refusals;
 mod session;
 mod traffic;
@@ -89,20 +91,20 @@ fn make_text_ui() -> TextUi {
     TestBbs::new().ui("N7LEM")
 }
 
-async fn say(ui: &mut TextUi, line: &str) -> Vec<Response> {
+async fn say(ui: &mut TextUi, line: impl AsRef<[u8]>) -> Vec<Response> {
     say_as(ui, "N7LEM", line).await
 }
 
-async fn say_as(ui: &mut TextUi, caller: &str, line: &str) -> Vec<Response> {
+async fn say_as(ui: &mut TextUi, caller: &str, line: impl AsRef<[u8]>) -> Vec<Response> {
     say_in(ui, &mut session_of(caller, Proven::Nothing), line).await
 }
 
-async fn say_in(ui: &mut TextUi, state: &mut State, line: &str) -> Vec<Response> {
+async fn say_in(ui: &mut TextUi, state: &mut State, line: impl AsRef<[u8]>) -> Vec<Response> {
     let responses = ui.process_line(line, state).await;
     if !responses.iter().any(|response| matches!(response, Response::Message(..))) {
         return responses;
     }
-    let mut all = String::new();
+    let mut all = BString::default();
     for response in responses {
         match response {
             Response::Message(name, text) => {
@@ -110,17 +112,17 @@ async fn say_in(ui: &mut TextUi, state: &mut State, line: &str) -> Vec<Response>
                 ui.shown(&name, state).await;
             }
             Response::Output(text) => all.push_str(&text),
-            other => panic!("{line}: {other:?}"),
+            other => panic!("{other:?}"),
         }
     }
-    said(&all)
+    said(all)
 }
 
-async fn say_as_proven(ui: &mut TextUi, caller: &str, line: &str) -> Vec<Response> {
+async fn say_as_proven(ui: &mut TextUi, caller: &str, line: impl AsRef<[u8]>) -> Vec<Response> {
     say_in(ui, &mut session_of(caller, Proven::Callsign(Roles::default())), line).await
 }
 
-async fn say_as_sysop(ui: &mut TextUi, caller: &str, line: &str) -> Vec<Response> {
+async fn say_as_sysop(ui: &mut TextUi, caller: &str, line: impl AsRef<[u8]>) -> Vec<Response> {
     say_in(ui, &mut session_of(caller, Proven::Callsign(Role::Sysop.into())), line).await
 }
 
@@ -133,8 +135,8 @@ fn session_over(protocol: Protocol, caller: &str, proven: Proven) -> State {
     State::new(id, proven, id, userd::test_util::sessions()).called_over(protocol)
 }
 
-fn said(text: &str) -> Vec<Response> {
-    vec![Response::Output(text.to_owned())]
+fn said(text: impl Into<BString>) -> Vec<Response> {
+    vec![Response::Output(text.into())]
 }
 
 fn left_to_compose(ui: &mut TextUi) -> Composition {
@@ -147,8 +149,8 @@ fn left_to_compose(ui: &mut TextUi) -> Composition {
 async fn compose(ui: &mut TextUi, name: &str, to: &str, subject: &str, body: &str) {
     say(ui, &format!("S {to}")).await;
     let composition = left_to_compose(ui);
-    let sent = ui.store_message(&composition, subject, body).await;
-    assert_eq!(sent, said(&format!("Message {name} saved.\n")));
+    let sent = ui.store_message(&composition, subject, body.to_owned()).await;
+    assert_eq!(sent, said(format!("Message {name} saved.\n")));
 }
 
 #[test]
@@ -211,21 +213,21 @@ fn the_definitions_name_the_fbb_set_with_its_abbreviations() {
             "UNFILE"
         ]
     );
-    assert_eq!(bbs.abbrev("lm"), Some("list [mine]"));
-    assert_eq!(bbs.abbrev("LN"), Some("list [status N]"));
+    assert_eq!(bbs.abbrev("lm").unwrap().expansion, "list [mine]");
+    assert_eq!(bbs.abbrev("LN").unwrap().expansion, "list [status N]");
     assert_eq!(
         bbs.command("l").unwrap().usage(),
         "L[IST] [which] [/R[EVERSE]] [/L[AST]=int] [/TO=station] [/F[ROM]=station] \
              [/A[T]=word] [/P[ERSONAL]] [/B[ULLETIN]=word] [/T[RAFFIC]]"
     );
-    assert_eq!(bbs.abbrev("lb"), Some("list /bulletin"));
-    assert_eq!(bbs.abbrev("l>"), Some("list /to"));
-    assert_eq!(bbs.abbrev("lp"), Some("list /personal"));
-    assert_eq!(bbs.abbrev("sr"), Some("reply"));
-    assert_eq!(bbs.abbrev("sc"), Some("copy"));
-    assert_eq!(bbs.abbrev("rm"), Some("read [and [mine] [status N]]"));
-    assert_eq!(bbs.abbrev("km"), Some("kill [and [mine] [status Y]]"));
-    assert_eq!(bbs.abbrev("ln"), Some("list [status N]"));
+    assert_eq!(bbs.abbrev("lb").unwrap().expansion, "list /bulletin");
+    assert_eq!(bbs.abbrev("l>").unwrap().expansion, "list /to");
+    assert_eq!(bbs.abbrev("lp").unwrap().expansion, "list /personal");
+    assert_eq!(bbs.abbrev("sr").unwrap().expansion, "reply");
+    assert_eq!(bbs.abbrev("sc").unwrap().expansion, "copy");
+    assert_eq!(bbs.abbrev("rm").unwrap().expansion, "read [and [mine] [status N]]");
+    assert_eq!(bbs.abbrev("km").unwrap().expansion, "kill [and [mine] [status Y]]");
+    assert_eq!(bbs.abbrev("ln").unwrap().expansion, "list [status N]");
     assert_eq!(bbs.command("r").unwrap().usage(), "R[EAD] which...");
     assert_eq!(bbs.command("and").unwrap().usage(), "AND a b");
     assert_eq!(bbs.command("older").unwrap().usage(), "OLDER days");
@@ -237,11 +239,11 @@ fn the_definitions_name_the_fbb_set_with_its_abbreviations() {
     assert_eq!(names, ["HELP"]);
     assert_eq!(own.binds(), Some("BbsUiCommands"));
     assert_eq!(own.aligned_with(BbsUiCommands::signatures()), Ok(()));
-    assert_eq!(own.abbrev("?"), Some("help"));
+    assert_eq!(own.abbrev("?").unwrap().expansion, "help");
     assert_eq!(bbs.command("mark").unwrap().usage(), "MARK [name] [which...] [/D[ELETE]]");
-    assert_eq!(bbs.abbrev("sp"), Some("send /personal"));
-    assert_eq!(bbs.abbrev("SB"), Some("send /bulletin"));
-    assert_eq!(bbs.abbrev("ST"), Some("send /traffic"));
+    assert_eq!(bbs.abbrev("sp").unwrap().expansion, "send /personal");
+    assert_eq!(bbs.abbrev("SB").unwrap().expansion, "send /bulletin");
+    assert_eq!(bbs.abbrev("ST").unwrap().expansion, "send /traffic");
     assert_eq!(
         bbs.command("s").unwrap().usage(),
         "S[END] to [route] [/P[ERSONAL]] [/B[ULLETIN]] [/T[RAFFIC]]"
@@ -266,7 +268,7 @@ async fn bye_and_quit_disconnect() {
 #[tokio::test]
 async fn version_names_the_program() {
     let mut ui = make_text_ui();
-    assert_eq!(say(&mut ui, "V").await, said(&format!("ubbnode {}\n", env!("CARGO_PKG_VERSION"))));
+    assert_eq!(say(&mut ui, "V").await, said(format!("ubbnode {}\n", env!("CARGO_PKG_VERSION"))));
 }
 
 #[tokio::test]
@@ -287,14 +289,14 @@ async fn help_lists_the_definitions_and_the_abbreviations() {
     let mut ui = make_text_ui();
     let help = say(&mut ui, "H").await;
     let [Response::Output(text)] = &help[..] else { panic!("{help:?}") };
-    assert!(text.contains("Mail:\n"), "{text}");
-    assert!(text.contains("  S[END]"), "{text}");
-    assert!(text.contains("  R[EAD]"), "{text}");
-    assert!(text.contains("  L[IST]"), "{text}");
-    assert!(text.contains("  N[AME]"), "{text}");
-    assert!(text.contains("Abbreviations:\n"), "{text}");
-    assert!(text.contains("  LM "), "{text}");
-    assert!(text.contains("  SP "), "{text}");
+    assert!(text.contains_str("Mail:\n"), "{text}");
+    assert!(text.contains_str("  S[END]"), "{text}");
+    assert!(text.contains_str("  R[EAD]"), "{text}");
+    assert!(text.contains_str("  L[IST]"), "{text}");
+    assert!(text.contains_str("  N[AME]"), "{text}");
+    assert!(text.contains_str("Abbreviations:\n"), "{text}");
+    assert!(text.contains_str("  LM "), "{text}");
+    assert!(text.contains_str("  SP "), "{text}");
     assert_eq!(say(&mut ui, "?").await, help);
     assert_eq!(say(&mut ui, "help").await, help);
 }
@@ -447,14 +449,14 @@ async fn read_and_kill_by_selection() {
     compose(&mut ui, "/N7LEM/SENT/1", "N7LEM", "Test subject", "Test body").await;
     let read = say(&mut ui, "R 1").await;
     let [Response::Output(text)] = &read[..] else { panic!("{read:?}") };
-    assert!(text.contains("Test subject") && text.contains("Test body"), "{text}");
+    assert!(text.contains_str("Test subject") && text.contains_str("Test body"), "{text}");
     assert_eq!(say(&mut ui, "K 1").await, said("Message /N7LEM/1 killed.\n"));
     assert_eq!(say(&mut ui, "k").await, said("*** Usage: K[ILL] which...\n"));
     compose(&mut ui, "/N7LEM/SENT/2", "N7LEM", "Second", "body").await;
     compose(&mut ui, "/N7LEM/SENT/3", "N7LEM", "Third", "body").await;
     let both = say(&mut ui, "r [list [mine]]").await;
     let [Response::Output(text)] = &both[..] else { panic!("{both:?}") };
-    assert!(text.contains("Second") && text.contains("Third"), "{text}");
+    assert!(text.contains_str("Second") && text.contains_str("Third"), "{text}");
     let killed = say(&mut ui, "k [mine]").await;
     let [Response::Output(text)] = &killed[..] else { panic!("{killed:?}") };
     assert_eq!(text, "Message /N7LEM/2 killed.\nMessage /N7LEM/3 killed.\n");
@@ -482,8 +484,8 @@ async fn read_gives_each_message_by_itself_and_marks_none_until_it_is_shown() {
     };
     assert_eq!(killed, "Message /N7LEM/1 has been killed.\n");
     assert_eq!((second.to_string(), third.to_string()), ("/N7LEM/2".into(), "/N7LEM/3".into()));
-    assert!(two.contains("Subject: Two\n") && !two.contains("Three"), "{two}");
-    assert!(three.contains("Subject: Three\n"), "{three}");
+    assert!(two.contains_str("Subject: Two\n") && !two.contains_str("Three"), "{two}");
+    assert!(three.contains_str("Subject: Three\n"), "{three}");
     assert_eq!(absent, "Message /N7LEM/4 not found.\n");
 
     let area = async |ui: &mut TextUi| say(ui, "AREA").await;
@@ -506,7 +508,7 @@ async fn read_kill_and_unkill_take_numbers_apart_as_linbpq_does() {
     );
     assert_eq!(
         say(&mut ui, "R VK2DOT/1 VK2DOT/2 VK2DOT/3").await,
-        said(&format!(
+        said(format!(
             "Message /VK2DOT/1 has been killed.\n{two}Message /VK2DOT/3 has been killed.\n"
         ))
     );
@@ -536,7 +538,7 @@ async fn date_is_today_or_so_many_days_from_it_and_a_selection_takes_it() {
     let mut ui = make_text_ui();
     let today = urf_mail::message::testing::NOW.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
     use jiff::ToSpan;
-    let shown = |date: jiff::civil::Date| said(&format!("{}\n", date.strftime("%Y%m%d")));
+    let shown = |date: jiff::civil::Date| said(format!("{}\n", date.strftime("%Y%m%d")));
     assert_eq!(say(&mut ui, "date").await, shown(today));
     assert_eq!(say(&mut ui, "date -7").await, shown(today.checked_sub(7.days()).unwrap()));
     assert_eq!(say(&mut ui, "date 2").await, shown(today.checked_add(2.days()).unwrap()));
@@ -628,7 +630,7 @@ const SNOW: &str = "    2 B   N    N7LEM      WX         Snow\n";
 
 fn listing(lines: &[&str]) -> Vec<Response> {
     let header = "   ID Typ Stat From       To         Subject\n";
-    said(&format!("{header}{}", lines.concat()))
+    said(format!("{header}{}", lines.concat()))
 }
 
 #[tokio::test]
@@ -709,14 +711,14 @@ async fn a_mark_without_messages_or_a_name_that_can_be_one_is_refused() {
     assert_eq!(say(&mut ui, "MARK TODO").await, usage);
     assert_eq!(say(&mut ui, "MARK TODO /DELETE").await, usage);
     assert_eq!(say(&mut ui, "MARK /DELETE").await, usage);
-    assert_eq!(say(&mut ui, "MARK 1 3").await, said(&format!("*** MARK: {NOT_A_NAME} \"1\"\n")));
+    assert_eq!(say(&mut ui, "MARK 1 3").await, said(format!("*** MARK: {NOT_A_NAME} \"1\"\n")));
     assert_eq!(
         say(&mut ui, "MARK NEW 3").await,
         said("*** MARK: new is every message not in seen, and cannot name a sequence\n")
     );
     assert_eq!(
         say(&mut ui, "L [sequence to-do]").await,
-        said(&format!("*** SEQUENCE: {NOT_A_NAME} \"to-do\"\n"))
+        said(format!("*** SEQUENCE: {NOT_A_NAME} \"to-do\"\n"))
     );
     assert_eq!(say(&mut ui, "MARK").await, said("No sequences.\n"));
 }
@@ -767,18 +769,18 @@ async fn the_profile_commands_store_what_they_are_given() {
     for line in ["PR", "PROFILE"] {
         let profile = say(&mut ui, line).await;
         assert!(
-            matches!(&profile[..], [Response::Output(text)] if text.contains("Call:")),
+            matches!(&profile[..], [Response::Output(text)] if text.contains_str("Call:")),
             "{profile:?}"
         );
     }
 
     let looked_up = say(&mut ui, "INFO N7LEM").await;
     let [Response::Output(shown)] = &looked_up[..] else { panic!("{looked_up:?}") };
-    assert!(shown.contains("N7LEM"), "{shown}");
-    assert!(shown.contains("Test"), "the name it was given: {shown}");
-    assert!(shown.contains("W1AW"), "the home BBS it was given: {shown}");
-    assert!(shown.contains("New York City"), "the QTH it was given: {shown}");
-    assert!(shown.contains("10001"), "the zip it was given: {shown}");
+    assert!(shown.contains_str("N7LEM"), "{shown}");
+    assert!(shown.contains_str("Test"), "the name it was given: {shown}");
+    assert!(shown.contains_str("W1AW"), "the home BBS it was given: {shown}");
+    assert!(shown.contains_str("New York City"), "the QTH it was given: {shown}");
+    assert!(shown.contains_str("10001"), "the zip it was given: {shown}");
 }
 
 #[tokio::test]
@@ -941,7 +943,7 @@ async fn a_macro_composes_the_bbs_commands() {
     let [Response::Output(listing), Response::Output(killed)] = &swept[..] else {
         panic!("{swept:?}")
     };
-    assert!(listing.contains("One") && listing.contains("Two"), "{listing}");
+    assert!(listing.contains_str("One") && listing.contains_str("Two"), "{listing}");
     assert_eq!(killed, "Message /N7LEM/1 killed.\nMessage /N7LEM/2 killed.\n");
     assert_eq!(say(&mut ui, "end").await, said("*** end outside a definition\n"));
     say(&mut ui, "def n*oop").await;
@@ -950,7 +952,7 @@ async fn a_macro_composes_the_bbs_commands() {
     assert_eq!(say(&mut ui, "end").await, said("NOOP defined\n"));
     let help = say(&mut ui, "h").await;
     let [Response::Output(text)] = &help[..] else { panic!("{help:?}") };
-    assert!(text.contains("Macros:\n") && text.contains("  SW[EEP]"), "{text}");
+    assert!(text.contains_str("Macros:\n") && text.contains_str("  SW[EEP]"), "{text}");
 }
 
 #[tokio::test]
@@ -989,7 +991,7 @@ async fn a_macro_goes_on_after_send_and_leaves_the_message_to_collect() {
     }
     assert_eq!(
         say(&mut ui, "begin").await,
-        said(&format!("ubbnode {}\n", env!("CARGO_PKG_VERSION")))
+        said(format!("ubbnode {}\n", env!("CARGO_PKG_VERSION")))
     );
     assert_eq!(left_to_compose(&mut ui).dst, urf_mail::message::testing::station("VK2DOT", ""));
 }
@@ -1012,7 +1014,7 @@ async fn dd_and_ddu_hand_the_session_to_didadit() {
     assert_eq!(
         say(&mut ui, "DDU").await,
         vec![
-            Response::Output("Send your file over DIDADIT.\n".to_owned()),
+            Response::Output("Send your file over DIDADIT.\n".into()),
             Response::Transition(Next::Didadit(Box::new(Transfer::Upload))),
         ]
     );
@@ -1100,7 +1102,7 @@ async fn operator_calls_the_talk_service_and_names_no_port() {
     assert_eq!(
         say(&mut ui, "OPERATOR").await,
         [
-            Response::Output("Asking for a person at N7LEM-6...\n".to_owned()),
+            Response::Output("Asking for a person at N7LEM-6...\n".into()),
             Response::Transition(crate::session::mode::Next::Call(urf::transport::Called::Ax25 {
                 port: None,
                 dst: talk,
@@ -1335,7 +1337,7 @@ async fn a_message_sent_from_the_bbs_is_in_messagesd_and_is_listed_read_and_kill
     );
     let read = say(&mut ui, "R VK2DOT/1").await;
     let [Response::Output(text)] = &read[..] else { panic!("{read:?}") };
-    assert!(text.contains("1900 local"), "{text}");
+    assert!(text.contains_str("1900 local"), "{text}");
 
     assert_eq!(say(&mut ui, "K VK2DOT/1").await, said("Message /VK2DOT/1 killed.\n"));
     assert!(messages.get_header(message::Id(1), Requester::Station).await.unwrap().killed);

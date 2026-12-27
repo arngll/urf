@@ -363,6 +363,7 @@ impl State {
 /// input arrives through the channel a transport would use, so a test
 /// exercises the real line discipline.
 pub(crate) mod mock_io {
+    use bstr::BString;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -533,6 +534,12 @@ pub(crate) mod mock_io {
         pub(crate) async fn take_output(&self) -> Vec<String> {
             let _ = self.writer.flush().await;
             self.written()
+        }
+
+        pub(crate) async fn take_octets(&self) -> BString {
+            let _ = self.writer.flush().await;
+            let mut held = self.written.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::mem::take(&mut *held).concat().into()
         }
 
         /// Take what has been written so far, without flushing.

@@ -40,6 +40,8 @@ mod tests {
     fn number_valid() {
         assert_eq!(number("42_hello_world.txt"), message::Number::new(42));
         assert_eq!(number("42"), message::Number::new(42));
+        assert_eq!(number(b"42_Tr\xE8s.txt"), message::Number::new(42));
+        assert_eq!(number(b"42\xE8"), None);
     }
 
     #[test]

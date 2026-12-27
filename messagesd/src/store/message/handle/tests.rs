@@ -647,7 +647,11 @@ fn a_message_is_kept_and_found_by_the_octets_of_its_fields_that_are_not_utf8() {
         message::Selection::Area(jorg),
     ] {
         let found = store.select(&which, &scope, at(1_700_000_000)).unwrap();
-        assert_eq!(found.iter().map(|entry| entry.header.id).collect::<Vec<_>>(), [id], "{which}");
+        assert_eq!(
+            found.iter().map(|entry| entry.header.id).collect::<Vec<_>>(),
+            [id],
+            "{which:?}"
+        );
     }
 }
 

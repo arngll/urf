@@ -263,7 +263,11 @@ mod tests {
     }
 
     fn frames<'a>(beacon: &'a HeaderBeacon<'_>) -> Vec<(&'a str, u32)> {
-        beacon.frames.iter().map(|frame| (frame.payload.as_str(), frame.newest.id.0)).collect()
+        beacon
+            .frames
+            .iter()
+            .map(|frame| (std::str::from_utf8(&frame.payload).unwrap(), frame.newest.id.0))
+            .collect()
     }
 
     fn storm_rain_and_snow() -> [Header; 3] {
@@ -278,6 +282,21 @@ mod tests {
             frames(&format_header_beacon(&headers, 256)),
             [("42     P    100 M0ABC         G8BPQ  240304 Test msg\r42     !!\r", 42)]
         );
+    }
+
+    #[test]
+    fn a_beacon_has_the_octets_of_the_header_as_they_are_stored() {
+        let mut hdr = make_header(7, Type::Bulletin, "N7LEM", "WX", "");
+        hdr.dst = urf_mail::message::testing::station(b"J\xD6RG", b"M\xDCNCHEN");
+        hdr.subject = b"Tr\xE8s bien".into();
+        let beacon = format_header_beacon(std::slice::from_ref(&hdr), 256);
+        let [frame] = &beacon.frames[..] else { panic!("{} frames", beacon.frames.len()) };
+        assert_eq!(
+            frame.payload,
+            b"7      B    100 J\xD6RG  @M\xDCNCHEN N7LEM  240304 Tr\xE8s bien\r7      !!\r"
+        );
+        let waiting = [urf_mail::message::testing::recipient(b"J\xD6RG")];
+        assert_eq!(format_mail_for_beacon(&waiting, 256), [&b"Mail for: J\xD6RG\r"[..]]);
     }
 
     #[test]

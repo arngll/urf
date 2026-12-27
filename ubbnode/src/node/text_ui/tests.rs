@@ -238,7 +238,7 @@ async fn version_returns_output_and_prompt() {
     let responses = ui.process_line("VERSION", &mut state).await;
     assert_eq!(
         responses,
-        vec![Response::Output(format!("ubbnode {}\n", env!("CARGO_PKG_VERSION")))]
+        vec![Response::Output(format!("ubbnode {}\n", env!("CARGO_PKG_VERSION")).into())]
     );
 }
 
@@ -300,7 +300,7 @@ fn said(responses: &[Response]) -> String {
     responses
         .iter()
         .filter_map(|r| match r {
-            Response::Output(text) => Some(text.clone()),
+            Response::Output(text) => Some(String::from_utf8(text.to_vec()).unwrap()),
             _ => None,
         })
         .collect()
@@ -308,7 +308,7 @@ fn said(responses: &[Response]) -> String {
 
 async fn answered(ui: &mut TextUi, line: &str, state: &mut State) -> Vec<Response> {
     let Some(asked) = ui.to_collect() else { panic!("PASSWORD left no challenge to answer") };
-    ui.proving(line, state, &asked).await
+    ui.proving(line.into(), state, &asked).await
 }
 
 #[tokio::test]
@@ -697,7 +697,8 @@ async fn connect_rose_takes_an_address_after_the_number_and_nothing_else() {
             })),
         ]
     );
-    let usage = vec![Response::Output(format!("*** Usage: {}\n", super::super::connect::USAGE))];
+    let usage =
+        vec![Response::Output(format!("*** Usage: {}\n", super::super::connect::USAGE).into())];
     assert_eq!(ui.process_line("C 2043651001 VIA N1CALL", &mut state).await, usage);
     assert_eq!(ui.process_line("C 0000000001 N0CALL N1CALL", &mut state).await, usage);
 }
@@ -727,7 +728,7 @@ async fn connect_usage_is_one_line() {
     let mut state = test_state();
     assert_eq!(
         ui.process_line("C", &mut state).await,
-        vec![Response::Output(format!("*** Usage: {}\n", super::super::connect::USAGE))]
+        vec![Response::Output(format!("*** Usage: {}\n", super::super::connect::USAGE).into())]
     );
 }
 
@@ -784,8 +785,8 @@ impl Bound for ReplCommands {
             "bye" => Self::Bye,
             "show" => Self::Show(bound.required("n")?.clone()),
             "flag" => Self::Flag(bound.required("b")?.clone()),
-            "pick" => Self::Pick(bound.word("which")?),
-            other => return Err(Diagnostic::Unknown(other.to_owned())),
+            "pick" => Self::Pick(octets::lossy(&bound.word("which")?)),
+            other => return Err(Diagnostic::unknown(other)),
         })
     }
 }
@@ -821,14 +822,14 @@ async fn define(ui: &mut TextUi, state: &mut State, signature: &str, body: &[&st
     let named = name.replace('*', "").to_ascii_uppercase();
     assert_eq!(
         ui.process_line(&format!("def {signature}"), state).await,
-        vec![Response::Output(format!("Defining {named}; end ends it\n"))]
+        vec![Response::Output(format!("Defining {named}; end ends it\n").into())]
     );
     for line in body {
         assert_eq!(ui.process_line(line, state).await, vec![], "{line}");
     }
     assert_eq!(
         ui.process_line("end", state).await,
-        vec![Response::Output(format!("{named} defined\n"))]
+        vec![Response::Output(format!("{named} defined\n").into())]
     );
 }
 
@@ -839,7 +840,7 @@ async fn a_definition_is_its_signature_and_its_body_until_end() {
     define(&mut ui, &mut state, "sw*eep /n:int=1", &["show [n]"]).await;
     let help = ui.process_line("help", &mut state).await;
     let Response::Output(text) = &help[0] else { panic!("help") };
-    assert!(text.contains("Macros:") && text.contains("SW[EEP]"), "{text}");
+    assert!(text.contains_str("Macros:") && text.contains_str("SW[EEP]"), "{text}");
     assert_eq!(ui.process_line("sweep", &mut state).await, vec![Response::Output("1\n".into())]);
     assert_eq!(ui.process_line("sw /n=5", &mut state).await, vec![Response::Output("5\n".into())]);
     assert_eq!(

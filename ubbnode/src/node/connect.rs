@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn what_the_operator_typed_is_named_whole_when_it_is_not_a_target() {
         assert_eq!(
-            Target::parse("2043-651001").unwrap_err().to_string(),
+            Target::parse("2043-651001").unwrap_err().to_bstring(),
             "*** CONNECT: bad address '2043-651001': invalid SSID format: 651001"
         );
     }
@@ -126,7 +126,7 @@ mod tests {
     #[test]
     fn the_usage_line_says_what_follows_connect() {
         assert_eq!(
-            Target::parse("").unwrap_err().to_string(),
+            Target::parse("").unwrap_err().to_bstring(),
             "*** Usage: C[ONNECT] address | port address [VIA digi,...] | x121 [address]"
         );
     }
@@ -136,15 +136,15 @@ mod tests {
         assert_eq!(Target::parse("VK2DOT").unwrap(), Target::Netrom { dst: id("VK2DOT") });
         assert_eq!(Target::parse("vk2dot-2").unwrap(), Target::Netrom { dst: id("VK2DOT-2") });
         assert_eq!(
-            Target::parse("VK2DOT VIA N1ABC").unwrap_err().to_string(),
+            Target::parse("VK2DOT VIA N1ABC").unwrap_err().to_bstring(),
             "*** CONNECT: digipeaters need a port: CONNECT port address VIA digi,..."
         );
         assert_eq!(
-            Target::parse("VK2DOT extra").unwrap_err().to_string(),
+            Target::parse("VK2DOT extra").unwrap_err().to_bstring(),
             format!("*** Usage: {USAGE}")
         );
         assert_eq!(
-            Target::parse("V!").unwrap_err().to_string(),
+            Target::parse("V!").unwrap_err().to_bstring(),
             format!("*** CONNECT: bad address 'V!': {}", "V!".parse::<station::Id>().unwrap_err())
         );
     }
@@ -168,21 +168,21 @@ mod tests {
             Target::Ax25 { port: port::Num::new(1).unwrap(), dst: id("W1VIA"), via: vec![] },
             "an address with VIA in it is an address"
         );
-        assert_eq!(Target::parse("1").unwrap_err().to_string(), format!("*** Usage: {USAGE}"));
+        assert_eq!(Target::parse("1").unwrap_err().to_bstring(), format!("*** Usage: {USAGE}"));
         assert_eq!(
-            Target::parse("1 VK2DOT VIA").unwrap_err().to_string(),
+            Target::parse("1 VK2DOT VIA").unwrap_err().to_bstring(),
             format!("*** Usage: {USAGE}")
         );
         assert_eq!(
-            Target::parse("1 VK2DOT N1ABC").unwrap_err().to_string(),
+            Target::parse("1 VK2DOT N1ABC").unwrap_err().to_bstring(),
             format!("*** Usage: {USAGE}")
         );
         assert_eq!(
-            Target::parse("70000 N0CALL").unwrap_err().to_string(),
+            Target::parse("70000 N0CALL").unwrap_err().to_bstring(),
             "*** CONNECT: 70000 is not a port (1-65535) or an X.121 address (10 digits)"
         );
         assert_eq!(
-            Target::parse("20436510011").unwrap_err().to_string(),
+            Target::parse("20436510011").unwrap_err().to_bstring(),
             "*** CONNECT: 20436510011 is not a port (1-65535) or an X.121 address (10 digits)"
         );
     }
@@ -201,14 +201,14 @@ mod tests {
             }
         );
         assert_eq!(
-            Target::parse("2043651001 VIA N1CALL").unwrap_err().to_string(),
+            Target::parse("2043651001 VIA N1CALL").unwrap_err().to_bstring(),
             format!("*** Usage: {USAGE}")
         );
         assert_eq!(
-            Target::parse("0000000001 N0CALL N1CALL").unwrap_err().to_string(),
+            Target::parse("0000000001 N0CALL N1CALL").unwrap_err().to_bstring(),
             format!("*** Usage: {USAGE}")
         );
-        assert_eq!(Target::parse("").unwrap_err().to_string(), format!("*** Usage: {USAGE}"));
+        assert_eq!(Target::parse("").unwrap_err().to_bstring(), format!("*** Usage: {USAGE}"));
     }
 
     mod properties {
@@ -255,7 +255,7 @@ mod tests {
 
             #[test]
             fn a_target_reads_back_as_it_is_typed(target in target()) {
-                prop_assert_eq!(Target::parse(&typed(&target)).map_err(|e| e.to_string()), Ok(target));
+                prop_assert_eq!(Target::parse(&typed(&target)).map_err(|e| e.to_bstring()), Ok(target));
             }
 
             #[test]

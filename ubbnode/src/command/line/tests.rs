@@ -56,7 +56,7 @@ impl LineUi for Greeter {
         "> ".to_owned()
     }
 
-    async fn process_line(&mut self, _line: &str, _state: &mut State) -> Vec<Response> {
+    async fn process_line(&mut self, _line: &BStr, _state: &mut State) -> Vec<Response> {
         std::mem::take(&mut self.says)
     }
 
@@ -75,7 +75,7 @@ impl LineUi for Greeter {
     async fn collected(
         &mut self,
         collect: &mut Self::Collect,
-        _line: &str,
+        _line: &BStr,
         _state: &mut State,
     ) -> Collected {
         match *collect {}
@@ -126,7 +126,7 @@ async fn a_session_with_no_circuit_of_its_own_goes_idle_at_its_limit() {
 async fn a_line_too_long_is_not_taken_and_the_next_one_is() {
     let long = "x".repeat(5000);
     let mut io = MockIo::with_input(vec![long.as_str(), "next"]);
-    let greeter = Greeter::saying(vec![Response::Output("taken\n".to_owned())]);
+    let greeter = Greeter::saying(vec![Response::Output("taken\n".into())]);
     assert_eq!(LineMode::new(greeter).run(io.tty(), &mut test_state()).await, None);
     assert_eq!(
         io.take_output().await,
@@ -174,7 +174,7 @@ async fn a_relayed_session_is_idle_from_the_last_write_its_terminal_made_room_fo
     let mut io = MockIo::taking_a_write_every(Duration::from_secs(10));
     io.push_input("LIST");
     let _user = io.feed();
-    let lines = (0..40).map(|_| Response::Output("line\n".to_owned())).collect();
+    let lines = (0..40).map(|_| Response::Output("line\n".into())).collect();
     let ended = time_to_end(Greeter::saying(lines), &mut io).await;
     assert_eq!(ended.as_secs(), (WRITES - HELD_BY_THE_TERMINAL) * 10 + 300);
 }
@@ -210,7 +210,7 @@ impl Outbound for Gone {
 async fn read_two(outbound: Option<Arc<dyn Outbound>>) -> (Vec<(String, u64)>, Vec<String>) {
     let message = |number: u32| {
         let name = message::testing::name(&format!("WX/{number}"));
-        Response::Message(name, format!("message {number}\n"))
+        Response::Message(name, format!("message {number}\n").into())
     };
     let greeter = Greeter::saying(vec![message(1), message(2)]);
     let shown = greeter.shown.clone();
@@ -288,7 +288,7 @@ impl Caller {
 
 async fn relayed(caller: impl AsyncFnOnce(Caller)) -> Vec<(String, u64)> {
     let name = message::testing::name("WX/1");
-    let greeter = Greeter::saying(vec![Response::Message(name, "message 1\n".to_owned())]);
+    let greeter = Greeter::saying(vec![Response::Message(name, "message 1\n".into())]);
     let shown = greeter.shown.clone();
     let (near, far) = circuit::pair(32);
     let attached = tty::attach(near, internet_terminal(true));

@@ -80,10 +80,22 @@ mod tests {
     }
 
     #[test]
-    fn a_column_is_cut_by_what_it_shows_not_by_its_bytes() {
-        assert_eq!(cut("N7LEM", 10), "N7LEM");
-        assert_eq!(cut("abcdefghijkl", 10), "abcdefghij");
-        assert_eq!(cut("日本語の件名", 5), "日本");
-        assert_eq!(cut("übung", 2), "üb");
+    fn a_listing_shows_the_octets_of_a_message_that_are_not_utf_8() {
+        use urf_mail::message::testing::{NOW, entry, header, originator, station};
+        use urf_mail::message::{Header, Type};
+        let bulletin = Header {
+            from: originator(b"j\xF6rg"),
+            dst: station(b"m\xFCnchen-ost", ""),
+            subject: b"Tr\xE8s bien".into(),
+            ..header(7, Type::Bulletin, "N7LEM", "WX", "", NOW)
+        };
+        assert_eq!(
+            message_list(&[entry("WX/7", bulletin)]),
+            [
+                &b"   ID Typ Stat From       To         Subject\n"[..],
+                b"    7 B   N    J\xF6RG       M\xFCNCHEN-OS Tr\xE8s bien\n",
+            ]
+            .concat()
+        );
     }
 }

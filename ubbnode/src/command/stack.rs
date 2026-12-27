@@ -593,7 +593,7 @@ mod tests {
         Me,
         Version,
         Bye,
-        Pick(String),
+        Pick(BString),
         Count,
     }
 
@@ -640,7 +640,7 @@ mod tests {
                 "bye" => Self::Bye,
                 "pick" => Self::Pick(bound.word("which")?),
                 "count" => Self::Count,
-                other => return Err(Diagnostic::Unknown(other.to_owned())),
+                other => return Err(Diagnostic::unknown(other)),
             })
         }
     }
@@ -658,7 +658,9 @@ mod tests {
                 Self::Me => Evaluated::value(Value::Station(state.id)),
                 Self::Version => Evaluated::value(Value::Word("v1.0".into())),
                 Self::Bye => Evaluated::then(Control::Exit),
-                Self::Pick(which) => Evaluated::value(Value::Command(which.to_ascii_uppercase())),
+                Self::Pick(which) => {
+                    Evaluated::value(Value::Command(octets::lossy(&which).to_ascii_uppercase()))
+                }
                 Self::Count => Evaluated::value(Value::Int(3)),
             })
         }
@@ -690,7 +692,7 @@ mod tests {
                     to: bound.required("to")?.clone(),
                     subject: bound.required("subject")?.clone(),
                 },
-                other => return Err(Diagnostic::Unknown(other.to_owned())),
+                other => return Err(Diagnostic::unknown(other)),
             })
         }
     }
@@ -706,12 +708,15 @@ mod tests {
         ) -> Result<Evaluated, Diagnostic> {
             Ok(match self {
                 Self::List { range, from } => {
-                    let from = from.map_or("-".to_string(), |v| v.to_string());
-                    Evaluated::value(Value::Text(format!("list {range} from {from}")))
+                    let from = from.map_or("-".into(), |from| from.to_bstring());
+                    let list = octets::between("list ", range.to_bstring(), " from ");
+                    Evaluated::text(bstr::concat([list, from]))
                 }
                 Self::New => Evaluated::value(Value::MsgList(urf_mail::message::Selection::New)),
                 Self::Send { to, subject } => {
-                    Evaluated::value(Value::Word(format!("to {to}: {subject}")))
+                    let to = octets::between("to ", to.to_bstring(), ": ");
+                    let said = bstr::concat([to, subject.to_bstring()]);
+                    Evaluated::value(Value::Word(said.into()))
                 }
             })
         }
@@ -720,23 +725,23 @@ mod tests {
     #[test]
     fn a_failure_partway_prints_what_was_done_and_then_why_it_stopped() {
         let name = urf_mail::message::testing::name("WX/1");
-        let shown = Part { text: "rain\n".to_owned(), message: Some(name.clone()) };
+        let shown = Part { text: "rain\n".into(), message: Some(name.clone()) };
         let failed = Diagnostic::Partway {
             done: Box::new(Value::Parts(vec![
                 shown,
-                "Message /WX/2 not found.\n".to_owned().into(),
+                BString::from("Message /WX/2 not found.\n").into(),
             ])),
             why: Box::new(Diagnostic::Malformed {
                 verb: "BBS".to_owned(),
-                what: "system error, please try again".to_owned(),
+                what: "system error, please try again".into(),
             }),
         };
         assert_eq!(
             print(Err(failed)),
             [
-                Response::Message(name, "rain\n".to_owned()),
-                Response::Output("Message /WX/2 not found.\n".to_owned()),
-                Response::Output("*** BBS: system error, please try again\n".to_owned()),
+                Response::Message(name, "rain\n".into()),
+                Response::Output("Message /WX/2 not found.\n".into()),
+                Response::Output("*** BBS: system error, please try again\n".into()),
             ]
         );
     }
@@ -845,11 +850,13 @@ mod tests {
         };
         let sent = urf_mail::message::testing::entry("N7LEM/SENT/3", sent);
         let listed = Value::MsgList(urf_mail::message::Selection::Listed(vec![sent]));
-        assert_eq!(listed.to_string(), "/N7LEM/SENT/3");
+        assert_eq!(listed.to_bstring(), "/N7LEM/SENT/3");
         let header = "   ID Typ Stat From       To         Subject\n";
         assert_eq!(
             print(Ok(Evaluated::value(listed))),
-            vec![Response::Output(format!("{header}    3 P   N    N7LEM      a@b.exampl Hi\n"))]
+            vec![Response::Output(
+                format!("{header}    3 P   N    N7LEM      a@b.exampl Hi\n").into()
+            )]
         );
     }
 

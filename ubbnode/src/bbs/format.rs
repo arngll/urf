@@ -199,9 +199,9 @@ mod tests {
         let at = name("K1ABC/7");
         let said = |refusal: Refusal| refused(&refusal.into(), Command::Read);
         let by_name = said(Refusal::NoneAt(at));
-        assert_eq!(by_name, Ok("Message /K1ABC/7 not found.\n".to_owned()));
+        assert_eq!(by_name, Ok("Message /K1ABC/7 not found.\n".into()));
         let by_serial = said(Refusal::NotFound(message::Id(1234)));
-        assert_eq!(by_serial, Ok("Message #1234 not found.\n".to_owned()));
+        assert_eq!(by_serial, Ok("Message #1234 not found.\n".into()));
     }
 
     #[test]
@@ -286,16 +286,16 @@ mod tests {
         let nine = name("N7LEM/9");
         let said = |command| refused(&Refusal::WrongState(message::Id(9)).into(), command);
         let hold = said(Command::Hold(&nine));
-        assert_eq!(hold, Ok("Message /N7LEM/9 was already held\n".to_owned()));
+        assert_eq!(hold, Ok("Message /N7LEM/9 was already held\n".into()));
         let release = said(Command::Unhold(&nine));
-        assert_eq!(release, Ok("Message /N7LEM/9 was not held\n".to_owned()));
+        assert_eq!(release, Ok("Message /N7LEM/9 was not held\n".into()));
     }
 
     #[test]
     fn a_refusal_that_no_command_explains_is_a_system_error() {
         let why = Refusal::DuplicateBid(message::Bid::new("SAME").unwrap()).into();
         assert_eq!(
-            refused(&why, Command::Copy).unwrap_err().to_string(),
+            refused(&why, Command::Copy).unwrap_err().to_bstring(),
             "*** BBS: system error, please try again"
         );
     }

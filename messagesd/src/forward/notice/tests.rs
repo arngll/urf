@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::BString;
 use urf::station::testing::{id, who};
 use urf_mail::message::testing::{NOW, header};
 
@@ -9,7 +10,7 @@ fn personal(from: &str, to: &str, subject: &str) -> Header {
     header(1, Type::Personal, from, to, subject, NOW)
 }
 
-fn text(from: &str, subject: &str) -> String {
+fn text(from: &str, subject: &str) -> BString {
     Notice::of(&personal(from, "KZ2X", subject), &id("N7LEM")).unwrap().text
 }
 
@@ -39,6 +40,18 @@ fn a_subject_with_control_characters_stays_on_one_line_and_sends_none_of_them() 
         text("VK2DOT", "Lunch\r\n\u{1b}[2Jcaf\u{e9}\u{7}"),
         "\n*** N7LEM: new message from VK2DOT: Lunch   [2Jcaf\u{e9} \n"
     );
+}
+
+#[test]
+fn a_notice_has_the_octets_of_the_subject_and_is_cut_between_them() {
+    let of = |subject: &[u8]| {
+        let header = Header { subject: subject.into(), ..personal("VK2DOT", "KZ2X", "") };
+        Notice::of(&header, &id("N7LEM")).unwrap().text
+    };
+    assert_eq!(of(b"Tr\xE8s bien"), b"\n*** N7LEM: new message from VK2DOT: Tr\xE8s bien\n");
+    let begun = b"\n*** N7LEM: new message from VK2DOT: ";
+    assert_eq!(of(&[0xE8; 44]), [&begun[..], &[0xE8; 44], b"\n"].concat());
+    assert_eq!(of(&[0xE8; 45]), [&begun[..], &[0xE8; 41], b"...\n"].concat());
 }
 
 #[test]

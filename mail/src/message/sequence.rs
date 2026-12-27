@@ -87,6 +87,10 @@ mod tests {
         ] {
             assert_eq!(text.parse::<Name>().unwrap_err().to_string(), why);
         }
+        assert_eq!(
+            Name::parse(b"\xE8").unwrap_err().to_string(),
+            "a sequence's name is a letter followed by letters and digits, not \"\\xe8\""
+        );
     }
 
     proptest! {
@@ -101,8 +105,12 @@ mod tests {
         }
 
         #[test]
-        fn any_text_is_a_name_or_is_refused(text in any::<String>()) {
+        fn any_text_is_a_name_or_is_refused(
+            text in any::<String>(),
+            octets in prop::collection::vec(any::<u8>(), 0..12),
+        ) {
             let _ = text.parse::<Name>();
+            let _ = Name::parse(&octets);
         }
     }
 }

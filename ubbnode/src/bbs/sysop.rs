@@ -205,7 +205,7 @@ mod tests {
         assert_eq!(defs.aligned_with(BbsSysopCommands::signatures()), Ok(()));
         let names: Vec<&str> = defs.commands().iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["HOLD", "UNHOLD", "FWD", "REROUTEMSGS"]);
-        assert_eq!(defs.abbrev("UH"), Some("unhold"));
+        assert_eq!(defs.abbrev("UH").unwrap().expansion, "unhold");
         assert!(defs.command("ho").is_none(), "HO stays HOMEBBS's");
         assert!(defs.help().iter().all(|e| e.category == "Sysop" || e.category == "Abbreviations"));
     }
