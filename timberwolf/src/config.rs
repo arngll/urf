@@ -1450,25 +1450,24 @@ channel "test" {
     }
 
     #[test]
-    fn ptt_serial_rts() {
-        let input = r#"
-server {
-    listen {
-        unix "/run/timberwolf/modem.sock"
+    fn a_serial_ptt_names_its_line_and_its_port() {
+        for (key, line) in [("serial-rts", SerialLine::Rts), ("serial-dtr", SerialLine::Dtr)] {
+            let ptt = format!("framing \"hdlc\"\nptt {{\n{key} \"/dev/ttyUSB0\"\n}}");
+            assert_eq!(
+                channel_with(&ptt).unwrap().ptt,
+                PttConfig::Serial { line, path: PathBuf::from("/dev/ttyUSB0") }
+            );
+        }
     }
-}
-channel "vhf" {
-    device "default"
-    sample-rate 44100
-    modulation { afsk1200 }
-    framing "hdlc"
-    ptt {
-        serial-rts "/dev/ttyUSB0"
-    }
-}
-"#;
-        let cfg = DaemonConfig::parse(input).unwrap();
-        assert_eq!(cfg.channels[0].ptt, PttConfig::SerialRts(PathBuf::from("/dev/ttyUSB0")));
+
+    #[test]
+    fn a_serial_ptt_whose_port_is_not_a_string_is_refused() {
+        for key in ["serial-rts", "serial-dtr"] {
+            assert_eq!(
+                refusal(channel_with(&format!("framing \"hdlc\"\nptt {{\n{key} 5\n}}"))),
+                format!("channel 'vhf': ptt {key} = \"5\": expected a string")
+            );
+        }
     }
 
     #[test]
