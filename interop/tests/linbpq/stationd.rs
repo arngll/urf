@@ -97,6 +97,7 @@ fn bpq_chat_config(other_chat_nodes: &str) -> String {
     )
 }
 
+#[derive(Clone, Copy)]
 enum BpqForwards {
     AtOnce,
     WhenVk3xxSaysSo,
