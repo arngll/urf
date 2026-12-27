@@ -123,21 +123,35 @@ struct Heard {
     answers: Vec<(Radio, TxResult)>,
 }
 
-fn transmit(channel: &Transmitting, arrivals: &[(Duration, &[u8])]) -> Heard {
-    transmit_on(channel, arrivals, false)
+struct Arrival<'a> {
+    at: Duration,
+    payload: &'a [u8],
+    framing: config::Framing,
 }
 
-fn transmit_on(channel: &Transmitting, arrivals: &[(Duration, &[u8])], crawling: bool) -> Heard {
+impl<'a> Arrival<'a> {
+    fn hdlc(at: Duration, payload: &'a [u8]) -> Self {
+        Self { at, payload, framing: HDLC }
+    }
+}
+
+fn transmit(channel: &Transmitting, arrivals: &[(Duration, &[u8])]) -> Heard {
+    let arrivals: Vec<Arrival> =
+        arrivals.iter().map(|&(at, payload)| Arrival::hdlc(at, payload)).collect();
+    transmit_on(channel, &arrivals, false)
+}
+
+fn transmit_on(channel: &Transmitting, arrivals: &[Arrival], crawling: bool) -> Heard {
     let (sender, receiver) = mpsc::channel();
     let modulation = channel.modulations[0].modulation_type();
     let mut waiting = VecDeque::new();
     let arrivals = arrivals
         .iter()
-        .map(|&(arrives, payload)| {
+        .map(|arrival| {
             let (reply, response) = oneshot::channel();
             waiting.push_back(response);
-            let payload = bytes::Bytes::copy_from_slice(payload);
-            (arrives, TxRequest { payload, framing: HDLC, modulation, reply })
+            let payload = bytes::Bytes::copy_from_slice(arrival.payload);
+            (arrival.at, TxRequest { payload, framing: arrival.framing, modulation, reply })
         })
         .collect();
     let stream = channel.stream;
@@ -165,15 +179,19 @@ fn transmit_on(channel: &Transmitting, arrivals: &[(Duration, &[u8])], crawling:
 }
 
 fn burst_bits(channel: &Transmitting, frames: &[&[u8]]) -> Vec<bool> {
+    burst_bits_in(HDLC, channel, frames)
+}
+
+fn burst_bits_in(framing: config::Framing, channel: &Transmitting, frames: &[&[u8]]) -> Vec<bool> {
     let air = channel.modulations[0].modem();
     let frames: Vec<Vec<bool>> = frames
         .iter()
-        .map(|payload| framing::frame(payload, HDLC, channel.il2p_fec_level_bit).unwrap())
+        .map(|payload| framing::frame(payload, framing, channel.il2p_fec_level_bit).unwrap())
         .collect();
     framing::burst(
-        &framing::preamble(HDLC, air, channel.tx_delay),
+        &framing::preamble(framing, air, channel.tx_delay),
         &frames,
-        &framing::tail(HDLC, air, channel.tx_tail),
+        &framing::tail(framing, air, channel.tx_tail),
     )
 }
 
@@ -190,9 +208,26 @@ fn a_frame_queued_during_the_preamble_goes_out_in_the_same_keying() {
 }
 
 #[test]
-fn a_frame_queued_after_the_last_frame_has_begun_waits_for_the_next_keying() {
+fn a_frame_queued_while_the_first_frame_plays_goes_out_in_the_same_keying() {
     let channel = on_afsk(config::FecLevelBit::Clear);
     let heard = transmit(&channel, &[(ms(0), FIRST), (ms(300), SECOND)]);
+    assert_eq!(heard.keyings, [afsk().burst(&burst_bits(&channel, &[FIRST, SECOND]), HDLC)]);
+    assert_eq!(heard.answers, accepted_once_unkeyed(2));
+}
+
+#[test]
+fn a_frame_queued_while_the_second_frame_plays_goes_out_in_the_same_keying() {
+    let channel = on_afsk(config::FecLevelBit::Clear);
+    let heard = transmit(&channel, &[(ms(0), FIRST), (ms(300), SECOND), (ms(450), FIRST)]);
+    let whole = afsk().burst(&burst_bits(&channel, &[FIRST, SECOND, FIRST]), HDLC);
+    assert_eq!(heard.keyings, [whole]);
+    assert_eq!(heard.answers, accepted_once_unkeyed(3));
+}
+
+#[test]
+fn a_frame_queued_once_the_tail_has_begun_waits_for_the_next_keying() {
+    let channel = on_afsk(config::FecLevelBit::Clear);
+    let heard = transmit(&channel, &[(ms(0), FIRST), (ms(360), SECOND)]);
     let mut encoder = afsk();
     let expected =
         [FIRST, SECOND].map(|frame| encoder.burst(&burst_bits(&channel, &[frame]), HDLC));
@@ -202,12 +237,39 @@ fn a_frame_queued_after_the_last_frame_has_begun_waits_for_the_next_keying() {
 
 #[test]
 fn a_frame_queued_during_the_preamble_waits_if_it_would_pass_the_transmission_limit() {
+    waits_if_it_would_pass_the_transmission_limit(ms(100));
+}
+
+#[test]
+fn a_frame_queued_while_the_first_plays_waits_if_it_would_pass_the_transmission_limit() {
+    waits_if_it_would_pass_the_transmission_limit(ms(1000));
+}
+
+fn waits_if_it_would_pass_the_transmission_limit(queued_at: Duration) {
     let channel = on_afsk(config::FecLevelBit::Clear);
     let long = [0u8; 590];
-    let heard = transmit(&channel, &[(ms(0), &long), (ms(100), &long), (ms(100), FIRST)]);
+    let heard = transmit(&channel, &[(ms(0), &long), (queued_at, &long), (queued_at, FIRST)]);
     let mut encoder = afsk();
     let expected = [&[&long[..]][..], &[&long[..], FIRST]]
         .map(|frames| encoder.burst(&burst_bits(&channel, frames), HDLC));
+    assert_eq!(heard.keyings, expected);
+    assert_eq!(heard.answers, accepted_once_unkeyed(3));
+}
+
+#[test]
+fn a_frame_in_another_framing_queued_while_the_first_plays_ends_the_burst_and_keeps_its_place() {
+    let channel = on_afsk(config::FecLevelBit::Clear);
+    let il2p = config::Framing::Il2p(config::TrailingCrc::Present);
+    let arrivals = [
+        Arrival::hdlc(ms(0), FIRST),
+        Arrival { at: ms(300), payload: SECOND, framing: il2p },
+        Arrival::hdlc(ms(300), FIRST),
+    ];
+    let heard = transmit_on(&channel, &arrivals, false);
+    let mut encoder = afsk();
+    let expected = [(HDLC, FIRST), (il2p, SECOND), (HDLC, FIRST)].map(|(framing, frame)| {
+        encoder.burst(&burst_bits_in(framing, &channel, &[frame]), framing)
+    });
     assert_eq!(heard.keyings, expected);
     assert_eq!(heard.answers, accepted_once_unkeyed(3));
 }
@@ -234,7 +296,19 @@ fn encoder(channel: &Transmitting) -> TxEncoder {
 }
 
 #[test]
-fn a_burst_that_grows_while_keyed_sounds_like_one_that_was_queued_whole() {
+fn a_burst_that_grows_in_its_preamble_sounds_like_one_that_was_queued_whole() {
+    sounds_like_a_burst_queued_whole(FIRST, ms(100));
+}
+
+#[test]
+fn a_burst_that_grows_while_its_first_frame_plays_sounds_like_one_that_was_queued_whole() {
+    let first = [&FIRST[..16], &[b'x'; 200]].concat();
+    let bits = framing::frame(&first, HDLC, config::FecLevelBit::Clear).unwrap();
+    assert_eq!(bits.len() % 2, 1);
+    sounds_like_a_burst_queued_whole(&first, ms(350));
+}
+
+fn sounds_like_a_burst_queued_whole(first: &[u8], second_queued_at: Duration) {
     let carrier = IqMode::Carrier { carrier_hz: 1700.0 };
     let modulations = [
         ModulationConfig::G3ruh9600,
@@ -245,8 +319,8 @@ fn a_burst_that_grows_while_keyed_sounds_like_one_that_was_queued_whole() {
     ];
     for modulation in modulations {
         let channel = on(modulation, ms(300));
-        let heard = transmit(&channel, &[(ms(0), FIRST), (ms(100), SECOND)]);
-        let whole = encoder(&channel).burst(&burst_bits(&channel, &[FIRST, SECOND]), HDLC);
+        let heard = transmit(&channel, &[(ms(0), first), (second_queued_at, SECOND)]);
+        let whole = encoder(&channel).burst(&burst_bits(&channel, &[first, SECOND]), HDLC);
         assert!(heard.keyings == [whole], "{:?}", channel.modulations);
         assert_eq!(heard.answers, accepted_once_unkeyed(2));
     }
@@ -256,7 +330,8 @@ fn a_burst_that_grows_while_keyed_sounds_like_one_that_was_queued_whole() {
 fn a_keying_cut_off_in_its_preamble_leaves_nothing_in_the_next() {
     let ldpc = psk(1600.0, Code::LdpcTc512, IqMode::Direct);
     let channel = on(ModulationConfig::Qpsk(ldpc), ms(300));
-    let heard = transmit_on(&channel, &[(ms(0), FIRST), (ms(0), SECOND)], true);
+    let arrivals = [Arrival::hdlc(ms(0), FIRST), Arrival::hdlc(ms(0), SECOND)];
+    let heard = transmit_on(&channel, &arrivals, true);
     assert_eq!(heard.keyings.len(), 2);
     let alone = encoder(&channel).burst(&burst_bits(&channel, &[SECOND]), HDLC);
     assert!(heard.keyings[1] == alone);
