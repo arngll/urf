@@ -9,48 +9,23 @@
 //! arrive within a window shorter than the minimum frame duration, they
 //! likely collided.
 
-/// Collision detector for a single channel.
-pub struct CollisionDetector {
-    /// Timestamp (ns) and hash of the last decoded frame.
-    last_frame: Option<(i64, u64)>,
-    /// Minimum inter-frame gap (ns) below which we declare a collision.
-    min_gap_ns: i64,
-    /// Total detected collisions.
-    pub collisions: u64,
+/// Minimum inter-frame gap (ns) below which we declare a collision.
+/// 50ms is a reasonable default for 1200 baud.
+const MIN_GAP_NS: u64 = 50_000_000;
+
+#[derive(Clone, Copy)]
+pub struct Frame {
+    pub timestamp_ns: i64,
+    hash: u64,
 }
 
-impl CollisionDetector {
-    /// Create a collision detector.
-    ///
-    /// `min_gap_ms` is the minimum expected gap between distinct frames
-    /// in milliseconds.  Frames arriving closer together than this are
-    /// flagged as collisions.  50ms is a reasonable default for 1200 baud.
-    pub fn new(min_gap_ms: u64) -> Self {
-        Self {
-            last_frame: None,
-            min_gap_ns: min_gap_ms.saturating_mul(1_000_000).min(i64::MAX as u64) as i64,
-            collisions: 0,
-        }
+impl Frame {
+    pub fn new(timestamp_ns: i64, payload: &[u8]) -> Self {
+        Self { timestamp_ns, hash: simple_hash(payload) }
     }
 
-    /// Record a decoded frame.  Returns `true` if this frame collided
-    /// with the previous one.
-    pub fn record_frame(&mut self, timestamp_ns: i64, frame_data: &[u8]) -> bool {
-        let hash = simple_hash(frame_data);
-
-        let collided = match self.last_frame {
-            Some((last_ns, last_hash)) if hash != last_hash => {
-                (timestamp_ns - last_ns).abs() < self.min_gap_ns
-            }
-            _ => false,
-        };
-
-        if collided {
-            self.collisions += 1;
-        }
-
-        self.last_frame = Some((timestamp_ns, hash));
-        collided
+    pub fn collided_with(&self, last: &Self) -> bool {
+        self.hash != last.hash && self.timestamp_ns.abs_diff(last.timestamp_ns) < MIN_GAP_NS
     }
 }
 

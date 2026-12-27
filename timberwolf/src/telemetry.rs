@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use crate::collision::CollisionDetector;
+use crate::collision::Frame;
 use crate::config;
 
 /// Key for per-(framing, modulation) frame counters.
@@ -33,29 +33,21 @@ struct InterFrameTracker {
     buf: Vec<i64>,
     /// Next write position in the circular buffer.
     pos: usize,
-    /// Number of intervals recorded (may exceed buf capacity).
-    total: u64,
-    /// Time of the last frame.
-    last: Option<Instant>,
 }
 
 impl InterFrameTracker {
     fn new(window: usize) -> Self {
-        Self { buf: Vec::with_capacity(window), pos: 0, total: 0, last: None }
+        Self { buf: Vec::with_capacity(window), pos: 0 }
     }
 
-    fn record(&mut self, now: Instant) {
-        if let Some(last) = self.last {
-            let interval_ns = now.duration_since(last).as_nanos() as i64;
-            if self.buf.len() < self.buf.capacity() {
-                self.buf.push(interval_ns);
-            } else {
-                self.buf[self.pos] = interval_ns;
-            }
-            self.pos = (self.pos + 1) % self.buf.capacity();
-            self.total += 1;
+    fn record(&mut self, interval: Duration) {
+        let interval_ns = interval.as_nanos() as i64;
+        if self.buf.len() < self.buf.capacity() {
+            self.buf.push(interval_ns);
+        } else {
+            self.buf[self.pos] = interval_ns;
         }
-        self.last = Some(now);
+        self.pos = (self.pos + 1) % self.buf.capacity();
     }
 
     /// Compute a percentile (0.0–1.0) over the current window.
@@ -99,14 +91,11 @@ pub struct ChannelTelemetry {
     start_time: Instant,
     /// Windowed inter-frame timing.
     timing: InterFrameTracker,
-    collision_detector: CollisionDetector,
-    last_arrival_ns: Option<i64>,
+    last_frame: Option<Frame>,
 }
 
 /// Default window size for inter-frame timing (last 256 frames).
 const TIMING_WINDOW: usize = 256;
-
-const COLLISION_GAP_MS: u64 = 50;
 
 impl ChannelTelemetry {
     pub fn new() -> Self {
@@ -123,20 +112,25 @@ impl ChannelTelemetry {
             collisions: 0,
             start_time,
             timing: InterFrameTracker::new(TIMING_WINDOW),
-            collision_detector: CollisionDetector::new(COLLISION_GAP_MS),
-            last_arrival_ns: None,
+            last_frame: None,
         }
     }
 
     pub fn record_arrival(&mut self, timestamp_ns: i64, payload: &[u8]) -> Arrival {
-        let collided = self.collision_detector.record_frame(timestamp_ns, payload);
+        let frame = Frame::new(timestamp_ns, payload);
+        let collided = self.last_frame.is_some_and(|last| frame.collided_with(&last));
         if collided {
             self.collisions += 1;
         }
-        let since_last = self.last_arrival_ns.map(|last_ns| {
-            Duration::from_nanos(u64::try_from(timestamp_ns - last_ns).unwrap_or(0))
+        let since_last = self.last_frame.map(|last| {
+            Duration::from_nanos(u64::try_from(timestamp_ns - last.timestamp_ns).unwrap_or(0))
         });
-        self.last_arrival_ns = self.last_arrival_ns.max(Some(timestamp_ns));
+        if let Some(interval) = since_last {
+            self.timing.record(interval);
+        }
+        if self.last_frame.is_none_or(|last| last.timestamp_ns <= timestamp_ns) {
+            self.last_frame = Some(frame);
+        }
         Arrival { collided, since_last }
     }
 
@@ -150,7 +144,6 @@ impl ChannelTelemetry {
         let key = FrameKey { framing, modulation };
         self.frame_counts.entry(key).or_default().decoded += 1;
         self.rs_corrections_total += rs_corrections as u64;
-        self.timing.record(Instant::now());
     }
 
     /// Record a failed frame decode attempt.
