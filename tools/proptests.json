@@ -699,6 +699,9 @@
     "round_trip": "urf-forward mbl::tests::a_send_line_written_reads_back",
     "never_panics": "urf-forward mbl::tests::any_octets_are_a_send_line_or_are_not"
   },
+  "forward/src/mbl.rs::parse_header": {
+    "covered_by": "forward/src/mbl.rs::parse_send_line"
+  },
   "forward/src/fbb/sid.rs::parse_sid": {
     "round_trip": "urf-forward fbb::sid::tests::properties::capabilities_round_trip",
     "never_panics": "urf-forward fbb::sid::tests::properties::arbitrary_input"
