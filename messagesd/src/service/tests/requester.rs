@@ -6,14 +6,14 @@ use messagesd_client::message::{
     AttachmentContent, MessageContent, Requester, Scope, SequenceMark,
 };
 use urf::station::testing::id;
-use urf_mail::Delivery;
 use urf_mail::message::Type;
 use urf_mail::message::testing::{NOW as STATION_NOW, area};
+use urf_mail::{Delivery, Gateway};
 
 use super::*;
+use crate::Station;
 use crate::store::Stores;
 use crate::test_util::{served_as, station, stores};
-use crate::{Gateway, Station};
 
 const ONE: message::Id = message::Id(1);
 

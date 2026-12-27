@@ -17,7 +17,6 @@ use urf_forward::fbb::proposal;
 
 use urf_forward::fbb::proposal::Kind;
 
-use crate::Gateway;
 use crate::delivery::{Rejection, Rules};
 use crate::filters;
 use crate::housekeeping::{self, Expiry};
@@ -36,6 +35,7 @@ use urf_forward::fbb::proposal::Proposal;
 use urf_forward::session::TxEntry;
 use urf_mail::Attachment;
 use urf_mail::Delivery;
+use urf_mail::Gateway;
 use urf_mail::message;
 use urf_store::StoreError;
 use userd_client::profile;

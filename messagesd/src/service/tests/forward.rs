@@ -26,17 +26,17 @@ use urf::transport::Protocol;
 use urf_config::{AutofwdConfig, ForwardRemoteConfig, MailConfig, MailFilterConfig};
 use urf_forward::fbb::proposal::{self, Proposal};
 use urf_forward::fbb::sid::Offer;
-use urf_mail::Delivery;
 use urf_mail::message;
 use urf_mail::message::testing::{originator, recipient};
+use urf_mail::{Delivery, Gateway};
 use userd_client::sessions::{Opening, Terminal};
 use userd_client::wp;
 
+use crate::Station;
 use crate::store::Stores;
 use crate::test_util::{
     Served, Started, served, served_as, served_with, socket, station, stores, stores_at,
 };
-use crate::{Gateway, Station};
 
 const WITHIN: Duration = Duration::from_secs(20);
 const STOPPING: &str = "messagesd: the station is shutting down";

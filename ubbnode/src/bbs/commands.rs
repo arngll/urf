@@ -1129,11 +1129,13 @@ impl Commands for BbsCommands {
         let requester = context.bbs.requester(state.proven);
         let evaluated = self.perform(&context.bbs, requester, &mut context.area, &listed).await?;
         if let Control::Compose(composition) = &evaluated.control {
+            let gateway = context.bbs.config.gateway.as_ref();
             let is_email = matches!(composition.dst, message::Destination::Email(_));
-            if is_email && !context.bbs.config.isp_gateway {
+            if is_email && gateway.is_none() {
                 return Ok(Evaluated::text(format::format_send_result(&SendResult::NoGateway)));
             }
-            if let Err(refused) = state.caller().may_send_to(&composition.dst) {
+            let for_the_internet = gateway.is_some_and(|gateway| gateway.carries(&composition.dst));
+            if for_the_internet && let Err(refused) = state.caller().may_send_to_the_internet() {
                 return Ok(Evaluated::text(format!("*** {refused}\n")));
             }
         }

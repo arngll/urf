@@ -449,7 +449,7 @@ async fn station(
         messagesd::test_util::stores_at(&me),
         messagesd::Station {
             mail: config.mail().cloned().unwrap_or_default(),
-            gateway: crate::messagesd::gateway(&config),
+            gateway: config.internet_gateway(),
             users,
             clock,
             program: calls,

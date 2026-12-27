@@ -12,7 +12,7 @@ pub struct BbsConfig {
     /// person.  `None` when the station runs no talk service; `O` then
     /// says so instead of placing a call.
     pub operator: Option<urf::station::Id>,
-    pub isp_gateway: bool,
+    pub gateway: Option<urf_mail::Gateway>,
 }
 
 impl BbsConfig {
@@ -21,6 +21,6 @@ impl BbsConfig {
     /// Returns `None` if `mail` is `None` (BBS disabled).
     pub fn from_station_config(config: &urf_config::Config) -> Option<Self> {
         let mail = config.mail()?;
-        Some(Self { operator: mail.operator, isp_gateway: config.isp.is_some() })
+        Some(Self { operator: mail.operator, gateway: config.internet_gateway() })
     }
 }

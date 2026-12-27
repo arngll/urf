@@ -557,20 +557,24 @@ port could send spam under a callsign they typed.  A caller from the
 Internet may therefore send to an Internet address only after proving who
 they are in the same session, with a password, an SSH key, a one-time
 password or SRP.  A caller over the air may send to one without proving
-anything, for the reason given above for transmission.  Anybody may send
-to a station or to a bulletin category.
+anything, for the reason given above for transmission.  Mail at the BBS
+name that the gateway carries (`isp.remote_email`) goes to the Internet too
+([email-address](../../stationd/design/email-address.md)), so the same rule
+holds for it.  Anybody may send to a station or to a bulletin category at any
+other BBS.
 
 `urf_mail::Caller` says which of the three a caller is.
 `Caller::is_believed` says whether the station takes the caller's word for
-the callsign, and `Caller::may_send_to` applies that to an address.  A
-program that takes a message from a
-caller asks it as soon as the address is known, before it takes the body,
-and gives the caller the reason if the answer is no.  Nothing is stored.
+the callsign, and `Caller::may_send_to_the_internet` applies that to mail for
+the Internet.  `urf_mail::Gateway::carries` says which mail that is, and
+routing asks it the same question.  The BBS asks both as soon as the address
+is known, before it takes the body, and gives the caller the reason if the
+answer is no.  Nothing is stored.
 In `ubbnode` the answer can change during a session, because a telnet
 caller who proves the callsign with `PASSWORD` at the node may send to the
 Internet from then on.  SMTP and the web's mail form take messages only
-from a caller who has logged in.  A news article cannot be addressed to
-the Internet at all.
+from a caller who has logged in, so they have nothing to ask.  A news
+article cannot be addressed to the Internet at all.
 
 A forwarding partner is not held to this rule.  What a partner forwards
 was entered at another station, and it is routed whatever its address.  A

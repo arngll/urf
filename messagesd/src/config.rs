@@ -6,9 +6,7 @@ use kdl::{KdlDocument, KdlNode};
 use urf::kdl::{invalid, kdl_children, kdl_node, kdl_str, string_of};
 use urf::station;
 use urf_config::{ConfigError, MailConfig};
-use urf_mail::message;
-
-use crate::Gateway;
+use urf_mail::{Gateway, message};
 
 #[cfg(test)]
 mod tests;

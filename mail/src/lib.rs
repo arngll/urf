@@ -12,6 +12,7 @@ pub mod charset;
 mod delivery;
 pub mod email;
 pub mod file;
+mod gateway;
 pub mod ha;
 pub mod message;
 pub mod octets;
@@ -21,6 +22,7 @@ use bstr::BString;
 pub use caller::Caller;
 pub use delivery::Attachment;
 pub use delivery::Delivery;
+pub use gateway::Gateway;
 
 /// `subject` under `tag` (`Re:` or `FW:`), unless it already is.
 pub fn prefixed(subject: &[u8], tag: &str) -> BString {

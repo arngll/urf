@@ -11,7 +11,7 @@ use urf_config::AtCall;
 use urf_config::ForwardRemoteConfig;
 use urf_config::MailConfig;
 use urf_mail::ha::{Address, Continents};
-use urf_mail::{message, octets};
+use urf_mail::{Gateway, message, octets};
 use urf_store::StoreError;
 use userd_client::profile;
 
@@ -127,20 +127,6 @@ impl Partner {
 
 pub trait History: Sync {
     fn best_partner(&self, dst: &BStr, among: &[station::Id]) -> Option<station::Id>;
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Gateway {
-    pub bbs: Option<message::At>,
-}
-
-impl Gateway {
-    fn carries(&self, dst: &message::Destination) -> bool {
-        match dst {
-            message::Destination::Email(_) => true,
-            message::Destination::Station { at, .. } => at.is_some() && *at == self.bbs,
-        }
-    }
 }
 
 pub struct Routes {

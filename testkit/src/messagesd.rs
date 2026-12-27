@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
+use messagesd::Station;
 use messagesd::store::Stores;
 use messagesd::test_util::{Served, served_as, stores_at};
-use messagesd::{Gateway, Station};
 use messagesd_client::Client;
 use tokio_util::sync::CancellationToken;
 
@@ -18,10 +18,6 @@ pub struct TestStation {
     pub store: Stores,
 }
 
-pub(crate) fn gateway(config: &urf_config::Config) -> Option<Gateway> {
-    config.isp.as_ref().map(|isp| Gateway { bbs: isp.remote_email.clone() })
-}
-
 pub fn spawn_station() -> (TestStation, CancellationToken) {
     spawn_station_with_config(urf_config::testing::config())
 }
@@ -33,7 +29,7 @@ pub fn spawn_station_with_config(config: urf_config::Config) -> (TestStation, Ca
         stores_at(&my_id),
         Station {
             mail: config.mail().cloned().unwrap_or_default(),
-            gateway: gateway(&config),
+            gateway: config.internet_gateway(),
             users: users.clone(),
             ..messagesd::test_util::station(&my_id)
         },

@@ -28,8 +28,8 @@ mod wp;
 #[cfg(any(test, feature = "test-util"))]
 pub mod test_util;
 
-pub use routing::Gateway;
 use store::Stores;
+use urf_mail::Gateway;
 
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 

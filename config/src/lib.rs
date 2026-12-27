@@ -37,6 +37,7 @@ pub(crate) use urf::geo::Position;
 use urf::packet::identity;
 use urf::port;
 use urf::station;
+use urf_mail::Gateway;
 use urf_mail::charset::Charset;
 use urf_mail::message;
 
@@ -1114,6 +1115,10 @@ impl Config {
     /// The BBS, when the station runs one.
     pub fn mail(&self) -> Option<&MailConfig> {
         self.services.as_ref()?.bbs.as_ref()
+    }
+
+    pub fn internet_gateway(&self) -> Option<Gateway> {
+        self.isp.as_ref().map(|isp| Gateway { bbs: isp.remote_email.clone() })
     }
 
     pub fn mail_charset(&self) -> Charset {

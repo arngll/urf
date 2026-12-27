@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use crate::message::Destination;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Caller {
     OverTheAir,
@@ -21,11 +19,8 @@ impl Caller {
         }
     }
 
-    pub fn may_send_to(self, dst: &Destination) -> Result<(), NotProved> {
-        match dst {
-            Destination::Email(_) if !self.is_believed() => Err(NotProved),
-            Destination::Email(_) | Destination::Station { .. } => Ok(()),
-        }
+    pub fn may_send_to_the_internet(self) -> Result<(), NotProved> {
+        if self.is_believed() { Ok(()) } else { Err(NotProved) }
     }
 }
 
