@@ -98,7 +98,6 @@ impl Bbs {
         requester: Requester,
     ) -> Result<(Composition, Option<Placed>), ServiceError> {
         let header = self.mail.messages.get_named(name, requester).await?;
-        self.mark_read(name, requester).await;
         let subject = prefixed(&header.subject, "Re:").into();
         let (dst, placed) = self.placed(message::Type::Personal, (&header.from).into()).await?;
         let composition =
@@ -114,7 +113,6 @@ impl Bbs {
     ) -> Result<SendResult, Error> {
         let MessageContent { header, body, .. } = self.mail.messages.read(name, requester).await?;
         let attachments = self.mail.messages.attachments(&header, requester).await?;
-        self.mark_read(name, requester).await;
         self.submit(Delivery {
             msg_type: message::Type::Personal,
             from: (&self.user).into(),
@@ -125,13 +123,6 @@ impl Bbs {
             attachments,
         })
         .await
-    }
-
-    async fn mark_read(&self, name: &message::Name, requester: Requester) {
-        match self.mail.messages.mark_read(name.clone(), self.now(), requester).await {
-            Ok(()) | Err(Error::Refused(Refusal::NotYours(_) | Refusal::WrongState(_))) => {}
-            Err(e) => log::warn!("marking message {name} read by {}: {e}", self.user),
-        }
     }
 
     async fn placed(

@@ -42,7 +42,9 @@ messages of that area the user has read.  A message joins it when an
 interface has shown the user its body, and the interface says so, because
 only it knows that it did.  `DD`, which sends a message as a file over
 DIDADIT, has shown it when the receiver has acknowledged the whole file,
-and a transfer that fails marks nothing.  A message joins `seen` in the area
+and a transfer that fails marks nothing.  `SR` and `SC`, which reply to a
+message and copy it without showing it, mark nothing either, so a message
+that was new stays new.  A message joins `seen` in the area
 the user read it in and in no other.  A message a user sends joins it as
 well, in every area the message is in except the user's own: its author
 has seen it.  Mail to oneself is therefore seen in one's sent area, and is
