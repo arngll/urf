@@ -246,7 +246,7 @@ impl Args {
             Protocol::Ax25 => {
                 let port = self.port.as_deref().map(str::parse::<port::Name>).transpose()?;
                 Dial::Ax25 {
-                    from: ax25::wire::Name::new(id(&from)?.into(), port.iter().cloned().collect()),
+                    from: ax25::wire::Name::calls_only(id(&from)?, port.iter().cloned().collect()),
                     dial: ax25::wire::Dial {
                         destination: id(&station)?,
                         ssid: None,
