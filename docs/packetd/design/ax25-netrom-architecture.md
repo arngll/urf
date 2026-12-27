@@ -3224,7 +3224,11 @@ The link to one neighbor, `Neighbor`: nothing goes on it until it
 is restarted, RESTART REQUEST on channel 0 answered by RESTART
 CONFIRMATION or by the neighbor's own request, which is confirmed
 (`rose_link.c`); packets for calls wait meanwhile and go when it
-is; T0 (180 s) asks again; a lost link forgets what waited.  A link
+is; T0 (180 s) asks again; a lost link forgets what waited.  A packet
+for a call that comes from the neighbor before then is discarded, and
+the restart asked for if it has not been: the restart would end the call
+at the neighbor, and a packet left from before it may name the channel
+of a call that waits here (`Rose::discarded_before_restart`).  A link
 that comes up asks only when no request is out and none has been
 had.  The neighbor's RESTART REQUEST on an interface already
 restarted clears every call on it, as X.25 and the descriptive

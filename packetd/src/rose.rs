@@ -814,7 +814,9 @@ impl Rose {
     /// through, for a call of ours, or for none.
     fn on_neighbors_frame(&mut self, mut tapped: Tapped) {
         let via = self.neighbor_of(&mut tapped);
-        if self.switched_through(via, &tapped.data) {
+        if self.discarded_before_restart(via, &tapped.data)
+            || self.switched_through(via, &tapped.data)
+        {
             return;
         }
         let packet = match Packet::parse(&tapped.data) {
@@ -839,6 +841,19 @@ impl Rose {
             return;
         };
         self.for_no_call(key, packet);
+    }
+
+    fn discarded_before_restart(&mut self, via: Via<port::Num>, octets: &Bytes) -> bool {
+        let Some(packet) = Unread::parse(octets.clone()) else {
+            return false;
+        };
+        if packet.lci == Lci::ZERO || self.links.own(via).is_some_and(Neighbor::is_restarted) {
+            return false;
+        }
+        debug!(from = %via.id, lci = %packet.lci, kind = ?packet.kind,
+            "ROSE: a packet for a call before the link is restarted; dropped");
+        self.restart(via);
+        true
     }
 
     fn switched_through(&mut self, via: Via<port::Num>, octets: &Bytes) -> bool {
@@ -1431,10 +1446,6 @@ impl Rose {
     }
 
     fn confirm_on_free_channel(&mut self, key: CallKey) {
-        if !self.links.own(key.0).is_some_and(Neighbor::is_restarted) {
-            self.restart(key.0);
-            return;
-        }
         let confirmed = self.clears_confirmed.entry(key).or_default();
         if *confirmed == CLEARS_CONFIRMED_IN_A_ROW {
             debug!(neighbor = %key.0.id, lci = %key.1,
