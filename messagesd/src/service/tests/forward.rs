@@ -346,6 +346,26 @@ async fn a_personal_message_composed_here_to_an_address_with_an_ssid_is_refused(
 }
 
 #[tokio::test]
+async fn a_message_composed_here_to_a_name_that_no_area_can_have_is_refused_with_the_reason() {
+    let Served { client, .. } = served_with(MailConfig::default());
+    for (kind, addressee) in [
+        (message::Type::Personal, "SENT"),
+        (message::Type::Personal, "W1AW/4"),
+        (message::Type::Bulletin, "SENT"),
+        (message::Type::Bulletin, "WX/NE"),
+    ] {
+        let dst = urf_mail::message::testing::station(addressee, "");
+        let refused =
+            client.messages.submit(Delivery { msg_type: kind, dst, ..delivery("1_X") }).await;
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            format!("Mail cannot go to \"{addressee}\", because no area can have that name")
+        );
+    }
+    assert_eq!(client.messages.message_count().await.unwrap(), 0);
+}
+
+#[tokio::test]
 async fn a_message_from_a_partner_to_an_address_with_an_ssid_is_taken() {
     let Served { client, .. } = served_with(MailConfig::default());
     let dst = urf_mail::message::testing::station("K1ABC-7", "");

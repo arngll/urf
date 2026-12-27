@@ -1299,6 +1299,16 @@ mod tests {
     }
 
     #[test]
+    fn a_recipient_that_no_area_can_be_named_for_is_553() {
+        let node = "N7LEM-1".parse::<station::Id>().unwrap();
+        for (address, name) in [("sent@n7lem", "SENT"), ("w1aw/4@n7lem", "W1AW/4")] {
+            let refused =
+                format!("553 Mail cannot go to \"{name}\", because no area can have that name");
+            assert_eq!(recipient(address, &node, false), Err(refused), "{address}");
+        }
+    }
+
+    #[test]
     fn an_email_recipient_needs_the_isp_gateway() {
         let mut session = authenticated();
         session.process_line("MAIL FROM:<sysop@n7lem>");

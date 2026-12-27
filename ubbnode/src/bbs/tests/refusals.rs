@@ -162,6 +162,22 @@ async fn a_personal_message_to_an_address_with_an_ssid_is_refused_before_it_is_t
 }
 
 #[tokio::test]
+async fn a_message_to_a_name_that_no_area_can_have_is_refused_before_it_is_typed() {
+    let mut ui = make_text_ui();
+    for (line, name) in [
+        ("S SENT", "SENT"),
+        ("SP w1aw/4", "W1AW/4"),
+        ("S W1AW/4 @ W1AW", "W1AW/4"),
+        ("SB WX/NE", "WX/NE"),
+    ] {
+        let refused =
+            format!("*** Mail cannot go to \"{name}\", because no area can have that name\n");
+        assert_eq!(say(&mut ui, line).await, said(refused), "{line}");
+        assert!(ui.to_collect().is_none(), "{line} leaves nothing to compose");
+    }
+}
+
+#[tokio::test]
 async fn a_user_who_reached_the_sysops_hold_would_be_refused() {
     let t = with_a_message_for_k1abc(message::Type::Personal);
     assert_eq!(
