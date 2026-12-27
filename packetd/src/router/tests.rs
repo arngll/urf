@@ -3224,3 +3224,34 @@ fn a_far_end_that_hangs_up_when_its_connect_acknowledgment_was_lost_ends_the_cal
         )]
     );
 }
+
+#[test]
+fn a_circuit_with_no_other_route_ends_with_port_down_when_its_link_does() {
+    use urf::packet::calls::{Cause, Netrom};
+    use urf::packet::wire::Local;
+    let (mut router, small, _large, _frames) = test_router();
+    let (a, b) = (Via { id: id("VK2AAA"), port: small }, Via { id: id("VK2BBB"), port: small });
+    let (_, _to_a, mut by_a) = circuit_up_to(&mut router, a);
+    let _ = told(&mut by_a);
+    lose_link(&mut router, b);
+    assert_eq!(told(&mut by_a), vec![], "another neighbor's link");
+    lose_link(&mut router, a);
+    let [Received::Closed(why)] = told(&mut by_a)[..] else {
+        panic!("the circuit has ended");
+    };
+    assert_eq!(Netrom::ended(why), Cause::Local(Local::PortDown));
+    assert!(router.circuits.is_empty());
+}
+
+#[test]
+fn a_call_still_being_placed_outlives_the_link_it_was_asked_on() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (_link, session) = session::attach();
+    router.links.adopt(link_to(via), session);
+    let (_, mut caller) = places(&mut router, calling(via.id, id("N7LEM")));
+    let _ = told(&mut caller);
+    lose_link(&mut router, via);
+    assert_eq!(told(&mut caller), vec![]);
+    assert_eq!(router.circuits.len(), 1);
+}
