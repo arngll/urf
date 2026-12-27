@@ -2286,6 +2286,29 @@ fn a_call_the_user_does_not_answer_is_cleared_busy_or_absent() {
     }
 }
 
+#[test]
+fn the_end_of_a_link_to_a_user_leaves_the_next_call_on_its_callers_channel_alone() {
+    let (mut rose, r, mgmt_rx) = user_port_switch();
+    r.sends(&mut rose, &call_for(THERE, HERE, "W1AW"));
+    settle(&mut rose);
+    let (_, _, to_w1aw) = link_to_the_user(&mgmt_rx);
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
+
+    r.sends(&mut rose, &call_for(THERE, HERE, "K1ABC"));
+    settle(&mut rose);
+    let (key, _, to_k1abc) = link_to_the_user(&mgmt_rx);
+    assert_eq!(key.remote, id("K1ABC"));
+    to_w1aw.send_closed(crate::session::Closed::Normal);
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![], "the second call is still held");
+
+    to_k1abc.say(link_up());
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::CallAccepted)]);
+}
+
 /// A link to the user that comes up and ends before the switch next
 /// looks has ended all the same: the call is cleared as for a link that
 /// never came up, and never accepted with no link to splice it to
