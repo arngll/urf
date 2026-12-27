@@ -254,3 +254,19 @@ fn a_program_killed_during_a_forward_leaves_the_message_queued() {
     assert!(running.still_queued());
     assert_eq!(running.outcomes(), []);
 }
+
+#[test]
+fn a_program_told_to_stop_disconnects_in_order_and_records_no_outcome() {
+    let mut running = started(true);
+    running.is_called();
+    running.hears(GREETING);
+    running.says("F> ");
+    let pid = rustix::process::Pid::from_child(&running.child);
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
+    until("the disconnect", || (running.packetd.disconnects(0) == 1).then_some(()));
+    running.packetd.close(0);
+    assert_eq!(running.ended().code(), Some(1));
+    assert_eq!(running.packetd.aborts(0), 0);
+    assert!(running.still_queued());
+    assert_eq!(running.outcomes(), []);
+}

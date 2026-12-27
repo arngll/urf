@@ -29,6 +29,7 @@ winnow.workspace = true
 [dev-dependencies]
 messagesd = { workspace = true, features = ["test-util"] }
 packet-api.workspace = true
+rustix.workspace = true
 station-api.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

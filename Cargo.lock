@@ -5346,6 +5346,7 @@ dependencies = [
  "messagesd-client",
  "packet-api",
  "rand 0.10.5",
+ "rustix 1.1.6",
  "station-api",
  "tempfile",
  "thiserror 2.0.21",
