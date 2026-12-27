@@ -584,12 +584,20 @@ fn data_is_split_at_paclen_with_more_follows() {
     let pieces: Vec<(bool, &[u8])> =
         effects.transmit.iter().map(|o| (o.header.more_follows(), &o.info[..])).collect();
     assert_eq!(pieces, vec![(true, &b"0123"[..]), (true, b"4567"), (false, b"89")]);
-    assert_eq!(c.send(t0(), Bytes::new()), Effects::default());
     let effects = c.send(t0(), Bytes::from_static(b"abcd"));
     let pieces: Vec<(bool, &[u8])> =
         effects.transmit.iter().map(|o| (o.header.more_follows(), &o.info[..])).collect();
     assert_eq!(pieces, vec![(false, &b"abcd"[..])], "exactly paclen");
     assert_eq!(c.queued(), 0);
+}
+
+#[test]
+fn an_empty_message_is_an_information_frame_with_no_octets() {
+    let mut c = connected(params());
+    let effects = c.send(t0(), Bytes::new());
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::Information, &b""[..])]);
+    assert!(!effects.transmit[0].header.more_follows());
+    assert_eq!(c.outstanding(), 1);
 }
 
 #[test]

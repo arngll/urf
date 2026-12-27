@@ -3180,3 +3180,22 @@ fn a_session_that_asked_to_disconnect_is_told_whether_the_far_end_had_taken_ever
         assert_eq!(Netrom::shut(closed), Cause::Protocol(why), "{said:?}");
     }
 }
+
+#[test]
+fn an_empty_message_crosses_a_circuit_in_each_direction() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (circuit, link, mut caller) = circuit_up_to(&mut router, via);
+    let _ = told(&mut caller);
+    let empty = Request::Data { pid: Pid::NoLayer3, data: Bytes::new() };
+    assert!(router.step(Picked::Session(circuit, Ok(empty)), router.now));
+    let [frame] = &netrom_frames_sent(&link)[..] else {
+        panic!("one frame for the message");
+    };
+    let (header, info) = frame.transport().unwrap();
+    assert_eq!((header.opcode(), &info[..]), (Opcode::Information, &b""[..]));
+
+    router.on_local(via, &said_on(circuit, via, Opcode::Information, (0, 1), b""));
+    let empty = Received::Data { pid: Pid::NoLayer3, data: Bytes::new() };
+    assert_eq!(told(&mut caller), vec![empty]);
+}
