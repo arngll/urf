@@ -32,7 +32,7 @@ use crate::timers::TimerChange;
 
 use bytes::Bytes;
 
-use super::annex_c::{PACKET_TOO_SHORT, UNIDENTIFIABLE};
+use super::annex_c::{self, Action, PACKET_TOO_SHORT, Received, UNIDENTIFIABLE};
 use crate::seq::{Unacknowledgeable, Unacknowledged};
 use urf::rose::codec::facility::{Facilities, Failed};
 use urf::rose::codec::packet::{Cause, InterruptData, Lci, Packet, PacketBody, ResetCause};
@@ -61,6 +61,7 @@ pub struct Params {
     pub window: Window,
     pub paclen: NonZeroUsize,
     pub workarounds: Workarounds,
+    pub cleared_at: Option<Failed>,
 }
 
 bitflags::bitflags! {
@@ -104,6 +105,7 @@ impl Default for Params {
             window: Window::MAX,
             paclen: PACLEN,
             workarounds: Workarounds::empty(),
+            cleared_at: None,
         }
     }
 }
@@ -186,6 +188,9 @@ pub enum Closed {
         cause: Cause,
         diagnostic: u8,
     },
+    Fault {
+        diagnostic: u8,
+    },
     /// T1, T2 or `GOODBYE_WAIT` ran out on what came before our clear.
     Timeout,
     Idle,
@@ -227,6 +232,12 @@ impl fmt::Display for Closed {
             }
             Self::Local { cause, diagnostic } => {
                 write!(f, "cleared ({cause:?}, diagnostic {diagnostic})")
+            }
+            Self::Fault { diagnostic } => {
+                write!(
+                    f,
+                    "cleared for a procedure error of the far end's (diagnostic {diagnostic})"
+                )
             }
             Self::Timeout => f.write_str("timed out"),
             Self::Idle => f.write_str("idle"),
@@ -277,11 +288,11 @@ pub enum Unreadable {
 }
 
 impl Unreadable {
-    pub fn diagnostic(self) -> u8 {
+    pub fn received(self) -> Received {
         match self {
-            Self::Unidentifiable => UNIDENTIFIABLE,
-            Self::NoType => PACKET_TOO_SHORT,
-            Self::DeliveryConfirmation => INVALID_GENERAL_FORMAT_IDENTIFIER,
+            Self::Unidentifiable => Received::UnknownType,
+            Self::NoType => Received::NoType,
+            Self::DeliveryConfirmation => Received::DataInterruptOrFlowControl,
         }
     }
 }
@@ -347,7 +358,7 @@ pub struct Call {
     /// How the call ends once the far end answers our CLEAR REQUEST:
     /// `Local`, `Timeout` when T1, T2 or `GOODBYE_WAIT` running out
     /// sent it, or `Idle` when the idle timer did.
-    clearing: Closed,
+    clearing: Option<Closed>,
 }
 
 impl Call {
@@ -418,7 +429,7 @@ impl Call {
             again: 0,
             sent_again: 0,
             goodbye: None,
-            clearing: Closed::Local { cause: Cause::DteOriginated, diagnostic: 0 },
+            clearing: None,
         }
     }
 
@@ -550,14 +561,30 @@ impl Call {
             State::Ready | State::AwaitingClearConfirmation => return,
             _ => {}
         }
+        self.clearing = Some(clearing);
+        self.request_clear(cause, diagnostic, Bytes::new(), out);
+    }
+
+    fn clear_for_error(&mut self, diagnostic: u8, out: &mut Effects) {
+        let mut facilities = Bytes::new();
+        if self.state != State::Ready {
+            out.tell(Indication::Closed(Closed::Fault { diagnostic }));
+            facilities = self.params.cleared_at.map(|at| at.encode().into()).unwrap_or_default();
+        }
+        self.clearing = None;
+        self.request_clear(Cause::LocalProcedure, diagnostic, facilities, out);
+    }
+
+    fn request_clear(
+        &mut self,
+        cause: Cause,
+        diagnostic: u8,
+        facilities: Bytes,
+        out: &mut Effects,
+    ) {
         self.clear_queues(out);
         self.state = State::AwaitingClearConfirmation;
-        self.clearing = clearing;
-        out.transmit.push(self.packet(PacketBody::ClearRequest {
-            cause,
-            diagnostic,
-            facilities: Bytes::new(),
-        }));
+        out.transmit.push(self.packet(PacketBody::ClearRequest { cause, diagnostic, facilities }));
         out.timers.timer = Some(TimerChange::Start(self.params.t3));
         out.timers.idle = Some(TimerChange::Stop);
     }
@@ -607,19 +634,24 @@ impl Call {
 
     pub fn on_unreadable(&mut self, unreadable: Unreadable) -> Effects {
         let mut out = Effects::default();
-        if self.state != State::DataTransfer {
-            return out;
+        if self.fits_state(unreadable.received(), &mut out) {
+            self.refuse_unreadable(unreadable, &mut out);
         }
-        let diagnostic = unreadable.diagnostic();
-        if unreadable == Unreadable::DeliveryConfirmation {
-            let cause = ResetCause::IncompatibleDestination;
-            if self.hand_over(Indication::Reset { cause, diagnostic }, &mut out) {
-                self.reset(cause, diagnostic, &mut out);
-            }
-        } else {
-            self.reset_for_error(diagnostic, &mut out);
-        }
+        self.after_packet(&mut out);
         out
+    }
+
+    fn refuse_unreadable(&mut self, unreadable: Unreadable, out: &mut Effects) {
+        match unreadable {
+            Unreadable::DeliveryConfirmation => {
+                let (cause, diagnostic) =
+                    (ResetCause::IncompatibleDestination, INVALID_GENERAL_FORMAT_IDENTIFIER);
+                if self.hand_over(Indication::Reset { cause, diagnostic }, out) {
+                    self.reset(cause, diagnostic, out);
+                }
+            }
+            Unreadable::Unidentifiable | Unreadable::NoType => {}
+        }
     }
 
     /// Whether the session has room: none, and the far end is told
@@ -654,44 +686,55 @@ impl Call {
     /// A packet on this call's channel.
     pub fn on_packet(&mut self, packet: &Packet) -> Effects {
         let mut out = Effects::default();
-        if let PacketBody::ClearRequest { cause, diagnostic, facilities } = &packet.body {
-            self.on_clear_request(*cause, *diagnostic, failed_at(facilities), &mut out);
-            return out;
+        if self.fits_state(Received::from(&packet.body), &mut out) {
+            self.take(&packet.body, &mut out);
         }
-        match self.state {
-            State::Ready => return out,
-            State::AwaitingCallAccepted => {
-                if packet.body == PacketBody::CallAccepted {
-                    self.state = State::DataTransfer;
-                    out.timers.timer = Some(TimerChange::Stop);
-                    out.timers.idle = self.idle_start();
-                    out.timers.goodbye = self.goodbye_start();
-                    out.tell(Indication::Connected);
-                }
-            }
-            State::AwaitingClearConfirmation => {
-                if packet.body == PacketBody::ClearConfirmation {
-                    self.end(&mut out, self.clearing);
-                }
-            }
-            State::DataTransfer => self.on_data_transfer(packet, &mut out),
-            State::AwaitingResetConfirmation => match &packet.body {
-                PacketBody::ResetRequest { .. } => {
-                    out.transmit.push(self.packet(PacketBody::ResetConfirmation));
-                    self.reset_done(&mut out);
-                }
-                PacketBody::ResetConfirmation => self.reset_done(&mut out),
-                _ => {}
-            },
-            State::DeferredCallAcceptance => {}
+        self.after_packet(&mut out);
+        out
+    }
+
+    fn fits_state(&mut self, received: Received, out: &mut Effects) -> bool {
+        match annex_c::action(self.state, received) {
+            Action::Take => return true,
+            Action::Discard => {}
+            Action::Clear { diagnostic } => self.clear_for_error(diagnostic, out),
+            Action::Reset { diagnostic } => self.reset_for_error(diagnostic, out),
         }
-        self.kick(&mut out);
+        false
+    }
+
+    fn take(&mut self, body: &PacketBody, out: &mut Effects) {
+        match body {
+            PacketBody::CallAccepted => {
+                self.state = State::DataTransfer;
+                out.timers.timer = Some(TimerChange::Stop);
+                out.timers.idle = self.idle_start();
+                out.timers.goodbye = self.goodbye_start();
+                out.tell(Indication::Connected);
+            }
+            PacketBody::ClearRequest { cause, diagnostic, facilities } => {
+                self.on_clear_request(*cause, *diagnostic, failed_at(facilities), out);
+            }
+            PacketBody::ClearConfirmation => self.end(out, self.clearing),
+            PacketBody::ResetRequest { .. } if self.state == State::AwaitingResetConfirmation => {
+                out.transmit.push(self.packet(PacketBody::ResetConfirmation));
+                self.reset_done(out);
+            }
+            PacketBody::ResetRequest { cause, diagnostic } => {
+                self.on_reset_request(*cause, *diagnostic, out);
+            }
+            PacketBody::ResetConfirmation => self.reset_done(out),
+            body => self.on_data_interrupt_or_flow_control(body, out),
+        }
+    }
+
+    fn after_packet(&mut self, out: &mut Effects) {
+        self.kick(out);
         if let Some((cause, diagnostic)) = self.goodbye
             && self.owed() == 0
         {
-            self.clear_now(cause, diagnostic, Closed::Local { cause, diagnostic }, &mut out);
+            self.clear_now(cause, diagnostic, Closed::Local { cause, diagnostic }, out);
         }
-        out
     }
 
     fn on_clear_request(
@@ -701,33 +744,33 @@ impl Call {
         failed: Option<Failed>,
         out: &mut Effects,
     ) {
+        out.transmit.push(self.packet(PacketBody::ClearConfirmation));
         let why = match self.state {
             State::Ready => return,
-            State::AwaitingCallAccepted => Closed::Refused { cause, diagnostic, failed },
+            State::AwaitingCallAccepted => Some(Closed::Refused { cause, diagnostic, failed }),
             State::AwaitingClearConfirmation => self.clearing,
             State::DataTransfer
             | State::AwaitingResetConfirmation
-            | State::DeferredCallAcceptance => Closed::Peer { cause, diagnostic, failed },
+            | State::DeferredCallAcceptance => Some(Closed::Peer { cause, diagnostic, failed }),
         };
-        out.transmit.push(self.packet(PacketBody::ClearConfirmation));
         self.end(out, why);
     }
 
-    fn on_data_transfer(&mut self, packet: &Packet, out: &mut Effects) {
-        match &packet.body {
-            PacketBody::ResetRequest { cause, diagnostic } => {
-                let reset = Indication::Reset { cause: *cause, diagnostic: *diagnostic };
-                if !self.hand_over(reset, out) {
-                    return;
-                }
-                out.transmit.push(self.packet(PacketBody::ResetConfirmation));
-                self.after_reset(refuses_the_packet(*diagnostic));
-                self.zero();
-                out.timers.timer = Some(TimerChange::Stop);
-                out.timers.idle = self.idle_start();
-            }
+    fn on_reset_request(&mut self, cause: ResetCause, diagnostic: u8, out: &mut Effects) {
+        if !self.hand_over(Indication::Reset { cause, diagnostic }, out) {
+            return;
+        }
+        out.transmit.push(self.packet(PacketBody::ResetConfirmation));
+        self.after_reset(refuses_the_packet(diagnostic));
+        self.zero();
+        out.timers.timer = Some(TimerChange::Stop);
+        out.timers.idle = self.idle_start();
+    }
+
+    fn on_data_interrupt_or_flow_control(&mut self, body: &PacketBody, out: &mut Effects) {
+        match body {
             PacketBody::Rr { nr } | PacketBody::Rnr { nr } | PacketBody::Rej { nr } => {
-                self.on_flow_control(&packet.body, *nr, out);
+                self.on_flow_control(body, *nr, out);
             }
             PacketBody::Data { ns, nr, q, more, data } => {
                 self.on_data(DataPacket { ns: *ns, nr: *nr, q: *q, more: *more, data }, out);
@@ -983,12 +1026,14 @@ impl Call {
     }
 
     /// The call is over: no timers, nothing queued, the session told.
-    fn end(&mut self, out: &mut Effects, why: Closed) {
+    fn end(&mut self, out: &mut Effects, why: Option<Closed>) {
         self.state = State::Ready;
         self.clear_queues(out);
         out.timers.timer = Some(TimerChange::Stop);
         out.timers.idle = Some(TimerChange::Stop);
-        out.tell(Indication::Closed(why));
+        if let Some(why) = why {
+            out.tell(Indication::Closed(why));
+        }
     }
 
     /// Nothing waiting, nothing out, and so no goodbye waiting on

@@ -41,6 +41,7 @@ use jiff::Timestamp;
 use protocol::ax25::segment::SegmentSession;
 use protocol::netrom::routing::Via;
 use protocol::rose::access;
+use protocol::rose::annex_c::{self, Action, PACKET_TOO_SHORT, UNIDENTIFIABLE};
 use protocol::rose::far_end;
 use protocol::rose::held::{Heard, HeldFor};
 use protocol::rose::neighbor::Neighbor;
@@ -85,7 +86,6 @@ const CALL_QUEUE: usize = 8;
 
 const CLEARS_CONFIRMED_IN_A_ROW: u8 = 2;
 
-const INVALID_FOR_STATE_P1: u8 = 20;
 const INVALID_FOR_STATE_P2: u8 = 21;
 const INVALID_FOR_STATE_P4: u8 = 23;
 const INVALID_FOR_STATE_P6: u8 = 25;
@@ -544,6 +544,7 @@ pub(crate) struct Rose {
 
 impl Rose {
     fn new(setup: Setup, commands: crossbeam_channel::Receiver<Command>, now: Instant) -> Self {
+        let here = Failed { call: setup.node, address: setup.address };
         let mut links = Links::new(Owner::Rose, setup.node);
         for via in routed(&setup.routes) {
             links.keep(via);
@@ -554,7 +555,7 @@ impl Rose {
             node: setup.node,
             routes: setup.routes,
             far_ends: setup.far_ends,
-            params: setup.params,
+            params: state::Params { cleared_at: Some(here), ..setup.params },
             out_of_order_for: setup.out_of_order,
             out_of_order: BTreeMap::new(),
             tap: setup.tap,
@@ -894,26 +895,9 @@ impl Rose {
             debug!(neighbor = %key.0.id, lci = %key.1, ?unreadable,
                 "ROSE: a packet on a switched channel with no type; dropped");
         } else if self.calls.contains_key(&key) {
-            self.unreadable_on_call(key, unreadable);
-        } else if !self.held.contains_key(&key) {
-            let diagnostic = match unreadable {
-                Unreadable::DeliveryConfirmation => INVALID_FOR_STATE_P1,
-                Unreadable::Unidentifiable | Unreadable::NoType => unreadable.diagnostic(),
-            };
-            self.clear_free_channel(key, diagnostic);
-        }
-    }
-
-    fn unreadable_on_call(&mut self, key: CallKey, unreadable: Unreadable) {
-        let state = self.calls.get(&key).map(|served| served.call.state());
-        let placing = matches!(
-            state,
-            Some(state::State::AwaitingCallAccepted | state::State::DeferredCallAcceptance)
-        );
-        if placing && unreadable != Unreadable::DeliveryConfirmation {
-            self.clear_call_for(key, unreadable.diagnostic());
-        } else {
             self.drive(key, |c| c.on_unreadable(unreadable));
+        } else if !self.held.contains_key(&key) {
+            self.clear_free_channel(key, unreadable.received());
         }
     }
 
@@ -1282,40 +1266,15 @@ impl Rose {
         if !self.calls.contains_key(&key) {
             return Some(packet);
         }
-        if let PacketBody::CallRequest { .. } = packet.body {
-            return self.call_on_busy_channel(key, packet);
+        if matches!(packet.body, PacketBody::CallRequest { .. })
+            && self.is_in(key, state::State::AwaitingCallAccepted)
+        {
+            info!(neighbor = %key.0.id, lci = %key.1, "ROSE: a call on a busy channel");
+            self.end_call(key, session::Closed::Normal);
+            return Some(packet);
         }
         self.on_call_packet(key, packet);
         None
-    }
-
-    fn call_on_busy_channel(&mut self, key: CallKey, packet: Packet) -> Option<Packet> {
-        let state = self.calls.get(&key).map(|served| served.call.state());
-        match state {
-            Some(state::State::AwaitingCallAccepted) => {
-                info!(neighbor = %key.0.id, lci = %key.1, "ROSE: a call on a busy channel");
-                self.end_call(key, session::Closed::Normal);
-                return Some(packet);
-            }
-            Some(state::State::DeferredCallAcceptance) => {
-                self.clear_call_for(key, INVALID_FOR_STATE_P2);
-            }
-            Some(state::State::DataTransfer | state::State::AwaitingResetConfirmation) => {
-                self.clear_call_for(key, INVALID_FOR_STATE_P4);
-            }
-            Some(state::State::AwaitingClearConfirmation | state::State::Ready) | None => {
-                debug!(neighbor = %key.0.id, lci = %key.1,
-                    "ROSE: a call on the channel of a call being cleared; discarded");
-            }
-        }
-        None
-    }
-
-    fn clear_call_for(&mut self, key: CallKey, diagnostic: u8) {
-        info!(neighbor = %key.0.id, lci = %key.1, diagnostic,
-            "ROSE: a call on the channel of a call; that call cleared");
-        self.refuse(key, Clear { cause: Cause::LocalProcedure, diagnostic });
-        self.end_call(key, Clear { cause: Cause::RemoteProcedure, diagnostic }.into());
     }
 
     /// A packet for a call of ours: a network-level refusal of a call
@@ -1440,7 +1399,7 @@ impl Rose {
             PacketBody::ClearRequest { .. } => self.confirm_on_free_channel(key),
             body => {
                 debug!(neighbor = %key.0.id, lci = %key.1, ?body, "ROSE: packet for no call");
-                self.clear_free_channel(key, INVALID_FOR_STATE_P1);
+                self.clear_free_channel(key, annex_c::Received::from(&body));
             }
         }
     }
@@ -1457,7 +1416,10 @@ impl Rose {
         self.send_on(key.0, &confirmation(key.1));
     }
 
-    fn clear_free_channel(&mut self, key: CallKey, diagnostic: u8) {
+    fn clear_free_channel(&mut self, key: CallKey, arrived: annex_c::Received) {
+        let Action::Clear { diagnostic } = annex_c::action(state::State::Ready, arrived) else {
+            return;
+        };
         if self.links.own(key.0).is_some_and(Neighbor::is_restarted) {
             let cause = Cause::LocalProcedure;
             self.send_on(key.0, &clear(key.1, Clear { cause, diagnostic }));
@@ -2237,6 +2199,9 @@ impl Rose {
             Closed::Timeout | Closed::Idle | Closed::Local { .. } if self.quiescing.is_asked() => {
                 session::Closed::DaemonShutdown
             }
+            Closed::Fault { diagnostic } => {
+                Clear { cause: Cause::RemoteProcedure, diagnostic }.into()
+            }
             Closed::Timeout => session::Closed::Timeout,
             Closed::Idle => session::Closed::Idle,
             Closed::Peer { cause: Cause::DteOriginated, diagnostic: 0, .. } => {
@@ -2250,7 +2215,11 @@ impl Rose {
                 session::Closed::Cleared { cause, diagnostic, failed_at: None, local: true }
             }
         };
+        let clearing = self.is_in(key, state::State::AwaitingClearConfirmation);
         self.end_call(key, to_session);
+        if clearing {
+            self.hold(key, HeldFor::Clearing.into());
+        }
     }
 
     /// The call at `key` is over, `why`: its timers stop and its
@@ -2578,11 +2547,9 @@ fn refusal(refused: &Refused) -> Refusal {
             Refusal::Diagnostic(INVALID_GENERAL_FORMAT_IDENTIFIER)
         }
         (Error::TooShort, Some(lci)) => Refusal::OnChannel(lci, Unreadable::NoType),
-        (Error::TooShort, None) => Refusal::Diagnostic(Unreadable::NoType.diagnostic()),
+        (Error::TooShort, None) => Refusal::Diagnostic(PACKET_TOO_SHORT),
         (Error::UnknownType(_), Some(lci)) => Refusal::OnChannel(lci, Unreadable::Unidentifiable),
-        (Error::UnknownType(_), None) => {
-            Refusal::Diagnostic(Unreadable::Unidentifiable.diagnostic())
-        }
+        (Error::UnknownType(_), None) => Refusal::Diagnostic(UNIDENTIFIABLE),
         (Error::DeliveryConfirmation, Some(lci)) => {
             Refusal::OnChannel(lci, Unreadable::DeliveryConfirmation)
         }

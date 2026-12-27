@@ -3100,12 +3100,21 @@ interrupt out of the flow control of data (4.3.7), and while one is
 unconfirmed the session's next waits for the confirmation.  An
 INTERRUPT CONFIRMATION that confirms nothing sent resets the call,
 local procedure error and diagnostic 43 (table C.4, item e).
-`on_unreadable` takes a packet that names the call's channel and
-cannot be read (`Unreadable`): in Data Transfer one of an unknown type
-resets the call with diagnostic 33 and one with no type with 38, as an
-error of the far end's, and a DATA packet with the D bit resets it
-with the cause incompatible destination and diagnostic 40 (table C.4,
-item g); in any other state the call does nothing with it.  A reset
+What a packet does in the call's state is `annex_c::action`'s to say,
+and the call does it (`Call::fits_state`).  A packet that the table
+answers with a clear is discarded, and the CLEAR REQUEST goes with local
+procedure error, the table's diagnostic and the facility that says the
+call failed at this node.  The session is told at once that the call has
+ended (`Closed::Fault`), remote procedure error with the same
+diagnostic, and the call waits for the confirmation with nobody left to
+tell.  A packet the table answers with a reset is one more error of the
+far end's.  On a call that is over the channel is free, and a packet that
+does not fit is answered with the clear alone.  `on_unreadable` takes a
+packet that names the call's channel and cannot be read (`Unreadable`):
+one of an unknown type and one with no type have rows of their own in the
+table, and a DATA packet with the D bit is DATA to it, which in Data
+Transfer resets the call with the cause incompatible destination and
+diagnostic 40 (table C.4, item g).  A reset
 either way discards the interrupt out and those waiting, and Awaiting
 Reset Confirmation discards both packet types, as a DCE in X.25's
 state d3 does.  X.25's annex D gives the interrupt no timer, and the
@@ -3497,12 +3506,9 @@ call collision instead (state p3), and the old pairing ends as F6FBB's
 kernel patch ends it, its leg on that channel dead as if its link were
 lost: the partner's call is moved to an alternative or the partner is
 told with a clear (ukza-831.96.92), and the new call is placed.  A
-call of this node's own is treated the same way: in data transfer, or
-not yet answered, it is cleared toward the neighbor with local
-procedure error and diagnostic 23 or 21, and its session told remote
-procedure error with the same diagnostic; one being cleared discards
-the request; and one awaiting CALL ACCEPTED gives way to the
-neighbor's call.  A neighbor's link going
+call of this node's own does with a CALL REQUEST what its state has it
+do (`rose::annex_c`), except that one awaiting CALL ACCEPTED gives way to
+the neighbor's call.  A neighbor's link going
 down, or the neighbor restarting its interface, clears the other side
 of every pairing on it as out of order, saying the call failed here,
 but for a call not yet accepted with an alternative left.
@@ -3587,10 +3593,9 @@ invalid, and one on channel zero of an unknown type or none are
 answered with a DIAGNOSTIC packet on channel zero, diagnostic 38, 40 or
 33, its explanation the first three octets received.  One of an
 unknown type, or with no type, that names a channel is given to the
-call there (`Call::on_unreadable`), clears a call not yet accepted or a
-free channel with diagnostic 33 or 38, and is dropped on a channel being
-cleared.  A DATA packet with the D bit resets a call in Data Transfer
-(above) and is cleared on a free channel as any DATA packet is.  None of
+call there (`Call::on_unreadable`), clears a free channel with diagnostic
+33 or 38, and is dropped on a channel held for a clear.  A DATA packet
+with the D bit is cleared on a free channel as any DATA packet is.  None of
 this applies to a switched call, whose packets are forwarded unread.  A DIAGNOSTIC packet from a neighbor is logged with
 its code and explanation, and not answered.
 
@@ -3599,7 +3604,8 @@ neighbor holds a call this node does not.  It is answered as X.25
 answers a packet on a channel in the ready state (table C.3, state
 p1): a CLEAR REQUEST is confirmed, and anything else but a CALL
 REQUEST, a CLEAR CONFIRMATION included, is answered with CLEAR
-REQUEST, local procedure error, diagnostic 20, the channel held for
+REQUEST, local procedure error, diagnostic 20, or 41 for a restart
+packet, the channel held for
 the confirmation like any other this node clears.  On a link not yet
 restarted the answer is the RESTART REQUEST, which clears every such
 call at once.  A Linux neighbor that does not route, before

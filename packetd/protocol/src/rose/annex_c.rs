@@ -9,8 +9,8 @@ const INVALID_FOR_P2: u8 = 21;
 const INVALID_FOR_P3: u8 = 22;
 const INVALID_FOR_P4: u8 = 23;
 const INVALID_FOR_D1: u8 = 27;
-pub(super) const UNIDENTIFIABLE: u8 = 33;
-pub(super) const PACKET_TOO_SHORT: u8 = 38;
+pub const UNIDENTIFIABLE: u8 = 33;
+pub const PACKET_TOO_SHORT: u8 = 38;
 const RESTART_ON_A_CALLS_CHANNEL: u8 = 41;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
