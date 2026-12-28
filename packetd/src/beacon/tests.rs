@@ -8,7 +8,6 @@ fn policy(interval: Option<Duration>) -> PortArngll {
         beacon_interval: interval,
         protocol: 90,
         network_name: Some("TEST".into()),
-        netid: Some(0x1337),
         ..PortArngll::default()
     }
 }
@@ -29,7 +28,6 @@ fn a_port_that_beacons_sends_one_every_interval_from_its_address_to_all_nodes() 
     assert_eq!(frame.frame_type(), FrameType::Beacon);
     assert_eq!(frame.dst(), HamAddr::BROADCAST);
     assert_eq!(frame.src(), ham("VK3XX"));
-    assert_eq!(frame.network_id(), Some(NetworkId::new(0x1337)));
     assert_eq!(
         beacon,
         Beacon {

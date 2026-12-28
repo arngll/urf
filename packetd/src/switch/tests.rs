@@ -1928,6 +1928,31 @@ fn a_secured_frame_on_a_port_with_no_keys_is_not_acknowledged_or_heard() {
 }
 
 #[test]
+fn a_frame_of_another_network_is_neither_delivered_nor_acknowledged_nor_relayed() {
+    use protocol::arngll::{Direction, FrameInfo, NetworkId};
+    let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let heard = arngll_heard_by(&handle, "NJ7P");
+    let (us, them) = (ham("NJ7P"), ham("N7LEM"));
+    let through_us = Some((us, Direction::Inbound));
+    let frames = |network| {
+        [FrameInfo::data(us, them, None), FrameInfo::data(ham("W1AW"), them, through_us)].map(
+            |info| info.with_ack_requested(true).on_network(NetworkId::new(network)).to_vec(b"hi"),
+        )
+    };
+    for raw in frames(8) {
+        handle.route_frame(VHF, &raw);
+    }
+    assert!(heard.try_arngll().is_none(), "not delivered");
+    assert!(port_rx.try_recv().is_err(), "nothing sent");
+
+    for raw in frames(0) {
+        handle.route_frame(VHF, &raw);
+    }
+    assert!(heard.try_arngll().is_some());
+    assert_eq!(port_rx.try_iter().count(), 3, "two Acks and the relayed frame");
+}
+
+#[test]
 fn a_frame_to_all_nodes_is_heard_and_not_acknowledged() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let heard = arngll_heard_by(&handle, "NJ7P");

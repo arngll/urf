@@ -542,3 +542,28 @@ fn no_header_is_longer_than_the_longest() {
     assert_eq!(FrameInfo::longest_header(Some(MicLen::Octets16)), 50);
     assert_eq!(FrameInfo::longest_header(Some(MicLen::Octets4)), 38);
 }
+
+#[test]
+fn only_a_data_frame_leaves_network_zero_out_and_an_ack_names_no_network() {
+    let on = |frame_type, network| {
+        FrameInfo::data(ham("X1X"), ham("HUXLEY"), None)
+            .as_type(frame_type)
+            .on_network(NetworkId::new(network))
+            .network_id()
+    };
+    let named = |network| Some(NetworkId::new(network));
+    assert_eq!(on(FrameType::Data, 0), None);
+    assert_eq!(on(FrameType::Data, 0x1337), named(0x1337));
+    assert_eq!(on(FrameType::Beacon, 0), named(0));
+    assert_eq!(on(FrameType::Beacon, 0x1337), named(0x1337));
+    assert_eq!(on(FrameType::MacCommand, 0), named(0));
+    assert_eq!(on(FrameType::MacCommand, 0x1337), named(0x1337));
+    assert_eq!(on(FrameType::Ack, 0x1337), None);
+}
+
+#[test]
+fn a_frame_that_names_no_network_is_on_network_zero() {
+    let frame = FrameInfo::data(ham("X1X"), ham("HUXLEY"), None);
+    assert_eq!(frame.network(), NetworkId::new(0));
+    assert_eq!(frame.on_network(NetworkId::new(7)).network(), NetworkId::new(7));
+}

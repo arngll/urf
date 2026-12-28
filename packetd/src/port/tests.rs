@@ -380,16 +380,76 @@ fn a_secured_port_believes_only_a_secured_beacon_and_leaves_room_for_security_fi
 
 #[test]
 fn only_a_beacon_of_the_ports_own_network_says_its_mtu() {
-    let ours = port_with(PortArngll { netid: Some(7), ..PortArngll::default() });
+    use crate::security::NotHeard;
+    use protocol::arngll::NetworkId;
+    let ours = port_with(on_network(7));
     let (info, says) = beacon_from("N7LEM", Some(200));
     let now = Instant::now();
-    assert_eq!(ours.hear_beacon(&info, &says, now), None);
-    let network = |id| Some(protocol::arngll::NetworkId::new(id));
-    let theirs = info.clone().with_network_id(network(8));
-    assert_eq!(ours.hear_beacon(&theirs, &says, now), None);
-    let same = info.with_network_id(network(7));
-    assert_eq!(ours.hear_beacon(&same, &says, now).map(|port| port.largest_frame), Some(172));
-    assert_eq!(ours.hear_beacon(&same, &[0xFF, 0xFF, 0xFF, 0xFF], now), None);
+    let hears = |info: &protocol::arngll::FrameInfo, says: &[u8]| {
+        let raw = info.to_vec(says);
+        let payload = ours.hear_arngll(info, says, &raw)?;
+        Ok(ours.hear_beacon(info, &payload, now).map(|port| port.largest_frame))
+    };
+    let elsewhere = |id| Err(NotHeard::Network(NetworkId::new(id)));
+    assert_eq!(hears(&info, &says), elsewhere(0));
+    let on = |id| info.clone().with_network_id(Some(NetworkId::new(id)));
+    assert_eq!(hears(&on(8), &says), elsewhere(8));
+    assert_eq!(hears(&on(7), &says), Ok(Some(172)));
+    assert_eq!(hears(&on(7), &[0xFF, 0xFF, 0xFF, 0xFF]), Ok(None));
+}
+
+fn on_network(id: u16) -> PortArngll {
+    PortArngll { netid: protocol::arngll::NetworkId::new(id), ..PortArngll::default() }
+}
+
+#[test]
+fn a_port_names_its_network_in_the_frames_it_sends_and_leaves_zero_out_of_data() {
+    use protocol::arngll::{FrameInfo, NetworkId};
+    let sent = |port: PortArngll, info: &FrameInfo| {
+        let frame = port_with(port).arngll_frame(info, b"hello").unwrap();
+        FrameInfo::parse(&frame).unwrap().0.network_id()
+    };
+    let data = FrameInfo::data(ham("N7LEM"), ham("VK3XX"), None);
+    let beacon = data.clone().as_type(protocol::arngll::FrameType::Beacon);
+    assert_eq!(sent(on_network(7), &data), Some(NetworkId::new(7)));
+    assert_eq!(sent(on_network(7), &beacon), Some(NetworkId::new(7)));
+    assert_eq!(sent(PortArngll::default(), &data), None);
+    assert_eq!(sent(PortArngll::default(), &beacon), Some(NetworkId::new(0)));
+
+    let dir = tempfile::tempdir().unwrap();
+    let key = protocol::arngll::security::Key::new(*b"the index key #1");
+    let security = crate::config::ArngllSecurity::keyless(dir.path().join("vhf.counter"))
+        .sending_by(1, key.clone());
+    let secured = PortArngll { security: Some(security), ..on_network(7) };
+    let frame = port_with(secured).arngll_frame(&data, b"hello").unwrap();
+    let (opened, payload) = protocol::arngll::security::open(&key, &frame).unwrap();
+    assert_eq!((opened.network_id(), &payload[..]), (Some(NetworkId::new(7)), &b"hello"[..]));
+}
+
+#[test]
+fn a_beacon_request_that_names_no_network_asks_every_one_only_unsecured_and_to_all_nodes() {
+    use crate::security::NotHeard;
+    use protocol::arngll::beacon::MacCommand;
+    use protocol::arngll::{FrameInfo, FrameType, NetworkId};
+    let ours = port_with(on_network(7));
+    let request = MacCommand::BeaconRequest { nonce: None }.encode();
+    let hears = |info: &FrameInfo, says: &[u8]| {
+        ours.hear_arngll(info, says, &info.to_vec(says)).map(|_| ())
+    };
+    let to = |dst| FrameInfo::data(dst, ham("N7LEM"), None).as_type(FrameType::MacCommand);
+    let elsewhere = |id| Err(NotHeard::Network(NetworkId::new(id)));
+    let all = to(HamAddr::BROADCAST);
+    assert_eq!(hears(&all, &request), Ok(()));
+    assert_eq!(hears(&all.clone().on_network(NetworkId::new(7)), &request), Ok(()));
+    assert_eq!(hears(&all.clone().on_network(NetworkId::new(8)), &request), elsewhere(8));
+    assert_eq!(hears(&to(ham("VK3XX")), &request), elsewhere(0));
+    assert_eq!(
+        hears(&all, &MacCommand::SignalReportRequest.encode()),
+        elsewhere(0),
+        "only a beacon request asks every network"
+    );
+    let ack = FrameInfo::data(ham("VK3XX"), ham("N7LEM"), None).as_type(FrameType::Ack);
+    assert_eq!(hears(&ack, b""), Ok(()), "an Ack has no room for a network");
 }
 
 #[test]

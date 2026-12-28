@@ -76,6 +76,7 @@ fn a_port_that_beacons_sends_one_when_it_is_due_and_answers_a_request() {
     let mut config = PortConfig::for_tests("vhf");
     config.arngll.beacon_interval = Some(Duration::from_millis(50));
     config.arngll.protocol = 90;
+    config.arngll.netid = protocol::arngll::NetworkId::new(0x1337);
     let mut running = Running::start(&config);
 
     // The periodic beacon, from the port's address to all nodes.
@@ -84,12 +85,14 @@ fn a_port_that_beacons_sends_one_when_it_is_due_and_answers_a_request() {
     assert_eq!(frame.frame_type(), protocol::arngll::FrameType::Beacon);
     assert_eq!(frame.src(), ham("VK3XX"));
     assert_eq!(frame.dst(), HamAddr::BROADCAST);
+    assert_eq!(frame.network_id(), Some(protocol::arngll::NetworkId::new(0x1337)));
     assert_eq!(protocol::arngll::beacon::Beacon::parse(payload).unwrap().protocol, 90);
 
     // A request to us, off the air: answered with the nonce.
     let nonce = protocol::arngll::beacon::Nonce::new(&[7, 7, 7]).unwrap();
     let request = protocol::arngll::FrameInfo::data(ham("VK3XX"), ham("N7LEM"), None)
         .as_type(protocol::arngll::FrameType::MacCommand)
+        .on_network(protocol::arngll::NetworkId::new(0x1337))
         .to_vec(
             &protocol::arngll::beacon::MacCommand::BeaconRequest { nonce: Some(nonce.clone()) }
                 .encode(),
