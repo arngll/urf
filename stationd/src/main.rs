@@ -257,7 +257,6 @@ async fn main() -> anyhow::Result<()> {
     let sc = invocation.load()?;
     let sc: &urf_config::Config = &sc;
     let config_path = std::path::absolute(&invocation.config_path)?;
-    let socket_dir = Locked::open(&sc.storage.sockets)?;
 
     let _telemetry = urf::telemetry::init("stationd", &sc.telemetry)?;
 
@@ -270,6 +269,7 @@ async fn main() -> anyhow::Result<()> {
     })?;
     let (monitor, _) = tokio::sync::broadcast::channel(MONITOR);
     let sockets = packetd_sockets(sc, &destinations)?;
+    let socket_dir = Locked::open(&sc.storage.sockets)?;
     let mheard = mheard::Handle::open_in(&sc.storage.dir, sc.heard().map(|heard| heard.keep))?;
     let packetd_and_its_modems = named(sc.programs.packetd_and_its_modems())?;
     let mut clients_of_packetd = named(sc.programs.clients_of_packetd())?;
