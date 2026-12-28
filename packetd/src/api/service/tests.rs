@@ -92,6 +92,7 @@ struct Station {
     registrations: Mutex<Vec<(Client, Events<v1::RegisterReply>)>>,
     answers: Started,
     acks: Started,
+    relaying: mpsc::Receiver<crate::arngll::Relaying>,
 }
 
 fn station_with(netrom: bool, rose: bool) -> Station {
@@ -133,7 +134,8 @@ fn waiting_station_over(
     let (rose_tx, rose_tap) = crossbeam_channel::bounded(1024);
     let taps = switch::Taps { netrom: netrom.map(|_| netrom_tx), rose: rose.then_some(rose_tx) };
     let (switch, management) = switch::Handle::waiting(Arc::new(ports), id("NJ7P"));
-    let switch = switch.with_taps(taps);
+    let (relaying_tx, relaying) = mpsc::channel(1);
+    let switch = switch.with_taps(taps).with_relaying(relaying_tx);
     let managed = switch.clone();
     std::thread::spawn(move || switch::run_management(&management, managed));
     let netrom = netrom.map(|interval| {
@@ -150,7 +152,7 @@ fn waiting_station_over(
     let clients = ClientSocket::at(sessions, HealthReporter::new());
     let service = Service::start(switch.clone(), Arc::clone(&stack), timers, clients).unwrap();
     let registrations = Mutex::default();
-    Station { service, switch, stack, dir, vhf, registrations, answers, acks }
+    Station { service, switch, stack, dir, vhf, registrations, answers, acks, relaying }
 }
 
 fn station() -> Station {

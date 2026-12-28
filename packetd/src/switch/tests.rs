@@ -1849,11 +1849,76 @@ fn route_frame_arngll_relay() {
 
     // Should produce a relayed frame (direction flipped).
     let transmitted = port_rx.try_recv().expect("expected relayed ARNGLL frame");
-    assert!(!transmitted.is_empty());
+    let relayed = Some((ham("NJ7P"), protocol::arngll::Direction::Outbound));
+    assert_eq!(
+        transmitted.to_vec(),
+        protocol::arngll::FrameInfo::data(ham("X1X"), ham("HUXLEY"), relayed)
+            .to_vec(b"test-payload")
+    );
+    assert!(port_rx.try_recv().is_err());
 }
 
 #[test]
-fn an_arngll_frame_is_acknowledged_only_when_it_was_for_us_or_through_us() {
+fn a_frame_that_asks_for_an_ack_is_relayed_once_when_there_is_no_room_to_wait_for_it() {
+    use protocol::arngll::{Direction, FrameInfo};
+    let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (relaying, mut relayed) = tokio::sync::mpsc::channel(1);
+    let handle = handle.with_relaying(relaying);
+    let through_us = |direction| {
+        FrameInfo::data(ham("X1X"), ham("HUXLEY"), Some((ham("NJ7P"), direction)))
+            .with_ack_requested(true)
+    };
+    let raw = through_us(Direction::Inbound).to_vec(b"hi");
+    handle.route_frame(VHF, &raw);
+    handle.route_frame(VHF, &raw);
+    assert_eq!(
+        relayed.try_recv(),
+        Ok(crate::arngll::Relaying {
+            port: VHF,
+            frame: through_us(Direction::Outbound),
+            payload: Bytes::from_static(b"hi"),
+        })
+    );
+    assert!(relayed.try_recv().is_err());
+    let onward = port_rx.try_recv().expect("sent on once");
+    assert_eq!(onward.to_vec(), through_us(Direction::Outbound).to_vec(b"hi"));
+    assert!(port_rx.try_recv().is_err(), "the relay sends no ack");
+
+    let request = protocol::arngll::beacon::MacCommand::BeaconRequest { nonce: None }.encode();
+    let asks = |direction| {
+        through_us(direction).as_type(protocol::arngll::FrameType::MacCommand).to_vec(&request)
+    };
+    handle.route_frame(VHF, &asks(Direction::Inbound));
+    assert!(relayed.try_recv().is_err(), "only a data frame waits for an ack");
+    assert_eq!(port_rx.try_recv().unwrap().to_vec(), asks(Direction::Outbound));
+}
+
+#[test]
+fn a_relay_that_is_or_shares_the_destination_takes_the_frame_as_it_sent_it_on() {
+    use protocol::arngll::{Direction, FrameInfo};
+    let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let heard = arngll_heard_by(&handle, "NJ7P-3");
+    let through_us = |to, direction| {
+        FrameInfo::data(to, ham("N7LEM"), Some((ham("NJ7P"), direction))).with_ack_requested(true)
+    };
+    for (to, asks) in [(ham("NJ7P-3"), true), (HamAddr::BROADCAST, false)] {
+        handle.route_frame(VHF, &through_us(to, Direction::Inbound).to_vec(b"hi"));
+        let onward = port_rx.try_recv().expect("sent on");
+        assert_eq!(onward.to_vec(), through_us(to, Direction::Outbound).to_vec(b"hi"));
+        let ack = port_rx.try_recv().ok().map(|sent| sent.to_vec());
+        let acs = protocol::arngll::relay::acknowledgment(&onward);
+        let from_us = protocol::arngll::relay::Ack { acs, from: to }.frame().to_vec(&[]);
+        assert_eq!(ack, asks.then_some(from_us));
+        let packet = heard.try_arngll().expect("heard");
+        assert_eq!(
+            packet.relayed.and_then(|relayed| relayed.direction),
+            Some(urf::arngll::wire::Direction::FromRelay)
+        );
+    }
+}
+
+#[test]
+fn an_arngll_frame_is_acknowledged_only_when_it_was_for_us() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let us = ham("NJ7P");
     let them = ham("N7LEM");
@@ -1877,24 +1942,6 @@ fn an_arngll_frame_is_acknowledged_only_when_it_was_for_us_or_through_us() {
         .to_vec(b"not for us");
     handle.route_frame(VHF, &raw);
     assert!(port_rx.try_recv().is_err(), "nothing sent");
-
-    // Through us as relay: acknowledged and relayed.
-    let raw = protocol::arngll::FrameInfo::data(
-        other,
-        them,
-        Some((us, protocol::arngll::Direction::Inbound)),
-    )
-    .with_ack_requested(true)
-    .to_vec(b"via us");
-    handle.route_frame(VHF, &raw);
-    let first = port_rx.try_recv().expect("an ack");
-    let second = port_rx.try_recv().expect("the relayed frame");
-    let (ack, _) = protocol::arngll::FrameInfo::parse(&first).unwrap();
-    assert_eq!(ack.frame_type(), protocol::arngll::FrameType::Ack);
-    let (relayed, payload) = protocol::arngll::FrameInfo::parse(&second).unwrap();
-    assert_eq!(relayed.frame_type(), protocol::arngll::FrameType::Data);
-    assert_eq!(payload, b"via us");
-    assert!(port_rx.try_recv().is_err());
 }
 
 fn arngll_heard_by(
@@ -1931,6 +1978,8 @@ fn a_secured_frame_on_a_port_with_no_keys_is_not_acknowledged_or_heard() {
 fn a_frame_of_another_network_is_neither_delivered_nor_acknowledged_nor_relayed() {
     use protocol::arngll::{Direction, FrameInfo, NetworkId};
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (relaying, mut relayed) = tokio::sync::mpsc::channel(1);
+    let handle = handle.with_relaying(relaying);
     let heard = arngll_heard_by(&handle, "NJ7P");
     let (us, them) = (ham("NJ7P"), ham("N7LEM"));
     let through_us = Some((us, Direction::Inbound));
@@ -1944,12 +1993,14 @@ fn a_frame_of_another_network_is_neither_delivered_nor_acknowledged_nor_relayed(
     }
     assert!(heard.try_arngll().is_none(), "not delivered");
     assert!(port_rx.try_recv().is_err(), "nothing sent");
+    assert!(relayed.try_recv().is_err(), "not relayed");
 
     for raw in frames(0) {
         handle.route_frame(VHF, &raw);
     }
     assert!(heard.try_arngll().is_some());
-    assert_eq!(port_rx.try_iter().count(), 3, "two Acks and the relayed frame");
+    assert_eq!(port_rx.try_iter().count(), 1, "the Ack of the frame to us");
+    assert!(relayed.try_recv().is_ok());
 }
 
 #[test]
@@ -1976,7 +2027,7 @@ fn a_frame_to_us_through_a_relay_is_heard_with_the_relay_and_the_way_it_was_goin
     let them = ham("N7LEM");
     let relay = ham("W1AW");
 
-    // Sent on by the relay: heard, acknowledged in the relay's
+    // Sent on by the relay: heard, acknowledged in our
     // name, and not relayed again.
     let raw = protocol::arngll::FrameInfo::data(
         us,
@@ -2000,7 +2051,7 @@ fn a_frame_to_us_through_a_relay_is_heard_with_the_relay_and_the_way_it_was_goin
     let sent = port_rx.try_recv().expect("an ack");
     let (ack, _) = protocol::arngll::FrameInfo::parse(&sent).unwrap();
     assert_eq!(ack.frame_type(), protocol::arngll::FrameType::Ack);
-    assert_eq!(ack.src(), relay);
+    assert_eq!(ack.src(), us);
     assert!(port_rx.try_recv().is_err(), "the relay's frame goes no further");
 }
 
@@ -2265,13 +2316,13 @@ fn an_ack_heard_reaches_the_sender_awaiting_it() {
     let them = ham("N7LEM");
     let sent =
         protocol::arngll::FrameInfo::data(them, us, None).with_ack_requested(true).to_vec(b"hello");
-    let (info, _) = protocol::arngll::FrameInfo::parse(&sent).unwrap();
-    let asked = protocol::arngll::relay::Ack::asked_by(&info, &sent).unwrap();
+    let (info, payload) = protocol::arngll::FrameInfo::parse(&sent).unwrap();
+    let asked = protocol::arngll::relay::Awaiting::of(&info, payload, &sent).unwrap();
     let mut awaited = handle.acks().expect(VHF, asked);
 
     let ack = protocol::arngll::relay::generate_ack(&info, &sent).unwrap();
     handle.route_frame(VHF, &ack.to_vec(&[]));
-    assert_eq!(awaited.try_recv(), Ok(()));
+    assert_eq!(awaited.try_recv(), Ok(protocol::arngll::relay::Ack::heard(&ack).unwrap()));
     assert!(port_rx.try_recv().is_err(), "an ack is answered by nothing");
 }
 

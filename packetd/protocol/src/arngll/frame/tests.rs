@@ -476,6 +476,18 @@ fn ack_spec_vector_fcf_msb() {
 }
 
 #[test]
+fn reject_ack_with_octets_after_its_checksum() {
+    let ack = FrameInfo {
+        frame_type: FrameType::Ack,
+        src: ham("N6NFI"),
+        ack_crc: 0xBEEF,
+        ..FrameInfo::EMPTY
+    };
+    assert!(FrameInfo::parse(&ack.to_vec(&[])).is_ok());
+    assert_eq!(FrameInfo::parse(&ack.to_vec(b"hi")), Err(Error::AckWithPayload(2)));
+}
+
+#[test]
 fn reject_ack_with_nonzero_dst_len() {
     // Spec: "a value other than zero being present in the destination
     // address length field MUST cause the entire packet to be ignored."

@@ -467,6 +467,131 @@ async fn an_arngll_message_to_a_station_is_sent_until_acknowledged_or_given_up()
     assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: false, tries: 4 }));
 }
 
+fn relayed_by(relay: &str, direction: Direction, asks: bool) -> FrameInfo {
+    let relay = Some((ham(relay), direction));
+    FrameInfo::data(ham("N7LEM"), ham("KZ2X"), relay).with_ack_requested(asks)
+}
+
+#[tokio::test]
+async fn a_message_through_a_relay_goes_until_its_destination_acknowledges_what_the_relay_sent() {
+    let mut station = station();
+    let mut acks = std::mem::replace(&mut station.acks, mpsc::unbounded_channel().1);
+    let client = station.registered().await;
+    let through_w1aw = arngll::wire::Send {
+        relay: Some(Address::parse("W1AW").unwrap()),
+        ..message(to_station("N7LEM"))
+    };
+    let asked = station.sends_arngll(&client, through_w1aw);
+    let onward = relayed_by("W1AW", Direction::Outbound, true).to_vec(b"hello");
+    let ack = |of: &[u8]| {
+        let ack = relay::Ack { acs: relay::acknowledgment(of), from: ham("N7LEM") };
+        station.switch.route_frame(VHF, &ack.frame().to_vec(&[]));
+    };
+    let answered = async {
+        let (waits, fire) = acks.recv().await.unwrap();
+        assert_eq!(waits, Duration::from_secs(18));
+        let toward = station.vhf.try_recv().unwrap();
+        assert_eq!(toward.to_vec(), relayed_by("W1AW", Direction::Inbound, true).to_vec(b"hello"));
+        ack(&toward);
+        ack(&onward);
+        fire.send(()).unwrap();
+
+        let (_, fire) = acks.recv().await.unwrap();
+        station.switch.route_frame(VHF, &onward);
+        station.switch.route_frame(VHF, &onward);
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!fire.is_closed(), "the frame sent on neither ends the wait nor begins it again");
+        ack(&onward);
+    };
+    let (sent, ()) = tokio::join!(asked, answered);
+    assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: true, tries: 2 }));
+    assert!(acks.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_frame_beyond_those_that_may_wait_for_an_ack_goes_once() {
+    let mut station = station();
+    let mut acks = relays(&mut station);
+    let client = station.registered().await;
+    let all: Vec<_> = std::iter::from_fn(|| station.switch.acks().hold()).collect();
+    assert_eq!(all.len(), 64);
+
+    let sent = station.sends_arngll(&client, message(to_station("N7LEM"))).await;
+    assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: false, tries: 1 }));
+    assert_eq!(station.vhf.try_iter().count(), 1);
+
+    station.switch.route_frame(VHF, &relayed_by("NJ7P", Direction::Inbound, true).to_vec(b"hello"));
+    let onward = relayed_by("NJ7P", Direction::Outbound, true).to_vec(b"hello");
+    assert_eq!(station.on_the_air().await.to_vec(), onward);
+    assert!(acks.try_recv().is_err());
+    assert!(station.vhf.is_empty());
+}
+
+fn relays(station: &mut Station) -> Started {
+    let (timer, acks) = mpsc::unbounded_channel();
+    let relaying = std::mem::replace(&mut station.relaying, mpsc::channel(1).1);
+    let relay = crate::arngll::relay(station.switch.clone(), Arc::new(Manual(timer)), relaying);
+    tokio::spawn(relay);
+    acks
+}
+
+async fn no_sender_waits(station: &Station) {
+    let emptied = async {
+        while !station.switch.acks().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(SOON, emptied).await.expect("nobody waits for an ack");
+}
+
+#[tokio::test]
+async fn a_relay_sends_a_frame_again_until_its_destination_acknowledges_it_and_repeats_the_ack() {
+    let mut station = station();
+    let mut acks = relays(&mut station);
+    let inbound = relayed_by("NJ7P", Direction::Inbound, true).to_vec(b"hello");
+    let onward = relayed_by("NJ7P", Direction::Outbound, true).to_vec(b"hello");
+    station.switch.route_frame(VHF, &inbound);
+
+    let (waits, fire) = acks.recv().await.unwrap();
+    assert_eq!(waits, Duration::from_secs(3));
+    assert_eq!(station.vhf.try_recv().unwrap().to_vec(), onward);
+    assert!(station.vhf.is_empty(), "the relay sends no ack of its own");
+    fire.send(()).unwrap();
+    let (_, _fire) = acks.recv().await.unwrap();
+    assert_eq!(station.vhf.try_recv().unwrap().to_vec(), onward);
+
+    station.switch.route_frame(VHF, &inbound);
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert!(station.vhf.is_empty(), "the tries under way serve the same octets heard again");
+
+    let ack = relay::Ack { acs: relay::acknowledgment(&onward), from: ham("N7LEM") };
+    let ack = ack.frame().to_vec(&[]);
+    station.switch.route_frame(VHF, &ack);
+    assert_eq!(station.on_the_air().await.to_vec(), ack);
+    no_sender_waits(&station).await;
+    station.switch.route_frame(VHF, &ack);
+    assert!(station.vhf.is_empty(), "an ack is repeated once");
+}
+
+#[tokio::test]
+async fn a_relay_drops_a_frame_its_destination_never_acknowledges() {
+    let mut station = station();
+    let mut acks = relays(&mut station);
+    station.switch.route_frame(VHF, &relayed_by("NJ7P", Direction::Inbound, true).to_vec(b"hello"));
+    for _ in 0..4 {
+        let (_, fire) = acks.recv().await.unwrap();
+        fire.send(()).unwrap();
+    }
+    no_sender_waits(&station).await;
+    let onward = relayed_by("NJ7P", Direction::Outbound, true).to_vec(b"hello");
+    let sent: Vec<_> = station.vhf.try_iter().map(|sent| sent.to_vec()).collect();
+    assert_eq!(sent, vec![onward; 4]);
+}
+
 fn hears_an_ack_of(station: &Station, sent: &port::Leaving) {
     let (info, _) = FrameInfo::parse(sent).unwrap();
     let ack = relay::generate_ack(&info, sent).unwrap();

@@ -105,9 +105,8 @@ fn an_arngll_message_from_one_packetd_reaches_the_other_directly_and_through_a_r
         tail(&dir.join("b.log"))
     );
 
-    // B sends another through C as relay: C acknowledges it in A's
-    // name on the first try, and sends it on, so A hears it sent on
-    // by C.
+    // B sends another through C as relay: C sends it on, so A
+    // hears it sent on by C and acknowledges it on the first try.
     let (ok, _, stderr) = bins.place_call(&[
         "N7LEM",
         "--from",
@@ -139,6 +138,12 @@ fn an_arngll_message_from_one_packetd_reaches_the_other_directly_and_through_a_r
         tail(&recv_log),
         tail(&dir.join("a.log")),
         tail(&dir.join("c.log"))
+    );
+    let c_log = dir.join("c.log");
+    assert!(
+        log_says(&c_log, "ARNGLL: acknowledged port=1 from=N7LEM tries=1", Duration::from_secs(5)),
+        "C was not acknowledged by A on the first try:\n{}",
+        tail(&c_log)
     );
 }
 

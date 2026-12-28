@@ -23,6 +23,12 @@ fn a_send_acknowledged_at_once_took_one_try() {
 }
 
 #[test]
+fn a_try_through_a_relay_waits_for_every_try_of_the_relays() {
+    assert_eq!(policy(3000, 3).through_relay(), policy(18_000, 3));
+    assert_eq!(policy(500, 0).through_relay(), policy(1500, 0));
+}
+
+#[test]
 fn one_retry_sends_twice_and_then_gives_up() {
     let Expired::Again(again) = Transmit::first(policy(300, 1)).sent().expired() else {
         panic!("a second try");
