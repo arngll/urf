@@ -15,7 +15,7 @@ use urf::retry::Backoff;
 
 use crossbeam_channel::Sender;
 use tokio_stream::wrappers::ReceiverStream;
-use tracing::{error, info, warn};
+use tracing::{info, warn};
 
 use crate::busy::Report;
 
@@ -279,6 +279,16 @@ const RECEIVE: Kind =
 const DCD: Kind =
     Kind { what: "DCD watch", failed: "dcd_watch_stream", unopened: "dcd_watch_stream_open" };
 
+#[derive(Debug, thiserror::Error)]
+enum Lost {
+    #[error("failed to open: {}: {}", .0.code(), .0.message())]
+    Unopened(tonic::Status),
+    #[error("failed: {}: {}", .0.code(), .0.message())]
+    Failed(tonic::Status),
+    #[error("ended by the modem")]
+    Ended,
+}
+
 /// Open a stream to the modem and hand `each` what comes on it,
 /// reopening it with exponential backoff whenever it ends or fails,
 /// for as long as the runtime lives; `state` hears the stream come
@@ -295,7 +305,7 @@ async fn streaming<T, Fut>(
     let mut backoff = retrying(Duration::from_secs(30));
 
     loop {
-        match open().await {
+        let why = match open().await {
             Ok(resp) => {
                 info!(name, "{} stream connected", kind.what);
                 state(true);
@@ -305,27 +315,23 @@ async fn streaming<T, Fut>(
                 loop {
                     match stream.message().await {
                         Ok(Some(item)) => each(item),
-                        Ok(None) => {
-                            warn!(name, "{} stream ended by server", kind.what);
-                            break;
-                        }
+                        Ok(None) => break Lost::Ended,
                         Err(e) => {
                             crate::metrics::record_grpc_error(kind.failed);
-                            error!(name, error = %e, "{} stream error", kind.what);
-                            break;
+                            break Lost::Failed(e);
                         }
                     }
                 }
             }
             Err(e) => {
                 crate::metrics::record_grpc_error(kind.unopened);
-                error!(name, error = %e, "failed to open {} stream", kind.what);
+                Lost::Unopened(e)
             }
-        }
+        };
 
         state(false);
         let delay = backoff.wait();
-        warn!(name, delay_ms = delay.as_millis(), "reconnecting {} stream", kind.what);
+        warn!(name, %why, delay_ms = delay.as_millis(), "no {} stream; trying again", kind.what);
         tokio::time::sleep(delay).await;
     }
 }
@@ -434,17 +440,16 @@ impl<'a> TransmitStream<'a> {
         rx: &mut tokio::sync::mpsc::Receiver<TransmitRequest>,
     ) {
         self.hand_over(first);
-        loop {
+        let why = loop {
             let takes_another = self.frames.is_some() && self.unanswered < MAX_UNANSWERED;
             tokio::select! {
                 biased;
                 result = self.results.message() => match result {
                     Ok(Some(result)) => self.answered(&result),
-                    Ok(None) => break,
-                    Err(error) => {
+                    Ok(None) => break Lost::Ended,
+                    Err(e) => {
                         crate::metrics::record_grpc_error("transmit_stream");
-                        warn!(channel = %self.channel, %error, "transmit stream error");
-                        break;
+                        break Lost::Failed(e);
                     }
                 },
                 request = rx.recv(), if takes_another => match request {
@@ -452,12 +457,13 @@ impl<'a> TransmitStream<'a> {
                     None => self.frames = None,
                 },
             }
-        }
-        if self.unanswered > 0 {
+        };
+        if self.unanswered > 0 || matches!(why, Lost::Failed(_)) {
             warn!(
                 channel = %self.channel,
-                frames = self.unanswered,
-                "transmit stream ended before the modem answered every frame"
+                %why,
+                unanswered = self.unanswered,
+                "the transmit stream is gone"
             );
         }
         for _ in 0..self.unanswered {
@@ -528,23 +534,18 @@ async fn open_transmit_stream<'a>(
     let mut attempts = 0;
     loop {
         attempts += 1;
-        let error = match TransmitStream::open(client, channel, port).await {
+        let why = match TransmitStream::open(client, channel, port).await {
             Ok(stream) => return Some(stream),
-            Err(error) => error,
+            Err(e) => Lost::Unopened(e),
         };
         crate::metrics::record_grpc_error("transmit_stream_open");
         if attempts >= MAX_TRANSMIT_ATTEMPTS {
-            error!(%channel, %error, attempts, "no transmit stream — frame dropped after max retries");
+            warn!(%channel, %why, attempts, "no transmit stream; frame dropped");
             return None;
         }
-        warn!(
-            %channel,
-            %error,
-            attempts,
-            max = MAX_TRANSMIT_ATTEMPTS,
-            "failed to open transmit stream — retrying"
-        );
-        tokio::time::sleep(backoff.wait()).await;
+        let delay = backoff.wait();
+        warn!(%channel, %why, delay_ms = delay.as_millis(), "no transmit stream; trying again");
+        tokio::time::sleep(delay).await;
     }
 }
 

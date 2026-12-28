@@ -557,8 +557,7 @@ impl Attaching {
     async fn bring_up(self, station: Station, router: Routing) {
         loop {
             let mut backoff = retrying();
-            let preparing = backoff
-                .until_ok("no packet radio until packetd is brought up", || station.prepare());
+            let preparing = backoff.until_ok("packetd is not brought up yet", || station.prepare());
             let bringing_up = &station.stopping.bringing_up;
             let Some(prepared) = bringing_up.run_until_cancelled(preparing).await else {
                 return;
