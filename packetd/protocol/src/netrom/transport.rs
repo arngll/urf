@@ -49,11 +49,12 @@ use std::num::{NonZeroU8, NonZeroUsize};
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
-use bytes::{Buf, Bytes};
+use bytes::Bytes;
 
 use crate::ax25::timer::JacobsonKarels;
 use crate::seq::{Mod256, ReceiveWindow, Unacknowledged};
 use crate::timers::{Attempt, TimerChange};
+use crate::waiting::Waiting;
 use urf::netrom::codec::header::{CircuitT1, ConnectAckInfo, ConnectRequestInfo, TransportHeader};
 use urf::station;
 use urf_protocol::netrom::Opcode;
@@ -327,27 +328,6 @@ struct Held {
     data: Bytes,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Waiting {
-    paclen: NonZeroUsize,
-    data: Bytes,
-}
-
-impl Waiting {
-    fn piece_len(&self, carried: NonZeroUsize) -> usize {
-        self.paclen.min(carried).get()
-    }
-
-    fn pieces(&self, carried: NonZeroUsize) -> usize {
-        self.data.len().div_ceil(self.piece_len(carried)).max(1)
-    }
-
-    fn next_piece(&self, carried: NonZeroUsize) -> Held {
-        let len = self.piece_len(carried).min(self.data.len());
-        Held { more_follows: len < self.data.len(), data: self.data.slice(..len) }
-    }
-}
-
 /// One end of a NET/ROM circuit.
 ///
 /// Five of the booleans are the model's variables (goodbye,
@@ -581,7 +561,8 @@ impl Circuit {
 
     /// Pieces waiting for the window.
     pub fn queued(&self) -> usize {
-        self.outbox.iter().map(|waiting| waiting.pieces(self.carried)).sum()
+        let pieces = |waiting: &Waiting| waiting.pieces(waiting.longest_piece(self.carried));
+        self.outbox.iter().map(pieces).sum()
     }
 
     /// Frames sent and not acknowledged.
@@ -696,7 +677,7 @@ impl Circuit {
         if !self.takes_data() {
             return effects;
         }
-        self.outbox.push_back(Waiting { paclen: self.params.paclen, data });
+        self.outbox.push_back(Waiting::new(self.params.paclen, data));
         let State::Connected { remote } = self.state else {
             return effects;
         };
@@ -990,15 +971,10 @@ impl Circuit {
     fn pump(&mut self, now: Instant, effects: &mut Effects, remote: CircuitId) {
         let was_idle = self.unacked.is_empty();
         while !self.peer_choked
-            && let Some(first) = self.outbox.front_mut()
-            && let piece = first.next_piece(self.carried)
+            && !self.unacked.is_full()
+            && let Some(piece) = self.next_piece()
             && let Ok(seq) = self.unacked.send(piece.clone())
         {
-            if piece.more_follows {
-                first.data.advance(piece.data.len());
-            } else {
-                self.outbox.pop_front();
-            }
             if self.measuring.is_none() {
                 self.measuring = Some((seq, now));
             }
@@ -1012,6 +988,16 @@ impl Circuit {
         {
             self.ask_to_disconnect(effects, remote);
         }
+    }
+
+    fn next_piece(&mut self) -> Option<Held> {
+        let message = self.outbox.front_mut()?;
+        let data = message.next_piece(message.longest_piece(self.carried));
+        let more_follows = !message.is_empty();
+        if !more_follows {
+            self.outbox.pop_front();
+        }
+        Some(Held { more_follows, data })
     }
 
     /// T1 after sending: started afresh when a window that was idle
