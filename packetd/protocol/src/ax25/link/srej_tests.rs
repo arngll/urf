@@ -348,6 +348,44 @@ fn a_dropped_frame_is_asked_for_once_every_selectively_rejected_one_has_arrived(
 }
 
 #[test]
+fn at_modulo_8_a_new_frame_past_the_window_of_a_session_that_lags_is_asked_for_after_the_lost_one()
+{
+    for hdlc in [SREJ_MULTIFRAME_8, [0x84, 0xA4, 0x02]] {
+        let mut ctx = station();
+        let link = calling(&mut ctx, hdlc, 4);
+        let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2, 3]);
+        assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![])], "{hdlc:02X?}");
+        let (link, asked) = hears_all_but(link, &mut ctx, &[4]);
+        assert_eq!(asked, [], "{hdlc:02X?}");
+        let (mut link, asked) = hears_all_but(link, &mut ctx, &[1]);
+        assert_eq!(asked, [(SupervisoryKind::Rej, 4, Final::NotFinal, vec![])], "{hdlc:02X?}");
+        assert_eq!(taken(&mut link, &ctx), [0, 1, 2, 3], "{hdlc:02X?}");
+        let (mut link, asked) = hears_all_but(link, &mut ctx, &[4]);
+        assert_eq!(asked, [], "{hdlc:02X?}");
+        assert_eq!(taken(&mut link, &ctx), [4], "{hdlc:02X?}");
+    }
+}
+
+#[test]
+fn at_modulo_8_with_implicit_reject_a_new_frame_past_the_window_draws_a_rej_unless_one_stands() {
+    let rej = |nr| (SupervisoryKind::Rej, nr, Final::NotFinal, vec![]);
+    let mut ctx = station();
+    let link = calling(&mut ctx, [0x82, 0xA4, 0x02], 4);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2, 3, 4]);
+    assert_eq!(asked, [rej(1)]);
+    let (mut link, asked) = hears_all_but(link, &mut ctx, &[1]);
+    assert_eq!(asked, []);
+    assert_eq!(taken(&mut link, &ctx), [0, 1, 2, 3]);
+
+    let mut ctx = station();
+    let link = calling(&mut ctx, [0x82, 0xA4, 0x02], 4);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[2, 0]);
+    assert_eq!(asked, [rej(0)]);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[4]);
+    assert_eq!(asked, [rej(1)]);
+}
+
+#[test]
 fn a_dropped_frame_is_not_asked_for_until_the_last_selectively_rejected_one_has_arrived() {
     let mut ctx = station();
     let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 4);

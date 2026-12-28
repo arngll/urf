@@ -1857,15 +1857,43 @@ fn recv_window_above_window_not_full_sends_rej() {
     );
     assert_eq!(conn.take_frames(), vec![]);
 
-    // ns=4: distance=4=modulus/2 → "below low" (stale), sends RR.
-    // No duplicate REJ because this frame takes a different code path.
-    let _effects2 = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(4, 0, b"d")));
-    let frame2 = one_frame(&mut conn);
-    assert!(
-        is_supervisory(&frame2, SupervisoryKind::Rr),
-        "stale frame should get RR, got {:?}",
-        frame2.control()
-    );
+    let effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(4, 0, b"d")));
+    assert_eq!(effects.indications, vec![Indication::Error { code: ErrorCode::P }]);
+    assert_eq!(conn.take_frames(), vec![]);
+}
+
+#[test]
+fn a_frame_is_old_or_new_by_its_place_from_vr_however_far_the_session_lags() {
+    let ctx = link_context();
+    let hears = |conn: &mut Connected, ns: u8| {
+        let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(ns % 8, 0, b"x")));
+        conn.take_frames()
+    };
+    for reject_mode in [RejectMode::Rej, RejectMode::Srej, RejectMode::SrejMultiframe] {
+        for (k, unread) in (1..=4u8).flat_map(|k| (0..k).map(move |unread| (k, unread))) {
+            let window_size = WindowSize::new(k, Modulus::Mod8).unwrap();
+            let mut conn = Connected::initial(Recovery::new(reject_mode, window_size));
+            for ns in 0..4 {
+                assert_eq!(hears(&mut conn, ns), vec![]);
+                assert!(conn.take_rx_data(&ctx).is_some());
+                let _ = conn.take_frames();
+            }
+            for ns in 4..4 + unread {
+                assert_eq!(hears(&mut conn, ns), vec![]);
+            }
+            let vr = 4 + unread;
+            let rr = local_to_remote::s_response(SupervisoryKind::Rr, vr % 8, Final::NotFinal);
+            let case = format!("{reject_mode:?} k={k} unread={unread}");
+            for behind in 1..=k {
+                let copy = hears(&mut conn.clone(), vr - behind);
+                assert_eq!(copy, vec![rr.clone()], "{case} behind={behind}");
+            }
+            for ahead in 1..k {
+                let new = hears(&mut conn.clone(), vr + ahead);
+                assert!(!new.contains(&rr), "{case} ahead={ahead}: {new:?}");
+            }
+        }
+    }
 }
 
 #[test]
