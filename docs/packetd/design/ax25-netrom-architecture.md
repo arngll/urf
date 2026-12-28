@@ -4334,8 +4334,25 @@ is segmented by a link that segments, and is otherwise dropped by the link,
 with a warning in the log and under the reason `link_cannot_cut` in the
 counter `packetd.frames.dropped`.  The node that sent it sends it again, and
 each repeat is dropped, logged and counted as the first was, because a
-forwarding node keeps nothing by which to know a repeat.  A datagram that a
-client sends is never split either, and is dropped in the same way.
+forwarding node keeps nothing by which to know a repeat.
+
+A datagram that a client sends is one frame and is never split.  It goes by
+the best route at the time, and the router refuses it if it is longer than
+the link to the first hop carries (`NotSent::TooLong`).  The client is told
+`MALFORMED`, with the field and the most that goes, as it is for any other
+unconnected packet that is too long.  Before the link is up, the port's N1
+decides, so a datagram may be refused that the link would segment once it
+is up.  Taking it would mean telling the client that it was sent when it may
+yet be dropped.
+
+The link thread drops what it cannot cut, but it has no way to tell the
+writer, who may have told its own client already that the write was taken.
+So whatever makes a frame that cannot be split asks `Links::unit_carried`
+first, and does not hand the link a longer one.  This leaves the link thread
+to drop frames in transit, and frames that waited while the link started
+over and came to carry less.  A ROSE CALL REQUEST is the exception: nothing
+checks its length yet, and one with several digipeaters can be too long for
+a short frame.
 
 **NODES.**  Two seconds after start and every `broadcast-interval`
 after, the table is aged and `Table::nodes_for` goes out on every
@@ -4373,9 +4390,14 @@ text LinBPQ sends) every `rtt-interval`, and `rtt-retries` more,
 `rtt-timeout` apart, before the neighbor is lost.  INP3 fills the text with
 blanks "to reach MTU" and has the receiver scan it only for flags, so on a
 link that carries less than 256 octets, ours has fewer blanks, and so has a
-neighbor's that is reflected.  What is before the blanks is always sent.
-Ours is up to 99 octets, 119 with the headers, so INP3 over IEEE 802.15.4,
-whose frame holds 108, may need a link that segments.  A neighbor's
+neighbor's that is reflected.  If what is before the blanks is still too
+long, the message is not sent, and a warning in the log says so.  For ours,
+the router then stops measuring the neighbor until its link comes up again
+or the neighbor asks.  A measurement that could never be answered would
+otherwise have the neighbor taken for lost, and its link ended, over and
+over.  Ours is up to 99 octets, 119 with the headers, so INP3 over IEEE
+802.15.4, whose frame holds 108, may need a link that segments; NET/ROM's
+own routing works there without it.  A neighbor's
 request makes it an INP3 neighbor at once (`Table::interlink`, as
 LinBPQ's INP3Node), at a provisional transport time of half what it
 reports measuring of us, or one tick, so that what it tells us before

@@ -114,6 +114,7 @@ impl Service {
             return Err(status::refused(ErrorReason::SourceNotBound, why));
         }
         let router = self.0.stack.router().ok_or_else(super::stopping)?;
+        let length = send.info.len();
         let sent = router.send_datagram(send.destination, send.family, send.info).await;
         match sent.map_err(|crate::router::NoRouter| super::stopping())? {
             Ok(()) => Ok(v1::netrom::Sent {}),
@@ -121,6 +122,13 @@ impl Service {
                 ErrorReason::RouteNotFound,
                 format!("there is no route to {}", send.destination),
             )),
+            Err(crate::router::NotSent::TooLong { most }) => {
+                let why = format!(
+                    "{length} bytes is more than the {most} of a frame toward {}",
+                    send.destination
+                );
+                Err(Malformed::new("netrom.info", why).into())
+            }
             Err(crate::router::NotSent::NoRoom) => {
                 Err(status::refused(ErrorReason::NoRoom, "the link to the first hop is full"))
             }

@@ -144,6 +144,7 @@ pub(crate) enum NotPlaced {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NotSent {
     NoRoute,
+    TooLong { most: usize },
     NoRoom,
 }
 
@@ -834,11 +835,15 @@ impl Router {
         self.poll_probes();
     }
 
-    fn link_started_over(&mut self, via: Via<port::Num>) {
+    fn stop_probe(&mut self, via: Via<port::Num>) -> bool {
         let was_measured =
             self.links.own_mut(via).is_some_and(|inp3| std::mem::take(inp3).probe.is_some());
         self.table.interlink_lost(via);
-        if was_measured {
+        was_measured
+    }
+
+    fn link_started_over(&mut self, via: Via<port::Num>) {
+        if self.stop_probe(via) {
             self.start_probe(via);
         }
     }
@@ -911,20 +916,35 @@ impl Router {
         let Some(back) = frame.forwarded() else {
             return;
         };
-        let len = self.fitted_rtt(via, back.info()).len();
+        let Some(len) = self.fitted_rtt(via, back.info()).map(<[u8]>::len) else {
+            return;
+        };
         self.send_via(via, Bytes::from(back.with_info_cut_to(len).encode()));
     }
 
-    fn fitted_rtt<'a>(&self, via: Via<port::Num>, text: &'a [u8]) -> &'a [u8] {
-        self.info_carried(via).map_or(text, |longest| inp3::fitted(text, longest))
+    fn fitted_rtt<'a>(&self, via: Via<port::Num>, text: &'a [u8]) -> Option<&'a [u8]> {
+        let Some(carried) = self.info_carried(via) else {
+            return Some(text);
+        };
+        let fitted = inp3::fitted(text, carried);
+        if fitted.is_none() {
+            warn!(neighbor = %via.id, port = %via.port, carried,
+                "INP3: an RTT message is longer than the link carries, and is not sent");
+        }
+        fitted
     }
 
     /// Our RTT message to a neighbor: an Information frame to L3RTT.
     fn send_rtt(&mut self, via: Via<port::Num>, message: &RttMessage) {
+        let text = message.encode();
+        let Some(text) = self.fitted_rtt(via, &text) else {
+            self.stop_probe(via);
+            return;
+        };
         let frame = Frame::new(
             NetworkHeader::new(self.node.into(), inp3::l3rtt().into(), inp3::RTT_TTL),
             &TransportHeader::new(0, 0, 0, 0, Opcode::Information),
-            self.fitted_rtt(via, &message.encode()),
+            text,
         );
         self.queue_via(via, Bytes::from(frame.encode()));
     }
@@ -1205,6 +1225,9 @@ impl Router {
         info: &[u8],
     ) -> Result<(), NotSent> {
         let via = self.table.hop(destination).map(|hop| hop.via()).ok_or(NotSent::NoRoute)?;
+        if let Some(most) = self.info_carried(via).filter(|&most| info.len() > most) {
+            return Err(NotSent::TooLong { most });
+        }
         let network = NetworkHeader::new(self.node.into(), destination.into(), self.ttl);
         let frame = Frame::new(network, &TransportHeader::datagram(family.family(), 0, 0), info);
         self.send_via(via, Bytes::from(frame.encode())).then_some(()).ok_or(NotSent::NoRoom)

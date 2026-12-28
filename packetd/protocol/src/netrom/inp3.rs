@@ -578,8 +578,9 @@ impl RttMessage {
     }
 }
 
-pub fn fitted(text: &[u8], longest: usize) -> &[u8] {
-    &text[..text.len().min(longest.max(text.trim_ascii_end().len()))]
+pub fn fitted(text: &[u8], longest: usize) -> Option<&[u8]> {
+    let said = text.trim_ascii_end().len();
+    (said <= longest).then(|| &text[..text.len().min(longest)])
 }
 
 // ---------------------------------------------------------------------------
