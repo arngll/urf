@@ -17,8 +17,10 @@ correlation tag, data and parity. Configured transmitters serialize
 these octets least significant bit first. The other codecs keep their
 own packing.
 
-The largest FX.25 block holds 239 octets of data. The whole HDLC frame
-has to fit in them: two flags, the AX.25 header, the information, the FCS
+The largest FX.25 block holds 239 octets of data: tag 0x01, RS(255, 239),
+in Table 1 of the
+[FX.25 draft](../../packetd/specs/fx25-draft-0.01.06-stensat.pdf). The
+whole HDLC frame has to fit in them: two flags, the AX.25 header, the information, the FCS
 and the stuffed bits. How many bits are stuffed depends on the contents of
 the frame. At worst there is one for every five bits, so of the 237 octets
 between the flags five sixths, or 197, are sure to be free for the frame
@@ -28,6 +30,16 @@ with the one-octet control field of modulo 8. Each digipeater in the path
 takes 7 more. A longer frame may fit when few of its bits are stuffed, up
 to 219 octets of information at modulo 8 when none are, so an I frame with
 255 octets never fits.
+
+The draft says that "the maximum length of the bit-stuffed AX.25 packet is
+determined by the FEC algorithm selected", and that whatever segments a
+packet has to reckon with its size after bit stuffing, not with the raw
+information. Its order of operations has a step "Perform SAR, if
+necessary" after the bit stuffing, and its multi-frame blocks let one
+transmission carry several codeblocks, but it does not say how a packet cut
+across codeblocks is marked or put together again. timberwolf does not cut
+a packet across blocks, and neither does Direwolf. The frame size of an
+FX.25 port is therefore held to what one block is sure to carry.
 
 packetd gives a port with FX.25 framing a `max-frame-size` of 178 when its
 configuration has none, and refuses one over 178, so that the I frames of a
