@@ -2,11 +2,11 @@
 
 //! Log viewer — web-based log file browser.
 //!
-//! Lists available log files from the node's data directory and allows
+//! Lists available log files from the node's storage directory and allows
 //! viewing them as pre-formatted HTML.  Uses maud compile-time templates
 //! with automatic escaping.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use urf::station;
 
 use axum::extract::{Path as AxumPath, State};
@@ -32,16 +32,16 @@ pre { background: #fff; border: 1px solid #ccc; padding: 10px; overflow-x: auto;
 const LOG_EXTENSIONS: &[&str] = &["log", "txt", "adif", "adi"];
 
 /// Discover log files in the given directory.
-pub(crate) async fn discover_log_files(data_dir: &Path) -> Vec<LogFileInfo> {
+pub(crate) async fn discover_log_files(storage: &Path) -> Vec<LogFileInfo> {
     let mut files = Vec::new();
 
-    scan_dir_for_logs(data_dir, data_dir, &mut files).await;
+    scan_dir_for_logs(storage, storage, &mut files).await;
 
     // Also look in the common subdirectories.
     for subdir in &["logs", "Logs", "log", "Log"] {
-        let sub_path = data_dir.join(subdir);
+        let sub_path = storage.join(subdir);
         if tokio::fs::metadata(&sub_path).await.is_ok_and(|m| m.is_dir()) {
-            scan_dir_for_logs(&sub_path, data_dir, &mut files).await;
+            scan_dir_for_logs(&sub_path, storage, &mut files).await;
         }
     }
 
@@ -98,28 +98,6 @@ pub(crate) fn format_size(bytes: u64) -> String {
     }
 }
 
-/// Check a log file name taken from a URL.  Returns `None` if the name is
-/// empty, is an absolute path, or contains `..` or a NUL.
-pub(crate) fn sanitize_log_name(name: &str) -> Option<String> {
-    if name.is_empty() {
-        return None;
-    }
-
-    if name.starts_with('/') || name.starts_with('\\') {
-        return None;
-    }
-
-    if name.contains("..") {
-        return None;
-    }
-
-    if name.contains('\0') {
-        return None;
-    }
-
-    Some(name.to_string())
-}
-
 // ---------------------------------------------------------------------------
 // Navigation
 // ---------------------------------------------------------------------------
@@ -142,10 +120,10 @@ fn log_nav(node_id: &station::Id) -> Html {
 // ---------------------------------------------------------------------------
 
 /// Generate the log index page markup.
-pub(crate) fn page_log_index(node_id: &station::Id, data_dir: &str, files: &[LogFileInfo]) -> Html {
+pub(crate) fn page_log_index(node_id: &station::Id, storage: &str, files: &[LogFileInfo]) -> Html {
     let body = html! {
         h2 { "Log Files" }
-        p { "Data directory: " code { (data_dir) } }
+        p { "Storage directory: " code { (storage) } }
         table {
             tr { th { "File" } th { "Size" } }
             @if files.is_empty() {
@@ -197,9 +175,9 @@ pub(crate) async fn handle_logs_index(
 ) -> Result<impl IntoResponse, StatusCode> {
     let node_id = auth.node_id;
 
-    let data_dir = &state.station.config.storage.data_dir;
-    let files = discover_log_files(data_dir).await;
-    Ok(page_log_index(&node_id, &data_dir.display().to_string(), &files).into_response())
+    let storage = &state.station.config.storage.dir;
+    let files = discover_log_files(storage).await;
+    Ok(page_log_index(&node_id, &storage.display().to_string(), &files).into_response())
 }
 
 /// GET /logs/{name} — view a specific log file.
@@ -210,29 +188,15 @@ pub(crate) async fn handle_log_view(
 ) -> Result<impl IntoResponse, StatusCode> {
     let node_id = auth.node_id;
 
-    let Some(safe_name) = sanitize_log_name(&name) else {
-        return Ok(page_log_error(&node_id, "Invalid log file name.").into_response());
-    };
-
-    let data_dir = &state.station.config.storage.data_dir;
-    let log_path = data_dir.join(&safe_name);
-
-    let canonical_data = match tokio::fs::canonicalize(&data_dir).await {
-        Ok(p) => p,
-        Err(_) => PathBuf::from(&data_dir),
-    };
-    let Ok(canonical_log) = tokio::fs::canonicalize(&log_path).await else {
+    let storage = &state.station.config.storage.dir;
+    let files = discover_log_files(storage).await;
+    if !files.iter().any(|file| file.name == name) {
         return Ok(
-            page_log_error(&node_id, &format!("Log file '{safe_name}' not found.")).into_response()
+            page_log_error(&node_id, &format!("Log file '{name}' not found.")).into_response()
         );
-    };
-
-    if !canonical_log.starts_with(&canonical_data) {
-        return Ok(page_log_error(&node_id, "Access denied: file is outside data directory.")
-            .into_response());
     }
 
-    let content = match tokio::fs::read(&canonical_log).await {
+    let content = match tokio::fs::read(storage.join(&name)).await {
         Ok(bytes) => {
             if bytes.len() > 1_048_576 {
                 let start = bytes.len() - 1_048_576;
@@ -246,12 +210,13 @@ pub(crate) async fn handle_log_view(
             }
         }
         Err(e) => {
-            return Ok(page_log_error(&node_id, &format!("Error reading '{safe_name}': {e}"))
-                .into_response());
+            return Ok(
+                page_log_error(&node_id, &format!("Error reading '{name}': {e}")).into_response()
+            );
         }
     };
 
-    Ok(page_log_view(&node_id, &safe_name, &content).into_response())
+    Ok(page_log_view(&node_id, &name, &content).into_response())
 }
 
 #[cfg(test)]
@@ -259,35 +224,6 @@ mod tests {
     use super::*;
     use std::fs;
     use urf::station::testing::id;
-
-    #[test]
-    fn sanitize_log_name_valid() {
-        assert_eq!(sanitize_log_name("node.log"), Some("node.log".to_string()));
-        assert_eq!(sanitize_log_name("logs/connect.log"), Some("logs/connect.log".to_string()));
-    }
-
-    #[test]
-    fn sanitize_log_name_rejects_traversal() {
-        assert_eq!(sanitize_log_name("../etc/passwd"), None);
-        assert_eq!(sanitize_log_name("foo/../../bar"), None);
-        assert_eq!(sanitize_log_name(".."), None);
-    }
-
-    #[test]
-    fn sanitize_log_name_rejects_absolute() {
-        assert_eq!(sanitize_log_name("/etc/passwd"), None);
-        assert_eq!(sanitize_log_name("\\windows\\system32"), None);
-    }
-
-    #[test]
-    fn sanitize_log_name_rejects_empty() {
-        assert_eq!(sanitize_log_name(""), None);
-    }
-
-    #[test]
-    fn sanitize_log_name_rejects_null() {
-        assert_eq!(sanitize_log_name("foo\0bar"), None);
-    }
 
     #[test]
     fn format_size_bytes() {

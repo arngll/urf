@@ -70,7 +70,7 @@ impl FromIterator<(SocketAddr, TlsState)> for Certificates {
 
 impl Certificates {
     pub fn load(config: &Config) -> Result<Self, CertificateError> {
-        let station = tls::files(config.tls.as_ref(), &config.storage.socket_dir());
+        let station = tls::files(config.tls.as_ref(), &config.storage.sockets);
         let http = config.services.as_ref().and_then(|services| services.http.as_ref());
         let mut certificates = Vec::new();
         for binding in http.into_iter().flat_map(|http| http.tcp.iter()) {

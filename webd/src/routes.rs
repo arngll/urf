@@ -486,10 +486,10 @@ async fn handle_api_mheard(
     Ok(Json(serde_json::json!({ "mheard": all_entries })))
 }
 
-/// Static files from `{data_dir}/HTML`, or the 404 page.
+/// Static files from `HTML` beside the config file, or the 404 page.
 fn static_files(state: &HttpState) -> ServeDir<SetStatus<axum::routing::MethodRouter>> {
-    let html = state.station.config.storage.data_dir.join("HTML");
-    ServeDir::new(html).not_found_service(get(handle_404).with_state(state.clone()))
+    ServeDir::new(state.station.config.storage.html())
+        .not_found_service(get(handle_404).with_state(state.clone()))
 }
 
 async fn handle_404(State(state): State<HttpState>) -> Response {

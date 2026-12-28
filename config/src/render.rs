@@ -180,8 +180,8 @@ fn station_stanza(cfg: &crate::Config) -> KdlNode {
             node("position", [entry(KdlValue::Float(p.lat)), entry(KdlValue::Float(p.lon))])
         }),
     );
-    children.push(value("storage", path(&cfg.storage.sqlite_data_dir)));
-    children.extend(cfg.storage.sockets.as_deref().map(|dir| value("sockets", path(dir))));
+    children.push(value("storage", path(&cfg.storage.dir)));
+    children.push(value("sockets", path(&cfg.storage.sockets)));
     children.push(password_hash(&station.password_hash));
     children.push(duration("max_data_wait", station.max_data_wait));
     children.push(duration("shutdown_grace", station.shutdown_grace));

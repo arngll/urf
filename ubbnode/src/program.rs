@@ -144,7 +144,7 @@ fn log_to(config: &urf_config::Config) -> Option<PathBuf> {
     if config.storage.in_memory() {
         return None;
     }
-    let dir = &config.storage.data_dir;
+    let dir = &config.storage.dir;
     std::fs::create_dir_all(dir).ok()?;
     Some(dir.join("ubbnode.log"))
 }

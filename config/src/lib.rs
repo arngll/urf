@@ -152,18 +152,16 @@ fn document(input: &str) -> Result<KdlDocument, ConfigError> {
 /// A parsed but not yet finalized station configuration.
 ///
 /// Produced by [`parse_kdl_station_config`].  Call [`finalize`](Self::finalize)
-/// with the config file path to inject `config_file_path` and derive
-/// `data_dir`, then get back a `Box<Config>`.
+/// with the config file path to inject `config_file_path`, then get back
+/// a `Box<Config>`.
 pub struct ParsedConfig(Config);
 
 impl ParsedConfig {
-    /// Finalize the config: inject the config file path, derive `data_dir`
-    /// from it, and return an immutable boxed config.
+    /// Finalize the config: inject the config file path, and return an
+    /// immutable boxed config.
     pub(crate) fn finalize(mut self, config_path: &std::path::Path) -> Box<Config> {
         let abs = config_path.canonicalize().unwrap_or_else(|_| config_path.to_path_buf());
-        self.0.storage.config_file_path = Some(abs.clone());
-        let dir = abs.parent().map_or_else(|| ".".into(), std::path::Path::to_path_buf);
-        self.0.storage.data_dir = dir;
+        self.0.storage.config_file_path = Some(abs);
         Box::new(self.0)
     }
 
@@ -612,33 +610,20 @@ pub enum Tls {
 pub struct StorageConfig {
     /// Path to the main config file (set at startup, not from config file).
     pub config_file_path: Option<PathBuf>,
-    /// Base data directory for logs and runtime data.
-    pub data_dir: PathBuf,
-    /// Directory for SQLite database files.
-    pub sqlite_data_dir: PathBuf,
-    pub sockets: Option<PathBuf>,
+    /// Directory for SQLite database files and logs.
+    pub dir: PathBuf,
+    pub sockets: PathBuf,
 }
 
 impl StorageConfig {
     /// Whether the station keeps its databases in memory, which
-    /// `sqlite_data_dir ":memory:"` asks for.
+    /// `storage ":memory:"` asks for.
     pub fn in_memory(&self) -> bool {
-        self.sqlite_data_dir == std::path::Path::new(":memory:")
+        self.dir == std::path::Path::new(":memory:")
     }
 
-    pub fn socket_dir(&self) -> PathBuf {
-        self.sockets.clone().unwrap_or_else(|| self.data_dir.join("sockets"))
-    }
-}
-
-impl Default for StorageConfig {
-    fn default() -> Self {
-        Self {
-            config_file_path: None,
-            data_dir: ".".into(),
-            sqlite_data_dir: "./data".into(),
-            sockets: None,
-        }
+    pub fn html(&self) -> PathBuf {
+        self.config_file_path.clone().unwrap_or_default().with_file_name("HTML")
     }
 }
 
@@ -1045,7 +1030,11 @@ impl Config {
             tnc: None,
             services: None,
             telemetry: urf::telemetry::TelemetryConfig::default(),
-            storage: StorageConfig::default(),
+            storage: StorageConfig {
+                config_file_path: None,
+                dir: "./data".into(),
+                sockets: "/nonexistent/sockets".into(),
+            },
             isp: None,
             ttylink: None,
             userd: UserdConfig::default(),

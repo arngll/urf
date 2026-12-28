@@ -24,8 +24,8 @@ fn configured(config: &Config) -> Option<&Path> {
 pub fn at(config: &Config) -> Result<PathBuf, Error> {
     let path = match configured(config) {
         Some(path) => path.to_owned(),
-        None if config.storage.in_memory() => config.storage.socket_dir().join(NAME),
-        None => config.storage.sqlite_data_dir.join(NAME),
+        None if config.storage.in_memory() => config.storage.sockets.join(NAME),
+        None => config.storage.dir.join(NAME),
     };
     std::path::absolute(&path).map_err(|source| Error::Read { path, source })
 }

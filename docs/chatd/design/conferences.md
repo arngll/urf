@@ -41,8 +41,9 @@ seat.  Two sessions of one address have the same callsign and different
 seats.  Someone who posts from the web without being in the conference is
 here with no seat.
 
-**Events.**  `chatd` binds one ZeroMQ `PUB` socket, an `ipc://` endpoint
-beside the station's configuration file.  Each event is two frames: the
+**Events.**  `chatd` binds one ZeroMQ `PUB` socket, the `ipc://` endpoint
+`conferences.sock` in the directory of the services' sockets
+([supervision](../../stationd/design/supervision.md)).  Each event is two frames: the
 topic, then a `Down` message of the interface.  A participant
 subscribes, with `chatd_client::conference::Subscription`, to its
 conference's prefix (`chat/` or `convers/`) and to its own

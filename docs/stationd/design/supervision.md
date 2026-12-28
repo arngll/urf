@@ -146,17 +146,21 @@ service that ends is not started again, so stationd closes its copy too.
 The requests that were waiting in the socket's queue then fail, and
 later ones are refused at once, because no process will ever answer them.
 
-The sockets are in one directory, named by `station.sockets` in the
-configuration.  Its default is `sockets` beside the configuration file.
-stationd makes the directory for its own user alone, which is what
+The sockets are in one directory, which the configuration has to name
+with `station.sockets`.  There is no default.  The one place that stationd
+could work out for itself is the directory of the configuration file, and
+on an installed station that usually belongs to root while stationd runs
+as another user, who cannot make a socket in it.  stationd makes the
+directory of the sockets for its own user alone, which is what
 keeps other users of the host from calling a service.  The certificate
 that stationd generates for a station with no certificate of its own is
-written there too, before any service starts.  A socket file that an
+written there too, before any service starts, and `chatd` binds the
+socket on which it publishes in the same directory.  A socket file that an
 earlier run left is replaced.  The databases' directory was not used,
 because `station.storage` may be `":memory:"`, which names no directory.
 
-Two configuration files in one directory have the same default, and a
-second stationd that replaced the first's socket files would leave both
+Two configuration files may name the same directory, and a second
+stationd that replaced the first's socket files would leave both
 stations using one set of services.  stationd therefore locks the
 directory before it replaces any file there or starts any program, and
 holds the lock for as long as it runs.  A stationd that finds the

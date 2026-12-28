@@ -86,7 +86,7 @@ struct WebMailState {
     clock: urf::time::Clock,
     node_id: station::Id,
     charset: Charset,
-    data_dir: std::path::PathBuf,
+    html: std::path::PathBuf,
     messages: Option<messagesd_client::message::Handle>,
     traffic: messagesd_client::traffic::Handle,
     profiles: userd_client::profile::Handle,
@@ -112,7 +112,7 @@ pub(crate) fn router(http_state: crate::HttpState) -> Router {
         clock: http_state.clock,
         node_id: http_state.station.my_id,
         charset: http_state.station.config.mail_charset(),
-        data_dir: http_state.station.config.storage.data_dir.clone(),
+        html: http_state.station.config.storage.html(),
         messages,
         traffic: http_state.messagesd.traffic,
         profiles: http_state.users.profiles,
@@ -822,12 +822,12 @@ async fn handle_webscript_js() -> impl IntoResponse {
     (headers, js)
 }
 
-/// Template resource files under `{data_dir}/HTML`, for a session.
+/// Template resource files under `HTML` beside the config file, for a session.
 ///
 /// URL pattern: `/webmail/WMFile/{FormSet}/{DirName}/{filename}`
 fn template_files(state: &WebMailState) -> Router<WebMailState> {
     Router::new()
-        .fallback_service(ServeDir::new(state.data_dir.join("HTML")))
+        .fallback_service(ServeDir::new(&state.html))
         .layer(SetResponseHeaderLayer::if_not_present(
             header::CACHE_CONTROL,
             HeaderValue::from_static("public, max-age=60"),

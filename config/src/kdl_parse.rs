@@ -1251,6 +1251,13 @@ fn storage_of(doc: &KdlDocument, service: &str) -> Result<Option<PathBuf>, Inval
     Ok(kdl_str(stanza, "storage")?.map(Into::into))
 }
 
+fn parse_storage(station: &KdlDocument) -> Result<crate::StorageConfig, ConfigError> {
+    let dir = kdl_str(station, "storage")?.map_or_else(|| "./data".into(), Into::into);
+    let sockets = kdl_str(station, "sockets")?
+        .ok_or_else(|| ConfigError::Missing("station.sockets".to_string()))?;
+    Ok(crate::StorageConfig { config_file_path: None, dir, sockets: sockets.into() })
+}
+
 /// Parse a [`KdlDocument`] into a [`crate::Config`].
 pub(crate) fn parse_station_config(doc: &KdlDocument) -> Result<crate::Config, ConfigError> {
     let Some(station_doc) = kdl_children(doc, "station") else {
@@ -1281,7 +1288,7 @@ pub(crate) fn parse_station_config(doc: &KdlDocument) -> Result<crate::Config, C
         isp: kdl_children(doc, "isp").map(parse_isp_config).transpose()?,
         ttylink: kdl_children(doc, "ttylink").map(parse_ttylink).transpose()?,
         tnc: None,
-        storage: crate::StorageConfig::default(),
+        storage: parse_storage(station_doc)?,
         userd: crate::UserdConfig { storage: storage_of(doc, "userd")? },
         messagesd: crate::MessagesdConfig { storage: storage_of(doc, "messagesd")? },
         programs: kdl_children(doc, "programs")
@@ -1291,10 +1298,6 @@ pub(crate) fn parse_station_config(doc: &KdlDocument) -> Result<crate::Config, C
     };
     cfg.reserve.beside(cfg.netrom.as_ref(), cfg.rose.as_ref())?;
     cfg.lsockemud_beside_the_node()?;
-    if let Some(dir) = kdl_str(station_doc, "storage")? {
-        cfg.storage.sqlite_data_dir = dir.into();
-    }
-    cfg.storage.sockets = kdl_str(station_doc, "sockets")?.map(Into::into);
     // A section that names no address is a configuration error rather
     // than an unattached station: the operator asked for packetd
     // and did not say where it is.

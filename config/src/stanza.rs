@@ -81,7 +81,7 @@ impl crate::Config {
         }
         let mut settings = vec![value("id", self.station.id.to_string())];
         settings.extend(self.node_alias().map(|alias| value("alias", alias.to_string())));
-        settings.push(value("publisher", path(&self.storage.data_dir.join(PUBLISHER))));
+        settings.push(value("publisher", path(&self.storage.sockets.join(PUBLISHER))));
         settings.extend(conferences);
         Some(document(vec![block("chatd", settings)]))
     }
@@ -184,7 +184,7 @@ pub(super) fn addresses(list: &[Address]) -> Vec<KdlNode> {
 
 impl crate::Config {
     pub fn userd_stanza(&self) -> String {
-        let storage = self.userd.storage.as_ref().unwrap_or(&self.storage.sqlite_data_dir);
+        let storage = self.userd.storage.as_ref().unwrap_or(&self.storage.dir);
         let settings =
             vec![value("storage", path(storage)), password_hash(&self.station.password_hash)];
         document(vec![block("userd", settings)])
@@ -193,7 +193,7 @@ impl crate::Config {
 
 impl crate::Config {
     pub fn messagesd_stanza(&self) -> String {
-        let storage = self.messagesd.storage.as_ref().unwrap_or(&self.storage.sqlite_data_dir);
+        let storage = self.messagesd.storage.as_ref().unwrap_or(&self.storage.dir);
         let mut settings =
             vec![bare("id", self.station.id.to_string()), bare("storage", path(storage))];
         settings.extend(self.isp.as_ref().map(|isp| {

@@ -18,6 +18,14 @@ says they are.  The addresses from `192.0.2.1` to `192.0.2.5` in
 `axinetd.kdl` stand for the stations' own and have to be replaced, by an
 address or by a DNS name, which `axinetd` looks up.
 
+The station runs without writing in `/etc/urf`, which can therefore belong
+to root.  The configuration editor of the web interface then cannot save.
+What stationd and its services write is in the two directories that
+`station.kdl` names.  The databases, the SSH host key and the log of the
+sessions, `ubbnode.log`, are in `/var/lib/stationd`, and the sockets are in
+`/run/stationd/sockets`.  systemd makes `/var/lib/stationd` and
+`/run/stationd` for the station's user, as the unit below asks.
+
 Each channel in `timberwolf.kdl` has a `device`, which names the sound
 card of its radio.  ALSA knows a card by an id and by a number, and
 timberwolf accepts either: `hw:CARD=Device,DEV=0` and `hw:CARD=1,DEV=0`

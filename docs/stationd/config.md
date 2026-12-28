@@ -179,8 +179,8 @@ so.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `station.id` | station ID | required | The station ID, at which the node answers and from which it calls. |
-| `station.storage` | path | `"./data"` | Where the SQLite databases and the SSH host key live; `":memory:"` keeps nothing, and the station then has a new host key each time it starts.  `messagesd.storage` can put the messages somewhere else. |
-| `station.sockets` | path | `sockets` beside this file | The directory of the Unix-domain sockets on which the station's services answer.  stationd makes it, open to its own user alone, and makes each service's socket in it when it starts.  Two stationds cannot share one: the second does not start (stationd). |
+| `station.storage` | path | `"./data"` | The directory of the SQLite databases, the SSH host key and `ubbnode.log`, the log of every session's ubbnode, which the web interface's log viewer shows; `":memory:"` keeps nothing, and the station then has a new host key each time it starts and no log of its sessions.  `messagesd.storage` can put the messages somewhere else. |
+| `station.sockets` | path | required | The directory of the Unix-domain sockets on which the station's services answer.  stationd makes it, open to its own user alone, and makes each service's socket in it when it starts.  Two stationds cannot share one: the second does not start (stationd). |
 | `station.ctext` | string | `""` | The connect text sent to a caller (ubbnode). |
 | `station.info` | string | `""` | What the `INFO` command shows (ubbnode). |
 | `station.locator` | string | `""` | The Maidenhead locator, which the web interface reports (webd). |
@@ -643,7 +643,8 @@ passes it each connection to these addresses
 stationd starts `chatd`, the service that has the conferences, if this
 block or `services.convers` is present.  It gives `chatd` both blocks,
 the station's address and the node's alias.  `chatd` publishes what is
-said at `conferences.sock`, a socket beside this file.
+said at `conferences.sock`, a socket in the directory that
+`station.sockets` names.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

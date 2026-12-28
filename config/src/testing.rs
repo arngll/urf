@@ -9,7 +9,7 @@ use urf::station::testing::id;
 /// Mail is disabled by default.
 pub fn config() -> Config {
     let mut sc = Config::new(StationConfig::new(id("N7LEM")));
-    sc.storage.sqlite_data_dir = ":memory:".into();
+    sc.storage.dir = ":memory:".into();
     sc
 }
 
