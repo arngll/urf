@@ -14,7 +14,7 @@ use urf::arngll::testing::ham;
 
 impl Port {
     pub(crate) fn seal(&self, info: &FrameInfo, payload: &[u8]) -> Result<Vec<u8>, NotSent> {
-        self.seal_and_send(info, payload, Vec::from)
+        self.ours(info.clone(), payload)?.send(Vec::from)
     }
 }
 
@@ -90,16 +90,18 @@ fn no_frame_is_sealed_until_the_one_sealed_before_it_has_been_sent() {
     let (sends, sent) = std::sync::mpsc::channel();
     let (port, to_nj7p, sends) = (&port, &to_nj7p, &sends);
     std::thread::scope(|threads| {
-        port.seal_and_send(to_nj7p, b"first", |first| {
-            threads.spawn(move || {
-                port.seal_and_send(to_nj7p, b"second", |second| {
-                    sends.send(counter_of(&second)).unwrap();
-                })
-            });
-            std::thread::sleep(Duration::from_millis(50));
-            sends.send(counter_of(&first)).unwrap();
-        })
-        .unwrap();
+        port.ours(to_nj7p.clone(), b"first")
+            .unwrap()
+            .send(|first| {
+                threads.spawn(move || {
+                    port.ours(to_nj7p.clone(), b"second").unwrap().send(|second| {
+                        sends.send(counter_of(&second)).unwrap();
+                    })
+                });
+                std::thread::sleep(Duration::from_millis(50));
+                sends.send(counter_of(&first)).unwrap();
+            })
+            .unwrap();
     });
     assert_eq!(sent.try_iter().collect::<Vec<u32>>(), [0, 1]);
 }
@@ -316,8 +318,24 @@ fn a_relay_opens_a_frame_with_the_senders_key_and_seals_it_with_the_next_station
     let (info, _) = FrameInfo::parse(&wire).unwrap();
     let payload = heard(&vk3xx, &wire).unwrap();
     let relayed = protocol::arngll::relay::relay(&info, &[ham("VK3XX")]).unwrap();
-    let onward = vk3xx.seal(&relayed, &payload).unwrap();
+    let onward = vk3xx.sent_on(relayed, &payload).unwrap().send(Vec::from).unwrap();
     assert_eq!(heard(&nj7p, &onward), Ok(Cow::Borrowed(&b"via"[..])));
+}
+
+#[test]
+fn a_relay_sends_on_encrypted_what_came_encrypted() {
+    let dir = tempfile::tempdir().unwrap();
+    let vk3xx = started(ArngllSecurity::keyless(dir.path().join("c")).sharing("NJ7P", shared()));
+    let encrypted = Security::authenticated(KeyId::Pair, 7, MicLen::Octets8).encrypting(true);
+    let relayed =
+        FrameInfo::data(ham("NJ7P"), ham("N7LEM"), Some((ham("VK3XX"), Direction::Outbound)))
+            .with_security(Some(encrypted));
+    let onward = vk3xx.sent_on(relayed, b"secret").unwrap().send(Vec::from).unwrap();
+    let (sent, payload) = FrameInfo::parse(&onward).unwrap();
+    assert!(sent.security().unwrap().encrypted());
+    assert_ne!(payload, b"secret");
+    let (_, opened) = security::open(&shared(), &onward).unwrap();
+    assert_eq!(opened, b"secret");
 }
 
 #[test]

@@ -51,12 +51,14 @@ fn two_senders_send_their_frames_in_the_order_of_the_counters() {
         );
         let sent = Arc::new(loom::sync::Mutex::new(Vec::new()));
         let send = |port: &Port, info: &FrameInfo, sent: &loom::sync::Mutex<Vec<u32>>| {
-            port.seal_and_send(info, b"hello", |frame| {
-                let (sealed, _) = FrameInfo::parse(&frame).expect("a frame");
-                let counter = sealed.security().expect("secured").counter();
-                sent.lock().expect("the queue").push(counter);
-            })
-            .expect("sent");
+            port.ours(info.clone(), b"hello")
+                .expect("a key")
+                .send(|frame| {
+                    let (sealed, _) = FrameInfo::parse(&frame).expect("a frame");
+                    let counter = sealed.security().expect("secured").counter();
+                    sent.lock().expect("the queue").push(counter);
+                })
+                .expect("sent");
         };
         let other = {
             let (port, info, sent) = (Arc::clone(&port), info.clone(), Arc::clone(&sent));
