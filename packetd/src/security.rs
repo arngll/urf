@@ -38,6 +38,9 @@ use crate::config::ArngllSecurity;
 /// skips what is left of a block.
 const BLOCK: NonZeroU32 = NonZeroU32::new(1000).unwrap();
 
+const MISSING: &str = "the frame counter's file is missing; change the port's keys if they were \
+                       ever used, and then begin the file with 0";
+
 /// Why a frame was not sent.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum NotSent {
@@ -100,24 +103,13 @@ struct Asked {
 }
 
 impl Port {
-    /// Start from the counter `config`'s file says no frame has used, a
-    /// missing file being none, reserving a block past it in the file
-    /// before any frame is sealed.
+    /// Start from the counter `config`'s file says no frame has used,
+    /// reserving a block past it in the file before any frame is
+    /// sealed.
     pub(crate) fn start(config: ArngllSecurity) -> io::Result<Self> {
         let file = &config.counter_file;
-        let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", file.display()));
-        let stored = match fs::read_to_string(file) {
-            Ok(text) => text.trim().parse().map_err(|e| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("{}: not a frame counter: {e}", file.display()),
-                )
-            })?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
-            Err(e) => return Err(named(e)),
-        };
-        let (own, reservation) = Own::resume(stored, BLOCK);
-        reserve(file, reservation).map_err(named)?;
+        let (own, reservation) = Own::resume(stored_counter(file)?, BLOCK);
+        reserve(file, reservation).map_err(|e| in_file(file, e.kind(), e))?;
         Ok(Self {
             config,
             own: Mutex::new(own),
@@ -290,6 +282,20 @@ fn may_go_unsecured(info: &FrameInfo, payload: &[u8]) -> bool {
 fn is_beacon_request(info: &FrameInfo, payload: &[u8]) -> bool {
     info.frame_type() == FrameType::MacCommand
         && matches!(MacCommand::parse(payload), Ok(MacCommand::BeaconRequest { .. }))
+}
+
+pub(crate) fn stored_counter(file: &Path) -> io::Result<u32> {
+    let text = fs::read_to_string(file).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => in_file(file, e.kind(), MISSING),
+        kind => in_file(file, kind, e),
+    })?;
+    text.trim()
+        .parse()
+        .map_err(|e| in_file(file, io::ErrorKind::InvalidData, format!("not a frame counter: {e}")))
+}
+
+fn in_file(file: &Path, kind: io::ErrorKind, why: impl std::fmt::Display) -> io::Error {
+    io::Error::new(kind, format!("{}: {why}", file.display()))
 }
 
 /// Store `reservation` in `file`, whole or not at all, before this

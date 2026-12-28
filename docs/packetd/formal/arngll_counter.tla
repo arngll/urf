@@ -180,7 +180,8 @@ Restart ==
     /\ UNCHANGED <<key, sent, startsOver, heard>>
 
 \* The counter goes back to zero, as the specification allows with a new key.
-\* A counter file that is missing is taken for zero too.
+\* packetd does not start without a counter file, so its counter goes back only
+\* when the operator begins the file again.
 StartOver ==
     /\ startsOver < MaxStartsOver
     /\ startsOver' = startsOver + 1

@@ -3865,7 +3865,7 @@ port "vhf" {
         netid 4919
         security {           // when the port's frames are secured
             mic 8            // octets of MIC: 4, 8, 12 or 16
-            counter-file "/var/lib/packetd/vhf.counter"
+            counter-file "/var/lib/packetd/vhf.counter"   // begun by hand with 0
             key peer="VK2DOT" "000102030405060708090a0b0c0d0e0f"
             key index=1 "ffeeddccbbaa99887766554433221100"
             send-index 1     // seals what no pair key covers
@@ -6919,7 +6919,8 @@ on; on a shared channel the station a frame is for hears it both ways.
 `security` block seals every ARNGLL frame it sends and hears only what
 opens: the keys are given by the peer they are shared with or by
 index, with `mic` octets of MIC and the port's own frame counter
-reserved ahead in `counter-file`; `send-index` names the index key a
+reserved ahead in `counter-file`, which the operator begins with `0` for
+new keys and without which the port does not start; `send-index` names the index key a
 frame to a station with no pair key is sealed with, and without it
 such a frame is not sent.  `security::Port` on the `Mac` holds them,
 and every frame the port sends goes through `Mac::arngll_frame` and

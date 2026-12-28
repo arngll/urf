@@ -167,6 +167,16 @@ fn configured(path: &std::path::Path) -> anyhow::Result<config::Config> {
     Ok(config::Config::parse(&std::fs::read_to_string(path)?)?)
 }
 
+fn counters_kept(config: &config::Config) -> anyhow::Result<()> {
+    for (name, port) in &config.ports {
+        if let Some(security) = &port.arngll.security {
+            security::stored_counter(&security.counter_file)
+                .map_err(|e| anyhow::anyhow!("port {name}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
 fn meters(enabled: bool) -> anyhow::Result<Option<opentelemetry_sdk::metrics::SdkMeterProvider>> {
     enabled
         .then(|| {
@@ -200,6 +210,7 @@ fn main() -> anyhow::Result<()> {
     // Load and parse configuration.
     let config = configured(&args.config)?;
     if args.check {
+        counters_kept(&config)?;
         println!("{}", config.summary().join("\n"));
         return Ok(());
     }

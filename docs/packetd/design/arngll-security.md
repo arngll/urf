@@ -134,8 +134,8 @@ says, but it never sets the expected counter back.  If it did, replaying
 one request would open the way to replaying every frame after it.
 
 What does set a peer's counter is a beacon that echoes a nonce we sent.
-When a peer's frame is refused as a replay, because the peer lost its
-counter file or its key was set again, packetd asks it for a beacon and
+When a peer's frame is refused as a replay, because the peer's key was
+changed and its counter begun again, packetd asks it for a beacon and
 includes a nonce.  The station asked is the one that sent the frame on
 this hop, which is the relay when a relay sent it on, because that is
 the station whose key and counter the frame was checked against.  A
@@ -186,7 +186,18 @@ next hop.  It acknowledges the frame only after that, because its
 acknowledgment says that the frame is going on.
 
 The counter file holds the first counter that no frame has used, as
-decimal text.  A port reads it on start, reserves a block of a thousand
+decimal text.  The operator begins it with `0` when the port is given keys
+that nothing has been sealed with, and packetd never begins one.  A port
+whose file is missing does not start, and `--check` refuses the
+configuration and says the same.  packetd cannot tell a file that was lost
+from one that never was, because anything it kept to tell them apart could be
+lost in the same way.  Starting from zero would be right for new keys, but
+with keys already used it would repeat counters, and with them the OCB
+nonces.  An operator who has lost the file therefore changes the keys, as the
+specification requires before a counter may go back to zero, and then begins
+the file again.
+
+A port reads the file on start, reserves a block of a thousand
 past it, and stores the reservation before it seals anything.  When the
 last counter of a block has been used, it reserves the next block and
 stores that reservation before it seals another frame.  If a

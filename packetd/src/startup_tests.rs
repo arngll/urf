@@ -131,10 +131,7 @@ fn the_configuration_does_not_check_while_a_ports_counter_file_is_missing_or_hol
     std::fs::write(&file, "none\n").unwrap();
     assert_eq!(
         refusal(),
-        format!(
-            "port vhf: {}: not a frame counter: invalid digit found in string",
-            file.display()
-        )
+        format!("port vhf: {}: not a frame counter: invalid digit found in string", file.display())
     );
     std::fs::write(&file, "0\n").unwrap();
     assert!(crate::counters_kept(&config).is_ok());
