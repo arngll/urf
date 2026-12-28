@@ -1816,7 +1816,8 @@ gives its PID, so what is text is dropped, and the circuit is told it is
 lost, while a NET/ROM or ROSE packet goes on being put together
 (`LinkThread::cut_text_short`).  A batch of which too little has arrived
 to inflate one octet is taken for text, the only thing that LinBPQ and
-packetd compress.
+packetd compress.  The PID of what was being put together also says whose
+the loss is ("The users of a link", below).
 
 **Why peek-ahead is unsound:**
 
@@ -4899,8 +4900,11 @@ would drop what the far end had on its way without a word to the user, and
 to ask the link to start over after the call was reset would lose more of
 what the user sent, behind the one reset that the far end was told of.  So
 the link thread that finds the gap starts the link over there and then,
-before anything from behind the gap is read, and says so once, as it does
-after an FRMR; the splice sees a link that started over and nothing else.
+before the user reads anything from behind the gap, and says so once, as it
+does after an FRMR; the splice sees a link that started over and nothing
+else.  What the receive window still holds for others on the link was
+acknowledged, and they are given it, as at any restart.  A unit that
+somebody else on the link lost does not start it over.
 The start is an event of its own, after the frame that showed the gap has
 been handled (`LinkThread::drain_to_session`).  The switch marks a user's
 end of a link for this (`Carries::RoseUser`); any other client is told of
@@ -7834,6 +7838,16 @@ in one function for all of them:
   function decides this for the queue and for what the user is told, so the
   two cannot disagree.  A circuit that asked for the reset has it counted
   but not told.
+- **It loses what the peer sent.**  Segments, or a compressed batch, that do
+  not make a whole are lost to the user that would have read the whole, the
+  one that takes the PID they were under, and nobody else is told
+  (`LinkThread::tell_of`, urf-knn.68.536).  This is the same whatever cut
+  them off: another frame, a restart, the user leaving, or the end of the
+  link.  Where the PID is not known, as for a segment whose first segment
+  never came, the loss is the text circuit's.  A text circuit whose link is
+  starting over because it asked, or because of the loss itself, is not told
+  of the loss as well.  The network layers are not told.  They number their
+  own packets and find the gap from that.
 - **It leaves.**  A user that asks to leave, or drops its end, writes
   nothing more.  Once all it wrote is acknowledged it is closed, if others
   stay, and otherwise the link is disconnected and it is closed with the
@@ -7841,7 +7855,10 @@ in one function for all of them:
   as a timeout.  A client that aborts its circuit is closed at once.  That
   says nothing of the link, so others on it notice nothing, and with nobody
   left the link is disconnected.  Whatever closes a user, what it had
-  waiting leaves the queue with it.
+  waiting leaves the queue with it.  Segments that were arriving for a
+  circuit under a PID go on being put together after it has been told of
+  them, because the rest of them would otherwise be taken for a loss of the
+  text circuit's.
 - **A network layer gives the link up.**  To close is to leave the link.
   To abort, for a network layer, is to say that the link no longer works:
   the neighbor answers no RTT message, or does not take what it is sent.

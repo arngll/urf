@@ -41,6 +41,14 @@ const SHUTDOWN_CHECK: Duration = Duration::from_secs(1);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Number(u64);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum StartingOver {
+    #[default]
+    No,
+    Asked,
+    AtAGap,
+}
+
 struct User {
     number: Number,
     end: session::Attachment,
@@ -48,7 +56,7 @@ struct User {
     taken: u64,
     acknowledged: u64,
     resets: u64,
-    asked_for_reset: bool,
+    starting_over: StartingOver,
     paclen: Option<NonZeroU16>,
     polls_without_progress: u8,
     leaving: bool,
@@ -68,7 +76,7 @@ impl User {
             taken: 0,
             acknowledged: 0,
             resets: 0,
-            asked_for_reset: false,
+            starting_over: StartingOver::No,
             paclen,
             polls_without_progress: 0,
             leaving: false,
@@ -83,7 +91,7 @@ impl User {
     fn returns_by(&mut self, end: session::Attachment) {
         std::mem::replace(&mut self.end, end).send_closed(session::Closed::Local);
         self.told_up = false;
-        self.asked_for_reset = false;
+        self.starting_over = StartingOver::No;
         self.leaving = false;
         self.polls_without_progress = 0;
         self.unread.clear();
@@ -100,12 +108,16 @@ impl User {
     }
 
     fn start_over(&mut self, why: session::Reset) {
+        let starting_over = std::mem::take(&mut self.starting_over);
         if !self.told_up {
             return;
         }
         self.resets += 1;
-        if !std::mem::take(&mut self.asked_for_reset) {
-            self.unread.push_back(session::Received::Reset(why));
+        match starting_over {
+            StartingOver::Asked => {}
+            StartingOver::No | StartingOver::AtAGap => {
+                self.unread.push_back(session::Received::Reset(why));
+            }
         }
     }
 
@@ -265,10 +277,9 @@ impl Writer {
     }
 }
 
-enum Took {
-    Frame,
-    Nothing,
-    GapToStartOverAt,
+struct Lost {
+    pid: Option<Pid>,
+    why: session::Loss,
 }
 
 struct Written {
@@ -424,10 +435,6 @@ fn rejects(control: ControlField) -> bool {
         return false;
     };
     matches!(kind, SupervisoryKind::Rej | SupervisoryKind::Srej)
-}
-
-fn carries_text(pid: Pid) -> bool {
-    matches!(pid, Pid::NoLayer3 | Pid::CompressedMore | Pid::CompressedFinal)
 }
 
 /// What the session is told of a compressed batch that could not be
@@ -1125,7 +1132,7 @@ impl LinkThread {
             return Err(ResetRefused::NotReady);
         }
         let user = self.users.get_mut(&by).filter(|user| user.told_up && !user.leaving);
-        user.ok_or(ResetRefused::NotReady)?.asked_for_reset = true;
+        user.ok_or(ResetRefused::NotReady)?.starting_over = StartingOver::Asked;
         if self.is_up() {
             self.start_over();
         }
@@ -1138,8 +1145,7 @@ impl LinkThread {
 
     fn start_over(&mut self) {
         self.handle_event(Event::ConnectRequest);
-        self.segments.reset();
-        self.compression.reset();
+        self.cut_short();
     }
 
     fn tune(&mut self, tuning: session::Tuning<Setting>, by: Writer) {
@@ -1512,6 +1518,8 @@ impl LinkThread {
         if by == Writer::Text {
             self.take_the_window();
             self.cut_text_short();
+        } else {
+            self.leaves_a_unit_under_way(by);
         }
         if let Some(user) = self.users.remove(&by) {
             self.queued.drop_from(user.number);
@@ -1592,11 +1600,9 @@ impl LinkThread {
     /// window, and the peer hears RNR; nothing is lost.  A PID nobody
     /// consumes is dropped and counted.
     fn drain_to_session(&mut self) {
-        while self.flush_pending() {
-            match self.take_one() {
-                Took::Frame => {}
-                Took::Nothing => return,
-                Took::GapToStartOverAt => return self.start_over_at_a_gap(),
+        while self.flush_pending() && self.take_one() {
+            if self.text_is_at_a_gap() {
+                return self.start_over_at_a_gap();
             }
         }
     }
@@ -1606,7 +1612,6 @@ impl LinkThread {
             port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             "a unit of a ROSE user's was lost; the link starts over"
         );
-        while self.link.take_rx_data(&self.ctx).is_some() {}
         self.start_over();
     }
 
@@ -1681,11 +1686,11 @@ impl LinkThread {
     /// Take the next frame out of the receive window and hand it to
     /// whoever consumes its PID.  Nothing when the window is empty or
     /// its head must wait for room.
-    fn take_one(&mut self) -> Took {
+    fn take_one(&mut self) -> bool {
         let Some(head) =
             self.link.connected().and_then(protocol::ax25::state::Connected::next_rx_pid)
         else {
-            return Took::Nothing;
+            return false;
         };
         // Text is taken only when the session has room for it.
         // On a link the router uses, text nobody serves is taken
@@ -1696,37 +1701,49 @@ impl LinkThread {
             Some(Writer::Client(_)) | None => true,
         };
         if !has_room {
-            return Took::Nothing;
+            return false;
         }
         // In recovery too: that is about the peer answering our
         // poll, and what it sent before is delivered as the model
         // has it (SessionConsumes in TimerRecovery).
         let Some((pid, data, effects)) = self.link.take_rx_data(&self.ctx) else {
-            return Took::Nothing;
+            return false;
         };
         // The drain may have cleared the busy condition, in which
         // case these effects hold the RR that says so.
         self.process_effects(effects);
         let mut lost = Vec::new();
         let read = self.readable(pid, data, &mut lost);
-        if !lost.is_empty() && self.starts_over_at_a_gap() {
-            return Took::GapToStartOverAt;
-        }
-        lost.into_iter().for_each(|loss| self.text_is_lost(loss));
+        self.start_over_or_tell_of(lost);
         let Some((pid, data)) = read else {
-            return Took::Frame;
+            return true;
         };
         if let Some(Writer::Client(_)) | None = self.taker(pid) {
             self.heard_for_a_peer();
             self.ring_if_new(pid);
         }
-        if self.deliver(pid, data) { Took::Frame } else { Took::Nothing }
+        self.deliver(pid, data)
     }
 
-    fn starts_over_at_a_gap(&self) -> bool {
-        self.users
-            .get(&Writer::Text)
-            .is_some_and(|text| text.end.carries().resets_at_a_gap() && !text.asked_to_leave())
+    fn start_over_or_tell_of(&mut self, lost: Vec<Lost>) {
+        if lost.iter().any(|lost| self.starts_over_at(lost))
+            && let Some(text) = self.users.get_mut(&Writer::Text)
+        {
+            text.starting_over = StartingOver::AtAGap;
+        }
+        lost.into_iter().for_each(|lost| self.tell_of(lost));
+    }
+
+    fn starts_over_at(&self, lost: &Lost) -> bool {
+        let text = self.users.get(&Writer::Text);
+        self.taker_of(lost.pid) == Some(Writer::Text)
+            && text
+                .is_some_and(|text| text.end.carries().resets_at_a_gap() && !text.asked_to_leave())
+    }
+
+    fn text_is_at_a_gap(&self) -> bool {
+        let text = self.users.get(&Writer::Text);
+        text.is_some_and(|text| text.starting_over == StartingOver::AtAGap)
     }
 
     fn deliver(&mut self, pid: Pid, data: Bytes) -> bool {
@@ -1819,6 +1836,9 @@ impl LinkThread {
     /// What waits for room already goes first, so this waits behind it.
     /// False when the session has no room and the text waits.
     fn deliver_text(&mut self, received: session::Received) -> bool {
+        if self.text_is_at_a_gap() {
+            return true;
+        }
         if !self.has(Writer::Text) && !self.offer_connection(true) {
             self.nobody_reads(&received);
             return true;
@@ -1837,12 +1857,7 @@ impl LinkThread {
     /// not fit what came before is discarded and its loss is added to
     /// `lost`; the frame that cut a unit off is then read as it
     /// would have been (AX.25 2.2 C6.3.2).
-    fn readable(
-        &mut self,
-        pid: Pid,
-        data: Bytes,
-        lost: &mut Vec<session::Loss>,
-    ) -> Option<(Pid, Bytes)> {
+    fn readable(&mut self, pid: Pid, data: Bytes, lost: &mut Vec<Lost>) -> Option<(Pid, Bytes)> {
         let (pid, data) = self.reassembled_where_segmenting(pid, data, lost)?;
         self.decompressed(pid, data, lost)
     }
@@ -1851,7 +1866,7 @@ impl LinkThread {
         &mut self,
         pid: Pid,
         data: Bytes,
-        lost: &mut Vec<session::Loss>,
+        lost: &mut Vec<Lost>,
     ) -> Option<(Pid, Bytes)> {
         if !self.reassembles {
             if pid == Pid::SegmentationFragment && self.taker(pid) != Some(Writer::Text) {
@@ -1869,12 +1884,8 @@ impl LinkThread {
 
     /// A frame with its segments put back together, or `None` while
     /// a unit is being put together or when the frame was lost.
-    fn reassembled(
-        &mut self,
-        pid: Pid,
-        data: Bytes,
-        lost: &mut Vec<session::Loss>,
-    ) -> Option<(Pid, Bytes)> {
+    fn reassembled(&mut self, pid: Pid, data: Bytes, lost: &mut Vec<Lost>) -> Option<(Pid, Bytes)> {
+        let under_way = self.segments.pid_under_way();
         match self.segments.reassemble_inbound(pid, data) {
             ReassembleResult::Data(pid, data) | ReassembleResult::Reassembled(pid, data) => {
                 Some((pid, data))
@@ -1882,12 +1893,12 @@ impl LinkThread {
             ReassembleResult::Accumulating => None,
             ReassembleResult::Error(e) => {
                 self.warn_of_a_loss(&e);
-                lost.push(session::Loss::Reassembly);
+                lost.push(Lost { pid: under_way, why: session::Loss::Reassembly });
                 None
             }
             ReassembleResult::Abandoned { lost: error, then } => {
                 self.warn_of_a_loss(&error);
-                lost.push(session::Loss::Reassembly);
+                lost.push(Lost { pid: under_way, why: session::Loss::Reassembly });
                 then
             }
         }
@@ -1899,20 +1910,21 @@ impl LinkThread {
         &mut self,
         pid: Pid,
         data: Bytes,
-        lost: &mut Vec<session::Loss>,
+        lost: &mut Vec<Lost>,
     ) -> Option<(Pid, Bytes)> {
+        let under_way = self.compression.pid_under_way();
         match self.compression.decompress_inbound(pid, data) {
             DecompressResult::Data(data) => Some((pid, data)),
             DecompressResult::Decompressed(pid, data) => Some((pid, data)),
             DecompressResult::Accumulating => None,
             DecompressResult::Error(e) => {
                 self.warn_of_a_loss(&e);
-                lost.push(loss_of(&e));
+                lost.push(Lost { pid: under_way, why: loss_of(&e) });
                 None
             }
             DecompressResult::Abandoned { lost: error, then } => {
                 self.warn_of_a_loss(&error);
-                lost.push(loss_of(&error));
+                lost.push(Lost { pid: under_way, why: loss_of(&error) });
                 Some((pid, then))
             }
         }
@@ -1935,7 +1947,7 @@ impl LinkThread {
     fn deliver_last(&mut self, pid: Pid, data: Bytes) {
         let mut lost = Vec::new();
         let read = self.readable(pid, data, &mut lost);
-        lost.into_iter().for_each(|loss| self.text_is_lost(loss));
+        lost.into_iter().for_each(|lost| self.tell_of(lost));
         let Some((pid, data)) = read else {
             return;
         };
@@ -1948,35 +1960,50 @@ impl LinkThread {
     }
 
     fn cut_text_short(&mut self) {
-        let is_the_sessions = |pid| carries_text(pid) || self.taker(pid) == Some(Writer::Text);
-        let segments = self.segments.pid_under_way().is_some_and(is_the_sessions);
-        let batch = self.compression.pid_under_way().is_none_or(is_the_sessions);
-        if segments {
+        if self.taker_of(self.segments.pid_under_way()) == Some(Writer::Text) {
             self.cut_segments_short();
         }
-        if batch {
+        if self.taker_of(self.compression.pid_under_way()) == Some(Writer::Text) {
             self.cut_batch_short();
         }
     }
 
     fn cut_segments_short(&mut self) {
+        let under_way = self.segments.pid_under_way();
         if self.segments.is_accumulating() {
             self.segments.reset();
-            self.text_is_lost(session::Loss::Reassembly);
+            self.tell_of(Lost { pid: under_way, why: session::Loss::Reassembly });
         }
     }
 
     fn cut_batch_short(&mut self) {
+        let under_way = self.compression.pid_under_way();
         if self.compression.is_accumulating() {
             self.compression.reset();
-            self.text_is_lost(session::Loss::Interleaved);
+            self.tell_of(Lost { pid: under_way, why: session::Loss::Interleaved });
         }
     }
 
-    /// Tell the session that what the peer sent was lost, and why.
-    fn text_is_lost(&mut self, loss: session::Loss) {
-        if let Some(text) = self.users.get_mut(&Writer::Text) {
-            text.unread.push_back(session::Received::Lost(loss));
+    fn leaves_a_unit_under_way(&mut self, by: Writer) {
+        let under_way = self.segments.pid_under_way();
+        if under_way.is_some() && self.taker_of(under_way) == Some(by) {
+            self.tell_of(Lost { pid: under_way, why: session::Loss::Reassembly });
+        }
+    }
+
+    fn taker_of(&self, under_way: Option<Pid>) -> Option<Writer> {
+        match under_way {
+            None | Some(Pid::CompressedMore | Pid::CompressedFinal) => Some(Writer::Text),
+            Some(pid) => self.taker(pid),
+        }
+    }
+
+    fn tell_of(&mut self, lost: Lost) {
+        let client = self.taker_of(lost.pid).filter(|by| by.is_client());
+        if let Some(user) = client.and_then(|by| self.users.get_mut(&by))
+            && user.starting_over == StartingOver::No
+        {
+            user.unread.push_back(session::Received::Lost(lost.why));
         }
     }
 

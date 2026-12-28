@@ -145,6 +145,9 @@ impl CompressSession {
     }
 
     pub fn pid_under_way(&self) -> Option<Pid> {
+        if self.buf.is_empty() {
+            return None;
+        }
         let mut first = Vec::with_capacity(1);
         Decompress::new(true).decompress_vec(&self.buf, &mut first, FlushDecompress::None).ok()?;
         first.first().copied().map(Pid::from)
