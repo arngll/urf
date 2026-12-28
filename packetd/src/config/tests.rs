@@ -34,6 +34,9 @@ impl ArngllSecurity {
     /// Security with its counter in `counter_file`, an 8-octet MIC and
     /// no keys (for tests).
     pub(crate) fn keyless(counter_file: std::path::PathBuf) -> Self {
+        if !counter_file.exists() {
+            std::fs::write(&counter_file, "0\n").unwrap();
+        }
         Self {
             mic: protocol::arngll::MicLen::Octets8,
             counter_file,

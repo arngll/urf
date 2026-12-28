@@ -231,7 +231,7 @@ fn a_beacon_request_below_its_senders_counter_is_heard_and_teaches_nothing() {
     }
     drop(n7lem);
 
-    // N7LEM's counter goes back, as when its file is lost.
+    // N7LEM's counter goes back, as when its file is begun again.
     fs::remove_file(&file).unwrap();
     let n7lem = started(n7lem_security());
     let stale = n7lem.seal(&to_nj7p, b"stale").unwrap();
@@ -316,6 +316,31 @@ fn a_used_up_counter_seals_nothing_and_a_file_that_is_no_counter_starts_nothing(
 }
 
 #[test]
+fn a_port_whose_counter_file_is_missing_does_not_start_and_begins_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("vhf.counter");
+    let security = ArngllSecurity::keyless(file.clone()).sharing("NJ7P", shared());
+    fs::remove_file(&file).unwrap();
+
+    let refused = Port::start(security.clone()).err().unwrap();
+    assert_eq!(refused.kind(), io::ErrorKind::NotFound);
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "{}: the frame counter's file is missing; change the port's keys if they were ever \
+             used, and then begin the file with 0",
+            file.display()
+        )
+    );
+    assert!(!file.exists());
+
+    fs::write(&file, "0\n").unwrap();
+    let port = started(security);
+    assert_eq!(counter_file(&file), "1000\n");
+    assert_eq!(counter_of(&port.seal(&data("NJ7P", "N7LEM"), b"one").unwrap()), 0);
+}
+
+#[test]
 fn a_nonce_cannot_be_guessed_from_a_stations_state() {
     // Two stations starting from the same counter file are in
     // the same state.  If the nonce came from that state, an
@@ -356,7 +381,7 @@ fn a_beacon_echoing_the_nonce_we_asked_with_says_where_a_peer_is_now() {
     assert!(heard(&nj7p, &n7lem.seal(&to_nj7p, b"early").unwrap()).is_ok());
     drop(n7lem);
 
-    // N7LEM's counter goes back, as when its file is lost.
+    // N7LEM's counter goes back, as when its file is begun again.
     fs::remove_file(&file).unwrap();
     let n7lem = started(n7lem_security());
     let stale = n7lem.seal(&to_nj7p, b"stale").unwrap();

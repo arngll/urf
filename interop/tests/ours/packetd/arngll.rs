@@ -149,6 +149,7 @@ fn a_secured_arngll_message_crosses_between_two_packetd_sharing_a_key_and_an_uns
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);
     let sharing = |peer: &str, counter: &str| {
+        std::fs::write(dir.join(counter), "0\n").unwrap();
         format!(
             r#"security {{
             counter-file "{}"

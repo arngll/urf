@@ -105,3 +105,38 @@ fn a_port_that_does_not_digipeat_sends_nothing_for_a_users_request_with_user_acc
     assert_eq!(users.try_recv().err(), Some(TryRecvError::Disconnected));
     assert!(commands.try_recv().is_err(), "no link");
 }
+
+#[test]
+fn the_configuration_does_not_check_while_a_ports_counter_file_is_missing_or_holds_no_counter() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("vhf.counter");
+    let secured = CONFIG.replace(
+        "framing \"HDLC\"",
+        &format!(
+            "framing \"HDLC\"\n    arngll {{\n        security {{\n            counter-file {:?}\n        }}\n    }}",
+            file.display().to_string()
+        ),
+    );
+    let config = config::Config::parse(&secured).expect("a configuration");
+    let refusal = || crate::counters_kept(&config).unwrap_err().to_string();
+
+    assert_eq!(
+        refusal(),
+        format!(
+            "port vhf: {}: the frame counter's file is missing; change the port's keys if they \
+             were ever used, and then begin the file with 0",
+            file.display()
+        )
+    );
+    std::fs::write(&file, "none\n").unwrap();
+    assert_eq!(
+        refusal(),
+        format!(
+            "port vhf: {}: not a frame counter: invalid digit found in string",
+            file.display()
+        )
+    );
+    std::fs::write(&file, "0\n").unwrap();
+    assert!(crate::counters_kept(&config).is_ok());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "0\n", "checking reserves nothing");
+}
