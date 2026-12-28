@@ -2057,21 +2057,51 @@ fn what_was_written_before_a_call_moved_to_an_alternative_is_cut_for_the_new_nei
     );
 }
 
+fn sent_on_acknowledging(call: &mut Call, nr: u8) -> Vec<(Bytes, bool, bool)> {
+    data_sent(&call.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(nr) } }))
+}
+
 #[test]
-fn a_message_partly_sent_is_cut_at_the_paclen_in_force_when_the_rest_of_it_goes() {
-    let params = Params {
+fn what_is_written_before_paclen_changes_goes_at_the_old_paclen_and_the_rest_at_the_new() {
+    let piece = |data: &'static [u8], more| (Bytes::from_static(data), false, more);
+    for (new, queued, after) in
+        [(2, 4, vec![piece(b"ab", true), piece(b"cd", false)]), (6, 3, vec![piece(b"abcd", false)])]
+    {
+        let start = Params {
+            window: Window::new(1).unwrap(),
+            paclen: NonZeroUsize::new(3).unwrap(),
+            ..Params::default()
+        };
+        let (mut a, _b) = connected_with(start);
+        let first = a.send(Bytes::from_static(b"01234567"), false);
+        assert_eq!(data_sent(&first), vec![piece(b"012", true)]);
+        let _ = a.retune(Params { paclen: NonZeroUsize::new(new).unwrap(), ..start });
+        let _ = a.send(Bytes::from_static(b"abcd"), false);
+        assert_eq!(a.queued(), queued, "a paclen of {new}");
+        let gone: Vec<_> = (1..=4).flat_map(|nr| sent_on_acknowledging(&mut a, nr)).collect();
+        let expected = [vec![piece(b"345", true), piece(b"67", false)], after].concat();
+        assert_eq!(gone, expected, "a paclen of {new}");
+    }
+}
+
+#[test]
+fn what_waits_is_cut_to_what_the_link_carries_and_no_longer_than_the_paclen_it_was_written_under() {
+    let octets = |n| NonZeroUsize::new(n).unwrap();
+    let piece = |data: &'static [u8], more| (Bytes::from_static(data), false, more);
+    let start = Params {
         window: Window::new(1).unwrap(),
-        paclen: NonZeroUsize::new(4).unwrap(),
+        paclen: octets(6),
+        link_carries: octets(4),
         ..Params::default()
     };
-    let (mut a, _b) = connected_with(params);
-    let sent = a.send(Bytes::from_static(b"CQ DE N7LEM"), false);
-    assert_eq!(sent.transmit, vec![data_of_bytes(0, true, b"CQ D")]);
-    let _ = a.retune(Params { paclen: NonZeroUsize::new(5).unwrap(), ..params });
-    let next = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } });
-    assert_eq!(next.transmit, vec![data_of_bytes(1, true, b"E N7L")]);
-    let last = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(2) } });
-    assert_eq!(last.transmit, vec![data_of_bytes(2, false, b"EM")]);
+    let (mut a, _b) = connected_with(start);
+    let first = a.send(Bytes::from_static(b"0123456789abcd"), false);
+    assert_eq!(data_sent(&first), vec![piece(b"0123", true)]);
+    let _ = a.retune(Params { paclen: octets(3), link_carries: octets(3), ..start });
+    assert_eq!(sent_on_acknowledging(&mut a, 1), vec![piece(b"456", true)]);
+    let _ = a.retune(Params { paclen: octets(3), link_carries: octets(1000), ..start });
+    assert_eq!(sent_on_acknowledging(&mut a, 2), vec![piece(b"789abc", true)]);
+    assert_eq!(sent_on_acknowledging(&mut a, 3), vec![piece(b"d", false)]);
 }
 
 #[test]

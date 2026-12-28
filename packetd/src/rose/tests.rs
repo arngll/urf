@@ -4392,6 +4392,29 @@ fn what_waits_for_the_window_is_cut_for_what_the_link_carries_when_it_goes() {
 }
 
 #[test]
+fn what_a_client_wrote_before_it_shortened_paclen_goes_at_the_old_paclen_and_the_rest_at_the_new() {
+    let (mut rose, r, _reader) = call_accepted_through_n0r_with(NeighborOptions::default());
+    for _ in 0..7 {
+        writes(&mut rose, &r, counted(1));
+    }
+    let _ = r.heard();
+    let (before, after) = (counted(400), counted(150));
+    writes(&mut rose, &r, before.clone());
+    let shortened = crate::session::Ask::Set(paclen(100));
+    assert_eq!(tune_call_on_channel_1(&mut rose, &r, shortened), paclen(100));
+    writes(&mut rose, &r, after.clone());
+    let nr = urf_protocol::seq::Seq::new(7, urf_protocol::seq::Mod8).expect("a number");
+    r.sends(&mut rose, &on(lci(1), PacketBody::Rr { nr }));
+    let pieces = vec![
+        on(lci(1), data_of(7, true, before.slice(..253))),
+        on(lci(1), data_of(0, false, before.slice(253..))),
+        on(lci(1), data_of(1, true, after.slice(..100))),
+        on(lci(1), data_of(2, false, after.slice(100..))),
+    ];
+    assert_eq!(r.heard(), pieces);
+}
+
+#[test]
 fn a_call_through_a_neighbor_with_message_per_packet_sends_each_message_as_one_data_packet() {
     let (mut rose, _l, r) = switching_through_n0r_with(segmenting_with_message_per_packet());
     let (mut reader, _writer) = place_call(&mut rose);
