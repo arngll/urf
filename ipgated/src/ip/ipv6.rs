@@ -161,20 +161,33 @@ pub(crate) fn upper_checksum(src: Ipv6Addr, dst: Ipv6Addr, protocol: u8, upper: 
 
 const UNREACHABLE: u8 = 1;
 const ADDRESS: u8 = 3;
+const TOO_BIG: u8 = 2;
 const INFORMATIONAL: u8 = 128;
 const REDIRECT: u8 = 137;
-const MINIMUM_MTU: usize = 1280;
+pub(crate) const MINIMUM_MTU: usize = 1280;
 const ICMP_HEADER: usize = 8;
 const HOP_LIMIT: u8 = 64;
 
 pub(crate) fn address_unreachable(from: Ipv6Addr, packet: &[u8]) -> Option<Vec<u8>> {
+    error(from, packet, [UNREACHABLE, ADDRESS], 0)
+}
+
+pub(crate) fn packet_too_big(from: Ipv6Addr, packet: &[u8], largest: usize) -> Option<Vec<u8>> {
+    if largest < MINIMUM_MTU {
+        return None;
+    }
+    let mtu = u32::try_from(largest).unwrap_or(u32::MAX);
+    error(from, packet, [TOO_BIG, 0], mtu)
+}
+
+fn error(from: Ipv6Addr, packet: &[u8], [kind, code]: [u8; 2], mtu: u32) -> Option<Vec<u8>> {
     let invoking = parse(packet).ok()?;
     if !answerable(&invoking) {
         return None;
     }
     let whole = HEADER + usize::from(u16::from_be_bytes([packet[4], packet[5]]));
     let quoted = &packet[..whole.min(MINIMUM_MTU - HEADER - ICMP_HEADER)];
-    let mut icmp = [&[UNREACHABLE, ADDRESS, 0, 0, 0, 0, 0, 0][..], quoted].concat();
+    let mut icmp = [&[kind, code, 0, 0][..], &mtu.to_be_bytes(), quoted].concat();
     let sum = upper_checksum(from, invoking.src, ICMPV6, &icmp).to_be_bytes();
     icmp[2..4].copy_from_slice(&sum);
     Some(write(from, invoking.src, HOP_LIMIT, ICMPV6, &icmp))

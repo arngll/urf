@@ -50,16 +50,32 @@ impl Rose {
         for action in actions {
             match action {
                 circuits::Action::Connect(to) => self.side.connect(to),
-                circuits::Action::Send { to, packet } => match self.side.write(to, packet) {
-                    Ok(()) => {}
-                    Err(Refused::TooLong) => shell.count(Why::TooLong),
-                    Err(Refused::Unsent) => shell.count(Why::Unsent),
-                },
+                circuits::Action::Send { to, via, packet } => {
+                    self.write(shell, to, via, packet).await;
+                }
                 circuits::Action::Disconnect(to) => self.side.disconnect(to),
                 circuits::Action::StopReading(circuit) => self.side.stop_reading(circuit),
                 circuits::Action::Unreachable(error) => shell.unreachable(error.as_deref()).await,
                 circuits::Action::Drop => shell.count(Why::Unsent),
             }
+        }
+    }
+
+    async fn write(
+        &mut self,
+        shell: &mut impl Services,
+        to: Address,
+        via: Ipv4Addr,
+        packet: Bytes,
+    ) {
+        match self.side.write(to, packet.clone()) {
+            Ok(()) => {}
+            Err(Refused::TooLong { largest }) => {
+                if let Some(answer) = shell.too_long(via, &packet, largest) {
+                    self.hosts.carried(shell, to, &answer).await;
+                }
+            }
+            Err(Refused::Unsent) => shell.count(Why::Unsent),
         }
     }
 

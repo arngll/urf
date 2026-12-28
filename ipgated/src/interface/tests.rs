@@ -688,8 +688,7 @@ async fn a_packet_too_long_for_an_ax25_circuit_is_told_its_largest() {
 #[tokio::test]
 async fn a_packet_too_long_for_a_rose_circuit_is_told_its_largest() {
     let (running, recorder) = attached(rs0()).await;
-    let established =
-        urf::rose::wire::Established { largest_packet: 28, ..rose_established() };
+    let established = urf::rose::wire::Established { largest_packet: 28, ..rose_established() };
     recorder.rose_circuits_as(Some(established));
     running.kernel.sends(unfragmented(ROSE_HOST));
     assert_eq!(written(&running.kernel).await, vec![needs_28(ROSE_HOST)]);

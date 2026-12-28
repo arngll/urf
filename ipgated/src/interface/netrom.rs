@@ -56,7 +56,11 @@ impl Netrom {
                 Box::pin(self.act(shell, actions)).await;
             }
             Refused::NotIpv4 => shell.count(Why::NotIpv4),
-            Refused::TooLong => shell.count(Why::TooLong),
+            Refused::TooLong { largest } => {
+                if let Some(answer) = shell.too_long(via, &packet, largest) {
+                    self.hosts.carried(shell, to, &answer).await;
+                }
+            }
             Refused::Unsent => shell.count(Why::Unsent),
         }
     }

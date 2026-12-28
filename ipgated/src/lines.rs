@@ -38,7 +38,7 @@ impl Drops for Never {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unwritten {
     NoCircuit,
-    TooLong,
+    TooLong { largest: usize },
     Full,
 }
 
@@ -181,7 +181,7 @@ impl Line {
 
     pub(crate) fn write(&self, packet: Bytes) -> Result<(), Unwritten> {
         if packet.len() > self.largest {
-            return Err(Unwritten::TooLong);
+            return Err(Unwritten::TooLong { largest: self.largest });
         }
         self.orders.try_send(packet).map_err(|_| Unwritten::Full)
     }

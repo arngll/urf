@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
-use packet_api::v1::ErrorReason;
 use tokio::sync::watch;
 use urf::ax25;
 use urf::ax25::wire::{ClientPid, Listed, Pids};
 use urf::packet::calls::{Ax25, Bind};
 use urf::packet::link::Port;
 use urf::packet::wire::Settings;
-use urf::packet::{Arrival, Endpoint, Handle, Rung};
+use urf::packet::{Arrival, Endpoint, Error, Handle, Rung};
 use urf::station;
 use urf::{arp, port};
 
@@ -36,7 +35,7 @@ pub(crate) enum Heard {
 pub(crate) enum Dropped {
     NotIpv4,
     Unsent,
-    TooLong,
+    TooLong { largest: usize },
 }
 
 pub(crate) struct Side {
@@ -67,7 +66,7 @@ impl Side {
         handle: Handle,
         port: port::Name,
         config: config::Ax25,
-    ) -> Result<Self, urf::packet::Error> {
+    ) -> Result<Self, Error> {
         let peers = config.neighbors.keys().copied().collect();
         let here = handle.bind::<Ax25>(named(config.id, &port, peers)).await?;
         let qst = handle.bind::<Ax25>(named(station::Id::QST, &port, Vec::new())).await?;
@@ -101,7 +100,7 @@ impl Side {
 
     pub(crate) fn write(&self, to: station::Id, packet: Bytes) -> Result<(), Dropped> {
         self.lines.write(to, packet).map_err(|unwritten| match unwritten {
-            Unwritten::TooLong => Dropped::TooLong,
+            Unwritten::TooLong { largest } => Dropped::TooLong { largest },
             Unwritten::NoCircuit | Unwritten::Full => Dropped::Unsent,
         })
     }
@@ -173,8 +172,8 @@ impl Side {
             info,
             mode: None,
         };
-        self.handle.send(send).await.map_err(|why| match why.reason() {
-            Some(ErrorReason::TooLong) => Dropped::TooLong,
+        self.handle.send(send).await.map_err(|why| match why {
+            Error::TooLong { largest, .. } => Dropped::TooLong { largest },
             _ => Dropped::Unsent,
         })
     }

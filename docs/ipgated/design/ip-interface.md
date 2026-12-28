@@ -456,7 +456,7 @@ Setting `tap #true` in an interface makes its device a TAP device.
 | `circuits` | The circuits of AX.25's virtual circuit mode and of ROSE without IO: which to call, which carry packets, which are idle |
 | `ethernet` | The TAP front end without IO: the Ethernet address of each station, assigned where it has no ARNCE form, and the rewriting of frames, ARP and neighbor discovery between Ethernet's form and the link's |
 | `groups` | The multicast groups that the kernel has joined on an ARNGLL device, learned from its IGMP and MLD reports, which `ip::igmp` and `ip::mld` read |
-| `ip`, `arp` | IPv6, neighbor discovery, IGMP and MLD, and the ICMP errors that say a host is unreachable; ARP as it is written over ARNGLL and over Ethernet.  The IPv4 header and ARP over AX.25 are read by `urf::ip` and `urf::arp`, because the monitor reads them too |
+| `ip`, `arp` | IPv6, neighbor discovery, IGMP and MLD, and the ICMP errors that say a host is unreachable or a packet too long; ARP as it is written over ARNGLL and over Ethernet.  The IPv4 header and ARP over AX.25 are read by `urf::ip` and `urf::arp`, because the monitor reads them too |
 | `sixlowpan` | AR-6LoWPAN: header compression and fragmentation, without IO |
 | `lines` | The circuits of `ax25` and `rose` as tasks: each carries packets both ways between one circuit and the interface, which sends on one circuit to a station and only reads any other |
 | `ax25` | The AX.25 side: the endpoints, unconnected packets under 0xCC and 0xCD, the circuits of virtual circuit mode |
@@ -833,11 +833,14 @@ In TAP mode `resolve` keeps no table of its own and `fib` looks up no
 next hops.  The configuration's neighbor entries still give a station
 its digipeaters, relay and mode.  If an address has an `arp` entry,
 ipgated answers the kernel's ARP for it at once with the Ethernet
-address of its station, and sends nothing on the air.  ipgated writes no ICMP errors in
-this mode, but it counts the packets for which it would have written one
-on a TUN device.  When a station does not acknowledge or a call fails,
-the kernel discovers it by its own neighbor probing and reports the
-packets that it holds.
+address of its station, and sends nothing on the air.  ipgated does not
+write an ICMP error for an unreachable station in this mode, but it counts
+the packets for which it would have written one on a TUN device.  When a
+station does not acknowledge or a call fails, the kernel discovers it by its
+own neighbor probing and reports the packets that it holds.  The kernel
+cannot discover that a packet was too long for a station, so ipgated writes
+that error in this mode too, in a frame from the station's address (see
+"Failure").
 
 To make the kernel's probing suitable for packet radio, ipgated sets the
 TAP device's own neighbor times: five seconds between solicitations,
@@ -889,16 +892,36 @@ A packet that cannot be sent is dropped and counted.  If the next hop is
 unreachable, ipgated also writes the ICMP error for that to the device,
 and it counts the packet whether or not IP allows an error for it.
 
-A packet that is too long is counted as too long, and its sender is not
-told.  ipgated knows the largest packet of a circuit, and whether a packet
-can be cut into fragments for ARNGLL.  For a UI frame or a NET/ROM
-datagram, packetd decides, and refuses the packet as `TOO_LONG`.  An
-ARNGLL frame that packetd refuses is counted as unsent, whatever the
-reason.
+A packet that is too long for its next hop is counted as too long, and
+its sender is told the size that goes, so that it can send shorter
+ones.  The device's MTU does not prevent such packets, because one next
+hop may carry less than another, and a port's frames may become smaller
+while a packet is on its way.
 
-IP has an answer for the sender of a packet that is too long: ICMP
-"fragmentation needed", or ICMPv6 "packet too big", with the size that
-goes.  ipgated does not give it on any side (urf-knn.68.555).
+The size comes from whatever refused the packet.  For a circuit it is
+the circuit's largest packet.  For a UI frame, a NET/ROM datagram or an
+ARNGLL frame it is the size in packetd's refusal, `TOO_LONG`, which is
+what the client may give, so ipgated takes nothing off it.  Where IPv6
+goes in fragments under protocol 6, the size is 1280, whatever a frame
+carries.  A fragment that packetd refuses there was cut before the
+port's frames became smaller, so the packet is not too long, and is
+counted as unsent.
+
+For IPv4 the answer is ICMP destination unreachable with the code
+"fragmentation needed", with the size as the next hop's MTU (RFC 1191).
+RFC 791 gives that answer only if the packet says that it may not be
+fragmented.  One that may be should be fragmented, but ipgated only
+counts it (urf-knn.68.558).  For IPv6 the answer is ICMPv6 "packet too
+big" (RFC 4443), unless the size is below 1280, which RFC 8201 has a
+sender disregard.  The source of the error is the next hop, as it is for
+an unreachable one.
+
+ipgated writes no ICMP error of either kind about a packet for which RFC
+1122 (3.2.2) or RFC 4443 (2.4) forbids one: another ICMP error, a packet
+to a broadcast or multicast address, one whose source is not a single
+host, or, for IPv4, a fragment other than the first.  RFC 4443 makes an
+exception of "packet too big" for a multicast packet.  ipgated does not
+make it, and only counts the packet.
 
 An interface carries only one version of IP.  A packet from the device
 that is not of that version is dropped before any of the link layers'

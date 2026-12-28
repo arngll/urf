@@ -140,6 +140,10 @@ trait Services: Send {
     }
     fn write(&mut self, packet: &[u8]) -> impl Future<Output = ()> + Send;
     fn unreachable(&mut self, error: Option<&[u8]>) -> impl Future<Output = ()> + Send;
+    fn too_long<V: Version>(&mut self, via: V, packet: &[u8], largest: usize) -> Option<Vec<u8>> {
+        self.count(Why::TooLong);
+        V::too_long(via, packet, largest)
+    }
     fn addresses(&mut self) -> impl Future<Output = Option<Vec<fib::Address>>> + Send;
     fn next_hop<V: Version>(&mut self, destination: V) -> impl Future<Output = Option<V>> + Send;
     fn mtu(&self, largest: usize);
@@ -152,6 +156,7 @@ trait Version: Copy + Send + Sync + Into<IpAddr> {
 
     fn destination(packet: &[u8]) -> Option<Self>;
     fn of(address: IpAddr) -> Option<Self>;
+    fn too_long(via: Self, packet: &[u8], largest: usize) -> Option<Vec<u8>>;
 }
 
 impl Version for Ipv4Addr {
@@ -168,6 +173,10 @@ impl Version for Ipv4Addr {
             IpAddr::V6(_) => None,
         }
     }
+
+    fn too_long(via: Self, packet: &[u8], largest: usize) -> Option<Vec<u8>> {
+        crate::ip::fragmentation_needed(via, packet, largest)
+    }
 }
 
 impl Version for Ipv6Addr {
@@ -183,6 +192,10 @@ impl Version for Ipv6Addr {
             IpAddr::V6(address) => Some(address),
             IpAddr::V4(_) => None,
         }
+    }
+
+    fn too_long(via: Self, packet: &[u8], largest: usize) -> Option<Vec<u8>> {
+        crate::ip::ipv6::packet_too_big(via, packet, largest)
     }
 }
 

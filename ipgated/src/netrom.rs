@@ -6,7 +6,7 @@ use tokio::sync::watch;
 use urf::netrom;
 use urf::netrom::wire::{ClientFamily, DATAGRAM_MOST, Families};
 use urf::packet::calls::{Bind, Netrom};
-use urf::packet::{Arrival, Endpoint, Handle};
+use urf::packet::{Arrival, Endpoint, Error, Handle};
 use urf::station;
 
 use crate::ip::is_ipv4;
@@ -22,7 +22,7 @@ pub(crate) enum Heard {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refused {
     NotIpv4,
-    TooLong,
+    TooLong { largest: usize },
     NoRoute,
     Unsent,
 }
@@ -35,10 +35,7 @@ pub(crate) struct Side {
 }
 
 impl Side {
-    pub(crate) async fn bind(
-        handle: Handle,
-        node: station::Id,
-    ) -> Result<Self, urf::packet::Error> {
+    pub(crate) async fn bind(handle: Handle, node: station::Id) -> Result<Self, Error> {
         let families = Families::new([ClientFamily::IP]).expect("one family");
         let name = netrom::wire::Name::Datagrams { node, families };
         let endpoint =
@@ -52,7 +49,7 @@ impl Side {
             return Err(Refused::NotIpv4);
         }
         if packet.len() > DATAGRAM_MOST {
-            return Err(Refused::TooLong);
+            return Err(Refused::TooLong { largest: DATAGRAM_MOST });
         }
         let datagram = netrom::wire::Send {
             source: self.node,
@@ -60,9 +57,9 @@ impl Side {
             family: ClientFamily::IP,
             info: packet,
         };
-        self.handle.send_datagram(datagram).await.map_err(|why| match why.reason() {
-            Some(ErrorReason::RouteNotFound) => Refused::NoRoute,
-            Some(ErrorReason::TooLong) => Refused::TooLong,
+        self.handle.send_datagram(datagram).await.map_err(|why| match why {
+            Error::TooLong { largest, .. } => Refused::TooLong { largest },
+            why if why.reason() == Some(ErrorReason::RouteNotFound) => Refused::NoRoute,
             _ => Refused::Unsent,
         })
     }

@@ -13,7 +13,7 @@ const IDLE: Duration = Duration::from_secs(5 * 60);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Action<K> {
     Connect(K),
-    Send { to: K, packet: Bytes },
+    Send { to: K, via: Ipv4Addr, packet: Bytes },
     Disconnect(K),
     StopReading(u64),
     Unreachable(Option<Vec<u8>>),
@@ -64,7 +64,7 @@ struct Held {
 }
 
 fn sent<K>(to: K, held: Option<Held>) -> Vec<Action<K>> {
-    held.map(|held| Action::Send { to, packet: held.packet }).into_iter().collect()
+    held.map(|Held { via, packet }| Action::Send { to, via, packet }).into_iter().collect()
 }
 
 impl<K: Ord + Copy> Circuits<K> {
@@ -86,7 +86,7 @@ impl<K: Ord + Copy> Circuits<K> {
             }
             Some(State::Up { last }) => {
                 *last = now;
-                vec![Action::Send { to, packet }]
+                vec![Action::Send { to, via, packet }]
             }
             Some(State::Unreachable { until }) if now < *until => {
                 vec![Action::Unreachable(host_unreachable(via, &packet))]

@@ -29,7 +29,7 @@ pub(crate) enum Heard {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refused {
-    TooLong,
+    TooLong { largest: usize },
     Unsent,
 }
 
@@ -79,7 +79,7 @@ impl Side {
 
     pub(crate) fn write(&self, to: Address, packet: Bytes) -> Result<(), Refused> {
         self.lines.write(to, packet).map_err(|unwritten| match unwritten {
-            Unwritten::TooLong => Refused::TooLong,
+            Unwritten::TooLong { largest } => Refused::TooLong { largest },
             Unwritten::NoCircuit | Unwritten::Full => Refused::Unsent,
         })
     }

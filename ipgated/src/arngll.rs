@@ -9,10 +9,11 @@ use tokio::sync::{mpsc, watch};
 use urf::arngll::wire::{Arngll, Destination, ListenEvent, Protocols, Received};
 use urf::arngll::{self, Address, Group, Protocol};
 use urf::packet::link::Port;
-use urf::packet::{Endpoint, Handle};
+use urf::packet::{Endpoint, Error, Handle};
 use urf::{arp, port};
 
 use crate::config;
+use crate::ip::ipv6::MINIMUM_MTU;
 use crate::ip::nd::{self, Advertisement, Message, Solicitation};
 use crate::resolve;
 
@@ -27,6 +28,8 @@ pub(crate) enum Heard<V> {
     PortChanged(Port),
     Bound(bool),
     Unacknowledged { to: Address, via: V, packet: Bytes },
+    TooLong { to: Address, via: V, packet: Bytes, largest: usize },
+    Refused(Refused),
     Unsent,
     Compressed { source: Address, destination: Destination, frame: Bytes },
 }
@@ -205,10 +208,7 @@ pub(crate) struct Side<V> {
 }
 
 impl<V: Carried> Side<V> {
-    pub(crate) async fn bind(
-        handle: Handle,
-        config: config::Arngll,
-    ) -> Result<Self, urf::packet::Error> {
+    pub(crate) async fn bind(handle: Handle, config: config::Arngll) -> Result<Self, Error> {
         let name = arngll::wire::Name {
             address: config.address,
             port: config.port.clone(),
@@ -248,15 +248,21 @@ impl<V: Carried> Side<V> {
             return Err(Refused::NotCarried);
         }
         let destination = Destination::Station(to);
-        let frames = self.frames(destination, &packet).ok_or(Refused::TooLong)?;
+        let Some(frames) = self.frames(destination, &packet) else {
+            let _ = self.told.send(Heard::TooLong { to, via, packet, largest: MINIMUM_MTU });
+            return Ok(());
+        };
         let sends: Vec<_> =
             frames.into_iter().map(|frame| self.frame(destination, frame)).collect();
-        let (handle, told) = (self.handle.clone(), self.told.clone());
+        let (handle, told, under) = (self.handle.clone(), self.told.clone(), self.under);
         tokio::spawn(async move {
             for send in sends {
                 let heard = match handle.send_arngll(send).await {
                     Ok(sent) if sent.acknowledged => continue,
                     Ok(_) => Heard::Unacknowledged { to, via, packet },
+                    Err(Error::TooLong { largest, .. }) if under == Under::Plain => {
+                        Heard::TooLong { to, via, packet, largest }
+                    }
                     Err(_) => Heard::Unsent,
                 };
                 let _ = told.send(heard);
@@ -328,20 +334,24 @@ impl<V: Carried> Side<V> {
 
     fn transmit(&self, destination: Destination, payload: &Bytes) {
         let Some(frames) = self.frames(destination, payload) else {
-            let _ = self.told.send(Heard::Unsent);
+            let _ = self.told.send(Heard::Refused(Refused::TooLong));
             return;
         };
         let sends: Vec<_> =
             frames.into_iter().map(|frame| self.frame(destination, frame)).collect();
         let acknowledge = !everyone(destination);
-        let (handle, told) = (self.handle.clone(), self.told.clone());
+        let (handle, told, under) = (self.handle.clone(), self.told.clone(), self.under);
         tokio::spawn(async move {
             for send in sends {
-                let sent = handle.send_arngll(send).await;
-                if !sent.is_ok_and(|sent| sent.acknowledged || !acknowledge) {
-                    let _ = told.send(Heard::Unsent);
-                    return;
-                }
+                let heard = match handle.send_arngll(send).await {
+                    Ok(sent) if sent.acknowledged || !acknowledge => continue,
+                    Err(Error::TooLong { .. }) if under == Under::Plain => {
+                        Heard::Refused(Refused::TooLong)
+                    }
+                    Ok(_) | Err(_) => Heard::Unsent,
+                };
+                let _ = told.send(heard);
+                return;
             }
         });
     }

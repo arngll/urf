@@ -28,7 +28,7 @@ fn why(dropped: Dropped) -> Why {
     match dropped {
         Dropped::NotIpv4 => Why::NotIpv4,
         Dropped::Unsent => Why::Unsent,
-        Dropped::TooLong => Why::TooLong,
+        Dropped::TooLong { .. } => Why::TooLong,
     }
 }
 
@@ -65,6 +65,19 @@ impl Ax25 {
         shell.write(&Frame::write(destination, tap.stations.of(from), kind, payload)).await;
     }
 
+    async fn settle(
+        &mut self,
+        shell: &mut impl Services,
+        (to, via): (station::Id, Ipv4Addr),
+        packet: &[u8],
+        done: Result<(), Dropped>,
+    ) {
+        let Err(Dropped::TooLong { largest }) = done else { return sent(shell, done) };
+        if let Some(answer) = shell.too_long(via, packet, largest) {
+            self.write_from(shell, (to, false), Kind::Ipv4, &answer).await;
+        }
+    }
+
     async fn heard_arp(&mut self, shell: &mut impl Services, heard: arp::Packet) {
         let Some(tap) = &mut self.tap else {
             let ours = shell.addresses().await.unwrap_or_default();
@@ -89,10 +102,12 @@ impl Ax25 {
         };
         let done = match tap.stations.bound(destination) {
             Bound::Station(to) if self.config.mode_to(to) == Mode::Vc => {
-                self.on_circuit(shell, to, to_ip, packet).await;
-                Ok(())
+                return self.on_circuit(shell, to, to_ip, packet).await;
             }
-            Bound::Station(to) => self.side.send(to, packet).await,
+            Bound::Station(to) => {
+                let done = self.side.send(to, packet.clone()).await;
+                return self.settle(shell, (to, to_ip), &packet, done).await;
+            }
             Bound::Everyone => self.side.broadcast(packet).await,
             Bound::Nobody => return shell.count(Why::Unrouted),
         };
@@ -232,7 +247,11 @@ impl Ax25 {
                     self.on_circuit(shell, to, via, packet).await;
                     Ok(())
                 }
-                resolve::Action::Send { to, packet, .. } => self.side.send(to, packet).await,
+                resolve::Action::Send { to, via, packet } => {
+                    let done = self.side.send(to, packet.clone()).await;
+                    self.settle(shell, (to, via), &packet, done).await;
+                    Ok(())
+                }
                 resolve::Action::Unreachable(error) => {
                     shell.unreachable(error.as_deref()).await;
                     Ok(())
@@ -262,7 +281,10 @@ impl Ax25 {
         for action in actions {
             match action {
                 circuits::Action::Connect(to) => self.side.connect(to),
-                circuits::Action::Send { to, packet } => sent(shell, self.side.write(to, packet)),
+                circuits::Action::Send { to, via, packet } => {
+                    let done = self.side.write(to, packet.clone());
+                    self.settle(shell, (to, via), &packet, done).await;
+                }
                 circuits::Action::Disconnect(to) => self.side.disconnect(to),
                 circuits::Action::StopReading(circuit) => self.side.stop_reading(circuit),
                 circuits::Action::Unreachable(error) => shell.unreachable(error.as_deref()).await,

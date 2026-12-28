@@ -493,6 +493,11 @@ impl<V: Family> Carry for Arngll<V> {
             Heard::Unacknowledged { to, via, packet } => {
                 self.unacknowledged(shell, to, via, packet).await;
             }
+            Heard::TooLong { to, via, packet, largest } => {
+                if let Some(answer) = shell.too_long(via, &packet, largest) {
+                    self.packet_heard(shell, (to, false), answer.into()).await;
+                }
+            }
             Heard::PortChanged(port) => return self.carrier(shell, Some(&port), bound),
             Heard::Bound(now) => return self.rebound(shell, now, bound).await,
             other => missed(shell, &other),
@@ -530,10 +535,11 @@ fn refusal<V: Family>(refused: Refused) -> Why {
     }
 }
 
-fn missed<V>(shell: &mut impl Services, heard: &Heard<V>) {
+fn missed<V: Family>(shell: &mut impl Services, heard: &Heard<V>) {
     match heard {
         Heard::Unreadable => shell.count(Why::Unreadable),
         Heard::Lost(packets) => shell.count_packets(Why::Lost, *packets),
+        Heard::Refused(refused) => shell.count(refusal::<V>(*refused)),
         _ => shell.count(Why::Unsent),
     }
 }
