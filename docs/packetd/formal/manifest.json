@@ -171,6 +171,8 @@
   "netrom_routing_nodes.cfg": {"spec":"netrom_routing","expect":"holds"},
   "netrom_routing_past_limit.cfg": {"spec":"netrom_routing","expect":"violates","invariant":"InUse"},
   "netrom_routing_restart_untold.cfg": {"spec":"netrom_routing","expect":"violates","invariant":"Settles"},
+  "netrom_routing_shared.cfg": {"spec":"netrom_routing","expect":"holds"},
+  "netrom_routing_shared_not_reset.cfg": {"spec":"netrom_routing","expect":"violates","invariant":"Settles"},
   "netrom_routing_unlocks_both.cfg": {"spec":"netrom_routing","expect":"violates","invariant":"Locked"},
   "netrom_routing_withheld.cfg": {"spec":"netrom_routing","expect":"violates","invariant":"Settles"},
   "rose_call.cfg": {"spec":"rose_call","expect":"holds"},

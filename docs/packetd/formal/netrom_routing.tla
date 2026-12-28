@@ -22,6 +22,14 @@
 \* queued is lost, and what the other end had queued is sent again.  A
 \* NODES broadcast is a UI frame, which the other node hears or does not.
 \*
+\* A node is not always the only user of its end of the link.  A text
+\* circuit, a circuit under another PID or ROSE may keep it up (Shared).
+\* To give up the interlink and to have the link start over are then two
+\* things.  The first alone leaves the other node with every route it was
+\* told, and once this node is back on the link it has forgotten what it
+\* told, so it has nothing to withdraw.  Hence the second goes with the
+\* first (ResetsShared).
+\*
 \* What a node has to tell the other is the difference between what it last
 \* told it and what it has for it now (Due).  A RIF is made only when the
 \* link's queue has room for it, from the difference at that moment, and
@@ -97,7 +105,8 @@
 \*     neighbor.  The INP3 specification has it do neither.
 \*   - Bad news goes ahead of the frames that wait for the link, and the
 \*     link is made again if it has not taken a RIF that carries some
-\*     within a limit.  GivesUp stands for this too.
+\*     within a limit.  GivesUp stands for this too, and for an RTT message
+\*     that nothing came back for.
 \*   - A change of time alone is told without a name here.  The code
 \*     repeats the destination's first alias with it.
 \*
@@ -148,7 +157,9 @@ CONSTANTS
     LeastWithdraws,     \* urf-knn.68.466: too low a quality withdraws
     KeepsOtherLock,     \* urf-knn.68.458: the other configured route locks
     TellsRestart,       \* urf-knn.68.500: the router hears of a restart
-    LockForgetsLearned  \* urf-knn.68.501: a configured route stands alone
+    LockForgetsLearned, \* urf-knn.68.501: a configured route stands alone
+    Shared,             \* another user keeps the link up
+    ResetsShared        \* urf-knn.68.535: such a link starts over when given up
 
 ASSUME /\ {Horizon, Limit, PeerLimit, MaxTransport, Cap, MaxQuality, MinQuality,
            Obsolescence} \subseteq Nat \ {0}
@@ -159,7 +170,7 @@ ASSUME /\ {Horizon, Limit, PeerLimit, MaxTransport, Cap, MaxQuality, MinQuality,
        /\ MinQuality < MaxQuality
        /\ {Inp3, Nodes, Locks, LimitWithdraws, MoveIsLimited, WithdrawsTold,
            TellsWithRoom, LearnOnlyAdds, LeastWithdraws, KeepsOtherLock,
-           TellsRestart, LockForgetsLearned} \subseteq BOOLEAN
+           TellsRestart, LockForgetsLearned, Shared, ResetsShared} \subseteq BOOLEAN
 
 Node == {"a", "b"}
 Via == {"peer", "rest"}
@@ -317,23 +328,31 @@ Happens == events < Events /\ events' = events + 1
 ----
 \* The link.
 
+StartedOver(s) == [Lost(s) EXCEPT !.up = TRUE]
+
+\* A link that another user keeps up is not down for the other end, which
+\* hears of this only if the link starts over.
 GivesUp(n) ==
+    LET p == Other(n)
+        startsOver == Shared /\ ResetsShared /\ node[p].up
+    IN
     /\ node[n].up
     /\ Happens
-    /\ node' = [node EXCEPT ![n] = Lost(@)]
-    /\ queue' = [queue EXCEPT ![n] = <<>>]
+    /\ node' = [node EXCEPT ![n] = Lost(@),
+                            ![p] = IF startsOver THEN StartedOver(@) ELSE @]
+    /\ queue' = [queue EXCEPT ![n] = <<>>, ![p] = IF startsOver THEN <<>> ELSE @]
     /\ UNCHANGED offers
 
 \* The other end takes the link, or, if it still has the old one, has
-\* that start over.
+\* that start over.  A link that another user kept up is taken as it is.
 Links(n) ==
     LET p == Other(n)
-        startsOver == node[p].up
+        startsOver == node[p].up /\ ~Shared
     IN
     /\ ~node[n].up
     /\ node' = [node EXCEPT ![n].up = TRUE,
                             ![p] = IF startsOver /\ TellsRestart
-                                   THEN [Lost(@) EXCEPT !.up = TRUE]
+                                   THEN StartedOver(@)
                                    ELSE [@ EXCEPT !.up = TRUE]]
     /\ queue' = [queue EXCEPT ![p] = IF startsOver /\ TellsRestart THEN <<>> ELSE @]
     /\ UNCHANGED <<offers, events>>
