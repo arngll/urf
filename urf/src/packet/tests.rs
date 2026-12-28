@@ -12,6 +12,7 @@ fn a_status_is_a_lost_connection_a_lost_registration_an_ended_object_or_a_refusa
         (ErrorReason::Ended, Fault::Ended),
         (ErrorReason::Stopping, Fault::Lost),
         (ErrorReason::Malformed, Fault::Refused),
+        (ErrorReason::TooLong, Fault::Refused),
         (ErrorReason::InUse, Fault::Refused),
         (ErrorReason::AddressNotAvailable, Fault::Refused),
     ];
@@ -540,7 +541,7 @@ mod datagrams {
     use crate::netrom::wire::{ClientFamily, Families};
     use crate::packet::calls::{Bind, Netrom};
     use crate::packet::double::{Double, serve_at};
-    use crate::packet::{Arrival, Handle};
+    use crate::packet::{Arrival, Error, Handle};
     use crate::station::testing::id;
     use crate::station::wire::Identity;
 
@@ -604,6 +605,20 @@ mod datagrams {
             packet: Some(v1::send_pkt_request::Packet::Netrom(datagram(to).into())),
         };
         assert_eq!(recorder.sent(), vec![sent("W1AW-5"), sent("K1ABC-4")]);
+    }
+
+    #[tokio::test]
+    async fn a_datagram_too_long_is_refused_with_the_largest_that_goes() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        recorder.refuses_longer_than(1);
+        let refused = client.send_datagram(datagram("W1AW-5")).await.expect_err("refused");
+        assert_eq!(refused.reason(), Some(ErrorReason::TooLong));
+        assert!(!refused.is_out_of_reach());
+        let Error::TooLong { largest, why } = refused else { panic!("{refused:?}") };
+        assert_eq!((largest, why.as_str()), (1, "netrom.info: 2 bytes is more than the 1 of a frame"));
+        recorder.refuses_longer_than(2);
+        client.send_datagram(datagram("W1AW-5")).await.unwrap();
     }
 }
 

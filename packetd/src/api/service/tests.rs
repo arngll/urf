@@ -445,6 +445,10 @@ fn reason(status: &Status) -> ErrorReason {
     status::reason(status).unwrap_or_else(|| panic!("{status:?} gives no reason"))
 }
 
+fn too_long(status: &Status) -> (ErrorReason, Option<usize>, &str) {
+    (reason(status), status::largest_packet(status), status.message())
+}
+
 #[tokio::test]
 async fn registering_names_the_client_once_and_every_other_request_needs_one() {
     let station = station();
@@ -605,7 +609,7 @@ async fn a_datagram_is_sent_only_from_an_endpoint_that_lists_its_family_and_only
 }
 
 #[tokio::test]
-async fn a_datagram_too_long_for_one_frame_toward_its_node_is_refused_as_malformed() {
+async fn a_datagram_too_long_for_one_frame_toward_its_node_is_refused_with_the_most_that_goes() {
     let station = station_over(Some(Duration::from_secs(300)), false, |vhf| {
         vhf.with_params(NegotiatedParams::from(Configured {
             max_info_len: NonZeroU16::new(178).unwrap(),
@@ -631,7 +635,7 @@ async fn a_datagram_too_long_for_one_frame_toward_its_node_is_refused_as_malform
     send(158).await.unwrap();
     let refused = send(159).await.unwrap_err();
     let why = "netrom.info: 159 bytes is more than the 158 of a frame toward W1AW";
-    assert_eq!((reason(&refused), refused.message()), (ErrorReason::Malformed, why));
+    assert_eq!(too_long(&refused), (ErrorReason::TooLong, Some(158), why));
 }
 
 #[tokio::test]

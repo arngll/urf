@@ -209,4 +209,6 @@ fn only_a_netrom_circuit_says_that_the_link_beneath_it_changed() {
 fn an_error_reason_is_named_as_error_info_names_it() {
     assert_eq!(v1::ErrorReason::StaleInstance.as_str_name(), "ERROR_REASON_STALE_INSTANCE");
     assert_eq!(v1::ErrorReason::NeighborInUse.as_str_name(), "ERROR_REASON_NEIGHBOR_IN_USE");
+    assert_eq!(v1::ErrorReason::TooLong.as_str_name(), "ERROR_REASON_TOO_LONG");
+    assert_eq!(v1::ErrorReason::TooLong as i32, 24);
 }

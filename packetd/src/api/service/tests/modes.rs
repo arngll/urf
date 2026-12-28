@@ -181,7 +181,7 @@ async fn a_packet_longer_than_the_framing_of_its_mode_carries_is_refused() {
     };
     let refused = station.sends_ui(&client, of(98, Some(ieee802154))).await.unwrap_err();
     let why = "ax25.info: 98 bytes is more than the 97 of a frame on vhf";
-    assert_eq!((reason(&refused), refused.message()), (ErrorReason::Malformed, why));
+    assert_eq!(too_long(&refused), (ErrorReason::TooLong, Some(97), why));
     station.sends_ui(&client, of(97, Some(ieee802154))).await.unwrap();
     station.sends_ui(&client, of(256, None)).await.unwrap();
 }
@@ -208,5 +208,5 @@ async fn a_beacon_announcing_a_smaller_mtu_is_told_of_and_bounds_what_is_sent() 
     };
     let refused = station.sends_ui(&client, long).await.unwrap_err();
     let why = "ax25.info: 173 bytes is more than the 172 of a frame on vhf";
-    assert_eq!((reason(&refused), refused.message()), (ErrorReason::Malformed, why));
+    assert_eq!(too_long(&refused), (ErrorReason::TooLong, Some(172), why));
 }

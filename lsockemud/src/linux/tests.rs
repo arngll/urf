@@ -443,6 +443,7 @@ fn each_reason_packetd_refuses_a_request_for_is_an_errno() {
         (ErrorReason::AddressNotAvailable, Errno::ADDRNOTAVAIL),
         (ErrorReason::ModeNotOffered, Errno::OPNOTSUPP),
         (ErrorReason::NotLive, Errno::INVAL),
+        (ErrorReason::TooLong, Errno::MSGSIZE),
         (ErrorReason::NotAttachedFirst, Errno::PROTO),
         (ErrorReason::NotRegistered, Errno::NETDOWN),
         (ErrorReason::StaleInstance, Errno::NETDOWN),
@@ -462,6 +463,13 @@ fn each_reason_packetd_refuses_a_request_for_is_an_errno() {
     for (reason, errno) in cases {
         assert_eq!(errno_of(&refused(reason)), errno, "{reason:?}");
     }
+}
+
+#[test]
+fn a_packet_that_packetd_refuses_for_its_length_is_emsgsize() {
+    let too_long = packet::Error::from(status::too_long(&Malformed::new("ax25.info", "long"), 97));
+    assert!(matches!(too_long, packet::Error::TooLong { largest: 97, .. }));
+    assert_eq!(errno_of(&too_long), Errno::MSGSIZE);
 }
 
 #[test]

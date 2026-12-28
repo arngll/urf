@@ -1840,6 +1840,7 @@ fn each_reason_has_the_status_the_interface_gives_it() {
         (ErrorReason::ModeNotOffered, "MODE_NOT_OFFERED", Code::InvalidArgument),
         (ErrorReason::NotLive, "NOT_LIVE", Code::InvalidArgument),
         (ErrorReason::NotAttachedFirst, "NOT_ATTACHED_FIRST", Code::InvalidArgument),
+        (ErrorReason::TooLong, "TOO_LONG", Code::InvalidArgument),
         (ErrorReason::NotRegistered, "NOT_REGISTERED", Code::FailedPrecondition),
         (ErrorReason::AlreadyOpen, "ALREADY_OPEN", Code::FailedPrecondition),
         (ErrorReason::StaleInstance, "STALE_INSTANCE", Code::FailedPrecondition),
@@ -1867,6 +1868,36 @@ fn each_reason_has_the_status_the_interface_gives_it() {
         );
         assert_eq!(status::reason(&status), Some(reason));
     }
+}
+
+#[test]
+fn a_refusal_for_length_names_the_field_and_has_the_largest_that_goes_as_data() {
+    let malformed = Malformed::new("netrom.info", "159 bytes is more than the 158 of a frame");
+    let status = status::too_long(&malformed, 158);
+    assert_eq!(status.code(), Code::InvalidArgument);
+    assert_eq!(status.message(), "netrom.info: 159 bytes is more than the 158 of a frame");
+    assert_eq!(status::reason(&status), Some(ErrorReason::TooLong));
+    let info = status.get_details_error_info().unwrap();
+    let largest = [("largest_packet".to_owned(), "158".to_owned())];
+    assert_eq!(info.metadata, std::collections::HashMap::from(largest));
+    let violations = status.get_details_bad_request().unwrap().field_violations;
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].field, "netrom.info");
+    assert_eq!(status::largest_packet(&status), Some(158));
+}
+
+#[test]
+fn only_a_refusal_for_length_with_a_number_has_a_largest_packet() {
+    let refused = |reason, largest: &str| {
+        let metadata = [("largest_packet".to_owned(), largest.to_owned())];
+        let details =
+            tonic_types::ErrorDetails::with_error_info(reason, "packet.v1", metadata.into());
+        Status::with_error_details(Code::InvalidArgument, "", details)
+    };
+    assert_eq!(status::largest_packet(&refused("TOO_LONG", "158")), Some(158));
+    assert_eq!(status::largest_packet(&refused("TOO_LONG", "many")), None);
+    assert_eq!(status::largest_packet(&refused("MALFORMED", "158")), None);
+    assert_eq!(status::largest_packet(&status::refused(ErrorReason::TooLong, "")), None);
 }
 
 #[test]

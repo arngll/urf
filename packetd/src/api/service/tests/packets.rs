@@ -199,7 +199,7 @@ async fn a_packet_the_station_cannot_send_is_refused_and_nothing_goes_out() {
         ),
         (
             ax25::wire::Send { info: long, ..plain() },
-            ErrorReason::Malformed,
+            ErrorReason::TooLong,
             "ax25.info: 257 bytes is more than the 256 of a frame on vhf",
         ),
         (packet("KZ2X-7", "QST", b"hello"), ErrorReason::InUse, "another client holds that name"),
@@ -728,7 +728,47 @@ async fn an_arngll_message_to_all_stations_is_sent_once_and_asks_nothing() {
         arngll::wire::Send { payload: Bytes::from(vec![0; 257]), ..message(to_station("N7LEM")) };
     let refused = station.sends_arngll(&other, long).await.unwrap_err();
     let why = "arngll.payload: 257 bytes is more than the 256 of a frame on vhf";
-    assert_eq!((reason(&refused), refused.message()), (ErrorReason::Malformed, why));
+    assert_eq!(too_long(&refused), (ErrorReason::TooLong, Some(256), why));
+}
+
+#[tokio::test]
+async fn a_packet_that_does_not_fit_after_its_protocol_number_is_refused_with_what_does() {
+    let station = station();
+    let client = station.registered().await;
+    let _ip = station.bind_arngll_listing(&client, ("KZ2X", "vhf"), &[], &[4]).await.unwrap();
+    let of = |octets: usize| arngll::wire::Send {
+        payload: Bytes::from(vec![0x45; octets]),
+        ..under(4, b"")
+    };
+    let refused = station.sends_arngll(&client, of(256)).await.unwrap_err();
+    let why = "arngll.payload: 256 bytes is more than the 255 of a frame on vhf";
+    assert_eq!(too_long(&refused), (ErrorReason::TooLong, Some(255), why));
+    station.sends_arngll(&client, of(255)).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_raw_frame_with_more_than_a_frame_carries_is_refused_with_the_most_that_goes() {
+    let station = station();
+    let client = station.registered().await;
+    station.bind_ax25(&client, on(&["vhf"], ax25("KZ2X-7"))).await.unwrap();
+    let of = |octets: usize| {
+        raw(urf::monitor::Frame {
+            src: id("KZ2X-7"),
+            dst: id("W1AW"),
+            via: Vec::new(),
+            control: ControlField::S {
+                kind: SupervisoryKind::Rr,
+                nr: Seq::new(0, Modulus::Mod8).unwrap(),
+                poll_final: PollFinal::Final(Final::Final),
+            },
+            pid: None,
+            info: Bytes::from(vec![0; octets]),
+        })
+    };
+    let refused = station.sends_raw(&client, of(257)).await.unwrap_err();
+    let why = "ax25_raw.frame.info: 257 bytes is more than the 256 of a frame on vhf";
+    assert_eq!(too_long(&refused), (ErrorReason::TooLong, Some(256), why));
+    station.sends_raw(&client, of(256)).await.unwrap();
 }
 
 #[tokio::test]
