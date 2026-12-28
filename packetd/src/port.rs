@@ -97,10 +97,14 @@ impl Neighbor {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NoRoute;
+
+#[derive(Debug, Clone)]
 pub(crate) struct Leaving {
     pub(crate) frame: Bytes,
     pub(crate) mode: Option<Mode>,
+    pub(crate) link: Option<crossbeam_channel::Sender<NoRoute>>,
 }
 
 /// The port's typed face to upper layers.

@@ -2647,7 +2647,7 @@ fn a_frame_repeated_through_hops_on_two_ports_leaves_by_the_last_hops_port() {
     expected[20] |= 0x80;
     expected[27] |= 0x80;
     assert_eq!(uhf_rx.try_recv().map(|b| b.to_vec()), Ok(expected));
-    assert_eq!(vhf_rx.try_recv(), Err(crossbeam_channel::TryRecvError::Empty));
+    assert!(vhf_rx.is_empty());
 }
 
 #[test]

@@ -1086,6 +1086,26 @@ impl Handle {
     /// Looks up the port's [`Mac`](port::Mac) and calls
     /// [`Mac::transmit`](port::Mac::transmit).
     pub(crate) fn transmit_on_port(&self, id: port::Num, bytes: Bytes, given: Option<Mode>) {
+        self.transmit(id, bytes, given, None);
+    }
+
+    pub(crate) fn transmit_for_link(
+        &self,
+        id: port::Num,
+        bytes: Bytes,
+        given: Option<Mode>,
+        link: Sender<port::NoRoute>,
+    ) {
+        self.transmit(id, bytes, given, Some(link));
+    }
+
+    fn transmit(
+        &self,
+        id: port::Num,
+        bytes: Bytes,
+        given: Option<Mode>,
+        link: Option<Sender<port::NoRoute>>,
+    ) {
         if !self.ports_started() {
             return;
         }
@@ -1098,7 +1118,7 @@ impl Handle {
                 };
                 let mode = mac.mode_to(next, given);
                 self.observed((id, mac), &classified, &bytes, How::Transmitted(mode));
-                mac.transmit(port::Leaving { frame: bytes, mode });
+                mac.transmit(port::Leaving { frame: bytes, mode, link });
             }
             None => {
                 warn!(port = %id, "transmit on unknown port");

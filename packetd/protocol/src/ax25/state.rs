@@ -1471,6 +1471,32 @@ impl Connected {
         )
     }
 
+    pub(crate) fn give_up(mut self, ctx: &LinkContext) -> (Disconnected, Effects) {
+        // A station that leaves a link after an error says so with
+        // DM (6.3.5, SDL C4.5c), so a peer that can hear us does
+        // not go on as though the link were up.
+        let dm = Frame::response_u(ctx.remote_id, ctx.local_id, Unnumbered::Dm, Final::NotFinal);
+        // What the peer sent that the session has not taken goes
+        // to it first, the window going with this state.
+        let code = self.exhausted();
+        let mut indications = self.undelivered();
+        indications.push(Indication::Error { code });
+        (Disconnected, Effects { transmit: vec![dm], indications, ..Effects::EMPTY })
+    }
+
+    /// What N2 unanswered enquiries mean (SDL C4.5c): error I with
+    /// frames unacknowledged, whatever the peer said of its receiver;
+    /// otherwise U where the peer is busy, and T where it is silent.
+    fn exhausted(&self) -> ErrorCode {
+        if self.va() != self.vs() {
+            ErrorCode::I
+        } else if self.flow.contains(Busy::TX) {
+            ErrorCode::U
+        } else {
+            ErrorCode::T
+        }
+    }
+
     /// T1 or T3 ran out on a link that is up: the peer is asked, and
     /// the link is in timer recovery with one enquiry out (SDL C4.4b,
     /// RC <- 1), timed as a fresh command.
@@ -2203,18 +2229,8 @@ impl TimerRecovery {
     /// T1 expired — send enquiry (RR P=1) or give up.
     pub(crate) fn on_t1_expired(mut self, ctx: &LinkContext) -> Retry<Self, WindowEffects> {
         if self.inner.conditions.retry_count >= ctx.params.max_retries {
-            // A station that leaves a link after an error says so with
-            // DM (6.3.5, SDL C4.5c), so a peer that can hear us does
-            // not go on as though the link were up.
-            let dm =
-                Frame::response_u(ctx.remote_id, ctx.local_id, Unnumbered::Dm, Final::NotFinal);
-            // What the peer sent that the session has not taken goes
-            // to it first, the window going with this state.
-            let code = self.exhausted();
-            let mut indications = self.inner.undelivered();
-            indications.push(Indication::Error { code });
-            let effects = Effects { transmit: vec![dm], indications, ..Effects::EMPTY };
-            return Retry::GiveUp(Disconnected, effects);
+            let (next, effects) = self.inner.give_up(ctx);
+            return Retry::GiveUp(next, effects);
         }
         self.inner.conditions.retry_count += 1;
         let rr = self.inner.enquiry(ctx);
@@ -2225,19 +2241,6 @@ impl TimerRecovery {
             ..WindowEffects::NONE
         };
         Retry::Again(self, effects)
-    }
-
-    /// What N2 unanswered enquiries mean (SDL C4.5c): error I with
-    /// frames unacknowledged, whatever the peer said of its receiver;
-    /// otherwise U where the peer is busy, and T where it is silent.
-    fn exhausted(&self) -> ErrorCode {
-        if self.inner.va() != self.inner.vs() {
-            ErrorCode::I
-        } else if self.inner.flow.contains(Busy::TX) {
-            ErrorCode::U
-        } else {
-            ErrorCode::T
-        }
     }
 
     fn enquiry_round_trip(&mut self, ctx: &LinkContext) -> RoundTrip {

@@ -3190,7 +3190,7 @@ fn refuses_a_session_beside(owner: fn(session::Attachment) -> switch::Served) {
     let (session, mut refused) = session::attach();
     lt.serve(switch::Served::Session(session, None));
     assert_eq!(refused.try_recv(), Some(Received::Closed(session::Closed::InternodeLink)));
-    assert_eq!(port_rx.try_recv().ok(), None, "nothing goes out");
+    assert!(port_rx.is_empty(), "nothing goes out");
 }
 
 #[test]
@@ -4962,11 +4962,11 @@ fn a_call_placed_after_one_refused_goes_when_two_frame_lifetimes_run_out() {
 
     let (attachment, _again) = session::attach();
     lt.serve(switch::Served::Session(attachment, None));
-    assert_eq!(port_rx.try_recv().ok(), None, "nothing goes yet");
+    assert!(port_rx.is_empty(), "nothing goes yet");
     lt.fire_expired_timers_at(refused_at + lifetime / 2);
-    assert_eq!(port_rx.try_recv().ok(), None, "nothing goes yet");
+    assert!(port_rx.is_empty(), "nothing goes yet");
     lt.fire_expired_timers_at(refused_at + lifetime);
-    assert_eq!(port_rx.try_recv().ok(), None, "nothing goes yet");
+    assert!(port_rx.is_empty(), "nothing goes yet");
     lt.fire_expired_timers_at(refused_at + lifetime * 2);
     let sabm = sent(&port_rx, "the second SABM");
     assert!(matches!(sabm.control(), ControlField::U { kind: UnnumberedKind::Sabm, .. }));

@@ -159,10 +159,10 @@ impl Port {
     }
 
     /// Wrap raw bytes in a TransmitRequest and send to the modem.
-    fn transmit_to_modem(&self, Leaving { frame, mode }: Leaving) {
+    fn transmit_to_modem(&self, Leaving { frame, mode, link }: Leaving) {
         crate::metrics::record_frame_transmitted(self.mac.name());
         let (modulation, framing) = crate::link_mode::asked(mode);
-        let req = TransmitRequest { modulation, framing, payload: frame };
+        let req = TransmitRequest { modulation, framing, payload: frame, link };
         if let Err(e) = self.handle.tx.try_send(req) {
             warn!(port = %self.mac.name(), error = %e, "modem transmit channel full or disconnected");
         }

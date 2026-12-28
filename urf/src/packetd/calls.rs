@@ -50,7 +50,7 @@ fn cleared(why: &rose::wire::Cleared) -> Reason {
 fn local(why: Local) -> Close {
     match why {
         Local::Aborted | Local::Idle => Close::normal(),
-        Local::PortDown => link_failure(why),
+        Local::PortDown | Local::NoRoute => link_failure(why),
         Local::Stopping => Close { reason: Reason::DaemonShutdown, detail: why.to_string() },
         _ => daemon_failure(why),
     }

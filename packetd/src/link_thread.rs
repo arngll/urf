@@ -27,6 +27,7 @@ use urf::packet::wire::{Bounded, ResetRefused};
 use urf_protocol::ax25::{ControlField, Modulus, Pid, SupervisoryKind};
 
 use crate::deadlines::Deadlines;
+use crate::port::NoRoute;
 use crate::session;
 use crate::switch::{self, Admitted, LinkKey, Opened, Owner};
 
@@ -148,6 +149,7 @@ pub(crate) struct LinkThread {
     ctx: LinkContext,
     /// Frames, attachments and control from the switch.
     inbox: switch::Inbox,
+    no_route: NoRouteChannel,
     /// Shared switch handle for transmitting and management.
     switch: switch::Handle,
     timing: Timing,
@@ -177,6 +179,18 @@ pub(crate) struct LinkThread {
     route: switch::Route,
     opened: Opened,
     registered: Option<switch::Registered>,
+}
+
+struct NoRouteChannel {
+    told_by: crossbeam_channel::Sender<NoRoute>,
+    told: crossbeam_channel::Receiver<NoRoute>,
+}
+
+impl NoRouteChannel {
+    fn new() -> Self {
+        let (told_by, told) = crossbeam_channel::bounded(1);
+        Self { told_by, told }
+    }
 }
 
 /// When the link's timers are due and what they measure.
@@ -463,6 +477,7 @@ impl LinkThread {
             link: Link::Disconnected(Disconnected),
             ctx: born.link_params.context(&born.key),
             inbox: *born.inbox,
+            no_route: NoRouteChannel::new(),
             taps: switch.taps(),
             switch,
             timing: Timing {
@@ -683,6 +698,7 @@ pub(crate) enum Woke {
     Control(Result<switch::Control, crossbeam_channel::RecvError>),
     Attach(Result<switch::Served, crossbeam_channel::RecvError>),
     ChannelClear,
+    NoRoute,
     Polled(Result<(), crossbeam_channel::RecvError>),
     Frame(Result<Addressed, crossbeam_channel::RecvError>),
     Aborted(Writer),
@@ -690,10 +706,11 @@ pub(crate) enum Woke {
     Timeout,
 }
 
-const INBOXED: usize = 5;
+const INBOXED: usize = 6;
 
 struct Receivers<'a> {
     inbox: &'a switch::Inbox,
+    no_route: &'a crossbeam_channel::Receiver<NoRoute>,
     attach: &'a crossbeam_channel::Receiver<switch::Served>,
     aborts: Vec<(Writer, &'a crossbeam_channel::Receiver<Option<session::Clear>>)>,
     requests: Vec<(Writer, &'a crossbeam_channel::Receiver<session::Asked>)>,
@@ -707,6 +724,7 @@ impl<'a> Receivers<'a> {
         select.recv(self.attach);
         select.recv(&inbox.clear);
         select.recv(&inbox.polled);
+        select.recv(self.no_route);
         select.recv(&inbox.frames);
         for &(_, rx) in &self.aborts {
             select.recv(rx);
@@ -740,6 +758,10 @@ impl<'a> Receivers<'a> {
                 Woke::ChannelClear
             }
             3 => Woke::Polled(op.recv(&self.inbox.polled)),
+            4 => {
+                let _ = op.recv(self.no_route);
+                Woke::NoRoute
+            }
             _ => Woke::Frame(op.recv(&self.inbox.frames)),
         }
     }
@@ -807,6 +829,7 @@ impl LinkThread {
         let nobody = crossbeam_channel::never();
         let receivers = Receivers {
             inbox: &self.inbox,
+            no_route: &self.no_route.told,
             attach: if self.awaits_release() { &nobody } else { &self.inbox.attach },
             aborts: self.users().map(|(by, user)| (by, user.end.aborts())).collect(),
             requests: self.users().filter_map(requests).collect(),
@@ -915,6 +938,7 @@ impl LinkThread {
                     self.quiescing = Quiescing::WhenSent;
                 }
             }
+            Woke::NoRoute => self.end_for_want_of_a_route(),
             Woke::Polled(Ok(())) => self.handle_event(Event::Polled),
             Woke::ChannelClear
             | Woke::Polled(Err(_))
@@ -2299,9 +2323,21 @@ impl LinkThread {
         self.disconnect_as(session::Closed::Idle);
     }
 
+    fn end_for_want_of_a_route(&mut self) {
+        info!(
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+            "the modem has no route to the station; ending the link"
+        );
+        self.end_as(self.ends_as.unwrap_or(session::Closed::NoRoute), Event::NoRoute);
+    }
+
     fn disconnect_as(&mut self, why: session::Closed) {
+        self.end_as(why, Event::DisconnectRequest);
+    }
+
+    fn end_as(&mut self, why: session::Closed, event: Event) {
         self.ends_as = Some(why);
-        self.handle_event(Event::DisconnectRequest);
+        self.handle_event(event);
         if matches!(self.link, Link::Disconnected(_) | Link::Settling(_)) {
             self.ends_as = None;
         }
@@ -2389,7 +2425,8 @@ impl LinkThread {
             next_hop = Some(frame.path().next_hop());
             self.figures.frames.send(rejects(frame.control()));
             crate::metrics::record_frame_transmitted(&self.port_name);
-            self.switch.transmit_on_port(self.key.port, frame.encode(), self.mode);
+            let link = self.no_route.told_by.clone();
+            self.switch.transmit_for_link(self.key.port, frame.encode(), self.mode, link);
         }
         let sent_again = self.link.take_sent_again();
         self.figures.frames.again += sent_again;

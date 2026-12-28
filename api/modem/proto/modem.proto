@@ -96,6 +96,7 @@ message TransmitRequest {
 message TransmitResponse {
   bool   accepted = 1;
   string error    = 2;  // empty on success
+  bool   no_route = 3;
 }
 
 // ---------------------------------------------------------------------------

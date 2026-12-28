@@ -4104,13 +4104,35 @@ order of the frames.  timberwolf answers all the frames of a
 transmission once it has unkeyed.  `axinetd` answers a frame when it has
 sent the datagram or has found that it has no address to send it to, and
 `ether` as soon as it takes the frame, since its carrier is up while the
-frame is on the air.  A refusal is logged.  The task tells the port
-thread when the modem has frames of the port's to answer, and when it
-has answered them all, and T1 is paused in between ("T1 is paused while
-the channel is busy", above).  Each port has a stream of its own because
-the answers are in order, so on a shared stream a frame for a clear
-channel would be answered only after the frames ahead of it for a busy
-one.
+frame is on the air.  A refusal is logged.
+
+A refusal also says whether the modem has a route to the frame's next
+station (`no_route` in `TransmitResponse`).  Most refusals say nothing of
+the frames that follow: the frame is too long, or a TCP peer is not
+connected at the moment.  `no_route` says that the modem can send no frame
+to that station.
+Only `axinetd` answers so, for a station that no route names and that it
+has not heard.  A frame that a link sends carries a sender on which the
+link can be told of this (`port::Leaving::link`).  The task keeps that
+sender until the frame is answered, and if the answer is `no_route` it
+tells the link, which ends at once.  A UI frame belongs to no link and
+carries no sender, so its refusal is only logged.
+
+The link then takes the transition that it takes when its retries run out
+(`Event::NoRoute`): a call is given up, a link that is up sends DM and hands
+out what it had received, and a DISC is not sent again.  The session is
+told `Closed::NoRoute` where it would have been told `Closed::Timeout`,
+and a caller sees the reason `NO_ROUTE`.  Without this the caller would
+wait through every retry of the XID, the SABME and the SABM.  A link to a
+NET/ROM or ROSE neighbor that ends this way is an ordinary failed link,
+and one that is kept up is tried again after the usual wait.
+
+The task tells the port thread when the modem has frames of the port's
+to answer, and when it has answered them all, and T1 is paused in
+between ("T1 is paused while the channel is busy", above).  Each port
+has a stream of its own because the answers are in order, so on a shared
+stream a frame for a clear channel would be answered only after the
+frames ahead of it for a busy one.
 
 At most 64 frames of a port are unanswered at a time (`MAX_UNANSWERED`).
 The limit is packetd's because a frame that has gone to the modem waits
@@ -6253,7 +6275,9 @@ far end's DISC or DISCONNECT REQUEST, or a call it refused with DM, and
 `Local` is a disconnect of this end's that has finished.  `NoLink` is a DM
 on a link that was up.  `Reset` is a SABME this end does not speak or a
 NET/ROM reset of a circuit that was up; `FrameReject` is an FRMR the link
-was given up on; `Timeout` is N2 tries unanswered; and `Idle` is a link,
+was given up on; `Timeout` is N2 tries unanswered; `NoRoute` is a circuit or
+call with no way to its destination, or a link whose modem has none to the
+next station; and `Idle` is a link,
 circuit or call taken down for being idle, however the far end then
 answers.  `LinkFailure` is the loss of the port or of the link beneath, and
 of a link disconnected because its modem came back without it

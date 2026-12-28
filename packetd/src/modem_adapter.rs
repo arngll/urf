@@ -5,7 +5,7 @@
 //! tasks on the runtime the process owns.  Dropping that runtime
 //! cancels them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,6 +18,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tracing::{info, warn};
 
 use crate::busy::Report;
+use crate::port::NoRoute;
 
 /// Channel capacity for per-port frame queues.
 const CHANNEL_CAPACITY: usize = 64;
@@ -65,6 +66,7 @@ pub(crate) struct TransmitRequest {
     pub(crate) framing: modem_api::Framing,
     /// Raw frame bytes.
     pub(crate) payload: bytes::Bytes,
+    pub(crate) link: Option<Sender<NoRoute>>,
 }
 
 /// Handle to the running modem adapter.
@@ -423,7 +425,7 @@ struct TransmitStream<'a> {
     channel: &'a str,
     frames: Option<tokio::sync::mpsc::Sender<modem_api::TransmitRequest>>,
     results: tonic::Streaming<modem_api::TransmitResponse>,
-    unanswered: usize,
+    unanswered: VecDeque<Option<Sender<NoRoute>>>,
     port: &'a Sender<Report>,
 }
 
@@ -435,7 +437,7 @@ impl<'a> TransmitStream<'a> {
     ) -> Result<Self, tonic::Status> {
         let (frames, handed_over) = tokio::sync::mpsc::channel(MAX_UNANSWERED);
         let results = client.transmit(ReceiverStream::new(handed_over)).await?.into_inner();
-        Ok(Self { channel, frames: Some(frames), results, unanswered: 0, port })
+        Ok(Self { channel, frames: Some(frames), results, unanswered: VecDeque::new(), port })
     }
 
     async fn carry(
@@ -445,7 +447,7 @@ impl<'a> TransmitStream<'a> {
     ) {
         self.hand_over(first);
         let why = loop {
-            let takes_another = self.frames.is_some() && self.unanswered < MAX_UNANSWERED;
+            let takes_another = self.frames.is_some() && self.unanswered.len() < MAX_UNANSWERED;
             tokio::select! {
                 biased;
                 result = self.results.message() => match result {
@@ -462,46 +464,55 @@ impl<'a> TransmitStream<'a> {
                 },
             }
         };
-        if self.unanswered > 0 || matches!(why, Lost::Failed(_)) {
+        if !self.unanswered.is_empty() || matches!(why, Lost::Failed(_)) {
             warn!(
                 channel = %self.channel,
                 %why,
-                unanswered = self.unanswered,
+                unanswered = self.unanswered.len(),
                 "the transmit stream is gone"
             );
         }
-        for _ in 0..self.unanswered {
+        if self.unanswered.is_empty() {
+            return;
+        }
+        for _ in &self.unanswered {
             crate::metrics::record_frame_dropped("transmit_unanswered");
         }
-        self.unanswered_are(0);
+        self.is_sending(false);
     }
 
-    fn unanswered_are(&mut self, frames: usize) {
-        let was_sending = self.unanswered > 0;
-        self.unanswered = frames;
-        if was_sending != (frames > 0) {
-            let _ = self.port.send(Report::Sending(frames > 0));
-        }
+    fn is_sending(&self, sending: bool) {
+        let _ = self.port.send(Report::Sending(sending));
     }
 
     fn hand_over(&mut self, request: TransmitRequest) {
+        let TransmitRequest { modulation, framing, payload, link } = request;
         let request = modem_api::TransmitRequest {
             channel: self.channel.to_owned(),
-            modulation: request.modulation as i32,
-            framing: request.framing as i32,
-            payload: request.payload,
+            modulation: modulation as i32,
+            framing: framing as i32,
+            payload,
         };
-        self.unanswered_are(self.unanswered + 1);
+        if self.unanswered.is_empty() {
+            self.is_sending(true);
+        }
+        self.unanswered.push_back(link);
         if let Some(frames) = &self.frames {
             let _ = frames.try_send(request);
         }
     }
 
     fn answered(&mut self, result: &modem_api::TransmitResponse) {
-        self.unanswered_are(self.unanswered.saturating_sub(1));
+        let link = self.unanswered.pop_front().flatten();
+        if self.unanswered.is_empty() {
+            self.is_sending(false);
+        }
         if !result.accepted {
             crate::metrics::record_frame_dropped("transmit_rejected");
             warn!(channel = %self.channel, error = result.error, "transmit rejected by modem");
+        }
+        if let Some(link) = link.filter(|_| result.no_route) {
+            let _ = link.try_send(NoRoute);
         }
     }
 }

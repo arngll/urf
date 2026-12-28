@@ -79,6 +79,7 @@ use callers::{Expected, accept};
 use config::{Bind, Config, DEFAULT_MTU, Reach, Remote, Socket};
 use modem::modem_server::{Modem, ModemServer};
 use peer::{NameLookup, SystemResolver};
+use routes::NotSent;
 use sockets::{Sockets, Udp};
 use stations::{Address, Stations};
 
@@ -631,12 +632,12 @@ impl Axinetd {
         }
     }
 
-    async fn send_on(&self, channel: &Channel, frame: &[u8]) -> Result<(), String> {
-        let addresses = channel
-            .reception
-            .stations()
-            .addresses_for(frame, Instant::now())
-            .map_err(|e| e.to_string())?;
+    async fn send_to_each(
+        &self,
+        channel: &Channel,
+        addresses: Vec<Address>,
+        frame: &[u8],
+    ) -> Result<(), String> {
         let mut sent_to = Vec::new();
         let mut taken = false;
         let mut refusal = None;
@@ -670,7 +671,16 @@ impl Axinetd {
         let Some(channel) = self.channels.get(&request.channel) else {
             return refused(unknown_channel(&request.channel));
         };
-        match self.send_on(channel, &request.payload).await {
+        let frame = &request.payload;
+        let found = channel.reception.stations().addresses_for(frame, Instant::now());
+        let addresses = match found {
+            Ok(addresses) => addresses,
+            Err(why) => {
+                let no_route = matches!(why, NotSent::Unknown(_));
+                return modem::TransmitResponse { no_route, ..refused(why.to_string()) };
+            }
+        };
+        match self.send_to_each(channel, addresses, frame).await {
             Ok(()) => accepted(),
             Err(error) => refused(error),
         }

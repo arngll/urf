@@ -97,6 +97,7 @@ pub(super) fn event(event: &Event) -> String {
         Event::ConnectRequest => String::from("connect"),
         Event::DisconnectRequest => String::from("disconnect"),
         Event::DataRequest(..) => String::from("data"),
+        Event::NoRoute => String::from("no route"),
         Event::T1Expired => String::from("T1"),
         Event::T2Expired => String::from("T2"),
         Event::T3Expired => String::from("T3"),

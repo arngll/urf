@@ -279,8 +279,11 @@ that a route names is never forgotten.
 
 A frame that is not sent is refused, and the answer to packetd names the
 station: `no route names KA5D-7 and it has not been heard`.  packetd logs
-the answer.  It does not end the link attempt that the frame belongs to,
-so a call to such a station fails when its retries run out.
+the answer.  The answer also says, as a value (`no_route`), that axinetd has
+no way to the station.  packetd then ends the link that the frame belongs
+to, whether it is still being made or is up, so a call to such a station
+fails at once with the reason "no route".  No other refusal ends a link:
+a TCP peer that is not connected may be back before the next retry.
 
 The path that is searched is an AX.25 one, so a frame that is not AX.25,
 as ARNGLL's are not, is refused too.  An ARNGLL frame that arrives is

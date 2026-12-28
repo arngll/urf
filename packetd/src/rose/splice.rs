@@ -150,7 +150,9 @@ impl Splice {
         // accepting the call then would leave it with no link to splice
         // it to.
         let answer = match self.user.ended {
-            Some(session::Closed::Timeout | session::Closed::LinkFailure) => Answer::Absent,
+            Some(
+                session::Closed::Timeout | session::Closed::NoRoute | session::Closed::LinkFailure,
+            ) => Answer::Absent,
             Some(_) => Answer::Refused,
             None if self.user.up => Answer::Answered,
             None => return None,

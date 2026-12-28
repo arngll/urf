@@ -101,8 +101,12 @@ async fn answer(
         Err(refusal) => TxResult::Error(refusal),
     };
     Ok(match result {
-        TxResult::Accepted => modem_api::TransmitResponse { accepted: true, error: String::new() },
-        TxResult::Error(error) => modem_api::TransmitResponse { accepted: false, error },
+        TxResult::Accepted => {
+            modem_api::TransmitResponse { accepted: true, error: String::new(), no_route: false }
+        }
+        TxResult::Error(error) => {
+            modem_api::TransmitResponse { accepted: false, error, no_route: false }
+        }
     })
 }
 
@@ -359,11 +363,11 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn accepted() -> modem_api::TransmitResponse {
-        modem_api::TransmitResponse { accepted: true, error: String::new() }
+        modem_api::TransmitResponse { accepted: true, error: String::new(), no_route: false }
     }
 
     fn refused(error: &str) -> modem_api::TransmitResponse {
-        modem_api::TransmitResponse { accepted: false, error: error.into() }
+        modem_api::TransmitResponse { accepted: false, error: error.into(), no_route: false }
     }
 
     #[tokio::test]

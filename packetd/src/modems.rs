@@ -46,12 +46,12 @@ pub fn every_channel<T: Clone + Send + 'static>(
 
 /// The answer to a transmit the modem took.
 pub fn accepted() -> modem::TransmitResponse {
-    modem::TransmitResponse { accepted: true, error: String::new() }
+    modem::TransmitResponse { accepted: true, error: String::new(), no_route: false }
 }
 
 /// The answer to a transmit the modem would not take, and why.
 pub fn refused(error: String) -> modem::TransmitResponse {
-    modem::TransmitResponse { accepted: false, error }
+    modem::TransmitResponse { accepted: false, error, no_route: false }
 }
 
 /// A carrier-detect event for `channel` saying `up`.  What a real
