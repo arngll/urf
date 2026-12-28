@@ -143,8 +143,8 @@ fn hears_ack(awaiting: &mut Awaiting, acs: u16, from: &str) -> Option<Ack> {
     hears(awaiting, &Ack { acs, from: ham(from) }.frame(), &[])
 }
 
-fn acknowledged(acs: u16, from: &str) -> Option<Ack> {
-    Some(Ack { acs, from: ham(from) })
+fn acknowledged(acs: u16, from: &str) -> Ack {
+    Ack { acs, from: ham(from) }
 }
 
 #[test]
@@ -153,7 +153,7 @@ fn a_frame_to_a_station_is_acknowledged_by_that_stations_ack_of_it() {
     let mut awaiting = Awaiting::of(&direct, b"test", &direct.to_vec(b"test")).unwrap();
     assert_eq!(hears_ack(&mut awaiting, 0xBEEF, "VK3XX"), None);
     assert_eq!(hears_ack(&mut awaiting, 0x10C9, "X1X"), None);
-    assert_eq!(hears_ack(&mut awaiting, 0x10C9, "VK3XX"), acknowledged(0x10C9, "VK3XX"));
+    assert_eq!(hears_ack(&mut awaiting, 0x10C9, "VK3XX"), Some(acknowledged(0x10C9, "VK3XX")));
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn a_relay_is_answered_by_the_destinations_ack_of_the_frame_it_sent_on() {
     let mut awaiting = Awaiting::of(&onward, b"relay", &onward.to_vec(b"relay")).unwrap();
     assert_eq!(hears(&mut awaiting, &onward, b"relay"), None);
     assert_eq!(hears_ack(&mut awaiting, 0xE697, "VK3XX"), None);
-    assert_eq!(hears_ack(&mut awaiting, 0xE697, "X1X"), acknowledged(0xE697, "X1X"));
+    assert_eq!(hears_ack(&mut awaiting, 0xE697, "X1X"), Some(acknowledged(0xE697, "X1X")));
 }
 
 #[test]
@@ -174,7 +174,7 @@ fn a_source_awaits_the_destinations_ack_of_the_frame_it_heard_its_relay_send_on(
     assert_eq!(hears(&mut awaiting, &onward, b"relay"), None);
     assert_eq!(hears_ack(&mut awaiting, 0xB653, "X1X"), None);
     assert_eq!(hears_ack(&mut awaiting, 0xE697, "VK3XX"), None);
-    assert_eq!(hears_ack(&mut awaiting, 0xE697, "X1X"), acknowledged(0xE697, "X1X"));
+    assert_eq!(hears_ack(&mut awaiting, 0xE697, "X1X"), Some(acknowledged(0xE697, "X1X")));
 }
 
 #[test]
@@ -223,7 +223,7 @@ fn every_transmission_of_the_relays_that_the_source_heard_may_be_the_one_acknowl
         assert_eq!(hears(&mut awaiting, &first, b"relay"), None);
         assert_eq!(hears(&mut awaiting, &second, b"relay"), None);
         let acs = acs(answered);
-        assert_eq!(hears_ack(&mut awaiting, acs, "X1X"), acknowledged(acs, "X1X"));
+        assert_eq!(hears_ack(&mut awaiting, acs, "X1X"), Some(acknowledged(acs, "X1X")));
     }
 }
 

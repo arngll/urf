@@ -1890,7 +1890,11 @@ fn a_frame_that_asks_for_an_ack_is_relayed_once_when_there_is_no_room_to_wait_fo
     };
     handle.route_frame(VHF, &asks(Direction::Inbound));
     assert!(relayed.try_recv().is_err(), "only a data frame waits for an ack");
-    assert_eq!(port_rx.try_recv().unwrap().to_vec(), asks(Direction::Outbound));
+    let sent_on = through_us(Direction::Outbound)
+        .as_type(protocol::arngll::FrameType::MacCommand)
+        .on_network(protocol::arngll::NetworkId::default())
+        .to_vec(&request);
+    assert_eq!(port_rx.try_recv().unwrap().to_vec(), sent_on);
 }
 
 #[test]
@@ -2063,13 +2067,14 @@ fn a_frame_to_us_or_to_all_on_its_way_to_a_relay_is_taken_only_once_the_relay_ha
     let through_w1aw = |to, direction| {
         FrameInfo::data(to, ham("N7LEM"), Some((ham("W1AW"), direction))).with_ack_requested(true)
     };
-    for to in [ham("NJ7P"), HamAddr::BROADCAST] {
+    for (to, acks) in [(ham("NJ7P"), 1), (HamAddr::BROADCAST, 0)] {
         handle.route_frame(VHF, &through_w1aw(to, Direction::Inbound).to_vec(b"hi"));
         assert!(heard.try_arngll().is_none());
         assert!(port_rx.try_recv().is_err(), "not acknowledged");
         handle.route_frame(VHF, &through_w1aw(to, Direction::Outbound).to_vec(b"hi"));
         assert!(heard.try_arngll().is_some());
         assert!(heard.try_arngll().is_none());
+        assert_eq!(port_rx.try_iter().count(), acks);
     }
 
     let request = protocol::arngll::beacon::MacCommand::BeaconRequest { nonce: None }.encode();
