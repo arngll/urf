@@ -2082,8 +2082,8 @@ fn a_station_not_known_is_asked_from_the_address_its_frame_was_for_and_heard_onc
         secured_handle(&dir.path().join("n7lem.counter"), "N7LEM", "KZ2X");
     let heard = arngll_heard_by(&nj7p, "KZ2X");
     let mac = n7lem.mac(VHF).unwrap();
-    let to_kz2x = protocol::arngll::FrameInfo::data(ham("KZ2X"), ham("N7LEM"), None)
-        .with_ack_requested(true);
+    let to_kz2x =
+        protocol::arngll::FrameInfo::data(ham("KZ2X"), ham("N7LEM"), None).with_ack_requested(true);
 
     nj7p.route_frame(VHF, &mac.arngll_frame(&to_kz2x, b"first").unwrap());
     assert!(heard.try_arngll().is_none());

@@ -54,7 +54,8 @@ fn a_port_that_does_not_beacon_still_answers_a_request_echoing_its_nonce() {
     beacons.asked(start, Duration::from_millis(40), to_all(), Some(nonce.clone()));
     assert_eq!(beacons.until_due(start), Some(Duration::from_millis(40)));
     assert!(beacons.due(start + Duration::from_millis(39), Some(ham("VK3XX"))).is_none());
-    let bytes = beacons.due(start + Duration::from_millis(40), Some(ham("VK3XX"))).expect("the answer");
+    let bytes =
+        beacons.due(start + Duration::from_millis(40), Some(ham("VK3XX"))).expect("the answer");
     let (_, beacon) = beacon_of(&bytes);
     assert_eq!(beacon.nonce, Some(nonce));
     assert_eq!(beacons.until_due(start + Duration::from_secs(1)), None);
@@ -65,12 +66,7 @@ fn a_request_asked_sooner_wins_and_the_backoff_is_within_bounds_and_spread() {
     let start = Instant::now();
     let beacons = Beacons::new(&policy(None), start);
     beacons.asked(start, Duration::from_millis(90), to_all(), None);
-    beacons.asked(
-        start,
-        Duration::from_millis(10),
-        to_all(),
-        Some(Nonce::new(&[9]).unwrap()),
-    );
+    beacons.asked(start, Duration::from_millis(10), to_all(), Some(Nonce::new(&[9]).unwrap()));
     assert_eq!(beacons.until_due(start), Some(Duration::from_millis(10)));
     beacons.asked(start, Duration::from_millis(50), to_all(), None);
     assert_eq!(beacons.until_due(start), Some(Duration::from_millis(10)));

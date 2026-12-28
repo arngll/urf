@@ -7039,12 +7039,13 @@ one key, whenever the sender restarts, because a counter is reserved in the
 file before it is used.  Frames leave in the order of their counters, because
 sealing a frame and sending it are one step.  No data frame is taken twice, because a frame below
 the expected counter is dropped and only a beacon that echoes a nonce still
-in use can set that counter back.  That needs one rule which the
+in use can set that counter back.  That needs two rules which the
 specification does not have and [arngll-security](arngll-security.md)
-explains: any fresh frame from a peer ends the request for its beacon.  It
-also depends on the hearer not restarting, since packetd keeps its peers'
-counters in memory and takes the first frame of a station it has no counter
-for.
+explains: any fresh frame from a peer ends the request for its beacon, and
+nothing is taken from a station whose counter is not known.  With the second,
+the hearer may restart.  A recorded frame that is given the address of another
+relay is not taken either, unless that address belongs to a station that holds
+the key and whose counter is lower.
 
 **Networks.**  An ARNGLL port is on one network, whose number is the
 `netid` of its `arngll` block, or 0.  The specification has no way for
@@ -7065,8 +7066,9 @@ handles the number.
 how often: a Beacon frame from the port's HAM-64 address to all nodes,
 saying the configured `protocol`, that the
 station relays (Caps), and the `network-name`.  A beacon request
-heard, to us or to all nodes, is answered with one: at once, to the
-station that asked, when it was to us, and to all nodes after a
+heard, to an address held on the port or to all nodes, is answered with
+one: at once, from the address asked to the station that asked, when it
+was to one address, and to all nodes after a
 back-off within the specification's 0.1 s when it was to all nodes, so
 the stations asked do not answer together; the back-off is a function
 of the request's checksum and our address, so it is spread across

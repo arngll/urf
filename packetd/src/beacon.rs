@@ -41,13 +41,13 @@ struct Said {
 }
 
 /// When beacons go: the next periodic one, if the port beacons at
-/// all, and the answers asked for, by where each goes, with the nonce
-/// to echo.
+/// all, and the answers asked for, by the address asked and where each
+/// goes, with the nonce to echo.
 #[derive(Debug, Default)]
 struct When {
     periodic: Option<Instant>,
     interval: Option<Duration>,
-    asked: HashMap<HamAddr, Answer>,
+    asked: HashMap<(HamAddr, HamAddr), Answer>,
 }
 
 #[derive(Debug)]
@@ -69,20 +69,20 @@ impl Beacons {
         }
     }
 
-    /// A beacon request heard at `now`: one is due to `dst` after
-    /// `backoff`, echoing `nonce`.  An answer to `dst` already due
-    /// sooner stands.
+    /// A beacon request heard at `now`: one is due from `src` to `dst`
+    /// after `backoff`, echoing `nonce`.  An answer between the two
+    /// already due sooner stands.
     pub(crate) fn asked(
         &self,
         now: Instant,
         backoff: Duration,
-        dst: HamAddr,
+        (src, dst): (HamAddr, HamAddr),
         nonce: Option<Nonce>,
     ) {
         let mut when = self.lock();
         let at = now + backoff;
-        if when.asked.get(&dst).is_none_or(|answer| at < answer.at) {
-            when.asked.insert(dst, Answer { at, nonce });
+        if when.asked.get(&(src, dst)).is_none_or(|answer| at < answer.at) {
+            when.asked.insert((src, dst), Answer { at, nonce });
         }
     }
 
@@ -97,14 +97,14 @@ impl Beacons {
             .map(|at| at.saturating_duration_since(now))
     }
 
-    /// The beacon due at `now`, if one is, from `src`: its frame and
-    /// what it says.
-    pub(crate) fn due(&self, now: Instant, src: HamAddr) -> Option<(FrameInfo, Vec<u8>)> {
+    /// The beacon due at `now`, if one is, a periodic one from `us`: its
+    /// frame and what it says.
+    pub(crate) fn due(&self, now: Instant, us: Option<HamAddr>) -> Option<(FrameInfo, Vec<u8>)> {
         let mut when = self.lock();
         let asked = when.asked.iter().filter(|(_, answer)| answer.at <= now);
-        let answering = asked.min_by_key(|(_, answer)| answer.at).map(|(dst, _)| *dst);
-        let nonce = answering.and_then(|dst| when.asked.remove(&dst)?.nonce);
-        let dst = answering.unwrap_or(HamAddr::BROADCAST);
+        let answering = asked.min_by_key(|(_, answer)| answer.at).map(|(ends, _)| *ends);
+        let nonce = answering.and_then(|ends| when.asked.remove(&ends)?.nonce);
+        let (src, dst) = answering.or_else(|| Some((us?, HamAddr::BROADCAST)))?;
         let mut due = answering.is_some();
         if dst == HamAddr::BROADCAST
             && let (Some(at), Some(interval)) = (when.periodic, when.interval)

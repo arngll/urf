@@ -35,25 +35,49 @@ impl Asked {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Peer {
+    Asked(Asked),
+    Known { next: u64, asked: Option<Asked> },
+}
+
+impl Peer {
+    fn next(&self) -> Option<u64> {
+        match self {
+            Self::Asked(_) => None,
+            Self::Known { next, .. } => Some(*next),
+        }
+    }
+
+    fn asked(&self) -> Option<&Asked> {
+        match self {
+            Self::Asked(asked) => Some(asked),
+            Self::Known { asked, .. } => asked.as_ref(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotFresh {
+    Unknown,
+    Used,
+}
+
 /// The next counter each peer may use.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Peers {
-    next: HashMap<HamAddr, u64>,
-    /// The nonce this station last asked each peer for a beacon with,
-    /// spent when a beacon echoes it, and forgotten when none does.
-    asked: HashMap<HamAddr, Asked>,
-}
+pub struct Peers(HashMap<HamAddr, Peer>);
 
 impl Peers {
     /// Whether a secured frame from `src` with `counter`, whose MIC has
     /// checked, is fresh: not below the next counter `src` may use.
     /// A fresh frame's counter is used up.
-    pub fn take(&mut self, src: HamAddr, counter: u32) -> bool {
-        let fresh = self.next.get(&src).is_none_or(|&next| u64::from(counter) >= next);
-        if fresh {
-            self.learn(src, counter);
+    pub fn take(&mut self, src: HamAddr, counter: u32) -> Result<(), NotFresh> {
+        let next = self.0.get(&src).and_then(Peer::next).ok_or(NotFresh::Unknown)?;
+        if u64::from(counter) < next {
+            return Err(NotFresh::Used);
         }
-        fresh
+        self.learn(src, counter);
+        Ok(())
     }
 
     /// A nonce to ask `peer` for a beacon with, remembered until the
@@ -69,17 +93,34 @@ impl Peers {
         nonce: impl FnOnce() -> Nonce,
         now: Instant,
     ) -> Option<Nonce> {
-        self.asked.retain(|_, ask| ask.stands(now));
-        if self.asked.contains_key(&peer) {
+        self.forget_unanswered(now);
+        let known = self.0.get(&peer);
+        if known.and_then(Peer::asked).is_some() {
             return None;
         }
         let nonce = nonce();
-        self.asked.insert(peer, Asked { nonce: nonce.clone(), at: now });
+        let asked = Asked { nonce: nonce.clone(), at: now };
+        let peer_now = match known.and_then(Peer::next) {
+            Some(next) => Peer::Known { next, asked: Some(asked) },
+            None => Peer::Asked(asked),
+        };
+        self.0.insert(peer, peer_now);
         Some(nonce)
     }
 
+    fn forget_unanswered(&mut self, now: Instant) {
+        self.0.retain(|_, peer| match peer {
+            Peer::Asked(asked) => asked.stands(now),
+            Peer::Known { asked, .. } => {
+                asked.take_if(|asked| !asked.stands(now));
+                true
+            }
+        });
+    }
+
     pub fn answered(&mut self, src: HamAddr, counter: u32, echoed: &Nonce, now: Instant) -> bool {
-        let ours = self.asked.get(&src).is_some_and(|ask| ask.stands(now) && ask.nonce == *echoed);
+        let asked = self.0.get(&src).and_then(Peer::asked);
+        let ours = asked.is_some_and(|ask| ask.stands(now) && ask.nonce == *echoed);
         if ours {
             self.learn(src, counter);
         }
@@ -92,8 +133,7 @@ impl Peers {
     /// goes back.  Nothing else a peer says may set it back, or a
     /// frame replayed would open the frames after it to replay too.
     fn learn(&mut self, src: HamAddr, counter: u32) {
-        self.next.insert(src, u64::from(counter) + 1);
-        self.asked.remove(&src);
+        self.0.insert(src, Peer::Known { next: u64::from(counter) + 1, asked: None });
     }
 }
 

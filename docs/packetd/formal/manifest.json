@@ -14,6 +14,7 @@
   "arngll_counter_nonce_kept.cfg": {"spec":"arngll_counter","expect":"violates","invariant":"TakenOnce","issue":"urf-knn.68.541"},
   "arngll_counter_overtaken.cfg": {"spec":"arngll_counter","expect":"violates","invariant":"InOrder","issue":"urf-knn.68.548"},
   "arngll_counter_renamed.cfg": {"spec":"arngll_counter","expect":"violates","invariant":"TakenOnce","issue":"urf-knn.68.544"},
+  "arngll_counter_renamed_station.cfg": {"spec":"arngll_counter","expect":"violates","invariant":"TakenOnce","issue":"urf-knn.68.544"},
   "arngll_counter_request_learns.cfg": {"spec":"arngll_counter","expect":"violates","invariant":"TakenOnce"},
   "arngll_counter_sealed_once.cfg": {"spec":"arngll_counter","expect":"violates","invariant":"CountersOnce"},
   "arngll_counter_unchecked.cfg": {"spec":"arngll_counter","expect":"violates","invariant":"TakenOnce"},

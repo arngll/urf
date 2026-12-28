@@ -146,8 +146,8 @@ impl Port {
         if !self.switch.ports_started() {
             return;
         }
-        let due = |from| self.mac.beacons().due(Instant::now(), from);
-        let Some((beacon, says)) = self.mac.hamaddr().and_then(due) else {
+        let due = self.mac.beacons().due(Instant::now(), self.mac.hamaddr());
+        let Some((beacon, says)) = due else {
             return;
         };
         let sent = self.mac.send_arngll(&beacon, &says, |frame| {

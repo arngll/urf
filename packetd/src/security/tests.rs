@@ -591,9 +591,8 @@ fn a_relayed_frame_given_another_relays_address_is_not_taken_again() {
     let vk3xx = started(ArngllSecurity::keyless(dir.path().join("a")).sending_by(1, for_all()));
     let nj7p = started(ArngllSecurity::keyless(dir.path().join("b")).indexing(1, for_all()));
     finds((&nj7p, "NJ7P"), (&vk3xx, "VK3XX"));
-    let from = |relay| {
-        FrameInfo::data(ham("NJ7P"), ham("N7LEM"), Some((ham(relay), Direction::Outbound)))
-    };
+    let from =
+        |relay| FrameInfo::data(ham("NJ7P"), ham("N7LEM"), Some((ham(relay), Direction::Outbound)));
     let wire = vk3xx.seal(&from("VK3XX"), b"once").unwrap();
     assert!(heard(&nj7p, &wire).is_ok());
 

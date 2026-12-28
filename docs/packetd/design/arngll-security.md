@@ -94,8 +94,13 @@ of *a* literally, so neither `RLYADDR` nor `KID` is covered.  A frame
 whose relay address was changed still opens, and a frame whose key index
 was changed opens only under the key that it now names.
 
-**Counters.**  A peer table holds the next counter that each peer may
-use, and a frame with a counter below it is a replay.  A station's own
+**Counters.**  A peer table says of each peer where its counter is.  A peer
+that is not in the table is unknown.  One that has been asked for a beacon
+and has not answered is there with the nonce it was asked with.  A known peer
+is there with the next counter that it may use, and with a nonce too while it
+is being asked again.  A frame from a known peer with a counter below the
+next one is a replay, and a secured frame from a peer that is not known is
+refused (see "Asking first" below).  A station's own
 counter must not repeat across restarts, so it is reserved ahead in a
 file.  On start the port reads the reservation and writes one that is a
 block further on.  When that block is used up, it writes the next
@@ -127,17 +132,17 @@ still find each other.
 
 Any other frame that is heard unsecured, whether it carries data or a
 MAC command, is dropped.  A secured frame of any type must open and must
-be fresh: it is dropped if its MIC does not check, or if its sender has
-already used its counter.  Besides the beacon described below, only a
+be fresh: it is dropped if its MIC does not check, if its sender's counter
+is not known, or if its sender has already used its counter.  Besides the beacon described below, only a
 beacon request is excused from being fresh.  It is accepted even if its
 counter is below the one expected from its sender, as the specification
 says, but it never sets the expected counter back.  If it did, replaying
 one request would open the way to replaying every frame after it.
 
 What does set a peer's counter is a beacon that echoes a nonce we sent.
-When a peer's frame is refused as a replay, because the peer's key was
-changed and its counter begun again, packetd asks it for a beacon and
-includes a nonce.  The station asked is the one that sent the frame on
+When a peer's frame is refused, because the peer is not known or because its
+counter is below the table, as it is after the peer's key was changed and its
+counter begun again, packetd asks it for a beacon and includes a nonce.  The station asked is the one that sent the frame on
 this hop, which is the relay when a relay sent it on, because that is
 the station whose key and counter the frame was checked against.  A
 request to one station is answered with a beacon to the station that
@@ -155,8 +160,46 @@ the same beacon heard twice is a replay like any other.
 counters on both sides, and
 [the architecture](ax25-netrom-architecture.md) says what it covers.
 
-**A rule of our own.**  The specification does not have this rule; packetd
-adds it.  A request for a beacon ends when any fresh frame of the peer's is
+**Asking first.**  The specification compares a frame's counter with "the
+peer frame counter" and does not say what to do when there is none.  It adds
+that a station can learn a peer's counter by a beacon request with a nonce.
+packetd makes that the only way: it takes nothing secured from a peer until a
+beacon has echoed the nonce it was asked with.  If packetd took the first
+frame that it heard instead, then after every restart, when its table is
+empty, anybody could play back every frame recorded before.
+
+This has a cost.  A peer that cannot answer a beacon request is never heard
+on a secured port, however good its key is.  The first frame of every peer
+after packetd starts is lost.  If it asked for an acknowledgment, it gets
+none and goes again, by which time the beacon has usually come, so the sender
+sees one try more.  A frame that goes once, as one to all stations does, is
+lost for good.  If the request or the beacon is lost on the air, the peer is
+asked again only once the request has been forgotten, which takes a minute.
+
+packetd asks only about a frame that was for it: one to an address that it
+holds on the port, one going to it as relay, or one to all stations or a
+group.  Stations that share an index key would otherwise all ask each other
+as soon as any two of them talked.  It asks from the address that the frame
+was for, because a pair key belongs to that address.  In the same way it
+answers a request made to any address that it holds on the port, a client's as
+well as its own, and answers from that address.  A frame that a client sent
+from an address of its own would otherwise never be heard by a station that
+asks first.  To ask about a frame to all stations or to a group, the port
+needs an address of its own.
+
+The rule also limits what can be done with the relay's address, which the
+MIC does not cover.  Somebody who recorded a relayed frame under an index key
+can change the relay's address in it, and the frame still opens.  If the new
+address belongs to nobody, or to a station without the key, the request for a
+beacon is never answered and the frame is not taken.  If it belongs to
+another station that holds the key, that station answers for itself.  Its
+counter then decides, and if it is below the one in the recorded frame,
+packetd takes the frame once more.  packetd cannot tell the two apart; only a
+MIC that covers `RLYADDR` could.  A frame under a pair key is safe, since the
+changed address also selects another key.
+
+**Any fresh frame ends the asking.**  The specification does not have this
+rule either.  A request for a beacon ends when any fresh frame of the peer's is
 heard, whether or not that frame is the beacon.  A fresh frame shows that the
 peer's counter did not go back, so nothing is left to ask, and from then on
 no beacon that echoes the nonce is believed.  Without the rule, a third

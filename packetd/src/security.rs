@@ -27,7 +27,7 @@ use std::time::Instant;
 
 use bytes::Bytes;
 use protocol::arngll::beacon::{Beacon, MacCommand, Nonce};
-use protocol::arngll::counter::{Exhausted, Own, Peers};
+use protocol::arngll::counter::{Exhausted, NotFresh, Own, Peers};
 use protocol::arngll::security;
 use protocol::arngll::{Direction, FrameInfo, FrameType, KeyId, NetworkId, Security};
 use urf::arngll::HamAddr;
@@ -71,6 +71,8 @@ pub(crate) enum NotHeard {
     /// The frame's counter is below the one its sender may use.
     #[error("its counter was used")]
     Replay,
+    #[error("its sender's counter is not known")]
+    Unknown,
     /// The frame is not secured, and is not one a station may send so.
     #[error("it is not secured")]
     Unsecured,
@@ -79,6 +81,15 @@ pub(crate) enum NotHeard {
     /// The frame's MIC is shorter than the port asks its own to be.
     #[error("its MIC is {} octets, shorter than ours", .0.octets())]
     ShortMic(protocol::arngll::MicLen),
+}
+
+impl From<NotFresh> for NotHeard {
+    fn from(why: NotFresh) -> Self {
+        match why {
+            NotFresh::Unknown => Self::Unknown,
+            NotFresh::Used => Self::Replay,
+        }
+    }
 }
 
 /// A port's keys and frame counters.
@@ -165,14 +176,14 @@ impl Port {
         // counter went back, as the specification has it; what it says
         // its counter is is not taken, so that one replayed does not
         // open the frames after it to replay too.
-        if !peers.take(transmitter, sealed.counter()) {
+        if let Err(why) = peers.take(transmitter, sealed.counter()) {
             // A beacon answering a nonce this station sent says where
             // the peer's counter is now, which is how a peer whose
             // counter went back is found again.
             let answers = echoed_nonce(info, &opened)
                 .is_some_and(|nonce| peers.answered(transmitter, sealed.counter(), &nonce, now));
             if !answers && !is_beacon_request(info, &opened) {
-                return Err(NotHeard::Replay);
+                return Err(why.into());
             }
         }
         Ok(Cow::Owned(opened))
@@ -215,7 +226,7 @@ fn echoed_nonce(info: &FrameInfo, payload: &[u8]) -> Option<Nonce> {
 }
 
 /// The station a frame goes to on this hop.
-fn receiver(info: &FrameInfo) -> HamAddr {
+pub(crate) fn receiver(info: &FrameInfo) -> HamAddr {
     match info.relay() {
         Some((relay, Direction::Inbound)) => relay,
         _ => info.dst(),

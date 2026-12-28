@@ -1688,17 +1688,29 @@ impl Handle {
         }
     }
 
-    /// Ask a peer whose frames are refused as replays for a beacon,
-    /// with a nonce of ours, so that the beacon answering says where
-    /// its counter is now.
+    /// Ask a peer whose frames are refused as replays, or whose counter
+    /// is not known, for a beacon, with a nonce of ours, so that the
+    /// beacon answering says where its counter is now.
     ///
     /// A peer already asked is not asked again until it answers or the
     /// ask is forgotten, so a station whose counter went back is asked
     /// once rather than once a frame.
-    fn ask_where_a_peer_is(&self, port_id: port::Num, mac: &port::Mac, peer: urf::arngll::HamAddr) {
-        let Some(us) = mac.hamaddr() else {
+    fn ask_where_a_peer_is(
+        &self,
+        port_id: port::Num,
+        mac: &port::Mac,
+        info: &protocol::arngll::FrameInfo,
+    ) {
+        let to = crate::security::receiver(info);
+        let us = if to.is_unicast() {
+            self.holds_arngll((port_id, mac), to).then_some(to)
+        } else {
+            mac.hamaddr()
+        };
+        let Some(us) = us else {
             return;
         };
+        let peer = crate::security::transmitter(info);
         let Some(nonce) = mac.ask_for_beacon(peer, Instant::now()) else {
             return;
         };
@@ -1723,10 +1735,11 @@ impl Handle {
         info: &protocol::arngll::FrameInfo,
         refused: &crate::security::NotHeard,
     ) {
+        use crate::security::NotHeard;
         tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(), %refused, "ARNGLL: not heard");
         crate::metrics::record_frame_dropped("arngll_not_heard");
-        if *refused == crate::security::NotHeard::Replay {
-            self.ask_where_a_peer_is(port_id, mac, crate::security::transmitter(info));
+        if matches!(refused, NotHeard::Replay | NotHeard::Unknown) {
+            self.ask_where_a_peer_is(port_id, mac, info);
         }
     }
 
@@ -1754,13 +1767,13 @@ impl Handle {
         if info.frame_type() == FrameType::Beacon {
             self.tell_of(port_id, mac.hear_beacon(info, &payload, now));
         }
-        let ours = mac.hamaddrs().contains(&info.dst());
+        let ours = self.holds_arngll((port_id, mac), info.dst());
         let to_all = matches!(
             info.dst().kind(),
             Kind::Broadcast | Kind::Ipv6Multicast | Kind::Ipv4Multicast
         );
         if info.frame_type() == FrameType::MacCommand && (ours || to_all) {
-            Self::answer_mac_command(mac, info, &payload, raw, ours);
+            Self::answer_mac_command(mac, info, &payload, raw);
             return;
         }
         let ours = self.takes_arngll(port_id, info.dst(), ours);
@@ -1772,6 +1785,15 @@ impl Handle {
         }
         let mode = reception.and_then(|reception| reception.mode);
         self.relay_and_acknowledge((port_id, mac), info, &payload, raw, ours, mode);
+    }
+
+    fn holds_arngll(
+        &self,
+        (port_id, mac): (port::Num, &port::Mac),
+        address: urf::arngll::HamAddr,
+    ) -> bool {
+        mac.hamaddrs().contains(&address)
+            || self.shared.listeners.answers_arngll(port_id, address) != Err(NotTaken::Refused)
     }
 
     fn takes_arngll(&self, port: port::Num, dst: urf::arngll::HamAddr, own: bool) -> bool {
@@ -1797,23 +1819,23 @@ impl Handle {
         info: &protocol::arngll::FrameInfo,
         payload: &[u8],
         raw: &[u8],
-        ours: bool,
     ) {
         use protocol::arngll::beacon::MacCommand;
         match MacCommand::parse(payload) {
             Ok(MacCommand::BeaconRequest { nonce }) => {
-                let Some(us) = mac.hamaddr() else {
-                    return;
-                };
-                let (dst, backoff) = if ours {
-                    (info.src(), Duration::ZERO)
+                let (ends, backoff) = if info.dst().is_unicast() {
+                    ((info.dst(), info.src()), Duration::ZERO)
                 } else {
+                    let Some(us) = mac.hamaddr() else {
+                        return;
+                    };
                     let request = protocol::arngll::relay::acknowledgment(raw);
-                    (urf::arngll::HamAddr::BROADCAST, crate::beacon::backoff(request, us))
+                    let to_all = (us, urf::arngll::HamAddr::BROADCAST);
+                    (to_all, crate::beacon::backoff(request, us))
                 };
                 tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(),
                     backoff_ms = backoff.as_millis(), "ARNGLL: beacon asked for");
-                mac.beacons().asked(Instant::now(), backoff, dst, nonce);
+                mac.beacons().asked(Instant::now(), backoff, ends, nonce);
             }
             Ok(other) => {
                 tracing::debug!(port = %mac.name(), ?other, "ARNGLL: MAC command not answered");

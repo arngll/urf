@@ -16,9 +16,10 @@
 \* key.  It can have the peer answer a recorded beacon request again, because
 \* a request is heard whatever its counter is.
 \*
-\* A hearer that refuses a frame for its counter asks the peer for a beacon,
-\* with a nonce it has not used before, and a beacon with that nonce says where
-\* the peer's counter is, below what the hearer expects or not.
+\* A hearer that refuses a frame for its counter, or because it knows no counter
+\* for the peer, asks the peer for a beacon, with a nonce it has not used before.
+\* A beacon with that nonce says where the peer's counter is, below what the
+\* hearer expects or not.
 \*
 \* Properties:
 \*
@@ -27,16 +28,28 @@
 \*   InOrder       a frame is sent after every frame with a lower counter.
 \*
 \* The specification has both: a frame whose counter is below the peer's MUST
-\* be dropped, and a counter that has been used must NEVER be reused.  One rule
-\* is not the specification's but arngll-security.md's own, FreshEndsAsk.  A
+\* be dropped, and a counter that has been used must NEVER be reused.  Two rules
+\* are not the specification's but arngll-security.md's own.  One is
+\* FreshEndsAsk.  A
 \* beacon that echoes the nonce can still be a recording, if the hearer has
 \* taken later frames of the peer's since it was sent (.541).  Hearing a fresh
 \* frame shows that the peer's counter did not go back, so the question has been
 \* answered and the nonce is of no more use.
 \*
-\* The specification does not say what to do with a frame from a station that
-\* the hearer has no counter for.  packetd takes it, and so does the model, and
-\* TakenOnce then holds only while the hearer does not restart (.545).
+\* The other is AsksFirst.  The specification does not say what to do with a
+\* frame from a station that the hearer has no counter for, which is every
+\* station when the hearer has restarted (.545).  Any frame ever recorded would be
+\* fresh to such a hearer.  It takes nothing until the station's beacon has said
+\* where its counter is, and the nonce shows that the beacon is new.
+\*
+\* The MIC does not cover the relay's address, so the third station can put
+\* another name on a frame that a relay sent, and the hearer looks for the counter
+\* under that name.  The holding configuration has ProvesName FALSE, because that
+\* is how the specification is.  AsksFirst is enough where the name is nobody's,
+\* since nobody answers for it (.544).  It is not enough where the name is that of
+\* another station that holds the key.  That station answers for itself, and the
+\* frame is taken again if its counter is above that station's.  NameIsNobodys
+\* FALSE shows this, and only a MIC that covers the address would prevent it.
 \*
 \* Left out: the MIC, except that a frame opens only under the key it was sealed
 \* with; the counter's end at 0xFFFFFFFF; and the OCB nonce, which has the
@@ -51,6 +64,8 @@
 \*   SpendsNonce      a beacon that echoes the nonce spends it even where the
 \*                    beacon's counter is fresh (.541)
 \*   FreshEndsAsk     any fresh frame of the peer's ends the asking (.541)
+\*   AsksFirst        nothing is taken from a station whose counter is not known
+\*                    (.545)
 \*   ReservesFirst    a counter is reserved in the file before it is used
 \*   SealsEachTry     a frame that goes again is sealed again
 \*   SendsAsSealed    a frame is sent before the next one is sealed (.548)
@@ -59,6 +74,7 @@
 \*   ProvesName       the station that a frame's counter is kept for is proved
 \*                    by the MIC, as the relay's address is not (.544)
 \*
+\* NameIsNobodys is no rule but says which name the third station uses.
 \* FreshEndsAsk includes SpendsNonce, and a configuration with SpendsNonce TRUE
 \* and FreshEndsAsk FALSE shows that SpendsNonce is not enough.
 \*
@@ -77,17 +93,19 @@ CONSTANTS
     OnlyBeaconLearns,
     SpendsNonce,
     FreshEndsAsk,
+    AsksFirst,
     ReservesFirst,
     SealsEachTry,
     SendsAsSealed,
     ChangesKey,
-    ProvesName
+    ProvesName,
+    NameIsNobodys
 
 ASSUME /\ {MaxSent, Block} \subseteq Nat \ {0}
        /\ {MaxAsks, MaxRestarts, MaxStartsOver, MaxHearerRestarts} \subseteq Nat
        /\ {ChecksCounter, OnlyBeaconLearns, SpendsNonce, FreshEndsAsk,
-           ReservesFirst, SealsEachTry, SendsAsSealed, ChangesKey,
-           ProvesName} \subseteq BOOLEAN
+           AsksFirst, ReservesFirst, SealsEachTry, SendsAsSealed, ChangesKey,
+           ProvesName, NameIsNobodys} \subseteq BOOLEAN
 
 VARIABLES
     key,            \* the key in use, which both stations change together
@@ -211,7 +229,9 @@ StartOver ==
 ----
 \* The hearer.
 
-Fresh(f, n) == ~ChecksCounter \/ f.counter >= expects[n]
+Fresh(f, n) ==
+    \/ ~ChecksCounter
+    \/ IF expects[n] = 0 THEN ~AsksFirst ELSE f.counter >= expects[n]
 
 \* A beacon that says where the peer's counter is.
 Echoes(f, n) == f.kind = "beacon" /\ n = "peer" /\ asked # 0 /\ f.nonce = asked
@@ -231,6 +251,8 @@ HearFresh(f, n) ==
                 THEN 0 ELSE asked
     /\ UNCHANGED asks
 
+\* A station whose name is on a frame that it did not send is asked too, and it
+\* answers that it has sent one frame.  That exchange is one step here.
 HearStale(f, n) ==
     /\ ~Fresh(f, n)
     /\ UNCHANGED <<taken, twice>>
@@ -239,8 +261,12 @@ HearStale(f, n) ==
          [] f.kind = "request" ->
               /\ IF OnlyBeaconLearns THEN UNCHANGED expects ELSE Learns(f, n)
               /\ UNCHANGED <<asked, asks>>
+         [] n = "other" ->
+              /\ ~NameIsNobodys /\ expects[n] = 0
+              /\ expects' = [expects EXCEPT ![n] = 1]
+              /\ UNCHANGED <<asked, asks>>
          [] OTHER ->
-              /\ n = "peer" /\ asked = 0 /\ asks < MaxAsks
+              /\ asked = 0 /\ asks < MaxAsks
               /\ asks' = asks + 1
               /\ asked' = asks + 1
               /\ UNCHANGED expects
