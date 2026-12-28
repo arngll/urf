@@ -218,10 +218,11 @@ fn a_secured_arngll_message_crosses_between_two_packetd_sharing_a_key_and_an_uns
         ])
     };
 
-    // B shares a key with A: its message is heard and acknowledged.
+    // B shares a key with A, which asks it for a beacon first: its message
+    // is heard and acknowledged on the second try.
     let (ok, _, stderr) = send("VK2DOT", &b.sessions.url(), "sealed by B");
     assert!(
-        ok && stderr.contains("acknowledged by N7LEM on port vhf, try 1"),
+        ok && stderr.contains("acknowledged by N7LEM on port vhf, try 2"),
         "B's message was not acknowledged:\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))

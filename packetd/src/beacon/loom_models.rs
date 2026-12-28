@@ -34,9 +34,9 @@ fn a_beacon_falls_due_once_however_many_threads_look() {
         let at = start + INTERVAL;
         let other = {
             let beacons = Arc::clone(&beacons);
-            loom::thread::spawn(move || beacons.due(at, us()).is_some())
+            loom::thread::spawn(move || beacons.due(at, Some(us())).is_some())
         };
-        let mine = beacons.due(at, us()).is_some();
+        let mine = beacons.due(at, Some(us())).is_some();
         let theirs = other.join().expect("the other thread");
         assert_eq!(u8::from(mine) + u8::from(theirs), 1);
     });
@@ -55,10 +55,10 @@ fn a_request_while_a_beacon_goes_out_is_never_lost() {
             let beacons = Arc::clone(&beacons);
             let nonce = nonce.clone();
             loom::thread::spawn(move || {
-                beacons.asked(at, Duration::ZERO, HamAddr::BROADCAST, Some(nonce))
+                beacons.asked(at, Duration::ZERO, (us(), HamAddr::BROADCAST), Some(nonce))
             })
         };
-        let sent = beacons.due(at, us());
+        let sent = beacons.due(at, Some(us()));
         asking.join().expect("the asking thread");
         let answered = sent.is_some_and(|(_, payload)| payload.ends_with(&[0, 7]));
         let waiting = beacons.until_due(at) == Some(Duration::ZERO);

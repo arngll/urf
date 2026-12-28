@@ -72,8 +72,9 @@ fn two_senders_send_their_frames_in_the_order_of_the_counters() {
 /// counter it records happen under one lock.
 #[test]
 fn a_frame_heard_twice_at_once_is_taken_once() {
-    use protocol::arngll::FrameInfo;
+    use protocol::arngll::beacon::Beacon;
     use protocol::arngll::security::Key;
+    use protocol::arngll::{FrameInfo, FrameType};
     use urf::arngll::HamAddr;
 
     use super::NotHeard;
@@ -89,16 +90,17 @@ fn a_frame_heard_twice_at_once_is_taken_once() {
             Port::start(ArngllSecurity::keyless(dir.path().join("b")).sharing("N7LEM", key()))
                 .expect("a counter file"),
         );
-        let wire = Arc::new(
-            n7lem
-                .seal(&FrameInfo::data(addr("NJ7P"), addr("N7LEM"), None), b"hello")
-                .expect("sealed"),
-        );
+        let info = FrameInfo::data(addr("NJ7P"), addr("N7LEM"), None);
         let hear = |port: &Port, wire: &[u8]| {
             let (info, payload) = FrameInfo::parse(wire).expect("a frame");
             port.hear(&info, payload, wire, std::time::Instant::now())
                 .map(|opened| opened.into_owned())
         };
+        let nonce = nj7p.ask(addr("N7LEM"), std::time::Instant::now());
+        let says = Beacon { protocol: 1, params: Vec::new(), nonce }.encode();
+        let beacon = n7lem.seal(&info.clone().as_type(FrameType::Beacon), &says).expect("sealed");
+        assert_eq!(hear(&nj7p, &beacon), Ok(says));
+        let wire = Arc::new(n7lem.seal(&info, b"hello").expect("sealed"));
         let other = {
             let (nj7p, wire) = (Arc::clone(&nj7p), Arc::clone(&wire));
             loom::thread::spawn(move || hear(&nj7p, &wire))

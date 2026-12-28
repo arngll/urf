@@ -2021,7 +2021,7 @@ fn a_beacon_request_is_answered_at_once_when_to_us_and_after_a_backoff_when_to_a
     handle.route_frame(VHF, &raw);
     let now = Instant::now();
     assert_eq!(mac.beacons().until_due(now), Some(Duration::ZERO));
-    let (frame, payload) = mac.beacons().due(now, us).expect("the answer");
+    let (frame, payload) = mac.beacons().due(now, Some(us)).expect("the answer");
     assert_eq!(frame.frame_type(), protocol::arngll::FrameType::Beacon);
     assert_eq!(frame.src(), us);
     assert_eq!(protocol::arngll::beacon::Beacon::parse(&payload).unwrap().nonce, Some(nonce));
@@ -2060,6 +2060,79 @@ fn secured_handle(
     (handle, mgmt_rx, port_rx)
 }
 
+fn finds(
+    (hearer, sends): (&Handle, &crossbeam_channel::Receiver<port::Leaving>),
+    peer: &Handle,
+    first: &protocol::arngll::FrameInfo,
+) {
+    let mac = peer.mac(VHF).unwrap();
+    hearer.route_frame(VHF, &mac.arngll_frame(first, b"first").unwrap());
+    peer.route_frame(VHF, &sends.try_recv().expect("a beacon request"));
+    let (beacon, says) = mac.beacons().due(Instant::now(), None).expect("the answer");
+    hearer.route_frame(VHF, &mac.arngll_frame(&beacon, &says).unwrap());
+    assert!(sends.try_recv().is_err());
+}
+
+#[test]
+fn a_station_not_known_is_asked_from_the_address_its_frame_was_for_and_heard_once_it_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let (nj7p, _nj7p_mgmt, nj7p_sends) =
+        secured_handle(&dir.path().join("nj7p.counter"), "NJ7P", "N7LEM");
+    let (n7lem, _n7lem_mgmt, _n7lem_sends) =
+        secured_handle(&dir.path().join("n7lem.counter"), "N7LEM", "KZ2X");
+    let heard = arngll_heard_by(&nj7p, "KZ2X");
+    let mac = n7lem.mac(VHF).unwrap();
+    let to_kz2x = protocol::arngll::FrameInfo::data(ham("KZ2X"), ham("N7LEM"), None)
+        .with_ack_requested(true);
+
+    nj7p.route_frame(VHF, &mac.arngll_frame(&to_kz2x, b"first").unwrap());
+    assert!(heard.try_arngll().is_none());
+    let asked = nj7p_sends.try_recv().expect("a beacon request");
+    let (request, _) = protocol::arngll::FrameInfo::parse(&asked).unwrap();
+    assert_eq!(request.frame_type(), protocol::arngll::FrameType::MacCommand);
+    assert_eq!((request.src(), request.dst()), (ham("KZ2X"), ham("N7LEM")));
+    assert!(nj7p_sends.try_recv().is_err(), "not acknowledged");
+
+    n7lem.route_frame(VHF, &asked);
+    let (beacon, says) = mac.beacons().due(Instant::now(), None).expect("the answer");
+    nj7p.route_frame(VHF, &mac.arngll_frame(&beacon, &says).unwrap());
+    nj7p.route_frame(VHF, &mac.arngll_frame(&to_kz2x, b"again").unwrap());
+    let packet = heard.try_arngll().expect("heard");
+    assert_eq!(packet.payload, Bytes::from_static(b"again"));
+    assert_eq!(nj7p_sends.try_iter().count(), 1, "the Ack");
+}
+
+#[test]
+fn a_station_not_known_is_not_asked_for_a_frame_to_another_station() {
+    let dir = tempfile::tempdir().unwrap();
+    let (nj7p, _nj7p_mgmt, nj7p_sends) =
+        secured_handle(&dir.path().join("nj7p.counter"), "NJ7P", "N7LEM");
+    let (n7lem, _n7lem_mgmt, _n7lem_sends) =
+        secured_handle(&dir.path().join("n7lem.counter"), "N7LEM", "W1AW");
+    let to_w1aw = protocol::arngll::FrameInfo::data(ham("W1AW"), ham("N7LEM"), None);
+    let mac = n7lem.mac(VHF).unwrap();
+    nj7p.route_frame(VHF, &mac.arngll_frame(&to_w1aw, b"not for us").unwrap());
+    assert!(nj7p_sends.try_recv().is_err());
+}
+
+#[test]
+fn a_beacon_request_to_an_address_bound_here_is_answered_from_it_and_one_to_another_is_not() {
+    let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let _bound = handle.listeners().bind_arngll(VHF, ham("KZ2X"), Vec::new(), None);
+    let request = protocol::arngll::beacon::MacCommand::BeaconRequest { nonce: None }.encode();
+    let mac = handle.mac(VHF).unwrap();
+    let answered = |to| {
+        let raw = protocol::arngll::FrameInfo::data(ham(to), ham("N7LEM"), None)
+            .as_type(protocol::arngll::FrameType::MacCommand)
+            .to_vec(&request);
+        handle.route_frame(VHF, &raw);
+        let (beacon, _) = mac.beacons().due(Instant::now(), Some(ham("NJ7P")))?;
+        Some((beacon.src(), beacon.dst()))
+    };
+    assert_eq!(answered("KZ2X"), Some((ham("KZ2X"), ham("N7LEM"))));
+    assert_eq!(answered("W1AW"), None);
+}
+
 #[test]
 fn a_peer_whose_counter_went_back_is_asked_for_one_beacon_not_one_a_frame() {
     let dir = tempfile::tempdir().unwrap();
@@ -2069,6 +2142,7 @@ fn a_peer_whose_counter_went_back_is_asked_for_one_beacon_not_one_a_frame() {
     let to_nj7p = protocol::arngll::FrameInfo::data(ham("NJ7P"), ham("N7LEM"), None);
 
     let (n7lem, _n7lem_mgmt, _n7lem_sends) = secured_handle(&n7lem_counter, "N7LEM", "NJ7P");
+    finds((&nj7p, &nj7p_sends), &n7lem, &to_nj7p);
     for _ in 0..10 {
         let early = n7lem.mac(VHF).unwrap().arngll_frame(&to_nj7p, b"early").unwrap();
         nj7p.route_frame(VHF, &early);
@@ -2102,6 +2176,7 @@ fn a_relay_whose_counter_went_back_is_the_station_asked_for_a_beacon() {
     );
 
     let (w1aw, _w1aw_mgmt, _w1aw_sends) = secured_handle(&w1aw_counter, "W1AW", "NJ7P");
+    finds((&nj7p, &nj7p_sends), &w1aw, &relayed);
     for _ in 0..10 {
         let early = w1aw.mac(VHF).unwrap().arngll_frame(&relayed, b"early").unwrap();
         nj7p.route_frame(VHF, &early);
@@ -2127,6 +2202,7 @@ fn a_beacon_answering_a_station_goes_to_it_sealed_and_its_frames_are_heard_again
     let to_nj7p = protocol::arngll::FrameInfo::data(ham("NJ7P"), ham("N7LEM"), None);
 
     let (n7lem, _n7lem_mgmt, _n7lem_sends) = secured_handle(&n7lem_counter, "N7LEM", "NJ7P");
+    finds((&nj7p, &nj7p_sends), &n7lem, &to_nj7p);
     for _ in 0..10 {
         let early = n7lem.mac(VHF).unwrap().arngll_frame(&to_nj7p, b"early").unwrap();
         nj7p.route_frame(VHF, &early);
@@ -2138,7 +2214,7 @@ fn a_beacon_answering_a_station_goes_to_it_sealed_and_its_frames_are_heard_again
     let asked = nj7p_sends.try_recv().expect("a beacon request");
 
     n7lem.route_frame(VHF, &asked);
-    let (beacon, says) = mac.beacons().due(Instant::now(), ham("N7LEM")).expect("the answer");
+    let (beacon, says) = mac.beacons().due(Instant::now(), None).expect("the answer");
     assert_eq!((beacon.src(), beacon.dst()), (ham("N7LEM"), ham("NJ7P")));
     let answer = mac.arngll_frame(&beacon, &says).unwrap();
     let (sealed, _) = protocol::arngll::FrameInfo::parse(&answer).unwrap();
