@@ -1890,8 +1890,7 @@ fn a_refusal_for_length_names_the_field_and_has_the_largest_that_goes_as_data() 
 fn only_a_refusal_for_length_with_a_number_has_a_largest_packet() {
     let refused = |reason, largest: &str| {
         let metadata = [("largest_packet".to_owned(), largest.to_owned())];
-        let details =
-            tonic_types::ErrorDetails::with_error_info(reason, "packet.v1", metadata.into());
+        let details = tonic_types::ErrorDetails::with_error_info(reason, "packet.v1", metadata);
         Status::with_error_details(Code::InvalidArgument, "", details)
     };
     assert_eq!(status::largest_packet(&refused("TOO_LONG", "158")), Some(158));
