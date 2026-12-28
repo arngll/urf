@@ -23,12 +23,10 @@
 \* neither the relay's retry nor the repeated Ack, and does not forbid them.
 \*
 \* An Ack names its sender and has the checksum of the octets that it answers.
-\* The source never sent those octets, because the relay has set the direction
-\* bit, and on a secured port has sealed the frame again with a counter that
-\* differs from one try to the next.  The source therefore learns the checksum
-\* from each transmission of the relay's that it hears, and awaits the station's
-\* Ack for any of those.  What it does not hear, it cannot recognize the Ack of,
-\* and it then tries again though the station has the frame.
+\* The relay changes nothing but the direction bit, so the source knows what the
+\* relay will send, and awaits the station's Ack of that.  Each of the relay's
+\* tries has the same octets, secured or not.  Each of the source's tries is sealed
+\* again on a secured port, with another counter.
 \*
 \* Properties:
 \*
@@ -40,18 +38,18 @@
 \*   Once         the station the frame is for hands it to its client at most
 \*                once.
 \*
-\* Once holds only while neither hop goes again.  A frame has no number by which
-\* the relay or the station could tell a second try from a second frame, so a
-\* try after a lost Ack is sent on again and handed over again (.543).
+\* Once does not hold where the source goes again.  Its second try is a new frame
+\* to the relay and to the station, and is sent on again and handed over again
+\* (.543).  Where only the relay goes again, Once holds if the frame is Secured:
+\* the station knows the counter, acknowledges the frame again and does not hand
+\* it over.  An unsecured frame has nothing by which the station could know it.
 \*
-\* The source knows the relayed frame as its own by its addresses, its direction
-\* and its payload.  Another frame of the source's to the same station may be on
-\* its way through the relay at the same time (OtherSentOn), and that one has the
-\* same addresses.
+\* Another frame of the source's to the same station may be on its way through the
+\* relay at the same time (OtherSentOn), and is acknowledged too.
 \*
-\* Left out: security, but for the checksum that differs with each transmission;
-\* and the bound on the frames that wait for an Ack, beyond which a frame goes
-\* once.
+\* Left out: security, but for a frame that is known by its counter, of which
+\* arngll_relayed.tla has the rest; and the bound on the frames that wait for an
+\* Ack, beyond which a frame goes once.
 \*
 \* Each constant named for a rule is TRUE where the rule is kept, and a
 \* configuration with it FALSE shows the property that fails:
@@ -63,8 +61,8 @@
 \*                    (.542)
 \*   NamesStation     the source and the relay take an Ack only from the station
 \*                    the frame is for
-\*   ChecksPayload    the source learns only from a relayed frame with the
-\*                    payload that it sent
+\*   NamesFrame       the source takes only an Ack that has the checksum of its
+\*                    own frame
 \*   OnlyFromRelay    the station takes a frame that names a relay only from the
 \*                    relay (.543)
 \*   ChecksDirection  a frame that has been relayed is not relayed again
@@ -82,11 +80,12 @@ CONSTANTS
     RelayTries,     \* the relay's, for each try that it hears
     HearsStation,   \* the source can hear the station's own Ack, and not only
                     \* the relay's repetition of it
+    Secured,
     RelayIsSilent,
     OwnName,
     AwaitsRelayed,
     NamesStation,
-    ChecksPayload,
+    NamesFrame,
     OnlyFromRelay,
     ChecksDirection,
     ChecksName
@@ -94,35 +93,35 @@ CONSTANTS
 Tries == 1 .. MaxTries
 
 ASSUME /\ {MaxTries, RelayTries} \subseteq Nat \ {0}
-       /\ {HearsStation, RelayIsSilent, OwnName, AwaitsRelayed, NamesStation,
-           ChecksPayload, OnlyFromRelay, ChecksDirection,
+       /\ {HearsStation, Secured, RelayIsSilent, OwnName, AwaitsRelayed,
+           NamesStation, NamesFrame, OnlyFromRelay, ChecksDirection,
            ChecksName} \subseteq BOOLEAN
 
 VARIABLES
     send,       \* "waiting", "delivered" or "failed"
     tries,
-    learned,    \* checksums that the source has learned since its last try
     onward,     \* times that some station took each try to send it on
     hop,        \* the relay's hop, for each try of the source's
     relayed,    \* transmissions on that hop
+    took,       \* tries that the station has handed over
     handed,     \* times the station handed the frame to its client
     otherSent,  \* the source's other frame has been sent on
     acks,       \* every Ack that the station has sent
     repeated    \* every Ack that the relay has sent
                 \* Any Ack may be heard late or never.
 
-vars == <<send, tries, learned, onward, hop, relayed, handed, otherSent, acks,
+vars == <<send, tries, onward, hop, relayed, took, handed, otherSent, acks,
           repeated>>
 
-\* What a checksum is of: a try as the source sent it, a transmission of the
-\* relay's, or the other frame.
-SentAs(t) == [of |-> "source", try |-> t, go |-> 0]
-RelayedAs(t, g) == [of |-> "relay", try |-> t, go |-> g]
-Other == [of |-> "other", try |-> 0, go |-> 0]
+\* What a checksum is of: a try as the source sent it, the same try as the relay
+\* sends it on, or the other frame.
+SentAs(t) == [of |-> "source", try |-> t]
+RelayedAs(t) == [of |-> "relay", try |-> t]
+Other == [of |-> "other", try |-> 0]
 
 Sums ==
     {SentAs(t) : t \in Tries}
-    \cup {RelayedAs(t, g) : t \in Tries, g \in 1 .. RelayTries}
+    \cup {RelayedAs(t) : t \in Tries}
     \cup {Other}
 Ack == [sum : Sums, name : {"relay", "station"}]
 
@@ -132,10 +131,10 @@ Most == 2
 TypeOK ==
     /\ send \in {"waiting", "delivered", "failed"}
     /\ tries \in 0 .. MaxTries
-    /\ learned \subseteq Sums
     /\ onward \in [Tries -> 0 .. Most]
     /\ hop \in [Tries -> {"idle", "waiting", "delivered", "failed"}]
     /\ relayed \in [Tries -> 0 .. RelayTries]
+    /\ took \subseteq Tries
     /\ handed \in 0 .. MaxTries * (RelayTries + 1)
     /\ otherSent \in BOOLEAN
     /\ acks \subseteq Ack
@@ -144,16 +143,21 @@ TypeOK ==
 Init ==
     /\ send = "waiting"
     /\ tries = 0
-    /\ learned = {}
     /\ onward = [t \in Tries |-> 0]
     /\ hop = [t \in Tries |-> "idle"]
     /\ relayed = [t \in Tries |-> 0]
+    /\ took = {}
     /\ handed = 0
     /\ otherSent = FALSE
     /\ acks = {}
     /\ repeated = {}
 
 One(b) == IF b THEN 1 ELSE 0
+
+\* The station takes try t, or only acknowledges it because it knows the counter.
+Takes(t, hears) ==
+    /\ took' = took \cup (IF hears THEN {t} ELSE {})
+    /\ handed' = handed + One(hears /\ ~(Secured /\ t \in took))
 
 StationsAck(sum) == [sum |-> sum, name |-> "station"]
 RelaysAck(sum) ==
@@ -165,14 +169,13 @@ Transmit ==
     /\ send = "waiting"
     /\ tries < MaxTries
     /\ tries' = tries + 1
-    /\ learned' = {}
     /\ \E relay, bystander, station \in BOOLEAN :
         /\ station => ~OnlyFromRelay
         /\ bystander => ~ChecksName
         /\ onward' = [onward EXCEPT ![tries + 1] = One(relay) + One(bystander)]
         /\ hop' = [hop EXCEPT ![tries + 1] =
                     IF relay \/ bystander THEN "waiting" ELSE "idle"]
-        /\ handed' = handed + One(station)
+        /\ Takes(tries + 1, station)
         /\ acks' = acks \cup
             (IF station THEN {StationsAck(SentAs(tries + 1))} ELSE {})
         /\ repeated' = repeated \cup
@@ -181,22 +184,17 @@ Transmit ==
     /\ UNCHANGED <<send, relayed, otherSent>>
 
 \* The relay puts a frame on the air with the direction bit set, for the first
-\* time or again.  The station and the source each hear it or not, and the relay
-\* may hear itself.
+\* time or again.  The station hears it or not, and the relay may hear itself.
 Relay(t) ==
     /\ hop[t] = "waiting"
     /\ relayed[t] < RelayTries
     /\ relayed' = [relayed EXCEPT ![t] = @ + 1]
-    /\ \E station, source, echo \in BOOLEAN :
+    /\ \E station, echo \in BOOLEAN :
         /\ echo => ~ChecksDirection /\ onward[t] < Most
-        /\ source => send = "waiting"
         /\ onward' = [onward EXCEPT ![t] = @ + One(echo)]
-        /\ handed' = handed + One(station)
+        /\ Takes(t, station)
         /\ acks' = acks \cup
-            (IF station THEN {StationsAck(RelayedAs(t, relayed[t] + 1))}
-             ELSE {})
-        /\ learned' = learned \cup
-            (IF source THEN {RelayedAs(t, relayed[t] + 1)} ELSE {})
+            (IF station THEN {StationsAck(RelayedAs(t))} ELSE {})
     /\ UNCHANGED <<send, tries, hop, otherSent, repeated>>
 
 \* The relay sends the source's other frame on, which the station takes and
@@ -205,37 +203,34 @@ OtherSentOn ==
     /\ ~otherSent
     /\ otherSent' = TRUE
     /\ acks' = acks \cup {StationsAck(Other)}
-    /\ learned' = learned \cup
-        (IF send = "waiting" /\ tries > 0 /\ ~ChecksPayload THEN {Other}
-         ELSE {})
-    /\ UNCHANGED <<send, tries, onward, hop, relayed, handed, repeated>>
+    /\ UNCHANGED <<send, tries, onward, hop, relayed, took, handed, repeated>>
 
-\* The relay hears the Ack of what it sent last, and repeats it.
+\* The relay hears the Ack of what it sent, and repeats it.
 RelayHearsAck(t, a) ==
     /\ hop[t] = "waiting"
     /\ relayed[t] > 0
-    /\ a.sum = RelayedAs(t, relayed[t])
+    /\ a.sum = RelayedAs(t)
     /\ NamesStation => a.name = "station"
     /\ hop' = [hop EXCEPT ![t] = "delivered"]
     /\ repeated' = repeated \cup {a}
-    /\ UNCHANGED <<send, tries, learned, onward, relayed, handed, otherSent,
-                   acks>>
+    /\ UNCHANGED <<send, tries, onward, relayed, took, handed, otherSent, acks>>
 
 AckHeard(a) ==
     /\ send = "waiting"
-    /\ a.sum \in learned \/ (~AwaitsRelayed /\ a.sum = SentAs(tries))
+    /\ tries > 0
+    /\ \/ a.sum = RelayedAs(tries)
+       \/ ~AwaitsRelayed /\ a.sum = SentAs(tries)
+       \/ ~NamesFrame
     /\ NamesStation => a.name = "station"
     /\ send' = "delivered"
-    /\ learned' = {}
-    /\ UNCHANGED <<tries, onward, hop, relayed, handed, otherSent, acks,
+    /\ UNCHANGED <<tries, onward, hop, relayed, took, handed, otherSent, acks,
                    repeated>>
 
 GiveUp ==
     /\ send = "waiting"
     /\ tries = MaxTries
     /\ send' = "failed"
-    /\ learned' = {}
-    /\ UNCHANGED <<tries, onward, hop, relayed, handed, otherSent, acks,
+    /\ UNCHANGED <<tries, onward, hop, relayed, took, handed, otherSent, acks,
                    repeated>>
 
 \* The relay drops the frame, and nobody is told.
@@ -243,8 +238,8 @@ RelayGivesUp(t) ==
     /\ hop[t] = "waiting"
     /\ relayed[t] = RelayTries
     /\ hop' = [hop EXCEPT ![t] = "failed"]
-    /\ UNCHANGED <<send, tries, learned, onward, relayed, handed, otherSent,
-                   acks, repeated>>
+    /\ UNCHANGED <<send, tries, onward, relayed, took, handed, otherSent, acks,
+                   repeated>>
 
 Next ==
     \/ Transmit

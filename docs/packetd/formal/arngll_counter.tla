@@ -42,19 +42,21 @@
 \* fresh to such a hearer.  It takes nothing until the station's beacon has said
 \* where its counter is, and the nonce shows that the beacon is new.
 \*
-\* The MIC does not cover the relay's address, so the third station can put
-\* another name on a frame that a relay sent, and the hearer looks for the counter
-\* under that name.  The holding configuration has ProvesName FALSE, because that
-\* is how the specification is.  AsksFirst is enough where the name is nobody's,
-\* since nobody answers for it (.544).  It is not enough where the name is that of
-\* another station that holds the key.  That station answers for itself, and the
-\* frame is taken again if its counter is above that station's.  NameIsNobodys
-\* FALSE shows this, and only a MIC that covers the address would prevent it.
+\* A frame that came through a relay has the counter that its source sealed it
+\* with, and the hearer keeps that counter for the source, whose address the MIC
+\* covers (.544, .559).  ProvesName FALSE is a hearer that keeps it for the relay.
+\* The MIC does not cover the relay's address, so the third station can put another
+\* name there, and the hearer looks for the counter under that name.  AsksFirst is
+\* enough where the name is nobody's, since nobody answers for it.  It is not
+\* enough where the name is that of another station that holds the key.  That
+\* station answers for itself, and the frame is taken again if its counter is above
+\* that station's.  NameIsNobodys FALSE shows this.  arngll_relayed.tla has the way
+\* of a frame through a relay.
 \*
 \* Left out: the MIC, except that a frame opens only under the key it was sealed
-\* with; the counter's end at 0xFFFFFFFF; and the OCB nonce, which has the
-\* frame's source in it and the relay's counter once a relay has sealed the
-\* frame (.546).
+\* with; the counter's end at 0xFFFFFFFF; and the OCB nonce, which is made of the
+\* source's address and counter, and is therefore used once if the counter is
+\* (.546).
 \*
 \* Each constant named for a rule is TRUE where the rule is kept, and a
 \* configuration with it FALSE shows the property that fails:
@@ -71,8 +73,8 @@
 \*   SendsAsSealed    a frame is sent before the next one is sealed (.548)
 \*   ChangesKey       a peer that starts its counter over changes its key
 \*                    (.547)
-\*   ProvesName       the station that a frame's counter is kept for is proved
-\*                    by the MIC, as the relay's address is not (.544)
+\*   ProvesName       a frame's counter is kept for its source, which the MIC
+\*                    proves, and not for its relay, which it does not (.544)
 \*
 \* NameIsNobodys is no rule but says which name the third station uses.
 \* FreshEndsAsk includes SpendsNonce, and a configuration with SpendsNonce TRUE
