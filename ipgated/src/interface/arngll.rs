@@ -10,7 +10,7 @@ use urf::arngll::wire::Destination;
 use urf::packet::Handle;
 use urf::packet::link::Port;
 
-use super::{Carry, Services, Version, Why, addresses};
+use super::{Carry, Instead, Services, Version, Why, addresses};
 use crate::arngll::{self, Carried, Heard, Refused, Side, Under};
 use crate::config::{self, Encapsulation};
 use crate::ethernet::{self, Addresses, Bound, Frame, Kind, Tap};
@@ -409,8 +409,8 @@ impl<V: Family> Arngll<V> {
         self.joined(&packet).await;
         let sent = match bound {
             Bound::Station(station) => self.side.send(station, to, packet),
-            Bound::Everyone if V::grouped(to) => self.side.multicast(to, &packet),
-            Bound::Everyone => self.side.broadcast(&packet),
+            Bound::Everyone if V::grouped(to) => self.side.multicast(to, packet),
+            Bound::Everyone => self.side.broadcast(packet),
             Bound::Nobody => return shell.count(Why::Unrouted),
         };
         if let Err(refused) = sent {
@@ -471,9 +471,9 @@ impl<V: Family> Carry for Arngll<V> {
         }
         self.joined(&packet).await;
         let sent = if V::grouped(destination) {
-            self.side.multicast(destination, &packet)
+            self.side.multicast(destination, packet)
         } else if V::flooded(destination, &ours) {
-            self.side.broadcast(&packet)
+            self.side.broadcast(packet)
         } else {
             return self.unicast(shell, destination, &ours, packet).await;
         };
@@ -494,8 +494,14 @@ impl<V: Family> Carry for Arngll<V> {
                 self.unacknowledged(shell, to, via, packet).await;
             }
             Heard::TooLong { to, via, packet, largest } => {
-                if let Some(answer) = shell.too_long(via, &packet, largest) {
-                    self.packet_heard(shell, (to, false), answer.into()).await;
+                match (shell.too_long(via, &packet, largest), to) {
+                    (Some(Instead::Fragments(fragments)), _) => {
+                        self.side.send_fragments(to, via, packet, fragments);
+                    }
+                    (Some(Instead::Answer(answer)), Destination::Station(from)) => {
+                        self.packet_heard(shell, (from, false), answer.into()).await;
+                    }
+                    (Some(Instead::Answer(_)) | None, _) => {}
                 }
             }
             Heard::PortChanged(port) => return self.carrier(shell, Some(&port), bound),

@@ -146,13 +146,6 @@ impl Side {
         self.ui(to, ClientPid::IP, packet).await
     }
 
-    pub(crate) async fn broadcast(&self, packet: Bytes) -> Result<(), Dropped> {
-        if !is_ipv4(&packet) {
-            return Err(Dropped::NotIpv4);
-        }
-        self.ui(station::Id::QST, ClientPid::IP, packet).await
-    }
-
     pub(crate) async fn ask(&self, request: arp::Packet) -> Result<(), Dropped> {
         self.arp(station::Id::QST, request).await
     }

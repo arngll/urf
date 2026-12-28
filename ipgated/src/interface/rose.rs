@@ -8,7 +8,7 @@ use urf::packet::Handle;
 use urf::rose::Address;
 
 use super::hosts::Hosts;
-use super::{Carry, Services, Why};
+use super::{Carry, Instead, Services, Why};
 use crate::circuits::{self, Circuits, Crossing};
 use crate::config;
 use crate::fib;
@@ -21,6 +21,13 @@ pub(super) struct Rose {
     hosts: Hosts<Address>,
     circuits: Circuits<Address>,
     side: Side,
+}
+
+fn why(refused: Refused) -> Why {
+    match refused {
+        Refused::TooLong { .. } => Why::TooLong,
+        Refused::Unsent => Why::Unsent,
+    }
 }
 
 impl Rose {
@@ -68,14 +75,18 @@ impl Rose {
         via: Ipv4Addr,
         packet: Bytes,
     ) {
-        match self.side.write(to, packet.clone()) {
-            Ok(()) => {}
-            Err(Refused::TooLong { largest }) => {
-                if let Some(answer) = shell.too_long(via, &packet, largest) {
-                    self.hosts.carried(shell, to, &answer).await;
+        let Err(refused) = self.side.write(to, packet.clone()) else { return };
+        let Refused::TooLong { largest } = refused else { return shell.count(why(refused)) };
+        match shell.too_long(Some(via), &packet, largest) {
+            Some(Instead::Answer(answer)) => self.hosts.carried(shell, to, &answer).await,
+            Some(Instead::Fragments(fragments)) => {
+                for fragment in fragments {
+                    if let Err(refused) = self.side.write(to, fragment) {
+                        return shell.count(why(refused));
+                    }
                 }
             }
-            Err(Refused::Unsent) => shell.count(Why::Unsent),
+            None => {}
         }
     }
 

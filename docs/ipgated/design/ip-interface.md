@@ -456,7 +456,7 @@ Setting `tap #true` in an interface makes its device a TAP device.
 | `circuits` | The circuits of AX.25's virtual circuit mode and of ROSE without IO: which to call, which carry packets, which are idle |
 | `ethernet` | The TAP front end without IO: the Ethernet address of each station, assigned where it has no ARNCE form, and the rewriting of frames, ARP and neighbor discovery between Ethernet's form and the link's |
 | `groups` | The multicast groups that the kernel has joined on an ARNGLL device, learned from its IGMP and MLD reports, which `ip::igmp` and `ip::mld` read |
-| `ip`, `arp` | IPv6, neighbor discovery, IGMP and MLD, and the ICMP errors that say a host is unreachable or a packet too long; ARP as it is written over ARNGLL and over Ethernet.  The IPv4 header and ARP over AX.25 are read by `urf::ip` and `urf::arp`, because the monitor reads them too |
+| `ip`, `arp` | IPv6, neighbor discovery, IGMP and MLD, the ICMP errors that say a host is unreachable or a packet too long, and the cutting of an IPv4 packet into fragments; ARP as it is written over ARNGLL and over Ethernet.  The IPv4 header and ARP over AX.25 are read by `urf::ip` and `urf::arp`, because the monitor reads them too |
 | `sixlowpan` | AR-6LoWPAN: header compression and fragmentation, without IO |
 | `lines` | The circuits of `ax25` and `rose` as tasks: each carries packets both ways between one circuit and the interface, which sends on one circuit to a station and only reads any other |
 | `ax25` | The AX.25 side: the endpoints, unconnected packets under 0xCC and 0xCD, the circuits of virtual circuit mode |
@@ -892,11 +892,9 @@ A packet that cannot be sent is dropped and counted.  If the next hop is
 unreachable, ipgated also writes the ICMP error for that to the device,
 and it counts the packet whether or not IP allows an error for it.
 
-A packet that is too long for its next hop is counted as too long, and
-its sender is told the size that goes, so that it can send shorter
-ones.  The device's MTU does not prevent such packets, because one next
-hop may carry less than another, and a port's frames may become smaller
-while a packet is on its way.
+A packet can be too long for its next hop.  The device's MTU does not
+prevent such packets, because one next hop may carry less than another,
+and a port's frames may become smaller while a packet is on its way.
 
 The size comes from whatever refused the packet.  For a circuit it is
 the circuit's largest packet.  For a UI frame, a NET/ROM datagram or an
@@ -907,14 +905,42 @@ carries.  A fragment that packetd refuses there was cut before the
 port's frames became smaller, so the packet is not too long, and is
 counted as unsent.
 
+An IPv4 packet whose header does not forbid it is then cut into
+fragments that fit, as RFC 791 (3.2) describes, and they go the way the
+packet would have gone.  This holds for a broadcast or a multicast too.
+The packet may itself be a fragment, and its pieces then continue from
+its own offset.  The first fragment has all of the packet's options, and
+the later ones only those that are marked to be copied.  The station the
+packet is addressed to puts the fragments together, and ipgated never
+does.  The packet is counted as fragmented, which is not a loss.
+
+If a fragment cannot be sent, the rest are not sent either, since the
+receiver could make nothing of them, and the packet is counted once
+more, for the reason the fragment failed.  A fragment may be too long in
+its turn, if the size became smaller in between.  It is not cut again.
+Over ARNGLL, a fragment that is not acknowledged is treated as if the
+whole packet had not been.  Either the sender is told that the host is
+unreachable, or the station is looked for again and, if it answers, the
+whole packet is sent anew.
+
+A packet that may not be fragmented is dropped and counted as too long,
+and its sender is told the size that goes, so that it can send shorter
+ones.  So is every IPv6 packet, since only the sender may fragment it.
+An IPv4 packet that may be fragmented is also counted as too long, with
+no answer, if the size has no room for its header and eight octets of
+data, or if its header is malformed.
+
 For IPv4 the answer is ICMP destination unreachable with the code
 "fragmentation needed", with the size as the next hop's MTU (RFC 1191).
-RFC 791 gives that answer only if the packet says that it may not be
-fragmented.  One that may be should be fragmented, but ipgated only
-counts it (urf-knn.68.558).  For IPv6 the answer is ICMPv6 "packet too
-big" (RFC 4443), unless the size is below 1280, which RFC 8201 has a
-sender disregard.  The source of the error is the next hop, as it is for
-an unreachable one.
+For IPv6 it is ICMPv6 "packet too big" (RFC 4443), unless the size is
+below 1280, which RFC 8201 has a sender disregard.  The source of the
+error is the next hop, as it is for an unreachable one.
+
+Linux does not take a path MTU below `net.ipv4.route.min_pmtu`, which is
+552 by default.  Told of a smaller one, it is expected to go on sending
+packets as long as the device's MTU allows, but to let them be
+fragmented, so that ipgated cuts them.  This has not been tested against
+a kernel.
 
 ipgated writes no ICMP error of either kind about a packet for which RFC
 1122 (3.2.2) or RFC 4443 (2.4) forbids one: another ICMP error, a packet

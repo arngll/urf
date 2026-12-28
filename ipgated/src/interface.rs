@@ -15,6 +15,7 @@ use urf::retry::Backoff;
 use crate::config;
 use crate::device::{Device, Mtu};
 use crate::fib::{self, Change, Fib};
+use crate::ip::fragment::{self, Uncut};
 
 mod arngll;
 mod ax25;
@@ -59,6 +60,7 @@ pub(crate) struct Counts {
     pub(crate) detached: u64,
     pub(crate) unwritten: u64,
     pub(crate) neighbor_discovery: u64,
+    pub(crate) fragmented: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -127,9 +129,15 @@ struct Shell<D, K, C, T> {
     clock: T,
     counts: Counts,
     dropped: Counter<u64>,
+    fragmented: Counter<u64>,
     commands: mpsc::Receiver<Command>,
     link_local: Option<Ipv6Addr>,
     tap: bool,
+}
+
+enum Instead {
+    Answer(Vec<u8>),
+    Fragments(Vec<Bytes>),
 }
 
 trait Services: Send {
@@ -140,9 +148,19 @@ trait Services: Send {
     }
     fn write(&mut self, packet: &[u8]) -> impl Future<Output = ()> + Send;
     fn unreachable(&mut self, error: Option<&[u8]>) -> impl Future<Output = ()> + Send;
-    fn too_long<V: Version>(&mut self, via: V, packet: &[u8], largest: usize) -> Option<Vec<u8>> {
-        self.count(Why::TooLong);
-        V::too_long(via, packet, largest)
+    fn count_fragmented(&mut self);
+    fn too_long<V: Version>(
+        &mut self,
+        via: Option<V>,
+        packet: &[u8],
+        largest: usize,
+    ) -> Option<Instead> {
+        let instead = V::too_long(via, packet, largest);
+        match instead {
+            Some(Instead::Fragments(_)) => self.count_fragmented(),
+            Some(Instead::Answer(_)) | None => self.count(Why::TooLong),
+        }
+        instead
     }
     fn addresses(&mut self) -> impl Future<Output = Option<Vec<fib::Address>>> + Send;
     fn next_hop<V: Version>(&mut self, destination: V) -> impl Future<Output = Option<V>> + Send;
@@ -156,7 +174,7 @@ trait Version: Copy + Send + Sync + Into<IpAddr> {
 
     fn destination(packet: &[u8]) -> Option<Self>;
     fn of(address: IpAddr) -> Option<Self>;
-    fn too_long(via: Self, packet: &[u8], largest: usize) -> Option<Vec<u8>>;
+    fn too_long(via: Option<Self>, packet: &[u8], largest: usize) -> Option<Instead>;
 }
 
 impl Version for Ipv4Addr {
@@ -174,8 +192,14 @@ impl Version for Ipv4Addr {
         }
     }
 
-    fn too_long(via: Self, packet: &[u8], largest: usize) -> Option<Vec<u8>> {
-        crate::ip::fragmentation_needed(via, packet, largest)
+    fn too_long(via: Option<Self>, packet: &[u8], largest: usize) -> Option<Instead> {
+        match fragment::cut(packet, largest) {
+            Ok(fragments) => Some(Instead::Fragments(fragments)),
+            Err(Uncut::MayNot) => {
+                crate::ip::fragmentation_needed(via?, packet, largest).map(Instead::Answer)
+            }
+            Err(Uncut::Cannot) => None,
+        }
     }
 }
 
@@ -194,8 +218,8 @@ impl Version for Ipv6Addr {
         }
     }
 
-    fn too_long(via: Self, packet: &[u8], largest: usize) -> Option<Vec<u8>> {
-        crate::ip::ipv6::packet_too_big(via, packet, largest)
+    fn too_long(via: Option<Self>, packet: &[u8], largest: usize) -> Option<Instead> {
+        crate::ip::ipv6::packet_too_big(via?, packet, largest).map(Instead::Answer)
     }
 }
 
@@ -247,9 +271,14 @@ where
     T: Clock + Send + Sync + 'static,
 {
     let (commands, received) = mpsc::channel(COMMANDS);
-    let dropped = opentelemetry::global::meter("ipgated")
+    let meter = opentelemetry::global::meter("ipgated");
+    let dropped = meter
         .u64_counter("ipgated.packets.dropped")
         .with_description("Packets an interface dropped, by reason")
+        .build();
+    let fragmented = meter
+        .u64_counter("ipgated.packets.fragmented")
+        .with_description("IPv4 packets an interface cut into fragments")
         .build();
     let shell = Shell {
         name: interface.name,
@@ -259,6 +288,7 @@ where
         clock: parts.clock,
         counts: Counts::default(),
         dropped,
+        fragmented,
         commands: received,
         link_local: None,
         tap: interface.tap,
@@ -496,6 +526,11 @@ where
         let labels =
             [KeyValue::new("interface", self.name.to_string()), KeyValue::new("reason", reason)];
         self.dropped.add(packets, &labels);
+    }
+
+    fn count_fragmented(&mut self) {
+        self.counts.fragmented += 1;
+        self.fragmented.add(1, &[KeyValue::new("interface", self.name.to_string())]);
     }
 
     async fn unreachable(&mut self, error: Option<&[u8]>) {

@@ -28,7 +28,7 @@ pub(crate) enum Heard<V> {
     PortChanged(Port),
     Bound(bool),
     Unacknowledged { to: Address, via: V, packet: Bytes },
-    TooLong { to: Address, via: V, packet: Bytes, largest: usize },
+    TooLong { to: Destination, via: Option<V>, packet: Bytes, largest: usize },
     Refused(Refused),
     Unsent,
     Compressed { source: Address, destination: Destination, frame: Bytes },
@@ -247,55 +247,34 @@ impl<V: Carried> Side<V> {
         if !V::is(&packet) {
             return Err(Refused::NotCarried);
         }
-        let destination = Destination::Station(to);
-        let Some(frames) = self.frames(destination, &packet) else {
-            let _ = self.told.send(Heard::TooLong { to, via, packet, largest: MINIMUM_MTU });
-            return Ok(());
-        };
-        let sends: Vec<_> =
-            frames.into_iter().map(|frame| self.frame(destination, frame)).collect();
-        let (handle, told, under) = (self.handle.clone(), self.told.clone(), self.under);
-        tokio::spawn(async move {
-            for send in sends {
-                let heard = match handle.send_arngll(send).await {
-                    Ok(sent) if sent.acknowledged => continue,
-                    Ok(_) => Heard::Unacknowledged { to, via, packet },
-                    Err(Error::TooLong { largest, .. }) if under == Under::Plain => {
-                        Heard::TooLong { to, via, packet, largest }
-                    }
-                    Err(_) => Heard::Unsent,
-                };
-                let _ = told.send(heard);
-                return;
-            }
-        });
+        self.transmit(Destination::Station(to), Some(via), packet);
         Ok(())
     }
 
-    pub(crate) fn broadcast(&self, packet: &Bytes) -> Result<(), Refused> {
-        if !V::is(packet) {
+    pub(crate) fn broadcast(&self, packet: Bytes) -> Result<(), Refused> {
+        if !V::is(&packet) {
             return Err(Refused::NotCarried);
         }
-        self.transmit(Destination::AllStations, packet);
+        self.transmit(Destination::AllStations, None, packet);
         Ok(())
     }
 
-    pub(crate) fn multicast(&self, to: V, packet: &Bytes) -> Result<(), Refused> {
-        if !V::is(packet) {
+    pub(crate) fn multicast(&self, to: V, packet: Bytes) -> Result<(), Refused> {
+        if !V::is(&packet) {
             return Err(Refused::NotCarried);
         }
-        self.transmit(Destination::Group(V::group(to)), packet);
+        self.transmit(Destination::Group(V::group(to)), None, packet);
         Ok(())
     }
 
     pub(crate) fn ask(&self, target: V, from: V) {
         let (destination, asking) = V::ask(self.address, target, from);
-        self.transmit(destination, &asking);
+        self.transmit(destination, None, asking);
     }
 
     pub(crate) fn answer(&self, target: V, asker: Option<(V, Address)>) {
         if let Some((destination, answer)) = V::answer(self.address, target, asker) {
-            self.transmit(destination, &answer);
+            self.transmit(destination, None, answer);
         }
     }
 
@@ -332,23 +311,50 @@ impl<V: Carried> Side<V> {
         }
     }
 
-    fn transmit(&self, destination: Destination, payload: &Bytes) {
-        let Some(frames) = self.frames(destination, payload) else {
-            let _ = self.told.send(Heard::Refused(Refused::TooLong));
+    fn transmit(&self, to: Destination, via: Option<V>, packet: Bytes) {
+        let Some(frames) = self.frames(to, &packet) else {
+            let _ = self.told.send(Heard::TooLong { to, via, packet, largest: MINIMUM_MTU });
             return;
         };
-        let sends: Vec<_> =
-            frames.into_iter().map(|frame| self.frame(destination, frame)).collect();
-        let acknowledge = !everyone(destination);
-        let (handle, told, under) = (self.handle.clone(), self.told.clone(), self.under);
+        let under = self.under;
+        self.deliver((to, via), packet, frames, move |packet, largest| match under {
+            Under::Plain => Heard::TooLong { to, via, packet, largest },
+            Under::Lowpan { .. } => Heard::Unsent,
+        });
+    }
+
+    pub(crate) fn send_fragments(
+        &self,
+        to: Destination,
+        via: Option<V>,
+        packet: Bytes,
+        fragments: Vec<Bytes>,
+    ) {
+        self.deliver((to, via), packet, fragments, |_, _| Heard::Refused(Refused::TooLong));
+    }
+
+    fn deliver(
+        &self,
+        (to, via): (Destination, Option<V>),
+        packet: Bytes,
+        frames: Vec<Bytes>,
+        too_long: impl FnOnce(Bytes, usize) -> Heard<V> + Send + 'static,
+    ) {
+        let sends: Vec<_> = frames.into_iter().map(|frame| self.frame(to, frame)).collect();
+        let acknowledge = !everyone(to);
+        let (handle, told) = (self.handle.clone(), self.told.clone());
         tokio::spawn(async move {
             for send in sends {
                 let heard = match handle.send_arngll(send).await {
                     Ok(sent) if sent.acknowledged || !acknowledge => continue,
-                    Err(Error::TooLong { .. }) if under == Under::Plain => {
-                        Heard::Refused(Refused::TooLong)
-                    }
-                    Ok(_) | Err(_) => Heard::Unsent,
+                    Ok(_) => match (to, via) {
+                        (Destination::Station(to), Some(via)) => {
+                            Heard::Unacknowledged { to, via, packet }
+                        }
+                        _ => Heard::Unsent,
+                    },
+                    Err(Error::TooLong { largest, .. }) => too_long(packet, largest),
+                    Err(_) => Heard::Unsent,
                 };
                 let _ = told.send(heard);
                 return;
@@ -370,7 +376,7 @@ impl<V: Carried> Side<V> {
 
 impl Side<Ipv4Addr> {
     pub(crate) fn arp(&self, to: Destination, packet: &arp::Packet<Address>) {
-        self.transmit(to, &Bytes::from(crate::arp::encode_arngll(packet)));
+        self.transmit(to, None, Bytes::from(crate::arp::encode_arngll(packet)));
     }
 }
 

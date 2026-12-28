@@ -119,7 +119,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
     signals.received().await;
     for (name, handle) in running {
         if let Some(counts) = handle.counts().await {
-            tracing::info!("{name} dropped {counts:?}");
+            tracing::info!("{name} counted {counts:?}");
         }
     }
     Ok(())

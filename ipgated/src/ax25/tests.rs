@@ -100,7 +100,7 @@ async fn a_packet_for_a_station_goes_as_one_ui_frame_under_0xcc_through_its_digi
 async fn a_broadcast_goes_to_qst() {
     let (side, recorder) = side().await;
     let packet = ipv4(Ipv4Addr::new(44, 0, 0, 255));
-    assert_eq!(side.broadcast(packet.clone()).await, Ok(()));
+    assert_eq!(side.send(station::Id::QST, packet.clone()).await, Ok(()));
     assert_eq!(recorder.sent(), vec![sent_ui("QST", &[], ClientPid::IP, packet)]);
 }
 
@@ -192,7 +192,7 @@ async fn an_ipv6_packet_from_the_device_is_dropped_as_not_ipv4() {
     let (side, recorder) = side().await;
     let ipv6 = || Bytes::from_static(&[0x60, 0, 0, 0]);
     assert_eq!(side.send(id("N7LEM-1"), ipv6()).await, Err(Dropped::NotIpv4));
-    assert_eq!(side.broadcast(ipv6()).await, Err(Dropped::NotIpv4));
+    assert_eq!(side.send(station::Id::QST, ipv6()).await, Err(Dropped::NotIpv4));
     assert_eq!(recorder.sent(), vec![]);
 }
 

@@ -16,7 +16,6 @@ const ICMP: u8 = 1;
 const UNREACHABLE: u8 = 3;
 const HOST: u8 = 1;
 const FRAGMENTATION_NEEDED: u8 = 4;
-const DONT_FRAGMENT: u8 = 0x40;
 const RESERVED: u8 = 240;
 const QUOTED: usize = 8;
 const ERRORS: [u8; 5] = [3, 4, 5, 11, 12];
@@ -41,7 +40,6 @@ pub(crate) fn fragmentation_needed(
     packet: &[u8],
     largest: usize,
 ) -> Option<Vec<u8>> {
-    packet.get(6).filter(|flags| *flags & DONT_FRAGMENT != 0)?;
     let mtu = u16::try_from(largest).unwrap_or(u16::MAX);
     destination_unreachable(from, packet, FRAGMENTATION_NEEDED, mtu)
 }

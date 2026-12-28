@@ -131,7 +131,7 @@ async fn a_packet_too_long_for_the_ports_frame_is_heard_with_the_most_that_goes(
     let expected = Heard::TooLong { to, via: Some(via), packet: ipv4(via), largest: 28 };
     assert_eq!(next(&mut side).await, expected);
     let everyone = ipv4(Ipv4Addr::new(44, 0, 0, 255));
-    assert_eq!(side.broadcast(&everyone), Ok(()));
+    assert_eq!(side.broadcast(everyone.clone()), Ok(()));
     let to = Destination::AllStations;
     let expected = Heard::TooLong { to, via: None, packet: everyone, largest: 28 };
     assert_eq!(next(&mut side).await, expected);
@@ -183,10 +183,10 @@ async fn an_ipv6_packet_is_refused() {
 async fn a_broadcast_goes_to_all_stations_and_a_multicast_to_its_group() {
     let (side, recorder) = side().await;
     let everyone = ipv4(Ipv4Addr::new(44, 0, 0, 255));
-    assert_eq!(side.broadcast(&everyone), Ok(()));
+    assert_eq!(side.broadcast(everyone.clone()), Ok(()));
     sent(&recorder, 1).await;
     let group = ipv4(Ipv4Addr::new(239, 1, 2, 3));
-    assert_eq!(side.multicast(Ipv4Addr::new(239, 1, 2, 3), &group), Ok(()));
+    assert_eq!(side.multicast(Ipv4Addr::new(239, 1, 2, 3), group.clone()), Ok(()));
     let sent = sent(&recorder, 2).await;
     assert_eq!(sent[0], packet(Destination::AllStations, None, false, everyone));
     assert_eq!(sent[1], packet(Destination::Group(Group::Ipv4([1, 2, 3])), None, false, group));

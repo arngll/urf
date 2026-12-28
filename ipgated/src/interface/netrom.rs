@@ -9,7 +9,7 @@ use urf::packet::Handle;
 use urf::station;
 
 use super::hosts::Hosts;
-use super::{Carry, Services, Why};
+use super::{Carry, Instead, Services, Why};
 use crate::config;
 use crate::fib;
 use crate::hosts::Action;
@@ -46,21 +46,38 @@ impl Netrom {
         via: Ipv4Addr,
         packet: Bytes,
     ) {
-        let refused = match self.side.send(to, packet.clone()).await {
-            Ok(()) => return,
-            Err(refused) => refused,
+        let Err(refused) = self.side.send(to, packet.clone()).await else { return };
+        let Refused::TooLong { largest } = refused else {
+            return self.refused(shell, to, via, &packet, refused).await;
         };
+        match shell.too_long(Some(via), &packet, largest) {
+            Some(Instead::Answer(answer)) => self.hosts.carried(shell, to, &answer).await,
+            Some(Instead::Fragments(fragments)) => {
+                for fragment in fragments {
+                    if let Err(refused) = self.side.send(to, fragment).await {
+                        return self.refused(shell, to, via, &packet, refused).await;
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+
+    async fn refused(
+        &mut self,
+        shell: &mut impl Services,
+        to: station::Id,
+        via: Ipv4Addr,
+        packet: &[u8],
+        refused: Refused,
+    ) {
         match refused {
             Refused::NoRoute => {
-                let actions = self.hosts.table.no_route(shell.now(), &to, via, &packet);
+                let actions = self.hosts.table.no_route(shell.now(), &to, via, packet);
                 Box::pin(self.act(shell, actions)).await;
             }
             Refused::NotIpv4 => shell.count(Why::NotIpv4),
-            Refused::TooLong { largest } => {
-                if let Some(answer) = shell.too_long(via, &packet, largest) {
-                    self.hosts.carried(shell, to, &answer).await;
-                }
-            }
+            Refused::TooLong { .. } => shell.count(Why::TooLong),
             Refused::Unsent => shell.count(Why::Unsent),
         }
     }

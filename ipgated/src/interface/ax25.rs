@@ -8,7 +8,7 @@ use urf::arp::{self, Operation};
 use urf::packet::Handle;
 use urf::station;
 
-use super::{Carry, Services, Why, addresses};
+use super::{Carry, Instead, Services, Why, addresses};
 use crate::ax25::{Dropped, Heard, Side};
 use crate::circuits::{self, Circuits, Crossing};
 use crate::config::{self, Mode};
@@ -65,17 +65,40 @@ impl Ax25 {
         shell.write(&Frame::write(destination, tap.stations.of(from), kind, payload)).await;
     }
 
-    async fn settle(
+    async fn put(&self, mode: Mode, to: station::Id, packet: Bytes) -> Result<(), Dropped> {
+        match mode {
+            Mode::Datagram => self.side.send(to, packet).await,
+            Mode::Vc => self.side.write(to, packet),
+        }
+    }
+
+    async fn send(
         &mut self,
         shell: &mut impl Services,
-        (to, via): (station::Id, Ipv4Addr),
-        packet: &[u8],
-        done: Result<(), Dropped>,
+        mode: Mode,
+        (to, via): (station::Id, Option<Ipv4Addr>),
+        packet: Bytes,
     ) {
+        let done = self.put(mode, to, packet.clone()).await;
         let Err(Dropped::TooLong { largest }) = done else { return sent(shell, done) };
-        if let Some(answer) = shell.too_long(via, packet, largest) {
-            self.write_from(shell, (to, false), Kind::Ipv4, &answer).await;
+        match shell.too_long(via, &packet, largest) {
+            Some(Instead::Answer(answer)) => {
+                self.write_from(shell, (to, false), Kind::Ipv4, &answer).await;
+            }
+            Some(Instead::Fragments(fragments)) => {
+                for fragment in fragments {
+                    let done = self.put(mode, to, fragment).await;
+                    if done.is_err() {
+                        return sent(shell, done);
+                    }
+                }
+            }
+            None => {}
         }
+    }
+
+    async fn broadcast(&mut self, shell: &mut impl Services, packet: Bytes) {
+        self.send(shell, Mode::Datagram, (station::Id::QST, None), packet).await;
     }
 
     async fn heard_arp(&mut self, shell: &mut impl Services, heard: arp::Packet) {
@@ -100,18 +123,16 @@ impl Ax25 {
         let Some((to_ip, packet)) = ethernet::ipv4_of(payload) else {
             return shell.count(Why::NotIpv4);
         };
-        let done = match tap.stations.bound(destination) {
+        match tap.stations.bound(destination) {
             Bound::Station(to) if self.config.mode_to(to) == Mode::Vc => {
-                return self.on_circuit(shell, to, to_ip, packet).await;
+                self.on_circuit(shell, to, to_ip, packet).await;
             }
             Bound::Station(to) => {
-                let done = self.side.send(to, packet.clone()).await;
-                return self.settle(shell, (to, to_ip), &packet, done).await;
+                self.send(shell, Mode::Datagram, (to, Some(to_ip)), packet).await;
             }
-            Bound::Everyone => self.side.broadcast(packet).await,
-            Bound::Nobody => return shell.count(Why::Unrouted),
-        };
-        sent(shell, done);
+            Bound::Everyone => self.broadcast(shell, packet).await,
+            Bound::Nobody => shell.count(Why::Unrouted),
+        }
     }
 
     async fn framed_arp(
@@ -248,8 +269,7 @@ impl Ax25 {
                     Ok(())
                 }
                 resolve::Action::Send { to, via, packet } => {
-                    let done = self.side.send(to, packet.clone()).await;
-                    self.settle(shell, (to, via), &packet, done).await;
+                    self.send(shell, Mode::Datagram, (to, Some(via)), packet).await;
                     Ok(())
                 }
                 resolve::Action::Unreachable(error) => {
@@ -282,8 +302,7 @@ impl Ax25 {
             match action {
                 circuits::Action::Connect(to) => self.side.connect(to),
                 circuits::Action::Send { to, via, packet } => {
-                    let done = self.side.write(to, packet.clone());
-                    self.settle(shell, (to, via), &packet, done).await;
+                    self.send(shell, Mode::Vc, (to, Some(via)), packet).await;
                 }
                 circuits::Action::Disconnect(to) => self.side.disconnect(to),
                 circuits::Action::StopReading(circuit) => self.side.stop_reading(circuit),
@@ -319,8 +338,7 @@ impl Carry for Ax25 {
         packet: Bytes,
     ) {
         if fib::broadcast(destination, &ours) {
-            let done = self.side.broadcast(packet).await;
-            return sent(shell, done);
+            return self.broadcast(shell, packet).await;
         }
         let Some(next_hop) = shell.next_hop(destination).await else {
             return shell.count(Why::Unrouted);
