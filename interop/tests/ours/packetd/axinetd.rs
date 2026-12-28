@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use interop::packetd as support;
 use support::{
-    Axinetd, LONG_TIMERS, Packetd, Station, Taken, ax25_dial, ax25_listen, bins, connected, drain,
-    listening, log_dir, soon, station, tail, watch,
+    Address, Axinetd, ChildGuard, LONG_TIMERS, LogDir, Packetd, Station, Taken, ax25_dial,
+    ax25_listen, ax25_ui, bins, client_at, connected, drain, free_ports, listening, log_dir,
+    log_says, soon, station, tail, watch,
 };
 use urf::monitor::Frame;
 use urf::packet::calls::Ax25;
@@ -20,21 +21,27 @@ channel "inet" {
 }
 "#;
 
-fn with_a_route_to_n7lem(port: u16) -> String {
+fn with_a_route_to(station: &str, port: u16) -> String {
     format!(
         r#"
 socket "udp0" bind udp "127.0.0.1" 0
 channel "inet" {{
-    route "n7lem" udp "udp0" "127.0.0.1" {port}
+    route "{station}" udp "udp0" "127.0.0.1" {port}
 }}
 "#
     )
 }
 
-fn with_routes_to_kz2x_and_an_unnamed_station(kz2x: u16, unnamed: u16) -> String {
+struct Udp {
+    near: u16,
+    kz2x: u16,
+    unnamed: u16,
+}
+
+fn with_routes_to_kz2x_and_an_unnamed_station(Udp { near, kz2x, unnamed }: &Udp) -> String {
     format!(
         r#"
-socket "udp0" bind udp "127.0.0.1" 0
+socket "udp0" bind udp "127.0.0.1" {near}
 channel "inet" {{
     route "kz2x" udp "udp0" "127.0.0.1" {kz2x}
     route "*" udp "udp0" "127.0.0.1" {unnamed}
@@ -83,7 +90,7 @@ fn a_station_calls_one_its_file_names_and_is_answered_there_as_a_stranger() {
     let (_near_axinetd, near_modem) = Axinetd::start_with_file(
         &bins,
         &dir.join("axinetd-near.log"),
-        &with_a_route_to_n7lem(port),
+        &with_a_route_to("n7lem", port),
     );
     let far = Station::new("N7LEM", &far_modem).port("inet", "inet");
     let far = Packetd::start(&bins, &dir, "far", &far);
@@ -104,36 +111,78 @@ fn a_station_calls_one_its_file_names_and_is_answered_there_as_a_stranger() {
     });
 }
 
-#[test]
-fn a_call_to_a_station_no_route_names_goes_to_every_address_until_the_station_answers() {
+struct Three {
+    dir: LogDir,
+    near: Packetd,
+    far: Packetd,
+    other: Packetd,
+    _axinetds: [ChildGuard; 3],
+}
+
+fn vk2dot_with_a_route_to_kz2x_and_none_to_n7lem(timers: &str) -> Three {
     let dir = log_dir();
     let bins = bins();
-    let (mut far_axinetd, far_modem) =
-        Axinetd::start_with_file(&bins, &dir.join("axinetd-far.log"), TAKES_STRANGERS);
-    let (mut other_axinetd, other_modem) =
-        Axinetd::start_with_file(&bins, &dir.join("axinetd-other.log"), TAKES_STRANGERS);
-    let far_port = far_axinetd.bound("socket.udp0", TO_BIND).port();
-    let other_port = other_axinetd.bound("socket.udp0", TO_BIND).port();
-    let (_near_axinetd, near_modem) = Axinetd::start_with_file(
-        &bins,
-        &dir.join("axinetd-near.log"),
-        &with_routes_to_kz2x_and_an_unnamed_station(other_port, far_port),
-    );
-    let far = Station::new("N7LEM", &far_modem).port_with("inet", "inet", LONG_TIMERS);
-    let far = Packetd::start(&bins, &dir, "far", &far);
-    let other = Station::new("KZ2X", &other_modem).port_with("inet", "inet", LONG_TIMERS);
-    let other = Packetd::start(&bins, &dir, "other", &other);
-    let near = Station::new("VK2DOT", &near_modem).port_with("inet", "inet", LONG_TIMERS);
-    let near = Packetd::start(&bins, &dir, "near", &near);
+    let [near] = free_ports::<1>();
+    let axinetd = |name: &str, file: &str| {
+        Axinetd::start_with_file(&bins, &dir.join(format!("axinetd-{name}.log")), file)
+    };
+    let (mut far_axinetd, far_modem) = axinetd("far", &with_a_route_to("vk2dot", near));
+    let (mut other_axinetd, other_modem) = axinetd("other", TAKES_STRANGERS);
+    let udp = Udp {
+        near,
+        kz2x: other_axinetd.bound("socket.udp0", TO_BIND).port(),
+        unnamed: far_axinetd.bound("socket.udp0", TO_BIND).port(),
+    };
+    let (near_axinetd, near_modem) =
+        axinetd("near", &with_routes_to_kz2x_and_an_unnamed_station(&udp));
+    let packetd = |name: &str, call: &str, modem: &Address| {
+        let station = Station::new(call, modem).port_with("inet", "inet", timers);
+        Packetd::start(&bins, &dir, name, &station)
+    };
+    let far = packetd("far", "N7LEM", &far_modem);
+    let other = packetd("other", "KZ2X", &other_modem);
+    let near = packetd("near", "VK2DOT", &near_modem);
+    Three { dir, near, far, other, _axinetds: [near_axinetd, far_axinetd, other_axinetd] }
+}
 
+#[test]
+fn a_call_to_a_station_no_route_names_and_not_heard_reaches_no_address_and_fails() {
+    let three = vk2dot_with_a_route_to_kz2x_and_none_to_n7lem("t1 \"1s\"\nn2 1");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut far_frames = runtime.block_on(watch(&three.far.sessions.url()));
+    let mut other_frames = runtime.block_on(watch(&three.other.sessions.url()));
+
+    let failed = runtime.block_on(async {
+        let (from, dial) = ax25_dial("N7LEM", "VK2DOT", "inet");
+        let client = client_at(&three.near.sessions.url()).await;
+        let call = client.dial::<Ax25>(from, dial).await.unwrap();
+        let ended = tokio::time::timeout(Duration::from_secs(60), call.connected()).await;
+        ended.expect("the call ends").err().map(|why| why.to_string())
+    });
+    assert_eq!(failed.as_deref(), Some("timed out"));
+    let log = three.dir.join("near.log");
+    let reason = "no route names N7LEM and it has not been heard";
+    assert!(log_says(&log, reason, Duration::from_secs(5)), "{}", tail(&log));
+
+    assert_eq!(drain(&runtime, &mut far_frames), [], "what reached N7LEM");
+    assert_eq!(drain(&runtime, &mut other_frames), [], "what reached KZ2X");
+}
+
+#[test]
+fn a_station_no_route_names_is_called_at_the_address_it_was_heard_from() {
+    let three = vk2dot_with_a_route_to_kz2x_and_none_to_n7lem(LONG_TIMERS);
+    let Three { dir, near, far, other, .. } = &three;
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut near_frames = runtime.block_on(watch(&near.sessions.url()));
     let mut far_frames = runtime.block_on(watch(&far.sessions.url()));
     let mut other_frames = runtime.block_on(watch(&other.sessions.url()));
     runtime.block_on(async {
-        let logs = ["axinetd-near", "near", "axinetd-far", "far", "axinetd-other", "other"];
-        let (mut caller, mut answered) = vk2dot_calls_n7lem(&near, &far, &dir, &logs).await;
+        let n7lem = client_at(&far.sessions.url()).await;
+        n7lem.send(ax25_ui("VK2DOT", "N7LEM", "inet", b"hello")).await.expect("a UI frame is sent");
+        soon(near_frames.recv()).await.expect("N7LEM is heard");
 
+        let logs = ["axinetd-near", "near", "axinetd-far", "far", "axinetd-other", "other"];
+        let (mut caller, mut answered) = vk2dot_calls_n7lem(near, far, dir, &logs).await;
         caller.say("hello from VK2DOT").await;
         assert_eq!(soon(answered.hear_line()).await, "hello from VK2DOT\r");
         answered.say("hello from N7LEM").await;
@@ -152,7 +201,5 @@ fn a_call_to_a_station_no_route_names_goes_to_every_address_until_the_station_an
     assert_eq!(sent_by("VK2DOT", &near_saw), whole_call, "what VK2DOT transmitted");
     let far_saw = drain(&runtime, &mut far_frames);
     assert_eq!(sent_by("VK2DOT", &far_saw), whole_call, "what reached N7LEM");
-    let other_saw = drain(&runtime, &mut other_frames);
-    assert_eq!(other_saw.len(), 1, "frames at KZ2X: {other_saw:?}");
-    assert_eq!(sent_by("VK2DOT", &other_saw), ["VK2DOT>N7LEM XID p"], "what reached KZ2X");
+    assert_eq!(drain(&runtime, &mut other_frames), [], "what reached KZ2X");
 }

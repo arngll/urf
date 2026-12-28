@@ -59,12 +59,13 @@ fn check_says_what_kz2x_would_carry_and_where() {
              mtu: 500\n\
              socket udp0: udp *:10093\n\
              socket udp1: udp 127.0.0.1:10094\n\
+             channel inet broadcast: NODES QST\n\
              channel inet route KA5D-7: udp to 192.0.2.1:10093 from udp0\n\
              channel inet route HB1BBS: udp to 192.0.2.3:10093 from udp0\n\
              channel inet route KY2D: udp to 192.0.2.4:10093 from udp0\n\
              channel inet route N3HYM: udp to 192.0.2.5:10093 from udp0\n\
              channel inet route KW1U: tcp connect to 192.0.2.2:10093\n\
-             channel loopback route *: udp to 127.0.0.1:10094 from udp1\n"
+             channel loopback route KZ2X: udp to 127.0.0.1:10094 from udp1\n"
         ),
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)

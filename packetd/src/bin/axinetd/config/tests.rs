@@ -12,6 +12,7 @@ socket "udp1" bind udp "127.0.0.1" 10094
 socket "tcp0" bind tcp "*" 10093
 
 channel "inet" {
+    broadcast "nodes" "QST-0"
     route "kz2x-12" udp "udp1" "localhost"          10095
     route "kw1u"    udp "udp0" "kw1u.net"           10093
     route "kw1u-0"  udp "udp0" "kw1u.net"           10093
@@ -68,6 +69,7 @@ fn check_says_what_was_read() {
          socket udp0: udp *:10093\n\
          socket udp1: udp 127.0.0.1:10094\n\
          socket tcp0: tcp *:10093\n\
+         channel inet broadcast: NODES QST-0\n\
          channel inet route KZ2X-12: udp to localhost:10095 from udp1\n\
          channel inet route KW1U: udp to kw1u.net:10093 from udp0\n\
          channel inet route KW1U-0: udp to kw1u.net:10093 from udp0\n\
@@ -98,7 +100,7 @@ fn a_file_is_read_to_its_sockets_and_channels() {
             mtu: 330,
             udp: vec![Socket { name: "udp0".into(), listed_as: "socket.udp0".into(), bind }],
             tcp: vec![],
-            channels: vec![Channel { name: "inet".into(), routes: vec![route] }],
+            channels: vec![Channel { name: "inet".into(), broadcast: vec![], routes: vec![route] }],
         })
     );
 }
@@ -139,6 +141,21 @@ fn a_file_without_a_channel_is_refused() {
 #[test]
 fn a_channel_without_a_route_is_refused() {
     assert_eq!(refused_route(""), "missing channel \"b\" route");
+    assert_eq!(refused_route("broadcast \"nodes\""), "missing channel \"b\" route");
+}
+
+#[test]
+fn a_name_on_the_broadcast_line_that_is_no_station_is_refused() {
+    let with_broadcast =
+        |names: &str| refused_route(&format!("route \"*\" udp \"udp0\" \"*\"\nbroadcast {names}"));
+    assert_eq!(
+        with_broadcast("\"nodes\" \"qst-16\""),
+        "channel \"b\" broadcast = \"qst-16\": SSID out of range (0-15): 16"
+    );
+    assert_eq!(
+        with_broadcast("\"*\""),
+        "channel \"b\" broadcast = \"*\": invalid character in callsign: *"
+    );
 }
 
 #[test]
