@@ -54,9 +54,10 @@ for gate in $gates; do
     "tools/$gate.sh" $args >"$out/$gate.json" 2>"$out/$gate.log"
   fi
   status=$?
-  reports=$(jq -s -c . "$out/$gate.json" 2>/dev/null) || reports='[]'
+  reports="$out/$gate.json"
+  jq -s . "$reports" >/dev/null 2>&1 || reports=/dev/null
   jq -nc -L tools --arg gate "$gate" --argjson status "$status" \
-    --arg path "$out/$gate.json" --argjson reports "$reports" '
+    --arg path "$out/$gate.json" --slurpfile reports "$reports" '
     include "quality"; gate($gate; $status; $path; $reports)'
 done | jq -s -c -L tools '
   include "quality";

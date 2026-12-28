@@ -93,12 +93,13 @@ fi
 
 # The day's report contains each check's own report and log.
 for gate in $gates; do
-  report=$(jq -s -c 'if length == 0 then null elif length == 1 then .[0] else . end' "$dir/$date/$gate.json" \
-    2>/dev/null) || report=null
-  [ -n "$report" ] || report=null
+  reports="$dir/$date/$gate.json"
+  jq -s . "$reports" >/dev/null 2>&1 || reports=/dev/null
   log=$(tail -n 30 "$dir/$date/$gate.log" 2>/dev/null)
-  jq -nc --arg gate "$gate" --argjson report "$report" --arg log "$log" \
-    '{gate: $gate, report: $report, log: $log}'
+  jq -nc --arg gate "$gate" --slurpfile reports "$reports" --arg log "$log" \
+    '{gate: $gate,
+      report: ($reports | if length == 0 then null elif length == 1 then .[0] else . end),
+      log: $log}'
 done | jq -s --arg date "$date" --argjson summary "$summary" '
   map(.gate as $g
       | ($summary.gates[$g]) as $q
