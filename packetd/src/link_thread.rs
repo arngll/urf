@@ -270,6 +270,7 @@ impl Writer {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Lost {
     pid: Option<Pid>,
     why: session::Loss,
@@ -1383,10 +1384,8 @@ impl LinkThread {
     /// meanwhile, and the wait is bounded by T1 and N2: a peer that
     /// never acknowledges ends the link as a timeout instead.
     fn owed_to_the_peer(&self) -> usize {
-        if !self.is_up() {
-            return 0;
-        }
-        self.queued.unsent() + usize::from(self.link.outstanding())
+        let unacknowledged: usize = self.queued.sent.iter().map(|sent| sent.pieces).sum();
+        self.queued.unsent() + unacknowledged
     }
 
     fn disconnect_pending(&self) -> bool {
