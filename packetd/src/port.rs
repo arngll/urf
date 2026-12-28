@@ -199,16 +199,17 @@ impl Mac {
         self.dama_slave
     }
 
-    /// An ARNGLL frame this port sends: `payload` in the frame `info`
-    /// says, sealed when the port is secured.
-    pub(crate) fn arngll_frame(
+    /// Gives `send` an ARNGLL frame of this port's: `payload` in the
+    /// frame `info` says, sealed when the port is secured.
+    pub(crate) fn send_arngll<R>(
         &self,
         info: &protocol::arngll::FrameInfo,
         payload: &[u8],
-    ) -> Result<Bytes, crate::security::NotSent> {
+        send: impl FnOnce(Bytes) -> R,
+    ) -> Result<R, crate::security::NotSent> {
         match &self.security {
-            Some(security) => security.seal(info, payload).map(Bytes::from),
-            None => Ok(info.clone().with_security(None).to_vec(payload).into()),
+            Some(security) => security.seal_and_send(info, payload, send),
+            None => Ok(send(info.clone().with_security(None).to_vec(payload).into())),
         }
     }
 

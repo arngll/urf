@@ -77,9 +77,8 @@ fn a_port_reserves_a_block_of_counters_before_it_seals_and_starts_past_it() {
 #[test]
 fn no_frame_is_sealed_until_the_one_sealed_before_it_has_been_sent() {
     let dir = tempfile::tempdir().unwrap();
-    let port = started(
-        ArngllSecurity::keyless(dir.path().join("vhf.counter")).sharing("NJ7P", shared()),
-    );
+    let port =
+        started(ArngllSecurity::keyless(dir.path().join("vhf.counter")).sharing("NJ7P", shared()));
     let to_nj7p = data("NJ7P", "N7LEM");
     let (sends, sent) = std::sync::mpsc::channel();
     let (port, to_nj7p, sends) = (&port, &to_nj7p, &sends);

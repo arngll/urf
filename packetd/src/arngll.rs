@@ -48,15 +48,17 @@ pub(crate) async fn send(
     mode: Option<Mode>,
 ) -> Result<Sent, NotSent> {
     let Some(from) = acknowledger(info) else {
-        switch.transmit_on_port(port, mac.arngll_frame(info, payload)?, mode);
+        mac.send_arngll(info, payload, |frame| switch.transmit_on_port(port, frame, mode))?;
         return Ok(Sent { acknowledged: false, tries: 1 });
     };
     let mut transmit = Transmit::first(mac.arngll().retry);
     loop {
-        let frame = mac.arngll_frame(info, payload)?;
-        let ack = Ack { acs: acknowledgment(&frame), from };
-        let mut awaited = Awaiting::new(switch.acks(), port, ack);
-        switch.transmit_on_port(port, frame, mode);
+        let mut awaited = mac.send_arngll(info, payload, |frame| {
+            let ack = Ack { acs: acknowledgment(&frame), from };
+            let awaited = Awaiting::new(switch.acks(), port, ack);
+            switch.transmit_on_port(port, frame, mode);
+            awaited
+        })?;
         let awaiting = transmit.sent();
         tokio::select! {
             biased;

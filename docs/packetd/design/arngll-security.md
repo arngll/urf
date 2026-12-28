@@ -108,9 +108,10 @@ gives the keys (by the peer they are shared with, or by index), the MIC
 length, the counter file, and the key to use for a station with which no
 pair key is shared.  `security::Port` holds these together with the
 port's own counter and its peers' counters, and the port's `Mac` holds
-it.  Every ARNGLL frame the port sends goes through `Mac::arngll_frame`,
-and every one it hears goes through `Mac::hear_arngll`, so data,
-acknowledgments, relayed frames and beacons all get the same treatment.
+it.  Every ARNGLL frame the port sends goes through `Mac::send_arngll`,
+and every one it hears goes through `Mac::hear_arngll`, so data, relayed
+frames and beacons all get the same treatment.  An Ack, which has nothing to
+seal, goes straight to the port.
 A port with no `security` block drops secured frames, since it cannot
 check any of them.
 
@@ -200,7 +201,17 @@ the file again.
 A port reads the file on start, reserves a block of a thousand
 past it, and stores the reservation before it seals anything.  When the
 last counter of a block has been used, it reserves the next block and
-stores that reservation before it seals another frame.  If a
+stores that reservation before it seals another frame.
+
+Frames have to go on the air in the order of their counters, because the far
+end drops one that comes after a higher counter.  Clients, the switch and the
+port's beacons all send on one port at once, so a frame that is sealed and
+then handed over could be overtaken between the two.  `Mac::send_arngll`
+therefore takes what is to be done with the frame, and does it before the
+counter is given to anybody else.  The port's queue keeps that order from
+there to the modem.
+
+If a
 reservation cannot be stored, the counter is not used and the frame is
 not sent.  The file is written beside the old one and renamed over it,
 and the directory is synced, so that after a crash the file is always

@@ -24,6 +24,7 @@
 \*
 \*   TakenOnce     the hearer takes a data frame at most once.
 \*   CountersOnce  no two frames are sealed with one counter under one key.
+\*   InOrder       a frame is sent after every frame with a lower counter.
 \*
 \* The specification has both: a frame whose counter is below the peer's MUST
 \* be dropped, and a counter that has been used must NEVER be reused.  The
@@ -40,9 +41,9 @@
 \* TakenOnce then holds only while the hearer does not restart (.545).
 \*
 \* Left out: the MIC, except that a frame opens only under the key it was sealed
-\* with; the counter's end at 0xFFFFFFFF; frames sealed in one order and sent
-\* in another (.548); and the OCB nonce, which has the frame's source in it
-\* and the relay's counter once a relay has sealed the frame (.546).
+\* with; the counter's end at 0xFFFFFFFF; and the OCB nonce, which has the
+\* frame's source in it and the relay's counter once a relay has sealed the
+\* frame (.546).
 \*
 \* Each constant named for a rule is TRUE where the rule is kept, and a
 \* configuration with it FALSE shows the property that fails:
@@ -54,6 +55,7 @@
 \*   FreshEndsAsk     any fresh frame of the peer's ends the asking (.541)
 \*   ReservesFirst    a counter is reserved in the file before it is used
 \*   SealsEachTry     a frame that goes again is sealed again
+\*   SendsAsSealed    a frame is sent before the next one is sealed (.548)
 \*   ChangesKey       a peer that starts its counter over changes its key
 \*                    (.547)
 \*   ProvesName       the station that a frame's counter is kept for is proved
@@ -80,18 +82,21 @@ CONSTANTS
     FreshEndsAsk,
     ReservesFirst,
     SealsEachTry,
+    SendsAsSealed,
     ChangesKey,
     ProvesName
 
 ASSUME /\ {MaxSent, Block} \subseteq Nat \ {0}
        /\ {MaxAsks, MaxRestarts, MaxStartsOver, MaxHearerRestarts} \subseteq Nat
        /\ {ChecksCounter, OnlyBeaconLearns, SpendsNonce, FreshEndsAsk,
-           ReservesFirst, SealsEachTry, ChangesKey, ProvesName} \subseteq BOOLEAN
+           ReservesFirst, SealsEachTry, SendsAsSealed, ChangesKey,
+           ProvesName} \subseteq BOOLEAN
 
 VARIABLES
     key,            \* the key in use, which both stations change together
     next,           \* the counter of the peer's next frame
     stored,         \* what the peer's file says no frame has used
+    sealed,         \* frames sealed and not sent yet
     sent,           \* every frame the peer has sent
     expects,        \* the least counter that is fresh, by the name it is kept
                     \* for: zero where the hearer knows of none
@@ -101,7 +106,7 @@ VARIABLES
     twice,          \* a data frame was taken again
     restarts, startsOver, hearerRestarts
 
-own == <<key, next, stored, sent, restarts, startsOver>>
+own == <<key, next, stored, sealed, sent, restarts, startsOver>>
 heard == <<expects, asked, asks, taken, twice, hearerRestarts>>
 vars == <<own, heard>>
 
@@ -116,6 +121,7 @@ TypeOK ==
     /\ key \in 0 .. MaxStartsOver
     /\ next \in Nat
     /\ stored \in Nat
+    /\ sealed \subseteq Frame
     /\ sent \subseteq Frame
     /\ expects \in [Names -> Nat]
     /\ asked \in 0 .. asks
@@ -132,6 +138,7 @@ Init ==
     /\ key = 0
     /\ next = 0
     /\ stored = Unused
+    /\ sealed = {}
     /\ sent = {}
     /\ expects = [n \in Names |-> 0]
     /\ asked = 0
@@ -145,31 +152,43 @@ Init ==
 ----
 \* The peer.
 
+Made == sealed \cup sent
+
 Seal(kind, nonce) ==
-    /\ Cardinality(sent) < MaxSent
+    /\ Cardinality(Made) < MaxSent
     /\ stored' = IF ReservesFirst /\ next = stored THEN stored + Block ELSE stored
-    /\ sent' = sent \cup {[id |-> Cardinality(sent) + 1, key |-> key,
-                           counter |-> next, kind |-> kind, nonce |-> nonce]}
+    /\ LET f == [id |-> Cardinality(Made) + 1, key |-> key,
+                 counter |-> next, kind |-> kind, nonce |-> nonce]
+       IN IF SendsAsSealed
+          THEN sent' = sent \cup {f} /\ UNCHANGED sealed
+          ELSE sealed' = sealed \cup {f} /\ UNCHANGED sent
     /\ next' = next + 1
     /\ UNCHANGED <<key, restarts, startsOver, heard>>
+
+\* Without the rule several senders each have a frame sealed, and any of them
+\* may send first.
+Send(f) ==
+    /\ sealed' = sealed \ {f}
+    /\ sent' = sent \cup {f}
+    /\ UNCHANGED <<key, next, stored, restarts, startsOver, heard>>
 
 \* A second try of a data frame is a Seal like the first.  Without the rule the
 \* octets sealed before go out again.
 SendAgain ==
     /\ ~SealsEachTry
-    /\ Cardinality(sent) < MaxSent
+    /\ Cardinality(Made) < MaxSent
     /\ \E f \in sent :
         /\ f.kind = "data"
         /\ f.key = key
-        /\ sent' = sent \cup {[f EXCEPT !.id = Cardinality(sent) + 1]}
-    /\ UNCHANGED <<key, next, stored, restarts, startsOver, heard>>
+        /\ sent' = sent \cup {[f EXCEPT !.id = Cardinality(Made) + 1]}
+    /\ UNCHANGED <<key, next, stored, sealed, restarts, startsOver, heard>>
 
 \* Without the rule the file is written some time after the counter is used.
 Store ==
     /\ ~ReservesFirst
     /\ stored < next
     /\ stored' = next
-    /\ UNCHANGED <<key, next, sent, restarts, startsOver, heard>>
+    /\ UNCHANGED <<key, next, sealed, sent, restarts, startsOver, heard>>
 
 \* A crash and an orderly stop are alike: the rest of the block is lost.
 Restart ==
@@ -177,6 +196,7 @@ Restart ==
     /\ restarts' = restarts + 1
     /\ next' = stored
     /\ stored' = stored + Unused
+    /\ sealed' = {}
     /\ UNCHANGED <<key, sent, startsOver, heard>>
 
 \* The counter goes back to zero, as the specification allows with a new key.
@@ -188,6 +208,7 @@ StartOver ==
     /\ key' = IF ChangesKey THEN key + 1 ELSE key
     /\ next' = 0
     /\ stored' = Unused
+    /\ sealed' = {}
     /\ UNCHANGED <<sent, restarts, heard>>
 
 ----
@@ -250,6 +271,7 @@ Next ==
     \/ Seal("data", 0)
     \/ Seal("request", 0)
     \/ \E nonce \in 1 .. asks : Seal("beacon", nonce)
+    \/ \E f \in sealed : Send(f)
     \/ SendAgain \/ Store \/ Restart \/ StartOver
     \/ \E f \in sent, n \in Names : Hear(f, n)
     \/ Forget \/ HearerRestart
@@ -260,6 +282,10 @@ Spec == Init /\ [][Next]_vars
 TakenOnce == ~twice
 
 CountersOnce ==
-    \A f, g \in sent : f.key = g.key /\ f.counter = g.counter => f = g
+    \A f, g \in Made : f.key = g.key /\ f.counter = g.counter => f = g
+
+InOrder ==
+    [][\A f \in sent' \ sent, g \in sent :
+        f.key = g.key => g.counter < f.counter]_vars
 
 ====

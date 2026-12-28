@@ -150,11 +150,11 @@ impl Port {
         let Some((beacon, says)) = self.mac.hamaddr().and_then(due) else {
             return;
         };
-        match self.mac.arngll_frame(&beacon, &says) {
-            Ok(frame) => self.switch.transmit_on_port(self.port_id, frame, None),
-            Err(refused) => {
-                warn!(port = %self.mac.name(), %refused, "ARNGLL: beacon not sent");
-            }
+        let sent = self.mac.send_arngll(&beacon, &says, |frame| {
+            self.switch.transmit_on_port(self.port_id, frame, None);
+        });
+        if let Err(refused) = sent {
+            warn!(port = %self.mac.name(), %refused, "ARNGLL: beacon not sent");
         }
     }
 

@@ -6923,9 +6923,10 @@ reserved ahead in `counter-file`, which the operator begins with `0` for
 new keys and without which the port does not start; `send-index` names the index key a
 frame to a station with no pair key is sealed with, and without it
 such a frame is not sent.  `security::Port` on the `Mac` holds them,
-and every frame the port sends goes through `Mac::arngll_frame` and
-every one heard through `Mac::hear_arngll`, so that a send, an
-acknowledgment, a relayed frame and a beacon are all sealed alike.  A
+and every frame the port sends goes through `Mac::send_arngll` and
+every one heard through `Mac::hear_arngll`, so that a send, a relayed
+frame and a beacon are all sealed alike and leave in the order they were
+sealed in.  A
 port with no `security` block drops secured frames, having no key to
 check them with.  The design is
 [arngll-security](arngll-security.md).
@@ -6970,7 +6971,8 @@ and waits for no Ack.
 that seals frames, one that hears them, and a third that recorded every frame
 and may play any of them back at any time.  No counter is used twice under
 one key, whenever the sender restarts, because a counter is reserved in the
-file before it is used.  No data frame is taken twice, because a frame below
+file before it is used.  Frames leave in the order of their counters, because
+sealing a frame and sending it are one step.  No data frame is taken twice, because a frame below
 the expected counter is dropped and only a beacon that echoes a nonce still
 in use can set that counter back.  The model holds only with a rule that
 packetd does not have yet, which [arngll-security](arngll-security.md)

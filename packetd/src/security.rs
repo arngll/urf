@@ -26,6 +26,7 @@ use std::num::NonZeroU32;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use bytes::Bytes;
 use protocol::arngll::beacon::{Beacon, MacCommand, Nonce};
 use protocol::arngll::counter::{Exhausted, Own, Peers};
 use protocol::arngll::security;
@@ -164,27 +165,33 @@ impl Port {
         true
     }
 
-    /// `payload` in the frame `info` says, sealed for the station it
-    /// goes to on this hop: the frame's bytes.
-    pub(crate) fn seal(&self, info: &FrameInfo, payload: &[u8]) -> Result<Vec<u8>, NotSent> {
-        let unsecured = || info.clone().with_security(None).to_vec(payload);
+    /// Gives `send` `payload` in the frame `info` says, sealed for the
+    /// station it goes to on this hop.
+    pub(crate) fn seal_and_send<R>(
+        &self,
+        info: &FrameInfo,
+        payload: &[u8],
+        send: impl FnOnce(Bytes) -> R,
+    ) -> Result<R, NotSent> {
+        let unsecured = || Bytes::from(info.clone().with_security(None).to_vec(payload));
         if info.frame_type() == FrameType::Ack {
-            return Ok(unsecured());
+            return Ok(send(unsecured()));
         }
         let receiver = receiver(info);
         let (id, key) = match (self.config.pair_keys.get(&receiver), &self.config.send_key) {
             (Some(key), _) => (KeyId::Pair, key),
             (None, Some((index, key))) => (KeyId::Index(*index), key),
-            (None, None) if may_go_unsecured(info, payload) => return Ok(unsecured()),
+            (None, None) if may_go_unsecured(info, payload) => return Ok(send(unsecured())),
             (None, None) => return Err(NotSent::NoKey(receiver)),
         };
-        let counter = self.counter()?;
+        let mut own = self.own.lock();
+        let counter = self.counter(&mut own)?;
         let mut wire = info
             .clone()
             .with_security(Some(Security::authenticated(id, counter, self.config.mic)))
             .to_vec(payload);
         security::seal(key, &mut wire).map_err(NotSent::Seal)?;
-        Ok(wire)
+        Ok(send(wire.into()))
     }
 
     /// The payload of `raw`, parsed as `info` and `payload`, when the
@@ -235,8 +242,7 @@ impl Port {
     /// The counter for the next frame sealed, its reservation stored
     /// first when it needs one.  A counter whose reservation is not
     /// stored is not used.
-    fn counter(&self) -> Result<u32, NotSent> {
-        let mut own = self.own.lock();
+    fn counter(&self, own: &mut Own) -> Result<u32, NotSent> {
         let before = own.clone();
         let (counter, reservation) = own.next(BLOCK).map_err(|Exhausted| NotSent::Exhausted)?;
         if let Some(reservation) = reservation

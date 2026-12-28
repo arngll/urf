@@ -1706,15 +1706,13 @@ impl Handle {
             protocol::arngll::beacon::MacCommand::BeaconRequest { nonce: Some(nonce) }.encode();
         let info = protocol::arngll::FrameInfo::data(peer, us, None)
             .as_type(protocol::arngll::FrameType::MacCommand);
-        match mac.arngll_frame(&info, &asking) {
-            Ok(frame) => {
-                tracing::debug!(port = %mac.name(), of = %peer.to_callsign(),
-                    "ARNGLL: asking where a peer's counter is");
-                self.transmit_on_port(port_id, frame, None);
-            }
-            Err(refused) => {
-                tracing::warn!(port = %mac.name(), %refused, "ARNGLL: beacon request not sent");
-            }
+        let sent = mac.send_arngll(&info, &asking, |frame| {
+            tracing::debug!(port = %mac.name(), of = %peer.to_callsign(),
+                "ARNGLL: asking where a peer's counter is");
+            self.transmit_on_port(port_id, frame, None);
+        });
+        if let Err(refused) = sent {
+            tracing::warn!(port = %mac.name(), %refused, "ARNGLL: beacon request not sent");
         }
     }
 
@@ -1838,25 +1836,23 @@ impl Handle {
         ours: bool,
         mode: Option<Mode>,
     ) {
-        let relayed = protocol::arngll::relay::relay(info, &mac.hamaddrs()).and_then(|relayed| {
-            mac.arngll_frame(&relayed, payload)
-                .inspect_err(|refused| {
-                    tracing::debug!(port = %mac.name(), to = %relayed.dst().to_callsign(), %refused, "ARNGLL: not relayed");
-                })
-                .ok()
-        });
-        if (ours || relayed.is_some())
-            && let Some(ack) = protocol::arngll::relay::generate_ack(info, raw)
-        {
-            match mac.arngll_frame(&ack, &[]) {
-                Ok(frame) => self.transmit_on_port(port_id, frame, mode),
-                Err(refused) => {
-                    tracing::debug!(port = %mac.name(), %refused, "ARNGLL: not acknowledged");
-                }
+        let acknowledge = || {
+            if let Some(ack) = protocol::arngll::relay::generate_ack(info, raw) {
+                self.transmit_on_port(port_id, ack.to_vec(&[]).into(), mode);
             }
-        }
-        if let Some(frame) = relayed {
-            self.transmit_on_port(port_id, frame, None);
+        };
+        let relayed = protocol::arngll::relay::relay(info, &mac.hamaddrs()).is_some_and(|relayed| {
+            let sent = mac.send_arngll(&relayed, payload, |frame| {
+                acknowledge();
+                self.transmit_on_port(port_id, frame, None);
+            });
+            if let Err(refused) = &sent {
+                tracing::debug!(port = %mac.name(), to = %relayed.dst().to_callsign(), %refused, "ARNGLL: not relayed");
+            }
+            sent.is_ok()
+        });
+        if ours && !relayed {
+            acknowledge();
         }
     }
 
