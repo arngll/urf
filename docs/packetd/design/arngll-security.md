@@ -48,13 +48,12 @@ and *m* is empty.  When it is encrypted, *a* stops before `PAYLOAD` and
 does not include `RLYADDR`, `FCNT` or `KID`, although the counter is in
 the nonce.
 
-With `KIM` 0, the key is the one shared by `SRCADDR` and `DSTADDR`.  If
-the frame goes through a relay, the key is the one shared by the source
-and the relay on the way in (`D` clear), and the one shared by the relay
-and the destination on the way out.  A relay therefore opens a frame
-with one pair's key and seals it again with the other's.  It would have
-to seal the frame again in any case, because it changes the `D` bit in
-the FCF.
+With `KIM` 0, the key is the one shared by `SRCADDR` and `DSTADDR`.  For a
+frame that goes through a relay, the specification's table names other pairs:
+the source and the relay on the way in (`D` clear), and the relay and the
+destination on the way out.  packetd uses the key of `SRCADDR` and `DSTADDR` for
+every frame, and leaves `D` out of what the MIC covers.  "Through a relay" below
+says why.
 
 The counter never repeats for a key.  It goes up with every frame sent,
 and at `0xFFFFFFFF` secured sending stops until the key changes.  A
@@ -82,7 +81,8 @@ and opens one that was heard, with AES-128 in OCB mode (the RustSec
 `ocb3` crate).  To open a frame it builds *a* from the octets that
 arrived and not from `FrameInfo`.  A station may send an address longer
 than it needs, and encoding `FrameInfo` again would shorten the address
-and make the check fail.
+and make the check fail.  It takes the `D` bit in those octets as clear, both
+when it seals a frame and when it opens one.
 
 We had to interpret the specification in two places.  First, packetd
 runs OCB with its tag length set to the length of the MIC, because the
@@ -113,61 +113,94 @@ length, the counter file, and the key to use for a station with which no
 pair key is shared.  `security::Port` holds these together with the
 port's own counter and its peers' counters, and the port's `Mac` holds
 it.  Every ARNGLL frame that this station makes comes from
-`Mac::arngll_from_us`, every one that it relays from `Mac::arngll_sent_on`,
-and every one that it hears goes through `Mac::hear_arngll`.  An Ack, which has
-nothing to seal, goes straight to the port.
+`Mac::arngll_from_us`, and every one that it hears and does not relay goes
+through `Mac::hear_arngll`.  An Ack, which has nothing to seal, goes straight to
+the port, and so does a frame that is relayed.
 A port with no `security` block drops secured frames, since it cannot
 check any of them.
 
 A secured port seals every frame that this station makes, for authentication
-only.  It uses the key shared with the station that the frame goes to on this
-hop, or, if there is none, the index key that the port names.  If it has
-neither, the frame is not sent.  There are two exceptions.  An Ack has a
-frame control field of only one octet and no security header, so it has
-no room for a MIC, and it is sent and accepted as it is.  A beacon or a
-beacon request for which the port has no key is sent unsecured, and
-either is accepted unsecured, so that stations that share no key can
-still find each other.
+only.  It uses the key shared with the station that the frame is for, whether
+or not the frame goes through a relay, or, if there is none, the index key that
+the port names.  If it has neither, the frame is not sent.  There are two
+exceptions.  An Ack has a frame control field of only one octet and no security
+header, so it has no room for a MIC, and it is sent and accepted as it is.  A
+beacon or a beacon request for which the port has no key is sent unsecured, and
+either is accepted unsecured, so that stations that share no key can still find
+each other.
 
-Any other frame that is heard unsecured, whether it carries data or a
-MAC command, is dropped.  A secured frame of any type must open and must
-be fresh: it is dropped if its MIC does not check, if its sender's counter
-is not known, or if its sender has already used its counter.  Besides the beacon described below, only a
-beacon request is excused from being fresh.  It is accepted even if its
-counter is below the one expected from its sender, as the specification
-says, but it never sets the expected counter back.  If it did, replaying
-one request would open the way to replaying every frame after it.
+Any other frame that is heard unsecured, whether it carries data or a MAC
+command, is dropped.  A secured frame of any type must open and must be fresh:
+it is dropped if its MIC does not check, if its source's counter is not known,
+or if its source has already used its counter.  Besides the beacon described
+below, only a beacon request is excused from being fresh.  It is accepted even
+if its counter is below the one expected from its source, as the specification
+says, but it never sets the expected counter back.  If it did, replaying one
+request would open the way to replaying every frame after it.
 
-**Relaying.**  A frame that a relay seals under its own key says to the next
-station that the relay vouches for it.  A relay therefore seals only what it
-opened itself.  A beacon or a beacon request that came unsecured goes on
-unsecured, even if the relay shares a key with the next station.  Sealed, a
-forged beacon would leave the relay authenticated.  Anything else that came
-unsecured is dropped before it is relayed, as is a frame that the relay cannot
-open.
+**Through a relay.**  A frame is secured between its source and its destination,
+and a relay has no part in that.  The relay sets the `D` bit and sends the frame
+on otherwise octet for octet: the network number, the addresses, the security
+header, the payload and the MIC are the source's.  It does not open the frame.
+It therefore needs no key, it sends on what it cannot read, and an encrypted
+payload stays encrypted.  A relay on a secured port sends on unsecured frames as
+well, since the destination decides whether to take them.
 
-A frame that came secured is sealed again with the key for the next hop, and
-its payload is encrypted if it came encrypted, because the source meant only the
-holders of a key to read it.  If the relay has no key for the next station, the
-frame is not sent on.  This holds for a beacon and a beacon request too: sent on
-unsecured, they would have lost the proof that they came with.
+This needs the two departures from the specification named above.  The MIC is
+computed over the `FCF`, of which `D` is a part, so it could not check after
+the relay had set `D`.  And a frame that is passed on as it is has one MIC,
+under one key, so the key cannot be that of one pair of stations on the way in
+and of another on the way out.
 
-What does set a peer's counter is a beacon that echoes a nonce we sent.
-When a peer's frame is refused, because the peer is not known or because its
-counter is below the table, as it is after the peer's key was changed and its
-counter begun again, packetd asks it for a beacon and includes a nonce.  The station asked is the one that sent the frame on
-this hop, which is the relay when a relay sent it on, because that is
-the station whose key and counter the frame was checked against.  A
-request to one station is answered with a beacon to the station that
-asked, as in the specification's example, and not to all nodes.  The
-beacon is therefore sealed with the key the two share, even on a port
-that names no index key.  The beacon that answers sets the peer's
-counter to whatever it says, even if that is below the table.  Believing
-a request in this way would not be safe, but believing the beacon is,
-for three reasons.  The beacon is sealed, so only the peer can have sent
-it.  It echoes a nonce that this station chose, so it cannot be a
-recording of an older exchange.  And a nonce can be used only once, so
-the same beacon heard twice is a replay like any other.
+What the destination knows of a relayed frame is then what it knows of any
+other: that the source sealed it.  Its counter is the source's, and the
+destination compares it with the source's other frames, whichever way those
+came.  Since the counter and the address in the nonce belong to the same
+station, two stations never seal with one nonce, even under an index key that
+they share.
+
+`D` proves nothing, because anybody can set or clear it.  Somebody who sets it
+on a frame that is on its way to the relay does what the relay would have done.
+
+A station that hears a frame on its way to a relay does not open it, even if the
+frame is for that station.  The copy from the relay has the same counter, and
+would be refused as a replay if the first had used the counter.
+
+A relay sends the same octets again while nobody acknowledges them.  If the
+destination did take the frame and its Ack was lost, the copy is a replay by its
+counter, and dropping it would leave the relay without an answer until its tries
+ran out.  The port therefore remembers the source and the counter of the last 64
+secured frames that it acknowledged, and acknowledges each of them again when it
+comes again, without delivering it.  Any other frame whose counter was used is
+dropped and not acknowledged, because it may be one that never arrived.
+
+The relay may also have more than one frame of a source's under way.  If the
+first is lost and the second arrives, the first is below the source's counter
+and is refused however often the relay sends it.  The specification says that
+such a frame MUST be dropped.  The source, which has no Ack, seals the frame
+again when its own wait ends.
+
+[arngll_relayed.tla](/docs/packetd/formal/arngll_relayed.tla) specifies the
+counter of a relayed frame and the way of the beacon that is described next.
+
+**Asking for a beacon.**  A peer's counter is set by a beacon that echoes a
+nonce we sent.  When a peer's frame is refused, because the peer is not known
+or because its counter is below the table, as it is after the peer's key was
+changed and its counter begun again, packetd asks it for a beacon and includes
+a nonce.  The station asked is the frame's source.  If the frame came through a
+relay, the source may be out of range, so the request goes back through the
+same relay, and the source sends its beacon through the relay that the request
+came through.  Without a relay, both go directly, as they do if the station
+that asks is itself the relay.  A request to one station is answered with a
+beacon to the station that asked, as in the specification's example, and not to
+all nodes.  The beacon is therefore sealed with the key the two share, even on
+a port that names no index key.  The beacon that answers sets the peer's
+counter to whatever it says, even if that is below the table.  Believing a
+request in this way would not be safe, but believing the beacon is, for three
+reasons.  The beacon is sealed, so only the peer can have sent it.  It echoes a
+nonce that this station chose, so it cannot be a recording of an older
+exchange.  And a nonce can be used only once, so the same beacon heard twice is
+a replay like any other.
 
 [arngll_counter.tla](/docs/packetd/formal/arngll_counter.tla) specifies the
 counters on both sides, and
@@ -185,31 +218,31 @@ This has a cost.  A peer that cannot answer a beacon request is never heard
 on a secured port, however good its key is.  The first frame of every peer
 after packetd starts is lost.  If it asked for an acknowledgment, it gets
 none and goes again, by which time the beacon has usually come, so the sender
-sees one try more.  A frame that goes once, as one to all stations does, is
+sees one try more.  Through a relay this takes longer.  The relay's own tries
+have the counter of the first, which the beacon has overtaken.  Each is refused
+and makes packetd ask again, and the frame arrives only with the source's second
+try.  A frame that goes once, as one to all stations does, is
 lost for good.  If the request or the beacon is lost on the air, the peer is
 asked again only once the request has been forgotten, which takes a minute.
 
 packetd asks only about a frame that was for it: one to an address that it
-holds on the port, one going to it as relay, or one to all stations or a
-group.  Stations that share an index key would otherwise all ask each other
-as soon as any two of them talked.  It asks from the address that the frame
-was for, because a pair key belongs to that address.  In the same way it
-answers a request made to any address that it holds on the port, a client's as
-well as its own, and answers from that address.  A frame that a client sent
-from an address of its own would otherwise never be heard by a station that
-asks first.  To ask about a frame to all stations or to a group, the port
-needs an address of its own.
+holds on the port, or one to all stations or a group.  It does not ask about a
+frame of its own that it hears from a relay.  Stations that share an index key
+would otherwise all ask each other as soon as any two of them talked.  It asks
+from the address that the frame was for, because a pair key belongs to that
+address.  In the same way it answers a request made to any address that it
+holds on the port, a client's as well as its own, and answers from that
+address.  A frame that a client sent from an address of its own would otherwise
+never be heard by a station that asks first.  To ask about a frame to all
+stations or to a group, the port needs an address of its own.
 
-The rule also limits what can be done with the relay's address, which the
-MIC does not cover.  Somebody who recorded a relayed frame under an index key
-can change the relay's address in it, and the frame still opens.  If the new
-address belongs to nobody, or to a station without the key, the request for a
-beacon is never answered and the frame is not taken.  If it belongs to
-another station that holds the key, that station answers for itself.  Its
-counter then decides, and if it is below the one in the recorded frame,
-packetd takes the frame once more.  packetd cannot tell the two apart; only a
-MIC that covers `RLYADDR` could.  A frame under a pair key is safe, since the
-changed address also selects another key.
+The MIC does not cover the relay's address, so somebody who recorded a relayed
+frame can change it, and the frame still opens.  It is not taken a second time,
+because its counter is the source's and has been used.  What the change can do
+is misdirect a request.  If packetd does not know the source's counter, it asks
+through the relay that the frame names, and gets no answer.  It forgets the
+request after a minute, and asks again at the next frame that it refuses.  A MIC
+that covered `RLYADDR` would prevent this.
 
 **Any fresh frame ends the asking.**  The specification does not have this
 rule either.  A request for a beacon ends when any fresh frame of the peer's is
@@ -237,9 +270,7 @@ Because an Ack cannot be sealed, it does not prove who sent it.  Any
 station that heard the frame can send an Ack for it, since the checksum
 in the Ack is that of the sealed frame, and the sender would then stop
 retrying too early.  An Ack therefore ends a sender's tries and proves nothing,
-on a secured port as on any other.  The same is true of a frame that a relay has
-sent on.  The source learns its checksum without having opened it, which gives
-nobody a means to end the source's tries that a false Ack does not give already.
+on a secured port as on any other.
 
 A frame may have a longer MIC than the port's `mic` setting, but not a
 shorter one.  A short MIC is much easier to forge, so if the operator
@@ -248,12 +279,8 @@ asked for sixteen octets, a frame sealed with four is dropped.
 A frame that asks for an acknowledgment is sealed again for every try.
 If the same counter were sent twice, the far end would take the second
 copy for a replay and drop it unheard, even if it had already
-acknowledged the first.  A relay opens a frame with the key it shares
-with the station that sent it, and seals it again with the key for the
-next hop, for each of its own tries.  The source, which may not have that
-key, learns the checksum of the relayed frame from the octets that it
-hears, as [the architecture](ax25-netrom-architecture.md) describes under
-"A relay".
+acknowledged the first, unless it still remembered that.  A relay cannot seal
+the frame, so all of its tries have one counter, as "Through a relay" says.
 
 The counter file holds the first counter that no frame has used, as
 decimal text.  The operator begins it with `0` when the port is given keys

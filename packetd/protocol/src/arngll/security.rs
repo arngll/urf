@@ -14,7 +14,7 @@ use aes::Aes128;
 use aes::cipher::consts::{U4, U8, U12, U13, U16};
 use ocb3::{AeadInOut, KeyInit, Ocb3};
 
-use super::frame::{self, FrameInfo, MicLen, Spans};
+use super::frame::{self, Direction, FrameInfo, MicLen, Spans};
 
 /// An AES-128 key: the one two stations share, or one of a set.
 #[derive(Clone, PartialEq, Eq)]
@@ -82,7 +82,7 @@ impl Layout {
     /// The associated data: the head and `SCF`, and the payload too
     /// when it is not encrypted.
     fn associated(&self, wire: &[u8]) -> Vec<u8> {
-        let mut data = wire[self.spans.head.clone()].to_vec();
+        let mut data = frame::with_direction(&wire[self.spans.head.clone()], Direction::Inbound);
         data.push(wire[self.spans.scf]);
         if !self.encrypted {
             data.extend_from_slice(&wire[self.spans.payload.clone()]);

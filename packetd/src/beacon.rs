@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use protocol::arngll::beacon::{Beacon, Caps, Nonce, Param};
-use protocol::arngll::{FrameInfo, FrameType};
+use protocol::arngll::{Direction, FrameInfo, FrameType};
 use urf::arngll::HamAddr;
 
 use crate::config::PortArngll;
@@ -40,6 +40,13 @@ struct Said {
     network_name: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Ends {
+    pub(crate) src: HamAddr,
+    pub(crate) dst: HamAddr,
+    pub(crate) relay: Option<HamAddr>,
+}
+
 /// When beacons go: the next periodic one, if the port beacons at
 /// all, and the answers asked for, by the address asked and where each
 /// goes, with the nonce to echo.
@@ -47,7 +54,7 @@ struct Said {
 struct When {
     periodic: Option<Instant>,
     interval: Option<Duration>,
-    asked: HashMap<(HamAddr, HamAddr), Answer>,
+    asked: HashMap<Ends, Answer>,
 }
 
 #[derive(Debug)]
@@ -69,20 +76,14 @@ impl Beacons {
         }
     }
 
-    /// A beacon request heard at `now`: one is due from `src` to `dst`
+    /// A beacon request heard at `now`: one is due between `ends`
     /// after `backoff`, echoing `nonce`.  An answer between the two
     /// already due sooner stands.
-    pub(crate) fn asked(
-        &self,
-        now: Instant,
-        backoff: Duration,
-        (src, dst): (HamAddr, HamAddr),
-        nonce: Option<Nonce>,
-    ) {
+    pub(crate) fn asked(&self, now: Instant, backoff: Duration, ends: Ends, nonce: Option<Nonce>) {
         let mut when = self.lock();
         let at = now + backoff;
-        if when.asked.get(&(src, dst)).is_none_or(|answer| at < answer.at) {
-            when.asked.insert((src, dst), Answer { at, nonce });
+        if when.asked.get(&ends).is_none_or(|answer| at < answer.at) {
+            when.asked.insert(ends, Answer { at, nonce });
         }
     }
 
@@ -104,27 +105,29 @@ impl Beacons {
         let asked = when.asked.iter().filter(|(_, answer)| answer.at <= now);
         let answering = asked.min_by_key(|(_, answer)| answer.at).map(|(ends, _)| *ends);
         let nonce = answering.and_then(|ends| when.asked.remove(&ends)?.nonce);
-        let (src, dst) = answering.or_else(|| Some((us?, HamAddr::BROADCAST)))?;
+        let to_all = us.map(|src| Ends { src, dst: HamAddr::BROADCAST, relay: None });
+        let ends = answering.or(to_all)?;
         let mut due = answering.is_some();
-        if dst == HamAddr::BROADCAST
+        if ends.dst == HamAddr::BROADCAST
             && let (Some(at), Some(interval)) = (when.periodic, when.interval)
             && at <= now
         {
             when.periodic = Some(now + interval);
             due = true;
         }
-        due.then(|| self.frame(src, dst, nonce))
+        due.then(|| self.frame(ends, nonce))
     }
 
-    /// The beacon from `src` to `dst`, echoing `nonce`: its frame and
+    /// The beacon between `ends`, echoing `nonce`: its frame and
     /// what it says.
-    fn frame(&self, src: HamAddr, dst: HamAddr, nonce: Option<Nonce>) -> (FrameInfo, Vec<u8>) {
+    fn frame(&self, ends: Ends, nonce: Option<Nonce>) -> (FrameInfo, Vec<u8>) {
         let mut params = vec![Param::Caps(Caps::RELAY)];
         if let Some(name) = &self.says.network_name {
             params.push(Param::NetworkName(name.clone()));
         }
         let beacon = Beacon { protocol: self.says.protocol, params, nonce };
-        let frame = FrameInfo::data(dst, src, None).as_type(FrameType::Beacon);
+        let relay = ends.relay.map(|relay| (relay, Direction::Inbound));
+        let frame = FrameInfo::data(ends.dst, ends.src, relay).as_type(FrameType::Beacon);
         (frame, beacon.encode())
     }
 

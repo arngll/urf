@@ -1,85 +1,53 @@
-# Relayed frames: the relay address is not authenticated, and the nonce can repeat
+# Security of relayed frames: two changes, and some questions
 
 **Version:** `n6drc-arngll.md`, dated 2021-06-23.
 
-This describes two faults in the security suite, both in frames that go
-through a relay, and then asks some questions about acknowledgments.  We found
-them while implementing the protocol.  One change to two definitions would
-close both faults.
+urf, which implements the protocol, departs from the text in two places, both
+about secured frames that go through a relay.  This says what they are and why,
+and then asks some questions about relays, acknowledgments and beacons.
 
-In the examples N6DRC sends to N6NFI through the relay VK3XX, and all three
-stations hold the same key, named by index (`KIM` 1).
+In the examples N6DRC sends to N6NFI through the relay VK3XX.
 
-## The relay address can be changed
+## A relay passes a frame on unaltered but for `D`
 
-"*a* data and *m* data" lists what the MIC covers: `FCF`, `NETID`, `DSTADDR`,
-`SRCADDR`, `SCF` and `PAYLOAD`.  `RLYADDR` is not in the list, so a station
-without the key can put another address there and the MIC still checks.  (The
-new address has to be as long as the old one, because `RLYLN` is in the
-`FCF`.)
+The text calls a relay "a station that will digitally repeat a packet".  In urf,
+a relay sets the `D` bit in the `FCF` and changes nothing else.  The security
+header, the payload and the MIC are those of N6DRC, and VK3XX needs no key.  As
+written, two definitions stand in the way of this.
 
-This matters because a receiver compares the frame counter with "the peer
-frame counter".  The counter in a relayed frame is the relay's, since the
-relay is the station that sent the frame, so the receiver has to keep it under
-the relay's address.  A frame can then be replayed:
+**The MIC is computed with `D` as 0.**  "*a* data and *m* data" says of the
+fields that "these fields are used as they appear in the packet", and `D` is a
+bit of the `FCF`.  The MIC that N6DRC computed with `D` clear would not check once
+VK3XX had set `D`.  In urf, the sender and the receiver both compute the MIC with
+`D` taken as 0, whatever it is in the packet.  The other bits of the `FCF`, `R`
+among them, are used as they appear.
 
-1. VK3XX sends on a frame from N6DRC to N6NFI, with `D` set and counter 500.
-   N6NFI accepts it and expects 501 or more from VK3XX.
-2. A third station has recorded the frame.  It sends it again with `RLYADDR`
-   changed to VK3YY.  Everything else is the same.
-3. The MIC checks.  N6NFI has no counter for VK3YY, so there is nothing to
-   compare 500 with.  If it accepts a first frame from a station it does not
-   know, it accepts the payload a second time.
+**With `KIM` 0, the key is that of `SRCADDR` and `DSTADDR`.**  The table gives
+`SRCADDR` and `RLYADDR` for `R=1;D=0`, and `RLYADDR` and `DSTADDR` for `R=1;D=1`.
+A frame that is passed on unaltered has one MIC under one key, so it cannot be
+under both.  In urf, the key is the one that N6DRC and N6NFI share, with or
+without a relay.
 
-The third station can repeat this with as many addresses as it likes.  With
-`KIM` 0 it does not work, because the key is then found by the relay's
-address.
+Frames without a relay keep the format and the MIC that they have now.
 
-A receiver can protect itself in part by accepting nothing from a station whose
-counter it has not learned with a beacon request, which packetd does and the
-text does not ask for.  This stops an address that belongs to nobody.  It does
-not stop the address of another real station that holds the key and whose
-counter is below 500.  The receiver then accepts the payload a second time, and
-expects 501 from that station too, whose own next frames it drops as replays.
+A relay that sealed the frame again, as the table suggests, would have to use a
+counter of its own.  The text would then need two more changes:
 
-## A relay can repeat a nonce
+- The nonce is `FULL_SRCADDR`, `SCF` and `FCNT`.  With N6DRC's address and VK3XX's
+  counter in it, it can be the same as the nonce of one of N6DRC's own frames
+  under a shared index key, and RFC 7253 (section 5.1) requires that a nonce is
+  not used twice with one key.
+- The receiver would have to compare the counter with VK3XX's, but `RLYADDR` is
+  not in *a* data.  A recorded frame with another `RLYADDR` still opens, and would
+  be compared with another station's counter, or with none.
 
-"Nonce" defines the nonce as `FULL_SRCADDR`, `SCF` and `FCNT`.  A relay does
-not change `SRCADDR`, but it seals the frame again, because the `D` bit in the
-`FCF` has changed, and it uses a counter of its own.  Two stations then seal
-frames with the same source address, each with its own counter:
+With one seal, both the counter and the address in the nonce are N6DRC's, and
+neither problem exists.
 
-1. N6DRC seals a frame of its own with counter 500.  The nonce is
-   (N6DRC, `SCF`, 500).
-2. VK3XX, whose counter happens to stand at 500, relays some other frame from
-   N6DRC.  The nonce is again (N6DRC, `SCF`, 500), under the same key.
-
-Each station has kept the rule that a counter value is never used twice.  The
-rule does not help, because the key is shared and the nonce does not say whose
-counter it is.  Two relays that serve the same source repeat each other's
-nonces in the same way.
-
-RFC 7253 (section 5.1) requires that a nonce is not used twice with one key.
-The result is easy to see for frames that are only authenticated.  *m* is
-empty, so the OCB tag is a value that depends on the key and the nonce, XORed
-with a hash of *a* that depends on the key and *a*.  With two frames under one
-nonce, the XOR of their MICs is the XOR of the two hashes, and the nonce drops
-out.  Whenever a frame with the first *a* is sent again under a new counter,
-anyone can XOR that difference into its MIC and has a valid MIC for the second
-*a* under the new counter.  When the payload is encrypted, a repeated nonce
-gives away information about the payloads as well.
-
-## What would close both
-
-1. In the nonce, use the address of the station whose counter it is: `RLYADDR`
-   padded to 8 octets when `R` and `D` are both set, and `SRCADDR` otherwise.
-2. In *a*, add `RLYADDR` after `SRCADDR` when `R` is set.
-
-The first makes the nonce unique for as long as each station keeps to its own
-counter.  The second means that a changed relay address fails the MIC, on the
-way to the relay as well as from it.  Frames without a relay keep the format
-and the MIC that they have now.  Secured frames that go through a relay change
-their MIC, so stations would have to change together.
+`RLYADDR` could also be added to *a* data, since a relay does not change it.
+Without that, somebody who changes it in a recorded frame cannot have the frame
+taken again, but can misdirect an answer that goes back through the relay.  urf
+does not do this.
 
 ## Questions: acknowledgments through a relay
 
@@ -100,7 +68,10 @@ question we say what packetd does now.
 
 3. **Who sends again when the frame is lost between VK3XX and N6NFI?**
    packetd's relay waits for N6NFI's Ack and retries as it would for a frame of
-   its own.  When its tries run out, it drops the frame.
+   its own.  When its tries run out, it drops the frame.  A secured frame has the
+   same counter in each of these tries.  If only the Ack was lost, N6NFI has to
+   drop the second copy as a replay.  packetd acknowledges it again, if it
+   acknowledged the first, and does not deliver it.
 
 4. **May an Ack be relayed?**  N6DRC may not be able to hear N6NFI.  The text
    does not forbid relaying an Ack, but an Ack leaves out the second octet of
@@ -109,12 +80,10 @@ question we say what packetd does now.
    that it was waiting for, once and unchanged.
 
 5. **How does N6DRC recognize that Ack?**  The ACS is calculated from "the
-   contents of the packet being acknowledged", which is the relayed frame.
-   N6DRC sent different octets: `D` was clear, and with security the counter
-   and the MIC were different, and perhaps the key.  packetd's source listens
-   for VK3XX sending the frame on, calculates the ACS of what it hears, and
-   waits for an Ack from N6NFI with that ACS.  If it does not hear VK3XX, it
-   cannot recognize the Ack, and it sends the frame again.
+   contents of the packet being acknowledged", which is the relayed frame, with
+   `D` set.  packetd's source calculates the ACS of its own frame with `D` set and
+   waits for an Ack from N6NFI with that ACS.  This works only if a relay changes
+   nothing else.
 
 6. **How long does N6DRC wait?**  "Exact timing requirements are TBD".
    packetd's source waits long enough for the relay to finish all of its tries,
@@ -126,17 +95,21 @@ question we say what packetd does now.
    speaks of "the frame" and of "packets" and names no type.  packetd's relay
    sends on beacons and MAC commands as well as data.
 
-2. **May a relay change anything besides the `D` bit and the security header?**
-   A missing `NETID` in an unsecured, broadcast beacon request asks all
-   networks.  If the relay wrote its own `NETID` there, the request would ask
-   only one.  packetd's relay leaves `NETID` as it came, present or not.
+2. **May a relay add its `TSA` to a beacon?**  The description of `TSA` says
+   that it "may be appended by a relay".  In a secured beacon that would make the
+   MIC fail.  packetd's relay does not add it.
 
-3. **What does a relay with keys do with a frame that has no security header?**
-   Beacons and beacon requests may come so.  If the relay secured one, the next
-   station would take a frame that anybody could have sent for one that the
-   relay had verified.  packetd's relay sends it on without a security header.
-   The other way round, it does not send on a secured frame when it has no key
-   for the next station.
+3. **Does a relay leave `NETID` out if it was missing?**  A missing `NETID` in an
+   unsecured, broadcast beacon request asks all networks.  If the relay wrote its
+   own `NETID` there, the request would ask only one.  packetd's relay leaves the
+   field as it came.
+
+4. **Does a station answer a beacon request through the relay that it came
+   through?**  A station that has no counter for N6DRC, and has heard it only
+   through VK3XX, cannot expect N6DRC to hear a request that it sends directly.
+   packetd sends the request through VK3XX, and answers one to a single station
+   through the relay that it came through.  It answers a request to all nodes
+   directly.
 
 ## Question: is an Ack meant to be unauthenticated?
 
@@ -157,14 +130,15 @@ has it twice:
 
 The text does not say what N6NFI should do with the second copy, and the frame
 does not help it.  Without security, a retry has the same octets as a new
-frame with the same content.  With security, a retry has to be sealed with a
+frame with the same content.  With security, N6DRC's retry is sealed with a
 new counter, or it would be dropped as a replay, and so it looks like any
 other new frame.  A relay that hears a retry cannot recognize it either, and
 sends it on again.
 
-packetd accepts both copies.  A station that hears a frame on its way to a relay
-and again from the relay can tell the two apart by the `D` bit, and packetd
-takes only the second.  The text could say that too.
+packetd accepts both copies, unless they are a relay's tries of one secured
+frame, which have one counter (question 3 above).  A station that hears a frame
+on its way to a relay and again from the relay can tell the two apart by the `D`
+bit, and packetd takes only the second.  The text could say that too.
 
 802.15.4 has a sequence number in each frame for this purpose, and the Ack
 repeats it.  Is a duplicate meant to be left to the protocol above?  If so, a
@@ -174,4 +148,4 @@ unchanged would let the receiver acknowledge the second copy and drop it.
 
 ---
 
-Internal references: urf-knn.68.542, .543, .544, .546.  Draft, not sent.
+Internal references: urf-knn.68.542, .543, .544, .546, .559.  Draft, not sent.

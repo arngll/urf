@@ -7,7 +7,7 @@
 //! in the name of the station the frame was for (ARNGLL,
 //! acknowledgment frames).  The sender registers what it awaits here
 //! before transmitting and waits on the receiver it gets; the switch
-//! hands every ARNGLL frame heard on that port here, and an Ack goes to
+//! hands every ARNGLL Ack heard on that port here, and it goes to
 //! whoever awaits that Ack, and to nobody when it names another station.
 //! A sender that stops waiting takes its entry with it.  How long it
 //! waits is measured by a [`Timer`].
@@ -17,8 +17,7 @@
 use std::pin::Pin;
 use std::time::Duration;
 
-use protocol::arngll::FrameInfo;
-use protocol::arngll::relay::{Ack, Awaiting};
+use protocol::arngll::relay::Ack;
 use tokio::sync::{Semaphore, SemaphorePermit, mpsc};
 
 use crate::port;
@@ -28,7 +27,7 @@ const MOST_WAITING: usize = 64;
 
 struct Waiting {
     port: port::Num,
-    awaiting: Awaiting,
+    ack: Ack,
     heard: mpsc::UnboundedSender<Ack>,
 }
 
@@ -50,26 +49,19 @@ impl Awaited {
         self.room.try_acquire().ok()
     }
 
-    pub(crate) fn expect(
-        &self,
-        port: port::Num,
-        awaiting: Awaiting,
-    ) -> mpsc::UnboundedReceiver<Ack> {
+    pub(crate) fn expect(&self, port: port::Num, ack: Ack) -> mpsc::UnboundedReceiver<Ack> {
         let (heard, hears) = mpsc::unbounded_channel();
-        self.lock().push(Waiting { port, awaiting, heard });
+        self.lock().push(Waiting { port, ack, heard });
         hears
     }
 
-    pub(crate) fn heard(&self, port: port::Num, frame: &FrameInfo, payload: &[u8], raw: &[u8]) {
-        self.lock().retain_mut(|waiting| {
-            if waiting.port != port {
-                return true;
+    pub(crate) fn heard(&self, port: port::Num, ack: Ack) {
+        self.lock().retain(|waiting| {
+            let awaited = (waiting.port, waiting.ack) == (port, ack);
+            if awaited {
+                let _ = waiting.heard.send(ack);
             }
-            let Some(ack) = waiting.awaiting.hears(frame, payload, raw) else {
-                return true;
-            };
-            let _ = waiting.heard.send(ack);
-            false
+            !awaited
         });
     }
 

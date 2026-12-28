@@ -212,47 +212,43 @@ impl Mac {
         }
     }
 
-    pub(crate) fn arngll_sent_on<'a>(
-        &'a self,
-        relayed: &protocol::arngll::FrameInfo,
-        payload: &'a [u8],
-    ) -> Result<Outgoing<'a>, NotSent> {
-        match &self.security {
-            Some(security) => security.sent_on(relayed.clone(), payload),
-            None => Ok(Outgoing::unsecured(relayed.clone(), payload)),
-        }
-    }
-
-    /// The payload of `raw`, an ARNGLL frame heard on this port and
-    /// parsed as `info` and `payload`: on the port's network, opened and
-    /// fresh when the port is secured, and unsecured when it is not.
+    /// The payload of `frame`, an ARNGLL frame heard on this port: on
+    /// the port's network, opened and fresh when the port is secured,
+    /// and unsecured when it is not.
     pub(crate) fn hear_arngll<'a>(
         &self,
-        info: &protocol::arngll::FrameInfo,
-        payload: &'a [u8],
-        raw: &[u8],
+        frame: &protocol::arngll::relay::Arrived<'a>,
         now: Instant,
     ) -> Result<std::borrow::Cow<'a, [u8]>, crate::security::NotHeard> {
-        if !self.on_our_network(info, payload) {
+        let info = frame.info();
+        if !self.on_our_network(info, frame.payload()) {
             return Err(crate::security::NotHeard::Network(info.network()));
         }
         match &self.security {
-            Some(security) => security.hear(info, payload, raw, now),
+            Some(security) => security.hear(frame, now),
             None if info.security().is_some() => Err(crate::security::NotHeard::NoKey),
-            None => Ok(std::borrow::Cow::Borrowed(payload)),
+            None => Ok(std::borrow::Cow::Borrowed(frame.payload())),
         }
     }
 
-    fn on_our_network(&self, info: &protocol::arngll::FrameInfo, payload: &[u8]) -> bool {
+    pub(crate) fn acknowledged(&self, info: &protocol::arngll::FrameInfo) {
+        if let Some(security) = &self.security {
+            security.acknowledged(info);
+        }
+    }
+
+    pub(crate) fn on_our_network(
+        &self,
+        info: &protocol::arngll::FrameInfo,
+        payload: &[u8],
+    ) -> bool {
         let asks_every_network = || {
             info.network_id().is_none()
                 && info.security().is_none()
                 && info.dst() == HamAddr::BROADCAST
                 && crate::security::is_beacon_request(info, payload)
         };
-        info.frame_type() == protocol::arngll::FrameType::Ack
-            || info.network() == self.arngll.netid
-            || asks_every_network()
+        info.network() == self.arngll.netid || asks_every_network()
     }
 
     /// A nonce to ask `peer` for a beacon with, when this port is

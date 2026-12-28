@@ -28,8 +28,9 @@ use std::time::Instant;
 use bytes::Bytes;
 use protocol::arngll::beacon::{Beacon, MacCommand, Nonce};
 use protocol::arngll::counter::{Exhausted, NotFresh, Own, Peers};
+use protocol::arngll::relay::Arrived;
 use protocol::arngll::security;
-use protocol::arngll::{Direction, FrameInfo, FrameType, KeyId, NetworkId, Security};
+use protocol::arngll::{FrameInfo, FrameType, KeyId, NetworkId, Security};
 use urf::arngll::HamAddr;
 
 use crate::config::ArngllSecurity;
@@ -71,6 +72,8 @@ pub(crate) enum NotHeard {
     /// The frame's counter is below the one its sender may use.
     #[error("its counter was used")]
     Replay,
+    #[error("it repeats a frame that was acknowledged")]
+    Repeat,
     #[error("its sender's counter is not known")]
     Unknown,
     /// The frame is not secured, and is not one a station may send so.
@@ -88,6 +91,7 @@ impl From<NotFresh> for NotHeard {
         match why {
             NotFresh::Unknown => Self::Unknown,
             NotFresh::Used => Self::Replay,
+            NotFresh::Repeat => Self::Repeat,
         }
     }
 }
@@ -101,39 +105,45 @@ pub(crate) struct Port {
 
 pub(crate) struct Outgoing<'a> {
     info: FrameInfo,
-    payload: &'a [u8],
-    sealing: Option<Sealing<'a>>,
+    octets: Octets<'a>,
+}
+
+enum Octets<'a> {
+    Unsealed(Bytes),
+    Sealed(Sealing<'a>),
 }
 
 struct Sealing<'a> {
     port: &'a Port,
     id: KeyId,
     key: &'a security::Key,
-    encrypted: bool,
+    payload: &'a [u8],
 }
 
 impl<'a> Outgoing<'a> {
-    pub(crate) fn unsecured(info: FrameInfo, payload: &'a [u8]) -> Self {
-        Self { info: info.with_security(None), payload, sealing: None }
+    pub(crate) fn unsealed(info: FrameInfo, raw: Bytes) -> Self {
+        Self { info, octets: Octets::Unsealed(raw) }
+    }
+
+    pub(crate) fn unsecured(info: FrameInfo, payload: &[u8]) -> Self {
+        let info = info.with_security(None);
+        let raw = info.to_vec(payload).into();
+        Self::unsealed(info, raw)
     }
 
     pub(crate) fn info(&self) -> &FrameInfo {
         &self.info
     }
 
-    pub(crate) fn payload(&self) -> &'a [u8] {
-        self.payload
-    }
-
     pub(crate) fn send<R>(&self, send: impl FnOnce(Bytes) -> R) -> Result<R, NotSent> {
-        let Some(Sealing { port, id, key, encrypted }) = &self.sealing else {
-            return Ok(send(self.info.to_vec(self.payload).into()));
+        let Sealing { port, id, key, payload } = match &self.octets {
+            Octets::Unsealed(raw) => return Ok(send(raw.clone())),
+            Octets::Sealed(sealing) => sealing,
         };
         let mut own = port.own.lock();
         let counter = port.counter(&mut own)?;
-        let security =
-            Security::authenticated(*id, counter, port.config.mic).encrypting(*encrypted);
-        let mut wire = self.info.clone().with_security(Some(security)).to_vec(self.payload);
+        let security = Security::authenticated(*id, counter, port.config.mic);
+        let mut wire = self.info.clone().with_security(Some(security)).to_vec(payload);
         security::seal(key, &mut wire).map_err(NotSent::Seal)?;
         Ok(send(wire.into()))
     }
@@ -159,46 +169,33 @@ impl Port {
         info: FrameInfo,
         payload: &'a [u8],
     ) -> Result<Outgoing<'a>, NotSent> {
-        if info.frame_type() == FrameType::Ack {
-            return Ok(Outgoing::unsecured(info, payload));
-        }
-        match self.sealing(receiver(&info), false) {
-            Err(_) if may_go_unsecured(&info, payload) => Ok(Outgoing::unsecured(info, payload)),
-            sealing => Ok(Outgoing { info, payload, sealing: Some(sealing?) }),
-        }
-    }
-
-    pub(crate) fn sent_on<'a>(
-        &'a self,
-        relayed: FrameInfo,
-        payload: &'a [u8],
-    ) -> Result<Outgoing<'a>, NotSent> {
-        let Some(came) = relayed.security() else {
-            return Ok(Outgoing::unsecured(relayed, payload));
-        };
-        let sealing = self.sealing(receiver(&relayed), came.encrypted())?;
-        Ok(Outgoing { info: relayed, payload, sealing: Some(sealing) })
-    }
-
-    fn sealing(&self, receiver: HamAddr, encrypted: bool) -> Result<Sealing<'_>, NotSent> {
-        let (id, key) = match (self.config.pair_keys.get(&receiver), &self.config.send_key) {
+        let dst = info.dst();
+        let (id, key) = match (self.config.pair_keys.get(&dst), &self.config.send_key) {
             (Some(key), _) => (KeyId::Pair, key),
             (None, Some((index, key))) => (KeyId::Index(*index), key),
-            (None, None) => return Err(NotSent::NoKey(receiver)),
+            (None, None) if may_go_unsecured(&info, payload) => {
+                return Ok(Outgoing::unsecured(info, payload));
+            }
+            (None, None) => return Err(NotSent::NoKey(dst)),
         };
-        Ok(Sealing { port: self, id, key, encrypted })
+        let sealing = Sealing { port: self, id, key, payload };
+        Ok(Outgoing { info, octets: Octets::Sealed(sealing) })
     }
 
-    /// The payload of `raw`, parsed as `info` and `payload`, when the
-    /// frame opens and its counter is fresh, or when it is one a
-    /// station may send unsecured.
+    pub(crate) fn acknowledged(&self, info: &FrameInfo) {
+        if let Some(security) = info.security() {
+            self.peers.lock().acknowledged(info.src(), security.counter());
+        }
+    }
+
+    /// The payload of `frame`, when it opens and its counter is fresh,
+    /// or when it is one a station may send unsecured.
     pub(crate) fn hear<'a>(
         &self,
-        info: &FrameInfo,
-        payload: &'a [u8],
-        raw: &[u8],
+        frame: &Arrived<'a>,
         now: Instant,
     ) -> Result<Cow<'a, [u8]>, NotHeard> {
+        let (info, payload) = (frame.info(), frame.payload());
         let Some(sealed) = info.security() else {
             return if may_go_unsecured(info, payload) {
                 Ok(Cow::Borrowed(payload))
@@ -206,9 +203,9 @@ impl Port {
                 Err(NotHeard::Unsecured)
             };
         };
-        let transmitter = transmitter(info);
+        let src = info.src();
         let key = match sealed.key() {
-            KeyId::Pair => self.config.pair_keys.get(&transmitter),
+            KeyId::Pair => self.config.pair_keys.get(&src),
             KeyId::Index(index) => self.config.index_keys.get(&index),
         }
         .ok_or(NotHeard::NoKey)?;
@@ -216,18 +213,18 @@ impl Port {
         if said.octets() < self.config.mic.octets() {
             return Err(NotHeard::ShortMic(said));
         }
-        let (_, opened) = security::open(key, raw).map_err(NotHeard::Open)?;
+        let (_, opened) = security::open(key, frame.raw()).map_err(NotHeard::Open)?;
         let mut peers = self.peers.lock();
         // A beacon request is answered even from a station whose
         // counter went back, as the specification has it; what it says
         // its counter is is not taken, so that one replayed does not
         // open the frames after it to replay too.
-        if let Err(why) = peers.take(transmitter, sealed.counter()) {
+        if let Err(why) = peers.take(src, sealed.counter()) {
             // A beacon answering a nonce this station sent says where
             // the peer's counter is now, which is how a peer whose
             // counter went back is found again.
             let answers = echoed_nonce(info, &opened)
-                .is_some_and(|nonce| peers.answered(transmitter, sealed.counter(), &nonce, now));
+                .is_some_and(|nonce| peers.answered(src, sealed.counter(), &nonce, now));
             if !answers && !is_beacon_request(info, &opened) {
                 return Err(why.into());
             }
@@ -271,30 +268,13 @@ fn echoed_nonce(info: &FrameInfo, payload: &[u8]) -> Option<Nonce> {
     Beacon::parse(payload).ok()?.nonce
 }
 
-/// The station a frame goes to on this hop.
-pub(crate) fn receiver(info: &FrameInfo) -> HamAddr {
-    match info.relay() {
-        Some((relay, Direction::Inbound)) => relay,
-        _ => info.dst(),
-    }
-}
-
-/// The station that sent a frame on this hop.
-pub(crate) fn transmitter(info: &FrameInfo) -> HamAddr {
-    match info.relay() {
-        Some((relay, Direction::Outbound)) => relay,
-        _ => info.src(),
-    }
-}
-
-/// Whether a frame may go and be heard unsecured: an Ack, which has no
-/// security header, and a beacon or a beacon request, by which a
-/// station is found.
+/// Whether a frame may go and be heard unsecured: a beacon or a beacon
+/// request, by which a station is found.
 fn may_go_unsecured(info: &FrameInfo, payload: &[u8]) -> bool {
     match info.frame_type() {
-        FrameType::Ack | FrameType::Beacon => true,
+        FrameType::Beacon => true,
         FrameType::MacCommand => is_beacon_request(info, payload),
-        FrameType::Data => false,
+        FrameType::Ack | FrameType::Data => false,
     }
 }
 

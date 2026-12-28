@@ -2335,26 +2335,24 @@ transports.  We do not double-FCS.
 
 #### `arngll::relay`
 
-```rust
-pub fn relay(
-    frame: &FrameInfo,
-    our_addresses: &[HamAddr],
-) -> Option<FrameInfo>
-```
-
 ARNGLL relay is simpler than AX.25 digipeating: a single relay address
-with a `Direction`.  If the frame's relay address matches one of our
-addresses and the direction is `Inbound` (heading toward the relay),
-flip it to `Outbound` and retransmit.  The payload is unchanged.
+with a `Direction`.  `Heard::of(info, payload, raw)` says which of three things
+a frame heard is: an `Ack`, a frame `TowardRelay`, or one that has `Arrived`,
+directly or from a relay.  Only an `Arrived` can be opened, taken or
+acknowledged, so a frame on its way to a relay cannot be mistaken for the
+relay's copy of it.  The one thing to do with a `TowardRelay` is
+`TowardRelay::sent_on`, which gives the `Arrived` that the relay transmits, and
+which the relay itself hears if the frame is for it.  Its octets are those that
+came with the direction bit set, and not the frame encoded again.
 
-As with AX.25 digipeating, the relay function only produces the
-modified frame.  The port thread decides output: same-port (simplex)
-or cross-port (cross-band), by the port the next address belongs to.
+As with AX.25 digipeating, the protocol crate only produces the
+modified frame.  The switch decides whether the relay is this station.
 
 MAC-layer ack generation is a separate concern: when `ack_requested`
-is set on a received frame, produce an ack frame with the CRC of the
-original frame (`generate_ack`); `acknowledgment(raw)` is that CRC,
-for the sender that waits on it.
+is set on a frame that has arrived, `Arrived::ack` is the Ack that it asks
+for, with the CRC of the frame's octets.  `Ack::to_await(frame, raw)` is the
+Ack that the sender of a frame waits for: of the frame itself, or, if the
+frame is on its way to a relay, of what the relay will send.
 
 #### `netrom::header`
 
@@ -6619,10 +6617,12 @@ forwards them to the modem.
    the first: what it hears on one it repeats on the other, and the
    reverse path comes back the same way because each port names the
    other.
-3. ARNGLL path: `relay(info, mac.hamaddrs())` → transmit on port.
+3. ARNGLL path: `Heard::of(info, payload, raw)`.  An Ack goes to the sender
+   that awaits it.  A frame toward this station as its relay →
+   `TowardRelay::sent_on` → transmit on port.
    A frame that asks for an acknowledgment is sent on by the task
    `arngll::relay`, which awaits the Ack.  A frame for this station is
-   delivered, and `generate_ack(info, raw)` → transmit on port.
+   delivered, and its `Arrived::ack` → transmit on port.
 
 **DAMA slave (ukza-aqi.23).**  On some European channels a DAMA master
 coordinates every transmission: a station sends only in the turn a poll
@@ -6990,25 +6990,16 @@ sends it has the frame.
   destination's range.  It does not repeat an Ack that it is not waiting for,
   and an Ack frame with anything after its checksum is not an Ack.
 
-The source cannot compute the checksum that this Ack has.  The relay has set
-the direction bit, and on a secured port it has sealed the frame again with a
-key that the source need not hold and a counter that the source does not know.
-But the source is in range of the relay, so it listens for the relay sending its
-frame on and takes the checksum of the octets that it hears, which needs no
-key.  It then awaits an Ack of those octets in the destination's name, whether
-from the destination itself or from the relay.  An unsecured port works in the
-same way, although the relayed octets could be computed there.
-
-The source recognizes the relayed frame by its source, destination, relay,
-direction and payload.  The addresses alone would not be enough: with two
-packets to one destination on their way through one relay, an Ack of either
-would end the tries of both.  The payload can be compared without a key because
-packetd authenticates its frames and does not encrypt them.  Two packets with
-the same payload are still taken for each other, and the second may then be
-reported as acknowledged when only the first arrived.  If a relay were to
-encrypt what it sends on, the source would not recognize it, and would try until
-its tries ran out.  None of this is proof of who sent the frame, and neither is
-an Ack, which cannot be sealed.
+The source can compute the checksum that this Ack has.  The relay sets the
+direction bit and changes nothing else, on a secured port too, so the source
+knows every octet of what the relay will send.  It awaits an Ack with the
+checksum of those octets in the destination's name, whether from the
+destination itself or from the relay, and need not hear the relay send the
+frame on.  An Ack of the octets that the source sent itself, with the direction
+bit clear, does not count.  A relay that changed anything else in the frame
+would leave the source without an Ack that it recognizes, and on a secured port
+would leave the destination with a frame that does not open.  None of this is
+proof of who sent an Ack, which cannot be sealed.
 
 The specification leaves the timing open ("Exact timing requirements are
 TBD"), so the time that the source waits for each try is packetd's own choice.
@@ -7020,10 +7011,8 @@ sent on, and one after it, for an Ack that came at the last moment to be
 repeated.  It therefore waits (`retries` + 3)·*T*, which is 18 seconds by
 default where a direct frame waits 3 (`retry::Policy::through_relay`).  This
 takes the relay's settings to be the source's own.  All of these are times for
-which the channel is clear.  The wait has one deadline, and hearing the relay
-does not move it, so no station can keep the source waiting by sending the frame
-on over and over.  The cost is that a source whose frame did not reach the
-relay finds that out late.
+which the channel is clear.  The cost is that a source whose frame did not
+reach the relay finds that out late.
 
 When the wait ends with no Ack, the source sends the frame again.  A relay that
 is still trying the same octets, because its settings are longer, does not
@@ -7034,39 +7023,33 @@ frame of its own, which the relay cannot tell from a new one.  A frame that
 comes to a relay that has finished is sent on as a new one, and the packet may
 then arrive twice.
 
-The relay sends a frame on as it came.  It sets the direction bit, and if the
-frame came secured, it seals it for the next station
-([arngll-security](arngll-security.md), "Relaying").  It adds nothing else,
-because what it added would be taken for the source's.
+The relay sends a frame on as it came but for the direction bit.  It does not
+open a secured frame, and needs no key for it
+([arngll-security](arngll-security.md), "Through a relay").  The specification
+lets a relay add a temporary short address to a beacon, and packetd's does not,
+because the beacon would no longer be what its source sealed.
 
 The specification does not limit the types of frame that a relay sends on, and
 packetd's relay sends on beacons and MAC commands too.  It awaits an Ack only
 for a data frame, since a MAC command has a response of its own and "usually
-SHOULD NOT" ask for an Ack.  On a secured port, a data frame is opened and its
-counter is found fresh before anything is sent, so nobody without a key can
-make the relay repeat one.  On an unsecured port anybody can, and one frame
-heard may then become as many as the relay has tries.  Those retries are what
-the protocol asks for on behalf of the frame's source, and an unsecured port
-has no way to know who that is.
+SHOULD NOT" ask for an Ack.  Anybody can have the relay send a frame on, on a
+secured port as on any other, and one frame heard may then become as many as the
+relay has tries.  Those retries are what the protocol asks for on behalf of the
+frame's source, and a relay does not know who that is, because it has no key to
+check the frame with.
 
 A frame to all stations, or one that asks for no acknowledgment, is sent on
 once.  A relay may also be the station that a frame is for, or have a client at
-that address.  It then sends the frame on once, so that the source can learn its
-checksum, and takes the frame as it sent it, with the Ack that any other
-destination would send.  If the port has no key to send the frame on with, the
-relay does not take it either.
+that address.  It then sends the frame on once and hears it as it sent it, as
+any other destination does: it opens the frame if it is secured, takes it, and
+acknowledges what it sent on.
 
 A direct frame, a relay's frame and a frame toward a relay are awaited by one
-mechanism.  An `arngll::relay::Awaiting` holds the station whose Ack is awaited
-and the checksums it may have.  A direct frame and a relay's frame begin with
-their own checksum, and a frame toward a relay begins with none and adds each
-that it learns.  `acks::Awaited` holds what every sender awaits on every port.
-The switch shows it each frame of the port's network that is heard, before the
-frame is opened, because the source may not have the key.  A frame that does
-not open can add a checksum to what a sender of this station's is waiting for,
-and does nothing else.  `arngll::send` makes the tries for a client and for a
-relay alike.  The switch cannot wait, so it hands a frame that is to be sent on
-until it is acknowledged to the task `arngll::relay`.
+mechanism.  `arngll::relay::Ack::to_await` gives the one Ack that each may
+have, `acks::Awaited` holds what every sender awaits on every port, and the
+switch shows it each Ack that is heard.  `arngll::send` makes the tries for a
+client and for a relay alike.  The switch cannot wait, so it hands a frame that
+is to be sent on until it is acknowledged to the task `arngll::relay`.
 
 At most 64 frames may be waiting for an Ack, a client's and a relay's alike and
 on all ports together (`acks::Awaited::hold`).  A frame beyond that goes once,
@@ -7077,46 +7060,49 @@ an Ack may come, but nobody waits for it.  The counter
 not divided among stations, so one that sends enough through a relay can leave
 no room for the others, whose frames then go once.
 
-On a shared channel the station that a frame is for may hear it twice, from
-the source on its way to the relay and then from the relay.  It takes the
-second and not the first: a frame that names a relay and has not been sent on
-is taken by nobody but that relay, whatever kind of frame it is and even
-when it is to all stations.  This is what the direction bit is for, and it is the
-rule that a digipeated packet follows too.
+On a shared channel the station that a frame is for may hear it twice, from the
+source on its way to the relay and then from the relay.  It takes the second
+and not the first: a frame that names a relay and has not been sent on is taken
+by nobody but that relay, whatever kind of frame it is and even when it is to
+all stations.  It is not opened either, since that would use up the counter
+that the relay's copy has too.  This is what the direction bit is for, and it
+is the rule that a digipeated packet follows too.
 
 A packet can still arrive more than once.  When an Ack is lost, the sender
-sends the frame again although the other station has it, and that station
-takes it again; a relay that hears a frame again sends it on again.  packetd
-does not look for repeats, because it could not tell one from a new packet.
-An ARNGLL frame carries no number.  Without security a retry has the same
-octets as another packet with the same content, and with security every
-transmission, a retry included, has a counter of its own.  ARNGLL is a
-datagram service, and as with IP it is left to the protocol above, or to the
-client, to expect a packet that comes twice or not at all.
+sends the frame again although the other station has it, and that station takes
+it again; a relay that hears a frame again sends it on again.  With one
+exception packetd does not look for repeats, because it could not tell one from
+a new packet.  An ARNGLL frame carries no number.  Without security a retry has
+the same octets as another packet with the same content, and with security
+every try of the source's has a counter of its own.  The exception is a relay's
+try of a secured frame, which has the counter of the try before it.  A station
+that has acknowledged such a frame acknowledges it again and does not deliver
+it.  ARNGLL is a datagram service, and as with IP it is left to the protocol
+above, or to the client, to expect a packet that comes twice or not at all.
 
 `call --msg` sends one datagram, over AX.25 or ARNGLL (`--relay`,
 `--no-ack`), and `call --recv` prints those the node hears.
 
-**Security** (`security`).  A port whose `arngll` block holds a
-`security` block seals every ARNGLL frame it sends and hears only what
-opens: the keys are given by the peer they are shared with or by
-index, with `mic` octets of MIC and the port's own frame counter
-reserved ahead in `counter-file`, which the operator begins with `0` for
-new keys and without which the port does not start; `send-index` names the
-index key a frame to a station with no pair key is sealed with, and
-without it such a frame is not sent.  `security::Port` on the `Mac` holds
-them.  A frame that this station makes comes from `Mac::arngll_from_us`,
-and one that it relays from `Mac::arngll_sent_on`.  Each gives a
-`security::Outgoing`, which says whether and with which key the frame is
-to be sealed.  `Outgoing::send` does that, so that frames leave in the
-order they were sealed in.  Every frame heard goes through
-`Mac::hear_arngll`.  A port with no `security` block drops secured frames,
-having no key to check them with.  The design is
-[arngll-security](arngll-security.md).
+**Security** (`security`).  A port whose `arngll` block holds a `security`
+block seals every ARNGLL frame it sends and hears only what opens: the keys are
+given by the peer they are shared with or by index, with `mic` octets of MIC
+and the port's own frame counter reserved ahead in `counter-file`, which the
+operator begins with `0` for new keys and without which the port does not
+start; `send-index` names the index key a frame to a station with no pair key
+is sealed with, and without it such a frame is not sent.  `security::Port` on
+the `Mac` holds them.  A frame that this station makes comes from
+`Mac::arngll_from_us`, which gives a `security::Outgoing` that says whether and
+with which key the frame is to be sealed.  `Outgoing::send` does that, so that
+frames leave in the order they were sealed in.  A frame that is relayed is an
+`Outgoing` too, with the octets that are to go.  Every frame heard, but for one
+on its way to a relay, goes through `Mac::hear_arngll`.  A port with no
+`security` block drops secured frames, having no key to check them with.  The
+design is [arngll-security](arngll-security.md).
 
-**The ARNGLL models.**  Three TLA+ modules specify what ARNGLL adds to the
-frames: how a send is acknowledged, how a frame goes through a relay, and
-how the counters of secured frames keep a recording from being taken.  They
+**The ARNGLL models.**  Four TLA+ modules specify what ARNGLL adds to the
+frames: how a send is acknowledged, how a frame goes through a relay, how
+the counters of secured frames keep a recording from being taken, and how a
+relayed frame's counter is checked against its source's.  They
 are separate because each has a state of its own that does not depend on the
 others'.
 
@@ -7146,9 +7132,10 @@ each try more than once, and any frame or Ack may be lost.  A send is reported
 delivered only if the station it was for has the frame, and a relay that stops
 because of an Ack is right that the station has it.  Neither holds of the
 source if the relay acknowledges the frame on its way to it, or if the source
-knows the relayed frame by its addresses alone.  The station the frame is for
+takes an Ack without looking at its checksum.  The station the frame is for
 takes it only from the relay, so it takes no frame twice unless one hop or the
-other goes again.
+other goes again.  If the frame is secured and only the relay goes again, the
+station still takes it once.
 
 [arngll_counter.tla](/docs/packetd/formal/arngll_counter.tla) has a station
 that seals frames, one that hears them, and a third that recorded every frame
@@ -7161,9 +7148,18 @@ in use can set that counter back.  That needs two rules which the
 specification does not have and [arngll-security](arngll-security.md)
 explains: any fresh frame from a peer ends the request for its beacon, and
 nothing is taken from a station whose counter is not known.  With the second,
-the hearer may restart.  A recorded frame that is given the address of another
-relay is not taken either, unless that address belongs to a station that holds
-the key and whose counter is lower.
+the hearer may restart.  The counter is kept for the frame's source.  If it were
+kept for the relay, whose address the MIC does not cover, a recorded frame could
+be taken again under another relay's address.
+
+[arngll_relayed.tla](/docs/packetd/formal/arngll_relayed.tla) has a source
+whose frames reach a station through a relay, directly, or both, and a third
+station that may send any of them again with the direction bit set or clear.
+The station takes no frame twice and acknowledges only frames that it has
+taken, though it acknowledges a repeated one again.  A frame on its way to the
+relay does not use its counter up.  A station that cannot hear the source
+learns its counter all the same, and would not if either the request for a
+beacon or the beacon went directly.
 
 **Networks.**  An ARNGLL port is on one network, whose number is the
 `netid` of its `arngll` block, or 0.  The specification has no way for
@@ -7177,8 +7173,7 @@ of data, as the specification allows, and written in beacons and MAC
 commands, because the answer to a beacon request must name its network.
 There are two exceptions.  An unsecured beacon request to all nodes that
 names no network asks for a beacon from every network, and is answered.  It
-still asks every network after a relay has sent it on, which it would not if
-the relay put its own number in it.  An
+still asks every network after a relay has sent it on.  An
 Ack has no room for a number, and is told apart by the checksum it carries.
 `Mac::arngll_from_us` and `Mac::hear_arngll` do both, so nothing above them
 handles the number.
@@ -7189,7 +7184,8 @@ saying the configured `protocol`, that the
 station relays (Caps), and the `network-name`.  A beacon request
 heard, to an address held on the port or to all nodes, is answered with
 one: at once, from the address asked to the station that asked, when it
-was to one address, and to all nodes after a
+was to one address, through the relay that the request came through if there
+was one, and to all nodes after a
 back-off within the specification's 0.1 s when it was to all nodes, so
 the stations asked do not answer together; the back-off is a function
 of the request's checksum and our address, so it is spread across

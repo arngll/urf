@@ -4,7 +4,7 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use protocol::arngll::relay::{Ack, Awaiting, acknowledger};
+use protocol::arngll::relay::{Ack, acknowledger};
 use protocol::arngll::retry::{Expired, Transmit};
 use protocol::arngll::{Direction, FrameInfo};
 use tokio::sync::mpsc;
@@ -25,7 +25,7 @@ pub(crate) struct Sent {
 pub(crate) struct Relaying {
     pub(crate) port: port::Num,
     pub(crate) frame: FrameInfo,
-    pub(crate) payload: Bytes,
+    pub(crate) raw: Bytes,
 }
 
 struct Waiting<'a> {
@@ -34,8 +34,8 @@ struct Waiting<'a> {
 }
 
 impl<'a> Waiting<'a> {
-    fn new(acks: &'a Awaited, port: port::Num, awaiting: Awaiting) -> Self {
-        Self { acks, heard: acks.expect(port, awaiting) }
+    fn new(acks: &'a Awaited, port: port::Num, ack: Ack) -> Self {
+        Self { acks, heard: acks.expect(port, ack) }
     }
 }
 
@@ -64,8 +64,8 @@ pub(crate) async fn send(
     let mut transmit = Transmit::first(if toward_relay { policy.through_relay() } else { policy });
     loop {
         let waiting = frame.send(|raw| {
-            let awaiting = held.as_ref().and_then(|_| Awaiting::of(info, frame.payload(), &raw));
-            let waiting = awaiting.map(|awaiting| Waiting::new(switch.acks(), port, awaiting));
+            let ack = held.as_ref().and_then(|_| Ack::to_await(info, &raw));
+            let waiting = ack.map(|ack| Waiting::new(switch.acks(), port, ack));
             switch.transmit_on_port(port, raw, mode);
             waiting
         })?;
@@ -113,16 +113,13 @@ pub(crate) async fn relay(
 }
 
 async fn send_on(switch: &switch::Handle, timer: &dyn Timer, onward: &Relaying) {
-    let Relaying { port, frame, payload } = onward;
+    let Relaying { port, frame, raw } = onward;
     let Some(mac) = switch.mac(*port) else {
         return;
     };
     let to = frame.dst().to_callsign();
-    let sent = match mac.arngll_sent_on(frame, payload) {
-        Ok(onward) => send(switch, timer, (*port, mac), &onward, None).await,
-        Err(refused) => Err(refused),
-    };
-    match sent {
+    let onward = Outgoing::unsealed(frame.clone(), raw.clone());
+    match send(switch, timer, (*port, mac), &onward, None).await {
         Ok(Sent { acknowledgment: Some(ack), .. }) => {
             switch.transmit_on_port(*port, ack.frame().to_vec(&[]).into(), None);
         }

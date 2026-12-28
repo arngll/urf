@@ -4,7 +4,7 @@
 \* frame on, which one acknowledges it, and what the source and the relay may
 \* conclude from an Ack.
 \*
-\* Matches packetd/protocol/src/arngll/relay.rs (relay, generate_ack, Awaiting),
+\* Matches packetd/protocol/src/arngll/relay.rs (Heard, TowardRelay, Ack),
 \* route_arngll and relay_arngll in packetd/src/switch.rs, and
 \* packetd/src/arngll.rs (send, relay).  arngll_ack.tla has the time that a try
 \* waits, so a try here may be given up at any time.

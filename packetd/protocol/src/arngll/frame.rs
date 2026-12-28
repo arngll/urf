@@ -271,15 +271,6 @@ impl Security {
         Self { encrypted: false, key, counter, mic: Mic::unsealed(mic_len) }
     }
 
-    #[must_use]
-    pub fn encrypting(self, encrypted: bool) -> Self {
-        Self { encrypted, ..self }
-    }
-
-    pub fn encrypted(&self) -> bool {
-        self.encrypted
-    }
-
     /// The key it is sealed with.
     pub fn key(&self) -> KeyId {
         self.key
@@ -356,6 +347,15 @@ pub enum Direction {
     Inbound,
     /// Frame was sent by the relay station (already relayed).
     Outbound,
+}
+
+pub(crate) fn with_direction(octets: &[u8], direction: Direction) -> Vec<u8> {
+    let mut octets = octets.to_vec();
+    if let Some(lsb) = octets.get_mut(1) {
+        let onward = direction == Direction::Outbound;
+        *lsb = FcfLsb::from_bits(*lsb).with_direction(onward).into_bits();
+    }
+    octets
 }
 
 // ---------------------------------------------------------------------------

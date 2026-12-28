@@ -18,6 +18,7 @@ use crossbeam_channel::{Receiver, Sender};
 use tokio::sync::mpsc;
 use tracing::warn;
 
+use protocol::arngll::relay::Arrived;
 use protocol::ax25::link::Link;
 use protocol::ax25::n_n;
 use protocol::ax25::state::{LinkContext, NegotiatedParams};
@@ -34,6 +35,7 @@ use urf::station::wire::Step;
 use urf_protocol::ax25::Modulus;
 use urf_protocol::ax25::UnnumberedKind;
 
+use crate::beacon::Ends;
 use crate::heard::Arrival;
 use crate::listener::{Listeners, NotTaken, Through};
 use crate::pids::{Carries, Unlisted};
@@ -1311,7 +1313,8 @@ impl Handle {
                 self.route_ax25(port_id, frame, reception, now);
             }
             Ok(protocol::LinkFrame::Arngll(info, payload)) => {
-                self.route_arngll((port_id, mac), &info, &payload, raw, reception, now);
+                let heard = protocol::arngll::relay::Heard::of(info, &payload, raw);
+                self.route_arngll((port_id, mac), heard, reception, now);
             }
             Err(e) => {
                 tracing::debug!(port = %mac.name(), error = %e, "unrecognized frame");
@@ -1709,7 +1712,7 @@ impl Handle {
         mac: &port::Mac,
         info: &protocol::arngll::FrameInfo,
     ) {
-        let to = crate::security::receiver(info);
+        let to = info.dst();
         let us = if to.is_unicast() {
             self.holds_arngll((port_id, mac), to).then_some(to)
         } else {
@@ -1718,13 +1721,17 @@ impl Handle {
         let Some(us) = us else {
             return;
         };
-        let peer = crate::security::transmitter(info);
+        let peer = info.src();
+        if self.holds_arngll((port_id, mac), peer) {
+            return;
+        }
         let Some(nonce) = mac.ask_for_beacon(peer, Instant::now()) else {
             return;
         };
         let asking =
             protocol::arngll::beacon::MacCommand::BeaconRequest { nonce: Some(nonce) }.encode();
-        let info = protocol::arngll::FrameInfo::data(peer, us, None)
+        let relay = way_back(mac, info).map(|relay| (relay, protocol::arngll::Direction::Inbound));
+        let info = protocol::arngll::FrameInfo::data(peer, us, relay)
             .as_type(protocol::arngll::FrameType::MacCommand);
         let sent = mac.arngll_from_us(&info, &asking).and_then(|request| {
             request.send(|frame| {
@@ -1758,87 +1765,100 @@ impl Handle {
     fn route_arngll(
         &self,
         (port_id, mac): (port::Num, &port::Mac),
-        info: &protocol::arngll::FrameInfo,
-        payload: &[u8],
-        raw: &[u8],
+        heard: protocol::arngll::relay::Heard<'_>,
         reception: Option<Reception>,
         now: Instant,
     ) {
-        use protocol::arngll::{Direction, FrameType};
-        let heard = mac.hear_arngll(info, payload, raw, now);
-        if !matches!(heard, Err(crate::security::NotHeard::Network(_))) {
-            self.shared.acks.heard(port_id, info, payload, raw);
+        use protocol::arngll::relay::Heard;
+        match heard {
+            Heard::Ack(ack) => self.shared.acks.heard(port_id, ack),
+            Heard::TowardRelay(frame) => self.relay_arngll((port_id, mac), frame, now),
+            Heard::Arrived(frame) => self.hear_arngll((port_id, mac), &frame, reception, now),
         }
-        let payload = match heard {
-            Ok(payload) => payload,
-            Err(refused) => return self.not_heard(port_id, mac, info, &refused),
+    }
+
+    fn hear_arngll(
+        &self,
+        (port_id, mac): (port::Num, &port::Mac),
+        frame: &Arrived<'_>,
+        reception: Option<Reception>,
+        now: Instant,
+    ) {
+        use crate::security::NotHeard;
+        match mac.hear_arngll(frame, now) {
+            Ok(opened) => self.take_arngll((port_id, mac), frame, &opened, reception, now),
+            Err(NotHeard::Repeat) => {
+                self.acknowledge_arngll(port_id, frame, reception);
+            }
+            Err(refused) => self.not_heard(port_id, mac, frame.info(), &refused),
+        }
+    }
+
+    fn acknowledge_arngll(
+        &self,
+        port_id: port::Num,
+        frame: &Arrived<'_>,
+        reception: Option<Reception>,
+    ) -> bool {
+        let Some(ack) = frame.ack() else {
+            return false;
         };
-        if info.frame_type() == FrameType::Ack {
-            return;
-        }
-        match info.relay() {
-            Some((_, Direction::Inbound)) => self.relay_arngll((port_id, mac), info, &payload, now),
-            _ => self.take_arngll((port_id, mac), info, &payload, raw, reception, now),
-        }
+        let mode = reception.and_then(|reception| reception.mode);
+        self.transmit_on_port(port_id, ack.frame().to_vec(&[]).into(), mode);
+        true
     }
 
     fn relay_arngll(
         &self,
         (port_id, mac): (port::Num, &port::Mac),
-        info: &protocol::arngll::FrameInfo,
-        payload: &[u8],
+        frame: protocol::arngll::relay::TowardRelay<'_>,
         now: Instant,
     ) {
-        use protocol::arngll::{FrameType, relay};
-        let Some(frame) = relay::relay(info, &mac.hamaddrs()) else {
-            return;
-        };
-        let awaits = info.frame_type() == FrameType::Data
-            && relay::acknowledger(&frame).is_some_and(|to| !self.holds_arngll((port_id, mac), to));
-        if awaits && self.relay_until_acknowledged(port_id, &frame, payload) {
+        use protocol::arngll::FrameType;
+        if !mac.on_our_network(frame.info(), frame.payload()) {
+            let refused = crate::security::NotHeard::Network(frame.info().network());
+            return self.not_heard(port_id, mac, frame.info(), &refused);
+        }
+        if !mac.hamaddrs().contains(&frame.relay()) {
             return;
         }
-        let sent = mac.arngll_sent_on(&frame, payload).and_then(|onward| {
-            onward.send(|raw| {
-                self.transmit_on_port(port_id, raw.clone(), None);
-                raw
-            })
-        });
-        match sent {
-            Ok(raw) => self.take_arngll((port_id, mac), &frame, payload, &raw, None, now),
-            Err(refused) => {
-                tracing::debug!(port = %mac.name(), to = %frame.dst().to_callsign(), %refused, "ARNGLL: not relayed");
-            }
+        let frame = frame.sent_on();
+        let raw = Bytes::copy_from_slice(frame.raw());
+        let awaits = frame.info().frame_type() == FrameType::Data
+            && frame.ack().is_some_and(|ack| !self.holds_arngll((port_id, mac), ack.from));
+        if awaits && self.relay_until_acknowledged(port_id, frame.info(), &raw) {
+            return;
         }
+        self.transmit_on_port(port_id, raw, None);
+        self.hear_arngll((port_id, mac), &frame, None, now);
     }
 
     fn relay_until_acknowledged(
         &self,
         port: port::Num,
         frame: &protocol::arngll::FrameInfo,
-        payload: &[u8],
+        raw: &Bytes,
     ) -> bool {
         let relaying = self.shared.relaying.as_ref();
         let Some(room) = relaying.and_then(|relaying| relaying.try_reserve().ok()) else {
             crate::metrics::record_ack_not_awaited();
             return false;
         };
-        let (frame, payload) = (frame.clone(), Bytes::copy_from_slice(payload));
-        room.send(crate::arngll::Relaying { port, frame, payload });
+        room.send(crate::arngll::Relaying { port, frame: frame.clone(), raw: raw.clone() });
         true
     }
 
     fn take_arngll(
         &self,
         (port_id, mac): (port::Num, &port::Mac),
-        info: &protocol::arngll::FrameInfo,
+        frame: &Arrived<'_>,
         payload: &[u8],
-        raw: &[u8],
         reception: Option<Reception>,
         now: Instant,
     ) {
         use protocol::arngll::FrameType;
         use urf::arngll::Kind;
+        let info = frame.info();
         if info.frame_type() == FrameType::Beacon {
             self.tell_of(port_id, mac.hear_beacon(info, payload, now));
         }
@@ -1848,7 +1868,7 @@ impl Handle {
             Kind::Broadcast | Kind::Ipv6Multicast | Kind::Ipv4Multicast
         );
         if info.frame_type() == FrameType::MacCommand && (ours || to_all) {
-            Self::answer_mac_command(mac, info, payload, raw);
+            Self::answer_mac_command(mac, info, payload, frame.raw());
             return;
         }
         let ours = self.takes_arngll(port_id, info.dst(), ours);
@@ -1858,9 +1878,8 @@ impl Handle {
             let listed = under_its_protocol(mac, &aired);
             self.shared.listeners.deliver_arngll(&aired, listed.as_ref(), port_id);
         }
-        let mode = reception.and_then(|reception| reception.mode);
-        if ours && let Some(ack) = protocol::arngll::relay::generate_ack(info, raw) {
-            self.transmit_on_port(port_id, ack.to_vec(&[]).into(), mode);
+        if ours && self.acknowledge_arngll(port_id, frame, reception) {
+            mac.acknowledged(info);
         }
     }
 
@@ -1894,13 +1913,15 @@ impl Handle {
         match MacCommand::parse(payload) {
             Ok(MacCommand::BeaconRequest { nonce }) => {
                 let (ends, backoff) = if info.dst().is_unicast() {
-                    ((info.dst(), info.src()), Duration::ZERO)
+                    let relay = way_back(mac, info);
+                    (Ends { src: info.dst(), dst: info.src(), relay }, Duration::ZERO)
                 } else {
                     let Some(us) = mac.hamaddr() else {
                         return;
                     };
                     let request = protocol::arngll::relay::acknowledgment(raw);
-                    let to_all = (us, urf::arngll::HamAddr::BROADCAST);
+                    let dst = urf::arngll::HamAddr::BROADCAST;
+                    let to_all = Ends { src: us, dst, relay: None };
                     (to_all, crate::beacon::backoff(request, us))
                 };
                 tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(),
@@ -2706,6 +2727,11 @@ impl LinkThreads {
 
 #[cfg(all(test, packetd_loom))]
 mod loom_models;
+
+fn way_back(mac: &port::Mac, info: &protocol::arngll::FrameInfo) -> Option<urf::arngll::HamAddr> {
+    let (relay, _) = info.relay()?;
+    (!mac.hamaddrs().contains(&relay)).then_some(relay)
+}
 
 fn under_its_protocol(
     mac: &port::Mac,
