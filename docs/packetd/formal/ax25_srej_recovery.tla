@@ -619,8 +619,9 @@ AgainPerLoss == Selective => again <= lost
 
 \* ax25_rej_recovery.tla's bound: one REJ for each fault.  It holds
 \* under selective reject too, where only a wide gap draws REJ, and in
-\* REJ mode while k is at most half the modulus.  Were this to fail, one fade would have the sender go back again and
-\* again, each time with up to a window of frames.
+\* REJ mode while k is at most half the modulus.  Were this to fail, one
+\* fade would have the sender go back again and again, each time with up
+\* to a window of frames.
 RejectsPerFault == rejected <= faults
 
 \* With the channel's faults bounded, recovery ends: every frame
