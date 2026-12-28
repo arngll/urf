@@ -4429,6 +4429,25 @@ fn an_xid_for_modulo_8_then_a_sabm_on_a_link_at_modulo_128_make_the_link_they_ma
     assert!(ctx.segments());
 }
 
+#[test]
+fn an_xid_that_settles_selective_reject_on_a_link_up_with_a_window_of_7_narrows_it_to_4() {
+    let saying = |window| {
+        let mut xid = XID_8;
+        xid[10] = 0x84;
+        xid[12] = 0x22;
+        xid[21] = window;
+        Bytes::copy_from_slice(&xid)
+    };
+    let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
+    let link = up_by(&mut ctx, Unnumbered::Sabm);
+    assert_eq!((capacity(&link), ctx.window().get()), (7, 7));
+    let asked = remote_to_local::u_command(Unnumbered::Xid, Poll::Poll).with_info(saying(7));
+    let (link, sent) = hears(link, &mut ctx, vec![asked]);
+    let answer = Frame::response_u(remote(), local(), Unnumbered::Xid, Final::Final);
+    assert_eq!(sent, vec![answer.with_info(saying(4))]);
+    assert_eq!((capacity(&link), ctx.window().get()), (4, 4));
+}
+
 const OTHER_MODULUS: [(Unnumbered, Modulus, &[u8], Unnumbered, Modulus); 2] = [
     (Unnumbered::Sabm, Modulus::Mod8, &XID_128, Unnumbered::Sabme, Modulus::Mod128),
     (Unnumbered::Sabme, Modulus::Mod128, &XID_8, Unnumbered::Sabm, Modulus::Mod8),

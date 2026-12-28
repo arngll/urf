@@ -277,22 +277,50 @@ fn a_modulo_8_link_whose_xids_settled_implicit_reject_asks_with_rej() {
 }
 
 #[test]
-fn a_frame_in_the_ambiguous_band_at_modulo_8_draws_rej_though_selective_reject_was_settled() {
-    let mut ctx = station();
-    let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 5);
-    let (_, asked) = hears_all_but(link, &mut ctx, &[0, 4]);
-    assert_eq!(asked, [(SupervisoryKind::Rej, 1, Final::NotFinal, vec![])]);
-
+fn a_modulo_8_link_that_settles_selective_reject_runs_it_where_both_ends_have_a_window_of_7() {
     let mut ctx = station();
     let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 7);
-    let (_, asked) = hears_all_but(link, &mut ctx, &[0, 2]);
-    assert_eq!(asked, [(SupervisoryKind::Rej, 1, Final::NotFinal, vec![])]);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![])]);
+    let (mut link, asked) = hears_all_but(link, &mut ctx, &[1, 3]);
+    assert_eq!(asked, []);
+    assert_eq!(taken(&mut link, &ctx), [0, 1, 2, 3]);
+}
+
+fn hears_and_reads(link: Link, ctx: &mut LinkContext, numbers: &[u8]) -> Link {
+    numbers.iter().fold(link, |link, &ns| {
+        let (mut link, asked) = hears_all_but(link, ctx, &[ns]);
+        assert_eq!(asked, []);
+        assert_eq!(taken(&mut link, ctx), [ns]);
+        link
+    })
 }
 
 #[test]
-fn a_frame_in_the_ambiguous_band_draws_nothing_while_a_selectively_rejected_one_is_missing() {
+fn frames_sent_again_with_nothing_lost_draw_no_rej_on_a_modulo_8_link_with_selective_reject() {
+    let rr = |nr| (SupervisoryKind::Rr, nr, Final::NotFinal, vec![]);
     let mut ctx = station();
-    let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 5);
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 7);
+    let link = hears_and_reads(link, &mut ctx, &[0, 1, 2, 3]);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[1, 2, 3]);
+    assert_eq!(asked, [rr(4), rr(4), rr(4)]);
+}
+
+#[test]
+fn a_modulo_8_link_with_implicit_reject_keeps_a_window_of_7_and_rejects_a_frame_it_cannot_place() {
+    let mut ctx = station();
+    let link = up_by(&mut ctx, Unnumbered::Sabm);
+    let link = hears_and_reads(link, &mut ctx, &[0, 1, 2, 3, 4]);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[1, 2, 3, 4]);
+    let rej = (SupervisoryKind::Rej, 5, Final::NotFinal, vec![]);
+    let rr = (SupervisoryKind::Rr, 5, Final::NotFinal, vec![]);
+    assert_eq!(asked, [rej, rr]);
+}
+
+#[test]
+fn a_frame_past_the_window_draws_nothing_until_the_selectively_rejected_one_has_arrived() {
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 4);
     let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2]);
     assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![])]);
     let (link, asked) = hears_all_but(link, &mut ctx, &[4]);
@@ -305,25 +333,26 @@ fn a_frame_in_the_ambiguous_band_draws_nothing_while_a_selectively_rejected_one_
 #[test]
 fn a_dropped_frame_is_asked_for_once_every_selectively_rejected_one_has_arrived() {
     let rej = |nr| (SupervisoryKind::Rej, nr, Final::NotFinal, vec![]);
-    for hdlc in [SREJ_MULTIFRAME_8, [0x84, 0xA4, 0x02]] {
+    for hdlc in [SREJ_MULTIFRAME_128, SREJ_128] {
         let mut ctx = station();
-        let link = calling(&mut ctx, hdlc, 5);
+        let link = calling(&mut ctx, hdlc, 4);
         let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2, 3, 4]);
         assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![])], "{hdlc:02X?}");
-        let (link, asked) = hears_all_but(link, &mut ctx, &[1]);
+        let (mut link, asked) = hears_all_but(link, &mut ctx, &[1]);
         assert_eq!(asked, [rej(4)], "{hdlc:02X?}");
+        assert_eq!(taken(&mut link, &ctx), [0, 1, 2, 3], "{hdlc:02X?}");
         let (mut link, asked) = hears_all_but(link, &mut ctx, &[4]);
         assert_eq!(asked, [], "{hdlc:02X?}");
-        assert_eq!(taken(&mut link, &ctx), [0, 1, 2, 3, 4], "{hdlc:02X?}");
+        assert_eq!(taken(&mut link, &ctx), [4], "{hdlc:02X?}");
     }
 }
 
 #[test]
 fn a_dropped_frame_is_not_asked_for_until_the_last_selectively_rejected_one_has_arrived() {
     let mut ctx = station();
-    let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 5);
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 4);
     let (link, asked) = hears_all_but(link, &mut ctx, &[0, 3]);
-    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![0x40])]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![0x04])]);
     let (link, asked) = hears_all_but(link, &mut ctx, &[4, 1]);
     assert_eq!(asked, []);
     let (_, asked) = hears_all_but(link, &mut ctx, &[2]);
@@ -333,12 +362,15 @@ fn a_dropped_frame_is_not_asked_for_until_the_last_selectively_rejected_one_has_
 #[test]
 fn a_dropped_frame_that_has_come_again_is_not_asked_for() {
     let mut ctx = station();
-    let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 5);
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 4);
     let (link, asked) = hears_all_but(link, &mut ctx, &[0, 3]);
-    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![0x40])]);
-    let (mut link, asked) = hears_all_but(link, &mut ctx, &[4, 1, 4, 2]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![0x04])]);
+    let (mut link, asked) = hears_all_but(link, &mut ctx, &[4, 1]);
     assert_eq!(asked, []);
-    assert_eq!(taken(&mut link, &ctx), [0, 1, 2, 3, 4]);
+    assert_eq!(taken(&mut link, &ctx), [0, 1]);
+    let (mut link, asked) = hears_all_but(link, &mut ctx, &[4, 2]);
+    assert_eq!(asked, []);
+    assert_eq!(taken(&mut link, &ctx), [2, 3, 4]);
 }
 
 #[test]

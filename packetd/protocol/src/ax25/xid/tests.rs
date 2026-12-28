@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: ISC
 
+use proptest::prelude::*;
+
 use super::*;
+use crate::tests::strategy;
 
 fn v22_negotiated() -> NegotiatedParams {
     NegotiatedParams {
@@ -277,7 +280,7 @@ fn an_xid_command_offers_every_reject_mode_at_either_modulus_and_in_either_order
     let v20 = XidParams::command(&NegotiatedParams::v2_0_defaults(), false, Order::Figure);
     assert_eq!(v20, saying([0x86, 0xA4, 0x22], 4));
     let linbpqs = XidParams::command(&params, true, Order::Reversed);
-    assert_eq!(linbpqs, saying([0x22, 0xAC, 0x86], 32));
+    assert_eq!(linbpqs, saying([0x22, 0xAC, 0x86], 4));
 }
 
 #[test]
@@ -320,4 +323,64 @@ fn an_xid_that_names_no_reject_mode_is_answered_with_selective_reject_alone() {
         offer_at(Modulus::Mod128).negotiate(&XidParams::parse(&[0x82, 0x80, 0x00, 0x00]).unwrap());
     let answer = XidParams::from_params(&agreed).encode_answer();
     assert_eq!(answer, saying([0x84, 0xA8, 0x02], 32));
+}
+
+fn both_offering(hdlc: [u8; 3], window: u8) -> (Modulus, RejectMode, u8) {
+    let xid = XidParams::parse(&saying(hdlc, window)).unwrap();
+    let settled = xid.negotiate(&xid);
+    (settled.modulus(), settled.reject_mode, settled.window_size.get())
+}
+
+#[test]
+fn selective_reject_settles_no_window_past_half_the_modulus_and_implicit_reject_any() {
+    use Modulus::{Mod8, Mod128};
+    use RejectMode::{Rej, Srej, SrejMultiframe};
+    assert_eq!(both_offering([0x84, 0xA4, 0x22], 7), (Mod8, SrejMultiframe, 4));
+    assert_eq!(both_offering([0x84, 0xA4, 0x02], 7), (Mod8, Srej, 4));
+    assert_eq!(both_offering([0x82, 0xA4, 0x02], 7), (Mod8, Rej, 7));
+    assert_eq!(both_offering([0x84, 0xA8, 0x22], 127), (Mod128, SrejMultiframe, 64));
+    assert_eq!(both_offering([0x84, 0xA8, 0x02], 127), (Mod128, Srej, 64));
+    assert_eq!(both_offering([0x82, 0xA8, 0x02], 127), (Mod128, Rej, 127));
+    assert_eq!(both_offering([0x84, 0xA4, 0x22], 3), (Mod8, SrejMultiframe, 3));
+    assert_eq!(both_offering([0x84, 0xA8, 0x22], 7), (Mod128, SrejMultiframe, 7));
+}
+
+#[test]
+fn an_xid_command_names_no_window_past_half_the_least_modulus_it_offers() {
+    let of_window = |k| {
+        let window = crate::seq::Window::new(k).unwrap();
+        NegotiatedParams::defaults_at(Modulus::Mod128).with_window(window)
+    };
+    let command = |k, v22, order| XidParams::command(&of_window(k), v22, order);
+    assert_eq!(command(7, false, Order::Figure), saying([0x86, 0xA4, 0x22], 4));
+    assert_eq!(command(3, false, Order::Figure), saying([0x86, 0xA4, 0x22], 3));
+    assert_eq!(command(7, true, Order::Figure), saying([0x86, 0xA8, 0x22], 7));
+    assert_eq!(command(127, true, Order::Figure), saying([0x86, 0xA8, 0x22], 64));
+    assert_eq!(command(7, true, Order::Reversed), saying([0x22, 0xAC, 0x86], 4));
+    assert_eq!(command(127, true, Order::Reversed), saying([0x22, 0xAC, 0x86], 4));
+    assert_eq!(command(7, false, Order::Reversed), saying([0x22, 0xA4, 0x86], 4));
+}
+
+fn any_offer() -> impl Strategy<Value = XidParams> {
+    let rejects = prop_oneof![Just([0x82, 0x02]), Just([0x84, 0x02]), Just([0x84, 0x22])];
+    let modulus = prop_oneof![Just(0xA4), Just(0xA8)];
+    (rejects, modulus, any::<u8>())
+        .prop_map(|([a, c], b, window)| XidParams::parse(&saying([a, b, c], window)).unwrap())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+
+    #[test]
+    fn whatever_two_stations_offer_selective_reject_leaves_the_window_within_half_the_modulus(
+        ours in any_offer(),
+        theirs in any_offer(),
+    ) {
+        let settled = ours.negotiate(&theirs);
+        let k = settled.window_size.get();
+        let modulus = settled.modulus().value();
+        prop_assert!((1..modulus).contains(&k));
+        prop_assert!(settled.reject_mode == RejectMode::Rej || 2 * u16::from(k) <= u16::from(modulus));
+        prop_assert_eq!(ours.negotiate(&theirs), theirs.negotiate(&ours));
+    }
 }
