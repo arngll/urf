@@ -636,12 +636,111 @@ async fn an_unreachable_packet_that_ip_allows_no_error_for_is_counted() {
     assert_eq!(running.kernel.received(), Vec::<Bytes>::new());
 }
 
+fn unfragmented(to: Ipv4Addr) -> Bytes {
+    let mut whole = packet(to).to_vec();
+    whole[6] = 0x40;
+    Bytes::from(whole)
+}
+
+fn needs_28(to: Ipv4Addr) -> Bytes {
+    Bytes::from(crate::ip::fragmentation_needed(to, &unfragmented(to), 28).unwrap())
+}
+
 #[tokio::test]
-async fn a_packet_too_long_for_the_way_to_its_netrom_host_is_counted_as_too_long() {
+async fn a_packet_too_long_for_the_way_to_its_netrom_host_is_told_what_goes() {
     let (running, recorder) = attached(nr0()).await;
-    recorder.refuses_longer_than(packet(HOST).len() - 1);
+    recorder.refuses_longer_than(28);
+    running.kernel.sends(unfragmented(HOST));
+    assert_eq!(written(&running.kernel).await, vec![needs_28(HOST)]);
+    counted(&running.handle, Counts { too_long: 1, ..Counts::default() }).await;
+}
+
+#[tokio::test]
+async fn a_packet_too_long_that_may_be_fragmented_is_counted_and_not_answered() {
+    let (running, recorder) = attached(nr0()).await;
+    recorder.refuses_longer_than(28);
     running.kernel.sends(packet(HOST));
     counted(&running.handle, Counts { too_long: 1, ..Counts::default() }).await;
+    assert_eq!(running.kernel.received(), Vec::<Bytes>::new());
+}
+
+#[tokio::test]
+async fn a_packet_too_long_for_a_ui_frame_is_told_what_goes_and_a_broadcast_is_not() {
+    let ax0 = with_arp(interface("KZ2X-7", "ax0", vhf()), W1AW_AT, "W1AW-5");
+    let (running, recorder) = attached(ax0).await;
+    recorder.refuses_longer_than(28);
+    running.kernel.sends(unfragmented(W1AW_AT));
+    assert_eq!(written(&running.kernel).await, vec![needs_28(W1AW_AT)]);
+    running.kernel.sends(unfragmented(Ipv4Addr::new(44, 0, 0, 255)));
+    counted(&running.handle, Counts { too_long: 2, ..Counts::default() }).await;
+    assert_eq!(running.kernel.received(), Vec::<Bytes>::new());
+}
+
+#[tokio::test]
+async fn a_packet_too_long_for_an_ax25_circuit_is_told_its_largest() {
+    let (running, recorder) = attached(in_vc_mode(interface("KZ2X-7", "ax0", vhf()))).await;
+    recorder.circuits_as(Some(ax25::wire::Established { largest_packet: 28, ..established() }));
+    running.kernel.sends(unfragmented(W1AW_AT));
+    assert_eq!(written(&running.kernel).await, vec![needs_28(W1AW_AT)]);
+    counted(&running.handle, Counts { too_long: 1, ..Counts::default() }).await;
+}
+
+#[tokio::test]
+async fn a_packet_too_long_for_a_rose_circuit_is_told_its_largest() {
+    let (running, recorder) = attached(rs0()).await;
+    let established =
+        urf::rose::wire::Established { largest_packet: 28, ..rose_established() };
+    recorder.rose_circuits_as(Some(established));
+    running.kernel.sends(unfragmented(ROSE_HOST));
+    assert_eq!(written(&running.kernel).await, vec![needs_28(ROSE_HOST)]);
+    counted(&running.handle, Counts { too_long: 1, ..Counts::default() }).await;
+}
+
+#[tokio::test]
+async fn a_packet_too_long_for_an_arngll_frame_is_told_what_goes_and_a_multicast_is_not() {
+    let (running, recorder) = on_arngll(4, 200).await;
+    resolved_on_arngll(&running, &recorder).await;
+    sent(&recorder, 2).await;
+    recorder.refuses_longer_than(28);
+    running.kernel.sends(unfragmented(W1AW_AT));
+    assert_eq!(written(&running.kernel).await, vec![needs_28(W1AW_AT)]);
+    running.kernel.sends(unfragmented(Ipv4Addr::new(239, 1, 2, 3)));
+    counted(&running.handle, Counts { too_long: 2, ..Counts::default() }).await;
+    assert_eq!(running.kernel.received(), Vec::<Bytes>::new());
+}
+
+#[tokio::test]
+async fn an_ipv6_packet_too_big_for_the_frame_or_for_fragments_is_told_what_goes() {
+    for (protocol, length, largest) in [(5, 1400, 1300), (6, 2100, 1280)] {
+        let (running, recorder) = on_arngll6(protocol, 1500).await;
+        recorder.refuses_longer_than(1300);
+        let echo = echo_of(n6drc6(), length - 40);
+        running.kernel.sends(echo.clone());
+        let answer = crate::ip::ipv6::packet_too_big(n6drc6(), &echo, largest).unwrap();
+        assert_eq!(written(&running.kernel).await, vec![Bytes::from(answer)]);
+        counted(&running.handle, Counts { too_long: 1, ..Counts::default() }).await;
+    }
+}
+
+#[tokio::test]
+async fn a_packet_too_long_in_tap_mode_is_answered_from_its_stations_address() {
+    let (running, recorder) = attached(tapped(interface("KZ2X-7", "ax0", vhf()))).await;
+    recorder.refuses_longer_than(28);
+    running.kernel.sends(frame(W1AW_5_MAC, KZ2X_7_MAC, 0x0800, &unfragmented(W1AW_AT)));
+    let answer = frame(KZ2X_7_MAC, W1AW_5_MAC, 0x0800, &needs_28(W1AW_AT));
+    assert_eq!(written(&running.kernel).await, vec![answer]);
+
+    let (running, recorder) = attached(tapped(nr0())).await;
+    recorder.refuses_longer_than(28);
+    running.kernel.sends(frame(K1ABC_4_MAC, N7LEM_MAC, 0x0800, &unfragmented(HOST)));
+    let answer = frame(N7LEM_MAC, K1ABC_4_MAC, 0x0800, &needs_28(HOST));
+    assert_eq!(written(&running.kernel).await, vec![answer]);
+
+    let (running, recorder) = on_arngll_tapped(4, 200).await;
+    recorder.refuses_longer_than(28);
+    running.kernel.sends(frame(NA1SS_MAC, N6DRC_MAC, 0x0800, &unfragmented(W1AW_AT)));
+    let answer = frame(N6DRC_MAC, NA1SS_MAC, 0x0800, &needs_28(W1AW_AT));
+    assert_eq!(written(&running.kernel).await, vec![answer]);
 }
 
 #[tokio::test]

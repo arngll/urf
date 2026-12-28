@@ -77,7 +77,7 @@ async fn a_packet_too_long_for_the_first_hop_is_refused_as_too_long() {
     let (side, recorder) = side().await;
     recorder.refuses_longer_than(158);
     let of = |length| ipv4(Ipv4Addr::new(44, 0, 1, 9), length);
-    assert_eq!(side.send(id("K1ABC-4"), of(159)).await, Err(Refused::TooLong));
+    assert_eq!(side.send(id("K1ABC-4"), of(159)).await, Err(Refused::TooLong { largest: 158 }));
     assert_eq!(side.send(id("K1ABC-4"), of(158)).await, Ok(()));
 }
 
@@ -85,7 +85,7 @@ async fn a_packet_too_long_for_the_first_hop_is_refused_as_too_long() {
 async fn what_netrom_cannot_carry_is_refused_and_sends_nothing() {
     let (side, recorder) = side().await;
     let long = ipv4(Ipv4Addr::new(44, 0, 1, 9), 237);
-    assert_eq!(side.send(id("K1ABC-4"), long).await, Err(Refused::TooLong));
+    assert_eq!(side.send(id("K1ABC-4"), long).await, Err(Refused::TooLong { largest: 236 }));
     let ipv6 = Bytes::from_static(&[0x60, 0, 0, 0]);
     assert_eq!(side.send(id("K1ABC-4"), ipv6).await, Err(Refused::NotIpv4));
     assert_eq!(recorder.sent(), vec![]);

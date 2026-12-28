@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeMap;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -34,6 +34,10 @@ fn interface() -> config::Arngll {
 }
 
 async fn side() -> (Side<Ipv4Addr>, Recorder) {
+    side_of().await
+}
+
+async fn side_of<V: Carried>() -> (Side<V>, Recorder) {
     let (double, recorder) = Double::recording();
     let address = serve_at(double).await;
     let handle =
@@ -115,6 +119,30 @@ async fn an_unacknowledged_packet_is_heard_with_its_packet() {
         next(&mut side).await,
         Heard::Unacknowledged { to: ham("W1AW"), via: Ipv4Addr::new(44, 0, 0, 3), packet: to }
     );
+}
+
+#[tokio::test]
+async fn a_packet_too_long_for_the_ports_frame_is_heard_with_the_most_that_goes() {
+    let (mut side, recorder) = side().await;
+    recorder.refuses_longer_than(28);
+    let (to, via) = (ham("W1AW"), Ipv4Addr::new(44, 0, 0, 3));
+    assert_eq!(side.send(to, via, ipv4(via)), Ok(()));
+    let expected = Heard::TooLong { to, via, packet: ipv4(via), largest: 28 };
+    assert_eq!(next(&mut side).await, expected);
+    assert_eq!(side.broadcast(&ipv4(Ipv4Addr::new(44, 0, 0, 255))), Ok(()));
+    assert_eq!(next(&mut side).await, Heard::Refused(Refused::TooLong));
+}
+
+#[tokio::test]
+async fn a_fragment_that_no_longer_fits_the_ports_frame_is_unsent() {
+    let (mut side, recorder) = side_of::<Ipv6Addr>().await;
+    side.carry_under(Under::Lowpan { room: 200 });
+    recorder.refuses_longer_than(100);
+    let (from, via) = (Ipv6Addr::LOCALHOST, "2001:db8::9".parse().unwrap());
+    let packet = Bytes::from(crate::ip::ipv6::write(from, via, 64, 58, &[128; 600]));
+    assert_eq!(side.send(ham("W1AW"), via, packet), Ok(()));
+    let heard = tokio::time::timeout(Duration::from_secs(5), side.next()).await.unwrap().unwrap();
+    assert_eq!(heard, Heard::Unsent);
 }
 
 #[tokio::test]

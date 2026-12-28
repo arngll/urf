@@ -29,7 +29,7 @@ fn w1aw() -> station::Id {
 }
 
 fn send(mark: u8) -> Action<station::Id> {
-    Action::Send { to: w1aw(), packet: packet(mark) }
+    Action::Send { to: w1aw(), via: NEXT, packet: packet(mark) }
 }
 
 fn secs(n: u64) -> Duration {
@@ -231,7 +231,7 @@ impl Seen {
                     prop_assert!(!self.closing.contains(&to), "a Connect to {to}, closing");
                     self.dialing.insert(to);
                 }
-                Action::Send { to, packet } => {
+                Action::Send { to, packet, .. } => {
                     prop_assert!(self.up.contains(&to), "a packet sent to {to}, not up");
                     prop_assert!(self.written.insert(packet), "a packet sent twice");
                 }

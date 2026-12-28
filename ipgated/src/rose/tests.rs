@@ -135,7 +135,7 @@ async fn a_packet_is_one_write_and_one_past_the_largest_is_dropped() {
     };
     let written = tokio::time::timeout(Duration::from_secs(5), written).await.unwrap();
     assert_eq!(written, vec![ipv4(1500)]);
-    assert_eq!(side.write(there(), ipv4(1501)), Err(Refused::TooLong));
+    assert_eq!(side.write(there(), ipv4(1501)), Err(Refused::TooLong { largest: 1500 }));
     assert_eq!(side.write(here(), ipv4(40)), Err(Refused::Unsent));
 }
 

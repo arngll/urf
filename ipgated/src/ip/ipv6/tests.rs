@@ -122,6 +122,22 @@ fn an_unreachable_address_is_answered_from_the_next_hop() {
 }
 
 #[test]
+fn a_packet_too_big_for_the_next_hop_is_answered_as_rfc_4443_has_it() {
+    let mut expected = UNREACHABLE;
+    expected[40..48].copy_from_slice(&[0x02, 0x00, 0x2E, 0xD4, 0x00, 0x00, 0x05, 0x14]);
+    let answer = packet_too_big(at("fe80::48:edff:fe96:0"), &INVOKING, 1300);
+    assert_eq!(answer, Some(expected.to_vec()));
+    assert!(parse(&expected).unwrap().sums());
+}
+
+#[test]
+fn a_size_below_the_minimum_mtu_is_not_told() {
+    let hop = at("fe80::1");
+    assert!(packet_too_big(hop, &INVOKING, 1280).is_some());
+    assert_eq!(packet_too_big(hop, &INVOKING, 1279), None);
+}
+
+#[test]
 fn an_error_quotes_no_more_than_fits_the_minimum_mtu() {
     let big = write(at("2001:db8::5"), at("2001:db8:1::9"), 64, 17, &[0; 1452]);
     let error = address_unreachable(at("fe80::1"), &big).unwrap();
@@ -139,6 +155,7 @@ fn what_rfc_4443_excludes_is_not_answered() {
     let redirect = write(at("2001:db8::5"), at("2001:db8::9"), 64, 58, &[137, 0, 0, 0]);
     for packet in [to_group, from_nobody, from_group, error, redirect] {
         assert_eq!(address_unreachable(hop, &packet), None);
+        assert_eq!(packet_too_big(hop, &packet, 1300), None);
     }
     let echo = write(at("2001:db8::5"), at("2001:db8::9"), 64, 58, &[128, 0, 0, 0, 0, 1, 0, 1]);
     assert!(address_unreachable(hop, &echo).is_some());

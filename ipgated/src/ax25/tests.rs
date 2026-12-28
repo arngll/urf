@@ -108,9 +108,10 @@ async fn a_broadcast_goes_to_qst() {
 async fn a_packet_too_long_for_the_ports_frame_is_dropped_as_too_long() {
     let (side, recorder) = side().await;
     let packet = ipv4(Ipv4Addr::new(44, 0, 0, 2));
-    recorder.refuses_longer_than(packet.len() - 1);
-    assert_eq!(side.send(id("N7LEM-1"), packet.clone()).await, Err(Dropped::TooLong));
-    recorder.refuses_longer_than(packet.len());
+    recorder.refuses_longer_than(28);
+    let refused = side.send(id("N7LEM-1"), packet.clone()).await;
+    assert_eq!(refused, Err(Dropped::TooLong { largest: 28 }));
+    recorder.refuses_longer_than(29);
     assert_eq!(side.send(id("N7LEM-1"), packet).await, Ok(()));
 }
 
@@ -309,7 +310,7 @@ async fn a_packet_written_goes_on_the_circuit_and_one_past_the_largest_is_droppe
     assert_eq!(side.write(id("N7LEM-1"), packet.clone()), Ok(()));
     assert_eq!(until(|| Some(recorder.written(0)).filter(|w| !w.is_empty())).await, vec![packet]);
     let long = Bytes::from(vec![0x45; 301]);
-    assert_eq!(side.write(id("N7LEM-1"), long), Err(Dropped::TooLong));
+    assert_eq!(side.write(id("N7LEM-1"), long), Err(Dropped::TooLong { largest: 300 }));
     let unconnected = ipv4(Ipv4Addr::new(44, 0, 0, 5));
     assert_eq!(side.write(id("W1AW-5"), unconnected), Err(Dropped::Unsent));
 }

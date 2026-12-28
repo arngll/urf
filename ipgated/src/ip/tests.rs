@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 use proptest::prelude::*;
 use urf::ip::parse;
 
-use super::{host_unreachable, is_ipv4};
+use super::{fragmentation_needed, host_unreachable, is_ipv4};
 
 pub(crate) fn sealed(src: &str, dst: &str, hop_limit: u8, message: &[u8]) -> Vec<u8> {
     let at = |text: &str| text.parse::<std::net::Ipv6Addr>().unwrap();
@@ -40,6 +40,43 @@ fn an_unreachable_host_is_answered_as_rfc_792_has_it() {
     ];
     let from = Ipv4Addr::new(44, 0, 0, 1);
     assert_eq!(host_unreachable(from, &UDP_TO_44_1_2_3), Some(expected.to_vec()));
+}
+
+fn unfragmented() -> [u8; 29] {
+    let mut packet = UDP_TO_44_1_2_3;
+    packet[6] = 0x40;
+    packet
+}
+
+#[test]
+fn a_packet_too_long_for_the_next_hop_is_answered_as_rfc_1191_has_it() {
+    let expected = [
+        0x45, 0x00, 0x00, 0x38, 0x00, 0x00, 0x00, 0x00, 0x40, 0x01, 0x22, 0xC0, 0x2C, 0x00, 0x00,
+        0x01, 0x2C, 0x00, 0x00, 0x05, 0x03, 0x04, 0x9A, 0x79, 0x00, 0x00, 0x00, 0x9E, 0x45, 0x00,
+        0x00, 0x1D, 0x00, 0x01, 0x40, 0x00, 0x40, 0x11, 0x12, 0x34, 0x2C, 0x00, 0x00, 0x05, 0x2C,
+        0x01, 0x02, 0x03, 0x30, 0x39, 0x00, 0x35, 0x00, 0x09, 0x00, 0x00,
+    ];
+    let from = Ipv4Addr::new(44, 0, 0, 1);
+    assert_eq!(fragmentation_needed(from, &unfragmented(), 158), Some(expected.to_vec()));
+}
+
+#[test]
+fn a_packet_that_may_be_fragmented_is_not_told_that_it_is_too_long() {
+    let from = Ipv4Addr::new(44, 0, 0, 1);
+    assert_eq!(fragmentation_needed(from, &UDP_TO_44_1_2_3, 158), None);
+    assert_eq!(fragmentation_needed(from, &unfragmented()[..19], 158), None);
+    assert_eq!(fragmentation_needed(from, &[], 158), None);
+}
+
+#[test]
+fn a_packet_from_what_is_not_one_host_gets_no_reply() {
+    let from = Ipv4Addr::new(44, 0, 0, 1);
+    for src in [[0, 0, 0, 0], [127, 0, 0, 1], [224, 0, 0, 9], [240, 0, 0, 1], [255; 4]] {
+        let mut packet = unfragmented();
+        packet[12..16].copy_from_slice(&src);
+        assert_eq!(host_unreachable(from, &packet), None, "{src:?}");
+        assert_eq!(fragmentation_needed(from, &packet, 158), None, "{src:?}");
+    }
 }
 
 #[test]
@@ -77,14 +114,23 @@ fn an_icmp_error_a_broadcast_or_a_later_fragment_gets_no_reply() {
     multicast[16..20].copy_from_slice(&[224, 0, 0, 9]);
     assert_eq!(host_unreachable(from, &multicast), None, "a multicast");
     assert_eq!(host_unreachable(from, &altered(7, 1)), None, "a later fragment");
+    for mut packet in [icmp_error, broadcast, multicast, altered(7, 1)] {
+        packet[6] = 0x40;
+        assert_eq!(fragmentation_needed(from, &packet, 158), None, "{packet:?}");
+    }
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    fn any_octets_get_a_well_formed_reply_or_none(bytes in proptest::collection::vec(any::<u8>(), 0..80)) {
-        if let Some(reply) = host_unreachable(Ipv4Addr::new(44, 0, 0, 1), &bytes) {
+    fn any_octets_get_a_well_formed_reply_or_none(
+        bytes in proptest::collection::vec(any::<u8>(), 0..80),
+        largest in any::<usize>(),
+    ) {
+        let from = Ipv4Addr::new(44, 0, 0, 1);
+        let replies = [host_unreachable(from, &bytes), fragmentation_needed(from, &bytes, largest)];
+        for reply in replies.into_iter().flatten() {
             let header = parse(&reply).unwrap();
             prop_assert_eq!(usize::from(header.length), reply.len());
             prop_assert_eq!(header.protocol, 1);
