@@ -56,7 +56,7 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/stationd /etc/urf/station.kdl
+ExecStart=/usr/local/libexec/urf/stationd /etc/urf/station.kdl
 User=urf
 SupplementaryGroups=audio dialout
 AmbientCapabilities=CAP_NET_BIND_SERVICE
@@ -70,7 +70,9 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-The other programs are installed beside stationd.  With `KillMode=mixed`
+The other programs are installed beside stationd, in a directory that
+is not in `PATH`, since `ssh`, `telnet` and `ftp` there are the
+station's servers.  With `KillMode=mixed`
 systemd sends SIGTERM to stationd alone, and stationd stops the programs
 it started in the reverse of the order it started them in
 ([supervision](../../design/supervision.md)).  If stationd dies, systemd

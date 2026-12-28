@@ -267,6 +267,71 @@ commands, and from Unix we have simple a simple notion of a
 REPL as a "shell" with a set of dynamically scoped "environment"
 variables.
 
+## Building and Installing
+
+The build needs Rust 1.95 or later, the Protocol Buffers compiler
+(`protoc`), `cmake`, `pkg-config` and a C compiler.  On Linux it
+also needs the ALSA development files, which are timberwolf's.
+The TLS library, ZeroMQ and SQLite are compiled in, so nothing
+else has to be installed for them.
+
+A station runs the programs of these packages:
+
+```sh
+cargo build --release \
+    -p stationd -p ubbnode -p packetd -p timberwolf \
+    -p userd -p messagesd -p chatd -p webd \
+    -p urf-telnet -p urf-ssh -p urf-sftp -p urf-rf-term \
+    -p urf-finger -p urf-smtp -p urf-pop3 -p urf-imap -p urf-nntp \
+    -p urf-ftp -p urf-relay -p rfmsgsfwd
+```
+
+A package named `urf-foo` builds the program `foo`, and `packetd`
+builds `axinetd`, `call` and `packetctl` as well as itself.  A
+plain `cargo build --release` builds these and everything else
+in the workspace.  `aprsd`, `ipgated`, `kissemud` and `lsockemud`
+are built the same way by a station that wants them.
+
+The programs go together in one directory:
+
+```sh
+sudo install -d /usr/local/libexec/urf
+( cd target/release && sudo install -m 755 \
+    stationd ubbnode packetd axinetd call packetctl timberwolf \
+    userd messagesd chatd webd \
+    telnet ssh sftp term finger smtp pop3 imap nntp ftp relay \
+    rfmsgsfwd \
+    /usr/local/libexec/urf/ )
+```
+
+stationd looks for each program it starts in the directory its
+own program is in, which is why they share one.  That directory
+holds programs named `ssh`, `telnet` and `ftp`, which are the
+station's servers, so it stays out of `PATH`.
+
+Nothing else has a fixed place.  stationd is given the path of
+the station's configuration file, and that file names the
+directory for the station's sockets, the directory for its
+state, and the configuration file of each program stationd
+starts.  `docs/stationd/stations/kz2x` is a complete station to
+start from: its five configuration files, what each holds, and
+a systemd unit that runs it as an unprivileged user, with its
+state in systemd's state directory and its sockets in systemd's
+runtime directory.
+`docs/stationd/config.md` describes the station's file.
+
+Each program checks its own file and says what it read:
+
+```sh
+stationd --check station.kdl
+packetd --check packetd.kdl
+axinetd --check axinetd.kdl
+timberwolf --check --config timberwolf.kdl
+```
+
+A new station has no sysop until `userd add-sysop CALL
+station.kdl` names one.
+
 ## Configuration
 
 Each component system is parameterized by a well-defined
