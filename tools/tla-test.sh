@@ -122,6 +122,27 @@ report=$(jq -nc -L tools '
         expected: {outcome: "violates", invariant: "P"},
         got: {outcome: "holds", invariant: null}}]}},
 
+    {name: "a model is read without its comments, trailing blanks and empty lines",
+     got: ["---- MODULE m ----",
+           "\\* What m is about.",
+           "",
+           "Said == \"a \\* b\"   \\* a mark inside a string is no comment",
+           "Next ==",
+           "    /\\ x = 1\t",
+           "    \\* and nothing else",
+           "===="] | lines | without_comments,
+     want: ["---- MODULE m ----",
+            "Said == \"a \\* b\"",
+            "Next ==",
+            "    /\\ x = 1",
+            "===="] | lines},
+
+    {name: "comments written again and wrapped differently leave the same text",
+     got: [(["\\* One line of comment.", "A == 1"] | lines | without_comments),
+           (["\\* One line of", "\\* comment, longer now.", "", "A == 1  \\* noted"]
+            | lines | without_comments)],
+     want: ["A == 1", "A == 1"]},
+
     {name: "an edited spec or config makes its result stale",
      got: check({"a.cfg": holds, "b.cfg": holds};
                 {"a.cfg": result("holds"), "b.cfg": result("holds")};
