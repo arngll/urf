@@ -895,6 +895,10 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         self.destinations.get(&destination)?.hop()
     }
 
+    pub fn ways(&self, destination: station::Id) -> impl Iterator<Item = Via<P>> + '_ {
+        self.destinations.get(&destination).into_iter().flat_map(Destination::neighbors)
+    }
+
     pub fn has_way_besides(&self, destination: station::Id, besides: Via<P>) -> bool {
         self.destinations.get(&destination).is_some_and(|d| {
             d.neighbors().any(|via| via != besides && d.hop_through(via).is_some())

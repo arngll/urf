@@ -2709,7 +2709,8 @@ LinBPQ's (BPQINP3.c), which is what the network runs.
   twenty of flags (`$N` INP capable, `$M` max RTT in 10 ms, `$H` max
   hops, `$I` IP).  It goes as a NET/ROM Information frame (opcode 0x05,
   circuit 0/0, TTL 2) to `L3RTT`, and the neighbor reflects it
-  unchanged with the TTL down by one.  The opcode 0x00 family is
+  with the TTL down by one.  `inp3::fitted` takes blanks off the end of
+  the text for a link that carries less (see "INP3", below).  The opcode 0x00 family is
   TheNet's, not this.
 - **`Probe`**: one neighbor's measurement, sans-IO with an injected
   clock.  A message goes at once and then every interval; one
@@ -2816,11 +2817,13 @@ hears it (urf-knn.68.497).
   acknowledgment with choke, on a circuit already made ends it the
   same way, as Linux and LinBPQ have it (ukza-831.96.58).
 - **Window.**  V(S), V(A), V(R) mod 256 under a `Window` of 1 to 127,
-  the smaller of what was proposed and ours.  `send` splits at
-  paclen with more-follows on every piece but the last, so an empty
-  message is one frame with no octets, sends what
-  the window and the far end's choke allow, and queues the rest; an
-  acknowledgment or a withdrawn choke sends more.  While our request
+  the smaller of what was proposed and ours.  `send` queues the message
+  whole, and a piece is cut from it only as the window and the far end's
+  choke let the piece go; an acknowledgment or a withdrawn choke lets more
+  go.  A piece is as long as the paclen that was in force when the message
+  was written, or as what the way there carries now if that is less
+  (`Circuit::fit`), with more-follows on every piece but the last, so an
+  empty message is one frame with no octets.  While our request
   is out, `send` queues all of it, to go on the connect
   acknowledgment, and a goodbye with pieces queued waits for them as
   it does once connected (ukza-831.54).  The session reads the pieces
@@ -3327,8 +3330,9 @@ XID exchange having agreed to it or its neighbor having the
 link's N1 (`ax25::segment::SegmentSession::largest_unit`), 32,636
 bytes at an N1 of 256; on one that does not, one frame, 253 bytes at
 an N1 of 256.  The link says which, and its N1, when it comes up
-(`neighbor::Links::largest_unit`); before then the port's N1 is taken,
-segmented only for a neighbor with `segment-unnegotiated`.
+(`neighbor::Links::unit_carried`); before then the port's N1 is taken,
+segmented only for a neighbor with `segment-unnegotiated`.  NET/ROM's
+circuits are held to the same figure, less NET/ROM's headers.
 When a call is
 accepted with a paclen longer than that, it reports that as its largest
 packet, so a longer write is refused as too long, and its paclen is
@@ -3921,9 +3925,11 @@ It is 178 octets for `FX25`, 1006 for `IL2P` and `IL2PC`, and 108 for
 `IEEE802154`.  `HDLC` and a wire have none.  A `max-frame-size` over the
 bound is refused, by `--check` and at start.  When it is unset, the port
 has 256 or the bound, whichever is smaller, and `--check` prints the size
-in force on the port's line.  The router does not cut NET/ROM's frames to
-the port they leave by, so a port whose size is below NET/ROM's largest
-frame does not carry it on a link that does not segment.
+in force on the port's line.  NET/ROM's longest frame is 256 octets, so a
+port that does NET/ROM and has a smaller size has a line of its own in what
+`--check` prints.  It gives the most data that a circuit of this station
+sends in a frame there on a link that does not segment, and says that a
+longer frame passed on for another node is dropped.
 
 `Framing::largest_sure_info` in `urf::packet::link` computes the bound.  It
 takes the two addresses, the control field and the PID from the longest
@@ -4289,6 +4295,48 @@ far end has acknowledged the last frame it was split into.  The router
 takes a circuit's session's writes only while the circuit has fewer than 8
 pieces waiting for its window.
 
+An information frame can be no longer than the link to the neighbor
+carries, and its data 20 bytes less than that, for the network and
+transport headers.  What a link carries is a fact about the link, which
+both network layers need, so one rule has it (`Links::unit_carried`, in
+the `Links` that the router and ROSE share): what the link reported when it
+came up, or before that the port's N1, segmented only for a neighbor with
+the `segment-unnegotiated` option.  Each layer takes off its own header.
+On a link that segments, the figure is far above NET/ROM's 256, and the
+paclen alone decides.
+
+A circuit differs from a ROSE call in that it has no link of its own.  Its
+frames go by whatever route is best when each is sent, and the route can
+change at any time.  A frame that has been sent cannot be cut again: the
+far end may have it already, with only the acknowledgment lost, and would
+then take the second half of it for new data.  If a circuit followed only
+the route in use, then on a change to a route that carries less, the frames
+still unacknowledged would be too long for it, and the link would drop
+each repeat until N2 ended the circuit.  The spare route would thus be
+useless just when it is needed.  So a circuit is held to the least that any
+of its node's routes carries, NET/ROM's and INP3's alike (`Router::fit`),
+or, when its caller named the first neighbor, to what the link to that
+neighbor carries.  The cost is small: with 158 octets of data in a frame of
+178, the headers take 11% of it, and 8% of a frame of 256.  The case that is
+left is a route that carries less and is learned after longer frames have
+gone.  If the circuit has to move to it before they are acknowledged, it
+ends as it would with no answer.
+
+The figure is taken anew each time the circuit may send, and what waits for
+the window is cut only then, so the data that waits follows the routes as
+they change.  Nothing has to be cut before the circuit is up, because
+nothing goes before the connect acknowledgment, and by then the link it
+came by has reported.  A link that is not up, on another route, counts at
+its port's N1.  The paclen that a session reads is the one in force.
+
+The size of a frame from another node is not ours to choose.  One passed on
+is segmented by a link that segments, and is otherwise dropped by the link,
+with a warning in the log and under the reason `link_cannot_cut` in the
+counter `packetd.frames.dropped`.  The node that sent it sends it again, and
+each repeat is dropped, logged and counted as the first was, because a
+forwarding node keeps nothing by which to know a repeat.  A datagram that a
+client sends is never split either, and is dropped in the same way.
+
 **NODES.**  Two seconds after start and every `broadcast-interval`
 after, the table is aged and `Table::nodes_for` goes out on every
 port that does NET/ROM, as UI frames from the node's
@@ -4296,8 +4344,11 @@ address to NODES under PID 0xCF.  A broadcast, NODES or RIF alike,
 is split at the smaller of what the port holds in one frame and the
 `netrom` `paclen`, since it is neither's to overrun: an operator who
 lowers a slow or noisy port's frame size means it for these most of
-all, a broadcast being the frame most likely to be lost there.  NODES
-heard on such a port teach the table at the port's quality, its own
+all, a broadcast being the frame most likely to be lost there.  A RIF goes
+down a link, so it is also held to what that link carries
+(`Links::unit_carried`), which is less than the port's size where the
+neighbor's mode has a smaller one or the neighbor announced a smaller N1.
+NODES heard on such a port teach the table at the port's quality, its own
 or the node's, normalized where the port says so.
 
 The whole table can take many frames, which is a lot of air time on a
@@ -4319,7 +4370,12 @@ static routes whose `inp3` is set.  Each has its interlink
 measured once its link is up: an RTT request (`inp3::RttMessage`, an
 Information frame on circuit 0/0 to L3RTT with TTL 2, the 236-byte
 text LinBPQ sends) every `rtt-interval`, and `rtt-retries` more,
-`rtt-timeout` apart, before the neighbor is lost.  A neighbor's
+`rtt-timeout` apart, before the neighbor is lost.  INP3 fills the text with
+blanks "to reach MTU" and has the receiver scan it only for flags, so on a
+link that carries less than 256 octets, ours has fewer blanks, and so has a
+neighbor's that is reflected.  What is before the blanks is always sent.
+Ours is up to 99 octets, 119 with the headers, so INP3 over IEEE 802.15.4,
+whose frame holds 108, may need a link that segments.  A neighbor's
 request makes it an INP3 neighbor at once (`Table::interlink`, as
 LinBPQ's INP3Node), at a provisional transport time of half what it
 reports measuring of us, or one tick, so that what it tells us before
@@ -7510,8 +7566,8 @@ On a NET/ROM circuit, the window is the one proposed, or with an `Answer`
 the most accepted.  T1 is the least the transport timeout is, whatever
 the round trip measured, and what the connect request tells the far end;
 backed off, it goes no higher than ten minutes or the T1 asked for,
-whichever is longer.  Paclen is never more than the node's own, which is
-what one frame carries.
+whichever is longer.  Paclen is never more than the node's own, nor than
+what the links toward the circuit's node carry in one frame.
 
 On a ROSE call, T1, T2, T3, the hold-back, the idle timeout and paclen
 replace the node's own, paclen as long as the largest packet but no longer than one
@@ -7546,8 +7602,10 @@ turn, by the thread that runs the circuit, and so follows the data
 written before it.  The answer is the value then in effect.  A window
 bounds what we have out and has the limit described above for the one
 asked for at setup; lowered below what is out, it waits for
-acknowledgments.  Paclen goes no higher than N1, or than the node's own, ROSE's than one DATA
-packet the neighbor's link carries, and T2 no higher than T1.  A
+acknowledgments.  Paclen goes no higher than N1; NET/ROM's no higher than
+the node's own or than one frame the links toward the circuit's node carry;
+ROSE's no higher than one DATA packet the neighbor's link carries.  T2 goes
+no higher than T1.  A
 protocol timer already running runs out as it was started, and the new
 value times the next.  The idle timeout is the exception: it runs from
 the change, or, on a ROSE call that is being reset, from the end of the

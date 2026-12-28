@@ -1318,6 +1318,7 @@ impl LinkThread {
                 port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 error = %e, len = written.data.len(), "a write the link cannot cut is dropped"
             );
+            crate::metrics::record_frame_dropped("link_cannot_cut");
             VecDeque::new()
         })
     }

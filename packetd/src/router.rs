@@ -403,7 +403,7 @@ fn value(circuit: &Circuit, name: OptionName) -> Option<Setting> {
         OptionName::Busy => Some(Setting::Busy(params.busy.unwrap_or(params.min_rto))),
         OptionName::Idle => Some(Setting::Idle(params.idle)),
         OptionName::Paclen => {
-            u32::try_from(params.paclen.get()).ok().and_then(Bounded::new).map(Setting::Paclen)
+            u32::try_from(circuit.paclen().get()).ok().and_then(Bounded::new).map(Setting::Paclen)
         }
         OptionName::Unspecified => None,
     }
@@ -720,6 +720,7 @@ impl served::Thread for Router {
 
 impl Router {
     fn tune(&mut self, id: CircuitId, tuning: session::Tuning<Setting>) {
+        self.fit(id);
         if let (Some(circuit), session::Ask::Set(setting)) = (self.circuits.get(id), &tuning.ask) {
             let (now, mut params) = (self.now, circuit.params().clone());
             match setting {
@@ -910,7 +911,12 @@ impl Router {
         let Some(back) = frame.forwarded() else {
             return;
         };
-        self.send_via(via, Bytes::from(back.encode()));
+        let len = self.fitted_rtt(via, back.info()).len();
+        self.send_via(via, Bytes::from(back.with_info_cut_to(len).encode()));
+    }
+
+    fn fitted_rtt<'a>(&self, via: Via<port::Num>, text: &'a [u8]) -> &'a [u8] {
+        self.info_carried(via).map_or(text, |longest| inp3::fitted(text, longest))
     }
 
     /// Our RTT message to a neighbor: an Information frame to L3RTT.
@@ -918,7 +924,7 @@ impl Router {
         let frame = Frame::new(
             NetworkHeader::new(self.node.into(), inp3::l3rtt().into(), inp3::RTT_TTL),
             &TransportHeader::new(0, 0, 0, 0, Opcode::Information),
-            &message.encode(),
+            self.fitted_rtt(via, &message.encode()),
         );
         self.queue_via(via, Bytes::from(frame.encode()));
     }
@@ -1043,6 +1049,7 @@ impl Router {
         if transport.opcode() == Opcode::Datagram {
             return self.datagram(origin, dialled, &transport, info);
         }
+        self.fit(CircuitId::new(transport.circuit_index(), transport.circuit_id()));
         let demuxed =
             self.circuits.on_frame(self.now, origin, dialled, &transport, info, &self.params);
         self.demuxed(via, origin, dialled, demuxed);
@@ -1388,6 +1395,7 @@ impl Router {
 
     /// Do something with a circuit, and what it produces.
     fn drive(&mut self, id: CircuitId, act: impl FnOnce(&mut Circuit) -> Effects) {
+        self.fit(id);
         let Some(circuit) = self.circuits.get(id) else {
             return;
         };
@@ -1395,6 +1403,24 @@ impl Router {
         if let Some(effects) = self.circuits.drive(id, act) {
             self.apply(id, local, remote, effects);
         }
+    }
+
+    fn fit(&mut self, id: CircuitId) {
+        let Some(node) = self.circuits.get(id).map(Circuit::remote_node) else {
+            return;
+        };
+        let least = match self.first_hops.get(&id) {
+            Some(&via) => self.info_carried(via),
+            None => self.table.ways(node).filter_map(|via| self.info_carried(via)).min(),
+        };
+        if let Some(info) = least {
+            self.circuits.fit(id, NonZeroUsize::new(info).unwrap_or(NonZeroUsize::MIN));
+        }
+    }
+
+    fn info_carried(&self, via: Via<port::Num>) -> Option<usize> {
+        let unit = self.links.unit_carried(via, &self.switch)?;
+        Some(unit.saturating_sub(Frame::HEADERS_LEN))
     }
 
     /// What a circuit produced: frames to its node, timers, and word
@@ -1792,7 +1818,9 @@ impl Linked<Inp3Link> for Router {
         if !self.answered() || self.quiescing.is_asked() {
             return;
         }
-        let (scope, paclen) = (self.scope(via.port), self.broadcast_paclen(via.port));
+        let port_holds = self.broadcast_paclen(via.port);
+        let carried = self.links.unit_carried(via, &self.switch).unwrap_or(port_holds);
+        let (scope, paclen) = (self.scope(via.port), port_holds.min(carried));
         if let Some(rif) = self.table.next_rif(via, due, scope, paclen) {
             debug!(neighbor = %via.id, ?due, rips = rif.rips.len(), "RIF sent");
             turn.send(Bytes::from(rif.encode()));

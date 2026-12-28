@@ -16,6 +16,7 @@ use bytes::Bytes;
 use protocol::ax25::segment::SegmentSession;
 use protocol::netrom::routing::Via;
 use tracing::{info, warn};
+use urf::ax25;
 use urf::station;
 use urf_protocol::ax25::Pid;
 
@@ -398,8 +399,23 @@ impl<T: Default> Links<T> {
         self.links.get(&via).is_some_and(|link| link.up)
     }
 
-    pub(crate) fn largest_unit(&self, via: Via<port::Num>) -> Option<usize> {
-        self.links.get(&via).and_then(Link::largest_unit)
+    pub(crate) fn unit_carried(
+        &self,
+        via: Via<port::Num>,
+        switch: &switch::Handle,
+    ) -> Option<usize> {
+        let mac = switch.mac(via.port)?;
+        let reported = self.links.get(&via).and_then(Link::largest_unit);
+        Some(reported.unwrap_or_else(|| {
+            let path = mac.path_to(via.id);
+            let mode = mac.mode_to(Some(path.first().copied().unwrap_or(via.id)), None);
+            let n1 = mac.params_in(mode, path.len()).max_info_len();
+            if mac.neighbor_has(via.id, ax25::wire::Workaround::SegmentUnnegotiated) {
+                SegmentSession::largest_unit(n1)
+            } else {
+                usize::from(n1)
+            }
+        }))
     }
 
     /// How much waits for the link to `via`.

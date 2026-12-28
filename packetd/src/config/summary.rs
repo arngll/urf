@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-use super::{Config, Medium, NodeConfig, PortConfig};
+use urf::netrom::codec::frame::Frame;
+use urf::netrom::wire::DATAGRAM_MOST;
+
+use super::{Config, Medium, NetromConfig, NodeConfig, PortConfig};
+
+const NETROM_LONGEST: usize = Frame::HEADERS_LEN + DATAGRAM_MOST;
 
 impl Config {
     pub(crate) fn summary(&self) -> Vec<String> {
@@ -16,9 +21,10 @@ impl Config {
         out.extend(self.modems.values().map(|m| format!("modem {}: {}", m.name, m.address)));
         let mut ports: Vec<&PortConfig> = self.ports.values().collect();
         ports.sort_by_key(|p| p.number);
-        out.extend(ports.into_iter().map(port));
-        if self.netrom.is_some() {
+        out.extend(ports.iter().copied().map(port));
+        if let Some(netrom) = &self.netrom {
             out.push("netrom".to_owned());
+            out.extend(ports.iter().filter_map(|port| short_of_netrom(port, netrom)));
         }
         if self.rose.is_some() {
             out.push("rose".to_owned());
@@ -51,4 +57,16 @@ fn port(port: &PortConfig) -> String {
         "port {} {}: modem {} channel {}, {medium}, max-frame-size {}",
         port.number, port.name, port.modem, port.channel, port.ax25.link.max_info_len
     )
+}
+
+fn short_of_netrom(port: &PortConfig, netrom: &NetromConfig) -> Option<String> {
+    let size = usize::from(port.ax25.link.max_info_len.get());
+    port.netrom.as_ref().filter(|_| size < NETROM_LONGEST)?;
+    let data = size.saturating_sub(Frame::HEADERS_LEN).max(1).min(netrom.paclen.get().into());
+    Some(format!(
+        "netrom on port {} {}: on a link that does not segment, a circuit sends at most {data} \
+         octets of data in a frame, and a frame passed on for another node is dropped if it is \
+         longer than {size}",
+        port.number, port.name
+    ))
 }

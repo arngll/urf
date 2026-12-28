@@ -35,7 +35,6 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use jiff::Timestamp;
-use protocol::ax25::segment::SegmentSession;
 use protocol::netrom::routing::Via;
 use protocol::rose::access;
 use protocol::rose::annex_c::{
@@ -51,7 +50,6 @@ use protocol::rose::state::{
 };
 use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
-use urf::ax25;
 use urf::packet::wire::{ResetRefused, Settings};
 use urf::rose::codec::facility::{self, Facilities, Failed, Party};
 use urf::rose::codec::packet::{Cause, DATA_HEADER, Error, Lci, Packet, PacketBody, Refused};
@@ -1844,19 +1842,9 @@ impl Rose {
     }
 
     fn paclen_link_carries(&self, via: Via<port::Num>) -> NonZeroUsize {
-        let Some(mac) = self.switch.mac(via.port) else {
+        let Some(unit) = self.links.unit_carried(via, &self.switch) else {
             return LONGEST_PACLEN;
         };
-        let path = mac.path_to(via.id);
-        let mode = mac.mode_to(Some(path.first().copied().unwrap_or(via.id)), None);
-        let n1 = mac.params_in(mode, path.len()).max_info_len();
-        let unit = self.links.largest_unit(via).unwrap_or_else(|| {
-            if mac.neighbor_has(via.id, ax25::wire::Workaround::SegmentUnnegotiated) {
-                SegmentSession::largest_unit(n1)
-            } else {
-                usize::from(n1)
-            }
-        });
         let data = unit.saturating_sub(DATA_HEADER);
         NonZeroUsize::new(data).map_or(NonZeroUsize::MIN, |data| data.min(LONGEST_PACLEN))
     }

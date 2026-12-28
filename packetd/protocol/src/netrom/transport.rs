@@ -49,7 +49,7 @@ use std::num::{NonZeroU8, NonZeroUsize};
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
-use bytes::Bytes;
+use bytes::{Buf, Bytes};
 
 use crate::ax25::timer::JacobsonKarels;
 use crate::seq::{Mod256, ReceiveWindow, Unacknowledged};
@@ -327,6 +327,27 @@ struct Held {
     data: Bytes,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Waiting {
+    paclen: NonZeroUsize,
+    data: Bytes,
+}
+
+impl Waiting {
+    fn piece_len(&self, carried: NonZeroUsize) -> usize {
+        self.paclen.min(carried).get()
+    }
+
+    fn pieces(&self, carried: NonZeroUsize) -> usize {
+        self.data.len().div_ceil(self.piece_len(carried)).max(1)
+    }
+
+    fn next_piece(&self, carried: NonZeroUsize) -> Held {
+        let len = self.piece_len(carried).min(self.data.len());
+        Held { more_follows: len < self.data.len(), data: self.data.slice(..len) }
+    }
+}
+
 /// One end of a NET/ROM circuit.
 ///
 /// Five of the booleans are the model's variables (goodbye,
@@ -350,8 +371,9 @@ pub struct Circuit {
     // Sending.
     /// What is out: V(A) to V(S) and the frames between them.
     unacked: Unacknowledged<Mod256, Held>,
-    /// Pieces the window has not taken yet.
-    outbox: VecDeque<(bool, Bytes)>,
+    /// What the window has not taken yet.
+    outbox: VecDeque<Waiting>,
+    carried: NonZeroUsize,
     /// Set when the session has said it is done.  Nothing it writes
     /// after is taken, and the disconnect request waits until the far
     /// end has taken everything it wrote, since the far end would never
@@ -421,6 +443,7 @@ impl Circuit {
             unacked: sending(params.window),
             params,
             outbox: VecDeque::new(),
+            carried: NonZeroUsize::MAX,
             goodbye: false,
             ends_as: Closed::Local,
             peer_choked: false,
@@ -558,7 +581,7 @@ impl Circuit {
 
     /// Pieces waiting for the window.
     pub fn queued(&self) -> usize {
-        self.outbox.len()
+        self.outbox.iter().map(|waiting| waiting.pieces(self.carried)).sum()
     }
 
     /// Frames sent and not acknowledged.
@@ -567,7 +590,7 @@ impl Circuit {
     }
 
     pub fn unsent(&self) -> usize {
-        self.outbox.iter().filter(|(more_follows, _)| !more_follows).count()
+        self.outbox.len()
     }
 
     pub fn sequence(&self) -> SequenceNumbers {
@@ -588,6 +611,14 @@ impl Circuit {
 
     pub fn params(&self) -> &Params {
         &self.params
+    }
+
+    pub fn paclen(&self) -> NonZeroUsize {
+        self.params.paclen.min(self.carried)
+    }
+
+    pub fn fit(&mut self, carried: NonZeroUsize) {
+        self.carried = carried;
     }
 
     pub fn at_once(&self) -> NonZeroU8 {
@@ -665,7 +696,7 @@ impl Circuit {
         if !self.takes_data() {
             return effects;
         }
-        self.enqueue(data);
+        self.outbox.push_back(Waiting { paclen: self.params.paclen, data });
         let State::Connected { remote } = self.state else {
             return effects;
         };
@@ -679,17 +710,6 @@ impl Circuit {
     /// was the last thing it had to say.
     fn takes_data(&self) -> bool {
         !self.goodbye && matches!(self.state, State::Connected { .. } | State::AwaitingAck { .. })
-    }
-
-    /// Queue `data`, split at paclen.
-    fn enqueue(&mut self, data: Bytes) {
-        let paclen = self.params.paclen.get();
-        let mut rest = data;
-        while rest.len() > paclen {
-            let piece = rest.split_to(paclen);
-            self.outbox.push_back((true, piece));
-        }
-        self.outbox.push_back((false, rest));
     }
 
     /// Whether the consumer has room: no room is our choke, told to
@@ -970,20 +990,19 @@ impl Circuit {
     fn pump(&mut self, now: Instant, effects: &mut Effects, remote: CircuitId) {
         let was_idle = self.unacked.is_empty();
         while !self.peer_choked
-            && let Some((more_follows, data)) = self.outbox.pop_front()
+            && let Some(first) = self.outbox.front_mut()
+            && let piece = first.next_piece(self.carried)
+            && let Ok(seq) = self.unacked.send(piece.clone())
         {
-            let held = Held { more_follows, data };
-            let seq = match self.unacked.send(held.clone()) {
-                Ok(seq) => seq,
-                Err(held) => {
-                    self.outbox.push_front((held.more_follows, held.data));
-                    break;
-                }
-            };
+            if piece.more_follows {
+                first.data.advance(piece.data.len());
+            } else {
+                self.outbox.pop_front();
+            }
             if self.measuring.is_none() {
                 self.measuring = Some((seq, now));
             }
-            self.send_information(effects, remote, seq, &held);
+            self.send_information(effects, remote, seq, &piece);
         }
         self.time_sending(effects, was_idle);
         // The last acknowledgment the session's goodbye was waiting on.
@@ -1489,6 +1508,12 @@ impl Circuits {
             self.circuits.remove(&local);
         }
         Some(effects)
+    }
+
+    pub fn fit(&mut self, local: CircuitId, carried: NonZeroUsize) {
+        if let Some(circuit) = self.circuits.get_mut(&local) {
+            circuit.fit(carried);
+        }
     }
 
     pub fn forget(&mut self, local: CircuitId) {

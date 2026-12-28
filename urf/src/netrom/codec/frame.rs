@@ -24,6 +24,8 @@ pub struct Frame {
 const TRANSPORT_HEADER_LEN: usize = 5;
 
 impl Frame {
+    pub const HEADERS_LEN: usize = NetworkHeader::LEN + TRANSPORT_HEADER_LEN;
+
     pub fn new(network: NetworkHeader, transport: &TransportHeader, info: &[u8]) -> Self {
         let mut payload = Vec::with_capacity(TRANSPORT_HEADER_LEN + info.len());
         payload.extend_from_slice(&transport.encode());
@@ -47,9 +49,15 @@ impl Frame {
         &self.payload[TRANSPORT_HEADER_LEN..]
     }
 
+    #[must_use]
+    pub fn with_info_cut_to(mut self, len: usize) -> Self {
+        self.payload.truncate(TRANSPORT_HEADER_LEN + len);
+        self
+    }
+
     /// Encode the frame as the information field of an I-frame.
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(15 + self.payload.len());
+        let mut out = Vec::with_capacity(NetworkHeader::LEN + self.payload.len());
         out.extend_from_slice(&self.network.encode());
         out.extend_from_slice(&self.payload);
         out

@@ -102,6 +102,8 @@ pub struct NetworkHeader {
 }
 
 impl NetworkHeader {
+    pub const LEN: usize = 15;
+
     /// A header from `origin` to `destination` with `ttl` hops to live.
     pub fn new(origin: NodeAddress, destination: NodeAddress, ttl: u8) -> Self {
         Self { origin, destination, ttl }
@@ -138,8 +140,8 @@ impl NetworkHeader {
     }
 
     /// Encode to 15 bytes.
-    pub fn encode(&self) -> [u8; 15] {
-        let mut out = [0u8; 15];
+    pub fn encode(&self) -> [u8; Self::LEN] {
+        let mut out = [0u8; Self::LEN];
         out[0..7].copy_from_slice(&self.origin.encode());
         out[7..14].copy_from_slice(&WireId::new(self.destination.id, false).encode(true));
         out[14] = self.ttl;
