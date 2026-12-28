@@ -6298,15 +6298,87 @@ fn a_network_layer_that_aborts_the_link_it_alone_uses_has_disc_sent_at_once() {
     assert_eq!(reader.try_recv(), Ok(Some(Received::Closed(Closed::Local))));
 }
 
+fn sabm() -> ControlField {
+    ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) }
+}
+
+fn gives_up(link: &mut Layer3, owner: Owner) {
+    assert!(link.lt.step(Woke::Aborted(Writer::Layer3(owner)), Instant::now()));
+}
+
 #[test]
-fn a_network_layer_that_aborts_a_link_text_uses_leaves_it_up() {
-    let (mut lt, _frame_tx, port_rx, mut text, router) = shared_link();
-    let (mut reader, writer) = router.split();
+fn a_network_layer_that_gives_up_a_link_others_use_has_it_start_over() {
+    let [taken, typed, nodes, plp] =
+        [&b"taken"[..], b"typed", b"nodes", b"plp"].map(Bytes::from_static);
+    for (giver, again) in
+        [(Owner::Netrom, (Pid::X25Plp, plp.clone())), (Owner::Rose, (Pid::NetRom, nodes.clone()))]
+    {
+        let mut link = Layer3::beside_text();
+        link.writes(Owner::Netrom, &taken);
+        link.hears(&peer_says(SupervisoryKind::Rr, 1));
+        link.types(&typed);
+        link.writes(Owner::Netrom, &nodes);
+        link.writes(Owner::Rose, &plp);
+        link.hears(&peer_says(SupervisoryKind::Rnr, 1));
+        let _ = controls(&link.port_rx);
+
+        gives_up(&mut link, giver);
+        assert_eq!(controls(&link.port_rx), [sabm()]);
+        let (gone, stays) = match giver {
+            Owner::Netrom => (&mut link.netrom, &mut link.rose),
+            Owner::Rose => (&mut link.rose, &mut link.netrom),
+        };
+        assert_eq!(rest(gone), [Received::Closed(Closed::Local)]);
+        assert_eq!(told_but_progress(stays), []);
+
+        link.hears_response(Unnumbered::Ua);
+        assert_eq!(link.sent(), [again]);
+        assert_eq!(told_but_progress(&mut link.text), [Received::Reset(Reset::FrameReject)]);
+        assert!(link.lt.is_up());
+    }
+}
+
+#[test]
+fn a_network_layer_that_gives_up_a_link_whose_peer_has_taken_nothing_has_it_let_go_and_called_again()
+ {
+    let mut link = Layer3::beside_text();
+    link.hears(&peer_says(SupervisoryKind::Rnr, 0));
+    gives_up(&mut link, Owner::Netrom);
+    assert_eq!(controls(&link.port_rx), [disc()]);
+    link.hears_response(Unnumbered::Ua);
+    assert_eq!(controls(&link.port_rx), [sabm()]);
+    link.hears_response(Unnumbered::Ua);
+    assert_eq!(told_but_progress(&mut link.text), [Received::Reset(Reset::FrameReject)]);
+    assert_eq!(rest(&mut link.netrom), [Received::Closed(Closed::Local)]);
+    assert!(link.lt.is_up());
+}
+
+#[test]
+fn a_link_given_up_while_a_circuit_waits_for_its_last_write_starts_over_and_ends_with_the_circuit()
+{
+    let (mut lt, frame_tx, port_rx, [mut text, mut circuit]) = beside_a_pid_circuit();
+    let (attachment, router) = session::attach();
+    lt.serve(switch::Served::Router(attachment));
+    text.send(Pid::NoLayer3, Bytes::from_static(b"taken")).unwrap();
+    text.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
+    assert_eq!(rest(&mut text), [Received::Closed(Closed::Local)]);
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"bye")).unwrap();
+    circuit.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    let _ = controls(&port_rx);
+
+    let (_reader, writer) = router.split();
     writer.abort(None);
-    step_now(&mut lt);
-    assert_eq!(reader.try_recv(), Ok(Some(Received::Closed(Closed::Local))));
-    assert_eq!(rest(&mut text), vec![]);
-    assert_not_released(&lt, &port_rx);
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), [sabm()]);
+    answers(&mut lt, &frame_tx, Unnumbered::Ua);
+    assert_eq!(i_frames_of(&port_rx), [(ip().into(), Bytes::from_static(b"bye"))]);
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
+    assert_eq!(controls(&port_rx), [disc()]);
+    answers(&mut lt, &frame_tx, Unnumbered::Ua);
+    assert_eq!(told_but_progress(&mut circuit), [Received::Closed(Closed::Local)]);
 }
 
 #[test]
