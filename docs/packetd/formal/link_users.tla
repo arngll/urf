@@ -11,6 +11,10 @@
 \* A user has one place on the link: that of the text circuit, that of a
 \* circuit under a PID, or that of a network layer.  One user after another
 \* may have the same place.  The link stays up while any place is taken.
+\* One that a neighbor placed and that was accepted for a network layer
+\* (ForLayers) also stays up until a network layer has joined it, though a
+\* text circuit comes and goes before that.  Who placed the link makes no
+\* other difference.
 \*
 \* A user's writes are counted, not told apart.  They wait in the link's
 \* queue (waiting), go on the air (air), and are done once the peer has
@@ -37,14 +41,16 @@
 \*   Empty    nothing waits in the queue for a user that has gone.
 \*   Apart    a text circuit does not join a link that a network layer uses.
 \*   Leaves   a user that asks to leave is closed in the end, whoever stays.
-\*   Ends     a link that nobody is left on comes down in the end.
+\*   Ends     a link that has had the user it is for, and that nobody is
+\*            left on, comes down in the end.
 \*   Renewed  no link stays as it was once a network layer has given it up.
 \*
 \* The code goes by itself, and not by AX.25, in all but the last: the
 \* standard has one user on a link.
 \*
 \* Left out: the order of the writes in the queue; what the peer sends, and
-\* how each kind of user is given it; and the options.  An acknowledgment
+\* how each kind of user is given it; the options; and a link whose user
+\* never comes, which kill-timeout ends.  An acknowledgment
 \* that never comes ends the whole link (LinkFails).
 \*
 \* Each constant named for a rule is TRUE where the rule is kept, and a
@@ -73,14 +79,15 @@ CONSTANTS
     DropsQueued,
     TellsAll,
     ClosesAll,
-    RenewsShared
+    RenewsShared,
+    ForLayers       \* the link was accepted for a network layer
 
 Places == {Text} \cup Pids \cup Layers
 
 ASSUME /\ {MaxWrite, MaxJoins} \subseteq Nat \ {0}
        /\ MaxRestarts \in Nat
        /\ {NamesUser, DropsQueued, TellsAll, ClosesAll,
-           RenewsShared} \subseteq BOOLEAN
+           RenewsShared, ForLayers} \subseteq BOOLEAN
 
 VARIABLES
     user,       \* "none", "on", or "leaving" once it has asked to leave
@@ -130,7 +137,7 @@ Init ==
     /\ failed = FALSE
 
 Users == {p \in Places : user[p] # "none"}
-Used == \E p \in Places : joins[p] > 0
+Used == \E p \in IF ForLayers THEN Layers ELSE Places : joins[p] > 0
 
 ----
 \* The users.
@@ -184,14 +191,15 @@ Goes(p) ==
 \* The user goes, and the link stays.
 Close(p) == Goes(p) /\ UNCHANGED <<link, failed>>
 
-\* All that the user wrote is acknowledged, and others stay.  The last to
-\* leave is closed with the link.
+\* All that the user wrote is acknowledged, and others stay, or the link
+\* still waits for the user it is for.  The last to leave is closed with the
+\* link.
 ClosesAlone(p) ==
     /\ link = "up"
     /\ user[p] = "leaving"
     /\ waiting[p] = 0
     /\ air[p] = 0
-    /\ Users # {p}
+    /\ Users # {p} \/ ~Used
     /\ p \in Layers => ClosesAll
     /\ Close(p)
 

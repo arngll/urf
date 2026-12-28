@@ -153,7 +153,7 @@ pub(crate) struct LinkThread {
     timing: Timing,
     users: BTreeMap<Writer, User>,
     joined: u64,
-    when_vacant: WhenVacant,
+    awaits_its_user: bool,
     let_go: bool,
     queued: Queued,
     /// Reassembly of PID 0x08 segments from the peer, and the
@@ -221,13 +221,6 @@ struct Held {
     batch: Batch,
     offered: bool,
     pieces: VecDeque<(Pid, Bytes)>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WhenVacant {
-    StaysForLayer3,
-    AwaitsFirstUser,
-    Disconnects,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -459,10 +452,6 @@ impl LinkThread {
     pub(crate) fn build(born: switch::Born, switch: switch::Handle, now: Instant) -> Self {
         let channel = switch.busy(born.key.port, now);
         let switch::Origin { route, opened } = born.origin;
-        let when_vacant = match opened {
-            Opened::Inbound(Admitted::NetworkLayer) => WhenVacant::StaysForLayer3,
-            _ => WhenVacant::AwaitsFirstUser,
-        };
         let mut lt = Self {
             registered: Some(*born.registered),
             key: born.key,
@@ -486,7 +475,7 @@ impl LinkThread {
             },
             users: BTreeMap::new(),
             joined: 0,
-            when_vacant,
+            awaits_its_user: true,
             let_go: false,
             queued: Queued::default(),
             segments: SegmentSession::new(),
@@ -521,6 +510,10 @@ impl LinkThread {
         self.opened == Opened::Inbound(Admitted::Peer)
     }
 
+    fn admitted_for_layer3(&self) -> bool {
+        self.opened == Opened::Inbound(Admitted::NetworkLayer)
+    }
+
     fn placed_by_us(&self) -> bool {
         self.opened == Opened::Outbound
     }
@@ -544,12 +537,11 @@ impl LinkThread {
     }
 
     fn in_use(&self) -> bool {
-        self.when_vacant == WhenVacant::StaysForLayer3
-            || self.users.values().any(|user| !user.leaving)
+        self.users.values().any(|user| !user.leaving)
     }
 
     fn has_been_used(&self) -> bool {
-        self.when_vacant != WhenVacant::AwaitsFirstUser || !self.users.is_empty()
+        !self.awaits_its_user
     }
 
     fn unused(&self) -> bool {
@@ -567,6 +559,9 @@ impl LinkThread {
     }
 
     fn join(&mut self, by: Writer, end: session::Attachment, paclen: Option<NonZeroU16>) {
+        if !by.is_client() || !self.admitted_for_layer3() {
+            self.awaits_its_user = false;
+        }
         if let Some(user) = self.users.get_mut(&by) {
             user.returns_by(end);
         } else {
@@ -902,16 +897,9 @@ impl LinkThread {
         }
     }
 
-    fn set_leaving(&mut self, by: Writer) {
+    fn goes(&mut self, by: Writer) {
         if let Some(user) = self.users.get_mut(&by) {
             user.leaving = true;
-        }
-    }
-
-    fn goes(&mut self, by: Writer) {
-        self.set_leaving(by);
-        if !by.is_client() {
-            self.when_vacant = WhenVacant::Disconnects;
         }
     }
 
@@ -1122,7 +1110,7 @@ impl LinkThread {
                     port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     ?by, "asked to disconnect"
                 );
-                self.set_leaving(by);
+                self.goes(by);
             }
         }
     }
@@ -1405,9 +1393,7 @@ impl LinkThread {
         if self.quiescing != Quiescing::No {
             return true;
         }
-        self.has_been_used()
-            && self.when_vacant != WhenVacant::StaysForLayer3
-            && self.users.values().all(User::asked_to_leave)
+        self.has_been_used() && self.users.values().all(User::asked_to_leave)
     }
 
     fn disconnect_if_sent(&mut self) {
@@ -1444,7 +1430,7 @@ impl LinkThread {
 
     fn takes_the_link_down(&self, by: Writer) -> bool {
         !matches!(self.link, Link::Disconnected(_) | Link::Settling(_))
-            && self.when_vacant != WhenVacant::StaysForLayer3
+            && self.has_been_used()
             && self.users.keys().all(|&other| other == by)
     }
 
@@ -1510,9 +1496,6 @@ impl LinkThread {
     }
 
     fn drop_user(&mut self, by: Writer, why: session::Closed) {
-        if self.when_vacant == WhenVacant::AwaitsFirstUser {
-            self.when_vacant = WhenVacant::Disconnects;
-        }
         self.give_figures();
         let why = self.ended_here(why);
         if by == Writer::Text {
@@ -2112,7 +2095,7 @@ impl LinkThread {
     }
 
     fn layer3_uses(&self) -> bool {
-        self.when_vacant == WhenVacant::StaysForLayer3 || self.an_owner_uses()
+        self.awaits_its_user && self.admitted_for_layer3() || self.an_owner_uses()
     }
 
     fn an_owner_uses(&self) -> bool {
@@ -2556,6 +2539,7 @@ impl LinkThread {
         self.figures = session::Figures::default();
         self.cut_short();
         let users = std::mem::take(&mut self.users);
+        self.awaits_its_user = true;
         self.leave_if_finished();
         for user in users.into_values() {
             user.close(why);

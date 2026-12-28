@@ -147,6 +147,7 @@
   "link_users.cfg": {"spec":"link_users","expect":"holds"},
   "link_users_credited.cfg": {"spec":"link_users","expect":"violates","invariant":"Counts","issue":"urf-knn.68.526"},
   "link_users_given_up.cfg": {"spec":"link_users","expect":"violates","invariant":"Renewed","issue":"urf-knn.68.535"},
+  "link_users_for_layer3.cfg": {"spec":"link_users","expect":"holds","issue":"urf-knn.68.539"},
   "link_users_layer3.cfg": {"spec":"link_users","expect":"holds"},
   "link_users_left_behind.cfg": {"spec":"link_users","expect":"violates","invariant":"Empty"},
   "link_users_three.cfg": {"spec":"link_users","expect":"holds"},

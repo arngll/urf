@@ -7226,8 +7226,8 @@ disconnects while layer 3 still uses its link closes once its data is
 acknowledged, and no DISC is sent; one that is aborted, or whose client
 goes, leaves the link up as well.  Layer 3 uses a link while a NET/ROM
 or ROSE circuit's traffic rides it, or while routing keeps it up, as it
-does a link accepted under DP1 and one to a neighbor that a static route
-names.  packetd sends DISC when neither a text circuit, nor layer 3, nor the circuit
+does a link accepted under DP1 until its first frame has come, and one to
+a neighbor that a static route names.  packetd sends DISC when neither a text circuit, nor layer 3, nor the circuit
 of an endpoint that lists a PID uses the link.  A circuit under a
 listed PID that disconnects while anything else uses its link closes
 once its data is acknowledged, as a text circuit does, and sends no
@@ -7270,18 +7270,19 @@ taken is dropped, so it does not go out after the circuit has closed or
 hold up a later circuit under the same PID (urf-knn.68.433).  A circuit
 that starts later has the whole of `kill-timeout` from its start.  So the
 link to a neighbor that a ROSE route or a static NET/ROM route names
-stays up however quiet it is.  A link that this node placed to any other
-NET/ROM neighbor is disconnected as soon as the router has finished with
-it, if no client has a circuit on it.  One that the neighbor placed stays
-up until `kill-timeout` ends it.
+stays up however quiet it is.  A link to any other NET/ROM neighbor is
+disconnected as soon as the router has finished with it, if nobody else has
+a place on it.  It does not matter which end placed the link.  AX.25 lets
+either station disconnect one (6.3.4), and it is layer 3 that asks for that.
+A link accepted for a network layer that has not used it yet waits for the
+first frame, though a text circuit comes and goes meanwhile, and
+`kill-timeout` ends it if none comes (urf-knn.68.539).
 
-A network layer that has finished with a link tells the link so and
-keeps its end of it, since the link may stay up for a text circuit or
-for the other network layer, and what ROSE knows of the neighbor's
-restart holds for as long as the link is up and the network layer has
-nothing to send.  A NET/ROM or ROSE frame from the neighbor puts the link
-in use again, and brings the network layer a new end of it.  When the
-network layer itself next has something for the neighbor, it does not
+A network layer that has finished with a link tells the link so.  It is
+closed once the neighbor has acknowledged what it wrote, or, if nobody else
+is on the link, when the link has ended.  A NET/ROM or ROSE frame from the
+neighbor puts the link in use again, and brings the network layer a new end
+of it.  When the network layer itself next has something for the neighbor, it does not
 write to the end it has finished with, since the DISC may already be out.
 It asks for the link as it would ask for one to a neighbor it has none
 to, and keeps what it has to send until it is told that the link is up.
@@ -7851,11 +7852,12 @@ in one function for all of them:
 - **It leaves.**  A user that asks to leave, or drops its end, writes
   nothing more.  Once all it wrote is acknowledged it is closed, if others
   stay, and otherwise the link is disconnected and it is closed with the
-  link.  If the peer takes nothing of its writes for N2 polls it is given up
-  as a timeout.  A client that aborts its circuit is closed at once.  That
-  says nothing of the link, so others on it notice nothing, and with nobody
-  left the link is disconnected.  Whatever closes a user, what it had
-  waiting leaves the queue with it.  Segments that were arriving for a
+  link.  This holds for a link that a neighbor placed as well, once a network
+  layer has used it.  If the peer takes nothing of its writes for N2 polls it
+  is given up as a timeout.  A client that aborts its circuit is closed at
+  once.  That says nothing of the link, so others on it notice nothing, and
+  with nobody left the link is disconnected.  Whatever closes a user, what it
+  had waiting leaves the queue with it.  Segments that were arriving for a
   circuit under a PID go on being put together after it has been told of
   them, because the rest of them would otherwise be taken for a loss of the
   text circuit's.
@@ -7918,8 +7920,8 @@ last value set holds for everyone.
 every write is counted once and for its own user, that whoever loses
 something is told, that no link stays as it was once a network layer has
 given it up, that nothing waits for a user that has gone, that a user
-that asks to leave is closed whoever stays, and that a link nobody is left
-on comes down.
+that asks to leave is closed whoever stays, and that a link that has had
+the user it is for, and that nobody is left on, comes down.
 
 ### PID Multiplexing and Head-of-Line Blocking
 
