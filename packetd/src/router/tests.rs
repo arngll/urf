@@ -930,15 +930,20 @@ fn the_inp3_neighbors_are_told_at_once_of_a_destination_that_packetd_drops() {
     let gone = |node| vec![Rif { rips: vec![rip(node, 31, 60_000)] }];
     let (reply, _replied) = tokio::sync::oneshot::channel();
     let forget = RouteCommand::Forget { node: id("W1AW"), reply };
-    router.on_command(Command::Route(forget));
+    assert!(router.step(Picked::Command(Command::Route(forget)), router.now));
     assert_eq!(rifs_in(&netrom_frames(&to_b)), gone("W1AW"));
 
     let further = BTreeSet::from([id("NJ7P-5")]);
-    router.on_command(Command::Addresses(Addresses::Further(further)));
+    assert!(
+        router.step(Picked::Command(Command::Addresses(Addresses::Further(further))), router.now)
+    );
     assert_eq!(rifs_in(&netrom_frames(&to_b)), gone("NJ7P-5"));
 
     let (address, alias) = (id("NJ7P-3"), Alias::new("BBS").expect("an alias"));
-    router.on_command(Command::Addresses(Addresses::Withdraw { address, alias }));
+    assert!(router.step(
+        Picked::Command(Command::Addresses(Addresses::Withdraw { address, alias })),
+        router.now
+    ));
     assert_eq!(rifs_in(&netrom_frames(&to_b)), gone("NJ7P-3"));
 }
 
@@ -3006,8 +3011,20 @@ fn a_neighbor_that_says_a_node_is_past_our_limits_is_sent_no_more_frames_for_it(
         assert!(goes_by(&mut router, "W1AW", &to_a));
         hears(&mut router, a, way_to_w1aw(hops, ticks).encode(), None);
         assert!(!goes_by(&mut router, "W1AW", &to_a));
-        assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(31, 60_000)]);
+        assert_eq!(rifs_in(&netrom_frames(&to_b)), [way_to_w1aw(31, 60_000)]);
     }
+}
+
+#[test]
+fn a_new_node_is_told_within_10_s_and_a_lost_one_at_once() {
+    let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
+    let (a, _to_a) = interlinked(&mut router, "K1ABC", "$N");
+    let (_b, to_b) = interlinked(&mut router, "K7ABC", "$N");
+    hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
+    assert_eq!(rifs_in(&netrom_frames(&to_b)), []);
+    assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(2, 101)]);
+    hears(&mut router, a, way_to_w1aw(31, 60_000).encode(), None);
+    assert_eq!(rifs_in(&netrom_frames(&to_b)), [way_to_w1aw(31, 60_000)]);
 }
 
 #[test]
@@ -3018,8 +3035,8 @@ fn a_neighbor_that_gives_us_a_faster_way_than_we_gave_it_is_told_ours_has_gone()
     hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
     assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(2, 101)]);
     hears(&mut router, b, way_to_w1aw(1, 50).encode(), None);
+    assert_eq!(rifs_in(&netrom_frames(&to_b)), [way_to_w1aw(31, 60_000)]);
     assert!(goes_by(&mut router, "W1AW", &to_b));
-    assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(31, 60_000)]);
     assert_eq!(told_within_10_s(&mut router, &to_b), []);
 }
 
@@ -3031,7 +3048,7 @@ fn a_neighbor_is_told_a_way_we_gave_it_has_gone_once_it_is_past_the_hops_it_take
     hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
     assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(2, 101)]);
     hears(&mut router, a, way_to_w1aw(2, 100).encode(), None);
-    assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(31, 60_000)]);
+    assert_eq!(rifs_in(&netrom_frames(&to_b)), [way_to_w1aw(31, 60_000)]);
     assert_eq!(told_within_10_s(&mut router, &to_b), []);
 }
 
@@ -3178,7 +3195,7 @@ fn a_node_that_a_slower_round_trip_puts_past_our_time_limit_is_sent_no_more_fram
     assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(2, 8_991)]);
     hears(&mut router, a, ours, None);
     assert!(!goes_by(&mut router, "W1AW", &to_a));
-    assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(31, 60_000)]);
+    assert_eq!(rifs_in(&netrom_frames(&to_b)), [way_to_w1aw(31, 60_000)]);
 }
 
 #[test]
@@ -3398,7 +3415,7 @@ fn word_of_a_lost_node_goes_ahead_of_the_frames_that_wait_for_a_full_link() {
     assert_eq!(router.links.queued(b), 64);
 
     hears(&mut router, a, way_to_w1aw(31, 60_000).encode(), None);
-    passes(&mut router, 10);
+    passes(&mut router, 9);
     assert_eq!(netrom_frames(&to_b), vec![frame.clone(); 8]);
     passes(&mut router, 1);
     let gone = Bytes::from(way_to_w1aw(31, 60_000).encode());
@@ -3415,7 +3432,6 @@ fn an_interlink_that_takes_no_word_of_a_lost_node_for_ten_seconds_is_taken_down(
     let _ = passed_on_to(&mut router, b, 8);
 
     hears(&mut router, a, way_to_w1aw(31, 60_000).encode(), None);
-    passes(&mut router, 10);
     assert_eq!(served::Thread::deadline(&router), Some(router.now + Duration::from_secs(10)));
     passes(&mut router, 9);
     assert!(router.links.is_up(b));
@@ -3440,7 +3456,6 @@ fn word_of_a_lost_node_waits_for(
     assert_eq!(told_within_10_s(router, to_b), [way_to_w1aw(2, 101)]);
     let _ = passed_on_to(router, b, 8);
     hears(router, a, way_to_w1aw(31, 60_000).encode(), None);
-    passes(router, 10);
 }
 
 #[test]
@@ -3485,7 +3500,6 @@ fn the_limit_runs_anew_for_each_rif_with_worse_news() {
     }
     let _ = passed_on_to(&mut router, b, 8);
     hears(&mut router, a, nodes(60_000).encode(), None);
-    passes(&mut router, 10);
     for _ in 0..12 {
         passes(&mut router, 9);
         assert!(to_b.asked().is_ok(), "the link takes one frame every 9 s");
