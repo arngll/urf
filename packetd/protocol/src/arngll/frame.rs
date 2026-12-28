@@ -319,6 +319,8 @@ pub enum Error {
     /// Ack frame has non-zero destination address length (spec violation).
     #[error("ARNGLL Ack frame has non-zero dst_len")]
     AckWithDst,
+    #[error("ARNGLL Ack frame has {0} octets after its checksum")]
+    AckWithPayload(usize),
     /// A secured frame names its key by a mode the specification
     /// reserves.
     #[error("ARNGLL key mode {0} is reserved")]
@@ -541,6 +543,9 @@ impl FrameInfo {
         } else {
             (None, None, token::rest.parse_next(input)?)
         };
+        if ack && !payload.is_empty() {
+            return Err(Error::AckWithPayload(payload.len()));
+        }
         let info = FrameInfo {
             version,
             frame_type,

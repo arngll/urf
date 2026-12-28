@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: ISC
 
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use protocol::arngll::FrameInfo;
-use protocol::arngll::relay::{Ack, acknowledger, acknowledgment};
+use bytes::Bytes;
+use protocol::arngll::relay::{Ack, Awaiting, acknowledger};
 use protocol::arngll::retry::{Expired, Transmit};
-use tokio::sync::oneshot;
+use protocol::arngll::{Direction, FrameInfo};
+use tokio::sync::mpsc;
 
 use urf::packet::link::Mode;
 
@@ -15,27 +17,32 @@ use crate::{port, switch};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Sent {
-    pub(crate) acknowledged: bool,
+    pub(crate) acknowledgment: Option<Ack>,
     pub(crate) tries: u32,
 }
 
-struct Awaiting<'a> {
-    acks: &'a Awaited,
-    port: port::Num,
-    ack: Ack,
-    heard: oneshot::Receiver<()>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Relaying {
+    pub(crate) port: port::Num,
+    pub(crate) frame: FrameInfo,
+    pub(crate) payload: Bytes,
 }
 
-impl<'a> Awaiting<'a> {
-    fn new(acks: &'a Awaited, port: port::Num, ack: Ack) -> Self {
-        Self { acks, port, ack, heard: acks.expect(port, ack) }
+struct Waiting<'a> {
+    acks: &'a Awaited,
+    heard: mpsc::UnboundedReceiver<Ack>,
+}
+
+impl<'a> Waiting<'a> {
+    fn new(acks: &'a Awaited, port: port::Num, awaiting: Awaiting) -> Self {
+        Self { acks, heard: acks.expect(port, awaiting) }
     }
 }
 
-impl Drop for Awaiting<'_> {
+impl Drop for Waiting<'_> {
     fn drop(&mut self) {
         self.heard.close();
-        self.acks.forget(self.port, self.ack);
+        self.acks.forget_closed();
     }
 }
 
@@ -47,34 +54,79 @@ pub(crate) async fn send(
     payload: &[u8],
     mode: Option<Mode>,
 ) -> Result<Sent, NotSent> {
-    let Some(from) = acknowledger(info) else {
-        mac.send_arngll(info, payload, |frame| switch.transmit_on_port(port, frame, mode))?;
-        return Ok(Sent { acknowledged: false, tries: 1 });
-    };
-    let mut transmit = Transmit::first(mac.arngll().retry);
+    let asks = acknowledger(info).is_some();
+    let held = asks.then(|| switch.acks().hold()).flatten();
+    if asks && held.is_none() {
+        crate::metrics::record_ack_not_awaited();
+    }
+    let policy = mac.arngll().retry;
+    let toward_relay = matches!(info.relay(), Some((_, Direction::Inbound)));
+    let mut transmit = Transmit::first(if toward_relay { policy.through_relay() } else { policy });
     loop {
-        let mut awaited = mac.send_arngll(info, payload, |frame| {
-            let ack = Ack { acs: acknowledgment(&frame), from };
-            let awaited = Awaiting::new(switch.acks(), port, ack);
+        let waiting = mac.send_arngll(info, payload, |frame| {
+            let awaiting = held.as_ref().and_then(|_| Awaiting::of(info, payload, &frame));
+            let waiting = awaiting.map(|awaiting| Waiting::new(switch.acks(), port, awaiting));
             switch.transmit_on_port(port, frame, mode);
-            awaited
+            waiting
         })?;
         let awaiting = transmit.sent();
+        let Some(mut waiting) = waiting else {
+            return Ok(Sent { acknowledgment: None, tries: awaiting.acknowledged().get() });
+        };
         tokio::select! {
             biased;
-            Ok(()) = &mut awaited.heard => {
+            Some(ack) = waiting.heard.recv() => {
                 let tries = awaiting.acknowledged().get();
-                tracing::info!(port = %port, from = %from.to_callsign(), tries,
+                tracing::info!(port = %port, from = %ack.from.to_callsign(), tries,
                     "ARNGLL: acknowledged");
-                return Ok(Sent { acknowledged: true, tries });
+                return Ok(Sent { acknowledgment: Some(ack), tries });
             }
             () = elapse_clear(timer, mac, awaiting.ack_timeout()) => {}
         }
         match awaiting.expired() {
             Expired::Again(again) => transmit = again,
             Expired::GaveUp { tries } => {
-                return Ok(Sent { acknowledged: false, tries: tries.get() });
+                return Ok(Sent { acknowledgment: None, tries: tries.get() });
             }
+        }
+    }
+}
+
+pub(crate) async fn relay(
+    switch: switch::Handle,
+    timer: Arc<dyn Timer>,
+    mut relaying: mpsc::Receiver<Relaying>,
+) {
+    let mut under_way: Vec<Weak<Relaying>> = Vec::new();
+    while let Some(onward) = relaying.recv().await {
+        under_way.retain(|relaying| relaying.strong_count() > 0);
+        if under_way.iter().filter_map(Weak::upgrade).any(|relaying| *relaying == onward) {
+            tracing::debug!(port = %onward.port, to = %onward.frame.dst().to_callsign(),
+                "ARNGLL: already being relayed");
+            continue;
+        }
+        let onward = Arc::new(onward);
+        under_way.push(Arc::downgrade(&onward));
+        let (switch, timer) = (switch.clone(), Arc::clone(&timer));
+        tokio::spawn(async move { send_on(&switch, timer.as_ref(), &onward).await });
+    }
+}
+
+async fn send_on(switch: &switch::Handle, timer: &dyn Timer, onward: &Relaying) {
+    let Relaying { port, frame, payload } = onward;
+    let Some(mac) = switch.mac(*port) else {
+        return;
+    };
+    let to = frame.dst().to_callsign();
+    match send(switch, timer, (*port, mac), frame, payload, None).await {
+        Ok(Sent { acknowledgment: Some(ack), .. }) => {
+            switch.transmit_on_port(*port, ack.frame().to_vec(&[]).into(), None);
+        }
+        Ok(Sent { acknowledgment: None, tries }) => {
+            tracing::debug!(port = %mac.name(), %to, tries, "ARNGLL: relayed, not acknowledged");
+        }
+        Err(refused) => {
+            tracing::debug!(port = %mac.name(), %to, %refused, "ARNGLL: not relayed");
         }
     }
 }

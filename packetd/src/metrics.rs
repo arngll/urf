@@ -23,6 +23,7 @@ struct Metrics {
     frames_received: Counter<u64>,
     frames_transmitted: Counter<u64>,
     frames_dropped: Counter<u64>,
+    acks_not_awaited: Counter<u64>,
     links_created: Counter<u64>,
     links_torn_down: Counter<u64>,
     timer_fires: Counter<u64>,
@@ -60,6 +61,10 @@ fn create_instruments(meter: &Meter) -> Metrics {
         frames_dropped: meter
             .u64_counter("packetd.frames.dropped")
             .with_description("Frames dropped due to backpressure or unknown channel")
+            .build(),
+        acks_not_awaited: meter
+            .u64_counter("packetd.arngll.acks_not_awaited")
+            .with_description("ARNGLL frames that asked for an Ack and went once for want of room")
             .build(),
         links_created: meter
             .u64_counter("packetd.links.created")
@@ -118,6 +123,12 @@ pub(crate) fn record_frame_received(port: &Name) {
 pub(crate) fn record_frame_transmitted(port: &Name) {
     if let Some(m) = METRICS.get() {
         count(&m.frames_transmitted, &[labeled(port)]);
+    }
+}
+
+pub(crate) fn record_ack_not_awaited() {
+    if let Some(m) = METRICS.get() {
+        count(&m.acks_not_awaited, &[]);
     }
 }
 

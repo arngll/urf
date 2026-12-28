@@ -23,6 +23,14 @@ pub struct Policy {
     pub retries: u8,
 }
 
+impl Policy {
+    #[must_use]
+    pub fn through_relay(self) -> Self {
+        let relays_tries = u32::from(self.retries) + 1;
+        Self { ack_timeout: self.ack_timeout * (relays_tries + 2), ..self }
+    }
+}
+
 /// A try to put on the air.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Transmit {

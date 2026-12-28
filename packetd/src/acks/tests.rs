@@ -20,7 +20,7 @@ fn ack_of(frame: &FrameInfo, from: &str) -> Ack {
     Ack { acs: acknowledgment(&frame.to_vec(b"hello")), from: ham(from) }
 }
 
-fn hears(awaited: &Awaited, port: u8, ack: Ack) {
+fn hears(awaited: &Awaited, port: u16, ack: Ack) {
     let frame = ack.frame();
     awaited.heard(port::num(port), &frame, &[], &frame.to_vec(&[]));
 }

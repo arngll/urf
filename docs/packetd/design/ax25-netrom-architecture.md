@@ -34,7 +34,7 @@ protocols over ARNGLL are deferred.
 | Digipeat/relay | Pure functions in protocol crate | Stateless frame transformation, per-protocol |
 | Identity | Node callsign + hamaddr, optional per-port override | All protocols on any port |
 | State machine | Typestate pattern with consume-and-produce transitions | Type-safe, pure, functional; stable Rust |
-| License | ISC | Consistent with ARNGLL reference code |
+| License | ISC | The license of the whole workspace |
 
 ## Architecture
 
@@ -2282,8 +2282,8 @@ outside `Digits`, or a seeded fault, and run without it.
 
 #### `arngll::frame`
 
-Core types for ARNGLL frame parsing and encoding, reimplemented from
-the ARNGLL specification (reference code: `arngll-rust`, MIT license):
+Core types for ARNGLL frame parsing and encoding, written from the
+ARNGLL specification:
 
 - **`FrameInfo`** — parsed ARNGLL frame: frame type, addresses,
   optional network ID, optional relay address with `Direction`
@@ -5309,7 +5309,7 @@ tests.
 **Protocol crate**: unit tests with exact byte sequences from the specs.
 The AX.25 spec includes worked examples (Figures 3.4, 3.5, 3.6, 3.7,
 3.8, 4.6) with hex values — these become test vectors.  ARNGLL test
-vectors from the reference implementation.  State machine tests
+vectors are frames written out octet by octet.  State machine tests
 exercise specific SDL transition sequences by calling typed transition
 methods directly — no runtime dispatch needed in tests.  Property
 tests for frame round-tripping (parse → encode → parse = identity).
@@ -6618,7 +6618,9 @@ forwards them to the modem.
    reverse path comes back the same way because each port names the
    other.
 3. ARNGLL path: `relay(info, mac.hamaddrs())` → transmit on port.
-   `generate_ack(info, raw)` → transmit on port.
+   A frame that asks for an acknowledgment is sent on by the task
+   `arngll::relay`, which awaits the Ack.  A frame for this station is
+   delivered, and `generate_ack(info, raw)` → transmit on port.
 
 **DAMA slave (ukza-aqi.23).**  On some European channels a DAMA master
 coordinates every transmission: a station sends only in the turn a poll
@@ -6956,26 +6958,117 @@ added from the same function, `busy::Seen::added_since`.  A link moves a
 deadline by it and a sender has no deadline to move, because a sender is
 a task that sleeps and not a thread that looks at its timers.
 
-An Ack names the
-station the frame was for, or its relay once the relay has sent it on
-(`arngll::relay::acknowledger`), so a sender's Ack names the frame's
-destination whether it went direct or through a relay: the relay
-acknowledges the frame as sent, toward the relay.  The Ack in the relay's name answers the frame the
-relay sent on, whose checksum the sender never sent.  The senders
-waiting are `acks::Awaited`, keyed by port and the
-`arngll::relay::Ack` they await, its checksum and the station it
-names, and the switch hands an Ack it hears to them, and one in any
-other station's name to nobody; the reply says whether the frame was
-acknowledged and how many tries it took, which is what `call --msg`
-reports.  The switch acknowledges only what was sent to one of the
-port's addresses, or through it as relay: not a frame for another
-station, nor its own echo off the ether.  A data frame to all stations
-is heard like one for us, and is sent once and acknowledged by nobody.
-A send may name a relay station, and the frame goes toward it,
-`Inbound`; and may say whether an acknowledgment is wanted at all, one
-asking for none going once.  A message heard names the relay it came
-with and which way it was going, `Outbound` once the relay has sent it
-on.
+An Ack is sent by the station that the frame is for, in its own name
+(`arngll::relay::acknowledger`), and the reply to the client says whether the
+frame was acknowledged and how many tries it took, which is what `call --msg`
+reports.  The switch acknowledges only what was sent to one of the port's
+addresses, and not a frame for another station, nor its own echo off the
+ether.  A data frame to all stations is heard like one for us, and is sent
+once and acknowledged by nobody.  A client may say whether an acknowledgment
+is wanted at all, and a frame that asks for none goes once.
+
+**A relay.**  A client may name a relay station for its packet.  The frame then
+goes toward the relay, `Inbound`, and the relay sends it on, `Outbound`.  A
+packet that is received names the relay it came with and which way it was
+going.  The specification says that the relay sends the frame on, and does not
+say what happens to a request for an acknowledgment on the way.  packetd's
+rules follow from what an Ack can vouch for, which is that the station that
+sends it has the frame.
+
+- The relay sends no Ack for a frame on its way to it, because the source would
+  take that to mean that the frame had arrived.  It sends the frame on with the
+  Ack bit as the source set it.
+- The destination acknowledges the frame that the relay sent, in the
+  destination's name and with the checksum of the octets that the relay sent.
+- The relay awaits that Ack, and sends the frame again while none comes, with
+  the same `ack-timeout` and `retries` as for a frame of its own.  When the
+  tries run out it drops the frame.
+- When the Ack comes, the relay sends it once more, with the same name and
+  checksum and so with the same octets, because the source may be out of the
+  destination's range.  It does not repeat an Ack that it is not waiting for,
+  and an Ack frame with anything after its checksum is not an Ack.
+
+The source cannot compute the checksum that this Ack has.  The relay has set
+the direction bit, and on a secured port it has sealed the frame again with a
+key that the source need not hold and a counter that the source does not know.
+But the source is in range of the relay, so it listens for the relay sending its
+frame on and takes the checksum of the octets that it hears, which needs no
+key.  It then awaits an Ack of those octets in the destination's name, whether
+from the destination itself or from the relay.  An unsecured port works in the
+same way, although the relayed octets could be computed there.
+
+The source recognizes the relayed frame by its source, destination, relay,
+direction and payload.  The addresses alone would not be enough: with two
+packets to one destination on their way through one relay, an Ack of either
+would end the tries of both.  The payload can be compared without a key because
+packetd only authenticates frames and does not encrypt them.  Two packets with
+the same payload are still taken for each other, and the second may then be
+reported as acknowledged when only the first arrived.  If a relay were to
+encrypt what it sends on, the source would not recognize it, and would try until
+its tries ran out.  None of this is proof of who sent the frame, and neither is
+an Ack, which cannot be sealed.
+
+The specification leaves the timing open ("Exact timing requirements are
+TBD"), so the time that the source waits for each try is packetd's own choice.
+A source should not send its frame again while the relay is still trying.  With
+*T* for `ack-timeout` and *n* for the relay's tries, which are `retries` and one
+more, the relay's last wait can end *n*·*T* after it first sends the frame on.
+The source adds one *T* before that, for its frame to reach the relay and be
+sent on, and one after it, for an Ack that came at the last moment to be
+repeated.  It therefore waits (`retries` + 3)·*T*, which is 18 seconds by
+default where a direct frame waits 3 (`retry::Policy::through_relay`).  This
+takes the relay's settings to be the source's own.  All of these are times for
+which the channel is clear.  The wait has one deadline, and hearing the relay
+does not move it, so no station can keep the source waiting by sending the frame
+on over and over.  The cost is that a source whose frame did not reach the
+relay finds that out late.
+
+When the wait ends with no Ack, the source sends the frame again.  A relay that
+is still trying the same octets, because its settings are longer, does not
+begin again with them, since the tries under way serve both.  Two packets of
+the same content that go through it at the same time are therefore sent on as
+one, on a port without security.  With security every try of the source's is a
+frame of its own, which the relay cannot tell from a new one.  A frame that
+comes to a relay that has finished is sent on as a new one, and the packet may
+then arrive twice.
+
+The specification does not limit the types of frame that a relay sends on, and
+packetd's relay sends on beacons and MAC commands too.  It awaits an Ack only
+for a data frame, since a MAC command has a response of its own and "usually
+SHOULD NOT" ask for an Ack.  On a secured port, a data frame is opened and its
+counter is found fresh before anything is sent, so nobody without a key can
+make the relay repeat one.  On an unsecured port anybody can, and one frame
+heard may then become as many as the relay has tries.  Those retries are what
+the protocol asks for on behalf of the frame's source, and an unsecured port
+has no way to know who that is.
+
+A frame to all stations, or one that asks for no acknowledgment, is sent on
+once.  A relay may also be the station that a frame is for, or have a client at
+that address.  It then sends the frame on once, so that the source can learn its
+checksum, and takes the frame as it sent it, with the Ack that any other
+destination would send.  If the port has no key to send the frame on with, the
+relay's own clients do not get it either.
+
+A direct frame, a relay's frame and a frame toward a relay are awaited by one
+mechanism.  An `arngll::relay::Awaiting` holds the station whose Ack is awaited
+and the checksums it may have.  A direct frame and a relay's frame begin with
+their own checksum, and a frame toward a relay begins with none and adds each
+that it learns.  `acks::Awaited` holds what every sender awaits on every port.
+The switch shows it each frame of the port's network that is heard, before the
+frame is opened, because the source may not have the key.  A frame that does
+not open can add a checksum to what a sender of this station's is waiting for,
+and does nothing else.  `arngll::send` makes the tries for a client and for a
+relay alike.  The switch cannot wait, so it hands a frame that is to be sent on
+until it is acknowledged to the task `arngll::relay`.
+
+At most 64 frames may be waiting for an Ack, a client's and a relay's alike and
+on all ports together (`acks::Awaited::hold`).  A frame beyond that goes once,
+as a frame that asks for no Ack does, so a client's packet is not held up, and
+the client is told that it was not acknowledged.  The Ack bit is still set, so
+an Ack may come, but nobody waits for it.  The counter
+`packetd.arngll.acks_not_awaited` says how often that happened.  The bound is
+not divided among stations, so one that sends enough through a relay can leave
+no room for the others, whose frames then go once.
 
 On a shared channel the station that a frame is for may hear it twice, from
 the source on its way to the relay and then from the relay.  It takes the
@@ -7040,15 +7133,14 @@ in a frame tells a second try from a second packet with the same content.
 [arngll_relay.tla](/docs/packetd/formal/arngll_relay.tla) has one send
 through a relay.  Only the relay that the frame names sends it on, and only
 while the direction bit is clear, so neither another station that relays nor
-the relay's own transmission makes a second copy.  The model follows the
-specification in having each station acknowledge in its own name, where
-packetd acknowledges as described under "Unconnected packets" above.  The
-sender then learns that the relay has the frame, which is all that the relay
-can vouch for.  With packetd's naming the sender is told that the destination
-has a frame that may never have reached it.  In neither case does the sender
-learn of a loss beyond the relay, because the relay sends the frame on once
-and waits for no Ack.  The station the frame is for takes a try only from the
-relay, so it takes no try twice unless the frame goes again.
+the relay's own transmission makes a second copy.  The source and the relay
+each try more than once, and any frame or Ack may be lost.  A send is reported
+delivered only if the station it was for has the frame, and a relay that stops
+because of an Ack is right that the station has it.  Neither holds of the
+source if the relay acknowledges the frame on its way to it, or if the source
+knows the relayed frame by its addresses alone.  The station the frame is for
+takes it only from the relay, so it takes no frame twice unless one hop or the
+other goes again.
 
 [arngll_counter.tla](/docs/packetd/formal/arngll_counter.tla) has a station
 that seals frames, one that hears them, and a third that recorded every frame

@@ -158,7 +158,7 @@ impl Service {
         let sent =
             crate::arngll::send(switch, timer, (port, &mac), &info, &payload, send.mode).await;
         let sent = sent.map_err(|why| not_sent(&why))?;
-        Ok(v1::arngll::Sent { acknowledged: sent.acknowledged, tries: sent.tries })
+        Ok(v1::arngll::Sent { acknowledged: sent.acknowledgment.is_some(), tries: sent.tries })
     }
 }
 

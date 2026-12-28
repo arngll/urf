@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use crossbeam_channel::{Receiver, Sender};
+use tokio::sync::mpsc;
 use tracing::warn;
 
 use protocol::ax25::link::Link;
@@ -879,6 +880,7 @@ struct Shared {
     rose_users: Option<RoseUsers>,
     /// Who is watching frames pass and stations heard.
     monitor: crate::monitor::Subscribers,
+    relaying: Option<mpsc::Sender<crate::arngll::Relaying>>,
     /// Who is waiting for an ARNGLL acknowledgment.
     acks: Arc<crate::acks::Awaited>,
     /// The stations this node knows as neighbors, which a link from
@@ -906,6 +908,7 @@ impl Handle {
                 listeners: Listeners::new(),
                 taps: Taps::default(),
                 monitor: crate::monitor::Subscribers::default(),
+                relaying: None,
                 acks: Arc::new(crate::acks::Awaited::default()),
                 neighbors: Arc::new(RwLock::new(Neighbors::default())),
                 holds: Arc::new(AtomicU64::new(0)),
@@ -963,6 +966,11 @@ impl Handle {
     /// ROSE thread, which places their calls.  Set before any clone.
     pub(crate) fn with_rose_users(mut self, users: Option<RoseUsers>) -> Self {
         Arc::make_mut(&mut self.shared).rose_users = users;
+        self
+    }
+
+    pub(crate) fn with_relaying(mut self, relaying: mpsc::Sender<crate::arngll::Relaying>) -> Self {
+        Arc::make_mut(&mut self.shared).relaying = Some(relaying);
         self
     }
 
@@ -1743,8 +1751,8 @@ impl Handle {
         }
     }
 
-    /// Route a classified ARNGLL frame: deliver, relay, acknowledge
-    /// what was for us, and match an Ack to whoever awaits it.
+    /// Route a classified ARNGLL frame: match it to whoever awaits an
+    /// Ack, relay it, or deliver it and acknowledge what was for us.
     fn route_arngll(
         &self,
         (port_id, mac): (port::Num, &port::Mac),
@@ -1754,17 +1762,66 @@ impl Handle {
         reception: Option<Reception>,
         now: Instant,
     ) {
-        let payload = match mac.hear_arngll(info, payload, raw, now) {
+        use protocol::arngll::{Direction, FrameType};
+        let heard = mac.hear_arngll(info, payload, raw, now);
+        if !matches!(heard, Err(crate::security::NotHeard::Network(_))) {
+            self.shared.acks.heard(port_id, info, payload, raw);
+        }
+        let payload = match heard {
             Ok(payload) => payload,
             Err(refused) => return self.not_heard(port_id, mac, info, &refused),
         };
-        if let Some(ack) = protocol::arngll::relay::Ack::heard(info) {
-            self.hand_over(port_id, mac, ack);
+        if info.frame_type() == FrameType::Ack {
             return;
         }
-        if !goes_to_another_relay(mac, info) {
-            self.take_arngll((port_id, mac), info, &payload, raw, reception, now);
+        match info.relay() {
+            Some((_, Direction::Inbound)) => self.relay_arngll((port_id, mac), info, &payload, now),
+            _ => self.take_arngll((port_id, mac), info, &payload, raw, reception, now),
         }
+    }
+
+    fn relay_arngll(
+        &self,
+        (port_id, mac): (port::Num, &port::Mac),
+        info: &protocol::arngll::FrameInfo,
+        payload: &[u8],
+        now: Instant,
+    ) {
+        use protocol::arngll::{FrameType, relay};
+        let Some(frame) = relay::relay(info, &mac.hamaddrs()) else {
+            return;
+        };
+        let awaits = info.frame_type() == FrameType::Data
+            && relay::acknowledger(&frame).is_some_and(|to| !self.holds_arngll((port_id, mac), to));
+        if awaits && self.relay_until_acknowledged(port_id, &frame, payload) {
+            return;
+        }
+        let sent = mac.send_arngll(&frame, payload, |raw| {
+            self.transmit_on_port(port_id, raw.clone(), None);
+            raw
+        });
+        match sent {
+            Ok(raw) => self.take_arngll((port_id, mac), &frame, payload, &raw, None, now),
+            Err(refused) => {
+                tracing::debug!(port = %mac.name(), to = %frame.dst().to_callsign(), %refused, "ARNGLL: not relayed");
+            }
+        }
+    }
+
+    fn relay_until_acknowledged(
+        &self,
+        port: port::Num,
+        frame: &protocol::arngll::FrameInfo,
+        payload: &[u8],
+    ) -> bool {
+        let relaying = self.shared.relaying.as_ref();
+        let Some(room) = relaying.and_then(|relaying| relaying.try_reserve().ok()) else {
+            crate::metrics::record_ack_not_awaited();
+            return false;
+        };
+        let (frame, payload) = (frame.clone(), Bytes::copy_from_slice(payload));
+        room.send(crate::arngll::Relaying { port, frame, payload });
+        true
     }
 
     fn take_arngll(
@@ -1798,7 +1855,9 @@ impl Handle {
             self.shared.listeners.deliver_arngll(&aired, listed.as_ref(), port_id);
         }
         let mode = reception.and_then(|reception| reception.mode);
-        self.relay_and_acknowledge((port_id, mac), info, payload, raw, ours, mode);
+        if ours && let Some(ack) = protocol::arngll::relay::generate_ack(info, raw) {
+            self.transmit_on_port(port_id, ack.to_vec(&[]).into(), mode);
+        }
     }
 
     fn holds_arngll(
@@ -1815,13 +1874,6 @@ impl Handle {
             Ok(()) => true,
             Err(NotTaken::Refused) => own,
             Err(NotTaken::Dropped) => false,
-        }
-    }
-
-    /// An Ack heard on `port_id` goes to whoever awaits it there.
-    fn hand_over(&self, port_id: port::Num, mac: &port::Mac, ack: protocol::arngll::relay::Ack) {
-        if self.shared.acks.heard(port_id, ack) {
-            tracing::debug!(port = %mac.name(), from = %ack.from.to_callsign(), "ARNGLL: ack matched");
         }
     }
 
@@ -1857,38 +1909,6 @@ impl Handle {
             Err(e) => {
                 tracing::debug!(port = %mac.name(), error = %e, "ARNGLL: MAC command that does not parse");
             }
-        }
-    }
-
-    /// Relay what goes on through this station, and acknowledge only
-    /// what was sent to it or relayed: not a frame for another
-    /// station, nor our own echo.
-    fn relay_and_acknowledge(
-        &self,
-        (port_id, mac): (port::Num, &port::Mac),
-        info: &protocol::arngll::FrameInfo,
-        payload: &[u8],
-        raw: &[u8],
-        ours: bool,
-        mode: Option<Mode>,
-    ) {
-        let acknowledge = || {
-            if let Some(ack) = protocol::arngll::relay::generate_ack(info, raw) {
-                self.transmit_on_port(port_id, ack.to_vec(&[]).into(), mode);
-            }
-        };
-        let relayed = protocol::arngll::relay::relay(info, &mac.hamaddrs()).is_some_and(|relayed| {
-            let sent = mac.send_arngll(&relayed, payload, |frame| {
-                acknowledge();
-                self.transmit_on_port(port_id, frame, None);
-            });
-            if let Err(refused) = &sent {
-                tracing::debug!(port = %mac.name(), to = %relayed.dst().to_callsign(), %refused, "ARNGLL: not relayed");
-            }
-            sent.is_ok()
-        });
-        if ours && !relayed {
-            acknowledge();
         }
     }
 
@@ -2696,11 +2716,6 @@ fn under_its_protocol(
         (carried, aired.payload.clone())
     };
     Some(urf::arngll::wire::Received { payload, protocol: Some(protocol), ..aired.clone() })
-}
-
-fn goes_to_another_relay(mac: &port::Mac, info: &protocol::arngll::FrameInfo) -> bool {
-    matches!(info.relay(), Some((relay, protocol::arngll::Direction::Inbound))
-        if !mac.hamaddrs().contains(&relay))
 }
 
 fn received_arngll(

@@ -35,8 +35,7 @@ of `SCF`, most significant bit first, are:
   set.
 - Three reserved bits.
 
-Multi-octet fields are big-endian, as `NETID` is.  The reference
-implementation (`arngll-rust`, `SecInfo`) reads `FCNT` that way too.
+Multi-octet fields are big-endian, as `NETID` is.
 
 AES-OCB (RFC 7253) takes a key, a nonce, associated data *a* and
 plaintext *m*, and gives ciphertext and a tag.  The MIC is the tag cut
@@ -223,7 +222,10 @@ sent.
 Because an Ack cannot be sealed, it does not prove who sent it.  Any
 station that heard the frame can send an Ack for it, since the checksum
 in the Ack is that of the sealed frame, and the sender would then stop
-retrying too early.
+retrying too early.  An Ack therefore ends a sender's tries and proves nothing,
+on a secured port as on any other.  The same is true of a frame that a relay has
+sent on.  The source learns its checksum without having opened it, which gives
+nobody a means to end the source's tries that a false Ack does not give already.
 
 A frame may have a longer MIC than the port's `mic` setting, but not a
 shorter one.  A short MIC is much easier to forge, so if the operator
@@ -234,8 +236,10 @@ If the same counter were sent twice, the far end would take the second
 copy for a replay and drop it unheard, even if it had already
 acknowledged the first.  A relay opens a frame with the key it shares
 with the station that sent it, and seals it again with the key for the
-next hop.  It acknowledges the frame only after that, because its
-acknowledgment says that the frame is going on.
+next hop, for each of its own tries.  The source, which may not have that
+key, learns the checksum of the relayed frame from the octets that it
+hears, as [the architecture](ax25-netrom-architecture.md) describes under
+"A relay".
 
 The counter file holds the first counter that no frame has used, as
 decimal text.  The operator begins it with `0` when the port is given keys

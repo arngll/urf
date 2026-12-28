@@ -238,7 +238,10 @@ fn main() -> anyhow::Result<()> {
     let (netrom_tap_tx, netrom_tap_rx) = crossbeam_channel::bounded(1024);
     let (rose_tap_tx, rose_tap_rx) = crossbeam_channel::bounded(1024);
     let (rose_users_tx, rose_users_rx) = crossbeam_channel::bounded(16);
+    let (relaying_tx, relaying_rx) = tokio::sync::mpsc::channel(64);
     let (switch, mgmt_rx) = switch_over(&config, &ports, netrom_tap_tx, rose_tap_tx, rose_users_tx);
+    let switch = switch.with_relaying(relaying_tx);
+    runtime.spawn(arngll::relay(switch.clone(), Arc::new(acks::Tokio), relaying_rx));
     let stack = Arc::new(stack_of(&config, &switch, netrom_tap_rx, rose_tap_rx, rose_users_rx));
 
     let health = runtime.block_on(serve_control(

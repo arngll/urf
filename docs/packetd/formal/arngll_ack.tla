@@ -5,7 +5,7 @@
 \*
 \* Matches packetd/src/arngll.rs (send, elapse_clear), packetd/src/acks.rs
 \* (Awaited), packetd/src/busy.rs (Clock), packetd/protocol/src/arngll/retry.rs
-\* and the acknowledging half of relay_and_acknowledge in
+\* and the acknowledgment that take_arngll sends in
 \* packetd/src/switch.rs.  arngll_relay.tla has the path through a relay, and
 \* arngll_counter.tla the frame counters of a secured port.
 \*
