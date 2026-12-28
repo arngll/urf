@@ -3841,7 +3841,7 @@ port "vhf" {
     t2 "1s"
     t3 "30s"
     n2 10
-    max-frame-size 256      // the information field; at most 178 with framing "FX25"
+    max-frame-size 256      // the information field; unset, 256 or what the framing carries
     window-size 7
     digipeat "on"           // every frame; "ui-only" as LinBPQ's DIGIFLAG -1, or "off"
     digipeat-trace "WIDE" hops=2   // n-N aliases repeated with our call inserted
@@ -3909,18 +3909,48 @@ beacon.
 Port numbers and modulation/framing are validated as the config is
 parsed.
 
-A port with `framing "FX25"` is refused, by `--check` and at start, unless
-`max-frame-size` is at most 178.  That is the longest information field
-that is sure to fit an FX.25 block whatever its bits are, on a link with no
-digipeaters (`urf_protocol::fx25::largest_sure_info`;
-[fx25-framing.md](/docs/timberwolf/design/fx25-framing.md) has the
-arithmetic).  When `max-frame-size` is unset it is 256, so such a port has
-to give it.  The bound is that of modulo 128, whose control field has two
-octets, because any port may have a link at modulo 128: a station's version
-is set in `peers` or found when it is called, and not by the port.  At
-modulo 8 one octet more would fit.  A longer frame can still go out on the
-port, such as one with digipeaters in its path or one repeated for another
-station, and timberwolf sends it as plain HDLC, without error correction.
+A port names one framing.  Its modem may hear several, and an FX.25
+channel hears plain HDLC too, but the one the port names is what it sends
+unless a frame has a mode of its own, so that one bounds
+`max-frame-size`.  The bound is the longest information field the framing
+is sure to carry, whatever its bits are, in a frame with no digipeaters.
+It is 178 octets for `FX25`, 1006 for `IL2P` and `IL2PC`, and 108 for
+`IEEE802154`.  `HDLC` and a wire have none.  A `max-frame-size` over the
+bound is refused, by `--check` and at start.  When it is unset, the port
+has 256 or the bound, whichever is smaller, and `--check` prints the size
+in force on the port's line.  The router does not cut NET/ROM's frames to
+the port they leave by, so a port whose size is below NET/ROM's largest
+frame does not carry it on a link that does not segment.
+
+`Framing::largest_sure_info` in `urf::packet::link` computes the bound.  It
+takes the two addresses, the control field and the PID from the longest
+frame the framing is sure to carry, which `urf_protocol::framing` has once
+for packetd and for timberwolf's encoders:
+[fx25-framing.md](/docs/timberwolf/design/fx25-framing.md) derives it for
+FX.25, [il2p-wire.md](/docs/timberwolf/design/il2p-wire.md) for IL2P, and
+for IEEE 802.15.4 it is the 127 octets its length octet may count, less the
+FCS.  The control field is taken as modulo 128's two octets, because any
+port may have a link at modulo 128: a station's version is set in `peers`
+or found when it is called, and not by the port.  At modulo 8 one octet
+more would fit.
+
+A link or an unconnected packet may be in another mode than its port's, and
+each digipeater in a link's path takes seven octets more.  IL2P and IEEE
+802.15.4 have no way to send a longer frame.  A link in one of those
+framings therefore starts from the smaller of the port's `max-frame-size`
+and what the framing carries with the link's digipeaters
+(`Mac::params_in`), and a client's unconnected packet that names such a
+mode is held to it as to an announced MTU.  A link in FX.25 on a port with
+another framing keeps the port's size, because timberwolf sends a frame
+that fits no FX.25 block as plain HDLC, without error correction.
+
+Some frames can still be longer than IL2P or IEEE 802.15.4 carries: one
+repeated for another station, an unconnected packet with digipeaters in its
+path, and one that a neighbor's own mode puts in such a framing without the
+client naming it.  timberwolf refuses such a frame and nothing goes on the
+air.  packetd logs a warning for each, with the channel, the length and the
+most the framing carries, and counts it as dropped for
+`transmit_rejected`.
 
 A port's frames go over a medium (`config::Medium`): a radio, which
 names the modulation and framing it transmits with unless a frame has
@@ -7295,7 +7325,9 @@ saved is `NO_ROOM`.
 **A smaller MTU announced.**  A beacon's PHY-MTU bounds a whole ARNGLL
 frame, so what a port publishes as its largest frame is that MTU less
 the longest ARNGLL header, and on a secured port less the security
-fields too, or its N1 when that is smaller.  Only a beacon of the port's
+fields too, or its N1 when that is smaller.  The most that IL2P or IEEE
+802.15.4 carries in one frame bounds it in the same way, so a port with
+`IEEE802154` framing publishes at most 97.  Only a beacon of the port's
 own network counts, meaning one that names the same network id, or none
 when the port has none.  A secured port hears unsecured beacons, since
 that is how stations are found, but it takes an MTU only from a secured

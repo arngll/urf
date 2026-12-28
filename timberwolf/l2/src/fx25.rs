@@ -17,7 +17,7 @@
 //! contains the original AX.25 frame.
 
 use bytes::Bytes;
-use urf_protocol::fx25::LARGEST_BLOCK_DATA;
+use urf_protocol::framing::FX25_BLOCK_DATA;
 
 /// A correlation tag, and the RS code that it stands for.
 ///
@@ -46,7 +46,7 @@ pub const TAGS: &[TagDef] = &[
         tag_num: 0x01,
         value: 0xB74DB7DF8A532F3E,
         n_radio: 255,
-        k_radio: LARGEST_BLOCK_DATA,
+        k_radio: FX25_BLOCK_DATA,
         check_bytes: 16,
         correctable: 8,
     },

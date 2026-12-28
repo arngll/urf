@@ -1847,7 +1847,9 @@ impl Rose {
         let Some(mac) = self.switch.mac(via.port) else {
             return LONGEST_PACLEN;
         };
-        let n1 = mac.default_params().max_info_len();
+        let path = mac.path_to(via.id);
+        let mode = mac.mode_to(Some(path.first().copied().unwrap_or(via.id)), None);
+        let n1 = mac.params_in(mode, path.len()).max_info_len();
         let unit = self.links.largest_unit(via).unwrap_or_else(|| {
             if mac.neighbor_has(via.id, ax25::wire::Workaround::SegmentUnnegotiated) {
                 SegmentSession::largest_unit(n1)

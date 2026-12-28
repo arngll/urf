@@ -2105,15 +2105,20 @@ impl Handle {
         Unplaced {
             entry: LinkEntry { mode, last_repeated: route.last_repeated(), ..entry },
             inbox,
-            params: Self::link_params_for(mac, key, mode),
+            params: Self::link_params_for(mac, key, mode, route.hops.len()),
         }
     }
 
     /// The negotiated parameters a link with `key` starts from.
-    fn link_params_for(mac: &port::Mac, key: &LinkKey, mode: Option<Mode>) -> LinkParams {
+    fn link_params_for(
+        mac: &port::Mac,
+        key: &LinkKey,
+        mode: Option<Mode>,
+        digipeaters: usize,
+    ) -> LinkParams {
         LinkParams {
             mode,
-            params: *mac.default_params(),
+            params: mac.params_in(mode, digipeaters),
             baud_rate: mac.baud_rate(mode),
             kill_timeout: mac.kill_timeout(),
             frame_lifetime: mac.frame_lifetime(),
@@ -2148,7 +2153,7 @@ impl Handle {
         let Some(mac) = self.mac(key.port) else {
             return;
         };
-        let params = Self::link_params_for(mac, &key, mode);
+        let params = Self::link_params_for(mac, &key, mode, route.hops.len());
         let mut ctx = params.context(&key);
         let frame = match frame.into_frame(ctx.modulus()) {
             Ok(frame) => frame,

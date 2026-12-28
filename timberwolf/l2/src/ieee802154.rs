@@ -6,6 +6,7 @@
 //! byte first.
 
 use bytes::Bytes;
+use urf_protocol::framing::IEEE802154_PAYLOAD;
 
 use crate::fcs::KERMIT;
 
@@ -13,7 +14,7 @@ use crate::fcs::KERMIT;
 const SFD: u8 = 0xA7;
 
 /// Maximum value of the length field (payload + FCS).
-const MAX_PHY_LEN: u8 = 127;
+const MAX_PHY_LEN: u8 = (IEEE802154_PAYLOAD + FCS_LEN) as u8;
 
 /// Minimum value of the length field (1 byte payload + 2 bytes FCS).
 const MIN_PHY_LEN: u8 = 3;
@@ -33,6 +34,9 @@ pub enum Ieee802154Error {
     /// The length field is out of the valid range [3, 127].
     #[error("invalid 802.15.4 length field: {len}")]
     InvalidLength { len: usize },
+
+    #[error("payload too large: {0} bytes (max {IEEE802154_PAYLOAD})")]
+    PayloadTooLarge(usize),
 
     /// FCS (CRC-16/KERMIT) check failed.
     #[error("802.15.4 FCS mismatch")]
@@ -184,13 +188,16 @@ impl Ieee802154Encoder {
     /// byte, the payload and a 2-byte FCS (CRC-16/KERMIT, low byte first).
     ///
     /// # Errors
-    /// * [`Ieee802154Error::InvalidLength`] if payload is empty or exceeds 125 bytes.
+    /// * [`Ieee802154Error::InvalidLength`] if payload is empty.
+    /// * [`Ieee802154Error::PayloadTooLarge`] if payload exceeds 125 bytes.
     /// * [`Ieee802154Error::BufferTooSmall`] if `buf` cannot hold the encoded frame.
     pub fn encode(payload: &[u8], buf: &mut [u8]) -> Result<usize, Ieee802154Error> {
+        if payload.len() > IEEE802154_PAYLOAD {
+            return Err(Ieee802154Error::PayloadTooLarge(payload.len()));
+        }
         let phy_len = payload.len() + FCS_LEN;
-        if phy_len < usize::from(MIN_PHY_LEN) || phy_len > usize::from(MAX_PHY_LEN) {
-            // The payload is too large, or empty (0 payload + 2 FCS = 2 <
-            // 3).
+        if phy_len < usize::from(MIN_PHY_LEN) {
+            // The payload is empty (0 payload + 2 FCS = 2 < 3).
             return Err(Ieee802154Error::InvalidLength { len: phy_len });
         }
 

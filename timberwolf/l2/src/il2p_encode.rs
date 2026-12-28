@@ -12,10 +12,12 @@
 //!
 //! Design: [IL2P wire decoding](/docs/timberwolf/design/il2p-wire.md)
 
+use urf_protocol::framing::IL2P_PAYLOAD;
+
 use crate::fcs::X25;
 use crate::il2p::{
-    BlockLayout, FecLevelBit, HEADER_NROOTS, MAX_PAYLOAD_BYTES, PAYLOAD_NROOTS, SYNC_WORD,
-    TrailingCrc, hamming, header, scramble_block,
+    BlockLayout, FecLevelBit, HEADER_NROOTS, PAYLOAD_NROOTS, SYNC_WORD, TrailingCrc, hamming,
+    header, scramble_block,
 };
 use crate::rs::RsCodec;
 
@@ -24,7 +26,7 @@ use crate::rs::RsCodec;
 pub enum Il2pEncodeError {
     #[error("transparent payload is empty")]
     EmptyPayload,
-    #[error("payload too large: {0} bytes (max {MAX_PAYLOAD_BYTES})")]
+    #[error("payload too large: {0} bytes (max {IL2P_PAYLOAD})")]
     PayloadTooLarge(usize),
 }
 
@@ -52,7 +54,7 @@ pub fn il2p_encode(
         return Err(Il2pEncodeError::EmptyPayload);
     }
     let (header, payload) = header::encode(packet, fec_level_bit);
-    if payload.len() > MAX_PAYLOAD_BYTES {
+    if payload.len() > IL2P_PAYLOAD {
         return Err(Il2pEncodeError::PayloadTooLarge(payload.len()));
     }
 
@@ -132,7 +134,7 @@ mod tests {
 
     #[test]
     fn rejects_too_large() {
-        let big = vec![0u8; MAX_PAYLOAD_BYTES + 1];
+        let big = vec![0u8; IL2P_PAYLOAD + 1];
         assert!(il2p_encode(&big, TrailingCrc::Absent, FecLevelBit::Clear).is_err());
     }
 

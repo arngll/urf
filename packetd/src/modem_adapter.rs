@@ -482,6 +482,7 @@ impl<'a> TransmitStream<'a> {
     fn answered(&mut self, result: &modem_api::TransmitResponse) {
         self.unanswered_are(self.unanswered.saturating_sub(1));
         if !result.accepted {
+            crate::metrics::record_frame_dropped("transmit_rejected");
             warn!(channel = %self.channel, error = result.error, "transmit rejected by modem");
         }
     }

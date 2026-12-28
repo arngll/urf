@@ -242,7 +242,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::il2p::MAX_PAYLOAD_BYTES;
+    use urf_protocol::framing::IL2P_PAYLOAD;
 
     #[test]
     fn a_ui_opcode_in_a_numbered_frames_control_is_no_header() {
@@ -429,7 +429,7 @@ mod tests {
         fn any_header_parses_or_is_refused(header in any::<[u8; HEADER_DATA_BYTES]>()) {
             for crc in CRCS {
                 if let Ok(info) = parse(&header, crc) {
-                    prop_assert!(info.payload_byte_count <= MAX_PAYLOAD_BYTES);
+                    prop_assert!(info.payload_byte_count <= IL2P_PAYLOAD);
                     let expected: &[usize] = if header[1] & 0x80 == 0 { &[0] } else { &[15, 16] };
                     prop_assert!(expected.contains(&info.prefix().len()));
                 }

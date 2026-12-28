@@ -112,6 +112,18 @@ them, and neither does il2p-test, which reads only the count.  The
 reason is that RS correction of the header can change something outside
 the count, and the CRC then decides whether the packet is good.
 
+The header counts the payload in ten bits, so a payload is at most 1023
+bytes, and the encoder refuses a longer one.  The parity symbols and the
+trailing CRC are not in the count.  Under a Type 0 header the payload also
+carries what comes before the information, which at modulo 128 and without
+digipeaters is 17 bytes: two addresses, two control octets and the PID.  So
+1006 octets of information are sure to fit.  A Type 1 header carries the
+addresses and the PID itself and leaves more room, but the encoder uses one
+only when every known decoder gives the packet back unchanged, so a
+`max-frame-size` cannot count on it.  The limit is in
+`urf_protocol::framing`, which the encoder and packetd's configuration both
+use.
+
 Bit 7 of header byte 0 is never checked, with or without the CRC, in
 either type of header.  In draft v0.4 it was the FEC level.  A set bit
 meant Max FEC, with 16 parity symbols on every payload block, and a

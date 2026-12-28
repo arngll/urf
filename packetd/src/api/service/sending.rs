@@ -45,12 +45,11 @@ impl Service {
         let port_field = format!("{field}.port");
         let num = self.port_named(port, &port_field)?;
         let mac = self.0.switch.mac(num).ok_or_else(|| no_such_port(&port_field, port))?;
-        let described = mac.described();
-        if mode.is_some_and(|mode| !described.offers.offers(mode)) {
+        if mode.is_some_and(|mode| !mac.described().offers.offers(mode)) {
             let malformed = Malformed::new(&format!("{field}.mode"), "the port does not offer it");
             return Err(status::field(ErrorReason::ModeNotOffered, &malformed));
         }
-        fits((field, carried), port, described.largest_frame, length)?;
+        fits((field, carried), port, mac.link(mode).largest_frame, length)?;
         Ok(Leaving { port: num, mac: Arc::clone(mac) })
     }
 
@@ -81,7 +80,7 @@ impl Service {
     fn arngll_leaving(&self, send: &arngll::wire::Send) -> Result<(Leaving, bytes::Bytes), Status> {
         let leaving = self.leaving(("arngll", &send.port), send.mode, ("payload", 0))?;
         let payload = framed(send, Protocol::new(leaving.mac.arngll().protocol))?;
-        let largest = leaving.mac.described().largest_frame;
+        let largest = leaving.mac.link(send.mode).largest_frame;
         fits(("arngll", "payload"), &send.port, largest, payload.len())?;
         Ok((leaving, payload))
     }

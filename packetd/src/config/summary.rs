@@ -48,7 +48,7 @@ fn port(port: &PortConfig) -> String {
         Medium::Wire { rate } => format!("wire at {rate} bit/s"),
     };
     format!(
-        "port {} {}: modem {} channel {}, {medium}",
-        port.number, port.name, port.modem, port.channel
+        "port {} {}: modem {} channel {}, {medium}, max-frame-size {}",
+        port.number, port.name, port.modem, port.channel, port.ax25.link.max_info_len
     )
 }

@@ -29,10 +29,11 @@ takes 7 more. A longer frame may fit when few of its bits are stuffed, up
 to 219 octets of information at modulo 8 when none are, so an I frame with
 255 octets never fits.
 
-packetd refuses a port with FX.25 framing whose `max-frame-size` is over
-178, so that the I frames of a link without digipeaters always have their
-error correction. The size of the block and the bound are in
-`urf_protocol::fx25`, which `twl2`'s table of tags and packetd's
+packetd gives a port with FX.25 framing a `max-frame-size` of 178 when its
+configuration has none, and refuses one over 178, so that the I frames of a
+link without digipeaters always have their error correction. The size of
+the block and the longest frame sure to fit it are in
+`urf_protocol::framing`, which `twl2`'s table of tags and packetd's
 configuration both use.
 
 Longer frames still come to the modem: a frame with digipeaters in its

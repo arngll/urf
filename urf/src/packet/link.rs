@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU16, NonZeroU32};
 
 use packet_api::v1;
+use urf_protocol::ax25::Modulus;
+use urf_protocol::framing::{FX25_SURE_FRAME, IEEE802154_PAYLOAD, IL2P_PAYLOAD, info_in};
 
 use super::wire::{Malformed, known, port_name, wires};
 use crate::arngll::Protocol;
@@ -52,6 +54,25 @@ pub enum Framing {
     Il2pc,
     #[strum(to_string = "IEEE802154", serialize = "IEEE802.15.4")]
     Ieee802154,
+}
+
+impl Framing {
+    pub fn longest_frame(self) -> Option<usize> {
+        match self {
+            Self::Hdlc | Self::Fx25 => None,
+            Self::Il2p | Self::Il2pc => Some(IL2P_PAYLOAD),
+            Self::Ieee802154 => Some(IEEE802154_PAYLOAD),
+        }
+    }
+
+    pub fn largest_sure_info(self, modulus: Modulus, digipeaters: usize) -> Option<NonZeroU16> {
+        let sure_frame = match self {
+            Self::Fx25 => Some(FX25_SURE_FRAME),
+            _ => self.longest_frame(),
+        };
+        let info = info_in(sure_frame?, modulus, digipeaters);
+        u16::try_from(info).ok().map(|info| NonZeroU16::new(info).unwrap_or(NonZeroU16::MIN))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -58,9 +58,6 @@ pub(crate) const HEADER_DATA_BYTES: usize = 13;
 /// Total header bytes on the wire (data + parity).
 pub(crate) const HEADER_WIRE_BYTES: usize = HEADER_DATA_BYTES + HEADER_NROOTS;
 
-/// Maximum payload byte count, set by the header's 10-bit field.
-pub(crate) const MAX_PAYLOAD_BYTES: usize = 1023;
-
 /// Maximum data bytes per payload RS block.
 const MAX_BLOCK_DATA: usize = 239;
 

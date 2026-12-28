@@ -15,14 +15,13 @@ use urf::ax25::{N2, T1};
 use urf::netrom::routing::Quality;
 use urf::station;
 use urf_protocol::ax25::Modulus;
-use urf_protocol::fx25::largest_sure_info;
 
 use urf::kdl::{
     Error, Invalid, argument, block, bounded, invalid, kdl_bool, kdl_bounded, kdl_duration,
     kdl_integer, kdl_node, kdl_str, nodes_named, ranged, required, string_of,
 };
 
-use urf::packet::link::{Framing, Mode};
+use urf::packet::link::Mode;
 use urf::port;
 
 mod schema;
@@ -231,9 +230,8 @@ impl Medium {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PortConfig {
     pub(crate) name: port::Name,
-    /// The operator's number for the port: what the switch routes by,
-    /// what `Ports` reports, and what the session daemon's operator
-    /// types.  Unique among the ports.
+    /// The port's place in the file: what the switch routes by.
+    /// Unique among the ports.
     pub(crate) number: port::Num,
     /// The modem the port is on, by its name in the `modem` table.
     pub(crate) modem: ModemName,
@@ -800,12 +798,13 @@ fn parse_port(
     let label = format!("port \"{name}\"");
     let children = block(node, &label)?;
     let read = || -> Result<PortConfig, Error> {
-        let port = PortConfig {
+        let medium = parse_medium(children)?;
+        Ok(PortConfig {
             number,
             modem: required(kdl_str(children, "modem")?, "modem")?.into(),
             channel: required(kdl_str(children, "channel")?, "channel")?.into(),
-            medium: parse_medium(children)?,
-            ax25: parse_ax25_params(children, retries_restart)?,
+            ax25: parse_ax25_params(children, retries_restart, &medium)?,
+            medium,
             digipeat_to: kdl_bounded(children, "digipeat-to", "an integer from 1 to 65535", |n| {
                 u16::try_from(n).ok().and_then(port::Num::new)
             })?,
@@ -815,31 +814,9 @@ fn parse_port(
             netrom: parse_port_netrom(children)?,
             arngll: parse_port_arngll(children)?,
             name: name.clone(),
-        };
-        check_an_fx25_block_holds(&port.medium, port.ax25.link.max_info_len)?;
-        Ok(port)
+        })
     };
     read().map_err(|e| e.under(&label))
-}
-
-fn check_an_fx25_block_holds(medium: &Medium, max_info_len: NonZeroU16) -> Result<(), Invalid> {
-    let largest = largest_sure_info(Modulus::Mod128);
-    match medium {
-        Medium::Radio(Mode { framing: Framing::Fx25, .. })
-            if usize::from(max_info_len.get()) > largest =>
-        {
-            Err(invalid(
-                "max-frame-size",
-                max_info_len,
-                format!(
-                    "an FX.25 block is sure to hold at most {largest}; set max-frame-size to \
-                     {largest} or less, or a framing other than \"{}\"",
-                    Framing::Fx25
-                ),
-            ))
-        }
-        _ => Ok(()),
-    }
 }
 
 /// A radio port's modulation and framing.
@@ -986,6 +963,7 @@ fn parse_port_netrom(doc: &kdl::KdlDocument) -> Result<Option<PortNetrom>, Error
 fn parse_ax25_params(
     doc: &kdl::KdlDocument,
     retries_restart: RetriesRestart,
+    medium: &Medium,
 ) -> Result<Ax25Params, Error> {
     let mut params = Ax25Params::default();
     params.link.retries_restart = retries_restart;
@@ -1005,9 +983,7 @@ fn parse_ax25_params(
     if let Some(v) = kdl_integer(doc, "xid-retries")? {
         params.link.xid_retries = ranged("xid-retries", v, 0, 255)?;
     }
-    if let Some(len) = nonzero_u16(doc, "max-frame-size")? {
-        params.link.max_info_len = len;
-    }
+    params.link.max_info_len = max_frame_size(doc, medium, params.link.max_info_len)?;
     // The most a link asks for by default; a v2.2 link may agree to
     // more when it negotiates modulo 128.
     if let Some(window) = kdl_bounded(doc, "window-size", "an integer from 1 to 7", |n| {
@@ -1030,6 +1006,27 @@ fn parse_ax25_params(
 
     validate_ax25_params(&params)?;
     Ok(params)
+}
+
+fn max_frame_size(
+    doc: &kdl::KdlDocument,
+    medium: &Medium,
+    default: NonZeroU16,
+) -> Result<NonZeroU16, Error> {
+    let written = nonzero_u16(doc, "max-frame-size")?;
+    let Medium::Radio(Mode { framing, .. }) = medium else {
+        return Ok(written.unwrap_or(default));
+    };
+    let most = framing.largest_sure_info(Modulus::Mod128, 0).unwrap_or(NonZeroU16::MAX);
+    match written {
+        Some(len) if len > most => {
+            let why =
+                format!("{framing} framing is sure to carry at most {most} octets of information");
+            Err(invalid("max-frame-size", len, why).into())
+        }
+        Some(len) => Ok(len),
+        None => Ok(default.min(most)),
+    }
 }
 
 /// Domain-level validation of AX.25 parameters.

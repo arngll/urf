@@ -16,6 +16,7 @@ use urf::rose::MaxCalls;
 use urf::station;
 use urf::station::wire::NeighborOptions;
 use urf::{ax25, rose};
+use urf_protocol::ax25::Modulus;
 
 use crate::config::{Digipeat, PortArngll, PortConfig};
 use crate::heard;
@@ -386,6 +387,19 @@ impl Mac {
         &self.default_params
     }
 
+    pub(crate) fn params_in(&self, mode: Option<Mode>, digipeaters: usize) -> NegotiatedParams {
+        let framing = mode.map(|mode| mode.framing);
+        let bounds = framing.filter(|framing| framing.longest_frame().is_some());
+        let most =
+            bounds.and_then(|framing| framing.largest_sure_info(Modulus::Mod128, digipeaters));
+        match most {
+            Some(most) if most.get() < self.default_params.max_info_len() => {
+                self.default_params.with_max_info_len(most)
+            }
+            _ => self.default_params,
+        }
+    }
+
     pub(crate) fn neighbors_are(&self, neighbors: BTreeMap<station::Id, Neighbor>) {
         *self.neighbors.write() = neighbors;
     }
@@ -514,12 +528,14 @@ impl Mac {
         self.announced.lock()
     }
 
-    fn largest_frame(&self) -> u32 {
+    fn largest_frame(&self, mode: Option<Mode>) -> u32 {
         let configured = u32::from(self.default_params.max_info_len());
         let mic = self.arngll.security.as_ref().map(|security| security.mic);
         let header = protocol::arngll::FrameInfo::longest_header(mic);
         let announced = self.announced().smallest().map(usize::from);
-        let carries = announced.map(|mtu| u32::try_from(mtu.saturating_sub(header)));
+        let framing = mode.and_then(|mode| mode.framing.longest_frame());
+        let smallest = announced.into_iter().chain(framing).min();
+        let carries = smallest.map(|mtu| u32::try_from(mtu.saturating_sub(header)));
         carries.and_then(Result::ok).map_or(configured, |carries| carries.min(configured))
     }
 
@@ -552,18 +568,15 @@ impl Mac {
     }
 
     pub(crate) fn link(&self, mode: Option<Mode>) -> urf::packet::link::Link {
-        use crate::config::Medium;
-        let medium = match &self.medium {
-            Medium::Radio(default) => {
-                urf::packet::link::Medium::Radio(Some(mode.unwrap_or(*default)))
-            }
-            Medium::Wire { .. } => urf::packet::link::Medium::Wire,
-        };
+        let mode = self.mode_to(None, mode);
+        let medium = mode.map_or(urf::packet::link::Medium::Wire, |mode| {
+            urf::packet::link::Medium::Radio(Some(mode))
+        });
         urf::packet::link::Link {
             port: self.name.clone(),
             medium,
             bit_rate: self.baud_rate(mode).get(),
-            largest_frame: self.largest_frame(),
+            largest_frame: self.largest_frame(mode),
         }
     }
 
