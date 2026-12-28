@@ -27,6 +27,10 @@ const CHANNEL_CAPACITY: usize = 64;
 /// Frames beyond this are dropped at the system boundary.
 const MAX_RAW_FRAME_SIZE: usize = 65535;
 
+const KEEPALIVE: Duration = Duration::from_secs(20);
+
+const KEEPALIVE_ANSWER: Duration = Duration::from_secs(10);
+
 // ---------------------------------------------------------------------------
 // Backoff
 // ---------------------------------------------------------------------------
@@ -190,7 +194,11 @@ pub(crate) fn start(runtime: &tokio::runtime::Handle, modems: &[ModemSpec]) -> M
 fn dial(
     address: &urf::dial::Address,
 ) -> modem_api::modem_client::ModemClient<tonic::transport::Channel> {
-    modem_api::modem_client::ModemClient::new(urf::dial::dial_lazy(address))
+    let endpoint = address
+        .endpoint()
+        .http2_keep_alive_interval(KEEPALIVE)
+        .keep_alive_timeout(KEEPALIVE_ANSWER);
+    modem_api::modem_client::ModemClient::new(urf::dial::connect_lazy(address, &endpoint))
 }
 
 /// Connect to one modem and start its bridges: a receive loop for

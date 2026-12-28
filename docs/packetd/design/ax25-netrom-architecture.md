@@ -4129,6 +4129,19 @@ the adapter tells the port thread that no frame is unanswered.  A frame
 that waits in packetd for a stream to be opened does not make the channel
 busy.
 
+A modem can also stop without its streams ending: the process hangs, or
+the host it runs on is cut off, and the connection stays open.  packetd
+therefore asks each modem for an answer with HTTP/2's keepalive
+(urf-knn.68.537).  It sends a PING when it has read nothing from the modem
+for 20 seconds, and it closes the connection when the answer has not come
+in 10 seconds more.  All the streams to a modem share one connection, so
+they end together: the port has no carrier and no frame unanswered, and
+its links' T1 runs.  These are the times that packetd's sessions socket
+uses for its own clients.  The PING travels inside the connection, so it
+works over a Unix-domain socket as it does over TCP.  It shows that the
+modem's process answers, and no more: a modem that answers while its
+transmitter is stuck keeps its frames unanswered and the channel busy.
+
 Gauges beside the counters: `packetd.links.active` (an up-down counter,
 by port) moves with `record_link_created`/`record_link_torn_down`,
 and `packetd.port.queue_depth` (by channel) is recorded as the demux
