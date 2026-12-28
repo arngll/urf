@@ -4,16 +4,19 @@ use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
-use urf::kdl::schema::{Args, Kind, Positional, Section, Type, key, kind, values, with};
+use urf::kdl::schema::{
+    Args, Kind, Positional, Section, Type, key, kind, some_values, values, with,
+};
 use urf::kdl::{
-    Error, Invalid, argument, arguments, audited, block, integer_of, invalid, kdl_usize,
-    listen_address, nodes_named, ranged, shown, string_of,
+    Error, Invalid, argument, arguments, audited, block, integer_of, invalid, kdl_strings,
+    kdl_usize, listen_address, nodes_named, ranged, shown, string_of,
 };
 use urf::listen::Listen;
+use urf::station::Pattern;
 
 use super::Framing;
 use super::peer::{Address, Families, Host};
-use super::routes::Station;
+use super::routes::{Station, pattern};
 
 pub(crate) const DEFAULT_MTU: usize = 500;
 
@@ -23,7 +26,9 @@ static LISTEN_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
 
 const ROUTE: Args = Args { positional: Positional::AtLeast(4), properties: &[] };
 
-static CHANNEL: Section = Section { keys: &[with("route", Type::Values, ROUTE)] };
+static CHANNEL: Section = Section {
+    keys: &[with("broadcast", Type::Value, some_values()), with("route", Type::Values, ROUTE)],
+};
 
 static FILE: Section = Section {
     keys: &[
@@ -59,6 +64,7 @@ pub(crate) enum Bind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Channel {
     pub(crate) name: String,
+    pub(crate) broadcast: Vec<Pattern>,
     pub(crate) routes: Vec<Route>,
 }
 
@@ -175,6 +181,14 @@ impl Config {
         out.extend(self.udp.iter().map(|s| format!("socket {}: udp {}", s.name, s.bind)));
         out.extend(self.tcp.iter().map(|s| format!("socket {}: tcp {}", s.name, s.bind)));
         for channel in &self.channels {
+            if !channel.broadcast.is_empty() {
+                let names: Vec<String> = channel
+                    .broadcast
+                    .iter()
+                    .map(|name| Station::Named(*name).to_string())
+                    .collect();
+                out.push(format!("channel {} broadcast: {}", channel.name, names.join(" ")));
+            }
             out.extend(channel.routes.iter().map(|route| {
                 let reach = self.described(&route.reach);
                 format!("channel {} route {}: {reach}", channel.name, route.station)
@@ -187,7 +201,11 @@ impl Config {
         let route = Route { station: Station::Any, reach: Reach::Peer(peer) };
         match self.channels.iter_mut().find(|known| known.name == channel) {
             Some(known) => known.routes.push(route),
-            None => self.channels.push(Channel { name: channel.to_owned(), routes: vec![route] }),
+            None => self.channels.push(Channel {
+                name: channel.to_owned(),
+                broadcast: Vec::new(),
+                routes: vec![route],
+            }),
         }
     }
 
@@ -224,7 +242,8 @@ impl Config {
         }
         let label = format!("channel \"{name}\"");
         let children = block(node, &label)?;
-        let mut channel = Channel { name, routes: Vec::new() };
+        let broadcast = parse_broadcast(children).map_err(|e| e.under(&label))?;
+        let mut channel = Channel { name, broadcast, routes: Vec::new() };
         for node in nodes_named(children, "route") {
             let route = self.parse_route(node, &channel).map_err(|e| e.under(&label))?;
             channel.routes.push(route);
@@ -421,6 +440,14 @@ fn parse_bind(key: &str, host: &KdlValue, port: &KdlValue) -> Result<Bind, Inval
     }
     let ip: IpAddr = host.parse().map_err(|_| invalid(key, host, "expected an IP address or *"))?;
     Ok(Bind::One(SocketAddr::new(ip, port)))
+}
+
+fn parse_broadcast(channel: &KdlDocument) -> Result<Vec<Pattern>, Invalid> {
+    let names = kdl_strings(channel, "broadcast")?;
+    names
+        .iter()
+        .map(|name| pattern(name).map_err(|e| invalid("broadcast", name, e.to_string())))
+        .collect()
 }
 
 fn parse_connect(words: &[&KdlValue]) -> Result<Reach, Invalid> {

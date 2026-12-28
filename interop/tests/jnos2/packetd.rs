@@ -80,9 +80,9 @@ fn net(callsigns: &[&str], netrom: bool, port: &str) -> Net {
     let mut modems = Vec::new();
     for call in callsigns {
         let (mut axinetd, modem) = Axinetd::serving()
-            .kiss_listen("link", 0)
+            .kiss_listen("link", JNOS2, 0)
             .start(&bins, &dir.join(format!("axinetd-{call}.log")));
-        let kiss = axinetd.bound("channel.link", Duration::from_secs(10)).port();
+        let kiss = axinetd.bound("socket.link", Duration::from_secs(10)).port();
         children.push(axinetd);
         lines.push(SerialLine::to_port(kiss, Duration::from_secs(10)));
         modems.push(modem);

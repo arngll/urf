@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
 use tokio::time::Instant;
+use urf::station::Pattern;
 
 use super::heard;
-use super::routes::{Routes, Station};
+use super::routes::{NotSent, Routes, Station};
 
 const MOST_STRANGERS: usize = 64;
 
@@ -25,12 +26,13 @@ pub(crate) struct Stations {
 impl Stations {
     pub(crate) fn new(
         peers: impl IntoIterator<Item = (Station, usize)>,
+        broadcast: impl IntoIterator<Item = Pattern>,
         open_sockets: impl IntoIterator<Item = usize>,
     ) -> Self {
         let peers = peers.into_iter().map(|(station, peer)| (station, Address::Peer(peer)));
         let strangers =
             open_sockets.into_iter().map(|socket| (socket, heard::Table::holding(MOST_STRANGERS)));
-        Self { routes: Routes::new(peers), strangers: strangers.collect() }
+        Self { routes: Routes::new(peers, broadcast), strangers: strangers.collect() }
     }
 
     pub(crate) fn takes_strangers_on(&self, socket: usize) -> bool {
@@ -62,7 +64,11 @@ impl Stations {
         self.routes.heard(frame, address, now);
     }
 
-    pub(crate) fn addresses_for(&mut self, frame: &[u8], now: Instant) -> Vec<Address> {
+    pub(crate) fn addresses_for(
+        &mut self,
+        frame: &[u8],
+        now: Instant,
+    ) -> Result<Vec<Address>, NotSent> {
         self.forget_silent(now);
         self.routes.addresses_for(frame, now)
     }

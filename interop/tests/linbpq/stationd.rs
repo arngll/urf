@@ -212,7 +212,7 @@ impl Network {
 
         let (axinetd, modem) = Axinetd::serving()
             .bind(packetd_udp)
-            .peer("2m", bpq_udp)
+            .peer("2m", "W9BPQ", bpq_udp)
             .start(&bins, &dir.path().join("axinetd.log"));
         children.push(axinetd);
 

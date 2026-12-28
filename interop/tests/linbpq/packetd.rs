@@ -199,7 +199,7 @@ fn pair_over(bin: &Path, packetd_call: &str, nodecall: &str, setup: Setup) -> Pa
 
     let (axinetd, modem) = Axinetd::serving()
         .bind(packetd_udp)
-        .peer("2m", packetd_sends_to)
+        .peer("2m", nodecall, packetd_sends_to)
         .start(&bins, &dir.join("axinetd.log"));
     children.push(axinetd);
 
@@ -1015,7 +1015,7 @@ fn trio_over(
     {
         let (axinetd, modem) = Axinetd::serving()
             .bind(udp)
-            .peer("2m", bpq_udp)
+            .peer("2m", nodecall, bpq_udp)
             .start(&bins, &dir.join(format!("axinetd-{name}.log")));
         children.push(axinetd);
         let packetd = Packetd::start(

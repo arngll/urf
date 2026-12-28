@@ -548,14 +548,19 @@ describes what the file holds, and `axinetd --check FILE` prints what
 axinetd understood of one.  A channel in it is what a port in packetd's
 configuration names, and each `route` of the channel says where one
 station is: at a host and port number over UDP, or at the other end of a
-TCP connection.
+TCP connection.  The channel's `broadcast` line names the destinations,
+such as NODES, that every station on it should hear.
 
 axinetd sends a frame to the next station that has to handle it.  If a
 route is named for that station, the frame goes where the route says.
-Otherwise it goes where the station was last heard, and if it has not
-been heard in the last hour, or the frame is a broadcast such as NODES,
-to every address of the channel.  packetd therefore needs one port for
-the channel, not one for each station.
+Otherwise it goes where the station was last heard, if that was in the
+last hour.  A UI frame for a destination on the channel's `broadcast` line
+goes to every address of the channel.  Any other frame is not sent, and
+packetd logs the station that axinetd has no address for, so a station
+that is to be called before it has been heard needs a `route`.  A NET/ROM
+port needs `broadcast "NODES"` on its channel, or no neighbor hears the
+node's routes.  packetd needs one port for the channel, not one for each
+station.
 
 axinetd looks up the DNS name of a UDP route when it starts and every
 five minutes after that, so a station with dynamic DNS is found again

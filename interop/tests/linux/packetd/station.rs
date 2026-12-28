@@ -32,7 +32,7 @@ const LONGEST_DRAIN: Duration = Duration::from_secs(60);
 pub fn axudp(bins: &Bins, dir: &Path) -> (ChildGuard, Address) {
     Axinetd::serving()
         .bind(AXUDP_HOST)
-        .peer(PORT, AXUDP_GUEST)
+        .peer(PORT, "VM1LNX", AXUDP_GUEST)
         .start(bins, &dir.join("axinetd.log"))
 }
 

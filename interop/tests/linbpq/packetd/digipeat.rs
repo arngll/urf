@@ -45,9 +45,11 @@ struct Relay {
     udp: u16,
 }
 
-fn relay(bins: &Bins, dir: &Path, call: &str, alias: &str, ends: (u16, u16)) -> Relay {
-    let (mut radio, modem) = axinetd(bins, dir, "digi", 0, &[("2m", ends.0), ("70cm", ends.1)]);
-    let udp = radio.bound("udp", Duration::from_secs(10)).port();
+fn relay(bins: &Bins, dir: &Path, call: &str, alias: &str, ends: [(&str, u16); 2]) -> Relay {
+    let [(first, first_udp), (second, second_udp)] = ends;
+    let peers = [("2m", first, first_udp), ("70cm", second, second_udp)];
+    let (mut radio, modem) = axinetd(bins, dir, "digi", 0, &peers);
+    let udp = radio.bound("socket.udp", Duration::from_secs(10)).port();
     let children = std::vec![
         radio,
         Packetd::start(bins, dir, "digi", &relay_station(&modem, call, alias, ["2m", "70cm"]),)
@@ -63,7 +65,7 @@ fn a_call_packetd_digipeats_between_two_linbpq_reaches_the_far_end() {
     let bins = bins();
     let [a_udp, b_udp, a_telnet, b_telnet] = free_ports::<4>();
     // packetd in the middle, a radio to each LinBPQ.
-    let middle = relay(&bins, &dir, "VK3XX", "RELAY", (a_udp, b_udp));
+    let middle = relay(&bins, &dir, "VK3XX", "RELAY", [("G8BPQ-5", a_udp), ("G8BPQ-6", b_udp)]);
     let d_udp = middle.udp;
     let mut children = middle.children;
 
@@ -117,11 +119,11 @@ fn a_call_from_packetd_through_packetd_reaches_linbpq() {
     let dir = log_dir();
     let bins = bins();
     let [a_udp, b_udp, telnet] = free_ports::<3>();
-    let middle = relay(&bins, &dir, "VK3XX", "RELAY", (a_udp, b_udp));
+    let middle = relay(&bins, &dir, "VK3XX", "RELAY", [("N7LEM", a_udp), ("G8BPQ-7", b_udp)]);
     let d_udp = middle.udp;
     let mut children = middle.children;
 
-    let (radio, a_modem) = axinetd(&bins, &dir, "a", a_udp, &[("2m", d_udp)]);
+    let (radio, a_modem) = axinetd(&bins, &dir, "a", a_udp, &[("2m", "RELAY", d_udp)]);
     children.push(radio);
     let a = Packetd::start(&bins, &dir, "a", &end_station(&a_modem, "N7LEM", "2m"));
     let a_sessions = a.sessions.url();
@@ -181,7 +183,7 @@ fn a_call_from_linbpq_through_packetd_reaches_packetd() {
     let dir = log_dir();
     let bins = bins();
     let [a_udp, b_udp, telnet] = free_ports::<3>();
-    let middle = relay(&bins, &dir, "VK3XX", "RELAY", (a_udp, b_udp));
+    let middle = relay(&bins, &dir, "VK3XX", "RELAY", [("G8BPQ-8", a_udp), ("VK2DOT", b_udp)]);
     let d_udp = middle.udp;
     let mut children = middle.children;
 
@@ -194,7 +196,7 @@ fn a_call_from_linbpq_through_packetd_reaches_packetd() {
         telnet,
         &[("RELAY", d_udp), ("VK3XX", d_udp), ("VK2DOT", d_udp)],
     ));
-    let (radio, b_modem) = axinetd(&bins, &dir, "b", b_udp, &[("70cm", d_udp)]);
+    let (radio, b_modem) = axinetd(&bins, &dir, "b", b_udp, &[("70cm", "RELAY", d_udp)]);
     children.push(radio);
     let b = Packetd::start(&bins, &dir, "b", &end_station(&b_modem, "VK2DOT", "70cm"));
     let b_sessions = b.sessions.url();

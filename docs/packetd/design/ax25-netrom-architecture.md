@@ -4099,16 +4099,18 @@ the table, and for each modem:
   it sends the next, so the modem can send a window of I frames in one
   transmission.
 
-The modem answers each frame when it has sent or refused it, in the order
-of the frames.  timberwolf answers all the frames of a transmission once
-it has unkeyed.  `axinetd` answers a frame when it has sent the datagram,
-and `ether` as soon as it takes the frame, since its carrier is up while
-the frame is on the air.  A refusal is logged.  The task tells the port
-thread when the modem has frames of the port's to answer, and when it has
-answered them all, and T1 is paused in between ("T1 is paused while the
-channel is busy", above).  Each port has a stream of its own because the
-answers are in order, so on a shared stream a frame for a clear channel
-would be answered only after the frames ahead of it for a busy one.
+The modem answers each frame when it has sent or refused it, in the
+order of the frames.  timberwolf answers all the frames of a
+transmission once it has unkeyed.  `axinetd` answers a frame when it has
+sent the datagram or has found that it has no address to send it to, and
+`ether` as soon as it takes the frame, since its carrier is up while the
+frame is on the air.  A refusal is logged.  The task tells the port
+thread when the modem has frames of the port's to answer, and when it
+has answered them all, and T1 is paused in between ("T1 is paused while
+the channel is busy", above).  Each port has a stream of its own because
+the answers are in order, so on a shared stream a frame for a clear
+channel would be answered only after the frames ahead of it for a busy
+one.
 
 At most 64 frames of a port are unanswered at a time (`MAX_UNANSWERED`).
 The limit is packetd's because a frame that has gone to the modem waits
@@ -5377,12 +5379,13 @@ A third modem without a radio is `axinetd`, whose stations are on the
 Internet.  A frame goes to one of them as LinBPQ and ax25ipd send it: its
 bytes and then a CRC-16/X.25 trailer, low byte first, in a UDP datagram.
 The trailer is checked and stripped on receipt, so packetd sees what
-was on the air.  AX.25 and ARNGLL bytes go through alike, which is
+was on the air.  AX.25 and ARNGLL bytes are received alike, which is
 what ARNGLL over UDP means, neither specification defining an
-encapsulation.
+encapsulation.  Only AX.25 frames are sent, because axinetd finds the
+address a frame goes to from the frame's AX.25 path.
 
 axinetd reads its sockets and channels from a file of its own, or takes
-them as options, which the tests use; [axinetd-config.md](axinetd-config.md)
+them as options; [axinetd-config.md](axinetd-config.md)
 is the design of both.  A channel has a route for each station on it,
 named for the station, which says where the station is.  So one port of
 packetd's reaches every station of a channel, and axinetd chooses where
@@ -5395,10 +5398,13 @@ receives that the source and the digipeaters that repeated it are at the
 address it came from.  It forgets a station after an hour without a
 frame from it, and remembers at most 1024 on a channel, dropping the one
 heard longest ago for a new one, so that a sender of invented addresses
-cannot fill its memory.  A frame for a station that is neither named nor
-learned, as every NODES broadcast is, goes to every address of the
-channel, once to each.  `Routes` in `axinetd/routes.rs` makes the choice,
-without I/O.
+cannot fill its memory.  A UI frame for a station that is neither named
+nor learned goes to every address of the channel, once to each, if the
+channel's `broadcast` line names the station, as it does `NODES` on a
+channel that carries NET/ROM.  Any other frame for such a station is not
+sent, and the answer to packetd names the station.  No frame of a link
+can therefore reach more than one host.  `Routes` in `axinetd/routes.rs`
+makes the choice, without I/O.
 
 A route gives its host by IP address or by DNS name, as many AXUDP
 stations have only a dynamic DNS name to be known by.  A task for each
@@ -5506,8 +5512,8 @@ default wants one for curses.
 JNOS2's network interfaces, `winrpr`'s KISS over TCP among them,
 reach only its own TCP/IP stack, which needs a tun device to reach
 the host's.  So it attaches a pseudo-terminal as a KISS TNC, and
-testkit's `SerialLine` joins the master to `axinetd`'s `--kiss-listen`
-channel, a KISS TNC's TCP port.  It is driven through its mailbox, as
+testkit's `SerialLine` joins the master to `axinetd`'s `kiss listen`
+route, a KISS TNC's TCP port.  It is driven through its mailbox, as
 from the air: a call to it, and its `C` command, which places a call
 from its gateway.  Two more traps: it overruns a 128-octet buffer
 building its log's path from a root longer than about a hundred
@@ -5562,7 +5568,7 @@ for the same reason do not assert every frame.
 layer, `ax25_link.c`.  `tools/interop.sh` builds Direwolf and names it
 in `DIREWOLF_BIN`.  Direwolf's `NCHANNEL` command maps one of its
 channels to a KISS TNC over TCP, and that TNC is `axinetd`'s
-`--kiss-listen` channel, so there is no audio between the two.  Direwolf
+`kiss listen` route, so there is no audio between the two.  Direwolf
 allows connected mode only on the channels of its own modems, so the
 script corrects its copy to allow it on a network channel too;
 [tools.md](/docs/design/tools.md) says what the correction changes.

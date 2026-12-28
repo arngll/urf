@@ -6,15 +6,16 @@
 //! station whose "radio" is the Internet needs one that moves frames
 //! in UDP datagrams instead of audio.  Each channel here has one peer
 //! or several, each a host and port; a frame transmitted on the channel
-//! goes to the peer its next station is at, or to all of them, and a
-//! datagram from a peer is a frame received on it.
+//! goes to the peer its next station is at, or, if it is a broadcast the
+//! channel names, to all of them, and a datagram from a peer is a frame
+//! received on it.
 //!
 //! The wire form is LinBPQ's and ax25ipd's: the frame's bytes, then a
 //! two-byte CRC-16/X.25 trailer, low byte first.  The trailer is
 //! checked and stripped before delivery, so what packetd sees is what
 //! was on the air, and an ARNGLL acknowledgment's CRC matches.  A
 //! nine-byte datagram is a keepalive, not a frame, and is dropped.
-//! AX.25 and ARNGLL bytes alike go through: that is what ARNGLL over
+//! AX.25 and ARNGLL bytes alike are received: that is what ARNGLL over
 //! UDP means, since neither specification defines an encapsulation.
 //!
 //! A peer has an MTU, and a frame that would not fit with its trailer
@@ -233,8 +234,8 @@ struct Args {
     bind: SocketAddr,
 
     /// A channel and a UDP peer on it, as `name=host:port`.  A frame
-    /// transmitted on the channel goes to the peer, and every datagram
-    /// from the peer is a frame received on the channel.
+    /// for a station heard from the peer goes to the peer, and every
+    /// datagram from the peer is a frame received on the channel.
     #[arg(long = "peer", value_parser = parse_channel::<peer::Address>)]
     peers: Vec<(String, peer::Address)>,
 
@@ -444,7 +445,11 @@ impl Channel {
         let (received, _) = broadcast::channel(CHANNEL_DEPTH);
         let reception = Arc::new(Reception {
             channel: channel.name.clone(),
-            stations: Mutex::new(Stations::new(routes, open_sockets)),
+            stations: Mutex::new(Stations::new(
+                routes,
+                channel.broadcast.iter().copied(),
+                open_sockets,
+            )),
             received,
         });
         let peers = remotes
@@ -616,7 +621,11 @@ impl Axinetd {
     }
 
     async fn send_on(&self, channel: &Channel, frame: &[u8]) -> Result<(), String> {
-        let addresses = channel.reception.stations().addresses_for(frame, Instant::now());
+        let addresses = channel
+            .reception
+            .stations()
+            .addresses_for(frame, Instant::now())
+            .map_err(|e| e.to_string())?;
         let mut sent_to = Vec::new();
         let mut taken = false;
         let mut refusal = None;

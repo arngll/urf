@@ -746,13 +746,17 @@ fn a_call_over_axudp_reaches_the_node_prompt() {
     let mut stations = Stations::new(bin);
     let [a_udp, b_udp] = free_ports::<2>();
     let [a_modem, b_modem] =
-        [(a_udp, b_udp, "axinetd-a"), (b_udp, a_udp, "axinetd-b")].map(|(udp, peer, name)| {
-            let log = stations.dir.path().join(format!("{name}.log"));
-            let (axinetd, modem) =
-                Axinetd::serving().bind(udp).peer("2m", peer).start(&stations.bin, &log);
-            stations.children.push(axinetd);
-            modem
-        });
+        [(a_udp, "VK2DOT", b_udp, "axinetd-a"), (b_udp, "N7LEM", a_udp, "axinetd-b")].map(
+            |(udp, station, peer, name)| {
+                let log = stations.dir.path().join(format!("{name}.log"));
+                let (axinetd, modem) = Axinetd::serving()
+                    .bind(udp)
+                    .peer("2m", station, peer)
+                    .start(&stations.bin, &log);
+                stations.children.push(axinetd);
+                modem
+            },
+        );
     let a = stations.for_stationd("N7LEM", "2m", &a_modem, |s| s);
     stations.packetd("VK2DOT", "2m", &b_modem, |s| s);
     stations.stationd(&a);
@@ -791,18 +795,19 @@ fn stationd_that_runs_its_packetd(grace: &str) -> (Stations, u16) {
     let [near, far] = free_ports::<2>();
     let (axinetd, modem) = Axinetd::serving()
         .bind(far)
-        .peer("2m", near)
+        .peer("2m", "N7LEM", near)
         .start(&stations.bin, &dir.join("axinetd-vk2dot.log"));
     stations.children.push(axinetd);
     stations.packetd("VK2DOT", "2m", &modem, |s| s);
 
     let modem = socket_at(&dir, "axinetd-n7lem.sock");
-    let axinetd = Axinetd::serving().bind(near).peer("2m", far).arguments(&modem);
+    let axinetd = dir.join("axinetd-n7lem.kdl");
+    Axinetd::serving().bind(near).peer("2m", "VK2DOT", far).write(&axinetd, &modem);
     let station = Station::new("N7LEM", &Address::Unix(modem)).port("vhf", "2m");
     let packetd = station.write(&dir, "n7lem");
     let programs = format!(
         "programs {{\n    axinetd {}\n    packetd {}\n}}\n",
-        words(&stations.bin.bin("axinetd"), &axinetd),
+        words(&stations.bin.bin("axinetd"), &[axinetd.display().to_string()]),
         words(&stations.bin.packetd(), &[packetd.config.display().to_string()]),
     );
     let tnc = [packetd.tnc(), programs, station.to_packetctl()].concat();

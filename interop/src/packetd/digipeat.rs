@@ -45,10 +45,12 @@ pub fn axinetd(
     dir: &Path,
     name: &str,
     bind: u16,
-    peers: &[(&str, u16)],
+    peers: &[(&str, &str, u16)],
 ) -> (ChildGuard, Address) {
     peers
         .iter()
-        .fold(Axinetd::serving().bind(bind), |axinetd, (channel, at)| axinetd.peer(channel, *at))
+        .fold(Axinetd::serving().bind(bind), |axinetd, (channel, station, at)| {
+            axinetd.peer(channel, station, *at)
+        })
         .start(bins, &dir.join(format!("axinetd-{name}.log")))
 }

@@ -62,7 +62,7 @@ fn rig(arp: &str, netrom: bool) -> Rig {
     let linbpq = linbpq::start(&bin, &dir, &bpq, telnet, &dir.join("linbpq.log"), &[]);
     let (axinetd, modem) = Axinetd::serving()
         .bind(packetd_udp)
-        .peer("2m", bpq_udp)
+        .peer("2m", LINBPQ, bpq_udp)
         .start(&bins, &dir.join("axinetd.log"));
     let sessions = socket_at(&dir, "sessions.sock");
     let station = Station::new("N7LEM", &modem).port("udp", "2m").sessions_at(&sessions);

@@ -84,8 +84,8 @@ impl Medium {
 fn over_a_network_tnc(bins: &Bins, dir: &Path, lost: Option<Lost>) -> Joined {
     let patience = Duration::from_secs(60);
     let (mut axinetd, modem) =
-        Axinetd::serving().kiss_listen(PORT, 0).start(bins, &dir.join("axinetd.log"));
-    let kiss = axinetd.bound(&format!("channel.{PORT}"), Duration::from_secs(10)).port();
+        Axinetd::serving().kiss_listen(PORT, DIREWOLF, 0).start(bins, &dir.join("axinetd.log"));
+    let kiss = axinetd.bound(&format!("socket.{PORT}"), Duration::from_secs(10)).port();
     let tnc = lost.map_or(kiss, |lost| lossy::between(kiss, lost));
     let [agw_port, audio] = free_ports();
     assert!(agw_port <= HIGHEST_AGW_PORT, "Direwolf takes no AGWPORT above {HIGHEST_AGW_PORT}");

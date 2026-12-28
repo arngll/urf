@@ -46,11 +46,15 @@ The five stations reached over the Internet share one channel of
 `axinetd`, `inet`, and so one port in `packetd.kdl`, as stations on one
 frequency share a radio's.  KA5D-7, HB1BBS, KY2D and N3HYM are reached by
 AXUDP and KW1U over TCP.  Each has a `route` in `axinetd.kdl` named for
-it, by which `axinetd` sends it the frames that are for it, while a
-broadcast such as NODES goes to all five.  A sixth station takes a
-`route` there and, if it is a NET/ROM neighbor, one in `station.kdl`, and
-nothing in `packetd.kdl`.  The channel `loopback` is apart from them
-because whatever is sent on it comes back.
+it, by which `axinetd` sends it the frames that are for it and sends them
+to no other host.  The channel's `broadcast` line names the two
+destinations whose UI frames go to all five: `NODES`, which NET/ROM's
+routing broadcasts are sent to, and `QST`, which ARP requests are sent
+to.  A sixth station takes a `route` there and, if it is a NET/ROM
+neighbor, one in `station.kdl`, and nothing in `packetd.kdl`.  The channel
+`loopback` is apart from them because a frame sent on it comes back.  Its
+one route is named `KZ2X`, so a frame has to be for KZ2X, with any SSID,
+to be sent there.
 
 `stationd --check /etc/urf/station.kdl` says what would run, with the
 arguments of each program.

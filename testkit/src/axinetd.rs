@@ -9,60 +9,58 @@ use crate::logs::socket_beside;
 use crate::packetd::{Address, Bins};
 use crate::process::{ChildGuard, level, spawn_publishing};
 
-/// The arguments for one station's `axinetd`.
+/// The sockets and channels of one station's `axinetd`.
 pub struct Axinetd {
-    args: Vec<String>,
+    sockets: String,
+    channels: String,
 }
 
 impl Axinetd {
     /// Serve the modem interface on a Unix socket beside the log.
     pub fn serving() -> Self {
-        Self { args: Vec::new() }
+        Self { sockets: String::new(), channels: String::new() }
     }
 
     /// The UDP port to send from and receive on.
     #[must_use]
     pub fn bind(self, port: u16) -> Self {
-        self.arg("--bind", loopback(port))
+        self.socket("udp", "udp", port)
     }
 
     /// A channel and its UDP peer.  Every frame transmitted on the
-    /// channel goes to the peer, and every datagram from the peer is a
-    /// frame received on the channel.
+    /// channel for `station` goes to the peer, and every datagram from
+    /// the peer is a frame received on the channel.
     #[must_use]
-    pub fn peer(self, channel: &str, port: u16) -> Self {
-        self.channel("--peer", channel, port)
+    pub fn peer(self, channel: &str, station: &str, port: u16) -> Self {
+        self.channel(channel, station, &format!("udp \"udp\" \"127.0.0.1\" {port}"))
     }
 
     /// A channel whose peer listens for TCP: this end connects, as
     /// LinBPQ's `TCP-Master` does.
     #[must_use]
-    pub fn tcp_connect(self, channel: &str, port: u16) -> Self {
-        self.channel("--tcp-connect", channel, port)
+    pub fn tcp_connect(self, channel: &str, station: &str, port: u16) -> Self {
+        self.channel(channel, station, &format!("tcp connect \"127.0.0.1\" {port}"))
     }
 
     /// A channel whose peer connects over TCP, as LinBPQ's `TCP-Slave`
     /// does.
     #[must_use]
-    pub fn tcp_listen(self, channel: &str, port: u16) -> Self {
-        self.channel("--tcp-listen", channel, port)
+    pub fn tcp_listen(self, channel: &str, station: &str, port: u16) -> Self {
+        self.listen("tcp", channel, station, port)
     }
 
     /// A channel whose peer is a KISS host that connects over TCP, as a
     /// KISS TNC's TCP port does.
     #[must_use]
-    pub fn kiss_listen(self, channel: &str, port: u16) -> Self {
-        self.channel("--kiss-listen", channel, port)
+    pub fn kiss_listen(self, channel: &str, station: &str, port: u16) -> Self {
+        self.listen("kiss", channel, station, port)
     }
 
     /// Start `axinetd`, logging to `log`, and wait until its modem
     /// interface is listening.  Returns the process and that interface's
     /// address.
     pub fn start(self, bins: &Bins, log: &Path) -> (ChildGuard, Address) {
-        let socket = socket_beside(log);
-        let args = self.arguments(&socket);
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        serving_on(socket, bins, &args, log)
+        Self::start_with_file(bins, log, &self.sockets_and_channels())
     }
 
     pub fn start_with_file(
@@ -71,32 +69,47 @@ impl Axinetd {
         sockets_and_channels: &str,
     ) -> (ChildGuard, Address) {
         let socket = socket_beside(log);
-        let kdl = format!("listen unix \"{}\"\n{sockets_and_channels}", socket.display());
         let config = log.with_extension("kdl");
-        std::fs::write(&config, kdl).unwrap_or_else(|e| panic!("write {}: {e}", config.display()));
+        write_config(&config, &socket, sockets_and_channels);
         serving_on(socket, bins, &[config.to_str().expect("a path in UTF-8")], log)
     }
 
-    pub fn arguments(self, modem: &Path) -> Vec<String> {
-        self.arg("--listen", modem.display().to_string()).args
+    pub fn write(self, config: &Path, modem: &Path) {
+        write_config(config, modem, &self.sockets_and_channels());
     }
 
-    fn channel(self, flag: &str, channel: &str, port: u16) -> Self {
-        self.arg(flag, format!("{channel}={}", loopback(port)))
+    fn sockets_and_channels(&self) -> String {
+        format!("{}{}", self.sockets, self.channels)
     }
 
-    fn arg(mut self, flag: &str, value: String) -> Self {
-        self.args.extend([flag.to_owned(), value]);
+    fn listen(self, framing: &str, channel: &str, station: &str, port: u16) -> Self {
+        self.socket(channel, "tcp", port).channel(
+            channel,
+            station,
+            &format!("{framing} listen \"{channel}\" \"127.0.0.1\""),
+        )
+    }
+
+    fn socket(mut self, name: &str, transport: &str, port: u16) -> Self {
+        self.sockets += &format!("socket \"{name}\" bind {transport} \"127.0.0.1\" {port}\n");
         self
     }
+
+    fn channel(mut self, name: &str, station: &str, reach: &str) -> Self {
+        self.channels += &format!(
+            "channel \"{name}\" {{\n    broadcast \"NODES\" \"QST\"\n    route \"{station}\" {reach}\n}}\n"
+        );
+        self
+    }
+}
+
+fn write_config(config: &Path, modem: &Path, sockets_and_channels: &str) {
+    let kdl = format!("listen unix \"{}\"\n{sockets_and_channels}", modem.display());
+    std::fs::write(config, kdl).unwrap_or_else(|e| panic!("write {}: {e}", config.display()));
 }
 
 fn serving_on(socket: PathBuf, bins: &Bins, args: &[&str], log: &Path) -> (ChildGuard, Address) {
     let child = spawn_publishing(&bins.bin("axinetd"), args, log, &[("RUST_LOG", &level())]);
     crate::wait::wait_for_socket("axinetd", &socket, Duration::from_secs(10));
     (child, Address::Unix(socket))
-}
-
-fn loopback(port: u16) -> String {
-    format!("127.0.0.1:{port}")
 }

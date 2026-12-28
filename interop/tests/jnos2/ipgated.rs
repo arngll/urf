@@ -26,8 +26,8 @@ fn rig(netrom: bool, extra: &str) -> Rig {
     let dir = log_dir();
     let bins = Bins::from_env();
     let (mut axinetd, modem) =
-        Axinetd::serving().kiss_listen("link", 0).start(&bins, &dir.join("axinetd.log"));
-    let kiss = axinetd.bound("channel.link", Duration::from_secs(10)).port();
+        Axinetd::serving().kiss_listen("link", JNOS2, 0).start(&bins, &dir.join("axinetd.log"));
+    let kiss = axinetd.bound("socket.link", Duration::from_secs(10)).port();
     let line = SerialLine::to_port(kiss, Duration::from_secs(10));
     let jnos = dir.join("jnos");
     std::fs::create_dir_all(&jnos).unwrap();

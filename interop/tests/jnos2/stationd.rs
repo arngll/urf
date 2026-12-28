@@ -32,9 +32,10 @@ impl Network {
         let dir = tempfile::tempdir().unwrap();
         let mut children = Vec::new();
 
-        let (mut axinetd, modem) =
-            Axinetd::serving().kiss_listen("link", 0).start(&bins, &dir.path().join("axinetd.log"));
-        let kiss = axinetd.bound("channel.link", Duration::from_secs(10)).port();
+        let (mut axinetd, modem) = Axinetd::serving()
+            .kiss_listen("link", JNOS2, 0)
+            .start(&bins, &dir.path().join("axinetd.log"));
+        let kiss = axinetd.bound("socket.link", Duration::from_secs(10)).port();
         children.push(axinetd);
         let line = SerialLine::to_port(kiss, Duration::from_secs(10));
 

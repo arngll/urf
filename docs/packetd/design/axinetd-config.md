@@ -58,6 +58,7 @@ socket "tcp0" bind tcp "*" 10093
 // The stations reached over the Internet, which were ax25ipd.conf's
 // routes.  packetd.kdl has one port for the channel.
 channel "inet" {
+    broadcast "NODES" "QST"
     route "kz2x-12" udp "udp1" "localhost"          10095
     route "kz2x-13" udp "udp0" "pi1.kz2x.ampr.org"  10093
     route "kw1u"    udp "udp0" "kw1u.net"           10093
@@ -130,6 +131,13 @@ The rest of the line is how frames for that station travel.
 | `tcp listen` | socket, host | A station that connects to the named TCP socket, as to LinBPQ's `TCP-Slave`.  It is known by the address it connects from. |
 | `kiss listen` | socket, host | A KISS host that connects to the named TCP socket, as to a TNC's TCP port, and is known by the address it connects from. |
 
+`broadcast` names the destinations whose UI frames every station on the
+channel should hear.  There is at most one such line in a channel, with
+one destination or more, and a channel without it has no broadcasts.  A
+destination is written as a route's name is: `"NODES"` is NODES with
+every SSID, and `"NODES-0"` is that address alone.  The name `"*"` is
+refused here, because it would make every destination a broadcast.
+
 A file needs at least one channel, and a channel at least one route.
 Two channels may not have one name, nor two routes of one channel.
 This includes the name `"*"`, which the section on strangers and the one
@@ -143,7 +151,13 @@ say which channel a datagram from there belongs to.  axinetd refuses a key it do
 know, with the line it is on, as the other programs do.
 
 `axinetd --check FILE` reads the file, prints what it understood, and
-exits without binding a socket or looking up a name.
+exits without binding a socket or looking up a name.  A channel's
+broadcast destinations are on a line before its routes:
+
+```
+channel inet broadcast: NODES QST
+channel inet route KW1U: udp to kw1u.net:10093 from udp0
+```
 
 ### Strangers
 
@@ -162,11 +176,12 @@ Without such a route a datagram from an unknown address is dropped, as
 it is today, and with one it is a frame received on that channel.
 axinetd then knows the address as it knows a configured one: it learns
 the stations there, as the next section says, and sends them their
-frames and the channel's broadcasts.  The same host on a `tcp listen` or `kiss listen` route
-accepts a connection from anywhere.  A socket may have one such route.
-It has one connection at a time, as every TCP route does, and the newest
-takes the place of the one before it, whichever host each is from.  Hosts
-that are to be connected at the same time need a route each.
+frames and the broadcasts that the channel names.  The same host on a
+`tcp listen` or `kiss listen` route accepts a connection from anywhere.
+A socket may have one such route.  It has one connection at a time, as
+every TCP route does, and the newest takes the place of the one before
+it, whichever host each is from.  Hosts that are to be connected at the
+same time need a route each.
 
 A stranger is forgotten after an hour in which nothing arrived from its
 address, and axinetd keeps at most 64 of them for a socket, forgetting
@@ -187,8 +202,19 @@ changes.
 Once a channel has several routes, something has to choose among them
 for each frame packetd transmits.  A frame is for the next station that
 has to handle it: the first digipeater in its path that has not
-repeated it, or its destination if there is none.  axinetd looks for
-that station in three places, in this order.
+repeated it, or its destination if there is none.  axinetd is meant to
+know where each station is, and a channel only groups the stations that
+packetd reaches through one port.  The addresses of a channel are other
+people's hosts, so a frame for one station is not theirs to receive, and
+least of all a connect request, which each of them may answer.  A frame
+goes to the first of these that applies:
+
+1. the route that names the station;
+2. the address the station was last heard from;
+3. every address of the channel, once each, if the frame is a UI frame
+   and the channel's `broadcast` line names the station.
+
+If none applies, the frame is not sent.
 
 The first is the routes' names.  A route named with an address is for
 that address alone, and a route named with a callsign is for every SSID
@@ -226,19 +252,45 @@ it, and a channel remembers at most 1024, forgetting the one heard
 longest ago to make room for another.  The bounds are there as they are
 for strangers: the source address of a frame is whatever its sender
 writes, so one sender that invents them could otherwise fill the table.
-Forgetting a station costs little, since the next frame for it goes to
-every address of the channel, as the next paragraph says, and the station
-is learned again from its answer.  A station that a route names is never
-forgotten.
+Once a station is forgotten, no frame is sent to it until it is heard
+again, so a station that this one calls should have a route.  A station
+that a route names is never forgotten.
 
-The third is everyone.  A frame for a station that no route names and
-that axinetd has not learned goes to every address of the channel, once to
-each.  That is how a NODES broadcast or a beacon reaches every peer,
-since nothing is ever heard from NODES, with no list of broadcast
-addresses and no flag on the routes that take them, both of which
-ax25ipd needs.  It is also how the first frame to an unnamed station
-finds it.  ax25ipd's `default` route has no counterpart, because a
-frame with nowhere to go already goes to all.
+The third is for broadcasts.  A NODES broadcast is a UI frame to NODES,
+and an ARP request is one to QST.  No station has either address, so no
+route names it and nothing is heard from it, and every station on the
+channel should receive the frame.  The operator lists such destinations,
+because nothing in a frame says that its destination is not a station.
+The frame has to be a UI frame, so that a frame of a link never goes to
+more than one host, whatever the line names.  If a route does name one of
+the destinations, the frame goes to that route alone.
+
+A frame that is not sent is refused, and the answer to packetd names the
+station: `no route names KA5D-7 and it has not been heard`.  packetd logs
+the answer.  It does not end the link attempt that the frame belongs to,
+so a call to such a station fails when its retries run out.
+
+The path that is searched is an AX.25 one, so a frame that is not AX.25,
+as ARNGLL's are not, is refused too.  An ARNGLL frame that arrives is
+delivered to packetd.
+
+ax25ipd chooses in much the same way.  It looks up the same next station
+in its routes.  If it finds none it uses the default route, if there is
+one, and otherwise sends the frame to every route that has the `b` flag if
+the station is on its `broadcast` line, and drops it if not.  Besides the
+two differences in matching above, axinetd differs in these:
+
+- It learns where stations are, and has the route `"*"` for hosts that
+  the file cannot name.  ax25ipd learns nothing.
+- It has no default route, so that a frame for an unknown station cannot
+  go to a host that has nothing to do with it.
+- It has no flag on a route for broadcasts.  They go to every address of
+  the channel, and a station that should not have them is given a channel
+  of its own.
+- It sends only UI frames as broadcasts, where ax25ipd looks at the
+  address alone.
+- A broadcast destination for which there is a route goes to that route
+  alone, where ax25ipd sends the frame to the `b` routes as well.
 
 What axinetd has learned is gone when it restarts.  It is a property of
 the channel and stays inside axinetd: packetd sees a channel with
@@ -249,8 +301,9 @@ axinetd is a modem with several stations on its channel, not a
 repeater.
 
 A route with a host may be named `"*"` too.  It names no station, so
-every station at its address is learned.  That is what a route given by
-an option is, as the section on the options says.
+every station at its address is learned, and until one is heard only
+broadcasts are sent there.  That is what a route given by an option is, as
+the section on the options says.
 
 ## What packetd sees
 
@@ -294,14 +347,16 @@ is the reason to give a route a channel of its own.
 
 ## The options
 
-The options stay as they are, for the tests and for trying a route by
-hand, and say less than the file can: one UDP socket (`--bind`), and
+The options are for trying a route by hand, and say less than the file
+can: one UDP socket (`--bind`), and
 `--peer`, `--tcp-connect`, `--tcp-listen` and `--kiss-listen`, each
 `name=host:port`, where the name is the channel's.  A route given by an
 option names no station, as a route named `"*"` in the file, so its
-stations are learned.  An option that names a channel twice adds a
-second route to it, so a test that gives each channel one peer reads as
-it does now, and a test of a channel with several needs no file.
+stations are learned, and no option names a channel's broadcast
+destinations.  A channel given by options therefore sends a frame only to
+a station that it has heard, which is enough to answer a call and not
+enough to place the first one or to be a NET/ROM neighbor.  An option that
+names a channel twice adds a second route to it.
 axinetd is given a file or it is given these options, and refuses both
 together, so that there is never a question of which of two answers it
 took.
@@ -323,8 +378,10 @@ mistaken for another's.
 `docs/packetd/design/ax25-netrom-architecture.md` describes the file,
 the learning and the strangers where it describes axinetd.  The KZ2X
 example under `docs/stationd/stations/kz2x/` gets an `axinetd.kdl` and
-loses its per-peer ports.  The tests that give a channel one peer do
-not change; new ones cover a channel with several routes, an address
-and its callsign named on different routes, a learned station that
-moves and a named one that does not, a socket of both families, and a
-stranger.
+loses its per-peer ports.  The live tests write a file for each axinetd,
+in which every peer is a route named for its station and the channel has
+a `broadcast` line.  Tests cover a channel with several routes, an
+address and its callsign named on different routes, a learned station
+that moves and a named one that does not, a socket of both families, a
+stranger, a UI frame for a broadcast destination, and a frame of each
+other kind for a station that is not known.
