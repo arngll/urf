@@ -305,8 +305,9 @@ fn ports_of(
             .get(&name)
             .ok_or_else(|| anyhow::anyhow!("modem port {name} is not configured"))?;
         let (tx, rx) = crossbeam_channel::bounded(128);
-        let mac = port::Mac::from_config(port_config, config.peers.clone(), tx)
-            .map_err(|e| anyhow::anyhow!("port {name}: {e}"))?;
+        let mac =
+            port::Mac::from_config(port_config, config.peers.clone(), handle.modem_up.clone(), tx)
+                .map_err(|e| anyhow::anyhow!("port {name}: {e}"))?;
         ports.push(PortSetup { name, id: port_config.number, mac: Arc::new(mac), rx, handle });
     }
     ports.sort_by(|a, b| a.name.cmp(&b.name));

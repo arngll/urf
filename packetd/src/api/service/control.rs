@@ -36,6 +36,7 @@ impl Service {
         self.close_endpoints_elsewhere(&mut live);
         if outcome.netrom_restarted {
             self.tell(live.advertised.everything(self.nodes_alias()));
+            self.0.stack.router().iter().for_each(crate::router::Handle::announce);
         }
         Ok(outcome.applied)
     }

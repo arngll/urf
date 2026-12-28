@@ -54,6 +54,7 @@ pub(crate) struct PortHandle {
     pub(crate) tx: tokio::sync::mpsc::Sender<TransmitRequest>,
     pub(crate) channel_rx: crossbeam_channel::Receiver<Report>,
     pub(crate) modes_rx: crossbeam_channel::Receiver<Vec<Mode>>,
+    pub(crate) modem_up: tokio::sync::watch::Receiver<bool>,
 }
 
 /// Request to transmit a frame on a specific port.
@@ -224,6 +225,7 @@ fn connect(
         HashMap::new();
 
     let mut listed = HashMap::new();
+    let (up_tx, up_rx) = tokio::sync::watch::channel(false);
 
     for spec in &modem.ports {
         let (in_tx, in_rx) = crossbeam_channel::bounded(CHANNEL_CAPACITY);
@@ -249,13 +251,15 @@ fn connect(
             dcd_watch_loop(dcd_client, dcd_channel, channel_tx).await;
         });
 
-        port_handles
-            .insert(spec.name.clone(), PortHandle { rx: in_rx, tx: out_tx, channel_rx, modes_rx });
+        let modem_up = up_rx.clone();
+        port_handles.insert(
+            spec.name.clone(),
+            PortHandle { rx: in_rx, tx: out_tx, channel_rx, modes_rx, modem_up },
+        );
     }
 
     // Spawn the receive (demux) task.
     let name = modem.name.clone();
-    let (up_tx, up_rx) = tokio::sync::watch::channel(false);
     runtime.spawn(async move {
         receive_loop(&name, client, demux_senders, Arc::new(listed), up_tx).await;
     });

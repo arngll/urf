@@ -4144,7 +4144,7 @@ The adapter is the only thing that sees a modem's receive stream
 die and come back, so it owns that fact: `ModemHandle::connected`
 holds a `watch::Receiver<bool>` per modem, `false` from the moment a
 stream breaks until the next `ReceiveFrames` opens, and the gauge
-`packetd.modem.connected` records the same transitions.  Two things
+`packetd.modem.connected` records the same transitions.  Three things
 follow from it:
 
 * **Health.**  `grpc.health.v1` is served on the client socket beside
@@ -4165,6 +4165,11 @@ follow from it:
   `DisconnectRequest`, so the peers establish afresh.  Nothing happens
   on the way down: the outage may be short, and a link's own N2
   exhaustion is the honest end for one whose peer is really gone.
+* **NODES goes out on a port when its modem is there.**  Each port's
+  `Mac` has a receiver of its modem's state, and
+  `switch::Handle::can_send` says whether the ports are started and that
+  modem's stream is up.  The router asks it on every pass of its loop
+  ("NODES", below).
 
 A modem that is not there detects no carrier and sends nothing, and N2 is
 reached only if T1 runs.  So when a port's `WatchDcd` stream ends or
@@ -4399,10 +4404,22 @@ to drop frames in transit, and frames that waited while the link started
 over and came to carry less.  ROSE asks where it hands a packet to the link
 (see `rose::state`).
 
-**NODES.**  Two seconds after start and every `broadcast-interval`
-after, the table is aged and `Table::nodes_for` goes out on every
-port that does NET/ROM, as UI frames from the node's
-address to NODES under PID 0xCF.  A broadcast, NODES or RIF alike,
+**NODES.**  Every `broadcast-interval` the table is aged and
+`Table::nodes_for` goes out on every port that does NET/ROM and can
+send, as UI frames from the node's address to NODES under PID 0xCF.  The
+first broadcast on a port does not wait for the interval, which may be
+an hour.  It goes out as soon as the ports are started, the port's modem
+is there and something answers at the node.  A broadcast sent before
+then would be lost, and the neighbors on that port would know the node
+by its bare address, or not at all, until the next one.  The router
+keeps the set of ports that it has announced the node on
+(`Router::announced_on`) and drops a port from the set when its modem
+goes away, so the node is announced again on that port when the modem
+comes back, since the neighbors may have dropped its routes meanwhile.
+A new `Configure` that restarts the router with other aliases has every
+port announced on again.
+
+A broadcast, NODES or RIF alike,
 is split at the smaller of what the port holds in one frame and the
 `netrom` `paclen`, since it is neither's to overrun: an operator who
 lowers a slow or noisy port's frame size means it for these most of
@@ -5409,7 +5426,10 @@ makes the choice, without I/O.
 A route gives its host by IP address or by DNS name, as many AXUDP
 stations have only a dynamic DNS name to be known by.  A task for each
 such name looks it up at the start and every five minutes, and frames go
-to the address found last (`axinetd/peer.rs`).  A failed lookup leaves
+to the address found last (`axinetd/peer.rs`).  axinetd serves its modem
+interface once the first lookup of every name has ended, so that the
+NODES broadcast that packetd sends when it reaches the modem finds the
+peers' addresses known.  A failed lookup leaves
 that address in place, because a name server that does not answer says
 nothing about the station.  Until the first lookup succeeds the route has
 no address, and a frame that could go only there is refused.
@@ -7275,7 +7295,7 @@ The router and the ROSE switch start when `Configure` names their node,
 whether or not the ports are started, so that the station's tables can
 be read and a call from one local client to another connects.  What
 they would send by themselves waits: the links they keep up to
-neighbors, and the first NODES broadcast.  `Stack::start_ports` tells
+neighbors, and NODES broadcasts.  `Stack::start_ports` tells
 the switch, and then each of them, and does so under the lock that
 `Configure` takes, so a router that starts at the same moment either
 finds the ports started or is told.

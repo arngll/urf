@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::convert::Infallible;
 use std::fmt;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
@@ -7,7 +8,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 pub(crate) const LOOK_UP_EVERY: Duration = Duration::from_secs(5 * 60);
 
@@ -175,6 +176,7 @@ pub(crate) fn follow(
     peer: &Address,
     families: Families,
     names: &Arc<dyn NameLookup>,
+    looking_up: &mpsc::Sender<Infallible>,
 ) -> watch::Receiver<Option<SocketAddr>> {
     if let Address::Ip(ip) = peer {
         return watch::channel(Some(*ip)).1;
@@ -186,6 +188,7 @@ pub(crate) fn follow(
         families,
         Arc::clone(names),
         known,
+        looking_up.clone(),
     ));
     address
 }
@@ -196,7 +199,9 @@ async fn keep_looking_up(
     families: Families,
     names: Arc<dyn NameLookup>,
     known: watch::Sender<Option<SocketAddr>>,
+    looking_up: mpsc::Sender<Infallible>,
 ) {
+    let mut first_lookup = Some(looking_up);
     let mut lookups = tokio::time::interval(LOOK_UP_EVERY);
     let mut failing = false;
     loop {
@@ -219,6 +224,7 @@ async fn keep_looking_up(
                 failing = true;
             }
         }
+        drop(first_lookup.take());
     }
 }
 

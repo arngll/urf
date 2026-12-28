@@ -43,6 +43,7 @@
 
 use bytes::Bytes;
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::fmt::Display;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -337,7 +338,13 @@ impl Peer {
         let (connecting, framing) = match remote {
             Remote::Udp { socket, peer } => {
                 let families = opening.udp[*socket].families();
-                let address = peer::follow(&reception.channel, peer, families, &opening.names);
+                let address = peer::follow(
+                    &reception.channel,
+                    peer,
+                    families,
+                    &opening.names,
+                    &opening.looking_up,
+                );
                 return Self::Udp { socket: *socket, address };
             }
             Remote::TcpConnect(peer) => {
@@ -419,6 +426,7 @@ fn heard(channel: &str, frame: &[u8]) -> modem::Frame {
 struct Opening<'a> {
     udp: &'a [Udp],
     names: Arc<dyn NameLookup>,
+    looking_up: mpsc::Sender<Infallible>,
     expected: Vec<Vec<Expected>>,
 }
 
@@ -518,22 +526,23 @@ impl Connecting {
 
 impl Axinetd {
     /// Bind what the channels need and start receiving from every peer.
-    fn start(
+    async fn start(
         config: &Config,
         names: Arc<dyn NameLookup>,
     ) -> anyhow::Result<(Arc<Self>, JoinSet<anyhow::Error>)> {
         let sockets = Sockets::bind(&config.udp, &config.tcp)?;
-        Ok(Self::start_on(sockets, config, names))
+        Ok(Self::start_on(sockets, config, names).await)
     }
 
-    fn start_on(
+    async fn start_on(
         sockets: Sockets,
         config: &Config,
         names: Arc<dyn NameLookup>,
     ) -> (Arc<Self>, JoinSet<anyhow::Error>) {
         let Sockets { udp, tcp, listeners } = sockets;
         let expected = tcp.iter().map(|_| Vec::new()).collect();
-        let mut opening = Opening { udp: &udp, names, expected };
+        let (looking_up, mut looked_up) = mpsc::channel(1);
+        let mut opening = Opening { udp: &udp, names, looking_up, expected };
         let channels = config
             .channels
             .iter()
@@ -545,6 +554,7 @@ impl Axinetd {
                 tokio::spawn(accept(listener, Arc::clone(&expected), Arc::clone(&opening.names)));
             }
         }
+        drop(opening.looking_up);
         let this = Arc::new(Self { udp, channels, listeners, mtu: config.mtu });
         let mut receiving = JoinSet::new();
         for (index, udp) in this.udp.iter().enumerate() {
@@ -552,6 +562,7 @@ impl Axinetd {
                 receiving.spawn(Arc::clone(&this).receive(index, Arc::clone(socket)));
             }
         }
+        looked_up.recv().await;
         (this, receiving)
     }
 
@@ -819,7 +830,7 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     let _telemetry = urf::telemetry::init("axinetd", &urf::telemetry::TelemetryConfig::default())?;
-    let (axinetd, mut receiving) = Axinetd::start(&config, Arc::new(SystemResolver))?;
+    let (axinetd, mut receiving) = Axinetd::start(&config, Arc::new(SystemResolver)).await?;
     tracing::info!(
         listen = %config.listen,
         channels = ?config.channels,

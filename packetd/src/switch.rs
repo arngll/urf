@@ -937,6 +937,10 @@ impl Handle {
         self.shared.ports_started.load(Ordering::Acquire)
     }
 
+    pub(crate) fn can_send(&self, port: port::Num) -> bool {
+        self.ports_started() && self.mac(port).is_some_and(|mac| mac.modem_is_up())
+    }
+
     /// Who is watching frames pass and stations heard.
     pub(crate) fn monitor(&self) -> &crate::monitor::Subscribers {
         &self.shared.monitor

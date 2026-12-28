@@ -127,6 +127,7 @@ pub(crate) struct Mac {
     default_params: NegotiatedParams,
     /// Physical link medium.
     medium: crate::config::Medium,
+    modem_up: watch::Receiver<bool>,
     modem_lists: crate::sync::RwLock<Vec<Mode>>,
     announced: crate::sync::Mutex<crate::announced::Mtus>,
     neighbors: crate::sync::RwLock<BTreeMap<station::Id, Neighbor>>,
@@ -159,6 +160,7 @@ impl Mac {
     pub(crate) fn from_config(
         config: &PortConfig,
         peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
+        modem_up: watch::Receiver<bool>,
         tx: crossbeam_channel::Sender<Leaving>,
     ) -> std::io::Result<Self> {
         Ok(Self {
@@ -173,6 +175,7 @@ impl Mac {
             repeated: crate::dupe::Repeated::new(),
             default_params: NegotiatedParams::from(config.ax25.link),
             medium: config.medium.clone(),
+            modem_up,
             modem_lists: crate::sync::RwLock::new(Vec::new()),
             announced: crate::sync::Mutex::default(),
             neighbors: crate::sync::RwLock::new(BTreeMap::new()),
@@ -303,6 +306,10 @@ impl Mac {
 
     pub(crate) fn hears_of_channel(&self, report: crate::busy::Report, at: Instant) -> bool {
         self.busy.send_if_modified(|clock| clock.hear(report, at))
+    }
+
+    pub(crate) fn modem_is_up(&self) -> bool {
+        *self.modem_up.borrow()
     }
 
     /// The port's name.

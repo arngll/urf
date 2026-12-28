@@ -131,6 +131,17 @@ The rest of the line is how frames for that station travel.
 | `tcp listen` | socket, host | A station that connects to the named TCP socket, as to LinBPQ's `TCP-Slave`.  It is known by the address it connects from. |
 | `kiss listen` | socket, host | A KISS host that connects to the named TCP socket, as to a TNC's TCP port, and is known by the address it connects from. |
 
+axinetd binds its sockets and then looks up the host name of every `udp`
+route, all at the same time.  It serves the modem interface once each of
+those lookups has ended, whether it found an address or failed.  packetd
+sends its first NODES broadcast on a port when it reaches the port's
+modem, so a modem that answered before it knew its peers' addresses would
+have nowhere to send that broadcast.  A name that does not resolve holds
+axinetd up only for as long as the system's resolver tries: with the
+usual settings of `resolv.conf`, five seconds and two attempts for each
+name server.  A peer whose name is found only by a later lookup misses the
+first broadcast and hears the next.
+
 `broadcast` names the destinations whose UI frames every station on the
 channel should hear.  There is at most one such line in a channel, with
 one destination or more, and a channel without it has no broadcasts.  A

@@ -81,10 +81,6 @@ const LINK_QUEUE: usize = 64;
 /// stops taking the session's writes.
 const CIRCUIT_QUEUE: usize = 8;
 
-/// The first NODES broadcast goes out this long after start, so the
-/// ports are up to send it.
-const FIRST_BROADCAST: Duration = Duration::from_secs(2);
-
 /// T1's floor for a circuit, and what it is before a round trip is
 /// measured.  A far end may hold its acknowledgment for its T2 before
 /// sending it on its own, and a T1 shorter than that sends the last
@@ -166,6 +162,7 @@ pub(crate) enum Command {
     Addresses(Addresses),
     Report(Report),
     PortsStarted,
+    Announce,
     Route(RouteCommand),
     Datagram {
         destination: station::Id,
@@ -258,6 +255,10 @@ impl Handle {
 
     pub(crate) fn ports_started(&self) {
         let _ = self.commands.send(Command::PortsStarted);
+    }
+
+    pub(crate) fn announce(&self) {
+        let _ = self.commands.send(Command::Announce);
     }
 
     pub(crate) fn addresses_are(&self, addresses: BTreeSet<station::Id>) {
@@ -486,6 +487,7 @@ pub(crate) struct Router {
     node_quality: Quality,
     broadcast_interval: Duration,
     ports: BTreeMap<port::Num, PortNetrom>,
+    announced_on: BTreeSet<port::Num>,
     table: Table<port::Num>,
     circuits: Circuits,
     links: Links<Inp3Link>,
@@ -531,9 +533,7 @@ impl Router {
             }
         }
         let mut timers = Timers::default();
-        if setup.switch.ports_started() {
-            timers.set(Timer::Broadcast, now + FIRST_BROADCAST);
-        }
+        timers.set(Timer::Broadcast, now + config.broadcast_interval);
         if let Some(inp3) = &config.inp3 {
             timers.set(Timer::Inp3(Inp3Timer::Negative), now + inp3.negative_delay);
             timers.set(Timer::Inp3(Inp3Timer::Positive), now + inp3.positive_delay);
@@ -557,6 +557,7 @@ impl Router {
             node_quality: config.quality,
             broadcast_interval: config.broadcast_interval,
             ports: setup.ports,
+            announced_on: BTreeSet::new(),
             table,
             circuits: Circuits::default(),
             links,
@@ -623,6 +624,7 @@ impl Router {
         self.deliver_pending();
         self.quiesce();
         self.report_links_beneath();
+        self.announce();
         self.tell_switch_neighbors();
     }
 
@@ -1205,10 +1207,8 @@ impl Router {
             }
             Command::Addresses(addresses) => self.on_addresses(addresses),
             Command::Report(report) => self.on_report(report),
-            Command::PortsStarted => {
-                self.timers.set(Timer::Broadcast, self.now + FIRST_BROADCAST);
-                self.place_every_kept();
-            }
+            Command::PortsStarted => self.place_every_kept(),
+            Command::Announce => self.broadcast(),
             Command::Route(command) => self.on_route(command),
             Command::Datagram { destination, family, info, sent } => {
                 let _ = sent.send(self.send_datagram(destination, family, &info));
@@ -1736,9 +1736,22 @@ impl Router {
     fn broadcast(&mut self) {
         if !self.answered() {
             debug!(node = %self.node, "nothing answers at the node; no NODES");
+        }
+        self.announced_on.clear();
+        self.announce();
+    }
+
+    fn announce(&mut self) {
+        let can_send: BTreeSet<port::Num> =
+            self.ports.keys().copied().filter(|&port| self.switch.can_send(port)).collect();
+        self.announced_on.retain(|port| can_send.contains(port));
+        if !self.answered() {
             return;
         }
         for (&port, policy) in &self.ports {
+            if !can_send.contains(&port) || self.announced_on.contains(&port) {
+                continue;
+            }
             let paclen = self.broadcast_paclen(port);
             let bodies = match policy.broadcast {
                 Broadcast::All => self.table.nodes_for(port, paclen),
@@ -1756,6 +1769,7 @@ impl Router {
             }
             debug!(%port, "NODES sent");
         }
+        self.announced_on = can_send;
     }
 
     /// Every circuit told packetd is going, every link let go.
