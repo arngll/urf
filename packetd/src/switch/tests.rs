@@ -2005,6 +2005,34 @@ fn a_frame_to_us_through_a_relay_is_heard_with_the_relay_and_the_way_it_was_goin
 }
 
 #[test]
+fn a_frame_to_us_or_to_all_on_its_way_to_a_relay_is_taken_only_once_the_relay_has_sent_it_on() {
+    use protocol::arngll::{Direction, FrameInfo, FrameType};
+    let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let heard = arngll_heard_by(&handle, "NJ7P");
+    let through_w1aw = |to, direction| {
+        FrameInfo::data(to, ham("N7LEM"), Some((ham("W1AW"), direction))).with_ack_requested(true)
+    };
+    for to in [ham("NJ7P"), HamAddr::BROADCAST] {
+        handle.route_frame(VHF, &through_w1aw(to, Direction::Inbound).to_vec(b"hi"));
+        assert!(heard.try_arngll().is_none());
+        assert!(port_rx.try_recv().is_err(), "not acknowledged");
+        handle.route_frame(VHF, &through_w1aw(to, Direction::Outbound).to_vec(b"hi"));
+        assert!(heard.try_arngll().is_some());
+        assert!(heard.try_arngll().is_none());
+    }
+
+    let request = protocol::arngll::beacon::MacCommand::BeaconRequest { nonce: None }.encode();
+    let asks = |direction| {
+        through_w1aw(ham("NJ7P"), direction).as_type(FrameType::MacCommand).to_vec(&request)
+    };
+    let beacons = handle.mac(VHF).unwrap().beacons();
+    handle.route_frame(VHF, &asks(Direction::Inbound));
+    assert_eq!(beacons.until_due(Instant::now()), None);
+    handle.route_frame(VHF, &asks(Direction::Outbound));
+    assert_eq!(beacons.until_due(Instant::now()), Some(Duration::ZERO));
+}
+
+#[test]
 fn a_beacon_request_is_answered_at_once_when_to_us_and_after_a_backoff_when_to_all() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let mac = handle.mac(VHF).unwrap().clone();
