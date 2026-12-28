@@ -10,6 +10,7 @@
       "packetd::bin/packetd listener::loom_models::two_services_registering_at_once_are_told_apart",
       "packetd::bin/packetd security::loom_models::a_frame_heard_twice_at_once_is_taken_once",
       "packetd::bin/packetd security::loom_models::two_senders_never_take_the_same_counter",
+      "packetd::bin/packetd security::loom_models::two_senders_send_their_frames_in_the_order_of_the_counters",
       "packetd::bin/packetd subscribers::loom_models::pruning_never_takes_a_live_subscriber",
       "packetd::bin/packetd switch::loom_models::one_link_to_a_peer_however_the_threads_interleave",
       "packetd::bin/packetd switch::loom_models::the_link_table_never_passes_its_bound"

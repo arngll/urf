@@ -73,6 +73,14 @@ impl Mac {
         }
     }
 
+    pub(crate) fn arngll_frame(
+        &self,
+        info: &protocol::arngll::FrameInfo,
+        payload: &[u8],
+    ) -> Result<bytes::Bytes, crate::security::NotSent> {
+        self.send_arngll(info, payload, |frame| frame)
+    }
+
     pub(crate) fn station_for_tests(
         name: &str,
         call: &str,

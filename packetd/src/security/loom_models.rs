@@ -19,9 +19,9 @@ fn two_senders_never_take_the_same_counter() {
         );
         let theirs = {
             let port = Arc::clone(&port);
-            loom::thread::spawn(move || [port.counter(), port.counter()])
+            loom::thread::spawn(move || [0; 2].map(|_| port.counter(&mut port.own.lock())))
         };
-        let mine = [port.counter(), port.counter()];
+        let mine = [0; 2].map(|_| port.counter(&mut port.own.lock()));
         let mut taken: Vec<u32> = mine
             .into_iter()
             .chain(theirs.join().expect("the other sender"))
@@ -29,6 +29,42 @@ fn two_senders_never_take_the_same_counter() {
             .collect();
         taken.sort_unstable();
         assert_eq!(taken, [0, 1, 2, 3]);
+    });
+}
+
+#[test]
+fn two_senders_send_their_frames_in_the_order_of_the_counters() {
+    use protocol::arngll::FrameInfo;
+    use protocol::arngll::security::Key;
+    use urf::arngll::HamAddr;
+
+    loom::model(|| {
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        let addr = |call: &str| HamAddr::try_from_callsign(call).expect("a callsign");
+        let info = FrameInfo::data(addr("NJ7P"), addr("N7LEM"), None);
+        let port = Arc::new(
+            Port::start(
+                ArngllSecurity::keyless(dir.path().join("counter"))
+                    .sharing("NJ7P", Key::new(*b"n7lem-nj7p key!!")),
+            )
+            .expect("a counter file"),
+        );
+        let sent = Arc::new(loom::sync::Mutex::new(Vec::new()));
+        let send = |port: &Port, info: &FrameInfo, sent: &loom::sync::Mutex<Vec<u32>>| {
+            port.seal_and_send(info, b"hello", |frame| {
+                let (sealed, _) = FrameInfo::parse(&frame).expect("a frame");
+                let counter = sealed.security().expect("secured").counter();
+                sent.lock().expect("the queue").push(counter);
+            })
+            .expect("sent");
+        };
+        let other = {
+            let (port, info, sent) = (Arc::clone(&port), info.clone(), Arc::clone(&sent));
+            loom::thread::spawn(move || send(&port, &info, &sent))
+        };
+        send(&port, &info, &sent);
+        other.join().expect("the other sender");
+        assert_eq!(*sent.lock().expect("the queue"), [0, 1]);
     });
 }
 

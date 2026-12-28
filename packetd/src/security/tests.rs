@@ -15,6 +15,10 @@ impl Port {
     fn outstanding(&self) -> usize {
         self.asked.lock().len()
     }
+
+    pub(crate) fn seal(&self, info: &FrameInfo, payload: &[u8]) -> Result<Vec<u8>, NotSent> {
+        self.seal_and_send(info, payload, Vec::from)
+    }
 }
 
 fn shared() -> Key {
@@ -68,6 +72,30 @@ fn a_port_reserves_a_block_of_counters_before_it_seals_and_starts_past_it() {
     assert_eq!(counter_file(&file), "2000\n");
     assert_eq!(counter_of(&port.seal(&to_nj7p, b"on").unwrap()), 2000);
     assert_eq!(counter_file(&file), "3000\n", "stored before 2000 went");
+}
+
+#[test]
+fn no_frame_is_sealed_until_the_one_sealed_before_it_has_been_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = started(
+        ArngllSecurity::keyless(dir.path().join("vhf.counter")).sharing("NJ7P", shared()),
+    );
+    let to_nj7p = data("NJ7P", "N7LEM");
+    let (sends, sent) = std::sync::mpsc::channel();
+    let (port, to_nj7p, sends) = (&port, &to_nj7p, &sends);
+    std::thread::scope(|threads| {
+        port.seal_and_send(to_nj7p, b"first", |first| {
+            threads.spawn(move || {
+                port.seal_and_send(to_nj7p, b"second", |second| {
+                    sends.send(counter_of(&second)).unwrap();
+                })
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            sends.send(counter_of(&first)).unwrap();
+        })
+        .unwrap();
+    });
+    assert_eq!(sent.try_iter().collect::<Vec<u32>>(), [0, 1]);
 }
 
 #[test]
