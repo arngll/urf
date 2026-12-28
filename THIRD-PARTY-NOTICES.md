@@ -3,9 +3,9 @@
 This repository is licensed under the ISC license in `LICENSE`.  Parts
 of timberwolf's modem follow the design of two other projects, whose
 licenses ask that their notices be kept.  The code is our own; what was
-taken is described under each project.  packetd's ARNGLL frame types
-were written with a third project's source read beside the
-specification, and its notice is kept for the same reason.
+taken is described under each project.  The ARNGLL addresses and frame
+types follow a third project, some of them closely, and its notice is
+kept for the same reason.
 
 ## pymodem
 
@@ -86,12 +86,17 @@ frequency for a low-pass or at the center of the band for a bandpass.
 
 ## arngll-rust
 
-The ARNGLL frame types in `packetd/protocol/src/arngll/frame.rs` and the
-HAM-64 addresses in `urf/src/arngll` were written from the ARNGLL and
-ARNCE specifications with arngll-rust read beside them, and the tests of
-the frame types take their sample frames from arngll-rust's
-`arngll/src/frame_info.rs`: the stations X1X and HUXLEY and the payload
-`Payload`.
+The HAM-64 addresses in `urf/src/arngll` follow arngll-rust's `hamaddr`
+crate.  `ham_char.rs` is adapted from its `ham_char.rs`: the `HamChar`
+type with its `NUL` and `ESC` characters, the conversion from an ASCII
+byte and the table for the conversion back, and the three-character
+chunk with its conversions to and from a 16-bit number.  `ham_addr.rs`
+and `eui.rs` take the names of their types and of several methods from
+its `ham_addr.rs` and `eui.rs`.  The ARNGLL frame types in
+`packetd/protocol/src/arngll/frame.rs` were written from the ARNGLL
+specification with arngll-rust's `arngll/src/frame_info.rs` read beside
+it, and their tests take sample frames from it: the stations X1X and
+HUXLEY and the payload `Payload`.
 
     MIT License
 
