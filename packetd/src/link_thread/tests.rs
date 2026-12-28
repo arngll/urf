@@ -7091,6 +7091,17 @@ fn a_link_made_with_sabm_sends_nothing_of_a_layer_3_packet_longer_than_n1() {
 }
 
 #[test]
+fn a_layer_3_packet_a_link_cannot_carry_is_logged_at_warn() {
+    let (mut lt, frame_tx, _port_rx, rose_rx) = rose_link(256);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"first"));
+    let _rose = next_tapped(&rose_rx).session.expect("ROSE's end");
+    let line = " WARN a write the link cannot cut is dropped port=vhf remote=N7LEM local=NJ7P \
+                error=257 octets is longer than the 256 of an I field on a link that does not \
+                segment len=257\n";
+    assert_eq!(logged(|| rose_writes(&mut lt, 257)), line);
+}
+
+#[test]
 fn a_link_whose_peers_xid_was_answered_segments_a_layer_3_packet_longer_than_n1() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(test_link_params());
     let (rose_tx, rose_rx) = crossbeam_channel::unbounded();

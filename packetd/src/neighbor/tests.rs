@@ -218,11 +218,13 @@ fn a_link_that_says_it_was_reset_is_up_again() {
 }
 
 #[test]
-fn the_largest_unit_a_link_carries_is_the_one_it_reports_now() {
+fn what_a_link_carries_is_one_frame_at_the_ports_n1_until_it_reports_and_then_what_it_reports() {
+    let (switch, _mgmt_rx) = switch_with_room_for(1);
+    let carried = |links: &Links<u8>| links.unit_carried(via(), &switch);
     let mut links: Links<u8> = Links::new(Owner::Rose, us());
     let (attachment, session) = session::attach();
     adopt(&mut links, via(), session);
-    assert_eq!(links.largest_unit(via()), None);
+    assert_eq!(carried(&links), Some(256));
     let segmenting = session::Effective {
         modulus: urf_protocol::ax25::Modulus::Mod128,
         window: 4,
@@ -234,11 +236,14 @@ fn the_largest_unit_a_link_carries_is_the_one_it_reports_now() {
     let up = session::Established::Ax25(segmenting);
     attachment.room().unwrap().expect("room").send(Received::Connected(up));
     assert_eq!(links.poll().up, [via()]);
-    assert_eq!(links.largest_unit(via()), Some(32_639));
-    let started_over = session::Effective { largest_packet: 256, segments: false, ..segmenting };
+    assert_eq!(carried(&links), Some(32_639));
+    let started_over =
+        session::Effective { n1: 178, largest_packet: 178, segments: false, ..segmenting };
     let figures = session::Figures { link: Some(started_over), ..session::Figures::default() };
     attachment.report_figures(figures);
-    assert_eq!(links.largest_unit(via()), Some(256));
+    assert_eq!(carried(&links), Some(178));
+    let gone = Via { port: port::num(9), ..via() };
+    assert_eq!(links.unit_carried(gone, &switch), None);
 }
 
 #[test]

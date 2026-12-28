@@ -1185,6 +1185,30 @@ fn a_port_with_no_max_frame_size_has_256_or_the_most_its_framing_is_sure_to_carr
 }
 
 #[test]
+fn the_summary_says_what_a_netrom_port_whose_frames_are_short_of_netroms_longest_carries() {
+    let summary = |port: &str, netrom: &str| {
+        let written = format!("{}\n{netrom}\n", config_with_ax25(port));
+        Config::parse(&written).unwrap().summary().split_off(5)
+    };
+    let said = |circuits: u16, size: u16| {
+        format!(
+            "netrom on port 1 vhf: on a link that does not segment, a circuit sends at most \
+             {circuits} octets of data in a frame, and a frame passed on for another node is \
+             dropped if it is longer than {size}"
+        )
+    };
+    let netrom = "netrom {\n}";
+    assert_eq!(summary("max-frame-size 256", netrom), ["netrom"]);
+    assert_eq!(summary("max-frame-size 255", netrom), ["netrom".to_owned(), said(235, 255)]);
+    assert_eq!(summary("max-frame-size 178", netrom), ["netrom".to_owned(), said(158, 178)]);
+    let short = "netrom {\n    paclen 100\n}";
+    assert_eq!(summary("max-frame-size 178", short), ["netrom".to_owned(), said(100, 178)]);
+    let off = "max-frame-size 178\nnetrom {\n    enabled #false\n}";
+    assert_eq!(summary(off, netrom), ["netrom"]);
+    assert_eq!(summary("max-frame-size 178", ""), Vec::<String>::new());
+}
+
+#[test]
 fn a_port_on_a_wire_has_any_max_frame_size_and_256_with_none() {
     let on_a_wire = |line: &str| {
         let wire = config_with_ax25(line)

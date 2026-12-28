@@ -591,6 +591,58 @@ fn data_is_split_at_paclen_with_more_follows() {
     assert_eq!(c.queued(), 0);
 }
 
+fn octets(n: usize) -> NonZeroUsize {
+    NonZeroUsize::new(n).unwrap()
+}
+
+fn pieces(effects: &Effects) -> Vec<(bool, &[u8])> {
+    effects.transmit.iter().map(|o| (o.header.more_follows(), &o.info[..])).collect()
+}
+
+#[test]
+fn a_piece_is_cut_to_what_is_carried_as_it_goes_and_goes_again_as_it_went() {
+    let mut c = connected(Params { paclen: octets(6), ..windowed(2) });
+    c.fit(octets(4));
+    let effects = c.send(t0(), Bytes::from_static(b"0123456789abcd"));
+    assert_eq!(pieces(&effects), vec![(true, &b"0123"[..]), (true, b"4567")]);
+    assert_eq!((c.paclen(), c.queued(), c.unsent()), (octets(4), 2, 1));
+
+    c.fit(octets(3));
+    assert_eq!((c.paclen(), c.queued(), c.unsent()), (octets(3), 2, 1));
+    let effects = c.t1_expired(t0());
+    assert_eq!(pieces(&effects), vec![(true, &b"0123"[..]), (true, b"4567")]);
+    let effects = c.on_frame(t0(), &iack(1), Bytes::new());
+    assert_eq!(pieces(&effects), vec![(true, &b"89a"[..])]);
+
+    c.fit(octets(1000));
+    assert_eq!((c.paclen(), c.queued(), c.unsent()), (octets(6), 1, 1));
+    let effects = c.on_frame(t0(), &iack(3), Bytes::new());
+    assert_eq!(pieces(&effects), vec![(false, &b"bcd"[..])]);
+    assert_eq!((c.queued(), c.unsent()), (0, 0));
+}
+
+#[test]
+fn what_is_written_before_paclen_changes_goes_at_the_old_paclen_and_the_rest_at_the_new() {
+    for (new, after) in
+        [(2, vec![(true, &b"ab"[..]), (false, b"cd")]), (6, vec![(false, &b"abcd"[..])])]
+    {
+        let start = Params { paclen: octets(3), ..windowed(1) };
+        let mut c = connected(start.clone());
+        let _ = c.send(t0(), Bytes::from_static(b"01234567"));
+        let _ = c.retune(t0(), Params { paclen: octets(new), ..start });
+        let _ = c.send(t0(), Bytes::from_static(b"abcd"));
+        let mut gone = Vec::new();
+        for nr in 1..=4 {
+            let effects = c.on_frame(t0(), &iack(nr), Bytes::new());
+            gone.extend(pieces(&effects).into_iter().map(|(more, data)| (more, data.to_vec())));
+        }
+        let expected = [vec![(true, &b"345"[..]), (false, b"67")], after].concat();
+        let expected: Vec<_> =
+            expected.into_iter().map(|(more, data)| (more, data.to_vec())).collect();
+        assert_eq!(gone, expected, "a paclen of {new}");
+    }
+}
+
 #[test]
 fn an_empty_message_is_an_information_frame_with_no_octets() {
     let mut c = connected(params());

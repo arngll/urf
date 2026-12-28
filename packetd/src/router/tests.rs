@@ -2196,7 +2196,6 @@ fn an_option_set_on_a_circuit_is_answered_with_what_is_in_effect() {
     let header = TransportHeader::new(circuit.index, circuit.id, 5, 9, Opcode::ConnectAck);
     router.on_local(via, &Frame::new(network, &header, &[2]));
     let _ = netrom_frames_sent(&to_a);
-    let longest = u32::try_from(router.params.paclen.get()).unwrap();
     let secs = Duration::from_secs;
     for (asked, in_effect) in [
         (Setting::Window(bounded(1)), Setting::Window(bounded(1))),
@@ -2207,7 +2206,7 @@ fn an_option_set_on_a_circuit_is_answered_with_what_is_in_effect() {
         (Setting::Busy(secs(30)), Setting::Busy(secs(30))),
         (Setting::Idle(Some(secs(60))), Setting::Idle(Some(secs(60)))),
         (Setting::Paclen(bounded(10)), Setting::Paclen(bounded(10))),
-        (Setting::Paclen(bounded(1000)), Setting::Paclen(bounded(longest))),
+        (Setting::Paclen(bounded(1000)), Setting::Paclen(bounded(40))),
     ] {
         let name = urf::packet::wire::Setting::name(&asked);
         for ask in [session::Ask::Set(asked), session::Ask::Get(name)] {
@@ -3305,7 +3304,7 @@ fn a_message_in_two_pieces_counts_as_acknowledged_once_the_far_end_has_both() {
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
     let (circuit, _link, caller) = circuit_up_to(&mut router, via);
-    let message = Bytes::from(vec![b'7'; 300]);
+    let message = Bytes::from(vec![b'7'; 60]);
     let written = Request::Data { pid: Pid::NoLayer3, data: message };
     assert!(router.step(Picked::Session(circuit, Ok(written)), router.now));
     for (nr, acknowledged) in [(1, 0), (2, 1)] {
@@ -3588,4 +3587,169 @@ fn an_rtt_message_waits_for_a_link_whose_queue_is_full_instead_of_being_dropped(
     assert_eq!(router.links.queued(b), 64);
     passes(&mut router, 240);
     assert_eq!(router.links.queued(b), 65);
+}
+
+fn link_reports(router: &mut Router, link: &Attachment, segments: bool, n1: u16) {
+    let effective = session::Effective {
+        modulus: urf_protocol::ax25::Modulus::Mod8,
+        window: 4,
+        n1,
+        compression: false,
+        largest_packet: usize::from(n1),
+        segments,
+    };
+    let up = Received::Connected(Established::Ax25(effective));
+    link.room().unwrap().expect("room").send(up);
+    passes(router, 0);
+}
+
+fn writes(router: &mut Router, circuit: CircuitId, len: usize) {
+    let data = Request::Data { pid: Pid::NoLayer3, data: Bytes::from(vec![b'7'; len]) };
+    let now = router.now;
+    assert!(router.step(Picked::Session(circuit, Ok(data)), now));
+}
+
+fn lengths_sent(link: &Attachment) -> Vec<usize> {
+    netrom_frames(link).iter().map(Bytes::len).collect()
+}
+
+#[test]
+fn a_circuits_frames_are_no_longer_than_one_frame_of_a_link_that_does_not_segment() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (circuit, link, _caller) = circuit_up_to(&mut router, via);
+    writes(&mut router, circuit, 70);
+    assert_eq!(lengths_sent(&link), [60, 50]);
+}
+
+#[test]
+fn a_circuits_frames_are_netroms_longest_on_a_link_that_segments() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (circuit, link, _caller) = circuit_up_to(&mut router, via);
+    link_reports(&mut router, &link, true, 60);
+    writes(&mut router, circuit, 300);
+    assert_eq!(lengths_sent(&link), [256, 84]);
+}
+
+#[test]
+fn what_is_written_before_a_circuit_is_up_goes_in_frames_its_link_carries() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (link, session) = session::attach();
+    router.links.adopt(link_to(via), session);
+    let (_, _caller) = places(&mut router, calling(via.id, id("N7LEM")));
+    let circuit = *router.served.keys().next().expect("the circuit is served");
+    writes(&mut router, circuit, 70);
+    let _ = netrom_frames(&link);
+    router.on_local(via, &said_on(circuit, via, Opcode::ConnectAck, (5, 9), &[2]));
+    assert_eq!(lengths_sent(&link), [60, 50]);
+}
+
+struct TwoWays {
+    router: Router,
+    small: Via<port::Num>,
+    large: Via<port::Num>,
+    to_large: Attachment,
+    _to_small: Attachment,
+    _frames: crossbeam_channel::Receiver<crate::port::Leaving>,
+}
+
+fn best_by_the_large_port() -> TwoWays {
+    let (mut router, small, large, _frames) = test_router();
+    let small = Via { id: id("VK2AAA"), port: small };
+    let large = Via { id: id("K7ABC"), port: large };
+    let (to_large, session) = session::attach();
+    router.links.adopt(link_to(large), session);
+    let (_to_small, session) = session::attach();
+    router.links.adopt(link_to(small), session);
+    hears_nodes(&mut router, large, &[("W1AW", "HQ", 250)]);
+    TwoWays { router, small, large, to_large, _to_small, _frames }
+}
+
+impl TwoWays {
+    fn calls_w1aw(&mut self, through: Option<FirstHop>) -> (CircuitId, session::Session) {
+        let call = Call { through, ..calling(id("W1AW"), id("N7LEM")) };
+        let (_, caller) = places(&mut self.router, call);
+        let circuit = *self.router.served.keys().next().expect("the circuit is served");
+        self.w1aw_says(circuit, Opcode::ConnectAck, (5, 9), &[2]);
+        let _ = netrom_frames(&self.to_large);
+        (circuit, caller)
+    }
+
+    fn w1aw_says(&mut self, circuit: CircuitId, opcode: Opcode, seq: (u8, u8), info: &[u8]) {
+        let w1aw = Via { id: id("W1AW"), port: self.large.port };
+        self.router.on_local(self.large, &said_on(circuit, w1aw, opcode, seq, info));
+    }
+}
+
+#[test]
+fn a_circuits_frames_fit_every_way_there_is_to_its_node_and_not_only_the_best() {
+    let mut ways = best_by_the_large_port();
+    hears_nodes(&mut ways.router, ways.small, &[("W1AW", "HQ", 100)]);
+    let (circuit, _caller) = ways.calls_w1aw(None);
+    writes(&mut ways.router, circuit, 70);
+    assert_eq!(lengths_sent(&ways.to_large), [60, 50]);
+}
+
+#[test]
+fn a_circuit_through_a_given_first_neighbor_is_held_to_that_neighbors_link_alone() {
+    let mut ways = best_by_the_large_port();
+    hears_nodes(&mut ways.router, ways.small, &[("W1AW", "HQ", 100)]);
+    let through = FirstHop { neighbor: ways.large.id, port: Some(ways.large.port) };
+    let (circuit, _caller) = ways.calls_w1aw(Some(through));
+    writes(&mut ways.router, circuit, 300);
+    assert_eq!(lengths_sent(&ways.to_large), [256, 84]);
+}
+
+#[test]
+fn what_waits_for_the_window_as_a_way_that_carries_less_is_learned_goes_in_shorter_frames() {
+    let mut ways = best_by_the_large_port();
+    let (circuit, _caller) = ways.calls_w1aw(None);
+    writes(&mut ways.router, circuit, 542);
+    assert_eq!(lengths_sent(&ways.to_large), [256, 256]);
+    hears_nodes(&mut ways.router, ways.small, &[("W1AW", "HQ", 100)]);
+    ways.w1aw_says(circuit, Opcode::InformationAck, (0, 2), b"");
+    assert_eq!(lengths_sent(&ways.to_large), [60, 50]);
+}
+
+#[test]
+fn a_rif_is_no_longer_than_the_neighbors_link_carries() {
+    let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
+    let (a, _to_a) = interlinked(&mut router, "K1ABC", "$N");
+    let (_b, to_b) = interlinked(&mut router, "K7ABC", "$N");
+    link_reports(&mut router, &to_b, false, 60);
+    let metric = Metric::new(Duration::from_secs(1), 1);
+    let rips = (b'A'..=b'H').map(|last| protocol::netrom::inp3::Rip {
+        node: id(&format!("W1A{}", char::from(last))),
+        metric,
+        options: vec![],
+    });
+    hears(&mut router, a, Rif { rips: rips.collect() }.encode(), None);
+    let mut told = Vec::new();
+    for _ in 0..4 {
+        passes(&mut router, 10);
+        told.extend(rifs_in(&netrom_frames(&to_b)));
+    }
+    let lengths: Vec<usize> = told.iter().map(|rif| rif.encode().len()).collect();
+    assert_eq!(lengths, [56, 34]);
+}
+
+#[test]
+fn an_rtt_message_and_the_reflection_of_a_neighbors_fit_a_link_that_carries_178_octets() {
+    let via = Via { id: id("VK2EEE"), port: port::num(2) };
+    let (mut router, _small, _large, _frames) = test_router_with(|config, routes| {
+        config.inp3 = Some(Inp3Config::default());
+        routes.push(StaticRoute { inp3: Some(Default::default()), ..route_to("VK2EEE") });
+    });
+    let (link, session) = session::attach();
+    router.links.adopt(link_to(via), session);
+    link_reports(&mut router, &link, false, 178);
+    assert_eq!(lengths_sent(&link), [178]);
+
+    let theirs = rtt_from(via, "$N");
+    hears(&mut router, via, theirs.clone(), None);
+    let mut back = theirs[..178].to_vec();
+    back[14] -= 1;
+    assert_eq!(netrom_frames(&link), [Bytes::from(back)]);
 }
