@@ -1265,11 +1265,11 @@ all and takes the modulus from the SABM(E), and LinBPQ never runs mod
 128 to begin with.
 
 An N(R) a link cannot account for is error J, as the specification
-says.  Direwolf lets it by for buggy TNCs.  packetd does not, and
-the LinBPQ suite passes so: the peer that matters never sends one, and an
-acknowledgment naming a frame the link never sent is not something
-to swallow, the reordering ether having shown what a sequence number
-that means two things costs.  If a TNC that sends them turns up, the
+says.  Direwolf lets it by for buggy TNCs.  packetd does not, and the
+LinBPQ suite passes with the check in force: the peer that matters
+never sends one, and an acknowledgment naming a frame the link never
+sent is not something to swallow, the reordering ether having shown
+what a sequence number that means two things costs.  If a TNC that sends them turns up, the
 place for tolerance is a per-peer entry, not a default.
 
 What follows the report departs from the specification on purpose.
