@@ -112,14 +112,14 @@ impl<A: Copy + Eq> Routes<A> {
         self.learned.forget_silent(now);
         let frame = Addressed::parse(frame).map_err(|_| NotSent::NotAx25)?;
         let next = frame.path().next_hop();
-        if let Some(address) = self.named(next).or_else(|| self.learned.get(&next).copied()) {
-            return Ok(vec![address]);
-        }
         let is_ui = frame.unnumbered() == Some(UnnumberedKind::Ui);
         if is_ui && self.broadcast.iter().any(|name| name.matches(&next)) {
             return Ok(self.addresses.clone());
         }
-        Err(NotSent::Unknown(next))
+        self.named(next)
+            .or_else(|| self.learned.get(&next).copied())
+            .map(|address| vec![address])
+            .ok_or(NotSent::Unknown(next))
     }
 
     fn named(&self, id: Id) -> Option<A> {

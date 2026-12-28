@@ -209,14 +209,24 @@ people's hosts, so a frame for one station is not theirs to receive, and
 least of all a connect request, which each of them may answer.  A frame
 goes to the first of these that applies:
 
-1. the route that names the station;
-2. the address the station was last heard from;
-3. every address of the channel, once each, if the frame is a UI frame
-   and the channel's `broadcast` line names the station.
+1. every address of the channel, once each, if the frame is a UI frame
+   and the channel's `broadcast` line names the station;
+2. the route that names the station;
+3. the address the station was last heard from.
 
 If none applies, the frame is not sent.
 
-The first is the routes' names.  A route named with an address is for
+The first is for broadcasts.  A NODES broadcast is a UI frame to NODES,
+and an ARP request is one to QST.  No station has either address, and
+every station on the channel should receive the frame.  The operator
+lists such destinations, because nothing in a frame says that its
+destination is not a station.  The frame has to be a UI frame, so that a
+frame of a link never goes to more than one host, whatever the line
+names.  The line is looked at first, so that neither a route with one of
+its names nor a frame that arrives from one can narrow a broadcast to a
+single host.
+
+The second is the routes' names.  A route named with an address is for
 that address alone, and a route named with a callsign is for every SSID
 of it that no other route names, so the more specific name wins:
 
@@ -236,7 +246,7 @@ and one with SSID 0 as the same thing, a match for every SSID, so it
 cannot route SSID 0 by itself; here `"kw1u"` is every SSID and
 `"kw1u-0"` is that one.
 
-The second is what axinetd has learned, as an Ethernet switch learns.
+The third is what axinetd has learned, as an Ethernet switch learns.
 When a frame arrives from some address, the stations that have already
 handled it (its source, and each digipeater that has repeated it) are
 at that address, and axinetd remembers so unless a route names the
@@ -255,15 +265,6 @@ writes, so one sender that invents them could otherwise fill the table.
 Once a station is forgotten, no frame is sent to it until it is heard
 again, so a station that this one calls should have a route.  A station
 that a route names is never forgotten.
-
-The third is for broadcasts.  A NODES broadcast is a UI frame to NODES,
-and an ARP request is one to QST.  No station has either address, so no
-route names it and nothing is heard from it, and every station on the
-channel should receive the frame.  The operator lists such destinations,
-because nothing in a frame says that its destination is not a station.
-The frame has to be a UI frame, so that a frame of a link never goes to
-more than one host, whatever the line names.  If a route does name one of
-the destinations, the frame goes to that route alone.
 
 A frame that is not sent is refused, and the answer to packetd names the
 station: `no route names KA5D-7 and it has not been heard`.  packetd logs
@@ -289,8 +290,9 @@ two differences in matching above, axinetd differs in these:
   of its own.
 - It sends only UI frames as broadcasts, where ax25ipd looks at the
   address alone.
-- A broadcast destination for which there is a route goes to that route
-  alone, where ax25ipd sends the frame to the `b` routes as well.
+- A broadcast destination for which there is a route goes to every
+  address of the channel once, where ax25ipd sends the frame to that route
+  and to the `b` routes as well.
 
 What axinetd has learned is gone when it restarts.  It is a property of
 the channel and stays inside axinetd: packetd sees a channel with

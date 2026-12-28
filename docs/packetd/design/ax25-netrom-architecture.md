@@ -5398,11 +5398,11 @@ receives that the source and the digipeaters that repeated it are at the
 address it came from.  It forgets a station after an hour without a
 frame from it, and remembers at most 1024 on a channel, dropping the one
 heard longest ago for a new one, so that a sender of invented addresses
-cannot fill its memory.  A UI frame for a station that is neither named
-nor learned goes to every address of the channel, once to each, if the
-channel's `broadcast` line names the station, as it does `NODES` on a
-channel that carries NET/ROM.  Any other frame for such a station is not
-sent, and the answer to packetd names the station.  No frame of a link
+cannot fill its memory.  A UI frame for a destination that the
+channel's `broadcast` line names, as it does `NODES` on a channel that
+carries NET/ROM, goes to every address of the channel, once to each.  Any
+other frame for a station that is neither named nor learned is not sent,
+and the answer to packetd names the station.  No frame of a link
 can therefore reach more than one host.  `Routes` in `axinetd/routes.rs`
 makes the choice, without I/O.
 
