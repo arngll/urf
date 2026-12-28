@@ -147,7 +147,7 @@ fn vk2dot_with_a_route_to_kz2x_and_none_to_n7lem(timers: &str) -> Three {
 
 #[test]
 fn a_call_to_a_station_no_route_names_and_not_heard_reaches_no_address_and_fails() {
-    let three = vk2dot_with_a_route_to_kz2x_and_none_to_n7lem("t1 \"1s\"\nn2 1");
+    let three = vk2dot_with_a_route_to_kz2x_and_none_to_n7lem("t1 \"2s\"\nn2 1");
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut far_frames = runtime.block_on(watch(&three.far.sessions.url()));
     let mut other_frames = runtime.block_on(watch(&three.other.sessions.url()));
