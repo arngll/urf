@@ -105,13 +105,10 @@ its clients, and [packet-api.md](packet-api.md) governs it.
 against the specification, not against the code.  Where a model and
 the code disagree, the specification says which one is wrong, and it
 is usually the code: a model changed to agree with the code asserts
-nothing and hides what it was written to catch.  Reading
-`ax25_collision.tla` this way is what found that an unexpected UA on a
-live link went unreported where both editions call it error C
-(ukza-skc).  Where the code departs from the specification on purpose,
-the model says so in the same breath, names what decided it, and keeps
-checking the rest: the request we answer being the link rather than
-staying outstanding is one such departure, and `ax25_collision.tla`
+nothing and hides what it was written to catch.  Where the code departs from the
+specification on purpose, the model says so in the same breath, names what
+decided it, and keeps checking the rest: the request we answer being the link
+rather than staying outstanding is one such departure, and `ax25_collision.tla`
 holds the evidence that decided it.
 
 ### Crate Boundaries
@@ -194,10 +191,7 @@ code:
   they read most-significant-bit first, the reverse of how AX.25 numbers
   its fields, and they have no writer.
 
-This replaces the hand-written cursor functions the crate carried before
-(a `&mut &[u8]` and a `whole` length threaded through each helper), and
-answers what removed winnow from two of the parsers earlier (ukza-1nl.41):
-no error is invented, no wrapper is unwrapped, and no length is patched
+No error is invented, no wrapper is unwrapped, and no length is patched
 back after the fact.
 
 #### Frame Classification
@@ -285,7 +279,7 @@ digipeaters as direct fields:
   by frame kind.  `Body::I` holds N(S), N(R), P, a `Pid` and the
   info; `Body::S` its kind, N(R), P/F and any info; `Body::U` its
   kind, an `Unnumbered`, P/F and the info.  `Unnumbered::Ui` holds
-  the UI frame's `Pid`; no other kind has one (ukza-831.123).  An I
+  the UI frame's `Pid`; no other kind has one.  An I
   or a UI frame always has a PID: one with nothing after its control
   field does not parse (`Error::TooShort`).  A link drops such an I
   frame as it drops any frame it cannot read; a UI frame's control
@@ -416,7 +410,7 @@ from it (`NegotiatedParams::modulus`); there is no second field to
 disagree with it.  A peer's SABM(E) on a link that is up starts it over
 at the modulus asked for from `configured`, as the SDL's "set version"
 has it, rather than keeping what an XID settled: a mod-128 window of 32
-kept into a SABM's modulo 8 is what panicked (ukza-831.96.29).
+cannot be kept into a SABM's modulo 8.
 
 ##### Transition Pattern
 
@@ -665,7 +659,7 @@ the SABME.  The state's type says which command is out.
    station that answered the first never sees the second.  An FRMR to
    that one is a station older than v2.2 (4.3.3.2): section 6.3.2's
    default set stands, modulo 8 among it, and the connection is made
-   with SABM, after exactly two XIDs (ukza-831.96.44).  DM to the XID →
+   with SABM, after exactly two XIDs.  DM to the XID →
    a station with no link, Linux `net/ax25` with no XID code at all or
    JNOS2 with no link up (`lapb.c`, `LAPB_DISCONNECTED`'s default arm),
    answering a command it has no state for.  C5.2 takes only an FRMR
@@ -679,8 +673,8 @@ the SABME.  The state's type says which command is out.
    with SABM.  That is how Direwolf treats a DM to its SABME
    (`ax25_link.c`, `dm_frame` in state 5), having found that the
    KPC-3+ answers a SABME with DM rather than the FRMR the v2.0 text
-   asks for, and a v2.0 TNC that DMs our XID DMs the SABME too
-   (ukza-831.105).  The SABM waits for T1: a DM carries nothing to say
+   asks for, and a v2.0 TNC that DMs our XID DMs the SABME too.
+   The SABM waits for T1: a DM carries nothing to say
    which command it answers, and a channel that copies frames can
    deliver a second copy of the DM to the XID after the SABME has gone
    out.  Taken for a refusal at once, it would send the SABM and bring
@@ -695,8 +689,7 @@ the SABME.  The state's type says which command is out.
    `v22` the operator said the station negotiates, so a DM, an FRMR to
    both XIDs, or an answer that cannot be read fails the call, as
    silence does (step 5), rather than taking it for v2.0;
-   `ax25_negotiation.tla`'s `V22IsV22` holds it to that
-   (ukza-831.96.49).
+   `ax25_negotiation.tla`'s `V22IsV22` holds it to that.
 5. The XID unanswered after `xid_max_retries` repeats (default 1,
    `xid-retries` in the port's `ax25` block) → silence is not refusal,
    and it does not say what the station speaks either.  Direwolf takes
@@ -736,16 +729,15 @@ the SABME.  The state's type says which command is out.
    station that answers none.  LinBPQ ignores an XID for a station it
    already holds a link with -- which is every node it exchanges NET/ROM
    with, and any station called twice inside its `IDLETIME` -- so two T1
-   expiries is what that peer costs, measured at twenty-four seconds
-   before this (ukza-7fy.23).  It is waited for by its own size rather
+   expiries is what that peer costs.  It is waited for by its own size rather
    than by T1: `RttEstimator::t1_for` times a question as long as it and
    its answer take on the channel, plus the response delay the link
    already allows a peer for answering, and never longer than T1.  T1 is
    what a longest frame costs -- at 1200 baud with 256-octet frames it
    is six seconds on a fresh link, twice the configured three -- and
    waiting that for a fifty-octet question buys nothing when failing
-   costs only the negotiation.  The same exchange that took twelve
-   seconds to give up on takes a little over two (ukza-7fy.28).
+   costs only the negotiation.  The exchange takes a little over
+   two seconds to give up on.
 6. DM or FRMR to the SABM(E) → the peer refuses the *call*.  Nothing
    falls back: either the negotiation said this station takes what was
    asked for, or the operator said so with `v20+` and was wrong.  Asking
@@ -838,12 +830,11 @@ What XID has no field for stays the port's whatever the outcome: the
 response delay (T2), the idle timeout (T3) and how often an XID is
 asked again.  An answer, a silent or refusing peer's default set, and
 an XID on a link that is up each replace what is negotiated and
-keep those (`NegotiatedParams::settled`, ukza-buu).  What is settled
+keep those (`NegotiatedParams::settled`).  What is settled
 is what the link runs: `LinkContext::settle` takes it and times the
 link afresh, T1 being the greater of the two offered (6.3.2), as far as
 a peer may raise it (see `XidParams::negotiate`), and N1
-the longest frame the channel floor is measured from; before this a
-negotiated T1 was written down and never waited (ukza-831.96.50).
+the longest frame the channel floor is measured from.
 
 Per-link state: each data-link instance tracks its negotiated parameters
 independently.  Some peers may be v2.2, others v2.0 simultaneously.
@@ -891,8 +882,8 @@ the response, the window and I field (4.3.3.7) being the peer's limits.
 So the answer is what `XidParams::negotiate` makes of the two offers,
 and the link keeps it: the switch builds a link for an admitted XID
 command as it does for a SABM(E), and the link waits in `XidAnswered`,
-with what was agreed in its context, for the SABM(E) that opens it
-(ukza-831.96.41).  That is LinBPQ's own shape, a link in its state 1
+with what was agreed in its context, for the SABM(E) that opens it.
+That is LinBPQ's own shape, a link in its state 1
 until the SABM comes (`L2Code.c`, `ProcessXIDCommand`).  A SABM(E) for
 the modulus that the answer named makes the link with what was agreed.
 One for the other modulus shows that the caller never had the answer and
@@ -985,8 +976,8 @@ over, as soon as an RR, final or not, command or response, says the
 peer is busy no more (`TimerRecovery::busy_cleared`), as SDL C4.5b
 clears the peer busy condition on any RR and C4.5a then sends what
 is queued, and as Linux's requeued frames and LinBPQ's reset LINKNS
-go when their RNR condition clears (ukza-831.96.81).  Waiting for
-T1's next enquiry instead cost each busy episode up to one T1 and one
+go when their RNR condition clears.  Waiting for
+T1's next enquiry instead would cost each busy episode up to one T1 and one
 of the N2 tries.  This holds only in timer recovery: in Connected an
 RR after an unsolicited RNR sends nothing again, as neither Linux nor
 LinBPQ does, since the RNR may have crossed frames the peer took.  A
@@ -998,8 +989,7 @@ spec says should poll for clearing of busy, and loss of subsequent RR
 will cause hang"), as AX.25 2.0 §2.4.4.7 and SDL C4.7a have it.  This
 departs from 2.2 §6.4.9 and SDL C4.5b, and from Linux, which stop T1
 and start T3 there: a Linux peer clears its busy condition with one
-unpolled RR, and with that RR lost the link would wait up to T3
-(ukza-831.96.81).
+unpolled RR, and with that RR lost the link would wait up to T3.
 
 A busy peer may keep a link that is in use for as long as it likes,
 but not one that is coming down.  While a disconnect is pending, which
@@ -1024,7 +1014,7 @@ New data from the session goes during recovery too, as SDL C4.5a
 has it: the DL-DATA request is queued, and the I frame goes while the
 window is open and the peer is not busy, and waits otherwise, in the
 link thread's held pieces, as it would on a link that is Connected
-(`TimerRecovery::on_data_request`, ukza-831.96.84).  T1 runs on for
+(`TimerRecovery::on_data_request`).  T1 runs on for
 the enquiry, which stays the round trip being timed.  Linux's
 `ax25_kick` sends in state 4 the same way; LinBPQ sends nothing while
 its poll is out, and 2.2 §6.4.11 reads as suspending transmission
@@ -1111,11 +1101,11 @@ ROSE call is kept as the worked example of what the option is for: with
 the default count both links fail although every piece was delivered.
 
 A link whose DISC is out still answers the peer, as C4.3 has it: the
-peer's DISC with UA (`AwaitingRelease::on_disc`, ukza-831.97), and
+peer's DISC with UA (`AwaitingRelease::on_disc`), and
 its SABM or SABME, or an I, RR, RNR or REJ command that polls, with
-DM (`AwaitingRelease::answer`, ukza-831.96.21), F copying P each
+DM (`AwaitingRelease::answer`), F copying P each
 time, and it waits on for the answer to its own DISC.  A SABM(E) or
-poll was ignored, which left a peer asking to connect, or asking
+poll ignored would leave a peer asking to connect, or asking
 whether we are there, to wait out its own N2 T1 expiries.  JNOS2's
 `LAPB_DISCPENDING` answers as the SDL does.  Linux answers the DISC
 with UA but takes it as the end of the link (`ax25_std_in.c`, state
@@ -1124,17 +1114,17 @@ leaves the peer's UA to our DISC arriving at a station with no link.
 The model has the transitions as `PeerCommandWhileRelease` and
 `ReleaseT1Expired`, and the crossing DISC as `PeerDiscWhileRelease`, whose
 `CrossingDiscAnswered` `ax25_connected_disc_ignored.cfg` violates by
-ignoring it, as the code did (ukza-831.104).  Only a UA or DM with F set answers our DISC, which
+ignoring it.  Only a UA or DM with F set answers our DISC, which
 went with P set: a UA with F clear is error D and the wait goes on,
-and a DM with F clear is left alone (C4.3, ukza-831.96.72).  Linux
+and a DM with F clear is left alone (C4.3).  Linux
 checks the bit in state 2 as well; JNOS2's `LAPB_DISCPENDING` does not.
 
 A link that is asking answers the peer's DISC with DM, F copying P,
 and asks on: the peer has no link with us to release (C4.2 state 1,
 C4.6b state 5, and the disconnected state's answer while the XID is
 out).  A session that hangs up while the SABM(E) is out is not
-dropped, as it was, leaving the link to call on and come up under
-nobody (ukza-831.96.33).  C4.2 requeues the request, so the link keeps
+dropped, which would leave the link to call on and come up under
+nobody.  C4.2 requeues the request, so the link keeps
 it (`Asking::disconnect_requested`) and keeps asking: a UA then brings
 the link up only to send DISC and wait in `AwaitingRelease`, and a DM
 or N2 expiries end the call as they would have.  While it waits the
@@ -1157,7 +1147,7 @@ Only a UA or DM with F set answers the SABM(E) or the XID, each of
 which goes with P set (C4.2, C4.6a and b).  A UA with F clear is
 error D and the request stays out; a DM with F clear is one 6.3.6.3
 has a station send unsolicited so that it is not taken for an answer,
-and is left alone (ukza-831.96.32).  Linux checks the bit in state 1
+and is left alone.  Linux checks the bit in state 1
 too; LinBPQ does not.  Neither model has P or F: every UA and DM in
 them answers a command sent with P set, and a frame with F clear moves
 no state, except the DM that answers an I frame with no link, which
@@ -1203,24 +1193,22 @@ the command indicates, which is the link up at the modulus both asked
 for.  It departs from the SDL, whose states 1 and 5 (C4.2, C4.6b)
 answer the same request with UA and keep our own outstanding, as
 LinBPQ does while its SABM is out (L2STATE 2), and from Linux, which
-answers UA and keeps its request out too (ukza-831.96.88).  So the three candidate behaviors were compared in
-[ax25_collision.tla](/docs/packetd/formal/ax25_collision.tla) before the
-code changed: keep ours out and let T1 send it again (`Sdl`), take the
-request we answered (`Adopt`), or take it at T1 instead (`AdoptOnT1`).
-Only taking it brings the pair up after a lost SABM(E) with no T1
-expiry (`ax25_collision_adopt_recovers.cfg` finds it;
-`ax25_collision_sdl.cfg` and `ax25_collision_adopt_on_t1.cfg` hold
-`NoQuietRecovery`), and none of the three invents a reset:
-`NoResetWithoutLossOrT1` holds under all three.  Two packetd whose first
-SABME is lost took a full T1 to come up, one's link waiting on the
-other's retry, and come up at once now
-(`two_inp3_neighbors_come_up_when_the_first_sabme_is_lost`, six
-seconds to a fifth of one).
+answers UA and keeps its request out too.  The three candidate behaviors are
+compared in [ax25_collision.tla](/docs/packetd/formal/ax25_collision.tla): keep
+ours out and let T1 send it again (`Sdl`), take the request we answered
+(`Adopt`), or take it at T1 instead (`AdoptOnT1`).  Only taking it brings the
+pair up after a lost SABM(E) with no T1 expiry
+(`ax25_collision_adopt_recovers.cfg` finds it; `ax25_collision_sdl.cfg` and
+`ax25_collision_adopt_on_t1.cfg` hold `NoQuietRecovery`), and none of the three
+invents a reset: `NoResetWithoutLossOrT1` holds under all three.  Two packetd
+whose first SABME is lost come up at once, with neither link waiting on the
+other's retry
+(`two_inp3_neighbors_come_up_when_the_first_sabme_is_lost`).
 
 Disconnecting on the different-request collision follows the text
 over the SDL and over Linux, and has a price the model states: both
 ends are in the disconnected state with each other's requests and
-answers still in the channel, which is where ukza-831.96.71 begins.
+answers still in the channel.
 
 Agreement on the modulus is mutual and positive, and the specification
 never mixes them: 4.3.3.2 has the UA to a SABME be acceptance of
@@ -1250,12 +1238,9 @@ on a link that is already the answer to a request is reported as error
 C, which is what both editions call it -- "unexpected UA in states 3, 4
 or 5" -- and nothing else follows: the numbers stand, nothing is sent,
 and no connection is established that is established already, which is
-what takes JNOS2 into the firestorm its own `lapb.c` describes.  This
-was silently discarded until the collision model was read against the
-specification and turned out to be the one that had it right.
+what takes JNOS2 into the firestorm its own `lapb.c` describes.
 A UA with no link at all is errors C and D, as C4.1 has it: reported,
-and nothing is sent (`Disconnected::on_ua`, ukza-831.96.37).  It was
-dropped without a word, and `ax25_collision.tla` agreed.
+and nothing is sent (`Disconnected::on_ua`).
 
 The modulus a link runs at is the one its state type says.
 `Connected` is reached from `SabmSent`, from `SabmeSent`, or by
@@ -1265,7 +1250,7 @@ at it.  Within one call there is one candidate.  Across calls there is
 not: a request or an answer from an earlier call that outlives it is
 taken by the next, since AX.25 gives a U frame no identifier and a
 connection no incarnation number, and the ends can come up at different
-moduli (ukza-831.96.71, below).
+moduli (below).
 
 While a station opened with SABME and fell back to SABM, the same thing
 happened within one call, so a link came up unconfirmed and would not
@@ -1280,16 +1265,15 @@ all and takes the modulus from the SABM(E), and LinBPQ never runs mod
 128 to begin with.
 
 An N(R) a link cannot account for is error J, as the specification
-says.  Letting it by, as Direwolf and ubpq do for buggy TNCs, was the
-default until 2026-09-16, when the LinBPQ suite was run strict and
-passed (ukza-gbq): the peer that matters never sends one, and an
+says.  Direwolf lets it by for buggy TNCs.  packetd does not, and
+the LinBPQ suite passes so: the peer that matters never sends one, and an
 acknowledgment naming a frame the link never sent is not something
 to swallow, the reordering ether having shown what a sequence number
 that means two things costs.  If a TNC that sends them turns up, the
 place for tolerance is a per-peer entry, not a default.
 
-What follows the report departs from the specification on purpose
-(ukza-831.96.23).  The SDL has N(R) error recovery (C4.4b, C4.4c,
+What follows the report departs from the specification on purpose.
+The SDL has N(R) error recovery (C4.4b, C4.4c,
 C4.5b): the link is asked for again from the top, as for an FRMR, and
 Linux does the same (`ax25_std_nr_error_recovery`, `ax25_std_in.c`).
 Here the frame that showed the error is dropped, J is reported, and
@@ -1344,10 +1328,10 @@ knobs `Fallback`, `StaleGuard`, `Confirm` and `Tolerant`.
 
 Not asking twice within a call is not the whole of it.  The model as it
 stands, the code's XID first, any UA taken for the request out and the
-other states as they are, found the same disagreement across calls once
-a frame can outlive one T1 expiry, before `Link::Settling` (Hold FALSE:
+other states as they are, finds the same disagreement across calls once
+a frame can outlive one T1 expiry, without `Link::Settling` (Hold FALSE:
 `ax25_collision_stale_unheld.cfg` and
-`ax25_collision_misread_unheld.cfg`, ukza-831.96.71): two stations collide
+`ax25_collision_misread_unheld.cfg`): two stations collide
 with different requests and both disconnect, the DM that refused one
 turns the next XID into a SABM, and the UA answering an abandoned SABME
 completes that SABM, one end up at 128 and the other at 8.  Over a
@@ -1387,7 +1371,7 @@ its port's: what an XID settled on the old link, segmenting included,
 is over at both ends.  What the receive window held that the
 session had not taken is handed out first, as a DISC hands it out.
 The UA that answers is the link confirmed a second time, which the
-link thread turns into a reset below.  It was ignored (ukza-831.96.24).
+link thread turns into a reset below.
 LinBPQ re-establishes the same way (`SDUFRM`), and Linux too
 (`ax25_std_in.c`, states 3 and 4).  JNOS2 does not, having folded the
 FRMR into the duplicate UA whose re-establishment it switched off to
@@ -1401,11 +1385,10 @@ over on it.  One that has not may take the SABM(E) for a copy of the
 first and keep its numbers, as LinBPQ does (see "A copy of the SABM(E)"
 below), so DISC goes instead, and once the peer answers it with UA or
 DM the link is asked for as a new one, both ends starting from zero
-(`AwaitingRelease::recall`, `AwaitingRelease::released`,
-ukza-831.96.78).  Every peer takes a DISC on an up link, LinBPQ in its
-FRMR state included (L2Code.c line 1100, ahead of every state check),
-and no peer keeps its numbers across one.  The cost is at the far
-end: its session hears a disconnect and a new connection where a
+(`AwaitingRelease::recall`, `AwaitingRelease::released`).  Every peer takes a
+DISC on an up link, LinBPQ in its FRMR state included (L2Code.c line 1100, ahead
+of every state check), and no peer keeps its numbers across one.  The cost is at
+the far end: its session hears a disconnect and a new connection where a
 reset would have left it in place, and a peer that called us, with
 nothing listening for a call back, answers the new SABM(E) with DM and
 the link is down.  LinBPQ closes its session on a reset anyway
@@ -1451,8 +1434,8 @@ again for the new link: the link thread keeps what the session wrote
 as it wrote it (`Written`), and compresses, segments and cuts it to
 the paclen and N1 only when its first piece goes to the transmit
 window, so a reset or a new connection, which may agree another N1
-or no compression, never sends what was cut for the old one
-(ukza-831.96.94).  A session that has not read
+or no compression, never sends what was cut for the old one.
+A session that has not read
 what the old link gave it has no room to be told, so the Reset
 waits (`pending_reset`), delivered after that data and before the
 new link's, rather than being dropped.
@@ -1483,9 +1466,8 @@ receive window held before the indication that ends or resets it:
 the peer's DISC and DM, a SABME a v2.0 link refuses, a SABM(E) that
 resets the link, an FRMR, N2 expiries in timer recovery, and a DAMA
 master's silence (`Connected::undelivered`).  Each of those frames
-was acknowledged on arrival, so the peer takes it as delivered; the
-peer's DM, the refused SABME, the N2 give-up and the reset dropped
-it until ukza-831.96.22 and .70.  A session's own hang-up is the one
+was acknowledged on arrival, so the peer takes it as delivered.
+A session's own hang-up is the one
 exception: it asked for the link to go.
 
 ##### XID Parameter Negotiation (`ax25::xid`)
@@ -1548,14 +1530,10 @@ selective reject would leave packetd running implicit reject on a link
 whose other end believes it settled selective reject.
 
 Getting these wrong is invisible between two stations that read the
-same table, which is how packetd ran for months with the modulus in the
-classes field, TEST where modulo 8 belongs and the 16-bit FCS where
-modulo 128 belongs (ukza-7fy.22).  LinBPQ reads the right table and
-answered FRMR, which was read here as LinBPQ being older than v2.2 --
-it is not; it negotiates at modulo 8 and its `ProcessXIDCommand` is
-real.  Figure 4.6's worked example transmits the three octets least
-significant first, and Direwolf's `xid.c` and JNOS2's `sendxid`
-(`lapb.c`) do the same; LinBPQ reads and writes them most significant
+same table.  LinBPQ reads the right table and answers a wrong field
+with FRMR; it negotiates at modulo 8.  Figure 4.6's worked example transmits the
+three octets least significant first, and Direwolf's `xid.c` and JNOS2's
+`sendxid` (`lapb.c`) do the same; LinBPQ reads and writes them most significant
 first (`L2Code.c`, `ProcessXIDCommand` and `L2SENDXID`).  Three agreeing
 readings beat one, so this follows the figure, and asks LinBPQ again
 its way when it FRMRs (step 4 of the negotiation above).  LinBPQ's own
@@ -1597,7 +1575,7 @@ deciding: LinBPQ sends them 0x00 0x21.
 A parameter the XID does not name, a group length of zero included,
 is 6.3.2's default for version 2.2: selective reject and modulo 128
 when PI 3 is absent, a window of 32 at modulo 128 and 4 at modulo 8
-when PI 8 is, 256 octets, 3000 ms and ten retries (ukza-831.96.42).
+when PI 8 is, 256 octets, 3000 ms and ten retries.
 4.3.3.7 also says an omitted field "assumes the currently negotiated
 value", and the reading here is that before a connection the value
 negotiated is the default set, since an XID answer is what says the
@@ -1640,8 +1618,8 @@ fields refused, and the warning says how long they were.
 
 A peer's receive limit (PI 6) below AX.25 v2.0's 256 octets is not
 credible: the link keeps 256, and the link thread logs the peer's call
-and the value it named at warn (`Indication::ReceiveLimitIgnored`,
-ukza-831.96.43).  Taking one at its word would cut every frame to it.
+and the value it named at warn (`Indication::ReceiveLimitIgnored`).  Taking one
+at its word would cut every frame to it.
 
 `XidParams::negotiate(&self, peer)` produces `NegotiatedParams` using:
 - Sizes: min(ours, theirs) — honor receiver limits
@@ -1661,7 +1639,7 @@ link runs with is a value that a program can read and set again.
 ##### Data Compression (`ax25::compress`)
 
 BPQ-compatible zlib compression over AX.25 connected-mode links,
-negotiated via XID extension parameters.  LinBPQ and ubpq support
+negotiated via XID extension parameters.  LinBPQ supports
 this; it is significant at 1200/9600 baud for text traffic.
 
 **Wire protocol:**
@@ -1678,8 +1656,8 @@ one (`L2Code.c`, its XID response's case 17).  When both sides agree,
 compression is enabled for the link.  `NegotiatedParams::compression`
 is `Off`, `Offered` or `Agreed`, set by `XidParams::negotiate`: a link
 compresses only once it is `Agreed`, so a port that offers it never
-compresses to a station that took a SABM(E) without negotiating
-(ukza-831.96.51).  On a link that is up, compression is agreed only
+compresses to a station that took a SABM(E) without negotiating.
+On a link that is up, compression is agreed only
 while no I frame has crossed it in either direction.  After that the two
 ends have no point in the stream to change at, so the answer to an XID
 that offers it leaves PI 0x11 out and the link goes on without.  A link
@@ -1692,9 +1670,7 @@ parameters over from the port's (`Disconnected::on_sabm`, as
 version's defaults), so what an XID agreed for an earlier link,
 compression above all, is not carried into one the peer opened
 without negotiating; a link thread kept alive by a session still
-reading would otherwise have compressed to it (ukza-831.96.83).
-Before this nothing in the configuration set it,
-and the compression path could not run outside the tests.
+reading would otherwise have compressed to it.
 
 Compressed data uses two PID values:
 - PID 0xF1: last or only fragment of a compressed batch
@@ -1750,7 +1726,7 @@ therefore write no further ahead of the peer on a link that compresses
 than on one that does not.
 
 A write under any other PID goes out as it came, under that PID, on a
-link that agreed compression or not (ukza-831.96.95), as LinBPQ
+link that agreed compression or not, as LinBPQ
 compresses only `PID == 240` (L2Code.c, the `AllowCompress` test before
 `L2Compressit`).
 
@@ -1804,7 +1780,7 @@ Cases that are NOT errors:
   `take_rx_data` resumes.  This is normal recovery.
 
 Link reset and disconnect clear `decompress_buf`: every teardown
-resets the link thread's `CompressSession` (ukza-831.96.83), and so
+resets the link thread's `CompressSession`, and so
 does a link that comes up.  Whether to compress a write is asked of the
 link's parameters when the write is cut into frames, so an XID that
 settles it on a link that is up takes effect with the next write.
@@ -2002,11 +1978,10 @@ T1 never expires before an answer could have arrived.  The baud rate
 is implicit in the port's configured modulation
 (`Modulation::baud_rate`: AFSK1200 → 1200, G3RUH9600 → 9600).  A
 question smaller than a data frame -- an XID -- is timed by its own
-size and the peer's response delay, never longer than T1
-(ukza-7fy.28).
+size and the peer's response delay, never longer than T1.
 
 That is the least T1 is.  It lengthens to what the link measures the
-channel to need (ukza-1nl.10): a Jacobson/Karels estimator (RFC
+channel to need: a Jacobson/Karels estimator (RFC
 6298, the same `JacobsonKarels` the NET/ROM transport keeps) is fed
 the link's round trips, and T1 is `SRTT + 4 * RTTVAR`, never less
 than the least and never more than four times it -- N2 retries at
@@ -2083,8 +2058,8 @@ station holds an acknowledgment back, and waits for nothing from the
 peer.  Pausing T1 follows Direwolf's approach (`pause_t1` / `resume_t1`
 in `ax25_link.c`).
 
-**T1 and T3 follow acknowledgments** on a link that is Connected
-(ukza-831.96), as SDL C4.7's "check I frames acknowledged" and Linux's
+**T1 and T3 follow acknowledgments** on a link that is Connected,
+as SDL C4.7's "check I frames acknowledged" and Linux's
 `ax25_check_iframes_acked` have it (`Connected::acknowledged`).  An
 N(R) on an I frame, RR or REJ that acknowledges everything sent stops
 T1 and starts T3 to watch the idle link; one that acknowledges more,
@@ -2092,12 +2067,12 @@ short of everything, starts T1 over for what is left; one that
 acknowledges nothing new leaves both.  Without this an I frame
 acknowledging everything left T1 to expire into recovery for nothing.
 A busy peer's T1 runs on, and with nothing outstanding an RNR starts
-it and stops T3 (ukza-831.51, SDL C4.7a), so the link asks again if
+it and stops T3 (SDL C4.7a), so the link asks again if
 the peer never says otherwise.  An RNR that only repeats the first does
 not start T1 over, as C4.7a starts it only where it is not running, so
 the poll goes when it is due however often the peer says it is busy
 (urf-knn.68.371).  A final RNR that ends recovery does the
-same (ukza-831.96.81).  A REJ that sends frames again starts T1 over and stops
+same.  A REJ that sends frames again starts T1 over and stops
 T3, as C4.4's REJ stops both and the frame that pops off the queue
 starts T1.  The first frame out starts T1 and stops T3 (C4.4, "I frame
 pops off queue"), and a link that comes up on our call starts T3 (the
@@ -2114,8 +2089,8 @@ acknowledgment a received frame owes the peer.  N(R) advances on
 receipt — `insert` moves V(R) over the run with no hole in it — so a
 frame is acknowledged when it arrives, whether or not the session
 has read it.  A peer cannot tell an acknowledgment withheld from a
-frame lost, and answers both the same way, which is how LinBPQ came
-to stop accepting anything from us (ukza-7fy.16).
+frame lost, and answers both the same way, which is how LinBPQ comes
+to stop accepting anything from us.
 
 The receive window has two cursors and the difference between them
 is what the session has not read.  When that fills the buffer the
@@ -2125,17 +2100,10 @@ with a hole in it has room for the frame that fills the hole,
 however far its extent reaches, so what says the receiver is full is
 what it holds, not what it spans.
 
-The model says so too, now.  When the split was written into
-[ax25_connected.tla](/docs/packetd/formal/ax25_connected.tla), the variable
-that stands for what we owe the peer was left in the `UNCHANGED` of
-the one action that sets it, and TLA+ reads that as a contradiction:
-every arrival that advanced V(R) became unreachable, so nothing was
-delivered, the buffer never filled, RNR could not be reached, and
-every receive-side invariant was true of nothing.  TLC prints a
-warning naming the variable, and three and a half million states were
-reported as a clean check over it.  `AcknowledgedOnArrival` is what
-the model asserts instead: the tracked V(A) and the one derived from
-the buffer are the same number (ukza-7fy.20).
+The model says so too.  `AcknowledgedOnArrival` is what
+[ax25_connected.tla](/docs/packetd/formal/ax25_connected.tla)
+asserts: the tracked V(A) and the one derived from
+the buffer are the same number.
 
 Each frame received restarts T2; any frame with N(R) that goes out
 first (an I-frame, the RNR that enters busy, the RR that clears it)
@@ -2169,7 +2137,7 @@ our floor, rounded up.  The far end's is ours until a round trip is
 measured, within our floor and cap and no more than the 300 s LinBPQ
 takes of a caller's (`L4Code.c:2103-2108`), so the two ends start
 timing each other alike; Linux instead only lowers its fixed T1 to it,
-having no estimate to take over (ukza-831.103).
+having no estimate to take over.
 
 #### `urf::ax25::codec::Addressed::digipeat`
 
@@ -2276,8 +2244,8 @@ addresses. `digipeat.cfg` and `digipeat_n_n.cfg` therefore declare
 permutation of the IDs outside `Digits`, and TLC checks one state of
 each class. This is sound for them: they check invariants and
 `[][A]_vars` properties whose actions every such permutation preserves,
-and `Spec` has no fairness and no liveness property
-(usrv-6so.189.82). The other configurations have one port, one ID
+and `Spec` has no fairness and no liveness property.
+The other configurations have one port, one ID
 outside `Digits`, or a seeded fault, and run without it.
 
 #### `arngll::frame`
@@ -2410,7 +2378,7 @@ Types mirror the wire format with `TryFrom<&[u8]>` and `encode()`.
 #### `netrom::frame`
 
 `Frame` is the layer-3 frame: the network header and, unread, the
-transport header and what follows it (ukza-831.121).  `parse` reads
+transport header and what follows it.  `parse` reads
 the network header and takes the rest whole, refusing a frame of
 fewer than 20 bytes; `encode` writes it back byte for byte, and
 `forwarded` changes only the TTL.  Routing needs nothing more, so a
@@ -2584,7 +2552,7 @@ it up.  Best routes lead toward the node, so a name taken only along
 them goes out in turn at each node behind the one that stopped saying
 it.
 
-INP3 routes (ukza-1a2.2) live beside the NET/ROM ones.  A
+INP3 routes live beside the NET/ROM ones.  A
 `Destination` keeps up to three `Inp3Route`s by `(time, hops)`; a
 `Neighbor` whose interlink is measured has a `Peer` with our
 transport time to it and the limits it stated; `Peer::new` keeps the
@@ -2726,9 +2694,6 @@ LinBPQ's (BPQINP3.c), which is what the network runs.
   `max_rtt` is not believed.  The neighbor's own message says its
   SRTT (kept when under the horizon), alias, software and flags.
 
-How the router uses it, hops, triggered updates and poison reverse are
-ukza-1a2.2.
-
 #### `netrom::transport`
 
 The circuit: a connection between two nodes' users, above the
@@ -2748,7 +2713,7 @@ hears it (urf-knn.68.497).
   the wire means no circuit.  Every frame names the far end's pair;
   a connect request names the requester's, and the acknowledgment
   answers with the acceptor's in its sequence bytes.  A name is never
-  given to a circuit while another holds it (ukza-831.120).  The
+  given to a circuit while another holds it.  The
   allocator is only a cursor: the index goes round 0-255 and the id
   1-255 in step, which visits each of the lcm(256, 255) = 65280 names
   once before it repeats.  Whether a name is free is the table's to
@@ -2804,7 +2769,7 @@ hears it (urf-knn.68.497).
   reset naming its pair in the index and id bytes and, as LinBPQ has
   it, the sequence bytes; a reset from a circuit's far node naming
   its far pair either way closes it, `Local` if ours was asking to
-  disconnect and otherwise `Peer` (ukza-831.55).  While our connect
+  disconnect and otherwise `Peer`.  While our connect
   request is out the far end has named no pair, so a reset naming
   ours, which the request named, closes it, as Linux finds a reset by
   its own pair.  A disconnect request that names it closes it too: the
@@ -2813,7 +2778,7 @@ hears it (urf-knn.68.497).
   far end's pair, which that lost frame carried, so the answer is a
   reset naming ours, by which the far end finds its circuit.  A disconnect acknowledgment, or a connect
   acknowledgment with choke, on a circuit already made ends it the
-  same way, as Linux and LinBPQ have it (ukza-831.96.58).
+  same way, as Linux and LinBPQ have it.
 - **Window.**  V(S), V(A), V(R) mod 256 under a `Window` of 1 to 127,
   the smaller of what was proposed and ours.  `send` queues the message
   whole, and a piece is cut from it only as the window and the far end's
@@ -2824,7 +2789,7 @@ hears it (urf-knn.68.497).
   empty message is one frame with no octets.  While our request
   is out, `send` queues all of it, to go on the connect
   acknowledgment, and a goodbye with pieces queued waits for them as
-  it does once connected (ukza-831.54).  The session reads the pieces
+  it does once connected.  The session reads the pieces
   of a packet as one (see "Session Boundary").  A frame ahead
   within the window is kept for resequencing and answered at once
   with a NAK, which asks for the oldest unacknowledged frame only.
@@ -2832,8 +2797,8 @@ hears it (urf-knn.68.497).
   (`nr4.c:400-451`): the next waits until a frame is delivered in
   order, so a go-back burst or a copy of a frame held draws no NAK of
   its own, and a lost NAK is left to the far end's T1.  A NAK for
-  every frame that arrived ahead, as LinBPQ sends, cost about three
-  frames for each one of W - 1 (ukza-831.96.90); `netrom_circuit.tla`
+  every frame that arrived ahead, as LinBPQ sends, costs about three
+  frames for each one of W - 1; `netrom_circuit.tla`
   states it as `OneNakPerGap`.  A
   frame behind is an old duplicate, answered with an acknowledgment
   so a far end whose acknowledgment was lost moves on.  A frame's
@@ -2852,7 +2817,7 @@ hears it (urf-knn.68.497).
   acknowledged when it arrived, so a circuit or call that closes
   meanwhile gives the session all of it at once, with `Closed` behind
   it, as an AX.25 link does and as Linux's ROSE receive queue stays
-  readable after a clear (ukza-831.96.91).  Nothing waits for the
+  readable after a clear.  Nothing waits for the
   session to read it: the circuit's place is free as soon as it has
   closed, and what is unread goes when the session does.
   What is kept is bounded too.  A far end has at most a window in
@@ -2885,7 +2850,7 @@ hears it (urf-knn.68.497).
   something is unacknowledged, a request is out, or the far end's
   choke holds a piece back, so a choke whose withdrawal was lost is
   not waited on forever, as LinBPQ runs its session timer while
-  choked with data queued (ukza-831.96.59).  A circuit can be asked to
+  choked with data queued.  A circuit can be asked to
   wait on a choke for a time of its own (`Params::busy`), as Linux and
   JNOS2 do: each choked acknowledgment starts that time over, unless
   the session has said goodbye and the far end was choking already, its
@@ -2903,7 +2868,7 @@ hears it (urf-knn.68.497).
   zero, never reaches it: the router takes one for this node to the
   NET/ROM endpoint that lists its family, or drops and counts it, and
   sends nothing in answer either way.  A frame drives the circuit it names
-  only from the circuit's far node (ukza-831.119); from any other node
+  only from the circuit's far node; from any other node
   it is answered with a reset, as a frame for a name we do not hold,
   and the circuit is as it was.  Each circuit keeps a `FarNode`: the
   node its frames go to, and the node its far end speaks from.  A
@@ -2932,7 +2897,7 @@ hears it (urf-knn.68.497).
   our node's callsign, which its connect request names; a circuit
   asked of us, from the callsign the request was dialled at, our
   node's or an application's, its acknowledgment or refusal and every
-  frame after (ukza-831.122).  Linux does the same: a circuit it
+  frame after.  Linux does the same: a circuit it
   answers takes the callsign dialled as its own (`af_netrom.c:987`)
   and sends every frame from it (`nr_out.c:197`, which
   `nr_write_internal` sends its control frames by, `nr_subr.c:207`).
@@ -2951,11 +2916,11 @@ hears it (urf-knn.68.497).
   the forgotten circuit too, when it takes the place of one; the
   router offers it to the listeners on the
   port it was heard on, and accepts or refuses it in the same step, so
-  AwaitingAccept has no timer (ukza-831.96.61).
+  AwaitingAccept has no timer.
 - **References.**  `docs/packetd/netrom1.pdf` defines the six frames and what
   each means, and no more; where it is silent the circuit follows a
   reference implementation, and the model's header names which, with
-  file and line (ukza-831.96.68).  A connect acknowledgment forgets
+  file and line.  A connect acknowledgment forgets
   the connect request's retries, as Linux (`nr_in.c:87`) and LinBPQ
   (`L4Code.c:2294-2295`) do; JNOS2 counts connect tries apart
   (`nr4timer.c:137-153`).  A disconnect acknowledgment, or a connect
@@ -3233,7 +3198,7 @@ awaits the confirmation of a reset waits for that.
 REJ, which Linux does not send, is taken as RR plus a resend, and a
 far end that rejects as many times in a row as the modulus has
 numbers with nothing acknowledged since is not following the
-sequence at all: the call is reset (ukza-1nl.27).  An acknowledgment
+sequence at all: the call is reset.  An acknowledgment
 that arrives on DATA starts the count over as one on RR, RNR or REJ
 does (`Call::acknowledge`).  T1,
 T2 and a goodbye's 180 seconds running out clear the call, to end as
@@ -3528,8 +3493,8 @@ that can take it (`cause_to_pass_on`, `ask_next`).  Only when none is left does 
 refusal cross to the caller, and then out of order, as W2VY has it ("If
 it runs out of alternatives the call will be cleared with a cause of 'Out of
 Order'"), with the facility that says where it failed kept; a call
-this node placed ends the same way, its session told of the clear
-(ukza-831.96.93).  CALL ACCEPTED, or
+this node placed ends the same way, its session told of the clear.
+CALL ACCEPTED, or
 any other clear, ends the trying, and so does a clear out on either
 side: a refusal crossing the caller's own clear is not tried again.
 A call this node places tries its alternatives the same way, with
@@ -3552,7 +3517,7 @@ of order marks nothing, since W2VY marks a neighbor only when it
 "can not establish network level communications" with it, and Linux
 starts the timer only on a link failure, and a switch whose own
 alternatives ran out says out of order of a call that never reached
-it (ukza-831.96.93); routing passes over it, for a switched call as for one this
+it; routing passes over it, for a switched call as for one this
 node places (Linux passes over a failed neighbor only for a call it
 places, `rose_get_neigh`), until the `out-of-order` period has passed
 or its link comes up.  It does not matter who asked for that link.  Two
@@ -4010,9 +3975,9 @@ modem does), or a wire such as an AXIP path,
 which gives `rate` in bits per second instead.  T1's floor is reckoned
 from the radio's modulation or the wire's rate, and a wire asks its
 modem for no modulation or framing, since it has neither.  A port that
-gives both a rate and a modulation is refused (ukza-mho.4).
+gives both a rate and a modulation is refused.
 
-**Modems and ports (ukza-65v).**  A modem is a gRPC service that
+**Modems and ports.**  A modem is a gRPC service that
 speaks `modem.proto` at an address: a timberwolf driving one or more
 radios, an axinetd whose stations are on the Internet, an ether in a test.
 The `modem` table names each one; a port names its modem and the
@@ -4121,7 +4086,7 @@ Reconnection is per modem: each receive stream reconnects with its
 own backoff, so one modem going away does not touch the others.  A
 modem not there yet when packetd starts is one that has gone away:
 its client dials lazily, the daemon serves NOT_SERVING, and its
-ports carry frames once its stream opens (ukza-831.125).
+ports carry frames once its stream opens.
 
 A port opens its `Transmit` stream when it has a frame to send and none is
 open.  If the stream cannot be opened after five tries, the frame is
@@ -4143,7 +4108,7 @@ die and come back, so it owns that fact: `ModemHandle::connected`
 holds a `watch::Receiver<bool>` per modem, `false` from the moment a
 stream breaks until the next `ReceiveFrames` opens, and the gauge
 `packetd.modem.connected` records the same transitions.  Two things
-follow from it (ukza-rvm, ukza-y09, ukza-y8o):
+follow from it:
 
 * **Health.**  `grpc.health.v1` is served on the client socket beside
   `packet.v1.Packet`, and so only once packetd serves its clients; the
@@ -4555,7 +4520,7 @@ INP3 specification's interlink failure has it: the neighbor, whose
 own probe of us may never have failed, then drops what we told it as
 we drop what it told us, and both start the interlink over.  Without
 that, its own RIP, which goes only in a full RIF, would not come
-again until its hourly refresh (ukza-831.111).
+again until its hourly refresh.
 
 The interlink also starts over whenever the link does, even if this end
 never saw the link go.  A neighbor that restarts asks for its link again
@@ -4587,7 +4552,7 @@ neighbor is: every 30 s (`RELINK`), from the first.  Each call sends
 at most two setup frames, XID and SABM(E) counted together, as
 LinBPQ's `L2SETUPCROSSLINKEX(Route, 2)`, which starts `L2RETRIES` at
 N2 less 2: the call is given up at its second T1 expiry
-(`RELINK_TRIES`, `LinkContext::with_call_tries`, ukza-831.112).
+(`RELINK_TRIES`, `LinkContext::with_call_tries`).
 A refused SABME's wait for T1 does not count, and a link asked for
 again after an FRMR has its full N2, as LinBPQ's FRMR recovery
 resets `L2RETRIES`.  `begin` places the first call the same way,
@@ -4613,7 +4578,7 @@ they say a blank alias.  KZPAD
 is the name of a NET/ROM endpoint the session daemon serves, not a
 setting of packetd (Dan, 2026-09-15).  A node announces itself
 only while something answers at its callsign: what nothing listens
-for is not advertised (Dan, 2026-09-27, ukza-4y8).  An endpoint bound
+for is not advertised (Dan, 2026-09-27).  An endpoint bound
 there counts from the time its client listens, and so do the aliases an
 endpoint advertises, though it reserves them from the time it is bound.  NODES and RIFs
 name the node by that callsign and a neighbor places circuits there,
@@ -4948,13 +4913,13 @@ one that lets user access answer first
 another hop (`digipeat_link_past_its_hop.cfg`) are each found.  The code
 follows the model in these steps:
 
-| Step | Bead | State |
-|------|------|-------|
-| The decision, modeled | ukza-831.96.75.1 | `digipeat.tla` |
-| Uplink: answer a user's link whose path names a ROSE address | ukza-831.96.75.2 | built |
-| Splice the user's AX.25 link to its ROSE call | ukza-831.96.75.3 | built |
-| Downlink: put a call for our address or coverage through to the user port | ukza-831.96.75.4 | built |
-| Insert the caller's DNIC as a digipeater field for a call from another DNIC | ukza-831.96.75.5 | built |
+| Step | State |
+|------|-------|
+| The decision, modeled | `digipeat.tla` |
+| Uplink: answer a user's link whose path names a ROSE address | built |
+| Splice the user's AX.25 link to its ROSE call | built |
+| Downlink: put a call for our address or coverage through to the user port | built |
+| Insert the caller's DNIC as a digipeater field for a call from another DNIC | built |
 
 The splice of the user's link to its call is modeled in
 `docs/packetd/formal/rose_splice.tla`, checked with TLC for the uplink
@@ -5264,11 +5229,6 @@ values, each with a station behind it:
 to the same link by asking twice.  A station under it that refuses the
 SABME, or never answers it, has refused the call, as under `v20+`.
 
-For part of September 2026 the daemon's default was v2.0 only, because
-v2.2 frames were misread while the switch parsed control fields at a
-fixed modulus; ukza-06m moved the parse to the link, which knows its
-modulus, and restored `auto`.
-
 What the stations actually do, read from source or measured on the
 wire rather than assumed:
 
@@ -5329,7 +5289,7 @@ of that drawn for each frame, so frames overtake one another, and
 `--duplicate channel=p` delivers that share of frames twice, the copy
 with its own jitter, both decided by the seed as the losses are
 (`interop/tests/ours/packetd/reorder.rs` holds every mode to hearing its
-data once and in order over such a channel, ukza-06x); and
+data once and in order over such a channel); and
 `--udp channel=listen,a,b` relays AXIP datagrams between two UDP peers
 on a channel, impairing them as that channel does, which is the only way
 a station that speaks AXIP rather than this modem -- LinBPQ -- can be
@@ -5344,7 +5304,7 @@ and keeps what it said, the ports nothing else holds, the log directory,
 a telnet client, and the ether, packetd and `call` fixtures a station
 test stands up -- is the `testkit` crate in this workspace, which
 stationd's live tests use by path as well, so the two stations' tests
-ask their processes questions the same way (ukza-1nl.64).
+ask their processes questions the same way.
 `negotiate.rs` reads what two stations settle on off the wire through
 `Monitor`, which reports every frame in and out with its bytes: SABME,
 the UA, the XID each way and what it proposes, and the mod-128 I-frames
@@ -5434,11 +5394,11 @@ A route may instead be one TCP connection, as LinBPQ's `TCP-Master` and
 `--tcp-connect`) or takes it (`tcp listen`, or `--tcp-listen`).  Each
 frame on the stream is a KISS frame of its bytes and trailer, the
 connection is made again when lost, and a frame transmitted while there
-is none is refused (`interop/tests/ours/packetd/axtcp.rs`, ukza-mho.3).
+is none is refused (`interop/tests/ours/packetd/axtcp.rs`).
 A `kiss listen` route, or `--kiss-listen`, serves a channel to a KISS
 host as a KISS TNC's TCP port does, JNOS2's `winrpr` interface being one:
 each frame is a KISS data frame for TNC port 0, with no trailer, and a
-KISS command or a frame for another port is dropped (ukza-831.97).
+KISS command or a frame for another port is dropped.
 
 A route has one TCP connection at a time.  When the peer of a `tcp listen`
 or `kiss listen` route connects again, the new connection takes the place
@@ -5470,20 +5430,17 @@ default nextest profile leaves out, and `tools/interop.sh` is what runs
 them: it builds LinBPQ, points `LINBPQ_BIN` at it, and runs every test
 of that package.  `verify-build.sh` runs none of them.  A test that
 finds no `LINBPQ_BIN` fails rather than skipping itself and reporting
-that it passed, which is how one sat broken in the suite for some time
-(usrv-861).  stationd's live tests, which treat `PACKETD_BIN` the same
+that it passed.  stationd's live tests, which treat `PACKETD_BIN` the same
 way, are in `interop` too.  The test generates LinBPQ's `bpq32.cfg` and
 drives its node over its telnet port, which is how an operator would.
-It has found, so far: that a caller which waits for a banner waits for
-ever (ukza-7fy.14); that a peer's FRMR to our SABME was ignored, at four
-T1 expiries a call, which is fixed above; and that holding N(R) back for
+It shows that a caller which waits for a banner waits for
+ever, and that holding N(R) back for
 what the session has not read reads as lost frames to a peer, after
-which LinBPQ stops accepting our data altogether (ukza-7fy.16, and
-ukza-96k.5 with it).  What crosses today is an AX.25 call to LinBPQ's
-node with its answer to a command, LinBPQ learning our node from our
-NODES broadcasts, and a NET/ROM circuit placed to it with its greeting
-coming back down.  `interop/tests/linbpq/packetd/digipeat.rs` puts three
-stations in a row and calls from one end to the other through the
+which LinBPQ stops accepting our data altogether.  What crosses today is an
+AX.25 call to LinBPQ's node with its answer to a command, LinBPQ learning our
+node from our NODES broadcasts, and a NET/ROM circuit placed to it with its
+greeting coming back down.  `interop/tests/linbpq/packetd/digipeat.rs` puts
+three stations in a row and calls from one end to the other through the
 middle, in every arrangement of the two implementations: packetd through
 packetd (in `interop/tests/ours/packetd/digipeat.rs`), LinBPQ through
 packetd both ways round, packetd through packetd to LinBPQ, and LinBPQ
@@ -5688,9 +5645,8 @@ JNOS2's node reaches its mailbox, which over NET/ROM greets at once
 where over AX.25 it waits to be spoken to, and one between two packetd,
 each on a serial port of JNOS2's, crosses its node, which learns
 both from their NODES and says each to the other.  When both ends
-hung up at once, packetd dropped JNOS2's DISC in awaiting release; it
-now answers it UA, as AX.25 2.2 has it (ukza-831.97, and
-ukza-831.104 for the model).
+hang up at once, packetd answers JNOS2's DISC in awaiting release
+with UA, as AX.25 2.2 has it.
 
 ### Out of Scope
 
@@ -5701,7 +5657,7 @@ ukza-831.104 for the model).
 - IP encapsulation over AX.25 (PID 0xCC/0xCD)
 - Monitoring / sniffer mode
 - Dynamic channel discovery (startup validation only)
-- ARNGLL security (AES-OCB): see [arngll-security](arngll-security.md) (ukza-3fe)
+- ARNGLL security (AES-OCB): see [arngll-security](arngll-security.md)
 - ARNGLL coordinator/TSA assignment — deferred
 
 ## Flow Control and Session Architecture
@@ -5712,7 +5668,7 @@ The `VecDeque<PendingIframe>` on the send side is adequate (drain from
 front on ack).  The receive side uses a bounded ring buffer indexed by
 sequence number — `seq::ReceiveWindow`, generic over the modulus and
 what a slot holds, which NET/ROM's circuit uses for its own
-resequencing at modulo 256 (ukza-tqv.1):
+resequencing at modulo 256:
 
 ```rust
 struct ReceiveWindow<M: Modulo, T> {
@@ -5743,10 +5699,10 @@ After processing N(R) to acknowledge outgoing frames:
    position; no REJ goes and the reject exception is left as it was.
    This departs from AX.25 2.2 §4.3.2 ("REJ ... Out of Sequence or
    Duplicate") and from Linux, which reject any N(S) other than V(R):
-   a REJ for a copy the session has not yet taken made the answer to
-   the same frame depend on how far the session lagged, and the
-   exception it set held back the REJ for the next real loss
-   (ukza-831.96.79).  A copy of a frame buffered past V(R) is out of
+   a REJ for a copy the session has not yet taken would make the answer
+   to the same frame depend on how far the session lags, and the
+   exception it sets would hold back the REJ for the next real loss.
+   A copy of a frame buffered past V(R) is out of
    sequence, and is rejected as such.
 2. **Window full** — cannot accept.  One RNR per busy episode, as
    LinBPQ and Linux send it and AX.25 2.2 §6.4.2.2 has a busy TNC
@@ -5758,16 +5714,16 @@ After processing N(R) to acknowledge outgoing frames:
    P set has it at once, as the RNR with F set that answers the poll.
    Frames refused while busy are dropped without a word, and each
    P=1 among them draws one RNR F=1 (SDL C4.4c, C4.5d).  An RNR for
-   every refused frame, which the link sent before, cost up to k
-   frames of airtime per burst and two RNRs for a frame with P set
-   (ukza-831.96.82).  If the one RNR is lost, the peer sends on until
+   every refused frame would cost up to k
+   frames of airtime per burst and two RNRs for a frame with P set.
+   If the one RNR is lost, the peer sends on until
    its own T1 asks.
 2a. **N(S) in the ambiguous band** — a legitimate frame is at most
    k − 1 ahead of V(R) and a stale copy at most k behind, so once k
    passes half the modulus the distances `[M − k, k)` ahead of V(R)
    could be either (at mod 8 with k = 7, every one of them).  Filing
    such a frame as ahead would deliver a stale copy in a later
-   frame's place, which the reordering ether showed (ukza-06x): lines
+   frame's place, which the reordering ether showed: lines
    heard twice and others never.  It is treated as out of sequence
    and answered with REJ(V(R)) once, whatever reject mode was settled
    (or, where a frame asked for by SREJ is still missing, once that
@@ -5956,7 +5912,7 @@ acknowledgment of frames the receiver never had, the sender moves on,
 and the next frame it sends has the number the receiver is
 waiting for: a window's worth of data is lost, and the link goes on
 as though nothing happened.  The reordering ether showed it under
-load (ukza-ekp): the sender held lines 04 to 10 at V(A) 3 and V(S) 2
+load: the sender held lines 04 to 10 at V(A) 3 and V(S) 2
 when a copy of an earlier RR 1 arrived, and eight lines never reached
 the caller.
 
@@ -5971,8 +5927,8 @@ modulus.  Then no stale N(R) lies inside the window, and no number the
 peer's receiver could keep has a copy of an earlier use in flight: the
 receiver keeps a frame up to k - 1 ahead of V(R) until the gap before
 it fills, so the window counts, not only the frame being sent.
-Counting only the new frame let the simulation find a stale copy kept
-ahead and handed up in a later frame's place (ukza-831.50).  `TransmitWindow` counts the
+Counting only the new frame lets the simulation find a stale copy kept
+ahead and handed up in a later frame's place.  `TransmitWindow` counts the
 acknowledgments in two epochs of a lifetime each, turned by a lifetime
 timer (`TimerId::Lifetime`) that starts with a new frame and runs while
 anything is outstanding or counted, so each is forgotten no sooner
@@ -6000,8 +5956,8 @@ I frame can still be kept and handed up in a later frame's place.
 Both ends must guard.  `ax25_frame_lifetime_unguarded.cfg` is that
 peer's sender, and TLC finds the loss there.
 
-The same age bound keeps an old call's answers out of a new one
-(ukza-831.96.71).  A U frame has no identifier either, so a DM or UA
+The same age bound keeps an old call's answers out of a new one.
+A U frame has no identifier either, so a DM or UA
 answering a request a station gave up can complete its next call: in
 `ax25_collision_stale.cfg`, the DM that refused a collided SABM(8)
 turned the next XID into a SABM(8) and the UA to an abandoned SABME
@@ -6021,7 +5977,7 @@ delays; as with the send guard, there is no default.  The wait covers
 both directions: waiting only for what the far end sent, the model
 found a station's own abandoned SABME, still in flight at MaxDelay 3,
 bring the far end up at 128 and its UA complete the next SABM(8).
-One lifetime is not enough (ukza-831.96.87).  A request sent at t0
+One lifetime is not enough.  A request sent at t0
 can reach the far end as late as t0 + L and be answered then, and
 the answer can live until nearly t0 + 2L; a station that gives up at
 g with g - t0 < L, as the early give-ups on a DM or a different
@@ -6036,24 +5992,24 @@ answered UA after it, the settle ends, and the UA completes the next
 call at the wrong modulus.  Two lifetimes, the second marking what
 the first left in flight, hold at MaxDelay 2 and 3, as the SABM(E)
 copy record already waits two.  A
-tentative SABME (ukza-831.105) given up with no link settles like any
+tentative SABME given up with no link settles like any
 other call; one refused falls to SABM after T1 rather than to
 Disconnected, and the model finds no harm there at MaxDelay 3.  The
-model's channel copies frames as well as losing and delaying them
-(ukza-831.107): a copy is as old as its frame and dies with it, and
+model's channel copies frames as well as losing and delaying them:
+a copy is as old as its frame and dies with it, and
 with the hold `AgreeOnModulus` holds (`ax25_collision_copies.cfg`);
 without it a copy of an answer to the call given up completes the
 next (`ax25_collision_copies_unheld.cfg`).  The operator's version
 settings meet in `ax25_collision_auto_v22.cfg`, `_v22.cfg`,
 `_v20plus.cfg` and `_v20plus_v20.cfg`, and `_v22_stale.cfg` lets a
 frame outlive one T1 expiry between two V22 stations, whose DM to an
-XID and XID give-ups are new ways into the settle; all hold
-(ukza-831.96.89).  `ax25_negotiation` states that a V20Plus station
+XID and XID give-ups are new ways into the settle; all hold.
+`ax25_negotiation` states that a V20Plus station
 never sends an XID (`V20PlusAsksNothing`).
 
 A copy of the SABM(E) that
 brought a link up is answered again and does not start it over, for
-two turns of the lifetime timer (ukza-831.49).  So is a SABM(E) of the
+two turns of the lifetime timer.  So is a SABM(E) of the
 link's own kind that reaches a link its peer's UA brought up, for as
 long after the UA.  When both ends call at once the peer's own SABM(E)
 is on the way too, and a medium that reorders frames can deliver it
@@ -6062,24 +6018,23 @@ would start this end over while the peer went on with the numbers it
 had.  The caller's XID, which reaches an answering station right after
 its UA and resizes the windows, leaves that record and the
 acknowledgments counted with it: the medium holds the same copies
-whatever window was settled (ukza-831.96).  Whatever the port, a
+whatever window was settled.  Whatever the port, a
 SABM(E) of the link's own kind before the peer's first I or
 supervisory frame is the peer asking again because the UA was lost,
 as LinBPQ takes it (L2Code.c, a SABM on an existing session, case 4):
 it is answered again and nothing is reset, the peer having
-acknowledged and sent nothing (ukza-831.57).  LinBPQ counts only an I
+acknowledged and sent nothing.  LinBPQ counts only an I
 frame, and that is too few: a peer that took our data, acknowledged
 it on arrival and was then told FRMR before its RR went out asked for
 the link again, had its SABM answered as a copy, and heard our data
-twice on the new link (ukza-831.96.77).  An RR counts too.  LinBPQ
+twice on the new link.  An RR counts too.  LinBPQ
 does not count it: it sets `SESSACTIVE` only on an I frame (L2Code.c,
 `SDIFRM`, line 2547) and repeats the UA to a SABM while that is clear
 (lines 1283-1287), so a LinBPQ far end asked for the link again before
 it has had an I frame of ours keeps its numbers, and sends again what
 we had taken, which the session would hear twice.  An RR sent ahead
-of the SABM(E), which is how packetd told the far end it held the link
-until ukza-831.96.78, did not reach LinBPQ's rule, and reached no rule
-at all when it was lost.  So a link asked for again after an FRMR
+of the SABM(E) does not reach LinBPQ's rule, and reaches no rule
+at all when it is lost.  So a link asked for again after an FRMR
 asks with SABM(E) only once the peer has acknowledged an I frame of
 ours, and otherwise releases the link with DISC and calls again, as
 the FRMR paragraph above has it; no station keeps its numbers across
@@ -6148,7 +6103,7 @@ then that.  The frames the receive window held were acknowledged, so
 they are part of it, whichever end took the link down, and so is a
 reset or a loss that was still waiting: a session never reads a close
 without having been told of every reset before it (the model's
-ResetHeard, ukza-831.100, ukza-831.101).  The link's thread is then
+ResetHeard).  The link's thread is then
 done, and a far end that calls again makes a new link, whatever the old
 session has still to read.
 
@@ -6624,7 +6579,7 @@ forwards them to the modem.
    `arngll::relay`, which awaits the Ack.  A frame for this station is
    delivered, and its `Arrived::ack` → transmit on port.
 
-**DAMA slave (ukza-aqi.23).**  On some European channels a DAMA master
+**DAMA slave.**  On some European channels a DAMA master
 coordinates every transmission: a station sends only in the turn a poll
 gives it, which is how those channels stay collision-free.  A port block
 says `dama-slave #true`, and its links run standard AX.25 until a master
@@ -6635,12 +6590,12 @@ a poll, a command frame with P set, comes from the master on this link
 or on another of the port's; the turn sends the answer first, then what
 the master has not acknowledged, from V(A) in N(S) order, then the new
 data, as Linux's `ax25_ds_enquiry_response` requeues the unacknowledged
-frames ahead of what is still to go (ukza-831.96.45).  To a peer that
+frames ahead of what is still to go.  To a peer that
 said RNR a turn sends the answer alone, as Linux requeues nothing while
 `AX25_COND_PEER_RX_BUSY` is set, but a turn that finds frames sent and
 unacknowledged still counts as unanswered, as Linux's
 `ax25_ds_t1_timeout` counts it; after N2 of them the link ends as an
-extended peer busy (error U), as AX.25 2.2 ends one (ukza-831.96.46).
+extended peer busy (error U), as AX.25 2.2 ends one.
 T1 says nothing under a master, the poll being what sends again; T2
 still builds the acknowledgment it owes, which waits for a turn; and T3
 expiring means the master stopped polling, so the link ends, as it does
@@ -6648,7 +6603,7 @@ after N2 turns in which the master acknowledged nothing.
 
 A link that T1 or T3 put in timer recovery before the master's first
 frame leaves it for Connected when that frame arrives
-(`Link::mastered`, ukza-831.68), before the frame is handled.  Under a
+(`Link::mastered`), before the frame is handled.  Under a
 master there is no timer recovery: T1 and T3 cannot start it, and the
 poll does its work, sending again from V(A) what the master has not
 acknowledged.  Left in recovery, the link refused all data and took
@@ -6672,7 +6627,7 @@ request sends nothing and leaves T3 watching the master, and each
 turn, the master's poll on this link or on another of the port's,
 does what T1 would, sending the DISC and counting toward N2,
 after which the link gives up with error H
-(`Link::unwindowed`, ukza-831.96.48).  Linux's release sends no
+(`Link::unwindowed`).  Linux's release sends no
 DISC under a master either, its `ax25_ds_enquiry_response` calls
 `ax25_ds_t1_timeout` for a link in state 2 on every poll, and its
 state 2 answers the master's poll on the link with DISC.  Before
@@ -6766,7 +6721,7 @@ for a busy peer (urf-knn.68.386).
 A session that goes while its goodbye waits keeps it: gone is the
 model's `SessionGone`, which stops delivery to the session.  One that
 goes without a goodbye is marked as leaving when its requests end, so
-what it wrote before it went is read and sent first (ukza-831.99; see
+what it wrote before it went is read and sent first (see
 Session Boundary).
 
 A NET/ROM circuit's disconnect waits the same way, one layer up.
@@ -6780,7 +6735,7 @@ too: they go on the connect acknowledgment, and the request follows
 their acknowledgment.  Only `Connected` and `AwaitingAck` read it,
 and `send` after it is refused.  netrom_circuit.tla models it as
 `SessionGoodbye`, with `NothingOwedAtDisconnect` and
-`GoodbyeWaitsOnlyWhileOwed` (ukza-831.96.56).  T1 and N2
+`GoodbyeWaitsOnlyWhileOwed`.  T1 and N2
 bound this wait too, however long the far end chokes the circuit.  T1
 runs for a piece that a choke holds back, its running out clears the
 choke, and the piece then goes and is counted like any other.  Where the
@@ -8260,7 +8215,7 @@ birth and no text session, and text arriving on it is offered to
 nobody: no one called this node, and what arrives is the far end's
 connect text, from a node that offered the link to its own listener.
 Offered here, this node's prompt would answer that node's, and each
-answer the other's for as long as the link stays up (ukza-831.124).
+answer the other's for as long as the link stays up.
 The router's writes go through the link
 thread like a session's, and never block the router: `Writer::try_send`
 hands data back when the link has all it can hold.  When the router

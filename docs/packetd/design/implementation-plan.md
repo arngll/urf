@@ -4,7 +4,7 @@
 
 **Goal:** Build a multi-protocol (AX.25 + ARNGLL) packet radio infrastructure node that digipeats, bridges, and routes NET/ROM traffic, connecting to the timberwolf softmodem via gRPC.
 
-**Architecture:** Two-crate workspace: `protocol` (pure, sync library — frame parsing, state machines, digipeat/relay) and `ukza` (async gRPC adapter + OS thread per port + NET/ROM router). Per-port protocol detection via frame classifier. Typestate pattern for AX.25 state machine.
+**Architecture:** Two-crate workspace: `protocol` (pure, sync library — frame parsing, state machines, digipeat/relay) and `packetd` (async gRPC adapter + OS thread per port + NET/ROM router). Per-port protocol detection via frame classifier. Typestate pattern for AX.25 state machine.
 
 **Tech Stack:** Rust (stable), tonic/prost (gRPC), tokio (contained to modem adapter), crossbeam (inter-thread channels), kdl (config), cargo-nextest (testing).
 
@@ -99,7 +99,7 @@ crc = "3"
 ```rust
 // src/main.rs
 fn main() {
-    println!("ukza");
+    println!("packetd");
 }
 ```
 
