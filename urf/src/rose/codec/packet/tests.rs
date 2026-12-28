@@ -395,6 +395,7 @@ fn a_cause_reads_as_x25_names_it() {
     assert_eq!(Cause::NotObtainable.to_string(), "not obtainable");
     assert_eq!(Cause::NumberBusy.to_string(), "number busy");
     assert_eq!(Cause::ShipAbsent.to_string(), "ship absent");
+    assert_eq!(Cause::from(0x21).to_string(), "incompatible destination");
     assert_eq!(Cause::Other(0x07).to_string(), "cause 0x07");
 }
 

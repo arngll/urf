@@ -5101,6 +5101,84 @@ fn a_call_over_a_link_not_yet_up_is_held_to_what_the_framing_of_its_neighbors_mo
     assert_eq!(accepted_over_vhf(&mut rose, &r, 1000), expected);
 }
 
+const INCOMPATIBLE_DESTINATION: u8 = 0x21;
+
+fn carries_in_one_frame(rose: &mut super::Rose, r: &Neighbor, octets: u16) {
+    link_reports(rose, r, false, octets);
+}
+
+#[test]
+fn a_switched_call_request_longer_than_its_link_carries_is_cleared_back_at_once() {
+    let (mut rose, l, r) = switching_through_n0r_with(NeighborOptions::default());
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    assert_eq!(call.encode().len(), 56);
+    carries_in_one_frame(&mut rose, &r, 55);
+    l.sends(&mut rose, &call);
+    rose.tend();
+    assert_eq!(r.heard(), vec![]);
+    let cause = Cause::from(INCOMPATIBLE_DESTINATION);
+    assert_eq!(l.heard(), vec![cleared_here(lci(7), cause, 39, &here())]);
+}
+
+#[test]
+fn a_switched_call_request_as_long_as_its_link_carries_is_sent() {
+    let (mut rose, l, r) = switching_through_n0r_with(NeighborOptions::default());
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    carries_in_one_frame(&mut rose, &r, 56);
+    l.sends(&mut rose, &call);
+    rose.tend();
+    assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
+    assert_eq!(l.heard(), vec![]);
+}
+
+#[test]
+fn a_switched_call_request_longer_than_its_link_carries_goes_to_the_next_alternative() {
+    let (mut rose, l, r) = switching_through_n0r_with(NeighborOptions::default());
+    let m = Neighbor::linked(&mut rose, "N0M");
+    rose.routes.add(address(THERE).prefix(10), m.via);
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    carries_in_one_frame(&mut rose, &r, 55);
+    l.sends(&mut rose, &call);
+    rose.tend();
+    assert_eq!(r.heard(), vec![]);
+    assert_eq!(m.heard(), vec![switched(&call, lci(1))]);
+    assert_eq!(l.heard(), vec![]);
+}
+
+#[test]
+fn a_client_whose_call_request_is_longer_than_its_link_carries_is_told_so_at_once() {
+    use crate::session::{Closed, Received};
+    let (mut rose, r) = over_vhf_not_yet_reported();
+    carries_in_one_frame(&mut rose, &r, 60);
+    let (mut reader, _writer) = place_call(&mut rose);
+    rose.tend();
+    let closed = Closed::Cleared {
+        cause: Cause::from(INCOMPATIBLE_DESTINATION),
+        diagnostic: 39,
+        failed_at: None,
+        local: true,
+    };
+    let expected = vec![requested(r.via), linked(r.via), Received::Closed(closed)];
+    assert_eq!(told(&mut reader), expected);
+    assert_eq!(r.heard(), vec![]);
+    assert!(rose.calls.is_empty());
+}
+
+#[test]
+fn a_data_packet_its_link_no_longer_carries_when_it_goes_again_clears_the_call() {
+    let (mut rose, r, _reader) =
+        call_accepted_through_n0r_with(segmenting_with_message_per_packet());
+    let message = counted(700);
+    writes(&mut rose, &r, message.clone());
+    assert_eq!(r.heard(), vec![on(lci(1), data_of(0, false, message))]);
+    stops_segmenting(&r);
+    let nr = urf_protocol::seq::Seq::new(0, urf_protocol::seq::Mod8).expect("a number");
+    r.sends(&mut rose, &on(lci(1), PacketBody::Rej { nr }));
+    rose.tend();
+    let cause = Cause::from(INCOMPATIBLE_DESTINATION);
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), cause, 39, &here())]);
+}
+
 fn switched_and_accepted(options: &NeighborOptions) -> (super::Rose, Neighbor, Neighbor) {
     let (mut rose, l, r) = switching_between_with(options);
     l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
