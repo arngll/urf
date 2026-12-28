@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU16;
 
 use bytes::Bytes;
 use futures_util::FutureExt;
 use packet_api::v1::control_server::Control as _;
 use packet_api::v1::station_server::Station as _;
+use protocol::ax25::state::{Configured, NegotiatedParams};
 use tokio::sync::oneshot;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::UnboundedReceiverStream;
@@ -35,6 +37,7 @@ use super::super::route;
 use super::*;
 use crate::acks::Elapsing;
 use crate::config::Sessions;
+use crate::identity::StaticRoute;
 use crate::listener::{Incoming, Kind};
 use crate::served::{Abandoning, Decision, Held};
 use crate::session;
@@ -597,6 +600,36 @@ async fn a_datagram_is_sent_only_from_an_endpoint_that_lists_its_family_and_only
         (reason(&refused), refused.message()),
         (ErrorReason::RouteNotFound, "there is no route to W1AW")
     );
+}
+
+#[tokio::test]
+async fn a_datagram_too_long_for_one_frame_toward_its_node_is_refused_as_malformed() {
+    let station = station_over(Some(Duration::from_secs(300)), false, |vhf| {
+        vhf.with_params(NegotiatedParams::from(Configured {
+            max_info_len: NonZeroU16::new(178).unwrap(),
+            ..Default::default()
+        }))
+    });
+    let ipgated = station.registered().await;
+    station.configure(&ipgated, netrom_at(&[]), None).await.unwrap();
+    station.bind_datagrams(&ipgated, "NJ7P").await.unwrap();
+    let quality = Quality::new(200);
+    let route = StaticRoute { neighbor: id("W1AW"), port: VHF, quality, inp3: None };
+    station.stack.router().unwrap().lock(route);
+    let send = |length| {
+        let datagram = netrom::wire::Send {
+            source: id("NJ7P"),
+            destination: id("W1AW"),
+            family: netrom::wire::ClientFamily::IP,
+            info: Bytes::from(vec![0; length]),
+        };
+        let packet = Some(v1::send_pkt_request::Packet::Netrom(datagram.into()));
+        station.service.send_pkt(from(&ipgated, v1::SendPktRequest { packet }))
+    };
+    send(158).await.unwrap();
+    let refused = send(159).await.unwrap_err();
+    let why = "netrom.info: 159 bytes is more than the 158 of a frame toward W1AW";
+    assert_eq!((reason(&refused), refused.message()), (ErrorReason::Malformed, why));
 }
 
 #[tokio::test]

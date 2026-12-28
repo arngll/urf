@@ -180,11 +180,13 @@ fn an_rtt_message_is_linbpqs_236_bytes() {
 fn an_rtt_messages_text_gives_up_blanks_at_its_end_and_nothing_else_to_fit() {
     let mut text = b"L3RTT: 1 2 3 4 NODEA LEVEL3_V2.1 PKTD0001 $N".to_vec();
     let said = text.clone();
+    let longest = said.len();
     text.resize(RTT_LEN, b' ');
-    assert_eq!(fitted(&text, 236), &text[..]);
-    assert_eq!(fitted(&text, 158), &text[..158]);
-    assert_eq!(fitted(&text, 10), &said[..]);
-    assert_eq!(fitted(&said, 236), &said[..]);
+    assert_eq!(fitted(&text, 236), Some(&text[..]));
+    assert_eq!(fitted(&text, 158), Some(&text[..158]));
+    assert_eq!(fitted(&text, longest), Some(&said[..]));
+    assert_eq!(fitted(&text, longest - 1), None);
+    assert_eq!(fitted(&said, 236), Some(&said[..]));
 }
 
 #[test]

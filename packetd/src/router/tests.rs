@@ -2715,6 +2715,22 @@ fn a_datagram_to_a_node_with_no_route_is_refused() {
     assert_eq!(netrom_frames_sent(&attachment), vec![]);
 }
 
+#[test]
+fn a_datagram_longer_than_the_link_toward_its_node_carries_is_refused_with_the_most_that_goes() {
+    let (mut router, small, _large, _frames) = test_router();
+    let (link, session) = session::attach();
+    router.links.adopt(link_to(Via { id: id("VK2AAA"), port: small }), session);
+    let ip = urf::netrom::wire::ClientFamily::IP;
+    let refused = router.send_datagram(id("VK2AAA"), ip, &[b'7'; 41]);
+    assert_eq!(refused, Err(NotSent::TooLong { most: 40 }));
+    assert_eq!(router.send_datagram(id("VK2AAA"), ip, &[b'7'; 40]), Ok(()));
+    assert_eq!(lengths_sent(&link), [60]);
+
+    link_reports(&mut router, &link, true, 60);
+    assert_eq!(router.send_datagram(id("VK2AAA"), ip, &[b'7'; 236]), Ok(()));
+    assert_eq!(lengths_sent(&link), [256]);
+}
+
 fn quiesced(router: &mut Router) -> crossbeam_channel::Receiver<()> {
     let (down, heard) = crossbeam_channel::bounded(1);
     router.on_command(Command::Quiesce(down));
@@ -3752,4 +3768,25 @@ fn an_rtt_message_and_the_reflection_of_a_neighbors_fit_a_link_that_carries_178_
     let mut back = theirs[..178].to_vec();
     back[14] -= 1;
     assert_eq!(netrom_frames(&link), [Bytes::from(back)]);
+}
+
+#[test]
+fn a_neighbor_whose_link_cannot_carry_an_rtt_message_is_not_measured_and_its_link_stays_up() {
+    let via = Via { id: id("VK2EEE"), port: port::num(2) };
+    let (mut router, _small, _large, _frames) = test_router_with(|config, routes| {
+        config.inp3 = Some(Inp3Config::default());
+        routes.push(StaticRoute { inp3: Some(Default::default()), ..route_to("VK2EEE") });
+    });
+    let (link, session) = session::attach();
+    router.links.adopt(link_to(via), session);
+    link_reports(&mut router, &link, false, 108);
+    hears(&mut router, via, rtt_from(via, "$M9000 $N $H30"), None);
+    for _ in 0..10 {
+        passes(&mut router, 60);
+    }
+    assert_eq!(lengths_sent(&link), Vec::<usize>::new());
+    assert!(router.links.is_up(via));
+
+    link_reports(&mut router, &link, true, 108);
+    assert_eq!(lengths_sent(&link), [256]);
 }
