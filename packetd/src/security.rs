@@ -19,12 +19,11 @@
 
 use crate::sync::Mutex;
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::num::NonZeroU32;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use bytes::Bytes;
 use protocol::arngll::beacon::{Beacon, MacCommand, Nonce};
@@ -87,22 +86,6 @@ pub(crate) struct Port {
     config: ArngllSecurity,
     own: Mutex<Own>,
     peers: Mutex<Peers>,
-    /// The nonce this station last asked each peer for a beacon with,
-    /// spent when a beacon echoes it, and forgotten when none does.
-    asked: Mutex<HashMap<HamAddr, Asked>>,
-}
-
-/// How long an ask stands before it is forgotten.
-///
-/// A peer that has not answered in a minute is not about to, and one
-/// ask per address it was heard from would otherwise be kept for
-/// every address a holder of the index key cares to send from.
-const ASK_LIFETIME: Duration = Duration::from_secs(60);
-
-/// A nonce a peer was asked with, and when.
-struct Asked {
-    nonce: Nonce,
-    at: Instant,
 }
 
 impl Port {
@@ -113,58 +96,11 @@ impl Port {
         let file = &config.counter_file;
         let (own, reservation) = Own::resume(stored_counter(file)?, BLOCK);
         reserve(file, reservation).map_err(|e| in_file(file, e.kind(), e))?;
-        Ok(Self {
-            config,
-            own: Mutex::new(own),
-            peers: Mutex::new(Peers::default()),
-            asked: Mutex::new(HashMap::new()),
-        })
+        Ok(Self { config, own: Mutex::new(own), peers: Mutex::new(Peers::default()) })
     }
 
-    /// A nonce to ask `peer` for a beacon with, remembered until a
-    /// beacon echoes it.
-    ///
-    /// Asking again before the first is answered gives no nonce, so a
-    /// peer whose frames are all refused is asked once, not once a
-    /// frame.  An ask nobody answered within [`ASK_LIFETIME`] of `now`
-    /// is forgotten, this peer's or any other's.
     pub(crate) fn ask(&self, peer: HamAddr, now: Instant) -> Option<Nonce> {
-        let mut asked = self.asked.lock();
-        asked.retain(|_, ask| now.duration_since(ask.at) < ASK_LIFETIME);
-        if asked.contains_key(&peer) {
-            return None;
-        }
-        // Random, not counted: a beacon answering this nonce is what
-        // rolls the peer's replay window back, so a nonce anyone
-        // could predict is one anyone could bank an answer to.  The
-        // operating system's generator failing is not a state this
-        // station can go on from.
-        let mut octets = [0u8; 8];
-        getrandom::fill(&mut octets).expect("the operating system provides random bytes");
-        let nonce = Nonce::new(&octets).expect("eight bytes is a nonce");
-        asked.insert(peer, Asked { nonce: nonce.clone(), at: now });
-        Some(nonce)
-    }
-
-    /// Whether `payload` is a beacon echoing the nonce this station
-    /// asked `peer` with, which says where the peer's counter is now.
-    /// The nonce is spent, so the same beacon again is a replay.
-    fn answers_our_nonce(&self, info: &FrameInfo, payload: &[u8], peer: HamAddr) -> bool {
-        if info.frame_type() != FrameType::Beacon {
-            return false;
-        }
-        let Ok(beacon) = Beacon::parse(payload) else {
-            return false;
-        };
-        let Some(echoed) = beacon.nonce else {
-            return false;
-        };
-        let mut asked = self.asked.lock();
-        if asked.get(&peer).map(|ask| &ask.nonce) != Some(&echoed) {
-            return false;
-        }
-        asked.remove(&peer);
-        true
+        self.peers.lock().ask(peer, random_nonce, now)
     }
 
     /// Gives `send` `payload` in the frame `info` says, sealed for the
@@ -204,6 +140,7 @@ impl Port {
         info: &FrameInfo,
         payload: &'a [u8],
         raw: &[u8],
+        now: Instant,
     ) -> Result<Cow<'a, [u8]>, NotHeard> {
         let Some(sealed) = info.security() else {
             return if may_go_unsecured(info, payload) {
@@ -232,9 +169,9 @@ impl Port {
             // A beacon answering a nonce this station sent says where
             // the peer's counter is now, which is how a peer whose
             // counter went back is found again.
-            if self.answers_our_nonce(info, &opened, transmitter) {
-                peers.learn(transmitter, sealed.counter());
-            } else if !is_beacon_request(info, &opened) {
+            let answers = echoed_nonce(info, &opened)
+                .is_some_and(|nonce| peers.answered(transmitter, sealed.counter(), &nonce, now));
+            if !answers && !is_beacon_request(info, &opened) {
                 return Err(NotHeard::Replay);
             }
         }
@@ -257,6 +194,24 @@ impl Port {
         }
         Ok(counter)
     }
+}
+
+fn random_nonce() -> Nonce {
+    // Random, not counted: a beacon answering this nonce is what
+    // rolls the peer's replay window back, so a nonce anyone
+    // could predict is one anyone could bank an answer to.  The
+    // operating system's generator failing is not a state this
+    // station can go on from.
+    let mut octets = [0u8; 8];
+    getrandom::fill(&mut octets).expect("the operating system provides random bytes");
+    Nonce::new(&octets).expect("eight bytes is a nonce")
+}
+
+fn echoed_nonce(info: &FrameInfo, payload: &[u8]) -> Option<Nonce> {
+    if info.frame_type() != FrameType::Beacon {
+        return None;
+    }
+    Beacon::parse(payload).ok()?.nonce
 }
 
 /// The station a frame goes to on this hop.

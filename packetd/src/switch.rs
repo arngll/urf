@@ -1743,7 +1743,7 @@ impl Handle {
     ) {
         use protocol::arngll::FrameType;
         use urf::arngll::Kind;
-        let payload = match mac.hear_arngll(info, payload, raw) {
+        let payload = match mac.hear_arngll(info, payload, raw, now) {
             Ok(payload) => payload,
             Err(refused) => return self.not_heard(port_id, mac, info, &refused),
         };

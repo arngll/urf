@@ -2,8 +2,10 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use protocol::arngll::beacon::{Beacon, MacCommand, Nonce};
+use protocol::arngll::counter::ASK_LIFETIME;
 use protocol::arngll::security::Key;
 use protocol::arngll::{FrameType, KeyId, MicLen};
 

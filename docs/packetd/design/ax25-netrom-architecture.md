@@ -6974,9 +6974,9 @@ one key, whenever the sender restarts, because a counter is reserved in the
 file before it is used.  Frames leave in the order of their counters, because
 sealing a frame and sending it are one step.  No data frame is taken twice, because a frame below
 the expected counter is dropped and only a beacon that echoes a nonce still
-in use can set that counter back.  The model holds only with a rule that
-packetd does not have yet, which [arngll-security](arngll-security.md)
-describes: any fresh frame from a peer ends the request for its beacon.  It
+in use can set that counter back.  That needs one rule which the
+specification does not have and [arngll-security](arngll-security.md)
+explains: any fresh frame from a peer ends the request for its beacon.  It
 also depends on the hearer not restarting, since packetd keeps its peers'
 counters in memory and takes the first frame of a station it has no counter
 for.

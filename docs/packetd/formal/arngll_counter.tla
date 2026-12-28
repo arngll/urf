@@ -27,14 +27,12 @@
 \*   InOrder       a frame is sent after every frame with a lower counter.
 \*
 \* The specification has both: a frame whose counter is below the peer's MUST
-\* be dropped, and a counter that has been used must NEVER be reused.  The
-\* model departs from arngll-security.md and from packetd in one rule,
-\* FreshEndsAsk.  The document says that a nonce is used once and that a beacon
-\* that echoes it cannot be a recording of an older exchange.  A beacon that was
-\* recorded while the nonce stood is one, if the hearer has taken later frames
-\* of the peer's since (.541).  Hearing a fresh frame shows that the peer's
-\* counter did not go back, so the question has been answered and the nonce is
-\* of no more use.
+\* be dropped, and a counter that has been used must NEVER be reused.  One rule
+\* is not the specification's but arngll-security.md's own, FreshEndsAsk.  A
+\* beacon that echoes the nonce can still be a recording, if the hearer has
+\* taken later frames of the peer's since it was sent (.541).  Hearing a fresh
+\* frame shows that the peer's counter did not go back, so the question has been
+\* answered and the nonce is of no more use.
 \*
 \* The specification does not say what to do with a frame from a station that
 \* the hearer has no counter for.  packetd takes it, and so does the model, and
@@ -61,9 +59,8 @@
 \*   ProvesName       the station that a frame's counter is kept for is proved
 \*                    by the MIC, as the relay's address is not (.544)
 \*
-\* SpendsNonce is the rule of arngll-security.md.  FreshEndsAsk includes it, and
-\* a configuration with SpendsNonce TRUE and FreshEndsAsk FALSE shows that it is
-\* not enough.
+\* FreshEndsAsk includes SpendsNonce, and a configuration with SpendsNonce TRUE
+\* and FreshEndsAsk FALSE shows that SpendsNonce is not enough.
 \*
 \* The numbers are those of issues under urf-knn.68.
 

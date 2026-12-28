@@ -9,13 +9,39 @@
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
+use std::time::{Duration, Instant};
 
 use urf::arngll::HamAddr;
+
+use crate::arngll::beacon::Nonce;
+
+/// How long an ask stands before it is forgotten.
+///
+/// A peer that has not answered in a minute is not about to, and one
+/// ask per address it was heard from would otherwise be kept for
+/// every address a holder of the index key cares to send from.
+pub const ASK_LIFETIME: Duration = Duration::from_secs(60);
+
+/// A nonce a peer was asked with, and when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Asked {
+    nonce: Nonce,
+    at: Instant,
+}
+
+impl Asked {
+    fn stands(&self, now: Instant) -> bool {
+        now.duration_since(self.at) < ASK_LIFETIME
+    }
+}
 
 /// The next counter each peer may use.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Peers {
     next: HashMap<HamAddr, u64>,
+    /// The nonce this station last asked each peer for a beacon with,
+    /// spent when a beacon echoes it, and forgotten when none does.
+    asked: HashMap<HamAddr, Asked>,
 }
 
 impl Peers {
@@ -30,13 +56,44 @@ impl Peers {
         fresh
     }
 
+    /// A nonce to ask `peer` for a beacon with, remembered until the
+    /// asking ends.
+    ///
+    /// Asking again before the first is answered gives no nonce, so a
+    /// peer whose frames are all refused is asked once, not once a
+    /// frame.  An ask nobody answered within [`ASK_LIFETIME`] of `now`
+    /// is forgotten, this peer's or any other's.
+    pub fn ask(
+        &mut self,
+        peer: HamAddr,
+        nonce: impl FnOnce() -> Nonce,
+        now: Instant,
+    ) -> Option<Nonce> {
+        self.asked.retain(|_, ask| ask.stands(now));
+        if self.asked.contains_key(&peer) {
+            return None;
+        }
+        let nonce = nonce();
+        self.asked.insert(peer, Asked { nonce: nonce.clone(), at: now });
+        Some(nonce)
+    }
+
+    pub fn answered(&mut self, src: HamAddr, counter: u32, echoed: &Nonce, now: Instant) -> bool {
+        let ours = self.asked.get(&src).is_some_and(|ask| ask.stands(now) && ask.nonce == *echoed);
+        if ours {
+            self.learn(src, counter);
+        }
+        ours
+    }
+
     /// What a beacon echoing a nonce this station sent says a peer's
     /// counter is: taken as where the peer is, below the table or not,
     /// which is how a station finds a peer again after its counter
     /// goes back.  Nothing else a peer says may set it back, or a
     /// frame replayed would open the frames after it to replay too.
-    pub fn learn(&mut self, src: HamAddr, counter: u32) {
+    fn learn(&mut self, src: HamAddr, counter: u32) {
         self.next.insert(src, u64::from(counter) + 1);
+        self.asked.remove(&src);
     }
 }
 

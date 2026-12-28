@@ -222,12 +222,13 @@ impl Mac {
         info: &protocol::arngll::FrameInfo,
         payload: &'a [u8],
         raw: &[u8],
+        now: Instant,
     ) -> Result<std::borrow::Cow<'a, [u8]>, crate::security::NotHeard> {
         if !self.on_our_network(info, payload) {
             return Err(crate::security::NotHeard::Network(info.network()));
         }
         match &self.security {
-            Some(security) => security.hear(info, payload, raw),
+            Some(security) => security.hear(info, payload, raw, now),
             None if info.security().is_some() => Err(crate::security::NotHeard::NoKey),
             None => Ok(std::borrow::Cow::Borrowed(payload)),
         }

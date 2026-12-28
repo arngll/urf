@@ -153,18 +153,26 @@ the same beacon heard twice is a replay like any other.
 
 [arngll_counter.tla](/docs/packetd/formal/arngll_counter.tla) specifies the
 counters on both sides, and
-[the architecture](ax25-netrom-architecture.md) says what it covers.  It has
-one rule more than this section: a request also ends when any fresh frame of
-the peer's is heard.  Without that rule, a beacon that was recorded while its
-nonce was still good can be played back after later frames have been taken,
-and it then sets the peer's counter back below them.
+[the architecture](ax25-netrom-architecture.md) says what it covers.
+
+**A rule of our own.**  The specification does not have this rule; packetd
+adds it.  A request for a beacon ends when any fresh frame of the peer's is
+heard, whether or not that frame is the beacon.  A fresh frame shows that the
+peer's counter did not go back, so nothing is left to ask, and from then on
+no beacon that echoes the nonce is believed.  Without the rule, a third
+station could record the beacon that answers a request, wait until later
+frames had been taken, and play the beacon back.  The nonce would still be
+good, the counter would go back below those frames, and they could be played
+back too.  A peer whose counter did go back is found as before, because none
+of its frames is fresh until its beacon has been heard.
 
 A nonce is eight random octets from the operating system.  If a nonce
 could be predicted, someone could obtain the peer's answer to it ahead
 of time and use that answer later to set the peer's counter back.  A
 peer that has been asked is not asked again until it answers, so a
 station whose counter went back is asked once and not once per frame.
-packetd forgets a request that nobody answers within a minute.  What it
+packetd forgets a request that nobody answers within a minute, and does not
+believe a beacon that answers it later.  What it
 has to remember is therefore bounded by the requests it made recently,
 and not by every address from which a holder of the index key has ever
 sent.
