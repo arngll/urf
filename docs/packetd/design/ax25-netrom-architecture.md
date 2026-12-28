@@ -3755,7 +3755,8 @@ ends, because T1 and T3 run.  Four properties are shown to be able to
 fail.  A network-level refusal reaches the caller only when no
 alternative could take the call, and TLC finds one that does with the
 retry taken out (`rose_transit_unretried.cfg`).  The same holds for a
-loss before CALL ACCEPTED (`rose_transit_lost_unretried.cfg`).  A call is
+loss before CALL ACCEPTED, and for a CALL REQUEST that its link cannot
+carry (`rose_transit_lost_unretried.cfg`).  A call is
 placed once, which fails when a loop is not refused
 (`rose_transit_loop_unrefused.cfg`).  No half is left joined to one that
 is over, which fails when the partner is not told

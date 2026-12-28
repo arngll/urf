@@ -45,6 +45,11 @@
 \* When a neighbor's calls are lost they are taken one at a time, and
 \* nothing else happens before the last (losing).
 \*
+\* A link may be unable to carry the CALL REQUEST of a call placed on it.
+\* The neighbor then never hears of the call, and the call goes the way of
+\* one lost before it is accepted, but its caller is told another cause.
+\* The model lets this happen to any call not yet accepted.
+\*
 \* Left out are calls to and from this node, which only make a channel
 \* busy; the option confirms-collisions, which concerns one channel and
 \* is in rose_call.tla; and the count of clears confirmed in a row.
@@ -74,10 +79,11 @@ Key == [side: Sides, ch: Chan]
 NoKey == [side |-> CHOOSE s \in Sides : TRUE, ch |-> 0]
 States == {"Ready", "Asking", "Held", "Up", "Clearing"}
 Causes == {"None", "NotObtainable", "OutOfOrder", "NetworkCongestion",
-           "LocalProcedure", "RemoteProcedure", "Other"}
+           "LocalProcedure", "RemoteProcedure", "IncompatibleDestination",
+           "Other"}
 Kinds == {"CallRequest", "CallAccepted", "ClearRequest", "ClearConfirmation"}
 Happenings == {"Nothing", "CallRequest", "CallAccepted", "NetworkRefusal",
-               "ClearRequest", "ClearConfirmation", "Unfit", "Lost", "T1", "T3"}
+               "ClearRequest", "ClearConfirmation", "Unfit", "Lost", "TooLong", "T1", "T3"}
 
 VARIABLES
     calls,      \* what is on each channel
@@ -230,12 +236,19 @@ OnClearConfirmation(c, k) ==
 OnUnfit(c, k) ==
     IF c[k].st \in {"Up", "Clearing"} THEN {Outcome(c, {})} ELSE {Fault(c, k)}
 
-\* The call on k is lost with its neighbor's link or its interface
-\* (call_lost).
-OnLoss(c, k) ==
+\* The call on k is over here with nothing said to its neighbor.
+LostFor(c, k, cause) ==
     IF c[k].st = "Asking" /\ RetryOnLoss /\ Open(c, c[k].alts) # {}
       THEN MovedAmong(c, k, c[k].alts)
-      ELSE {EndsAs(c, k, Free, "OutOfOrder")}
+      ELSE {EndsAs(c, k, Free, cause)}
+
+\* The call on k is lost with its neighbor's link or its interface
+\* (call_lost).
+OnLoss(c, k) == LostFor(c, k, "OutOfOrder")
+
+\* The CALL REQUEST on k is longer than the link carries
+\* (give_up_what_links_cannot_carry).
+OnTooLong(c, k) == LostFor(c, k, "IncompatibleDestination")
 
 \* --- the steps --------------------------------------------------------
 
@@ -261,6 +274,12 @@ CallsLost(s) ==
     /\ UNCHANGED calls
     /\ Quiet
 
+TooLong(k) ==
+    /\ up[k.side]
+    /\ calls[k].st = "Asking"
+    /\ Becomes(OnTooLong(calls, k), "TooLong", k)
+    /\ UNCHANGED <<up, losing>>
+
 LinkDown(s) == up[s] /\ up' = [up EXCEPT ![s] = FALSE] /\ CallsLost(s)
 NeighborRestart(s) == up[s] /\ UNCHANGED up /\ CallsLost(s)
 LinkUp(s) == ~up[s] /\ up' = [up EXCEPT ![s] = TRUE] /\ UNCHANGED <<calls, losing>> /\ Quiet
@@ -270,6 +289,7 @@ Starts ==
     /\ events < MaxEvents
     /\ events' = events + 1
     /\ \/ \E k \in Key : up[k.side] /\ Receives(k) /\ UNCHANGED <<up, losing>>
+       \/ \E k \in Key : TooLong(k)
        \/ \E s \in Sides : LinkDown(s) \/ NeighborRestart(s) \/ LinkUp(s)
 
 Loses ==
@@ -371,11 +391,11 @@ NetClearOnlyWhenNoAlternative ==
             /\ Open(calls, calls[k].alts) = {}
             /\ ClearTo(calls[k].other, "OutOfOrder") \in sent']_vars
 
-\* A call lost before it is accepted is given up only when no alternative
-\* left to it could take it.
+\* A call lost before it is accepted, or whose request its link cannot
+\* carry, is given up only when no alternative left to it could take it.
 LossTriesAnAlternative ==
     [][\A k \in Key :
-        (/\ did' = [what |-> "Lost", on |-> k]
+        (/\ did' \in [what: {"Lost", "TooLong"}, on: {k}]
          /\ calls[k].st = "Asking"
          /\ ~Joined(calls', calls[k].other))
             => Open(calls, calls[k].alts) = {}]_vars
