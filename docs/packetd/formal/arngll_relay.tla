@@ -34,8 +34,10 @@
 \* is lost.  packetd's relay sends the frame on once and awaits nothing, and
 \* that is what the model does.  Arrives therefore does not hold in either
 \* reading, since an Ack answers for one hop.  Nor does it say what the station
-\* does with a frame that is still on its way to the relay.  packetd hands it to
-\* the client and hands over the relay's copy too (.543).
+\* does with a frame that is still on its way to the relay.  packetd leaves it to
+\* the relay and takes only what the relay sends on (.543).  Once then holds for
+\* one try.  It does not hold for more, because a frame has no number by which the
+\* station could tell a second try from a second frame.
 \*
 \* Left out: security, which has the relay open and seal the frame again; and
 \* the relay's Ack and the station's colliding, which loses both.
@@ -45,6 +47,8 @@
 \*
 \*   OwnName          a station acknowledges in its own name (.542)
 \*   NamesStation     the sender takes an Ack only from the station it awaits
+\*   OnlyFromRelay    the station takes a frame that names a relay only from the
+\*                    relay (.543)
 \*   ChecksDirection  a frame that has been relayed is not relayed again
 \*   ChecksName       only the relay that the frame names sends it on
 \*
@@ -57,14 +61,15 @@ CONSTANTS
     HearsDirect,    \* the station the frame is for can hear the sender
     OwnName,
     NamesStation,
+    OnlyFromRelay,
     ChecksDirection,
     ChecksName
 
 Tries == 1 .. MaxTries
 
 ASSUME /\ MaxTries \in Nat \ {0}
-       /\ {HearsDirect, OwnName, NamesStation, ChecksDirection,
-           ChecksName} \subseteq BOOLEAN
+       /\ {HearsDirect, OwnName, NamesStation, OnlyFromRelay,
+           ChecksDirection, ChecksName} \subseteq BOOLEAN
 
 VARIABLES
     send,       \* "waiting", "delivered" or "failed"
@@ -118,7 +123,7 @@ Transmit ==
     /\ tries < MaxTries
     /\ tries' = tries + 1
     /\ \E relay, bystander, station \in BOOLEAN :
-        /\ station => HearsDirect
+        /\ station => HearsDirect /\ ~OnlyFromRelay
         /\ bystander => ~ChecksName
         /\ relayHas' = (relayHas \/ relay)
         /\ due' = [due EXCEPT ![tries + 1] = One(relay) + One(bystander)]

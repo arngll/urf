@@ -6959,9 +6959,8 @@ a task that sleeps and not a thread that looks at its timers.
 An Ack names the
 station the frame was for, or its relay once the relay has sent it on
 (`arngll::relay::acknowledger`), so a sender's Ack names the frame's
-destination whether it went direct or through a relay: the relay, and
-the destination hearing it direct, acknowledge the frame as sent,
-toward the relay.  The Ack in the relay's name answers the frame the
+destination whether it went direct or through a relay: the relay
+acknowledges the frame as sent, toward the relay.  The Ack in the relay's name answers the frame the
 relay sent on, whose checksum the sender never sent.  The senders
 waiting are `acks::Awaited`, keyed by port and the
 `arngll::relay::Ack` they await, its checksum and the station it
@@ -6976,7 +6975,25 @@ A send may name a relay station, and the frame goes toward it,
 `Inbound`; and may say whether an acknowledgment is wanted at all, one
 asking for none going once.  A message heard names the relay it came
 with and which way it was going, `Outbound` once the relay has sent it
-on; on a shared channel the station a frame is for hears it both ways.
+on.
+
+On a shared channel the station that a frame is for may hear it twice, from
+the source on its way to the relay and then from the relay.  It takes the
+second and not the first: a frame that names a relay and has not been sent on
+is taken by nobody but that relay, whatever kind of frame it is and even
+when it is to all stations.  This is what the direction bit is for, and it is the
+rule that a digipeated packet follows too.
+
+A packet can still arrive more than once.  When an Ack is lost, the sender
+sends the frame again although the other station has it, and that station
+takes it again; a relay that hears a frame again sends it on again.  packetd
+does not look for repeats, because it could not tell one from a new packet.
+An ARNGLL frame carries no number.  Without security a retry has the same
+octets as another packet with the same content, and with security every
+transmission, a retry included, has a counter of its own.  ARNGLL is a
+datagram service, and as with IP it is left to the protocol above, or to the
+client, to expect a packet that comes twice or not at all.
+
 `call --msg` sends one datagram, over AX.25 or ARNGLL (`--relay`,
 `--no-ack`), and `call --recv` prints those the node hears.
 
@@ -7030,7 +7047,8 @@ sender then learns that the relay has the frame, which is all that the relay
 can vouch for.  With packetd's naming the sender is told that the destination
 has a frame that may never have reached it.  In neither case does the sender
 learn of a loss beyond the relay, because the relay sends the frame on once
-and waits for no Ack.
+and waits for no Ack.  The station the frame is for takes a try only from the
+relay, so it takes no try twice unless the frame goes again.
 
 [arngll_counter.tla](/docs/packetd/formal/arngll_counter.tla) has a station
 that seals frames, one that hears them, and a third that recorded every frame

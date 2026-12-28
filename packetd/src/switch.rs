@@ -1754,8 +1754,6 @@ impl Handle {
         reception: Option<Reception>,
         now: Instant,
     ) {
-        use protocol::arngll::FrameType;
-        use urf::arngll::Kind;
         let payload = match mac.hear_arngll(info, payload, raw, now) {
             Ok(payload) => payload,
             Err(refused) => return self.not_heard(port_id, mac, info, &refused),
@@ -1764,8 +1762,24 @@ impl Handle {
             self.hand_over(port_id, mac, ack);
             return;
         }
+        if !goes_to_another_relay(mac, info) {
+            self.take_arngll((port_id, mac), info, &payload, raw, reception, now);
+        }
+    }
+
+    fn take_arngll(
+        &self,
+        (port_id, mac): (port::Num, &port::Mac),
+        info: &protocol::arngll::FrameInfo,
+        payload: &[u8],
+        raw: &[u8],
+        reception: Option<Reception>,
+        now: Instant,
+    ) {
+        use protocol::arngll::FrameType;
+        use urf::arngll::Kind;
         if info.frame_type() == FrameType::Beacon {
-            self.tell_of(port_id, mac.hear_beacon(info, &payload, now));
+            self.tell_of(port_id, mac.hear_beacon(info, payload, now));
         }
         let ours = self.holds_arngll((port_id, mac), info.dst());
         let to_all = matches!(
@@ -1773,18 +1787,18 @@ impl Handle {
             Kind::Broadcast | Kind::Ipv6Multicast | Kind::Ipv4Multicast
         );
         if info.frame_type() == FrameType::MacCommand && (ours || to_all) {
-            Self::answer_mac_command(mac, info, &payload, raw);
+            Self::answer_mac_command(mac, info, payload, raw);
             return;
         }
         let ours = self.takes_arngll(port_id, info.dst(), ours);
         if info.frame_type() == FrameType::Data
-            && let Some(aired) = received_arngll(mac, info, &payload, reception)
+            && let Some(aired) = received_arngll(mac, info, payload, reception)
         {
             let listed = under_its_protocol(mac, &aired);
             self.shared.listeners.deliver_arngll(&aired, listed.as_ref(), port_id);
         }
         let mode = reception.and_then(|reception| reception.mode);
-        self.relay_and_acknowledge((port_id, mac), info, &payload, raw, ours, mode);
+        self.relay_and_acknowledge((port_id, mac), info, payload, raw, ours, mode);
     }
 
     fn holds_arngll(
@@ -2682,6 +2696,11 @@ fn under_its_protocol(
         (carried, aired.payload.clone())
     };
     Some(urf::arngll::wire::Received { payload, protocol: Some(protocol), ..aired.clone() })
+}
+
+fn goes_to_another_relay(mac: &port::Mac, info: &protocol::arngll::FrameInfo) -> bool {
+    matches!(info.relay(), Some((relay, protocol::arngll::Direction::Inbound))
+        if !mac.hamaddrs().contains(&relay))
 }
 
 fn received_arngll(
