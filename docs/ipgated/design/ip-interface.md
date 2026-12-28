@@ -503,7 +503,9 @@ The MTU depends on the link layer:
 
 - For AX.25 it is the largest information field of a UI frame on the
   port.  Virtual circuit mode uses the same MTU.
-- For NET/ROM it is 236, the most that a datagram holds.
+- For NET/ROM it is 236, the most that a datagram holds.  The link toward
+  a node's first hop may carry less, and only packetd knows how much, so
+  packetd refuses a longer datagram (see "Failure").
 - For ROSE it is 1500, the default of RFC 1356.  The length of the
   link's frames does not limit it, because a circuit carries a datagram
   as a packet sequence.
@@ -883,16 +885,31 @@ returns when both are bound.  If the bind of an interface is refused
 because another client holds its PIDs, ipgated reports the interface and
 retries with a backoff, and the other interfaces are not affected.
 
-A packet that cannot be sent is dropped and counted.  If IP defines an
-ICMP error for the failure, as it does for an unreachable neighbor,
-ipgated writes one to the device, and it counts the packet whether or not
-IP allows an error for it.  An interface carries only one version of IP.
-A packet from the device that is not of that version is dropped before
-any of the link layers' modules sees it, and counted as not IPv4, or not
-IPv6.  A packet from the air that cannot be parsed as what its PID or
-protocol says it is, is dropped and counted, and so is one that the
-device does not take.  ipgated reports its counts through
-`urf::telemetry`.
+A packet that cannot be sent is dropped and counted.  If the next hop is
+unreachable, ipgated also writes the ICMP error for that to the device,
+and it counts the packet whether or not IP allows an error for it.
+
+A packet that is too long is counted as too long, and its sender is not
+told.  ipgated knows the largest packet of a circuit, and whether a packet
+can be cut into fragments for ARNGLL.  For a UI frame or a NET/ROM
+datagram, packetd decides, and refuses the packet as `MALFORMED`.  ipgated
+takes that to mean too long, because the length is the only thing in such a
+request that its types leave open.  An ARNGLL frame that packetd refuses is
+counted as unsent, since `MALFORMED` there can also mean that there is no
+key for the destination.
+
+IP has an answer for the sender of a packet that is too long: ICMP
+"fragmentation needed", or ICMPv6 "packet too big", with the size that
+goes.  ipgated does not give it on any side (urf-knn.68.555).  For NET/ROM
+it would need the size from packetd as data, and a refusal has it only in
+its message.
+
+An interface carries only one version of IP.  A packet from the device
+that is not of that version is dropped before any of the link layers'
+modules sees it, and counted as not IPv4, or not IPv6.  A packet from
+the air that cannot be parsed as what its PID or protocol says it is, is
+dropped and counted, and so is one that the device does not take.
+ipgated reports its counts through `urf::telemetry`.
 
 ## Examples
 

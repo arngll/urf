@@ -62,6 +62,7 @@ impl Side {
         };
         self.handle.send_datagram(datagram).await.map_err(|why| match why.reason() {
             Some(ErrorReason::RouteNotFound) => Refused::NoRoute,
+            Some(ErrorReason::Malformed) => Refused::TooLong,
             _ => Refused::Unsent,
         })
     }

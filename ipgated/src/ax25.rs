@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
+use packet_api::v1::ErrorReason;
 use tokio::sync::watch;
 use urf::ax25;
 use urf::ax25::wire::{ClientPid, Listed, Pids};
@@ -172,7 +173,10 @@ impl Side {
             info,
             mode: None,
         };
-        self.handle.send(send).await.map_err(|_| Dropped::Unsent)
+        self.handle.send(send).await.map_err(|why| match why.reason() {
+            Some(ErrorReason::Malformed) => Dropped::TooLong,
+            _ => Dropped::Unsent,
+        })
     }
 
     pub(crate) async fn port(&self) -> Option<Port> {
