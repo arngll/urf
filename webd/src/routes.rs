@@ -1077,7 +1077,7 @@ mod tests {
         }
     }
 
-    const SAVED: &str = "station { id \"N7LEM\" }\n";
+    const SAVED: &str = "station { id \"N7LEM\"; sockets \"/run/urf\" }\n";
 
     fn station_kept_in(dir: &std::path::Path) -> testkit::messagesd::TestStation {
         let mut config = urf_config::testing::config_with_bbs();
@@ -1308,13 +1308,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_sysop_is_shown_the_logs_in_the_stations_storage_and_no_other_file_there() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("ubbnode.log"), "KZ2X-7 by AX.25: Node\n").unwrap();
+        std::fs::write(dir.path().join("ssh_host_key"), "a private key").unwrap();
+        let mut config = urf_config::testing::config();
+        config.storage.dir = dir.path().to_path_buf();
+        let (ts, _cancel) = testkit::messagesd::spawn_station_with_config(config);
+        add_sysop(&ts).await;
+        let app = app_for(&ts);
+
+        let (_, page) = get_as_sysop(&app, "/logs").await;
+        let listed: Vec<&str> = page
+            .split("href=\"/logs/")
+            .skip(1)
+            .map(|link| link.split_once('"').unwrap().0)
+            .collect();
+        assert_eq!(listed, ["ubbnode.log"], "{page}");
+        let (_, page) = get_as_sysop(&app, "/logs/ubbnode.log").await;
+        assert!(page.contains("<pre>KZ2X-7 by AX.25: Node\n</pre>"), "{page}");
+        let (_, page) = get_as_sysop(&app, "/logs/ssh_host_key").await;
+        assert!(page.contains("<p>Log file 'ssh_host_key' not found.</p>"), "{page}");
+        assert!(!page.contains("a private key"), "{page}");
+    }
+
+    #[tokio::test]
     async fn a_file_under_html_is_served_and_nothing_above_it_is() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("HTML")).unwrap();
         std::fs::write(dir.path().join("HTML/hello.txt"), "hello").unwrap();
         std::fs::write(dir.path().join("secret.txt"), "no").unwrap();
         let mut config = urf_config::testing::config();
-        config.storage.data_dir = dir.path().to_path_buf();
+        config.storage.config_file_path = Some(dir.path().join("station.kdl"));
         let (ts, _cancel) = testkit::messagesd::spawn_station_with_config(config);
         let app = app_for(&ts);
 

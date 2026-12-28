@@ -24,8 +24,16 @@ pub fn kill(pid: i32) -> Result<(), String> {
 
 pub fn station(storage: &Path) -> String {
     format!(
-        "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n    password_hash {{\n        memory_kib 8\n        passes 1\n        lanes 1\n    }}\n}}\n",
-        storage.display()
+        "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n    sockets \"{}\"\n    password_hash {{\n        memory_kib 8\n        passes 1\n        lanes 1\n    }}\n}}\n",
+        storage.display(),
+        storage.with_file_name("sockets").display()
+    )
+}
+
+pub fn in_memory(dir: &Path) -> String {
+    format!(
+        "station {{\n    id \"N7LEM\"\n    storage \":memory:\"\n    sockets \"{}\"\n}}\n",
+        dir.join("sockets").display()
     )
 }
 

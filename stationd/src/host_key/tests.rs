@@ -5,7 +5,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use super::*;
 
 fn config(storage: &str, rest: &str) -> Config {
-    let text = format!("station {{ id \"N7LEM\"; storage \"{storage}\" }}\n{rest}");
+    let text =
+        format!("station {{ id \"N7LEM\"; storage \"{storage}\"; sockets \"/run/urf\" }}\n{rest}");
     urf_config::parse_kdl_station_config(&text).unwrap().into_config()
 }
 
@@ -53,7 +54,7 @@ fn a_station_without_ssh_or_ttylink_generates_no_host_key() {
 fn a_station_whose_storage_is_in_memory_has_a_new_key_each_time_it_starts() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = config(":memory:", SSH);
-    config.storage.sockets = Some(dir.path().to_owned());
+    config.storage.sockets = dir.path().to_owned();
     let path = dir.path().join("ssh_host_key");
     prepare(&config).unwrap();
     let (first, _) = read(&path);

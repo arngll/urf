@@ -31,15 +31,7 @@ fn spawn_stationd_with(flags: &[&str], config: &Path) -> ChildGuard {
 #[test]
 fn daemon_boots_and_shuts_down_cleanly() {
     let dir = tempfile::tempdir().unwrap();
-    let config = write_config(
-        dir.path(),
-        r#"
-station {
-    id "N7LEM"
-    storage ":memory:"
-}
-"#,
-    );
+    let config = write_config(dir.path(), &support::in_memory(dir.path()));
 
     let mut child = spawn_stationd(&config);
     child.says("stationd daemon up", Duration::from_secs(10));
@@ -73,8 +65,7 @@ fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
     .expect("stationd opens its config");
 
     child.sigterm();
-    let _ = std::fs::File::from(fifo)
-        .write_all(b"station {\n    id \"N7LEM\"\n    storage \":memory:\"\n}\n");
+    let _ = std::fs::File::from(fifo).write_all(support::in_memory(dir.path()).as_bytes());
     let output = child.wait_exit(Duration::from_secs(10));
     let stdout = testkit::process::plain(&String::from_utf8_lossy(&output.stdout));
     let said: Vec<&str> = stdout
@@ -101,17 +92,13 @@ fn daemon_attaches_to_a_packetd_that_is_not_answering() {
     let config = write_config(
         dir.path(),
         &format!(
-            r#"
-station {{
-    id "N7LEM"
-    storage ":memory:"
-}}
-tnc {{
+            r#"{}tnc {{
     control unix "{}"
     address unix "{}"
     descriptors unix "{}"
 }}
 "#,
+            support::in_memory(dir.path()),
             dir.path().join("control.sock").display(),
             packetd.display(),
             dir.path().join("descriptors.sock").display()
@@ -163,6 +150,7 @@ fn stationd_starts_what_its_config_names_in_order_and_stops_it_in_reverse() {
 station {{
     id "N7LEM"
     storage "{dir}/data"
+    sockets "{dir}/sockets"
 }}
 tnc {{
     control unix "{dir}/control.sock"
@@ -214,6 +202,7 @@ fn stationd_stops_at_once_when_signaled_while_it_waits_for_its_packetd() {
 station {{
     id "N7LEM"
     storage "{dir}/data"
+    sockets "{dir}/sockets"
 }}
 tnc {{
     control unix "{dir}/control.sock"
@@ -244,7 +233,7 @@ programs {{
 #[test]
 fn a_program_named_without_a_directory_is_looked_for_beside_stationd() {
     let dir = tempfile::tempdir().unwrap();
-    let station = in_memory("");
+    let station = in_memory(dir.path(), "");
     let config =
         write_config(dir.path(), &format!("{station}programs {{\n    modem \"nonesuch\"\n}}\n"));
     let child = spawn_stationd(&config);
@@ -253,10 +242,8 @@ fn a_program_named_without_a_directory_is_looked_for_beside_stationd() {
     exited_cleanly(child);
 }
 
-fn in_memory(services: &str) -> String {
-    format!(
-        "station {{\n    id \"N7LEM\"\n    storage \":memory:\"\n}}\nservices {{\n{services}}}\n"
-    )
+fn in_memory(dir: &Path, services: &str) -> String {
+    format!("{}services {{\n{services}}}\n", support::in_memory(dir))
 }
 
 fn exited_cleanly(child: ChildGuard) {
@@ -276,6 +263,7 @@ fn stationd_serves_smtp_and_shuts_down_cleanly() {
     let config = write_config(
         dir.path(),
         &in_memory(
+            dir.path(),
             "    bbs {\n        smtp {\n            address tcp \"127.0.0.1\" 0\n        }\n    }\n",
         ),
     );
@@ -292,7 +280,7 @@ fn stationd_serves_smtp_and_shuts_down_cleanly() {
 #[test]
 fn stationd_does_not_start_over_a_port_file_that_is_already_there() {
     let dir = tempfile::tempdir().unwrap();
-    let config = write_config(dir.path(), &in_memory(""));
+    let config = write_config(dir.path(), &in_memory(dir.path(), ""));
     let ports = write_file(dir.path(), "another.ports", "another's");
     let output = testkit::process::spawn_with(
         &Bins::from_env().bin("stationd"),
@@ -349,11 +337,14 @@ fn stationd_stops_gracefully_when_signaled_while_it_reads_a_certificate() {
     let key = write_file(dir.path(), "key.pem", &certified.signing_key.serialize_pem());
     let config = write_config(
         dir.path(),
-        &in_memory(&format!(
-            "    bbs {{\n        smtp {{\n            address tcp \"127.0.0.1\" 0 {{\n                tls {{\n                    cert \"{}\"\n                    key \"{}\"\n                }}\n            }}\n        }}\n    }}\n",
-            cert.display(),
-            key.display()
-        )),
+        &in_memory(
+            dir.path(),
+            &format!(
+                "    bbs {{\n        smtp {{\n            address tcp \"127.0.0.1\" 0 {{\n                tls {{\n                    cert \"{}\"\n                    key \"{}\"\n                }}\n            }}\n        }}\n    }}\n",
+                cert.display(),
+                key.display()
+            ),
+        ),
     );
 
     let child = spawn_stationd(&config);
@@ -389,20 +380,16 @@ fn stationd_refuses_two_services_at_one_callsign() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
-        r#"
-station {
-    id "N7LEM"
-    storage ":memory:"
-}
-services {
-    bbs {
+        &in_memory(
+            dir.path(),
+            r#"    bbs {
         address ax25 "N7LEM-1"
     }
     chat {
         address ax25 "N7LEM-1"
     }
-}
 "#,
+        ),
     );
     let output = spawn_stationd(&config).wait_exit(Duration::from_secs(5));
     assert!(!output.status.success(), "stationd must refuse a callsign two services claim");
@@ -417,7 +404,7 @@ fn stationd_refuses_a_tnc_without_packetds_control_socket() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
-        "station {\n    id \"N7LEM\"\n}\ntnc {\n    address unix \"/run/packetd/sessions.sock\"\n}\n",
+        "station {\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n}\ntnc {\n    address unix \"/run/packetd/sessions.sock\"\n}\n",
     );
     for args in [&["--check"][..], &[]] {
         let output = spawn_stationd_with(args, &config).wait_exit(Duration::from_secs(10));
@@ -434,7 +421,7 @@ fn stationd_refuses_a_packetd_address_that_is_not_an_endpoint() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
-        "station {\n    id \"N7LEM\"\n}\ntnc {\n    control unix \"/run/packetd-control/control.sock\"\n    descriptors unix \"/run/packetd/descriptors.sock\"\n    address url \"not an endpoint\"\n}\n",
+        "station {\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n}\ntnc {\n    control unix \"/run/packetd-control/control.sock\"\n    descriptors unix \"/run/packetd/descriptors.sock\"\n    address url \"not an endpoint\"\n}\n",
     );
     let output = spawn_stationd(&config).wait_exit(Duration::from_secs(10));
     assert!(!output.status.success(), "stationd must refuse an unusable packetd address");

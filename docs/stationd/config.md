@@ -55,6 +55,7 @@ the file, and leaving the section out turns it off.
 ```kdl station
 station {
     id "N7LEM"
+    sockets "/run/urf"
     position 47.6 -122.3
 }
 tls {
@@ -120,6 +121,7 @@ services {
 ```kdl ttylink
 station {
     id "KZ2X"
+    sockets "/run/urf"
 }
 ttylink {
     address ax25 "KZ2X-4"

@@ -15,9 +15,11 @@ use urf::station::wire::{Neighbor, NeighborOptions, PortIdentity};
 use urf::{arngll, port, rose};
 
 fn config(kdl: &str) -> Config {
-    crate::parse_kdl_station_config(&format!("station {{ id \"N7LEM\" }}\n{kdl}"))
-        .unwrap()
-        .into_config()
+    crate::parse_kdl_station_config(&format!(
+        "station {{ id \"N7LEM\"; sockets \"/run/urf\" }}\n{kdl}"
+    ))
+    .unwrap()
+    .into_config()
 }
 
 fn listeners(config: &Config) -> super::Listeners {

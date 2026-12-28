@@ -93,7 +93,7 @@ impl Conference {
     }
 
     fn log(&self) -> String {
-        std::fs::read_to_string(self.dir.path().join("ubbnode.log")).unwrap_or_default()
+        std::fs::read_to_string(self.dir.path().join("data/ubbnode.log")).unwrap_or_default()
     }
 }
 

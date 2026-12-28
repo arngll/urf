@@ -29,6 +29,7 @@ fn config(data: &Path) -> String {
         r#"station {{
     id "N7LEM"
     storage "{}"
+    sockets "{}"
 }}
 services {{
     ssh {{ address tcp "127.0.0.1" 0 }}
@@ -44,7 +45,8 @@ services {{
     }}
 }}
 "#,
-        data.display()
+        data.display(),
+        data.with_file_name("sockets").display()
     )
 }
 
@@ -256,14 +258,8 @@ async fn certificate(port: u16) -> Vec<u8> {
 #[test]
 fn every_binding_that_presents_the_station_certificate_presents_the_same_one() {
     let dir = tempfile::tempdir().unwrap();
-    let config = write_file(
-        dir.path(),
-        "stationd.kdl",
-        r#"station {
-    id "N7LEM"
-    storage ":memory:"
-}
-tls {
+    let config = support::in_memory(dir.path())
+        + r#"tls {
     auto_cert #true
 }
 services {
@@ -274,8 +270,8 @@ services {
         smtp { address tcp "127.0.0.1" 0 { tls {} } }
     }
 }
-"#,
-    );
+"#;
+    let config = write_file(dir.path(), "stationd.kdl", &config);
     let mut child = support::spawn_stationd(&config, &[], &[]);
     let telnet = child.bound("telnet", WITHIN).port();
     let smtp = child.bound("smtp", WITHIN).port();
@@ -333,6 +329,7 @@ fn ftp_over_tls(dir: &Path) -> (ChildGuard, std::net::SocketAddr) {
         r#"station {{
     id "N7LEM"
     storage "{}"
+    sockets "{}"
 }}
 tls {{
     auto_cert #true
@@ -343,7 +340,8 @@ services {{
     }}
 }}
 "#,
-        data.display()
+        data.display(),
+        data.with_file_name("sockets").display()
     );
     let mut child = support::stationd_up(dir, &config, &[]);
     let at = child.bound("ftp", WITHIN);

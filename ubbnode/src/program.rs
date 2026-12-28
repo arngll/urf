@@ -261,7 +261,7 @@ mod tests {
     use urf::telemetry::testing::{keep_warnings, warnings_about};
 
     const GATEWAYS: &str = r#"
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 services {
     gateway "RMS" {
         call ax25 "GB7XYZ-10" port="hf0" via="RELAY,WIDE1-1"
@@ -277,6 +277,21 @@ services {
     fn first(name: &str) -> anyhow::Result<Next> {
         let config = urf_config::parse_kdl_station_config(GATEWAYS).unwrap().into_config();
         initial(&Mode::Gateway(Name::parse(name).unwrap()), &config)
+    }
+
+    fn kept_in(storage: &str) -> urf_config::Config {
+        let kdl =
+            format!("station {{ id \"N7LEM\"; storage \"{storage}\"; sockets \"/run/urf\" }}\n");
+        urf_config::parse_kdl_station_config(&kdl).unwrap().into_config()
+    }
+
+    #[test]
+    fn the_log_is_in_the_stations_storage_and_a_station_in_memory_has_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = dir.path().join("data");
+        let log = log_to(&kept_in(storage.to_str().unwrap()));
+        assert_eq!(log, Some(storage.join("ubbnode.log")));
+        assert_eq!(log_to(&kept_in(":memory:")), None);
     }
 
     #[tokio::test(start_paused = true)]

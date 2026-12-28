@@ -42,7 +42,11 @@ pub struct Station {
 }
 
 fn configure(path: &Path, settings: &str) {
-    let text = format!("station {{\n    id \"{}\"\n}}\n{settings}", id("N7LEM"));
+    let text = format!(
+        "station {{\n    id \"{}\"\n    sockets \"{}\"\n}}\n{settings}",
+        id("N7LEM"),
+        path.with_file_name("sockets").display()
+    );
     std::fs::write(path, text).expect("the station's configuration");
 }
 

@@ -77,7 +77,7 @@ mod tests {
         if example.lines().any(|l| l.starts_with("station {")) {
             example.to_owned()
         } else {
-            format!("{example}\nstation {{ id \"N7LEM\" }}\n")
+            format!("{example}\nstation {{ id \"N7LEM\"; sockets \"/run/urf\" }}\n")
         }
     }
 

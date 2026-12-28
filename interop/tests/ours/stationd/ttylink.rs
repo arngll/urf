@@ -17,8 +17,9 @@ fn stationd(dir: &Path, tnc: &str, callers: &str) -> (ChildGuard, u16) {
         support::add_sysop(&data, call, "s3cret");
     }
     let config = format!(
-        "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n}}\n{tnc}ttylink {{\n{callers}    operator {{\n        address tcp \"127.0.0.1\" 0\n        callsign \"KZ2X\"\n        slots 1\n    }}\n}}\n",
-        data.display()
+        "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n    sockets \"{}\"\n}}\n{tnc}ttylink {{\n{callers}    operator {{\n        address tcp \"127.0.0.1\" 0\n        callsign \"KZ2X\"\n        slots 1\n    }}\n}}\n",
+        data.display(),
+        dir.join("sockets").display()
     );
     let mut child = support::stationd_up(dir, &config, &[]);
     let operator = child.bound("ttylink.operator", WITHIN).port();

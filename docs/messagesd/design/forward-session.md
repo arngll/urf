@@ -867,7 +867,7 @@ services {
         }
     }
 }
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 ```
 
 `Forwarding` keeps a `Vec<Scheduled>` with one entry per partner: its

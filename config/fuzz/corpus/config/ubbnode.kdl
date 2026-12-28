@@ -22,6 +22,7 @@ station {
     ctext "KZ2X Amateur Radio Computing Resource Complex, Cambridge MA.\n"
     info "KZ2X-1 Unix and public access dial-through for Amateur Radio Timesharing.  Cambridge MA USA\n"
     storage "/var/lib/ubbnode"
+    sockets "/run/urf"
 }
 
 // KZPAD belongs to axpad below, so the node takes an alias of its

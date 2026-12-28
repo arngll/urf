@@ -66,7 +66,7 @@ fn webmail_state(
         clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
         node_id: urf::station::testing::id("N7LEM"),
         charset: Charset::default(),
-        data_dir: std::path::PathBuf::new(),
+        html: std::path::PathBuf::new(),
         messages: None,
         traffic: ts.messagesd.traffic.clone(),
         profiles: ts.users.profiles.clone(),

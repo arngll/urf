@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use interop::stationd as support;
@@ -87,6 +87,7 @@ struct Stations {
     /// Each packetd's session socket, in the order spawned.
     sessions: Vec<Address>,
     stationds: Vec<ChildGuard>,
+    session_logs: Vec<PathBuf>,
 }
 
 impl Stations {
@@ -97,6 +98,7 @@ impl Stations {
             children: Vec::new(),
             sessions: Vec::new(),
             stationds: Vec::new(),
+            session_logs: Vec::new(),
         }
     }
 
@@ -147,7 +149,7 @@ impl Stations {
     fn stationd(&mut self, tnc: &str) -> u16 {
         let data_dir = self.dir.path().join("data");
         let config = write_file(self.dir.path(), "stationd.kdl", &station_config(&data_dir, tnc));
-        self.spawn(&config)
+        self.spawn(&config, &data_dir)
     }
 
     /// Start a stationd named `callsign` attached to the packetd `tnc`
@@ -161,13 +163,14 @@ impl Stations {
             &format!("stationd-{name}.kdl"),
             &station_config_for(callsign, &data_dir, tnc, mail_services, blocks),
         );
-        self.spawn(&config)
+        self.spawn(&config, &data_dir)
     }
 
-    fn spawn(&mut self, config: &Path) -> u16 {
+    fn spawn(&mut self, config: &Path, data_dir: &Path) -> u16 {
         let mut stationd = support::spawn_stationd(config, &[], &[]);
         let telnet_port = stationd.bound("telnet", Duration::from_secs(20)).port();
         self.stationds.push(stationd);
+        self.session_logs.push(data_dir.join("ubbnode.log"));
         telnet_port
     }
 
@@ -211,7 +214,7 @@ impl Stations {
 
     fn stationd_log(&self) -> String {
         let stationd = self.stationds.iter().map(ChildGuard::output_so_far);
-        let sessions = std::fs::read_to_string(self.dir.path().join("ubbnode.log"));
+        let sessions = self.session_logs.iter().flat_map(std::fs::read_to_string);
         stationd.chain(sessions).collect::<Vec<_>>().join("\n----\n")
     }
 
@@ -803,12 +806,13 @@ fn stationd_that_runs_its_packetd(grace: &str) -> (Stations, u16) {
         words(&stations.bin.packetd(), &[packetd.config.display().to_string()]),
     );
     let tnc = [packetd.tnc(), programs, station.to_packetctl()].concat();
-    let config = station_config(&dir.join("data"), &tnc).replacen(
+    let data_dir = dir.join("data");
+    let config = station_config(&data_dir, &tnc).replacen(
         "station {\n",
         &format!("station {{\n    shutdown_grace {grace}\n"),
         1,
     );
-    let telnet = stations.spawn(&write_file(&dir, "stationd.kdl", &config));
+    let telnet = stations.spawn(&write_file(&dir, "stationd.kdl", &config), &data_dir);
     (stations, telnet)
 }
 

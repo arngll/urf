@@ -32,6 +32,7 @@ station {
     info "A node in a shed"
     locator "FN20xx"
     storage "/var/lib/ubbnode"
+    sockets "/run/urf"
 }
 
 tls {

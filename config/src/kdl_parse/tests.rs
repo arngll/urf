@@ -22,7 +22,7 @@ fn a_station_without_an_id_is_refused() {
 
 #[test]
 fn the_station_stanza_takes_a_source_for_links_this_node_places() {
-    let doc: KdlDocument = "station {\n    id \"N7LEM\"\n}\nservices {\n    node {\n        address ax25 \"N7LEM-5\"\n    }\n}\n"
+    let doc: KdlDocument = "station {\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n}\nservices {\n    node {\n        address ax25 \"N7LEM-5\"\n    }\n}\n"
             .parse()
             .unwrap();
     let cfg = parse_station_config(&doc).unwrap();
@@ -35,7 +35,8 @@ fn the_station_stanza_takes_a_source_for_links_this_node_places() {
 
 #[test]
 fn a_station_with_no_link_source_leaves_it_unset() {
-    let doc: KdlDocument = "station {\n    id \"N7LEM\"\n}\n".parse().unwrap();
+    let doc: KdlDocument =
+        "station {\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n}\n".parse().unwrap();
     let cfg = parse_station_config(&doc).unwrap();
     assert!(cfg.services.is_none_or(|svc| svc.node.is_none()));
 }
@@ -44,7 +45,7 @@ fn a_station_with_no_link_source_leaves_it_unset() {
 fn a_convers_host_is_one_word_of_at_most_ten_characters() {
     let read = |host: &str| {
         let doc: KdlDocument = format!(
-            "station {{ id \"KZ2X\" }}\nservices {{\n    convers {{\n        host \"{host}\"\n    }}\n}}\n"
+            "station {{ id \"KZ2X\"; sockets \"/run/urf\" }}\nservices {{\n    convers {{\n        host \"{host}\"\n    }}\n}}\n"
         )
         .parse()
         .unwrap();
@@ -70,7 +71,7 @@ fn a_convers_host_is_one_word_of_at_most_ten_characters() {
 #[test]
 fn the_tnc_section_says_where_packetd_is() {
     let doc: KdlDocument =
-        "tnc {\n    address url \"http://127.0.0.1:9100\"\n}\nstation { id \"N7LEM\" }\n"
+        "tnc {\n    address url \"http://127.0.0.1:9100\"\n}\nstation { id \"N7LEM\"; sockets \"/run/urf\" }\n"
             .parse()
             .unwrap();
     let cfg = parse_station_config(&doc).unwrap();
@@ -89,7 +90,7 @@ fn the_tnc_section_says_where_packetd_is() {
 fn the_tnc_section_says_where_packetd_is_controlled() {
     let cfg = accept(
         r#"
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 tnc {
     control unix "/run/packetd-control/control.sock"
     address unix "/run/packetd/sessions.sock"
@@ -110,7 +111,7 @@ tnc {
 fn the_tnc_section_says_where_packetd_passes_descriptors() {
     let cfg = accept(
         r#"
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 tnc {
     address unix "/run/packetd/sessions.sock"
     descriptors unix "/run/packetd/descriptors.sock"
@@ -130,7 +131,7 @@ tnc {
 #[test]
 fn a_tnc_address_that_is_not_an_endpoint_is_a_configuration_error() {
     let doc: KdlDocument =
-        "tnc {\n    address url \"not an endpoint\"\n}\nstation { id \"N7LEM\" }\n"
+        "tnc {\n    address url \"not an endpoint\"\n}\nstation { id \"N7LEM\"; sockets \"/run/urf\" }\n"
             .parse()
             .unwrap();
     assert_eq!(
@@ -143,7 +144,8 @@ fn a_tnc_address_that_is_not_an_endpoint_is_a_configuration_error() {
 /// not an error.
 #[test]
 fn a_config_with_no_tnc_section_is_unattached() {
-    let doc: KdlDocument = "station {\n    id \"N7LEM\"\n}\n".parse().unwrap();
+    let doc: KdlDocument =
+        "station {\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n}\n".parse().unwrap();
     assert_eq!(parse_station_config(&doc).unwrap().tnc, None);
 }
 
@@ -151,7 +153,8 @@ fn a_config_with_no_tnc_section_is_unattached() {
 /// where it is.
 #[test]
 fn a_tnc_section_without_an_address_is_rejected() {
-    let doc: KdlDocument = "tnc {\n    \n}\nstation { id \"N7LEM\" }\n".parse().unwrap();
+    let doc: KdlDocument =
+        "tnc {\n    \n}\nstation { id \"N7LEM\"; sockets \"/run/urf\" }\n".parse().unwrap();
     assert_eq!(
         parse_station_config(&doc).unwrap_err().to_string(),
         "missing required parameter: tnc.address"
@@ -171,7 +174,7 @@ services {
         }
     }
 }
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 "#
     .parse()
     .unwrap();
@@ -192,7 +195,7 @@ services {
         }
     }
 }
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 "#
     .parse()
     .unwrap();
@@ -212,7 +215,7 @@ services {
         host_key "/etc/stationd/ssh_host_key"
     }
 }
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 "#
     .parse()
     .unwrap();
@@ -226,6 +229,7 @@ fn parse_station_stanza() {
     let doc: KdlDocument = r#"
 station {
     id "VK2DOT"
+    sockets "/run/urf"
 }
 "#
     .parse()
@@ -239,6 +243,7 @@ fn the_top_level_holds_the_tls_certificate() {
     let doc: KdlDocument = r#"
 station {
     id "N7LEM"
+    sockets "/run/urf"
 }
 tls {
     cert_path "/etc/ubbnode/cert.pem"
@@ -256,7 +261,7 @@ tls {
         })
     );
     assert_eq!(accept("tls { auto_cert #true }").tls, Some(crate::Tls::SelfSigned));
-    assert_eq!(accept("station { id \"N7LEM\" }").tls, None);
+    assert_eq!(accept("station { id \"N7LEM\"; sockets \"/run/urf\" }").tls, None);
     assert_eq!(
         parse("tls { cert_path \"/etc/ubbnode/cert.pem\" }").unwrap_err().to_string(),
         "missing required parameter: tls.key_path"
@@ -274,6 +279,7 @@ fn the_bbs_offers_srp_to_its_callers() {
     let doc: KdlDocument = r#"
 station {
     id "N7LEM"
+    sockets "/run/urf"
 }
 services {
     bbs {
@@ -295,6 +301,7 @@ station {
     info "A node in a shed"
     locator "FN20xx"
     storage "/var/lib/ubbnode"
+    sockets "/run/urf"
 }
 "#
     .parse()
@@ -313,14 +320,16 @@ station {
             shutdown_grace: std::time::Duration::from_secs(60),
         }
     );
-    assert_eq!(cfg.storage.sqlite_data_dir, std::path::Path::new("/var/lib/ubbnode"));
+    assert_eq!(cfg.storage.dir, std::path::Path::new("/var/lib/ubbnode"));
 }
 
 #[test]
 fn radio_output_waits_as_long_as_max_data_wait_says_and_20ms_unless_it_says() {
     let parsed = |line: &str| {
         let doc: KdlDocument =
-            format!("station {{\n    id \"N7LEM\"\n    {line}\n}}\n").parse().unwrap();
+            format!("station {{\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n    {line}\n}}\n")
+                .parse()
+                .unwrap();
         parse_station_config(&doc).map(|cfg| cfg.station.max_data_wait)
     };
     assert_eq!(parsed("").unwrap(), std::time::Duration::from_millis(20));
@@ -332,7 +341,9 @@ fn radio_output_waits_as_long_as_max_data_wait_says_and_20ms_unless_it_says() {
 fn a_station_shutting_down_waits_as_long_as_shutdown_grace_says_and_a_minute_unless_it_says() {
     let parsed = |line: &str| {
         let doc: KdlDocument =
-            format!("station {{\n    id \"N7LEM\"\n    {line}\n}}\n").parse().unwrap();
+            format!("station {{\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n    {line}\n}}\n")
+                .parse()
+                .unwrap();
         parse_station_config(&doc)
             .map(|cfg| cfg.station.shutdown_grace)
             .map_err(|refused| refused.to_string())
@@ -353,7 +364,7 @@ fn a_station_shutting_down_waits_as_long_as_shutdown_grace_says_and_a_minute_unl
 fn the_station_names_the_work_factor_it_hashes_passwords_at() {
     let parsed = |block: &str| {
         let doc: KdlDocument =
-            format!("station {{\n    id \"N7LEM\"\n    password_hash {{ {block} }}\n}}\n")
+            format!("station {{\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n    password_hash {{ {block} }}\n}}\n")
                 .parse()
                 .unwrap();
         parse_station_config(&doc).map(|cfg| cfg.station.password_hash)
@@ -376,7 +387,7 @@ fn the_station_names_the_work_factor_it_hashes_passwords_at() {
 #[test]
 fn the_aprs_service_is_where_the_daemon_serves_the_node() {
     let cfg = accept(
-        "station { id \"N7LEM\" }\nservices { aprs { address url \"http://127.0.0.1:60053\"; icon_file \"/srv/aprs/symbols.png\" } }",
+        "station { id \"N7LEM\"; sockets \"/run/urf\" }\nservices { aprs { address url \"http://127.0.0.1:60053\"; icon_file \"/srv/aprs/symbols.png\" } }",
     );
     assert_eq!(
         cfg.aprs(),
@@ -397,6 +408,7 @@ fn the_bbs_is_one_mail_service_with_its_settings_and_its_listeners() {
         r#"
 station {
     id "N7LEM"
+    sockets "/run/urf"
 }
 services {
     bbs {
@@ -432,6 +444,7 @@ fn an_address_is_read_by_its_kind() {
         r#"
 station {
     id "N7LEM"
+    sockets "/run/urf"
 }
 tnc {
     address unix "/run/packetd/sessions.sock"
@@ -691,7 +704,7 @@ services {
         address tcp "*" 9080
     }
 }
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 "#
     .parse()
     .unwrap();
@@ -705,7 +718,7 @@ fn the_isp_gateway_is_secured_by_port_unless_told_otherwise() {
     use crate::Security;
     let parse = |isp: &str| {
         let doc: KdlDocument = format!(
-            "isp {{\nsmtp_host \"s\"\npop3_host \"p\"\naccount_name \"me\"\n{isp}\n}}\nstation {{ id \"N7LEM\" }}"
+            "isp {{\nsmtp_host \"s\"\npop3_host \"p\"\naccount_name \"me\"\n{isp}\n}}\nstation {{ id \"N7LEM\"; sockets \"/run/urf\" }}"
         )
         .parse()
         .unwrap();
@@ -743,7 +756,7 @@ services {
         }
     }
 }
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 "#
     .parse()
     .unwrap();
@@ -758,10 +771,11 @@ station { id "N7LEM" }
 #[test]
 fn mail_beacons_need_an_interval_and_send_both_kinds_unless_told_otherwise() {
     let parse = |mail: &str| {
-        let doc: KdlDocument =
-            format!("station {{ id \"N7LEM\" }}\nservices {{ bbs {{\n{mail}\n}} }}")
-                .parse()
-                .unwrap();
+        let doc: KdlDocument = format!(
+            "station {{ id \"N7LEM\"; sockets \"/run/urf\" }}\nservices {{ bbs {{\n{mail}\n}} }}"
+        )
+        .parse()
+        .unwrap();
         parse_station_config(&doc).map(|cfg| cfg.mail().unwrap().beacon.clone())
     };
     assert_eq!(parse("").unwrap(), None);
@@ -787,10 +801,11 @@ fn mail_beacons_need_an_interval_and_send_both_kinds_unless_told_otherwise() {
 #[test]
 fn maintenance_runs_only_where_a_station_asks_for_it() {
     let parse = |mail: &str| {
-        let doc: KdlDocument =
-            format!("station {{ id \"N7LEM\" }}\nservices {{ bbs {{\n{mail}\n}} }}")
-                .parse()
-                .unwrap();
+        let doc: KdlDocument = format!(
+            "station {{ id \"N7LEM\"; sockets \"/run/urf\" }}\nservices {{ bbs {{\n{mail}\n}} }}"
+        )
+        .parse()
+        .unwrap();
         parse_station_config(&doc).map(|cfg| cfg.mail().unwrap().maint.clone())
     };
     assert_eq!(parse("").unwrap(), None, "no maint block, so no maintenance");
@@ -814,7 +829,7 @@ services {
         maint { interval "1d12h" }
     }
 }
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 "#
     .parse()
     .unwrap();
@@ -825,7 +840,7 @@ station { id "N7LEM" }
 
 #[test]
 fn a_forward_remote_without_an_id_is_refused() {
-    let doc: KdlDocument = "services { bbs { forward_remote { to_calls { - \"N7LEM\" } } } }\nstation { id \"N7LEM\" }"
+    let doc: KdlDocument = "services { bbs { forward_remote { to_calls { - \"N7LEM\" } } } }\nstation { id \"N7LEM\"; sockets \"/run/urf\" }"
             .parse()
             .unwrap();
     let err = parse_station_config(&doc).unwrap_err();
@@ -845,7 +860,7 @@ services {
         }
     }
 }
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 "#
     .parse()
     .unwrap();
@@ -869,7 +884,7 @@ services {
         }
     }
 }
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 "#
     .parse()
     .unwrap();
@@ -890,7 +905,7 @@ station { id "N7LEM" }
 #[test]
 fn a_partners_fwd_times_are_bands_of_the_day() {
     let doc: KdlDocument = r#"
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 services {
     bbs {
         forward_remote {
@@ -919,7 +934,7 @@ services {
 #[test]
 fn a_fwd_times_band_is_hhmm_to_hhmm() {
     let doc: KdlDocument = r#"
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 services {
     bbs {
         forward_remote {
@@ -947,7 +962,7 @@ services {
         maint { interval 30 }
     }
 }
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 "#
     .parse()
     .unwrap();
@@ -968,7 +983,7 @@ services {
         }
     }
 }
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 "#
     .parse()
     .unwrap();
@@ -983,6 +998,7 @@ station {
     id "N7LEM"
     ctext "Welcome to N7LEM!\r\n"
     storage "./data/db"
+    sockets "/run/urf"
 }
 telemetry {
     otlp_endpoint "http://localhost:4317"
@@ -1022,7 +1038,7 @@ services {
     assert_eq!(sc.telemetry.otlp_endpoint.as_deref(), Some("http://localhost:4317"));
     assert_eq!(sc.telemetry.service_name.as_deref(), Some("n7lem-node"));
     assert_eq!(sc.telemetry.log_filter, "stationd=debug,tower=warn");
-    assert_eq!(sc.storage.sqlite_data_dir, std::path::Path::new("./data/db"));
+    assert_eq!(sc.storage.dir, std::path::Path::new("./data/db"));
     let mail = sc.mail().expect("mail should be Some");
     assert_eq!(mail.lifetimes.personal, 60);
     assert!(mail.autofwd.enabled);
@@ -1030,20 +1046,31 @@ services {
 }
 
 #[test]
-fn the_services_sockets_are_beside_the_configuration_unless_it_names_a_directory() {
-    let finalized = |kdl: &str| {
-        crate::parse_kdl_station_config(kdl)
-            .unwrap()
-            .finalize(std::path::Path::new("/nonexistent/station.kdl"))
-    };
+fn a_station_that_does_not_say_where_its_sockets_are_is_refused() {
+    let refused = parse_kdl_station_config(r#"station { id "N7LEM"; storage "/var/lib/urf" }"#);
     assert_eq!(
-        finalized(r#"station { id "N7LEM" }"#).storage.socket_dir(),
-        std::path::Path::new("/nonexistent/sockets")
+        refused.map(super::super::ParsedConfig::into_config).unwrap_err().to_string(),
+        "missing required parameter: station.sockets"
     );
+}
+
+#[test]
+fn a_station_names_the_directories_it_writes_in_and_reads_html_beside_its_configuration() {
+    let storage = parse_kdl_station_config(
+        r#"station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }"#,
+    )
+    .unwrap()
+    .finalize(std::path::Path::new("/nonexistent/station.kdl"))
+    .storage;
     assert_eq!(
-        finalized(r#"station { id "N7LEM"; sockets "/run/urf" }"#).storage.socket_dir(),
-        std::path::Path::new("/run/urf")
+        storage,
+        crate::StorageConfig {
+            config_file_path: Some("/nonexistent/station.kdl".into()),
+            dir: "/var/lib/urf".into(),
+            sockets: "/run/urf".into(),
+        }
     );
+    assert_eq!(storage.html(), std::path::Path::new("/nonexistent/HTML"));
 }
 
 #[test]
@@ -1053,16 +1080,18 @@ fn userd_is_given_where_its_files_are_and_what_a_password_costs_to_hash() {
     let usual =
         "    password_hash {\n        memory_kib 19456\n        passes 2\n        lanes 1\n    }\n";
     assert_eq!(
-        given(r#"station { id "N7LEM" }"#),
+        given(r#"station { id "N7LEM"; sockets "/run/urf" }"#),
         format!("userd {{\n    storage \"./data\"\n{usual}}}\n")
     );
     assert_eq!(
-        given("station { id \"N7LEM\"; storage \"/var/lib/urf\" }\nuserd {}\n"),
+        given(
+            "station { id \"N7LEM\"; sockets \"/run/urf\"; storage \"/var/lib/urf\" }\nuserd {}\n"
+        ),
         format!("userd {{\n    storage \"/var/lib/urf\"\n{usual}}}\n")
     );
     assert_eq!(
         given(
-            "station { id \"N7LEM\"; storage \"/var/lib/urf\"; \
+            "station { id \"N7LEM\"; sockets \"/run/urf\"; storage \"/var/lib/urf\"; \
              password_hash { memory_kib 65536; passes 3; lanes 4 } }\n\
              userd { storage \"/srv/users\" }\n"
         ),
@@ -1092,7 +1121,7 @@ fn parse(kdl: &str) -> Result<crate::Config, crate::ConfigError> {
     let kdl = if kdl.replace("stationd", "").contains("station") {
         kdl
     } else {
-        stationed = format!("{kdl}\nstation {{ id \"N7LEM\" }}");
+        stationed = format!("{kdl}\nstation {{ id \"N7LEM\"; sockets \"/run/urf\" }}");
         &stationed
     };
     parse_kdl_station_config(kdl).map(super::super::ParsedConfig::into_config)
@@ -1227,7 +1256,7 @@ services {
 #[test]
 fn a_forward_remote_says_how_it_is_reached() {
     let doc: KdlDocument = r#"
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 services {
     bbs {
         forward_remote {
@@ -1266,7 +1295,7 @@ services {
 #[test]
 fn a_partner_may_be_reached_by_abtp_with_a_password() {
     let doc: KdlDocument = r#"
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 services {
     bbs {
         forward_remote {
@@ -1756,7 +1785,7 @@ fn a_terminal_listener_says_who_may_transmit_without_proving_a_callsign() {
     use crate::Transmit;
     let parse = |telnet: &str| {
         let doc: KdlDocument = format!(
-                "station {{ id \"N7LEM\" }}\nservices {{\n  telnet {{\n    address tcp \"127.0.0.1\" 8010\n{telnet}\n  }}\n}}"
+                "station {{ id \"N7LEM\"; sockets \"/run/urf\" }}\nservices {{\n  telnet {{\n    address tcp \"127.0.0.1\" 8010\n{telnet}\n  }}\n}}"
             )
             .parse()
             .unwrap();
@@ -1775,7 +1804,7 @@ fn a_terminal_listener_says_who_may_transmit_without_proving_a_callsign() {
 fn a_partner_that_takes_no_blocks_is_forwarded_mbl_style() {
     let partner = |block: &str| {
         let doc: KdlDocument = format!(
-                "station {{ id \"N7LEM\" }}\nservices {{ bbs {{ forward_remote {{\n  id \"W1AW\"\n{block}\n}} }} }}"
+                "station {{ id \"N7LEM\"; sockets \"/run/urf\" }}\nservices {{ bbs {{ forward_remote {{\n  id \"W1AW\"\n{block}\n}} }} }}"
             )
             .parse()
             .unwrap();
@@ -2221,16 +2250,16 @@ fn messagesd_is_given_the_station_and_where_its_files_are() {
     let given =
         |kdl: &str| crate::parse_kdl_station_config(kdl).unwrap().into_config().messagesd_stanza();
     assert_eq!(
-        given(r#"station { id "N7LEM-1" }"#),
+        given(r#"station { id "N7LEM-1"; sockets "/run/urf" }"#),
         "messagesd {\n    id N7LEM-1\n    storage \"./data\"\n}\n"
     );
     assert_eq!(
-        given(r#"station { id "N7LEM-1"; storage "/var/lib/urf" }"#),
+        given(r#"station { id "N7LEM-1"; sockets "/run/urf"; storage "/var/lib/urf" }"#),
         "messagesd {\n    id N7LEM-1\n    storage \"/var/lib/urf\"\n}\n"
     );
     assert_eq!(
         given(
-            "station { id \"N7LEM-1\"; storage \"/var/lib/urf\" }\nmessagesd { storage \"/srv/mail\" }\n"
+            "station { id \"N7LEM-1\"; sockets \"/run/urf\"; storage \"/var/lib/urf\" }\nmessagesd { storage \"/srv/mail\" }\n"
         ),
         "messagesd {\n    id N7LEM-1\n    storage \"/srv/mail\"\n}\n"
     );
@@ -2239,7 +2268,7 @@ fn messagesd_is_given_the_station_and_where_its_files_are() {
 #[test]
 fn messagesd_is_told_that_the_station_has_an_internet_gateway() {
     let given = |isp: &str| {
-        let station = r#"station { id "N7LEM-1"; storage "/var/lib/urf" }"#;
+        let station = r#"station { id "N7LEM-1"; sockets "/run/urf"; storage "/var/lib/urf" }"#;
         let kdl = format!("{station}\nisp {{ smtp_host \"smtp.example.net\"; {isp} }}\n");
         crate::parse_kdl_station_config(&kdl).unwrap().into_config().messagesd_stanza()
     };
@@ -2257,7 +2286,7 @@ fn messagesd_is_told_that_the_station_has_an_internet_gateway() {
 #[test]
 fn messagesd_is_given_the_rules_of_the_bbs_and_none_of_its_listeners() {
     let kdl = r#"
-station { id "N7LEM-1"; storage "/var/lib/urf" }
+station { id "N7LEM-1"; sockets "/run/urf"; storage "/var/lib/urf" }
 services {
     bbs {
         operator "N7LEM-5"
@@ -2292,13 +2321,10 @@ services {
 
 #[test]
 fn chatd_is_given_the_station_its_node_alias_where_to_publish_and_each_conference_configured() {
-    let given = |kdl: &str| {
-        let mut config = crate::parse_kdl_station_config(kdl).unwrap().into_config();
-        config.storage.data_dir = "/var/lib/urf".into();
-        config.chatd_stanza()
-    };
+    let given =
+        |kdl: &str| crate::parse_kdl_station_config(kdl).unwrap().into_config().chatd_stanza();
     let kdl = r#"
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 netrom { id "N7LEM-3"; alias "LEMNOD"; }
 services {
     chat {
@@ -2317,7 +2343,7 @@ services {
     let expected = r#"chatd {
     id "N7LEM"
     alias "LEMNOD"
-    publisher "/var/lib/urf/conferences.sock"
+    publisher "/run/urf/conferences.sock"
     chat {
         address "ax25" "N7LEM-4"
         welcome "Welcome"
@@ -2335,20 +2361,22 @@ services {
 }
 "#;
     assert_eq!(given(kdl).as_deref(), Some(expected));
-    let without_alias = r#"station { id "N7LEM" }
+    let without_alias = r#"station { id "N7LEM"; sockets "/run/urf" }
 services { convers { link "VK2DOT-1"; }; }"#;
     let expected = r#"chatd {
     id "N7LEM"
-    publisher "/var/lib/urf/conferences.sock"
+    publisher "/run/urf/conferences.sock"
     convers {
         link "VK2DOT-1"
     }
 }
 "#;
     assert_eq!(given(without_alias).as_deref(), Some(expected));
-    assert_eq!(given(r#"station { id "N7LEM" }"#), None);
+    assert_eq!(given(r#"station { id "N7LEM"; sockets "/run/urf" }"#), None);
     assert_eq!(
-        given(r#"station { id "N7LEM" }; services { node { address ax25 "N7LEM-5"; }; }"#),
+        given(
+            r#"station { id "N7LEM"; sockets "/run/urf" }; services { node { address ax25 "N7LEM-5"; }; }"#
+        ),
         None
     );
 }
@@ -2357,7 +2385,7 @@ services { convers { link "VK2DOT-1"; }; }"#;
 fn a_conference_links_to_the_stations_its_links_name_and_to_no_other() {
     let config = crate::parse_kdl_station_config(
         r#"
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 services {
     chat { link { remote "VK2DOT"; }; }
     convers { link "VK2DOT-1"; }

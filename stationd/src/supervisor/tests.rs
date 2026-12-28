@@ -177,7 +177,7 @@ async fn no_program_is_given_a_urf_variable_that_stationd_was_started_with() {
 async fn messagesd_is_given_the_station_and_its_directory_and_is_found_at_its_socket() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = urf_config::testing::config();
-    config.storage.sqlite_data_dir = "/var/lib/urf".into();
+    config.storage.dir = "/var/lib/urf".into();
     let mut messagesd = script(
         dir.path(),
         Service::Messagesd,

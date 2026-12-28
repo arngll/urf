@@ -925,7 +925,7 @@ fn station_config() -> BoxedStrategy<crate::Config> {
         ),
         option::of(services()),
         telemetry,
-        (path(), option::of(path()), option::of(path()), option::of(path())),
+        (path(), path(), option::of(path()), option::of(path())),
         option::of(isp()),
         option::of(ttylink()),
         programs(),
@@ -966,11 +966,7 @@ fn station_config() -> BoxedStrategy<crate::Config> {
                 tnc,
                 services,
                 telemetry,
-                storage: cfg::StorageConfig {
-                    sqlite_data_dir: storage,
-                    sockets,
-                    ..cfg::StorageConfig::default()
-                },
+                storage: cfg::StorageConfig { config_file_path: None, dir: storage, sockets },
                 isp,
                 ttylink,
                 userd: cfg::UserdConfig { storage: users },
@@ -1070,11 +1066,14 @@ fn rfmsgsfwds_stanza_describes_one_partner_and_reads_back_the_same() {
 #[test]
 fn a_station_block_says_how_long_a_shutdown_waits() {
     let mut config =
-        parse_kdl_station_config("station {\n    id \"N7LEM\"\n}\n").unwrap().into_config();
+        parse_kdl_station_config("station {\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n}\n")
+            .unwrap()
+            .into_config();
     config.station.shutdown_grace = Duration::from_secs(300);
     assert_eq!(
         super::document(vec![super::station_stanza(&config)]),
         "station {\n    id \"N7LEM\"\n    info \"\"\n    locator \"\"\n    storage \"./data\"\n    \
+         sockets \"/run/urf\"\n    \
          password_hash {\n        memory_kib 19456\n        passes 2\n        lanes 1\n    }\n    \
          max_data_wait \"PT0.020000000S\"\n    shutdown_grace 300\n}\n"
     );

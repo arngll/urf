@@ -43,14 +43,12 @@ fn served(config: &chatd::config::Config) -> Chatd {
 
 fn station(kdl: &str, config_path: &Path) -> Station {
     let mut config = urf_config::parse_kdl_station_config(kdl).unwrap().into_config();
-    config.storage.sqlite_data_dir = ":memory:".into();
+    config.storage.dir = ":memory:".into();
     let directory = tempfile::tempdir().unwrap();
-    config.storage.data_dir = directory.path().to_owned();
-    let mheard = crate::mheard::Handle::open_in(
-        &config.storage.sqlite_data_dir,
-        config.heard().map(|heard| heard.keep),
-    )
-    .unwrap();
+    config.storage.sockets = directory.path().to_owned();
+    let mheard =
+        crate::mheard::Handle::open_in(&config.storage.dir, config.heard().map(|heard| heard.keep))
+            .unwrap();
     let users = userd::test_util::served().client;
     let destinations = Destinations::with_ttylink(&config, |config_of_ttylink| {
         ttylink::Port::new(
@@ -84,7 +82,7 @@ fn station(kdl: &str, config_path: &Path) -> Station {
 }
 
 const EVERY_SERVICE: &str = r#"
-station { id "N7LEM" }
+station { id "N7LEM"; sockets "/run/urf" }
 netrom { id "N7LEM-3"; alias "LEMNOD"; }
 services {
     bbs {
@@ -288,7 +286,7 @@ impl OnTheAir {
     }
 }
 
-const NODE: &str = "station { id \"KZ2X-7\" }\nnetrom { id \"KZ2X-3\"; alias \"KZNODE\"; }\n";
+const NODE: &str = "station { id \"KZ2X-7\"; sockets \"/run/urf\" }\nnetrom { id \"KZ2X-3\"; alias \"KZNODE\"; }\n";
 
 #[tokio::test]
 async fn a_call_for_ubbnode_is_handed_to_it_unanswered_and_listed_until_it_exits() {
@@ -341,7 +339,7 @@ async fn a_call_that_packetd_does_not_hand_over_is_rejected_and_starts_nothing()
 
 fn running(command: &str, attach: &str) -> String {
     format!(
-        "station {{ id \"KZ2X\"; }}\nservices {{\n    spawn \"HI\" {{\n        \
+        "station {{ id \"KZ2X\"; sockets \"/run/urf\"; }}\nservices {{\n    spawn \"HI\" {{\n        \
          command {command}\n        address ax25 \"KZ2X-7\"\n        \
          address tcp \"127.0.0.1\" 8010\n        attach \"{attach}\"\n    }}\n}}\n"
     )
@@ -525,7 +523,7 @@ async fn a_rose_caller_that_gives_no_ax25_address_gets_no_session() {
 }
 
 const LINKED: &str = r#"
-station { id "KZ2X" }
+station { id "KZ2X"; sockets "/run/urf" }
 services {
     chat {
         address ax25 "KZ2X-7"
@@ -534,7 +532,7 @@ services {
 }
 "#;
 const UNLINKED: &str = r#"
-station { id "KZ2X" }
+station { id "KZ2X"; sockets "/run/urf" }
 services {
     chat {
         address ax25 "KZ2X-7"
@@ -543,7 +541,7 @@ services {
 }
 "#;
 const CONVERS_LINKED: &str = r#"
-station { id "KZ2X" }
+station { id "KZ2X"; sockets "/run/urf" }
 services {
     convers {
         address ax25 "KZ2X-7"

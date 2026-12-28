@@ -37,10 +37,6 @@ fn stationd(dir: &Path, station: &str, services: &str) -> (ChildGuard, PathBuf) 
     (support::stationd_up(dir, &config, &[]), dir.join("stationd.kdl"))
 }
 
-fn in_memory() -> &'static str {
-    "station {\n    id \"N7LEM\"\n    storage \":memory:\"\n}\n"
-}
-
 struct Caller {
     stream: TcpStream,
     heard: Vec<u8>,
@@ -105,8 +101,11 @@ fn from<'a>(heard: &'a str, start: &str) -> &'a str {
 #[test]
 fn a_raw_mode_set_after_a_prompt_takes_the_bytes_after_its_offset_as_they_came() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut stationd, _) =
-        stationd(dir.path(), in_memory(), &spawned("RAW", "raw", "tty", ANY_PORT));
+    let (mut stationd, _) = stationd(
+        dir.path(),
+        &support::in_memory(dir.path()),
+        &spawned("RAW", "raw", "tty", ANY_PORT),
+    );
     let port = stationd.bound("spawn.RAW", WITHIN).port();
 
     let mut caller = Caller::logged_in(port, "W1AW");
@@ -119,8 +118,11 @@ fn a_raw_mode_set_after_a_prompt_takes_the_bytes_after_its_offset_as_they_came()
 #[test]
 fn every_tty_call_on_a_socket_session_is_a_failed_precondition() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut stationd, _) =
-        stationd(dir.path(), in_memory(), &spawned("SOCK", "refused", "socket", ANY_PORT));
+    let (mut stationd, _) = stationd(
+        dir.path(),
+        &support::in_memory(dir.path()),
+        &spawned("SOCK", "refused", "socket", ANY_PORT),
+    );
     let port = stationd.bound("spawn.SOCK", WITHIN).port();
 
     let mut caller = Caller::logged_in(port, "W1AW");
@@ -156,8 +158,7 @@ fn a_telnet_caller_and_an_ax25_caller_each_reach_a_process_of_their_own() {
         "vk2dot",
         &Station::new("VK2DOT", &ether.at).port("vhf", "2m"),
     );
-    let station =
-        format!("station {{\n    id \"N7LEM\"\n    storage \":memory:\"\n}}\n{}", n7lem.tnc());
+    let station = support::in_memory(dir.path()) + &n7lem.tnc();
     let addresses = format!("ax25 \"N7LEM-5\"\n        address {ANY_PORT}");
     let (mut stationd, config) =
         stationd(dir.path(), &station, &spawned("ECHO", "echo", "tty", &addresses));
@@ -237,8 +238,7 @@ fn a_telnet_caller_and_an_ax25_caller_reach_the_node_at_once_in_two_ubbnode_proc
         "vk2dot",
         &Station::new("VK2DOT", &ether.at).port("vhf", "2m"),
     );
-    let station =
-        format!("station {{\n    id \"N7LEM\"\n    storage \":memory:\"\n}}\n{}", n7lem.tnc());
+    let station = support::in_memory(dir.path()) + &n7lem.tnc();
     let services = format!(
         "    telnet {{\n        address {ANY_PORT}\n    }}\n{}",
         spawned("LIST", "sessions", "socket", ANY_PORT)

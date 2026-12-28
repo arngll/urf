@@ -113,8 +113,9 @@ fn command(dir: &Path, number: Option<Number>, services: &str) -> Command {
     let config = dir.join("station.kdl");
     let storage = dir.join("data");
     let kdl = format!(
-        "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n    max_data_wait \"1ms\"\n}}\n{services}",
-        storage.display()
+        "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n    sockets \"{}\"\n    max_data_wait \"1ms\"\n}}\n{services}",
+        storage.display(),
+        dir.join("sockets").display()
     );
     std::fs::write(&config, kdl).unwrap();
     let mut command = Command::new(Path::new(env!("CARGO_BIN_EXE_ubbnode")));

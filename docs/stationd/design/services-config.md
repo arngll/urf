@@ -14,6 +14,7 @@ service is enabled if its block is present.
 station {
     id "N7LEM"
     storage "/var/lib/ubbnode"
+    sockets "/run/urf"
 }
 netrom {
     id "N7LEM"

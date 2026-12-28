@@ -1261,10 +1261,10 @@ mod config_tests {
 
     #[test]
     fn storage_is_in_memory_only_when_it_says_so() {
-        let mut storage = StorageConfig::default();
-        assert!(!storage.in_memory());
-        storage.sqlite_data_dir = ":memory:".into();
+        let mut storage = testing::config().storage;
         assert!(storage.in_memory());
+        storage.dir = "/var/lib/urf".into();
+        assert!(!storage.in_memory());
     }
 
     #[test]
@@ -1275,7 +1275,7 @@ mod config_tests {
         // station defaults.
         assert!(sc.services.is_none());
         assert!(sc.telemetry.otlp_endpoint.is_none());
-        assert_eq!(sc.storage.sqlite_data_dir, std::path::Path::new("./data"));
+        assert_eq!(sc.storage.dir, std::path::Path::new("./data"));
         assert!(sc.aprs().is_none());
         assert!(sc.mail().is_none());
     }
@@ -1286,8 +1286,11 @@ mod config_tests {
             let config = parse_kdl_station_config(kdl).unwrap().into_config();
             config.heard().map(|heard| heard.keep)
         };
-        assert_eq!(keep("station { id \"N7LEM\" }\nservices { heard { keep 3 } }\n"), Some(3));
-        assert_eq!(keep("station { id \"N7LEM\" }\n"), None);
+        assert_eq!(
+            keep("station { id \"N7LEM\"; sockets \"/run/urf\" }\nservices { heard { keep 3 } }\n"),
+            Some(3)
+        );
+        assert_eq!(keep("station { id \"N7LEM\"; sockets \"/run/urf\" }\n"), None);
     }
 
     #[test]
@@ -1321,7 +1324,7 @@ mod tests {
     use crate::{services, ttylink};
     use urf::station;
 
-    const TTYLINK: &str = "station {\n    id \"KZ2X\"\n}\nttylink {\n    address ax25 \"KZ2X-4\"\n    operator {\n        address tcp \"127.0.0.1\" 9030\n        callsign \"kz2x\"\n        slots 2\n    }\n}\n";
+    const TTYLINK: &str = "station {\n    id \"KZ2X\"\n    sockets \"/run/urf\"\n}\nttylink {\n    address ax25 \"KZ2X-4\"\n    operator {\n        address tcp \"127.0.0.1\" 9030\n        callsign \"kz2x\"\n        slots 2\n    }\n}\n";
 
     fn ttylink(text: &str) -> Result<Option<ttylink::TtyLink>, String> {
         parse_kdl_station_config(text)
@@ -1361,7 +1364,10 @@ mod tests {
                 },
             })
         );
-        assert_eq!(ttylink("station {\n    id \"KZ2X\"\n}\n").unwrap(), None);
+        assert_eq!(
+            ttylink("station {\n    id \"KZ2X\"\n    sockets \"/run/urf\"\n}\n").unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -1462,6 +1468,7 @@ station {
     id "N7LEM"
     ctext "Welcome to N7LEM!\r\n"
     storage "./data/db"
+    sockets "/run/urf"
 }
 
 telemetry {
@@ -1511,7 +1518,7 @@ services {
         assert_eq!(sc.telemetry.service_name.as_deref(), Some("n7lem-node"));
 
         // Storage
-        assert_eq!(sc.storage.sqlite_data_dir, std::path::Path::new("./data/db"));
+        assert_eq!(sc.storage.dir, std::path::Path::new("./data/db"));
 
         // Mail with nested autofwd
         let mail = sc.mail().expect("mail section should be Some");
@@ -1528,6 +1535,7 @@ services {
 station {
     id "N0CALL-1"
     storage ":memory:"
+    sockets "/run/urf"
 }
 services {
     telnet {

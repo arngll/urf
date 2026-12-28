@@ -13,6 +13,7 @@
 station {
     id "KZ2X"
     storage "/var/lib/stationd"
+    sockets "/run/urf"
 }
 
 tnc {

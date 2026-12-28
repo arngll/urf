@@ -11,7 +11,9 @@ use std::time::Duration;
 use stationd::sockets::Locked;
 use testkit::{ChildGuard, write_file};
 
-const N7LEM: &str = "station {\n    id \"N7LEM\"\n}\n";
+fn n7lem(sockets: &Path) -> String {
+    format!("station {{\n    id \"N7LEM\"\n    sockets \"{}\"\n}}\n", sockets.display())
+}
 
 fn write_config(dir: &Path, contents: &str) -> std::path::PathBuf {
     write_file(dir, "station.kdl", contents)
@@ -36,6 +38,7 @@ fn check_says_what_the_daemon_would_run_and_exits() {
         r#"
 station {
     id "N7LEM"
+    sockets "/run/urf"
 }
 "#,
     );
@@ -50,7 +53,7 @@ fn check_reports_the_work_factor_passwords_are_hashed_at() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
-        "station {\n    id \"N7LEM\"\n    password_hash {\n        memory_kib 65536\n        passes 3\n        lanes 4\n    }\n}\n",
+        "station {\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n    password_hash {\n        memory_kib 65536\n        passes 3\n        lanes 4\n    }\n}\n",
     );
 
     let output = spawn_stationd_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
@@ -64,8 +67,8 @@ fn check_reports_the_work_factor_passwords_are_hashed_at() {
 #[test]
 fn check_neither_makes_nor_locks_the_sockets_directory() {
     let dir = tempfile::tempdir().unwrap();
-    let config = write_config(dir.path(), N7LEM);
     let sockets = dir.path().join("sockets");
+    let config = write_config(dir.path(), &n7lem(&sockets));
 
     let output = spawn_stationd_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert_eq!(output.status.code(), Some(0));
@@ -79,8 +82,8 @@ fn check_neither_makes_nor_locks_the_sockets_directory() {
 #[test]
 fn stationd_does_not_start_while_another_serves_its_sockets_directory() {
     let dir = tempfile::tempdir().unwrap();
-    let config = write_config(dir.path(), N7LEM);
-    let sockets = dir.path().canonicalize().unwrap().join("sockets");
+    let sockets = dir.path().join("sockets");
+    let config = write_config(dir.path(), &n7lem(&sockets));
     let _serving = Locked::open(&sockets).unwrap();
     let userd = write_file(&sockets, "userd.sock", "the other stationd's");
 
@@ -214,7 +217,7 @@ fn check_of(services: &str, tnc: &str) -> (Option<i32>, String) {
     let config = write_config(
         dir.path(),
         &format!(
-            "station {{\n    id \"N7LEM\"\n}}\n{services}tnc {{\n    \
+            "station {{\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n}}\n{services}tnc {{\n    \
              control unix \"/run/packetd-control/control.sock\"\n    \
              address unix \"/run/packetd/sessions.sock\"\n{tnc}}}\n"
         ),

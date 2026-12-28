@@ -89,7 +89,8 @@ async fn a_server_of_mail_has_the_services_and_the_character_set_of_the_configur
     ])
     .await;
     let config = dir.path().join("station.kdl");
-    let text = "station { id \"N7LEM-1\" }\nservices { bbs { charset \"koi8-r\" } }";
+    let text =
+        "station { id \"N7LEM-1\"; sockets \"/run/urf\" }\nservices { bbs { charset \"koi8-r\" } }";
     std::fs::write(&config, text).unwrap();
     let mail = mail(&given(config), &lookup).await.unwrap();
     assert_eq!(

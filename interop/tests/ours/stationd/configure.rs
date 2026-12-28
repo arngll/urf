@@ -20,11 +20,7 @@ use interop::stationd as support;
 
 const WITHIN: Duration = Duration::from_secs(30);
 
-const STATION: &str = r#"
-station {
-    id "N7LEM"
-    storage ":memory:"
-}
+const IDENTITY: &str = r#"
 netrom {
     id "N7LEM-3"
     alias "LEMNOD"
@@ -93,7 +89,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
             .netrom_route(r#"route "W1AW" port="vhf" quality=150"#)
             .rose("3100555123", ""),
     );
-    let config = format!("{STATION}{}", n7lem.tnc());
+    let config = format!("{}{IDENTITY}{}", support::in_memory(dir.path()), n7lem.tnc());
     let stationd = support::stationd_up(dir.path(), &config, &[]);
 
     let wanted = Identity {
