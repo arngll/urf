@@ -101,6 +101,19 @@ fn a_ui_frame_for_a_name_on_the_broadcast_line_goes_to_every_address() {
 }
 
 #[test]
+fn a_broadcast_goes_to_every_address_though_a_frame_came_from_its_name() {
+    let mut routes = inet();
+    routes.heard(&ui("KZ2X", "NODES", &[]), UNNAMED, Instant::now());
+    assert_eq!(to(&mut routes, "NODES"), Ok(EVERY.to_vec()));
+}
+
+#[test]
+fn a_broadcast_goes_to_every_address_though_a_route_has_its_name() {
+    let mut routes = routes(&[("nodes", KW1U), ("kw1u-7", KW1U_7)]);
+    assert_eq!(to(&mut routes, "NODES"), Ok(vec![KW1U, KW1U_7]));
+}
+
+#[test]
 fn a_callsign_on_the_broadcast_line_is_every_ssid_and_an_address_is_that_one() {
     let mut routes = inet();
     assert_eq!(to(&mut routes, "NODES-7"), Ok(EVERY.to_vec()));
