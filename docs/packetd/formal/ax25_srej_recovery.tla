@@ -114,6 +114,8 @@
 \*   ax25_srej_recovery_single.cfg         an SREJ for each frame
 \*   ax25_srej_recovery_rej.cfg            REJ
 \*   ax25_srej_recovery_session_lags.cfg   a session that lags
+\*   ax25_srej_recovery_past_window.cfg    a session that lags, and a
+\*                                         frame past the window
 \*   ax25_srej_recovery_cost.cfg           the cost, multi-frame form
 \*   ax25_srej_recovery_cost_single.cfg    the cost, an SREJ for each
 \*   ax25_srej_recovery_progress.cfg       a count progress restarts

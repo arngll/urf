@@ -5730,7 +5730,11 @@ protocol responses only.  The session pulls data via `take_next()`.
 After processing N(R) to acknowledge outgoing frames:
 
 1. **N(S) below V(R)** — a copy of a frame already received, whether
-   or not the session has taken it.  Send RR(V(R)) to reaffirm our
+   or not the session has taken it.  A frame outside the band of 2a is
+   below V(R) when its number is at least half the modulus ahead of V(R).
+   The distance is taken from V(R) and not from what the session has read,
+   because the peer sends new frames from V(R) on however far the session
+   lags (urf-knn.68.564).  Send RR(V(R)) to reaffirm our
    position; no REJ goes and the reject exception is left as it was.
    This departs from AX.25 2.2 §4.3.2 ("REJ ... Out of Sequence or
    Duplicate") and from Linux, which reject any N(S) other than V(R):
@@ -5769,6 +5773,10 @@ After processing N(R) to acknowledge outgoing frames:
    until an XID settled selective reject on it: while it still holds frames
    past the smaller window, the band is reckoned from how far they
    reach.
+2b. **N(S) past the window** — a new frame for which there is no room,
+   since room is counted from what the session has read.  It is reported
+   as error P, is not kept, and draws REJ(V(R)) unless a REJ stands or a
+   frame asked for by SREJ is missing ("REJ and SREJ kept apart" below).
 3. **Within window** — capture old `high`, call `insert(ns, data)`:
    - **N(S) = V(R):** the frame a REJ asked for, if one stands, so
      the reject exception clears (4.3.2.3, SDL C4.4c) and the next
@@ -5888,9 +5896,9 @@ so that no later frame shows it missing.  The record of what SREJ asked for
 therefore also names the frames dropped meanwhile, each until it comes
 again and is kept.  When the last selectively rejected frame has arrived,
 4.3.2.4 no longer holds REJ back, and if a dropped frame is still missing
-then, REJ goes at V(R).  With a window of four at modulo 128 and a session
-that has read nothing, frames 0, 2, 3 and 4 draw SREJ(1), 4 being dropped,
-and frame 1 then draws REJ(4).  REJ rather than SREJ has the peer go back
+then, REJ goes at V(R).  With a window of four and a session that has read
+nothing, frames 0, 2, 3 and 4 draw SREJ(1), 4 being dropped, and frame 1
+then draws REJ(4).  REJ rather than SREJ has the peer go back
 to V(R), which it can always do and which also brings whatever it sent
 after the dropped frame (urf-73c.20).
 

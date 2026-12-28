@@ -410,8 +410,10 @@ InsertIFrame(ns, pid) ==
     THEN
         /\ RejectOutOfSequence
         /\ UNCHANGED <<recv_buf, recv_pid, recv_high, flow_state, peer_va>>
-    \* Above window: reject (not RxBusy), error P.
-    ELSE IF distance < Modulus \div 2
+    \* Above window: reject (not RxBusy), error P.  Whether the frame is
+    \* new is told from V(R), where the peer's window starts, and not
+    \* from the read cursor, which lags behind it (urf-knn.68.564).
+    ELSE IF ModSub(ns, Vr) < Modulus \div 2
     THEN
         /\ RejectOutOfSequence
         /\ UNCHANGED <<recv_buf, recv_pid, recv_high, flow_state, peer_va>>

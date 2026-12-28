@@ -1764,16 +1764,7 @@ impl Connected {
     /// What an I-frame's N(S) and text do, its N(R) taken.
     fn on_i_ns(&mut self, ctx: &LinkContext, frame: IFrame) -> WindowEffects {
         let ns = frame.ns;
-        // Check N(S) against the receive window, whose room is
-        // measured from what the session has not taken.
-        let read = self.windows.rx.read();
-        let distance = ns.distance_from(read) as usize;
-        let window_size = self.windows.rx.reach();
-
-        // Window full — cannot accept.  Check before the distance
-        // heuristic: with window_size >= modulus/2, the frame just
-        // past the window edge is ambiguous (the modulus-distance
-        // boundary overlaps the window boundary).
+        // Window full — cannot accept.
         if self.windows.rx.is_full() {
             return WindowEffects::NONE;
         }
@@ -1788,21 +1779,22 @@ impl Connected {
         // way: the sender goes back to V(R), and a stale copy's data
         // is acknowledged by the N(R).
         let modulus = self.modulus().value() as usize;
+        let window_size = self.windows.rx.reach();
         let ahead = ns.distance_from(self.windows.rx.vr()) as usize;
         if ahead >= modulus - window_size && ahead < window_size {
             self.reject_dropped(ctx, ns);
             return WindowEffects::NONE;
         }
 
-        if distance >= window_size {
-            // Outside the window.  Distinguish below-low (retransmit
-            // of already-consumed frame) from above-window.
-            if distance >= modulus / 2 {
-                // Below the read cursor — already taken.  Reaffirm
-                // where we are.
-                self.reaffirm(ctx);
-                return WindowEffects::NONE;
-            }
+        if ahead >= modulus / 2 {
+            // Below V(R) — already received.  Reaffirm where we are.
+            self.windows.tx.push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
+            return WindowEffects::NONE;
+        }
+
+        // Check N(S) against the receive window, whose room is
+        // measured from what the session has not taken.
+        if !self.windows.rx.in_window(ns) {
             // Above window — peer skipped sequence numbers (Error P).
             // Sequencing error, not flow control.  Trigger reject
             // recovery (REJ per §4.3.2.4), not RxBusy.
@@ -1824,7 +1816,7 @@ impl Connected {
         let in_sequence = ns == self.windows.rx.vr();
         let old_high = self.windows.rx.high();
         if !self.windows.rx.insert(ns, (frame.pid, frame.info)) {
-            self.answer_copy(ctx, ns);
+            self.reject_copy(ctx);
             return WindowEffects::NONE;
         }
 
@@ -1864,19 +1856,6 @@ impl Connected {
     fn reject_dropped(&mut self, ctx: &LinkContext, ns: Seq) {
         self.conditions.rejected.dropped(ns);
         self.reject_out_of_sequence(ctx);
-    }
-
-    fn reaffirm(&mut self, ctx: &LinkContext) {
-        self.windows.tx.push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
-    }
-
-    fn answer_copy(&mut self, ctx: &LinkContext, ns: Seq) {
-        let read = self.windows.rx.read();
-        if ns.distance_from(read) < self.windows.rx.vr().distance_from(read) {
-            self.reaffirm(ctx);
-        } else {
-            self.reject_copy(ctx);
-        }
     }
 
     fn reject_copy(&mut self, ctx: &LinkContext) {

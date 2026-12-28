@@ -275,8 +275,7 @@ impl<M: Modulo, T> ReceiveWindow<M, T> {
     }
 
     /// Whether `ns` is within the window: at what the taker is up to
-    /// or ahead of it by less than the window.  What is not is behind,
-    /// an old copy.
+    /// or ahead of it by less than the window.
     pub fn in_window(&self, ns: Seq<M>) -> bool {
         usize::from(ns.distance_from(self.read)) < self.reach()
     }

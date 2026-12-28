@@ -1786,8 +1786,8 @@ fn a_window_the_session_has_not_emptied_says_so_with_rnr() {
 }
 
 /// Window=4 (Mod8 default, = modulus/2): the is_full() guard must
-/// fire before the distance heuristic.  Without it, ns=4 has
-/// distance=4 >= modulus/2=4 and would be misclassified as "below low."
+/// fire before the window check.  Without it, ns=4 has
+/// distance=4 and would be rejected as above the window.
 #[test]
 fn recv_window_full_at_modulus_half_sends_rnr() {
     let ctx = link_context();
@@ -1800,7 +1800,7 @@ fn recv_window_full_at_modulus_half_sends_rnr() {
     assert!(conn.windows.rx.is_full());
 
     // ns=4: distance=4=modulus/2.  Without is_full() guard, this
-    // would hit "below low" and produce RR instead of RNR.
+    // would hit "above window" and produce REJ instead of RNR.
     let _effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(4, 0, b"y")));
     conn.on_t2_expired(&ctx);
 
