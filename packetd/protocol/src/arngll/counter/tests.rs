@@ -11,6 +11,10 @@ fn n7lem() -> HamAddr {
     ham("N7LEM")
 }
 
+fn nonce(octet: u8) -> Nonce {
+    Nonce::new(&[octet]).unwrap()
+}
+
 #[test]
 fn a_counter_a_peer_has_used_or_one_below_it_is_a_replay() {
     let mut peers = Peers::default();
@@ -29,9 +33,59 @@ fn a_peer_that_used_the_last_counter_is_heard_no_more_until_learned_again() {
     assert!(peers.take(n7lem(), u32::MAX));
     assert!(!peers.take(n7lem(), u32::MAX));
     assert!(!peers.take(n7lem(), 0));
-    peers.learn(n7lem(), 0);
+    let now = Instant::now();
+    let nonce = peers.ask(n7lem(), || nonce(1), now).unwrap();
+    assert!(peers.answered(n7lem(), 0, &nonce, now));
     assert!(!peers.take(n7lem(), 0), "what a beacon said is used");
     assert!(peers.take(n7lem(), 1));
+}
+
+#[test]
+fn a_beacon_sets_a_counter_back_once_and_only_with_the_nonce_asked_of_its_sender() {
+    let mut peers = Peers::default();
+    let now = Instant::now();
+    assert!(peers.take(n7lem(), 9));
+    assert!(!peers.answered(n7lem(), 3, &nonce(1), now), "nobody asked");
+    assert_eq!(peers.ask(n7lem(), || nonce(1), now), Some(nonce(1)));
+    assert!(!peers.answered(n7lem(), 3, &nonce(2), now), "another nonce");
+    assert!(!peers.answered(ham("W1AW"), 3, &nonce(1), now), "another station");
+    assert!(peers.answered(n7lem(), 3, &nonce(1), now));
+    assert!(!peers.answered(n7lem(), 3, &nonce(1), now), "the nonce is spent");
+    assert!(!peers.take(n7lem(), 3));
+    assert!(peers.take(n7lem(), 4));
+}
+
+#[test]
+fn a_fresh_frame_ends_the_asking_and_a_replay_does_not() {
+    let mut peers = Peers::default();
+    let now = Instant::now();
+    assert!(peers.take(n7lem(), 5));
+    assert!(peers.ask(n7lem(), || nonce(1), now).is_some());
+    assert!(!peers.take(n7lem(), 5));
+    assert_eq!(peers.ask(n7lem(), || nonce(2), now), None, "the ask stands");
+    assert!(peers.take(ham("W1AW"), 0));
+    assert_eq!(peers.ask(n7lem(), || nonce(2), now), None, "another station's frame");
+    assert!(peers.take(n7lem(), 6));
+    assert!(!peers.answered(n7lem(), 0, &nonce(1), now));
+    assert_eq!(peers.ask(n7lem(), || nonce(2), now), Some(nonce(2)));
+}
+
+#[test]
+fn an_ask_nobody_answers_is_forgotten_after_a_minute() {
+    let mut peers = Peers::default();
+    let t0 = Instant::now();
+    assert!(peers.ask(n7lem(), || nonce(1), t0).is_some());
+    let last = t0 + ASK_LIFETIME - Duration::from_secs(1);
+    assert_eq!(peers.ask(n7lem(), || nonce(2), last), None, "the ask stands");
+    assert!(!peers.answered(n7lem(), 0, &nonce(1), t0 + ASK_LIFETIME));
+    assert_eq!(peers.ask(n7lem(), || nonce(2), t0 + ASK_LIFETIME), Some(nonce(2)));
+    assert_eq!(peers.asked.len(), 1, "the old one is not kept");
+
+    // Asking about one peer sweeps the asks about the others.
+    assert!(peers.ask(ham("W1AW"), || nonce(3), t0 + ASK_LIFETIME).is_some());
+    assert_eq!(peers.asked.len(), 2);
+    assert!(peers.ask(ham("K1ABC"), || nonce(4), t0 + 2 * ASK_LIFETIME).is_some());
+    assert_eq!(peers.asked.len(), 1, "only the ask just made stands");
 }
 
 #[test]

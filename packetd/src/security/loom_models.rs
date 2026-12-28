@@ -96,7 +96,7 @@ fn a_frame_heard_twice_at_once_is_taken_once() {
         );
         let hear = |port: &Port, wire: &[u8]| {
             let (info, payload) = FrameInfo::parse(wire).expect("a frame");
-            port.hear(&info, payload, wire).map(|opened| opened.into_owned())
+            port.hear(&info, payload, wire, std::time::Instant::now()).map(|opened| opened.into_owned())
         };
         let other = {
             let (nj7p, wire) = (Arc::clone(&nj7p), Arc::clone(&wire));

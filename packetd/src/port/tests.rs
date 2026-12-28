@@ -387,7 +387,7 @@ fn only_a_beacon_of_the_ports_own_network_says_its_mtu() {
     let now = Instant::now();
     let hears = |info: &protocol::arngll::FrameInfo, says: &[u8]| {
         let raw = info.to_vec(says);
-        let payload = ours.hear_arngll(info, says, &raw)?;
+        let payload = ours.hear_arngll(info, says, &raw, now)?;
         Ok(ours.hear_beacon(info, &payload, now).map(|port| port.largest_frame))
     };
     let elsewhere = |id| Err(NotHeard::Network(NetworkId::new(id)));
@@ -434,7 +434,7 @@ fn a_beacon_request_that_names_no_network_asks_every_one_only_unsecured_and_to_a
     let ours = port_with(on_network(7));
     let request = MacCommand::BeaconRequest { nonce: None }.encode();
     let hears = |info: &FrameInfo, says: &[u8]| {
-        ours.hear_arngll(info, says, &info.to_vec(says)).map(|_| ())
+        ours.hear_arngll(info, says, &info.to_vec(says), Instant::now()).map(|_| ())
     };
     let to = |dst| FrameInfo::data(dst, ham("N7LEM"), None).as_type(FrameType::MacCommand);
     let elsewhere = |id| Err(NotHeard::Network(NetworkId::new(id)));

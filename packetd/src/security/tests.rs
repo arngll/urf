@@ -11,11 +11,6 @@ use super::*;
 use urf::arngll::testing::ham;
 
 impl Port {
-    /// How many asks stand.
-    fn outstanding(&self) -> usize {
-        self.asked.lock().len()
-    }
-
     pub(crate) fn seal(&self, info: &FrameInfo, payload: &[u8]) -> Result<Vec<u8>, NotSent> {
         self.seal_and_send(info, payload, Vec::from)
     }
@@ -44,8 +39,12 @@ fn counter_of(wire: &[u8]) -> u32 {
 
 /// What `port` hears of `wire`.
 fn heard<'a>(port: &Port, wire: &'a [u8]) -> Result<Cow<'a, [u8]>, NotHeard> {
+    heard_at(port, wire, Instant::now())
+}
+
+fn heard_at<'a>(port: &Port, wire: &'a [u8], now: Instant) -> Result<Cow<'a, [u8]>, NotHeard> {
     let (info, payload) = FrameInfo::parse(wire).unwrap();
-    port.hear(&info, payload, wire)
+    port.hear(&info, payload, wire, now)
 }
 
 fn counter_file(file: &Path) -> String {
@@ -432,27 +431,56 @@ fn a_beacon_echoing_the_nonce_we_asked_with_says_where_a_peer_is_now() {
 }
 
 #[test]
-fn an_ask_nobody_answers_is_forgotten_after_a_minute() {
-    let dir = tempfile::tempdir().unwrap();
-    let nj7p = started(
-        ArngllSecurity::keyless(dir.path().join("nj7p.counter")).sharing("N7LEM", shared()),
-    );
+fn a_beacon_that_answers_after_a_minute_is_a_replay() {
+    let (dir, nj7p, n7lem) = a_station_and_a_peer_it_has_heard();
+    drop(n7lem);
+    let security = ArngllSecurity::keyless(dir.path().join("again.counter"));
+    let n7lem = started(security.sharing("NJ7P", shared()));
     let t0 = Instant::now();
-    let first = nj7p.ask(ham("N7LEM"), t0).unwrap();
-    assert_eq!(
-        nj7p.ask(ham("N7LEM"), t0 + ASK_LIFETIME - Duration::from_secs(1)),
-        None,
-        "not asked again while the ask stands"
-    );
-    let second = nj7p.ask(ham("N7LEM"), t0 + ASK_LIFETIME).unwrap();
-    assert_ne!(second, first, "the old ask is forgotten, so a new one is made");
-    assert_eq!(nj7p.outstanding(), 1, "and the old one is not kept");
+    let beacon = beacon_echoing(nj7p.ask(ham("N7LEM"), t0).unwrap());
+    let info = data("NJ7P", "N7LEM").as_type(FrameType::Beacon);
+    let answer = n7lem.seal(&info, &beacon).unwrap();
+    let late = t0 + ASK_LIFETIME;
+    assert_eq!(heard_at(&nj7p, &answer, late), Err(NotHeard::Replay));
+    let in_time = late - Duration::from_millis(1);
+    assert_eq!(heard_at(&nj7p, &answer, in_time), Ok(Cow::Borrowed(&beacon[..])));
+}
 
-    // Asking about one peer sweeps the asks about the others.
-    assert!(nj7p.ask(ham("W1AW"), t0 + ASK_LIFETIME).is_some());
-    assert_eq!(nj7p.outstanding(), 2);
-    assert!(nj7p.ask(ham("K1ABC"), t0 + 2 * ASK_LIFETIME).is_some());
-    assert_eq!(nj7p.outstanding(), 1, "only the ask just made stands");
+#[test]
+fn a_beacon_heard_while_its_counter_is_fresh_does_not_set_the_counter_back_when_played_again() {
+    let (_dir, nj7p, n7lem) = a_station_and_a_peer_it_has_heard();
+    let to_nj7p = data("NJ7P", "N7LEM");
+    let beacon = beacon_echoing(nj7p.ask(ham("N7LEM"), Instant::now()).unwrap());
+    let answer = n7lem.seal(&to_nj7p.clone().as_type(FrameType::Beacon), &beacon).unwrap();
+    let after = n7lem.seal(&to_nj7p, b"after").unwrap();
+    assert!(heard(&nj7p, &answer).is_ok());
+    assert!(heard(&nj7p, &after).is_ok());
+
+    assert_eq!(heard(&nj7p, &answer), Err(NotHeard::Replay));
+    assert_eq!(heard(&nj7p, &after), Err(NotHeard::Replay));
+}
+
+#[test]
+fn a_beacon_first_heard_after_later_frames_does_not_set_the_counter_back() {
+    let (_dir, nj7p, n7lem) = a_station_and_a_peer_it_has_heard();
+    let to_nj7p = data("NJ7P", "N7LEM");
+    let beacon = beacon_echoing(nj7p.ask(ham("N7LEM"), Instant::now()).unwrap());
+    let answer = n7lem.seal(&to_nj7p.clone().as_type(FrameType::Beacon), &beacon).unwrap();
+    let after = n7lem.seal(&to_nj7p, b"after").unwrap();
+    assert!(heard(&nj7p, &after).is_ok());
+
+    assert_eq!(heard(&nj7p, &answer), Err(NotHeard::Replay));
+    assert_eq!(heard(&nj7p, &after), Err(NotHeard::Replay));
+}
+
+fn a_station_and_a_peer_it_has_heard() -> (tempfile::TempDir, Port, Port) {
+    let dir = tempfile::tempdir().unwrap();
+    let port = |file: &str, peer: &str| {
+        started(ArngllSecurity::keyless(dir.path().join(file)).sharing(peer, shared()))
+    };
+    let (nj7p, n7lem) = (port("nj7p.counter", "N7LEM"), port("n7lem.counter", "NJ7P"));
+    assert!(heard(&nj7p, &n7lem.seal(&data("NJ7P", "N7LEM"), b"early").unwrap()).is_ok());
+    (dir, nj7p, n7lem)
 }
 
 #[test]
