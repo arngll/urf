@@ -97,7 +97,7 @@ fn parse_linbpq_compression_pi() {
 
 /// An XID that names no parameter leaves 6.3.2's v2.2 default set
 /// standing: its answer says the station is v2.2, so selective reject,
-/// modulo 128 and its window of 32 (ukza-831.96.42).
+/// modulo 128 and its window of 32.
 #[test]
 fn an_empty_group_leaves_the_v2_2_default_set() {
     assert_eq!(
@@ -140,8 +140,7 @@ const JNOS2_XID: [u8; 34] = [
 ];
 
 /// A numeric field is as many octets as its length says, not four
-/// (figure 4.5's N): JNOS2 sends two, and LinBPQ sends its PI 6 in two
-/// (ukza-831.96.43).
+/// (figure 4.5's N): JNOS2 sends two, and LinBPQ sends its PI 6 in two.
 #[test]
 fn a_jnos2_xid_reads_as_it_was_written() {
     assert_eq!(

@@ -251,7 +251,7 @@ pub async fn listening<P: Spoken>(sessions: &str, bind: Bind<P>) -> Listening<P>
 
 /// The session daemon's node as packetd sees it: a NET/ROM listener
 /// at the node's own callsign, advertising no alias.  A node nothing
-/// answers at announces nothing (ukza-4y8), so a station that is to be
+/// answers at announces nothing, so a station that is to be
 /// heard in NODES holds one of these for as long as it is.
 pub async fn node_answering(sessions: &str, call: &str) -> Listening<calls::Netrom> {
     let name = netrom::wire::Name::Station { id: station(call), advertise: vec![] };
@@ -357,8 +357,7 @@ impl<P: Spoken> Taken<P> {
 
 /// Answer the first circuit `listening` takes with `greeting` and hang
 /// up at once, as a service that says its piece does.  packetd owes the
-/// greeting to the far end before it takes the link down (ukza-7fy.10,
-/// ukza-7fy.11).
+/// greeting to the far end before it takes the link down.
 pub async fn say_and_hang_up<P: Spoken>(listening: Listening<P>, greeting: &str) {
     let taken = listening.accept().await;
     taken.say(greeting).await;
@@ -388,8 +387,8 @@ pub async fn closed<P: Spoken>(taken: &mut Taken<P>) -> Closed<P> {
 /// Wait for the caller to say something, answer with `greeting`, and
 /// hang up at once.
 ///
-/// A listener may greet a caller the moment the connection arrives
-/// (ukza-7fy.14), but a test about what happens to the greeting wants
+/// A listener may greet a caller the moment the connection arrives,
+/// but a test about what happens to the greeting wants
 /// the caller established first, or a lossy channel will still be
 /// retrying its SABM when the link comes down.
 pub async fn hear_then_say_and_hang_up<P: Spoken>(listening: Listening<P>, greeting: &str) {
@@ -421,7 +420,7 @@ pub async fn serve_netrom(
 /// `hears` is what the caller sends, which is the other half of the
 /// exchange and the caller's own `--send`: a listener told only what
 /// to say would fail on a caller that says something else without
-/// naming the text as the reason (ukza-cv4).
+/// naming the text as the reason.
 pub async fn serve_circuit<P: Spoken>(
     listening: Listening<P>,
     greeting: &str,

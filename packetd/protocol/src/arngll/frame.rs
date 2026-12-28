@@ -233,7 +233,7 @@ impl Mic {
 }
 
 /// Where a secured frame's parts lie in its bytes, as the parser found
-/// them: what the MIC covers and what it seals (ukza-tqv.23).
+/// them: what the MIC covers and what it seals.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Spans {
     /// `FCF || NETID || DSTADDR || SRCADDR`, which the MIC covers.
@@ -250,7 +250,7 @@ pub(crate) struct Spans {
     pub(crate) mic: Range<usize>,
 }
 
-/// What a secured frame's `SECINFO` says, and its MIC (ukza-3fe).
+/// What a secured frame's `SECINFO` says, and its MIC.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Security {
     /// Whether the payload is encrypted (`E`).

@@ -70,12 +70,11 @@ pub(crate) struct Ax25Params {
     /// How long the port's medium may hold a copy of a frame, when it
     /// may duplicate or reorder them, as an IP path or a ring of
     /// digipeaters can; none on a medium that does neither.  Links on
-    /// the port keep their sequence numbers clear of copies that old
-    /// (ukza-ekp).
+    /// the port keep their sequence numbers clear of copies that old.
     pub(crate) frame_lifetime: Option<Duration>,
     /// Whether the port is a DAMA slave: a master coordinates the
-    /// channel, and a link sends only in the turn a poll gives it
-    /// (ukza-aqi.23).  Default false.
+    /// channel, and a link sends only in the turn a poll gives it.
+    /// Default false.
     pub(crate) dama_slave: bool,
 }
 
@@ -211,7 +210,7 @@ pub(crate) enum Medium {
     /// does.
     Radio(Mode),
     /// A wire, such as an IP path, at a rate in bits per second:
-    /// nothing on it is modulated or framed (ukza-mho.4).
+    /// nothing on it is modulated or framed.
     Wire { rate: NonZeroU32 },
 }
 
@@ -274,7 +273,7 @@ pub(crate) struct PortArngll {
     pub(crate) network_name: Option<String>,
     /// The network the port's frames are on.
     pub(crate) netid: protocol::arngll::NetworkId,
-    /// How the port's frames are secured, when they are (ukza-3fe).
+    /// How the port's frames are secured, when they are.
     pub(crate) security: Option<ArngllSecurity>,
 }
 
@@ -297,7 +296,7 @@ impl Default for PortArngll {
 }
 
 /// A port's ARNGLL security: the `security` block in its `arngll` block
-/// (ukza-3fe, docs/packetd/design/arngll-security.md).
+/// (docs/packetd/design/arngll-security.md).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ArngllSecurity {
     /// How long the MIC on a frame sent is.  Default 8 octets.

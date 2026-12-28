@@ -279,7 +279,7 @@ fn a_call_from_packetd_reaches_linbpqs_node_and_its_answer_comes_back() {
 /// a node it exchanges NET/ROM with always has one, and there the XIDs
 /// go unanswered and the SABM that follows resets the link.  What bounds
 /// the cost either way is xid-retries, which is why its default is one
-/// and not three (ukza-7fy.23).
+/// and not three.
 #[test]
 fn a_second_call_to_linbpq_lands_and_asks_at_most_twice() {
     let bin = linbpq_bin();
@@ -363,7 +363,7 @@ fn linbpq_frmrs_our_xid_and_takes_the_one_in_its_own_order() {
     // multiframe (L2Code.c, ProcessXIDCommand), which is every one in
     // figure 4.6's order.  So the FRMR draws one more XID, written its
     // way, which it answers: a v2.2 link at modulo 8, made with SABM,
-    // and no SABME ever goes out to be refused (ukza-831.96.44).
+    // and no SABME ever goes out to be refused.
     let bin = linbpq_bin();
     let setup = Setup { port: LONG_TIMERS, ..Setup::default() };
     let pair = pair_over(&bin, "N7LEM", "G8BPQ-1", setup);
@@ -839,7 +839,7 @@ fn a_call_from_linbpq_reaches_a_listener_on_packetd() {
 
     // packetd listens for its own callsign and greets whoever calls,
     // without waiting to be spoken to first: a caller expects the
-    // banner on connect, and LinBPQ's operator is one (ukza-7fy.14).
+    // banner on connect, and LinBPQ's operator is one.
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(&pair.sessions, ax25_listen("N7LEM")));
     let server = runtime.spawn(say_and_hang_up(listener, "packetd answering LinBPQ"));
@@ -1170,7 +1170,7 @@ fn a_call_linbpq_digipeats_reaches_the_station_behind_it() {
     let server = runtime.spawn(say_and_hang_up(listener, "VK2DOT behind the digi"));
 
     // The caller names LinBPQ as the digipeater, and speaks first so
-    // that a session is offered on the other side (ukza-7fy.14).
+    // that a session is offered on the other side.
     let (_, stdout, stderr) = bins().place_call(&[
         "VK2DOT",
         "--from",
@@ -1214,8 +1214,7 @@ fn a_service_linbpq_asks_for_by_number_is_refused_out_loud() {
     // service number in the sequence bytes (asmstrucs.h:45,
     // L4Code.c:466).  packetd does not speak it -- a service here is
     // addressed by the callsign it answers at -- but it does name it,
-    // so the sysop sees who asked and for what rather than nothing
-    // (usrv-vpx.5).
+    // so the sysop sees who asked and for what rather than nothing.
     let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-3", Some("G8BPQ-3"));
 

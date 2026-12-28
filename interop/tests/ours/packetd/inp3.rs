@@ -114,7 +114,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     let listener = runtime.block_on(listening(&a_sessions, netrom_listen("N7LEM", "NODEA")));
     let _c_named = runtime.block_on(listening(&c_sessions, netrom_listen("VK3XX", "NODEC")));
     // The middle node answers at its callsign, as a session daemon's
-    // node would, or it tells no RIFs (ukza-4y8).
+    // node would, or it tells no RIFs.
     let _b_node = runtime.block_on(node_answering(&b.sessions.url(), "VK2DOT"));
     let logs = || {
         ["A", "B", "C"]

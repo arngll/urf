@@ -26,7 +26,7 @@ use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind, Unnumb
 
 /// What the frame lifetime guard counts: frames acknowledged in this
 /// epoch and the one before, each a lifetime long, and whether the
-/// lifetime timer that turns them is running (ukza-ekp).
+/// lifetime timer that turns them is running.
 ///
 /// An acknowledgment counted is forgotten no sooner than a lifetime
 /// after it was taken, since it moves to the older epoch when its own
@@ -37,7 +37,7 @@ struct Recent {
     epochs: [u16; 2],
     /// The SABM(E) this link answered, or the peer's that crossed its
     /// own, while the medium may still hold it or a copy of it, and
-    /// the epochs turned since (ukza-831.49).
+    /// the epochs turned since.
     answered: Option<(UnnumberedKind, u8)>,
     running: bool,
 }
@@ -284,8 +284,7 @@ impl TransmitWindow {
     /// would reach the modulus.  Past that, a copy of an acknowledgment
     /// from the last cycle could fall inside [V(A), V(S)], and the peer,
     /// which keeps a frame up to k - 1 ahead of V(R), could keep a copy
-    /// of an earlier use of a number for the frame now sent with it
-    /// (ukza-831.50).
+    /// of an earlier use of a number for the frame now sent with it.
     pub(crate) fn is_full(&self) -> bool {
         let outstanding = usize::from(self.outstanding());
         self.unacked.is_full()
@@ -310,7 +309,7 @@ impl TransmitWindow {
             // outbox holds anything, and an I-frame is built at the current
             // V(R).  Comparing the two N(R)s cannot tell an RR lagging by more
             // than half the modulus, which a DAMA hold allows, from one ahead,
-            // and there is no RR ahead to keep (ukza-831.96).
+            // and there is no RR ahead to keep.
             ControlField::I { .. }
             | ControlField::S { kind: SupervisoryKind::Rr | SupervisoryKind::Rej, .. } => {
                 self.outbox.retain(|f| !is_plain_rr(f));
@@ -321,7 +320,7 @@ impl TransmitWindow {
         self.outbox.push(frame);
     }
 
-    /// A DAMA master's turn (ukza-aqi.23): what answers its poll, then
+    /// A DAMA master's turn: what answers its poll, then
     /// every piece from V(A) in N(S) order, as Linux's
     /// `ax25_ds_enquiry_response` requeues them ahead of what is still
     /// to go; and how many of those pieces have gone before.
@@ -407,8 +406,7 @@ impl TransmitWindow {
 
 /// An RR that neither asks nor answers a poll.  An RR response with F
 /// set answers one: a later RR, a REJ or an I-frame acknowledges as
-/// much, but says nothing of the poll, so the answer stands
-/// (ukza-aqi.23, ukza-831.96.40).
+/// much, but says nothing of the poll, so the answer stands.
 fn is_plain_rr(frame: &Frame) -> bool {
     use urf_protocol::ax25::{ControlField, PollFinal};
     matches!(

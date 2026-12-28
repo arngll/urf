@@ -157,7 +157,7 @@ fn parse_bad_version() {
     assert_eq!(FrameInfo::parse(&bytes), Err(Error::UnsupportedVersion(2)));
 }
 
-// --- Secured frames (ukza-3fe.1) ---
+// --- Secured frames ---
 
 /// A data frame from N6NFI to N6DRC with "hi" in it, secured with
 /// key index 7, counter 0x01020304 and an 8-octet MIC of 0xAA.

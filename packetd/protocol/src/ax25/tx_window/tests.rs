@@ -316,7 +316,7 @@ fn an_iframe_supersedes_an_rr_naming_the_same_nr() {
 /// its own.  Every queued RR was V(R) when it was pushed, and V(R) only
 /// advances while the outbox holds anything, so under a DAMA hold an RR
 /// can lag the I-frame's N(R) by more than half the modulus and still
-/// acknowledge less (ukza-831.96).
+/// acknowledge less.
 #[test]
 fn an_iframe_supersedes_an_rr_lagging_by_more_than_half_the_modulus() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);

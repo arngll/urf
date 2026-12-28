@@ -3,11 +3,8 @@
 //! Serving a session over a circuit: what it has not taken yet, and
 //! waiting for whichever of them speaks first.
 //!
-//! The router and the ROSE thread both serve sessions this way, and
-//! both had their own copy of it.  ROSE's had lost the ordering
-//! guard, so data that arrived while something was already kept went
-//! to the session in front of it (ukza-6tc.8).  Written once, in
-//! order, here.
+//! The router and the ROSE thread both serve sessions this way,
+//! written once, in order, here.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -212,7 +209,7 @@ mod tests;
 ///
 /// The router and ROSE both did this, the same way, around
 /// [`Served`]; what differs between them is below the line, and the
-/// rest is written once above it (ukza-1nl.21).
+/// rest is written once above it.
 pub(crate) trait Serving<K: Copy> {
     /// What is served on `key`, while anything is.
     fn served_mut(&mut self, key: K) -> Option<&mut Served>;

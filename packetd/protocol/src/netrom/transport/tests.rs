@@ -404,7 +404,7 @@ fn a_nak_for_every_resend_is_answered_at_once_only_n2_times() {
     // The class of linux-netdev/mod-orphan PR 8, on the NET/ROM
     // NAK: a far end that answers every resend with another would
     // otherwise have the circuit resend as fast as the link takes
-    // it, uncounted (ukza-1nl.26).
+    // it, uncounted.
     let mut c = connected(params());
     for d in [b"a", b"b"] {
         let _ = c.send(t0(), Bytes::from_static(d));
@@ -1927,7 +1927,7 @@ mod paired {
     }
 }
 
-// --- resets: the far end does not have the circuit (ukza-831.55) ---
+// --- resets: the far end does not have the circuit ---
 
 /// Our circuit to N7LEM, made: its far end is REMOTE.
 fn made(circuits: &mut Circuits) -> CircuitId {

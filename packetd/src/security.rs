@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 //! A port's ARNGLL security: the keys it shares, its own frame counter
-//! reserved ahead in a file, and the counters its peers have used
-//! (ukza-3fe.4).
+//! reserved ahead in a file, and the counters its peers have used.
 //!
 //! Every frame the port sends is sealed, authentication only, with
 //! the key it shares with the station the frame goes to on this hop,

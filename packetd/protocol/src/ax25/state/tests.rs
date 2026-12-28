@@ -561,7 +561,7 @@ fn a_call_to_an_unknown_station_asks_before_it_connects() {
     // Waited for as long as an XID and its answer take on this
     // channel, not as long as a longest frame: T1 is what data
     // costs, and this is a question whose failure costs a
-    // capability (ukza-7fy.28).
+    // capability.
     let Some(TimerChange::Start(waited)) = effects.timers.t1 else {
         panic!("T1 runs on the XID");
     };
@@ -942,7 +942,7 @@ fn a_silent_peer_the_operator_called_v22_is_a_failed_call() {
 /// Linux net/ax25 has no XID code at all and JNOS2 answers XID only
 /// on a link it has, and both answer DM, which says only that the
 /// station has no link: it is asked with a tentative SABME, at the
-/// defaults for modulo 128 (ukza-831.105).
+/// defaults for modulo 128.
 #[test]
 fn a_dm_to_our_xid_asks_with_a_tentative_sabme() {
     let mut ctx = link_context();
@@ -994,7 +994,7 @@ fn frmr() -> Frame {
 /// (L2Code.c, ProcessXIDCommand), which is every XID in the figure's
 /// order.  So an FRMR to ours is answered with one more, written its
 /// way: 0x22 0xAC 0x84 is the four bits always at one, SREJ, modulo 8
-/// and 128 and SREJ multiframe (ukza-831.96.44).
+/// and 128 and SREJ multiframe.
 #[test]
 fn an_frmr_to_our_xid_asks_once_more_in_linbpqs_order() {
     let mut ctx = link_context();
@@ -2317,13 +2317,11 @@ fn inbound_i_frame_mod128(ns: u8, nr: u8) -> Frame {
     )
 }
 
-/// What a mod-8 peer's I-frame looks like on a mod-128 link, which
-/// is the shape ukza-7fy.13 was about: its PID lands where the
-/// second control octet is read, so the N(R) comes out around 120
+/// What a mod-8 peer's I-frame looks like on a mod-128 link: its PID lands
+/// where the second control octet is read, so the N(R) comes out around 120
 /// and nothing else explains it.  Tolerance lets it by, which is
-/// what LinBPQ and Direwolf do and what ukza-gbq holds the question
-/// about; what keeps it from arising is that no such link is made,
-/// the negotiation having settled the modulus before either end
+/// what LinBPQ and Direwolf do; what keeps it from arising is that no such link
+/// is made, the negotiation having settled the modulus before either end
 /// asked for a connection (ax25_collision_negotiated.cfg).
 #[test]
 fn an_impossible_nr_is_reported() {
@@ -2374,7 +2372,7 @@ fn a_peer_that_rejects_every_burst_is_answered_at_once_only_n2_times() {
     // otherwise have the link retransmit as fast as the channel
     // takes it and never reach N2, which every other recovery
     // path counts toward (the class of linux-netdev/mod-orphan
-    // PR 8; ukza-1nl.25).
+    // PR 8).
     let ctx = link_context();
     let mut conn = default_connected();
     for text in [&b"zero"[..], b"one", b"two"] {
@@ -2946,7 +2944,7 @@ fn connected_sabm_while_connected_resets() {
 /// A SABM on a link an XID left at modulo 128 with a window of 32
 /// starts the link over at modulo 8 with what the port gave it, as the
 /// SDL's "set version 2.0" has it: the window is the port's 4, not a
-/// 32 no modulo-8 window can hold (ukza-831.96.29).
+/// 32 no modulo-8 window can hold.
 #[test]
 fn a_sabm_on_a_mod_128_link_starts_it_over_at_mod_8_with_the_ports_parameters() {
     let mut ctx = link_context();
@@ -3045,7 +3043,7 @@ fn a_v20_link_that_takes_the_peers_sabm_is_up_at_once() {
 /// A link asked for again after an FRMR that comes up on the peer's
 /// crossing SABM is as bound as one that comes up on its UA: the peer
 /// FRMRing it before taking anything of ours gives it up rather than
-/// asking again (ukza-831.96.78).
+/// asking again.
 #[test]
 fn a_link_asked_for_after_an_frmr_that_comes_up_on_a_crossing_sabm_keeps_its_bound() {
     let mut ctx = link_context();
@@ -3456,7 +3454,7 @@ fn a_timer_is_named_as_logs_and_metrics_say_it() {
     assert_eq!(TimerId::Lifetime.to_string(), "lifetime");
 }
 
-// --- The receive and recovery paths, as a mutation run asks (ukza-831.30) ---
+// --- The receive and recovery paths, as a mutation run asks ---
 
 /// A modulo-128 I-frame from the peer.
 fn inbound_i_frame_128(ns: u8, data: &[u8]) -> Frame {
@@ -3652,7 +3650,7 @@ fn the_next_frames_pid_is_told_before_it_is_taken() {
     assert_eq!(conn.next_rx_pid(), None);
 }
 
-// --- Parameters and negotiation, as a mutation run asks (ukza-831.30) ---
+// --- Parameters and negotiation, as a mutation run asks ---
 
 /// A link context between NJ7P and N7LEM at 1200 baud with `params`.
 fn ctx_with(params: NegotiatedParams) -> LinkContext {
@@ -3773,7 +3771,7 @@ fn a_link_fills_and_compresses_as_its_negotiation_settled() {
 }
 
 /// A peer that says it receives less than AX.25 v2.0's 256 octets is
-/// not believed, and the link says so, to be logged (ukza-831.96.43).
+/// not believed, and the link says so, to be logged.
 #[test]
 fn a_receive_limit_that_is_not_believed_is_told() {
     let peer = NegotiatedParams::from(Configured {
@@ -3799,7 +3797,7 @@ fn a_receive_limit_that_is_not_believed_is_told() {
 }
 
 /// Section 6.3.2: T1 reverts to the greater of the two offered, and the
-/// link waits that long (ukza-831.96.50).
+/// link waits that long.
 #[test]
 fn a_negotiated_t1_is_what_the_link_waits() {
     let peer = NegotiatedParams::from(Configured {
@@ -3814,7 +3812,7 @@ fn a_negotiated_t1_is_what_the_link_waits() {
 
 /// An XID on a link whose V(R) has come round to zero with a frame
 /// received and not yet taken keeps the windows: replacing them would
-/// drop the frame, which the peer was told it had (ukza-831.96.25).
+/// drop the frame, which the peer was told it had.
 #[test]
 fn an_xid_after_a_wrap_keeps_a_frame_not_yet_taken() {
     let mut ctx = link_context();
@@ -3838,7 +3836,7 @@ fn an_xid_after_a_wrap_keeps_a_frame_not_yet_taken() {
 /// Under `v22` the operator said the station negotiates, so one that
 /// will not -- a DM to the XID, an FRMR to it in both orders, or an
 /// answer that cannot be read -- fails the call as silence does, rather
-/// than being taken for v2.0 (ukza-831.96.49).
+/// than being taken for v2.0.
 #[test]
 fn under_v22_a_station_that_will_not_negotiate_fails_the_call() {
     let refused = || Effects {

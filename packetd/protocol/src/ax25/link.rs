@@ -121,8 +121,7 @@ pub enum Event {
     /// The frame lifetime timer expired.
     LifetimeExpired,
     /// The port was polled by a DAMA master, on this link or on
-    /// another of the port's links: what this one holds may go
-    /// (ukza-aqi.23).
+    /// another of the port's links: what this one holds may go.
     Polled,
 }
 
@@ -278,7 +277,7 @@ impl Link {
     }
 
     /// The link after the master's first frame on it, which puts the
-    /// link under the master (ukza-831.68).
+    /// link under the master.
     ///
     /// A link in timer recovery leaves it for Connected: under a
     /// master the poll is what sends again what the master has not
@@ -300,7 +299,7 @@ impl Link {
     }
 
     /// Dispatch on a port that is a DAMA slave: the master says when
-    /// the link may transmit (ukza-aqi.23).
+    /// the link may transmit.
     ///
     /// A link holds what it would send until the master polls it, on
     /// this link or another of the port's; the turn takes the answer
@@ -368,8 +367,7 @@ impl Link {
                 // The master is not hearing us, or stays busy, and the
                 // link goes.  The turn's frames go with it, but what
                 // the master sent that the session has not taken is
-                // handed out rather than dropped with the state
-                // (ukza-6tc.6).
+                // handed out rather than dropped with the state.
                 let undelivered = up.undelivered();
                 let (next, mut end) = gone(up.gone_for());
                 end.indications.splice(..0, undelivered);
@@ -386,7 +384,7 @@ impl Link {
     /// sends its DISC only in a turn, where the poll does what T1
     /// would: the DISC goes again, and after N2 of them the link gives
     /// up, as Linux's `ax25_ds_enquiry_response` has
-    /// `ax25_ds_t1_timeout` do for a link in state 2 (ukza-831.96.48).
+    /// `ax25_ds_t1_timeout` do for a link in state 2.
     /// T3 keeps watching the master throughout.  Any other state holds
     /// nothing, and what was composed in hand goes as it is.
     fn unwindowed(self, ctx: &LinkContext, polled: bool, effects: Effects) -> (Link, Effects) {
@@ -451,7 +449,7 @@ impl Link {
     ///
     /// A link under a DAMA master keeps what it would send until the
     /// master polls it, so empty effects and a link that owes a turn
-    /// are told apart here rather than in the effects (ukza-6tc.3).
+    /// are told apart here rather than in the effects.
     pub fn holding(&self) -> bool {
         self.windows().is_some_and(|w| w.tx.holding())
     }
@@ -552,8 +550,8 @@ fn watching_the_master(link: &Link, timers: &mut Timers) {
 }
 
 /// A call given up with no link settles on a port with a frame
-/// lifetime, for as long as an answer to it could still arrive
-/// (ukza-831.96.71); on a port with none it is plainly disconnected.
+/// lifetime, for as long as an answer to it could still arrive;
+/// on a port with none it is plainly disconnected.
 fn settle(ctx: &LinkContext, (link, mut effects): (Link, Effects)) -> (Link, Effects) {
     let (Link::Disconnected(_), Some(lifetime)) = (&link, ctx.frame_lifetime) else {
         return (link, effects);
@@ -783,7 +781,7 @@ impl Connected {
     /// The turn a DAMA master's poll grants: the answers, then every
     /// piece from V(A), and how many of those have gone before.  To a
     /// busy peer only the answers go, though what it has not
-    /// acknowledged still counts (ukza-831.96.46).
+    /// acknowledged still counts.
     fn dama_turn(&mut self, ctx: &LinkContext) -> (Vec<Frame>, usize) {
         let w = &mut self.windows;
         if self.flow.contains(Busy::TX) {
@@ -1031,7 +1029,7 @@ fn unnumbered_on(
 
 /// A SABM(E) of `kind` on a link that is up.  A copy of the one that
 /// brought it up, which the medium can still deliver, is answered again
-/// and the link stays as `stay` has it (ukza-831.49); any other starts
+/// and the link stays as `stay` has it; any other starts
 /// the link over, as 6.3.1 says.
 fn sabm_on(
     mut connected: Connected,

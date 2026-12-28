@@ -50,7 +50,7 @@ pub enum TimerId {
     /// T3: idle link supervision.
     T3,
     /// The frame lifetime: turns the epochs of acknowledgments the
-    /// lifetime guard counts (ukza-ekp).
+    /// lifetime guard counts.
     #[strum(serialize = "lifetime")]
     Lifetime,
 }
@@ -217,8 +217,7 @@ pub enum Indication {
     },
     /// What the peer sent that the session had not taken when the link
     /// went.  The receive window is dropped with the state, so a
-    /// teardown hands out what is left in it rather than losing it
-    /// (ukza-6tc.6).
+    /// teardown hands out what is left in it rather than losing it.
     Data {
         /// The protocol id of the information.
         pid: urf_protocol::ax25::Pid,
@@ -245,7 +244,7 @@ pub enum Indication {
     ConnectRefused,
     /// The link is gone, given up after an error it met again at once:
     /// the peer FRMRed a link asked for again before it had taken
-    /// anything on it (ukza-831.96.78).  DISC went, and the link is not
+    /// anything on it.  DISC went, and the link is not
     /// asked for again.
     Failed,
     /// The peer's XID named a receive limit below AX.25 v2.0's 256
@@ -283,8 +282,7 @@ impl Indication {
 // ---------------------------------------------------------------------------
 
 /// What a transition says of the link's timers: at most one change
-/// apiece, as the NET/ROM circuit and the ROSE call say it of theirs
-/// (ukza-1nl.19).
+/// apiece, as the NET/ROM circuit and the ROSE call say it of theirs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timers {
     /// T1's change, if any.
@@ -684,7 +682,7 @@ impl NegotiatedParams {
     /// 6.3.2 gives the negotiation no retry count, and what asking
     /// costs falls on the station that answers none -- LinBPQ ignores an
     /// XID for a station it already holds a link with, which is every
-    /// node it exchanges NET/ROM with (ukza-7fy.23).  A lost XID costs
+    /// node it exchanges NET/ROM with.  A lost XID costs
     /// the capability, not the call: the connection is still made, at
     /// modulo 8.
     pub(crate) const DEFAULT_XID_MAX_RETRIES: u8 = 1;
@@ -723,7 +721,7 @@ impl NegotiatedParams {
     /// What a negotiation settled, with this station's own response
     /// delay (T2), idle timeout (T3) and XID retry count: XID has no
     /// field for any of them, so neither an answer nor the default set
-    /// a silent peer is taken to have can say otherwise (ukza-buu).
+    /// a silent peer is taken to have can say otherwise.
     pub(crate) fn settled(&self, agreed: NegotiatedParams) -> NegotiatedParams {
         NegotiatedParams {
             resp_delay: self.resp_delay,
@@ -828,7 +826,7 @@ pub struct Disconnected;
 /// A call given up with no link, on a port with a frame lifetime.
 /// Until the lifetime runs out an answer to it, or a request the peer
 /// has since given up, may still be in the air, and AX.25 gives a U
-/// frame nothing to tell one from a fresh one by (ukza-831.96.71).  So
+/// frame nothing to tell one from a fresh one by.  So
 /// nothing is taken from the air meanwhile, and a call asked for waits
 /// for the lifetime rather than going now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -922,8 +920,7 @@ pub enum Refusal {
     Call,
     /// The version may be refused: nothing was settled, so a DM or
     /// FRMR marks the request refused, and the link waits out T1 in
-    /// case it was a copy of the DM that answered the XID
-    /// (ukza-831.105).
+    /// case it was a copy of the DM that answered the XID.
     Version,
     /// Refused already, waiting out T1: a UA before it expires is the
     /// link, and at T1 the call goes on with SABM.
@@ -1002,8 +999,7 @@ pub struct Asking<M: Asked> {
     /// This asks for a link again (C4.4b's establish data link), at
     /// once or once the peer let the link go.
     /// The link it brings up is given up on, not asked for again, if
-    /// the peer FRMRs it before taking anything of ours
-    /// (ukza-831.96.78).
+    /// the peer FRMRs it before taking anything of ours.
     pub(crate) asked_again: bool,
 }
 
@@ -1032,7 +1028,7 @@ pub struct AwaitingRelease {
     /// Disconnect attempts so far.
     pub(crate) retry_count: u8,
     /// The modulus the link is asked for again at once the peer lets it
-    /// go, where it is released after an FRMR (ukza-831.96.78); none
+    /// go, where it is released after an FRMR; none
     /// where the session hung up.
     pub(crate) recall: Option<Modulus>,
 }
@@ -1083,7 +1079,7 @@ impl Windows {
     }
 
     /// On a port with a frame lifetime, the transmit window counts
-    /// what it has acknowledged within one (ukza-ekp).
+    /// what it has acknowledged within one.
     pub(crate) fn guard_lifetime(&mut self, ctx: &LinkContext) {
         let Some(lifetime) = ctx.frame_lifetime else {
             return;
@@ -1092,8 +1088,8 @@ impl Windows {
     }
 
     /// A SABM(E) answered for a link at `modulus`: on a port with a
-    /// frame lifetime a copy of it is not a reset for a lifetime
-    /// (ukza-831.49).  `timers`, and the lifetime timer started if it
+    /// frame lifetime a copy of it is not a reset for a lifetime.
+    /// `timers`, and the lifetime timer started if it
     /// must be for that.
     pub(crate) fn answered(&mut self, modulus: Modulus, timers: Timers) -> Timers {
         match self.tx.answered(mode_setting_command(modulus).into()) {
@@ -1141,8 +1137,7 @@ pub struct Connected {
 }
 
 /// What the peer has taken of ours on a link that is up, as its
-/// acknowledgments show, which decides what an FRMR on the link does
-/// (ukza-831.96.78).
+/// acknowledgments show, which decides what an FRMR on the link does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Taken {
     /// Nothing, on a link made by a call or an answer.  The peer may
@@ -1178,10 +1173,10 @@ pub(crate) struct Conditions {
     /// The peer has sent an I or supervisory frame on this link, which
     /// it does only once it holds the link.  Until it has, a SABM(E) of
     /// the kind that made the link is the peer asking again, the UA
-    /// having been lost, as LinBPQ takes it (ukza-831.57); LinBPQ
+    /// having been lost, as LinBPQ takes it; LinBPQ
     /// counts only an I frame, and a peer that has acknowledged our
     /// data and not yet sent any would then have its new link taken
-    /// for a copy (ukza-831.96.77).
+    /// for a copy.
     pub(crate) heard_numbered: bool,
 }
 
@@ -1651,8 +1646,8 @@ impl Connected {
     /// T1 runs so that the link asks again if it never does, as the
     /// AX.25 2.2 SDL's check of acknowledged I-frames has it.  An RNR
     /// the medium delivers after the RR that withdrew it would
-    /// otherwise leave a link with nothing outstanding silent
-    /// (ukza-831.51).  With frames outstanding T1 runs already.
+    /// otherwise leave a link with nothing outstanding silent.
+    /// With frames outstanding T1 runs already.
     fn peer_busy(&mut self, ctx: &LinkContext) -> WindowEffects {
         let was_busy = self.flow.contains(Busy::TX);
         self.enter_tx_busy();
@@ -1701,8 +1696,8 @@ impl Connected {
     /// N2, which every other recovery path counts toward (Linux net/ax25
     /// had this: linux-netdev/mod-orphan PR 8).  So a REJ counts as a T1
     /// expiry does; past N2 with nothing acknowledged since, the burst
-    /// waits for T1, and recovery gives up as it always did
-    /// (ukza-1nl.25).  With nothing left to send again, or past N2, the
+    /// waits for T1, and recovery gives up as it always did.
+    /// With nothing left to send again, or past N2, the
     /// REJ is an acknowledgment like any other.
     fn rejected(&mut self, ctx: &LinkContext, nr: Seq, advanced: bool) -> WindowEffects {
         self.exit_tx_busy();
@@ -2063,7 +2058,7 @@ impl Connected {
     /// us, whatever else it has heard (L2Code.c 1283-1287, 2547), and
     /// then send again what we had taken: DISC goes, and the link is
     /// asked for once the peer has let it go, both ends starting from
-    /// zero (ukza-831.96.78).  A link asked for again that the peer
+    /// zero.  A link asked for again that the peer
     /// FRMRs before taking anything of ours is given up.
     pub(crate) fn on_frmr(mut self, ctx: &mut LinkContext) -> ConnectRequestResult {
         let mut indications = self.undelivered();
@@ -2097,7 +2092,7 @@ impl Connected {
     /// A link the peer has FRMRed again before taking anything on it,
     /// asked for again once already: it would only be FRMRed again, so
     /// DISC goes, the session is told the link failed, and nothing asks
-    /// for it again (ukza-831.96.78).
+    /// for it again.
     fn given_up(self, ctx: &LinkContext, mut indications: Vec<Indication>) -> ConnectRequestResult {
         indications.push(Indication::Failed);
         let effects = Effects {
@@ -2111,9 +2106,9 @@ impl Connected {
 
     /// Whether a SABM(E) of `kind` repeats the one that made this link:
     /// a copy of the one it answered, or the peer's that crossed its
-    /// own, which the medium can still deliver (ukza-831.49), or,
+    /// own, which the medium can still deliver, or,
     /// before the peer's first I frame, one of the link's own kind
-    /// sent again because the UA was lost (ukza-831.57).
+    /// sent again because the UA was lost.
     pub(crate) fn repeats(&self, kind: UnnumberedKind) -> bool {
         let made_by: UnnumberedKind = mode_setting_command(self.modulus()).into();
         self.windows.tx.repeats(kind) || (!self.conditions.heard_numbered && kind == made_by)
@@ -2651,8 +2646,7 @@ impl LinkContext {
     }
 
     /// A port whose medium may hold a copy of a frame for `lifetime`:
-    /// the sender guards its sequence numbers against copies that old
-    /// (ukza-ekp).
+    /// the sender guards its sequence numbers against copies that old.
     #[must_use]
     pub fn with_frame_lifetime(mut self, lifetime: Duration) -> Self {
         self.frame_lifetime = Some(lifetime);
@@ -2773,7 +2767,7 @@ impl LinkContext {
     }
 
     /// A link on a port that is a DAMA slave: standard AX.25 until a
-    /// master speaks on it (ukza-aqi.23).
+    /// master speaks on it.
     #[must_use]
     pub fn with_dama_slave(mut self) -> Self {
         self.dama = Dama::Slave;
@@ -2794,7 +2788,7 @@ impl LinkContext {
 }
 
 /// Whether a link answers to a DAMA master, which says when it may
-/// transmit (ukza-aqi.23).
+/// transmit.
 ///
 /// In DAMA the master coordinates the channel: a slave sends nothing
 /// until it is polled, and then sends its answer, its data and what
@@ -3062,7 +3056,7 @@ pub(crate) enum ConnectRequestResult {
     SabmeRefused(SabmeRefused, Effects),
     /// DISC sent after an FRMR on a link whose peer had acknowledged
     /// nothing of ours: the link is asked for again once the peer lets
-    /// it go (ukza-831.96.78).
+    /// it go.
     Released(AwaitingRelease, Effects),
     /// Nothing sent: the call is refused, by the peer or by a station
     /// told to negotiate that would not.
@@ -3087,7 +3081,7 @@ fn accept_connection(
 
 /// A link that answered a SABM(E) at `modulus`, or that will answer
 /// one that crossed its own, remembering it for a frame lifetime so
-/// that a copy of it is not a reset (ukza-831.49).
+/// that a copy of it is not a reset.
 fn connection(ctx: &mut LinkContext, modulus: Modulus) -> (Connected, Timers) {
     ctx.params = ctx.params.at(modulus);
     let mut connected = Connected::initial(ctx.params.reject_mode, ctx.params.window_size);
@@ -3141,7 +3135,7 @@ fn collided_differently(ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effe
 /// opportunity, and both devices enter the indicated state."  So the
 /// request we answer is the link and our own is abandoned rather than
 /// retransmitted, which also brings the pair up after a lost SABM(E)
-/// without waiting out a T1 (ukza-7fy.9.31).
+/// without waiting out a T1.
 fn collided_alike(
     ctx: &mut LinkContext,
     frame: &Frame,
@@ -3190,8 +3184,7 @@ fn ask(ctx: &LinkContext, kind: Unnumbered) -> Effects {
 /// Ask for a link again at `modulus` after the peer's FRMR on it: SABM
 /// or SABME, T1 started along with `timers`, and the session told
 /// `indications`.  The link it brings up is given up on, not asked for
-/// again, if the peer FRMRs it before taking anything of ours
-/// (ukza-831.96.78).
+/// again, if the peer FRMRs it before taking anything of ours.
 fn asked_again(
     ctx: &mut LinkContext,
     modulus: Modulus,
@@ -3238,7 +3231,7 @@ fn xid_command(ctx: &LinkContext, offer: &NegotiatedParams, order: Order) -> (Fr
 /// What an unanswered, refused or unreadable negotiation leaves: the
 /// v2.0 defaults of section 6.3.2, and the connection made with SABM.
 /// Under `v22` the operator said the station negotiates, so one that
-/// refuses has refused the call (ukza-831.96.49); silence there is
+/// refuses has refused the call; silence there is
 /// `XidSent::on_t1_expired`'s to fail.
 fn no_negotiation(ctx: &mut LinkContext) -> ConnectRequestResult {
     if ctx.version == Version::V22 {
@@ -3476,7 +3469,7 @@ impl<M: Asked> Asking<M> {
     /// The link this request brought up, by the peer's UA or its own
     /// request crossing ours.  One asked for again is
     /// given up, not asked for again, if the peer FRMRs it before
-    /// taking anything of ours (ukza-831.96.78).
+    /// taking anything of ours.
     fn bound(&self, mut up: Connected) -> Connected {
         if self.asked_again {
             up.taken = Taken::NothingSinceAskedAgain;
@@ -3626,8 +3619,7 @@ impl SabmeTried {
 pub(crate) enum Released {
     /// The link is down, the release confirmed.
     Down(Disconnected, Effects),
-    /// The link released after an FRMR, asked for again
-    /// (ukza-831.96.78).
+    /// The link released after an FRMR, asked for again.
     Recalled(ConnectRequestResult),
 }
 
@@ -3638,7 +3630,7 @@ pub(crate) enum Released {
 impl AwaitingRelease {
     /// UA or DM with F: the peer has let the link go.  A link released
     /// after an FRMR is asked for again now, both ends starting from
-    /// zero (ukza-831.96.78); any other release is confirmed.
+    /// zero; any other release is confirmed.
     pub(crate) fn released(self, ctx: &mut LinkContext) -> Released {
         if let Some(modulus) = self.recall {
             Released::Recalled(asked_again(ctx, modulus, Timers::NONE, Vec::new()))

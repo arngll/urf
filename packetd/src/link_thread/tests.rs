@@ -447,7 +447,7 @@ fn apply_timer_start_and_stop() {
 fn a_timer_started_while_it_runs_has_one_deadline() {
     // Sending a DISC with frames outstanding starts T1 while T1
     // runs.  That sets its deadline; it must not leave the old one
-    // to fire a spurious T1 first (ukza-1nl.2).
+    // to fire a spurious T1 first.
     let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
     let now = Instant::now();
     lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(100)), now);
@@ -543,7 +543,7 @@ fn dcd_active_suppresses_t1_firing() {
     // T1 should still be in the timer store (not consumed).
     assert!(lt.timing.timers.at(TimerId::T1).is_some(), "T1 should still be pending");
     // Held, T1 is no deadline: the link waits for the carrier to
-    // clear, not for a time that has passed (ukza-831.48).  The kill
+    // clear, not for a time that has passed.  The kill
     // timer is all it waits for.
     assert_eq!(lt.deadline(), lt.timing.last_data.map(|last| last + Duration::from_secs(600)));
 }
@@ -733,7 +733,7 @@ fn process_effects_transmit() {
 }
 
 /// T1 is what the channel has been measured to need, once the
-/// link's round trips are stamped (ukza-1nl.10).
+/// link's round trips are stamped.
 #[test]
 fn the_link_waits_longer_for_a_channel_that_answers_slower() {
     let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
@@ -1250,8 +1250,7 @@ fn a_link_whose_session_only_writes_is_not_reaped() {
 }
 
 /// A peer's XID answered with no SABM(E) after it is reaped by the kill
-/// timer, and nothing is sent: there is no link to take down
-/// (ukza-831.96.41).
+/// timer, and nothing is sent: there is no link to take down.
 #[test]
 fn an_answered_xid_whose_sabm_never_comes_is_reaped() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
@@ -3920,7 +3919,7 @@ fn a_peer_starting_the_link_over_tells_the_session_it_was_reset() {
     let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(up()));
     // The peer has spoken on the link, so a SABM now is no repeat of
-    // the one that made it (ukza-831.57).
+    // the one that made it.
     deliver(&mut lt, &frame_tx, &i_frame(0, b"before"));
     assert_eq!(
         session.try_recv(),
@@ -4002,7 +4001,7 @@ fn a_link_that_times_out_with_a_reset_waiting_tells_the_session_of_both() {
     deliver(&mut lt, &frame_tx, &sabm_frame());
 
     // What the session writes goes out, and nobody answers it: the
-    // link times out while the Reset still waits (ukza-831.101).
+    // link times out while the Reset still waits.
     session.send(Pid::NoLayer3, Bytes::from_static(b"x")).unwrap();
     lt.process_requests();
     assert_eq!(i_frame_info(&port_rx), b"x");
@@ -4894,7 +4893,7 @@ fn a_circuit_riding_a_layer3_link_that_asks_for_every_pid_is_given_what_follows(
 
 /// A call refused on a port with a frame lifetime, and the next call
 /// placed on the same link: it goes when two lifetimes run out, not
-/// before, and the link lasts until it does (ukza-831.96.71, ukza-831.96.87).
+/// before, and the link lasts until it does.
 #[test]
 fn a_call_placed_after_one_refused_goes_when_two_frame_lifetimes_run_out() {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");

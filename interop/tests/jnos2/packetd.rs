@@ -240,7 +240,7 @@ const JNOS2_XID: [u8; 34] = [
 /// more frame with P set, and that draws DM.  A DM says the station
 /// has no link, not that it has no v2.2, so the call goes on with a
 /// tentative SABME, which JNOS2 takes, and the link is up at modulo
-/// 128 (ukza-831.105), where it answers the XID (urf-73c.8).
+/// 128, where it answers the XID (urf-73c.8).
 #[test]
 fn a_call_from_packetd_has_its_xid_answered_with_dm_and_after_the_sabme_on_the_link() {
     let pair = net(&["N7LEM"], false, LONG_TIMERS);

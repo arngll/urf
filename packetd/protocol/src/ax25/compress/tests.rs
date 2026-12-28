@@ -34,7 +34,7 @@ fn empty_input_roundtrip() {
 fn a_final_piece_past_the_accumulate_limit_is_refused() {
     // The pieces before the last are bounded as they accumulate;
     // the last was appended unchecked, so a peer could make the
-    // buffer one piece bigger than the limit says (ukza-1nl.4).
+    // buffer one piece bigger than the limit says.
     let mut session = CompressSession::new();
     let up_to_the_limit = Bytes::from(std::vec![0u8; MAX_ACCUMULATE]);
     assert!(matches!(

@@ -443,7 +443,7 @@ impl Path {
 
     /// Whether a DAMA master sent the frame, which its source address
     /// says: a master clears the low reserved bit of its SSID byte,
-    /// where every other station sets both (ukza-aqi.23).
+    /// where every other station sets both.
     pub fn from_dama_master(&self) -> bool {
         self.src.reserved & 0b01 == 0
     }
@@ -624,14 +624,14 @@ impl Frame {
     }
 
     /// Whether a DAMA master sent this frame: what its source address
-    /// says (ukza-aqi.23).
+    /// says.
     pub fn from_dama_master(&self) -> bool {
         self.path.from_dama_master()
     }
 
     /// Whether the frame is a poll: a command with P set, which is
     /// what a DAMA master gives a station its turn with, and what any
-    /// station answers at once (ukza-aqi.23).
+    /// station answers at once.
     pub fn is_poll(&self) -> bool {
         if self.command_response() != CommandResponse::Command {
             return false;
@@ -645,7 +645,7 @@ impl Frame {
     }
 
     /// The same frame, as a DAMA master sends it: its source address
-    /// says so (ukza-aqi.23).
+    /// says so.
     #[must_use]
     pub fn as_dama_master(mut self) -> Self {
         self.path.src.reserved &= !0b01;
@@ -950,7 +950,7 @@ impl Addressed {
     }
 
     /// Whether a DAMA master sent this frame: what its source address
-    /// says (ukza-aqi.23).
+    /// says.
     pub fn from_dama_master(&self) -> bool {
         self.path.from_dama_master()
     }

@@ -632,8 +632,7 @@ impl LinkThread {
     }
 
     /// A call placed on a link settling after one it gave up: asked
-    /// for now, it goes when the frame lifetime runs out
-    /// (ukza-831.96.71).
+    /// for now, it goes when the frame lifetime runs out.
     fn call_if_settling(&mut self) {
         if matches!(self.link, Link::Settling(_)) {
             self.call();
@@ -1003,7 +1002,7 @@ impl LinkThread {
                     control = ?frame.control(), "frame in"
                 );
                 // A DAMA master polls the station, not the link: every
-                // link on the port has its turn (ukza-aqi.23).
+                // link on the port has its turn.
                 let polled = frame.from_dama_master() && frame.is_poll();
                 self.handle_event(Event::FrameReceived(frame));
                 if polled {
@@ -1924,9 +1923,9 @@ impl LinkThread {
     ///
     /// The window it was in is dropped with the state that held it, so
     /// the teardown hands it out and this is the last chance to pass
-    /// it on (ukza-6tc.6).  The peer was told it arrived, so text the
+    /// it on.  The peer was told it arrived, so text the
     /// session has no room for waits for it as any other does, and
-    /// the session hears the link is gone after it (ukza-831.100).
+    /// the session hears the link is gone after it.
     fn deliver_last(&mut self, pid: Pid, data: Bytes) {
         let mut lost = Vec::new();
         let read = self.readable(pid, data, &mut lost);
@@ -2346,7 +2345,7 @@ impl LinkThread {
             self.handle_indication(indication);
 
             // A link settling after a call it gave up keeps the frame
-            // lifetime it waits out (ukza-831.96.71); its other timers
+            // lifetime it waits out; its other timers
             // the transition has already stopped.
             if is_teardown && !matches!(self.link, Link::Settling(_)) {
                 debug!(

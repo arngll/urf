@@ -10,7 +10,7 @@
 //! that was up across a modem restart has state the modem no longer
 //! shares (a DCD it never saw, frames it never passed), so the switch
 //! disconnects every link on that modem's ports when the stream comes
-//! back, and the peers establish afresh (ukza-rvm, ukza-y09).
+//! back, and the peers establish afresh.
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md),
 //! "Modem state".

@@ -1148,7 +1148,7 @@ impl Circuit {
             // end that answers every resend with another NAK would
             // otherwise have the circuit resend as fast as the link
             // takes it, uncounted, and past that it waits for T1 (the
-            // class of linux-netdev/mod-orphan PR 8; ukza-1nl.26).
+            // class of linux-netdev/mod-orphan PR 8).
             self.naks += 1;
             self.measuring = None;
             self.sent_again += 1;

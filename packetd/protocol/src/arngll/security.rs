@@ -1,5 +1,5 @@
 //! Sealing and opening secured ARNGLL frames with AES-128 in OCB mode,
-//! as the specification's security suite has it (ukza-3fe).
+//! as the specification's security suite has it.
 //!
 //! Both work on a frame's bytes as they are on the air, not on
 //! [`FrameInfo`]: the MIC covers the header octet for octet, and a

@@ -26,7 +26,7 @@
 //! is a KISS frame: FEND, the frame's bytes and trailer with FEND and
 //! FESC escaped, FEND.  The connection is made again when it is lost,
 //! and a frame transmitted while there is none is refused, since
-//! LinBPQ drops one then (ukza-mho.3).
+//! LinBPQ drops one then.
 //!
 //! A channel may instead serve a KISS host over TCP, as a KISS TNC's
 //! TCP port does: the host connects, as JNOS2's `winrpr` interface and

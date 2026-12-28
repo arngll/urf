@@ -304,7 +304,7 @@ pub(crate) struct Inbox {
     pub(crate) control: crossbeam_channel::Receiver<Control>,
     pub(crate) clear: crossbeam_channel::Receiver<()>,
     /// A DAMA master polled the port on another of its links: what
-    /// this one holds may go (ukza-aqi.23).
+    /// this one holds may go.
     pub(crate) polled: crossbeam_channel::Receiver<()>,
 }
 
@@ -1060,7 +1060,7 @@ impl Handle {
 
     /// A DAMA master polled `key` on `port`: the port's other links
     /// have their turn too, the master polling the station and not the
-    /// link (ukza-aqi.23).
+    /// link.
     pub(crate) fn polled(&self, key: &LinkKey) {
         let table = self.shared.links.read();
         for (other, entry) in table.links() {

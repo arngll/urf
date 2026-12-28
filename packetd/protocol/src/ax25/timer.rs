@@ -6,7 +6,7 @@
 //! arrived; that is the least it is.  It lengthens to what the link
 //! measures the channel to need, as a `JacobsonKarels` estimator fed
 //! the round trips the link marks (`RoundTrip`) makes it, and never
-//! shortens below the least (ukza-1nl.10).  A question smaller than a
+//! shortens below the least.  A question smaller than a
 //! data frame is timed by its own size.
 //!
 //! NET/ROM transport keeps a `JacobsonKarels` of its own.

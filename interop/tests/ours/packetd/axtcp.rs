@@ -6,7 +6,7 @@
 //! connects (`TCP-Master`), the other listens (`TCP-Slave`), and each
 //! frame crosses the stream as a KISS frame of its bytes and CRC.  Two
 //! `axinetd` peered that way stand in for the two ends, and a call between
-//! the two packetd behind them is made as it is over UDP (ukza-mho.3).
+//! the two packetd behind them is made as it is over UDP.
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 

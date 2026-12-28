@@ -2,8 +2,7 @@
 
 //! A listener that says its piece and hangs up, over a channel that
 //! loses frames: the greeting's first transmission is lost, and the
-//! link must not come down before the retransmission is acknowledged
-//! (ukza-7fy.10).
+//! link must not come down before the retransmission is acknowledged.
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 

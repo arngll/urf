@@ -4,17 +4,12 @@
 //!
 //! AX.25 runs four timers and at most one of each, so a deadline is a
 //! slot per [`TimerId`], not an entry in a map.  Starting a timer that
-//! is running sets its deadline; it does not add a second one.  The
-//! store this replaced kept every start as its own entry, so a
-//! `Start(T1)` issued while T1 ran -- as sending a DISC with frames
-//! outstanding does -- left the old deadline in place to fire a
-//! spurious T1 first (ukza-1nl.2).
+//! is running sets its deadline; it does not add a second one.
 //!
 //! [`Timers`](crate::timers) keeps the router's and ROSE's: any
 //! number of them, two due at once fired in the order they were set.
 //! The link's are these four, with the pause (`shift`, `held`) and
-//! the order of [`TIMERS`] for a tie, so the two stores stay two
-//! (ukza-ctw.4.4).
+//! the order of [`TIMERS`] for a tie, so the two stores stay two.
 
 use std::time::{Duration, Instant};
 

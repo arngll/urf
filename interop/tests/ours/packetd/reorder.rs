@@ -10,13 +10,13 @@
 //! AX.25 at mod 8 and at mod 128 with SREJ hears exactly what the
 //! listener said; NET/ROM, INP3 and ROSE ride inside those I-frames,
 //! so a call in each completes with its data intact, and ROSE, which
-//! resequences nothing itself, never sees a packet out of turn
-//! (ukza-06x).  What NET/ROM's own transport does with frames out of
+//! resequences nothing itself, never sees a packet out of turn.
+//! What NET/ROM's own transport does with frames out of
 //! order and twice, for the multi-hop case, is proved sans-IO in the
 //! protocol crate.  The ports declare how long the ether may hold a
 //! copy, so a sender keeps its sequence numbers clear of stale copies;
 //! without that, a copy of an old acknowledgment lost a window of
-//! lines under load (ukza-ekp).
+//! lines under load.
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
@@ -267,7 +267,7 @@ fn an_inp3_call_two_hops_away_hears_its_data_once_and_in_order_over_jittery_dupl
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     // The middle node and C's answer at their callsigns, as a session
-    // daemon's node would, or they announce nothing (ukza-4y8).
+    // daemon's node would, or they announce nothing.
     let _b_node = runtime.block_on(node_answering(&b.sessions.url(), "VK2DOT"));
     let _c_node = runtime.block_on(node_answering(&c_sessions, "VK3XX"));
     let listener = runtime.block_on(listening(&a_sessions, netrom_listen("N7LEM", "NODEA")));

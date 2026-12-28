@@ -1037,7 +1037,7 @@ impl Call {
         // nothing is: after a reject for every number
         // the modulus has with nothing acknowledged
         // since, the far end is not following the
-        // sequence at all (ukza-1nl.27).
+        // sequence at all.
         if self.rejects >= MODULUS {
             let cause = ResetCause::DteOriginated;
             if self.hand_over(Indication::Reset { cause, diagnostic: 0 }, out) {

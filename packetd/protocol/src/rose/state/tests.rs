@@ -232,7 +232,7 @@ fn a_reject_for_every_resend_is_a_reset_after_a_windowful_of_them() {
     // data, so what bounds it is a reset, as an N(R) that
     // acknowledges nothing is: after as many rejects as the
     // modulus has numbers with no progress, the far end is not
-    // following the sequence at all (ukza-1nl.27).
+    // following the sequence at all.
     let (mut a, _b) = connected_with(resending());
     let _ = a.send(Bytes::from_static(b"one"), false);
     let _ = a.send(Bytes::from_static(b"two"), false);

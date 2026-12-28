@@ -1727,7 +1727,7 @@ impl Router {
     ///
     /// NODES and RIFs name the node by that callsign, and a neighbor
     /// that hears them places circuits there, so a node nothing
-    /// answers at announces nothing (usrv-6so.227).
+    /// answers at announces nothing.
     fn answered(&self) -> bool {
         self.switch.listeners().listens_at(Kind::Netrom, Called::Station(self.node))
     }

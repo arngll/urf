@@ -77,7 +77,7 @@ fn nodes() -> Nodes {
     let b_sessions = b.sessions.url();
 
     // Each node answers at its callsign, as a session daemon's node
-    // would, or it announces nothing (ukza-4y8).
+    // would, or it announces nothing.
     let a_node = runtime.block_on(listening(&a_sessions, netrom_listen("N7LEM", "NODEA")));
     let b_node = runtime.block_on(node_answering(&b_sessions, "VK2DOT"));
 
@@ -225,10 +225,6 @@ fn a_link_to_the_node_from_a_station_that_is_not_a_neighbor_is_greeted_before_it
 /// VK3XX share no channel, so neither hears the other's NODES; each
 /// can learn the other only from what VK2DOT broadcasts of what it
 /// learned.  A NET/ROM circuit must then cross both hops.
-///
-/// `inp3.rs` covers two hops for INP3's RIFs and this file
-/// covered one hop for NODES; nothing covered two hops for NODES
-/// (ukza-w67).
 #[test]
 fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
     let dir = log_dir();
@@ -242,7 +238,7 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
     let a_sessions = a.sessions.url();
     let c_sessions = c.sessions.url();
     // The middle node and C's answer at their callsigns, as a session
-    // daemon's node would, or they announce nothing (ukza-4y8).
+    // daemon's node would, or they announce nothing.
     let _b_node = runtime.block_on(node_answering(&b.sessions.url(), "VK2DOT"));
     let _c_node = runtime.block_on(node_answering(&c_sessions, "VK3XX"));
     let logs = || {

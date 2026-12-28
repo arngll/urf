@@ -4,9 +4,7 @@
 //!
 //! A link is placed when something first has to reach the neighbor,
 //! queued for until it is up, flushed while it takes what is queued,
-//! and forgotten when it goes.  The router and ROSE each had a copy
-//! of all of that beside what each keeps of its own about a neighbor
-//! (ukza-1nl.20).
+//! and forgotten when it goes.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroU8;

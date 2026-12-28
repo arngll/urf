@@ -1710,7 +1710,7 @@ fn a_neighbors_limits_keep_routes_it_would_not_take_from_it() {
     assert_eq!(tells(&mut t, b, News::New), vec![(id("NEAR"), 2, 110), (id("NJ7P"), 1, 1)]);
     // FAR was kept from b, so b has not been told of it: when it
     // comes within b's limits it is told, not measured against a
-    // telling that never happened (ukza-1nl.11).
+    // telling that never happened.
     t.heard_rif(a, &rif(vec![rip("FAR", 1, 100)]));
     assert_eq!(tells(&mut t, b, News::Better), vec![(id("FAR"), 2, 110)]);
     // A negative route passes any limit.

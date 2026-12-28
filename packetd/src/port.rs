@@ -195,7 +195,7 @@ impl Mac {
     }
 
     /// Whether the port is a DAMA slave: a master coordinates the
-    /// channel and a link sends only when polled (ukza-aqi.23).
+    /// channel and a link sends only when polled.
     pub(crate) fn dama_slave(&self) -> bool {
         self.dama_slave
     }

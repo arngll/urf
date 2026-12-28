@@ -583,7 +583,7 @@ fn shutdown_with_no_active_links_completes() {
 
 #[test]
 fn shutdown_with_active_link_completes() {
-    // Regression test for ukza-a5y: shutdown deadlocks when link
+    // Regression test: shutdown deadlocks when link
     // table entries are not cleared — link threads can't exit because
     // their frame_rx senders live in the uncleaned table.
     let (handle, mgmt_rx, port_rxs) = test_handle(&["vhf"]);

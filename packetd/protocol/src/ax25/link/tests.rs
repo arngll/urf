@@ -130,8 +130,7 @@ fn connected_link(ctx: &mut LinkContext) -> Link {
 }
 
 /// A v2.0 station FRMRs an XID in either order: it is asked twice,
-/// the figure's way and LinBPQ's, and then called with SABM
-/// (ukza-831.96.44).
+/// the figure's way and LinBPQ's, and then called with SABM.
 #[test]
 fn a_station_that_frmrs_both_xids_gets_a_sabm_after_two() {
     let mut ctx = link_context();
@@ -155,7 +154,7 @@ fn a_station_that_frmrs_both_xids_gets_a_sabm_after_two() {
     );
 }
 
-// --- A DM to our XID draws a tentative SABME (ukza-831.105) ---
+// --- A DM to our XID draws a tentative SABME ---
 
 /// The kinds of the unnumbered frames `effects` puts on the air.
 fn unnumbered_sent(effects: &Effects) -> Vec<UnnumberedKind> {
@@ -222,7 +221,7 @@ fn a_station_that_refuses_the_tentative_sabme_is_called_with_sabm() {
 /// its UA.  Taken for a refusal at once, it would send a SABM and come
 /// up at modulo 8 on that UA while the peer ran at 128.  It marks the
 /// SABME refused instead, sends nothing, and the UA before T1 is the
-/// link at modulo 128 (ukza-831.105).
+/// link at modulo 128.
 #[test]
 fn a_copy_of_the_xids_dm_does_not_bring_the_link_up_at_mod_8() {
     let mut ctx = link_context();
@@ -275,7 +274,7 @@ fn a_dm_to_a_sabme_the_xid_settled_refuses_the_call() {
     assert_eq!(refused.indications, [Indication::Disconnect { remote: remote() }]);
 }
 
-// --- What XID has no field for is the station's own (ukza-buu) ---
+// --- What XID has no field for is the station's own ---
 
 /// T2 and T3 as a port might configure them: neither is v2.0's.
 const OWN_T2: Duration = Duration::from_millis(700);
@@ -346,7 +345,7 @@ fn a_peers_xid_on_a_link_that_is_up_leaves_the_sequence_numbers_alone() {
     // starts V(S) and V(R) over.  That is right for a link coming
     // up and wrong for one that is up: the peer goes on numbering
     // from where it was, and a receiver that has started over
-    // rejects everything it is then sent (ukza-6tc.4).  The guard
+    // rejects everything it is then sent.  The guard
     // that was here asked only whether our own frames were
     // acknowledged, which says nothing about what we have
     // received.
@@ -378,7 +377,7 @@ fn a_peers_xid_on_a_link_that_is_up_leaves_the_sequence_numbers_alone() {
     );
 }
 
-// --- The frame lifetime guard (ukza-ekp) ---
+// --- The frame lifetime guard ---
 
 fn send(link: Link, ctx: &mut LinkContext) -> (Link, Effects) {
     let data = Event::DataRequest(urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"line"));
@@ -389,7 +388,7 @@ fn refused(effects: &Effects) -> bool {
     matches!(effects.indications[..], [Indication::DataRequestRejected { .. }])
 }
 
-// --- T1 adapted to the round trips the link measures (ukza-1nl.10) ---
+// --- T1 adapted to the round trips the link measures ---
 
 /// The first frame out starts T1 and the timing; its
 /// acknowledgment is the sample.  A frame sent while one is being
@@ -530,8 +529,8 @@ fn the_first_frame_on_a_port_with_a_frame_lifetime_starts_its_timer() {
 fn a_new_frame_waits_while_those_acknowledged_within_a_lifetime_and_the_window_would_wrap() {
     // Mod 8, window 4.  Four acknowledged within a lifetime and the
     // four the peer may keep ahead of V(R) make eight: the peer could
-    // then keep a stale copy of one of the four as the new frame
-    // (ukza-831.50), and a stale RR could fall inside the window, so
+    // then keep a stale copy of one of the four as the new frame,
+    // and a stale RR could fall inside the window, so
     // the frame waits until two epochs have forgotten them.
     let lifetime = Duration::from_millis(200);
     let mut ctx = link_context().with_frame_lifetime(lifetime);
@@ -587,7 +586,7 @@ fn the_lifetime_timer_runs_on_while_a_frame_is_outstanding() {
 
 /// On a port whose medium repeats frames, a copy of the SABM a link
 /// answered, arriving within the lifetime, is answered again and does
-/// not start the link over (ukza-831.49).  Once the lifetime has gone
+/// not start the link over.  Once the lifetime has gone
 /// by, a SABM does, as 6.3.1 says.
 #[test]
 fn a_copy_of_the_sabm_a_link_answered_does_not_reset_it_within_the_lifetime() {
@@ -675,7 +674,7 @@ fn a_copy_of_the_sabm_leaves_a_recovering_link_recovering() {
 /// while the link is untouched and the XID's window replaces the
 /// windows.  What the lifetime guard remembers goes with the new
 /// windows, so a copy of the SABM within the lifetime is still answered
-/// again rather than starting the link over (ukza-831.96).
+/// again rather than starting the link over.
 #[test]
 fn a_copy_of_the_sabm_is_answered_again_after_an_xid_on_the_new_link() {
     let lifetime = Duration::from_millis(450);
@@ -683,7 +682,7 @@ fn a_copy_of_the_sabm_is_answered_again_after_an_xid_on_the_new_link() {
     let (link, _) =
         Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(sabm_command()));
     // The peer's RR says it holds the link, so from here only the
-    // lifetime tells a copy (ukza-831.57).
+    // lifetime tells a copy.
     let (link, _) = link.handle(
         &mut ctx,
         Event::FrameReceived(remote_to_local::s_response(SupervisoryKind::Rr, 0, Final::NotFinal)),
@@ -726,7 +725,7 @@ fn a_copy_of_the_sabm_is_answered_again_after_an_xid_on_the_new_link() {
 
 /// A peer that says it is busy is asked again when T1 runs out, even
 /// with nothing outstanding: an RNR that arrives after the RR that
-/// withdrew it would otherwise leave the link silent (ukza-831.51).
+/// withdrew it would otherwise leave the link silent.
 #[test]
 fn a_busy_peer_is_asked_again_when_nothing_is_outstanding() {
     let mut ctx = link_context();
@@ -1353,7 +1352,7 @@ const LINBPQ_XID: [u8; 20] = [
 /// Section 6.3.2: the responder answers with what both accept, the
 /// lesser of the two, and both set up from the answer.  A peer that
 /// XIDs before its SABM, as LinBPQ opens every link, gets a link with
-/// its window and modulus, and our answer says them (ukza-831.96.41).
+/// its window and modulus, and our answer says them.
 #[test]
 fn a_peer_that_xids_first_gets_the_lesser_of_the_two_and_its_sabm_makes_the_link_with_it() {
     let mut ctx = LinkContext::new(
@@ -1763,7 +1762,7 @@ fn awaiting_release_dm_received_disconnects() {
 
 /// Both ends hung up at once: our DISC and the peer's crossed.  The
 /// peer's is answered UA, F as its P, and the link still waits for the
-/// answer to ours (AX.25 2.2 C4.3; JNOS2 does it, ukza-831.97), so the
+/// answer to ours (AX.25 2.2 C4.3; JNOS2 does it), so the
 /// peer is not left to retry its DISC into silence.
 #[test]
 fn awaiting_release_answers_a_crossing_disc_with_ua_and_keeps_waiting() {
@@ -2075,8 +2074,7 @@ fn timer_recovery_unhandled_frame_is_noop() {
 }
 
 /// Nothing of ours is out on a live link, so an XID response while
-/// recovering answers nothing and settles nothing, as when connected
-/// (ukza-831.67).
+/// recovering answers nothing and settles nothing, as when connected.
 #[test]
 fn an_xid_response_while_recovering_is_answered_with_nothing() {
     let mut ctx = link_context();
@@ -2147,7 +2145,7 @@ fn timer_recovery_t1_expired_gives_up_after_max_retries() {
     );
 }
 
-// --- DAMA slave (ukza-aqi.23) ---
+// --- DAMA slave ---
 
 /// The same frame, as a DAMA master sends it: the low reserved bit
 /// of its source address clear.
@@ -2582,8 +2580,7 @@ fn a_dama_port_answers_a_station_it_has_no_link_to() {
     // sends in the window.  So the answer to a station we have no
     // link to must be in the effects themselves, where the switch
     // reads it: a window that is never drained would lose it, and
-    // holding makes no sense for a link that does not exist
-    // (ukza-xhr).
+    // holding makes no sense for a link that does not exist.
     let mut ctx = link_context().with_dama_slave();
 
     // A master's SABM this station will not take.
@@ -2671,7 +2668,7 @@ fn a_link_released_under_a_master_sends_its_disc_in_each_turn_until_n2() {
 fn a_peers_disc_does_not_drop_what_it_sent_first() {
     // The receive window goes with the state the teardown
     // consumes, so a peer that sends and then hangs up before the
-    // session has read loses what it sent (ukza-6tc.6).
+    // session has read loses what it sent.
     let mut ctx = link_context();
     let link = connected_link(&mut ctx);
     let i_frame = remote_to_local::i_command(0, 0, b"the last thing said");
@@ -2757,7 +2754,7 @@ fn a_link_and_an_event_display_as_their_state_and_kind() {
     assert_eq!(Event::Polled.to_string(), "Polled");
 }
 
-// --- A piece a link cannot take goes back to the caller (ukza-831.21) ---
+// --- A piece a link cannot take goes back to the caller ---
 
 fn handed_back() -> Effects {
     Effects {
@@ -2818,7 +2815,7 @@ fn a_link_being_released_hands_a_piece_back() {
     assert_eq!(effects, handed_back());
 }
 
-// --- A SABM repeated before the peer's first I frame (ukza-831.57) ---
+// --- A SABM repeated before the peer's first I frame ---
 
 /// The peer's first I frame on a link at modulus 8.
 fn first_i_frame() -> Frame {
@@ -2878,7 +2875,7 @@ fn a_sabm_after_the_peers_first_i_frame_resets_the_link() {
     assert_eq!(link.outstanding(), 0, "started over");
 }
 
-// --- What each state answers, as a mutation run asks (ukza-831.28) ---
+// --- What each state answers, as a mutation run asks ---
 
 /// Our UA to the peer's SABM(E), F echoing P.
 fn ua_answer() -> Frame {
@@ -3193,7 +3190,7 @@ fn a_link_recovering_when_a_master_first_speaks_leaves_recovery() {
 /// A port that offers compression asks with PI 0x10 and, answering a
 /// peer's XID that offers it, accepts with PI 0x11, which is what
 /// LinBPQ reads in a response (L2Code.c, its XID response's case 17);
-/// the link then compresses (ukza-831.96.51).
+/// the link then compresses.
 #[test]
 fn a_port_that_offers_compression_asks_for_it_and_accepts_it() {
     let compressing = || {
@@ -3239,8 +3236,7 @@ fn answered_xid(ctx: &mut LinkContext) -> Link {
 /// answered as with no link, and the agreement kept; a disconnect
 /// request, the kill timer's, ends it with
 /// nothing sent; data is handed back, there being no link; and any
-/// other command is the Disconnected state's, DM and no link
-/// (ukza-831.96.41).
+/// other command is the Disconnected state's, DM and no link.
 #[test]
 fn an_answered_xid_waits_for_its_sabm_and_nothing_else() {
     let mut ctx = link_context();
@@ -3293,7 +3289,7 @@ fn an_answered_xid_waits_for_its_sabm_and_nothing_else() {
     );
 }
 
-// --- A DISC or a hang-up while the link asks (ukza-831.96.33) ---
+// --- A DISC or a hang-up while the link asks ---
 
 /// What drives a new link to one of the states asking the peer.
 type Ask = fn(&mut LinkContext) -> Link;
@@ -3375,7 +3371,7 @@ fn a_link_asked_to_hang_up_answers_the_peers_same_request_and_keeps_asking() {
     }
 }
 
-// --- F on the answer to a SABM(E) or an XID (ukza-831.96.32) ---
+// --- F on the answer to a SABM(E) or an XID ---
 
 #[test]
 fn a_link_asking_takes_only_a_final_ua_or_dm_for_the_answer() {
@@ -3399,7 +3395,7 @@ fn a_link_asking_takes_only_a_final_ua_or_dm_for_the_answer() {
     assert_eq!((link.to_string(), effects), ("XidSent".to_string(), Effects::EMPTY));
 }
 
-// --- A UA with no link (ukza-831.96.37) ---
+// --- A UA with no link ---
 
 #[test]
 fn a_ua_with_no_link_is_reported_as_errors_c_and_d() {
@@ -3416,7 +3412,7 @@ fn a_ua_with_no_link_is_reported_as_errors_c_and_d() {
     }
 }
 
-// --- An FRMR on a link that is up (ukza-831.96.24) ---
+// --- An FRMR on a link that is up ---
 
 /// A link up at modulo 128, from our SABME.
 fn connected_v22_link(ctx: &mut LinkContext) -> Link {
@@ -3555,7 +3551,7 @@ fn a_link_asked_for_again_after_an_frmr_is_up_on_the_ua() {
     assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
 }
 
-// --- What the peer sent goes to the session before the link does (ukza-831.96.22, .70) ---
+// --- What the peer sent goes to the session before the link does ---
 
 /// What `first_i_frame` hands the session when the link it arrived on goes.
 fn unread() -> Indication {
@@ -3624,7 +3620,7 @@ fn a_link_reset_by_the_peer_hands_out_what_the_peer_sent_first() {
     );
 }
 
-// --- An N(R) outside V(A)..=V(S): reported, dropped, and the link stays (ukza-831.96.23) ---
+// --- An N(R) outside V(A)..=V(S): reported, dropped, and the link stays ---
 
 #[test]
 fn an_nr_outside_the_window_is_reported_and_dropped_and_the_link_stays_up() {
@@ -3649,7 +3645,7 @@ fn an_nr_outside_the_window_is_reported_and_dropped_and_the_link_stays_up() {
     assert_eq!((pid, data), (urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"data")));
 }
 
-// --- A SABM that starts a link over is not taken for a copy (ukza-831.49, .57) ---
+// --- A SABM that starts a link over is not taken for a copy ---
 
 /// Hand each frame `from` put on the air to `to`, and what `to` put on
 /// the air in answer.
@@ -3777,7 +3773,7 @@ fn after_an_frmr_a_peer_that_heard_only_our_unnumbered_frames_is_heard_once() {
     assert_eq!(data, vec![heard(b"one"), heard(b"two")]);
 }
 
-// --- A call given up waits two frame lifetimes before the next (ukza-831.96.71, ukza-831.96.87) ---
+// --- A call given up waits two frame lifetimes before the next ---
 
 /// Our SABM, P set.
 fn sabm_out() -> Frame {
@@ -3858,7 +3854,7 @@ fn without_a_frame_lifetime_a_call_given_up_holds_nothing_back() {
     assert_eq!((link.to_string(), effects.transmit), ("SabmSent".to_string(), vec![sabm_out()]));
 }
 
-// --- F on the answer to our DISC (ukza-831.96.72) ---
+// --- F on the answer to our DISC ---
 
 #[test]
 fn a_link_being_released_takes_only_a_final_ua_or_dm_for_the_answer() {
@@ -3877,7 +3873,7 @@ fn a_link_being_released_takes_only_a_final_ua_or_dm_for_the_answer() {
     }
 }
 
-// --- A peer that FRMRs whatever we send is given up on, not asked for again and again (ukza-831.96.78) ---
+// --- A peer that FRMRs whatever we send is given up on, not asked for again and again ---
 
 /// A v2.0 link up by our call, as a peer that FRMRs our I frames sees it.
 fn called_v20(ctx: &mut LinkContext) -> Link {

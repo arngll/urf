@@ -523,7 +523,7 @@ proptest! {
 
     /// A 2.2 station calling a 2.0 one with no XID in it: the DM to its
     /// XID draws a tentative SABME, the DM to that a SABM, and the link
-    /// it makes delivers as a 2.0 link does (ukza-831.105).
+    /// it makes delivers as a 2.0 link does.
     #[test]
     fn a_station_that_dms_the_xid_and_the_sabme_is_called_with_sabm_over_a_faulty_channel(
         steps in prop::collection::vec(step(), 0..120),
@@ -534,7 +534,7 @@ proptest! {
     /// A 2.2 station calling a 2.2 one with no XID in it: the DM to its
     /// XID draws a tentative SABME, which it takes, and the link at
     /// modulo 128 delivers, whatever the channel loses or copies
-    /// within a T1 (ukza-831.105).  A copy of the DM is not a refusal
+    /// within a T1.  A copy of the DM is not a refusal
     /// until T1 runs out, and the UA comes before; a channel that holds
     /// the UA across a T1 is the stale-frame class, which the SABM that
     /// T1 sends cannot be told from.

@@ -62,7 +62,7 @@ fn negotiate_mod128_requires_both() {
 /// Every bit of the two fields figure 4.5 pins down, checked
 /// against the figure rather than against ourselves.  Getting these
 /// wrong is invisible between two packetd, which read the same table,
-/// and is what LinBPQ rejected with FRMR (ukza-7fy.22).
+/// and is what LinBPQ rejected with FRMR.
 #[test]
 fn the_negotiable_fields_are_the_bits_figure_4_5_names() {
     let mod128 = XidParams::from_params(&NegotiatedParams {
@@ -106,7 +106,7 @@ fn the_negotiable_fields_are_the_bits_figure_4_5_names() {
 /// Figure 4.6's worked example, read as the figure reads it: the
 /// lowest-numbered bits are in the first octet.  Getting this
 /// backwards is a separate mistake from getting the bit numbers
-/// wrong, and this is the assertion that catches it (ukza-7fy.22).
+/// wrong, and this is the assertion that catches it.
 #[test]
 fn the_octets_go_out_lowest_bits_first() {
     let ours = XidParams::from_params(&NegotiatedParams {

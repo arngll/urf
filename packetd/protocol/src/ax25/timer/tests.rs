@@ -27,7 +27,7 @@ fn t1_is_as_configured_unless_a_longest_frame_cannot_round_trip_in_it() {
 /// T1 adapts to the round trips the link measures: it lengthens
 /// when the channel answers slower than the operator assumed, and
 /// never shortens below what was configured and what the channel
-/// needs (ukza-1nl.10).
+/// needs.
 #[test]
 fn t1_lengthens_to_what_the_link_measures_and_never_shortens_below_the_channel() {
     // 276 octets each way at 1200 baud is 3.68 s, more than the
@@ -106,8 +106,7 @@ fn jk_convergence() {
 /// At 1200 baud a 256-octet frame takes 3.4 seconds to go and come
 /// back, and that is T1 on a link configured for less.  An XID of
 /// some fifty octets takes two thirds of a second, and waiting T1
-/// for it is what made negotiating expensive on a slow channel
-/// (ukza-7fy.28).
+/// for it is what made negotiating expensive on a slow channel.
 #[test]
 fn a_small_question_is_not_waited_for_as_long_as_a_longest_frame() {
     let rtt = Timing::new(Duration::from_millis(3000), NonZeroU32::new(1200).unwrap(), 256);

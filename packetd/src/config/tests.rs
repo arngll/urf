@@ -1322,8 +1322,7 @@ fn a_port_says_whether_it_is_a_dama_slave() {
     assert!(!cfg.ports["vhf"].ax25.dama_slave, "a channel with no master");
 }
 
-/// A port offers LinBPQ's compression in its XIDs only when it says so
-/// (ukza-831.96.51).
+/// A port offers LinBPQ's compression in its XIDs only when it says so.
 #[test]
 fn a_port_says_whether_it_offers_compression() {
     let cfg = Config::parse(&config_with_ax25("compression #true")).unwrap();

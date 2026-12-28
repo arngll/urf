@@ -1,5 +1,5 @@
 //! ARNGLL frame counters: a frame whose counter a peer has used is a
-//! replay, and a station's own counter never repeats (ukza-3fe).
+//! replay, and a station's own counter never repeats.
 //!
 //! A station's counter must not repeat across restarts, so it is
 //! reserved ahead in storage: [`Own`] says when a new reservation must
