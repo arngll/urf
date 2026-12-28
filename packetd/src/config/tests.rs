@@ -1200,11 +1200,18 @@ fn the_summary_says_what_a_netrom_port_whose_frames_are_short_of_netroms_longest
              dropped if it is longer than {size}"
         )
     };
-    let netrom = "netrom {\n}";
+    let netrom_with = |more: &str| {
+        format!(
+            "netrom {{\n    quality 200\n    broadcast-interval 3600\n    ttl 7\n    \
+             min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    \
+             window-size 4\n{more}}}"
+        )
+    };
+    let netrom = &netrom_with("");
     assert_eq!(summary("max-frame-size 256", netrom), ["netrom"]);
     assert_eq!(summary("max-frame-size 255", netrom), ["netrom".to_owned(), said(235, 255)]);
     assert_eq!(summary("max-frame-size 178", netrom), ["netrom".to_owned(), said(158, 178)]);
-    let short = "netrom {\n    paclen 100\n}";
+    let short = &netrom_with("    paclen 100\n");
     assert_eq!(summary("max-frame-size 178", short), ["netrom".to_owned(), said(100, 178)]);
     let off = "max-frame-size 178\nnetrom {\n    enabled #false\n}";
     assert_eq!(summary(off, netrom), ["netrom"]);
