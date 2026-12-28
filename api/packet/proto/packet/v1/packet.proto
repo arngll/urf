@@ -69,6 +69,7 @@ enum ErrorReason {                // google.rpc.ErrorInfo.reason (ER1)
   ERROR_REASON_ALREADY_OPEN = 21;
   ERROR_REASON_ADDRESS_NOT_AVAILABLE = 22;
   ERROR_REASON_NO_DESCRIPTOR_SOCKET = 23;
+  ERROR_REASON_TOO_LONG = 24;
 }
 
 // ---- Clients --------------------------------------------------------

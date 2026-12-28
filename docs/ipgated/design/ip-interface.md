@@ -892,17 +892,13 @@ and it counts the packet whether or not IP allows an error for it.
 A packet that is too long is counted as too long, and its sender is not
 told.  ipgated knows the largest packet of a circuit, and whether a packet
 can be cut into fragments for ARNGLL.  For a UI frame or a NET/ROM
-datagram, packetd decides, and refuses the packet as `MALFORMED`.  ipgated
-takes that to mean too long, because the length is the only thing in such a
-request that its types leave open.  An ARNGLL frame that packetd refuses is
-counted as unsent, since `MALFORMED` there can also mean that there is no
-key for the destination.
+datagram, packetd decides, and refuses the packet as `TOO_LONG`.  An
+ARNGLL frame that packetd refuses is counted as unsent, whatever the
+reason.
 
 IP has an answer for the sender of a packet that is too long: ICMP
 "fragmentation needed", or ICMPv6 "packet too big", with the size that
-goes.  ipgated does not give it on any side (urf-knn.68.555).  For NET/ROM
-it would need the size from packetd as data, and a refusal has it only in
-its message.
+goes.  ipgated does not give it on any side (urf-knn.68.555).
 
 An interface carries only one version of IP.  A packet from the device
 that is not of that version is dropped before any of the link layers'

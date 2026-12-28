@@ -10,7 +10,7 @@ use rustix::io::Errno;
 use urf::interface;
 use urf::packet::calls::Cause;
 use urf::packet::wire::{Bounded, Local};
-use urf::packet::{Calls, Closed, Error};
+use urf::packet::{Calls, Closed, Error, status};
 use urf::station;
 use urf::station::codec::WireId;
 
@@ -351,11 +351,11 @@ pub(crate) fn errno_of_io(why: &io::Error) -> Errno {
 }
 
 pub(crate) fn errno_of(why: &Error) -> Errno {
-    match (why, why.reason()) {
-        (_, Some(reason)) => errno_of_reason(reason),
-        (Error::Gone(_), None) => Errno::NETDOWN,
-        (Error::Malformed(_), None) => Errno::PROTO,
-        (Error::Refused(_), None) => Errno::IO,
+    match why {
+        Error::Refused(refused) => status::reason(refused).map_or(Errno::IO, errno_of_reason),
+        Error::TooLong { .. } => Errno::MSGSIZE,
+        Error::Malformed(_) => Errno::PROTO,
+        Error::Gone(_) => Errno::NETDOWN,
     }
 }
 
@@ -375,6 +375,7 @@ fn errno_of_reason(reason: ErrorReason) -> Errno {
         R::NeighborNotFound | R::RouteNotFound => Errno::HOSTUNREACH,
         R::ModeNotOffered | R::ProtocolNotOffered => Errno::OPNOTSUPP,
         R::NoRoom => Errno::NOBUFS,
+        R::TooLong => Errno::MSGSIZE,
         R::NeighborInUse => Errno::BUSY,
     }
 }

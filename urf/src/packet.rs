@@ -61,6 +61,8 @@ pub enum Gone {
 pub enum Error {
     #[error("{}", .0.message())]
     Refused(Status),
+    #[error("{why}")]
+    TooLong { largest: usize, why: String },
     #[error("packetd's answer does not parse: {0}")]
     Malformed(Malformed),
     #[error(transparent)]
@@ -75,7 +77,10 @@ impl From<Malformed> for Error {
 
 impl From<Status> for Error {
     fn from(status: Status) -> Self {
-        Self::Refused(status)
+        match status::largest_packet(&status) {
+            Some(largest) => Self::TooLong { largest, why: status.message().to_owned() },
+            None => Self::Refused(status),
+        }
     }
 }
 
@@ -83,6 +88,7 @@ impl From<Error> for Gone {
     fn from(why: Error) -> Self {
         match why {
             Error::Refused(status) => Self::Refused(status.message().to_owned()),
+            Error::TooLong { why, .. } => Self::Refused(why),
             Error::Malformed(why) => Self::Unreadable(why),
             Error::Gone(gone) => gone,
         }
@@ -93,6 +99,7 @@ impl Error {
     pub fn reason(&self) -> Option<ErrorReason> {
         match self {
             Self::Refused(status) => status::reason(status),
+            Self::TooLong { .. } => Some(ErrorReason::TooLong),
             Self::Malformed(_) | Self::Gone(_) => None,
         }
     }
@@ -101,7 +108,7 @@ impl Error {
         match self {
             Self::Refused(status) => Fault::from(status) == Fault::Lost,
             Self::Gone(gone) => matches!(gone, Gone::OutOfReach(_)),
-            Self::Malformed(_) => false,
+            Self::Malformed(_) | Self::TooLong { .. } => false,
         }
     }
 }

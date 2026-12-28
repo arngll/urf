@@ -49,7 +49,7 @@ impl Service {
             let malformed = Malformed::new(&format!("{field}.mode"), "the port does not offer it");
             return Err(status::field(ErrorReason::ModeNotOffered, &malformed));
         }
-        fits((field, carried), port, mac.link(mode).largest_frame, length)?;
+        fits((field, carried), port, mac.link(mode).largest_frame as usize, length)?;
         Ok(Leaving { port: num, mac: Arc::clone(mac) })
     }
 
@@ -80,8 +80,10 @@ impl Service {
     fn arngll_leaving(&self, send: &arngll::wire::Send) -> Result<(Leaving, bytes::Bytes), Status> {
         let leaving = self.leaving(("arngll", &send.port), send.mode, ("payload", 0))?;
         let payload = framed(send, Protocol::new(leaving.mac.arngll().protocol))?;
-        let largest = leaving.mac.link(send.mode).largest_frame;
-        fits(("arngll", "payload"), &send.port, largest, payload.len())?;
+        let largest = leaving.mac.link(send.mode).largest_frame as usize;
+        let given = send.payload.len();
+        let most = largest.saturating_sub(payload.len() - given);
+        fits(("arngll", "payload"), &send.port, most, given)?;
         Ok((leaving, payload))
     }
 
@@ -127,7 +129,7 @@ impl Service {
                     "{length} bytes is more than the {most} of a frame toward {}",
                     send.destination
                 );
-                Err(Malformed::new("netrom.info", why).into())
+                Err(status::too_long(&Malformed::new("netrom.info", why), most))
             }
             Err(crate::router::NotSent::NoRoom) => {
                 Err(status::refused(ErrorReason::NoRoom, "the link to the first hop is full"))
@@ -165,12 +167,12 @@ impl Service {
 fn fits(
     (field, carried): (&str, &str),
     port: &port::Name,
-    most: u32,
+    most: usize,
     length: usize,
 ) -> Result<(), Status> {
-    if length > most as usize {
+    if length > most {
         let why = format!("{length} bytes is more than the {most} of a frame on {port}");
-        return Err(Malformed::new(&format!("{field}.{carried}"), why).into());
+        return Err(status::too_long(&Malformed::new(&format!("{field}.{carried}"), why), most));
     }
     Ok(())
 }

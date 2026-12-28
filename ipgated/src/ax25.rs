@@ -174,7 +174,7 @@ impl Side {
             mode: None,
         };
         self.handle.send(send).await.map_err(|why| match why.reason() {
-            Some(ErrorReason::Malformed) => Dropped::TooLong,
+            Some(ErrorReason::TooLong) => Dropped::TooLong,
             _ => Dropped::Unsent,
         })
     }

@@ -4383,11 +4383,13 @@ forwarding node keeps nothing by which to know a repeat.
 A datagram that a client sends is one frame and is never split.  It goes by
 the best route at the time, and the router refuses it if it is longer than
 the link to the first hop carries (`NotSent::TooLong`).  The client is told
-`MALFORMED`, with the field and the most that goes, as it is for any other
-unconnected packet that is too long.  Before the link is up, the port's N1
-decides, so a datagram may be refused that the link would segment once it
-is up.  Taking it would mean telling the client that it was sent when it may
-yet be dropped.
+`TOO_LONG`, with the field and, as data, the most that goes, as it is for
+any other unconnected packet that is too long.  The figure is the client's
+own part: on an ARNGLL network of several protocols it leaves out the
+protocol number that packetd puts before the packet.  Before the link is
+up, the port's N1 decides, so a datagram may be refused that the link would
+segment once it is up.  Taking it would mean telling the client that it was
+sent when it may yet be dropped.
 
 The link thread drops what it cannot cut, but it has no way to tell the
 writer, who may have told its own client already that the write was taken.

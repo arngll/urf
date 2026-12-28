@@ -616,7 +616,8 @@ mod datagrams {
         assert_eq!(refused.reason(), Some(ErrorReason::TooLong));
         assert!(!refused.is_out_of_reach());
         let Error::TooLong { largest, why } = refused else { panic!("{refused:?}") };
-        assert_eq!((largest, why.as_str()), (1, "netrom.info: 2 bytes is more than the 1 of a frame"));
+        assert_eq!(largest, 1);
+        assert_eq!(why, "netrom.info: 2 bytes is more than the 1 of a frame");
         recorder.refuses_longer_than(2);
         client.send_datagram(datagram("W1AW-5")).await.unwrap();
     }

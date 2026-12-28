@@ -839,16 +839,19 @@ impl Recorded {
         !to.is_some_and(|to| self.unroutable.contains(&to))
     }
 
-    fn fits(&self, asked: &v1::SendPktRequest) -> Result<(), Malformed> {
+    fn fits(&self, asked: &v1::SendPktRequest) -> Result<(), Status> {
         let (field, length) = match &asked.packet {
             Some(v1::send_pkt_request::Packet::Netrom(send)) => ("netrom.info", send.info.len()),
             Some(v1::send_pkt_request::Packet::Ax25(send)) => ("ax25.info", send.info.len()),
+            Some(v1::send_pkt_request::Packet::Arngll(send)) => {
+                ("arngll.payload", send.payload.len())
+            }
             _ => return Ok(()),
         };
         match self.longest {
             Some(longest) if length > longest => {
                 let why = format!("{length} bytes is more than the {longest} of a frame");
-                Err(Malformed::new(field, why))
+                Err(crate::packet::status::too_long(&Malformed::new(field, why), longest))
             }
             _ => Ok(()),
         }
