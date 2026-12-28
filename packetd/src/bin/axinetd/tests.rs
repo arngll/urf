@@ -462,10 +462,8 @@ async fn a_name_that_does_not_resolve_leaves_its_channel_with_no_peer_and_the_ot
     };
 
     let refused = on_lost().await;
-    assert_eq!(
-        (refused.accepted, refused.error.as_str()),
-        (false, "the peer's address is not known")
-    );
+    let error = "the peer's address is not known".to_owned();
+    assert_eq!(refused, modem::TransmitResponse { accepted: false, error, no_route: false });
     assert!(transmitted(&axinetd, &to_n7lem(b"a frame")).await.accepted);
     assert_eq!(received(&peer).await, with_trailer(&to_n7lem(b"a frame")));
 
@@ -729,12 +727,12 @@ channel "link" {{
     let unknown = [SABM, SABME, I, DISC, b"\x03\xf0hi"];
     for frame in unknown.map(|rest| frame("1RNHUB", "KZ2X-15", &[], rest)) {
         let answer = transmitted(&axinetd, &frame).await;
-        let reason = "no route names 1RNHUB and it has not been heard";
-        assert_eq!((answer.accepted, answer.error.as_str()), (false, reason));
+        let error = "no route names 1RNHUB and it has not been heard".to_owned();
+        assert_eq!(answer, modem::TransmitResponse { accepted: false, error, no_route: true });
     }
     let answer = transmitted(&axinetd, &frame("NODES", "KZ2X-15", &[], SABME)).await;
-    let reason = "no route names NODES and it has not been heard";
-    assert_eq!((answer.accepted, answer.error.as_str()), (false, reason));
+    let error = "no route names NODES and it has not been heard".to_owned();
+    assert_eq!(answer, modem::TransmitResponse { accepted: false, error, no_route: true });
 
     let qst = ui("QST", "KZ2X", &[]);
     assert!(transmitted(&axinetd, &qst).await.accepted);

@@ -24,6 +24,7 @@ fn a_call_that_never_connected_says_why_in_its_protocols_terms() {
     let rejected = Cause::Protocol(ax25::wire::NotConnected::FrameReject);
     assert_eq!(Ax25::failed(Closed::FrameReject), rejected);
     assert_eq!(Ax25::failed(Closed::AlreadyLinked), Cause::Local(Local::AlreadyLinked));
+    assert_eq!(Ax25::failed(Closed::NoRoute), Cause::Local(Local::NoRoute));
 
     let refused = Cause::Protocol(netrom::wire::NotConnected::Refused);
     assert_eq!(Netrom::failed(Closed::Busy), refused);

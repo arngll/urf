@@ -2566,6 +2566,7 @@ fn a_call_the_user_does_not_answer_is_cleared_busy_or_absent() {
     for (why, cause) in [
         (crate::session::Closed::Normal, Cause::NumberBusy),
         (crate::session::Closed::Timeout, Cause::ShipAbsent),
+        (crate::session::Closed::NoRoute, Cause::ShipAbsent),
     ] {
         let (mut rose, r, mgmt_rx) = user_port_switch();
         r.sends(&mut rose, &call_for_a_user(THERE, HERE));

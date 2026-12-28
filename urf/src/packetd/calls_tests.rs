@@ -33,6 +33,7 @@ fn how_a_circuit_ended_is_told_by_who_ended_it() {
         (Local::Aborted, Reason::Normal),
         (Local::Idle, Reason::Normal),
         (Local::PortDown, Reason::LinkFailure),
+        (Local::NoRoute, Reason::LinkFailure),
         (Local::Stopping, Reason::DaemonShutdown),
         (Local::OwnerGone, Reason::DaemonFailure),
     ];

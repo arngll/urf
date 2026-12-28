@@ -140,6 +140,7 @@ fn transmit_request_fields() {
         modulation: modem_api::Modulation::Afsk1200,
         framing: modem_api::Framing::Fx25,
         payload: bytes::Bytes::from_static(&[0xDE, 0xAD]),
+        link: None,
     };
     assert_eq!(req.modulation, modem_api::Modulation::Afsk1200);
     assert_eq!(req.framing, modem_api::Framing::Fx25);
@@ -478,6 +479,7 @@ fn a_frame_with_no_modem_to_send_it_is_a_warning_for_each_attempt_and_the_last_s
         modulation: modem_api::Modulation::Afsk1200,
         framing: modem_api::Framing::Fx25,
         payload: Bytes::from_static(b"for nobody"),
+        link: None,
     };
     let warnings = warnings_while(no_modem_for(Duration::from_secs(4), Some(request)));
     let transmit: Vec<_> =
@@ -563,10 +565,15 @@ impl Transmitting {
     }
 
     fn transmit(&self, payload: &'static [u8]) {
+        self.transmit_for(None, payload);
+    }
+
+    fn transmit_for(&self, link: Option<Sender<NoRoute>>, payload: &'static [u8]) {
         let request = TransmitRequest {
             modulation: modem_api::Modulation::Afsk1200,
             framing: modem_api::Framing::Fx25,
             payload: Bytes::from_static(payload),
+            link,
         };
         self.port.try_send(request).unwrap();
     }
@@ -613,7 +620,14 @@ impl Transmission {
     }
 
     fn answer(&self, accepted: bool, error: &str) {
-        let result = modem_api::TransmitResponse { accepted, error: error.to_owned() };
+        let error = error.to_owned();
+        let result = modem_api::TransmitResponse { accepted, error, no_route: false };
+        self.results.send(Ok(result)).unwrap();
+    }
+
+    fn answer_no_route(&self) {
+        let error = "no route names N7LEM and it has not been heard".to_owned();
+        let result = modem_api::TransmitResponse { accepted: false, error, no_route: true };
         self.results.send(Ok(result)).unwrap();
     }
 }
@@ -644,6 +658,30 @@ async fn a_frame_the_modem_refuses_does_not_end_the_stream() {
     let mut modem = transmitting.opened().await;
     assert_eq!(modem.frame().await, on_2m(b"refused"));
     modem.answer(false, "the frame is too long");
+    transmitting.transmit(b"next");
+    assert_eq!(modem.frame().await, on_2m(b"next"));
+}
+
+#[tokio::test]
+async fn the_link_whose_frame_has_no_route_is_told_so_and_no_other_link_is() {
+    let mut transmitting = Transmitting::start().await;
+    let links: [_; 3] = std::array::from_fn(|_| crossbeam_channel::bounded(1));
+    for (link, _) in &links {
+        transmitting.transmit_for(Some(link.clone()), b"a link's");
+    }
+    transmitting.transmit(b"no link's");
+    let mut modem = transmitting.opened().await;
+    for _ in 0..4 {
+        modem.frame().await;
+    }
+    assert!(transmitting.sending().await);
+    modem.answer(true, "");
+    modem.answer(false, "the frame is too long");
+    modem.answer_no_route();
+    modem.answer_no_route();
+    assert!(!transmitting.sending().await);
+    assert_eq!(links.map(|(_, told)| told.try_iter().count()), [0, 0, 1]);
+
     transmitting.transmit(b"next");
     assert_eq!(modem.frame().await, on_2m(b"next"));
 }

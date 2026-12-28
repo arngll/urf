@@ -239,9 +239,9 @@ fn mac_accessors() {
 #[test]
 fn mac_transmit_sends_on_channel() {
     let (mac, rx) = test_mac();
-    let leaving = Leaving { frame: Bytes::from_static(b"test-frame"), mode: None };
-    mac.transmit(leaving.clone());
-    assert_eq!(rx.try_recv(), Ok(leaving));
+    let leaving = Leaving { frame: Bytes::from_static(b"test-frame"), mode: None, link: None };
+    mac.transmit(leaving);
+    assert_eq!(rx.try_recv().expect("the frame").frame, b"test-frame"[..]);
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn mac_transmit_full_channel_does_not_panic() {
         }))
         .with_kill_timeout(None);
     // Should log a warning, not panic.
-    mac.transmit(Leaving { frame: Bytes::from_static(b"dropped"), mode: None });
+    mac.transmit(Leaving { frame: Bytes::from_static(b"dropped"), mode: None, link: None });
 }
 
 const fn mode(modulation: Modulation, framing: Framing) -> Mode {

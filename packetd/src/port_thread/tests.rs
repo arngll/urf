@@ -352,9 +352,9 @@ fn a_frame_is_given_to_the_modem_in_its_mode_and_on_a_wire_in_none() {
     let (port, mut ch) = test_port_channels();
     let il2p = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p };
     let frame = sabm("N7LEM", "VK3XX-1");
-    port.transmit_to_modem(Leaving { frame: frame.clone(), mode: Some(il2p) });
+    port.transmit_to_modem(Leaving { frame: frame.clone(), mode: Some(il2p), link: None });
     assert_eq!(sent(&mut ch._out_rx), (2, 3));
-    port.transmit_to_modem(Leaving { frame, mode: None });
+    port.transmit_to_modem(Leaving { frame, mode: None, link: None });
     assert_eq!(sent(&mut ch._out_rx), (0, 0));
 }
 

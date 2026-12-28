@@ -8,8 +8,9 @@ use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
 use super::super::state::{
     Disconnect, Disconnected, Effects, ErrorCode, Indication, LinkContext, NegotiatedParams,
-    RetriesRestart,
+    RetriesRestart, TimerId, Timers, Version,
 };
+use super::opening_tests::{calls, station};
 use super::{Event, Link};
 use crate::tests::fixtures::{local, remote, remote_to_local};
 
@@ -234,4 +235,58 @@ fn a_link_tells_once_of_each_poll_it_sends() {
     assert_eq!([link.take_polled(), link.take_polled()], [true, false]);
     let mut link = hears(link, &mut ctx, rnr(1, Final::Final));
     assert!(!link.take_polled());
+}
+
+fn finds_no_route(link: Link, ctx: &mut LinkContext) -> Effects {
+    let (link, effects) = link.handle(ctx, Event::NoRoute);
+    assert!(matches!(link, Link::Disconnected(_)), "{link}");
+    effects
+}
+
+#[test]
+fn a_call_with_no_route_is_given_up_at_the_first_frame_whatever_it_asked_with() {
+    for version in [Version::Auto, Version::V22, Version::V20] {
+        let mut ctx = station(version);
+        let (link, asked) = calls(&mut ctx);
+        assert_eq!(asked.len(), 1);
+        let given_up = Effects {
+            timers: Timers::stop(TimerId::T1),
+            indications: vec![Indication::Error { code: ErrorCode::G }],
+            ..Effects::EMPTY
+        };
+        assert_eq!(finds_no_route(link, &mut ctx), given_up, "{version:?}");
+    }
+}
+
+#[test]
+fn a_link_that_is_up_and_has_no_route_ends_as_it_does_at_n2() {
+    let given_up = |code| Effects {
+        transmit: vec![Frame::response_u(remote(), local(), Unnumbered::Dm, Final::NotFinal)],
+        indications: vec![Indication::Error { code }],
+        ..Effects::EMPTY
+    };
+    let mut ctx = counting(RetriesRestart::WhenRecovered);
+    let link = asked_with_one_out(&mut ctx);
+    assert_eq!(finds_no_route(link, &mut ctx), given_up(ErrorCode::I), "recovering");
+
+    let mut ctx = counting(RetriesRestart::WhenRecovered);
+    let sabm = remote_to_local::u_command(Unnumbered::Sabm, Poll::Poll);
+    let link = hears(Link::Disconnected(Disconnected), &mut ctx, sabm);
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert_eq!(finds_no_route(link, &mut ctx), given_up(ErrorCode::T), "with nothing out");
+}
+
+#[test]
+fn a_disc_with_no_route_is_not_sent_again() {
+    let mut ctx = counting(RetriesRestart::WhenRecovered);
+    let sabm = remote_to_local::u_command(Unnumbered::Sabm, Poll::Poll);
+    let link = hears(Link::Disconnected(Disconnected), &mut ctx, sabm);
+    let (link, _) = link.handle(&mut ctx, Event::DisconnectRequest);
+    assert!(matches!(link, Link::AwaitingRelease(_)), "{link}");
+    let given_up = Effects {
+        timers: Timers::stop(TimerId::T1),
+        indications: vec![Indication::Error { code: ErrorCode::H }],
+        ..Effects::EMPTY
+    };
+    assert_eq!(finds_no_route(link, &mut ctx), given_up);
 }

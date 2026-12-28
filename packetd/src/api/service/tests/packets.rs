@@ -176,7 +176,9 @@ async fn a_packet_goes_out_as_one_ui_frame_on_the_port_and_path_it_names() {
         0x62, 0x82, 0x84, 0x86, 0x40, 0x60, 0xAE, 0x92, 0x88, 0x8A, 0x64, 0x40, 0x63, 0x03, 0xF0,
     ];
     expected.extend_from_slice(b">on the air");
-    assert_eq!(station.on_the_air().await.frame, expected);
+    let leaving = station.on_the_air().await;
+    assert_eq!(leaving.frame, expected);
+    assert!(leaving.link.is_none(), "a UI frame is no link's");
     assert!(station.vhf.is_empty());
 }
 

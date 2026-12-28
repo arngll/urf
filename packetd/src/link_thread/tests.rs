@@ -4085,6 +4085,45 @@ fn a_call_tells_its_session_each_sabm_it_sends_and_then_what_was_established() {
     assert_eq!(heard(&mut session), [up()]);
 }
 
+fn has_no_route(leaving: &port::Leaving) {
+    leaving.link.as_ref().expect("a link's frame").send(port::NoRoute).unwrap();
+}
+
+#[test]
+fn a_call_whose_first_frame_has_no_route_ends_at_once_and_sends_nothing_more() {
+    for version in [Version::Auto, Version::V22Minus, Version::V20] {
+        let (mut lt, _frame_tx, port_rx, mut session) = calling(version, std::vec![]);
+        let first = port_rx.try_recv().expect("the call's first frame");
+        assert!(port_rx.is_empty());
+        let _ = heard(&mut session);
+
+        has_no_route(&first);
+        let woke = lt.poll().expect("the answer wakes the link");
+        assert!(!lt.step(woke, Instant::now()), "the link is finished");
+        assert_eq!(heard(&mut session), [Received::Closed(Closed::NoRoute)], "{version:?}");
+        assert!(port_rx.is_empty(), "{version:?}");
+        assert!(lt.timing.timers.is_empty(), "{version:?}");
+    }
+}
+
+#[test]
+fn a_link_that_is_up_and_whose_frame_has_no_route_ends_at_once_with_that_reason() {
+    let (mut lt, _frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    session.send(Pid::NoLayer3, Bytes::from_static(b"x")).unwrap();
+    lt.process_requests();
+    let i_frame = port_rx.try_recv().expect("the I frame");
+
+    has_no_route(&i_frame);
+    let woke = lt.poll().expect("the answer wakes the link");
+    assert!(!lt.step(woke, Instant::now()), "the link is finished");
+    let dm =
+        ControlField::U { kind: UnnumberedKind::Dm, poll_final: PollFinal::Final(Final::NotFinal) };
+    assert_eq!(controls(&port_rx), vec![dm], "the give-up's DM");
+    assert_eq!(heard(&mut session), [Received::Closed(Closed::NoRoute)]);
+    assert!(lt.timing.timers.is_empty());
+}
+
 fn asking_an_xid_on_its_link()
 -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
     let (mut lt, frame_tx, port_rx, mut session) = calling(Version::V22Minus, std::vec![]);

@@ -119,7 +119,7 @@ struct Three {
     _axinetds: [ChildGuard; 3],
 }
 
-fn vk2dot_with_a_route_to_kz2x_and_none_to_n7lem(timers: &str) -> Three {
+fn vk2dot_with_a_route_to_kz2x_and_none_to_n7lem() -> Three {
     let dir = log_dir();
     let bins = bins();
     let [near] = free_ports::<1>();
@@ -136,7 +136,7 @@ fn vk2dot_with_a_route_to_kz2x_and_none_to_n7lem(timers: &str) -> Three {
     let (near_axinetd, near_modem) =
         axinetd("near", &with_routes_to_kz2x_and_an_unnamed_station(&udp));
     let packetd = |name: &str, call: &str, modem: &Address| {
-        let station = Station::new(call, modem).port_with("inet", "inet", timers);
+        let station = Station::new(call, modem).port_with("inet", "inet", LONG_TIMERS);
         Packetd::start(&bins, &dir, name, &station)
     };
     let far = packetd("far", "N7LEM", &far_modem);
@@ -147,7 +147,7 @@ fn vk2dot_with_a_route_to_kz2x_and_none_to_n7lem(timers: &str) -> Three {
 
 #[test]
 fn a_call_to_a_station_no_route_names_and_not_heard_reaches_no_address_and_fails() {
-    let three = vk2dot_with_a_route_to_kz2x_and_none_to_n7lem("t1 \"2s\"\nn2 1");
+    let three = vk2dot_with_a_route_to_kz2x_and_none_to_n7lem();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut far_frames = runtime.block_on(watch(&three.far.sessions.url()));
     let mut other_frames = runtime.block_on(watch(&three.other.sessions.url()));
@@ -156,10 +156,10 @@ fn a_call_to_a_station_no_route_names_and_not_heard_reaches_no_address_and_fails
         let (from, dial) = ax25_dial("N7LEM", "VK2DOT", "inet");
         let client = client_at(&three.near.sessions.url()).await;
         let call = client.dial::<Ax25>(from, dial).await.unwrap();
-        let ended = tokio::time::timeout(Duration::from_secs(60), call.connected()).await;
+        let ended = tokio::time::timeout(Duration::from_secs(5), call.connected()).await;
         ended.expect("the call ends").err().map(|why| why.to_string())
     });
-    assert_eq!(failed.as_deref(), Some("timed out"));
+    assert_eq!(failed.as_deref(), Some("no route"));
     let log = three.dir.join("near.log");
     let reason = "no route names N7LEM and it has not been heard";
     assert!(log_says(&log, reason, Duration::from_secs(5)), "{}", tail(&log));
@@ -170,7 +170,7 @@ fn a_call_to_a_station_no_route_names_and_not_heard_reaches_no_address_and_fails
 
 #[test]
 fn a_station_no_route_names_is_called_at_the_address_it_was_heard_from() {
-    let three = vk2dot_with_a_route_to_kz2x_and_none_to_n7lem(LONG_TIMERS);
+    let three = vk2dot_with_a_route_to_kz2x_and_none_to_n7lem();
     let Three { dir, near, far, other, .. } = &three;
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut near_frames = runtime.block_on(watch(&near.sessions.url()));
