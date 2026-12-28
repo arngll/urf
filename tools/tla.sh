@@ -6,14 +6,15 @@
 #
 # With no --run it is fast.  With tools/tla.jq it compares each
 # results.json with its manifest.json and with the specifications and
-# configurations on disk.  It blocks when a configuration is missing from
-# the manifest or the disk, when it has no result, when it or its
-# specification was edited since its result, and when the result is not
-# what the manifest says it should be.  A configuration written to show
-# that a property or guard is needed is listed as
-# {"spec": S, "expect": "violates", "invariant": NAME} and blocks
-# unless TLC finds NAME violated; a temporal property is named when the
-# configuration checks only that one.  tools/tla-test.sh specifies it.
+# configurations on disk.  It blocks when a configuration is missing
+# from the manifest or the disk, when it has no result, when it or its
+# specification was edited since its result other than in its comments,
+# and when the result is not what the manifest says it should be.  A
+# configuration written to show that a property or guard is needed is
+# listed as {"spec": S, "expect": "violates", "invariant": NAME} and
+# blocks unless TLC finds NAME violated; a temporal property is named
+# when the configuration checks only that one.  tools/tla-test.sh
+# specifies it.
 #
 # `--run [CONFIG ...]` is slow: it runs TLC on the named
 # configurations, or on every one without a current result, one at a
@@ -77,19 +78,21 @@ specs=$(printf '%s\n' $models | jq -Rsc 'split("\n") | map(select(length > 0))')
 scratch=$(mktemp -d) || exit 1
 trap 'rm -rf "$scratch"' EXIT
 
+digest() {
+  jq -Rsr -L tools 'include "tla"; without_comments' "$1" | sha256sum | cut -d' ' -f1
+}
+
 # {config: {tla, cfg}}: the SHA-256 of every configuration in $1 and of
-# the specification its manifest names for it.
+# the specification its manifest names for it, each without its comments.
 disk() {
-  for path in "$1"/*.cfg; do
+  for path in "$1"/*.tla "$1"/*.cfg; do
     [ -e "$path" ] || continue
-    config=${path##*/}
-    spec=$(jq -r --arg c "$config" '.[$c].spec // empty' "$1/manifest.json")
-    tla=null
-    [ -n "$spec" ] && [ -f "$1/$spec.tla" ] &&
-      tla=\"$(sha256sum <"$1/$spec.tla" | cut -d' ' -f1)\"
-    printf '{"%s": {"tla": %s, "cfg": "%s"}}\n' \
-      "$config" "$tla" "$(sha256sum <"$path" | cut -d' ' -f1)"
-  done | jq -cs 'add // {}'
+    printf '{"%s": "%s"}\n' "${path##*/}" "$(digest "$path")"
+  done | jq -cs --slurpfile manifest "$1/manifest.json" '
+    (add // {}) as $digests
+    | $digests
+    | with_entries(select(.key | endswith(".cfg"))
+        | .value = {tla: $digests["\($manifest[0][.key].spec).tla"], cfg: .value})'
 }
 
 gate() {
@@ -201,8 +204,8 @@ for path; do
     status=2; continue
   fi
   [ -f "$results" ] || echo '{}' >"$results"
-  tla=$(sha256sum <"$formal/$spec.tla" | cut -d' ' -f1)
-  cfg=$(sha256sum <"$path" | cut -d' ' -f1)
+  tla=$(digest "$formal/$spec.tla")
+  cfg=$(digest "$path")
   properties=$(jq -Rsc -L tools 'include "tla"; properties' "$path")
   rm -rf "$scratch/states"
   start=$(date +%s)

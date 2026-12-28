@@ -19,6 +19,13 @@ def capture_line($pattern):
 
 def has_line($pattern): any(split("\n")[]; test("^" + $pattern + "$"));
 
+def without_comments:
+  [split("\n")[]
+   | gsub("(?<string>\"(\\\\.|[^\"\\\\])*\")|\\\\\\*.*$"; .string // "")
+   | sub("[ \t]+$"; "")
+   | select(. != "")]
+  | join("\n");
+
 # The names a TLC configuration lists under PROPERTY or PROPERTIES.
 def properties:
   ["CONSTANT", "CONSTANTS", "INIT", "NEXT", "SPECIFICATION", "INVARIANT", "INVARIANTS",
