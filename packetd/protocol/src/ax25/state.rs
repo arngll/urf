@@ -1792,9 +1792,7 @@ impl Connected {
             return WindowEffects::NONE;
         }
 
-        // Check N(S) against the receive window, whose room is
-        // measured from what the session has not taken.
-        if !self.windows.rx.in_window(ns) {
+        if ahead >= window_size {
             // Above window — peer skipped sequence numbers (Error P).
             // Sequencing error, not flow control.  Trigger reject
             // recovery (REJ per §4.3.2.4), not RxBusy.
@@ -1803,6 +1801,13 @@ impl Connected {
                 indications: vec![Indication::Error { code: ErrorCode::P }],
                 ..WindowEffects::NONE
             };
+        }
+
+        // Check N(S) against the receive window, whose room is
+        // measured from what the session has not taken.
+        if !self.windows.rx.in_window(ns) {
+            self.reject_dropped(ctx, ns);
+            return WindowEffects::NONE;
         }
 
         self.file(ctx, frame)

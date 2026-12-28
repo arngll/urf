@@ -5773,10 +5773,14 @@ After processing N(R) to acknowledge outgoing frames:
    until an XID settled selective reject on it: while it still holds frames
    past the smaller window, the band is reckoned from how far they
    reach.
-2b. **N(S) past the window** — a new frame for which there is no room,
-   since room is counted from what the session has read.  It is reported
-   as error P, is not kept, and draws REJ(V(R)) unless a REJ stands or a
-   frame asked for by SREJ is missing ("REJ and SREJ kept apart" below).
+2b. **N(S) past the window** — a new frame that is not kept, and that
+   draws REJ(V(R)) unless a REJ stands or a frame asked for by SREJ is
+   missing ("REJ and SREJ kept apart" below).  There are two such frames.
+   One k or more ahead of V(R) is past the peer's own window, which
+   starts at what we have acknowledged, and is reported as error P.  One
+   nearer than that is a frame the peer may send, for which there is no
+   room because room is counted from what the session has read.  That is
+   our session's lag and no error of the peer's, so nothing is reported.
 3. **Within window** — capture old `high`, call `insert(ns, data)`:
    - **N(S) = V(R):** the frame a REJ asked for, if one stands, so
      the reject exception clears (4.3.2.3, SDL C4.4c) and the next
