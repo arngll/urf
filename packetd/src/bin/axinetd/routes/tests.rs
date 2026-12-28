@@ -27,10 +27,6 @@ fn inet() -> Routes<&'static str> {
 
 type SentTo = Result<Vec<&'static str>, NotSent>;
 
-fn at(address: &'static str) -> SentTo {
-    Ok(vec![address])
-}
-
 fn nowhere(station: &str) -> SentTo {
     Err(NotSent::Unknown(station.parse().unwrap()))
 }
@@ -59,38 +55,38 @@ fn the_frames_of_these_tests_are_ax25() {
 #[test]
 fn a_route_named_with_an_address_is_for_that_address_and_a_callsign_for_every_other_ssid() {
     let mut routes = inet();
-    assert_eq!(to(&mut routes, "KW1U-7"), at(KW1U_7));
-    assert_eq!(to(&mut routes, "KW1U"), at(KW1U));
-    assert_eq!(to(&mut routes, "KW1U-3"), at(KW1U));
-    assert_eq!(to(&mut routes, "KW1U-15"), at(KW1U));
+    assert_eq!(to(&mut routes, "KW1U-7"), Ok(vec![KW1U_7]));
+    assert_eq!(to(&mut routes, "KW1U"), Ok(vec![KW1U]));
+    assert_eq!(to(&mut routes, "KW1U-3"), Ok(vec![KW1U]));
+    assert_eq!(to(&mut routes, "KW1U-15"), Ok(vec![KW1U]));
 }
 
 #[test]
 fn the_order_of_the_routes_does_not_matter() {
     let mut routes = routes(&[("kw1u-7", KW1U_7), ("kw1u", KW1U)]);
-    assert_eq!(to(&mut routes, "KW1U-7"), at(KW1U_7));
-    assert_eq!(to(&mut routes, "KW1U-3"), at(KW1U));
+    assert_eq!(to(&mut routes, "KW1U-7"), Ok(vec![KW1U_7]));
+    assert_eq!(to(&mut routes, "KW1U-3"), Ok(vec![KW1U]));
 }
 
 #[test]
 fn ssid_0_can_have_a_route_of_its_own() {
     let mut routes = routes(&[("kw1u", KW1U), ("kw1u-0", HB1BBS)]);
-    assert_eq!(to(&mut routes, "KW1U"), at(HB1BBS));
-    assert_eq!(to(&mut routes, "KW1U-1"), at(KW1U));
+    assert_eq!(to(&mut routes, "KW1U"), Ok(vec![HB1BBS]));
+    assert_eq!(to(&mut routes, "KW1U-1"), Ok(vec![KW1U]));
 }
 
 #[test]
 fn a_frame_goes_to_the_first_digipeater_that_has_not_repeated_it() {
     let mut routes = inet();
     let mut next = |via| routes.addresses_for(&ui("N7LEM", "KZ2X", via), Instant::now());
-    assert_eq!(next(&[("KW1U-7", false), ("HB1BBS", false)]), at(KW1U_7));
-    assert_eq!(next(&[("KW1U-7", true), ("HB1BBS", false)]), at(HB1BBS));
+    assert_eq!(next(&[("KW1U-7", false), ("HB1BBS", false)]), Ok(vec![KW1U_7]));
+    assert_eq!(next(&[("KW1U-7", true), ("HB1BBS", false)]), Ok(vec![HB1BBS]));
 }
 
 #[test]
 fn a_frame_that_every_digipeater_has_repeated_goes_to_its_destination() {
     let frame = ui("HB1BBS", "KZ2X", &[("KW1U-7", true), ("KW1U", true)]);
-    assert_eq!(inet().addresses_for(&frame, Instant::now()), at(HB1BBS));
+    assert_eq!(inet().addresses_for(&frame, Instant::now()), Ok(vec![HB1BBS]));
 }
 
 #[test]
@@ -164,7 +160,7 @@ fn a_sabme_for_a_name_on_the_broadcast_line_is_not_sent() {
 
 #[test]
 fn a_sabme_for_a_named_station_goes_to_its_route() {
-    assert_eq!(connected_mode("KW1U-7", SABME), at(KW1U_7));
+    assert_eq!(connected_mode("KW1U-7", SABME), Ok(vec![KW1U_7]));
 }
 
 #[test]
@@ -172,14 +168,14 @@ fn a_sabme_for_a_learned_station_goes_where_it_was_heard() {
     let mut routes = inet();
     routes.heard(&ui("KZ2X", "N7LEM", &[]), HB1BBS, Instant::now());
     let sabme = frame("N7LEM", "KZ2X-15", &[], SABME);
-    assert_eq!(routes.addresses_for(&sabme, Instant::now()), at(HB1BBS));
+    assert_eq!(routes.addresses_for(&sabme, Instant::now()), Ok(vec![HB1BBS]));
 }
 
 #[test]
 fn a_broadcast_through_a_digipeater_that_has_not_repeated_it_is_for_the_digipeater() {
     let mut routes = inet();
     let mut next = |via| routes.addresses_for(&ui("NODES", "KZ2X", via), Instant::now());
-    assert_eq!(next(&[("KW1U-7", false)]), at(KW1U_7));
+    assert_eq!(next(&[("KW1U-7", false)]), Ok(vec![KW1U_7]));
     assert_eq!(next(&[("N7LEM", false)]), nowhere("N7LEM"));
     assert_eq!(next(&[("N7LEM", true)]), Ok(EVERY.to_vec()));
 }
@@ -194,14 +190,14 @@ fn a_frame_that_is_not_sent_says_which_station_is_not_known() {
 fn an_address_that_several_routes_have_is_sent_one_copy() {
     let mut routes = routes(&[("kw1u", KW1U), ("hb1bbs", HB1BBS), ("n7lem", KW1U)]);
     assert_eq!(to(&mut routes, "NODES"), Ok(vec![KW1U, HB1BBS]));
-    assert_eq!(to(&mut routes, "N7LEM"), at(KW1U));
+    assert_eq!(to(&mut routes, "N7LEM"), Ok(vec![KW1U]));
 }
 
 #[test]
 fn a_source_is_learned_at_the_address_its_frame_came_from() {
     let mut routes = inet();
     routes.heard(&ui("KZ2X", "N7LEM-1", &[]), UNNAMED, Instant::now());
-    assert_eq!(to(&mut routes, "N7LEM-1"), at(UNNAMED));
+    assert_eq!(to(&mut routes, "N7LEM-1"), Ok(vec![UNNAMED]));
     assert_eq!(to(&mut routes, "N7LEM"), nowhere("N7LEM"), "another SSID has not been heard");
 }
 
@@ -210,8 +206,8 @@ fn a_digipeater_is_learned_when_it_has_repeated_the_frame_and_not_before() {
     let mut routes = inet();
     let via = [("VK2DOT", true), ("W1AW", false)];
     routes.heard(&ui("KZ2X", "N7LEM", &via), HB1BBS, Instant::now());
-    assert_eq!(to(&mut routes, "N7LEM"), at(HB1BBS));
-    assert_eq!(to(&mut routes, "VK2DOT"), at(HB1BBS));
+    assert_eq!(to(&mut routes, "N7LEM"), Ok(vec![HB1BBS]));
+    assert_eq!(to(&mut routes, "VK2DOT"), Ok(vec![HB1BBS]));
     assert_eq!(to(&mut routes, "W1AW"), nowhere("W1AW"));
     assert_eq!(to(&mut routes, "KZ2X"), nowhere("KZ2X"), "a destination has not been heard");
 }
@@ -221,7 +217,7 @@ fn a_learned_station_moves_when_it_is_heard_from_another_address() {
     let mut routes = inet();
     routes.heard(&ui("KZ2X", "N7LEM", &[]), UNNAMED, Instant::now());
     routes.heard(&ui("KZ2X", "N7LEM", &[]), HB1BBS, Instant::now());
-    assert_eq!(to(&mut routes, "N7LEM"), at(HB1BBS));
+    assert_eq!(to(&mut routes, "N7LEM"), Ok(vec![HB1BBS]));
 }
 
 #[test]
@@ -229,8 +225,8 @@ fn a_named_station_does_not_move() {
     let mut routes = inet();
     routes.heard(&ui("KZ2X", "KW1U-7", &[]), UNNAMED, Instant::now());
     routes.heard(&ui("KZ2X", "KW1U-3", &[]), UNNAMED, Instant::now());
-    assert_eq!(to(&mut routes, "KW1U-7"), at(KW1U_7));
-    assert_eq!(to(&mut routes, "KW1U-3"), at(KW1U));
+    assert_eq!(to(&mut routes, "KW1U-7"), Ok(vec![KW1U_7]));
+    assert_eq!(to(&mut routes, "KW1U-3"), Ok(vec![KW1U]));
 }
 
 #[test]
@@ -251,8 +247,8 @@ fn a_learned_station_is_known_for_an_hour() {
     let mut routes = inet();
     routes.heard(&ui("KZ2X", "N7LEM", &[("VK2DOT", true)]), HB1BBS, start);
     let last = start + 59 * MINUTE + 59 * SECOND;
-    assert_eq!(to_at(&mut routes, "N7LEM", last), at(HB1BBS));
-    assert_eq!(to_at(&mut routes, "VK2DOT", last), at(HB1BBS));
+    assert_eq!(to_at(&mut routes, "N7LEM", last), Ok(vec![HB1BBS]));
+    assert_eq!(to_at(&mut routes, "VK2DOT", last), Ok(vec![HB1BBS]));
     assert_eq!(to_at(&mut routes, "N7LEM", start + 60 * MINUTE), nowhere("N7LEM"));
     assert_eq!(to_at(&mut routes, "VK2DOT", start + 60 * MINUTE), nowhere("VK2DOT"));
 }
@@ -264,7 +260,7 @@ fn a_frame_from_a_learned_station_starts_its_hour_again() {
     routes.heard(&ui("KZ2X", "N7LEM", &[]), HB1BBS, start);
     routes.heard(&ui("KZ2X", "N7LEM", &[]), HB1BBS, start + 30 * MINUTE);
     let last = start + 89 * MINUTE + 59 * SECOND;
-    assert_eq!(to_at(&mut routes, "N7LEM", last), at(HB1BBS));
+    assert_eq!(to_at(&mut routes, "N7LEM", last), Ok(vec![HB1BBS]));
     assert_eq!(to_at(&mut routes, "N7LEM", start + 90 * MINUTE), nowhere("N7LEM"));
 }
 
@@ -275,7 +271,7 @@ fn a_learned_station_that_moves_has_an_hour_at_its_new_address() {
     routes.heard(&ui("KZ2X", "N7LEM", &[]), UNNAMED, start);
     routes.heard(&ui("KZ2X", "N7LEM", &[]), HB1BBS, start + 30 * MINUTE);
     let last = start + 89 * MINUTE + 59 * SECOND;
-    assert_eq!(to_at(&mut routes, "N7LEM", last), at(HB1BBS));
+    assert_eq!(to_at(&mut routes, "N7LEM", last), Ok(vec![HB1BBS]));
     assert_eq!(to_at(&mut routes, "N7LEM", start + 90 * MINUTE), nowhere("N7LEM"));
 }
 
@@ -285,8 +281,8 @@ fn a_named_station_is_known_after_any_time() {
     let mut routes = inet();
     routes.heard(&ui("KZ2X", "KW1U-7", &[]), UNNAMED, start);
     let years_later = start + 10 * 365 * 24 * 60 * MINUTE;
-    assert_eq!(to_at(&mut routes, "KW1U-7", years_later), at(KW1U_7));
-    assert_eq!(to_at(&mut routes, "KW1U-3", years_later), at(KW1U));
+    assert_eq!(to_at(&mut routes, "KW1U-7", years_later), Ok(vec![KW1U_7]));
+    assert_eq!(to_at(&mut routes, "KW1U-3", years_later), Ok(vec![KW1U]));
 }
 
 fn numbered(n: u32) -> String {
@@ -302,14 +298,18 @@ fn the_1025th_learned_station_takes_the_place_of_the_one_heard_longest_ago() {
     }
     let full = start + 1024 * SECOND;
     for n in 1..=1024 {
-        assert_eq!(to_at(&mut routes, &numbered(n), full), at(HB1BBS), "station {n} of 1024");
+        assert_eq!(to_at(&mut routes, &numbered(n), full), Ok(vec![HB1BBS]), "station {n} of 1024");
     }
 
     let one_more = start + 1025 * SECOND;
     routes.heard(&ui("KZ2X", &numbered(1025), &[]), HB1BBS, one_more);
     assert_eq!(to_at(&mut routes, &numbered(1), one_more), nowhere(&numbered(1)));
     for n in 2..=1025 {
-        assert_eq!(to_at(&mut routes, &numbered(n), one_more), at(HB1BBS), "station {n} of 1025");
+        assert_eq!(
+            to_at(&mut routes, &numbered(n), one_more),
+            Ok(vec![HB1BBS]),
+            "station {n} of 1025"
+        );
     }
 }
 
@@ -416,7 +416,7 @@ mod properties {
             };
             let start = Instant::now();
             let now = start + end_of(&heard) + silence;
-            prop_assert_eq!(to_at(&mut after(&heard, start), &dst, now), at(expected));
+            prop_assert_eq!(to_at(&mut after(&heard, start), &dst, now), Ok(vec![expected]));
         }
 
         #[test]
@@ -430,7 +430,7 @@ mod properties {
             };
             let asked = end_of(&heard) + silence;
             let expected = match heard.iter().rev().find(handled) {
-                Some(last) if asked - last.at < Duration::from_secs(3600) => at(last.from),
+                Some(last) if asked - last.at < Duration::from_secs(3600) => Ok(vec![last.from]),
                 Some(_) | None => nowhere(&dst),
             };
             let start = Instant::now();
