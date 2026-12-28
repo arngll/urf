@@ -3382,7 +3382,9 @@ fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases
         netrom: Some(crate::config::PortNetrom::default()),
         arngll: crate::config::PortArngll::default(),
     };
-    let mac = Arc::new(port::Mac::from_config(&config, BTreeMap::new(), port_tx).unwrap());
+    let modem_up = tokio::sync::watch::channel(true).1;
+    let mac =
+        Arc::new(port::Mac::from_config(&config, BTreeMap::new(), modem_up, port_tx).unwrap());
     let (handle, _mgmt_rx) = Handle::with_max_links(Arc::new(BTreeMap::from([(VHF, mac)])), 4);
     handle.start_ports();
     let raw = Frame::command_u(

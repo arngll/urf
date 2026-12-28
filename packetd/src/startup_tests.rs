@@ -45,6 +45,7 @@ fn started_with(rose: &str, digipeat: config::Digipeat) -> Started {
             tx: tokio::sync::mpsc::channel(1).0,
             channel_rx: crossbeam_channel::never(),
             modes_rx: crossbeam_channel::never(),
+            modem_up: tokio::sync::watch::channel(true).1,
         },
     };
     let tap = || crossbeam_channel::bounded(1).0;

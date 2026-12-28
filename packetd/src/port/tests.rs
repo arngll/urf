@@ -57,6 +57,7 @@ impl Mac {
                 modulation: urf::packet::link::Modulation::Afsk1200,
                 framing: urf::packet::link::Framing::Hdlc,
             }),
+            modem_up: watch::channel(true).1,
             modem_lists: crate::sync::RwLock::new(Vec::new()),
             announced: crate::sync::Mutex::default(),
             neighbors: crate::sync::RwLock::new(BTreeMap::new()),
@@ -106,7 +107,7 @@ impl Mac {
         peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
         tx: crossbeam_channel::Sender<crate::port::Leaving>,
     ) -> std::io::Result<Self> {
-        let mac = Self::from_config(config, peer_versions, tx)?;
+        let mac = Self::from_config(config, peer_versions, watch::channel(true).1, tx)?;
         mac.answer(Answers {
             address: Some(id),
             netrom: Some(id),
@@ -114,6 +115,11 @@ impl Mac {
             ..Answers::default()
         });
         Ok(mac)
+    }
+
+    pub(crate) fn with_modem(mut self, up: watch::Receiver<bool>) -> Self {
+        self.modem_up = up;
+        self
     }
 
     pub(crate) fn with_frame_lifetime(mut self, lifetime: Duration) -> Self {

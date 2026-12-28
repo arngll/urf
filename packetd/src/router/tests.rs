@@ -1326,7 +1326,7 @@ fn an_inp3_neighbor_that_takes_and_answers_nothing_is_given_up_without_stopping_
 }
 
 #[test]
-fn a_router_places_its_neighbors_links_and_times_its_first_nodes_once_the_ports_are_started() {
+fn a_router_places_its_neighbors_links_once_the_ports_are_started() {
     let mut c = node_with_route_over(switch::Handle::waiting, "VK3XX", route_to("VK2DOT"));
     let start = c.router.now;
     c.router.begin();
@@ -1337,13 +1337,144 @@ fn a_router_places_its_neighbors_links_and_times_its_first_nodes_once_the_ports_
     let started = start + Duration::from_secs(3600);
     assert!(c.router.step(Picked::Nothing, started));
     assert_eq!(calls_placed(&c), vec![], "no link however long the ports wait");
-    assert_eq!(c.router.timers.deadline(Timer::Broadcast), None, "and no broadcast");
 
     c.router.switch.start_ports();
     assert!(c.router.step(Picked::Command(Command::PortsStarted), started));
     let two = std::num::NonZeroU8::new(2);
     assert_eq!(calls_placed(&c), vec![two, two], "a link to each neighbor");
-    assert_eq!(c.router.timers.deadline(Timer::Broadcast), Some(started + FIRST_BROADCAST));
+}
+
+struct Modem {
+    up: tokio::sync::watch::Sender<bool>,
+    frames: crossbeam_channel::Receiver<crate::port::Leaving>,
+}
+
+impl Modem {
+    fn down(name: &str) -> (Self, std::sync::Arc<port::Mac>) {
+        let (up, modem_up) = tokio::sync::watch::channel(false);
+        let (tx, frames) = crossbeam_channel::unbounded();
+        let mac = port::Mac::for_tests(name, id("KZ2X-10"), tx).with_modem(modem_up);
+        (Self { up, frames }, std::sync::Arc::new(mac))
+    }
+
+    fn nodes_sent(&self) -> Vec<Nodes> {
+        let frames =
+            self.frames.try_iter().map(|bytes| urf::ax25::codec::Frame::parse(&bytes).unwrap());
+        frames
+            .inspect(|frame| assert_eq!(*frame.dst_id(), id("NODES")))
+            .map(|frame| Nodes::parse(frame.info()).unwrap())
+            .collect()
+    }
+}
+
+struct Announcing {
+    router: Router,
+    start: Instant,
+    vhf: Modem,
+    uhf: Modem,
+}
+
+impl Announcing {
+    fn over(over: OverPorts) -> Self {
+        let (vhf, vhf_mac) = Modem::down("vhf");
+        let (uhf, uhf_mac) = Modem::down("uhf");
+        let macs = BTreeMap::from([(port::num(1), vhf_mac), (port::num(2), uhf_mac)]);
+        let (switch, _mgmt_rx) = over(std::sync::Arc::new(macs), id("KZ2X-10"));
+        let (_commands, commands_rx) = crossbeam_channel::unbounded();
+        let setup = Setup {
+            switch,
+            node: id("KZ2X-10"),
+            alias: Alias::new("KZNODE").unwrap(),
+            addresses: BTreeSet::from([id("KZ2X-7")]),
+            config: test_config(),
+            routes: vec![],
+            ports: [1, 2].map(|n| (port::num(n), PortNetrom::default())).into(),
+            tap: crossbeam_channel::never(),
+        };
+        let start = Instant::now();
+        let mut router = Router::new(setup, commands_rx, start);
+        router.table.advertise(id("KZ2X-7"), Alias::new("KZBBS").unwrap(), quality(200));
+        Self { router, start, vhf, uhf }
+    }
+
+    fn answered(over: OverPorts) -> (Self, crate::listener::Arrivals) {
+        let node = Self::over(over);
+        let calls = listening_at(&node.router, "KZ2X-10");
+        (node, calls)
+    }
+
+    fn sent_at(&mut self, seconds: u64) -> [Vec<Nodes>; 2] {
+        let now = self.start + Duration::from_secs(seconds);
+        assert!(self.router.step(Picked::Nothing, now));
+        [self.vhf.nodes_sent(), self.uhf.nodes_sent()]
+    }
+}
+
+fn nodes_of_kz2x() -> Vec<Nodes> {
+    let bbs = urf::netrom::codec::nodes::NodesEntry {
+        destination: id("KZ2X-7"),
+        alias: Alias::new("KZBBS").unwrap(),
+        best_neighbor: id("KZ2X-10"),
+        quality: Some(quality(200)),
+    };
+    vec![Nodes { alias: Alias::new("KZNODE").unwrap(), entries: vec![bbs] }]
+}
+
+#[test]
+fn nodes_first_goes_out_on_each_port_when_its_modem_is_there_and_once() {
+    let (mut node, _calls) = Announcing::answered(switch::Handle::new);
+    assert_eq!(node.sent_at(0), [vec![], vec![]]);
+    assert_eq!(node.sent_at(59), [vec![], vec![]], "no modem yet");
+
+    node.vhf.up.send(true).unwrap();
+    assert_eq!(node.sent_at(60), [nodes_of_kz2x(), vec![]]);
+    assert_eq!(node.sent_at(61), [vec![], vec![]]);
+
+    node.uhf.up.send(true).unwrap();
+    assert_eq!(node.sent_at(90), [vec![], nodes_of_kz2x()]);
+    assert_eq!(node.sent_at(91), [vec![], vec![]]);
+}
+
+#[test]
+fn nodes_goes_out_again_on_a_port_whose_modem_went_away_and_came_back() {
+    let (mut node, _calls) = Announcing::answered(switch::Handle::new);
+    node.vhf.up.send(true).unwrap();
+    node.uhf.up.send(true).unwrap();
+    assert_eq!(node.sent_at(0), [nodes_of_kz2x(), nodes_of_kz2x()]);
+
+    node.vhf.up.send(false).unwrap();
+    assert_eq!(node.sent_at(10), [vec![], vec![]]);
+    node.vhf.up.send(true).unwrap();
+    assert_eq!(node.sent_at(20), [nodes_of_kz2x(), vec![]]);
+}
+
+#[test]
+fn nodes_goes_out_every_interval_on_the_ports_whose_modems_are_there() {
+    let (mut node, _calls) = Announcing::answered(switch::Handle::new);
+    node.vhf.up.send(true).unwrap();
+    assert_eq!(node.sent_at(1), [nodes_of_kz2x(), vec![]]);
+    assert_eq!(node.sent_at(299), [vec![], vec![]]);
+    assert_eq!(node.sent_at(300), [nodes_of_kz2x(), vec![]]);
+    assert_eq!(node.sent_at(599), [vec![], vec![]]);
+    assert_eq!(node.sent_at(600), [nodes_of_kz2x(), vec![]]);
+}
+
+#[test]
+fn nodes_first_goes_out_once_the_ports_are_started_when_the_modem_was_there_before() {
+    let (mut node, _calls) = Announcing::answered(switch::Handle::waiting);
+    node.vhf.up.send(true).unwrap();
+    assert_eq!(node.sent_at(0), [vec![], vec![]]);
+    node.router.switch.start_ports();
+    assert_eq!(node.sent_at(1), [nodes_of_kz2x(), vec![]]);
+}
+
+#[test]
+fn nodes_first_goes_out_once_something_answers_at_the_node_when_the_modem_was_there_before() {
+    let mut node = Announcing::over(switch::Handle::new);
+    node.vhf.up.send(true).unwrap();
+    assert_eq!(node.sent_at(0), [vec![], vec![]]);
+    let _calls = listening_at(&node.router, "KZ2X-10");
+    assert_eq!(node.sent_at(1), [nodes_of_kz2x(), vec![]]);
 }
 
 fn switch_with_no_room(node: station::Id) -> switch::Handle {

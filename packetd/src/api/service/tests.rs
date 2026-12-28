@@ -1876,6 +1876,20 @@ async fn the_alias_the_identity_gives_the_node_is_advertised_for_no_endpoint() {
 }
 
 #[tokio::test]
+async fn a_renamed_node_broadcasts_every_alias_again_without_waiting_for_the_interval() {
+    let station = station_broadcasting(Some(Duration::from_secs(3600)), true);
+    let client = station.registered().await;
+    let mut unnamed = further(&["KZ2X-7"]);
+    unnamed.netrom.as_mut().unwrap().alias = None;
+    station.configure(&client, unnamed, None).await.unwrap();
+    let _node = station.answers_netrom(&client, "NJ7P", &[]).await;
+    let _chat = station.answers_netrom(&client, "KZ2X-7", &["CHAT"]).await;
+    station.configure(&client, further(&["KZ2X-7"]), None).await.unwrap();
+    let chat = [(id("KZ2X-7"), "CHAT".to_owned())];
+    assert_eq!(station.broadcast_as("OZARK", "CHAT").await, chat);
+}
+
+#[tokio::test]
 async fn every_alias_of_an_address_is_broadcast_while_an_endpoint_naming_it_is_listened_on() {
     let station = station_broadcasting(Some(Duration::from_millis(20)), true);
     let client = station.registered().await;

@@ -51,6 +51,7 @@ impl Running {
                 tx: out_tx,
                 channel_rx: crossbeam_channel::bounded(1).1,
                 modes_rx: crossbeam_channel::never(),
+                modem_up: tokio::sync::watch::channel(true).1,
             },
             Arc::clone(&shutdown),
             SwitchPort { switch: switch.clone(), port_rx },
@@ -204,6 +205,7 @@ fn port_handle(
         tx,
         channel_rx: crossbeam_channel::bounded(1).1,
         modes_rx: crossbeam_channel::never(),
+        modem_up: tokio::sync::watch::channel(true).1,
     }
 }
 
@@ -294,7 +296,13 @@ fn a_port_says_its_channel_is_busy_as_its_modem_last_said() {
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
     let (channel_tx, channel_rx) = crossbeam_channel::bounded(1);
     let modes_rx = crossbeam_channel::never();
-    let handle = PortHandle { rx: in_rx, tx: out_tx, channel_rx, modes_rx };
+    let handle = PortHandle {
+        rx: in_rx,
+        tx: out_tx,
+        channel_rx,
+        modes_rx,
+        modem_up: tokio::sync::watch::channel(true).1,
+    };
     let (mut port, _switch, _mgmt_rx) = port_on_switch(&PortConfig::for_tests("vhf"), handle);
     port.shutdown.store(true, Ordering::Relaxed);
     let mut busy = Vec::new();
@@ -312,7 +320,13 @@ fn a_port_wakes_its_links_when_its_channel_becomes_clear_and_not_before() {
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
     let (channel_tx, channel_rx) = crossbeam_channel::bounded(1);
     let modes_rx = crossbeam_channel::never();
-    let handle = PortHandle { rx: in_rx, tx: out_tx, channel_rx, modes_rx };
+    let handle = PortHandle {
+        rx: in_rx,
+        tx: out_tx,
+        channel_rx,
+        modes_rx,
+        modem_up: tokio::sync::watch::channel(true).1,
+    };
     let (mut port, switch, _mgmt_rx) = port_on_switch(&PortConfig::for_tests("vhf"), handle);
     port.shutdown.store(true, Ordering::Relaxed);
     let (entry, inbox) = switch::LinkEntry::new();
@@ -349,8 +363,13 @@ fn a_port_offers_the_modes_its_modem_last_listed() {
     let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
     let (modes_tx, modes_rx) = crossbeam_channel::bounded(1);
-    let handle =
-        PortHandle { rx: in_rx, tx: out_tx, channel_rx: crossbeam_channel::never(), modes_rx };
+    let handle = PortHandle {
+        rx: in_rx,
+        tx: out_tx,
+        channel_rx: crossbeam_channel::never(),
+        modes_rx,
+        modem_up: tokio::sync::watch::channel(true).1,
+    };
     let (mut port, _switch, _mgmt_rx) = port_on_switch(&PortConfig::for_tests("vhf"), handle);
     port.shutdown.store(true, Ordering::Relaxed);
     let il2p = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };
@@ -365,7 +384,13 @@ fn an_mtu_announced_an_hour_ago_lapses_though_nothing_more_is_heard() {
     let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
     let (channel_rx, modes_rx) = (crossbeam_channel::never(), crossbeam_channel::never());
-    let handle = PortHandle { rx: in_rx, tx: out_tx, channel_rx, modes_rx };
+    let handle = PortHandle {
+        rx: in_rx,
+        tx: out_tx,
+        channel_rx,
+        modes_rx,
+        modem_up: tokio::sync::watch::channel(true).1,
+    };
     let (mut port, _switch, _mgmt_rx) = port_on_switch(&PortConfig::for_tests("vhf"), handle);
     let says = Beacon { protocol: 1, params: vec![Param::PhyMtu(200)], nonce: None }.encode();
     let to_all = urf::arngll::HamAddr::BROADCAST;

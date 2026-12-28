@@ -362,6 +362,25 @@ async fn each_time_a_modem_connects_it_is_asked_what_its_channels_can_do() {
     assert_eq!(told().await, ["AFSK1200 FX25"]);
 }
 
+#[tokio::test]
+async fn a_ports_modem_is_up_while_the_modem_serves_it_frames() {
+    let (list, listing) = tokio::sync::watch::channel(vec![]);
+    let (_carrier, reports) = tokio::sync::watch::channel(Some(Ok(false)));
+    let (transmissions, _) = tokio::sync::mpsc::unbounded_channel();
+    let modem = Listing { channels: listing, carrier: reports, transmissions };
+    let mut handle = connected_to(modem).await;
+    let vhf = handle.ports.get_mut(&crate::port::name("vhf")).unwrap();
+    assert!(!*vhf.modem_up.borrow(), "it has not been reached yet");
+    let mut changed_to = async |up: bool| {
+        let changed = vhf.modem_up.wait_for(|now| *now == up);
+        tokio::time::timeout(PATIENCE, changed).await.expect("the port is told").unwrap();
+    };
+    changed_to(true).await;
+    list.send(vec![]).unwrap();
+    changed_to(false).await;
+    changed_to(true).await;
+}
+
 async fn hears_carrier(port: &PortHandle, detected: bool) {
     let heard = tokio::time::timeout(Duration::from_secs(10), async {
         while port.channel_rx.try_recv() != Ok(Report::Carrier(detected)) {
