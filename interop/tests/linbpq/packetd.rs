@@ -611,7 +611,7 @@ fn linbpq_asks_with_srej_for_the_frame_it_missed_and_packetd_sends_that_one_alon
         .filter(|f| !matches!(f.control, urf_protocol::ax25::ControlField::U { .. }))
         .map(|f| format!("{} {}", f.src, f.control))
         .collect();
-    let (recovery, after) = numbered.split_at(numbered.len().min(7));
+    let (recovery, after) = numbered.split_at(numbered.len().min(6));
     assert_eq!(
         recovery,
         [
@@ -619,7 +619,6 @@ fn linbpq_asks_with_srej_for_the_frame_it_missed_and_packetd_sends_that_one_alon
             "N7LEM I s1 r0",
             "N7LEM I s2 r0",
             "N7LEM I s3 r0",
-            "N7LEM I s4 r0",
             "G8BPQ-1 SREJ r1",
             "N7LEM I s1 r0",
         ],
@@ -628,7 +627,7 @@ fn linbpq_asks_with_srej_for_the_frame_it_missed_and_packetd_sends_that_one_alon
     );
     let sent_after: std::vec::Vec<&String> =
         after.iter().filter(|frame| frame.starts_with("N7LEM I ")).collect();
-    assert!(sent_after.is_empty(), "{after:?}\n{}", pair.logs());
+    assert_eq!(sent_after, ["N7LEM I s4 r0"], "{after:?}\n{}", pair.logs());
     let last = after.last().map(|frame| frame.trim_end_matches(" f"));
     assert_eq!(last, Some("G8BPQ-1 RR r5"), "{after:?}\n{}", pair.logs());
     assert!(stderr.ends_with("giving up after 15s\n"), "{stderr}\n{}", pair.logs());
