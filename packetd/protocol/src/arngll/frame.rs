@@ -271,6 +271,15 @@ impl Security {
         Self { encrypted: false, key, counter, mic: Mic::unsealed(mic_len) }
     }
 
+    #[must_use]
+    pub fn encrypting(self, encrypted: bool) -> Self {
+        Self { encrypted, ..self }
+    }
+
+    pub fn encrypted(&self) -> bool {
+        self.encrypted
+    }
+
     /// The key it is sealed with.
     pub fn key(&self) -> KeyId {
         self.key

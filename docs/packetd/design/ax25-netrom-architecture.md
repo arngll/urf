@@ -7003,7 +7003,7 @@ The source recognizes the relayed frame by its source, destination, relay,
 direction and payload.  The addresses alone would not be enough: with two
 packets to one destination on their way through one relay, an Ack of either
 would end the tries of both.  The payload can be compared without a key because
-packetd only authenticates frames and does not encrypt them.  Two packets with
+packetd authenticates its frames and does not encrypt them.  Two packets with
 the same payload are still taken for each other, and the second may then be
 reported as acknowledged when only the first arrived.  If a relay were to
 encrypt what it sends on, the source would not recognize it, and would try until
@@ -7034,6 +7034,11 @@ frame of its own, which the relay cannot tell from a new one.  A frame that
 comes to a relay that has finished is sent on as a new one, and the packet may
 then arrive twice.
 
+The relay sends a frame on as it came.  It sets the direction bit, and if the
+frame came secured, it seals it for the next station
+([arngll-security](arngll-security.md), "Relaying").  It adds nothing else,
+because what it added would be taken for the source's.
+
 The specification does not limit the types of frame that a relay sends on, and
 packetd's relay sends on beacons and MAC commands too.  It awaits an Ack only
 for a data frame, since a MAC command has a response of its own and "usually
@@ -7049,7 +7054,7 @@ once.  A relay may also be the station that a frame is for, or have a client at
 that address.  It then sends the frame on once, so that the source can learn its
 checksum, and takes the frame as it sent it, with the Ack that any other
 destination would send.  If the port has no key to send the frame on with, the
-relay's own clients do not get it either.
+relay does not take it either.
 
 A direct frame, a relay's frame and a frame toward a relay are awaited by one
 mechanism.  An `arngll::relay::Awaiting` holds the station whose Ack is awaited
@@ -7097,15 +7102,16 @@ client, to expect a packet that comes twice or not at all.
 opens: the keys are given by the peer they are shared with or by
 index, with `mic` octets of MIC and the port's own frame counter
 reserved ahead in `counter-file`, which the operator begins with `0` for
-new keys and without which the port does not start; `send-index` names the index key a
-frame to a station with no pair key is sealed with, and without it
-such a frame is not sent.  `security::Port` on the `Mac` holds them,
-and every frame the port sends goes through `Mac::send_arngll` and
-every one heard through `Mac::hear_arngll`, so that a send, a relayed
-frame and a beacon are all sealed alike and leave in the order they were
-sealed in.  A
-port with no `security` block drops secured frames, having no key to
-check them with.  The design is
+new keys and without which the port does not start; `send-index` names the
+index key a frame to a station with no pair key is sealed with, and
+without it such a frame is not sent.  `security::Port` on the `Mac` holds
+them.  A frame that this station makes comes from `Mac::arngll_from_us`,
+and one that it relays from `Mac::arngll_sent_on`.  Each gives a
+`security::Outgoing`, which says whether and with which key the frame is
+to be sealed.  `Outgoing::send` does that, so that frames leave in the
+order they were sealed in.  Every frame heard goes through
+`Mac::hear_arngll`.  A port with no `security` block drops secured frames,
+having no key to check them with.  The design is
 [arngll-security](arngll-security.md).
 
 **The ARNGLL models.**  Three TLA+ modules specify what ARNGLL adds to the
@@ -7162,16 +7168,19 @@ the key and whose counter is lower.
 **Networks.**  An ARNGLL port is on one network, whose number is the
 `netid` of its `arngll` block, or 0.  The specification has no way for
 stations on different networks to talk at this layer, so the port puts its
-number in every frame that it sends and hears only frames of its network: one
-of another is not delivered, relayed or acknowledged.  A frame without a
+number in every frame that this station makes and hears only frames of its
+network: one of another is not delivered, relayed or acknowledged.  A frame
+that it relays keeps the number that it came with, or none.  A frame without a
 number is on network 0, which the specification says of data and of anything
 secured, and which packetd takes to hold for the rest.  Network 0 is left out
 of data, as the specification allows, and written in beacons and MAC
 commands, because the answer to a beacon request must name its network.
 There are two exceptions.  An unsecured beacon request to all nodes that
-names no network asks for a beacon from every network, and is answered.  An
+names no network asks for a beacon from every network, and is answered.  It
+still asks every network after a relay has sent it on, which it would not if
+the relay put its own number in it.  An
 Ack has no room for a number, and is told apart by the checksum it carries.
-`Mac::send_arngll` and `Mac::hear_arngll` do both, so nothing above them
+`Mac::arngll_from_us` and `Mac::hear_arngll` do both, so nothing above them
 handles the number.
 
 **Beacons** (`beacon`).  A port beacons when its `arngll` block says

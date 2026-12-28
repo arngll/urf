@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use urf::packet::link::Mode;
 
 use crate::acks::{Awaited, Timer};
-use crate::security::NotSent;
+use crate::security::{NotSent, Outgoing};
 use crate::{port, switch};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,10 +50,10 @@ pub(crate) async fn send(
     switch: &switch::Handle,
     timer: &dyn Timer,
     (port, mac): (port::Num, &port::Mac),
-    info: &FrameInfo,
-    payload: &[u8],
+    frame: &Outgoing<'_>,
     mode: Option<Mode>,
 ) -> Result<Sent, NotSent> {
+    let info = frame.info();
     let asks = acknowledger(info).is_some();
     let held = asks.then(|| switch.acks().hold()).flatten();
     if asks && held.is_none() {
@@ -63,10 +63,10 @@ pub(crate) async fn send(
     let toward_relay = matches!(info.relay(), Some((_, Direction::Inbound)));
     let mut transmit = Transmit::first(if toward_relay { policy.through_relay() } else { policy });
     loop {
-        let waiting = mac.send_arngll(info, payload, |frame| {
-            let awaiting = held.as_ref().and_then(|_| Awaiting::of(info, payload, &frame));
+        let waiting = frame.send(|raw| {
+            let awaiting = held.as_ref().and_then(|_| Awaiting::of(info, frame.payload(), &raw));
             let waiting = awaiting.map(|awaiting| Waiting::new(switch.acks(), port, awaiting));
-            switch.transmit_on_port(port, frame, mode);
+            switch.transmit_on_port(port, raw, mode);
             waiting
         })?;
         let awaiting = transmit.sent();
@@ -118,7 +118,11 @@ async fn send_on(switch: &switch::Handle, timer: &dyn Timer, onward: &Relaying) 
         return;
     };
     let to = frame.dst().to_callsign();
-    match send(switch, timer, (*port, mac), frame, payload, None).await {
+    let sent = match mac.arngll_sent_on(frame, payload) {
+        Ok(onward) => send(switch, timer, (*port, mac), &onward, None).await,
+        Err(refused) => Err(refused),
+    };
+    match sent {
         Ok(Sent { acknowledgment: Some(ack), .. }) => {
             switch.transmit_on_port(*port, ack.frame().to_vec(&[]).into(), None);
         }

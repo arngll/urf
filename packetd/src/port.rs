@@ -20,6 +20,7 @@ use urf_protocol::ax25::Modulus;
 
 use crate::config::{Digipeat, PortArngll, PortConfig};
 use crate::heard;
+use crate::security::{NotSent, Outgoing};
 
 pub(crate) use urf::port::{LOCAL, LOCAL_NAME, Name, Num};
 
@@ -199,18 +200,26 @@ impl Mac {
         self.dama_slave
     }
 
-    /// Gives `send` an ARNGLL frame of this port's: `payload` in the
-    /// frame `info` says, sealed when the port is secured.
-    pub(crate) fn send_arngll<R>(
-        &self,
+    pub(crate) fn arngll_from_us<'a>(
+        &'a self,
         info: &protocol::arngll::FrameInfo,
-        payload: &[u8],
-        send: impl FnOnce(Bytes) -> R,
-    ) -> Result<R, crate::security::NotSent> {
+        payload: &'a [u8],
+    ) -> Result<Outgoing<'a>, NotSent> {
         let info = info.clone().on_network(self.arngll.netid);
         match &self.security {
-            Some(security) => security.seal_and_send(&info, payload, send),
-            None => Ok(send(info.with_security(None).to_vec(payload).into())),
+            Some(security) => security.ours(info, payload),
+            None => Ok(Outgoing::unsecured(info, payload)),
+        }
+    }
+
+    pub(crate) fn arngll_sent_on<'a>(
+        &'a self,
+        relayed: &protocol::arngll::FrameInfo,
+        payload: &'a [u8],
+    ) -> Result<Outgoing<'a>, NotSent> {
+        match &self.security {
+            Some(security) => security.sent_on(relayed.clone(), payload),
+            None => Ok(Outgoing::unsecured(relayed.clone(), payload)),
         }
     }
 

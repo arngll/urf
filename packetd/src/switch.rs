@@ -1726,10 +1726,12 @@ impl Handle {
             protocol::arngll::beacon::MacCommand::BeaconRequest { nonce: Some(nonce) }.encode();
         let info = protocol::arngll::FrameInfo::data(peer, us, None)
             .as_type(protocol::arngll::FrameType::MacCommand);
-        let sent = mac.send_arngll(&info, &asking, |frame| {
-            tracing::debug!(port = %mac.name(), of = %peer.to_callsign(),
-                "ARNGLL: asking where a peer's counter is");
-            self.transmit_on_port(port_id, frame, None);
+        let sent = mac.arngll_from_us(&info, &asking).and_then(|request| {
+            request.send(|frame| {
+                tracing::debug!(port = %mac.name(), of = %peer.to_callsign(),
+                    "ARNGLL: asking where a peer's counter is");
+                self.transmit_on_port(port_id, frame, None);
+            })
         });
         if let Err(refused) = sent {
             tracing::warn!(port = %mac.name(), %refused, "ARNGLL: beacon request not sent");
@@ -1796,9 +1798,11 @@ impl Handle {
         if awaits && self.relay_until_acknowledged(port_id, &frame, payload) {
             return;
         }
-        let sent = mac.send_arngll(&frame, payload, |raw| {
-            self.transmit_on_port(port_id, raw.clone(), None);
-            raw
+        let sent = mac.arngll_sent_on(&frame, payload).and_then(|onward| {
+            onward.send(|raw| {
+                self.transmit_on_port(port_id, raw.clone(), None);
+                raw
+            })
         });
         match sent {
             Ok(raw) => self.take_arngll((port_id, mac), &frame, payload, &raw, None, now),

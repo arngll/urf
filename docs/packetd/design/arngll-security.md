@@ -112,16 +112,16 @@ gives the keys (by the peer they are shared with, or by index), the MIC
 length, the counter file, and the key to use for a station with which no
 pair key is shared.  `security::Port` holds these together with the
 port's own counter and its peers' counters, and the port's `Mac` holds
-it.  Every ARNGLL frame the port sends goes through `Mac::send_arngll`,
-and every one it hears goes through `Mac::hear_arngll`, so data, relayed
-frames and beacons all get the same treatment.  An Ack, which has nothing to
-seal, goes straight to the port.
+it.  Every ARNGLL frame that this station makes comes from
+`Mac::arngll_from_us`, every one that it relays from `Mac::arngll_sent_on`,
+and every one that it hears goes through `Mac::hear_arngll`.  An Ack, which has
+nothing to seal, goes straight to the port.
 A port with no `security` block drops secured frames, since it cannot
 check any of them.
 
-A secured port seals every frame it sends, for authentication only.  It
-uses the key shared with the station that the frame goes to on this hop,
-or, if there is none, the index key that the port names.  If it has
+A secured port seals every frame that this station makes, for authentication
+only.  It uses the key shared with the station that the frame goes to on this
+hop, or, if there is none, the index key that the port names.  If it has
 neither, the frame is not sent.  There are two exceptions.  An Ack has a
 frame control field of only one octet and no security header, so it has
 no room for a MIC, and it is sent and accepted as it is.  A beacon or a
@@ -137,6 +137,20 @@ beacon request is excused from being fresh.  It is accepted even if its
 counter is below the one expected from its sender, as the specification
 says, but it never sets the expected counter back.  If it did, replaying
 one request would open the way to replaying every frame after it.
+
+**Relaying.**  A frame that a relay seals under its own key says to the next
+station that the relay vouches for it.  A relay therefore seals only what it
+opened itself.  A beacon or a beacon request that came unsecured goes on
+unsecured, even if the relay shares a key with the next station.  Sealed, a
+forged beacon would leave the relay authenticated.  Anything else that came
+unsecured is dropped before it is relayed, as is a frame that the relay cannot
+open.
+
+A frame that came secured is sealed again with the key for the next hop, and
+its payload is encrypted if it came encrypted, because the source meant only the
+holders of a key to read it.  If the relay has no key for the next station, the
+frame is not sent on.  This holds for a beacon and a beacon request too: sent on
+unsecured, they would have lost the proof that they came with.
 
 What does set a peer's counter is a beacon that echoes a nonce we sent.
 When a peer's frame is refused, because the peer is not known or because its
@@ -261,7 +275,7 @@ stores that reservation before it seals another frame.
 Frames have to go on the air in the order of their counters, because the far
 end drops one that comes after a higher counter.  Clients, the switch and the
 port's beacons all send on one port at once, so a frame that is sealed and
-then handed over could be overtaken between the two.  `Mac::send_arngll`
+then handed over could be overtaken between the two.  `Outgoing::send`
 therefore takes what is to be done with the frame, and does it before the
 counter is given to anybody else.  The port's queue keeps that order from
 there to the modem.

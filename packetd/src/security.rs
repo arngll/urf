@@ -99,6 +99,46 @@ pub(crate) struct Port {
     peers: Mutex<Peers>,
 }
 
+pub(crate) struct Outgoing<'a> {
+    info: FrameInfo,
+    payload: &'a [u8],
+    sealing: Option<Sealing<'a>>,
+}
+
+struct Sealing<'a> {
+    port: &'a Port,
+    id: KeyId,
+    key: &'a security::Key,
+    encrypted: bool,
+}
+
+impl<'a> Outgoing<'a> {
+    pub(crate) fn unsecured(info: FrameInfo, payload: &'a [u8]) -> Self {
+        Self { info: info.with_security(None), payload, sealing: None }
+    }
+
+    pub(crate) fn info(&self) -> &FrameInfo {
+        &self.info
+    }
+
+    pub(crate) fn payload(&self) -> &'a [u8] {
+        self.payload
+    }
+
+    pub(crate) fn send<R>(&self, send: impl FnOnce(Bytes) -> R) -> Result<R, NotSent> {
+        let Some(Sealing { port, id, key, encrypted }) = &self.sealing else {
+            return Ok(send(self.info.to_vec(self.payload).into()));
+        };
+        let mut own = port.own.lock();
+        let counter = port.counter(&mut own)?;
+        let security =
+            Security::authenticated(*id, counter, port.config.mic).encrypting(*encrypted);
+        let mut wire = self.info.clone().with_security(Some(security)).to_vec(self.payload);
+        security::seal(key, &mut wire).map_err(NotSent::Seal)?;
+        Ok(send(wire.into()))
+    }
+}
+
 impl Port {
     /// Start from the counter `config`'s file says no frame has used,
     /// reserving a block past it in the file before any frame is
@@ -114,33 +154,39 @@ impl Port {
         self.peers.lock().ask(peer, random_nonce, now)
     }
 
-    /// Gives `send` `payload` in the frame `info` says, sealed for the
-    /// station it goes to on this hop.
-    pub(crate) fn seal_and_send<R>(
-        &self,
-        info: &FrameInfo,
-        payload: &[u8],
-        send: impl FnOnce(Bytes) -> R,
-    ) -> Result<R, NotSent> {
-        let unsecured = || Bytes::from(info.clone().with_security(None).to_vec(payload));
+    pub(crate) fn ours<'a>(
+        &'a self,
+        info: FrameInfo,
+        payload: &'a [u8],
+    ) -> Result<Outgoing<'a>, NotSent> {
         if info.frame_type() == FrameType::Ack {
-            return Ok(send(unsecured()));
+            return Ok(Outgoing::unsecured(info, payload));
         }
-        let receiver = receiver(info);
+        match self.sealing(receiver(&info), false) {
+            Err(_) if may_go_unsecured(&info, payload) => Ok(Outgoing::unsecured(info, payload)),
+            sealing => Ok(Outgoing { info, payload, sealing: Some(sealing?) }),
+        }
+    }
+
+    pub(crate) fn sent_on<'a>(
+        &'a self,
+        relayed: FrameInfo,
+        payload: &'a [u8],
+    ) -> Result<Outgoing<'a>, NotSent> {
+        let Some(came) = relayed.security() else {
+            return Ok(Outgoing::unsecured(relayed, payload));
+        };
+        let sealing = self.sealing(receiver(&relayed), came.encrypted())?;
+        Ok(Outgoing { info: relayed, payload, sealing: Some(sealing) })
+    }
+
+    fn sealing(&self, receiver: HamAddr, encrypted: bool) -> Result<Sealing<'_>, NotSent> {
         let (id, key) = match (self.config.pair_keys.get(&receiver), &self.config.send_key) {
             (Some(key), _) => (KeyId::Pair, key),
             (None, Some((index, key))) => (KeyId::Index(*index), key),
-            (None, None) if may_go_unsecured(info, payload) => return Ok(send(unsecured())),
             (None, None) => return Err(NotSent::NoKey(receiver)),
         };
-        let mut own = self.own.lock();
-        let counter = self.counter(&mut own)?;
-        let mut wire = info
-            .clone()
-            .with_security(Some(Security::authenticated(id, counter, self.config.mic)))
-            .to_vec(payload);
-        security::seal(key, &mut wire).map_err(NotSent::Seal)?;
-        Ok(send(wire.into()))
+        Ok(Sealing { port: self, id, key, encrypted })
     }
 
     /// The payload of `raw`, parsed as `info` and `payload`, when the

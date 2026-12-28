@@ -120,6 +120,24 @@ question we say what packetd does now.
    packetd's source waits long enough for the relay to finish all of its tries,
    so that the two do not retry at the same time.
 
+## Questions: what does a relay send on?
+
+1. **Does a relay send on every type of frame?**  The description of `RLYADDR`
+   speaks of "the frame" and of "packets" and names no type.  packetd's relay
+   sends on beacons and MAC commands as well as data.
+
+2. **May a relay change anything besides the `D` bit and the security header?**
+   A missing `NETID` in an unsecured, broadcast beacon request asks all
+   networks.  If the relay wrote its own `NETID` there, the request would ask
+   only one.  packetd's relay leaves `NETID` as it came, present or not.
+
+3. **What does a relay with keys do with a frame that has no security header?**
+   Beacons and beacon requests may come so.  If the relay secured one, the next
+   station would take a frame that anybody could have sent for one that the
+   relay had verified.  packetd's relay sends it on without a security header.
+   The other way round, it does not send on a secured frame when it has no key
+   for the next station.
+
 ## Question: is an Ack meant to be unauthenticated?
 
 An Ack has no security header, so it proves nothing about who sent it.  Anybody

@@ -157,8 +157,8 @@ impl Service {
         self.ours(client, Name::Arngll { port, address: source, protocol: send.protocol })?;
         let info = frame_info(&send);
         let (switch, timer) = (&self.0.switch, self.0.ack_timer.as_ref());
-        let sent =
-            crate::arngll::send(switch, timer, (port, &mac), &info, &payload, send.mode).await;
+        let frame = mac.arngll_from_us(&info, &payload).map_err(|why| not_sent(&why))?;
+        let sent = crate::arngll::send(switch, timer, (port, &mac), &frame, send.mode).await;
         let sent = sent.map_err(|why| not_sent(&why))?;
         Ok(v1::arngll::Sent { acknowledged: sent.acknowledgment.is_some(), tries: sent.tries })
     }
