@@ -305,7 +305,10 @@ confirmed.
 A call keeps what its user wrote as whole messages and cuts each into
 packets when it goes out, for the neighbor it goes to.  A call that
 moves to an alternative route before it is accepted therefore sends
-packets its new neighbor takes.
+packets its new neighbor takes.  The paclen that a message is cut at is
+the one in force when the user wrote it, since a change of paclen takes
+its place among the user's writes.  On a call with `message-per-packet`,
+paclen does not come into it.
 
 No packet is cut longer than the AX.25 link to the neighbor carries: 128
 segments where the link segments, one frame where it does not.  The link

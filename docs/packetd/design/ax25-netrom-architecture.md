@@ -3265,7 +3265,12 @@ one DATA packet carries on the link (`Rose::paclen_link_carries`), so a longer w
 call keeps each message whole and cuts a packet from it when the packet
 goes out (`Call::next_piece`), so a message written before the call is
 accepted is cut for the neighbor that accepts it, with that neighbor's
-options, whichever neighbor the call was first placed through.
+options, whichever neighbor the call was first placed through.  The
+call also keeps with each message the paclen that was in force when it was
+written, so a new paclen applies only to what is written after the change.
+What the link carries when a packet goes out can make the packet shorter
+than that, and never longer.  A NET/ROM circuit keeps its messages by the
+same rule, in the same type (`Waiting`).
 `Call::send_piece` takes data of which more follows,
 and every packet cut from that has the M bit.  A DATA packet longer than the
 link's N1 goes down it in AX.25 segments where the link segments

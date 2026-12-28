@@ -29,6 +29,7 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use crate::timers::TimerChange;
+use crate::waiting::Waiting;
 
 use bytes::Bytes;
 
@@ -135,17 +136,16 @@ impl Params {
         self.workarounds.contains(workaround)
     }
 
-    fn longest_piece(&self, message: usize) -> NonZeroUsize {
-        let asked = match NonZeroUsize::new(message) {
-            Some(whole) if self.has(Workarounds::MESSAGE_PER_PACKET) => whole.max(self.paclen),
-            _ => self.paclen,
-        };
-        asked.min(self.link_carries)
+    fn longest_piece(&self, waiting: &Waiting) -> NonZeroUsize {
+        if self.has(Workarounds::MESSAGE_PER_PACKET) {
+            self.link_carries
+        } else {
+            waiting.longest_piece(self.link_carries)
+        }
     }
 
-    fn packets_for(&self, message: &Piece) -> usize {
-        let length = message.data.len();
-        length.div_ceil(self.longest_piece(length).get()).max(1)
+    fn packets_for(&self, message: &Message) -> usize {
+        message.waiting.pieces(self.longest_piece(&message.waiting))
     }
 }
 
@@ -391,18 +391,24 @@ impl From<CallRequest> for PacketBody {
     }
 }
 
+#[derive(Debug)]
+struct Message {
+    waiting: Waiting,
+    qualified: bool,
+    more: bool,
+}
+
 #[derive(Debug, Default)]
 struct Outbox {
-    messages: VecDeque<Piece>,
+    messages: VecDeque<Message>,
     mid_message: bool,
 }
 
 impl Outbox {
     fn next_piece(&mut self, params: &Params) -> Option<Piece> {
         let message = self.messages.front_mut()?;
-        let length = message.data.len();
-        let data = message.data.split_to(length.min(params.longest_piece(length).get()));
-        let cut = !message.data.is_empty();
+        let data = message.waiting.next_piece(params.longest_piece(&message.waiting));
+        let cut = !message.waiting.is_empty();
         let piece = Piece { data, qualified: message.qualified, more: cut || message.more };
         if !cut {
             self.messages.pop_front();
@@ -720,7 +726,9 @@ impl Call {
         {
             return out;
         }
-        self.outbox.messages.push_back(piece);
+        let Piece { data, qualified, more } = piece;
+        let waiting = Waiting::new(self.params.paclen, data);
+        self.outbox.messages.push_back(Message { waiting, qualified, more });
         self.kick(&mut out);
         out
     }
