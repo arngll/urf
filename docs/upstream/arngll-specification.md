@@ -3,7 +3,7 @@
 **Version:** `n6drc-arngll.md`, dated 2021-06-23.
 
 This describes two faults in the security suite, both in frames that go
-through a relay, and then asks two questions about acknowledgments.  We found
+through a relay, and then asks some questions about acknowledgments.  We found
 them while implementing the protocol.  One change to two definitions would
 close both faults.
 
@@ -35,9 +35,12 @@ The third station can repeat this with as many addresses as it likes.  With
 `KIM` 0 it does not work, because the key is then found by the relay's
 address.
 
-A receiver could protect itself by accepting nothing from a relay whose
-counter it has not learned with a beacon request.  The text does not ask for
-that.
+A receiver can protect itself in part by accepting nothing from a station whose
+counter it has not learned with a beacon request, which packetd does and the
+text does not ask for.  This stops an address that belongs to nobody.  It does
+not stop the address of another real station that holds the key and whose
+counter is below 500.  The receiver then accepts the payload a second time, and
+expects 501 from that station too, whose own next frames it drops as replays.
 
 ## A relay can repeat a nonce
 
@@ -78,26 +81,52 @@ way to the relay as well as from it.  Frames without a relay keep the format
 and the MIC that they have now.  Secured frames that go through a relay change
 their MIC, so stations would have to change together.
 
-## Question: whose address is in an Ack for a relayed frame?
+## Questions: acknowledgments through a relay
 
-"Acknowledgement Frames" says that `SRCADDR` in an Ack is "the address of the
-sender of the acknowledgement".  Read literally, VK3XX acknowledges N6DRC's
-frame as VK3XX, and N6NFI acknowledges the relayed one as N6NFI.
+Suppose that N6DRC sends a frame to N6NFI through VK3XX with the ACK bit set.
+The text says that a relay will "digitally repeat a packet", and it gives the
+retry mechanism, but it does not say how the two work together.  For each
+question we say what packetd does now.
 
-We understand that the reference implementation does the opposite.  An Ack
-for a frame on its way to the relay has the destination's address, and an Ack
-for the relayed frame has the relay's.  The two readings do not work together,
-because a sender that waits for one address ignores an Ack from the other.
+1. **Does VK3XX leave the ACK bit set in the frame that it sends on?**
+   packetd's relay does.
 
-They also tell the sender different things.  Suppose that VK3XX hears the
-frame, acknowledges it and sends it on, and that N6NFI does not hear the
-relayed frame.  By the text, N6DRC has an Ack from VK3XX and knows only that
-the relay has the frame.  With the destination's address in the Ack, N6DRC is
-told that N6NFI has a frame that it never heard.
+2. **Does VK3XX itself acknowledge the frame from N6DRC?**  "ACK packets are
+   sent immediately in response to unicast packets which have the ACK bit set"
+   could be read that way.  But if VK3XX does, and N6NFI does not hear the
+   relayed frame, N6DRC stops trying and nobody has the frame but the relay.
+   packetd's relay sends no Ack of its own.  N6NFI acknowledges the relayed
+   frame, with N6NFI in `SRCADDR`.
 
-Which is meant?  And is the relay to wait for N6NFI's Ack and send again when
-none comes?  The text gives the retry mechanism without saying who retries on
-the second hop.
+3. **Who sends again when the frame is lost between VK3XX and N6NFI?**
+   packetd's relay waits for N6NFI's Ack and retries as it would for a frame of
+   its own.  When its tries run out, it drops the frame.
+
+4. **May an Ack be relayed?**  N6DRC may not be able to hear N6NFI.  The text
+   does not forbid relaying an Ack, but an Ack leaves out the second octet of
+   the `FCF`, so it has no `R` or `D` bit and no `RLYADDR`, and cannot ask for a
+   relay or say that it has been through one.  packetd's relay repeats the Ack
+   that it was waiting for, once and unchanged.
+
+5. **How does N6DRC recognize that Ack?**  The ACS is calculated from "the
+   contents of the packet being acknowledged", which is the relayed frame.
+   N6DRC sent different octets: `D` was clear, and with security the counter
+   and the MIC were different, and perhaps the key.  packetd's source listens
+   for VK3XX sending the frame on, calculates the ACS of what it hears, and
+   waits for an Ack from N6NFI with that ACS.  If it does not hear VK3XX, it
+   cannot recognize the Ack, and it sends the frame again.
+
+6. **How long does N6DRC wait?**  "Exact timing requirements are TBD".
+   packetd's source waits long enough for the relay to finish all of its tries,
+   so that the two do not retry at the same time.
+
+## Question: is an Ack meant to be unauthenticated?
+
+An Ack has no security header, so it proves nothing about who sent it.  Anybody
+who hears a secured frame can calculate its ACS and send an Ack in N6NFI's name,
+and N6DRC stops retrying a frame that N6NFI may not have.  packetd takes an Ack
+only as a reason to stop retrying.  If that is what is meant, "Security
+Considerations" could say so.
 
 ## Question: how does a receiver recognize a retry?
 
@@ -112,8 +141,12 @@ The text does not say what N6NFI should do with the second copy, and the frame
 does not help it.  Without security, a retry has the same octets as a new
 frame with the same content.  With security, a retry has to be sealed with a
 new counter, or it would be dropped as a replay, and so it looks like any
-other new frame.  The same happens at a station that hears both the sender and
-the relay.
+other new frame.  A relay that hears a retry cannot recognize it either, and
+sends it on again.
+
+packetd accepts both copies.  A station that hears a frame on its way to a relay
+and again from the relay can tell the two apart by the `D` bit, and packetd
+takes only the second.  The text could say that too.
 
 802.15.4 has a sequence number in each frame for this purpose, and the Ack
 repeats it.  Is a duplicate meant to be left to the protocol above?  If so, a
