@@ -3350,6 +3350,43 @@ so the call is told what the link carries before it takes a message
 what waits go (`Rose::fit_what_waits_to_link`).  A packet already cut and
 sent once is sent again at its old length.
 
+Only DATA can be cut.  Any other packet is one unit of the link, and the
+length of a CALL REQUEST is not this node's to choose: X.25 lets it be 259
+octets, and the digipeaters and the user data that the caller gave are all in
+it.  Ours has 60 octets when both callsigns are of five characters with SSIDs
+of one digit, and there are no digipeaters.  At most, with callsigns of six,
+two-digit SSIDs, six digipeaters on each side and 16 octets of user data, it
+has 184.  A frame of IEEE 802.15.4 carries 108 and one of FX.25 178, so a call
+over the first may fail with as few as two digipeaters.  One passed on for a
+neighbor is as long as it came.  Nothing else this node sends is over 35
+octets, the longest INTERRUPT, except DATA.
+
+X.25 foresees this.  A call set-up packet that is not too long where it was
+sent "still may not be compatible in size with all interfaces en route to the
+remote DTE", for example because of the N1 of that DTE, and "in such cases,
+the call is cleared" (5.2, NOTE).  Table C.3, list a, 35 gives the cause and the
+diagnostic for an incoming call packet that would be too long when it is
+constructed at the remote interface: incompatible destination (0x21) and 39.
+Local procedure error (the same list, 8) is for a packet too long on the
+interface it arrived on, where whoever sent it is at fault.  Here that is
+nobody, whether a client placed the call or a neighbor did, so both are told
+incompatible destination.
+
+All packets go to a link through `Rose::apply_link`, and the check is there,
+once for every type.  A packet for a call gets there only after the link has
+been restarted, so the link is up and has reported what it carries, and a CALL
+REQUEST that waited for the link is not refused for a figure that was only a
+guess.  One that is too long is not
+handed to the link, which could only drop it.  At the end of the same step the
+call goes to the next alternative, whose link may carry more, as it does when
+a link is lost.  When there is none, a client is told that this node cleared
+the call and a neighbor is sent the CLEAR REQUEST, neither waiting for a timer
+(`Rose::give_up_what_links_cannot_carry`).  The neighbor that was to be asked
+hears nothing, having heard nothing of the call.  A call that is past CALL
+ACCEPTED can have a packet too long only if the link has come to carry less
+and DATA has to go again.  It is cleared at both ends with the same cause and
+diagnostic, since the far end would never get what is missing.
+
 The session's goodbye is `goodbye`, not `clear`, and it waits: the
 CLEAR REQUEST goes when the far end has acknowledged everything the
 session wrote, queued and sent alike, and has confirmed every interrupt
@@ -3558,6 +3595,7 @@ linux-ax25-errata.md R13 says so:
 | a called address with a digit above nine, or not of ten digits | 0x13 local procedure error, 67 | the same list, 5 and 7 |
 | a calling address with a digit above nine, or not of ten digits | 0x13 local procedure error, 68 | the same list, 5 and 6 |
 | no address facilities in the CALL REQUEST | 0x03 invalid facility request, 76 | X.25 annex E, 76 "Facility not provided when expected" |
+| the CALL REQUEST is longer than the link to the next switch carries | 0x21 incompatible destination, 39 | X.25 5.2 and table C.3, list a, 35 |
 | every neighbor the routes name has its link down | 0x09 out of order, 0 | W2VY 1989, Routing: a switch out of alternatives clears with "a cause of 'Out of Order'" |
 | the last neighbor there was to try refused the call, not obtainable or out of order | 0x09 out of order, the neighbor's diagnostic | the same sentence |
 | the next switch cleared the call for any other cause, or after accepting it | as it came | specification 7.4 |
@@ -4356,9 +4394,8 @@ writer, who may have told its own client already that the write was taken.
 So whatever makes a frame that cannot be split asks `Links::unit_carried`
 first, and does not hand the link a longer one.  This leaves the link thread
 to drop frames in transit, and frames that waited while the link started
-over and came to carry less.  A ROSE CALL REQUEST is the exception: nothing
-checks its length yet, and one with several digipeaters can be too long for
-a short frame.
+over and came to carry less.  ROSE asks where it hands a packet to the link
+(see `rose::state`).
 
 **NODES.**  Two seconds after start and every `broadcast-interval`
 after, the table is aged and `Table::nodes_for` goes out on every

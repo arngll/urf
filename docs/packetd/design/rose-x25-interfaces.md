@@ -322,6 +322,12 @@ half of a switched call, and it comes before `message-per-packet`: a
 message too long for one packet on the link goes in several, since the
 other choice is to lose it.
 
+A CALL REQUEST cannot be cut.  When the link to the next neighbor cannot
+carry it, the call goes to the next alternative, and when there is none it is
+cleared at once with incompatible destination, 39, as X.25 clears a call whose
+packet is not "compatible in size with all interfaces en route" (5.2, NOTE,
+and table C.3, list a, 35).
+
 ## Models
 
 `rose_call.tla` is one channel against a neighbor that may send

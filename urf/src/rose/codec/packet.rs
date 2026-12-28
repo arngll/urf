@@ -199,6 +199,7 @@ pub enum Cause {
     RemoteProcedure = 0x11,
     /// 0x13: local procedure error.
     LocalProcedure = 0x13,
+    IncompatibleDestination = 0x21,
     /// 0x39: ship absent.
     ShipAbsent = 0x39,
     /// Any other code, as it came.
@@ -207,7 +208,7 @@ pub enum Cause {
 }
 
 /// The names X.25 gives to clear causes, by code.
-const CAUSE_NAMES: [(u8, &str); 10] = [
+const CAUSE_NAMES: [(u8, &str); 11] = [
     (0x00, "DTE originated"),
     (0x01, "number busy"),
     (0x03, "invalid facility request"),
@@ -217,6 +218,7 @@ const CAUSE_NAMES: [(u8, &str); 10] = [
     (0x0D, "not obtainable"),
     (0x11, "remote procedure error"),
     (0x13, "local procedure error"),
+    (0x21, "incompatible destination"),
     (0x39, "ship absent"),
 ];
 

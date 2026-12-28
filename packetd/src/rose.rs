@@ -93,6 +93,8 @@ const NO_ROUTE: Clear = Clear { cause: Cause::NotObtainable, diagnostic: 0 };
 const LOOPED: Clear = Clear { cause: Cause::NotObtainable, diagnostic: 120 };
 const OUT_OF_ORDER: Clear = Clear { cause: Cause::OutOfOrder, diagnostic: 0 };
 const NO_CHANNEL: Clear = Clear { cause: Cause::NetworkCongestion, diagnostic: 71 };
+const TOO_LONG_FOR_LINK: Clear =
+    Clear { cause: Cause::IncompatibleDestination, diagnostic: state::PACKET_TOO_LONG };
 const BAD_FACILITIES: Clear = Clear { cause: Cause::InvalidFacility, diagnostic: 76 };
 
 pub(crate) fn far_ends(listed: &FarEnds) -> far_end::Table {
@@ -546,6 +548,7 @@ pub(crate) struct Rose {
     commands: crossbeam_channel::Receiver<Command>,
     links: Links<Neighbor>,
     calls: BTreeMap<CallKey, Served>,
+    too_long_for_link: BTreeSet<CallKey>,
     clears_confirmed: BTreeMap<CallKey, u8>,
     /// How many calls this node has placed, modulo 256: the high half
     /// of the next call id.
@@ -585,6 +588,7 @@ impl Rose {
             commands,
             links,
             calls: BTreeMap::new(),
+            too_long_for_link: BTreeSet::new(),
             clears_confirmed: BTreeMap::new(),
             placed: 0,
             random: setup.random,
@@ -620,6 +624,7 @@ impl Rose {
         self.give_up_overfull_links();
         self.let_go_of_unused();
         self.take_users();
+        self.give_up_what_links_cannot_carry();
         self.poll_aborts();
         self.deliver_pending();
         self.tell_neighbors_of_room();
@@ -1941,10 +1946,37 @@ impl Rose {
     /// What a neighbor's restart machine produced.
     fn apply_link(&mut self, via: Via<port::Num>, effects: protocol::rose::neighbor::Effects) {
         self.timers.change(Timer::T0(via), effects.t0, self.now);
+        let carried = self.links.unit_carried(via, &self.switch).unwrap_or(usize::MAX);
         for packet in effects.transmit {
-            self.links.queue(via, packet);
+            if packet.len() <= carried {
+                self.links.queue(via, packet);
+            } else {
+                self.not_carried(via, carried, &packet);
+            }
         }
         self.flush(via);
+    }
+
+    fn not_carried(&mut self, via: Via<port::Num>, carried: usize, packet: &Bytes) {
+        warn!(neighbor = %via.id, port = %via.port, length = packet.len(), carried,
+            "ROSE: a packet is longer than the link carries, and is not sent");
+        if let Ok(Packet { lci, .. }) = Packet::parse(packet) {
+            self.too_long_for_link.insert((via, lci));
+        }
+    }
+
+    fn give_up_what_links_cannot_carry(&mut self) {
+        let Clear { cause, diagnostic } = TOO_LONG_FOR_LINK;
+        while let Some(key) = self.too_long_for_link.pop_first() {
+            if !self.asking(key) {
+                let failed = self.params.cleared_at;
+                self.drive(key, |c| c.clear_with(ClearRequest { cause, diagnostic, failed }));
+            } else if !self.ask_next(key, "the link cannot carry its CALL REQUEST") {
+                self.clear_partner(key, TOO_LONG_FOR_LINK);
+                self.call_closed(key, Closed::Local { cause, diagnostic });
+                self.free_channel(key);
+            }
+        }
     }
 
     /// Whether the link to `via` has more waiting for it than the
@@ -2079,6 +2111,7 @@ fn closed_for(cause: Cause) -> session::Closed {
         | Cause::AccessBarred
         | Cause::RemoteProcedure
         | Cause::LocalProcedure
+        | Cause::IncompatibleDestination
         | Cause::ShipAbsent
         | Cause::Other(_) => {
             session::Closed::Cleared { cause, diagnostic: 0, failed_at: None, local: true }
