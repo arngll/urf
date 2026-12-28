@@ -254,7 +254,7 @@ impl ResponseFormat for command::NodesData {
         for row in self.nodes.chunks(4) {
             let line: Vec<String> =
                 row.iter().map(|node| format!("{:<16}", node.to_string())).collect();
-            out.push_str(line.concat().trim_end());
+            out.push_str(line.join(" ").trim_end());
             out.push('\n');
         }
         out.into()

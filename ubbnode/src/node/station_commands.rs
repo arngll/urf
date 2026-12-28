@@ -515,7 +515,7 @@ mod tests {
         let knowing: Arc<urf::packetd::Protocol> = Arc::new(knowing(tables(), circuits_up()));
         assert_eq!(
             ask(knowing.clone(), "NODES").await,
-            said("Nodes:\nLEMBBS:N7LEM-1  MELB:VK3XYZ     MELCHT:VK3XYZ   VK4QQQ\n")
+            said("Nodes:\nLEMBBS:N7LEM-1   MELB:VK3XYZ      MELCHT:VK3XYZ    VK4QQQ\n")
         );
         let expected = "Routes to MELB:VK3XYZ\n> 192 6 vhf0 VK2DOT-2\n  100 6 vhf1 VK2ABC\n";
         assert_eq!(ask(knowing.clone(), "n melb").await, said(expected));
