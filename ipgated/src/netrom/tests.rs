@@ -73,6 +73,15 @@ async fn a_node_with_no_route_is_refused_as_no_route() {
 }
 
 #[tokio::test]
+async fn a_packet_too_long_for_the_first_hop_is_refused_as_too_long() {
+    let (side, recorder) = side().await;
+    recorder.refuses_longer_than(158);
+    let of = |length| ipv4(Ipv4Addr::new(44, 0, 1, 9), length);
+    assert_eq!(side.send(id("K1ABC-4"), of(159)).await, Err(Refused::TooLong));
+    assert_eq!(side.send(id("K1ABC-4"), of(158)).await, Ok(()));
+}
+
+#[tokio::test]
 async fn what_netrom_cannot_carry_is_refused_and_sends_nothing() {
     let (side, recorder) = side().await;
     let long = ipv4(Ipv4Addr::new(44, 0, 1, 9), 237);

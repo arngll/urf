@@ -105,6 +105,16 @@ async fn a_broadcast_goes_to_qst() {
 }
 
 #[tokio::test]
+async fn a_packet_too_long_for_the_ports_frame_is_dropped_as_too_long() {
+    let (side, recorder) = side().await;
+    let packet = ipv4(Ipv4Addr::new(44, 0, 0, 2));
+    recorder.refuses_longer_than(packet.len() - 1);
+    assert_eq!(side.send(id("N7LEM-1"), packet.clone()).await, Err(Dropped::TooLong));
+    recorder.refuses_longer_than(packet.len());
+    assert_eq!(side.send(id("N7LEM-1"), packet).await, Ok(()));
+}
+
+#[tokio::test]
 async fn an_arp_request_goes_under_0xcd_to_qst_and_a_reply_to_its_station() {
     let (side, recorder) = side().await;
     let request = Packet {

@@ -27,7 +27,7 @@ use crate::packet::calls::{
     Ax25, Circuit, CircuitStatus, Figures, HandedCall, Netrom, Protocol, Ring, Ringing, Rose,
 };
 use crate::packet::link::{Offers, Port};
-use crate::packet::wire::State;
+use crate::packet::wire::{Malformed, State};
 use crate::rose::wire::{CallStatus, SwitchedCall};
 use crate::station::wire::{Neighbor, NeighborRemove, NeighborStatus, RouteRemove, Routes};
 use crate::{ax25, netrom, port};
@@ -52,6 +52,7 @@ struct Recorded {
     endpoints: Vec<Feed<v1::ax25::ListenEvent>>,
     netrom: Vec<Feed<v1::netrom::ListenEvent>>,
     unroutable: Vec<crate::station::Id>,
+    longest: Option<usize>,
     registrations: Vec<mpsc::UnboundedSender<Result<v1::RegisterReply, Status>>>,
     circuits_as: Option<ax25::wire::Established>,
     connects: Vec<v1::ax25::ConnectRequest>,
@@ -838,6 +839,21 @@ impl Recorded {
         !to.is_some_and(|to| self.unroutable.contains(&to))
     }
 
+    fn fits(&self, asked: &v1::SendPktRequest) -> Result<(), Malformed> {
+        let (field, length) = match &asked.packet {
+            Some(v1::send_pkt_request::Packet::Netrom(send)) => ("netrom.info", send.info.len()),
+            Some(v1::send_pkt_request::Packet::Ax25(send)) => ("ax25.info", send.info.len()),
+            _ => return Ok(()),
+        };
+        match self.longest {
+            Some(longest) if length > longest => {
+                let why = format!("{length} bytes is more than the {longest} of a frame");
+                Err(Malformed::new(field, why))
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn add_neighbor(
         &mut self,
         asked: v1::NeighborAddRequest,
@@ -1446,6 +1462,10 @@ impl Recorder {
         self.recorded().unroutable = nodes;
     }
 
+    pub fn refuses_longer_than(&self, longest: usize) {
+        self.recorded().longest = Some(longest);
+    }
+
     pub fn end_registration(&self) {
         let mut recorded = self.recorded();
         recorded.registrations.clear();
@@ -1546,6 +1566,7 @@ impl Recorder {
         if !recorded.routes(asked) {
             return Err(crate::packet::status::refused(v1::ErrorReason::RouteNotFound, "no route"));
         }
+        recorded.fits(asked)?;
         if recorded.refuses_raw
             && matches!(asked.packet, Some(v1::send_pkt_request::Packet::Ax25Raw(_)))
         {

@@ -637,6 +637,14 @@ async fn an_unreachable_packet_that_ip_allows_no_error_for_is_counted() {
 }
 
 #[tokio::test]
+async fn a_packet_too_long_for_the_way_to_its_netrom_host_is_counted_as_too_long() {
+    let (running, recorder) = attached(nr0()).await;
+    recorder.refuses_longer_than(packet(HOST).len() - 1);
+    running.kernel.sends(packet(HOST));
+    counted(&running.handle, Counts { too_long: 1, ..Counts::default() }).await;
+}
+
+#[tokio::test]
 async fn a_node_with_no_route_writes_host_unreachable_and_its_hosts_stay_unreachable() {
     let (running, recorder) = attached(nr0()).await;
     recorder.no_route_to(vec![id("K1ABC-4")]);
