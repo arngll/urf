@@ -3,7 +3,9 @@
 This repository is licensed under the ISC license in `LICENSE`.  Parts
 of timberwolf's modem follow the design of two other projects, whose
 licenses ask that their notices be kept.  The code is our own; what was
-taken is described under each project.
+taken is described under each project.  packetd's ARNGLL frame types
+were written with a third project's source read beside the
+specification, and its notice is kept for the same reason.
 
 ## pymodem
 
@@ -81,3 +83,35 @@ frequency for a low-pass or at the center of the band for a bandpass.
     THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
     (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
     OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## arngll-rust
+
+The ARNGLL frame types in `packetd/protocol/src/arngll/frame.rs` and the
+HAM-64 addresses in `urf/src/arngll` were written from the ARNGLL and
+ARNCE specifications with arngll-rust read beside them, and the tests of
+the frame types take their sample frames from arngll-rust's
+`arngll/src/frame_info.rs`: the stations X1X and HUXLEY and the payload
+`Payload`.
+
+    MIT License
+
+    Copyright (c) 2022, The ARNGLL-Rust Authors.
+
+    Permission is hereby granted, free of charge, to any person obtaining
+    a copy of this software and associated documentation files (the
+    "Software"), to deal in the Software without restriction, including
+    without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Software, and to
+    permit persons to whom the Software is furnished to do so, subject to
+    the following conditions:
+
+    The above copyright notice and this permission notice shall be
+    included in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+    EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+    IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+    TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+    SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

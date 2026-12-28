@@ -436,6 +436,7 @@ ARNCE character set and encoding tables.  Each callsign character maps
 to a numeric value in a base-40 (or similar) encoding scheme.
 
 Reference: ARNCE spec (`n6drc-arnce.md` in `arngll/arnce-spec` repo).
+Reference implementation: `arngll-rust/hamaddr/src/ham_char.rs`.
 
 - [ ] **Step 1: Write failing tests**
 
@@ -513,10 +514,12 @@ jj new
 HamAddr addresses.  `try_from_bytes` and `to_vec`.
 
 Reference: ARNGLL spec (`n6drc-arngll.md`), frame format section.
+Reference implementation: `arngll-rust/arngll/src/frame_info.rs`.
+Use test vectors from the reference implementation's test suite.
 
 - [ ] **Step 1: Write failing tests**
 
-Test vectors:
+Test vectors from reference implementation:
 - Data frame: X1X → HUXLEY, payload "Payload"
 - Data frame with relay and security header
 - Ack frame: HUXLEY, ack_crc 0xBEEF

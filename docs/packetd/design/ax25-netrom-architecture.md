@@ -2282,8 +2282,8 @@ outside `Digits`, or a seeded fault, and run without it.
 
 #### `arngll::frame`
 
-Core types for ARNGLL frame parsing and encoding, written from the
-ARNGLL specification:
+Core types for ARNGLL frame parsing and encoding, reimplemented from
+the ARNGLL specification (reference code: `arngll-rust`, MIT license):
 
 - **`FrameInfo`** — parsed ARNGLL frame: frame type, addresses,
   optional network ID, optional relay address with `Direction`
@@ -5309,7 +5309,7 @@ tests.
 **Protocol crate**: unit tests with exact byte sequences from the specs.
 The AX.25 spec includes worked examples (Figures 3.4, 3.5, 3.6, 3.7,
 3.8, 4.6) with hex values — these become test vectors.  ARNGLL test
-vectors are frames written out octet by octet.  State machine tests
+vectors from the reference implementation.  State machine tests
 exercise specific SDL transition sequences by calling typed transition
 methods directly — no runtime dispatch needed in tests.  Property
 tests for frame round-tripping (parse → encode → parse = identity).
