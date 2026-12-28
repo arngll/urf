@@ -1,5 +1,5 @@
 ---- MODULE ax25_connected_trace ----
-\* Trace validation of ax25_connected.tla (ukza-831.10): whether the
+\* Trace validation of ax25_connected.tla: whether the
 \* model admits what one end of the code did in a run of the paired
 \* property test (protocol/src/ax25/paired, trace_tests.rs), step by
 \* step.  tools/tla.sh --traces writes each trace as the module

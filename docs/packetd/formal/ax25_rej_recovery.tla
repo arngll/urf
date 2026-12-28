@@ -3,7 +3,7 @@
 \* peer's sender, which sends again from N(R) on a REJ and from V(A)
 \* on the answer to its enquiry, and our receiver, over a channel that
 \* keeps each direction in order but fades, losing a run of frames in
-\* flight, and copies a frame (ukza-831.96).
+\* flight, and copies a frame.
 \*
 \* ax25_connected.tla's peer chooses its frames freely and has no
 \* channel: what it sends arrives at once or not at all.  That is how a
@@ -35,7 +35,7 @@
 \* rejected (4.3.2.3, SDL C4.4c).  The sender is the same file's
 \* transmit side (on_s_frame, on_s_kind, on_final_response,
 \* TimerRecovery::on_t1_expired): a REJ sends again from its N(R) at
-\* most N2 times in a row with nothing acknowledged (ukza-1nl.25), a
+\* most N2 times in a row with nothing acknowledged, a
 \* final RR that leaves frames unacknowledged sends them again
 \* from V(A) (SDL C4.5b), and T1 asks with RR P=1 up to N2 times.
 \*

@@ -41,8 +41,7 @@
 \*   station with no link answers any command but SABM(E) with DM, so
 \*   the call goes on with a tentative SABME.  A DM to that marks it
 \*   refused, since it may be a copy of the DM to the XID, and T1 then
-\*   sends the SABM unless a UA came first, as Direwolf falls back
-\*   (ukza-831.105).
+\*   sends the SABM unless a UA came first, as Direwolf falls back.
 \*
 \*   Silence after XidMaxRetries retries is 6.3.2's default set, modulo
 \*   8 among it, and read that way it calls for a SABM.  The code does
@@ -94,7 +93,7 @@
 \*   while its XID is out (L2STATE 1).  The code follows the text for
 \*   both: for the same request, the request it answers is the link,
 \*   the state the command indicates, which departs from the SDL and
-\*   LinBPQ (Asking::on_peer_same, ukza-7fy.9.31).  Policy says which of three answers to the same
+\*   LinBPQ (Asking::on_peer_same).  Policy says which of three answers to the same
 \*   request is under test:
 \*
 \*     "Sdl"        our request stays out and T1 sends it again: SDL
@@ -109,8 +108,8 @@
 \*   is the peer asking again because the UA was lost and is answered
 \*   again without a reset.  That is LinBPQ's rule (L2Code.c, a SABM on
 \*   an existing session, case 4), which counts only an I frame
-\*   (SESSACTIVE); the code's (ukza-831.57) counts a supervisory frame
-\*   too (heard_numbered, ukza-831.96.77).  The model has no
+\*   (SESSACTIVE); the code's counts a supervisory frame
+\*   too (heard_numbered).  The model has no
 \*   supervisory frame, so heard here is set only by Data, later than
 \*   the code's flag.
 \*   Repeats FALSE takes it away, which is what the model and the code
@@ -142,14 +141,14 @@
 \*   Sequence numbers and what an XID settles beyond the modulus.  A
 \*   sequenced frame is one Data frame, written at the modulus its
 \*   sender's link runs; whether it is read at another is the harm.
-\*   The strict N(R) check (ukza-gbq) is not credited with catching
+\*   The strict N(R) check is not credited with catching
 \*   such a frame: a frame of one width read at the other can carry an
 \*   N(R) inside the window, and the code does not confirm the modulus
 \*   either way.
 \*
 \* The channel.  Each direction is in order and may lose any frame, and
 \* under Copies may copy one, the copy following it as old as it, as
-\* AXIP and a ring of digipeaters do (ukza-831.107).
+\* AXIP and a ring of digipeaters do.
 \* MaxDelay is how many T1 expiries a frame may outlive in flight:
 \* every expiry, at either station, ages what is in flight, and a frame
 \* at MaxDelay can only be lost.  MaxDelay 1 is a channel that holds no
@@ -163,7 +162,7 @@
 \* Every UA and DM that ends a wait here answers a SABM(E) or an XID,
 \* each sent with P set, so F is set on them and the model leaves P
 \* and F out.  A UA or DM with F clear is not an answer (C4.2, C4.6):
-\* error D or nothing, and the request stays out (ukza-831.96.32).
+\* error D or nothing, and the request stays out.
 \* The DM that answers an I frame with no link copies its P, which
 \* packetd never sets on one, so it is DmUnpolled and ends no wait; a
 \* link that is up takes it as the peer's DM all the same.
@@ -194,7 +193,7 @@
 \*                                      AgreeOnModulus holds, a station
 \*                                      that gives up a call settling
 \*                                      for the frame lifetime before
-\*                                      the next (ukza-831.96.71); it
+\*                                      the next; it
 \*                                      holds at MaxDelay 3 too.
 \*   ax25_collision_stale_unheld.cfg    the same without Hold, and with
 \*                                      AfterSilence "SABM";
@@ -254,9 +253,9 @@ CONSTANTS
                         \* the peer's first I frame is answered, not a reset
     Hold,               \* whether a station that gives up a request without
                         \* a link waits Lifetimes frame lifetimes before it calls
-                        \* again, as a port with one does (ukza-831.96.71)
+                        \* again, as a port with one does
     Copies,             \* whether the channel copies a frame, as AXIP and a
-                        \* ring of digipeaters do (ukza-831.107)
+                        \* ring of digipeaters do
     Policy,
     Lifetimes
 
@@ -448,8 +447,8 @@ Ask(y, m) ==
     /\ trial' = [trial EXCEPT ![y] = "None"]
     /\ retries' = [retries EXCEPT ![y] = 0]
 
-\* y asks with the tentative SABME that a DM to its XID draws
-\* (ukza-831.105), or silence to it.
+\* y asks with the tentative SABME that a DM to its XID draws,
+\* or silence to it.
 Try(y) ==
     /\ state' = [state EXCEPT ![y] = "Asking"]
     /\ attempt' = [attempt EXCEPT ![y] = 128]
@@ -480,7 +479,7 @@ AtDisconnected(y, x, f) ==
        /\ air' = Answered(x, y, XidRsp(Lesser(y, f.m)))
        /\ UNCHANGED <<request, modulus, retries, heard, answered, counters>>
     \/ \* An answer with no request to go with it.  A UA is errors C and
-       \* D (C4.1), reported and nothing else (ukza-831.96.37).
+       \* D (C4.1), reported and nothing else.
        /\ f.kind \in {"Ua", "Dm", "DmUnpolled", "XidRsp"}
        /\ air' = Taken(x)
        /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
@@ -792,7 +791,7 @@ NoResetWithoutLossOrT1 == ~(BothUp /\ lost_requests = 0 /\ t1s = 0 /\ resets > 0
 
 \* Can the pair come up after a lost SABM(E) with neither a T1 expiry
 \* nor a reset?  This is what adopting the request answered buys, and
-\* what decided ukza-7fy.9.31.
+\* why the code adopts the request it answers.
 NoQuietRecovery == ~(BothUp /\ lost_requests > 0 /\ t1s = 0 /\ resets = 0)
 
 ====

@@ -1,7 +1,7 @@
 ---- MODULE ax25_frame_lifetime ----
 \* A sender and a receiver of AX.25 I-frames across a channel that
 \* reorders, duplicates and loses what crosses it, but holds no copy
-\* longer than a lifetime (ukza-ekp).
+\* longer than a lifetime.
 \*
 \* Sequence numbers are modular, so a copy of an acknowledgment that
 \* outlives a cycle of the sequence space reads as a fresh one: an RR
@@ -12,7 +12,7 @@
 \* end knowing.  A stale I-frame does the same at the receiver, which
 \* keeps a frame up to k - 1 ahead of V(R) until the gap before it
 \* fills: a copy of an earlier use of a number it would keep is kept,
-\* and handed up in a later frame's place (ukza-831.50).
+\* and handed up in a later frame's place.
 \*
 \* The guard: a new frame is sent only while the frames outstanding,
 \* the window, and the frames acknowledged within one lifetime come to

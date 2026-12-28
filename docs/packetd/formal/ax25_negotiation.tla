@@ -15,7 +15,7 @@
 \* at modulo 128 with nothing settled asks there (Negotiating).
 \*
 \* The station a call goes to decides how much of that is worth doing,
-\* which is what the operator's word for a peer says (ukza-uug):
+\* which is what the operator's word for a peer says:
 \*
 \*   "Auto"     negotiate, and let the answer decide.  The default.
 \*   "V20"      SABM at modulo 8, no XID.  A TNC that ignores a SABME.
@@ -72,9 +72,9 @@
 \*   LinBPQ, for a SABM(E) of the link's own kind before the peer's
 \*     first I frame (L2Code.c, a SABM on an existing session, case 4):
 \*     the peer asking again because the UA was lost, answered again
-\*     and not a reset (ukza-831.57), where 6.3.3 resets on any; here a
+\*     and not a reset, where 6.3.3 resets on any; here a
 \*     supervisory frame counts as well as an I frame, since a peer
-\*     acknowledging our data holds the link (ukza-831.96.77).
+\*     acknowledging our data holds the link.
 \*
 \* What the model leaves out: the peer's own state, which is
 \* ax25_collision's subject, and so whether the two ends agree; DISC,
@@ -82,13 +82,13 @@
 \* are ax25_connected's; FRMR on a link that is up, which is
 \* ax25_connected's too except where our XID is out on the link; the
 \* DISC that then goes before the link is asked for again; the frame lifetime's rule for a copy of the
-\* SABM(E) the link answered (ukza-831.49), which answers a copy again
+\* SABM(E) the link answered, which answers a copy again
 \* even after the peer's first I frame; Link::Settling, where on a port
 \* with a frame lifetime a call given up waits, taking nothing, and
 \* which Disconnected here over-approximates.
 \*
-\* Three knobs put invariants to the test.  Fallback is the code before
-\* ukza-uug: a DM to a SABME, or N2 of them unanswered, and the station
+\* Three knobs put invariants to the test.  Fallback is a rule the code
+\* does not have: a DM to a SABME, or N2 of them unanswered, and the station
 \* asks again with SABM.  Reopen is an XID on a link that is up setting
 \* the modulus, which Connected::on_xid_command must not do.  LateUa is
 \* a channel that can deliver the UA to a tentative SABME after the last
@@ -106,7 +106,7 @@
 \* the modulus and the order of the exchange; the values are
 \* XidParams::negotiate's, whose worked examples in the xid module's
 \* tests are their specification, and LinkContext::settle is where the
-\* link takes them, T1 and N1 retiming it (ukza-831.96.50).
+\* link takes them, T1 and N1 retiming it.
 \*
 \* To check: tlc -deadlock -config ax25_negotiation.cfg ax25_negotiation
 
@@ -117,7 +117,7 @@ CONSTANTS
     XidMaxRetries,      \* T1 retries of an XID before a station is taken for v2.0
     MaxEvents,          \* Bound on total events (for a finite model)
     Fallback,           \* whether a refused or unanswered SABME is followed
-                        \* by a SABM, as before ukza-uug
+                        \* by a SABM
     Reopen,             \* whether an XID on a link that is up sets its modulus
     LateUa,             \* whether the UA to a tentative SABME may arrive
                         \* after the SABM that followed its silence
@@ -236,9 +236,8 @@ XidResponded ==
 \* and JNOS2 do.  C5.2 takes only an FRMR to mean v2.0, and a DM
 \* settles nothing, so the station is asked with SABME, tentatively:
 \* a UA makes the link at modulo 128 (SabmeTried), and a DM or FRMR to
-\* it is the version refused, not the call (ukza-831.105).  Under V22
-\* the operator said the station negotiates, so the call fails
-\* (ukza-831.96.49).
+\* it is the version refused, not the call.  Under V22
+\* the operator said the station negotiates, so the call fails.
 XidDm ==
     /\ state = "XidSent"
     /\ Tick
@@ -253,7 +252,7 @@ XidDm ==
 \* then cannot find (L2Code.c, ProcessXIDCommand), so it is asked once
 \* more its way.  To that one, the station is older than v2.2
 \* (4.3.3.2): the default set stands and the connection is made with
-\* SABM.  Under V22 the call fails instead (ukza-831.96.49).
+\* SABM.  Under V22 the call fails instead.
 XidFrmr ==
     /\ state = "XidSent"
     /\ Tick
@@ -329,7 +328,7 @@ LateUaTakenForTheSabms ==
 \* Nothing falls back.  Either the negotiation said this station takes
 \* what was asked for, so a DM to it refuses the call rather than the
 \* version, or the operator said so and was wrong.  Under Fallback a
-\* refused SABME is followed by a SABM, as it was before ukza-uug.
+\* refused SABME is followed by a SABM.
 \* SabmeTried is the exception: nothing was settled, and a DM or FRMR
 \* to the tentative SABME may be the version refused, or a copy of the
 \* DM that answered the XID, so the SABME is marked refused
@@ -501,8 +500,8 @@ PeerCommandWhileDisconnected ==
 \* Disconnected::on_xid_command: the peer asks what we will do before it
 \* opens a link, which is how LinBPQ opens one.  The answer is the lesser
 \* of the two offers (6.3.2), modulo 8 where we speak v2.0 to the peer,
-\* and the link waits in XidAnswered with it for the SABM(E)
-\* (ukza-831.96.41).  A second XID is answered afresh.
+\* and the link waits in XidAnswered with it for the SABM(E).
+\* A second XID is answered afresh.
 PeerXidWhileDisconnected ==
     /\ state \in {"Disconnected", "XidAnswered"}
     /\ Tick
@@ -679,15 +678,14 @@ RetriesBounded ==
 \* The XID in LinBPQ's order is asked only after an FRMR to the one in
 \* the figure's, and only once: a station that answered the first is
 \* never sent the second, and one that refuses both is called with
-\* SABM after two (ukza-831.96.44).
+\* SABM after two.
 SecondXidFollowsAnFrmr ==
     /\ (order = "Reversed" => frmrs >= 1)
     /\ (state = "XidSent" => frmrs = IF order = "Reversed" THEN 1 ELSE 0)
 
 \* The counterpart of V20IsV20: a station told the peer negotiates asks
 \* for a link only on the peer's answer, and one that refuses or cannot
-\* be read fails the call rather than being taken for v2.0
-\* (ukza-831.96.49).
+\* be read fails the call rather than being taken for v2.0.
 V22IsV22 ==
     version = "V22" =>
         (state \in {"SabmSent", "SabmeSent", "SabmeTried", "SabmeRefused"} => heard)

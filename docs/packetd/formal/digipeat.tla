@@ -24,7 +24,7 @@
 \* toward a field that names no station.  The node's address need not be
 \* one the station repeats as: where it is not, a frame whose next hop is
 \* that address, with no address after it, is not repeated.  The code
-\* does this in route_ax25 (Handle::user_access, answer_user; ukza-831.96.75.2 to .5).
+\* does this in route_ax25 (Handle::user_access, answer_user).
 \*
 \* To check: tlc -deadlock -config digipeat.cfg digipeat
 
