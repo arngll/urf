@@ -1876,7 +1876,7 @@ fn a_frame_that_asks_for_an_ack_is_relayed_once_when_there_is_no_room_to_wait_fo
         Ok(crate::arngll::Relaying {
             port: VHF,
             frame: through_us(Direction::Outbound),
-            payload: Bytes::from_static(b"hi"),
+            raw: through_us(Direction::Outbound).to_vec(b"hi").into(),
         })
     );
     assert!(relayed.try_recv().is_err());
@@ -2123,8 +2123,15 @@ fn secured_handle(
 ) -> (Handle, crossbeam_channel::Receiver<Command>, crossbeam_channel::Receiver<crate::port::Leaving>)
 {
     let key = protocol::arngll::security::Key::new(*b"n7lem-nj7p key!!");
-    let security =
-        crate::config::ArngllSecurity::keyless(counter_file.to_path_buf()).sharing(peer, key);
+    let security = crate::config::ArngllSecurity::keyless(counter_file.to_path_buf());
+    handle_secured_by(security.sharing(peer, key), local)
+}
+
+fn handle_secured_by(
+    security: crate::config::ArngllSecurity,
+    local: &str,
+) -> (Handle, crossbeam_channel::Receiver<Command>, crossbeam_channel::Receiver<crate::port::Leaving>)
+{
     let config = crate::config::PortConfig {
         arngll: crate::config::PortArngll {
             security: Some(security),
@@ -2244,78 +2251,180 @@ fn a_peer_whose_counter_went_back_is_asked_for_one_beacon_not_one_a_frame() {
 }
 
 #[test]
-fn a_relay_whose_counter_went_back_is_the_station_asked_for_a_beacon() {
+fn a_source_not_known_is_asked_through_its_relay_and_answers_through_it() {
+    use protocol::arngll::{Direction, FrameInfo, FrameType};
     let dir = tempfile::tempdir().unwrap();
     let (nj7p, _nj7p_mgmt, nj7p_sends) =
-        secured_handle(&dir.path().join("nj7p.counter"), "NJ7P", "W1AW");
-    let w1aw_counter = dir.path().join("w1aw.counter");
-    let relayed = protocol::arngll::FrameInfo::data(
-        ham("NJ7P"),
-        ham("N7LEM"),
-        Some((ham("W1AW"), protocol::arngll::Direction::Outbound)),
-    );
+        secured_handle(&dir.path().join("nj7p.counter"), "NJ7P", "N7LEM");
+    let (n7lem, _n7lem_mgmt, _n7lem_sends) =
+        secured_handle(&dir.path().join("n7lem.counter"), "N7LEM", "NJ7P");
+    let (w1aw, _w1aw_mgmt, w1aw_sends) = test_handle_with_digipeat("W1AW", &[]);
+    let through_w1aw = |raw: &[u8]| {
+        w1aw.route_frame(VHF, raw);
+        w1aw_sends.try_recv().expect("sent on")
+    };
+    let relay = Some((ham("W1AW"), Direction::Inbound));
+    let to_nj7p = FrameInfo::data(ham("NJ7P"), ham("N7LEM"), relay);
+    let mac = n7lem.mac(VHF).unwrap();
+    let heard = arngll_heard_by(&nj7p, "NJ7P");
 
-    let (w1aw, _w1aw_mgmt, _w1aw_sends) = secured_handle(&w1aw_counter, "W1AW", "NJ7P");
-    finds((&nj7p, &nj7p_sends), &w1aw, &relayed);
-    for _ in 0..10 {
-        let early = w1aw.mac(VHF).unwrap().arngll_frame(&relayed, b"early").unwrap();
-        nj7p.route_frame(VHF, &early);
-    }
-    std::fs::remove_file(&w1aw_counter).unwrap();
-    let (w1aw, _w1aw_mgmt, _w1aw_sends) = secured_handle(&w1aw_counter, "W1AW", "NJ7P");
-    let stale = w1aw.mac(VHF).unwrap().arngll_frame(&relayed, b"stale").unwrap();
-    nj7p.route_frame(VHF, &stale);
+    let first = mac.arngll_frame(&to_nj7p, b"first").unwrap();
+    nj7p.route_frame(VHF, &through_w1aw(&first));
+    assert!(heard.try_arngll().is_none());
+    let request = nj7p_sends.try_recv().expect("a beacon request");
+    let (asks, _) = FrameInfo::parse(&request).unwrap();
+    assert_eq!(asks.frame_type(), FrameType::MacCommand);
+    assert_eq!((asks.src(), asks.dst(), asks.relay()), (ham("NJ7P"), ham("N7LEM"), relay));
 
-    let asked = nj7p_sends.try_recv().expect("a beacon request");
-    let (request, _) = protocol::arngll::FrameInfo::parse(&asked).unwrap();
-    assert_eq!(request.frame_type(), protocol::arngll::FrameType::MacCommand);
-    assert_eq!((request.src(), request.dst()), (ham("NJ7P"), ham("W1AW")));
+    n7lem.route_frame(VHF, &request);
+    assert!(mac.beacons().due(Instant::now(), None).is_none(), "left to the relay");
+    n7lem.route_frame(VHF, &through_w1aw(&request));
+    let (beacon, says) = mac.beacons().due(Instant::now(), None).expect("the answer");
+    assert_eq!((beacon.src(), beacon.dst(), beacon.relay()), (ham("N7LEM"), ham("NJ7P"), relay));
+    nj7p.route_frame(VHF, &through_w1aw(&mac.arngll_frame(&beacon, &says).unwrap()));
+
+    nj7p.route_frame(VHF, &through_w1aw(&mac.arngll_frame(&to_nj7p, b"second").unwrap()));
+    assert_eq!(heard.try_arngll().expect("heard").payload, Bytes::from_static(b"second"));
     assert!(nj7p_sends.try_recv().is_err());
 }
 
 #[test]
-fn a_secured_relay_sends_on_unsecured_and_naming_no_network_what_came_so() {
+fn a_frame_on_its_way_to_a_relay_does_not_use_its_counter_up() {
+    use protocol::arngll::{Direction, FrameInfo};
+    let dir = tempfile::tempdir().unwrap();
+    let (nj7p, _nj7p_mgmt, nj7p_sends) =
+        secured_handle(&dir.path().join("nj7p.counter"), "NJ7P", "N7LEM");
+    let (n7lem, _n7lem_mgmt, _n7lem_sends) =
+        secured_handle(&dir.path().join("n7lem.counter"), "N7LEM", "NJ7P");
+    finds((&nj7p, &nj7p_sends), &n7lem, &FrameInfo::data(ham("NJ7P"), ham("N7LEM"), None));
+    let heard = arngll_heard_by(&nj7p, "NJ7P");
+    let through_w1aw =
+        FrameInfo::data(ham("NJ7P"), ham("N7LEM"), Some((ham("W1AW"), Direction::Inbound)));
+    let toward = n7lem.mac(VHF).unwrap().arngll_frame(&through_w1aw, b"hi").unwrap();
+    nj7p.route_frame(VHF, &toward);
+    assert!(heard.try_arngll().is_none());
+    nj7p.route_frame(VHF, &protocol::arngll::relay::sent_on(&toward));
+    assert!(heard.try_arngll().is_some());
+    assert!(nj7p_sends.try_recv().is_err());
+}
+
+#[test]
+fn a_secured_frame_that_a_relay_repeats_is_acknowledged_again_and_delivered_once() {
+    use protocol::arngll::relay::{Ack, acknowledgment, sent_on};
     use protocol::arngll::{Direction, FrameInfo, FrameType};
+    let dir = tempfile::tempdir().unwrap();
+    let (nj7p, _nj7p_mgmt, nj7p_sends) =
+        secured_handle(&dir.path().join("nj7p.counter"), "NJ7P", "N7LEM");
+    let (n7lem, _n7lem_mgmt, _n7lem_sends) =
+        secured_handle(&dir.path().join("n7lem.counter"), "N7LEM", "NJ7P");
+    finds((&nj7p, &nj7p_sends), &n7lem, &FrameInfo::data(ham("NJ7P"), ham("N7LEM"), None));
+    let heard = arngll_heard_by(&nj7p, "NJ7P");
+    let through_w1aw =
+        FrameInfo::data(ham("NJ7P"), ham("N7LEM"), Some((ham("W1AW"), Direction::Inbound)))
+            .with_ack_requested(true);
+    let onward = |payload: &[u8]| {
+        sent_on(&n7lem.mac(VHF).unwrap().arngll_frame(&through_w1aw, payload).unwrap())
+    };
+    let [lost, first, second] = [b"lost", b"1st.", b"2nd."].map(|payload| onward(payload));
+    for (raw, delivered) in [(&first, true), (&first, false), (&second, true), (&first, false)] {
+        nj7p.route_frame(VHF, raw);
+        assert_eq!(heard.try_arngll().is_some(), delivered);
+        let ack = Ack { acs: acknowledgment(raw), from: ham("NJ7P") };
+        assert_eq!(nj7p_sends.try_recv().expect("an ack").to_vec(), ack.frame().to_vec(&[]));
+        assert!(nj7p_sends.try_recv().is_err());
+    }
+
+    nj7p.route_frame(VHF, &lost);
+    assert!(heard.try_arngll().is_none());
+    let sent = nj7p_sends.try_recv().expect("a beacon request");
+    let (asks, _) = FrameInfo::parse(&sent).unwrap();
+    assert_eq!(asks.frame_type(), FrameType::MacCommand, "never taken, so not acknowledged");
+    assert!(nj7p_sends.try_recv().is_err());
+}
+
+#[test]
+fn a_secured_relay_sends_on_what_it_cannot_open_changing_the_direction_bit_alone() {
+    use protocol::arngll::{Direction, FrameInfo, FrameType, KeyId, MicLen, Security};
     let dir = tempfile::tempdir().unwrap();
     let (nj7p, _mgmt, sends) = secured_handle(&dir.path().join("nj7p.counter"), "NJ7P", "N7LEM");
     let request = protocol::arngll::beacon::MacCommand::BeaconRequest { nonce: None }.encode();
     let beacon =
         protocol::arngll::beacon::Beacon { protocol: 1, params: Vec::new(), nonce: None }.encode();
-    for (to, frame_type, says) in [
-        (ham("N7LEM"), FrameType::MacCommand, &request),
-        (HamAddr::BROADCAST, FrameType::MacCommand, &request),
-        (ham("N7LEM"), FrameType::Beacon, &beacon),
+    let through = |to, frame_type| {
+        FrameInfo::data(to, ham("KZ2X"), Some((ham("NJ7P"), Direction::Inbound)))
+            .as_type(frame_type)
+    };
+    let sealed = |frame: FrameInfo| {
+        frame.with_security(Some(Security::authenticated(KeyId::Pair, 7, MicLen::Octets4)))
+    };
+    let mut encrypted = sealed(through(ham("W1AW"), FrameType::Data)).to_vec(b"hidden");
+    let scf = 14;
+    encrypted[scf] |= 0x80;
+    for came in [
+        through(ham("W1AW"), FrameType::MacCommand).to_vec(&request),
+        through(HamAddr::BROADCAST, FrameType::MacCommand).to_vec(&request),
+        through(ham("N7LEM"), FrameType::Beacon).to_vec(&beacon),
+        through(ham("N7LEM"), FrameType::Data).to_vec(b"hello"),
+        sealed(through(ham("W1AW"), FrameType::Beacon)).to_vec(&beacon),
+        sealed(through(ham("N7LEM"), FrameType::Data)).to_vec(b"hello"),
+        encrypted,
     ] {
-        let frame = |direction| {
-            FrameInfo::data(to, ham("W1AW"), Some((ham("NJ7P"), direction)))
-                .as_type(frame_type)
-                .to_vec(says)
-        };
-        nj7p.route_frame(VHF, &frame(Direction::Inbound));
-        assert_eq!(sends.try_recv().unwrap().to_vec(), frame(Direction::Outbound));
+        nj7p.route_frame(VHF, &came);
+        let mut onward = came.clone();
+        onward[1] |= 0x08;
+        assert_ne!(onward, came);
+        assert_eq!(sends.try_recv().unwrap().to_vec(), onward);
         assert!(sends.try_recv().is_err());
     }
-
-    let data = FrameInfo::data(ham("N7LEM"), ham("W1AW"), Some((ham("NJ7P"), Direction::Inbound)));
-    nj7p.route_frame(VHF, &data.to_vec(b"hello"));
-    assert!(sends.try_recv().is_err(), "a secured port does not relay unsecured data");
 }
 
 #[test]
-fn a_relay_does_not_send_on_unsecured_what_came_secured() {
+fn a_secured_relay_that_a_frame_is_for_opens_it_and_asks_its_source_directly() {
+    use protocol::arngll::relay::{Ack, acknowledgment, sent_on};
     use protocol::arngll::{Direction, FrameInfo, FrameType};
     let dir = tempfile::tempdir().unwrap();
-    let (nj7p, _mgmt, sends) = secured_handle(&dir.path().join("nj7p.counter"), "NJ7P", "N7LEM");
+    let (nj7p, _nj7p_mgmt, nj7p_sends) =
+        secured_handle(&dir.path().join("nj7p.counter"), "NJ7P", "N7LEM");
     let (n7lem, _n7lem_mgmt, _n7lem_sends) =
         secured_handle(&dir.path().join("n7lem.counter"), "N7LEM", "NJ7P");
-    let request = protocol::arngll::beacon::MacCommand::BeaconRequest { nonce: None }.encode();
-    let through_nj7p =
-        FrameInfo::data(ham("W1AW"), ham("N7LEM"), Some((ham("NJ7P"), Direction::Inbound)))
-            .as_type(FrameType::MacCommand);
-    let sealed = n7lem.mac(VHF).unwrap().arngll_frame(&through_nj7p, &request).unwrap();
-    assert!(FrameInfo::parse(&sealed).unwrap().0.security().is_some());
-    nj7p.route_frame(VHF, &sealed);
-    assert!(sends.try_recv().is_err(), "NJ7P shares no key with W1AW");
+    let heard = arngll_heard_by(&nj7p, "NJ7P");
+    let mac = n7lem.mac(VHF).unwrap();
+    let to_nj7p =
+        FrameInfo::data(ham("NJ7P"), ham("N7LEM"), Some((ham("NJ7P"), Direction::Inbound)))
+            .with_ack_requested(true);
+    let sends = |raw: &[u8]| {
+        nj7p.route_frame(VHF, raw);
+        assert_eq!(nj7p_sends.try_recv().expect("sent on").to_vec(), sent_on(raw));
+        let next = nj7p_sends.try_recv().expect("an answer");
+        assert!(nj7p_sends.try_recv().is_err());
+        next
+    };
+
+    let request = sends(&mac.arngll_frame(&to_nj7p, b"first").unwrap());
+    let (asks, _) = FrameInfo::parse(&request).unwrap();
+    assert_eq!((asks.frame_type(), asks.relay()), (FrameType::MacCommand, None));
+    n7lem.route_frame(VHF, &request);
+    let (beacon, says) = mac.beacons().due(Instant::now(), None).expect("the answer");
+    nj7p.route_frame(VHF, &mac.arngll_frame(&beacon, &says).unwrap());
+
+    let second = mac.arngll_frame(&to_nj7p, b"second").unwrap();
+    let ack = Ack { acs: acknowledgment(&sent_on(&second)), from: ham("NJ7P") };
+    assert_eq!(sends(&second).to_vec(), ack.frame().to_vec(&[]));
+    assert_eq!(heard.try_arngll().expect("heard").payload, Bytes::from_static(b"second"));
+}
+
+#[test]
+fn a_station_that_hears_its_own_frame_from_the_relay_asks_nobody() {
+    use protocol::arngll::{Direction, FrameInfo};
+    let dir = tempfile::tempdir().unwrap();
+    let key = protocol::arngll::security::Key::new(*b"the index key #1");
+    let security = crate::config::ArngllSecurity::keyless(dir.path().join("n7lem.counter"));
+    let (n7lem, _mgmt, sends) = handle_secured_by(security.sending_by(1, key), "N7LEM");
+    let to_all =
+        FrameInfo::data(HamAddr::BROADCAST, ham("N7LEM"), Some((ham("W1AW"), Direction::Inbound)));
+    let cq = n7lem.mac(VHF).unwrap().arngll_frame(&to_all, b"cq").unwrap();
+    n7lem.route_frame(VHF, &protocol::arngll::relay::sent_on(&cq));
+    assert!(sends.try_recv().is_err());
 }
 
 #[test]
@@ -2362,13 +2471,12 @@ fn an_ack_heard_reaches_the_sender_awaiting_it() {
     let them = ham("N7LEM");
     let sent =
         protocol::arngll::FrameInfo::data(them, us, None).with_ack_requested(true).to_vec(b"hello");
-    let (info, payload) = protocol::arngll::FrameInfo::parse(&sent).unwrap();
-    let asked = protocol::arngll::relay::Awaiting::of(&info, payload, &sent).unwrap();
+    let (info, _) = protocol::arngll::FrameInfo::parse(&sent).unwrap();
+    let asked = protocol::arngll::relay::Ack::to_await(&info, &sent).unwrap();
     let mut awaited = handle.acks().expect(VHF, asked);
 
-    let ack = protocol::arngll::relay::generate_ack(&info, &sent).unwrap();
-    handle.route_frame(VHF, &ack.to_vec(&[]));
-    assert_eq!(awaited.try_recv(), Ok(protocol::arngll::relay::Ack::heard(&ack).unwrap()));
+    handle.route_frame(VHF, &asked.frame().to_vec(&[]));
+    assert_eq!(awaited.try_recv(), Ok(asked));
     assert!(port_rx.try_recv().is_err(), "an ack is answered by nothing");
 }
 

@@ -75,6 +75,7 @@ fn two_senders_send_their_frames_in_the_order_of_the_counters() {
 #[test]
 fn a_frame_heard_twice_at_once_is_taken_once() {
     use protocol::arngll::beacon::Beacon;
+    use protocol::arngll::relay::Heard;
     use protocol::arngll::security::Key;
     use protocol::arngll::{FrameInfo, FrameType};
     use urf::arngll::HamAddr;
@@ -95,8 +96,10 @@ fn a_frame_heard_twice_at_once_is_taken_once() {
         let info = FrameInfo::data(addr("NJ7P"), addr("N7LEM"), None);
         let hear = |port: &Port, wire: &[u8]| {
             let (info, payload) = FrameInfo::parse(wire).expect("a frame");
-            port.hear(&info, payload, wire, std::time::Instant::now())
-                .map(|opened| opened.into_owned())
+            let Heard::Arrived(frame) = Heard::of(info, payload, wire) else {
+                panic!("a direct frame");
+            };
+            port.hear(&frame, std::time::Instant::now()).map(|opened| opened.into_owned())
         };
         let nonce = nj7p.ask(addr("N7LEM"), std::time::Instant::now());
         let says = Beacon { protocol: 1, params: Vec::new(), nonce }.encode();

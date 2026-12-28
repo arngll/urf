@@ -16,8 +16,12 @@ fn beacon_of((frame, says): &(FrameInfo, Vec<u8>)) -> (FrameInfo, Beacon) {
     (frame.clone(), Beacon::parse(says).unwrap())
 }
 
-fn to_all() -> (HamAddr, HamAddr) {
-    (ham("VK3XX"), HamAddr::BROADCAST)
+fn between(src: &str, dst: &str) -> Ends {
+    Ends { src: ham(src), dst: ham(dst), relay: None }
+}
+
+fn to_all() -> Ends {
+    Ends { src: ham("VK3XX"), dst: HamAddr::BROADCAST, relay: None }
 }
 
 #[test]
@@ -85,8 +89,8 @@ fn an_answer_to_one_station_goes_to_it_and_leaves_what_is_due_to_the_others() {
     let nonce = |octet| Some(Nonce::new(&[octet]).unwrap());
     let at = start + Duration::from_secs(60);
     beacons.asked(start, Duration::from_secs(60), to_all(), nonce(1));
-    beacons.asked(start, Duration::ZERO, (ham("VK3XX"), ham("N7LEM")), nonce(2));
-    beacons.asked(start, Duration::from_secs(1), (ham("VK3XX"), ham("W1AW")), nonce(3));
+    beacons.asked(start, Duration::ZERO, between("VK3XX", "N7LEM"), nonce(2));
+    beacons.asked(start, Duration::from_secs(1), between("VK3XX", "W1AW"), nonce(3));
 
     let sent = || {
         let (frame, beacon) = beacon_of(&beacons.due(at, Some(ham("VK3XX")))?);
@@ -103,14 +107,30 @@ fn an_answer_to_one_station_goes_to_it_and_leaves_what_is_due_to_the_others() {
 fn an_answer_is_from_the_address_asked_on_a_port_with_an_address_of_its_own_or_none() {
     let start = Instant::now();
     let beacons = Beacons::new(&policy(None), start);
-    beacons.asked(start, Duration::ZERO, (ham("KZ2X"), ham("N7LEM")), None);
-    beacons.asked(start, Duration::from_millis(1), (ham("NJ7P"), ham("N7LEM")), None);
+    beacons.asked(start, Duration::ZERO, between("KZ2X", "N7LEM"), None);
+    beacons.asked(start, Duration::from_millis(1), between("NJ7P", "N7LEM"), None);
     let at = start + Duration::from_millis(1);
-    let between = |us| {
+    let sent = |us| {
         let (frame, _) = beacons.due(at, us)?;
         Some((frame.src(), frame.dst()))
     };
-    assert_eq!(between(Some(ham("VK3XX"))), Some((ham("KZ2X"), ham("N7LEM"))));
-    assert_eq!(between(None), Some((ham("NJ7P"), ham("N7LEM"))));
-    assert_eq!(between(None), None);
+    assert_eq!(sent(Some(ham("VK3XX"))), Some((ham("KZ2X"), ham("N7LEM"))));
+    assert_eq!(sent(None), Some((ham("NJ7P"), ham("N7LEM"))));
+    assert_eq!(sent(None), None);
+}
+
+#[test]
+fn an_answer_goes_through_the_relay_that_the_request_came_through() {
+    use protocol::arngll::Direction;
+    let start = Instant::now();
+    let beacons = Beacons::new(&policy(None), start);
+    let direct = between("VK3XX", "N7LEM");
+    let relayed = Ends { relay: Some(ham("W1AW")), ..direct };
+    beacons.asked(start, Duration::ZERO, relayed, None);
+    beacons.asked(start, Duration::from_millis(1), direct, None);
+    let at = start + Duration::from_millis(1);
+    let relay = || Some(beacons.due(at, None)?.0.relay());
+    assert_eq!(relay(), Some(Some((ham("W1AW"), Direction::Inbound))));
+    assert_eq!(relay(), Some(None));
+    assert_eq!(relay(), None);
 }

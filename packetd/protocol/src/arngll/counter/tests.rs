@@ -35,6 +35,29 @@ fn a_counter_a_peer_has_used_or_one_below_it_is_a_replay() {
 }
 
 #[test]
+fn a_frame_acknowledged_lately_is_told_from_one_never_taken() {
+    let mut peers = Peers::default();
+    learns(&mut peers, n7lem(), 0);
+    for counter in [2, 3] {
+        assert_eq!(peers.take(n7lem(), counter), Ok(()));
+        peers.acknowledged(n7lem(), counter);
+    }
+    assert_eq!(peers.take(n7lem(), 2), Err(NotFresh::Repeat));
+    assert_eq!(peers.take(n7lem(), 3), Err(NotFresh::Repeat));
+    assert_eq!(peers.take(n7lem(), 1), Err(NotFresh::Used));
+    let w1aw = ham("W1AW");
+    learns(&mut peers, w1aw, 5);
+    assert_eq!(peers.take(w1aw, 3), Err(NotFresh::Used));
+
+    for counter in 4..=66 {
+        assert_eq!(peers.take(n7lem(), counter), Ok(()));
+        peers.acknowledged(n7lem(), counter);
+    }
+    assert_eq!(peers.take(n7lem(), 2), Err(NotFresh::Used), "64 are remembered");
+    assert_eq!(peers.take(n7lem(), 3), Err(NotFresh::Repeat));
+}
+
+#[test]
 fn nothing_is_fresh_from_a_peer_until_a_beacon_says_where_its_counter_is() {
     let mut peers = Peers::default();
     let now = Instant::now();
@@ -102,13 +125,13 @@ fn an_ask_nobody_answers_is_forgotten_after_a_minute() {
     assert_eq!(peers.ask(n7lem(), || nonce(2), last), None, "the ask stands");
     assert!(!peers.answered(n7lem(), 0, &nonce(1), t0 + ASK_LIFETIME));
     assert_eq!(peers.ask(n7lem(), || nonce(2), t0 + ASK_LIFETIME), Some(nonce(2)));
-    assert_eq!(peers.0.len(), 1, "the old one is not kept");
+    assert_eq!(peers.peers.len(), 1, "the old one is not kept");
 
     // Asking about one peer sweeps the asks about the others.
     assert!(peers.ask(ham("W1AW"), || nonce(3), t0 + ASK_LIFETIME).is_some());
-    assert_eq!(peers.0.len(), 2);
+    assert_eq!(peers.peers.len(), 2);
     assert!(peers.ask(ham("K1ABC"), || nonce(4), t0 + 2 * ASK_LIFETIME).is_some());
-    assert_eq!(peers.0.len(), 1, "only the ask just made stands");
+    assert_eq!(peers.peers.len(), 1, "only the ask just made stands");
 }
 
 #[test]

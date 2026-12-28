@@ -450,7 +450,7 @@ async fn an_arngll_message_to_a_station_is_sent_until_acknowledged_or_given_up()
         let (info, payload) = FrameInfo::parse(&frames[1]).unwrap();
         assert_eq!((info.src(), info.dst()), (ham("KZ2X"), ham("N7LEM")));
         assert_eq!(payload, b"hello");
-        let ack = relay::generate_ack(&info, &frames[1]).unwrap();
+        let ack = relay::Ack::to_await(&info, &frames[1]).unwrap().frame();
         station.switch.route_frame(VHF, &ack.to_vec(&[]));
     };
     let (sent, ()) = tokio::join!(asked, acknowledged);
@@ -493,11 +493,9 @@ async fn a_message_through_a_relay_goes_until_its_destination_acknowledges_what_
         let toward = station.vhf.try_recv().unwrap();
         assert_eq!(toward.to_vec(), relayed_by("W1AW", Direction::Inbound, true).to_vec(b"hello"));
         ack(&toward);
-        ack(&onward);
         fire.send(()).unwrap();
 
         let (_, fire) = acks.recv().await.unwrap();
-        station.switch.route_frame(VHF, &onward);
         station.switch.route_frame(VHF, &onward);
         for _ in 0..10 {
             tokio::task::yield_now().await;
@@ -508,6 +506,26 @@ async fn a_message_through_a_relay_goes_until_its_destination_acknowledges_what_
     let (sent, ()) = tokio::join!(asked, answered);
     assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: true, tries: 2 }));
     assert!(acks.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_source_that_never_heard_its_relay_knows_the_destinations_ack() {
+    let mut station = station();
+    let mut acks = std::mem::replace(&mut station.acks, mpsc::unbounded_channel().1);
+    let client = station.registered().await;
+    let through_w1aw = arngll::wire::Send {
+        relay: Some(Address::parse("W1AW").unwrap()),
+        ..message(to_station("N7LEM"))
+    };
+    let asked = station.sends_arngll(&client, through_w1aw);
+    let answered = async {
+        let (_, _fire) = acks.recv().await.unwrap();
+        let onward = relay::sent_on(&station.vhf.try_recv().unwrap());
+        let ack = relay::Ack { acs: relay::acknowledgment(&onward), from: ham("N7LEM") };
+        station.switch.route_frame(VHF, &ack.frame().to_vec(&[]));
+    };
+    let (sent, ()) = tokio::join!(asked, answered);
+    assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: true, tries: 1 }));
 }
 
 #[tokio::test]
@@ -594,7 +612,7 @@ async fn a_relay_drops_a_frame_its_destination_never_acknowledges() {
 
 fn hears_an_ack_of(station: &Station, sent: &port::Leaving) {
     let (info, _) = FrameInfo::parse(sent).unwrap();
-    let ack = relay::generate_ack(&info, sent).unwrap();
+    let ack = relay::Ack::to_await(&info, sent).unwrap().frame();
     station.switch.route_frame(VHF, &ack.to_vec(&[]));
 }
 
@@ -720,7 +738,7 @@ async fn an_arngll_message_to_all_stations_is_sent_once_and_asks_nothing() {
     let on_the_air = station.on_the_air().await;
     let (info, _) = FrameInfo::parse(&on_the_air).unwrap();
     assert_eq!(info.dst(), urf::arngll::HamAddr::BROADCAST);
-    assert_eq!(relay::generate_ack(&info, &on_the_air), None);
+    assert_eq!(relay::Ack::to_await(&info, &on_the_air), None);
     let _held = station.bind_arngll(&other, "KZ2X", "vhf").await.unwrap();
     let refused = station.sends_arngll(&client, message(to_station("N7LEM"))).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::InUse);
@@ -867,7 +885,7 @@ async fn a_packet_is_sent_to_a_group_once_and_asks_nothing() {
     let on_the_air = station.on_the_air().await;
     let (info, payload) = FrameInfo::parse(&on_the_air).unwrap();
     assert_eq!((info.dst().to_string(), payload), ("FBFB".to_owned(), &b"hello"[..]));
-    assert_eq!(relay::generate_ack(&info, &on_the_air), None);
+    assert_eq!(relay::Ack::to_await(&info, &on_the_air), None);
 }
 
 #[tokio::test]

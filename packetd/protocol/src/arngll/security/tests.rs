@@ -75,6 +75,26 @@ fn the_relay_address_is_not_covered_as_the_specification_has_it() {
 }
 
 #[test]
+fn a_frame_that_a_relay_has_sent_on_opens_as_its_source_sealed_it() {
+    for security in [Security::authenticated(KeyId::Pair, 1, MicLen::Octets8), encrypted()] {
+        let through = |direction| {
+            FrameInfo::data(ham("N6DRC"), ham("N6NFI"), Some((ham("VK3XX"), direction)))
+                .with_security(Some(security))
+                .to_vec(b"via")
+        };
+        let mut wire = through(Direction::Inbound);
+        seal(&key(), &mut wire).unwrap();
+        let onward = crate::arngll::relay::sent_on(&wire);
+        let mut sealed_onward = through(Direction::Outbound);
+        seal(&key(), &mut sealed_onward).unwrap();
+        assert_eq!(onward, sealed_onward);
+        for wire in [wire, onward] {
+            assert_eq!(open(&key(), &wire).unwrap().1, b"via");
+        }
+    }
+}
+
+#[test]
 fn an_address_sent_longer_than_it_needs_opens_as_it_was_sealed() {
     let mut wire = std::vec![
         0x17, 0x80, // data; 4-octet destination, 8-octet source; S

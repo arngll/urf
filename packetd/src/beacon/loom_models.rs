@@ -9,7 +9,7 @@ use loom::sync::Arc;
 use protocol::arngll::beacon::Nonce;
 use urf::arngll::HamAddr;
 
-use super::Beacons;
+use super::{Beacons, Ends};
 use crate::config::PortArngll;
 
 const INTERVAL: Duration = Duration::from_secs(600);
@@ -55,7 +55,8 @@ fn a_request_while_a_beacon_goes_out_is_never_lost() {
             let beacons = Arc::clone(&beacons);
             let nonce = nonce.clone();
             loom::thread::spawn(move || {
-                beacons.asked(at, Duration::ZERO, (us(), HamAddr::BROADCAST), Some(nonce))
+                let to_all = Ends { src: us(), dst: HamAddr::BROADCAST, relay: None };
+                beacons.asked(at, Duration::ZERO, to_all, Some(nonce))
             })
         };
         let sent = beacons.due(at, Some(us()));

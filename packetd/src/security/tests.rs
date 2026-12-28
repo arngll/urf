@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use protocol::arngll::beacon::{Beacon, MacCommand, Nonce};
 use protocol::arngll::counter::ASK_LIFETIME;
+use protocol::arngll::relay::Heard;
 use protocol::arngll::security::Key;
-use protocol::arngll::{FrameType, KeyId, MicLen};
+use protocol::arngll::{Direction, KeyId, MicLen};
 
 use super::*;
 use urf::arngll::testing::ham;
@@ -46,7 +47,10 @@ fn heard<'a>(port: &Port, wire: &'a [u8]) -> Result<Cow<'a, [u8]>, NotHeard> {
 
 fn heard_at<'a>(port: &Port, wire: &'a [u8], now: Instant) -> Result<Cow<'a, [u8]>, NotHeard> {
     let (info, payload) = FrameInfo::parse(wire).unwrap();
-    port.hear(&info, payload, wire, now)
+    let Heard::Arrived(frame) = Heard::of(info, payload, wire) else {
+        panic!("an Ack, or a frame on its way to a relay");
+    };
+    port.hear(&frame, now)
 }
 
 fn finds((hearer, us): (&Port, &str), (peer, them): (&Port, &str)) {
@@ -201,15 +205,12 @@ fn a_frame_to_a_station_with_no_pair_key_goes_by_the_index_key_or_not_at_all() {
 }
 
 #[test]
-fn an_ack_goes_as_it_is_and_a_beacon_does_without_an_index_key() {
+fn a_beacon_goes_as_it_is_without_an_index_key() {
     let dir = tempfile::tempdir().unwrap();
-    let heard_from = data("N7LEM", "NJ7P").with_ack_requested(true);
-    let ack = protocol::arngll::relay::generate_ack(&heard_from, &heard_from.to_vec(b"x")).unwrap();
     let beacon = FrameInfo::data(HamAddr::BROADCAST, ham("N7LEM"), None).as_type(FrameType::Beacon);
     let says = Beacon { protocol: 90, params: vec![], nonce: None }.encode();
 
     let paired = started(ArngllSecurity::keyless(dir.path().join("a")).sharing("NJ7P", shared()));
-    assert_eq!(paired.seal(&ack, &[]), Ok(ack.to_vec(&[])));
     assert_eq!(paired.seal(&beacon, &says), Ok(beacon.to_vec(&says)));
 
     let indexed = started(
@@ -217,7 +218,6 @@ fn an_ack_goes_as_it_is_and_a_beacon_does_without_an_index_key() {
             .sharing("NJ7P", shared())
             .sending_by(1, for_all()),
     );
-    assert_eq!(indexed.seal(&ack, &[]), Ok(ack.to_vec(&[])));
     let sealed = indexed.seal(&beacon, &says).unwrap();
     assert_eq!(
         FrameInfo::parse(&sealed).unwrap().0.security().map(|s| s.key()),
@@ -226,7 +226,7 @@ fn an_ack_goes_as_it_is_and_a_beacon_does_without_an_index_key() {
 }
 
 #[test]
-fn an_unsecured_frame_is_heard_only_when_it_is_an_ack_a_beacon_or_a_beacon_request() {
+fn an_unsecured_frame_is_heard_only_when_it_is_a_beacon_or_a_beacon_request() {
     let dir = tempfile::tempdir().unwrap();
     let nj7p = started(ArngllSecurity::keyless(dir.path().join("b")).sharing("N7LEM", shared()));
     let plain = |info: FrameInfo, payload: &[u8]| info.to_vec(payload);
@@ -234,16 +234,12 @@ fn an_unsecured_frame_is_heard_only_when_it_is_an_ack_a_beacon_or_a_beacon_reque
     let request = MacCommand::BeaconRequest { nonce: None }.encode();
     let report = MacCommand::SignalReportRequest.encode();
     let says = Beacon { protocol: 90, params: vec![], nonce: None }.encode();
-    let sent = data("N7LEM", "NJ7P").with_ack_requested(true);
-    let ack = protocol::arngll::relay::generate_ack(&sent, &sent.to_vec(b"x")).unwrap();
 
     let data_frame = plain(data("NJ7P", "N7LEM"), b"hello");
     assert_eq!(heard(&nj7p, &data_frame), Err(NotHeard::Unsecured));
     let reported = plain(data("NJ7P", "N7LEM").as_type(FrameType::MacCommand), &report);
     assert_eq!(heard(&nj7p, &reported), Err(NotHeard::Unsecured));
 
-    let acked = plain(ack, &[]);
-    assert_eq!(heard(&nj7p, &acked), Ok(Cow::Borrowed(&[][..])));
     let beaconed = plain(
         FrameInfo::data(HamAddr::BROADCAST, ham("N7LEM"), None).as_type(FrameType::Beacon),
         &says,
@@ -296,46 +292,27 @@ fn a_beacon_request_below_its_senders_counter_is_heard_and_teaches_nothing() {
 }
 
 #[test]
-fn a_relay_opens_a_frame_with_the_senders_key_and_seals_it_with_the_next_stations() {
+fn a_frame_through_a_relay_goes_by_the_key_and_the_counter_of_its_source() {
     let dir = tempfile::tempdir().unwrap();
-    let first_hop = Key::new(*b"n7lem-vk3xx key!");
-    let second_hop = Key::new(*b"vk3xx-nj7p key!!");
-    let n7lem =
-        started(ArngllSecurity::keyless(dir.path().join("a")).sharing("VK3XX", first_hop.clone()));
-    let vk3xx = started(
-        ArngllSecurity::keyless(dir.path().join("c"))
-            .sharing("N7LEM", first_hop)
-            .sharing("NJ7P", second_hop.clone()),
+    let n7lem = started(
+        ArngllSecurity::keyless(dir.path().join("a"))
+            .sharing("NJ7P", shared())
+            .sharing("VK3XX", Key::new(*b"n7lem-vk3xx key!")),
     );
-    let nj7p = started(ArngllSecurity::keyless(dir.path().join("b")).sharing("VK3XX", second_hop));
-    finds((&vk3xx, "VK3XX"), (&n7lem, "N7LEM"));
-    finds((&nj7p, "NJ7P"), (&vk3xx, "VK3XX"));
+    let nj7p = started(
+        ArngllSecurity::keyless(dir.path().join("b"))
+            .sharing("N7LEM", shared())
+            .sharing("VK3XX", Key::new(*b"vk3xx-nj7p key!!")),
+    );
+    finds((&nj7p, "NJ7P"), (&n7lem, "N7LEM"));
 
     let inbound =
         FrameInfo::data(ham("NJ7P"), ham("N7LEM"), Some((ham("VK3XX"), Direction::Inbound)));
-    let wire = n7lem.seal(&inbound, b"via").unwrap();
-    assert_eq!(heard(&nj7p, &wire), Err(NotHeard::NoKey), "N7LEM's to VK3XX");
-    let (info, _) = FrameInfo::parse(&wire).unwrap();
-    let payload = heard(&vk3xx, &wire).unwrap();
-    let relayed = protocol::arngll::relay::relay(&info, &[ham("VK3XX")]).unwrap();
-    let onward = vk3xx.sent_on(relayed, &payload).unwrap().send(Vec::from).unwrap();
+    let onward = protocol::arngll::relay::sent_on(&n7lem.seal(&inbound, b"via").unwrap());
     assert_eq!(heard(&nj7p, &onward), Ok(Cow::Borrowed(&b"via"[..])));
-}
-
-#[test]
-fn a_relay_sends_on_encrypted_what_came_encrypted() {
-    let dir = tempfile::tempdir().unwrap();
-    let vk3xx = started(ArngllSecurity::keyless(dir.path().join("c")).sharing("NJ7P", shared()));
-    let encrypted = Security::authenticated(KeyId::Pair, 7, MicLen::Octets8).encrypting(true);
-    let relayed =
-        FrameInfo::data(ham("NJ7P"), ham("N7LEM"), Some((ham("VK3XX"), Direction::Outbound)))
-            .with_security(Some(encrypted));
-    let onward = vk3xx.sent_on(relayed, b"secret").unwrap().send(Vec::from).unwrap();
-    let (sent, payload) = FrameInfo::parse(&onward).unwrap();
-    assert!(sent.security().unwrap().encrypted());
-    assert_ne!(payload, b"secret");
-    let (_, opened) = security::open(&shared(), &onward).unwrap();
-    assert_eq!(opened, b"secret");
+    assert_eq!(heard(&nj7p, &onward), Err(NotHeard::Replay));
+    let direct = n7lem.seal(&data("NJ7P", "N7LEM"), b"direct").unwrap();
+    assert_eq!(heard(&nj7p, &direct), Ok(Cow::Borrowed(&b"direct"[..])));
 }
 
 #[test]
@@ -606,17 +583,25 @@ fn a_beacon_request_from_a_station_not_known_is_heard_and_a_beacon_that_answers_
 #[test]
 fn a_relayed_frame_given_another_relays_address_is_not_taken_again() {
     let dir = tempfile::tempdir().unwrap();
-    let vk3xx = started(ArngllSecurity::keyless(dir.path().join("a")).sending_by(1, for_all()));
-    let nj7p = started(ArngllSecurity::keyless(dir.path().join("b")).indexing(1, for_all()));
-    finds((&nj7p, "NJ7P"), (&vk3xx, "VK3XX"));
-    let from =
+    let indexed = |file: &str| {
+        started(ArngllSecurity::keyless(dir.path().join(file)).sending_by(1, for_all()))
+    };
+    let (n7lem, vk3yy, nj7p) = (indexed("a"), indexed("b"), indexed("c"));
+    finds((&nj7p, "NJ7P"), (&n7lem, "N7LEM"));
+    let through =
         |relay| FrameInfo::data(ham("NJ7P"), ham("N7LEM"), Some((ham(relay), Direction::Outbound)));
-    let wire = vk3xx.seal(&from("VK3XX"), b"once").unwrap();
+    for _ in 0..5 {
+        let wire = n7lem.seal(&through("VK3XX"), b"early").unwrap();
+        assert!(heard(&nj7p, &wire).is_ok());
+    }
+    let wire = n7lem.seal(&through("VK3XX"), b"once").unwrap();
     assert!(heard(&nj7p, &wire).is_ok());
 
     let (sealed, payload) = FrameInfo::parse(&wire).unwrap();
-    let renamed = from("VK3YY").with_security(sealed.security()).to_vec(payload);
-    assert_eq!(heard(&nj7p, &renamed), Err(NotHeard::Unknown));
-    assert!(nj7p.ask(ham("VK3YY"), Instant::now()).is_some());
-    assert_eq!(heard(&nj7p, &renamed), Err(NotHeard::Unknown));
+    let renamed = through("VK3YY").with_security(sealed.security()).to_vec(payload);
+    assert_ne!(renamed, wire);
+    assert!(security::open(&for_all(), &renamed).is_ok());
+    assert_eq!(heard(&nj7p, &renamed), Err(NotHeard::Replay), "VK3YY is not known");
+    finds((&nj7p, "NJ7P"), (&vk3yy, "VK3YY"));
+    assert_eq!(heard(&nj7p, &renamed), Err(NotHeard::Replay), "VK3YY's counter is lower");
 }

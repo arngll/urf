@@ -3,8 +3,7 @@
 //! Every interleaving of senders waiting on, and giving up on, one
 //! acknowledgment.
 
-use protocol::arngll::FrameInfo;
-use protocol::arngll::relay::{Ack, Awaiting};
+use protocol::arngll::relay::Ack;
 use urf::arngll::HamAddr;
 
 use super::Awaited;
@@ -15,21 +14,18 @@ use crate::port;
 #[test]
 fn forgetting_one_sender_never_loses_another() {
     loom::model(|| {
-        let ham = |call| HamAddr::try_from_callsign(call).expect("a callsign");
-        let frame = FrameInfo::data(ham("N7LEM"), ham("KZ2X"), None).with_ack_requested(true);
-        let raw = frame.to_vec(b"hello");
-        let awaiting = Awaiting::of(&frame, b"hello", &raw).expect("it asks for an ack");
+        let from = HamAddr::try_from_callsign("N7LEM").expect("a callsign");
+        let ack = Ack { acs: 0x10C9, from };
         let awaited = loom::sync::Arc::new(Awaited::default());
-        let gave_up = awaited.expect(port::num(1), awaiting.clone());
+        let gave_up = awaited.expect(port::num(1), ack);
         drop(gave_up);
         let forgetting = {
             let awaited = loom::sync::Arc::clone(&awaited);
             loom::thread::spawn(move || awaited.forget_closed())
         };
-        let mut waiting = awaited.expect(port::num(1), awaiting);
+        let mut waiting = awaited.expect(port::num(1), ack);
         forgetting.join().expect("the forgetting thread");
-        let ack = Ack::asked_by(&frame, &raw).expect("an ack");
-        awaited.heard(port::num(1), &ack.frame(), &[], &ack.frame().to_vec(&[]));
+        awaited.heard(port::num(1), ack);
         assert_eq!(waiting.try_recv(), Ok(ack));
     });
 }
