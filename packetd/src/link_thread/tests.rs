@@ -2019,18 +2019,19 @@ fn a_quiet_link_its_network_layer_has_finished_with_is_reaped() {
 }
 
 #[test]
-fn a_quiet_link_accepted_for_layer3_is_reaped_once_layer3_has_finished_with_it() {
+fn a_quiet_link_accepted_for_layer3_is_reaped_unless_layer3_has_begun_to_use_it() {
+    let (mut lt, _frame_tx, port_rx, _netrom_rx) = layer3_link();
+    let up_at = lt.timing.last_data.expect("the link came up");
+    lt.reap_if_idle_at(up_at + KILL_TIMEOUT - Duration::from_secs(1));
+    assert_eq!(controls(&port_rx), vec![]);
+    lt.reap_if_idle_at(up_at + KILL_TIMEOUT);
+    assert_eq!(controls(&port_rx), vec![disc()]);
+
     let (mut lt, frame_tx, port_rx, netrom_rx) = layer3_link();
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
-    let router = next_tapped(&netrom_rx).session.expect("the router's end");
-    let quiet = Instant::now() + KILL_TIMEOUT;
-    lt.reap_if_idle_at(quiet);
+    let _router = next_tapped(&netrom_rx).session.expect("the router's end");
+    lt.reap_if_idle_at(Instant::now() + KILL_TIMEOUT);
     assert_eq!(controls(&port_rx), vec![]);
-
-    router.disconnect().unwrap();
-    stepped(&mut lt, quiet);
-    lt.reap_if_idle_at(quiet);
-    assert_eq!(controls(&port_rx), vec![disc()]);
 }
 
 #[test]
@@ -5353,14 +5354,53 @@ fn a_link_its_last_network_layer_has_finished_with_is_given_up_after_n2_more_dis
 }
 
 #[test]
-fn a_link_accepted_for_layer3_stays_up_when_layer3_has_finished_with_it() {
+fn a_link_accepted_for_layer3_ends_once_layer3_has_finished_with_it() {
     let (mut lt, frame_tx, port_rx, netrom_rx) = layer3_link();
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
-    let router = next_tapped(&netrom_rx).session.expect("the router's end");
+    let mut router = next_tapped(&netrom_rx).session.expect("the router's end");
     router.disconnect().unwrap();
     stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![disc()]);
+    assert_eq!(rest(&mut router), vec![up()]);
+    answers(&mut lt, &frame_tx, Unnumbered::Ua);
+    assert_eq!(rest(&mut router), vec![Received::Closed(Closed::Local)]);
+}
+
+#[test]
+fn a_link_accepted_for_layer3_that_layer3_has_finished_with_ends_with_its_text_circuit() {
+    let (mut lt, frame_tx, port_rx, netrom_rx) = layer3_link();
+    let calls = listening_at_nj7p(&lt);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
+    let mut router = next_tapped(&netrom_rx).session.expect("the router's end");
+    deliver(&mut lt, &frame_tx, &i_frame(1, b"hello"));
+    let text = riding(&calls);
+    router.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(rest(&mut router), vec![up(), Received::Closed(Closed::Local)]);
     assert_eq!(controls(&port_rx), vec![]);
-    assert!(lt.is_up());
+
+    text.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![disc()]);
+}
+
+#[test]
+fn a_link_accepted_for_layer3_outlasts_a_text_circuit_that_was_on_it_before_layer3() {
+    let (mut lt, frame_tx, port_rx, netrom_rx) = layer3_link();
+    let calls = listening_at_nj7p(&lt);
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"hello"));
+    let mut text = riding(&calls);
+    text.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(rest(&mut text).last(), Some(&Received::Closed(Closed::Local)));
+    assert_eq!(controls(&port_rx), vec![]);
+
+    deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::NetRom, b"nodes"));
+    let router = next_tapped(&netrom_rx).session.expect("the router's end");
+    assert_eq!(controls(&port_rx), vec![]);
+    router.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![disc()]);
 }
 
 #[test]
