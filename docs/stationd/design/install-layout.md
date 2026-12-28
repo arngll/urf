@@ -106,12 +106,11 @@ A daemon is found beside the daemon that starts it.  stationd is in
 runs a modem or a packetd that is installed elsewhere.
 
 A program that is started for a connection, a session or a call is
-found in the station's helper directory.  station.kdl names it:
+found in the station's helper directory.  station.kdl names it, in its
+`station` block:
 
 ```kdl
-station {
-    libexec "/usr/local/libexec/urf"
-}
+libexec "/usr/local/libexec/urf"
 ```
 
 When the key is absent the helper directory is the directory of the
