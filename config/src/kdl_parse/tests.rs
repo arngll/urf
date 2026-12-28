@@ -551,6 +551,7 @@ fn a_quoted_node_name_is_the_same_key_as_its_bare_spelling() {
         r#"
 "station" {
     "id" "N7LEM"
+    "sockets" "/run/urf"
 }
 "services" {
     "bbs" {
