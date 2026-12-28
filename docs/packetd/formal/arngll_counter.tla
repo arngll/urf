@@ -1,0 +1,264 @@
+\* SPDX-License-Identifier: ISC
+---- MODULE arngll_counter ----
+\* The frame counters of secured ARNGLL: the counter that a station (the peer)
+\* seals each frame with and keeps across restarts, and the counter that
+\* another (the hearer) expects next from it.
+\*
+\* Matches packetd/src/security.rs (Port: start, seal, hear, ask, counter),
+\* packetd/protocol/src/arngll/counter.rs (Own, Peers), and
+\* ask_where_a_peer_is and answer_mac_command in packetd/src/switch.rs.  The
+\* design is arngll-security.md.
+\*
+\* Every frame that the peer has sent was recorded by a third station, which
+\* can send any of them again at any time and can keep the hearer from hearing
+\* one when it is first sent.  Hearing a frame off the air and hearing a
+\* recording of it are therefore one step (Hear).  The third station has no
+\* key.  It can have the peer answer a recorded beacon request again, because
+\* a request is heard whatever its counter is.
+\*
+\* A hearer that refuses a frame for its counter asks the peer for a beacon,
+\* with a nonce it has not used before, and a beacon with that nonce says where
+\* the peer's counter is, below what the hearer expects or not.
+\*
+\* Properties:
+\*
+\*   TakenOnce     the hearer takes a data frame at most once.
+\*   CountersOnce  no two frames are sealed with one counter under one key.
+\*
+\* The specification has both: a frame whose counter is below the peer's MUST
+\* be dropped, and a counter that has been used must NEVER be reused.  The
+\* model departs from arngll-security.md and from packetd in one rule,
+\* FreshEndsAsk.  The document says that a nonce is used once and that a beacon
+\* that echoes it cannot be a recording of an older exchange.  A beacon that was
+\* recorded while the nonce stood is one, if the hearer has taken later frames
+\* of the peer's since (.541).  Hearing a fresh frame shows that the peer's
+\* counter did not go back, so the question has been answered and the nonce is
+\* of no more use.
+\*
+\* The specification does not say what to do with a frame from a station that
+\* the hearer has no counter for.  packetd takes it, and so does the model, and
+\* TakenOnce then holds only while the hearer does not restart (.545).
+\*
+\* Left out: the MIC, except that a frame opens only under the key it was sealed
+\* with; the counter's end at 0xFFFFFFFF; frames sealed in one order and sent
+\* in another (.548); and the OCB nonce, which has the frame's source in it
+\* and the relay's counter once a relay has sealed the frame (.546).
+\*
+\* Each constant named for a rule is TRUE where the rule is kept, and a
+\* configuration with it FALSE shows the property that fails:
+\*
+\*   ChecksCounter    a frame below the counter expected is dropped
+\*   OnlyBeaconLearns a beacon request below it is heard, and teaches nothing
+\*   SpendsNonce      a beacon that echoes the nonce spends it even where the
+\*                    beacon's counter is fresh (.541)
+\*   FreshEndsAsk     any fresh frame of the peer's ends the asking (.541)
+\*   ReservesFirst    a counter is reserved in the file before it is used
+\*   SealsEachTry     a frame that goes again is sealed again
+\*   ChangesKey       a peer that starts its counter over changes its key
+\*                    (.547)
+\*   ProvesName       the station that a frame's counter is kept for is proved
+\*                    by the MIC, as the relay's address is not (.544)
+\*
+\* SpendsNonce is the rule of arngll-security.md.  FreshEndsAsk includes it, and
+\* a configuration with SpendsNonce TRUE and FreshEndsAsk FALSE shows that it is
+\* not enough.
+\*
+\* The numbers are those of issues under urf-knn.68.
+
+EXTENDS Integers, FiniteSets
+
+CONSTANTS
+    MaxSent,            \* frames that the peer sends
+    MaxAsks,
+    Block,              \* counters reserved at a time
+    MaxRestarts,        \* the peer's
+    MaxStartsOver,      \* times the peer's counter goes back to zero
+    MaxHearerRestarts,
+    ChecksCounter,
+    OnlyBeaconLearns,
+    SpendsNonce,
+    FreshEndsAsk,
+    ReservesFirst,
+    SealsEachTry,
+    ChangesKey,
+    ProvesName
+
+ASSUME /\ {MaxSent, Block} \subseteq Nat \ {0}
+       /\ {MaxAsks, MaxRestarts, MaxStartsOver, MaxHearerRestarts} \subseteq Nat
+       /\ {ChecksCounter, OnlyBeaconLearns, SpendsNonce, FreshEndsAsk,
+           ReservesFirst, SealsEachTry, ChangesKey, ProvesName} \subseteq BOOLEAN
+
+VARIABLES
+    key,            \* the key in use, which both stations change together
+    next,           \* the counter of the peer's next frame
+    stored,         \* what the peer's file says no frame has used
+    sent,           \* every frame the peer has sent
+    expects,        \* the least counter that is fresh, by the name it is kept
+                    \* for: zero where the hearer knows of none
+    asked,          \* the nonce that the hearer waits for, or zero
+    asks,           \* nonces used so far
+    taken,          \* data frames taken
+    twice,          \* a data frame was taken again
+    restarts, startsOver, hearerRestarts
+
+own == <<key, next, stored, sent, restarts, startsOver>>
+heard == <<expects, asked, asks, taken, twice, hearerRestarts>>
+vars == <<own, heard>>
+
+\* Without ProvesName the third station can put a second name on a frame.
+Names == {"peer", "other"}
+
+Frame ==
+    [id : 1 .. MaxSent, key : 0 .. MaxStartsOver, counter : Nat,
+     kind : {"data", "request", "beacon"}, nonce : 0 .. MaxAsks]
+
+TypeOK ==
+    /\ key \in 0 .. MaxStartsOver
+    /\ next \in Nat
+    /\ stored \in Nat
+    /\ sent \subseteq Frame
+    /\ expects \in [Names -> Nat]
+    /\ asked \in 0 .. asks
+    /\ asks \in 0 .. MaxAsks
+    /\ taken \subseteq 1 .. MaxSent
+    /\ twice \in BOOLEAN
+    /\ restarts \in 0 .. MaxRestarts
+    /\ startsOver \in 0 .. MaxStartsOver
+    /\ hearerRestarts \in 0 .. MaxHearerRestarts
+
+Unused == IF ReservesFirst THEN Block ELSE 0
+
+Init ==
+    /\ key = 0
+    /\ next = 0
+    /\ stored = Unused
+    /\ sent = {}
+    /\ expects = [n \in Names |-> 0]
+    /\ asked = 0
+    /\ asks = 0
+    /\ taken = {}
+    /\ twice = FALSE
+    /\ restarts = 0
+    /\ startsOver = 0
+    /\ hearerRestarts = 0
+
+----
+\* The peer.
+
+Seal(kind, nonce) ==
+    /\ Cardinality(sent) < MaxSent
+    /\ stored' = IF ReservesFirst /\ next = stored THEN stored + Block ELSE stored
+    /\ sent' = sent \cup {[id |-> Cardinality(sent) + 1, key |-> key,
+                           counter |-> next, kind |-> kind, nonce |-> nonce]}
+    /\ next' = next + 1
+    /\ UNCHANGED <<key, restarts, startsOver, heard>>
+
+\* A second try of a data frame is a Seal like the first.  Without the rule the
+\* octets sealed before go out again.
+SendAgain ==
+    /\ ~SealsEachTry
+    /\ Cardinality(sent) < MaxSent
+    /\ \E f \in sent :
+        /\ f.kind = "data"
+        /\ f.key = key
+        /\ sent' = sent \cup {[f EXCEPT !.id = Cardinality(sent) + 1]}
+    /\ UNCHANGED <<key, next, stored, restarts, startsOver, heard>>
+
+\* Without the rule the file is written some time after the counter is used.
+Store ==
+    /\ ~ReservesFirst
+    /\ stored < next
+    /\ stored' = next
+    /\ UNCHANGED <<key, next, sent, restarts, startsOver, heard>>
+
+\* A crash and an orderly stop are alike: the rest of the block is lost.
+Restart ==
+    /\ restarts < MaxRestarts
+    /\ restarts' = restarts + 1
+    /\ next' = stored
+    /\ stored' = stored + Unused
+    /\ UNCHANGED <<key, sent, startsOver, heard>>
+
+\* The counter goes back to zero, as the specification allows with a new key.
+\* A counter file that is missing is taken for zero too.
+StartOver ==
+    /\ startsOver < MaxStartsOver
+    /\ startsOver' = startsOver + 1
+    /\ key' = IF ChangesKey THEN key + 1 ELSE key
+    /\ next' = 0
+    /\ stored' = Unused
+    /\ UNCHANGED <<sent, restarts, heard>>
+
+----
+\* The hearer.
+
+Fresh(f, n) == ~ChecksCounter \/ f.counter >= expects[n]
+
+\* A beacon that says where the peer's counter is.
+Echoes(f, n) == f.kind = "beacon" /\ n = "peer" /\ asked # 0 /\ f.nonce = asked
+
+Learns(f, n) == expects' = [expects EXCEPT ![n] = f.counter + 1]
+
+Take(f) ==
+    IF f.kind = "data"
+    THEN taken' = taken \cup {f.id} /\ twice' = (twice \/ f.id \in taken)
+    ELSE UNCHANGED <<taken, twice>>
+
+HearFresh(f, n) ==
+    /\ Fresh(f, n)
+    /\ Learns(f, n)
+    /\ Take(f)
+    /\ asked' = IF n = "peer" /\ (FreshEndsAsk \/ (SpendsNonce /\ Echoes(f, n)))
+                THEN 0 ELSE asked
+    /\ UNCHANGED asks
+
+HearStale(f, n) ==
+    /\ ~Fresh(f, n)
+    /\ UNCHANGED <<taken, twice>>
+    /\ CASE Echoes(f, n) ->
+              Learns(f, n) /\ asked' = 0 /\ UNCHANGED asks
+         [] f.kind = "request" ->
+              /\ IF OnlyBeaconLearns THEN UNCHANGED expects ELSE Learns(f, n)
+              /\ UNCHANGED <<asked, asks>>
+         [] OTHER ->
+              /\ n = "peer" /\ asked = 0 /\ asks < MaxAsks
+              /\ asks' = asks + 1
+              /\ asked' = asks + 1
+              /\ UNCHANGED expects
+
+Hear(f, n) ==
+    /\ f.key = key
+    /\ n = "peer" \/ ~ProvesName
+    /\ HearFresh(f, n) \/ HearStale(f, n)
+    /\ UNCHANGED <<own, hearerRestarts>>
+
+\* An ask that nobody has answered is forgotten after a while.
+Forget ==
+    /\ asked # 0
+    /\ asked' = 0
+    /\ UNCHANGED <<own, expects, asks, taken, twice, hearerRestarts>>
+
+HearerRestart ==
+    /\ hearerRestarts < MaxHearerRestarts
+    /\ hearerRestarts' = hearerRestarts + 1
+    /\ expects' = [n \in Names |-> 0]
+    /\ asked' = 0
+    /\ UNCHANGED <<own, asks, taken, twice>>
+
+Next ==
+    \/ Seal("data", 0)
+    \/ Seal("request", 0)
+    \/ \E nonce \in 1 .. asks : Seal("beacon", nonce)
+    \/ SendAgain \/ Store \/ Restart \/ StartOver
+    \/ \E f \in sent, n \in Names : Hear(f, n)
+    \/ Forget \/ HearerRestart
+
+Spec == Init /\ [][Next]_vars
+
+----
+TakenOnce == ~twice
+
+CountersOnce ==
+    \A f, g \in sent : f.key = g.key /\ f.counter = g.counter => f = g
+
+====

@@ -150,6 +150,14 @@ it.  It echoes a nonce that this station chose, so it cannot be a
 recording of an older exchange.  And a nonce can be used only once, so
 the same beacon heard twice is a replay like any other.
 
+[arngll_counter.tla](/docs/packetd/formal/arngll_counter.tla) specifies the
+counters on both sides, and
+[the architecture](ax25-netrom-architecture.md) says what it covers.  It has
+one rule more than this section: a request also ends when any fresh frame of
+the peer's is heard.  Without that rule, a beacon that was recorded while its
+nonce was still good can be played back after later frames have been taken,
+and it then sets the peer's counter back below them.
+
 A nonce is eight random octets from the operating system.  If a nonce
 could be predicted, someone could obtain the peer's answer to it ahead
 of time and use that answer later to set the peer's counter back.  A

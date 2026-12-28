@@ -6873,6 +6873,55 @@ port with no `security` block drops secured frames, having no key to
 check them with.  The design is
 [arngll-security](arngll-security.md).
 
+**The ARNGLL models.**  Three TLA+ modules specify what ARNGLL adds to the
+frames: how a send is acknowledged, how a frame goes through a relay, and
+how the counters of secured frames keep a recording from being taken.  They
+are separate because each has a state of its own that does not depend on the
+others'.
+
+[arngll_ack.tla](/docs/packetd/formal/arngll_ack.tla) has two stations on
+one channel, a third whose carrier may take it, and several sends under way
+at once.  A send ends as delivered when an Ack comes that names the checksum
+of the try it is on, and only then, so the other station must have taken a
+frame of that send.  A try is given up once the channel has been clear for
+the whole `ack-timeout`.  If the timeout is longer than the other station's
+Acks can wait on a clear channel, no try is given up while its Ack is still
+to come.  A send ends as failed when its last try is given up.  Every send
+ends, provided that the channel becomes clear again.  On a channel that never
+does, the timeout does not run and the sender waits for as long as that
+lasts.
+
+An Ack may be lost, and the frame then goes again though the other station
+has it.  The specification does not say what the station should do with the
+second copy.  packetd acknowledges it and hands it to the client again, so a
+client is handed each packet once only as long as no Ack is lost.  Nothing
+in a frame tells a second try from a second packet with the same content.
+
+[arngll_relay.tla](/docs/packetd/formal/arngll_relay.tla) has one send
+through a relay.  Only the relay that the frame names sends it on, and only
+while the direction bit is clear, so neither another station that relays nor
+the relay's own transmission makes a second copy.  The model follows the
+specification in having each station acknowledge in its own name, where
+packetd acknowledges as described under "Unconnected packets" above.  The
+sender then learns that the relay has the frame, which is all that the relay
+can vouch for.  With packetd's naming the sender is told that the destination
+has a frame that may never have reached it.  In neither case does the sender
+learn of a loss beyond the relay, because the relay sends the frame on once
+and waits for no Ack.
+
+[arngll_counter.tla](/docs/packetd/formal/arngll_counter.tla) has a station
+that seals frames, one that hears them, and a third that recorded every frame
+and may play any of them back at any time.  No counter is used twice under
+one key, whenever the sender restarts, because a counter is reserved in the
+file before it is used.  No data frame is taken twice, because a frame below
+the expected counter is dropped and only a beacon that echoes a nonce still
+in use can set that counter back.  The model holds only with a rule that
+packetd does not have yet, which [arngll-security](arngll-security.md)
+describes: any fresh frame from a peer ends the request for its beacon.  It
+also depends on the hearer not restarting, since packetd keeps its peers'
+counters in memory and takes the first frame of a station it has no counter
+for.
+
 **Beacons** (`beacon`).  A port beacons when its `arngll` block says
 how often: a Beacon frame from the port's HAM-64 address to all nodes,
 on the configured `netid`, saying the configured `protocol`, that the
