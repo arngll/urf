@@ -2,6 +2,7 @@
 
 pub mod example;
 
+use std::collections::VecDeque;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::pin::Pin;
@@ -52,7 +53,7 @@ struct Recorded {
     endpoints: Vec<Feed<v1::ax25::ListenEvent>>,
     netrom: Vec<Feed<v1::netrom::ListenEvent>>,
     unroutable: Vec<crate::station::Id>,
-    longest: Option<usize>,
+    longest: VecDeque<usize>,
     registrations: Vec<mpsc::UnboundedSender<Result<v1::RegisterReply, Status>>>,
     circuits_as: Option<ax25::wire::Established>,
     connects: Vec<v1::ax25::ConnectRequest>,
@@ -839,7 +840,7 @@ impl Recorded {
         !to.is_some_and(|to| self.unroutable.contains(&to))
     }
 
-    fn fits(&self, asked: &v1::SendPktRequest) -> Result<(), Status> {
+    fn fits(&mut self, asked: &v1::SendPktRequest) -> Result<(), Status> {
         let (field, length) = match &asked.packet {
             Some(v1::send_pkt_request::Packet::Netrom(send)) => ("netrom.info", send.info.len()),
             Some(v1::send_pkt_request::Packet::Ax25(send)) => ("ax25.info", send.info.len()),
@@ -848,8 +849,11 @@ impl Recorded {
             }
             _ => return Ok(()),
         };
-        match self.longest {
+        match self.longest.front().copied() {
             Some(longest) if length > longest => {
+                if self.longest.len() > 1 {
+                    self.longest.pop_front();
+                }
                 let why = format!("{length} bytes is more than the {longest} of a frame");
                 Err(crate::packet::status::too_long(&Malformed::new(field, why), longest))
             }
@@ -1466,7 +1470,11 @@ impl Recorder {
     }
 
     pub fn refuses_longer_than(&self, longest: usize) {
-        self.recorded().longest = Some(longest);
+        self.refuses_longer_than_each([longest]);
+    }
+
+    pub fn refuses_longer_than_each(&self, longest: impl IntoIterator<Item = usize>) {
+        self.recorded().longest = longest.into_iter().collect();
     }
 
     pub fn end_registration(&self) {

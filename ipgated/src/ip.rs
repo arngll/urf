@@ -5,6 +5,7 @@ use std::net::Ipv4Addr;
 use urf::ip::{HEADER, parse};
 
 mod checksum;
+pub(crate) mod fragment;
 pub(crate) mod igmp;
 pub(crate) mod ipv6;
 pub(crate) mod mld;

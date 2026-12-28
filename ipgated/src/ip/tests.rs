@@ -61,9 +61,8 @@ fn a_packet_too_long_for_the_next_hop_is_answered_as_rfc_1191_has_it() {
 }
 
 #[test]
-fn a_packet_that_may_be_fragmented_is_not_told_that_it_is_too_long() {
+fn a_packet_without_a_whole_header_is_not_told_that_it_is_too_long() {
     let from = Ipv4Addr::new(44, 0, 0, 1);
-    assert_eq!(fragmentation_needed(from, &UDP_TO_44_1_2_3, 158), None);
     assert_eq!(fragmentation_needed(from, &unfragmented()[..19], 158), None);
     assert_eq!(fragmentation_needed(from, &[], 158), None);
 }

@@ -127,10 +127,35 @@ async fn a_packet_too_long_for_the_ports_frame_is_heard_with_the_most_that_goes(
     recorder.refuses_longer_than(28);
     let (to, via) = (ham("W1AW"), Ipv4Addr::new(44, 0, 0, 3));
     assert_eq!(side.send(to, via, ipv4(via)), Ok(()));
-    let expected = Heard::TooLong { to, via, packet: ipv4(via), largest: 28 };
+    let to = Destination::Station(to);
+    let expected = Heard::TooLong { to, via: Some(via), packet: ipv4(via), largest: 28 };
     assert_eq!(next(&mut side).await, expected);
-    assert_eq!(side.broadcast(&ipv4(Ipv4Addr::new(44, 0, 0, 255))), Ok(()));
+    let everyone = ipv4(Ipv4Addr::new(44, 0, 0, 255));
+    assert_eq!(side.broadcast(&everyone), Ok(()));
+    let to = Destination::AllStations;
+    let expected = Heard::TooLong { to, via: None, packet: everyone, largest: 28 };
+    assert_eq!(next(&mut side).await, expected);
+}
+
+#[tokio::test]
+async fn an_ipv4_fragment_too_long_for_the_ports_frame_is_refused_and_ends_the_rest() {
+    let (mut side, recorder) = side().await;
+    recorder.refuses_longer_than(28);
+    let (to, via) = (Destination::Station(ham("W1AW")), Ipv4Addr::new(44, 0, 0, 3));
+    side.send_fragments(to, Some(via), ipv4(via), vec![ipv4(via), ipv4(via)]);
     assert_eq!(next(&mut side).await, Heard::Refused(Refused::TooLong));
+    assert_eq!(recorder.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn an_unacknowledged_ipv4_fragment_is_heard_with_its_whole_packet() {
+    let (mut side, recorder) = side().await;
+    recorder.acknowledges(false);
+    let (station, via) = (ham("W1AW"), Ipv4Addr::new(44, 0, 0, 3));
+    let fragment = Bytes::from_static(&[0x45]);
+    side.send_fragments(Destination::Station(station), Some(via), ipv4(via), vec![fragment]);
+    let expected = Heard::Unacknowledged { to: station, via, packet: ipv4(via) };
+    assert_eq!(next(&mut side).await, expected);
 }
 
 #[tokio::test]
