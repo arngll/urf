@@ -9,7 +9,9 @@ use urf_protocol::ax25::{
     ControlField, Final, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind,
 };
 
-use super::super::state::{Disconnected, Indication, LinkContext, NegotiatedParams, Timers};
+use super::super::state::{
+    Disconnected, ErrorCode, Indication, LinkContext, NegotiatedParams, Timers,
+};
 use super::{Event, Link};
 use crate::tests::fixtures::{local, remote, remote_to_local};
 use crate::timers::TimerChange;
@@ -661,6 +663,44 @@ fn a_frame_past_the_window_is_asked_for_once_the_selectively_rejected_one_has_ar
     let srej = (SupervisoryKind::Srej, 1, Final::Final, vec![]);
     let rej = (SupervisoryKind::Rej, 3, Final::NotFinal, vec![]);
     assert_eq!(asked, [srej, rej]);
+}
+
+fn indications_of(ns: u8, link: Link, ctx: &mut LinkContext) -> Vec<Indication> {
+    let frame = peers_i(ctx.modulus(), ns);
+    let (_, effects) = link.handle(ctx, Event::FrameReceived(frame));
+    effects.indications
+}
+
+#[test]
+fn a_frame_within_the_peers_window_that_a_lagging_session_leaves_no_room_for_is_no_error() {
+    for (hdlc, window, last) in [
+        (SREJ_MULTIFRAME_128, 32, 32),
+        (REJ_128, 32, 32),
+        (SREJ_MULTIFRAME_8, 4, 4),
+        ([0x82, 0xA4, 0x02], 4, 4),
+    ] {
+        let mut ctx = station();
+        let link = calling(&mut ctx, hdlc, window);
+        let (link, _) = hears_all_but(link, &mut ctx, &[0, 2, 3]);
+        assert_eq!(indications_of(last, link, &mut ctx), [], "{hdlc:02X?}");
+    }
+}
+
+#[test]
+fn a_frame_a_whole_window_ahead_of_vr_is_error_p_whether_or_not_the_session_lags() {
+    for (hdlc, window) in [(SREJ_MULTIFRAME_128, 32), (REJ_128, 32), (SREJ_MULTIFRAME_8, 3)] {
+        for lags in [false, true] {
+            let mut ctx = station();
+            let link = calling(&mut ctx, hdlc, window);
+            let (mut link, _) = hears_all_but(link, &mut ctx, &[0]);
+            if !lags {
+                assert_eq!(taken(&mut link, &ctx), [0], "{hdlc:02X?}");
+            }
+            let error = Indication::Error { code: ErrorCode::P };
+            let indications = indications_of(window + 1, link, &mut ctx);
+            assert_eq!(indications, [error], "{hdlc:02X?} lags: {lags}");
+        }
+    }
 }
 
 const T1: TimerChange = TimerChange::Start(Duration::from_millis(3680));

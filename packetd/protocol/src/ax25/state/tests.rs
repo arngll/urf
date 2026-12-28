@@ -1829,9 +1829,9 @@ fn recv_window_above_window_not_full_sends_rej() {
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(1, 0, b"b")));
     assert!(!conn.windows.rx.is_full());
 
-    // ns=3: distance=3=window_size.  Outside window but < modulus/2=4.
+    // ns=5: distance=3=window_size.  Outside window but < modulus/2=4.
     // Peer jumped ahead — trigger REJ, not RxBusy.
-    let effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(3, 0, b"c")));
+    let effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(5, 0, b"c")));
 
     let frame = one_frame(&mut conn);
     assert!(
@@ -1846,7 +1846,7 @@ fn recv_window_above_window_not_full_sends_rej() {
 
     // The same frame again while the REJ stands: error P again, and
     // no second REJ.
-    let effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(3, 0, b"c")));
+    let effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(5, 0, b"c")));
     assert_eq!(
         effects,
         WindowEffects {
@@ -1858,7 +1858,7 @@ fn recv_window_above_window_not_full_sends_rej() {
     assert_eq!(conn.take_frames(), vec![]);
 
     let effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(4, 0, b"d")));
-    assert_eq!(effects.indications, vec![Indication::Error { code: ErrorCode::P }]);
+    assert_eq!(effects.indications, vec![]);
     assert_eq!(conn.take_frames(), vec![]);
 }
 
