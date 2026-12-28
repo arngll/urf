@@ -47,12 +47,17 @@ written=$(jq -c . "$stubs/out/2026-01-02.json" 2>/dev/null || echo null)
 rm -f "$stubs/out/2026-01-02.json"
 some=$(run test proptests fuzz)
 unknown=$(run no-such-gate)
+stub proptests 'printf "{\"blocked\": false, \"cases\": \"%0200000d\"}\n" 0'
+(cd "$stubs" && DAILY_DIR="$stubs/out" DAILY_DATE=2026-01-03 tools/daily.sh proptests >/dev/null 2>&1)
+large=$(jq -c '.gates[] | {gate, status, digits: (.report.cases | length)}' \
+  "$stubs/out/2026-01-03.json" 2>/dev/null) || large=null
+[ -n "$large" ] || large=null
 echo '{"a": {"x": {}}}' >"$stubs/tools/fuzz.json"
 unbudgeted=$(run fuzz)
 
 report=$(jq -nc --argjson all "$all" --argjson written "$written" --argjson ran "$ran" \
   --arg workers "$workers" \
-  --argjson some "$some" --argjson unknown "$unknown" \
+  --argjson some "$some" --argjson unknown "$unknown" --argjson large "$large" \
   --argjson unbudgeted "$unbudgeted" '
   def gate($name): $all.report.gates[] | select(.gate == $name);
   [
@@ -108,7 +113,9 @@ report=$(jq -nc --argjson all "$all" --argjson written "$written" --argjson ran 
            clean: $some.report.clean},
      want: {status: 0, blocked: false, clean: ["test", "proptests", "fuzz"]}},
     {name: "an unknown gate is a usage error, exit 1",
-     got: $unknown.status, want: 1}
+     got: $unknown.status, want: 1},
+    {name: "a report too long to pass as one argument is kept",
+     got: $large, want: {gate: "proptests", status: "clean", digits: 200000}}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,
