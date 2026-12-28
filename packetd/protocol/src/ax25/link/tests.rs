@@ -5,6 +5,7 @@
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
+use super::super::recovery::Recovery;
 use super::super::state::{
     Compression, Configured, Disconnect, Effects, Indication, Mod8Window, NegotiatedParams,
     RejectMode, RetriesRestart, RoundTrip, TimerId, Timers, Version, WindowEffects, WindowSize,
@@ -315,13 +316,13 @@ fn a_peer_that_does_no_xid_leaves_this_stations_t2_and_t3_and_the_default_set_st
     let (link, _effects) = link.handle(&mut ctx, dm());
     assert!(matches!(link, Link::SabmeTried(_)), "{link}");
     assert_eq!(own_timers(&ctx), (OWN_T2, Some(OWN_T3)));
-    assert_eq!((ctx.params.window_size.get(), ctx.params.max_info_len), (32, 256));
+    assert_eq!((ctx.params.recovery.window_size().get(), ctx.params.max_info_len), (32, 256));
 
     // The DM to that and T1: the SABM, with v2.0's.
     let (link, _effects) = refused_and_waited(&mut ctx, link, Unnumbered::Dm);
     assert!(matches!(link, Link::SabmSent(_)), "{link}");
     assert_eq!(own_timers(&ctx), (OWN_T2, Some(OWN_T3)));
-    assert_eq!((ctx.params.window_size.get(), ctx.params.max_info_len), (4, 256));
+    assert_eq!((ctx.params.recovery.window_size().get(), ctx.params.max_info_len), (4, 256));
 }
 
 #[test]
@@ -700,7 +701,7 @@ fn a_copy_of_the_sabm_is_answered_again_after_an_xid_on_the_new_link() {
             poll_final: PollFinal::Final(Final::Final),
         }]
     );
-    assert_eq!(ctx.params.window_size.get(), 2, "the XID settled a window of 2");
+    assert_eq!(ctx.params.recovery.window_size().get(), 2, "the XID settled a window of 2");
 
     // A frame each way, so that a reset would show in V(S) and V(R).
     let (link, _) = send(link, &mut ctx);
@@ -1388,7 +1389,7 @@ fn a_peer_that_xids_first_gets_the_lesser_of_the_two_and_its_sabm_makes_the_link
     };
     assert_eq!(connected.windows.rx.capacity(), 2);
     assert_eq!(
-        (ctx.params.modulus(), ctx.params.window_size.get(), ctx.params.max_info_len),
+        (ctx.params.modulus(), ctx.params.recovery.window_size().get(), ctx.params.max_info_len),
         (Modulus::Mod8, 2, 256)
     );
 }
@@ -1421,7 +1422,7 @@ fn an_xid_command_with_no_link_is_answered_with_what_this_station_can_do() {
     // SABME, so it says modulo 128.
     let said = super::super::xid::XidParams::parse(answer.info()).expect("our own XID");
     assert!(said.supports_mod128(), "we would take a v2.2 link");
-    assert_eq!(said.window_size_rx, ctx.params.window_size.get());
+    assert_eq!(said.window_size_rx, ctx.params.recovery.window_size().get());
     assert_eq!(said.i_field_length_rx, ctx.params.max_info_len);
 
     // And an XID with nothing in it settles nothing: the modulus is
@@ -4294,7 +4295,7 @@ fn port_with_a_window_of_7_and_an_n1_of_512() -> LinkContext {
 
 fn configured_at(modulus: Modulus) -> NegotiatedParams {
     NegotiatedParams {
-        window_size: WindowSize::new(7, modulus).unwrap(),
+        recovery: Recovery::new(RejectMode::Rej, WindowSize::new(7, modulus).unwrap()),
         max_info_len: 512,
         ack_timeout: Duration::from_millis(3000),
         resp_delay: Duration::from_millis(500),
@@ -4302,14 +4303,13 @@ fn configured_at(modulus: Modulus) -> NegotiatedParams {
         max_retries: 10,
         retries_restart: RetriesRestart::WhenRecovered,
         xid_max_retries: 1,
-        reject_mode: RejectMode::Rej,
         compression: Compression::Off,
     }
 }
 
 fn agreed_at(modulus: Modulus) -> NegotiatedParams {
     NegotiatedParams {
-        window_size: WindowSize::new(2, modulus).unwrap(),
+        recovery: Recovery::new(RejectMode::Rej, WindowSize::new(2, modulus).unwrap()),
         max_info_len: 256,
         ack_timeout: Duration::from_millis(4096),
         max_retries: 12,

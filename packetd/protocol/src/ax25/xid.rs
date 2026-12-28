@@ -11,6 +11,7 @@
 
 use std::time::Duration;
 
+use super::recovery::Recovery;
 use super::state::{Compression, NegotiatedParams, RejectMode, RetriesRestart, WindowSize};
 pub(crate) use urf::ax25::codec::xid::{Classes, HdlcOptions, Order, XidParams};
 use urf::ax25::{N2, T1};
@@ -81,9 +82,11 @@ impl Negotiation for XidParams {
 
         Self {
             classes: Classes::ABM | Classes::HALF_DUPLEX,
-            hdlc_options: HdlcOptions::ALWAYS | reject_functions(params.reject_mode) | modulus,
+            hdlc_options: HdlcOptions::ALWAYS
+                | reject_functions(params.recovery.reject_mode())
+                | modulus,
             i_field_length_rx: params.max_info_len,
-            window_size_rx: params.window_size.get(),
+            window_size_rx: params.recovery.window_size().get(),
             ack_timer_ms: u32::try_from(params.ack_timeout.as_millis()).unwrap_or(u32::MAX),
             retries: params.max_retries,
             can_compress: params.compression != Compression::Off,
@@ -95,7 +98,8 @@ impl Negotiation for XidParams {
     }
 
     fn offer(params: &NegotiatedParams) -> Self {
-        Self::from_params(&NegotiatedParams { reject_mode: RejectMode::SrejMultiframe, ..*params })
+        let recovery = Recovery::new(RejectMode::SrejMultiframe, params.recovery.window_size());
+        Self::from_params(&NegotiatedParams { recovery, ..*params })
     }
 
     fn unsettled(params: &NegotiatedParams, v22: bool) -> Self {
@@ -121,8 +125,11 @@ impl Negotiation for XidParams {
         ours.hdlc_options.insert(HdlcOptions::REJ);
         match order {
             Order::Figure => ours.encode(),
-            Order::Reversed => Self { hdlc_options: ours.hdlc_options | HdlcOptions::MOD8, ..ours }
-                .encode_command(order),
+            Order::Reversed => {
+                ours.hdlc_options.insert(HdlcOptions::MOD8);
+                ours.window_size_rx = Self::capabilities(params, false).window_size_rx;
+                ours.encode_command(order)
+            }
         }
     }
 
@@ -139,7 +146,7 @@ impl Negotiation for XidParams {
         let peer_t1 = Duration::from_millis(u64::from(peer.ack_timer_ms));
 
         NegotiatedParams {
-            window_size,
+            recovery: Recovery::new(self.reject_mode().min(peer.reject_mode()), window_size),
             max_info_len: self.i_field_length_rx.min(credible_receive_limit(peer)),
             ack_timeout: our_t1.max(peer_t1.min(T1::MOST)),
             resp_delay: Duration::from_millis(500),
@@ -147,7 +154,6 @@ impl Negotiation for XidParams {
             max_retries: self.retries.max(peer.retries.min(N2::MOST)),
             retries_restart: RetriesRestart::default(),
             xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
-            reject_mode: self.reject_mode().min(peer.reject_mode()),
             compression: Compression::agreed(self.supports_compress() && peer.supports_compress()),
         }
     }

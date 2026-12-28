@@ -6,6 +6,7 @@ use bytes::Bytes;
 use urf::ax25::codec::{Frame, Unnumbered};
 use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind, UnnumberedKind};
 
+use super::super::recovery::Recovery;
 use super::super::state::{
     Compression, Dama, Effects, ErrorCode, Indication, LinkContext, NegotiatedParams, RejectMode,
     RetriesRestart, RoundTrip, TimerId, Timers, Version, WindowSize,
@@ -93,7 +94,10 @@ fn negotiation_over() -> Effects {
 
 fn settled_with_a_window_of(window: u8) -> NegotiatedParams {
     NegotiatedParams {
-        window_size: WindowSize::new(window, Modulus::Mod128).unwrap(),
+        recovery: Recovery::new(
+            RejectMode::SrejMultiframe,
+            WindowSize::new(window, Modulus::Mod128).unwrap(),
+        ),
         max_info_len: 256,
         ack_timeout: Duration::from_millis(3000),
         resp_delay: Duration::from_millis(500),
@@ -101,7 +105,6 @@ fn settled_with_a_window_of(window: u8) -> NegotiatedParams {
         max_retries: 10,
         retries_restart: RetriesRestart::WhenRecovered,
         xid_max_retries: 1,
-        reject_mode: RejectMode::SrejMultiframe,
         compression: Compression::Off,
     }
 }

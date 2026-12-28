@@ -7,7 +7,7 @@ use crate::tests::strategy;
 
 fn v22_negotiated() -> NegotiatedParams {
     NegotiatedParams {
-        window_size: WindowSize::new(7, Modulus::Mod128).unwrap(),
+        recovery: Recovery::new(RejectMode::Rej, WindowSize::new(7, Modulus::Mod128).unwrap()),
         max_info_len: 256,
         ack_timeout: Duration::from_millis(3000),
         resp_delay: Duration::from_millis(500),
@@ -15,7 +15,6 @@ fn v22_negotiated() -> NegotiatedParams {
         max_retries: 10,
         retries_restart: RetriesRestart::WhenRecovered,
         xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
-        reject_mode: RejectMode::Rej,
         compression: Compression::Off,
     }
 }
@@ -40,7 +39,7 @@ fn negotiate_uses_min_window() {
     let ours = XidParams { window_size_rx: 7, ..v22_params() };
     let theirs = XidParams { window_size_rx: 2, ..v22_params() };
     let result = ours.negotiate(&theirs);
-    assert_eq!(result.window_size.get(), 2);
+    assert_eq!(result.recovery.window_size().get(), 2);
 }
 
 #[test]
@@ -68,10 +67,7 @@ fn negotiate_mod128_requires_both() {
 /// and is what LinBPQ rejected with FRMR.
 #[test]
 fn the_negotiable_fields_are_the_bits_figure_4_5_names() {
-    let mod128 = XidParams::from_params(&NegotiatedParams {
-        reject_mode: RejectMode::Rej,
-        ..v22_negotiated()
-    });
+    let mod128 = XidParams::from_params(&v22_negotiated());
     // Classes: bit 0 balanced ABM and bit 5 half duplex, nothing else.
     assert_eq!(mod128.classes.bits(), 0b0010_0001);
     // HDLC: bits 7, 13, 15, 17 always one, bit 1 implicit reject,
@@ -80,15 +76,12 @@ fn the_negotiable_fields_are_the_bits_figure_4_5_names() {
     assert!(mod128.supports_mod128());
     assert_eq!(mod128.reject_mode(), RejectMode::Rej);
 
-    let mod8 = XidParams::from_params(&NegotiatedParams {
-        reject_mode: RejectMode::Rej,
-        ..v22_negotiated().at(Modulus::Mod8)
-    });
+    let mod8 = XidParams::from_params(&v22_negotiated().at(Modulus::Mod8));
     assert_eq!(mod8.hdlc_options.bits(), 0x02_A482, "modulo 8 is bit 10");
     assert!(!mod8.supports_mod128());
 
     let srej = XidParams::from_params(&NegotiatedParams {
-        reject_mode: RejectMode::Srej,
+        recovery: Recovery::new(RejectMode::Srej, v22_negotiated().recovery.window_size()),
         ..v22_negotiated()
     });
     assert_eq!(srej.hdlc_options.bits(), 0x02_A884, "selective reject is bit 2");
@@ -112,10 +105,7 @@ fn the_negotiable_fields_are_the_bits_figure_4_5_names() {
 /// wrong, and this is the assertion that catches it.
 #[test]
 fn the_octets_go_out_lowest_bits_first() {
-    let ours = XidParams::from_params(&NegotiatedParams {
-        reject_mode: RejectMode::Rej,
-        ..v22_negotiated()
-    });
+    let ours = XidParams::from_params(&v22_negotiated());
     let encoded = ours.encode();
     let at = encoded
         .windows(2)
@@ -154,11 +144,11 @@ fn negotiate_srej_requires_both() {
     with_srej.hdlc_options.insert(HdlcOptions::SREJ);
 
     let without_srej = v22_params();
-    assert_eq!(with_srej.negotiate(&without_srej).reject_mode, RejectMode::Rej);
+    assert_eq!(with_srej.negotiate(&without_srej).recovery.reject_mode(), RejectMode::Rej);
 
     let mut both_srej = v22_params();
     both_srej.hdlc_options.insert(HdlcOptions::SREJ);
-    assert_eq!(with_srej.negotiate(&both_srej).reject_mode, RejectMode::Srej);
+    assert_eq!(with_srej.negotiate(&both_srej).recovery.reject_mode(), RejectMode::Srej);
 }
 
 #[test]
@@ -214,7 +204,7 @@ fn negotiating_with_jnos2_keeps_our_i_field() {
     assert_eq!(
         ours.negotiate(&theirs),
         NegotiatedParams {
-            window_size: WindowSize::new(1, Modulus::Mod128).unwrap(),
+            recovery: Recovery::new(RejectMode::Rej, WindowSize::new(1, Modulus::Mod128).unwrap()),
             max_info_len: 256,
             ack_timeout: Duration::from_millis(4000),
             resp_delay: Duration::from_millis(500),
@@ -222,7 +212,6 @@ fn negotiating_with_jnos2_keeps_our_i_field() {
             max_retries: 10,
             retries_restart: RetriesRestart::WhenRecovered,
             xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
-            reject_mode: RejectMode::Rej,
             compression: Compression::Off,
         }
     );
@@ -312,7 +301,7 @@ fn the_answer_to_a_peers_offer_names_one_reject_mode_and_both_ends_settle_it() {
         let answered = XidParams::from_params(&agreed).encode_answer();
         assert_eq!(answered, saying(answer, window), "{offer:02X?}");
         let settled = offer_at(Modulus::Mod128).negotiate(&XidParams::parse(&answered).unwrap());
-        assert_eq!(settled.reject_mode, agreed.reject_mode, "{offer:02X?}");
+        assert_eq!(settled.recovery.reject_mode(), agreed.recovery.reject_mode(), "{offer:02X?}");
         assert_eq!(settled.modulus(), agreed.modulus(), "{offer:02X?}");
     }
 }
@@ -328,7 +317,7 @@ fn an_xid_that_names_no_reject_mode_is_answered_with_selective_reject_alone() {
 fn both_offering(hdlc: [u8; 3], window: u8) -> (Modulus, RejectMode, u8) {
     let xid = XidParams::parse(&saying(hdlc, window)).unwrap();
     let settled = xid.negotiate(&xid);
-    (settled.modulus(), settled.reject_mode, settled.window_size.get())
+    (settled.modulus(), settled.recovery.reject_mode(), settled.recovery.window_size().get())
 }
 
 #[test]
@@ -377,10 +366,10 @@ proptest! {
         theirs in any_offer(),
     ) {
         let settled = ours.negotiate(&theirs);
-        let k = settled.window_size.get();
+        let k = settled.recovery.window_size().get();
         let modulus = settled.modulus().value();
         prop_assert!((1..modulus).contains(&k));
-        prop_assert!(settled.reject_mode == RejectMode::Rej || 2 * u16::from(k) <= u16::from(modulus));
+        prop_assert!(settled.recovery.reject_mode() == RejectMode::Rej || 2 * u16::from(k) <= u16::from(modulus));
         prop_assert_eq!(ours.negotiate(&theirs), theirs.negotiate(&ours));
     }
 }

@@ -54,6 +54,7 @@ packetd/
 │       │   └── eui.rs     # EUI-48 / EUI-64 conversion
 │       ├── ax25/
 │       │   ├── mod.rs
+│       │   ├── recovery.rs # The reject mode and the window, settled together
 │       │   ├── srej.rs    # The frames an SREJ lists
 │       │   ├── n_n.rs     # n-N aliases
 │       │   ├── preempt.rs # Preemptive digipeating
@@ -393,14 +394,13 @@ pub struct LinkContext {
 }
 
 pub struct NegotiatedParams {
-    window_size: WindowSize,    // k, and the modulus (8 or 128) it is counted under
+    recovery: Recovery,         // the reject mode, k, and the modulus (8 or 128) k is counted under
     max_info_len: u16,          // N1: max I-field octets
     ack_timeout: Duration,      // T1, floored by the channel
     resp_delay: Duration,       // T2
     idle_timeout: Duration,     // T3
     max_retries: u8,            // N2
     retries_restart: RetriesRestart,  // when the count toward N2 starts over
-    reject_mode: RejectMode,
 }
 ```
 
@@ -411,6 +411,14 @@ disagree with it.  A peer's SABM(E) on a link that is up starts it over
 at the modulus asked for from `configured`, as the SDL's "set version"
 has it, rather than keeping what an XID settled: a mod-128 window of 32
 cannot be kept into a SABM's modulo 8.
+
+`Recovery` holds the reject mode and the window together, because the first
+limits the second.  Its one constructor narrows the window to half the
+modulus under selective reject, to 4 at modulo 8 and 64 at modulo 128, and
+leaves it alone under implicit reject.  Every way a link comes by its
+parameters goes through that constructor, so no link runs selective reject
+with a larger window, and no XID offers it with one.  "XID Parameter
+Negotiation" below gives the reason for the limit.
 
 ##### Transition Pattern
 
@@ -1506,6 +1514,27 @@ finds there.  LinBPQ is the station this matters to at modulo 8: it
 negotiates by XID, connects with SABM, and from then on asks for a lost
 frame with SREJ.
 
+Selective reject comes with a window of at most half the modulus, 4 at
+modulo 8 and 64 at modulo 128.  It has the receiver keep frames that
+arrive out of sequence, and with a larger window the number of such a frame
+may equally be that of an old one come again ("Frame receipt", 2a).  packetd
+would have to drop it and answer REJ, which defeats selective reject, and
+it would do so even where nothing was lost and the peer had only sent its
+window again after a poll.  AX.25 2.2 allows a window of 7 or 127 whatever
+the reject mode (6.7.2.3), so this limit is packetd's own.
+
+A station's window parameter tells the other how many frames it may send
+at once (4.3.3.7), so the limit is applied to what packetd offers as well
+as to what it settles.  Every XID in which it offers selective reject names
+at most half of the modulus it offers, and the one in LinBPQ's order, which
+offers both, names at most 4.  An XID that offers modulo 128 alone may name
+more than 4, and a peer that answers it at modulo 8 has not been told of
+packetd's 4 there.  The parameter is a single number, sent before the
+modulus and the reject mode are known.  A link that an XID settles on implicit
+reject therefore has a window of no more than 4 or 64 too.  One that
+exchanged no XID runs implicit reject with the port's whole window, up to 7
+at modulo 8.
+
 A command may offer several modes, and the highest it sets is its offer.
 packetd's offers all three, 0x86 0xA8 0x22 at modulo 128, as Direwolf's
 does and LinBPQ's in its own order: both reject bits and the multi-frame
@@ -1622,7 +1651,8 @@ and the value it named at warn (`Indication::ReceiveLimitIgnored`).  Taking one
 at its word would cut every frame to it.
 
 `XidParams::negotiate(&self, peer)` produces `NegotiatedParams` using:
-- Sizes: min(ours, theirs) — honor receiver limits
+- Sizes: min(ours, theirs) — honor receiver limits; under selective reject
+  the window is also at most half the modulus
 - Capabilities: intersection — both must support
 - Timer/retries: max — use the more conservative value, but the peer's
   T1 counts as at most `T1::MOST` (300 seconds) and its N2 as at most
@@ -3923,6 +3953,11 @@ beacon.
 Port numbers and modulation/framing are validated as the config is
 parsed.
 
+A port's `window-size` is 1 to 7, and 7 when it is unset.  It is the window
+of a link that exchanges no XID.  A link that an XID settles at modulo 8 has
+a window of at most 4 whatever the port says ("XID Parameter Negotiation").
+At modulo 128 the port's figure stands, unless the peer names a smaller one.
+
 A port names one framing.  Its modem may hear several, and an FX.25
 channel hears plain HDLC too, but the one the port names is what it sends
 unless a frame has a mode of its own, so that one bounds
@@ -5725,12 +5760,15 @@ After processing N(R) to acknowledge outgoing frames:
    such a frame as ahead would deliver a stale copy in a later
    frame's place, which the reordering ether showed: lines
    heard twice and others never.  It is treated as out of sequence
-   and answered with REJ(V(R)) once, whatever reject mode was settled
-   (or, where a frame asked for by SREJ is still missing, once that
-   one has arrived), right either way: the sender
+   and answered with REJ(V(R)) once, right either way: the sender
    goes back to V(R), and a stale copy's data is acknowledged by the
    N(R).  At k ≤ M/2 the band is empty and nothing changes; at k = 7
-   and mod 8 the link is go-back-N, as AX.25 2.0 is.
+   and mod 8 the link is go-back-N, as AX.25 2.0 is.  A link that settled
+   selective reject has k ≤ M/2, so the band is one of implicit reject.
+   The exception is a link that ran implicit reject with a larger window
+   until an XID settled selective reject on it: while it still holds frames
+   past the smaller window, the band is reckoned from how far they
+   reach.
 3. **Within window** — capture old `high`, call `insert(ns, data)`:
    - **N(S) = V(R):** the frame a REJ asked for, if one stands, so
      the reject exception clears (4.3.2.3, SDL C4.4c) and the next
@@ -5781,10 +5819,7 @@ with F set it would acknowledge a frame that never came.  Direwolf sends
 by the same rule (`ax25_link.c`, `send_srej_frames`).  LinBPQ acts on an
 SREJ only when F is set, and then sends N(R)'s frame alone, never reading
 a list (`L2Code.c`, `SFRAME`), so the bit is also what has LinBPQ send a
-lost frame when packetd asks rather than when a timer runs out.  This
-matters only at a window of six or less: at modulo 8 with a window of
-seven every frame out of sequence may be an old one come again, and
-packetd answers it with REJ.
+lost frame when packetd asks rather than when a timer runs out.
 
 A peer's SREJ is read, at the link's modulus, into the list of frames it
 names (`srej::Selected::of`), and the link sends each again, N(R)'s
@@ -5845,17 +5880,19 @@ While a REJ stands, a newly revealed gap draws nothing, because the frames
 the REJ has sent again fill it.  While a selectively rejected frame is
 missing, no REJ goes: a gap too wide for SREJ is asked for by SREJ after
 all, since the alternative is to leave every frame of it to a timer, and a
-frame past the window or in the ambiguous band draws nothing when it
-comes.  Such a frame is not kept, and it may be the last the peer sent, so
-that no later frame shows it missing.  The record of what SREJ asked for
+frame past the window draws nothing when it comes.  A peer that keeps to
+its window can send such a frame, because the receive window is counted
+from what the session has read and the peer's from what has been
+acknowledged.  The frame is not kept, and it may be the last the peer sent,
+so that no later frame shows it missing.  The record of what SREJ asked for
 therefore also names the frames dropped meanwhile, each until it comes
 again and is kept.  When the last selectively rejected frame has arrived,
 4.3.2.4 no longer holds REJ back, and if a dropped frame is still missing
-then, REJ goes at V(R).  With a window of five at modulo 8, frames 0, 2, 3
-and 4 draw SREJ(1), 4 being dropped, and frame 1 then draws REJ(4).  It is
-REJ and not SREJ because a frame in the band may be an old one come again:
-a peer can always go back to V(R), and an SREJ for a frame it has not sent
-would be error J there (urf-73c.20).
+then, REJ goes at V(R).  With a window of four at modulo 128 and a session
+that has read nothing, frames 0, 2, 3 and 4 draw SREJ(1), 4 being dropped,
+and frame 1 then draws REJ(4).  REJ rather than SREJ has the peer go back
+to V(R), which it can always do and which also brings whatever it sent
+after the dropped frame (urf-73c.20).
 
 A poll heard while a frame is missing, whether it comes in an enquiry or in
 an I frame, is answered with one SREJ whose N(R) is V(R) and whose F bit is
@@ -5892,8 +5929,11 @@ it is.
 
 `docs/packetd/formal/ax25_srej_recovery.tla` models this recovery, checked
 with TLC in all three reject modes over a channel that loses and copies
-frames, and in the multi-frame form with a window past half the modulus
-as well.  It states that no frame leaves the send window before the
+frames, and in REJ mode with a window past half the modulus as well.  It
+assumes that the window is at most half the modulus under selective reject.
+`ax25_srej_recovery_band_repeats.cfg` shows what the larger window costs in
+REJ mode: with nothing lost, frames sent again after a poll draw a REJ.
+The model states that no frame leaves the send window before the
 receiver has it, that an SREJ with F set is true, that a REJ and an SREJ
 never stand together, that a frame dropped while an SREJ stands is
 remembered only until it is asked for or comes again, that recovery ends, and that where only I frames are

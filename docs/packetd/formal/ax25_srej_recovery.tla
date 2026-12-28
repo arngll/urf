@@ -41,9 +41,14 @@
 \*
 \* A frame is told from an old copy by its number modulo Modulus.
 \* With k past half of that, a frame at least Modulus - k ahead of V(R)
-\* may be an old one, and the receiver drops it (InBand).  It asks for
-\* a frame dropped while an SREJ stands by REJ, once every frame asked
-\* for by SREJ has arrived (urf-73c.20).
+\* may be an old one, and the receiver drops it (InBand) and answers
+\* REJ.  Under selective reject k is at most half the modulus, which is
+\* an assumption below: packetd settles no larger one with it
+\* (Recovery::new, recovery.rs), so InBand holds in REJ mode alone.
+\* What is still dropped under selective reject is a frame past the
+\* window, which the sender may send while the session lags.  Where that
+\* happens while an SREJ stands, the receiver asks for the frame by REJ
+\* once every frame asked for by SREJ has arrived (urf-73c.20).
 \*
 \* What it leaves out.  Apart from that, sequence numbers are counted,
 \* not taken modulo M.  Data goes one way, so no I frame of
@@ -83,6 +88,17 @@
 \* with F set, as figure C4.4c has it, and the sender goes back
 \* once (urf-73c.21).
 \*
+\* With k past half the modulus, frames sent again draw a REJ though
+\* the channel did nothing wrong (RejectsPerFault, urf-knn.68.562).
+\* At modulo 8 with k = 5 the sender polls in frame 0 and sends 1 to 4.
+\* The answer to the poll acknowledges frame 0 alone, so the sender
+\* sends 1 to 4 again, and the receiver, which has them all by then,
+\* cannot tell the second frame 1 from a new frame 9.  This was found in
+\* the multi-frame form, which is why selective reject is now held to
+\* half the modulus.  In REJ mode the larger window stays, and so does
+\* the extra REJ.  It costs one S frame, and no I frame unless the
+\* sender has sent new ones since.
+\*
 \* A sender in timer recovery counts every enquiry until a response
 \* acknowledges everything it has sent, so one whose new frames
 \* cross each answer gives up at N2 with nothing lost at all
@@ -101,7 +117,7 @@
 \*   ax25_srej_recovery_cost.cfg           the cost, multi-frame form
 \*   ax25_srej_recovery_cost_single.cfg    the cost, an SREJ for each
 \*   ax25_srej_recovery_progress.cfg       a count progress restarts
-\*   ax25_srej_recovery_band.cfg           k past half the modulus
+\*   ax25_srej_recovery_band.cfg           REJ, k past half the modulus
 \* and these, each of which is expected to violate what it names:
 \*   ax25_srej_recovery_f_clear.cfg        NothingLost
 \*   ax25_srej_recovery_f_past_vr.cfg      FinalSrejIsTrue
@@ -110,6 +126,8 @@
 \*   ax25_srej_recovery_rejects_together.cfg
 \*                                         RejectsApart (urf-73c.17)
 \*   ax25_srej_recovery_gives_up.cfg       Recovers (urf-73c.11)
+\*   ax25_srej_recovery_band_repeats.cfg   RejectsPerFault
+\*                                         (urf-knn.68.562)
 
 EXTENDS Integers, Sequences, FiniteSets
 
@@ -145,6 +163,7 @@ ASSUME MaxFaults \in Nat
 ASSUME OnlyLosesI \in BOOLEAN
 ASSUME SessionKeepsUp \in BOOLEAN
 ASSUME RejectMode \in {"REJ", "SREJ", "SREJ multiframe"}
+ASSUME RejectMode # "REJ" => 2 * Window <= Modulus
 ASSUME PollAnswer \in {"RR", "all SREJ", "SREJ"}
 ASSUME KeepsApart \in BOOLEAN
 ASSUME FClearAcknowledges \in BOOLEAN
@@ -597,8 +616,8 @@ DroppedAskedFor == r.dropped # {} => r.asked # {}
 AgainPerLoss == Selective => again <= lost
 
 \* ax25_rej_recovery.tla's bound: one REJ for each fault.  It holds
-\* under selective reject too, where only a wide gap draws REJ.  Were
-\* this to fail, one fade would have the sender go back again and
+\* under selective reject too, where only a wide gap draws REJ, and in
+\* REJ mode while k is at most half the modulus.  Were this to fail, one fade would have the sender go back again and
 \* again, each time with up to a window of frames.
 RejectsPerFault == rejected <= faults
 

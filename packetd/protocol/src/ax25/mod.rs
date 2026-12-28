@@ -2,6 +2,7 @@ pub mod compress;
 pub mod link;
 pub mod n_n;
 pub mod preempt;
+pub(crate) mod recovery;
 pub mod segment;
 pub(crate) mod srej;
 // A transition consumes the state it leaves and may read nothing of

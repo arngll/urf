@@ -57,7 +57,7 @@ fn up<M: Asked>(reply: Reply<M>) -> (Connected, WindowEffects) {
 }
 
 fn default_connected() -> Connected {
-    Connected::initial(RejectMode::Rej, WindowSize::new(4, Modulus::Mod8).unwrap())
+    Connected::initial(Recovery::new(RejectMode::Rej, WindowSize::new(4, Modulus::Mod8).unwrap()))
 }
 
 // --- T2, the acknowledgment the session's reading owes the peer ---
@@ -308,7 +308,7 @@ fn configured_parameters_start_a_link_at_modulo_8_with_rej_and_no_compression() 
     assert_eq!(
         NegotiatedParams::from(configured),
         NegotiatedParams {
-            window_size: WindowSize::new(2, Modulus::Mod8).unwrap(),
+            recovery: Recovery::new(RejectMode::Rej, WindowSize::new(2, Modulus::Mod8).unwrap()),
             max_info_len: 128,
             ack_timeout: Duration::from_secs(7),
             resp_delay: Duration::from_millis(250),
@@ -316,7 +316,6 @@ fn configured_parameters_start_a_link_at_modulo_8_with_rej_and_no_compression() 
             max_retries: 3,
             retries_restart: RetriesRestart::OnProgress,
             xid_max_retries: 2,
-            reject_mode: RejectMode::Rej,
             compression: Compression::Off,
         }
     );
@@ -354,7 +353,7 @@ fn v2_0_defaults_modulus_is_mod8() {
 
 #[test]
 fn v2_0_defaults_window_size_is_4() {
-    assert_eq!(NegotiatedParams::v2_0_defaults().window_size.get(), 4);
+    assert_eq!(NegotiatedParams::v2_0_defaults().recovery.window_size().get(), 4);
 }
 
 #[test]
@@ -364,7 +363,7 @@ fn v2_0_defaults_max_info_len_is_256() {
 
 #[test]
 fn v2_0_defaults_reject_mode_is_rej() {
-    assert_eq!(NegotiatedParams::v2_0_defaults().reject_mode, RejectMode::Rej);
+    assert_eq!(NegotiatedParams::v2_0_defaults().recovery.reject_mode(), RejectMode::Rej);
 }
 
 #[test]
@@ -403,7 +402,10 @@ fn connected_initial_pending_empty() {
 
 #[test]
 fn connected_initial_mod128_srej() {
-    let conn = Connected::initial(RejectMode::Srej, WindowSize::new(32, Modulus::Mod128).unwrap());
+    let conn = Connected::initial(Recovery::new(
+        RejectMode::Srej,
+        WindowSize::new(32, Modulus::Mod128).unwrap(),
+    ));
     assert_eq!(conn.modulus(), Modulus::Mod128);
     assert_eq!(conn.reject_mode, RejectMode::Srej);
     assert!(conn.srej_enabled());
@@ -1225,10 +1227,14 @@ fn connected_send_starts_t1() {
 fn connected_send_window_full() {
     // Send window capacity = tx_window ring buffer size.
     let mut ctx = link_context();
-    ctx.params.window_size = WindowSize::new(2, Modulus::Mod8).unwrap();
-    let mut conn = Connected::initial(RejectMode::Rej, WindowSize::new(2, Modulus::Mod8).unwrap());
+    ctx.params.recovery =
+        Recovery::new(RejectMode::Rej, WindowSize::new(2, Modulus::Mod8).unwrap());
+    let mut conn = Connected::initial(Recovery::new(
+        RejectMode::Rej,
+        WindowSize::new(2, Modulus::Mod8).unwrap(),
+    ));
 
-    // Fill the send window (2 frames per ctx.params.window_size).
+    // Fill the send window (2 frames per ctx.params.recovery.window_size()).
     assert!(
         conn.on_data_request(&ctx, urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"one"))
             .is_ok()
@@ -1287,7 +1293,10 @@ fn connected_receive_out_of_sequence() {
 fn a_window_past_half_the_modulus_files_nothing_ahead_and_a_stale_copy_never_takes_a_later_frames_place()
  {
     let ctx = link_context();
-    let mut conn = Connected::initial(RejectMode::Rej, WindowSize::new(7, Modulus::Mod8).unwrap());
+    let mut conn = Connected::initial(Recovery::new(
+        RejectMode::Rej,
+        WindowSize::new(7, Modulus::Mod8).unwrap(),
+    ));
     for (ns, text) in [(0u8, &b"0"[..]), (1, b"1")] {
         let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(ns, 0, text)));
         assert_eq!(conn.windows.rx.take_next().map(|(_, d)| d), Some(Bytes::from_static(text)));
@@ -1653,7 +1662,10 @@ fn rnr_response(ctx: &LinkContext, nr: u8) -> Frame {
 #[test]
 fn recv_window_full_sends_rnr() {
     let ctx = link_context();
-    let mut conn = Connected::initial(RejectMode::Rej, WindowSize::new(3, Modulus::Mod8).unwrap());
+    let mut conn = Connected::initial(Recovery::new(
+        RejectMode::Rej,
+        WindowSize::new(3, Modulus::Mod8).unwrap(),
+    ));
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 0, b"a")));
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(1, 0, b"b")));
     let effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(2, 0, b"c")));
@@ -1807,7 +1819,10 @@ fn recv_window_full_at_modulus_half_sends_rnr() {
 #[test]
 fn recv_window_above_window_not_full_sends_rej() {
     let ctx = link_context();
-    let mut conn = Connected::initial(RejectMode::Rej, WindowSize::new(3, Modulus::Mod8).unwrap());
+    let mut conn = Connected::initial(Recovery::new(
+        RejectMode::Rej,
+        WindowSize::new(3, Modulus::Mod8).unwrap(),
+    ));
 
     // Insert frames 0 and 1 — window has 2 of 3 slots occupied.
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 0, b"a")));
@@ -1873,7 +1888,10 @@ fn take_rx_data_delivers_and_syncs_vr() {
 #[test]
 fn take_rx_data_clears_rx_busy_and_sends_rr() {
     let ctx = link_context();
-    let mut conn = Connected::initial(RejectMode::Rej, WindowSize::new(3, Modulus::Mod8).unwrap());
+    let mut conn = Connected::initial(Recovery::new(
+        RejectMode::Rej,
+        WindowSize::new(3, Modulus::Mod8).unwrap(),
+    ));
 
     // Fill 3-slot window.
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 0, b"a")));
@@ -1923,7 +1941,10 @@ fn recv_window_srej_for_newly_revealed_gap() {
     // SREJ mode: out-of-order frame sends SREJ for the newly
     // revealed gap (contiguous range old_high.next()..ns).
     let ctx = link_context();
-    let mut conn = Connected::initial(RejectMode::Srej, WindowSize::new(4, Modulus::Mod8).unwrap());
+    let mut conn = Connected::initial(Recovery::new(
+        RejectMode::Srej,
+        WindowSize::new(4, Modulus::Mod8).unwrap(),
+    ));
 
     // Frame 0 first (in order, no gap).
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 0, b"a")));
@@ -1946,7 +1967,10 @@ fn recv_window_srej_for_newly_revealed_gap() {
 fn recv_window_srej_not_repeated_for_known_gap() {
     // Subsequent frames after a gap don't re-SREJ for the same gap.
     let ctx = link_context();
-    let mut conn = Connected::initial(RejectMode::Srej, WindowSize::new(4, Modulus::Mod8).unwrap());
+    let mut conn = Connected::initial(Recovery::new(
+        RejectMode::Srej,
+        WindowSize::new(4, Modulus::Mod8).unwrap(),
+    ));
 
     // Frame 1 reveals gap at 0 → SREJ(0).
     let _effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(1, 0, b"b")));
@@ -1966,7 +1990,10 @@ fn recv_window_srej_gap_fill_no_spurious_reject() {
     // ns.distance_from(old_high) wraps to a large value unless
     // we guard against it.
     let ctx = link_context();
-    let mut conn = Connected::initial(RejectMode::Srej, WindowSize::new(4, Modulus::Mod8).unwrap());
+    let mut conn = Connected::initial(Recovery::new(
+        RejectMode::Srej,
+        WindowSize::new(4, Modulus::Mod8).unwrap(),
+    ));
 
     // Frame 2 arrives — SREJ(0), SREJ(1) for the gap: two is half
     // the window, which is not yet a gap for REJ.
@@ -2004,7 +2031,10 @@ fn recv_window_srej_gap_fill_no_spurious_reject() {
 fn recv_window_srej_large_gap_falls_back_to_rej() {
     // Gap larger than half the window → fall back to REJ.
     let ctx = link_context();
-    let mut conn = Connected::initial(RejectMode::Srej, WindowSize::new(4, Modulus::Mod8).unwrap());
+    let mut conn = Connected::initial(Recovery::new(
+        RejectMode::Srej,
+        WindowSize::new(4, Modulus::Mod8).unwrap(),
+    ));
 
     // Frame 3 arrives with low=0 → gap of 3 (> half of 4) → REJ.
     let _effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(3, 0, b"d")));
@@ -2021,7 +2051,7 @@ fn recv_window_srej_large_gap_falls_back_to_rej() {
 }
 
 fn selecting(reject_mode: RejectMode) -> Connected {
-    Connected::initial(reject_mode, WindowSize::new(4, Modulus::Mod8).unwrap())
+    Connected::initial(Recovery::new(reject_mode, WindowSize::new(4, Modulus::Mod8).unwrap()))
 }
 
 #[test]
@@ -2301,7 +2331,8 @@ fn connected_mod128() -> (Connected, LinkContext) {
         NegotiatedParams::defaults_at(Modulus::Mod128),
         std::num::NonZeroU32::new(1200).unwrap(),
     );
-    let conn = Connected::initial(RejectMode::Rej, ctx.params.window_size);
+    let conn =
+        Connected::initial(Recovery::new(RejectMode::Rej, ctx.params.recovery.window_size()));
     (conn, ctx)
 }
 
@@ -2402,7 +2433,10 @@ fn a_peer_that_rejects_every_burst_is_answered_at_once_only_n2_times() {
 #[test]
 fn connected_srej_retransmits_one() {
     let ctx = link_context();
-    let mut conn = Connected::initial(RejectMode::Srej, WindowSize::new(4, Modulus::Mod8).unwrap());
+    let mut conn = Connected::initial(Recovery::new(
+        RejectMode::Srej,
+        WindowSize::new(4, Modulus::Mod8).unwrap(),
+    ));
 
     // Send 3 frames.
     let _ =
@@ -2949,7 +2983,8 @@ fn connected_sabm_while_connected_resets() {
 fn a_sabm_on_a_mod_128_link_starts_it_over_at_mod_8_with_the_ports_parameters() {
     let mut ctx = link_context();
     ctx.params = ctx.params.settled(NegotiatedParams::defaults_at(Modulus::Mod128));
-    let conn = Connected::initial(RejectMode::Rej, ctx.params.window_size);
+    let conn =
+        Connected::initial(Recovery::new(RejectMode::Rej, ctx.params.recovery.window_size()));
 
     let (reset, effects) = conn.on_sabm_after(
         None,
@@ -3078,7 +3113,8 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
         NegotiatedParams { max_info_len: 1024, ..NegotiatedParams::defaults_at(Modulus::Mod128) },
         std::num::NonZeroU32::new(1200).unwrap(),
     );
-    let mut conn = Connected::initial(RejectMode::Rej, ctx.params.window_size);
+    let mut conn =
+        Connected::initial(Recovery::new(RejectMode::Rej, ctx.params.recovery.window_size()));
     let proposed = NegotiatedParams::from(Configured {
         window_size: Mod8Window::new(2).unwrap(),
         max_info_len: NonZeroU16::new(512).unwrap(),
@@ -3089,7 +3125,7 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
     xid = xid.with_info(Bytes::from(super::super::xid::XidParams::from_params(&proposed).encode()));
 
     assert_eq!(conn.on_xid_command(&mut ctx, &xid), WindowEffects::NONE);
-    assert_eq!(ctx.params.window_size.get(), 2, "the smaller window");
+    assert_eq!(ctx.params.recovery.window_size().get(), 2, "the smaller window");
     assert_eq!(ctx.params.max_info_len, 512, "the smaller I-field");
     assert_eq!(ctx.params.modulus(), Modulus::Mod128);
     assert_eq!(conn.windows.rx.capacity(), 2, "the receive window takes the size agreed");
@@ -3105,7 +3141,10 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
     assert_eq!(*answer.dst_id(), id("N7LEM"));
     let said = super::super::xid::XidParams::parse(answer.info()).unwrap();
     assert_eq!(
-        said.negotiate(&super::super::xid::XidParams::from_params(&proposed)).window_size.get(),
+        said.negotiate(&super::super::xid::XidParams::from_params(&proposed))
+            .recovery
+            .window_size()
+            .get(),
         2
     );
 }
@@ -3114,11 +3153,16 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
 fn modulus_derived_from_seq() {
     // After removing the modulus field, modulus() must be derived
     // from vs.modulus() and agree with vr and va.
-    let conn = Connected::initial(RejectMode::Rej, WindowSize::new(4, Modulus::Mod8).unwrap());
+    let conn = Connected::initial(Recovery::new(
+        RejectMode::Rej,
+        WindowSize::new(4, Modulus::Mod8).unwrap(),
+    ));
     assert_eq!(conn.modulus(), Modulus::Mod8);
 
-    let conn128 =
-        Connected::initial(RejectMode::Rej, WindowSize::new(32, Modulus::Mod128).unwrap());
+    let conn128 = Connected::initial(Recovery::new(
+        RejectMode::Rej,
+        WindowSize::new(32, Modulus::Mod128).unwrap(),
+    ));
     assert_eq!(conn128.modulus(), Modulus::Mod128);
 }
 
@@ -3300,8 +3344,10 @@ fn tla_trace3_accumulation_overflow_loses_the_batch() {
     let mut ctx = link_context();
     // Allow large I-frames so Error O doesn't reject them first.
     ctx.params.max_info_len = 8192;
-    let mut conn =
-        Connected::initial(RejectMode::Rej, WindowSize::new(32, Modulus::Mod128).unwrap());
+    let mut conn = Connected::initial(Recovery::new(
+        RejectMode::Rej,
+        WindowSize::new(32, Modulus::Mod128).unwrap(),
+    ));
     let mut cs = CompressSession::new();
 
     // Each frame has a large payload to exceed MAX_ACCUMULATE
@@ -3527,7 +3573,10 @@ fn an_i_frame_acknowledging_the_timed_frame_ends_its_round_trip() {
 #[test]
 fn an_srej_sends_its_frame_again_and_measures_nothing() {
     let ctx = link_context();
-    let mut conn = Connected::initial(RejectMode::Srej, WindowSize::new(4, Modulus::Mod8).unwrap());
+    let mut conn = Connected::initial(Recovery::new(
+        RejectMode::Srej,
+        WindowSize::new(4, Modulus::Mod8).unwrap(),
+    ));
     let _ = conn
         .on_data_request(&ctx, urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"x"))
         .expect("room to send");
@@ -3604,8 +3653,12 @@ fn a_frame_the_window_ahead_is_a_stale_copy_answered_with_rr() {
 #[test]
 fn a_gap_past_eight_falls_back_to_rej_even_in_a_wide_window() {
     let ctx = link_context();
-    let wide =
-        || Connected::initial(RejectMode::Srej, WindowSize::new(32, Modulus::Mod128).unwrap());
+    let wide = || {
+        Connected::initial(Recovery::new(
+            RejectMode::Srej,
+            WindowSize::new(32, Modulus::Mod128).unwrap(),
+        ))
+    };
 
     let mut conn = wide();
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame_128(8, b"8")));
@@ -3699,7 +3752,8 @@ fn a_negotiation_settled_or_not_keeps_what_starts_our_own_retry_count_again() {
 #[test]
 fn an_xid_command_asking_for_another_modulus_is_answered_at_it_and_leaves_the_link_alone() {
     let mut ctx = ctx_with(NegotiatedParams::defaults_at(Modulus::Mod128));
-    let mut conn = Connected::initial(RejectMode::Rej, ctx.params.window_size);
+    let mut conn =
+        Connected::initial(Recovery::new(RejectMode::Rej, ctx.params.recovery.window_size()));
     let proposed = NegotiatedParams::from(Configured {
         window_size: Mod8Window::new(2).unwrap(),
         max_info_len: NonZeroU16::new(128).unwrap(),
@@ -3715,7 +3769,7 @@ fn an_xid_command_asking_for_another_modulus_is_answered_at_it_and_leaves_the_li
     assert_eq!(
         ctx.params,
         NegotiatedParams {
-            window_size: WindowSize::new(32, Modulus::Mod128).unwrap(),
+            recovery: Recovery::new(RejectMode::Rej, WindowSize::new(32, Modulus::Mod128).unwrap()),
             max_info_len: 256,
             ack_timeout: Duration::from_secs(3),
             resp_delay: Duration::from_millis(500),
@@ -3723,7 +3777,6 @@ fn an_xid_command_asking_for_another_modulus_is_answered_at_it_and_leaves_the_li
             max_retries: 10,
             retries_restart: RetriesRestart::WhenRecovered,
             xid_max_retries: 1,
-            reject_mode: RejectMode::Rej,
             compression: Compression::Off,
         }
     );
@@ -3788,7 +3841,8 @@ fn a_receive_limit_that_is_not_believed_is_told() {
     assert_eq!(effects.indications, vec![Indication::ReceiveLimitIgnored { octets: 128 }]);
 
     let mut ctx = ctx_with(NegotiatedParams::defaults_at(Modulus::Mod128));
-    let mut conn = Connected::initial(RejectMode::Rej, ctx.params.window_size);
+    let mut conn =
+        Connected::initial(Recovery::new(RejectMode::Rej, ctx.params.recovery.window_size()));
     let mut xid = remote_to_local::u_command(Unnumbered::Xid, Poll::Poll);
     xid = xid.with_info(Bytes::from(super::super::xid::XidParams::from_params(&peer).encode()));
     let effects = conn.on_xid_command(&mut ctx, &xid);
@@ -3816,7 +3870,10 @@ fn a_negotiated_t1_is_what_the_link_waits() {
 #[test]
 fn an_xid_after_a_wrap_keeps_a_frame_not_yet_taken() {
     let mut ctx = link_context();
-    let mut conn = Connected::initial(RejectMode::Rej, WindowSize::new(7, Modulus::Mod8).unwrap());
+    let mut conn = Connected::initial(Recovery::new(
+        RejectMode::Rej,
+        WindowSize::new(7, Modulus::Mod8).unwrap(),
+    ));
     for ns in 0..7 {
         let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(ns, 0, b"taken")));
         assert!(conn.take_rx_data(&ctx).is_some());
@@ -3931,7 +3988,7 @@ fn what_a_link_asks_for_replaces_what_its_port_is_configured_with() {
     assert_eq!(
         asked,
         NegotiatedParams {
-            window_size: WindowSize::new(7, Modulus::Mod8).unwrap(),
+            recovery: Recovery::new(RejectMode::Rej, WindowSize::new(7, Modulus::Mod8).unwrap()),
             max_info_len: 128,
             ack_timeout: Duration::from_secs(9),
             resp_delay: Duration::from_secs(1),
@@ -3939,7 +3996,6 @@ fn what_a_link_asks_for_replaces_what_its_port_is_configured_with() {
             max_retries: 5,
             retries_restart: RetriesRestart::WhenRecovered,
             xid_max_retries: 1,
-            reject_mode: RejectMode::Rej,
             compression: Compression::Offered,
         }
     );
@@ -3956,8 +4012,8 @@ fn what_a_link_asks_for_replaces_what_its_port_is_configured_with() {
 #[test]
 fn a_window_asked_for_is_as_much_of_it_as_the_modulus_holds() {
     let asked = NegotiatedParams::v2_0_defaults().with_window(window(32));
-    assert_eq!(asked.at(Modulus::Mod8).window_size.get(), 7);
-    assert_eq!(asked.at(Modulus::Mod128).window_size.get(), 32);
+    assert_eq!(asked.at(Modulus::Mod8).recovery.window_size().get(), 7);
+    assert_eq!(asked.at(Modulus::Mod128).recovery.window_size().get(), 32);
 }
 
 #[test]
@@ -4039,7 +4095,7 @@ fn a_window_narrowed_on_a_link_stays_so_when_the_peers_xid_changes_the_windows()
     let of = |k| NegotiatedParams::v2_0_defaults().with_window(window(k));
     let resized = |from: u8, to: u8, narrowed: Option<u8>| {
         let mut ctx = ctx_with(of(7)).with_window_asked(narrowed.map(window));
-        let mut windows = Windows::new(of(from).window_size);
+        let mut windows = Windows::new(of(from).recovery.window_size());
         ctx.settle(of(to));
         windows.resize(&ctx);
         (windows.tx.at_once().get(), windows.rx.capacity())

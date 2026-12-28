@@ -10,6 +10,7 @@ use std::marker::PhantomData;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
+use super::recovery::Recovery;
 use super::srej::Selected;
 use super::xid::{Negotiation, Order};
 use crate::timers::{Attempt, TimerChange};
@@ -589,7 +590,7 @@ impl From<Configured> for NegotiatedParams {
     /// move it from there.
     fn from(configured: Configured) -> Self {
         Self {
-            window_size: WindowSize::Mod8(configured.window_size),
+            recovery: Recovery::new(RejectMode::Rej, WindowSize::Mod8(configured.window_size)),
             max_info_len: configured.max_info_len.get(),
             ack_timeout: configured.t1.get(),
             resp_delay: configured.t2,
@@ -597,7 +598,6 @@ impl From<Configured> for NegotiatedParams {
             max_retries: configured.n2.get().get(),
             retries_restart: configured.retries_restart,
             xid_max_retries: configured.xid_retries,
-            reject_mode: RejectMode::Rej,
             compression: Compression::offered(configured.compression),
         }
     }
@@ -649,8 +649,7 @@ impl Compression {
 /// Begin at v2.0 defaults; updated by XID negotiation in v2.2 mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NegotiatedParams {
-    /// k: maximum outstanding I-frames, and the modulus they are counted under.
-    pub(crate) window_size: WindowSize,
+    pub(crate) recovery: Recovery,
     /// N1: maximum I-field length in octets.
     pub(crate) max_info_len: u16,
     /// T1: outstanding frame acknowledgment timeout.
@@ -669,8 +668,6 @@ pub struct NegotiatedParams {
     /// Section 6.3.2 has no timeout in it; this is what a station that
     /// says nothing at all costs.
     pub(crate) xid_max_retries: u8,
-    /// Reject recovery mode.
-    pub(crate) reject_mode: RejectMode,
     /// Whether the link compresses, and whether it offers to.
     pub(crate) compression: Compression,
 }
@@ -747,28 +744,27 @@ impl NegotiatedParams {
         let window_size = match modulus {
             Modulus::Mod8 => WindowSize::new(4, Modulus::Mod8),
             Modulus::Mod128 => WindowSize::new(32, Modulus::Mod128),
-        };
-        Self {
-            window_size: window_size.expect("the specification's default window fits its modulus"),
-            ..Self::v2_0_defaults()
         }
+        .expect("the specification's default window fits its modulus");
+        Self { recovery: Recovery::new(RejectMode::Rej, window_size), ..Self::v2_0_defaults() }
     }
 
     /// The modulus the link's sequence numbers run under: the window's.
     pub(crate) fn modulus(&self) -> Modulus {
-        self.window_size.modulus()
+        self.recovery.modulus()
     }
 
     /// These parameters at `modulus`, as a SABM or a SABME sets it.
     #[must_use]
     pub(crate) fn at(self, modulus: Modulus) -> Self {
-        Self { window_size: self.window_size.at(modulus), ..self }
+        Self { recovery: self.recovery.at(modulus), ..self }
     }
 
     #[must_use]
     pub fn with_window(self, window: crate::seq::Window<127>) -> Self {
-        let window_size = WindowSize::new(window.get(), self.modulus());
-        Self { window_size: window_size.unwrap_or(WindowSize::Mod128(window)), ..self }
+        let window_size =
+            WindowSize::new(window.get(), self.modulus()).unwrap_or(WindowSize::Mod128(window));
+        Self { recovery: Recovery::new(self.recovery.reject_mode(), window_size), ..self }
     }
 
     #[must_use]
@@ -1100,7 +1096,7 @@ impl Windows {
 
     pub(crate) fn resize(&mut self, ctx: &LinkContext) {
         self.tx.hold_at_most(ctx.window());
-        self.rx.resize(ctx.params.window_size.get());
+        self.rx.resize(ctx.params.recovery.window_size().get());
     }
 
     /// I frames sent and not yet acknowledged by the peer.
@@ -1298,10 +1294,10 @@ impl SFrame {
 impl Connected {
     /// Initial Connected state: all sequences zero, all flags clear,
     /// and windows sized to what was negotiated.
-    pub(crate) fn initial(reject_mode: RejectMode, window_size: WindowSize) -> Self {
+    pub(crate) fn initial(recovery: Recovery) -> Self {
         Self {
-            windows: Box::new(Windows::new(window_size)),
-            reject_mode,
+            windows: Box::new(Windows::new(recovery.window_size())),
+            reject_mode: recovery.reject_mode(),
             flow: Busy::empty(),
             conditions: Conditions::default(),
             taken: Taken::Nothing,
@@ -2195,7 +2191,7 @@ impl Connected {
 
     fn settle(&mut self, ctx: &mut LinkContext, agreed: NegotiatedParams) {
         ctx.agree(agreed);
-        self.settle_reject_mode(ctx.params.reject_mode);
+        self.settle_reject_mode(ctx.params.recovery.reject_mode());
         self.windows.resize(ctx);
         self.room_changed(ctx);
     }
@@ -2756,8 +2752,8 @@ impl LinkContext {
     }
 
     pub fn window(&self) -> NonZeroU8 {
-        let configured = self.configured.window_size.at(self.modulus());
-        let most = self.params.window_size.at_once().min(configured.at_once());
+        let configured = self.configured.at(self.modulus()).recovery.window_size();
+        let most = self.params.recovery.window_size().at_once().min(configured.at_once());
         self.window_asked.map_or(NonZeroU8::MAX, NonZeroU8::from).min(most)
     }
 
@@ -3084,7 +3080,7 @@ fn accept_connection(
 /// that a copy of it is not a reset.
 fn connection(ctx: &mut LinkContext, modulus: Modulus) -> (Connected, Timers) {
     ctx.params = ctx.params.at(modulus);
-    let mut connected = Connected::initial(ctx.params.reject_mode, ctx.params.window_size);
+    let mut connected = Connected::initial(ctx.params.recovery);
     connected.windows.tx.hold_at_most(ctx.window());
     connected.windows.guard_lifetime(ctx);
     // T3 watches the idle link from the start, as C4.2's UA has it.

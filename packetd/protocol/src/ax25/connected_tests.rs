@@ -11,6 +11,7 @@ use std::num::NonZeroU32;
 use bytes::Bytes;
 use proptest::prelude::*;
 
+use super::recovery::Recovery;
 use super::state::{
     Answered, Busy, Connected, Disconnected, IFrame, LinkContext, NegotiatedParams, RejectMode,
     Retry, SFrame, TimerRecovery, WindowSize,
@@ -22,7 +23,7 @@ use urf_protocol::ax25::{Final, Pid, Poll};
 use urf_protocol::ax25::{Modulus, Seq, SupervisoryKind};
 
 fn default_connected() -> Connected {
-    Connected::initial(RejectMode::Rej, WindowSize::new(4, Modulus::Mod8).unwrap())
+    Connected::initial(Recovery::new(RejectMode::Rej, WindowSize::new(4, Modulus::Mod8).unwrap()))
 }
 
 // =========================================================================
@@ -66,12 +67,15 @@ fn mod128_event_strategy() -> impl Strategy<Value = ProtocolEvent> {
 }
 
 fn connected_mod128() -> Connected {
-    Connected::initial(RejectMode::Rej, WindowSize::new(32, Modulus::Mod128).unwrap())
+    Connected::initial(Recovery::new(
+        RejectMode::Rej,
+        WindowSize::new(32, Modulus::Mod128).unwrap(),
+    ))
 }
 
 fn ctx_mod128() -> LinkContext {
     let mut params = NegotiatedParams::v2_0_defaults();
-    params.window_size = WindowSize::new(32, Modulus::Mod128).unwrap();
+    params.recovery = Recovery::new(RejectMode::Rej, WindowSize::new(32, Modulus::Mod128).unwrap());
     LinkContext::new(id("NJ7P"), id("N7LEM"), params, NonZeroU32::new(1200).unwrap())
 }
 
@@ -179,7 +183,7 @@ fn pending_count_matches_window(conn: &Connected) {
 /// ModSub(vs, va) <= WindowSize.
 fn send_window_bounded(conn: &Connected, ctx: &LinkContext) {
     let outstanding = conn.vs().distance_from(conn.va()) as usize;
-    let window_size = ctx.params.window_size.get() as usize;
+    let window_size = ctx.params.recovery.window_size().get() as usize;
     assert!(
         outstanding <= window_size,
         "SendWindowBounded: outstanding={outstanding} window_size={window_size}"
@@ -490,10 +494,7 @@ proptest! {
         )
     ) {
         let ctx = link_context();
-        let mut conn = Connected::initial(
-            RejectMode::Srej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = Connected::initial(Recovery::new(RejectMode::Srej, WindowSize::new(4, Modulus::Mod8).unwrap()));
         let mut peer = PeerState::for_modulus(Modulus::Mod8);
 
         for event in &events {
@@ -517,10 +518,7 @@ proptest! {
         )
     ) {
         let ctx = ctx_mod128();
-        let mut conn = Connected::initial(
-            RejectMode::Srej,
-            WindowSize::new(32, Modulus::Mod128).unwrap(),
-        );
+        let mut conn = Connected::initial(Recovery::new(RejectMode::Srej, WindowSize::new(32, Modulus::Mod128).unwrap()));
         let mut peer = PeerState::for_modulus(Modulus::Mod128);
 
         for event in &events {
@@ -663,8 +661,8 @@ fn apply_lifecycle_event(
 
 fn reset_by_sabm(conn: &Connected, ctx: &LinkContext, peer: &mut PeerState) -> LinkTestState {
     let modulus = conn.modulus();
-    let ws = ctx.params.window_size.at(modulus);
-    let new_conn = Connected::initial(conn.reject_mode, ws);
+    let ws = ctx.params.recovery.window_size().at(modulus);
+    let new_conn = Connected::initial(Recovery::new(conn.reject_mode, ws));
     peer.peer_vs = Seq::zero(modulus);
     LinkTestState::Connected(new_conn)
 }
@@ -823,7 +821,7 @@ proptest! {
 
         // XID changes window size.
         let ws = WindowSize::new(new_ws, Modulus::Mod8).unwrap();
-        ctx.params.window_size = ws;
+        ctx.params.recovery = Recovery::new(RejectMode::Rej, ws);
         conn.windows.resize(&ctx);
         check_all_invariants(&conn, &ctx);
 
@@ -858,8 +856,8 @@ proptest! {
 
         // SABM reset — fresh Connected.
         let modulus = conn.modulus();
-        let ws = ctx.params.window_size.at(modulus);
-        conn = Connected::initial(conn.reject_mode, ws);
+        let ws = ctx.params.recovery.window_size().at(modulus);
+        conn = Connected::initial(Recovery::new(conn.reject_mode, ws));
         peer = PeerState::for_modulus(modulus);
         check_all_invariants(&conn, &ctx);
 

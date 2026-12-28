@@ -416,7 +416,7 @@ impl Pair {
         }
         // Neither side has more outstanding than the window it holds.
         for end in [&self.caller, &self.called] {
-            prop_assert!(end.link.outstanding() <= end.ctx.params.window_size.get());
+            prop_assert!(end.link.outstanding() <= end.ctx.params.recovery.window_size().get());
         }
         Ok(())
     }
@@ -647,12 +647,12 @@ fn stations_that_ask_an_xid_on_the_link_end_with_the_same_parameters_whichever_a
             assert_eq!(end.link.to_string(), "Connected", "{both}");
             assert!(end.ctx.negotiated, "{both}");
             assert_eq!(
-                (params.modulus(), params.window_size.get(), params.max_info_len()),
+                (params.modulus(), params.recovery.window_size().get(), params.max_info_len()),
                 (Mod128, 32, 256),
                 "{both}"
             );
             assert_eq!(params.max_retries(), 12, "{both}");
-            assert_eq!(params.reject_mode, RejectMode::SrejMultiframe, "{both}");
+            assert_eq!(params.recovery.reject_mode(), RejectMode::SrejMultiframe, "{both}");
         }
         assert_eq!(pair.called.delivered, [0, 1, 2], "{both}");
         assert_eq!(pair.reset(), both, "each end's UA is error C at the other");
