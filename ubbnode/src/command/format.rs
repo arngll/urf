@@ -435,6 +435,34 @@ mod tests {
         s.parse().unwrap()
     }
 
+    fn node(alias: &str, station: &str) -> command::NodeName {
+        command::NodeName {
+            alias: Some(urf::netrom::Alias::parse(alias).unwrap()),
+            station: id(station),
+        }
+    }
+
+    #[test]
+    fn a_node_whose_name_fills_its_column_is_apart_from_the_next() {
+        let data = command::NodesData {
+            nodes: vec![
+                node("SMWRMS", "KC3SMW-10"),
+                node("TAEBBS", "KB1TAE-2"),
+                node("TAECHT", "KB1TAE-4"),
+                node("TAENOD", "KB1TAE-15"),
+                node("TDKNOD", "PD0TDK-8"),
+                node("TLKCGR", "VE3CGR-12"),
+                node("TOPBBS", "NG1P-1"),
+            ],
+        };
+        assert_eq!(
+            data.format(),
+            "Nodes:\n\
+             SMWRMS:KC3SMW-10 TAEBBS:KB1TAE-2  TAECHT:KB1TAE-4  TAENOD:KB1TAE-15\n\
+             TDKNOD:PD0TDK-8  TLKCGR:VE3CGR-12 TOPBBS:NG1P-1\n"
+        );
+    }
+
     #[test]
     fn users_with_a_placed_call() {
         let data = command::UsersData {
