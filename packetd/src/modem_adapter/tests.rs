@@ -306,6 +306,10 @@ fn until_changed(
 }
 
 async fn connected_to(listing: Listing) -> ModemHandle {
+    connected_at(serving(listing).await)
+}
+
+async fn serving(listing: Listing) -> std::net::SocketAddr {
     let bound = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = bound.local_addr().unwrap();
     let modem = modem_api::modem_server::ModemServer::new(listing);
@@ -313,10 +317,13 @@ async fn connected_to(listing: Listing) -> ModemHandle {
     tokio::spawn(
         tonic::transport::Server::builder().add_service(modem).serve_with_incoming(incoming),
     );
+    address
+}
 
+fn connected_at(address: std::net::SocketAddr) -> ModemHandle {
     let spec = ModemSpec {
         name: "tw".into(),
-        address: format!("http://{address}").parse().unwrap(),
+        address: address.into(),
         ports: vec![PortSpec { name: crate::port::name("vhf"), channel: "2m".into() }],
     };
     start(&tokio::runtime::Handle::current(), &[spec])
@@ -394,23 +401,49 @@ struct Transmitting {
     reports: crossbeam_channel::Receiver<Report>,
     transmissions: tokio::sync::mpsc::UnboundedReceiver<Transmission>,
     _list: tokio::sync::watch::Sender<Vec<modem_api::ChannelInfo>>,
-    _carrier: tokio::sync::watch::Sender<CarrierReport>,
+    carrier: tokio::sync::watch::Sender<CarrierReport>,
+}
+
+async fn relayed_until(
+    stopped: tokio_util::sync::CancellationToken,
+    modem: std::net::SocketAddr,
+) -> std::net::SocketAddr {
+    let bound = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = bound.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut near, _)) = bound.accept().await {
+            let mut far = tokio::net::TcpStream::connect(modem).await.unwrap();
+            let stopped = stopped.clone();
+            tokio::spawn(async move {
+                tokio::select! {
+                    biased;
+                    () = stopped.cancelled() => std::future::pending().await,
+                    _ = tokio::io::copy_bidirectional(&mut near, &mut far) => {}
+                }
+            });
+        }
+    });
+    address
 }
 
 impl Transmitting {
     async fn start() -> Self {
+        Self::until(tokio_util::sync::CancellationToken::new()).await
+    }
+
+    async fn until(modem_stops: tokio_util::sync::CancellationToken) -> Self {
         let (list, channels) = tokio::sync::watch::channel(vec![]);
         let (carrier, reports) = tokio::sync::watch::channel(Some(Ok(false)));
         let (opened, transmissions) = tokio::sync::mpsc::unbounded_channel();
-        let mut handle =
-            connected_to(Listing { channels, carrier: reports, transmissions: opened }).await;
+        let modem = serving(Listing { channels, carrier: reports, transmissions: opened }).await;
+        let mut handle = connected_at(relayed_until(modem_stops, modem).await);
         let vhf = handle.ports.remove(&crate::port::name("vhf")).unwrap();
         Self {
             port: vhf.tx,
             reports: vhf.channel_rx,
             transmissions,
             _list: list,
-            _carrier: carrier,
+            carrier,
         }
     }
 
@@ -433,6 +466,19 @@ impl Transmitting {
             }
         });
         heard.await.expect("the port is told whether its frames are unanswered")
+    }
+
+    async fn says(&self, mut awaited: Vec<Report>, within: Duration) {
+        let heard = tokio::time::timeout(within, async {
+            while !awaited.is_empty() {
+                match self.reports.try_recv() {
+                    Ok(said) => awaited.retain(|report| *report != said),
+                    Err(_) => tokio::time::sleep(Duration::from_millis(5)).await,
+                }
+            }
+        });
+        let heard = heard.await;
+        assert!(heard.is_ok(), "the port is not told {awaited:?} within {within:?}");
     }
 
     fn says_nothing_more_of_sending(&self) -> bool {
@@ -557,6 +603,21 @@ async fn a_port_is_not_sending_once_the_stream_with_its_frames_has_ended() {
     assert!(transmitting.sending().await);
     drop(modem);
     assert!(!transmitting.sending().await);
+}
+
+#[tokio::test]
+async fn a_modem_that_stops_with_its_streams_open_is_not_busy_after_half_a_minute() {
+    let stops = tokio_util::sync::CancellationToken::new();
+    let mut transmitting = Transmitting::until(stops.clone()).await;
+    transmitting.carrier.send(Some(Ok(true))).unwrap();
+    transmitting.transmit(b"unanswered");
+    let mut modem = transmitting.opened().await;
+    modem.frame().await;
+    transmitting.says(vec![Report::Carrier(true), Report::Sending(true)], PATIENCE).await;
+    stops.cancel();
+    tokio::time::pause();
+    let within = Duration::from_secs(31);
+    transmitting.says(vec![Report::Carrier(false), Report::Sending(false)], within).await;
 }
 
 #[tokio::test]
