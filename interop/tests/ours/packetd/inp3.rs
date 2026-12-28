@@ -35,11 +35,11 @@ fn learn_deadline() -> Duration {
 }
 
 /// How long a dead node may stay known: the probe that finds it gone
-/// (the interval, then a timeout per try), the negative delay before
-/// the RIF that says so, and twice that again for a loaded machine.
+/// (the interval, then a timeout per try), and twice that again for a
+/// loaded machine.
 fn forget_deadline() -> Duration {
     let probe = TIMERS.rtt_interval + TIMERS.rtt_timeout * (TIMERS.rtt_retries + 1);
-    Duration::from_secs(3 * (probe + TIMERS.negative_delay))
+    Duration::from_secs(3 * probe)
 }
 
 /// A node with these `routes`, running INP3 at the test's pace; its

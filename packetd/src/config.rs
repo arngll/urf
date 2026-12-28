@@ -346,7 +346,7 @@ pub(crate) struct Inp3Config {
     pub(crate) rtt_timeout: Duration,
     /// Unanswered measurements before a neighbor is lost.  Default 2.
     pub(crate) rtt_retries: u8,
-    /// Between tellings of routes that got worse.  Default 10 s.
+    /// Between tellings of new nodes.  Default 10 s.
     pub(crate) negative_delay: Duration,
     /// Between tellings of routes that got better.  Default 300 s.
     pub(crate) positive_delay: Duration,

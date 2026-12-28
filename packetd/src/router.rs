@@ -454,7 +454,7 @@ enum Timer {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Inp3Timer {
-    /// INP3: new nodes and routes that got worse are told.
+    /// INP3: new nodes are told.
     Negative,
     /// INP3: routes that got better are told.
     Positive,
@@ -616,6 +616,7 @@ impl Router {
         self.let_go_of_unused();
         self.poll_probes();
         self.give_up_slow_links();
+        self.owe_all(News::Worse);
         self.poll_answers();
         self.poll_aborts();
         self.deliver_pending();
@@ -835,15 +836,10 @@ impl Router {
     fn link_started_over(&mut self, via: Via<port::Num>) {
         let was_measured =
             self.links.own_mut(via).is_some_and(|inp3| std::mem::take(inp3).probe.is_some());
-        self.forget_interlink(via);
+        self.table.interlink_lost(via);
         if was_measured {
             self.start_probe(via);
         }
-    }
-
-    fn forget_interlink(&mut self, via: Via<port::Num>) {
-        self.table.interlink_lost(via);
-        self.owe_all(News::Worse);
     }
 
     /// An RTT message: ours reflected, which measures the interlink,
@@ -1161,11 +1157,9 @@ impl Router {
             }
             Addresses::Withdraw { address, alias } => {
                 self.table.withdraw(address, alias);
-                self.owe_all(News::Worse);
             }
             Addresses::Further(addresses) => {
                 self.table.addresses_are(addresses);
-                self.owe_all(News::Worse);
             }
         }
     }
@@ -1333,7 +1327,6 @@ impl Router {
             }
             RouteCommand::Forget { node, reply } => {
                 let _ = reply.send(self.table.forget(node));
-                self.owe_all(News::Worse);
             }
         }
     }
@@ -1835,7 +1828,7 @@ impl Linked<Inp3Link> for Router {
             }
         }
         self.table.link_lost(via);
-        self.forget_interlink(via);
+        self.table.interlink_lost(via);
         self.relink_later(via);
     }
 }

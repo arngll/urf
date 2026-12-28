@@ -4316,14 +4316,23 @@ LinBPQ's thresholds, moves every route through the neighbor
 (`transport_changed`).
 
 Nothing sends a RIF directly.  The router keeps for each measured
-neighbor which news is due, and three things make some due: a new
-interlink makes everything due to that neighbor; a lost route, whether
-from a lost neighbor, `RouteRemove`, a new list of the station's own
-addresses or an endpoint that closes, makes worse news due to every
-neighbor at once; and the timers make worse and new news due every
-`negative-delay`, better news every `positive-delay`, and a refresh every
-`rif-interval`.  Better news is told with whatever worse and new news
-there is by then.  News stays due until `next_rif` has none left of it.
+neighbor which news is due.  Worse news is due as soon as there is some,
+because INP3 has it propagated "immediately after arrival".  Nothing that
+changes the table has to say so.  At the end of each of its steps the
+router compares what every such neighbor was last told with what the table
+has for it now (`Router::tend`), so a route lost to a neighbor's RIF, a
+slower round trip, a link that failed, `RouteRemove`, an endpoint that
+closed or a table that was full is told in the same way
+(urf-knn.68.538).
+
+The rest is news that can wait, and the timers make it due: new
+destinations and names every `negative-delay`, better news every
+`positive-delay`, and a refresh every `rif-interval`.  `negative-delay`
+therefore delays no negative news.  It is how long a new destination may
+wait, so that several are told in one RIF.  A new interlink makes everything
+due to that neighbor at once.  Better news is told with whatever worse and
+new news there is by then.  News stays due until `next_rif` has none left
+of it.
 
 While a neighbor has news due, one place in its link's queue is kept for
 the next RIF.  The RIF itself is made only when that place has come to the
