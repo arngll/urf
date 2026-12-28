@@ -5,6 +5,7 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use super::*;
+use crate::neighbor::tests::logged;
 
 #[test]
 fn a_modem_came_back_only_after_it_was_seen_down() {
@@ -320,7 +321,7 @@ async fn serving(listing: Listing) -> std::net::SocketAddr {
     address
 }
 
-fn connected_at(address: std::net::SocketAddr) -> ModemHandle {
+fn connected_at(address: impl Into<urf::dial::Address>) -> ModemHandle {
     let spec = ModemSpec {
         name: "tw".into(),
         address: address.into(),
@@ -392,6 +393,107 @@ async fn a_busy_channel_is_clear_once_the_carrier_stream_ends_and_busy_again_whe
 async fn a_busy_channel_is_clear_once_the_carrier_stream_fails_and_busy_again_when_it_is_back() {
     let failed = tonic::Status::unavailable("the sound card is gone");
     carrier_is_clear_until_the_modem_is_back(Some(Err(failed))).await;
+}
+
+fn warnings_while(running: impl Future<Output = ()>) -> Vec<String> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let log = logged(|| runtime.block_on(running));
+    log.lines().filter(|line| !line.starts_with(" INFO ")).map(str::to_owned).collect()
+}
+
+fn waits_after(line: &str, warnings: &[String]) -> Vec<u64> {
+    let waits = warnings.iter().filter_map(|warning| warning.strip_prefix(line));
+    waits.map(|wait| wait.strip_prefix(" delay_ms=").unwrap().parse().unwrap()).collect()
+}
+
+async fn no_modem_for(time: Duration, transmitted: Option<TransmitRequest>) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = urf::dial::SocketPath::new(dir.path().join("modem.sock")).unwrap();
+    tokio::time::pause();
+    let handle = connected_at(socket);
+    if let Some(request) = transmitted {
+        handle.ports[&crate::port::name("vhf")].tx.try_send(request).unwrap();
+    }
+    tokio::time::sleep(time).await;
+}
+
+#[test]
+fn each_attempt_that_finds_no_modem_is_one_warning_with_the_wait_before_the_next() {
+    let warnings = warnings_while(no_modem_for(Duration::from_millis(650), None));
+    let receive = " WARN no receive stream; trying again name=\"tw\" why=failed to open: \
+                   The service is currently unavailable: No such file or directory (os error 2)";
+    let dcd = " WARN no DCD watch stream; trying again name=\"2m\" why=failed to open: \
+               The service is currently unavailable: No such file or directory (os error 2)";
+    assert_eq!(warnings.len(), 6, "three attempts at each stream: {warnings:#?}");
+    for stream in [receive, dcd] {
+        let waits = waits_after(stream, &warnings);
+        assert!(
+            matches!(waits[..], [100..200, 200..400, 400..800]),
+            "a tenth of a second, doubling, and up to as much again: {waits:?} in {warnings:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_stream_the_modem_ends_is_one_warning_with_the_wait_before_the_next_attempt() {
+    let warnings = warnings_while(carrier_is_clear_until_the_modem_is_back(None));
+    let line = " WARN no DCD watch stream; trying again name=\"2m\" why=ended by the modem";
+    assert!(matches!(waits_after(line, &warnings)[..], [100..200]), "{warnings:#?}");
+    assert_eq!(warnings.len(), 1, "{warnings:#?}");
+}
+
+#[test]
+fn a_stream_that_fails_is_one_warning_with_the_wait_before_the_next_attempt() {
+    let failed = tonic::Status::unavailable("the sound card is gone");
+    let warnings = warnings_while(carrier_is_clear_until_the_modem_is_back(Some(Err(failed))));
+    let line = " WARN no DCD watch stream; trying again name=\"2m\" why=failed: \
+                The service is currently unavailable: the sound card is gone";
+    assert!(matches!(waits_after(line, &warnings)[..], [100..200]), "{warnings:#?}");
+    assert_eq!(warnings.len(), 1, "{warnings:#?}");
+}
+
+#[test]
+fn a_frame_with_no_modem_to_send_it_is_a_warning_for_each_attempt_and_the_last_says_it_is_dropped()
+{
+    let request = TransmitRequest {
+        modulation: modem_api::Modulation::Afsk1200,
+        framing: modem_api::Framing::Fx25,
+        payload: Bytes::from_static(b"for nobody"),
+    };
+    let warnings = warnings_while(no_modem_for(Duration::from_secs(4), Some(request)));
+    let transmit: Vec<_> =
+        warnings.into_iter().filter(|warning| warning.contains(" transmit stream")).collect();
+    let why = "channel=2m why=failed to open: \
+               The service is currently unavailable: No such file or directory (os error 2)";
+    let retried = format!(" WARN no transmit stream; trying again {why}");
+    let waits = waits_after(&retried, &transmit);
+    assert!(
+        matches!(waits[..], [100..200, 200..400, 400..800, 800..1600]),
+        "{waits:?} in {transmit:#?}"
+    );
+    assert_eq!(
+        transmit[4..],
+        [format!(" WARN no transmit stream; frame dropped {why} attempts=5")]
+    );
+}
+
+#[test]
+fn a_transmit_stream_that_fails_is_one_warning_with_the_frames_the_modem_did_not_answer() {
+    let warnings = warnings_while(async {
+        let mut transmitting = Transmitting::start().await;
+        transmitting.transmit(b"unanswered");
+        let mut modem = transmitting.opened().await;
+        modem.frame().await;
+        assert!(transmitting.sending().await);
+        let failed = tonic::Status::unavailable("the sound card is gone");
+        modem.results.send(Err(failed)).unwrap();
+        assert!(!transmitting.sending().await);
+    });
+    assert_eq!(
+        warnings,
+        [" WARN the transmit stream is gone channel=2m why=failed: \
+          The service is currently unavailable: the sound card is gone unanswered=1"]
+    );
 }
 
 const PATIENCE: Duration = Duration::from_secs(10);

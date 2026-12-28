@@ -28,6 +28,7 @@ use crate::session::Ringing;
 use crate::station::wire::{Identity as StationIdentity, Routes};
 use crate::stationd::lookup::Lookup;
 use crate::stationd::testing::station_socket;
+use crate::telemetry::testing::{keep_warnings, warnings_about};
 use crate::transport::{Address as Called, Endpoint, Port, Protocol as Over};
 
 fn id(call: &str) -> station::Id {
@@ -248,6 +249,25 @@ async fn a_packetd_that_dies_and_is_started_again_is_given_the_identity_and_the_
     assert_eq!(stepped(&second, "start_ports", 1).await, BROUGHT_UP);
     assert_eq!(second.configures(), first.configures());
     assert_eq!(bound(&second), bound(&first));
+}
+
+#[tokio::test]
+async fn an_attempt_that_finds_no_packetd_is_logged_as_that_and_not_as_a_station_without_radio() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_listener, sockets) = sockets_at(dir.path()).await;
+    keep_warnings();
+    let _protocol = bringing_up(sockets);
+    let logged = tokio::time::timeout(WAIT, async {
+        while warnings_about("packetd").is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    logged.await.expect("the attempt is logged");
+    assert_eq!(
+        warnings_about("packetd")[0],
+        "packetd is not brought up yet: packetd is out of reach: \
+         No such file or directory (os error 2)"
+    );
 }
 
 #[tokio::test]
