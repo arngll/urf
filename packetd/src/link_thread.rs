@@ -250,6 +250,10 @@ impl Writer {
         self == Self::Text || let_go
     }
 
+    fn aborts_the_link(self) -> bool {
+        !self.is_client()
+    }
+
     fn carried_by(self, link: session::Effective) -> session::Effective {
         let plainly = self == Self::Text && link.modulus == Modulus::Mod8;
         let largest_packet = if link.segments && !plainly {
@@ -1535,10 +1539,14 @@ impl LinkThread {
         }
         self.goes(by);
         self.forget_acknowledged();
-        if self.unused() && !self.others_wait_for_the_peer(by) {
+        let starts_over = by.aborts_the_link() && self.users.len() > 1 && self.is_up();
+        if !starts_over && self.unused() && !self.others_wait_for_the_peer(by) {
             self.handle_event(Event::DisconnectRequest);
         }
         self.drop_user(by, session::Closed::Local);
+        if starts_over {
+            self.start_over();
+        }
     }
 
     fn others_wait_for_the_peer(&self, by: Writer) -> bool {

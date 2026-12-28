@@ -2671,7 +2671,9 @@ time, and never more than 254 less the hops).
 
 `docs/packetd/formal/netrom_routing.tla` models what two nodes tell each
 other of a few destinations, by NODES and by RIFs, over a link that is
-lost and made again and whose queue holds less than there is to tell.  With
+lost and made again and whose queue holds less than there is to tell.  The
+link may have another user, and then giving up the interlink and having the
+link start over are separate things, of which the model needs both.  With
 two nodes it does not cover the sequence of resets by way of a third that
 is described under "INP3" below.  It
 checks that the route in use is one the neighbor's latest word supports,
@@ -4341,10 +4343,14 @@ reach the neighbor, and has the interlink made again if the link is too
 busy for that.  packetd does the same.  The limit runs from when the place
 for a RIF with worse news is taken until the link takes that RIF, and
 begins anew for the next one.  A link that has taken nothing by then is
-dropped, and a neighbor that a route names is called again after 30 s like
-any other.  The reset delivers the news by itself, since the neighbor
-drops every route it had through this node, and what it is told on the
-new interlink is all new.
+given up, and a neighbor that a route names is called again after 30 s like
+any other.  The link is disconnected, or starts over if a text circuit, a
+circuit under a PID or ROSE uses it too.  Either way the reset delivers the
+news by itself, since the neighbor drops every route it had through this
+node, and what it is told on the new interlink is all new.  Leaving the
+link would not: the neighbor would keep the lost route, and this node, which
+forgets what it told a neighbor along with the interlink, would never
+withdraw it (urf-knn.68.535).
 
 The limit does not run from the loss of the route until the neighbor has
 the news, which would be the plainer reading.  Up to eight frames in the
@@ -4385,9 +4391,11 @@ route says of INP3.  It is 10 s unless given, and 10 s for a neighbor that
 no route names and that started INP3 itself.  A slow link with a large
 window can be given more.  With `none` there is no limit, and packetd then
 does as LinBPQ does, which does not make an interlink again because
-negative news is late.  Worse news still goes ahead of everything else, but
-the neighbor may go on using a lost route for as long as its link is slow,
-and one that takes nothing at all is found by the RTT request, as below.
+negative news is late.  The interlink is kept, and with it the record of
+what the neighbor was told, so the news waits at the front of the queue and
+goes in the first frame that the link takes.  Until then the neighbor may go
+on using a lost route.  A link that takes nothing at all is found by the RTT
+request, as below, and is then given up with `none` too.
 The limit is part of the INP3 settings and not beside them, so there is no
 way to write one for a neighbor whose link is not measured.
 
@@ -4396,8 +4404,8 @@ noticed at the first RTT request that goes unanswered: the request waits
 on the same link, and after `rtt-timeout` and its retries, 180 s with the
 defaults, the neighbor is lost.
 
-A neighbor lost because its RTT went unanswered also has its link
-taken down (`Links::close`), as LinBPQ does (BPQINP3.c, "No Response
+A neighbor lost because its RTT went unanswered has its link given up in
+the same way (`Links::forget`), as LinBPQ does (BPQINP3.c, "No Response
 - Kill all Nodes via this link", which forces the DISC) and as the
 INP3 specification's interlink failure has it: the neighbor, whose
 own probe of us may never have failed, then drops what we told it as
@@ -4610,9 +4618,9 @@ those that wait for its restart (`LINK_LIMIT`).  That is a full window
 for each of 146 calls, and 1024 packets of 256 octets take half an hour
 at 1200 baud.  A neighbor with more waiting is out of order, and its
 link is given up as a lost one is (`Rose::give_up_overfull_links`): ROSE
-lets go of the link, which is disconnected unless something else uses
-it, and the calls on it end or go to their next alternatives.  Routing
-passes over the neighbor for the `out-of-order` period, or until it
+lets go of the link, which is disconnected, or starts over if something
+else uses it, and the calls on it end or go to their next alternatives.
+Routing passes over the neighbor for the `out-of-order` period, or until it
 opens a link itself.  The limit counts every packet that waits, whatever
 its type, so no packet that a neighbor can cause is outside it.
 
@@ -7808,8 +7816,21 @@ in one function for all of them:
   nothing more.  Once all it wrote is acknowledged it is closed, if others
   stay, and otherwise the link is disconnected and it is closed with the
   link.  If the peer takes nothing of its writes for N2 polls it is given up
-  as a timeout.  One that aborts is closed at once.  Whatever closes it,
-  what it had waiting leaves the queue with it.
+  as a timeout.  A client that aborts its circuit is closed at once.  That
+  says nothing of the link, so others on it notice nothing, and with nobody
+  left the link is disconnected.  Whatever closes a user, what it had
+  waiting leaves the queue with it.
+- **A network layer gives the link up.**  To close is to leave the link.
+  To abort, for a network layer, is to say that the link no longer works:
+  the neighbor answers no RTT message, or does not take what it is sent.
+  The layer drops what it held of the neighbor, and the neighbor has to drop
+  what it held in turn, which it does only when it sees the link start over
+  or end.  So the link starts over if anyone else is on it, and is
+  disconnected if nobody is (`LinkThread::abort`,
+  `Writer::aborts_the_link`).  The others see an ordinary restart, as in the
+  item above, and if the neighbor does not answer it the link ends for all
+  of them after N2 tries.  A layer that leaves for any other reason, as when
+  its link is quiet or packetd stops, closes (urf-knn.68.535).
 - **The link ends.**  Every user is taken from the collection, the link
   gives up its place in the switch's table, and then each user is given
   what it has not read and the cause.  A client that has read `Closed` can
@@ -7829,7 +7850,7 @@ its tap has the restart in its place among the frames, and at the reset
 ROSE restarts its interface to the neighbor, and NET/ROM measures the
 interlink again.
 
-Three things differ by kind, and each is decided from the user's place in
+Four things differ by kind, and each is decided from the user's place in
 one function:
 
 | | Text | Under a PID | Network layer |
@@ -7837,6 +7858,7 @@ one function:
 | What the peer sent and the user has no room for | stays in the receive window, and the peer hears RNR | is dropped, and the user is told how much | stays in the window until the layer's tap has room |
 | What it had on the air when the link starts over | is lost | goes again | goes again |
 | Idle for the kill time | is ended | is ended | keeps the link up |
+| An abort | ends the circuit | ends the circuit | gives up the link |
 
 What a user has still to read is one queue of its own: text put together
 from segments, a loss, a reset, or a count of frames dropped.  It is read
@@ -7855,7 +7877,8 @@ last value set holds for everyone.
 
 [link_users.tla](/docs/packetd/formal/link_users.tla) specifies this: that
 every write is counted once and for its own user, that whoever loses
-something is told, that nothing waits for a user that has gone, that a user
+something is told, that no link stays as it was once a network layer has
+given it up, that nothing waits for a user that has gone, that a user
 that asks to leave is closed whoever stays, and that a link nobody is left
 on comes down.
 
@@ -7896,9 +7919,11 @@ the neighbor has acknowledged what the router wrote.  When the router or
 ROSE gives up a link, as it does for a neighbor that answers no RTT
 message or takes nothing of what it is sent, it aborts instead
 (`neighbor::Links::forget`), and what waits is dropped.  Both hold for a
-link that the neighbor placed as well.  The link thread sends DISC and
-waits for the answer, sending it again when T1 runs out, up to N2 times,
-and a network layer that still has its end of the link hears `Closed` when that wait is over (urf-knn.68.432).
+link that the neighbor placed as well.  If others use a link that is given
+up it starts over ("The users of a link", above).  Otherwise the link
+thread sends DISC and waits for the answer, sending it again when T1 runs
+out, up to N2 times, and a network layer that still has its end of the link
+hears `Closed` when that wait is over (urf-knn.68.432).
 
 One link per pair of stations on a port, shared: a call to a station a
 link on that port already reaches does not build another.  While a call
