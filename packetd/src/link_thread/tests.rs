@@ -2571,6 +2571,106 @@ fn a_rose_users_link_that_is_being_let_go_does_not_start_over_at_a_loss() {
     assert_eq!(rest(&mut peer.session), told);
 }
 
+fn first_of_two_under(pid: Pid) -> (Pid, Bytes) {
+    (Pid::SegmentationFragment, Bytes::copy_from_slice(&[0x81, pid.into(), b'a']))
+}
+
+fn joined_under_a_pid(peer: &mut Peer) -> session::Session {
+    let (attachment, mut circuit) = session::attach();
+    peer.lt.serve(switch::Served::Circuit(ip(), attachment, None));
+    assert!(matches!(rest(&mut circuit)[..], [Received::Connected(_)]));
+    circuit
+}
+
+#[test]
+fn a_unit_cut_off_is_lost_to_the_circuit_under_its_pid_and_not_to_the_text_circuit() {
+    let mut peer = Peer::connected(false);
+    let mut circuit = joined_under_a_pid(&mut peer);
+    let after = (Pid::NoLayer3, Bytes::from_static(b"after"));
+    let read = peer.sends(&[first_of_two_under(ip().into()), after.clone()]);
+    assert_eq!(read, vec![Received::Data { pid: after.0, data: after.1 }]);
+    assert_eq!(rest(&mut circuit), vec![Received::Lost(session::Loss::Reassembly)]);
+}
+
+#[test]
+fn a_unit_under_a_pid_cut_off_by_the_end_of_the_link_is_lost_to_its_circuit_alone() {
+    let mut peer = Peer::connected(false);
+    let mut circuit = joined_under_a_pid(&mut peer);
+    assert_eq!(peer.sends(&[first_of_two_under(ip().into())]), vec![]);
+    deliver(&mut peer.lt, &peer.frame_tx, &disc_frame());
+    let closed = Received::Closed(Closed::Normal);
+    assert_eq!(rest(&mut peer.session), vec![closed.clone()]);
+    let lost = Received::Lost(session::Loss::Reassembly);
+    assert_eq!(rest(&mut circuit), vec![lost, closed]);
+}
+
+#[test]
+fn a_circuit_that_leaves_part_way_through_a_unit_under_its_pid_is_told_it_is_lost() {
+    let mut peer = Peer::connected(false);
+    let mut circuit = joined_under_a_pid(&mut peer);
+    assert_eq!(peer.sends(&[first_of_two_under(ip().into())]), vec![]);
+    circuit.disconnect().unwrap();
+    stepped(&mut peer.lt, Instant::now());
+    let told = [Received::Lost(session::Loss::Reassembly), Received::Closed(Closed::Local)];
+    assert_eq!(rest(&mut circuit), told);
+
+    let last = (Pid::SegmentationFragment, Bytes::from_static(&[0x00, b'b']));
+    assert_eq!(peer.sends(&[last]), vec![], "the text circuit lost nothing");
+}
+
+#[test]
+fn a_reset_the_text_circuit_asks_for_tells_a_circuit_under_a_pid_of_the_unit_it_cuts_off() {
+    let mut peer = Peer::connected(false);
+    let mut circuit = joined_under_a_pid(&mut peer);
+    assert_eq!(peer.sends(&[first_of_two_under(ip().into())]), vec![]);
+    peer.lt.handle_request(reset_request(), Writer::Text);
+    peer.lt.drain_to_session();
+    assert_eq!(rest(&mut circuit), vec![Received::Lost(session::Loss::Reassembly)]);
+    assert_eq!(told_but_progress(&mut peer.session), vec![]);
+}
+
+#[test]
+fn a_text_circuit_that_asks_for_a_reset_is_not_told_of_its_own_unit_the_reset_cuts_off() {
+    let mut peer = Peer::connected(false);
+    assert_eq!(peer.sends(&[first_of_two_under(Pid::NoLayer3)]), vec![]);
+    peer.lt.handle_request(reset_request(), Writer::Text);
+    peer.lt.drain_to_session();
+    assert_eq!(told_but_progress(&mut peer.session), vec![]);
+}
+
+#[test]
+fn a_rose_users_link_does_not_start_over_for_a_unit_of_another_circuit() {
+    let mut peer = peer_of_a_rose_user(Carries::RoseUser { link_resets: true });
+    let mut circuit = joined_under_a_pid(&mut peer);
+    let after = (Pid::NoLayer3, Bytes::from_static(b"after"));
+    held_in_the_window(&mut peer, &[first_of_two_under(ip().into()), after.clone()]);
+    peer.lt.drain_to_session();
+    assert_eq!(controls(&peer.port_rx), vec![]);
+    let read = Received::Data { pid: after.0, data: after.1 };
+    assert_eq!(rest(&mut peer.session), vec![read]);
+    assert_eq!(rest(&mut circuit), vec![Received::Lost(session::Loss::Reassembly)]);
+}
+
+#[test]
+fn what_a_link_held_for_another_circuit_is_read_when_a_rose_users_gap_starts_it_over() {
+    let text = (Pid::NoLayer3, Bytes::from_static(b"after"));
+    let packet = (Pid::from(ip()), Bytes::from_static(b"ip"));
+    for behind in [&[packet.clone()][..], &[text.clone(), packet.clone()], &[packet, text]] {
+        let mut peer = peer_of_a_rose_user(Carries::RoseUser { link_resets: true });
+        let mut circuit = joined_under_a_pid(&mut peer);
+        held_in_the_window(&mut peer, &[&[first_of_two_under(Pid::NoLayer3)], behind].concat());
+        peer.lt.drain_to_session();
+        assert_eq!(controls(&peer.port_rx), vec![sabme()]);
+        assert_eq!(told_but_progress(&mut peer.session), vec![]);
+        assert_eq!(rest(&mut circuit), vec![ip_data(b"ip")]);
+
+        answers(&mut peer.lt, &peer.frame_tx, Unnumbered::Ua);
+        let reset = vec![Received::Reset(Reset::FrameReject)];
+        assert_eq!(told_but_progress(&mut peer.session), reset);
+        assert_eq!(rest(&mut circuit), vec![]);
+    }
+}
+
 #[test]
 fn an_i_frame_with_no_pid_is_dropped_and_the_unit_being_reassembled_completes() {
     let mut peer = Peer::connected(false);

@@ -438,13 +438,7 @@ impl Transmitting {
         let modem = serving(Listing { channels, carrier: reports, transmissions: opened }).await;
         let mut handle = connected_at(relayed_until(modem_stops, modem).await);
         let vhf = handle.ports.remove(&crate::port::name("vhf")).unwrap();
-        Self {
-            port: vhf.tx,
-            reports: vhf.channel_rx,
-            transmissions,
-            _list: list,
-            carrier,
-        }
+        Self { port: vhf.tx, reports: vhf.channel_rx, transmissions, _list: list, carrier }
     }
 
     fn transmit(&self, payload: &'static [u8]) {
