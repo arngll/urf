@@ -272,8 +272,8 @@ pub(crate) struct PortArngll {
     pub(crate) protocol: u32,
     /// The network's name in the beacons, at most 16 bytes.
     pub(crate) network_name: Option<String>,
-    /// The network id in the beacons.
-    pub(crate) netid: Option<u16>,
+    /// The network the port's frames are on.
+    pub(crate) netid: protocol::arngll::NetworkId,
     /// How the port's frames are secured, when they are (ukza-3fe).
     pub(crate) security: Option<ArngllSecurity>,
 }
@@ -290,7 +290,7 @@ impl Default for PortArngll {
             beacon_interval: None,
             protocol: 1,
             network_name: None,
-            netid: None,
+            netid: protocol::arngll::NetworkId::default(),
             security: None,
         }
     }
@@ -926,7 +926,9 @@ fn parse_port_arngll(doc: &kdl::KdlDocument) -> Result<PortArngll, Error> {
             }
             policy.network_name = Some(name);
         }
-        policy.netid = urf::kdl::kdl_u16(children, "netid")?;
+        if let Some(netid) = urf::kdl::kdl_u16(children, "netid")? {
+            policy.netid = protocol::arngll::NetworkId::new(netid);
+        }
         if let Some(security) = kdl_node(children, "security") {
             policy.security =
                 Some(parse_arngll_security(security).map_err(|e| e.under("security"))?);

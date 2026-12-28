@@ -30,7 +30,7 @@ use bytes::Bytes;
 use protocol::arngll::beacon::{Beacon, MacCommand, Nonce};
 use protocol::arngll::counter::{Exhausted, Own, Peers};
 use protocol::arngll::security;
-use protocol::arngll::{Direction, FrameInfo, FrameType, KeyId, Security};
+use protocol::arngll::{Direction, FrameInfo, FrameType, KeyId, NetworkId, Security};
 use urf::arngll::HamAddr;
 
 use crate::config::ArngllSecurity;
@@ -75,6 +75,8 @@ pub(crate) enum NotHeard {
     /// The frame is not secured, and is not one a station may send so.
     #[error("it is not secured")]
     Unsecured,
+    #[error("it is on network {0:?}, not ours")]
+    Network(NetworkId),
     /// The frame's MIC is shorter than the port asks its own to be.
     #[error("its MIC is {} octets, shorter than ours", .0.octets())]
     ShortMic(protocol::arngll::MicLen),
@@ -285,7 +287,7 @@ fn may_go_unsecured(info: &FrameInfo, payload: &[u8]) -> bool {
 }
 
 /// Whether a frame is a beacon request.
-fn is_beacon_request(info: &FrameInfo, payload: &[u8]) -> bool {
+pub(crate) fn is_beacon_request(info: &FrameInfo, payload: &[u8]) -> bool {
     info.frame_type() == FrameType::MacCommand
         && matches!(MacCommand::parse(payload), Ok(MacCommand::BeaconRequest { .. }))
 }

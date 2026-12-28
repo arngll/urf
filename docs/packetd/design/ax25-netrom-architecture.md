@@ -3862,7 +3862,7 @@ port "vhf" {
         beacon-interval 600  // seconds between beacons; none when unset
         protocol 1           // the network protocol the beacons say
         network-name "9AM-TALK"
-        netid 4919
+        netid 4919           // the network the port is on; 0 when unset
         security {           // when the port's frames are secured
             mic 8            // octets of MIC: 4, 8, 12 or 16
             counter-file "/var/lib/packetd/vhf.counter"   // begun by hand with 0
@@ -6981,9 +6981,24 @@ also depends on the hearer not restarting, since packetd keeps its peers'
 counters in memory and takes the first frame of a station it has no counter
 for.
 
+**Networks.**  An ARNGLL port is on one network, whose number is the
+`netid` of its `arngll` block, or 0.  The specification has no way for
+stations on different networks to talk at this layer, so the port puts its
+number in every frame that it sends and hears only frames of its network: one
+of another is not delivered, relayed or acknowledged.  A frame without a
+number is on network 0, which the specification says of data and of anything
+secured, and which packetd takes to hold for the rest.  Network 0 is left out
+of data, as the specification allows, and written in beacons and MAC
+commands, because the answer to a beacon request must name its network.
+There are two exceptions.  An unsecured beacon request to all nodes that
+names no network asks for a beacon from every network, and is answered.  An
+Ack has no room for a number, and is told apart by the checksum it carries.
+`Mac::send_arngll` and `Mac::hear_arngll` do both, so nothing above them
+handles the number.
+
 **Beacons** (`beacon`).  A port beacons when its `arngll` block says
 how often: a Beacon frame from the port's HAM-64 address to all nodes,
-on the configured `netid`, saying the configured `protocol`, that the
+saying the configured `protocol`, that the
 station relays (Caps), and the `network-name`.  A beacon request
 heard, to us or to all nodes, is answered with one: at once, to the
 station that asked, when it was to us, and to all nodes after a

@@ -4,7 +4,7 @@
 //!
 //! A port that beacons sends one every `interval`, from its HAM-64
 //! address to all nodes, saying the configured network protocol, that
-//! it relays, and the network's name and id when it has them.  A
+//! it relays, and the network's name when it has one.  A
 //! beacon request heard asks for one sooner: at once, to the station
 //! that asked, when the request was to us, and to all nodes after a
 //! short back-off when it was to all nodes, so that the stations
@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use protocol::arngll::beacon::{Beacon, Caps, Nonce, Param};
-use protocol::arngll::{FrameInfo, FrameType, NetworkId};
+use protocol::arngll::{FrameInfo, FrameType};
 use urf::arngll::HamAddr;
 
 use crate::config::PortArngll;
@@ -38,7 +38,6 @@ pub(crate) struct Beacons {
 struct Said {
     protocol: u32,
     network_name: Option<String>,
-    netid: Option<NetworkId>,
 }
 
 /// When beacons go: the next periodic one, if the port beacons at
@@ -61,21 +60,13 @@ impl Beacons {
     /// A port's beacons as its `arngll` block says, counting from `now`.
     pub(crate) fn new(policy: &PortArngll, now: Instant) -> Self {
         Self {
-            says: Said {
-                protocol: policy.protocol,
-                network_name: policy.network_name.clone(),
-                netid: policy.netid.map(NetworkId::new),
-            },
+            says: Said { protocol: policy.protocol, network_name: policy.network_name.clone() },
             when: Mutex::new(When {
                 periodic: policy.beacon_interval.map(|interval| now + interval),
                 interval: policy.beacon_interval,
                 asked: HashMap::new(),
             }),
         }
-    }
-
-    pub(crate) fn on_our_network(&self, heard: &FrameInfo) -> bool {
-        heard.network_id() == self.says.netid
     }
 
     /// A beacon request heard at `now`: one is due to `dst` after
@@ -133,9 +124,7 @@ impl Beacons {
             params.push(Param::NetworkName(name.clone()));
         }
         let beacon = Beacon { protocol: self.says.protocol, params, nonce };
-        let frame = FrameInfo::data(dst, src, None)
-            .as_type(FrameType::Beacon)
-            .with_network_id(self.says.netid);
+        let frame = FrameInfo::data(dst, src, None).as_type(FrameType::Beacon);
         (frame, beacon.encode())
     }
 

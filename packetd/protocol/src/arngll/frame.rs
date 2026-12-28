@@ -99,7 +99,7 @@ pub(crate) struct FcfLsb {
 // ---------------------------------------------------------------------------
 
 /// ARNGLL network identifier (16-bit).
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct NetworkId(pub(crate) u16);
 
 impl NetworkId {
@@ -431,6 +431,20 @@ impl FrameInfo {
     /// The network the frame names, when it does.
     pub fn network_id(&self) -> Option<NetworkId> {
         self.network_id
+    }
+
+    #[must_use]
+    pub fn on_network(self, network: NetworkId) -> Self {
+        let named = match self.frame_type {
+            FrameType::Ack => false,
+            FrameType::Data => network != NetworkId::default(),
+            FrameType::Beacon | FrameType::MacCommand => true,
+        };
+        self.with_network_id(named.then_some(network))
+    }
+
+    pub fn network(&self) -> NetworkId {
+        self.network_id.unwrap_or_default()
     }
 
     /// The same frame, asking (or not) for a MAC-level acknowledgment.

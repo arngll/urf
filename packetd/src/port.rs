@@ -207,26 +207,42 @@ impl Mac {
         payload: &[u8],
         send: impl FnOnce(Bytes) -> R,
     ) -> Result<R, crate::security::NotSent> {
+        let info = info.clone().on_network(self.arngll.netid);
         match &self.security {
-            Some(security) => security.seal_and_send(info, payload, send),
-            None => Ok(send(info.clone().with_security(None).to_vec(payload).into())),
+            Some(security) => security.seal_and_send(&info, payload, send),
+            None => Ok(send(info.with_security(None).to_vec(payload).into())),
         }
     }
 
     /// The payload of `raw`, an ARNGLL frame heard on this port and
-    /// parsed as `info` and `payload`: opened and fresh when the port
-    /// is secured, and unsecured when it is not.
+    /// parsed as `info` and `payload`: on the port's network, opened and
+    /// fresh when the port is secured, and unsecured when it is not.
     pub(crate) fn hear_arngll<'a>(
         &self,
         info: &protocol::arngll::FrameInfo,
         payload: &'a [u8],
         raw: &[u8],
     ) -> Result<std::borrow::Cow<'a, [u8]>, crate::security::NotHeard> {
+        if !self.on_our_network(info, payload) {
+            return Err(crate::security::NotHeard::Network(info.network()));
+        }
         match &self.security {
             Some(security) => security.hear(info, payload, raw),
             None if info.security().is_some() => Err(crate::security::NotHeard::NoKey),
             None => Ok(std::borrow::Cow::Borrowed(payload)),
         }
+    }
+
+    fn on_our_network(&self, info: &protocol::arngll::FrameInfo, payload: &[u8]) -> bool {
+        let asks_every_network = || {
+            info.network_id().is_none()
+                && info.security().is_none()
+                && info.dst() == HamAddr::BROADCAST
+                && crate::security::is_beacon_request(info, payload)
+        };
+        info.frame_type() == protocol::arngll::FrameType::Ack
+            || info.network() == self.arngll.netid
+            || asks_every_network()
     }
 
     /// A nonce to ask `peer` for a beacon with, when this port is
@@ -510,7 +526,7 @@ impl Mac {
     ) -> Option<urf::packet::link::Port> {
         use protocol::arngll::beacon::{Beacon, Param};
         let trusted = self.security.is_none() || info.security().is_some();
-        if !trusted || !self.beacons.on_our_network(info) {
+        if !trusted {
             return None;
         }
         let beacon = Beacon::parse(payload).ok()?;
