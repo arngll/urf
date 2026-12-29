@@ -66,8 +66,10 @@ fn the_identity_and_routes_are_what_the_configuration_names() {
         r#"
 netrom {
     id "N7LEM-3"
-    alias "LEMNOD"
     route "VK2DOT" port="vhf" quality=200 inp3=#true negative-limit="none"
+}
+services {
+    node { address netrom "LEMNOD" }
 }
 rose {
     ax25 "N7LEM"
@@ -108,28 +110,60 @@ port "vhf" {
     assert_eq!(identity, Some(expected));
 }
 
-const NETROM: &str = r#"
+#[test]
+fn station_kdl_and_packetctl_kdl_name_one_netrom_node_alike() {
+    let expected = Identity {
+        station: station::wire::Identity { netrom: Some(lemnod()), ..Default::default() },
+        neighbors: vec![vk2dot(None)],
+        routes: Vec::new(),
+    };
+    let station = r#"
+netrom {
+    id "N7LEM-3"
+    route "VK2DOT" port="vhf" quality=200
+}
+services {
+    node { address netrom "LEMNOD" }
+}
+"#;
+    assert_eq!(stated(station).unwrap(), expected);
+    let packetctl = r#"
 netrom {
     id "N7LEM-3"
     alias "LEMNOD"
     route "VK2DOT" port="vhf" quality=200
 }
 "#;
-
-#[test]
-fn station_kdl_and_packetctl_kdl_read_one_netrom_block_alike() {
-    let expected = Identity {
-        station: station::wire::Identity { netrom: Some(lemnod()), ..Default::default() },
-        neighbors: vec![vk2dot(None)],
-        routes: Vec::new(),
-    };
-    assert_eq!(stated(NETROM).unwrap(), expected);
-    let packetctl = urf::packet::identity::File::parse(NETROM).unwrap().identity;
+    let packetctl = urf::packet::identity::File::parse(packetctl).unwrap().identity;
     assert_eq!(packetctl, expected);
 }
 
 #[test]
-fn a_netrom_block_without_an_alias_gives_the_node_none() {
+fn the_nodes_alias_names_the_netrom_node_and_is_advertised_as_no_services() {
+    let config = config(
+        r#"
+netrom { id "N7LEM-3" }
+services {
+    node { address ax25 "N7LEM-2"; address netrom "LEMHUB" }
+}
+"#,
+    );
+    let destinations = Destinations::from_config(&config).unwrap();
+    assert_eq!(destinations.advertised().collect::<Vec<_>>(), []);
+    let listeners = super::listeners(&config, &destinations);
+    assert_eq!(listeners.netrom, [(id("N7LEM-3"), Vec::new())].into());
+    assert_eq!(
+        super::identity(&config, &listeners).unwrap().station.netrom,
+        Some(netrom::wire::Node {
+            id: id("N7LEM-3"),
+            alias: Some(Alias::parse("LEMHUB").unwrap()),
+            addresses: Default::default(),
+        })
+    );
+}
+
+#[test]
+fn a_node_without_a_netrom_address_has_no_alias() {
     let identity = stated("netrom {\n    id \"N7LEM-3\"\n}\n").unwrap();
     assert_eq!(
         identity.station.netrom,
@@ -140,13 +174,12 @@ fn a_netrom_block_without_an_alias_gives_the_node_none() {
 const SERVICES: &str = r#"
 netrom {
     id "N7LEM-3"
-    alias "LEMNOD"
 }
 reserve {
     address netrom "N7LEM-9"
 }
 services {
-    node { address ax25 "N7LEM-3" }
+    node { address ax25 "N7LEM-3"; address netrom "LEMNOD" }
     bbs { address ax25 "N7LEM-1"; address netrom "LEMBBS" quality=200 }
     chat { address ax25 "N7LEM-2"; address netrom "LEMCHT" quality=200 }
 }
@@ -304,6 +337,8 @@ fn the_kz2x_example_gives_packetd_its_neighbors_and_its_rose_route() {
     ];
     let expected = expected.map(|(call, port, inp3)| (call.to_owned(), port.to_owned(), inp3));
     assert_eq!(neighbors, expected);
+    let node = identity.station.netrom.unwrap();
+    assert_eq!((node.id, node.alias), (id("KZ2X-3"), Some(Alias::parse("KZNODE").unwrap())));
     let node = identity.station.rose.unwrap();
     assert_eq!((node.ax25, node.address), (id("KZ2X"), "2403110100".parse::<Address>().unwrap()));
     assert_eq!(identity.routes.len(), 1);

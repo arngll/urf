@@ -27,10 +27,7 @@ fn the_station_stanza_takes_a_source_for_links_this_node_places() {
             .unwrap();
     let cfg = parse_station_config(&doc).unwrap();
     assert_eq!(cfg.station.id, "N7LEM".parse::<station::Id>().unwrap());
-    assert_eq!(
-        cfg.services.unwrap().node.unwrap().ax25_address(),
-        Some(&"N7LEM-5".parse::<station::Id>().unwrap())
-    );
+    assert_eq!(cfg.node_ax25_address(), Some(&"N7LEM-5".parse::<station::Id>().unwrap()));
 }
 
 #[test]
@@ -477,17 +474,18 @@ services {
         }))
     );
     assert_eq!(
-        svc.node.unwrap().address(),
-        [
-            crate::services::Address::Ax25 {
+        svc.node.unwrap(),
+        crate::services::NodeService {
+            ax25: vec![crate::services::Ax25Address {
                 id: "N7LEM-2".parse::<station::Id>().unwrap(),
                 ports: urf::port::Ports::Every
-            },
-            crate::services::Address::Tcp(crate::services::TcpBinding {
+            }],
+            alias: None,
+            tcp: vec![crate::services::TcpBinding {
                 addr: "127.0.0.1:8023".parse().unwrap(),
                 tls: None,
-            }),
-        ]
+            }],
+        }
     );
     assert_eq!(
         value_error("tnc { address url \"not an endpoint\" }"),
@@ -505,43 +503,67 @@ fn the_node_service_answers_where_its_address_block_says() {
         parse("services {\n    node {\n        address ax25 \"N7LEM-2\"\n    }\n}\n").unwrap();
     assert_eq!(
         cfg.services.as_ref().unwrap().node,
-        Some(
-            crate::services::NodeService::new(vec![crate::services::Address::Ax25 {
+        Some(crate::services::NodeService {
+            ax25: vec![crate::services::Ax25Address {
                 id: "N7LEM-2".parse::<station::Id>().unwrap(),
                 ports: urf::port::Ports::Every
-            }])
-            .unwrap()
-        )
+            }],
+            alias: None,
+            tcp: Vec::new(),
+        })
     );
     assert_eq!(cfg.node_alias(), None);
 }
 
 #[test]
-fn the_nodes_alias_is_the_netrom_blocks() {
-    let cfg = parse("netrom {\n    id \"N7LEM-3\"\n    alias \"lemhub\"\n}\n").unwrap();
-    assert_eq!(cfg.node_alias().map(ToString::to_string), Some("LEMHUB".to_string()));
+fn the_nodes_alias_is_the_netrom_address_in_its_block() {
+    let cfg = accept(
+        "netrom { id \"N7LEM-3\" }\n\
+         services { node { address ax25 \"N7LEM-2\"; address netrom \"lemhub\" } }",
+    );
+    let alias = netrom::Alias::parse("LEMHUB").unwrap();
+    assert_eq!(cfg.node_alias(), Some(&alias));
+    assert_eq!(cfg.node_ax25_address(), Some(&"N7LEM-2".parse::<station::Id>().unwrap()));
+}
+
+fn refused_node(address: &str) -> String {
+    let kdl = format!("netrom {{ id \"N7LEM-3\" }}\nservices {{ node {{ {address} }} }}");
+    parse(&kdl).unwrap_err().to_string()
 }
 
 #[test]
-fn the_node_service_names_no_alias() {
+fn the_nodes_alias_takes_no_quality() {
     assert_eq!(
-        parse("services { node { address netrom \"LEMHUB\" quality=200 } }")
-            .unwrap_err()
-            .to_string(),
+        refused_node("address netrom \"LEMHUB\" quality=200"),
+        "invalid value for address netrom quality: '200' (the node is the NET/ROM node itself, \
+         and each neighbor works out what a route to it is worth)"
+    );
+}
+
+#[test]
+fn the_node_has_one_alias() {
+    assert_eq!(
+        refused_node("address netrom \"LEMHUB\"; address netrom \"LEMTWO\""),
+        "invalid value for address netrom: 'LEMTWO' (the node has one alias, and it is LEMHUB)"
+    );
+}
+
+#[test]
+fn an_alias_in_the_netrom_block_is_refused_with_where_it_goes() {
+    assert_eq!(
+        parse("netrom {\n    id \"N7LEM-3\"\n    alias \"LEMHUB\"\n}\n").unwrap_err().to_string(),
         "configuration does not match the schema:\n  \
-         line 1: unknown address kind \"netrom\" in services > node; a node address is ax25 or tcp"
+         line 3: unknown key \"alias\" in netrom (the node's alias is written in the node's block: \
+         services { node { address netrom \"ALIAS\" } })"
     );
-    let alias = urf::netrom::Alias::parse("LEMHUB").unwrap();
+}
+
+#[test]
+fn the_nodes_alias_needs_a_netrom_block() {
     assert_eq!(
-        crate::services::NodeService::new(vec![crate::services::Address::Netrom {
-            alias,
-            quality: urf::netrom::routing::Quality::new(200).unwrap(),
-        }]),
-        Err(crate::services::NodeAlias(alias))
-    );
-    assert_eq!(
-        crate::services::NodeAlias(alias).to_string(),
-        "the node's alias is netrom's: netrom { alias \"LEMHUB\" }"
+        parse("services { node { address netrom \"LEMHUB\" } }").unwrap_err().to_string(),
+        "missing required parameter: netrom, which gives the address that the node's alias \
+         LEMHUB stands for"
     );
 }
 
@@ -2097,7 +2119,6 @@ fn the_station_names_its_identity_and_static_routes_for_packetd() {
         r#"
 netrom {
     id "N7LEM-3"
-    alias "LEMNOD"
     route "VK2DOT" port="vhf" quality=200 inp3=#true negative-limit="1m 30s"
     route "G8BPQ-2" port="hf" quality=1
 }
@@ -2130,7 +2151,6 @@ port "hf" {}
         config.netrom,
         Some(identity::Netrom {
             id: id("N7LEM-3"),
-            alias: Some(urf::netrom::Alias::parse("LEMNOD").unwrap()),
             routes: vec![
                 identity::NetromRoute {
                     neighbor: id("VK2DOT"),
@@ -2326,8 +2346,9 @@ fn chatd_is_given_the_station_its_node_alias_where_to_publish_and_each_conferenc
         |kdl: &str| crate::parse_kdl_station_config(kdl).unwrap().into_config().chatd_stanza();
     let kdl = r#"
 station { id "N7LEM"; sockets "/run/urf" }
-netrom { id "N7LEM-3"; alias "LEMNOD"; }
+netrom { id "N7LEM-3"; }
 services {
+    node { address netrom "LEMNOD"; }
     chat {
         address ax25 "N7LEM-4"
         welcome "Welcome"

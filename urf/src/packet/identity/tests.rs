@@ -633,7 +633,8 @@ async fn apply_puts_the_alternates_for_a_prefix_in_the_files_order() {
         },
         routes: vec![there.clone(), alternate.clone(), new.clone()],
     };
-    Identity::new(None, Some(&rose), None, &[], &Reserve::default()).apply(&control).await.unwrap();
+    let identity = Identity::new(None, None, Some(&rose), None, &[], &Reserve::default());
+    identity.apply(&control).await.unwrap();
     let sent = |route: &rose::wire::Route| v1::RouteAddRequest { rose: Some(route.clone().into()) };
     assert_eq!(recorder.routes_added(), [sent(&there), sent(&alternate), sent(&new)]);
     let removed = v1::RouteRemoveRequest::from(RouteRemove::Rose(alternate.clone()));

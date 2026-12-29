@@ -1284,23 +1284,19 @@ mod config_tests {
 
     #[test]
     fn the_node_answers_over_ax25_on_the_first_address_its_service_names() {
-        use services::{Address, NodeService, ServicesConfig};
+        use services::{Ax25Address, NodeService, ServicesConfig};
         use urf::port::Ports;
         let id = |text: &str| text.parse::<station::Id>().unwrap();
         let mut sc = Config::new(StationConfig::new(id("N7LEM")));
         assert_eq!(sc.node_ax25_address(), None);
         sc.services = Some(ServicesConfig {
-            node: Some(
-                NodeService::new(vec![
-                    Address::Tcp(services::TcpBinding {
-                        addr: "127.0.0.1:8023".parse().unwrap(),
-                        tls: None,
-                    }),
-                    Address::Ax25 { id: id("N7LEM-3"), ports: Ports::Every },
-                    Address::Ax25 { id: id("N7LEM-4"), ports: Ports::Every },
-                ])
-                .unwrap(),
-            ),
+            node: Some(NodeService {
+                ax25: vec![
+                    Ax25Address { id: id("N7LEM-3"), ports: Ports::Every },
+                    Ax25Address { id: id("N7LEM-4"), ports: Ports::Every },
+                ],
+                ..NodeService::default()
+            }),
             ..ServicesConfig::default()
         });
         assert_eq!(sc.node_ax25_address(), Some(&id("N7LEM-3")));

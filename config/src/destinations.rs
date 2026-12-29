@@ -348,7 +348,7 @@ impl<T: Clone> Destinations<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::{AbtpService, Address, NodeService, ServicesConfig};
+    use crate::services::{AbtpService, Address, Ax25Address, NodeService, ServicesConfig};
     use crate::{
         ChatConfig,
         services::{Name, Program, SpawnServiceConfig},
@@ -413,17 +413,15 @@ mod tests {
     }
 
     #[test]
-    fn the_node_service_answers_at_its_addresses_and_advertises_no_alias_of_its_own() {
+    fn the_node_service_answers_at_its_addresses_and_its_alias_is_no_services() {
         let mut config = configured();
-        config.netrom = Some(urf::packet::identity::Netrom {
-            id: id("N7LEM-3"),
+        config.netrom =
+            Some(urf::packet::identity::Netrom { id: id("N7LEM-3"), routes: Vec::new() });
+        config.services.as_mut().unwrap().node = Some(NodeService {
+            ax25: vec![Ax25Address { id: id("N7LEM-2"), ports: port::Ports::Every }],
             alias: Some(alias("LEMHUB")),
-            routes: Vec::new(),
+            tcp: Vec::new(),
         });
-        config.services.as_mut().unwrap().node = Some(
-            NodeService::new(vec![Address::Ax25 { id: id("N7LEM-2"), ports: port::Ports::Every }])
-                .unwrap(),
-        );
         let table = Destinations::from_config(&config).unwrap();
         assert_eq!(table.service_for(&at("N7LEM-2")), Service::Node);
         assert_eq!(table.service_for(&at("LEMHUB")), Service::Node);
@@ -439,7 +437,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("N7LEM-1".to_string(), "LEMBBS".to_string(), 200)]
         );
-        assert_eq!(config.node_alias().map(ToString::to_string), Some("LEMHUB".to_string()));
     }
 
     #[test]
@@ -511,7 +508,7 @@ mod tests {
         let services = config.services.as_mut().unwrap();
         services.spawn[0].name = Name::given(name);
         services.spawn[0].address = vec![listening(8023)];
-        services.node = Some(NodeService::new(vec![listening(8010)]).unwrap());
+        services.node = Some(NodeService { tcp: vec![binding(8010)], ..NodeService::default() });
         let table = Destinations::from_config(&config).unwrap();
         let spawned = Arc::new(config.services.as_ref().unwrap().spawn[0].clone());
         assert_eq!(table.service_named(&named(name)), Service::Spawn(spawned));
@@ -537,18 +534,19 @@ mod tests {
         Destination::Service(Name::given(name))
     }
 
+    fn binding(port: u16) -> TcpBinding {
+        TcpBinding { addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)), tls: None }
+    }
+
     fn listening(port: u16) -> Address {
-        Address::Tcp(crate::services::TcpBinding {
-            addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
-            tls: None,
-        })
+        Address::Tcp(binding(port))
     }
 
     #[test]
     fn a_caller_at_each_tcp_address_reaches_the_service_that_has_it() {
         let mut config = configured();
         let services = config.services.as_mut().unwrap();
-        services.node = Some(NodeService::new(vec![listening(8001)]).unwrap());
+        services.node = Some(NodeService { tcp: vec![binding(8001)], ..NodeService::default() });
         services.bbs.as_mut().unwrap().address.push(listening(8002));
         services.chat.as_mut().unwrap().address.push(listening(8003));
         services.convers =

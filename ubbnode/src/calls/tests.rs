@@ -108,9 +108,9 @@ fn a_caller_who_has_not_proved_they_may_transmit_places_no_call() {
 fn a_stations_own_addresses_are_its_nodes_and_every_services() {
     let kdl = r#"
 station { id "N7LEM"; sockets "/run/urf" }
-netrom { id "N7LEM-3"; alias "LEM"; }
+netrom { id "N7LEM-3"; }
 services {
-    node { address ax25 "N7LEM-9" }
+    node { address ax25 "N7LEM-9"; address netrom "LEM" }
     bbs { address ax25 "N7LEM-1" }
     spawn "WX" { command "/usr/local/bin/wx"; attach "pty"; address ax25 "N7LEM-4" }
 }

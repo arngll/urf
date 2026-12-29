@@ -75,9 +75,19 @@ fn bindings() -> impl Strategy<Value = Bindings> {
     vec(binding(), 1..2).prop_map(|list| Bindings::new(list).unwrap())
 }
 
+fn ports() -> impl Strategy<Value = Ports> {
+    prop_oneof![Just(Ports::Every), vec(port_name(), 1..3).prop_map(Ports::Only)]
+}
+
 fn ax25_address() -> impl Strategy<Value = Address> {
-    let ports = prop_oneof![Just(Ports::Every), vec(port_name(), 1..3).prop_map(Ports::Only)];
-    (any::<station::Id>(), ports).prop_map(|(id, ports)| Address::Ax25 { id, ports })
+    (any::<station::Id>(), ports()).prop_map(|(id, ports)| Address::Ax25 { id, ports })
+}
+
+fn node_service() -> impl Strategy<Value = services::NodeService> {
+    let ax25 =
+        (any::<station::Id>(), ports()).prop_map(|(id, ports)| services::Ax25Address { id, ports });
+    (vec(ax25, 0..2), option::of(alias()), vec(binding(), 0..2))
+        .prop_map(|(ax25, alias, tcp)| services::NodeService { ax25, alias, tcp })
 }
 
 fn radio_address() -> impl Strategy<Value = Address> {
@@ -650,10 +660,7 @@ type RadioServices = (
 
 fn radio_services() -> impl Strategy<Value = RadioServices> {
     (
-        option::of(
-            vec(prop_oneof![binding().prop_map(Address::Tcp), ax25_address()], 0..2)
-                .prop_map(|address| services::NodeService::new(address).unwrap()),
-        ),
+        option::of(node_service()),
         vec(beacon(), 0..2),
         option::of(
             (1usize.., spanned()).prop_map(|(keep, every)| services::HeardConfig { keep, every }),
@@ -846,8 +853,8 @@ fn identity() -> BoxedStrategy<Identity> {
             inp3,
         },
     );
-    let netrom = (any::<station::Id>(), option::of(alias()), vec(netrom_route, 0..3))
-        .prop_map(|(id, alias, routes)| identity::Netrom { id, alias, routes });
+    let netrom = (any::<station::Id>(), vec(netrom_route, 0..3))
+        .prop_map(|(id, routes)| identity::Netrom { id, routes });
     let rose = (rose_node(), vec(rose_route(), 0..3))
         .prop_map(|(node, routes)| identity::Rose { node, routes });
     let arngll = "[A-Z][A-Z0-9]{0,5}".prop_map(|text| urf::arngll::Address::parse(&text).unwrap());
@@ -939,6 +946,12 @@ fn station_config() -> BoxedStrategy<crate::Config> {
             let (storage, sockets, users, messages) = kept;
             let tls = tls.or(presenting(services.as_ref()));
             let ((netrom, rose, arngll, ports, reserve), lsockemud) = identity;
+            let services = services.map(|mut services| {
+                if let Some(node) = &mut services.node {
+                    node.alias = node.alias.filter(|_| netrom.is_some());
+                }
+                services
+            });
             let lsockemud = lsockemud.filter(|_| tnc.is_some()).map(|mut lsockemud| {
                 lsockemud.interfaces.retain(|interface| match interface.addressing {
                     Addressing::Ax25 { .. } => true,

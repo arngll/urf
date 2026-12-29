@@ -11,8 +11,9 @@ fn the_stanza_a_station_gives_chatd_is_read_back_as_the_conferences_configured()
     let station = urf_config::parse_kdl_station_config(
         r#"
 station { id "N7LEM"; sockets "/run/urf" }
-netrom { id "N7LEM-3"; alias "LEMNOD"; }
+netrom { id "N7LEM-3"; }
 services {
+    node { address netrom "LEMNOD" }
     chat {
         address ax25 "N7LEM-4"
         welcome "Welcome"

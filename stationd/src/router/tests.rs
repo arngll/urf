@@ -83,8 +83,9 @@ fn station(kdl: &str, config_path: &Path) -> Station {
 
 const EVERY_SERVICE: &str = r#"
 station { id "N7LEM"; sockets "/run/urf" }
-netrom { id "N7LEM-3"; alias "LEMNOD"; }
+netrom { id "N7LEM-3"; }
 services {
+    node { address netrom "LEMNOD" }
     bbs {
         address ax25 "N7LEM-1"
         abtp { address ax25 "N7LEM-5" }
@@ -286,7 +287,7 @@ impl OnTheAir {
     }
 }
 
-const NODE: &str = "station { id \"KZ2X-7\"; sockets \"/run/urf\" }\nnetrom { id \"KZ2X-3\"; alias \"KZNODE\"; }\n";
+const NODE: &str = "station { id \"KZ2X-7\"; sockets \"/run/urf\" }\nnetrom { id \"KZ2X-3\"; }\nservices { node { address netrom \"KZNODE\" }; }\n";
 
 #[tokio::test]
 async fn a_call_for_ubbnode_is_handed_to_it_unanswered_and_listed_until_it_exits() {

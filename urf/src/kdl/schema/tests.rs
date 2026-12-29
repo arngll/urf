@@ -65,13 +65,17 @@ fn every_mismatch_is_named_in_document_order() {
 
 #[test]
 fn a_key_written_where_it_does_not_belong_is_named_with_where_it_does() {
-    let source = "station {\n    peers {}\n}\ndigipeat {}\n";
-    let elsewhere = Elsewhere { is: |key| key == "digipeat", note: "digipeating is packetd's" };
+    let source = "station {\n    peers {}\n    aprs {}\n}\ndigipeat {}\n";
+    let elsewhere = [
+        Elsewhere { is: |key| key == "digipeat", note: "digipeating is packetd's" },
+        Elsewhere { is: |key| key == "aprs", note: "APRS is aprsd's" },
+    ];
     assert_eq!(
-        audit_noting(source, &source.parse().unwrap(), &ROOT, elsewhere),
+        audit_noting(source, &source.parse().unwrap(), &ROOT, &elsewhere),
         Err(Mismatches(vec![
             "line 2: unknown key \"peers\" in station".into(),
-            "line 4: unknown key \"digipeat\" at the top level (digipeating is packetd's)".into(),
+            "line 3: unknown key \"aprs\" in station (APRS is aprsd's)".into(),
+            "line 5: unknown key \"digipeat\" at the top level (digipeating is packetd's)".into(),
         ]))
     );
 }

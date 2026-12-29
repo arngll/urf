@@ -18,7 +18,6 @@ use crate::listener::Called;
 const IDENTITY: &str = r#"
 netrom {
     id "KZ2X-3"
-    alias "OZARK"
     route "N7LEM" port="vhf" quality=200
 }
 rose {
@@ -432,7 +431,8 @@ async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
     };
     control.route_add(route(3, "W1AW")).await.unwrap();
 
-    let attached = Attachment::to(&station, &at, IDENTITY).await;
+    let named = format!("{IDENTITY}services {{ node {{ address netrom \"OZARK\" }} }}\n");
+    let attached = Attachment::to(&station, &at, &named).await;
     let there = client.neighbors().await.unwrap();
     let there: Vec<_> = there.into_iter().filter(|of| of.configured).collect();
     assert_eq!(there.iter().map(|of| of.neighbor.address).collect::<Vec<_>>(), [id("N7LEM")]);

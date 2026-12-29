@@ -23,7 +23,6 @@ const WITHIN: Duration = Duration::from_secs(30);
 const IDENTITY: &str = r#"
 netrom {
     id "N7LEM-3"
-    alias "LEMNOD"
     route "VK2DOT" port="vhf" quality=200 inp3=#false
 }
 rose {
@@ -36,6 +35,7 @@ port "vhf" {
     digipeat "RELAY"
 }
 services {
+    node { address netrom "LEMNOD" }
     chat {
         address ax25 "N7LEM-2"
         address netrom "LEMCHT" quality=200

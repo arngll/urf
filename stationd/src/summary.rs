@@ -400,7 +400,6 @@ mod tests {
 station { id "KZ2X"; sockets "/run/urf" }
 netrom {
     id "KZ2X-3"
-    alias "KZNODE"
 }
 rose {
     ax25 "KZ2X"
@@ -417,7 +416,7 @@ reserve {
             got,
             [
                 "station: KZ2X",
-                "netrom: KZ2X-3 alias KZNODE",
+                "netrom: KZ2X-3",
                 "rose: KZ2X at 3100617001, covers 3100617002",
                 "reserve: netrom KZ2X-5, netrom KZ2X-6, rose 3100617002",
                 "tnc: not attached"
@@ -432,7 +431,6 @@ reserve {
 station { id "KZ2X"; sockets "/run/urf" }
 netrom {
     id "KZ2X-3"
-    alias "KZNODE"
     route "KZ2Y-7" port="vhf" quality=200 inp3=#true
     route "KZ2Z" port="uhf" quality=120
     route "KZ2W" port="uhf" quality=120 inp3=#true negative-limit="none"
@@ -455,7 +453,7 @@ lsockemud {
             got,
             [
                 "station: KZ2X",
-                "netrom: KZ2X-3 alias KZNODE",
+                "netrom: KZ2X-3",
                 "netrom route KZ2Y-7: on port vhf, quality 200, inp3",
                 "netrom route KZ2Z: on port uhf, quality 120",
                 "netrom route KZ2W: on port uhf, quality 120, inp3, negative-limit none",
@@ -620,7 +618,6 @@ station {
 }
 netrom {
     id "N7LEM"
-    alias "LEM"
 }
 tls {
     auto_cert #true
@@ -630,6 +627,11 @@ tnc {
 }
 services {
     aprs { address url "http://127.0.0.1:60053" }
+    node {
+        address tcp "127.0.0.1" 8009
+        address netrom "LEM"
+        address ax25 "N7LEM-9"
+    }
     telnet { address tcp "127.0.0.1" 8010; address tcp "::1" 8010 }
     ssh { address tcp "*" 8022 }
     http { address tcp "*" 8080 }
@@ -686,9 +688,10 @@ ttylink {
             got,
             [
                 "station: N7LEM",
-                "netrom: N7LEM alias LEM",
+                "netrom: N7LEM",
                 "tnc: http://127.0.0.1:9100",
                 "tls: self-signed certificate",
+                "node: answers at N7LEM-9, LEM (NET/ROM), 127.0.0.1:8009",
                 "telnet: 127.0.0.1:8010, [::1]:8010",
                 "ssh: [::]:8022",
                 "http: [::]:8080",
