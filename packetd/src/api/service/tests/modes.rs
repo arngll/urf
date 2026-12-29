@@ -170,15 +170,17 @@ fn to_all_in(mode: Option<Mode>) -> urf::arngll::wire::Send {
 }
 
 #[tokio::test]
-async fn an_arngll_packet_goes_in_plain_hdlc_with_the_modulation_of_the_mode_it_names() {
+async fn an_arngll_packet_goes_in_hdlc_with_the_modulation_of_the_mode_it_names() {
     let station = station();
     let client = station.registered().await;
     let hdlc = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Hdlc };
     let fx25 = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Fx25 };
-    station.switch.modem_lists(VHF, vec![hdlc, fx25, IL2P]);
-    for named in [hdlc, fx25, IL2P] {
+    let ieee802154 = Mode { modulation: Modulation::Oqpsk, framing: Framing::Ieee802154 };
+    let oqpsk = Mode { modulation: Modulation::Oqpsk, framing: Framing::Hdlc };
+    station.switch.modem_lists(VHF, vec![hdlc, fx25, IL2P, ieee802154]);
+    for (named, sent) in [(hdlc, hdlc), (fx25, hdlc), (IL2P, hdlc), (ieee802154, oqpsk)] {
         station.sends_arngll(&client, to_all_in(Some(named))).await.unwrap();
-        assert_eq!(station.on_the_air().await.mode, Some(hdlc), "{named}");
+        assert_eq!(station.on_the_air().await.mode, Some(sent), "{named}");
     }
 }
 
@@ -205,10 +207,10 @@ async fn a_packet_longer_than_the_framing_of_its_mode_carries_is_refused() {
         mode,
         ..packets::packet("KZ2X-9", "QST", b"")
     };
-    let refused = station.sends_ui(&client, of(98, Some(ieee802154))).await.unwrap_err();
-    let why = "ax25.info: 98 bytes is more than the 97 of a frame on vhf";
-    assert_eq!(too_long(&refused), (ErrorReason::TooLong, Some(97), why));
-    station.sends_ui(&client, of(97, Some(ieee802154))).await.unwrap();
+    let refused = station.sends_ui(&client, of(109, Some(ieee802154))).await.unwrap_err();
+    let why = "ax25.info: 109 bytes is more than the 108 of a frame on vhf";
+    assert_eq!(too_long(&refused), (ErrorReason::TooLong, Some(108), why));
+    station.sends_ui(&client, of(108, Some(ieee802154))).await.unwrap();
     station.sends_ui(&client, of(256, None)).await.unwrap();
 }
 

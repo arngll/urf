@@ -2067,13 +2067,27 @@ fn on_an_il2p_port_arngll_goes_in_hdlc_and_ax25_in_il2p() {
 }
 
 #[test]
-fn on_an_802_15_4_port_arngll_keeps_the_ports_framing() {
+fn an_arngll_frame_is_acknowledged_in_hdlc_in_the_modulation_it_was_heard_in() {
+    let default = mode(Modulation::Afsk1200, Framing::Il2p);
+    let hdlc = mode(Modulation::G3ruh9600, Framing::Hdlc);
+    let (handle, _mgmt_rx, port_rx) = handle_in(crate::config::Medium::Radio(default), &[]);
+    arngll_for_us_heard_in(&handle, Some(hdlc));
+    arngll_for_us_heard_in(&handle, Some(mode(Modulation::G3ruh9600, Framing::Fx25)));
+    let modes: Vec<_> = port_rx.try_iter().map(|leaving| leaving.mode).collect();
+    assert_eq!(modes, [Some(hdlc), Some(hdlc)]);
+}
+
+#[test]
+fn where_the_default_mode_is_802_15_4_arngll_goes_in_hdlc_and_ax25_in_802_15_4() {
     let ieee802154 = mode(Modulation::Oqpsk, Framing::Ieee802154);
+    let hdlc = mode(Modulation::Oqpsk, Framing::Hdlc);
     let (handle, _mgmt_rx, port_rx) = handle_in(crate::config::Medium::Radio(ieee802154), &[]);
     arngll_through_us(&handle);
-    arngll_for_us_heard_in(&handle, Some(ieee802154));
+    arngll_for_us_heard_in(&handle, Some(hdlc));
+    let ui = Frame::ui(id("N7LEM"), id("NJ7P"), &[], urf_protocol::ax25::Pid::NoLayer3, b"hello");
+    handle.transmit_on_port(VHF, ui.encode(), None);
     let modes: Vec<_> = port_rx.try_iter().map(|leaving| leaving.mode).collect();
-    assert_eq!(modes, [Some(ieee802154), Some(ieee802154)]);
+    assert_eq!(modes, [Some(hdlc), Some(hdlc), Some(ieee802154)]);
 }
 
 #[test]

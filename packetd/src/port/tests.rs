@@ -395,7 +395,7 @@ fn arngll_mode_on(default: Mode, given: Option<Mode>) -> Option<Mode> {
 }
 
 #[test]
-fn an_arngll_frame_goes_in_plain_hdlc_whatever_framing_the_ports_ax25_frames_have() {
+fn an_arngll_frame_given_no_mode_goes_in_the_modulation_of_the_default_mode_and_in_hdlc() {
     let hdlc = mode(Modulation::G3ruh9600, Framing::Hdlc);
     for framing in [Framing::Hdlc, Framing::Fx25, Framing::Il2p, Framing::Il2pc] {
         assert_eq!(arngll_mode_on(mode(Modulation::G3ruh9600, framing), None), Some(hdlc));
@@ -403,20 +403,22 @@ fn an_arngll_frame_goes_in_plain_hdlc_whatever_framing_the_ports_ax25_frames_hav
 }
 
 #[test]
-fn an_arngll_frame_keeps_the_framing_of_an_802_15_4_port() {
+fn an_arngll_frame_goes_in_hdlc_where_the_default_mode_is_802_15_4() {
     let ieee802154 = mode(Modulation::Oqpsk, Framing::Ieee802154);
-    assert_eq!(arngll_mode_on(ieee802154, None), Some(ieee802154));
+    let hdlc = mode(Modulation::Oqpsk, Framing::Hdlc);
+    assert_eq!(arngll_mode_on(ieee802154, None), Some(hdlc));
 }
 
 #[test]
-fn an_arngll_frame_given_a_mode_goes_in_its_modulation_and_in_plain_hdlc() {
+fn an_arngll_frame_given_a_mode_goes_in_its_modulation_and_in_hdlc() {
     let default = mode(Modulation::Afsk1200, Framing::Fx25);
     let hdlc = mode(Modulation::G3ruh9600, Framing::Hdlc);
     let il2p = mode(Modulation::G3ruh9600, Framing::Il2p);
     let ieee802154 = mode(Modulation::Oqpsk, Framing::Ieee802154);
     assert_eq!(arngll_mode_on(default, Some(hdlc)), Some(hdlc));
     assert_eq!(arngll_mode_on(default, Some(il2p)), Some(hdlc));
-    assert_eq!(arngll_mode_on(default, Some(ieee802154)), Some(ieee802154));
+    let oqpsk = mode(Modulation::Oqpsk, Framing::Hdlc);
+    assert_eq!(arngll_mode_on(default, Some(ieee802154)), Some(oqpsk));
 }
 
 #[test]
@@ -458,8 +460,8 @@ fn an_il2p_port_is_described_with_the_most_its_ax25_frames_carry() {
 }
 
 #[test]
-fn an_802_15_4_port_is_described_with_what_is_left_behind_an_arngll_header() {
-    assert_eq!(sizes_described(Framing::Ieee802154, 108, 108), (97, 97));
+fn an_802_15_4_port_is_described_with_the_most_its_ax25_frames_carry() {
+    assert_eq!(sizes_described(Framing::Ieee802154, 108, 108), (108, 108));
 }
 
 #[test]
@@ -529,7 +531,7 @@ fn a_port_is_described_with_the_paclen_configured_or_its_largest_frame_when_that
 }
 
 #[test]
-fn the_smallest_mtu_and_framing_leave_room_for_a_packet_behind_the_longest_secured_header() {
+fn the_smallest_mtu_leaves_room_for_a_packet_behind_the_longest_secured_header() {
     use protocol::arngll::{KeyId, MicLen, Security};
     let dir = tempfile::tempdir().unwrap();
     let security = crate::config::ArngllSecurity {
@@ -537,8 +539,6 @@ fn the_smallest_mtu_and_framing_leave_room_for_a_packet_behind_the_longest_secur
         ..crate::config::ArngllSecurity::keyless(dir.path().join("vhf.counter"))
     };
     let mac = port_with(PortArngll { security: Some(security), ..PortArngll::default() });
-    let ieee802154 = Some(mode(Modulation::Oqpsk, Framing::Ieee802154));
-    assert_eq!(mac.link(ieee802154).largest_frame, 75);
     let (info, says) = beacon_from("N7LEM", Some(127));
     let secured =
         info.with_security(Some(Security::authenticated(KeyId::Pair, 1, MicLen::Octets16)));
@@ -547,15 +547,15 @@ fn the_smallest_mtu_and_framing_leave_room_for_a_packet_behind_the_longest_secur
 }
 
 #[test]
-fn the_largest_frame_in_a_mode_leaves_room_for_the_header_in_what_its_framing_carries() {
+fn the_largest_frame_in_a_mode_fits_an_ax25_frame_in_it_and_an_arngll_frame_in_the_mtu() {
     let mac = port_with(PortArngll::default());
     let largest = |modulation, framing| mac.link(Some(mode(modulation, framing))).largest_frame;
-    assert_eq!(largest(Modulation::Oqpsk, Framing::Ieee802154), 97);
+    assert_eq!(largest(Modulation::Oqpsk, Framing::Ieee802154), 108);
     assert_eq!(largest(Modulation::Oqpsk, Framing::Il2p), 256);
     assert_eq!(largest(Modulation::Afsk1200, Framing::Fx25), 256);
     let (info, says) = beacon_from("N7LEM", Some(200));
     let _ = mac.hear_beacon(&info, &says, Instant::now());
-    assert_eq!(largest(Modulation::Oqpsk, Framing::Ieee802154), 97);
+    assert_eq!(largest(Modulation::Oqpsk, Framing::Ieee802154), 108);
     assert_eq!(largest(Modulation::Oqpsk, Framing::Il2p), 172);
 }
 
