@@ -138,11 +138,14 @@ nor we know what they carry.
 
 A decimal number is one or more digits with no sign.  A hello is read
 from its first five octets, and whatever follows them is ignored.  Its
-SSID character is 0x30 to 0x3F.  A link time message is the digit, the
-number and the carriage return, and a ceiling message is the digit, the
-number, the space or `!`, and the carriage return.  Any message that
-begins with `2` is a probe.  A message that cannot be read, or that
-begins with any other octet, is ignored.
+SSID character is 0x30 to 0x3F, the two spaces must be spaces, and the
+flags octet is kept whatever it is.  A link time message is the digit,
+the number and the carriage return, and a ceiling message is the digit,
+the number, the space or `!`, and the carriage return.  A routes message
+ends with its carriage return too, and one with anything after it, or
+without it, cannot be read.  Any message that begins with `2` is a
+probe.  A message that cannot be read, or that begins with any other
+octet, is ignored.
 
 **Hello.**  The node that answered the other's SABM sends its hello as
 soon as the link is up.  The node that placed the link waits for that
@@ -176,8 +179,10 @@ means, rounded up, and never less than 1.  When the neighbor's mean is
 
 The node that answered the link probes as soon as it has the hello, and
 the node that placed it 50 ticks after.  The next probe follows the
-answer by 32 times the cost plus 4, in ticks, or by 3200 ticks when the
-cost is 96 or more.  A probe that has no answer after 3000 ticks fails
+answer by 32 × (cost + 4) ticks, or by 3200 ticks when the cost is 96 or
+more.  A node that has no sample yet answers a probe with a mean of 0.
+A link time message that no probe asked for changes the cost without
+adding a sample.  A probe that has no answer after 3000 ticks fails
 the link.  While a probe is unanswered the node announces no new route
 and no lower cost, because the answer may change them.
 
@@ -186,7 +191,9 @@ characters, the lowest and the highest SSID of the range it covers as
 one character each (0x30 plus the SSID), the cost in decimal, and one
 space.  A cost of 0 withdraws the destination.  A routes message holds
 whole entries, and a node starts a new message once the one it is
-filling has passed 202 octets.
+filling has passed 202 octets, counting the digit and the entries and
+not the suffix or the carriage return.  A routes message may have no
+entry and no suffix, which says nothing, and a node does not send one.
 
 When a routes message is read, an entry is left out, and the rest are
 kept, if either SSID character is not 0x30 to 0x3F, if the highest SSID
@@ -213,7 +220,8 @@ while the node itself has the turn, a `+` arrives when the node does not
 have the turn to give, or a `-` arrives while the node has it.  The
 suffixes `:` and `;` are not part of the turns.  They tell the neighbor
 that it may send new routes again, and that it should stop sending
-them.
+them.  FluxNet obeys them and never sends them, and so do we.  A `+`
+that comes with entries is judged as the entries and then as the `+`.
 
 A node keeps at most six frames waiting on the link, and gathers
 entries for 10 ticks before it sends a message that is not yet full.
