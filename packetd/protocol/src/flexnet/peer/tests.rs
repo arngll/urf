@@ -105,7 +105,7 @@ fn placed(remote: &str) -> Peer {
 fn probing(remote: &str) -> Peer {
     let mut peer = answered(remote);
     assert_eq!(idle(&mut peer, 0), sends([our_hello()]));
-    let range = ssids(Ssid::S0, Ssid::S15);
+    let range = ssids(id(remote).ssid(), Ssid::S15);
     assert_eq!(read(&mut peer, 10, &their_hello()), tells([News::Forget, News::Range(range)]));
     assert_eq!(idle(&mut peer, 10), sends([Message::Probe]));
     peer
