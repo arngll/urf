@@ -29,9 +29,13 @@ fn gone(code: ErrorCode) -> (Link, Effects) {
     (Link::Disconnected(Disconnected), effects)
 }
 
-fn given_up(code: ErrorCode) -> (Link, Effects) {
-    let (link, out) = gone(code);
-    (link, Effects { timers: Timers::stop(TimerId::T1), ..out })
+fn without_a_route() -> (Link, Effects) {
+    let effects = Effects {
+        indications: vec![Indication::NoRoute],
+        timers: Timers::stop(TimerId::T1),
+        ..Effects::EMPTY
+    };
+    (Link::Disconnected(Disconnected), effects)
 }
 
 /// What a connect request, a negotiation that ended one way or
@@ -622,7 +626,7 @@ impl<M: Asked> Asking<M> {
         match event {
             Event::FrameReceived(frame) => self.heard(ctx, &frame, stay),
             Event::T1Expired => retried(self.on_t1_expired(ctx), stay),
-            Event::NoRoute => given_up(ErrorCode::G),
+            Event::NoRoute => without_a_route(),
             Event::DisconnectRequest => (stay(self.on_disconnect_request()), Effects::EMPTY),
             event => unanswered(stay(self), event),
         }
@@ -733,7 +737,7 @@ impl XidSent {
                 XidSentT1Result::Asked(result) => asked(result),
                 XidSentT1Result::GiveUp(next, out) => (Link::Disconnected(next), out),
             },
-            Event::NoRoute => given_up(ErrorCode::G),
+            Event::NoRoute => without_a_route(),
             Event::DisconnectRequest => {
                 let (next, out) = s.on_disconnect_request();
                 (Link::Disconnected(next), out)
@@ -749,7 +753,7 @@ impl AwaitingRelease {
         match event {
             Event::FrameReceived(frame) => s.dispatch_frame(ctx, &frame),
             Event::T1Expired => retried(s.on_t1_expired(ctx), Link::AwaitingRelease),
-            Event::NoRoute => given_up(ErrorCode::H),
+            Event::NoRoute => without_a_route(),
             Event::DisconnectRequest => {
                 (Link::AwaitingRelease(s.on_disconnect_request()), Effects::EMPTY)
             }
@@ -826,7 +830,7 @@ impl Connected {
                 let (tr, out) = s.on_t1_expired(ctx);
                 Transition::Up(Up::TimerRecovery(tr), out)
             }
-            Event::NoRoute => up_given_up(s, ctx),
+            Event::NoRoute => up_without_a_route(s, ctx),
             Event::T2Expired => {
                 s.on_t2_expired(ctx);
                 Transition::Up(Up::Connected(s), WindowEffects::NONE)
@@ -879,7 +883,7 @@ impl TimerRecovery {
                 Transition::Up(Up::TimerRecovery(tr), out)
             }
             Event::T1Expired => enquired(tr.on_t1_expired(ctx)),
-            Event::NoRoute => up_given_up(tr.inner, ctx),
+            Event::NoRoute => up_without_a_route(tr.inner, ctx),
             // What arrived during recovery is owed its acknowledgment as
             // in Connected (SDL C4.5's LM-SEIZE confirm).
             Event::T2Expired => {
@@ -935,7 +939,7 @@ impl Negotiating {
                 return Transition::AwaitingRelease(next, out);
             }
             Event::T1Expired => return negotiated(s.on_t1_expired(ctx)),
-            Event::NoRoute => return up_given_up(s.inner, ctx),
+            Event::NoRoute => return up_without_a_route(s.inner, ctx),
             Event::DataRequest(pid, data) => handed_back(pid, data),
             Event::T2Expired => {
                 s.inner.on_t2_expired(ctx);
@@ -973,8 +977,8 @@ impl Negotiating {
     }
 }
 
-fn up_given_up(connected: Connected, ctx: &LinkContext) -> Transition {
-    let (next, out) = connected.give_up(ctx);
+fn up_without_a_route(connected: Connected, ctx: &LinkContext) -> Transition {
+    let (next, out) = connected.leave(ctx, Indication::NoRoute);
     Transition::Disconnected(next, out)
 }
 

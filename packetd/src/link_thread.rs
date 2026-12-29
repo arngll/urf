@@ -940,7 +940,7 @@ impl LinkThread {
                     self.quiescing = Quiescing::WhenSent;
                 }
             }
-            Woke::NoRoute => self.end_for_want_of_a_route(),
+            Woke::NoRoute => self.handle_event(Event::NoRoute),
             Woke::Polled(Ok(())) => self.handle_event(Event::Polled),
             Woke::ChannelClear
             | Woke::Polled(Err(_))
@@ -2323,21 +2323,9 @@ impl LinkThread {
         self.disconnect_as(session::Closed::Idle);
     }
 
-    fn end_for_want_of_a_route(&mut self) {
-        info!(
-            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-            "the modem has no route to the station; ending the link"
-        );
-        self.end_as(self.ends_as.unwrap_or(session::Closed::NoRoute), Event::NoRoute);
-    }
-
     fn disconnect_as(&mut self, why: session::Closed) {
-        self.end_as(why, Event::DisconnectRequest);
-    }
-
-    fn end_as(&mut self, why: session::Closed, event: Event) {
         self.ends_as = Some(why);
-        self.handle_event(event);
+        self.handle_event(Event::DisconnectRequest);
         if matches!(self.link, Link::Disconnected(_) | Link::Settling(_)) {
             self.ends_as = None;
         }
@@ -2493,6 +2481,13 @@ impl LinkThread {
             Indication::NoLink { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "peer has no link with us");
                 self.close_session(session::Closed::NoLink);
+            }
+            Indication::NoRoute => {
+                info!(
+                    port = %self.port_name, %remote, %local,
+                    "the modem has no route to the station; ending the link"
+                );
+                self.link_ended_here(session::Closed::NoRoute);
             }
             Indication::DisconnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "disconnect confirmed");

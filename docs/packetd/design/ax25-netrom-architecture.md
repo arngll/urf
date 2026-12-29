@@ -4186,10 +4186,13 @@ carries no sender, so its refusal is only logged.
 
 The link then takes the transition that it takes when its retries run out
 (`Event::NoRoute`): a call is given up, a link that is up sends DM and hands
-out what it had received, and a DISC is not sent again.  The session is
-told `Closed::NoRoute` where it would have been told `Closed::Timeout`,
-and a caller sees the reason `NO_ROUTE`.  Without this the caller would
-wait through every retry of the XID, the SABME and the SABM.  A link to a
+out what it had received, and a DISC is not sent again.  No timer ran out,
+so the link reports none of the SDL's errors G, H, I, T and U.  It reports
+`Indication::NoRoute`, which is ours, since the standard has no error for a
+modem that cannot reach a station.  The session is told
+`Closed::NoRoute` where it would have been told `Closed::Timeout`, and a
+caller sees the reason `NO_ROUTE`.  Without this the caller would wait
+through every retry of the XID, the SABME and the SABM.  A link to a
 NET/ROM or ROSE neighbor that ends this way is an ordinary failed link,
 and one that is kept up is tried again after the usual wait.
 

@@ -209,6 +209,7 @@ pub enum Indication {
     NoLink {
         remote: station::Id,
     },
+    NoRoute,
     /// DL-DISCONNECT Confirm: our disconnect request completed.
     DisconnectConfirm,
     /// DL-UNIT-DATA Indication: received UI frame payload.
@@ -263,12 +264,14 @@ pub enum Indication {
 impl Indication {
     /// True if this indication signals the link has been torn down.
     ///
-    /// Terminal indications: Disconnect, DisconnectConfirm,
-    /// ConnectRefused, Failed, and errors with terminal codes.
+    /// Terminal indications: Disconnect, NoLink, NoRoute,
+    /// DisconnectConfirm, ConnectRefused, Failed, and errors with
+    /// terminal codes.
     pub fn is_terminal(&self) -> bool {
         match self {
             Self::Disconnect { .. }
             | Self::NoLink { .. }
+            | Self::NoRoute
             | Self::DisconnectConfirm
             | Self::ConnectRefused
             | Self::Failed => true,
@@ -1471,16 +1474,20 @@ impl Connected {
         )
     }
 
-    pub(crate) fn give_up(mut self, ctx: &LinkContext) -> (Disconnected, Effects) {
+    fn give_up(self, ctx: &LinkContext) -> (Disconnected, Effects) {
+        let code = self.exhausted();
+        self.leave(ctx, Indication::Error { code })
+    }
+
+    pub(crate) fn leave(mut self, ctx: &LinkContext, why: Indication) -> (Disconnected, Effects) {
         // A station that leaves a link after an error says so with
         // DM (6.3.5, SDL C4.5c), so a peer that can hear us does
         // not go on as though the link were up.
         let dm = Frame::response_u(ctx.remote_id, ctx.local_id, Unnumbered::Dm, Final::NotFinal);
         // What the peer sent that the session has not taken goes
         // to it first, the window going with this state.
-        let code = self.exhausted();
         let mut indications = self.undelivered();
-        indications.push(Indication::Error { code });
+        indications.push(why);
         (Disconnected, Effects { transmit: vec![dm], indications, ..Effects::EMPTY })
     }
 
