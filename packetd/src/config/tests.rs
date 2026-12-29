@@ -1432,28 +1432,35 @@ fn waiting_for(seconds: u64) -> DamaSlave {
 }
 
 #[test]
-fn a_port_says_whether_it_is_a_dama_slave() {
-    assert_eq!(dama_slave("dama-slave #true"), Ok(Some(waiting_for(180))));
-    assert_eq!(dama_slave("dama-slave #false"), Ok(None));
-    assert_eq!(dama_slave(""), Ok(None), "a channel with no master");
+fn a_port_with_a_dama_slave_block_is_a_slave_and_one_without_has_no_master() {
+    assert_eq!(dama_slave("dama-slave {\n    }"), Ok(Some(waiting_for(180))));
+    assert_eq!(dama_slave(""), Ok(None));
 }
 
 #[test]
 fn a_dama_slave_says_how_long_its_master_may_be_silent() {
-    let slave = |silence: &str| dama_slave(&format!("dama-slave #true\n{silence}"));
-    assert_eq!(slave("dama-master-silence \"5m\""), Ok(Some(waiting_for(300))));
-    assert_eq!(slave("dama-master-silence 90"), Ok(Some(waiting_for(90))));
-    let zero = "port \"vhf\" dama-master-silence = \"0\": must be greater than zero";
-    assert_eq!(slave("dama-master-silence \"0s\""), Err(zero.to_owned()));
+    let slave = |silence: &str| dama_slave(&format!("dama-slave {{\n    {silence}\n}}"));
+    assert_eq!(slave("master-silence \"5m\""), Ok(Some(waiting_for(300))));
+    assert_eq!(slave("master-silence 90"), Ok(Some(waiting_for(90))));
+    let zero = "port \"vhf\" dama-slave master-silence = \"0\": must be greater than zero";
+    assert_eq!(slave("master-silence \"0s\""), Err(zero.to_owned()));
 }
 
 #[test]
-fn a_port_that_is_no_dama_slave_cannot_say_how_long_a_master_may_be_silent() {
-    let refusal = "port \"vhf\" dama-master-silence = \"3m\": \
-                   means nothing without dama-slave #true";
-    for body in ["dama-master-silence \"3m\"", "dama-slave #false\ndama-master-silence \"3m\""] {
+fn a_dama_slave_is_a_block_and_takes_no_value() {
+    for body in ["dama-slave #true", "dama-slave #false"] {
+        let refusal = "configuration does not match the schema:\n  \
+                       line 20: \"dama-slave\" in port takes no values, got 1\n  \
+                       line 20: \"dama-slave\" in port takes a block";
         assert_eq!(dama_slave(body), Err(refusal.to_owned()), "{body}");
     }
+}
+
+#[test]
+fn a_masters_silence_is_a_key_of_the_dama_slave_block_and_not_of_the_port() {
+    let refusal = "configuration does not match the schema:\n  \
+                   line 20: unknown key \"dama-master-silence\" in port";
+    assert_eq!(dama_slave("dama-master-silence \"3m\""), Err(refusal.to_owned()));
 }
 
 /// A port offers LinBPQ's compression in its XIDs only when it says so.
@@ -2393,7 +2400,7 @@ port "{name}" {{
 fn the_schema_refuses_a_file_before_the_parser_reads_it() {
     let mismatch = |problem: &str| format!("configuration does not match the schema:\n  {problem}");
     assert_eq!(
-        refusal(&config_with_ax25("dama-slave #true note=\"x\"")),
+        refusal(&config_with_ax25("dama-slave note=\"x\" {\n    }")),
         mismatch("line 20: \"dama-slave\" in port takes no properties, got \"note\"")
     );
     assert_eq!(
