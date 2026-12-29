@@ -15,11 +15,10 @@ use urf::station::wire::{Neighbor, NeighborOptions, PortIdentity};
 use urf::{arngll, port, rose};
 
 fn config(kdl: &str) -> Config {
-    crate::parse_kdl_station_config(&format!(
+    crate::testing::parse(&format!(
         "station {{ id \"N7LEM\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }}\n{kdl}"
     ))
     .unwrap()
-    .into_config()
 }
 
 fn listeners(config: &Config) -> super::Listeners {
@@ -319,7 +318,7 @@ services {
 #[test]
 fn the_kz2x_example_gives_packetd_its_neighbors_and_its_rose_route() {
     let kdl = include_str!("../../../docs/stationd/stations/kz2x/station.kdl");
-    let config = crate::parse_kdl_station_config(kdl).unwrap().into_config();
+    let config = crate::testing::parse(kdl).unwrap();
     let identity = super::identity(&config, &listeners(&config)).unwrap();
     let neighbors: Vec<_> = identity
         .neighbors

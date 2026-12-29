@@ -8,7 +8,7 @@ fn parsed(text: &str) -> Result<Config, ConfigError> {
 
 #[test]
 fn the_stanza_a_station_gives_chatd_is_read_back_as_the_conferences_configured() {
-    let station = urf_config::parse_kdl_station_config(
+    let station = urf_config::testing::parse(
         r#"
 station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 netrom { id "N7LEM-3"; }
@@ -28,8 +28,7 @@ services {
 }
 "#,
     )
-    .unwrap()
-    .into_config();
+    .unwrap();
     let stanza = urf::service::stanza("chatd", &station.chatd_stanza().unwrap()).unwrap();
     let services = station.services.unwrap();
     let expected = Config {

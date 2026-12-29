@@ -1076,7 +1076,7 @@ mod tests {
 
     fn station_kept_in(dir: &std::path::Path) -> testkit::messagesd::TestStation {
         let mut config = urf_config::testing::config_with_bbs();
-        config.storage.config_file_path = Some(dir.join("station.kdl"));
+        config.storage.config_file_path = dir.join("station.kdl");
         testkit::messagesd::spawn_station_with_config(config).0
     }
 
@@ -1311,7 +1311,7 @@ mod tests {
         std::fs::write(dir.path().join("HTML/hello.txt"), "hello").unwrap();
         std::fs::write(dir.path().join("secret.txt"), "no").unwrap();
         let mut config = urf_config::testing::config();
-        config.storage.config_file_path = Some(dir.path().join("station.kdl"));
+        config.storage.config_file_path = dir.path().join("station.kdl");
         let (ts, _cancel) = testkit::messagesd::spawn_station_with_config(config);
         let app = app_for(&ts);
 

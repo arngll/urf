@@ -13,9 +13,9 @@ use strum::IntoEnumIterator;
 
 use crate::lsockemud::Addressing;
 use crate::lsockemud::tests::configurations;
-use crate::parse_kdl_station_config;
 use crate::programs::{CommandLine, Helpers, Programs};
 use crate::services::{self, Address, Bindings, GatewayCall, ServicesConfig, TcpBinding};
+use crate::testing;
 use crate::{
     self as cfg, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, MailConfig,
     Security, TimeBand, Transmit, listener, ttylink,
@@ -989,7 +989,11 @@ fn station_config() -> BoxedStrategy<crate::Config> {
                 tnc,
                 services,
                 telemetry,
-                storage: cfg::StorageConfig { config_file_path: None, dir: storage, sockets },
+                storage: cfg::StorageConfig {
+                    config_file_path: "/nonexistent/station.kdl".into(),
+                    dir: storage,
+                    sockets,
+                },
                 isp,
                 ttylink,
                 userd: cfg::UserdConfig { storage: users },
@@ -1089,11 +1093,10 @@ fn rfmsgsfwds_stanza_describes_one_partner_and_reads_back_the_same() {
 
 #[test]
 fn a_station_block_says_how_long_a_shutdown_waits() {
-    let mut config = parse_kdl_station_config(
+    let mut config = testing::parse(
         "station {\n    id \"N7LEM\"\n    storage \"/var/lib/urf\"\n    sockets \"/run/urf\"\n}\n",
     )
-    .unwrap()
-    .into_config();
+    .unwrap();
     config.station.shutdown_grace = Duration::from_secs(300);
     assert_eq!(
         super::document(vec![super::station_stanza(&config)]),
@@ -1263,7 +1266,7 @@ proptest! {
     #[test]
     fn a_station_config_parses_back_from_what_it_renders(config in station_config()) {
         let text = super::station_config(&config);
-        let parsed = parse_kdl_station_config(&text).map(|p| p.into_config());
+        let parsed = testing::parse(&text);
         prop_assert_eq!(parsed.map_err(|e| format!("{e}\n{text}")), Ok(config));
     }
 
@@ -1321,7 +1324,7 @@ proptest! {
     #[test]
     fn any_text_is_a_station_config_or_is_refused(bytes in vec(any::<u8>(), 0..512)) {
         let text = String::from_utf8_lossy(&bytes);
-        let _ = parse_kdl_station_config(&text);
+        let _ = testing::parse(&text);
     }
 
     #[test]
@@ -1332,6 +1335,6 @@ proptest! {
         let text = super::station_config(&config);
         let at = cut.index(text.len() + 1);
         let text = String::from_utf8_lossy(&text.as_bytes()[..at]);
-        let _ = parse_kdl_station_config(&text);
+        let _ = testing::parse(&text);
     }
 }

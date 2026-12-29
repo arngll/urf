@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use super::{Config, MailConfig, StationConfig};
+use super::{Config, ConfigError, MailConfig, StationConfig, parse_kdl_station_config};
 use urf::station::testing::id;
 
 /// Build a minimal [`Config`] with in-memory SQLite databases.
@@ -11,6 +11,10 @@ pub fn config() -> Config {
     let mut sc = Config::new(StationConfig::new(id("N7LEM")));
     sc.storage.dir = ":memory:".into();
     sc
+}
+
+pub fn parse(kdl: &str) -> Result<Config, ConfigError> {
+    parse_kdl_station_config(kdl, "/nonexistent/station.kdl".into())
 }
 
 /// Build a [`Config`] with mail (BBS) enabled.

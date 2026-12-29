@@ -71,7 +71,7 @@ fn station_with(userd: impl FnOnce(&Path) -> Option<Listening>) -> Station {
     let address = dial::Address::Unix(path);
     let config_path = dir.path().join("station.kdl");
     let remote = "192.0.2.7:4711".parse().unwrap();
-    let config = urf_config::parse_kdl_station_config(SERVICES).unwrap().into_config();
+    let config = urf_config::testing::parse(SERVICES).unwrap();
     let directory = [(lookup::Service::Userd, address.clone())].into_iter().collect();
     let stop = CancellationToken::new();
     let helpers = Helpers::parse(dir.path().to_str().unwrap()).unwrap();

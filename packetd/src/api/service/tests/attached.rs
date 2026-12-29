@@ -64,7 +64,7 @@ impl Attachment {
         let text = format!(
             "station {{ id \"KZ2X\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }}\n{configuration}"
         );
-        let config = urf_config::parse_kdl_station_config(&text).unwrap().into_config();
+        let config = urf_config::testing::parse(&text).unwrap();
         let destinations = Destinations::from_config(&config).unwrap();
         let listeners = urf_config::packetd::listeners(&config, &destinations);
         let (events, monitor) = broadcast::channel(64);

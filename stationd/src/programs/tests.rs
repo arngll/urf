@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 use super::*;
 
 fn programs_of(kdl: &str) -> Vec<Listed> {
-    let sc = urf_config::parse_kdl_station_config(kdl).unwrap().into_config();
+    let sc = urf_config::testing::parse(kdl).unwrap();
     let destinations = Destinations::from_config(&sc).unwrap();
     let daemons = Daemons::try_from(PathBuf::from("/usr/local/sbin")).unwrap();
     let helpers = sc.helpers(&daemons);

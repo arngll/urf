@@ -7,7 +7,7 @@ use proptest::prelude::*;
 use rustix::process::Uid;
 
 use super::*;
-use crate::{parse_kdl_station_config, schema};
+use crate::{schema, testing};
 use urf::dial::SocketPath;
 use urf::kdl::{Error, audited, kdl_node, socket_path};
 use urf::netrom::Alias;
@@ -480,7 +480,7 @@ proptest! {
     ) {
         let tnc = "tnc { address unix \"/run/packetd/sessions.sock\" }";
         let station = format!("station {{ id \"KZ2X\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }}\n{tnc}\nlsockemud {{\n{text}\n}}\n");
-        let _ = parse_kdl_station_config(&station);
+        let _ = testing::parse(&station);
     }
 
     #[test]

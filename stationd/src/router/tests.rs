@@ -42,7 +42,7 @@ fn served(config: &chatd::config::Config) -> Chatd {
 }
 
 fn station(kdl: &str, config_path: &Path) -> Station {
-    let mut config = urf_config::parse_kdl_station_config(kdl).unwrap().into_config();
+    let mut config = urf_config::testing::parse(kdl).unwrap();
     config.storage.dir = ":memory:".into();
     let directory = tempfile::tempdir().unwrap();
     config.storage.sockets = directory.path().to_owned();

@@ -44,7 +44,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::{parse_kdl_station_config, schema};
+    use crate::{schema, testing};
 
     fn documented() -> BTreeSet<String> {
         let roots: BTreeSet<&str> = schema::STATION.keys.iter().map(|k| k.name).collect();
@@ -88,7 +88,7 @@ mod tests {
         let examples = tagged(REFERENCE);
         assert_eq!(examples.len(), 9);
         for (_, example) in examples {
-            if let Err(e) = parse_kdl_station_config(&whole(&example)) {
+            if let Err(e) = testing::parse(&whole(&example)) {
                 panic!("{e}\n{example}");
             }
         }
@@ -140,7 +140,7 @@ mod tests {
                     continue;
                 }
                 checked += 1;
-                if let Err(e) = parse_kdl_station_config(&example) {
+                if let Err(e) = testing::parse(&example) {
                     panic!("{}: {e}\n{example}", path.display());
                 }
             }

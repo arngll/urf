@@ -276,14 +276,14 @@ services {
 "#;
 
     fn first(name: &str) -> anyhow::Result<Next> {
-        let config = urf_config::parse_kdl_station_config(GATEWAYS).unwrap().into_config();
+        let config = urf_config::testing::parse(GATEWAYS).unwrap();
         initial(&Mode::Gateway(Name::parse(name).unwrap()), &config)
     }
 
     fn kept_in(storage: &str) -> urf_config::Config {
         let kdl =
             format!("station {{ id \"N7LEM\"; storage \"{storage}\"; sockets \"/run/urf\" }}\n");
-        urf_config::parse_kdl_station_config(&kdl).unwrap().into_config()
+        urf_config::testing::parse(&kdl).unwrap()
     }
 
     #[test]

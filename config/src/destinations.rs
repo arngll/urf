@@ -733,7 +733,7 @@ mod tests {
              netrom {{ id \"N7LEM-9\" }}\n\
              tnc {{ address unix \"/run/packetd/sessions.sock\" }}\n{rest}"
         );
-        let config = crate::parse_kdl_station_config(&kdl).unwrap().into_config();
+        let config = crate::testing::parse(&kdl).unwrap();
         Destinations::from_config(&config).unwrap_err().to_string()
     }
 

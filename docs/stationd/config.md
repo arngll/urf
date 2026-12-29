@@ -79,6 +79,7 @@ the file, and leaving the section out turns it off.
 ```kdl station
 station {
     id "N7LEM"
+    storage "/var/lib/urf"
     sockets "/run/urf"
     position 47.6 -122.3
 }
@@ -145,6 +146,7 @@ services {
 ```kdl ttylink
 station {
     id "KZ2X"
+    storage "/var/lib/urf"
     sockets "/run/urf"
 }
 ttylink {
@@ -203,7 +205,7 @@ so.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `station.id` | station ID | required | The station ID, at which the node answers and from which it calls. |
-| `station.storage` | path | `"./data"` | The directory of the SQLite databases, the SSH host key and `ubbnode.log`, the log of every session's ubbnode, which the web interface's log viewer shows; `":memory:"` keeps nothing, and the station then has a new host key each time it starts and no log of its sessions.  `messagesd.storage` can put the messages somewhere else. |
+| `station.storage` | path | required | The directory of the SQLite databases, the SSH host key and `ubbnode.log`, the log of every session's ubbnode, which the web interface's log viewer shows; `":memory:"` keeps nothing, and the station then has a new host key each time it starts and no log of its sessions.  `messagesd.storage` can put the messages somewhere else. |
 | `station.sockets` | path | required | The directory of the Unix-domain sockets on which the station's services answer.  stationd makes it, open to its own user alone, and makes each service's socket in it when it starts.  Two stationds cannot share one: the second does not start (stationd). |
 | `station.libexec` | absolute path | the directory of the program that asks | The directory of the helpers, the programs started for a connection, a session or a call: `telnet`, `ssh`, `sftp`, `finger`, `smtp`, `pop3`, `imap`, `nntp`, `ftp`, `relay`, `term`, `ubbnode` and `rfmsgsfwd`.  A station whose programs are all in one directory needs no such line ([install-layout](design/install-layout.md)). |
 | `station.ctext` | string | `""` | The connect text sent to a caller (ubbnode). |

@@ -119,7 +119,7 @@ ttylink {
     operator { address tcp "127.0.0.1" 9030; callsign "N7LEM"; slots 1; }
 }
 "#;
-    let config = urf_config::parse_kdl_station_config(kdl).unwrap().into_config();
+    let config = urf_config::testing::parse(kdl).unwrap();
     assert_eq!(
         own_addresses(&config).unwrap(),
         ["N7LEM", "N7LEM-1", "N7LEM-3", "N7LEM-4", "N7LEM-6", "N7LEM-9"].map(id).into()

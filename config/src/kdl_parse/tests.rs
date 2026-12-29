@@ -2,6 +2,10 @@
 
 use super::*;
 
+fn parse_station_config(doc: &KdlDocument) -> Result<crate::Config, ConfigError> {
+    super::parse_station_config(doc, "/nonexistent/station.kdl".into())
+}
+
 #[test]
 fn a_document_without_a_station_is_refused() {
     let doc: KdlDocument = "".parse().unwrap();
@@ -349,10 +353,10 @@ fn radio_output_waits_as_long_as_max_data_wait_says_and_20ms_unless_it_says() {
 #[test]
 fn a_session_may_be_idle_as_long_as_idle_limit_says_and_five_minutes_unless_it_says() {
     let parsed = |line: &str| {
-        crate::parse_kdl_station_config(&format!(
+        crate::testing::parse(&format!(
             "station {{\n    id \"N7LEM\"\n    storage \"/var/lib/urf\"\n    sockets \"/run/urf\"\n    {line}\n}}\n"
         ))
-        .map(|parsed| parsed.into_config().station.idle_limit)
+        .map(|config| config.station.idle_limit)
         .map_err(|refused| refused.to_string())
     };
     let after = |seconds| Ok(IdleLimit::After(Duration::from_secs(seconds)));
@@ -1114,39 +1118,33 @@ services {
 
 #[test]
 fn a_station_that_does_not_say_where_its_sockets_are_is_refused() {
-    let refused = parse_kdl_station_config(r#"station { id "N7LEM"; storage "/var/lib/urf" }"#);
-    assert_eq!(
-        refused.map(super::super::ParsedConfig::into_config).unwrap_err().to_string(),
-        "missing required parameter: station.sockets"
-    );
+    let refused = testing::parse(r#"station { id "N7LEM"; storage "/var/lib/urf" }"#);
+    assert_eq!(refused.unwrap_err().to_string(), "missing required parameter: station.sockets");
 }
 
 #[test]
 fn a_station_that_does_not_say_where_its_storage_is_is_refused() {
-    let refused = parse_kdl_station_config(r#"station { id "N7LEM"; sockets "/run/urf" }"#);
-    assert_eq!(
-        refused.map(super::super::ParsedConfig::into_config).unwrap_err().to_string(),
-        "missing required parameter: station.storage"
-    );
+    let refused = testing::parse(r#"station { id "N7LEM"; sockets "/run/urf" }"#);
+    assert_eq!(refused.unwrap_err().to_string(), "missing required parameter: station.storage");
 }
 
 #[test]
 fn a_station_names_the_directories_it_writes_in_and_reads_html_beside_its_configuration() {
-    let storage = parse_kdl_station_config(
+    let storage = crate::parse_kdl_station_config(
         r#"station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }"#,
+        "/etc/urf/station.kdl".into(),
     )
     .unwrap()
-    .finalize(std::path::Path::new("/nonexistent/station.kdl"))
     .storage;
     assert_eq!(
         storage,
         crate::StorageConfig {
-            config_file_path: Some("/nonexistent/station.kdl".into()),
+            config_file_path: "/etc/urf/station.kdl".into(),
             dir: "/var/lib/urf".into(),
             sockets: "/run/urf".into(),
         }
     );
-    assert_eq!(storage.html(), std::path::Path::new("/nonexistent/HTML"));
+    assert_eq!(storage.html(), std::path::Path::new("/etc/urf/HTML"));
 }
 
 fn helpers(directory: &str) -> crate::programs::Helpers {
@@ -1186,10 +1184,7 @@ fn a_libexec_that_is_not_an_absolute_path_is_refused() {
         let kdl = format!(
             "station {{ id \"N7LEM\"; storage \"/var/lib/urf\"; sockets \"/run/urf\"; libexec \"{directory}\" }}"
         );
-        parse_kdl_station_config(&kdl)
-            .map(super::super::ParsedConfig::into_config)
-            .unwrap_err()
-            .to_string()
+        testing::parse(&kdl).unwrap_err().to_string()
     };
     assert_eq!(
         refused("libexec/urf"),
@@ -1200,8 +1195,7 @@ fn a_libexec_that_is_not_an_absolute_path_is_refused() {
 
 #[test]
 fn userd_is_given_where_its_files_are_and_what_a_password_costs_to_hash() {
-    let given =
-        |kdl: &str| crate::parse_kdl_station_config(kdl).unwrap().into_config().userd_stanza();
+    let given = |kdl: &str| crate::testing::parse(kdl).unwrap().userd_stanza();
     let usual =
         "    password_hash {\n        memory_kib 19456\n        passes 2\n        lanes 1\n    }\n";
     assert_eq!(
@@ -1230,7 +1224,7 @@ fn userd_is_given_where_its_files_are_and_what_a_password_costs_to_hash() {
 // through `parse_kdl_station_config`, which is where the schema is
 // checked.
 
-use crate::parse_kdl_station_config;
+use crate::testing;
 use urf::netrom::wire::{Inp3Settings, NegativeLimit};
 use urf::packet::wire::Bounded;
 use urf::rose;
@@ -1247,7 +1241,7 @@ fn parse(kdl: &str) -> Result<crate::Config, crate::ConfigError> {
         );
         &stationed
     };
-    parse_kdl_station_config(kdl).map(super::super::ParsedConfig::into_config)
+    testing::parse(kdl)
 }
 
 /// Parse, expecting the file to be accepted.
@@ -2369,7 +2363,7 @@ fn a_route_says_what_is_wrong_with_it() {
 #[test]
 fn messagesd_is_given_the_station_where_its_files_are_and_where_the_helpers_are() {
     let given = |kdl: &str| {
-        let config = crate::parse_kdl_station_config(kdl).unwrap().into_config();
+        let config = crate::testing::parse(kdl).unwrap();
         config.messagesd_stanza(&helpers("/usr/local/libexec/urf"))
     };
     let keeping = |storage: &str| {
@@ -2395,10 +2389,7 @@ fn messagesd_is_told_that_the_station_has_an_internet_gateway() {
     let given = |isp: &str| {
         let station = r#"station { id "N7LEM-1"; sockets "/run/urf"; storage "/var/lib/urf" }"#;
         let kdl = format!("{station}\nisp {{ smtp_host \"smtp.example.net\"; {isp} }}\n");
-        crate::parse_kdl_station_config(&kdl)
-            .unwrap()
-            .into_config()
-            .messagesd_stanza(&helpers("/usr/local/libexec/urf"))
+        crate::testing::parse(&kdl).unwrap().messagesd_stanza(&helpers("/usr/local/libexec/urf"))
     };
     assert_eq!(
         given(""),
@@ -2433,7 +2424,7 @@ services {
     }
 }
 "#;
-    let config = crate::parse_kdl_station_config(kdl).unwrap().into_config();
+    let config = crate::testing::parse(kdl).unwrap();
     let stanza: KdlDocument =
         config.messagesd_stanza(&helpers("/usr/local/libexec/urf")).parse().unwrap();
     let settings = stanza.get("messagesd").unwrap().children().unwrap();
@@ -2452,8 +2443,7 @@ services {
 
 #[test]
 fn chatd_is_given_the_station_its_node_alias_where_to_publish_and_each_conference_configured() {
-    let given =
-        |kdl: &str| crate::parse_kdl_station_config(kdl).unwrap().into_config().chatd_stanza();
+    let given = |kdl: &str| crate::testing::parse(kdl).unwrap().chatd_stanza();
     let kdl = r#"
 station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 netrom { id "N7LEM-3"; }
@@ -2518,7 +2508,7 @@ services { convers { link "VK2DOT-1"; }; }"#;
 
 #[test]
 fn a_conference_links_to_the_stations_its_links_name_and_to_no_other() {
-    let config = crate::parse_kdl_station_config(
+    let config = crate::testing::parse(
         r#"
 station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 services {
@@ -2527,8 +2517,7 @@ services {
 }
 "#,
     )
-    .unwrap()
-    .into_config();
+    .unwrap();
     let services = config.services.unwrap();
     let (chat, convers) = (services.chat.unwrap(), services.convers.unwrap());
     let vk2dot = "VK2DOT".parse::<station::Id>().unwrap();

@@ -3,8 +3,7 @@
 //! The station configuration and its KDL parser.
 //!
 //! [`parse_kdl_station_config`] is the primary entry point.  It parses a
-//! KDL string into a [`ParsedConfig`], which holds the root type,
-//! [`Config`].
+//! KDL string into the root type, [`Config`].
 //!
 //! The [`services`] submodule contains the address and service types.
 //!
@@ -124,17 +123,21 @@ impl Invocation {
 pub fn load(path: &std::path::Path) -> anyhow::Result<Box<Config>> {
     let content = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("Failed to read config file '{}': {e}", path.display()))?;
-    Ok(parse_kdl_station_config(&content)
-        .map_err(|e| anyhow::anyhow!("Failed to parse config: {e}"))?
-        .finalize(path))
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    parse_kdl_station_config(&content, path)
+        .map(Box::new)
+        .map_err(|e| anyhow::anyhow!("Failed to parse config: {e}"))
 }
 
-pub fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError> {
+pub fn parse_kdl_station_config(
+    input: &str,
+    config_file_path: PathBuf,
+) -> Result<Config, ConfigError> {
     let doc = document(input)?;
     // A file that does not match the schema is rejected before anything
     // is built from it.
     schema::validate(input, &doc)?;
-    kdl_parse::parse_station_config(&doc).map(ParsedConfig)
+    kdl_parse::parse_station_config(&doc, config_file_path)
 }
 
 fn document(input: &str) -> Result<KdlDocument, ConfigError> {
@@ -148,30 +151,6 @@ fn document(input: &str) -> Result<KdlDocument, ConfigError> {
         };
         ConfigError::Parse { line, message: format!("KDL parse error: {message}") }
     })
-}
-
-/// A parsed but not yet finalized station configuration.
-///
-/// Produced by [`parse_kdl_station_config`].  Call [`finalize`](Self::finalize)
-/// with the config file path to inject `config_file_path`, then get back
-/// a `Box<Config>`.
-pub struct ParsedConfig(Config);
-
-impl ParsedConfig {
-    /// Finalize the config: inject the config file path, and return an
-    /// immutable boxed config.
-    pub(crate) fn finalize(mut self, config_path: &std::path::Path) -> Box<Config> {
-        let abs = config_path.canonicalize().unwrap_or_else(|_| config_path.to_path_buf());
-        self.0.storage.config_file_path = Some(abs);
-        Box::new(self.0)
-    }
-
-    /// Access the inner config without finalization (for tests and tools
-    /// that don't need path injection).
-    #[cfg(any(test, feature = "test-util"))]
-    pub fn into_config(self) -> Config {
-        self.0
-    }
 }
 
 /// Per-sender/recipient/BBS lifetime override for bulletin housekeeping.
@@ -613,7 +592,7 @@ pub enum Tls {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageConfig {
     /// Path to the main config file (set at startup, not from config file).
-    pub config_file_path: Option<PathBuf>,
+    pub config_file_path: PathBuf,
     /// Directory for SQLite database files and logs.
     pub dir: PathBuf,
     pub sockets: PathBuf,
@@ -627,7 +606,7 @@ impl StorageConfig {
     }
 
     pub fn html(&self) -> PathBuf {
-        self.config_file_path.clone().unwrap_or_default().with_file_name("HTML")
+        self.config_file_path.with_file_name("HTML")
     }
 }
 
@@ -1036,8 +1015,8 @@ impl Config {
             services: None,
             telemetry: urf::telemetry::TelemetryConfig::default(),
             storage: StorageConfig {
-                config_file_path: None,
-                dir: "./data".into(),
+                config_file_path: "/nonexistent/station.kdl".into(),
+                dir: "/nonexistent/data".into(),
                 sockets: "/nonexistent/sockets".into(),
             },
             isp: None,
@@ -1264,7 +1243,7 @@ mod config_tests {
         // station defaults.
         assert!(sc.services.is_none());
         assert!(sc.telemetry.otlp_endpoint.is_none());
-        assert_eq!(sc.storage.dir, std::path::Path::new("./data"));
+        assert_eq!(sc.storage.dir, std::path::Path::new("/nonexistent/data"));
         assert!(sc.aprs().is_none());
         assert!(sc.mail().is_none());
     }
@@ -1272,7 +1251,7 @@ mod config_tests {
     #[test]
     fn a_station_says_how_many_heard_stations_to_keep_or_says_nothing() {
         let keep = |kdl: &str| {
-            let config = parse_kdl_station_config(kdl).unwrap().into_config();
+            let config = testing::parse(kdl).unwrap();
             config.heard().map(|heard| heard.keep)
         };
         assert_eq!(
@@ -1290,16 +1269,14 @@ mod config_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{Invocation, parse_kdl_station_config};
+    use super::{Invocation, testing};
     use crate::{services, ttylink};
     use urf::station;
 
     const TTYLINK: &str = "station {\n    id \"KZ2X\"\n    storage \"/var/lib/urf\"\n    sockets \"/run/urf\"\n}\nttylink {\n    address ax25 \"KZ2X-4\"\n    operator {\n        address tcp \"127.0.0.1\" 9030\n        callsign \"kz2x\"\n        slots 2\n    }\n}\n";
 
     fn ttylink(text: &str) -> Result<Option<ttylink::TtyLink>, String> {
-        parse_kdl_station_config(text)
-            .map(|parsed| parsed.into_config().ttylink)
-            .map_err(|e| e.to_string())
+        testing::parse(text).map(|config| config.ttylink).map_err(|e| e.to_string())
     }
 
     #[test]
@@ -1308,7 +1285,7 @@ mod tests {
             include_str!("../fuzz/corpus/config/stationd.kdl"),
             include_str!("../fuzz/corpus/config/ubbnode.kdl"),
         ] {
-            let config = parse_kdl_station_config(seed).map(super::ParsedConfig::into_config);
+            let config = testing::parse(seed);
             assert_eq!(
                 config.map(|config| config.station.id).map_err(|e| e.to_string()),
                 Ok("KZ2X".parse::<station::Id>().unwrap())
@@ -1397,8 +1374,7 @@ mod tests {
 
     #[test]
     fn a_kdl_syntax_error_names_its_line() {
-        let Err(err) =
-            parse_kdl_station_config("station {\n    id \"N7LEM\"\n}\nservices {\n    bbs {\n")
+        let Err(err) = testing::parse("station {\n    id \"N7LEM\"\n}\nservices {\n    bbs {\n")
         else {
             panic!("an unclosed block was accepted");
         };
@@ -1465,7 +1441,7 @@ services {
 }
 "#;
 
-        let sc = parse_kdl_station_config(kdl).unwrap().into_config();
+        let sc = testing::parse(kdl).unwrap();
 
         // Identity
         assert_eq!(sc.station.id.to_string(), "N7LEM");
@@ -1516,7 +1492,7 @@ services {
     }
 }
 "#;
-        let sc = parse_kdl_station_config(kdl).unwrap().into_config();
+        let sc = testing::parse(kdl).unwrap();
         let svc = sc.services.as_ref().expect("services should parse");
         assert_eq!(svc.telnet.as_ref().unwrap().tcp[0].addr, "127.0.0.1:18010".parse().unwrap());
         assert_eq!(svc.http.as_ref().unwrap().tcp[0].addr, "127.0.0.1:18080".parse().unwrap());

@@ -457,10 +457,10 @@ fn security(s: Security) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf_config::parse_kdl_station_config;
+    use urf_config::testing;
 
     fn lines(kdl: &str) -> Vec<String> {
-        let config = parse_kdl_station_config(kdl).unwrap().into_config();
+        let config = testing::parse(kdl).unwrap();
         summary(&config, &Destinations::from_config(&config).unwrap())
     }
 

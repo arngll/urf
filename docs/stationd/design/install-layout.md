@@ -30,10 +30,12 @@ directory and the daemon's user needs only to read it.
 
 The **state** is what the station keeps between runs: the users, the
 mail, the forwarding history and the logs.  station.kdl's `storage` key
-names its directory.  Under systemd the unit says `StateDirectory=`,
-and systemd makes the directory, gives it to the unit's user at each
-start, and leaves it alone when the station stops and when the machine
-restarts.  `storage` then names the same directory, `/var/lib/NAME`.
+names its directory and is required, so that where a station's mail is
+kept never depends on the directory stationd was started in.  Under
+systemd the unit says `StateDirectory=`, and systemd makes the
+directory, gives it to the unit's user at each start, and leaves it
+alone when the station stops and when the machine restarts.  `storage`
+then names the same directory, `/var/lib/NAME`.
 
 The **runtime** files are the sockets, and the lock that keeps a second
 stationd from starting.  station.kdl's `sockets` key names the directory

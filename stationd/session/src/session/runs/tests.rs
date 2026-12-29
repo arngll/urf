@@ -70,7 +70,7 @@ ttylink {
 "#;
 
 fn destinations() -> Destinations {
-    let config = urf_config::parse_kdl_station_config(EVERY_SERVICE).unwrap().into_config();
+    let config = urf_config::testing::parse(EVERY_SERVICE).unwrap();
     Destinations::from_config(&config).unwrap()
 }
 

@@ -280,7 +280,7 @@ services {
         }
     }
 }
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 ```
 
 `urf_config::destinations::Destinations` gives `Service::Abtp` for those
@@ -301,7 +301,7 @@ services {
         }
     }
 }
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 ```
 
 On the answering station the caller must be a BBS user who has a

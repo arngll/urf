@@ -1299,11 +1299,20 @@ fn storage_of(doc: &KdlDocument, service: &str) -> Result<Option<PathBuf>, Inval
     Ok(kdl_str(stanza, "storage")?.map(Into::into))
 }
 
-fn parse_storage(station: &KdlDocument) -> Result<crate::StorageConfig, ConfigError> {
-    let dir = kdl_str(station, "storage")?.map_or_else(|| "./data".into(), Into::into);
-    let sockets = kdl_str(station, "sockets")?
-        .ok_or_else(|| ConfigError::Missing("station.sockets".to_string()))?;
-    Ok(crate::StorageConfig { config_file_path: None, dir, sockets: sockets.into() })
+fn parse_storage(
+    station: &KdlDocument,
+    config_file_path: PathBuf,
+) -> Result<crate::StorageConfig, ConfigError> {
+    let directory = |key: &str| {
+        kdl_str(station, key)?
+            .map(PathBuf::from)
+            .ok_or_else(|| ConfigError::Missing(format!("station.{key}")))
+    };
+    Ok(crate::StorageConfig {
+        config_file_path,
+        dir: directory("storage")?,
+        sockets: directory("sockets")?,
+    })
 }
 
 fn node_alias_has_an_address(cfg: &crate::Config) -> Result<(), ConfigError> {
@@ -1323,7 +1332,10 @@ fn parse_libexec(station: &KdlDocument) -> Result<Option<crate::programs::Helper
 }
 
 /// Parse a [`KdlDocument`] into a [`crate::Config`].
-pub(crate) fn parse_station_config(doc: &KdlDocument) -> Result<crate::Config, ConfigError> {
+pub(crate) fn parse_station_config(
+    doc: &KdlDocument,
+    config_file_path: PathBuf,
+) -> Result<crate::Config, ConfigError> {
     let Some(station_doc) = kdl_children(doc, "station") else {
         return Err(ConfigError::Missing("station.id".to_string()));
     };
@@ -1352,7 +1364,7 @@ pub(crate) fn parse_station_config(doc: &KdlDocument) -> Result<crate::Config, C
         isp: kdl_children(doc, "isp").map(parse_isp_config).transpose()?,
         ttylink: kdl_children(doc, "ttylink").map(parse_ttylink).transpose()?,
         tnc: None,
-        storage: parse_storage(station_doc)?,
+        storage: parse_storage(station_doc, config_file_path)?,
         userd: crate::UserdConfig { storage: storage_of(doc, "userd")? },
         messagesd: crate::MessagesdConfig { storage: storage_of(doc, "messagesd")? },
         programs: kdl_children(doc, "programs")

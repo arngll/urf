@@ -37,9 +37,9 @@ async fn handle_config_index(_auth: SysopAuth, State(state): State<HttpState>) -
 }
 
 async fn handle_config_file(_auth: SysopAuth, State(state): State<HttpState>) -> Html {
-    let path = state.station.config.storage.config_file_path.clone().unwrap_or_default();
-    let text = tokio::fs::read_to_string(&path).await;
-    pages::page_config_file(&state.station.my_id, &path, &text)
+    let path = &state.station.config.storage.config_file_path;
+    let text = tokio::fs::read_to_string(path).await;
+    pages::page_config_file(&state.station.my_id, path, &text)
 }
 
 /// Chat status page.
