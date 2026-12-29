@@ -6,11 +6,11 @@ use urf::netrom::routing::{self, Word};
 use urf::packet::status;
 use urf::station;
 use urf::station::wire::{Loopback, RouteRemove, Routes};
-use urf::{ax25, netrom, rose};
+use urf::{ax25, flexnet as urf_flexnet, netrom, rose};
 
 use super::{Service, not_offered, stopping};
 use crate::identity::RoseRoute;
-use crate::{port, router};
+use crate::{flexnet, port, router};
 
 fn not_found(what: &str) -> Status {
     status::refused(ErrorReason::RouteNotFound, format!("there is no route to {what}"))
@@ -79,6 +79,20 @@ impl Service {
         routes.rose().iter().filter_map(given).collect()
     }
 
+    fn flexnet_destination(
+        &self,
+        known: &flexnet::Destination,
+    ) -> Option<urf_flexnet::wire::Destination> {
+        let flexnet::Destination { callsign, ssids, cost, via, held_down } = *known;
+        Some(urf_flexnet::wire::Destination {
+            addresses: urf_flexnet::Addresses { callsign, ssids },
+            cost,
+            neighbor: via.id,
+            port: self.port_name(via.port)?,
+            held_down,
+        })
+    }
+
     fn loopback_routes(&self) -> Vec<Loopback> {
         let live = self.live();
         let ax25 = live.ax25.all().filter_map(|(_, open)| station_loopback(&open.name));
@@ -92,10 +106,17 @@ impl Service {
             Some(router) => router.routes().await.map_err(|router::NoRouter| stopping())?,
             None => router::Snapshot::default(),
         };
+        let flexnet = match self.0.stack.flexnet() {
+            Some(flexnet) => {
+                flexnet.destinations().await.map_err(|flexnet::NoFlexnet| stopping())?
+            }
+            None => Vec::new(),
+        };
         let destinations = known.destinations.iter();
         Ok(Routes {
             destinations: destinations.filter_map(|known| self.destination(known)).collect(),
             rose: self.rose_routes(),
+            flexnet: flexnet.iter().filter_map(|known| self.flexnet_destination(known)).collect(),
             loopback: self.loopback_routes(),
         })
     }

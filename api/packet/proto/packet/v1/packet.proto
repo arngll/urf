@@ -390,6 +390,7 @@ message RouteStatReply {
   repeated netrom.Destination destinations = 1;
   repeated rose.Route rose = 2;
   repeated Loopback loopback = 3;
+  repeated flexnet.Destination flexnet = 4;
 }
 
 // ---- Information ----------------------------------------------------

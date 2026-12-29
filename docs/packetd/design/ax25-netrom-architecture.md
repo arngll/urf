@@ -8047,12 +8047,15 @@ to 255, 0 being in NET/ROM a route that is not there.
 **Routes.**  `RouteStat` lists the NET/ROM destinations as the router
 holds them, one entry for each way to a node, with the INP3 ways first
 at the quality their time and hops are worth; the ROSE routes in the
-order they were added; and the name of each AX.25, NET/ROM and ROSE
-endpoint as it was bound, since a call to one is answered over the
-loopback.  A configured neighbor is itself a destination, which was not
-learned, so `RouteRemove` does not forget it and answers
-`ROUTE_NOT_FOUND`; taking its NET/ROM settings away does.  While no
-NET/ROM node is named there are no destinations to list or forget.
+order they were added; the FlexNet destinations as the FlexNet thread
+holds them, each with its range of SSIDs, its cost, the neighbor it is
+reached through and whether it is held down; and the name of each AX.25,
+NET/ROM and ROSE endpoint as it was bound, since a call to one is
+answered over the loopback.  A configured neighbor is itself a
+destination, which was not learned, so `RouteRemove` does not forget it
+and answers `ROUTE_NOT_FOUND`; taking its NET/ROM settings away does.
+While no NET/ROM node is named there are no destinations to list or
+forget.
 
 **Options.**  What a client asks of an AX.25 link replaces, for that
 link, what its port is configured with, and the link is set up and

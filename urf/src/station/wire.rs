@@ -504,6 +504,7 @@ impl From<Loopback> for v1::Loopback {
 pub struct Routes {
     pub destinations: Vec<routing::Destination>,
     pub rose: Vec<rose::wire::Route>,
+    pub flexnet: Vec<flexnet::wire::Destination>,
     pub loopback: Vec<Loopback>,
 }
 
@@ -514,6 +515,7 @@ impl TryFrom<v1::RouteStatReply> for Routes {
         Ok(Self {
             destinations: each(reply.destinations, "destinations")?,
             rose: each(reply.rose, "rose")?,
+            flexnet: each(reply.flexnet, "flexnet")?,
             loopback: each(reply.loopback, "loopback")?,
         })
     }
@@ -524,6 +526,7 @@ impl From<Routes> for v1::RouteStatReply {
         Self {
             destinations: wires(routes.destinations),
             rose: wires(routes.rose),
+            flexnet: wires(routes.flexnet),
             loopback: wires(routes.loopback),
         }
     }

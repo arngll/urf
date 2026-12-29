@@ -151,6 +151,17 @@ fn destination(node: &Destination) -> String {
     )
 }
 
+fn flexnet_destination(destination: &flexnet::wire::Destination) -> String {
+    format!(
+        "flexnet destination {} via {} port {} cost {}{}",
+        destination.addresses,
+        destination.neighbor,
+        destination.port,
+        destination.cost,
+        if destination.held_down { " held-down" } else { "" },
+    )
+}
+
 fn ax25_name(role: &ax25::wire::Role) -> String {
     match role {
         ax25::wire::Role::Station { station, .. } => station.to_string(),
@@ -207,7 +218,8 @@ pub(crate) fn neighbors(table: &[NeighborStatus]) -> String {
 pub(crate) fn routes(routes: &Routes) -> String {
     let nodes = routes.destinations.iter().map(destination);
     let rose = routes.rose.iter().map(rose_route);
-    lines(nodes.chain(rose).chain(routes.loopback.iter().map(loopback)))
+    let flexnet = routes.flexnet.iter().map(flexnet_destination);
+    lines(nodes.chain(rose).chain(flexnet).chain(routes.loopback.iter().map(loopback)))
 }
 
 #[derive(Clone, Copy)]

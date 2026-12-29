@@ -35,7 +35,6 @@ pub(crate) enum Command {
 pub(crate) enum Report {
     #[cfg_attr(not(test), expect(dead_code, reason = "calls do not follow the table yet"))]
     Resolve(station::Id, oneshot::Sender<Option<Via<port::Num>>>),
-    #[cfg_attr(not(test), expect(dead_code, reason = "RouteStat does not read the table yet"))]
     Destinations(oneshot::Sender<Vec<Destination>>),
     Links(oneshot::Sender<Vec<NeighborLink>>),
 }
@@ -62,7 +61,6 @@ impl Handle {
         served::ask(&self.commands, report).await.ok_or(NoFlexnet)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "RouteStat does not read the table yet"))]
     pub(crate) async fn destinations(&self) -> Result<Vec<Destination>, NoFlexnet> {
         let report = |reply| Command::Report(Report::Destinations(reply));
         served::ask(&self.commands, report).await.ok_or(NoFlexnet)

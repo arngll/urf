@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 
 use packet_api::v1;
 
@@ -79,5 +80,40 @@ impl From<Node> for v1::flexnet::Node {
             v1::flexnet::Neighbor { address: Some(address.into()), port: port.into(), passive }
         });
         Self { addresses: Some(node.addresses.into()), neighbors: neighbors.collect() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Destination {
+    pub addresses: Addresses,
+    pub cost: NonZeroU32,
+    pub neighbor: Id,
+    pub port: port::Name,
+    pub held_down: bool,
+}
+
+impl TryFrom<v1::flexnet::Destination> for Destination {
+    type Error = Malformed;
+
+    fn try_from(destination: v1::flexnet::Destination) -> Result<Self, Malformed> {
+        Ok(Self {
+            addresses: required(destination.addresses, "addresses")?,
+            cost: NonZeroU32::new(destination.cost).ok_or_else(|| Malformed::absent("cost"))?,
+            neighbor: required(destination.neighbor, "neighbor")?,
+            port: port_name("port", &destination.port)?,
+            held_down: destination.held_down,
+        })
+    }
+}
+
+impl From<Destination> for v1::flexnet::Destination {
+    fn from(destination: Destination) -> Self {
+        Self {
+            addresses: Some(destination.addresses.into()),
+            cost: destination.cost.get(),
+            neighbor: Some(destination.neighbor.into()),
+            port: destination.port.into(),
+            held_down: destination.held_down,
+        }
     }
 }

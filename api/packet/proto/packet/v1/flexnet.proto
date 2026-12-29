@@ -19,3 +19,11 @@ message Node {
   Addresses addresses = 1;
   repeated Neighbor neighbors = 2;
 }
+
+message Destination {
+  Addresses addresses = 1;
+  uint32 cost = 2;
+  packet.v1.ax25.Address neighbor = 3;
+  string port = 4;
+  bool held_down = 5;
+}

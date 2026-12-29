@@ -12,11 +12,12 @@ routes, from the published papers.  The second says what two FlexNet
 nodes send each other, which the papers leave out.  The third is a
 design for packetd to take part in such a network as a node, beside
 NET/ROM, ROSE and ARNGLL.  **Of the design, the messages, a neighbor's
-link, the table of destinations, the thread that runs them and its
-configuration are built.**  A node that is configured learns the network, and
-other nodes learn the way to it, but its own calls do not yet follow the
-table.  They use a FlexNet network only the way a user does, which the last
-section of the first part describes.
+link, the table of destinations, the thread that runs them, its
+configuration and the listing of its table are built.**  A node that is
+configured learns the network, and other nodes learn the way to it, but
+its own calls do not yet follow the table.  They use a FlexNet network
+only the way a user does, which the last section of the first part
+describes.
 
 ## Sources
 
@@ -571,11 +572,12 @@ It can therefore be given only once, on one port.
 
 ## What a client sees
 
-The table is read with `RouteStat`, which gains FlexNet destinations:
-the range, the cost, the neighbor and its port, and whether it is held
-down.  `packetctl` prints them.  The node's `ROUTES` and `NODES` are the
-places a user of the BBS would look, and what they print for FlexNet is
-left for the stage that adds it.
+The table is read with `RouteStat`, which lists the FlexNet destinations
+with the NET/ROM and ROSE routes, each with its range, its cost, the
+neighbor and its port, and whether it is held down.  `packetctl routes`
+prints them.  The node's `ROUTES` and `NODES` are the places a user of
+the BBS would look, and what they print for FlexNet is left for the
+stage that adds it.
 
 `packet-api.md` would change in "Routes", which today names only ROSE
 and NET/ROM routes, and in "Information and Statistics", where `Info`
