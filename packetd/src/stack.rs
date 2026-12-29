@@ -420,6 +420,7 @@ impl Inner {
             return;
         };
         stop(running.take(), "flexnet", flexnet::Handle::shutdown);
+        self.switch.flexnet_ranges_are(&BTreeMap::new());
         let neighbors = node.iter().flat_map(|node| &node.neighbors);
         self.switch.neighbors_are(Owner::Flexnet, neighbors.map(|neighbor| neighbor.at).collect());
         let Some(node) = node else {

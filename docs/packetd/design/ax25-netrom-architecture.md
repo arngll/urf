@@ -8307,7 +8307,9 @@ framing that corrects errors: FX.25, IL2P, and IL2P with its CRC.
 **LM1.  A frame's link mode** is, in this order, the one it was given,
 by its circuit or by the request that sent it; that of the configured
 neighbor it goes to next, meaning its first unrepeated digipeater, or
-else its destination; and the port's default.  A frame being repeated
+else its destination; and the port's default.  An address in the range that
+a FlexNet neighbor's hello gives is that neighbor, unless it is configured
+as a neighbor itself.  A frame being repeated
 was given none: the mode it arrived in does not count, so it may go on in
 a different mode.
 

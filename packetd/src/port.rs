@@ -102,6 +102,23 @@ impl Neighbor {
     }
 }
 
+#[derive(Debug, Default)]
+struct Neighbors {
+    configured: BTreeMap<station::Id, Neighbor>,
+    flexnet_ranges: BTreeMap<station::Id, Addresses>,
+}
+
+impl Neighbors {
+    fn at(&self, address: station::Id) -> Option<&Neighbor> {
+        let by_range = || {
+            let mut ranges = self.flexnet_ranges.iter();
+            let (neighbor, _) = ranges.find(|(_, range)| range.contains(address))?;
+            self.configured.get(neighbor)
+        };
+        self.configured.get(&address).or_else(by_range)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NoRoute;
 
@@ -140,7 +157,7 @@ pub(crate) struct Mac {
     modem_up: watch::Receiver<bool>,
     modem_lists: crate::sync::RwLock<Vec<Mode>>,
     announced: crate::sync::Mutex<crate::announced::Mtus>,
-    neighbors: crate::sync::RwLock<BTreeMap<station::Id, Neighbor>>,
+    neighbors: crate::sync::RwLock<Neighbors>,
     heard: crate::sync::Mutex<heard::Stations>,
     /// How long the medium may hold a copy of a frame, when it may.
     frame_lifetime: Option<Duration>,
@@ -191,7 +208,7 @@ impl Mac {
             modem_up,
             modem_lists: crate::sync::RwLock::new(Vec::new()),
             announced: crate::sync::Mutex::default(),
-            neighbors: crate::sync::RwLock::new(BTreeMap::new()),
+            neighbors: crate::sync::RwLock::new(Neighbors::default()),
             heard: crate::sync::Mutex::default(),
             kill_timeout: config.ax25.kill_timeout,
             frame_lifetime: config.ax25.frame_lifetime,
@@ -464,7 +481,11 @@ impl Mac {
     }
 
     pub(crate) fn neighbors_are(&self, neighbors: BTreeMap<station::Id, Neighbor>) {
-        *self.neighbors.write() = neighbors;
+        self.neighbors.write().configured = neighbors;
+    }
+
+    pub(crate) fn flexnet_ranges_are(&self, ranges: BTreeMap<station::Id, Addresses>) {
+        self.neighbors.write().flexnet_ranges = ranges;
     }
 
     fn heard(&self) -> crate::sync::MutexGuard<'_, heard::Stations> {
@@ -473,24 +494,28 @@ impl Mac {
 
     pub(crate) fn hears(&self, path: &urf::ax25::codec::Path, arrival: heard::Arrival) {
         let neighbors = self.neighbors.read();
-        let configured = |id| neighbors.contains_key(&id);
+        let configured = |id| neighbors.configured.contains_key(&id);
         let (source, transmitter) = (*path.src_id(), n_n::transmitter(path));
         let mut heard = self.heard();
         if let Some(transmitter) = transmitter {
             heard.heard(transmitter, arrival, configured);
         }
-        if transmitter != Some(source) && neighbors.get(&source).is_some_and(Neighbor::is_relayed) {
+        if transmitter != Some(source)
+            && neighbors.configured.get(&source).is_some_and(Neighbor::is_relayed)
+        {
             heard.heard(source, heard::Arrival { reception: None, ..arrival }, configured);
         }
     }
 
     pub(crate) fn sends(&self, path: &urf::ax25::codec::Path, bytes: usize, now: Instant) {
         let neighbors = self.neighbors.read();
-        let configured = |id| neighbors.contains_key(&id);
+        let configured = |id| neighbors.configured.contains_key(&id);
         let (destination, next) = (*path.dst_id(), path.next_hop());
         let mut heard = self.heard();
         heard.sent(next, bytes, configured, now);
-        if next != destination && neighbors.get(&destination).is_some_and(Neighbor::is_relayed) {
+        if next != destination
+            && neighbors.configured.get(&destination).is_some_and(Neighbor::is_relayed)
+        {
             heard.sent(destination, bytes, configured, now);
         }
     }
@@ -505,7 +530,7 @@ impl Mac {
 
     pub(crate) fn observed(&self, now: Instant) -> BTreeMap<station::Id, heard::Observed> {
         let neighbors = self.neighbors.read();
-        self.heard().observed(|id| neighbors.contains_key(&id), now)
+        self.heard().observed(|id| neighbors.configured.contains_key(&id), now)
     }
 
     pub(crate) fn least_receive_limit(&self, neighbor: station::Id) -> u16 {
@@ -523,27 +548,27 @@ impl Mac {
         option: ax25::wire::Workaround,
     ) -> bool {
         let neighbors = self.neighbors.read();
-        neighbors.get(&neighbor).is_some_and(|known| known.options.link.contains(&option))
+        neighbors.at(neighbor).is_some_and(|known| known.options.link.contains(&option))
     }
 
     pub(crate) fn call_options(&self, neighbor: station::Id) -> BTreeSet<rose::wire::Workaround> {
         let neighbors = self.neighbors.read();
-        neighbors.get(&neighbor).map(|known| known.options.call.clone()).unwrap_or_default()
+        neighbors.at(neighbor).map(|known| known.options.call.clone()).unwrap_or_default()
     }
 
     pub(crate) fn no_diagnostics(&self, neighbor: station::Id) -> bool {
         let neighbors = self.neighbors.read();
-        neighbors.get(&neighbor).is_some_and(|known| known.options.no_diagnostics)
+        neighbors.at(neighbor).is_some_and(|known| known.options.no_diagnostics)
     }
 
     pub(crate) fn max_calls(&self, neighbor: station::Id) -> Option<MaxCalls> {
         let neighbors = self.neighbors.read();
-        neighbors.get(&neighbor)?.max_calls
+        neighbors.at(neighbor)?.max_calls
     }
 
     pub(crate) fn path_to(&self, neighbor: station::Id) -> Path {
         let neighbors = self.neighbors.read();
-        neighbors.get(&neighbor).map_or(Path::DIRECT, |known| known.via.clone())
+        neighbors.at(neighbor).map_or(Path::DIRECT, |known| known.via.clone())
     }
 
     pub(crate) fn mode_to(&self, next: Option<station::Id>, given: Option<Mode>) -> Option<Mode> {
@@ -552,7 +577,7 @@ impl Mac {
             crate::config::Medium::Wire { .. } => return None,
         };
         let neighbors = self.neighbors.read();
-        let configured = next.and_then(|next| neighbors.get(&next)?.mode);
+        let configured = next.and_then(|next| neighbors.at(next)?.mode);
         Some(given.or(configured).unwrap_or(default))
     }
 

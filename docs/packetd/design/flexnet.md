@@ -727,9 +727,18 @@ announced under an address and the table has one column for each neighbor.
 It can therefore be given only once, on one port.
 
 How a neighbor is reached, by digipeaters or in another mode, is set by
-adding it as a neighbor of its port, as for a ROSE neighbor.  While the
-FlexNet node names it, `NeighborRemove` is refused with
-`NEIGHBOR_IN_USE`, as it is for one that a ROSE route names.
+adding it as a neighbor of its port, as for a ROSE neighbor.  What is set
+there holds for every address in the neighbor's range, because a frame to
+any of them goes to that neighbor.  The port learns the range from the
+thread when the neighbor's hello gives it, and forgets it when the link
+fails or FlexNet stops.  Whether an address belongs to a configured neighbor
+is then one question with one answer (`port::Neighbors` in
+`packetd/src/port.rs`), which the mode of a frame, the options of a link and
+the path to a neighbor all use.  An address that is configured as a neighbor
+itself has its own settings.
+
+While the FlexNet node names a neighbor, `NeighborRemove` is refused for it
+with `NEIGHBOR_IN_USE`, as it is for one that a ROSE route names.
 
 ## What a client sees
 

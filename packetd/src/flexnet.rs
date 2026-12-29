@@ -225,8 +225,12 @@ impl Flexnet {
 
     fn apply(&mut self, via: Via<port::Num>, effects: Effects) {
         let Effects { messages, table, link } = effects;
+        let ranges_change = table.iter().any(|news| matches!(news, News::Forget | News::Range(_)));
         for news in table {
             self.tell_table(via.id, news);
+        }
+        if ranges_change {
+            self.switch.flexnet_ranges_are(&self.neighbors_ranges());
         }
         for message in messages {
             debug!(to = %via.id, ?message, "FlexNet message sent");
@@ -466,11 +470,15 @@ impl Flexnet {
     fn resolve(&self, address: station::Id) -> Option<Reached> {
         let neighbor = self.table.resolve(address)?.via;
         let at = self.reached_at(neighbor)?;
-        if self.table.serves(neighbor, address) {
+        if self.table.range_of(neighbor).is_some_and(|range| range.contains(address)) {
             Some(Reached::Directly(at))
         } else {
             Some(Reached::Through(at))
         }
+    }
+
+    fn neighbors_ranges(&self) -> BTreeMap<Via<port::Num>, Addresses> {
+        self.peers.keys().filter_map(|&via| Some((via, self.table.range_of(via.id)?))).collect()
     }
 
     fn reached_at(&self, neighbor: station::Id) -> Option<Via<port::Num>> {

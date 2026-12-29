@@ -30,6 +30,7 @@ use strum::VariantArray as _;
 use urf::arngll;
 use urf::ax25;
 use urf::ax25::wire::{Setting, Workaround};
+use urf::flexnet::Addresses;
 use urf::monitor::wire::{How, Observed};
 use urf::packet::link::{Mode, Modulation, Reception};
 use urf::packet::wire::Settings;
@@ -1054,6 +1055,13 @@ impl Handle {
 
     pub(crate) fn neighbors_are(&self, owner: Owner, neighbors: BTreeSet<Via<port::Num>>) {
         self.shared.neighbors.write().insert(owner, neighbors);
+    }
+
+    pub(crate) fn flexnet_ranges_are(&self, ranges: &BTreeMap<Via<port::Num>, Addresses>) {
+        for (&port, mac) in self.shared.ports.iter() {
+            let here = ranges.iter().filter(|(via, _)| via.port == port);
+            mac.flexnet_ranges_are(here.map(|(via, range)| (via.id, *range)).collect());
+        }
     }
 
     /// Whether `via` is a station this node knows as a neighbor.

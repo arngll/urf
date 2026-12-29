@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::ops::RangeInclusive;
 
+use urf::flexnet::Addresses;
 use urf::station::{self, Callsign, Ssid, SsidRange};
 
 use super::Permits;
@@ -176,11 +177,9 @@ impl Table {
         entry_for_address.or_else(cheapest_range).copied()
     }
 
-    pub fn serves(&self, neighbor: station::Id, address: station::Id) -> bool {
-        address.callsign() == neighbor.callsign()
-            && self
-                .exchange(neighbor)
-                .is_some_and(|exchange| exchange.ssids.contains(address.ssid()))
+    pub fn range_of(&self, neighbor: station::Id) -> Option<Addresses> {
+        let ssids = self.exchange(neighbor)?.ssids;
+        Some(Addresses { callsign: neighbor.callsign(), ssids })
     }
 
     pub fn destinations(&self) -> impl Iterator<Item = Destination> {
