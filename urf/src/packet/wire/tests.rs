@@ -2052,8 +2052,56 @@ fn a_flexnet_nodes_range_ends_no_lower_than_it_begins_and_its_neighbors_are_name
     );
     assert_eq!(
         refused(wire_flexnet_node(3, &["N7LEM", "W1AW", "N7LEM"])),
-        named("neighbors[2].address", "N7LEM is named twice")
+        named("neighbors[2].address", "N7LEM is listed twice")
     );
+}
+
+#[test]
+fn a_flexnet_node_has_no_neighbor_in_its_own_range() {
+    let within = |highest: u32, call: &str, ssid: u32| {
+        let mut node = wire_flexnet_node(highest, &["N7LEM", call]);
+        node.neighbors[1].address = Some(wire_id(call, ssid));
+        crate::flexnet::wire::Node::try_from(node).map(|node| node.neighbors.len())
+    };
+    let own = |ssid: u32| {
+        let why = format!("KZ2X-{ssid} is in the node's own range");
+        Err(Malformed::new("neighbors[1].address", why))
+    };
+    assert_eq!(within(9, "KZ2X", 3), own(3));
+    assert_eq!(within(9, "KZ2X", 9), own(9));
+    assert_eq!(within(9, "KZ2X", 2), Ok(2));
+    assert_eq!(within(9, "KZ2X", 10), Ok(2));
+    assert_eq!(within(9, "W1AW", 3), Ok(2));
+}
+
+#[test]
+fn the_flexnet_node_shares_no_address_with_the_netrom_or_the_rose_node() {
+    let stated = |netrom: u32, rose: u32| {
+        let identity = v1::Identity {
+            netrom: Some(v1::netrom::Node {
+                id: Some(wire_id("KZ2X", netrom)),
+                ..Default::default()
+            }),
+            rose: Some(v1::rose::Node {
+                ax25: Some(wire_id("KZ2X", rose)),
+                addresses: vec![v1::rose::Address {
+                    dnic: "3100".to_owned(),
+                    number: "123456".to_owned(),
+                }],
+                ..Default::default()
+            }),
+            flexnet: Some(wire_flexnet_node(9, &[])),
+            ..Default::default()
+        };
+        crate::station::wire::Identity::try_from(identity).map(|_| ())
+    };
+    let taken = |by: &str| {
+        let why = format!("KZ2X-3 is the address of the {by} node");
+        Err(Malformed::new("flexnet.addresses.lowest", why))
+    };
+    assert_eq!(stated(3, 2), taken("NET/ROM"));
+    assert_eq!(stated(2, 3), taken("ROSE"));
+    assert_eq!(stated(4, 5), Ok(()));
 }
 
 #[test]

@@ -2348,6 +2348,14 @@ fn a_flexnet_block_without_a_range_or_with_its_highest_ssid_first_is_refused() {
         refused("flexnet { ssid_range 9 3 }"),
         "invalid value for flexnet ssid_range: '9 3' (the lowest SSID comes first)"
     );
+    assert_eq!(
+        refused("netrom { id \"N7LEM-3\" }\nflexnet { ssid_range 3 9 }"),
+        "the flexnet block and the netrom block are both configured at N7LEM-3"
+    );
+    assert_eq!(
+        refused("flexnet { ssid_range 3 9; neighbor \"N7LEM-4\" port=\"vhf\" }"),
+        "invalid value for flexnet neighbor: 'N7LEM-4' (in the node's own range)"
+    );
 }
 
 #[test]

@@ -1259,7 +1259,8 @@ fn identity() -> impl Strategy<Value = Identity> {
     let neighbor = (any::<station::Id>(), port_name(), any::<bool>())
         .prop_map(|(id, port, passive)| (id, flexnet::wire::Neighbor { port, passive }));
     let flexnet = (flexnet_addresses(), few(neighbor)).prop_map(|(addresses, neighbors)| {
-        flexnet::wire::Node { addresses, neighbors: neighbors.into_iter().collect() }
+        let others = neighbors.into_iter().filter(|(id, _)| !addresses.contains(*id));
+        flexnet::wire::Node { addresses, neighbors: others.collect() }
     });
     let port = (port_name(), few(any::<station::Id>()), prop::option::of(any::<station::Id>()))
         .prop_map(|(port, digipeat, address)| PortIdentity { port, digipeat, address });
@@ -1270,6 +1271,13 @@ fn identity() -> impl Strategy<Value = Identity> {
         prop::option::of(ham_address()),
         few(port),
     )
+        .prop_filter("no two nodes at one address", |(netrom, rose, flexnet, ..)| {
+            flexnet.as_ref().is_none_or(|flexnet| {
+                let lowest = flexnet.addresses.lowest();
+                netrom.as_ref().is_none_or(|node| node.id != lowest)
+                    && rose.as_ref().is_none_or(|node| node.ax25 != lowest)
+            })
+        })
         .prop_map(|(netrom, rose, flexnet, arngll, ports)| Identity {
             netrom,
             rose,

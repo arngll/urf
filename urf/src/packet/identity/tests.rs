@@ -239,6 +239,10 @@ fn a_flexnet_block_that_cannot_be_one_is_refused_naming_what_is_wrong() {
         "invalid value for flexnet neighbor: 'N7LEM' (listed twice)"
     );
     assert_eq!(
+        refused("    ssid_range 0 7\n    neighbor \"KZ2X-7\" port=\"vhf\""),
+        "invalid value for flexnet neighbor: 'KZ2X-7' (in the node's own range)"
+    );
+    assert_eq!(
         flexnet_given("flexnet {\n    ssid_range 0 7\n}\n").unwrap_err(),
         "missing required parameter: flexnet callsign"
     );
@@ -343,6 +347,22 @@ fn an_address_of_the_nodes_own_is_not_reserved_as_well() {
             format!("the rose block and the reserve stanza are both configured at {address}")
         );
     }
+}
+
+#[test]
+fn the_flexnet_nodes_lowest_address_is_no_other_nodes() {
+    let flexnet = "flexnet {\n    callsign \"KZ2X\"\n    ssid_range 3 9\n}\n";
+    let refused = |kdl: &str| File::parse(&format!("{flexnet}{kdl}")).unwrap_err().to_string();
+    assert_eq!(
+        refused("netrom { id \"KZ2X-3\"; }\n"),
+        "the flexnet block and the netrom block are both configured at KZ2X-3"
+    );
+    assert_eq!(
+        refused("rose { ax25 \"KZ2X-3\"; address \"3100123456\"; }\n"),
+        "the flexnet block and the rose block are both configured at KZ2X-3"
+    );
+    let above = "netrom { id \"KZ2X-4\"; }\nrose { ax25 \"KZ2X-5\"; address \"3100123456\"; }\n";
+    assert!(File::parse(&format!("{flexnet}{above}")).is_ok());
 }
 
 #[test]
