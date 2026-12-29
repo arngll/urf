@@ -220,6 +220,11 @@ fn a_range_has_its_lowest_ssid_first() {
     assert_eq!(one.highest(), Ssid::S5);
 }
 
+#[test]
+fn a_range_of_one_ssid_begins_and_ends_with_it() {
+    assert_eq!(Some(SsidRange::from(Ssid::S5)), SsidRange::new(Ssid::S5, Ssid::S5));
+}
+
 fn encoded(messages: Vec<Routes>) -> Vec<Vec<u8>> {
     messages.into_iter().map(|message| Message::Routes(message).encode()).collect()
 }
@@ -260,6 +265,25 @@ fn a_message_of_exactly_202_octets_takes_one_more_entry() {
             b"3DB0FHN0?1 \r".to_vec(),
         ]
     );
+}
+
+#[test]
+fn a_message_is_full_once_it_has_passed_202_octets() {
+    let ten_octets = entry("DB0FHN", Ssid::S0, Ssid::S15, cost(1));
+    let eleven_octets = entry("KZ2X", Ssid::S1, Ssid::S2, cost(45));
+    let twelve_octets = entry("KZ2X", Ssid::S1, Ssid::S2, cost(450));
+    let mut entries = vec![ten_octets; 19];
+    entries.push(eleven_octets);
+    assert!(!Routes { entries, suffix: None }.is_full());
+    let mut entries = vec![ten_octets; 19];
+    entries.push(twelve_octets);
+    assert!(Routes { entries, suffix: None }.is_full());
+}
+
+#[test]
+fn ticks_add_and_subtract() {
+    assert_eq!(Ticks(1800) + Ticks(5), Ticks(1805));
+    assert_eq!(Ticks(1805) - Ticks(5), Ticks(1800));
 }
 
 #[test]
