@@ -1076,13 +1076,12 @@ fn rose_route(prefix: &str, digits: u32, neighbor: &str, on: &str) -> Route {
 
 fn rose_routes() -> Routes {
     Routes {
-        destinations: Vec::new(),
         rose: vec![
             rose_route("3100765432", 10, "KZ2Y", "vhf"),
             rose_route("3100765432", 10, "N0CALL", "vhf"),
             rose_route("3100000000", 4, "N0CALL", "hf"),
         ],
-        loopback: Vec::new(),
+        ..Routes::default()
     }
 }
 

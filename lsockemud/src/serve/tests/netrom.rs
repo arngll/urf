@@ -646,8 +646,7 @@ fn routes() -> Routes {
             route("KZ2Y", &["KZYNOD"], "KZ2Y", "vhf", 192, 5),
             route("G4KLX", &[], "N0CALL", "hf", 100, 3),
         ],
-        rose: Vec::new(),
-        loopback: Vec::new(),
+        ..Routes::default()
     }
 }
 

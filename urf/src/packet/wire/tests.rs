@@ -2054,3 +2054,21 @@ fn a_flexnet_nodes_range_ends_no_lower_than_it_begins_and_its_neighbors_are_name
         named("neighbors[2].address", "N7LEM is named twice")
     );
 }
+
+#[test]
+fn a_flexnet_destination_has_a_cost() {
+    let destination = v1::flexnet::Destination {
+        addresses: Some(v1::flexnet::Addresses {
+            lowest: Some(wire_id("VK2DOT", 0)),
+            highest_ssid: 7,
+        }),
+        cost: 0,
+        neighbor: Some(wire_id("DB0FHN", 0)),
+        port: "vhf".into(),
+        held_down: false,
+    };
+    assert_eq!(
+        refused::<crate::flexnet::wire::Destination, _>(destination),
+        named("cost", "is absent")
+    );
+}

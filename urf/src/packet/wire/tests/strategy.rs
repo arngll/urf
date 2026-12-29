@@ -1422,8 +1422,19 @@ pub(super) fn any_routes() -> impl Strategy<Value = Routes> {
         Netrom::name().prop_map(Loopback::Netrom),
         Rose::name().prop_map(Loopback::Rose),
     ];
-    (few(destination), few(rose_route()), few(loopback))
-        .prop_map(|(destinations, rose, loopback)| Routes { destinations, rose, loopback })
+    let flexnet = (
+        flexnet_addresses(),
+        any::<std::num::NonZeroU32>(),
+        any::<station::Id>(),
+        port_name(),
+        any::<bool>(),
+    );
+    let flexnet = flexnet.prop_map(|(addresses, cost, neighbor, port, held_down)| {
+        flexnet::wire::Destination { addresses, cost, neighbor, port, held_down }
+    });
+    (few(destination), few(rose_route()), few(flexnet), few(loopback)).prop_map(
+        |(destinations, rose, flexnet, loopback)| Routes { destinations, rose, flexnet, loopback },
+    )
 }
 
 pub(super) fn any_info() -> impl Strategy<Value = Info> {

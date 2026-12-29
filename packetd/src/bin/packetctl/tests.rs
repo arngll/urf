@@ -21,7 +21,8 @@ use urf::station::wire::{
     Configuration, Identity, Loopback, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus,
     PortIdentity, RouteRemove, Routes, Step,
 };
-use urf::{ax25, netrom, port, rose};
+use urf::station::{Ssid, SsidRange};
+use urf::{ax25, flexnet, netrom, port, rose};
 
 use super::plan::Clients;
 use super::{Args, Asked, Change, packetd, plan, up};
@@ -275,7 +276,7 @@ fn a_neighbor_is_shown_with_its_settings_and_what_was_observed_of_it() {
 }
 
 #[test]
-fn the_routes_are_the_nodes_the_rose_routes_and_the_names_bound_here() {
+fn the_routes_are_the_nodes_the_rose_routes_the_flexnet_destinations_and_the_names_bound_here() {
     let node = Destination {
         station: id("KZ2X"),
         aliases: vec![Alias::new("KZNODE").unwrap(), Alias::new("KZBBS").unwrap()],
@@ -298,13 +299,30 @@ fn the_routes_are_the_nodes_the_rose_routes_and_the_names_bound_here() {
             identifiers: None,
         }),
     ];
-    let routes =
-        Routes { destinations: vec![node, nameless], rose: vec![to_31()], loopback: bound };
+    let vk2dot = flexnet::wire::Destination {
+        addresses: flexnet::Addresses {
+            callsign: id("VK2DOT").callsign(),
+            ssids: SsidRange::new(Ssid::S0, Ssid::S7).unwrap(),
+        },
+        cost: std::num::NonZeroU32::new(123).unwrap(),
+        neighbor: id("DB0FHN"),
+        port: vhf(),
+        held_down: false,
+    };
+    let held_down = flexnet::wire::Destination { held_down: true, ..vk2dot.clone() };
+    let routes = Routes {
+        destinations: vec![node, nameless],
+        rose: vec![to_31()],
+        flexnet: vec![vk2dot, held_down],
+        loopback: bound,
+    };
     assert_eq!(
         plan::routes(&routes),
         "netrom destination KZ2X KZNODE KZBBS via W2XYZ port vhf quality 150\n\
          netrom destination KZ2X via W2XYZ port vhf quality 150\n\
          rose route 3100 mask 4 via K2ABC-7 port vhf\n\
+         flexnet destination VK2DOT 0-7 via DB0FHN port vhf cost 123\n\
+         flexnet destination VK2DOT 0-7 via DB0FHN port vhf cost 123 held-down\n\
          loopback ax25 KZ2X-7 port vhf\n\
          loopback netrom KZ2X\n\
          loopback rose KZ2X at 3100-000000\n\

@@ -5,6 +5,7 @@ use urf::netrom::routing::{Destination, Obsolescence, Word};
 use urf::netrom::testing::alias;
 use urf::netrom::wire::NeighborSettings;
 use urf::station::wire::{Loopback, Neighbor, RouteRemove, Routes};
+use urf_protocol::ax25::Seq;
 
 use super::neighbors::direct;
 use super::*;
@@ -204,13 +205,12 @@ async fn each_bound_name_has_a_loopback_route_until_it_is_closed() {
     let chat = Loopback::Netrom(netrom::wire::Name::Station { id: id("KZ2X-8"), advertise });
     let reader = station.registered().await;
     let expected = Routes {
-        destinations: vec![],
-        rose: vec![],
         loopback: vec![
             Loopback::Ax25(on_vhf),
             chat.clone(),
             Loopback::Rose(rose::wire::Name::new(at)),
         ],
+        ..Routes::default()
     };
     assert_eq!(station.routes(&reader).await, expected);
     station.close_ax25(&client, &bound.endpoint).await.unwrap();
@@ -218,4 +218,61 @@ async fn each_bound_name_has_a_loopback_route_until_it_is_closed() {
         station.routes(&reader).await.loopback,
         [chat, Loopback::Rose(rose::wire::Name::new(at))]
     );
+}
+
+impl Station {
+    async fn greets_db0fhn(&self) {
+        let is_hello = |frame: &Frame| {
+            frame.pid() == Some(Pid::FlexNet) && frame.info().as_ref() == b"08   \r"
+        };
+        let greeted = async {
+            while !self.vhf.try_iter().any(|sent| is_hello(&Frame::parse(&sent).unwrap())) {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        tokio::time::timeout(SOON, greeted).await.expect("our hello");
+    }
+
+    fn hears_from_db0fhn(&self, ns: u8, message: &'static [u8]) {
+        let [ns, nr] = [ns, 0].map(|n| Seq::new(n, Modulus::Mod8).unwrap());
+        let (to, from) = (id("NJ7P-3"), id("DB0FHN"));
+        self.hears(&Frame::command_i(to, from, ns, nr, Poll::NoPoll, Pid::FlexNet, message.into()));
+    }
+}
+
+#[tokio::test]
+async fn the_flexnet_destinations_are_listed_with_their_range_cost_and_neighbor() {
+    let station = station_with(false, false);
+    let client = station.registered().await;
+    assert_eq!(station.routes(&client).await.flexnet, []);
+    let db0fhn = flexnet::wire::Neighbor { port: vhf_name(), passive: true };
+    let node = flexnet::wire::Node { neighbors: [(id("DB0FHN"), db0fhn)].into(), ..flexnet_node() };
+    let identity = station_wire::Identity { flexnet: Some(node), ..Default::default() };
+    station.configure(&client, identity, None).await.unwrap();
+    station.hears(&sabm("DB0FHN", "NJ7P-3"));
+    station.greets_db0fhn().await;
+    station.hears_from_db0fhn(0, b"0?   \r");
+    station.hears_from_db0fhn(1, b"3HB9AJ 45450 VK2DOT07123 \r");
+    station.hears_from_db0fhn(2, b"3VK2DOT07150 \r");
+
+    let through_db0fhn = |call, (lowest, highest), cost, held_down| flexnet::wire::Destination {
+        addresses: flexnet::Addresses {
+            callsign: id(call).callsign(),
+            ssids: SsidRange::new(lowest, highest).unwrap(),
+        },
+        cost: std::num::NonZeroU32::new(cost).unwrap(),
+        neighbor: id("DB0FHN"),
+        port: vhf_name(),
+        held_down,
+    };
+    let expected = [
+        through_db0fhn("HB9AJ", (Ssid::S4, Ssid::S5), 450, false),
+        through_db0fhn("VK2DOT", (Ssid::S0, Ssid::S7), 150, true),
+    ];
+    let listed = async {
+        while station.routes(&client).await.flexnet != expected {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::time::timeout(SOON, listed).await.expect("the destinations DB0FHN announced");
 }

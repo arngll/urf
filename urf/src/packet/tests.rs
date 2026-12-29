@@ -1472,8 +1472,7 @@ mod tables {
                 word: Word::Netrom { obsolescence: Obsolescence::count(5).unwrap() },
                 port: vhf(),
             }],
-            rose: Vec::new(),
-            loopback: Vec::new(),
+            ..Routes::default()
         };
         recorder.routes_as(routes.clone());
         let client = client(double).await;
