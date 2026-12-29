@@ -212,32 +212,32 @@ fn frames_read_off_a_stream_are_whole_however_it_arrives() {
 }
 
 #[test]
-fn a_frame_on_an_axtcp_stream_is_its_length_with_the_trailer_the_frame_and_the_trailer() {
-    let body = Framing::Axtcp.body(b"123456789");
-    assert_eq!(Framing::Axtcp.on_stream(&body).unwrap(), b"\x00\x0b123456789\x6e\x90".to_vec());
+fn a_frame_on_an_xaxtcp_stream_is_its_length_with_the_trailer_the_frame_and_the_trailer() {
+    let body = Framing::Xaxtcp.body(b"123456789");
+    assert_eq!(Framing::Xaxtcp.on_stream(&body).unwrap(), b"\x00\x0b123456789\x6e\x90".to_vec());
 }
 
 #[test]
-fn fend_and_fesc_are_not_escaped_on_an_axtcp_stream() {
-    assert_eq!(Framing::Axtcp.on_stream(b"a\xc0\xdb").unwrap(), b"\x00\x03a\xc0\xdb".to_vec());
+fn fend_and_fesc_are_not_escaped_on_an_xaxtcp_stream() {
+    assert_eq!(Framing::Xaxtcp.on_stream(b"a\xc0\xdb").unwrap(), b"\x00\x03a\xc0\xdb".to_vec());
 }
 
 #[test]
-fn an_axtcp_stream_carries_no_more_than_its_length_field_can_say() {
-    let longest = Framing::Axtcp.on_stream(&[0x41; 65_535]).unwrap();
+fn an_xaxtcp_stream_carries_no_more_than_its_length_field_can_say() {
+    let longest = Framing::Xaxtcp.on_stream(&[0x41; 65_535]).unwrap();
     assert_eq!((longest.len(), &longest[..3]), (65_537, &b"\xff\xffA"[..]));
-    assert!(Framing::Axtcp.on_stream(&[0x41; 65_536]).is_err());
+    assert!(Framing::Xaxtcp.on_stream(&[0x41; 65_536]).is_err());
 }
 
 #[test]
-fn frames_read_off_an_axtcp_stream_are_whole_however_it_arrives() {
+fn frames_read_off_an_xaxtcp_stream_are_whole_however_it_arrives() {
     let good = b"\x00\x0b123456789\x6e\x90";
     let corrupt = b"\x00\x0b123456780\x6e\x90";
     let empty = b"\x00\x00";
     let stream: Vec<u8> = [&good[..], &corrupt[..], &empty[..], &good[..]].concat();
     for piece in [1, 3, 5, stream.len()] {
         assert_eq!(
-            read_in_pieces(Framing::Axtcp, &stream, piece),
+            read_in_pieces(Framing::Xaxtcp, &stream, piece),
             vec![b"123456789".to_vec(), b"123456789".to_vec()],
             "in pieces of {piece}; the corrupt one and the empty one are dropped"
         );
@@ -248,7 +248,7 @@ const KIDDER_FROM_KZ2X_10: &[u8] =
     b"\x96\x92\x88\x88\x8a\xa4\xe0\x96\xb4\x64\xb0\x40\x40\x75\x03\xf0";
 
 #[test]
-fn the_first_frame_to_an_axtcp_server_is_an_empty_ui_frame_from_this_station_to_its_alias() {
+fn the_first_frame_to_an_xaxtcp_server_is_an_empty_ui_frame_from_this_station_to_its_alias() {
     let frame = first_frame("kidder".parse().unwrap(), "kz2x-10".parse().unwrap());
     assert_eq!(frame, KIDDER_FROM_KZ2X_10);
 }
@@ -318,13 +318,14 @@ async fn next_connection(server: &TcpListener) -> TcpStream {
 }
 
 #[tokio::test]
-async fn an_axtcp_server_is_sent_the_first_frame_on_each_connection_and_then_the_channels_frames() {
+async fn an_xaxtcp_server_is_sent_the_first_frame_on_each_connection_and_then_the_channels_frames()
+{
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = server.local_addr().unwrap().port();
     let config = file(&format!(
         r#"
 channel "link" {{
-    route "g8pzt" axtcp connect "127.0.0.1" {port} alias="KIDDER" from="KZ2X-10"
+    route "g8pzt" xaxtcp connect "127.0.0.1" {port} alias="KIDDER" from="KZ2X-10"
 }}
 "#
     ));
@@ -1144,7 +1145,7 @@ mod properties {
     }
 
     fn framing() -> impl Strategy<Value = Framing> {
-        prop_oneof![Just(Framing::Trailer), Just(Framing::Kiss), Just(Framing::Axtcp)]
+        prop_oneof![Just(Framing::Trailer), Just(Framing::Kiss), Just(Framing::Xaxtcp)]
     }
 
     fn decode_all(framing: Framing, stream: &[u8]) -> Vec<Vec<u8>> {

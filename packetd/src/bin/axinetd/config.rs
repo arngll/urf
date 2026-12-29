@@ -91,7 +91,7 @@ pub(crate) enum Remote {
     },
     /// This end connects to the address.
     TcpConnect(Address),
-    AxtcpConnect {
+    XaxtcpConnect {
         peer: Address,
         alias: Callsign,
         from: Id,
@@ -142,7 +142,7 @@ impl Reach {
         match self {
             Self::Peer(Remote::TcpListen { caller, .. }) => *caller == Caller::Anyone,
             Self::Peer(
-                Remote::Udp { .. } | Remote::TcpConnect(_) | Remote::AxtcpConnect { .. },
+                Remote::Udp { .. } | Remote::TcpConnect(_) | Remote::XaxtcpConnect { .. },
             ) => false,
             Self::UdpStrangers { .. } => true,
         }
@@ -156,7 +156,7 @@ impl Reach {
                     socket: other_socket, caller: other_caller, ..
                 }),
             ) => socket == other_socket && caller == other_caller,
-            (Self::Peer(Remote::TcpConnect(_) | Remote::AxtcpConnect { .. }), _) => false,
+            (Self::Peer(Remote::TcpConnect(_) | Remote::XaxtcpConnect { .. }), _) => false,
             _ => self == other,
         }
     }
@@ -233,8 +233,8 @@ impl Config {
                 format!("udp to and from anyone on {}", self.udp[*socket].name)
             }
             Reach::Peer(Remote::TcpConnect(peer)) => format!("tcp connect to {peer}"),
-            Reach::Peer(Remote::AxtcpConnect { peer, alias, from }) => {
-                format!("axtcp connect to {alias} at {peer} from {from}")
+            Reach::Peer(Remote::XaxtcpConnect { peer, alias, from }) => {
+                format!("xaxtcp connect to {alias} at {peer} from {from}")
             }
             Reach::Peer(Remote::TcpListen { socket, framing, caller }) => {
                 let caller = match caller {
@@ -275,7 +275,7 @@ impl Config {
         let label = format!("route \"{name}\"");
         let words: Vec<&KdlValue> = arguments(node).skip(1).collect();
         let reach = self.parse_reach(&label, node, &words)?;
-        if !matches!(reach, Reach::Peer(Remote::AxtcpConnect { .. })) {
+        if !matches!(reach, Reach::Peer(Remote::XaxtcpConnect { .. })) {
             check_has_no_properties(node).map_err(|e| e.under(&label))?;
         }
         if reach.is_from_anywhere() && station != Station::Any {
@@ -297,12 +297,12 @@ impl Config {
             [Some("udp"), _] => self.parse_udp(&words[1..]),
             [Some("tcp"), Some("connect")] => parse_peer("tcp connect", &words[2..])
                 .map(|peer| Reach::Peer(Remote::TcpConnect(peer))),
-            [Some("axtcp"), Some("connect")] => parse_axtcp_connect(node, &words[2..]),
+            [Some("xaxtcp"), Some("connect")] => parse_xaxtcp_connect(node, &words[2..]),
             [Some("tcp"), Some("listen")] => self.parse_listener(Framing::Trailer, &words[2..]),
             [Some("kiss"), Some("listen")] => self.parse_listener(Framing::Kiss, &words[2..]),
             _ => {
                 let given = words.first().map(|word| shown(word)).unwrap_or_default();
-                let reason = "expected udp, tcp connect, tcp listen, kiss listen or axtcp connect";
+                let reason = "expected udp, tcp connect, tcp listen, kiss listen or xaxtcp connect";
                 return Err(invalid(label, given, reason));
             }
         };
@@ -355,7 +355,7 @@ impl Config {
             Reach::Peer(Remote::TcpListen { socket, caller, .. }) => {
                 (&self.tcp[*socket].name, caller.to_string())
             }
-            Reach::Peer(Remote::TcpConnect(_) | Remote::AxtcpConnect { .. }) => return Ok(()),
+            Reach::Peer(Remote::TcpConnect(_) | Remote::XaxtcpConnect { .. }) => return Ok(()),
         };
         for other in &self.channels {
             if other.routes.iter().any(|route| route.reach.has_the_address_of(reach)) {
@@ -379,7 +379,7 @@ impl Config {
                     *socket == at
                 }
                 Reach::Peer(
-                    Remote::TcpConnect(_) | Remote::AxtcpConnect { .. } | Remote::TcpListen { .. },
+                    Remote::TcpConnect(_) | Remote::XaxtcpConnect { .. } | Remote::TcpListen { .. },
                 ) => false,
             })
         };
@@ -387,7 +387,7 @@ impl Config {
             reaches().any(|reach| match reach {
                 Reach::Peer(Remote::TcpListen { socket, .. }) => *socket == at,
                 Reach::Peer(
-                    Remote::Udp { .. } | Remote::TcpConnect(_) | Remote::AxtcpConnect { .. },
+                    Remote::Udp { .. } | Remote::TcpConnect(_) | Remote::XaxtcpConnect { .. },
                 )
                 | Reach::UdpStrangers { .. } => false,
             })
@@ -482,19 +482,19 @@ fn parse_peer(key: &str, words: &[&KdlValue]) -> Result<Address, Invalid> {
     Ok(Address::new(parse_host(key, host)?, parse_port(key, port)?))
 }
 
-fn parse_axtcp_connect(node: &KdlNode, words: &[&KdlValue]) -> Result<Reach, Invalid> {
-    let peer = parse_peer("axtcp connect", words)?;
+fn parse_xaxtcp_connect(node: &KdlNode, words: &[&KdlValue]) -> Result<Reach, Invalid> {
+    let peer = parse_peer("xaxtcp connect", words)?;
     let alias = parse_property(
         node,
         "alias",
         "expected the server's alias, one to six letters and digits",
     )?;
     let from = parse_property(node, "from", "expected this station's address, such as KZ2X-10")?;
-    Ok(Reach::Peer(Remote::AxtcpConnect { peer, alias, from }))
+    Ok(Reach::Peer(Remote::XaxtcpConnect { peer, alias, from }))
 }
 
 fn parse_property<T: FromStr>(node: &KdlNode, name: &str, expected: &str) -> Result<T, Invalid> {
-    let key = format!("axtcp connect {name}");
+    let key = format!("xaxtcp connect {name}");
     let value = node.get(name).ok_or_else(|| invalid(&key, "", expected))?;
     let text = string_of(&key, value)?;
     text.parse().map_err(|_| invalid(&key, &text, expected))
@@ -503,7 +503,7 @@ fn parse_property<T: FromStr>(node: &KdlNode, name: &str, expected: &str) -> Res
 fn check_has_no_properties(node: &KdlNode) -> Result<(), Invalid> {
     for entry in node.entries() {
         if let Some(name) = entry.name() {
-            let reason = "only an axtcp route takes it";
+            let reason = "only an xaxtcp route takes it";
             return Err(invalid(name.value(), shown(entry.value()), reason));
         }
     }

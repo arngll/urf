@@ -5582,7 +5582,7 @@ A `kiss listen` route, or `--kiss-listen`, serves a channel to a KISS
 host as a KISS TNC's TCP port does, JNOS2's `winrpr` interface being one:
 each frame is a KISS data frame for TNC port 0, with no trailer, and a
 KISS command or a frame for another port is dropped.
-An `axtcp connect` route connects to an XRouter AXTCP server, where each
+An `xaxtcp connect` route connects to an XRouter AXTCP server, where each
 frame has a two-octet length before it and its trailer after it, and the
 first frame of a connection says who this station is.  [The design of
 axinetd's file](axinetd-config.md) says what of that is known and what is

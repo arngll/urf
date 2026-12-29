@@ -19,7 +19,7 @@ channel "inet" {
     route "gb7xyz"  tcp connect "gb7xyz.example.net" 8093
     route "gb7zyx"  tcp listen "tcp0" "gb7zyx.ampr.org"
     route "n7lem"   kiss listen "tcp0" "192.0.2.9"
-    route "g8pzt"   axtcp connect "g8pzt.ath.cx" 9393 alias="kidder" from="kz2x-10"
+    route "g8pzt"   xaxtcp connect "g8pzt.ath.cx" 9393 alias="kidder" from="kz2x-10"
 }
 
 channel "f6bvp" {
@@ -77,7 +77,7 @@ fn check_says_what_was_read() {
          channel inet route GB7XYZ: tcp connect to gb7xyz.example.net:8093\n\
          channel inet route GB7ZYX: tcp listen on tcp0 for gb7zyx.ampr.org\n\
          channel inet route N7LEM: kiss listen on tcp0 for 192.0.2.9\n\
-         channel inet route G8PZT: axtcp connect to KIDDER at g8pzt.ath.cx:9393 from KZ2X-10\n\
+         channel inet route G8PZT: xaxtcp connect to KIDDER at g8pzt.ath.cx:9393 from KZ2X-10\n\
          channel f6bvp route F6BVP: udp to [2001:db8::1]:10096 from udp0\n\
          channel f6bvp route *: udp to and from anyone on udp0\n\
          channel kiss route *: kiss listen on tcp0 for anyone"
@@ -208,7 +208,7 @@ fn a_route_whose_name_is_no_station_is_refused() {
 
 #[test]
 fn a_route_of_another_kind_is_refused() {
-    let reason = "expected udp, tcp connect, tcp listen, kiss listen or axtcp connect";
+    let reason = "expected udp, tcp connect, tcp listen, kiss listen or xaxtcp connect";
     assert_eq!(
         refused_route("route \"n7lem\" sctp \"udp0\" \"n7lem.net\" 93"),
         format!("channel \"b\" route \"n7lem\" = \"sctp\": {reason}")
@@ -236,12 +236,12 @@ fn a_route_with_too_much_or_too_little_is_refused() {
 }
 
 #[test]
-fn an_axtcp_route_has_the_servers_host_port_number_and_alias_and_this_stations_address() {
+fn an_xaxtcp_route_has_the_servers_host_port_number_and_alias_and_this_stations_address() {
     let input = with_routes(
-        "route \"g8pzt\" axtcp connect \"g8pzt.ath.cx\" 9393 alias=\"KIDDER\" from=\"KZ2X-10\"",
+        "route \"g8pzt\" xaxtcp connect \"g8pzt.ath.cx\" 9393 alias=\"KIDDER\" from=\"KZ2X-10\"",
     );
     let config = Config::parse(&input).unwrap();
-    let remote = Remote::AxtcpConnect {
+    let remote = Remote::XaxtcpConnect {
         peer: Address::new("g8pzt.ath.cx".parse().unwrap(), 9393),
         alias: "KIDDER".parse().unwrap(),
         from: "KZ2X-10".parse().unwrap(),
@@ -252,47 +252,47 @@ fn an_axtcp_route_has_the_servers_host_port_number_and_alias_and_this_stations_a
     );
 }
 
-fn refused_axtcp(rest: &str) -> String {
-    refused_route(&format!("route \"g8pzt\" axtcp connect {rest}"))
+fn refused_xaxtcp(rest: &str) -> String {
+    refused_route(&format!("route \"g8pzt\" xaxtcp connect {rest}"))
 }
 
 #[test]
-fn an_axtcp_route_without_a_host_and_a_port_number_is_refused() {
+fn an_xaxtcp_route_without_a_host_and_a_port_number_is_refused() {
     assert_eq!(
-        refused_axtcp("\"g8pzt.ath.cx\" alias=\"KIDDER\" from=\"KZ2X-10\""),
-        "channel \"b\" route \"g8pzt\" axtcp connect = \"\": expected a host and a port number"
+        refused_xaxtcp("\"g8pzt.ath.cx\" alias=\"KIDDER\" from=\"KZ2X-10\""),
+        "channel \"b\" route \"g8pzt\" xaxtcp connect = \"\": expected a host and a port number"
     );
 }
 
 #[test]
-fn an_axtcp_route_without_an_alias_or_with_one_no_address_field_holds_is_refused() {
+fn an_xaxtcp_route_without_an_alias_or_with_one_no_address_field_holds_is_refused() {
     let reason = "expected the server's alias, one to six letters and digits";
     assert_eq!(
-        refused_axtcp("\"g8pzt.ath.cx\" 9393 from=\"KZ2X-10\""),
-        format!("channel \"b\" route \"g8pzt\" axtcp connect alias = \"\": {reason}")
+        refused_xaxtcp("\"g8pzt.ath.cx\" 9393 from=\"KZ2X-10\""),
+        format!("channel \"b\" route \"g8pzt\" xaxtcp connect alias = \"\": {reason}")
     );
     assert_eq!(
-        refused_axtcp("\"g8pzt.ath.cx\" 9393 alias=\"KIDDER-1\" from=\"KZ2X-10\""),
-        format!("channel \"b\" route \"g8pzt\" axtcp connect alias = \"KIDDER-1\": {reason}")
+        refused_xaxtcp("\"g8pzt.ath.cx\" 9393 alias=\"KIDDER-1\" from=\"KZ2X-10\""),
+        format!("channel \"b\" route \"g8pzt\" xaxtcp connect alias = \"KIDDER-1\": {reason}")
     );
 }
 
 #[test]
-fn an_axtcp_route_without_this_stations_address_or_with_what_is_none_is_refused() {
+fn an_xaxtcp_route_without_this_stations_address_or_with_what_is_none_is_refused() {
     let reason = "expected this station's address, such as KZ2X-10";
     assert_eq!(
-        refused_axtcp("\"g8pzt.ath.cx\" 9393 alias=\"KIDDER\""),
-        format!("channel \"b\" route \"g8pzt\" axtcp connect from = \"\": {reason}")
+        refused_xaxtcp("\"g8pzt.ath.cx\" 9393 alias=\"KIDDER\""),
+        format!("channel \"b\" route \"g8pzt\" xaxtcp connect from = \"\": {reason}")
     );
     assert_eq!(
-        refused_axtcp("\"g8pzt.ath.cx\" 9393 alias=\"KIDDER\" from=\"KZ2X-16\""),
-        format!("channel \"b\" route \"g8pzt\" axtcp connect from = \"KZ2X-16\": {reason}")
+        refused_xaxtcp("\"g8pzt.ath.cx\" 9393 alias=\"KIDDER\" from=\"KZ2X-16\""),
+        format!("channel \"b\" route \"g8pzt\" xaxtcp connect from = \"KZ2X-16\": {reason}")
     );
 }
 
 #[test]
-fn an_alias_or_an_address_on_a_route_that_is_not_axtcp_is_refused() {
-    let reason = "only an axtcp route takes it";
+fn an_alias_or_an_address_on_a_route_that_is_not_xaxtcp_is_refused() {
+    let reason = "only an xaxtcp route takes it";
     assert_eq!(
         refused_route("route \"n7lem\" tcp connect \"n7lem.net\" 93 alias=\"KIDDER\""),
         format!("channel \"b\" route \"n7lem\" alias = \"KIDDER\": {reason}")

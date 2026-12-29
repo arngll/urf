@@ -65,7 +65,7 @@ channel "inet" {
     route "hb1bbs"  udp "udp0" "hb1bbs.net"         93
     route "gb7xyz"  tcp connect "gb7xyz.example.net" 8093
     route "gb7zyx"  tcp listen "tcp0" "gb7zyx.ampr.org"
-    route "g8pzt"   axtcp connect "g8pzt.ath.cx" 9393 alias="KIDDER" from="KZ2X-10"
+    route "g8pzt"   xaxtcp connect "g8pzt.ath.cx" 9393 alias="KIDDER" from="KZ2X-10"
 }
 
 // F6BVP, Paris: the ROSE test link (FPAC on Linux).  A channel of its
@@ -132,7 +132,7 @@ The rest of the line is how frames for that station travel.
 | `tcp connect` | host, port number | A station that listens for TCP.  axinetd connects, as LinBPQ's `TCP-Master` does, and looks the name up each time it connects. |
 | `tcp listen` | socket, host | A station that connects to the named TCP socket, as to LinBPQ's `TCP-Slave`.  It is known by the address it connects from. |
 | `kiss listen` | socket, host | A KISS host that connects to the named TCP socket, as to a TNC's TCP port, and is known by the address it connects from. |
-| `axtcp connect` | host, port number, `alias=`, `from=` | An XRouter node that is an AXTCP server.  axinetd connects, and looks the name up each time, as for `tcp connect`.  `alias` is the server's NET/ROM alias and `from` the address this station gives it; the section on AXTCP describes both. |
+| `xaxtcp connect` | host, port number, `alias=`, `from=` | An XRouter node that is an AXTCP server.  axinetd connects, and looks the name up each time, as for `tcp connect`.  `alias` is the server's NET/ROM alias and `from` the address this station gives it; the section on AXTCP describes both. |
 
 axinetd binds its sockets and then looks up the host name of every `udp`
 route, all at the same time.  It serves the modem interface once each of
@@ -171,7 +171,7 @@ broadcast destinations are on a line before its routes:
 ```
 channel inet broadcast: NODES QST
 channel inet route KW1U: udp to kw1u.net:10093 from udp0
-channel inet route G8PZT: axtcp connect to KIDDER at g8pzt.ath.cx:9393 from KZ2X-10
+channel inet route G8PZT: xaxtcp connect to KIDDER at g8pzt.ath.cx:9393 from KZ2X-10
 ```
 
 ### AXTCP
@@ -179,12 +179,14 @@ channel inet route G8PZT: axtcp connect to KIDDER at g8pzt.ath.cx:9393 from KZ2X
 XRouter has a TCP framing of its own, which it calls AXTCP, and several
 public XRouter nodes run a server for it.  It is not the framing of a
 `tcp connect` route, which is LinBPQ's: AXTCP puts no FEND between frames
-and escapes nothing.  An `axtcp connect` route makes axinetd a client of
-such a server.  axinetd is not a server itself, so another AXTCP client
+and escapes nothing.  An `xaxtcp connect` route makes axinetd a client of
+such a server.  The keyword begins with an `x`, for XRouter, because
+LinBPQ's framing is called AX/TCP as well, and that is the one a `tcp`
+route speaks.  axinetd is not a server itself, so another AXTCP client
 cannot connect to it.
 
 ```kdl
-route "G8PZT" axtcp connect "g8pzt.ath.cx" 9393 alias="KIDDER" from="KZ2X-10"
+route "G8PZT" xaxtcp connect "g8pzt.ath.cx" 9393 alias="KIDDER" from="KZ2X-10"
 ```
 
 What is known of AXTCP comes from XRouter's manual, in its AXTCP(9) and
@@ -224,7 +226,7 @@ place to look when one does not answer:
 A record whose CRC does not agree with its frame is skipped, and the next
 is read.
 
-`alias` and `from` are both required on an `axtcp` route and refused on
+`alias` and `from` are both required on an `xaxtcp` route and refused on
 any other.  They are written on the route because the alias is a fact
 about that server, and because axinetd's file says nowhere else what this
 station's address is: axinetd runs without stationd, and no other route
@@ -430,7 +432,7 @@ The options are for trying a route by hand, and say less than the file
 can: one UDP socket (`--bind`), and
 `--peer`, `--tcp-connect`, `--tcp-listen` and `--kiss-listen`, each
 `name=host:port`, where the name is the channel's.  No option gives an
-`axtcp connect` route.  A route given by an
+`xaxtcp connect` route.  A route given by an
 option names no station, as a route named `"*"` in the file, so its
 stations are learned, and no option names a channel's broadcast
 destinations.  A channel given by options therefore sends a frame only to

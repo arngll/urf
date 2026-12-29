@@ -137,14 +137,14 @@ enum Framing {
     /// A KISS data frame: the command byte for TNC port 0, then the
     /// frame.
     Kiss,
-    Axtcp,
+    Xaxtcp,
 }
 
 impl Framing {
     /// `frame` as this framing puts it on the wire.
     fn body(self, frame: &[u8]) -> Vec<u8> {
         match self {
-            Self::Trailer | Self::Axtcp => with_trailer(frame),
+            Self::Trailer | Self::Xaxtcp => with_trailer(frame),
             Self::Kiss => [&[DATA][..], frame].concat(),
         }
     }
@@ -152,7 +152,7 @@ impl Framing {
     fn on_stream(self, body: &[u8]) -> std::io::Result<Vec<u8>> {
         match self {
             Self::Trailer | Self::Kiss => Ok(fended(body)),
-            Self::Axtcp => {
+            Self::Xaxtcp => {
                 let mut record = BytesMut::new();
                 length_delimited().encode(body, &mut record)?;
                 Ok(record.into())
@@ -163,7 +163,7 @@ impl Framing {
     /// The frame in `body`, if it holds one.
     fn frame_in(self, body: &[u8]) -> Option<&[u8]> {
         match self {
-            Self::Trailer | Self::Axtcp => frame_in(body),
+            Self::Trailer | Self::Xaxtcp => frame_in(body),
             Self::Kiss => match body.split_first() {
                 Some((&DATA, frame)) if !frame.is_empty() => Some(frame),
                 _ => None,
@@ -175,14 +175,14 @@ impl Framing {
         match self {
             Self::Trailer => "tcp",
             Self::Kiss => "kiss",
-            Self::Axtcp => "axtcp",
+            Self::Xaxtcp => "xaxtcp",
         }
     }
 
     /// What [`body`](Self::body) adds to a frame.
     fn adds(self) -> &'static str {
         match self {
-            Self::Trailer | Self::Axtcp => "the trailer",
+            Self::Trailer | Self::Xaxtcp => "the trailer",
             Self::Kiss => "the command byte",
         }
     }
@@ -197,7 +197,7 @@ fn delimited(framing: Framing) -> Pieces {
     let decode: fn(&[u8]) -> Result<Vec<u8>, ()> = match framing {
         Framing::Trailer => |raw| read(Framing::Trailer, raw),
         Framing::Kiss => |raw| read(Framing::Kiss, raw),
-        Framing::Axtcp => return Pieces::AfterLengths(length_delimited()),
+        Framing::Xaxtcp => return Pieces::AfterLengths(length_delimited()),
     };
     Pieces::BetweenFends(Delimited::new(FEND, longest_escaped(LONGEST_BODY), decode))
 }
@@ -216,7 +216,7 @@ impl Decoder for Pieces {
             Self::BetweenFends(delimited) => delimited.decode(src),
             Self::AfterLengths(codec) => {
                 while let Some(body) = codec.decode(src)? {
-                    if let Some(frame) = Framing::Axtcp.frame_in(&body) {
+                    if let Some(frame) = Framing::Xaxtcp.frame_in(&body) {
                         return Ok(Some(frame.to_vec()));
                     }
                 }
@@ -399,10 +399,10 @@ impl Peer {
                 let first_frame = None;
                 (Connecting::To { peer: peer.clone(), names, first_frame }, Framing::Trailer)
             }
-            Remote::AxtcpConnect { peer, alias, from } => {
+            Remote::XaxtcpConnect { peer, alias, from } => {
                 let names = Arc::clone(&opening.names);
                 let first_frame = Some(first_frame(*alias, *from));
-                (Connecting::To { peer: peer.clone(), names, first_frame }, Framing::Axtcp)
+                (Connecting::To { peer: peer.clone(), names, first_frame }, Framing::Xaxtcp)
             }
             Remote::TcpListen { socket, framing, caller } => {
                 let (connections, waiting) = mpsc::channel(1);
@@ -561,8 +561,8 @@ impl Connecting {
                 let mut stream = TcpStream::connect(&addrs[..]).await?;
                 end_if_gone_or_unread(&stream, PEER_LIMITS)?;
                 if let Some(frame) = first_frame {
-                    let body = Framing::Axtcp.body(frame);
-                    stream.write_all(&Framing::Axtcp.on_stream(&body)?).await?;
+                    let body = Framing::Xaxtcp.body(frame);
+                    stream.write_all(&Framing::Xaxtcp.on_stream(&body)?).await?;
                 }
                 Ok(stream)
             }
