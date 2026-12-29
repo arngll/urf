@@ -57,6 +57,13 @@ impl v1::tty_server::Tty for Discipline {
         Ok(tonic::Response::new(v1::Applied::default()))
     }
 
+    async fn set_keys(
+        &self,
+        _: tonic::Request<v1::SetKeysRequest>,
+    ) -> Result<tonic::Response<v1::Applied>, tonic::Status> {
+        Ok(tonic::Response::new(v1::Applied::default()))
+    }
+
     async fn drain(
         &self,
         _: tonic::Request<v1::DrainRequest>,

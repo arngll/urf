@@ -1700,3 +1700,156 @@ async fn a_change_answers_how_much_of_the_line_being_edited_goes_raw() {
     assert_eq!(&buf[..3], b"hel");
     assert_eq!(all_writes(&writes), b"hi\r\nhelx\x08 \x08");
 }
+
+fn typed_then(typed: &'static str, key: u8) -> LineOrKey {
+    LineOrKey::Key { typed: Bytes::from_static(typed.as_bytes()), key }
+}
+
+async fn echo_of_a_key_after(line: &'static str, key: u8, echo: Option<EchoPolicy>) -> Vec<u8> {
+    let (mut tty, feed_tx, writes) = session(echo);
+    feed_tx.send([line.as_bytes(), &[key]].concat().into()).await.unwrap();
+    assert_eq!(within(tty.read_line_or_key()).await, Ok(typed_then(line, key)));
+    all_writes(&writes)
+}
+
+async fn a_read_ends_at_once_with(key: u8) {
+    assert_eq!(echo_of_a_key_after("ls", key, Some(EchoPolicy::Character)).await, b"ls");
+    assert_eq!(echo_of_a_key_after("ls", key, Some(EchoPolicy::Line)).await, b"ls");
+    assert_eq!(echo_of_a_key_after("ls", key, None).await, b"");
+    assert_eq!(echo_of_a_key_after("", key, Some(EchoPolicy::Character)).await, b"");
+    assert_eq!(echo_of_a_key_after("", key, Some(EchoPolicy::Line)).await, b"");
+    assert_eq!(echo_of_a_key_after("", key, None).await, b"");
+}
+
+#[tokio::test]
+async fn ctrl_c_ends_a_read_at_once_and_is_not_echoed() {
+    a_read_ends_at_once_with(0x03).await;
+}
+
+#[tokio::test]
+async fn ctrl_d_ends_a_read_at_once_and_is_not_echoed() {
+    a_read_ends_at_once_with(0x04).await;
+}
+
+#[tokio::test]
+async fn ctrl_z_ends_a_read_at_once_and_is_not_echoed() {
+    a_read_ends_at_once_with(0x1A).await;
+}
+
+#[tokio::test]
+async fn ctrl_backslash_ends_a_read_at_once_and_is_not_echoed() {
+    a_read_ends_at_once_with(0x1C).await;
+}
+
+#[tokio::test]
+async fn other_control_characters_stay_in_the_line_when_a_key_can_end_the_read() {
+    let (mut tty, feed_tx, writes) = session(Some(EchoPolicy::Character));
+    feed_tx.send(Bytes::from_static(b"a\x01\x1b[A\x1d\r")).await.unwrap();
+    let line = Bytes::from_static(b"a\x01\x1b[A\x1d");
+    assert_eq!(within(tty.read_line_or_key()).await, Ok(LineOrKey::Line(line)));
+    assert_eq!(all_writes(&writes), b"a\x01\x1b[A\x1d\r\n");
+}
+
+#[tokio::test]
+async fn the_line_is_empty_after_a_key_so_a_backspace_erases_nothing() {
+    let (mut tty, feed_tx, writes) = session(Some(EchoPolicy::Character));
+    feed_tx.send(Bytes::from_static(b"ls\x03\x08pwd\r")).await.unwrap();
+    assert_eq!(within(tty.read_line_or_key()).await, Ok(typed_then("ls", 0x03)));
+    let line = Bytes::from_static(b"pwd");
+    assert_eq!(within(tty.read_line_or_key()).await, Ok(LineOrKey::Line(line)));
+    assert_eq!(all_writes(&writes), b"lspwd\r\n");
+}
+
+#[tokio::test]
+async fn a_key_between_the_cr_and_the_lf_makes_the_lf_end_a_line_of_its_own() {
+    let (mut tty, feed_tx, _writes) = session(None);
+    feed_tx.send(Bytes::from_static(b"a\r\x03\n")).await.unwrap();
+    let line = |line| Ok(LineOrKey::Line(Bytes::from_static(line)));
+    assert_eq!(within(tty.read_line_or_key()).await, line(b"a"));
+    assert_eq!(within(tty.read_line_or_key()).await, Ok(typed_then("", 0x03)));
+    assert_eq!(within(tty.read_line_or_key()).await, line(b""));
+}
+
+#[tokio::test]
+async fn a_key_after_a_cr_lf_pair_has_nothing_typed_before_it() {
+    let (mut tty, feed_tx, _writes) = session(None);
+    feed_tx.send(Bytes::from_static(b"a\r\n\x03")).await.unwrap();
+    let line = Bytes::from_static(b"a");
+    assert_eq!(within(tty.read_line_or_key()).await, Ok(LineOrKey::Line(line)));
+    assert_eq!(within(tty.read_line_or_key()).await, Ok(typed_then("", 0x03)));
+}
+
+#[tokio::test]
+async fn a_key_after_a_line_as_long_as_the_limit_is_taken_and_after_one_byte_more_is_not() {
+    let (mut tty, feed_tx, _writes) = session(None);
+    let longest = Bytes::from(vec![b'x'; 4096]);
+    feed_tx.send([&longest[..], b"\x03"].concat().into()).await.unwrap();
+    let taken = LineOrKey::Key { typed: longest.clone(), key: 0x03 };
+    assert_eq!(within(tty.read_line_or_key()).await, Ok(taken));
+
+    feed_tx.send([&longest[..], b"x\x03\x03"].concat().into()).await.unwrap();
+    assert_eq!(within(tty.read_line_or_key()).await, Ok(LineOrKey::TooLong));
+    assert_eq!(within(tty.read_line_or_key()).await, Ok(typed_then("", 0x03)));
+}
+
+#[tokio::test]
+async fn a_key_when_the_read_is_full_ends_it_as_a_cr_does_and_is_counted_as_read() {
+    let (net, _writes, _mode) = MockNetwork::new();
+    let config = Config {
+        echo: None,
+        line_ending: LineEnding::CrLf,
+        mode: Mode::Cooked,
+        charset: Charset::Ascii,
+    };
+    let (mut reader, writer, feed_tx) = spawn(config, net);
+    writer.set_keys(Keys::Unix).await.unwrap();
+    feed_tx.send(Bytes::from_static(b"abc\x03abcd\x03")).await.unwrap();
+    let key = |typed| Ok(Read::Key { typed: Bytes::from_static(typed), key: 0x03 });
+    assert_eq!(read_within(&mut reader, 3).await, key(b"abc"));
+    assert_eq!(read_within(&mut reader, 3).await, Ok(Read::Part(Bytes::from_static(b"abc"))));
+    assert_eq!(read_within(&mut reader, 3).await, key(b"d"));
+    let applied = writer.apply(Change::Keys(Keys::None)).await;
+    assert_eq!(applied, Ok(Applied { read: 9, partial_line: 0 }));
+}
+
+#[tokio::test]
+async fn a_key_stays_in_the_line_of_a_session_that_reads_lines() {
+    let (mut tty, feed_tx, writes) = session(Some(EchoPolicy::Character));
+    feed_tx.send(Bytes::from_static(b"\x03ls\x04\x1a\x1c\r")).await.unwrap();
+    assert_eq!(within(tty.read_line()).await, Ok(typed("\x03ls\x04\x1a\x1c")));
+    assert_eq!(all_writes(&writes), b"\x03ls\x04\x1a\x1c\r\n");
+}
+
+#[tokio::test]
+async fn a_key_ends_no_read_once_the_session_reads_lines_again() {
+    let (mut tty, feed_tx, _writes) = session(None);
+    feed_tx.send(Bytes::from_static(b"ls\x03ps\x03\r")).await.unwrap();
+    assert_eq!(within(tty.read_line_or_key()).await, Ok(typed_then("ls", 0x03)));
+    assert_eq!(within(tty.read_line()).await, Ok(typed("ps\x03")));
+}
+
+async fn a_session_that_gave_up_a_read_a_key_then_ended() -> (Tty, mpsc::Sender<Bytes>) {
+    let (mut tty, feed_tx, _writes) = session(None);
+    tokio::select! {
+        biased;
+        read = tty.read_line_or_key() => panic!("{read:?}"),
+        () = tokio::task::yield_now() => {}
+    }
+    feed(&feed_tx, b"ls\x03").await;
+    (tty, feed_tx)
+}
+
+#[tokio::test]
+async fn a_key_that_ended_a_read_that_was_given_up_is_in_the_next_line() {
+    let (mut tty, feed_tx) = a_session_that_gave_up_a_read_a_key_then_ended().await;
+    feed(&feed_tx, b" -l\r").await;
+    assert_eq!(within(tty.read_line()).await, Ok(typed("ls\x03 -l")));
+}
+
+#[tokio::test]
+async fn a_key_that_ended_a_read_that_was_given_up_is_read_raw_after_what_was_typed() {
+    let (mut tty, _feed_tx) = a_session_that_gave_up_a_read_a_key_then_ended().await;
+    let mut buf = [0; 64];
+    assert_eq!(within(tty.read_raw_bytes(&mut buf)).await, Ok(3));
+    assert_eq!(&buf[..3], b"ls\x03");
+}

@@ -5,6 +5,7 @@ use bytes::Bytes;
 use chatd_client::conference::{Address, Attributes, Conference, Event, Kind, Member, Node, Topic};
 use chatd_client::test_util::Asked;
 use urf::station;
+use urf_term::Typed;
 
 use super::{ChatMode, Joining};
 use crate::session::Proven;
@@ -142,6 +143,24 @@ async fn a_line_too_long_is_not_said_and_the_caller_stays() {
     assert_eq!(
         io.take_output().await,
         ["Users:\n", "*** That line is too long and was not taken.\n"]
+    );
+}
+
+#[tokio::test]
+async fn ctrl_c_is_said_with_the_line_it_was_typed_in() {
+    let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
+    let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
+    let mut mode = ChatMode::join(conferences, joining).await.unwrap();
+    assert_eq!(asked(&mut fake).await, Asked::Join { topic: general(), attributes: hiram() });
+
+    let mut io = MockIo::with_input(vec!["hello\x03 all", "/B"]);
+    let mut state =
+        State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+    assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
+    let text = "hello\x03 all".into();
+    assert_eq!(
+        asked(&mut fake).await,
+        Asked::Say { topic: general(), kind: Kind::Line, text, to: None }
     );
 }
 
@@ -380,7 +399,7 @@ async fn slash_k_p_and_f_show_the_known_nodes_the_links_and_force_them_up() {
 }
 
 async fn shows(mode: &mut ChatMode, line: &str) -> BString {
-    match relay::FarEnd::typed(mode, line.into()).await {
+    match relay::FarEnd::typed(mode, Typed::Line(line.to_owned().into())).await {
         Then::Show(Some(shown)) => shown,
         _ => panic!("{line:?} shows something"),
     }

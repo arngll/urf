@@ -8,6 +8,7 @@ use chatd_client::conference::{Attributes, Conference as Which, Event, Kind, Mem
 use chatd_client::convers::{Channel, Name};
 use chatd_client::test_util::Asked;
 use urf::station;
+use urf_term::Typed;
 
 use super::{Conference, ConversCommands, ConversMode, Entry, command};
 use crate::definitions::bind::Bound;
@@ -161,10 +162,10 @@ async fn a_caller_whose_callsign_someone_here_goes_by_must_choose_another_name()
 }
 
 async fn answered(mode: &mut ConversMode, line: impl AsRef<[u8]>) -> BString {
-    let line = line.as_ref().as_bstr();
-    match relay::FarEnd::typed(mode, line).await {
+    let line = line.as_ref();
+    match relay::FarEnd::typed(mode, Typed::Line(Bytes::copy_from_slice(line))).await {
         Then::Show(Some(shown)) => shown,
-        _ => panic!("{line:?} shows something"),
+        _ => panic!("{:?} shows something", line.as_bstr()),
     }
 }
 
@@ -198,7 +199,8 @@ async fn what_is_typed_and_what_is_heard_are_octets() {
     );
     assert_eq!(asked(&mut fake).await, Asked::Topics { conference: Which::Convers });
     assert_eq!(asked(&mut fake).await, Asked::Rename { name: b"Andr\xE9".into() });
-    relay::FarEnd::typed(&mut mode, b"Tr\xE8s bien\r".into()).await;
+    let line = Typed::Line(Bytes::from_static(b"Tr\xE8s bien\r"));
+    relay::FarEnd::typed(&mut mode, line).await;
     let text = b"Tr\xE8s bien".into();
     let said_here = Asked::Say { topic: channel(0), kind: Kind::Line, text, to: None };
     assert_eq!(asked(&mut fake).await, said_here);
@@ -256,7 +258,7 @@ async fn another_session_of_the_callers_address_is_shown_as_anyone_else_is() {
     let (conferences, _fake) = chatd_client::test_util::fake_conferences().await;
     let mut mode =
         ConversMode::join(conferences, id("W1AW"), conference(), Entry::Address).await.unwrap();
-    relay::FarEnd::typed(&mut mode, "/name hiram".into()).await;
+    relay::FarEnd::typed(&mut mode, Typed::Line("/name hiram".into())).await;
     let mut heard = |event: Event| mode.heard(&down(event));
     let line = |from, to| said(&channel(0), from, "hello", to);
 

@@ -11,7 +11,7 @@ use proptest::prelude::*;
 
 use super::*;
 
-const ALPHABET: [&[u8]; 17] = [
+const ALPHABET: [&[u8]; 21] = [
     b"a",
     b"b",
     b" ",
@@ -23,6 +23,10 @@ const ALPHABET: [&[u8]; 17] = [
     b"\r",
     b"\n",
     b"\0",
+    b"\x03",
+    b"\x04",
+    b"\x1a",
+    b"\x1c",
     b"\x1b",
     b"\xff",
     "\u{e9}".as_bytes(),
@@ -37,6 +41,7 @@ enum Op {
     Read(usize),
     SetMode(Mode),
     SetEcho(Option<EchoPolicy>),
+    SetKeys(Keys),
     Unread(Vec<u8>),
     Hangup,
 }
@@ -79,6 +84,10 @@ fn echo() -> impl Strategy<Value = Option<EchoPolicy>> {
     prop_oneof![Just(None), Just(Some(EchoPolicy::Character)), Just(Some(EchoPolicy::Line))]
 }
 
+fn keys() -> impl Strategy<Value = Keys> {
+    prop_oneof![Just(Keys::None), Just(Keys::Unix)]
+}
+
 fn bytes(max: usize) -> impl Strategy<Value = Vec<u8>> {
     proptest::collection::vec(proptest::sample::select(ALPHABET.to_vec()), 0..max)
         .prop_map(|pieces| pieces.concat())
@@ -90,6 +99,7 @@ fn op() -> impl Strategy<Value = Op> {
         6 => prop_oneof![1..12usize, Just(4096)].prop_map(Op::Read),
         2 => mode().prop_map(Op::SetMode),
         2 => echo().prop_map(Op::SetEcho),
+        2 => keys().prop_map(Op::SetKeys),
         2 => bytes(6).prop_map(Op::Unread),
         1 => Just(Op::Hangup),
     ]
@@ -144,6 +154,7 @@ struct Model {
     closed: bool,
     mode: Mode,
     echo: Option<EchoPolicy>,
+    keys: Keys,
     ending: LineEnding,
     charset: Charset,
     reading: Option<usize>,
@@ -160,6 +171,7 @@ impl Model {
             closed: false,
             mode,
             echo,
+            keys: Keys::None,
             ending,
             charset,
             reading: None,
@@ -196,6 +208,7 @@ impl Model {
                 self.mode = *mode;
             }
             Op::SetEcho(echo) => self.echo = *echo,
+            Op::SetKeys(keys) => self.keys = *keys,
             Op::Unread(bytes) => {
                 if !bytes.is_empty() {
                     let line = std::mem::take(&mut self.line_buf);
@@ -257,7 +270,9 @@ impl Model {
         let mut read = None;
         while let Some(&byte) = self.input.front() {
             let edits = matches!(byte, 0x00 | 0x08 | 0x0A | 0x0D | 0x15 | 0x17 | 0x7F);
-            if self.line_buf.len() > max || (self.line_buf.len() == max && !edits) {
+            let is_key = self.keys == Keys::Unix && matches!(byte, 0x03 | 0x04 | 0x1A | 0x1C);
+            let lengthens = !edits && !is_key;
+            if self.line_buf.len() > max || (self.line_buf.len() == max && lengthens) {
                 read = Some(Ok(Read::Part(self.line_buf.drain(..max).collect())));
                 break;
             }
@@ -266,6 +281,11 @@ impl Model {
             self.taken.push((Mode::Cooked, byte));
             if ends_a_pair {
                 continue;
+            }
+            if is_key {
+                let typed = std::mem::take(&mut self.line_buf).into();
+                read = Some(Ok(Read::Key { typed, key: byte }));
+                break;
             }
             read = self.edit_byte(byte, &mut echo);
             if read.is_some() {
@@ -281,7 +301,9 @@ impl Model {
                     record(&mut self.out, line);
                     record(&mut self.out, self.ending.as_bytes());
                 }
-                Some(Ok(Read::Part(part))) => record(&mut self.out, part),
+                Some(Ok(Read::Part(typed) | Read::Key { typed, .. })) => {
+                    record(&mut self.out, typed);
+                }
                 _ => {}
             }
         }
@@ -341,6 +363,7 @@ impl Spawned {
             }
             Op::SetMode(mode) => self.writer.set_mode(*mode).await.expect("the TTY runs"),
             Op::SetEcho(echo) => self.writer.set_echo(*echo).await.expect("the TTY runs"),
+            Op::SetKeys(keys) => self.writer.set_keys(*keys).await.expect("the TTY runs"),
             Op::Unread(bytes) => {
                 self.reader.unread(Bytes::from(bytes.clone())).await.expect("the TTY runs");
                 if !idle {

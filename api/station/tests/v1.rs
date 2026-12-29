@@ -18,6 +18,9 @@ fn a_set_names_the_output_offset_and_is_answered_with_the_input_offset_and_the_p
     round_trip(&set);
     round_trip(&v1::SetEchoRequest { echo: v1::Echo::None.into(), output: 1 });
     round_trip(&v1::SetCharsetRequest { charset: v1::Charset::Utf8.into(), output: 2 });
+    let keys = v1::SetKeysRequest { keys: v1::Keys::Unix.into(), output: 300 };
+    assert_eq!(keys.encode_to_vec(), [0x08, 2, 0x10, 0xac, 0x02]);
+    round_trip(&keys);
     round_trip(&v1::DrainRequest { output: 9 });
     round_trip(&v1::DrainReply {});
     round_trip(&v1::GetRequest {});

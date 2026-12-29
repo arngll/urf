@@ -287,7 +287,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
     use super::*;
-    use crate::Typed;
+    use crate::{LineOrKey, Typed};
 
     #[derive(Clone, Default)]
     struct Parent {
@@ -700,5 +700,77 @@ mod tests {
             parent.asked(),
             ["Mode(Raw) after 0", "Mode(Cooked) after 0", "Mode(Raw) after 6"]
         );
+    }
+
+    async fn key(tty: &mut Tty) -> (Bytes, u8) {
+        let read = tokio::time::timeout(Duration::from_secs(5), tty.read_line_or_key());
+        match read.await.expect("a key within five seconds").unwrap() {
+            LineOrKey::Key { typed, key } => (typed, key),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_key_from_the_parent_ends_the_read_and_what_follows_it_is_the_next_line() {
+        let (mut caller, parent, mut tty) = session(Mode::Cooked);
+        parent.echoes(EchoPolicy::Character);
+        caller.write_all(b"ls\x03\x04\x1a\x1cpwd\n").await.unwrap();
+        assert_eq!(key(&mut tty).await, (Bytes::from_static(b"ls"), 0x03));
+        assert_eq!(key(&mut tty).await, (Bytes::new(), 0x04));
+        assert_eq!(key(&mut tty).await, (Bytes::new(), 0x1A));
+        assert_eq!(key(&mut tty).await, (Bytes::new(), 0x1C));
+        assert_eq!(line(&mut tty).await, "pwd");
+        assert_eq!(parent.asked(), ["Keys(Unix) after 0", "Keys(None) after 0"]);
+        assert_eq!(heard(caller, tty).await, "");
+    }
+
+    #[tokio::test]
+    async fn a_session_that_reads_lines_asks_the_parent_for_no_keys_and_keeps_them_in_the_line() {
+        let (mut caller, parent, mut tty) = session(Mode::Cooked);
+        caller.write_all(b"ls\x03\n").await.unwrap();
+        assert_eq!(line(&mut tty).await, "ls\x03");
+        assert_eq!(parent.asked(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn a_key_after_the_longest_line_from_the_parent_is_taken_with_it() {
+        let (mut caller, _parent, mut tty) = session(Mode::Cooked);
+        let feeding = tokio::spawn(async move {
+            caller.write_all(&[&[b'x'; 4096][..], b"\x03"].concat()).await.unwrap();
+            caller
+        });
+        assert_eq!(key(&mut tty).await, (Bytes::from(vec![b'x'; 4096]), 0x03));
+        feeding.await.unwrap();
+    }
+
+    async fn echo_of_a_key_put_back(echo: Option<EchoPolicy>) -> String {
+        let (mut caller, parent, mut tty) = session(Mode::Raw);
+        if let Some(echo) = echo {
+            parent.echoes(echo);
+        }
+        caller.write_all(b"ls\x03").await.unwrap();
+        let typed = raw(&mut tty).await;
+        assert_eq!(typed, b"ls\x03");
+
+        parent.has_delivered(3);
+        tty.unread(&typed);
+        assert_eq!(key(&mut tty).await, (Bytes::from_static(b"ls"), 0x03));
+        heard(caller, tty).await
+    }
+
+    #[tokio::test]
+    async fn what_is_put_back_before_a_key_is_echoed_without_it_when_the_parent_echoes_characters()
+    {
+        assert_eq!(echo_of_a_key_put_back(Some(EchoPolicy::Character)).await, "ls");
+    }
+
+    #[tokio::test]
+    async fn what_is_put_back_before_a_key_is_echoed_without_it_when_the_parent_echoes_lines() {
+        assert_eq!(echo_of_a_key_put_back(Some(EchoPolicy::Line)).await, "ls");
+    }
+
+    #[tokio::test]
+    async fn what_is_put_back_before_a_key_is_not_echoed_when_the_parent_does_not_echo() {
+        assert_eq!(echo_of_a_key_put_back(None).await, "");
     }
 }

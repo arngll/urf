@@ -52,6 +52,15 @@ impl v1::tty_server::Tty for Discipline {
         Err(tonic::Status::failed_precondition("a socket session has no discipline"))
     }
 
+    async fn set_keys(
+        &self,
+        request: tonic::Request<v1::SetKeysRequest>,
+    ) -> Result<tonic::Response<v1::Applied>, tonic::Status> {
+        let request = request.into_inner();
+        assert_eq!(request.keys(), v1::Keys::Unix);
+        Ok(tonic::Response::new(v1::Applied { input: request.output + 200, partial_line: 5 }))
+    }
+
     async fn drain(
         &self,
         _: tonic::Request<v1::DrainRequest>,
@@ -66,6 +75,7 @@ async fn as_child() {
     let mut tty = Tty::new(socket.channel());
     eprintln!("{:?}", tty.get().await.unwrap());
     eprintln!("{:?}", tty.set_mode(Mode::Raw, Written(20)).await.unwrap());
+    eprintln!("{:?}", tty.set_keys(Keys::Unix, Written(20)).await.unwrap());
     let refused = tty.set_echo(None, Written(20)).await.unwrap_err();
     let Error::Status(status) = refused else { panic!("{refused:?}") };
     eprintln!("{:?}", status.code());
@@ -101,6 +111,7 @@ async fn a_child_reaches_stationd_over_the_socket_it_inherits() {
             "Terminal { mode: Cooked, echo: Some(Character), line_ending: CrLf, charset: Ascii, \
              delivered: Delivered(3), written: Written(11) }",
             "Applied { read: 120, partial_line: 4 }",
+            "Applied { read: 220, partial_line: 5 }",
             "FailedPrecondition",
         ]
     );
@@ -123,6 +134,13 @@ fn terminal() -> impl Strategy<Value = Terminal> {
             delivered: Delivered(delivered),
             written: Written(written),
         })
+}
+
+#[test]
+fn the_keys_that_end_a_read_come_back_and_an_unspecified_set_is_refused() {
+    assert_eq!(read_keys(keys(Keys::None)), Some(Keys::None));
+    assert_eq!(read_keys(keys(Keys::Unix)), Some(Keys::Unix));
+    assert_eq!(read_keys(v1::Keys::Unspecified), None);
 }
 
 proptest! {

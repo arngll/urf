@@ -252,6 +252,65 @@ mod tests {
         assert_eq!(collected.recv().await.as_deref(), Some(&b"next\r"[..]));
     }
 
+    async fn sent_when_the_user_types(typed: &'static [u8], pieces: usize) -> Vec<Bytes> {
+        let (mut mode, _far, _script, mut collected) = scripted();
+        let mut io = MockIo::new();
+        let user = io.feed();
+        let mut state = test_state();
+        state.paclen.set(std::num::NonZeroU16::new(8).unwrap());
+        user.send(Bytes::from_static(typed)).await.unwrap();
+        let calling = tokio::spawn(async move { mode.run(io.tty(), &mut state).await });
+        let mut sent = Vec::new();
+        for _ in 0..pieces {
+            sent.push(within_an_hour(collected.recv()).await.unwrap());
+        }
+        user.send(Bytes::from_static(b"/B\r")).await.unwrap();
+        assert_eq!(calling.await.unwrap(), Some(Leave::Back));
+        assert_eq!(collected.recv().await, None);
+        sent
+    }
+
+    #[tokio::test]
+    async fn each_of_the_four_keys_goes_out_at_once_and_alone_when_nothing_was_typed_before_it() {
+        let sent = sent_when_the_user_types(b"\x03\x04\x1a\x1c", 4).await;
+        assert_eq!(sent, [&b"\x03"[..], b"\x04", b"\x1a", b"\x1c"]);
+    }
+
+    #[tokio::test]
+    async fn what_was_typed_before_a_key_goes_out_with_it_in_paclen_sized_pieces_without_a_cr() {
+        let sent = sent_when_the_user_types(b"sleep 100\x03", 2).await;
+        assert_eq!(sent, [&b"sleep 10"[..], b"0\x03"]);
+    }
+
+    #[tokio::test]
+    async fn ctrl_z_and_then_enter_goes_out_as_ctrl_z_and_a_cr() {
+        let sent = sent_when_the_user_types(b"\x1a\r", 2).await;
+        assert_eq!(sent, [&b"\x1a"[..], b"\r"]);
+    }
+
+    #[tokio::test]
+    async fn slash_b_and_then_ctrl_c_goes_out_and_does_not_hang_up() {
+        let sent = sent_when_the_user_types(b"/B\x03", 1).await;
+        assert_eq!(sent, [&b"/B\x03"[..]]);
+    }
+
+    #[tokio::test]
+    async fn another_control_character_waits_for_the_end_of_its_line() {
+        let sent = sent_when_the_user_types(b"\x1b[A\r", 1).await;
+        assert_eq!(sent, [&b"\x1b[A\r"[..]]);
+    }
+
+    #[tokio::test]
+    async fn ctrl_c_stays_in_the_line_once_the_call_is_over() {
+        let (mut mode, _far, _script, _collected) = scripted();
+        let mut io = MockIo::new();
+        let user = io.feed();
+        user.send(Bytes::from_static(b"\x03/B\rNODES\x03\r")).await.unwrap();
+        assert_eq!(mode.run(io.tty(), &mut test_state()).await, Some(Leave::Back));
+        let line = Bytes::from_static(b"NODES\x03");
+        assert_eq!(io.tty().read_line().await, Ok(urf_term::Typed::Line(line)));
+    }
+
     #[tokio::test]
     async fn a_line_goes_out_to_the_called_station_in_paclen_sized_pieces() {
         let (mut mode, _far, _script, mut collected) = scripted();

@@ -14,12 +14,14 @@ use super::*;
 use crate::session::mock_io::MockIo;
 use crate::test_util::{OnePacketEvery, test_state, within_an_hour};
 
+type Lines = Arc<Mutex<Vec<BString>>>;
 type Shown = Arc<Mutex<Vec<(String, u64)>>>;
 
 struct Greeter {
     stack: CommandStack,
     says: Vec<Response>,
     hears: Option<String>,
+    typed: Lines,
     shown: Shown,
     began: Instant,
 }
@@ -34,6 +36,7 @@ impl Greeter {
             stack: CommandStack::new(Vec::new()),
             says,
             hears: None,
+            typed: Lines::default(),
             shown: Shown::default(),
             began: Instant::now(),
         }
@@ -56,7 +59,8 @@ impl LineUi for Greeter {
         "> ".to_owned()
     }
 
-    async fn process_line(&mut self, _line: &BStr, _state: &mut State) -> Vec<Response> {
+    async fn process_line(&mut self, line: &BStr, _state: &mut State) -> Vec<Response> {
+        self.typed.lock().unwrap().push(line.to_owned());
         std::mem::take(&mut self.says)
     }
 
@@ -132,6 +136,15 @@ async fn a_line_too_long_is_not_taken_and_the_next_one_is() {
         io.take_output().await,
         ["Hello\n", "> ", "*** That line is too long and was not taken.\n", "taken\n", "> "]
     );
+}
+
+#[tokio::test]
+async fn ctrl_c_at_the_prompt_stays_in_the_line_it_was_typed_in() {
+    let mut io = MockIo::with_input(vec!["NODES\x03 *"]);
+    let greeter = Greeter::new();
+    let typed = Arc::clone(&greeter.typed);
+    assert_eq!(LineMode::new(greeter).run(io.tty(), &mut test_state()).await, None);
+    assert_eq!(*typed.lock().unwrap(), ["NODES\x03 *"]);
 }
 
 #[tokio::test(start_paused = true)]

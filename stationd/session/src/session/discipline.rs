@@ -202,7 +202,7 @@ mod tests {
 
     use super::*;
     use urf::circuit::Received;
-    use urf_term::{Charset, EchoPolicy, LineEnding, Mode, Typed};
+    use urf_term::{Charset, EchoPolicy, Keys, LineEnding, LineOrKey, Mode, Typed};
 
     struct Parent(Discipline);
 
@@ -254,6 +254,34 @@ mod tests {
         tty.send("73\n").await.unwrap();
 
         hears(&mut far, "bye\r\n73\r\n").await;
+    }
+
+    #[tokio::test]
+    async fn a_key_reaches_a_program_that_asks_for_it_before_the_line_it_is_in_ends() {
+        let (near, mut far) = urf::circuit::pair(16);
+        let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
+        let config = urf_term::Config {
+            echo: Some(EchoPolicy::Character),
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        };
+        let bridged = start(near, ours, Terminal { config, hold: Duration::ZERO, size: None });
+        let (input, output) = tokio::io::split(theirs);
+        let parent = Parent(bridged.discipline.clone());
+        let mut tty = urf_term::remote::spawn(input, output, parent, Mode::Cooked);
+
+        tty.writer().apply(Change::Keys(Keys::Unix)).await.unwrap();
+        far.send(Bytes::from_static(b"ls\x03")).await.unwrap();
+        let read = tokio::time::timeout(Duration::from_secs(5), tty.read_line_or_key()).await;
+        let typed = Bytes::from_static(b"ls");
+        assert_eq!(read.unwrap(), Ok(LineOrKey::Key { typed, key: 0x03 }));
+        hears(&mut far, "ls").await;
+
+        tty.writer().apply(Change::Keys(Keys::None)).await.unwrap();
+        far.send(Bytes::from_static(b"ps\x03\r")).await.unwrap();
+        assert_eq!(tty.read_line().await, Ok(typed_line("ps\x03")));
+        hears(&mut far, "ps\x03\r\n").await;
     }
 
     fn typed_line(line: &'static str) -> Typed {
