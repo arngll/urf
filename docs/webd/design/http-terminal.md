@@ -57,9 +57,11 @@ line would be lost.  The LF is therefore passed on as CR, as is each LF
 that comes straight after it, whether in the same message or in the next.
 `telnet` has the same rule for an LF after a pair
 ([tty](../../stationd/design/tty.md), "Telnet Considerations").  A binary
-message is sent as it is.  Output goes to the browser as binary messages,
-which have the octets that the session wrote, because what a session shows
-may be mail in any character set ([octets](../../design/octets.md)).  Each
+message is passed on as it is, with nothing added, so it can carry a key that
+is not part of a line.  The page sends Ctrl-C in this way.  Output goes to
+the browser as binary messages, which have the octets that the session wrote,
+because what a session shows may be mail in any character set
+([octets](../../design/octets.md)).  Each
 message is written to the connection before the next output is taken from the
 session's circuit, so when the program's flush succeeds, its text has been
 written to the browser's connection
@@ -99,6 +101,14 @@ shown when the second arrives.  A browser sends the text of a text message in
 UTF-8, so what the user types is UTF-8 whatever the choice, and with another
 character set chosen the echo of a letter that is not ASCII shows as the
 characters its octets stand for there.
+
+The page sends what the user types a line at a time, when Enter is pressed,
+and Ctrl-C at once, as the octet 0x03.  The node gives up a call that it is
+placing when it reads this octet, and sends it on to a station that the user
+has called ([session-modes](../../ubbnode/design/session-modes.md), "Cooked and
+raw mode").  What is on the input line has not been sent, and stays there.  If
+text is selected on the page, Ctrl-C copies it as it does elsewhere in the
+browser, and sends nothing.  The page has no key for Ctrl-D, Ctrl-Z or Ctrl-\.
 
 The script keeps the last hundred commands for the arrow keys.  It
 scrolls to new output unless the user has scrolled back, and it sends

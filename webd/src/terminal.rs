@@ -234,9 +234,24 @@ fn client_js() -> &'static str {
         status.style.color = '#a00';
     };
 
+    const INTERRUPT = new Uint8Array([0x03]);
+
+    function isCtrlC(e) {
+        return e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'c';
+    }
+
+    function hasSelection() {
+        return input.selectionStart !== input.selectionEnd || !document.getSelection().isCollapsed;
+    }
+
     // Input handling
     input.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter') {
+        if (isCtrlC(e) && !hasSelection()) {
+            e.preventDefault();
+            if (ws.readyState === WebSocket.OPEN) {
+                ws.send(INTERRUPT);
+            }
+        } else if (e.key === 'Enter') {
             e.preventDefault();
             const text = input.value;
             input.value = '';
