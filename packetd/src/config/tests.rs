@@ -5,7 +5,7 @@
 use super::*;
 
 use urf::arngll::testing::ham;
-use urf::packet::link::{Framing, Modulation};
+use urf::packet::link::Modulation;
 use urf::station::testing::id;
 
 impl PortConfig {
@@ -1130,24 +1130,24 @@ fn error_max_frame_size_zero() {
     );
 }
 
-fn max_info_len(modulation: Modulation, framing: Framing, line: &str) -> Result<u16, String> {
+fn ax25_params(modulation: Modulation, framing: Framing, line: &str) -> Result<Ax25Params, String> {
     let radio = format!("modulation \"{modulation}\"\n    framing \"{framing}\"");
     let written =
         config_with_ax25(line).replace("modulation \"AFSK1200\"\n    framing \"HDLC\"", &radio);
-    Config::parse(&written)
-        .map(|cfg| cfg.ports["vhf"].ax25.link.max_info_len.get())
-        .map_err(|err| err.to_string())
+    Config::parse(&written).map(|cfg| cfg.ports["vhf"].ax25.clone()).map_err(|err| err.to_string())
+}
+
+fn max_info_len(modulation: Modulation, framing: Framing, line: &str) -> Result<u16, String> {
+    ax25_params(modulation, framing, line).map(|params| params.link.max_info_len.get())
+}
+
+fn paclen(modulation: Modulation, framing: Framing, line: &str) -> Result<u16, String> {
+    ax25_params(modulation, framing, line).map(|params| params.paclen.get())
 }
 
 #[test]
-fn a_max_frame_size_that_a_ports_framing_is_not_sure_to_carry_is_refused() {
+fn a_max_frame_size_longer_than_a_ports_framing_can_send_is_refused() {
     let cases = [
-        (
-            Modulation::Afsk1200,
-            Framing::Fx25,
-            178,
-            "port \"vhf\" max-frame-size = \"179\": FX25 framing is sure to carry at most 178 octets of information",
-        ),
         (
             Modulation::Afsk1200,
             Framing::Il2p,
@@ -1175,16 +1175,61 @@ fn a_max_frame_size_that_a_ports_framing_is_not_sure_to_carry_is_refused() {
     }
     let longest = "max-frame-size 65535";
     assert_eq!(max_info_len(Modulation::Afsk1200, Framing::Hdlc, longest), Ok(65_535));
+    assert_eq!(max_info_len(Modulation::Afsk1200, Framing::Fx25, longest), Ok(65_535));
 }
 
 #[test]
-fn a_port_with_no_max_frame_size_has_256_or_the_most_its_framing_is_sure_to_carry() {
+fn a_port_with_no_max_frame_size_has_256_or_the_most_its_framing_can_send() {
     let unset = |modulation, framing| max_info_len(modulation, framing, "");
     assert_eq!(unset(Modulation::Afsk1200, Framing::Hdlc), Ok(256));
-    assert_eq!(unset(Modulation::Afsk1200, Framing::Fx25), Ok(178));
+    assert_eq!(unset(Modulation::Afsk1200, Framing::Fx25), Ok(256));
     assert_eq!(unset(Modulation::Afsk1200, Framing::Il2p), Ok(256));
     assert_eq!(unset(Modulation::Afsk1200, Framing::Il2pc), Ok(256));
     assert_eq!(unset(Modulation::Oqpsk, Framing::Ieee802154), Ok(108));
+}
+
+#[test]
+fn a_port_with_no_paclen_has_its_max_frame_size_or_what_its_framing_is_sure_to_carry() {
+    let afsk = |framing, line: &str| paclen(Modulation::Afsk1200, framing, line);
+    assert_eq!(afsk(Framing::Hdlc, ""), Ok(256));
+    assert_eq!(afsk(Framing::Hdlc, "max-frame-size 1500"), Ok(1500));
+    assert_eq!(afsk(Framing::Fx25, ""), Ok(178));
+    assert_eq!(afsk(Framing::Fx25, "max-frame-size 1500"), Ok(178));
+    assert_eq!(afsk(Framing::Fx25, "max-frame-size 128"), Ok(128));
+    assert_eq!(afsk(Framing::Il2p, ""), Ok(256));
+    assert_eq!(afsk(Framing::Il2p, "max-frame-size 1006"), Ok(1006));
+    assert_eq!(paclen(Modulation::Oqpsk, Framing::Ieee802154, ""), Ok(108));
+}
+
+#[test]
+fn a_paclen_leaves_the_max_frame_size_as_it_is() {
+    let port = ax25_params(Modulation::Afsk1200, Framing::Fx25, "paclen 160").unwrap();
+    assert_eq!((port.link.max_info_len.get(), port.paclen.get()), (256, 160));
+}
+
+#[test]
+fn a_paclen_that_a_ports_framing_is_not_sure_to_carry_is_refused() {
+    let fx25 = |line: &str| paclen(Modulation::Afsk1200, Framing::Fx25, line);
+    assert_eq!(fx25("paclen 178"), Ok(178));
+    let refusal = "port \"vhf\" paclen = \"179\": FX25 framing is sure to carry at most 178 octets of information";
+    assert_eq!(fx25("paclen 179"), Err(refusal.to_owned()));
+}
+
+#[test]
+fn a_paclen_over_the_ports_max_frame_size_is_refused() {
+    let hdlc = |line: &str| paclen(Modulation::Afsk1200, Framing::Hdlc, line);
+    assert_eq!(hdlc("paclen 256"), Ok(256));
+    let unset = "port \"vhf\" paclen = \"257\": must be no more than max-frame-size (256)";
+    assert_eq!(hdlc("paclen 257"), Err(unset.to_owned()));
+    let set = "port \"vhf\" paclen = \"129\": must be no more than max-frame-size (128)";
+    assert_eq!(hdlc("max-frame-size 128\npaclen 129"), Err(set.to_owned()));
+}
+
+#[test]
+fn a_paclen_of_zero_is_refused() {
+    let refusal = "port \"vhf\" paclen = \"0\": expected an integer from 1 to 65535";
+    let zero = paclen(Modulation::Afsk1200, Framing::Hdlc, "paclen 0");
+    assert_eq!(zero, Err(refusal.to_owned()));
 }
 
 #[test]
@@ -1216,6 +1261,36 @@ fn the_summary_says_what_a_netrom_port_whose_frames_are_short_of_netroms_longest
     let off = "max-frame-size 178\nnetrom {\n    enabled #false\n}";
     assert_eq!(summary(off, netrom), ["netrom"]);
     assert_eq!(summary("max-frame-size 178", ""), Vec::<String>::new());
+}
+
+#[test]
+fn the_summary_says_a_paclen_that_differs_from_the_max_frame_size_and_what_it_leaves_a_circuit() {
+    let netrom = "netrom {\n    quality 200\n    broadcast-interval 3600\n    ttl 7\n    \
+                  min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    \
+                  window-size 4\n}";
+    let summary = |port: &str| {
+        let written = format!("{}\n{netrom}\n", config_with_ax25(port));
+        Config::parse(&written).unwrap().summary().split_off(4)
+    };
+    assert_eq!(
+        summary("max-frame-size 256\npaclen 160"),
+        [
+            "port 1 vhf: modem tw channel 2m, AFSK1200 HDLC, max-frame-size 256, paclen 160",
+            "netrom",
+            "netrom on port 1 vhf: on a link that does not segment, a circuit sends at most 140 \
+             octets of data in a frame",
+        ]
+    );
+    assert_eq!(
+        summary("max-frame-size 200\npaclen 160"),
+        [
+            "port 1 vhf: modem tw channel 2m, AFSK1200 HDLC, max-frame-size 200, paclen 160",
+            "netrom",
+            "netrom on port 1 vhf: on a link that does not segment, a circuit sends at most 140 \
+             octets of data in a frame, and a frame passed on for another node is dropped if it \
+             is longer than 200",
+        ]
+    );
 }
 
 #[test]

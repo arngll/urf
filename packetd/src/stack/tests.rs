@@ -457,6 +457,7 @@ impl RoseNeighbor {
             modulus: urf_protocol::ax25::Modulus::Mod8,
             window: 4,
             n1: 256,
+            paclen: 256,
             compression: false,
             largest_packet: 256,
             segments: true,

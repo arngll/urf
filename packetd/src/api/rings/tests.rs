@@ -14,6 +14,7 @@ fn up_at_mod8(segments: bool) -> session::Effective {
         modulus: Modulus::Mod8,
         window: 4,
         n1: 256,
+        paclen: 256,
         compression: false,
         largest_packet: 256,
     }
@@ -130,6 +131,13 @@ fn what_was_asked_for_is_in_force_within_what_the_link_settled() {
         compression: false,
     };
     assert_eq!(effective(&up, ax25::wire::ClientPid::TEXT, &settings), expected);
+}
+
+#[test]
+fn a_circuit_whose_client_asked_for_no_paclen_has_its_links() {
+    let up = session::Effective { paclen: 160, ..up_at_mod8(false) };
+    let settled = effective(&up, ax25::wire::ClientPid::TEXT, &[]);
+    assert_eq!((settled.n1, settled.paclen), (256, 160));
 }
 
 #[test]

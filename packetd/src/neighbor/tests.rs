@@ -229,6 +229,7 @@ fn what_a_link_carries_is_one_frame_at_the_ports_n1_until_it_reports_and_then_wh
         modulus: urf_protocol::ax25::Modulus::Mod128,
         window: 4,
         n1: 256,
+        paclen: 256,
         compression: false,
         largest_packet: 32_639,
         segments: true,
@@ -237,13 +238,57 @@ fn what_a_link_carries_is_one_frame_at_the_ports_n1_until_it_reports_and_then_wh
     attachment.room().unwrap().expect("room").send(Received::Connected(up));
     assert_eq!(links.poll().up, [via()]);
     assert_eq!(carried(&links), Some(32_639));
-    let started_over =
-        session::Effective { n1: 178, largest_packet: 178, segments: false, ..segmenting };
+    let started_over = session::Effective {
+        n1: 178,
+        paclen: 178,
+        largest_packet: 178,
+        segments: false,
+        ..segmenting
+    };
     let figures = session::Figures { link: Some(started_over), ..session::Figures::default() };
     attachment.report_figures(figures);
     assert_eq!(carried(&links), Some(178));
     let gone = Via { port: port::num(9), ..via() };
     assert_eq!(links.unit_carried(gone, &switch), None);
+}
+
+#[test]
+fn what_a_link_carries_of_our_own_is_at_the_paclen_of_its_path_until_it_reports_its_own() {
+    use urf::packet::link::{Framing, Mode, Modulation};
+    let (switch, _mgmt_rx) = switch_with_room_for(1);
+    let carried = |links: &Links<u8>| {
+        (links.unit_carried(via(), &switch), links.own_unit_carried(via(), &switch))
+    };
+    let fx25 = Mode { modulation: Modulation::Afsk1200, framing: Framing::Fx25 };
+    let through_k1abc = port::Neighbor {
+        via: ax25::wire::Path::new(vec![id("K1ABC")]).unwrap(),
+        ..port::Neighbor::sent_to_in(fx25)
+    };
+    let k1abc = port::Neighbor::sent_to_in(fx25);
+    let mac = switch.mac(via().port).unwrap();
+    mac.neighbors_are(BTreeMap::from([(via().id, through_k1abc), (id("K1ABC"), k1abc)]));
+    let mut links: Links<u8> = Links::new(Owner::Netrom, us());
+    let (attachment, session) = session::attach();
+    adopt(&mut links, via(), session);
+    assert_eq!(carried(&links), (Some(256), Some(171)));
+
+    let reports = |segments| session::Effective {
+        modulus: urf_protocol::ax25::Modulus::Mod8,
+        window: 4,
+        n1: 256,
+        paclen: 160,
+        compression: false,
+        largest_packet: 256,
+        segments,
+    };
+    for (segments, expected) in
+        [(false, (Some(256), Some(160))), (true, (Some(32_639), Some(20_351)))]
+    {
+        let figures =
+            session::Figures { link: Some(reports(segments)), ..session::Figures::default() };
+        attachment.report_figures(figures);
+        assert_eq!(carried(&links), expected);
+    }
 }
 
 #[test]

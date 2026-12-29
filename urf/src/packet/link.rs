@@ -326,6 +326,19 @@ mod tests {
     }
 
     #[test]
+    fn a_framing_that_can_send_no_longer_frame_bounds_the_information_and_fx25_and_hdlc_do_not() {
+        let most = |framing: Framing, digipeaters| {
+            framing.largest_info(Modulus::Mod128, digipeaters).map(NonZeroU16::get)
+        };
+        assert_eq!(most(Framing::Hdlc, 0), None);
+        assert_eq!(most(Framing::Fx25, 0), None);
+        assert_eq!(most(Framing::Il2p, 0), Some(1006));
+        assert_eq!(most(Framing::Il2pc, 2), Some(992));
+        assert_eq!(most(Framing::Ieee802154, 0), Some(108));
+        assert_eq!(most(Framing::Ieee802154, 1), Some(101));
+    }
+
+    #[test]
     fn a_frame_too_long_for_fx25_goes_as_hdlc_and_il2p_and_802154_carry_no_longer_one() {
         assert_eq!(Framing::Hdlc.longest_frame(), None);
         assert_eq!(Framing::Fx25.longest_frame(), None);

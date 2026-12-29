@@ -13,14 +13,21 @@ fn test_mac(
     name: &str,
     max_info_len: u16,
 ) -> (std::sync::Arc<port::Mac>, crossbeam_channel::Receiver<crate::port::Leaving>) {
+    test_mac_with_paclen(name, max_info_len, max_info_len)
+}
+
+fn test_mac_with_paclen(
+    name: &str,
+    max_info_len: u16,
+    paclen: u16,
+) -> (std::sync::Arc<port::Mac>, crossbeam_channel::Receiver<crate::port::Leaving>) {
     let (tx, rx) = crossbeam_channel::unbounded();
-    let mac = std::sync::Arc::new(port::Mac::for_tests(name, id("NJ7P-1"), tx).with_params(
-        protocol::ax25::state::NegotiatedParams::from(protocol::ax25::state::Configured {
-            max_info_len: std::num::NonZeroU16::new(max_info_len).expect("a frame holds something"),
-            ..Default::default()
-        }),
-    ));
-    (mac, rx)
+    let params = protocol::ax25::state::NegotiatedParams::from(protocol::ax25::state::Configured {
+        max_info_len: std::num::NonZeroU16::new(max_info_len).expect("a frame holds something"),
+        ..Default::default()
+    });
+    let mac = port::Mac::for_tests(name, id("NJ7P-1"), tx).with_params(params).with_paclen(paclen);
+    (std::sync::Arc::new(mac), rx)
 }
 
 /// A router whose two ports hold 60 and 500 bytes of information,
@@ -59,9 +66,18 @@ struct Commanded {
 fn commanded_router_with(
     configure: impl FnOnce(&mut NetromConfig, &mut Vec<StaticRoute>),
 ) -> Commanded {
+    commanded_router_over(test_mac("hf", 60), configure)
+}
+
+fn commanded_router_over(
+    (small_mac, small_rx): (
+        std::sync::Arc<port::Mac>,
+        crossbeam_channel::Receiver<crate::port::Leaving>,
+    ),
+    configure: impl FnOnce(&mut NetromConfig, &mut Vec<StaticRoute>),
+) -> Commanded {
     let small = port::Num::new(1).expect("a port");
     let large = port::Num::new(2).expect("a port");
-    let (small_mac, small_rx) = test_mac("hf", 60);
     let (large_mac, _large_rx) = test_mac("vhf", 500);
     let ports: BTreeMap<port::Num, std::sync::Arc<port::Mac>> =
         BTreeMap::from([(small, small_mac), (large, large_mac)]);
@@ -3737,10 +3753,20 @@ fn an_rtt_message_waits_for_a_link_whose_queue_is_full_instead_of_being_dropped(
 }
 
 fn link_reports(router: &mut Router, link: &Attachment, segments: bool, n1: u16) {
+    link_reports_paclen(router, link, segments, (n1, n1));
+}
+
+fn link_reports_paclen(
+    router: &mut Router,
+    link: &Attachment,
+    segments: bool,
+    (n1, paclen): (u16, u16),
+) {
     let effective = session::Effective {
         modulus: urf_protocol::ax25::Modulus::Mod8,
         window: 4,
         n1,
+        paclen,
         compression: false,
         largest_packet: usize::from(n1),
         segments,
@@ -3920,4 +3946,87 @@ fn a_neighbor_whose_link_cannot_carry_an_rtt_message_is_not_measured_and_its_lin
 
     link_reports(&mut router, &link, true, 108);
     assert_eq!(lengths_sent(&link), [256]);
+}
+
+fn router_on_a_port_with_paclen_160() -> Commanded {
+    commanded_router_over(test_mac_with_paclen("vhf", 256, 160), |_, _| {})
+}
+
+#[test]
+fn a_circuit_of_ours_is_cut_at_the_ports_paclen_and_a_frame_passed_on_goes_whole() {
+    let Commanded { mut router, small, large, .. } = router_on_a_port_with_paclen_160();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (circuit, link, _caller) = circuit_up_to(&mut router, via);
+    writes(&mut router, circuit, 200);
+    assert_eq!(lengths_sent(&link), [160, 80]);
+
+    let from = Via { id: id("K7ABC"), port: large };
+    let transit = |ttl| {
+        let network = NetworkHeader::new(from.id.into(), via.id.into(), ttl);
+        let header = TransportHeader::new(5, 9, 0, 0, Opcode::Information);
+        Frame::new(network, &header, &[b'7'; 236]).encode()
+    };
+    hears(&mut router, from, transit(7), None);
+    let passed_on = Bytes::from(transit(6));
+    assert_eq!(passed_on.len(), 256);
+    assert_eq!(netrom_frames(&link), [passed_on]);
+}
+
+#[test]
+fn a_circuit_of_ours_sends_netroms_longest_frames_on_a_link_that_segments_whatever_the_paclen() {
+    let Commanded { mut router, small, .. } = router_on_a_port_with_paclen_160();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (circuit, link, _caller) = circuit_up_to(&mut router, via);
+    link_reports_paclen(&mut router, &link, true, (256, 160));
+    writes(&mut router, circuit, 300);
+    assert_eq!(lengths_sent(&link), [256, 84]);
+}
+
+#[test]
+fn a_datagram_of_ours_is_held_to_the_ports_paclen() {
+    let Commanded { mut router, small, .. } = router_on_a_port_with_paclen_160();
+    let (link, session) = session::attach();
+    router.links.adopt(link_to(Via { id: id("VK2AAA"), port: small }), session);
+    let ip = urf::netrom::wire::ClientFamily::IP;
+    let refused = router.send_datagram(id("VK2AAA"), ip, &[b'7'; 141]);
+    assert_eq!(refused, Err(NotSent::TooLong { most: 140 }));
+    assert_eq!(router.send_datagram(id("VK2AAA"), ip, &[b'7'; 140]), Ok(()));
+    assert_eq!(lengths_sent(&link), [160]);
+}
+
+#[test]
+fn a_nodes_broadcast_is_cut_at_the_ports_paclen() {
+    let Commanded { mut router, large, frames, .. } = router_on_a_port_with_paclen_160();
+    let _listening = router.switch.listeners().open(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(id("NJ7P-1")),
+        crate::listener::Ports::Every,
+    );
+    let nodes = ["W1AA", "W1AB", "W1AC", "W1AD", "W1AE", "W1AF", "W1AG", "W1AH"];
+    let nodes = nodes.map(|node| (node, "HQ", 200));
+    hears_nodes(&mut router, Via { id: id("K7ABC"), port: large }, &nodes);
+    router.broadcast();
+    let sent = frames.try_iter().map(|bytes| urf::ax25::codec::Frame::parse(&bytes).unwrap());
+    assert_eq!(sent.map(|frame| frame.info().len()).max(), Some(7 + 7 * 21));
+}
+
+#[test]
+fn an_rtt_message_of_ours_is_held_to_the_ports_paclen_and_a_neighbors_goes_back_whole() {
+    let via = Via { id: id("VK2EEE"), port: port::num(1) };
+    let on_vhf = test_mac_with_paclen("vhf", 256, 160);
+    let Commanded { mut router, .. } = commanded_router_over(on_vhf, |config, routes| {
+        config.inp3 = Some(Inp3Config::default());
+        let route = StaticRoute { port: via.port, ..route_to("VK2EEE") };
+        routes.push(StaticRoute { inp3: Some(Default::default()), ..route });
+    });
+    let (link, session) = session::attach();
+    router.links.adopt(link_to(via), session);
+    link_reports_paclen(&mut router, &link, false, (256, 160));
+    assert_eq!(lengths_sent(&link), [160]);
+
+    let mut back = rtt_from(via, "$N");
+    hears(&mut router, via, back.clone(), None);
+    back[14] -= 1;
+    assert_eq!(back.len(), 256);
+    assert_eq!(netrom_frames(&link), [Bytes::from(back)]);
 }

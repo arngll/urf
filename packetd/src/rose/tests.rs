@@ -3891,15 +3891,30 @@ fn over_vhf_not_yet_reported() -> (super::Rose, Neighbor) {
 }
 
 fn link_reports(rose: &mut super::Rose, r: &Neighbor, segments: bool, n1: u16) {
-    let effective = crate::session::Effective {
+    link_reports_paclen(rose, r, segments, (n1, n1));
+}
+
+fn carrying(segments: bool, n1: u16, paclen: u16) -> crate::session::Effective {
+    crate::session::Effective {
         modulus: urf_protocol::ax25::Modulus::Mod8,
         window: 4,
         n1,
+        paclen,
         compression: false,
         largest_packet: usize::from(n1),
         segments,
-    };
-    let up = crate::session::Received::Connected(crate::session::Established::Ax25(effective));
+    }
+}
+
+fn link_reports_paclen(
+    rose: &mut super::Rose,
+    r: &Neighbor,
+    segments: bool,
+    (n1, paclen): (u16, u16),
+) {
+    let up = crate::session::Received::Connected(crate::session::Established::Ax25(carrying(
+        segments, n1, paclen,
+    )));
     r.link.room().unwrap().expect("room").send(up);
     let now = rose.now;
     assert!(rose.step(Picked::Nothing, now));
@@ -5028,6 +5043,33 @@ fn a_call_over_a_link_with_a_smaller_n1_that_does_not_segment_is_held_to_it() {
 }
 
 #[test]
+fn a_call_of_ours_is_held_to_the_links_paclen_less_the_packet_header() {
+    let (mut rose, r) = over_vhf_not_yet_reported();
+    link_reports_paclen(&mut rose, &r, false, (256, 160));
+    let expected = AcceptedOverVhf {
+        told: connected_with_largest_packet(&r, 157),
+        paclen_in_force: paclen(157),
+    };
+    assert_eq!(accepted_over_vhf(&mut rose, &r, 1000), expected);
+    let message = counted(200);
+    writes(&mut rose, &r, message.clone());
+    let pieces = vec![
+        on(lci(1), data_of(0, true, message.slice(..157))),
+        on(lci(1), data_of(1, false, message.slice(157..))),
+    ];
+    assert_eq!(r.heard(), pieces);
+}
+
+#[test]
+fn a_data_packet_of_a_switched_call_is_passed_on_whole_whatever_the_links_paclen() {
+    let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
+    now_carries(&r, carrying(false, 256, 160));
+    let message = counted(253);
+    l.sends(&mut rose, &on(lci(7), data_of(0, false, message.clone())));
+    assert_eq!(r.heard(), vec![on(lci(1), data_of(0, false, message))]);
+}
+
+#[test]
 fn a_paclen_set_on_a_call_over_a_link_that_does_not_segment_goes_no_higher_than_one_frame() {
     let (mut rose, r) = over_vhf_not_yet_reported();
     link_reports(&mut rose, &r, false, 256);
@@ -5037,15 +5079,11 @@ fn a_paclen_set_on_a_call_over_a_link_that_does_not_segment_goes_no_higher_than_
 }
 
 fn stops_segmenting(r: &Neighbor) {
-    let unsegmented = crate::session::Effective {
-        modulus: urf_protocol::ax25::Modulus::Mod8,
-        window: 4,
-        n1: 256,
-        compression: false,
-        largest_packet: 256,
-        segments: false,
-    };
-    let figures = crate::session::Figures { link: Some(unsegmented), ..Default::default() };
+    now_carries(r, carrying(false, 256, 256));
+}
+
+fn now_carries(r: &Neighbor, link: crate::session::Effective) {
+    let figures = crate::session::Figures { link: Some(link), ..Default::default() };
     r.link.report_figures(figures);
 }
 

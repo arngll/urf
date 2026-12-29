@@ -139,6 +139,7 @@ fn test_link_params() -> LinkParams {
     LinkParams {
         mode: None,
         params: NegotiatedParams::v2_0_defaults(),
+        paclen: NonZeroU16::new(256).unwrap(),
         baud_rate: NonZeroU32::new(1200).unwrap(),
         kill_timeout: Some(Duration::from_secs(600)),
         frame_lifetime: None,
@@ -882,6 +883,7 @@ fn v20() -> session::Effective {
         modulus: Modulus::Mod8,
         window: 4,
         n1: 256,
+        paclen: 256,
         compression: false,
         largest_packet: 256,
         segments: false,
@@ -2326,6 +2328,7 @@ fn held_across_a_reset(
 ) -> (LinkThread, Vec<(Pid, Bytes)>) {
     let mut params = test_link_params();
     params.params = NegotiatedParams::from(configured);
+    params.paclen = configured.max_info_len;
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let (attachment, mut session) = session::attach();
     lt.attach(attachment, None);
@@ -2860,7 +2863,7 @@ impl Layer3 {
     fn beside_text_speaking(params: LinkParams) -> Self {
         let segments = params.segment_unnegotiated;
         let largest_packet = if segments { 32_639 } else { 256 };
-        let up = session::Effective { segments, ..v20() };
+        let up = session::Effective { segments, paclen: params.paclen.get(), ..v20() };
         let (mut lt, frame_tx, port_rx, mut text) = connected_with_session_speaking(params);
         assert_eq!(text.try_recv(), Some(up_with(up)));
         let mut owned = |owner: Owner| {
@@ -5535,6 +5538,68 @@ fn a_paclen_cuts_what_is_written_after_it_and_not_before() {
     lt.process_requests();
     let sent: Vec<_> = i_frames(&port_rx, Modulus::Mod8).into_iter().map(|(_, d)| d).collect();
     assert_eq!(sent, [&b"before"[..], b"af", b"te", b"r"].map(Bytes::from_static));
+}
+
+fn cut_at_160() -> LinkParams {
+    LinkParams { paclen: NonZeroU16::new(160).unwrap(), ..test_link_params() }
+}
+
+#[test]
+fn text_goes_in_pieces_of_the_links_paclen_when_its_writer_asked_for_none() {
+    let (mut lt, _frame_tx, port_rx, mut session) = connected_with_session_speaking(cut_at_160());
+    let up = session::Effective { paclen: 160, ..v20() };
+    assert_eq!(session.try_recv(), Some(up_with(up)));
+    let in_force = answered(&mut lt, Ask::Get(OptionName::Paclen));
+    assert_eq!(in_force, Some(Setting::Paclen(Bounded::new(160).unwrap())));
+    let text = counted_lines(300);
+    session.send(Pid::NoLayer3, text.clone()).unwrap();
+    lt.process_requests();
+    assert_eq!(
+        i_frames(&port_rx, Modulus::Mod8),
+        [(Pid::NoLayer3, text.slice(..160)), (Pid::NoLayer3, text.slice(160..))]
+    );
+}
+
+#[test]
+fn a_writer_that_asks_for_a_longer_paclen_than_the_links_has_it_up_to_n1() {
+    let (mut lt, _frame_tx, port_rx, session) = connected_with_session_speaking(cut_at_160());
+    let paclen = |n| Setting::Paclen(Bounded::new(n).unwrap());
+    assert_eq!(answered(&mut lt, Ask::Set(paclen(200))), Some(paclen(200)));
+    let text = counted_lines(300);
+    session.send(Pid::NoLayer3, text.clone()).unwrap();
+    lt.process_requests();
+    assert_eq!(
+        i_frames(&port_rx, Modulus::Mod8),
+        [(Pid::NoLayer3, text.slice(..200)), (Pid::NoLayer3, text.slice(200..))]
+    );
+    assert_eq!(answered(&mut lt, Ask::Set(paclen(1000))), Some(paclen(256)));
+}
+
+#[test]
+fn a_packet_under_another_pid_goes_whole_up_to_n1_whatever_the_links_paclen() {
+    let (mut lt, _frame_tx, port_rx, session) = connected_with_every_pid(cut_at_160());
+    let packet = counted_lines(256);
+    session.send(Pid::from(0xCC), packet.clone()).unwrap();
+    lt.process_requests();
+    assert_eq!(i_frames_of(&port_rx), [(Pid::from(0xCC), packet)]);
+}
+
+#[test]
+fn a_layer_3_packet_goes_whole_up_to_n1_whatever_the_links_paclen() {
+    let mut link = Layer3::beside_text_speaking(cut_at_160());
+    let packet = counted_lines(256);
+    link.writes(Owner::Netrom, &packet);
+    assert_eq!(link.sent(), [(Pid::NetRom, packet)]);
+}
+
+#[test]
+fn a_layer_3_packet_longer_than_the_links_paclen_goes_in_segments_of_it_where_the_link_segments() {
+    let params = LinkParams { segment_unnegotiated: true, ..cut_at_160() };
+    let mut link = Layer3::beside_text_speaking(params);
+    let packet = counted_lines(256);
+    link.writes(Owner::Rose, &packet);
+    let segments = [segment(&[0x81, 0x01], &packet[..158]), segment(&[0x00], &packet[158..])];
+    assert_eq!(link.sent(), segments);
 }
 
 #[test]

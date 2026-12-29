@@ -300,6 +300,7 @@ fn test_link_params() -> LinkParams {
     LinkParams {
         mode: None,
         params: NegotiatedParams::v2_0_defaults(),
+        paclen: NonZeroU16::new(256).unwrap(),
         baud_rate: NonZeroU32::new(1200).unwrap(),
         kill_timeout: Some(Duration::from_secs(600)),
         frame_lifetime: None,
@@ -3630,6 +3631,20 @@ fn a_link_in_a_mode_of_its_own_asks_for_no_longer_an_i_field_than_that_framing_c
 }
 
 #[test]
+fn a_link_in_fx25_keeps_its_ports_n1_and_has_the_paclen_one_block_carries_past_its_digipeaters() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let sizes = |local: &str, via: &[&str]| {
+        let via = via.iter().map(|hop| id(hop)).collect();
+        let key = LinkKey::between(VHF, "W1AW", local);
+        let _session = handle.dial(key, via, Some(FX25), &[], IfLinked::Ride).unwrap();
+        let link_params = born(&mgmt_rx).link_params;
+        (link_params.params.max_info_len(), link_params.paclen.get())
+    };
+    assert_eq!(sizes("KZ2X-1", &[]), (256, 178));
+    assert_eq!(sizes("KZ2X-2", &["K1ABC"]), (256, 171));
+}
+
+#[test]
 fn the_monitor_reads_a_links_frames_by_the_modulus_it_numbers_them_by_each_way() {
     use urf::monitor::wire::Frame as Seen;
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
@@ -4572,6 +4587,7 @@ fn a_call_that_rang_when_the_router_asked_for_a_link_to_its_caller_comes_up_when
         modulus: Modulus::Mod8,
         window: 4,
         n1: 256,
+        paclen: 256,
         compression: false,
         largest_packet: 256,
         segments: false,

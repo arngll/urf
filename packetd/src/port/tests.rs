@@ -53,6 +53,7 @@ impl Mac {
             digipeat_preempt: None,
             repeated: crate::dupe::Repeated::new(),
             default_params: NegotiatedParams::v2_0_defaults(),
+            paclen: NonZeroU16::new(256).unwrap(),
             medium: crate::config::Medium::Radio(urf::packet::link::Mode {
                 modulation: urf::packet::link::Modulation::Afsk1200,
                 framing: urf::packet::link::Framing::Hdlc,
@@ -153,6 +154,12 @@ impl Mac {
 
     pub(crate) fn with_params(mut self, params: NegotiatedParams) -> Self {
         self.default_params = params;
+        self.paclen = NonZeroU16::new(params.max_info_len()).unwrap();
+        self
+    }
+
+    pub(crate) fn with_paclen(mut self, paclen: u16) -> Self {
+        self.paclen = NonZeroU16::new(paclen).unwrap();
         self
     }
 
@@ -290,6 +297,29 @@ fn a_link_s_bit_rate_is_its_mode_s_and_not_its_port_s() {
     let default = mode(Modulation::Afsk1200, Framing::Hdlc);
     let link = mac.link(None);
     assert_eq!((link.medium, link.bit_rate), (Medium::Radio(Some(default)), 1200));
+}
+
+#[test]
+fn a_links_paclen_is_the_ports_or_what_its_framing_is_sure_to_carry_through_its_digipeaters() {
+    let paclen_in = |of_port: u16, framing, digipeaters| {
+        let (mac, _rx) = test_mac();
+        let mode = mode(Modulation::Afsk1200, framing);
+        mac.with_paclen(of_port).paclen_in(Some(mode), digipeaters).get()
+    };
+    assert_eq!(paclen_in(256, Framing::Hdlc, 8), 256);
+    assert_eq!(paclen_in(256, Framing::Il2p, 1), 256);
+    assert_eq!(paclen_in(256, Framing::Fx25, 0), 178);
+    assert_eq!(paclen_in(256, Framing::Fx25, 1), 171);
+    assert_eq!(paclen_in(160, Framing::Fx25, 0), 160);
+    assert_eq!(paclen_in(160, Framing::Fx25, 2), 160);
+    assert_eq!(paclen_in(160, Framing::Fx25, 3), 157);
+    assert_eq!(paclen_in(256, Framing::Ieee802154, 1), 101);
+}
+
+#[test]
+fn a_link_on_a_wire_has_the_ports_paclen_however_many_digipeaters_it_goes_through() {
+    let (mac, _rx) = test_mac();
+    assert_eq!(mac.with_paclen(160).paclen_in(None, 8).get(), 160);
 }
 
 #[test]

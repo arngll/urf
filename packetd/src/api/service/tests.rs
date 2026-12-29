@@ -2638,6 +2638,7 @@ fn segmenting_v20(largest_packet: usize) -> session::Established {
         modulus: Modulus::Mod8,
         window: 4,
         n1: 256,
+        paclen: 256,
         compression: false,
         largest_packet,
         segments: true,
