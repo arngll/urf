@@ -499,9 +499,6 @@ async fn handle_404(State(state): State<HttpState>) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Read as _;
-    use std::os::unix::fs::PermissionsExt as _;
-
     use super::*;
     use axum::http::Request;
     use http_body_util::BodyExt;
@@ -1071,33 +1068,16 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         add_sysop(&ts).await;
         let app = app_for(&ts);
-        for path in ["/chat/send", "/mail-admin/next", "/config/editor", "/webmail/login"] {
+        for path in ["/chat/send", "/mail-admin/next", "/webmail/login"] {
             let status = post_as_sysop(&app, path, "cross-site", "").await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
         }
     }
 
-    const SAVED: &str = "station { id \"N7LEM\"; sockets \"/run/urf\" }\n";
-
     fn station_kept_in(dir: &std::path::Path) -> testkit::messagesd::TestStation {
         let mut config = urf_config::testing::config_with_bbs();
         config.storage.config_file_path = Some(dir.join("station.kdl"));
         testkit::messagesd::spawn_station_with_config(config).0
-    }
-
-    async fn save_as_sysop(
-        app: &Router,
-        path: &str,
-        field: &str,
-        text: &str,
-    ) -> (StatusCode, String) {
-        let form =
-            form_urlencoded::Serializer::new(String::new()).append_pair(field, text).finish();
-        answer_to_sysop(app, path, "same-origin", form).await
-    }
-
-    fn allow(path: &std::path::Path, mode: u32) {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
     }
 
     #[tokio::test]
@@ -1167,81 +1147,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_saved_configuration_replaces_the_file_and_keeps_its_mode() {
-        let dir = tempfile::tempdir().unwrap();
-        let ts = station_kept_in(dir.path());
-        add_sysop(&ts).await;
-        let file = dir.path().join("station.kdl");
-        std::fs::write(&file, "station { id \"W1AW\" }\n").unwrap();
-        allow(&file, 0o640);
-        let mut before = std::fs::File::open(&file).unwrap();
-
-        let (status, page) = save_as_sysop(&app_for(&ts), "/config/editor", "content", SAVED).await;
-
-        assert_eq!(status, StatusCode::OK);
-        assert!(page.contains("Configuration saved successfully."), "{page}");
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), SAVED);
-        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o7777, 0o640);
-        let mut old = String::new();
-        before.read_to_string(&mut old).unwrap();
-        assert_eq!(old, "station { id \"W1AW\" }\n", "the old file is not written to");
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing is left beside it");
-    }
-
-    #[tokio::test]
-    async fn a_configuration_that_does_not_parse_is_not_saved_and_stays_in_the_form() {
-        let dir = tempfile::tempdir().unwrap();
-        let ts = station_kept_in(dir.path());
-        add_sysop(&ts).await;
-        let file = dir.path().join("station.kdl");
-        std::fs::write(&file, SAVED).unwrap();
-
-        let (status, page) =
-            save_as_sysop(&app_for(&ts), "/config/editor", "content", "station {").await;
-
-        assert_eq!(status, StatusCode::OK);
-        let why = "<div class=\"err\">Not saved: line 1: KDL parse error: \
-                   No closing '}' for child block</div>";
-        assert!(page.contains(why), "{page}");
-        assert!(page.contains("cols=\"100\">station {</textarea>"), "{page}");
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), SAVED);
-    }
-
-    #[tokio::test]
-    async fn a_save_that_can_make_no_file_leaves_the_old_one_as_it_was() {
-        let dir = tempfile::tempdir().unwrap();
-        let ts = station_kept_in(dir.path());
-        add_sysop(&ts).await;
-        let app = app_for(&ts);
-        let config = dir.path().join("station.kdl");
-        std::fs::write(&config, "station { id \"W1AW\" }\n").unwrap();
-        allow(dir.path(), 0o555);
-
-        let edited = save_as_sysop(&app, "/config/editor", "content", SAVED).await;
-        allow(dir.path(), 0o755);
-
-        let (status, page) = edited;
-        assert_eq!(status, StatusCode::OK);
-        let why = "<div class=\"err\">Error writing config: Permission denied (os error 13)";
-        assert!(page.contains(why), "{page}");
-        assert_eq!(std::fs::read_to_string(&config).unwrap(), "station { id \"W1AW\" }\n");
-    }
-
-    #[tokio::test]
-    async fn a_configuration_whose_file_is_gone_is_saved_in_a_new_one() {
-        let dir = tempfile::tempdir().unwrap();
-        let ts = station_kept_in(dir.path());
-        add_sysop(&ts).await;
-
-        let (status, page) = save_as_sysop(&app_for(&ts), "/config/editor", "content", SAVED).await;
-
-        assert_eq!(status, StatusCode::OK);
-        assert!(page.contains("Configuration saved successfully."), "{page}");
-        let file = dir.path().join("station.kdl");
-        assert_eq!(std::fs::read_to_string(file).unwrap(), SAVED);
-    }
-
-    #[tokio::test]
     async fn mail_administration_has_no_page_for_a_welcome_message() {
         let dir = tempfile::tempdir().unwrap();
         let ts = station_kept_in(dir.path());
@@ -1252,8 +1157,9 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert!(!index.contains("/mail-admin/welcome"), "{index}");
         assert_eq!(get_as_sysop(&app, "/mail-admin/welcome").await.0, StatusCode::NOT_FOUND);
-        let saved = save_as_sysop(&app, "/mail-admin/welcome", "welcome", "Good day").await;
-        assert_eq!(saved.0, StatusCode::NOT_FOUND);
+        let form = "welcome=Good+day";
+        let status = post_as_sysop(&app, "/mail-admin/welcome", "same-origin", form).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 

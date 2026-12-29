@@ -5,6 +5,9 @@
 //! Each function returns a [`maud::Html`] value.  The pages are maud
 //! templates, which escape what is put into them.
 
+use std::io;
+use std::path::Path;
+
 use maud::{Html, html};
 
 use crate::layout;
@@ -15,19 +18,12 @@ use urf::station;
 use urf_mail::charset::Charset;
 
 /// Module-specific CSS rules for config pages.
-const EXTRA_CSS: &str = r#"
-form label { display: inline-block; width: 220px; font-weight: bold; }
-form input[type="text"], form input[type="number"] {
-    width: 300px; padding: 2px 4px; font-family: monospace;
-}
-form textarea { width: 500px; font-family: monospace; padding: 4px; }
-form input[type="submit"] {
-    margin-top: 10px; padding: 4px 16px; font-family: monospace; cursor: pointer;
-}
-.field { margin: 4px 0; }
+const EXTRA_CSS: &str = r"
+pre { background: #fff; border: 1px solid #ccc; padding: 10px; overflow-x: auto; font-size: 13px; }
+.err { padding: 8px; margin: 8px 0; border: 1px solid #900; background: #fdd; }
 .section { margin: 16px 0; padding: 10px; background: #e8e8e8; border: 1px solid #ccc; }
 .section h3 { margin: 0 0 8px 0; color: #444; }
-"#;
+";
 
 /// Navigation bar for config pages.
 fn config_nav(node_id: &station::Id) -> Html {
@@ -38,7 +34,7 @@ fn config_nav(node_id: &station::Id) -> Html {
             a href="/" { "Home" }
             a href="/config/" { "Config Index" }
             a href="/config/chat/status" { "Chat Status" }
-            a href="/config/editor" { "Editor" }
+            a href="/config/file" { "Configuration File" }
         }
     }
 }
@@ -55,12 +51,30 @@ pub(crate) fn page_config_index(node_id: &station::Id) -> Html {
     let body = html! {
         h2 { "Configuration" }
         ul {
-            li { a href="/config/editor" { "Edit configuration (KDL)" } }
+            li { a href="/config/file" { "Configuration file" } }
             li { a href="/config/chat/status" { "Chat status" } }
         }
-        p { "Changes take effect after a restart." }
     };
     layout::page("Config", node_id, &body)
+}
+
+// -- Configuration file page --
+
+pub(crate) fn page_config_file(
+    node_id: &station::Id,
+    path: &Path,
+    text: &io::Result<String>,
+) -> Html {
+    let body = html! {
+        h2 { "Configuration File" }
+        p { "File: " code { (path.display()) } }
+        p { "To change the configuration, edit this file as root and restart the station." }
+        @match text {
+            Ok(text) => pre { (text) },
+            Err(e) => div.err { "The file cannot be read: " (e) },
+        }
+    };
+    config_page("Configuration File", node_id, &body)
 }
 
 // -- Chat status page --

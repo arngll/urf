@@ -2,7 +2,7 @@
 
 `webd` is the station's HTTP server.  It serves the pages that show the
 station's status, the pages with which a sysop administers the mail and
-edits the configuration, webmail for the station's users, a page of
+reads the configuration, webmail for the station's users, a page of
 metrics for a Prometheus scraper, and the sysop's terminal
 ([http-terminal](http-terminal.md)).  It is a service that stationd
 starts ([supervision](../../stationd/design/supervision.md)), if the
@@ -28,9 +28,9 @@ stationd gives `webd` what it gives every service, and two things more.
 
 The first is the path of the station's configuration, in `URF_CONFIG`.
 Other services are given their own block of the configuration on standard
-input and need nothing else.  The web pages show the whole of it, and
-one of them edits the file, so `webd` reads the file itself, with the
-parser that every program uses.  Its block on standard input is empty.
+input and need nothing else.  The web pages show the whole of it, so
+`webd` reads the file itself, with the parser that every program uses.
+Its block on standard input is empty.
 
 The second is the socket on which stationd passes it connections.
 
@@ -284,31 +284,28 @@ or its connection ends before the answer, that change may still be made
 the fields whose change went unanswered and the fields that were changed
 before it, so that the sysop knows what to check.
 
-## Editing the configuration
+## The page of the configuration
 
-The sysop edits one file on the web, the station's configuration.  A station
-whose configuration was cut short does not start, so a save must never leave
-half a file behind.  `webd` writes the new text to another file in the same
-directory, syncs it to the disk and renames it over the old one
-(`webd::file::replace`).  If the disk is full, or `webd` is killed before the
-rename, the old file is still there, whole.  The new file has the mode of the
-one it replaces.  Because the file is replaced and not written to, the
-station's user needs permission to write to the directory, and a file that
-another user owned belongs to the station's user after a save.
+The sysop can read the station's configuration on the web, at
+`/config/file`.  The page has the path of the file and its text, which
+`webd` reads from the disk each time the page is asked for.  The station
+reads the file when it starts, so a change made since then is on the page
+before it is in effect.  If the file cannot be read, the page says why.
 
-Before it saves the configuration, `webd` reads the text with the parser that
-every program uses.  Text that the parser refuses is not saved.  The page then
-shows the parser's message, and the text is still in the form to be corrected.
-The parser does not find every mistake: a file that the configuration names,
-such as a certificate, may still be missing when the station starts.
+`webd` never writes the file, and answers a `POST` to the page with 405.
+On an installed station root owns the directory of the configuration, and
+the station's user can only read it
+([install-layout](../../stationd/design/install-layout.md)).  The operator
+changes the configuration by editing the file as root and restarting the
+station, and the page says so.
 
 ## Requests that another site sends
 
 A browser that has logged in to the sysop's pages sends the credentials
 with every later request to the station, whichever page caused the
 request.  A form on another site could therefore be addressed to the
-station, and a sysop who was led to send it would change a user, the
-configuration or a message without knowing it.  Webmail's cookie is
+station, and a sysop who was led to send it would change a user or a
+message without knowing it.  Webmail's cookie is
 marked `SameSite=Strict`, so a browser that knows the attribute does not
 send it from another site.  That does not protect the login form, which
 needs no cookie: another site could log a browser in as a user of its

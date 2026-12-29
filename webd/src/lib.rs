@@ -8,8 +8,6 @@
 pub(crate) mod aprs_pages;
 pub(crate) mod auth;
 pub mod connections;
-pub(crate) mod editor;
-pub(crate) mod file;
 pub(crate) mod layout;
 pub(crate) mod logviewer;
 pub(crate) mod mail_admin;

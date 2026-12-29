@@ -19,7 +19,8 @@ says they are.  The addresses from `192.0.2.1` to `192.0.2.5` in
 address or by a DNS name, which `axinetd` looks up.
 
 The station runs without writing in `/etc/urf`, which can therefore belong
-to root.  The configuration editor of the web interface then cannot save.
+to root.  The web interface shows `station.kdl` to the sysop, and the
+operator changes it by editing the file as root and restarting the station.
 What stationd and its services write is in the two directories that
 `station.kdl` names.  The databases, the SSH host key and the log of the
 sessions, `ubbnode.log`, are in `/var/lib/stationd`, and the sockets are in
