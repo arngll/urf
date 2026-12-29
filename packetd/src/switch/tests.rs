@@ -2060,11 +2060,26 @@ fn on_an_il2p_port_arngll_goes_in_hdlc_and_ax25_in_il2p() {
     arngll_through_us(&handle);
     arngll_for_us_heard_in(&handle, Some(hdlc));
     let raw = protocol::arngll::FrameInfo::data(ham("N7LEM"), ham("NJ7P"), None).to_vec(b"hello");
-    handle.transmit_on_port(VHF, raw.into(), None);
+    handle.transmit_arngll(VHF, raw.into(), None, urf::arngll::link::Framing::Hdlc);
     let ui = Frame::ui(id("N7LEM"), id("NJ7P"), &[], urf_protocol::ax25::Pid::NoLayer3, b"hello");
     handle.transmit_on_port(VHF, ui.encode(), None);
     let modes: Vec<_> = port_rx.try_iter().map(|leaving| leaving.mode).collect();
     assert_eq!(modes, [Some(hdlc), Some(hdlc), Some(hdlc), Some(il2p)]);
+}
+
+#[test]
+fn an_arngll_frame_goes_in_the_modulation_its_sender_names_or_else_in_the_default_one() {
+    let fx25 = mode(Modulation::Afsk1200, Framing::Fx25);
+    let (handle, _mgmt_rx, port_rx) = handle_in(crate::config::Medium::Radio(fx25), &[]);
+    let raw = protocol::arngll::FrameInfo::data(ham("N7LEM"), ham("NJ7P"), None).to_vec(b"hello");
+    let raw = Bytes::from(raw);
+    let hdlc = urf::arngll::link::Framing::Hdlc;
+    handle.transmit_arngll(VHF, raw.clone(), Some(Modulation::G3ruh9600), hdlc);
+    handle.transmit_arngll(VHF, raw, None, hdlc);
+    let modes: Vec<_> = port_rx.try_iter().map(|leaving| leaving.mode).collect();
+    let named = mode(Modulation::G3ruh9600, Framing::Hdlc);
+    let default = mode(Modulation::Afsk1200, Framing::Hdlc);
+    assert_eq!(modes, [Some(named), Some(default)]);
 }
 
 #[test]
@@ -2289,12 +2304,21 @@ fn handle_secured_by(
     local: &str,
 ) -> (Handle, crossbeam_channel::Receiver<Command>, crossbeam_channel::Receiver<crate::port::Leaving>)
 {
+    handle_secured_on(crate::config::PortConfig::for_tests("vhf"), security, local)
+}
+
+fn handle_secured_on(
+    port: crate::config::PortConfig,
+    security: crate::config::ArngllSecurity,
+    local: &str,
+) -> (Handle, crossbeam_channel::Receiver<Command>, crossbeam_channel::Receiver<crate::port::Leaving>)
+{
     let config = crate::config::PortConfig {
         arngll: crate::config::PortArngll {
             security: Some(security),
             ..crate::config::PortArngll::default()
         },
-        ..crate::config::PortConfig::for_tests("vhf")
+        ..port
     };
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mac =
@@ -2568,6 +2592,30 @@ fn a_secured_relay_that_a_frame_is_for_opens_it_and_asks_its_source_directly() {
     let ack = Ack { acs: acknowledgment(&sent_on(&second)), from: ham("NJ7P") };
     assert_eq!(sends(&second).to_vec(), ack.frame().to_vec(&[]));
     assert_eq!(heard.try_arngll().expect("heard").payload, Bytes::from_static(b"second"));
+}
+
+#[test]
+fn on_an_fx25_port_a_station_is_asked_for_a_beacon_in_hdlc() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = protocol::arngll::security::Key::new(*b"n7lem-nj7p key!!");
+    let security = crate::config::ArngllSecurity::keyless(dir.path().join("nj7p.counter"));
+    let fx25 = mode(Modulation::G3ruh9600, Framing::Fx25);
+    let port = crate::config::PortConfig {
+        medium: crate::config::Medium::Radio(fx25),
+        ..crate::config::PortConfig::for_tests("vhf")
+    };
+    let (nj7p, _nj7p_mgmt, nj7p_sends) =
+        handle_secured_on(port, security.sharing("N7LEM", key), "NJ7P");
+    let (n7lem, _n7lem_mgmt, _n7lem_sends) =
+        secured_handle(&dir.path().join("n7lem.counter"), "N7LEM", "NJ7P");
+    let to_nj7p = protocol::arngll::FrameInfo::data(ham("NJ7P"), ham("N7LEM"), None);
+    let first = n7lem.mac(VHF).unwrap().arngll_frame(&to_nj7p, b"first").unwrap();
+
+    nj7p.route_frame(VHF, &first);
+    let asked = nj7p_sends.try_recv().expect("a beacon request");
+    let (request, _) = protocol::arngll::FrameInfo::parse(&asked).unwrap();
+    assert_eq!(request.frame_type(), protocol::arngll::FrameType::MacCommand);
+    assert_eq!(asked.mode, Some(mode(Modulation::G3ruh9600, Framing::Hdlc)));
 }
 
 #[test]

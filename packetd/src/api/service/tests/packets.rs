@@ -439,7 +439,11 @@ async fn an_arngll_message_to_a_station_is_sent_until_acknowledged_or_given_up()
     let client = station.registered().await;
     let hdlc = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Hdlc };
     station.switch.modem_lists(VHF, vec![hdlc]);
-    let at_9600 = arngll::wire::Send { mode: Some(hdlc), ..message(to_station("N7LEM")) };
+    let named = arngll::link::Mode {
+        modulation: Modulation::G3ruh9600,
+        framing: arngll::link::Framing::Hdlc,
+    };
+    let at_9600 = arngll::wire::Send { mode: Some(named), ..message(to_station("N7LEM")) };
     let asked = station.sends_arngll(&client, at_9600);
     let acknowledged = async {
         let (_, fire) = acks.recv().await.unwrap();
@@ -598,6 +602,23 @@ async fn a_relay_sends_a_frame_again_until_its_destination_acknowledges_it_and_r
 }
 
 #[tokio::test]
+async fn on_an_fx25_port_a_relay_sends_a_frame_on_and_passes_its_ack_back_in_hdlc() {
+    let fx25 = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Fx25 };
+    let hdlc = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Hdlc };
+    let medium = crate::config::Medium::Radio(fx25);
+    let mut station = station_over(None, false, |vhf| vhf.with_medium(medium));
+    let mut acks = relays(&mut station);
+    station.switch.route_frame(VHF, &relayed_by("NJ7P", Direction::Inbound, true).to_vec(b"hello"));
+    let (_, _fire) = acks.recv().await.unwrap();
+    let onward = station.on_the_air().await;
+    hears_an_ack_of(&station, &onward);
+    let ack = station.on_the_air().await;
+    let (info, _) = FrameInfo::parse(&ack).unwrap();
+    assert_eq!(info.frame_type(), FrameType::Ack);
+    assert_eq!([onward.mode, ack.mode], [Some(hdlc), Some(hdlc)]);
+}
+
+#[tokio::test]
 async fn a_relay_drops_a_frame_its_destination_never_acknowledges() {
     let mut station = station();
     let mut acks = relays(&mut station);
@@ -749,6 +770,32 @@ async fn an_arngll_message_to_all_stations_is_sent_once_and_asks_nothing() {
     let refused = station.sends_arngll(&other, long).await.unwrap_err();
     let why = "arngll.payload: 257 bytes is more than the 256 of a frame on vhf";
     assert_eq!(too_long(&refused), (ErrorReason::TooLong, Some(256), why));
+}
+
+async fn refused_in(framing: Framing) -> String {
+    let station = station();
+    let client = station.registered().await;
+    let mode = Mode { modulation: Modulation::Afsk1200, framing };
+    station.switch.modem_lists(VHF, vec![mode]);
+    let to_all = message(arngll::wire::Destination::AllStations);
+    let named = v1::arngll::Send { mode: Some(mode.into()), ..to_all.into() };
+    let packet = v1::send_pkt_request::Packet::Arngll(named);
+    let refused = station.sends_pkt(&client, packet).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::Malformed);
+    assert!(station.vhf.is_empty());
+    refused.message().to_owned()
+}
+
+#[tokio::test]
+async fn an_arngll_packet_that_names_fx25_is_refused_and_nothing_goes_out() {
+    let why = "arngll.mode.framing: an ARNGLL frame cannot be sent in FX25";
+    assert_eq!(refused_in(Framing::Fx25).await, why);
+}
+
+#[tokio::test]
+async fn an_arngll_packet_that_names_il2p_is_refused_and_nothing_goes_out() {
+    let why = "arngll.mode.framing: an ARNGLL frame cannot be sent in IL2P";
+    assert_eq!(refused_in(Framing::Il2p).await, why);
 }
 
 #[tokio::test]

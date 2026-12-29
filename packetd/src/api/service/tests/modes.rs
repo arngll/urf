@@ -164,28 +164,42 @@ async fn what_a_port_comes_to_offer_may_be_named_by_a_call_and_by_a_packet() {
     assert_eq!(station.on_the_air().await.mode, Some(IL2P));
 }
 
-fn to_all_in(mode: Option<Mode>) -> urf::arngll::wire::Send {
+fn to_all_in(mode: Option<urf::arngll::link::Mode>) -> urf::arngll::wire::Send {
     let to_all = urf::arngll::wire::Destination::AllStations;
     urf::arngll::wire::Send { mode, ..packets::message(to_all) }
 }
 
 #[tokio::test]
-async fn an_arngll_packet_goes_in_hdlc_with_the_modulation_of_the_mode_it_names() {
+async fn an_arngll_packet_goes_in_the_mode_it_names() {
     let station = station();
     let client = station.registered().await;
     let hdlc = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Hdlc };
-    let fx25 = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Fx25 };
-    let ieee802154 = Mode { modulation: Modulation::Oqpsk, framing: Framing::Ieee802154 };
-    let oqpsk = Mode { modulation: Modulation::Oqpsk, framing: Framing::Hdlc };
-    station.switch.modem_lists(VHF, vec![hdlc, fx25, IL2P, ieee802154]);
-    for (named, sent) in [(hdlc, hdlc), (fx25, hdlc), (IL2P, hdlc), (ieee802154, oqpsk)] {
-        station.sends_arngll(&client, to_all_in(Some(named))).await.unwrap();
-        assert_eq!(station.on_the_air().await.mode, Some(sent), "{named}");
-    }
+    station.switch.modem_lists(VHF, vec![hdlc]);
+    let named = urf::arngll::link::Mode {
+        modulation: Modulation::G3ruh9600,
+        framing: urf::arngll::link::Framing::Hdlc,
+    };
+    station.sends_arngll(&client, to_all_in(Some(named))).await.unwrap();
+    assert_eq!(station.on_the_air().await.mode, Some(hdlc));
 }
 
 #[tokio::test]
-async fn an_arngll_packet_goes_in_plain_hdlc_on_a_port_whose_modem_lists_only_il2p() {
+async fn an_arngll_packet_that_names_a_mode_the_port_does_not_offer_is_refused() {
+    let station = station();
+    let client = station.registered().await;
+    station.switch.modem_lists(VHF, vec![IL2P]);
+    let named = urf::arngll::link::Mode {
+        modulation: Modulation::G3ruh9600,
+        framing: urf::arngll::link::Framing::Hdlc,
+    };
+    let refused = station.sends_arngll(&client, to_all_in(Some(named))).await.unwrap_err();
+    let why = "arngll.mode: the port does not offer it";
+    assert_eq!((reason(&refused), refused.message()), (ErrorReason::ModeNotOffered, why));
+    assert!(station.vhf.is_empty());
+}
+
+#[tokio::test]
+async fn an_arngll_packet_that_names_no_mode_goes_in_the_default_modulation_and_hdlc() {
     let il2p = crate::config::Medium::Radio(IL2P);
     let station = station_over(None, false, |vhf| vhf.with_medium(il2p));
     let client = station.registered().await;

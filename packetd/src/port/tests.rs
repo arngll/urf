@@ -389,47 +389,6 @@ fn a_wire_offers_no_mode_whatever_its_modem_lists() {
     assert_eq!((mac.described().offers, mac.described().bit_rate), (Offers::Wire, 64000));
 }
 
-fn arngll_mode_on(default: Mode, given: Option<Mode>) -> Option<Mode> {
-    let (mac, _rx) = test_mac();
-    mac.with_medium(crate::config::Medium::Radio(default)).arngll_mode(given)
-}
-
-#[test]
-fn an_arngll_frame_given_no_mode_goes_in_the_modulation_of_the_default_mode_and_in_hdlc() {
-    let hdlc = mode(Modulation::G3ruh9600, Framing::Hdlc);
-    for framing in [Framing::Hdlc, Framing::Fx25, Framing::Il2p, Framing::Il2pc] {
-        assert_eq!(arngll_mode_on(mode(Modulation::G3ruh9600, framing), None), Some(hdlc));
-    }
-}
-
-#[test]
-fn an_arngll_frame_goes_in_hdlc_where_the_default_mode_is_802_15_4() {
-    let ieee802154 = mode(Modulation::Oqpsk, Framing::Ieee802154);
-    let hdlc = mode(Modulation::Oqpsk, Framing::Hdlc);
-    assert_eq!(arngll_mode_on(ieee802154, None), Some(hdlc));
-}
-
-#[test]
-fn an_arngll_frame_given_a_mode_goes_in_its_modulation_and_in_hdlc() {
-    let default = mode(Modulation::Afsk1200, Framing::Fx25);
-    let hdlc = mode(Modulation::G3ruh9600, Framing::Hdlc);
-    let il2p = mode(Modulation::G3ruh9600, Framing::Il2p);
-    let ieee802154 = mode(Modulation::Oqpsk, Framing::Ieee802154);
-    assert_eq!(arngll_mode_on(default, Some(hdlc)), Some(hdlc));
-    assert_eq!(arngll_mode_on(default, Some(il2p)), Some(hdlc));
-    let oqpsk = mode(Modulation::Oqpsk, Framing::Hdlc);
-    assert_eq!(arngll_mode_on(default, Some(ieee802154)), Some(oqpsk));
-}
-
-#[test]
-fn an_arngll_frame_has_no_mode_on_a_wire() {
-    let (mac, _rx) = test_mac();
-    let rate = NonZeroU32::new(64000).unwrap();
-    let mac = mac.with_medium(crate::config::Medium::Wire { rate });
-    assert_eq!(mac.arngll_mode(None), None);
-    assert_eq!(mac.arngll_mode(Some(mode(Modulation::Afsk1200, Framing::Il2p))), None);
-}
-
 fn sizes_described(framing: Framing, max_frame_size: u16, paclen: u16) -> (u32, u16) {
     let ax25 = crate::config::Ax25Params {
         link: protocol::ax25::state::Configured {

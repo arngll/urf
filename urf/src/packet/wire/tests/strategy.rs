@@ -114,6 +114,11 @@ fn mode() -> impl Strategy<Value = Mode> {
         .prop_map(|(modulation, framing)| Mode { modulation, framing })
 }
 
+fn arngll_mode() -> impl Strategy<Value = arngll::link::Mode> {
+    (one_of::<Modulation>(), one_of::<arngll::link::Framing>())
+        .prop_map(|(modulation, framing)| arngll::link::Mode { modulation, framing })
+}
+
 fn link() -> impl Strategy<Value = Link> {
     let medium = prop_oneof![prop::option::of(mode()).prop_map(Medium::Radio), Just(Medium::Wire)];
     (port_name(), medium, any::<u32>(), any::<u32>()).prop_map(
@@ -1095,7 +1100,7 @@ pub(super) fn any_arngll_send() -> impl Strategy<Value = arngll::wire::Send> {
         prop::option::of(ham_address()),
         any::<Option<bool>>(),
         data(),
-        (prop::option::of(mode()), prop::option::of(arngll_protocol())),
+        (prop::option::of(arngll_mode()), prop::option::of(arngll_protocol())),
     )
         .prop_map(
             |(port, source, destination, relay, acknowledge, payload, (mode, protocol))| {

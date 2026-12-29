@@ -1259,13 +1259,8 @@ fn an_arngll_name_lists_a_protocol_once() {
     );
 }
 
-#[test]
-fn protocol_zero_is_no_protocol() {
-    assert_eq!(
-        refused::<arngll::wire::Name, _>(arngll_name(vec![0])),
-        named("protocols[0]", "0 is not 1 to 2097151")
-    );
-    let send = v1::arngll::Send {
+fn wire_arngll_send() -> v1::arngll::Send {
+    v1::arngll::Send {
         port: "uhf".to_owned(),
         source: Some(v1::arngll::Address { address: "KZ2X".to_owned() }),
         destination: Some(v1::arngll::Destination {
@@ -1275,9 +1270,58 @@ fn protocol_zero_is_no_protocol() {
         acknowledge: None,
         payload: Bytes::new(),
         mode: None,
-        protocol: Some(0),
-    };
+        protocol: None,
+    }
+}
+
+#[test]
+fn protocol_zero_is_no_protocol() {
+    assert_eq!(
+        refused::<arngll::wire::Name, _>(arngll_name(vec![0])),
+        named("protocols[0]", "0 is not 1 to 2097151")
+    );
+    let send = v1::arngll::Send { protocol: Some(0), ..wire_arngll_send() };
     assert_eq!(refused::<arngll::wire::Send, _>(send), named("protocol", "0 is not 1 to 2097151"));
+}
+
+fn arngll_send_in(framing: v1::Framing) -> v1::arngll::Send {
+    let mode =
+        v1::LinkMode { modulation: v1::Modulation::G3ruh9600.into(), framing: framing.into() };
+    v1::arngll::Send { mode: Some(mode), ..wire_arngll_send() }
+}
+
+#[test]
+fn an_arngll_packet_may_name_hdlc_with_a_modulation() {
+    let send = arngll_send_in(v1::Framing::Hdlc);
+    let parsed = arngll::wire::Send::try_from(send.clone()).unwrap();
+    let hdlc = arngll::link::Mode {
+        modulation: Modulation::G3ruh9600,
+        framing: arngll::link::Framing::Hdlc,
+    };
+    assert_eq!(parsed.mode, Some(hdlc));
+    assert_eq!(v1::arngll::Send::from(parsed), send);
+}
+
+#[test]
+fn an_arngll_packet_that_names_another_framing_or_a_mode_without_one_is_refused() {
+    let refused_in = |framing| refused::<arngll::wire::Send, _>(arngll_send_in(framing));
+    let because = |why| named("mode.framing", why);
+    let fx25 = because("an ARNGLL frame cannot be sent in FX25");
+    let il2p = because("an ARNGLL frame cannot be sent in IL2P");
+    let il2pc = because("an ARNGLL frame cannot be sent in IL2PC");
+    let ieee802154 = because("an ARNGLL frame cannot be sent in IEEE802154");
+    assert_eq!(refused_in(v1::Framing::Fx25), fx25);
+    assert_eq!(refused_in(v1::Framing::Il2p), il2p);
+    assert_eq!(refused_in(v1::Framing::Il2pc), il2pc);
+    assert_eq!(refused_in(v1::Framing::Ieee802154), ieee802154);
+    assert_eq!(refused_in(v1::Framing::Unspecified), because("is absent"));
+}
+
+#[test]
+fn an_arngll_mode_is_the_link_mode_of_its_modulation_and_hdlc() {
+    let arngll =
+        arngll::link::Mode { modulation: Modulation::Qpsk, framing: arngll::link::Framing::Hdlc };
+    assert_eq!(Mode::from(arngll), Mode { modulation: Modulation::Qpsk, framing: Framing::Hdlc });
 }
 
 #[test]
