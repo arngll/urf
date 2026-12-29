@@ -489,6 +489,11 @@ fn a_broadcast_is_framed_at_the_smaller_of_the_ports_room_and_netroms() {
     assert_eq!(router.broadcast_paclen(gone), 236, "a port that has gone leaves NET/ROM's own");
 }
 
+fn broadcasts(router: &mut Router) {
+    router.announced_on.clear();
+    router.announce();
+}
+
 /// NODES names the node by the callsign it is sent from, and a
 /// neighbor that hears it will place circuits there: so while nothing
 /// answers at the node's NET/ROM callsign, the node says nothing.
@@ -496,7 +501,7 @@ fn a_broadcast_is_framed_at_the_smaller_of_the_ports_room_and_netroms() {
 fn a_node_nothing_answers_at_sends_no_nodes() {
     let call = |s: &str| s.parse::<station::Id>().expect("a station");
     let (mut router, _small, _large, frames) = test_router();
-    router.broadcast();
+    broadcasts(&mut router);
     assert_eq!(frames.try_iter().count(), 0, "nothing listens at NJ7P-1");
 
     let bound = router.switch.listeners().bind(
@@ -505,11 +510,11 @@ fn a_node_nothing_answers_at_sends_no_nodes() {
         crate::listener::Ports::Every,
         crate::listener::Takes::Rest,
     );
-    router.broadcast();
+    broadcasts(&mut router);
     assert_eq!(frames.try_iter().count(), 0, "it is bound, and nothing listens");
 
     let _calls = router.switch.listeners().listen(bound).expect("nobody listens on it yet");
-    router.broadcast();
+    broadcasts(&mut router);
     assert!(frames.try_iter().count() > 0, "the node answers now, so it says so");
 }
 
@@ -522,7 +527,7 @@ fn a_nodes_broadcast_is_from_the_nodes_address_whatever_the_ports_is() {
         crate::listener::Address::Station(id("NJ7P-9")),
         crate::listener::Ports::Every,
     );
-    router.broadcast();
+    broadcasts(&mut router);
     let sent = frames.try_recv().expect("a NODES broadcast");
     let sent = urf::ax25::codec::Frame::parse(&sent).expect("a frame");
     assert_eq!((*sent.src_id(), *sent.dst_id()), (id("NJ7P-9"), id("NODES")));
@@ -539,7 +544,7 @@ fn a_nodes_broadcast_is_split_to_fit_the_port_it_goes_out_on() {
         crate::listener::Address::Station(id("NJ7P-1")),
         crate::listener::Ports::Every,
     );
-    router.broadcast();
+    broadcasts(&mut router);
     let sent: std::vec::Vec<urf::ax25::codec::Frame> = frames
         .try_iter()
         .map(|bytes| urf::ax25::codec::Frame::parse(&bytes).expect("a frame"))
@@ -569,7 +574,7 @@ fn a_port_that_broadcasts_its_own_names_no_neighbor_in_its_nodes() {
         crate::listener::Address::Station(id("NJ7P-1")),
         crate::listener::Ports::Every,
     );
-    router.broadcast();
+    broadcasts(&mut router);
     let sent: Vec<Nodes> = frames
         .try_iter()
         .map(|bytes| urf::ax25::codec::Frame::parse(&bytes).expect("a frame"))
@@ -1392,6 +1397,10 @@ struct Announcing {
 
 impl Announcing {
     fn over(over: OverPorts) -> Self {
+        Self::with_vhf_every(over, None)
+    }
+
+    fn with_vhf_every(over: OverPorts, broadcast_interval: Option<Duration>) -> Self {
         let (vhf, vhf_mac) = Modem::down("vhf");
         let (uhf, uhf_mac) = Modem::down("uhf");
         let macs = BTreeMap::from([(port::num(1), vhf_mac), (port::num(2), uhf_mac)]);
@@ -1404,7 +1413,10 @@ impl Announcing {
             addresses: BTreeSet::from([id("KZ2X-7")]),
             config: test_config(),
             routes: vec![],
-            ports: [1, 2].map(|n| (port::num(n), PortNetrom::default())).into(),
+            ports: BTreeMap::from([
+                (port::num(1), PortNetrom { broadcast_interval, ..PortNetrom::default() }),
+                (port::num(2), PortNetrom::default()),
+            ]),
             tap: crossbeam_channel::never(),
         };
         let start = Instant::now();
@@ -1417,6 +1429,18 @@ impl Announcing {
         let node = Self::over(over);
         let calls = listening_at(&node.router, "KZ2X-10");
         (node, calls)
+    }
+
+    fn answered_with_vhf_every(seconds: u64) -> (Self, crate::listener::Arrivals) {
+        let every = Some(Duration::from_secs(seconds));
+        let node = Self::with_vhf_every(switch::Handle::new, every);
+        let calls = listening_at(&node.router, "KZ2X-10");
+        (node, calls)
+    }
+
+    fn hears_w1aa_on_uhf(&mut self) {
+        let via = Via { id: id("K7ABC"), port: port::num(2) };
+        hears_nodes(&mut self.router, via, &[("W1AA", "HQ", 200)]);
     }
 
     fn sent_at(&mut self, seconds: u64) -> [Vec<Nodes>; 2] {
@@ -1473,6 +1497,94 @@ fn nodes_goes_out_every_interval_on_the_ports_whose_modems_are_there() {
     assert_eq!(node.sent_at(300), [nodes_of_kz2x(), vec![]]);
     assert_eq!(node.sent_at(599), [vec![], vec![]]);
     assert_eq!(node.sent_at(600), [nodes_of_kz2x(), vec![]]);
+}
+
+#[test]
+fn nodes_goes_out_at_a_ports_own_interval_and_at_the_nodes_on_a_port_without_one() {
+    let (mut node, _calls) = Announcing::answered_with_vhf_every(100);
+    node.vhf.up.send(true).unwrap();
+    node.uhf.up.send(true).unwrap();
+    assert_eq!(node.sent_at(0), [nodes_of_kz2x(), nodes_of_kz2x()]);
+    assert_eq!(node.sent_at(99), [vec![], vec![]]);
+    assert_eq!(node.sent_at(100), [nodes_of_kz2x(), vec![]]);
+    assert_eq!(node.sent_at(199), [vec![], vec![]]);
+    assert_eq!(node.sent_at(200), [nodes_of_kz2x(), vec![]]);
+    assert_eq!(node.sent_at(300), [nodes_of_kz2x(), nodes_of_kz2x()]);
+    assert_eq!(node.sent_at(400), [nodes_of_kz2x(), vec![]]);
+}
+
+#[test]
+fn nodes_first_goes_out_at_once_on_a_port_with_its_own_interval_when_its_modem_is_there() {
+    let (mut node, _calls) = Announcing::answered_with_vhf_every(100);
+    assert_eq!(node.sent_at(59), [vec![], vec![]]);
+    node.vhf.up.send(true).unwrap();
+    assert_eq!(node.sent_at(60), [nodes_of_kz2x(), vec![]]);
+    assert_eq!(node.sent_at(61), [vec![], vec![]]);
+    assert_eq!(node.sent_at(100), [nodes_of_kz2x(), vec![]]);
+}
+
+#[test]
+fn nodes_goes_out_once_on_a_port_whose_modem_comes_as_its_interval_ends() {
+    let (mut node, _calls) = Announcing::answered_with_vhf_every(100);
+    node.vhf.up.send(true).unwrap();
+    node.uhf.up.send(true).unwrap();
+    assert_eq!(node.sent_at(300), [nodes_of_kz2x(), nodes_of_kz2x()]);
+}
+
+#[test]
+fn nodes_goes_out_on_every_port_at_once_when_the_node_is_to_be_announced_again() {
+    let (mut node, _calls) = Announcing::answered_with_vhf_every(100);
+    node.vhf.up.send(true).unwrap();
+    node.uhf.up.send(true).unwrap();
+    assert_eq!(node.sent_at(0), [nodes_of_kz2x(), nodes_of_kz2x()]);
+    let asked = node.start + Duration::from_secs(10);
+    assert!(node.router.step(Picked::Command(Command::Announce), asked));
+    assert_eq!(node.sent_at(11), [nodes_of_kz2x(), nodes_of_kz2x()]);
+    assert_eq!(node.sent_at(12), [vec![], vec![]]);
+}
+
+#[test]
+fn routes_age_at_the_nodes_interval_and_not_at_a_ports_own() {
+    let (mut node, _calls) = Announcing::answered_with_vhf_every(50);
+    node.vhf.up.send(true).unwrap();
+    node.hears_w1aa_on_uhf();
+    let mut left_at = |seconds| {
+        node.sent_at(seconds);
+        let route = node.router.table.find("W1AA")?.routes().first()?;
+        match route.obsolescence {
+            Obsolescence::Count(left) => Some(left.get()),
+            Obsolescence::Locked => None,
+        }
+    };
+    let expected = [
+        (50, Some(6)),
+        (100, Some(6)),
+        (299, Some(6)),
+        (300, Some(5)),
+        (350, Some(5)),
+        (600, Some(4)),
+        (900, Some(3)),
+        (1200, Some(2)),
+        (1500, Some(1)),
+        (1799, Some(1)),
+        (1800, None),
+    ];
+    for (seconds, left) in expected {
+        assert_eq!(left_at(seconds), left, "{seconds} s");
+    }
+}
+
+#[test]
+fn a_route_dropped_as_a_broadcast_falls_due_is_not_in_the_broadcast() {
+    let (mut node, _calls) = Announcing::answered_with_vhf_every(1800);
+    node.vhf.up.send(true).unwrap();
+    node.hears_w1aa_on_uhf();
+    let [on_vhf, _] = node.sent_at(0);
+    assert_ne!(on_vhf, nodes_of_kz2x(), "W1AA is in it");
+    for seconds in [300, 600, 900, 1200, 1500] {
+        assert_eq!(node.sent_at(seconds)[0], vec![]);
+    }
+    assert_eq!(node.sent_at(1800)[0], nodes_of_kz2x());
 }
 
 #[test]
@@ -2601,7 +2713,7 @@ fn the_figures_a_session_ends_with_count_the_frames_that_ended_its_circuit() {
 }
 
 #[test]
-fn a_neighbor_no_route_goes_through_is_forgotten_at_the_next_broadcast_unless_it_has_a_link() {
+fn a_neighbor_no_route_goes_through_is_forgotten_as_the_table_ages_unless_it_has_a_link() {
     let (mut router, small, large, _frames) = test_router();
     let (linked, unused) =
         (Via { id: id("VK2EEE"), port: large }, Via { id: id("VK2FFF"), port: large });
@@ -2613,7 +2725,6 @@ fn a_neighbor_no_route_goes_through_is_forgotten_at_the_next_broadcast_unless_it
     let (_attachment, session) = session::attach();
     router.links.adopt(link_to(linked), session);
     let start = router.now;
-    router.timers.set(Timer::Broadcast, start + Duration::from_secs(300));
     let configured =
         ["VK2AAA", "VK2BBB", "VK2CCC", "VK2DDD"].map(|call| Via { id: id(call), port: small });
     let with = |learned: &[Via<port::Num>]| -> BTreeSet<Via<port::Num>> {
@@ -4005,7 +4116,7 @@ fn a_nodes_broadcast_is_cut_at_the_ports_paclen() {
     let nodes = ["W1AA", "W1AB", "W1AC", "W1AD", "W1AE", "W1AF", "W1AG", "W1AH"];
     let nodes = nodes.map(|node| (node, "HQ", 200));
     hears_nodes(&mut router, Via { id: id("K7ABC"), port: large }, &nodes);
-    router.broadcast();
+    broadcasts(&mut router);
     let sent = frames.try_iter().map(|bytes| urf::ax25::codec::Frame::parse(&bytes).unwrap());
     assert_eq!(sent.map(|frame| frame.info().len()).max(), Some(7 + 7 * 21));
 }

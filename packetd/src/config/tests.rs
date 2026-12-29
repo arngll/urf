@@ -697,7 +697,12 @@ fn assert_full_netrom(netrom: &NetromConfig) {
 fn assert_full_port_policies(vhf: &PortConfig, uhf: &PortConfig) {
     assert_eq!(
         vhf.netrom,
-        Some(PortNetrom { quality: Quality::new(192), normalize: true, broadcast: Broadcast::Own })
+        Some(PortNetrom {
+            quality: Quality::new(192),
+            normalize: true,
+            broadcast: Broadcast::Own,
+            broadcast_interval: None,
+        })
     );
     assert_eq!(uhf.netrom, Some(PortNetrom::default()));
     assert_eq!(
@@ -1291,6 +1296,19 @@ fn the_summary_says_a_paclen_that_differs_from_the_max_frame_size_and_what_it_le
              is longer than 200",
         ]
     );
+}
+
+#[test]
+fn the_summary_says_a_ports_broadcast_interval_where_it_differs_from_the_nodes() {
+    let summary = |port: &str| {
+        let written = FULL_CONFIG.replace("        broadcast \"own\"\n", port);
+        let summary = Config::parse(&written).unwrap().summary();
+        summary.into_iter().filter(|line| line.starts_with("netrom")).collect::<Vec<_>>()
+    };
+    let own = "netrom on port 1 vhf: NODES goes out every 5m, and not at the node's interval of 1h";
+    assert_eq!(summary("        broadcast-interval \"5m\"\n"), ["netrom", own]);
+    assert_eq!(summary("        broadcast-interval \"1h\"\n"), ["netrom"]);
+    assert_eq!(summary(""), ["netrom"]);
 }
 
 #[test]
@@ -2065,6 +2083,33 @@ fn a_netrom_stanza_with_a_bad_quality_is_refused() {
         ),
         "netrom broadcast-interval = \"\": expected a duration"
     );
+}
+
+#[test]
+fn a_port_may_have_a_broadcast_interval_of_its_own() {
+    let interval = |line: &str| {
+        let cfg = Config::parse(&config_with_ax25(&format!("netrom {{ {line}; }}"))).unwrap();
+        cfg.ports["vhf"].netrom.as_ref().expect("NET/ROM is on").broadcast_interval
+    };
+    assert_eq!(interval("quality 10"), None);
+    assert_eq!(interval("broadcast-interval 90"), Some(Duration::from_secs(90)));
+    assert_eq!(interval("broadcast-interval \"5m\""), Some(Duration::from_secs(300)));
+}
+
+#[test]
+fn a_ports_broadcast_interval_that_is_zero_or_no_duration_is_refused_as_the_nodes_is() {
+    for (value, why) in [
+        ("0", "\"0\": must be greater than zero"),
+        ("\"0s\"", "\"0\": must be greater than zero"),
+        ("\"soon\"", "\"soon\": not a duration such as \"24h\" or \"90m\""),
+        ("#true", "\"#true\": expected a duration"),
+    ] {
+        let of_the_node = refusal(&with_interval("broadcast-interval", value));
+        assert_eq!(of_the_node, format!("netrom broadcast-interval = {why}"));
+        let line = format!("netrom {{ broadcast-interval {value}; }}");
+        let of_the_port = refusal(&config_with_ax25(&line));
+        assert_eq!(of_the_port, format!("port \"vhf\" netrom broadcast-interval = {why}"));
+    }
 }
 
 #[test]
