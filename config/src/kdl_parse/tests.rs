@@ -2444,7 +2444,7 @@ fn the_programs_section_names_each_program_that_stationd_starts_and_its_argument
         r#"{TNC}
 programs {{
     kissemud "kissemud" "/etc/urf/kissemud.kdl"
-    modem "timberwolf" "--config" "/etc/urf/timberwolf.kdl"
+    modem "timberwolf" "/etc/urf/timberwolf.kdl"
     axinetd "axinetd" "--listen" "/run/axinetd/udp0.sock" "--peer" "peers=192.0.2.1:10093"
     axinetd "axinetd" "--listen" "/run/axinetd/tcp.sock" "--tcp-connect" "kw1u=192.0.2.2:8772"
     packetd "/opt/urf/bin/packetd" "/etc/urf/packetd.kdl"
@@ -2456,7 +2456,7 @@ programs {{
     assert_eq!(
         sc.programs,
         crate::programs::Programs {
-            modem: vec![command_line("timberwolf", &["--config", "/etc/urf/timberwolf.kdl"])],
+            modem: vec![command_line("timberwolf", &["/etc/urf/timberwolf.kdl"])],
             axinetd: vec![command_line("axinetd", &udp0), command_line("axinetd", &tcp)],
             packetd: Some(command_line("/opt/urf/bin/packetd", &["/etc/urf/packetd.kdl"])),
             aprsd: None,

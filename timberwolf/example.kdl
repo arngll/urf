@@ -1,6 +1,6 @@
 // Timberwolf packet radio modem daemon — example configuration.
 //
-// Copy to /etc/timberwolf/config.kdl and adjust for your station.
+// Copy to /etc/urf/timberwolf.kdl and adjust for your station.
 
 server {
     listen {

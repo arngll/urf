@@ -117,7 +117,7 @@ channel "{name}" {{
     let installed = guest.install(&bins.bin("timberwolf"));
     let mut command = vec!["env", "RUST_LOG=info"];
     command.extend(installed.iter().map(String::as_str));
-    command.extend(["--config", config.as_str()]);
+    command.push(config.as_str());
     let timberwolf = guest.start("timberwolf", &command);
     timberwolf.wait_for("listening on");
     guest.run(&format!("sudo chmod a+rw {TIMBERWOLF_SOCKET}"));

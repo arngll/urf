@@ -509,7 +509,7 @@ tnc {
     descriptors unix "/run/packetd/descriptors.sock"
 }
 programs {
-    modem "timberwolf" "--config" "/etc/urf/timberwolf.kdl"
+    modem "timberwolf" "/etc/urf/timberwolf.kdl"
     axinetd "axinetd" "/etc/urf/axinetd.kdl"
     packetd "packetd" "/etc/urf/packetd.kdl"
     aprsd "aprsd" "/etc/urf/aprsd.kdl"

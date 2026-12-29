@@ -810,7 +810,7 @@ programs {
     packetd "packetd" "/etc/urf/packetd.kdl"
     axinetd "axinetd" "--peer" "udp=192.0.2.1:10093"
     axinetd "axinetd" "--tcp-connect" "tcp=192.0.2.2:8772"
-    modem "/opt/tw/timberwolf" "--config" "/etc/urf/timberwolf.kdl"
+    modem "/opt/tw/timberwolf" "/etc/urf/timberwolf.kdl"
 }
 "#,
         );
@@ -819,7 +819,7 @@ programs {
             [
                 "station: N7LEM",
                 "tnc: unix:/run/packetd/sessions.sock",
-                "starts modem: /opt/tw/timberwolf --config /etc/urf/timberwolf.kdl",
+                "starts modem: /opt/tw/timberwolf /etc/urf/timberwolf.kdl",
                 "starts axinetd: axinetd --peer udp=192.0.2.1:10093",
                 "starts axinetd: axinetd --tcp-connect tcp=192.0.2.2:8772",
                 "starts packetd: packetd /etc/urf/packetd.kdl",

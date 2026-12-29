@@ -326,7 +326,7 @@ Each program checks its own file and says what it read:
 stationd --check station.kdl
 packetd --check packetd.kdl
 axinetd --check axinetd.kdl
-timberwolf --check --config timberwolf.kdl
+timberwolf --check timberwolf.kdl
 ```
 
 A new station has no sysop until `userd add-sysop CALL

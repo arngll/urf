@@ -1164,7 +1164,7 @@ fn each_program_is_written_with_its_arguments_in_the_order_they_are_started() {
         args: args.iter().map(Into::into).collect(),
     };
     let programs = Programs {
-        modem: vec![line("timberwolf", &["--config", "/etc/urf/timberwolf.kdl"])],
+        modem: vec![line("timberwolf", &["/etc/urf/timberwolf.kdl"])],
         axinetd: vec![line("axinetd", &["--mtu", "500"]), line("axinetd", &[])],
         packetd: Some(line("packetd", &["/etc/urf/packetd.kdl"])),
         kissemud: Some(line("/opt/urf/kissemud", &["/etc/urf/kissemud.kdl"])),
@@ -1172,7 +1172,7 @@ fn each_program_is_written_with_its_arguments_in_the_order_they_are_started() {
     };
     assert_eq!(
         super::document(vec![super::programs(&programs)]),
-        "programs {\n    modem \"timberwolf\" \"--config\" \"/etc/urf/timberwolf.kdl\"\n    \
+        "programs {\n    modem \"timberwolf\" \"/etc/urf/timberwolf.kdl\"\n    \
          axinetd \"axinetd\" \"--mtu\" \"500\"\n    axinetd \"axinetd\"\n    \
          packetd \"packetd\" \"/etc/urf/packetd.kdl\"\n    \
          kissemud \"/opt/urf/kissemud\" \"/etc/urf/kissemud.kdl\"\n}\n"

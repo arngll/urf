@@ -665,7 +665,7 @@ channel "vhf" {
 ```rust
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // 1. Parse CLI args (--config path, --list-devices)
+    // 1. Parse CLI args (the configuration file, --list-devices)
     // 2. Init tracing
     // 3. Load config
     // 4. Start AudioEngine

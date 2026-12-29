@@ -73,8 +73,8 @@ pub type ChannelMap = HashMap<String, ChannelHandle>;
 #[command(name = "timberwolf", about = "Packet radio modem RPC daemon")]
 struct Args {
     /// Path to configuration file (KDL format).
-    #[arg(short, long, default_value = "/etc/timberwolf/config.kdl")]
-    config: String,
+    #[arg(required_unless_present = "list_devices")]
+    config: Option<std::path::PathBuf>,
 
     /// Log level filter (e.g., "info", "debug", "timberwolf=trace").
     #[arg(long, default_value = "info")]
@@ -178,10 +178,22 @@ fn open_audio(backend: &dyn AudioBackend, ch: &config::ChannelConfig) -> Result<
     Ok(AudioStreams { output, input })
 }
 
-fn configured(path: &str) -> Result<DaemonConfig> {
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading config file: {path}"))?;
-    DaemonConfig::parse(&text).with_context(|| format!("parsing config file: {path}"))
+fn configured(path: &Path) -> Result<DaemonConfig> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("reading config file: {}", path.display()))?;
+    DaemonConfig::parse(&text).with_context(|| format!("parsing config file: {}", path.display()))
+}
+
+fn print_devices() {
+    for dev in CpalBackend::new().list_devices() {
+        let dir = match (dev.is_input, dev.is_output) {
+            (true, true) => "input/output",
+            (true, false) => "input",
+            (false, true) => "output",
+            (false, false) => "unknown",
+        };
+        println!("{}\t{}\t{}", dev.id, dev.name, dir);
+    }
 }
 
 fn meters(enabled: bool) -> Result<Option<opentelemetry_sdk::metrics::SdkMeterProvider>> {
@@ -195,30 +207,20 @@ fn meters(enabled: bool) -> Result<Option<opentelemetry_sdk::metrics::SdkMeterPr
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let args = Args::parse();
-
-    if args.list_devices {
-        let backend = CpalBackend::new();
-        for dev in backend.list_devices() {
-            let dir = match (dev.is_input, dev.is_output) {
-                (true, true) => "input/output",
-                (true, false) => "input",
-                (false, true) => "output",
-                (false, false) => "unknown",
-            };
-            println!("{}\t{}\t{}", dev.id, dev.name, dir);
-        }
+    let Args { config: Some(config_path), list_devices: false, log_level, check } = Args::parse()
+    else {
+        print_devices();
         return Ok(());
-    }
+    };
 
-    let cfg = configured(&args.config)?;
-    if args.check {
+    let cfg = configured(&config_path)?;
+    if check {
         println!("{}", cfg.summary().join("\n"));
         return Ok(());
     }
 
     let telemetry = urf::telemetry::TelemetryConfig {
-        log_filter: args.log_level.clone(),
+        log_filter: log_level,
         ..urf::telemetry::TelemetryConfig::default()
     };
     let _telemetry = urf::telemetry::init("timberwolf", &telemetry)?;
@@ -448,7 +450,6 @@ async fn main() -> Result<()> {
     // Wait for a shutdown signal, for a server to exit, or for a channel's
     // thread to fail.  SIGHUP reloads the configuration without shutting
     // down.
-    let config_path = args.config.clone();
     let mut signals = urf::shutdown::Signals::register_with_reload()
         .context("registering the signal handlers")?;
 
