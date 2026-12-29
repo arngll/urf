@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: ISC
+
+use urf::ax25::wire::Path;
+use urf::station::wire::NeighborOptions;
+use urf_protocol::ax25::{Final, Modulus, Seq, SupervisoryKind};
+
+use super::stations::{Hops, Station, along, read, told};
+use super::*;
+use crate::identity::Neighbor;
+use crate::listener::{Address, Kind, Ports};
+
+const FROM_CALLER: Hops = &[("KZ2X-3", false)];
+const TO_CALLER: Hops = &[("KZ2X-3", true)];
+const TO_CALLED: Hops = &[("KZ2X-3", true), ("DB0FHN", false)];
+const FROM_CALLED: Hops = &[("DB0FHN", true), ("KZ2X-3", false)];
+
+fn command(kind: Unnumbered, hops: Hops) -> Frame {
+    along(Frame::command_u(id("HB9AJ-4"), id("W1AW"), kind, Poll::Poll), hops)
+}
+
+fn answer(kind: Unnumbered, hops: Hops) -> Frame {
+    along(Frame::response_u(id("W1AW"), id("HB9AJ-4"), kind, Final::Final), hops)
+}
+
+fn seq(n: u8) -> Seq {
+    Seq::new(n, Modulus::Mod8).expect("a number at modulo 8")
+}
+
+fn data(from: &str, to: &str, pid: Pid, info: &'static [u8], hops: Hops) -> Frame {
+    let info = Bytes::from_static(info);
+    along(Frame::command_i(id(to), id(from), seq(0), seq(0), Poll::NoPoll, pid, info), hops)
+}
+
+struct Passer {
+    station: Station,
+    start: Instant,
+    ticks: u32,
+}
+
+impl Passer {
+    fn new() -> Self {
+        let start = Instant::now();
+        let at = [at("DB0FHN", UHF), at("N7LEM", VHF)];
+        let node = FlexnetNode {
+            addresses: Addresses { callsign: who("KZ2X"), ssids: ssids(Ssid::S3, Ssid::S9) },
+            neighbors: at.map(|at| FlexnetNeighbor { at, role: Role::Passive }).to_vec(),
+        };
+        let mut station = Station::new(node, start);
+        let table = &mut station.flexnet.table;
+        for neighbor in at {
+            table.hello(neighbor.id, ssids(Ssid::S0, Ssid::S7));
+            table.link_cost(neighbor.id, NonZeroU32::new(5).expect("a cost"));
+        }
+        let mut passer = Self { station, start, ticks: 0 };
+        passer.announces("DB0FHN", b"3HB9AJ 0?123 \r");
+        passer
+    }
+
+    fn announces(&mut self, neighbor: &str, routes: &[u8]) {
+        let Ok(Message::Routes(routes)) = Message::parse(routes) else {
+            panic!("a message of routes");
+        };
+        self.station.flexnet.table.announced(id(neighbor), routes.entries());
+    }
+
+    fn hears(&mut self, port: port::Num, frame: &Frame) {
+        self.station.switch.route_frame(port, &frame.encode());
+        self.runs(2);
+    }
+
+    fn runs(&mut self, ticks: u32) {
+        for _ in 0..ticks {
+            self.ticks += 1;
+            self.station.step(self.start + TICK * self.ticks);
+        }
+    }
+
+    fn sends(&self, port: port::Num) -> Vec<Frame> {
+        read(self.station.sent(port))
+    }
+
+    fn joined() -> Self {
+        let mut node = Self::new();
+        node.hears(VHF, &command(Unnumbered::Sabm, FROM_CALLER));
+        node.hears(UHF, &answer(Unnumbered::Ua, FROM_CALLED));
+        assert_eq!(node.sends(VHF), [answer(Unnumbered::Ua, TO_CALLER)]);
+        assert_eq!(node.sends(UHF), [command(Unnumbered::Sabm, TO_CALLED)]);
+        node
+    }
+
+    fn is_configured_with(&mut self, neighbor: Via<port::Num>, via: &[&str]) {
+        let via = Path::new(via.iter().map(|hop| id(hop)).collect()).expect("a path");
+        self.station.handle.neighbors_are(vec![Neighbor {
+            at: neighbor,
+            via,
+            mode: None,
+            netrom: None,
+            max_calls: None,
+            options: NeighborOptions::default(),
+        }]);
+        self.runs(1);
+    }
+}
+
+#[test]
+fn a_call_through_the_node_goes_on_through_the_neighbor_the_table_names() {
+    let mut node = Passer::new();
+    node.hears(VHF, &command(Unnumbered::Sabm, FROM_CALLER));
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Sabm, TO_CALLED)]);
+    assert_eq!(node.sends(VHF), [], "the caller is not answered before the far side is");
+
+    node.hears(VHF, &command(Unnumbered::Sabm, FROM_CALLER));
+    assert_eq!(node.sends(UHF), [], "a call that is repeated is not placed twice");
+
+    node.hears(UHF, &answer(Unnumbered::Ua, FROM_CALLED));
+    assert_eq!(node.sends(VHF), [answer(Unnumbered::Ua, TO_CALLER)]);
+}
+
+#[test]
+fn a_sabme_goes_on_as_a_sabme() {
+    let mut node = Passer::new();
+    node.hears(VHF, &command(Unnumbered::Sabme, FROM_CALLER));
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Sabme, TO_CALLED)]);
+}
+
+#[test]
+fn a_next_digipeater_that_is_the_neighbor_itself_is_not_put_into_the_path_again() {
+    let mut node = Passer::new();
+    let through_both = [("KZ2X-3", false), ("DB0FHN", false)];
+    node.hears(VHF, &command(Unnumbered::Sabm, &through_both));
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Sabm, TO_CALLED)]);
+}
+
+#[test]
+fn a_hop_that_was_sent_the_frame_by_a_station_in_the_table_is_dropped_from_the_path() {
+    let mut node = Passer::new();
+    let heard = [("DB0ABC", true), ("N7LEM", true), ("RELAY", true), ("KZ2X-3", false)];
+    node.hears(VHF, &command(Unnumbered::Sabm, &heard));
+    let sent = [("DB0ABC", true), ("N7LEM", true), ("KZ2X-3", true), ("DB0FHN", false)];
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Sabm, &sent)]);
+}
+
+#[test]
+fn a_call_whose_path_would_hold_more_than_eight_digipeaters_is_dropped() {
+    let mut node = Passer::new();
+    let ahead = ["DB0AAA", "DB0BBB", "DB0CCC", "DB0DDD", "DB0EEE", "DB0FFF", "DB0GGG"];
+    let mut hops = vec![("KZ2X-3", false)];
+    hops.extend(ahead.map(|hop| (hop, false)));
+    node.announces("DB0FHN", b"3DB0AAA00123 \r");
+    node.hears(VHF, &command(Unnumbered::Sabm, &hops));
+    node.runs(100);
+    assert_eq!((node.sends(VHF), node.sends(UHF)), (vec![], vec![]));
+}
+
+#[test]
+fn a_call_the_far_side_refuses_is_answered_with_dm() {
+    let mut node = Passer::new();
+    node.hears(VHF, &command(Unnumbered::Sabm, FROM_CALLER));
+    node.hears(UHF, &answer(Unnumbered::Dm, FROM_CALLED));
+    assert_eq!(node.sends(VHF), [answer(Unnumbered::Dm, TO_CALLER)]);
+}
+
+#[test]
+fn a_call_the_far_side_does_not_answer_in_4_seconds_is_not_answered_and_may_be_placed_again() {
+    let mut node = Passer::new();
+    node.hears(VHF, &command(Unnumbered::Sabm, FROM_CALLER));
+    node.runs(36);
+    node.hears(VHF, &command(Unnumbered::Sabm, FROM_CALLER));
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Sabm, TO_CALLED)]);
+    node.runs(5);
+    node.hears(VHF, &command(Unnumbered::Sabm, FROM_CALLER));
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Sabm, TO_CALLED)]);
+    assert_eq!(node.sends(VHF), []);
+}
+
+#[test]
+fn what_arrives_on_one_link_is_sent_on_the_other_under_its_pid() {
+    let mut node = Passer::joined();
+    node.hears(VHF, &data("W1AW", "HB9AJ-4", Pid::NetRom, b"nodes", FROM_CALLER));
+    let sent = node.sends(UHF);
+    assert_eq!(told(&sent), [(Pid::NetRom, Bytes::from_static(b"nodes"))]);
+    assert_eq!(
+        sent[0].path().hops().collect::<Vec<_>>(),
+        [(id("KZ2X-3"), true), (id("DB0FHN"), false)]
+    );
+
+    node.hears(UHF, &data("HB9AJ-4", "W1AW", Pid::NoLayer3, b"hello", FROM_CALLED));
+    node.runs(1);
+    assert_eq!(told(&node.sends(VHF)), [(Pid::NoLayer3, Bytes::from_static(b"hello"))]);
+}
+
+#[test]
+fn a_link_that_ends_ends_the_other() {
+    let mut node = Passer::joined();
+    node.hears(VHF, &command(Unnumbered::Disc, FROM_CALLER));
+    assert_eq!(node.sends(VHF), [answer(Unnumbered::Ua, TO_CALLER)]);
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Disc, TO_CALLED)]);
+
+    let mut node = Passer::joined();
+    let far_disc = Frame::command_u(id("W1AW"), id("HB9AJ-4"), Unnumbered::Disc, Poll::Poll);
+    node.hears(UHF, &along(far_disc.clone(), FROM_CALLED));
+    assert_eq!(node.sends(VHF), [along(far_disc, TO_CALLER)]);
+}
+
+#[test]
+fn a_link_that_fails_is_named_to_the_other_side_before_it_is_disconnected() {
+    let mut node = Passer::joined();
+    node.hears(VHF, &data("W1AW", "HB9AJ-4", Pid::NoLayer3, b"hi", FROM_CALLER));
+    let _acknowledged = node.sends(VHF);
+    let mut heard = Vec::new();
+    for _ in 0..1000 {
+        node.runs(1);
+        heard.extend(node.sends(VHF));
+        if !told(&heard).is_empty() {
+            break;
+        }
+    }
+    let failed = Bytes::from_static(b"Link failure with HB9AJ-4\r");
+    assert_eq!(told(&heard), [(Pid::NoLayer3, failed)]);
+
+    let (to, from) = (id("HB9AJ-4"), id("W1AW"));
+    let taken = Frame::response_s(to, from, SupervisoryKind::Rr, seq(1), Final::NotFinal);
+    node.hears(VHF, &along(taken, FROM_CALLER));
+    let disc = Frame::command_u(id("W1AW"), id("HB9AJ-4"), Unnumbered::Disc, Poll::Poll);
+    assert_eq!(node.sends(VHF), [along(disc, TO_CALLER)]);
+}
+
+#[test]
+fn a_caller_that_hangs_up_unanswered_is_told_dm_and_the_far_link_is_ended_if_it_comes_up() {
+    let mut node = Passer::new();
+    node.hears(VHF, &command(Unnumbered::Sabm, FROM_CALLER));
+    node.hears(VHF, &command(Unnumbered::Disc, FROM_CALLER));
+    assert_eq!(node.sends(VHF), [answer(Unnumbered::Dm, TO_CALLER)]);
+    let _sabm = node.sends(UHF);
+    node.hears(UHF, &answer(Unnumbered::Ua, FROM_CALLED));
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Disc, TO_CALLED)]);
+    assert_eq!(node.sends(VHF), []);
+}
+
+#[test]
+fn a_configured_neighbor_comes_before_the_table_and_is_reached_by_its_path() {
+    let mut node = Passer::new();
+    node.is_configured_with(at("HB9AJ-4", VHF), &["RELAY"]);
+    node.hears(VHF, &command(Unnumbered::Sabm, FROM_CALLER));
+    let sent = [("KZ2X-3", true), ("RELAY", false)];
+    assert_eq!(node.sends(VHF), [command(Unnumbered::Sabm, &sent)]);
+    assert_eq!(node.sends(UHF), []);
+}
+
+#[test]
+fn a_station_in_no_table_is_called_on_the_port_it_was_last_heard_on() {
+    let beacon = Frame::ui(id("BEACON"), id("VK2DOT"), &[], Pid::NoLayer3, b"here");
+    let sabm = |hops| {
+        along(Frame::command_u(id("VK2DOT"), id("W1AW"), Unnumbered::Sabm, Poll::Poll), hops)
+    };
+    let mut node = Passer::new();
+    node.hears(VHF, &sabm(FROM_CALLER));
+    node.runs(100);
+    assert_eq!((node.sends(VHF), node.sends(UHF)), (vec![], vec![]), "never heard");
+
+    node.hears(UHF, &beacon);
+    node.hears(VHF, &sabm(FROM_CALLER));
+    assert_eq!(node.sends(UHF), [sabm(TO_CALLER)]);
+}
+
+#[test]
+fn a_call_to_a_destination_that_is_held_down_goes_by_the_route_it_has() {
+    let mut node = Passer::new();
+    node.announces("DB0FHN", b"3HB9AJ 0?150 \r");
+    let held = node.station.flexnet.destinations().into_iter().filter(|to| to.held_down);
+    assert_eq!(held.map(|to| to.cost.get()).collect::<Vec<_>>(), [150]);
+    node.hears(VHF, &command(Unnumbered::Sabm, FROM_CALLER));
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Sabm, TO_CALLED)]);
+}
+
+#[test]
+fn a_call_through_the_node_to_a_service_of_this_station_is_rung_here() {
+    let mut node = Passer::new();
+    let service = Address::Station(id("KZ2X-7"));
+    let (_listener, calls) =
+        node.station.switch.listeners().open(Kind::Ax25, service, Ports::Every);
+    for (caller, through) in [("W1AW", "KZ2X-3"), ("VK2DOT", "KZ2X-4")] {
+        let sabm = Frame::command_u(id("KZ2X-7"), id(caller), Unnumbered::Sabm, Poll::Poll);
+        node.hears(VHF, &along(sabm, &[(through, false)]));
+        let _answered = calls.accept_held();
+        node.runs(1);
+        let ua = Frame::response_u(id(caller), id("KZ2X-7"), Unnumbered::Ua, Final::Final);
+        assert_eq!(node.sends(VHF), [along(ua, &[(through, true)])]);
+    }
+}
+
+#[test]
+fn a_call_through_an_address_a_client_has_bound_as_a_digipeater_rings_the_client() {
+    let mut node = Passer::new();
+    let digipeater = Address::Digipeater(id("KZ2X-7"));
+    let (_listener, calls) =
+        node.station.switch.listeners().open(Kind::Ax25, digipeater, Ports::Every);
+    node.hears(VHF, &command(Unnumbered::Sabm, &[("KZ2X-7", false)]));
+    assert!(calls.try_take().is_some());
+    assert_eq!(node.sends(UHF), []);
+}
+
+#[test]
+fn a_frame_for_a_connection_the_node_does_not_have_is_answered_with_dm() {
+    let mut node = Passer::new();
+    node.hears(VHF, &command(Unnumbered::Disc, FROM_CALLER));
+    assert_eq!(node.sends(VHF), [answer(Unnumbered::Dm, TO_CALLER)]);
+    assert_eq!(node.sends(UHF), []);
+}
+
+#[test]
+fn a_callers_xid_is_answered_by_the_node_and_the_call_after_it_goes_on() {
+    let mut node = Passer::new();
+    node.hears(VHF, &command(Unnumbered::Xid, FROM_CALLER));
+    let sent = node.sends(VHF);
+    let [xid] = &sent[..] else { panic!("one answer, not {sent:?}") };
+    assert_eq!(*xid, answer(Unnumbered::Xid, TO_CALLER).with_info(xid.info().clone()));
+    assert_eq!(node.sends(UHF), []);
+
+    node.hears(VHF, &command(Unnumbered::Sabme, FROM_CALLER));
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Sabme, TO_CALLED)]);
+    node.hears(UHF, &answer(Unnumbered::Ua, FROM_CALLED));
+    assert_eq!(node.sends(VHF), [answer(Unnumbered::Ua, TO_CALLER)]);
+}

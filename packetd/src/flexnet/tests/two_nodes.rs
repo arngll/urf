@@ -2,78 +2,17 @@
 
 use std::collections::VecDeque;
 
-use protocol::ax25::Version;
 use urf::ax25::wire::{Dial, Path, Setting};
 use urf::packet::wire::Settings;
+use urf_protocol::ax25::{Final, Modulus, Seq};
 
+use super::stations::{Hops, Station, along, read, told};
 use super::*;
 use crate::api::route::{self, Route};
 use crate::listener::{Address, Kind, Ports};
-use crate::sim_tests::Stepped;
-use crate::switch::{IfLinked, Management};
+use crate::switch::IfLinked;
 
 const TICKS_ON_THE_AIR: u32 = 3;
-
-struct Station {
-    flexnet: Flexnet,
-    _handle: Handle,
-    switch: switch::Handle,
-    management: Management,
-    asked: crossbeam_channel::Receiver<Asked>,
-    links: Stepped,
-    wire: crossbeam_channel::Receiver<port::Leaving>,
-}
-
-impl Station {
-    fn new(node: FlexnetNode, now: Instant) -> Self {
-        let [neighbor] = node.neighbors[..] else {
-            panic!("one neighbor");
-        };
-        let own = id(&node.addresses.callsign);
-        let (wire_tx, wire) = crossbeam_channel::unbounded();
-        let versions = BTreeMap::from([(neighbor.at.id, Version::V20)]);
-        let mac = port::Mac::for_tests("vhf", own, wire_tx).with_peer_versions(versions);
-        mac.answer(port::Answers {
-            address: Some(own),
-            layer3: [(Owner::Flexnet, node.addresses.lowest())].into(),
-            ..port::Answers::default()
-        });
-        let ports = Arc::new(BTreeMap::from([(VHF, Arc::new(mac))]));
-        let (switch, asked) = switch::Handle::new(ports, own);
-        let (tap_tx, tap) = crossbeam_channel::unbounded();
-        let taps = switch::Taps([(Owner::Flexnet, tap_tx)].into());
-        let switch = switch.with_taps(taps);
-        switch.neighbors_are(Owner::Flexnet, [neighbor.at].into());
-        let (handle, flexnet) = build(Setup { switch: switch.clone(), node, tap }, now);
-        let management = Management::new(switch.clone());
-        Self { flexnet, _handle: handle, switch, management, asked, links: Stepped::new(now), wire }
-    }
-
-    fn step(&mut self, now: Instant) {
-        for _ in 0..4 {
-            for command in self.asked.try_iter() {
-                self.management.manage(&mut self.links, command);
-            }
-            self.links.step(now);
-            self.step_flexnet(now);
-        }
-    }
-
-    fn step_flexnet(&mut self, now: Instant) {
-        loop {
-            let picked = self.flexnet.poll();
-            let idle = matches!(picked, Picked::Nothing);
-            assert!(self.flexnet.step(picked, now));
-            if idle {
-                return;
-            }
-        }
-    }
-
-    fn sent(&self) -> Vec<Bytes> {
-        self.wire.try_iter().map(|leaving| leaving.frame).collect()
-    }
-}
 
 #[derive(Default)]
 struct Air(VecDeque<(u32, Bytes)>);
@@ -125,8 +64,8 @@ impl Pair {
             self.to_caller.deliver(ticks, &self.caller);
             self.caller.step(now);
             self.called.step(now);
-            self.to_called.carry(ticks, self.caller.sent());
-            self.to_caller.carry(ticks, self.called.sent());
+            self.to_called.carry(ticks, self.caller.sent(VHF));
+            self.to_caller.carry(ticks, self.called.sent(VHF));
         }
     }
 }
@@ -174,4 +113,36 @@ fn a_call_from_one_node_to_an_address_in_the_others_range_is_answered_there() {
         said.iter().any(|said| matches!(said, Received::Connected(session::Established::Ax25(_)))),
         "{said:?}"
     );
+}
+
+#[test]
+fn a_station_calls_through_one_node_to_a_station_behind_the_other() {
+    let mut nodes = Pair::joined_for(200);
+    let (user, far) = (id("W1AW"), id("VK2DOT"));
+    let beacon = Frame::ui(id("BEACON"), far, &[], Pid::NoLayer3, b"here");
+    nodes.called.switch.route_frame(UHF, &beacon.encode());
+
+    let sabm = |hops: Hops| {
+        along(Frame::command_u(far, user, Unnumbered::Sabm, Poll::Poll), hops).encode()
+    };
+    let from_user: Hops = &[("KZ2X-3", false), ("N7LEM", false)];
+    let to_far: Hops = &[("KZ2X-3", true), ("N7LEM", true)];
+    nodes.caller.switch.route_frame(UHF, &sabm(from_user));
+    nodes.run(200..210);
+    assert_eq!(nodes.called.sent(UHF), [sabm(to_far)]);
+    assert_eq!(nodes.caller.sent(UHF), Vec::<Bytes>::new());
+
+    let ua = |hops: Hops| {
+        along(Frame::response_u(user, far, Unnumbered::Ua, Final::Final), hops).encode()
+    };
+    let from_far: Hops = &[("N7LEM", false), ("KZ2X-3", false)];
+    nodes.called.switch.route_frame(UHF, &ua(from_far));
+    nodes.run(210..220);
+    assert_eq!(nodes.caller.sent(UHF), [ua(&[("N7LEM", true), ("KZ2X-3", true)])]);
+
+    let (zero, info) = (Seq::zero(Modulus::Mod8), Bytes::from_static(b"hello"));
+    let hello = Frame::command_i(far, user, zero, zero, Poll::NoPoll, Pid::NoLayer3, info.clone());
+    nodes.caller.switch.route_frame(UHF, &along(hello, from_user).encode());
+    nodes.run(220..230);
+    assert_eq!(told(&read(nodes.called.sent(UHF))), [(Pid::NoLayer3, info)]);
 }

@@ -107,6 +107,7 @@ fn a_port_answers_as_its_own_callsign_else_the_nodes_else_none() {
             address: Some(id("N7LEM")),
             layer3: [(Owner::Netrom, id("N7LEM-1"))].into(),
             digipeat: vec![id("WIDE1-1")],
+            flexnet: None,
             hamaddr: None
         }
     );
@@ -135,6 +136,7 @@ fn every_port_answers_at_the_rose_nodes_link_address_beside_its_own() {
             address: Some(id("KZ2X-1")),
             layer3: [(Owner::Rose, id("KZ2X-9"))].into(),
             digipeat: vec![id("RELAY")],
+            flexnet: None,
             hamaddr: None
         }
     );
@@ -144,28 +146,28 @@ fn every_port_answers_at_the_rose_nodes_link_address_beside_its_own() {
             address: Some(id("KZ2X-9")),
             layer3: [(Owner::Rose, id("KZ2X-9"))].into(),
             digipeat: vec![],
+            flexnet: None,
             hamaddr: None
         }
     );
 }
 
 #[test]
-fn every_port_answers_at_the_flexnet_nodes_lowest_address_beside_its_own() {
+fn every_port_answers_at_the_flexnet_nodes_lowest_address_and_knows_its_range() {
     let own = PortIdentity { address: Some(id("KZ2X-1")), digipeat: vec![] };
+    let range = flexnet::Addresses {
+        callsign: who("KZ2X"),
+        ssids: SsidRange::new(Ssid::S3, Ssid::S9).expect("the lowest first"),
+    };
     let identity = Identity {
-        flexnet: Some(FlexnetNode {
-            addresses: flexnet::Addresses {
-                callsign: who("KZ2X"),
-                ssids: SsidRange::new(Ssid::S3, Ssid::S9).expect("the lowest first"),
-            },
-            neighbors: vec![],
-        }),
+        flexnet: Some(FlexnetNode { addresses: range, neighbors: vec![] }),
         ports: BTreeMap::from([(port::num(1), own)]),
         ..Identity::default()
     };
     let answers = |address| port::Answers {
         address: Some(id(address)),
         layer3: [(Owner::Flexnet, id("KZ2X-3"))].into(),
+        flexnet: Some(range),
         ..port::Answers::default()
     };
     assert_eq!(identity.answers_on(port::num(1)), answers("KZ2X-1"));

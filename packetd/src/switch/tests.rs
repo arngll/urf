@@ -45,6 +45,7 @@ impl Handle {
                 mac.answer(port::Answers {
                     address: Some(node),
                     layer3: [(Owner::Netrom, node)].into(),
+                    flexnet: None,
                     digipeat: mac.digipeat_ids(),
                     hamaddr: HamAddr::try_from_callsign(&node.to_string()).ok(),
                 });

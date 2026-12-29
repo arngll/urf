@@ -15,6 +15,8 @@ use crate::served::Thread as _;
 use crate::session::{self, Attachment, Closed, Received, Request};
 use crate::switch::{Command as Asked, Served};
 
+mod passing;
+mod stations;
 mod two_nodes;
 
 const VHF: port::Num = port::num(1);
@@ -91,12 +93,14 @@ impl Node {
     }
 
     fn waiting(neighbors: &[(Via<port::Num>, Role)]) -> Self {
+        let range = Addresses { callsign: who("KZ2X"), ssids: ssids(Ssid::S3, Ssid::S9) };
         let mac = |name| {
             let (port_tx, _) = crossbeam_channel::unbounded();
             let mac = port::Mac::for_tests(name, id("KZ2X"), port_tx);
             mac.answer(port::Answers {
                 address: Some(id("KZ2X")),
                 layer3: [(Owner::Flexnet, id("KZ2X-3"))].into(),
+                flexnet: Some(range),
                 ..port::Answers::default()
             });
             Arc::new(mac)
@@ -108,11 +112,12 @@ impl Node {
         let switch = switch.with_taps(taps);
         switch.neighbors_are(Owner::Flexnet, neighbors.iter().map(|(at, _)| *at).collect());
         let node = FlexnetNode {
-            addresses: Addresses { callsign: who("KZ2X"), ssids: ssids(Ssid::S3, Ssid::S9) },
+            addresses: range,
             neighbors: neighbors.iter().map(|&(at, role)| FlexnetNeighbor { at, role }).collect(),
         };
         let start = Instant::now();
-        let (handle, flexnet) = build(Setup { switch: switch.clone(), node, tap }, start);
+        let (handle, flexnet) =
+            build(Setup { switch: switch.clone(), node, neighbors: Vec::new(), tap }, start);
         Self { flexnet, handle, switch, asked, start }
     }
 
