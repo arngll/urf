@@ -56,6 +56,7 @@ impl Passer {
             table.hello(neighbor.id, ssids(Ssid::S0, Ssid::S7));
             table.link_cost(neighbor.id, NonZeroU32::new(5).expect("a cost"));
         }
+        station.flexnet.tell_ports_ranges();
         let mut passer = Self { station, start, ticks: 0 };
         passer.announces("DB0FHN", b"3HB9AJ 0?123 \r");
         passer
@@ -95,6 +96,14 @@ impl Passer {
 
     fn is_configured_with(&mut self, neighbor: Via<port::Num>, via: &[&str]) {
         let via = Path::new(via.iter().map(|hop| id(hop)).collect()).expect("a path");
+        let known = port::Neighbor {
+            via: via.clone(),
+            mode: None,
+            max_calls: None,
+            options: NeighborOptions::default(),
+        };
+        let mac = self.station.switch.mac(neighbor.port).expect("the port");
+        mac.neighbors_are(BTreeMap::from([(neighbor.id, known)]));
         self.station.handle.neighbors_are(vec![Neighbor {
             at: neighbor,
             via,
@@ -149,6 +158,7 @@ fn a_hop_that_was_sent_the_frame_by_a_station_in_the_table_is_dropped_from_the_p
 fn a_neighbor_whose_link_is_down_is_known_and_is_called_on_its_port() {
     let mut node = Passer::new();
     node.station.flexnet.table.forget(id("N7LEM"));
+    node.station.flexnet.tell_ports_ranges();
     let heard = [("N7LEM", true), ("RELAY", true), ("KZ2X-3", false)];
     node.hears(VHF, &command(Unnumbered::Sabm, &heard));
     let sent = [("N7LEM", true), ("KZ2X-3", true), ("DB0FHN", false)];
@@ -158,6 +168,19 @@ fn a_neighbor_whose_link_is_down_is_known_and_is_called_on_its_port() {
         |hops| along(Frame::command_u(id("N7LEM"), id("W1AW"), Unnumbered::Sabm, Poll::Poll), hops);
     node.hears(UHF, &to_n7lem(FROM_CALLER));
     assert_eq!(node.sends(VHF), [to_n7lem(TO_CALLER)]);
+}
+
+#[test]
+fn a_hop_in_the_range_of_a_neighbor_whose_cost_is_not_measured_yet_is_the_neighbor() {
+    let mut node = Passer::new();
+    let table = &mut node.station.flexnet.table;
+    table.forget(id("N7LEM"));
+    table.hello(id("N7LEM"), ssids(Ssid::S0, Ssid::S7));
+    node.station.flexnet.tell_ports_ranges();
+    let heard = [("N7LEM-4", true), ("RELAY", true), ("KZ2X-3", false)];
+    node.hears(VHF, &command(Unnumbered::Sabm, &heard));
+    let sent = [("N7LEM-4", true), ("KZ2X-3", true), ("DB0FHN", false)];
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Sabm, &sent)]);
 }
 
 #[test]
@@ -183,6 +206,27 @@ fn a_call_that_would_go_back_to_the_neighbor_it_came_from_is_dropped() {
     node.hears(UHF, &along(from_db0fhn, FROM_CALLER));
     node.runs(100);
     assert_eq!((node.sends(VHF), node.sends(UHF)), (vec![], vec![]));
+}
+
+#[test]
+fn a_call_that_came_from_an_address_in_a_neighbors_range_does_not_go_back_to_the_neighbor() {
+    let mut node = Passer::new();
+    let heard = [("DB0FHN-5", true), ("KZ2X-3", false)];
+    node.hears(UHF, &command(Unnumbered::Sabm, &heard));
+    node.runs(100);
+    assert_eq!((node.sends(VHF), node.sends(UHF)), (vec![], vec![]));
+
+    node.hears(UHF, &ui("W1AW", "HB9AJ-4", b"hello", &heard));
+    let sent = [("DB0FHN-5", true), ("KZ2X-3", true), ("DB0FHN", false)];
+    assert_eq!(node.sends(UHF), [ui("W1AW", "HB9AJ-4", b"hello", &sent)]);
+}
+
+#[test]
+fn a_call_from_an_address_outside_a_neighbors_range_goes_on_to_the_neighbor() {
+    let mut node = Passer::new();
+    node.hears(UHF, &command(Unnumbered::Sabm, &[("DB0FHN-8", true), ("KZ2X-3", false)]));
+    let sent = [("DB0FHN-8", true), ("KZ2X-3", true), ("DB0FHN", false)];
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Sabm, &sent)]);
 }
 
 #[test]

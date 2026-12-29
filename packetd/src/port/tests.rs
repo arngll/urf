@@ -357,6 +357,20 @@ fn an_address_in_a_flexnet_neighbors_range_is_the_neighbor_unless_it_is_configur
 }
 
 #[test]
+fn a_station_is_the_neighbor_of_its_exact_address_or_else_the_one_whose_range_holds_it() {
+    let (mac, _rx) = test_mac();
+    let hdlc = mode(Modulation::Afsk1200, Framing::Hdlc);
+    mac.neighbors_are(BTreeMap::from([(id("N7LEM-3"), Neighbor::sent_to_in(hdlc))]));
+    mac.flexnet_ranges_are(BTreeMap::from([up_to_7("N7LEM-1"), up_to_7("N7LEM-5")]));
+    let neighbor_of = |call: &str| mac.neighbor_of(id(call));
+    assert_eq!(neighbor_of("N7LEM-1"), Some(id("N7LEM-1")));
+    assert_eq!(neighbor_of("N7LEM-2"), Some(id("N7LEM-1")));
+    assert_eq!(neighbor_of("N7LEM-3"), Some(id("N7LEM-3")));
+    assert_eq!(neighbor_of("N7LEM-5"), Some(id("N7LEM-5")));
+    assert_eq!(neighbor_of("N7LEM-8"), None);
+}
+
+#[test]
 fn a_link_s_bit_rate_is_its_mode_s_and_not_its_port_s() {
     let (mac, _rx) = test_mac();
     let g3ruh = mode(Modulation::G3ruh9600, Framing::Il2p);

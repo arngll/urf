@@ -101,21 +101,42 @@ fn the_last_hop_itself_need_not_be_known_and_does_not_count() {
     assert_eq!(knowing(&["HB9AJ"], &frame), Some(onward(&["DB0FHN", "HB9AJ", "KZ2X-3"], &[])));
 }
 
+fn neighbor_of(station: station::Id) -> Option<station::Id> {
+    let ssids = SsidRange::new(Ssid::S0, Ssid::S7).expect("the lowest first");
+    let neighbors = ["DB0FHN", "N7LEM"].map(id);
+    neighbors
+        .into_iter()
+        .find(|neighbor| Addresses { callsign: neighbor.callsign(), ssids }.contains(station))
+}
+
+fn goes_back_to(repeated: &[&str], ahead: &[&str], via: &[&str]) -> Option<station::Id> {
+    let frame = passing(repeated, ahead);
+    let onward = frame.onward(&ids(via), |_| false).expect("a path that fits");
+    frame.goes_back_to(&onward, neighbor_of)
+}
+
 #[test]
-fn a_frame_goes_back_when_its_next_station_is_the_one_that_sent_it_to_the_node() {
-    let goes_back_to = |repeated: &[&str], ahead: &[&str], via: &[&str]| {
-        let frame = passing(repeated, ahead);
-        let onward = frame.onward(&ids(via), |_| false).expect("a path that fits");
-        frame.goes_back_to(&onward)
-    };
+fn a_frame_goes_back_when_its_next_station_is_the_neighbor_that_sent_it_to_the_node() {
     let db0fhn = Some(id("DB0FHN"));
     assert_eq!(goes_back_to(&["DB0FHN"], &["KZ2X-3"], &["DB0FHN"]), db0fhn);
     assert_eq!(goes_back_to(&["N7LEM", "DB0FHN"], &["KZ2X-3", "DB0FHN"], &[]), db0fhn);
-    assert_eq!(goes_back_to(&["W1AW"], &["KZ2X-3"], &[]), Some(id("W1AW")));
-    assert_eq!(goes_back_to(&[], &["KZ2X-3", "VK2DOT"], &[]), Some(id("VK2DOT")));
     assert_eq!(goes_back_to(&["DB0FHN"], &["KZ2X-3"], &[]), None);
     assert_eq!(goes_back_to(&["DB0FHN", "N7LEM"], &["KZ2X-3"], &["DB0FHN"]), None);
     assert_eq!(goes_back_to(&["DB0FHN"], &["KZ2X-3", "DB0FHN"], &["N7LEM"]), None);
+}
+
+#[test]
+fn an_address_in_a_neighbors_range_is_the_neighbor_when_a_frame_goes_back() {
+    let db0fhn = Some(id("DB0FHN"));
+    assert_eq!(goes_back_to(&["DB0FHN-5"], &["KZ2X-3"], &["DB0FHN"]), db0fhn);
+    assert_eq!(goes_back_to(&["DB0FHN-5"], &["KZ2X-3", "DB0FHN-2"], &[]), db0fhn);
+    assert_eq!(goes_back_to(&["DB0FHN-8"], &["KZ2X-3"], &["DB0FHN"]), None);
+}
+
+#[test]
+fn a_frame_that_came_from_no_neighbor_does_not_go_back_to_one() {
+    assert_eq!(goes_back_to(&["W1AW"], &["KZ2X-3"], &[]), None);
+    assert_eq!(goes_back_to(&[], &["KZ2X-3", "VK2DOT"], &[]), None);
 }
 
 #[test]
