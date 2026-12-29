@@ -2642,8 +2642,8 @@ fn the_programs_section_names_each_program_that_stationd_starts_and_its_argument
 programs {{
     kissemud "kissemud" "/etc/urf/kissemud.kdl"
     modem "timberwolf" "/etc/urf/timberwolf.kdl"
-    axinetd "axinetd" "/etc/urf/axudp.kdl"
-    axinetd "axinetd" "--port-file" "/run/axtcp.ports" "/etc/urf/axtcp.kdl"
+    ipmodemd "ipmodemd" "/etc/urf/axudp.kdl"
+    ipmodemd "ipmodemd" "--port-file" "/run/axtcp.ports" "/etc/urf/axtcp.kdl"
     packetd "/opt/urf/bin/packetd" "/etc/urf/packetd.kdl"
 }}
 "#
@@ -2654,7 +2654,7 @@ programs {{
         sc.programs,
         crate::programs::Programs {
             modem: vec![command_line("timberwolf", &["/etc/urf/timberwolf.kdl"])],
-            axinetd: vec![command_line("axinetd", &udp), command_line("axinetd", &tcp)],
+            ipmodemd: vec![command_line("ipmodemd", &udp), command_line("ipmodemd", &tcp)],
             packetd: Some(command_line("/opt/urf/bin/packetd", &["/etc/urf/packetd.kdl"])),
             aprsd: None,
             ipgated: None,
@@ -2664,9 +2664,9 @@ programs {{
 }
 
 #[test]
-fn axinetd_is_started_with_its_file_as_its_one_argument() {
-    let sc = accept("programs { axinetd \"axinetd\" \"/etc/urf/axinetd.kdl\"; }");
-    assert_eq!(sc.programs.axinetd, [command_line("axinetd", &["/etc/urf/axinetd.kdl"])]);
+fn ipmodemd_is_started_with_its_file_as_its_one_argument() {
+    let sc = accept("programs { ipmodemd \"ipmodemd\" \"/etc/urf/ipmodemd.kdl\"; }");
+    assert_eq!(sc.programs.ipmodemd, [command_line("ipmodemd", &["/etc/urf/ipmodemd.kdl"])]);
 }
 
 #[test]
@@ -2678,7 +2678,7 @@ programs {{
     ipgated "ipgated"
     aprsd "aprsd"
     packetd "packetd"
-    axinetd "axinetd"
+    ipmodemd "ipmodemd"
     modem "timberwolf"
 }}
 "#
@@ -2686,7 +2686,7 @@ programs {{
     let names = |programs: Vec<(&'static str, &crate::programs::CommandLine)>| {
         programs.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
     };
-    assert_eq!(names(sc.programs.packetd_and_its_modems()), ["modem", "axinetd", "packetd"]);
+    assert_eq!(names(sc.programs.packetd_and_its_modems()), ["modem", "ipmodemd", "packetd"]);
     assert_eq!(names(sc.programs.clients_of_packetd()), ["aprsd", "ipgated", "kissemud"]);
 }
 
@@ -2703,7 +2703,7 @@ fn packetd_and_its_clients_are_started_only_for_a_station_that_says_where_packet
             format!("missing tnc, which programs.{program} needs")
         );
     }
-    accept("programs { modem \"timberwolf\"; axinetd \"axinetd\"; }");
+    accept("programs { modem \"timberwolf\"; ipmodemd \"ipmodemd\"; }");
 }
 
 const LSOCKEMUD: &str = r#"

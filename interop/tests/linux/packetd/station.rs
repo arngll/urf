@@ -15,7 +15,7 @@ use testkit::packetd::Bins;
 use interop::guest::Guest;
 use interop::modems::{self, Channel, Modems};
 use interop::packetd::{
-    Address, Axinetd, ChildGuard, LogDir, Packetd, Station, ax25_ui, bins, client_at, log_dir,
+    Address, ChildGuard, LogDir, Packetd, Station, ax25_ui, bins, client_at, ipmodemd, log_dir,
     log_says, station, tail, watch,
 };
 
@@ -30,10 +30,10 @@ const QUIET: Duration = Duration::from_secs(2);
 const LONGEST_DRAIN: Duration = Duration::from_secs(60);
 
 pub fn axudp(bins: &Bins, dir: &Path) -> (ChildGuard, Address) {
-    Axinetd::serving()
+    ipmodemd::Config::serving()
         .bind(AXUDP_HOST)
         .peer(PORT, "VM1LNX", AXUDP_GUEST)
-        .start(bins, &dir.join("axinetd.log"))
+        .start(bins, &dir.join("ipmodemd.log"))
 }
 
 fn ax25_frame(observed: Observed) -> Option<Frame> {
@@ -66,10 +66,10 @@ impl GuestAndPacketd {
     pub fn start(guest: Guest, configured: impl FnOnce(Station) -> Station) -> Self {
         let dir = log_dir();
         let bins = bins();
-        let (axinetd, modem) = axudp(&bins, &dir);
+        let (ipmodemd, modem) = axudp(&bins, &dir);
         let station = configured(Station::new(CALL, &modem).port(PORT, PORT));
         let patience = Duration::from_secs(60);
-        Self::serving(guest, dir, &bins, &station, Joined::OverAxudp(axinetd), patience)
+        Self::serving(guest, dir, &bins, &station, Joined::OverAxudp(ipmodemd), patience)
     }
 
     pub fn over_audio() -> Self {
@@ -162,7 +162,7 @@ impl GuestAndPacketd {
     pub fn log(&self) -> String {
         let packetd = format!("packetd:\n{}", tail(&self.dir.join("k1urf.log")));
         match &self.joined {
-            Joined::OverAxudp(axinetd) => format!("{packetd}\naxinetd:\n{}", axinetd.tail()),
+            Joined::OverAxudp(ipmodemd) => format!("{packetd}\nipmodemd:\n{}", ipmodemd.tail()),
             Joined::OverAudio(modems) => format!("{packetd}\n{}", modems.log()),
         }
     }

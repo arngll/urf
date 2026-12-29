@@ -1098,8 +1098,8 @@ tnc { address unix "/run/packetd/sessions.sock" }
 programs {
     aprsd "aprsd" "/etc/urf/aprsd.kdl"
     packetd "packetd" "/etc/urf/packetd.kdl"
-    axinetd "axinetd" "/etc/urf/axudp.kdl"
-    axinetd "axinetd" "--port-file" "/run/axtcp.ports" "/etc/urf/axtcp.kdl"
+    ipmodemd "ipmodemd" "/etc/urf/axudp.kdl"
+    ipmodemd "ipmodemd" "--port-file" "/run/axtcp.ports" "/etc/urf/axtcp.kdl"
     modem "/opt/tw/timberwolf" "/etc/urf/timberwolf.kdl"
 }
 "#,
@@ -1110,8 +1110,8 @@ programs {
                 "station: N7LEM",
                 "tnc: unix:/run/packetd/sessions.sock",
                 "starts modem: /opt/tw/timberwolf /etc/urf/timberwolf.kdl",
-                "starts axinetd: axinetd /etc/urf/axudp.kdl",
-                "starts axinetd: axinetd --port-file /run/axtcp.ports /etc/urf/axtcp.kdl",
+                "starts ipmodemd: ipmodemd /etc/urf/axudp.kdl",
+                "starts ipmodemd: ipmodemd --port-file /run/axtcp.ports /etc/urf/axtcp.kdl",
                 "starts packetd: packetd /etc/urf/packetd.kdl",
                 "starts aprsd: aprsd /etc/urf/aprsd.kdl",
             ]

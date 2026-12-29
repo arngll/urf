@@ -20,7 +20,7 @@ pub mod digipeat;
 
 pub use urf::dial;
 
-pub use testkit::axinetd::Axinetd;
+pub use testkit::ipmodemd;
 pub use testkit::linbpq::{Node, bpq_config, linbpq_bin};
 pub use testkit::packetd::{Address, Ether, Inp3, Netrom, Packetd, Station};
 pub use testkit::{

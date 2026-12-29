@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use testkit::axinetd::Axinetd;
+use testkit::ipmodemd;
 use testkit::jnos2::{FTPUSERS, JNOS2, autoexec, jnos2_bin, mailbox_banner};
 use testkit::packetd::{Bins, Packetd, Station};
 use testkit::{ChildGuard, SerialLine, Telnet, spawn, write_file};
@@ -32,11 +32,11 @@ impl Network {
         let dir = tempfile::tempdir().unwrap();
         let mut children = Vec::new();
 
-        let (mut axinetd, modem) = Axinetd::serving()
+        let (mut ipmodemd, modem) = ipmodemd::Config::serving()
             .kiss_listen("link", JNOS2, 0)
-            .start(&bins, &dir.path().join("axinetd.log"));
-        let kiss = axinetd.bound("socket.link", Duration::from_secs(10)).port();
-        children.push(axinetd);
+            .start(&bins, &dir.path().join("ipmodemd.log"));
+        let kiss = ipmodemd.bound("socket.link", Duration::from_secs(10)).port();
+        children.push(ipmodemd);
         let line = SerialLine::to_port(kiss, Duration::from_secs(10));
 
         let jnos = dir.path().join("jnos");

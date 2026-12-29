@@ -676,7 +676,7 @@ fn a_quoted_key_reads_as_its_bare_spelling() {
 #[test]
 fn a_station_may_start_several_modems_but_one_packetd() {
     assert_eq!(
-        report("programs { modem \"a\"\n modem \"b\"\n axinetd \"c\"\n axinetd \"d\" }"),
+        report("programs { modem \"a\"\n modem \"b\"\n ipmodemd \"c\"\n ipmodemd \"d\" }"),
         None
     );
     assert_eq!(

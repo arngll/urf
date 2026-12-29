@@ -714,7 +714,7 @@ pub struct GuestAndPeer {
     pub runtime: Runtime,
     pub peer: Peer,
     pub modem: Address,
-    _axinetd: ChildGuard,
+    _ipmodemd: ChildGuard,
     _dir: LogDir,
 }
 
@@ -723,7 +723,7 @@ impl GuestAndPeer {
         let guest = Guest::reset();
         guest.run(&format!("sudo rsparms -nodes add {ADDRESS} ax0 {CALL}"));
         let dir = log_dir();
-        let (axinetd, modem) = axudp(&bins(), &dir);
+        let (ipmodemd, modem) = axudp(&bins(), &dir);
         let runtime = Runtime::new().unwrap();
         let peer = runtime.block_on(async {
             let mut peer = Peer::attach(&modem, PORT, CALL, NEIGHBOR).await;
@@ -732,7 +732,7 @@ impl GuestAndPeer {
             peer.heard().await;
             peer
         });
-        Self { guest, runtime, peer, modem, _axinetd: axinetd, _dir: dir }
+        Self { guest, runtime, peer, modem, _ipmodemd: ipmodemd, _dir: dir }
     }
 
     fn calls(&mut self, lci: u16, called: &str) {

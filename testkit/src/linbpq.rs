@@ -61,7 +61,7 @@ pub struct Config<'a> {
 ///
 /// LinBPQ refuses to start if any of the globals here is missing.  The
 /// AXIP port maps packetd's callsign to the UDP address where its
-/// `axinetd` listens, so that LinBPQ can reply to it.  LinBPQ sends its
+/// `ipmodemd` listens, so that LinBPQ can reply to it.  LinBPQ sends its
 /// NODES broadcasts there because of the `B` on that entry and the
 /// `BROADCAST NODES` line: a broadcast has no station to resolve to an
 /// address, so AXIP has to be told where to send one.

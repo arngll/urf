@@ -6,7 +6,7 @@
 //! JNOS2's network interfaces reach only its own TCP/IP stack, so on a
 //! host without a tun device a serial port is its one way out: it
 //! attaches a pseudo-terminal as a KISS TNC, whose master
-//! [`SerialLine`] joins to `axinetd`'s KISS channel over TCP, and packetd
+//! [`SerialLine`] joins to `ipmodemd`'s KISS channel over TCP, and packetd
 //! is on the other side of that.  JNOS2 is driven through its mailbox,
 //! which answers a call and whose `C` command places one, as an
 //! operator on the air would drive it; it has no console here.
@@ -26,7 +26,7 @@ use urf_protocol::ax25::{ControlField, PollFinal, UnnumberedKind};
 use interop::packetd as support;
 use support::ax25_listen;
 use support::{
-    Axinetd, LONG_TIMERS, Netrom, Packetd, SerialLine, Station, bins, drain, listening, log_dir,
+    LONG_TIMERS, Netrom, Packetd, SerialLine, Station, bins, drain, ipmodemd, listening, log_dir,
     netrom_listen, spawn, station, tail, until, until_async, watch, write_file,
 };
 use testkit::jnos2::{FTPUSERS, JNOS2, autoexec, jnos2_bin, mailbox_banner, mailbox_prompt};
@@ -79,11 +79,11 @@ fn net(callsigns: &[&str], netrom: bool, port: &str) -> Net {
     let mut lines = Vec::new();
     let mut modems = Vec::new();
     for call in callsigns {
-        let (mut axinetd, modem) = Axinetd::serving()
+        let (mut ipmodemd, modem) = ipmodemd::Config::serving()
             .kiss_listen("link", JNOS2, 0)
-            .start(&bins, &dir.join(format!("axinetd-{call}.log")));
-        let kiss = axinetd.bound("socket.link", Duration::from_secs(10)).port();
-        children.push(axinetd);
+            .start(&bins, &dir.join(format!("ipmodemd-{call}.log")));
+        let kiss = ipmodemd.bound("socket.link", Duration::from_secs(10)).port();
+        children.push(ipmodemd);
         lines.push(SerialLine::to_port(kiss, Duration::from_secs(10)));
         modems.push(modem);
     }

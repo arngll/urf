@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use testkit::axinetd::Axinetd;
+use testkit::ipmodemd;
 use testkit::linbpq;
 use testkit::linbpq::{Config, Node, bpq_config, linbpq_bin};
 use testkit::packetd::{Bins, Netrom, Packetd, Station};
@@ -210,11 +210,11 @@ impl Network {
             &["mail", "chat"],
         ));
 
-        let (axinetd, modem) = Axinetd::serving()
+        let (ipmodemd, modem) = ipmodemd::Config::serving()
             .bind(packetd_udp)
             .peer("2m", "W9BPQ", bpq_udp)
-            .start(&bins, &dir.path().join("axinetd.log"));
-        children.push(axinetd);
+            .start(&bins, &dir.path().join("ipmodemd.log"));
+        children.push(ipmodemd);
 
         let station = Station::new("N7LEM", &modem)
             .port("udp", "2m")

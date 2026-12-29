@@ -81,7 +81,7 @@ fn a_neighbor_that_leaves_a_restart_unconfirmed_is_not_restarted_and_is_asked_ag
     let guest = Guest::reset();
     guest.run(&format!("sudo rsparms -nodes add {ADDRESS} ax0 {CALL}"));
     let dir = log_dir();
-    let (_axinetd, modem) = axudp(&bins(), &dir);
+    let (_ipmodemd, modem) = axudp(&bins(), &dir);
     let runtime = Runtime::new().unwrap();
     let mut peer = runtime.block_on(Peer::attach(&modem, PORT, CALL, NEIGHBOR));
     let _caller = guest.spawn(

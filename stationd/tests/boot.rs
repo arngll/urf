@@ -36,7 +36,7 @@ fn spawn(stationd: &Path, flags: &[&str], config: &Path, env: &[(&str, &str)]) -
 }
 
 const DAEMONS: [&str; 8] =
-    ["userd", "messagesd", "chatd", "webd", "timberwolf", "axinetd", "packetd", "aprsd"];
+    ["userd", "messagesd", "chatd", "webd", "timberwolf", "ipmodemd", "packetd", "aprsd"];
 const HELPERS: [&str; 13] = [
     "telnet",
     "ssh",
@@ -282,7 +282,7 @@ const KZ2X: &str = "station: KZ2X\n\
                     unix:/run/packetd-control/control.sock, \
              calls handed over at unix:/run/packetd/descriptors.sock\n\
                     starts modem: timberwolf /etc/urf/timberwolf.kdl\n\
-                    starts axinetd: axinetd /etc/urf/axinetd.kdl\n\
+                    starts ipmodemd: ipmodemd /etc/urf/ipmodemd.kdl\n\
                     starts packetd: packetd /etc/urf/packetd.kdl\n\
                     starts aprsd: aprsd /etc/urf/aprsd.kdl\n\
                     tls: self-signed certificate\n\
@@ -317,7 +317,7 @@ fn said_of_kz2x(installed: &Installed) -> String {
     let programs = installed.programs(
         &[
             ("modem", "timberwolf"),
-            ("axinetd", "axinetd"),
+            ("ipmodemd", "ipmodemd"),
             ("packetd", "packetd"),
             ("userd", "userd"),
             ("messagesd", "messagesd"),

@@ -595,9 +595,9 @@ fn programs() -> BoxedStrategy<Programs> {
         program(),
         program(),
     )
-        .prop_map(|(modem, axinetd, packetd, aprsd, ipgated, kissemud)| Programs {
+        .prop_map(|(modem, ipmodemd, packetd, aprsd, ipgated, kissemud)| Programs {
             modem,
-            axinetd,
+            ipmodemd,
             packetd,
             aprsd,
             ipgated,
@@ -970,7 +970,7 @@ fn station_config() -> BoxedStrategy<crate::Config> {
             let programs = if tnc.is_some() {
                 all
             } else {
-                Programs { modem: all.modem, axinetd: all.axinetd, ..Programs::default() }
+                Programs { modem: all.modem, ipmodemd: all.ipmodemd, ..Programs::default() }
             };
             let (storage, sockets, users, messages, libexec) = kept;
             let tls = tls.or(presenting(services.as_ref()));
@@ -1300,9 +1300,9 @@ fn each_program_is_written_with_its_arguments_in_the_order_they_are_started() {
     };
     let programs = Programs {
         modem: vec![line("timberwolf", &["/etc/urf/timberwolf.kdl"])],
-        axinetd: vec![
-            line("axinetd", &["/etc/urf/axudp.kdl"]),
-            line("axinetd", &["/etc/urf/axtcp.kdl"]),
+        ipmodemd: vec![
+            line("ipmodemd", &["/etc/urf/axudp.kdl"]),
+            line("ipmodemd", &["/etc/urf/axtcp.kdl"]),
         ],
         packetd: Some(line("packetd", &["/etc/urf/packetd.kdl"])),
         kissemud: Some(line("/opt/urf/kissemud", &["/etc/urf/kissemud.kdl"])),
@@ -1311,7 +1311,7 @@ fn each_program_is_written_with_its_arguments_in_the_order_they_are_started() {
     assert_eq!(
         super::document(vec![super::programs(&programs)]),
         "programs {\n    modem \"timberwolf\" \"/etc/urf/timberwolf.kdl\"\n    \
-         axinetd \"axinetd\" \"/etc/urf/axudp.kdl\"\n    axinetd \"axinetd\" \"/etc/urf/axtcp.kdl\"\n    \
+         ipmodemd \"ipmodemd\" \"/etc/urf/axudp.kdl\"\n    ipmodemd \"ipmodemd\" \"/etc/urf/axtcp.kdl\"\n    \
          packetd \"packetd\" \"/etc/urf/packetd.kdl\"\n    \
          kissemud \"/opt/urf/kissemud\" \"/etc/urf/kissemud.kdl\"\n}\n"
     );

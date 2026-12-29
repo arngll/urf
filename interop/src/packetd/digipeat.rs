@@ -20,7 +20,7 @@ use std::path::Path;
 
 use testkit::packetd::Bins;
 
-use super::{Address, Axinetd, ChildGuard, Station};
+use super::{Address, ChildGuard, Station, ipmodemd};
 
 /// The station in the middle: a port on each channel, each repeating
 /// to the other for `alias`, on the modem at `modem`.
@@ -38,9 +38,9 @@ pub fn end_station(modem: &Address, callsign: &str, channel: &str) -> Station {
     Station::new(callsign, modem).port("p1", channel)
 }
 
-/// One `axinetd` for a station: `bind` is its UDP address, and each
+/// One `ipmodemd` for a station: `bind` is its UDP address, and each
 /// channel names a neighbor to reach on it.
-pub fn axinetd(
+pub fn ipmodemd(
     bins: &Bins,
     dir: &Path,
     name: &str,
@@ -49,8 +49,8 @@ pub fn axinetd(
 ) -> (ChildGuard, Address) {
     peers
         .iter()
-        .fold(Axinetd::serving().bind(bind), |axinetd, (channel, station, at)| {
-            axinetd.peer(channel, station, *at)
+        .fold(ipmodemd::Config::serving().bind(bind), |ipmodemd, (channel, station, at)| {
+            ipmodemd.peer(channel, station, *at)
         })
-        .start(bins, &dir.join(format!("axinetd-{name}.log")))
+        .start(bins, &dir.join(format!("ipmodemd-{name}.log")))
 }

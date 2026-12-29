@@ -2,12 +2,12 @@
 
 mod arngll;
 mod ax25;
-mod axinetd;
 mod axtcp;
 mod digipeat;
 mod digipeater;
 mod handing;
 mod inp3;
+mod ipmodemd;
 mod lossy;
 mod modem;
 mod negotiate;

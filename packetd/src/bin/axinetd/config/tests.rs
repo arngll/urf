@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 use super::*;
 
 const STATION: &str = r#"
-listen unix "/run/urf/axinetd/axinetd.sock"
+listen unix "/run/urf/ipmodemd/ipmodemd.sock"
 
 socket "udp0" bind udp "*" 10093
 socket "udp1" bind udp "127.0.0.1" 10094
@@ -38,7 +38,7 @@ fn refusal(input: &str) -> String {
 
 fn with_routes(routes: &str) -> String {
     format!(
-        "listen unix \"/run/axinetd.sock\"\n\
+        "listen unix \"/run/ipmodemd.sock\"\n\
          socket \"udp0\" bind udp \"*\" 10093\n\
          channel \"a\" {{\n    route \"kw1u\" udp \"udp0\" \"kw1u.net\" 10093\n}}\n\
          channel \"b\" {{\n{routes}\n}}\n"
@@ -51,7 +51,7 @@ fn refused_route(route: &str) -> String {
 
 fn with_tcp(more: &str) -> String {
     format!(
-        "listen unix \"/run/axinetd.sock\"\n\
+        "listen unix \"/run/ipmodemd.sock\"\n\
          socket \"tcp0\" bind tcp \"*\" 10093\n\
          channel \"a\" {{\n    route \"kw1u\" tcp listen \"tcp0\" \"kw1u.net\"\n}}\n{more}\n"
     )
@@ -65,7 +65,7 @@ fn refused_socket(socket: &str) -> String {
 fn check_says_what_was_read() {
     assert_eq!(
         Config::parse(STATION).unwrap().summary().join("\n"),
-        "listen: unix:/run/urf/axinetd/axinetd.sock\n\
+        "listen: unix:/run/urf/ipmodemd/ipmodemd.sock\n\
          mtu: 500\n\
          socket udp0: udp *:10093\n\
          socket udp1: udp 127.0.0.1:10094\n\
@@ -109,7 +109,7 @@ fn a_file_is_read_to_its_sockets_and_channels() {
 
 #[test]
 fn a_file_without_listen_is_refused() {
-    let input = with_tcp("").replace("listen unix \"/run/axinetd.sock\"\n", "");
+    let input = with_tcp("").replace("listen unix \"/run/ipmodemd.sock\"\n", "");
     assert_eq!(refusal(&input), "missing listen");
 }
 
@@ -137,7 +137,7 @@ fn a_key_that_is_not_known_is_refused_with_its_line() {
 
 #[test]
 fn a_file_without_a_channel_is_refused() {
-    assert_eq!(refusal("listen unix \"/run/axinetd.sock\""), "missing channel");
+    assert_eq!(refusal("listen unix \"/run/ipmodemd.sock\""), "missing channel");
 }
 
 #[test]

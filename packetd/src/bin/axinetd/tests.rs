@@ -67,11 +67,11 @@ fn loopback(last: u8) -> IpAddr {
 }
 
 fn parsed(arguments: &[&str]) -> Result<Args, clap::Error> {
-    Args::try_parse_from(std::iter::once("axinetd").chain(arguments.iter().copied()))
+    Args::try_parse_from(std::iter::once("ipmodemd").chain(arguments.iter().copied()))
 }
 
 fn file(channels: &str) -> Config {
-    Config::parse(&format!("listen unix \"/run/axinetd.sock\"\n{channels}")).unwrap()
+    Config::parse(&format!("listen unix \"/run/ipmodemd.sock\"\n{channels}")).unwrap()
 }
 
 fn over_udp(host: &str, port: u16) -> Config {
@@ -108,20 +108,20 @@ fn to_n7lem_of(octets: usize) -> Vec<u8> {
     to_n7lem(&vec![0; octets - to_n7lem(b"").len()])
 }
 
-async fn started(config: &Config, names: Arc<Answers>) -> Arc<Axinetd> {
-    let (axinetd, mut receiving) = Axinetd::start(config, names).await.unwrap();
+async fn started(config: &Config, names: Arc<Answers>) -> Arc<Ipmodemd> {
+    let (ipmodemd, mut receiving) = Ipmodemd::start(config, names).await.unwrap();
     receiving.detach_all();
-    axinetd
+    ipmodemd
 }
 
-async fn started_on(sockets: Sockets, config: &Config, names: Arc<Answers>) -> Arc<Axinetd> {
-    let (axinetd, mut receiving) = Axinetd::start_on(sockets, config, names).await;
+async fn started_on(sockets: Sockets, config: &Config, names: Arc<Answers>) -> Arc<Ipmodemd> {
+    let (ipmodemd, mut receiving) = Ipmodemd::start_on(sockets, config, names).await;
     receiving.detach_all();
-    axinetd
+    ipmodemd
 }
 
-fn receiving_on(axinetd: &Axinetd) -> SocketAddr {
-    axinetd.udp[0].sockets()[0].local_addr().unwrap()
+fn receiving_on(ipmodemd: &Ipmodemd) -> SocketAddr {
+    ipmodemd.udp[0].sockets()[0].local_addr().unwrap()
 }
 
 #[test]
@@ -283,7 +283,7 @@ async fn closing_the_next_connection(server: &TcpListener) -> Instant {
 async fn a_tcp_peer_that_closes_each_connection_at_once_is_called_again_after_a_wait_that_grows() {
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = server.local_addr().unwrap().port();
-    let _axinetd = started(&connecting_over_tcp("127.0.0.1", port), no_names()).await;
+    let _ipmodemd = started(&connecting_over_tcp("127.0.0.1", port), no_names()).await;
 
     let first = closing_the_next_connection(&server).await;
     let second = closing_the_next_connection(&server).await;
@@ -299,7 +299,7 @@ async fn a_tcp_peer_that_closes_each_connection_at_once_is_called_again_after_a_
 async fn a_tcp_peer_lost_after_it_stayed_connected_is_called_again_at_once() {
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = server.local_addr().unwrap().port();
-    let _axinetd = started(&connecting_over_tcp("127.0.0.1", port), no_names()).await;
+    let _ipmodemd = started(&connecting_over_tcp("127.0.0.1", port), no_names()).await;
 
     let (kept, _) = server.accept().await.unwrap();
     tokio::time::sleep(RECONNECT).await;
@@ -315,7 +315,7 @@ async fn a_tcp_peer_lost_after_it_stayed_connected_is_called_again_at_once() {
 
 async fn next_connection(server: &TcpListener) -> TcpStream {
     let accepted = tokio::time::timeout(Duration::from_secs(5), server.accept()).await;
-    accepted.expect("axinetd connects").unwrap().0
+    accepted.expect("ipmodemd connects").unwrap().0
 }
 
 #[tokio::test]
@@ -330,8 +330,8 @@ channel "link" {{
 }}
 "#
     ));
-    let axinetd = started(&config, no_names()).await;
-    let mut heard = hearing(&axinetd).await;
+    let ipmodemd = started(&config, no_names()).await;
+    let mut heard = hearing(&ipmodemd).await;
     let first = [&b"\x00\x12"[..], &with_trailer(KIDDER_FROM_KZ2X_10)].concat();
 
     let mut connection = next_connection(&server).await;
@@ -342,7 +342,7 @@ channel "link" {{
     assert_eq!((frame.channel.as_str(), &frame.payload[..]), ("link", &b"123456789"[..]));
 
     let to_g8pzt = saying("G8PZT", b"a \xc0 and \xdb in it");
-    assert!(transmitted(&axinetd, &to_g8pzt).await.accepted);
+    assert!(transmitted(&ipmodemd, &to_g8pzt).await.accepted);
     let record = [&b"\x00\x21"[..], &with_trailer(&to_g8pzt)].concat();
     read_exactly(&mut connection, &record).await;
 
@@ -360,14 +360,14 @@ async fn a_tcp_peer_with_a_host_name_is_connected_to_at_the_address_the_name_has
     both_connected(&slave, &master).await;
 }
 
-fn connected(axinetd: &Axinetd) -> bool {
-    match &axinetd.channels["link"].peers[0] {
+fn connected(ipmodemd: &Ipmodemd) -> bool {
+    match &ipmodemd.channels["link"].peers[0] {
         Peer::Tcp { outbox, .. } => !outbox.borrow().is_closed(),
         Peer::Udp { .. } => false,
     }
 }
 
-async fn both_connected(slave: &Axinetd, master: &Axinetd) {
+async fn both_connected(slave: &Ipmodemd, master: &Ipmodemd) {
     tokio::time::timeout(Duration::from_secs(5), async {
         while !(connected(slave) && connected(master)) {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -387,12 +387,12 @@ fn on_link(payload: &[u8]) -> modem::TransmitRequest {
     }
 }
 
-async fn transmitted(axinetd: &Axinetd, payload: &[u8]) -> modem::TransmitResponse {
-    axinetd.transmit_frame(on_link(payload)).await
+async fn transmitted(ipmodemd: &Ipmodemd, payload: &[u8]) -> modem::TransmitResponse {
+    ipmodemd.transmit_frame(on_link(payload)).await
 }
 
-async fn hearing(axinetd: &Arc<Axinetd>) -> <Service as Modem>::ReceiveFramesStream {
-    let service = Service(Arc::clone(axinetd));
+async fn hearing(ipmodemd: &Arc<Ipmodemd>) -> <Service as Modem>::ReceiveFramesStream {
+    let service = Service(Arc::clone(ipmodemd));
     service.receive_frames(Request::new(modem::ReceiveRequest {})).await.unwrap().into_inner()
 }
 
@@ -438,11 +438,11 @@ async fn a_frame_transmitted_to_a_peer_is_received_there_as_it_was() {
 #[tokio::test]
 async fn the_frames_of_a_stream_are_answered_in_order_and_a_refused_one_does_not_end_it() {
     let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let axinetd = started(&over_udp("127.0.0.1", port_of(&peer)), no_names()).await;
+    let ipmodemd = started(&over_udp("127.0.0.1", port_of(&peer)), no_names()).await;
     let bound = listen::bind(&"127.0.0.1:0".parse().unwrap()).await.unwrap();
     let address = format!("http://{}", bound.at().unwrap()).parse().unwrap();
     let router =
-        tonic::transport::Server::builder().add_service(ModemServer::new(Service(axinetd)));
+        tonic::transport::Server::builder().add_service(ModemServer::new(Service(ipmodemd)));
     tokio::spawn(listen::serve(bound.incoming(), router));
 
     let mut client = modem::modem_client::ModemClient::new(urf::dial::dial_lazy(&address));
@@ -474,8 +474,8 @@ fn port_of(socket: &UdpSocket) -> u16 {
     socket.local_addr().unwrap().port()
 }
 
-fn peer_address(axinetd: &Axinetd, channel: &str) -> watch::Receiver<Option<SocketAddr>> {
-    match &axinetd.channels[channel].peers[0] {
+fn peer_address(ipmodemd: &Ipmodemd, channel: &str) -> watch::Receiver<Option<SocketAddr>> {
+    match &ipmodemd.channels[channel].peers[0] {
         Peer::Udp { address, .. } => address.clone(),
         Peer::Tcp { .. } => panic!("{channel} is a TCP channel"),
     }
@@ -493,27 +493,27 @@ async fn a_channel_sends_to_the_address_its_peers_name_has_after_the_next_lookup
     let port = port_of(&before);
     let after = UdpSocket::bind((loopback(2), port)).await.unwrap();
     let names = Answers::starting(Ok(vec![Ipv6Addr::LOCALHOST.into(), loopback(1)]));
-    let axinetd = started(&over_udp("n3hym.example.net", port), Arc::clone(&names)).await;
-    let mut address = peer_address(&axinetd, "link");
+    let ipmodemd = started(&over_udp("n3hym.example.net", port), Arc::clone(&names)).await;
+    let mut address = peer_address(&ipmodemd, "link");
 
     let first = SocketAddr::new(loopback(1), port);
     address.wait_for(|known| *known == Some(first)).await.unwrap();
-    assert!(transmitted(&axinetd, &to_n7lem(b"to the first")).await.accepted);
+    assert!(transmitted(&ipmodemd, &to_n7lem(b"to the first")).await.accepted);
     assert_eq!(received(&before).await, with_trailer(&to_n7lem(b"to the first")));
 
     names.become_these(Ok(vec![loopback(2)]));
     let second = SocketAddr::new(loopback(2), port);
     address.wait_for(|known| *known == Some(second)).await.unwrap();
-    assert!(transmitted(&axinetd, &to_n7lem(b"to the second")).await.accepted);
+    assert!(transmitted(&ipmodemd, &to_n7lem(b"to the second")).await.accepted);
     assert_eq!(received(&after).await, with_trailer(&to_n7lem(b"to the second")));
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_name_is_looked_up_at_the_start_and_every_five_minutes_and_a_failure_keeps_the_address() {
     let names = Answers::starting(Ok(vec![loopback(1)]));
-    let axinetd = started(&over_udp("n3hym.example.net", 10093), Arc::clone(&names)).await;
+    let ipmodemd = started(&over_udp("n3hym.example.net", 10093), Arc::clone(&names)).await;
     let started = Instant::now();
-    let mut address = peer_address(&axinetd, "link");
+    let mut address = peer_address(&ipmodemd, "link");
     let first = Some(SocketAddr::new(loopback(1), 10093));
     address.wait_for(|known| *known == first).await.unwrap();
 
@@ -537,26 +537,27 @@ channel "lost" {{ route "n7lem" udp "udp" "n3hym.example.net" {port}; }}
 "#,
         port = port_of(&peer),
     ));
-    let axinetd = started(&config, Arc::clone(&names)).await;
+    let ipmodemd = started(&config, Arc::clone(&names)).await;
     let found = to_n7lem(b"found");
     let on_lost = || {
-        axinetd.transmit_frame(modem::TransmitRequest { channel: "lost".into(), ..on_link(&found) })
+        ipmodemd
+            .transmit_frame(modem::TransmitRequest { channel: "lost".into(), ..on_link(&found) })
     };
 
     let refused = on_lost().await;
     let error = "the peer's address is not known".to_owned();
     assert_eq!(refused, modem::TransmitResponse { accepted: false, error, no_route: false });
-    assert!(transmitted(&axinetd, &to_n7lem(b"a frame")).await.accepted);
+    assert!(transmitted(&ipmodemd, &to_n7lem(b"a frame")).await.accepted);
     assert_eq!(received(&peer).await, with_trailer(&to_n7lem(b"a frame")));
 
     names.become_these(Ok(vec![loopback(1)]));
-    peer_address(&axinetd, "lost").wait_for(Option::is_some).await.unwrap();
+    peer_address(&ipmodemd, "lost").wait_for(Option::is_some).await.unwrap();
     assert!(on_lost().await.accepted);
     assert_eq!(received(&peer).await, with_trailer(&found));
 }
 
 #[tokio::test(start_paused = true)]
-async fn axinetd_starts_once_every_peers_name_has_been_looked_up_though_one_is_not_found() {
+async fn ipmodemd_starts_once_every_peers_name_has_been_looked_up_though_one_is_not_found() {
     let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let port = peer.local_addr().unwrap().port();
     let config = file(&format!(
@@ -571,7 +572,7 @@ channel "link" {{
     ));
     let (ask, mut asked) = mpsc::unbounded_channel();
     let mut starting =
-        tokio::spawn(async move { Axinetd::start(&config, Arc::new(Asking(ask))).await });
+        tokio::spawn(async move { Ipmodemd::start(&config, Arc::new(Asking(ask))).await });
     let n3hym = asked.recv().await.unwrap();
     let kw1u = asked.recv().await.unwrap();
     assert_eq!(
@@ -585,9 +586,9 @@ channel "link" {{
     assert!(tokio::time::timeout(minute, &mut starting).await.is_err(), "one has not ended");
 
     n3hym.answer.send(Ok(vec![loopback(1)])).unwrap();
-    let (axinetd, _receiving) = starting.await.unwrap().unwrap();
+    let (ipmodemd, _receiving) = starting.await.unwrap().unwrap();
     let nodes = ui("NODES", "KZ2X", &[]);
-    assert!(transmitted(&axinetd, &nodes).await.accepted);
+    assert!(transmitted(&ipmodemd, &nodes).await.accepted);
     assert_eq!(received(&peer).await, with_trailer(&nodes));
 }
 
@@ -630,14 +631,14 @@ fn a_datagram_from_an_address_no_peer_has_is_from_nobody() {
 async fn a_peer_that_sends_from_another_port_is_heard_and_is_sent_to_at_its_own() {
     let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let behind_nat = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let axinetd = started(&over_udp("127.0.0.1", port_of(&peer)), no_names()).await;
-    let mut heard = hearing(&axinetd).await;
+    let ipmodemd = started(&over_udp("127.0.0.1", port_of(&peer)), no_names()).await;
+    let mut heard = hearing(&ipmodemd).await;
 
-    behind_nat.send_to(&with_trailer(b"from another port"), receiving_on(&axinetd)).await.unwrap();
+    behind_nat.send_to(&with_trailer(b"from another port"), receiving_on(&ipmodemd)).await.unwrap();
     let frame = next(&mut heard).await;
     assert_eq!((frame.channel.as_str(), &frame.payload[..]), ("link", &b"from another port"[..]));
 
-    assert!(transmitted(&axinetd, &to_n7lem(b"in answer")).await.accepted);
+    assert!(transmitted(&ipmodemd, &to_n7lem(b"in answer")).await.accepted);
     assert_eq!(received(&peer).await, with_trailer(&to_n7lem(b"in answer")));
 }
 
@@ -663,18 +664,18 @@ channel "link" {{
         port_of(&near),
         port_of(&far),
     ));
-    let axinetd = started(&config, no_names()).await;
-    let mut heard = hearing(&axinetd).await;
+    let ipmodemd = started(&config, no_names()).await;
+    let mut heard = hearing(&ipmodemd).await;
 
     let call = ui("KZ2X", "N7LEM", &[]);
-    near.send_to(&with_trailer(&call), receiving_on(&axinetd)).await.unwrap();
+    near.send_to(&with_trailer(&call), receiving_on(&ipmodemd)).await.unwrap();
     let frame = next(&mut heard).await;
     assert_eq!((frame.channel.as_str(), &frame.payload[..]), ("link", &call[..]));
 
     let answer = ui("N7LEM", "KZ2X", &[]);
     let nodes = ui("NODES", "KZ2X", &[]);
-    assert!(transmitted(&axinetd, &answer).await.accepted);
-    assert!(transmitted(&axinetd, &nodes).await.accepted);
+    assert!(transmitted(&ipmodemd, &answer).await.accepted);
+    assert!(transmitted(&ipmodemd, &nodes).await.accepted);
     assert_eq!(received(&near).await, with_trailer(&answer));
     assert_eq!(received(&near).await, with_trailer(&nodes));
     assert_eq!(received(&far).await, with_trailer(&nodes), "the first frame it is sent");
@@ -695,12 +696,12 @@ channel "link" {{
 "#,
         port = port_of(&peer),
     ));
-    let axinetd = started(&config, names).await;
-    peer_address(&axinetd, "link").wait_for(Option::is_some).await.unwrap();
+    let ipmodemd = started(&config, names).await;
+    peer_address(&ipmodemd, "link").wait_for(Option::is_some).await.unwrap();
 
     let [first, second] = [&b"first"[..], b"second"].map(|info| saying("NODES", info));
-    assert!(transmitted(&axinetd, &first).await.accepted);
-    assert!(transmitted(&axinetd, &second).await.accepted);
+    assert!(transmitted(&ipmodemd, &first).await.accepted);
+    assert!(transmitted(&ipmodemd, &second).await.accepted);
     assert_eq!(received(&peer).await, with_trailer(&first));
     assert_eq!(received(&peer).await, with_trailer(&second));
 }
@@ -720,23 +721,23 @@ channel "link" {{
 "#,
         port_of(&peer),
     ));
-    let axinetd = started(&config, no_names()).await;
+    let ipmodemd = started(&config, no_names()).await;
 
     let nodes = ui("NODES", "KZ2X", &[]);
-    assert!(transmitted(&axinetd, &nodes).await.accepted);
+    assert!(transmitted(&ipmodemd, &nodes).await.accepted);
     assert_eq!(received(&peer).await, with_trailer(&nodes));
 }
 
 #[test]
 fn a_file_and_a_port_file_are_taken_together() {
-    let args = parsed(&["/etc/urf/axinetd.kdl", "--port-file=/run/axinetd.ports"]).unwrap();
-    assert_eq!(args.file, std::path::Path::new("/etc/urf/axinetd.kdl"));
-    assert_eq!(args.port_file.as_deref(), Some(camino::Utf8Path::new("/run/axinetd.ports")));
+    let args = parsed(&["/etc/urf/ipmodemd.kdl", "--port-file=/run/ipmodemd.ports"]).unwrap();
+    assert_eq!(args.file, std::path::Path::new("/etc/urf/ipmodemd.kdl"));
+    assert_eq!(args.port_file.as_deref(), Some(camino::Utf8Path::new("/run/ipmodemd.ports")));
 }
 
 #[test]
 fn a_file_is_needed() {
-    for arguments in [&[][..], &["--check"], &["--port-file=/run/axinetd.ports"]] {
+    for arguments in [&[][..], &["--check"], &["--port-file=/run/ipmodemd.ports"]] {
         let refused = parsed(arguments).err().map(|e| e.kind());
         assert_eq!(refused, Some(ErrorKind::MissingRequiredArgument), "{arguments:?}");
     }
@@ -745,7 +746,7 @@ fn a_file_is_needed() {
 #[test]
 fn a_channel_and_what_goes_with_it_cannot_be_given_by_options() {
     for option in [
-        "--listen=/run/axinetd.sock",
+        "--listen=/run/ipmodemd.sock",
         "--bind=0.0.0.0:10093",
         "--peer=link=192.0.2.1:10093",
         "--tcp-connect=link=192.0.2.1:10093",
@@ -753,7 +754,7 @@ fn a_channel_and_what_goes_with_it_cannot_be_given_by_options() {
         "--kiss-listen=link=127.0.0.1:10093",
         "--mtu=330",
     ] {
-        let refused = parsed(&["/etc/urf/axinetd.kdl", option]).err().map(|e| e.kind());
+        let refused = parsed(&["/etc/urf/ipmodemd.kdl", option]).err().map(|e| e.kind());
         assert_eq!(refused, Some(ErrorKind::UnknownArgument), "{option}");
     }
 }
@@ -775,11 +776,11 @@ channel "link" {{
         kw1u = port_of(&kw1u),
         hb1bbs = port_of(&hb1bbs),
     ));
-    let axinetd = started(&config, no_names()).await;
+    let ipmodemd = started(&config, no_names()).await;
 
     let frames = ["KW1U-7", "HB1BBS", "N7LEM", "NODES"].map(|dst| ui(dst, "KZ2X", &[]));
     for frame in &frames {
-        assert!(transmitted(&axinetd, frame).await.accepted);
+        assert!(transmitted(&ipmodemd, frame).await.accepted);
     }
     let [to_kw1u, to_hb1bbs, to_n7lem, nodes] = frames.map(|frame| with_trailer(&frame));
     assert_eq!(received(&kw1u).await, to_kw1u);
@@ -805,20 +806,20 @@ channel "link" {{
         port_of(&kw1u),
         port_of(&hb1bbs),
     ));
-    let axinetd = started(&config, no_names()).await;
+    let ipmodemd = started(&config, no_names()).await;
 
     let unknown = [SABM, SABME, I, DISC, b"\x03\xf0hi"];
     for frame in unknown.map(|rest| frame("1RNHUB", "KZ2X-15", &[], rest)) {
-        let answer = transmitted(&axinetd, &frame).await;
+        let answer = transmitted(&ipmodemd, &frame).await;
         let error = "no route names 1RNHUB and it has not been heard".to_owned();
         assert_eq!(answer, modem::TransmitResponse { accepted: false, error, no_route: true });
     }
-    let answer = transmitted(&axinetd, &frame("NODES", "KZ2X-15", &[], SABME)).await;
+    let answer = transmitted(&ipmodemd, &frame("NODES", "KZ2X-15", &[], SABME)).await;
     let error = "no route names NODES and it has not been heard".to_owned();
     assert_eq!(answer, modem::TransmitResponse { accepted: false, error, no_route: true });
 
     let qst = ui("QST", "KZ2X", &[]);
-    assert!(transmitted(&axinetd, &qst).await.accepted);
+    assert!(transmitted(&ipmodemd, &qst).await.accepted);
     assert_eq!(received(&kw1u).await, with_trailer(&qst), "the first frame it is sent");
     assert_eq!(received(&hb1bbs).await, with_trailer(&qst), "the first frame it is sent");
 }
@@ -839,9 +840,9 @@ channel "link" {{
         ipv4.local_addr().unwrap().port(),
         ipv6.local_addr().unwrap().port(),
     ));
-    let axinetd = started(&config, no_names()).await;
-    let mut heard = hearing(&axinetd).await;
-    let port = receiving_on(&axinetd).port();
+    let ipmodemd = started(&config, no_names()).await;
+    let mut heard = hearing(&ipmodemd).await;
+    let port = receiving_on(&ipmodemd).port();
 
     ipv4.send_to(&with_trailer(b"over IPv4"), (loopback(1), port)).await.unwrap();
     assert_eq!(next(&mut heard).await.payload, b"over IPv4".to_vec());
@@ -849,7 +850,7 @@ channel "link" {{
     assert_eq!(next(&mut heard).await.payload, b"over IPv6".to_vec());
 
     let nodes = ui("NODES", "KZ2X", &[]);
-    assert!(transmitted(&axinetd, &nodes).await.accepted);
+    assert!(transmitted(&ipmodemd, &nodes).await.accepted);
     assert_eq!(received(&ipv4).await, with_trailer(&nodes));
     assert_eq!(received(&ipv6).await, with_trailer(&nodes));
 }
@@ -862,8 +863,8 @@ async fn receiving_ends_with_the_error_the_socket_gives() {
     let socket = Arc::new(UdpSocket::from_std(socket).unwrap());
     far.send(b"from no Internet address").unwrap();
 
-    let axinetd = started(&over_udp("127.0.0.1", 10093), no_names()).await;
-    let receiving = axinetd.receive(0, socket);
+    let ipmodemd = started(&over_udp("127.0.0.1", 10093), no_names()).await;
+    let receiving = ipmodemd.receive(0, socket);
     let stopped = tokio::time::timeout(Duration::from_secs(5), receiving).await;
     let error: anyhow::Error = stopped.expect("receiving ends");
     assert_eq!(format!("{error:#}"), "cannot receive datagrams: invalid argument");
@@ -881,9 +882,9 @@ channel "link" { route "n3hym" udp "udp" "n3hym.example.net" 10093; }
     let socket = Socket { name: "udp".into(), bind: ipv4_alone };
     let sockets = Sockets::bind(&[socket], &[]).unwrap();
     let names = Answers::starting(Ok(vec![Ipv6Addr::LOCALHOST.into(), loopback(1)]));
-    let axinetd = started_on(sockets, &config, names).await;
+    let ipmodemd = started_on(sockets, &config, names).await;
 
-    let mut address = peer_address(&axinetd, "link");
+    let mut address = peer_address(&ipmodemd, "link");
     let found = *address.wait_for(Option::is_some).await.unwrap();
     assert_eq!(found, Some(SocketAddr::new(loopback(1), 10093)));
 }
@@ -903,9 +904,9 @@ channel "tcp"  { route "kw1u"  tcp listen  "tcp0" "127.0.0.1"; }
 channel "kiss" { route "n7lem" kiss listen "tcp0" "n3hym.example.net"; }
 "#,
     );
-    let axinetd = started(&config, Answers::starting(Ok(vec![loopback(9), loopback(2)]))).await;
-    let at = axinetd.listeners.at("socket.tcp0").unwrap();
-    let mut heard = hearing(&axinetd).await;
+    let ipmodemd = started(&config, Answers::starting(Ok(vec![loopback(9), loopback(2)]))).await;
+    let at = ipmodemd.listeners.at("socket.tcp0").unwrap();
+    let mut heard = hearing(&ipmodemd).await;
 
     let mut kw1u = calling(loopback(1), at).await;
     kw1u.write_all(&fended(&Framing::Trailer.body(b"from KW1U"))).await.unwrap();
@@ -939,9 +940,9 @@ socket "tcp0" bind tcp "127.0.0.1" 0
 channel "link" { route "kw1u" tcp listen "tcp0" "127.0.0.1"; }
 "#,
     );
-    let axinetd = started(&config, no_names()).await;
-    let at = axinetd.listeners.at("socket.tcp0").unwrap();
-    let mut heard = hearing(&axinetd).await;
+    let ipmodemd = started(&config, no_names()).await;
+    let at = ipmodemd.listeners.at("socket.tcp0").unwrap();
+    let mut heard = hearing(&ipmodemd).await;
 
     let mut older = calling(loopback(1), at).await;
     older.write_all(&fended(&Framing::Trailer.body(b"from the older"))).await.unwrap();
@@ -952,7 +953,7 @@ channel "link" { route "kw1u" tcp listen "tcp0" "127.0.0.1"; }
     assert_eq!(next(&mut heard).await.payload, b"from the newer".to_vec());
 
     let to_the_newer = saying("KW1U", b"to the newer");
-    assert!(transmitted(&axinetd, &to_the_newer).await.accepted);
+    assert!(transmitted(&ipmodemd, &to_the_newer).await.accepted);
     read_exactly(&mut newer, &fended(&Framing::Trailer.body(&to_the_newer))).await;
 
     let mut left = Vec::new();
@@ -970,15 +971,15 @@ socket "tcp0" bind tcp "127.0.0.1" 0
 channel "link" { route "n7lem" kiss listen "tcp0" "127.0.0.1"; }
 "#,
     );
-    let axinetd = started(&config, no_names()).await;
-    let at = axinetd.listeners.at("socket.tcp0").unwrap();
-    let mut heard = hearing(&axinetd).await;
+    let ipmodemd = started(&config, no_names()).await;
+    let at = ipmodemd.listeners.at("socket.tcp0").unwrap();
+    let mut heard = hearing(&ipmodemd).await;
 
     let mut older = calling(loopback(1), at).await;
     older.write_all(&fended(&Framing::Kiss.body(b"from the older"))).await.unwrap();
     assert_eq!(next(&mut heard).await.payload, b"from the older".to_vec());
     let refused = loop {
-        let answer = transmitted(&axinetd, &to_n7lem_of(60_000)).await;
+        let answer = transmitted(&ipmodemd, &to_n7lem_of(60_000)).await;
         if !answer.accepted {
             break answer.error;
         }
@@ -990,29 +991,29 @@ channel "link" { route "n7lem" kiss listen "tcp0" "127.0.0.1"; }
     newer.write_all(&fended(&Framing::Kiss.body(b"from the newer"))).await.unwrap();
     assert_eq!(next(&mut heard).await.payload, b"from the newer".to_vec());
     let to_the_newer = to_n7lem(b"to the newer");
-    assert!(transmitted(&axinetd, &to_the_newer).await.accepted);
+    assert!(transmitted(&ipmodemd, &to_the_newer).await.accepted);
     read_exactly(&mut newer, &fended(&Framing::Kiss.body(&to_the_newer))).await;
 }
 
 #[tokio::test]
 async fn a_frame_is_refused_once_the_tcp_peers_connection_has_ended() {
-    let axinetd = started(&listening_over_tcp(), no_names()).await;
-    let at = axinetd.listeners.at("socket.tcp0").unwrap();
-    let mut heard = hearing(&axinetd).await;
+    let ipmodemd = started(&listening_over_tcp(), no_names()).await;
+    let at = ipmodemd.listeners.at("socket.tcp0").unwrap();
+    let mut heard = hearing(&ipmodemd).await;
 
     let mut peer = calling(loopback(1), at).await;
     peer.write_all(&fended(&Framing::Trailer.body(b"from the peer"))).await.unwrap();
     assert_eq!(next(&mut heard).await.payload, b"from the peer".to_vec());
     drop(peer);
     tokio::time::timeout(Duration::from_secs(5), async {
-        while connected(&axinetd) {
+        while connected(&ipmodemd) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
     .expect("the connection ends");
 
-    let answer = transmitted(&axinetd, &to_n7lem(b"too late")).await;
+    let answer = transmitted(&ipmodemd, &to_n7lem(b"too late")).await;
     assert_eq!((answer.accepted, answer.error.as_str()), (false, "the TCP peer is not connected"));
 }
 
@@ -1037,7 +1038,7 @@ async fn tcp_ends_an_accepted_connection_whose_peer_has_been_gone_for_ninety_sec
 }
 
 #[tokio::test]
-async fn tcp_ends_a_connection_axinetd_made_whose_peer_has_been_gone_for_ninety_seconds() {
+async fn tcp_ends_a_connection_ipmodemd_made_whose_peer_has_been_gone_for_ninety_seconds() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let peer = Address::Ip(listener.local_addr().unwrap());
     let mut connecting = Connecting::To { peer, names: no_names(), first_frame: None };
@@ -1051,9 +1052,9 @@ channel "link" { broadcast "NODES"; route "*" udp "udp" "*"; }
 
 #[tokio::test]
 async fn a_strangers_frame_is_heard_and_answered_in_either_family() {
-    let axinetd = started(&file(OPEN), no_names()).await;
-    let mut heard = hearing(&axinetd).await;
-    let port = receiving_on(&axinetd).port();
+    let ipmodemd = started(&file(OPEN), no_names()).await;
+    let mut heard = hearing(&ipmodemd).await;
+    let port = receiving_on(&ipmodemd).port();
     let n7lem = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let vk2dot = UdpSocket::bind("[::1]:0").await.unwrap();
 
@@ -1066,7 +1067,7 @@ async fn a_strangers_frame_is_heard_and_answered_in_either_family() {
 
     let frames = ["N7LEM", "VK2DOT", "NODES"].map(|dst| ui(dst, "KZ2X", &[]));
     for frame in &frames {
-        assert!(transmitted(&axinetd, frame).await.accepted);
+        assert!(transmitted(&ipmodemd, frame).await.accepted);
     }
     let [to_n7lem, to_vk2dot, nodes] = frames.map(|frame| with_trailer(&frame));
     assert_eq!(received(&n7lem).await, to_n7lem);
@@ -1079,10 +1080,10 @@ async fn a_strangers_frame_is_heard_and_answered_in_either_family() {
 async fn a_strangers_frame_is_dropped_on_a_socket_with_no_route_from_anywhere() {
     let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let stranger = UdpSocket::bind((loopback(2), 0)).await.unwrap();
-    let axinetd = started(&over_udp("127.0.0.1", port_of(&peer)), no_names()).await;
-    let mut heard = hearing(&axinetd).await;
+    let ipmodemd = started(&over_udp("127.0.0.1", port_of(&peer)), no_names()).await;
+    let mut heard = hearing(&ipmodemd).await;
 
-    let at = receiving_on(&axinetd);
+    let at = receiving_on(&ipmodemd);
     stranger.send_to(&with_trailer(b"from a stranger"), at).await.unwrap();
     peer.send_to(&with_trailer(b"from the peer"), at).await.unwrap();
     assert_eq!(next(&mut heard).await.payload, b"from the peer".to_vec());
@@ -1090,21 +1091,21 @@ async fn a_strangers_frame_is_dropped_on_a_socket_with_no_route_from_anywhere() 
 
 #[tokio::test(start_paused = true)]
 async fn a_channel_of_strangers_has_nobody_to_send_to_before_one_is_heard_and_after_an_hour() {
-    let axinetd = started(&file(OPEN), no_names()).await;
-    let mut heard = hearing(&axinetd).await;
+    let ipmodemd = started(&file(OPEN), no_names()).await;
+    let mut heard = hearing(&ipmodemd).await;
     let nodes = ui("NODES", "KZ2X", &[]);
     let nobody = (false, "the channel has no address to send to".to_owned());
-    let answer = transmitted(&axinetd, &nodes).await;
+    let answer = transmitted(&ipmodemd, &nodes).await;
     assert_eq!((answer.accepted, answer.error), nobody);
 
     let stranger = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let at = (loopback(1), receiving_on(&axinetd).port());
+    let at = (loopback(1), receiving_on(&ipmodemd).port());
     stranger.send_to(&with_trailer(&ui("KZ2X", "N7LEM", &[])), at).await.unwrap();
     heard.next().await.unwrap().unwrap();
-    assert!(transmitted(&axinetd, &nodes).await.accepted);
+    assert!(transmitted(&ipmodemd, &nodes).await.accepted);
 
     tokio::time::sleep(Duration::from_secs(60 * 60)).await;
-    let answer = transmitted(&axinetd, &nodes).await;
+    let answer = transmitted(&ipmodemd, &nodes).await;
     assert_eq!((answer.accepted, answer.error), nobody);
 }
 
@@ -1117,9 +1118,9 @@ channel "kw1u" { route "kw1u" tcp listen  "tcp0" "127.0.0.1"; }
 channel "kiss" { route "*"    kiss listen "tcp0" "*"; }
 "#,
     );
-    let axinetd = started(&config, no_names()).await;
-    let at = axinetd.listeners.at("socket.tcp0").unwrap();
-    let mut heard = hearing(&axinetd).await;
+    let ipmodemd = started(&config, no_names()).await;
+    let at = ipmodemd.listeners.at("socket.tcp0").unwrap();
+    let mut heard = hearing(&ipmodemd).await;
 
     let mut stranger = calling(loopback(2), at).await;
     stranger.write_all(&fended(&Framing::Kiss.body(b"from a stranger"))).await.unwrap();

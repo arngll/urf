@@ -164,10 +164,10 @@ async fn no_program_is_given_a_urf_variable_that_stationd_was_started_with() {
         ..script(dir.path(), Service::Webd, &body("webd"))
     };
     let mut supervisor = supervised(dir.path(), vec![userd, webd]);
-    supervisor.start(vec![operated(dir.path(), "axinetd", &[], &body("axinetd"))]);
+    supervisor.start(vec![operated(dir.path(), "ipmodemd", &[], &body("ipmodemd"))]);
     let written = |text: &str| text.ends_with("end\n");
     let webd = "URF_CONFIG=/etc/urf/station.kdl\nend\n";
-    for (name, given) in [("userd", "end\n"), ("webd", webd), ("axinetd", "end\n")] {
+    for (name, given) in [("userd", "end\n"), ("webd", webd), ("ipmodemd", "end\n")] {
         assert_eq!(holds(dir.path().join(name), written).await, given, "{name}");
     }
     supervisor.stop().await;
@@ -277,15 +277,15 @@ fn the_directory_names_each_services_socket_and_packetds() {
 #[tokio::test]
 async fn a_program_is_given_its_arguments_and_no_input_and_no_socket() {
     let dir = tempfile::tempdir().unwrap();
-    let args = ["--check", "/etc/urf/axinetd.kdl", "two words"];
+    let args = ["--check", "/etc/urf/ipmodemd.kdl", "two words"];
     let body = format!(
         "printf '%s\\n' \"$@\" > given\ncat >> given\n\
          for n in 3 4 5; do [ -S /dev/fd/$n ] && echo socket $n >> given; done\n\
          echo end >> given\n{UNTIL_KILLED}"
     );
-    let supervisor = started(vec![operated(dir.path(), "axinetd", &args, &body)]);
+    let supervisor = started(vec![operated(dir.path(), "ipmodemd", &args, &body)]);
     let given = holds(dir.path().join("given"), |text| text.ends_with("end\n")).await;
-    assert_eq!(given, "--check\n/etc/urf/axinetd.kdl\ntwo words\nend\n");
+    assert_eq!(given, "--check\n/etc/urf/ipmodemd.kdl\ntwo words\nend\n");
     supervisor.stop().await;
 }
 
@@ -327,16 +327,16 @@ async fn programs_and_services_are_stopped_in_the_reverse_of_the_order_they_star
         format!("trap 'echo {name} >> log; exit 0' TERM\necho up > {name}.up\n{UNTIL_KILLED}")
     };
     let program = |name| operated(dir.path(), name, &[], &body(name));
-    let mut supervisor = started(["modem", "axinetd", "packetd"].map(program).into());
+    let mut supervisor = started(["modem", "ipmodemd", "packetd"].map(program).into());
     let userd = script(dir.path(), Service::Userd, &body("userd"));
     supervisor.start(bound(dir.path(), vec![userd]).programs);
     supervisor.start_when(async {}, ["aprsd", "ipgated"].map(program).into());
-    for name in ["modem", "axinetd", "packetd", "userd", "aprsd", "ipgated"] {
+    for name in ["modem", "ipmodemd", "packetd", "userd", "aprsd", "ipgated"] {
         holds(dir.path().join(format!("{name}.up")), |text| text == "up\n").await;
     }
     supervisor.stop().await;
     let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
-    assert_eq!(log, "ipgated\naprsd\nuserd\npacketd\naxinetd\nmodem\n");
+    assert_eq!(log, "ipgated\naprsd\nuserd\npacketd\nipmodemd\nmodem\n");
 }
 
 #[test]
@@ -344,7 +344,7 @@ fn a_modem_has_longer_to_stop_than_any_other_program() {
     let dir = tempfile::tempdir().unwrap();
     let limit = |name| operated(dir.path(), name, &[], UNTIL_KILLED).stop_limit;
     assert_eq!(limit("modem"), 25 * S);
-    assert_eq!(["axinetd", "packetd", "aprsd"].map(limit), [5 * S; 3]);
+    assert_eq!(["ipmodemd", "packetd", "aprsd"].map(limit), [5 * S; 3]);
     let services = bound(dir.path(), vec![script(dir.path(), Service::Userd, UNTIL_KILLED)]);
     assert_eq!(services.programs[0].stop_limit, 5 * S);
 }

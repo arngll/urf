@@ -62,7 +62,7 @@ impl Bins {
         self.dir.join("packetctl")
     }
 
-    /// Another binary built beside them, such as `axinetd`.
+    /// Another binary built beside them, such as `ipmodemd`.
     pub fn bin(&self, name: &str) -> PathBuf {
         self.dir.join(name)
     }

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use testkit::axinetd::Axinetd;
+use testkit::ipmodemd;
 use testkit::linbpq::{self, Config, bpq_config, linbpq_bin};
 use testkit::packetd::{Bins, Netrom, Packetd, Station};
 use testkit::{free_ports, log_dir, socket_at, write_file};
@@ -60,10 +60,10 @@ fn rig(arp: &str, netrom: bool) -> Rig {
         ..Config::default()
     }) + &ip_gateway(arp);
     let linbpq = linbpq::start(&bin, &dir, &bpq, telnet, &dir.join("linbpq.log"), &[]);
-    let (axinetd, modem) = Axinetd::serving()
+    let (ipmodemd, modem) = ipmodemd::Config::serving()
         .bind(packetd_udp)
         .peer("2m", LINBPQ, bpq_udp)
-        .start(&bins, &dir.join("axinetd.log"));
+        .start(&bins, &dir.join("ipmodemd.log"));
     let sessions = socket_at(&dir, "sessions.sock");
     let station = Station::new("N7LEM", &modem).port("udp", "2m").sessions_at(&sessions);
     let station = if netrom {
@@ -73,7 +73,7 @@ fn rig(arp: &str, netrom: bool) -> Rig {
         station
     };
     let packetd = Packetd::start(&bins, &dir, "packetd", &station);
-    Rig { dir, sessions, _children: vec![linbpq, axinetd, packetd.child] }
+    Rig { dir, sessions, _children: vec![linbpq, ipmodemd, packetd.child] }
 }
 
 fn ping(rig: &Rig, neighbors: &[(&str, &str)]) -> (u32, u32) {

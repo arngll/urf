@@ -21,10 +21,10 @@ pub fn between(kiss: u16, lost: Lost) -> u16 {
     };
     std::thread::spawn(move || {
         let (direwolf, _) = listener.accept().expect("Direwolf attaches");
-        let axinetd = TcpStream::connect(("127.0.0.1", kiss)).expect("axinetd takes a KISS host");
-        let (reader, writer) = (axinetd.try_clone().unwrap(), direwolf.try_clone().unwrap());
+        let ipmodemd = TcpStream::connect(("127.0.0.1", kiss)).expect("ipmodemd takes a KISS host");
+        let (reader, writer) = (ipmodemd.try_clone().unwrap(), direwolf.try_clone().unwrap());
         std::thread::spawn(move || carry(reader, writer, from_packetd));
-        carry(direwolf, axinetd, from_direwolf);
+        carry(direwolf, ipmodemd, from_direwolf);
     });
     port
 }

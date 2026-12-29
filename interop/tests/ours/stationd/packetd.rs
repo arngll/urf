@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use interop::stationd as support;
 
-use testkit::axinetd::Axinetd;
+use testkit::ipmodemd;
 use testkit::packetd::{Address, Bins, Ether, Inp3, Netrom, Packetd, Station};
 use testkit::{ChildGuard, Telnet, free_ports, socket_at, write_file};
 use urf::ax25;
@@ -777,14 +777,14 @@ fn a_call_over_axudp_reaches_the_node_prompt() {
     let mut stations = Stations::new(bin);
     let [a_udp, b_udp] = free_ports::<2>();
     let [a_modem, b_modem] =
-        [(a_udp, "VK2DOT", b_udp, "axinetd-a"), (b_udp, "N7LEM", a_udp, "axinetd-b")].map(
+        [(a_udp, "VK2DOT", b_udp, "ipmodemd-a"), (b_udp, "N7LEM", a_udp, "ipmodemd-b")].map(
             |(udp, station, peer, name)| {
                 let log = stations.dir.path().join(format!("{name}.log"));
-                let (axinetd, modem) = Axinetd::serving()
+                let (ipmodemd, modem) = ipmodemd::Config::serving()
                     .bind(udp)
                     .peer("2m", station, peer)
                     .start(&stations.bin, &log);
-                stations.children.push(axinetd);
+                stations.children.push(ipmodemd);
                 modem
             },
         );
@@ -824,21 +824,21 @@ fn stationd_that_runs_its_packetd(grace: &str) -> (Stations, u16) {
     let mut stations = Stations::new(Bins::from_env());
     let dir = stations.dir.path().to_owned();
     let [near, far] = free_ports::<2>();
-    let (axinetd, modem) = Axinetd::serving()
+    let (ipmodemd, modem) = ipmodemd::Config::serving()
         .bind(far)
         .peer("2m", "N7LEM", near)
-        .start(&stations.bin, &dir.join("axinetd-vk2dot.log"));
-    stations.children.push(axinetd);
+        .start(&stations.bin, &dir.join("ipmodemd-vk2dot.log"));
+    stations.children.push(ipmodemd);
     stations.packetd("VK2DOT", "2m", &modem, |s| s);
 
-    let modem = socket_at(&dir, "axinetd-n7lem.sock");
-    let axinetd = dir.join("axinetd-n7lem.kdl");
-    Axinetd::serving().bind(near).peer("2m", "VK2DOT", far).write(&axinetd, &modem);
+    let modem = socket_at(&dir, "ipmodemd-n7lem.sock");
+    let ipmodemd = dir.join("ipmodemd-n7lem.kdl");
+    ipmodemd::Config::serving().bind(near).peer("2m", "VK2DOT", far).write(&ipmodemd, &modem);
     let station = Station::new("N7LEM", &Address::Unix(modem)).port("vhf", "2m");
     let packetd = station.write(&dir, "n7lem");
     let programs = format!(
-        "programs {{\n    axinetd {}\n    packetd {}\n}}\n",
-        words(&stations.bin.bin("axinetd"), &[axinetd.display().to_string()]),
+        "programs {{\n    ipmodemd {}\n    packetd {}\n}}\n",
+        words(&stations.bin.bin("ipmodemd"), &[ipmodemd.display().to_string()]),
         words(&stations.bin.packetd(), &[packetd.config.display().to_string()]),
     );
     let tnc = [packetd.tnc(), programs, station.to_packetctl()].concat();
@@ -872,7 +872,7 @@ fn stationd_alone_runs_a_station_that_a_caller_reaches_and_stops_all_of_it() {
     reaches_the_node(&stations);
     assert_eq!(running(&stations, "packetd").len(), 2);
 
-    let started: Vec<(&str, i32)> = ["axinetd", "packetd", "userd", "messagesd", "chatd"]
+    let started: Vec<(&str, i32)> = ["ipmodemd", "packetd", "userd", "messagesd", "chatd"]
         .into_iter()
         .flat_map(|name| running(&stations, name).into_iter().map(move |pid| (name, pid)))
         .collect();
@@ -895,7 +895,7 @@ fn callers_are_told_of_a_shutdown_and_disconnected_and_no_caller_is_taken_in_the
         let client = Handle::register(channel).await.unwrap();
         let mut circuit = greeted_in_time(&stations, &client, "N7LEM", "N7LEM > ").await;
         let mut telnet = support::login(telnet_port, "KZ2X", "N7LEM").unwrap();
-        let started: Vec<(&str, i32)> = ["axinetd", "packetd", "userd", "messagesd", "chatd"]
+        let started: Vec<(&str, i32)> = ["ipmodemd", "packetd", "userd", "messagesd", "chatd"]
             .into_iter()
             .flat_map(|name| {
                 support::pids(&stations.stationds[0], name).into_iter().map(move |pid| (name, pid))

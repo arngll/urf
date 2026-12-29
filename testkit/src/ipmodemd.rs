@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Starts `axinetd` for the live tests.
+//! Starts `ipmodemd` for the live tests.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -9,13 +9,13 @@ use crate::logs::socket_beside;
 use crate::packetd::{Address, Bins};
 use crate::process::{ChildGuard, level, spawn_publishing};
 
-/// The sockets and channels of one station's `axinetd`.
-pub struct Axinetd {
+/// The sockets and channels of one station's `ipmodemd`.
+pub struct Config {
     sockets: String,
     channels: String,
 }
 
-impl Axinetd {
+impl Config {
     /// Serve the modem interface on a Unix socket beside the log.
     pub fn serving() -> Self {
         Self { sockets: String::new(), channels: String::new() }
@@ -56,7 +56,7 @@ impl Axinetd {
         self.listen("kiss", channel, station, port)
     }
 
-    /// Start `axinetd`, logging to `log`, and wait until its modem
+    /// Start `ipmodemd`, logging to `log`, and wait until its modem
     /// interface is listening.  Returns the process and that interface's
     /// address.
     pub fn start(self, bins: &Bins, log: &Path) -> (ChildGuard, Address) {
@@ -109,7 +109,7 @@ fn write_config(config: &Path, modem: &Path, sockets_and_channels: &str) {
 }
 
 fn serving_on(socket: PathBuf, bins: &Bins, args: &[&str], log: &Path) -> (ChildGuard, Address) {
-    let child = spawn_publishing(&bins.bin("axinetd"), args, log, &[("RUST_LOG", &level())]);
-    crate::wait::wait_for_socket("axinetd", &socket, Duration::from_secs(10));
+    let child = spawn_publishing(&bins.bin("ipmodemd"), args, log, &[("RUST_LOG", &level())]);
+    crate::wait::wait_for_socket("ipmodemd", &socket, Duration::from_secs(10));
     (child, Address::Unix(socket))
 }

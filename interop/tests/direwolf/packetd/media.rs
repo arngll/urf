@@ -12,7 +12,7 @@ use crate::packetd::direwolf::{Direwolf, logged};
 use crate::packetd::lossy::{self, Lost};
 use crate::packetd::station::{DIREWOLF, PORT};
 use interop::modems::{self, Channel, Modems};
-use interop::packetd::{Address, Axinetd, ChildGuard, free_ports};
+use interop::packetd::{Address, ChildGuard, free_ports, ipmodemd};
 
 const TNC_CHANNEL: u8 = 5;
 const AUDIO_CHANNEL: u8 = 0;
@@ -38,7 +38,7 @@ pub struct Joined {
 }
 
 pub enum Programs {
-    Tnc { axinetd: ChildGuard, direwolf: Direwolf },
+    Tnc { ipmodemd: ChildGuard, direwolf: Direwolf },
     Audio(Modems),
 }
 
@@ -59,7 +59,7 @@ impl Programs {
 
     pub fn log(&self) -> String {
         match self {
-            Self::Tnc { axinetd, direwolf } => format!("{}\n{}", direwolf.log(), logged(axinetd)),
+            Self::Tnc { ipmodemd, direwolf } => format!("{}\n{}", direwolf.log(), logged(ipmodemd)),
             Self::Audio(modems) => modems.log(),
         }
     }
@@ -83,9 +83,10 @@ impl Medium {
 
 fn over_a_network_tnc(bins: &Bins, dir: &Path, lost: Option<Lost>) -> Joined {
     let patience = Duration::from_secs(60);
-    let (mut axinetd, modem) =
-        Axinetd::serving().kiss_listen(PORT, DIREWOLF, 0).start(bins, &dir.join("axinetd.log"));
-    let kiss = axinetd.bound(&format!("socket.{PORT}"), Duration::from_secs(10)).port();
+    let (mut ipmodemd, modem) = ipmodemd::Config::serving()
+        .kiss_listen(PORT, DIREWOLF, 0)
+        .start(bins, &dir.join("ipmodemd.log"));
+    let kiss = ipmodemd.bound(&format!("socket.{PORT}"), Duration::from_secs(10)).port();
     let tnc = lost.map_or(kiss, |lost| lossy::between(kiss, lost));
     let [agw_port, audio] = free_ports();
     assert!(agw_port <= HIGHEST_AGW_PORT, "Direwolf takes no AGWPORT above {HIGHEST_AGW_PORT}");
@@ -95,7 +96,7 @@ fn over_a_network_tnc(bins: &Bins, dir: &Path, lost: Option<Lost>) -> Joined {
     let direwolf = Direwolf::start(dir, &config);
     let agw_at = SocketAddr::from((Ipv4Addr::LOCALHOST, agw_port));
     let agw = Agw::registered(agw_at, TNC_CHANNEL, DIREWOLF, patience);
-    Joined { modem, agw, patience, programs: Programs::Tnc { axinetd, direwolf } }
+    Joined { modem, agw, patience, programs: Programs::Tnc { ipmodemd, direwolf } }
 }
 
 fn over_audio(bins: &Bins, dir: &Path, mode: Mode) -> Joined {

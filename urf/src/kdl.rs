@@ -550,8 +550,8 @@ mod tests {
             Ok(Listen::Tcp((std::net::Ipv4Addr::LOCALHOST, 50051).into()))
         );
         assert_eq!(
-            listen(r#"listen unix "/run/axinetd.sock""#),
-            Ok(Listen::Unix("/run/axinetd.sock".into()))
+            listen(r#"listen unix "/run/ipmodemd.sock""#),
+            Ok(Listen::Unix("/run/ipmodemd.sock".into()))
         );
         assert_eq!(
             listen(r#"listen tcp "kz2x.net" 50051"#),

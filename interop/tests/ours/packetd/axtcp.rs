@@ -5,7 +5,7 @@
 //! LinBPQ's AXIP port can reach a peer over TCP instead of UDP: one end
 //! connects (`TCP-Master`), the other listens (`TCP-Slave`), and each
 //! frame crosses the stream as a KISS frame of its bytes and CRC.  Two
-//! `axinetd` peered that way stand in for the two ends, and a call between
+//! `ipmodemd` peered that way stand in for the two ends, and a call between
 //! the two packetd behind them is made as it is over UDP.
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
@@ -15,10 +15,10 @@ use std::time::Duration;
 use interop::packetd as support;
 use support::ax25_listen;
 use support::{
-    Address, Axinetd, Packetd, Station, bins, listening, log_dir, log_says, say_and_hang_up, tail,
+    Address, Packetd, Station, bins, ipmodemd, listening, log_dir, log_says, say_and_hang_up, tail,
 };
 
-/// A station on one axinetd channel, at the modem on `modem`.
+/// A station on one ipmodemd channel, at the modem on `modem`.
 fn station_on(modem: &Address, callsign: &str) -> Station {
     Station::new(callsign, modem)
         .block("port \"tcp\" {\n    modem \"tw\"\n    channel \"link\"\n    rate 64000\n}\n")
@@ -28,12 +28,13 @@ fn station_on(modem: &Address, callsign: &str) -> Station {
 fn a_call_crosses_two_axudp_peered_over_tcp() {
     let dir = log_dir();
     let bins = bins();
-    let (mut slave, a_modem) =
-        Axinetd::serving().tcp_listen("link", "VK2DOT", 0).start(&bins, &dir.join("axinetd-a.log"));
+    let (mut slave, a_modem) = ipmodemd::Config::serving()
+        .tcp_listen("link", "VK2DOT", 0)
+        .start(&bins, &dir.join("ipmodemd-a.log"));
     let stream = slave.bound("socket.link", Duration::from_secs(10)).port();
-    let (_master, b_modem) = Axinetd::serving()
+    let (_master, b_modem) = ipmodemd::Config::serving()
         .tcp_connect("link", "N7LEM", stream)
-        .start(&bins, &dir.join("axinetd-b.log"));
+        .start(&bins, &dir.join("ipmodemd-b.log"));
 
     let a = Packetd::start(&bins, &dir, "a", &station_on(&a_modem, "N7LEM"));
     let b = Packetd::start(&bins, &dir, "b", &station_on(&b_modem, "VK2DOT"));
@@ -57,9 +58,9 @@ fn a_call_crosses_two_axudp_peered_over_tcp() {
     ]);
     let logs = || {
         format!(
-            "axinetd A:\n{}\naxudp B:\n{}\nA:\n{}\nB:\n{}",
-            tail(&dir.join("axinetd-a.log")),
-            tail(&dir.join("axinetd-b.log")),
+            "ipmodemd A:\n{}\naxudp B:\n{}\nA:\n{}\nB:\n{}",
+            tail(&dir.join("ipmodemd-a.log")),
+            tail(&dir.join("ipmodemd-b.log")),
             tail(&dir.join("a.log")),
             tail(&dir.join("b.log")),
         )
@@ -78,12 +79,12 @@ fn a_call_crosses_two_axudp_peered_over_tcp() {
 }
 
 /// A KISS host, as JNOS's `winrpr` or a client of Direwolf's KISS port
-/// is one, connected to a channel `axinetd` serves as a KISS TNC would.
+/// is one, connected to a channel `ipmodemd` serves as a KISS TNC would.
 ///
 /// On this stream a frame is FEND, a command byte, the frame's bytes
 /// with FEND and FESC escaped, and FEND, with no trailer: the command
 /// byte's low nibble is 0 for a data frame and its high nibble the TNC
-/// port.  The host's SABM reaches the station behind `axinetd`, and its
+/// port.  The host's SABM reaches the station behind `ipmodemd`, and its
 /// UA comes back the same way.
 #[test]
 fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
@@ -91,9 +92,10 @@ fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
 
     let dir = log_dir();
     let bins = bins();
-    let (mut axinetd, modem) =
-        Axinetd::serving().kiss_listen("link", "VK2DOT", 0).start(&bins, &dir.join("axinetd.log"));
-    let kiss = axinetd.bound("socket.link", Duration::from_secs(10)).port();
+    let (mut ipmodemd, modem) = ipmodemd::Config::serving()
+        .kiss_listen("link", "VK2DOT", 0)
+        .start(&bins, &dir.join("ipmodemd.log"));
+    let kiss = ipmodemd.bound("socket.link", Duration::from_secs(10)).port();
     let packetd = Packetd::start(&bins, &dir, "packetd", &station_on(&modem, "N7LEM"));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -102,7 +104,7 @@ fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
     let log = dir.join("packetd.log");
     assert!(
         log_says(&log, "receive stream connected", Duration::from_secs(20)),
-        "packetd never received from axinetd:\n{}",
+        "packetd never received from ipmodemd:\n{}",
         tail(&log)
     );
 
@@ -121,7 +123,7 @@ fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
             Ok(1) => heard.push(byte[0]),
             other => panic!(
                 "the stream ended with {other:?} after {heard:02x?}\naxudp:\n{}\npacketd:\n{}",
-                tail(&dir.join("axinetd.log")),
+                tail(&dir.join("ipmodemd.log")),
                 tail(&dir.join("packetd.log"))
             ),
         }
@@ -130,8 +132,8 @@ fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
     assert_eq!(
         heard,
         b"\xc0\x00\xac\x96\x64\x88\x9e\xa8\x60\x9c\x6e\x98\x8a\x9a\x40\xe1\x73\xc0".to_vec(),
-        "axinetd:\n{}\npacketd:\n{}",
-        tail(&dir.join("axinetd.log")),
+        "ipmodemd:\n{}\npacketd:\n{}",
+        tail(&dir.join("ipmodemd.log")),
         tail(&dir.join("packetd.log"))
     );
 }

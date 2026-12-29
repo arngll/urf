@@ -141,8 +141,8 @@ fn supervised(said: &str, what: &str) -> Vec<String> {
 #[test]
 fn stationd_starts_what_its_config_names_in_order_and_stops_it_in_reverse() {
     let dir = tempfile::tempdir().unwrap();
-    let [modem, axinetd, packetd, aprsd] =
-        ["modem", "axinetd", "packetd", "aprsd"].map(|name| executable(dir.path(), name));
+    let [modem, ipmodemd, packetd, aprsd] =
+        ["modem", "ipmodemd", "packetd", "aprsd"].map(|name| executable(dir.path(), name));
     let config = write_config(
         dir.path(),
         &format!(
@@ -159,7 +159,7 @@ tnc {{
 }}
 programs {{
     modem "{modem}"
-    axinetd "{axinetd}"
+    ipmodemd "{ipmodemd}"
     packetd "{packetd}"
     aprsd "{aprsd}"
 }}
@@ -176,7 +176,7 @@ programs {{
     let said = String::from_utf8_lossy(&output.stdout);
     let started = [
         format!("modem ({modem})"),
-        format!("axinetd ({axinetd})"),
+        format!("ipmodemd ({ipmodemd})"),
         format!("packetd ({packetd})"),
     ];
     let pids = supervised(&said, ": pid ");
@@ -186,7 +186,7 @@ programs {{
     assert_eq!(services, ["userd", "messagesd"], "{said}");
     assert_eq!(
         supervised(&said, " stopped: "),
-        ["messagesd", "userd", "packetd", "axinetd", "modem"],
+        ["messagesd", "userd", "packetd", "ipmodemd", "modem"],
         "{said}"
     );
 }

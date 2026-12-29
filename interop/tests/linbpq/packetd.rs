@@ -2,7 +2,7 @@
 
 //! Interop against LinBPQ, the switch these protocols came from.
 //!
-//! packetd's `axinetd` and LinBPQ's BPQAXIP port already agree on a wire
+//! packetd's `ipmodemd` and LinBPQ's BPQAXIP port already agree on a wire
 //! form: the frame's bytes and a CRC-16/X.25 trailer, in a UDP
 //! datagram.  So the two speak AX.25 to each other over loopback, and
 //! what these tests put under test is the protocol rather than the
@@ -38,11 +38,11 @@ mod digipeat;
 use interop::packetd as support;
 use support::ax25_listen;
 use support::{
-    Address, Axinetd, Ether, Inp3, LONG_TIMERS, Netrom, Node, Packetd, Station,
-    TIMERS_FOR_TWO_XID_WAITS, Taken, ax25_dial, bins, bpq_config, client_at, connected, drain,
-    free_ports, greet_and_wait, linbpq_bin, listening, log_dir, log_says, netrom_dial,
-    netrom_listen, plain, port_named, say_and_hang_up, serve_netrom, station, tail, unnumbered,
-    until, until_async, watch,
+    Address, Ether, Inp3, LONG_TIMERS, Netrom, Node, Packetd, Station, TIMERS_FOR_TWO_XID_WAITS,
+    Taken, ax25_dial, bins, bpq_config, client_at, connected, drain, free_ports, greet_and_wait,
+    ipmodemd, linbpq_bin, listening, log_dir, log_says, netrom_dial, netrom_listen, plain,
+    port_named, say_and_hang_up, serve_netrom, station, tail, unnumbered, until, until_async,
+    watch,
 };
 use testkit::linbpq;
 
@@ -60,7 +60,7 @@ fn packetd_station(modem: &Address, callsign: &str, setup: Setup) -> Station {
 }
 
 /// Both stations, wired to each other by UDP: LinBPQ, packetd, and the
-/// `axinetd` that is packetd's radio.
+/// `ipmodemd` that is packetd's radio.
 struct Pair {
     dir: support::LogDir,
     sessions: String,
@@ -197,11 +197,11 @@ fn pair_over(bin: &Path, packetd_call: &str, nodecall: &str, setup: Setup) -> Pa
         children.push(ether.child);
     }
 
-    let (axinetd, modem) = Axinetd::serving()
+    let (ipmodemd, modem) = ipmodemd::Config::serving()
         .bind(packetd_udp)
         .peer("2m", nodecall, packetd_sends_to)
-        .start(&bins, &dir.join("axinetd.log"));
-    children.push(axinetd);
+        .start(&bins, &dir.join("ipmodemd.log"));
+    children.push(ipmodemd);
 
     let packetd =
         Packetd::start(&bins, &dir, "packetd", &packetd_station(&modem, packetd_call, setup));
@@ -1013,11 +1013,11 @@ fn trio_over(
     for (call, udp, name, neighbor) in
         [("N7LEM", a_udp, "a", caller), ("VK2DOT", b_udp, "b", answerer)]
     {
-        let (axinetd, modem) = Axinetd::serving()
+        let (ipmodemd, modem) = ipmodemd::Config::serving()
             .bind(udp)
             .peer("2m", nodecall, bpq_udp)
-            .start(&bins, &dir.join(format!("axinetd-{name}.log")));
-        children.push(axinetd);
+            .start(&bins, &dir.join(format!("ipmodemd-{name}.log")));
+        children.push(ipmodemd);
         let packetd = Packetd::start(
             &bins,
             &dir,

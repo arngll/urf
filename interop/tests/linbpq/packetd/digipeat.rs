@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use interop::packetd as support;
 use support::ax25_listen;
-use support::digipeat::{axinetd, end_station, relay_station};
+use support::digipeat::{end_station, ipmodemd, relay_station};
 use support::{
     Node, Packetd, bins, bpq_config, free_ports, linbpq_bin, listening, log_dir, say_and_hang_up,
     tail,
@@ -48,7 +48,7 @@ struct Relay {
 fn relay(bins: &Bins, dir: &Path, call: &str, alias: &str, ends: [(&str, u16); 2]) -> Relay {
     let [(first, first_udp), (second, second_udp)] = ends;
     let peers = [("2m", first, first_udp), ("70cm", second, second_udp)];
-    let (mut radio, modem) = axinetd(bins, dir, "digi", 0, &peers);
+    let (mut radio, modem) = ipmodemd(bins, dir, "digi", 0, &peers);
     let udp = radio.bound("socket.udp", Duration::from_secs(10)).port();
     let children = std::vec![
         radio,
@@ -123,7 +123,7 @@ fn a_call_from_packetd_through_packetd_reaches_linbpq() {
     let d_udp = middle.udp;
     let mut children = middle.children;
 
-    let (radio, a_modem) = axinetd(&bins, &dir, "a", a_udp, &[("2m", "RELAY", d_udp)]);
+    let (radio, a_modem) = ipmodemd(&bins, &dir, "a", a_udp, &[("2m", "RELAY", d_udp)]);
     children.push(radio);
     let a = Packetd::start(&bins, &dir, "a", &end_station(&a_modem, "N7LEM", "2m"));
     let a_sessions = a.sessions.url();
@@ -196,7 +196,7 @@ fn a_call_from_linbpq_through_packetd_reaches_packetd() {
         telnet,
         &[("RELAY", d_udp), ("VK3XX", d_udp), ("VK2DOT", d_udp)],
     ));
-    let (radio, b_modem) = axinetd(&bins, &dir, "b", b_udp, &[("70cm", "RELAY", d_udp)]);
+    let (radio, b_modem) = ipmodemd(&bins, &dir, "b", b_udp, &[("70cm", "RELAY", d_udp)]);
     children.push(radio);
     let b = Packetd::start(&bins, &dir, "b", &end_station(&b_modem, "VK2DOT", "70cm"));
     let b_sessions = b.sessions.url();

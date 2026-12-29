@@ -25,8 +25,8 @@ tnc {
 }
 programs {
     modem "/opt/tw/timberwolf" "/etc/urf/timberwolf.kdl"
-    axinetd "axinetd" "/etc/urf/inet.kdl"
-    axinetd "axinetd" "/etc/urf/lan.kdl"
+    ipmodemd "ipmodemd" "/etc/urf/inet.kdl"
+    ipmodemd "ipmodemd" "/etc/urf/lan.kdl"
     packetd "packetd" "/etc/urf/packetd.kdl"
     aprsd "aprsd" "/etc/urf/aprsd.kdl"
 }
@@ -56,7 +56,7 @@ fn daemons_are_beside_stationd_and_helpers_are_in_the_directory_libexec_names() 
         lines(&format!("{station}{EVERYTHING_BUT_THE_STATION}")),
         [
             "modem: /opt/tw/timberwolf",
-            "axinetd: /usr/local/sbin/axinetd",
+            "ipmodemd: /usr/local/sbin/ipmodemd",
             "packetd: /usr/local/sbin/packetd",
             "userd: /usr/local/sbin/userd",
             "messagesd: /usr/local/sbin/messagesd",
@@ -84,7 +84,7 @@ fn without_libexec_daemons_and_helpers_are_all_beside_stationd() {
         lines(&format!("{station}{EVERYTHING_BUT_THE_STATION}")),
         [
             "modem: /opt/tw/timberwolf",
-            "axinetd: /usr/local/sbin/axinetd",
+            "ipmodemd: /usr/local/sbin/ipmodemd",
             "packetd: /usr/local/sbin/packetd",
             "userd: /usr/local/sbin/userd",
             "messagesd: /usr/local/sbin/messagesd",

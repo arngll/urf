@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use testkit::axinetd::Axinetd;
+use testkit::ipmodemd;
 use testkit::jnos2::{FTPUSERS, JNOS2, autoexec, jnos2_bin, mailbox_banner, mailbox_prompt};
 use testkit::packetd::{Bins, Netrom, Packetd, Station};
 use testkit::{SerialLine, log_dir, socket_at, spawn, write_file};
@@ -25,9 +25,10 @@ fn rig(netrom: bool, extra: &str) -> Rig {
     let bin = jnos2_bin();
     let dir = log_dir();
     let bins = Bins::from_env();
-    let (mut axinetd, modem) =
-        Axinetd::serving().kiss_listen("link", JNOS2, 0).start(&bins, &dir.join("axinetd.log"));
-    let kiss = axinetd.bound("socket.link", Duration::from_secs(10)).port();
+    let (mut ipmodemd, modem) = ipmodemd::Config::serving()
+        .kiss_listen("link", JNOS2, 0)
+        .start(&bins, &dir.join("ipmodemd.log"));
+    let kiss = ipmodemd.bound("socket.link", Duration::from_secs(10)).port();
     let line = SerialLine::to_port(kiss, Duration::from_secs(10));
     let jnos = dir.join("jnos");
     std::fs::create_dir_all(&jnos).unwrap();
@@ -47,7 +48,7 @@ fn rig(netrom: bool, extra: &str) -> Rig {
         station
     };
     let packetd = Packetd::start(&bins, &dir, "packetd", &station);
-    Rig { dir, sessions, _root: root, _line: line, _children: vec![axinetd, jnos, packetd.child] }
+    Rig { dir, sessions, _root: root, _line: line, _children: vec![ipmodemd, jnos, packetd.child] }
 }
 
 fn ping(rig: &Rig, neighbors: &[(&str, &str)]) -> (u32, u32) {

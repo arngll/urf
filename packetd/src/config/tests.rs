@@ -2360,7 +2360,7 @@ fn a_user_port_with_user_access_left_to_a_client_is_refused() {
 fn kz2x_is_a_configuration() {
     let config =
         Config::parse(include_str!("../../../docs/stationd/stations/kz2x/packetd.kdl")).unwrap();
-    assert_eq!(config.modems.keys().collect::<Vec<_>>(), ["axinetd", "tw"]);
+    assert_eq!(config.modems.keys().collect::<Vec<_>>(), ["ipmodemd", "tw"]);
     assert_eq!(
         config.ports.keys().map(ToString::to_string).collect::<Vec<_>>(),
         ["inet", "loopback", "vhf0", "vhf1"]
