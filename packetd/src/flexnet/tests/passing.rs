@@ -81,7 +81,7 @@ impl Passer {
     }
 
     fn sends(&self, port: port::Num) -> Vec<Frame> {
-        read(self.station.sent(port))
+        read(&self.station.sent(port))
     }
 
     fn joined() -> Self {
@@ -284,10 +284,11 @@ fn a_call_through_the_node_to_a_service_of_this_station_is_rung_here() {
     let service = Address::Station(id("KZ2X-7"));
     let (_listener, calls) =
         node.station.switch.listeners().open(Kind::Ax25, service, Ports::Every);
+    let mut answered = Vec::new();
     for (caller, through) in [("W1AW", "KZ2X-3"), ("VK2DOT", "KZ2X-4")] {
         let sabm = Frame::command_u(id("KZ2X-7"), id(caller), Unnumbered::Sabm, Poll::Poll);
         node.hears(VHF, &along(sabm, &[(through, false)]));
-        let _answered = calls.accept_held();
+        answered.push(calls.accept_held());
         node.runs(1);
         let ua = Frame::response_u(id(caller), id("KZ2X-7"), Unnumbered::Ua, Final::Final);
         assert_eq!(node.sends(VHF), [along(ua, &[(through, true)])]);

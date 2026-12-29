@@ -17,7 +17,7 @@ pub(super) fn along(mut frame: Frame, hops: Hops) -> Frame {
     frame
 }
 
-pub(super) fn read(sent: Vec<Bytes>) -> Vec<Frame> {
+pub(super) fn read(sent: &[Bytes]) -> Vec<Frame> {
     sent.iter().map(|octets| Frame::parse(octets).expect("a frame")).collect()
 }
 

@@ -144,5 +144,5 @@ fn a_station_calls_through_one_node_to_a_station_behind_the_other() {
     let hello = Frame::command_i(far, user, zero, zero, Poll::NoPoll, Pid::NoLayer3, info.clone());
     nodes.caller.switch.route_frame(UHF, &along(hello, from_user).encode());
     nodes.run(220..230);
-    assert_eq!(told(&read(nodes.called.sent(UHF))), [(Pid::NoLayer3, info)]);
+    assert_eq!(told(&read(&nodes.called.sent(UHF))), [(Pid::NoLayer3, info)]);
 }

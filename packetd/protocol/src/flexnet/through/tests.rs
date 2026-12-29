@@ -30,8 +30,8 @@ fn passing(repeated: &[&str], ahead: &[&str]) -> Passing {
     Passing::new(&path(repeated, ahead), node()).expect("a frame for the node")
 }
 
-fn onward(repeated: &[&str], ahead: &[&str]) -> Option<Onward> {
-    Some(Onward { repeated: ids(repeated), ahead: ids(ahead) })
+fn onward(repeated: &[&str], ahead: &[&str]) -> Onward {
+    Onward { repeated: ids(repeated), ahead: ids(ahead) }
 }
 
 #[test]
@@ -57,15 +57,18 @@ fn the_next_station_is_the_digipeater_after_the_node_or_else_the_destination() {
 #[test]
 fn the_nodes_hop_is_marked_repeated_and_the_way_to_the_next_station_goes_behind_it() {
     let frame = passing(&[], &["KZ2X-3", "N7LEM"]);
-    assert_eq!(frame.onward(&[], |_| false), onward(&["KZ2X-3"], &["N7LEM"]));
+    assert_eq!(frame.onward(&[], |_| false), Some(onward(&["KZ2X-3"], &["N7LEM"])));
     let through_db0fhn = frame.onward(&ids(&["RELAY", "DB0FHN"]), |_| false);
-    assert_eq!(through_db0fhn, onward(&["KZ2X-3"], &["RELAY", "DB0FHN", "N7LEM"]));
+    assert_eq!(through_db0fhn, Some(onward(&["KZ2X-3"], &["RELAY", "DB0FHN", "N7LEM"])));
 }
 
 #[test]
 fn hops_of_the_node_that_follow_each_other_are_all_marked_repeated() {
     let frame = passing(&["DB0FHN"], &["KZ2X-3", "KZ2X-4", "N7LEM"]);
-    assert_eq!(frame.onward(&[], |_| false), onward(&["DB0FHN", "KZ2X-3", "KZ2X-4"], &["N7LEM"]));
+    assert_eq!(
+        frame.onward(&[], |_| false),
+        Some(onward(&["DB0FHN", "KZ2X-3", "KZ2X-4"], &["N7LEM"]))
+    );
 }
 
 #[test]
@@ -73,11 +76,11 @@ fn a_hop_is_dropped_when_the_node_knows_a_way_to_the_station_that_sent_the_frame
     let frame = passing(&["DB0FHN", "HB9AJ", "N7LEM"], &["KZ2X-3"]);
     let knowing =
         |known: &'static [&'static str]| frame.onward(&[], |station| ids(known).contains(&station));
-    assert_eq!(knowing(&[]), onward(&["DB0FHN", "HB9AJ", "N7LEM", "KZ2X-3"], &[]));
-    assert_eq!(knowing(&["DB0FHN"]), onward(&["DB0FHN", "N7LEM", "KZ2X-3"], &[]));
-    assert_eq!(knowing(&["DB0FHN", "HB9AJ"]), onward(&["DB0FHN", "KZ2X-3"], &[]));
-    assert_eq!(knowing(&["VK2DOT"]), onward(&["HB9AJ", "N7LEM", "KZ2X-3"], &[]));
-    assert_eq!(knowing(&["N7LEM"]), onward(&["DB0FHN", "HB9AJ", "N7LEM", "KZ2X-3"], &[]));
+    assert_eq!(knowing(&[]), Some(onward(&["DB0FHN", "HB9AJ", "N7LEM", "KZ2X-3"], &[])));
+    assert_eq!(knowing(&["DB0FHN"]), Some(onward(&["DB0FHN", "N7LEM", "KZ2X-3"], &[])));
+    assert_eq!(knowing(&["DB0FHN", "HB9AJ"]), Some(onward(&["DB0FHN", "KZ2X-3"], &[])));
+    assert_eq!(knowing(&["VK2DOT"]), Some(onward(&["HB9AJ", "N7LEM", "KZ2X-3"], &[])));
+    assert_eq!(knowing(&["N7LEM"]), Some(onward(&["DB0FHN", "HB9AJ", "N7LEM", "KZ2X-3"], &[])));
 }
 
 #[test]
@@ -87,7 +90,7 @@ fn a_path_may_hold_eight_digipeaters_and_no_more() {
     let with_one_more = frame.onward(&ids(&["N7LEM"]), |_| false);
     assert_eq!(
         with_one_more,
-        onward(&["KZ2X-3"], &["N7LEM", "A1A", "B1B", "C1C", "D1D", "E1E", "F1F"])
+        Some(onward(&["KZ2X-3"], &["N7LEM", "A1A", "B1B", "C1C", "D1D", "E1E", "F1F"]))
     );
     assert_eq!(frame.onward(&ids(&["RELAY", "N7LEM"]), |_| false), None);
 
