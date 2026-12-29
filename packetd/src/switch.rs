@@ -1662,7 +1662,8 @@ impl Handle {
 
     fn way_back_from_here(&self, frame: &urf::ax25::codec::Addressed) -> Route {
         let hops = frame.digipeaters();
-        self.way_back(&hops, hops.len())
+        let repeated = frame.path().hops().take_while(|(_, repeated)| *repeated).count();
+        self.way_back(&hops, repeated)
     }
 
     fn port_answering(&self, id: station::Id) -> Option<port::Num> {
@@ -1966,6 +1967,10 @@ impl Handle {
     /// one if none exists.
     fn dispatch_to_link(&self, heard: Heard, link: Option<Sender<urf::ax25::codec::Addressed>>) {
         if heard.frame.ui().is_some_and(|ui| !ui.poll_final().is_set()) {
+            return;
+        }
+        if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Test)) {
+            self.answer_disconnected(heard);
             return;
         }
         if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Disc)) {

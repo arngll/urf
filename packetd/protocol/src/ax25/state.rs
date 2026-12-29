@@ -16,7 +16,7 @@ use super::xid::{Negotiation, Order};
 use crate::timers::{Attempt, TimerChange};
 use bitflags::bitflags;
 use bytes::Bytes;
-use urf::ax25::codec::{Frame, Unnumbered};
+use urf::ax25::codec::{CommandResponse, Frame, Unnumbered};
 use urf::ax25::{N2, T1};
 use urf::station;
 use urf_protocol::ax25::{
@@ -2888,6 +2888,14 @@ pub(crate) fn unasked_ua() -> Effects {
 /// to act on.
 pub(crate) fn answer_dm(ctx: &LinkContext, frame: &Frame) -> Effects {
     Effects { transmit: vec![response_u_echoing(ctx, Unnumbered::Dm, frame)], ..Effects::EMPTY }
+}
+
+pub(crate) fn answer_test(ctx: &LinkContext, frame: &Frame) -> Effects {
+    if frame.command_response() != CommandResponse::Command {
+        return Effects::EMPTY;
+    }
+    let response = response_u_echoing(ctx, Unnumbered::Test, frame);
+    Effects { transmit: vec![response.with_info(frame.info().clone())], ..Effects::EMPTY }
 }
 
 // ---------------------------------------------------------------------------

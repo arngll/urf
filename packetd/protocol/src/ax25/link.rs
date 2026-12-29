@@ -13,7 +13,8 @@ use super::state::{
     Disconnected, Effects, ErrorCode, IFrame, Indication, LinkContext, Negotiated,
     NegotiatedParams, Negotiating, Released, Reply, Retry, RoundTrip, SFrame, SabmSent,
     SabmeRefused, SabmeSent, SabmeTried, Settling, TimerId, TimerRecovery, Timers, Up,
-    WindowEffects, Windows, XidAnswered, XidSent, XidSentT1Result, answer_dm, unasked_ua,
+    WindowEffects, Windows, XidAnswered, XidSent, XidSentT1Result, answer_dm, answer_test,
+    unasked_ua,
 };
 use crate::timers::{Attempt, TimerChange};
 use bytes::Bytes;
@@ -422,12 +423,13 @@ impl Link {
     /// gets the Disconnected state's own handling.  No machine is kept:
     /// the effects are the whole answer.
     pub fn answer_disconnected(ctx: &mut LinkContext, frame: Frame) -> Effects {
-        if let ControlField::U { kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme, .. } =
-            frame.control()
-        {
-            return Disconnected.refuse_connection(ctx, &frame).1;
+        match frame.control() {
+            ControlField::U { kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme, .. } => {
+                Disconnected.refuse_connection(ctx, &frame).1
+            }
+            ControlField::U { kind: UnnumberedKind::Test, .. } => answer_test(ctx, &frame),
+            _ => Link::Disconnected(Disconnected).handle(ctx, Event::FrameReceived(frame)).1,
         }
-        Link::Disconnected(Disconnected).handle(ctx, Event::FrameReceived(frame)).1
     }
 
     /// The link after `event`, and what the transition does.  A poll

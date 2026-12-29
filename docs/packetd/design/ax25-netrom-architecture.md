@@ -907,8 +907,21 @@ station that polled with a UI frame would otherwise lose the link it
 asked about.  A UI frame without P asks nothing of a link and does not
 reach one.
 
-An XID command with no link is the exception that is answered rather
-than refused (`Disconnected::on_xid_command`).  Negotiating before a
+A TEST command asks whether the station is there and changes no link, so
+the station answers it at once, whether or not it has a link with the
+sender, and no link sees it (`Link::answer_disconnected`).  The answer
+is a TEST response with F copied from P and the information field
+returned, as 4.3.3.8 has it.  With no link, C4.1 would have it answered
+DM as one of "all other commands".  packetd follows the text, which
+makes no exception for a station with no link, and every XID this
+station sends names TEST among its functions.  A TEST response answers
+nothing this station asked and is dropped.  The answer goes back by the
+path the command came by.  Where the command came
+through a hop of ours that a link's user calls through, that hop and
+those after it are marked repeated, as they are in the link's frames.
+
+An XID command with no link is likewise answered rather than refused
+(`Disconnected::on_xid_command`).  Negotiating before a
 connection is what 6.3.2 has, so this is the other half of what a call
 from here does, and it is how LinBPQ opens a link to a node it has
 heard: XID first, then SABM.
@@ -6880,7 +6893,9 @@ master here.
 The answer to a polled UI frame on a link is the link's and is held
 like any other: a master's polled UI frame is a poll and grants a turn,
 which the RR or RNR begins, and another station's is answered in the
-next turn.
+next turn.  The answer to a TEST command is the station's and not a
+link's, so it goes at once by carrier sense, as a DM to a station with
+no link does.
 
 The hold is each link's and not the port's.  A UI frame, a call to
 another station and a link no master has spoken on go by carrier sense
