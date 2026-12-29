@@ -151,7 +151,16 @@ fn transmit_on(channel: &Transmitting, arrivals: &[Arrival], crawling: bool) -> 
             let (reply, response) = oneshot::channel();
             waiting.push_back(response);
             let payload = bytes::Bytes::copy_from_slice(arrival.payload);
-            (arrival.at, TxRequest { payload, framing: arrival.framing, modulation, reply })
+            (
+                arrival.at,
+                TxRequest {
+                    payload,
+                    framing: arrival.framing,
+                    modulation,
+                    skip_persistence: false,
+                    reply,
+                },
+            )
         })
         .collect();
     let stream = channel.stream;

@@ -19,6 +19,7 @@ fn transmit(
             payload: bytes::Bytes::from_static(payload),
             framing,
             modulation: modulation.modulation_type(),
+            skip_persistence: false,
             reply,
         })
         .unwrap();

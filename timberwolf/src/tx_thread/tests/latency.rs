@@ -89,6 +89,7 @@ fn a_full_burst_plays_to_its_end_on_a_card_that_buffers() {
                 payload: bytes::Bytes::from_static(&[0; 345]),
                 framing: config::Framing::Hdlc,
                 modulation: Modulation::Afsk1200,
+                skip_persistence: false,
                 reply,
             })
             .unwrap();

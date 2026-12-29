@@ -75,6 +75,7 @@ fn on(channel: &str, byte: u8) -> modem::TransmitRequest {
         modulation: 0,
         framing: 0,
         payload: Bytes::from(vec![byte]),
+        skip_persistence: false,
     }
 }
 

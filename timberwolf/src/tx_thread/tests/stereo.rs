@@ -35,6 +35,7 @@ fn sent_in_stereo(modulation: Modulation) -> Vec<[f32; 2]> {
             payload: bytes::Bytes::from_static(FRAME),
             framing: HDLC,
             modulation,
+            skip_persistence: false,
             reply,
         })
         .unwrap();

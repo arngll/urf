@@ -34,6 +34,7 @@ fn ieee802154_request_spreads_every_byte_before_modulation() {
             payload: bytes::Bytes::from_static(b"123456789"),
             framing: config::Framing::Ieee802154,
             modulation: Modulation::Oqpsk,
+            skip_persistence: false,
             reply,
         })
         .unwrap();

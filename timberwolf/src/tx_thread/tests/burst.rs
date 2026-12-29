@@ -76,6 +76,7 @@ fn transmit_on(
                 payload: bytes::Bytes::copy_from_slice(payload),
                 framing,
                 modulation,
+                skip_persistence: false,
                 reply,
             })
             .unwrap();

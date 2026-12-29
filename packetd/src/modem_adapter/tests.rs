@@ -140,6 +140,7 @@ fn transmit_request_fields() {
         modulation: modem_api::Modulation::Afsk1200,
         framing: modem_api::Framing::Fx25,
         payload: bytes::Bytes::from_static(&[0xDE, 0xAD]),
+        skip_persistence: false,
         link: None,
     };
     assert_eq!(req.modulation, modem_api::Modulation::Afsk1200);
@@ -479,6 +480,7 @@ fn a_frame_with_no_modem_to_send_it_is_a_warning_for_each_attempt_and_the_last_s
         modulation: modem_api::Modulation::Afsk1200,
         framing: modem_api::Framing::Fx25,
         payload: Bytes::from_static(b"for nobody"),
+        skip_persistence: false,
         link: None,
     };
     let warnings = warnings_while(no_modem_for(Duration::from_secs(4), Some(request)));
@@ -569,13 +571,7 @@ impl Transmitting {
     }
 
     fn transmit_for(&self, link: Option<Sender<NoRoute>>, payload: &'static [u8]) {
-        let request = TransmitRequest {
-            modulation: modem_api::Modulation::Afsk1200,
-            framing: modem_api::Framing::Fx25,
-            payload: Bytes::from_static(payload),
-            link,
-        };
-        self.port.try_send(request).unwrap();
+        self.port.try_send(TransmitRequest { link, ..in_fx25(payload) }).unwrap();
     }
 
     async fn sending(&self) -> bool {
@@ -632,13 +628,36 @@ impl Transmission {
     }
 }
 
+fn in_fx25(payload: &'static [u8]) -> TransmitRequest {
+    TransmitRequest {
+        modulation: modem_api::Modulation::Afsk1200,
+        framing: modem_api::Framing::Fx25,
+        payload: Bytes::from_static(payload),
+        skip_persistence: false,
+        link: None,
+    }
+}
+
 fn on_2m(payload: &'static [u8]) -> modem_api::TransmitRequest {
     modem_api::TransmitRequest {
         channel: "2m".into(),
         modulation: modem_api::Modulation::Afsk1200.into(),
         framing: modem_api::Framing::Fx25.into(),
         payload: Bytes::from_static(payload),
+        skip_persistence: false,
     }
+}
+
+#[tokio::test]
+async fn a_frame_that_skips_persistence_is_handed_over_so_and_the_next_is_not() {
+    let mut transmitting = Transmitting::start().await;
+    let marked = TransmitRequest { skip_persistence: true, ..in_fx25(b"marked") };
+    transmitting.port.try_send(marked).unwrap();
+    transmitting.transmit(b"unmarked");
+    let mut modem = transmitting.opened().await;
+    let marked = modem_api::TransmitRequest { skip_persistence: true, ..on_2m(b"marked") };
+    assert_eq!(modem.frame().await, marked);
+    assert_eq!(modem.frame().await, on_2m(b"unmarked"));
 }
 
 #[tokio::test]

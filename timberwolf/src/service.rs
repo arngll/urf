@@ -353,12 +353,30 @@ pub(crate) mod tests {
         assert_eq!(answers.next().await.unwrap().unwrap(), accepted());
     }
 
+    #[tokio::test]
+    async fn a_request_that_skips_persistence_is_queued_so_and_no_other_is() {
+        let (tx_sender, requests) = std::sync::mpsc::channel::<TxRequest>();
+        let (svc, _, _) = service_with(vec![], tx_sender);
+        let marked =
+            modem_api::TransmitRequest { skip_persistence: true, ..on("test-ch", b"marked") };
+        let mut answers =
+            svc.answers(tokio_stream::iter([Ok(marked), Ok(on("test-ch", b"unmarked"))]));
+        assert!(answers.next().now_or_never().is_none());
+        let queued: Vec<_> = requests
+            .try_iter()
+            .map(|request| (request.payload, request.skip_persistence))
+            .collect();
+        let payload = bytes::Bytes::from_static;
+        assert_eq!(queued, [(payload(b"marked"), true), (payload(b"unmarked"), false)]);
+    }
+
     pub(crate) fn on(channel: &str, payload: &'static [u8]) -> modem_api::TransmitRequest {
         modem_api::TransmitRequest {
             channel: channel.into(),
             modulation: modem_api::Modulation::Afsk1200 as i32,
             framing: modem_api::Framing::Hdlc as i32,
             payload: bytes::Bytes::from_static(payload),
+            skip_persistence: false,
         }
     }
 

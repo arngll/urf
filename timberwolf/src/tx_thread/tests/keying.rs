@@ -111,7 +111,7 @@ fn send(
         stop: Stop::default(),
     };
     let result = {
-        transmitter.wait_for_clear_channel("keying-test");
+        transmitter.wait_for_clear_channel("keying-test", transmitter.access.persistence);
         transmitter.play(&[0.0; 4], "keying-test")
     };
     drop(transmitter);
@@ -228,7 +228,7 @@ fn ptt_active_reports_keyed_only_while_ptt_is_keyed() {
         Box::new(Observed { flag: transmitter.ptt_active.clone(), seen: seen.clone() });
     assert_eq!(
         {
-            transmitter.wait_for_clear_channel("keying-test");
+            transmitter.wait_for_clear_channel("keying-test", transmitter.access.persistence);
             transmitter.play(&[0.0; 4], "keying-test")
         },
         TxResult::Accepted

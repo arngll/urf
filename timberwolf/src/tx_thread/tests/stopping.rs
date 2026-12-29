@@ -71,6 +71,7 @@ fn queue(
             payload: bytes::Bytes::from_static(payload),
             framing,
             modulation: Modulation::Afsk1200,
+            skip_persistence: false,
             reply,
         })
         .unwrap();

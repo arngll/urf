@@ -383,6 +383,7 @@ fn on_link(payload: &[u8]) -> modem::TransmitRequest {
         modulation: 0,
         framing: 0,
         payload: Bytes::copy_from_slice(payload),
+        skip_persistence: false,
     }
 }
 
