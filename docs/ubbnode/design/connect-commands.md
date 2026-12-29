@@ -135,44 +135,64 @@ that the station does not do FlexNet.
 
 The node's listings today are NET/ROM's: `NODES` prints the
 destinations, `NODES name` the routes to one, and `ROUTES` the
-neighbors.  The same two listings are added for FlexNet and for ROSE,
-named with the letter the connect commands use.
+neighbors.  The owner decided the names for the rest on 29 December
+2026: "froutes fnodes, nroutes, nnodes, rroutes, rnodes, etc.  unadorned
+routes and nodes should give a combined listing."
+
+So each network has the same two listings, named by its letter, and the
+two words mean for every network what they mean for NET/ROM today:
+`nodes` are what can be reached, and `routes` are the neighbors that
+calls go through.
 
 | Command | What it prints |
 |---|---|
-| `FN` | FlexNet's destinations: each one's lowest address and highest SSID, and its cost |
-| `FN address` | The route to one: the neighbor, the port, the cost, and whether it is held down |
-| `FR` | FlexNet's neighbors: each one's address and port, and whether its link is up |
-| `RR` | ROSE's routes: each prefix, how many of its digits must match, the neighbor and the port |
-| `RN` | ROSE's neighbors: each one's address and port, and whether its link is restarted, out of order, and how many calls it carries |
+| `NNODES` | NET/ROM's destinations, as `NODES` prints today; `NNODES name` the routes to one |
+| `NROUTES` | NET/ROM's neighbors, as `ROUTES` prints today |
+| `FNODES` | FlexNet's destinations: each one's lowest address and highest SSID, its cost and its neighbor; `FNODES address` the route to one, with its port and whether it is held down |
+| `FROUTES` | FlexNet's neighbors: each one's address and port, and whether its link is up |
+| `RNODES` | The ROSE addresses that can be reached: each prefix, how many of its digits must match, the neighbor and the port |
+| `RROUTES` | ROSE's neighbors: each one's address and port, whether its link is restarted or out of order, and how many calls it carries |
+| `NODES` | Every network's nodes, one section for each network the station does |
+| `ROUTES` | Every network's neighbors, in the same way |
 
-`FN`, `FN address` and `RR` print what packetd's `RouteStat` already
-gives a client.  `FR` and `RN` print the neighbors from `NeighborStat`.
+`NODES name` looks the name up in every network and prints what each
+has, so a user sees at once whether a station is NET/ROM's, FlexNet's or
+both, and which connect command reaches it.
+
+Each may be shortened as far as it stays unlike the others: `FN`, `FR`,
+`NN`, `NR`, `RN`, `RR`, and `N` and `R` for the combined two, as today.
+
+`FNODES` and `RNODES` print what packetd's `RouteStat` already gives a
+client, and `FROUTES` and `RROUTES` the neighbors from `NeighborStat`.
+The six are in their protocols' definitions files, so a station has only
+those of the networks it does, and `NODES` and `ROUTES` print a section
+for each that is there.  On a station that does only NET/ROM they print
+what they print today.
 
 ```
-KZ2X > FN
-FlexNet destinations:
-DB0FHN 0-15     12
-DB0RGB 0-9      47
-DK0WUE 0-15    133
-KZ2X > FN DB0RGB-3
-Route to DB0RGB 0-9
-> 47 inet DB0FHN
-KZ2X > RR
-ROSE routes:
+KZ2X > NODES
+NET/ROM nodes:
+BKWNDE:W1BKW-15     CCEMA:WS1EC-15      NODEXP:N1XP-15
+FlexNet nodes:
+DB0FHN 0-15     12 DB0FHN
+DB0RGB 0-9      47 DB0FHN
+ROSE nodes:
 2080    4 f6bvp F6BVP-11
 3020    4 vhf   VE7APU-9
+KZ2X > FNODES DB0RGB-3
+Route to DB0RGB 0-9
+> 47 inet DB0FHN
 ```
 
-The words and the columns above are a proposal.  `NN` and `NR` could
-stand for `NODES` and `ROUTES`, so that NET/ROM answers to the same
-letters.
+The columns above are a proposal.
 
 ## What changes for a user
 
 `CONNECT` gains the `*`.  `NC` becomes NET/ROM's command, so
-`NC port address` no longer places an AX.25 call.  `AC`, `RC`, `FC`,
-`FN`, `FR`, `RR` and `RN` are new.  Nothing else changes.
+`NC port address` no longer places an AX.25 call.  `AC`, `RC`, `FC` and
+the six listings named for a network are new.  `NODES` and `ROUTES`
+print FlexNet's and ROSE's sections after NET/ROM's on a station that
+does those networks, each under a heading that names the network.
 
 ## Open points
 
@@ -192,9 +212,11 @@ letters.
 4. Whether `AC` should declare its arguments as the other three do,
    with the port and the digipeaters as qualifiers
    (`AC W1AW /port=2 /via=RELAY`), in place of the familiar order.
-5. The listings' words (`FN`, `FR`, `RR`, `RN`, and `NN` and `NR` for
-   NET/ROM), whether they have long names, and their columns.
-6. What `FR` says of a neighbor.  `NeighborStat` reports a neighbor's
+5. For ROSE the two words could go the other way.  ROSE's own name for
+   its table of prefixes is routes, and the proposal prints it under
+   `RNODES`, so that `nodes` means what can be reached in every network
+   and the combined listings hold together.
+6. What `FROUTES` says of a neighbor.  `NeighborStat` reports a neighbor's
    address and port and the state of its link; whether it also reports
    the time FlexNet measured for the link, which is the cost the
    neighbor adds, I have not checked.
