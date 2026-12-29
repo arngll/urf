@@ -48,7 +48,7 @@ pub enum Param {
     /// 6: the sender's temporary short address.
     Tsa(u16),
     /// 8: the physical layer's most transmissible unit, at least 127.
-    PhyMtu(u16),
+    PhyMtu(PhyMtu),
     /// Any other number, or a defined one with a value of the wrong
     /// shape, as it came.
     Other {
@@ -57,6 +57,21 @@ pub enum Param {
         /// The value as it came.
         value: Vec<u8>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PhyMtu(u16);
+
+impl PhyMtu {
+    const LEAST: u16 = 127;
+
+    pub fn new(octets: u16) -> Option<Self> {
+        (octets >= Self::LEAST).then_some(Self(octets))
+    }
+
+    pub fn get(self) -> u16 {
+        self.0
+    }
 }
 
 bitflags! {
@@ -237,9 +252,10 @@ impl Param {
                 Err(_) => Self::Other { number, value: value.to_vec() },
             },
             (TSA, bytes) if bytes.len() <= 2 => Self::Tsa(be_u16(bytes)),
-            (PHY_MTU, bytes) if bytes.len() <= 2 && be_u16(bytes) >= 127 => {
-                Self::PhyMtu(be_u16(bytes))
-            }
+            (PHY_MTU, bytes) if bytes.len() <= 2 => match PhyMtu::new(be_u16(bytes)) {
+                Some(mtu) => Self::PhyMtu(mtu),
+                None => Self::Other { number, value: value.to_vec() },
+            },
             _ => Self::Other { number, value: value.to_vec() },
         }
     }
@@ -250,7 +266,7 @@ impl Param {
             Self::Caps(caps) => (CAPS, vec![caps.bits()]),
             Self::NetworkName(name) => (NETWORK_NAME, name.as_bytes().to_vec()),
             Self::Tsa(tsa) => (TSA, uint(*tsa)),
-            Self::PhyMtu(mtu) => (PHY_MTU, uint(*mtu)),
+            Self::PhyMtu(mtu) => (PHY_MTU, uint(mtu.get())),
             Self::Other { number, value } => (*number, value.clone()),
         }
     }

@@ -572,15 +572,19 @@ impl Mac {
         self.announced.lock()
     }
 
-    fn largest_frame(&self, mode: Option<Mode>) -> u32 {
-        let configured = u32::from(self.default_params.max_info_len());
+    fn most_carried(&self, mode: Option<Mode>) -> Option<NonZeroU16> {
         let mic = self.arngll.security.as_ref().map(|security| security.mic);
         let header = protocol::arngll::FrameInfo::longest_header(mic);
-        let announced = self.announced().smallest().map(usize::from);
+        let announced = self.announced().smallest().map(|mtu| usize::from(mtu.get()));
         let framing = mode.and_then(|mode| mode.framing.longest_frame());
-        let smallest = announced.into_iter().chain(framing).min();
-        let carries = smallest.map(|mtu| u32::try_from(mtu.saturating_sub(header)));
-        carries.and_then(Result::ok).map_or(configured, |carries| carries.min(configured))
+        let longest = announced.into_iter().chain(framing).min()?;
+        let carried = u16::try_from(longest.checked_sub(header)?).ok()?;
+        NonZeroU16::new(carried)
+    }
+
+    fn largest_frame(&self, most_carried: Option<NonZeroU16>) -> u32 {
+        let configured = self.default_params.max_info_len();
+        most_carried.map_or(configured, |most| configured.min(most.get())).into()
     }
 
     fn offers(&self) -> Offers {
@@ -595,15 +599,15 @@ impl Mac {
     }
 
     pub(crate) fn described(&self) -> urf::packet::link::Port {
-        let urf::packet::link::Link { port, bit_rate, largest_frame, .. } = self.link(None);
-        let carried = u16::try_from(largest_frame).unwrap_or(u16::MAX);
-        let paclen = NonZeroU16::new(self.paclen.get().min(carried)).unwrap_or(NonZeroU16::MIN);
+        let mode = self.mode_to(None, None);
+        let most_carried = self.most_carried(mode);
+        let paclen = most_carried.map_or(self.paclen, |most| most.min(self.paclen));
         let arngll_protocol = urf::arngll::Protocol::new(self.arngll.protocol);
         urf::packet::link::Port {
-            name: port,
+            name: self.name.clone(),
             offers: self.offers(),
-            bit_rate,
-            largest_frame,
+            bit_rate: self.baud_rate(mode).get(),
+            largest_frame: self.largest_frame(most_carried),
             paclen,
             arngll_protocol,
         }
@@ -623,7 +627,7 @@ impl Mac {
             port: self.name.clone(),
             medium,
             bit_rate: self.baud_rate(mode).get(),
-            largest_frame: self.largest_frame(mode),
+            largest_frame: self.largest_frame(self.most_carried(mode)),
         }
     }
 

@@ -7838,7 +7838,11 @@ saved is `NO_ROOM`.
 **A smaller MTU announced.**  A beacon's PHY-MTU bounds a whole ARNGLL
 frame, so what a port publishes as its largest frame is that MTU less the
 longest ARNGLL header, and on a secured port less the security fields too,
-or its N1 when that is smaller.  The most that IL2P or IEEE 802.15.4
+or its N1 when that is smaller.  The specification allows no PHY-MTU under
+127, and `PhyMtu`, the type of an announced MTU, holds none: a beacon that
+gives a smaller one is read as if it gave none, so it bounds nothing.  The
+longest header with its security fields is 50 octets, so what is left is
+always long enough for a packet.  The most that IL2P or IEEE 802.15.4
 carries in one frame bounds it in the same way, so a port with
 `IEEE802154` framing publishes at most 97.  The paclen published is never
 longer than the largest frame, so it comes down with it.  Only a beacon of

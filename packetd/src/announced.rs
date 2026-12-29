@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use protocol::arngll::beacon::PhyMtu;
 use urf::arngll::HamAddr;
 
 pub(crate) const HOLDS_FOR: Duration = Duration::from_secs(60 * 60);
@@ -10,11 +11,11 @@ pub(crate) const MOST_STATIONS: usize = 64;
 
 #[derive(Debug, Default)]
 pub(crate) struct Mtus {
-    by_station: HashMap<HamAddr, (u16, Instant)>,
+    by_station: HashMap<HamAddr, (PhyMtu, Instant)>,
 }
 
 impl Mtus {
-    pub(crate) fn heard(&mut self, from: HamAddr, mtu: Option<u16>, now: Instant) {
+    pub(crate) fn heard(&mut self, from: HamAddr, mtu: Option<PhyMtu>, now: Instant) {
         self.lapse(now);
         self.by_station.remove(&from);
         if let Some(mtu) = mtu
@@ -28,7 +29,7 @@ impl Mtus {
         self.by_station.retain(|_, (_, heard)| now.duration_since(*heard) < HOLDS_FOR);
     }
 
-    pub(crate) fn smallest(&self) -> Option<u16> {
+    pub(crate) fn smallest(&self) -> Option<PhyMtu> {
         self.by_station.values().map(|(mtu, _)| *mtu).min()
     }
 }
