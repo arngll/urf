@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use urf::netrom::codec::nodes::NodesEntry;
+use urf_protocol::ax25::{PollFinal, Seq, SupervisoryKind};
 
 use super::*;
 
@@ -283,4 +284,47 @@ async fn no_ax25_endpoint_is_bound_at_the_flexnet_nodes_lowest_address() {
 
     station.configure(&client, Default::default(), None).await.unwrap();
     station.bind_ax25(&client, ax25("NJ7P-3")).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_endpoint_with_the_ssid_open_does_not_answer_or_call_from_the_flexnet_nodes_address() {
+    let station = station_with_flexnet_and(false, false);
+    let client = station.registered().await;
+    station.configure(&client, flexnet_alone(), None).await.unwrap();
+    let open = station::Pattern { callsign: id("NJ7P").callsign(), ssid: None };
+    let name = ax25::wire::Name::new(open, vec![]);
+    let bound = Bind { name, ..ax25("NJ7P") };
+    let bound = station.bind_ax25(&client, bound).await.unwrap();
+    let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
+
+    let sabm = |to: &str| Frame::command_u(id(to), id("W1AW"), Unnumbered::Sabm, Poll::Poll);
+    station.hears(&sabm("NJ7P-3"));
+    assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Dm));
+    station.hears(&sabm("NJ7P-4"));
+    let ring: Ring<Ax25> = rung(&mut events).await;
+    assert_eq!(ring.caller.local, id("NJ7P-4"));
+
+    let why = "NJ7P-3 is the address of the station's FlexNet node";
+    let from = |ssid| ax25::wire::Dial { ssid: Some(ssid), ..to_w1aw() };
+    let refused = station.connect_ax25(&client, &bound.endpoint, from(Ssid::S3)).await;
+    assert_eq!(said(&refused.err().unwrap()), (ErrorReason::InUse, why));
+    let ui = packets::packet("NJ7P-3", "W1AW", b"73");
+    let refused = station.sends_ui(&client, ui).await.unwrap_err();
+    assert_eq!(said(&refused), (ErrorReason::InUse, why));
+    let raw = |src: &str| urf::monitor::Frame {
+        src: id(src),
+        dst: id("W1AW"),
+        via: vec![],
+        control: ControlField::S {
+            kind: SupervisoryKind::Rr,
+            nr: Seq::new(0, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Final(Final::Final),
+        },
+        pid: None,
+        info: Bytes::new(),
+    };
+    let refused = station.sends_raw(&client, packets::raw(raw("NJ7P-3"))).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::SourceNotBound);
+    station.sends_raw(&client, packets::raw(raw("NJ7P-5"))).await.unwrap();
+    assert!(station.connect_ax25(&client, &bound.endpoint, from(Ssid::S5)).await.is_ok());
 }
