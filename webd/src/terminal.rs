@@ -326,6 +326,15 @@ mod tests {
     }
 
     #[test]
+    fn the_page_sends_ctrl_c_as_the_interrupt_unless_text_is_selected() {
+        let page = client_html(&urf::station::testing::id("N7LEM"), &charset::Charset::default())
+            .into_string();
+        assert!(page.contains("const INTERRUPT = new Uint8Array([0x03]);"), "{page}");
+        assert!(page.contains("if (isCtrlC(e) && !hasSelection()) {"), "{page}");
+        assert!(page.contains("ws.send(INTERRUPT);"), "{page}");
+    }
+
+    #[test]
     fn terminal_js_has_history() {
         let js = client_js();
         assert!(js.contains("history.unshift"));

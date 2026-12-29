@@ -169,6 +169,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_key_sent_as_a_binary_message_reaches_the_circuit_with_nothing_added() {
+        let (ours, mut theirs) = urf::circuit::pair(4);
+        let (mut browser, _over) = bridged(ours, 4096, pending()).await;
+        browser.send(Sent::Text("sleep 60".into())).await.unwrap();
+        browser.send(Sent::Binary(Bytes::from_static(&[0x03]))).await.unwrap();
+        browser.send(Sent::Text("ls".into())).await.unwrap();
+        for expected in [&b"sleep 60\r"[..], &[0x03], b"ls\r"] {
+            assert_eq!(theirs.recv().await, Received::Data(Bytes::from_static(expected)));
+        }
+    }
+
+    #[tokio::test]
     async fn a_browser_is_told_that_its_websocket_closes_when_the_session_ends() {
         let (ours, theirs) = urf::circuit::pair(4);
         let (mut browser, over) = bridged(ours, 4096, pending()).await;
