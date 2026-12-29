@@ -1,0 +1,408 @@
+# Stream Circuits and the Effective Packet Size
+
+This document proposes two things that belong together.  The first is a
+second kind of circuit in the packet interface, the **stream circuit**,
+which carries octets without boundaries and leaves it to packetd to
+decide where each frame is cut.  The second is the **effective packet
+size**, the size at which packetd cuts a stream at a given moment, which
+moves between a floor and the configured paclen as the channel changes.
+
+Nothing here is built.  The open points are listed at the end.
+
+## Problem
+
+Most of what crosses a packet link is a byte stream: a session's text,
+a forwarding exchange, a file transfer, a terminal.  The packet
+interface has no way to say so.  A circuit carries packets, each write
+is one packet and is sent as a unit, and a client that wants a stream
+"builds [it] from the packets itself" (packet-api.md, PK3).  Every such
+client therefore decides where frames are cut, and it decides when it
+writes, with what it knows then: the circuit's paclen.  `Writer::write`
+in the `urf` library does this for our own programs, by cutting what it
+is given into pieces of the largest packet the circuit reports.
+
+Two things follow.  The cut is made by the party that knows least about
+the channel, and it is made early, so a program that writes forty short
+lines sends forty short frames, each with its own header, where three
+full frames would have carried the same octets.  And because a write is
+a unit that packetd may not join to another or cut differently, packetd
+cannot do better even when it knows better.
+
+The same gap shows in the sockets.  Linux refuses
+`socket(AF_AX25, SOCK_STREAM, …)`, and the same call for NET/ROM and
+ROSE, with `ESOCKTNOSUPPORT`, and lsockemud does as Linux does.  A
+program written for a stream has to be rewritten around packets before
+it can use the stack at all.
+
+The size itself is the other half.  A port's `paclen` is one number,
+chosen by the operator once.  On a quiet channel the best frame is the
+largest the link allows, because each frame carries about twenty octets
+of address, control, PID and check whatever it holds.  On a channel
+where frames are being lost, a long frame is the wrong choice: it is on
+the air longer, is more likely to be hit, and costs more to send again.
+No one number is right for both, and nothing in packetd adapts it.
+
+## Decision
+
+A circuit is a packet circuit, as every circuit is today, or a stream
+circuit.  The client says which when it connects or answers, and the
+choice lasts as long as the circuit.
+
+On a stream circuit the client writes octets and reads octets.  packetd
+decides where each frame is cut, and it decides as late as it can, when
+the link is about to send.  It cuts at the effective packet size, which
+it computes for each link between a floor and the paclen from how the
+link's own frames have fared.  A short remainder is held briefly, in
+case more is written, and is then sent as it is.
+
+Packet circuits do not change.  A write on a packet circuit is still one
+packet, sent as a unit, and the effective packet size has nothing to do
+with it.  packetd chooses the cut for streams and only for streams.
+
+## Stream circuits
+
+### What the client sees
+
+The data messages of a stream circuit have no boundaries in either
+direction.  What the client writes in one message may leave in several
+frames or share a frame with the message before it.  What it reads in
+one message may be part of a frame, or several frames together.  The
+octets arrive in the order they were written, none lost and none twice,
+and that is all the circuit promises about them.
+
+There is no largest write.  A client writes as much as the stream's flow
+control admits, and packetd reads from the stream only as fast as the
+link takes the data, as "Data and Flow Control" already describes.  A
+message with no octets means nothing on a stream circuit and is ignored.
+When the far end disconnects, the client reads every octet that arrived
+and then the end of the circuit.
+
+A stream circuit is under one PID, text unless the client names another.
+It cannot also carry every PID, because the frames of several protocols
+are not one stream.
+
+Nothing on the air says that a circuit is a stream.  The far end may
+treat the same connection as packets, as a Linux `SOCK_SEQPACKET`
+program does, and it then receives each frame as a packet of its own,
+which is what it receives today from any station that sends text.
+
+### What packetd sends
+
+Every frame of a stream circuit is complete in itself.  On AX.25 it is a
+plain I frame under the circuit's PID, never a segment.  On NET/ROM it
+is an information message without the more-follows flag, and on ROSE a
+data packet without the M bit.  A stream has no packets to reassemble,
+so it never needs the protocol's fragmentation, and a far end that does
+not reassemble loses nothing.
+
+In the other direction packetd delivers the octets of each frame as they
+arrive in sequence.  If the far end segments, or sets more-follows or
+the M bit, packetd reassembles as it does now and delivers the octets;
+the boundary that the marking drew is not passed on.  Qualified data,
+interrupts and resets on a ROSE circuit are what they are on a packet
+circuit.
+
+### When a frame is cut
+
+packetd keeps a stream's unsent octets as octets.  It cuts a frame from
+them only when the link can send one: the link is connected, its window
+has room, and nothing it sent earlier is still waiting for the channel.
+While the window is closed, or the channel is busy, what the client
+writes simply joins what is waiting, and costs nothing.  A stream that
+is written faster than the link can carry it is therefore always sent in
+full frames, without any timer being involved.
+
+When the link can send and the stream holds at least the effective
+packet size, packetd cuts a frame of exactly that size.
+
+What remains is the case the owner described: the link is idle, and the
+stream holds less than a frame.  Sending it at once is right for a
+prompt or a line someone typed, and wrong for the first of forty lines
+that a program is in the middle of writing.  packetd cannot know which
+it has, but the stream's recent past is a good guide, so the rule is in
+terms of that:
+
+- A remainder is sent when no octet has been written for the **quiet
+  time**, or when its oldest octet has waited the **hold limit**,
+  whichever comes first.
+- The quiet time is twice the smoothed interval between the stream's
+  recent writes, and never more than the hold limit.  An interval longer
+  than the hold limit is a pause between bursts and is not a sample.
+- A stream that has never been written in a burst has a quiet time of
+  zero, so its remainders go at the first chance.
+- A remainder is sent at once when the client ends the stream.
+
+A program that writes its output a line at a time has intervals of a
+millisecond or so.  Its quiet time is a few milliseconds, each line it
+writes arrives inside the quiet time of the one before, and the output
+leaves in full frames with one short frame at the end, a few
+milliseconds after the last line.  A person typing has intervals of
+seconds, which are pauses and not samples, so each line leaves as it is
+written.  A source that produces a little every few hundred
+milliseconds is sent at least once in every hold limit.
+
+The hold limit is the port's T2.  T2 is the time a link already waits
+before it acknowledges, in case another frame is coming; the hold limit
+is the same wait at the sending end, and one number serves both.
+
+## The effective packet size
+
+### The bounds
+
+The port's `paclen` stays what it is: the most octets a frame of the
+port's own traffic carries, already limited to what the port's framing
+is sure to carry.  It is the ceiling, and nothing here changes it.
+
+Beside it the port has a floor, `paclen-floor`.  The effective packet
+size is never below the floor, however badly the channel is doing,
+because below some size a frame is mostly header and a smaller one
+gains nothing.  A frame of 64 octets is three quarters data; one of 32
+is three fifths.  The proposed default is 64, or the paclen where that
+is less.  The (X)NET manual in `docs/packetd/specs` gives the same lower
+bound: its table of transport parameters has a packet length of 236
+with the range 64 to 236.
+
+A remainder may still be shorter than the floor.  The floor bounds the
+size at which a stream with data in hand is cut, not the size of the
+last frame of what there was to send.
+
+### The size between them
+
+Suppose a frame of n octets on the air is lost with probability
+1 − (1 − h)^n, where h is the chance per octet that something ends the
+frame: noise, or a station that does not hear this one and begins to
+send.  A frame that carries L octets of data under H octets of overhead
+then delivers, for each octet sent,
+
+    L / (L + H) · (1 − h)^(L + H)
+
+octets of data.  The first factor favors long frames and the second
+short ones.  The product is greatest at
+
+    L = (H / 2) · (√(1 + 4 / (H·x)) − 1),    x = −ln(1 − h)
+
+which is close to √(H / h) when h is small.  With H = 20:
+
+| A 256-octet frame is lost | Best size | Gain over 256 |
+|---|---|---|
+| 8% of the time  | 248 | none |
+| 24% of the time | 132 | 6% |
+| 50% of the time | 80  | 34% |
+| 75% of the time | 54, so the floor | more than double |
+
+The table says two things about the design.  The size matters a great
+deal on a bad channel and hardly at all on a fair one, so this is a
+remedy for links that are in trouble and not a refinement of links that
+are well.  And the curve is flat near its best, so the estimate of h
+need not be fine: the effective size moves in steps of 32 octets, and a
+link that loses one frame in twenty stays at the ceiling.
+
+The effective packet size of a link is this L, computed from the link's
+estimate of h, rounded down to a step, and held between the floor and
+the paclen.  It is a function of four numbers and is written and tested
+as one.
+
+### What a link measures
+
+A link knows the fate of every I frame it sends.  It keeps two counts:
+the octets it has put on the air in I frames, and the frames it lost.
+The estimate of h is the second divided by the first.  Both are halved
+whenever the octets pass a fixed horizon, so the estimate follows the
+channel and old history fades.
+
+A frame is counted lost when the far end asks for it again, by a REJ or
+an SREJ that names it, or when the answer to a poll shows that it did
+not arrive.  Two things are not losses.  The frames after a rejected one
+that are sent again only because REJ makes the link go back were not
+reported lost, and are not counted.  A T1 expiry whose poll is answered
+with everything acknowledged lost an acknowledgment, not a frame, and
+says nothing about the size.  FlexNet draws the same line for the
+quantity it adapts (see "Prior art").
+
+A link that has just come up has no history.  It starts from the port's
+estimate, which is the same two counts kept over all the port's links.
+A port with no history starts at the ceiling.  On a port without a
+radio, where nothing is lost, the estimate stays at zero and the size
+stays at the ceiling, with no rule that says so.
+
+A NET/ROM or ROSE stream circuit is cut at the effective size of the
+link to its first neighbor, less the protocol's own header.  What a
+station farther along does with the frame is as it is for any transit
+frame.
+
+### The modem's view of the channel
+
+timberwolf already measures how busy the channel is.  Its telemetry
+carries the occupancy, as the fraction of time with a signal, and a
+count of collisions.  packetd reads neither today.
+
+Occupancy is the obvious signal for "the channel is busy, send less",
+and it has one advantage over a link's own losses: it is known before
+anything is lost.  It also has a limit.  It is what this station's
+receiver hears, and a frame is lost by what the far station's receiver
+hears, which on a channel with hidden stations is not the same thing.
+The link's own history measures the outcome on the path that matters.
+
+The proposal is that the first version sets the size from the links'
+history alone, that packetd reads the occupancy and shows it beside
+each port's measured loss, and that the occupancy becomes the starting
+estimate for a link with no history once what KZ2X records shows how
+well it predicts.  This is the first open point.
+
+## The sockets
+
+`socket(AF_AX25, SOCK_STREAM, pid)` opens a stream circuit, and so do
+`AF_NETROM` and `AF_ROSE` with `SOCK_STREAM`.  librax25 represents the
+socket as a Unix stream socket to lsockemud, where a `SOCK_SEQPACKET`
+socket is a Unix sequenced-packet socket, so partial reads, `MSG_PEEK`,
+`poll` and the rest of what a program expects of a stream come from the
+kernel's own implementation.  A listening stream socket accepts stream
+sockets.  `AX25_PACLEN` on a stream socket asks for a lower ceiling for
+that circuit, as it asks for a paclen on a packet socket.
+
+Linux refuses these calls, so no program written for Linux makes them,
+and none can be surprised by the answer.  This is an addition and not an
+erratum; lsockemud's document says that it is one.
+
+## What changes in the packet interface
+
+packet-api.md is the owner's document.  These are the statements it
+would need, for the owner to put in its words:
+
+- "Packets" says there are no stream and datagram modes (PK3).  A
+  circuit is instead a packet circuit or a stream circuit, chosen by an
+  option of `Connect` and `Answer` that cannot be changed on a live
+  circuit, as `every_pid` cannot.  The two options exclude each other.
+- On a stream circuit a data message has no boundary in either
+  direction, there is no largest write, and the provider cuts and joins
+  as it sees fit, in the terms of "What the client sees" above.
+- A circuit's status gives the size at which a stream is being cut at
+  the time, beside the largest packet it gives now.
+- The interface says nothing of how the size is chosen.  That is the
+  provider's.
+
+## Prior art
+
+The references here were checked to exist and to say what is claimed of
+them, from their abstracts, indexes or commit messages.  The RFCs' and
+papers' full texts were not read for this document, and nothing is
+quoted from them.
+
+**Holding a short remainder.**  Nagle's RFC 896 describes the
+small-packet problem, in which a program that writes a character at a
+time fills a loaded network with headers, and the remedy of holding
+small segments while earlier data is unacknowledged.  RFC 813 and
+RFC 1122 section 4.2.3.4 give the sender's side of silly-window
+avoidance: send when a full segment can go, or when everything queued
+can go and nothing is outstanding.  The rule above is of this family.
+It uses the stream's own write intervals with a bound, where Nagle uses
+the acknowledgment, because on a half-duplex radio link the
+acknowledgment is seconds away and would be the wrong clock for a
+prompt.
+
+**Cutting late.**  Linux sizes what TCP hands to the interface from the
+connection's current rate ("tcp: TSO packets automatic sizing", commit
+95bd09eb), and a later change ("tcp: refine TSO autosizing", 605ad7f)
+moved the decision from the time of the write to the time of
+transmission, on the grounds that the first was the wrong place.  That
+is the argument for cutting when the link is about to send.
+
+**A record size that follows the connection.**  TLS servers have the
+same choice between small records, which a slow client can use at once,
+and large ones, which cost less per octet.  Cloudflare's nginx patch
+starts each connection with records that fit one segment and moves to
+full records once data is flowing, between a configured low and high
+size.
+
+**A frame size that follows the channel.**  Lettieri and Srivastava
+(INFOCOM 1998) adapt the frame length of a wireless link to its error
+rate to improve throughput, range and energy.  Modiano (Wireless
+Networks, 1999) chooses the packet size of an ARQ protocol from the
+acknowledgment history of the most recent packets, and reports
+near-optimal results from a history of ten thousand bits; the two
+counts above are that idea in its simplest form.  Dong and others
+(DPLC, INFOCOM 2010) adjust the packet length per link in sensor
+networks from a light link estimate, and offer upper layers the joining
+of small messages and the cutting of large ones.
+
+**Packet radio.**  FlexNet adapts the count of frames in a
+transmission, not their size.  The 1995 DCC paper in
+`docs/packetd/specs` says that "MAXframe is regulated according to the
+capability of the link", that it falls when the other station begins
+missing frames, that "the throughput is actually increased with a lower
+MAXframe", and that a poll in which all frames are acknowledged, or a
+lost acknowledgment, does not reduce it.  This design leaves the count
+of frames alone; see the open points.
+
+## Models and tests
+
+The cutting of a stream is protocol logic and gets a model, small
+enough to check in seconds: one writer, one link whose window opens and
+closes, a clock.  It holds that the frames sent, joined in order, are
+exactly the octets written; that no frame is larger than the effective
+size at the time it was cut; that a frame shorter than the effective
+size is sent only as a remainder whose quiet time or hold limit has
+passed, or at the end of the stream; and that no octet waits forever.
+
+The effective size is a pure function, with worked examples from the
+table above and properties: it is never outside its bounds, it never
+rises when the losses rise, and it is the ceiling when nothing has been
+lost.  The counting of losses is tested against the link's own cases:
+REJ, SREJ, and a poll answered with everything acknowledged.
+
+## What this deletes
+
+Our programs reach packetd through the attachment in the `urf` library,
+and the attachment cuts every write of every one of them.  It learns
+the circuit's paclen, and `Writer::write` cuts what the program wrote
+into pieces of that size, asking the circuit again for its largest
+packet whenever a piece might no longer fit.  `ubbnode`, `stationd`,
+`chatd`, `webd`, `rfmsgsfwd`, `relay` and `term` all write through it.
+
+When the attachment opens stream circuits, a program's write goes to
+packetd as it is, and `Writer::write`, the record of the largest packet
+that it keeps, and the paclen the attachment hands each program for
+this purpose have no use and go.  A circuit whose units are packets
+asks for a packet circuit, as `ipgated`'s do without the attachment.
+
+lsockemud's test that `SOCK_STREAM` is refused is replaced by tests of
+what it now does.
+
+## Stages
+
+1. Stream circuits in the packet interface and in packetd, cut at the
+   paclen, with the rule for remainders and the model.  (urf-ln5.64)
+2. `SOCK_STREAM` in lsockemud and librax25.  (urf-ln5.64)
+3. The library's attachment opens stream circuits for our own
+   programs, and its cutting is removed.
+4. The effective packet size: the two counts, the function, the
+   `paclen-floor` key, and the size and the measured loss shown by
+   `packetctl`.  (urf-knn.68.619)
+
+Each stage stands alone.  After the first three, every stream is cut by
+packetd in full frames, which is most of the gain on an ordinary
+channel.  The fourth adds the gain on a bad one.
+
+## Open points
+
+1. **Occupancy.**  Whether the modem's occupancy feeds the size from the
+   start, or is shown beside the measured loss first, as proposed.
+2. **The floor.**  The key's name, `paclen-floor`, and its default, 64.
+3. **The hold limit.**  The port's T2, as proposed, or a key of its own.
+4. **Steps and code blocks.**  Steps of 32 octets are proposed.  On an
+   FX.25 or IL2P port a frame fills a code block of a fixed size, and
+   the better step may be the sizes that fill a block exactly.
+5. **A push.**  A program that is about to wait for its user knows that
+   its output is complete, and could say so, which would send the
+   remainder with no wait at all.  The rule above needs no such call,
+   and a program behind a socket could not make it, so none is
+   proposed.
+6. **Frames in a transmission.**  FlexNet adapts MAXFRAME.  That is a
+   second control over the same quantity, time on the air, and is not
+   part of this design.
+
+Three things have not been confirmed in the code and are to be before
+the first stage is planned: that a link can tell when frames it sent
+earlier are still waiting for the channel; where NET/ROM's and ROSE's
+circuits take their data, which is where they would cut; and how the
+modem's telemetry would reach packetd, which does not read it now.
