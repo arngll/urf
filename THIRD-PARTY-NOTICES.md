@@ -5,7 +5,8 @@ of timberwolf's modem follow the design of two other projects, whose
 licenses ask that their notices be kept.  The code is our own; what was
 taken is described under each project.  The ARNGLL addresses and frame
 types follow a third project, some of them closely, and its notice is
-kept for the same reason.
+kept for the same reason.  What two FlexNet nodes send each other was
+learned from a fourth, and its notice is kept as well.
 
 ## pymodem
 
@@ -120,3 +121,43 @@ HUXLEY and the payload `Payload`.
     CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
     TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
     SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## FluxNet
+
+FlexNet's protocol between nodes was never published.  FluxNet worked it
+out from measurements of an original node, and
+`docs/packetd/design/flexnet.md` describes it from FluxNet's source and
+notes: the five messages and their encoding, the hello and the turns,
+how a link is timed and costed, and the rules by which routes are
+chosen, announced, held down and withdrawn.  The two models in
+`docs/packetd/formal/` and the code in `packetd/protocol/src/flexnet`
+are written from that document.  None of FluxNet's code is translated.
+
+    BSD 3-Clause License
+
+    Copyright (c) 2026, The FluxNet Authors
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are met:
+
+    1. Redistributions of source code must retain the above copyright notice, this
+       list of conditions and the following disclaimer.
+
+    2. Redistributions in binary form must reproduce the above copyright notice,
+       this list of conditions and the following disclaimer in the documentation
+       and/or other materials provided with the distribution.
+
+    3. Neither the name of the copyright holder nor the names of its
+       contributors may be used to endorse or promote products derived from
+       this software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+    AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+    DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+    FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+    DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+    SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+    CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+    OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

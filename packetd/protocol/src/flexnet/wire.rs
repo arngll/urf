@@ -223,7 +223,7 @@ fn hello(input: &mut Input<'_>) -> Result<Hello, Error> {
 fn ceiling(input: &mut Input<'_>) -> Result<Ceiling, Error> {
     seq! {Ceiling {
         highest_cost: number,
-        resend: one_of([b' ', b'!']).map(|ending| ending == b'!'),
+        resend: one_of(*b" !").map(|ending| ending == b'!'),
     }}
     .parse_next(input)
 }
@@ -250,11 +250,7 @@ fn entry(input: &mut Input<'_>) -> Result<Option<Entry>, Error> {
 
 fn unpadded(padded: &[u8]) -> Option<Callsign> {
     let last = padded.iter().rposition(|&octet| octet != b' ')?;
-    let callsign = &padded[..=last];
-    if callsign.iter().any(u8::is_ascii_lowercase) {
-        return None;
-    }
-    Callsign::from_ascii(callsign).ok()
+    Callsign::from_ascii(&padded[..=last]).ok()
 }
 
 fn number(input: &mut Input<'_>) -> Result<u32, Error> {

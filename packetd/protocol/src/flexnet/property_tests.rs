@@ -8,13 +8,15 @@ use crate::tests::strategy;
 const FULL: usize = 202;
 
 fn octets(entries: &[Entry]) -> usize {
-    entries
+    let digit = 1;
+    let entries: usize = entries
         .iter()
         .map(|entry| match entry.announcement {
             Announcement::Withdrawal => 10,
             Announcement::Cost(cost) => 9 + cost.to_string().len(),
         })
-        .sum()
+        .sum();
+    digit + entries
 }
 
 proptest! {
@@ -66,10 +68,10 @@ proptest! {
         let messages = Routes::pack(entries, None);
         for message in &messages {
             let (_, before) = message.entries().split_last().expect("a message has an entry");
-            prop_assert!(1 + octets(before) <= FULL);
+            prop_assert!(octets(before) <= FULL);
         }
         for message in &messages[..messages.len() - 1] {
-            prop_assert!(1 + octets(message.entries()) > FULL);
+            prop_assert!(octets(message.entries()) > FULL);
         }
     }
 }

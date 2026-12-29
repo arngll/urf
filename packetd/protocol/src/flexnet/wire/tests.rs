@@ -35,8 +35,6 @@ fn assert_malformed(octets: &[u8], at: usize) {
     assert_eq!(Message::parse(octets), Err(Error::Malformed { at }));
 }
 
-// --- hello ---
-
 #[test]
 fn a_hello_is_the_highest_ssid_two_spaces_and_the_flags() {
     let hello = Hello { highest: Ssid::S10, flags: Flags::new().with_extended(true) };
@@ -82,8 +80,6 @@ fn a_hello_without_its_two_spaces_or_its_flags_cannot_be_read() {
     assert_malformed(b"05  ", 4);
 }
 
-// --- link time ---
-
 #[test]
 fn a_link_time_is_the_mean_round_trip_in_ticks() {
     assert_wire(&Message::LinkTime(Ticks(37)), b"137\r");
@@ -114,8 +110,6 @@ fn a_number_too_large_to_hold_makes_the_message_unreadable() {
     assert_malformed(b"3DB0FHN0?4294967296 \r", 9);
 }
 
-// --- probe ---
-
 #[test]
 fn a_probe_is_201_octets() {
     let mut octets = [b' '; 201];
@@ -129,8 +123,6 @@ fn any_message_that_begins_with_2_is_a_probe() {
     assert_eq!(Message::parse(b"2"), Ok(Message::Probe));
     assert_eq!(Message::parse(b"2 anything at all"), Ok(Message::Probe));
 }
-
-// --- routes ---
 
 #[test]
 fn a_routes_message_is_its_entries() {
@@ -184,9 +176,9 @@ fn an_entry_whose_highest_ssid_is_under_its_lowest_is_left_out() {
 }
 
 #[test]
-fn an_entry_whose_callsign_is_lower_case_is_left_out() {
+fn an_entry_whose_callsign_is_lower_case_is_read_in_upper_case() {
     let octets = b"3db0fhn0?123 KZ2X  12450 \r";
-    assert_eq!(Message::parse(octets), Ok(routes(vec![kz2x()], None)));
+    assert_eq!(Message::parse(octets), Ok(routes(vec![db0fhn(), kz2x()], None)));
 }
 
 #[test]
@@ -210,8 +202,8 @@ fn a_routes_message_with_an_entry_that_has_no_space_after_its_cost_cannot_be_rea
 
 #[test]
 fn an_entry_that_would_be_left_out_still_needs_its_cost_and_space() {
-    assert_malformed(b"3db0fhn0? KZ2X  12450 \r", 9);
-    assert_malformed(b"3db0fhn0?123KZ2X  12450 \r", 12);
+    assert_malformed(b"3KZ 2X 0? KZ2X  12450 \r", 9);
+    assert_malformed(b"3KZ 2X 0?123KZ2X  12450 \r", 12);
 }
 
 #[test]
@@ -227,8 +219,6 @@ fn a_range_has_its_lowest_ssid_first() {
     assert_eq!(one.lowest(), Ssid::S5);
     assert_eq!(one.highest(), Ssid::S5);
 }
-
-// --- packing ---
 
 fn encoded(messages: Vec<Routes>) -> Vec<Vec<u8>> {
     messages.into_iter().map(|message| Message::Routes(message).encode()).collect()
@@ -272,8 +262,6 @@ fn a_message_of_exactly_202_octets_takes_one_more_entry() {
     );
 }
 
-// --- ceiling ---
-
 #[test]
 fn a_ceiling_that_ends_in_a_space_is_only_the_cost() {
     let ceiling = Ceiling { highest_cost: 3000, resend: false };
@@ -294,8 +282,6 @@ fn a_ceiling_without_its_cost_or_its_ending_cannot_be_read() {
     assert_malformed(b"43000 ", 6);
     assert_malformed(b"43000 !\r", 6);
 }
-
-// --- what is not a message ---
 
 #[test]
 fn a_message_that_begins_with_any_other_octet_is_unknown() {

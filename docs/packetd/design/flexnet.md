@@ -38,7 +38,7 @@ original and which they do not.
 
 Nothing of FluxNet's code is to be translated.  The code that speaks
 this protocol is written from this document, and FluxNet is credited in
-`THIRD-PARTY-NOTICES.md` when it lands.
+`THIRD-PARTY-NOTICES.md`.
 
 ## How it routes
 
@@ -190,9 +190,11 @@ filling has passed 202 octets.
 
 When a routes message is read, an entry is left out, and the rest are
 kept, if either SSID character is not 0x30 to 0x3F, if the highest SSID
-is under the lowest, or if the six characters are not a callsign in
-upper case.  A message in which an entry has no cost, or no space after
-its cost, cannot be read at all.
+is under the lowest, or if the six characters are not a callsign padded
+with spaces at its end.  FluxNet also leaves out a callsign in lower
+case; we read it in upper case, as we read every callsign.  A message in
+which an entry has no cost, or no space after its cost, cannot be read
+at all.
 
 **Turns.**  Routes go one way at a time.  When the exchange begins, the
 node whose address sorts lower has the turn.  Addresses are compared as

@@ -319,6 +319,13 @@
     "round_trip": "urf netrom::codec::property_tests::a_transport_header_parses_back",
     "never_panics": "urf netrom::codec::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
   },
+  "packetd/protocol/src/flexnet/wire.rs::Entry": {
+    "covered_by": "packetd/protocol/src/flexnet/wire.rs::Message"
+  },
+  "packetd/protocol/src/flexnet/wire.rs::Message": {
+    "round_trip": "protocol flexnet::property_tests::a_message_reads_back",
+    "never_panics": "protocol flexnet::property_tests::any_octets_read_or_are_refused"
+  },
   "packetd/protocol/src/netrom/inp3.rs::Flags": {
     "covered_by": "packetd/protocol/src/netrom/inp3.rs::RttMessage"
   },
