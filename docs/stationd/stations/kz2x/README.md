@@ -23,8 +23,8 @@ to root.  The web interface shows `station.kdl` to the sysop, and the
 operator changes it by editing the file as root and restarting the station.
 What stationd and its services write is in the two directories that
 `station.kdl` names.  The databases, the SSH host key and the log of the
-sessions, `ubbnode.log`, are in `/var/lib/stationd`, and the sockets are in
-`/run/stationd/sockets`.  systemd makes `/var/lib/stationd` and
+sessions, `ubbnode.log`, are in `/var/lib/urf`, and the sockets are in
+`/run/stationd/sockets`.  systemd makes `/var/lib/urf` and
 `/run/stationd` for the station's user, as the unit below asks.
 
 The programs are in two directories.  stationd and the daemons it starts
@@ -84,7 +84,7 @@ User=urf
 SupplementaryGroups=audio dialout
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 RuntimeDirectory=stationd timberwolf axinetd packetd packetd-control aprsd
-StateDirectory=stationd
+StateDirectory=urf
 KillMode=mixed
 TimeoutStopSec=3min
 Restart=on-failure
