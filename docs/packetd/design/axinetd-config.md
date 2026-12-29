@@ -145,6 +145,16 @@ usual settings of `resolv.conf`, five seconds and two attempts for each
 name server.  A peer whose name is found only by a later lookup misses the
 first broadcast and hears the next.
 
+A TCP route has one connection, which axinetd makes or takes again
+whenever it is lost.  A connection that lasted five seconds or more is
+made again at once.  One that was lost sooner counts as an attempt that
+failed, as one that could not be made does, and axinetd waits before the
+next: a tenth of a second at first and twice as long after each failure,
+up to five seconds, with as much again added at random.  A host that
+accepts connections and closes them is therefore not called without
+pause.  A route that listens waits in the same way before it takes its
+peer's next connection.
+
 `broadcast` names the destinations whose UI frames every station on the
 channel should hear.  There is at most one such line in a channel, with
 one destination or more, and a channel without it has no broadcasts.  A

@@ -764,7 +764,7 @@ async fn stream(
                 continue;
             }
         };
-        backoff.reset();
+        let mut connected = Instant::now();
         loop {
             let (outbox, pending) = mpsc::channel(CHANNEL_DEPTH);
             if current.send(outbox).is_err() {
@@ -775,12 +775,18 @@ async fn stream(
                 Some(newer) = connecting.newer() => {
                     tracing::info!(channel = %name, "a newer connection replaces this one");
                     stream = newer;
+                    connected = Instant::now();
                 }
                 () = serve(stream, framing, pending, &reception, peer) => break,
                 () = current.closed() => return,
             }
         }
         tracing::info!(channel = %name, "connection lost");
+        if connected.elapsed() < RECONNECT {
+            tokio::time::sleep(backoff.wait()).await;
+        } else {
+            backoff.reset();
+        }
     }
 }
 

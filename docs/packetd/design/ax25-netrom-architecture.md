@@ -5576,7 +5576,8 @@ A route may instead be one TCP connection, as LinBPQ's `TCP-Master` and
 `TCP-Slave` reach a peer: axinetd makes it (`tcp connect`, or
 `--tcp-connect`) or takes it (`tcp listen`, or `--tcp-listen`).  Each
 frame on the stream is a KISS frame of its bytes and trailer, the
-connection is made again when lost, and a frame transmitted while there
+connection is made again when lost, after a wait if it was lost within
+five seconds of being made, and a frame transmitted while there
 is none is refused (`interop/tests/ours/packetd/axtcp.rs`).
 A `kiss listen` route, or `--kiss-listen`, serves a channel to a KISS
 host as a KISS TNC's TCP port does, JNOS2's `winrpr` interface being one:
