@@ -71,16 +71,51 @@ fn hops_of_the_node_that_follow_each_other_are_all_marked_repeated() {
     );
 }
 
+fn knowing(known: &[&str], frame: &Passing) -> Option<Onward> {
+    frame.onward(&[], |station| ids(known).contains(&station))
+}
+
 #[test]
-fn a_hop_is_dropped_when_the_node_knows_a_way_to_the_station_that_sent_the_frame_to_it() {
+fn the_last_hop_is_dropped_while_the_node_knows_the_station_that_sent_the_frame_to_it() {
+    let frame = passing(&["DB0FHN", "HB9AJ"], &["KZ2X-3"]);
+    assert_eq!(knowing(&[], &frame), Some(onward(&["DB0FHN", "HB9AJ", "KZ2X-3"], &[])));
+    assert_eq!(knowing(&["DB0FHN"], &frame), Some(onward(&["DB0FHN", "KZ2X-3"], &[])));
+    assert_eq!(knowing(&["VK2DOT"], &frame), Some(onward(&["DB0FHN", "HB9AJ", "KZ2X-3"], &[])));
+    assert_eq!(knowing(&["VK2DOT", "DB0FHN"], &frame), Some(onward(&["KZ2X-3"], &[])));
+}
+
+#[test]
+fn every_hop_before_one_whose_sender_is_not_known_stays() {
     let frame = passing(&["DB0FHN", "HB9AJ", "N7LEM"], &["KZ2X-3"]);
-    let knowing =
-        |known: &'static [&'static str]| frame.onward(&[], |station| ids(known).contains(&station));
-    assert_eq!(knowing(&[]), Some(onward(&["DB0FHN", "HB9AJ", "N7LEM", "KZ2X-3"], &[])));
-    assert_eq!(knowing(&["DB0FHN"]), Some(onward(&["DB0FHN", "N7LEM", "KZ2X-3"], &[])));
-    assert_eq!(knowing(&["DB0FHN", "HB9AJ"]), Some(onward(&["DB0FHN", "KZ2X-3"], &[])));
-    assert_eq!(knowing(&["VK2DOT"]), Some(onward(&["HB9AJ", "N7LEM", "KZ2X-3"], &[])));
-    assert_eq!(knowing(&["N7LEM"]), Some(onward(&["DB0FHN", "HB9AJ", "N7LEM", "KZ2X-3"], &[])));
+    let whole_path = Some(onward(&["DB0FHN", "HB9AJ", "N7LEM", "KZ2X-3"], &[]));
+    assert_eq!(knowing(&["VK2DOT", "DB0FHN"], &frame), whole_path);
+    assert_eq!(
+        knowing(&["VK2DOT", "HB9AJ"], &frame),
+        Some(onward(&["DB0FHN", "HB9AJ", "KZ2X-3"], &[]))
+    );
+}
+
+#[test]
+fn the_last_hop_itself_need_not_be_known_and_does_not_count() {
+    let frame = passing(&["DB0FHN", "HB9AJ"], &["KZ2X-3"]);
+    assert_eq!(knowing(&["HB9AJ"], &frame), Some(onward(&["DB0FHN", "HB9AJ", "KZ2X-3"], &[])));
+}
+
+#[test]
+fn a_frame_goes_back_when_its_next_station_is_the_one_that_sent_it_to_the_node() {
+    let goes_back_to = |repeated: &[&str], ahead: &[&str], via: &[&str]| {
+        let frame = passing(repeated, ahead);
+        let onward = frame.onward(&ids(via), |_| false).expect("a path that fits");
+        frame.goes_back_to(&onward)
+    };
+    let db0fhn = Some(id("DB0FHN"));
+    assert_eq!(goes_back_to(&["DB0FHN"], &["KZ2X-3"], &["DB0FHN"]), db0fhn);
+    assert_eq!(goes_back_to(&["N7LEM", "DB0FHN"], &["KZ2X-3", "DB0FHN"], &[]), db0fhn);
+    assert_eq!(goes_back_to(&["W1AW"], &["KZ2X-3"], &[]), Some(id("W1AW")));
+    assert_eq!(goes_back_to(&[], &["KZ2X-3", "VK2DOT"], &[]), Some(id("VK2DOT")));
+    assert_eq!(goes_back_to(&["DB0FHN"], &["KZ2X-3"], &[]), None);
+    assert_eq!(goes_back_to(&["DB0FHN", "N7LEM"], &["KZ2X-3"], &["DB0FHN"]), None);
+    assert_eq!(goes_back_to(&["DB0FHN"], &["KZ2X-3", "DB0FHN"], &["N7LEM"]), None);
 }
 
 #[test]
@@ -100,6 +135,10 @@ fn a_path_may_hold_eight_digipeaters_and_no_more() {
     assert_eq!(without_db0fhn, with_one_more);
 }
 
+fn known() -> impl Strategy<Value = Vec<station::Id>> {
+    prop::collection::vec(prop_oneof![1 => Just(id("VK2DOT")), 3 => hop()], 0..=4)
+}
+
 fn hop() -> impl Strategy<Value = station::Id> {
     let calls = ["KZ2X-3", "KZ2X-9", "KZ2X-10", "DB0FHN", "N7LEM", "HB9AJ-4", "RELAY"];
     prop::sample::select(calls.map(id).to_vec())
@@ -113,11 +152,11 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
 
     #[test]
-    fn what_is_ahead_is_kept_in_order_and_what_is_passed_is_only_ever_dropped(
+    fn what_is_ahead_is_kept_in_order_and_what_is_passed_is_dropped_from_the_end_backward(
         passed in hops(4),
         rest in hops(4),
         via in hops(2),
-        known in hops(4),
+        known in known(),
     ) {
         let hops: Vec<_> = passed.iter().map(|&hop| (hop, true))
             .chain(rest.iter().map(|&hop| (hop, false)))
@@ -132,9 +171,12 @@ proptest! {
             prop_assert!(repeated.len() + ahead.len() <= 8);
             prop_assert_eq!(ahead, [&via[..], &rest[ours..]].concat());
             prop_assert!(repeated.ends_with(&rest[..ours]));
-            let mut before = passed.iter();
-            let kept = &repeated[..repeated.len() - ours];
-            prop_assert!(kept.iter().all(|hop| before.any(|passed| passed == hop)));
+            let kept = repeated.len() - ours;
+            prop_assert_eq!(&repeated[..kept], &passed[..kept]);
+            let senders: Vec<_> =
+                std::iter::once(id("VK2DOT")).chain(passed.iter().copied()).collect();
+            prop_assert!(senders[kept..passed.len()].iter().all(|sender| known.contains(sender)));
+            prop_assert!(kept == 0 || !known.contains(&senders[kept - 1]));
         }
     }
 }

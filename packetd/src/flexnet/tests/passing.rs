@@ -146,6 +146,73 @@ fn a_hop_that_was_sent_the_frame_by_a_station_in_the_table_is_dropped_from_the_p
 }
 
 #[test]
+fn a_neighbor_whose_link_is_down_is_known_and_is_called_on_its_port() {
+    let mut node = Passer::new();
+    node.station.flexnet.table.forget(id("N7LEM"));
+    let heard = [("N7LEM", true), ("RELAY", true), ("KZ2X-3", false)];
+    node.hears(VHF, &command(Unnumbered::Sabm, &heard));
+    let sent = [("N7LEM", true), ("KZ2X-3", true), ("DB0FHN", false)];
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Sabm, &sent)]);
+
+    let to_n7lem =
+        |hops| along(Frame::command_u(id("N7LEM"), id("W1AW"), Unnumbered::Sabm, Poll::Poll), hops);
+    node.hears(UHF, &to_n7lem(FROM_CALLER));
+    assert_eq!(node.sends(VHF), [to_n7lem(TO_CALLER)]);
+}
+
+#[test]
+fn a_station_that_was_only_heard_is_not_known_and_a_configured_one_is() {
+    let relayed = [("RELAY", true), ("KZ2X-3", false)];
+    let mut node = Passer::new();
+    node.hears(VHF, &Frame::ui(id("BEACON"), id("W1AW"), &[], Pid::NoLayer3, b"here"));
+    node.hears(VHF, &command(Unnumbered::Sabm, &relayed));
+    let sent = [("RELAY", true), ("KZ2X-3", true), ("DB0FHN", false)];
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Sabm, &sent)]);
+
+    let mut node = Passer::new();
+    node.is_configured_with(at("W1AW", VHF), &[]);
+    node.hears(VHF, &command(Unnumbered::Sabm, &relayed));
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Sabm, TO_CALLED)]);
+}
+
+#[test]
+fn a_call_that_would_go_back_to_the_neighbor_it_came_from_is_dropped() {
+    let mut node = Passer::new();
+    node.hears(UHF, &command(Unnumbered::Sabm, &[("DB0FHN", true), ("KZ2X-3", false)]));
+    let from_db0fhn = Frame::command_u(id("HB9AJ-4"), id("DB0FHN"), Unnumbered::Sabme, Poll::Poll);
+    node.hears(UHF, &along(from_db0fhn, FROM_CALLER));
+    node.runs(100);
+    assert_eq!((node.sends(VHF), node.sends(UHF)), (vec![], vec![]));
+}
+
+#[test]
+fn a_call_goes_to_the_neighbor_it_came_from_on_another_port() {
+    let mut node = Passer::new();
+    node.hears(VHF, &command(Unnumbered::Sabm, &[("DB0FHN", true), ("KZ2X-3", false)]));
+    let sent = [("DB0FHN", true), ("KZ2X-3", true), ("DB0FHN", false)];
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Sabm, &sent)]);
+}
+
+#[test]
+fn a_call_goes_back_through_a_digipeater_that_is_no_neighbor() {
+    let mut node = Passer::new();
+    node.is_configured_with(at("DB0FHN", UHF), &["RELAY"]);
+    let heard = [("DB0FHN", true), ("RELAY", true), ("KZ2X-3", false)];
+    node.hears(UHF, &command(Unnumbered::Sabm, &heard));
+    let sent = [("DB0FHN", true), ("KZ2X-3", true), ("RELAY", false), ("DB0FHN", false)];
+    assert_eq!(node.sends(UHF), [command(Unnumbered::Sabm, &sent)]);
+}
+
+#[test]
+fn a_ui_frame_goes_back_to_the_neighbor_it_came_from() {
+    let mut node = Passer::new();
+    let heard = [("DB0FHN", true), ("KZ2X-3", false)];
+    node.hears(UHF, &ui("W1AW", "HB9AJ-4", b"hello", &heard));
+    let sent = [("DB0FHN", true), ("KZ2X-3", true), ("DB0FHN", false)];
+    assert_eq!(node.sends(UHF), [ui("W1AW", "HB9AJ-4", b"hello", &sent)]);
+}
+
+#[test]
 fn a_call_whose_path_would_hold_more_than_eight_digipeaters_is_dropped() {
     let mut node = Passer::new();
     let ahead = ["DB0AAA", "DB0BBB", "DB0CCC", "DB0DDD", "DB0EEE", "DB0FFF", "DB0GGG"];
