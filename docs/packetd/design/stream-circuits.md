@@ -373,14 +373,21 @@ of frames alone; see the open points.
 
 ## Models and tests
 
-The cutting of a stream is protocol logic and gets a model, small
-enough to check in seconds: one writer, one link whose window opens and
-closes, a clock.  It holds that the frames sent, joined in order, are
+The cutting of a stream is protocol logic and has a model,
+`docs/packetd/formal/stream_cut.tla`, small enough to check in seconds:
+one writer, one link whose window opens and closes, a clock.  The
+effective size and the quiet time are left free within their bounds, so
+what it shows does not depend on how either is computed.  It holds that the frames sent, joined in order, are
 exactly the octets written; that no frame is larger than the effective
 size at the time it was cut; that a frame shorter than the effective
 size is sent only as a remainder whose quiet time or hold limit has
 passed, or after a flush, or at the end of the stream; that no frame is
-cut while the link cannot send; and that no octet waits forever.
+cut while the link cannot send; that while the link can send no octet
+waits longer than the hold limit and a flushed one does not wait at
+all; and that no octet waits forever.  Four configurations seed a fault
+each, and each breaks the property named for it: a remainder sent
+without waiting, no hold limit, a flush that is ignored, and a frame cut
+while the link is closed.
 
 The effective size is a pure function, with worked examples from the
 table above and properties: it is never outside its bounds, it never

@@ -247,5 +247,10 @@
   "rose_transit_loop_unrefused.cfg": {"spec":"rose_transit","expect":"violates","invariant":"PlacedOnce"},
   "rose_transit_lost_unretried.cfg": {"spec":"rose_transit","expect":"violates","invariant":"LossTriesAnAlternative"},
   "rose_transit_partner_untold.cfg": {"spec":"rose_transit","expect":"violates","invariant":"NoHalfAlone"},
-  "rose_transit_unretried.cfg": {"spec":"rose_transit","expect":"violates","invariant":"NetClearOnlyWhenNoAlternative"}
+  "rose_transit_unretried.cfg": {"spec":"rose_transit","expect":"violates","invariant":"NetClearOnlyWhenNoAlternative"},
+  "stream_cut.cfg": {"spec":"stream_cut","expect":"holds"},
+  "stream_cut_flush_ignored.cfg": {"spec":"stream_cut","expect":"violates","invariant":"FlushWaitsForNothing"},
+  "stream_cut_no_hold_limit.cfg": {"spec":"stream_cut","expect":"violates","invariant":"WaitIsBounded"},
+  "stream_cut_no_wait.cfg": {"spec":"stream_cut","expect":"violates","invariant":"ShortOnlyWhenDue"},
+  "stream_cut_while_closed.cfg": {"spec":"stream_cut","expect":"violates","invariant":"OnlyWhenOpen"}
 }
