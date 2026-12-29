@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: ISC
 
+use urf::station::wire::Neighbor;
+
 use super::digipeater::{along, digipeater};
+use super::neighbors::direct;
 use super::*;
 
 fn unrouted(destination: &str) -> ax25::wire::Dial {
@@ -82,6 +85,31 @@ async fn a_call_to_an_address_in_a_flexnet_neighbors_range_goes_to_it_directly()
     station.knows_db0fhn_hb9aj_and_vk2dot(&client).await;
     let _events = station.dial_ax25(&client, "NJ7P-7", unrouted("DB0FHN-12")).await.unwrap();
     assert_eq!(station.sabm_sent().await, sabm("NJ7P-7", "DB0FHN-12"));
+}
+
+#[tokio::test]
+async fn a_call_into_a_flexnet_neighbors_range_goes_in_the_neighbors_mode() {
+    let il2p = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };
+    let station = station_with_flexnet_and(false, false);
+    let client = station.registered().await;
+    station.knows_db0fhn_hb9aj_and_vk2dot(&client).await;
+    station.switch.modem_lists(VHF, vec![il2p]);
+    let db0fhn = Neighbor { mode: Some(il2p), ..direct("DB0FHN") };
+    station.adds_neighbor(&client, db0fhn).await.unwrap();
+    let _events = station.dial_ax25(&client, "NJ7P-7", unrouted("DB0FHN-12")).await.unwrap();
+    let sent = loop {
+        let sent = station.on_the_air().await;
+        if Frame::parse(&sent).unwrap() == sabm("NJ7P-7", "DB0FHN-12") {
+            break sent;
+        }
+    };
+    assert_eq!(sent.mode, Some(il2p));
+
+    let vhf = station.switch.mac(VHF).unwrap();
+    let mode_to_db0fhn_12 = || vhf.mode_to(Some(id("DB0FHN-12")), None);
+    assert_eq!(mode_to_db0fhn_12(), Some(il2p));
+    station.configure(&client, station_wire::Identity::default(), None).await.unwrap();
+    assert_eq!(mode_to_db0fhn_12(), vhf.mode_to(None, None), "FlexNet no longer runs");
 }
 
 #[tokio::test]

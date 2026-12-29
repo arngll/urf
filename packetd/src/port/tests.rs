@@ -8,6 +8,7 @@ use urf::arngll::testing::ham;
 use urf::packet::link::{Framing, Medium, Modulation, Port};
 use urf::station;
 use urf::station::testing::id;
+use urf::station::{Ssid, SsidRange};
 use urf_protocol::ax25::Pid;
 
 impl std::ops::Deref for Leaving {
@@ -61,7 +62,7 @@ impl Mac {
             modem_up: watch::channel(true).1,
             modem_lists: crate::sync::RwLock::new(Vec::new()),
             announced: crate::sync::Mutex::default(),
-            neighbors: crate::sync::RwLock::new(BTreeMap::new()),
+            neighbors: crate::sync::RwLock::new(Neighbors::default()),
             heard: crate::sync::Mutex::default(),
             kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
@@ -311,6 +312,48 @@ fn a_frame_goes_in_the_mode_given_else_its_neighbor_s_else_the_port_s() {
     }
     mac.neighbors_are(BTreeMap::new());
     assert_eq!(mac.mode_to(Some(id("N7LEM")), None), Some(default));
+}
+
+fn up_to_7(neighbor: &str) -> (station::Id, Addresses) {
+    let neighbor = id(neighbor);
+    let ssids = SsidRange::new(neighbor.ssid(), Ssid::S7).expect("the lowest first");
+    (neighbor, Addresses { callsign: neighbor.callsign(), ssids })
+}
+
+#[test]
+fn an_address_in_a_flexnet_neighbors_range_is_the_neighbor_unless_it_is_configured_itself() {
+    let (mac, _rx) = test_mac();
+    let default = mode(Modulation::Afsk1200, Framing::Hdlc);
+    let il2p = mode(Modulation::Afsk1200, Framing::Il2p);
+    let fx25 = mode(Modulation::Afsk1200, Framing::Fx25);
+    let segments = ax25::wire::Workaround::SegmentUnnegotiated;
+    let options = NeighborOptions { link: [segments].into(), ..NeighborOptions::default() };
+    let relayed = Path::new(vec![id("RELAY")]).expect("a path");
+    let n7lem = Neighbor { via: relayed.clone(), options, ..Neighbor::sent_to_in(il2p) };
+    mac.neighbors_are(BTreeMap::from([
+        (id("N7LEM-1"), n7lem),
+        (id("N7LEM-5"), Neighbor::sent_to_in(fx25)),
+    ]));
+    let known = |call: &str| {
+        let call = id(call);
+        (mac.mode_to(Some(call), None), mac.neighbor_has(call, segments), mac.path_to(call))
+    };
+    let stranger = (Some(default), false, Path::DIRECT);
+    assert_eq!(known("N7LEM-4"), stranger, "its range is not known yet");
+
+    mac.flexnet_ranges_are(BTreeMap::from([up_to_7("N7LEM-1")]));
+    let n7lem = (Some(il2p), true, relayed);
+    assert_eq!(known("N7LEM-1"), n7lem);
+    assert_eq!(known("N7LEM-4"), n7lem);
+    assert_eq!(known("N7LEM-7"), n7lem);
+    assert_eq!(known("N7LEM-5"), (Some(fx25), false, Path::DIRECT));
+    for outside in ["N7LEM", "N7LEM-8", "VK2DOT-4"] {
+        assert_eq!(known(outside), stranger, "{outside}");
+    }
+
+    mac.flexnet_ranges_are(BTreeMap::new());
+    assert_eq!(known("N7LEM-4"), stranger);
+    assert_eq!(known("N7LEM-1"), n7lem);
 }
 
 #[test]

@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use protocol::flexnet::peer::Role;
 use urf::ax25::codec::{Frame, Unnumbered};
+use urf::packet::link::{Framing, Mode, Modulation};
 use urf::station::testing::{id, who};
 use urf::station::{Ssid, SsidRange};
 use urf_protocol::ax25::{Pid, Poll};
@@ -304,6 +305,28 @@ fn a_fault_drops_the_link_and_what_the_neighbor_said_is_forgotten() {
     let again = node.answers_a_call_from(31, n7lem);
     node.at(32);
     assert_eq!(again.heard(), [OUR_HELLO]);
+}
+
+#[test]
+fn a_port_knows_a_neighbors_range_from_its_hello_until_its_link_fails() {
+    let n7lem = at("N7LEM", VHF);
+    let mut node = Node::new(&[(n7lem, Role::Passive)]);
+    let vhf = Arc::clone(node.switch.mac(VHF).expect("the port"));
+    let il2p = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };
+    vhf.neighbors_are(BTreeMap::from([(n7lem.id, port::Neighbor::sent_to_in(il2p))]));
+    let mode_to_n7lem_4 = || vhf.mode_to(Some(id("N7LEM-4")), None);
+    let default = vhf.mode_to(None, None);
+    assert_eq!(mode_to_n7lem_4(), default);
+
+    let link = node.exchanges_with(n7lem);
+    assert_eq!(mode_to_n7lem_4(), Some(il2p));
+    node.step(40, Picked::Tap(FromLink::Up(link.key, CameUp::StartedOver)));
+    assert_eq!(mode_to_n7lem_4(), default);
+    node.hears(45, &link, HELLO_UP_TO_15);
+    assert_eq!(mode_to_n7lem_4(), Some(il2p));
+    node.step(50, Picked::Tap(FromLink::AnotherPid(link.key)));
+    assert!(link.was_dropped());
+    assert_eq!(mode_to_n7lem_4(), default);
 }
 
 #[test]

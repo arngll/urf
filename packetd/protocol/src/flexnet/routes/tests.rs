@@ -151,19 +151,17 @@ fn an_address_is_found_by_its_own_entry_and_then_by_the_cheapest_range() {
 }
 
 #[test]
-fn a_neighbor_serves_the_range_of_its_hello_whatever_else_it_announces() {
+fn a_neighbors_range_is_the_one_of_its_hello_whatever_else_it_announces() {
     let mut table = joined_table();
     table.announced(
         a(),
         &[entry(id("DB0AAA-4"), Ssid::S4, cost(5)), entry(x(), Ssid::S5, cost(50))],
     );
-    assert!(table.serves(a(), a()));
-    assert!(table.serves(a(), id("DB0AAA-4")));
-    assert!(table.serves(a(), id("DB0AAA-5")));
-    assert!(!table.serves(a(), id("DB0AAA-6")));
-    assert!(!table.serves(a(), x()));
+    let up_to_5 = Addresses { callsign: who("DB0AAA"), ssids: ssids(Ssid::S0, Ssid::S5) };
+    assert_eq!(table.range_of(a()), Some(up_to_5));
+    assert_eq!(table.range_of(x()), None, "no neighbor");
     table.forget(a());
-    assert!(!table.serves(a(), a()));
+    assert_eq!(table.range_of(a()), None);
 }
 
 #[test]
