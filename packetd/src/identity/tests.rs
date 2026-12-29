@@ -213,8 +213,9 @@ fn a_neighbor_added_again_takes_its_new_settings_and_is_not_doubled() {
     let (quality, inp3) = (Quality::new(200), Some(Inp3Settings::default()));
     let route = StaticRoute { neighbor: id("VK2DOT"), port: port::num(1), quality, inp3 };
     assert_eq!(routes.static_routes(), [route]);
-    assert_eq!(routes.remove_neighbor(at("VK2DOT")), Ok(netrom(200, true)));
-    assert_eq!(routes.remove_neighbor(at("VK2DOT")), Err(NotRemoved::Unknown));
+    let nameless = Identity::default();
+    assert_eq!(routes.remove_neighbor(at("VK2DOT"), &nameless), Ok(netrom(200, true)));
+    assert_eq!(routes.remove_neighbor(at("VK2DOT"), &nameless), Err(NotRemoved::Unknown));
 }
 
 #[test]
@@ -223,9 +224,11 @@ fn a_rose_route_goes_by_a_configured_neighbor_which_stays_while_a_route_names_it
     assert_eq!(routes.add_rose(rose("K2ABC-7")), Err(UnknownNeighbor));
     routes.add_neighbor(Neighbor::direct(at("K2ABC-7")));
     assert_eq!(routes.add_rose(rose("K2ABC-7")), Ok(()));
-    assert_eq!(routes.remove_neighbor(at("K2ABC-7")), Err(NotRemoved::InUse));
+    let nameless = Identity::default();
+    let refused = routes.remove_neighbor(at("K2ABC-7"), &nameless);
+    assert_eq!(refused, Err(NotRemoved::InUse(Owner::Rose)));
     assert!(routes.remove_rose(&rose("K2ABC-7")));
-    assert!(routes.remove_neighbor(at("K2ABC-7")).is_ok());
+    assert!(routes.remove_neighbor(at("K2ABC-7"), &nameless).is_ok());
 }
 
 #[test]

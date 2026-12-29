@@ -103,7 +103,28 @@ async fn a_neighbor_a_rose_route_names_is_not_removed() {
     station.stack.add_rose(route.clone()).unwrap();
     let refused = station.removes_neighbor(&client, "W1AW").await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::NeighborInUse);
+    assert_eq!(refused.message(), "ROSE still uses the neighbor W1AW");
     station.stack.remove_rose(&route).unwrap();
+    station.removes_neighbor(&client, "W1AW").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_neighbor_the_flexnet_node_names_is_not_removed() {
+    let station = station_with_flexnet_and(false, false);
+    let client = station.registered().await;
+    let vhf = "vhf".parse::<port::Name>().unwrap();
+    let w1aw = flexnet::wire::Neighbor { port: vhf, passive: true };
+    let node = flexnet::wire::Node { neighbors: [(id("W1AW"), w1aw)].into(), ..flexnet_node() };
+    let identity = station_wire::Identity { flexnet: Some(node), ..Default::default() };
+    station.configure(&client, identity, None).await.unwrap();
+    let refused = station.removes_neighbor(&client, "W1AW").await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::NeighborNotFound);
+
+    station.adds_neighbor(&client, direct("W1AW")).await.unwrap();
+    let refused = station.removes_neighbor(&client, "W1AW").await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::NeighborInUse);
+    assert_eq!(refused.message(), "FlexNet still uses the neighbor W1AW");
+    station.configure(&client, Default::default(), None).await.unwrap();
     station.removes_neighbor(&client, "W1AW").await.unwrap();
 }
 

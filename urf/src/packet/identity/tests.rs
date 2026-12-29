@@ -765,16 +765,16 @@ rose {
 "#;
 
 #[tokio::test]
-async fn apply_configures_the_node_once_packetd_has_its_neighbors_and_routes() {
+async fn apply_configures_the_node_among_all_its_neighbors_and_then_removes_the_stale_ones() {
     let (double, recorder) = Double::recording();
     let (called, mut calls) = tokio::sync::mpsc::unbounded_channel();
     let (_dir, control) = control(Double { called: Some(called), ..double }).await;
-    recorder.neighbors_as(Vec::new());
+    recorder.neighbors_as(vec![status(neighbor("G8BPQ", None), true)]);
     recorder.routes_as(Routes::default());
     File::parse(ROUTED).unwrap().identity.apply(&control).await.unwrap();
-    let changes = std::iter::from_fn(|| calls.try_recv().ok())
-        .filter(|call| ["neighbor_add", "route_add", "configure"].contains(call));
-    assert_eq!(changes.collect::<Vec<_>>(), ["neighbor_add", "route_add", "configure"]);
+    let expected = ["neighbor_add", "route_add", "configure", "neighbor_remove"];
+    let changes = std::iter::from_fn(|| calls.try_recv().ok()).filter(|c| expected.contains(c));
+    assert_eq!(changes.collect::<Vec<_>>(), expected);
 }
 
 #[tokio::test]
