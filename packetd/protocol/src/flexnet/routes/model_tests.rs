@@ -93,8 +93,9 @@ impl Network {
             let ends = topology.links.iter().filter(move |ends| ends.contains(&node)).flatten();
             ends.filter(move |&&end| end != node).map(|&end| nodes[end])
         };
+        let now = Ticks(0);
         let tables = (0..topology.nodes)
-            .map(|node| Table::new(nodes[node].callsign(), range(), neighbors(node)))
+            .map(|node| Table::new(nodes[node].callsign(), range(), neighbors(node), now))
             .collect();
         let links = topology
             .links
@@ -107,7 +108,7 @@ impl Network {
                 wire: Default::default(),
             })
             .collect();
-        let mut network = Self { nodes, tables, links, now: Ticks(0) };
+        let mut network = Self { nodes, tables, links, now };
         for link in 0..topology.links.len() {
             network.restore(link);
         }

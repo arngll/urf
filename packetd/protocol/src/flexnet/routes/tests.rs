@@ -39,8 +39,12 @@ fn entry(lowest: station::Id, highest: Ssid, announcement: Announcement) -> Entr
     Entry { callsign: lowest.callsign(), ssids: ssids(lowest.ssid(), highest), announcement }
 }
 
+fn table_made_at(now: Ticks) -> Table {
+    Table::new(who("KZ2X"), ssids(Ssid::S0, Ssid::S3), [a(), b(), c()], now)
+}
+
 fn empty_table() -> Table {
-    Table::new(who("KZ2X"), ssids(Ssid::S0, Ssid::S3), [a(), b(), c()])
+    table_made_at(Ticks(0))
 }
 
 fn join(table: &mut Table, neighbor: station::Id, link_cost: u32) {
@@ -461,6 +465,18 @@ fn a_shorter_hold_does_not_end_a_longer_one() {
 }
 
 #[test]
+fn a_hold_begun_before_the_first_tick_is_counted_from_when_the_table_was_made() {
+    let mut table = table_made_at(Ticks(50_000));
+    join(&mut table, a(), 10);
+    announce(&mut table, a(), cost(10));
+    announce(&mut table, a(), cost(20));
+    table.tick(Ticks(50_639));
+    assert!(held_down(&table));
+    table.tick(Ticks(50_640));
+    assert!(!held_down(&table));
+}
+
+#[test]
 fn a_new_route_and_a_lower_cost_hold_nothing_down() {
     let mut table = joined_table();
     announce(&mut table, a(), cost(20));
@@ -590,6 +606,16 @@ fn a_table_of_1991_lowers_its_ceiling_an_eighth_under_its_dearest_route_after_12
     let lowered = Some(Ceiling { highest_cost: 700, resend: false });
     assert_eq!(owed_at(&mut table, 1200), lowered);
     assert_eq!(table.owed_ceiling(a()), lowered);
+}
+
+#[test]
+fn the_first_change_of_a_ceiling_is_1200_ticks_after_the_table_was_made() {
+    let mut table = table_made_at(Ticks(50_000));
+    table.hello(b(), ssids(Ssid::S0, Ssid::S5));
+    table.announced(b(), &numbered_entries(1991, cost(800)));
+    assert_eq!(owed_at(&mut table, 51_199), None);
+    let lowered = Some(Ceiling { highest_cost: 700, resend: false });
+    assert_eq!(owed_at(&mut table, 51_200), lowered);
 }
 
 #[test]
