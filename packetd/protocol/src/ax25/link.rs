@@ -307,22 +307,26 @@ impl Link {
     /// ([`take_turn`](Self::take_turn)).  Its own T1 says nothing
     /// while a master polls, and T3 expiring means the master is gone.
     fn under_dama(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
+        let masters = matches!(&event, Event::FrameReceived(frame) if frame.from_dama_master());
         match event {
             // The master's poll is what sends again what it has not
             // acknowledged, so T1 says nothing.  T2 still builds the
             // acknowledgment it owes; the turn is what sends it.
             Event::T1Expired => return (self, Effects::EMPTY),
-            // No master has polled for as long as a link may be idle:
-            // it is gone, and the link with it.
+            // No master has spoken for as long as T3: it is gone, and
+            // the link with it.
             Event::T3Expired => return gone(ErrorCode::T),
             _ => {}
         }
         let (link, mut effects) = self.dispatch(ctx, event);
         // T1 says nothing under a master, so nothing is timed for it.
         effects.round_trip = RoundTrip::None;
-        watching_the_master(&link, &mut effects.timers);
+        if link.stays_under_a_master() {
+            effects.timers.t3 = masters.then_some(TimerChange::Start(ctx.masters_silence()));
+        }
         if matches!(link, Link::AwaitingRelease(_)) {
-            effects = Effects { transmit: Vec::new(), timers: Timers::NONE, ..effects };
+            let timers = Timers { t3: effects.timers.t3, ..Timers::NONE };
+            effects = Effects { transmit: Vec::new(), timers, ..effects };
         }
         (link, effects)
     }
@@ -338,7 +342,7 @@ impl Link {
         let Dama::UnderMaster { unanswered } = ctx.dama() else {
             return (self, Effects::EMPTY);
         };
-        let timers = Timers::start(TimerId::T3, ctx.params.idle_timeout);
+        let timers = Timers::start(TimerId::T3, ctx.masters_silence());
         let (link, effects) = match self {
             Link::AwaitingRelease(s) => match s.on_t1_expired(ctx) {
                 Retry::Again(next, out) => (Link::AwaitingRelease(next), Effects { timers, ..out }),
@@ -346,7 +350,7 @@ impl Link {
             },
             link => link.answer_the_master(ctx, unanswered, timers),
         };
-        link.stay_under_master_while_up(ctx);
+        link.leave_a_master_when_down(ctx);
         (link, effects)
     }
 
@@ -376,9 +380,12 @@ impl Link {
         (self, Effects { transmit, timers, ..Effects::EMPTY })
     }
 
-    fn stay_under_master_while_up(&self, ctx: &mut LinkContext) {
-        let stays = self.connected().is_some() || matches!(self, Link::AwaitingRelease(_));
-        if !stays && matches!(ctx.dama, Dama::UnderMaster { .. }) {
+    fn stays_under_a_master(&self) -> bool {
+        self.connected().is_some() || matches!(self, Link::AwaitingRelease(_))
+    }
+
+    fn leave_a_master_when_down(&self, ctx: &mut LinkContext) {
+        if !self.stays_under_a_master() && matches!(ctx.dama, Dama::UnderMaster { .. }) {
             ctx.dama = Dama::Slave;
         }
     }
@@ -406,7 +413,7 @@ impl Link {
             Dama::None | Dama::Slave => link.dispatched(ctx, event),
             Dama::UnderMaster { .. } => link.under_dama(ctx, event),
         };
-        link.stay_under_master_while_up(ctx);
+        link.leave_a_master_when_down(ctx);
         (link, effects)
     }
 
@@ -519,16 +526,6 @@ impl Disconnected {
             },
             event => unanswered(Link::Disconnected(s), event),
         }
-    }
-}
-
-/// Under a master T3 is what notices the master has gone, T1 saying
-/// nothing, so on a link that is up it is never stopped: the first
-/// frame out, which stops it on a standard link (SDL C4.4), leaves it
-/// watching.
-fn watching_the_master(link: &Link, timers: &mut Timers) {
-    if link.connected().is_some() && timers.t3 == Some(TimerChange::Stop) {
-        timers.t3 = None;
     }
 }
 

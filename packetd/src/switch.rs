@@ -1147,29 +1147,19 @@ impl Handle {
     /// Looks up the port's [`Mac`](port::Mac) and calls
     /// [`Mac::transmit`](port::Mac::transmit).
     pub(crate) fn transmit_on_port(&self, id: port::Num, bytes: Bytes, given: Option<Mode>) {
-        self.transmit(id, bytes, given, None);
+        if let Some((mac, leaving)) = self.leaving(id, bytes, given, None) {
+            mac.transmit(leaving);
+        }
     }
 
-    pub(crate) fn transmit_for_link(
-        &self,
-        id: port::Num,
-        bytes: Bytes,
-        given: Option<Mode>,
-        link: Sender<port::NoRoute>,
-    ) {
-        self.transmit(id, bytes, given, Some(link));
-    }
-
-    fn transmit(
+    pub(crate) fn leaving(
         &self,
         id: port::Num,
         bytes: Bytes,
         given: Option<Mode>,
         link: Option<Sender<port::NoRoute>>,
-    ) {
-        let Some(mac) = self.transmitting_on(id) else {
-            return;
-        };
+    ) -> Option<(&port::Mac, port::Leaving)> {
+        let mac = self.transmitting_on(id)?;
         let classified = protocol::classify(&bytes);
         let next = match &classified {
             Ok(protocol::LinkFrame::Ax25(frame)) => Some(frame.path().next_hop()),
@@ -1177,7 +1167,7 @@ impl Handle {
         };
         let mode = mac.mode_to(next, given);
         self.observed((id, mac), &classified, &bytes, How::Transmitted(mode));
-        mac.transmit(port::Leaving { frame: bytes, mode, link });
+        Some((mac, port::Leaving { frame: bytes, mode, link }))
     }
 
     pub(crate) fn transmit_arngll(

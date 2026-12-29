@@ -15,7 +15,7 @@ use protocol::ax25::compress::{self, CompressSession, DecompressResult};
 use protocol::ax25::link::{Event, Link};
 use protocol::ax25::segment::{self, ReassembleResult, SegmentSession};
 use protocol::ax25::state::{
-    Disconnect, Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, RoundTrip,
+    Dama, Disconnect, Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, RoundTrip,
     TimerId,
 };
 use protocol::seq::Window;
@@ -27,6 +27,7 @@ use urf::ax25::wire::{ClientPid, OptionName, Setting};
 use urf::packet::wire::{Bounded, ResetRefused};
 use urf_protocol::ax25::{ControlField, Modulus, Pid, SupervisoryKind, UnnumberedKind};
 
+use crate::dama;
 use crate::deadlines::Deadlines;
 use crate::port::NoRoute;
 use crate::session;
@@ -148,6 +149,7 @@ pub(crate) struct LinkThread {
     link: Link,
     /// Link context (params, RTT estimator, version override).
     ctx: LinkContext,
+    master: Option<dama::Master>,
     paclen: NonZeroU16,
     /// Frames, attachments and control from the switch.
     inbox: switch::Inbox,
@@ -483,6 +485,7 @@ impl LinkThread {
             mode: born.link_params.mode,
             link: Link::Disconnected(Disconnected),
             ctx: born.link_params.context(&born.key),
+            master: None,
             paclen: born.link_params.paclen,
             inbox: *born.inbox,
             no_route: NoRouteChannel::new(),
@@ -710,6 +713,12 @@ pub(crate) enum Woke {
     Aborted(Writer),
     Asked(Writer, Result<session::Request, crossbeam_channel::RecvError>),
     Timeout,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum When {
+    AsItComes,
+    InTurn,
 }
 
 const INBOXED: usize = 6;
@@ -1037,7 +1046,8 @@ impl LinkThread {
                 if asks_for_a_link(frame.control()) {
                     self.coming_up = CameUp::Answered;
                 }
-                self.handle_event(Event::FrameReceived(frame));
+                let when = if polled { When::InTurn } else { When::AsItComes };
+                self.dispatch(Event::FrameReceived(frame), when);
                 if polled {
                     self.offer_held();
                     self.take_turn();
@@ -1051,12 +1061,16 @@ impl LinkThread {
         }
     }
 
+    fn handle_event(&mut self, event: Event) {
+        self.dispatch(event, When::AsItComes);
+    }
+
     /// Core dispatch: drive the link state machine with an event.
     ///
     /// Takes ownership of `self.link` (temporarily replacing with
     /// Disconnected), calls `Link::handle`, processes effects, and
     /// stores the new link state.
-    fn handle_event(&mut self, event: Event) {
+    fn dispatch(&mut self, event: Event, when: When) {
         self.forget_acknowledged();
         let link = std::mem::replace(&mut self.link, Link::Disconnected(Disconnected));
         let was_disconnected = matches!(link, Link::Disconnected(_));
@@ -1095,7 +1109,8 @@ impl LinkThread {
 
         self.link = new_link;
         self.report_asking(&effects, negotiating);
-        self.process_effects(effects);
+        self.process_effects(effects, when);
+        self.follow_master();
         self.reassembles = self.ctx.segments();
     }
 
@@ -1103,7 +1118,16 @@ impl LinkThread {
         let link = std::mem::replace(&mut self.link, Link::Disconnected(Disconnected));
         let (link, effects) = link.take_turn(&mut self.ctx);
         self.link = link;
-        self.process_effects(effects);
+        self.process_effects(effects, When::InTurn);
+        self.follow_master();
+    }
+
+    fn follow_master(&mut self) {
+        if !matches!(self.ctx.dama(), Dama::UnderMaster { .. }) {
+            self.master = None;
+        } else if self.master.is_none() {
+            self.master = self.switch.mac(self.key.port).map(|mac| mac.master_speaks());
+        }
     }
 
     fn renumbered(&self, before: Modulus) {
@@ -1553,7 +1577,7 @@ impl LinkThread {
         while self.untapped.is_empty()
             && let Some((pid, data, effects)) = self.link.take_rx_data(&self.ctx)
         {
-            self.process_effects(effects);
+            self.process_effects(effects, When::AsItComes);
             self.deliver_last(pid, data);
         }
     }
@@ -1733,7 +1757,7 @@ impl LinkThread {
         };
         // The drain may have cleared the busy condition, in which
         // case these effects hold the RR that says so.
-        self.process_effects(effects);
+        self.process_effects(effects, When::AsItComes);
         let mut lost = Vec::new();
         let read = self.readable(pid, data, &mut lost);
         self.start_over_or_tell_of(lost);
@@ -2368,9 +2392,9 @@ impl LinkThread {
 impl LinkThread {
     /// Effects applied at the step's time, which the round trips they
     /// begin and end are measured from.
-    fn process_effects(&mut self, effects: Effects) {
+    fn process_effects(&mut self, effects: Effects, when: When) {
         self.time(effects.round_trip);
-        self.put_on_the_air(effects.transmit);
+        self.put_on_the_air(effects.transmit, when);
         for (timer, change) in effects.timers.each() {
             self.apply_timer(timer, change);
         }
@@ -2413,8 +2437,9 @@ impl LinkThread {
         }
     }
 
-    fn put_on_the_air(&mut self, frames: Vec<urf::ax25::codec::Frame>) {
+    fn put_on_the_air(&mut self, frames: Vec<urf::ax25::codec::Frame>, when: When) {
         let mut next_hop = None;
+        let mut turn = dama::Turn::default();
         for mut frame in frames {
             trace!(
                 port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
@@ -2424,8 +2449,23 @@ impl LinkThread {
             next_hop = Some(frame.path().next_hop());
             self.figures.frames.send(rejects(frame.control()));
             crate::metrics::record_frame_transmitted(&self.port_name);
-            let link = self.no_route.told_by.clone();
-            self.switch.transmit_for_link(self.key.port, frame.encode(), self.mode, link);
+            let link = Some(self.no_route.told_by.clone());
+            let leaving = self.switch.leaving(self.key.port, frame.encode(), self.mode, link);
+            let Some((mac, leaving)) = leaving else {
+                continue;
+            };
+            if when == When::AsItComes || self.master.is_none() {
+                mac.transmit(leaving);
+            } else if matches!(frame.control(), ControlField::I { .. }) {
+                turn.data.push(leaving);
+            } else {
+                turn.answer.push(leaving);
+            }
+        }
+        if let Some(master) = &self.master
+            && !turn.is_empty()
+        {
+            master.gives(turn);
         }
         let sent_again = self.link.take_sent_again();
         self.figures.frames.again += sent_again;

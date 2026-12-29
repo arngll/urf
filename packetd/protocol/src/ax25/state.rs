@@ -2787,6 +2787,10 @@ impl LinkContext {
         self.dama
     }
 
+    pub(crate) fn masters_silence(&self) -> Duration {
+        self.params.idle_timeout.map_or(MASTER_GONE_AFTER, |t3| t3.min(MASTER_GONE_AFTER))
+    }
+
     /// This context, for a link speaking `version`.
     #[must_use]
     pub fn with_version(mut self, version: Version) -> Self {
@@ -2794,6 +2798,8 @@ impl LinkContext {
         self
     }
 }
+
+const MASTER_GONE_AFTER: Duration = Duration::from_secs(180);
 
 /// Whether a link answers to a DAMA master, which says when it may
 /// transmit.

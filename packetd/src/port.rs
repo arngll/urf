@@ -5,6 +5,7 @@ use std::num::{NonZeroU16, NonZeroU32};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use crossbeam_channel::{Receiver, Sender};
 
 use protocol::ax25::state::NegotiatedParams;
 use protocol::ax25::{n_n, preempt};
@@ -20,6 +21,7 @@ use urf::{ax25, rose};
 use urf_protocol::ax25::Modulus;
 
 use crate::config::{Digipeat, PortArngll, PortConfig};
+use crate::dama;
 use crate::heard;
 use crate::security::{NotSent, Outgoing};
 use crate::switch::Owner;
@@ -149,6 +151,7 @@ pub(crate) struct Mac {
     /// Transmit channel (hidden — use [`Mac::transmit`]).
     tx: crossbeam_channel::Sender<Leaving>,
     busy: watch::Sender<crate::busy::Clock>,
+    from_masters: (Sender<dama::Report>, Receiver<dama::Report>),
     /// How ARNGLL frames sent on this port are acknowledged.
     arngll: PortArngll,
     /// When the port's ARNGLL beacons go, and what they say.
@@ -195,6 +198,7 @@ impl Mac {
             peer_versions,
             tx,
             busy: watch::Sender::default(),
+            from_masters: crossbeam_channel::unbounded(),
             beacons: crate::beacon::Beacons::new(&config.arngll, Instant::now()),
             arngll: config.arngll.clone(),
             dama_slave: config.ax25.dama_slave,
@@ -304,6 +308,14 @@ impl Mac {
         if let Err(e) = self.tx.try_send(leaving) {
             tracing::warn!(port = %self.name, "port transmit channel full: {e}");
         }
+    }
+
+    pub(crate) fn master_speaks(&self) -> dama::Master {
+        dama::Master::speaks(self.from_masters.0.clone())
+    }
+
+    pub(crate) fn from_masters(&self) -> Receiver<dama::Report> {
+        self.from_masters.1.clone()
     }
 
     pub(crate) fn busy(&self, now: Instant) -> crate::busy::Seen {

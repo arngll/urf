@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 pub(crate) enum Report {
     Carrier(bool),
     Sending(bool),
+    Holding(bool),
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +25,7 @@ impl Seen {
 pub(crate) struct Clock {
     carrier: bool,
     sending: bool,
+    holding: bool,
     past: Duration,
     busy_since: Option<Instant>,
 }
@@ -33,8 +35,9 @@ impl Clock {
         match report {
             Report::Carrier(detected) => self.carrier = detected,
             Report::Sending(sending) => self.sending = sending,
+            Report::Holding(holding) => self.holding = holding,
         }
-        match (self.carrier || self.sending, self.busy_since) {
+        match (self.carrier || self.sending || self.holding, self.busy_since) {
             (true, None) => self.busy_since = Some(at),
             (false, Some(since)) => {
                 self.past += at.saturating_duration_since(since);

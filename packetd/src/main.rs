@@ -20,6 +20,7 @@ mod arngll;
 mod beacon;
 mod busy;
 mod config;
+mod dama;
 mod deadlines;
 mod dupe;
 mod flexnet;

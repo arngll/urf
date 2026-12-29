@@ -2117,10 +2117,11 @@ given back first.
 
 **T1 is paused while the channel is busy.**  The peer cannot answer
 while the channel is occupied, so T1 does not run then.  A channel is
-busy for either of two reasons: the modem detects carrier on it, as its
-`WatchDcd` stream reports, or the modem has frames of the port's that it
-has not answered (urf-knn.68.530).  Carrier detect does not cover the
-second.  A modem does not detect its own transmission, and a frame may
+busy for any of three reasons: the modem detects carrier on it, as its
+`WatchDcd` stream reports, the modem has frames of the port's that it
+has not answered (urf-knn.68.530), or the port holds frames for a DAMA
+master's next poll (see DAMA slave, below).  Carrier detect does not cover
+the second.  A modem does not detect its own transmission, and a frame may
 also wait at the modem for a clear channel and for TXDELAY.  At 1200 baud
 a window of four longest frames takes about twice as long to send as the
 least T1, so a T1 that ran meanwhile would poll a peer that had not yet
@@ -2128,7 +2129,7 @@ heard the end of the window.
 
 The T1 deadline is shifted forward by the time the channel was busy,
 which preserves the remaining clear-channel time, and T1 does not fire
-while the channel is busy.  Time for which both reasons hold counts once.
+while the channel is busy.  Time for which more than one reason holds counts once.
 A port whose `WatchDcd` stream has ended or failed has no carrier until
 the stream is back, and one whose `Transmit` stream has ended has no
 frames unanswered ("Modem state: reconnect, health and gauges", below),
@@ -2189,8 +2190,10 @@ or an SREJ that has frames sent again too, where figure C4.5 starts T1
 over.  Each T1 that runs out in recovery counts toward N2, so a peer
 that sent one such frame after another, each within T1 of the last,
 would keep the link from ever counting to N2.  Under a DAMA
-master T3 is never stopped on a link that is up, being what notices
-the master gone.
+master T3 is what notices that the master is gone, so it runs all the
+time and each frame of the master's starts it over.  It is then three
+minutes at most, whatever a client has asked for, because the port sends
+nothing while it waits (`LinkContext::masters_silence`).
 
 **T2, the response delay** (`resp_delay`, 500 ms by default): the
 acknowledgment a received frame owes the peer.  N(R) advances on
@@ -4374,21 +4377,22 @@ hands a frame to a port's thread.
 
 #### `port` and `port_thread`
 
-Per-port OS thread (`port_thread`).  A thin I/O wrapper with no protocol knowledge.
+Per-port OS thread (`port_thread`).  A thin I/O wrapper with no knowledge of the protocols it carries.
 The port owns its `Mac` (`port`, shared with the switch via `Arc<Mac>`)
-and handles two channels:
+and handles three channels:
 
 ```
 crossbeam::select! {
     recv(modem_rx) -> frame => switch.route_frame_at(port_id, &frame.payload, reception(&frame), now),
-    recv(port_rx)  -> leaving => transmit_to_modem(leaving),   // in the mode that came with it
+    recv(port_rx)  -> leaving => hand_over(leaving),   // to the modem, or held under a DAMA master
+    recv(from_masters) -> report => hear(report),   // a turn, or a master that speaks or is gone
     default(1s) => check_shutdown(),
 }
 ```
 
 All frame classification, digipeating, relay, and link dispatch
-happen in the switch via `route_frame_at`.  The port's only job is
-modem I/O and shutdown.  It gives the switch each frame with the mode
+happen in the switch via `route_frame_at`.  The port's job is
+modem I/O, shutdown, and keeping to a DAMA master's turns.  It gives the switch each frame with the mode
 the modem heard it in, and `transmit_to_modem` asks the modem for the
 mode that came with the frame to be sent.  The switch chose that mode by
 LM1 ("Packet API Policy"); the port remembers nothing of how a station
@@ -6822,12 +6826,13 @@ All transmit goes through the switch — `handle.transmit_on_port(id,
 bytes)` is the single interception point for metrics, MHEARD,
 multicast, bridge forwarding, and future features.
 
-**Port thread** is a thin I/O wrapper with no protocol knowledge.
+**Port thread** is a thin I/O wrapper.
 It receives raw bytes from the modem and calls
 `switch.route_frame_at(port_id, raw, now)`, with the time it heard
 the frame.  It also receives encoded
 frames from the switch (via the Mac's transmit channel) and
-forwards them to the modem.
+forwards them to the modem, or holds them while one of its links is under
+a DAMA master (see DAMA slave, below).
 
 **Frame routing** (`handle.route_frame_at(port_id, raw, now)`):
 1. `classify(raw)` → AX.25, parsed to its addresses, or ARNGLL.
@@ -6975,7 +6980,7 @@ gives it, which is how those channels stay collision-free.  A port block
 says `dama-slave #true`, and its links run standard AX.25 until a master
 speaks on one: a master's frames say so by clearing the low reserved bit
 of their source SSID byte (`Frame::from_dama_master`, Linux's
-`AX25_DAMA_FLAG`).  From then on the link holds what it would send until
+`AX25_DAMA_FLAG`).  From then on the port sends nothing until
 a poll, a command frame with P set, comes from the master on this link
 or on another of the port's; the turn sends the answer first, then what
 the master has not acknowledged, from V(A) in N(S) order, then the new
@@ -6988,7 +6993,7 @@ unacknowledged still counts as unanswered, as Linux's
 extended peer busy (error U), as AX.25 2.2 ends one.
 T1 says nothing under a master, the poll being what sends again; T2
 still builds the acknowledgment it owes, which waits for a turn; and T3
-expiring means the master stopped polling, so the link ends, as it does
+expiring means the master has gone silent, so the link ends, as it does
 after N2 turns in which the master acknowledged nothing.
 
 A link that T1 or T3 put in timer recovery before the master's first
@@ -7046,17 +7051,21 @@ master here.
 The answer to a polled UI frame on a link is the link's and is held
 like any other: a master's polled UI frame is a poll and grants a turn,
 which the RR or RNR begins, and another station's is answered in the
-next turn.  The answer to a TEST command is the station's and not a
-link's, so it goes at once by carrier sense, as a DM to a station with
-no link does.
+next turn.  The answer to a TEST command and a DM to a station with no
+link are the station's and not a link's, and the port holds them for the
+next turn with everything else.
 
-The hold is each link's and not the port's.  A UI frame, a call to
-another station and a link no master has spoken on go by carrier sense
-on the same channel, and a turn's frames wait for the channel in the
-modem like any others.  A master's other stations cannot be relied on to
-hear us, so on a channel shared with them the port is not yet fit for
-use.  [dama.md](dama.md) says what a master expects, has a model of the
-port (`docs/packetd/formal/dama_port.tla`), and proposes the change.
+While any link of a port is under a master, the port holds every frame
+it is handed, whichever link or station it is for.  A master's other
+stations cannot be relied on to hear us, and we cannot be relied on to hear
+them, so on such a channel carrier sense does not prevent a collision.  A
+turn goes to the port as one piece (`dama::Turn`).  The port sends the
+answer, then what it held, then the link's I frames, and asks the modem to
+skip its random wait for all of them.  When the last link under a master is
+gone, the port sends what it holds by carrier sense.  [dama.md](dama.md)
+says what a master expects, how the link, the port and the modem share the
+work, and what the model of the port checks
+(`docs/packetd/formal/dama_port.tla`).
 
 **Loop prevention**:
 - AX.25: H-bit mechanism — `digipeat()` only marks unrepeated hops.

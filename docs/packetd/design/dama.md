@@ -6,10 +6,8 @@ them.  packetd can be a DAMA slave, a station such a master serves, and
 cannot be a master.
 
 This document says what a master expects of a slave, what packetd's
-slave does, and where the two differ.  It has a model of the part that
-was not modeled, the port, and a proposal for the two places where
-packetd falls short of it.  **The proposal is not built.**  The last
-section says why it may not be worth building.
+slave does, how the port is modeled, and where packetd and FlexNet/32
+differ.
 
 ## Sources
 
@@ -76,17 +74,91 @@ answers the master's later polls with DM.
 ## What packetd does
 
 A port block says `dama-slave #true`.  Its links run standard AX.25
-until a master's frame arrives on one, and from then on that link holds
-what it would send until a poll.  A marked poll on one link of the port
-is a turn for every link of the port that a master has spoken on.  In a
-turn a link sends its answer, then what the master has not acknowledged
-from V(A), then new data.  T1 says nothing under a master.  T3 expiring
-means the master has stopped polling, and the link ends.  A link that is
-being released sends its DISC in a turn and gives up after N2 of them.
+until a master's frame arrives on one.  From then on that link is under
+the master, for as long as it is up or being released.
 
-The model `docs/packetd/formal/ax25_outbox.tla` checks the frames of a
-turn: the answer first, I frames in order from V(A), nothing to a peer
-that is busy, and nothing outside a turn.
+The rule a slave keeps is about the channel and not about one link, so it
+is the port that keeps it (`dama::Sending` in `packetd/src/dama.rs`).  A
+port sends in one of two ways, by carrier sense or in turns, and it sends
+in turns exactly while one of its links is under a master.  While it
+does, it holds every frame it is handed: a beacon, a NODES broadcast, a
+UI frame a client sends, a frame it repeats, a call to another station,
+and the frames of a link to a station that is not the master.
+
+A marked poll on a link of the port is the station's turn.  The polled
+link's answer goes first, then what the port held, in the order it came,
+and then the link's I frames.  The switch then wakes the port's other
+links, and each one that is under a master takes its turn too.  When the
+last link under a master is gone, the port sends what it still holds by
+carrier sense.
+
+A call to the master goes by carrier sense, since no poll can come before
+the link exists, and XNet's connect slot is there for it.  If another link
+of the port is under a master already, the call waits for a turn like any
+other frame.
+
+### The link's part
+
+A link under a master keeps its own frames in its window until its turn,
+and the port never sees them before then.  Three things about them change
+while they wait, and only the link knows of them.  An acknowledgment from
+the master removes frames that need not go again.  The answer to the poll
+acknowledges what has arrived by the time it goes.  A REJ that was waiting
+goes as that answer, with F set.  Frames that waited at the port could
+have none of this done to them.  [transmit-window.md](transmit-window.md)
+describes the frames of a turn, and `docs/packetd/formal/ax25_outbox.tla`
+checks them: the answer first, I frames in order from V(A), nothing to a
+peer that is busy, and nothing outside a turn.
+
+The link also gives the master's poll the meaning that T1 has elsewhere.
+T1 says nothing, each turn sends again from V(A), and N2 turns in which
+the master acknowledged nothing end the link.  T3 starts over with each of
+the master's frames, and its expiring means that the master is gone and
+ends the link too.  A client may set T3 to a day or turn it off, but a port
+that waits for a master which is gone sends nothing at all, so under a
+master T3 is three minutes at most.  A link that is being
+released sends its DISC in a turn and gives up after N2 of them.  "DAMA
+slave" in [ax25-netrom-architecture.md](ax25-netrom-architecture.md) has
+the details.
+
+A link tells its port of the master by holding a `dama::Master`, which the
+port's `Mac` gives it when the master first speaks.  The link gives each
+turn through it, and dropping it tells the port that the link is no longer
+under the master.  A link whose thread ends for any reason drops it, so a
+port cannot be left in turns by a link that has gone.  The port counts the
+links that hold one.
+
+### The modem's part
+
+A turn has to begin at once.  With timberwolf's defaults a frame is sent
+in each 100 ms slot with a chance of 64 in 256, so the chance that it has
+not begun after six slots is about 18 in 100.  FlexNet/32 polls the next
+station about 0.7 seconds after a poll if it has heard nothing.  About one
+turn in five would then begin while the master is polling someone else, or
+while that station is answering.
+
+packetd therefore marks the frames of a turn with `skip_persistence` in
+the modem's transmit request.  timberwolf sends a marked frame in the
+first slot in which it hears no carrier, without the random draw
+([channel-access.md](../../timberwolf/design/channel-access.md)).  It
+still does not transmit over a carrier, so the turn waits for the end of
+the master's own transmission.  `axinetd` and `ether`, which serve the
+same interface for other kinds of modem, ignore the mark, and a KISS TNC
+applies its own persistence.  A DAMA slave port on a KISS TNC should have
+the TNC's persistence set to 255.
+
+### What an operator sees
+
+The port logs a line when it begins to send in turns and another when it
+goes back to carrier sense.  A frame that the port holds is not lost, and
+goes in the next turn or when the master is gone, which the link finds out
+in three minutes at most.  The time for which the port
+holds a frame counts as time the channel is busy (`busy::Report::Holding`),
+so T1 of a link to a third station does not run while its frame waits, and
+neither does the wait for an ARNGLL acknowledgment.
+
+The monitor and the port's counts show a frame when it is handed to the
+port, which under a master is before it is on the air.
 
 ## The port, as a model
 
@@ -117,78 +189,46 @@ Three configurations seed a bug each and are expected to fail.
 | `dama_port_backoff.cfg` | A turn's frames wait for the channel like any others. | `NoCollision` |
 | `dama_port_no_release.cfg` | The port stays closed when the last link to a master is gone. | `AllIsSent` |
 
-## Where packetd differs
+The tests in `packetd/src/dama/tests.rs` take `dama::Sending` through the
+same steps.  They visit every state that the model's actions reach with
+three frames, check the three safety properties in each, and check that
+from each one everything can still be sent.  Each of the three bugs also
+has a test of its own.
 
-The first two bugs in that table are what packetd does today.
+The model has the port transmit a frame as soon as it stops holding it.
+In packetd the frame goes to the modem, which may keep it while it waits
+for the channel.  A frame that is already in the modem when a master first
+speaks cannot be called back, so it goes by carrier sense and may collide
+with another station once.  An ordinary frame that is in the modem's queue
+when the first turn begins is also ahead of that turn, and the turn waits
+for its draw.  This can happen only around the moment at which a link
+comes under the master.
 
-**The hold is the link's, not the port's.**  Only a link that a master
-has spoken on waits for a turn.  A beacon, a NODES broadcast, a UI
-frame a client sends, a call to another station and a link to a station
-that is not the master all go by carrier sense on the same channel.  On
-a channel where the other stations cannot be heard, each of them can
-land on another station's answer.  A call to the master itself has to go
-this way, since no poll can come before the link exists, and XNet's
-connect slot is there for it.  Everything else has no such excuse.
+## Where packetd and FlexNet/32 differ
 
-**A turn waits for the channel.**  packetd hands a turn's frames to the
-modem like any others, and the modem applies carrier sense and
-p-persistence to them: with its defaults it keys in each 100 ms slot
-with a chance of 63 in 256.  FlexNet/32 polls the next station about
-0.7 seconds after a poll if it has heard nothing.  The chance that our
-answer has not begun after six slots is about 18 in 100, so about one
-turn in five would begin while the master is polling someone else or
-that station is answering.  The modem has no way to be told that a
-frame goes without the random wait
-([channel-access.md](../../timberwolf/design/channel-access.md) leaves
-the priority queue out).
+packetd's SABM has P set, as AX.25 says, and a master answers it.
+FlexNet/32 sends one in slave mode with P clear.
 
-The two smaller things differ too, and need no change.  packetd's SABM
-has P set, as AX.25 says, and a master answers it.  packetd sends a DISC
-in a turn where FlexNet/32 sends none; the master answers it with UA and
-the link is gone at both ends either way.
+packetd sends a DISC in a turn where FlexNet/32 sends none.  The master
+answers it with UA, and the link is gone at both ends either way.
 
-## Proposal
+FlexNet/32 waits about two seconds after its last link under a master is
+gone before it sends by carrier sense, and packetd does not wait.
 
-The hold belongs to the port, because the rule is about the channel and
-not about one link.  The port has two ways to send: by carrier sense, or
-in turns.  It sends in turns exactly while one of its links has a master
-on it, which is `GateMatches`.  While it does, every frame handed to it
-waits, from links and from everything else alike.  A marked poll opens
-it: the polled link's answer, then what waits, in the order it came.
-The frames of a turn go to the modem with a mark that says they are sent
-as soon as the channel is clear, without the random wait.  When the last
-link under a master ends, the port sends what it still holds by carrier
-sense.
+FlexNet/32 closes the opening one tick after its first frame.  packetd has
+no such timer: a turn is the set of frames that the polled link gives the
+port, and what arises later waits for the next poll.
 
-What a link still does for itself under a master is what only it can
-know: T1 says nothing, a poll sends again from V(A), N2 polls without an
-acknowledgment end the link, and T3 means the master is gone.  It no
-longer holds frames back.  The window's `holding` and the link's
-`unheld_frames` should go away, and with them the rule that an empty set
-of effects may still owe a turn.  I have not traced every use of them,
-so this is what the change aims to delete and not yet a list of what it
-does.
+FlexNet/32 sends the opening without carrier sense, and packetd's turn
+waits until no carrier is heard.
 
-The modem's transmit request gains the mark, and its transmit thread
-skips the persistence draw for a marked frame while still waiting for
-carrier to drop.  That is the priority queue of AX.25 2.2, which
-timberwolf left out for want of a use.
+## The decision to build it
 
-The tests of the port follow `dama_port.tla` in the way the link's tests
-follow its models: the model's actions are the steps, and its four
-properties are checked.
-
-## Whether to build it
-
-DAMA is off unless a port asks for it, and KZ2X does not.  I know of no
+DAMA is off unless a port asks for it, and KZ2X does not.  We know of no
 DAMA master in North America.  FlexNet's links between nodes do not use
-DAMA; it is for a node's user access, so packetd as a FlexNet node
-(`flexnet.md`) does not need it either.  The two differences above
-matter only to a station that sits on a European user access with other
-users, and there they matter a good deal: the station would be the one
-user that transmits out of turn.
-
-The choice is the owner's.  Until it is made, the model and its three
-failing configurations record what a slave owes the channel, and the
-architecture document says beside `dama-slave` that the port is not yet
-fit for a channel shared with other users.
+DAMA, which is for a node's user access, so packetd as a FlexNet node
+([flexnet.md](flexnet.md)) does not need it either.  The rules above matter
+to a station on a European user access with other users.  A slave that
+breaks them there transmits out of turn on a channel where nobody else
+does.  The owner decided on 29 December 2026 that packetd keeps them, so
+that `dama-slave` is fit for a channel shared with others.

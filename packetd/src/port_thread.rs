@@ -14,9 +14,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use tracing::{info, warn};
+use tracing::{info, trace, warn};
 use urf::arngll::link::Framing;
 
+use crate::busy;
+use crate::dama::{self, Departure, Sending};
 use crate::modem_adapter::{PortHandle, TransmitRequest};
 use crate::port::{Leaving, Mac, Num};
 use crate::switch;
@@ -44,6 +46,8 @@ pub(crate) struct Port {
     switch: switch::Handle,
     /// Frames from link threads to transmit on the modem.
     port_rx: crossbeam_channel::Receiver<Leaving>,
+    from_masters: crossbeam_channel::Receiver<dama::Report>,
+    sending: Sending,
     /// Shutdown flag (set by signal handler).
     shutdown: Arc<AtomicBool>,
 }
@@ -70,6 +74,8 @@ impl Port {
     ) -> Self {
         Self {
             port_id,
+            from_masters: mac.from_masters(),
+            sending: Sending::default(),
             mac,
             handle,
             switch: switch_port.switch,
@@ -109,14 +115,17 @@ impl Port {
                 }
                 recv(self.port_rx) -> result => {
                     if let Ok(leaving) = result {
-                        self.transmit_to_modem(leaving);
+                        self.hand_over(leaving);
+                    }
+                }
+                recv(self.from_masters) -> result => {
+                    if let Ok(report) = result {
+                        self.hear(report);
                     }
                 }
                 recv(self.handle.channel_rx) -> result => {
-                    if let Ok(report) = result
-                        && self.mac.hears_of_channel(report, Instant::now())
-                    {
-                        self.switch.channel_clear(self.port_id);
+                    if let Ok(report) = result {
+                        self.hear_of_channel(report);
                     }
                 }
                 recv(self.handle.modes_rx) -> result => {
@@ -130,10 +139,52 @@ impl Port {
             self.send_due_beacon();
             if self.shutdown.load(Ordering::Relaxed) {
                 // Graceful shutdown is now handled by link threads.
-                self.port_rx.try_iter().for_each(|leaving| self.transmit_to_modem(leaving));
+                self.hear_from_masters();
+                while let Ok(leaving) = self.port_rx.try_recv() {
+                    self.hand_over(leaving);
+                }
                 break;
             }
         }
+    }
+
+    fn hear_of_channel(&self, report: busy::Report) {
+        if self.mac.hears_of_channel(report, Instant::now()) {
+            self.switch.channel_clear(self.port_id);
+        }
+    }
+
+    fn hand_over(&mut self, leaving: Leaving) {
+        self.hear_from_masters();
+        if let Some(departure) = self.sending.hand_over(leaving) {
+            self.transmit_to_modem(departure);
+        } else {
+            trace!(port = %self.mac.name(), "frame held for the DAMA master's next poll");
+            self.hear_of_channel(busy::Report::Holding(true));
+        }
+    }
+
+    fn hear_from_masters(&mut self) {
+        while let Ok(report) = self.from_masters.try_recv() {
+            self.hear(report);
+        }
+    }
+
+    fn hear(&mut self, report: dama::Report) {
+        let went_in_turns = self.sending.goes_in_turns();
+        for departure in self.sending.hear(report) {
+            self.transmit_to_modem(departure);
+        }
+        match (went_in_turns, self.sending.goes_in_turns()) {
+            (false, true) => {
+                info!(port = %self.mac.name(), "a DAMA master polls this station; the port sends only in its turns");
+            }
+            (true, false) => {
+                info!(port = %self.mac.name(), "no DAMA master polls this station now; the port sends by carrier sense");
+            }
+            _ => {}
+        }
+        self.hear_of_channel(busy::Report::Holding(self.sending.is_holding()));
     }
 
     fn until_beacon(&self) -> Option<Duration> {
@@ -162,11 +213,11 @@ impl Port {
     }
 
     /// Wrap raw bytes in a TransmitRequest and send to the modem.
-    fn transmit_to_modem(&self, Leaving { frame, mode, link }: Leaving) {
+    fn transmit_to_modem(&self, departure: Departure) {
+        let Departure { leaving: Leaving { frame, mode, link }, skip_persistence } = departure;
         crate::metrics::record_frame_transmitted(self.mac.name());
         let (modulation, framing) = crate::link_mode::asked(mode);
-        let req =
-            TransmitRequest { modulation, framing, payload: frame, skip_persistence: false, link };
+        let req = TransmitRequest { modulation, framing, payload: frame, skip_persistence, link };
         if let Err(e) = self.handle.tx.try_send(req) {
             warn!(port = %self.mac.name(), error = %e, "modem transmit channel full or disconnected");
         }
