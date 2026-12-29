@@ -682,6 +682,24 @@ to the TTY channel.  The telnet protocol handles binary
 transparency natively (IAC IAC escapes literal 0xFF), so IAC
 processing remains active regardless of TTY mode.
 
+Some IAC commands stand for a key.  A client in character mode sends Ctrl-C
+as the octet 0x03.  One in line mode acts on its user's keys itself, and
+sends IAC IP (interrupt process) for the interrupt key.  `telnet` passes on
+the key's octet for each such command, in the place where the command came,
+so the session treats both clients alike.
+
+| Command | Octet | Key |
+|---------|-------|-----|
+| IP (interrupt process) | 0x03 | Ctrl-C |
+| EOF (end of file) | 0x04 | Ctrl-D |
+| SUSP (suspend) | 0x1A | Ctrl-Z |
+| ABORT, BRK (break) | 0x1C | Ctrl-\ |
+
+The octet is passed on in binary too, because the node watches for the
+interrupt in raw mode while it places a call.  At the login prompt it is part
+of the line, as it is from a client in character mode.  The other commands
+that carry no option (NOP, AYT and the like) are dropped.
+
 A telnet client ends a line with CR LF and sends a bare carriage return
 as CR NUL (RFC 854).  `telnet` gives whatever it serves a single CR for
 either pair, which is what a line ends with from a radio caller too.  A

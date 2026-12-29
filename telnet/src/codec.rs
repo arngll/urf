@@ -4,9 +4,9 @@
 //!
 //! [`TelnetStream`] wraps an `AsyncRead + AsyncWrite` stream and splits
 //! it into independent read and write halves.  [`Decode`] produces a
-//! [`TelnetEvent::Character`] for each character read, and
-//! `nectar::TelnetCodec` encodes what is written.  Line assembly, echo,
-//! and backspace are handled locally.
+//! [`TelnetEvent::Character`] for each character read and for each command
+//! that stands for a key, and `nectar::TelnetCodec` encodes what is written.
+//! Line assembly, echo, and backspace are handled locally.
 
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -38,6 +38,12 @@ pub enum Error {
 const MAX_LINE_LENGTH: usize = 4096;
 
 const LONGEST_KEPT: usize = 6;
+
+const END_OF_FILE: u8 = 0xEC;
+const SUSPEND: u8 = 0xED;
+const ABORT: u8 = 0xEE;
+const BREAK: u8 = 0xF3;
+const INTERRUPT_PROCESS: u8 = 0xF4;
 
 #[derive(Debug, Default)]
 pub struct Decode {
@@ -129,13 +135,6 @@ impl Decode {
 
     fn command(&mut self, command: u8, buf: &mut BytesMut) -> ControlFlow<Option<TelnetEvent>> {
         match command {
-            IAC => {
-                buf.advance(2);
-                if self.reading != Reading::Binary {
-                    self.reading = Reading::default();
-                }
-                ControlFlow::Break(Some(TelnetEvent::Character(IAC)))
-            }
             WILL => {
                 let will = negotiation(buf, TelnetEvent::Will);
                 if will == Some(TelnetEvent::Will(TelnetOption::Binary))
@@ -161,9 +160,23 @@ impl Decode {
             }
             _ => {
                 buf.advance(2);
-                ControlFlow::Continue(())
+                match octet_of(command).and_then(|octet| self.character(octet)) {
+                    Some(octet) => ControlFlow::Break(Some(TelnetEvent::Character(octet))),
+                    None => ControlFlow::Continue(()),
+                }
             }
         }
+    }
+}
+
+fn octet_of(command: u8) -> Option<u8> {
+    match command {
+        IAC => Some(IAC),
+        INTERRUPT_PROCESS => Some(urf_term::INTERRUPT),
+        END_OF_FILE => Some(urf_term::END_OF_FILE),
+        SUSPEND => Some(urf_term::SUSPEND),
+        ABORT | BREAK => Some(urf_term::QUIT),
+        _ => None,
     }
 }
 

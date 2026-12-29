@@ -29,12 +29,12 @@ use unicode_width::UnicodeWidthChar;
 
 const NUL: u8 = 0x00;
 pub const INTERRUPT: u8 = 0x03;
-const END_OF_FILE: u8 = 0x04;
+pub const END_OF_FILE: u8 = 0x04;
 const BACKSPACE: u8 = 0x08;
 const KILL_LINE: u8 = 0x15;
 const KILL_WORD: u8 = 0x17;
-const SUSPEND: u8 = 0x1A;
-const QUIT: u8 = 0x1C;
+pub const SUSPEND: u8 = 0x1A;
+pub const QUIT: u8 = 0x1C;
 const DELETE: u8 = 0x7F;
 
 /// Column width of a tab stop for visual echo accounting.
