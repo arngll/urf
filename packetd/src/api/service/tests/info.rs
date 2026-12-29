@@ -86,6 +86,7 @@ async fn ports_describes_each_port_and_the_loopback() {
         offers: Offers::Radio { default: Some(hdlc), modes },
         bit_rate: 1200,
         largest_frame: 256,
+        paclen: std::num::NonZeroU16::new(256).unwrap(),
         arngll_protocol: arngll::Protocol::new(1),
     };
     let loopback = Port {
@@ -93,6 +94,7 @@ async fn ports_describes_each_port_and_the_loopback() {
         offers: Offers::Wire,
         bit_rate: 0,
         largest_frame: 65_535,
+        paclen: std::num::NonZeroU16::MAX,
         arngll_protocol: None,
     };
     let expected = [radio("vhf", vec![hdlc, il2p]), radio("uhf", vec![hdlc]), loopback];

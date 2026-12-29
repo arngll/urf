@@ -26,7 +26,7 @@ use crate::packet::calls::{
     AttachEvent, AttachRequest, Ax25, Bind, Cause, Circuit, ConnectRequest, Control, Endpoint,
     Figures, ListenEvent, Netrom, Outcome, Reject, Rose, SequenceNumbers, Unfit,
 };
-use crate::packet::link::{Framing, Medium, Mode, Modulation};
+use crate::packet::link::{Framing, Medium, Mode, Modulation, Port};
 use crate::packet::status;
 use crate::rose::codec::packet::Lci;
 use crate::rose::{Address as X121, MaxCalls};
@@ -285,6 +285,24 @@ fn a_mode_a_client_does_not_know_is_unknown_in_an_event_and_refused_in_a_request
     assert_eq!(link.medium, Medium::Radio(None));
     let dial = v1::ax25::Dial { mode: Some(unknown), ..wire_dial() };
     assert_eq!(refused::<ax25::wire::Dial, _>(dial), named("mode.modulation", "is absent"));
+}
+
+#[test]
+fn a_ports_paclen_goes_beside_its_largest_frame_both_ways_and_is_1_to_65535() {
+    let wire = |paclen| v1::Port {
+        name: "vhf".to_owned(),
+        medium: Some(v1::port::Medium::Wire(v1::Wire {})),
+        bit_rate: 1200,
+        largest_frame: 256,
+        arngll_protocol: None,
+        paclen,
+    };
+    let port = Port::try_from(wire(160)).unwrap();
+    assert_eq!((port.largest_frame, port.paclen.get()), (256, 160));
+    assert_eq!(v1::Port::from(port), wire(160));
+    for (paclen, why) in [(0, "0 is not 1 to 65535"), (65_536, "65536 is not 1 to 65535")] {
+        assert_eq!(refused::<Port, _>(wire(paclen)), named("paclen", why));
+    }
 }
 
 #[test]

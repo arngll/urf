@@ -178,6 +178,7 @@ mod tests {
             offers: Offers::Wire,
             bit_rate: 1200,
             largest_frame: 330,
+            paclen: std::num::NonZeroU16::new(256).unwrap(),
             arngll_protocol: None,
         };
         assert_eq!(super::on_the_air(vec![port(vhf.clone()), port(port::Name::local())]), [vhf]);

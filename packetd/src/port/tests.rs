@@ -332,6 +332,7 @@ fn a_port_offers_its_default_first_and_what_its_modem_lists_and_says_when_that_c
         offers: Offers::Radio { default: Some(default), modes: modes.to_vec() },
         bit_rate: 1200,
         largest_frame: 256,
+        paclen: NonZeroU16::new(256).unwrap(),
         arngll_protocol: urf::arngll::Protocol::new(1),
     };
     assert_eq!(mac.described(), offering(&[default]));
@@ -383,6 +384,26 @@ fn a_smaller_mtu_announced_leaves_room_for_the_header_and_a_larger_one_changes_n
     assert_eq!(hears(Some(200)), Some(172));
     let lapsed = mac.announcements_lapse(now + Duration::from_secs(3600));
     assert_eq!(lapsed.map(|port| port.largest_frame), Some(256));
+}
+
+#[test]
+fn a_port_is_described_with_the_paclen_configured_or_its_largest_frame_when_that_is_shorter() {
+    let ax25 = crate::config::Ax25Params {
+        paclen: NonZeroU16::new(160).unwrap(),
+        ..crate::config::Ax25Params::default()
+    };
+    let config = PortConfig { ax25, ..PortConfig::for_tests("vhf") };
+    let (tx, _rx) = crossbeam_channel::unbounded();
+    let mac = Mac::configured_as(&config, id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
+    let sizes = |port: Port| (port.largest_frame, port.paclen.get());
+    assert_eq!(sizes(mac.described()), (256, 160));
+    let hears = |mtu: u16| {
+        let (info, says) = beacon_from("N7LEM", Some(mtu));
+        mac.hear_beacon(&info, &says, Instant::now()).map(sizes)
+    };
+    assert_eq!(hears(200), Some((172, 160)));
+    assert_eq!(hears(127), Some((99, 99)));
+    assert_eq!(hears(28), Some((0, 1)));
 }
 
 #[test]

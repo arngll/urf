@@ -1291,6 +1291,7 @@ mod arngll_packets {
             offers: Offers::Wire,
             bit_rate: 9600,
             largest_frame: 200,
+            paclen: std::num::NonZeroU16::new(160).unwrap(),
             arngll_protocol: Protocol::new(4),
         };
         recorder.ports_as(vec![port.clone()]);

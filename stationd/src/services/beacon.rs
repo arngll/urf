@@ -216,13 +216,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_warning_says_why_the_largest_frame_of_a_port_is_not_known() {
+    async fn a_warning_says_why_the_paclen_of_a_port_is_not_known() {
         keep_warnings();
         let packet = Protocol::none();
-        let largest = ui(&packet, "beacon UNMEASURED", &[])
-            .largest_frame(&"2m".parse::<port::Name>().unwrap())
+        let paclen = ui(&packet, "beacon UNMEASURED", &[])
+            .paclen(&"2m".parse::<port::Name>().unwrap())
             .await;
-        assert_eq!(largest, None);
+        assert_eq!(paclen, None);
         assert_eq!(
             warnings_about("beacon UNMEASURED"),
             ["beacon UNMEASURED was not sent on port 2m: no packetd configured"]

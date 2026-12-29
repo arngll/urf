@@ -784,6 +784,7 @@ async fn siocgifflags_gives_an_ax25_interface_whose_port_packetd_does_not_list_i
         offers: Offers::Wire,
         bit_rate: 1200,
         largest_frame: 330,
+        paclen: std::num::NonZeroU16::new(256).unwrap(),
         arngll_protocol: None,
     };
     recorder.ports_as(vec![hf]);

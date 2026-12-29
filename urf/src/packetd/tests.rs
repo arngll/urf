@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeSet;
+use std::num::NonZeroU16;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -313,31 +314,33 @@ async fn a_station_with_no_packetd_places_no_call_and_offers_no_port() {
     assert_eq!(protocol.connect(endpoint).await.err(), Some(ProtocolError::NotConfigured));
     let sent = protocol.send_ui(&vhf(), id("N7LEM"), id("ID"), &[], Bytes::new()).await;
     assert_eq!(sent, Err(ProtocolError::NotConfigured));
-    assert_eq!(protocol.largest_frame(&vhf()).await, Err(ProtocolError::NotConfigured));
+    assert_eq!(protocol.paclen(&vhf()).await, Err(ProtocolError::NotConfigured));
     assert_eq!(protocol.routes().await.err(), Some(ProtocolError::NotConfigured));
     assert_eq!(protocol.status().await.err(), Some(ProtocolError::NotConfigured));
     assert!(protocol.ports().is_empty());
 }
 
 #[tokio::test]
-async fn the_largest_frame_of_a_port_is_what_packetd_says_of_it_when_asked() {
-    let offering = |largest_frame| link::Port {
+async fn the_paclen_of_a_port_is_what_packetd_says_of_it_when_asked_and_not_its_largest_frame() {
+    let octets = |n| NonZeroU16::new(n).unwrap();
+    let offering = |paclen| link::Port {
         name: vhf(),
         offers: link::Offers::Wire,
         bit_rate: 1200,
-        largest_frame,
+        largest_frame: 256,
+        paclen,
         arngll_protocol: None,
     };
     let (double, packetd) = Double::recording();
-    packetd.ports_as(vec![offering(256)]);
+    packetd.ports_as(vec![offering(octets(160))]);
     let protocol = Protocol::attach(&serve_at(double).await, broadcast::channel(4).0);
     soon(protocol.until_attached()).await;
-    assert_eq!(protocol.largest_frame(&vhf()).await, Ok(256));
-    packetd.ports_as(vec![offering(172)]);
-    assert_eq!(protocol.largest_frame(&vhf()).await, Ok(172));
+    assert_eq!(protocol.paclen(&vhf()).await, Ok(octets(160)));
+    packetd.ports_as(vec![offering(octets(128))]);
+    assert_eq!(protocol.paclen(&vhf()).await, Ok(octets(128)));
     let uhf = "uhf".parse::<port::Name>().unwrap();
     assert_eq!(
-        protocol.largest_frame(&uhf).await,
+        protocol.paclen(&uhf).await,
         Err(ProtocolError::Failed("packetd offers no such port".to_owned()))
     );
 }

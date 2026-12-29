@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::num::NonZeroU16;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -366,18 +367,19 @@ async fn each_packet_that_packetd_says_it_dropped_is_counted() {
 }
 
 #[tokio::test]
-async fn the_mtu_is_the_ports_largest_ui_field_and_follows_it() {
+async fn the_mtu_is_the_ports_paclen_and_follows_it() {
     let (running, recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
-    assert_eq!(running.kernel.mtu(), Some(330));
+    assert_eq!(running.kernel.mtu(), Some(256));
     let port = urf::packet::link::Port {
         name: vhf(),
         offers: urf::packet::link::Offers::Wire,
         bit_rate: 1200,
         largest_frame: 256,
+        paclen: NonZeroU16::new(160).unwrap(),
         arngll_protocol: None,
     };
     recorder.tells(0, v1::ax25::listen_event::Event::PortChanged(port.into()));
-    until(|| (running.kernel.mtu() == Some(256)).then_some(())).await;
+    until(|| (running.kernel.mtu() == Some(160)).then_some(())).await;
 }
 
 fn reserved() -> tokio::net::TcpSocket {
@@ -1072,13 +1074,23 @@ fn uhf_carrying(protocol: u32, largest_frame: u32) -> urf::packet::link::Port {
         offers: urf::packet::link::Offers::Wire,
         bit_rate: 9600,
         largest_frame,
+        paclen: NonZeroU16::new(u16::try_from(largest_frame).unwrap()).unwrap(),
         arngll_protocol: urf::arngll::Protocol::new(protocol),
     }
 }
 
+fn uhf_with_paclen(protocol: u32, largest_frame: u32, paclen: u16) -> urf::packet::link::Port {
+    let paclen = NonZeroU16::new(paclen).unwrap();
+    urf::packet::link::Port { paclen, ..uhf_carrying(protocol, largest_frame) }
+}
+
 async fn on_arngll(protocol: u32, largest_frame: u32) -> (Running, Recorder) {
+    on_arngll_port(uhf_carrying(protocol, largest_frame)).await
+}
+
+async fn on_arngll_port(port: urf::packet::link::Port) -> (Running, Recorder) {
     let (double, recorder) = Double::recording();
-    recorder.ports_as(vec![uhf_carrying(protocol, largest_frame)]);
+    recorder.ports_as(vec![port]);
     let running = start_at(&serve_at(double).await, ar4());
     until(|| (running.kernel.carriers().len() >= 2).then_some(())).await;
     (running, recorder)
@@ -1164,11 +1176,11 @@ async fn an_unacknowledged_packet_makes_the_neighbor_unreachable() {
 }
 
 #[tokio::test]
-async fn the_arngll_mtu_is_the_ports_largest_payload_less_the_protocol_number_on_a_mixed_network() {
-    let (running, _recorder) = on_arngll(4, 200).await;
-    assert_eq!(running.kernel.mtu(), Some(200));
-    let (running, _recorder) = on_arngll(1, 200).await;
-    assert_eq!(running.kernel.mtu(), Some(199));
+async fn the_arngll_mtu_is_the_ports_paclen_less_the_protocol_number_on_a_mixed_network() {
+    let (running, _recorder) = on_arngll_port(uhf_with_paclen(4, 256, 160)).await;
+    assert_eq!(running.kernel.mtu(), Some(160));
+    let (running, _recorder) = on_arngll_port(uhf_with_paclen(1, 256, 160)).await;
+    assert_eq!(running.kernel.mtu(), Some(159));
 }
 
 #[tokio::test]
@@ -1297,17 +1309,16 @@ async fn on_arngll6_with(
     encapsulation: config::Encapsulation,
     change: Option<Change>,
 ) -> (Running6, Recorder) {
-    on_arngll6_as(protocol, largest, ar6_as(encapsulation), change).await
+    on_arngll6_as(uhf_carrying(protocol, largest), ar6_as(encapsulation), change).await
 }
 
 async fn on_arngll6_as(
-    protocol: u32,
-    largest: u32,
+    port: urf::packet::link::Port,
     interface: config::Interface,
     change: Option<Change>,
 ) -> (Running6, Recorder) {
     let (double, recorder) = Double::recording();
-    recorder.ports_as(vec![uhf_carrying(protocol, largest)]);
+    recorder.ports_as(vec![port]);
     let address = serve_at(double).await;
     let (device, kernel) = Memory::new();
     let owned = Arc::new(Mutex::new(Vec::new()));
@@ -1424,6 +1435,16 @@ async fn an_ipv6_interface_runs_at_1280_where_the_network_has_room() {
     assert_eq!((running.kernel.mtu(), running.kernel.carrier()), (Some(1280), Some(true)));
     let (running, _recorder) = on_arngll6(1, 1281).await;
     assert_eq!((running.kernel.mtu(), running.kernel.carrier()), (Some(1280), Some(true)));
+}
+
+#[tokio::test]
+async fn a_whole_ipv6_packet_needs_1280_of_the_ports_largest_frame_and_not_of_its_paclen() {
+    for (protocol, largest) in [(5, 1280), (1, 1281)] {
+        let port = uhf_with_paclen(protocol, largest, 160);
+        let plain = ar6_as(config::Encapsulation::Plain);
+        let (Running6 { running, .. }, _recorder) = on_arngll6_as(port, plain, None).await;
+        assert_eq!((running.kernel.mtu(), running.kernel.carrier()), (Some(1280), Some(true)));
+    }
 }
 
 #[tokio::test]
@@ -1560,6 +1581,22 @@ async fn a_packet_longer_than_the_frame_goes_in_fragments_and_comes_in_whole() {
         recorder.arngll_hears(0, heard_under(6, "N6DRC", Bytes::from(frame)));
     }
     assert_eq!(written(&running.kernel).await, vec![reply]);
+}
+
+#[tokio::test]
+async fn a_packet_under_protocol_6_goes_in_fragments_no_longer_than_the_ports_paclen() {
+    let port = uhf_with_paclen(6, 1500, 128);
+    let sixlowpan = ar6_as(config::Encapsulation::Sixlowpan);
+    let (Running6 { running, .. }, recorder) = on_arngll6_as(port, sixlowpan, None).await;
+    let echo = echo_of(n6drc6(), 600);
+    running.kernel.sends(echo.clone());
+    let frames =
+        crate::sixlowpan::fragment::cut(&echo, ham("KZ2X"), to_station("N6DRC"), 128, 0).unwrap();
+    let expected: Vec<_> = frames
+        .into_iter()
+        .map(|frame| on_air_under(6, to_station("N6DRC"), true, Bytes::from(frame)))
+        .collect();
+    assert_eq!(sent(&recorder, expected.len()).await, expected);
 }
 
 #[tokio::test]
@@ -1823,7 +1860,8 @@ async fn an_ipv4_packet_heard_over_arngll_comes_out_from_its_station() {
 async fn the_kernels_solicitation_goes_on_the_air_with_the_stations_option() {
     use crate::ip::nd::{Message, Solicitation};
     let (running, recorder) =
-        on_arngll6_as(5, 1500, tapped(ar6_as(config::Encapsulation::Plain)), None).await;
+        on_arngll6_as(uhf_carrying(5, 1500), tapped(ar6_as(config::Encapsulation::Plain)), None)
+            .await;
     let group: Ipv6Addr = "ff02::1:ff00:9".parse().unwrap();
     let ethernet = crate::ip::nd::write(
         here6(),
@@ -1853,7 +1891,8 @@ async fn the_kernels_solicitation_goes_on_the_air_with_the_stations_option() {
 async fn an_advertisement_heard_comes_out_with_the_stations_ethernet_address() {
     use crate::ip::nd::{Advertisement, Message};
     let (running, recorder) =
-        on_arngll6_as(5, 1500, tapped(ar6_as(config::Encapsulation::Plain)), None).await;
+        on_arngll6_as(uhf_carrying(5, 1500), tapped(ar6_as(config::Encapsulation::Plain)), None)
+            .await;
     let told = |link| {
         Message::Advertisement(Advertisement {
             target: w1aw6(),
@@ -1892,7 +1931,8 @@ async fn an_advertisement_heard_comes_out_with_the_stations_ethernet_address() {
 #[tokio::test]
 async fn an_ipv6_frame_to_a_stations_address_goes_acknowledged_under_protocol_5() {
     let (running, recorder) =
-        on_arngll6_as(5, 1500, tapped(ar6_as(config::Encapsulation::Plain)), None).await;
+        on_arngll6_as(uhf_carrying(5, 1500), tapped(ar6_as(config::Encapsulation::Plain)), None)
+            .await;
     running.running.kernel.sends(frame(N6DRC_MAC, KZ2X_MAC, 0x86DD, &echo6(n6drc6())));
     let to = urf::arngll::wire::Destination::Station(ham("N6DRC"));
     assert_eq!(sent(&recorder, 1).await, vec![on_air6(to, true, echo6(n6drc6()))]);

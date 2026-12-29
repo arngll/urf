@@ -127,12 +127,14 @@ pub(super) fn any_port() -> impl Strategy<Value = Port> {
             .prop_map(|(default, modes)| Offers::Radio { default, modes }),
         Just(Offers::Wire),
     ];
-    (port_name(), offers, any::<u32>(), any::<u32>(), prop::option::of(arngll_protocol())).prop_map(
-        |(name, offers, bit_rate, largest_frame, arngll_protocol)| Port {
+    let sizes = (any::<u32>(), any::<std::num::NonZeroU16>());
+    (port_name(), offers, any::<u32>(), sizes, prop::option::of(arngll_protocol())).prop_map(
+        |(name, offers, bit_rate, (largest_frame, paclen), arngll_protocol)| Port {
             name,
             offers,
             bit_rate,
             largest_frame,
+            paclen,
             arngll_protocol,
         },
     )

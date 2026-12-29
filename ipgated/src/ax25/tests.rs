@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
+use std::num::NonZeroU16;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -197,17 +198,18 @@ async fn an_ipv6_packet_from_the_device_is_dropped_as_not_ipv4() {
 }
 
 #[tokio::test]
-async fn a_port_change_is_heard() {
+async fn a_port_change_is_heard_as_the_ports_paclen() {
     let (mut side, recorder) = side().await;
     let port = urf::packet::link::Port {
         name: vhf(),
         offers: urf::packet::link::Offers::Wire,
         bit_rate: 1200,
-        largest_frame: 128,
+        largest_frame: 256,
+        paclen: NonZeroU16::new(160).unwrap(),
         arngll_protocol: None,
     };
-    recorder.tells(0, v1::ax25::listen_event::Event::PortChanged(port.clone().into()));
-    assert_eq!(next(&mut side).await, Heard::PortChanged(port));
+    recorder.tells(0, v1::ax25::listen_event::Event::PortChanged(port.into()));
+    assert_eq!(next(&mut side).await, Heard::Paclen(NonZeroU16::new(160).unwrap()));
 }
 
 #[tokio::test]
@@ -222,9 +224,9 @@ async fn the_side_hears_its_endpoints_lost_and_bound_again() {
 }
 
 #[tokio::test]
-async fn the_side_finds_its_port() {
+async fn the_side_finds_its_ports_paclen() {
     let (side, _recorder) = side().await;
-    assert_eq!(side.port().await.map(|port| port.largest_frame), Some(330));
+    assert_eq!(side.paclen().await, NonZeroU16::new(256));
 }
 
 fn established(remote: &str, largest_packet: u32) -> ax25::wire::Established {

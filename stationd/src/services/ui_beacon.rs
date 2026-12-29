@@ -248,8 +248,11 @@ mod tests {
     use super::*;
     use jiff::Timestamp;
     use messagesd::test_util::{Served, served};
+    use std::num::NonZeroU16;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::sync::mpsc;
+    use tokio::sync::{broadcast, mpsc};
+    use urf::packet::double::{Double, serve_at};
+    use urf::packet::link;
     use urf::packetd::{Protocol, ProtocolError, Scripted};
     use urf::port;
     use urf::telemetry::testing::{keep_warnings, warnings_about};
@@ -422,18 +425,21 @@ mod tests {
 
     fn refusing(
         sent: mpsc::UnboundedSender<Heard>,
-        ports: &[(&str, usize)],
+        ports: &[(&str, u16)],
         refused: &'static [usize],
     ) -> Protocol {
         let named = |name: &str| name.parse::<port::Name>().unwrap();
-        let numbered = |(num, &(name, _)): (u16, &(&str, usize))| {
+        let numbered = |(num, &(name, _)): (u16, &(&str, u16))| {
             let num = port::Num::new(num).unwrap();
             (num, Port { num, name: named(name) })
         };
         let sends = AtomicUsize::new(0);
         Protocol::double(Scripted {
             ports: (1..).zip(ports).map(numbered).collect(),
-            largest_frames: ports.iter().map(|&(name, largest)| (named(name), largest)).collect(),
+            paclens: ports
+                .iter()
+                .map(|&(name, paclen)| (named(name), NonZeroU16::new(paclen).unwrap()))
+                .collect(),
             ui: Some(Box::new(move |ui| {
                 if refused.contains(&sends.fetch_add(1, Ordering::Relaxed)) {
                     return Err(ProtocolError::Failed("packetd is out of reach".to_owned()));
@@ -467,7 +473,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_header_beacon_is_divided_for_each_port_by_what_that_port_takes() {
+    async fn a_header_beacon_is_divided_for_each_port_by_its_paclen() {
         let (sent, mut heard) = mpsc::unbounded_channel();
         let packet = refusing(sent, &[("2m", 99), ("70cm", 256)], &[]);
         let bulletins = storm_rain_and_snow();
@@ -499,6 +505,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn beacons_on_a_port_whose_paclen_is_160_and_largest_frame_256_have_160_bytes_at_most() {
+        let (double, recorder) = Double::recording();
+        recorder.ports_as(vec![link::Port {
+            name: "2m".parse::<port::Name>().unwrap(),
+            offers: link::Offers::Wire,
+            bit_rate: 1200,
+            largest_frame: 256,
+            paclen: NonZeroU16::new(160).unwrap(),
+            arngll_protocol: None,
+        }]);
+        let packet = Protocol::attach(&serve_at(double).await, broadcast::channel(4).0);
+        packet.until_attached().await;
+        let waiting: Vec<_> = ('A'..='Z')
+            .map(|last| urf_mail::message::testing::recipient(format!("N7LE{last}")))
+            .collect();
+        announce_mail(&to_fbb(&packet, "mail beacon"), &waiting).await;
+        let bulletins =
+            [1, 2, 3, 4].map(|id| make_header(id, Type::Bulletin, "N7LEM", "WX", "Storm"));
+        announce_bulletins(&to_fbb(&packet, "mail beacon"), Bulletins::New(&bulletins)).await;
+        let lengths: Vec<usize> = recorder
+            .sent()
+            .into_iter()
+            .map(|sent| match sent.packet {
+                Some(packet_api::v1::send_pkt_request::Packet::Ax25(ui)) => ui.info.len(),
+                other => panic!("not a UI frame: {other:?}"),
+            })
+            .collect();
+        assert_eq!(lengths, [160, 16, 150, 60]);
+    }
+
+    #[tokio::test]
     async fn the_bulletins_after_a_frame_that_was_not_sent_are_not_announced() {
         let (sent, mut heard) = mpsc::unbounded_channel();
         let packet = refusing(sent, &[("2m", 60)], &[1]);
@@ -527,7 +564,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_warning_names_the_bulletin_whose_line_no_frame_of_the_port_holds() {
+    async fn a_warning_names_the_bulletin_whose_line_is_longer_than_the_ports_paclen() {
         keep_warnings();
         let (sent, mut heard) = mpsc::unbounded_channel();
         let packet = refusing(sent, &[("2m", 60)], &[]);
@@ -540,7 +577,7 @@ mod tests {
         assert_eq!(
             warnings_about("mail beacon LONG"),
             ["mail beacon LONG leaves out bulletin 7 on port 2m: \
-              its line is longer than the 60 bytes of a frame"]
+              its line is longer than the port's paclen of 60 bytes"]
         );
     }
 

@@ -105,6 +105,7 @@ fn offering(modes: &[Mode]) -> link::Port {
         offers: link::Offers::Radio { default: Some(default), modes },
         bit_rate: 1200,
         largest_frame: 256,
+        paclen: std::num::NonZeroU16::new(256).unwrap(),
         arngll_protocol: urf::arngll::Protocol::new(1),
     }
 }
@@ -200,7 +201,8 @@ async fn a_beacon_announcing_a_smaller_mtu_is_told_of_and_bounds_what_is_sent() 
         .as_type(protocol::arngll::FrameType::Beacon)
         .to_vec(&says.encode());
     station.switch.route_frame(VHF, &beacon);
-    let smaller = link::Port { largest_frame: 172, ..offering(&[]) };
+    let paclen = std::num::NonZeroU16::new(172).unwrap();
+    let smaller = link::Port { largest_frame: 172, paclen, ..offering(&[]) };
     assert_eq!(next::<Ax25, _>(&mut events).await, ListenEvent::PortChanged(smaller));
     let long = ax25::wire::Send {
         info: Bytes::from(vec![0; 173]),
