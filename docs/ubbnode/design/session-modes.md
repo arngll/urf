@@ -556,9 +556,10 @@ bytes pass through without interpretation.
 
 "Raw" applies at two levels:
 
-1. **Transport level**: telnet suppresses IAC processing and
-   negotiation.  SSH suppresses nothing, because it is already
-   binary-clean.
+1. **Transport level**: telnet asks its client to send binary, and
+   then passes on every octet as it came, line ends included.  It
+   still reads IAC commands.  SSH changes nothing, because it is
+   already binary-clean.
 2. **IO level**: echo, line editing and control character processing are
    suppressed.  `read_raw_bytes` returns bytes as received, and
    `read_line` and `read_line_or_key` are not used.
@@ -591,7 +592,7 @@ impl Tty {
     /// Switch between cooked and raw terminal discipline.
     /// Cooked: echo, line editing, control chars.
     /// Raw: bytes pass through unprocessed.
-    /// Also switches the transport level (e.g., telnet IAC).
+    /// Also switches the transport level (e.g., telnet binary).
     fn set_mode(&mut self, mode: Mode);
 
     /// Push unconsumed bytes back into the input stream.
@@ -615,7 +616,7 @@ bytes while a call is being placed, and gives back what it read with
   packetd client (`ubbnode/src/calls.rs`), and forwarding calls by
   `rfmsgsfwd` through `urf::packetd::Protocol`.
 - Forwarding and ABTP need the transport to switch to raw mode (telnet
-  stops IAC processing, and on SSH nothing changes).
+  asks its client for binary, and on SSH nothing changes).
 - `RelayAPPL` is always "BBS" in practice; configurable but never
   set to anything else.
 
