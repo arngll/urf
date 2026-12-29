@@ -169,7 +169,7 @@ An AX.25 endpoint's name may list PIDs.  A name that lists none receives
 UI frames under every PID that no other name on its address claims, and
 its circuits are text circuits, under PID 0xF0.  A name that lists some
 receives exactly those, in both UI frames and I frames.  A PID that
-packetd keeps for itself (0x01, 0x08, 0xCF) cannot be listed.
+packetd keeps for itself (0x01, 0x08, 0xCE, 0xCF) cannot be listed.
 
 A name is in use only if another client holds the same address on a
 common port and either the two names list a common PID or both list
