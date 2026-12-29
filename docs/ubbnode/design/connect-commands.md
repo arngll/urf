@@ -139,10 +139,13 @@ neighbors.  The owner decided the names for the rest on 29 December
 2026: "froutes fnodes, nroutes, nnodes, rroutes, rnodes, etc.  unadorned
 routes and nodes should give a combined listing."
 
-So each network has the same two listings, named by its letter, and the
-two words mean for every network what they mean for NET/ROM today:
-`nodes` are what can be reached, and `routes` are the neighbors that
-calls go through.
+So each network has two listings, named by its letter.  For NET/ROM and
+FlexNet the two words mean what they mean for NET/ROM today: `nodes` are
+what can be reached, and `routes` are the neighbors that calls go
+through.  ROSE keeps its own words, as the owner decided the same day:
+"stick with what rose says.  The prefix is a route."  ROSE's routes are
+its table of address prefixes, and its nodes are the neighbors those
+routes name.
 
 | Command | What it prints |
 |---|---|
@@ -150,10 +153,10 @@ calls go through.
 | `NROUTES` | NET/ROM's neighbors, as `ROUTES` prints today |
 | `FNODES` | FlexNet's destinations: each one's lowest address and highest SSID, its cost and its neighbor; `FNODES address` the route to one, with its port and whether it is held down |
 | `FROUTES` | FlexNet's neighbors: each one's address and port, and whether its link is up |
-| `RNODES` | The ROSE addresses that can be reached: each prefix, how many of its digits must match, the neighbor and the port |
-| `RROUTES` | ROSE's neighbors: each one's address and port, whether its link is restarted or out of order, and how many calls it carries |
-| `NODES` | Every network's nodes, one section for each network the station does |
-| `ROUTES` | Every network's neighbors, in the same way |
+| `RROUTES` | ROSE's routes: each prefix, how many of its digits must match, the neighbor and the port |
+| `RNODES` | ROSE's neighbor nodes: each one's address and port, whether its link is restarted or out of order, and how many calls it carries |
+| `NODES` | Every network's `nodes` listing, one section for each network the station does |
+| `ROUTES` | Every network's `routes` listing, in the same way |
 
 `NODES name` looks the name up in every network and prints what each
 has, so a user sees at once whether a station is NET/ROM's, FlexNet's or
@@ -162,8 +165,8 @@ both, and which connect command reaches it.
 Each may be shortened as far as it stays unlike the others: `FN`, `FR`,
 `NN`, `NR`, `RN`, `RR`, and `N` and `R` for the combined two, as today.
 
-`FNODES` and `RNODES` print what packetd's `RouteStat` already gives a
-client, and `FROUTES` and `RROUTES` the neighbors from `NeighborStat`.
+`FNODES` and `RROUTES` print what packetd's `RouteStat` already gives a
+client, and `FROUTES` and `RNODES` the neighbors from `NeighborStat`.
 The six are in their protocols' definitions files, so a station has only
 those of the networks it does, and `NODES` and `ROUTES` print a section
 for each that is there.  On a station that does only NET/ROM they print
@@ -177,6 +180,9 @@ FlexNet nodes:
 DB0FHN 0-15     12 DB0FHN
 DB0RGB 0-9      47 DB0FHN
 ROSE nodes:
+f6bvp F6BVP-11  2 calls
+KZ2X > RROUTES
+ROSE routes:
 2080    4 f6bvp F6BVP-11
 3020    4 vhf   VE7APU-9
 KZ2X > FNODES DB0RGB-3
@@ -212,11 +218,7 @@ does those networks, each under a heading that names the network.
 4. Whether `AC` should declare its arguments as the other three do,
    with the port and the digipeaters as qualifiers
    (`AC W1AW /port=2 /via=RELAY`), in place of the familiar order.
-5. For ROSE the two words could go the other way.  ROSE's own name for
-   its table of prefixes is routes, and the proposal prints it under
-   `RNODES`, so that `nodes` means what can be reached in every network
-   and the combined listings hold together.
-6. What `FROUTES` says of a neighbor.  `NeighborStat` reports a neighbor's
+5. What `FROUTES` says of a neighbor.  `NeighborStat` reports a neighbor's
    address and port and the state of its link; whether it also reports
    the time FlexNet measured for the link, which is the cost the
    neighbor adds, I have not checked.
