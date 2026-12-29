@@ -761,6 +761,83 @@ services {
     }
 
     #[test]
+    fn an_address_limited_to_some_ports_is_listed_with_them() {
+        let got = lines(
+            r#"
+station { id "N7LEM"; sockets "/run/urf" }
+services {
+    node {
+        address ax25 "N7LEM-9" ports="uhf0,udp0"
+        address ax25 "N7LEM" ports="vhf0"
+        address ax25 "N7LEM-8"
+    }
+    bbs {
+        address ax25 "N7LEM-1" ports="vhf0"
+        address netrom "LEMBBS" quality=200
+        abtp { address ax25 "N7LEM-3" ports="uhf0" }
+    }
+    gateway "FAR" {
+        call netrom "W1AW-7"
+        address ax25 "N7LEM-5" ports="vhf0,uhf0"
+        address ax25 "N7LEM-6"
+    }
+}
+ttylink {
+    address ax25 "N7LEM-4" ports="vhf0"
+    operator {
+        address tcp "127.0.0.1" 9030
+        callsign "N7LEM"
+        slots 2
+    }
+}
+"#,
+        );
+        assert_eq!(
+            got,
+            [
+                "station: N7LEM",
+                "tnc: not attached",
+                "node: answers at N7LEM (on port vhf0), N7LEM-8, N7LEM-9 (on port uhf0, udp0)",
+                "bbs: answers at N7LEM-1 (on port vhf0), LEMBBS (quality 200)",
+                "abtp: answers at N7LEM-3 (on port uhf0)",
+                "gateway FAR: calls W1AW-7 over NET/ROM, \
+                 answers at N7LEM-5 (on port vhf0, uhf0), N7LEM-6",
+                "ttylink: answers at N7LEM-4 (on port vhf0); \
+                 N7LEM takes 2 calls over SSH on 127.0.0.1:9030",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_services_tcp_address_with_tls_is_listed_as_a_listeners_is() {
+        let got = lines(
+            r#"
+station { id "N7LEM"; sockets "/run/urf" }
+tls { auto_cert #true }
+services {
+    node { address tcp "127.0.0.1" 8009 { tls {} } }
+    telnet { address tcp "127.0.0.1" 992 { tls {} } }
+    chat {
+        address tcp "127.0.0.1" 8011
+        address tcp "127.0.0.1" 8012 { tls {} }
+    }
+}
+"#,
+        );
+        assert_eq!(
+            got,
+            [
+                "station: N7LEM",
+                "tnc: not attached",
+                "tls: self-signed certificate",
+                "node: answers at N7LEM, 127.0.0.1:8009 (tls)",
+                "telnet: 127.0.0.1:992 (tls)",
+                "chat: answers at 127.0.0.1:8011, 127.0.0.1:8012 (tls)",
+            ]
+        );
+    }
+
+    #[test]
     fn the_summary_lists_each_beacon_with_its_digipeaters() {
         let got = lines(
             r#"
