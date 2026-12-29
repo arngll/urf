@@ -48,7 +48,7 @@ use bytes::Bytes;
 use messagesd_client::forward::Gone;
 use messagesd_client::forward::session::Link;
 use urf::circuit::Received;
-use urf_term::Tty;
+use urf_term::{INTERRUPT, Tty};
 use userd_client::sessions::Lines;
 
 /// Adapts a session's [`Tty`] to a [`Link`].
@@ -353,8 +353,6 @@ pub struct MailHandles {
     pub forward: messagesd_client::forward::Handle,
     pub auth: userd_client::auth::AuthService,
 }
-
-const INTERRUPT: u8 = 0x03;
 
 async fn wait_for_interrupt(tty: &mut Tty, typed: &mut Vec<u8>) {
     let mut buf = [0u8; 64];

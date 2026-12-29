@@ -28,7 +28,7 @@ use tokio::sync::{mpsc, oneshot};
 use unicode_width::UnicodeWidthChar;
 
 const NUL: u8 = 0x00;
-const INTERRUPT: u8 = 0x03;
+pub const INTERRUPT: u8 = 0x03;
 const END_OF_FILE: u8 = 0x04;
 const BACKSPACE: u8 = 0x08;
 const KILL_LINE: u8 = 0x15;
