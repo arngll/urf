@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use protocol::flexnet::peer::{Caller, Effects, LinkRequest, News, Peer, Tick};
 use protocol::flexnet::routes::{self, Table};
-use protocol::flexnet::through::Passing;
+use protocol::flexnet::through::{MAX_UI_INFO, Passing};
 use protocol::flexnet::wire::{Entry, Message, Ticks};
 use protocol::netrom::routing::Via;
 use tokio::sync::oneshot;
@@ -22,7 +22,7 @@ use crate::neighbor::{Links, NeighborLink, Polled};
 use crate::port;
 use crate::served::{self, Picked};
 use crate::session;
-use crate::switch::{self, Calling, CameUp, FromLink, LinkKey, Owner, Tapped};
+use crate::switch::{self, Calling, CameUp, FromLink, LinkKey, Owner, PassingUi, Tapped};
 
 mod through;
 
@@ -366,6 +366,7 @@ impl Flexnet {
                 }
             }
             FromLink::Call(call) => self.on_call(*call),
+            FromLink::Ui(ui) => self.on_ui(*ui),
             FromLink::Nodes { .. } => {}
         }
     }
@@ -393,6 +394,19 @@ impl Flexnet {
             (FarEnd(called), link),
             unanswered,
         ));
+    }
+
+    fn on_ui(&self, PassingUi { passing, frame }: PassingUi) {
+        let (source, destination) = (*frame.path().src_id(), *frame.path().dst_id());
+        if frame.info().len() > MAX_UI_INFO {
+            debug!(%source, %destination, "FlexNet: dropped a UI frame that is too long to pass on");
+            return;
+        }
+        let Some((port, route)) = self.onward(&passing) else {
+            debug!(%source, %destination, "FlexNet: no way onward for a UI frame");
+            return;
+        };
+        self.switch.send_through(port, &route, frame.into());
     }
 
     fn onward(&self, passing: &Passing) -> Option<(port::Num, switch::Route)> {

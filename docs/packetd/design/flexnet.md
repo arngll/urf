@@ -13,11 +13,11 @@ nodes send each other, which the papers leave out.  The third is a
 design for packetd to take part in such a network as a node, beside
 NET/ROM, ROSE and ARNGLL.  **Of the design, the messages, a neighbor's
 link, the table of destinations, the thread that runs them, its
-configuration, the listing of its table, the routing of its own calls and
-connections through the node are built.**  A node that is configured learns
-the network, other nodes learn the way to it, and calls placed by it and
-through it follow the table.  It does not pass UI frames on yet, and it
-announces no destination.
+configuration, the listing of its table, the routing of its own calls, and
+connections and UI frames through the node are built.**  A node that is
+configured learns the network, other nodes learn the way to it, and calls
+placed by it and through it follow the table.  It announces no destination
+yet.
 
 ## Sources
 
@@ -505,7 +505,7 @@ together, as a user's call to a ROSE address is.  The switch decides whose
 a frame is and holds the caller's SABM unanswered, and the thread, which
 has the table, chooses the way onward, places the link and joins the two.
 "Connections taken here" below describes it.  A UI frame through the node
-is to be rewritten in the same way and sent on.
+is rewritten in the same way and sent on.
 
 ## Addresses
 
@@ -655,6 +655,16 @@ because its tries ran out, its port failed or a frame was rejected, the
 other side is sent the line `Link failure with DB0FHN` under PID 0xF0, with
 the address of the station at the far end of the failed link.  A link that
 starts over with a new SABM is not told to the other side.
+
+A UI frame through the node goes to the thread in the same way and takes the
+same way onward, with the same path, but nothing is kept of it and nobody is
+answered.  Its poll bit, its PID and its information are unchanged.  One
+with more than 300 octets of information is dropped.  The limit is one on
+frames that the node sends on, so it does not apply to a connection, whose
+two links each divide data into frames of their own.  A UI frame whose next
+station is in no table and was never heard is dropped too.  That includes a
+beacon sent through the node to an address such as `BEACON`, which a plain
+digipeater would repeat.
 
 ## Configuration
 

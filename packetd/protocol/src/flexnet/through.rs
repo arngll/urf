@@ -4,6 +4,8 @@ use urf::ax25::codec::{MAX_DIGIPEATERS, Path};
 use urf::flexnet::Addresses;
 use urf::station;
 
+pub const MAX_UI_INFO: usize = 300;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Passing {
     source: station::Id,

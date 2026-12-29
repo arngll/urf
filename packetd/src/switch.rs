@@ -39,7 +39,7 @@ use urf_protocol::ax25::UnnumberedKind;
 
 use crate::beacon::Ends;
 use crate::heard::Arrival;
-use crate::listener::{Listeners, NotTaken, Through};
+use crate::listener::{self, Called, Listeners, NotTaken, Through};
 use crate::pids::{Carries, Unlisted};
 use crate::port;
 use crate::served::{Abandoning, thread_for};
@@ -149,6 +149,13 @@ pub(crate) enum FromLink {
     AnotherPid(LinkKey),
     Nodes { via: Via<port::Num>, info: Bytes },
     Call(Box<Calling>),
+    Ui(Box<PassingUi>),
+}
+
+#[derive(Debug)]
+pub(crate) struct PassingUi {
+    pub(crate) passing: Passing,
+    pub(crate) frame: urf::ax25::codec::Ui,
 }
 
 pub(crate) struct Calling {
@@ -484,6 +491,10 @@ impl Route {
         if frame.digipeaters().is_empty() {
             frame.along(&self.hops);
         }
+    }
+
+    fn replaces_path_of(&self, frame: &mut urf::ax25::codec::Frame) {
+        frame.along(&self.hops);
     }
 }
 
@@ -1540,8 +1551,12 @@ impl Handle {
     fn passing(&self, hearing: port::Num, frame: &urf::ax25::codec::Addressed) -> Option<Passing> {
         let node = self.mac(hearing)?.flexnet_node()?;
         let passing = Passing::new(frame.path(), node)?;
-        let ends_here =
-            !passing.has_hops_ahead() && self.serves(hearing, *frame.dst_id(), *frame.src_id());
+        let (remote, local) = (*frame.src_id(), *frame.dst_id());
+        let called = Called::Station(local);
+        let is_ui_for_an_endpoint = matches!(frame.unnumbered(), Some(UnnumberedKind::Ui))
+            && self.shared.listeners.answers_at(listener::Kind::Ax25, called);
+        let ends_here = !passing.has_hops_ahead()
+            && (is_ui_for_an_endpoint || self.serves(hearing, local, remote));
         (!ends_here).then_some(passing)
     }
 
@@ -1585,7 +1600,8 @@ impl Handle {
     }
 
     fn pass_to_flexnet(&self, heard: Heard, passing: Passing) {
-        if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Ui)) {
+        if let Some(frame) = heard.frame.ui() {
+            self.tell_flexnet(FromLink::Ui(Box::new(PassingUi { passing, frame })));
             return;
         }
         if is_xid_command(&heard.frame) {
@@ -1602,10 +1618,13 @@ impl Handle {
             return;
         };
         let calling = Calling { key, modulus, passing, held, abandoned };
+        self.tell_flexnet(FromLink::Call(Box::new(calling)));
+    }
+
+    fn tell_flexnet(&self, passing: FromLink) {
         let tap = self.shared.taps.get(Owner::Flexnet);
-        if tap.is_none_or(|tap| tap.try_send(FromLink::Call(Box::new(calling))).is_err()) {
-            warn!(port = %key.port, remote = %key.remote, local = %key.local,
-                "FlexNet is not taking calls through the node; refusing");
+        if tap.is_none_or(|tap| tap.try_send(passing).is_err()) {
+            warn!("FlexNet is not taking frames that pass through the node; dropping one");
         }
     }
 
@@ -2495,6 +2514,17 @@ impl Handle {
         let serve = serving(Carries::Digipeated, None);
         let if_linked = IfLinked::Refuse(CallRefused::AlreadyLinked);
         self.place_on(key, route, None, asked_once, serve, if_linked)
+    }
+
+    pub(crate) fn send_through(
+        &self,
+        port: port::Num,
+        route: &Route,
+        mut frame: urf::ax25::codec::Frame,
+    ) {
+        route.replaces_path_of(&mut frame);
+        let next = route.next().unwrap_or(*frame.dst_id());
+        self.transmit_on_port(port, frame.encode(), self.mode_to(port, next, None));
     }
 
     pub(crate) fn dial_under(

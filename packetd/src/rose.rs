@@ -733,7 +733,12 @@ impl served::Thread for Rose {
             Picked::Session(key, Ok(request)) => self.on_request(key, request),
             Picked::Session(key, Err(session::Gone)) => self.session_gone(key),
             Picked::Aborted(key, clear) => self.aborted(key, clear),
-            Picked::Tap(FromLink::Nodes { .. } | FromLink::AnotherPid(_) | FromLink::Call(_))
+            Picked::Tap(
+                FromLink::Nodes { .. }
+                | FromLink::AnotherPid(_)
+                | FromLink::Call(_)
+                | FromLink::Ui(_),
+            )
             | Picked::Nothing => {}
         }
         self.fire_timers();

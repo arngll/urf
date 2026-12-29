@@ -5058,6 +5058,8 @@ stack tells it of when they change, from its table, and from the port the
 next station was last heard on.  It places the onward link with
 `Handle::dial_through` and keeps the pair as a `splice::Splice` until both
 links have ended, as the ROSE thread keeps a user's link and its call.
+A UI frame through the node comes to it as `FromLink::Ui` and leaves by
+`Handle::send_through`, which keeps nothing.
 `docs/packetd/formal/flexnet_through.tla` models the pair.
 
 The clock counts ticks of 100 ms from when the thread was built.  On each
