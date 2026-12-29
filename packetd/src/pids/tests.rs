@@ -7,11 +7,11 @@ use crate::listener::{Address, Kind, Listing, Ports, Takes};
 
 const VHF: port::Num = port::num(1);
 
-fn station_with_0xcc_listed() -> Carries {
+fn station_with_0xcc_listed(taps: Taps) -> Carries {
     let listeners = Listeners::new();
     let takes = Takes::Only(Listing { octets: [0xCC].into(), peers: vec![] });
     listeners.bind(Kind::Ax25, Address::Station(id("NJ7P")), Ports::Every, takes);
-    Carries::Station(Unlisted { listeners, address: id("NJ7P"), port: VHF })
+    Carries::Station(Unlisted { listeners, taps, address: id("NJ7P"), port: VHF })
 }
 
 fn checked(carries: &Carries, pids: [u8; 6]) -> [Result<(), NotCarried>; 6] {
@@ -29,7 +29,7 @@ fn a_circuit_that_carries_one_pid_carries_no_other() {
 
 #[test]
 fn a_stations_circuit_carries_every_pid_but_those_listed_and_the_providers() {
-    let carries = station_with_0xcc_listed();
+    let carries = station_with_0xcc_listed(Taps::default());
     assert!(carries.every_pid());
     let expected = [
         Ok(()),
@@ -40,6 +40,15 @@ fn a_stations_circuit_carries_every_pid_but_those_listed_and_the_providers() {
         Err(NotCarried::Providers),
     ];
     assert_eq!(checked(&carries, PIDS), expected);
+}
+
+#[test]
+fn flexnets_pid_is_the_providers_on_a_station_that_does_flexnet_and_no_other() {
+    let (flexnet, _tapped) = crossbeam_channel::bounded(1);
+    let doing = Taps { flexnet: Some(flexnet), ..Taps::default() };
+    let check = |taps| station_with_0xcc_listed(taps).check(Pid::FlexNet);
+    assert_eq!(check(Taps::default()), Ok(()));
+    assert_eq!(check(doing), Err(NotCarried::Providers));
 }
 
 #[test]

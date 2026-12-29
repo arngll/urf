@@ -353,7 +353,7 @@ mod tests {
     fn the_pids_the_implementation_owns_name_their_owner() {
         assert_eq!(Pid::X25Plp.owner(), Some("ROSE"));
         assert_eq!(Pid::SegmentationFragment.owner(), Some("segmentation"));
-        assert_eq!(Pid::FlexNet.owner(), Some("FlexNet"));
+        assert_eq!(Pid::FlexNet.owner(), None);
         assert_eq!(Pid::NetRom.owner(), Some("NET/ROM"));
         assert_eq!(Pid::NoLayer3.owner(), None);
         assert_eq!(Pid::ArpaInternet.owner(), None);

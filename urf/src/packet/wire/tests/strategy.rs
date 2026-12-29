@@ -1446,7 +1446,7 @@ pub(super) fn any_info() -> impl Strategy<Value = Info> {
         offered(),
         any::<(bool, u32, u32)>(),
         (length(), length()),
-        any::<(bool, bool)>(),
+        any::<(bool, bool, bool)>(),
     )
         .prop_map(|(instance, software, ax25, netrom, rose, figures, times, steps)| Info {
             instance: Instance(instance),
@@ -1460,6 +1460,7 @@ pub(super) fn any_info() -> impl Strategy<Value = Info> {
             keepalive: times.0,
             serves_clients: steps.0,
             ports_started: steps.1,
+            flexnet: steps.2,
             disconnect_within: times.1,
         })
 }

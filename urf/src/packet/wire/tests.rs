@@ -1469,15 +1469,14 @@ fn descriptors_are_not_shown() {
 
 #[test]
 fn the_providers_pids_are_not_a_clients() {
-    for (pid, owner) in
-        [(0x01, "ROSE"), (0x08, "segmentation"), (0xCE, "FlexNet"), (0xCF, "NET/ROM")]
-    {
+    for (pid, owner) in [(0x01, "ROSE"), (0x08, "segmentation"), (0xCF, "NET/ROM")] {
         assert_eq!(
             ClientPid::try_from(pid),
             Err(Malformed::new("pid", format!("{pid:#04X} is the provider's ({owner})")))
         );
     }
     assert_eq!(ClientPid::try_from(0xF0), Ok(ClientPid::TEXT));
+    assert_eq!(ClientPid::try_from(0xCE).map(u8::from), Ok(0xCE));
 }
 
 fn wire_name(pids: Vec<u32>, peers: Vec<v1::ax25::Address>) -> v1::ax25::Name {
@@ -1504,9 +1503,7 @@ fn a_name_lists_pids_and_never_the_providers() {
     let pids: Vec<u8> = lists(name).unwrap().pids.iter().map(u8::from).collect();
     assert_eq!(pids, [0xCC, 0xCD]);
     assert_eq!(lists(ax25::wire::Name::try_from(wire_name(vec![], vec![])).unwrap()), None);
-    for (pid, owner) in
-        [(0x01, "ROSE"), (0x08, "segmentation"), (0xCE, "FlexNet"), (0xCF, "NET/ROM")]
-    {
+    for (pid, owner) in [(0x01, "ROSE"), (0x08, "segmentation"), (0xCF, "NET/ROM")] {
         assert_eq!(
             refused::<ax25::wire::Name, _>(wire_name(vec![pid], vec![])),
             named("pids[0]", &format!("{pid:#04X} is the provider's ({owner})"))

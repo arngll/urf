@@ -4961,6 +4961,19 @@ fn a_stations_every_pid_session_is_given_every_pid_nobody_lists_in_link_order() 
 }
 
 #[test]
+fn a_frame_under_flexnets_pid_is_a_listed_circuits_on_a_station_that_does_no_flexnet() {
+    let (mut lt, frame_tx, _port_rx, mut session) = connected_with_every_pid(test_link_params());
+    let calls = listing_at_nj7p(&lt, &[0xCE]);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::FlexNet, b"0! "));
+    assert_eq!(session.try_recv(), Some(up()));
+    assert_eq!(session.try_recv(), None);
+    let (pid, mut circuit) = rung_under(&calls);
+    assert_eq!(u8::from(pid), 0xCE);
+    assert_eq!(circuit.try_recv(), Some(up()));
+    assert_eq!(circuit.try_recv(), Some(under(0xCE, b"0! ")));
+}
+
+#[test]
 fn an_every_pid_session_that_reads_nothing_holds_the_far_end_off_whatever_the_pid() {
     let (mut lt, frame_tx, port_rx, mut session) = connected_with_every_pid(test_link_params());
     assert_eq!(session.try_recv(), Some(up()));

@@ -69,7 +69,9 @@ fn every_pid_up() -> Up<Ax25> {
     let listeners = Listeners::new();
     let takes = Takes::Only(Listing { octets: [0xCC].into(), peers: vec![] });
     listeners.bind(Kind::Ax25, listener::Address::Station(id("KZ2X-7")), Ports::Every, takes);
-    let unlisted = Unlisted { listeners, address: id("KZ2X-7"), port: crate::port::num(1) };
+    let taps = crate::switch::Taps::default();
+    let (address, port) = (id("KZ2X-7"), crate::port::num(1));
+    let unlisted = Unlisted { listeners, taps, address, port };
     up_carrying(&over_ax25(0xF0), Carries::Station(unlisted))
 }
 

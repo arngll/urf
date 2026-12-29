@@ -109,7 +109,14 @@ fn station_over(
     rose: bool,
     as_configured: impl FnOnce(port::Mac) -> port::Mac,
 ) -> Station {
-    let station = waiting_station_over(netrom, rose, as_configured, true);
+    let station = waiting_station_over(netrom, rose, false, as_configured, true);
+    station.stack.start_ports();
+    station
+}
+
+fn station_with_flexnet_and(netrom: bool, rose: bool) -> Station {
+    let netrom = netrom.then_some(Duration::from_secs(300));
+    let station = waiting_station_over(netrom, rose, true, |vhf| vhf, true);
     station.stack.start_ports();
     station
 }
@@ -117,6 +124,7 @@ fn station_over(
 fn waiting_station_over(
     netrom: Option<Duration>,
     rose: bool,
+    flexnet: bool,
     as_configured: impl FnOnce(port::Mac) -> port::Mac,
     has_sessions: bool,
 ) -> Station {
@@ -137,7 +145,7 @@ fn waiting_station_over(
     let taps = switch::Taps {
         netrom: netrom.map(|_| netrom_tx),
         rose: rose.then_some(rose_tx),
-        flexnet: Some(flexnet_tx),
+        flexnet: flexnet.then_some(flexnet_tx),
     };
     let (switch, management) = switch::Handle::waiting(Arc::new(ports), id("NJ7P"));
     let (relaying_tx, relaying) = mpsc::channel(1);
@@ -153,7 +161,7 @@ fn waiting_station_over(
         switch.clone(),
         netrom,
         rose.then(|| stack::tests::rose(rose_tap)),
-        flexnet_tap,
+        flexnet.then_some(flexnet_tap),
     ));
     let (answer_timer, answers) = mpsc::unbounded_channel();
     let (ack_timer, acks) = mpsc::unbounded_channel();
@@ -536,6 +544,27 @@ async fn a_call_or_an_answer_under_a_pid_another_client_lists_is_refused() {
     let ring: Ring<Ax25> = rung(&mut events).await;
     let refused = station.answer_ax25_with(&one, &ring.ringing, vec![ip]).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::InUse);
+}
+
+#[tokio::test]
+async fn flexnets_pid_is_a_clients_unless_the_station_does_flexnet() {
+    let station = station();
+    let client = station.registered().await;
+    station.bind_ax25(&client, listing("KZ2X-7", &[0xCE])).await.unwrap();
+
+    let station = station_with_flexnet_and(false, false);
+    let client = station.registered().await;
+    let malformed = |refused: Status| (reason(&refused), refused.message().to_owned());
+    let expected = (ErrorReason::Malformed, "pid: 0xCE is the provider's (FlexNet)".to_owned());
+    let bound = station.bind_ax25(&client, listing("KZ2X-7", &[0xCC, 0xCE])).await;
+    assert_eq!(malformed(bound.unwrap_err()), expected);
+    let pid = ax25::wire::ClientPid::try_from(0xCE).unwrap();
+    let options = Settings::new(vec![ax25::wire::Setting::Pid(pid)]).unwrap();
+    let dial = ax25::wire::Dial { options, ..to_w1aw() };
+    let dialed = station.dial_ax25(&client, "KZ2X-7", dial).await;
+    assert_eq!(malformed(dialed.err().unwrap()), expected);
+    let ui = ax25::wire::Send { pid, ..packets::packet("KZ2X-7", "W1AW", b"0! ") };
+    assert_eq!(malformed(station.sends_ui(&client, ui).await.unwrap_err()), expected);
 }
 
 #[tokio::test]
@@ -1787,7 +1816,7 @@ impl Station {
 
 #[tokio::test]
 async fn the_identity_is_replaced_whole_and_read_back_as_it_was_stated() {
-    let station = station_with(true, true);
+    let station = station_with_flexnet_and(true, true);
     let client = station.registered().await;
     let identity = || station_wire::Identity { flexnet: Some(flexnet_node()), ..identity() };
     assert_eq!(station.configure(&client, identity(), None).await.unwrap(), 1);
@@ -1832,6 +1861,9 @@ async fn an_identity_the_station_cannot_take_changes_nothing() {
     let client = station.registered().await;
     let refused = station.configure(&client, identity(), None).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::ProtocolNotOffered);
+    let refused = station.configure(&client, flexnet_alone(), None).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::ProtocolNotOffered);
+    assert_eq!(refused.message(), "this node does no FlexNet");
 
     let with_ports = |names: &[&str]| station_wire::Identity {
         ports: names

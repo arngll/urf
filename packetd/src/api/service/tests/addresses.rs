@@ -266,7 +266,7 @@ async fn an_address_the_identity_lists_may_be_bound_and_is_still_listed_after() 
 
 #[tokio::test]
 async fn no_ax25_endpoint_is_bound_at_the_flexnet_nodes_lowest_address() {
-    let station = station_with(false, false);
+    let station = station_with_flexnet_and(false, false);
     let client = station.registered().await;
     let before = station.bind_ax25(&client, ax25("NJ7P-3")).await.unwrap();
     let mut before = station.listen(&client, &before.endpoint).await.unwrap();

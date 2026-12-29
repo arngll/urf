@@ -242,7 +242,7 @@ impl Station {
 
 #[tokio::test]
 async fn the_flexnet_destinations_are_listed_with_their_range_cost_and_neighbor() {
-    let station = station_with(false, false);
+    let station = station_with_flexnet_and(false, false);
     let client = station.registered().await;
     assert_eq!(station.routes(&client).await.flexnet, []);
     let db0fhn = flexnet::wire::Neighbor { port: vhf_name(), passive: true };

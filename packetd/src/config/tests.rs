@@ -618,6 +618,20 @@ fn a_rose_block_with_max_calls_is_refused() {
 }
 
 #[test]
+fn a_flexnet_block_switches_flexnet_on_and_holds_no_key() {
+    let with = |block: &str| format!("{MINIMAL_CONFIG}{block}");
+    assert!(!Config::parse(MINIMAL_CONFIG).unwrap().flexnet);
+    let on = Config::parse(&with("flexnet {}\n")).unwrap();
+    assert!(on.flexnet);
+    assert_eq!(on.summary().last().unwrap(), "flexnet");
+    assert_eq!(
+        refusal(&with("flexnet {\n    ssid_range 0 3\n}\n")),
+        "configuration does not match the schema:\n  \
+         line 22: unknown key \"ssid_range\" in flexnet"
+    );
+}
+
+#[test]
 fn the_rose_block_sets_the_paclen_of_a_call_whose_client_sets_none() {
     let rose = |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n{lines}}}\n");
     let paclen = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().params.paclen;

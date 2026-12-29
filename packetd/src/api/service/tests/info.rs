@@ -20,7 +20,7 @@ async fn info_gives_what_each_protocol_offers_and_the_figures_of_a_stream() {
     use ax25::wire::OptionName as A;
     use netrom::wire::OptionName as N;
     use rose::wire::OptionName as R;
-    let station = station_with(true, true);
+    let station = station_with_flexnet_and(true, true);
     let request = Request::new(v1::RegisterRequest {});
     let mut registration = station.service.register(request).await.unwrap().into_inner();
     let registered = Registered::try_from(registration.next().await.unwrap().unwrap()).unwrap();
@@ -40,6 +40,7 @@ async fn info_gives_what_each_protocol_offers_and_the_figures_of_a_stream() {
             live_options: vec![R::T2, R::T3, R::Idle, R::Paclen, R::HoldBack],
         }),
         arngll: true,
+        flexnet: true,
         max_queued: 8,
         stream_window: 16_384,
         keepalive: Duration::from_secs(20),
@@ -52,7 +53,7 @@ async fn info_gives_what_each_protocol_offers_and_the_figures_of_a_stream() {
     let plain = super::station();
     let client = plain.registered().await;
     let info = plain.info(&client).await;
-    assert_eq!((info.netrom, info.rose), (None, None));
+    assert_eq!((info.netrom, info.rose, info.flexnet), (None, None, false));
 
     let unnamed = station.service.info(Request::new(v1::InfoRequest {})).await.unwrap();
     assert_eq!(Info::try_from(unnamed.into_inner()).unwrap(), expected);
