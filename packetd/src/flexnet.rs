@@ -11,7 +11,8 @@ use protocol::flexnet::wire::{Entry, Message, Ticks};
 use protocol::netrom::routing::Via;
 use tokio::sync::oneshot;
 use tracing::{debug, info};
-use urf::station::{self, Callsign, SsidRange};
+use urf::flexnet::Addresses;
+use urf::station;
 
 use crate::identity::FlexnetNode;
 use crate::neighbor::{Links, NeighborLink, Polled};
@@ -41,8 +42,7 @@ pub(crate) enum Report {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Destination {
-    pub(crate) callsign: Callsign,
-    pub(crate) ssids: SsidRange,
+    pub(crate) addresses: Addresses,
     pub(crate) cost: NonZeroU32,
     pub(crate) via: Via<port::Num>,
     pub(crate) held_down: bool,
@@ -125,18 +125,19 @@ impl Flexnet {
     fn new(setup: Setup, commands: crossbeam_channel::Receiver<Command>, now: Instant) -> Self {
         let Setup { switch, node, tap } = setup;
         let began = Ticks(0);
-        let addresses = node.neighbors.iter().map(|neighbor| neighbor.at.id);
-        let table = Table::new(node.callsign, node.ssids, addresses, began);
+        let Addresses { callsign, ssids } = node.addresses;
+        let neighbors = node.neighbors.iter().map(|neighbor| neighbor.at.id);
+        let table = Table::new(callsign, ssids, neighbors, began);
         let peers = node.neighbors.iter().map(|neighbor| {
             let remote = neighbor.at.id;
-            (neighbor.at, Peer::new(node.callsign, node.ssids, remote, neighbor.role, began))
+            (neighbor.at, Peer::new(callsign, ssids, remote, neighbor.role, began))
         });
         Self {
             switch,
-            node: node.address(),
+            node: node.addresses.lowest(),
             table,
             peers: peers.collect(),
-            links: Links::new(Owner::Flexnet, node.address()),
+            links: Links::new(Owner::Flexnet, node.addresses.lowest()),
             tap,
             commands,
             quiescing: served::Quiescing::default(),
@@ -359,8 +360,7 @@ impl Flexnet {
     fn destinations(&self) -> Vec<Destination> {
         let named = |routes::Destination { lowest, route, held_down }| {
             Some(Destination {
-                callsign: lowest.callsign(),
-                ssids: route.ssids,
+                addresses: Addresses { callsign: lowest.callsign(), ssids: route.ssids },
                 cost: route.cost,
                 via: self.reached_at(route.via)?,
                 held_down,

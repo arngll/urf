@@ -5,8 +5,8 @@ use std::sync::Arc;
 use protocol::flexnet::Permits;
 use protocol::flexnet::peer::Role;
 use urf::ax25::codec::{Frame, Unnumbered};
-use urf::station::Ssid;
 use urf::station::testing::{id, who};
+use urf::station::{Callsign, Ssid, SsidRange};
 use urf_protocol::ax25::{Pid, Poll};
 
 use super::*;
@@ -45,8 +45,7 @@ fn destination(
     via: Via<port::Num>,
 ) -> Destination {
     Destination {
-        callsign: who(callsign),
-        ssids: ssids(lowest, highest),
+        addresses: Addresses { callsign: who(callsign), ssids: ssids(lowest, highest) },
         cost: NonZeroU32::new(cost).expect("a cost is at least 1"),
         via,
         held_down: false,
@@ -109,8 +108,7 @@ impl Node {
         let switch = switch.with_taps(taps);
         switch.neighbors_are(Owner::Flexnet, neighbors.iter().map(|(at, _)| *at).collect());
         let node = FlexnetNode {
-            callsign: who("KZ2X"),
-            ssids: ssids(Ssid::S3, Ssid::S9),
+            addresses: Addresses { callsign: who("KZ2X"), ssids: ssids(Ssid::S3, Ssid::S9) },
             neighbors: neighbors.iter().map(|&(at, role)| FlexnetNeighbor { at, role }).collect(),
         };
         let start = Instant::now();

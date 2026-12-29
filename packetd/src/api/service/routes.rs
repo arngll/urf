@@ -83,9 +83,9 @@ impl Service {
         &self,
         known: &flexnet::Destination,
     ) -> Option<urf_flexnet::wire::Destination> {
-        let flexnet::Destination { callsign, ssids, cost, via, held_down } = *known;
+        let flexnet::Destination { addresses, cost, via, held_down } = *known;
         Some(urf_flexnet::wire::Destination {
-            addresses: urf_flexnet::Addresses { callsign, ssids },
+            addresses,
             cost,
             neighbor: via.id,
             port: self.port_name(via.port)?,

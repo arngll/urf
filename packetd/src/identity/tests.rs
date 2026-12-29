@@ -154,8 +154,10 @@ fn every_port_answers_at_the_flexnet_nodes_lowest_address_beside_its_own() {
     let own = PortIdentity { address: Some(id("KZ2X-1")), digipeat: vec![] };
     let identity = Identity {
         flexnet: Some(FlexnetNode {
-            callsign: who("KZ2X"),
-            ssids: SsidRange::new(Ssid::S3, Ssid::S9).expect("the lowest first"),
+            addresses: flexnet::Addresses {
+                callsign: who("KZ2X"),
+                ssids: SsidRange::new(Ssid::S3, Ssid::S9).expect("the lowest first"),
+            },
             neighbors: vec![],
         }),
         ports: BTreeMap::from([(port::num(1), own)]),

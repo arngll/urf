@@ -4514,17 +4514,17 @@ An information frame can be no longer than the link to the neighbor
 carries, and its data 20 bytes less than that, for the network and
 transport headers.  What a link carries is a fact about the link, which
 both network layers need, so one rule has it (in
-the `Links` that the router, ROSE and FlexNet share): what the link reported when it
-came up, or before that the port's figures, segmented only for a neighbor with
-the `segment-unnegotiated` option.  It gives two answers.
-`Links::own_unit_carried` is for what this station originates and goes by the
-link's paclen, and `Links::unit_carried` is for what it passes on and goes by
-the link's N1.  Each layer takes off its own header.  A circuit of this
-station's is held to the first, so on a port with a paclen of 160 its frames
-have at most 140 octets of data.
-On a link that segments, both are far above NET/ROM's 256.  The `netrom`
-block's `paclen` then decides how much data a circuit's frame has, and the
-link cuts the frame into segments of the link's paclen.
+the `Links` that the router, ROSE and FlexNet share): what the link reported
+when it came up, or before that the port's figures, segmented only for a
+neighbor with the `segment-unnegotiated` option.  It gives two answers.
+`Links::own_unit_carried` is for what this station originates and goes by
+the link's paclen, and `Links::unit_carried` is for what it passes on and
+goes by the link's N1.  Each layer takes off its own header.  A circuit of
+this station's is held to the first, so on a port with a paclen of 160 its
+frames have at most 140 octets of data.  On a link that segments, both are
+far above NET/ROM's 256.  The `netrom` block's `paclen` then decides how
+much data a circuit's frame has, and the link cuts the frame into segments
+of the link's paclen.
 
 A circuit differs from a ROSE call in that it has no link of its own.  Its
 frames go by whatever route is best when each is sent, and the route can
@@ -7144,17 +7144,17 @@ quiesce is a disconnect request to it as to any other link, which forgets
 that it was to be asked for again and sends no second DISC.
 
 **Shutdown order** is what keeps the rest prompt: the router, the
-ROSE switch and FlexNet end, then the management thread clears the link table, so
-every link thread still running sees its frame channel close, sends DISC
-and exits, dropping its attachment; a writer blocked on that link's
-request channel (the session server's pump, on a blocking thread)
+ROSE switch and FlexNet end, then the management thread clears the link
+table, so every link thread still running sees its frame channel close,
+sends DISC and exits, dropping its attachment; a writer blocked on that
+link's request channel (the session server's pump, on a blocking thread)
 returns `Gone` at that moment.  The port threads end after the links,
-because it is they that give the modem what the links sent last, and
-each hands over what it still holds before it ends.  Only then does
-`main` stop the runtime, and it bounds that to a second, since nothing
-is left for the runtime to wait on.  The session server's spec
-`shutting_down_with_a_stalled_circuit_does_not_wait_for_the_link` holds
-this order to account.
+because it is they that give the modem what the links sent last, and each
+hands over what it still holds before it ends.  Only then does `main` stop
+the runtime, and it bounds that to a second, since nothing is left for the
+runtime to wait on.  The session server's spec
+`shutting_down_with_a_stalled_circuit_does_not_wait_for_the_link` holds this
+order to account.
 
 The link thread pushes to the session and never waits on it; see
 Session consumption above for the drain and the RR that clears
@@ -7767,8 +7767,8 @@ attaches and reads the end of it, aborts it, or goes.  The circuits of a
 client that has gone are not listed while they are taken down.  The ROSE
 thread is asked for the calls it switches (`rose::Handle::switched`).
 The router, the ROSE thread and the FlexNet thread are asked for the links
-they keep to neighbors, and give each with the sequence numbers and timers that its
-link thread last reported, as a circuit's figures do.
+they keep to neighbors, and give each with the sequence numbers and timers
+that its link thread last reported, as a circuit's figures do.
 
 **Calls arriving over AX.25.**  A SABM or SABME is dispatched by its
 destination, by the first of these rules that applies:
@@ -8449,8 +8449,8 @@ with DM (urf-knn.68.523).
 
 Three kinds of user share an AX.25 link: a text circuit, circuits under
 the PIDs that endpoints list, and the three network layers, NET/ROM, ROSE
-and FlexNet.  AX.25 2.2 has one user above a link, so how several share it is this
-node's own rule (urf-knn.68.511).  The link thread keeps them in one
+and FlexNet.  AX.25 2.2 has one user above a link, so how several share it
+is this node's own rule (urf-knn.68.511).  The link thread keeps them in one
 collection, a map from the place a user has on the link (`Writer`: text, a
 network layer, or a PID) to the user.  A place has one user at a time.
 

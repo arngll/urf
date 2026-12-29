@@ -268,11 +268,11 @@ nothing answers it over NET/ROM.
 | `netrom.id` | station ID | required in the block | The station ID NET/ROM circuits are addressed to, when it is not `station.id`. |
 | `netrom.route` | neighbor, `port=`, `quality=`, `inp3=`, `negative-limit=`, repeats | none | A static NET/ROM route: `route "VK2DOT" port="vhf" quality=200 inp3=#true`, the neighbor locked at that quality (1 to 255), measured by INP3 when `inp3` is `#true`.  `negative-limit="30s"`, only with `inp3=#true`, is how long the link may take to accept word that a node is lost or further away before packetd makes the link again: a time more than zero, 10 s if not given, or `"none"` for no limit. |
 
-If the configuration names any of `netrom`, `rose`, `flexnet`, `arngll` or `port`,
-stationd gives packetd the station's identity and static routes, at boot
-and again after packetd restarts.  It uses `Configure` and the
-`Neighbor*` and `Route*` operations of `Control` (packet-api.md, "The
-Station").  The NET/ROM node gets `netrom.id`, the alias in
+If the configuration names any of `netrom`, `rose`, `flexnet`, `arngll`
+or `port`, stationd gives packetd the station's identity and static
+routes, at boot and again after packetd restarts.  It uses `Configure`
+and the `Neighbor*` and `Route*` operations of `Control` (packet-api.md,
+"The Station").  The NET/ROM node gets `netrom.id`, the alias in
 `services.node` and, as the station's further addresses, the address of
 each service that has an `address netrom` line, that of each `netrom`
 interface of [`lsockemud`](#lsockemud-stationd) and those of

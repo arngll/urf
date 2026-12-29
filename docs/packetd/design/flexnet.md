@@ -643,6 +643,9 @@ placed from here" says.  Ports get no SSIDs at first: a spliced
 connection knows the port of each of its links, and a UI frame back to a
 user goes to the port the user was heard on.  Elixir and Erlang are
 installed in the Linux test guest, and FluxNet runs there for the tests.
+packetd does FlexNet if its own file has a `flexnet` block.  A neighbor
+that calls during the 1800 ticks after its link failed is answered, as
+"Failing" says, though FluxNet refuses that call.
 
 The owner approved the design as a whole the same day, and asked that
 its behavior be bounded by models, as that of NET/ROM and ROSE is.

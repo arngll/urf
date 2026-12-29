@@ -16,6 +16,7 @@ use urf::station::wire::{NeighborOptions, Step};
 use urf_protocol::ax25::{ControlField, Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
 use protocol::flexnet::peer::Role;
+use urf::flexnet::Addresses;
 use urf::station::{Ssid, SsidRange};
 
 use super::*;
@@ -813,8 +814,10 @@ fn flexnet_station() -> (Station, crossbeam_channel::Sender<switch::FromLink>) {
 
 fn flexnet_node(lowest: Ssid, role: Role) -> Identity {
     let node = FlexnetNode {
-        callsign: who("NJ7P"),
-        ssids: SsidRange::new(lowest, Ssid::S9).expect("the lowest first"),
+        addresses: Addresses {
+            callsign: who("NJ7P"),
+            ssids: SsidRange::new(lowest, Ssid::S9).expect("the lowest first"),
+        },
         neighbors: vec![FlexnetNeighbor { at: vk2aaa(), role }],
     };
     Identity { flexnet: Some(node), ..answering_on_vhf(None) }

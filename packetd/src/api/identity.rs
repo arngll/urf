@@ -54,23 +54,22 @@ fn flexnet_node(
         let role = if neighbor.passive { Role::Passive } else { Role::Active };
         Ok(FlexnetNeighbor { at: Via { id, port }, role })
     });
-    let flexnet::Addresses { callsign, ssids } = node.addresses;
-    Ok(FlexnetNode { callsign, ssids, neighbors: neighbors.collect::<Result<_, Status>>()? })
+    Ok(FlexnetNode {
+        addresses: node.addresses,
+        neighbors: neighbors.collect::<Result<_, Status>>()?,
+    })
 }
 
 fn flexnet_in_force(
     node: FlexnetNode,
     port_name: impl Fn(port::Num) -> port::Name,
 ) -> flexnet::wire::Node {
-    let FlexnetNode { callsign, ssids, neighbors } = node;
+    let FlexnetNode { addresses, neighbors } = node;
     let neighbors = neighbors.into_iter().map(|FlexnetNeighbor { at, role }| {
         let port = port_name(at.port);
         (at.id, flexnet::wire::Neighbor { port, passive: role == Role::Passive })
     });
-    flexnet::wire::Node {
-        addresses: flexnet::Addresses { callsign, ssids },
-        neighbors: neighbors.collect(),
-    }
+    flexnet::wire::Node { addresses, neighbors: neighbors.collect() }
 }
 
 pub(crate) fn in_force(

@@ -13,9 +13,9 @@ use urf::packet::link::Mode;
 use urf::packet::wire::Bounded;
 use urf::rose::wire::FarEnds;
 use urf::rose::{Address, MaxCalls, Prefix};
+use urf::station;
 use urf::station::wire::NeighborOptions;
-use urf::station::{self, Callsign, SsidRange};
-use urf::{netrom, rose};
+use urf::{flexnet, netrom, rose};
 
 use crate::port;
 use crate::switch::Owner;
@@ -59,16 +59,11 @@ impl RoseNode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FlexnetNode {
-    pub(crate) callsign: Callsign,
-    pub(crate) ssids: SsidRange,
+    pub(crate) addresses: flexnet::Addresses,
     pub(crate) neighbors: Vec<FlexnetNeighbor>,
 }
 
 impl FlexnetNode {
-    pub(crate) fn address(&self) -> station::Id {
-        station::Id::new(self.callsign, self.ssids.lowest())
-    }
-
     fn names(&self, at: Via<port::Num>) -> bool {
         self.neighbors.iter().any(|neighbor| neighbor.at == at)
     }
@@ -115,7 +110,7 @@ impl Identity {
         let nodes = [
             (Owner::Netrom, self.netrom.as_ref().map(|node| node.id)),
             (Owner::Rose, self.rose.as_ref().map(|node| node.ax25)),
-            (Owner::Flexnet, self.flexnet.as_ref().map(FlexnetNode::address)),
+            (Owner::Flexnet, self.flexnet.as_ref().map(|node| node.addresses.lowest())),
         ];
         nodes.into_iter().filter_map(|(owner, address)| Some((owner, address?))).collect()
     }

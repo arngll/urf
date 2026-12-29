@@ -25,13 +25,13 @@ impl Station {
         let [neighbor] = node.neighbors[..] else {
             panic!("one neighbor");
         };
-        let own = id(&node.callsign);
+        let own = id(&node.addresses.callsign);
         let (wire_tx, wire) = crossbeam_channel::unbounded();
         let versions = BTreeMap::from([(neighbor.at.id, Version::V20)]);
         let mac = port::Mac::for_tests("vhf", own, wire_tx).with_peer_versions(versions);
         mac.answer(port::Answers {
             address: Some(own),
-            layer3: [(Owner::Flexnet, node.address())].into(),
+            layer3: [(Owner::Flexnet, node.addresses.lowest())].into(),
             ..port::Answers::default()
         });
         let ports = Arc::new(BTreeMap::from([(VHF, Arc::new(mac))]));
@@ -90,8 +90,7 @@ impl Air {
 fn two_nodes_learn_each_others_range_at_the_cost_their_probes_measure() {
     let start = Instant::now();
     let node = |callsign, ssids, at, role| FlexnetNode {
-        callsign: who(callsign),
-        ssids,
+        addresses: Addresses { callsign: who(callsign), ssids },
         neighbors: vec![FlexnetNeighbor { at, role }],
     };
     let (kz2x, n7lem) = (at("KZ2X-3", VHF), at("N7LEM", VHF));
