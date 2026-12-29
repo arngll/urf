@@ -86,7 +86,13 @@ fn queue(
     let (reply, result) = oneshot::channel();
     handle
         .tx_sender
-        .send(TxRequest { payload: request.payload, framing, modulation, reply })
+        .send(TxRequest {
+            payload: request.payload,
+            framing,
+            modulation,
+            skip_persistence: request.skip_persistence,
+            reply,
+        })
         .map_err(|_| "channel processing thread not running")?;
     Ok(result)
 }

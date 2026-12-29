@@ -135,6 +135,23 @@ If the radio does not key, or the card stops during the preamble, only the
 first frame is refused, because the others have not been taken from the
 queue.
 
+A client may ask that a frame skip persistence (`skip_persistence` in
+`TransmitRequest`).  This is for the frames of a DAMA slave's turn, when the
+master has polled this station and every other station on the channel is
+silent (see [DAMA](/docs/packetd/design/dama.md)).  A random wait
+avoids no collision there, and it lengthens the turn for everyone.  When the
+first frame of a burst is marked so, the TX thread contends for that burst
+with the highest persistence, which every draw wins, and the station keys at
+the first slot in which carrier detect is not busy.  The rest is the same as
+for any burst: a half-duplex channel does not key over a carrier, it senses
+the carrier once a slot, and it listens for a slot after each transmission.
+
+Frames leave the queue in the order in which they arrived, marked or not.  A
+marked frame behind an unmarked one therefore waits until that one has won
+its draw, and goes out in the same burst if it has the same modulation and
+framing.  An unmarked frame that joins a burst whose first frame is marked
+goes out with it.
+
 timberwolf reads no more of a stream while 256 of its frames are unanswered
 (`QUEUED_PER_STREAM` in `timberwolf/src/service.rs`), so that a client that
 never stops sending cannot fill timberwolf's memory.  When a stream ends
@@ -259,7 +276,7 @@ counts them on receive, after they have happened.
 | Action | Code | Agrees? |
 |--------|------|---------|
 | Tick (DCD latch and hold) | `dcd.rs` `DcdTracker::update`, `signal_meter.rs` `process_with_dcd`, `rx_thread.rs` reader thread | Yes; hold_samples is DcdHold |
-| Defer, Key | `channel_access.rs` `contend`.  `tx_thread.rs` `Transmitter::wait_for_clear_channel` senses DCD once a slot, in KISS order.  The channel configuration sets `persist`, `slot-time` and `full-duplex`. | Yes, as `channel_access.cfg`; `channel_access_ignores_dcd.cfg` shows a transmitter that ignores DCD |
+| Defer, Key | `channel_access.rs` `contend`.  `tx_thread.rs` `Transmitter::wait_for_clear_channel` senses DCD once a slot, in KISS order.  The channel configuration sets `persist`, `slot-time` and `full-duplex`.  A burst whose first frame skips persistence wins every draw. | Yes, since in the model any draw can win, as `channel_access.cfg`; `channel_access_ignores_dcd.cfg` shows a transmitter that ignores DCD |
 | StartFrame | The audio write loop in `tx_thread.rs`.  TXDELAY is sent as idle octets by `timberwolf/modem/src/framing.rs`: flags for HDLC and FX.25, 0x55 for IL2P (0x1b on uncoded and LDPC-coded coherent QPSK and O-QPSK, 0xdd on K=7-coded PSK, 0x00 on differential PSK), and for IEEE 802.15.4 zero octets, its preamble symbol (IEEE Std 802.15.4-2003 6.3.1.1: the preamble field "shall be composed of 32 binary zeros") | Yes, as `channel_access.cfg`; `channel_access_no_tx_delay.cfg` shows a transmitter without TXDELAY |
 | EnterTail | The loop in `tx_thread.rs` `run_tx`.  When the preamble has nearly played, and again each time the frames sent so far have nearly played, `Burst::gather` adds every queued frame with the same modulation and framing as the first to the burst, as long as the burst's airtime stays within `LONGEST_BURST` (MaxBurst).  TXTAIL follows when a gathering adds nothing, or after the frames of one that stopped at a frame the burst cannot carry.  A frame that is queued after that waits for the next burst. | Yes, as `channel_access.cfg`; `channel_access_one_frame_per_key.cfg` shows a transmitter that keys once per frame |
 | Unkey | `PttGuard` is dropped in `tx_thread.rs` `Transmitter::transmit`, after `wait_until_played` finds that `AudioOutput::unplayed` is zero.  The cpal output includes both its queue and the device's playback latency in that value.  `Transmitter::listen_for_a_slot` follows. | Yes, as `channel_access.cfg`; `channel_access_unkeys_on_handoff.cfg` shows a transmitter that unkeys once the output has the audio |
@@ -577,8 +594,9 @@ is full-duplex, which transmits without regard to carrier detect anyway.
 ## Out of scope
 
 * Collision probability as a function of p and SlotTime.
-* The priority queue and T101 PRIACK, because timberwolf has no
-  expedited frames.
+* The priority queue and T101 PRIACK, because timberwolf sends no frame
+  ahead of another.  A frame that skips persistence keeps its place in the
+  queue.
 * Repeater timers T100 and T104, T105, and anti-hogging across
   keyings.
 * Dire Wolf's DWAIT, its 60 s clear-channel timeout that discards the

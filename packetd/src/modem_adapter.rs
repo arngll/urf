@@ -66,6 +66,7 @@ pub(crate) struct TransmitRequest {
     pub(crate) framing: modem_api::Framing,
     /// Raw frame bytes.
     pub(crate) payload: bytes::Bytes,
+    pub(crate) skip_persistence: bool,
     pub(crate) link: Option<Sender<NoRoute>>,
 }
 
@@ -486,12 +487,13 @@ impl<'a> TransmitStream<'a> {
     }
 
     fn hand_over(&mut self, request: TransmitRequest) {
-        let TransmitRequest { modulation, framing, payload, link } = request;
+        let TransmitRequest { modulation, framing, payload, skip_persistence, link } = request;
         let request = modem_api::TransmitRequest {
             channel: self.channel.to_owned(),
             modulation: modulation as i32,
             framing: framing as i32,
             payload,
+            skip_persistence,
         };
         if self.unanswered.is_empty() {
             self.is_sending(true);

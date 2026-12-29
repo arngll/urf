@@ -91,6 +91,8 @@ message TransmitRequest {
   // (HDLC bit stuffing, FX.25 RS, IL2P scrambling, etc.) and
   // modulation (AFSK, G3RUH, PSK, etc.).
   bytes payload = 4;
+
+  bool skip_persistence = 5;
 }
 
 message TransmitResponse {

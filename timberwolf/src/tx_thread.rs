@@ -21,7 +21,7 @@ use twaudio::iq_adapter::{IqAdapter, IqMode};
 use twmodem::channel::{Signal, Tx};
 
 use crate::card::Output;
-use crate::channel_access::{Access, Duplex, Slot, contend};
+use crate::channel_access::{Access, Duplex, Persistence, Slot, contend};
 use crate::clock::{Clock, SystemClock};
 use crate::config::{self, Modulation, ModulationConfig};
 use crate::ptt::Ptt;
@@ -211,22 +211,20 @@ impl Transmitter {
         self.stop.has_expired(self.clock.now())
     }
 
-    fn slot(&mut self) -> Slot {
+    fn slot(&mut self, persistence: Persistence) -> Slot {
         if !self.output.is_open() {
             return Slot::Defer;
         }
         match self.access.duplex {
             Duplex::Full => Slot::Key,
-            Duplex::Half => {
-                contend(self.dcd.load(Ordering::Relaxed), (self.draw)(), self.access.persistence)
-            }
+            Duplex::Half => contend(self.dcd.load(Ordering::Relaxed), (self.draw)(), persistence),
         }
     }
 
-    fn wait_for_clear_channel(&mut self, channel_id: &str) -> Turn {
+    fn wait_for_clear_channel(&mut self, channel_id: &str, persistence: Persistence) -> Turn {
         let started = self.clock.now();
         let mut reported = false;
-        while self.slot() == Slot::Defer {
+        while self.slot(persistence) == Slot::Defer {
             self.clock.sleep(self.access.slot_time.duration());
             if self.is_out_of_time() {
                 return Turn::Stopped;
@@ -383,6 +381,7 @@ impl Keyed<'_> {
 struct Burst<'a> {
     modulation: Modulation,
     framing: config::Framing,
+    skip_persistence: bool,
     il2p_fec_level_bit: config::FecLevelBit,
     encoder: &'a mut TxEncoder,
     preamble: Vec<bool>,
@@ -413,6 +412,7 @@ impl<'a> Burst<'a> {
         let mut burst = Self {
             modulation: request.modulation,
             framing: request.framing,
+            skip_persistence: request.skip_persistence,
             il2p_fec_level_bit: channel.il2p_fec_level_bit,
             encoder,
             preamble: framing::preamble(request.framing, air, channel.tx_delay),
@@ -538,7 +538,12 @@ pub fn run_tx(
         let Some(mut burst) = Burst::begin(request, channel, &mut encoders) else {
             continue;
         };
-        if transmitter.wait_for_clear_channel(&channel.channel_id) == Turn::Stopped {
+        let persistence = if burst.skip_persistence {
+            Persistence::ALWAYS
+        } else {
+            transmitter.access.persistence
+        };
+        if transmitter.wait_for_clear_channel(&channel.channel_id, persistence) == Turn::Stopped {
             let error = "timberwolf stopped before the channel was clear";
             burst.answer(&TxResult::Error(error.into()));
             break;

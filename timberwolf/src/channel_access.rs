@@ -15,6 +15,10 @@ use std::time::Duration;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Persistence(pub u8);
 
+impl Persistence {
+    pub const ALWAYS: Self = Self(u8::MAX);
+}
+
 /// Whether the channel shares one frequency for sending and receiving.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Duplex {
