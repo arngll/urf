@@ -11,9 +11,10 @@ This document has three parts.  The first says how a FlexNet network
 routes, from the published papers.  The second says what two FlexNet
 nodes send each other, which the papers leave out.  The third is a
 design for packetd to take part in such a network as a node, beside
-NET/ROM, ROSE and ARNGLL.  **The design is a proposal and none of it is
-built.**  Today packetd can use a FlexNet network only the way a user
-does, which the last section of the first part describes.
+NET/ROM, ROSE and ARNGLL.  **Of the design, only the messages are built,
+and nothing in packetd uses them yet.**  Today packetd can use a FlexNet
+network only the way a user does, which the last section of the first
+part describes.
 
 ## Sources
 
@@ -406,9 +407,10 @@ packetd.  The owner chose packetd on 29 December 2026.
 
 The protocol itself is written without I/O in `packetd/protocol`, in a
 module `flexnet` with three parts, as the other protocols there are.
-`wire` holds the messages as types and their encoding.  `peer` is one
-neighbor's link: the hello, the timing, the turns and the failures, as a
-state machine that is given messages and ticks and says what to send.
+`wire` holds the messages as types and their encoding, and divides the
+entries a node has to send into messages.  `peer` is one neighbor's
+link: the hello, the timing, the turns and the failures, as a state
+machine that is given messages and ticks and says what to send.
 `routes` is the table: what each neighbor announced, which is used, what
 is owed to each neighbor, the hold-down and the ceiling.  Time is given
 to them, so tests run them without a clock.
@@ -551,5 +553,5 @@ connection knows the port of each of its links, and a UI frame back to a
 user goes to the port the user was heard on.  Elixir and Erlang are
 installed in the Linux test guest, and FluxNet runs there for the tests.
 
-The design as a whole still waits for the owner's approval before
-anything is built.
+The owner approved the design as a whole the same day, and asked that
+its behavior be bounded by models, as that of NET/ROM and ROSE is.

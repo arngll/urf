@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Sans-IO protocol logic for AX.25, NET/ROM, ROSE and ARNGLL"
+description = "Sans-IO protocol logic for AX.25, NET/ROM, ROSE, FlexNet and ARNGLL"
 
 [dependencies]
 urf = { path = "../../urf", default-features = false }
