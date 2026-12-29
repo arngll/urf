@@ -2193,11 +2193,7 @@ impl LinkThread {
     }
 
     fn is_tapped(&self, owner: Owner) -> bool {
-        match owner {
-            Owner::Netrom => self.switch.mac(self.key.port).is_some_and(|mac| mac.runs_netrom()),
-            Owner::Rose => true,
-            Owner::Flexnet => self.switch.mac(self.key.port).is_some_and(|mac| mac.runs_flexnet()),
-        }
+        owner == Owner::Rose || self.switch.mac(self.key.port).is_some_and(|mac| mac.runs(owner))
     }
 
     fn no_tap(&self, owner: Owner, len: usize) {

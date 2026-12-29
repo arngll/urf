@@ -21,6 +21,7 @@ use urf_protocol::ax25::Modulus;
 use crate::config::{Digipeat, PortArngll, PortConfig};
 use crate::heard;
 use crate::security::{NotSent, Outgoing};
+use crate::switch::Owner;
 
 pub(crate) use urf::port::{LOCAL, LOCAL_NAME, Name, Num};
 
@@ -46,9 +47,7 @@ pub(crate) fn name(text: &str) -> Name {
 pub(crate) struct Answers {
     pub(crate) address: Option<station::Id>,
     pub(crate) digipeat: Vec<station::Id>,
-    pub(crate) netrom: Option<station::Id>,
-    pub(crate) rose: Option<station::Id>,
-    pub(crate) flexnet: Option<station::Id>,
+    pub(crate) layer3: BTreeMap<Owner, station::Id>,
     pub(crate) hamaddr: Option<HamAddr>,
 }
 
@@ -362,16 +361,11 @@ impl Mac {
     }
 
     pub(crate) fn runs_layer3_at(&self, id: station::Id) -> bool {
-        let answers = self.answering();
-        [answers.netrom, answers.rose, answers.flexnet].contains(&Some(id))
+        self.answering().layer3.values().any(|&address| address == id)
     }
 
-    pub(crate) fn runs_flexnet(&self) -> bool {
-        self.answering().flexnet.is_some()
-    }
-
-    pub(crate) fn runs_netrom(&self) -> bool {
-        self.answering().netrom.is_some()
+    pub(crate) fn runs(&self, owner: Owner) -> bool {
+        self.answering().layer3.contains_key(&owner)
     }
 
     /// The port a frame this one digipeats leaves by, when the

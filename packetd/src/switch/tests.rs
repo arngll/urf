@@ -44,9 +44,7 @@ impl Handle {
             if mac.local_id().is_none() {
                 mac.answer(port::Answers {
                     address: Some(node),
-                    netrom: Some(node),
-                    rose: None,
-                    flexnet: None,
+                    layer3: [(Owner::Netrom, node)].into(),
                     digipeat: mac.digipeat_ids(),
                     hamaddr: HamAddr::try_from_callsign(&node.to_string()).ok(),
                 });

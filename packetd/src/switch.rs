@@ -1703,7 +1703,7 @@ impl Handle {
         let path = ui.path();
         let is_nodes = ui.pid() == Owner::Netrom.pid() && *path.dst_id() == nodes_address();
         let mac = &self.shared.ports[&port];
-        if !is_nodes || !mac.runs_netrom() {
+        if !is_nodes || !mac.runs(Owner::Netrom) {
             return;
         }
         let Some(tap) = self.shared.taps.get(Owner::Netrom) else {

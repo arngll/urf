@@ -318,7 +318,11 @@ fn a_link_is_placed_from_the_address_its_owner_said() {
     let node = id("NJ7P-9");
     switch.answer_on(
         via().port,
-        port::Answers { address: Some(us()), rose: Some(node), ..port::Answers::default() },
+        port::Answers {
+            address: Some(us()),
+            layer3: [(Owner::Rose, node)].into(),
+            ..port::Answers::default()
+        },
     );
     for local in [us(), node] {
         assert!(open(&mut Links::new(Owner::Rose, local), via(), &switch));

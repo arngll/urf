@@ -102,22 +102,20 @@ impl Identity {
         port::Answers {
             address,
             digipeat: address.and(named.map(|p| p.digipeat.clone())).unwrap_or_default(),
-            netrom: self.netrom_address(),
-            rose: self.rose_address(),
-            flexnet: self.flexnet_address(),
+            layer3: self.node_addresses(),
             hamaddr: self.arngll.map(arngll::Address::ham_addr),
         }
     }
 
-    fn node_address(&self) -> Option<station::Id> {
+    pub(crate) fn node_address(&self) -> Option<station::Id> {
         self.node_addresses().into_values().next()
     }
 
     fn node_addresses(&self) -> BTreeMap<Owner, station::Id> {
         let nodes = [
-            (Owner::Netrom, self.netrom_address()),
-            (Owner::Rose, self.rose_address()),
-            (Owner::Flexnet, self.flexnet_address()),
+            (Owner::Netrom, self.netrom.as_ref().map(|node| node.id)),
+            (Owner::Rose, self.rose.as_ref().map(|node| node.ax25)),
+            (Owner::Flexnet, self.flexnet.as_ref().map(FlexnetNode::address)),
         ];
         nodes.into_iter().filter_map(|(owner, address)| Some((owner, address?))).collect()
     }
@@ -126,18 +124,6 @@ impl Identity {
         let nodes = self.node_addresses().into_iter();
         let kept = nodes.filter(|(owner, _)| !owner.allows_other_pids());
         kept.map(|(owner, address)| (address, owner)).collect()
-    }
-
-    fn netrom_address(&self) -> Option<station::Id> {
-        self.netrom.as_ref().map(|n| n.id)
-    }
-
-    fn rose_address(&self) -> Option<station::Id> {
-        self.rose.as_ref().map(|r| r.ax25)
-    }
-
-    fn flexnet_address(&self) -> Option<station::Id> {
-        self.flexnet.as_ref().map(FlexnetNode::address)
     }
 }
 

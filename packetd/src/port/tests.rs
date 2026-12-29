@@ -44,7 +44,7 @@ impl Mac {
             channel: "2m".into(),
             answers: crate::sync::RwLock::new(Answers {
                 address: Some(local_id),
-                netrom: Some(local_id),
+                layer3: [(Owner::Netrom, local_id)].into(),
                 ..Answers::default()
             }),
             digipeat_to: None,
@@ -112,7 +112,7 @@ impl Mac {
         let mac = Self::from_config(config, peer_versions, watch::channel(true).1, tx)?;
         mac.answer(Answers {
             address: Some(id),
-            netrom: Some(id),
+            layer3: [(Owner::Netrom, id)].into(),
             hamaddr: Some(hamaddr),
             ..Answers::default()
         });

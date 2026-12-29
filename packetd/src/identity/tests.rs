@@ -105,9 +105,7 @@ fn a_port_answers_as_its_own_callsign_else_the_nodes_else_none() {
         identity.answers_on(vhf),
         port::Answers {
             address: Some(id("N7LEM")),
-            netrom: Some(id("N7LEM-1")),
-            rose: None,
-            flexnet: None,
+            layer3: [(Owner::Netrom, id("N7LEM-1"))].into(),
             digipeat: vec![id("WIDE1-1")],
             hamaddr: None
         }
@@ -135,9 +133,7 @@ fn every_port_answers_at_the_rose_nodes_link_address_beside_its_own() {
         identity.answers_on(vhf),
         port::Answers {
             address: Some(id("KZ2X-1")),
-            netrom: None,
-            rose: Some(id("KZ2X-9")),
-            flexnet: None,
+            layer3: [(Owner::Rose, id("KZ2X-9"))].into(),
             digipeat: vec![id("RELAY")],
             hamaddr: None
         }
@@ -146,9 +142,7 @@ fn every_port_answers_at_the_rose_nodes_link_address_beside_its_own() {
         identity.answers_on(hf),
         port::Answers {
             address: Some(id("KZ2X-9")),
-            netrom: None,
-            rose: Some(id("KZ2X-9")),
-            flexnet: None,
+            layer3: [(Owner::Rose, id("KZ2X-9"))].into(),
             digipeat: vec![],
             hamaddr: None
         }
@@ -169,7 +163,7 @@ fn every_port_answers_at_the_flexnet_nodes_lowest_address_beside_its_own() {
     };
     let answers = |address| port::Answers {
         address: Some(id(address)),
-        flexnet: Some(id("KZ2X-3")),
+        layer3: [(Owner::Flexnet, id("KZ2X-3"))].into(),
         ..port::Answers::default()
     };
     assert_eq!(identity.answers_on(port::num(1)), answers("KZ2X-1"));

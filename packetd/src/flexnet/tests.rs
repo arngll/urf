@@ -97,7 +97,7 @@ impl Node {
             let mac = port::Mac::for_tests(name, id("KZ2X"), port_tx);
             mac.answer(port::Answers {
                 address: Some(id("KZ2X")),
-                flexnet: Some(id("KZ2X-3")),
+                layer3: [(Owner::Flexnet, id("KZ2X-3"))].into(),
                 ..port::Answers::default()
             });
             Arc::new(mac)

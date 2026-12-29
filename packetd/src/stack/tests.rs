@@ -19,7 +19,7 @@ use protocol::flexnet::peer::Role;
 use urf::station::{Ssid, SsidRange};
 
 use super::*;
-use crate::identity::{FlexnetNeighbor, NetromNode, PortIdentity};
+use crate::identity::{FlexnetNeighbor, FlexnetNode, NetromNode, PortIdentity};
 use crate::session;
 
 const VHF: port::Num = match port::Num::new(1) {

@@ -12,8 +12,8 @@ use urf::station::wire::Step;
 use crate::config::{DEFAULT_DISCONNECT_WITHIN, NetromConfig, PortNetrom, RoseConfig};
 use crate::flexnet;
 use crate::identity::{
-    Applied, Configured, FlexnetNode, Identity, Neighbor, NetromNode, NotRemoved, RoseNode,
-    RoseRoute, Routes, UnknownNeighbor,
+    Applied, Configured, Identity, Neighbor, NetromNode, NotRemoved, RoseNode, RoseRoute, Routes,
+    UnknownNeighbor,
 };
 use crate::port;
 use crate::rose;
@@ -133,15 +133,9 @@ impl Stack {
     pub(crate) fn node(&self) -> Option<station::Id> {
         let inner = self.inner();
         let identity = inner.configured.identity();
-        identity
-            .netrom
-            .as_ref()
-            .map(|n| n.id)
-            .or_else(|| identity.rose.as_ref().map(|r| r.ax25))
-            .or_else(|| identity.flexnet.as_ref().map(FlexnetNode::address))
-            .or_else(|| {
-                inner.switch.radio_ports().into_iter().find_map(|p| identity.answers_on(p).address)
-            })
+        identity.node_address().or_else(|| {
+            inner.switch.radio_ports().into_iter().find_map(|p| identity.answers_on(p).address)
+        })
     }
 
     pub(crate) fn configuration(&self) -> (u64, Identity) {
@@ -305,9 +299,11 @@ impl Inner {
     }
 
     fn answers_on(&self, port: port::Num) -> port::Answers {
-        let answers = self.configured.identity().answers_on(port);
-        let netrom = answers.netrom.filter(|_| self.runs_netrom_on(port));
-        port::Answers { netrom, ..answers }
+        let mut answers = self.configured.identity().answers_on(port);
+        if !self.runs_netrom_on(port) {
+            answers.layer3.remove(&Owner::Netrom);
+        }
+        answers
     }
 
     fn neighbors_changed(&self, on: port::Num) {

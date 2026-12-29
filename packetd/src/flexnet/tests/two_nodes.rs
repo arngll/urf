@@ -31,7 +31,7 @@ impl Station {
         let mac = port::Mac::for_tests("vhf", own, wire_tx).with_peer_versions(versions);
         mac.answer(port::Answers {
             address: Some(own),
-            flexnet: Some(node.address()),
+            layer3: [(Owner::Flexnet, node.address())].into(),
             ..port::Answers::default()
         });
         let ports = Arc::new(BTreeMap::from([(VHF, Arc::new(mac))]));
