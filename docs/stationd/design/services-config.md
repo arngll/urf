@@ -3,7 +3,7 @@
 ## Northstar
 
 Every service the station offers is configured under a single `services`
-block, whether it listens on TCP, responds to an AX.25 callsign, or
+block, whether it listens on TCP, responds to an AX.25 address, or
 advertises a NET/ROM alias.  Each service declares *what it does* (its
 type and settings) and *where it's reachable* (its addresses).  A
 service is enabled if its block is present.
@@ -144,7 +144,7 @@ services {
     interface, and port is a number.  Names are not looked up, so what a
     file binds does not depend on a resolver.  Optionally has a `tls {
     ... }` child block.
-  - `ax25 <callsign>`: AX.25 callsign-SSID.  `ports="vhf,uhf"` limits it
+  - `ax25 <address>`: AX.25 address.  `ports="vhf,uhf"` limits it
     to those ports, as LinBPQ's PERMITTEDAPPLS does.  packetd then listens
     for it on those ports alone, so a call on any other port is never
     answered.
@@ -182,7 +182,7 @@ services {
 
 - **Address and name uniqueness is enforced when the destination table
   is built.**  `Destinations::from_config` rejects two services that
-  claim the same AX.25 callsign, SSID included.  It also rejects two
+  claim the same AX.25 address, SSID included.  It also rejects two
   services of the same name that have TCP addresses, because a TCP
   caller's service is found by name.  A NET/ROM alias stands for one
   address, so two claims to one alias are rejected as well.  The aliases
@@ -216,26 +216,26 @@ this document describes.  These are the decisions behind its types:
 ## Routing
 
 `urf::session::Router::route` receives `urf::session::Info`, which
-names the callsign the remote called.
+names the address the remote called.
 
 `urf_config::destinations::Destinations` is built from the services a
-station configures: every `address` entry claims a callsign or an alias for its
+station configures: every `address` entry claims an address or an alias for its
 service.  `Destinations::service_for` returns the service the caller
 reached: the BBS, chat or a spawn service.  If no service claimed the
-callsign, it returns the node, so a caller always reaches something.
+address, it returns the node, so a caller always reaches something.
 The table also has the node at `station.id` unless a service claims that
-callsign.  packetd is told to listen at the callsigns in the table,
+address.  packetd is told to listen at the addresses in the table,
 `CONNECT` at the node prompt calls each of them over the loopback, and
 `stationd --check` names the node's among the addresses it answers at.
 `stationd_session::session::Runs` then says which program serves the
 session.
 
-Matching follows LinBPQ.  A service's own callsign matches exactly, SSID
-included.  Failing that, a service's NET/ROM alias matches the callsign
+Matching follows LinBPQ.  A service's own address matches exactly, SSID
+included.  Failing that, a service's NET/ROM alias matches the address
 regardless of SSID, in case packetd reports the alias a caller dialed
-rather than the callsign it resolved to.
+rather than the address it resolved to.
 
-If two services claim one callsign, the station cannot know which the
+If two services claim one address, the station cannot know which the
 caller wanted.  This is a configuration error, and the station does not
 start.
 
