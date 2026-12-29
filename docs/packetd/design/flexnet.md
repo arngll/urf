@@ -361,14 +361,14 @@ PID by the switch (see "The users of a link" and "PID Multiplexing" in
 the [architecture](ax25-netrom-architecture.md)).  FlexNet is a third
 such thread, `flexnet`.
 
-The other possibility is a program outside packetd that uses the packet
+The other possibility was a program outside packetd that uses the packet
 interface: it would bind the node's address, hold the links to the
 neighbors under PID 0xCE, and take through-connections as a digipeater's
 endpoint.  That works for the exchange of routes, but the routes would
 then be in a program that packetd cannot ask, so a call placed through
 packetd could not follow them, and every through-connection would cross
 the interface twice.  The routes belong where calls are placed, which is
-packetd.
+packetd.  The owner chose packetd on 29 December 2026.
 
 ## The pieces
 
@@ -418,19 +418,23 @@ refused as one to a NET/ROM neighbor's link is.
 ## Calls placed from here
 
 A call through the packet interface names its destination and may give
-a route.  When it gives none and the FlexNet table has the destination,
-packetd sends the call to the neighbor the table names, on that
-neighbor's port, with the neighbor as the one digipeater.  That is how a
-user of the neighbor would call, and the neighbor knows the way back
-because the source is in our range.  When the destination is the
-neighbor itself, or in its range, the call goes to it directly.  A route
-given with the call is always followed as given.
+a route.  A route given with the call is always followed as given.  When
+the call gives none and the FlexNet table has the destination, packetd
+sends the call to the neighbor the table names, on that neighbor's port,
+with the neighbor as a digipeater.  When the destination is the neighbor
+itself, or in its range, the call goes to it directly.
 
-FluxNet's own node sends such a call with its node address in the path
-as a digipeater already passed.  We do not, because the answer would
-then come back addressed through our own node to our own address, which
-is a case the plain form does not have.  Whether the original accepts
-the plain form from a neighbor is not known.
+The path of a frame names the node where it entered the network, unless
+its source is that node.  A call from one of the station's own addresses
+therefore carries no hop for our node: the source is in the range our
+neighbors route to us, so the way back is known.  A call placed for a
+user, such as the node's `CONNECT`, has the user's address as its source
+and is not in that range, so it carries our node's address before the
+neighbor's as a digipeater already passed.  That is the frame the user
+would have sent through us over the air, and it is what FluxNet's node
+sends and reports as matching the original.  The packet interface
+already places such a call: one with a source and with our address
+behind it (see "A Digipeater's Calls" in [packet-api.md](packet-api.md)).
 
 ## Configuration
 
@@ -443,8 +447,7 @@ and get keys only when a network shows that one has to change.
 The identity and the neighbors are station configuration and reach
 packetd as those of NET/ROM and ROSE do.  The keys proposed are a
 `flexnet` block with `ssid-range`, and in it a `neighbor` line for each
-neighbor with `port` and `passive`.  The exact spelling is for the
-owner.
+neighbor with `port` and `passive`.  `ssid-range` has no default.
 
 ## What a client sees
 
@@ -482,19 +485,21 @@ routes.  The wire format gets round-trip property tests, and the state
 machines get worked examples written from the tables above.  Two packetd
 nodes joined in a test show that we agree with ourselves, which proves
 little about the original.  The test that matters is against FluxNet,
-which needs Elixir on the test machine or in the Linux test guest, and
-after that against a FlexNet or XNet node on the air or over AXUDP.
+which runs in the Linux test guest and is joined to packetd over AXUDP,
+and after that against a FlexNet or XNet node on the air or over AXUDP.
 
-## Open points
+## Decisions
 
-These need the owner's word before anything is built.
+The owner decided these on 29 December 2026.
 
-- Whether FlexNet goes into packetd as a third network layer, as
-  proposed, or outside it.
-- The range of SSIDs for KZ2X and its lowest address, and the keys.
-- Whether a call placed from here uses the plain form or FluxNet's.
-- Whether ports get SSIDs as FluxNet's do.  Without them a station on
-  one of our ports is answered through the link it called on, which the
-  splice already knows, and only UI frames back to it need the port it
-  was heard on.
-- Whether Elixir may be installed for a test against FluxNet.
+FlexNet goes into packetd as a third network layer.  The range of SSIDs
+is a key that the configuration must give, and KZ2X's range is chosen
+when the node is built.  A call for a user carries our node in its path
+and a call from one of the station's own addresses does not, as "Calls
+placed from here" says.  Ports get no SSIDs at first: a spliced
+connection knows the port of each of its links, and a UI frame back to a
+user goes to the port the user was heard on.  Elixir and Erlang are
+installed in the Linux test guest, and FluxNet runs there for the tests.
+
+The design as a whole still waits for the owner's approval before
+anything is built.
