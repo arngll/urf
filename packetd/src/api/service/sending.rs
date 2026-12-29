@@ -27,9 +27,6 @@ fn not_sent(why: &NotSent) -> Status {
         NotSent::Exhausted | NotSent::Storage(_) => {
             status::refused(ErrorReason::NoRoom, why.to_string())
         }
-        NotSent::HdlcNotHeard => {
-            status::field(ErrorReason::ModeNotOffered, &Malformed::new("arngll.port", why))
-        }
     }
 }
 
@@ -83,12 +80,6 @@ impl Service {
 
     fn arngll_leaving(&self, send: &arngll::wire::Send) -> Result<(Leaving, bytes::Bytes), Status> {
         let leaving = self.leaving(("arngll", &send.port), send.mode, ("payload", 0))?;
-        let mode = leaving.mac.arngll_mode(send.mode).map_err(|why| not_sent(&why))?;
-        if let Some(named) = send.mode.filter(|_| mode != send.mode) {
-            let why = format!("an ARNGLL frame is not sent in {}", named.framing);
-            let malformed = Malformed::new("arngll.mode", why);
-            return Err(status::field(ErrorReason::ModeNotOffered, &malformed));
-        }
         let payload = framed(send, Protocol::new(leaving.mac.arngll().protocol))?;
         let largest = leaving.mac.link(send.mode).largest_frame as usize;
         let given = send.payload.len();

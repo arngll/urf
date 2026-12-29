@@ -4397,14 +4397,12 @@ ARNGLL frame is not an AX.25 frame, and it is never sent inside either.  It
 leaves in plain HDLC with the port's modulation, whatever framing the
 port's AX.25 frames have.  Only a port whose framing is IEEE 802.15.4 sends
 ARNGLL in its own framing, and a wire has none.  `Mac::arngll_mode` says
-which mode an ARNGLL frame has on a port, and `switch::Handle::transmit_arngll`,
-through which every one of them goes, asks it.  A channel hears plain HDLC
-when it runs HDLC or FX.25
-([fx25-framing.md](/docs/timberwolf/design/fx25-framing.md)), which packetd
-knows from the port's own framing and from the modes that the modem lists.  On
-an IL2P port whose modem lists neither, the stations of the channel could
-not hear the frame, so it is not sent.  The sender is told why, and the
-frame is counted as dropped for `hdlc_not_heard`.
+which mode an ARNGLL frame has on a port, and the switch asks it for every
+ARNGLL frame that it transmits, whoever made the frame.  A channel that is to
+hear ARNGLL therefore lists `hdlc` or `fx25` in its `framing` in timberwolf's
+configuration, since a channel runs its HDLC decoder for either
+([fx25-framing.md](/docs/timberwolf/design/fx25-framing.md)).  One that lists
+only IL2P does not hear it.
 
 #### `link_thread`
 
@@ -7996,8 +7994,8 @@ port has named goes to none.  A client that gives up on a `SendPkt`
 waiting for an acknowledgment stops the resending.  On a secured port, a
 destination with which no key is shared, and a payload that cannot be
 sealed, are malformed, and a frame counter that is used up or cannot be
-saved is `NO_ROOM`.  An ARNGLL packet is `MODE_NOT_OFFERED` when the port's
-channel does not hear HDLC, and when it names an FX.25 or an IL2P mode.
+saved is `NO_ROOM`.  Of a mode that an ARNGLL packet names, the modulation is
+used, and the framing only when it is IEEE 802.15.4.
 
 **A smaller MTU announced.**  A beacon's PHY-MTU bounds a whole ARNGLL
 frame, so what a port publishes as its largest frame is that MTU less the

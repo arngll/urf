@@ -534,23 +534,13 @@ impl Mac {
         Some(given.or(configured).unwrap_or(default))
     }
 
-    pub(crate) fn arngll_mode(&self, given: Option<Mode>) -> Result<Option<Mode>, NotSent> {
-        let Some(mode) = self.mode_to(None, given) else {
-            return Ok(None);
+    pub(crate) fn arngll_mode(&self, given: Option<Mode>) -> Option<Mode> {
+        let mode = self.mode_to(None, given)?;
+        let framing = match mode.framing {
+            Framing::Ieee802154 => Framing::Ieee802154,
+            Framing::Hdlc | Framing::Fx25 | Framing::Il2p | Framing::Il2pc => Framing::Hdlc,
         };
-        match mode.framing {
-            Framing::Hdlc | Framing::Ieee802154 => Ok(Some(mode)),
-            Framing::Fx25 | Framing::Il2p | Framing::Il2pc => {
-                let hdlc = Mode { framing: Framing::Hdlc, ..mode };
-                let fx25 = Mode { framing: Framing::Fx25, ..mode };
-                let offers = self.offers();
-                if offers.offers(hdlc) || offers.offers(fx25) {
-                    Ok(Some(hdlc))
-                } else {
-                    Err(NotSent::HdlcNotHeard)
-                }
-            }
-        }
+        Some(Mode { framing, ..mode })
     }
 
     fn changing(&self, change: impl FnOnce(&Self)) -> Option<urf::packet::link::Port> {
@@ -597,8 +587,7 @@ impl Mac {
         let mic = self.arngll.security.as_ref().map(|security| security.mic);
         let header = protocol::arngll::FrameInfo::longest_header(mic);
         let announced = self.announced().smallest().map(|mtu| usize::from(mtu.get()));
-        let mode = self.arngll_mode(mode).ok().flatten();
-        let framing = mode.and_then(|mode| mode.framing.longest_frame());
+        let framing = self.arngll_mode(mode).and_then(|mode| mode.framing.longest_frame());
         let longest = announced.into_iter().chain(framing).min()?;
         let carried = u16::try_from(longest.checked_sub(header)?).ok()?;
         NonZeroU16::new(carried)
