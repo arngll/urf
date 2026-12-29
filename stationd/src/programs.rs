@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -152,15 +153,31 @@ pub(crate) fn runnable(
     if cannot.is_empty() { Ok(()) } else { Err(CannotRun(cannot)) }
 }
 
-pub(crate) fn executable(program: &Path) -> io::Result<()> {
-    let named_alone = program.parent().is_some_and(|directory| directory.as_os_str().is_empty());
-    if !named_alone {
+pub(crate) fn path() -> OsString {
+    std::env::var_os("PATH").unwrap_or_default()
+}
+
+fn is_only_a_name(program: &Path) -> bool {
+    program.parent().is_some_and(|directory| directory.as_os_str().is_empty())
+}
+
+pub(crate) fn path_searched(programs: &[Listed], path: &OsStr) -> Option<String> {
+    programs
+        .iter()
+        .any(|program| is_only_a_name(&program.path))
+        .then(|| format!("PATH searched: {}", path.display()))
+}
+
+pub(crate) fn executable(program: &Path, path: &OsStr) -> io::Result<()> {
+    if !is_only_a_name(program) {
         return executable_file(program);
     }
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
+    std::env::split_paths(path)
         .find_map(|directory| executable_file(&directory.join(program)).ok())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "not found in PATH"))
+        .ok_or_else(|| {
+            let why = format!("not found in PATH, which is {}", path.display());
+            io::Error::new(io::ErrorKind::NotFound, why)
+        })
 }
 
 fn executable_file(path: &Path) -> io::Result<()> {

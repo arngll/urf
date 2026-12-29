@@ -127,9 +127,18 @@ start, and refuses the station when one is missing or cannot be
 executed, naming the path and the reason.  Without this a station with a
 program in the wrong place would pass its check and fail when the first
 caller arrived.  The program of a `spawn` service is among those checked,
-although nothing has to find it.  A helper that no part of the
-configuration would start is not, so a station that forwards no mail over
-the air does not need `rfmsgsfwd` installed.
+although its path does not come from either directory.  A helper that no
+part of the configuration would start is not, so a station that forwards
+no mail over the air does not need `rfmsgsfwd` installed.
+
+The command of a `spawn` service may be only a name, and the station then
+finds the program through the `PATH` that stationd runs with.  A check
+run by hand has the `PATH` of a shell, and the unit has the one that
+systemd gives it, so a check could find a program that the station does
+not.  The check therefore prints the `PATH` it searched when any program
+is only a name, and names it again when it refuses such a program.
+`programs::path` in stationd reads the variable once, and the search and
+both messages use the value it returned.
 
 ### What was considered and not chosen
 

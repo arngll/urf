@@ -47,6 +47,12 @@ listed.  If one of those listed is missing or cannot be executed,
 asks as the user who runs it, so a check by the station's own user is
 the one that says what the station can do.
 
+The command of a `spawn` block may be only a name, which is looked for in
+`PATH`.  The check searches the `PATH` it was itself run with, and that
+may differ from the one systemd gives the station.  If any program is
+only a name, a line `PATH searched: ` after the programs gives the `PATH`
+that was searched, and so does the reason if a name is not found in it.
+
 `stationd --port-file PATH` and `aprsd --port-file PATH` write the
 addresses they bound to `PATH` once everything is listening, as a JSON
 list of `service` and `address`.  This is how to find the port that was

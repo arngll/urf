@@ -65,7 +65,11 @@ fn check(invocation: &Invocation) -> anyhow::Result<()> {
     for program in &programs {
         println!("program {program}");
     }
-    Ok(programs::runnable(&programs, programs::executable)?)
+    let path = programs::path();
+    if let Some(line) = programs::path_searched(&programs, &path) {
+        println!("{line}");
+    }
+    Ok(programs::runnable(&programs, |program| programs::executable(program, &path))?)
 }
 
 fn services(
