@@ -354,8 +354,8 @@ fn a_wire_offers_no_mode_whatever_its_modem_lists() {
 }
 
 fn beacon_from(call: &str, mtu: Option<u16>) -> (protocol::arngll::FrameInfo, Vec<u8>) {
-    use protocol::arngll::beacon::{Beacon, Param};
-    let params = mtu.map(Param::PhyMtu).into_iter().collect();
+    use protocol::arngll::beacon::{Beacon, Param, PhyMtu};
+    let params = mtu.map(|mtu| Param::PhyMtu(PhyMtu::new(mtu).unwrap())).into_iter().collect();
     let says = Beacon { protocol: 1, params, nonce: None }.encode();
     let info = protocol::arngll::FrameInfo::data(HamAddr::BROADCAST, ham(call), None)
         .as_type(protocol::arngll::FrameType::Beacon);
@@ -403,7 +403,27 @@ fn a_port_is_described_with_the_paclen_configured_or_its_largest_frame_when_that
     };
     assert_eq!(hears(200), Some((172, 160)));
     assert_eq!(hears(127), Some((99, 99)));
-    assert_eq!(hears(28), Some((0, 1)));
+    let (info, _) = beacon_from("N7LEM", None);
+    let announces_28 = [0x01, 0x81, 28];
+    assert_eq!(mac.hear_beacon(&info, &announces_28, Instant::now()).map(sizes), Some((256, 160)));
+}
+
+#[test]
+fn the_smallest_mtu_and_framing_leave_room_for_a_packet_behind_the_longest_secured_header() {
+    use protocol::arngll::{KeyId, MicLen, Security};
+    let dir = tempfile::tempdir().unwrap();
+    let security = crate::config::ArngllSecurity {
+        mic: MicLen::Octets16,
+        ..crate::config::ArngllSecurity::keyless(dir.path().join("vhf.counter"))
+    };
+    let mac = port_with(PortArngll { security: Some(security), ..PortArngll::default() });
+    let ieee802154 = Some(mode(Modulation::Oqpsk, Framing::Ieee802154));
+    assert_eq!(mac.link(ieee802154).largest_frame, 75);
+    let (info, says) = beacon_from("N7LEM", Some(127));
+    let secured =
+        info.with_security(Some(Security::authenticated(KeyId::Pair, 1, MicLen::Octets16)));
+    let port = mac.hear_beacon(&secured, &says, Instant::now()).unwrap();
+    assert_eq!((port.largest_frame, port.paclen.get()), (77, 77));
 }
 
 #[test]

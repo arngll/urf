@@ -9,7 +9,9 @@ use std::time::Duration;
 use ipnet::Ipv4Net;
 use proptest::prelude::*;
 
-use crate::arngll::beacon::{Beacon, Caps, MAX_PROTOCOL, MacCommand, Nonce, Param, SignalReport};
+use crate::arngll::beacon::{
+    Beacon, Caps, MAX_PROTOCOL, MacCommand, Nonce, Param, PhyMtu, SignalReport,
+};
 use crate::netrom::inp3::{Flags, Metric, Rif, Rip, RipOption, RttMessage};
 use urf::netrom::Alias;
 use urf::station;
@@ -105,7 +107,9 @@ fn param() -> impl Strategy<Value = Param> {
         any::<u8>().prop_map(|bits| Param::Caps(Caps::from_bits_retain(bits))),
         "[ -~]{0,16}".prop_map(Param::NetworkName),
         any::<u16>().prop_map(Param::Tsa),
-        (127u16..).prop_map(Param::PhyMtu),
+        (127u16..).prop_map(|octets| {
+            Param::PhyMtu(PhyMtu::new(octets).expect("at least 127 octets"))
+        }),
         (any::<u16>(), prop::collection::vec(any::<u8>(), 0..40))
             .prop_filter("a defined number reads as its parameter", |(number, _)| {
                 ![2, 4, 6, 8].contains(number)

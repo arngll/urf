@@ -10,7 +10,7 @@ fn a_beacon_roundtrips_with_its_parameters_and_nonce() {
             Param::Caps(Caps::RELAY),
             Param::NetworkName("9AM-TALK".into()),
             Param::Tsa(0x0123),
-            Param::PhyMtu(255),
+            Param::PhyMtu(PhyMtu::new(255).unwrap()),
             Param::Other { number: 300, value: vec![1, 2, 3] },
         ],
         nonce: Some(Nonce::new(&[0x29, 0x18, 0xFA, 0x9C]).unwrap()),
@@ -82,6 +82,22 @@ fn a_defined_parameter_of_the_wrong_shape_is_kept_as_it_came() {
         Beacon::parse(&bytes).unwrap().params,
         vec![Param::Other { number: 4, value: b"ABCDEFGHIJKLMNOPQ".to_vec() }]
     );
+}
+
+#[test]
+fn a_phy_mtu_is_at_least_127() {
+    assert_eq!(PhyMtu::new(0), None);
+    assert_eq!(PhyMtu::new(126), None);
+    assert_eq!(PhyMtu::new(127).map(PhyMtu::get), Some(127));
+    assert_eq!(PhyMtu::new(65_535).map(PhyMtu::get), Some(65_535));
+}
+
+#[test]
+fn a_beacon_with_a_phy_mtu_under_127_is_read_without_one_and_keeps_its_other_parameters() {
+    let params = |phy_mtu: u8| Beacon::parse(&[0x01, 0x21, 0x01, 0x61, phy_mtu]).unwrap().params;
+    let relay = Param::Caps(Caps::RELAY);
+    assert_eq!(params(126), [relay.clone(), Param::Other { number: 8, value: vec![126] }]);
+    assert_eq!(params(127), [relay, Param::PhyMtu(PhyMtu::new(127).unwrap())]);
 }
 
 #[test]

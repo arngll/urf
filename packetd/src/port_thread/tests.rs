@@ -380,7 +380,7 @@ fn a_port_offers_the_modes_its_modem_last_listed() {
 
 #[test]
 fn an_mtu_announced_an_hour_ago_lapses_though_nothing_more_is_heard() {
-    use protocol::arngll::beacon::{Beacon, Param};
+    use protocol::arngll::beacon::{Beacon, Param, PhyMtu};
     let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
     let (channel_rx, modes_rx) = (crossbeam_channel::never(), crossbeam_channel::never());
@@ -392,7 +392,8 @@ fn an_mtu_announced_an_hour_ago_lapses_though_nothing_more_is_heard() {
         modem_up: tokio::sync::watch::channel(true).1,
     };
     let (mut port, _switch, _mgmt_rx) = port_on_switch(&PortConfig::for_tests("vhf"), handle);
-    let says = Beacon { protocol: 1, params: vec![Param::PhyMtu(200)], nonce: None }.encode();
+    let mtu = PhyMtu::new(200).unwrap();
+    let says = Beacon { protocol: 1, params: vec![Param::PhyMtu(mtu)], nonce: None }.encode();
     let to_all = urf::arngll::HamAddr::BROADCAST;
     let from = urf::arngll::testing::ham("N7LEM");
     let info = protocol::arngll::FrameInfo::data(to_all, from, None)

@@ -189,12 +189,13 @@ async fn a_packet_longer_than_the_framing_of_its_mode_carries_is_refused() {
 
 #[tokio::test]
 async fn a_beacon_announcing_a_smaller_mtu_is_told_of_and_bounds_what_is_sent() {
-    use protocol::arngll::beacon::{Beacon, Param};
+    use protocol::arngll::beacon::{Beacon, Param, PhyMtu};
     let station = station();
     let client = station.registered().await;
     let bound = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
     let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
-    let says = Beacon { protocol: 1, params: vec![Param::PhyMtu(200)], nonce: None };
+    let mtu = PhyMtu::new(200).unwrap();
+    let says = Beacon { protocol: 1, params: vec![Param::PhyMtu(mtu)], nonce: None };
     let to_all = urf::arngll::HamAddr::BROADCAST;
     let from = urf::arngll::testing::ham("N7LEM");
     let beacon = protocol::arngll::FrameInfo::data(to_all, from, None)
