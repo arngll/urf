@@ -9,7 +9,9 @@ use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 use super::super::state::{Disconnected, Effects, LinkContext, TimerId, Timers, Version};
 use super::opening_tests::{answered, calls, station, unanswered};
 use super::{Event, Link};
-use crate::tests::fixtures::{link_context, local, local_to_remote, mod8, remote, remote_to_local};
+use crate::tests::fixtures::{
+    SLAVE, link_context, local, local_to_remote, mod8, remote, remote_to_local,
+};
 
 fn ui(poll: Poll) -> Frame {
     remote_to_local::u_command(Unnumbered::Ui(Pid::NoLayer3), poll)
@@ -186,7 +188,7 @@ fn our_i() -> Frame {
 
 #[test]
 fn a_masters_polled_ui_frame_is_a_turn_which_its_answer_begins() {
-    let mut ctx = link_context().with_dama_slave();
+    let mut ctx = link_context().with_dama_slave(SLAVE);
     let link = under_master(&mut ctx);
     let link = writes(link, &mut ctx);
     let (link, effects) = hears(link, &mut ctx, ui(Poll::Poll).as_dama_master());
@@ -198,7 +200,7 @@ fn a_masters_polled_ui_frame_is_a_turn_which_its_answer_begins() {
 
 #[test]
 fn the_answer_to_a_polled_ui_frame_that_is_no_masters_waits_for_the_turn() {
-    let mut ctx = link_context().with_dama_slave();
+    let mut ctx = link_context().with_dama_slave(SLAVE);
     let link = under_master(&mut ctx);
     let (link, effects) = hears(link, &mut ctx, ui(Poll::Poll));
     assert_eq!(effects, Effects::EMPTY);

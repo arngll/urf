@@ -13,7 +13,7 @@ use super::super::state::{
 };
 use super::opening_tests::{answered, calls, commands, station, unanswered};
 use super::{Disconnected, Event, Link};
-use crate::tests::fixtures::{local, remote, remote_to_local};
+use crate::tests::fixtures::{SLAVE, local, remote, remote_to_local};
 
 const T1: Duration = Duration::from_millis(3680);
 const XID_WAIT: Duration = Duration::from_millis(1140);
@@ -428,11 +428,11 @@ fn a_session_that_hangs_up_while_our_xid_is_out_releases_the_link() {
 
 #[test]
 fn a_dama_master_heard_while_our_xid_is_out_ends_the_negotiation() {
-    let mut ctx = station(Version::V22Minus).with_dama_slave();
+    let mut ctx = station(Version::V22Minus).with_dama_slave(SLAVE);
     let link = negotiating(&mut ctx);
     let (link, _) = hears(link, &mut ctx, peers_i(0, Poll::NoPoll).as_dama_master());
     assert_eq!(link.to_string(), "Connected");
-    assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 0 });
+    assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered: 0 });
 }
 
 #[test]

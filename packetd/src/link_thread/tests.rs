@@ -15,7 +15,7 @@ use crate::session::UP_CAPACITY;
 use bytes::Bytes;
 use proptest::prelude::*;
 use protocol::ax25::Version;
-use protocol::ax25::state::{Mod8Window, NegotiatedParams, Timers};
+use protocol::ax25::state::{DamaSlave, Mod8Window, NegotiatedParams, Timers};
 use protocol::netrom::routing::Via;
 use protocol::timers::TimerChange;
 use urf_protocol::ax25::UnnumberedKind;
@@ -28,6 +28,8 @@ use crate::neighbor::tests::{logged, logged_at};
 use crate::pids::Carries;
 use crate::port;
 use crate::switch::LinkParams;
+
+const SLAVE: DamaSlave = DamaSlave { master_silence: Duration::from_secs(180) };
 
 impl LinkThread {
     /// How much the session has handed us that the transmit window has
@@ -148,7 +150,7 @@ fn test_link_params() -> LinkParams {
         baud_rate: NonZeroU32::new(1200).unwrap(),
         kill_timeout: Some(Duration::from_secs(600)),
         frame_lifetime: None,
-        dama_slave: false,
+        dama_slave: None,
         version: Version::Auto,
         call_tries: None,
         window: None,
@@ -925,7 +927,7 @@ fn data_x() -> Received {
 
 #[test]
 fn a_dama_poll_of_another_link_wakes_this_one_to_send_the_disc_it_holds() {
-    let params = LinkParams { dama_slave: true, ..test_link_params() };
+    let params = LinkParams { dama_slave: Some(SLAVE), ..test_link_params() };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let from_master = from_master(&lt);
     let (master_polls, polled) = crossbeam_channel::bounded(1);
@@ -948,7 +950,7 @@ fn a_dama_poll_of_another_link_wakes_this_one_to_send_the_disc_it_holds() {
 
 #[test]
 fn a_link_that_answers_a_masters_disc_does_so_in_the_turn_and_is_then_under_no_master() {
-    let params = LinkParams { dama_slave: true, ..test_link_params() };
+    let params = LinkParams { dama_slave: Some(SLAVE), ..test_link_params() };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let from_master = from_master(&lt);
     deliver(&mut lt, &frame_tx, &sabm_frame().as_dama_master());
@@ -964,7 +966,7 @@ fn a_link_that_answers_a_masters_disc_does_so_in_the_turn_and_is_then_under_no_m
 
 #[test]
 fn a_link_whose_thread_ends_leaves_its_port_under_no_master() {
-    let params = LinkParams { dama_slave: true, ..test_link_params() };
+    let params = LinkParams { dama_slave: Some(SLAVE), ..test_link_params() };
     let (mut lt, frame_tx, _port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let from_master = from_master(&lt);
     deliver(&mut lt, &frame_tx, &sabm_frame().as_dama_master());
@@ -994,7 +996,7 @@ fn masters_poll(nr: u8) -> Frame {
 
 #[test]
 fn text_a_full_window_left_waiting_goes_in_the_turn_of_the_poll_that_makes_room_for_it() {
-    let params = LinkParams { dama_slave: true, ..test_link_params() };
+    let params = LinkParams { dama_slave: Some(SLAVE), ..test_link_params() };
     let (mut lt, frame_tx, port_rx, session) = connected_with_session_speaking(params);
     let from_master = from_master(&lt);
     deliver(&mut lt, &frame_tx, &masters_poll(0));

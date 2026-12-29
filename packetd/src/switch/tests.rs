@@ -304,7 +304,7 @@ fn test_link_params() -> LinkParams {
         baud_rate: NonZeroU32::new(1200).unwrap(),
         kill_timeout: Some(Duration::from_secs(600)),
         frame_lifetime: None,
-        dama_slave: false,
+        dama_slave: None,
         version: Version::Auto,
         call_tries: None,
         window: None,
@@ -3883,6 +3883,23 @@ fn a_link_in_fx25_keeps_its_ports_n1_and_has_the_paclen_one_block_carries_past_i
     };
     assert_eq!(sizes("KZ2X-1", &[]), (256, 178));
     assert_eq!(sizes("KZ2X-2", &["K1ABC"]), (256, 171));
+}
+
+#[test]
+fn a_link_on_a_dama_slave_port_waits_for_a_silent_master_as_long_as_the_port_says() {
+    use protocol::ax25::state::{Dama, DamaSlave};
+    let slave = DamaSlave { master_silence: Duration::from_secs(60) };
+    let mut config = crate::config::PortConfig::for_tests("vhf");
+    config.ax25.dama_slave = Some(slave);
+    let (port_tx, _port_rx) = crossbeam_channel::unbounded();
+    let mac = port::Mac::configured_as(&config, id("NJ7P"), ham("NJ7P"), BTreeMap::new(), port_tx)
+        .unwrap();
+    let ports = Arc::new(BTreeMap::from([(VHF, Arc::new(mac))]));
+    let (handle, mgmt_rx) = Handle::new(ports, id("NJ7P"));
+    let key = LinkKey::between(VHF, "N7LEM", "NJ7P");
+    let _session = handle.dial(key, vec![], None, &[], IfLinked::Ride).unwrap();
+    let link = born(&mgmt_rx);
+    assert_eq!(link.link_params.context(&key).dama(), Dama::Slave(slave));
 }
 
 #[test]

@@ -12,7 +12,7 @@ use super::super::state::{
 };
 use super::super::xid::Negotiation;
 use super::*;
-use crate::tests::fixtures::{link_context, local, remote, remote_to_local};
+use crate::tests::fixtures::{SLAVE, link_context, local, remote, remote_to_local};
 use crate::timers::TimerChange;
 use urf::station::testing::id;
 use urf_protocol::ax25::Modulus;
@@ -2165,7 +2165,7 @@ fn turn(link: Link, ctx: &mut LinkContext, polls: Frame) -> (Link, Effects) {
 /// A link on a port that is a DAMA slave, connected by a master's
 /// SABM, which is a poll and so is answered at once.
 fn under_master() -> (Link, LinkContext) {
-    let mut ctx = link_context().with_dama_slave();
+    let mut ctx = link_context().with_dama_slave(SLAVE);
     let sabm = as_master(remote_to_local::u_command(Unnumbered::Sabm, Poll::Poll));
     let (link, effects) = turn(Link::Disconnected(Disconnected), &mut ctx, sabm);
     assert!(matches!(link, Link::Connected(_)));
@@ -2272,13 +2272,13 @@ fn data_the_link_takes_once_it_is_polled_goes_in_that_turn() {
     let (link, _) = link.handle(&mut ctx, data(b"one"));
     let (link, effects) = link.take_turn(&mut ctx);
     assert_eq!(said(&effects.transmit), vec![poll_answered(0), our_text(0, b"one")]);
-    assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 0 });
+    assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered: 0 });
 
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(poll(1)));
     let (link, _) = link.handle(&mut ctx, data(b"two"));
     let (_link, effects) = link.take_turn(&mut ctx);
     assert_eq!(said(&effects.transmit), vec![poll_answered(0), our_text(1, b"two")]);
-    assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 0 });
+    assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered: 0 });
 }
 
 #[test]
@@ -2289,14 +2289,14 @@ fn a_link_a_master_frmrs_is_asked_for_again_as_with_no_master() {
     let (link, _) = turn(link, &mut ctx, poll(1));
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(as_master(frmr_response())));
     assert_eq!((link.to_string().as_str(), effects.transmit), ("SabmSent", vec![sabm_out()]));
-    assert_eq!(ctx.dama(), Dama::Slave);
+    assert_eq!(ctx.dama(), Dama::Slave(SLAVE));
 
     let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
     assert_eq!((link.to_string().as_str(), effects.transmit), ("SabmSent", vec![sabm_out()]));
 
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(as_master(ua_response())));
     assert_eq!(link.to_string(), "Connected");
-    assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 0 });
+    assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered: 0 });
 }
 
 #[test]
@@ -2304,14 +2304,14 @@ fn a_link_released_to_a_master_to_be_asked_for_again_is_asked_for_as_with_no_mas
     let (link, mut ctx) = under_master();
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(as_master(frmr_response())));
     assert_eq!((link.to_string().as_str(), effects.transmit), ("AwaitingRelease", vec![]));
-    assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 0 });
+    assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered: 0 });
     let (link, effects) = link.take_turn(&mut ctx);
     assert_eq!(effects.transmit, vec![disc_out()]);
 
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(as_master(ua_response())));
     assert_eq!((link.to_string().as_str(), effects.transmit), ("SabmSent", vec![sabm_out()]));
     assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.t1()));
-    assert_eq!(ctx.dama(), Dama::Slave);
+    assert_eq!(ctx.dama(), Dama::Slave(SLAVE));
 }
 
 #[test]
@@ -2323,7 +2323,7 @@ fn a_link_that_has_ended_is_under_no_master() {
         let (link, mut ctx) = under_master();
         let (link, _) = link.handle(&mut ctx, ends);
         assert_eq!(link.to_string(), "Disconnected");
-        assert_eq!(ctx.dama(), Dama::Slave);
+        assert_eq!(ctx.dama(), Dama::Slave(SLAVE));
     }
 }
 
@@ -2365,7 +2365,7 @@ fn a_busy_master_gets_no_i_frames_and_n2_such_turns_end_the_link() {
             vec![poll_answered(0)],
             "the answer alone, as Linux requeues nothing while the peer is busy"
         );
-        assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered });
+        assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered });
         link = next;
     }
     let (link, effects) = turn(link, &mut ctx, busy_poll());
@@ -2385,12 +2385,12 @@ fn a_master_that_stays_busy_with_nothing_out_ends_the_link_only_while_a_disconne
     let (mut link, mut ctx) = under_master();
     for _ in 0..2 * ctx.params.max_retries {
         link = turn(link, &mut ctx, busy_poll()).0;
-        assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 0 });
+        assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered: 0 });
     }
     ctx.set_disconnect(Disconnect::Pending);
     for unanswered in 1..ctx.params.max_retries {
         link = turn(link, &mut ctx, busy_poll()).0;
-        assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered });
+        assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered });
     }
     let (link, effects) = turn(link, &mut ctx, busy_poll());
     assert!(matches!(link, Link::Disconnected(_)), "{link}");
@@ -2425,7 +2425,7 @@ fn a_master_that_is_no_longer_busy_gets_the_frame_again() {
         vec![poll_answered(0), our_text(0, b"one")],
         "an RR clears the busy condition, and the frame goes again"
     );
-    assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 2 });
+    assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered: 2 });
 }
 
 /// The master's I frame `ns`, unpolled, acknowledging nothing of ours.
@@ -2593,14 +2593,17 @@ fn under_a_master_the_first_frame_out_leaves_t3_watching_the_master() {
 }
 
 #[test]
-fn a_link_gives_up_on_a_silent_master_after_t3_and_in_three_minutes_at_most() {
-    let three_minutes = Duration::from_secs(180);
-    for (t3, silence) in [
-        (Some(OWN_T3), OWN_T3),
-        (Some(Duration::from_secs(86_400)), three_minutes),
-        (None, three_minutes),
+fn a_link_gives_up_on_a_silent_master_after_t3_and_no_later_than_its_port_says() {
+    let a_minute = Duration::from_secs(60);
+    let ten_minutes = Duration::from_secs(600);
+    let a_day = Duration::from_secs(86_400);
+    for (master_silence, t3, silence) in [
+        (a_minute, Some(OWN_T3), OWN_T3),
+        (a_minute, Some(a_day), a_minute),
+        (a_minute, None, a_minute),
+        (ten_minutes, Some(a_day), ten_minutes),
     ] {
-        let mut ctx = link_context().with_dama_slave();
+        let mut ctx = link_context().with_dama_slave(DamaSlave { master_silence });
         for params in [&mut ctx.params, &mut ctx.configured] {
             params.idle_timeout = t3;
         }
@@ -2657,7 +2660,7 @@ fn a_dama_port_answers_a_station_it_has_no_link_to() {
     // link to must be in the effects themselves, where the switch
     // reads it: a window that is never drained would lose it, and
     // holding makes no sense for a link that does not exist.
-    let mut ctx = link_context().with_dama_slave();
+    let mut ctx = link_context().with_dama_slave(SLAVE);
 
     // A master's SABM this station will not take.
     let refused = Link::answer_disconnected(
@@ -2807,7 +2810,7 @@ fn a_link_that_gives_up_hands_out_what_the_master_sent() {
 
 #[test]
 fn a_link_on_a_dama_slave_port_is_standard_ax25_until_a_master_speaks() {
-    let mut ctx = link_context().with_dama_slave();
+    let mut ctx = link_context().with_dama_slave(SLAVE);
     // A station that is no master: its SABM is answered and its
     // link sends without waiting to be polled.
     let (link, effects) = Link::Disconnected(Disconnected).handle(
@@ -3171,11 +3174,11 @@ fn a_poll_that_acknowledges_everything_clears_the_unanswered_count() {
     let (link, mut ctx) = under_master();
     let (link, _) = link.handle(&mut ctx, data(b"one"));
     let (link, _) = turn(link, &mut ctx, poll(0));
-    assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 0 });
+    assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered: 0 });
     let (link, _) = turn(link, &mut ctx, poll(0));
-    assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 1 });
+    assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered: 1 });
     let _ = turn(link, &mut ctx, poll(1));
-    assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 0 });
+    assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered: 0 });
 }
 
 #[test]
@@ -3202,7 +3205,7 @@ fn only_a_link_that_is_up_has_a_connected_state() {
 
 #[test]
 fn a_link_recovering_when_a_master_first_speaks_leaves_recovery() {
-    let mut ctx = link_context().with_dama_slave();
+    let mut ctx = link_context().with_dama_slave(SLAVE);
     let (link, _) =
         Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(sabm_command()));
     let (link, effects) = link.handle(&mut ctx, data(b"one"));
@@ -3234,7 +3237,7 @@ fn a_link_recovering_when_a_master_first_speaks_leaves_recovery() {
         ],
         "the poll is answered, and what the master has not acknowledged goes again"
     );
-    assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 1 });
+    assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered: 1 });
 
     let (link, effects) = turn(link, &mut ctx, poll(1));
     assert!(matches!(link, Link::Connected(_)), "{link}");
@@ -3249,7 +3252,7 @@ fn a_link_recovering_when_a_master_first_speaks_leaves_recovery() {
             vec![]
         )]
     );
-    assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 0 });
+    assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered: 0 });
 
     let (link, effects) = link.handle(&mut ctx, data(b"two"));
     assert_eq!(effects.indications, vec![], "taken, not handed back");
@@ -4166,12 +4169,12 @@ fn a_reject_under_a_master_waits_for_the_turn_and_is_the_answer() {
 
 #[test]
 fn a_poll_on_a_slave_port_no_master_has_spoken_on_leaves_the_link_be() {
-    let mut ctx = link_context().with_dama_slave();
+    let mut ctx = link_context().with_dama_slave(SLAVE);
     let link = connected_link(&mut ctx);
     let (link, effects) = link.take_turn(&mut ctx);
     assert!(matches!(link, Link::Connected(_)));
     assert_eq!(effects, Effects::EMPTY);
-    assert_eq!(ctx.dama(), Dama::Slave);
+    assert_eq!(ctx.dama(), Dama::Slave(SLAVE));
 }
 
 #[test]

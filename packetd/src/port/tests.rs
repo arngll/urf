@@ -71,7 +71,7 @@ impl Mac {
             from_masters: crossbeam_channel::unbounded(),
             beacons: crate::beacon::Beacons::new(&PortArngll::default(), Instant::now()),
             arngll: PortArngll::default(),
-            dama_slave: false,
+            dama_slave: None,
             long_info_fields: false,
             security: None,
         }
@@ -203,7 +203,7 @@ impl Mac {
 
     /// The same Mac, doing ARNGLL as `arngll` says (for tests).
     pub(crate) fn with_dama_slave(mut self) -> Self {
-        self.dama_slave = true;
+        self.dama_slave = Some(DamaSlave { master_silence: Duration::from_secs(180) });
         self
     }
 }

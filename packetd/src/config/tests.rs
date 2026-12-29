@@ -1422,12 +1422,38 @@ fn a_kill_timer_that_is_not_seconds_is_refused() {
         "a kill timer is no longer bounded to a u16 of seconds"
     );
 }
+fn dama_slave(body: &str) -> Result<Option<DamaSlave>, String> {
+    let config = Config::parse(&config_with_ax25(body)).map_err(|e| e.to_string())?;
+    Ok(config.ports["vhf"].ax25.dama_slave)
+}
+
+fn waiting_for(seconds: u64) -> Option<DamaSlave> {
+    Some(DamaSlave { master_silence: Duration::from_secs(seconds) })
+}
+
 #[test]
 fn a_port_says_whether_it_is_a_dama_slave() {
-    let cfg = Config::parse(&config_with_ax25("dama-slave #true")).unwrap();
-    assert!(cfg.ports["vhf"].ax25.dama_slave);
-    let cfg = Config::parse(&config_with_ax25("")).unwrap();
-    assert!(!cfg.ports["vhf"].ax25.dama_slave, "a channel with no master");
+    assert_eq!(dama_slave("dama-slave #true"), Ok(waiting_for(180)));
+    assert_eq!(dama_slave("dama-slave #false"), Ok(None));
+    assert_eq!(dama_slave(""), Ok(None), "a channel with no master");
+}
+
+#[test]
+fn a_dama_slave_says_how_long_its_master_may_be_silent() {
+    let slave = |silence: &str| dama_slave(&format!("dama-slave #true\n{silence}"));
+    assert_eq!(slave("dama-master-silence \"5m\""), Ok(waiting_for(300)));
+    assert_eq!(slave("dama-master-silence 90"), Ok(waiting_for(90)));
+    let zero = "port \"vhf\" dama-master-silence = \"0\": must be greater than zero";
+    assert_eq!(slave("dama-master-silence \"0s\""), Err(zero.to_owned()));
+}
+
+#[test]
+fn a_port_that_is_no_dama_slave_cannot_say_how_long_a_master_may_be_silent() {
+    let refusal = "port \"vhf\" dama-master-silence = \"3m\": \
+                   means nothing without dama-slave #true";
+    for body in ["dama-master-silence \"3m\"", "dama-slave #false\ndama-master-silence \"3m\""] {
+        assert_eq!(dama_slave(body), Err(refusal.to_owned()), "{body}");
+    }
 }
 
 /// A port offers LinBPQ's compression in its XIDs only when it says so.

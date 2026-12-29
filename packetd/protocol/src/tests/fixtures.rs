@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::num::NonZeroU32;
+use std::time::Duration;
 
 use bytes::Bytes;
 use urf::ax25::codec::{Frame, Path, Unnumbered};
@@ -8,7 +9,9 @@ use urf::station;
 use urf::station::testing::id;
 use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
-use crate::ax25::state::{LinkContext, NegotiatedParams};
+use crate::ax25::state::{DamaSlave, LinkContext, NegotiatedParams};
+
+pub(crate) const SLAVE: DamaSlave = DamaSlave { master_silence: Duration::from_secs(180) };
 
 pub(crate) fn local() -> station::Id {
     id("NJ7P")
