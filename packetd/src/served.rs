@@ -405,6 +405,11 @@ pub(crate) struct Held<S> {
 pub(crate) struct Abandoning(tokio::sync::oneshot::Sender<session::Closed>);
 
 impl Abandoning {
+    pub(crate) fn new() -> (Self, tokio::sync::oneshot::Receiver<session::Closed>) {
+        let (abandoning, abandoned) = tokio::sync::oneshot::channel();
+        (Self(abandoning), abandoned)
+    }
+
     pub(crate) fn abandon(self, why: session::Closed) {
         let _ = self.0.send(why);
     }
@@ -412,8 +417,15 @@ impl Abandoning {
 
 impl<S: Send + 'static> Held<S> {
     pub(crate) fn new(answer: impl FnOnce(Decision<S>) + Send + 'static) -> (Self, Abandoning) {
-        let (abandoning, abandoned) = tokio::sync::oneshot::channel();
-        (Self { answering: Some(Box::new(answer)), abandoned }, Abandoning(abandoning))
+        let (abandoning, abandoned) = Abandoning::new();
+        (Self::abandoned_by(abandoned, answer), abandoning)
+    }
+
+    pub(crate) fn abandoned_by(
+        abandoned: tokio::sync::oneshot::Receiver<session::Closed>,
+        answer: impl FnOnce(Decision<S>) + Send + 'static,
+    ) -> Self {
+        Self { answering: Some(Box::new(answer)), abandoned }
     }
 
     pub(crate) async fn abandoned(&mut self) -> session::Closed {

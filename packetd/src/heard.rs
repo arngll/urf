@@ -199,6 +199,10 @@ impl Stations {
         }
     }
 
+    pub(crate) fn last_heard(&self, station: station::Id) -> Option<Instant> {
+        self.by_station.get(&station)?.last_heard.map(|(_, heard)| heard)
+    }
+
     pub(crate) fn observed(
         &self,
         configured: impl Fn(station::Id) -> bool,

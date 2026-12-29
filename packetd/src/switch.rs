@@ -8,20 +8,21 @@
 //! callers interact through typed methods on [`Handle`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::{NonZeroU16, NonZeroU32};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use crossbeam_channel::{Receiver, Sender};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tracing::warn;
 
 use protocol::arngll::relay::Arrived;
 use protocol::ax25::link::Link;
 use protocol::ax25::n_n;
 use protocol::ax25::state::{LinkContext, NegotiatedParams};
+use protocol::flexnet::through::Passing;
 use protocol::netrom::routing::Via;
 use protocol::rose::access::is_address_field;
 use protocol::seq::Window;
@@ -79,6 +80,8 @@ fn asks_for_v22(frame: &urf::ax25::codec::Addressed) -> bool {
 }
 
 const MONITOR_BEHIND: &str = "monitor_behind";
+
+const THROUGH_CALL_UNANSWERED_AFTER: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct LinkKey {
@@ -145,6 +148,24 @@ pub(crate) enum FromLink {
     Up(LinkKey, CameUp),
     AnotherPid(LinkKey),
     Nodes { via: Via<port::Num>, info: Bytes },
+    Call(Box<Calling>),
+}
+
+pub(crate) struct Calling {
+    pub(crate) key: LinkKey,
+    pub(crate) modulus: Modulus,
+    pub(crate) passing: Passing,
+    pub(crate) held: Held,
+    pub(crate) abandoned: oneshot::Receiver<session::Closed>,
+}
+
+impl std::fmt::Debug for Calling {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Calling")
+            .field("key", &self.key)
+            .field("passing", &self.passing)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -529,11 +550,11 @@ enum Caller {
     Linked(Sender<urf::ax25::codec::Addressed>),
 }
 
-#[derive(Clone, Copy)]
 enum Claim {
     Ends,
     Digipeater { at: usize, modulus: Modulus },
     UserAccess(usize),
+    Flexnet(Passing),
 }
 
 struct Ringing {
@@ -550,25 +571,29 @@ pub(crate) enum Beneath {
     Neighbor(LinkKey),
 }
 
-struct Held {
+pub(crate) struct Held {
     switch: Handle,
     key: LinkKey,
     serial: u64,
     call: Option<(Heard, Origin)>,
-    every_pid: Carries,
     refusal: Route,
 }
 
 impl Held {
-    fn accept(mut self, settings: Settings<Setting>) -> Option<crate::session::Session> {
-        let (heard, origin) = self.call.take()?;
+    pub(crate) fn accept(
+        mut self,
+        settings: Settings<Setting>,
+        attachment: session::Attachment,
+    ) -> bool {
+        let Some((heard, origin)) = self.call.take() else {
+            return false;
+        };
         let Unplaced { entry, inbox, params } =
             self.switch.unplaced(&self.key, &origin.route, heard.mode);
         let frames = entry.tx.clone();
-        let outcome = self.switch.place_answered(self.key, self.serial, entry)?;
-        let (attachment, session) = crate::session::attach();
-        let carries = if every_pid(&settings) { self.every_pid.clone() } else { Carries::OnePid };
-        let attachment = attachment.carrying(carries);
+        let Some(outcome) = self.switch.place_answered(self.key, self.serial, entry) else {
+            return false;
+        };
         match outcome {
             InsertOutcome::Existing(negotiated) => {
                 negotiated.attach(Served::Called(attachment, Box::new(heard.frame), settings));
@@ -590,26 +615,34 @@ impl Held {
                 self.switch.log_if_at_capacity(&refused, &self.key);
                 self.switch.refuse_along(heard, &self.refusal);
                 self.switch.shared.report_if_down();
-                return None;
+                return false;
             }
         }
-        Some(session)
+        true
     }
-}
 
-impl Drop for Held {
-    fn drop(&mut self) {
+    pub(crate) fn let_go(mut self) {
+        self.end(|_, _| ());
+    }
+
+    fn end(&mut self, answer: impl FnOnce(&Self, Heard)) {
         let Some((heard, _)) = self.call.take() else {
             return;
         };
         let Some(holding) = self.switch.unhold(&self.key, self.serial) else {
             return;
         };
-        self.switch.refuse_along(heard, &self.refusal);
+        answer(self, heard);
         if let Some(negotiated) = holding.link {
             negotiated.disconnect();
         }
         self.switch.shared.report_if_down();
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.end(|held, heard| held.switch.refuse_along(heard, &held.refusal));
     }
 }
 
@@ -1473,11 +1506,11 @@ impl Handle {
         frame: &mut urf::ax25::codec::Addressed,
         ui: bool,
     ) -> Option<station::Id> {
-        let ours: Vec<station::Id> = if self.shared.ports[&hearing].digipeat().repeats(ui) {
-            self.all_ids()
-        } else {
-            Vec::new()
-        };
+        let mac = &self.shared.ports[&hearing];
+        let mut ours = if mac.digipeat().repeats(ui) { self.all_ids() } else { Vec::new() };
+        if let Some(node) = mac.flexnet_node() {
+            ours.extend(frame.digipeaters().into_iter().filter(|hop| node.contains(*hop)));
+        }
         std::iter::from_fn(|| {
             if self.claimed(hearing, frame).is_some() {
                 return None;
@@ -1500,7 +1533,22 @@ impl Handle {
         {
             return Some(Claim::Digipeater { at, modulus });
         }
-        self.user_access(frame).map(Claim::UserAccess)
+        let to_rose = self.user_access(frame).map(Claim::UserAccess);
+        to_rose.or_else(|| self.passing(port, frame).map(Claim::Flexnet))
+    }
+
+    fn passing(&self, hearing: port::Num, frame: &urf::ax25::codec::Addressed) -> Option<Passing> {
+        let node = self.mac(hearing)?.flexnet_node()?;
+        let passing = Passing::new(frame.path(), node)?;
+        let ends_here =
+            !passing.has_hops_ahead() && self.serves(hearing, *frame.dst_id(), *frame.src_id());
+        (!ends_here).then_some(passing)
+    }
+
+    fn serves(&self, hearing: port::Num, local: station::Id, remote: station::Id) -> bool {
+        self.answers_to(hearing, local)
+            || self.port_answering(local).is_some()
+            || self.shared.listeners.takes_calls_at(local, remote)
     }
 
     fn between_ends(
@@ -1532,6 +1580,32 @@ impl Handle {
             Claim::UserAccess(_)
                 if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Ui)) => {}
             Claim::UserAccess(at) => self.answer_user(heard, at),
+            Claim::Flexnet(passing) => self.pass_to_flexnet(heard, passing),
+        }
+    }
+
+    fn pass_to_flexnet(&self, heard: Heard, passing: Passing) {
+        if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Ui)) {
+            return;
+        }
+        if is_xid_command(&heard.frame) {
+            return self.open_link(heard, Admitted::TextService);
+        }
+        let refusal = self.way_back_from_here(&heard.frame);
+        let modulus = calls_at(&heard.frame).filter(|_| !self.refuses_v22(&heard));
+        let Some(modulus) = modulus else {
+            return self.refuse_along(heard, &refusal);
+        };
+        let key = heard.key;
+        let origin = Origin { route: refusal.clone(), opened: Opened::Access };
+        let Some((held, abandoned)) = self.hold_unanswered(heard, origin, refusal) else {
+            return;
+        };
+        let calling = Calling { key, modulus, passing, held, abandoned };
+        let tap = self.shared.taps.get(Owner::Flexnet);
+        if tap.is_none_or(|tap| tap.try_send(FromLink::Call(Box::new(calling))).is_err()) {
+            warn!(port = %key.port, remote = %key.remote, local = %key.local,
+                "FlexNet is not taking calls through the node; refusing");
         }
     }
 
@@ -1642,10 +1716,13 @@ impl Handle {
     }
 
     fn ours_from(&self, hops: &[station::Id], at: usize) -> usize {
-        hops[..at]
-            .iter()
-            .rposition(|hop| self.port_answering(*hop).is_none())
-            .map_or(0, |last| last + 1)
+        hops[..at].iter().rposition(|hop| !self.is_own_hop(*hop)).map_or(0, |last| last + 1)
+    }
+
+    fn is_own_hop(&self, hop: station::Id) -> bool {
+        self.shared.ports.values().any(|mac| {
+            mac.answers_as(hop) || mac.flexnet_node().is_some_and(|node| node.contains(hop))
+        })
     }
 
     fn way_back(&self, hops: &[station::Id], at: usize) -> Route {
@@ -2049,40 +2126,23 @@ impl Handle {
         let Ringing { modulus, origin, via, through, refusal } = ringing;
         let key = heard.key;
         let mode = self.mode_to(key.port, via.first().copied().unwrap_or(key.remote), heard.mode);
-        let mut table = self.shared.links.write();
-        let link = match table.get(&key) {
-            Some(Entry::Held(_)) => return,
-            Some(Entry::Link(link)) => {
-                let link = link.tx.clone();
-                drop(table);
-                self.dispatch_to_existing(heard, &link);
-                return;
-            }
-            Some(Entry::AwaitsCall(link)) => Some(link.clone()),
-            None => None,
+        let Some((call, abandoned)) =
+            self.hold_unanswered(Heard { mode, ..heard }, origin, refusal)
+        else {
+            return;
         };
-        let serial = self.shared.holds.fetch_add(1, Ordering::Relaxed);
-        let call = Some((Heard { mode, ..heard }, origin));
-        let last_repeated = refusal.last_repeated();
-        let every_pid = match through {
+        let for_every_pid = match through {
             Some(_) => Carries::Digipeated,
             None => self.every_pid_of(&key),
         };
-        let call = Held { switch: self.clone(), key, serial, call, every_pid, refusal };
-        let (held, abandoning) = crate::served::Held::new(move |decision| {
+        let held = crate::served::Held::abandoned_by(abandoned, move |decision| {
             if let crate::served::Decision::Accept(reply, settings) = decision {
-                reply.send(call.accept(settings));
+                let (attachment, session) = session::attach();
+                let carries = if every_pid(&settings) { for_every_pid } else { Carries::OnePid };
+                let accepted = call.accept(settings, attachment.carrying(carries));
+                reply.send(accepted.then_some(session));
             }
         });
-        let abandoning = if self.takes_no_more() {
-            abandoning.abandon(crate::session::Closed::DaemonShutdown);
-            None
-        } else {
-            Some(abandoning)
-        };
-        let holding = Holding { serial, abandoning, last_repeated, link };
-        table.insert(key, Entry::Held(holding));
-        drop(table);
         let offered = self.shared.listeners.offer(crate::listener::Incoming::Held {
             key,
             mode,
@@ -2094,6 +2154,41 @@ impl Handle {
         if offered.is_err() {
             tracing::debug!(port = %key.port, remote = %key.remote, local = %key.local, "no listener took the call");
         }
+    }
+
+    fn hold_unanswered(
+        &self,
+        heard: Heard,
+        origin: Origin,
+        refusal: Route,
+    ) -> Option<(Held, oneshot::Receiver<session::Closed>)> {
+        let key = heard.key;
+        let mut table = self.shared.links.write();
+        let link = match table.get(&key) {
+            Some(Entry::Held(_)) => return None,
+            Some(Entry::Link(link)) => {
+                let link = link.tx.clone();
+                drop(table);
+                self.dispatch_to_existing(heard, &link);
+                return None;
+            }
+            Some(Entry::AwaitsCall(link)) => Some(link.clone()),
+            None => None,
+        };
+        let serial = self.shared.holds.fetch_add(1, Ordering::Relaxed);
+        let last_repeated = refusal.last_repeated();
+        let call = Some((heard, origin));
+        let held = Held { switch: self.clone(), key, serial, call, refusal };
+        let (abandoning, abandoned) = Abandoning::new();
+        let abandoning = if self.takes_no_more() {
+            abandoning.abandon(crate::session::Closed::DaemonShutdown);
+            None
+        } else {
+            Some(abandoning)
+        };
+        let holding = Holding { serial, abandoning, last_repeated, link };
+        table.insert(key, Entry::Held(holding));
+        Some((held, abandoned))
     }
 
     /// Whether a request to open a link is one this station answers,
@@ -2338,6 +2433,13 @@ impl Handle {
         Carries::RoseUser { link_resets: users.is_none_or(|users| users.link_resets) }
     }
 
+    pub(crate) fn last_heard_on(&self, station: station::Id) -> Option<port::Num> {
+        let heard = |(&port, mac): (&port::Num, &Arc<port::Mac>)| {
+            mac.last_heard(station).map(|at| (at, port))
+        };
+        self.shared.ports.iter().filter_map(heard).max().map(|(_, port)| port)
+    }
+
     pub(crate) fn every_pid_of(&self, key: &LinkKey) -> Carries {
         let (listeners, taps) = (self.listeners().clone(), self.taps());
         Carries::Station(Unlisted { listeners, taps, address: key.local, port: key.port })
@@ -2369,6 +2471,30 @@ impl Handle {
         let serve = serving(carries, paclen(settings));
         let if_linked = IfLinked::Refuse(CallRefused::AlreadyLinked);
         self.place_on(key, route, given, asked, serve, if_linked)
+    }
+
+    pub(crate) fn dial_through(
+        &self,
+        key: LinkKey,
+        route: Route,
+        modulus: Modulus,
+    ) -> Result<session::Session, CallRefused> {
+        use protocol::ax25::Version;
+        let asked_once = |params: LinkParams| {
+            let version = match modulus {
+                Modulus::Mod128 if params.version.speaks_v22() => Version::V20Plus,
+                Modulus::Mod8 | Modulus::Mod128 => Version::V20,
+            };
+            LinkParams {
+                version,
+                call_tries: Some(NonZeroU8::MIN),
+                params: params.params.with_ack_timeout(THROUGH_CALL_UNANSWERED_AFTER),
+                ..params
+            }
+        };
+        let serve = serving(Carries::Digipeated, None);
+        let if_linked = IfLinked::Refuse(CallRefused::AlreadyLinked);
+        self.place_on(key, route, None, asked_once, serve, if_linked)
     }
 
     pub(crate) fn dial_under(

@@ -7,18 +7,26 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use protocol::flexnet::peer::{Caller, Effects, LinkRequest, News, Peer, Tick};
 use protocol::flexnet::routes::{self, Table};
+use protocol::flexnet::through::Passing;
 use protocol::flexnet::wire::{Entry, Message, Ticks};
 use protocol::netrom::routing::Via;
 use tokio::sync::oneshot;
 use tracing::{debug, info};
+use urf::ax25::wire::Path;
 use urf::flexnet::Addresses;
 use urf::station;
 
-use crate::identity::FlexnetNode;
+use crate::api::route::Way;
+use crate::identity::{FlexnetNode, Neighbor};
 use crate::neighbor::{Links, NeighborLink, Polled};
 use crate::port;
 use crate::served::{self, Picked};
-use crate::switch::{self, CameUp, FromLink, LinkKey, Owner, Tapped};
+use crate::session;
+use crate::switch::{self, Calling, CameUp, FromLink, LinkKey, Owner, Tapped};
+
+mod through;
+
+use through::{FarEnd, Joined, Unanswered};
 
 const TICK: Duration = Duration::from_millis(100);
 
@@ -29,6 +37,7 @@ pub(crate) struct Handle {
 
 pub(crate) enum Command {
     Report(Report),
+    Neighbors(Vec<Neighbor>),
     Quiesce(crossbeam_channel::Sender<()>),
     Shutdown,
 }
@@ -53,6 +62,14 @@ pub(crate) enum Reached {
     Through(Via<port::Num>),
 }
 
+impl Reached {
+    pub(crate) fn neighbor(self) -> Via<port::Num> {
+        match self {
+            Self::Directly(neighbor) | Self::Through(neighbor) => neighbor,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NoFlexnet;
 
@@ -72,6 +89,10 @@ impl Handle {
         served::ask(&self.commands, report).await.ok_or(NoFlexnet)
     }
 
+    pub(crate) fn neighbors_are(&self, neighbors: Vec<Neighbor>) {
+        let _ = self.commands.send(Command::Neighbors(neighbors));
+    }
+
     pub(crate) fn quiesce(&self) -> crossbeam_channel::Receiver<()> {
         let (down, heard) = crossbeam_channel::bounded(1);
         let _ = self.commands.send(Command::Quiesce(down));
@@ -86,6 +107,7 @@ impl Handle {
 pub(crate) struct Setup {
     pub(crate) switch: switch::Handle,
     pub(crate) node: FlexnetNode,
+    pub(crate) neighbors: Vec<Neighbor>,
     pub(crate) tap: crossbeam_channel::Receiver<FromLink>,
 }
 
@@ -114,6 +136,8 @@ pub(crate) struct Flexnet {
     table: Table,
     peers: BTreeMap<Via<port::Num>, Peer>,
     links: Links<Link>,
+    neighbors: Vec<Neighbor>,
+    joined: Vec<Joined>,
     tap: crossbeam_channel::Receiver<FromLink>,
     commands: crossbeam_channel::Receiver<Command>,
     quiescing: served::Quiescing,
@@ -124,7 +148,7 @@ pub(crate) struct Flexnet {
 
 impl Flexnet {
     fn new(setup: Setup, commands: crossbeam_channel::Receiver<Command>, now: Instant) -> Self {
-        let Setup { switch, node, tap } = setup;
+        let Setup { switch, node, neighbors: configured, tap } = setup;
         let began = Ticks(0);
         let Addresses { callsign, ssids } = node.addresses;
         let neighbors = node.neighbors.iter().map(|neighbor| neighbor.at.id);
@@ -139,6 +163,8 @@ impl Flexnet {
             table,
             peers: peers.collect(),
             links: Links::new(Owner::Flexnet, node.addresses.lowest()),
+            neighbors: configured,
+            joined: Vec::new(),
             tap,
             commands,
             quiescing: served::Quiescing::default(),
@@ -161,6 +187,7 @@ impl Flexnet {
 
     fn tend(&mut self) {
         self.poll_links();
+        self.pump_joined();
         if self.now >= self.next_tick {
             self.next_tick = self.began + TICK * self.ticks().0.saturating_add(1);
             self.tick_peers();
@@ -338,8 +365,57 @@ impl Flexnet {
                     self.on_another_pid(via);
                 }
             }
+            FromLink::Call(call) => self.on_call(*call),
             FromLink::Nodes { .. } => {}
         }
+    }
+
+    fn on_call(&mut self, call: Calling) {
+        let Calling { key, modulus, passing, held, abandoned } = call;
+        let (caller, called) = (key.remote, key.local);
+        let Some((port, route)) = self.onward(&passing) else {
+            debug!(%caller, %called, "FlexNet: no way onward for a call through the node");
+            return held.let_go();
+        };
+        let onward = LinkKey { port, remote: called, local: caller };
+        let link = match self.switch.dial_through(onward, route, modulus) {
+            Ok(link) => link,
+            Err(why) => {
+                debug!(%caller, %called, %port, ?why, "FlexNet: a call through the node refused");
+                return;
+            }
+        };
+        info!(%caller, %called, %port, "FlexNet: a call through the node");
+        let (attachment, call) = session::attach();
+        let unanswered = Unanswered::new(held, abandoned, attachment);
+        self.joined.push(Joined::holding(
+            (FarEnd(caller), call),
+            (FarEnd(called), link),
+            unanswered,
+        ));
+    }
+
+    fn onward(&self, passing: &Passing) -> Option<(port::Num, switch::Route)> {
+        let next = passing.next_station();
+        let heard = || {
+            let port = self.switch.last_heard_on(next)?;
+            Some(Way { port, via: Path::DIRECT })
+        };
+        let Way { port, via } =
+            Way::known(next, &self.neighbors, self.resolve(next)).or_else(heard)?;
+        let onward = passing.onward(&via, |station| self.table.resolve(station).is_some())?;
+        Some((port, switch::Route::along(onward.repeated, onward.ahead)))
+    }
+
+    fn pump_joined(&mut self) {
+        self.joined.retain_mut(|joined| {
+            drop(joined.given_up(Unanswered::was_abandoned));
+            let over = joined.pump();
+            if let Some((unanswered, answer)) = joined.answered() {
+                unanswered.answer(answer);
+            }
+            !over
+        });
     }
 
     fn on_report(&self, report: Report) {
@@ -396,6 +472,7 @@ impl served::Thread for Flexnet {
         match picked {
             Picked::Tap(from_link) => self.on_link(from_link),
             Picked::Command(Command::Report(report)) => self.on_report(report),
+            Picked::Command(Command::Neighbors(neighbors)) => self.neighbors = neighbors,
             Picked::Command(Command::Quiesce(down)) => self.quiescing.ask(down),
             Picked::Command(Command::Shutdown) | Picked::CommandsGone | Picked::TapGone => {
                 return false;

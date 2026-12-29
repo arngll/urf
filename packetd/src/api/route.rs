@@ -23,6 +23,46 @@ pub(crate) enum Route {
     Port { port: port::Num, via: Path },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Way {
+    pub(crate) port: port::Num,
+    pub(crate) via: Path,
+}
+
+impl Way {
+    pub(crate) fn known(
+        destination: station::Id,
+        neighbors: &[Neighbor],
+        flexnet: Option<Reached>,
+    ) -> Option<Self> {
+        Self::configured(destination, neighbors).or_else(|| Self::by_flexnet(flexnet?, neighbors))
+    }
+
+    fn configured(destination: station::Id, neighbors: &[Neighbor]) -> Option<Self> {
+        let known = neighbors.iter().filter(|known| known.at.id == destination);
+        let lowest = known.min_by_key(|known| known.at.port)?;
+        Some(Self { port: lowest.at.port, via: lowest.via.clone() })
+    }
+
+    fn by_flexnet(reached: Reached, neighbors: &[Neighbor]) -> Option<Self> {
+        let at = reached.neighbor();
+        let digipeater = match reached {
+            Reached::Directly(_) => None,
+            Reached::Through(neighbor) => Some(neighbor.id),
+        };
+        let configured = neighbors.iter().find(|known| known.at == at);
+        let way = configured.map_or(Path::DIRECT, |known| known.via.clone());
+        let via = Path::new(way.iter().copied().chain(digipeater).collect()).ok()?;
+        Some(Self { port: at.port, via })
+    }
+}
+
+impl From<Way> for Route {
+    fn from(Way { port, via }: Way) -> Self {
+        Self::Port { port, via }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NotRouted {
     NoRoute,
@@ -56,8 +96,13 @@ impl Route {
                 let known = match dial.via.first() {
                     Some(first) => Self::by_first_hop(*first, dial, neighbors)?,
                     None if answered_here => Some(Self::Loopback),
-                    None => Self::configured(dial.destination, neighbors)
-                        .or_else(|| Self::by_flexnet(flexnet?, ports, neighbors)),
+                    None => {
+                        let usable = |reached: &Reached| {
+                            ports.iter().any(|port| port.num == reached.neighbor().port)
+                        };
+                        let known = Way::known(dial.destination, neighbors, flexnet.filter(usable));
+                        known.map(Self::from)
+                    }
                 };
                 known
                     .or_else(|| Self::from_source(source, dial, ports))
@@ -65,26 +110,6 @@ impl Route {
             }
         };
         if route.offers(dial, ports) { Ok(route) } else { Err(NotRouted::ModeNotOffered) }
-    }
-
-    fn configured(destination: station::Id, neighbors: &[Neighbor]) -> Option<Self> {
-        let known = neighbors.iter().filter(|known| known.at.id == destination);
-        let lowest = known.min_by_key(|known| known.at.port)?;
-        Some(Self::Port { port: lowest.at.port, via: lowest.via.clone() })
-    }
-
-    fn by_flexnet(reached: Reached, ports: &[Port], neighbors: &[Neighbor]) -> Option<Self> {
-        let (at, digipeater) = match reached {
-            Reached::Directly(at) => (at, None),
-            Reached::Through(at) => (at, Some(at.id)),
-        };
-        if !ports.iter().any(|port| port.num == at.port) {
-            return None;
-        }
-        let configured = neighbors.iter().find(|known| known.at == at);
-        let way = configured.map_or(Path::DIRECT, |known| known.via.clone());
-        let via = Path::new(way.iter().copied().chain(digipeater).collect()).ok()?;
-        Some(Self::Port { port: at.port, via })
     }
 
     fn by_first_hop(

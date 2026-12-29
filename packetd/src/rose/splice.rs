@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: ISC
 
-//! A user's AX.25 link spliced to a ROSE call: what one side says goes
-//! to the other, in order, while the other takes it, and a side that
-//! ends ends the other once everything it said has gone (W2VY, "The
+//! A user's AX.25 link spliced to a ROSE call (W2VY, "The
 //! ROSE X.25 Packet Switch", 1989, Addressing, USERPORT;
 //! `docs/packetd/formal/rose_splice.tla`).
 //!
-//! Each side is a session's end, as a client holds one: the user's
-//! link's from the switch, and the call's from the ROSE thread's own
-//! serving of it.  So a slow side is slowed the way a slow client is,
-//! the call's far end told RNR and the user's link its receiver busy.
-//! A call put through to a user is held unanswered until the link to
-//! the user is up, and cleared if it never comes up.
+//! The user's link's end comes from the switch, and the call's from the
+//! ROSE thread's own serving of it.  So a slow side is slowed the way a
+//! slow client is, the call's far end told RNR and the user's link its
+//! receiver busy.  A call put through to a user is held unanswered until
+//! the link to the user is up, and cleared if it never comes up.
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), rose.
 
@@ -24,141 +21,64 @@ use urf_protocol::ax25::Pid;
 
 use super::{CallKey, Setting};
 use crate::served::Held;
-use crate::session::{self, NotTaken, Received, Request};
+use crate::session::{self, Received, Request};
+use crate::splice::Side;
 
-/// One side of a splice: its session, what it said that the other side
-/// has not yet taken, whether it has said it is up, and why it ended,
-/// once it has.
-struct End {
-    reader: session::Reader,
-    writer: session::Writer,
-    held: Option<Request>,
-    up: bool,
+/// A user's link and a ROSE call, spliced.
+pub(super) type Splice = crate::splice::Splice<RoseCall, UserLink, Unanswered>;
+
+pub(super) struct RoseCall {
     placed_to: Option<station::Id>,
-    ended: Option<session::Closed>,
-    let_go: bool,
-    resets_the_other: bool,
+    resets_link: bool,
 }
 
-impl End {
-    fn new(session: session::Session) -> Self {
-        let (reader, writer) = session.split();
-        Self {
-            reader,
-            writer,
-            held: None,
-            up: false,
-            placed_to: None,
-            ended: None,
-            let_go: false,
-            resets_the_other: true,
-        }
+impl RoseCall {
+    pub(super) fn placed(called: station::Id, resets_link: bool) -> Self {
+        Self { placed_to: Some(called), resets_link }
     }
 
-    fn hands_on(&mut self, to: &Self) -> bool {
-        let Some(request) = self.held.take() else { return true };
-        if let Err(NotTaken::Full(request)) = to.writer.try_ask(request) {
-            self.held = Some(request);
-        }
-        self.held.is_none()
+    pub(super) fn held(resets_link: bool) -> Self {
+        Self { placed_to: None, resets_link }
     }
+}
 
-    fn hears(&mut self, said: Received) {
+impl Side for RoseCall {
+    fn asks(&self, said: Received) -> Option<Request> {
         match said {
-            Received::Connected(_) => self.up = true,
-            Received::Closed(why) => {
-                self.ended = Some(why);
-                let unplaced = self.placed_to.filter(|_| !self.up);
-                self.held = unplaced.zip(reason(why)).map(|(called, why)| failure(called, why));
-            }
             Received::Reset(_) | Received::Lost(_) | Received::Dropped { .. }
-                if !self.resets_the_other =>
+                if !self.resets_link =>
             {
                 debug!(
                     ?said,
                     "ROSE: a call was reset; its user's link is left as it is (user-link-resets #false)"
                 );
+                None
             }
-            said => self.held = asked_of_the_other(said),
+            said => asked_of_the_other(said),
         }
+    }
+
+    fn last_words(&self, why: session::Closed, was_up: bool) -> Option<Request> {
+        let unplaced = self.placed_to.filter(|_| !was_up);
+        unplaced.zip(reason(why)).map(|(called, why)| failure(called, why))
     }
 }
 
-/// A user's link and a ROSE call, spliced.
-pub(super) struct Splice {
-    call: End,
-    user: End,
-    /// The call held unanswered until the user's link is up.
-    holding: Option<Unanswered>,
+pub(super) struct UserLink;
+
+impl Side for UserLink {
+    fn asks(&self, said: Received) -> Option<Request> {
+        asked_of_the_other(said)
+    }
+
+    fn last_words(&self, _why: session::Closed, _was_up: bool) -> Option<Request> {
+        None
+    }
 }
 
 pub(super) enum Unanswered {
     Call(CallKey),
     Here(Held<Setting>),
-}
-
-/// What became of a call held for a user's link.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Answer {
-    /// The link is up: the call is accepted.
-    Answered,
-    /// The user refused the link.
-    Refused,
-    /// The user never answered, or the link failed first.
-    Absent,
-}
-
-impl Splice {
-    /// Splice the call's session end `call` to the user's link's `user`.
-    pub(super) fn new(
-        call: session::Session,
-        user: session::Session,
-        called: station::Id,
-        resets_link: bool,
-    ) -> Self {
-        let call = End { placed_to: Some(called), resets_the_other: resets_link, ..End::new(call) };
-        Self { call, user: End::new(user), holding: None }
-    }
-
-    /// Splice them, the call held unanswered until the user's link is
-    /// up.
-    pub(super) fn holding(
-        call: session::Session,
-        user: session::Session,
-        unanswered: Unanswered,
-        resets_link: bool,
-    ) -> Self {
-        let call = End { resets_the_other: resets_link, ..End::new(call) };
-        Self { call, user: End::new(user), holding: Some(unanswered) }
-    }
-
-    /// Pass what each side has said to the other, as far as it takes
-    /// it.  Whether the splice is over: both sides have ended.
-    pub(super) fn pump(&mut self) -> bool {
-        pass(&mut self.call, &self.user);
-        pass(&mut self.user, &self.call);
-        self.call.ended.is_some() && self.user.ended.is_some()
-    }
-
-    /// The held call and what became of it, once the user's link is up
-    /// or has ended, whether or not it came up first.
-    pub(super) fn answered(&mut self) -> Option<(Unanswered, Answer)> {
-        if self.call.ended.is_some() {
-            return None;
-        }
-        // A link that came up and ended before this look has ended:
-        // accepting the call then would leave it with no link to splice
-        // it to.
-        let answer = match self.user.ended {
-            Some(
-                session::Closed::Timeout | session::Closed::NoRoute | session::Closed::LinkFailure,
-            ) => Answer::Absent,
-            Some(_) => Answer::Refused,
-            None if self.user.up => Answer::Answered,
-            None => return None,
-        };
-        self.holding.take().map(|unanswered| (unanswered, answer))
-    }
 }
 
 fn asked_of_the_other(said: Received) -> Option<Request> {
@@ -204,24 +124,6 @@ fn carried(data: Bytes) -> Option<Request> {
             );
             None
         }
-    }
-}
-
-/// What `from` says goes to `to` while `to` takes it, and once `from`
-/// ends and everything it said has gone, `to` is asked to end.
-fn pass(from: &mut End, to: &End) {
-    while from.hands_on(to) {
-        if from.ended.is_some() {
-            if !std::mem::replace(&mut from.let_go, true) {
-                let _ = to.writer.disconnect();
-            }
-            return;
-        }
-        // A session gone without saying why went as a failed link does.
-        let said =
-            from.reader.try_recv().unwrap_or(Some(Received::Closed(session::Closed::LinkFailure)));
-        let Some(said) = said else { return };
-        from.hears(said);
     }
 }
 

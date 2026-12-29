@@ -98,6 +98,7 @@ impl Identity {
             address,
             digipeat: address.and(named.map(|p| p.digipeat.clone())).unwrap_or_default(),
             layer3: self.node_addresses(),
+            flexnet: self.flexnet.as_ref().map(|node| node.addresses),
             hamaddr: self.arngll.map(arngll::Address::ham_addr),
         }
     }

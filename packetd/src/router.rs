@@ -740,7 +740,7 @@ impl served::Thread for Router {
             Picked::Session(id, Err(session::Gone)) => self.session_gone(id),
             Picked::Aborted(id, clear) => self.aborted(id, clear),
             Picked::Tap(FromLink::Up(key, _)) => self.link_started_over(key.far_end()),
-            Picked::Tap(FromLink::AnotherPid(_)) | Picked::Nothing => {}
+            Picked::Tap(FromLink::AnotherPid(_) | FromLink::Call(_)) | Picked::Nothing => {}
         }
         self.fire_timers();
         self.tend();

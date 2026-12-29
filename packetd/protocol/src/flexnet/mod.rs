@@ -4,6 +4,7 @@ pub mod peer;
 #[cfg(test)]
 mod property_tests;
 pub mod routes;
+pub mod through;
 pub mod wire;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

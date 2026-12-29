@@ -13,10 +13,11 @@ nodes send each other, which the papers leave out.  The third is a
 design for packetd to take part in such a network as a node, beside
 NET/ROM, ROSE and ARNGLL.  **Of the design, the messages, a neighbor's
 link, the table of destinations, the thread that runs them, its
-configuration, the listing of its table and the routing of its own calls
-are built.**  A node that is configured learns the network, other nodes
-learn the way to it, and a call that it places follows the table.  It
-passes nothing on for others yet, and it announces no destination.
+configuration, the listing of its table, the routing of its own calls and
+connections through the node are built.**  A node that is configured learns
+the network, other nodes learn the way to it, and calls placed by it and
+through it follow the table.  It does not pass UI frames on yet, and it
+announces no destination.
 
 ## Sources
 
@@ -499,14 +500,12 @@ tick.  Until connections through the node are built it gives none, whatever
 `routes` holds, so nothing learned is announced.  A ceiling that is owed is
 sent.
 
-Connections through the node are the switch's work, and the switch
-already does the same thing for ROSE: a frame whose next digipeater is
-the ROSE node's address is taken and answered, a call is placed onward,
-and the two are spliced.  FlexNet's through-connections use that splice
-with a different way of choosing where the onward call goes.  The switch
-asks the `flexnet` handle for the next station's neighbor and port,
-rewrites the path as described above, and joins the links.  A UI frame
-through the node is rewritten in the same way and sent on.
+A connection through the node is the work of the switch and the thread
+together, as a user's call to a ROSE address is.  The switch decides whose
+a frame is and holds the caller's SABM unanswered, and the thread, which
+has the table, chooses the way onward, places the link and joins the two.
+"Connections taken here" below describes it.  A UI frame through the node
+is to be rewritten in the same way and sent on.
 
 ## Addresses
 
@@ -596,6 +595,67 @@ that the source, or our address in the path of a call for a user, is in the
 node's range.  When it is not, the call goes out all the same, but the
 network does not bring the answer back.
 
+## Connections taken here
+
+The switch decides in one place what is to be done with a frame whose next
+digipeater is an address of this station (`Handle::claimed` in
+`packetd/src/switch.rs`), and tries the possibilities in a fixed order.  A
+frame of a link that this station already holds through that hop goes to the
+link.  A SABM(E) goes to a client's digipeater endpoint that is bound to the
+hop.  A frame whose hop is followed by a ROSE address goes to ROSE.  Any
+other frame whose hop is in the FlexNet node's range is FlexNet's, and what
+is left is digipeated.  ROSE is asked before FlexNet because its test also
+needs the field of digits after the hop, so the two can use the same
+address.  A frame that has only our own hops left and is addressed to an
+address of this station has arrived, and FlexNet does not take it.
+
+A frame is FlexNet's on any port that runs FlexNet, whoever sent it.  Ports
+have no SSIDs here, so a station that is not a neighbor can enter the
+network on every port.  Whether the port digipeats does not matter.
+
+Several hops of ours in a row are taken together and are all marked as
+repeated.  The next station is then looked up as "Connections through a
+node" says.  A route the sysop set is a configured neighbor of a port, and
+the table comes after it.  Those two steps are the same for a call placed
+from here, and one function has them for both (`Way::known` in
+`packetd/src/api/route.rs`).  A FlexNet neighbor is itself in the table, so
+the neighbors need no step of their own.  The last step is different.  A
+call placed here goes out on the port whose address is its source, but the
+source of a call through the node is another station's, so the call goes to
+the port on which the next station was last heard.  A caller whose next
+station is in none of these gets no answer.  A hold does not stop a call
+through the node either.
+
+Whether an earlier hop is dropped is decided by the table alone.  The
+station that sent the frame to a hop is the hop before it in the path as it
+was heard, or the source for the first hop, and the hop is dropped when the
+table has a route to that station.  Digipeaters that the configuration gives
+for a neighbor go into the path before the neighbor, and they count toward
+the eight.
+
+The switch holds the caller's SABM(E) as it holds a call for a digipeater
+endpoint, and gives it to the thread with the path.  The thread's own link
+goes out with the same kind of SABM, but an SABM is all that a neighbor
+configured for version 2.0 is sent.  The link makes one try and its T1 is
+4 seconds, so its end is also the end of the wait and there is no second
+timer.  A caller that gives up while it waits takes the onward link down
+with it.  An XID that comes before the SABM is answered by the node itself,
+because the parameters it settles are those of the caller's link and not of
+the one onward.  Any other frame that is not of a link we hold is answered
+with DM, as it would be for an address of ours.
+
+The two links are joined by the splice that also joins a ROSE user's link to
+its ROSE call (`packetd/src/splice.rs`).  It passes on what each side says
+while the other takes it, keeps one side unanswered until the other is up,
+and ends each side after the other once everything said has gone.  ROSE and
+FlexNet each give it the two things in which they differ: what a side's
+words become on the other side, and what is said last when a side ends.
+FlexNet passes data unchanged with its PID.  When a link that was up fails,
+because its tries ran out, its port failed or a frame was rejected, the
+other side is sent the line `Link failure with DB0FHN` under PID 0xF0, with
+the address of the station at the far end of the failed link.  A link that
+starts over with a new SABM is not told to the other side.
+
 ## Configuration
 
 packetd does FlexNet if its own file has a `flexnet` block, as it does
@@ -663,8 +723,16 @@ Compression is not offered at any stage.
 
 ## Checking it
 
-The two models cover the link's hello and turns and the announcing of
-routes.  The wire format gets round-trip property tests, and the state
+Three models cover the link's hello and turns, the announcing of routes,
+and the joining of two links.  The third,
+`docs/packetd/formal/flexnet_through.tla`, checks that the caller gets a UA
+only while the far link is up, a DM only when the far side ended the call,
+and nothing after silence; that a link is disconnected only when everything
+said on the other has gone into it, the line that names a failed link
+included; and that when one link has ended the other does too.  It has a
+configuration for each of five faults that these have to find.  The choice
+of the way onward and the rewriting of the path are under no model and have
+worked examples and a property test.  The wire format gets round-trip property tests, and the state
 machines get worked examples written from the tables above.  Two packetd
 nodes joined in a test show that we agree with ourselves, which proves
 little about the original.  The test that matters is against FluxNet,

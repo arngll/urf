@@ -321,6 +321,9 @@ impl Inner {
         if let Some(mac) = self.switch.mac(on) {
             mac.neighbors_are(known.collect());
         }
+        if let Some(flexnet) = self.flexnet() {
+            flexnet.neighbors_are(self.routes.neighbors().cloned().collect());
+        }
     }
 
     fn admits_neighbor(&self, neighbor: &Neighbor) -> Result<(), Refused> {
@@ -412,6 +415,7 @@ impl Inner {
 
     fn restart_flexnet(&mut self) {
         let node = self.configured.identity().flexnet.clone();
+        let configured = self.routes.neighbors().cloned().collect();
         let Some((tap, running)) = &mut self.flexnet else {
             return;
         };
@@ -421,7 +425,12 @@ impl Inner {
         let Some(node) = node else {
             return;
         };
-        let setup = flexnet::Setup { switch: self.switch.clone(), node, tap: tap.clone() };
+        let setup = flexnet::Setup {
+            switch: self.switch.clone(),
+            node,
+            neighbors: configured,
+            tap: tap.clone(),
+        };
         match flexnet::start(setup) {
             Ok(started) => *running = Some(started),
             Err(e) => tracing::error!(error = %e, "FlexNet: the thread did not start"),

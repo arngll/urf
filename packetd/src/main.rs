@@ -44,6 +44,7 @@ mod served;
 mod session;
 #[cfg(test)]
 mod sim_tests;
+mod splice;
 mod stack;
 #[cfg(test)]
 mod startup_tests;

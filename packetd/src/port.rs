@@ -11,6 +11,7 @@ use protocol::ax25::{n_n, preempt};
 use tokio::sync::watch;
 use urf::arngll::HamAddr;
 use urf::ax25::wire::Path;
+use urf::flexnet::Addresses;
 use urf::packet::link::{Framing, Mode, Offers};
 use urf::rose::MaxCalls;
 use urf::station;
@@ -48,6 +49,7 @@ pub(crate) struct Answers {
     pub(crate) address: Option<station::Id>,
     pub(crate) digipeat: Vec<station::Id>,
     pub(crate) layer3: BTreeMap<Owner, station::Id>,
+    pub(crate) flexnet: Option<Addresses>,
     pub(crate) hamaddr: Option<HamAddr>,
 }
 
@@ -368,6 +370,10 @@ impl Mac {
         self.answers.read().layer3.contains_key(&owner)
     }
 
+    pub(crate) fn flexnet_node(&self) -> Option<Addresses> {
+        self.answers.read().flexnet
+    }
+
     /// The port a frame this one digipeats leaves by, when the
     /// operator said it is another: a station between two radios
     /// repeats from one to the other.
@@ -479,6 +485,10 @@ impl Mac {
 
     pub(crate) fn sent_again(&self, to: station::Id, frames: u64, now: Instant) {
         self.heard().sent_again(to, frames, now);
+    }
+
+    pub(crate) fn last_heard(&self, station: station::Id) -> Option<Instant> {
+        self.heard().last_heard(station)
     }
 
     pub(crate) fn observed(&self, now: Instant) -> BTreeMap<station::Id, heard::Observed> {

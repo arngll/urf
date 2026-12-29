@@ -64,11 +64,12 @@ use crate::neighbor::{Linked, Links, NeighborLink};
 use crate::port;
 use crate::served::{self, LARGEST_PACKET, Picked, Piece, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request, Sending};
+use crate::splice::Answer;
 use crate::switch::{self, FromLink, LinkKey, Owner, Tapped};
 use crate::timers::Timers;
 
 mod splice;
-use splice::{Answer, Splice, Unanswered};
+use splice::{RoseCall, Splice, Unanswered, UserLink};
 
 /// A link with this much waiting for it is pressed: the sessions of
 /// the calls on it are not read until it drains.  What waits is never
@@ -732,7 +733,8 @@ impl served::Thread for Rose {
             Picked::Session(key, Ok(request)) => self.on_request(key, request),
             Picked::Session(key, Err(session::Gone)) => self.session_gone(key),
             Picked::Aborted(key, clear) => self.aborted(key, clear),
-            Picked::Tap(FromLink::Nodes { .. } | FromLink::AnotherPid(_)) | Picked::Nothing => {}
+            Picked::Tap(FromLink::Nodes { .. } | FromLink::AnotherPid(_) | FromLink::Call(_))
+            | Picked::Nothing => {}
         }
         self.fire_timers();
         self.tend();
@@ -1222,10 +1224,9 @@ impl Rose {
             Ok(link) => {
                 let (attachment, call) = session::attach();
                 self.splices.push(Splice::holding(
-                    call,
-                    link,
+                    (RoseCall::held(self.user_link_resets), call),
+                    (UserLink, link),
                     Unanswered::Call(key),
-                    self.user_link_resets,
                 ));
                 self.take_call(key, &facilities.calling.address, attachment);
             }
@@ -1484,7 +1485,8 @@ impl Rose {
             let dst = user.access.address(self.addresses.node());
             info!(%user_call, %called, dst = %dst.hyphenated(), %port, "ROSE: a user's call through this switch");
             let (attachment, call) = session::attach();
-            self.splices.push(Splice::new(call, user.session, called, self.user_link_resets));
+            let placed = RoseCall::placed(called, self.user_link_resets);
+            self.splices.push(Splice::new((placed, call), (UserLink, user.session)));
             self.place(
                 Placing {
                     called: Station { address: dst, ax25: called },
@@ -1562,10 +1564,9 @@ impl Rose {
                     options,
                 );
                 self.splices.push(Splice::holding(
-                    call,
-                    link,
+                    (RoseCall::held(self.user_link_resets), call),
+                    (UserLink, link),
                     Unanswered::Here(held),
-                    self.user_link_resets,
                 ));
             }
             Err(cause) => attachment.send_closed(closed_for(cause)),

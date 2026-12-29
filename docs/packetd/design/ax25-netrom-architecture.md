@@ -5051,6 +5051,15 @@ The table and the peers decide what the protocol says, and the thread
 carries what they say between them, the links and the clock.
 [flexnet.md](flexnet.md) is the design.
 
+The thread also has the connections through the node.  The switch gives it a
+held call with `FromLink::Call`, over the tap that brings it the neighbors'
+frames.  It chooses the way onward from the configured neighbors, which the
+stack tells it of when they change, from its table, and from the port the
+next station was last heard on.  It places the onward link with
+`Handle::dial_through` and keeps the pair as a `splice::Splice` until both
+links have ended, as the ROSE thread keeps a user's link and its call.
+`docs/packetd/formal/flexnet_through.tla` models the pair.
+
 The clock counts ticks of 100 ms from when the thread was built.  On each
 the table is told the time first, and then each peer, which may ask for its
 link to be placed or dropped.  A peer that places its link again after a
@@ -5268,7 +5277,8 @@ user's later frames on the path find the link by its key.
 The ROSE thread places the user's call as it places a session's, from
 this node's address under the user's callsign and to the called
 callsign at the address, and splices the call's session end to the
-link's (`rose::splice`): what either says goes to the other while it
+link's (`splice`, which FlexNet uses too, with ROSE's side of it in
+`rose::splice`): what either says goes to the other while it
 takes it, so a slow side slows the other as a slow client does, and a
 side that ends ends the other once all it said has gone.  The user's
 SABM is answered at once; a call that is not put through, refused, out
@@ -6844,7 +6854,10 @@ forwards them to the modem.
       before the endpoint's are left out of the path back, since
       nothing would repeat a frame for them (packetd hears none of
       its own transmissions); `ours_from` finds where they begin, for
-      these calls and for ROSE users' alike.  Last comes ROSE user access.  A digipeater
+      these calls, for ROSE users' and for those through the FlexNet node alike.
+      Then comes ROSE user access, and last the FlexNet node, which takes
+      any frame whose next hop is in its range on a port that runs FlexNet
+      ("Connections taken here" in [flexnet.md](flexnet.md)).  A digipeater
       call that is accepted opens its link with `Opened::Access`, as
       `answer_user` opens a user's: the route marks `behind`, the
       endpoint's address and this station's hops before it as repeated
