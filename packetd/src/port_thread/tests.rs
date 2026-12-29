@@ -365,10 +365,66 @@ fn a_frame_is_given_to_the_modem_in_its_mode_and_on_a_wire_in_none() {
     let (port, mut ch) = test_port_channels();
     let il2p = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p };
     let frame = sabm("N7LEM", "VK3XX-1");
-    port.transmit_to_modem(Leaving { frame: frame.clone(), mode: Some(il2p), link: None });
+    let departs = |mode| {
+        let leaving = Leaving { frame: frame.clone(), mode, link: None };
+        port.transmit_to_modem(Departure { leaving, skip_persistence: false });
+    };
+    departs(Some(il2p));
     assert_eq!(sent(&mut ch._out_rx), (2, 3));
-    port.transmit_to_modem(Leaving { frame, mode: None, link: None });
+    departs(None);
     assert_eq!(sent(&mut ch._out_rx), (0, 0));
+}
+
+fn leaving(frame: &'static [u8]) -> Leaving {
+    Leaving { frame: Bytes::from_static(frame), mode: None, link: None }
+}
+
+fn given_in_one_pass(port: &mut Port, ch: &mut TestChannels) -> Vec<(Bytes, bool)> {
+    port.shutdown.store(true, Ordering::Relaxed);
+    port.run();
+    std::iter::from_fn(|| ch._out_rx.try_recv().ok())
+        .map(|request| (request.payload, request.skip_persistence))
+        .collect()
+}
+
+#[test]
+fn a_port_under_a_master_gives_the_modem_nothing_until_a_turn_whose_frames_skip_persistence() {
+    let (mut port, mut ch) = test_port_channels();
+    let [rr, beacon, text] = [&b"rr"[..], b"beacon", b"text"];
+
+    let master = port.mac.master_speaks();
+    port.mac.transmit(leaving(beacon));
+    assert_eq!(given_in_one_pass(&mut port, &mut ch), []);
+    assert!(port.mac.busy(Instant::now()).busy);
+
+    master.gives(dama::Turn { answer: vec![leaving(rr)], data: vec![leaving(text)] });
+    assert_eq!(
+        given_in_one_pass(&mut port, &mut ch),
+        [rr, beacon, text].map(|frame| (Bytes::from_static(frame), true))
+    );
+    assert!(!port.mac.busy(Instant::now()).busy);
+
+    port.mac.transmit(leaving(beacon));
+    assert_eq!(given_in_one_pass(&mut port, &mut ch), []);
+    drop(master);
+    let by_carrier_sense = (Bytes::from_static(beacon), false);
+    assert_eq!(given_in_one_pass(&mut port, &mut ch), [by_carrier_sense.clone()]);
+    port.mac.transmit(leaving(beacon));
+    assert_eq!(given_in_one_pass(&mut port, &mut ch), [by_carrier_sense]);
+}
+
+#[test]
+fn a_port_that_sends_what_it_held_wakes_its_links() {
+    let (mut port, mut ch) = test_port_channels();
+    let (entry, inbox) = switch::LinkEntry::new();
+    ch._switch.insert_link(switch::LinkKey::between(num(1), "N7LEM", "VK3XX"), entry);
+    let master = port.mac.master_speaks();
+    port.mac.transmit(leaving(b"beacon"));
+    given_in_one_pass(&mut port, &mut ch);
+    assert_eq!(inbox.clear.try_iter().count(), 0);
+    drop(master);
+    given_in_one_pass(&mut port, &mut ch);
+    assert_eq!(inbox.clear.try_iter().count(), 1);
 }
 
 #[test]

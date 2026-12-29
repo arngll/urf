@@ -190,7 +190,7 @@ fn a_masters_polled_ui_frame_is_a_turn_which_its_answer_begins() {
     let link = under_master(&mut ctx);
     let link = writes(link, &mut ctx);
     let (link, effects) = hears(link, &mut ctx, ui(Poll::Poll).as_dama_master());
-    assert_eq!(effects, Effects::EMPTY);
+    assert_eq!(effects.transmit, []);
     let (link, effects) = link.take_turn(&mut ctx);
     assert_eq!(link.to_string(), "Connected");
     assert_eq!(effects.transmit, [rr(0), our_i()]);

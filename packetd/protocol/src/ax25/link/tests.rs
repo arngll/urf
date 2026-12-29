@@ -2593,6 +2593,32 @@ fn under_a_master_the_first_frame_out_leaves_t3_watching_the_master() {
 }
 
 #[test]
+fn a_link_gives_up_on_a_silent_master_after_t3_and_in_three_minutes_at_most() {
+    let three_minutes = Duration::from_secs(180);
+    for (t3, silence) in [
+        (Some(OWN_T3), OWN_T3),
+        (Some(Duration::from_secs(86_400)), three_minutes),
+        (None, three_minutes),
+    ] {
+        let mut ctx = link_context().with_dama_slave();
+        ctx.params.idle_timeout = t3;
+        let (link, _) = send(connected_link(&mut ctx), &mut ctx);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(masters_text(0, b"a")));
+        let starts = Some(TimerChange::Start(silence));
+        assert_eq!(effects.timers.t3, starts, "its first frame, which is no poll");
+        let (link, effects) = turn(link, &mut ctx, poll(1));
+        assert_eq!(effects.timers.t3, starts);
+
+        let (link, _) = link.handle(&mut ctx, Event::DisconnectRequest);
+        let (_link, effects) = link.handle(&mut ctx, Event::FrameReceived(masters_text(1, b"b")));
+        assert_eq!(
+            effects,
+            Effects { timers: Timers::start(TimerId::T3, silence), ..Effects::EMPTY }
+        );
+    }
+}
+
+#[test]
 fn a_poll_that_acknowledges_nothing_sends_the_frames_again_and_gives_up_at_n2() {
     let (link, mut ctx) = under_master();
     let (mut link, _effects) = link.handle(&mut ctx, data(b"one"));

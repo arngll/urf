@@ -118,7 +118,7 @@ impl LinkThread {
 
     fn process_effects_at(&mut self, effects: Effects, now: Instant) {
         self.reckon_from(now);
-        self.process_effects(effects);
+        self.process_effects(effects, When::AsItComes);
     }
 
     fn apply_timer_at(&mut self, id: TimerId, change: TimerChange, now: Instant) {
@@ -728,7 +728,7 @@ fn a_round_trip_is_the_clear_channel_time_it_took() {
 fn process_effects_empty() {
     let (mut lt, _frame_tx, port_rx, _mgmt_rx) = test_link_thread();
 
-    lt.process_effects(Effects::EMPTY);
+    lt.process_effects(Effects::EMPTY, When::AsItComes);
 
     // No frame transmitted, no timers started.
     assert!(port_rx.try_recv().is_err(), "no bytes on port channel");
@@ -748,7 +748,7 @@ fn process_effects_transmit() {
         indications: Vec::new(),
         round_trip: RoundTrip::None,
     };
-    lt.process_effects(effects);
+    lt.process_effects(effects, When::AsItComes);
 
     let transmitted = port_rx.try_recv().expect("expected bytes on port channel");
     assert_eq!(&transmitted[..], &expected_bytes[..]);
@@ -927,6 +927,7 @@ fn data_x() -> Received {
 fn a_dama_poll_of_another_link_wakes_this_one_to_send_the_disc_it_holds() {
     let params = LinkParams { dama_slave: true, ..test_link_params() };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
+    let from_master = from_master(&lt);
     let (master_polls, polled) = crossbeam_channel::bounded(1);
     lt.inbox.polled = polled;
     deliver(&mut lt, &frame_tx, &sabm_frame());
@@ -934,13 +935,56 @@ fn a_dama_poll_of_another_link_wakes_this_one_to_send_the_disc_it_holds() {
     deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 0).as_dama_master());
 
     assert!(lt.step(Woke::Control(Ok(switch::Control::Disconnect)), Instant::now()));
-    assert!(port_rx.try_recv().is_err(), "the DISC waits for the station's turn");
+    assert!(matches!(from_master.try_recv(), Ok(dama::Report::MasterSpeaks)));
+    assert!(from_master.is_empty(), "the DISC waits for the station's turn");
 
     master_polls.send(()).unwrap();
     let woke = lt.poll().expect("the poll wakes the link");
     assert!(lt.step(woke, Instant::now()));
     let disc = Frame::command_u(id("N7LEM"), id("NJ7P"), Unnumbered::Disc, Poll::Poll);
-    assert_eq!(sent(&port_rx, "the DISC"), disc);
+    assert_eq!(turn(&from_master), (vec![disc], vec![]));
+    assert!(port_rx.is_empty());
+}
+
+#[test]
+fn a_link_that_answers_a_masters_disc_does_so_in_the_turn_and_is_then_under_no_master() {
+    let params = LinkParams { dama_slave: true, ..test_link_params() };
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
+    let from_master = from_master(&lt);
+    deliver(&mut lt, &frame_tx, &sabm_frame().as_dama_master());
+    let ua = Frame::response_u(id("N7LEM"), id("NJ7P"), Unnumbered::Ua, Final::Final);
+    assert!(matches!(from_master.try_recv(), Ok(dama::Report::MasterSpeaks)));
+    assert_eq!(turn(&from_master), (vec![ua.clone()], vec![]));
+
+    deliver(&mut lt, &frame_tx, &disc_frame().as_dama_master());
+    assert_eq!(turn(&from_master), (vec![ua], vec![]));
+    assert!(matches!(from_master.try_recv(), Ok(dama::Report::MasterGone)));
+    assert!(from_master.is_empty() && port_rx.is_empty());
+}
+
+#[test]
+fn a_link_whose_thread_ends_leaves_its_port_under_no_master() {
+    let params = LinkParams { dama_slave: true, ..test_link_params() };
+    let (mut lt, frame_tx, _port_rx, _mgmt_rx) = test_link_thread_speaking(params);
+    let from_master = from_master(&lt);
+    deliver(&mut lt, &frame_tx, &sabm_frame().as_dama_master());
+    drop(lt);
+    let last = from_master.try_iter().last();
+    assert!(matches!(last, Some(dama::Report::MasterGone)), "{last:?}");
+}
+
+fn from_master(lt: &LinkThread) -> crossbeam_channel::Receiver<dama::Report> {
+    lt.switch.mac(lt.key.port).expect("the link's port").from_masters()
+}
+
+fn turn(from_master: &crossbeam_channel::Receiver<dama::Report>) -> (Vec<Frame>, Vec<Frame>) {
+    let Ok(dama::Report::Turn(dama::Turn { answer, data })) = from_master.try_recv() else {
+        panic!("no turn");
+    };
+    let read = |frames: Vec<port::Leaving>| {
+        frames.iter().map(|leaving| Frame::parse(leaving).unwrap()).collect()
+    };
+    (read(answer), read(data))
 }
 
 fn masters_poll(nr: u8) -> Frame {
@@ -952,20 +996,32 @@ fn masters_poll(nr: u8) -> Frame {
 fn text_a_full_window_left_waiting_goes_in_the_turn_of_the_poll_that_makes_room_for_it() {
     let params = LinkParams { dama_slave: true, ..test_link_params() };
     let (mut lt, frame_tx, port_rx, session) = connected_with_session_speaking(params);
+    let from_master = from_master(&lt);
     deliver(&mut lt, &frame_tx, &masters_poll(0));
-    assert_eq!(i_frames(&port_rx, Modulus::Mod8), []);
+    assert!(matches!(from_master.try_recv(), Ok(dama::Report::MasterSpeaks)));
+    let answer = || {
+        let nr = Seq::zero(Modulus::Mod8);
+        vec![Frame::response_s(id("N7LEM"), id("NJ7P"), SupervisoryKind::Rr, nr, Final::Final)]
+    };
+    assert_eq!(turn(&from_master), (answer(), vec![]));
 
     let lines = [&b"1"[..], b"2", b"3", b"4", b"5"].map(|line| (Pid::NoLayer3, line.into()));
     for (pid, line) in lines.clone() {
         session.send(pid, line).unwrap();
     }
     lt.process_requests();
-    assert_eq!(i_frames(&port_rx, Modulus::Mod8), []);
+    assert!(from_master.is_empty());
 
+    let ours = |ns: u8, (pid, line): &(Pid, Bytes)| {
+        let (ns, nr) = (Seq::new(ns, Modulus::Mod8).unwrap(), Seq::zero(Modulus::Mod8));
+        Frame::command_i(id("N7LEM"), id("NJ7P"), ns, nr, Poll::NoPoll, *pid, line.clone())
+    };
+    let sent: Vec<Frame> = (0..).zip(&lines).map(|(ns, line)| ours(ns, line)).collect();
     deliver(&mut lt, &frame_tx, &masters_poll(0));
-    assert_eq!(i_frames(&port_rx, Modulus::Mod8), lines[..WINDOW]);
+    assert_eq!(turn(&from_master), (answer(), sent[..WINDOW].to_vec()));
     deliver(&mut lt, &frame_tx, &masters_poll(4));
-    assert_eq!(i_frames(&port_rx, Modulus::Mod8), lines[WINDOW..]);
+    assert_eq!(turn(&from_master), (answer(), sent[WINDOW..].to_vec()));
+    assert!(from_master.is_empty() && port_rx.is_empty());
 }
 
 #[test]

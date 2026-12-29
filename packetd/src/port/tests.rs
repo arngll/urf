@@ -68,6 +68,7 @@ impl Mac {
             peer_versions: BTreeMap::new(),
             tx,
             busy: watch::Sender::default(),
+            from_masters: crossbeam_channel::unbounded(),
             beacons: crate::beacon::Beacons::new(&PortArngll::default(), Instant::now()),
             arngll: PortArngll::default(),
             dama_slave: false,

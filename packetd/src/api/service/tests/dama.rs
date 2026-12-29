@@ -3,6 +3,7 @@
 use urf_protocol::ax25::{PollFinal, Seq, SupervisoryKind};
 
 use super::*;
+use crate::dama;
 
 fn dama_slave() -> Station {
     station_over(None, false, port::Mac::with_dama_slave)
@@ -45,9 +46,20 @@ fn master_data(from: &str, ns: u8, text: &[u8]) -> Bytes {
 }
 
 impl Station {
-    async fn sends_to(&self) -> (station::Id, ControlField) {
-        let frame = Frame::parse(&self.on_the_air().await).unwrap();
-        (*frame.dst_id(), frame.control())
+    async fn next_turn(&self) -> Vec<(station::Id, ControlField)> {
+        let reports = self.switch.mac(VHF).unwrap().from_masters();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Ok(dama::Report::Turn(turn)) = reports.try_recv() {
+                let frames = turn.answer.iter().chain(&turn.data);
+                return frames
+                    .map(|leaving| Frame::parse(leaving).unwrap())
+                    .map(|frame| (*frame.dst_id(), frame.control()))
+                    .collect();
+            }
+            assert!(tokio::time::Instant::now() < deadline, "the station took no turn");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
     }
 
     async fn answers_master(
@@ -63,7 +75,7 @@ impl Station {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Final(Final::Final),
         };
-        assert_eq!(self.sends_to().await, (id(master), ua));
+        assert_eq!(self.next_turn().await, [(id(master), ua)]);
     }
 
     fn hears_raw(&self, frame: &Bytes) {
@@ -73,6 +85,7 @@ impl Station {
     async fn says_nothing_unpolled(&self) {
         tokio::time::sleep(Duration::from_millis(600)).await;
         assert!(self.vhf.is_empty());
+        assert!(self.switch.mac(VHF).unwrap().from_masters().is_empty());
     }
 }
 
@@ -94,7 +107,7 @@ async fn a_dama_slave_port_answers_a_master_only_in_the_turn_it_is_given() {
     station.hears_raw(&master_data("N7LEM", 0, b"held"));
     station.says_nothing_unpolled().await;
     station.hears_raw(&master_poll("N7LEM", 0));
-    assert_eq!(station.sends_to().await, (id("N7LEM"), rr(1, Final::Final)));
+    assert_eq!(station.next_turn().await, [(id("N7LEM"), rr(1, Final::Final))]);
 }
 
 #[tokio::test]
@@ -109,8 +122,6 @@ async fn a_poll_on_one_link_gives_the_turn_to_every_link_of_the_port() {
     station.hears_raw(&master_data("VK3XX", 0, b"held"));
     station.says_nothing_unpolled().await;
     station.hears_raw(&master_poll("N7LEM", 0));
-    let mut answered = vec![station.sends_to().await, station.sends_to().await];
-    answered.sort_by_key(|(to, _)| *to);
-    let expected = [(id("N7LEM"), rr(0, Final::Final)), (id("VK3XX"), rr(1, Final::NotFinal))];
-    assert_eq!(answered, expected);
+    assert_eq!(station.next_turn().await, [(id("N7LEM"), rr(0, Final::Final))]);
+    assert_eq!(station.next_turn().await, [(id("VK3XX"), rr(1, Final::NotFinal))]);
 }

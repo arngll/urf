@@ -56,6 +56,17 @@ fn a_time_with_both_carrier_and_a_frame_of_ours_unanswered_counts_once() {
 }
 
 #[test]
+fn the_time_a_frame_of_ours_is_held_for_a_masters_turn_counts_as_busy() {
+    let t0 = Instant::now();
+    let mut clock = Clock::default();
+    assert!(!clock.hear(Report::Holding(true), t0 + ms(10)));
+    assert!(!clock.hear(Report::Sending(true), t0 + ms(30)));
+    assert!(!clock.hear(Report::Holding(false), t0 + ms(40)));
+    assert!(clock.hear(Report::Sending(false), t0 + ms(70)));
+    assert_eq!(clock.read(t0 + ms(100)), Seen { busy: false, total: ms(60) });
+}
+
+#[test]
 fn the_channel_becomes_clear_when_the_last_reason_it_was_busy_goes() {
     let t0 = Instant::now();
     let mut clock = Clock::default();
@@ -72,30 +83,36 @@ fn the_channel_becomes_clear_when_the_last_reason_it_was_busy_goes() {
 }
 
 fn report() -> impl Strategy<Value = Report> {
-    prop_oneof![any::<bool>().prop_map(Report::Carrier), any::<bool>().prop_map(Report::Sending)]
+    prop_oneof![
+        any::<bool>().prop_map(Report::Carrier),
+        any::<bool>().prop_map(Report::Sending),
+        any::<bool>().prop_map(Report::Holding),
+    ]
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    fn the_channel_is_busy_while_there_is_carrier_or_a_frame_of_ours_unanswered(
+    fn the_channel_is_busy_while_there_is_carrier_or_a_frame_of_ours_unanswered_or_held(
         reports in prop::collection::vec((report(), 0u64..10_000), 0..40),
     ) {
         let mut at = Instant::now();
         let mut clock = Clock::default();
-        let (mut carrier, mut sending, mut total) = (false, false, 0);
+        let (mut carrier, mut sending, mut holding, mut total) = (false, false, false, 0);
         for (report, lasting) in reports {
             clock.hear(report, at);
             match report {
                 Report::Carrier(now) => carrier = now,
                 Report::Sending(now) => sending = now,
+Report::Holding(now) => holding = now,
             }
             at += ms(lasting);
-            total += if carrier || sending { lasting } else { 0 };
+            let busy = carrier || sending || holding;
+            total += if busy { lasting } else { 0 };
             prop_assert_eq!(
                 clock.read(at),
-                Seen { busy: carrier || sending, total: ms(total) }
+                Seen { busy, total: ms(total) }
             );
         }
     }
