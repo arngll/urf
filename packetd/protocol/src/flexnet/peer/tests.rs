@@ -5,7 +5,7 @@ use crate::flexnet::wire::Announcement;
 use urf::station::Ssid;
 use urf::station::testing::{id, who};
 
-const CEILING: Ceiling = Ceiling { highest_cost: 3000, resend: false };
+const LOWERED: Ceiling = Ceiling { highest_cost: 2000, resend: false };
 
 fn ssids(lowest: Ssid, highest: Ssid) -> SsidRange {
     SsidRange::new(lowest, highest).expect("the lowest first")
@@ -58,6 +58,10 @@ fn sends_entries(messages: impl Into<Vec<Message>>, entries: &[Entry]) -> Effect
     Effects { messages: messages.into(), table: vec![News::Sent(entries.to_vec())], link: None }
 }
 
+fn sends_ceiling(messages: impl Into<Vec<Message>>) -> Effects {
+    Effects { messages: messages.into(), table: vec![News::CeilingSent(LOWERED)], link: None }
+}
+
 fn tells(news: impl Into<Vec<News>>) -> Effects {
     Effects { messages: vec![], table: news.into(), link: None }
 }
@@ -78,12 +82,20 @@ fn fails() -> Effects {
     Effects { messages: vec![], table: vec![News::Forget], link: Some(LinkRequest::Drop) }
 }
 
+fn drops() -> Effects {
+    Effects { messages: vec![], table: vec![], link: Some(LinkRequest::Drop) }
+}
+
 fn owing(peer: &mut Peer, now: u32, owed: &[Entry]) -> Effects {
-    peer.tick(Tick { now: Ticks(now), waiting: 0, ceiling: CEILING, owed })
+    peer.tick(Tick { now: Ticks(now), waiting: 0, ceiling: None, owed })
 }
 
 fn idle(peer: &mut Peer, now: u32) -> Effects {
     owing(peer, now, &[])
+}
+
+fn owing_ceiling(peer: &mut Peer, now: u32, waiting: usize) -> Effects {
+    peer.tick(Tick { now: Ticks(now), waiting, ceiling: Some(LOWERED), owed: &[] })
 }
 
 fn read(peer: &mut Peer, now: u32, message: &Message) -> Effects {
@@ -169,6 +181,11 @@ fn a_node_is_extended_when_its_last_digit_is_not_among_its_first_three_character
     assert_eq!(flags_in_the_hello_of("3DA0AB"), 0x22);
 }
 
+#[test]
+fn a_node_whose_callsign_has_no_digit_is_extended() {
+    assert_eq!(flags_in_the_hello_of("FLXNET"), 0x22);
+}
+
 fn extended() -> Peer {
     let range = ssids(Ssid::S0, Ssid::S10);
     let mut peer = Peer::new(who("3DA0AB"), range, id("N7LEM"), Role::Active, Ticks(0));
@@ -178,7 +195,7 @@ fn extended() -> Peer {
 
 #[test]
 fn an_extended_node_drops_a_link_whose_other_end_is_not() {
-    assert_eq!(read(&mut extended(), 1, &their_hello()), fails());
+    assert_eq!(read(&mut extended(), 1, &their_hello()), drops());
 }
 
 #[test]
@@ -378,9 +395,29 @@ fn a_frame_under_another_pid_fails_the_link() {
 }
 
 #[test]
-fn a_link_that_goes_down_is_failed() {
+fn a_link_that_goes_down_after_the_hello_is_forgotten_and_placed_again_1800_ticks_later() {
     let mut peer = exchanging("N7LEM");
-    assert_eq!(peer.went_down(Ticks(20)), fails());
+    assert_eq!(peer.went_down(Ticks(20)), tells([News::Forget]));
+    assert_eq!(idle(&mut peer, 1819), nothing());
+    assert_eq!(idle(&mut peer, 1820), places());
+}
+
+#[test]
+fn a_link_that_goes_down_before_the_hello_has_nothing_to_forget() {
+    for mut peer in [answered("N7LEM"), placed("N7LEM")] {
+        assert_eq!(peer.went_down(Ticks(20)), nothing());
+        assert_eq!(idle(&mut peer, 1819), nothing());
+        assert_eq!(idle(&mut peer, 1820), places());
+    }
+}
+
+#[test]
+fn a_link_that_goes_down_when_the_node_has_dropped_it_changes_nothing() {
+    let mut peer = exchanging("N7LEM");
+    assert_eq!(read(&mut peer, 20, &give()), fails());
+    assert_eq!(peer.went_down(Ticks(50)), nothing());
+    assert_eq!(idle(&mut peer, 1819), nothing());
+    assert_eq!(idle(&mut peer, 1820), places());
 }
 
 #[test]
@@ -403,14 +440,14 @@ fn a_hello_that_does_not_come_in_600_ticks_fails_the_link_of_the_node_that_answe
     let mut peer = answered("N7LEM");
     assert_eq!(idle(&mut peer, 0), sends([our_hello()]));
     assert_eq!(idle(&mut peer, 599), nothing());
-    assert_eq!(idle(&mut peer, 600), fails());
+    assert_eq!(idle(&mut peer, 600), drops());
 }
 
 #[test]
 fn a_hello_that_does_not_come_in_600_ticks_fails_the_link_of_the_node_that_placed_it() {
     let mut peer = placed("N7LEM");
     assert_eq!(idle(&mut peer, 599), nothing());
-    assert_eq!(idle(&mut peer, 600), fails());
+    assert_eq!(idle(&mut peer, 600), drops());
 }
 
 #[test]
@@ -418,7 +455,7 @@ fn an_active_neighbor_is_called_at_once_and_again_1800_ticks_after_its_link_fail
     let mut peer = kz2x("N7LEM", Role::Active);
     assert_eq!(idle(&mut peer, 0), places());
     assert_eq!(idle(&mut peer, 1), nothing());
-    assert_eq!(peer.went_down(Ticks(5)), fails());
+    assert_eq!(peer.went_down(Ticks(5)), nothing());
     assert_eq!(idle(&mut peer, 1804), nothing());
     assert_eq!(idle(&mut peer, 1805), places());
 }
@@ -428,7 +465,7 @@ fn a_link_that_takes_more_than_600_ticks_to_come_up_is_failed() {
     let mut peer = kz2x("N7LEM", Role::Active);
     assert_eq!(idle(&mut peer, 0), places());
     assert_eq!(idle(&mut peer, 600), nothing());
-    assert_eq!(idle(&mut peer, 601), fails());
+    assert_eq!(idle(&mut peer, 601), drops());
     assert_eq!(idle(&mut peer, 2400), nothing());
     assert_eq!(idle(&mut peer, 2401), places());
 }
@@ -439,7 +476,7 @@ fn a_passive_neighbor_is_never_called_and_is_answered_again_at_once() {
     assert_eq!(idle(&mut peer, 0), nothing());
     peer.came_up(Ticks(10), Caller::Remote);
     assert_eq!(idle(&mut peer, 10), sends([our_hello()]));
-    assert_eq!(peer.went_down(Ticks(20)), fails());
+    assert_eq!(peer.went_down(Ticks(20)), nothing());
     assert_eq!(idle(&mut peer, 1820), nothing());
     peer.came_up(Ticks(1821), Caller::Remote);
     assert_eq!(idle(&mut peer, 1821), sends([our_hello()]));
@@ -459,14 +496,41 @@ fn a_reset_is_begun_again_as_the_node_that_answered() {
 }
 
 #[test]
-fn a_second_hello_begins_the_exchange_of_routes_again_and_is_not_answered() {
+fn a_second_hello_starts_the_turns_over_and_is_not_answered() {
     let mut peer = exchanging("DB0FHN");
     let owed = [entry("N7LEM", 123)];
     assert_eq!(owing(&mut peer, 20, &owed), sends([ask()]));
     let range = ssids(Ssid::S0, Ssid::S15);
     assert_eq!(read(&mut peer, 25, &their_hello()), tells([News::Forget, News::Range(range)]));
-    assert_eq!(idle(&mut peer, 25), nothing());
+    assert_eq!(idle(&mut peer, 25), sends([Message::Probe]));
     assert_eq!(owing(&mut peer, 26, &owed), sends([ask()]));
+}
+
+#[test]
+fn a_second_hello_forgets_a_probe_without_an_answer() {
+    let mut peer = probing("N7LEM");
+    let _ = read(&mut peer, 3000, &their_hello());
+    assert_eq!(idle(&mut peer, 3010), sends([Message::Probe]));
+    assert_eq!(read(&mut peer, 3014, &Message::LinkTime(Ticks(0))), cost(4));
+}
+
+#[test]
+fn the_node_that_placed_the_link_probes_50_ticks_after_a_second_hello() {
+    let mut peer = placed("N7LEM");
+    let _ = read(&mut peer, 5, &their_hello());
+    assert_eq!(idle(&mut peer, 5), sends([our_hello()]));
+    assert_eq!(idle(&mut peer, 55), sends([Message::Probe]));
+    let _ = read(&mut peer, 60, &their_hello());
+    assert_eq!(idle(&mut peer, 109), nothing());
+    assert_eq!(idle(&mut peer, 110), sends([Message::Probe]));
+}
+
+#[test]
+fn a_second_hello_keeps_the_samples_of_the_link_time() {
+    let mut peer = exchanging("N7LEM");
+    let _ = read(&mut peer, 20, &their_hello());
+    assert_eq!(read(&mut peer, 20, &Message::Probe), nothing());
+    assert_eq!(idle(&mut peer, 20), sends([Message::LinkTime(Ticks(4)), Message::Probe]));
 }
 
 #[test]
@@ -475,7 +539,7 @@ fn of_what_comes_before_the_hello_only_a_probe_has_an_effect() {
     assert_eq!(read(&mut peer, 0, &routes(&[entry("HB9AK", 60)], None)), nothing());
     assert_eq!(read(&mut peer, 0, &ask()), nothing());
     assert_eq!(read(&mut peer, 0, &Message::LinkTime(Ticks(9))), nothing());
-    assert_eq!(read(&mut peer, 0, &Message::Ceiling(CEILING)), nothing());
+    assert_eq!(read(&mut peer, 0, &Message::Ceiling(LOWERED)), nothing());
     assert_eq!(read(&mut peer, 0, &Message::Probe), nothing());
     assert_eq!(idle(&mut peer, 0), sends([our_hello(), Message::LinkTime(Ticks(0))]));
 }
@@ -579,20 +643,44 @@ fn the_mean_is_of_the_last_sixteen_samples() {
 }
 
 #[test]
-fn a_ceiling_under_3000_is_sent_after_the_hello_and_again_when_it_changes() {
-    let mut peer = answered("N7LEM");
-    let mut with_ceiling = |now, highest_cost, resend| {
-        let ceiling = Ceiling { highest_cost, resend };
-        peer.tick(Tick { now: Ticks(now), waiting: 0, ceiling, owed: &[] })
-    };
-    let lowered = Message::Ceiling(Ceiling { highest_cost: 2000, resend: false });
-    let marked = Message::Ceiling(Ceiling { highest_cost: 1750, resend: true });
-    let raised = Message::Ceiling(Ceiling { highest_cost: 3000, resend: false });
-    assert_eq!(with_ceiling(0, 2000, false), sends([our_hello(), lowered]));
-    assert_eq!(with_ceiling(1, 2000, false), nothing());
-    assert_eq!(with_ceiling(2, 1750, true), sends([marked]));
-    assert_eq!(with_ceiling(3, 1750, true), nothing());
-    assert_eq!(with_ceiling(4, 3000, false), sends([raised]));
+fn a_ceiling_owed_is_sent_after_the_hello_and_reported() {
+    let mut peer = placed("N7LEM");
+    let _ = read(&mut peer, 5, &their_hello());
+    assert_eq!(
+        owing_ceiling(&mut peer, 5, 0),
+        sends_ceiling([our_hello(), Message::Ceiling(LOWERED)])
+    );
+    assert_eq!(idle(&mut peer, 6), nothing());
+}
+
+#[test]
+fn a_ceiling_owed_is_not_sent_before_the_nodes_own_hello() {
+    let mut peer = placed("N7LEM");
+    assert_eq!(owing_ceiling(&mut peer, 1, 0), nothing());
+}
+
+#[test]
+fn a_ceiling_that_has_no_room_is_not_reported() {
+    let mut peer = placed("N7LEM");
+    let _ = read(&mut peer, 5, &their_hello());
+    assert_eq!(owing_ceiling(&mut peer, 5, 5), sends([our_hello()]));
+    assert_eq!(owing_ceiling(&mut peer, 6, 6), nothing());
+    assert_eq!(owing_ceiling(&mut peer, 7, 5), sends_ceiling([Message::Ceiling(LOWERED)]));
+}
+
+#[test]
+fn a_ceiling_is_reported_before_the_entries_sent_after_it() {
+    let mut peer = exchanging("N7LEM");
+    assert_eq!(read(&mut peer, 20, &ask()), nothing());
+    let owed = [entry("DB0FHN", 123)];
+    assert_eq!(
+        peer.tick(Tick { now: Ticks(20), waiting: 0, ceiling: Some(LOWERED), owed: &owed }),
+        Effects {
+            messages: vec![Message::Ceiling(LOWERED), routes(&owed, Some(Suffix::GiveTurn))],
+            table: vec![News::CeilingSent(LOWERED), News::Sent(owed.to_vec())],
+            link: None,
+        }
+    );
 }
 
 #[test]
@@ -609,8 +697,6 @@ fn with_everything_due() -> Peer {
     peer
 }
 
-const LOWERED: Ceiling = Ceiling { highest_cost: 2000, resend: false };
-
 #[test]
 fn what_is_due_at_once_goes_as_hello_ceiling_answer_probe_and_routes() {
     let owed = [entry("N7LEM", 123)];
@@ -618,10 +704,10 @@ fn what_is_due_at_once_goes_as_hello_ceiling_answer_probe_and_routes() {
         with_everything_due().tick(Tick {
             now: Ticks(56),
             waiting: 0,
-            ceiling: LOWERED,
+            ceiling: Some(LOWERED),
             owed: &owed
         }),
-        sends([
+        sends_ceiling([
             our_hello(),
             Message::Ceiling(LOWERED),
             Message::LinkTime(Ticks(40)),
@@ -636,15 +722,15 @@ fn no_more_than_six_frames_wait_on_the_link() {
     let mut peer = with_everything_due();
     let owed = [entry("N7LEM", 123)];
     let mut behind =
-        |now, waiting| peer.tick(Tick { now: Ticks(now), waiting, ceiling: LOWERED, owed: &owed });
-    assert_eq!(behind(56, 6), nothing());
+        |now, waiting, ceiling| peer.tick(Tick { now: Ticks(now), waiting, ceiling, owed: &owed });
+    assert_eq!(behind(56, 6, Some(LOWERED)), nothing());
     assert_eq!(
-        behind(57, 3),
-        sends([our_hello(), Message::Ceiling(LOWERED), Message::LinkTime(Ticks(40))])
+        behind(57, 3, Some(LOWERED)),
+        sends_ceiling([our_hello(), Message::Ceiling(LOWERED), Message::LinkTime(Ticks(40))])
     );
-    assert_eq!(behind(58, 5), sends([Message::Probe]));
-    assert_eq!(behind(59, 6), nothing());
-    assert_eq!(behind(60, 5), sends([ask()]));
+    assert_eq!(behind(58, 5, None), sends([Message::Probe]));
+    assert_eq!(behind(59, 6, None), nothing());
+    assert_eq!(behind(60, 5, None), sends([ask()]));
 }
 
 #[test]

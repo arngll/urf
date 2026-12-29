@@ -81,7 +81,9 @@ impl End {
 
     fn greeted(&self) -> bool {
         match &self.peer.link {
-            Link::Answered { told, .. } | Link::Begun(Exchange { told, .. }) => told.is_some(),
+            Link::Answered { hello_sent, .. } | Link::Begun(Exchange { hello_sent, .. }) => {
+                *hello_sent
+            }
             _ => false,
         }
     }
@@ -123,6 +125,7 @@ impl End {
                 | News::Range(_)
                 | News::Cost(_)
                 | News::Ceiling(_)
+                | News::CeilingSent(_)
                 | News::Pause
                 | News::Resume => {}
             }
@@ -190,12 +193,8 @@ impl Model {
         self.now = self.now + Ticks(1);
         let now = self.now;
         let end = self.end(node);
-        let effects = end.peer.tick(Tick {
-            now,
-            waiting: end.wire.len(),
-            ceiling: STARTING_CEILING,
-            owed: &end.owed,
-        });
+        let effects =
+            end.peer.tick(Tick { now, waiting: end.wire.len(), ceiling: None, owed: &end.owed });
         end.carry_out(effects);
     }
 
