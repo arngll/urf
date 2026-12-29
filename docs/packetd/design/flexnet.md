@@ -5,14 +5,39 @@ was written in Darmstadt by Jost, DK7WJ, and Sonnabend, DG3FBL.  The
 1995 paper listed below says that it was conceived in 1987, and the 1990
 paper that it first ran on an RMNC at the beginning of 1989, as version
 2.0.  It is the standard in the packet networks of Central Europe:
-Germany, Austria, Switzerland, and their neighbors.  This note says what
-is known about it, what packetd can do with such a network today, and
-why packetd does not speak its routing protocol.
+Germany, Austria, Switzerland, and their neighbors.
 
-The sources are all in `docs/packetd/specs`: the 1990 ARRL CNC paper
+This document has three parts.  The first says how a FlexNet network
+routes, from the published papers.  The second says what two FlexNet
+nodes send each other, which the papers leave out.  The third is a
+design for packetd to take part in such a network as a node, beside
+NET/ROM, ROSE and ARNGLL.  **The design is a proposal and none of it is
+built.**  Today packetd can use a FlexNet network only the way a user
+does, which the last section of the first part describes.
+
+## Sources
+
+The papers are in `docs/packetd/specs`: the 1990 ARRL CNC paper
 "FlexNet, the European Solution" (`flexnet-cnc1990-dk7wj-dg3fbl.pdf`),
 the 1995 DCC paper (`flexnet-dcc1995-dk7wj.pdf`), XNet's "Secret
 Internals" (`xnet-internals-dl1gji.pdf`, in German) and the XNet manual.
+They describe the algorithm and the node, but not the frames.
+
+The frames come from FluxNet (github.com/dg1yfe/FluxNet), a
+reimplementation of FlexNet in Elixir under the BSD 3-Clause license.
+We read it at its release candidate 26-12-01-rc.3.  FluxNet has no
+protocol document.  What it knows is in its source, its tests and its
+notes on decisions, and the second part of this document is that
+knowledge written out in our words.  FluxNet's authors say that they
+worked from the behavior of FlexNet/32 and of a FlexNet node of 2002,
+and that their studies of it are kept outside their repository, so we
+cannot check a rule against anything but their code.  "What is
+uncertain" below says which rules they report as measured against the
+original and which they do not.
+
+Nothing of FluxNet's code is to be translated.  The code that speaks
+this protocol is written from this document, and FluxNet is credited in
+`THIRD-PARTY-NOTICES.md` when it lands.
 
 ## How it routes
 
@@ -42,12 +67,12 @@ directly, which keeps the links free of collisions.
 
 ## How it chooses a route
 
-The sysop enters the neighbors by hand; there is no discovery.  Two
-nodes that each list the other keep a permanent AX.25 connection open
-and exchange the destinations they know over it.  With a connection
-always open, there is no need for periodic broadcasts.  A node sends an
-update when a runtime has changed enough to matter, and when the
-connection drops, every route through that neighbor is deleted at once.
+In the papers the sysop enters the neighbors by hand.  Two nodes that
+each list the other keep a permanent AX.25 connection open and exchange
+the destinations they know over it.  With a connection always open,
+there is no need for periodic broadcasts.  A node sends an update when a
+runtime has changed enough to matter, and when the connection drops,
+every route through that neighbor is deleted at once.
 
 The metric is time.  Every five minutes a node measures the round trip
 of a 200-octet test frame to each neighbor, and the average of the last
@@ -70,24 +95,7 @@ protocol, a mailbox for example, is probed with periodic connection
 attempts.  Either a UA or a DM is enough of an answer to time the link,
 and to notice when the neighbor goes down.
 
-## What is not known
-
-We have not found the wire format of the internode exchange documented
-anywhere.  The papers describe the algorithm and the node, but not the
-frames.  XNet's internals describe the routing arithmetic and its
-faults, but not the encoding.  The internode frames are said to use PID
-0xCE, which appears in no specification.  There is no open-source
-implementation either: FlexNet itself is closed source, and so is XNet,
-which speaks FlexNet alongside NET/ROM and INP3.
-
-To speak the protocol we would first have to reverse engineer XNet or
-read internode traffic off the air.  packetd would then have to hold a
-permanent connection to every neighbor, keep a table of up to 600
-destinations, time each link every five minutes, and reproduce the
-hold-down timing exactly enough not to create loops for the nodes that
-trust it.
-
-## What packetd does
+## Using a FlexNet network as a user
 
 packetd can use a FlexNet network the way a user does, and needs nothing
 special to do so.  A call names the entry and exit nodes as digipeaters
@@ -97,11 +105,396 @@ UI frames with digipeaters travel the same way.  Since a FlexNet node
 passes every PID, NET/ROM and ROSE work across one as they would across
 an ordinary digipeater.
 
-packetd does not route for a FlexNet network, and will not until the
-internode format is known.  A FlexNet network that wants packetd to take
-part in its routing can use INP3, which packetd speaks and XNet speaks
-alongside FlexNet.  INP3 comes from the same community and solves the
-same problem.  It uses true runtimes instead of surcharged ones and a
-hop count with a horizon instead of an exponential ceiling, and its
-routing information carries aliases and IP addresses (see INP3 in the
+A FlexNet network that wants packetd to take part in its routing without
+the protocol below can use INP3, which packetd speaks and XNet speaks
+alongside FlexNet (see INP3 in the
 [architecture](ax25-netrom-architecture.md)).
+
+# The protocol between nodes
+
+Everything in this part is FluxNet's account of the protocol.  Times
+are in ticks of 100 ms unless a unit is given.
+
+## The link between two nodes
+
+Two neighbors keep one connected AX.25 link between them, from each
+node's lowest address to the other's.  Either may place it.  Every I
+frame on it has PID 0xCE and carries one message.  A message is ASCII
+text that begins with a digit, which says what it is, and ends with a
+carriage return.  An I frame under another PID on this link is a fault.
+
+| Digit | Message | Contents after the digit |
+|---|---|---|
+| `0` | hello | the node's highest SSID as one character (0x30 plus the SSID), two spaces, one octet of flags |
+| `1` | link time | the sender's mean round trip in ticks, in decimal |
+| `2` | probe | 199 spaces, so that the frame carries 201 octets |
+| `3` | routes | any number of entries, then an optional suffix `+`, `-`, `:` or `;` |
+| `4` | ceiling | a cost in decimal, then a space or `!` |
+
+FluxNet's older decoder also knows messages that begin with `6` and `7`
+and calls them relays.  Its peer does nothing with them, and neither it
+nor we know what they carry.
+
+**Hello.**  The node that answered the other's SABM sends its hello as
+soon as the link is up.  The node that placed the link waits for that
+hello and then sends its own.  A node sends one hello on a link, and
+sends it again only when the link is reset.  No other message is sent
+before the hello.  A hello that has not come 600 ticks after the link
+came up fails the link.
+
+The flags octet is 0x20, plus 2 if the node is "extended", plus 1 if it
+offers compression.  FluxNet sets the extended bit when the last digit
+of the node's callsign is not among its first three characters, and
+never offers compression.  A node that has the extended bit drops a
+link whose other end does not.  We do not know what the bit means to
+the original.
+
+A node that receives a hello forgets everything it learned from and
+announced to that neighbor before, takes the SSID in it as the top of
+the range of addresses the neighbor serves, and begins the exchange of
+routes.
+
+**Timing the link.**  A node sends a probe, and the neighbor answers
+with a link time message that carries its own mean.  The time from the
+probe to the answer is one sample, held between 1 and 4095 ticks.  The
+node's mean is the rounded mean of its last sixteen samples.  The node
+that placed the link takes twice the time the link took to come up as
+its first sample.  The cost of the link is half the sum of the two
+means, rounded up, and never less than 1.  When the neighbor's mean is
+0 the cost is the node's own mean.
+
+The node that answered the link probes as soon as it has the hello, and
+the node that placed it 50 ticks after.  The next probe follows the
+answer by 32 times the cost plus 4, in ticks, or by 3200 ticks when the
+cost is 96 or more.  A probe that has no answer after 3000 ticks fails
+the link.  While a probe is unanswered the node announces no new route
+and no lower cost, because the answer may change them.
+
+**Routes.**  An entry is a callsign padded with spaces to six
+characters, the lowest and the highest SSID of the range it covers as
+one character each (0x30 plus the SSID), the cost in decimal, and one
+space.  A cost of 0 withdraws the destination.  A routes message holds
+whole entries, and a node starts a new message once the one it is
+filling has passed 202 octets.
+
+**Turns.**  Routes go one way at a time.  When the exchange begins, the
+node whose address sorts lower has the turn.  Addresses are compared as
+the padded callsign followed by the SSID character.  The node with the
+turn sends entries as it has them.  The other, when it has entries to
+send, sends a routes message with no entry and the suffix `+`, and waits
+up to 3000 ticks.  The node with the turn then finishes what it has to
+send and ends its last routes message with `-`, which gives the turn
+away.  A node that is given the turn when it did not ask sends what it
+has, which may be nothing, and gives it straight back.
+
+A node fails the link when the other breaks these rules: entries arrive
+while the node itself has the turn, a `+` arrives when the node does not
+have the turn to give, or a `-` arrives while the node has it.  The
+suffixes `:` and `;` are not part of the turns.  They tell the neighbor
+that it may send new routes again, and that it should stop sending
+them.
+
+A node keeps at most six frames waiting on the link, and gathers
+entries for 10 ticks before it sends a message that is not yet full.
+
+**Ceiling.**  A ceiling message gives the largest cost the sender will
+accept.  The neighbor sends it no route that costs more.  When the
+message ends in `!` the neighbor sends every route again that it had
+already announced.
+
+**Failing.**  A node that fails a link forgets what it learned over it,
+disconnects without waiting for what is queued, and places the link
+again after 1800 ticks.  A link that takes more than 600 ticks to come
+up is failed in the same way.
+
+The model `docs/packetd/formal/flexnet_link.tla` checks the hello and
+the turns: two nodes that follow these rules never see a fault, never
+both have the turn, and each sends everything it has.
+
+## Choosing and announcing routes
+
+A node keeps, for each destination, what each neighbor last announced
+for it.  A destination is the lowest address of a range of SSIDs of one
+callsign.  The costs are kept as they arrived, because the sender has
+already added the cost of the link.  The node uses the neighbor with the
+lowest cost, and among equals the one that was configured first.  An
+address is looked up by its own entry first, and then by the cheapest
+range that covers it.
+
+A neighbor is itself a destination: its address and the range from its
+hello, at the cost the node measured for the link.  A node therefore
+never announces its own range, and it ignores an entry for its own
+lowest address.
+
+What a node announces to a neighbor for a destination is the cost of
+its own route, plus the cost of the link to that neighbor, plus 1.  It
+announces nothing when its own route goes through that neighbor, when
+the destination is in its own range, or when the sum is over that
+neighbor's ceiling.  The figure it sends is the sum plus an eighth of
+it.
+
+What it sends depends on what it sent before.
+
+- A destination it announced and can no longer announce is withdrawn
+  with a cost of 0.
+- A sum that has risen above the figure last sent is sent at once, and
+  so is a change of the range, and so is everything after a ceiling
+  message with `!`.
+- A destination not announced before is sent only when the link to that
+  neighbor has a measured cost, the neighbor has not asked for a pause,
+  no probe is unanswered, nothing is waiting on the link, the
+  destination is not held down, and the sum plus a quarter of it is less
+  than what the neighbor itself announces for the destination, if it
+  announces one.
+- A lower cost is sent only when the sum plus a quarter of it is less
+  than what the neighbor announces, or than the figure last sent if the
+  neighbor announces nothing, and the destination is not held down and
+  no probe is unanswered.
+
+A destination is held down when the node's own route to it gets worse.
+When the cost rises to 600 or less, the hold lasts 600 ticks plus twice
+the new cost.  When it rises higher, or the route is lost, the hold
+lasts 1800 ticks.  During the hold the node announces only bad news for
+that destination.  This is what the papers call the adaptive hold-down
+timer.
+
+An announced cost above the node's own ceiling, or above 10000, is taken
+as a withdrawal.  The node's own ceiling starts at 3000.  A node holds
+at most 2000 destinations.  At the end of a pass over its table, and not
+more often than every 1200 ticks, it changes its ceiling.  When it holds
+more than 1990, the new ceiling is an eighth under the old one or under
+the cost of its dearest route, whichever is less, though not under 16.
+When it holds fewer than 1950, the ceiling rises by a sixteenth plus 1,
+though not over 3000.
+It tells every neighbor the new ceiling.  When a destination could not
+be stored for lack of room, it does this after 300 ticks and marks the
+ceiling message with `!`.
+
+When a link fails, every route through that neighbor is removed, and
+everything announced to it is forgotten.
+
+The model `docs/packetd/formal/flexnet_routes.tla` checks these rules
+for one destination: when the nodes come to rest, every route leads to
+the destination and every node that is joined to it has a route, however
+long a hold lasts, and they do come to rest.  A route to a destination
+that is gone is counted up to the ceiling and then dropped.  The model
+leaves out the eighth that is added to the figure sent, the ranges, the
+pause, and the changing of ceilings.
+
+## Finding neighbors and stations
+
+FluxNet has a port setting under which a node finds its neighbors
+without being told.  The node sends a UI frame from its lowest address
+to `FLXNET` with PID 0xCE and no information, first after about 2.1
+seconds and then every 10.1 seconds.  A node that hears one from a node
+it does not know announces itself once at once, and the one whose
+address sorts lower places the link after at least 250 ms.
+
+A station that is in no table can be searched for.  The search is a UI
+frame with PID 0xF0 whose destination is the station and whose
+information is the 14 octets `FlexNet-Search`.  It is sent with the poll
+bit and with the searching user in the path, and a DM that comes back
+along that path is the answer.
+
+## Connections through a node
+
+A node takes a frame whose next digipeater that has not repeated it is
+one of the node's own addresses.  The station it has to reach next is
+the digipeater after that, or the destination when there is none.  The
+node looks that station up, in this order: a route the sysop set, the
+table of destinations, its neighbors, and the port the station was heard
+on.  When the table gives a neighbor that is not the station itself, the
+node puts the neighbor's address into the path after its own.
+
+The node marks its own hop as repeated.  It also drops from the path the
+nodes before it that the network can find again without them, so the
+path does not grow at every hop: a hop is dropped when the node knows a
+way to the station that sent the frame to that hop.  A frame whose path
+would hold more than eight digipeaters is dropped, and so is one with
+more than 300 octets of information.
+
+A SABM is not passed on as a frame.  The node places a link of its own
+toward the next station, with the caller's address as its source and the
+rewritten path, and sends that SABM once.  It answers the caller with a
+UA when the UA of the far side arrives, with a DM when the far side
+refuses, and not at all when 4 seconds pass in silence.  After that the
+two links are joined.  Each acknowledges and retries on its own, what
+arrives on one is sent on the other under the same PID, and when one
+ends the node disconnects the other.  When one fails, the other is told
+`Link failure with` and the address before it is disconnected.
+
+FluxNet also gives each port of a node an SSID in the node's range.  The
+node writes the SSID of the port a frame arrived on into its own hop, so
+that the way back names the port, and it takes frames from stations that
+are not its neighbors only on ports that have one.
+
+## What is uncertain
+
+FluxNet reports the following as tried against a FlexNet node of 2002
+over AXUDP: the two negotiated a link without compression, the original
+accepted an announcement of a range of SSIDs, it accepted a new cost
+when FluxNet changed to another neighbor after a withdrawal, joined
+connections crossed both nodes, the frames a node sends on for thirteen
+frames through it matched octet for octet, and the search and its answer
+matched.
+
+It reports as open: compression, any neighbor other than that one node,
+and every timing in the field.  The figures in this document for
+hold-down, retry and gathering are therefore FluxNet's and may not be
+the original's.  They also differ from XNet's notes above, which give a
+surcharge of a quarter where FluxNet adds an eighth, a ceiling of 5000
+where FluxNet starts at 3000, and room for 600 destinations where
+FluxNet has 2000.  The meaning of the extended bit and of the messages
+`6` and `7` is unknown.
+
+We have no FlexNet node to test against, and FluxNet cannot be run on
+the build machine today because Elixir is not installed there.
+
+# Design for packetd
+
+## Where it belongs
+
+FlexNet is a network layer above AX.25 links, as NET/ROM and ROSE are.
+In packetd each of those is a thread that owns its tables, is a user of
+links in the place of a network layer, and is given the frames of its
+PID by the switch (see "The users of a link" and "PID Multiplexing" in
+the [architecture](ax25-netrom-architecture.md)).  FlexNet is a third
+such thread, `flexnet`.
+
+The other possibility is a program outside packetd that uses the packet
+interface: it would bind the node's address, hold the links to the
+neighbors under PID 0xCE, and take through-connections as a digipeater's
+endpoint.  That works for the exchange of routes, but the routes would
+then be in a program that packetd cannot ask, so a call placed through
+packetd could not follow them, and every through-connection would cross
+the interface twice.  The routes belong where calls are placed, which is
+packetd.
+
+## The pieces
+
+The protocol itself is written without I/O in `packetd/protocol`, in a
+module `flexnet` with three parts, as the other protocols there are.
+`wire` holds the messages as types and their encoding.  `peer` is one
+neighbor's link: the hello, the timing, the turns and the failures, as a
+state machine that is given messages and ticks and says what to send.
+`routes` is the table: what each neighbor announced, which is used, what
+is owed to each neighbor, the hold-down and the ceiling.  Time is given
+to them, so tests run them without a clock.
+
+The thread in packetd owns one `routes` and a `peer` for each neighbor.
+It places and answers the links with the calls the NET/ROM router uses
+for its neighbors, reads and writes them under PID 0xCE, and feeds the
+state machines.  It exposes a handle with typed requests, as every
+thread does: to resolve an address to a neighbor and port, and to read
+the table.
+
+Connections through the node are the switch's work, and the switch
+already does the same thing for ROSE: a frame whose next digipeater is
+the ROSE node's address is taken and answered, a call is placed onward,
+and the two are spliced.  FlexNet's through-connections use that splice
+with a different way of choosing where the onward call goes.  The switch
+asks the `flexnet` handle for the next station's neighbor and port,
+rewrites the path as described above, and joins the links.  A UI frame
+through the node is rewritten in the same way and sent on.
+
+## Addresses
+
+A FlexNet node is one callsign and a range of its SSIDs, and its
+neighbors send it everything addressed to that range.  A urf station is
+already that: its services are SSIDs of one callsign.  So the node's
+FlexNet identity is the station's callsign with a lowest and a highest
+SSID, the links to neighbors are held from the lowest address, and the
+range should cover the addresses the station answers on.
+
+A call that arrives through the network for one of the station's
+addresses needs nothing new.  The last node sends it to us as an
+ordinary frame for that address with every digipeater marked as
+repeated, and packetd answers along the reverse path as it does today.
+
+The lowest address is one more address of the station that is in use
+and that no service may bind.  A text call to it from a neighbor is
+refused as one to a NET/ROM neighbor's link is.
+
+## Calls placed from here
+
+A call through the packet interface names its destination and may give
+a route.  When it gives none and the FlexNet table has the destination,
+packetd sends the call to the neighbor the table names, on that
+neighbor's port, with the neighbor as the one digipeater.  That is how a
+user of the neighbor would call, and the neighbor knows the way back
+because the source is in our range.  When the destination is the
+neighbor itself, or in its range, the call goes to it directly.  A route
+given with the call is always followed as given.
+
+FluxNet's own node sends such a call with its node address in the path
+as a digipeater already passed.  We do not, because the answer would
+then come back addressed through our own node to our own address, which
+is a case the plain form does not have.  Whether the original accepts
+the plain form from a neighbor is not known.
+
+## Configuration
+
+FlexNet is off unless it is configured.  What it needs is the range of
+SSIDs and the neighbors, each with its address, its port, and whether we
+place the link or only answer it.  The figures of the protocol (the
+ceiling, the room for destinations, the timers) have the values above
+and get keys only when a network shows that one has to change.
+
+The identity and the neighbors are station configuration and reach
+packetd as those of NET/ROM and ROSE do.  The keys proposed are a
+`flexnet` block with `ssid-range`, and in it a `neighbor` line for each
+neighbor with `port` and `passive`.  The exact spelling is for the
+owner.
+
+## What a client sees
+
+The table is read with `RouteStat`, which gains FlexNet destinations:
+the range, the cost, the neighbor and its port, and whether it is held
+down.  `packetctl` prints them.  The node's `ROUTES` and `NODES` are the
+places a user of the BBS would look, and what they print for FlexNet is
+left for the stage that adds it.
+
+`packet-api.md` would change in "Routes", which today names only ROSE
+and NET/ROM routes, and in "Information and Statistics", where `Info`
+says which protocols are offered.  Those edits are the owner's.
+
+## Order of work
+
+Each stage leaves a node that behaves correctly toward its neighbors.
+
+1. The messages, the neighbor's link and the table, in
+   `packetd/protocol`, with their tests.  Nothing runs yet.
+2. The thread, the links to configured neighbors, and `RouteStat`.  The
+   node learns the network and is reachable from it.  It announces no
+   destination to anyone, so no neighbor routes through it.
+3. Calls placed from here follow the table.
+4. Connections and UI frames through the node, and with them the
+   announcing of learned destinations to other neighbors.  Stations on
+   our own ports can then enter the network through us.
+5. Finding neighbors by the `FLXNET` frames, and the search.
+
+Compression is not offered at any stage.
+
+## Checking it
+
+The two models cover the link's hello and turns and the announcing of
+routes.  The wire format gets round-trip property tests, and the state
+machines get worked examples written from the tables above.  Two packetd
+nodes joined in a test show that we agree with ourselves, which proves
+little about the original.  The test that matters is against FluxNet,
+which needs Elixir on the test machine or in the Linux test guest, and
+after that against a FlexNet or XNet node on the air or over AXUDP.
+
+## Open points
+
+These need the owner's word before anything is built.
+
+- Whether FlexNet goes into packetd as a third network layer, as
+  proposed, or outside it.
+- The range of SSIDs for KZ2X and its lowest address, and the keys.
+- Whether a call placed from here uses the plain form or FluxNet's.
+- Whether ports get SSIDs as FluxNet's do.  Without them a station on
+  one of our ports is answered through the link it called on, which the
+  splice already knows, and only UI frames back to it need the port it
+  was heard on.
+- Whether Elixir may be installed for a test against FluxNet.
