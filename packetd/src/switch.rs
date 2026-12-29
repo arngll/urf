@@ -698,6 +698,7 @@ fn serving(
 pub(crate) struct LinkParams {
     pub(crate) mode: Option<Mode>,
     pub(crate) params: protocol::ax25::state::NegotiatedParams,
+    pub(crate) paclen: NonZeroU16,
     pub(crate) baud_rate: NonZeroU32,
     pub(crate) kill_timeout: Option<std::time::Duration>,
     pub(crate) frame_lifetime: Option<std::time::Duration>,
@@ -2220,6 +2221,7 @@ impl Handle {
         LinkParams {
             mode,
             params: mac.params_in(mode, digipeaters),
+            paclen: mac.paclen_in(mode, digipeaters),
             baud_rate: mac.baud_rate(mode),
             kill_timeout: mac.kill_timeout(),
             frame_lifetime: mac.frame_lifetime(),

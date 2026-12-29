@@ -38,20 +38,23 @@ information. Its order of operations has a step "Perform SAR, if
 necessary" after the bit stuffing, and its multi-frame blocks let one
 transmission carry several codeblocks, but it does not say how a packet cut
 across codeblocks is marked or put together again. timberwolf does not cut
-a packet across blocks, and neither does Direwolf. The frame size of an
-FX.25 port is therefore held to what one block is sure to carry.
+a packet across blocks, and neither does Direwolf. What a station itself
+sends on an FX.25 port is therefore held to what one block is sure to carry.
 
-packetd gives a port with FX.25 framing a `max-frame-size` of 178 when its
-configuration has none, and refuses one over 178, so that the I frames of a
-link without digipeaters always have their error correction. The size of
+packetd gives a port with FX.25 framing a `paclen` of 178 when its
+configuration has none, and refuses one over 178. The `paclen` is what the
+station's own traffic is cut to, so the I frames that carry it always have
+their error correction, and a link through digipeaters has a shorter one to
+leave room for their addresses. The port's `max-frame-size`, the longest
+information field it sends at all, is not held to the block. The size of
 the block and the longest frame sure to fit it are in
 `urf_protocol::framing`, which `twl2`'s table of tags and packetd's
 configuration both use.
 
-Longer frames still come to the modem: a frame with digipeaters in its
-path, a frame that packetd repeats for another station, and a frame that
-packetd sends in FX.25 on a port with another framing, because it answers a
-station the way it last heard it. A frame that fits no block is sent as the
+Longer frames still come to the modem: a frame that packetd repeats for
+another station or passes on for another node, and one whose length a client
+chose, by writing a packet that is sent whole or by asking for a longer
+paclen. A frame that fits no block is sent as the
 plain HDLC frame. FX.25 is meant to share a channel with stations that
 know only HDLC, and an FX.25 station reads HDLC frames too, so the frame
 still arrives and loses only its error correction. The alternative was to

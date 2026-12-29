@@ -53,20 +53,27 @@ fn port(port: &PortConfig) -> String {
         Medium::Radio(mode) => mode.to_string(),
         Medium::Wire { rate } => format!("wire at {rate} bit/s"),
     };
+    let (size, paclen) = (port.ax25.link.max_info_len, port.ax25.paclen);
+    let shorter = if paclen < size { format!(", paclen {paclen}") } else { String::new() };
     format!(
-        "port {} {}: modem {} channel {}, {medium}, max-frame-size {}",
-        port.number, port.name, port.modem, port.channel, port.ax25.link.max_info_len
+        "port {} {}: modem {} channel {}, {medium}, max-frame-size {size}{shorter}",
+        port.number, port.name, port.modem, port.channel
     )
 }
 
 fn short_of_netrom(port: &PortConfig, netrom: &NetromConfig) -> Option<String> {
     let size = usize::from(port.ax25.link.max_info_len.get());
-    port.netrom.as_ref().filter(|_| size < NETROM_LONGEST)?;
-    let data = size.saturating_sub(Frame::HEADERS_LEN).max(1).min(netrom.paclen.get().into());
+    let paclen = usize::from(port.ax25.paclen.get());
+    port.netrom.as_ref().filter(|_| paclen < NETROM_LONGEST)?;
+    let data = paclen.saturating_sub(Frame::HEADERS_LEN).max(1).min(netrom.paclen.get().into());
+    let dropped = if size < NETROM_LONGEST {
+        format!(", and a frame passed on for another node is dropped if it is longer than {size}")
+    } else {
+        String::new()
+    };
     Some(format!(
         "netrom on port {} {}: on a link that does not segment, a circuit sends at most {data} \
-         octets of data in a frame, and a frame passed on for another node is dropped if it is \
-         longer than {size}",
+         octets of data in a frame{dropped}",
         port.number, port.name
     ))
 }

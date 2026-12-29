@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU32;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -129,6 +129,7 @@ pub(crate) struct Mac {
     repeated: crate::dupe::Repeated,
     /// Default negotiated params for new links.
     default_params: NegotiatedParams,
+    paclen: NonZeroU16,
     /// Physical link medium.
     medium: crate::config::Medium,
     modem_up: watch::Receiver<bool>,
@@ -178,6 +179,7 @@ impl Mac {
             digipeat_preempt: config.digipeat_preempt,
             repeated: crate::dupe::Repeated::new(),
             default_params: NegotiatedParams::from(config.ax25.link),
+            paclen: config.ax25.paclen,
             medium: config.medium.clone(),
             modem_up,
             modem_lists: crate::sync::RwLock::new(Vec::new()),
@@ -422,16 +424,23 @@ impl Mac {
     }
 
     pub(crate) fn params_in(&self, mode: Option<Mode>, digipeaters: usize) -> NegotiatedParams {
-        let framing = mode.map(|mode| mode.framing);
-        let bounds = framing.filter(|framing| framing.longest_frame().is_some());
-        let most =
-            bounds.and_then(|framing| framing.largest_sure_info(Modulus::Mod128, digipeaters));
+        let most = mode.and_then(|mode| mode.framing.largest_info(Modulus::Mod128, digipeaters));
         match most {
             Some(most) if most.get() < self.default_params.max_info_len() => {
                 self.default_params.with_max_info_len(most)
             }
             _ => self.default_params,
         }
+    }
+
+    pub(crate) fn paclen(&self) -> NonZeroU16 {
+        self.paclen
+    }
+
+    pub(crate) fn paclen_in(&self, mode: Option<Mode>, digipeaters: usize) -> NonZeroU16 {
+        let sure =
+            mode.and_then(|mode| mode.framing.largest_sure_info(Modulus::Mod128, digipeaters));
+        sure.map_or(self.paclen, |sure| sure.min(self.paclen))
     }
 
     pub(crate) fn neighbors_are(&self, neighbors: BTreeMap<station::Id, Neighbor>) {

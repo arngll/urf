@@ -76,6 +76,7 @@ static PORT: Section = Section {
         key("n2", Type::Value),
         key("xid-retries", Type::Value),
         key("max-frame-size", Type::Value),
+        key("paclen", Type::Value),
         key("window-size", Type::Value),
         with("kill-timeout", Type::Value, ANY_VALUES),
         key("frame-lifetime", Type::Value),

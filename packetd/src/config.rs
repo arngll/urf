@@ -21,7 +21,7 @@ use urf::kdl::{
     kdl_integer, kdl_node, kdl_str, nodes_named, ranged, required, string_of,
 };
 
-use urf::packet::link::Mode;
+use urf::packet::link::{Framing, Mode};
 use urf::port;
 
 mod schema;
@@ -64,6 +64,7 @@ pub(crate) struct Ax25Params {
     /// The link parameters proper: timers, counts, window and frame
     /// size, as the port hands them to every link it starts.
     pub(crate) link: protocol::ax25::state::Configured,
+    pub(crate) paclen: NonZeroU16,
     /// Kill timer: a link idle this long with no user data is
     /// disconnected; none, never.
     pub(crate) kill_timeout: Option<Duration>,
@@ -86,13 +87,15 @@ impl Default for Ax25Params {
     /// What a port runs its links with when the file says nothing: the
     /// v2.0 values, but a full window and LinBPQ's T2 and T3.
     fn default() -> Self {
+        let link = protocol::ax25::state::Configured {
+            window_size: DEFAULT_WINDOW_SIZE,
+            t2: Duration::from_millis(1000),
+            t3: Duration::from_secs(30),
+            ..Default::default()
+        };
         Self {
-            link: protocol::ax25::state::Configured {
-                window_size: DEFAULT_WINDOW_SIZE,
-                t2: Duration::from_millis(1000),
-                t3: Duration::from_secs(30),
-                ..Default::default()
-            },
+            paclen: link.max_info_len,
+            link,
             kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
             dama_slave: false,
@@ -984,7 +987,12 @@ fn parse_ax25_params(
     if let Some(v) = kdl_integer(doc, "xid-retries")? {
         params.link.xid_retries = ranged("xid-retries", v, 0, 255)?;
     }
-    params.link.max_info_len = max_frame_size(doc, medium, params.link.max_info_len)?;
+    let framing = match medium {
+        Medium::Radio(mode) => Some(mode.framing),
+        Medium::Wire { .. } => None,
+    };
+    params.link.max_info_len = max_frame_size(doc, framing, params.link.max_info_len)?;
+    params.paclen = port_paclen(doc, framing, params.link.max_info_len)?;
     // The most a link asks for by default; a v2.2 link may agree to
     // more when it negotiates modulo 128.
     if let Some(window) = kdl_bounded(doc, "window-size", "an integer from 1 to 7", |n| {
@@ -1011,19 +1019,54 @@ fn parse_ax25_params(
 
 fn max_frame_size(
     doc: &kdl::KdlDocument,
-    medium: &Medium,
+    framing: Option<Framing>,
     default: NonZeroU16,
-) -> Result<NonZeroU16, Error> {
-    let written = nonzero_u16(doc, "max-frame-size")?;
-    let Medium::Radio(Mode { framing, .. }) = medium else {
+) -> Result<NonZeroU16, Invalid> {
+    let bound = framing.and_then(|framing| {
+        let most = framing.largest_info(Modulus::Mod128, 0)?;
+        Some(FramingBound { framing, most })
+    });
+    within_framing("max-frame-size", nonzero_u16(doc, "max-frame-size")?, bound, default)
+}
+
+fn port_paclen(
+    doc: &kdl::KdlDocument,
+    framing: Option<Framing>,
+    max_frame_size: NonZeroU16,
+) -> Result<NonZeroU16, Invalid> {
+    let written = nonzero_u16(doc, "paclen")?;
+    if let Some(paclen) = written
+        && paclen > max_frame_size
+    {
+        let why = format!("must be no more than max-frame-size ({max_frame_size})");
+        return Err(invalid("paclen", paclen, why));
+    }
+    let bound = framing.and_then(|framing| {
+        let most = framing.largest_sure_info(Modulus::Mod128, 0)?;
+        Some(FramingBound { framing, most })
+    });
+    within_framing("paclen", written, bound, max_frame_size)
+}
+
+struct FramingBound {
+    framing: Framing,
+    most: NonZeroU16,
+}
+
+fn within_framing(
+    field: &str,
+    written: Option<NonZeroU16>,
+    bound: Option<FramingBound>,
+    default: NonZeroU16,
+) -> Result<NonZeroU16, Invalid> {
+    let Some(FramingBound { framing, most }) = bound else {
         return Ok(written.unwrap_or(default));
     };
-    let most = framing.largest_sure_info(Modulus::Mod128, 0).unwrap_or(NonZeroU16::MAX);
     match written {
         Some(len) if len > most => {
             let why =
                 format!("{framing} framing is sure to carry at most {most} octets of information");
-            Err(invalid("max-frame-size", len, why).into())
+            Err(invalid(field, len, why))
         }
         Some(len) => Ok(len),
         None => Ok(default.min(most)),

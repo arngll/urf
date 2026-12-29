@@ -253,6 +253,7 @@ pub(crate) struct Effective {
     pub(crate) modulus: Modulus,
     pub(crate) window: u8,
     pub(crate) n1: u16,
+    pub(crate) paclen: u16,
     pub(crate) compression: bool,
     pub(crate) largest_packet: usize,
     pub(crate) segments: bool,

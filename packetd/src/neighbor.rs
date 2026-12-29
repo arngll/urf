@@ -38,7 +38,7 @@ struct Link<T> {
     queued: VecDeque<Queued>,
     quiet_since: Option<Instant>,
     let_go: bool,
-    largest_unit: Option<usize>,
+    came_up_with: Option<session::Effective>,
     own: T,
 }
 
@@ -71,14 +71,29 @@ impl<T: Default> Link<T> {
             queued,
             quiet_since: None,
             let_go: false,
-            largest_unit: None,
+            came_up_with: None,
             own: T::default(),
         }
     }
 
-    fn largest_unit(&self) -> Option<usize> {
-        let now = self.reader.figures().link;
-        now.and_then(|link| largest_unit(&session::Established::Ax25(link))).or(self.largest_unit)
+    fn effective(&self) -> Option<session::Effective> {
+        self.reader.figures().link.or(self.came_up_with)
+    }
+}
+
+struct Carried {
+    n1: u16,
+    paclen: u16,
+    segments: bool,
+}
+
+impl Carried {
+    fn unit_in(&self, longest_frame: u16) -> usize {
+        if self.segments {
+            SegmentSession::largest_unit(longest_frame)
+        } else {
+            usize::from(longest_frame)
+        }
     }
 }
 
@@ -402,18 +417,33 @@ impl<T: Default> Links<T> {
         via: Via<port::Num>,
         switch: &switch::Handle,
     ) -> Option<usize> {
+        let carried = self.carried(via, switch)?;
+        Some(carried.unit_in(carried.n1))
+    }
+
+    pub(crate) fn own_unit_carried(
+        &self,
+        via: Via<port::Num>,
+        switch: &switch::Handle,
+    ) -> Option<usize> {
+        let carried = self.carried(via, switch)?;
+        Some(carried.unit_in(carried.paclen))
+    }
+
+    fn carried(&self, via: Via<port::Num>, switch: &switch::Handle) -> Option<Carried> {
         let mac = switch.mac(via.port)?;
-        let reported = self.links.get(&via).and_then(Link::largest_unit);
-        Some(reported.unwrap_or_else(|| {
-            let path = mac.path_to(via.id);
-            let mode = mac.mode_to(Some(path.first().copied().unwrap_or(via.id)), None);
-            let n1 = mac.params_in(mode, path.len()).max_info_len();
-            if mac.neighbor_has(via.id, ax25::wire::Workaround::SegmentUnnegotiated) {
-                SegmentSession::largest_unit(n1)
-            } else {
-                usize::from(n1)
-            }
-        }))
+        if let Some(effective) = self.links.get(&via).and_then(Link::effective) {
+            let session::Effective { n1, paclen, segments, .. } = effective;
+            return Some(Carried { n1, paclen, segments });
+        }
+        let path = mac.path_to(via.id);
+        let mode = mac.mode_to(Some(path.first().copied().unwrap_or(via.id)), None);
+        let n1 = mac.params_in(mode, path.len()).max_info_len();
+        Some(Carried {
+            n1,
+            paclen: mac.paclen_in(mode, path.len()).get().min(n1),
+            segments: mac.neighbor_has(via.id, ax25::wire::Workaround::SegmentUnnegotiated),
+        })
     }
 
     /// How much waits for the link to `via`.
@@ -465,7 +495,9 @@ impl<T: Default> Links<T> {
                 match link.reader.try_recv() {
                     Ok(Some(Received::Connected(up))) => {
                         link.up = true;
-                        link.largest_unit = largest_unit(&up);
+                        if let session::Established::Ax25(effective) = up {
+                            link.came_up_with = Some(effective);
+                        }
                         polled.up.push(*via);
                     }
                     Ok(Some(Received::Reset(_))) => polled.up.push(*via),
@@ -527,15 +559,3 @@ impl<T: Default> Links<T> {
 
 #[cfg(test)]
 pub(crate) mod tests;
-
-fn largest_unit(up: &session::Established) -> Option<usize> {
-    match up {
-        session::Established::Ax25(effective) if effective.segments => {
-            Some(SegmentSession::largest_unit(effective.n1))
-        }
-        session::Established::Ax25(effective) => Some(usize::from(effective.n1)),
-        session::Established::Netrom { .. }
-        | session::Established::Rose { .. }
-        | session::Established::Loopback => None,
-    }
-}

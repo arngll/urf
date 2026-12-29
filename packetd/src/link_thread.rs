@@ -147,6 +147,7 @@ pub(crate) struct LinkThread {
     link: Link,
     /// Link context (params, RTT estimator, version override).
     ctx: LinkContext,
+    paclen: NonZeroU16,
     /// Frames, attachments and control from the switch.
     inbox: switch::Inbox,
     no_route: NoRouteChannel,
@@ -476,6 +477,7 @@ impl LinkThread {
             mode: born.link_params.mode,
             link: Link::Disconnected(Disconnected),
             ctx: born.link_params.context(&born.key),
+            paclen: born.link_params.paclen,
             inbox: *born.inbox,
             no_route: NoRouteChannel::new(),
             taps: switch.taps(),
@@ -1232,9 +1234,11 @@ impl LinkThread {
     }
 
     fn paclen_in_force(&self, by: Writer) -> Option<Bounded<1, 65_535>> {
-        let n1 = self.ctx.max_info_len();
-        let paclen = self.paclen_asked(by).map_or(n1, |paclen| paclen.get().min(n1));
-        Bounded::new(paclen.into())
+        Bounded::new(self.held_to_n1(self.paclen_asked(by)).into())
+    }
+
+    fn held_to_n1(&self, asked: Option<NonZeroU16>) -> u16 {
+        asked.unwrap_or(self.paclen).get().min(self.ctx.max_info_len())
     }
 
     fn cut(&self, written: &Written) -> Result<VecDeque<(Pid, Bytes)>, Uncut> {
@@ -1242,7 +1246,7 @@ impl LinkThread {
         // Cut to the I-field: segments where the link segments, at v2.2
         // or under a client's PID or for layer 3, plain pieces of text
         // otherwise.
-        let longest = self.longest_piece(written);
+        let longest = self.held_to_n1(written.paclen);
         if pid == Pid::NoLayer3 && self.cuts_plainly(written.by) {
             return Ok(data
                 .chunks(usize::from(longest))
@@ -1250,11 +1254,6 @@ impl LinkThread {
                 .collect());
         }
         self.segmented(pid, data, longest)
-    }
-
-    fn longest_piece(&self, written: &Written) -> u16 {
-        let n1 = self.ctx.max_info_len();
-        written.paclen.map_or(n1, |paclen| paclen.get().min(n1))
     }
 
     fn compressed(&mut self, batch: &mut Batch) -> Option<VecDeque<(Pid, Bytes)>> {
@@ -1269,7 +1268,7 @@ impl LinkThread {
             .chain(waiting.map(|next| &next.data))
             .chain(asked.iter().map_while(session::Asked::text))
             .collect();
-        let longest = self.longest_piece(first).into();
+        let longest = self.held_to_n1(first.paclen).into();
         let window = self.link.window(&self.ctx);
         let cut = self.compression.compress_outbound(first.pid, &writes, longest, window);
 
@@ -2224,6 +2223,7 @@ impl LinkThread {
             modulus,
             window: self.link.window(&self.ctx),
             n1,
+            paclen: self.held_to_n1(None),
             compression: self.ctx.compression(),
             largest_packet: usize::from(n1),
             segments: self.ctx.segments(),

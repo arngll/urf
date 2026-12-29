@@ -787,7 +787,7 @@ impl Rose {
     fn tune(&mut self, key: CallKey, tuning: session::Tuning<Setting>) {
         if let (Some(served), session::Ask::Set(setting)) = (self.calls.get(&key), &tuning.ask) {
             let mut params = tuned(served.call.params(), std::slice::from_ref(setting));
-            params.paclen = params.paclen.min(self.paclen_link_carries(key.0));
+            params.paclen = params.paclen.min(self.paclen_link_carries(key));
             self.drive(key, |c| c.retune(params));
         }
         let name = tuning.ask.name();
@@ -1789,7 +1789,7 @@ impl Rose {
 
     fn deliver_connected(&mut self, key: CallKey) {
         let (via, lci) = key;
-        let carried = self.paclen_link_carries(via);
+        let carried = self.paclen_link_carries(key);
         let shortened = self.fit_to_link(key);
         let one_packet = self
             .calls
@@ -1805,7 +1805,7 @@ impl Rose {
     }
 
     fn fit_to_link(&mut self, key: CallKey) -> bool {
-        let link_carries = self.paclen_link_carries(key.0);
+        let link_carries = self.paclen_link_carries(key);
         let Some(params) = self.calls.get(&key).map(|served| served.call.params()) else {
             return false;
         };
@@ -1846,8 +1846,14 @@ impl Rose {
         options.unwrap_or_default()
     }
 
-    fn paclen_link_carries(&self, via: Via<port::Num>) -> NonZeroUsize {
-        let Some(unit) = self.links.unit_carried(via, &self.switch) else {
+    fn paclen_link_carries(&self, key: CallKey) -> NonZeroUsize {
+        let switched = self.calls.get(&key).and_then(Served::switched).is_some();
+        let unit = if switched {
+            self.links.unit_carried(key.0, &self.switch)
+        } else {
+            self.links.own_unit_carried(key.0, &self.switch)
+        };
+        let Some(unit) = unit else {
             return LONGEST_PACLEN;
         };
         let data = unit.saturating_sub(DATA_HEADER);

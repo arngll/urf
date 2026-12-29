@@ -1739,8 +1739,9 @@ keep the batch within two limits:
 - The compressed batch fills no more frames than the negotiated window,
   because the receiver cannot peek ahead without deadlocking V(R).
 
-The batch goes out in I-frames of at most `max_info_len` octets, or of
-the paclen the session asked for if that is shorter, with PID 0xF2 on
+The batch goes out in I-frames no longer than the paclen in force for the
+writer, which is the one the session asked for, up to N1, or the link's
+if it asked for none, with PID 0xF2 on
 all of them except the last, which gets PID 0xF1.  If no batch within
 the limits is shorter compressed than plain, the first write goes out by
 itself, uncompressed, under PID 0xF0, and the next write is looked at in
@@ -1900,9 +1901,9 @@ completed in either direction does (6.3.2, 6.6;
 XID, has not agreed, and a reset by SABM or SABME ends the agreement
 with the old link, unless the peer's XID came just before it.  On a link
 that segments, text is segmented at modulo 128 and goes in plain pieces
-of N1 at modulo 8, and packetd's own layer 3, NET/ROM and ROSE, and a
+of the paclen at modulo 8, and packetd's own layer 3, NET/ROM and ROSE, and a
 circuit under a PID a client lists are segmented at either modulus.  On a
-link that does not, text goes in plain pieces of N1, a client's largest
+link that does not, text goes in plain pieces of the paclen, a client's largest
 packet is N1, so a longer write is refused, and a layer 3 packet longer
 than N1 is not sent and is logged; a frame under PID 0x08 is not
 reassembled, and is acknowledged and dropped as a frame under any PID
@@ -1958,10 +1959,13 @@ Layering order (RX): `take_rx_data` → `SegmentSession` →
   reserved for segment header).  First chunk gets F=1 + original PID
   prepended.  All chunks get PID 0x08.
 
-A write from a session whose client named a paclen is compressed only if
-it then fits in one piece no longer than the paclen, and otherwise
-segmented into pieces no longer than it, or than the shortest that 128
-segments can carry the write in.  It stays one unit, and the far end
+The link thread calls it with the paclen in force for the writer in the
+place of `max_info_len`, or with the shortest piece that 128 segments can
+carry the write in, up to N1, if that is longer.  The paclen in force is
+the one that the session asked for, which may be as long as N1, or the
+link's own (`LinkThread::held_to_n1`).  So a write is cut into segments
+when it is longer than the paclen, although a frame of N1 would hold it.
+It stays one unit, and the far end
 reads it whole.  The cutting is done when the write's first piece is
 offered to the transmit window, under the parameters of the link that is
 up then, not when the session hands the write over.
@@ -3331,15 +3335,24 @@ but the last (`Params::link_carries`), as X.25 has a network segment a
 packet for an interface that takes only shorter ones (4.3.5).  The call
 does the cutting, because the M bit belongs to the packet layer and an
 AX.25 link that does not segment can only refuse what is too long for
-it.  On a link that segments, its
+it.
+
+How long a frame may be depends on whose packet it is.  A call of this
+station's own is held to the link's paclen
+(`neighbor::Links::own_unit_carried`), as the rest of the station's own
+traffic is.  Each half of a switched call is held to the link's N1
+(`Links::unit_carried`), because its packets are passed on for others, and
+cutting one that the link carries whole would only make more packets of it.
+On a link that segments, its
 XID exchange having agreed to it or its neighbor having the
-`segment-unnegotiated` option, that is what 128 segments carry at the
-link's N1 (`ax25::segment::SegmentSession::largest_unit`), 32,636
-bytes at an N1 of 256; on one that does not, one frame, 253 bytes at
-an N1 of 256.  The link says which, and its N1, when it comes up
-(`neighbor::Links::unit_carried`); before then the port's N1 is taken,
-segmented only for a neighbor with `segment-unnegotiated`.  NET/ROM's
-circuits are held to the same figure, less NET/ROM's headers.
+`segment-unnegotiated` option, the most is what 128 segments of that
+length carry (`ax25::segment::SegmentSession::largest_unit`), 32,636
+bytes of data at 256; on one that does not, it is one frame, with 253 bytes
+of data at 256 and 157 at 160.  The link says whether it segments, its N1 and its
+paclen when it comes up.  Before then the figures are the port's for the
+neighbor's mode and path, segmented only for a neighbor with
+`segment-unnegotiated`.  NET/ROM's
+circuits are held to the paclen in the same way, less NET/ROM's headers.
 When a call is
 accepted with a paclen longer than that, it reports that as its largest
 packet, so a longer write is refused as too long, and its paclen is
@@ -3358,8 +3371,9 @@ octets, and the digipeaters and the user data that the caller gave are all in
 it.  Ours has 60 octets when both callsigns are of five characters with SSIDs
 of one digit, and there are no digipeaters.  At most, with callsigns of six,
 two-digit SSIDs, six digipeaters on each side and 16 octets of user data, it
-has 184.  A frame of IEEE 802.15.4 carries 108 and one of FX.25 178, so a call
-over the first may fail with as few as two digipeaters.  One passed on for a
+has 184.  Since it cannot be cut, it is held to the link's N1 and not to the
+paclen.  A frame of IEEE 802.15.4 carries 108, so a call
+over one may fail with as few as two digipeaters.  One passed on for a
 neighbor is as long as it came.  Nothing else this node sends is over 35
 octets, the longest INTERRUPT, except DATA.
 
@@ -3894,7 +3908,8 @@ port "vhf" {
     t2 "1s"
     t3 "30s"
     n2 10
-    max-frame-size 256      // the information field; unset, 256 or what the framing carries
+    max-frame-size 256      // N1, the longest information field; 256 or less when unset
+    paclen 160              // what our own traffic is cut to; as long as may be when unset
     window-size 7
     digipeat "on"           // every frame; "ui-only" as LinBPQ's DIGIFLAG -1, or "off"
     digipeat-trace "WIDE" hops=2   // n-N aliases repeated with our call inserted
@@ -3967,24 +3982,57 @@ of a link that exchanges no XID.  A link that an XID settles at modulo 8 has
 a window of at most 4 whatever the port says ("XID Parameter Negotiation").
 At modulo 128 the port's figure stands, unless the peer names a smaller one.
 
+A port has two sizes.  `max-frame-size` is N1: the longest information
+field that the port sends at all, and what it tells a peer that it
+receives.  `paclen` is what the station cuts its own traffic to on the
+port.  That is the text of its sessions, the frames of its NET/ROM
+circuits, its NODES and RIF broadcasts, the datagrams it originates and the
+packets of its ROSE calls.  It does not bound a frame that is passed on for
+another station, or anything that the port receives.  The two are apart
+because the station chooses the length of its own frames and not that of the
+others.  On an FX.25 port, for example, the station's own frames
+should be short enough for one block and so have their error correction.  A
+NET/ROM frame of 256 octets that has to go out there for another node is
+better sent as plain HDLC than dropped, and a neighbor that cannot reassemble
+segments can take it in no other way.
+
+A session that asks for a paclen of its own, with the node's `PACLEN`
+command or a client's option, has it up to N1, because it has said what it
+wants.  A packet that a client writes to be sent whole, under a PID of its
+own or without a connection, is held to N1 as well, since paclen says where to
+cut and such a packet cannot be cut.  On a link that segments, a packet
+longer than the paclen goes in segments of the paclen.  That is so of a
+packet passed on as well, because the link thread is not told whose packet
+it is and the far end puts the segments together in any case.
+
 A port names one framing.  Its modem may hear several, and an FX.25
 channel hears plain HDLC too, but the one the port names is what it sends
-unless a frame has a mode of its own, so that one bounds
-`max-frame-size`.  The bound is the longest information field the framing
-is sure to carry, whatever its bits are, in a frame with no digipeaters.
-It is 178 octets for `FX25`, 1006 for `IL2P` and `IL2PC`, and 108 for
-`IEEE802154`.  `HDLC` and a wire have none.  A `max-frame-size` over the
-bound is refused, by `--check` and at start.  When it is unset, the port
-has 256 or the bound, whichever is smaller, and `--check` prints the size
-in force on the port's line.  NET/ROM's longest frame is 256 octets, so a
-port that does NET/ROM and has a smaller size has a line of its own in what
-`--check` prints.  It gives the most data that a circuit of this station
-sends in a frame there on a link that does not segment, and says that a
-longer frame passed on for another node is dropped.
+unless a frame has a mode of its own, so that one bounds both sizes.
+`max-frame-size` is bounded only by a framing that cannot send a longer
+frame: at 1006 octets for `IL2P` and `IL2PC`, and at 108 for `IEEE802154`.
+`FX25` does not bound it, because a frame that fits no FX.25 block goes out
+as plain HDLC, and neither do `HDLC` and a wire.  `paclen` is bounded by
+`max-frame-size` and by the longest information field that the framing is
+sure to carry, whatever its bits are, in a frame with no digipeaters.  For
+`FX25` that is 178 octets, and for the others it is the figure that bounds
+`max-frame-size`.  `--check` and the start both refuse a size over its bound.
+When it is unset, `max-frame-size` is 256 or its bound,
+whichever is smaller, and `paclen` is the most that it may be.  So an FX.25
+port that sets neither has an N1 of 256 and a paclen of 178.
 
-`Framing::largest_sure_info` in `urf::packet::link` computes the bound.  It
+`--check` prints the `max-frame-size` in force on the port's line, and the
+`paclen` after it where the two differ.  NET/ROM's longest frame is 256
+octets, so a port that does NET/ROM and has a smaller paclen has a line of
+its own.  It gives the most data that a circuit of this station sends in a
+frame there on a link that does not segment.  If `max-frame-size` is under
+256 too, the line also says that a longer frame passed on for another node is
+dropped.
+
+`Framing::largest_sure_info` and `Framing::largest_info` in
+`urf::packet::link` compute the two bounds, what the framing is sure to carry
+and the most that it can send.  Each
 takes the two addresses, the control field and the PID from the longest
-frame the framing is sure to carry, which `urf_protocol::framing` has once
+frame of its kind, which `urf_protocol::framing` has once
 for packetd and for timberwolf's encoders:
 [fx25-framing.md](/docs/timberwolf/design/fx25-framing.md) derives it for
 FX.25, [il2p-wire.md](/docs/timberwolf/design/il2p-wire.md) for IL2P, and
@@ -4000,9 +4048,15 @@ each digipeater in a link's path takes seven octets more.  IL2P and IEEE
 framings therefore starts from the smaller of the port's `max-frame-size`
 and what the framing carries with the link's digipeaters
 (`Mac::params_in`), and a client's unconnected packet that names such a
-mode is held to it as to an announced MTU.  A link in FX.25 on a port with
-another framing keeps the port's size, because timberwolf sends a frame
-that fits no FX.25 block as plain HDLC, without error correction.
+mode is held to it as to an announced MTU.  A link in FX.25 keeps the port's
+size, whatever the port's framing.  A link's paclen is the smallest of the
+port's `paclen`, what the link's framing is sure to carry with its
+digipeaters (`Mac::paclen_in`), and the link's N1, which the peer may have
+lowered.  With a `paclen` of 178, a link in FX.25 has 171 through one
+digipeater, and with 160 it has 160 through two and 157 through three.  The
+link thread, NET/ROM and ROSE all use this figure.  The AX.25 state machine
+knows only N1, which is what it may send; the paclen is for whoever decides
+what to write.
 
 Some frames can still be longer than IL2P or IEEE 802.15.4 carries: one
 repeated for another station, an unconnected packet with digipeaters in its
@@ -4378,12 +4432,18 @@ pieces waiting for its window.
 An information frame can be no longer than the link to the neighbor
 carries, and its data 20 bytes less than that, for the network and
 transport headers.  What a link carries is a fact about the link, which
-both network layers need, so one rule has it (`Links::unit_carried`, in
+both network layers need, so one rule has it (in
 the `Links` that the router and ROSE share): what the link reported when it
-came up, or before that the port's N1, segmented only for a neighbor with
-the `segment-unnegotiated` option.  Each layer takes off its own header.
-On a link that segments, the figure is far above NET/ROM's 256, and the
-paclen alone decides.
+came up, or before that the port's figures, segmented only for a neighbor with
+the `segment-unnegotiated` option.  It gives two answers.
+`Links::own_unit_carried` is for what this station originates and goes by the
+link's paclen, and `Links::unit_carried` is for what it passes on and goes by
+the link's N1.  Each layer takes off its own header.  A circuit of this
+station's is held to the first, so on a port with a paclen of 160 its frames
+have at most 140 octets of data.
+On a link that segments, both are far above NET/ROM's 256.  The `netrom`
+block's `paclen` then decides how much data a circuit's frame has, and the
+link cuts the frame into segments of the link's paclen.
 
 A circuit differs from a ROSE call in that it has no link of its own.  Its
 frames go by whatever route is best when each is sent, and the route can
@@ -4397,7 +4457,8 @@ useless just when it is needed.  So a circuit is held to the least that any
 of its node's routes carries, NET/ROM's and INP3's alike (`Router::fit`),
 or, when its caller named the first neighbor, to what the link to that
 neighbor carries.  The cost is small: with 158 octets of data in a frame of
-178, the headers take 11% of it, and 8% of a frame of 256.  The case that is
+178, the paclen of an FX.25 port that sets none, the headers take 11% of
+it, and 8% of a frame of 256.  The case that is
 left is a route that carries less and is learned after longer frames have
 gone.  If the circuit has to move to it before they are acknowledged, it
 ends as it would with no answer.
@@ -4407,10 +4468,12 @@ the window is cut only then, so the data that waits follows the routes as
 they change.  Nothing has to be cut before the circuit is up, because
 nothing goes before the connect acknowledgment, and by then the link it
 came by has reported.  A link that is not up, on another route, counts at
-its port's N1.  The paclen that a session reads is the one in force.
+its port's paclen.  The paclen that a session reads is the one in force.
 
-The size of a frame from another node is not ours to choose.  One passed on
-is segmented by a link that segments, and is otherwise dropped by the link,
+The size of a frame from another node is not ours to choose, and the paclen
+does not bound it.  One passed on
+is segmented by a link that segments.  On a link that does not, it goes whole
+if it is no longer than the link's N1, and is otherwise dropped by the link,
 with a warning in the log and under the reason `link_cannot_cut` in the
 counter `packetd.frames.dropped`.  The node that sent it sends it again, and
 each repeat is dropped, logged and counted as the first was, because a
@@ -4418,18 +4481,19 @@ forwarding node keeps nothing by which to know a repeat.
 
 A datagram that a client sends is one frame and is never split.  It goes by
 the best route at the time, and the router refuses it if it is longer than
-the link to the first hop carries (`NotSent::TooLong`).  The client is told
+the link to the first hop carries of this station's own traffic
+(`NotSent::TooLong`).  The client is told
 `TOO_LONG`, with the field and, as data, the most that goes, as it is for
 any other unconnected packet that is too long.  The figure is the client's
 own part: on an ARNGLL network of several protocols it leaves out the
 protocol number that packetd puts before the packet.  Before the link is
-up, the port's N1 decides, so a datagram may be refused that the link would
+up, the port's paclen decides, so a datagram may be refused that the link would
 segment once it is up.  Taking it would mean telling the client that it was
 sent when it may yet be dropped.
 
 The link thread drops what it cannot cut, but it has no way to tell the
 writer, who may have told its own client already that the write was taken.
-So whatever makes a frame that cannot be split asks `Links::unit_carried`
+So whatever makes a frame that cannot be split asks `Links` what the link carries
 first, and does not hand the link a longer one.  This leaves the link thread
 to drop frames in transit, and frames that waited while the link started
 over and came to carry less.  ROSE asks where it hands a packet to the link
@@ -4451,12 +4515,12 @@ A new `Configure` that restarts the router with other aliases has every
 port announced on again.
 
 A broadcast, NODES or RIF alike,
-is split at the smaller of what the port holds in one frame and the
+is split at the smaller of the port's `paclen` and the
 `netrom` `paclen`, since it is neither's to overrun: an operator who
-lowers a slow or noisy port's frame size means it for these most of
+lowers a slow or noisy port's paclen means it for these most of
 all, a broadcast being the frame most likely to be lost there.  A RIF goes
 down a link, so it is also held to what that link carries
-(`Links::unit_carried`), which is less than the port's size where the
+(`Links::own_unit_carried`), which is less than the port's paclen where the
 neighbor's mode has a smaller one or the neighbor announced a smaller N1.
 NODES heard on such a port teach the table at the port's quality, its own
 or the node's, normalized where the port says so.
@@ -7835,11 +7899,12 @@ the most accepted.  T1 is the least the transport timeout is, whatever
 the round trip measured, and what the connect request tells the far end;
 backed off, it goes no higher than ten minutes or the T1 asked for,
 whichever is longer.  Paclen is never more than the node's own, nor than
-what the links toward the circuit's node carry in one frame.
+what the links toward the circuit's node carry of this station's traffic.
 
 On a ROSE call, T1, T2, T3, the hold-back, the idle timeout and paclen
 replace the node's own, paclen as long as the largest packet but no longer than one
-DATA packet the link to the neighbor carries.  An `Answer` gives them as the
+DATA packet of this station's that the link to the neighbor carries.  An
+`Answer` gives them as the
 call is accepted, so T1, which times a CALL REQUEST, has nothing left to
 do there.  A ROSE call names digipeaters for each side: those through
 which the switch at the called address is to reach the station called, and
@@ -7870,9 +7935,12 @@ turn, by the thread that runs the circuit, and so follows the data
 written before it.  The answer is the value then in effect.  A window
 bounds what we have out and has the limit described above for the one
 asked for at setup; lowered below what is out, it waits for
-acknowledgments.  Paclen goes no higher than N1; NET/ROM's no higher than
-the node's own or than one frame the links toward the circuit's node carry;
-ROSE's no higher than one DATA packet the neighbor's link carries.  T2 goes
+acknowledgments.  Paclen goes no higher than N1, although it is the port's
+`paclen` until a client asks for one; NET/ROM's goes no higher than
+the node's own or than what the links toward the circuit's node carry of this
+station's traffic;
+ROSE's no higher than one DATA packet of this station's that the neighbor's
+link carries.  T2 goes
 no higher than T1.  A
 protocol timer already running runs out as it was started, and the new
 value times the next.  The idle timeout is the exception: it runs from

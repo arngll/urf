@@ -65,14 +65,22 @@ impl Framing {
         }
     }
 
+    pub fn largest_info(self, modulus: Modulus, digipeaters: usize) -> Option<NonZeroU16> {
+        info_of(self.longest_frame()?, modulus, digipeaters)
+    }
+
     pub fn largest_sure_info(self, modulus: Modulus, digipeaters: usize) -> Option<NonZeroU16> {
         let sure_frame = match self {
             Self::Fx25 => Some(FX25_SURE_FRAME),
             _ => self.longest_frame(),
         };
-        let info = info_in(sure_frame?, modulus, digipeaters);
-        u16::try_from(info).ok().map(|info| NonZeroU16::new(info).unwrap_or(NonZeroU16::MIN))
+        info_of(sure_frame?, modulus, digipeaters)
     }
+}
+
+fn info_of(frame: usize, modulus: Modulus, digipeaters: usize) -> Option<NonZeroU16> {
+    let info = u16::try_from(info_in(frame, modulus, digipeaters)).ok()?;
+    Some(NonZeroU16::new(info).unwrap_or(NonZeroU16::MIN))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

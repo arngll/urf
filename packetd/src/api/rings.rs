@@ -223,13 +223,12 @@ pub(crate) fn effective(
     pid: impl Into<u8>,
     settings: &[ax25::wire::Setting],
 ) -> ax25::wire::Effective {
-    let n1 = u32::from(up.n1);
     let effective = ax25::wire::Effective {
         version: Some(version(up.modulus)),
         modulus: Some(up.modulus),
         window: u32::from(up.window),
-        n1,
-        paclen: n1,
+        n1: up.n1.into(),
+        paclen: up.paclen.into(),
         pid: pid.into(),
         compression: up.compression,
     };

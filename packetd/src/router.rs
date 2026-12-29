@@ -918,28 +918,17 @@ impl Router {
         let Some(back) = frame.forwarded() else {
             return;
         };
-        let Some(len) = self.fitted_rtt(via, back.info()).map(<[u8]>::len) else {
+        let carried = self.info_carried(via);
+        let Some(len) = fitted_rtt(via, carried, back.info()).map(<[u8]>::len) else {
             return;
         };
         self.send_via(via, Bytes::from(back.with_info_cut_to(len).encode()));
     }
 
-    fn fitted_rtt<'a>(&self, via: Via<port::Num>, text: &'a [u8]) -> Option<&'a [u8]> {
-        let Some(carried) = self.info_carried(via) else {
-            return Some(text);
-        };
-        let fitted = inp3::fitted(text, carried);
-        if fitted.is_none() {
-            warn!(neighbor = %via.id, port = %via.port, carried,
-                "INP3: an RTT message is longer than the link carries, and is not sent");
-        }
-        fitted
-    }
-
     /// Our RTT message to a neighbor: an Information frame to L3RTT.
     fn send_rtt(&mut self, via: Via<port::Num>, message: &RttMessage) {
         let text = message.encode();
-        let Some(text) = self.fitted_rtt(via, &text) else {
+        let Some(text) = fitted_rtt(via, self.own_info_carried(via), &text) else {
             self.stop_probe(via);
             return;
         };
@@ -976,17 +965,15 @@ impl Router {
         }
     }
 
-    /// What a broadcast on `port` is framed at: the smaller of what
-    /// the port may hold in one frame and what NET/ROM was told to
+    /// What a broadcast on `port` is framed at: the smaller of the
+    /// port's paclen and what NET/ROM was told to
     /// use, a broadcast being neither's to exceed.  An operator who
-    /// lowers a slow or noisy port's frame size means it for these
+    /// lowers a slow or noisy port's paclen means it for these
     /// most of all, a broadcast being the frame most likely to be
     /// lost there.  A port that has gone leaves NET/ROM's own.
     fn broadcast_paclen(&self, port: port::Num) -> usize {
         let netrom = self.params.paclen.get();
-        self.switch
-            .mac(port)
-            .map_or(netrom, |mac| usize::from(mac.default_params().max_info_len()).min(netrom))
+        self.switch.mac(port).map_or(netrom, |mac| usize::from(mac.paclen().get()).min(netrom))
     }
 
     fn scope(&self, port: port::Num) -> Scope {
@@ -1225,7 +1212,7 @@ impl Router {
         info: &[u8],
     ) -> Result<(), NotSent> {
         let via = self.table.hop(destination).map(|hop| hop.via()).ok_or(NotSent::NoRoute)?;
-        if let Some(most) = self.info_carried(via).filter(|&most| info.len() > most) {
+        if let Some(most) = self.own_info_carried(via).filter(|&most| info.len() > most) {
             return Err(NotSent::TooLong { most });
         }
         let network = NetworkHeader::new(self.node.into(), destination.into(), self.ttl);
@@ -1433,8 +1420,8 @@ impl Router {
             return;
         };
         let least = match self.first_hops.get(&id) {
-            Some(&via) => self.info_carried(via),
-            None => self.table.ways(node).filter_map(|via| self.info_carried(via)).min(),
+            Some(&via) => self.own_info_carried(via),
+            None => self.table.ways(node).filter_map(|via| self.own_info_carried(via)).min(),
         };
         if let Some(info) = least {
             self.circuits.fit(id, NonZeroUsize::new(info).unwrap_or(NonZeroUsize::MIN));
@@ -1443,6 +1430,11 @@ impl Router {
 
     fn info_carried(&self, via: Via<port::Num>) -> Option<usize> {
         let unit = self.links.unit_carried(via, &self.switch)?;
+        Some(unit.saturating_sub(Frame::HEADERS_LEN))
+    }
+
+    fn own_info_carried(&self, via: Via<port::Num>) -> Option<usize> {
+        let unit = self.links.own_unit_carried(via, &self.switch)?;
         Some(unit.saturating_sub(Frame::HEADERS_LEN))
     }
 
@@ -1794,6 +1786,18 @@ fn peer_of(probe: &Probe, transport: Duration) -> Peer {
     Peer::new(transport, max_hops, max_rtt)
 }
 
+fn fitted_rtt(via: Via<port::Num>, carried: Option<usize>, text: &[u8]) -> Option<&[u8]> {
+    let Some(carried) = carried else {
+        return Some(text);
+    };
+    let fitted = inp3::fitted(text, carried);
+    if fitted.is_none() {
+        warn!(neighbor = %via.id, port = %via.port, carried,
+            "INP3: an RTT message is longer than the link carries, and is not sent");
+    }
+    fitted
+}
+
 fn transport_of(
     port: port::Num,
     origin: station::Id,
@@ -1855,9 +1859,9 @@ impl Linked<Inp3Link> for Router {
         if !self.answered() || self.quiescing.is_asked() {
             return;
         }
-        let port_holds = self.broadcast_paclen(via.port);
-        let carried = self.links.unit_carried(via, &self.switch).unwrap_or(port_holds);
-        let (scope, paclen) = (self.scope(via.port), port_holds.min(carried));
+        let on_port = self.broadcast_paclen(via.port);
+        let on_link = self.links.own_unit_carried(via, &self.switch).unwrap_or(on_port);
+        let (scope, paclen) = (self.scope(via.port), on_port.min(on_link));
         if let Some(rif) = self.table.next_rif(via, due, scope, paclen) {
             debug!(neighbor = %via.id, ?due, rips = rif.rips.len(), "RIF sent");
             turn.send(Bytes::from(rif.encode()));
