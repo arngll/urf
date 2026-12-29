@@ -409,10 +409,6 @@ impl RoundTrip {
 #[must_use = "ignoring effects loses transmissions and timer updates"]
 pub struct Effects {
     /// The frames to put on the air, in order.
-    ///
-    /// Empty is not the same as nothing to send: a link under a DAMA
-    /// master has frames in its window it may not send until polled,
-    /// and [`Link::holding`](super::link::Link::holding) is what says so.
     pub transmit: Vec<Frame>,
     /// Timer start/stop/restart operations.
     pub timers: Timers,

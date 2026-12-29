@@ -325,8 +325,8 @@ Turn ==
     /\ drained' = FALSE
 
 \* Link thread drains the outbox: all queued frames transmitted.  A
-\* link under a DAMA master drains only in a turn (unheld_frames and
-\* under_dama, link.rs).
+\* link under a DAMA master drains only in a turn (handle and
+\* take_turn, link.rs).
 DrainOutbox ==
     /\ ~mastered
     /\ outbox # <<>>

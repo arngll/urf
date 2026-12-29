@@ -945,7 +945,7 @@ impl LinkThread {
                 }
             }
             Woke::NoRoute => self.handle_event(Event::NoRoute),
-            Woke::Polled(Ok(())) => self.handle_event(Event::Polled),
+            Woke::Polled(Ok(())) => self.take_turn(),
             Woke::ChannelClear
             | Woke::Polled(Err(_))
             | Woke::Control(Err(_))
@@ -1039,6 +1039,8 @@ impl LinkThread {
                 }
                 self.handle_event(Event::FrameReceived(frame));
                 if polled {
+                    self.offer_held();
+                    self.take_turn();
                     self.switch.polled(&self.key);
                 }
             }
@@ -1095,6 +1097,13 @@ impl LinkThread {
         self.report_asking(&effects, negotiating);
         self.process_effects(effects);
         self.reassembles = self.ctx.segments();
+    }
+
+    fn take_turn(&mut self) {
+        let link = std::mem::replace(&mut self.link, Link::Disconnected(Disconnected));
+        let (link, effects) = link.take_turn(&mut self.ctx);
+        self.link = link;
+        self.process_effects(effects);
     }
 
     fn renumbered(&self, before: Modulus) {
@@ -2362,15 +2371,6 @@ impl LinkThread {
     fn process_effects(&mut self, effects: Effects) {
         self.time(effects.round_trip);
         self.put_on_the_air(effects.transmit);
-        // Nothing to transmit is not nothing to send: a link under a
-        // DAMA master keeps what it would send until it is polled.
-        if self.link.holding() {
-            trace!(
-                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                "holding for a turn"
-            );
-        }
-
         for (timer, change) in effects.timers.each() {
             self.apply_timer(timer, change);
         }

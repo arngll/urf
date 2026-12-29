@@ -131,9 +131,6 @@ pub enum Event {
     T3Expired,
     /// The frame lifetime timer expired.
     LifetimeExpired,
-    /// The port was polled by a DAMA master, on this link or on
-    /// another of the port's links: what this one holds may go.
-    Polled,
 }
 
 impl Link {
@@ -200,17 +197,11 @@ impl Link {
         ctx: &LinkContext,
     ) -> Option<(urf_protocol::ax25::Pid, Bytes, Effects)> {
         let (pid, data) = self.connected_mut()?.take_rx_data(ctx)?;
-        let effects = Effects { transmit: self.unheld_frames(ctx), ..Effects::EMPTY };
-        Some((pid, data, effects))
-    }
-
-    /// What the window may put on the air now: all of it, unless a
-    /// DAMA master holds it for the turn its poll grants.
-    fn unheld_frames(&mut self, ctx: &LinkContext) -> Vec<Frame> {
-        match ctx.dama() {
+        let transmit = match ctx.dama() {
             Dama::UnderMaster { .. } => Vec::new(),
             Dama::None | Dama::Slave => self.take_frames(),
-        }
+        };
+        Some((pid, data, Effects { transmit, ..Effects::EMPTY }))
     }
 
     /// I frames sent and not yet acknowledged by the peer, which a
@@ -293,7 +284,7 @@ impl Link {
     /// A link in timer recovery leaves it for Connected: under a
     /// master the poll is what sends again what the master has not
     /// acknowledged, and T1 says nothing.  The master starts with its
-    /// full N2 polls.  Any other event, or a port already under a
+    /// full N2 polls.  Any other event, or a link already under a
     /// master, leaves the link as it is.
     fn mastered(self, ctx: &mut LinkContext, event: &Event) -> Link {
         let first = matches!(event, Event::FrameReceived(frame) if frame.from_dama_master())
@@ -309,110 +300,86 @@ impl Link {
         }
     }
 
-    /// Dispatch on a port that is a DAMA slave: the master says when
-    /// the link may transmit.
+    /// Dispatch under a DAMA master, which says when the link may
+    /// transmit.
     ///
-    /// A link holds what it would send until the master polls it, on
-    /// this link or another of the port's; the turn takes the answer
-    /// first, then what the master has not acknowledged from V(A) in
-    /// N(S) order, then the new data.  Its own T1 and T2 say nothing
+    /// A link holds what it would send until its turn
+    /// ([`take_turn`](Self::take_turn)).  Its own T1 says nothing
     /// while a master polls, and T3 expiring means the master is gone.
-    /// A link in timer recovery when the master first speaks leaves it
-    /// ([`mastered`](Self::mastered)).
     fn under_dama(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
-        let link = self.mastered(ctx, &event);
-        let Dama::UnderMaster { unanswered } = ctx.dama else {
-            // No master has spoken on this link: standard AX.25, and a
-            // poll heard elsewhere is not this link's business.
-            return match event {
-                Event::Polled => (link, Effects::EMPTY),
-                event => link.dispatched(ctx, event),
-            };
-        };
-        let polled = match &event {
-            Event::Polled => true,
-            Event::FrameReceived(frame) => frame.from_dama_master() && frame.is_poll(),
-            _ => false,
-        };
         match event {
             // The master's poll is what sends again what it has not
             // acknowledged, so T1 says nothing.  T2 still builds the
             // acknowledgment it owes; the turn is what sends it.
-            Event::T1Expired => return (link, Effects::EMPTY),
+            Event::T1Expired => return (self, Effects::EMPTY),
             // No master has polled for as long as a link may be idle:
             // it is gone, and the link with it.
             Event::T3Expired => return gone(ErrorCode::T),
             _ => {}
         }
-        let (mut link, mut effects) = match event {
-            // A master polled another link of the port: this one sends
-            // what it holds, and its idle timer starts over, a master
-            // having spoken.
-            Event::Polled => (
-                link,
-                Effects {
-                    timers: Timers::start(TimerId::T3, ctx.params.idle_timeout),
-                    ..Effects::EMPTY
-                },
-            ),
-            event => link.dispatch(ctx, event),
-        };
+        let (link, mut effects) = self.dispatch(ctx, event);
         // T1 says nothing under a master, so nothing is timed for it.
         effects.round_trip = RoundTrip::None;
         watching_the_master(&link, &mut effects.timers);
-        let Some(up) = link.connected_mut() else {
-            return link.unwindowed(ctx, polled, effects);
-        };
-        if !polled {
-            // Whatever it would have said waits for the master's turn.
-            // Nothing to transmit is not the same as nothing to send:
-            // `Link::holding` is what says the window is owed one.
-            return (link, effects);
+        if matches!(link, Link::AwaitingRelease(_)) {
+            effects = Effects { transmit: Vec::new(), timers: Timers::NONE, ..effects };
         }
-        let acknowledged = up.windows.tx.va() == up.windows.tx.vs();
-        let (turn, again) = up.dama_turn(ctx);
-        if again > 0 || ctx.disconnect_pending() && up.flow.contains(Busy::TX) {
-            let unanswered = unanswered.saturating_add(1);
-            ctx.dama = Dama::UnderMaster { unanswered };
-            if unanswered >= ctx.params.max_retries {
-                // The master is not hearing us, or stays busy, and the
-                // link goes.  The turn's frames go with it, but what
-                // the master sent that the session has not taken is
-                // handed out rather than dropped with the state.
-                let undelivered = up.undelivered();
-                let (next, mut end) = gone(up.gone_for());
-                end.indications.splice(..0, undelivered);
-                return (next, end);
-            }
-        } else if acknowledged {
-            ctx.dama = Dama::UnderMaster { unanswered: 0 };
-        }
-        effects.transmit = turn;
         (link, effects)
     }
 
-    /// Under a master, a link with no window.  One awaiting release
-    /// sends its DISC only in a turn, where the poll does what T1
-    /// would: the DISC goes again, and after N2 of them the link gives
-    /// up, as Linux's `ax25_ds_enquiry_response` has
+    /// The turn takes the answer first, then what the master has not
+    /// acknowledged from V(A) in N(S) order, then the new data.
+    ///
+    /// A link awaiting release sends its DISC only in a turn, where the
+    /// poll does what T1 would: the DISC goes again, and after N2 of
+    /// them the link gives up, as Linux's `ax25_ds_enquiry_response` has
     /// `ax25_ds_t1_timeout` do for a link in state 2.
-    /// T3 keeps watching the master throughout.  Any other state holds
-    /// nothing, and what was composed in hand goes as it is.
-    fn unwindowed(self, ctx: &LinkContext, polled: bool, effects: Effects) -> (Link, Effects) {
-        let Link::AwaitingRelease(s) = self else {
-            return (self, effects);
+    pub fn take_turn(self, ctx: &mut LinkContext) -> (Link, Effects) {
+        let Dama::UnderMaster { unanswered } = ctx.dama() else {
+            return (self, Effects::EMPTY);
         };
-        if !polled {
-            let held = Effects { transmit: Vec::new(), timers: Timers::NONE, ..effects };
-            return (Link::AwaitingRelease(s), held);
+        let timers = Timers::start(TimerId::T3, ctx.params.idle_timeout);
+        let (link, effects) = match self {
+            Link::AwaitingRelease(s) => match s.on_t1_expired(ctx) {
+                Retry::Again(next, out) => (Link::AwaitingRelease(next), Effects { timers, ..out }),
+                Retry::GiveUp(next, out) => (Link::Disconnected(next), out),
+            },
+            link => link.answer_the_master(ctx, unanswered, timers),
+        };
+        link.stay_under_master_while_up(ctx);
+        (link, effects)
+    }
+
+    fn answer_the_master(
+        mut self,
+        ctx: &mut LinkContext,
+        unanswered: u8,
+        timers: Timers,
+    ) -> (Link, Effects) {
+        let Some(up) = self.connected_mut() else {
+            return (self, Effects::EMPTY);
+        };
+        let (transmit, again) = up.dama_turn(ctx);
+        let owes = again > 0 || ctx.disconnect_pending() && up.flow.contains(Busy::TX);
+        let unanswered = if owes { unanswered.saturating_add(1) } else { 0 };
+        if unanswered >= ctx.params.max_retries {
+            // The master is not hearing us, or stays busy, and the
+            // link goes.  The turn's frames go with it, but what
+            // the master sent that the session has not taken is
+            // handed out rather than dropped with the state.
+            let undelivered = up.undelivered();
+            let (next, mut end) = gone(up.gone_for());
+            end.indications.splice(..0, undelivered);
+            return (next, end);
         }
-        match s.on_t1_expired(ctx) {
-            Retry::Again(next, out) => {
-                let turn =
-                    Effects { timers: Timers::start(TimerId::T3, ctx.params.idle_timeout), ..out };
-                (Link::AwaitingRelease(next), turn)
-            }
-            Retry::GiveUp(next, out) => (Link::Disconnected(next), out),
+        ctx.dama = Dama::UnderMaster { unanswered };
+        (self, Effects { transmit, timers, ..Effects::EMPTY })
+    }
+
+    fn stay_under_master_while_up(&self, ctx: &mut LinkContext) {
+        let stays = self.connected().is_some() || matches!(self, Link::AwaitingRelease(_));
+        if !stays && matches!(ctx.dama, Dama::UnderMaster { .. }) {
+            ctx.dama = Dama::Slave;
         }
     }
 
@@ -432,38 +399,27 @@ impl Link {
         }
     }
 
-    /// The link after `event`, and what the transition does.  A poll
-    /// means nothing unless the link is under DAMA, where it is the
-    /// turn to transmit.
+    /// The link after `event`, and what the transition does.
     pub fn handle(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
-        match ctx.dama() {
-            Dama::None => match event {
-                Event::Polled => (self, Effects::EMPTY),
-                event => self.dispatched(ctx, event),
-            },
-            Dama::Slave | Dama::UnderMaster { .. } => self.under_dama(ctx, event),
-        }
+        let link = self.mastered(ctx, &event);
+        let (link, effects) = match ctx.dama() {
+            Dama::None | Dama::Slave => link.dispatched(ctx, event),
+            Dama::UnderMaster { .. } => link.under_dama(ctx, event),
+        };
+        link.stay_under_master_while_up(ctx);
+        (link, effects)
     }
 
     /// Dispatch, and put what the window holds on the air behind
     /// whatever the transition composed in hand.
     ///
-    /// A port that is no DAMA slave sends as soon as it has something
+    /// A link under no master sends as soon as it has something
     /// to send, so the window is drained on every event.  Under a
-    /// master it is [`under_dama`](Self::under_dama) that decides.
+    /// master it is [`take_turn`](Self::take_turn) that drains it.
     fn dispatched(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
         let (mut link, mut effects) = self.dispatch(ctx, event);
         effects.transmit.extend(link.take_frames());
         (link, effects)
-    }
-
-    /// Frames the window holds that may not go yet.
-    ///
-    /// A link under a DAMA master keeps what it would send until the
-    /// master polls it, so empty effects and a link that owes a turn
-    /// are told apart here rather than in the effects.
-    pub fn holding(&self) -> bool {
-        self.windows().is_some_and(|w| w.tx.holding())
     }
 
     /// Dispatch an event to the current state, returning the new state
@@ -856,7 +812,6 @@ impl Connected {
                 let (tr, out) = s.on_t3_expired(ctx);
                 Transition::Up(Up::TimerRecovery(tr), out)
             }
-            Event::Polled => Transition::Up(Up::Connected(s), WindowEffects::NONE),
         }
     }
 
@@ -911,9 +866,7 @@ impl TimerRecovery {
                 let out = tr.inner.on_lifetime_expired();
                 Transition::Up(Up::TimerRecovery(tr), out)
             }
-            Event::T3Expired | Event::Polled => {
-                Transition::Up(Up::TimerRecovery(tr), WindowEffects::NONE)
-            }
+            Event::T3Expired => Transition::Up(Up::TimerRecovery(tr), WindowEffects::NONE),
         }
     }
 
@@ -967,7 +920,7 @@ impl Negotiating {
                 WindowEffects::NONE
             }
             Event::LifetimeExpired => s.inner.on_lifetime_expired(),
-            Event::T3Expired | Event::Polled => WindowEffects::NONE,
+            Event::T3Expired => WindowEffects::NONE,
         };
         Transition::Up(Up::Negotiating(s), out)
     }

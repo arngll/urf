@@ -522,7 +522,9 @@ pub enum Link {
 ```
 
 The `Link` enum lives in the protocol crate (`ax25::link`) alongside
-the typed states it wraps.  It dispatches via a single method:
+the typed states it wraps.  It dispatches an event via a single method,
+and a second one takes the turn that a DAMA master's poll gives the link
+(see DAMA slave, below):
 
 ```rust
 pub enum Event {
@@ -534,11 +536,12 @@ pub enum Event {
     T2Expired,
     T3Expired,
     LifetimeExpired,
-    Polled,
 }
 
 impl Link {
     pub fn handle(self, ctx: &mut LinkContext, event: Event)
+        -> (Link, Effects)
+    pub fn take_turn(self, ctx: &mut LinkContext)
         -> (Link, Effects)
 }
 ```
@@ -1058,7 +1061,7 @@ other is.  A frame newly acknowledged starts the count over whatever
 `n2-restarts-on-progress` says, so a peer that is slow but takes what
 it is sent is given N2 polls for each step of it.  A link under a DAMA
 master is polled rather than polling, so there it is a turn in which
-the master is still busy that counts (`Link::under_dama`)
+the master is still busy that counts (`Link::take_turn`)
 (urf-knn.68.371).  A circuit that leaves a link others still use is
 bounded by the same number of polls, which the link thread counts for
 it.
@@ -7014,15 +7017,24 @@ request sends nothing and leaves T3 watching the master, and each
 turn, the master's poll on this link or on another of the port's,
 does what T1 would, sending the DISC and counting toward N2,
 after which the link gives up with error H
-(`Link::unwindowed`).  Linux's release sends no
+(`Link::take_turn`).  Linux's release sends no
 DISC under a master either, its `ax25_ds_enquiry_response` calls
 `ax25_ds_t1_timeout` for a link in state 2 on every poll, and its
-state 2 answers the master's poll on the link with DISC.  Before
-this, T1 saying nothing left a link whose UA was lost awaiting
-release forever.
+state 2 answers the master's poll on the link with DISC.
 
-The link state machine holds all of this behind `LinkContext::dama`,
-and `Link::handle` is the one gate.  The switch tells a port's other
+A link is under a master only while it is up or being released, which is
+while the master polls it.  A link that the master ends, that gives up, or
+that the master sends an FRMR on is no longer under it.  In the last case
+the link asks for the connection again, with a SABM that T1 repeats as
+it does for any call, and the master's UA puts it back under the master.
+T1 has to run then, because no poll comes on a link the master does not
+have.
+
+The link state machine holds all of this behind `LinkContext::dama`.
+`Link::handle` takes each event, and under a master sends nothing for it
+that can wait for the turn.  What a transition sends as the link goes
+down, as the UA to a DISC, is in its effects.  `Link::take_turn` sends
+what the turn has.  The switch tells a port's other
 links when a master polls one of them (`Handle::polled`,
 `Inbox::polled`), the master polling the station and not the link.  The
 poll has a one-deep channel of its own, as the carrier wake has: on the

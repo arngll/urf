@@ -132,8 +132,7 @@ impl TransmitWindow {
     fn enquire(&mut self, enquiry: Frame);  // push it, and clear what SREJs had sent again
     fn withdraw_rej(&mut self, nr: Seq) -> bool;
     fn withdraw_srejs(&mut self, withdrawn: impl Fn(Seq) -> bool);
-    fn take_frames(&mut self) -> Vec<Frame>;  // Link::handle drains into Effects
-    fn holding(&self) -> bool;                // whether anything is queued
+    fn take_frames(&mut self) -> Vec<Frame>;  // drained into Effects
 
     // A DAMA master's turn, and one while the peer is busy
     fn turn(&mut self, local, remote, vr) -> (Vec<Frame>, usize);
@@ -234,18 +233,28 @@ answer such as `answer_disconnected`.  It could also call
 With the windows inside `Connected`, the types rule that out.
 
 `Effects.transmit` is a `Vec<Frame>`: the frames to put on the air, in
-order.  `Link::handle` drains the window into it.  While a DAMA slave is
-under a master, its frames wait in the outbox, so `transmit` is empty
-until a poll grants the link a turn and then contains the whole batch.
-An empty `transmit` can therefore mean either that the link is holding
-frames or that it has nothing to send, and `Link::holding` tells the two
-apart.
+order.  A link under no DAMA master sends whatever it has as soon as it
+has it, so `Link::handle` drains the window after every event.  A link
+under a master sends when it is polled, and taking the turn is a step of
+its own, `Link::take_turn`, whose effects contain the whole turn.  An event
+on such a link changes the window and leaves the frames in it.
 
-The window is drained outside `Link::handle` in one case, when the
-session takes a frame.  If that makes room in a full receive window, an
-RR that withdraws the RNR is put in the transmit window, and
-`Link::take_rx_data` drains it by the same rule: under a master, the RR
-is held for the turn.
+The frames stay in the window until the turn, and are not handed over to
+wait somewhere else, because what the link should say changes while it
+waits.  A turn sends from V(A), and V(A) moves with each acknowledgment
+the master sends.  Its answer carries V(R) as it is when the turn begins,
+and a REJ that was waiting becomes the answer to the poll.  The
+suppression rules also work only on frames that are still in the outbox.
+
+The link thread gives a polled link its turn after it has handled the
+frame that polled it and offered the window what the sessions have
+written.  An acknowledgment in the poll therefore makes room for data that
+goes in the same turn.
+
+The session taking a frame can put something in the window too.  If that
+makes room in a full receive window, an RR that withdraws the RNR is
+queued.  `Link::take_rx_data` drains the window at once under no master,
+and leaves the RR for the turn under one.
 
 `on_disc` and `on_disconnect_request` put their UA or DISC directly into
 the effects instead of going through the window.  Both leave `Connected`

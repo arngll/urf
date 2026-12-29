@@ -391,13 +391,6 @@ impl TransmitWindow {
     pub(crate) fn take_polled(&mut self) -> bool {
         std::mem::take(&mut self.polled)
     }
-
-    // -- Test helpers --
-
-    /// Frames waiting to go out.
-    pub(crate) fn holding(&self) -> bool {
-        !self.outbox.is_empty()
-    }
 }
 
 // ---------------------------------------------------------------
