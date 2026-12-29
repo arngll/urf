@@ -53,7 +53,9 @@ decides where each frame is cut, and it decides as late as it can, when
 the link is about to send.  It cuts at the effective packet size, which
 it computes for each link between a floor and the paclen from how the
 link's own frames have fared.  A short remainder is held briefly, in
-case more is written, and is then sent as it is.
+case more is written, and is then sent as it is.  A client that knows
+its output is complete says so with a flush, and the remainder then
+waits for nothing.
 
 Packet circuits do not change.  A write on a packet circuit is still one
 packet, sent as a unit, and the effective packet size has nothing to do
@@ -130,7 +132,8 @@ terms of that:
   than the hold limit is a pause between bursts and is not a sample.
 - A stream that has never been written in a burst has a quiet time of
   zero, so its remainders go at the first chance.
-- A remainder is sent at once when the client ends the stream.
+- A remainder is sent at once when the client flushes or ends the
+  stream.
 
 A program that writes its output a line at a time has intervals of a
 millisecond or so.  Its quiet time is a few milliseconds, each line it
@@ -145,22 +148,52 @@ The hold limit is the port's T2.  T2 is the time a link already waits
 before it acknowledges, in case another frame is coming; the hold limit
 is the same wait at the sending end, and one number serves both.
 
+### Flush
+
+A program that has written a prompt and is about to wait for its user
+knows what packetd can only guess: nothing more is coming.  It says so
+with a **flush**.  A flush tells packetd that everything written so far
+should go at the link's next chance, and the remainder is then sent
+without the quiet time or the hold limit.  It is the same act as
+flushing standard output before reading standard input.
+
+A flush changes when octets leave and nothing else.  It draws no
+boundary that the far end or the reader can see, it does not send a
+frame when nothing is unsent, and it does not let a frame leave while
+the link cannot send.  Octets written after it are held or sent by the
+ordinary rule.  A flush is not a sample of the stream's write
+intervals.
+
+The quiet time remains for the programs that cannot flush or do not: a
+program behind a socket, and one that writes through a pipe or a pty to
+a program of ours that cannot see where its output ends.
+
 ## The effective packet size
 
 ### The bounds
 
-The port's `paclen` stays what it is: the most octets a frame of the
-port's own traffic carries, already limited to what the port's framing
-is sure to carry.  It is the ceiling, and nothing here changes it.
+The port's `paclen` is a range, written as two sizes, the floor and the
+ceiling, as `ssid_range` is two SSIDs:
 
-Beside it the port has a floor, `paclen-floor`.  The effective packet
-size is never below the floor, however badly the channel is doing,
-because below some size a frame is mostly header and a smaller one
-gains nothing.  A frame of 64 octets is three quarters data; one of 32
-is three fifths.  The proposed default is 64, or the paclen where that
-is less.  The (X)NET manual in `docs/packetd/specs` gives the same lower
-bound: its table of transport parameters has a packet length of 236
-with the range 64 to 236.
+    paclen 64 236
+
+The ceiling is what `paclen` has always been: the most octets a frame of
+the port's own traffic carries, still limited to what the port's framing
+is sure to carry.  The floor is the least the effective packet size may
+fall to, however badly the channel is doing, because below some size a
+frame is mostly header and a smaller one gains nothing.  A frame of 64
+octets is three quarters data; one of 32 is three fifths.
+
+A `paclen` with one size is a range whose ends are the same, so the
+effective size is that size and never moves.  The files that exist say
+`paclen 160` and the like, and mean what they meant.  Nothing switches
+the adaptation on or off; a range that has room in it is what allows
+it.
+
+With no `paclen` at all the proposed range is 64 to what the framing is
+sure to carry.  The (X)NET manual in `docs/packetd/specs` has the same
+lower bound: its table of transport parameters gives a packet length of
+236 with the range 64 to 236.
 
 A remainder may still be shorter than the floor.  The floor bounds the
 size at which a stream with data in hand is cut, not the size of the
@@ -258,7 +291,9 @@ socket is a Unix sequenced-packet socket, so partial reads, `MSG_PEEK`,
 `poll` and the rest of what a program expects of a stream come from the
 kernel's own implementation.  A listening stream socket accepts stream
 sockets.  `AX25_PACLEN` on a stream socket asks for a lower ceiling for
-that circuit, as it asks for a paclen on a packet socket.
+that circuit, as it asks for a paclen on a packet socket.  The sockets
+have no call that flushes, so a program behind one is served by the
+quiet time.
 
 Linux refuses these calls, so no program written for Linux makes them,
 and none can be surprised by the answer.  This is an addition and not an
@@ -276,6 +311,8 @@ would need, for the owner to put in its words:
 - On a stream circuit a data message has no boundary in either
   direction, there is no largest write, and the provider cuts and joins
   as it sees fit, in the terms of "What the client sees" above.
+- The client of a stream circuit may flush it, in the terms of "Flush"
+  above.  A flush of a packet circuit is malformed.
 - A circuit's status gives the size at which a stream is being cut at
   the time, beside the largest packet it gives now.
 - The interface says nothing of how the size is chosen.  That is the
@@ -342,7 +379,8 @@ closes, a clock.  It holds that the frames sent, joined in order, are
 exactly the octets written; that no frame is larger than the effective
 size at the time it was cut; that a frame shorter than the effective
 size is sent only as a remainder whose quiet time or hold limit has
-passed, or at the end of the stream; and that no octet waits forever.
+passed, or after a flush, or at the end of the stream; that no frame is
+cut while the link cannot send; and that no octet waits forever.
 
 The effective size is a pure function, with worked examples from the
 table above and properties: it is never outside its bounds, it never
@@ -362,8 +400,19 @@ packet whenever a piece might no longer fit.  `ubbnode`, `stationd`,
 When the attachment opens stream circuits, a program's write goes to
 packetd as it is, and `Writer::write`, the record of the largest packet
 that it keeps, and the paclen the attachment hands each program for
-this purpose have no use and go.  A circuit whose units are packets
-asks for a packet circuit, as `ipgated`'s do without the attachment.
+this purpose have no use and go.  A program flushes where it turns from
+writing to reading, as `ubbnode` does when it has printed its prompt.
+A circuit whose units are packets asks for a packet circuit, as
+`ipgated`'s do without the attachment.
+
+The terminal line discipline already does by itself what "When a frame
+is cut" describes.  By `docs/stationd/config.md`, output to a radio
+circuit is held for `station.max_data_wait`, 20 ms from its first byte,
+in case more follows; 4096 held octets are sent at once; and the
+session's flush, or a switch to binary, sends what is held.  It is the
+same hold and the same flush, made by a program that cannot see the
+link.  On a stream circuit the discipline writes what it has and passes
+its flush on, and its hold and the `station.max_data_wait` key go.
 
 lsockemud's test that `SOCK_STREAM` is refused is replaced by tests of
 what it now does.
@@ -371,13 +420,15 @@ what it now does.
 ## Stages
 
 1. Stream circuits in the packet interface and in packetd, cut at the
-   paclen, with the rule for remainders and the model.  (urf-ln5.64)
+   paclen, with the rule for remainders, the flush and the model.
+   (urf-ln5.64)
 2. `SOCK_STREAM` in lsockemud and librax25.  (urf-ln5.64)
 3. The library's attachment opens stream circuits for our own
-   programs, and its cutting is removed.
-4. The effective packet size: the two counts, the function, the
-   `paclen-floor` key, and the size and the measured loss shown by
-   `packetctl`.  (urf-knn.68.619)
+   programs, which flush where they turn to read, and its cutting is
+   removed.
+4. The effective packet size: the two counts, the function, `paclen`
+   as a range, and the size and the measured loss shown by `packetctl`.
+   (urf-knn.68.619)
 
 Each stage stands alone.  After the first three, every stream is cut by
 packetd in full frames, which is most of the gain on an ordinary
@@ -387,17 +438,13 @@ channel.  The fourth adds the gain on a bad one.
 
 1. **Occupancy.**  Whether the modem's occupancy feeds the size from the
    start, or is shown beside the measured loss first, as proposed.
-2. **The floor.**  The key's name, `paclen-floor`, and its default, 64.
+2. **The default range.**  With no `paclen`, 64 to what the framing is
+   sure to carry, as proposed, or a single size as now.
 3. **The hold limit.**  The port's T2, as proposed, or a key of its own.
 4. **Steps and code blocks.**  Steps of 32 octets are proposed.  On an
    FX.25 or IL2P port a frame fills a code block of a fixed size, and
    the better step may be the sizes that fill a block exactly.
-5. **A push.**  A program that is about to wait for its user knows that
-   its output is complete, and could say so, which would send the
-   remainder with no wait at all.  The rule above needs no such call,
-   and a program behind a socket could not make it, so none is
-   proposed.
-6. **Frames in a transmission.**  FlexNet adapts MAXFRAME.  That is a
+5. **Frames in a transmission.**  FlexNet adapts MAXFRAME.  That is a
    second control over the same quantity, time on the air, and is not
    part of this design.
 
