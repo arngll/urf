@@ -260,7 +260,7 @@ impl Network {
         telnet
     }
 
-    fn until_linbpq_knows(&self, nodes: &[&str]) {
+    fn operator_when_linbpq_knows(&self, nodes: &[&str]) -> Node {
         let deadline = Instant::now() + LINKED_WITHIN;
         let mut operator = self.operator();
         loop {
@@ -268,7 +268,7 @@ impl Network {
             let heard = operator.try_expect("}", WITHIN).unwrap_or_default();
             let heard = heard + &operator.try_expect("\r", WITHIN).unwrap_or_default();
             if nodes.iter().all(|node| heard.contains(node)) {
-                return;
+                return operator;
             }
             assert!(
                 Instant::now() < deadline,
@@ -368,7 +368,7 @@ fn undated(read: &str) -> Vec<&str> {
 #[test]
 fn linbpq_calls_our_node_bbs_and_chat_and_each_answers_in_a_process_of_its_own() {
     let network = Network::start(&Setup { services: CHAT, ..plain() });
-    network.until_linbpq_knows(&["LEMNOD:N7LEM ", "LEMCHT:N7LEM-2"]);
+    network.operator_when_linbpq_knows(&["LEMNOD:N7LEM ", "LEMCHT:N7LEM-2"]);
     let version = env!("CARGO_PKG_VERSION");
     assert_eq!(
         [
@@ -820,7 +820,7 @@ fn linbpq_calls_us_and_sends_as_text_two_new_messages_and_not_the_two_we_refuse(
 #[test]
 fn a_node_connect_from_a_spawned_ubbnode_reaches_linbpq_from_the_callers_flipped_ssid() {
     let network = Network::start(&plain());
-    let mut operator = network.operator();
+    let mut operator = network.operator_when_linbpq_knows(&["LEMNOD:N7LEM"]);
     operator.say("C 1 N7LEM");
     operator
         .try_expect("N7LEM > ", WITHIN)
@@ -841,7 +841,7 @@ fn a_node_connect_from_a_spawned_ubbnode_reaches_linbpq_from_the_callers_flipped
     assert!(banner.starts_with("BPQNOD:W9BPQ} G8BPQ Network System "), "{banner:?}");
     assert_eq!(
         links,
-        "TNC Uplink Port 2/1(VK3XX-1)       <--> Downlink 1(VK3XX-1 N7LEM)\r\nUplink 1(VK3XX-14)"
+        "TNC Uplink Port 2/1(VK3XX-1)       <--> Circuit(LEMNOD:N7LEM VK3XX-1)\r\nUplink 1(VK3XX-14)"
     );
 }
 
