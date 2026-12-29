@@ -4,6 +4,7 @@ use urf::station::testing::id;
 
 use super::*;
 use crate::listener::{Address, Kind, Listing, Ports, Takes};
+use crate::switch::Owner;
 
 const VHF: port::Num = port::num(1);
 
@@ -45,7 +46,7 @@ fn a_stations_circuit_carries_every_pid_but_those_listed_and_the_providers() {
 #[test]
 fn flexnets_pid_is_the_providers_on_a_station_that_does_flexnet_and_no_other() {
     let (flexnet, _tapped) = crossbeam_channel::bounded(1);
-    let doing = Taps { flexnet: Some(flexnet), ..Taps::default() };
+    let doing = Taps([(Owner::Flexnet, flexnet)].into());
     let check = |taps| station_with_0xcc_listed(taps).check(Pid::FlexNet);
     assert_eq!(check(Taps::default()), Ok(()));
     assert_eq!(check(doing), Err(NotCarried::Providers));

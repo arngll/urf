@@ -37,9 +37,9 @@ impl Station {
         let ports = Arc::new(BTreeMap::from([(VHF, Arc::new(mac))]));
         let (switch, asked) = switch::Handle::new(ports, own);
         let (tap_tx, tap) = crossbeam_channel::unbounded();
-        let taps = switch::Taps { flexnet: Some(tap_tx), ..switch::Taps::default() };
+        let taps = switch::Taps([(Owner::Flexnet, tap_tx)].into());
         let switch = switch.with_taps(taps);
-        switch.flexnet_neighbors_are([neighbor.at].into());
+        switch.neighbors_are(Owner::Flexnet, [neighbor.at].into());
         let (handle, flexnet) = build(Setup { switch: switch.clone(), node, tap }, now);
         let management = Management::new(switch.clone());
         Self { flexnet, _handle: handle, switch, management, asked, links: Stepped::new(now), wire }

@@ -616,7 +616,7 @@ impl Router {
         let unchanged = self.table.neighbors().map(|n| &n.via).eq(&self.told_switch);
         if !unchanged {
             self.told_switch = self.table.neighbors().map(|n| n.via).collect();
-            self.switch.netrom_neighbors_are(self.told_switch.clone());
+            self.switch.neighbors_are(Owner::Netrom, self.told_switch.clone());
         }
     }
 

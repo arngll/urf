@@ -7,6 +7,7 @@ use urf::ax25::codec::{Frame, Unnumbered};
 use urf::station::testing::id;
 use urf_protocol::ax25::Poll;
 
+use crate::switch::Owner;
 use crate::{PortSetup, config, modem_adapter, port, switch, switch_over};
 
 const CONFIG: &str = r#"
@@ -49,8 +50,8 @@ fn started_with(rose: &str, digipeat: config::Digipeat) -> Started {
         },
     };
     let (users_tx, users) = crossbeam_channel::bounded(1);
-    let rose = config.rose.as_ref().map(|_| crossbeam_channel::bounded(1).0);
-    let taps = switch::Taps { rose, ..switch::Taps::default() };
+    let rose = config.rose.as_ref().map(|_| (Owner::Rose, crossbeam_channel::bounded(1).0));
+    let taps = switch::Taps(rose.into_iter().collect());
     let (switch, commands) = switch_over(&config, &[port], taps, users_tx);
     switch.start_ports();
     Started { switch, commands, sent, users }

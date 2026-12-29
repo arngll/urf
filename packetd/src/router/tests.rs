@@ -143,7 +143,7 @@ fn a_configured_neighbor_is_taken_for_netrom_as_soon_as_the_router_is_built() {
     let (tap, tapped) = crossbeam_channel::bounded(1);
     let (switch, mgmt_rx) =
         switch::Handle::new(std::sync::Arc::new(BTreeMap::from([(vhf, mac)])), node);
-    let switch = switch.with_taps(switch::Taps { netrom: Some(tap), rose: None, flexnet: None });
+    let switch = switch.with_taps(switch::Taps([(Owner::Netrom, tap)].into()));
     let setup = Setup {
         switch: switch.clone(),
         node,
@@ -608,7 +608,7 @@ fn a_nodes_broadcast_heard_on_a_port_wakes_the_router_and_is_in_its_table_after_
     let (tap, tapped) = crossbeam_channel::bounded(1);
     let (switch, _mgmt_rx) =
         switch::Handle::new(std::sync::Arc::new(BTreeMap::from([(vhf, mac)])), node);
-    let switch = switch.with_taps(switch::Taps { netrom: Some(tap), rose: None, flexnet: None });
+    let switch = switch.with_taps(switch::Taps([(Owner::Netrom, tap)].into()));
     let setup = Setup {
         switch: switch.clone(),
         node,

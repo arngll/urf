@@ -105,9 +105,9 @@ impl Node {
         let ports = Arc::new(BTreeMap::from([(VHF, mac("vhf")), (UHF, mac("uhf"))]));
         let (switch, asked) = switch::Handle::waiting(ports, id("KZ2X"));
         let (tap_tx, tap) = crossbeam_channel::unbounded();
-        let taps = switch::Taps { flexnet: Some(tap_tx), ..switch::Taps::default() };
+        let taps = switch::Taps([(Owner::Flexnet, tap_tx)].into());
         let switch = switch.with_taps(taps);
-        switch.flexnet_neighbors_are(neighbors.iter().map(|(at, _)| *at).collect());
+        switch.neighbors_are(Owner::Flexnet, neighbors.iter().map(|(at, _)| *at).collect());
         let node = FlexnetNode {
             callsign: who("KZ2X"),
             ssids: ssids(Ssid::S3, Ssid::S9),

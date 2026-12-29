@@ -63,6 +63,8 @@ use anyhow::Context;
 use clap::Parser;
 use tracing::{info, warn};
 
+use crate::switch::Owner;
+
 /// Multi-protocol packet radio node.
 #[derive(Parser)]
 #[command(name = "packetd", about = "Multi-protocol packet radio node")]
@@ -241,11 +243,12 @@ fn main() -> anyhow::Result<()> {
     let (flexnet_tap_tx, flexnet_tap_rx) = crossbeam_channel::bounded(1024);
     let (rose_users_tx, rose_users_rx) = crossbeam_channel::bounded(16);
     let (relaying_tx, relaying_rx) = tokio::sync::mpsc::channel(64);
-    let taps = switch::Taps {
-        netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
-        rose: config.rose.as_ref().map(|_| rose_tap_tx),
-        flexnet: config.flexnet.then_some(flexnet_tap_tx),
-    };
+    let taps = [
+        config.netrom.as_ref().map(|_| (Owner::Netrom, netrom_tap_tx)),
+        config.rose.as_ref().map(|_| (Owner::Rose, rose_tap_tx)),
+        config.flexnet.then_some((Owner::Flexnet, flexnet_tap_tx)),
+    ];
+    let taps = switch::Taps(taps.into_iter().flatten().collect());
     let (switch, mgmt_rx) = switch_over(&config, &ports, taps, rose_users_tx);
     let switch = switch.with_relaying(relaying_tx);
     runtime.spawn(arngll::relay(switch.clone(), Arc::new(acks::Tokio), relaying_rx));

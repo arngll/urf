@@ -42,7 +42,7 @@ use crate::identity::StaticRoute;
 use crate::listener::{Incoming, Kind};
 use crate::served::{Abandoning, Decision, Held};
 use crate::session;
-use crate::switch::{IfLinked, LinkKey};
+use crate::switch::{IfLinked, LinkKey, Owner};
 
 mod addresses;
 mod attached;
@@ -142,11 +142,12 @@ fn waiting_station_over(
     let (netrom_tx, netrom_tap) = crossbeam_channel::bounded(1024);
     let (rose_tx, rose_tap) = crossbeam_channel::bounded(1024);
     let (flexnet_tx, flexnet_tap) = crossbeam_channel::bounded(1024);
-    let taps = switch::Taps {
-        netrom: netrom.map(|_| netrom_tx),
-        rose: rose.then_some(rose_tx),
-        flexnet: flexnet.then_some(flexnet_tx),
-    };
+    let taps = [
+        netrom.map(|_| (Owner::Netrom, netrom_tx)),
+        rose.then_some((Owner::Rose, rose_tx)),
+        flexnet.then_some((Owner::Flexnet, flexnet_tx)),
+    ];
+    let taps = switch::Taps(taps.into_iter().flatten().collect());
     let (switch, management) = switch::Handle::waiting(Arc::new(ports), id("NJ7P"));
     let (relaying_tx, relaying) = mpsc::channel(1);
     let switch = switch.with_taps(taps).with_relaying(relaying_tx);

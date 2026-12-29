@@ -25,6 +25,7 @@ use protocol::ax25::state::{LinkContext, NegotiatedParams};
 use protocol::netrom::routing::Via;
 use protocol::rose::access::is_address_field;
 use protocol::seq::Window;
+use strum::VariantArray as _;
 use urf::ax25;
 use urf::ax25::wire::{Setting, Workaround};
 use urf::monitor::wire::{How, Observed};
@@ -161,7 +162,16 @@ pub(crate) fn nodes_address() -> station::Id {
 /// ROSE, or FlexNet.  Each has a PID whose frames are its, and a tap they go
 /// to.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, strum::Display, strum::IntoStaticStr,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    strum::Display,
+    strum::IntoStaticStr,
+    strum::VariantArray,
 )]
 #[strum(serialize_all = "lowercase")]
 pub(crate) enum Owner {
@@ -171,16 +181,9 @@ pub(crate) enum Owner {
 }
 
 impl Owner {
-    pub(crate) const ALL: [Self; 3] = [Self::Netrom, Self::Rose, Self::Flexnet];
-
     /// The owner whose frames `pid` marks, if any's.
     pub(crate) fn of(pid: urf_protocol::ax25::Pid) -> Option<Self> {
-        match pid {
-            urf_protocol::ax25::Pid::NetRom => Some(Self::Netrom),
-            urf_protocol::ax25::Pid::X25Plp => Some(Self::Rose),
-            urf_protocol::ax25::Pid::FlexNet => Some(Self::Flexnet),
-            _ => None,
-        }
+        Self::VARIANTS.iter().copied().find(|owner| owner.pid() == pid)
     }
 
     /// The name logs and metrics know it by.
@@ -218,29 +221,21 @@ impl Owner {
 /// Set once at startup; every link is given a copy when it is built.
 /// A PID with no tap is dropped and counted.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Taps {
-    pub(crate) netrom: Option<Sender<FromLink>>,
-    pub(crate) rose: Option<Sender<FromLink>>,
-    pub(crate) flexnet: Option<Sender<FromLink>>,
-}
+pub(crate) struct Taps(pub(crate) BTreeMap<Owner, Sender<FromLink>>);
 
 impl Taps {
     /// The tap `owner`'s frames go to, once it has one.
     pub(crate) fn get(&self, owner: Owner) -> Option<&Sender<FromLink>> {
-        match owner {
-            Owner::Netrom => self.netrom.as_ref(),
-            Owner::Rose => self.rose.as_ref(),
-            Owner::Flexnet => self.flexnet.as_ref(),
-        }
+        self.0.get(&owner)
     }
 
     pub(crate) fn owner_of(&self, pid: urf_protocol::ax25::Pid) -> Option<Owner> {
-        Owner::of(pid).filter(|&owner| self.get(owner).is_some())
+        Owner::of(pid).filter(|owner| self.0.contains_key(owner))
     }
 
     /// Whether any owner has a tap.
     pub(crate) fn any(&self) -> bool {
-        Owner::ALL.iter().any(|&owner| self.get(owner).is_some())
+        !self.0.is_empty()
     }
 }
 
@@ -507,12 +502,7 @@ fn admission(
 /// The stations a node knows as neighbors, each on its port: ROSE's,
 /// which its routes name, NET/ROM's, which the router learns, and
 /// FlexNet's, which the configuration names.
-#[derive(Debug, Default)]
-struct Neighbors {
-    rose: BTreeSet<Via<port::Num>>,
-    netrom: BTreeSet<Via<port::Num>>,
-    flexnet: BTreeSet<Via<port::Num>>,
-}
+type Neighbors = BTreeMap<Owner, BTreeSet<Via<port::Num>>>;
 
 struct Heard {
     key: LinkKey,
@@ -1014,32 +1004,17 @@ impl Handle {
         self
     }
 
-    pub(crate) fn rose_neighbors_are(&self, neighbors: BTreeSet<Via<port::Num>>) {
-        self.shared.neighbors.write().rose = neighbors;
-    }
-
-    /// The NET/ROM neighbors the router knows now, as it learns and
-    /// forgets them.
-    pub(crate) fn netrom_neighbors_are(&self, neighbors: BTreeSet<Via<port::Num>>) {
-        self.shared.neighbors.write().netrom = neighbors;
-    }
-
-    pub(crate) fn flexnet_neighbors_are(&self, neighbors: BTreeSet<Via<port::Num>>) {
-        self.shared.neighbors.write().flexnet = neighbors;
+    pub(crate) fn neighbors_are(&self, owner: Owner, neighbors: BTreeSet<Via<port::Num>>) {
+        self.shared.neighbors.write().insert(owner, neighbors);
     }
 
     /// Whether `via` is a station this node knows as a neighbor.
     fn is_neighbor(&self, via: &Via<port::Num>) -> bool {
-        Owner::ALL.iter().any(|&owner| self.is_neighbor_of(owner, via))
+        self.shared.neighbors.read().values().any(|known| known.contains(via))
     }
 
     pub(crate) fn is_neighbor_of(&self, owner: Owner, via: &Via<port::Num>) -> bool {
-        let known = self.shared.neighbors.read();
-        match owner {
-            Owner::Netrom => known.netrom.contains(via),
-            Owner::Rose => known.rose.contains(via),
-            Owner::Flexnet => known.flexnet.contains(via),
-        }
+        self.shared.neighbors.read().get(&owner).is_some_and(|known| known.contains(via))
     }
 
     /// The listener table this switch consults before answering a call.

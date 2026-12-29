@@ -165,7 +165,7 @@ impl Stack {
             return Ok(Outcome { applied, netrom_restarted: false });
         }
         let new = inner.configured.identity().clone();
-        inner.switch.rose_neighbors_are(inner.rose_neighbors());
+        inner.switch.neighbors_are(Owner::Rose, inner.rose_neighbors());
         inner.switch.listeners().keep(new.kept_addresses());
         for port in inner.switch.radio_ports() {
             inner.switch.answer_on(port, inner.answers_on(port));
@@ -361,7 +361,7 @@ impl Inner {
             return;
         };
         stop(running.take(), "router", router::Handle::shutdown);
-        switch.netrom_neighbors_are(BTreeSet::new());
+        switch.neighbors_are(Owner::Netrom, BTreeSet::new());
         let Some(node) = node else {
             return;
         };
@@ -421,7 +421,7 @@ impl Inner {
         };
         stop(running.take(), "flexnet", flexnet::Handle::shutdown);
         let neighbors = node.iter().flat_map(|node| &node.neighbors);
-        self.switch.flexnet_neighbors_are(neighbors.map(|neighbor| neighbor.at).collect());
+        self.switch.neighbors_are(Owner::Flexnet, neighbors.map(|neighbor| neighbor.at).collect());
         let Some(node) = node else {
             return;
         };
@@ -472,7 +472,7 @@ impl Inner {
     }
 
     fn rose_routes_changed(&mut self) {
-        self.switch.rose_neighbors_are(self.rose_neighbors());
+        self.switch.neighbors_are(Owner::Rose, self.rose_neighbors());
         if let Some((_, Some((handle, _)))) = &self.rose {
             handle.route(self.routes.rose_table());
         }

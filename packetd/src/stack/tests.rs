@@ -85,7 +85,7 @@ fn waiting_station_doing(configure: impl FnOnce(&mut Netrom)) -> Station {
     let (tap_tx, tap) = crossbeam_channel::bounded(1024);
     let ports = Arc::new(BTreeMap::from([(VHF, mac)]));
     let (switch, management) = switch::Handle::waiting(ports, id("NJ7P"));
-    let switch = switch.with_taps(switch::Taps { netrom: Some(tap_tx), rose: None, flexnet: None });
+    let switch = switch.with_taps(switch::Taps([(Owner::Netrom, tap_tx)].into()));
     let mut netrom = netrom(tap);
     configure(&mut netrom);
     Station {
@@ -349,8 +349,7 @@ fn rose_station_speaking(
     let (tap_tx, tap) = crossbeam_channel::bounded(1024);
     let (switch, management) =
         switch::Handle::new(Arc::new(BTreeMap::from([(VHF, mac)])), id("NJ7P"));
-    let switch =
-        switch.with_taps(switch::Taps { netrom: None, rose: Some(tap_tx.clone()), flexnet: None });
+    let switch = switch.with_taps(switch::Taps([(Owner::Rose, tap_tx.clone())].into()));
     let stack = Stack::new(switch.clone(), None, Some(rose(tap)), None);
     (Station { stack, switch, wire, management }, tap_tx)
 }
@@ -806,7 +805,7 @@ fn flexnet_station() -> (Station, crossbeam_channel::Sender<switch::FromLink>) {
     let (tap_tx, tap) = crossbeam_channel::bounded(1024);
     let ports = Arc::new(BTreeMap::from([(VHF, mac)]));
     let (switch, management) = switch::Handle::new(ports, id("NJ7P"));
-    let taps = switch::Taps { netrom: None, rose: None, flexnet: Some(tap_tx.clone()) };
+    let taps = switch::Taps([(Owner::Flexnet, tap_tx.clone())].into());
     let switch = switch.with_taps(taps);
     let stack = Stack::new(switch.clone(), None, None, Some(tap));
     (Station { stack, switch, wire, management }, tap_tx)

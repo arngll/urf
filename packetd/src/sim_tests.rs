@@ -42,7 +42,7 @@ use crate::rose::{self, Rose};
 use crate::router::{self, Router};
 use crate::served::{Picked, Thread};
 use crate::session::{self, Received};
-use crate::switch::{self, Born, Command, IfLinked, LinkKey, Links, Management, Taps};
+use crate::switch::{self, Born, Command, IfLinked, LinkKey, Links, Management, Owner, Taps};
 use crate::{config, port};
 
 /// The one port each station has.
@@ -167,12 +167,13 @@ impl Station {
         let rose = plan.protocol.is_rose();
         let (switch, commands) =
             switch::Handle::new(Arc::new(BTreeMap::from([(PORT, Arc::new(mac))])), id);
-        let switch = switch.with_taps(Taps {
-            netrom: (plan.protocol == Protocol::Netrom).then_some(tap_tx.clone()),
-            rose: rose.then_some(tap_tx),
-            flexnet: None,
-        });
-        switch.rose_neighbors_are(rose_neighbors(plan.protocol, call).into_iter().collect());
+        let taps = [
+            (plan.protocol == Protocol::Netrom).then_some((Owner::Netrom, tap_tx.clone())),
+            rose.then_some((Owner::Rose, tap_tx)),
+        ];
+        let switch = switch.with_taps(Taps(taps.into_iter().flatten().collect()));
+        switch
+            .neighbors_are(Owner::Rose, rose_neighbors(plan.protocol, call).into_iter().collect());
         let layer = Layer::new(plan.protocol, &switch, call, tap, now);
         let (kind, at) = plan.protocol.listener(call);
         let (_listener, calls) = switch.listeners().open(kind, at, Ports::Every);

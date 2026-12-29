@@ -4943,7 +4943,7 @@ ROSE node; without them there is no thread.
 **Neighbor links.**  A link is named by `Via { id, port }`.  A call
 to a neighbor the thread has no link to has one placed
 (`Handle::call_for_rose`: no text session, ROSE's end of the link as
-`Served::Rose`), and a neighbor's ROSE frame off a link it opened
+`Served::Layer3`), and a neighbor's ROSE frame off a link it opened
 brings the thread its end of that link by the ROSE tap.  A link
 thread thus has up to three owners besides its text session, the
 router, ROSE and FlexNet, and stays while any of them uses it.  Once a link
@@ -6873,7 +6873,7 @@ forwards them to the modem.
       switch knows the neighbors ROSE's routes name, from startup,
       and those the router's table holds, which the router tells it
       as it is built, before its thread starts, and whenever they
-      change (`netrom_neighbors_are`); a route added to a running
+      change (`neighbors_are`); a route added to a running
       router is not answered until the switch knows its neighbor.  A
       router stopped for a new
       identity takes its neighbors with it: the switch knows none

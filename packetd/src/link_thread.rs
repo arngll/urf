@@ -20,6 +20,7 @@ use protocol::ax25::state::{
 };
 use protocol::seq::Window;
 use protocol::timers::{Attempt, TimerChange};
+use strum::VariantArray as _;
 use urf::ax25;
 use urf::ax25::codec::Addressed;
 use urf::ax25::wire::{ClientPid, OptionName, Setting};
@@ -1738,7 +1739,7 @@ impl LinkThread {
     }
 
     fn tell_of_another_pid(&mut self, pid: Pid) {
-        for owner in Owner::ALL {
+        for &owner in Owner::VARIANTS {
             if owner.pid() != pid && !owner.allows_other_pids() && self.uses(owner) {
                 self.offer_tap(owner, switch::FromLink::AnotherPid(self.key));
             }
@@ -2044,7 +2045,7 @@ impl LinkThread {
         self.report_figures();
         let how = std::mem::replace(&mut self.coming_up, CameUp::Called);
         let via = self.key.far_end();
-        for owner in Owner::ALL {
+        for &owner in Owner::VARIANTS {
             if self.switch.is_neighbor_of(owner, &via) {
                 let how = self.came_up_for(owner, how);
                 self.offer_tap(owner, switch::FromLink::Up(self.key, how));
@@ -2143,7 +2144,7 @@ impl LinkThread {
     }
 
     fn an_owner_uses(&self) -> bool {
-        Owner::ALL.into_iter().any(|owner| self.uses(owner))
+        Owner::VARIANTS.iter().any(|&owner| self.uses(owner))
     }
 
     fn uses(&self, owner: Owner) -> bool {
@@ -2152,7 +2153,7 @@ impl LinkThread {
 
     /// Whether the router, ROSE or FlexNet uses this link.
     fn has_owner(&self) -> bool {
-        Owner::ALL.into_iter().any(|owner| self.has(Writer::Layer3(owner)))
+        Owner::VARIANTS.iter().any(|&owner| self.has(Writer::Layer3(owner)))
     }
 
     fn has(&self, by: Writer) -> bool {
