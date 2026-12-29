@@ -10,15 +10,19 @@ use crate::station;
 
 pub mod layer3;
 #[cfg(feature = "full")]
+mod log;
+#[cfg(feature = "packet-api")]
 mod text;
 #[cfg(feature = "packet-api")]
 pub mod wire;
 
 #[cfg(feature = "full")]
-pub use text::{
-    DecodedFrame, MONITOR_BROADCAST_CAPACITY, MONITOR_LOG_CAPACITY, MonitorLog, Sink,
-    spawn_monitor_log, subscribe,
+pub use log::{
+    MONITOR_BROADCAST_CAPACITY, MONITOR_LOG_CAPACITY, MonitorLog, Sink, spawn_monitor_log,
+    subscribe,
 };
+#[cfg(feature = "packet-api")]
+pub use text::DecodedFrame;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {

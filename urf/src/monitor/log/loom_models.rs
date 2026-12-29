@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use super::{DecodedFrame, MonitorLog};
+use super::MonitorLog;
+use crate::monitor::DecodedFrame;
 use crate::monitor::wire::Direction;
 use crate::port;
 
