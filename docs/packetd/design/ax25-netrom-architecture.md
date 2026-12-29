@@ -4377,19 +4377,19 @@ and handles two channels:
 
 ```
 crossbeam::select! {
-    recv(modem_rx) -> frame => { note_heard(&frame); switch.route_frame_at(port_id, &frame.payload, now) },
-    recv(port_rx)  -> bytes => transmit_to_modem(bytes),   // the way its station was heard
+    recv(modem_rx) -> frame => switch.route_frame_at(port_id, &frame.payload, reception(&frame), now),
+    recv(port_rx)  -> leaving => transmit_to_modem(leaving),   // in the mode that came with it
     default(1s) => check_shutdown(),
 }
 ```
 
 All frame classification, digipeating, relay, and link dispatch
 happen in the switch via `route_frame_at`.  The port's only job is
-modem I/O and shutdown, and one memory that is the port's own: how
-each AX.25 station was last heard on it (the modem's modulation and
-framing, up to 256 stations, the oldest forgotten), so that
-`transmit_to_modem` sends a frame the way the station it is
-addressed to was heard, and in the port's default mode otherwise.
+modem I/O and shutdown.  It gives the switch each frame with the mode
+the modem heard it in, and `transmit_to_modem` asks the modem for the
+mode that came with the frame to be sent.  The switch chose that mode by
+LM1 ("Packet API Policy"); the port remembers nothing of how a station
+was heard, and chooses none.
 
 A mode, which is a modulation and a framing, belongs to a frame and not to
 its port.  The modem is given the mode of each frame that it is to send and
