@@ -389,52 +389,23 @@ fn a_wire_offers_no_mode_whatever_its_modem_lists() {
     assert_eq!((mac.described().offers, mac.described().bit_rate), (Offers::Wire, 64000));
 }
 
-fn arngll_mode_on(default: Mode, listed: &[Mode], given: Option<Mode>) -> Result<Mode, NotSent> {
+fn arngll_mode_on(default: Mode, given: Option<Mode>) -> Option<Mode> {
     let (mac, _rx) = test_mac();
-    let mac = mac.with_medium(crate::config::Medium::Radio(default));
-    let _ = mac.listed(listed.to_vec());
-    mac.arngll_mode(given).map(|mode| mode.expect("a radio port has a mode"))
+    mac.with_medium(crate::config::Medium::Radio(default)).arngll_mode(given)
 }
 
 #[test]
-fn an_arngll_frame_goes_in_plain_hdlc_on_an_hdlc_port_and_on_an_fx25_port() {
-    let hdlc = mode(Modulation::Afsk1200, Framing::Hdlc);
-    let fx25 = mode(Modulation::Afsk1200, Framing::Fx25);
-    assert_eq!(arngll_mode_on(hdlc, &[], None), Ok(hdlc));
-    assert_eq!(arngll_mode_on(fx25, &[], None), Ok(hdlc));
-    assert_eq!(arngll_mode_on(fx25, &[fx25], None), Ok(hdlc));
-}
-
-#[test]
-fn an_arngll_frame_goes_in_plain_hdlc_on_an_il2p_port_whose_channel_hears_hdlc() {
+fn an_arngll_frame_goes_in_plain_hdlc_whatever_framing_the_ports_ax25_frames_have() {
     let hdlc = mode(Modulation::G3ruh9600, Framing::Hdlc);
-    let fx25 = mode(Modulation::G3ruh9600, Framing::Fx25);
-    for il2p in [Framing::Il2p, Framing::Il2pc].map(|framing| mode(Modulation::G3ruh9600, framing))
-    {
-        assert_eq!(arngll_mode_on(il2p, &[il2p, hdlc], None), Ok(hdlc));
-        assert_eq!(arngll_mode_on(il2p, &[il2p, fx25], None), Ok(hdlc));
+    for framing in [Framing::Hdlc, Framing::Fx25, Framing::Il2p, Framing::Il2pc] {
+        assert_eq!(arngll_mode_on(mode(Modulation::G3ruh9600, framing), None), Some(hdlc));
     }
-}
-
-#[test]
-fn an_arngll_frame_has_no_mode_on_an_il2p_port_whose_channel_does_not_hear_hdlc() {
-    let il2p = mode(Modulation::G3ruh9600, Framing::Il2p);
-    let il2pc = mode(Modulation::G3ruh9600, Framing::Il2pc);
-    let slower = mode(Modulation::Afsk1200, Framing::Hdlc);
-    assert_eq!(arngll_mode_on(il2p, &[], None), Err(NotSent::HdlcNotHeard));
-    assert_eq!(arngll_mode_on(il2p, &[il2p, il2pc], None), Err(NotSent::HdlcNotHeard));
-    assert_eq!(arngll_mode_on(il2p, &[il2p, slower], None), Err(NotSent::HdlcNotHeard));
-    assert_eq!(
-        NotSent::HdlcNotHeard.to_string(),
-        "the port's channel does not hear HDLC, the framing an ARNGLL frame is sent in"
-    );
 }
 
 #[test]
 fn an_arngll_frame_keeps_the_framing_of_an_802_15_4_port() {
     let ieee802154 = mode(Modulation::Oqpsk, Framing::Ieee802154);
-    let hdlc = mode(Modulation::Oqpsk, Framing::Hdlc);
-    assert_eq!(arngll_mode_on(ieee802154, &[ieee802154, hdlc], None), Ok(ieee802154));
+    assert_eq!(arngll_mode_on(ieee802154, None), Some(ieee802154));
 }
 
 #[test]
@@ -443,9 +414,9 @@ fn an_arngll_frame_given_a_mode_goes_in_its_modulation_and_in_plain_hdlc() {
     let hdlc = mode(Modulation::G3ruh9600, Framing::Hdlc);
     let il2p = mode(Modulation::G3ruh9600, Framing::Il2p);
     let ieee802154 = mode(Modulation::Oqpsk, Framing::Ieee802154);
-    assert_eq!(arngll_mode_on(default, &[hdlc], Some(hdlc)), Ok(hdlc));
-    assert_eq!(arngll_mode_on(default, &[hdlc, il2p], Some(il2p)), Ok(hdlc));
-    assert_eq!(arngll_mode_on(default, &[ieee802154], Some(ieee802154)), Ok(ieee802154));
+    assert_eq!(arngll_mode_on(default, Some(hdlc)), Some(hdlc));
+    assert_eq!(arngll_mode_on(default, Some(il2p)), Some(hdlc));
+    assert_eq!(arngll_mode_on(default, Some(ieee802154)), Some(ieee802154));
 }
 
 #[test]
@@ -453,8 +424,8 @@ fn an_arngll_frame_has_no_mode_on_a_wire() {
     let (mac, _rx) = test_mac();
     let rate = NonZeroU32::new(64000).unwrap();
     let mac = mac.with_medium(crate::config::Medium::Wire { rate });
-    assert_eq!(mac.arngll_mode(None), Ok(None));
-    assert_eq!(mac.arngll_mode(Some(mode(Modulation::Afsk1200, Framing::Il2p))), Ok(None));
+    assert_eq!(mac.arngll_mode(None), None);
+    assert_eq!(mac.arngll_mode(Some(mode(Modulation::Afsk1200, Framing::Il2p))), None);
 }
 
 fn sizes_described(framing: Framing, max_frame_size: u16, paclen: u16) -> (u32, u16) {

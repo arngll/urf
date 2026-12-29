@@ -2052,28 +2052,18 @@ fn on_an_fx25_port_arngll_is_relayed_and_acknowledged_in_hdlc_and_ax25_goes_in_f
 }
 
 #[test]
-fn on_an_il2p_port_that_hears_hdlc_arngll_goes_in_hdlc_and_ax25_in_il2p() {
+fn on_an_il2p_port_arngll_goes_in_hdlc_and_ax25_in_il2p() {
     let il2p = mode(Modulation::Afsk1200, Framing::Il2p);
     let hdlc = mode(Modulation::Afsk1200, Framing::Hdlc);
-    let (handle, _mgmt_rx, port_rx) = handle_in(crate::config::Medium::Radio(il2p), &[il2p, hdlc]);
+    let (handle, _mgmt_rx, port_rx) = handle_in(crate::config::Medium::Radio(il2p), &[il2p]);
     arngll_through_us(&handle);
+    arngll_for_us_heard_in(&handle, Some(hdlc));
+    let raw = protocol::arngll::FrameInfo::data(ham("N7LEM"), ham("NJ7P"), None).to_vec(b"hello");
+    handle.transmit_on_port(VHF, raw.into(), None);
     let ui = Frame::ui(id("N7LEM"), id("NJ7P"), &[], urf_protocol::ax25::Pid::NoLayer3, b"hello");
     handle.transmit_on_port(VHF, ui.encode(), None);
     let modes: Vec<_> = port_rx.try_iter().map(|leaving| leaving.mode).collect();
-    assert_eq!(modes, [Some(hdlc), Some(il2p)]);
-}
-
-#[test]
-fn on_a_port_that_does_not_hear_hdlc_no_arngll_frame_leaves() {
-    let il2p = mode(Modulation::Afsk1200, Framing::Il2p);
-    let (handle, _mgmt_rx, port_rx) = handle_in(crate::config::Medium::Radio(il2p), &[il2p]);
-    arngll_through_us(&handle);
-    arngll_for_us_heard_in(&handle, Some(il2p));
-    let mac = handle.mac(VHF).unwrap();
-    let raw = protocol::arngll::FrameInfo::data(ham("N7LEM"), ham("NJ7P"), None).to_vec(b"hello");
-    let sent = handle.transmit_arngll((VHF, mac), raw.into(), None);
-    assert_eq!(sent, Err(crate::security::NotSent::HdlcNotHeard));
-    assert!(port_rx.is_empty());
+    assert_eq!(modes, [Some(hdlc), Some(hdlc), Some(hdlc), Some(il2p)]);
 }
 
 #[test]
