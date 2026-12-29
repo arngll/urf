@@ -2,13 +2,15 @@
 
 use std::collections::BTreeMap;
 
+use protocol::flexnet::peer::Role;
+use protocol::netrom::routing::Via;
 use tonic::Status;
 use urf::netrom::Alias;
 use urf::packet::wire::Malformed;
 use urf::station;
-use urf::{netrom, rose};
+use urf::{flexnet, netrom, rose};
 
-use crate::identity::{Identity, NetromNode, PortIdentity, RoseNode};
+use crate::identity::{FlexnetNeighbor, FlexnetNode, Identity, NetromNode, PortIdentity, RoseNode};
 use crate::port;
 
 pub(crate) fn stated(
@@ -24,6 +26,7 @@ pub(crate) fn stated(
             return Err(Malformed::new(&field, format!("{} is named twice", of.port)).into());
         }
     }
+    let flexnet = stated.flexnet.map(|node| flexnet_node(node, port_named)).transpose()?;
     Ok(Identity {
         netrom: stated.netrom.map(|node| NetromNode {
             id: node.id,
@@ -36,10 +39,38 @@ pub(crate) fn stated(
             coverage: node.coverage,
             far_ends: node.far_ends,
         }),
-        flexnet: None,
+        flexnet,
         arngll: stated.arngll,
         ports,
     })
+}
+
+fn flexnet_node(
+    node: flexnet::wire::Node,
+    port_named: impl Fn(&port::Name, &str) -> Result<port::Num, Status>,
+) -> Result<FlexnetNode, Status> {
+    let neighbors = node.neighbors.into_iter().map(|(id, neighbor)| {
+        let port = port_named(&neighbor.port, "identity.flexnet.neighbors.port")?;
+        let role = if neighbor.passive { Role::Passive } else { Role::Active };
+        Ok(FlexnetNeighbor { at: Via { id, port }, role })
+    });
+    let flexnet::Addresses { callsign, ssids } = node.addresses;
+    Ok(FlexnetNode { callsign, ssids, neighbors: neighbors.collect::<Result<_, Status>>()? })
+}
+
+fn flexnet_in_force(
+    node: FlexnetNode,
+    port_name: impl Fn(port::Num) -> port::Name,
+) -> flexnet::wire::Node {
+    let FlexnetNode { callsign, ssids, neighbors } = node;
+    let neighbors = neighbors.into_iter().map(|FlexnetNeighbor { at, role }| {
+        let port = port_name(at.port);
+        (at.id, flexnet::wire::Neighbor { port, passive: role == Role::Passive })
+    });
+    flexnet::wire::Node {
+        addresses: flexnet::Addresses { callsign, ssids },
+        neighbors: neighbors.collect(),
+    }
 }
 
 pub(crate) fn in_force(
@@ -58,6 +89,7 @@ pub(crate) fn in_force(
             coverage: node.coverage,
             far_ends: node.far_ends,
         }),
+        flexnet: identity.flexnet.map(|node| flexnet_in_force(node, &port_name)),
         arngll: identity.arngll,
         ports: identity
             .ports

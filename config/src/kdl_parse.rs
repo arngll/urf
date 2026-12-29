@@ -1340,11 +1340,15 @@ pub(crate) fn parse_station_config(
         return Err(ConfigError::Missing("station.id".to_string()));
     };
     let station = parse_station_stanza(station_doc)?;
+    let callsign = station.id.callsign();
     let (tls, services) = tls_and_services(doc)?;
     let mut cfg = crate::Config {
         station,
         netrom: kdl_children(doc, "netrom").map(identity::parse::netrom).transpose()?,
         rose: kdl_children(doc, "rose").map(identity::parse::rose).transpose()?,
+        flexnet: kdl_children(doc, "flexnet")
+            .map(|flexnet| identity::parse::flexnet(flexnet, callsign))
+            .transpose()?,
         arngll: kdl_children(doc, "arngll").map(identity::parse::arngll).transpose()?,
         ports: nodes_named(doc, "port").map(identity::parse::port).collect::<Result<_, _>>()?,
         reserve: kdl_children(doc, "reserve")

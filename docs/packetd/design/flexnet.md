@@ -12,10 +12,11 @@ routes, from the published papers.  The second says what two FlexNet
 nodes send each other, which the papers leave out.  The third is a
 design for packetd to take part in such a network as a node, beside
 NET/ROM, ROSE and ARNGLL.  **Of the design, the messages, a neighbor's
-link, the table of destinations and the thread that runs them are built,
-and nothing configures the thread yet.**  Today packetd can use a FlexNet
-network only the way a user does, which the last section of the first part
-describes.
+link, the table of destinations, the thread that runs them and its
+configuration are built.**  A node that is configured learns the network, and
+other nodes learn the way to it, but its own calls do not yet follow the
+table.  They use a FlexNet network only the way a user does, which the last
+section of the first part describes.
 
 ## Sources
 
@@ -519,7 +520,10 @@ ordinary frame for that address with every digipeater marked as
 repeated, and packetd answers along the reverse path as it does today.
 
 The lowest address is one more address of the station that is in use
-and that no service may bind.  A text call to it from a neighbor is
+and that no service may bind.  The station's configuration is refused if it
+puts a service there.  packetd refuses to bind an AX.25 endpoint to it with
+`IN_USE`, and closes one that was bound there before the identity named the
+address.  A text call to it from a neighbor is
 refused as one to a NET/ROM neighbor's link is.
 
 ## Calls placed from here
@@ -552,9 +556,18 @@ ceiling, the room for destinations, the timers) have the values above
 and get keys only when a network shows that one has to change.
 
 The identity and the neighbors are station configuration and reach
-packetd as those of NET/ROM and ROSE do.  The keys proposed are a
+packetd as those of NET/ROM and ROSE do.  The keys are a
 `flexnet` block with `ssid-range`, and in it a `neighbor` line for each
-neighbor with `port` and `passive`.  `ssid-range` has no default.
+neighbor with `port` and `passive`.  `ssid-range` has no default, and its
+lowest SSID comes first.  The callsign is the station's, which the
+configuration of a packetd that runs without stationd has to give as
+`callsign`.
+
+The neighbors are a part of the node's identity, so packetd is given the range
+and all the neighbors in one request, and FlexNet starts again when any of
+them changes.  A neighbor is known by its address alone, because entries are
+announced under an address and the table has one column for each neighbor.
+It can therefore be given only once, on one port.
 
 ## What a client sees
 

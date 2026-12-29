@@ -7,6 +7,7 @@ import "google/protobuf/timestamp.proto";
 import "packet/v1/arngll.proto";
 import "packet/v1/ax25.proto";
 import "packet/v1/common.proto";
+import "packet/v1/flexnet.proto";
 import "packet/v1/netrom.proto";
 import "packet/v1/rose.proto";
 
@@ -285,6 +286,7 @@ message Identity {
   optional rose.Node rose = 2;
   optional arngll.Address arngll = 3;
   repeated PortIdentity ports = 4;
+  optional flexnet.Node flexnet = 5;
 }
 
 message PortIdentity {

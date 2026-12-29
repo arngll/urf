@@ -974,6 +974,7 @@ pub struct Config {
     pub station: StationConfig,
     pub netrom: Option<identity::Netrom>,
     pub rose: Option<identity::Rose>,
+    pub flexnet: Option<urf::flexnet::wire::Node>,
     pub arngll: Option<urf::arngll::Address>,
     pub ports: Vec<urf::packet::identity::Port>,
     pub reserve: identity::Reserve,
@@ -1006,6 +1007,7 @@ impl Config {
             station,
             netrom: None,
             rose: None,
+            flexnet: None,
             arngll: None,
             ports: Vec::new(),
             reserve: identity::Reserve::default(),
@@ -1031,6 +1033,7 @@ impl Config {
     pub(crate) fn names_an_identity(&self) -> bool {
         self.netrom.is_some()
             || self.rose.is_some()
+            || self.flexnet.is_some()
             || self.arngll.is_some()
             || !self.ports.is_empty()
     }
@@ -1072,7 +1075,9 @@ impl Config {
         for interface in self.interfaces() {
             let holder = interface.holder();
             match interface.addressing {
-                lsockemud::Addressing::Ax25 { .. } => {}
+                lsockemud::Addressing::Ax25 { id, .. } => {
+                    identity::flexnet_beside(id, &holder, self.flexnet.as_ref())?;
+                }
                 lsockemud::Addressing::Netrom { id, .. } => {
                     identity::netrom_beside(id, &holder, self.netrom.as_ref())?;
                     self.reserve.netrom_free(id, &holder)?;

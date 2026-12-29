@@ -4034,11 +4034,12 @@ with `Configure` and the `Route*` RPCs of `packet.v1.Control`
 ([packet-api.md](packet-api.md), "Identity" and "Routes").  On a station
 without stationd, `packetctl` applies them from a file of its own.  A
 port answers as the address the identity gives it, or the NET/ROM
-node's, or that of the ROSE node's links; its digipeat aliases are the
+node's, that of the ROSE node's links, or the lowest of the FlexNet node's;
+its digipeat aliases are the
 identity's for it; and its ARNGLL frames, acknowledgments and beacons
 are from the identity's ARNGLL address.  Every port also answers at the
-address of the NET/ROM node and at that of the ROSE node's links,
-whatever its own is, but it repeats frames only as its own address and
+address of the NET/ROM node, at that of the ROSE node's links and at the
+FlexNet node's lowest, whatever its own is, but it repeats frames only as its own address and
 its aliases.  A port with no address repeats nothing and sends no
 beacon.
 
@@ -6885,7 +6886,8 @@ forwards them to the modem.
       room for another link, is refused with DM by the way the link
       would have gone, back through the caller's digipeaters in
       reverse (the `route` of its `Origin`).  A link the
-      network layer admitted is nobody's until its first frame says
+      network layer admitted is nobody's until FlexNet, whose
+      neighbor's link it may be, takes it as it comes up or its first frame says
       whose: a neighbor's NET/ROM goes to the tap, and text on it asks
       the listeners then.  Text with nobody to take it is dropped and
       counted (DP6).  Anything else is answered by

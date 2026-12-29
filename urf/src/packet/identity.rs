@@ -15,7 +15,7 @@ use crate::station::wire::{
     Configure, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, PortIdentity, RouteRemove,
 };
 use crate::station::{self, Id};
-use crate::{arngll, port, rose};
+use crate::{arngll, flexnet, port, rose};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetromRoute {
@@ -106,6 +106,17 @@ pub fn rose_beside(address: Address, holder: &str, rose: Option<&Rose>) -> Resul
     Ok(())
 }
 
+pub fn flexnet_beside(
+    address: Id,
+    holder: &str,
+    flexnet: Option<&flexnet::wire::Node>,
+) -> Result<(), NamedTwice> {
+    if flexnet.is_some_and(|node| node.addresses.lowest() == address) {
+        return Err(NamedTwice::new(address, "the flexnet block", holder));
+    }
+    Ok(())
+}
+
 fn needed(block: &str, holder: &str, address: impl std::fmt::Display) -> Refused {
     Refused::Missing(format!("{block}, which {holder} needs for {address}"))
 }
@@ -174,6 +185,7 @@ impl Identity {
         netrom: Option<&Netrom>,
         alias: Option<Alias>,
         rose: Option<&Rose>,
+        flexnet: Option<&flexnet::wire::Node>,
         arngll: Option<arngll::Address>,
         ports: &[Port],
         reserve: &Reserve,
@@ -191,10 +203,16 @@ impl Identity {
                     node.coverage.extend(&reserve.rose);
                     node
                 }),
+                flexnet: flexnet.cloned(),
                 arngll,
                 ports: ports.iter().map(|port| port.identity.clone()).collect(),
             },
-            neighbors: neighbors(netrom.map_or(&[], |netrom| &netrom.routes), &routes, ports),
+            neighbors: neighbors(
+                netrom.map_or(&[], |netrom| &netrom.routes),
+                &routes,
+                flexnet.map(|node| &node.neighbors),
+                ports,
+            ),
             routes,
         }
     }
@@ -242,14 +260,21 @@ fn neighbor(address: Id, port: &port::Name, netrom: Option<NeighborSettings>) ->
     }
 }
 
-fn neighbors(netrom: &[NetromRoute], rose: &[rose::wire::Route], ports: &[Port]) -> Vec<Neighbor> {
+fn neighbors(
+    netrom: &[NetromRoute],
+    rose: &[rose::wire::Route],
+    flexnet: Option<&flexnet::wire::Neighbors>,
+    ports: &[Port],
+) -> Vec<Neighbor> {
     let netrom = netrom.iter().map(|r| {
         let settings = NeighborSettings { quality: Some(r.quality), inp3: r.inp3 };
         neighbor(r.neighbor, &r.port, Some(settings))
     });
     let mut named: Vec<Neighbor> = netrom.collect();
-    for route in rose {
-        let through = neighbor(route.neighbor, &route.port, None);
+    let through_rose = rose.iter().map(|route| neighbor(route.neighbor, &route.port, None));
+    let on_flexnet = flexnet.into_iter().flatten();
+    let on_flexnet = on_flexnet.map(|(address, at)| neighbor(*address, &at.port, None));
+    for through in through_rose.chain(on_flexnet) {
         if !named.iter().any(|n| same(n, &through)) {
             named.push(through);
         }

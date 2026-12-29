@@ -21,6 +21,7 @@ pub(crate) fn station_config(cfg: &crate::Config) -> String {
     let mut nodes = vec![station_stanza(cfg)];
     nodes.extend(cfg.netrom.as_ref().map(netrom));
     nodes.extend(cfg.rose.as_ref().map(rose));
+    nodes.extend(cfg.flexnet.as_ref().map(flexnet));
     nodes.extend(cfg.arngll.map(|a| block("arngll", vec![value("address", a.to_string())])));
     if !cfg.reserve.is_empty() {
         nodes.push(reserve(&cfg.reserve));
@@ -102,6 +103,22 @@ fn rose(rose: &identity::Rose) -> KdlNode {
     c.extend(rose.routes.iter().map(rose_route));
     c.extend(rose.node.far_ends.iter().map(prefix_block));
     block("rose", c)
+}
+
+fn flexnet(flexnet: &urf::flexnet::wire::Node) -> KdlNode {
+    let ssids = flexnet.addresses.ssids;
+    let ssids = [ssids.lowest(), ssids.highest()];
+    let ssids = ssids.map(|ssid| entry(KdlValue::Integer(u8::from(ssid).into())));
+    let mut c = vec![node("ssid-range", ssids)];
+    c.extend(flexnet.neighbors.iter().map(|(address, neighbor)| {
+        let mut line =
+            node("neighbor", [entry(address.to_string()), prop("port", neighbor.port.as_str())]);
+        if neighbor.passive {
+            line.push(prop("passive", true));
+        }
+        line
+    }));
+    block("flexnet", c)
 }
 
 fn rose_route(route: &rose::wire::Route) -> KdlNode {

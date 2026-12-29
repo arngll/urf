@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: ISC
+syntax = "proto3";
+package packet.v1.flexnet;
+
+import "packet/v1/ax25.proto";
+
+message Addresses {
+  packet.v1.ax25.Address lowest = 1;
+  uint32 highest_ssid = 2;
+}
+
+message Neighbor {
+  packet.v1.ax25.Address address = 1;
+  string port = 2;
+  bool passive = 3;
+}
+
+message Node {
+  Addresses addresses = 1;
+  repeated Neighbor neighbors = 2;
+}

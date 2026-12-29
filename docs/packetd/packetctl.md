@@ -9,7 +9,7 @@ given to it once it runs.  packetctl reads them from a KDL file of its
 own, which is `/etc/urf/packetctl.kdl` unless `--config` names another.
 
 `urf::packet::identity` reads the file and applies it (`File`,
-`Identity`).  The `netrom`, `rose`, `arngll`, `reserve` and `port`
+`Identity`).  The `netrom`, `rose`, `flexnet`, `arngll`, `reserve` and `port`
 statements are the same as those in the station configuration
 (`docs/stationd/config.md`), and the same parser,
 `urf::packet::identity::parse`, reads both.  In both files, the node's
@@ -36,7 +36,7 @@ packetd restarts.
 | `packetctl apply` | Makes packetd's configured neighbors and ROSE routes match the file, by removing those the file does not list and adding those it does, then sends `Configure` with the whole identity from the file.  The identity goes last so that a node that starts knows its neighbors before it answers them, and it is sent even if packetd refuses a neighbor or a route.  Routes for the same prefix end in the order the file gives them: one that packetd has out of that order is removed and added again.  What packetd has learned is left alone.  Prints the generation in force. |
 | `packetctl up` | Tells packetd to serve its clients (`ServeClients`) and then to start its ports (`StartPorts`).  Prints a line for each, which says whether it was already done; doing it again has no effect.  If packetd's configuration has no `sessions` stanza, as a digipeater's need not, `up` says that no clients are served and starts the ports.  If packetd cannot create the client socket, `up` says so and fails, and does not start the ports. |
 | `packetctl --check` | Reads the file and prints what `apply` would send, without connecting to packetd. |
-| `packetctl identity` | Prints the identity in force (`Configuration`).  The ROSE node's prefix blocks follow the node, one to a line, in the syntax of the file. |
+| `packetctl identity` | Prints the identity in force (`Configuration`).  The ROSE node's prefix blocks follow the node, one to a line, in the syntax of the file, and the FlexNet node's neighbors follow it. |
 | `packetctl neighbors` | Prints the neighbor table, configured and learned (`NeighborStat`). |
 | `packetctl routes` | Prints the NET/ROM destinations, the ROSE routes, and the names answered at this station (`RouteStat`). |
 | `packetctl neighbor add NEIGHBOR PORT [--via DIGIPEATER]... [--mode MODULATION FRAMING] [--netrom [--quality QUALITY] [--inp3 [--negative-limit TIME\|none]]] [--max-calls CALLS] [--option NAME]...` | Adds a neighbor, or replaces its settings if it is already configured.  `--negative-limit` is `negative-limit` of the file, below.  `--max-calls` sets the highest channel, 1 to 4095, for ROSE calls to and from the neighbor.  It is the range agreed for the link and binds both ends, so for a Linux neighbor it must be at least that system's `rose_maximum_vcs`, 50 unless changed.  Each `--option` names a workaround for an erratum in the neighbor's implementation: `long-info-fields`, `segment-unnegotiated`, `long-data-packets`, `message-per-packet`, `nointerrupts`, `resend-after-reset`, `confirms-collisions` or `nodiagnostics` (linux-ax25-errata.md, "Options"). |
@@ -82,6 +82,13 @@ rose {
     }
 }
 
+flexnet {
+    callsign "KZ2X"
+    ssid-range 3 9
+    neighbor "DB0FHN" port="vhf1"
+    neighbor "N7LEM" port="ka5d" passive=#true
+}
+
 arngll {
     address "KZ2X"
 }
@@ -105,10 +112,12 @@ port "vhf1" {
 | `rose { ax25; address ... }` | The ROSE node: the AX.25 address of its links, and every X.121 address it answers for, with one `address` for each.  Without this block packetd runs no ROSE. |
 | `rose { route PREFIX via= port= mask= }` | A static ROSE route: calls for addresses that begin with the prefix, 1 to 10 digits, go to the neighbor `via` on the port.  `mask` is the number of digits that must match, and defaults to the length of the prefix.  Routes for the same prefix are tried in the order the file gives them. |
 | `rose { prefix PREFIX mask= { options { NAME ... } } }` | A prefix block: the options for calls whose far end has an address that begins with the prefix, one name to a line.  Each is a workaround for an erratum in the ROSE implementation there: `long-data-packets`, `message-per-packet`, `nointerrupts`, `resend-after-reset` or `confirms-collisions` (linux-ax25-errata.md, "Options").  The prefix and `mask` are written as they are for a route, and a prefix may be given only once.  packetctl refuses an option that only a neighbor can have, a name packetd does not know, a prefix block without options, and an `options` block under a `route`. |
+| `flexnet { callsign; ssid-range LOWEST HIGHEST }` | The FlexNet node: a callsign and the range of its SSIDs that the node answers for, 0 to 15, the lowest first.  `ssid-range` has no default.  The links to the neighbors come from the callsign with the lowest SSID, and packetd lets no program bind that address.  Without this block packetd runs no FlexNet. |
+| `flexnet { neighbor NEIGHBOR port= passive= }` | A FlexNet node on the port, which `apply` also configures as a neighbor.  packetd places the link to it, or with `passive=#true` only answers it.  A neighbor may be given only once. |
 | `arngll { address }` | The station's ARNGLL address. |
 | `reserve { address netrom ADDRESS }` | A further NET/ROM address of the station's, with one line for each.  Every address where a program receives NET/ROM calls has to be listed here unless it is the node's `id`, because packetd refuses a program that binds any other.  packetd takes no NET/ROM route to it from a neighbor, whatever a broadcast says, and refuses a call to it while no program has it bound.  Adding an address does not restart NET/ROM.  Taking one away does, which ends every NET/ROM circuit, and packetd closes the endpoints bound there. |
 | `reserve { address rose ADDRESS }` | A further X.121 address of the station's, held for a program other than the node.  packetd adds it to those of the `rose` block, and a program can bind a ROSE endpoint only at one of them all. |
-| `port NAME { address; digipeat ... }` | The port's own address, and the aliases it repeats frames for.  A port without `address` uses the NET/ROM node's address or, if there is no NET/ROM node, the ROSE node's. |
+| `port NAME { address; digipeat ... }` | The port's own address, and the aliases it repeats frames for.  A port without `address` uses the NET/ROM node's address or, if there is no NET/ROM node, the ROSE node's, or, if there is neither, the FlexNet node's lowest. |
 | `port NAME { options { long-info-fields } }` | Every station on the port may send information fields of up to 260 octets, whether or not it is a neighbor (linux-ax25-errata.md, R1).  It is the only option that a port can have; any other name is refused. |
 | `port NAME { neighbor ADDRESS via= mode= max-calls= }` | How a neighbor on the port is reached: the digipeaters on the way, as in `via="RELAY,W1XX"`, and the modulation and framing of its links, as in `mode="G3RUH9600 IL2PC"`.  A neighbor that a route names, but that has no such line, is reached directly and in the port's default mode.  `max-calls=254` sets the highest channel, 1 to 4095, for ROSE calls to and from the neighbor: packetd places none above it, and answers one the neighbor places there with a DIAGNOSTIC packet.  Without it any channel up to 4095 is used.  The limit is the range of channels agreed for the link, as X.25 has it, and it binds both ends.  A RATS ROSE switch accepts channels only up to 254.  For a Linux neighbor it must be at least that system's `rose_maximum_vcs`, which is 50 unless it has been changed. |
 | `port NAME { neighbor ADDRESS { options { NAME ... } } }` | The neighbor's options, one name to a line.  Each is a workaround for an erratum in the neighbor's implementation: `long-info-fields`, `segment-unnegotiated`, `long-data-packets`, `message-per-packet`, `nointerrupts`, `resend-after-reset`, `confirms-collisions` or `nodiagnostics` (linux-ax25-errata.md, "Options").  A name packetd does not know is refused. |

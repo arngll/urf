@@ -415,6 +415,7 @@ pub(crate) static STATION: Section = Section {
         key("services", Type::Block(&SERVICES)),
         key("netrom", Type::Block(&identity::NETROM)),
         key("rose", Type::Block(&identity::ROSE)),
+        key("flexnet", Type::Block(&identity::FLEXNET)),
         key("arngll", Type::Block(&identity::ARNGLL)),
         key("reserve", Type::Block(&identity::RESERVE)),
         key("lsockemud", Type::Block(&LSOCKEMUD)),

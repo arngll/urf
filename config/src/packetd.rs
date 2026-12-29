@@ -32,6 +32,7 @@ pub fn identity(config: &Config, listeners: &Listeners) -> Option<Identity> {
         config.netrom.as_ref(),
         config.node_alias().copied(),
         config.rose.as_ref(),
+        config.flexnet.as_ref(),
         config.arngll,
         &config.ports,
         &config.held(),

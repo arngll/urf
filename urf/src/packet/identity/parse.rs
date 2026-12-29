@@ -24,9 +24,9 @@ use crate::netrom::wire::{Inp3Settings, NegativeLimit};
 use crate::packet::link::Mode;
 use crate::packet::wire::Bounded;
 use crate::rose::{Address, MaxCalls};
-use crate::station;
 use crate::station::wire::{NeighborOptions, OptionRefused, PortIdentity};
-use crate::{arngll, port, rose};
+use crate::station::{self, Callsign, Ssid, SsidRange};
+use crate::{arngll, flexnet, port, rose};
 
 const NETROM_ROUTE: Key = with(
     "route",
@@ -77,6 +77,19 @@ pub static NETROM: Section = Section { keys: &[key("id", Type::Value), NETROM_RO
 static NETROM_NODE: Section =
     Section { keys: &[key("id", Type::Value), key("alias", Type::Value), NETROM_ROUTE] };
 
+const SSID_RANGE: Key = with("ssid-range", Type::Value, values(2));
+
+const FLEXNET_NEIGHBOR: Key = with(
+    "neighbor",
+    Type::Values,
+    Args { positional: Positional::Exactly(1), properties: &["port", "passive"] },
+);
+
+pub static FLEXNET: Section = Section { keys: &[SSID_RANGE, FLEXNET_NEIGHBOR] };
+
+static FLEXNET_NODE: Section =
+    Section { keys: &[key("callsign", Type::Value), SSID_RANGE, FLEXNET_NEIGHBOR] };
+
 pub static ARNGLL: Section = Section { keys: &[key("address", Type::Value)] };
 
 static RESERVED: [Kind; 3] =
@@ -91,6 +104,7 @@ static FILE: Section = Section {
         key("packetd", Type::Block(&PACKETD)),
         key("netrom", Type::Block(&NETROM_NODE)),
         key("rose", Type::Block(&ROSE)),
+        key("flexnet", Type::Block(&FLEXNET_NODE)),
         key("arngll", Type::Block(&ARNGLL)),
         key("reserve", Type::Block(&RESERVE)),
         with("port", Type::Blocks(&PORT), values(1)),
@@ -105,11 +119,20 @@ pub(super) fn file(text: &str) -> Result<File, FileError> {
     let netrom = node.map(netrom).transpose()?;
     let alias = node.map(netrom_alias).transpose()?.flatten();
     let rose = kdl_children(&doc, "rose").map(rose).transpose()?;
+    let flexnet = kdl_children(&doc, "flexnet").map(flexnet_node).transpose()?;
     let arngll = kdl_children(&doc, "arngll").map(arngll).transpose()?;
     let ports = nodes_named(&doc, "port").map(port).collect::<Result<Vec<_>, _>>()?;
     let reserve = kdl_children(&doc, "reserve").map(reserve).transpose()?.unwrap_or_default();
     reserve.beside(netrom.as_ref(), rose.as_ref())?;
-    let identity = Identity::new(netrom.as_ref(), alias, rose.as_ref(), arngll, &ports, &reserve);
+    let identity = Identity::new(
+        netrom.as_ref(),
+        alias,
+        rose.as_ref(),
+        flexnet.as_ref(),
+        arngll,
+        &ports,
+        &reserve,
+    );
     let packetd = kdl_children(&doc, "packetd").map(packetd).transpose()?;
     Ok(File { packetd, identity })
 }
@@ -321,6 +344,45 @@ fn rose_prefix(key: &str, node: &KdlNode) -> Result<(Address, Bounded<0, 10>), R
         )
     })?;
     Ok((prefix, digits))
+}
+
+fn flexnet_node(doc: &KdlDocument) -> Result<flexnet::wire::Node, Refused> {
+    const CALLSIGN: &str = "flexnet callsign";
+    let text = kdl_str(doc, "callsign")?.ok_or_else(|| Refused::Missing(CALLSIGN.into()))?;
+    let callsign = text.parse::<Callsign>().map_err(|e| invalid(CALLSIGN, &text, e.to_string()))?;
+    flexnet(doc, callsign)
+}
+
+pub fn flexnet(doc: &KdlDocument, callsign: Callsign) -> Result<flexnet::wire::Node, Refused> {
+    const NEIGHBOR: &str = "flexnet neighbor";
+    let addresses = flexnet::Addresses { callsign, ssids: ssid_range(doc)? };
+    let mut neighbors = flexnet::wire::Neighbors::new();
+    for node in nodes_named(doc, "neighbor") {
+        let address = station_id_of(NEIGHBOR, positional(node, NEIGHBOR)?)?;
+        let port = port_named(NEIGHBOR, named_string(node, NEIGHBOR, "port")?)?;
+        let passive = flag(node, NEIGHBOR, "passive")?;
+        let neighbor = flexnet::wire::Neighbor { port, passive };
+        if neighbors.insert(address, neighbor).is_some() {
+            return Err(invalid(NEIGHBOR, address, "listed twice"));
+        }
+    }
+    Ok(flexnet::wire::Node { addresses, neighbors })
+}
+
+fn ssid_range(doc: &KdlDocument) -> Result<SsidRange, Refused> {
+    const KEY: &str = "flexnet ssid-range";
+    let node = kdl_node(doc, "ssid-range").ok_or_else(|| Refused::Missing(KEY.into()))?;
+    let ssid = |at: usize| {
+        let given = node.get(at).ok_or_else(|| Refused::Missing(KEY.into()))?;
+        let ssid = given.as_integer().and_then(|n| u8::try_from(n).ok());
+        ssid.and_then(|n| Ssid::try_from(n).ok())
+            .ok_or_else(|| invalid(KEY, given, "an SSID is 0 to 15"))
+    };
+    let (lowest, highest) = (ssid(0)?, ssid(1)?);
+    SsidRange::new(lowest, highest).ok_or_else(|| {
+        let given = format!("{} {}", u8::from(lowest), u8::from(highest));
+        invalid(KEY, given, "the lowest SSID comes first")
+    })
 }
 
 fn port_neighbor(key: &str, node: &KdlNode) -> Result<PortNeighbor, Refused> {

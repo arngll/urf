@@ -6,7 +6,7 @@
 //! file declares the modules in groups:
 //!
 //! - [`station`], [`port`], [`interface`], [`ax25`], [`netrom`], [`rose`],
-//!   [`arngll`], [`ip`], [`arp`], [`time`], [`duration`],
+//!   [`flexnet`], [`arngll`], [`ip`], [`arp`], [`time`], [`duration`],
 //!   [`geo`]: the domain's types.
 //! - [`kdl`], [`kiss`], [`listen`], [`dial`], [`transport`], [`packet`],
 //!   [`retry`], [`telemetry`], [`shutdown`]: KDL helpers, KISS framing,
@@ -30,6 +30,7 @@ pub mod arp;
 pub mod ax25;
 #[cfg(feature = "packet-api")]
 pub mod duration;
+pub mod flexnet;
 pub mod geo;
 pub mod interface;
 pub mod ip;

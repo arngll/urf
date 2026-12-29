@@ -2,17 +2,17 @@
 
 use packet_api::v1::ErrorReason;
 use tonic::Status;
-use urf::packet::calls::{Endpoint, Netrom, Rose};
+use urf::packet::calls::{Ax25, Endpoint, Netrom, Rose};
 use urf::packet::status;
 use urf::packet::wire::{Local, Malformed};
 use urf::rose::Address;
-use urf::station::Pattern;
-use urf::{netrom, rose};
+use urf::station::{Id, Pattern};
+use urf::{ax25, netrom, rose};
 
 use super::{Binds, Live, Service};
 use crate::api::Number;
 use crate::api::descriptor::Descriptor;
-use crate::identity::{NetromNode, RoseNode};
+use crate::identity::{FlexnetNode, NetromNode, RoseNode};
 
 pub(super) fn not_configured(protocol: &str) -> Status {
     let why = format!("the station's identity names no {protocol} node");
@@ -24,6 +24,14 @@ fn not_available(why: String) -> Status {
 }
 
 impl Service {
+    pub(super) fn admits_ax25(&self, name: &ax25::wire::Name) -> Result<(), Status> {
+        let (_, identity) = self.0.stack.configuration();
+        match identity.flexnet.as_ref().map(FlexnetNode::address) {
+            Some(flexnet) if whole_address(name) == Some(flexnet) => Err(is_flexnets(flexnet)),
+            _ => Ok(()),
+        }
+    }
+
     pub(super) fn admits_netrom(&self, name: &netrom::wire::Name) -> Result<(), Status> {
         let (_, identity) = self.0.stack.configuration();
         let node = identity.netrom.ok_or_else(|| not_configured("NET/ROM"))?;
@@ -51,24 +59,46 @@ impl Service {
         let (_, identity) = self.0.stack.configuration();
         let netrom = identity.netrom.as_ref().map(NetromNode::all_addresses);
         let rose = identity.rose.as_ref().map(RoseNode::all_addresses);
+        if let Some(flexnet) = identity.flexnet.as_ref().map(FlexnetNode::address) {
+            for number in ax25_at(live, flexnet) {
+                self.close_elsewhere::<Ax25>(live, number, is_flexnets(flexnet));
+            }
+        }
         for (number, address) in netrom_elsewhere(live, netrom.as_ref()) {
             let why = format!("the station no longer has the NET/ROM address {address}");
-            self.close_elsewhere::<Netrom>(live, number, why);
+            self.close_elsewhere::<Netrom>(live, number, not_available(why));
         }
         for (number, address) in rose_elsewhere(live, rose.as_ref()) {
             let why = format!("the station no longer has the ROSE address {address}");
-            self.close_elsewhere::<Rose>(live, number, why);
+            self.close_elsewhere::<Rose>(live, number, not_available(why));
         }
     }
 
-    fn close_elsewhere<P: Binds>(&self, live: &mut Live, number: Number, why: String)
+    fn close_elsewhere<P: Binds>(&self, live: &mut Live, number: Number, why: Status)
     where
         Endpoint<P>: Descriptor,
     {
         if let Ok(Some(listen)) = self.take_down::<P>(live, number, Local::Stopping) {
-            let _ = listen.send(not_available(why));
+            let _ = listen.send(why);
         }
     }
+}
+
+fn is_flexnets(address: Id) -> Status {
+    let why = format!("{address} is the address of the station's FlexNet node");
+    status::refused(ErrorReason::InUse, why)
+}
+
+fn whole_address(name: &ax25::wire::Name) -> Option<Id> {
+    match &name.role {
+        ax25::wire::Role::Station { station, .. } => station.id(),
+        ax25::wire::Role::Digipeater(id) | ax25::wire::Role::CallsOnly(id) => Some(*id),
+    }
+}
+
+fn ax25_at(live: &Live, address: Id) -> Vec<Number> {
+    let here = live.ax25.all().filter(|(_, open)| whole_address(&open.name) == Some(address));
+    here.map(|(names, _)| names.number).collect()
 }
 
 fn netrom_elsewhere(live: &Live, ours: Option<&netrom::Addresses>) -> Vec<(Number, Pattern)> {

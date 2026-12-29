@@ -19,7 +19,7 @@ use crate::packet::wire::{
 };
 use crate::rose::MaxCalls;
 use crate::station;
-use crate::{arngll, ax25, netrom, port, rose, time};
+use crate::{arngll, ax25, flexnet, netrom, port, rose, time};
 
 pub const CLIENT_KEY: &str = "packet-client-bin";
 
@@ -141,6 +141,7 @@ impl From<PortIdentity> for v1::PortIdentity {
 pub struct Identity {
     pub netrom: Option<netrom::wire::Node>,
     pub rose: Option<rose::wire::Node>,
+    pub flexnet: Option<flexnet::wire::Node>,
     pub arngll: Option<arngll::Address>,
     pub ports: Vec<PortIdentity>,
 }
@@ -152,6 +153,7 @@ impl TryFrom<v1::Identity> for Identity {
         Ok(Self {
             netrom: optional(identity.netrom, "netrom")?,
             rose: optional(identity.rose, "rose")?,
+            flexnet: optional(identity.flexnet, "flexnet")?,
             arngll: optional(identity.arngll, "arngll")?,
             ports: each(identity.ports, "ports")?,
         })
@@ -163,6 +165,7 @@ impl From<Identity> for v1::Identity {
         Self {
             netrom: identity.netrom.map(Into::into),
             rose: identity.rose.map(Into::into),
+            flexnet: identity.flexnet.map(Into::into),
             arngll: identity.arngll.map(Into::into),
             ports: wires(identity.ports),
         }

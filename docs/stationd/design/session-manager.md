@@ -171,8 +171,9 @@ configuration names, and keeps them and its services running
    `Control.Configure` and `Route*`.  The identity comes from the
    station configuration: the NET/ROM node is `netrom.id` with the alias
    that the `node` service's `address netrom` line gives, and the
-   `rose`, `arngll` and `port` blocks give the rest, in the grammar
-   `packetctl.kdl` shares.  The `route` lines of
+   `rose`, `flexnet`, `arngll` and `port` blocks give the rest, in the grammar
+   `packetctl.kdl` shares.  The FlexNet node's callsign is that of
+   `station.id`, which `packetctl.kdl` gives as `callsign`.  The `route` lines of
    the `netrom` and `rose` blocks are the static routes, and packetd's
    locked routes are made to match them exactly.  stationd then sends
    `ServeClients`, connects to the client socket, opens its listeners,
@@ -180,7 +181,7 @@ configuration names, and keeps them and its services running
    When its registration ends because packetd restarted, it goes
    through the same steps again (`urf::packetd::Protocol::bring_up`).
    If a configuration names none of `netrom`,
-   `rose`, `arngll` or `port`, packetd's identity is left to
+   `rose`, `flexnet`, `arngll` or `port`, packetd's identity is left to
    `packetctl`.
 2. **Listens on both protocol stacks.**  On packetd, it binds a
    packet.v1 endpoint (`urf::packet`) to every address a service names:

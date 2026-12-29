@@ -11,7 +11,7 @@ use urf::station::wire::{
     Configuration, Identity as Station, Loopback, Neighbor, NeighborStatus, PortIdentity, Routes,
     Step,
 };
-use urf::{ax25, netrom, rose};
+use urf::{ax25, flexnet, netrom, rose};
 
 fn listed<'a>(ids: impl IntoIterator<Item = &'a Id>) -> String {
     ids.into_iter().map(|id| format!(" {id}")).collect()
@@ -48,6 +48,15 @@ fn rose(node: &rose::wire::Node) -> impl Iterator<Item = String> {
     std::iter::once(rose_node(node)).chain(node.far_ends.iter().map(prefix_block))
 }
 
+fn flexnet_node(node: &flexnet::wire::Node) -> Vec<String> {
+    let mut out = vec![format!("flexnet node {}", node.addresses)];
+    out.extend(node.neighbors.iter().map(|(address, neighbor)| {
+        let passive = if neighbor.passive { " passive" } else { "" };
+        format!("flexnet neighbor {address} port {}{passive}", neighbor.port)
+    }));
+    out
+}
+
 fn netrom_node(node: &netrom::wire::Node) -> String {
     let mut out = format!("netrom node {}", node.id);
     if let Some(alias) = node.alias {
@@ -63,7 +72,9 @@ fn station(station: &Station) -> Vec<String> {
     let netrom = station.netrom.as_ref().map(netrom_node);
     let rose = station.rose.iter().flat_map(rose);
     let arngll = station.arngll.map(|address| format!("arngll {address}"));
-    netrom.into_iter().chain(rose).chain(arngll).chain(station.ports.iter().map(port)).collect()
+    let flexnet = station.flexnet.iter().flat_map(flexnet_node);
+    let ports = station.ports.iter().map(port);
+    netrom.into_iter().chain(rose).chain(flexnet).chain(arngll).chain(ports).collect()
 }
 
 fn neighbor(neighbor: &Neighbor) -> String {

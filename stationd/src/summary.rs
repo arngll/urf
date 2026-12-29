@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use urf::circuit::IdleLimit;
+use urf::flexnet;
 use urf::packet::identity::{NetromRoute, Port, PortNeighbor, Reserve};
 use urf::port::{self, Ports};
 use urf::rose;
@@ -61,6 +62,7 @@ fn station_lines(sc: &urf_config::Config) -> Vec<String> {
         out.extend(rose.routes.iter().map(rose_route));
         out.extend(rose.node.far_ends.iter().map(rose_prefix));
     }
+    out.extend(sc.flexnet.iter().flat_map(flexnet_lines));
     out.extend(sc.arngll.map(|address| format!("arngll: {address}")));
     out.extend(reserve_line(&sc.reserve));
     out.extend(sc.ports.iter().flat_map(port_lines));
@@ -121,6 +123,15 @@ fn netrom_route(route: &NetromRoute) -> String {
         }
     }
     line
+}
+
+fn flexnet_lines(node: &flexnet::wire::Node) -> Vec<String> {
+    let mut out = vec![format!("flexnet: {}", node.addresses)];
+    out.extend(node.neighbors.iter().map(|(address, neighbor)| {
+        let passive = if neighbor.passive { ", passive" } else { "" };
+        format!("flexnet neighbor {address}: on port {}{passive}", neighbor.port)
+    }));
+    out
 }
 
 fn rose_line(node: &rose::wire::Node, held: &BTreeSet<urf::rose::Address>) -> String {

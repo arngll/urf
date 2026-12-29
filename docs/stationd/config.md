@@ -268,7 +268,7 @@ nothing answers it over NET/ROM.
 | `netrom.id` | station ID | required in the block | The station ID NET/ROM circuits are addressed to, when it is not `station.id`. |
 | `netrom.route` | neighbor, `port=`, `quality=`, `inp3=`, `negative-limit=`, repeats | none | A static NET/ROM route: `route "VK2DOT" port="vhf" quality=200 inp3=#true`, the neighbor locked at that quality (1 to 255), measured by INP3 when `inp3` is `#true`.  `negative-limit="30s"`, only with `inp3=#true`, is how long the link may take to accept word that a node is lost or further away before packetd makes the link again: a time more than zero, 10 s if not given, or `"none"` for no limit. |
 
-If the configuration names any of `netrom`, `rose`, `arngll` or `port`,
+If the configuration names any of `netrom`, `rose`, `flexnet`, `arngll` or `port`,
 stationd gives packetd the station's identity and static routes, at boot
 and again after packetd restarts.  It uses `Configure` and the
 `Neighbor*` and `Route*` operations of `Control` (packet-api.md, "The
@@ -282,7 +282,7 @@ but not `netrom`, the station has no NET/ROM node and stationd answers
 no NET/ROM calls.
 
 The protocols this file names are those of packetd's file or fewer.
-packetd always does AX.25; it does NET/ROM if its own file has a
+packetd always does AX.25 and FlexNet; it does NET/ROM if its own file has a
 `netrom` block and ROSE if it has a `rose` block.  A station may leave
 out a protocol that packetd does, and a station with none of these
 blocks is an AX.25 station.  A station may not name one that packetd
@@ -317,6 +317,31 @@ The ROSE node, in the same grammar as `packetctl.kdl`.
 | `rose.route.options` | refused | none | A route has no options.  The options of a call depend on the far end's address, and are set in `rose.prefix`. |
 | `rose.prefix` | prefix, `mask=`, `options`, repeats | none | A prefix block sets the options for calls whose far end has an X.121 address beginning with the prefix: `prefix "2080" { options { message-per-packet } }`.  The prefix is 1 to 10 digits.  The mask, 0 to 10, is the number of digits that must match, by default all that are written.  Each prefix may appear only once.  A call gets the options of the longest prefix that matches its far end's address, whatever route it takes, and also those of its neighbor (packet-api.md, "Identity"). |
 | `rose.prefix.options` | option names, one to a line | required in the block | The options for those calls, each a workaround for an erratum of the ROSE implementation at the far end.  The names are `long-data-packets`, `message-per-packet`, `nointerrupts`, `resend-after-reset` and `confirms-collisions`, which a neighbor may also have; a neighbor's other options are refused here (linux-ax25-errata.md, "Options"). |
+
+## `flexnet` (stationd)
+
+The station's FlexNet node: `station.id`'s callsign with a range of its SSIDs,
+and the neighbors it exchanges routes with.  Without this block packetd runs
+no FlexNet.
+
+```kdl
+flexnet {
+    ssid-range 3 9
+    neighbor "DB0FHN" port="vhf"
+    neighbor "N7LEM-2" port="udp0" passive=#true
+}
+```
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `flexnet.ssid-range` | two SSIDs | required in the block | The lowest and the highest SSID the node answers for, 0 to 15, the lowest first.  The network sends the station every call for an address in the range, so it should cover the addresses the station answers on. |
+| `flexnet.neighbor` | station ID, `port=`, `passive=`, repeats | none | A FlexNet node on the port.  packetd places the link to it and places it again after it fails, or with `passive=#true` only answers it.  Each neighbor may appear only once. |
+
+The links to the neighbors come from the lowest address of the range,
+`N7LEM-3` for a station `N7LEM` with the range above.  Nothing else may have
+that address: stationd refuses a file in which a service, or an `ax25`
+interface of `lsockemud`, is configured at it, or in which it is
+`station.id` itself, where the node answers.
 
 ## `arngll` (stationd)
 
