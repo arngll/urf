@@ -14,9 +14,8 @@ use crate::destinations::Destinations;
 pub fn listeners<T: Clone>(config: &Config, destinations: &Destinations<T>) -> Listeners {
     let node = config.station.id;
     let netrom_id = config.netrom.as_ref().map_or(node, |netrom| netrom.id);
-    let mut ax25: BTreeMap<station::Id, Ports> =
+    let ax25: BTreeMap<station::Id, Ports> =
         destinations.ids().map(|(id, ports)| (*id, ports.clone())).collect();
-    ax25.entry(node).or_default();
     let mut netrom: BTreeMap<station::Id, Vec<_>> = BTreeMap::new();
     netrom.entry(netrom_id).or_default();
     for (reaching, alias, quality) in destinations.advertised() {

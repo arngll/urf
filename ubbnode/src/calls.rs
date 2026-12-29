@@ -79,8 +79,6 @@ pub(crate) fn own_addresses(
 ) -> Result<BTreeSet<station::Id>, urf_config::destinations::Error> {
     let destinations = Destinations::from_config(config)?;
     let mut own: BTreeSet<_> = destinations.ids().map(|(id, _)| *id).collect();
-    own.insert(config.station.id);
-    own.extend(config.node_ax25_address().copied());
     own.extend(config.netrom.as_ref().map(|netrom| netrom.id));
     Ok(own)
 }

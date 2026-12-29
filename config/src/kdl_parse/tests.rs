@@ -27,7 +27,8 @@ fn the_station_stanza_takes_a_source_for_links_this_node_places() {
             .unwrap();
     let cfg = parse_station_config(&doc).unwrap();
     assert_eq!(cfg.station.id, "N7LEM".parse::<station::Id>().unwrap());
-    assert_eq!(cfg.node_ax25_address(), Some(&"N7LEM-5".parse::<station::Id>().unwrap()));
+    let node = cfg.services.unwrap().node.unwrap();
+    assert_eq!(node.ax25[0].id, "N7LEM-5".parse::<station::Id>().unwrap());
 }
 
 #[test]
@@ -523,7 +524,8 @@ fn the_nodes_alias_is_the_netrom_address_in_its_block() {
     );
     let alias = netrom::Alias::parse("LEMHUB").unwrap();
     assert_eq!(cfg.node_alias(), Some(&alias));
-    assert_eq!(cfg.node_ax25_address(), Some(&"N7LEM-2".parse::<station::Id>().unwrap()));
+    let node = cfg.services.unwrap().node.unwrap();
+    assert_eq!(node.ax25[0].id, "N7LEM-2".parse::<station::Id>().unwrap());
 }
 
 fn refused_node(address: &str) -> String {

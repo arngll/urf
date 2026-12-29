@@ -60,7 +60,7 @@ pub(crate) fn answers_over_the_air<T: Clone>(
     destinations: &Destinations<T>,
 ) -> Vec<Service<T>> {
     let netrom = config.netrom.as_ref().map(|netrom| netrom.id);
-    let called = destinations.ids().map(|(id, _)| *id).chain([config.station.id]).chain(netrom);
+    let called = destinations.ids().map(|(id, _)| *id).chain(netrom);
     let rose = config.rose.iter().map(|_| Service::Node);
     called.map(|id| destinations.service_for(&Address::Station(id))).chain(rose).collect()
 }

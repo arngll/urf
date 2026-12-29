@@ -191,6 +191,10 @@ impl<T: Clone> Destinations<T> {
         if let Some(services) = &config.services {
             table.add_services(services)?;
         }
+        let station = &config.station.id;
+        if !table.answers_at(station) {
+            table.claim_id(station, &port::Ports::Every, &Service::Node)?;
+        }
         Ok(table)
     }
 
@@ -370,11 +374,11 @@ impl<T: Clone> Destinations<T> {
         self.advertised.iter().map(|a| (&a.reaching, &a.alias, a.quality))
     }
 
-    /// The station IDs that services claim.
+    /// The station IDs that the services and the node claim.
     ///
     /// packetd is told to listen on each of them, because a caller reaching
-    /// one is a session this station runs.  The node's own station ID is
-    /// not among them, since no service claims it, and
+    /// one is a session this station runs.  The station's own ID is the
+    /// node's unless a service claims it, and
     /// [`service_for`](Self::service_for) returns the node for anything
     /// unclaimed.
     pub fn ids(&self) -> impl Iterator<Item = (&station::Id, &port::Ports)> {

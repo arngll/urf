@@ -8,6 +8,8 @@ use urf::rose;
 use urf::rose::Prefix;
 use urf::station;
 use urf::station::wire::PortIdentity;
+use urf::transport;
+use urf_config::destinations::{Destinations, Service};
 use urf_config::lsockemud;
 use urf_config::programs::CommandLine;
 use urf_config::services::{
@@ -15,9 +17,12 @@ use urf_config::services::{
 };
 use urf_config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
 
-pub fn summary(sc: &urf_config::Config) -> Vec<String> {
+pub fn summary(sc: &urf_config::Config, destinations: &Destinations) -> Vec<String> {
     let mut out = station_lines(sc);
     if let Some(svc) = &sc.services {
+        if let Some(node) = &svc.node {
+            out.push(node_line(sc.station.id, node, destinations));
+        }
         out.extend(listener_lines(svc));
         if let Some(mail) = &svc.bbs {
             out.extend(bbs_lines(mail));
@@ -207,30 +212,29 @@ fn bound(name: &str, tcp: Option<&[TcpBinding]>) -> Option<String> {
     tcp.map(|tcp| format!("{name}: {}", bindings(tcp)))
 }
 
-fn node_line(node: &NodeService) -> String {
-    let ax25 = node.ax25.iter().map(|address| address.id.to_string());
+fn node_line(station: station::Id, node: &NodeService, destinations: &Destinations) -> String {
+    let own = destinations.service_for(&transport::Address::Station(station)) == Service::Node;
+    let further = node.ax25.iter().map(|address| address.id).filter(|id| *id != station);
+    let ax25 = own.then_some(station).into_iter().chain(further).map(|id| id.to_string());
     let alias = node.alias.iter().map(|alias| format!("{alias} (NET/ROM)"));
     let tcp = node.tcp.iter().map(|binding| binding.addr.to_string());
     let at: Vec<String> = ax25.chain(alias).chain(tcp).collect();
+    if at.is_empty() {
+        return "node: answers at no address of its own".to_owned();
+    }
     format!("node: answers at {}", at.join(", "))
 }
 
 fn listener_lines(svc: &ServicesConfig) -> Vec<String> {
-    let mut out = Vec::new();
-    if let Some(node) = &svc.node {
-        out.push(node_line(node));
-    }
-    out.extend(
-        [
-            bound("telnet", svc.telnet.as_ref().map(|s| &*s.tcp)),
-            bound("ssh", svc.ssh.as_ref().map(|s| &*s.tcp)),
-            bound("http", svc.http.as_ref().map(|s| &*s.tcp)),
-            bound("finger", svc.finger.as_ref().map(|s| &*s.tcp)),
-        ]
-        .into_iter()
-        .flatten(),
-    );
-    out
+    [
+        bound("telnet", svc.telnet.as_ref().map(|s| &*s.tcp)),
+        bound("ssh", svc.ssh.as_ref().map(|s| &*s.tcp)),
+        bound("http", svc.http.as_ref().map(|s| &*s.tcp)),
+        bound("finger", svc.finger.as_ref().map(|s| &*s.tcp)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn bbs_lines(mail: &MailConfig) -> Vec<String> {
@@ -390,7 +394,8 @@ mod tests {
     use urf_config::parse_kdl_station_config;
 
     fn lines(kdl: &str) -> Vec<String> {
-        summary(&parse_kdl_station_config(kdl).unwrap().into_config())
+        let config = parse_kdl_station_config(kdl).unwrap().into_config();
+        summary(&config, &Destinations::from_config(&config).unwrap())
     }
 
     #[test]

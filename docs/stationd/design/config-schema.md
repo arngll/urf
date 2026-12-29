@@ -88,8 +88,9 @@ route, APRS, ISP) and exits 0.  Otherwise it prints the errors and exits
 1.  Nothing is bound, spawned or attached.  The flag and the path may
 come in either order, and the path defaults as it does when booting.
 `summary::summary`, in stationd, renders the lines from the finalized
-`urf_config::Config`, so what `--check` prints is what stationd would read,
-not a second reading of the file.
+`urf_config::Config` and the `Destinations` built from it, so what
+`--check` prints is what stationd would read, not a second reading of
+the file.
 
 **The reference.**  `docs/stationd/config.md` is hand-written.  It gives
 every section and key with its type, default and meaning, the binary

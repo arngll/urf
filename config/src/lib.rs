@@ -1140,13 +1140,6 @@ impl Config {
     pub fn node_alias(&self) -> Option<&urf::netrom::Alias> {
         self.services.as_ref()?.node.as_ref()?.alias.as_ref()
     }
-
-    /// The callsign the node answers on over AX.25, which is also the
-    /// source of a call it places for a caller.
-    pub fn node_ax25_address(&self) -> Option<&station::Id> {
-        let first = self.services.as_ref()?.node.as_ref()?.ax25.first()?;
-        Some(&first.id)
-    }
 }
 
 #[cfg(test)]
@@ -1283,26 +1276,6 @@ mod config_tests {
             Some(3)
         );
         assert_eq!(keep("station { id \"N7LEM\"; sockets \"/run/urf\" }\n"), None);
-    }
-
-    #[test]
-    fn the_node_answers_over_ax25_on_the_first_address_its_service_names() {
-        use services::{Ax25Address, NodeService, ServicesConfig};
-        use urf::port::Ports;
-        let id = |text: &str| text.parse::<station::Id>().unwrap();
-        let mut sc = Config::new(StationConfig::new(id("N7LEM")));
-        assert_eq!(sc.node_ax25_address(), None);
-        sc.services = Some(ServicesConfig {
-            node: Some(NodeService {
-                ax25: vec![
-                    Ax25Address { id: id("N7LEM-3"), ports: Ports::Every },
-                    Ax25Address { id: id("N7LEM-4"), ports: Ports::Every },
-                ],
-                ..NodeService::default()
-            }),
-            ..ServicesConfig::default()
-        });
-        assert_eq!(sc.node_ax25_address(), Some(&id("N7LEM-3")));
     }
 }
 

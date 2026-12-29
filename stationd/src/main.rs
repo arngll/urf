@@ -59,7 +59,7 @@ fn check(invocation: &Invocation) -> anyhow::Result<()> {
     let helpers = config.helpers(&daemons);
     let config_path = std::path::absolute(&invocation.config_path)?;
     let programs = programs::listed(&config, &destinations, &daemons, &helpers, &config_path)?;
-    for line in summary::summary(&config) {
+    for line in summary::summary(&config, &destinations) {
         println!("{line}");
     }
     for program in &programs {

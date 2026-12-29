@@ -223,6 +223,10 @@ station configures: every `address` entry claims a callsign or an alias for its
 service.  `Destinations::service_for` returns the service the caller
 reached: the BBS, chat or a spawn service.  If no service claimed the
 callsign, it returns the node, so a caller always reaches something.
+The table also has the node at `station.id` unless a service claims that
+callsign.  packetd is told to listen at the callsigns in the table,
+`CONNECT` at the node prompt calls each of them over the loopback, and
+`stationd --check` names the node's among the addresses it answers at.
 `stationd_session::session::Runs` then says which program serves the
 session.
 
