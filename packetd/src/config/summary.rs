@@ -54,7 +54,8 @@ fn port(port: &PortConfig) -> String {
         Medium::Radio(mode) => mode.to_string(),
         Medium::Wire { rate } => format!("wire at {rate} bit/s"),
     };
-    let (size, paclen) = (port.ax25.link.max_info_len, port.ax25.paclen);
+    let size = port.ax25.link.max_info_len;
+    let paclen = port.ax25.paclen;
     let shorter = if paclen < size { format!(", paclen {paclen}") } else { String::new() };
     format!(
         "port {} {}: modem {} channel {}, {medium}, max-frame-size {size}{shorter}",
@@ -65,7 +66,8 @@ fn port(port: &PortConfig) -> String {
 fn own_interval(port: &PortConfig, netrom: &NetromConfig) -> Option<String> {
     let own = port.netrom.as_ref()?.broadcast_interval?;
     (own != netrom.broadcast_interval).then(|| {
-        let [own, node] = [own, netrom.broadcast_interval].map(urf::duration::friendly);
+        let own = urf::duration::friendly(own);
+        let node = urf::duration::friendly(netrom.broadcast_interval);
         format!(
             "netrom on port {} {}: NODES goes out every {own}, and not at the node's interval of \
              {node}",

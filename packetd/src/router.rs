@@ -351,10 +351,10 @@ fn started(
     now: Instant,
 ) -> Timers<Timer> {
     let mut timers = Timers::default();
-    timers.set(Timer::Age, now + config.broadcast_interval);
+    timers.set(Timer::Nodes(NodesTimer::Age), now + config.broadcast_interval);
     for &port in ports.keys() {
         let interval = interval_on(port, ports, config.broadcast_interval);
-        timers.set(Timer::Broadcast(port), now + interval);
+        timers.set(Timer::Nodes(NodesTimer::Broadcast(port)), now + interval);
     }
     if let Some(inp3) = &config.inp3 {
         timers.set(Timer::Inp3(Inp3Timer::Negative), now + inp3.negative_delay);
@@ -477,9 +477,14 @@ enum Timer {
     T2(CircuitId),
     Busy(CircuitId),
     Idle(CircuitId),
+    Nodes(NodesTimer),
+    Inp3(Inp3Timer),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum NodesTimer {
     Age,
     Broadcast(port::Num),
-    Inp3(Inp3Timer),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1699,23 +1704,29 @@ impl Router {
                 Timer::T2(id) => self.drive(id, Circuit::t2_expired),
                 Timer::Busy(id) => self.drive(id, |c| c.busy_expired(now)),
                 Timer::Idle(id) => self.drive(id, Circuit::idle_expired),
-                Timer::Age => {
-                    self.table.age();
-                    self.table.forget_unused_neighbors(|via| self.links.own(via).is_some());
-                    self.timers.set(Timer::Age, now + self.broadcast_interval);
-                }
-                Timer::Broadcast(port) => {
-                    if !self.answered() {
-                        debug!(node = %self.node, %port, "nothing answers at the node; no NODES");
-                    }
-                    self.announced_on.remove(&port);
-                    let interval = interval_on(port, &self.ports, self.broadcast_interval);
-                    self.timers.set(Timer::Broadcast(port), now + interval);
-                }
+                Timer::Nodes(timer) => self.fire_nodes(timer),
                 Timer::Inp3(timer) => self.fire_inp3(timer),
             }
         }
         self.relink_due();
+    }
+
+    fn fire_nodes(&mut self, timer: NodesTimer) {
+        let again = match timer {
+            NodesTimer::Age => {
+                self.table.age();
+                self.table.forget_unused_neighbors(|via| self.links.own(via).is_some());
+                self.broadcast_interval
+            }
+            NodesTimer::Broadcast(port) => {
+                if !self.answered() {
+                    debug!(node = %self.node, %port, "nothing answers at the node; no NODES");
+                }
+                self.announced_on.remove(&port);
+                interval_on(port, &self.ports, self.broadcast_interval)
+            }
+        };
+        self.timers.set(Timer::Nodes(timer), self.now + again);
     }
 
     fn fire_inp3(&mut self, timer: Inp3Timer) {
