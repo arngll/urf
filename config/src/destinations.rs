@@ -670,6 +670,93 @@ mod tests {
         assert_eq!(err.to_string(), "the BBS and chat are both configured at N7LEM-1");
     }
 
+    fn aliases_refused(rest: &str) -> String {
+        let kdl = format!(
+            "station {{ id \"N7LEM\"; sockets \"/run/urf\" }}\n\
+             netrom {{ id \"N7LEM-9\" }}\n\
+             tnc {{ address unix \"/run/packetd/sessions.sock\" }}\n{rest}"
+        );
+        let config = crate::parse_kdl_station_config(&kdl).unwrap().into_config();
+        Destinations::from_config(&config).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn two_services_may_not_advertise_one_alias() {
+        assert_eq!(
+            aliases_refused(
+                r#"
+services {
+    bbs { address ax25 "N7LEM-1"; address netrom "LEMBBS" quality=200 }
+    chat { address ax25 "N7LEM-2"; address netrom "lembbs" quality=100 }
+}
+"#
+            ),
+            "the BBS and chat both advertise the alias LEMBBS"
+        );
+    }
+
+    #[test]
+    fn a_service_may_not_advertise_the_nodes_alias() {
+        assert_eq!(
+            aliases_refused(
+                r#"
+services {
+    node { address netrom "LEMHUB" }
+    bbs { address ax25 "N7LEM-1"; address netrom "LEMHUB" quality=200 }
+}
+"#
+            ),
+            "the BBS and the node both advertise the alias LEMHUB"
+        );
+    }
+
+    #[test]
+    fn a_ttylink_port_may_not_advertise_a_services_alias() {
+        assert_eq!(
+            aliases_refused(
+                r#"
+services {
+    bbs { address ax25 "N7LEM-1"; address netrom "LEMBBS" quality=200 }
+}
+ttylink {
+    address ax25 "N7LEM-6"
+    address netrom "LEMBBS" quality=200
+    operator { address tcp "127.0.0.1" 9030; callsign "N7LEM"; slots 1 }
+}
+"#
+            ),
+            "ttylink and the BBS both advertise the alias LEMBBS"
+        );
+    }
+
+    #[test]
+    fn an_interface_of_lsockemuds_may_not_advertise_the_nodes_alias() {
+        assert_eq!(
+            aliases_refused(
+                r#"
+services { node { address netrom "LEMHUB" }; }
+lsockemud { interface "nr0" { netrom { id "N7LEM-5"; alias "LEMHUB" }; }; }
+"#
+            ),
+            "the node and lsockemud's interface nr0 both advertise the alias LEMHUB"
+        );
+    }
+
+    #[test]
+    fn two_interfaces_of_lsockemuds_may_not_advertise_one_alias() {
+        assert_eq!(
+            aliases_refused(
+                r#"
+lsockemud {
+    interface "nr0" { netrom { id "N7LEM-5"; alias "LEMLNX" }; }
+    interface "nr1" { netrom { id "N7LEM-6"; alias "LEMLNX" }; }
+}
+"#
+            ),
+            "lsockemud's interface nr0 and lsockemud's interface nr1 both advertise the alias LEMLNX"
+        );
+    }
+
     #[test]
     fn an_alias_is_advertised_as_reaching_the_services_own_station_id() {
         let table = Destinations::from_config(&configured()).unwrap();
