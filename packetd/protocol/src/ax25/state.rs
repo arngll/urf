@@ -124,9 +124,6 @@ pub enum ErrorCode {
     /// I-frame exceeded maximum allowed length (N1).
     #[error("O: an I field of {octets} octets, longer than the {limit} the link takes")]
     O { octets: usize, limit: u16 },
-    /// N(S) out of the window.
-    #[error("P: N(S) out of the window")]
-    P,
     /// UI response received, or UI command with P=1.
     ///
     /// Not currently raised — lenient for interop.
@@ -1619,7 +1616,7 @@ impl Connected {
         self.windows.tx.push(answer);
     }
 
-    pub(crate) fn answer_ui(&mut self, ctx: &LinkContext) {
+    pub(crate) fn answer_rr_or_rnr(&mut self, ctx: &LinkContext) {
         self.conditions.ack_pending = false;
         let answer = self.rr_or_rnr(ctx);
         self.windows.tx.push(answer);
@@ -1777,11 +1774,18 @@ impl Connected {
         self.conditions.heard_numbered = true;
         self.data_crossed = true;
         let polled = frame.polled;
+        let outside = self.outside_window(frame.ns);
         let out = self.on_i_content(ctx, frame);
-        if polled {
-            self.answer_poll(ctx);
+        match (polled, outside) {
+            (true, true) => self.answer_rr_or_rnr(ctx),
+            (true, false) => self.answer_poll(ctx),
+            (false, _) => {}
         }
         out
+    }
+
+    fn outside_window(&self, ns: Seq) -> bool {
+        usize::from(ns.distance_from(self.windows.rx.vr())) >= self.windows.rx.reach()
     }
 
     /// What an I-frame's numbers and text do, before any enquiry it
@@ -1825,6 +1829,10 @@ impl Connected {
             return WindowEffects::NONE;
         }
 
+        if self.outside_window(ns) {
+            return WindowEffects::NONE;
+        }
+
         // A frame ahead by a is told from one behind by b only while
         // a + b cannot reach the modulus: a legitimate frame is at
         // most k - 1 ahead of V(R) and a stale copy at most k behind,
@@ -1837,26 +1845,9 @@ impl Connected {
         let modulus = self.modulus().value() as usize;
         let window_size = self.windows.rx.reach();
         let ahead = ns.distance_from(self.windows.rx.vr()) as usize;
-        if ahead >= modulus - window_size && ahead < window_size {
+        if ahead >= modulus - window_size {
             self.reject_dropped(ctx, ns);
             return WindowEffects::NONE;
-        }
-
-        if ahead >= modulus / 2 {
-            // Below V(R) — already received.  Reaffirm where we are.
-            self.windows.tx.push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
-            return WindowEffects::NONE;
-        }
-
-        if ahead >= window_size {
-            // Above window — peer skipped sequence numbers (Error P).
-            // Sequencing error, not flow control.  Trigger reject
-            // recovery (REJ per §4.3.2.4), not RxBusy.
-            self.reject_dropped(ctx, ns);
-            return WindowEffects {
-                indications: vec![Indication::Error { code: ErrorCode::P }],
-                ..WindowEffects::NONE
-            };
         }
 
         // Check N(S) against the receive window, whose room is

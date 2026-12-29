@@ -512,7 +512,7 @@ impl Link {
         }
         match self.connected_mut() {
             Some(up) => {
-                up.answer_ui(ctx);
+                up.answer_rr_or_rnr(ctx);
                 (self, Effects::EMPTY)
             }
             None => (self, answer_dm(ctx, frame)),

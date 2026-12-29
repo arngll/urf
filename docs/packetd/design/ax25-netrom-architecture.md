@@ -5939,20 +5939,24 @@ protocol responses only.  The session pulls data via `take_next()`.
 
 After processing N(R) to acknowledge outgoing frames:
 
-1. **N(S) below V(R)** — a copy of a frame already received, whether
-   or not the session has taken it.  A frame outside the band of 2a is
-   below V(R) when its number is at least half the modulus ahead of V(R).
+1. **N(S) outside the window** — the window is counted from V(R): a
+   frame is inside it when its number is V(R) or less than k past V(R).
    The distance is taken from V(R) and not from what the session has read,
    because the peer sends new frames from V(R) on however far the session
-   lags (urf-knn.68.564).  Send RR(V(R)) to reaffirm our
-   position; no REJ goes and the reject exception is left as it was.
-   This departs from AX.25 2.2 §4.3.2 ("REJ ... Out of Sequence or
-   Duplicate") and from Linux, which reject any N(S) other than V(R):
-   a REJ for a copy the session has not yet taken would make the answer
-   to the same frame depend on how far the session lags, and the
-   exception it sets would hold back the REJ for the next real loss.
-   A copy of a frame buffered past V(R) is out of
-   sequence, and is rejected as such.
+   lags (urf-knn.68.564).  A frame outside the window is a copy of one
+   that has been received and acknowledged, since a peer that keeps to its
+   window can send nothing else there.  Its information field is discarded,
+   no REJ or SREJ goes, and a reject exception is neither begun nor
+   changed.  If the frame has P set it draws an RR with F set and N(R) at
+   V(R), or an RNR while we are busy, and otherwise it draws nothing.  This
+   is 4.4.2 and 6.4.4 of the draft of AX.25 2.3, whose rule is 2.4.6.4(a)
+   of X.25, and it holds alike in timer recovery and in every reject mode.
+   The published 2.2 has every frame out of sequence rejected, copies among
+   them (4.3.2, "REJ ... Out of Sequence or Duplicate"), as Linux does.
+   A REJ for a copy has the peer send again what we already have, and
+   the exception it begins would hold back the REJ for the next real loss.
+   A copy of a frame buffered past V(R) is inside the window, and is
+   rejected as any frame out of sequence is.
 2. **Window full** — cannot accept.  One RNR per busy episode, as
    LinBPQ and Linux send it and AX.25 2.2 §6.4.2.2 has a busy TNC
    ignore I frames "without reporting this condition, other than
@@ -5983,15 +5987,13 @@ After processing N(R) to acknowledge outgoing frames:
    until an XID settled selective reject on it: while it still holds frames
    past the smaller window, the band is reckoned from how far they
    reach.
-2b. **N(S) past the window** — a new frame that is not kept, and that
-   draws REJ(V(R)) unless a REJ stands or a frame asked for by SREJ is
-   missing ("REJ and SREJ kept apart" below).  There are two such frames.
-   One k or more ahead of V(R) is past the peer's own window, which
-   starts at what we have acknowledged, and is reported as error P.  One
-   nearer than that is a frame the peer may send, for which there is no
-   room because room is counted from what the session has read.  That is
-   our session's lag and no error of the peer's, so nothing is reported.
-3. **Within window** — capture old `high`, call `insert(ns, data)`:
+2b. **No room for N(S)** — a frame inside the window that the peer may
+   send, and that cannot be kept because the room is counted from what the
+   session has read.  It draws REJ(V(R)) unless a REJ stands or a frame
+   asked for by SREJ is missing ("REJ and SREJ kept apart" below).  The
+   lag is our session's and no error of the peer's, so nothing is
+   reported.
+3. **Room for N(S)** — capture old `high`, call `insert(ns, data)`:
    - **N(S) = V(R):** the frame a REJ asked for, if one stands, so
      the reject exception clears (4.3.2.3, SDL C4.4c) and the next
      loss is rejected in its turn.  Nothing else clears it; the
@@ -6105,9 +6107,9 @@ While a REJ stands, a newly revealed gap draws nothing, because the frames
 the REJ has sent again fill it.  While a selectively rejected frame is
 missing, no REJ goes: a gap too wide for SREJ is asked for by SREJ after
 all, since the alternative is to leave every frame of it to a timer, and a
-frame past the window draws nothing when it comes.  A peer that keeps to
-its window can send such a frame, because the receive window is counted
-from what the session has read and the peer's from what has been
+new frame for which there is no room draws nothing when it comes.  A peer
+that keeps to its window can send such a frame, because the room is counted
+from what the session has read and the peer's window from what has been
 acknowledged.  The frame is not kept, and it may be the last the peer sent,
 so that no later frame shows it missing.  The record of what SREJ asked for
 therefore also names the frames dropped meanwhile, each until it comes
@@ -6131,9 +6133,12 @@ V(R)'s frame alone, and only a waiting SREJ for that frame is withdrawn.
 The others keep the SREJs they drew, and the next poll asks for the oldest
 still missing.  An SREJ for each would have a frame sent twice: the peer
 passes over a repeated SREJ with F set by 4.4.4, and those for the later
-frames have F clear (urf-73c.16).  A busy receiver answers RNR, and one
-with nothing missing, or with a REJ standing that has gone to the peer,
-answers RR.
+frames have F clear (urf-73c.16).  A poll in a frame outside the window is
+the exception.  The draft's figures C4.4 and C4.5 answer it with RR whatever
+is missing, because such a frame may not add to a reject exception, and the
+next enquiry draws the SREJ.  A busy receiver answers RNR, and one with
+nothing missing, or with a REJ standing that has gone to the peer, answers
+RR.
 
 An RR in place of the SREJ costs a peer that sends again on the answer to
 its poll, as LinBPQ and packetd do, everything from V(R) once more
