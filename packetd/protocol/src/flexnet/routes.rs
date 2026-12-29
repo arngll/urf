@@ -11,15 +11,16 @@ use super::wire::{Announcement, Ceiling, Entry, SsidRange, Ticks};
 
 const HIGHEST_CEILING: u32 = 3000;
 const LOWEST_CEILING: u32 = 16;
-const CEILING_INTERVAL: u64 = 1200;
-const CEILING_INTERVAL_AFTER_REFUSAL: u64 = 300;
+const CEILING_INTERVAL: Ticks = Ticks(1200);
+const CEILING_INTERVAL_AFTER_REFUSAL: Ticks = Ticks(300);
 
 const MOST_DESTINATIONS: usize = 2000;
 const LOWER_CEILING_ABOVE: usize = 1990;
 const RAISE_CEILING_BELOW: usize = 1950;
 
-const SHORTEST_HOLD: u64 = 600;
-const LONGEST_HOLD: u64 = 1800;
+const HIGHEST_COST_THAT_SETS_THE_HOLD: u32 = 600;
+const SHORTEST_HOLD: Ticks = Ticks(600);
+const LONGEST_HOLD: Ticks = Ticks(1800);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Route {
@@ -40,10 +41,10 @@ pub struct Table {
     own_addresses: RangeInclusive<station::Id>,
     neighbors: Vec<Neighbor>,
     routes: BTreeMap<station::Id, Route>,
-    held_until: BTreeMap<station::Id, u64>,
-    now: u64,
+    held_until: BTreeMap<station::Id, Ticks>,
+    now: Ticks,
     ceiling: u32,
-    ceiling_changes_at: u64,
+    ceiling_changes_at: Ticks,
     refused: bool,
 }
 
@@ -60,7 +61,7 @@ impl Table {
             neighbors: neighbors.collect(),
             routes: BTreeMap::new(),
             held_until: BTreeMap::new(),
-            now: 0,
+            now: Ticks(0),
             ceiling: HIGHEST_CEILING,
             ceiling_changes_at: CEILING_INTERVAL,
             refused: false,
@@ -110,11 +111,10 @@ impl Table {
         }
     }
 
-    pub fn elapse(&mut self, Ticks(ticks): Ticks) {
-        self.now += u64::from(ticks);
-        let now = self.now;
+    pub fn tick(&mut self, now: Ticks) {
+        self.now = now;
         self.held_until.retain(|_, until| *until > now);
-        if self.now >= self.ceiling_changes_at {
+        if now >= self.ceiling_changes_at {
             self.change_ceiling();
         }
     }
@@ -245,11 +245,14 @@ impl Table {
         };
         let hold = match best {
             Some(route) if route.cost <= before.cost => return,
-            Some(route) => (SHORTEST_HOLD + 2 * u64::from(route.cost.get())).min(LONGEST_HOLD),
-            None => LONGEST_HOLD,
+            Some(route) if route.cost.get() <= HIGHEST_COST_THAT_SETS_THE_HOLD => {
+                SHORTEST_HOLD + Ticks(2 * route.cost.get())
+            }
+            Some(_) | None => LONGEST_HOLD,
         };
-        let until = self.held_until.entry(destination).or_default();
-        *until = (self.now + hold).max(*until);
+        let until = self.now + hold;
+        let held_until = self.held_until.entry(destination).or_insert(until);
+        *held_until = until.max(*held_until);
     }
 
     fn is_held_down(&self, destination: station::Id) -> bool {
