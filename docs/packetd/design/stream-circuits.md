@@ -377,8 +377,8 @@ The cutting of a stream is protocol logic and has a model,
 `docs/packetd/formal/stream_cut.tla`, small enough to check in seconds:
 one writer, one link whose window opens and closes, a clock.  The
 effective size and the quiet time are left free within their bounds, so
-what it shows does not depend on how either is computed.  It holds that the frames sent, joined in order, are
-exactly the octets written; that no frame is larger than the effective
+what it shows does not depend on how either is computed.  It holds
+that the frames sent, joined in order, are exactly the octets written; that no frame is larger than the effective
 size at the time it was cut; that a frame shorter than the effective
 size is sent only as a remainder whose quiet time or hold limit has
 passed, or after a flush, or at the end of the stream; that no frame is
