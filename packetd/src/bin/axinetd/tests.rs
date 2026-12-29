@@ -312,6 +312,45 @@ async fn a_frame_crosses_two_axudp_peered_over_tcp_each_way() {
     assert_eq!(heard.payload, back);
 }
 
+async fn closing_the_next_connection(server: &TcpListener) -> Instant {
+    drop(server.accept().await.unwrap());
+    Instant::now()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tcp_peer_that_closes_each_connection_at_once_is_called_again_after_a_wait_that_grows() {
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let to_server = format!("link={}", server.local_addr().unwrap());
+    let _axinetd = started(&for_n7lem(&["--tcp-connect", &to_server]), no_names()).await;
+
+    let first = closing_the_next_connection(&server).await;
+    let second = closing_the_next_connection(&server).await;
+    let third = closing_the_next_connection(&server).await;
+
+    let ms = Duration::from_millis;
+    let waits = [second - first, third - second];
+    assert!(ms(100) <= waits[0] && waits[0] < ms(200), "{waits:?}");
+    assert!(ms(200) <= waits[1] && waits[1] < ms(400), "{waits:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tcp_peer_lost_after_it_stayed_connected_is_called_again_at_once() {
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let to_server = format!("link={}", server.local_addr().unwrap());
+    let _axinetd = started(&for_n7lem(&["--tcp-connect", &to_server]), no_names()).await;
+
+    let (kept, _) = server.accept().await.unwrap();
+    tokio::time::sleep(RECONNECT).await;
+    drop(kept);
+    let lost = Instant::now();
+
+    let again = closing_the_next_connection(&server).await;
+    assert_eq!(again - lost, Duration::ZERO);
+    let after_that = closing_the_next_connection(&server).await;
+    let wait = after_that - again;
+    assert!(Duration::from_millis(100) <= wait && wait < Duration::from_millis(200), "{wait:?}");
+}
+
 async fn next_connection(server: &TcpListener) -> TcpStream {
     let accepted = tokio::time::timeout(Duration::from_secs(5), server.accept()).await;
     accepted.expect("axinetd connects").unwrap().0
