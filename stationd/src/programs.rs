@@ -119,19 +119,26 @@ pub(crate) fn listed(
 }
 
 fn sessions(sc: &Config, destinations: &Destinations, helpers: &Helpers) -> HashSet<PathBuf> {
-    let (ubbnode, term) = (helpers.path("ubbnode"), helpers.path("term"));
+    let ubbnode = helpers.path("ubbnode");
+    let term = helpers.path("term");
     let runs = |service| match Runs::of(&service, &ubbnode) {
         Runs::Program { program, .. } => Some(program),
         Runs::TtyLink(()) => None,
     };
-    let called = sc.tnc.iter().flat_map(|_| answers_over_the_air(sc, destinations));
-    let called = called.filter_map(runs).map(|program| over_the_air(program, &term));
-    let node = sc.services.iter().filter(|services| {
+    let mut programs = HashSet::new();
+    if sc.tnc.is_some() {
+        let called = answers_over_the_air(sc, destinations).into_iter().filter_map(runs);
+        programs.extend(called.map(|program| over_the_air(program, &term).path));
+    }
+    let logs_callers_in = sc.services.as_ref().is_some_and(|services| {
         services.telnet.is_some() || services.ssh.is_some() || services.http.is_some()
     });
-    let node = node.map(|_| destinations::Service::Node);
+    if logs_callers_in {
+        programs.extend(runs(destinations::Service::Node).map(|program| program.path));
+    }
     let connected = destinations.listening().map(|listening| listening.service.clone());
-    called.chain(node.chain(connected).filter_map(runs)).map(|program| program.path).collect()
+    programs.extend(connected.filter_map(runs).map(|program| program.path));
+    programs
 }
 
 pub(crate) fn runnable(
