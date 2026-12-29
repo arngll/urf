@@ -30,7 +30,9 @@ always in the same order, the one in which `packetctl` prints them,
 whatever their order in the file.  The rest says where packetd is, which
 programs stationd starts and with what arguments, what lsockemud serves,
 where each listener and service answers, what call each gateway places,
-and how each forwarding partner is reached.
+and how each forwarding partner is reached.  An AX.25 address that
+`ports=` limits has those ports after it, as in `N7LEM-1 (on port vhf0)`,
+and a TCP address with a `tls` block is marked `(tls)`.
 
 The last lines give the path of every program that the station would
 start, each as `program NAME: PATH`: the daemons in the order stationd

@@ -153,16 +153,6 @@ impl Address {
     }
 }
 
-impl std::fmt::Display for Address {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Tcp(binding) => write!(f, "{}", binding.addr),
-            Self::Ax25 { id, .. } => write!(f, "{id}"),
-            Self::Netrom { alias, quality } => write!(f, "{alias} (quality {quality})"),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ax25Address {
     pub id: station::Id,
@@ -561,6 +551,5 @@ mod tests {
         let binding = TcpBinding { addr: "[::1]:8443".parse().unwrap(), tls: None };
         let bindings = Bindings::try_from(vec![binding.clone()]).unwrap();
         assert_eq!(bindings[..], std::slice::from_ref(&binding)[..]);
-        assert_eq!(Address::Tcp(binding).to_string(), "[::1]:8443");
     }
 }

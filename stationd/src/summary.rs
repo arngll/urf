@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use urf::packet::identity::{NetromRoute, Port, PortNeighbor, Reserve};
-use urf::port;
+use urf::port::{self, Ports};
 use urf::rose;
 use urf::rose::Prefix;
 use urf::station;
@@ -213,11 +213,13 @@ fn bound(name: &str, tcp: Option<&[TcpBinding]>) -> Option<String> {
 }
 
 fn node_line(station: station::Id, node: &NodeService, destinations: &Destinations) -> String {
-    let own = destinations.service_for(&transport::Address::Station(station)) == Service::Node;
-    let further = node.ax25.iter().map(|address| address.id).filter(|id| *id != station);
-    let ax25 = own.then_some(station).into_iter().chain(further).map(|id| id.to_string());
+    let of_the_node =
+        |id| destinations.service_for(&transport::Address::Station(id)) == Service::Node;
+    let mut answered: Vec<_> = destinations.ids().filter(|(id, _)| of_the_node(**id)).collect();
+    answered.sort_by_key(|(id, _)| (**id != station, **id));
+    let ax25 = answered.into_iter().map(|(id, ports)| ax25_address(id, ports));
     let alias = node.alias.iter().map(|alias| format!("{alias} (NET/ROM)"));
-    let tcp = node.tcp.iter().map(|binding| binding.addr.to_string());
+    let tcp = node.tcp.iter().map(binding);
     let at: Vec<String> = ax25.chain(alias).chain(tcp).collect();
     if at.is_empty() {
         return "node: answers at no address of its own".to_owned();
@@ -304,12 +306,7 @@ fn beacon_line(beacon: &BeaconConfig) -> String {
     if let Some(from) = from {
         line.push_str(&format!(" as {from}"));
     }
-    if ports.is_empty() {
-        line.push_str(" on every port");
-    } else {
-        line.push_str(&format!(" on port {}", ports.join(", ")));
-    }
-    line.push_str(&format!(" every {}", urf::duration::friendly(*every)));
+    line.push_str(&format!(" {} every {}", on_ports(ports), urf::duration::friendly(*every)));
     line
 }
 
@@ -346,17 +343,40 @@ fn ttylink_line(port: &urf_config::ttylink::TtyLink) -> String {
 }
 
 fn bindings(tcp: &[TcpBinding]) -> String {
-    tcp.iter()
-        .map(|b| match &b.tls {
-            Some(_) => format!("{} (tls)", b.addr),
-            None => b.addr.to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+    tcp.iter().map(binding).collect::<Vec<_>>().join(", ")
 }
 
-fn addresses(address: &[Address]) -> String {
-    address.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+fn binding(TcpBinding { addr, tls }: &TcpBinding) -> String {
+    match tls {
+        Some(_) => format!("{addr} (tls)"),
+        None => addr.to_string(),
+    }
+}
+
+fn addresses(list: &[Address]) -> String {
+    list.iter().map(address).collect::<Vec<_>>().join(", ")
+}
+
+fn address(address: &Address) -> String {
+    match address {
+        Address::Tcp(tcp) => binding(tcp),
+        Address::Ax25 { id, ports } => ax25_address(id, ports),
+        Address::Netrom { alias, quality } => format!("{alias} (quality {quality})"),
+    }
+}
+
+fn ax25_address(id: &station::Id, ports: &Ports) -> String {
+    match ports {
+        Ports::Every => id.to_string(),
+        Ports::Only(ports) => format!("{id} ({})", on_ports(ports)),
+    }
+}
+
+fn on_ports(ports: &[port::Name]) -> String {
+    if ports.is_empty() {
+        return "on every port".to_owned();
+    }
+    format!("on port {}", ports.join(", "))
 }
 
 fn addresses_or(address: &[Address], none: &str) -> String {
