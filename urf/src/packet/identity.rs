@@ -235,21 +235,25 @@ impl Identity {
         };
         let configure = Configure { identity: self.station.clone(), expected_generation: None };
         let generation = control.configure(configure).await?;
-        routed.map(|()| generation)
+        routed.and(self.remove_stale_neighbors(control).await).map(|()| generation)
     }
 
     async fn apply_neighbors_and_routes(&self, control: &Control) -> Result<(), Error> {
         for stale in stale_routes(&control.routes().await?.rose, &self.routes) {
             control.route_remove(stale).await?;
         }
-        for stale in stale_neighbors(&control.neighbors().await?, &self.neighbors) {
-            control.neighbor_remove(stale).await?;
-        }
         for neighbor in &self.neighbors {
             control.neighbor_add(neighbor.clone()).await?;
         }
         for route in &self.routes {
             control.route_add(route.clone()).await?;
+        }
+        Ok(())
+    }
+
+    async fn remove_stale_neighbors(&self, control: &Control) -> Result<(), Error> {
+        for stale in stale_neighbors(&control.neighbors().await?, &self.neighbors) {
+            control.neighbor_remove(stale).await?;
         }
         Ok(())
     }

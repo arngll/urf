@@ -218,8 +218,8 @@ impl From<stack::Refused> for Status {
                 let why = format!("{} is not a configured neighbor on that port", at.id);
                 status::refused(ErrorReason::NeighborNotFound, why)
             }
-            stack::Refused::NeighborInUse(at) => {
-                let why = format!("a ROSE route goes by {}", at.id);
+            stack::Refused::NeighborInUse(at, by) => {
+                let why = format!("{} still uses the neighbor {}", by.title(), at.id);
                 status::refused(ErrorReason::NeighborInUse, why)
             }
         }

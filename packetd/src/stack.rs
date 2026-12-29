@@ -18,7 +18,7 @@ use crate::identity::{
 use crate::port;
 use crate::rose;
 use crate::router;
-use crate::switch;
+use crate::switch::{self, Owner};
 use crate::sync::Mutex;
 
 pub(crate) struct Netrom {
@@ -44,7 +44,7 @@ pub(crate) enum Refused {
     Changed { generation: u64 },
     NotOffered(&'static str),
     UnknownNeighbor(Via<port::Num>),
-    NeighborInUse(Via<port::Num>),
+    NeighborInUse(Via<port::Num>, Owner),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,10 +204,11 @@ impl Stack {
     }
 
     pub(crate) fn remove_neighbor(&self, at: Via<port::Num>) -> Result<(), Refused> {
-        let mut inner = self.inner();
-        let removed = inner.routes.remove_neighbor(at).map_err(|why| match why {
+        let inner = &mut *self.inner();
+        let removed = inner.routes.remove_neighbor(at, inner.configured.identity());
+        let removed = removed.map_err(|why| match why {
             NotRemoved::Unknown => Refused::UnknownNeighbor(at),
-            NotRemoved::InUse => Refused::NeighborInUse(at),
+            NotRemoved::InUse(by) => Refused::NeighborInUse(at, by),
         })?;
         inner.neighbors_changed(at.port);
         if removed.netrom.is_some()

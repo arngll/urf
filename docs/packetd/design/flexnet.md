@@ -584,6 +584,11 @@ them changes.  A neighbor is known by its address alone, because entries are
 announced under an address and the table has one column for each neighbor.
 It can therefore be given only once, on one port.
 
+How a neighbor is reached, by digipeaters or in another mode, is set by
+adding it as a neighbor of its port, as for a ROSE neighbor.  While the
+FlexNet node names it, `NeighborRemove` is refused with
+`NEIGHBOR_IN_USE`, as it is for one that a ROSE route names.
+
 ## What a client sees
 
 The table is read with `RouteStat`, which lists the FlexNet destinations

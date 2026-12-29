@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map};
 
 use protocol::flexnet::peer::Role;
 use protocol::netrom::routing::Via;
@@ -67,6 +67,10 @@ pub(crate) struct FlexnetNode {
 impl FlexnetNode {
     pub(crate) fn address(&self) -> station::Id {
         station::Id::new(self.callsign, self.ssids.lowest())
+    }
+
+    fn names(&self, at: Via<port::Num>) -> bool {
+        self.neighbors.iter().any(|neighbor| neighbor.at == at)
     }
 }
 
@@ -241,7 +245,7 @@ impl Neighbor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NotRemoved {
     Unknown,
-    InUse,
+    InUse(Owner),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,11 +262,21 @@ impl Routes {
         self.neighbors.insert(neighbor.at, neighbor)
     }
 
-    pub(crate) fn remove_neighbor(&mut self, at: Via<port::Num>) -> Result<Neighbor, NotRemoved> {
+    pub(crate) fn remove_neighbor(
+        &mut self,
+        at: Via<port::Num>,
+        identity: &Identity,
+    ) -> Result<Neighbor, NotRemoved> {
+        let btree_map::Entry::Occupied(there) = self.neighbors.entry(at) else {
+            return Err(NotRemoved::Unknown);
+        };
         if self.rose.iter().any(|route| route.via() == at) {
-            return Err(NotRemoved::InUse);
+            return Err(NotRemoved::InUse(Owner::Rose));
         }
-        self.neighbors.remove(&at).ok_or(NotRemoved::Unknown)
+        if identity.flexnet.as_ref().is_some_and(|node| node.names(at)) {
+            return Err(NotRemoved::InUse(Owner::Flexnet));
+        }
+        Ok(there.remove())
     }
 
     pub(crate) fn neighbor(&self, at: Via<port::Num>) -> Option<&Neighbor> {
