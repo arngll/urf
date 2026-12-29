@@ -53,6 +53,7 @@ impl Table {
         callsign: Callsign,
         ssids: SsidRange,
         neighbors: impl IntoIterator<Item = station::Id>,
+        now: Ticks,
     ) -> Self {
         let lowest = station::Id::new(callsign, ssids.lowest());
         let neighbors = neighbors.into_iter().map(|address| Neighbor { address, exchange: None });
@@ -61,9 +62,9 @@ impl Table {
             neighbors: neighbors.collect(),
             routes: BTreeMap::new(),
             held_until: BTreeMap::new(),
-            now: Ticks(0),
+            now,
             ceiling: HIGHEST_CEILING,
-            ceiling_changes_at: CEILING_INTERVAL,
+            ceiling_changes_at: now + CEILING_INTERVAL,
             refused: false,
         }
     }
