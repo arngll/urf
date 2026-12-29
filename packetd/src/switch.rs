@@ -117,7 +117,7 @@ impl Identity {
 }
 
 /// A frame delivered off a link to a consumer that is not the text
-/// session: NET/ROM or ROSE, which have their own flow control and
+/// session: NET/ROM, ROSE or FlexNet, which have their own flow control and
 /// are never waited on.
 pub(crate) struct Tapped {
     pub(crate) key: LinkKey,
@@ -141,8 +141,16 @@ impl std::fmt::Debug for Tapped {
 #[derive(Debug)]
 pub(crate) enum FromLink {
     Frame(Tapped),
-    Up(Via<port::Num>),
+    Up(LinkKey, CameUp),
+    AnotherPid(LinkKey),
     Nodes { via: Via<port::Num>, info: Bytes },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CameUp {
+    Called,
+    Answered,
+    StartedOver,
 }
 
 pub(crate) fn nodes_address() -> station::Id {
@@ -150,7 +158,7 @@ pub(crate) fn nodes_address() -> station::Id {
 }
 
 /// Who besides its text session may own a link: the NET/ROM router,
-/// or ROSE.  Each has a PID whose frames are its, and a tap they go
+/// ROSE, or FlexNet.  Each has a PID whose frames are its, and a tap they go
 /// to.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, strum::Display, strum::IntoStaticStr,
@@ -159,16 +167,18 @@ pub(crate) fn nodes_address() -> station::Id {
 pub(crate) enum Owner {
     Netrom,
     Rose,
+    Flexnet,
 }
 
 impl Owner {
-    pub(crate) const ALL: [Self; 2] = [Self::Netrom, Self::Rose];
+    pub(crate) const ALL: [Self; 3] = [Self::Netrom, Self::Rose, Self::Flexnet];
 
-    /// The owner whose frames `pid` marks, if either's.
+    /// The owner whose frames `pid` marks, if any's.
     pub(crate) fn of(pid: urf_protocol::ax25::Pid) -> Option<Self> {
         match pid {
             urf_protocol::ax25::Pid::NetRom => Some(Self::Netrom),
             urf_protocol::ax25::Pid::X25Plp => Some(Self::Rose),
+            urf_protocol::ax25::Pid::FlexNet => Some(Self::Flexnet),
             _ => None,
         }
     }
@@ -183,6 +193,7 @@ impl Owner {
         match self {
             Self::Netrom => urf_protocol::ax25::Pid::NetRom,
             Self::Rose => urf_protocol::ax25::Pid::X25Plp,
+            Self::Flexnet => urf_protocol::ax25::Pid::FlexNet,
         }
     }
 
@@ -191,6 +202,14 @@ impl Owner {
         match self {
             Self::Netrom => Served::Router,
             Self::Rose => Served::Rose,
+            Self::Flexnet => Served::Flexnet,
+        }
+    }
+
+    pub(crate) fn allows_other_pids(self) -> bool {
+        match self {
+            Self::Netrom | Self::Rose => true,
+            Self::Flexnet => false,
         }
     }
 }
@@ -203,6 +222,7 @@ impl Owner {
 pub(crate) struct Taps {
     pub(crate) netrom: Option<Sender<FromLink>>,
     pub(crate) rose: Option<Sender<FromLink>>,
+    pub(crate) flexnet: Option<Sender<FromLink>>,
 }
 
 impl Taps {
@@ -211,10 +231,11 @@ impl Taps {
         match owner {
             Owner::Netrom => self.netrom.as_ref(),
             Owner::Rose => self.rose.as_ref(),
+            Owner::Flexnet => self.flexnet.as_ref(),
         }
     }
 
-    /// Whether either owner has a tap.
+    /// Whether any owner has a tap.
     pub(crate) fn any(&self) -> bool {
         Owner::ALL.iter().any(|&owner| self.get(owner).is_some())
     }
@@ -481,11 +502,13 @@ fn admission(
 }
 
 /// The stations a node knows as neighbors, each on its port: ROSE's,
-/// which its routes name, and NET/ROM's, which the router learns.
+/// which its routes name, NET/ROM's, which the router learns, and
+/// FlexNet's, which the configuration names.
 #[derive(Debug, Default)]
 struct Neighbors {
     rose: BTreeSet<Via<port::Num>>,
     netrom: BTreeSet<Via<port::Num>>,
+    flexnet: BTreeSet<Via<port::Num>>,
 }
 
 struct Heard {
@@ -653,9 +676,10 @@ pub(crate) enum Admitted {
     /// A text service, which a client registered with `Listen`.  The
     /// link is offered to it as soon as it is up.
     TextService,
-    /// The network layer -- NET/ROM, INP3, ROSE -- which this node
-    /// runs on its own callsigns.  A neighbor's link arrives this
-    /// way, and is nobody's until its first frame says whose.
+    /// The network layer -- NET/ROM, INP3, ROSE, FlexNet -- which this
+    /// node runs on its own callsigns.  A neighbor's link arrives this
+    /// way, and is nobody's until FlexNet takes it as it comes up or
+    /// its first frame says whose.
     NetworkLayer,
     Peer,
 }
@@ -675,6 +699,7 @@ pub(crate) enum Served {
     Router(crate::session::Attachment),
     /// ROSE, which placed the link to a ROSE neighbor.
     Rose(crate::session::Attachment),
+    Flexnet(crate::session::Attachment),
     Circuit(urf::ax25::wire::ClientPid, crate::session::Attachment, Option<NonZeroU16>),
     Called(crate::session::Attachment, Box<urf::ax25::codec::Addressed>, Settings<Setting>),
 }
@@ -686,6 +711,7 @@ impl Served {
             Self::Session(attachment, _)
             | Self::Router(attachment)
             | Self::Rose(attachment)
+            | Self::Flexnet(attachment)
             | Self::Circuit(_, attachment, _)
             | Self::Called(attachment, ..) => Some(attachment),
         }
@@ -996,6 +1022,10 @@ impl Handle {
         self.shared.neighbors.write().netrom = neighbors;
     }
 
+    pub(crate) fn flexnet_neighbors_are(&self, neighbors: BTreeSet<Via<port::Num>>) {
+        self.shared.neighbors.write().flexnet = neighbors;
+    }
+
     /// Whether `via` is a station this node knows as a neighbor.
     fn is_neighbor(&self, via: &Via<port::Num>) -> bool {
         Owner::ALL.iter().any(|&owner| self.is_neighbor_of(owner, via))
@@ -1006,6 +1036,7 @@ impl Handle {
         match owner {
             Owner::Netrom => known.netrom.contains(via),
             Owner::Rose => known.rose.contains(via),
+            Owner::Flexnet => known.flexnet.contains(via),
         }
     }
 
@@ -2094,8 +2125,8 @@ impl Handle {
         // runs over it, so what admits one is whether anything above
         // is in service on the station ID dialled: a text service,
         // which a client registers with Listen, or the network layer
-        // -- NET/ROM, INP3, ROSE -- which this node runs on its own
-        // callsigns, and which a neighbor reaches by opening a link
+        // -- NET/ROM, INP3, ROSE, FlexNet -- which this node runs on its
+        // own callsigns, and which a neighbor reaches by opening a link
         // to it.  A caller nothing serves is better refused now than
         // connected to a node with nothing to offer.
         let dialled = key.local;
@@ -2299,6 +2330,17 @@ impl Handle {
         self.place_on(key, Route::through(via.to_vec()), None, tried, serve, IfLinked::Ride)
     }
 
+    pub(crate) fn ride(
+        &self,
+        key: &LinkKey,
+        serve: fn(session::Attachment) -> Served,
+    ) -> Option<session::Session> {
+        let entry = self.shared.links.read().link(key).cloned()?;
+        let (attachment, session) = session::attach();
+        entry.attach(serve(attachment));
+        Some(session.riding())
+    }
+
     /// Place a link on `port` to a user as `local`, a station that is
     /// not this one, by `route`, for a ROSE switch putting a call from
     /// `local` through to the user on its user port (W2VY, "The ROSE
@@ -2368,8 +2410,8 @@ impl Handle {
     }
 
     /// Place the link `key` on `port_id` by `route`, and hand
-    /// `serve` its end of it: the session that called, or the router
-    /// or ROSE, whose frames arrive by their taps and which are told
+    /// `serve` its end of it: the session that called, or the router,
+    /// ROSE or FlexNet, whose frames arrive by their taps and which are told
     /// only that the link is up and later that it is gone.
     ///
     /// One link per pair of stations: when there is one, the caller

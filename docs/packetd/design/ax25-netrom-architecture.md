@@ -117,8 +117,9 @@ holds the evidence that decided it.
 **`protocol`** — pure library, no async, no I/O, no network
 dependencies.  Contains all protocol logic as data transformations:
 ARNCE address encoding (`hamaddr` module), the AX.25 state machine, ARNGLL
-frame parsing, digipeat/relay functions, and NET/ROM and ROSE routing
-and circuits.  AX.25's frames, and the formats NET/ROM and ROSE send
+frame parsing, digipeat/relay functions, NET/ROM and ROSE routing
+and circuits, and FlexNet's messages, neighbors' links and table of
+destinations.  AX.25's frames, and the formats NET/ROM and ROSE send
 above the link layer (NET/ROM's headers and NODES broadcasts, ROSE's
 packets and facilities), are read and written by the `codec` modules of
 `urf::ax25`, `urf::netrom` and `urf::rose`, which other programs use
@@ -1505,7 +1506,7 @@ what the old link gave it has no room to be told, so the Reset
 waits (`pending_reset`), delivered after that data and before the
 new link's, rather than being dropped.
 
-The sessions of the router and ROSE are not told, and nothing that they
+The sessions of the router, ROSE and FlexNet are not told, and nothing that they
 wrote is lost.  The link thread keeps each write until the peer has
 acknowledged all of it (`Sent`), and one that was not acknowledged when the link
 started over goes again on the new link, whole, ahead of what was
@@ -4503,7 +4504,7 @@ An information frame can be no longer than the link to the neighbor
 carries, and its data 20 bytes less than that, for the network and
 transport headers.  What a link carries is a fact about the link, which
 both network layers need, so one rule has it (in
-the `Links` that the router and ROSE share): what the link reported when it
+the `Links` that the router, ROSE and FlexNet share): what the link reported when it
 came up, or before that the port's figures, segmented only for a neighbor with
 the `segment-unnegotiated` option.  It gives two answers.
 `Links::own_unit_carried` is for what this station originates and goes by the
@@ -4934,8 +4935,8 @@ to a neighbor the thread has no link to has one placed
 (`Handle::call_for_rose`: no text session, ROSE's end of the link as
 `Served::Rose`), and a neighbor's ROSE frame off a link it opened
 brings the thread its end of that link by the ROSE tap.  A link
-thread thus has up to two owners besides its text session, the
-router and ROSE, and stays while any of them uses it.  Once a link
+thread thus has up to three owners besides its text session, the
+router, ROSE and FlexNet, and stays while any of them uses it.  Once a link
 is up it is restarted on channel 0 (`rose::neighbor`), and packets
 for calls wait until it is.  A neighbor that a ROSE route names
 (packet-api.md, "Neighbors") has its link placed without a call: when
@@ -5007,6 +5008,38 @@ session while it has room and is kept, with the far end told RNR,
 while it has none; a session that lets go clears the call.  The
 call's timer, its idle timer and its goodbye's timer, and each
 neighbor's T0, are kept here.
+
+#### `flexnet`
+
+One OS thread (`src/flexnet.rs`) that owns everything FlexNet in the
+daemon: one `flexnet::routes::Table`, a `flexnet::peer::Peer` for each
+neighbor, and the links to the neighbors (`neighbor::Links`).  It runs
+while the identity has a FlexNet node, and starts again when that node or its
+list of neighbors changes.  The table and the peers decide what
+the protocol says, and the thread carries what they say between them, the
+links and the clock.  [flexnet.md](flexnet.md) is the design.
+
+The clock counts ticks of 100 ms from when the thread was built.  On each
+the table is told the time first, and then each peer, which may ask for its
+link to be placed or dropped.  A peer that places its link again after a
+failure has its own time for that, so the thread does not use the relink
+timers that the router and ROSE have.
+
+A FlexNet neighbor sends its hello at once on a link that it was called on,
+and waits for ours on one that it placed.  Whoever hears of a new link has
+to know which it is, so the link thread says it with `FromLink::Up`: the
+owner's own SABM(E) brought the link up and the peer had sent none
+(`CameUp::Called`), the peer called (`CameUp::Answered`, which is also said
+when both called at once), or a link that the owner was already on started
+over (`CameUp::StartedOver`).  The neighbor that called sends nothing until
+it has our hello, so no first frame would bring FlexNet its end of that
+link.  It joins the link as soon as it is told of it
+(`neighbor::Links::ride`), which never places one.
+
+A frame under any PID but 0xCE on a FlexNet neighbor's link is a fault of the
+protocol.  The link thread tells an owner that allows no other PID of each
+such frame (`FromLink::AnotherPid`) and then does with the frame what it does
+on any layer 3 link.
 
 **Timers due in one wake.**  Of those due in one wake the earliest is
 fired, and what is due is asked again before the next is, so a timer that
@@ -6640,12 +6673,12 @@ logs and `Ports`; routing uses the number.
   `AwaitsCall` link to which the caller's SABM(E) then came, or one
   opened for an XID that the caller sent after its SABM(E).
 
-  A link is placed, whether for a session, the router or ROSE, only
+  A link is placed, whether for a session, the router, ROSE or FlexNet, only
   where there is no entry, or by joining the `Link` or `AwaitsCall` that
   is there.  Where a call is held, placing one fails with
   `CallRefused::AlreadyLinked`.  The far end is already setting up the
   one link that the two stations may have, and whether it comes up is
-  for the listener to say, so the router and ROSE ask again later, as
+  for the listener to say, so the network layers ask again later, as
   they do after any link they could not place.  Accepting a held call
   puts its link in its place without letting go of the lock, so nothing
   can be placed between the two.  Refusing it, or the caller's DISC,
@@ -6713,7 +6746,7 @@ logs and `Ports`; routing uses the number.
   entry, so that the `NewLink` of a link made next between the same
   stations is handled after it.  It takes the lock of the link table, so
   nothing drops it while holding that lock.  A link drops it as it ends
-  and before it tells its session, the router or ROSE, so that any of
+  and before it tells its session or a network layer, so that any of
   them may call the station again at once.
 - `shutdown()`
 - `transmit_on_port(port_id, bytes)` — looks up `Arc<Mac>`, calls
@@ -7097,8 +7130,8 @@ again once the peer let it go.  When packetd is stopping it is not: the
 quiesce is a disconnect request to it as to any other link, which forgets
 that it was to be asked for again and sends no second DISC.
 
-**Shutdown order** is what keeps the rest prompt: the router and the
-ROSE switch end, then the management thread clears the link table, so
+**Shutdown order** is what keeps the rest prompt: the router, the
+ROSE switch and FlexNet end, then the management thread clears the link table, so
 every link thread still running sees its frame channel close, sends DISC
 and exits, dropping its attachment; a writer blocked on that link's
 request channel (the session server's pump, on a blocking thread)
@@ -7720,16 +7753,17 @@ before its client has attached is listed as closed until the client
 attaches and reads the end of it, aborts it, or goes.  The circuits of a
 client that has gone are not listed while they are taken down.  The ROSE
 thread is asked for the calls it switches (`rose::Handle::switched`).
-The router and the ROSE thread are asked for the links they keep to
-neighbors, and give each with the sequence numbers and timers that its
+The router, the ROSE thread and the FlexNet thread are asked for the links
+they keep to neighbors, and give each with the sequence numbers and timers that its
 link thread last reported, as a circuit's figures do.
 
 **Calls arriving over AX.25.**  A SABM or SABME is dispatched by its
 destination, by the first of these rules that applies:
 
 - **DP1.  A layer 3 link.**  The destination is the identity's NET/ROM
-  node callsign or ROSE L2 callsign, and the caller is a neighbor,
-  configured or learned from NODES or INP3.  packetd answers UA itself
+  node callsign, ROSE L2 callsign or FlexNet node's lowest address, and
+  the caller is a neighbor, configured or learned from NODES or INP3.
+  packetd answers UA itself
   and rings nobody; the link is its own, for layer 3.
 - **DP1a.  A peer's link.**  The caller is one of the peers an AX.25
   endpoint that lists PIDs names, and the destination is that
@@ -7766,7 +7800,7 @@ those that list none, or to none, and in any case to the monitor.  A
 SABM rings only an endpoint that lists no PID.
 
 **DP5.  I frames go by PID**, on every link and whoever answered it:
-0xCF to NET/ROM, 0x01 to ROSE, 0x08 to be reassembled and then
+0xCF to NET/ROM, 0x01 to ROSE, 0xCE to FlexNet, 0x08 to be reassembled and then
 dispatched by the PID within, 0xF0 to the link's text circuit, and a
 PID an AX.25 endpoint lists to that PID's circuit on the link.  A
 frame under any other PID is dropped and counted.  A link carries at
@@ -7890,8 +7924,8 @@ circuits riding it are rerouted where a route remains, and end with
 `PORT_DOWN` where none does, as ROSE circuits do.
 
 **DP9.  Links out.**  packetd's own links to its neighbors, and the
-NET/ROM and ROSE frames it originates, are from the identity's node
-callsign and ROSE L2 callsign.
+NET/ROM, ROSE and FlexNet frames it originates, are from the identity's node
+callsign, ROSE L2 callsign and FlexNet node's lowest address.
 
 **BN2.  Where a call comes from.**  The endpoint gives the source: an
 address for AX.25 and NET/ROM, with the SSID from the request if the
@@ -8397,8 +8431,8 @@ with DM (urf-knn.68.523).
 #### The users of a link
 
 Three kinds of user share an AX.25 link: a text circuit, circuits under
-the PIDs that endpoints list, and the two network layers, NET/ROM and
-ROSE.  AX.25 2.2 has one user above a link, so how several share it is this
+the PIDs that endpoints list, and the three network layers, NET/ROM, ROSE
+and FlexNet.  AX.25 2.2 has one user above a link, so how several share it is this
 node's own rule (urf-knn.68.511).  The link thread keeps them in one
 collection, a map from the place a user has on the link (`Writer`: text, a
 network layer, or a PID) to the user.  A place has one user at a time.
@@ -8519,8 +8553,8 @@ can move mixed PIDs (e.g., NET/ROM 0xCF and text 0xF0 on the same
 connection).  The link thread's drain looks at the PID of the frame
 at the head of the receive window before taking it: text (0xF0) is
 taken only when the session has room, so what the session cannot
-take stays in the window and becomes RNR; NET/ROM (0xCF) and ROSE
-(0x01) are handed to their taps (`switch::Taps`, given to every link
+take stays in the window and becomes RNR; NET/ROM (0xCF), ROSE
+(0x01) and FlexNet (0xCE) are handed to their taps (`switch::Taps`, given to every link
 when it is built) with a `try_send`, and a frame a full tap refuses is
 kept and offered again, so that what follows it fills the window and
 the peer hears RNR until the tap has room; a PID an endpoint lists
@@ -8545,9 +8579,10 @@ The router's writes go through the link
 thread like a session's, and never block the router: `Writer::try_send`
 hands data back when the link has all it can hold.  When the router
 drops its end of a link that nothing else uses, the link comes down once
-the neighbor has acknowledged what the router wrote.  When the router or
-ROSE gives up a link, as it does for a neighbor that answers no RTT
-message or takes nothing of what it is sent, it aborts instead
+the neighbor has acknowledged what the router wrote.  When a network
+layer gives up a link, as the router does for a neighbor that answers no RTT
+message or takes nothing of what it is sent and FlexNet does for one that
+breaks its protocol, it aborts instead
 (`neighbor::Links::forget`), and what waits is dropped.  Both hold for a
 link that the neighbor placed as well.  If others use a link that is given
 up it starts over ("The users of a link", above).  Otherwise the link
@@ -8558,7 +8593,7 @@ hears `Closed` when that wait is over (urf-knn.68.432).
 One link per pair of stations on a port, shared: a call to a station a
 link on that port already reaches does not build another.  While a call
 from the station rings here, a call to it is refused with
-`CallRefused::AlreadyLinked`, and so is a link that the router or ROSE
+`CallRefused::AlreadyLinked`, and so is a link that a network layer
 would place to it.  A call under
 a PID an endpoint lists joins the link there is
 (`switch::Handle::dial_under`, `Served::Circuit`), and the link thread

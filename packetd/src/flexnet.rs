@@ -1,0 +1,403 @@
+// SPDX-License-Identifier: ISC
+
+use std::collections::BTreeMap;
+use std::num::NonZeroU32;
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use protocol::flexnet::peer::{Caller, Effects, LinkRequest, News, Peer, Tick};
+use protocol::flexnet::routes::{self, Table};
+use protocol::flexnet::wire::{Entry, Message, Ticks};
+use protocol::netrom::routing::Via;
+use tokio::sync::oneshot;
+use tracing::{debug, info};
+use urf::station::{self, Callsign, SsidRange};
+
+use crate::identity::FlexnetNode;
+use crate::neighbor::{Links, NeighborLink, Polled};
+use crate::port;
+use crate::served::{self, Picked};
+use crate::switch::{self, CameUp, FromLink, LinkKey, Owner, Tapped};
+
+const TICK: Duration = Duration::from_millis(100);
+
+#[derive(Clone)]
+pub(crate) struct Handle {
+    commands: crossbeam_channel::Sender<Command>,
+}
+
+pub(crate) enum Command {
+    Report(Report),
+    Quiesce(crossbeam_channel::Sender<()>),
+    Shutdown,
+}
+
+pub(crate) enum Report {
+    #[cfg_attr(not(test), expect(dead_code, reason = "calls do not follow the table yet"))]
+    Resolve(station::Id, oneshot::Sender<Option<Via<port::Num>>>),
+    #[cfg_attr(not(test), expect(dead_code, reason = "RouteStat does not read the table yet"))]
+    Destinations(oneshot::Sender<Vec<Destination>>),
+    Links(oneshot::Sender<Vec<NeighborLink>>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Destination {
+    pub(crate) callsign: Callsign,
+    pub(crate) ssids: SsidRange,
+    pub(crate) cost: NonZeroU32,
+    pub(crate) via: Via<port::Num>,
+    pub(crate) held_down: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NoFlexnet;
+
+impl Handle {
+    #[cfg_attr(not(test), expect(dead_code, reason = "calls do not follow the table yet"))]
+    pub(crate) async fn resolve(
+        &self,
+        address: station::Id,
+    ) -> Result<Option<Via<port::Num>>, NoFlexnet> {
+        let report = |reply| Command::Report(Report::Resolve(address, reply));
+        served::ask(&self.commands, report).await.ok_or(NoFlexnet)
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "RouteStat does not read the table yet"))]
+    pub(crate) async fn destinations(&self) -> Result<Vec<Destination>, NoFlexnet> {
+        let report = |reply| Command::Report(Report::Destinations(reply));
+        served::ask(&self.commands, report).await.ok_or(NoFlexnet)
+    }
+
+    pub(crate) async fn links(&self) -> Result<Vec<NeighborLink>, NoFlexnet> {
+        let report = |reply| Command::Report(Report::Links(reply));
+        served::ask(&self.commands, report).await.ok_or(NoFlexnet)
+    }
+
+    pub(crate) fn quiesce(&self) -> crossbeam_channel::Receiver<()> {
+        let (down, heard) = crossbeam_channel::bounded(1);
+        let _ = self.commands.send(Command::Quiesce(down));
+        heard
+    }
+
+    pub(crate) fn shutdown(&self) {
+        let _ = self.commands.send(Command::Shutdown);
+    }
+}
+
+pub(crate) struct Setup {
+    pub(crate) switch: switch::Handle,
+    pub(crate) node: FlexnetNode,
+    pub(crate) tap: crossbeam_channel::Receiver<FromLink>,
+}
+
+pub(crate) fn start(setup: Setup) -> std::io::Result<(Handle, std::thread::JoinHandle<()>)> {
+    served::spawn("flexnet", build(setup, Instant::now()), Flexnet::run)
+}
+
+pub(crate) fn build(setup: Setup, now: Instant) -> (Handle, Flexnet) {
+    let (commands, commands_rx) = crossbeam_channel::unbounded();
+    (Handle { commands }, Flexnet::new(setup, commands_rx, now))
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+enum Link {
+    Called {
+        since: Ticks,
+    },
+    #[default]
+    Answered,
+    Up,
+}
+
+pub(crate) struct Flexnet {
+    switch: switch::Handle,
+    node: station::Id,
+    table: Table,
+    peers: BTreeMap<Via<port::Num>, Peer>,
+    links: Links<Link>,
+    tap: crossbeam_channel::Receiver<FromLink>,
+    commands: crossbeam_channel::Receiver<Command>,
+    quiescing: served::Quiescing,
+    began: Instant,
+    now: Instant,
+    next_tick: Instant,
+}
+
+impl Flexnet {
+    fn new(setup: Setup, commands: crossbeam_channel::Receiver<Command>, now: Instant) -> Self {
+        let Setup { switch, node, tap } = setup;
+        let began = Ticks(0);
+        let addresses = node.neighbors.iter().map(|neighbor| neighbor.at.id);
+        let table = Table::new(node.callsign, node.ssids, addresses, began);
+        let peers = node.neighbors.iter().map(|neighbor| {
+            let remote = neighbor.at.id;
+            (neighbor.at, Peer::new(node.callsign, node.ssids, remote, neighbor.role, began))
+        });
+        Self {
+            switch,
+            node: node.address(),
+            table,
+            peers: peers.collect(),
+            links: Links::new(Owner::Flexnet, node.address()),
+            tap,
+            commands,
+            quiescing: served::Quiescing::default(),
+            began: now,
+            now,
+            next_tick: now,
+        }
+    }
+
+    fn run(mut self) {
+        info!(address = %self.node, "flexnet started");
+        served::run(&mut self);
+        info!("flexnet stopped");
+    }
+
+    fn ticks(&self) -> Ticks {
+        let ticks = self.now.saturating_duration_since(self.began).as_millis() / TICK.as_millis();
+        Ticks(u32::try_from(ticks).unwrap_or(u32::MAX))
+    }
+
+    fn tend(&mut self) {
+        self.poll_links();
+        if self.now >= self.next_tick {
+            self.next_tick = self.began + TICK * self.ticks().0.saturating_add(1);
+            self.tick_peers();
+        }
+        self.flush_links();
+        if self.quiescing.is_asked() && !self.links.have_more_to_send() {
+            self.quiescing.finished();
+        }
+    }
+
+    fn tick_peers(&mut self) {
+        if !self.switch.ports_started() || self.quiescing.is_asked() {
+            return;
+        }
+        let neighbors: Vec<Via<port::Num>> = self.peers.keys().copied().collect();
+        for via in neighbors {
+            let waiting = self.links.unsent(via);
+            let ceiling = self.table.owed_ceiling(via.id);
+            let owed: Vec<Entry> = Vec::new();
+            self.drive(via, |peer, now| peer.tick(Tick { now, waiting, ceiling, owed: &owed }));
+        }
+    }
+
+    fn drive(&mut self, via: Via<port::Num>, event: impl FnOnce(&mut Peer, Ticks) -> Effects) {
+        let now = self.ticks();
+        if let Some(peer) = self.peers.get_mut(&via) {
+            let effects = event(peer, now);
+            self.apply(via, effects);
+        }
+    }
+
+    fn apply(&mut self, via: Via<port::Num>, effects: Effects) {
+        let Effects { messages, table, link } = effects;
+        for news in table {
+            self.tell_table(via.id, news);
+        }
+        for message in messages {
+            debug!(to = %via.id, ?message, "FlexNet message sent");
+            self.links.queue(via, Bytes::from(message.encode()));
+        }
+        match link {
+            Some(LinkRequest::Place) => self.place(via),
+            Some(LinkRequest::Drop) => {
+                info!(neighbor = %via.id, port = %via.port, "FlexNet: dropping the link to a neighbor");
+                self.links.forget(via);
+            }
+            None => {}
+        }
+    }
+
+    fn tell_table(&mut self, neighbor: station::Id, news: News) {
+        match news {
+            News::Forget => self.table.forget(neighbor),
+            News::Range(ssids) => self.table.hello(neighbor, ssids),
+            News::Cost(cost) => self.table.link_cost(neighbor, cost),
+            News::Announced(entries) => self.table.announced(neighbor, &entries),
+            News::Ceiling(ceiling) => self.table.ceiling(neighbor, ceiling),
+            News::Pause => self.table.pause(neighbor),
+            News::Resume => self.table.resume(neighbor),
+            News::CeilingSent(ceiling) => self.table.ceiling_sent(neighbor, ceiling),
+            News::Sent(entries) => self.table.sent(neighbor, &entries),
+        }
+    }
+
+    fn place(&mut self, via: Via<port::Num>) {
+        if self.links.ride(via, &self.switch) {
+            return;
+        }
+        if !self.links.open(via, &self.switch, None) {
+            return self.drive(via, Peer::went_down);
+        }
+        let since = self.ticks();
+        if let Some(link) = self.links.own_mut(via) {
+            *link = Link::Called { since };
+        }
+    }
+
+    fn poll_links(&mut self) {
+        let Polled { up, lost, ended } = self.links.poll();
+        for via in up {
+            self.link_up(via);
+        }
+        for via in lost.into_iter().chain(ended) {
+            self.link_lost(via);
+        }
+    }
+
+    fn link_up(&mut self, via: Via<port::Num>) {
+        let now = self.ticks();
+        let Some(link) = self.links.own_mut(via) else {
+            return;
+        };
+        let caller = match std::mem::replace(link, Link::Up) {
+            Link::Called { since } => Caller::Local { took: now - since },
+            Link::Answered => Caller::Remote,
+            Link::Up => return,
+        };
+        info!(neighbor = %via.id, port = %via.port, ?caller, "FlexNet: link to neighbor up");
+        self.drive(via, |peer, now| {
+            peer.came_up(now, caller);
+            Effects::default()
+        });
+    }
+
+    fn link_lost(&mut self, via: Via<port::Num>) {
+        self.links.forget(via);
+        self.drive(via, Peer::went_down);
+    }
+
+    fn flush_links(&mut self) {
+        for via in self.links.waiting() {
+            if self.links.flush(via) {
+                self.link_lost(via);
+            }
+        }
+    }
+
+    fn neighbor_at(&self, key: LinkKey) -> Option<Via<port::Num>> {
+        let via = key.far_end();
+        (key.local == self.node && self.peers.contains_key(&via)).then_some(via)
+    }
+
+    fn on_link_up(&mut self, via: Via<port::Num>, how: CameUp) {
+        if self.links.own(via).is_none() {
+            self.links.ride(via, &self.switch);
+        }
+        self.poll_links();
+        if how == CameUp::Called {
+            return;
+        }
+        match self.links.own_mut(via) {
+            Some(Link::Up) => self.drive(via, Peer::was_reset),
+            Some(link) => *link = Link::Answered,
+            None => {}
+        }
+    }
+
+    fn on_frame(&mut self, via: Via<port::Num>, tapped: Tapped) {
+        if let Some(session) = tapped.session {
+            self.links.adopt(tapped.key, session);
+        }
+        self.poll_links();
+        match Message::parse(&tapped.data) {
+            Ok(message) => {
+                debug!(from = %via.id, ?message, "FlexNet message");
+                self.drive(via, |peer, now| peer.read(now, &message));
+            }
+            Err(error) => debug!(from = %via.id, %error, "FlexNet message that cannot be read"),
+        }
+    }
+
+    fn on_another_pid(&mut self, via: Via<port::Num>) {
+        self.poll_links();
+        self.drive(via, Peer::heard_another_pid);
+    }
+
+    fn on_link(&mut self, from_link: FromLink) {
+        match from_link {
+            FromLink::Frame(tapped) => match self.neighbor_at(tapped.key) {
+                Some(via) => self.on_frame(via, tapped),
+                None => debug!(from = %tapped.key.remote, port = %tapped.key.port,
+                    local = %tapped.key.local,
+                    "FlexNet message from a station that is no neighbor; dropped"),
+            },
+            FromLink::Up(key, how) => {
+                if let Some(via) = self.neighbor_at(key) {
+                    self.on_link_up(via, how);
+                }
+            }
+            FromLink::AnotherPid(key) => {
+                if let Some(via) = self.neighbor_at(key) {
+                    self.on_another_pid(via);
+                }
+            }
+            FromLink::Nodes { .. } => {}
+        }
+    }
+
+    fn on_report(&self, report: Report) {
+        match report {
+            Report::Resolve(address, reply) => drop(reply.send(self.resolve(address))),
+            Report::Destinations(reply) => drop(reply.send(self.destinations())),
+            Report::Links(reply) => drop(reply.send(self.links.listed())),
+        }
+    }
+
+    fn resolve(&self, address: station::Id) -> Option<Via<port::Num>> {
+        self.reached_at(self.table.resolve(address)?.via)
+    }
+
+    fn reached_at(&self, neighbor: station::Id) -> Option<Via<port::Num>> {
+        self.peers.keys().find(|via| via.id == neighbor).copied()
+    }
+
+    fn destinations(&self) -> Vec<Destination> {
+        let named = |routes::Destination { lowest, route, held_down }| {
+            Some(Destination {
+                callsign: lowest.callsign(),
+                ssids: route.ssids,
+                cost: route.cost,
+                via: self.reached_at(route.via)?,
+                held_down,
+            })
+        };
+        self.table.destinations().filter_map(named).collect()
+    }
+}
+
+impl served::Thread for Flexnet {
+    type Tap = FromLink;
+    type Command = Command;
+    type Key = ();
+
+    fn deadline(&self) -> Option<Instant> {
+        Some(self.next_tick)
+    }
+
+    fn pick(&self, timeout: Duration) -> Picked<FromLink, Command, ()> {
+        served::pick(&self.tap, &self.commands, &[], &[], timeout)
+    }
+
+    fn step(&mut self, picked: Picked<FromLink, Command, ()>, now: Instant) -> bool {
+        self.now = now;
+        self.table.tick(self.ticks());
+        match picked {
+            Picked::Tap(from_link) => self.on_link(from_link),
+            Picked::Command(Command::Report(report)) => self.on_report(report),
+            Picked::Command(Command::Quiesce(down)) => self.quiescing.ask(down),
+            Picked::Command(Command::Shutdown) | Picked::CommandsGone | Picked::TapGone => {
+                return false;
+            }
+            Picked::Session(..) | Picked::Aborted(..) | Picked::Nothing => {}
+        }
+        self.tend();
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests;

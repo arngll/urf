@@ -36,6 +36,7 @@ pub(crate) fn stated(
             coverage: node.coverage,
             far_ends: node.far_ends,
         }),
+        flexnet: None,
         arngll: stated.arngll,
         ports,
     })

@@ -302,7 +302,7 @@ pub(crate) enum Closed {
     DaemonShutdown,
     /// No way to the node: a circuit that could not be placed.
     NoRoute,
-    /// NET/ROM or ROSE is on the link to that station.  LinBPQ keeps
+    /// NET/ROM, ROSE or FlexNet is on the link to that station.  LinBPQ keeps
     /// text off such a link, dropping what arrives on it, and nothing
     /// on the link would tell the far end a session had joined it.
     InternodeLink,

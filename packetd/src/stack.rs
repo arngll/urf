@@ -10,9 +10,10 @@ use urf::station;
 use urf::station::wire::Step;
 
 use crate::config::{DEFAULT_DISCONNECT_WITHIN, NetromConfig, PortNetrom, RoseConfig};
+use crate::flexnet;
 use crate::identity::{
-    Applied, Configured, Identity, Neighbor, NetromNode, NotRemoved, RoseNode, RoseRoute, Routes,
-    UnknownNeighbor,
+    Applied, Configured, FlexnetNode, Identity, Neighbor, NetromNode, NotRemoved, RoseNode,
+    RoseRoute, Routes, UnknownNeighbor,
 };
 use crate::port;
 use crate::rose;
@@ -57,22 +58,31 @@ pub(crate) struct Stack {
     quiescing_since: OnceLock<Instant>,
 }
 
+type FlexnetTap = crossbeam_channel::Receiver<switch::FromLink>;
+
 type Running<H> = Option<(H, JoinHandle<()>)>;
 
 struct Inner {
     switch: switch::Handle,
     netrom: Option<(Netrom, Running<router::Handle>)>,
     rose: Option<(Rose, Running<rose::Handle>)>,
+    flexnet: (FlexnetTap, Running<flexnet::Handle>),
     configured: Configured,
     routes: Routes,
 }
 
 impl Stack {
-    pub(crate) fn new(switch: switch::Handle, netrom: Option<Netrom>, rose: Option<Rose>) -> Self {
+    pub(crate) fn new(
+        switch: switch::Handle,
+        netrom: Option<Netrom>,
+        rose: Option<Rose>,
+        flexnet: FlexnetTap,
+    ) -> Self {
         let inner = Inner {
             switch,
             netrom: netrom.map(|n| (n, None)),
             rose: rose.map(|r| (r, None)),
+            flexnet: (flexnet, None),
             configured: Configured::default(),
             routes: Routes::default(),
         };
@@ -111,6 +121,10 @@ impl Stack {
         self.inner().rose()
     }
 
+    pub(crate) fn flexnet(&self) -> Option<flexnet::Handle> {
+        self.inner().flexnet()
+    }
+
     pub(crate) fn node(&self) -> Option<station::Id> {
         let inner = self.inner();
         let identity = inner.configured.identity();
@@ -119,6 +133,7 @@ impl Stack {
             .as_ref()
             .map(|n| n.id)
             .or_else(|| identity.rose.as_ref().map(|r| r.ax25))
+            .or_else(|| identity.flexnet.as_ref().map(FlexnetNode::address))
             .or_else(|| {
                 inner.switch.radio_ports().into_iter().find_map(|p| identity.answers_on(p).address)
             })
@@ -151,6 +166,9 @@ impl Stack {
         }
         let netrom_restarted = inner.netrom_changed(old.netrom.as_ref(), new.netrom.as_ref());
         inner.rose_changed(old.rose.as_ref(), new.rose.as_ref());
+        if old.flexnet != new.flexnet {
+            inner.restart_flexnet();
+        }
         Ok(Outcome { applied, netrom_restarted })
     }
 
@@ -224,12 +242,13 @@ impl Stack {
     pub(crate) fn quiesce(&self) -> usize {
         let since = *self.quiescing_since.get_or_init(Instant::now);
         let deadline = since + self.disconnect_within;
-        let (switch, router, rose) = {
+        let (switch, router, rose, flexnet) = {
             let inner = self.inner();
-            (inner.switch.clone(), inner.router(), inner.rose())
+            (inner.switch.clone(), inner.router(), inner.rose(), inner.flexnet())
         };
         switch.take_no_more_links();
-        let layers = [router.map(|r| r.quiesce()), rose.map(|r| r.quiesce())];
+        let layers =
+            [router.map(|r| r.quiesce()), rose.map(|r| r.quiesce()), flexnet.map(|f| f.quiesce())];
         for down in layers.into_iter().flatten() {
             let _ = down.recv_deadline(deadline);
         }
@@ -246,6 +265,7 @@ impl Stack {
         if let Some((_, running)) = &mut inner.rose {
             panicked |= stop(running.take(), "rose", rose::Handle::shutdown);
         }
+        panicked |= stop(inner.flexnet.1.take(), "flexnet", flexnet::Handle::shutdown);
         panicked
     }
 }
@@ -265,6 +285,10 @@ impl Inner {
 
     fn rose(&self) -> Option<rose::Handle> {
         self.rose.as_ref()?.1.as_ref().map(|(handle, _)| handle.clone())
+    }
+
+    fn flexnet(&self) -> Option<flexnet::Handle> {
+        self.flexnet.1.as_ref().map(|(handle, _)| handle.clone())
     }
 
     fn runs_netrom_on(&self, port: port::Num) -> bool {
@@ -375,6 +399,22 @@ impl Inner {
         match rose::start(setup) {
             Ok(started) => *running = Some(started),
             Err(e) => tracing::error!(error = %e, "ROSE: the switch did not start"),
+        }
+    }
+
+    fn restart_flexnet(&mut self) {
+        let node = self.configured.identity().flexnet.clone();
+        let (tap, running) = &mut self.flexnet;
+        stop(running.take(), "flexnet", flexnet::Handle::shutdown);
+        let neighbors = node.iter().flat_map(|node| &node.neighbors);
+        self.switch.flexnet_neighbors_are(neighbors.map(|neighbor| neighbor.at).collect());
+        let Some(node) = node else {
+            return;
+        };
+        let setup = flexnet::Setup { switch: self.switch.clone(), node, tap: tap.clone() };
+        match flexnet::start(setup) {
+            Ok(started) => *running = Some(started),
+            Err(e) => tracing::error!(error = %e, "FlexNet: the thread did not start"),
         }
     }
 

@@ -14,6 +14,7 @@ use super::super::descriptor::Descriptor;
 use super::super::rings::{self, Rings};
 use super::super::{Number, Refused};
 use super::{Binds, Rung, Service, stopping};
+use crate::flexnet::NoFlexnet;
 use crate::neighbor::NeighborLink;
 use crate::rose::NoRose;
 use crate::router::NoRouter;
@@ -46,6 +47,9 @@ impl Service {
         };
         if let Some(rose) = self.0.stack.rose() {
             links.extend(rose.links().await.map_err(|NoRose| stopping())?);
+        }
+        if let Some(flexnet) = self.0.stack.flexnet() {
+            links.extend(flexnet.links().await.map_err(|NoFlexnet| stopping())?);
         }
         Ok(links.iter().filter_map(|link| self.neighbor_link(link)).collect())
     }

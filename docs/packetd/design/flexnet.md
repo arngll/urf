@@ -12,9 +12,10 @@ routes, from the published papers.  The second says what two FlexNet
 nodes send each other, which the papers leave out.  The third is a
 design for packetd to take part in such a network as a node, beside
 NET/ROM, ROSE and ARNGLL.  **Of the design, the messages, a neighbor's
-link and the table of destinations are built, and nothing in packetd
-uses them yet.**  Today packetd can use a FlexNet network only the way a
-user does, which the last section of the first part describes.
+link, the table of destinations and the thread that runs them are built,
+and nothing configures the thread yet.**  Today packetd can use a FlexNet
+network only the way a user does, which the last section of the first part
+describes.
 
 ## Sources
 
@@ -477,9 +478,22 @@ tables, take links down and bring them back, and check what
 The thread in packetd owns one `routes` and a `peer` for each neighbor.
 It places and answers the links with the calls the NET/ROM router uses
 for its neighbors, reads and writes them under PID 0xCE, and feeds the
-state machines.  It exposes a handle with typed requests, as every
+state machines.  A message that cannot be read is ignored.  It exposes a
+handle with typed requests, as every
 thread does: to resolve an address to a neighbor and port, and to read
 the table.
+
+Whether our hello goes at once depends on who placed the link, so the link
+thread says that when it reports a link up.  When both nodes call at once
+their two calls make one link, and each node counts as the one that was
+called: both send their hello without waiting, and neither can wait for the
+other.  A link that was up before the thread first used it is treated as one the
+neighbor placed, for the same reason.
+
+The thread gives each `peer` the entries it owes its neighbor on every
+tick.  Until connections through the node are built it gives none, whatever
+`routes` holds, so nothing learned is announced.  A ceiling that is owed is
+sent.
 
 Connections through the node are the switch's work, and the switch
 already does the same thing for ROSE: a frame whose next digipeater is

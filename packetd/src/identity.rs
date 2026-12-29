@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use protocol::flexnet::peer::Role;
 use protocol::netrom::routing::Via;
 use urf::arngll;
 use urf::ax25::wire::Path;
@@ -12,8 +13,8 @@ use urf::packet::link::Mode;
 use urf::packet::wire::Bounded;
 use urf::rose::wire::FarEnds;
 use urf::rose::{Address, MaxCalls, Prefix};
-use urf::station;
 use urf::station::wire::NeighborOptions;
+use urf::station::{self, Callsign, SsidRange};
 use urf::{netrom, rose};
 
 use crate::port;
@@ -55,6 +56,25 @@ impl RoseNode {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FlexnetNode {
+    pub(crate) callsign: Callsign,
+    pub(crate) ssids: SsidRange,
+    pub(crate) neighbors: Vec<FlexnetNeighbor>,
+}
+
+impl FlexnetNode {
+    pub(crate) fn address(&self) -> station::Id {
+        station::Id::new(self.callsign, self.ssids.lowest())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FlexnetNeighbor {
+    pub(crate) at: Via<port::Num>,
+    pub(crate) role: Role,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PortIdentity {
     pub(crate) address: Option<station::Id>,
@@ -65,6 +85,7 @@ pub(crate) struct PortIdentity {
 pub(crate) struct Identity {
     pub(crate) netrom: Option<NetromNode>,
     pub(crate) rose: Option<RoseNode>,
+    pub(crate) flexnet: Option<FlexnetNode>,
     pub(crate) arngll: Option<arngll::Address>,
     pub(crate) ports: BTreeMap<port::Num, PortIdentity>,
 }
@@ -78,12 +99,13 @@ impl Identity {
             digipeat: address.and(named.map(|p| p.digipeat.clone())).unwrap_or_default(),
             netrom: self.netrom_address(),
             rose: self.rose_address(),
+            flexnet: self.flexnet_address(),
             hamaddr: self.arngll.map(arngll::Address::ham_addr),
         }
     }
 
     fn node_address(&self) -> Option<station::Id> {
-        self.netrom_address().or_else(|| self.rose_address())
+        self.netrom_address().or_else(|| self.rose_address()).or_else(|| self.flexnet_address())
     }
 
     fn netrom_address(&self) -> Option<station::Id> {
@@ -92,6 +114,10 @@ impl Identity {
 
     fn rose_address(&self) -> Option<station::Id> {
         self.rose.as_ref().map(|r| r.ax25)
+    }
+
+    fn flexnet_address(&self) -> Option<station::Id> {
+        self.flexnet.as_ref().map(FlexnetNode::address)
     }
 }
 

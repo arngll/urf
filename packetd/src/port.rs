@@ -48,6 +48,7 @@ pub(crate) struct Answers {
     pub(crate) digipeat: Vec<station::Id>,
     pub(crate) netrom: Option<station::Id>,
     pub(crate) rose: Option<station::Id>,
+    pub(crate) flexnet: Option<station::Id>,
     pub(crate) hamaddr: Option<HamAddr>,
 }
 
@@ -362,7 +363,11 @@ impl Mac {
 
     pub(crate) fn runs_layer3_at(&self, id: station::Id) -> bool {
         let answers = self.answering();
-        answers.netrom == Some(id) || answers.rose == Some(id)
+        [answers.netrom, answers.rose, answers.flexnet].contains(&Some(id))
+    }
+
+    pub(crate) fn runs_flexnet(&self) -> bool {
+        self.answering().flexnet.is_some()
     }
 
     pub(crate) fn runs_netrom(&self) -> bool {

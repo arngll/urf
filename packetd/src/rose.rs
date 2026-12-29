@@ -719,7 +719,7 @@ impl served::Thread for Rose {
         self.now = now;
         match picked {
             Picked::Tap(FromLink::Frame(tapped)) => self.on_tapped(tapped),
-            Picked::Tap(FromLink::Up(via)) => self.neighbor_reached(via),
+            Picked::Tap(FromLink::Up(key, _)) => self.neighbor_reached(key.far_end()),
             Picked::TapGone => {
                 info!("the switch is gone; rose stopping");
                 return false;
@@ -732,7 +732,7 @@ impl served::Thread for Rose {
             Picked::Session(key, Ok(request)) => self.on_request(key, request),
             Picked::Session(key, Err(session::Gone)) => self.session_gone(key),
             Picked::Aborted(key, clear) => self.aborted(key, clear),
-            Picked::Tap(FromLink::Nodes { .. }) | Picked::Nothing => {}
+            Picked::Tap(FromLink::Nodes { .. } | FromLink::AnotherPid(_)) | Picked::Nothing => {}
         }
         self.fire_timers();
         self.tend();

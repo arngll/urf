@@ -272,6 +272,15 @@ impl<T: Default> Links<T> {
         }
     }
 
+    pub(crate) fn ride(&mut self, via: Via<port::Num>, switch: &switch::Handle) -> bool {
+        let key = LinkKey { port: via.port, remote: via.id, local: self.local };
+        let Some(session) = switch.ride(&key, self.owner.served()) else {
+            return false;
+        };
+        self.links.insert(via, Link::new(self.local, session, false));
+        true
+    }
+
     /// A link the neighbor placed, up already: the owner's end came
     /// with the first frame off it.  A link already known keeps what
     /// it queued and what the protocol keeps of it.
@@ -449,6 +458,12 @@ impl<T: Default> Links<T> {
     /// How much waits for the link to `via`.
     pub(crate) fn queued(&self, via: Via<port::Num>) -> usize {
         self.links.get(&via).map_or(0, |link| link.queued.len())
+    }
+
+    pub(crate) fn unsent(&self, via: Via<port::Num>) -> usize {
+        self.links
+            .get(&via)
+            .map_or(0, |link| link.queued.len() + link.reader.figures().sending.unsent)
     }
 
     pub(crate) fn have_more_to_send(&self) -> bool {

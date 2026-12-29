@@ -21,7 +21,7 @@ use protocol::ax25::state::{
 use protocol::seq::Window;
 use protocol::timers::{Attempt, TimerChange};
 use urf::ax25;
-use urf::ax25::codec::{Addressed, Frame};
+use urf::ax25::codec::Addressed;
 use urf::ax25::wire::{ClientPid, OptionName, Setting};
 use urf::packet::wire::{Bounded, ResetRefused};
 use urf_protocol::ax25::{ControlField, Modulus, Pid, SupervisoryKind, UnnumberedKind};
@@ -29,7 +29,7 @@ use urf_protocol::ax25::{ControlField, Modulus, Pid, SupervisoryKind, Unnumbered
 use crate::deadlines::Deadlines;
 use crate::port::NoRoute;
 use crate::session;
-use crate::switch::{self, Admitted, LinkKey, Opened, Owner};
+use crate::switch::{self, Admitted, CameUp, LinkKey, Opened, Owner};
 
 /// How soon what a full session or tap could not take is offered again.
 /// A reader or a tap that makes room does not wake the link, so the
@@ -158,6 +158,7 @@ pub(crate) struct LinkThread {
     joined: u64,
     awaits_its_user: bool,
     let_go: bool,
+    peer_called: bool,
     queued: Queued,
     /// Reassembly of PID 0x08 segments from the peer, and the
     /// segmenting of what the session writes.
@@ -165,9 +166,9 @@ pub(crate) struct LinkThread {
     reassembles: bool,
     /// Compression, when both sides agreed to it at XID.
     compression: CompressSession,
-    /// Where NET/ROM and ROSE frames go; text goes to the session.
+    /// Where NET/ROM, ROSE and FlexNet frames go; text goes to the session.
     taps: switch::Taps,
-    /// A NET/ROM or ROSE frame its tap had no room for, with the
+    /// A network layer's frame its tap had no room for, with the
     /// tap's name; what is behind it fills the receive window as
     /// text does.
     untapped: VecDeque<(Owner, switch::FromLink)>,
@@ -439,11 +440,8 @@ impl Queued {
     }
 }
 
-fn asks_for_a_link(frame: &Frame) -> bool {
-    matches!(
-        frame.control(),
-        ControlField::U { kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme, .. }
-    )
+fn asks_for_a_link(control: ControlField) -> bool {
+    matches!(control, ControlField::U { kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme, .. })
 }
 
 fn rejects(control: ControlField) -> bool {
@@ -502,6 +500,7 @@ impl LinkThread {
             joined: 0,
             awaits_its_user: true,
             let_go: false,
+            peer_called: false,
             queued: Queued::default(),
             segments: SegmentSession::new(),
             reassembles: false,
@@ -615,6 +614,9 @@ impl LinkThread {
                 self.serve_as(Writer::Layer3(Owner::Netrom), router, None);
             }
             switch::Served::Rose(rose) => self.serve_as(Writer::Layer3(Owner::Rose), rose, None),
+            switch::Served::Flexnet(flexnet) => {
+                self.serve_as(Writer::Layer3(Owner::Flexnet), flexnet, None);
+            }
             switch::Served::Circuit(pid, attachment, paclen) => {
                 self.serve_as(Writer::Client(pid), attachment, paclen);
             }
@@ -1037,6 +1039,7 @@ impl LinkThread {
                 // A DAMA master polls the station, not the link: every
                 // link on the port has its turn.
                 let polled = frame.from_dama_master() && frame.is_poll();
+                self.peer_called |= asks_for_a_link(frame.control());
                 self.handle_event(Event::FrameReceived(frame));
                 if polled {
                     self.switch.polled(&self.key);
@@ -1607,8 +1610,8 @@ impl LinkThread {
     /// is what fills it, sets `own_busy`, and puts RNR on the wire --
     /// the peer stops talking because the application stopped
     /// listening, which is the whole point of the flow control AX.25
-    /// already has.  NET/ROM and ROSE go to their taps the same way: a
-    /// tap with no room holds the frame, what is behind it fills the
+    /// already has.  NET/ROM, ROSE and FlexNet go to their taps the same
+    /// way: a tap with no room holds the frame, what is behind it fills the
     /// window, and the peer hears RNR; nothing is lost.  A PID nobody
     /// consumes is dropped and counted.
     fn drain_to_session(&mut self) {
@@ -1734,7 +1737,16 @@ impl LinkThread {
             self.heard_for_a_peer();
             self.ring_if_new(pid);
         }
+        self.tell_of_another_pid(pid);
         self.deliver(pid, data)
+    }
+
+    fn tell_of_another_pid(&mut self, pid: Pid) {
+        for owner in Owner::ALL {
+            if owner.pid() != pid && !owner.allows_other_pids() && self.uses(owner) {
+                self.offer_tap(owner, switch::FromLink::AnotherPid(self.key));
+            }
+        }
     }
 
     fn start_over_or_tell_of(&mut self, lost: Vec<Lost>) {
@@ -2034,11 +2046,24 @@ impl LinkThread {
         }
         self.queued.for_a_new_link(&sent_again_for);
         self.report_figures();
+        let answered = std::mem::take(&mut self.peer_called);
         let via = self.key.far_end();
         for owner in Owner::ALL {
             if self.switch.is_neighbor_of(owner, &via) {
-                self.offer_tap(owner, switch::FromLink::Up(via));
+                let how = self.came_up_for(owner, answered);
+                self.offer_tap(owner, switch::FromLink::Up(self.key, how));
             }
+        }
+    }
+
+    fn came_up_for(&self, owner: Owner, answered: bool) -> CameUp {
+        let user = self.users.get(&Writer::Layer3(owner)).filter(|user| !user.leaving);
+        if user.is_some_and(|user| user.told_up) {
+            CameUp::StartedOver
+        } else if answered {
+            CameUp::Answered
+        } else {
+            CameUp::Called
         }
     }
 
@@ -2085,7 +2110,7 @@ impl LinkThread {
                 true
             }
             Err(_) if self.outlasts_text() => {
-                // The router, or ROSE, uses this link: it stays, and
+                // The router, ROSE or FlexNet uses this link: it stays, and
                 // the text nobody serves is dropped.
                 warn!(
                     port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
@@ -2135,7 +2160,7 @@ impl LinkThread {
         self.users.get(&Writer::Layer3(owner)).is_some_and(|user| !user.leaving)
     }
 
-    /// Whether the router or ROSE uses this link.
+    /// Whether the router, ROSE or FlexNet uses this link.
     fn has_owner(&self) -> bool {
         Owner::ALL.into_iter().any(|owner| self.has(Writer::Layer3(owner)))
     }
@@ -2180,6 +2205,7 @@ impl LinkThread {
         let runs_here = match owner {
             Owner::Netrom => self.switch.mac(self.key.port).is_some_and(|mac| mac.runs_netrom()),
             Owner::Rose => true,
+            Owner::Flexnet => self.switch.mac(self.key.port).is_some_and(|mac| mac.runs_flexnet()),
         };
         runs_here && self.taps.get(owner).is_some()
     }
@@ -2251,7 +2277,7 @@ impl LinkThread {
         let Some(Attempt { number, of }) = self.link.attempt(&self.ctx) else {
             return;
         };
-        if !effects.transmit.iter().any(asks_for_a_link) {
+        if !effects.transmit.iter().any(|frame| asks_for_a_link(frame.control())) {
             return;
         }
         if negotiating && !matches!(self.link, Link::SabmeTried(_)) {
@@ -2567,6 +2593,7 @@ impl LinkThread {
     /// Tell the session, and the router, the link is down, once: the
     /// session after what it has not yet read.
     fn close_session(&mut self, why: session::Closed) {
+        self.peer_called = false;
         self.report_figures();
         self.figures = session::Figures::default();
         self.cut_short();

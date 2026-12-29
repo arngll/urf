@@ -22,6 +22,7 @@ mod busy;
 mod config;
 mod deadlines;
 mod dupe;
+mod flexnet;
 mod heard;
 mod identity;
 mod link_mode;
@@ -237,12 +238,25 @@ fn main() -> anyhow::Result<()> {
     // given to the switch before any link is built.
     let (netrom_tap_tx, netrom_tap_rx) = crossbeam_channel::bounded(1024);
     let (rose_tap_tx, rose_tap_rx) = crossbeam_channel::bounded(1024);
+    let (flexnet_tap_tx, flexnet_tap_rx) = crossbeam_channel::bounded(1024);
     let (rose_users_tx, rose_users_rx) = crossbeam_channel::bounded(16);
     let (relaying_tx, relaying_rx) = tokio::sync::mpsc::channel(64);
-    let (switch, mgmt_rx) = switch_over(&config, &ports, netrom_tap_tx, rose_tap_tx, rose_users_tx);
+    let taps = switch::Taps {
+        netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
+        rose: config.rose.as_ref().map(|_| rose_tap_tx),
+        flexnet: Some(flexnet_tap_tx),
+    };
+    let (switch, mgmt_rx) = switch_over(&config, &ports, taps, rose_users_tx);
     let switch = switch.with_relaying(relaying_tx);
     runtime.spawn(arngll::relay(switch.clone(), Arc::new(acks::Tokio), relaying_rx));
-    let stack = Arc::new(stack_of(&config, &switch, netrom_tap_rx, rose_tap_rx, rose_users_rx));
+    let stack = Arc::new(stack_of(
+        &config,
+        &switch,
+        netrom_tap_rx,
+        rose_tap_rx,
+        rose_users_rx,
+        flexnet_tap_rx,
+    ));
 
     let health = runtime.block_on(serve_control(
         &config,
@@ -319,8 +333,7 @@ fn ports_of(
 fn switch_over(
     config: &config::Config,
     ports: &[PortSetup],
-    netrom_tap_tx: crossbeam_channel::Sender<switch::FromLink>,
-    rose_tap_tx: crossbeam_channel::Sender<switch::FromLink>,
+    taps: switch::Taps,
     rose_users_tx: crossbeam_channel::Sender<switch::UserLink>,
 ) -> (switch::Handle, crossbeam_channel::Receiver<switch::Command>) {
     let switch_ports: BTreeMap<port::Num, Arc<port::Mac>> =
@@ -328,12 +341,8 @@ fn switch_over(
     let (switch, mgmt_rx) =
         switch::Handle::with_max_links(Arc::new(switch_ports), config.node.max_links);
     let user_access = config.rose.as_ref().and_then(|rose| rose.user_access);
-    let switch = switch
-        .with_taps(switch::Taps {
-            netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
-            rose: config.rose.as_ref().map(|_| rose_tap_tx),
-        })
-        .with_rose_users(user_access.map(|access| switch::RoseUsers {
+    let switch =
+        switch.with_taps(taps).with_rose_users(user_access.map(|access| switch::RoseUsers {
             links: rose_users_tx,
             link_resets: access.link_resets,
         }));
@@ -346,6 +355,7 @@ fn stack_of(
     netrom_tap: crossbeam_channel::Receiver<switch::FromLink>,
     rose_tap: crossbeam_channel::Receiver<switch::FromLink>,
     rose_users: crossbeam_channel::Receiver<switch::UserLink>,
+    flexnet_tap: crossbeam_channel::Receiver<switch::FromLink>,
 ) -> stack::Stack {
     let netrom = config.netrom.clone().map(|netrom| stack::Netrom {
         config: netrom,
@@ -358,7 +368,7 @@ fn stack_of(
         users: rose_users,
         random: rose::random_byte,
     });
-    stack::Stack::new(switch.clone(), netrom, rose)
+    stack::Stack::new(switch.clone(), netrom, rose, flexnet_tap)
         .disconnecting_within(config.node.disconnect_within)
 }
 
