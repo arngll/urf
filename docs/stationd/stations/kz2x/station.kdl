@@ -30,7 +30,7 @@ netrom {
     id "KZ2X-3"
 
     // The neighbors over the Internet, which are all on the port of one
-    // channel of axinetd; axinetd.kdl says where each is.  A configured route is locked: it
+    // channel of ipmodemd; ipmodemd.kdl says where each is.  A configured route is locked: it
     // survives an interval with nothing heard, which a learned one
     // does not.  inp3=#true on the ones that speak it, which adds a
     // measured round trip and a hop count to what NET/ROM's quality
@@ -67,7 +67,7 @@ tnc {
 
 programs {
     modem "timberwolf" "/etc/urf/timberwolf.kdl"
-    axinetd "axinetd" "/etc/urf/axinetd.kdl"
+    ipmodemd "ipmodemd" "/etc/urf/ipmodemd.kdl"
     packetd "packetd" "/etc/urf/packetd.kdl"
     aprsd "aprsd" "/etc/urf/aprsd.kdl"
 }

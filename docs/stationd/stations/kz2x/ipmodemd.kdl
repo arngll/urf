@@ -1,7 +1,7 @@
-// KZ2X — axinetd: AX.25 over the Internet, where ax25ipd was.
+// KZ2X — ipmodemd: AX.25 over the Internet, where ax25ipd was.
 
-// packetd.kdl names the same socket in its `axinetd` modem.
-listen unix "/run/axinetd/axinetd.sock"
+// packetd.kdl names the same socket in its `ipmodemd` modem.
+listen unix "/run/ipmodemd/ipmodemd.sock"
 
 // The sockets that datagrams are sent from and received on.  "*" is
 // every address of the machine, IPv4 and IPv6.

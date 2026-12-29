@@ -15,7 +15,7 @@ explicitly not a goal.
 | Layer | Component | Role |
 |---|---|---|
 | Device | timberwolf | Softmodem; a gRPC frame source and sink.  It is the device model: there are no legacy hardware TNCs. |
-| Device | `axinetd` | The same shape as timberwolf: a gRPC frame source and sink, which tunnels AX.25 over UDP.  packetd attaches to any frame transport, RF and IP alike. |
+| Device | `ipmodemd` | An IP modem.  It has the same shape as timberwolf, a gRPC frame source and sink, and carries frames over UDP and TCP.  packetd attaches to any frame transport, RF and IP alike. |
 | Protocol | packetd | Solely the protocols: AX.25, NET/ROM, ROSE, ARNGLL, INP3.  Its state is restricted to the protocol state machines. |
 | Session | stationd (the station daemon) | Handles logical sessions for both RF and Internet protocols.  It accepts incoming RF sessions from packetd, routes each caller by destination, and hands the call to a program.  It has the station's Internet listeners, and starts a program for each connection.  It starts the station's services, and also hosts what is long-running: the forwarding partners' timers, beacons, and the slots of TTY-Link. |
 | Session | `telnet`, `ssh` | Each serves one Internet connection: it logs the caller in and spawns a program for the session.  `ssh` also starts `sftp` for a client that asks for files. |

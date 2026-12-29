@@ -163,7 +163,7 @@ heard list.
 ### 4.1 stationd
 
 stationd is the station.  It reads the station configuration, starts the
-modem, `axinetd`, packetd and the station's other programs that the
+modem, `ipmodemd`, packetd and the station's other programs that the
 configuration names, and keeps them and its services running
 ([supervision](supervision.md)).  It also:
 

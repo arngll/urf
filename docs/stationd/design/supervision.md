@@ -26,7 +26,7 @@ know nothing of the station, on a socket that it binds itself, and it is
 a client of packetd.
 
 The other kind can run without stationd, and each has a configuration of
-its own: the modem, `axinetd`, packetd, and the programs that are
+its own: the modem, `ipmodemd`, packetd, and the programs that are
 clients of packetd, which are `aprsd`, `ipgated` and `kissemud`.
 stationd starts those that the `programs` section of its configuration
 names ([config](../config.md)), so starting stationd starts the whole
@@ -224,7 +224,7 @@ stationd writes the helper directory into `messagesd`'s block as `libexec`,
 and `messagesd` starts `rfmsgsfwd` from it.
 
 A program starts after those it depends on.  The modem is first, then
-`axinetd`, then packetd, which connects to both.  stationd then
+`ipmodemd`, then packetd, which connects to both.  stationd then
 configures packetd over its control socket and tells it to serve
 clients.  The services come next, and after them the clients of packetd,
 in the order listed above and with `lsockemud` last.  packetd has the
@@ -338,7 +338,7 @@ Last, stationd ends what is left, from the callers inward:
    stationd's own circuits on it end with stationd's registration.
 4. It stops the programs it started, in the reverse of the order they
    started in, so that a program outlives those that depend on it: the
-   clients of packetd, the services that are left, packetd, `axinetd`
+   clients of packetd, the services that are left, packetd, `ipmodemd`
    and the modem.
    It sends SIGTERM to one, waits up to five seconds for it to exit,
    kills it if it has not, and then goes on to the one before.  packetd

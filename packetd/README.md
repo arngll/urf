@@ -7,7 +7,7 @@ Applications reach it through `packet.v1`, a gRPC interface that gives
 them circuits and unconnected packets.  packetd does no modulation of
 its own: each port is a channel of a modem that packetd reaches over
 gRPC, such as [timberwolf](../timberwolf) or one of the two programs in
-this crate, `ether` and `axinetd`, that present the same interface as a
+this crate, `ether` and `ipmodemd`, that present the same interface as a
 modem.
 
 The live tests start LinBPQ, JNOS2 and Direwolf and talk to them, and
@@ -33,8 +33,9 @@ Binaries:
   routes, and tells it to serve its clients and start its ports.
 * `ether`: a modem with no radio in it, for tests.  Its channels lose
   and delay frames as decided by a seed.
-* `axinetd <axinetd.kdl>`: carries frames over UDP or TCP, for reaching
-  other stations on the Internet or other software on a network.
+* `ipmodemd <ipmodemd.kdl>`: an IP modem, which carries frames over UDP
+  or TCP, for reaching other stations on the Internet or other software
+  on a network.
 * `call`: places a call, sends a datagram or prints what the node
   hears, through a node's session interface.
 

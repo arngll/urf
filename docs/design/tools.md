@@ -221,7 +221,7 @@ for LinBPQ's tests.
 
 The tests run against a corrected Direwolf.  Its `NCHANNEL` command maps
 a channel to a KISS TNC reached over TCP, which lets packetd reach
-Direwolf through `axinetd` with no audio between them.  Direwolf,
+Direwolf through `ipmodemd` with no audio between them.  Direwolf,
 however, runs connected mode only on the channels of its own modems.  On
 a network channel it refuses to register a callsign, and stops at an
 assertion when a client asks it to connect.  The script therefore edits

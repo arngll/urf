@@ -933,7 +933,7 @@ shows the receiver that the block is missing, and the receiver asks for
 it with a REQ.
 
 The last limit belongs to `urf::kiss::Delimited`, which reads the frames
-of a stream for DIDADIT, for ABTP and for axinetd's TCP channels.
+of a stream for DIDADIT, for ABTP and for ipmodemd's TCP channels.
 Whoever makes one gives it the longest frame of its protocol, and a
 longer one is an error, whether or not its delimiter has come.  An ABTP
 session ends there too.

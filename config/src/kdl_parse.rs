@@ -689,7 +689,7 @@ fn parse_programs(doc: &KdlDocument) -> Result<crate::programs::Programs, Config
     };
     Ok(crate::programs::Programs {
         modem: every("modem")?,
-        axinetd: every("axinetd")?,
+        ipmodemd: every("ipmodemd")?,
         packetd: one("packetd")?,
         aprsd: one("aprsd")?,
         ipgated: one("ipgated")?,

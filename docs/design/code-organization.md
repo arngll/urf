@@ -22,7 +22,7 @@ more programs, each with one job and an interface of its own:
   CONVERS.  `webd` is a fourth.
 - A handler program serves one call or one connection: `ubbnode`,
   `telnet`, `ssh`, `term`, and one program for each Internet protocol.
-- packetd, the modem and `axinetd` are as they are, and still run
+- packetd, the modem and `ipmodemd` are as they are, and still run
   without any of this.
 
 Only a program that keeps running has a name that ends in `d`.  A
@@ -72,14 +72,14 @@ make a set of programs into one station:
 - It starts the station's periodic work.
 
 In order, stationd starts the software modem (timberwolf here),
-`axinetd`, and packetd, which it configures; then `userd`, `messagesd`
+`ipmodemd`, and packetd, which it configures; then `userd`, `messagesd`
 and `chatd`; then, each only if the station is configured with it,
 `webd`, `aprsd`, `ipgated`, `kissemud` and `lsockemud`.  The order among
 `userd`, `messagesd` and `chatd` does not matter.  What matters is that
 everything is running before the station serves traffic.
 
 The lower layer does not need stationd.  packetd, the modem and
-`axinetd` work alone, with `packetctl` doing what stationd would do.  A
+`ipmodemd` work alone, with `packetctl` doing what stationd would do.  A
 digipeater in a box on a hill runs those and nothing else.
 
 ### The services
@@ -122,7 +122,7 @@ Each service has an interface made for what it does, as packetd has.
 stationd listens on everything the configuration names.  For the packet
 protocols it asks packetd to listen on the configured endpoints: AX.25
 addresses, NET/ROM aliases, ROSE addresses, on a modem's ports or those
-`axinetd` carries.  For the Internet it listens on TCP and UDP sockets
+`ipmodemd` carries.  For the Internet it listens on TCP and UDP sockets
 itself.  When a call or a connection arrives, stationd gathers what is
 known about it, starts the handler program configured for that
 listener, and gives it that information, probably in its environment.
@@ -558,7 +558,7 @@ Lines are of Rust under `src/`, tests included, with the lines under
 | `urf` | `urf` | 77,200 | The shared library; see below |
 | `urf-protocol` | `urf/protocol` | 560 | AX.25 and NET/ROM frame terms with no codec |
 | `packet-api`, `station-api`, `modem-api`, `aprs-api`, `weather-api` | `api/*` | 44 + 613 | The generated gRPC interfaces |
-| `packetd` | `packetd` | 58,300 + 9,500 | The packet daemon, and the programs `axinetd`, `call`, `ether` and `packetctl` |
+| `packetd` | `packetd` | 58,300 + 9,500 | The packet daemon, and the programs `ipmodemd`, `call`, `ether` and `packetctl` |
 | `protocol` | `packetd/protocol` | 40,200 | The state machines, NET/ROM routing, and the ARNGLL link codec |
 | `stationd` | `stationd` | 37,800 + 3,300 | The station daemon |
 | `ubbnode` | `ubbnode` | 17,300 + 300 | The per-session program |

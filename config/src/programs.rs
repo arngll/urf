@@ -69,7 +69,7 @@ impl fmt::Display for CommandLine {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Programs {
     pub modem: Vec<CommandLine>,
-    pub axinetd: Vec<CommandLine>,
+    pub ipmodemd: Vec<CommandLine>,
     pub packetd: Option<CommandLine>,
     pub aprsd: Option<CommandLine>,
     pub ipgated: Option<CommandLine>,
@@ -79,9 +79,9 @@ pub struct Programs {
 impl Programs {
     pub fn packetd_and_its_modems(&self) -> Vec<(&'static str, &CommandLine)> {
         let modems = self.modem.iter().map(|modem| ("modem", modem));
-        let axinetd = self.axinetd.iter().map(|axinetd| ("axinetd", axinetd));
+        let ipmodemd = self.ipmodemd.iter().map(|ipmodemd| ("ipmodemd", ipmodemd));
         let packetd = self.packetd.iter().map(|packetd| ("packetd", packetd));
-        modems.chain(axinetd).chain(packetd).collect()
+        modems.chain(ipmodemd).chain(packetd).collect()
     }
 
     pub fn clients_of_packetd(&self) -> Vec<(&'static str, &CommandLine)> {

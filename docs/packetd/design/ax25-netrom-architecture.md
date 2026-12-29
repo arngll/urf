@@ -91,7 +91,7 @@ packetd/
 │   ├── metrics.rs         # OpenTelemetry OTLP counters
 │   └── bin/
 │       ├── ether.rs       # A modem with no radio in it (tests, interop)
-│       ├── axinetd.rs       # A frame transport over UDP, shaped like a modem
+│       ├── ipmodemd.rs    # A frame transport over UDP, shaped like a modem
 │       └── call.rs        # Place a call through a node's session interface
 ├── proto/
 │   └── modem.proto        # Copied from timberwolf
@@ -3964,7 +3964,7 @@ modem "tw" {
 }
 
 modem "udp" {
-    address url "http://192.0.2.7:50061"   // an axinetd on another host
+    address url "http://192.0.2.7:50061"   // an ipmodemd on another host
 }
 
 port "vhf" {
@@ -4171,7 +4171,7 @@ gives both a rate and a modulation is refused.
 
 **Modems and ports.**  A modem is a gRPC service that
 speaks `modem.proto` at an address: a timberwolf driving one or more
-radios, an axinetd whose stations are on the Internet, an ether in a test.
+radios, an ipmodemd whose stations are on the Internet, an ether in a test.
 The `modem` table names each one; a port names its modem and the
 channel on it.  The two are decoupled on purpose: a station's frames
 come from more than one source, and one modem drives more than one
@@ -4199,7 +4199,7 @@ port to allocate and is protected by the filesystem, not by trusting
 loopback -- or `http://host:port` (`https://` with TLS) for one
 elsewhere; a bare `host:port` is refused rather than guessed at.
 `ether` takes `--listen` as a path or a `host:port` the same way
-timberwolf does, and `axinetd` has a `listen` line in its file.
+timberwolf does, and `ipmodemd` has a `listen` line in its file.
 
 Any of these addresses may name port 0, which asks the kernel for a
 free port, and `--port-file PATH` says which one it gave.  Once
@@ -4210,7 +4210,7 @@ it can wait for the file and then connect.  The program already holds
 each port when it writes it down, so nothing else can take one in
 between, as it can when a port is found free first and configured
 afterwards.  packetd names `sessions`; `ether` names `modem`;
-`axinetd` names `modem`, and `socket.NAME` for each socket of its
+`ipmodemd` names `modem`, and `socket.NAME` for each socket of its
 configuration file, so that no name chosen in the file can be `modem`.
 A socket path is not listed, since whoever asked for it knows it.  The file
 must not exist beforehand: the program refuses to start over one that
@@ -4227,7 +4227,7 @@ another goes out the way that one came in: the port remembers, per
 station heard on it, the modulation and framing of the last frame
 from that station, and a frame addressed to that station is
 transmitted the same way.  A modem that does not say how it heard a
-frame (`MODULATION_UNKNOWN`, as axinetd and ether report) leaves the
+frame (`MODULATION_UNKNOWN`, as ipmodemd and ether report) leaves the
 port's own choice in force.
 
 `Ports` reports a port's name and what it offers; the modem behind it
@@ -4255,7 +4255,7 @@ the table, and for each modem:
 
 The modem answers each frame when it has sent or refused it, in the
 order of the frames.  timberwolf answers all the frames of a
-transmission once it has unkeyed.  `axinetd` answers a frame when it has
+transmission once it has unkeyed.  `ipmodemd` answers a frame when it has
 sent the datagram or has found that it has no address to send it to, and
 `ether` as soon as it takes the frame, since its carrier is up while the
 frame is on the air.  A refusal is logged.
@@ -4265,7 +4265,7 @@ station (`no_route` in `TransmitResponse`).  Most refusals say nothing of
 the frames that follow: the frame is too long, or a TCP peer is not
 connected at the moment.  `no_route` says that the modem can send no frame
 to that station.
-Only `axinetd` answers so, for a station that no route names and that it
+Only `ipmodemd` answers so, for a station that no route names and that it
 has not heard.  A frame that a link sends carries a sender on which the
 link can be told of this (`port::Leaving::link`).  The task keeps that
 sender until the frame is answered, and if the answer is `no_route` it
@@ -5682,25 +5682,25 @@ than what it will receive.
 stationd's interop tests run packetd
 the same way.
 
-A third modem without a radio is `axinetd`, whose stations are on the
-Internet.  A frame goes to one of them as LinBPQ and ax25ipd send it: its
-bytes and then a CRC-16/X.25 trailer, low byte first, in a UDP datagram.
-The trailer is checked and stripped on receipt, so packetd sees what
-was on the air.  AX.25 and ARNGLL bytes are received alike, which is
-what ARNGLL over UDP means, neither specification defining an
-encapsulation.  Only AX.25 frames are sent, because axinetd finds the
+A third modem without a radio is `ipmodemd`, an IP modem, whose stations
+are on the Internet.  A frame goes to one of them as LinBPQ and ax25ipd
+send it: its bytes and then a CRC-16/X.25 trailer, low byte first, in a
+UDP datagram.  The trailer is checked and stripped on receipt, so packetd
+sees what was on the air.  AX.25 and ARNGLL bytes are received alike,
+which is what ARNGLL over UDP means, neither specification defining an
+encapsulation.  Only AX.25 frames are sent, because ipmodemd finds the
 address a frame goes to from the frame's AX.25 path.
 
-axinetd reads its sockets and channels from a file of its own, which
-[axinetd-config.md](axinetd-config.md) describes.  A channel has a
+ipmodemd reads its sockets and channels from a file of its own, which
+[ipmodemd-config.md](ipmodemd-config.md) describes.  A channel has a
 route for each station on it, named for the station, which says where
 the station is.  So one port of packetd's reaches every station of a
-channel, and axinetd chooses where each frame goes.  The frame is for
+channel, and ipmodemd chooses where each frame goes.  The frame is for
 the next station that has to handle it, the first digipeater that has
 not repeated it or else the destination.  If a route is named for that
 station, or for its callsign with any SSID, the frame goes there.  If
 none is, it goes to the address the station was last heard from, since
-axinetd learns from each frame it receives that the source and the
+ipmodemd learns from each frame it receives that the source and the
 digipeaters that repeated it are at the address it came from.  It
 forgets a station after an hour without a frame from it, and remembers
 at most 1024 on a channel, dropping the one heard longest ago for a
@@ -5710,13 +5710,13 @@ line names, as it does `NODES` on a channel that carries NET/ROM, goes
 to every address of the channel, once to each.  Any other frame for a
 station that is neither named nor learned is not sent, and the answer
 to packetd names the station.  No frame of a link can therefore reach
-more than one host.  `Routes` in `axinetd/routes.rs` makes the choice,
+more than one host.  `Routes` in `ipmodemd/routes.rs` makes the choice,
 without I/O.
 
 A route gives its host by IP address or by DNS name, as many AXUDP
 stations have only a dynamic DNS name to be known by.  A task for each
 such name looks it up at the start and every five minutes, and frames go
-to the address found last (`axinetd/peer.rs`).  axinetd serves its modem
+to the address found last (`ipmodemd/peer.rs`).  ipmodemd serves its modem
 interface once the first lookup of every name has ended, so that the
 NODES broadcast that packetd sends when it reaches the modem finds the
 peers' addresses known.  A failed lookup leaves
@@ -5734,14 +5734,14 @@ takes strangers: the address becomes one of the channel's, to be learned
 from and sent to, until an hour passes with nothing from it.  A socket has
 at most 64 strangers, and a new one takes the place of the one heard least
 recently.  Strangers and learned stations are kept in the same kind of
-table (`heard::Table` in `axinetd/heard.rs`).
+table (`heard::Table` in `ipmodemd/heard.rs`).
 
-An error in receiving on a UDP socket ends axinetd with that error, and
+An error in receiving on a UDP socket ends ipmodemd with that error, and
 stationd starts it again.  If it stayed up it could still send, but it
 would lose every frame that came to that socket.
 
 A route may instead be one TCP connection, as LinBPQ's `TCP-Master`
-and `TCP-Slave` reach a peer: axinetd makes it (`tcp connect`) or
+and `TCP-Slave` reach a peer: ipmodemd makes it (`tcp connect`) or
 takes it (`tcp listen`).  Each frame on the stream is a KISS frame of
 its bytes and trailer, the connection is made again when lost, after a
 wait if it was lost within five seconds of being made, and a frame
@@ -5754,14 +5754,14 @@ a frame for another port is dropped.
 An `xaxtcp connect` route connects to an XRouter AXTCP server, where each
 frame has a two-octet length before it and its trailer after it, and the
 first frame of a connection says who this station is.  [The design of
-axinetd's file](axinetd-config.md) says what of that is known and what is
+ipmodemd's file](ipmodemd-config.md) says what of that is known and what is
 assumed.
 
 A route has one TCP connection at a time.  When the peer of a `tcp listen`
 or `kiss listen` route connects again, the new connection takes the place
-of the old one, which axinetd closes.  A peer that lost power, or whose
+of the old one, which ipmodemd closes.  A peer that lost power, or whose
 NAT device forgot the connection, is therefore served as soon as it is
-back, although nothing told axinetd that the old connection had ended.
+back, although nothing told ipmodemd that the old connection had ended.
 Each connection has its own queue of frames to write.  The frames that
 were still in the queue of the old one are lost with it, as frames on the
 air are, and a frame that is accepted after the change goes to the new
@@ -5769,18 +5769,18 @@ one.
 
 A peer may also vanish and not come back.  TCP on its own notices only
 when it has something to send, and then takes many minutes, so
-axinetd sets two limits on every connection that it makes or accepts
+ipmodemd sets two limits on every connection that it makes or accepts
 (`PEER_LIMITS`, which `urf::tcp::end_if_gone_or_unread` applies).
 Keepalive asks the peer's host whether it is there when nothing has come
 from it for 30 seconds, and every 15 seconds after that.  The TCP user
 timeout ends the connection when the host has answered nothing for 90
-seconds, or has left what was sent to it unread for as long.  axinetd then
+seconds, or has left what was sent to it unread for as long.  ipmodemd then
 connects again, or waits for the peer to, and refuses frames for the peer
 until there is a connection.
 
 That shared wire form is what lets `interop/tests/linbpq/packetd.rs` put
 packetd against LinBPQ itself, the switch these protocols came from:
-packetd's `axinetd` talks to LinBPQ's BPQAXIP port over loopback, so
+packetd's `ipmodemd` talks to LinBPQ's BPQAXIP port over loopback, so
 what is under test is the protocol rather than the medium.  LinBPQ is
 not built here, so these tests are in the package `interop`, which the
 default nextest profile leaves out, and `tools/interop.sh` is what runs
@@ -5828,7 +5828,7 @@ default wants one for curses.
 JNOS2's network interfaces, `winrpr`'s KISS over TCP among them,
 reach only its own TCP/IP stack, which needs a tun device to reach
 the host's.  So it attaches a pseudo-terminal as a KISS TNC, and
-testkit's `SerialLine` joins the master to `axinetd`'s `kiss listen`
+testkit's `SerialLine` joins the master to `ipmodemd`'s `kiss listen`
 route, a KISS TNC's TCP port.  It is driven through its mailbox, as
 from the air: a call to it, and its `C` command, which places a call
 from its gateway.  Two more traps: it overruns a 128-octet buffer
@@ -5846,7 +5846,7 @@ holds.  `tools/linux-vm.sh` reports, starts and stops the guest.
 `tools/interop.sh` starts it when it is down, names it to the tests, and
 stops it at the end if it started it; a guest that is not there, does
 not come up or is in use by another run is a missing dependency, as
-LinBPQ is.  The guest's ax25ipd sends every frame to `axinetd` on the
+LinBPQ is.  The guest's ax25ipd sends every frame to `ipmodemd` on the
 host at UDP port 10294 and takes frames at 10193, so packetd reaches the
 kernel over AXUDP as it reaches LinBPQ.  There is one guest with one set
 of ports, so these tests are in nextest's `linux` group and run one at a
@@ -5883,7 +5883,7 @@ for the same reason do not assert every frame.
 `interop/tests/direwolf/packetd` puts packetd against Direwolf's link
 layer, `ax25_link.c`.  `tools/interop.sh` builds Direwolf and names it
 in `DIREWOLF_BIN`.  Direwolf's `NCHANNEL` command maps one of its
-channels to a KISS TNC over TCP, and that TNC is `axinetd`'s
+channels to a KISS TNC over TCP, and that TNC is `ipmodemd`'s
 `kiss listen` route, so there is no audio between the two.  Direwolf
 allows connected mode only on the channels of its own modems, so the
 script corrects its copy to allow it on a network channel too;
@@ -5961,7 +5961,7 @@ therefore needs the `segment-unnegotiated` option wherever it is named
 `v20+`.  With the option, 600 octets cross whole in both directions.
 
 The tests lose one or two I frames of four by putting a relay between
-Direwolf and `axinetd` that drops each once.  After an exchange both ends
+Direwolf and `ipmodemd` that drops each once.  After an exchange both ends
 recover with SREJ, and the sender sends again only what was lost.  Where
 frames 1 and 2 are lost, whichever end missed them asks with one SREJ
 whose N(R) is 1 and whose information field lists 2, and the other sends

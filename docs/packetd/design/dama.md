@@ -147,7 +147,7 @@ the modem's transmit request.  timberwolf sends a marked frame in the
 first slot in which it hears no carrier, without the random draw
 ([channel-access.md](../../timberwolf/design/channel-access.md)).  It
 still does not transmit over a carrier, so the turn waits for the end of
-the master's own transmission.  `axinetd` and `ether`, which serve the
+the master's own transmission.  `ipmodemd` and `ether`, which serve the
 same interface for other kinds of modem, ignore the mark, and a KISS TNC
 applies its own persistence.  A DAMA slave port on a KISS TNC should have
 the TNC's persistence set to 255.

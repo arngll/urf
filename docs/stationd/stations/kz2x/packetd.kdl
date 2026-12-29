@@ -41,10 +41,10 @@ modem "tw" {
     address unix "/run/timberwolf/modem.sock"
 }
 
-// The Internet, where ax25ipd was.  axinetd.kdl says which stations its
+// The Internet, where ax25ipd was.  ipmodemd.kdl says which stations its
 // channels reach, and how.
-modem "axinetd" {
-    address unix "/run/axinetd/axinetd.sock"
+modem "ipmodemd" {
+    address unix "/run/ipmodemd/ipmodemd.sock"
 }
 
 port "vhf0" {
@@ -73,7 +73,7 @@ port "vhf1" {
 
 // KA5D-7, HB1BBS, KY2D, N3HYM and KW1U.
 port "inet" {
-    modem "axinetd"
+    modem "ipmodemd"
     channel "inet"
     modulation "AFSK1200"
     framing "HDLC"
@@ -84,7 +84,7 @@ port "inet" {
 
 // The loopback the post keeps for testing.
 port "loopback" {
-    modem "axinetd"
+    modem "ipmodemd"
     channel "loopback"
     modulation "AFSK1200"
     framing "HDLC"

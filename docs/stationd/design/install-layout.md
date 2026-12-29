@@ -20,7 +20,7 @@ directories.
 
 The **configuration** is read and never written.  It is the station's
 file and the file of each program that has one (`packetd.kdl`,
-`axinetd.kdl`, `timberwolf.kdl`, `aprsd.kdl`), with whatever else the
+`ipmodemd.kdl`, `timberwolf.kdl`, `aprsd.kdl`), with whatever else the
 operator keeps beside them, such as the `HTML` directory webd serves.
 The operator writes that directory, so it belongs with the
 configuration, and not under `share` with files that a package installs.
@@ -61,7 +61,7 @@ go in `libexec/urf`, which is never in `PATH`.
 
 | Directory | Programs |
 |---|---|
-| `sbin` | `stationd`, `packetd`, `timberwolf`, `axinetd`, `userd`, `messagesd`, `chatd`, `webd`, and where a station runs them `aprsd`, `ipgated`, `lsockemud`, `kissemud`, `ether` |
+| `sbin` | `stationd`, `packetd`, `timberwolf`, `ipmodemd`, `userd`, `messagesd`, `chatd`, `webd`, and where a station runs them `aprsd`, `ipgated`, `lsockemud`, `kissemud`, `ether` |
 | `bin` | `call`, `packetctl` |
 | `libexec/urf` | `telnet`, `ssh`, `sftp`, `finger`, `smtp`, `pop3`, `imap`, `nntp`, `ftp`, `relay`, `term`, `ubbnode`, `rfmsgsfwd`, and the program of a `spawn` service |
 

@@ -131,7 +131,7 @@ static MESSAGESD: Section = Section { keys: &[key("storage", Type::Value)] };
 static PROGRAMS: Section = Section {
     keys: &[
         with("modem", Type::Values, some_values()),
-        with("axinetd", Type::Values, some_values()),
+        with("ipmodemd", Type::Values, some_values()),
         with("packetd", Type::Value, some_values()),
         with("aprsd", Type::Value, some_values()),
         with("ipgated", Type::Value, some_values()),

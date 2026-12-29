@@ -49,7 +49,7 @@ sends what packetd gives it and gives packetd what it hears.
 The IP modem keeps one table for each channel, which says at which
 Internet address a station is.  Today the table is keyed by an AX.25
 address and the modem refuses every frame that is not AX.25
-([axinetd-config.md](axinetd-config.md), "Which route a frame goes
+([ipmodemd-config.md](ipmodemd-config.md), "Which route a frame goes
 to").  For tests, the table is keyed by a station of either protocol,
 so that an ARNGLL frame goes to the address its next station was last
 heard from.  Each protocol says which stations have handled a frame and

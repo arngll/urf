@@ -9,14 +9,14 @@ station is starting stationd.
 |---|---|---|
 | `station.kdl` | stationd, ubbnode | Who the station is: its callsigns, its routes and its services, and the programs stationd starts. |
 | `timberwolf.kdl` | timberwolf | The two radios. |
-| `axinetd.kdl` | axinetd | The stations reached over the Internet, and where each is. |
+| `ipmodemd.kdl` | ipmodemd | The stations reached over the Internet, and where each is. |
 | `packetd.kdl` | packetd | The modems, the ports and the protocols' timers. |
 | `aprsd.kdl` | aprsd | The APRS beacon and gateway. |
 
 The files go in `/etc/urf`, where the `programs` section of `station.kdl`
 says they are.  The addresses from `192.0.2.1` to `192.0.2.5` in
-`axinetd.kdl` stand for the stations' own and have to be replaced, by an
-address or by a DNS name, which `axinetd` looks up.
+`ipmodemd.kdl` stand for the stations' own and have to be replaced, by an
+address or by a DNS name, which `ipmodemd` looks up.
 
 The station runs without writing in `/etc/urf`, which can therefore belong
 to root.  The web interface shows `station.kdl` to the sysop, and the
@@ -52,10 +52,10 @@ the `id` attribute of each card according to the USB port it is plugged
 into gives each an id that stays its own.
 
 The five stations reached over the Internet share one channel of
-`axinetd`, `inet`, and so one port in `packetd.kdl`, as stations on one
+`ipmodemd`, `inet`, and so one port in `packetd.kdl`, as stations on one
 frequency share a radio's.  KA5D-7, HB1BBS, KY2D and N3HYM are reached by
-AXUDP and KW1U over TCP.  Each has a `route` in `axinetd.kdl` named for
-it, by which `axinetd` sends it the frames that are for it and sends them
+AXUDP and KW1U over TCP.  Each has a `route` in `ipmodemd.kdl` named for
+it, by which `ipmodemd` sends it the frames that are for it and sends them
 to no other host.  The channel's `broadcast` line names the two
 destinations whose UI frames go to all five: `NODES`, which NET/ROM's
 routing broadcasts are sent to, and `QST`, which ARP requests are sent
@@ -83,7 +83,7 @@ ExecStart=/usr/local/sbin/stationd /etc/urf/station.kdl
 User=urf
 SupplementaryGroups=audio dialout
 AmbientCapabilities=CAP_NET_BIND_SERVICE
-RuntimeDirectory=stationd timberwolf axinetd packetd packetd-control aprsd
+RuntimeDirectory=stationd timberwolf ipmodemd packetd packetd-control aprsd
 StateDirectory=urf
 KillMode=mixed
 TimeoutStopSec=3min

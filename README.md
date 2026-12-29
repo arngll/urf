@@ -11,8 +11,8 @@ implementations, then sessions and a "terminal" layer, up to
 applications.
 
 * timberwolf: the software modem
-* axinetd: the AX.25-over-IP gateway, a modem that carries frames
-  over UDP and TCP
+* ipmodemd: the IP modem, which carries frames over UDP and TCP
+  as timberwolf carries them over the air
 * packetd: the packet protocol stack
 * stationd: the station daemon: session management and every
   Internet listener.  It starts the programs above when its
@@ -102,14 +102,14 @@ The workspace's crates, from the bottom:
   `timberwolf/audio`, `timberwolf/gpu`) and `timberwolf/testutil`.
 * `packetd`: the packet protocol stack, over its sans-IO protocol
   crate `packetd/protocol`.  Its binaries are `packetd`, `packetctl`,
-  `axinetd`, `call` (places a call through packetd) and `ether` (a
+  `ipmodemd`, `call` (places a call through packetd) and `ether` (a
   modem with no radio, for tests).  `testkit` is what the
   live tests share.
 * `interop`: the tests that start other programs, with a test binary for
   each peer.  `tools/interop.sh` runs them.
 * `stationd`: the station daemon: it listens on packetd and on TCP,
   routes each session by destination, runs a program for it, starts the
-  modem, `axinetd`, packetd and the services, calls the forwarding
+  modem, `ipmodemd`, packetd and the services, calls the forwarding
   partners, starts a program for each connection from the Internet, and
   hosts the beacons and the slots of the ttylink operator port.
   `stationd/session` is the library that runs the program of a session,
@@ -157,11 +157,10 @@ protocols on a single RF "channel" simultaneously.
 
 ## AX.25 over IP
 
-`axinetd` is packetd's AX.25-over-IP gateway: a modem, as packetd
-sees it, whose channels carry frames to other stations over UDP
-(AXUDP) or over TCP, rather than over the air, using both IPv4 and
-IPv6.  Its configuration file names the stations on each channel and
-says where each one is.
+`ipmodemd` is an IP modem.  Its channels carry packetd's frames to
+other stations over UDP (AXUDP) or over TCP, using both IPv4 and
+IPv6, as timberwolf's carry them over the air.  Its configuration
+file names the stations on each channel and says where each one is.
 
 Note that AXIP is not supported: since AXIP merely defines
 an Internet protocol type for AX.25 frames encapsulated in IP
@@ -180,7 +179,7 @@ AXUDP or AXTCP instead.
 Packet protocols, their associated state machines, and logical
 "connection" maintenance, are implemented in `packetd`.  Packetd
 sends and receives frames on configured modems, which can either
-be Timberwolf or axinetd, using a standardized set of gRPCs.
+be Timberwolf or ipmodemd, using a standardized set of gRPCs.
 
 Supported protocols include,
 
@@ -287,7 +286,7 @@ cargo build --release \
 ```
 
 A package named `urf-foo` builds the program `foo`, and `packetd`
-builds `axinetd`, `call` and `packetctl` as well as itself.  A
+builds `ipmodemd`, `call` and `packetctl` as well as itself.  A
 plain `cargo build --release` builds these and everything else
 in the workspace.  `aprsd`, `ipgated`, `kissemud` and `lsockemud`
 are built the same way by a station that wants them.
@@ -301,7 +300,7 @@ or call go in `libexec/urf`:
 sudo install -d /usr/local/sbin /usr/local/bin /usr/local/libexec/urf
 cd target/release
 sudo install -m 755 \
-    stationd packetd axinetd timberwolf userd messagesd chatd webd \
+    stationd packetd ipmodemd timberwolf userd messagesd chatd webd \
     /usr/local/sbin/
 sudo install -m 755 call packetctl /usr/local/bin/
 sudo install -m 755 \
@@ -344,7 +343,7 @@ Each program checks its own file and says what it read:
 ```sh
 stationd --check station.kdl
 packetd --check packetd.kdl
-axinetd --check axinetd.kdl
+ipmodemd --check ipmodemd.kdl
 timberwolf --check timberwolf.kdl
 ```
 

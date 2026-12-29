@@ -82,22 +82,22 @@ use routes::NotSent;
 use sockets::{Sockets, Udp};
 use stations::{Address, Stations};
 
-#[path = "axinetd/callers.rs"]
+#[path = "ipmodemd/callers.rs"]
 mod callers;
-#[path = "axinetd/config.rs"]
+#[path = "ipmodemd/config.rs"]
 mod config;
-#[path = "axinetd/heard.rs"]
+#[path = "ipmodemd/heard.rs"]
 mod heard;
-#[path = "axinetd/peer.rs"]
+#[path = "ipmodemd/peer.rs"]
 mod peer;
-#[path = "axinetd/routes.rs"]
+#[path = "ipmodemd/routes.rs"]
 mod routes;
-#[path = "axinetd/sockets.rs"]
+#[path = "ipmodemd/sockets.rs"]
 mod sockets;
-#[path = "axinetd/stations.rs"]
+#[path = "ipmodemd/stations.rs"]
 mod stations;
 #[cfg(test)]
-#[path = "axinetd/testing.rs"]
+#[path = "ipmodemd/testing.rs"]
 mod testing;
 
 /// What CRC-16/X.25 leaves over a frame and its own trailer, once
@@ -255,7 +255,7 @@ fn first_frame(alias: Callsign, from: station::Id) -> Bytes {
 }
 
 #[derive(Parser)]
-#[command(name = "axinetd", about = "A frame transport over UDP or TCP, shaped like a modem")]
+#[command(name = "ipmodemd", about = "A frame transport over UDP or TCP, shaped like a modem")]
 struct Args {
     #[arg(value_name = "FILE", help = "The configuration file")]
     file: std::path::PathBuf,
@@ -446,7 +446,7 @@ impl Channel {
     }
 }
 
-struct Axinetd {
+struct Ipmodemd {
     udp: Vec<Udp>,
     channels: BTreeMap<String, Channel>,
     listeners: Listeners,
@@ -487,7 +487,7 @@ impl Connecting {
     }
 }
 
-impl Axinetd {
+impl Ipmodemd {
     /// Bind what the channels need and start receiving from every peer.
     async fn start(
         config: &Config,
@@ -726,7 +726,7 @@ async fn serve(
     }
 }
 
-struct Service(Arc<Axinetd>);
+struct Service(Arc<Ipmodemd>);
 
 #[tonic::async_trait]
 impl Modem for Service {
@@ -750,10 +750,10 @@ impl Modem for Service {
         &self,
         request: Request<Streaming<modem::TransmitRequest>>,
     ) -> Result<Response<Self::TransmitStream>, Status> {
-        let axinetd = Arc::clone(&self.0);
+        let ipmodemd = Arc::clone(&self.0);
         let results = request.into_inner().then(move |request| {
-            let axinetd = Arc::clone(&axinetd);
-            async move { Ok(axinetd.transmit_frame(request?).await) }
+            let ipmodemd = Arc::clone(&ipmodemd);
+            async move { Ok(ipmodemd.transmit_frame(request?).await) }
         });
         Ok(Response::new(Box::pin(results)))
     }
@@ -808,26 +808,26 @@ async fn main() -> anyhow::Result<()> {
         println!("{}", config.summary().join("\n"));
         return Ok(());
     }
-    let _telemetry = urf::telemetry::init("axinetd", &urf::telemetry::TelemetryConfig::default())?;
-    let (axinetd, mut receiving) = Axinetd::start(&config, Arc::new(SystemResolver)).await?;
+    let _telemetry = urf::telemetry::init("ipmodemd", &urf::telemetry::TelemetryConfig::default())?;
+    let (ipmodemd, mut receiving) = Ipmodemd::start(&config, Arc::new(SystemResolver)).await?;
     tracing::info!(
         listen = %config.listen,
         channels = ?config.channels,
         mtu = config.mtu,
         "moving frames"
     );
-    for socket in axinetd.udp.iter().flat_map(Udp::sockets) {
-        tracing::info!("axinetd is receiving on {}", socket.local_addr()?);
+    for socket in ipmodemd.udp.iter().flat_map(Udp::sockets) {
+        tracing::info!("ipmodemd is receiving on {}", socket.local_addr()?);
     }
-    let listeners = axinetd.listeners.clone();
-    let modem = ModemServer::new(Service(axinetd));
+    let listeners = ipmodemd.listeners.clone();
+    let modem = ModemServer::new(Service(ipmodemd));
     let port_file = args.port_file.as_deref();
     tokio::select! {
-        served = modems::serve("axinetd", &config.listen, modem, listeners, port_file) => served,
+        served = modems::serve("ipmodemd", &config.listen, modem, listeners, port_file) => served,
         Some(stopped) = receiving.join_next() => Err(stopped?),
     }
 }
 
 #[cfg(test)]
-#[path = "axinetd/tests.rs"]
+#[path = "ipmodemd/tests.rs"]
 mod tests;

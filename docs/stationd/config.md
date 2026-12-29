@@ -569,7 +569,7 @@ tnc {
 }
 programs {
     modem "timberwolf" "/etc/urf/timberwolf.kdl"
-    axinetd "axinetd" "/etc/urf/axinetd.kdl"
+    ipmodemd "ipmodemd" "/etc/urf/ipmodemd.kdl"
     packetd "packetd" "/etc/urf/packetd.kdl"
     aprsd "aprsd" "/etc/urf/aprsd.kdl"
 }
@@ -595,39 +595,39 @@ stationd has to configure packetd before the others can use it.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `programs.modem` | program and arguments, repeats | none | A software modem, such as timberwolf. |
-| `programs.axinetd` | program and arguments, repeats | none | axinetd, which carries AX.25 frames over UDP and TCP.  Its one argument is its configuration file, which gives its sockets, its channels and the stations on each.  One axinetd has as many of each as the station needs. |
+| `programs.ipmodemd` | program and arguments, repeats | none | ipmodemd, an IP modem: it carries AX.25 frames over UDP and TCP as timberwolf carries them over the air.  Its one argument is its configuration file, which gives its sockets, its channels and the stations on each.  One ipmodemd has as many of each as the station needs. |
 | `programs.packetd` | program and arguments | none | packetd.  The sockets that `tnc` names must be those that packetd's own configuration names. |
 | `programs.aprsd` | program and arguments | none | The APRS daemon.  `services.aprs.address` says where the node finds it. |
 | `programs.ipgated` | program and arguments | none | The gateway that carries IP over the packet protocols. |
 | `programs.kissemud` | program and arguments | none | The TNC emulator. |
 
-[The design of axinetd's file](../packetd/design/axinetd-config.md)
-describes what the file holds, and `axinetd --check FILE` prints what
-axinetd understood of one.  A channel in it is what a port in packetd's
+[The design of ipmodemd's file](../packetd/design/ipmodemd-config.md)
+describes what the file holds, and `ipmodemd --check FILE` prints what
+ipmodemd understood of one.  A channel in it is what a port in packetd's
 configuration names, and each `route` of the channel says where one
 station is: at a host and port number over UDP, or at the other end of a
 TCP connection.  The channel's `broadcast` line names the destinations,
 such as NODES, that every station on it should hear.
 
-axinetd sends a frame to the next station that has to handle it.  If a
+ipmodemd sends a frame to the next station that has to handle it.  If a
 route is named for that station, the frame goes where the route says.
 Otherwise it goes where the station was last heard, if that was in the
 last hour.  A UI frame for a destination on the channel's `broadcast` line
 goes to every address of the channel.  Any other frame is not sent, and
-packetd logs the station that axinetd has no address for, so a station
+packetd logs the station that ipmodemd has no address for, so a station
 that is to be called before it has been heard needs a `route`.  A NET/ROM
 port needs `broadcast "NODES"` on its channel, or no neighbor hears the
 node's routes.  packetd needs one port for the channel, not one for each
 station.
 
-axinetd looks up the DNS name of a UDP route when it starts and every
+ipmodemd looks up the DNS name of a UDP route when it starts and every
 five minutes after that, so a station with dynamic DNS is found again
 after its address changes.  It takes the first address of the name that
 is of a family the route's socket has.  A name that has not resolved yet
-does not keep axinetd from starting or affect the other routes: nothing
-is sent there until a lookup succeeds.  If a later lookup fails, axinetd
+does not keep ipmodemd from starting or affect the other routes: nothing
+is sent there until a lookup succeeds.  If a later lookup fails, ipmodemd
 goes on using the address it has.  Either failure is logged once, and so
-is the recovery.  The name of a station that axinetd connects to over TCP
+is the recovery.  The name of a station that ipmodemd connects to over TCP
 is looked up each time it connects.
 
 A datagram belongs to the route that has the address and port it came
@@ -638,7 +638,7 @@ Stations at one address with different ports are told apart only by their
 ports.  Frames for the station always go to the port number in the route.
 A datagram that belongs to no route is dropped, unless a route on the
 socket has the host `"*"`.  Such a route takes datagrams from anyone, and
-axinetd then sends to the address they came from until it has been silent
+ipmodemd then sends to the address they came from until it has been silent
 for an hour.  Anyone who can reach the socket is on that channel.
 
 ## `services` (both)
