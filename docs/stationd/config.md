@@ -626,7 +626,7 @@ refused, with a note that it belongs under `services`.
 | `services.bbs` | block | The BBS: its settings, where it answers, and its listeners. |
 | `services.relay` | block | The FBB relay port.  stationd starts the program `relay`, a helper in the directory `station.libexec` names, for each connection. |
 | `services.spawn` | blocks | `spawn "NAME" { … }`, an external command offered as a service. |
-| `services.gateway` | blocks | `gateway "NAME" { … }`, a callsign that places a call for whoever reaches it, as LinBPQ's CMDALIAS. |
+| `services.gateway` | blocks | `gateway "NAME" { … }`, an address that places a call for whoever reaches it, as LinBPQ's CMDALIAS. |
 
 ### `services.node`
 
