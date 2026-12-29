@@ -183,28 +183,74 @@ fn a_frame_on_a_stream_is_fend_the_frame_and_its_trailer_fend() {
     assert_eq!(fended(&Framing::Trailer.body(b"123456789")), b"\xc0123456789\x6e\x90\xc0".to_vec());
 }
 
+fn read_in_pieces(framing: Framing, stream: &[u8], piece: usize) -> Vec<Vec<u8>> {
+    let mut codec = delimited(framing);
+    let mut buf = BytesMut::new();
+    let mut frames = Vec::new();
+    for chunk in stream.chunks(piece) {
+        buf.extend_from_slice(chunk);
+        while let Some(frame) = codec.decode(&mut buf).unwrap() {
+            frames.push(frame);
+        }
+    }
+    assert!(buf.is_empty(), "nothing waits after the last frame");
+    frames
+}
+
 #[test]
 fn frames_read_off_a_stream_are_whole_however_it_arrives() {
     let good = b"\xc0123456789\x6e\x90\xc0";
     let corrupt = b"\xc0123456780\x6e\x90\xc0";
     let stream: Vec<u8> = [&good[..], &corrupt[..], &good[..]].concat();
     for piece in [1, 2, 5, stream.len()] {
-        let mut codec = delimited(Framing::Trailer);
-        let mut buf = BytesMut::new();
-        let mut frames = Vec::new();
-        for chunk in stream.chunks(piece) {
-            buf.extend_from_slice(chunk);
-            while let Some(frame) = codec.decode(&mut buf).unwrap() {
-                frames.push(frame);
-            }
-        }
         assert_eq!(
-            frames,
+            read_in_pieces(Framing::Trailer, &stream, piece),
             vec![b"123456789".to_vec(), b"123456789".to_vec()],
             "in pieces of {piece}; the corrupt one is dropped"
         );
-        assert!(buf.is_empty(), "nothing waits after the last FEND");
     }
+}
+
+#[test]
+fn a_frame_on_an_axtcp_stream_is_its_length_with_the_trailer_the_frame_and_the_trailer() {
+    let body = Framing::Axtcp.body(b"123456789");
+    assert_eq!(Framing::Axtcp.on_stream(&body).unwrap(), b"\x00\x0b123456789\x6e\x90".to_vec());
+}
+
+#[test]
+fn fend_and_fesc_are_not_escaped_on_an_axtcp_stream() {
+    assert_eq!(Framing::Axtcp.on_stream(b"a\xc0\xdb").unwrap(), b"\x00\x03a\xc0\xdb".to_vec());
+}
+
+#[test]
+fn an_axtcp_stream_carries_no_more_than_its_length_field_can_say() {
+    let longest = Framing::Axtcp.on_stream(&[0x41; 65_535]).unwrap();
+    assert_eq!((longest.len(), &longest[..3]), (65_537, &b"\xff\xffA"[..]));
+    assert!(Framing::Axtcp.on_stream(&[0x41; 65_536]).is_err());
+}
+
+#[test]
+fn frames_read_off_an_axtcp_stream_are_whole_however_it_arrives() {
+    let good = b"\x00\x0b123456789\x6e\x90";
+    let corrupt = b"\x00\x0b123456780\x6e\x90";
+    let empty = b"\x00\x00";
+    let stream: Vec<u8> = [&good[..], &corrupt[..], &empty[..], &good[..]].concat();
+    for piece in [1, 3, 5, stream.len()] {
+        assert_eq!(
+            read_in_pieces(Framing::Axtcp, &stream, piece),
+            vec![b"123456789".to_vec(), b"123456789".to_vec()],
+            "in pieces of {piece}; the corrupt one and the empty one are dropped"
+        );
+    }
+}
+
+const KIDDER_FROM_KZ2X_10: &[u8] =
+    b"\x96\x92\x88\x88\x8a\xa4\xe0\x96\xb4\x64\xb0\x40\x40\x75\x03\xf0";
+
+#[test]
+fn the_first_frame_to_an_axtcp_server_is_an_empty_ui_frame_from_this_station_to_its_alias() {
+    let frame = first_frame("kidder".parse().unwrap(), "kz2x-10".parse().unwrap());
+    assert_eq!(frame, KIDDER_FROM_KZ2X_10);
 }
 
 #[test]
@@ -264,6 +310,43 @@ async fn a_frame_crosses_two_axudp_peered_over_tcp_each_way() {
     assert_eq!((heard.channel.as_str(), heard.payload), ("link", Bytes::from(frame)));
     let heard = next(&mut at_master).await;
     assert_eq!(heard.payload, back);
+}
+
+async fn next_connection(server: &TcpListener) -> TcpStream {
+    let accepted = tokio::time::timeout(Duration::from_secs(5), server.accept()).await;
+    accepted.expect("axinetd connects").unwrap().0
+}
+
+#[tokio::test]
+async fn an_axtcp_server_is_sent_the_first_frame_on_each_connection_and_then_the_channels_frames() {
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = server.local_addr().unwrap().port();
+    let config = file(&format!(
+        r#"
+channel "link" {{
+    route "g8pzt" axtcp connect "127.0.0.1" {port} alias="KIDDER" from="KZ2X-10"
+}}
+"#
+    ));
+    let axinetd = started(&config, no_names()).await;
+    let mut heard = hearing(&axinetd).await;
+    let first = [&b"\x00\x12"[..], &with_trailer(KIDDER_FROM_KZ2X_10)].concat();
+
+    let mut connection = next_connection(&server).await;
+    read_exactly(&mut connection, &first).await;
+
+    connection.write_all(b"\x00\x0b123456789\x6e\x90").await.unwrap();
+    let frame = next(&mut heard).await;
+    assert_eq!((frame.channel.as_str(), &frame.payload[..]), ("link", &b"123456789"[..]));
+
+    let to_g8pzt = saying("G8PZT", b"a \xc0 and \xdb in it");
+    assert!(transmitted(&axinetd, &to_g8pzt).await.accepted);
+    let record = [&b"\x00\x21"[..], &with_trailer(&to_g8pzt)].concat();
+    read_exactly(&mut connection, &record).await;
+
+    drop(connection);
+    let mut connection = next_connection(&server).await;
+    read_exactly(&mut connection, &first).await;
 }
 
 #[tokio::test]
@@ -951,7 +1034,7 @@ async fn tcp_ends_an_accepted_connection_whose_peer_has_been_gone_for_ninety_sec
 async fn tcp_ends_a_connection_axinetd_made_whose_peer_has_been_gone_for_ninety_seconds() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let peer = Address::Ip(listener.local_addr().unwrap());
-    let mut connecting = Connecting::To { peer, names: no_names() };
+    let mut connecting = Connecting::To { peer, names: no_names(), first_frame: None };
     assert_ended_after_ninety_seconds(&connecting.next().await.unwrap());
 }
 
@@ -1061,7 +1144,7 @@ mod properties {
     }
 
     fn framing() -> impl Strategy<Value = Framing> {
-        prop_oneof![Just(Framing::Trailer), Just(Framing::Kiss)]
+        prop_oneof![Just(Framing::Trailer), Just(Framing::Kiss), Just(Framing::Axtcp)]
     }
 
     fn decode_all(framing: Framing, stream: &[u8]) -> Vec<Vec<u8>> {
@@ -1086,7 +1169,7 @@ mod properties {
         ) {
             let mut stream = BytesMut::new();
             for frame in &frames {
-                stream.extend_from_slice(&fended(&framing.body(frame)));
+                stream.extend_from_slice(&framing.on_stream(&framing.body(frame)).unwrap());
             }
             prop_assert_eq!(decode_all(framing, &stream), frames);
         }
