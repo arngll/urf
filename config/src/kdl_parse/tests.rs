@@ -654,8 +654,8 @@ fn value_error(kdl: &str) -> String {
 fn a_value_of_the_wrong_type_is_an_error_not_a_default() {
     assert_eq!(value_error("station { id 5 }"), "id = \"5\": expected a string");
     assert_eq!(
-        value_error("services { bbs { wp_enabled \"yes\" } }"),
-        "wp_enabled = \"yes\": expected #true or #false"
+        value_error("services { bbs { srp \"yes\" } }"),
+        "srp = \"yes\": expected #true or #false"
     );
     assert_eq!(
         value_error("services { bbs { personal_lifetime_days \"lots\" } }"),
@@ -2052,15 +2052,14 @@ fn a_passive_port_range_may_have_every_port_from_1_to_65535_and_none_above() {
 }
 
 #[test]
-fn wp_broadcast_to_names_where_the_white_pages_broadcast_goes() {
+fn a_whitepages_block_names_where_the_white_pages_broadcast_goes() {
     use crate::{WpAddress, WpConfig};
     use urf_mail::message::{At, Recipient};
 
     let wp = || Recipient::new("WP").unwrap();
-    let config = parse(
-        "services { bbs { wp_enabled #true; wp_broadcast_to \"WP@W1AW\"; wp_broadcast_to \"WP\" } }",
-    )
-    .unwrap();
+    let config =
+        parse("services { bbs { whitepages { broadcast_to \"WP@W1AW\"; broadcast_to \"WP\" } } }")
+            .unwrap();
 
     assert_eq!(
         config.mail().unwrap().wp,
@@ -2074,20 +2073,26 @@ fn wp_broadcast_to_names_where_the_white_pages_broadcast_goes() {
 }
 
 #[test]
-fn a_station_without_wp_enabled_takes_no_part_in_the_white_pages_wherever_wp_broadcast_to_says() {
-    let config = parse("services { bbs { wp_broadcast_to \"WP@W1AW\" } }").unwrap();
+fn an_empty_whitepages_block_turns_the_white_pages_on_and_broadcasts_nowhere() {
+    let config = parse("services { bbs { whitepages {} } }").unwrap();
+    assert_eq!(config.mail().unwrap().wp, Some(crate::WpConfig { broadcast_to: Vec::new() }));
+}
+
+#[test]
+fn a_station_without_a_whitepages_block_takes_no_part_in_the_white_pages() {
+    let config = parse("services { bbs { } }").unwrap();
     assert_eq!(config.mail().unwrap().wp, None);
 }
 
 #[test]
 fn a_white_pages_address_with_a_blank_bbs_is_refused() {
     assert_eq!(
-        value_error("services { bbs { wp_broadcast_to \"WP@\" } }"),
-        "wp_broadcast_to = \"WP@\": expected TO or TO@BBS"
+        value_error("services { bbs { whitepages { broadcast_to \"WP@\" } } }"),
+        "broadcast_to = \"WP@\": expected TO or TO@BBS"
     );
     assert_eq!(
-        value_error("services { bbs { wp_broadcast_to \"\" } }"),
-        "wp_broadcast_to = \"\": expected TO or TO@BBS"
+        value_error("services { bbs { whitepages { broadcast_to \"\" } } }"),
+        "broadcast_to = \"\": expected TO or TO@BBS"
     );
 }
 
@@ -2107,20 +2112,20 @@ fn the_character_set_of_mail_from_the_air_is_iso_8859_1_unless_charset_names_ano
 #[test]
 fn a_hierarchical_address_the_routing_tables_cannot_read_is_refused() {
     assert_eq!(
-        parse("services { bbs { hierarchical_address \"W1AW.CT.USA.NA\" } }")
+        parse("services { bbs { address hierarchical \"W1AW.CT.USA.NA\" } }")
             .unwrap()
             .mail()
             .unwrap()
             .hierarchical_address,
         urf_mail::ha::Address::of_route("W1AW.CT.USA.NA", urf_mail::ha::Continents::TwoLetter)
     );
-    assert!(parse("services { bbs { hierarchical_address \"\" } }").is_ok());
+    assert!(parse("services { bbs { address hierarchical \"\" } }").is_ok());
     assert_eq!(
-        value_error("services { bbs { hierarchical_address \"...\" } }"),
-        "hierarchical_address = \"...\": expected a hierarchical address such as W1AW.CT.USA.NA"
+        value_error("services { bbs { address hierarchical \"...\" } }"),
+        "address hierarchical = \"...\": expected a hierarchical address such as W1AW.CT.USA.NA"
     );
     let remote = parse(
-        "services { bbs { four_char_continents #true\n forward_remote { id \"VK2DOT\"\n hierarchical_address \"VK2DOT.NSW.AUS.OC\" } } }",
+        "services { bbs { four_char_continents #true\n forward_remote { id \"VK2DOT\"\n address hierarchical \"VK2DOT.NSW.AUS.OC\" } } }",
     )
     .unwrap();
     assert_eq!(
@@ -2134,9 +2139,51 @@ fn a_hierarchical_address_the_routing_tables_cannot_read_is_refused() {
     );
     assert_eq!(
         value_error(
-            "services { bbs { forward_remote { id \"VK2DOT\"\n hierarchical_address \".\" } } }"
+            "services { bbs { forward_remote { id \"VK2DOT\"\n address hierarchical \".\" } } }"
         ),
-        "hierarchical_address = \".\": expected a hierarchical address such as W1AW.CT.USA.NA"
+        "address hierarchical = \".\": expected a hierarchical address such as W1AW.CT.USA.NA"
+    );
+}
+
+#[test]
+fn the_bbs_does_not_answer_at_its_hierarchical_address() {
+    let config = parse(
+        "services { bbs { address hierarchical \"W1AW.CT.USA.NA\"; address ax25 \"W1AW-1\" } }",
+    )
+    .unwrap();
+    let id = "W1AW-1".parse::<station::Id>().unwrap();
+    assert_eq!(
+        config.mail().unwrap().address,
+        vec![crate::services::Address::Ax25 { id, ports: port::Ports::Every }]
+    );
+}
+
+#[test]
+fn a_second_hierarchical_address_is_refused() {
+    assert_eq!(
+        value_error(
+            "services { bbs { address hierarchical \"W1AW.CT.USA.NA\"\n \
+             address hierarchical \"W1AW.MA.USA.NA\" } }"
+        ),
+        "address hierarchical = \"W1AW.MA.USA.NA\": a BBS has one hierarchical address, \
+         and it is W1AW.CT.USA.NA"
+    );
+    assert_eq!(
+        value_error(
+            "services { bbs { forward_remote { id \"VK2DOT\"\n \
+             address hierarchical \"VK2DOT.NSW.AUS.OC\"\n \
+             address hierarchical \"VK2DOT.VIC.AUS.OC\" } } }"
+        ),
+        "address hierarchical = \"VK2DOT.VIC.AUS.OC\": a BBS has one hierarchical address, \
+         and it is VK2DOT.NSW.AUS.OC"
+    );
+}
+
+#[test]
+fn a_hierarchical_address_that_is_not_text_is_refused() {
+    assert_eq!(
+        value_error("services { bbs { address hierarchical 5 } }"),
+        "address hierarchical = \"5\": expected a string"
     );
 }
 

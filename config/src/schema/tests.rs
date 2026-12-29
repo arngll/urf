@@ -345,6 +345,14 @@ tnc {
             "line 1: unknown address kind \"url\" in tnc; a descriptors address is unix",
         ),
         ("tnc { control unix }", "line 1: \"control unix\" in tnc takes 1 value, got 0"),
+        (
+            "services { node { address hierarchical \"N7LEM.#AZ.USA.NOAM\" } }",
+            "line 1: unknown address kind \"hierarchical\" in services > node; a node address is ax25, netrom or tcp",
+        ),
+        (
+            "services { bbs { forward_remote { address ax25 \"W1AW\" } } }",
+            "line 1: unknown address kind \"ax25\" in services > bbs > forward_remote; a forward_remote address is hierarchical",
+        ),
     ];
     assert_eq!(cases.map(|(kdl, _)| report(kdl)), cases.map(|(_, problem)| Some(refusal(problem))));
 }
@@ -679,4 +687,48 @@ fn a_station_may_start_several_modems_but_one_packetd() {
         report("programs { packetd }"),
         Some(refusal("line 1: \"packetd\" in programs takes at least 1 value, got 0"))
     );
+}
+
+#[test]
+fn a_bbs_has_a_hierarchical_address_and_a_whitepages_block_and_a_partner_has_the_address() {
+    assert_eq!(
+        report(
+            r##"
+services {
+    bbs {
+        address ax25 "N7LEM-1"
+        address hierarchical "N7LEM.#AZ.USA.NOAM"
+        whitepages {
+            broadcast_to "WP@W1AW"
+            broadcast_to "WP@VK2DOT"
+        }
+        forward_remote {
+            id "W1AW"
+            address hierarchical "W1AW.CT.USA.NOAM"
+        }
+    }
+}
+"##
+        ),
+        None
+    );
+    let cases = [
+        (
+            "services { bbs { hierarchical_address \"N7LEM.#AZ.USA.NOAM\" } }",
+            "line 1: unknown key \"hierarchical_address\" in services > bbs",
+        ),
+        (
+            "services { bbs { forward_remote { hierarchical_address \"W1AW.CT.USA.NOAM\" } } }",
+            "line 1: unknown key \"hierarchical_address\" in services > bbs > forward_remote",
+        ),
+        (
+            "services { bbs { wp_enabled #true } }",
+            "line 1: unknown key \"wp_enabled\" in services > bbs",
+        ),
+        (
+            "services { bbs { wp_broadcast_to \"WP@W1AW\" } }",
+            "line 1: unknown key \"wp_broadcast_to\" in services > bbs",
+        ),
+    ];
+    assert_eq!(cases.map(|(kdl, _)| report(kdl)), cases.map(|(_, problem)| Some(refusal(problem))));
 }

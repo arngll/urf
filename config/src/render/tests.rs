@@ -1127,6 +1127,72 @@ fn rfmsgsfwds_stanza_describes_one_partner_and_reads_back_the_same() {
 }
 
 #[test]
+fn the_bbs_is_written_with_its_hierarchical_address_and_its_whitepages_block() {
+    let bbs = cfg::MailConfig {
+        hierarchical_address: ha::Address::of_route("N7LEM.#AZ.USA.NA", ha::Continents::TwoLetter),
+        wp: Some(cfg::WpConfig { broadcast_to: vec!["WP@W1AW".parse().unwrap()] }),
+        ..Default::default()
+    };
+    assert_eq!(
+        super::document(vec![super::mail(&bbs)]),
+        r##"bbs {
+    whitepages {
+        broadcast_to "WP@W1AW"
+    }
+    srp #false
+    personal_lifetime_days 30
+    bulletin_lifetime_days 30
+    traffic_lifetime_days 30
+    bid_lifetime_days 60
+    max_age_days 30
+    four_char_continents #false
+    forward_personal_to_many #false
+    sys_messages_to_sysop #false
+    filters {
+        filter_wp_bulls #false
+        dont_check_from_call #false
+        refuse_bulls #false
+    }
+    autofwd {
+        enabled #false
+        reselect_interval 3600
+    }
+    address "hierarchical" "N7LEM.#AZ.USA.NA.WW"
+}
+"##
+    );
+}
+
+#[test]
+fn a_partner_is_written_with_its_hierarchical_address() {
+    let partner = cfg::ForwardRemoteConfig {
+        hierarchical_address: ha::Address::of_route("W1AW.CT.USA.NA", ha::Continents::TwoLetter),
+        ..cfg::ForwardRemoteConfig::new("W1AW".parse::<station::Id>().unwrap())
+    };
+    assert_eq!(
+        cfg::MailConfig::default().rfmsgsfwd_stanza(&partner),
+        r#"rfmsgsfwd {
+    four_char_continents #false
+    forward_remote {
+        id "W1AW"
+        enabled #true
+        fwd_interval 3600
+        reverse_flag #false
+        max_fbb_block_size 10000
+        allow_b1 #false
+        allow_b2 #false
+        allow_didadit #false
+        personal_only #false
+        send_new #false
+        con_timeout 120
+        address "hierarchical" "W1AW.CT.USA.NA.WW"
+    }
+}
+"#
+    );
+}
+
+#[test]
 fn a_station_block_says_how_long_a_shutdown_waits() {
     let mut config = testing::parse(
         "station {\n    id \"N7LEM\"\n    storage \"/var/lib/urf\"\n    sockets \"/run/urf\"\n}\n",
