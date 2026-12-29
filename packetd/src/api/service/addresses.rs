@@ -13,8 +13,7 @@ use urf_protocol::ax25::Pid;
 use super::{Binds, Live, Service};
 use crate::api::Number;
 use crate::api::descriptor::Descriptor;
-use crate::api::names::{Lists, Name};
-use crate::identity::{FlexnetNode, NetromNode, RoseNode};
+use crate::identity::{NetromNode, RoseNode};
 
 pub(super) fn not_configured(protocol: &str) -> Status {
     let why = format!("the station's identity names no {protocol} node");
@@ -26,20 +25,30 @@ fn not_available(why: String) -> Status {
 }
 
 impl Service {
-    pub(super) fn admits(&self, name: Name) -> Result<(), Status> {
-        let Name::Ax25 { lists: Lists::Pid(pid), .. } = name else { return Ok(()) };
-        self.0.switch.owner_of(Pid::from(pid)).map_or(Ok(()), |owner| {
-            let why = format!("{pid:#04X} is the provider's ({})", owner.title());
+    pub(super) fn admits_ax25_name(&self, name: &ax25::wire::Name) -> Result<(), Status> {
+        self.admits_ax25(whole_address(name), listed(name))
+    }
+
+    pub(super) fn admits_ax25(
+        &self,
+        address: Option<Id>,
+        pids: impl IntoIterator<Item = Pid>,
+    ) -> Result<(), Status> {
+        if let Some(kept) = address.and_then(|address| self.kept(address)) {
+            return Err(kept);
+        }
+        let mut pids = pids.into_iter();
+        let ours = pids.find_map(|pid| Some((pid, self.0.switch.owner_of(pid)?)));
+        ours.map_or(Ok(()), |(pid, owner)| {
+            let why = format!("{:#04X} is the provider's ({})", u8::from(pid), owner.title());
             Err(Malformed::new("pid", why).into())
         })
     }
 
-    pub(super) fn admits_ax25(&self, name: &ax25::wire::Name) -> Result<(), Status> {
-        let (_, identity) = self.0.stack.configuration();
-        match identity.flexnet.as_ref().map(FlexnetNode::address) {
-            Some(flexnet) if whole_address(name) == Some(flexnet) => Err(is_flexnets(flexnet)),
-            _ => Ok(()),
-        }
+    pub(super) fn kept(&self, address: Id) -> Option<Status> {
+        let owner = self.0.switch.listeners().keeper_of(address)?;
+        let why = format!("{address} is the address of the station's {} node", owner.title());
+        Some(status::refused(ErrorReason::InUse, why))
     }
 
     pub(super) fn admits_netrom(&self, name: &netrom::wire::Name) -> Result<(), Status> {
@@ -69,10 +78,8 @@ impl Service {
         let (_, identity) = self.0.stack.configuration();
         let netrom = identity.netrom.as_ref().map(NetromNode::all_addresses);
         let rose = identity.rose.as_ref().map(RoseNode::all_addresses);
-        if let Some(flexnet) = identity.flexnet.as_ref().map(FlexnetNode::address) {
-            for number in ax25_at(live, flexnet) {
-                self.close_elsewhere::<Ax25>(live, number, is_flexnets(flexnet));
-            }
+        for (number, why) in self.ax25_kept(live) {
+            self.close_elsewhere::<Ax25>(live, number, why);
         }
         for (number, address) in netrom_elsewhere(live, netrom.as_ref()) {
             let why = format!("the station no longer has the NET/ROM address {address}");
@@ -82,6 +89,13 @@ impl Service {
             let why = format!("the station no longer has the ROSE address {address}");
             self.close_elsewhere::<Rose>(live, number, not_available(why));
         }
+    }
+
+    fn ax25_kept(&self, live: &Live) -> Vec<(Number, Status)> {
+        let kept = live.ax25.all().filter_map(|(names, open)| {
+            Some((names.number, self.kept(whole_address(&open.name)?)?))
+        });
+        kept.collect()
     }
 
     fn close_elsewhere<P: Binds>(&self, live: &mut Live, number: Number, why: Status)
@@ -94,11 +108,6 @@ impl Service {
     }
 }
 
-fn is_flexnets(address: Id) -> Status {
-    let why = format!("{address} is the address of the station's FlexNet node");
-    status::refused(ErrorReason::InUse, why)
-}
-
 fn whole_address(name: &ax25::wire::Name) -> Option<Id> {
     match &name.role {
         ax25::wire::Role::Station { station, .. } => station.id(),
@@ -106,9 +115,15 @@ fn whole_address(name: &ax25::wire::Name) -> Option<Id> {
     }
 }
 
-fn ax25_at(live: &Live, address: Id) -> Vec<Number> {
-    let here = live.ax25.all().filter(|(_, open)| whole_address(&open.name) == Some(address));
-    here.map(|(names, _)| names.number).collect()
+fn listed(name: &ax25::wire::Name) -> Vec<Pid> {
+    match &name.role {
+        ax25::wire::Role::Station { lists: Some(listed), .. } => {
+            listed.pids.iter().map(Pid::from).collect()
+        }
+        ax25::wire::Role::Station { lists: None, .. }
+        | ax25::wire::Role::Digipeater(_)
+        | ax25::wire::Role::CallsOnly(_) => Vec::new(),
+    }
 }
 
 fn netrom_elsewhere(live: &Live, ours: Option<&netrom::Addresses>) -> Vec<(Number, Pattern)> {

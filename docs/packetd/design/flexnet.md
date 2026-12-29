@@ -527,11 +527,13 @@ are refused in the configuration, and again by packetd in the identity
 that it is given.
 
 The lowest address is one more address of the station that is in use
-and that no service may bind.  The station's configuration is refused if it
-puts a service there.  packetd refuses to bind an AX.25 endpoint to it with
-`IN_USE`, and closes one that was bound there before the identity named the
-address.  A text call to it from a neighbor is
-refused as one to a NET/ROM neighbor's link is.
+and that no service may bind.  The station's configuration is refused if
+it puts a service there.  packetd refuses to bind an AX.25 endpoint to it
+with `IN_USE`, and closes one that was bound there before the identity
+named the address.  An endpoint that leaves its SSID open stays bound,
+but it does not answer at the lowest address, and it may not call or send
+from it.  A text call to it from a neighbor is refused as one to a
+NET/ROM neighbor's link is.
 
 ## Calls placed from here
 

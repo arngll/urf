@@ -4034,14 +4034,23 @@ with `Configure` and the `Route*` RPCs of `packet.v1.Control`
 ([packet-api.md](packet-api.md), "Identity" and "Routes").  On a station
 without stationd, `packetctl` applies them from a file of its own.  A
 port answers as the address the identity gives it, or the NET/ROM
-node's, that of the ROSE node's links, or the lowest of the FlexNet node's;
-its digipeat aliases are the
-identity's for it; and its ARNGLL frames, acknowledgments and beacons
-are from the identity's ARNGLL address.  Every port also answers at the
-address of the NET/ROM node, at that of the ROSE node's links and at the
-FlexNet node's lowest, whatever its own is, but it repeats frames only as its own address and
-its aliases.  A port with no address repeats nothing and sends no
-beacon.
+node's, that of the ROSE node's links, or the lowest of the FlexNet
+node's; its digipeat aliases are the identity's for it; and its ARNGLL
+frames, acknowledgments and beacons are from the identity's ARNGLL
+address.  Every port also answers at the address of the NET/ROM node, at
+that of the ROSE node's links and at the FlexNet node's lowest, whatever
+its own is, but it repeats frames only as its own address and its
+aliases.  A port with no address repeats nothing and sends no beacon.
+
+The NET/ROM and ROSE nodes share their addresses with AX.25 endpoints: a
+link to one carries text as well, and a text call there rings the
+endpoint that is bound to it.  A link that carries FlexNet carries
+nothing else, so the FlexNet node's lowest address is no endpoint's.  The
+identity gives the switch's listeners the addresses of the nodes that
+allow no other PID (`Listeners::keep`).  At such an address no AX.25
+endpoint answers a call or is given a UI frame, one that leaves its SSID
+open among them, and the packet interface asks the same table before it
+binds an endpoint, places a call or sends a frame from an address.
 
 Port numbers and modulation/framing are validated as the config is
 parsed.

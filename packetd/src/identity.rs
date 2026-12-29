@@ -18,6 +18,7 @@ use urf::station::{self, Callsign, SsidRange};
 use urf::{netrom, rose};
 
 use crate::port;
+use crate::switch::Owner;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NetromNode {
@@ -105,7 +106,22 @@ impl Identity {
     }
 
     fn node_address(&self) -> Option<station::Id> {
-        self.netrom_address().or_else(|| self.rose_address()).or_else(|| self.flexnet_address())
+        self.node_addresses().into_values().next()
+    }
+
+    fn node_addresses(&self) -> BTreeMap<Owner, station::Id> {
+        let nodes = [
+            (Owner::Netrom, self.netrom_address()),
+            (Owner::Rose, self.rose_address()),
+            (Owner::Flexnet, self.flexnet_address()),
+        ];
+        nodes.into_iter().filter_map(|(owner, address)| Some((owner, address?))).collect()
+    }
+
+    pub(crate) fn kept_addresses(&self) -> BTreeMap<station::Id, Owner> {
+        let nodes = self.node_addresses().into_iter();
+        let kept = nodes.filter(|(owner, _)| !owner.allows_other_pids());
+        kept.map(|(owner, address)| (address, owner)).collect()
     }
 
     fn netrom_address(&self) -> Option<station::Id> {

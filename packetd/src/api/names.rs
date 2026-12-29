@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use urf::arngll::{HamAddr, Protocol};
 use urf::station::{self, Pattern};
 use urf::{netrom, rose};
+use urf_protocol::ax25::Pid;
 
 use super::Number;
 use crate::port;
@@ -13,6 +14,15 @@ use crate::port;
 pub(crate) enum Lists {
     Nothing,
     Pid(u8),
+}
+
+impl Lists {
+    pub(crate) fn pid(self) -> Option<Pid> {
+        match self {
+            Self::Nothing => None,
+            Self::Pid(pid) => Some(Pid::from(pid)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

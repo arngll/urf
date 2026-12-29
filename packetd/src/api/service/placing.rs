@@ -71,7 +71,9 @@ fn may_go_out_on(name: &ax25::wire::Name, port: &port::Name) -> bool {
 
 impl Service {
     pub(super) fn ours(&self, client: Number, name: Name) -> Result<(), Status> {
-        self.admits(name)?;
+        if let Name::Ax25 { station, lists, .. } = name {
+            self.admits_ax25(station.id(), lists.pid())?;
+        }
         Ok(self.live().names.free_for(client, name)?)
     }
 

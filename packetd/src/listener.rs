@@ -30,7 +30,7 @@ use urf_protocol::ax25::Modulus;
 use crate::port;
 use crate::served::Held;
 use crate::session::Session;
-use crate::switch::LinkKey;
+use crate::switch::{LinkKey, Owner};
 use crate::sync::{AtomicU64, RwLock};
 
 /// Names one registered listener.
@@ -331,6 +331,25 @@ struct Registered {
     waiting: Option<async_channel::Sender<Told<Arrival>>>,
 }
 
+#[derive(Default)]
+struct Registry {
+    listeners: BTreeMap<Id, Registered>,
+    kept: BTreeMap<station::Id, Owner>,
+}
+
+impl Registry {
+    fn matching(
+        &self,
+        kind: Kind,
+        dialled: Called,
+        port: Option<port::Num>,
+    ) -> impl Iterator<Item = &Registered> {
+        let kept = kind == Kind::Ax25
+            && matches!(dialled, Called::Station(id) if self.kept.contains_key(&id));
+        self.listeners.values().filter(move |l| !kept && l.matches(kind, dialled, port))
+    }
+}
+
 struct Addressed {
     port: port::Num,
     address: HamAddr,
@@ -377,7 +396,7 @@ impl Addressed {
 /// exactly the way [`crate::switch::Handle`]'s link table is.
 #[derive(Clone, Default)]
 pub(crate) struct Listeners {
-    registered: Arc<RwLock<BTreeMap<Id, Registered>>>,
+    registered: Arc<RwLock<Registry>>,
     addressed: Arc<RwLock<BTreeMap<Id, Addressed>>>,
     next: Arc<AtomicU64>,
 }
@@ -387,17 +406,25 @@ impl Listeners {
         Self::default()
     }
 
+    pub(crate) fn keep(&self, kept: BTreeMap<station::Id, Owner>) {
+        self.registered.write().kept = kept;
+    }
+
+    pub(crate) fn keeper_of(&self, address: station::Id) -> Option<Owner> {
+        self.registered.read().kept.get(&address).copied()
+    }
+
     /// Register a listener, returning its id.
     pub(crate) fn bind(&self, kind: Kind, address: Address, ports: Ports, takes: Takes) -> Id {
         let id = self.next();
         let mut table = self.registered.write();
-        table.insert(id, Registered { kind, address, ports, takes, waiting: None });
+        table.listeners.insert(id, Registered { kind, address, ports, takes, waiting: None });
         id
     }
 
     pub(crate) fn listen(&self, id: Id) -> Option<Arrivals> {
         let mut table = self.registered.write();
-        opened(&mut table.get_mut(&id)?.waiting)
+        opened(&mut table.listeners.get_mut(&id)?.waiting)
     }
 
     pub(crate) fn bind_arngll(
@@ -434,7 +461,7 @@ impl Listeners {
     pub(crate) fn remove(&self, id: Id) -> bool {
         let mut addressed = self.addressed.write();
         let mut table = self.registered.write();
-        addressed.remove(&id).is_some() || table.remove(&id).is_some()
+        addressed.remove(&id).is_some() || table.listeners.remove(&id).is_some()
     }
 
     pub(crate) fn deliver(&self, packet: ax25::wire::Received, port: port::Num) {
@@ -459,7 +486,7 @@ impl Listeners {
 
     pub(crate) fn port_changed(&self, port: port::Num, now: &Port) {
         let table = self.registered.read();
-        for listener in table.values().filter(|listener| listener.ports.answer_on(port)) {
+        for listener in table.listeners.values().filter(|listener| listener.ports.answer_on(port)) {
             tell(listener.waiting.as_ref(), Told::PortChanged(now.clone()));
         }
         drop(table);
@@ -509,7 +536,7 @@ impl Listeners {
     /// Not "would this call be answered" but "is this one of ours".
     pub(crate) fn answers_at(&self, kind: Kind, dialled: Called) -> bool {
         let table = self.registered.read();
-        table.values().any(|l| l.matches(kind, dialled, None))
+        table.matching(kind, dialled, None).next().is_some()
     }
 
     pub(crate) fn expects(
@@ -520,7 +547,7 @@ impl Listeners {
     ) -> bool {
         let table = self.registered.read();
         let called = Called::Station(dialled);
-        table.values().any(|l| l.matches(Kind::Ax25, called, Some(port)) && l.takes.expects(caller))
+        table.matching(Kind::Ax25, called, Some(port)).any(|l| l.takes.expects(caller))
     }
 
     pub(crate) fn lists(
@@ -532,15 +559,15 @@ impl Listeners {
         let table = self.registered.read();
         let called = Called::Station(dialled);
         let port = (port != port::LOCAL).then_some(port);
-        table.values().any(|l| l.matches(Kind::Ax25, called, port) && l.takes.lists(pid.into()))
+        table.matching(Kind::Ax25, called, port).any(|l| l.takes.lists(pid.into()))
     }
 
     pub(crate) fn takes_calls_at(&self, dialled: station::Id, caller: station::Id) -> bool {
         let table = self.registered.read();
         let called = Called::Station(dialled);
-        table.values().any(|l| {
-            l.matches(Kind::Ax25, called, None) && (l.takes.is_rest() || l.takes.expects(caller))
-        })
+        table
+            .matching(Kind::Ax25, called, None)
+            .any(|l| l.takes.is_rest() || l.takes.expects(caller))
     }
 
     pub(crate) fn listens_as_digipeater(&self, digipeater: station::Id, port: port::Num) -> bool {
@@ -551,7 +578,7 @@ impl Listeners {
 
     pub(crate) fn listens_at(&self, kind: Kind, dialled: Called) -> bool {
         let table = self.registered.read();
-        table.values().any(|l| l.is_listening() && l.matches(kind, dialled, None))
+        table.matching(kind, dialled, None).any(Registered::is_listening)
     }
 
     /// Hand a connected call to whoever is listening for it.
@@ -650,13 +677,13 @@ fn opened<T>(queue: &mut Option<async_channel::Sender<Told<T>>>) -> Option<Arriv
 }
 
 fn taking<'t>(
-    table: &'t BTreeMap<Id, Registered>,
+    table: &'t Registry,
     kind: Kind,
     dialled: Called,
     port: Option<port::Num>,
     takes: &dyn Fn(&Takes) -> bool,
 ) -> Result<&'t async_channel::Sender<Told<Arrival>>, NotTaken> {
-    let bound = table.values().filter(|l| l.matches(kind, dialled, port) && takes(&l.takes));
+    let bound = table.matching(kind, dialled, port).filter(|l| takes(&l.takes));
     let first = bound
         .min_by_key(|l| (std::cmp::Reverse(l.specificity()), l.takes.is_rest(), !l.is_listening()));
     first.ok_or(NotTaken::Refused)?.waiting.as_ref().ok_or(NotTaken::Dropped)
