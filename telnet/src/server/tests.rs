@@ -31,6 +31,7 @@ const WONT: u8 = 0xFC;
 const BINARY: u8 = 0x00;
 const ECHO: u8 = 0x01;
 const SGA: u8 = 0x03;
+const INTERRUPT_PROCESS: u8 = 0xF4;
 
 async fn bridged(typed: &[u8]) -> (DuplexStream, Circuit, JoinHandle<()>) {
     bridged_with_room(1024, typed).await
@@ -67,6 +68,13 @@ async fn characters_and_the_negotiation_behind_them_reach_the_circuit_in_order()
     assert_eq!(heard(&mut caller, 3).await, [IAC, DONT, SGA]);
     caller.write_all(b"c").await.unwrap();
     assert_eq!(circuit.recv().await, data(b"c"));
+}
+
+#[tokio::test]
+async fn an_interrupt_sent_as_a_command_reaches_the_circuit_with_what_was_typed_around_it() {
+    let (_caller, mut circuit, _bridge) =
+        bridged(&[b'l', b's', IAC, INTERRUPT_PROCESS, b'w', b'\r']).await;
+    assert_eq!(circuit.recv().await, data(b"ls\x03w\r"));
 }
 
 #[tokio::test]

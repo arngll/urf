@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -613,6 +614,33 @@ chat {
     assert!(ports.lines().any(|line| line.trim_end() == "  1 vhf"), "{ports}");
     node.say("BYE");
     node.expect("N7LEM > ", Duration::from_secs(30));
+}
+
+#[test]
+fn a_telnet_caller_interrupts_a_command_at_a_called_station_with_the_key_or_the_telnet_command() {
+    const INTERRUPT: &[u8] = &[0x03];
+    const IAC_INTERRUPT_PROCESS: &[u8] = &[0xFF, 0xF4];
+
+    let mut stations = Stations::new(Bins::from_env());
+    let modem = stations.ether(&["2m"]);
+    let a = stations.for_stationd("N7LEM", "2m", &modem, |s| s);
+    let b = stations.for_stationd("VK2DOT", "2m", &modem, |s| s);
+    let telnet = stations.stationd(&a);
+    let hangs = r#"
+spawn "HANGS" {
+    command "/bin/sh" "-c" "trap 'echo interrupted' INT; echo hanging; while :; do sleep 0.1; done"
+    address ax25 "VK2DOT-4"
+    attach "pty"
+}
+"#;
+    stations.stationd_as("VK2DOT", &b, "", hangs);
+
+    let mut node = support::login(telnet, "W1AW", "N7LEM").unwrap_or_else(|why| panic!("{why}"));
+    connect_until(&mut node, "C 1 VK2DOT-4", "hanging", Duration::from_secs(40));
+    for interrupt in [INTERRUPT, IAC_INTERRUPT_PROCESS] {
+        node.write_all(interrupt).unwrap();
+        node.expect("interrupted", Duration::from_secs(20));
+    }
 }
 
 #[test]

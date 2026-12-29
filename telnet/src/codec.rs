@@ -724,6 +724,31 @@ mod tests {
         assert_eq!(typed_when_asked_for_binary(&[&[IAC, WONT, BINARY], b"a\r\n"]), b"a\r");
     }
 
+    #[test]
+    fn a_command_that_stands_for_a_key_is_read_as_the_octet_of_the_key() {
+        assert_eq!(typed(&[&[b'a', IAC, 0xF4, b'b']]), b"a\x03b");
+        assert_eq!(typed(&[&[b'a', IAC, 0xEC, b'b']]), b"a\x04b");
+        assert_eq!(typed(&[&[b'a', IAC, 0xED, b'b']]), b"a\x1Ab");
+        assert_eq!(typed(&[&[b'a', IAC, 0xEE, b'b']]), b"a\x1Cb");
+        assert_eq!(typed(&[&[b'a', IAC, 0xF3, b'b']]), b"a\x1Cb");
+    }
+
+    #[test]
+    fn a_key_sent_as_a_command_ends_the_run_of_line_ends_before_it_as_its_octet_does() {
+        for key in [&[0x03][..], &[IAC, 0xF4]] {
+            assert_eq!(typed(&[b"\r", key, b"\n"]), b"\r\x03\n");
+            assert_eq!(typed(&[b"\r\n", key, b"\n"]), b"\r\x03\n");
+        }
+    }
+
+    #[test]
+    fn a_client_that_sends_binary_can_send_a_key_as_a_command() {
+        assert_eq!(
+            typed_when_asked_for_binary(&[&[IAC, WILL, BINARY, b'\r', IAC, 0xF4, b'\n']]),
+            b"\r\x03\n"
+        );
+    }
+
     #[tokio::test]
     async fn a_doubled_iac_is_read_as_one_0xff() {
         assert_eq!(
