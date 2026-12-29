@@ -254,6 +254,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_log_in_a_subdirectory_of_the_storage_is_not_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("ubbnode.log"), "here").unwrap();
+        fs::create_dir(dir.path().join("logs")).unwrap();
+        fs::write(dir.path().join("logs").join("connect.log"), "below").unwrap();
+
+        let files = discover_log_files(dir.path()).await;
+        let names: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["ubbnode.log"]);
+    }
+
+    #[tokio::test]
     async fn discover_log_files_nonexistent_dir() {
         let files = discover_log_files(Path::new("/nonexistent/path/abc123")).await;
         assert!(files.is_empty());
@@ -299,7 +311,7 @@ mod tests {
     #[test]
     fn a_log_link_encodes_what_a_path_segment_cannot_hold() {
         assert_eq!(href("ubbnode.log"), "/logs/ubbnode.log");
-        assert_eq!(href("logs/connect.log"), "/logs/logs/connect.log");
+        assert_eq!(href("logs/connect.log"), "/logs/logs%2Fconnect.log");
         assert_eq!(href("a b#c?d%e.log"), "/logs/a%20b%23c%3Fd%25e.log");
         assert_eq!(href("übung.log"), "/logs/%C3%BCbung.log");
     }
