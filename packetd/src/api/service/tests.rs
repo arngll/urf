@@ -1227,7 +1227,7 @@ async fn a_call_is_placed_by_its_route_with_its_options_and_disconnected_when_gi
         address: None,
         described: station.switch.mac(VHF).unwrap().described(),
     }];
-    let way = route::Route::of(id("KZ2X-7"), &dial, false, &ports, &[]).unwrap();
+    let way = route::Route::of(id("KZ2X-7"), &dial, false, &ports, &[], None).unwrap();
     let session =
         way.place(&station.switch, id("KZ2X-7"), &dial, None, None, IfLinked::Ride).unwrap();
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));

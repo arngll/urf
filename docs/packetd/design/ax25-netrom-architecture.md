@@ -8058,7 +8058,10 @@ route:
 2. the loopback route of a name bound at this station;
 3. a configured neighbor or route for the destination;
 4. for NET/ROM, a route learned from NODES or INP3;
-5. for AX.25, the port whose callsign is the call's source, the lowest
+5. for AX.25, the neighbor through which FlexNet reaches the destination,
+   if the call's endpoint may use that neighbor's port and the destination
+   is not held down ("Calls placed from here" in [flexnet.md](flexnet.md));
+6. for AX.25, the port whose callsign is the call's source, the lowest
    numbered if there are several.
 
 A destination configured as a neighbor on several ports is called on the

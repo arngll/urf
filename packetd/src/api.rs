@@ -14,7 +14,7 @@ mod names;
 mod outbox;
 mod ringing;
 pub(crate) mod rings;
-mod route;
+pub(crate) mod route;
 mod service;
 mod serving;
 mod shelf;

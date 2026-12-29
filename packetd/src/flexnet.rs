@@ -34,8 +34,7 @@ pub(crate) enum Command {
 }
 
 pub(crate) enum Report {
-    #[cfg_attr(not(test), expect(dead_code, reason = "calls do not follow the table yet"))]
-    Resolve(station::Id, oneshot::Sender<Option<Via<port::Num>>>),
+    Resolve(station::Id, oneshot::Sender<Option<Reached>>),
     Destinations(oneshot::Sender<Vec<Destination>>),
     Links(oneshot::Sender<Vec<NeighborLink>>),
 }
@@ -49,14 +48,16 @@ pub(crate) struct Destination {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reached {
+    Directly(Via<port::Num>),
+    Through(Via<port::Num>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NoFlexnet;
 
 impl Handle {
-    #[cfg_attr(not(test), expect(dead_code, reason = "calls do not follow the table yet"))]
-    pub(crate) async fn resolve(
-        &self,
-        address: station::Id,
-    ) -> Result<Option<Via<port::Num>>, NoFlexnet> {
+    pub(crate) async fn resolve(&self, address: station::Id) -> Result<Option<Reached>, NoFlexnet> {
         let report = |reply| Command::Report(Report::Resolve(address, reply));
         served::ask(&self.commands, report).await.ok_or(NoFlexnet)
     }
@@ -349,8 +350,18 @@ impl Flexnet {
         }
     }
 
-    fn resolve(&self, address: station::Id) -> Option<Via<port::Num>> {
-        self.reached_at(self.table.resolve(address)?.via)
+    fn resolve(&self, address: station::Id) -> Option<Reached> {
+        let known = self.table.resolve(address)?;
+        if known.held_down {
+            return None;
+        }
+        let neighbor = known.route.via;
+        let at = self.reached_at(neighbor)?;
+        if self.table.serves(neighbor, address) {
+            Some(Reached::Directly(at))
+        } else {
+            Some(Reached::Through(at))
+        }
     }
 
     fn reached_at(&self, neighbor: station::Id) -> Option<Via<port::Num>> {

@@ -13,11 +13,10 @@ nodes send each other, which the papers leave out.  The third is a
 design for packetd to take part in such a network as a node, beside
 NET/ROM, ROSE and ARNGLL.  **Of the design, the messages, a neighbor's
 link, the table of destinations, the thread that runs them, its
-configuration and the listing of its table are built.**  A node that is
-configured learns the network, and other nodes learn the way to it, but
-its own calls do not yet follow the table.  They use a FlexNet network
-only the way a user does, which the last section of the first part
-describes.
+configuration, the listing of its table and the routing of its own calls
+are built.**  A node that is configured learns the network, other nodes
+learn the way to it, and a call that it places follows the table.  It
+passes nothing on for others yet, and it announces no destination.
 
 ## Sources
 
@@ -482,8 +481,9 @@ It places and answers the links with the calls the NET/ROM router uses
 for its neighbors, reads and writes them under PID 0xCE, and feeds the
 state machines.  A message that cannot be read is ignored.  It exposes a
 handle with typed requests, as every
-thread does: to resolve an address to a neighbor and port, and to read
-the table.
+thread does: to resolve an address to a neighbor and port, with whether
+the neighbor is a digipeater on the way or the address is its own, and to
+read the table.
 
 Whether our hello goes at once depends on who placed the link, so the link
 thread says that when it reports a link up.  When both nodes call at once
@@ -544,6 +544,33 @@ sends the call to the neighbor the table names, on that neighbor's port,
 with the neighbor as a digipeater.  When the destination is the neighbor
 itself, or in its range, the call goes to it directly.
 
+The table comes after what the station has configured and before the last
+resort.  A call that gives no route goes, by the first of these that has
+the destination, to a name bound at this station, to a configured neighbor,
+to the neighbor the FlexNet table names, and otherwise out on the port
+whose address is the call's source.  This is RG1 in the
+[architecture](ax25-netrom-architecture.md), and one function of packetd
+has the whole order (`Route::of` in `packetd/src/api/route.rs`).  It is
+given the table's answer, which the packet interface asks the `flexnet`
+thread for when a call is placed.  When packetd has no FlexNet node there is
+nobody to ask, and the order is the one without the table.
+
+A port is part of a route, so a call that names one has given its route,
+even if the port is the neighbor's.  A call goes out only on a port that
+its endpoint is bound on, so the table does not route a call whose endpoint
+is not bound on the neighbor's.  When the neighbor is itself
+configured with digipeaters, as "Configuration" describes, the call goes
+through those first.
+
+The table does not route a call to a destination that is held down.  An
+address in a range is held down with the destination that the range belongs
+to.  A destination whose cost is over the ceiling is not in the table at
+all.  A call that the table does not route is placed as it would be with no
+FlexNet.
+
+UI frames do not follow the table.  A client names the port of each one it
+sends, and that is a route it gives.
+
 The path of a frame names the node where it entered the network, unless
 its source is that node.  A call from one of the station's own addresses
 therefore carries no hop for our node: the source is in the range our
@@ -555,6 +582,11 @@ would have sent through us over the air, and it is what FluxNet's node
 sends and reports as matching the original.  The packet interface
 already places such a call: one with a source and with our address
 behind it (see "A Digipeater's Calls" in [packet-api.md](packet-api.md)).
+Our address in it is the one that the client's digipeater endpoint is bound
+to.  That is never the node's lowest address, which no endpoint may bind, so
+it has to be another address of the node's range for the neighbors to know
+the way back.  packetd does not check that it is, nor that the source of
+any other call is in the range.
 
 ## Configuration
 

@@ -207,6 +207,18 @@ pub(crate) enum NotPlaced {
     Refused(Status),
 }
 
+impl From<Status> for NotPlaced {
+    fn from(refused: Status) -> Self {
+        Self::Refused(refused)
+    }
+}
+
+impl From<Malformed> for NotPlaced {
+    fn from(malformed: Malformed) -> Self {
+        Self::Refused(malformed.into())
+    }
+}
+
 pub(crate) type Placing<P> = Pin<Box<dyn Future<Output = Result<Placed<P>, NotPlaced>> + Send>>;
 
 type Rejecting = (Option<Clear>, oneshot::Sender<()>);
