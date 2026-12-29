@@ -1184,7 +1184,12 @@ impl Rose {
         if let Some(port) = self.user_port {
             self.put_through_to_user(key, port, facilities);
         } else {
-            info!(neighbor = %key.0.id, lci = %key.1, "ROSE: nobody listens; cleared");
+            info!(neighbor = %key.0.id, lci = %key.1,
+                called = %facilities.called.address.hyphenated(),
+                called_call = facilities.called.call.map(display),
+                calling = %facilities.calling.address.hyphenated(),
+                user = facilities.calling.call.map(display),
+                "ROSE: nobody listens; cleared");
             self.refuse(key, UNWANTED);
         }
     }
