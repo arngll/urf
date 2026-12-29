@@ -520,6 +520,12 @@ addresses needs nothing new.  The last node sends it to us as an
 ordinary frame for that address with every digipeater marked as
 repeated, and packetd answers along the reverse path as it does today.
 
+A link that carries FlexNet carries no other PID, so the lowest address
+may not be the one that the NET/ROM node or the ROSE node has for its
+links.  A neighbor may not be an address in the node's own range.  Both
+are refused in the configuration, and again by packetd in the identity
+that it is given.
+
 The lowest address is one more address of the station that is in use
 and that no service may bind.  The station's configuration is refused if it
 puts a service there.  packetd refuses to bind an AX.25 endpoint to it with

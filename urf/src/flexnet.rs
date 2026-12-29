@@ -17,6 +17,10 @@ impl Addresses {
     pub fn lowest(self) -> Id {
         Id::new(self.callsign, self.ssids.lowest())
     }
+
+    pub fn contains(self, address: Id) -> bool {
+        address.callsign() == self.callsign && self.ssids.contains(address.ssid())
+    }
 }
 
 impl fmt::Display for Addresses {

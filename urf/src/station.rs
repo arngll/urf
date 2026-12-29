@@ -258,6 +258,10 @@ impl SsidRange {
     pub fn highest(self) -> Ssid {
         self.highest
     }
+
+    pub fn contains(self, ssid: Ssid) -> bool {
+        (self.lowest..=self.highest).contains(&ssid)
+    }
 }
 
 impl From<Ssid> for SsidRange {

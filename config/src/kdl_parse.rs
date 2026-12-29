@@ -1379,6 +1379,7 @@ pub(crate) fn parse_station_config(
     };
     node_alias_has_an_address(&cfg)?;
     cfg.reserve.beside(cfg.netrom.as_ref(), cfg.rose.as_ref())?;
+    identity::nodes_apart(cfg.netrom.as_ref(), cfg.rose.as_ref(), cfg.flexnet.as_ref())?;
     cfg.lsockemud_beside_the_node()?;
     // A section that names no address is a configuration error rather
     // than an unattached station: the operator asked for packetd

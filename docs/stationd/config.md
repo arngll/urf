@@ -337,13 +337,15 @@ flexnet {
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `flexnet.ssid_range` | two SSIDs | required in the block | The lowest and the highest SSID the node answers for, 0 to 15, the lowest first.  The network sends the station every call for an address in the range, so it should cover the addresses the station answers on. |
-| `flexnet.neighbor` | station ID, `port=`, `passive=`, repeats | none | A FlexNet node on the port.  packetd places the link to it and places it again after it fails, or with `passive=#true` only answers it.  Each neighbor may appear only once. |
+| `flexnet.neighbor` | station ID, `port=`, `passive=`, repeats | none | A FlexNet node on the port.  packetd places the link to it and places it again after it fails, or with `passive=#true` only answers it.  Each neighbor may appear only once, and none may be an address in the node's own range. |
 
 The links to the neighbors come from the lowest address of the range,
-`N7LEM-3` for a station `N7LEM` with the range above.  Nothing else may have
-that address: stationd refuses a file in which a service, or an `ax25`
-interface of `lsockemud`, is configured at it, or in which it is
-`station.id` itself, where the node answers.
+`N7LEM-3` for a station `N7LEM` with the range above.  Nothing else may
+have that address: stationd refuses a file in which a service, or an
+`ax25` interface of `lsockemud`, is configured at it, or in which it is
+`station.id` itself, where the node answers.  It may not be `netrom.id`
+or `rose.ax25` either, since a link that carries FlexNet carries nothing
+else.
 
 ## `arngll` (stationd)
 

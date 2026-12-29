@@ -9,6 +9,7 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use super::{
     File, FileError, Identity, Netrom, NetromRoute, Port, PortNeighbor, Refused, Reserve, Rose,
+    nodes_apart,
 };
 use crate::ax25::wire::Path;
 use crate::kdl::schema::{
@@ -124,6 +125,7 @@ pub(super) fn file(text: &str) -> Result<File, FileError> {
     let ports = nodes_named(&doc, "port").map(port).collect::<Result<Vec<_>, _>>()?;
     let reserve = kdl_children(&doc, "reserve").map(reserve).transpose()?.unwrap_or_default();
     reserve.beside(netrom.as_ref(), rose.as_ref())?;
+    nodes_apart(netrom.as_ref(), rose.as_ref(), flexnet.as_ref())?;
     let identity = Identity::new(
         netrom.as_ref(),
         alias,
@@ -356,17 +358,17 @@ fn flexnet_node(doc: &KdlDocument) -> Result<flexnet::wire::Node, Refused> {
 pub fn flexnet(doc: &KdlDocument, callsign: Callsign) -> Result<flexnet::wire::Node, Refused> {
     const NEIGHBOR: &str = "flexnet neighbor";
     let addresses = flexnet::Addresses { callsign, ssids: ssid_range(doc)? };
-    let mut neighbors = flexnet::wire::Neighbors::new();
+    let mut flexnet = flexnet::wire::Node::new(addresses);
     for node in nodes_named(doc, "neighbor") {
         let address = station_id_of(NEIGHBOR, positional(node, NEIGHBOR)?)?;
         let port = port_named(NEIGHBOR, named_string(node, NEIGHBOR, "port")?)?;
         let passive = flag(node, NEIGHBOR, "passive")?;
         let neighbor = flexnet::wire::Neighbor { port, passive };
-        if neighbors.insert(address, neighbor).is_some() {
-            return Err(invalid(NEIGHBOR, address, "listed twice"));
-        }
+        flexnet
+            .add_neighbor(address, neighbor)
+            .map_err(|why| invalid(NEIGHBOR, address, why.to_string()))?;
     }
-    Ok(flexnet::wire::Node { addresses, neighbors })
+    Ok(flexnet)
 }
 
 fn ssid_range(doc: &KdlDocument) -> Result<SsidRange, Refused> {

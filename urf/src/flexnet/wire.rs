@@ -25,6 +25,30 @@ pub struct Node {
     pub neighbors: Neighbors,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum NotANeighbor {
+    #[error("listed twice")]
+    Twice,
+    #[error("in the node's own range")]
+    OwnAddress,
+}
+
+impl Node {
+    pub fn new(addresses: Addresses) -> Self {
+        Self { addresses, neighbors: Neighbors::new() }
+    }
+
+    pub fn add_neighbor(&mut self, address: Id, neighbor: Neighbor) -> Result<(), NotANeighbor> {
+        if self.addresses.contains(address) {
+            return Err(NotANeighbor::OwnAddress);
+        }
+        match self.neighbors.insert(address, neighbor) {
+            None => Ok(()),
+            Some(_) => Err(NotANeighbor::Twice),
+        }
+    }
+}
+
 impl TryFrom<v1::flexnet::Addresses> for Addresses {
     type Error = Malformed;
 
@@ -48,28 +72,24 @@ impl From<Addresses> for v1::flexnet::Addresses {
     }
 }
 
-fn neighbors(listed: Vec<v1::flexnet::Neighbor>) -> Result<Neighbors, Malformed> {
-    let mut neighbors = Neighbors::new();
-    for (at, listed) in listed.into_iter().enumerate() {
-        let within = |why: Malformed| why.within(&format!("neighbors[{at}]"));
-        let address: Id = required(listed.address, "address").map_err(within)?;
-        let port = port_name("port", &listed.port).map_err(within)?;
-        let neighbor = Neighbor { port, passive: listed.passive };
-        if neighbors.insert(address, neighbor).is_some() {
-            return Err(within(Malformed::new("address", format!("{address} is named twice"))));
-        }
-    }
-    Ok(neighbors)
+fn neighbor(listed: v1::flexnet::Neighbor) -> Result<(Id, Neighbor), Malformed> {
+    let address = required(listed.address, "address")?;
+    let port = port_name("port", &listed.port)?;
+    Ok((address, Neighbor { port, passive: listed.passive }))
 }
 
 impl TryFrom<v1::flexnet::Node> for Node {
     type Error = Malformed;
 
-    fn try_from(node: v1::flexnet::Node) -> Result<Self, Malformed> {
-        Ok(Self {
-            addresses: required(node.addresses, "addresses")?,
-            neighbors: neighbors(node.neighbors)?,
-        })
+    fn try_from(wire: v1::flexnet::Node) -> Result<Self, Malformed> {
+        let mut node = Self::new(required(wire.addresses, "addresses")?);
+        for (at, listed) in wire.neighbors.into_iter().enumerate() {
+            let within = |why: Malformed| why.within(&format!("neighbors[{at}]"));
+            let (address, neighbor) = neighbor(listed).map_err(within)?;
+            node.add_neighbor(address, neighbor)
+                .map_err(|why| within(Malformed::new("address", format!("{address} is {why}"))))?;
+        }
+        Ok(node)
     }
 }
 

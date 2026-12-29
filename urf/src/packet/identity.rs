@@ -117,6 +117,17 @@ pub fn flexnet_beside(
     Ok(())
 }
 
+pub fn nodes_apart(
+    netrom: Option<&Netrom>,
+    rose: Option<&Rose>,
+    flexnet: Option<&flexnet::wire::Node>,
+) -> Result<(), Refused> {
+    let netrom = netrom.map(|netrom| (netrom.id, "the netrom block"));
+    let rose = rose.map(|rose| (rose.node.ax25, "the rose block"));
+    let mut nodes = netrom.into_iter().chain(rose);
+    Ok(nodes.try_for_each(|(address, holder)| flexnet_beside(address, holder, flexnet))?)
+}
+
 fn needed(block: &str, holder: &str, address: impl std::fmt::Display) -> Refused {
     Refused::Missing(format!("{block}, which {holder} needs for {address}"))
 }
