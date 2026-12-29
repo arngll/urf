@@ -11,12 +11,15 @@ use urf::rose::codec::facility::{Facilities, Party};
 use urf::rose::codec::packet::{Packet, PacketBody};
 use urf::{ax25, rose};
 
-use urf::station::testing::id;
+use urf::station::testing::{id, who};
 use urf::station::wire::{NeighborOptions, Step};
 use urf_protocol::ax25::{ControlField, Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
+use protocol::flexnet::peer::Role;
+use urf::station::{Ssid, SsidRange};
+
 use super::*;
-use crate::identity::{NetromNode, PortIdentity};
+use crate::identity::{FlexnetNeighbor, NetromNode, PortIdentity};
 use crate::session;
 
 const VHF: port::Num = match port::Num::new(1) {
@@ -82,10 +85,15 @@ fn waiting_station_doing(configure: impl FnOnce(&mut Netrom)) -> Station {
     let (tap_tx, tap) = crossbeam_channel::bounded(1024);
     let ports = Arc::new(BTreeMap::from([(VHF, mac)]));
     let (switch, management) = switch::Handle::waiting(ports, id("NJ7P"));
-    let switch = switch.with_taps(switch::Taps { netrom: Some(tap_tx), rose: None });
+    let switch = switch.with_taps(switch::Taps { netrom: Some(tap_tx), rose: None, flexnet: None });
     let mut netrom = netrom(tap);
     configure(&mut netrom);
-    Station { stack: Stack::new(switch.clone(), Some(netrom), None), switch, wire, management }
+    Station {
+        stack: Stack::new(switch.clone(), Some(netrom), None, crossbeam_channel::never()),
+        switch,
+        wire,
+        management,
+    }
 }
 
 fn answering_on_vhf(netrom: Option<NetromNode>) -> Identity {
@@ -341,8 +349,9 @@ fn rose_station_speaking(
     let (tap_tx, tap) = crossbeam_channel::bounded(1024);
     let (switch, management) =
         switch::Handle::new(Arc::new(BTreeMap::from([(VHF, mac)])), id("NJ7P"));
-    let switch = switch.with_taps(switch::Taps { netrom: None, rose: Some(tap_tx.clone()) });
-    let stack = Stack::new(switch.clone(), None, Some(rose(tap)));
+    let switch =
+        switch.with_taps(switch::Taps { netrom: None, rose: Some(tap_tx.clone()), flexnet: None });
+    let stack = Stack::new(switch.clone(), None, Some(rose(tap)), crossbeam_channel::never());
     (Station { stack, switch, wire, management }, tap_tx)
 }
 
@@ -785,4 +794,68 @@ fn a_rose_frame_on_a_link_left_at_the_nodes_old_address_ends_that_link() {
     });
     assert_eq!(answered, Some(sent_to_vk2aaa("NJ7P-9", Unnumbered::Disc)));
     on_the_air.stop();
+}
+
+fn flexnet_station() -> (Station, crossbeam_channel::Sender<switch::FromLink>) {
+    let (wire_tx, wire) = crossbeam_channel::unbounded();
+    let mac = Arc::new(port::Mac::for_tests("vhf", id("NJ7P-1"), wire_tx));
+    let (tap_tx, tap) = crossbeam_channel::bounded(1024);
+    let ports = Arc::new(BTreeMap::from([(VHF, mac)]));
+    let (switch, management) = switch::Handle::new(ports, id("NJ7P"));
+    let taps = switch::Taps { netrom: None, rose: None, flexnet: Some(tap_tx.clone()) };
+    let switch = switch.with_taps(taps);
+    let stack = Stack::new(switch.clone(), None, None, tap);
+    (Station { stack, switch, wire, management }, tap_tx)
+}
+
+fn flexnet_node(lowest: Ssid, role: Role) -> Identity {
+    let node = FlexnetNode {
+        callsign: who("NJ7P"),
+        ssids: SsidRange::new(lowest, Ssid::S9).expect("the lowest first"),
+        neighbors: vec![FlexnetNeighbor { at: vk2aaa(), role }],
+    };
+    Identity { flexnet: Some(node), ..answering_on_vhf(None) }
+}
+
+fn link_placed_by_flexnet(station: &Station) -> Option<switch::LinkKey> {
+    match station.management.recv_timeout(Duration::from_secs(5)) {
+        Ok(switch::Command::NewLink(born))
+            if matches!(*born.served, switch::Served::Flexnet(_)) =>
+        {
+            Some(born.key)
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn flexnet_runs_while_the_identity_has_a_flexnet_node_and_calls_its_neighbors_from_its_address() {
+    let (station, _tap) = flexnet_station();
+    assert!(station.stack.flexnet().is_none());
+    station.stack.configure(None, flexnet_node(Ssid::S3, Role::Active)).expect("configured");
+    assert!(station.stack.flexnet().is_some());
+    let from = |local| switch::LinkKey::between(VHF, "VK2AAA", local);
+    assert_eq!(link_placed_by_flexnet(&station), Some(from("NJ7P-3")));
+    station.stack.configure(None, flexnet_node(Ssid::S4, Role::Active)).expect("configured");
+    assert_eq!(link_placed_by_flexnet(&station), Some(from("NJ7P-4")));
+    station.stack.configure(None, answering_on_vhf(None)).expect("configured");
+    assert!(station.stack.flexnet().is_none());
+    assert!(!station.stack.shutdown());
+}
+
+fn sabm_to_flexnet_from(station: &Station, caller: &str) {
+    let sabm = Frame::command_u(id("NJ7P-3"), id(caller), Unnumbered::Sabm, Poll::Poll);
+    station.switch.route_frame(VHF, &sabm.encode());
+}
+
+#[test]
+fn a_flexnet_neighbor_is_answered_at_the_flexnet_address_and_any_other_station_is_refused() {
+    let (station, _tap) = flexnet_station();
+    station.stack.configure(None, flexnet_node(Ssid::S3, Role::Passive)).expect("configured");
+    sabm_to_flexnet_from(&station, "VK2AAA");
+    assert_eq!(new_links(&station), [switch::LinkKey::between(VHF, "VK2AAA", "NJ7P-3")]);
+    sabm_to_flexnet_from(&station, "W1AW");
+    assert_eq!(new_links(&station), []);
+    assert!(answered_dm(&station));
+    station.stack.shutdown();
 }

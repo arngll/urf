@@ -4,6 +4,7 @@ use super::*;
 use crate::api::rings;
 use crate::identity::StaticRoute;
 use crate::served::Thread as _;
+use crate::switch::CameUp;
 use protocol::netrom::routing::Hop;
 use urf::netrom::wire::{Inp3Settings, NegativeLimit};
 use urf::packet::calls::{Cause, Netrom};
@@ -142,7 +143,7 @@ fn a_configured_neighbor_is_taken_for_netrom_as_soon_as_the_router_is_built() {
     let (tap, tapped) = crossbeam_channel::bounded(1);
     let (switch, mgmt_rx) =
         switch::Handle::new(std::sync::Arc::new(BTreeMap::from([(vhf, mac)])), node);
-    let switch = switch.with_taps(switch::Taps { netrom: Some(tap), rose: None });
+    let switch = switch.with_taps(switch::Taps { netrom: Some(tap), rose: None, flexnet: None });
     let setup = Setup {
         switch: switch.clone(),
         node,
@@ -607,7 +608,7 @@ fn a_nodes_broadcast_heard_on_a_port_wakes_the_router_and_is_in_its_table_after_
     let (tap, tapped) = crossbeam_channel::bounded(1);
     let (switch, _mgmt_rx) =
         switch::Handle::new(std::sync::Arc::new(BTreeMap::from([(vhf, mac)])), node);
-    let switch = switch.with_taps(switch::Taps { netrom: Some(tap), rose: None });
+    let switch = switch.with_taps(switch::Taps { netrom: Some(tap), rose: None, flexnet: None });
     let setup = Setup {
         switch: switch.clone(),
         node,
@@ -3212,7 +3213,8 @@ fn hears(
 
 fn comes_up(router: &mut Router, via: Via<port::Num>) {
     let now = router.now;
-    assert!(router.step(Picked::Tap(FromLink::Up(via)), now));
+    let up = FromLink::Up(link_to(via), CameUp::StartedOver);
+    assert!(router.step(Picked::Tap(up), now));
 }
 
 fn rtt_from(via: Via<port::Num>, flags: &str) -> Vec<u8> {

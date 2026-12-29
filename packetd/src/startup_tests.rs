@@ -48,9 +48,10 @@ fn started_with(rose: &str, digipeat: config::Digipeat) -> Started {
             modem_up: tokio::sync::watch::channel(true).1,
         },
     };
-    let tap = || crossbeam_channel::bounded(1).0;
     let (users_tx, users) = crossbeam_channel::bounded(1);
-    let (switch, commands) = switch_over(&config, &[port], tap(), tap(), users_tx);
+    let rose = config.rose.as_ref().map(|_| crossbeam_channel::bounded(1).0);
+    let taps = switch::Taps { rose, ..switch::Taps::default() };
+    let (switch, commands) = switch_over(&config, &[port], taps, users_tx);
     switch.start_ports();
     Started { switch, commands, sent, users }
 }

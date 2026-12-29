@@ -336,6 +336,43 @@ fn a_link_is_placed_from_the_address_its_owner_said() {
 }
 
 #[test]
+fn a_link_there_is_none_to_ride_is_not_placed() {
+    let (switch, mgmt) = switch_with_room_for(1);
+    let mut links: Links<u8> = Links::new(Owner::Flexnet, us());
+    assert!(!links.ride(via(), &switch));
+    assert_eq!(links.own(via()), None);
+    assert!(mgmt.try_recv().is_err());
+}
+
+#[test]
+fn a_link_ridden_is_up_once_it_says_so() {
+    let (switch, _mgmt) = switch_with_room_for(1);
+    let (entry, inbox) = switch::LinkEntry::new();
+    switch.insert_link(LinkKey::between(via().port, "N7LEM", "NJ7P"), entry);
+    let mut links: Links<u8> = Links::new(Owner::Flexnet, us());
+    assert!(links.ride(via(), &switch));
+    assert!(!links.is_up(via()));
+    let Ok(switch::Served::Flexnet(link)) = inbox.attach.try_recv() else {
+        panic!("FlexNet's end")
+    };
+    link.say(Received::Connected(session::Established::Loopback));
+    assert_eq!(links.poll(), Polled { up: vec![via()], lost: vec![], ended: vec![] });
+    assert!(links.is_up(via()));
+}
+
+#[test]
+fn what_is_unsent_is_what_is_queued_here_and_what_the_link_says_it_holds() {
+    let (mut links, attachment) = carrying();
+    assert_eq!(links.unsent(via()), 0);
+    assert!(links.queue(via(), Bytes::from_static(b"one")));
+    let sending = Sending { unsent: 2, ..Sending::default() };
+    attachment.report_figures(session::Figures { sending, ..session::Figures::default() });
+    assert_eq!(links.unsent(via()), 3);
+    links.forget(via());
+    assert_eq!(links.unsent(via()), 0);
+}
+
+#[test]
 fn a_link_opened_twice_is_placed_once_and_keeps_what_it_had() {
     let (switch, mgmt) = switch_with_room_for(2);
     let mut links: Links<u8> = Links::new(Owner::Netrom, us());

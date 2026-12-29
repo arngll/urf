@@ -71,7 +71,8 @@ fn a_neighbor_that_cannot_be_reached_is_out_of_order_until_the_period_has_passed
 }
 
 fn hears_link_up(rose: &mut super::super::Rose, via: Via<port::Num>, at: Instant) {
-    assert!(rose.step(Picked::Tap(crate::switch::FromLink::Up(via)), at));
+    let up = crate::switch::FromLink::Up(link_to(via), crate::switch::CameUp::Answered);
+    assert!(rose.step(Picked::Tap(up), at));
 }
 
 #[test]

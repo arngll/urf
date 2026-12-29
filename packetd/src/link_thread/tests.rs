@@ -289,8 +289,7 @@ fn sent(port_rx: &crossbeam_channel::Receiver<crate::port::Leaving>, expect: &st
 fn frame_of(from_link: switch::FromLink) -> switch::Tapped {
     match from_link {
         switch::FromLink::Frame(tapped) => tapped,
-        switch::FromLink::Up(via) => panic!("a frame, not that the link to {} is up", via.id),
-        nodes @ switch::FromLink::Nodes { .. } => panic!("a frame off a link, not {nodes:?}"),
+        other => panic!("a frame off a link, not {other:?}"),
     }
 }
 
@@ -2897,6 +2896,7 @@ impl Layer3 {
         let pid = match owner {
             Owner::Netrom => Pid::NetRom,
             Owner::Rose => Pid::X25Plp,
+            Owner::Flexnet => Pid::FlexNet,
         };
         let request = session::Request::Data { pid, data: data.clone() };
         assert!(self.lt.step(Woke::Asked(Writer::Layer3(owner), Ok(request)), Instant::now()));
@@ -3306,7 +3306,7 @@ fn n7lem_answers(lt: &mut LinkThread, frame_tx: &FrameTx) {
 
 fn next_link_up(rose_rx: &crossbeam_channel::Receiver<switch::FromLink>) -> Option<Via<port::Num>> {
     match rose_rx.try_recv().ok()? {
-        switch::FromLink::Up(via) => Some(via),
+        switch::FromLink::Up(key, _) => Some(key.far_end()),
         other => panic!("a link up, not {other:?}"),
     }
 }
@@ -3400,7 +3400,8 @@ fn the_router_is_told_that_a_link_started_over_between_the_frames_before_and_aft
 fn rose_is_told_a_link_is_up_once_its_full_tap_has_room() {
     let (rose_tx, rose_rx) = crossbeam_channel::bounded(1);
     let kz2x = Via { id: id("KZ2X"), port: port::num(1) };
-    rose_tx.send(switch::FromLink::Up(kz2x)).unwrap();
+    let kz2x_key = LinkKey::between(port::num(1), "KZ2X", "NJ7P");
+    rose_tx.send(switch::FromLink::Up(kz2x_key, CameUp::Called)).unwrap();
     let (mut lt, frame_tx, _router) = calling_n7lem_for_the_router(rose_tx);
     lt.switch.rose_neighbors_are([n7lem()].into());
     n7lem_answers(&mut lt, &frame_tx);
@@ -5070,6 +5071,70 @@ fn layer3_link() -> (
     (lt, frame_tx, port_rx, netrom_rx)
 }
 
+fn calling_n7lem_for_flexnet()
+-> (LinkThread, FrameTx, session::Session, crossbeam_channel::Receiver<switch::FromLink>) {
+    let (rose_tx, _) = crossbeam_channel::unbounded();
+    let (mut lt, frame_tx, _router) = calling_n7lem_for_the_router(rose_tx);
+    lt.taps.rose = None;
+    let (flexnet_tx, flexnet_rx) = crossbeam_channel::unbounded();
+    lt.taps.flexnet = Some(flexnet_tx);
+    lt.switch.flexnet_neighbors_are([n7lem()].into());
+    let (attachment, flexnet) = session::attach();
+    lt.serve(switch::Served::Flexnet(attachment));
+    (lt, frame_tx, flexnet, flexnet_rx)
+}
+
+fn told_flexnet(
+    flexnet_rx: &crossbeam_channel::Receiver<switch::FromLink>,
+) -> Vec<(LinkKey, CameUp)> {
+    let came_up = |from_link| match from_link {
+        switch::FromLink::Up(key, how) => (key, how),
+        other => panic!("a link up, not {other:?}"),
+    };
+    flexnet_rx.try_iter().map(came_up).collect()
+}
+
+#[test]
+fn flexnet_is_told_whether_the_neighbor_called_too_when_a_link_it_placed_comes_up() {
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
+
+    let (mut lt, frame_tx, _flexnet, flexnet_rx) = calling_n7lem_for_flexnet();
+    n7lem_answers(&mut lt, &frame_tx);
+    assert_eq!(told_flexnet(&flexnet_rx), [(key, CameUp::Called)]);
+
+    let (mut lt, frame_tx, _flexnet, flexnet_rx) = calling_n7lem_for_flexnet();
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    n7lem_answers(&mut lt, &frame_tx);
+    assert_eq!(told_flexnet(&flexnet_rx), [(key, CameUp::Answered)]);
+}
+
+#[test]
+fn flexnet_is_told_that_a_link_it_is_on_started_over() {
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
+    let (mut lt, frame_tx, _flexnet, flexnet_rx) = calling_n7lem_for_flexnet();
+    n7lem_answers(&mut lt, &frame_tx);
+    assert_eq!(told_flexnet(&flexnet_rx), [(key, CameUp::Called)]);
+    peer_starts_the_link_over(&mut lt, &frame_tx);
+    assert_eq!(told_flexnet(&flexnet_rx), [(key, CameUp::StartedOver)]);
+}
+
+#[test]
+fn flexnet_is_told_of_each_frame_under_another_pid_on_its_link_and_the_text_is_discarded() {
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
+    let (mut lt, frame_tx, _flexnet, flexnet_rx) = calling_n7lem_for_flexnet();
+    n7lem_answers(&mut lt, &frame_tx);
+    assert_eq!(told_flexnet(&flexnet_rx), [(key, CameUp::Called)]);
+
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"hello"));
+    deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::X25Plp, b"rose"));
+    for _ in 0..2 {
+        let told = flexnet_rx.try_recv();
+        assert!(matches!(told, Ok(switch::FromLink::AnotherPid(on)) if on == key), "{told:?}");
+    }
+    assert!(flexnet_rx.try_recv().is_err());
+    assert_eq!(lt.switch.discarded().total(), switch::Discards { count: 1, bytes: 5 });
+}
+
 fn listening_at_nj7p(lt: &LinkThread) -> crate::listener::Arrivals {
     lt.switch
         .listeners()
@@ -6634,9 +6699,10 @@ fn a_network_layer_that_gives_up_a_link_others_use_has_it_start_over() {
 
         gives_up(&mut link, giver);
         assert_eq!(controls(&link.port_rx), [sabm()]);
-        let (gone, stays) = match giver {
-            Owner::Netrom => (&mut link.netrom, &mut link.rose),
-            Owner::Rose => (&mut link.rose, &mut link.netrom),
+        let (gone, stays) = if giver == Owner::Netrom {
+            (&mut link.netrom, &mut link.rose)
+        } else {
+            (&mut link.rose, &mut link.netrom)
         };
         assert_eq!(rest(gone), [Received::Closed(Closed::Local)]);
         assert_eq!(told_but_progress(stays), []);
@@ -7618,6 +7684,7 @@ fn text_beside_a_tap(
     match owner {
         Owner::Netrom => peer.lt.taps.netrom = Some(tap),
         Owner::Rose => peer.lt.taps.rose = Some(tap),
+        Owner::Flexnet => peer.lt.taps.flexnet = Some(tap),
     }
     let (attachment, end) = session::attach();
     peer.lt.serve(owner.served()(attachment));

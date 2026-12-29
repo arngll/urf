@@ -132,7 +132,12 @@ fn waiting_station_over(
     ]);
     let (netrom_tx, netrom_tap) = crossbeam_channel::bounded(1024);
     let (rose_tx, rose_tap) = crossbeam_channel::bounded(1024);
-    let taps = switch::Taps { netrom: netrom.map(|_| netrom_tx), rose: rose.then_some(rose_tx) };
+    let (flexnet_tx, flexnet_tap) = crossbeam_channel::bounded(1024);
+    let taps = switch::Taps {
+        netrom: netrom.map(|_| netrom_tx),
+        rose: rose.then_some(rose_tx),
+        flexnet: Some(flexnet_tx),
+    };
     let (switch, management) = switch::Handle::waiting(Arc::new(ports), id("NJ7P"));
     let (relaying_tx, relaying) = mpsc::channel(1);
     let switch = switch.with_taps(taps).with_relaying(relaying_tx);
@@ -143,8 +148,12 @@ fn waiting_station_over(
         netrom.config.broadcast_interval = interval;
         netrom
     });
-    let stack =
-        Arc::new(Stack::new(switch.clone(), netrom, rose.then(|| stack::tests::rose(rose_tap))));
+    let stack = Arc::new(Stack::new(
+        switch.clone(),
+        netrom,
+        rose.then(|| stack::tests::rose(rose_tap)),
+        flexnet_tap,
+    ));
     let (answer_timer, answers) = mpsc::unbounded_channel();
     let (ack_timer, acks) = mpsc::unbounded_channel();
     let timers =

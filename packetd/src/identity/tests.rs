@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 
 use urf::netrom::wire::Inp3Settings;
-use urf::station::testing::id;
+use urf::station::testing::{id, who};
+use urf::station::{Ssid, SsidRange};
 
 use super::*;
 
@@ -106,6 +107,7 @@ fn a_port_answers_as_its_own_callsign_else_the_nodes_else_none() {
             address: Some(id("N7LEM")),
             netrom: Some(id("N7LEM-1")),
             rose: None,
+            flexnet: None,
             digipeat: vec![id("WIDE1-1")],
             hamaddr: None
         }
@@ -135,6 +137,7 @@ fn every_port_answers_at_the_rose_nodes_link_address_beside_its_own() {
             address: Some(id("KZ2X-1")),
             netrom: None,
             rose: Some(id("KZ2X-9")),
+            flexnet: None,
             digipeat: vec![id("RELAY")],
             hamaddr: None
         }
@@ -145,10 +148,32 @@ fn every_port_answers_at_the_rose_nodes_link_address_beside_its_own() {
             address: Some(id("KZ2X-9")),
             netrom: None,
             rose: Some(id("KZ2X-9")),
+            flexnet: None,
             digipeat: vec![],
             hamaddr: None
         }
     );
+}
+
+#[test]
+fn every_port_answers_at_the_flexnet_nodes_lowest_address_beside_its_own() {
+    let own = PortIdentity { address: Some(id("KZ2X-1")), digipeat: vec![] };
+    let identity = Identity {
+        flexnet: Some(FlexnetNode {
+            callsign: who("KZ2X"),
+            ssids: SsidRange::new(Ssid::S3, Ssid::S9).expect("the lowest first"),
+            neighbors: vec![],
+        }),
+        ports: BTreeMap::from([(port::num(1), own)]),
+        ..Identity::default()
+    };
+    let answers = |address| port::Answers {
+        address: Some(id(address)),
+        flexnet: Some(id("KZ2X-3")),
+        ..port::Answers::default()
+    };
+    assert_eq!(identity.answers_on(port::num(1)), answers("KZ2X-1"));
+    assert_eq!(identity.answers_on(port::num(2)), answers("KZ2X-3"));
 }
 
 fn at(call: &str) -> Via<port::Num> {

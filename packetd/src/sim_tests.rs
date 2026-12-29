@@ -54,7 +54,7 @@ const RESETS: u64 = 100;
 const PAUSES: u64 = 200;
 
 /// A station's links, stepped here rather than each run on a thread.
-struct Stepped {
+pub(crate) struct Stepped {
     now: Instant,
     links: BTreeMap<LinkKey, (port::Name, LinkThread)>,
 }
@@ -81,10 +81,14 @@ impl Links for Stepped {
 }
 
 impl Stepped {
+    pub(crate) fn new(now: Instant) -> Self {
+        Self { now, links: BTreeMap::new() }
+    }
+
     /// Step every link something has woken or a deadline has come for,
     /// until none has; a link finished with is gone, and its switch
     /// told, as a thread's guard tells it.  True if any link stepped.
-    fn step(&mut self, now: Instant) -> bool {
+    pub(crate) fn step(&mut self, now: Instant) -> bool {
         self.now = now;
         let mut stepped = false;
         loop {
@@ -126,7 +130,7 @@ impl Stepped {
         self.links.get(key).map(|(_, link)| link.modulus())
     }
 
-    fn deadline(&self) -> Option<Instant> {
+    pub(crate) fn deadline(&self) -> Option<Instant> {
         self.links.values().filter_map(|(_, link)| link.deadline()).min()
     }
 }
@@ -166,6 +170,7 @@ impl Station {
         let switch = switch.with_taps(Taps {
             netrom: (plan.protocol == Protocol::Netrom).then_some(tap_tx.clone()),
             rose: rose.then_some(tap_tx),
+            flexnet: None,
         });
         switch.rose_neighbors_are(rose_neighbors(plan.protocol, call).into_iter().collect());
         let layer = Layer::new(plan.protocol, &switch, call, tap, now);
@@ -177,7 +182,7 @@ impl Station {
             layer,
             commands,
             wire,
-            links: Stepped { now, links: BTreeMap::new() },
+            links: Stepped::new(now),
             calls,
         }
     }

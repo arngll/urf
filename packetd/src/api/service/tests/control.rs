@@ -308,7 +308,8 @@ async fn a_call_ringing_when_packetd_quiesces_is_refused_and_so_is_every_call_af
 async fn quiescing_answers_when_its_time_is_up_with_the_links_that_are_left() {
     let mut station = station();
     let within = Duration::from_millis(200);
-    let stack = Stack::new(station.switch.clone(), None, None).disconnecting_within(within);
+    let stack = Stack::new(station.switch.clone(), None, None, crossbeam_channel::never())
+        .disconnecting_within(within);
     let clients = ClientSocket::at(None, HealthReporter::new());
     let timers = Timers::elapsing();
     station.service =
