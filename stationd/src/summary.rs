@@ -13,7 +13,8 @@ use urf_config::destinations::{Destinations, Service};
 use urf_config::lsockemud;
 use urf_config::programs::CommandLine;
 use urf_config::services::{
-    Address, GatewayCall, GatewayServiceConfig, NodeService, ServicesConfig, TcpBinding,
+    Address, BeaconConfig, GatewayCall, GatewayServiceConfig, NodeService, ServicesConfig,
+    TcpBinding,
 };
 use urf_config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
 
@@ -169,8 +170,7 @@ fn neighbor_line(port: &port::Name, neighbor: &PortNeighbor) -> String {
     let PortNeighbor { address, via, mode, max_calls, options } = neighbor;
     let mut line = format!("neighbor {address}: on port {port}");
     if !via.is_empty() {
-        let hops: Vec<String> = via.iter().map(ToString::to_string).collect();
-        line.push_str(&format!(", via {}", hops.join(",")));
+        line.push_str(&format!(", via {}", hops(via)));
     }
     if let Some(mode) = mode {
         line.push_str(&format!(", mode {mode}"));
@@ -291,21 +291,26 @@ fn program_lines(svc: &ServicesConfig) -> Vec<String> {
         ));
     }
     out.extend(svc.gateway.iter().map(gateway));
-    for beacon in &svc.beacons {
-        let from = beacon.from.as_ref().map_or_else(String::new, |call| format!(" as {call}"));
-        let on = if beacon.ports.is_empty() {
-            "every port".to_owned()
-        } else {
-            format!("port {}", beacon.ports.join(", "))
-        };
-        out.push(format!(
-            "beacon {}: to {}{from} on {on} every {}",
-            beacon.name,
-            beacon.to,
-            urf::duration::friendly(beacon.every)
-        ));
-    }
+    out.extend(svc.beacons.iter().map(beacon_line));
     out
+}
+
+fn beacon_line(beacon: &BeaconConfig) -> String {
+    let BeaconConfig { name, from, to, via, ports, every, text: _ } = beacon;
+    let mut line = format!("beacon {name}: to {to}");
+    if !via.is_empty() {
+        line.push_str(&format!(" via {}", hops(via)));
+    }
+    if let Some(from) = from {
+        line.push_str(&format!(" as {from}"));
+    }
+    if ports.is_empty() {
+        line.push_str(" on every port");
+    } else {
+        line.push_str(&format!(" on port {}", ports.join(", ")));
+    }
+    line.push_str(&format!(" every {}", urf::duration::friendly(*every)));
+    line
 }
 
 fn gateway(gateway: &GatewayServiceConfig) -> String {
@@ -376,8 +381,11 @@ fn ax25_route(port: &port::Name, via: &[station::Id]) -> String {
     if via.is_empty() {
         return format!("AX.25 port {port}");
     }
-    let hops: Vec<String> = via.iter().map(ToString::to_string).collect();
-    format!("AX.25 port {port} via {}", hops.join(","))
+    format!("AX.25 port {port} via {}", hops(via))
+}
+
+fn hops(via: &[station::Id]) -> String {
+    via.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
 }
 
 fn security(s: Security) -> &'static str {
