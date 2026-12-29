@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
+use bytes::Bytes;
+use packet_api::v1;
+use tokio::io::{AsyncBufReadExt, BufReader};
 use urf::dial::SocketPath;
 use urf::packet::Control;
-use urf::packet::double::{Double, serve_control};
+use urf::packet::double::{Double, serve_at, serve_control};
 use urf::packet::identity::File;
 
 use clap::Parser;
 use strum::IntoEnumIterator;
 use urf::ax25::wire::Path;
+use urf::monitor::wire::{
+    Event, Frame as Monitored, Heard, How, Observed, Seen, Station, Watch, Watched,
+};
+use urf::monitor::{Frame, Hop};
 use urf::netrom::Alias;
 use urf::netrom::routing::{Destination, Obsolescence, Quality, Word};
 use urf::netrom::wire::NeighborSettings;
@@ -23,9 +31,10 @@ use urf::station::wire::{
 };
 use urf::station::{Ssid, SsidRange};
 use urf::{ax25, flexnet, netrom, port, rose};
+use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::plan::Clients;
-use super::{Args, Asked, Change, packetd, plan, up};
+use super::{Args, Asked, Change, Command, monitor, packetd, plan, up};
 
 fn check(text: &str) -> String {
     plan::describe(&File::parse(text).unwrap().identity)
@@ -66,7 +75,10 @@ fn to_31() -> rose::wire::Route {
 fn changed(words: &str) -> Result<Change, String> {
     let words = ["packetctl"].into_iter().chain(words.split(' '));
     let args = Args::try_parse_from(words).map_err(|refused| refused.kind().to_string())?;
-    match args.command.unwrap().asked(std::path::Path::new("none")) {
+    let Some(Command::Control(command)) = args.command else {
+        panic!("a command for the control socket");
+    };
+    match command.asked(std::path::Path::new("none")) {
         Ok(Asked::Change(change)) => Ok(change),
         Ok(asked) => panic!("a change, not {asked:?}"),
         Err(refused) => Err(refused.to_string()),
@@ -585,4 +597,133 @@ flexnet {
          neighbor DB0FHN port udp0\n\
          neighbor N7LEM port vhf\n"
     );
+}
+
+fn monitoring(words: &[&str]) -> monitor::Command {
+    let Some(Command::Monitor(command)) = args(words).command else {
+        panic!("the monitor command");
+    };
+    command
+}
+
+fn hf() -> port::Name {
+    "hf".parse().unwrap()
+}
+
+fn every_frame_on(ports: Vec<port::Name>) -> Watch {
+    Watch { watched: Watched::Frames, ports, directions: vec![], ax25: None, arngll: None }
+}
+
+fn hello() -> Observed {
+    let hop = |call, repeated| Hop { id: id(call), repeated };
+    let frame = Frame {
+        src: id("N7LEM"),
+        dst: id("W1AW"),
+        via: vec![hop("RELAY", true), hop("WIDE2-2", false)],
+        control: ControlField::U {
+            kind: UnnumberedKind::Ui,
+            poll_final: PollFinal::Poll(Poll::NoPoll),
+        },
+        pid: Some(Pid::NoLayer3),
+        info: Bytes::from_static(b"Hello\rworld"),
+    };
+    Observed {
+        port: vhf(),
+        at: "2026-12-29T14:32:07Z".parse().unwrap(),
+        how: How::Received(None),
+        frame: Monitored::Ax25(Seen { frame, modulus_known: true }),
+    }
+}
+
+#[test]
+fn monitor_takes_the_client_socket_and_the_ports_to_watch() {
+    let sessions = "unix:/run/packetd/sessions.sock";
+    let every = monitoring(&["monitor", "--sessions", sessions]);
+    assert_eq!(every.sessions, sessions.parse().unwrap());
+    assert_eq!(every.ports, vec![]);
+    let named = monitoring(&["monitor", "--sessions", sessions, "vhf", "hf"]);
+    assert_eq!(named.ports, vec![vhf(), hf()]);
+}
+
+#[test]
+fn monitor_needs_the_client_socket() {
+    let refused = Args::try_parse_from(["packetctl", "monitor", "vhf"]).err().unwrap();
+    assert_eq!(refused.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+}
+
+#[test]
+fn monitor_watches_the_frames_of_the_ports_named_or_of_every_port() {
+    let offered = [vhf(), hf()];
+    assert_eq!(monitor::watch(vec![hf()], &offered).unwrap(), every_frame_on(vec![hf()]));
+    assert_eq!(monitor::watch(vec![], &offered).unwrap(), every_frame_on(vec![]));
+}
+
+#[test]
+fn monitor_refuses_a_port_packetd_does_not_have_and_lists_those_it_has() {
+    let uhf = "uhf".parse::<port::Name>().unwrap();
+    let refused = monitor::watch(vec![hf(), uhf], &[vhf(), hf()]).unwrap_err();
+    assert_eq!(refused.to_string(), "packetd has no port uhf; its ports are vhf, hf");
+}
+
+#[test]
+fn a_monitored_frame_is_shown_as_listen_shows_it() {
+    assert_eq!(
+        monitor::shown(&Event::Observed(Box::new(hello()))).as_deref(),
+        Some(
+            "14:32:07 rx vhf  N7LEM>W1AW via RELAY*,WIDE2-2  UI pid=F0 len=11\n    \
+             Hello\n    world"
+        )
+    );
+}
+
+#[test]
+fn monitor_says_how_many_frames_were_dropped() {
+    assert_eq!(
+        monitor::shown(&Event::Dropped(3)).as_deref(),
+        Some("frames dropped because packetctl read too slowly: 3")
+    );
+}
+
+#[test]
+fn monitor_shows_nothing_for_a_frame_that_cannot_be_decoded_or_a_station_heard() {
+    let undecodable =
+        Observed { frame: Monitored::Undecodable(Bytes::from_static(b"?")), ..hello() };
+    assert_eq!(monitor::shown(&Event::Observed(Box::new(undecodable))), None);
+    let station = Station::Ax25(id("N7LEM"));
+    let heard = Heard { port: vhf(), at: hello().at, station, via: vec![] };
+    assert_eq!(monitor::shown(&Event::Heard(heard)), None);
+}
+
+#[tokio::test]
+async fn monitor_prints_each_frame_until_packetd_ends_the_stream() {
+    let (double, recorder) = Double::recording();
+    let sessions = serve_at(double).await.to_string();
+    let command = monitoring(&["monitor", "--sessions", &sessions, "vhf"]);
+    let (mut out, printed) = std::os::unix::net::UnixStream::pair().unwrap();
+    printed.set_nonblocking(true).unwrap();
+    let mut printed = BufReader::new(tokio::net::UnixStream::from_std(printed).unwrap()).lines();
+    let running = tokio::spawn(async move { command.run(&mut out).await });
+    let followed = async {
+        while recorder.watching() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        recorder.observes(Event::Observed(Box::new(hello())));
+        let mut lines = Vec::new();
+        for _ in 0..3 {
+            lines.push(printed.next_line().await.unwrap().unwrap());
+        }
+        recorder.end_registration();
+        (lines, running.await.unwrap().unwrap_err().to_string())
+    };
+    let (lines, ended) = tokio::time::timeout(Duration::from_secs(10), followed).await.unwrap();
+    assert_eq!(
+        lines,
+        [
+            "14:32:07 rx vhf  N7LEM>W1AW via RELAY*,WIDE2-2  UI pid=F0 len=11",
+            "    Hello",
+            "    world",
+        ]
+    );
+    assert_eq!(ended, "packetd ended the stream of frames");
+    assert_eq!(recorder.watches(), vec![v1::MonitorRequest::from(every_frame_on(vec![vhf()]))]);
 }
