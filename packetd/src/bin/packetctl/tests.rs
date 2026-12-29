@@ -636,19 +636,44 @@ fn hello() -> Observed {
 }
 
 #[test]
-fn monitor_takes_the_client_socket_and_the_ports_to_watch() {
-    let sessions = "unix:/run/packetd/sessions.sock";
-    let every = monitoring(&["monitor", "--sessions", sessions]);
-    assert_eq!(every.sessions, sessions.parse().unwrap());
-    assert!(every.ports.is_empty());
-    let named = monitoring(&["monitor", "--sessions", sessions, "vhf", "hf"]);
-    assert_eq!(named.ports, vec![vhf(), hf()]);
+fn monitor_takes_the_ports_to_watch() {
+    assert_eq!(monitoring(&["monitor"]).ports, vec![]);
+    assert_eq!(monitoring(&["monitor", "vhf", "hf"]).ports, vec![vhf(), hf()]);
 }
 
 #[test]
-fn monitor_needs_the_client_socket() {
-    let refused = Args::try_parse_from(["packetctl", "monitor", "vhf"]).err().unwrap();
-    assert_eq!(refused.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+fn monitor_reaches_packetd_at_the_client_socket_given_or_the_one_the_file_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("packetctl.kdl");
+    let packetd = r#"
+packetd {
+    address unix "/run/a/control.sock"
+    sessions unix "/run/a/sessions.sock"
+}
+"#;
+    std::fs::write(&file, packetd).unwrap();
+    let named = monitoring(&["monitor"]).client_socket(&file).unwrap();
+    assert_eq!(named, "unix:/run/a/sessions.sock".parse().unwrap());
+    let given = monitoring(&["monitor", "--sessions", "unix:/run/b/sessions.sock"]);
+    assert_eq!(given.client_socket(&file).unwrap(), "unix:/run/b/sessions.sock".parse().unwrap());
+}
+
+#[test]
+fn there_is_no_client_socket_unless_one_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("packetctl.kdl");
+    let unknown = |file: &std::path::Path| {
+        format!(
+            "packetd's client socket is not known: give --sessions, or a sessions line in the \
+             packetd stanza in {}",
+            file.display()
+        )
+    };
+    let refused = monitoring(&["monitor"]).client_socket(&file).unwrap_err();
+    assert_eq!(refused.to_string(), unknown(&file), "no file");
+    std::fs::write(&file, "packetd { address unix \"/run/a/control.sock\"; }\n").unwrap();
+    let refused = monitoring(&["monitor"]).client_socket(&file).unwrap_err();
+    assert_eq!(refused.to_string(), unknown(&file), "a file without the line");
 }
 
 #[test]
@@ -702,7 +727,8 @@ async fn monitor_prints_each_frame_until_packetd_ends_the_stream() {
     let (mut out, printed) = std::os::unix::net::UnixStream::pair().unwrap();
     printed.set_nonblocking(true).unwrap();
     let mut printed = BufReader::new(tokio::net::UnixStream::from_std(printed).unwrap()).lines();
-    let running = tokio::spawn(async move { command.run(&mut out).await });
+    let running =
+        tokio::spawn(async move { command.run(std::path::Path::new("none.kdl"), &mut out).await });
     let followed = async {
         while recorder.watching() == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
