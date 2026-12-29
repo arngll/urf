@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: ISC
 
+use std::num::NonZeroU16;
+
 use bytes::Bytes;
 use tokio::sync::watch;
 use urf::ax25;
 use urf::ax25::wire::{ClientPid, Listed, Pids};
 use urf::packet::calls::{Ax25, Bind};
-use urf::packet::link::Port;
 use urf::packet::wire::Settings;
 use urf::packet::{Arrival, Endpoint, Error, Handle, Rung};
 use urf::station;
@@ -20,7 +21,7 @@ pub(crate) enum Heard {
     Packet { from: station::Id, everyone: bool, packet: Bytes },
     Arp(arp::Packet),
     Unreadable,
-    PortChanged(Port),
+    Paclen(NonZeroU16),
     Bound(bool),
     Connected(station::Id),
     Answered { from: station::Id, circuit: u64 },
@@ -171,9 +172,9 @@ impl Side {
         })
     }
 
-    pub(crate) async fn port(&self) -> Option<Port> {
+    pub(crate) async fn paclen(&self) -> Option<NonZeroU16> {
         let ports = self.handle.ports().await.ok()?;
-        ports.into_iter().find(|port| port.name == self.port)
+        ports.iter().find(|port| port.name == self.port).map(|port| port.paclen)
     }
 
     fn bound(&self) -> Heard {
@@ -184,7 +185,7 @@ impl Side {
         match arrival {
             Arrival::Packet(received) => Some(read(received)),
             Arrival::Dropped(packets) => Some(Heard::Lost(packets)),
-            Arrival::PortChanged(port) => Some(Heard::PortChanged(port)),
+            Arrival::PortChanged(port) => Some(Heard::Paclen(port.paclen)),
             Arrival::Ring(rung) => {
                 self.ring(rung);
                 None

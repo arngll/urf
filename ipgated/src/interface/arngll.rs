@@ -5,8 +5,8 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::Instant;
 
 use bytes::Bytes;
-use urf::arngll::Address;
 use urf::arngll::wire::Destination;
+use urf::arngll::{Address, Protocol};
 use urf::packet::Handle;
 use urf::packet::link::Port;
 
@@ -30,7 +30,7 @@ const LOWPAN: u32 = 6;
 const LOWPAN_FLOOR: u32 = 50;
 
 pub(super) trait Family: Carried + resolve::Family<Address> + Version {
-    fn carriage(protocol: Option<u32>, largest: u32, plain: bool) -> Option<(u32, Under)>;
+    fn carriage(port: &Port, plain: bool) -> Option<(u32, Under)>;
     fn memberships(packet: &[u8]) -> Vec<Membership<Self>>;
     fn kernels_own(packet: &[u8]) -> bool;
     fn always(ours: &[Self]) -> BTreeSet<Self>;
@@ -115,10 +115,11 @@ impl Family for Ipv4Addr {
         Ok(())
     }
 
-    fn carriage(protocol: Option<u32>, largest: u32, _plain: bool) -> Option<(u32, Under)> {
-        match protocol {
-            Some(MULTI) => Some((largest.saturating_sub(1), Under::Plain)),
-            Some(IPV4) => Some((largest, Under::Plain)),
+    fn carriage(port: &Port, _plain: bool) -> Option<(u32, Under)> {
+        let paclen = u32::from(port.paclen.get());
+        match port.arngll_protocol.map(Protocol::get) {
+            Some(MULTI) => Some((paclen - 1, Under::Plain)),
+            Some(IPV4) => Some((paclen, Under::Plain)),
             _ => None,
         }
     }
@@ -186,15 +187,17 @@ impl Family for Ipv6Addr {
         Err(Why::NotIpv6)
     }
 
-    fn carriage(protocol: Option<u32>, largest: u32, plain: bool) -> Option<(u32, Under)> {
-        let room = match protocol {
-            Some(MULTI) => largest.saturating_sub(1),
-            _ => largest,
-        };
-        let lowpan = Under::Lowpan { room: usize::try_from(room).unwrap_or(usize::MAX) };
+    fn carriage(port: &Port, plain: bool) -> Option<(u32, Under)> {
+        let protocol = port.arngll_protocol.map(Protocol::get);
+        let number = u32::from(protocol == Some(MULTI));
+        let whole = port.largest_frame.saturating_sub(number);
+        let fragment = u32::from(port.paclen.get()) - number;
+        let lowpan = Under::Lowpan { room: usize::try_from(fragment).unwrap_or(usize::MAX) };
         let under = match (protocol, plain) {
-            (Some(IPV6), _) | (Some(MULTI), true) => (room >= IPV6_MTU).then_some(Under::Plain),
-            (Some(LOWPAN), _) | (Some(MULTI), false) => (room >= LOWPAN_FLOOR).then_some(lowpan),
+            (Some(IPV6), _) | (Some(MULTI), true) => (whole >= IPV6_MTU).then_some(Under::Plain),
+            (Some(LOWPAN), _) | (Some(MULTI), false) => {
+                (fragment >= LOWPAN_FLOOR).then_some(lowpan)
+            }
             _ => None,
         };
         under.map(|under| (IPV6_MTU, under))
@@ -261,9 +264,7 @@ impl<V: Family> Arngll<V> {
     }
 
     fn port_is(&mut self, shell: &mut impl Services, port: Option<&Port>) -> bool {
-        let protocol = port.and_then(|port| port.arngll_protocol).map(|protocol| protocol.get());
-        let largest = port.map_or(0, |port| port.largest_frame);
-        let carriage = V::carriage(protocol, largest, self.plain);
+        let carriage = port.and_then(|port| V::carriage(port, self.plain));
         if let Some((mtu, under)) = carriage {
             shell.mtu(usize::try_from(mtu).unwrap_or(usize::MAX));
             self.side.carry_under(under);

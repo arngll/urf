@@ -551,7 +551,7 @@ where
         let mtu = Mtu::new(u16::try_from(largest).unwrap_or(u16::MAX));
         let Some(mtu) = mtu else {
             return tracing::warn!(
-                "{}: a frame carries {largest} octets, fewer than IPv4's {}",
+                "{}: an MTU of {largest} octets is less than IPv4's least, {}",
                 self.name,
                 Mtu::LEAST
             );

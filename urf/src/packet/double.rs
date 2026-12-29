@@ -4,6 +4,7 @@ pub mod example;
 
 use std::collections::VecDeque;
 use std::io;
+use std::num::NonZeroU16;
 use std::os::fd::{AsFd, OwnedFd};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -1740,8 +1741,15 @@ impl Double {
 }
 
 fn wire(name: port::Name) -> v1::Port {
-    Port { name, offers: Offers::Wire, bit_rate: 1200, largest_frame: 330, arngll_protocol: None }
-        .into()
+    Port {
+        name,
+        offers: Offers::Wire,
+        bit_rate: 1200,
+        largest_frame: 330,
+        paclen: NonZeroU16::new(256).unwrap(),
+        arngll_protocol: None,
+    }
+    .into()
 }
 
 #[tonic::async_trait]

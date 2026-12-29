@@ -75,9 +75,9 @@ impl Ui<'_> {
         ports
     }
 
-    pub(crate) async fn largest_frame(&self, port: &port::Name) -> Option<usize> {
-        match self.packet.largest_frame(port).await {
-            Ok(largest) => Some(largest),
+    pub(crate) async fn paclen(&self, port: &port::Name) -> Option<usize> {
+        match self.packet.paclen(port).await {
+            Ok(paclen) => Some(paclen.get().into()),
             Err(e) => {
                 log::warn!("{} was not sent on port {port}: {e}", self.what);
                 None

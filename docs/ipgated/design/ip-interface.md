@@ -501,24 +501,26 @@ interface (`CAP_NET_ADMIN` on Linux), so ipgated runs with it.
 
 The MTU depends on the link layer:
 
-- For AX.25 it is the largest information field of a UI frame on the
-  port.  Virtual circuit mode uses the same MTU.
+- For AX.25 it is the port's paclen, the length to which the station cuts
+  its own traffic there.  The port may carry a longer UI frame, but on an
+  FX.25 port, for example, that frame may not fit a block and would then
+  go without error correction.  Virtual circuit mode uses the same MTU.
 - For NET/ROM it is 236, the most that a datagram holds.  The link toward
   a node's first hop may carry less, and only packetd knows how much, so
   packetd refuses a longer datagram (see "Failure").
 - For ROSE it is 1500, the default of RFC 1356.  The length of the
   link's frames does not limit it, because a circuit carries a datagram
   as a packet sequence.
-- For an ARNGLL interface of family `ipv4` it is the largest payload of
-  a data frame, less one octet on a multi-protocol network, where that
-  octet names the protocol.
-- For an ARNGLL interface of family `ipv6` it is 1280.  If the port's
-  data frame holds that much, the packet is carried under protocol 5.
-  If the frame can hold only a first fragment, it is carried under
-  protocol 6, with fragmentation.
+- For an ARNGLL interface of family `ipv4` it is the port's paclen, less
+  one octet on a multi-protocol network, where that octet names the
+  protocol.
+- For an ARNGLL interface of family `ipv6` it is 1280.  Under protocol 5
+  a packet goes whole, so the port's largest frame has to hold that much,
+  whatever its paclen.  Under protocol 6 it goes in fragments, and these
+  are no longer than the paclen.
 
-When packetd reports that the largest frame of an AX.25 or ARNGLL port
-has changed, ipgated changes the MTU to match.
+When packetd reports that the paclen of an AX.25 or ARNGLL port has
+changed, ipgated changes the MTU to match.
 
 While ipgated does not hold its endpoints on packetd, it shows the
 device as having no carrier, on a system that lets a program do so, as
@@ -718,15 +720,17 @@ solicitation without the link-layer address that it needs.  The
 solicitations and advertisements that the kernel writes are dropped, and
 counted apart from the packets that fail.
 
-Protocol 5 needs a port whose data frame holds 1280 octets, or 1281 on a
-multi-protocol network, where the protocol octet travels in the frame.
-Protocol 6 needs a frame that can hold a first fragment with the longest
-header that compression without contexts produces, which is fifty
-octets, or fifty-one on a multi-protocol network.  On a smaller port the
-interface has no carrier.  packetd reports the size of the port's frame,
-which may change.  If an interface has to send under protocol 5 and the
-port becomes too small, then for as long as it stays too small the
-interface is treated as if the network did not carry its protocol.
+Protocol 5 needs a port whose largest frame holds 1280 octets, or 1281
+on a multi-protocol network, where the protocol octet travels in the
+frame.  The port's paclen does not matter there, because nothing under
+protocol 5 can cut a packet.  Protocol 6 needs a paclen that has room
+for a first fragment with the longest header that compression without
+contexts produces, which is fifty octets, or fifty-one on a
+multi-protocol network.  On a smaller port the interface has no
+carrier.  packetd reports the port's largest frame and its paclen, which
+may change.  If an interface has to send under protocol 5 and the port
+becomes too small, then for as long as it stays too small the interface
+is treated as if the network did not carry its protocol.
 
 A packet for one station is sent through the relay named in its
 `neighbor` entry, if there is one, and asks for the MAC acknowledgment.

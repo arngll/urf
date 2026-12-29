@@ -206,6 +206,7 @@ pub struct Port {
     pub offers: Offers,
     pub bit_rate: u32,
     pub largest_frame: u32,
+    pub paclen: NonZeroU16,
     pub arngll_protocol: Option<Protocol>,
 }
 
@@ -224,11 +225,16 @@ impl TryFrom<v1::Port> for Port {
 
     fn try_from(port: v1::Port) -> Result<Self, Malformed> {
         let offers = offers(port.medium.ok_or_else(|| Malformed::absent("medium"))?);
+        let paclen =
+            u16::try_from(port.paclen).ok().and_then(NonZeroU16::new).ok_or_else(|| {
+                Malformed::new("paclen", format!("{} is not 1 to {}", port.paclen, u16::MAX))
+            })?;
         Ok(Self {
             name: port_name("name", &port.name)?,
             offers,
             bit_rate: port.bit_rate,
             largest_frame: port.largest_frame,
+            paclen,
             arngll_protocol: port
                 .arngll_protocol
                 .map(|n| crate::arngll::wire::protocol("arngll_protocol", n))
@@ -251,6 +257,7 @@ impl From<Port> for v1::Port {
             medium: Some(medium),
             bit_rate: port.bit_rate,
             largest_frame: port.largest_frame,
+            paclen: port.paclen.get().into(),
             arngll_protocol: port.arngll_protocol.map(Protocol::get),
         }
     }

@@ -77,6 +77,7 @@ pub(crate) fn loopback() -> urf::packet::link::Port {
         offers: Offers::Wire,
         bit_rate,
         largest_frame,
+        paclen: NonZeroU16::MAX,
         arngll_protocol: None,
     }
 }
@@ -595,12 +596,15 @@ impl Mac {
 
     pub(crate) fn described(&self) -> urf::packet::link::Port {
         let urf::packet::link::Link { port, bit_rate, largest_frame, .. } = self.link(None);
+        let carried = u16::try_from(largest_frame).unwrap_or(u16::MAX);
+        let paclen = NonZeroU16::new(self.paclen.get().min(carried)).unwrap_or(NonZeroU16::MIN);
         let arngll_protocol = urf::arngll::Protocol::new(self.arngll.protocol);
         urf::packet::link::Port {
             name: port,
             offers: self.offers(),
             bit_rate,
             largest_frame,
+            paclen,
             arngll_protocol,
         }
     }

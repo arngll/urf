@@ -14,6 +14,7 @@ use descriptors::Descriptors;
 pub use listening::Listeners;
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU16;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -176,13 +177,13 @@ impl Protocol {
         }
     }
 
-    pub async fn largest_frame(&self, port: &port::Name) -> Result<usize, ProtocolError> {
+    pub async fn paclen(&self, port: &port::Name) -> Result<NonZeroU16, ProtocolError> {
         match &self.0 {
             Inner::NotConfigured => Err(ProtocolError::NotConfigured),
-            Inner::Attached(attached) => attached.largest_frame(port).await,
+            Inner::Attached(attached) => attached.paclen(port).await,
             #[cfg(any(test, feature = "test-util"))]
             Inner::Scripted(scripted) => {
-                scripted.largest_frames.get(port).copied().ok_or_else(not_offered)
+                scripted.paclens.get(port).copied().ok_or_else(not_offered)
             }
         }
     }
@@ -316,7 +317,7 @@ pub struct SentUi {
 #[derive(Default)]
 pub struct Scripted {
     pub ports: BTreeMap<port::Num, transport::Port>,
-    pub largest_frames: BTreeMap<port::Name, usize>,
+    pub paclens: BTreeMap<port::Name, NonZeroU16>,
     pub dial: Option<Dial>,
     pub ui: Option<SendUi>,
     pub routes: Option<netrom::routing::Tables>,
@@ -457,11 +458,10 @@ impl Attached {
         self.handle()?.send(send).await.map_err(failed)
     }
 
-    async fn largest_frame(&self, port: &port::Name) -> Result<usize, ProtocolError> {
+    async fn paclen(&self, port: &port::Name) -> Result<NonZeroU16, ProtocolError> {
         let ports = self.handle()?.ports().await.map_err(failed)?;
         let described = ports.iter().find(|offered| offered.name == *port);
-        let largest = described.ok_or_else(not_offered)?.largest_frame;
-        Ok(usize::try_from(largest).unwrap_or(usize::MAX))
+        Ok(described.ok_or_else(not_offered)?.paclen)
     }
 }
 

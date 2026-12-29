@@ -4003,7 +4003,10 @@ A session that asks for a paclen of its own, with the node's `PACLEN`
 command or a client's option, has it up to N1, because it has said what it
 wants.  A packet that a client writes to be sent whole, under a PID of its
 own or without a connection, is held to N1 as well, since paclen says where to
-cut and such a packet cannot be cut.  On a link that segments, a packet
+cut and such a packet cannot be cut.  A client that can choose how long its
+unconnected packets are, because it packs a list into them or fragments a
+datagram, needs the paclen to choose by, so the description of a port gives
+the `paclen` beside the largest frame.  On a link that segments, a packet
 longer than the paclen goes in segments of the paclen.  That is so of a
 packet passed on as well, because the link thread is not told whose packet
 it is and the far end puts the segments together in any case.
@@ -7811,11 +7814,13 @@ nor one it covers is refused as `NOT_CONFIGURED`.
 
 **BN3 to BN5.  Unconnected packets.**  A port's largest frame is its N1,
 and bounds the information field of a UI or raw frame and the payload of
-an ARNGLL frame.  The loopback takes no unconnected packets, and naming
-it is `NO_SUCH_PORT`.  Received packets go through the table that rings
-calls, so one rule says which endpoint is the most specific.  A packet
-and a call that arrive at an endpoint are queued together and keep their
-order.
+an ARNGLL frame.  The paclen that is published with it is the port's
+`paclen`, or the largest frame where that is shorter, and does not bound
+what a client may send.  The loopback takes no unconnected packets, and
+naming it is `NO_SUCH_PORT`.  Received packets go through the table that
+rings calls, so one rule says which endpoint is the most specific.  A
+packet and a call that arrive at an endpoint are queued together and keep
+their order.
 
 A port acknowledges an ARNGLL frame sent to an address bound on it, as
 it does one sent to its own, once the endpoint has a `Listen` open: the
@@ -7831,20 +7836,22 @@ sealed, are malformed, and a frame counter that is used up or cannot be
 saved is `NO_ROOM`.
 
 **A smaller MTU announced.**  A beacon's PHY-MTU bounds a whole ARNGLL
-frame, so what a port publishes as its largest frame is that MTU less
-the longest ARNGLL header, and on a secured port less the security
-fields too, or its N1 when that is smaller.  The most that IL2P or IEEE
-802.15.4 carries in one frame bounds it in the same way, so a port with
-`IEEE802154` framing publishes at most 97.  Only a beacon of the port's
-own network counts, meaning one that names the same network id, or none
-when the port has none.  A secured port hears unsecured beacons, since
-that is how stations are found, but it takes an MTU only from a secured
-one; otherwise any station could cut its frames short.  Of several
-stations' announcements the smallest holds.  A station's announcement lasts until its next beacon, which
-replaces it, or for an hour, so that a station which has gone does not
-bound the port for good; at most 64 stations' are remembered.  The bound
-is on packets sent from then on.  It does not change the N1 of an AX.25
-circuit, which the two ends settled between them.
+frame, so what a port publishes as its largest frame is that MTU less the
+longest ARNGLL header, and on a secured port less the security fields too,
+or its N1 when that is smaller.  The most that IL2P or IEEE 802.15.4
+carries in one frame bounds it in the same way, so a port with
+`IEEE802154` framing publishes at most 97.  The paclen published is never
+longer than the largest frame, so it comes down with it.  Only a beacon of
+the port's own network counts, meaning one that names the same network id,
+or none when the port has none.  A secured port hears unsecured beacons,
+since that is how stations are found, but it takes an MTU only from a
+secured one; otherwise any station could cut its frames short.  Of several
+stations' announcements the smallest holds.  A station's announcement
+lasts until its next beacon, which replaces it, or for an hour, so that a
+station which has gone does not bound the port for good; at most 64
+stations' are remembered.  The bound is on packets sent from then on.  It
+does not change the N1 of an AX.25 circuit, which the two ends settled
+between them.
 
 **DL1.  A dialed call's stream.**  `Connect` answers once the call has
 been placed, has failed for a reason of the station's own such as having
@@ -8025,19 +8032,19 @@ until the disconnect completes, and then `Closed` with `OWNER_GONE`.  A
 link that had already ended when the client asked to disconnect or
 abort, or when its registration ended, reports what ended it.
 
-**RG2.  Loopback.**  Binding a name adds its loopback route and closing
-the endpoint removes it.  A call that takes it rings, and is answered,
+**RG2.  Loopback.**  Binding a name adds its loopback route and closing the
+endpoint removes it.  A call that takes it rings, and is answered,
 rejected or abandoned, as one off the air is, without anything going on
 the air.  The request's own route comes first, so that a call to a local
-name through a digipeater goes out and comes back.  The loopback
-is reported as a wire, the port `LOCAL`, with a bit rate of 0, since it
-has none, and a largest frame of 65,535 bytes.  No protocol runs on it,
-so an AX.25 circuit over it reports no version or modulus, a window of
-0, and its largest packet, 32,639 bytes, as its N1 and paclen; a ROSE
+name through a digipeater goes out and comes back.  The loopback is
+reported as a wire, the port `LOCAL`, with a bit rate of 0, since it has
+none, and a largest frame and a paclen of 65,535 bytes.  No protocol runs
+on it, so an AX.25 circuit over it reports no version or modulus, a window
+of 0, and its largest packet, 32,639 bytes, as its N1 and paclen; a ROSE
 circuit reports channel 0.  Each end has an idle timeout and a paclen of
-its own, and AX.25's has a PID.  The first end whose idle timeout runs
-out with nothing written either way ends the circuit.  Any other option
-is refused, to set or to read, with `NOT_LIVE`.
+its own, and AX.25's has a PID.  The first end whose idle timeout runs out
+with nothing written either way ends the circuit.  Any other option is
+refused, to set or to read, with `NOT_LIVE`.
 
 **RG3.  NET/ROM aliases.**  An alias resolves to the node advertising it
 whose route is best, and among equals to the lowest callsign.  When the

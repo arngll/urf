@@ -66,7 +66,7 @@ impl Double {
         });
         Protocol::double(Scripted {
             ports: ports_named(&self.ports),
-            largest_frames: BTreeMap::new(),
+            paclens: BTreeMap::new(),
             dial,
             ui,
             routes: self.routes,

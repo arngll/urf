@@ -53,31 +53,31 @@ struct HeaderFrame<'a> {
 /// ```text
 /// <last_id> !!
 /// ```
-fn format_header_beacon(headers: &[message::Header], largest_frame: usize) -> HeaderBeacon<'_> {
+fn format_header_beacon(headers: &[message::Header], paclen: usize) -> HeaderBeacon<'_> {
     let mut frames = Vec::new();
     let mut too_long = Vec::new();
     for hdr in headers {
         let line = header_line(hdr);
-        if line.len() > largest_frame {
+        if line.len() > paclen {
             too_long.push(hdr);
         } else {
-            add_line(&mut frames, &line, hdr, largest_frame);
+            add_line(&mut frames, &line, hdr, paclen);
         }
     }
     // Sentinel line
     if let Some(newest) = frames.last().map(|frame| frame.newest) {
         let last = format!("{:<6} !!\r", newest.id.0);
-        add_line(&mut frames, last.as_bytes(), newest, largest_frame);
+        add_line(&mut frames, last.as_bytes(), newest, paclen);
     }
     HeaderBeacon { frames, too_long }
 }
 
-fn newest_that_fit(bulletins: &[message::Header], largest_frame: usize) -> &[message::Header] {
+fn newest_that_fit(bulletins: &[message::Header], paclen: usize) -> &[message::Header] {
     (0..bulletins.len())
         .rev()
         .map(|first| &bulletins[first..])
         .take_while(|newest| {
-            format_header_beacon(newest, largest_frame).frames.len() <= FIRST_BEACON_FRAMES
+            format_header_beacon(newest, paclen).frames.len() <= FIRST_BEACON_FRAMES
         })
         .last()
         .unwrap_or_default()
@@ -87,10 +87,10 @@ fn add_line<'a>(
     frames: &mut Vec<HeaderFrame<'a>>,
     line: &[u8],
     newest: &'a message::Header,
-    largest_frame: usize,
+    paclen: usize,
 ) {
     match frames.last_mut() {
-        Some(frame) if frame.payload.len() + line.len() <= largest_frame => {
+        Some(frame) if frame.payload.len() + line.len() <= paclen => {
             frame.payload.extend_from_slice(line);
             frame.newest = newest;
         }
@@ -133,12 +133,12 @@ fn at_bbs(dst: &message::Destination) -> BString {
 /// ```text
 /// Mail for: G8BPQ M0ABC VK2DOT
 /// ```
-fn format_mail_for_beacon(callsigns: &[message::Recipient], largest_frame: usize) -> Vec<BString> {
+fn format_mail_for_beacon(callsigns: &[message::Recipient], paclen: usize) -> Vec<BString> {
     let mut lists: Vec<BString> = Vec::new();
     for call in callsigns {
         let name = octets::between(" ", &**call, "");
         match lists.last_mut() {
-            Some(list) if list.len() + name.len() + "\r".len() <= largest_frame => {
+            Some(list) if list.len() + name.len() + "\r".len() <= paclen => {
                 list.extend_from_slice(&name);
             }
             _ => lists.push(octets::between("Mail for:", name, "")),
@@ -207,16 +207,16 @@ async fn announce_bulletins<'a>(
 ) -> Option<&'a message::Header> {
     let mut announced = Vec::new();
     for port in ui.offered_ports() {
-        let Some(largest_frame) = ui.largest_frame(&port).await else { continue };
+        let Some(paclen) = ui.paclen(&port).await else { continue };
         let headers = match bulletins {
-            Bulletins::OnHand(on_hand) => newest_that_fit(on_hand, largest_frame),
+            Bulletins::OnHand(on_hand) => newest_that_fit(on_hand, paclen),
             Bulletins::New(new) => new,
         };
-        let beacon = format_header_beacon(headers, largest_frame);
+        let beacon = format_header_beacon(headers, paclen);
         for bulletin in beacon.too_long {
             log::warn!(
                 "{} leaves out bulletin {} on port {port}: \
-                 its line is longer than the {largest_frame} bytes of a frame",
+                 its line is longer than the port's paclen of {paclen} bytes",
                 ui.what,
                 bulletin.id
             );
@@ -236,8 +236,8 @@ async fn announce_mail(ui: &Ui<'_>, callsigns: &[message::Recipient]) {
         return;
     }
     for port in ui.offered_ports() {
-        let Some(largest_frame) = ui.largest_frame(&port).await else { continue };
-        for payload in format_mail_for_beacon(callsigns, largest_frame) {
+        let Some(paclen) = ui.paclen(&port).await else { continue };
+        for payload in format_mail_for_beacon(callsigns, paclen) {
             ui.send_on(&port, Vec::from(payload).into()).await;
         }
     }

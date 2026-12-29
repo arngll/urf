@@ -170,8 +170,8 @@ impl Ax25 {
     }
 
     async fn mtu(&self, shell: &mut impl Services) {
-        if let Some(port) = self.side.port().await {
-            shell.mtu(usize::try_from(port.largest_frame).unwrap_or(usize::MAX));
+        if let Some(paclen) = self.side.paclen().await {
+            shell.mtu(paclen.get().into());
         } else {
             tracing::warn!("packetd does not describe port {}", self.config.port);
         }
@@ -233,9 +233,7 @@ impl Ax25 {
             }
             Heard::Arp(arp) => self.heard_arp(shell, arp).await,
             Heard::Unreadable => shell.count(Why::Unreadable),
-            Heard::PortChanged(port) => {
-                shell.mtu(usize::try_from(port.largest_frame).unwrap_or(usize::MAX));
-            }
+            Heard::Paclen(paclen) => shell.mtu(paclen.get().into()),
             Heard::Lost(packets) => shell.count_packets(Why::Lost, packets),
             Heard::Bound(_)
             | Heard::Connected(_)
