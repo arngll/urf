@@ -4813,6 +4813,177 @@ fn a_call_whose_link_ends_while_it_rings_is_given_a_new_link_when_accepted() {
     assert_eq!(called.inbox.frames.try_recv().map(|frame| frame.encode()), Ok(sabm));
 }
 
+const TO_NJ7P_AND_THROUGH_IT: [(&str, &[(&str, bool)]); 2] =
+    [("NJ7P", &[]), ("VE7APU", USER_TO_NJ7P)];
+
+fn listening_for(handle: &Handle, path: &[(&str, bool)]) -> crate::listener::Arrivals {
+    match path {
+        [] => listening_at(handle, "NJ7P"),
+        _ => digipeater_listening(handle, "NJ7P").1,
+    }
+}
+
+fn held_from_w1aw(
+    handle: &Handle,
+    calls: &crate::listener::Arrivals,
+    to: &str,
+    path: &[(&str, bool)],
+) -> crate::served::Held<Setting> {
+    handle.route_frame(VHF, &command_along(Unnumbered::Sabm, "W1AW", to, path).encode());
+    ringing(calls)
+}
+
+fn answer_to_w1aw(kind: Unnumbered, from: &str, path: &[(&str, bool)]) -> Frame {
+    let back: Vec<_> = path.iter().rev().map(|&(call, _)| (id(call), true)).collect();
+    let mut frame = Frame::response_u(id("W1AW"), id(from), kind, Final::Final);
+    frame.along(&back);
+    frame
+}
+
+fn sent_to_the_port(port_rx: &crossbeam_channel::Receiver<crate::port::Leaving>) -> Vec<Frame> {
+    port_rx.try_iter().map(|frame| Frame::parse(&frame).unwrap()).collect()
+}
+
+fn run_until_idle(link: &mut crate::link_thread::LinkThread, now: Instant) {
+    while let Some(woke) = link.poll() {
+        assert!(link.step(woke, now));
+    }
+}
+
+fn polled_rr(to: &str, path: &[(&str, bool)]) -> Bytes {
+    let zero = urf_protocol::seq::Seq::zero(Modulus::Mod8);
+    let (rr, poll) = (urf_protocol::ax25::SupervisoryKind::Rr, urf_protocol::ax25::Poll::Poll);
+    let mut frame = Frame::command_s(id(to), id("W1AW"), rr, zero, poll);
+    frame.along(&marked(path));
+    frame.encode()
+}
+
+fn i_frame(to: &str, path: &[(&str, bool)], poll: urf_protocol::ax25::Poll) -> Bytes {
+    let zero = urf_protocol::seq::Seq::zero(Modulus::Mod8);
+    let text = urf_protocol::ax25::Pid::NoLayer3;
+    let info = Bytes::from_static(b"hello");
+    let mut frame = Frame::command_i(id(to), id("W1AW"), zero, zero, poll, text, info);
+    frame.along(&marked(path));
+    frame.encode()
+}
+
+#[test]
+fn a_callers_rr_i_frames_and_sabm_draw_nothing_while_its_call_is_held_and_it_can_be_accepted() {
+    for (to, path) in TO_NJ7P_AND_THROUGH_IT {
+        let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let calls = listening_for(&handle, path);
+        let held = held_from_w1aw(&handle, &calls, to, path);
+        for frame in [
+            polled_rr(to, path),
+            i_frame(to, path, urf_protocol::ax25::Poll::Poll),
+            i_frame(to, path, urf_protocol::ax25::Poll::NoPoll),
+            command_along(Unnumbered::Sabm, "W1AW", to, path).encode(),
+        ] {
+            handle.route_frame(VHF, &frame);
+            assert_eq!(sent_to_the_port(&port_rx), [], "to {to}: {frame:02x?}");
+        }
+        assert!(mgmt_rx.try_recv().is_err(), "no link before the call is accepted");
+
+        let _session = answered(held);
+        assert_eq!(born(&mgmt_rx).key, LinkKey::between(VHF, "W1AW", to));
+        assert_eq!(sent_to_the_port(&port_rx), []);
+    }
+}
+
+#[test]
+fn a_callers_polled_ui_frame_draws_no_answer_while_its_call_is_held_and_it_can_be_accepted() {
+    let repeated: &[(&str, bool)] = &[("NJ7P", true), ("2080", false), ("175520", false)];
+    let ui = |to, path| {
+        let kind = Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3);
+        command_along(kind, "W1AW", to, path).with_info(Bytes::from_static(b"beacon"))
+    };
+    for ((to, path), sent) in
+        TO_NJ7P_AND_THROUGH_IT.into_iter().zip([vec![], vec![ui("VE7APU", repeated)]])
+    {
+        let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let calls = listening_for(&handle, path);
+        let held = held_from_w1aw(&handle, &calls, to, path);
+        handle.route_frame(VHF, &ui(to, path).encode());
+        assert_eq!(sent_to_the_port(&port_rx), sent, "to {to}");
+
+        let _session = answered(held);
+        assert_eq!(born(&mgmt_rx).key, LinkKey::between(VHF, "W1AW", to));
+    }
+}
+
+#[test]
+fn a_callers_test_command_while_its_call_is_held_is_answered_and_the_call_can_be_accepted() {
+    for (to, path) in TO_NJ7P_AND_THROUGH_IT {
+        let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let calls = listening_for(&handle, path);
+        let held = held_from_w1aw(&handle, &calls, to, path);
+        let test = command_along(Unnumbered::Test, "W1AW", to, path)
+            .with_info(Bytes::from_static(b"loop"));
+        handle.route_frame(VHF, &test.encode());
+        let answer =
+            answer_to_w1aw(Unnumbered::Test, to, path).with_info(Bytes::from_static(b"loop"));
+        assert_eq!(sent_to_the_port(&port_rx), [answer], "to {to}");
+
+        let _session = answered(held);
+        assert_eq!(born(&mgmt_rx).key, LinkKey::between(VHF, "W1AW", to));
+    }
+}
+
+#[test]
+fn a_callers_xid_while_its_call_is_held_is_answered_by_the_link_the_call_gets_when_accepted() {
+    for (to, path) in TO_NJ7P_AND_THROUGH_IT {
+        let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let calls = listening_for(&handle, path);
+        let held = held_from_w1aw(&handle, &calls, to, path);
+        handle.route_frame(VHF, &command_along(Unnumbered::Xid, "W1AW", to, path).encode());
+
+        let now = Instant::now();
+        let mut link = crate::link_thread::LinkThread::build(born(&mgmt_rx), handle.clone(), now);
+        run_until_idle(&mut link, now);
+        let sent = sent_to_the_port(&port_rx);
+        let [xid] = &sent[..] else { panic!("to {to}: one answer, not {sent:?}") };
+        let answer = answer_to_w1aw(Unnumbered::Xid, to, path).with_info(xid.info().clone());
+        assert_eq!(xid, &answer);
+
+        let _session = answered(held);
+        run_until_idle(&mut link, now);
+        assert_eq!(sent_to_the_port(&port_rx), [answer_to_w1aw(Unnumbered::Ua, to, path)]);
+        assert!(mgmt_rx.try_recv().is_err(), "one link");
+    }
+}
+
+#[test]
+fn a_caller_that_abandons_a_call_after_an_xid_may_call_again_the_same_way() {
+    for (to, path) in TO_NJ7P_AND_THROUGH_IT {
+        let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let calls = listening_for(&handle, path);
+        let _first = held_from_w1aw(&handle, &calls, to, path);
+        handle.route_frame(VHF, &command_along(Unnumbered::Xid, "W1AW", to, path).encode());
+        let _negotiated = born(&mgmt_rx);
+        handle.route_frame(VHF, &command_along(Unnumbered::Disc, "W1AW", to, path).encode());
+
+        let _second = held_from_w1aw(&handle, &calls, to, path);
+        assert_eq!(sent_to_the_port(&port_rx), [], "to {to}: the link answers, not the switch");
+        assert!(mgmt_rx.try_recv().is_err(), "one link");
+    }
+}
+
+#[test]
+fn a_callers_rr_does_not_reach_the_link_that_answered_its_xid_while_its_call_is_held() {
+    for (to, path) in TO_NJ7P_AND_THROUGH_IT {
+        let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let calls = listening_for(&handle, path);
+        let _held = held_from_w1aw(&handle, &calls, to, path);
+        let xid = command_along(Unnumbered::Xid, "W1AW", to, path).encode();
+        handle.route_frame(VHF, &xid);
+        let negotiated = born(&mgmt_rx);
+        handle.route_frame(VHF, &polled_rr(to, path));
+        let heard: Vec<Bytes> = negotiated.inbox.frames.try_iter().map(|f| f.encode()).collect();
+        assert_eq!(heard, [xid], "to {to}");
+        assert_eq!(sent_to_the_port(&port_rx), []);
+    }
+}
+
 #[test]
 fn a_call_answered_with_a_paclen_brings_it_to_the_link_made_for_the_call() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
