@@ -352,10 +352,10 @@ for one destination: when the nodes come to rest, every route leads to
 the destination and every node that is joined to it has a route, however
 long a hold lasts, and they do come to rest.  A route to a destination
 that is gone is counted up to the ceiling and then dropped.  It also checks
-that at every moment, at rest or not, a call placed by the table goes to a
-neighbor whose link is up and that offers a route, and is not placed by the
-table during a hold.  The model leaves out the eighth that is added to the
-figure sent, the ranges, the pause, and the changing of ceilings.
+that at every moment, at rest or not, a node's route goes through a
+neighbor whose link is up, so that no call is sent to a neighbor that is
+gone.  The model leaves out the eighth that is added to the figure sent,
+the ranges, the pause, and the changing of ceilings.
 
 ## Finding neighbors and stations
 
