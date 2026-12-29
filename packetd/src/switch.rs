@@ -56,13 +56,12 @@ use table::{Entry, Table};
 /// builds keeps what the answer agreed for the SABM(E) that follows.
 /// Everything else presupposes one.
 fn is_connection_request(frame: &urf::ax25::codec::Addressed) -> bool {
-    match frame.unnumbered() {
-        Some(UnnumberedKind::Sabm | UnnumberedKind::Sabme) => true,
-        Some(UnnumberedKind::Xid) => {
-            frame.command_response() == urf::ax25::codec::CommandResponse::Command
-        }
-        _ => false,
-    }
+    calls_at(frame).is_some() || is_xid_command(frame)
+}
+
+fn is_xid_command(frame: &urf::ax25::codec::Addressed) -> bool {
+    matches!(frame.unnumbered(), Some(UnnumberedKind::Xid))
+        && frame.command_response() == urf::ax25::codec::CommandResponse::Command
 }
 
 fn calls_at(frame: &urf::ax25::codec::Addressed) -> Option<Modulus> {
@@ -498,7 +497,7 @@ struct Heard {
 struct Holding {
     serial: u64,
     abandoning: Option<Abandoning>,
-    refusal: Route,
+    last_repeated: Option<station::Id>,
     link: Option<LinkEntry>,
 }
 
@@ -508,9 +507,14 @@ struct Unplaced {
     params: LinkParams,
 }
 
+enum Caller {
+    Unlinked,
+    Held,
+    Linked(Sender<urf::ax25::codec::Addressed>),
+}
+
 enum Claim {
-    Link(Sender<urf::ax25::codec::Addressed>),
-    Held(Route),
+    Ends,
     Digipeater { at: usize, modulus: Modulus },
     UserAccess(usize),
 }
@@ -1050,6 +1054,8 @@ impl Handle {
             Some(Entry::Link(link) | Entry::AwaitsCall(link)) => {
                 return InsertOutcome::Existing(link.clone());
             }
+            Some(Entry::Held(Holding { link: None, .. }))
+                if matches!(entry, Entry::AwaitsCall(_)) => {}
             Some(Entry::Held(_)) => return InsertOutcome::Held,
             None => {}
         }
@@ -1387,10 +1393,9 @@ impl Handle {
 
         // Deliver if addressed to us and the path is fully traversed.
         if for_us {
-            let link = self.lookup_link(&key);
             let mode =
                 reception.filter(|_| key.port == port_id).and_then(|reception| reception.mode);
-            self.dispatch_to_link(Heard { key, mode, frame }, link);
+            self.dispatch_to_link(Heard { key, mode, frame });
         }
     }
 
@@ -1476,8 +1481,8 @@ impl Handle {
         let at = hops.iter().position(|(_, repeated)| !repeated)?;
         let (hop, _) = hops[at];
         let key = LinkKey { port, remote: *frame.src_id(), local: *frame.dst_id() };
-        if let Some(claim) = self.claimed_between(&key, hop, frame) {
-            return Some(claim);
+        if self.between_ends(&key, hop, frame) {
+            return Some(Claim::Ends);
         }
         if let Some(modulus) = calls_at(frame)
             && self.shared.listeners.listens_as_digipeater(hop, port)
@@ -1487,54 +1492,31 @@ impl Handle {
         self.user_access(frame).map(Claim::UserAccess)
     }
 
-    fn claimed_between(
+    fn between_ends(
         &self,
         key: &LinkKey,
         hop: station::Id,
         frame: &urf::ax25::codec::Addressed,
-    ) -> Option<Claim> {
+    ) -> bool {
         if matches!(frame.unnumbered(), Some(UnnumberedKind::Ui)) {
-            return None;
+            return false;
         }
-        if let Some(link) = self.link_repeated_by(key, hop) {
-            return Some(Claim::Link(link));
-        }
-        if is_connection_request(frame) {
-            return None;
-        }
-        self.held_through(key, hop).map(Claim::Held)
-    }
-
-    fn link_repeated_by(
-        &self,
-        key: &LinkKey,
-        hop: station::Id,
-    ) -> Option<Sender<urf::ax25::codec::Addressed>> {
         let table = self.shared.links.read();
-        let entry = table.link(key).filter(|entry| entry.last_repeated == Some(hop))?;
-        Some(entry.tx.clone())
-    }
-
-    fn held_through(&self, key: &LinkKey, hop: station::Id) -> Option<Route> {
-        let table = self.shared.links.read();
-        let holding =
-            table.held(key).filter(|holding| holding.refusal.last_repeated() == Some(hop))?;
-        Some(holding.refusal.clone())
-    }
-
-    fn answer_while_held(&self, heard: Heard, refusal: &Route) {
-        if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Disc)) {
-            self.abandoned(&heard.key);
-        }
-        self.refuse_along(heard, refusal);
+        let last_repeated = match table.get(key) {
+            None => None,
+            Some(Entry::AwaitsCall(_)) if calls_at(frame).is_some() => None,
+            Some(Entry::Held(holding)) => holding.last_repeated,
+            Some(Entry::Link(link) | Entry::AwaitsCall(link)) => link.last_repeated,
+        };
+        last_repeated == Some(hop)
     }
 
     fn take_claimed(&self, claim: Claim, heard: Heard) {
         match claim {
-            Claim::Link(link) => self.dispatch_to_link(heard, Some(link)),
-            Claim::Held(refusal) => self.answer_while_held(heard, &refusal),
-            Claim::Digipeater { .. } | Claim::UserAccess(_)
-                if is_connection_request(&heard.frame) && self.is_held(&heard.key) => {}
+            Claim::Ends => self.dispatch_to_link(heard),
+            Claim::Digipeater { .. } | Claim::UserAccess(_) if self.is_held(&heard.key) => {
+                self.dispatch_to_link(heard);
+            }
             Claim::Digipeater { at, modulus } => self.hold_for_digipeater(heard, at, modulus),
             Claim::UserAccess(_)
                 if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Ui)) => {}
@@ -1582,8 +1564,8 @@ impl Handle {
     /// thread with the call it asks for, and what no link takes is
     /// answered DM that way.
     fn answer_user(&self, heard: Heard, at: usize) {
-        if let Some(link) = self.lookup_link(&heard.key) {
-            self.dispatch_to_link(heard, Some(link));
+        if self.lookup_link(&heard.key).is_some() {
+            self.dispatch_to_link(heard);
             return;
         }
         let hops = heard.frame.digipeaters();
@@ -1965,7 +1947,7 @@ impl Handle {
 
     /// Route a frame to the link thread for the given key, creating
     /// one if none exists.
-    fn dispatch_to_link(&self, heard: Heard, link: Option<Sender<urf::ax25::codec::Addressed>>) {
+    fn dispatch_to_link(&self, heard: Heard) {
         if heard.frame.ui().is_some_and(|ui| !ui.poll_final().is_set()) {
             return;
         }
@@ -1976,9 +1958,29 @@ impl Handle {
         if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Disc)) {
             self.abandoned(&heard.key);
         }
-        match link {
+        match self.caller(&heard.key) {
+            Caller::Linked(tx) => self.dispatch_to_existing(heard, &tx),
+            Caller::Held => self.dispatch_while_held(heard),
+            Caller::Unlinked => self.dispatch_to_none(heard),
+        }
+    }
+
+    fn caller(&self, key: &LinkKey) -> Caller {
+        let table = self.shared.links.read();
+        match table.get(key) {
+            None => Caller::Unlinked,
+            Some(Entry::Held(_)) => Caller::Held,
+            Some(Entry::Link(link) | Entry::AwaitsCall(link)) => Caller::Linked(link.tx.clone()),
+        }
+    }
+
+    fn dispatch_while_held(&self, heard: Heard) {
+        if !is_xid_command(&heard.frame) {
+            return;
+        }
+        match self.lookup_link(&heard.key) {
             Some(tx) => self.dispatch_to_existing(heard, &tx),
-            None => self.dispatch_to_none(heard),
+            None => self.open_link(heard, Admitted::TextService),
         }
     }
 
@@ -2006,12 +2008,6 @@ impl Handle {
             self.answer_disconnected(heard);
             return;
         }
-        if !self.is_held(&heard.key) {
-            self.take_request(heard);
-        }
-    }
-
-    fn take_request(&self, heard: Heard) {
         if self.takes_no_more() {
             self.answer_disconnected(heard);
             return;
@@ -2055,7 +2051,7 @@ impl Handle {
         };
         let serial = self.shared.holds.fetch_add(1, Ordering::Relaxed);
         let call = Some((Heard { mode, ..heard }, origin));
-        let refusal_back = refusal.clone();
+        let last_repeated = refusal.last_repeated();
         let every_pid = match through {
             Some(_) => Carries::Digipeated,
             None => self.every_pid_of(&key),
@@ -2072,7 +2068,7 @@ impl Handle {
         } else {
             Some(abandoning)
         };
-        let holding = Holding { serial, abandoning, refusal: refusal_back, link };
+        let holding = Holding { serial, abandoning, last_repeated, link };
         table.insert(key, Entry::Held(holding));
         drop(table);
         let offered = self.shared.listeners.offer(crate::listener::Incoming::Held {

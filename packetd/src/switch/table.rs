@@ -35,7 +35,12 @@ impl Table {
     }
 
     pub(super) fn insert(&mut self, key: LinkKey, entry: Entry) {
-        self.0.insert(key, entry);
+        match (self.0.get_mut(&key), entry) {
+            (Some(Entry::Held(holding)), Entry::AwaitsCall(link)) => holding.link = Some(link),
+            (_, entry) => {
+                self.0.insert(key, entry);
+            }
+        }
     }
 
     pub(super) fn is_empty(&self) -> bool {

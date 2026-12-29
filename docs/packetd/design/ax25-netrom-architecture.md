@@ -6638,9 +6638,10 @@ logs and `Ports`; routing uses the number.
   and the entry is one of three things.  `Link` is a link, whichever
   end placed it.  `AwaitsCall` is a link that has answered a peer's XID
   for a text service, and whose peer has yet to call.  `Held` is a call
-  that rings while its listener decides, and has with it the link on
-  which the call was made if there was one, which is an `AwaitsCall`
-  link that the caller's SABM(E) then came to.
+  that rings while its listener decides, and has with it the link that
+  has answered the caller's XID, if there is one.  That is an
+  `AwaitsCall` link to which the caller's SABM(E) then came, or one
+  opened for an XID that the caller sent after its SABM(E).
 
   A link is placed, whether for a session, the router or ROSE, only
   where there is no entry, or by joining the `Link` or `AwaitsCall` that
@@ -6764,13 +6765,13 @@ forwards them to the modem.
       takes the frame, unless it is a UI frame; that is how the answers
       to a call placed through a client's digipeater endpoint, and to
       ROSE's call to a user, reach their links, and the link entry keeps
-      the hop for this test (`LinkEntry::last_repeated`).  Next, a frame
-      other than a UI frame or a request to open a link, between the
-      ends of a digipeater call still ringing through that hop, is the
-      call's: the held call's entry keeps its refusal route
-      (`Holding`), a DISC abandons the call as it abandons one ringing
-      on a station endpoint, and the frame is answered DM along that
-      route (`answer_while_held`).  Then a
+      the hop for this test (`LinkEntry::last_repeated`).  A call still
+      ringing through that hop takes the frame in the same way, its
+      entry keeping the hop too (`Holding::last_repeated`), and
+      `dispatch_to_link` then treats it as it treats a frame from the
+      caller of a station endpoint (step c).  A SABM(E) is left to the
+      claims below when the link has only answered an XID, because it is
+      a call that has yet to ring.  Then a
       SABM or SABME whose next hop is the address of a digipeater
       endpoint listening on the port is held and rung there
       (`hold_for_digipeater`, packet-api.md DG2 and DG4), with the
@@ -6837,7 +6838,19 @@ forwards them to the modem.
       until the next router is built.
 
       A SABM for a text service is held unanswered and offered to it,
-      and the link is built when the call is answered.  A held call
+      and the link is built when the call is answered.  Until then the
+      station has not answered the caller, and `dispatch_to_link` keeps
+      a caller whose call is held apart from one with no link
+      (`Caller`).  A DM with F set would tell the caller that its call
+      was refused (figures C4.2 and C4.6), so an RR, an I frame or a
+      polled UI frame draws nothing (`dispatch_while_held`), and a
+      SABM(E) sent again is the call that is ringing already.  Three
+      frames are answered.  A DISC abandons the call and is answered as
+      it would be without one.  A TEST command belongs to no link and is
+      answered at once.  An XID command is answered by a link opened for
+      it, as it is before a call; the held call keeps that link and is
+      given it when accepted, so what the XID agreed holds on the
+      connection.  A held call
       that is refused, goes unanswered, or is answered when there is no
       room for another link, is refused with DM by the way the link
       would have gone, back through the caller's digipeaters in
@@ -7139,7 +7152,9 @@ An AX.25 call to a text service is held: the switch keeps the SABM
 unanswered (`switch::Held`) and offers the call to the listener, and
 the answer sends UA, while a rejection, the answer time running out or
 the hold being dropped sends DM.  A SABM again while it is held is the
-same call.  A NET/ROM call is held the same way: the router keeps the
+same call, and what else the caller sends before the answer draws
+nothing, unless it is a DISC or a TEST or XID command (Frame routing,
+step c).  A NET/ROM call is held the same way: the router keeps the
 circuit awaiting accept and offers it, and the answer sends the
 CONNECT ACK, a rejection the choked one; and so is a ROSE call, its
 CALL ACCEPTED going when it is answered and a rejection clearing it
