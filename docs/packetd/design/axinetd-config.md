@@ -2,28 +2,27 @@
 
 ## The problem
 
-axinetd is told everything on its command line: where it serves the
-modem interface, the UDP address it sends from, and each channel with
-its peer.  And a channel has exactly one peer.  A station with a dozen
-AXUDP peers therefore has a dozen `--peer` arguments on one line of
-`station.kdl`, a dozen `port` blocks in `packetd.kdl` that differ only
-in their names, and no place for a note about any of them.
+A station may have a dozen AXUDP peers.  axinetd has to be told where
+each of them is, along with the UDP address it sends from and where it
+serves the modem interface.  If each peer were a channel, `packetd.kdl`
+would need a dozen `port` blocks that differ only in their names.  And if
+all of this were on axinetd's command line, it would be one long line of
+`station.kdl` with no place for a note about any of the peers.
 
 The station this was written for ran ax25ipd before, with one AX.25
 port for all of its Internet peers and a `route` line in `ax25ipd.conf`
 for each.  That is the arrangement an operator expects, and it is what
-LinBPQ's BPQAXIP port is too.  axinetd should offer it: a channel with
+LinBPQ's BPQAXIP port is too.  axinetd therefore offers it: a channel with
 a set of routes, described in a file that axinetd reads itself.
 
-## Why a channel has one peer today
+## Why a channel has several routes
 
-A channel with one peer is a wire between two stations.  axinetd sends
-every frame transmitted on the channel to that peer and never looks
-inside a frame to decide where it goes.  That kept axinetd small, and it
-moved the cost to the operator, who writes a channel and a port for
-every peer.  It also made a port of packetd's stand for a neighbor,
-which is not what a port is anywhere else: a radio port has every
-station on the frequency.
+A channel with one peer is a wire between two stations.  axinetd could
+send every frame transmitted on it to that peer and never look inside a
+frame to decide where it goes.  axinetd would be smaller for it, and the
+operator would pay, by writing a channel and a port for every peer.  A
+port of packetd's would also stand for a neighbor, which is not what a
+port is anywhere else: a radio port has every station on the frequency.
 
 ## The file
 
@@ -80,11 +79,11 @@ channel "f6bvp" {
 files write an address: `unix` and a path, or `tcp` with a host and a
 port.  It is required.
 
-`mtu` is the largest frame a peer reads, 500 when left out, as on the
-command line.  It does not limit what axinetd reads.  On a TCP connection
-that limit is what a datagram could carry, 65,535 octets before escaping,
-and axinetd closes a connection on which a longer frame arrives and makes
-or accepts another.  The length field of an AXTCP record cannot say more
+`mtu` is the largest frame a peer reads, 500 when left out.  It does
+not limit what axinetd reads.  On a TCP connection that limit is what
+a datagram could carry, 65,535 octets before escaping, and axinetd
+closes a connection on which a longer frame arrives and makes or
+accepts another.  The length field of an AXTCP record cannot say more
 than that.
 
 ### Sockets
@@ -393,8 +392,7 @@ repeater.
 
 A route with a host may be named `"*"` too.  It names no station, so
 every station at its address is learned, and until one is heard only
-broadcasts are sent there.  That is what a route given by an option is, as
-the section on the options says.
+broadcasts are sent there.
 
 ## What packetd sees
 
@@ -436,33 +434,22 @@ of the port itself (its window, its frame size, whether NET/ROM runs on
 it and at what quality) applies to every station on the channel, which
 is the reason to give a route a channel of its own.
 
-## The options
+## The command line
 
-The options are for trying a route by hand, and say less than the file
-can: one UDP socket (`--bind`), and
-`--peer`, `--tcp-connect`, `--tcp-listen` and `--kiss-listen`, each
-`name=host:port`, where the name is the channel's.  No option gives an
-`xaxtcp connect` route.  A route given by an
-option names no station, as a route named `"*"` in the file, so its
-stations are learned, and no option names a channel's broadcast
-destinations.  A channel given by options therefore sends a frame only to
-a station that it has heard, which is enough to answer a call and not
-enough to place the first one or to be a NET/ROM neighbor.  An option that
-names a channel twice adds a second route to it.
-axinetd is given a file or it is given these options, and refuses both
-together, so that there is never a question of which of two answers it
-took.
+axinetd takes one argument, the file, and will not start without it.  No
+option describes a channel or a socket.  Such an option would have to
+name the station at the other end and the channel's broadcast
+destinations too, since without them axinetd can only answer the
+stations it has heard, and the file already has a place for each.  The
+two options are `--check`, which is described above, and `--port-file`.
 
-`--port-file` may accompany either.  It says nothing of sockets or
-routes: it names a file in which axinetd writes the address of each
+`--port-file` names a file in which axinetd writes the address of each
 socket it has bound, so that a test can bind port 0 and learn the port
 axinetd was given.  The modem interface is listed there as `modem` when
 it is served over TCP, and a socket of the configuration file as
 `socket.NAME`, where `NAME` is its name in the file.  A socket may
 therefore have any name, `modem` included, and its entry cannot be
 mistaken for another's.
-
-`--peer` keeps its name.
 
 ## What changes elsewhere
 

@@ -57,28 +57,10 @@ impl Families {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum Malformed {
-    #[error("it has no port")]
-    NoPort,
-    #[error("the port is not a number from 0 to 65535")]
-    Port,
     #[error("it has no host")]
     NoHost,
     #[error("the host is not an IP address or a DNS name")]
     Host,
-}
-
-impl FromStr for Address {
-    type Err = Malformed;
-
-    fn from_str(text: &str) -> Result<Self, Malformed> {
-        if let Ok(ip) = text.parse() {
-            return Ok(Self::Ip(ip));
-        }
-        let (host, port) = text.rsplit_once(':').ok_or(Malformed::NoPort)?;
-        let host = host.parse()?;
-        let port = port.parse().map_err(|_| Malformed::Port)?;
-        Ok(Self::Name { host, port })
-    }
 }
 
 impl FromStr for Host {

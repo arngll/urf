@@ -44,10 +44,8 @@
 use bytes::{Bytes, BytesMut};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
-use std::fmt::Display;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::str::FromStr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -68,18 +66,16 @@ use urf_protocol::ax25::Pid;
 
 pub use modem_api as modem;
 
-use listen::Listen;
 use packetd::modems::{
-    self, CHANNEL_DEPTH, accepted, carrier_event, every_channel, named, no_channel, refused,
+    self, CHANNEL_DEPTH, accepted, carrier_event, every_channel, no_channel, refused,
     unknown_channel,
 };
-use urf::listen;
 use urf::port_file::Listeners;
 use urf::retry::Backoff;
 use urf::tcp::{Limits, end_if_gone_or_unread};
 
 use callers::{Expected, accept};
-use config::{Bind, Config, DEFAULT_MTU, Reach, Remote, Socket};
+use config::{Config, Reach, Remote};
 use modem::modem_server::{Modem, ModemServer};
 use peer::{NameLookup, SystemResolver};
 use routes::NotSent;
@@ -261,104 +257,14 @@ fn first_frame(alias: Callsign, from: station::Id) -> Bytes {
 #[derive(Parser)]
 #[command(name = "axinetd", about = "A frame transport over UDP or TCP, shaped like a modem")]
 struct Args {
-    #[arg(
-        value_name = "FILE",
-        conflicts_with_all = [
-            "listen", "bind", "peers", "tcp_connects", "tcp_listens", "kiss_listens", "mtu",
-        ],
-        help = "The configuration file, which is given in place of every option but --check and --port-file"
-    )]
-    file: Option<std::path::PathBuf>,
+    #[arg(value_name = "FILE", help = "The configuration file")]
+    file: std::path::PathBuf,
 
-    #[arg(long, requires = "file", help = "Check the file, say what it holds, and exit")]
+    #[arg(long, help = "Check the file, say what it holds, and exit")]
     check: bool,
-
-    /// Address to serve the modem interface on.
-    #[arg(long, default_value = "127.0.0.1:50051")]
-    listen: Listen,
-
-    /// The UDP address to send from and receive on.
-    #[arg(long, default_value = "0.0.0.0:10093")]
-    bind: SocketAddr,
-
-    /// A channel and a UDP peer on it, as `name=host:port`.  A frame
-    /// for a station heard from the peer goes to the peer, and every
-    /// datagram from the peer is a frame received on the channel.
-    #[arg(long = "peer", value_parser = parse_channel::<peer::Address>)]
-    peers: Vec<(String, peer::Address)>,
-
-    /// A channel whose peer listens for TCP, as `name=host:port`: this
-    /// end connects, as LinBPQ's `TCP-Master` does.
-    #[arg(long = "tcp-connect", value_parser = parse_channel::<peer::Address>)]
-    tcp_connects: Vec<(String, peer::Address)>,
-
-    /// A channel whose peer connects over TCP, as `name=address:port`
-    /// to listen on, as LinBPQ's `TCP-Slave` does.
-    #[arg(long = "tcp-listen", value_parser = parse_channel::<SocketAddr>)]
-    tcp_listens: Vec<(String, SocketAddr)>,
-
-    /// A channel whose peer is a KISS host that connects over TCP, as
-    /// `name=address:port` to listen on, as a KISS TNC's TCP port does.
-    #[arg(long = "kiss-listen", value_parser = parse_channel::<SocketAddr>)]
-    kiss_listens: Vec<(String, SocketAddr)>,
-
-    /// The largest frame a peer reads, with what its framing adds.
-    #[arg(long, default_value_t = DEFAULT_MTU)]
-    mtu: usize,
 
     #[arg(long, help = "Write the addresses it bound to this file, as JSON")]
     port_file: Option<camino::Utf8PathBuf>,
-}
-
-impl Args {
-    /// Every channel the arguments name, and how a peer is reached.
-    fn config(&self) -> Config {
-        let mut config = Config {
-            listen: self.listen.clone(),
-            mtu: self.mtu,
-            udp: Vec::new(),
-            tcp: Vec::new(),
-            channels: Vec::new(),
-        };
-        if !self.peers.is_empty() {
-            let bind = Bind::One(self.bind);
-            config.udp.push(Socket { name: "udp".into(), listed_as: "udp".into(), bind });
-        }
-        for (channel, peer) in &self.peers {
-            config.add_peer(channel, Remote::Udp { socket: 0, peer: peer.clone() });
-        }
-        for (channel, peer) in &self.tcp_connects {
-            config.add_peer(channel, Remote::TcpConnect(peer.clone()));
-        }
-        for (channel, address) in &self.tcp_listens {
-            config.add_listener(channel, *address, Framing::Trailer);
-        }
-        for (channel, address) in &self.kiss_listens {
-            config.add_listener(channel, *address, Framing::Kiss);
-        }
-        config
-    }
-}
-
-fn configured(args: &Args) -> anyhow::Result<Config> {
-    if let Some(file) = &args.file {
-        return Ok(urf::kdl::read(file, Config::parse)?);
-    }
-    let config = args.config();
-    if config.channels.is_empty() {
-        anyhow::bail!(
-            "a file is needed, or a channel: --peer, --tcp-connect, --tcp-listen or --kiss-listen"
-        );
-    }
-    Ok(config)
-}
-
-fn parse_channel<T>(text: &str) -> Result<(String, T), String>
-where
-    T: FromStr,
-    T::Err: Display,
-{
-    named(text, "name=host:port", "host:port")
 }
 
 /// How a channel sends to a peer.
@@ -897,7 +803,7 @@ impl Modem for Service {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    let config = configured(&args)?;
+    let config = urf::kdl::read(&args.file, Config::parse)?;
     if args.check {
         println!("{}", config.summary().join("\n"));
         return Ok(());

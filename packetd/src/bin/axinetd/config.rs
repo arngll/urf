@@ -19,7 +19,7 @@ use super::Framing;
 use super::peer::{Address, Families, Host};
 use super::routes::{Station, pattern};
 
-pub(crate) const DEFAULT_MTU: usize = 500;
+const DEFAULT_MTU: usize = 500;
 
 const ANYWHERE: &str = "*";
 
@@ -52,7 +52,6 @@ pub(crate) struct Config {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Socket {
     pub(crate) name: String,
-    pub(crate) listed_as: String,
     pub(crate) bind: Bind,
 }
 
@@ -203,25 +202,6 @@ impl Config {
             }));
         }
         out
-    }
-
-    pub(crate) fn add_peer(&mut self, channel: &str, peer: Remote) {
-        let route = Route { station: Station::Any, reach: Reach::Peer(peer) };
-        match self.channels.iter_mut().find(|known| known.name == channel) {
-            Some(known) => known.routes.push(route),
-            None => self.channels.push(Channel {
-                name: channel.to_owned(),
-                broadcast: Vec::new(),
-                routes: vec![route],
-            }),
-        }
-    }
-
-    pub(crate) fn add_listener(&mut self, channel: &str, address: SocketAddr, framing: Framing) {
-        let socket = self.tcp.len();
-        let name = format!("channel.{channel}");
-        self.tcp.push(Socket { listed_as: name.clone(), name, bind: Bind::One(address) });
-        self.add_peer(channel, Remote::TcpListen { socket, framing, caller: Caller::Anyone });
     }
 
     fn described(&self, reach: &Reach) -> String {
@@ -452,7 +432,7 @@ fn parse_sockets(doc: &KdlDocument) -> Result<(Vec<Socket>, Vec<Socket>), Invali
         if let Some(other) = sockets.iter().find(|socket| socket.bind == bind) {
             return Err(invalid(&key, bind, format!("already socket \"{}\"", other.name)));
         }
-        sockets.push(Socket { listed_as: format!("socket.{name}"), name, bind });
+        sockets.push(Socket { name, bind });
     }
     Ok((udp, tcp))
 }

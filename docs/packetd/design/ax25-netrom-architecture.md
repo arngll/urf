@@ -4174,8 +4174,8 @@ modem on this host, which is where one usually is -- a socket has no
 port to allocate and is protected by the filesystem, not by trusting
 loopback -- or `http://host:port` (`https://` with TLS) for one
 elsewhere; a bare `host:port` is refused rather than guessed at.
-`ether` and `axinetd` take `--listen` as a path or a `host:port` the
-same way timberwolf does.
+`ether` takes `--listen` as a path or a `host:port` the same way
+timberwolf does, and `axinetd` has a `listen` line in its file.
 
 Any of these addresses may name port 0, which asks the kernel for a
 free port, and `--port-file PATH` says which one it gave.  Once
@@ -4188,10 +4188,7 @@ between, as it can when a port is found free first and configured
 afterwards.  packetd names `sessions`; `ether` names `modem`;
 `axinetd` names `modem`, and `socket.NAME` for each socket of its
 configuration file, so that no name chosen in the file can be `modem`.
-When it is given options in place of the file, it names `udp` when a
-channel has a UDP peer, and `channel.NAME` for each address on which
-that channel's peer connects to it.  A socket
-path is not listed, since whoever asked for it knows it.  The file
+A socket path is not listed, since whoever asked for it knows it.  The file
 must not exist beforehand: the program refuses to start over one that
 does, rather than leave a reader with an earlier run's ports.  The
 tests start these programs this way, and choose a port themselves only
@@ -5593,27 +5590,27 @@ what ARNGLL over UDP means, neither specification defining an
 encapsulation.  Only AX.25 frames are sent, because axinetd finds the
 address a frame goes to from the frame's AX.25 path.
 
-axinetd reads its sockets and channels from a file of its own, or takes
-them as options; [axinetd-config.md](axinetd-config.md)
-is the design of both.  A channel has a route for each station on it,
-named for the station, which says where the station is.  So one port of
-packetd's reaches every station of a channel, and axinetd chooses where
-each frame goes.  The frame is for the next station that has to handle
-it, the first digipeater that has not repeated it or else the
-destination.  If a route is named for that station, or for its callsign
-with any SSID, the frame goes there.  If none is, it goes to the address
-the station was last heard from, since axinetd learns from each frame it
-receives that the source and the digipeaters that repeated it are at the
-address it came from.  It forgets a station after an hour without a
-frame from it, and remembers at most 1024 on a channel, dropping the one
-heard longest ago for a new one, so that a sender of invented addresses
-cannot fill its memory.  A UI frame for a destination that the
-channel's `broadcast` line names, as it does `NODES` on a channel that
-carries NET/ROM, goes to every address of the channel, once to each.  Any
-other frame for a station that is neither named nor learned is not sent,
-and the answer to packetd names the station.  No frame of a link
-can therefore reach more than one host.  `Routes` in `axinetd/routes.rs`
-makes the choice, without I/O.
+axinetd reads its sockets and channels from a file of its own, which
+[axinetd-config.md](axinetd-config.md) describes.  A channel has a
+route for each station on it, named for the station, which says where
+the station is.  So one port of packetd's reaches every station of a
+channel, and axinetd chooses where each frame goes.  The frame is for
+the next station that has to handle it, the first digipeater that has
+not repeated it or else the destination.  If a route is named for that
+station, or for its callsign with any SSID, the frame goes there.  If
+none is, it goes to the address the station was last heard from, since
+axinetd learns from each frame it receives that the source and the
+digipeaters that repeated it are at the address it came from.  It
+forgets a station after an hour without a frame from it, and remembers
+at most 1024 on a channel, dropping the one heard longest ago for a
+new one, so that a sender of invented addresses cannot fill its
+memory.  A UI frame for a destination that the channel's `broadcast`
+line names, as it does `NODES` on a channel that carries NET/ROM, goes
+to every address of the channel, once to each.  Any other frame for a
+station that is neither named nor learned is not sent, and the answer
+to packetd names the station.  No frame of a link can therefore reach
+more than one host.  `Routes` in `axinetd/routes.rs` makes the choice,
+without I/O.
 
 A route gives its host by IP address or by DNS name, as many AXUDP
 stations have only a dynamic DNS name to be known by.  A task for each
@@ -5642,17 +5639,17 @@ An error in receiving on a UDP socket ends axinetd with that error, and
 stationd starts it again.  If it stayed up it could still send, but it
 would lose every frame that came to that socket.
 
-A route may instead be one TCP connection, as LinBPQ's `TCP-Master` and
-`TCP-Slave` reach a peer: axinetd makes it (`tcp connect`, or
-`--tcp-connect`) or takes it (`tcp listen`, or `--tcp-listen`).  Each
-frame on the stream is a KISS frame of its bytes and trailer, the
-connection is made again when lost, after a wait if it was lost within
-five seconds of being made, and a frame transmitted while there
-is none is refused (`interop/tests/ours/packetd/axtcp.rs`).
-A `kiss listen` route, or `--kiss-listen`, serves a channel to a KISS
-host as a KISS TNC's TCP port does, JNOS2's `winrpr` interface being one:
-each frame is a KISS data frame for TNC port 0, with no trailer, and a
-KISS command or a frame for another port is dropped.
+A route may instead be one TCP connection, as LinBPQ's `TCP-Master`
+and `TCP-Slave` reach a peer: axinetd makes it (`tcp connect`) or
+takes it (`tcp listen`).  Each frame on the stream is a KISS frame of
+its bytes and trailer, the connection is made again when lost, after a
+wait if it was lost within five seconds of being made, and a frame
+transmitted while there is none is refused
+(`interop/tests/ours/packetd/axtcp.rs`).
+A `kiss listen` route serves a channel to a KISS host as a KISS TNC's
+TCP port does, JNOS2's `winrpr` interface being one: each frame is a
+KISS data frame for TNC port 0, with no trailer, and a KISS command or
+a frame for another port is dropped.
 An `xaxtcp connect` route connects to an XRouter AXTCP server, where each
 frame has a two-octet length before it and its trailer after it, and the
 first frame of a connection says who this station is.  [The design of
