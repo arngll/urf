@@ -738,7 +738,7 @@ ttylink {
                 "chat: answers at N7LEM-2, LEMCHT (quality 255)",
                 "convers: answers at the node prompt",
                 "relay: 127.0.0.1:8772",
-                "spawn WX: /usr/local/bin/wx --raw, answers at N7LEM-4",
+                "spawn WX: /usr/local/bin/wx --raw, attach pty, answers at N7LEM-4",
                 "aprs: at http://127.0.0.1:60053",
                 "isp: smtp smtp.example.net:587 (starttls), pop3 pop.example.net:995 (tls)",
                 "ttylink: answers at N7LEM-6, [::]:87; N7LEM takes 2 calls over SSH on 127.0.0.1:9030",
@@ -884,6 +884,72 @@ services {
     }
 
     #[test]
+    fn the_summary_says_how_each_spawn_services_program_is_attached() {
+        let got = lines(
+            r#"
+station { id "N7LEM"; sockets "/run/urf" }
+services {
+    spawn "A" { command "/bin/a"; attach "tty"; address ax25 "N7LEM-1" }
+    spawn "B" { command "/bin/b"; attach "socket"; address ax25 "N7LEM-2" }
+    spawn "C" { command "/bin/c"; attach "pty"; address ax25 "N7LEM-3" }
+    spawn "D" { command "/bin/d"; attach "pty" signals=#false; address ax25 "N7LEM-4" }
+}
+"#,
+        );
+        assert_eq!(
+            got,
+            [
+                "station: N7LEM",
+                "tnc: not attached",
+                "spawn A: /bin/a, attach tty, answers at N7LEM-1",
+                "spawn B: /bin/b, attach socket, answers at N7LEM-2",
+                "spawn C: /bin/c, attach pty, answers at N7LEM-3",
+                "spawn D: /bin/d, attach pty signals=#false, answers at N7LEM-4",
+            ]
+        );
+    }
+
+    fn lines_with_mail_beacon(beacon: &str) -> Vec<String> {
+        lines(&format!(
+            "station {{ id \"N7LEM\"; sockets \"/run/urf\" }}\n\
+             services {{ bbs {{ beacon {{ {beacon} }}; }}; }}\n"
+        ))
+    }
+
+    #[test]
+    fn the_summary_lists_both_mail_beacons_on_every_port_unless_told_otherwise() {
+        assert_eq!(
+            lines_with_mail_beacon("every \"30m\""),
+            [
+                "station: N7LEM",
+                "tnc: not attached",
+                "mail beacon: to FBB on every port every 30m",
+                "mail beacon: to MAIL on every port every 30m",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_summary_lists_only_the_mail_beacons_that_are_sent() {
+        assert_eq!(
+            lines_with_mail_beacon("every \"1h\"; port \"vhf0\" \"uhf0\"; mail_for #false"),
+            [
+                "station: N7LEM",
+                "tnc: not attached",
+                "mail beacon: to FBB on port vhf0, uhf0 every 1h",
+            ]
+        );
+        assert_eq!(
+            lines_with_mail_beacon("every \"1h\"; headers #false"),
+            ["station: N7LEM", "tnc: not attached", "mail beacon: to MAIL on every port every 1h",]
+        );
+        assert_eq!(
+            lines_with_mail_beacon("every \"1h\"; headers #false; mail_for #false"),
+            ["station: N7LEM", "tnc: not attached"]
+        );
+    }
+
+    #[test]
     fn a_partner_forwarded_mbl_style_is_listed_as_mbl() {
         let got = lines(
             r#"
@@ -967,7 +1033,7 @@ services {
                 "tnc: not attached",
                 "abtp: answers at no address",
                 "chat: answers at the node prompt",
-                "spawn WX: /usr/local/bin/wx, answers at no address",
+                "spawn WX: /usr/local/bin/wx, attach pty, answers at no address",
                 "gateway FAR: calls W1AW-7 over NET/ROM, answers at no address",
             ]
         );

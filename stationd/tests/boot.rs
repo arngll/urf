@@ -251,7 +251,7 @@ fn the_reference_config_passes_check() {
             "forward: W1AW every 1h by FBB over NET/ROM",
             "chat: answers at N7LEM-2, LEMCHT (quality 255)",
             "relay: 127.0.0.1:8772",
-            &format!("spawn WX: {wx} --raw, answers at N7LEM-4"),
+            &format!("spawn WX: {wx} --raw, attach pty, answers at N7LEM-4"),
             "aprs: at unix:/run/aprsd/aprs.sock",
             &programs,
         ]
@@ -283,7 +283,7 @@ const KZ2X: &str = "station: KZ2X\n\
                     http: 127.0.0.1:8080\n\
                     finger: [::]:79\n\
                     convers: answers at KZ2X-7, KZCONV (quality 180)\n\
-                    spawn TIP: /usr/local/libexec/urf/axpad, answers at KZ2X-1, KZPAD (quality 235)\n\
+                    spawn TIP: /usr/local/libexec/urf/axpad, attach pty, answers at KZ2X-1, KZPAD (quality 235)\n\
                     beacon ID: to ID as KZ2X-1 on port vhf0 every 30m\n\
                     beacon BEACON: to BEACON via BROCK on port vhf0 every 1h\n\
                     aprs: at unix:/run/aprsd/aprs.sock\n\
