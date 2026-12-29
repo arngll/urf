@@ -136,7 +136,11 @@ services {
   spelled the same way everywhere: for a listener binding, a service's
   radio address or the tnc's endpoint.  A bare value would be ambiguous,
   because a URL and a socket path are both "a string".  The kind says
-  what the value is and what follows it.  If UDP services are added,
+  what the value is and what follows it.  One kind is not a place where
+  anything answers: `address hierarchical "N7LEM.#AZ.USA.NOAM"`, in the
+  block of the BBS or of a forwarding partner, is where that BBS is for
+  mail routing.  It is kept apart from the service's `Address` list, so
+  it is never bound or given to packetd.  If UDP services are added,
   `address udp` will follow the same pattern.  (AXUDP is a transport for
   a port, not a service.)
 

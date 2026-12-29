@@ -118,12 +118,13 @@ is our own choice.
 
 ## Taking part
 
-`services.bbs.wp_enabled` says whether the station takes part in the
-White Pages: whether it sends the broadcast to the addresses in
-`wp_broadcast_to`, and whether it accepts the updates that other BBSs
-send to `WP`.
+A station takes part in the White Pages if its configuration has a
+`services.bbs.whitepages` block.  It then sends the broadcast to each
+address the block gives as `broadcast_to`, and accepts the updates that
+other BBSs send to `WP`.  If the block is empty, it accepts the updates
+and sends no broadcast.
 
-The station keeps White Pages of its own whatever that setting says.  It
+The station keeps White Pages of its own with or without the block.  It
 records the sender of a message as seen, whether a partner sent the message
 or a user submitted it, and learns from the R: lines where the sender and
 the BBSs the message passed are
@@ -159,7 +160,7 @@ database:
   there is none, the secondary.
 - A broadcast is made by `create_broadcast` from all the records.
   `messagesd` sends it when housekeeping runs, as BPQ does: each
-  address in `services.bbs.wp_broadcast_to` gets a bulletin titled
+  address in `services.bbs.whitepages.broadcast_to` gets a bulletin titled
   `WP Update` from this station saying what changed in the last five
   days.  The bulletins are stored together, all of them or none, and the
   changed flags of the records they say are cleared only once they are

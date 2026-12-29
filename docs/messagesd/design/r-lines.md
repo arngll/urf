@@ -29,10 +29,10 @@ partner, which is the message's `created`.  The number is the message's
 
 ## Where this BBS is
 
-The address is `services.bbs.hierarchical_address` as the routing tables
-read it, most specific area first and without the world.  An address
-configured as `AB8PA.MI.USA.NOAM` is therefore written `AB8PA.MI.USA.NA`
-when continents have two letters.
+The address is the one that `address hierarchical` gives in
+`services.bbs`, as the routing tables read it, most specific area first
+and without the world.  An address configured as `AB8PA.MI.USA.NOAM` is
+therefore written `AB8PA.MI.USA.NA` when continents have two letters.
 
 The address begins with the station's callsign without an SSID, as
 LinBPQ's `BBSName.HRoute` does.  If the configured address does not

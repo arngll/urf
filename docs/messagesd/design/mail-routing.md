@@ -21,12 +21,12 @@ A **partner**'s configuration says what it wants:
 | `at_calls` | the BBSs it takes mail for; an entry with `*` matches by the text before the `*` |
 | `ha_patterns` | the areas it takes bulletins for |
 | `ha_patterns_personal` | the areas it takes directed mail for; if none are given, its bulletin areas are used |
-| `hierarchical_address` | where the partner itself is |
+| `address hierarchical` | where the partner itself is |
 | `personal_only` | it takes no bulletins |
 
 The station's own configuration says what its callsign is (the callsign
-of `messagesd`'s `id`), where the station is
-(`services.bbs.hierarchical_address`), whether continents are named by
+of `messagesd`'s `id`), where the station is (the `address hierarchical`
+line of `services.bbs`), whether continents are named by
 four letters (`four_char_continents`), whether a personal message may go
 to more than one partner (`forward_personal_to_many`), and whether the
 station has a gateway to an Internet provider.  If it has one, the
@@ -259,7 +259,7 @@ established by reading LinBPQ.  They are stated here as rules so that
 the code can be written from them and not from LinBPQ's source.  In
 three places the choice is ours, and we choose differently from LinBPQ:
 
-- A partner with no `hierarchical_address` is treated as being in the
+- A partner with no `address hierarchical` is treated as being in the
   world, so a bulletin for the world still reaches it.  LinBPQ treats
   such a partner as being nowhere.
 - Directed mail for a partner with no personal routes is matched against

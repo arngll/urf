@@ -364,18 +364,26 @@ fn hierarchical_address(
     doc: &KdlDocument,
     continents: urf_mail::ha::Continents,
 ) -> Result<Option<urf_mail::ha::Address>, ConfigError> {
-    kdl_str(doc, "hierarchical_address")?
-        .filter(|text| !text.is_empty())
-        .map(|text| {
-            urf_mail::ha::Address::of_route(&text, continents).ok_or_else(|| {
-                invalid(
-                    "hierarchical_address",
-                    &text,
-                    "expected a hierarchical address such as W1AW.CT.USA.NA",
-                )
-            })
-        })
-        .transpose()
+    const KEY: &str = "address hierarchical";
+    let mut written =
+        addresses(doc).filter(|(kind, _)| *kind == "hierarchical").map(|(_, node)| {
+            let value = node.get(1).ok_or_else(|| invalid(KEY, "", "expected a value"))?;
+            string_of(KEY, value).map_err(ConfigError::from)
+        });
+    let Some(text) = written.next().transpose()? else {
+        return Ok(None);
+    };
+    if let Some(second) = written.next().transpose()? {
+        let reason = format!("a BBS has one hierarchical address, and it is {text}");
+        return Err(invalid(KEY, second, reason));
+    }
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let address = urf_mail::ha::Address::of_route(&text, continents).ok_or_else(|| {
+        invalid(KEY, &text, "expected a hierarchical address such as W1AW.CT.USA.NA")
+    })?;
+    Ok(Some(address))
 }
 
 fn parse_continents(doc: &KdlDocument) -> Result<urf_mail::ha::Continents, ConfigError> {
@@ -424,11 +432,11 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
             imap: listener("imap")?.map(|tcp| crate::ImapConfig { tcp }),
             ftp: kdl_children(doc, "ftp").map(crate::FtpConfig::parse).transpose()?.flatten(),
         },
+        wp: kdl_children(doc, "whitepages").map(parse_wp).transpose()?,
         maint: kdl_node(doc, "maint").map(parse_maint).transpose()?,
         beacon: kdl_children(doc, "beacon").map(parse_mail_beacon).transpose()?,
         ..Default::default()
     };
-    cfg.wp = parse_wp(doc)?;
     set_bool!(doc, cfg, srp);
     cfg.hierarchical_address = hierarchical_address(doc, continents)?;
     cfg.continents = continents;
@@ -447,18 +455,17 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
     Ok(cfg)
 }
 
-fn parse_wp(doc: &KdlDocument) -> Result<Option<crate::WpConfig>, ConfigError> {
-    let wp_enabled = kdl_bool(doc, "wp_enabled")?.unwrap_or(false);
-    let broadcast_to = nodes_named(doc, "wp_broadcast_to")
+fn parse_wp(doc: &KdlDocument) -> Result<crate::WpConfig, ConfigError> {
+    let broadcast_to = nodes_named(doc, "broadcast_to")
         .map(|node| {
             let value =
-                node.get(0).ok_or_else(|| invalid("wp_broadcast_to", "", "expected a value"))?;
-            let text = string_of("wp_broadcast_to", value)?;
+                node.get(0).ok_or_else(|| invalid("broadcast_to", "", "expected a value"))?;
+            let text = string_of("broadcast_to", value)?;
             text.parse()
-                .map_err(|e: crate::NotAnAddress| invalid("wp_broadcast_to", &text, e.to_string()))
+                .map_err(|e: crate::NotAnAddress| invalid("broadcast_to", &text, e.to_string()))
         })
         .collect::<Result<_, _>>()?;
-    Ok(wp_enabled.then_some(crate::WpConfig { broadcast_to }))
+    Ok(crate::WpConfig { broadcast_to })
 }
 
 fn parse_maint(node: &KdlNode) -> Result<crate::MaintConfig, ConfigError> {

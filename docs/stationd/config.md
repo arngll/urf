@@ -765,8 +765,8 @@ its listeners.  The BBS runs if this block is present.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.bbs.operator` | station ID | none | Where the BBS's `O` command reaches a person: the address at which the talk service answers. |
-| `services.bbs.wp_enabled` | bool | `#false` | Take part in the White Pages: send the broadcast `wp_broadcast_to` names, and take the updates other BBSs send to `WP`.  The station keeps, looks up and shows the White Pages either way. |
-| `services.bbs.wp_broadcast_to` | `"TO@BBS"`, repeats | none | Where the white pages broadcast goes: a bulletin titled `WP Update` to each address at every housekeeping run, saying what changed in the last five days. |
+| `services.bbs.whitepages` | block | none | If present, the station takes part in the White Pages: it sends the broadcast to the addresses the block gives, and takes the updates other BBSs send to `WP`.  An empty block takes the updates and sends no broadcast.  The station keeps, looks up and shows the White Pages with or without the block. |
+| `services.bbs.whitepages.broadcast_to` | `"TO@BBS"`, repeats | none | Where the White Pages broadcast goes: a bulletin titled `WP Update` to each address at every housekeeping run, saying what changed in the last five days. |
 | `services.bbs.srp` | bool | `#false` | Offer SRP authentication to callers. |
 | `services.bbs.personal_lifetime_days` | integer | `30` | How long a personal message is kept. |
 | `services.bbs.bulletin_lifetime_days` | integer | `30` | How long a bulletin is kept. |
@@ -787,14 +787,14 @@ its listeners.  The BBS runs if this block is present.
 | `services.bbs.lifetime_from.days` | integer | `0` | The lifetime. |
 | `services.bbs.lifetime_to` | list of blocks | none | Lifetime overrides by recipient; the keys of `services.bbs.lifetime_from`. |
 | `services.bbs.lifetime_at` | list of blocks | none | Lifetime overrides by AT address; the keys of `services.bbs.lifetime_from`. |
-| `services.bbs.hierarchical_address` | string | `""` | This station's own hierarchical address, such as `GB7XXX.GBR.EU`: the area a bulletin has reached when its address holds ours, and the address in the R: line of every message forwarded from here.  One the routing tables cannot read is refused. |
+| `services.bbs.address hierarchical` | string | none | This station's own hierarchical address, such as `GB7XXX.GBR.EU`: the area a bulletin has reached when its address holds ours, and the address in the R: line of every message forwarded from here.  It is written `address hierarchical "GB7XXX.GBR.EU"`, at most once.  It is a mail address and not one the BBS answers at.  One the routing tables cannot read is refused. |
 | `services.bbs.four_char_continents` | bool | `#false` | Match continents by four characters. |
 | `services.bbs.forward_personal_to_many` | bool | `#false` | Send a personal message to every matching route. |
 | `services.bbs.sys_messages_to_sysop` | bool | `#false` | Address the station's own notices to its sysop, such as a message the filters held, to the operator of `station.id` rather than to SYSOP, as LinBPQ's SendSYStoSYSOPCall does. |
 | `services.bbs.forward_remote` | blocks | none | A forwarding partner; below. |
 | `services.bbs.filters` | block | none | Message filters; below. |
 | `services.bbs.autofwd` | block | none | Automatic route selection; below. |
-| `services.bbs.address` | an address kind, repeats | none | Where the BBS answers; the address kinds. |
+| `services.bbs.address` | an address kind, repeats | none | Where the BBS answers; the address kinds.  The kind `hierarchical` is above. |
 | `services.bbs.smtp` | block | none | An SMTP listener; the listener keys.  stationd starts the program `smtp`, a helper in the directory `station.libexec` names, for each connection. |
 | `services.bbs.pop3` | block | none | A POP3 listener; the listener keys.  stationd starts the program `pop3`, a helper in the directory `station.libexec` names, for each connection. |
 | `services.bbs.nntp` | block | none | An NNTP listener; the listener keys.  stationd starts the program `nntp`, a helper in the directory `station.libexec` names, for each connection. |
@@ -827,7 +827,7 @@ its listeners.  The BBS runs if this block is present.
 | `services.bbs.forward_remote.personal_only` | bool | `#false` | Forward personal messages only. |
 | `services.bbs.forward_remote.send_new` | bool | `#false` | Call as soon as a message is queued. |
 | `services.bbs.forward_remote.con_timeout` | duration | `"2m"` | How long the partner has to answer our SID when it calls us, and how long a connect script may run, retries included; a caller no block names has 120 seconds. |
-| `services.bbs.forward_remote.hierarchical_address` | string | `""` | The partner's hierarchical address, such as `W1AW.CT.USA.NA`.  One the routing tables cannot read is refused. |
+| `services.bbs.forward_remote.address` | `hierarchical "W1AW.CT.USA.NA"` | none | Where the partner is, written `address hierarchical "W1AW.CT.USA.NA"`, at most once.  One the routing tables cannot read is refused. |
 | `services.bbs.forward_remote.fwd_times` | list of strings | none | Bands of the day, `HHMM-HHMM` in UTC, when the timer may call; a band may pass midnight. |
 | `services.bbs.forward_remote.connect_script` | list of strings | none | The connect script, one line per string: `TIMES`, `C`, `ELSE DELAY`, `PAUSE`, `MSGTYPE`, `SKIPCON`, `SKIPPROMPT`, `TEXTFORWARDING`, `INTERLOCK`, `IDLETIME`, `NEEDLF` as LinBPQ spells them, and anything else sent as typed (forward-session.md). |
 | `services.bbs.forward_remote.ax25` | `port=` and `via=` | NET/ROM | Call on this AX.25 port, named as packetd names it, through `via="A,B"`; `port=` is required.  Absent, the partner is reached by NET/ROM. |

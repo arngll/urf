@@ -380,8 +380,10 @@ pub(super) fn duration_text(d: Duration) -> String {
     format!("PT{}.{:09}S", d.as_secs(), d.subsec_nanos())
 }
 
-fn route(address: &ha::Address) -> String {
-    address.elements().iter().rev().map(ToString::to_string).collect::<Vec<_>>().join(".")
+fn hierarchical_address(address: &ha::Address) -> KdlNode {
+    let route =
+        address.elements().iter().rev().map(ToString::to_string).collect::<Vec<_>>().join(".");
+    node("address", [entry("hierarchical"), entry(route)])
 }
 
 fn lifetimes(name: &str, overrides: &[LifetimeOverride]) -> Option<KdlNode> {
@@ -395,8 +397,7 @@ fn lifetimes(name: &str, overrides: &[LifetimeOverride]) -> Option<KdlNode> {
 pub(super) fn mail(mail: &MailConfig) -> KdlNode {
     let mut c = Vec::new();
     c.extend(mail.operator.as_ref().map(|o| value("operator", o.to_string())));
-    c.push(value("wp_enabled", mail.wp.is_some()));
-    c.extend(mail.wp.iter().flat_map(wp_broadcast_to));
+    c.extend(mail.wp.as_ref().map(whitepages));
     c.push(value("srp", mail.srp));
     let lifetimes_of = &mail.lifetimes;
     c.push(integer("personal_lifetime_days", lifetimes_of.personal));
@@ -407,7 +408,6 @@ pub(super) fn mail(mail: &MailConfig) -> KdlNode {
     c.extend(lifetimes("lifetime_from", &lifetimes_of.from));
     c.extend(lifetimes("lifetime_to", &lifetimes_of.to));
     c.extend(lifetimes("lifetime_at", &lifetimes_of.at));
-    c.extend(mail.hierarchical_address.as_ref().map(|a| value("hierarchical_address", route(a))));
     c.push(continents(mail));
     c.push(value("forward_personal_to_many", mail.forward_personal_to_many));
     c.push(value("sys_messages_to_sysop", mail.sys_messages_to_sysop));
@@ -420,6 +420,7 @@ pub(super) fn mail(mail: &MailConfig) -> KdlNode {
             duration("reselect_interval", mail.autofwd.reselect_interval),
         ],
     ));
+    c.extend(mail.hierarchical_address.as_ref().map(hierarchical_address));
     c.extend(addresses(&mail.address));
     c.extend(listeners(&mail.listeners));
     if mail.charset != Charset::default() {
@@ -431,8 +432,9 @@ pub(super) fn mail(mail: &MailConfig) -> KdlNode {
     block("bbs", c)
 }
 
-fn wp_broadcast_to(wp: &crate::WpConfig) -> Vec<KdlNode> {
-    wp.broadcast_to.iter().map(|to| value("wp_broadcast_to", to.to_string())).collect()
+fn whitepages(wp: &crate::WpConfig) -> KdlNode {
+    let broadcast_to = wp.broadcast_to.iter().map(|to| value("broadcast_to", to.to_string()));
+    block("whitepages", broadcast_to.collect())
 }
 
 fn listeners(listeners: &crate::Listeners) -> Vec<KdlNode> {
@@ -560,7 +562,7 @@ fn forward_remote(r: &ForwardRemoteConfig) -> KdlNode {
     c.push(value("personal_only", r.personal_only));
     c.push(value("send_new", r.send_new));
     c.push(duration("con_timeout", r.con_timeout));
-    c.extend(r.hierarchical_address.as_ref().map(|a| value("hierarchical_address", route(a))));
+    c.extend(r.hierarchical_address.as_ref().map(hierarchical_address));
     c.extend(items(
         "fwd_times",
         r.fwd_times.iter().map(|band| {

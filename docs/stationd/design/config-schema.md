@@ -50,10 +50,12 @@ hand-written and checked against the schema, below.
 **Repeats, names and counts.**  A key that may appear once and appears
 twice is reported: `"id" is already set in station`.  The keys that
 repeat by design are the `address` lines, a few keys whose values may be
-given on several lines, such as `wp_broadcast_to`, and repeated blocks.
+given on several lines, such as `broadcast_to`, and repeated blocks.
 They are declared as such (`Type::Addresses`, `Type::Values`,
-`Type::Blocks`), so the audit accepts them.  The parser matches a node name by its value, so a quoted
-`"id"` is the key `id`.
+`Type::Blocks`), so the audit accepts them.  Two kinds of `address` may
+appear only once, `netrom` in the node's block and `hierarchical` in the
+BBS's or a partner's, and the parser refuses a second.  The parser
+matches a node name by its value, so a quoted `"id"` is the key `id`.
 
 Every key declares how many values it takes and which properties it
 accepts.  This is one value and no properties unless said otherwise:

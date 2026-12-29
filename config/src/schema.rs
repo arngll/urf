@@ -61,7 +61,13 @@ static GATEWAY_CALL: [Kind; 2] =
 
 const NETROM: Kind = Kind { properties: &["quality"], ..kind("netrom", 1) };
 
+const HIERARCHICAL: Kind = kind("hierarchical", 1);
+
 static RADIO_ADDRESS: [Kind; 3] = [AX25, NETROM, TCP];
+
+static BBS_ADDRESS: [Kind; 4] = [AX25, NETROM, TCP, HIERARCHICAL];
+
+static PARTNER_ADDRESS: [Kind; 1] = [HIERARCHICAL];
 
 static ABTP_ADDRESS: [Kind; 2] = [AX25, NETROM];
 
@@ -249,7 +255,7 @@ static FORWARD_REMOTE: Section = Section {
         key("personal_only", Type::Value),
         key("send_new", Type::Value),
         key("con_timeout", Type::Value),
-        key("hierarchical_address", Type::Value),
+        key("address", Type::Addresses(&PARTNER_ADDRESS)),
         key("fwd_times", Type::ValueItems),
         key("connect_script", Type::ValueItems),
         with(
@@ -265,6 +271,8 @@ static FORWARD_REMOTE: Section = Section {
     ],
 };
 
+static WHITEPAGES: Section = Section { keys: &[key("broadcast_to", Type::Values)] };
+
 static ABTP: Section = Section { keys: &[key("address", Type::Addresses(&ABTP_ADDRESS))] };
 
 /// `services { bbs { … } }` — the BBS: its settings, its forwarding
@@ -272,8 +280,7 @@ static ABTP: Section = Section { keys: &[key("address", Type::Addresses(&ABTP_AD
 static SERVICES_MAIL: Section = Section {
     keys: &[
         key("operator", Type::Value),
-        key("wp_enabled", Type::Value),
-        key("wp_broadcast_to", Type::Values),
+        key("whitepages", Type::Block(&WHITEPAGES)),
         key("srp", Type::Value),
         key("personal_lifetime_days", Type::Value),
         key("bulletin_lifetime_days", Type::Value),
@@ -285,14 +292,13 @@ static SERVICES_MAIL: Section = Section {
         key("lifetime_from", Type::BlockItems(&LIFETIME)),
         key("lifetime_to", Type::BlockItems(&LIFETIME)),
         key("lifetime_at", Type::BlockItems(&LIFETIME)),
-        key("hierarchical_address", Type::Value),
         key("four_char_continents", Type::Value),
         key("forward_personal_to_many", Type::Value),
         key("sys_messages_to_sysop", Type::Value),
         key("forward_remote", Type::Blocks(&FORWARD_REMOTE)),
         key("filters", Type::Block(&MAIL_FILTERS)),
         key("autofwd", Type::Block(&AUTOFWD)),
-        key("address", Type::Addresses(&RADIO_ADDRESS)),
+        key("address", Type::Addresses(&BBS_ADDRESS)),
         key("smtp", Type::Block(&LISTENER)),
         key("pop3", Type::Block(&LISTENER)),
         key("nntp", Type::Block(&LISTENER)),
