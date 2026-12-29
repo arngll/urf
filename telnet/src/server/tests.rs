@@ -6,6 +6,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
+use rustix::net::SendFlags;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
@@ -14,6 +15,7 @@ use tokio::time::Instant;
 
 use super::{arrives, bridge};
 use crate::codec::{self, TelnetStream};
+use crate::urgent::Typed;
 use testkit::messagesd::{TestStation, spawn_station};
 use testkit::stationd::Station;
 use urf::circuit::{Circuit, Close, Reason, Received, Terminal, pair};
@@ -41,7 +43,7 @@ async fn bridged_with_room(room: usize, typed: &[u8]) -> (DuplexStream, Circuit,
     let (mut caller, station) = tokio::io::duplex(room);
     let (ours, theirs) = pair(8);
     caller.write_all(typed).await.unwrap();
-    let bridge = tokio::spawn(bridge(TelnetStream::new(station), ours, pending()));
+    let bridge = tokio::spawn(bridge(TelnetStream::new(station, None), ours, pending()));
     (caller, theirs, bridge)
 }
 
@@ -75,6 +77,47 @@ async fn an_interrupt_sent_as_a_command_reaches_the_circuit_with_what_was_typed_
     let (_caller, mut circuit, _bridge) =
         bridged(&[b'l', b's', IAC, INTERRUPT_PROCESS, b'w', b'\r']).await;
     assert_eq!(circuit.recv().await, data(b"ls\x03w\r"));
+}
+
+const DATA_MARK: u8 = 0xF2;
+const TERMINAL_TYPE: u8 = 24;
+const TYPED_AHEAD: [u8; 11] =
+    [b'l', b's', b'\r', IAC, INTERRUPT_PROCESS, b'x', IAC, DO, TERMINAL_TYPE, IAC, DATA_MARK];
+
+async fn bridged_over_tcp(flags: SendFlags) -> (TcpStream, Circuit, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut caller = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+    let (station, _) = listener.accept().await.unwrap();
+    rustix::net::sockopt::set_socket_oobinline(&station, true).unwrap();
+    assert_eq!(rustix::net::send(&caller, &TYPED_AHEAD, flags), Ok(TYPED_AHEAD.len()));
+    caller.write_all(b"w\r").await.unwrap();
+    let typed = Typed::on(&station).unwrap();
+    let (ours, theirs) = pair(8);
+    let bridge = tokio::spawn(bridge(TelnetStream::new(station, Some(typed)), ours, pending()));
+    (caller, theirs, bridge)
+}
+
+async fn next_two(circuit: &mut Circuit) -> [Received; 2] {
+    let both = async { [circuit.recv().await, circuit.recv().await] };
+    tokio::time::timeout(Duration::from_secs(5), both).await.expect("two within five seconds")
+}
+
+#[tokio::test]
+async fn a_synch_discards_what_was_typed_before_it_and_obeys_the_commands_among_it() {
+    let (mut caller, mut circuit, _bridge) = bridged_over_tcp(SendFlags::OOB).await;
+    assert_eq!(next_two(&mut circuit).await, [data(b"\x03"), data(b"w\r")]);
+    let mut answer = [0; 3];
+    caller.read_exact(&mut answer).await.unwrap();
+    assert_eq!(answer, [IAC, WONT, TERMINAL_TYPE]);
+}
+
+#[tokio::test]
+async fn a_data_mark_that_is_not_sent_as_urgent_data_discards_nothing() {
+    let (mut caller, mut circuit, _bridge) = bridged_over_tcp(SendFlags::empty()).await;
+    assert_eq!(next_two(&mut circuit).await, [data(b"ls\r\x03x"), data(b"w\r")]);
+    let mut answer = [0; 3];
+    caller.read_exact(&mut answer).await.unwrap();
+    assert_eq!(answer, [IAC, WONT, TERMINAL_TYPE]);
 }
 
 #[tokio::test]
@@ -180,7 +223,7 @@ async fn typed_ahead_of_a_program_that_reads_nothing() -> TypedAhead {
     let (ours, circuit) = pair(1);
     caller.write_all(&[b'a', IAC, DONT, ECHO, b'b', IAC, DO, ECHO]).await.unwrap();
     let hung_up = async move { watch.hung_up().await };
-    let bridge = tokio::spawn(bridge(TelnetStream::new(station), ours, hung_up));
+    let bridge = tokio::spawn(bridge(TelnetStream::new(station, None), ours, hung_up));
     tokio::time::sleep(Duration::from_secs(600)).await;
     assert!(!bridge.is_finished());
     TypedAhead { caller, circuit, bridge }
@@ -248,7 +291,7 @@ async fn output_queued_when_the_circuit_closes_reaches_a_caller_who_goes_on_typi
         theirs.send(Bytes::from_static(b"line ")).await.unwrap();
     }
     drop(theirs);
-    let bridged = bridge(TelnetStream::new(station), ours, pending());
+    let bridged = bridge(TelnetStream::new(station, None), ours, pending());
     let caller = async {
         caller.write_all(b"BYE\r").await.unwrap();
         let mut heard = String::new();
@@ -337,7 +380,7 @@ impl AsyncWrite for Unwritable {
 async fn ends_as_a_broken_link_after_a_minute(caller: Unwritable, ours: Circuit, theirs: Circuit) {
     let mut theirs = theirs;
     let began = Instant::now();
-    bridge(TelnetStream::new(caller), ours, pending()).await;
+    bridge(TelnetStream::new(caller, None), ours, pending()).await;
     assert_eq!(began.elapsed().as_secs(), 60);
     let broken = Close { reason: Reason::LinkFailure, detail: "broken pipe".to_owned() };
     assert_eq!(theirs.recv().await, Received::Closed(broken));
@@ -366,7 +409,7 @@ async fn binary_the_caller_cannot_be_asked_for_ends_its_circuit() {
 async fn a_negotiation_the_caller_cannot_be_answered_ends_its_circuit() {
     let (ours, mut theirs) = pair(8);
     let caller = Unwritable { typed: vec![b'a', IAC, WILL, SGA, b'b'] };
-    bridge(TelnetStream::new(caller), ours, pending()).await;
+    bridge(TelnetStream::new(caller, None), ours, pending()).await;
     assert_eq!(theirs.recv().await, data(b"a"));
     assert_eq!(theirs.recv().await, data(b"b"));
     let broken = Close { reason: Reason::LinkFailure, detail: "broken pipe".to_owned() };
@@ -385,7 +428,7 @@ impl Login {
         let (mut caller, station) = tokio::io::duplex(1024);
         let auth = auth.clone();
         let arriving = tokio::spawn(async move {
-            let mut telnet = TelnetStream::new(station);
+            let mut telnet = TelnetStream::new(station, None);
             arrives(&mut telnet, &auth, srp).await
         });
         let greeting = heard(&mut caller, 12).await;

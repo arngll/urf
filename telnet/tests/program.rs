@@ -173,15 +173,14 @@ async fn a_program_on_a_pseudo_terminal_reads_one_line_for_each_the_caller_ends(
 }
 
 #[tokio::test]
-async fn a_data_mark_sent_as_urgent_data_after_an_interrupt_takes_no_typing_with_it() {
+async fn a_synch_after_an_interrupt_discards_the_typing_before_it_and_none_of_that_after() {
     let station = running().await;
     let mut telnet = telnet(&station, "OCTETS", false).await;
     telnet.is_told("w1aw\r\n").await;
     telnet.says("up\n").await;
-    telnet.client.write_all(&[b'a', IAC, INTERRUPT_PROCESS, IAC]).await.unwrap();
-    let marked = rustix::net::send(&telnet.client, &[DATA_MARK], SendFlags::OOB);
-    assert_eq!(marked, Ok(1));
-    assert_eq!(telnet.says("03\n").await, "61\n03\n");
+    let synch = [b'a', IAC, INTERRUPT_PROCESS, IAC, DATA_MARK];
+    assert_eq!(rustix::net::send(&telnet.client, &synch, SendFlags::OOB), Ok(synch.len()));
+    assert_eq!(telnet.says("03\n").await, "03\n");
     telnet.is_told("b\r\n").await;
     assert_eq!(telnet.rest().await, "62\n0d\n");
 }

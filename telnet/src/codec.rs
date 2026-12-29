@@ -462,7 +462,7 @@ mod tests {
     #[tokio::test]
     async fn read_line_basic() {
         let (client, server) = tokio::io::duplex(1024);
-        let mut ts = TelnetStream::new(server);
+        let mut ts = TelnetStream::new(server, None);
 
         // Write some characters + CR from the "client" side.
         let (mut client_read, mut client_write) = tokio::io::split(client);
@@ -493,7 +493,7 @@ mod tests {
     async fn a_line_feed_that_follows_no_carriage_return_ends_a_login_line() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (mut client, server) = tokio::io::duplex(1024);
-        let mut ts = TelnetStream::new(server);
+        let mut ts = TelnetStream::new(server, None);
         client.write_all(b"kz2x\nsecret\n").await.unwrap();
         client.shutdown().await.unwrap();
 
@@ -508,7 +508,7 @@ mod tests {
     #[tokio::test]
     async fn read_password_no_echo() {
         let (client, server) = tokio::io::duplex(1024);
-        let mut ts = TelnetStream::new(server);
+        let mut ts = TelnetStream::new(server, None);
 
         let (mut client_read, mut client_write) = tokio::io::split(client);
         tokio::spawn(async move {
@@ -536,7 +536,7 @@ mod tests {
     #[tokio::test]
     async fn backspace_handling() {
         let (client, server) = tokio::io::duplex(1024);
-        let mut ts = TelnetStream::new(server);
+        let mut ts = TelnetStream::new(server, None);
 
         let (_client_read, mut client_write) = tokio::io::split(client);
         tokio::spawn(async move {
@@ -552,7 +552,7 @@ mod tests {
     #[tokio::test]
     async fn a_typed_multibyte_character_is_echoed_whole() {
         let (client, server) = tokio::io::duplex(1024);
-        let mut ts = TelnetStream::new(server);
+        let mut ts = TelnetStream::new(server, None);
         let (mut client_read, mut client_write) = tokio::io::split(client);
         tokio::spawn(async move {
             use tokio::io::AsyncWriteExt;
@@ -576,7 +576,7 @@ mod tests {
     #[tokio::test]
     async fn dont_echo_turns_the_echo_off_in_any_phase() {
         let (client, server) = tokio::io::duplex(1024);
-        let mut ts = TelnetStream::new(server);
+        let mut ts = TelnetStream::new(server, None);
         let (_client_read, mut client_write) = tokio::io::split(client);
         tokio::spawn(async move {
             use tokio::io::AsyncWriteExt;
@@ -592,7 +592,7 @@ mod tests {
     async fn events_from(chunks: &[&[u8]], count: usize) -> Vec<TelnetEvent> {
         use tokio::io::AsyncWriteExt;
         let (client, server) = tokio::io::duplex(1024);
-        let mut ts = TelnetStream::new(server);
+        let mut ts = TelnetStream::new(server, None);
         let (_client_read, mut client_write) = tokio::io::split(client);
         let chunks: Vec<Vec<u8>> = chunks.iter().map(|c| c.to_vec()).collect();
         tokio::spawn(async move {
@@ -774,6 +774,111 @@ mod tests {
         assert_eq!(typed(&[&[b'a', IAC, 0xF4, IAC], &[0xF2, b'b']]), b"a\x03b");
     }
 
+    struct Read<'a> {
+        octets: &'a [u8],
+        urgent_after: bool,
+    }
+
+    const fn ahead_of_a_mark(octets: &[u8]) -> Read<'_> {
+        Read { octets, urgent_after: true }
+    }
+
+    const fn from_the_mark(octets: &[u8]) -> Read<'_> {
+        Read { octets, urgent_after: false }
+    }
+
+    fn events_of(reads: &[Read<'_>]) -> Vec<TelnetEvent> {
+        let mut decode = Decode::default();
+        let mut buf = BytesMut::new();
+        let mut events = Vec::new();
+        for read in reads {
+            decode.urgent.store(read.urgent_after, Ordering::Relaxed);
+            buf.extend_from_slice(read.octets);
+            while let Some(event) = decode.decode(&mut buf).unwrap() {
+                events.push(event);
+            }
+        }
+        events
+    }
+
+    fn characters(octets: &[u8]) -> Vec<TelnetEvent> {
+        octets.iter().copied().map(TelnetEvent::Character).collect()
+    }
+
+    const AYT: u8 = 0xF6;
+
+    #[test]
+    fn data_ahead_of_a_synchs_mark_is_discarded() {
+        let reads = [
+            ahead_of_a_mark(&[b'l', b's', b'\r', IAC, IAC, b'x', IAC]),
+            from_the_mark(&[DATA_MARK, b'w', b'\r']),
+        ];
+        assert_eq!(events_of(&reads), characters(b"w\r"));
+    }
+
+    #[test]
+    fn a_command_ahead_of_a_synchs_mark_acts_unless_it_edits_the_data_discarded() {
+        for (command, octet) in [
+            (INTERRUPT_PROCESS, 0x03),
+            (END_OF_FILE, 0x04),
+            (SUSPEND, 0x1A),
+            (ABORT, 0x1C),
+            (BREAK, 0x1C),
+        ] {
+            let ahead = [b'a', IAC, command, b'b', IAC];
+            let reads = [ahead_of_a_mark(&ahead), from_the_mark(&[DATA_MARK, b'c'])];
+            assert_eq!(events_of(&reads), characters(&[octet, b'c']), "{command:#x}");
+        }
+        for command in [ERASE_CHARACTER, ERASE_LINE, NOP, AYT] {
+            let ahead = [b'a', IAC, command, b'b', IAC];
+            let reads = [ahead_of_a_mark(&ahead), from_the_mark(&[DATA_MARK, b'c'])];
+            assert_eq!(events_of(&reads), characters(b"c"), "{command:#x}");
+        }
+    }
+
+    #[test]
+    fn an_option_ahead_of_a_synchs_mark_is_negotiated() {
+        let reads = [
+            ahead_of_a_mark(&[b'a', IAC, DO, 24, b'b', IAC, WILL]),
+            ahead_of_a_mark(&[1, b'c', IAC, SB, 31, 0, 80, 0, 24, IAC, SE, b'd', IAC]),
+            from_the_mark(&[DATA_MARK, b'e']),
+        ];
+        let read = [
+            TelnetEvent::Do(TelnetOption::from(24)),
+            TelnetEvent::Will(TelnetOption::Echo),
+            TelnetEvent::Character(b'e'),
+        ];
+        assert_eq!(events_of(&reads), read);
+    }
+
+    #[test]
+    fn a_synch_behind_another_has_the_data_between_their_marks_discarded() {
+        let reads = [
+            ahead_of_a_mark(&[b'a', IAC]),
+            ahead_of_a_mark(&[DATA_MARK, b'b', IAC]),
+            from_the_mark(&[DATA_MARK, b'c']),
+        ];
+        assert_eq!(events_of(&reads), characters(b"c"));
+    }
+
+    #[test]
+    fn data_is_discarded_as_far_as_the_mark_when_the_urgent_data_ends_before_it() {
+        let reads =
+            [ahead_of_a_mark(b"a"), from_the_mark(b"b"), from_the_mark(&[IAC, DATA_MARK, b'c'])];
+        assert_eq!(events_of(&reads), characters(b"c"));
+    }
+
+    #[test]
+    fn a_line_end_with_a_synchs_mark_in_it_is_discarded_whole() {
+        let reads = [ahead_of_a_mark(&[b'\r', IAC]), from_the_mark(&[DATA_MARK, b'\n', b'a'])];
+        assert_eq!(events_of(&reads), characters(b"a"));
+    }
+
+    #[test]
+    fn a_data_mark_that_is_not_urgent_discards_nothing() {
+        assert_eq!(typed(&[&[b'a', IAC, DATA_MARK, b'b']]), b"ab");
+    }
+
     #[tokio::test]
     async fn a_doubled_iac_is_read_as_one_0xff() {
         assert_eq!(
@@ -843,7 +948,7 @@ mod tests {
     async fn asked_for_its_window() -> (tokio::io::DuplexStream, TelnetStream<DuplexStream>) {
         use tokio::io::AsyncReadExt;
         let (mut client, server) = tokio::io::duplex(1024);
-        let mut ts = TelnetStream::new(server);
+        let mut ts = TelnetStream::new(server, None);
         ts.ask_for_window().await.unwrap();
         let mut asked = [0; 3];
         client.read_exact(&mut asked).await.unwrap();
@@ -885,7 +990,7 @@ mod tests {
     #[tokio::test]
     async fn an_offer_of_the_window_is_refused_unless_it_was_asked_for() {
         let (_client, server) = tokio::io::duplex(1024);
-        let mut ts = TelnetStream::new(server);
+        let mut ts = TelnetStream::new(server, None);
         let offered = TelnetEvent::Will(TelnetOption::NAWS);
         assert_eq!(ts.reply(&offered), Some(TelnetEvent::Dont(TelnetOption::NAWS)));
         ts.ask_for_window().await.unwrap();
@@ -895,7 +1000,7 @@ mod tests {
     #[tokio::test]
     async fn negotiate_sends_will_echo_sga() {
         let (client, server) = tokio::io::duplex(1024);
-        let mut ts = TelnetStream::new(server);
+        let mut ts = TelnetStream::new(server, None);
 
         ts.negotiate().await.unwrap();
         drop(ts);
