@@ -3,10 +3,29 @@
 use std::process::{Command, Output};
 
 fn check(config: &str) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_timberwolf"))
-        .args(["--check", "--config", config])
-        .output()
-        .unwrap()
+    Command::new(env!("CARGO_BIN_EXE_timberwolf")).args(["--check", config]).output().unwrap()
+}
+
+fn refusal(args: &[&str]) -> (Option<i32>, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_timberwolf")).args(args).output().unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    (output.status.code(), stderr.lines().next().unwrap_or_default().to_owned())
+}
+
+#[test]
+fn the_configuration_file_is_not_given_with_a_flag() {
+    assert_eq!(
+        refusal(&["--config", "timberwolf.kdl"]),
+        (Some(2), "error: unexpected argument '--config' found".to_owned())
+    );
+}
+
+#[test]
+fn the_configuration_file_has_no_default() {
+    assert_eq!(
+        refusal(&["--check"]),
+        (Some(2), "error: the following required arguments were not provided:".to_owned())
+    );
 }
 
 #[test]

@@ -169,7 +169,7 @@ const KZ2X: &str = "station: KZ2X\n\
                     tnc: unix:/run/packetd/sessions.sock, configured at \
                     unix:/run/packetd-control/control.sock, \
              calls handed over at unix:/run/packetd/descriptors.sock\n\
-                    starts modem: timberwolf --config /etc/urf/timberwolf.kdl\n\
+                    starts modem: timberwolf /etc/urf/timberwolf.kdl\n\
                     starts axinetd: axinetd /etc/urf/axinetd.kdl\n\
                     starts packetd: packetd /etc/urf/packetd.kdl\n\
                     starts aprsd: aprsd /etc/urf/aprsd.kdl\n\
