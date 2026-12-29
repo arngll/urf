@@ -262,7 +262,7 @@ mod tests {
     use urf::telemetry::testing::{keep_warnings, warnings_about};
 
     const GATEWAYS: &str = r#"
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 services {
     gateway "RMS" {
         call ax25 "GB7XYZ-10" port="hf0" via="RELAY,WIDE1-1"

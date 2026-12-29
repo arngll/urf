@@ -77,7 +77,9 @@ mod tests {
         if example.lines().any(|l| l.starts_with("station {")) {
             example.to_owned()
         } else {
-            format!("{example}\nstation {{ id \"N7LEM\"; sockets \"/run/urf\" }}\n")
+            format!(
+                "{example}\nstation {{ id \"N7LEM\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }}\n"
+            )
         }
     }
 
@@ -94,6 +96,13 @@ mod tests {
 
     fn accepted() -> Vec<String> {
         schema::inventory()
+    }
+
+    #[test]
+    fn the_reference_says_that_a_station_must_name_its_storage() {
+        let row = REFERENCE.lines().find(|line| line.starts_with("| `station.storage` |")).unwrap();
+        let columns: Vec<&str> = row.split('|').map(str::trim).collect();
+        assert_eq!(columns[1..4], ["`station.storage`", "path", "required"]);
     }
 
     #[test]

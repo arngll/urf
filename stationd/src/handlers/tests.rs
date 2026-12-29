@@ -16,7 +16,7 @@ const WITHIN: Duration = Duration::from_secs(20);
 
 fn config(services: &str) -> Config {
     let text = format!(
-        "station {{ id \"N7LEM\"; sockets \"/run/urf\" }}\ntls {{ auto_cert #true }}\n{services}"
+        "station {{ id \"N7LEM\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }}\ntls {{ auto_cert #true }}\n{services}"
     );
     urf_config::parse_kdl_station_config(&text).unwrap().into_config()
 }

@@ -16,7 +16,7 @@ use urf::{arngll, port, rose};
 
 fn config(kdl: &str) -> Config {
     crate::parse_kdl_station_config(&format!(
-        "station {{ id \"N7LEM\"; sockets \"/run/urf\" }}\n{kdl}"
+        "station {{ id \"N7LEM\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }}\n{kdl}"
     ))
     .unwrap()
     .into_config()

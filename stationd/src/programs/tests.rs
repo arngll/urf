@@ -51,7 +51,7 @@ services {
 
 #[test]
 fn daemons_are_beside_stationd_and_helpers_are_in_the_directory_libexec_names() {
-    let station = r#"station { id "KZ2X"; sockets "/run/urf"; libexec "/usr/local/libexec/urf"; }"#;
+    let station = r#"station { id "KZ2X"; storage "/var/lib/urf"; sockets "/run/urf"; libexec "/usr/local/libexec/urf"; }"#;
     assert_eq!(
         lines(&format!("{station}{EVERYTHING_BUT_THE_STATION}")),
         [
@@ -79,7 +79,7 @@ fn daemons_are_beside_stationd_and_helpers_are_in_the_directory_libexec_names() 
 
 #[test]
 fn without_libexec_daemons_and_helpers_are_all_beside_stationd() {
-    let station = r#"station { id "KZ2X"; sockets "/run/urf"; }"#;
+    let station = r#"station { id "KZ2X"; storage "/var/lib/urf"; sockets "/run/urf"; }"#;
     assert_eq!(
         lines(&format!("{station}{EVERYTHING_BUT_THE_STATION}")),
         [
@@ -107,7 +107,7 @@ fn without_libexec_daemons_and_helpers_are_all_beside_stationd() {
 
 #[test]
 fn a_helper_that_nothing_would_start_is_not_listed() {
-    let station = r#"station { id "KZ2X"; sockets "/run/urf"; }"#;
+    let station = r#"station { id "KZ2X"; storage "/var/lib/urf"; sockets "/run/urf"; }"#;
     assert_eq!(
         lines(station),
         ["userd: /usr/local/sbin/userd", "messagesd: /usr/local/sbin/messagesd"]
@@ -133,7 +133,7 @@ services {
 }
 
 const WITH_TELNET: &str = r#"
-station { id "KZ2X"; sockets "/run/urf"; libexec "/usr/local/libexec/urf"; }
+station { id "KZ2X"; storage "/var/lib/urf"; sockets "/run/urf"; libexec "/usr/local/libexec/urf"; }
 services { telnet { address tcp "127.0.0.1" 23; }; }
 "#;
 
@@ -189,7 +189,7 @@ fn searched(commands: &[&str], path: &str) -> Option<String> {
             format!("    spawn \"S{n}\" {{ command \"{command}\"; attach \"socket\"; }}\n")
         })
         .collect();
-    let station = "station { id \"KZ2X\"; sockets \"/run/urf\"; }";
+    let station = "station { id \"KZ2X\"; storage \"/var/lib/urf\"; sockets \"/run/urf\"; }";
     let programs = programs_of(&format!("{station}\nservices {{\n{}}}\n", spawns.concat()));
     path_searched(&programs, OsStr::new(path))
 }

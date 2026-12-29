@@ -61,7 +61,9 @@ impl Attachment {
     }
 
     async fn over(control: &SocketPath, at: &SocketPath, configuration: &str) -> Self {
-        let text = format!("station {{ id \"KZ2X\"; sockets \"/run/urf\" }}\n{configuration}");
+        let text = format!(
+            "station {{ id \"KZ2X\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }}\n{configuration}"
+        );
         let config = urf_config::parse_kdl_station_config(&text).unwrap().into_config();
         let destinations = Destinations::from_config(&config).unwrap();
         let listeners = urf_config::packetd::listeners(&config, &destinations);

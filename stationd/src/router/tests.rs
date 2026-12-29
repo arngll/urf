@@ -82,7 +82,7 @@ fn station(kdl: &str, config_path: &Path) -> Station {
 }
 
 const EVERY_SERVICE: &str = r#"
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 netrom { id "N7LEM-3"; }
 services {
     node { address netrom "LEMNOD" }
@@ -287,7 +287,7 @@ impl OnTheAir {
     }
 }
 
-const NODE: &str = "station { id \"KZ2X-7\"; sockets \"/run/urf\" }\nnetrom { id \"KZ2X-3\"; }\nservices { node { address netrom \"KZNODE\" }; }\n";
+const NODE: &str = "station { id \"KZ2X-7\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }\nnetrom { id \"KZ2X-3\"; }\nservices { node { address netrom \"KZNODE\" }; }\n";
 
 #[tokio::test]
 async fn a_call_for_ubbnode_is_handed_to_it_unanswered_and_listed_until_it_exits() {
@@ -340,7 +340,7 @@ async fn a_call_that_packetd_does_not_hand_over_is_rejected_and_starts_nothing()
 
 fn running(command: &str, attach: &str) -> String {
     format!(
-        "station {{ id \"KZ2X\"; sockets \"/run/urf\"; }}\nservices {{\n    spawn \"HI\" {{\n        \
+        "station {{ id \"KZ2X\"; storage \"/var/lib/urf\"; sockets \"/run/urf\"; }}\nservices {{\n    spawn \"HI\" {{\n        \
          command {command}\n        address ax25 \"KZ2X-7\"\n        \
          address tcp \"127.0.0.1\" 8010\n        attach \"{attach}\"\n    }}\n}}\n"
     )
@@ -524,7 +524,7 @@ async fn a_rose_caller_that_gives_no_ax25_address_gets_no_session() {
 }
 
 const LINKED: &str = r#"
-station { id "KZ2X"; sockets "/run/urf" }
+station { id "KZ2X"; storage "/var/lib/urf"; sockets "/run/urf" }
 services {
     chat {
         address ax25 "KZ2X-7"
@@ -533,7 +533,7 @@ services {
 }
 "#;
 const UNLINKED: &str = r#"
-station { id "KZ2X"; sockets "/run/urf" }
+station { id "KZ2X"; storage "/var/lib/urf"; sockets "/run/urf" }
 services {
     chat {
         address ax25 "KZ2X-7"
@@ -542,7 +542,7 @@ services {
 }
 "#;
 const CONVERS_LINKED: &str = r#"
-station { id "KZ2X"; sockets "/run/urf" }
+station { id "KZ2X"; storage "/var/lib/urf"; sockets "/run/urf" }
 services {
     convers {
         address ax25 "KZ2X-7"

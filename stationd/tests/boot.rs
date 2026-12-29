@@ -14,7 +14,11 @@ use stationd::sockets::Locked;
 use testkit::{ChildGuard, write_file};
 
 fn n7lem(sockets: &Path) -> String {
-    format!("station {{\n    id \"N7LEM\"\n    sockets \"{}\"\n}}\n", sockets.display())
+    format!(
+        "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n    sockets \"{}\"\n}}\n",
+        sockets.with_file_name("data").display(),
+        sockets.display()
+    )
 }
 
 fn write_config(dir: &Path, contents: &str) -> std::path::PathBuf {
@@ -116,6 +120,7 @@ fn check_says_what_the_daemon_would_run_and_exits() {
         r#"
 station {
     id "N7LEM"
+    storage "/var/lib/urf"
     sockets "/run/urf"
 }
 "#,
@@ -135,7 +140,7 @@ fn check_reports_the_work_factor_passwords_are_hashed_at() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
-        "station {\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n    password_hash {\n        memory_kib 65536\n        passes 3\n        lanes 4\n    }\n}\n",
+        "station {\n    id \"N7LEM\"\n    storage \"/var/lib/urf\"\n    sockets \"/run/urf\"\n    password_hash {\n        memory_kib 65536\n        passes 3\n        lanes 4\n    }\n}\n",
     );
 
     let installed = Installed::in_one_directory();
@@ -396,7 +401,7 @@ fn check_says_which_path_it_searched_for_a_spawn_services_program_that_is_only_a
 
 fn station(services: &str, tnc: &str) -> String {
     format!(
-        "station {{\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n}}\n{services}tnc {{\n    \
+        "station {{\n    id \"N7LEM\"\n    storage \"/var/lib/urf\"\n    sockets \"/run/urf\"\n}}\n{services}tnc {{\n    \
          control unix \"/run/packetd-control/control.sock\"\n    \
          address unix \"/run/packetd/sessions.sock\"\n{tnc}}}\n"
     )

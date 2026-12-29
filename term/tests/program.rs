@@ -39,7 +39,11 @@ impl Term {
         let (station, passed) = UnixStream::pair().unwrap();
         let config = tempfile::tempdir().unwrap();
         let station_kdl = config.path().join("station.kdl");
-        std::fs::write(&station_kdl, "station { id \"N7LEM\"; sockets \"/run/urf\" }\n").unwrap();
+        std::fs::write(
+            &station_kdl,
+            "station { id \"N7LEM\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }\n",
+        )
+        .unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_term"));
         command
             .args(attach)

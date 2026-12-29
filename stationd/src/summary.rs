@@ -468,7 +468,7 @@ mod tests {
     fn the_reserve_line_lists_the_addresses_held_for_other_programs() {
         let got = lines(
             r#"
-station { id "KZ2X"; sockets "/run/urf" }
+station { id "KZ2X"; storage "/var/lib/urf"; sockets "/run/urf" }
 netrom {
     id "KZ2X-3"
 }
@@ -499,7 +499,7 @@ reserve {
     fn the_summary_lists_the_rose_node_and_the_static_routes_of_both_protocols() {
         let got = lines(
             r#"
-station { id "KZ2X"; sockets "/run/urf" }
+station { id "KZ2X"; storage "/var/lib/urf"; sockets "/run/urf" }
 netrom {
     id "KZ2X-3"
     route "KZ2Y-7" port="vhf" quality=200 inp3=#true
@@ -543,7 +543,7 @@ lsockemud {
     fn the_summary_lists_each_ports_neighbors_with_their_options_in_one_order() {
         let got = lines(
             r#"
-station { id "KZ2X"; sockets "/run/urf" }
+station { id "KZ2X"; storage "/var/lib/urf"; sockets "/run/urf" }
 rose {
     ax25 "KZ2X-9"
     address "3100617001"
@@ -592,7 +592,7 @@ port "hf" {
     fn a_rose_route_shows_the_digits_its_mask_counts() {
         let got = lines(
             r#"
-station { id "KZ2X"; sockets "/run/urf" }
+station { id "KZ2X"; storage "/var/lib/urf"; sockets "/run/urf" }
 rose {
     ax25 "KZ2X-9"
     address "3100617001"
@@ -619,7 +619,7 @@ rose {
     fn the_summary_lists_the_rose_prefixes_the_arngll_address_and_each_ports_own_addresses() {
         let got = lines(
             r#"
-station { id "KZ2X"; sockets "/run/urf" }
+station { id "KZ2X"; storage "/var/lib/urf"; sockets "/run/urf" }
 rose {
     ax25 "KZ2X-9"
     address "3100617001"
@@ -685,6 +685,7 @@ port "tenm" {
             r#"
 station {
     id "N7LEM"
+    storage "/var/lib/urf"
     sockets "/run/urf"
 }
 netrom {
@@ -788,7 +789,7 @@ ttylink {
     fn the_summary_lists_each_gateway_with_the_call_it_places_and_its_addresses() {
         let got = lines(
             r#"
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 services {
     gateway "DX" {
         call ax25 "W7DXC-3" port="vhf"
@@ -822,7 +823,7 @@ services {
     fn an_address_limited_to_some_ports_is_listed_with_them() {
         let got = lines(
             r#"
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 services {
     node {
         address ax25 "N7LEM-9" ports="uhf0,udp0"
@@ -870,7 +871,7 @@ ttylink {
     fn a_services_tcp_address_with_tls_is_listed_as_a_listeners_is() {
         let got = lines(
             r#"
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 tls { auto_cert #true }
 services {
     node { address tcp "127.0.0.1" 8009 { tls {} } }
@@ -899,7 +900,7 @@ services {
     fn the_summary_lists_each_beacon_with_its_digipeaters() {
         let got = lines(
             r#"
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 services {
     beacons {
         beacon to="ID" every="30m" "N7LEM/N"
@@ -925,7 +926,7 @@ services {
     fn the_summary_says_how_each_spawn_services_program_is_attached() {
         let got = lines(
             r#"
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 services {
     spawn "A" { command "/bin/a"; attach "tty"; address ax25 "N7LEM-1" }
     spawn "B" { command "/bin/b"; attach "socket"; address ax25 "N7LEM-2" }
@@ -949,7 +950,7 @@ services {
 
     fn lines_with_mail_beacon(beacon: &str) -> Vec<String> {
         lines(&format!(
-            "station {{ id \"N7LEM\"; sockets \"/run/urf\" }}\n\
+            "station {{ id \"N7LEM\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }}\n\
              services {{ bbs {{ beacon {{ {beacon} }}; }}; }}\n"
         ))
     }
@@ -991,7 +992,7 @@ services {
     fn a_partner_forwarded_mbl_style_is_listed_as_mbl() {
         let got = lines(
             r#"
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 services {
     bbs {
         forward_remote {
@@ -1012,7 +1013,7 @@ services {
     fn a_node_block_that_names_no_address_leaves_the_node_at_the_stations() {
         assert_eq!(
             lines(
-                "station { id \"N7LEM\"; sockets \"/run/urf\" }\n\
+                "station { id \"N7LEM\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }\n\
                  services { node {}; }\n"
             ),
             ["station: N7LEM", "tnc: not attached", "node: answers at N7LEM"]
@@ -1023,7 +1024,7 @@ services {
     fn a_node_block_that_names_the_stations_address_lists_it_once() {
         assert_eq!(
             lines(
-                "station { id \"N7LEM\"; sockets \"/run/urf\" }\n\
+                "station { id \"N7LEM\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }\n\
                  services { node { address ax25 \"N7LEM-9\"; address ax25 \"N7LEM\" }; }\n"
             ),
             ["station: N7LEM", "tnc: not attached", "node: answers at N7LEM, N7LEM-9"]
@@ -1034,7 +1035,7 @@ services {
     fn a_node_does_not_answer_at_the_stations_address_when_a_service_does() {
         assert_eq!(
             lines(
-                "station { id \"N7LEM\"; sockets \"/run/urf\" }\n\
+                "station { id \"N7LEM\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }\n\
                  services { node {}; bbs { address ax25 \"N7LEM\" }; }\n"
             ),
             [
@@ -1050,7 +1051,7 @@ services {
     fn a_service_with_no_address_says_where_it_is_reached_if_anywhere() {
         let got = lines(
             r#"
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 services {
     bbs { abtp {}; }
     chat {}
@@ -1081,7 +1082,7 @@ services {
     fn the_summary_names_each_program_that_would_be_started_in_order() {
         let got = lines(
             r#"
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 tnc { address unix "/run/packetd/sessions.sock" }
 programs {
     aprsd "aprsd" "/etc/urf/aprsd.kdl"
@@ -1110,7 +1111,7 @@ programs {
     fn the_summary_lists_what_lsockemud_would_serve_and_the_neighbors_with_their_options() {
         let got = lines(
             r#"
-station { id "KZ2X"; sockets "/run/urf" }
+station { id "KZ2X"; storage "/var/lib/urf"; sockets "/run/urf" }
 netrom { id "KZ2X-3" }
 tnc { address unix "/run/packetd/sessions.sock" }
 programs {
@@ -1146,7 +1147,7 @@ lsockemud {
     fn the_summary_says_when_lsockemud_refuses_routing_updates() {
         let got = |line: &str| {
             lines(&format!(
-                "station {{ id \"KZ2X\"; sockets \"/run/urf\" }}\n\
+                "station {{ id \"KZ2X\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }}\n\
                  tnc {{ address unix \"/run/packetd/sessions.sock\" }}\n\
                  lsockemud {{\n    user 1000 \"KZ2X\"\n    {line}\n}}\n"
             ))
@@ -1175,7 +1176,7 @@ lsockemud {
     fn the_summary_says_how_long_a_shutdown_waits_when_it_is_not_a_minute() {
         let got = |line: &str| {
             lines(&format!(
-                "station {{\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n    {line}\n}}\n"
+                "station {{\n    id \"N7LEM\"\n    storage \"/var/lib/urf\"\n    sockets \"/run/urf\"\n    {line}\n}}\n"
             ))
         };
         assert_eq!(got("shutdown_grace \"60s\""), ["station: N7LEM", "tnc: not attached"]);
@@ -1193,7 +1194,7 @@ lsockemud {
     fn the_summary_gives_the_idle_limit_when_it_is_not_five_minutes() {
         let got = |line: &str| {
             lines(&format!(
-                "station {{\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n    {line}\n}}\n"
+                "station {{\n    id \"N7LEM\"\n    storage \"/var/lib/urf\"\n    sockets \"/run/urf\"\n    {line}\n}}\n"
             ))
         };
         assert_eq!(got("idle_limit \"5m\""), ["station: N7LEM", "tnc: not attached"]);
@@ -1211,13 +1212,13 @@ lsockemud {
     fn a_daemon_config_summarises_its_own_sections() {
         let got = lines(
             r#"
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 "#,
         );
         assert_eq!(got, ["station: N7LEM", "tnc: not attached"]);
         let got = lines(
             r#"
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 tnc {
     control unix "/run/packetd-control/control.sock"
     address unix "/run/packetd/sessions.sock"
@@ -1234,7 +1235,7 @@ tnc {
         );
         let got = lines(
             r#"
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 tnc {
     control unix "/run/packetd-control/control.sock"
     address unix "/run/packetd/sessions.sock"

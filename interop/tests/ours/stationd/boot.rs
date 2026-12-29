@@ -404,7 +404,7 @@ fn stationd_refuses_a_tnc_without_packetds_control_socket() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
-        "station {\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n}\ntnc {\n    address unix \"/run/packetd/sessions.sock\"\n}\n",
+        "station {\n    id \"N7LEM\"\n    storage \"/var/lib/urf\"\n    sockets \"/run/urf\"\n}\ntnc {\n    address unix \"/run/packetd/sessions.sock\"\n}\n",
     );
     for args in [&["--check"][..], &[]] {
         let output = spawn_stationd_with(args, &config).wait_exit(Duration::from_secs(10));
@@ -421,7 +421,7 @@ fn stationd_refuses_a_packetd_address_that_is_not_an_endpoint() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
-        "station {\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n}\ntnc {\n    control unix \"/run/packetd-control/control.sock\"\n    descriptors unix \"/run/packetd/descriptors.sock\"\n    address url \"not an endpoint\"\n}\n",
+        "station {\n    id \"N7LEM\"\n    storage \"/var/lib/urf\"\n    sockets \"/run/urf\"\n}\ntnc {\n    control unix \"/run/packetd-control/control.sock\"\n    descriptors unix \"/run/packetd/descriptors.sock\"\n    address url \"not an endpoint\"\n}\n",
     );
     let output = spawn_stationd(&config).wait_exit(Duration::from_secs(10));
     assert!(!output.status.success(), "stationd must refuse an unusable packetd address");

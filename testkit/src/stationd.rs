@@ -44,7 +44,7 @@ pub struct Station {
 
 fn configure(path: &Path, settings: &str) {
     let text = format!(
-        "station {{\n    id \"{}\"\n    sockets \"{}\"\n}}\n{settings}",
+        "station {{\n    id \"{}\"\n    storage \":memory:\"\n    sockets \"{}\"\n}}\n{settings}",
         id("N7LEM"),
         path.with_file_name("sockets").display()
     );

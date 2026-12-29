@@ -729,7 +729,7 @@ mod tests {
 
     fn aliases_refused(rest: &str) -> String {
         let kdl = format!(
-            "station {{ id \"N7LEM\"; sockets \"/run/urf\" }}\n\
+            "station {{ id \"N7LEM\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }}\n\
              netrom {{ id \"N7LEM-9\" }}\n\
              tnc {{ address unix \"/run/packetd/sessions.sock\" }}\n{rest}"
         );

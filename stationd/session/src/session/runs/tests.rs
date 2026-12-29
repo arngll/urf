@@ -9,7 +9,7 @@ use urf_config::services::{Attach, Destination, Name};
 use urf_term::{Charset, Config, EchoPolicy, LineEnding};
 
 const EVERY_SERVICE: &str = r#"
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 services {
     bbs {
         address ax25 "N7LEM-1"

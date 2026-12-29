@@ -18,7 +18,7 @@ use urf_config::services::Name;
 
 const WITHIN: Duration = Duration::from_secs(20);
 const SERVICES: &str = r#"
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 services {
     chat {
         address tcp "127.0.0.1" 8010

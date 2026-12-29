@@ -1276,10 +1276,15 @@ mod config_tests {
             config.heard().map(|heard| heard.keep)
         };
         assert_eq!(
-            keep("station { id \"N7LEM\"; sockets \"/run/urf\" }\nservices { heard { keep 3 } }\n"),
+            keep(
+                "station { id \"N7LEM\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }\nservices { heard { keep 3 } }\n"
+            ),
             Some(3)
         );
-        assert_eq!(keep("station { id \"N7LEM\"; sockets \"/run/urf\" }\n"), None);
+        assert_eq!(
+            keep("station { id \"N7LEM\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }\n"),
+            None
+        );
     }
 }
 
@@ -1289,7 +1294,7 @@ mod tests {
     use crate::{services, ttylink};
     use urf::station;
 
-    const TTYLINK: &str = "station {\n    id \"KZ2X\"\n    sockets \"/run/urf\"\n}\nttylink {\n    address ax25 \"KZ2X-4\"\n    operator {\n        address tcp \"127.0.0.1\" 9030\n        callsign \"kz2x\"\n        slots 2\n    }\n}\n";
+    const TTYLINK: &str = "station {\n    id \"KZ2X\"\n    storage \"/var/lib/urf\"\n    sockets \"/run/urf\"\n}\nttylink {\n    address ax25 \"KZ2X-4\"\n    operator {\n        address tcp \"127.0.0.1\" 9030\n        callsign \"kz2x\"\n        slots 2\n    }\n}\n";
 
     fn ttylink(text: &str) -> Result<Option<ttylink::TtyLink>, String> {
         parse_kdl_station_config(text)
@@ -1330,7 +1335,7 @@ mod tests {
             })
         );
         assert_eq!(
-            ttylink("station {\n    id \"KZ2X\"\n    sockets \"/run/urf\"\n}\n").unwrap(),
+            ttylink("station {\n    id \"KZ2X\"\n    storage \"/var/lib/urf\"\n    sockets \"/run/urf\"\n}\n").unwrap(),
             None
         );
     }

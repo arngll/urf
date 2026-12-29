@@ -479,7 +479,7 @@ proptest! {
         text in configuration_like(),
     ) {
         let tnc = "tnc { address unix \"/run/packetd/sessions.sock\" }";
-        let station = format!("station {{ id \"KZ2X\"; sockets \"/run/urf\" }}\n{tnc}\nlsockemud {{\n{text}\n}}\n");
+        let station = format!("station {{ id \"KZ2X\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }}\n{tnc}\nlsockemud {{\n{text}\n}}\n");
         let _ = parse_kdl_station_config(&station);
     }
 

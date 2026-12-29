@@ -10,7 +10,7 @@ fn parsed(text: &str) -> Result<Config, ConfigError> {
 fn the_stanza_a_station_gives_chatd_is_read_back_as_the_conferences_configured() {
     let station = urf_config::parse_kdl_station_config(
         r#"
-station { id "N7LEM"; sockets "/run/urf" }
+station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 netrom { id "N7LEM-3"; }
 services {
     node { address netrom "LEMNOD" }
