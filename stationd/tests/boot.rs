@@ -285,7 +285,7 @@ const KZ2X: &str = "station: KZ2X\n\
                     convers: answers at KZ2X-7, KZCONV (quality 180)\n\
                     spawn TIP: /usr/local/libexec/urf/axpad, answers at KZ2X-1, KZPAD (quality 235)\n\
                     beacon ID: to ID as KZ2X-1 on port vhf0 every 30m\n\
-                    beacon BEACON: to BEACON on port vhf0 every 1h\n\
+                    beacon BEACON: to BEACON via BROCK on port vhf0 every 1h\n\
                     aprs: at unix:/run/aprsd/aprs.sock\n\
                     ttylink: answers at KZ2X-4; KZ2X takes 2 calls over SSH on [::]:9030\n";
 

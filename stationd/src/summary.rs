@@ -753,6 +753,32 @@ services {
     }
 
     #[test]
+    fn the_summary_lists_each_beacon_with_its_digipeaters() {
+        let got = lines(
+            r#"
+station { id "N7LEM"; sockets "/run/urf" }
+services {
+    beacons {
+        beacon to="ID" every="30m" "N7LEM/N"
+        beacon to="BEACON" via="BROCK" every="30m" port="vhf0" "N7LEM Unix"
+        beacon name="NEWS" from="N7LEM-1" to="ALL" via="K7AAA,K7BBB-1" every="1h" port="vhf0,uhf0" "News"
+    }
+}
+"#,
+        );
+        assert_eq!(
+            got,
+            [
+                "station: N7LEM",
+                "tnc: not attached",
+                "beacon ID: to ID on every port every 30m",
+                "beacon BEACON: to BEACON via BROCK on port vhf0 every 30m",
+                "beacon NEWS: to ALL via K7AAA,K7BBB-1 as N7LEM-1 on port vhf0, uhf0 every 1h",
+            ]
+        );
+    }
+
+    #[test]
     fn a_partner_forwarded_mbl_style_is_listed_as_mbl() {
         let got = lines(
             r#"
