@@ -34,24 +34,8 @@ const LOG_EXTENSIONS: &[&str] = &["log", "txt", "adif", "adi"];
 /// Discover log files in the given directory.
 pub(crate) async fn discover_log_files(storage: &Path) -> Vec<LogFileInfo> {
     let mut files = Vec::new();
-
-    scan_dir_for_logs(storage, storage, &mut files).await;
-
-    // Also look in the common subdirectories.
-    for subdir in &["logs", "Logs", "log", "Log"] {
-        let sub_path = storage.join(subdir);
-        if tokio::fs::metadata(&sub_path).await.is_ok_and(|m| m.is_dir()) {
-            scan_dir_for_logs(&sub_path, storage, &mut files).await;
-        }
-    }
-
-    files.sort_by(|a, b| a.name.cmp(&b.name));
-    files
-}
-
-async fn scan_dir_for_logs(dir: &Path, base: &Path, files: &mut Vec<LogFileInfo>) {
-    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
-        return;
+    let Ok(mut entries) = tokio::fs::read_dir(storage).await else {
+        return files;
     };
 
     while let Ok(Some(entry)) = entries.next_entry().await {
@@ -66,16 +50,19 @@ async fn scan_dir_for_logs(dir: &Path, base: &Path, files: &mut Vec<LogFileInfo>
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
 
         if LOG_EXTENSIONS.contains(&ext.as_str()) {
-            let name = path.strip_prefix(base).unwrap_or(&path).to_string_lossy().to_string();
+            let name = entry.file_name().to_string_lossy().to_string();
             files.push(LogFileInfo { name, size: metadata.len() });
         }
     }
+
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    files
 }
 
 /// Information about a discovered log file.
 #[derive(Debug, Clone)]
 pub(crate) struct LogFileInfo {
-    /// Relative name (for display and URL).
+    /// File name (for display and URL).
     pub name: String,
     /// File size in bytes.
     pub size: u64,
@@ -83,7 +70,7 @@ pub(crate) struct LogFileInfo {
 
 fn href(name: &str) -> String {
     const KEPT: &percent_encoding::AsciiSet =
-        &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'/');
+        &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.');
     format!("/logs/{}", percent_encoding::utf8_percent_encode(name, KEPT))
 }
 
