@@ -101,9 +101,9 @@ fn held_down(table: &Table) -> bool {
 
 #[track_caller]
 fn assert_held_for(mut table: Table, length: u32) {
-    table.elapse(Ticks(length - 1));
+    table.tick(Ticks(length - 1));
     assert!(held_down(&table));
-    table.elapse(Ticks(1));
+    table.tick(Ticks(length));
     assert!(!held_down(&table));
 }
 
@@ -243,7 +243,7 @@ fn a_neighbors_ceiling_is_3000_until_it_says_otherwise() {
     announce(&mut table, a(), cost(2979));
     assert_eq!(owed_to_b(&table), Some(cost(3375)));
     announce(&mut table, a(), cost(2980));
-    table.elapse(Ticks(1800));
+    table.tick(Ticks(1800));
     assert_eq!(owed_to_b(&table), None);
 }
 
@@ -291,9 +291,9 @@ fn a_new_route_waits_for_the_hold_down_to_end() {
     announce(&mut table, a(), cost(100));
     announce(&mut table, a(), Announcement::Withdrawal);
     announce(&mut table, a(), cost(100));
-    table.elapse(Ticks(1799));
+    table.tick(Ticks(1799));
     assert_eq!(owed_to_b(&table), None);
-    table.elapse(Ticks(1));
+    table.tick(Ticks(1800));
     assert_eq!(owed_to_b(&table), Some(cost(136)));
 }
 
@@ -327,7 +327,7 @@ fn a_lower_cost_is_compared_with_what_the_neighbor_announces_if_it_announces() {
 
     announce(&mut table, b(), cost(1000));
     announce(&mut table, a(), cost(99));
-    table.elapse(Ticks(1800));
+    table.tick(Ticks(1800));
     assert_eq!(owed_to_b(&table), Some(cost(135)));
 }
 
@@ -357,9 +357,9 @@ fn a_lower_cost_waits_for_the_hold_down_to_end() {
     assert_eq!(owed_to_b(&table), Some(cost(169)));
     send_all_to_b(&mut table);
     announce(&mut table, a(), cost(50));
-    table.elapse(Ticks(859));
+    table.tick(Ticks(859));
     assert_eq!(owed_to_b(&table), None);
-    table.elapse(Ticks(1));
+    table.tick(Ticks(860));
     assert_eq!(owed_to_b(&table), Some(cost(79)));
 }
 
@@ -429,6 +429,16 @@ fn a_rise_to_601_holds_for_1800_ticks() {
     announce(&mut table, a(), cost(10));
     announce(&mut table, a(), cost(601));
     assert_held_for(table, 1800);
+}
+
+#[test]
+fn a_rise_to_the_highest_cost_a_link_can_have_holds_for_1800_ticks() {
+    let mut table = joined_table();
+    table.link_cost(a(), NonZeroU32::MAX);
+    table.tick(Ticks(1799));
+    assert!(table.destinations().any(|known| known.lowest == a() && known.held_down));
+    table.tick(Ticks(1800));
+    assert!(table.destinations().all(|known| !known.held_down));
 }
 
 #[test]
@@ -562,23 +572,23 @@ fn send_ceiling_to_b(table: &mut Table) {
     assert_eq!(table.owed_ceiling(b()), None);
 }
 
-fn owed_after(table: &mut Table, length: u32) -> Option<Ceiling> {
-    table.elapse(Ticks(length));
+fn owed_at(table: &mut Table, now: u32) -> Option<Ceiling> {
+    table.tick(Ticks(now));
     table.owed_ceiling(b())
 }
 
 #[test]
 fn a_table_of_1990_keeps_its_ceiling() {
     let mut table = table_holding(1990, 800);
-    assert_eq!(owed_after(&mut table, 1200), None);
+    assert_eq!(owed_at(&mut table, 1200), None);
 }
 
 #[test]
 fn a_table_of_1991_lowers_its_ceiling_an_eighth_under_its_dearest_route_after_1200_ticks() {
     let mut table = table_holding(1991, 800);
-    assert_eq!(owed_after(&mut table, 1199), None);
+    assert_eq!(owed_at(&mut table, 1199), None);
     let lowered = Some(Ceiling { highest_cost: 700, resend: false });
-    assert_eq!(owed_after(&mut table, 1), lowered);
+    assert_eq!(owed_at(&mut table, 1200), lowered);
     assert_eq!(table.owed_ceiling(a()), lowered);
 }
 
@@ -587,43 +597,43 @@ fn a_ceiling_under_the_dearest_route_is_lowered_by_an_eighth_of_itself() {
     let mut table = table_holding(1991, 3000);
     table.link_cost(a(), ticks(5000));
     let once = Some(Ceiling { highest_cost: 2625, resend: false });
-    assert_eq!(owed_after(&mut table, 1200), once);
-    assert_eq!(owed_after(&mut table, 1199), once);
+    assert_eq!(owed_at(&mut table, 1200), once);
+    assert_eq!(owed_at(&mut table, 2399), once);
     let twice = Some(Ceiling { highest_cost: 2297, resend: false });
-    assert_eq!(owed_after(&mut table, 1), twice);
+    assert_eq!(owed_at(&mut table, 2400), twice);
 }
 
 #[test]
 fn a_ceiling_is_not_lowered_under_16() {
     let mut table = table_holding(1991, 10);
     let lowest = Some(Ceiling { highest_cost: 16, resend: false });
-    assert_eq!(owed_after(&mut table, 1200), lowest);
+    assert_eq!(owed_at(&mut table, 1200), lowest);
 }
 
 #[test]
 fn a_ceiling_rises_by_a_sixteenth_and_1_to_3000_once_fewer_than_1950_are_held() {
     let mut table = table_holding(1991, 3000);
-    table.elapse(Ticks(1200));
+    table.tick(Ticks(1200));
     send_ceiling_to_b(&mut table);
 
     table.announced(a(), &numbered_entries(41, Announcement::Withdrawal));
     assert_eq!(table.destinations().count(), 1950);
-    assert_eq!(owed_after(&mut table, 1200), None);
+    assert_eq!(owed_at(&mut table, 2400), None);
 
     table.announced(a(), &numbered_entries(42, Announcement::Withdrawal));
     assert_eq!(table.destinations().count(), 1949);
     let raised = |highest_cost| Some(Ceiling { highest_cost, resend: false });
-    assert_eq!(owed_after(&mut table, 1200), raised(2790));
-    assert_eq!(owed_after(&mut table, 1200), raised(2965));
-    assert_eq!(owed_after(&mut table, 1200), raised(3000));
+    assert_eq!(owed_at(&mut table, 3600), raised(2790));
+    assert_eq!(owed_at(&mut table, 4800), raised(2965));
+    assert_eq!(owed_at(&mut table, 6000), raised(3000));
     send_ceiling_to_b(&mut table);
-    assert_eq!(owed_after(&mut table, 1200), None);
+    assert_eq!(owed_at(&mut table, 7200), None);
 }
 
 #[test]
 fn a_ceiling_under_3000_is_owed_after_a_hello_and_holds_for_what_is_learned() {
     let mut table = table_holding(1991, 3000);
-    table.elapse(Ticks(1200));
+    table.tick(Ticks(1200));
     send_ceiling_to_b(&mut table);
     table.hello(b(), ssids(Ssid::S0, Ssid::S5));
     assert_eq!(table.owed_ceiling(b()), Some(Ceiling { highest_cost: 2625, resend: false }));
@@ -639,11 +649,11 @@ fn a_destination_past_2000_is_refused_and_asked_for_again_after_300_ticks() {
     let mut table = table_holding(2000, 800);
     announce(&mut table, b(), cost(100));
     assert_eq!(table.resolve(x()), None);
-    assert_eq!(owed_after(&mut table, 200), None);
+    assert_eq!(owed_at(&mut table, 200), None);
     announce(&mut table, b(), cost(100));
-    assert_eq!(owed_after(&mut table, 99), None);
+    assert_eq!(owed_at(&mut table, 299), None);
     let lowered = Some(Ceiling { highest_cost: 700, resend: true });
-    assert_eq!(owed_after(&mut table, 1), lowered);
+    assert_eq!(owed_at(&mut table, 300), lowered);
     assert_eq!(table.owed_ceiling(a()), lowered);
     send_ceiling_to_b(&mut table);
 }
@@ -653,10 +663,10 @@ fn a_refused_destination_is_asked_for_again_even_if_the_ceiling_cannot_change() 
     let mut table = table_holding(2000, 10);
     let asked = Some(Ceiling { highest_cost: 16, resend: true });
     announce(&mut table, b(), cost(10));
-    assert_eq!(owed_after(&mut table, 300), asked);
+    assert_eq!(owed_at(&mut table, 300), asked);
     send_ceiling_to_b(&mut table);
     announce(&mut table, b(), cost(10));
-    assert_eq!(owed_after(&mut table, 300), asked);
+    assert_eq!(owed_at(&mut table, 600), asked);
 }
 
 #[test]
@@ -666,5 +676,5 @@ fn a_full_table_takes_news_of_the_destinations_it_holds_and_every_neighbor() {
     assert_eq!(via_and_cost(&table, numbered(0)), Some((b(), 700)));
     join(&mut table, c(), 30);
     assert_eq!(via_and_cost(&table, c()), Some((c(), 30)));
-    assert_eq!(owed_after(&mut table, 300), None);
+    assert_eq!(owed_at(&mut table, 300), None);
 }

@@ -78,6 +78,7 @@ struct Network {
     nodes: Vec<station::Id>,
     tables: Vec<Table>,
     links: Vec<Link>,
+    now: Ticks,
 }
 
 fn range() -> SsidRange {
@@ -106,7 +107,7 @@ impl Network {
                 wire: Default::default(),
             })
             .collect();
-        let mut network = Self { nodes, tables, links };
+        let mut network = Self { nodes, tables, links, now: Ticks(0) };
         for link in 0..topology.links.len() {
             network.restore(link);
         }
@@ -146,7 +147,8 @@ impl Network {
     }
 
     fn hold_ends(&mut self, node: usize) {
-        self.tables[node].elapse(LONGEST_HOLD);
+        self.now = self.now + LONGEST_HOLD;
+        self.tables[node].tick(self.now);
     }
 
     fn drop(&mut self, link: usize) {
@@ -177,7 +179,7 @@ impl Network {
     fn quiet(&self) -> bool {
         let nothing_to_say = |node: usize, neighbor: usize| {
             let mut table = self.tables[node].clone();
-            table.elapse(LONGEST_HOLD);
+            table.tick(self.now + LONGEST_HOLD);
             table.owed(self.nodes[neighbor], ALL).is_empty()
         };
         self.links.iter().all(|link| {
