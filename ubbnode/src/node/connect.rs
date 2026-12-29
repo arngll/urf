@@ -157,19 +157,19 @@ mod tests {
     fn a_port_and_an_address_are_an_ax25_link_with_its_digipeaters() {
         assert_eq!(
             Target::parse("1 VK2DOT").unwrap(),
-            Target::Ax25 { port: port::Num::new(1).unwrap(), dst: id("VK2DOT"), via: vec![] }
+            Target::Ax25 { port: port::Num::new(1), dst: id("VK2DOT"), via: vec![] }
         );
         assert_eq!(
             Target::parse("2 VK2DOT via N1ABC,N2ABC N3ABC").unwrap(),
             Target::Ax25 {
-                port: port::Num::new(2).unwrap(),
+                port: port::Num::new(2),
                 dst: id("VK2DOT"),
                 via: vec![id("N1ABC"), id("N2ABC"), id("N3ABC")]
             }
         );
         assert_eq!(
             Target::parse("1 W1VIA").unwrap(),
-            Target::Ax25 { port: port::Num::new(1).unwrap(), dst: id("W1VIA"), via: vec![] },
+            Target::Ax25 { port: port::Num::new(1), dst: id("W1VIA"), via: vec![] },
             "an address with VIA in it is an address"
         );
         assert_eq!(Target::parse("1").unwrap_err().to_bstring(), format!("*** Usage: {USAGE}"));
@@ -188,6 +188,60 @@ mod tests {
         assert_eq!(
             Target::parse("20436510011").unwrap_err().to_bstring(),
             "*** CONNECT: 20436510011 is not a port (1-65535) or an X.121 address (10 digits)"
+        );
+    }
+
+    #[test]
+    fn ac_reads_the_ax25_call_that_connect_reads() {
+        assert_eq!(
+            Target::parse_ax25("2 W1AW via N1ABC,N2ABC").unwrap(),
+            Target::Ax25 {
+                port: port::Num::new(2),
+                dst: id("W1AW"),
+                via: vec![id("N1ABC"), id("N2ABC")]
+            }
+        );
+        assert_eq!(
+            Target::parse_ax25("1 w1aw-3").unwrap(),
+            Target::Ax25 { port: port::Num::new(1), dst: id("W1AW-3"), via: vec![] }
+        );
+    }
+
+    #[test]
+    fn ac_may_leave_out_the_port() {
+        assert_eq!(
+            Target::parse_ax25("W1AW").unwrap(),
+            Target::Ax25 { port: None, dst: id("W1AW"), via: vec![] }
+        );
+        assert_eq!(
+            Target::parse_ax25("W1AW VIA RELAY").unwrap(),
+            Target::Ax25 { port: None, dst: id("W1AW"), via: vec![id("RELAY")] }
+        );
+    }
+
+    #[test]
+    fn ac_says_its_own_usage_for_a_call_it_cannot_read() {
+        let usage = "*** Usage: AC [port] address [VIA digi,...]";
+        assert_eq!(Target::parse_ax25("").unwrap_err().to_bstring(), usage);
+        assert_eq!(Target::parse_ax25("2").unwrap_err().to_bstring(), usage);
+        assert_eq!(Target::parse_ax25("2 W1AW VIA").unwrap_err().to_bstring(), usage);
+        assert_eq!(Target::parse_ax25("W1AW RELAY").unwrap_err().to_bstring(), usage);
+        assert_eq!(Target::parse_ax25("VIA RELAY").unwrap_err().to_bstring(), usage);
+    }
+
+    #[test]
+    fn ac_names_the_word_that_is_not_a_port_or_an_address() {
+        assert_eq!(
+            Target::parse_ax25("70000 W1AW").unwrap_err().to_bstring(),
+            "*** AC: 70000 is not a port (1-65535)"
+        );
+        assert_eq!(
+            Target::parse_ax25("2043651001 W1AW").unwrap_err().to_bstring(),
+            "*** AC: 2043651001 is not a port (1-65535)"
+        );
+        assert_eq!(
+            Target::parse_ax25("2 VK2DOT-651001").unwrap_err().to_bstring(),
+            "*** AC: bad address 'VK2DOT-651001': invalid SSID format: 651001"
         );
     }
 
@@ -234,16 +288,17 @@ mod tests {
             any::<station::Id>().prop_filter("VIA is a keyword", |id| id.to_string() != "VIA")
         }
 
+        fn not_a_number() -> impl Strategy<Value = station::Id> {
+            id().prop_filter("digits alone are a port", |dst| {
+                !dst.to_string().bytes().all(|b| b.is_ascii_digit())
+            })
+        }
+
         fn target() -> impl Strategy<Value = Target> {
             prop_oneof![
-                id().prop_filter("digits alone are a port", |dst| {
-                    !dst.to_string().bytes().all(|b| b.is_ascii_digit())
-                })
-                .prop_map(|dst| Target::Netrom { dst }),
+                not_a_number().prop_map(|dst| Target::Netrom { dst }),
                 (1u16.., id(), proptest::collection::vec(id(), 0..4)).prop_map(
-                    |(port, dst, via)| {
-                        Target::Ax25 { port: port::Num::new(port).unwrap(), dst, via }
-                    }
+                    |(port, dst, via)| { Target::Ax25 { port: port::Num::new(port), dst, via } }
                 ),
                 ("[0-9]{10}", proptest::option::of(id())).prop_map(|(dst, called)| Target::Rose {
                     dst: dst.parse::<rose::Address>().unwrap(),
@@ -252,13 +307,23 @@ mod tests {
             ]
         }
 
+        fn ax25_without_a_port() -> impl Strategy<Value = Target> {
+            (not_a_number(), proptest::collection::vec(id(), 0..4))
+                .prop_map(|(dst, via)| Target::Ax25 { port: None, dst, via })
+        }
+
         fn typed(target: &Target) -> String {
             match target {
                 Target::Netrom { dst } => dst.to_string(),
-                Target::Ax25 { port, dst, via } if via.is_empty() => format!("{port} {dst}"),
                 Target::Ax25 { port, dst, via } => {
+                    let port = port.map(|port| format!("{port} ")).unwrap_or_default();
                     let via: Vec<String> = via.iter().map(ToString::to_string).collect();
-                    format!("{port} {dst} VIA {}", via.join(","))
+                    let path = if via.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" VIA {}", via.join(","))
+                    };
+                    format!("{port}{dst}{path}")
                 }
                 Target::Rose { dst, called: None } => dst.to_string(),
                 Target::Rose { dst, called: Some(called) } => format!("{dst} {called}"),
@@ -274,9 +339,21 @@ mod tests {
             }
 
             #[test]
+            fn an_ax25_call_with_no_port_reads_back_as_ac_was_given_it(
+                target in ax25_without_a_port()
+            ) {
+                prop_assert_eq!(
+                    Target::parse_ax25(typed(&target)).map_err(|e| e.to_bstring()),
+                    Ok(target)
+                );
+            }
+
+            #[test]
             fn any_text_is_a_target_or_is_refused(text in any::<String>(), words in "([0-9A-Za-z,-]{1,10} ?){0,6}") {
                 let _ = Target::parse(&text);
                 let _ = Target::parse(&words);
+                let _ = Target::parse_ax25(&text);
+                let _ = Target::parse_ax25(&words);
             }
         }
     }

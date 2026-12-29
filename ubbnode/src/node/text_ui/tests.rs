@@ -133,7 +133,6 @@ const NODE_HELP: &str = concat!(
     "  WP          White Pages lookup\n",
     "Abbreviations:\n",
     "  CAL         date\n",
-    "  NC          connect\n",
     "  TIME        date\n",
     "  WHO         users\n",
 );

@@ -174,6 +174,7 @@ mod tests {
     use urf::monitor::wire::{Event, Frame, How, Observed, Seen};
     use urf::netrom::codec::frame::Frame as Netrom;
     use urf::netrom::codec::header::{NetworkHeader, TransportHeader};
+    use urf::packet::identity;
     use urf::port;
     use urf::session::{Info, Link};
     use urf::station;
@@ -515,7 +516,7 @@ mod tests {
             [
                 "N7LEM > ",
                 concat!(
-                    "BYE CMS CONNECT CONVERS DATE DUMP EXIT FLMSG HELP IDLETIME INFO LINKED LINKS\n",
+                    "AC BYE CMS CONNECT CONVERS DATE DUMP EXIT FLMSG HELP IDLETIME INFO LINKED LINKS\n",
                     "LISTEN MHEARD MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT ROUTES\n",
                     "STATS USERS VERSION WP\n",
                 ),
@@ -535,7 +536,7 @@ mod tests {
             (
                 ServiceHandles::default(),
                 concat!(
-                    "BYE CMS CONNECT DATE DUMP EXIT FLMSG HELP IDLETIME INFO LINKED LINKS LISTEN\n",
+                    "AC BYE CMS CONNECT DATE DUMP EXIT FLMSG HELP IDLETIME INFO LINKED LINKS LISTEN\n",
                     "MHEARD MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT ROUTES STATS\n",
                     "USERS VERSION WP\n",
                 ),
@@ -546,9 +547,9 @@ mod tests {
                     ..Default::default()
                 },
                 concat!(
-                    "BBS BYE CMS CONNECT DATE DUMP EXIT FLMSG HELP IDLETIME INFO LINKED LINKS LISTEN\n",
-                    "MHEARD MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT ROUTES STATS\n",
-                    "USERS VERSION WP\n",
+                    "AC BBS BYE CMS CONNECT DATE DUMP EXIT FLMSG HELP IDLETIME INFO LINKED LINKS\n",
+                    "LISTEN MHEARD MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT ROUTES\n",
+                    "STATS USERS VERSION WP\n",
                 ),
             ),
         ] {
@@ -566,6 +567,67 @@ mod tests {
             mode.run(io.tty(), &mut state).await;
             assert_eq!(io.take_output().await, ["N7LEM > ", listing, "N7LEM > "]);
         }
+    }
+
+    async fn listing(config: urf_config::Config) -> Vec<String> {
+        let (ts, _cancel) = crate::test_util::spawn_station_with_config(config);
+        let make = factory(
+            &ts.station_view(),
+            &ts.handles(),
+            &ts.users,
+            &ts.messagesd,
+            &ts.mheard,
+            &ServiceHandles::default(),
+        );
+        let mut state = test_state();
+        let mut mode = make(&state).await.expect("node factory always succeeds");
+        let mut io = MockIo::with_input(vec!["?"]);
+        mode.run(io.tty(), &mut state).await;
+        io.take_output().await
+    }
+
+    #[tokio::test]
+    async fn a_station_with_a_netrom_node_has_the_netrom_commands() {
+        let mut config = urf_config::testing::config();
+        config.netrom = Some(identity::Netrom { id: id("N7LEM-3"), routes: Vec::new() });
+        assert_eq!(
+            listing(config).await,
+            [
+                "N7LEM > ",
+                concat!(
+                    "AC BYE CMS CONNECT DATE DUMP EXIT FLMSG HELP IDLETIME INFO LINKED LINKS LISTEN\n",
+                    "MHEARD MHL MHLV MHU MHUV MHV NC NODES PACLEN PASSWORD PORTS QUIT ROUTES STATS\n",
+                    "USERS VERSION WP\n",
+                ),
+                "N7LEM > ",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_station_with_a_rose_node_has_the_rose_command() {
+        let mut config = urf_config::testing::config();
+        config.rose = Some(identity::Rose {
+            node: urf::rose::wire::Node {
+                ax25: id("N7LEM"),
+                address: "3100555123".parse::<urf::rose::Address>().unwrap(),
+                coverage: Vec::new(),
+                far_ends: urf::rose::wire::FarEnds::default(),
+            },
+            routes: Vec::new(),
+        });
+        assert_eq!(
+            listing(config).await,
+            [
+                "N7LEM > ",
+                concat!(
+                    "AC BYE CMS CONNECT DATE DUMP EXIT FLMSG HELP IDLETIME INFO LINKED LINKS LISTEN\n",
+                    "MHEARD MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT RC ROUTES STATS\n",
+                    "USERS VERSION WP\n",
+                ),
+                "N7LEM > ",
+            ]
+        );
     }
 
     #[tokio::test]

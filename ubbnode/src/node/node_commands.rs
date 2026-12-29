@@ -367,7 +367,7 @@ mod tests {
             ]
         );
         assert_eq!(defs.command("q").unwrap().bind, "bye");
-        assert_eq!(defs.abbrev("nc").unwrap().expansion, "connect");
+        assert!(defs.abbrev("nc").is_none(), "NC is the NET/ROM command");
         assert_eq!(defs.command("c").unwrap().usage(), "C[ONNECT] [target]");
         assert_eq!(defs.command("lis").unwrap().usage(), "LIS[TEN] [port...]");
         assert!(defs.command("l").is_none(), "L is no session command");
@@ -416,9 +416,9 @@ mod tests {
             }
         );
         assert_eq!(
-            bound("nc 1 vk2dot").unwrap(),
+            bound("c 1 vk2dot").unwrap(),
             NodeCommands::Connect(Target::Ax25 {
-                port: port::Num::new(1).unwrap(),
+                port: port::Num::new(1),
                 dst: "VK2DOT".parse::<station::Id>().unwrap(),
                 via: vec![]
             })
