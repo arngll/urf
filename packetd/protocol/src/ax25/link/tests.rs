@@ -2601,7 +2601,9 @@ fn a_link_gives_up_on_a_silent_master_after_t3_and_in_three_minutes_at_most() {
         (None, three_minutes),
     ] {
         let mut ctx = link_context().with_dama_slave();
-        ctx.params.idle_timeout = t3;
+        for params in [&mut ctx.params, &mut ctx.configured] {
+            params.idle_timeout = t3;
+        }
         let (link, _) = send(connected_link(&mut ctx), &mut ctx);
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(masters_text(0, b"a")));
         let starts = Some(TimerChange::Start(silence));

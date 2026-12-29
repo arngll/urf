@@ -314,7 +314,7 @@ impl Mac {
         dama::Master::speaks(self.from_masters.0.clone())
     }
 
-    pub(crate) fn from_masters(&self) -> Receiver<dama::Report> {
+    pub(crate) fn dama_reports(&self) -> Receiver<dama::Report> {
         self.from_masters.1.clone()
     }
 

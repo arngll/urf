@@ -47,7 +47,7 @@ fn master_data(from: &str, ns: u8, text: &[u8]) -> Bytes {
 
 impl Station {
     async fn next_turn(&self) -> Vec<(station::Id, ControlField)> {
-        let reports = self.switch.mac(VHF).unwrap().from_masters();
+        let reports = self.switch.mac(VHF).unwrap().dama_reports();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
             if let Ok(dama::Report::Turn(turn)) = reports.try_recv() {
@@ -85,7 +85,7 @@ impl Station {
     async fn says_nothing_unpolled(&self) {
         tokio::time::sleep(Duration::from_millis(600)).await;
         assert!(self.vhf.is_empty());
-        assert!(self.switch.mac(VHF).unwrap().from_masters().is_empty());
+        assert!(self.switch.mac(VHF).unwrap().dama_reports().is_empty());
     }
 }
 

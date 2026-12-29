@@ -974,7 +974,7 @@ fn a_link_whose_thread_ends_leaves_its_port_under_no_master() {
 }
 
 fn from_master(lt: &LinkThread) -> crossbeam_channel::Receiver<dama::Report> {
-    lt.switch.mac(lt.key.port).expect("the link's port").from_masters()
+    lt.switch.mac(lt.key.port).expect("the link's port").dama_reports()
 }
 
 fn turn(from_master: &crossbeam_channel::Receiver<dama::Report>) -> (Vec<Frame>, Vec<Frame>) {

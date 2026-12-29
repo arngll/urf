@@ -408,7 +408,7 @@ fn a_port_under_a_master_gives_the_modem_nothing_until_a_turn_whose_frames_skip_
     assert_eq!(given_in_one_pass(&mut port, &mut ch), []);
     drop(master);
     let by_carrier_sense = (Bytes::from_static(beacon), false);
-    assert_eq!(given_in_one_pass(&mut port, &mut ch), [by_carrier_sense.clone()]);
+    assert_eq!(given_in_one_pass(&mut port, &mut ch), std::slice::from_ref(&by_carrier_sense));
     port.mac.transmit(leaving(beacon));
     assert_eq!(given_in_one_pass(&mut port, &mut ch), [by_carrier_sense]);
 }

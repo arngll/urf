@@ -74,7 +74,7 @@ impl Port {
     ) -> Self {
         Self {
             port_id,
-            from_masters: mac.from_masters(),
+            from_masters: mac.dama_reports(),
             sending: Sending::default(),
             mac,
             handle,
