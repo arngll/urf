@@ -29,10 +29,13 @@
 \* Our receiver is state.rs's (Connected::on_i_ns, file,
 \* reject_response, take_rx_data, on_t2_expired, answer_poll): the
 \* receive buffer is measured from what the session has read, a full
-\* one is RNR, a frame below V(R), taken already or not, is answered
-\* RR at V(R), one above it or out of sequence or a copy of one
-\* buffered past V(R) is REJ unless one stands, and the frame V(R) waits for ends the exception and is never
-\* rejected (4.3.2.3, SDL C4.4c).  The sender is the same file's
+\* one is RNR, a frame outside the window V(R) to V(R)+k-1 is
+\* discarded and draws nothing (the draft of AX.25 2.3 4.4.2, as X.25
+\* 2.4.6.4(a); urf-knn.68.615), one in the window that is out of
+\* sequence, or past the room the session has left, or a copy of one
+\* buffered past V(R), is REJ unless one stands, and the frame V(R)
+\* waits for ends the exception and is never rejected (4.3.2.3, SDL
+\* C4.4c).  The sender is the same file's
 \* transmit side (on_s_frame, on_s_kind, on_final_response,
 \* TimerRecovery::on_t1_expired): a REJ sends again from its N(R) at
 \* most N2 times in a row with nothing acknowledged, a
@@ -215,17 +218,15 @@ ReceiveI(ns) ==
             /\ r_busy' = TRUE
             /\ r_ack' = (r_ack \/ ~r_busy)
             /\ UNCHANGED <<r_read, r_vr, r_buf, r_rej, to_s, rejected>>
-      [] ns < r_read ->
-            \* Below the window: taken already.  V(R) is reaffirmed.
-            /\ to_s' = Append(to_s, S("RR", r_vr, FALSE))
-            /\ UNCHANGED <<receiver, rejected>>
+      [] ns < r_vr \/ ns >= r_vr + Window ->
+            \* Outside the window: a duplicate.  It is discarded, and
+            \* nothing is sent for it.
+            UNCHANGED <<receiver, to_s, rejected>>
       [] ns >= r_read + Window ->
-            \* Above it: a sequence error, rejected as out of sequence.
+            \* In the window by V(R), and past the room the session has
+            \* left: rejected as out of sequence.
             /\ RejectOutOfSequence
             /\ UNCHANGED <<r_read, r_vr, r_buf, r_ack, r_busy>>
-      [] ns \in r_buf /\ ns < r_vr /\ ~RejectsAGapLeft ->
-            /\ to_s' = Append(to_s, S("RR", r_vr, FALSE))
-            /\ UNCHANGED <<receiver, rejected>>
       [] ns \in r_buf ->
             \* A copy of one held past V(R): a duplicate, rejected under
             \* the rule since urf-vrs and dropped under the rule of before.

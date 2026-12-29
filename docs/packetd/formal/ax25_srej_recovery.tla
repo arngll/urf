@@ -390,6 +390,9 @@ SayRej(rx) == Say([rx EXCEPT !.rej = TRUE], S("REJ", rx.vr, FALSE))
 OutOfSequence(rx) ==
     IF rx.rej \/ (KeepsApart /\ rx.asked # {}) THEN rx ELSE SayRej(rx)
 
+\* Whether frame `ns` is outside the receive window, by its number.
+Outside(rx, ns) == (ns - rx.vr) % Modulus >= Window
+
 \* Whether frame `ns` may be an old one come again, by its number.
 InBand(rx, ns) ==
     LET ahead == (ns - rx.vr) % Modulus
@@ -425,10 +428,12 @@ Reject(rx, ns, inseq, high) ==
                     /\ ~(KeepsApart /\ rx.asked # {}) -> SayRej(rx)
               [] OTHER -> Select(rx, high..(ns - 1))
 
-\* An I frame arrives.  A full receiver drops it, and so does one that
-\* cannot tell it from an old one.  One taken already is
-\* answered RR at V(R), one above the window is out of sequence, and a
-\* copy of one held past V(R) is out of sequence in REJ mode and draws
+\* An I frame arrives.  A full receiver drops it.  One outside the
+\* window V(R) to V(R)+k-1, by its number, is a duplicate: it is
+\* discarded and nothing is sent for it (the draft of AX.25 2.3 4.4.2;
+\* urf-knn.68.615).  One the receiver cannot tell from an old one, or
+\* past the room the session has left, is out of sequence, and a copy
+\* of one held past V(R) is out of sequence in REJ mode and draws
 \* nothing otherwise.
 Hear(rx, ns) ==
     LET buf == rx.buf \cup {ns}
@@ -439,12 +444,13 @@ Hear(rx, ns) ==
         asked == Reject(AskForDropped(held), ns, inseq, High(rx))
     IN
     CASE Full(rx) -> rx
-      [] ~Full(rx) /\ InBand(rx, ns) -> Drop(rx, ns)
-      [] ~Full(rx) /\ ~InBand(rx, ns) /\ ns < rx.vr ->
-            Say(rx, S("RR", rx.vr, FALSE))
-      [] ~Full(rx) /\ ~InBand(rx, ns) /\ ns >= rx.read + Window ->
+      [] ~Full(rx) /\ Outside(rx, ns) -> rx
+      [] ~Full(rx) /\ ~Outside(rx, ns) /\ InBand(rx, ns) -> Drop(rx, ns)
+      [] ~Full(rx) /\ ~Outside(rx, ns) /\ ~InBand(rx, ns)
+                  /\ ns >= rx.read + Window ->
             Drop(rx, ns)
-      [] ~Full(rx) /\ ~InBand(rx, ns) /\ ns \in rx.buf /\ ns > rx.vr ->
+      [] ~Full(rx) /\ ~Outside(rx, ns) /\ ~InBand(rx, ns)
+                  /\ ns \in rx.buf /\ ns > rx.vr ->
             IF Selective THEN rx ELSE OutOfSequence(rx)
       [] OTHER -> [asked EXCEPT !.busy = @ \/ Full(asked)]
 
@@ -472,6 +478,12 @@ Answer(rx) ==
     THEN Select(others, IF listed THEN Missing(rx) ELSE {rx.vr})
     ELSE Say(told, [S("RR", rx.vr, TRUE) EXCEPT !.gap = gap])
 
+\* The answer to the poll of an I frame outside the window: RR or RNR at
+\* V(R) with F set, whatever else is outstanding.
+AnswerOutside(rx) ==
+    Say([rx EXCEPT !.ack = FALSE],
+        S(IF rx.busy THEN "RNR" ELSE "RR", rx.vr, TRUE))
+
 \* The session takes the frames before `upto`.  Where that makes room
 \* in a buffer that was full, RR withdraws the RNR.
 Taken(rx, upto) ==
@@ -492,7 +504,10 @@ ReceiverHears ==
     /\ to_r' = Tail(to_r)
     /\ LET fr == Head(to_r)
            heard == IF fr.k = "I" THEN Hear(r, fr.n) ELSE r
-           answered == IF fr.p THEN Answer(heard) ELSE heard
+           answered == IF ~fr.p THEN heard
+                       ELSE IF fr.k = "I" /\ Outside(r, fr.n)
+                       THEN AnswerOutside(heard)
+                       ELSE Answer(heard)
        IN /\ Take(answered, IF SessionKeepsUp THEN answered.vr ELSE answered.read)
           /\ rejected' = rejected + Rejs(heard.out) - Rejs(r.out)
     /\ UNCHANGED <<s, to_s, faults, lost, again>>

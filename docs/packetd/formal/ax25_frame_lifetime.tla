@@ -143,8 +143,9 @@ Run(kept) ==
       /\ (k = Window \/ kept[(vr + k) % Modulus] = 0)
 
 \* The receiver takes an I-frame: one up to k - 1 ahead of V(R) is kept
-\* until the gap before it fills, and the run from V(R) is handed up;
-\* either way the receiver says where it is.
+\* until the gap before it fills, the run from V(R) is handed up, and
+\* the receiver says where it is.  One outside that window is discarded
+\* and draws nothing (urf-knn.68.615).
 ReceiveI ==
     \E m \in DOMAIN channel :
       /\ m.kind = "I"
@@ -157,7 +158,9 @@ ReceiveI ==
             /\ held' = [s \in 0..(Modulus - 1) |->
                            IF ModSub(s, vr) < run THEN 0 ELSE kept[s]]
             /\ vr' = vr2
-            /\ channel' = Put(Take(channel, m), Copy("RR", vr2, 0))
+            /\ channel' = IF ModSub(m.seq, vr) < Window
+                           THEN Put(Take(channel, m), Copy("RR", vr2, 0))
+                           ELSE Take(channel, m)
       /\ UNCHANGED <<va, vs, buffer, nextData, epoch, epochLeft, ticks, sends>>
 
 \* The sender takes an RR: an N(R) in the window acknowledges up to it.

@@ -98,12 +98,14 @@
 \*     a DM.
 \*   - Segmentation, and the frame lifetime, which
 \*     ax25_frame_lifetime.tla models on its own.
-\*   - Frame contents and what the code only reports: error O, an
-\*     I-frame past N1; error C, a UA on a link that is up; error J,
-\*     an N(R) outside the window, which changes nothing held here.
-\*   - The RR that reaffirms V(R) to an N(S) below the window, and the
-\*     UA or DM answering a DISC, a SABM or a refused SABME, and the
-\*     XID answering an XID.  The outbox holds the I frames, the RRs,
+\*   - Frame contents and what the code only reports: error C, a UA on
+\*     a link that is up; error J, an N(R) outside the window, which
+\*     changes nothing held here.  An I field past N1, error O, has the
+\*     link established again exactly as the peer's FRMR does
+\*     (Connected::establish_again; urf-knn.68.614), and its arrival is
+\*     not an action of its own here: the FRMR's stands for both.
+\*   - The UA or DM answering a DISC, a SABM or a refused SABME, and
+\*     the XID answering an XID.  The outbox holds the I frames, the RRs,
 \*     the enquiries and the answers to polls, the REJs, the RNRs and
 \*     the give-up's DM.
 \*   - When the peer sends a frame again, and the channel between.
@@ -398,29 +400,22 @@ InsertIFrame(ns, pid) ==
         /\ outbox_rr' = IF rej THEN 0 ELSE outbox_rr
         /\ outbox_other' = outbox_other + (IF rej THEN 1 ELSE 0)
         /\ flow_state' = IF fills THEN SetRxBusy(flow_state) ELSE flow_state
-    ELSE IF distance < ModSub(Vr, recv_read)
-    THEN
-        /\ outbox_rr' = 1
-        /\ UNCHANGED <<recv_buf, recv_pid, recv_high, flow_state, reject_vars,
-                       peer_va, outbox_other>>
-    \* A copy of a frame held past V(R): a duplicate, out of sequence,
-    \* rejected unless a REJ stands (2.2 4.3.2, "REJ ... Out of Sequence
-    \* or Duplicate"; SDL C4.4c; state.rs, file).
-    ELSE IF distance < RecvReach
-    THEN
-        /\ RejectOutOfSequence
-        /\ UNCHANGED <<recv_buf, recv_pid, recv_high, flow_state, peer_va>>
-    \* Above window: reject (not RxBusy).  The code reports error P only
-    \* where the frame is k or more ahead of V(R), which the model does
-    \* not carry (urf-knn.68.565).  Whether the frame is new is told from
-    \* V(R), where the peer's window starts, and not from the read
-    \* cursor, which lags behind it (urf-knn.68.564).
-    ELSE IF ModSub(ns, Vr) < Modulus \div 2
+    \* Out of sequence in the window, V(R) < N(S) < V(R) + k: a copy of a
+    \* frame held past V(R), or one the buffer has no room for past the
+    \* read cursor.  Rejected unless a REJ stands (2.2 4.3.2, "REJ ... Out
+    \* of Sequence or Duplicate"; SDL C4.4c; state.rs, on_i_ns and file).
+    \* The window is measured from V(R), where the peer's window starts,
+    \* and not from the read cursor, which lags behind it
+    \* (urf-knn.68.564).
+    ELSE IF ModSub(ns, Vr) < RecvReach
     THEN
         /\ RejectOutOfSequence
         /\ UNCHANGED <<recv_buf, recv_pid, recv_high, flow_state, peer_va>>
-    \* A copy below the read cursor, taken already, which the code
-    \* answers RR at V(R) and the model leaves out.
+    \* Outside the window: a copy of a frame already received and
+    \* acknowledged.  It is discarded, no REJ is sent and no exception
+    \* begins; the only answer is the one its P bit asks for, which the
+    \* actions that take the frame give (the draft of AX.25 2.3, 4.4.2,
+    \* as X.25 2.4.6.4(a); urf-knn.68.615).
     ELSE
         /\ UNCHANGED <<recv_buf, recv_pid, recv_high, flow_state, reject_vars,
                        peer_va, outbox_rr, outbox_other>>
@@ -1116,15 +1111,15 @@ PeerDmWhileAwaiting ==
     /\ disconnect_requested' = FALSE
 
 \* AwaitingConnection: T1 expires -> retry or give up.  retry_count
-\* counts the requests after the first, so this action sends
-\* MaxRetries + 1 SABM(E)s and is the code at an N2 one above
-\* MaxRetries; ax25_negotiation.tla counts the requests themselves, as
-\* Asking::sent_n2 does (urf-knn.68.616).
+\* counts the requests after the first, so the link gives up when the
+\* first and those after it are MaxRetries: N2 SABM(E)s are sent, as
+\* Asking::sent_n2 has it and as ax25_negotiation.tla counts them
+\* (urf-knn.68.612, urf-knn.68.616).
 AwaitingT1Expired ==
     /\ UNCHANGED requeued
     /\ link_state = "AwaitingConnection"
     /\ total_events < MaxFrames
-    /\ IF retry_count >= MaxRetries
+    /\ IF retry_count + 1 >= MaxRetries
        THEN /\ link_state' = "Disconnected"
             /\ disconnect_requested' = FALSE
             /\ UNCHANGED retry_count
