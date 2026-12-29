@@ -2,11 +2,10 @@
 
 use std::sync::Arc;
 
-use protocol::flexnet::Permits;
 use protocol::flexnet::peer::Role;
 use urf::ax25::codec::{Frame, Unnumbered};
 use urf::station::testing::{id, who};
-use urf::station::{Callsign, Ssid, SsidRange};
+use urf::station::{Ssid, SsidRange};
 use urf_protocol::ax25::{Pid, Poll};
 
 use super::*;
@@ -440,29 +439,75 @@ fn a_message_from_a_station_that_is_no_neighbor_or_at_another_address_is_dropped
     }
 }
 
-#[test]
-fn nothing_is_announced_to_any_neighbor_though_the_table_would_owe_it() {
-    let [db0fhn, n7lem, w1aw] = [at("DB0FHN", UHF), at("N7LEM", VHF), at("W1AW", VHF)];
-    let mut node = Node::new(&[db0fhn, n7lem, w1aw].map(|at| (at, Role::Passive)));
-    let from_db0fhn = node.exchanges_from(10, db0fhn);
-    let from_n7lem = node.exchanges_from(30, n7lem);
-    let from_w1aw = node.exchanges_from(50, w1aw);
-    node.hears(70, &from_db0fhn, b"3VK2DOT07123 \r");
-    let permits = Permits { new_routes: true, lower_costs: true };
-    let owed: Vec<Callsign> =
-        node.flexnet.table.owed(n7lem.id, permits).iter().map(|entry| entry.callsign).collect();
-    assert_eq!(owed, [who("DB0FHN"), who("VK2DOT"), who("W1AW")]);
+struct Between {
+    node: Node,
+    from_db0fhn: Link,
+    from_n7lem: Link,
+}
 
-    for ticks in 71..300 {
-        node.at(ticks);
+impl Between {
+    fn announcing_vk2dot() -> Self {
+        let (db0fhn, n7lem) = (at("DB0FHN", UHF), at("N7LEM", VHF));
+        let mut node = Node::new(&[(db0fhn, Role::Passive), (n7lem, Role::Passive)]);
+        let from_db0fhn = node.exchanges_from(10, db0fhn);
+        let from_n7lem = node.exchanges_from(30, n7lem);
+        assert_eq!(from_db0fhn.heard(), [b"3+\r"]);
+        node.at(49);
+        assert_eq!(from_n7lem.heard(), Vec::<Vec<u8>>::new());
+        node.at(50);
+        assert_eq!(from_n7lem.heard(), [b"3DB0FHN0?12 \r"]);
+
+        node.hears(60, &from_db0fhn, b"3VK2DOT07123 -\r");
+        node.at(70);
+        assert_eq!(from_n7lem.heard(), [b"3VK2DOT07145 \r"]);
+        assert_eq!(from_db0fhn.heard(), [b"3N7LEM 0?12 \r"]);
+        node.hears(80, &from_db0fhn, b"3+\r");
+        assert_eq!(from_db0fhn.heard(), [b"3-\r"]);
+        Self { node, from_db0fhn, from_n7lem }
     }
-    for link in [&from_db0fhn, &from_n7lem, &from_w1aw] {
-        assert_eq!(link.heard(), Vec::<Vec<u8>>::new());
+
+    fn db0fhn_says(&mut self, ticks: u32, octets: &'static [u8]) {
+        self.node.hears(ticks, &self.from_db0fhn, octets);
     }
-    node.hears(300, &from_n7lem, b"3+\r");
-    assert_eq!(from_n7lem.heard(), [b"3-\r"]);
-    node.hears(301, &from_db0fhn, b"3-\r");
-    assert_eq!(from_db0fhn.heard(), [b"3-\r"]);
+}
+
+#[test]
+fn a_neighbor_is_told_what_another_announced_at_its_cost_with_both_links_and_an_eighth() {
+    let between = Between::announcing_vk2dot();
+    assert_eq!(between.from_n7lem.heard(), Vec::<Vec<u8>>::new(), "each is announced once");
+    assert_eq!(between.from_db0fhn.heard(), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn a_cost_that_rises_is_announced_and_one_that_falls_during_the_hold_is_not() {
+    let mut between = Between::announcing_vk2dot();
+    between.db0fhn_says(90, b"3VK2DOT07150 \r");
+    between.node.at(100);
+    assert_eq!(between.from_n7lem.heard(), [b"3VK2DOT07175 \r"]);
+
+    between.db0fhn_says(110, b"3VK2DOT07100 \r");
+    for ticks in 111..300 {
+        between.node.at(ticks);
+    }
+    assert_eq!(between.from_n7lem.heard(), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn a_destination_that_is_lost_is_withdrawn_from_the_neighbor_it_was_announced_to() {
+    let mut between = Between::announcing_vk2dot();
+    between.db0fhn_says(90, b"3VK2DOT070 \r");
+    between.node.at(100);
+    assert_eq!(between.from_n7lem.heard(), [b"3VK2DOT070 \r"]);
+    assert_eq!(between.from_db0fhn.heard(), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn a_neighbor_whose_link_fails_is_withdrawn_with_what_it_announced() {
+    let mut between = Between::announcing_vk2dot();
+    between.node.step(90, Picked::Tap(FromLink::AnotherPid(between.from_db0fhn.key)));
+    assert!(between.from_db0fhn.was_dropped());
+    between.node.at(100);
+    assert_eq!(between.from_n7lem.heard(), [b"3DB0FHN0?0 VK2DOT070 \r"]);
 }
 
 #[test]
