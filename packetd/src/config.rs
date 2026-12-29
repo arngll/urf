@@ -1050,6 +1050,7 @@ fn port_paclen(
     within_framing("paclen", written, bound, max_frame_size)
 }
 
+#[derive(Clone, Copy)]
 struct FramingBound {
     framing: Framing,
     most: NonZeroU16,
