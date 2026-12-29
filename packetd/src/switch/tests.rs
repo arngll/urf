@@ -2869,6 +2869,7 @@ fn rose_switch(
     let mac = port::Mac::for_tests("vhf", id("NJ7P"), port_tx)
         .with_hamaddrs(&[ham("NJ7P")])
         .with_digipeating(setting);
+    mac.also_runs(Owner::Rose);
     let (users_tx, users_rx) = crossbeam_channel::bounded(4);
     let (handle, mgmt_rx) =
         Handle::new(Arc::new(BTreeMap::from([(VHF, Arc::new(mac))])), id("NJ7P"));
@@ -2942,6 +2943,18 @@ fn a_users_link_is_answered_whatever_the_ports_digipeat_setting() {
     assert_eq!(born(&mgmt_rx).key, USER_KEY());
     let user = users_rx.try_recv().expect("the user's link goes to ROSE");
     assert_eq!(user.access.address(rose_address("3100555001")), rose_address("3100201478"));
+}
+
+#[test]
+fn with_no_rose_node_a_frame_through_our_hop_to_an_address_is_repeated_and_not_a_users_link() {
+    let (handle, _mgmt_rx, port_rx, users_rx) = rose_switch(crate::config::Digipeat::On);
+    handle.mac(VHF).expect("vhf").stops_running(Owner::Rose);
+    handle.route_frame(VHF, &user_sabm(&["NJ7P", "201478"]).encode());
+
+    assert!(users_rx.try_recv().is_err());
+    let sent = Frame::parse(&port_rx.try_recv().expect("the frame, repeated")).unwrap();
+    let hops: Vec<_> = sent.path().hops().collect();
+    assert_eq!(hops, [(id("NJ7P"), true), (id("201478"), false)]);
 }
 
 /// The digipeaters on the user's side come back reversed and still
@@ -3115,6 +3128,9 @@ fn a_users_link_starts_over_at_a_gap_unless_user_link_resets_is_off() {
 #[test]
 fn routing_properties_of_user_access() {
     let (handle, _mgmt_rx, vhf_rx, uhf_rx) = test_two_port_handle("NJ7P", &["RELAY"], "VK3XX", &[]);
+    for port in [VHF, UHF] {
+        handle.mac(port).expect("a port").also_runs(Owner::Rose);
+    }
     let (users_tx, users_rx) = crossbeam_channel::unbounded();
     let handle = handle.with_rose_users(Some(rose_users(users_tx)));
     let names = ["NJ7P", "RELAY", "VK3XX", "OTHER", "201478"];

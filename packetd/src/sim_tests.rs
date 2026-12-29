@@ -165,6 +165,9 @@ impl Station {
         }
         let (tap_tx, tap) = crossbeam_channel::unbounded();
         let rose = plan.protocol.is_rose();
+        if rose {
+            mac.also_runs(Owner::Rose);
+        }
         let (switch, commands) =
             switch::Handle::new(Arc::new(BTreeMap::from([(PORT, Arc::new(mac))])), id);
         let taps = [

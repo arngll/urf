@@ -102,6 +102,19 @@ impl Mac {
         self
     }
 
+    pub(crate) fn also_runs(&self, owner: Owner) {
+        let mut answers = self.answering();
+        let address = answers.address.expect("the port's address");
+        answers.layer3.insert(owner, address);
+        self.answer(answers);
+    }
+
+    pub(crate) fn stops_running(&self, owner: Owner) {
+        let mut answers = self.answering();
+        answers.layer3.remove(&owner);
+        self.answer(answers);
+    }
+
     pub(crate) fn configured_as(
         config: &PortConfig,
         id: station::Id,
