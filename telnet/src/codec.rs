@@ -744,6 +744,8 @@ mod tests {
         assert_eq!(typed(&[&[b'a', IAC, 0xED, b'b']]), b"a\x1Ab");
         assert_eq!(typed(&[&[b'a', IAC, 0xEE, b'b']]), b"a\x1Cb");
         assert_eq!(typed(&[&[b'a', IAC, 0xF3, b'b']]), b"a\x1Cb");
+        assert_eq!(typed(&[&[b'a', IAC, 0xF7, b'b']]), b"a\x08b");
+        assert_eq!(typed(&[&[b'a', IAC, 0xF8, b'b']]), b"a\x15b");
     }
 
     #[test]
