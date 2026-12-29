@@ -7,8 +7,7 @@ use urf::ax25::codec::{Frame, Unnumbered};
 use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
 use super::super::state::{
-    Configured, Connected, Disconnected, Effects, ErrorCode, Indication, LinkContext, Mod8Window,
-    NegotiatedParams,
+    Configured, Connected, Disconnected, Effects, LinkContext, Mod8Window, NegotiatedParams,
 };
 use super::{Event, Link};
 use crate::tests::fixtures::{local, remote, remote_to_local};
@@ -141,8 +140,8 @@ fn a_larger_window_agreed_on_a_link_in_use_lets_in_a_frame_past_the_old_edge() {
     let (link, _) = hears(link, &mut ctx, xid_command(2, &[]));
 
     let (link, effects) = hears(link, &mut ctx, peers_i(3, 0));
-    assert_eq!(effects.indications, [Indication::Error { code: ErrorCode::P }]);
-    assert_eq!(effects.transmit, [ours(SupervisoryKind::Rej, 0)]);
+    assert_eq!(effects.indications, []);
+    assert_eq!(effects.transmit, []);
     assert_eq!(numbers(&link), [0, 1, 0, 0, 0]);
 
     let (link, effects) = hears(link, &mut ctx, xid_command(4, &[]));
@@ -152,6 +151,7 @@ fn a_larger_window_agreed_on_a_link_in_use_lets_in_a_frame_past_the_old_edge() {
 
     let (link, effects) = hears(link, &mut ctx, peers_i(3, 0));
     assert_eq!(effects.indications, []);
+    assert_eq!(effects.transmit, [ours(SupervisoryKind::Rej, 0)]);
     assert_eq!(numbers(&link), [0, 1, 0, 0, 4]);
     let link = (0..3).fold(link, |link, ns| hears(link, &mut ctx, peers_i(ns, 0)).0);
     assert_eq!(numbers(&link), [0, 1, 0, 4, 4]);

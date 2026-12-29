@@ -10,7 +10,7 @@ use urf_protocol::ax25::{
 };
 
 use super::super::state::{
-    Disconnected, ErrorCode, Indication, LinkContext, NegotiatedParams, TimerId, Timers,
+    Disconnected, Indication, LinkContext, NegotiatedParams, TimerId, Timers,
 };
 use super::{Event, Link};
 use crate::tests::fixtures::{local, remote, remote_to_local};
@@ -351,12 +351,11 @@ fn hears_and_reads(link: Link, ctx: &mut LinkContext, numbers: &[u8]) -> Link {
 
 #[test]
 fn frames_sent_again_with_nothing_lost_draw_no_rej_on_a_modulo_8_link_with_selective_reject() {
-    let rr = |nr| (SupervisoryKind::Rr, nr, Final::NotFinal, vec![]);
     let mut ctx = station();
     let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 7);
     let link = hears_and_reads(link, &mut ctx, &[0, 1, 2, 3]);
     let (_, asked) = hears_all_but(link, &mut ctx, &[1, 2, 3]);
-    assert_eq!(asked, [rr(4), rr(4), rr(4)]);
+    assert_eq!(asked, []);
 }
 
 #[test]
@@ -366,8 +365,7 @@ fn a_modulo_8_link_with_implicit_reject_keeps_a_window_of_7_and_rejects_a_frame_
     let link = hears_and_reads(link, &mut ctx, &[0, 1, 2, 3, 4]);
     let (_, asked) = hears_all_but(link, &mut ctx, &[1, 2, 3, 4]);
     let rej = (SupervisoryKind::Rej, 5, Final::NotFinal, vec![]);
-    let rr = (SupervisoryKind::Rr, 5, Final::NotFinal, vec![]);
-    assert_eq!(asked, [rej, rr]);
+    assert_eq!(asked, [rej]);
 }
 
 #[test]
@@ -694,28 +692,6 @@ fn a_frame_a_poll_was_answered_with_srej_for_holds_back_the_rej_for_a_wide_gap()
     assert_eq!(asked, (12..21).map(srej).collect::<Vec<_>>());
 }
 
-#[test]
-fn a_frame_past_the_window_draws_no_rej_while_a_selectively_rejected_frame_is_missing() {
-    let past = |numbers: &[u8]| {
-        let mut ctx = station();
-        let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 32);
-        let (link, _) = hears_all_but(link, &mut ctx, numbers);
-        hears_all_but(link, &mut ctx, &[40]).1
-    };
-    assert_eq!(past(&[0]), [(SupervisoryKind::Rej, 1, Final::NotFinal, vec![])]);
-    assert_eq!(past(&[0, 2]), []);
-}
-
-#[test]
-fn a_frame_past_the_window_is_asked_for_once_the_selectively_rejected_one_has_arrived() {
-    let mut ctx = station();
-    let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 32);
-    let (_, asked) = hears_all_but(link, &mut ctx, &[0, 2, 40, 1]);
-    let srej = (SupervisoryKind::Srej, 1, Final::Final, vec![]);
-    let rej = (SupervisoryKind::Rej, 3, Final::NotFinal, vec![]);
-    assert_eq!(asked, [srej, rej]);
-}
-
 fn indications_of(ns: u8, link: Link, ctx: &mut LinkContext) -> Vec<Indication> {
     let frame = peers_i(ctx.modulus(), ns);
     let (_, effects) = link.handle(ctx, Event::FrameReceived(frame));
@@ -737,21 +713,190 @@ fn a_frame_within_the_peers_window_that_a_lagging_session_leaves_no_room_for_is_
     }
 }
 
+const REJ_8: [u8; 3] = [0x82, 0xA4, 0x02];
+const SREJ_8: [u8; 3] = [0x84, 0xA4, 0x02];
+
+fn enquires(link: Link, ctx: &mut LinkContext) -> Link {
+    let text = Bytes::from_static(b"ours");
+    let (link, _) = link.handle(ctx, Event::DataRequest(Pid::NoLayer3, text));
+    let (link, _) = link.handle(ctx, Event::T1Expired);
+    assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+    link
+}
+
+const STATES: [fn(Link, &mut LinkContext) -> Link; 2] = [|link, _| link, enquires];
+
+fn at_a_vr_of_5(ctx: &mut LinkContext, hdlc: [u8; 3], window: u8) -> Link {
+    let link = calling(ctx, hdlc, window);
+    hears_and_reads(link, ctx, &[0, 1, 2, 3, 4])
+}
+
+const OUTSIDE_AT_A_VR_OF_5: [([u8; 3], u8, [u8; 4]); 9] = [
+    (REJ_8, 3, [4, 2, 0, 1]),
+    (SREJ_8, 3, [4, 2, 0, 1]),
+    (SREJ_MULTIFRAME_8, 3, [4, 2, 0, 1]),
+    (REJ_8, 4, [4, 1, 1, 2]),
+    (SREJ_8, 4, [4, 1, 1, 2]),
+    (SREJ_MULTIFRAME_8, 4, [4, 1, 1, 2]),
+    (REJ_128, 32, [4, 101, 37, 38]),
+    (SREJ_128, 32, [4, 101, 37, 38]),
+    (SREJ_MULTIFRAME_128, 32, [4, 101, 37, 38]),
+];
+
+fn asks_for_5(hdlc: [u8; 3]) -> Asked {
+    match hdlc {
+        REJ_8 | REJ_128 => (SupervisoryKind::Rej, 5, Final::NotFinal, vec![]),
+        _ => (SupervisoryKind::Srej, 5, Final::Final, vec![]),
+    }
+}
+
 #[test]
-fn a_frame_a_whole_window_ahead_of_vr_is_error_p_whether_or_not_the_session_lags() {
-    for (hdlc, window) in [(SREJ_MULTIFRAME_128, 32), (REJ_128, 32), (SREJ_MULTIFRAME_8, 3)] {
-        for lags in [false, true] {
-            let mut ctx = station();
-            let link = calling(&mut ctx, hdlc, window);
-            let (mut link, _) = hears_all_but(link, &mut ctx, &[0]);
-            if !lags {
-                assert_eq!(taken(&mut link, &ctx), [0], "{hdlc:02X?}");
+fn an_unpolled_frame_outside_the_window_draws_nothing_and_begins_no_reject_exception() {
+    for in_state in STATES {
+        for (hdlc, window, outside) in OUTSIDE_AT_A_VR_OF_5 {
+            for ns in outside {
+                let mut ctx = station();
+                let link = at_a_vr_of_5(&mut ctx, hdlc, window);
+                let link = in_state(link, &mut ctx);
+                let case = format!("{link} {hdlc:02X?} k={window} N(S)={ns}");
+                let frame = peers_i(ctx.modulus(), ns);
+                let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
+                assert_eq!(effects.transmit, [], "{case}");
+                assert_eq!(effects.indications, [], "{case}");
+                let (mut link, asked) = hears_all_but(link, &mut ctx, &[6]);
+                assert_eq!(asked, [asks_for_5(hdlc)], "{case}");
+                assert_eq!(taken(&mut link, &ctx), [], "{case}");
             }
-            let error = Indication::Error { code: ErrorCode::P };
-            let indications = indications_of(window + 1, link, &mut ctx);
-            assert_eq!(indications, [error], "{hdlc:02X?} lags: {lags}");
         }
     }
+}
+
+#[test]
+fn a_polled_frame_outside_the_window_draws_one_rr_with_f_set_and_begins_no_reject_exception() {
+    for in_state in STATES {
+        for (hdlc, window, outside) in OUTSIDE_AT_A_VR_OF_5 {
+            for ns in outside {
+                let mut ctx = station();
+                let link = at_a_vr_of_5(&mut ctx, hdlc, window);
+                let link = in_state(link, &mut ctx);
+                let case = format!("{link} {hdlc:02X?} k={window} N(S)={ns}");
+                let (link, asked) = polled(link, &mut ctx, ns);
+                assert_eq!(asked, [(SupervisoryKind::Rr, 5, Final::Final, vec![])], "{case}");
+                let (mut link, asked) = hears_all_but(link, &mut ctx, &[6]);
+                assert_eq!(asked, [asks_for_5(hdlc)], "{case}");
+                assert_eq!(taken(&mut link, &ctx), [], "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_frame_outside_the_window_leaves_a_standing_reject_exception_as_it_was() {
+    for in_state in STATES {
+        for (hdlc, window, outside) in OUTSIDE_AT_A_VR_OF_5 {
+            for ns in outside {
+                let mut ctx = station();
+                let link = at_a_vr_of_5(&mut ctx, hdlc, window);
+                let link = in_state(link, &mut ctx);
+                let case = format!("{link} {hdlc:02X?} k={window} N(S)={ns}");
+                let (link, asked) = hears_all_but(link, &mut ctx, &[6]);
+                assert_eq!(asked, [asks_for_5(hdlc)], "{case}");
+                let (link, asked) = hears_all_but(link, &mut ctx, &[ns]);
+                assert_eq!(asked, [], "{case}");
+                let (link, asked) = polled(link, &mut ctx, ns);
+                assert_eq!(asked, [(SupervisoryKind::Rr, 5, Final::Final, vec![])], "{case}");
+                let (mut link, asked) = hears_all_but(link, &mut ctx, &[5]);
+                assert_eq!(asked, [], "{case}");
+                assert_eq!(taken(&mut link, &ctx), [5, 6], "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_frame_outside_the_window_of_a_busy_station_draws_rnr_with_f_set_only_when_polled() {
+    for in_state in STATES {
+        for (hdlc, window, vr, outside) in [
+            (REJ_8, 4, 4, [3, 0, 0, 1]),
+            (SREJ_8, 4, 4, [3, 0, 0, 1]),
+            (SREJ_MULTIFRAME_8, 3, 3, [2, 0, 6, 7]),
+            (REJ_128, 32, 32, [31, 0, 64, 65]),
+            (SREJ_MULTIFRAME_128, 32, 32, [31, 0, 64, 65]),
+        ] {
+            for ns in outside {
+                let mut ctx = station();
+                let link = calling(&mut ctx, hdlc, window);
+                let link = in_state(link, &mut ctx);
+                let case = format!("{link} {hdlc:02X?} k={window} N(S)={ns}");
+                let unread: Vec<u8> = (0..window).collect();
+                let (link, asked) = hears_all_but(link, &mut ctx, &unread);
+                assert_eq!(asked, [], "{case}");
+                let (link, asked) = hears_all_but(link, &mut ctx, &[ns]);
+                assert_eq!(asked, [], "{case}");
+                let (mut link, asked) = polled(link, &mut ctx, ns);
+                assert_eq!(asked, [(SupervisoryKind::Rnr, vr, Final::Final, vec![])], "{case}");
+                assert_eq!(taken(&mut link, &ctx), unread, "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_last_frame_inside_the_window_is_out_of_sequence_and_asked_for_in_each_reject_mode() {
+    let rej = (SupervisoryKind::Rej, 5, Final::NotFinal, vec![]);
+    let srej = (SupervisoryKind::Srej, 5, Final::Final, vec![]);
+    for in_state in STATES {
+        for (hdlc, window, last, expected) in [
+            (REJ_8, 3, 7, &rej),
+            (REJ_8, 4, 0, &rej),
+            (REJ_128, 32, 36, &rej),
+            (SREJ_8, 2, 6, &srej),
+            (SREJ_MULTIFRAME_8, 2, 6, &srej),
+            (SREJ_128, 32, 36, &rej),
+            (SREJ_MULTIFRAME_128, 32, 36, &rej),
+            (SREJ_MULTIFRAME_128, 4, 8, &rej),
+        ] {
+            let mut ctx = station();
+            let link = at_a_vr_of_5(&mut ctx, hdlc, window);
+            let link = in_state(link, &mut ctx);
+            let case = format!("{link} {hdlc:02X?} k={window}");
+            let (_, asked) = hears_all_but(link, &mut ctx, &[last]);
+            assert_eq!(asked, std::slice::from_ref(expected), "{case}");
+        }
+    }
+}
+
+#[test]
+fn at_a_window_of_7_modulo_8_the_copy_one_behind_vr_alone_draws_nothing_and_the_rest_draw_rej() {
+    for in_state in STATES {
+        for hdlc in [REJ_8, SREJ_8, SREJ_MULTIFRAME_8] {
+            for ns in [6, 7, 0, 1, 2, 3] {
+                let mut ctx = station();
+                let link = at_a_vr_of_5(&mut ctx, hdlc, 7);
+                let link = in_state(link, &mut ctx);
+                let case = format!("{link} {hdlc:02X?} N(S)={ns}");
+                let (link, asked) = hears_all_but(link, &mut ctx, &[4]);
+                assert_eq!(asked, [], "{case}");
+                let (_, asked) = hears_all_but(link, &mut ctx, &[ns]);
+                let rej = (SupervisoryKind::Rej, 5, Final::NotFinal, vec![]);
+                assert_eq!(asked, [rej], "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_nr_of_a_frame_outside_the_window_is_taken() {
+    let mut ctx = station();
+    let link = sending(&mut ctx, Unnumbered::Sabm, 2);
+    let seq = |value| Seq::new(value, Modulus::Mod8).unwrap();
+    let text = Bytes::from_static(b"copy");
+    let copy =
+        Frame::command_i(local(), remote(), seq(7), seq(2), Poll::NoPoll, Pid::NoLayer3, text);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(copy));
+    assert_eq!(effects.transmit, []);
+    assert_eq!(effects.timers, t1_stopped());
+    assert_eq!(numbers(&link), (2, 2));
 }
 
 const T1: TimerChange = TimerChange::Start(Duration::from_millis(3680));

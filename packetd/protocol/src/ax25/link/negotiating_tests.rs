@@ -298,6 +298,18 @@ fn the_peers_frames_are_taken_and_acknowledged_while_our_xid_is_out() {
 }
 
 #[test]
+fn a_frame_outside_the_window_while_our_xid_is_out_draws_rr_when_polled_and_else_nothing() {
+    let mut ctx = station(Version::V22Minus);
+    let link = negotiating(&mut ctx);
+    let (link, _) = hears(link, &mut ctx, peers_i(0, Poll::NoPoll));
+    let (link, effects) = hears(link, &mut ctx, peers_i(0, Poll::NoPoll));
+    assert_eq!(effects, Effects::EMPTY);
+    let (link, effects) = hears(link, &mut ctx, peers_i(0, Poll::Poll));
+    assert_eq!(effects, Effects { transmit: vec![our_rr(1, Final::Final)], ..Effects::EMPTY });
+    assert_eq!(link.to_string(), "Negotiating");
+}
+
+#[test]
 fn a_peer_busy_while_our_xid_is_out_is_asked_a_t1_after_the_negotiation_ends() {
     let mut ctx = station(Version::V22Minus);
     let link = negotiating(&mut ctx);

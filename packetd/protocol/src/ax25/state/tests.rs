@@ -441,7 +441,6 @@ fn error_code_display_includes_letter() {
         (ErrorCode::M, "M:"),
         (ErrorCode::N, "N:"),
         (ErrorCode::O { octets: 257, limit: 256 }, "O:"),
-        (ErrorCode::P, "P:"),
         (ErrorCode::Q, "Q:"),
         (ErrorCode::R, "R:"),
         (ErrorCode::S, "S:"),
@@ -489,7 +488,6 @@ fn recoverable_error_codes() {
         ErrorCode::M,
         ErrorCode::N,
         ErrorCode::O { octets: 257, limit: 256 },
-        ErrorCode::P,
         ErrorCode::Q,
         ErrorCode::R,
         ErrorCode::S,
@@ -1515,19 +1513,17 @@ fn a_copy_of_a_buffered_frame_out_of_sequence_is_rejected_when_no_rej_stands() {
 }
 
 #[test]
-fn a_copy_below_vr_the_session_has_not_taken_is_answered_rr() {
+fn a_copy_below_vr_the_session_has_not_taken_draws_nothing() {
     let ctx = link_context();
     let mut conn = default_connected();
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 0, b"a")));
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(1, 0, b"b")));
     let _ = conn.take_frames();
 
-    let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 0, b"a")));
-    assert_eq!(
-        conn.take_frames(),
-        vec![local_to_remote::s_response(SupervisoryKind::Rr, 2, Final::NotFinal)]
-    );
-    assert_ne!(conn.conditions.rejected, Rejected::Rej);
+    let effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 0, b"a")));
+    assert_eq!(effects, WindowEffects { timers: all_acknowledged(&ctx), ..WindowEffects::NONE });
+    assert_eq!(conn.take_frames(), vec![]);
+    assert_eq!(conn.conditions.rejected, Rejected::Nothing);
 }
 
 #[test]
@@ -1547,7 +1543,7 @@ fn a_polled_copy_below_vr_the_session_has_not_taken_draws_one_rr_final() {
 }
 
 #[test]
-fn the_copies_a_go_back_n_burst_resends_below_vr_draw_rr_not_rej() {
+fn the_copies_a_go_back_n_burst_resends_below_vr_draw_nothing() {
     let ctx = link_context();
     let mut conn = default_connected();
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(1, 0, b"b")));
@@ -1558,11 +1554,8 @@ fn the_copies_a_go_back_n_burst_resends_below_vr_draw_rr_not_rej() {
 
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(1, 0, b"b")));
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(2, 0, b"c")));
-    assert_eq!(
-        conn.take_frames(),
-        vec![local_to_remote::s_response(SupervisoryKind::Rr, 3, Final::NotFinal)]
-    );
-    assert_ne!(conn.conditions.rejected, Rejected::Rej);
+    assert_eq!(conn.take_frames(), vec![]);
+    assert_eq!(conn.conditions.rejected, Rejected::Nothing);
 }
 
 #[test]
@@ -1587,8 +1580,7 @@ fn the_peers_rej_leaves_our_reject_exception_standing() {
 }
 
 #[test]
-fn recv_window_below_low_sends_rr() {
-    // N(S) below low (already consumed) → RR(low).
+fn a_copy_below_vr_the_session_has_taken_draws_nothing() {
     let ctx = link_context();
     let mut conn = default_connected();
 
@@ -1597,18 +1589,10 @@ fn recv_window_below_low_sends_rr() {
     conn.windows.rx.take_next();
 
     // Now frame 0 arrives again (retransmit).
-    let _effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 0, b"first")));
-
-    // RR with our current low (== V(R) == 1).
-    let frame = one_frame(&mut conn);
-    assert_eq!(
-        frame.control(),
-        ControlField::S {
-            kind: SupervisoryKind::Rr,
-            nr: Seq::new(1, Modulus::Mod8).unwrap(),
-            poll_final: PollFinal::Final(Final::NotFinal),
-        }
-    );
+    let effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 0, b"first")));
+    assert_eq!(effects, WindowEffects { timers: all_acknowledged(&ctx), ..WindowEffects::NONE });
+    assert_eq!(conn.take_frames(), vec![]);
+    assert!(conn.windows.rx.take_next().is_none());
 }
 
 fn rnr_response(ctx: &LinkContext, nr: u8) -> Frame {
@@ -1775,11 +1759,8 @@ fn recv_window_full_at_modulus_half_sends_rnr() {
     assert!(conn.flow.contains(Busy::RX));
 }
 
-/// Above-window frame when window is NOT full: distance >= window_size
-/// but < modulus/2.  Peer skipped sequence numbers — sequencing error,
-/// not flow control.  Sends REJ per AX.25 §4.3.2.4.
 #[test]
-fn recv_window_above_window_not_full_sends_rej() {
+fn a_frame_past_the_window_draws_nothing_and_the_last_one_inside_it_draws_rej() {
     let ctx = link_context();
     let mut conn = Connected::initial(Recovery::new(
         RejectMode::Rej,
@@ -1791,37 +1772,23 @@ fn recv_window_above_window_not_full_sends_rej() {
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(1, 0, b"b")));
     assert!(!conn.windows.rx.is_full());
 
-    // ns=5: distance=3=window_size.  Outside window but < modulus/2=4.
-    // Peer jumped ahead — trigger REJ, not RxBusy.
     let effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(5, 0, b"c")));
-
-    let frame = one_frame(&mut conn);
-    assert!(
-        is_supervisory(&frame, SupervisoryKind::Rej),
-        "expected REJ for above-window frame, got {:?}",
-        frame.control()
-    );
-    assert!(!conn.flow.contains(Busy::RX), "above-window should not enter RxBusy");
-    assert_eq!(conn.conditions.rejected, Rejected::Rej);
-    // Error P: N(S) out of window.
-    assert_eq!(effects.indications, vec![Indication::Error { code: ErrorCode::P }],);
-
-    // The same frame again while the REJ stands: error P again, and
-    // no second REJ.
-    let effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(5, 0, b"c")));
-    assert_eq!(
-        effects,
-        WindowEffects {
-            timers: all_acknowledged(&ctx),
-            indications: vec![Indication::Error { code: ErrorCode::P }],
-            ..WindowEffects::NONE
-        }
-    );
+    assert_eq!(effects, WindowEffects { timers: all_acknowledged(&ctx), ..WindowEffects::NONE });
     assert_eq!(conn.take_frames(), vec![]);
+    assert!(!conn.flow.contains(Busy::RX), "above-window should not enter RxBusy");
+    assert_eq!(conn.conditions.rejected, Rejected::Nothing);
 
     let effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(4, 0, b"d")));
     assert_eq!(effects.indications, vec![]);
+    assert_eq!(
+        conn.take_frames(),
+        vec![local_to_remote::s_response(SupervisoryKind::Rej, 2, Final::NotFinal)]
+    );
+    assert_eq!(conn.conditions.rejected, Rejected::Rej);
+
+    let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(5, 0, b"c")));
     assert_eq!(conn.take_frames(), vec![]);
+    assert_eq!(conn.conditions.rejected, Rejected::Rej);
 }
 
 #[test]
@@ -1844,15 +1811,22 @@ fn a_frame_is_old_or_new_by_its_place_from_vr_however_far_the_session_lags() {
                 assert_eq!(hears(&mut conn, ns), vec![]);
             }
             let vr = 4 + unread;
-            let rr = local_to_remote::s_response(SupervisoryKind::Rr, vr % 8, Final::NotFinal);
+            let first = Seq::new(vr % 8, Modulus::Mod8).unwrap();
+            let asks = |frame: &Frame| {
+                matches!(
+                    frame.control(),
+                    ControlField::S { kind: SupervisoryKind::Rej | SupervisoryKind::Srej, nr, .. }
+                        if nr == first
+                )
+            };
             let case = format!("{reject_mode:?} k={k} unread={unread}");
             for behind in 1..=k {
                 let copy = hears(&mut conn.clone(), vr - behind);
-                assert_eq!(copy, vec![rr.clone()], "{case} behind={behind}");
+                assert_eq!(copy, vec![], "{case} behind={behind}");
             }
             for ahead in 1..k {
                 let new = hears(&mut conn.clone(), vr + ahead);
-                assert!(!new.contains(&rr), "{case} ahead={ahead}: {new:?}");
+                assert!(new.iter().any(asks), "{case} ahead={ahead}: {new:?}");
             }
         }
     }
@@ -3628,18 +3602,15 @@ fn an_enquirys_answer_that_leaves_a_frame_outstanding_still_measures_the_channel
 }
 
 /// Four ahead at k = 4 is no frame the peer may send yet, and so a
-/// stale copy: RR says where we are, and nothing is rejected.
+/// stale copy: it draws nothing, and nothing is rejected.
 #[test]
-fn a_frame_the_window_ahead_is_a_stale_copy_answered_with_rr() {
+fn a_frame_the_window_ahead_is_a_stale_copy_and_draws_nothing() {
     let ctx = link_context();
     let mut conn = default_connected();
     let effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(4, 0, b"4")));
     assert_eq!(effects, WindowEffects { timers: all_acknowledged(&ctx), ..WindowEffects::NONE });
-    assert_eq!(
-        conn.take_frames(),
-        vec![local_to_remote::s_response(SupervisoryKind::Rr, 0, Final::NotFinal)]
-    );
-    assert_ne!(conn.conditions.rejected, Rejected::Rej);
+    assert_eq!(conn.take_frames(), vec![]);
+    assert_eq!(conn.conditions.rejected, Rejected::Nothing);
     assert_eq!(conn.windows.rx.occupancy(), 0);
 }
 
