@@ -184,10 +184,15 @@ services {
   is built.**  `Destinations::from_config` rejects two services that
   claim the same AX.25 callsign, SSID included.  It also rejects two
   services of the same name that have TCP addresses, because a TCP
-  caller's service is found by name.  Either conflict is a configuration
-  error, and the station does not start.  It does not compare TCP ports.
-  If two services name the same one, the second to bind it fails, and
-  stationd logs the failure and runs without that listener.
+  caller's service is found by name.  A NET/ROM alias stands for one
+  address, so two claims to one alias are rejected as well.  The aliases
+  compared are those of the services and of the `ttylink` port, the
+  node's own, and those of lsockemud's interfaces, because packetd
+  advertises all of them for this station.  Any of these conflicts is a
+  configuration error that names both claimants, and the station does
+  not start.  `from_config` does not compare TCP ports.  If two services
+  name the same one, the second to bind it fails, and stationd logs the
+  failure and runs without that listener.
 
 ## The Rust types
 

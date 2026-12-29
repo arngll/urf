@@ -8,6 +8,7 @@
 //! to, and a station ID no service claims belongs to the node.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use thiserror::Error;
@@ -74,6 +75,8 @@ pub enum Error {
         /// The service that claimed it second.
         second: String,
     },
+    #[error("{first} and {second} both advertise the alias {alias}")]
+    AliasConflict { alias: netrom::Alias, first: String, second: String },
     #[error(
         "{service} advertises {alias} but answers on no station ID: a NET/ROM alias reaches a station ID of its own"
     )]
@@ -127,6 +130,7 @@ impl<T: Clone> Destinations<T> {
     ) -> Result<Self, Error> {
         let table = Self::of_services(config, ttylink)?;
         table.beside_the_held(config)?;
+        table.each_alias_claimed_once(config)?;
         Ok(table)
     }
 
@@ -138,6 +142,30 @@ impl<T: Clone> Destinations<T> {
                     first: holder,
                     second: service.name().to_string(),
                 });
+            }
+        }
+        Ok(())
+    }
+
+    fn each_alias_claimed_once(&self, config: &crate::Config) -> Result<(), Error> {
+        let services = self
+            .advertised
+            .iter()
+            .map(|Advertised { alias, service, .. }| (*alias, service.name().to_string()));
+        let node = config.node_alias().map(|alias| (*alias, Service::<T>::Node.name().to_string()));
+        let interfaces = config
+            .interfaces()
+            .filter_map(|interface| Some((interface.addressing.alias()?, interface.holder())));
+        let mut claimed = HashMap::new();
+        for (alias, claimant) in services.chain(node).chain(interfaces) {
+            match claimed.entry(alias) {
+                Entry::Vacant(free) => {
+                    free.insert(claimant);
+                }
+                Entry::Occupied(taken) => {
+                    let first = taken.remove();
+                    return Err(Error::AliasConflict { alias, first, second: claimant });
+                }
             }
         }
         Ok(())

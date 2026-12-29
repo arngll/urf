@@ -232,7 +232,9 @@ of the NET/ROM node and its static routes, written as they are in
 the `address netrom` line of [`services.node`](#servicesnode), and other
 nodes list it with `netrom.id`.  Each service is advertised under its
 own `address netrom`, so a caller asking for `KZPAD` gets whichever
-service claimed that alias.
+service claimed that alias.  An alias may be claimed only once among the
+node, the services, `ttylink` and the interfaces of
+[`lsockemud`](#lsockemud-stationd).
 
 The node answers NET/ROM circuits at `netrom.id`.  If there is no
 `netrom` block, it answers at `station.id`, and its alias is whatever

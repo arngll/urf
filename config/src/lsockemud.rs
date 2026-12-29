@@ -150,6 +150,13 @@ impl Addressing {
         }
     }
 
+    pub(crate) fn alias(&self) -> Option<Alias> {
+        match self {
+            Self::Netrom { alias, .. } => *alias,
+            Self::Ax25 { .. } | Self::Rose { .. } => None,
+        }
+    }
+
     fn ax25(block: &KdlDocument) -> Result<Self, Error> {
         let port = required(kdl_str(block, "port")?, "port")?;
         let port =
