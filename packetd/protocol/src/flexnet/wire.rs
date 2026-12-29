@@ -12,7 +12,7 @@ use winnow::prelude::*;
 use winnow::token::one_of;
 
 use urf::codec::{self, Input};
-use urf::station::{Callsign, Ssid};
+use urf::station::{Callsign, Ssid, SsidRange};
 
 const HELLO: u8 = b'0';
 const LINK_TIME: u8 = b'1';
@@ -195,7 +195,7 @@ impl Entry {
     fn encode(&self) -> Vec<u8> {
         let Self { callsign, ssids, announcement } = self;
         let mut out = format!("{callsign:<6}").into_bytes();
-        out.extend([ssid_octet(ssids.lowest), ssid_octet(ssids.highest)]);
+        out.extend([ssid_octet(ssids.lowest()), ssid_octet(ssids.highest())]);
         let cost = match announcement {
             Announcement::Cost(cost) => cost.get(),
             Announcement::Withdrawal => 0,
@@ -209,32 +209,6 @@ impl Entry {
 pub enum Announcement {
     Cost(NonZeroU32),
     Withdrawal,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct SsidRange {
-    lowest: Ssid,
-    highest: Ssid,
-}
-
-impl SsidRange {
-    pub fn new(lowest: Ssid, highest: Ssid) -> Option<Self> {
-        (lowest <= highest).then_some(Self { lowest, highest })
-    }
-
-    pub fn lowest(self) -> Ssid {
-        self.lowest
-    }
-
-    pub fn highest(self) -> Ssid {
-        self.highest
-    }
-}
-
-impl From<Ssid> for SsidRange {
-    fn from(only: Ssid) -> Self {
-        Self { lowest: only, highest: only }
-    }
 }
 
 fn hello(input: &mut Input<'_>) -> Result<Hello, Error> {

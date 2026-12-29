@@ -14,12 +14,11 @@ use crate::arngll::beacon::{
     Beacon, Caps, MAX_PROTOCOL, MacCommand, Nonce, Param, PhyMtu, SignalReport,
 };
 use crate::flexnet::wire::{
-    Announcement, Ceiling, Entry, Flags as HelloFlags, Hello, Message, Routes, SsidRange, Suffix,
-    Ticks,
+    Announcement, Ceiling, Entry, Flags as HelloFlags, Hello, Message, Routes, Suffix, Ticks,
 };
 use crate::netrom::inp3::{Flags, Metric, Rif, Rip, RipOption, RttMessage};
 use urf::netrom::Alias;
-use urf::station;
+use urf::station::{self, SsidRange};
 use urf_protocol::ax25::Modulus;
 
 /// Proptest's case count for every codec property.

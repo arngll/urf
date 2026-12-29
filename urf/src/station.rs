@@ -240,6 +240,32 @@ impl fmt::Display for Ssid {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SsidRange {
+    lowest: Ssid,
+    highest: Ssid,
+}
+
+impl SsidRange {
+    pub fn new(lowest: Ssid, highest: Ssid) -> Option<Self> {
+        (lowest <= highest).then_some(Self { lowest, highest })
+    }
+
+    pub fn lowest(self) -> Ssid {
+        self.lowest
+    }
+
+    pub fn highest(self) -> Ssid {
+        self.highest
+    }
+}
+
+impl From<Ssid> for SsidRange {
+    fn from(only: Ssid) -> Self {
+        Self { lowest: only, highest: only }
+    }
+}
+
 // ── Id (identity) ───────────────────────────────────────────────────
 
 /// A station's logical identity: a validated callsign paired with an SSID.
@@ -613,6 +639,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_range_has_its_lowest_ssid_first() {
+        assert_eq!(SsidRange::new(Ssid::S5, Ssid::S4), None);
+        let one = SsidRange::new(Ssid::S5, Ssid::S5).expect("a range of one");
+        assert_eq!(one.lowest(), Ssid::S5);
+        assert_eq!(one.highest(), Ssid::S5);
+    }
+
+    #[test]
+    fn a_range_of_one_ssid_begins_and_ends_with_it() {
+        assert_eq!(Some(SsidRange::from(Ssid::S5)), SsidRange::new(Ssid::S5, Ssid::S5));
     }
 
     #[test]

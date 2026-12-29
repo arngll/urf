@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::ops::RangeInclusive;
 
-use urf::station::{self, Callsign, Ssid};
+use urf::station::{self, Callsign, Ssid, SsidRange};
 
 use super::Permits;
-use super::wire::{Announcement, Ceiling, Entry, SsidRange, Ticks};
+use super::wire::{Announcement, Ceiling, Entry, Ticks};
 
 const HIGHEST_CEILING: u32 = 3000;
 const LOWEST_CEILING: u32 = 16;

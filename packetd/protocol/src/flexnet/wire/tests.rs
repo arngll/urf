@@ -212,19 +212,6 @@ fn a_routes_message_without_its_carriage_return_cannot_be_read() {
     assert_malformed(b"3DB0FHN0?123 ", 13);
 }
 
-#[test]
-fn a_range_has_its_lowest_ssid_first() {
-    assert_eq!(SsidRange::new(Ssid::S5, Ssid::S4), None);
-    let one = SsidRange::new(Ssid::S5, Ssid::S5).expect("a range of one");
-    assert_eq!(one.lowest(), Ssid::S5);
-    assert_eq!(one.highest(), Ssid::S5);
-}
-
-#[test]
-fn a_range_of_one_ssid_begins_and_ends_with_it() {
-    assert_eq!(Some(SsidRange::from(Ssid::S5)), SsidRange::new(Ssid::S5, Ssid::S5));
-}
-
 fn encoded(messages: Vec<Routes>) -> Vec<Vec<u8>> {
     messages.into_iter().map(|message| Message::Routes(message).encode()).collect()
 }

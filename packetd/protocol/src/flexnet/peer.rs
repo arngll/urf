@@ -3,10 +3,10 @@
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 
-use urf::station::{self, Callsign};
+use urf::station::{self, Callsign, SsidRange};
 
 use super::Permits;
-use super::wire::{Ceiling, Entry, Flags, Hello, Message, Routes, SsidRange, Suffix, Ticks};
+use super::wire::{Ceiling, Entry, Flags, Hello, Message, Routes, Suffix, Ticks};
 
 const LONGEST_CALL: Ticks = Ticks(600);
 const LONGEST_WAIT_FOR_HELLO: Ticks = Ticks(600);
