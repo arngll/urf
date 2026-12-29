@@ -41,7 +41,7 @@ impl Station {
     async fn steps(&self) -> (bool, bool) {
         let reply = self.service.info(Request::new(v1::InfoRequest {})).await.unwrap();
         let info = Info::try_from(reply.into_inner()).unwrap();
-        (info.serves_clients, info.ports_started)
+        (info.brought_up.serves_clients, info.brought_up.ports_started)
     }
 
     fn clients(&self) -> dial::Address {
@@ -162,12 +162,15 @@ async fn each_step_is_taken_once_in_either_order_before_or_after_the_identity_is
                 }
             }
             let info = control.info().await.unwrap();
-            assert_eq!((info.serves_clients, info.ports_started), (serves, started));
+            assert_eq!(
+                (info.brought_up.serves_clients, info.brought_up.ports_started),
+                (serves, started)
+            );
         }
         assert_eq!(control.serve_clients().await.unwrap(), TakenBefore);
         assert_eq!(control.start_ports().await.unwrap(), TakenBefore);
         let info = control.info().await.unwrap();
-        assert_eq!((info.serves_clients, info.ports_started), (true, true));
+        assert_eq!((info.brought_up.serves_clients, info.brought_up.ports_started), (true, true));
         station.stack.shutdown();
     }
 }
@@ -182,7 +185,7 @@ async fn the_steps_outlive_the_connection_that_asked_for_them() {
     drop(first);
     let second = Control::over(dial::dial_lazy(&at.into()));
     let info = second.info().await.unwrap();
-    assert_eq!((info.serves_clients, info.ports_started), (true, true));
+    assert_eq!((info.brought_up.serves_clients, info.brought_up.ports_started), (true, true));
     assert_eq!(second.serve_clients().await.unwrap(), TakenBefore);
     assert_eq!(second.start_ports().await.unwrap(), TakenBefore);
 }

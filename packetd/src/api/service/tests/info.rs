@@ -3,7 +3,7 @@
 use urf::arngll;
 use urf::packet::calls::Offered;
 use urf::packet::link::{Offers, Port};
-use urf::station::wire::{Info, ports};
+use urf::station::wire::{BroughtUp, Info, ports};
 
 use super::super::info::largest_ax25;
 use super::*;
@@ -44,8 +44,7 @@ async fn info_gives_what_each_protocol_offers_and_the_figures_of_a_stream() {
         max_queued: 8,
         stream_window: 16_384,
         keepalive: Duration::from_secs(20),
-        serves_clients: false,
-        ports_started: true,
+        brought_up: BroughtUp { serves_clients: false, ports_started: true },
         disconnect_within: Duration::from_secs(30),
     };
     assert_eq!(station.info(&registered.client).await, expected);

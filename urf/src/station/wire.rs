@@ -567,9 +567,14 @@ pub struct Info {
     pub max_queued: u32,
     pub stream_window: u32,
     pub keepalive: Duration,
+    pub brought_up: BroughtUp,
+    pub disconnect_within: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BroughtUp {
     pub serves_clients: bool,
     pub ports_started: bool,
-    pub disconnect_within: Duration,
 }
 
 impl TryFrom<v1::InfoReply> for Info {
@@ -587,8 +592,10 @@ impl TryFrom<v1::InfoReply> for Info {
             max_queued: reply.max_queued,
             stream_window: reply.stream_window,
             keepalive: length("keepalive", reply.keepalive)?,
-            serves_clients: reply.serves_clients,
-            ports_started: reply.ports_started,
+            brought_up: BroughtUp {
+                serves_clients: reply.serves_clients,
+                ports_started: reply.ports_started,
+            },
             disconnect_within: length("disconnect_within", reply.disconnect_within)?,
         })
     }
@@ -607,8 +614,8 @@ impl From<Info> for v1::InfoReply {
             max_queued: info.max_queued,
             stream_window: info.stream_window,
             keepalive: Some(span(info.keepalive)),
-            serves_clients: info.serves_clients,
-            ports_started: info.ports_started,
+            serves_clients: info.brought_up.serves_clients,
+            ports_started: info.brought_up.ports_started,
             disconnect_within: Some(span(info.disconnect_within)),
         }
     }

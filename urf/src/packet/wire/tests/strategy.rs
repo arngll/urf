@@ -31,9 +31,9 @@ use crate::packet::wire::{
 use crate::rose::codec::packet::{InterruptData, Lci};
 use crate::rose::testing::max_calls;
 use crate::station::wire::{
-    Client, Conditions, Configuration, Configure, Identity, Info, Instance, Loopback, Neighbor,
-    NeighborOptions, NeighborRemove, NeighborStatus, Objects, PortIdentity, ProtocolObjects,
-    Registered, RouteRemove, Routes,
+    BroughtUp, Client, Conditions, Configuration, Configure, Identity, Info, Instance, Loopback,
+    Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, Objects, PortIdentity,
+    ProtocolObjects, Registered, RouteRemove, Routes,
 };
 use crate::station::{self, SsidRange};
 use crate::{arngll, ax25, flexnet, netrom, port, rose};
@@ -1466,8 +1466,7 @@ pub(super) fn any_info() -> impl Strategy<Value = Info> {
             max_queued: figures.1,
             stream_window: figures.2,
             keepalive: times.0,
-            serves_clients: steps.0,
-            ports_started: steps.1,
+            brought_up: BroughtUp { serves_clients: steps.0, ports_started: steps.1 },
             flexnet: steps.2,
             disconnect_within: times.1,
         })

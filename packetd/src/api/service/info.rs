@@ -3,7 +3,7 @@
 use protocol::ax25::segment::SegmentSession;
 use urf::packet::calls::{Ax25, Netrom, Offered, Rose};
 use urf::packet::link::Port;
-use urf::station::wire::Info;
+use urf::station::wire::{BroughtUp, Info};
 
 use super::{KEEPALIVE, STREAM_WINDOW, Service};
 use crate::api::outbox::QUEUED;
@@ -39,8 +39,10 @@ impl Service {
             max_queued: QUEUED.into(),
             stream_window: STREAM_WINDOW,
             keepalive: KEEPALIVE,
-            serves_clients: self.0.client_socket.is_served(),
-            ports_started: self.0.switch.ports_started(),
+            brought_up: BroughtUp {
+                serves_clients: self.0.client_socket.is_served(),
+                ports_started: self.0.switch.ports_started(),
+            },
             disconnect_within: stack.disconnect_within(),
         }
     }
