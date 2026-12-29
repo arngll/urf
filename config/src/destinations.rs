@@ -656,6 +656,31 @@ mod tests {
         assert_eq!(table.service_for(&at("N7LEM-9")), Service::Node);
     }
 
+    fn node_ids(config: &crate::Config) -> Vec<station::Id> {
+        let table = Destinations::from_config(config).unwrap();
+        let mut ids: Vec<_> = table
+            .ids()
+            .map(|(id, _)| *id)
+            .filter(|id| table.service_for(&urf::transport::Address::Station(*id)) == Service::Node)
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn the_node_answers_at_the_stations_own_id_unless_a_service_claims_it() {
+        let mut config = configured();
+        assert_eq!(node_ids(&config), [id("N7LEM")]);
+        config.services.as_mut().unwrap().node = Some(NodeService {
+            ax25: vec![Ax25Address { id: id("N7LEM-2"), ports: port::Ports::Every }],
+            ..NodeService::default()
+        });
+        assert_eq!(node_ids(&config), [id("N7LEM"), id("N7LEM-2")]);
+        config.services.as_mut().unwrap().chat.as_mut().unwrap().address =
+            vec![Address::Ax25 { id: id("N7LEM"), ports: port::Ports::Every }];
+        assert_eq!(node_ids(&config), [id("N7LEM-2")]);
+    }
+
     #[test]
     fn a_number_reaches_the_node() {
         let table = Destinations::from_config(&configured()).unwrap();

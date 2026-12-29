@@ -691,7 +691,7 @@ ttylink {
                 "netrom: N7LEM",
                 "tnc: http://127.0.0.1:9100",
                 "tls: self-signed certificate",
-                "node: answers at N7LEM-9, LEM (NET/ROM), 127.0.0.1:8009",
+                "node: answers at N7LEM, N7LEM-9, LEM (NET/ROM), 127.0.0.1:8009",
                 "telnet: 127.0.0.1:8010, [::1]:8010",
                 "ssh: [::]:8022",
                 "http: [::]:8080",
@@ -765,6 +765,44 @@ services {
         assert_eq!(
             got,
             ["station: N7LEM", "tnc: not attached", "forward: W1AW every 1h by MBL over NET/ROM",]
+        );
+    }
+
+    #[test]
+    fn a_node_block_that_names_no_address_leaves_the_node_at_the_stations() {
+        assert_eq!(
+            lines(
+                "station { id \"N7LEM\"; sockets \"/run/urf\" }\n\
+                 services { node {}; }\n"
+            ),
+            ["station: N7LEM", "tnc: not attached", "node: answers at N7LEM"]
+        );
+    }
+
+    #[test]
+    fn a_node_block_that_names_the_stations_address_lists_it_once() {
+        assert_eq!(
+            lines(
+                "station { id \"N7LEM\"; sockets \"/run/urf\" }\n\
+                 services { node { address ax25 \"N7LEM-9\"; address ax25 \"N7LEM\" }; }\n"
+            ),
+            ["station: N7LEM", "tnc: not attached", "node: answers at N7LEM, N7LEM-9"]
+        );
+    }
+
+    #[test]
+    fn a_node_does_not_answer_at_the_stations_address_when_a_service_does() {
+        assert_eq!(
+            lines(
+                "station { id \"N7LEM\"; sockets \"/run/urf\" }\n\
+                 services { node {}; bbs { address ax25 \"N7LEM\" }; }\n"
+            ),
+            [
+                "station: N7LEM",
+                "tnc: not attached",
+                "node: answers at no address of its own",
+                "bbs: answers at N7LEM",
+            ]
         );
     }
 

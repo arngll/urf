@@ -723,6 +723,12 @@ mod tests {
             "no port: packetd serves it over the loopback"
         );
 
+        let responses = stack.dispatch("c N7LEM", &mut state).await;
+        let [_, Response::Transition(Next::Call(called))] = responses.as_slice() else {
+            panic!("a call, got {responses:?}");
+        };
+        assert_eq!(*called, Called::Ax25 { port: None, dst: id("N7LEM"), via: Vec::new() });
+
         // A callsign we do not answer is still a NET/ROM circuit.
         let responses = stack.dispatch("c VK2DOT", &mut state).await;
         let [_, Response::Transition(Next::Call(called))] = responses.as_slice() else {

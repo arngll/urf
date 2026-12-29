@@ -237,7 +237,7 @@ fn the_reference_config_passes_check() {
              unix:/run/packetd-control/control.sock, \
              calls handed over at unix:/run/packetd/descriptors.sock",
             "tls: self-signed certificate",
-            "node: answers at LEM (NET/ROM)",
+            "node: answers at N7LEM, LEM (NET/ROM)",
             "telnet: 127.0.0.1:8010",
             "ssh: [::]:8022",
             "http: [::]:8080, [::]:8443 (tls)",
@@ -277,7 +277,7 @@ const KZ2X: &str = "station: KZ2X\n\
                     starts packetd: packetd /etc/urf/packetd.kdl\n\
                     starts aprsd: aprsd /etc/urf/aprsd.kdl\n\
                     tls: self-signed certificate\n\
-                    node: answers at KZNODE (NET/ROM)\n\
+                    node: answers at KZ2X, KZNODE (NET/ROM)\n\
                     telnet: [::]:23, [::]:992 (tls)\n\
                     ssh: [::]:22\n\
                     http: 127.0.0.1:8080\n\
