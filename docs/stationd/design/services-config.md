@@ -244,23 +244,23 @@ may have any name, `telnet` and `ssh` included, without taking the node's
 callers.
 
 A NET/ROM address also says what packetd should advertise, and which
-callsign the alias stands for depends on whose address it is.  A NET/ROM
-connect request names a callsign and not an alias: the calling node
-resolves the alias, and what arrives is a circuit to the callsign.
+address the alias stands for depends on whose address it is.  A NET/ROM
+connect request names an address and not an alias: the calling node
+resolves the alias, and what arrives is a circuit to the address.
 
-A service's alias stands for the service's own callsign.  LinBPQ
-advertises an application's alias with the application's own callsign
+A service's alias stands for the service's own address.  LinBPQ
+advertises an application's alias with the application's own address
 (`APPLCALL`), and `Destinations::advertised` does the same.  It yields
-each alias with its quality and the callsign it reaches, which is the
-service's first `ax25` address.  packetd then listens on that callsign
+each alias with its quality and the address it reaches, which is the
+service's first `ax25` address.  packetd then listens on that address
 over NET/ROM and advertises the alias.  If a service has a `netrom`
-address and no `ax25` address, there is no callsign for the alias to
+address and no `ax25` address, there is no address for the alias to
 reach.  That is a configuration error, and the station does not start.
 
-The node's alias stands for `netrom.id`, the callsign of the NET/ROM
+The node's alias stands for `netrom.id`, the address of the NET/ROM
 node, whatever `ax25` address the node's block has.  With `netrom { id
 "KZ2X-10" }` and `node { address ax25 "KZ2X-2"; address netrom "KZNODE"
-}`, other nodes list `KZNODE:KZ2X-10`, and a circuit to that callsign
+}`, other nodes list `KZNODE:KZ2X-10`, and a circuit to that address
 reaches the node.  `Destinations::advertised` does not yield this alias.
 `Config::node_alias` returns it, and stationd gives it to packetd with
 `netrom.id` as the node's identity.  packetd puts it in the header of
@@ -268,7 +268,7 @@ its NODES broadcasts.  A neighbor hears it there with no quality and
 works out what the route is worth from its own setting for the link,
 which is why the line takes none.  A node with an alias in a station
 with no `netrom` block is a configuration error, because there is no
-callsign for the alias to stand for.
+address for the alias to stand for.
 
 In LinBPQ, an `APPLQUAL` of zero means "do not advertise".  Here, a
 service that should not be advertised has no `netrom` address, because
