@@ -694,6 +694,8 @@ so the session treats both clients alike.
 | EOF (end of file) | 0x04 | Ctrl-D |
 | SUSP (suspend) | 0x1A | Ctrl-Z |
 | ABORT, BRK (break) | 0x1C | Ctrl-\ |
+| EC (erase character) | 0x08 | Backspace |
+| EL (erase line) | 0x15 | Ctrl-U |
 
 The octet is passed on in binary too, because the node watches for the
 interrupt in raw mode while it places a call.  At the login prompt it is part

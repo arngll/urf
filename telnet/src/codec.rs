@@ -44,6 +44,8 @@ const SUSPEND: u8 = 0xED;
 const ABORT: u8 = 0xEE;
 const BREAK: u8 = 0xF3;
 const INTERRUPT_PROCESS: u8 = 0xF4;
+const ERASE_CHARACTER: u8 = 0xF7;
+const ERASE_LINE: u8 = 0xF8;
 
 #[derive(Debug, Default)]
 pub struct Decode {
@@ -176,6 +178,8 @@ fn octet_of(command: u8) -> Option<u8> {
         END_OF_FILE => Some(urf_term::END_OF_FILE),
         SUSPEND => Some(urf_term::SUSPEND),
         ABORT | BREAK => Some(urf_term::QUIT),
+        ERASE_CHARACTER => Some(urf_term::BACKSPACE),
+        ERASE_LINE => Some(urf_term::KILL_LINE),
         _ => None,
     }
 }
