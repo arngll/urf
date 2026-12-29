@@ -168,7 +168,8 @@ fn a_polled_ui_frame_draws_rr_and_no_reject_while_an_i_frame_is_missing() {
 
 fn under_master(ctx: &mut LinkContext) -> Link {
     let sabm = remote_to_local::u_command(Unnumbered::Sabm, Poll::Poll).as_dama_master();
-    hears(Link::Disconnected(Disconnected), ctx, sabm).0
+    let (link, _) = hears(Link::Disconnected(Disconnected), ctx, sabm);
+    link.take_turn(ctx).0
 }
 
 fn writes(link: Link, ctx: &mut LinkContext) -> Link {
@@ -189,6 +190,8 @@ fn a_masters_polled_ui_frame_is_a_turn_which_its_answer_begins() {
     let link = under_master(&mut ctx);
     let link = writes(link, &mut ctx);
     let (link, effects) = hears(link, &mut ctx, ui(Poll::Poll).as_dama_master());
+    assert_eq!(effects, Effects::EMPTY);
+    let (link, effects) = link.take_turn(&mut ctx);
     assert_eq!(link.to_string(), "Connected");
     assert_eq!(effects.transmit, [rr(0), our_i()]);
 }
@@ -199,8 +202,7 @@ fn the_answer_to_a_polled_ui_frame_that_is_no_masters_waits_for_the_turn() {
     let link = under_master(&mut ctx);
     let (link, effects) = hears(link, &mut ctx, ui(Poll::Poll));
     assert_eq!(effects, Effects::EMPTY);
-    assert!(link.holding());
-    let (_, effects) = link.handle(&mut ctx, Event::Polled);
+    let (_, effects) = link.take_turn(&mut ctx);
     let t3 = Timers::start(TimerId::T3, ctx.params.idle_timeout);
     assert_eq!(effects, Effects { timers: t3, ..alone(rr(0)) });
 }

@@ -102,7 +102,6 @@ pub(super) fn event(event: &Event) -> String {
         Event::T2Expired => String::from("T2"),
         Event::T3Expired => String::from("T3"),
         Event::LifetimeExpired => String::from("lifetime"),
-        Event::Polled => String::from("polled"),
     }
 }
 

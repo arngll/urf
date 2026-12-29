@@ -358,17 +358,6 @@ fn an_enquiry_stays_queued_behind_an_rr_a_rej_or_an_iframe() {
     }
 }
 
-/// A window holds only what waits to go out.
-#[test]
-fn a_window_holds_only_what_waits() {
-    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
-    assert!(!tw.holding());
-    tw.push(remote_to_local::s_response(SupervisoryKind::Rr, 1, Final::NotFinal));
-    assert!(tw.holding());
-    tw.take_frames();
-    assert!(!tw.holding());
-}
-
 // =========================================================================
 // Untouched: what a new window may replace without loss
 // =========================================================================

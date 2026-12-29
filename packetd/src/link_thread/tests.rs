@@ -943,6 +943,31 @@ fn a_dama_poll_of_another_link_wakes_this_one_to_send_the_disc_it_holds() {
     assert_eq!(sent(&port_rx, "the DISC"), disc);
 }
 
+fn masters_poll(nr: u8) -> Frame {
+    let nr = Seq::new(nr, Modulus::Mod8).unwrap();
+    Frame::command_s(id("NJ7P"), id("N7LEM"), SupervisoryKind::Rr, nr, Poll::Poll).as_dama_master()
+}
+
+#[test]
+fn text_a_full_window_left_waiting_goes_in_the_turn_of_the_poll_that_makes_room_for_it() {
+    let params = LinkParams { dama_slave: true, ..test_link_params() };
+    let (mut lt, frame_tx, port_rx, session) = connected_with_session_speaking(params);
+    deliver(&mut lt, &frame_tx, &masters_poll(0));
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), []);
+
+    let lines = [&b"1"[..], b"2", b"3", b"4", b"5"].map(|line| (Pid::NoLayer3, line.into()));
+    for (pid, line) in lines.clone() {
+        session.send(pid, line).unwrap();
+    }
+    lt.process_requests();
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), []);
+
+    deliver(&mut lt, &frame_tx, &masters_poll(0));
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), lines[..WINDOW]);
+    deliver(&mut lt, &frame_tx, &masters_poll(4));
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), lines[WINDOW..]);
+}
+
 #[test]
 fn a_link_that_comes_up_tells_its_session() {
     let (_lt, _frame_tx, _port_rx, mut session) = connected_with_session();
@@ -1684,7 +1709,7 @@ fn a_batch_is_acknowledged_once_the_peer_has_all_its_frames() {
     assert_eq!(unacknowledged(&lt), [(3, 2)]);
     for (nr, left) in [(1, vec![(3, 1)]), (2, vec![])] {
         deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, nr));
-        lt.handle_event(Event::Polled);
+        lt.forget_acknowledged();
         assert_eq!(unacknowledged(&lt), left);
     }
 }
