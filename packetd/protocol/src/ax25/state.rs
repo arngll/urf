@@ -1703,11 +1703,29 @@ impl Connected {
             }
             SupervisoryKind::Rnr => self.peer_busy(ctx),
             SupervisoryKind::Rej => self.rejected(ctx, frame.nr, advanced),
-            SupervisoryKind::Srej => self.send_selected(ctx, frame.nr, frame.selected),
+            SupervisoryKind::Srej => {
+                self.selectively_rejected(ctx, frame.nr, frame.selected, advanced)
+            }
         }
     }
 
-    fn send_selected(&mut self, ctx: &LinkContext, nr: Seq, selected: Selected) -> WindowEffects {
+    fn selectively_rejected(
+        &mut self,
+        ctx: &LinkContext,
+        nr: Seq,
+        selected: Selected,
+        advanced: bool,
+    ) -> WindowEffects {
+        let indications = self.send_selected(ctx, nr, selected);
+        let timers = if self.va() == self.vs() {
+            self.acknowledged(ctx, advanced)
+        } else {
+            Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
+        };
+        WindowEffects { timers, indications, round_trip: self.sent_again() }
+    }
+
+    fn send_selected(&mut self, ctx: &LinkContext, nr: Seq, selected: Selected) -> Vec<Indication> {
         let (frames, indications) = match selected {
             Selected::Frames(frames) => (frames, vec![]),
             Selected::Unreadable(list) => (vec![nr], vec![Indication::SrejListUnreadable { list }]),
@@ -1716,7 +1734,7 @@ impl Connected {
         for ns in frames {
             self.windows.tx.retransmit_one(ctx.local_id, ctx.remote_id, vr, ns);
         }
-        WindowEffects { indications, round_trip: self.sent_again(), ..WindowEffects::NONE }
+        indications
     }
 
     /// The peer's REJ, its N(R) taken: what is unacknowledged from `nr`
@@ -2325,7 +2343,7 @@ impl TimerRecovery {
             SupervisoryKind::Srej => {
                 let tx = &self.inner.windows.tx;
                 let selected = frame.selected.without(|ns| tx.sent_since_enquiry(ns));
-                self.inner.send_selected(ctx, frame.nr, selected).indications
+                self.inner.send_selected(ctx, frame.nr, selected)
             }
             SupervisoryKind::Rr | SupervisoryKind::Rej => {
                 self.resend_from_va(ctx);

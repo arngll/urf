@@ -2157,13 +2157,23 @@ the poll goes when it is due however often the peer says it is busy
 (urf-knn.68.371).  A final RNR that ends recovery does the
 same.  A REJ that sends frames again starts T1 over and stops
 T3, as C4.4's REJ stops both and the frame that pops off the queue
-starts T1.  The first frame out starts T1 and stops T3 (C4.4, "I frame
+starts T1.  An SREJ does the same (`Connected::selectively_rejected`),
+with F set or clear, since C4.4c stops T3 and starts T1 when the frame
+it names goes again; one with F set that acknowledges everything stops
+T1 and starts T3, as an RR would.  Were T1 left where the first copies
+had started it, it could run out with the second copy still on its way,
+and the link would enter recovery and poll for nothing.  The first
+frame out starts T1 and stops T3 (C4.4, "I frame
 pops off queue"), and a link that comes up on our call starts T3 (the
 UA in C4.2), as one that answered a SABM(E) always has.  So T3 runs
 only while nothing is outstanding.  In timer recovery an I or S frame
 that is not the final response takes its N(R) and leaves T1 and T3
 alone, as Linux's state 4 does: only the final response ends
-recovery, and T1 running out is what asks for it.  Under a DAMA
+recovery, and T1 running out is what asks for it.  That holds for a REJ
+or an SREJ that has frames sent again too, where figure C4.5 starts T1
+over.  Each T1 that runs out in recovery counts toward N2, so a peer
+that sent one such frame after another, each within T1 of the last,
+would keep the link from ever counting to N2.  Under a DAMA
 master T3 is never stopped on a link that is up, being what notices
 the master gone.
 
@@ -6056,7 +6066,10 @@ everything from V(A), the revision marks that step as removed and pushes
 the one frame onto the queue.  The figure starts T1 over for an SREJ with
 F clear as well.  packetd lets T1 run on there, since such a frame
 acknowledges nothing, and a peer that sent one after another would
-otherwise keep the link from ever reaching N2.
+otherwise keep the link from ever reaching N2.  T1 runs on for the same
+reason when a REJ that is not the final response has frames sent again
+in recovery.  Outside recovery an SREJ starts T1 over whichever way F is
+set, as "T1 and T3 follow acknowledgments" above describes.
 
 An SREJ sent before the peer heard the enquiry can cross it, and the peer
 then asks for the same frame once more in its answer: Direwolf answers an
