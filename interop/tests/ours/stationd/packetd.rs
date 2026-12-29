@@ -1071,7 +1071,17 @@ fn a_station_with_its_helpers_apart_from_its_daemons_answers_telnet_and_the_air_
     let b_telnet = vk2dot_called_by_n7lem(&mut stations, &b);
 
     stations.call_until(
-        &["N7LEM", "--from", "K1ABC", "--sessions", &stations.sessions(1), "--seconds", "3"],
+        &[
+            "N7LEM",
+            "--from",
+            "K1ABC",
+            "--port",
+            "vhf",
+            "--sessions",
+            &stations.sessions(1),
+            "--seconds",
+            "3",
+        ],
         "N7LEM > ",
         "over ax25",
         Duration::from_secs(30),
