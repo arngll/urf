@@ -313,7 +313,7 @@ The discipline therefore needs no separate behavior for RF.
 
 **The `Tty` service** is on the session's station socket (4.4), so it
 lasts exactly as long as the session.  Its operations take `urf-term`'s
-`Mode`, `EchoPolicy`, `LineEnding` and `Charset`:
+`Mode`, `EchoPolicy`, `LineEnding`, `Charset` and `Keys`:
 
 | Operation | termios analogue | Effect |
 |---|---|---|
@@ -321,6 +321,7 @@ lasts exactly as long as the session.  Its operations take `urf-term`'s
 | `SetMode(Cooked \| Raw)` | `ICANON` on or off | cooked: line editing, echo as set, output line-ending conversion; raw: bytes pass both ways untouched, with no echo |
 | `SetEcho(None \| Character \| Line)` | `ECHO` | `None` while a password is typed |
 | `SetCharset(Ascii \| Utf8)` | `IUTF8` | how erase counts a character |
+| `SetKeys(None \| Unix)` | `VEOL` | `Unix`: Ctrl-C, Ctrl-D, Ctrl-Z and Ctrl-\ end a cooked read at once ([tty](tty.md), "Keys That End a Read") |
 | `Drain` | `tcdrain` | returns when every byte the child has written has been written to the caller's connection, and fails when that connection ends first |
 
 The line ending is fixed by the origin, and `Get` reports it.
@@ -358,7 +359,9 @@ read raw.
 
 **What the child reads.**  In cooked mode each line reaches the child's
 standard input ended by one LF, as `ICRNL` would deliver it, and the
-input offset counts that byte.  In raw mode the child reads the bytes as
+input offset counts that byte.  If one of the keys the child asked for ended
+the read, the key stands where the LF would, and is counted in the same
+way.  In raw mode the child reads the bytes as
 they arrived.  Line endings in what the child writes are converted to
 the origin's in cooked mode and left alone in raw.
 

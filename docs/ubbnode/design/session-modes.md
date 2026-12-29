@@ -215,12 +215,14 @@ wraps its controller:
   publishes what the user says.  It reads lines from the `Tty` and has a
   small set of commands of its own (`/B`, `/S`, etc.).
 - **Gateway mode** has no commands except `/B` (or `/BYE`).  It relays
-  everything else.
+  everything else, and sends Ctrl-C, Ctrl-D, Ctrl-Z and Ctrl-\ on as soon
+  as they are typed ("Cooked and raw mode").
 
 Chat, CONVERS and the gateway share one loop (`mode::relay`).  It reads the
 user's lines, shows what the far end says, and applies the idle limit.  The far
 end is a conference or a called station (`FarEnd`), and says what is next to
-show, what a typed line does, and whether it can take another line yet.  Only a
+show, how to read what the user types, what a typed line does, and whether it
+can take another line yet.  Only a
 called station ever says no to that: while its circuit has no room, the
 gateway keeps the user's last line and reads no more, and still shows what the
 station sends.
@@ -518,11 +520,28 @@ body does not, because the text of a message is not a command.  Only the
 size of the whole body is limited, to 1 MiB, and the BBS aborts a message
 that is larger.
 
-The gateway reads its user's lines with `read_line` too, because it has
-to see `/B`, and sends each one on with a CR.  Data from the far end is
+The gateway reads its user's lines in cooked mode too, because it has to
+see `/B`, and sends each one on with a CR.  Data from the far end is
 written to the terminal as it arrives, also while the circuit has no room
 for the user's last line.  The next line, and so a `/B`, is read once the
 circuit has taken that one.
+
+A called station may be a Unix system with a command running that the user
+wants to stop, and Ctrl-C is of no use there if it waits for the end of a
+line.  The gateway therefore reads with `read_line_or_key`, with which
+Ctrl-C, Ctrl-D, Ctrl-Z and Ctrl-\ end the read at once
+([tty](../../stationd/design/tty.md), "Keys That End a Read").  It sends what
+was typed on the line before the key, and then the key, and adds no CR.  This
+is not a line, so `/B` followed by Ctrl-C goes to the far station and does
+not hang up.  A user who ends a message to a BBS with Ctrl-Z and Enter sends
+the same octets as if the two had gone together, 0x1A and CR.  Every other
+control character waits for the end of its line.  A key is typing like any
+other, so while the circuit has no room it waits its turn behind what was
+typed before it.
+
+The other modes read with `read_line`, where the four keys are part of the
+line, and that includes whatever mode the user goes back to when the call
+ends.
 
 Non-interactive modes (FBB, ABTP, DIDADIT) need **raw mode**, in which
 bytes pass through without interpretation.
@@ -534,7 +553,7 @@ bytes pass through without interpretation.
    binary-clean.
 2. **IO level**: echo, line editing and control character processing are
    suppressed.  `read_raw_bytes` returns bytes as received, and
-   `read_line` is not used.
+   `read_line` and `read_line_or_key` are not used.
 
 The two are coupled, so entering raw mode at the IO level should also
 switch the transport.
@@ -545,8 +564,8 @@ and `tty.set_mode(Mode::Cooked)` when it is done.  The gateway's factory
 does the same around placing a call, so that it can watch for the
 interrupt byte.  The other modes do not call `set_mode`, because a read
 switches the terminal too: `read_raw_bytes`, which FbbRelay uses, puts
-it in raw mode, and `read_line`, which the interactive modes use, puts
-it in cooked mode.
+it in raw mode, and `read_line` and `read_line_or_key`, which the
+interactive modes use, put it in cooked mode.
 
 ## IO and mode transitions
 
@@ -556,6 +575,7 @@ bytes back into the input stream:
 ```rust
 impl Tty {
     fn read_line(&mut self) -> ...;
+    fn read_line_or_key(&mut self) -> ...;
     fn send(&mut self, text: &str) -> ...;
     fn send_raw(&mut self, bytes: &[u8]) -> ...;
     fn read_raw_bytes(&mut self, buf: &mut [u8]) -> ...;

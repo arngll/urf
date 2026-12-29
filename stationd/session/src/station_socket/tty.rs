@@ -4,7 +4,7 @@ use station_api::v1;
 use tonic::transport::Channel;
 
 use urf::stationd::Error;
-use urf_term::{Applied, Change, Charset, EchoPolicy, LineEnding, Mode};
+use urf_term::{Applied, Change, Charset, EchoPolicy, Keys, LineEnding, Mode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Written(pub u64);
@@ -52,6 +52,13 @@ pub fn charset(charset: Charset) -> v1::Charset {
     }
 }
 
+pub fn keys(keys: Keys) -> v1::Keys {
+    match keys {
+        Keys::None => v1::Keys::None,
+        Keys::Unix => v1::Keys::Unix,
+    }
+}
+
 pub fn applied(applied: Applied) -> v1::Applied {
     v1::Applied { input: applied.read, partial_line: applied.partial_line }
 }
@@ -91,6 +98,14 @@ pub fn read_charset(charset: v1::Charset) -> Option<Charset> {
         v1::Charset::Unspecified => None,
         v1::Charset::Ascii => Some(Charset::Ascii),
         v1::Charset::Utf8 => Some(Charset::Utf8),
+    }
+}
+
+pub fn read_keys(keys: v1::Keys) -> Option<Keys> {
+    match keys {
+        v1::Keys::Unspecified => None,
+        v1::Keys::None => Some(Keys::None),
+        v1::Keys::Unix => Some(Keys::Unix),
     }
 }
 
@@ -156,6 +171,11 @@ impl Tty {
         Ok(read_applied(self.client.set_charset(request).await?.into_inner()))
     }
 
+    pub async fn set_keys(&mut self, to: Keys, after: Written) -> Result<Applied, Error> {
+        let request = v1::SetKeysRequest { keys: keys(to).into(), output: after.0 };
+        Ok(read_applied(self.client.set_keys(request).await?.into_inner()))
+    }
+
     pub async fn drain(&mut self, after: Written) -> Result<(), Error> {
         self.client.drain(v1::DrainRequest { output: after.0 }).await?;
         Ok(())
@@ -169,6 +189,7 @@ impl urf_term::remote::Control for Tty {
             Change::Mode(to) => self.set_mode(to, after).await,
             Change::Echo(to) => self.set_echo(to, after).await,
             Change::Charset(to) => self.set_charset(to, after).await,
+            Change::Keys(to) => self.set_keys(to, after).await,
         };
         applied.map_err(|e| {
             log::warn!("the line discipline did not take {change:?}: {e}");

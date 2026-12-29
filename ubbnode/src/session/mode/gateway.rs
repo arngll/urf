@@ -5,15 +5,14 @@
 //! Design: [session-modes](/docs/ubbnode/design/session-modes.md)
 //!
 //! [`GatewayMode`] implements [`Mode`] for outbound calls.  It handles the
-//! exit commands (`/B`, `/BYE`) itself, and sends all other input to the
+//! exit commands (`/B`, `/BYE`) itself, and sends every other line to the
 //! remote station with a trailing CR.
 
-use bstr::BStr;
 use urf::circuit::{Close, Queued, Reason, Received, Reset, loss_shown, reset_shown};
 
 use crate::calls::Placed;
 use crate::session::{CallersCircuit, Paclen, State};
-use urf_term::Tty;
+use urf_term::{LINE_TOO_LONG, LineOrKey, Tty};
 
 use super::relay::{self, FarEnd, Then};
 use super::{Leave, Mode};
@@ -23,8 +22,8 @@ use async_trait::async_trait;
 ///
 /// Each outbound call gets a new instance, which is not cached.
 ///
-/// User input is read a line at a time with `read_line`.  The CR added to
-/// each line follows the AX.25 and NET/ROM convention.
+/// User input is read a line at a time with `read_line_or_key`.  The CR
+/// added to each line follows the AX.25 and NET/ROM convention.
 pub(crate) struct GatewayMode {
     placed: Option<Placed>,
 }
@@ -71,9 +70,14 @@ async fn was_reset(caller: &mut Option<CallersCircuit>) {
 
 impl FarEnd for Call {
     type Heard = Heard;
+    type Typed = LineOrKey;
 
     fn takes_typing(&self) -> bool {
         self.typed.is_empty()
+    }
+
+    async fn read(tty: &mut Tty) -> Result<LineOrKey, urf_term::Error> {
+        tty.read_line_or_key().await
     }
 
     async fn next(&mut self) -> Heard {
@@ -107,11 +111,16 @@ impl FarEnd for Call {
         }
     }
 
-    async fn typed(&mut self, line: &BStr) -> Then {
-        if super::is_bye(line) {
-            return Then::Leave(Some(Leave::Back));
-        }
-        for piece in self.paclen.pieces(&[line, b"\r".as_slice()].concat()) {
+    async fn typed(&mut self, typed: LineOrKey) -> Then {
+        let octets = match typed {
+            LineOrKey::Line(line) if super::is_bye(&line) => {
+                return Then::Leave(Some(Leave::Back));
+            }
+            LineOrKey::Line(line) => [&line[..], b"\r"].concat(),
+            LineOrKey::Key { typed, key } => [&typed[..], &[key]].concat(),
+            LineOrKey::TooLong => return Then::Show(Some(LINE_TOO_LONG.into())),
+        };
+        for piece in self.paclen.pieces(&octets) {
             self.typed.push(piece);
         }
         Then::Show(None)

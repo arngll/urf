@@ -9,8 +9,8 @@ descriptor 3 ([session-manager.md](session-manager.md) 4.1.1).  For a
 party on TTY-Link it is stationd.  In the spawned program,
 `urf_term::remote::spawn` gives the session the same `Tty` interface, a
 `TtyReader` and a `TtyWriter`, over its standard input and output.  It
-sends each mode or echo change to its parent through a `Control`, with
-the offset of the output written before the change.
+sends each change of mode, echo or keys to its parent through a
+`Control`, with the offset of the output written before the change.
 
 The parent's discipline has already edited what a cooked session reads
 there, but not what the session read raw and then put back.  The spawned
@@ -23,6 +23,13 @@ line is the second half of a CR LF pair, as it is in the TTY task.  The
 program cannot know whether the caller ended that line with CR, so a
 caller who ends lines with LF alone, and types an empty line while a call
 is being placed, loses that empty line.
+
+A key that ends a read (§ Keys That End a Read) is delivered straight after
+what was typed before it, with no LF.  The program edits its input with the
+same set of keys as its parent, so its own editor ends the read at the same
+octet.  If the program has gone back to reading lines by the time the key
+arrives, the key and what was typed before it are the start of the next
+line, as they are in the TTY task.
 
 The parent answers each change of mode with the number of bytes it had
 delivered before the change, and the program reads up to that offset
@@ -108,7 +115,8 @@ Three actors, three handles:
    - `TtyReader`: unique owner, provides `read(&mut self)`.
      Only one read may be outstanding at a time.
    - `TtyWriter`: cloneable, provides `write_str`, `write_text`,
-     `write`, `set_mode`, `set_echo`, `apply`, `settings`, `flush`.
+     `write`, `set_mode`, `set_echo`, `set_keys`, `apply`, `settings`,
+     `flush`.
      The session can write (prompts, mode changes) while a read is
      pending.
 
@@ -157,8 +165,8 @@ The TTY task owns:
   bytes that are put back, because they were typed before it.
 - **`input: BytesMut`**: received bytes that no read has consumed,
   exactly as they arrived.  Input is processed **on demand**.  A cooked
-  read removes and edits bytes only up to the CR or LF that ends its own
-  line.  A raw read returns them unchanged.  Bytes after a completed line
+  read removes and edits bytes only up to the CR, LF or key that ends its
+  own line.  A raw read returns them unchanged.  Bytes after a completed line
   are not edited, echoed or discarded until a later read consumes them.
   **A mode switch never discards input**.  It changes only how the next
   read processes it, so a command line and the binary data that the
@@ -175,6 +183,8 @@ The TTY task owns:
 - **`charset: Charset`**: ASCII or UTF-8, the character set in which the
   line editor interprets `line_buf` (see Encoding).  It is ASCII unless
   the session changes it.
+- **`keys: Keys`**: the keys that end a cooked read at once (§ Keys That
+  End a Read).  There are none unless the session asks for them.
 - **`feed_rx: mpsc::Receiver<Bytes>`**: input from the network.
   The TTY pulls from this when it needs more data.
 - **`cmd_rx: mpsc::Receiver<Cmd>`**: commands from the session.
@@ -267,6 +277,46 @@ network *before* returning the line to the session.  A line that is read
 in parts is echoed one part at a time, with the line ending after the
 last.
 
+## Keys That End a Read
+
+```rust
+pub enum Keys {
+    /// No key ends a read.
+    None,
+    /// Ctrl-C, Ctrl-D, Ctrl-Z and Ctrl-\, the keys that a Unix terminal
+    /// acts on.
+    Unix,
+}
+```
+
+A control character that the line editor has no use for is part of the
+line, and the session gets it when CR or LF ends the line.  That is too late
+for a user whose call has reached a Unix system, where Ctrl-C is meant for a
+command that is running now.  So a session can ask for the keys that a Unix
+terminal acts on to end a cooked read at once, much as `VEOL` in termios
+names one more character that ends a line.
+
+The read then returns `Read::Key`, which has what was typed on the line
+before the key, after editing, and the key.  The two are apart, and apart
+from `Read::Line`, because the session must be able to tell a line that the
+user ended from one that a key cut short.  The line that the TTY holds is
+then empty, so backspace cannot erase what went with the key.  The key is
+not echoed.
+
+The set is one of two and not a list of characters, because a list could
+name CR or backspace, which the editor needs for itself.  ESC is not in the
+set.  A terminal sends an arrow key as ESC and more characters, and a read
+that ended at the ESC would leave the rest of them in the next line.
+
+`Tty` sets the keys as it sets the mode, by the read that the session asks
+for.  `Tty::read_line_or_key` asks the TTY for the Unix keys and returns a
+`LineOrKey`.  `Tty::read_line` asks for none, and its result has no case for
+a key.  A session therefore cannot leave the keys set for whatever reads
+after it.  A read that was given up may already have ended with a key when
+the session goes back to `read_line`.  `Tty` then makes what it returned the
+start of the next line, where the key would have been if the keys had not
+been asked for.
+
 ## Session Interface
 
 The TTY returns `Bytes`, not `String`.  It parses line boundaries but
@@ -284,6 +334,8 @@ pub enum Read {
     Line(Bytes),
     /// The next `max_size` bytes of a line that goes on after them.
     Part(Bytes),
+    /// What was typed before one of the session's `Keys`, and the key.
+    Key { typed: Bytes, key: u8 },
     /// Raw bytes, returned in raw mode.
     Raw(Bytes),
 }
@@ -296,9 +348,10 @@ impl TtyReader {
     /// Read from the TTY.
     ///
     /// In cooked mode, pends until CR or LF completes a line; returns
-    /// `Read::Line` with the line content (without terminator).
-    /// A line longer than `max_size` comes in `Read::Part`s of
-    /// that length, and then a `Read::Line` with the rest.
+    /// `Read::Line` with the line content (without terminator), or
+    /// `Read::Key` if a key completes it.  A line longer than
+    /// `max_size` comes in `Read::Part`s of that length, and then a
+    /// `Read::Line` with the rest.
     ///
     /// In raw mode, pends until at least one byte is available;
     /// returns `Read::Raw` with up to `max_size` bytes.
@@ -339,8 +392,11 @@ impl TtyWriter {
     async fn set_echo(&self, echo: Option<EchoPolicy>)
         -> Result<(), Error>;
 
-    /// Change the mode, the echo policy or the character set, and
-    /// return how many bytes of input had been read before the change,
+    /// Change which keys end a cooked read at once.
+    async fn set_keys(&self, keys: Keys) -> Result<(), Error>;
+
+    /// Change the mode, the echo policy, the character set or the keys,
+    /// and return how many bytes of input had been read before the change,
     /// and how many the line being edited held.
     async fn apply(&self, change: Change) -> Result<Applied, Error>;
 
@@ -391,9 +447,14 @@ one byte, and returns `Typed::TooLong` once the line has ended.  A
 session that reads a command tells the caller, with the text in
 `LINE_TOO_LONG`, that the line was not taken, and reads the next one.
 
+`Tty::read_line_or_key` has the limit of `read_line`.  A key can end a line
+of exactly that length, as CR can.  If the line is longer, the key is
+refused with it, and the caller, who is told so, can press the key again.
+
 The program that runs the TTY for a spawned program cannot know what the
 spawned program is reading, so it has no limit.  It writes each part to
-the spawned program as it is, and a line with its line feed.  The spawned
+the spawned program as it is, a key straight after what was typed before
+it, and a line with its line feed.  The spawned
 program's own `Tty` applies the limit, and a spawned program that reads
 its standard input itself gets the whole line.
 
@@ -429,8 +490,8 @@ every program that runs one calls it.
 3. Enter read loop:
    a. Take bytes from `input` one at a time through line editing
       (backspace, ^U, ^W, tab, CR, LF, NUL stripping), accumulating
-      echo.  **Stop at the CR or LF that completes the line**.  The bytes
-      after it belong to later reads and stay in `input`,
+      echo.  **Stop at the CR, LF or key that completes the line**.  The
+      bytes after it belong to later reads and stay in `input`,
       unprocessed.  Send the echo for the bytes taken (character
       mode).  If a line completed, return it (echoing it in line
       mode).
@@ -441,7 +502,7 @@ every program that runs one calls it.
       the command channel (biased first) and the network channel:
       - **Session command** (checked first, because it is rare
         and time-sensitive): handle inline (write, set_mode,
-        set_echo, flush).  Loop back to (a), or go on as a raw
+        set_echo, set_keys, flush).  Loop back to (a), or go on as a raw
         read if the mode changed to raw.
       - **Network data**: append it to `input`, unprocessed.
         Loop back to (a).
@@ -490,7 +551,7 @@ time-sensitive:
   (The session might write a prompt while waiting for input.)
 - **`set_mode`**: mode changes take effect on the next loop
   iteration, where the read takes its input as the new mode says.
-- **`set_echo`**: takes effect immediately.
+- **`set_echo`** and **`set_keys`**: take effect immediately.
 - **`flush`**: the reply is passed to `NetworkHandle::flush()`, behind
   what was written before it, and the flush fails if the reply is dropped
   without an answer.  The TTY does not wait for the answer.  It goes on
@@ -573,6 +634,7 @@ When in cooked mode, the TTY processes input bytes one at a time:
 | CR (0x0D)    | Append `\n` to `line_buf` (line complete).    |
 | LF (0x0A)    | As CR, but ignored straight after a CR.       |
 | NUL (0x00)   | Ignored.                                      |
+| ^C, ^D, ^Z, ^\ | With `Keys::Unix`, end the read; otherwise append to `line_buf`. |
 
 Callers do not agree on what ends a line.  A terminal and a radio caller
 send CR, some programs send CR LF, and an SSH client that has asked for
@@ -607,6 +669,7 @@ Echo is generated per-byte:
 | Tab          | Spaces to next 8-col stop.   | None.     |
 | CR or LF     | Configured line ending.      | Line + ending. |
 | LF of CR LF  | None.                        | None.     |
+| A key that ends the read | None.            | The line, no ending. |
 
 Tab stops are at 8-column boundaries.  Backspace over a tab erases
 the correct number of visual columns, not just one.

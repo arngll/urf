@@ -177,6 +177,7 @@ where
             }
             Change::Echo(echo) => self.state.echo = echo,
             Change::Charset(charset) => self.state.charset = charset,
+            Change::Keys(keys) => self.state.keys = keys,
         }
     }
 

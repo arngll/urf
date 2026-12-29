@@ -12,6 +12,7 @@ service Tty {
   rpc SetMode(SetModeRequest) returns (Applied);
   rpc SetEcho(SetEchoRequest) returns (Applied);
   rpc SetCharset(SetCharsetRequest) returns (Applied);
+  rpc SetKeys(SetKeysRequest) returns (Applied);
   rpc Drain(DrainRequest) returns (DrainReply);
 }
 
@@ -41,6 +42,12 @@ enum Charset {
   CHARSET_UTF8 = 2;
 }
 
+enum Keys {
+  KEYS_UNSPECIFIED = 0;
+  KEYS_NONE = 1;
+  KEYS_UNIX = 2;
+}
+
 message GetRequest {}
 
 message Terminal {
@@ -64,6 +71,11 @@ message SetEchoRequest {
 
 message SetCharsetRequest {
   Charset charset = 1;
+  uint64 output = 2;
+}
+
+message SetKeysRequest {
+  Keys keys = 1;
   uint64 output = 2;
 }
 

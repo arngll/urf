@@ -97,21 +97,29 @@ pub(super) trait Relay: Send {
 
 pub(super) trait FarEnd: Send {
     type Heard: Send;
+    type Typed: Send;
 
     fn takes_typing(&self) -> bool;
+
+    async fn read(tty: &mut Tty) -> Result<Self::Typed, urf_term::Error>;
 
     async fn next(&mut self) -> Self::Heard;
 
     fn heard(&mut self, heard: Self::Heard) -> Then;
 
-    async fn typed(&mut self, line: &BStr) -> Then;
+    async fn typed(&mut self, typed: Self::Typed) -> Then;
 }
 
 impl<M: Relay> FarEnd for M {
     type Heard = Option<Down>;
+    type Typed = Typed;
 
     fn takes_typing(&self) -> bool {
         true
+    }
+
+    async fn read(tty: &mut Tty) -> Result<Typed, urf_term::Error> {
+        tty.read_line().await
     }
 
     async fn next(&mut self) -> Option<Down> {
@@ -127,10 +135,14 @@ impl<M: Relay> FarEnd for M {
         }
     }
 
-    async fn typed(&mut self, line: &BStr) -> Then {
+    async fn typed(&mut self, typed: Typed) -> Then {
+        let line = match typed {
+            Typed::Line(line) => line,
+            Typed::TooLong => return Then::Show(Some(LINE_TOO_LONG.into())),
+        };
         let kind = self.attached().kind;
-        let typed = Relay::typed(self, line).await;
-        typed.unwrap_or_else(|e| Then::Show(Some(unavailable(kind)(e).into())))
+        let then = Relay::typed(self, line.as_bstr()).await;
+        then.unwrap_or_else(|e| Then::Show(Some(unavailable(kind)(e).into())))
     }
 }
 
@@ -168,13 +180,10 @@ pub(super) async fn relay<F: FarEnd>(
         let idle_deadline = state.idle_deadline();
         let takes_typing = far_end.takes_typing();
         let then = tokio::select! {
-            typed = tty.read_line(), if takes_typing => {
+            typed = F::read(tty), if takes_typing => {
                 let Ok(typed) = typed else { return None };
                 state.touch();
-                match typed {
-                    Typed::Line(line) => far_end.typed(line.as_bstr()).await,
-                    Typed::TooLong => Then::Show(Some(LINE_TOO_LONG.into())),
-                }
+                far_end.typed(typed).await
             }
             heard = far_end.next() => far_end.heard(heard),
             () = output.moved() => {

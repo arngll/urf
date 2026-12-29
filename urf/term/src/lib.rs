@@ -28,9 +28,13 @@ use tokio::sync::{mpsc, oneshot};
 use unicode_width::UnicodeWidthChar;
 
 const NUL: u8 = 0x00;
+const INTERRUPT: u8 = 0x03;
+const END_OF_FILE: u8 = 0x04;
 const BACKSPACE: u8 = 0x08;
 const KILL_LINE: u8 = 0x15;
 const KILL_WORD: u8 = 0x17;
+const SUSPEND: u8 = 0x1A;
+const QUIT: u8 = 0x1C;
 const DELETE: u8 = 0x7F;
 
 /// Column width of a tab stop for visual echo accounting.
@@ -50,6 +54,10 @@ pub enum Read {
     /// Complete line extracted in cooked mode (without terminator).
     Line(Bytes),
     Part(Bytes),
+    Key {
+        typed: Bytes,
+        key: u8,
+    },
     /// Raw bytes returned in raw mode.
     Raw(Bytes),
 }
@@ -57,6 +65,13 @@ pub enum Read {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Typed {
     Line(Bytes),
+    TooLong,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LineOrKey {
+    Line(Bytes),
+    Key { typed: Bytes, key: u8 },
     TooLong,
 }
 
@@ -85,6 +100,22 @@ pub enum EchoPolicy {
     Character,
     /// Echo the complete line when CR or LF is received.
     Line,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Keys {
+    #[default]
+    None,
+    Unix,
+}
+
+impl Keys {
+    fn end_read(self, byte: u8) -> bool {
+        match self {
+            Self::None => false,
+            Self::Unix => matches!(byte, INTERRUPT | END_OF_FILE | SUSPEND | QUIT),
+        }
+    }
 }
 
 /// Output line ending convention (fixed per transport).
@@ -151,6 +182,7 @@ pub enum Change {
     Mode(Mode),
     Echo(Option<EchoPolicy>),
     Charset(Charset),
+    Keys(Keys),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,7 +203,7 @@ pub struct Settings {
 impl Read {
     fn counted(&self) -> u64 {
         let length = match self {
-            Self::Line(line) => line.len() + 1,
+            Self::Line(typed) | Self::Key { typed, .. } => typed.len() + 1,
             Self::Part(bytes) | Self::Raw(bytes) => bytes.len(),
         };
         u64::try_from(length).unwrap_or(u64::MAX)
@@ -180,6 +212,7 @@ impl Read {
     fn into_input(self) -> Vec<u8> {
         match self {
             Self::Line(line) => [&line[..], b"\r"].concat(),
+            Self::Key { typed, key } => [&typed[..], &[key]].concat(),
             Self::Part(bytes) | Self::Raw(bytes) => bytes.into(),
         }
     }
@@ -189,8 +222,9 @@ impl TtyReader {
     /// Read from the TTY.
     ///
     /// In cooked mode: pends until CR or LF completes a line; returns
-    /// `Read::Line`.  A line longer than `max_size` comes in `Read::Part`s
-    /// that long, and then a `Read::Line` with the rest.
+    /// `Read::Line`, or `Read::Key` if a key completes it.  A line longer
+    /// than `max_size` comes in `Read::Part`s that long, and then a
+    /// `Read::Line` with the rest.
     ///
     /// In raw mode: pends until at least one byte is available;
     /// returns `Read::Raw` with up to `max_size` bytes.
@@ -265,6 +299,10 @@ impl TtyWriter {
     /// Change echo policy.
     pub async fn set_echo(&self, echo: Option<EchoPolicy>) -> Result<(), Error> {
         self.change(Change::Echo(echo)).await.map(drop)
+    }
+
+    pub(crate) async fn set_keys(&self, keys: Keys) -> Result<(), Error> {
+        self.change(Change::Keys(keys)).await.map(drop)
     }
 
     /// Flush buffered output.
@@ -411,8 +449,8 @@ struct TtyState {
     line_buf: Vec<u8>,
     /// Received bytes no read has consumed, exactly as they arrived.
     /// Input is processed on demand: a cooked read edits only the bytes it
-    /// takes, up to the CR or LF that ends its line, and a raw read takes them
-    /// unprocessed.  A mode switch discards nothing; it decides only how
+    /// takes, up to the CR, LF or key that ends its line, and a raw read takes
+    /// them unprocessed.  A mode switch discards nothing; it decides only how
     /// the next read takes the input.
     input: BytesMut,
     taken_since_cr: Option<usize>,
@@ -420,6 +458,7 @@ struct TtyState {
     echo: Option<EchoPolicy>,
     line_ending: LineEnding,
     charset: Charset,
+    keys: Keys,
     read: u64,
 }
 
@@ -433,6 +472,7 @@ impl TtyState {
             echo: config.echo,
             line_ending: config.line_ending,
             charset: config.charset,
+            keys: Keys::default(),
             read: 0,
         }
     }
@@ -533,7 +573,7 @@ async fn take_line(
 }
 
 /// Edit input into the current line, taking bytes from `input` only
-/// until the CR or LF that completes it.  The bytes behind that CR or LF
+/// until the CR, LF or key that completes it.  The bytes behind that one
 /// are not this read's: they stay in `input`, unprocessed, for whatever
 /// read comes next, cooked or raw.  Returns the echo for the bytes taken.
 fn edit(state: &mut TtyState, limit: usize, max_size: usize) -> (Vec<u8>, Option<Read>) {
@@ -542,7 +582,9 @@ fn edit(state: &mut TtyState, limit: usize, max_size: usize) -> (Vec<u8>, Option
     let mut read = None;
     for &byte in state.input.iter().take(limit) {
         let held = state.line_buf.len();
-        if held > max_size || (held == max_size && !edits_line(byte)) {
+        let ends_read = state.keys.end_read(byte);
+        let lengthens_line = !ends_read && !edits_line(byte);
+        if held > max_size || (held == max_size && lengthens_line) {
             read = Some(Read::Part(state.line_buf.drain(..max_size).collect()));
             break;
         }
@@ -550,6 +592,10 @@ fn edit(state: &mut TtyState, limit: usize, max_size: usize) -> (Vec<u8>, Option
         let follows_cr = state.taken_since_cr.take() == Some(0);
         if follows_cr && byte == b'\n' {
             continue;
+        }
+        if ends_read {
+            read = Some(Read::Key { typed: state.line_buf.drain(..).collect(), key: byte });
+            break;
         }
         process_byte(&mut state.line_buf, byte, &mut characters, state.line_ending, state.charset);
         if matches!(byte, b'\r' | b'\n') {
@@ -569,7 +615,9 @@ fn edit(state: &mut TtyState, limit: usize, max_size: usize) -> (Vec<u8>, Option
         (Some(EchoPolicy::Line), Some(Read::Line(line))) => {
             [&line[..], state.line_ending.as_bytes()].concat()
         }
-        (Some(EchoPolicy::Line), Some(Read::Part(part))) => part.to_vec(),
+        (Some(EchoPolicy::Line), Some(Read::Part(typed) | Read::Key { typed, .. })) => {
+            typed.to_vec()
+        }
         (Some(EchoPolicy::Line) | None, _) => Vec::new(),
     };
     (echo, read)
@@ -723,6 +771,7 @@ async fn handle_inline_cmd(state: &mut TtyState, network: &mut impl NetworkHandl
                 }
                 Change::Echo(echo) => state.echo = echo,
                 Change::Charset(charset) => state.charset = charset,
+                Change::Keys(keys) => state.keys = keys,
             }
         }
         Cmd::Settings(done) => {
@@ -797,9 +846,15 @@ pub struct Tty {
     wanted: Mode,
     /// The mode the TTY is actually in.
     actual: Mode,
+    keys: Keys,
     /// Bytes pushed back via [`Tty::unread`].
     unread_buf: Vec<u8>,
     begun: Vec<u8>,
+}
+
+enum End {
+    Line,
+    Key(u8),
 }
 
 impl Tty {
@@ -820,6 +875,7 @@ impl Tty {
             writer,
             wanted: Mode::Cooked,
             actual: Mode::Cooked,
+            keys: Keys::default(),
             unread_buf: Vec::new(),
             begun: Vec::new(),
         }
@@ -843,15 +899,18 @@ impl Tty {
         self.unread_buf.clear();
         Ok(())
     }
-}
 
-impl Tty {
-    pub async fn read_line(&mut self) -> Result<Typed, Error> {
-        self.read_line_within(MAX_LINE).await
+    async fn sync_keys(&mut self, keys: Keys) -> Result<(), Error> {
+        if self.keys != keys {
+            self.writer.set_keys(keys).await?;
+            self.keys = keys;
+        }
+        Ok(())
     }
 
-    pub async fn read_line_within(&mut self, longest: usize) -> Result<Typed, Error> {
+    async fn read_to_end(&mut self, keys: Keys, longest: usize) -> Result<End, Error> {
         self.wanted = Mode::Cooked;
+        self.sync_keys(keys).await?;
         self.sync_mode().await?;
 
         loop {
@@ -860,25 +919,51 @@ impl Tty {
             if !self.unread_buf.is_empty() {
                 self.put_back().await?;
             }
-            let (typed, ended) = match self.reader.read(MAX_LINE).await? {
-                Read::Line(line) => (line, true),
-                Read::Part(part) => (part, false),
+            let (typed, end) = match self.reader.read(MAX_LINE).await? {
+                Read::Line(line) => (line, Some(End::Line)),
+                Read::Key { typed, key } => (typed, Some(End::Key(key))),
+                Read::Part(part) => (part, None),
                 Read::Raw(bytes) => {
                     self.unread(&bytes);
                     continue;
                 }
             };
-            let room = (longest + 1).saturating_sub(self.begun.len());
-            self.begun.extend_from_slice(&typed[..typed.len().min(room)]);
-            if ended {
-                let line = std::mem::take(&mut self.begun);
-                return Ok(if line.len() > longest {
-                    Typed::TooLong
-                } else {
-                    Typed::Line(line.into())
-                });
+            self.add_to_begun(&typed, longest);
+            if let Some(end) = end {
+                return Ok(end);
             }
         }
+    }
+
+    fn add_to_begun(&mut self, typed: &[u8], longest: usize) {
+        let room = (longest + 1).saturating_sub(self.begun.len());
+        self.begun.extend_from_slice(&typed[..typed.len().min(room)]);
+    }
+}
+
+impl Tty {
+    pub async fn read_line(&mut self) -> Result<Typed, Error> {
+        self.read_line_within(MAX_LINE).await
+    }
+
+    pub async fn read_line_within(&mut self, longest: usize) -> Result<Typed, Error> {
+        while let End::Key(key) = self.read_to_end(Keys::None, longest).await? {
+            self.add_to_begun(&[key], longest);
+        }
+        let line = std::mem::take(&mut self.begun);
+        Ok(if line.len() > longest { Typed::TooLong } else { Typed::Line(line.into()) })
+    }
+
+    pub async fn read_line_or_key(&mut self) -> Result<LineOrKey, Error> {
+        let end = self.read_to_end(Keys::Unix, MAX_LINE).await?;
+        let typed = Bytes::from(std::mem::take(&mut self.begun));
+        if typed.len() > MAX_LINE {
+            return Ok(LineOrKey::TooLong);
+        }
+        Ok(match end {
+            End::Line => LineOrKey::Line(typed),
+            End::Key(key) => LineOrKey::Key { typed, key },
+        })
     }
 
     pub async fn send(&mut self, text: &str) -> Result<(), Error> {

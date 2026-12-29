@@ -66,6 +66,15 @@ impl v1::tty_server::Tty for Tty {
         self.apply(Change::Charset(charset), request.output).await
     }
 
+    async fn set_keys(
+        &self,
+        request: Request<v1::SetKeysRequest>,
+    ) -> Result<Response<v1::Applied>, Status> {
+        let request = request.into_inner();
+        let keys = required(wire::read_keys(request.keys()), "keys")?;
+        self.apply(Change::Keys(keys), request.output).await
+    }
+
     async fn drain(
         &self,
         request: Request<v1::DrainRequest>,

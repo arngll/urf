@@ -112,6 +112,7 @@ async fn typed(mut reader: TtyReader, mut to_child: impl AsyncWrite + Unpin) {
     while let Ok(read) = reader.read(CHUNK).await {
         let written = match read {
             Read::Line(line) => to_child.write_all(&[&line[..], b"\n"].concat()).await,
+            Read::Key { typed, key } => to_child.write_all(&[&typed[..], &[key]].concat()).await,
             Read::Part(bytes) | Read::Raw(bytes) => to_child.write_all(&bytes).await,
         };
         if written.is_err() {
