@@ -24,6 +24,7 @@ hex.workspace = true
 internet-utils.workspace = true
 log.workspace = true
 nectar.workspace = true
+rustix = { workspace = true, features = ["event"] }
 stationd-session.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

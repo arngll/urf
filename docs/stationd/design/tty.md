@@ -707,9 +707,26 @@ with the DM octet sent as TCP urgent data.  TCP delivers an urgent octet
 apart from the others unless the program asks for it in line, and `telnet`
 would then read the IAC together with whatever was typed next, and lose it.
 The connection is therefore set to keep urgent data in line
-([handlers](handlers.md)), so `telnet` reads IAC DM whole and drops it like
-the others.  RFC 854 also has the receiver of a Synch discard the data that
-comes before the mark.  `telnet` does not do that: it passes the data on.
+([handlers](handlers.md)), so `telnet` reads IAC DM whole.  The mark goes no
+further than `telnet`.
+
+RFC 854 has the receiver of a Synch discard the data that comes before the
+mark and go on obeying the commands, so that an interrupt is not held up by
+what was typed ahead of it.  A read of a socket that keeps urgent data in line
+stops short of the urgent octet, and poll reports urgent data until that octet
+has been read.  After each read `telnet` therefore knows whether what it read
+is ahead of a mark, and if it is, `telnet` discards data until it reads a DM
+with no more urgent data waiting behind it.  Data is every octet that is not
+part of a command, and also a doubled IAC, which stands for one octet of data,
+and EC and EL, which edit the data being discarded.  Options are negotiated as
+ever, and the other commands in the table reach the program as their octets.
+What `telnet` had passed on before the urgent data arrived is not taken back.
+A DM that is not sent as urgent data discards nothing.  TLS has no urgent data,
+so there is no Synch in a connection over TLS.
+
+After a read that stops at the mark there may be more to read at once, so a
+short read does not mean that the socket is empty.  `telnet` waits for the
+socket only when a read would block.
 
 A telnet client ends a line with CR LF and sends a bare carriage return
 as CR NUL (RFC 854).  `telnet` gives whatever it serves a single CR for

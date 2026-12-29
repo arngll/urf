@@ -3162,6 +3162,7 @@ dependencies = [
  "internet-utils",
  "log",
  "nectar",
+ "rustix 1.1.6",
  "stationd-session",
  "thiserror 2.0.21",
  "tokio",

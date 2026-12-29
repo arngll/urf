@@ -19,10 +19,13 @@ use nectar::constants::{DO, DONT, IAC, NAWS, SB, SE, WILL, WONT};
 use nectar::event::TelnetEvent;
 use nectar::option::TelnetOption;
 use nectar::subnegotiation::SubnegotiationType;
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, WriteHalf};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::Mutex;
 use tokio_util::codec::{FramedRead, FramedWrite};
+use tokio_util::either::Either;
 use urf::circuit::{Sink, Terminal};
+
+use crate::urgent::Typed;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -42,6 +45,7 @@ const LONGEST_KEPT: usize = 6;
 const END_OF_FILE: u8 = 0xEC;
 const SUSPEND: u8 = 0xED;
 const ABORT: u8 = 0xEE;
+const DATA_MARK: u8 = 0xF2;
 const BREAK: u8 = 0xF3;
 const INTERRUPT_PROCESS: u8 = 0xF4;
 const ERASE_CHARACTER: u8 = 0xF7;
@@ -53,6 +57,8 @@ pub struct Decode {
     binary_asked: Arc<AtomicBool>,
     reading: Reading,
     subnegotiation: Option<Vec<u8>>,
+    urgent: Arc<AtomicBool>,
+    discarding: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +85,7 @@ impl tokio_util::codec::Decoder for Decode {
     type Error = nectar::error::TelnetError;
 
     fn decode(&mut self, buf: &mut BytesMut) -> Result<Option<TelnetEvent>, Self::Error> {
+        self.discarding |= self.urgent.load(Ordering::Relaxed);
         loop {
             if let Some(mut said) = self.subnegotiation.take() {
                 if !ended(&mut said, buf) {
@@ -94,7 +101,7 @@ impl tokio_util::codec::Decoder for Decode {
             };
             if first != IAC {
                 buf.advance(1);
-                let Some(octet) = self.character(first) else {
+                let Some(octet) = self.character(first).filter(|_| !self.discarding) else {
                     continue;
                 };
                 return Ok(Some(TelnetEvent::Character(octet)));
@@ -160,15 +167,25 @@ impl Decode {
                 self.subnegotiation = Some(Vec::new());
                 ControlFlow::Continue(())
             }
+            DATA_MARK => {
+                buf.advance(2);
+                self.discarding = self.urgent.load(Ordering::Relaxed);
+                ControlFlow::Continue(())
+            }
             _ => {
                 buf.advance(2);
-                match octet_of(command).and_then(|octet| self.character(octet)) {
+                let read = octet_of(command).and_then(|octet| self.character(octet));
+                match read.filter(|_| !self.discarding || !is_discarded(command)) {
                     Some(octet) => ControlFlow::Break(Some(TelnetEvent::Character(octet))),
                     None => ControlFlow::Continue(()),
                 }
             }
         }
     }
+}
+
+fn is_discarded(command: u8) -> bool {
+    matches!(command, IAC | ERASE_CHARACTER | ERASE_LINE)
 }
 
 fn octet_of(command: u8) -> Option<u8> {
@@ -289,7 +306,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Sink for Screen<S> {
 /// Splits the underlying stream into independent read/write halves.
 pub struct TelnetStream<S: AsyncRead + AsyncWrite + Unpin> {
     /// Framed reader decoding telnet events from the client.
-    pub reader: FramedRead<tokio::io::ReadHalf<S>, Decode>,
+    pub reader: FramedRead<Either<ReadHalf<S>, Typed>, Decode>,
     pub screen: Screen<S>,
     /// Whether the server is responsible for echoing input back.
     pub echo: bool,
@@ -303,17 +320,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
     /// The reader uses [`Decode`], so each character arrives as a separate
     /// [`TelnetEvent::Character`].  The writer uses `nectar::TelnetCodec`
     /// in character mode (`message_mode = false`).
-    pub fn new(stream: S) -> Self {
+    pub fn new(stream: S, typed: Option<Typed>) -> Self {
         let (read_half, write_half) = tokio::io::split(stream);
 
         let mut write_codec = nectar::TelnetCodec::new(MAX_LINE_LENGTH);
         write_codec.message_mode = false;
         let writer = Arc::new(Mutex::new(FramedWrite::new(write_half, write_codec)));
-        let decode = Decode::default();
+        let urgent = typed.as_ref().map(Typed::urgent).unwrap_or_default();
+        let decode = Decode { urgent, ..Decode::default() };
         let binary_asked = decode.binary_asked.clone();
 
         Self {
-            reader: FramedRead::new(read_half, decode),
+            reader: FramedRead::new(typed.map_or(Either::Left(read_half), Either::Right), decode),
             screen: Screen { writer, binary_asked },
             echo: true,
             line_buf: Vec::with_capacity(256),

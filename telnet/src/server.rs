@@ -27,7 +27,7 @@ const CIRCUIT_QUEUE: usize = 32;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub async fn serve<S>(
-    stream: S,
+    mut telnet: TelnetStream<S>,
     hung_up: impl Future<Output = ()>,
     given: &Given,
     settings: &listener::Telnet,
@@ -37,7 +37,6 @@ pub async fn serve<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
-    let mut telnet = TelnetStream::new(stream);
     let arriving = arrives(&mut telnet, answering.auth(), settings.srp);
     let Some(arrived) = stop.run_until_cancelled(arriving).await else { return Ok(()) };
     let Some((user, authenticated)) = arrived? else { return Ok(()) };

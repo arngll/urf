@@ -2,10 +2,12 @@
 
 use anyhow::Context as _;
 
-use internet_utils::handler::Handler;
+use internet_utils::handler::{Handler, Opened};
 use stationd_session::answering::Answering;
 use urf_config::listener;
+use urf_telnet::codec::TelnetStream;
 use urf_telnet::server;
+use urf_telnet::urgent::Typed;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -18,8 +20,13 @@ async fn main() -> anyhow::Result<()> {
     let answering = Answering::found(&given.config, given.remote, &lookup, stop.clone()).await?;
     handler
         .serve_until_stopped(|opened| async move {
+            let typed = match &opened {
+                Opened::Plain { stream, upgrade: _ } => Some(Typed::on(stream)?),
+                Opened::Secured(_) => None,
+            };
             let (connection, hung_up) = opened.into_watched()?;
-            server::serve(connection, hung_up, &given, &settings, &answering, &stop).await
+            let telnet = TelnetStream::new(connection, typed);
+            server::serve(telnet, hung_up, &given, &settings, &answering, &stop).await
         })
         .await;
     Ok(())

@@ -28,7 +28,7 @@ pub fn telnet(data: &[u8]) {
     runtime.block_on(async {
         let (server, client) = tokio::io::duplex(1 << 16);
         let (mut from_server, mut to_server) = tokio::io::split(client);
-        let mut telnet = codec::TelnetStream::new(server);
+        let mut telnet = codec::TelnetStream::new(server, None);
         if telnet.negotiate().await.is_err() {
             return;
         }
