@@ -11,10 +11,10 @@ This document has three parts.  The first says how a FlexNet network
 routes, from the published papers.  The second says what two FlexNet
 nodes send each other, which the papers leave out.  The third is a
 design for packetd to take part in such a network as a node, beside
-NET/ROM, ROSE and ARNGLL.  **Of the design, only the messages are built,
-and nothing in packetd uses them yet.**  Today packetd can use a FlexNet
-network only the way a user does, which the last section of the first
-part describes.
+NET/ROM, ROSE and ARNGLL.  **Of the design, only the messages and a
+neighbor's link are built, and nothing in packetd uses them yet.**  Today
+packetd can use a FlexNet network only the way a user does, which the
+last section of the first part describes.
 
 ## Sources
 
@@ -428,12 +428,12 @@ to them, so tests run them without a clock.
 `peer` does not hold the table and `routes` does not hold a link.  A
 `peer` is told that its link came up, and whether we placed it, that it
 was reset, and that it went down.  It is given each message that
-arrives, each tick, how many frames wait on the link, and the entries
-`routes` owes its neighbor.  It answers with the messages to send and
-with what `routes` has to know: the neighbor's range from its hello, the
-cost of the link, the entries the neighbor announced, its ceiling, its
-pause, which entries were sent, and that the neighbor is to be
-forgotten.  `routes` is asked what it owes a neighbor, and whether new
+arrives, each tick, how many frames wait on the link, the node's own
+ceiling, and the entries `routes` owes its neighbor.  It answers with the
+messages to send and with what `routes` has to know: the neighbor's range
+from its hello, the cost of the link, the entries the neighbor announced,
+its ceiling, its pause, which entries were sent, and that the neighbor is
+to be forgotten.  `routes` is asked what it owes a neighbor, and whether new
 routes and lower costs may be among it, which `peer` knows from its
 probe and its queue.
 

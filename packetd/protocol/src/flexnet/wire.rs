@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::num::NonZeroU32;
+use std::ops::{Add, Sub};
 
 use bitfield_struct::bitfield;
 use winnow::ascii::digit1;
@@ -115,6 +116,22 @@ pub struct Flags {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Ticks(pub u32);
 
+impl Add for Ticks {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+}
+
+impl Sub for Ticks {
+    type Output = Self;
+
+    fn sub(self, other: Self) -> Self {
+        Self(self.0 - other.0)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ceiling {
     pub highest_cost: u32,
@@ -130,20 +147,23 @@ pub struct Routes {
 impl Routes {
     pub fn pack(entries: impl IntoIterator<Item = Entry>, suffix: Option<Suffix>) -> Vec<Self> {
         let mut messages = Vec::new();
-        let mut filling = Vec::new();
-        let mut octets = DIGIT_LEN;
+        let mut filling = Self { entries: Vec::new(), suffix };
         for entry in entries {
-            if octets > FULL {
-                messages.push(Self { entries: std::mem::take(&mut filling), suffix: None });
-                octets = DIGIT_LEN;
+            if filling.is_full() {
+                let entries = std::mem::take(&mut filling.entries);
+                messages.push(Self { entries, suffix: None });
             }
-            octets += entry.encode().len();
-            filling.push(entry);
+            filling.entries.push(entry);
         }
-        if !filling.is_empty() || suffix.is_some() {
-            messages.push(Self { entries: filling, suffix });
+        if !filling.entries.is_empty() || suffix.is_some() {
+            messages.push(filling);
         }
         messages
+    }
+
+    pub fn is_full(&self) -> bool {
+        let entries: usize = self.entries.iter().map(|entry| entry.encode().len()).sum();
+        DIGIT_LEN + entries > FULL
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -208,6 +228,12 @@ impl SsidRange {
 
     pub fn highest(self) -> Ssid {
         self.highest
+    }
+}
+
+impl From<Ssid> for SsidRange {
+    fn from(only: Ssid) -> Self {
+        Self { lowest: only, highest: only }
     }
 }
 
