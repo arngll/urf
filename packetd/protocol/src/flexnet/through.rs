@@ -48,13 +48,27 @@ impl Passing {
     pub fn onward(
         &self,
         via: &[station::Id],
-        knows_a_way_to: impl Fn(station::Id) -> bool,
+        is_known: impl Fn(station::Id) -> bool,
     ) -> Option<Onward> {
-        let senders = std::iter::once(&self.source).chain(&self.before);
-        let kept = senders.zip(&self.before).filter(|(sender, _)| !knows_a_way_to(**sender));
-        let repeated: Vec<_> = kept.map(|(_, hop)| hop).chain(&self.ours).copied().collect();
+        let mut kept = self.before.as_slice();
+        while let Some((_, earlier)) = kept.split_last() {
+            if !is_known(self.sender_after(earlier)) {
+                break;
+            }
+            kept = earlier;
+        }
+        let repeated = [kept, &self.ours].concat();
         let ahead = [via, &self.ahead].concat();
         (repeated.len() + ahead.len() <= MAX_DIGIPEATERS).then_some(Onward { repeated, ahead })
+    }
+
+    pub fn goes_back_to(&self, onward: &Onward) -> Option<station::Id> {
+        let next = onward.ahead.first().copied().unwrap_or(self.destination);
+        (next == self.sender_after(&self.before)).then_some(next)
+    }
+
+    fn sender_after(&self, hops: &[station::Id]) -> station::Id {
+        hops.last().copied().unwrap_or(self.source)
     }
 }
 

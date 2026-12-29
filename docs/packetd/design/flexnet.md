@@ -385,10 +385,35 @@ node puts the neighbor's address into the path after its own.
 
 The node marks its own hop as repeated.  It also drops from the path the
 nodes before it that the network can find again without them, so the
-path does not grow at every hop: a hop is dropped when the node knows a
-way to the station that sent the frame to that hop.  A frame whose path
-would hold more than eight digipeaters is dropped, and so is one with
-more than 300 octets of information.
+path does not grow at every hop.  It looks at the last of them first, and
+drops it if it knows the station that sent the frame to that hop, which is
+the hop before it, or the source when there is none.  Then it looks at the
+hop that is now the last in the same way, and it stops at the first hop
+whose sender it does not know.  Every hop before that one stays, even if
+its own sender is known, because the frame's way back leads through it.  A
+station is known when it is a configured neighbor or when the table has a
+route to it.  One that was only heard on a port is not known.
+
+Suppose a frame from `S` was repeated by `A` and then by `B` before it
+reached the node.  What the node keeps of the two hops depends on which
+stations it knows:
+
+| Known stations | Hops kept |
+|---|---|
+| none | `A`, `B` |
+| `A` | `A` |
+| `S` | `A`, `B` |
+| `S`, `A` | none |
+
+A frame whose path would hold more than eight digipeaters is dropped, and
+so is one with more than 300 octets of information.
+
+A SABM(E) is also dropped when it would go straight back to the neighbor
+that sent it.  That is so when it would leave on the port it came in on,
+the station it came from (the last hop that repeated it, or its source) is
+a configured neighbor on that port reached without digipeaters, and the
+next station in the rewritten path is that same neighbor.  A UI frame is
+sent back all the same.
 
 A SABM is not passed on as a frame.  The node places a link of its own
 toward the next station, with the caller's address as its source and the
@@ -619,20 +644,26 @@ repeated.  The next station is then looked up as "Connections through a
 node" says.  A route the sysop set is a configured neighbor of a port, and
 the table comes after it.  Those two steps are the same for a call placed
 from here, and one function has them for both (`Way::known` in
-`packetd/src/api/route.rs`).  A FlexNet neighbor is itself in the table, so
-the neighbors need no step of their own.  The last step is different.  A
+`packetd/src/api/route.rs`).  A FlexNet neighbor is itself in the table
+while its link is up.  When the table has no route to it, a frame through
+the node goes to it directly on its port.  The last step is different.  A
 call placed here goes out on the port whose address is its source, but the
 source of a call through the node is another station's, so the call goes to
 the port on which the next station was last heard.  A caller whose next
 station is in none of these gets no answer.  A hold does not stop a call
 through the node either.
 
-Whether an earlier hop is dropped is decided by the table alone.  The
-station that sent the frame to a hop is the hop before it in the path as it
-was heard, or the source for the first hop, and the hop is dropped when the
-table has a route to that station.  Digipeaters that the configuration gives
-for a neighbor go into the path before the neighbor, and they count toward
-the eight.
+Whether an earlier hop is dropped is decided by the same lookup without its
+last step.  The node knows a station if it is a configured neighbor of a
+port, if the table has a route to it, or if it is a FlexNet neighbor whose
+link is down.  Those are the stations to which the node can send an answer
+without the hops it drops.  Digipeaters that the configuration gives for a
+neighbor go into the path before the neighbor, and they count toward the
+eight.
+
+A call that would go back to the neighbor it came from gets no answer, as
+one with no way onward gets none.  A neighbor counts as reached without
+digipeaters unless the configuration gives it some.
 
 The switch holds the caller's SABM(E) as it holds a call for a digipeater
 endpoint, and gives it to the thread with the path.  The thread's own link

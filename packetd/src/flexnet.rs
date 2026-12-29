@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use protocol::flexnet::peer::{Caller, Effects, LinkRequest, News, Peer, Tick};
 use protocol::flexnet::routes::{self, Table};
-use protocol::flexnet::through::{MAX_UI_INFO, Passing};
+use protocol::flexnet::through::{MAX_UI_INFO, Onward, Passing};
 use protocol::flexnet::wire::{Message, Ticks};
 use protocol::netrom::routing::Via;
 use tokio::sync::oneshot;
@@ -378,12 +378,19 @@ impl Flexnet {
     fn on_call(&mut self, call: Calling) {
         let Calling { key, modulus, passing, held, abandoned } = call;
         let (caller, called) = (key.remote, key.local);
-        let Some((port, route)) = self.onward(&passing) else {
+        let Some((port, onward)) = self.onward(&passing) else {
             debug!(%caller, %called, "FlexNet: no way onward for a call through the node");
             return held.let_go();
         };
-        let onward = LinkKey { port, remote: called, local: caller };
-        let link = match self.switch.dial_through(onward, route, modulus) {
+        let is_neighbor_there = |id| self.is_direct_neighbor(Via { id, port });
+        if port == key.port && passing.goes_back_to(&onward).is_some_and(is_neighbor_there) {
+            debug!(%caller, %called, %port,
+                "FlexNet: dropped a call that would go back to the neighbor it came from");
+            return held.let_go();
+        }
+        let onward_key = LinkKey { port, remote: called, local: caller };
+        let route = switch::Route::along(onward.repeated, onward.ahead);
+        let link = match self.switch.dial_through(onward_key, route, modulus) {
             Ok(link) => link,
             Err(why) => {
                 debug!(%caller, %called, %port, ?why, "FlexNet: a call through the node refused");
@@ -406,23 +413,35 @@ impl Flexnet {
             debug!(%source, %destination, "FlexNet: dropped a UI frame that is too long to pass on");
             return;
         }
-        let Some((port, route)) = self.onward(&passing) else {
+        let Some((port, onward)) = self.onward(&passing) else {
             debug!(%source, %destination, "FlexNet: no way onward for a UI frame");
             return;
         };
+        let route = switch::Route::along(onward.repeated, onward.ahead);
         self.switch.send_through(port, &route, frame.into());
     }
 
-    fn onward(&self, passing: &Passing) -> Option<(port::Num, switch::Route)> {
+    fn onward(&self, passing: &Passing) -> Option<(port::Num, Onward)> {
         let next = passing.next_station();
         let heard = || {
             let port = self.switch.last_heard_on(next)?;
             Some(Way { port, via: Path::DIRECT })
         };
-        let Way { port, via } =
-            Way::known(next, &self.neighbors, self.resolve(next)).or_else(heard)?;
-        let onward = passing.onward(&via, |station| self.table.resolve(station).is_some())?;
-        Some((port, switch::Route::along(onward.repeated, onward.ahead)))
+        let Way { port, via } = self.way_to(next).or_else(heard)?;
+        let onward = passing.onward(&via, |station| self.way_to(station).is_some())?;
+        Some((port, onward))
+    }
+
+    fn way_to(&self, station: station::Id) -> Option<Way> {
+        let neighbor = || self.reached_at(station).map(Reached::Directly);
+        Way::known(station, &self.neighbors, self.resolve(station).or_else(neighbor))
+    }
+
+    fn is_direct_neighbor(&self, at: Via<port::Num>) -> bool {
+        match self.neighbors.iter().find(|known| known.at == at) {
+            Some(known) => known.via == Path::DIRECT,
+            None => self.peers.contains_key(&at),
+        }
     }
 
     fn pump_joined(&mut self) {
