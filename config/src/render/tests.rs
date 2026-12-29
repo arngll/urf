@@ -976,10 +976,18 @@ fn station_config() -> BoxedStrategy<crate::Config> {
             let tls = tls.or(presenting(services.as_ref()));
             let ((netrom, rose, flexnet, arngll, ports, reserve), lsockemud) = identity;
             let callsign = station.id.callsign();
-            let flexnet = flexnet.map(|node: flexnet::wire::Node| flexnet::wire::Node {
-                addresses: flexnet::Addresses { callsign, ..node.addresses },
-                ..node
-            });
+            let flexnet = flexnet
+                .map(|node: flexnet::wire::Node| {
+                    let addresses = flexnet::Addresses { callsign, ..node.addresses };
+                    let neighbors = node.neighbors.into_iter();
+                    let neighbors = neighbors.filter(|(at, _)| !addresses.contains(*at)).collect();
+                    flexnet::wire::Node { addresses, neighbors }
+                })
+                .filter(|node| {
+                    let lowest = node.addresses.lowest();
+                    netrom.as_ref().is_none_or(|netrom| netrom.id != lowest)
+                        && rose.as_ref().is_none_or(|rose| rose.node.ax25 != lowest)
+                });
             let services = services.map(|mut services| {
                 if let Some(node) = &mut services.node {
                     node.alias = node.alias.filter(|_| netrom.is_some());

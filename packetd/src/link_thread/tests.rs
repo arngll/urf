@@ -7202,7 +7202,7 @@ fn on_a_port_with_long_info_fields_a_link_to_no_neighbor_takes_260_octets_and_no
         link_thread_on(born, Instant::now(), port::Mac::with_long_info_fields);
     lt.switch.mac(port::num(1)).expect("port 1").neighbors_are(BTreeMap::new());
     let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
-    lt.taps.rose = Some(rose_tx);
+    lt.taps.0.insert(Owner::Rose, rose_tx);
     let now = Instant::now();
     hear_at(&mut lt, &frame_tx, &sabm_frame(), now);
     port_rx.try_recv().expect("UA for the SABM");

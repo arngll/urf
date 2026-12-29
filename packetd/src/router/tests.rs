@@ -200,7 +200,7 @@ fn a_destination_with_a_circuit_up_is_not_evicted_from_a_full_table() {
     let (routing, _routed) = tokio::sync::oneshot::channel();
     router.on_command(Command::Connect {
         call: calling(call("W1AW"), call("N7LEM")),
-        session,
+        session: Box::new(session),
         placed: routing,
     });
 
@@ -287,7 +287,7 @@ fn a_call_tells_its_session_each_attempt_the_first_neighbors_link_and_what_was_e
     let (routing, _routed) = tokio::sync::oneshot::channel();
     router.on_command(Command::Connect {
         call: calling(id("W1AW"), id("N7LEM")),
-        session,
+        session: Box::new(session),
         placed: routing,
     });
     let circuit = *router.served.keys().next().expect("the circuit is served");
@@ -334,7 +334,7 @@ fn a_session_that_lets_go_of_its_circuit_brings_it_down() {
     let (routing, _routed) = tokio::sync::oneshot::channel();
     router.on_command(Command::Connect {
         call: calling(call("W1AW"), call("N7LEM")),
-        session,
+        session: Box::new(session),
         placed: routing,
     });
     let id = *router.served.keys().next().expect("the circuit is served");
@@ -379,7 +379,7 @@ fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
     let (routing, routed) = tokio::sync::oneshot::channel();
     router.on_command(Command::Connect {
         call: calling(call("NJ7P-2"), call("N7LEM")),
-        session,
+        session: Box::new(session),
         placed: routing,
     });
 
@@ -423,7 +423,7 @@ fn a_circuit_to_a_service_we_answer_for_but_do_not_advertise_is_served_here() {
     let (routing, _routed) = tokio::sync::oneshot::channel();
     router.on_command(Command::Connect {
         call: calling(call("NJ7P-4"), call("N7LEM")),
-        session,
+        session: Box::new(session),
         placed: routing,
     });
 
@@ -448,7 +448,7 @@ fn a_circuit_to_an_address_not_the_stations_is_not_served_here_though_a_listener
     let (session, _caller) = session::attach();
     let (placed, routed) = tokio::sync::oneshot::channel();
     let call = calling(id("NJ7P-4"), id("N7LEM"));
-    router.on_command(Command::Connect { call, session, placed });
+    router.on_command(Command::Connect { call, session: Box::new(session), placed });
     assert_eq!(routed.blocking_recv().expect("answered"), Err(NotPlaced::NoRoute));
     assert!(calls.try_take().is_none());
 }
@@ -809,7 +809,7 @@ fn with_every_circuit_name_held_a_circuit_is_not_placed_and_a_request_is_refused
     let (routing, routed) = tokio::sync::oneshot::channel();
     router.on_command(Command::Connect {
         call: calling(call("VK2AAA"), call("N7LEM")),
-        session,
+        session: Box::new(session),
         placed: routing,
     });
     assert_eq!(routed.blocking_recv().expect("the caller is answered"), Err(NotPlaced::Full));
@@ -2135,7 +2135,7 @@ fn hears_nodes(router: &mut Router, from: Via<port::Num>, nodes: &[(&str, &str, 
 fn places(router: &mut Router, call: Call) -> (Result<station::Id, NotPlaced>, session::Session) {
     let (attachment, session) = session::attach();
     let (place, mut placed) = tokio::sync::oneshot::channel();
-    router.on_command(Command::Connect { call, session: attachment, placed: place });
+    router.on_command(Command::Connect { call, session: Box::new(attachment), placed: place });
     (placed.try_recv().expect("answered").map(|reached| reached.node), session)
 }
 

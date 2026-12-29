@@ -156,7 +156,7 @@ type Placed = tokio::sync::oneshot::Receiver<Result<Reached, NotPlaced>>;
 pub(crate) enum Command {
     Connect {
         call: Call,
-        session: Attachment,
+        session: Box<Attachment>,
         placed: tokio::sync::oneshot::Sender<Result<Reached, NotPlaced>>,
     },
     Addresses(Addresses),
@@ -236,7 +236,7 @@ impl Handle {
         let (attachment, session) = session::attach();
         let (place, placed) = tokio::sync::oneshot::channel();
         self.commands
-            .send(Command::Connect { call, session: attachment, placed: place })
+            .send(Command::Connect { call, session: Box::new(attachment), placed: place })
             .map_err(|_| NoRouter)?;
         Ok((session, placed))
     }
@@ -1217,7 +1217,7 @@ impl Router {
     fn on_command(&mut self, command: Command) {
         match command {
             Command::Connect { call, session, placed } => {
-                let _ = placed.send(self.connect(&call, session));
+                let _ = placed.send(self.connect(&call, *session));
             }
             Command::Addresses(addresses) => self.on_addresses(addresses),
             Command::Report(report) => self.on_report(report),
