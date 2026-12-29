@@ -25,7 +25,7 @@ fn vhf_answers_as(address: &str) -> station_wire::PortIdentity {
 
 impl Station {
     async fn knows_db0fhn_hb9aj_and_vk2dot(&self, client: &Client) {
-        self.is_joined_to_db0fhn(client, vec![]).await;
+        self.is_joined_to_db0fhn(client).await;
         self.hears_from_db0fhn(1, b"15\r");
         self.hears_from_db0fhn(2, b"3HB9AJ 45450 VK2DOT07123 \r");
         self.until("three destinations", async || {

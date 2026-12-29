@@ -221,15 +221,11 @@ async fn each_bound_name_has_a_loopback_route_until_it_is_closed() {
 }
 
 impl Station {
-    pub(super) async fn is_joined_to_db0fhn(
-        &self,
-        client: &Client,
-        ports: Vec<station_wire::PortIdentity>,
-    ) {
+    pub(super) async fn is_joined_to_db0fhn(&self, client: &Client) {
         let db0fhn = flexnet::wire::Neighbor { port: vhf_name(), passive: true };
         let node =
             flexnet::wire::Node { neighbors: [(id("DB0FHN"), db0fhn)].into(), ..flexnet_node() };
-        let identity = station_wire::Identity { flexnet: Some(node), ports, ..Default::default() };
+        let identity = station_wire::Identity { flexnet: Some(node), ..Default::default() };
         self.configure(client, identity, None).await.unwrap();
         self.hears(&sabm("DB0FHN", "NJ7P-3"));
         self.greets_db0fhn().await;
@@ -260,7 +256,7 @@ async fn the_flexnet_destinations_are_listed_with_their_range_cost_and_neighbor(
     let station = station_with_flexnet_and(false, false);
     let client = station.registered().await;
     assert_eq!(station.routes(&client).await.flexnet, []);
-    station.is_joined_to_db0fhn(&client, vec![]).await;
+    station.is_joined_to_db0fhn(&client).await;
     station.hears_from_db0fhn(1, b"3HB9AJ 45450 VK2DOT07123 \r");
     station.hears_from_db0fhn(2, b"3VK2DOT07150 \r");
 
