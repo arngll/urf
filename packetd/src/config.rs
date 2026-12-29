@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
-use protocol::ax25::state::{Mod8Window, RetriesRestart};
+use protocol::ax25::state::{DamaSlave, Mod8Window, RetriesRestart};
 use protocol::netrom::transport::Window;
 use urf::arngll::HamAddr;
 use urf::ax25::wire::Workaround;
@@ -77,13 +77,15 @@ pub(crate) struct Ax25Params {
     pub(crate) frame_lifetime: Option<Duration>,
     /// Whether the port is a DAMA slave: a master coordinates the
     /// channel, and a link sends only in the turn a poll gives it.
-    /// Default false.
-    pub(crate) dama_slave: bool,
+    /// Default none.
+    pub(crate) dama_slave: Option<DamaSlave>,
 }
 
 /// The window a link starts at unless the port says otherwise: all
 /// modulo 8 allows.
 const DEFAULT_WINDOW_SIZE: Mod8Window = Mod8Window::MAX;
+
+const DEFAULT_MASTER_SILENCE: Duration = Duration::from_secs(180);
 
 impl Default for Ax25Params {
     /// What a port runs its links with when the file says nothing: the
@@ -100,7 +102,7 @@ impl Default for Ax25Params {
             link,
             kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
-            dama_slave: false,
+            dama_slave: None,
         }
     }
 }
@@ -514,12 +516,12 @@ fn required_field<T>(
     required(read(doc, field)?, field)
 }
 
-fn repeat_interval(doc: &kdl::KdlDocument, field: &str) -> Result<Option<Duration>, Invalid> {
+fn nonzero_duration(doc: &kdl::KdlDocument, field: &str) -> Result<Option<Duration>, Invalid> {
     match kdl_duration(doc, field)? {
-        Some(interval) if interval.is_zero() => {
+        Some(duration) if duration.is_zero() => {
             Err(invalid(field, "0", "must be greater than zero"))
         }
-        interval => Ok(interval),
+        duration => Ok(duration),
     }
 }
 
@@ -930,7 +932,7 @@ fn parse_port_arngll(doc: &kdl::KdlDocument) -> Result<PortArngll, Error> {
         if let Some(retries) = kdl_integer(children, "retries")? {
             policy.retry.retries = ranged("retries", retries, 0, 255)?;
         }
-        if let Some(interval) = repeat_interval(children, "beacon-interval")? {
+        if let Some(interval) = nonzero_duration(children, "beacon-interval")? {
             policy.beacon_interval = Some(interval);
         }
         if let Some(protocol) =
@@ -977,7 +979,7 @@ fn parse_port_netrom(doc: &kdl::KdlDocument) -> Result<Option<PortNetrom>, Error
                 .parse()
                 .map_err(|_| invalid("broadcast", &word, "expected \"all\" or \"own\""))?;
         }
-        policy.broadcast_interval = repeat_interval(children, "broadcast-interval")?;
+        policy.broadcast_interval = nonzero_duration(children, "broadcast-interval")?;
         Ok(enabled.then_some(policy))
     };
     read().map_err(|e| e.under("netrom").into())
@@ -1022,18 +1024,30 @@ fn parse_ax25_params(
     if let Some(node) = kdl_node(doc, "kill-timeout") {
         params.kill_timeout = kill_timeout(node)?;
     }
-    if let Some(d) = kdl_duration(doc, "frame-lifetime")? {
-        params.frame_lifetime = Some(d);
-    }
+    params.frame_lifetime = nonzero_duration(doc, "frame-lifetime")?;
     if let Some(compression) = kdl_bool(doc, "compression")? {
         params.link.compression = compression;
     }
-    if let Some(dama_slave) = kdl_bool(doc, "dama-slave")? {
-        params.dama_slave = dama_slave;
-    }
+    params.dama_slave = dama_slave(doc)?;
 
     validate_ax25_params(&params)?;
     Ok(params)
+}
+
+fn dama_slave(doc: &kdl::KdlDocument) -> Result<Option<DamaSlave>, Invalid> {
+    let is_slave = kdl_bool(doc, "dama-slave")?.unwrap_or(false);
+    let silence = nonzero_duration(doc, "dama-master-silence")?;
+    match (is_slave, silence) {
+        (true, silence) => {
+            Ok(Some(DamaSlave { master_silence: silence.unwrap_or(DEFAULT_MASTER_SILENCE) }))
+        }
+        (false, Some(silence)) => Err(invalid(
+            "dama-master-silence",
+            urf::duration::friendly(silence),
+            "means nothing without dama-slave #true",
+        )),
+        (false, None) => Ok(None),
+    }
 }
 
 fn max_frame_size(
@@ -1102,9 +1116,6 @@ fn validate_ax25_params(params: &Ax25Params) -> Result<(), Invalid> {
             format!("{}ms", params.link.t2.as_millis()),
             format!("must be less than t1 ({}ms)", t1.as_millis()),
         ));
-    }
-    if params.frame_lifetime.is_some_and(|lifetime| lifetime.is_zero()) {
-        return Err(invalid("frame-lifetime", "0", "must be greater than zero"));
     }
 
     Ok(())
@@ -1329,7 +1340,7 @@ fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, Error> {
         };
         Ok(NetromConfig {
             quality: required_field(children, "quality", quality)?,
-            broadcast_interval: required_field(children, "broadcast-interval", repeat_interval)?,
+            broadcast_interval: required_field(children, "broadcast-interval", nonzero_duration)?,
             ttl: u8_of("ttl")?,
             min_quality: u8_of("min-quality")?,
             max_destinations: required_field(children, "max-destinations", nonzero_u16)?,
@@ -1376,9 +1387,9 @@ fn parse_inp3(node: &kdl::KdlNode) -> Result<Inp3Config, Invalid> {
     if let Some(v) = kdl_integer(block, "rtt-retries")? {
         inp3.rtt_retries = ranged("rtt-retries", v, 0, 255)?;
     }
-    inp3.negative_delay = repeat_interval(block, "negative-delay")?.unwrap_or(inp3.negative_delay);
-    inp3.positive_delay = repeat_interval(block, "positive-delay")?.unwrap_or(inp3.positive_delay);
-    inp3.rif_interval = repeat_interval(block, "rif-interval")?.unwrap_or(inp3.rif_interval);
+    inp3.negative_delay = nonzero_duration(block, "negative-delay")?.unwrap_or(inp3.negative_delay);
+    inp3.positive_delay = nonzero_duration(block, "positive-delay")?.unwrap_or(inp3.positive_delay);
+    inp3.rif_interval = nonzero_duration(block, "rif-interval")?.unwrap_or(inp3.rif_interval);
     Ok(inp3)
 }
 

@@ -10,7 +10,7 @@ use std::num::NonZeroU8;
 
 use super::state::{
     Answered, Asked, Asking, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama,
-    Disconnected, Effects, ErrorCode, IFrame, Indication, LinkContext, Negotiated,
+    DamaSlave, Disconnected, Effects, ErrorCode, IFrame, Indication, LinkContext, Negotiated,
     NegotiatedParams, Negotiating, Released, Reply, Retry, RoundTrip, SFrame, SabmSent,
     SabmeRefused, SabmeSent, SabmeTried, Settling, TimerId, TimerRecovery, Timers, Up,
     WindowEffects, Windows, XidAnswered, XidSent, XidSentT1Result, answer_dm, answer_test,
@@ -199,7 +199,7 @@ impl Link {
         let (pid, data) = self.connected_mut()?.take_rx_data(ctx)?;
         let transmit = match ctx.dama() {
             Dama::UnderMaster { .. } => Vec::new(),
-            Dama::None | Dama::Slave => self.take_frames(),
+            Dama::None | Dama::Slave(_) => self.take_frames(),
         };
         Some((pid, data, Effects { transmit, ..Effects::EMPTY }))
     }
@@ -287,12 +287,13 @@ impl Link {
     /// full N2 polls.  Any other event, or a link already under a
     /// master, leaves the link as it is.
     fn mastered(self, ctx: &mut LinkContext, event: &Event) -> Link {
-        let first = matches!(event, Event::FrameReceived(frame) if frame.from_dama_master())
-            && ctx.dama == Dama::Slave;
-        if !first {
+        let Dama::Slave(slave) = ctx.dama else {
+            return self;
+        };
+        if !matches!(event, Event::FrameReceived(frame) if frame.from_dama_master()) {
             return self;
         }
-        ctx.dama = Dama::UnderMaster { unanswered: 0 };
+        ctx.dama = Dama::UnderMaster { slave, unanswered: 0 };
         match self {
             Link::TimerRecovery(TimerRecovery { inner, .. })
             | Link::Negotiating(Negotiating { inner, .. }) => Link::Connected(inner),
@@ -306,7 +307,7 @@ impl Link {
     /// A link holds what it would send until its turn
     /// ([`take_turn`](Self::take_turn)).  Its own T1 says nothing
     /// while a master polls, and T3 expiring means the master is gone.
-    fn under_dama(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
+    fn under_dama(self, ctx: &mut LinkContext, slave: DamaSlave, event: Event) -> (Link, Effects) {
         let masters = matches!(&event, Event::FrameReceived(frame) if frame.from_dama_master());
         match event {
             // The master's poll is what sends again what it has not
@@ -322,7 +323,7 @@ impl Link {
         // T1 says nothing under a master, so nothing is timed for it.
         effects.round_trip = RoundTrip::None;
         if link.stays_under_a_master() {
-            effects.timers.t3 = masters.then_some(TimerChange::Start(ctx.masters_silence()));
+            effects.timers.t3 = masters.then_some(TimerChange::Start(ctx.masters_silence(slave)));
         }
         if matches!(link, Link::AwaitingRelease(_)) {
             let timers = Timers { t3: effects.timers.t3, ..Timers::NONE };
@@ -339,16 +340,16 @@ impl Link {
     /// them the link gives up, as Linux's `ax25_ds_enquiry_response` has
     /// `ax25_ds_t1_timeout` do for a link in state 2.
     pub fn take_turn(self, ctx: &mut LinkContext) -> (Link, Effects) {
-        let Dama::UnderMaster { unanswered } = ctx.dama() else {
+        let Dama::UnderMaster { slave, unanswered } = ctx.dama() else {
             return (self, Effects::EMPTY);
         };
-        let timers = Timers::start(TimerId::T3, ctx.masters_silence());
+        let timers = Timers::start(TimerId::T3, ctx.masters_silence(slave));
         let (link, effects) = match self {
             Link::AwaitingRelease(s) => match s.on_t1_expired(ctx) {
                 Retry::Again(next, out) => (Link::AwaitingRelease(next), Effects { timers, ..out }),
                 Retry::GiveUp(next, out) => (Link::Disconnected(next), out),
             },
-            link => link.answer_the_master(ctx, unanswered, timers),
+            link => link.answer_the_master(ctx, slave, unanswered, timers),
         };
         link.leave_a_master_when_down(ctx);
         (link, effects)
@@ -357,6 +358,7 @@ impl Link {
     fn answer_the_master(
         mut self,
         ctx: &mut LinkContext,
+        slave: DamaSlave,
         unanswered: u8,
         timers: Timers,
     ) -> (Link, Effects) {
@@ -376,7 +378,7 @@ impl Link {
             end.indications.splice(..0, undelivered);
             return (next, end);
         }
-        ctx.dama = Dama::UnderMaster { unanswered };
+        ctx.dama = Dama::UnderMaster { slave, unanswered };
         (self, Effects { transmit, timers, ..Effects::EMPTY })
     }
 
@@ -385,8 +387,10 @@ impl Link {
     }
 
     fn leave_a_master_when_down(&self, ctx: &mut LinkContext) {
-        if !self.stays_under_a_master() && matches!(ctx.dama, Dama::UnderMaster { .. }) {
-            ctx.dama = Dama::Slave;
+        if let Dama::UnderMaster { slave, .. } = ctx.dama
+            && !self.stays_under_a_master()
+        {
+            ctx.dama = Dama::Slave(slave);
         }
     }
 
@@ -410,8 +414,8 @@ impl Link {
     pub fn handle(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
         let link = self.mastered(ctx, &event);
         let (link, effects) = match ctx.dama() {
-            Dama::None | Dama::Slave => link.dispatched(ctx, event),
-            Dama::UnderMaster { .. } => link.under_dama(ctx, event),
+            Dama::None | Dama::Slave(_) => link.dispatched(ctx, event),
+            Dama::UnderMaster { slave, .. } => link.under_dama(ctx, slave, event),
         };
         link.leave_a_master_when_down(ctx);
         (link, effects)

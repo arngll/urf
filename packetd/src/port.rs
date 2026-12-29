@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use crossbeam_channel::{Receiver, Sender};
 
-use protocol::ax25::state::NegotiatedParams;
+use protocol::ax25::state::{DamaSlave, NegotiatedParams};
 use protocol::ax25::{n_n, preempt};
 use tokio::sync::watch;
 use urf::arngll::HamAddr;
@@ -157,7 +157,7 @@ pub(crate) struct Mac {
     /// When the port's ARNGLL beacons go, and what they say.
     beacons: crate::beacon::Beacons,
     /// Whether the port is a DAMA slave.
-    dama_slave: bool,
+    dama_slave: Option<DamaSlave>,
     long_info_fields: bool,
     /// The keys and frame counters ARNGLL frames on this port are
     /// sealed and heard with, when the port is secured.
@@ -214,7 +214,7 @@ impl Mac {
 
     /// Whether the port is a DAMA slave: a master coordinates the
     /// channel and a link sends only when polled.
-    pub(crate) fn dama_slave(&self) -> bool {
+    pub(crate) fn dama_slave(&self) -> Option<DamaSlave> {
         self.dama_slave
     }
 

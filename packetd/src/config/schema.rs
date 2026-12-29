@@ -83,6 +83,7 @@ static PORT: Section = Section {
         key("frame-lifetime", Type::Value),
         key("compression", Type::Value),
         key("dama-slave", Type::Value),
+        key("dama-master-silence", Type::Value),
         key("digipeat-to", Type::Value),
         key("digipeat", Type::Value),
         with("digipeat-trace", Type::Values, named(&["hops"])),

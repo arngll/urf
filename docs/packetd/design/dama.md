@@ -75,7 +75,11 @@ answers the master's later polls with DM.
 
 A port block says `dama-slave #true`.  Its links run standard AX.25
 until a master's frame arrives on one.  From then on that link is under
-the master, for as long as it is up or being released.
+the master, for as long as it is up or being released.  A second key,
+`dama-master-silence "3m"`, says how long the station waits for a master
+that has fallen silent before it takes the master to be gone.  It is three
+minutes when it is not given.  Zero is refused, and so is the key in a port
+block that does not say `dama-slave #true`, where it would mean nothing.
 
 The rule a slave keeps is about the channel and not about one link, so it
 is the port that keeps it (`dama::Sending` in `packetd/src/dama.rs`).  A
@@ -115,8 +119,9 @@ T1 says nothing, each turn sends again from V(A), and N2 turns in which
 the master acknowledged nothing end the link.  T3 starts over with each of
 the master's frames, and its expiring means that the master is gone and
 ends the link too.  A client may set T3 to a day or turn it off, but a port
-that waits for a master which is gone sends nothing at all, so under a
-master T3 is three minutes at most.  A link that is being
+that waits for a master which is gone sends nothing at all.  Under a master
+T3 is therefore never longer than the port's `dama-master-silence`.  A
+shorter T3 that a client sets still stands.  A link that is being
 released sends its DISC in a turn and gives up after N2 of them.  "DAMA
 slave" in [ax25-netrom-architecture.md](ax25-netrom-architecture.md) has
 the details.
@@ -152,8 +157,8 @@ the TNC's persistence set to 255.
 The port logs a line when it begins to send in turns and another when it
 goes back to carrier sense.  A frame that the port holds is not lost, and
 goes in the next turn or when the master is gone, which the link finds out
-in three minutes at most.  The time for which the port
-holds a frame counts as time the channel is busy (`busy::Report::Holding`),
+after the port's `dama-master-silence` at the latest.  The time for which
+the port holds a frame counts as time the channel is busy (`busy::Report::Holding`),
 so T1 of a link to a third station does not run while its frame waits, and
 neither does the wait for an ARNGLL acknowledgment.
 
@@ -231,4 +236,5 @@ DAMA, which is for a node's user access, so packetd as a FlexNet node
 to a station on a European user access with other users.  A slave that
 breaks them there transmits out of turn on a channel where nobody else
 does.  The owner decided on 29 December 2026 that packetd keeps them, so
-that `dama-slave` is fit for a channel shared with others.
+that `dama-slave` is fit for a channel shared with others.  The same day the
+owner decided that the longest silence of a master is a key of the port.

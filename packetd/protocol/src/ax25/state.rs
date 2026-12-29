@@ -2777,8 +2777,8 @@ impl LinkContext {
     /// A link on a port that is a DAMA slave: standard AX.25 until a
     /// master speaks on it.
     #[must_use]
-    pub fn with_dama_slave(mut self) -> Self {
-        self.dama = Dama::Slave;
+    pub fn with_dama_slave(mut self, slave: DamaSlave) -> Self {
+        self.dama = Dama::Slave(slave);
         self
     }
 
@@ -2787,8 +2787,9 @@ impl LinkContext {
         self.dama
     }
 
-    pub(crate) fn masters_silence(&self) -> Duration {
-        self.params.idle_timeout.map_or(MASTER_GONE_AFTER, |t3| t3.min(MASTER_GONE_AFTER))
+    pub(crate) fn masters_silence(&self, slave: DamaSlave) -> Duration {
+        let longest = slave.master_silence;
+        self.params.idle_timeout.map_or(longest, |t3| t3.min(longest))
     }
 
     /// This context, for a link speaking `version`.
@@ -2799,7 +2800,10 @@ impl LinkContext {
     }
 }
 
-const MASTER_GONE_AFTER: Duration = Duration::from_secs(180);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DamaSlave {
+    pub master_silence: Duration,
+}
 
 /// Whether a link answers to a DAMA master, which says when it may
 /// transmit.
@@ -2814,11 +2818,12 @@ pub enum Dama {
     None,
     /// The port is a DAMA slave, and no master has spoken on this
     /// link: standard AX.25 until one does.
-    Slave,
+    Slave(DamaSlave),
     /// A master speaks on this link: it sends only when polled, and
     /// `unanswered` counts the polls since one acknowledged everything
     /// the link had sent.
     UnderMaster {
+        slave: DamaSlave,
         /// Polls since one acknowledged everything the link had sent.
         unanswered: u8,
     },

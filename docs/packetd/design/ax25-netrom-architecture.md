@@ -2191,9 +2191,10 @@ over.  Each T1 that runs out in recovery counts toward N2, so a peer
 that sent one such frame after another, each within T1 of the last,
 would keep the link from ever counting to N2.  Under a DAMA
 master T3 is what notices that the master is gone, so it runs all the
-time and each frame of the master's starts it over.  It is then three
-minutes at most, whatever a client has asked for, because the port sends
-nothing while it waits (`LinkContext::masters_silence`).
+time and each frame of the master's starts it over.  It is then no longer
+than the port's `dama-master-silence`, whatever a client has asked for,
+because the port sends nothing while it waits
+(`LinkContext::masters_silence`).
 
 **T2, the response delay** (`resp_delay`, 500 ms by default): the
 acknowledgment a received frame owes the peer.  N(R) advances on
@@ -3983,7 +3984,8 @@ port "vhf" {
     digipeat-trace "WIDE" hops=2   // n-N aliases repeated with our call inserted
     digipeat-flood "TEMP" hops=2   // n-N aliases repeated without it
     digipeat-preempt "mark"        // optional: APRS 1.2 preemption, "mark" or "drop"
-    dama-slave #false       // a DAMA master coordinates this channel
+    dama-slave #true        // a DAMA master coordinates this channel; #false when unset
+    dama-master-silence "3m"  // how long a master may say nothing; "3m" when unset
     compression #false      // offer LinBPQ's compression when negotiating
     options {               // optional: departures from AX.25 for every station on the port
         long-info-fields    // take information fields of up to 260 octets
@@ -4907,7 +4909,7 @@ must be greater than zero, or it would be due again as soon as it had
 passed, so
 `broadcast-interval`, `negative-delay`, `positive-delay`, `rif-interval`
 and a port's `beacon-interval` are refused at zero where the file is read
-(`repeat_interval`), and so is a port's own `broadcast-interval`.  A
+(`nonzero_duration`), and so is a port's own `broadcast-interval`.  A
 port block's `netrom { enabled; quality; normalize; broadcast;
 broadcast-interval }` is the
 port's policy, and `enabled` is whether NET/ROM runs on the port, as

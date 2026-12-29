@@ -21,7 +21,7 @@ use tracing::warn;
 use protocol::arngll::relay::Arrived;
 use protocol::ax25::link::Link;
 use protocol::ax25::n_n;
-use protocol::ax25::state::{LinkContext, NegotiatedParams};
+use protocol::ax25::state::{DamaSlave, LinkContext, NegotiatedParams};
 use protocol::flexnet::through::Passing;
 use protocol::netrom::routing::Via;
 use protocol::rose::access::is_address_field;
@@ -766,7 +766,7 @@ pub(crate) struct LinkParams {
     pub(crate) baud_rate: NonZeroU32,
     pub(crate) kill_timeout: Option<std::time::Duration>,
     pub(crate) frame_lifetime: Option<std::time::Duration>,
-    pub(crate) dama_slave: bool,
+    pub(crate) dama_slave: Option<DamaSlave>,
     pub(crate) version: protocol::ax25::Version,
     pub(crate) call_tries: Option<std::num::NonZeroU8>,
     pub(crate) window: Option<Window<127>>,
@@ -855,7 +855,10 @@ impl LinkParams {
             Some(lifetime) => ctx.with_frame_lifetime(lifetime),
             None => ctx,
         };
-        if self.dama_slave { ctx.with_dama_slave() } else { ctx }
+        match self.dama_slave {
+            Some(slave) => ctx.with_dama_slave(slave),
+            None => ctx,
+        }
     }
 }
 
