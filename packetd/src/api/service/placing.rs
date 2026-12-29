@@ -155,7 +155,7 @@ impl Service {
 
     async fn reached_by_flexnet(&self, destination: station::Id) -> Option<flexnet::Reached> {
         let flexnet = self.0.stack.flexnet()?;
-        flexnet.resolve(destination).await.unwrap_or_else(|flexnet::NoFlexnet| None)
+        flexnet.resolve(destination).await.ok()?
     }
 
     pub(super) fn place_ax25(

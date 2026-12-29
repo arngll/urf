@@ -191,8 +191,8 @@ impl Network {
     }
 
     fn via(&self, node: usize, dest: usize) -> Option<usize> {
-        let known = self.tables[node].resolve(self.nodes[dest].with_ssid(Ssid::S4))?;
-        self.nodes.iter().position(|&address| address == known.route.via)
+        let route = self.tables[node].resolve(self.nodes[dest].with_ssid(Ssid::S4))?;
+        self.nodes.iter().position(|&address| address == route.via)
     }
 
     fn leads(&self, node: usize, dest: usize, hops: usize) -> bool {
@@ -256,12 +256,12 @@ impl Network {
     fn calls_go_to_a_neighbor(&self) {
         for (node, table) in self.tables.iter().enumerate() {
             for &dest in &self.nodes {
-                let Some(known) = table.resolve(dest).filter(|known| !known.held_down) else {
+                let Some(route) = table.resolve(dest) else {
                     continue;
                 };
                 let is_up = |link: &Link| {
                     let ends = link.ends.map(|end| self.nodes[end]);
-                    link.up && ends.contains(&self.nodes[node]) && ends.contains(&known.route.via)
+                    link.up && ends.contains(&self.nodes[node]) && ends.contains(&route.via)
                 };
                 assert!(
                     self.links.iter().any(is_up),

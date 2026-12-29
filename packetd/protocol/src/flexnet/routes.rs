@@ -164,16 +164,16 @@ impl Table {
         }
     }
 
-    pub fn resolve(&self, address: station::Id) -> Option<Destination> {
-        let entry_for_address = self.routes.get_key_value(&address);
+    pub fn resolve(&self, address: station::Id) -> Option<Route> {
+        let entry_for_address = self.routes.get(&address);
         let cheapest_range = || {
             self.routes
                 .range(address.with_ssid(Ssid::S0)..address)
-                .filter(|(_, route)| route.ssids.highest() >= address.ssid())
-                .min_by_key(|(_, route)| route.cost)
+                .map(|(_, route)| route)
+                .filter(|route| route.ssids.highest() >= address.ssid())
+                .min_by_key(|route| route.cost)
         };
-        let (&lowest, &route) = entry_for_address.or_else(cheapest_range)?;
-        Some(self.destination(lowest, route))
+        entry_for_address.or_else(cheapest_range).copied()
     }
 
     pub fn serves(&self, neighbor: station::Id, address: station::Id) -> bool {
@@ -184,11 +184,11 @@ impl Table {
     }
 
     pub fn destinations(&self) -> impl Iterator<Item = Destination> {
-        self.routes.iter().map(|(&lowest, &route)| self.destination(lowest, route))
-    }
-
-    fn destination(&self, lowest: station::Id, route: Route) -> Destination {
-        Destination { lowest, route, held_down: self.is_held_down(lowest) }
+        self.routes.iter().map(|(&lowest, &route)| Destination {
+            lowest,
+            route,
+            held_down: self.is_held_down(lowest),
+        })
     }
 
     fn exchange(&self, neighbor: station::Id) -> Option<&Exchange> {

@@ -564,11 +564,11 @@ is not bound on the neighbor's.  When the neighbor is itself
 configured with digipeaters, as "Configuration" describes, the call goes
 through those first.
 
-The table does not route a call to a destination that is held down.  An
-address in a range is held down with the destination that the range belongs
-to.  A destination whose cost is over the ceiling is not in the table at
-all.  A call that the table does not route is placed as it would be with no
-FlexNet.
+A hold does not stop a call.  The table gives the route it has selected
+whether or not the destination is held down, because a hold only limits
+what the node announces to its neighbors.  A destination whose cost is over
+the ceiling is not in the table at all.  A call that the table does not
+route is placed as it would be with no FlexNet.
 
 UI frames do not follow the table.  A client names the port of each one it
 sends, and that is a route it gives.
@@ -577,18 +577,24 @@ The path of a frame names the node where it entered the network, unless
 its source is that node.  A call from one of the station's own addresses
 therefore carries no hop for our node: the source is in the range our
 neighbors route to us, so the way back is known.  A call placed for a
-user, such as the node's `CONNECT`, has the user's address as its source
-and is not in that range, so it carries our node's address before the
-neighbor's as a digipeater already passed.  That is the frame the user
-would have sent through us over the air, and it is what FluxNet's node
-sends and reports as matching the original.  The packet interface
-already places such a call: one with a source and with our address
-behind it (see "A Digipeater's Calls" in [packet-api.md](packet-api.md)).
-Our address in it is the one that the client's digipeater endpoint is bound
-to.  That is never the node's lowest address, which no endpoint may bind, so
-it has to be another address of the node's range for the neighbors to know
-the way back.  packetd does not check that it is, nor that the source of
-any other call is in the range.
+user has the user's address as its source, which is not in that range, so
+it carries an address of ours before the neighbor's as a digipeater already
+passed.  That is the frame the user would have sent through us over the
+air, and it is what FluxNet's node sends and reports as matching the
+original.
+
+The packet interface places a call for a user from a digipeater endpoint
+(see "A Digipeater's Calls" in [packet-api.md](packet-api.md)), and our
+address in the path is the one that the endpoint is bound to.  It is never
+the node's lowest address, which no endpoint may bind.  The neighbors know
+the way back to it only if it is in the node's range, so the operator
+chooses a range that covers it.  The node program has no command yet that
+places such a call.
+
+A call follows the table whatever its source is.  packetd does not check
+that the source, or our address in the path of a call for a user, is in the
+node's range.  When it is not, the call goes out all the same, but the
+network does not bring the answer back.
 
 ## Configuration
 

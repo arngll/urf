@@ -351,11 +351,7 @@ impl Flexnet {
     }
 
     fn resolve(&self, address: station::Id) -> Option<Reached> {
-        let known = self.table.resolve(address)?;
-        if known.held_down {
-            return None;
-        }
-        let neighbor = known.route.via;
+        let neighbor = self.table.resolve(address)?.via;
         let at = self.reached_at(neighbor)?;
         if self.table.serves(neighbor, address) {
             Some(Reached::Directly(at))
