@@ -547,7 +547,7 @@ async fn a_connect_names_a_pid_its_endpoint_lists() {
 
     for (options, why) in [
         (vec![], "dial.options: the endpoint lists PIDs and the call names none of them"),
-        (vec![pid(0xCE)], "dial.options: 0xCE is not a PID the endpoint lists"),
+        (vec![pid(0x06)], "dial.options: 0x06 is not a PID the endpoint lists"),
     ] {
         let dial = ax25::wire::Dial { options: Settings::new(options).unwrap(), ..to_w1aw() };
         let Err(refused) = station.connect_ax25(&client, &ip.endpoint, dial).await else {

@@ -59,7 +59,7 @@ fn a_second_client_asking_for_a_listed_pid_is_refused() {
     let seven = on(1, id("KZ2X-7"));
     names.hold(TWO, &[under(0xCC, seven), under(0xCD, seven)]).unwrap();
     assert_eq!(names.hold(THREE, &[under(0xCC, seven)]), Err(InUse));
-    assert_eq!(names.hold(THREE, &[under(0xCE, seven)]), Ok(()));
+    assert_eq!(names.hold(THREE, &[under(0x06, seven)]), Ok(()));
 }
 
 #[test]
@@ -79,8 +79,8 @@ fn the_holder_of_a_pid_is_who_lists_it_and_else_who_lists_none() {
     names.hold(TWO, &[under(0xCC, seven)]).unwrap();
     assert!(names.held_by(TWO, under(0xCC, seven)));
     assert_eq!(names.free_for(ONE, under(0xCC, seven)), Err(InUse));
-    assert!(names.held_by(ONE, under(0xCE, seven)));
-    assert_eq!(names.free_for(TWO, under(0xCE, seven)), Err(InUse));
+    assert!(names.held_by(ONE, under(0x06, seven)));
+    assert_eq!(names.free_for(TWO, under(0x06, seven)), Err(InUse));
 }
 
 #[test]
