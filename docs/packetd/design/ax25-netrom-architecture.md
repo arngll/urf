@@ -880,13 +880,32 @@ refused, for want of a listener, of room, or of a v2.2 link, gets DM
 with F copied from P; so does a DISC for a link that has already gone,
 whether or not P is set (the SDL's state 0, as Direwolf has it,
 answers either way), and so does an I, RR, RNR or REJ command; a
-response, or an SREJ, gets nothing.  A UI frame belongs to no link and
-is never sent into one: its poll is answered and its data delivered to
-the endpoint bound to its destination, if there is one.  The switch
-composes no frames itself.  The answer goes back through the
+response, or an SREJ, gets nothing.  The switch composes no frames
+itself.  The answer goes back through the
 digipeaters the frame came by, in reverse and none marked, as the
 frames of a link that frame had opened would, so a caller that cannot
 hear this station directly still hears the refusal.
+
+A UI frame carries its data outside any link: the switch delivers it to
+the endpoint bound to its destination, if there is one, as soon as the
+frame is heard, whether or not there is a link with its sender.  Its
+poll, though, asks about the link, and what answers it depends on the
+state of the link, so the frame goes to the link when there is one and
+to `Link::answer_disconnected` when there is none.  A link that is up,
+recovering or not, answers with a response RR, or RNR while its receiver
+is busy, with F set at V(R) (4.3.3.6, and the Enquiry Response of
+C4.7a), and nothing about the link changes except that the answer
+carries any acknowledgment it owed.  The answer is never the SREJ or REJ
+that a polled I or S frame may draw, the figure giving those to I, RR
+and RNR frames alone.  Every other state answers DM with F set and stays
+as it was, as C4.1 to C4.3 have it.  Figure C4.6a, for a link whose
+SABME is out, has the branches of its test of P the other way round, so
+that the UI frame without P is the one answered; that is taken for a
+drawing error, the text and the other figures agreeing.  The state
+matters because a DM ends the peer's side of a link that is up, so a
+station that polled with a UI frame would otherwise lose the link it
+asked about.  A UI frame without P asks nothing of a link and does not
+reach one.
 
 An XID command with no link is the exception that is answered rather
 than refused (`Disconnected::on_xid_command`).  Negotiating before a
@@ -6496,9 +6515,8 @@ pub enum DataPayload {
 }
 ```
 
-`Indication::Data(DataPayload)` and `Indication::UnitData(DataPayload)`
-hold this.  The link thread routes by variant, not by inspecting a
-raw PID byte.
+`Indication::Data(DataPayload)` holds this.  The link thread routes by
+variant, not by inspecting a raw PID byte.
 
 ### Switch Architecture
 
@@ -6731,9 +6749,10 @@ forwards them to the modem.
       answers to `dst_id`.  The held link is how the answers to a call
       placed for an operator arrive, since the operator's callsign is
       not one of ours; a SABM to it with no link is nobody's.  A UI
-      frame belongs to no link and goes to `answer_disconnected`.  An
-      existing link gets the frame and reads its control field under the
-      link's modulus.  Otherwise only a SABM or SABME may build a link,
+      frame without P is done with here, its data already delivered.  An
+      existing link gets any other frame, a polled UI frame among them,
+      and reads its control field under the link's modulus.
+      Otherwise only a SABM or SABME may build a link,
       and only when the link would take it (the version rule) and
       something above it is in service on the station ID dialled.  A
       link is the transport for whatever runs over it, so that is the
@@ -6857,6 +6876,11 @@ control channel, one not yet taken cost the link a `Disconnect` sent
 after it (urf-knn.64).
 Nothing packetd sends ever claims to be a master's, there being no DAMA
 master here.
+
+The answer to a polled UI frame on a link is the link's and is held
+like any other: a master's polled UI frame is a poll and grants a turn,
+which the RR or RNR begins, and another station's is answered in the
+next turn.
 
 The hold is each link's and not the port's.  A UI frame, a call to
 another station and a link no master has spoken on go by carrier sense

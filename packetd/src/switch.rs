@@ -1965,13 +1965,10 @@ impl Handle {
     /// Route a frame to the link thread for the given key, creating
     /// one if none exists.
     fn dispatch_to_link(&self, heard: Heard, link: Option<Sender<urf::ax25::codec::Addressed>>) {
-        let unnumbered = heard.frame.unnumbered();
-        // A UI frame belongs to no link.
-        if matches!(unnumbered, Some(UnnumberedKind::Ui)) {
-            self.answer_disconnected(heard);
+        if heard.frame.ui().is_some_and(|ui| !ui.poll_final().is_set()) {
             return;
         }
-        if matches!(unnumbered, Some(UnnumberedKind::Disc)) {
+        if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Disc)) {
             self.abandoned(&heard.key);
         }
         match link {

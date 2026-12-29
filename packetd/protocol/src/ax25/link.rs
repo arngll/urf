@@ -13,7 +13,7 @@ use super::state::{
     Disconnected, Effects, ErrorCode, IFrame, Indication, LinkContext, Negotiated,
     NegotiatedParams, Negotiating, Released, Reply, Retry, RoundTrip, SFrame, SabmSent,
     SabmeRefused, SabmeSent, SabmeTried, Settling, TimerId, TimerRecovery, Timers, Up,
-    WindowEffects, Windows, XidAnswered, XidSent, XidSentT1Result, unasked_ua,
+    WindowEffects, Windows, XidAnswered, XidSent, XidSentT1Result, answer_dm, unasked_ua,
 };
 use crate::timers::{Attempt, TimerChange};
 use bytes::Bytes;
@@ -468,6 +468,11 @@ impl Link {
     /// and any effects.  Each state answers for itself; an event a
     /// state has no answer for is [`unanswered`].
     fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
+        if let Event::FrameReceived(frame) = &event
+            && matches!(frame.body(), Body::U { kind: Unnumbered::Ui(_), .. })
+        {
+            return self.on_ui(ctx, frame);
+        }
         match self {
             Link::Disconnected(s) => s.dispatch(ctx, event),
             Link::Settling(s) => s.dispatch(ctx, event),
@@ -498,7 +503,21 @@ impl Link {
             Link::Negotiating(negotiating) => negotiating.dispatch(ctx, event).into(),
         }
     }
+
+    fn on_ui(mut self, ctx: &LinkContext, frame: &Frame) -> (Link, Effects) {
+        if !frame.poll_final() {
+            return (self, Effects::EMPTY);
+        }
+        match self.connected_mut() {
+            Some(up) => {
+                up.answer_ui(ctx);
+                (self, Effects::EMPTY)
+            }
+            None => (self, answer_dm(ctx, frame)),
+        }
+    }
 }
+
 impl Disconnected {
     fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
         let s = self;
@@ -518,10 +537,6 @@ impl Disconnected {
                 ControlField::U { kind: UnnumberedKind::Sabme, .. } => {
                     let (next, out) = s.on_sabme(ctx, &frame);
                     (Link::Connected(next), out.into())
-                }
-                ControlField::U { kind: UnnumberedKind::Ui, .. } => {
-                    let (next, out) = s.on_ui(ctx, &frame);
-                    (Link::Disconnected(next), out)
                 }
                 ControlField::U { kind: UnnumberedKind::Ua, .. } => {
                     let (next, out) = s.on_ua();
@@ -602,10 +617,6 @@ impl XidAnswered {
                     let (next, out) =
                         self.on_sabm(ctx, &frame, urf_protocol::ax25::Modulus::Mod128);
                     (Link::Connected(next), out.into())
-                }
-                ControlField::U { kind: UnnumberedKind::Ui, .. } => {
-                    let (_, out) = Disconnected.on_ui(ctx, &frame);
-                    (Link::XidAnswered(self), out)
                 }
                 _ => Disconnected.dispatch(ctx, Event::FrameReceived(frame)),
             },

@@ -212,11 +212,6 @@ pub enum Indication {
     NoRoute,
     /// DL-DISCONNECT Confirm: our disconnect request completed.
     DisconnectConfirm,
-    /// DL-UNIT-DATA Indication: received UI frame payload.
-    UnitData {
-        /// The UI frame's information.
-        data: Bytes,
-    },
     /// What the peer sent that the session had not taken when the link
     /// went.  The receive window is dropped with the state, so a
     /// teardown hands out what is left in it rather than losing it.
@@ -1619,6 +1614,12 @@ impl Connected {
         self.windows.tx.push(answer);
     }
 
+    pub(crate) fn answer_ui(&mut self, ctx: &LinkContext) {
+        self.conditions.ack_pending = false;
+        let answer = self.rr_or_rnr(ctx);
+        self.windows.tx.push(answer);
+    }
+
     fn poll_answer(&mut self, ctx: &LinkContext) -> Frame {
         self.waiting_rej(ctx).unwrap_or_else(|| self.receive_status(ctx))
     }
@@ -1634,18 +1635,17 @@ impl Connected {
     fn receive_status(&mut self, ctx: &LinkContext) -> Frame {
         let missing = self.missing_at_poll();
         let Some((&first, others)) = missing.split_first() else {
-            return Frame::response_s(
-                ctx.remote_id,
-                ctx.local_id,
-                self.receiver(),
-                self.windows.rx.vr(),
-                Final::Final,
-            );
+            return self.rr_or_rnr(ctx);
         };
         let lists_all = self.reject_mode == RejectMode::SrejMultiframe;
         self.windows.tx.withdraw_srejs(|nr| lists_all || nr == first);
         self.conditions.rejected.srej(&missing);
         self.srej(ctx, first, others)
+    }
+
+    fn rr_or_rnr(&self, ctx: &LinkContext) -> Frame {
+        let vr = self.windows.rx.vr();
+        Frame::response_s(ctx.remote_id, ctx.local_id, self.receiver(), vr, Final::Final)
     }
 
     fn settle_reject_mode(&mut self, mode: RejectMode) {
@@ -2886,7 +2886,7 @@ pub(crate) fn unasked_ua() -> Effects {
 
 /// DM in answer to `frame`, F copying P: there is no link here for it
 /// to act on.
-fn answer_dm(ctx: &LinkContext, frame: &Frame) -> Effects {
+pub(crate) fn answer_dm(ctx: &LinkContext, frame: &Frame) -> Effects {
     Effects { transmit: vec![response_u_echoing(ctx, Unnumbered::Dm, frame)], ..Effects::EMPTY }
 }
 
@@ -3012,21 +3012,6 @@ impl Disconnected {
                 Indication::Error { code: ErrorCode::C },
                 Indication::Error { code: ErrorCode::D },
             ],
-            ..Effects::EMPTY
-        };
-        (Disconnected, effects)
-    }
-
-    /// Peer sends UI while disconnected — deliver payload.
-    pub(crate) fn on_ui(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
-        let transmit = if frame.poll_final() {
-            vec![Frame::response_u(ctx.remote_id, ctx.local_id, Unnumbered::Dm, Final::Final)]
-        } else {
-            Vec::new()
-        };
-        let effects = Effects {
-            transmit,
-            indications: vec![Indication::UnitData { data: frame.info().clone() }],
             ..Effects::EMPTY
         };
         (Disconnected, effects)

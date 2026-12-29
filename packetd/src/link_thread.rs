@@ -21,10 +21,10 @@ use protocol::ax25::state::{
 use protocol::seq::Window;
 use protocol::timers::{Attempt, TimerChange};
 use urf::ax25;
-use urf::ax25::codec::Addressed;
+use urf::ax25::codec::{Addressed, Frame};
 use urf::ax25::wire::{ClientPid, OptionName, Setting};
 use urf::packet::wire::{Bounded, ResetRefused};
-use urf_protocol::ax25::{ControlField, Modulus, Pid, SupervisoryKind};
+use urf_protocol::ax25::{ControlField, Modulus, Pid, SupervisoryKind, UnnumberedKind};
 
 use crate::deadlines::Deadlines;
 use crate::port::NoRoute;
@@ -437,6 +437,13 @@ impl Queued {
         self.waiting.clear();
         self.sent.clear();
     }
+}
+
+fn asks_for_a_link(frame: &Frame) -> bool {
+    matches!(
+        frame.control(),
+        ControlField::U { kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme, .. }
+    )
 }
 
 fn rejects(control: ControlField) -> bool {
@@ -2244,7 +2251,7 @@ impl LinkThread {
         let Some(Attempt { number, of }) = self.link.attempt(&self.ctx) else {
             return;
         };
-        if effects.transmit.is_empty() {
+        if !effects.transmit.iter().any(asks_for_a_link) {
             return;
         }
         if negotiating && !matches!(self.link, Link::SabmeTried(_)) {
@@ -2495,12 +2502,6 @@ impl LinkThread {
             }
             Indication::Data { pid, data } => {
                 self.deliver_last(pid, data);
-            }
-            Indication::UnitData { ref data } => {
-                info!(
-                    port = %self.port_name, %remote, %local,
-                    len = data.len(), "received UI data"
-                );
             }
             Indication::Error { code } => {
                 warn!(port = %self.port_name, %remote, %local, %code, "link error");
