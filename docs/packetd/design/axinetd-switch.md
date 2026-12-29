@@ -3,6 +3,43 @@
 This is a design for the owner to edit and approve.  Nothing in it is
 built.
 
+## Since this draft
+
+The owner said three things on 29 December 2026 after this draft was
+written, and the draft has not been changed to them yet.
+
+"The only reason we might want to push arngll frames over e.g. tcp or
+udp is for testing."  The draft treats ARNGLL over a channel of
+axinetd's as a service of the station, and it is the reason the draft
+gives for the switch.  As a path for tests it needs much less: the
+table that remembers where a station was heard, keyed by an ARNGLL
+address as well as an AX.25 one, and the `broadcast` line for frames to
+a group.
+
+"We perhaps should rename axinetd.  Perhaps ipmodemd or something since
+that's what it is: an IP modem."  A modem sends what packetd gives it
+and gives packetd what it hears.  It does not send a frame from one of
+its peers on to another.  The spanning tree below exists only because
+the draft's switch does that ("Once a switch sends frames from one port
+to another"), so a program that is a modem has no loop to break and
+needs no tree, no hellos and no `switch` line.
+
+"It strikes me also that the actual packet switch should probably be in
+packetd."  packetd already has a switch, which knows the station's
+ports, digipeats a frame from one to another and relays an ARNGLL
+frame.  A channel of the modem's is one of its ports.  Sending a frame
+from one port to another is therefore packetd's to do for every kind of
+port, and the draft puts a second switch one layer down, inside one kind
+of modem.
+
+Taken together they put the draft's decision in question as a whole.
+What is left for the modem is the table that says which Internet
+address a station is at, for AX.25 and, for tests, for ARNGLL.  Whether
+packetd's switch should learn and forward as the draft describes, and
+whether a tree is then needed among stations, is a design of packetd's
+that this document does not make.  Which of this stands is the owner's
+to say.
+
 ## The problem
 
 axinetd sends a frame from packetd to the Internet address of the next
