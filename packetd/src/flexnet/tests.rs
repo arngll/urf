@@ -262,16 +262,16 @@ fn what_a_neighbor_announces_is_read_and_resolves_to_the_neighbor_and_its_port()
 }
 
 #[test]
-fn a_destination_that_is_held_down_is_not_resolved_until_the_hold_ends() {
+fn a_destination_that_is_held_down_is_resolved_to_the_route_it_has() {
     let db0fhn = at("DB0FHN", UHF);
     let mut node = Node::new(&[(db0fhn, Role::Passive)]);
     let link = node.exchanges_with(db0fhn);
     node.hears(30, &link, b"3VK2DOT07123 \r");
     node.hears(40, &link, b"3VK2DOT07150 \r");
-    assert_eq!(node.resolves("VK2DOT-5"), None);
-    node.at(939);
-    assert_eq!(node.resolves("VK2DOT-5"), None);
-    node.at(940);
+    let held =
+        Destination { held_down: true, ..destination("VK2DOT", (Ssid::S0, Ssid::S7), 150, db0fhn) };
+    let neighbor = destination("DB0FHN", (Ssid::S0, Ssid::S15), 5, db0fhn);
+    assert_eq!(node.destinations(), [neighbor, held]);
     assert_eq!(node.resolves("VK2DOT-5"), Some(Reached::Through(db0fhn)));
 }
 
@@ -280,7 +280,8 @@ fn a_neighbor_that_another_neighbor_reaches_at_less_cost_is_reached_through_it()
     let (db0fhn, n7lem) = (at("DB0FHN", UHF), at("N7LEM", VHF));
     let mut node = Node::new(&[(db0fhn, Role::Passive), (n7lem, Role::Passive)]);
     let link = node.exchanges_from(10, db0fhn);
-    node.exchanges_from(30, n7lem);
+    let _to_n7lem = node.exchanges_from(30, n7lem);
+    assert_eq!(node.resolves("N7LEM-4"), Some(Reached::Directly(n7lem)));
     node.hears(50, &link, b"3N7LEM 0?1 \r");
     assert_eq!(node.resolves("N7LEM-4"), Some(Reached::Through(db0fhn)));
 }

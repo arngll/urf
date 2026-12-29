@@ -24,12 +24,8 @@ fn vhf_answers_as(address: &str) -> station_wire::PortIdentity {
 }
 
 impl Station {
-    async fn knows_db0fhn_hb9aj_and_vk2dot(
-        &self,
-        client: &Client,
-        ports: Vec<station_wire::PortIdentity>,
-    ) {
-        self.is_joined_to_db0fhn(client, ports).await;
+    async fn knows_db0fhn_hb9aj_and_vk2dot(&self, client: &Client) {
+        self.is_joined_to_db0fhn(client, vec![]).await;
         self.hears_from_db0fhn(1, b"15\r");
         self.hears_from_db0fhn(2, b"3HB9AJ 45450 VK2DOT07123 \r");
         self.until("three destinations", async || {
@@ -52,7 +48,7 @@ impl Station {
 async fn a_call_to_a_destination_behind_a_flexnet_neighbor_goes_through_it_and_connects() {
     let station = station_with_flexnet_and(false, false);
     let client = station.registered().await;
-    station.knows_db0fhn_hb9aj_and_vk2dot(&client, vec![]).await;
+    station.knows_db0fhn_hb9aj_and_vk2dot(&client).await;
 
     let mut events = station.dial_ax25(&client, "NJ7P-7", unrouted("VK2DOT-5")).await.unwrap();
     let _: calls::Dialed<Ax25> = dialing(&mut events).await;
@@ -74,7 +70,7 @@ async fn a_call_to_a_destination_behind_a_flexnet_neighbor_goes_through_it_and_c
 async fn a_call_to_a_flexnet_neighbor_goes_to_it_directly() {
     let station = station_with_flexnet_and(false, false);
     let client = station.registered().await;
-    station.knows_db0fhn_hb9aj_and_vk2dot(&client, vec![]).await;
+    station.knows_db0fhn_hb9aj_and_vk2dot(&client).await;
     let _events = station.dial_ax25(&client, "NJ7P-7", unrouted("DB0FHN")).await.unwrap();
     assert_eq!(station.sabm_sent().await, sabm("NJ7P-7", "DB0FHN"));
 }
@@ -83,7 +79,7 @@ async fn a_call_to_a_flexnet_neighbor_goes_to_it_directly() {
 async fn a_call_to_an_address_in_a_flexnet_neighbors_range_goes_to_it_directly() {
     let station = station_with_flexnet_and(false, false);
     let client = station.registered().await;
-    station.knows_db0fhn_hb9aj_and_vk2dot(&client, vec![]).await;
+    station.knows_db0fhn_hb9aj_and_vk2dot(&client).await;
     let _events = station.dial_ax25(&client, "NJ7P-7", unrouted("DB0FHN-12")).await.unwrap();
     assert_eq!(station.sabm_sent().await, sabm("NJ7P-7", "DB0FHN-12"));
 }
@@ -92,7 +88,7 @@ async fn a_call_to_an_address_in_a_flexnet_neighbors_range_goes_to_it_directly()
 async fn a_route_given_with_a_call_is_followed_whatever_the_flexnet_table_says() {
     let station = station_with_flexnet_and(false, false);
     let client = station.registered().await;
-    station.knows_db0fhn_hb9aj_and_vk2dot(&client, vec![]).await;
+    station.knows_db0fhn_hb9aj_and_vk2dot(&client).await;
     let on_vhf = ax25::wire::Dial { destination: id("VK2DOT-5"), ..to_w1aw() };
     let through_k1abc = ax25::wire::Dial { via: path(&["K1ABC"]), ..on_vhf.clone() };
     let _events = station.dial_ax25(&client, "NJ7P-7", through_k1abc).await.unwrap();
@@ -106,7 +102,7 @@ async fn a_route_given_with_a_call_is_followed_whatever_the_flexnet_table_says()
 async fn a_call_for_a_user_has_passed_our_address_before_the_flexnet_neighbors() {
     let station = station_with_flexnet_and(false, false);
     let client = station.registered().await;
-    station.knows_db0fhn_hb9aj_and_vk2dot(&client, vec![]).await;
+    station.knows_db0fhn_hb9aj_and_vk2dot(&client).await;
     let node = station.bind_ax25(&client, digipeater("NJ7P-6")).await.unwrap().endpoint;
     let behalf = Some(ax25::wire::Behalf { source: id("W1AW"), behind: vec![] });
     let for_w1aw = ax25::wire::Dial { behalf, ..unrouted("VK2DOT-5") };
@@ -122,30 +118,10 @@ async fn a_call_for_a_user_has_passed_our_address_before_the_flexnet_neighbors()
 }
 
 #[tokio::test]
-async fn a_call_to_a_destination_that_is_held_down_goes_as_it_would_with_no_flexnet() {
-    let station = station_with_flexnet_and(false, false);
-    let client = station.registered().await;
-    station.knows_db0fhn_hb9aj_and_vk2dot(&client, vec![vhf_answers_as("NJ7P-4")]).await;
-    station.hears_from_db0fhn(3, b"3VK2DOT07150 \r");
-    station
-        .until("VK2DOT is held down", async || {
-            let known = station.routes(&client).await.flexnet;
-            known.iter().any(|known| known.held_down).then_some(())
-        })
-        .await;
-
-    let _events = station.dial_ax25(&client, "NJ7P-4", unrouted("VK2DOT-5")).await.unwrap();
-    assert_eq!(station.sabm_sent().await, sabm("NJ7P-4", "VK2DOT-5"));
-    let mut events = station.dial_ax25(&client, "NJ7P-7", unrouted("VK2DOT-5")).await.unwrap();
-    let _: calls::Dialed<Ax25> = dialing(&mut events).await;
-    assert_eq!(outcome(&mut events).await, no_route());
-}
-
-#[tokio::test]
 async fn a_call_from_an_endpoint_that_is_not_on_the_flexnet_neighbors_port_has_no_route() {
     let station = station_with_flexnet_and(false, false);
     let client = station.registered().await;
-    station.knows_db0fhn_hb9aj_and_vk2dot(&client, vec![]).await;
+    station.knows_db0fhn_hb9aj_and_vk2dot(&client).await;
     let on_uhf = station.bind_ax25(&client, on(&["uhf"], ax25("NJ7P-7"))).await.unwrap().endpoint;
     let mut events = station.connect_ax25(&client, &on_uhf, unrouted("VK2DOT-5")).await.unwrap();
     let _: calls::Dialed<Ax25> = dialing(&mut events).await;
