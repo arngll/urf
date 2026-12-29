@@ -10,7 +10,7 @@ use urf_protocol::ax25::{
 };
 
 use super::super::state::{
-    Disconnected, ErrorCode, Indication, LinkContext, NegotiatedParams, Timers,
+    Disconnected, ErrorCode, Indication, LinkContext, NegotiatedParams, TimerId, Timers,
 };
 use super::{Event, Link};
 use crate::tests::fixtures::{local, remote, remote_to_local};
@@ -129,6 +129,57 @@ fn an_srej_with_f_set_acknowledges_what_comes_before_its_nr() {
     let (link, sent) = hears(link, &mut ctx, vec![srej]);
     assert_eq!(sent_again(&sent), [2]);
     assert_eq!(link.connected().unwrap().va().value(), 2);
+}
+
+fn t1_started() -> Timers {
+    Timers::start(TimerId::T1, Duration::from_millis(3680)).and_stop(TimerId::T3)
+}
+
+fn t1_stopped() -> Timers {
+    Timers::stop(TimerId::T1).and_start(TimerId::T3, Duration::from_secs(180))
+}
+
+#[test]
+fn an_srej_with_f_clear_starts_t1_on_the_frame_it_has_sent_again() {
+    let mut ctx = station();
+    let link = sending(&mut ctx, Unnumbered::Sabme, 4);
+    let srej = peers_srej(Modulus::Mod128, 1, Final::NotFinal, &[]);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(srej));
+    assert_eq!(sent_again(&effects.transmit), [1]);
+    assert_eq!(effects.timers, t1_started());
+    assert_eq!(numbers(&link), (0, 4));
+}
+
+#[test]
+fn an_srej_with_f_set_starts_t1_on_the_frame_it_has_sent_again() {
+    let mut ctx = station();
+    let link = sending(&mut ctx, Unnumbered::Sabme, 4);
+    let srej = peers_srej(Modulus::Mod128, 2, Final::Final, &[]);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(srej));
+    assert_eq!(sent_again(&effects.transmit), [2]);
+    assert_eq!(effects.timers, t1_started());
+    assert_eq!(numbers(&link), (2, 4));
+}
+
+#[test]
+fn an_srej_with_f_set_that_acknowledges_everything_stops_t1() {
+    let mut ctx = station();
+    let link = sending(&mut ctx, Unnumbered::Sabme, 4);
+    let srej = peers_srej(Modulus::Mod128, 4, Final::Final, &[]);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(srej));
+    assert_eq!(effects.transmit, []);
+    assert_eq!(effects.timers, t1_stopped());
+    assert_eq!(numbers(&link), (4, 4));
+}
+
+#[test]
+fn an_srej_with_nothing_outstanding_leaves_t3_watching_the_link() {
+    let mut ctx = station();
+    let link = up_by(&mut ctx, Unnumbered::Sabme);
+    let srej = peers_srej(Modulus::Mod128, 0, Final::NotFinal, &[]);
+    let (_, effects) = link.handle(&mut ctx, Event::FrameReceived(srej));
+    assert_eq!(effects.transmit, []);
+    assert_eq!(effects.timers, t1_stopped());
 }
 
 const SREJ_MULTIFRAME_128: [u8; 3] = [0x84, 0xA8, 0x22];
@@ -775,6 +826,34 @@ fn in_timer_recovery_an_srej_with_f_clear_acknowledges_nothing_and_leaves_t1_run
     assert_eq!(effects.timers, Timers::NONE);
     assert_eq!(numbers(&link), (0, 4));
     assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+}
+
+#[test]
+fn in_timer_recovery_a_rej_with_f_clear_has_frames_sent_again_and_leaves_t1_running() {
+    let mut ctx = station();
+    let link = enquiring(&mut ctx, Unnumbered::Sabme, 4);
+    let nr = Seq::new(1, Modulus::Mod128).unwrap();
+    let rej = Frame::response_s(local(), remote(), SupervisoryKind::Rej, nr, Final::NotFinal);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rej));
+    assert_eq!(sent_again(&effects.transmit), [1, 2, 3]);
+    assert_eq!(effects.timers, Timers::NONE);
+    assert_eq!(numbers(&link), (1, 4));
+    assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+}
+
+#[test]
+fn a_peer_that_repeats_an_srej_in_timer_recovery_does_not_keep_the_link_from_n2() {
+    let mut ctx = station();
+    let mut link = enquiring(&mut ctx, Unnumbered::Sabme, 4);
+    for _ in 1..10 {
+        let srej = peers_srej(Modulus::Mod128, 1, Final::NotFinal, &[]);
+        let (heard, effects) = link.handle(&mut ctx, Event::FrameReceived(srej));
+        assert_eq!(effects.timers, Timers::NONE);
+        link = heard.handle(&mut ctx, Event::T1Expired).0;
+        assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+    }
+    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
+    assert!(matches!(link, Link::Disconnected(_)), "{link}");
 }
 
 #[test]

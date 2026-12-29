@@ -3574,7 +3574,12 @@ fn an_srej_sends_its_frame_again_and_measures_nothing() {
 
     let effects =
         conn.on_s_frame(&ctx, SFrame::of(&inbound_s_frame(SupervisoryKind::Srej, 0, false)));
-    assert_eq!(effects, WindowEffects { round_trip: RoundTrip::Discard, ..WindowEffects::NONE });
+    let expected = WindowEffects {
+        timers: Timers::start(TimerId::T1, ctx.t1()).and_stop(TimerId::T3),
+        round_trip: RoundTrip::Discard,
+        ..WindowEffects::NONE
+    };
+    assert_eq!(effects, expected);
     let [ref again] = conn.take_frames()[..] else {
         panic!("the one frame again");
     };
