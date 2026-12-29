@@ -1142,55 +1142,69 @@ fn a_call_nobody_serves_is_refused_with_f_copied_from_p() {
     assert!(mgmt_rx.try_recv().is_err(), "and asks for no link thread");
 }
 
+fn packets_to_nj7p(handle: &Handle) -> crate::listener::Arrivals {
+    let name = crate::listener::Address::Station(id("NJ7P"));
+    let every = crate::listener::Ports::Every;
+    handle.listeners().open(crate::listener::Kind::Ax25, name, every).1
+}
+
+fn beacon_from_n7lem(poll: urf_protocol::ax25::Poll) -> Bytes {
+    let ui = Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3);
+    Frame::command_u(id("NJ7P"), id("N7LEM"), ui, poll)
+        .with_info(Bytes::from_static(b"beacon"))
+        .encode()
+}
+
 #[test]
-fn a_ui_frame_belongs_to_no_link() {
+fn a_polled_ui_frame_from_a_station_with_a_link_is_the_links_to_answer_and_delivered_once() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let (_listener, calls) = handle.listeners().open(
-        crate::listener::Kind::Ax25,
-        crate::listener::Address::Station(id("NJ7P")),
-        crate::listener::Ports::Every,
-    );
+    let packets = packets_to_nj7p(&handle);
+    let (link_tx, link_rx) = crossbeam_channel::unbounded();
+    handle.insert_link(LinkKey::between(VHF, "N7LEM", "NJ7P"), LinkEntry::fed_by(link_tx));
 
-    // N7LEM has a link with us.
-    let sabm = Frame::command_u(
-        id("NJ7P"),
-        id("N7LEM"),
-        urf::ax25::codec::Unnumbered::Sabm,
-        urf_protocol::ax25::Poll::Poll,
-    );
-    handle.route_frame(VHF, &sabm.encode());
-    let _session = calls.accept_held();
-    let link = born(&mgmt_rx);
-    assert!(link.inbox.frames.try_recv().is_ok(), "the SABM is the link's");
+    let ui = beacon_from_n7lem(urf_protocol::ax25::Poll::Poll);
+    handle.route_frame(VHF, &ui);
 
-    // A UI frame from N7LEM is not the link's, and unpolled it is
-    // not answered.
-    let ui = Frame::command_u(
-        id("NJ7P"),
-        id("N7LEM"),
-        Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
-        urf_protocol::ax25::Poll::NoPoll,
-    );
-    handle.route_frame(VHF, &ui.encode());
-    assert!(link.inbox.frames.try_recv().is_err(), "a UI frame is not the link's");
-    assert!(port_rx.try_recv().is_err(), "and an unpolled one is not answered");
-
-    // A polled UI frame from a station with no link builds none
-    // and gets the disconnected state's DM.
-    let ui = Frame::command_u(
-        id("NJ7P"),
-        id("W1AW"),
-        Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
-        urf_protocol::ax25::Poll::Poll,
-    );
-    handle.route_frame(VHF, &ui.encode());
-    assert_eq!(handle.link_count(), 1, "a UI frame builds no link");
+    let to_link: Vec<Bytes> = link_rx.try_iter().map(|frame| frame.encode()).collect();
+    assert_eq!(to_link, [ui]);
+    assert!(port_rx.try_recv().is_err(), "the answer is the link's");
+    let packet = packets.try_packet().expect("the listener's packet");
+    assert_eq!((packet.source, packet.info), (id("N7LEM"), Bytes::from_static(b"beacon")));
+    assert!(packets.try_packet().is_none(), "delivered once");
     assert!(mgmt_rx.try_recv().is_err());
-    let raw = port_rx.try_recv().expect("the DM answering the poll");
-    assert_eq!(
-        Frame::parse(&raw).expect("valid AX.25 frame"),
-        Frame::response_u(id("W1AW"), id("NJ7P"), Unnumbered::Dm, Final::Final)
-    );
+}
+
+#[test]
+fn a_ui_frame_with_no_poll_from_a_station_with_a_link_asks_nothing_of_the_link() {
+    let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let packets = packets_to_nj7p(&handle);
+    let (link_tx, link_rx) = crossbeam_channel::unbounded();
+    handle.insert_link(LinkKey::between(VHF, "N7LEM", "NJ7P"), LinkEntry::fed_by(link_tx));
+
+    handle.route_frame(VHF, &beacon_from_n7lem(urf_protocol::ax25::Poll::NoPoll));
+
+    assert!(link_rx.try_recv().is_err());
+    assert!(port_rx.try_recv().is_err());
+    let packet = packets.try_packet().expect("the listener's packet");
+    assert_eq!(packet.info, Bytes::from_static(b"beacon"));
+}
+
+#[test]
+fn a_polled_ui_frame_from_a_station_with_no_link_draws_dm_builds_none_and_is_delivered_once() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let packets = packets_to_nj7p(&handle);
+
+    handle.route_frame(VHF, &beacon_from_n7lem(urf_protocol::ax25::Poll::Poll));
+
+    let sent = port_rx.try_recv().expect("the DM answering the poll");
+    let dm = Frame::response_u(id("N7LEM"), id("NJ7P"), Unnumbered::Dm, Final::Final);
+    assert_eq!(Frame::parse(&sent).unwrap(), dm);
+    assert!(port_rx.try_recv().is_err());
+    assert_eq!(handle.link_count(), 0);
+    assert!(mgmt_rx.try_recv().is_err());
+    let packet = packets.try_packet().expect("the listener's packet");
+    assert_eq!(packet.info, Bytes::from_static(b"beacon"));
+    assert!(packets.try_packet().is_none(), "delivered once");
 }
 
 fn listening(

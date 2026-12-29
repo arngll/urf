@@ -4088,6 +4088,44 @@ fn a_call_tells_its_session_each_sabm_it_sends_and_then_what_was_established() {
     assert_eq!(heard(&mut session), [up()]);
 }
 
+fn polled_ui() -> Frame {
+    Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ui(Pid::NoLayer3), Poll::Poll)
+        .with_info(Bytes::from_static(b"beacon"))
+}
+
+#[test]
+fn a_polled_ui_frame_on_a_link_that_is_up_is_answered_rr_with_f_and_the_link_stays_up() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    deliver(&mut lt, &frame_tx, &polled_ui());
+    let nr = Seq::zero(Modulus::Mod8);
+    let rr = Frame::response_s(id("N7LEM"), id("NJ7P"), SupervisoryKind::Rr, nr, Final::Final);
+    assert_eq!(sent(&port_rx, "the RR"), rr);
+    assert!(port_rx.try_recv().is_err());
+
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"x"));
+    assert_eq!(heard(&mut session), [up(), data_x()]);
+}
+
+fn answered_dm_while_calling(asked: &Frame) {
+    let (mut lt, frame_tx, port_rx, mut session) = calling(Version::V20, std::vec![]);
+    assert_eq!(is_kind(&sent(&port_rx, "the SABM")), UnnumberedKind::Sabm);
+    assert_eq!(heard(&mut session), [attempt(1, 11)]);
+    deliver(&mut lt, &frame_tx, asked);
+    let dm = Frame::response_u(id("N7LEM"), id("NJ7P"), Unnumbered::Dm, Final::Final);
+    assert_eq!(sent(&port_rx, "the DM"), dm);
+    assert_eq!(heard(&mut session), []);
+}
+
+#[test]
+fn a_dm_that_answers_a_polled_ui_frame_while_calling_is_no_attempt() {
+    answered_dm_while_calling(&polled_ui());
+}
+
+#[test]
+fn a_dm_that_answers_a_disc_while_calling_is_no_attempt() {
+    answered_dm_while_calling(&disc_frame());
+}
+
 fn has_no_route(leaving: &port::Leaving) {
     leaving.link.as_ref().expect("a link's frame").send(port::NoRoute).unwrap();
 }

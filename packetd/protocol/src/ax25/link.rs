@@ -1124,3 +1124,5 @@ mod settling_tests;
 mod srej_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ui_tests;

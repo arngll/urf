@@ -23,7 +23,7 @@ impl Arrivals {
         }
     }
 
-    fn try_packet(&self) -> Option<ax25::wire::Received> {
+    pub(crate) fn try_packet(&self) -> Option<ax25::wire::Received> {
         match self.0.try_recv() {
             Ok(Told::Arrived(Arrival::Packet(packet))) => Some(packet),
             Ok(Told::Arrived(Arrival::Call(_) | Arrival::Datagram(_)) | Told::PortChanged(_))

@@ -1188,21 +1188,17 @@ fn a_disc_with_no_link_is_answered_dm_with_f_copied_from_p() {
 }
 
 #[test]
-fn a_ui_frame_with_no_link_is_delivered_and_its_poll_answered() {
+fn a_polled_ui_frame_with_no_link_is_answered_dm() {
     let mut ctx = link_context();
-    let ui = Frame::command_u(
-        local(),
-        remote(),
-        Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
-        Poll::Poll,
-    )
-    .with_info(bytes::Bytes::from_static(b"hello"));
-    let effects = Link::answer_disconnected(&mut ctx, ui);
-    assert_eq!(effects.transmit, vec![dm_refusing()]);
-    assert_eq!(
-        effects.indications,
-        vec![Indication::UnitData { data: bytes::Bytes::from_static(b"hello") }]
-    );
+    let effects = Link::answer_disconnected(&mut ctx, ui_frame(b"hello", Poll::Poll));
+    assert_eq!(effects, Effects { transmit: vec![dm_refusing()], ..Effects::EMPTY });
+}
+
+#[test]
+fn a_ui_frame_with_no_link_and_no_poll_is_not_answered() {
+    let mut ctx = link_context();
+    let effects = Link::answer_disconnected(&mut ctx, ui_frame(b"hello", Poll::NoPoll));
+    assert_eq!(effects, Effects::EMPTY);
 }
 
 // --- A SABME the link will not take ---
@@ -1565,44 +1561,6 @@ fn disconnected_disc_received_sends_dm() {
     );
     // No indication — peer sent DISC but we were already disconnected.
     assert!(effects.indications.is_empty());
-}
-
-// --- Arm 3: Disconnected + UI received → stays Disconnected, UnitData indication ---
-
-#[test]
-fn disconnected_ui_received_delivers_unit_data() {
-    let mut ctx = link_context();
-    let link = Link::Disconnected(Disconnected);
-
-    let frame = ui_frame(b"beacon", Poll::NoPoll);
-    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
-    assert!(matches!(link, Link::Disconnected(_)));
-    assert_eq!(
-        effects.indications,
-        vec![Indication::UnitData { data: Bytes::from_static(b"beacon") }]
-    );
-    // No P bit → no DM response.
-    assert!(effects.transmit.is_empty());
-}
-
-#[test]
-fn disconnected_ui_with_poll_sends_dm_response() {
-    let mut ctx = link_context();
-    let link = Link::Disconnected(Disconnected);
-
-    let frame = ui_frame(b"poll-beacon", Poll::Poll);
-    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
-    assert!(matches!(link, Link::Disconnected(_)));
-    // P=1 → DM response sent.
-    let frame = sent_alone(&effects);
-    assert_eq!(
-        frame.control(),
-        ControlField::U { kind: UnnumberedKind::Dm, poll_final: PollFinal::Final(Final::Final) }
-    );
-    assert_eq!(
-        effects.indications,
-        vec![Indication::UnitData { data: Bytes::from_static(b"poll-beacon") }]
-    );
 }
 
 // --- Arm 4: a DM to the SABME falls back, and a DM to the SABM refuses ---
@@ -3233,7 +3191,7 @@ fn answered_xid(ctx: &mut LinkContext) -> Link {
     link
 }
 
-/// While the SABM(E) is awaited, a UI frame is delivered, its poll
+/// While the SABM(E) is awaited, a UI frame's poll is
 /// answered as with no link, and the agreement kept; a disconnect
 /// request, the kill timer's, ends it with
 /// nothing sent; data is handed back, there being no link; and any
@@ -3241,20 +3199,13 @@ fn answered_xid(ctx: &mut LinkContext) -> Link {
 #[test]
 fn an_answered_xid_waits_for_its_sabm_and_nothing_else() {
     let mut ctx = link_context();
-    let ui = Frame::command_u(
-        local(),
-        remote(),
-        Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
-        Poll::Poll,
-    )
-    .with_info(Bytes::from_static(b"beacon"));
+    let ui = ui_frame(b"beacon", Poll::Poll);
     let (link, effects) = answered_xid(&mut ctx).handle(&mut ctx, Event::FrameReceived(ui));
     assert!(matches!(link, Link::XidAnswered(_)), "{link}");
     assert_eq!(
         effects,
         Effects {
             transmit: vec![Frame::response_u(remote(), local(), Unnumbered::Dm, Final::Final,)],
-            indications: vec![Indication::UnitData { data: Bytes::from_static(b"beacon") }],
             ..Effects::EMPTY
         }
     );
@@ -4477,6 +4428,20 @@ fn an_xid_for_the_other_modulus_leaves_the_link_that_is_up_as_it_is() {
         assert_eq!(capacity(&link), 7);
         assert!(!ctx.segments());
     }
+}
+
+#[test]
+fn a_polled_ui_frame_between_an_xid_and_the_sabm_that_asks_for_it_leaves_what_they_agreed() {
+    let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
+    let link = up_by(&mut ctx, Unnumbered::Sabm);
+    let mut frames = xid_then(Unnumbered::Sabme, &XID_128);
+    frames.insert(1, ui_frame(b"beacon", Poll::Poll));
+    let (link, sent) = hears(link, &mut ctx, frames);
+    let nr = Seq::zero(Modulus::Mod8);
+    let rr = Frame::response_s(remote(), local(), SupervisoryKind::Rr, nr, Final::Final);
+    assert_eq!(sent, vec![xid_answer(&XID_128), rr, ua_answer()]);
+    assert_eq!(ctx.params, agreed_at(Modulus::Mod128));
+    assert_eq!(capacity(&link), 2);
 }
 
 #[test]

@@ -518,20 +518,9 @@ fn indication_non_terminal_variants() {
     assert!(!Indication::ConnectConfirm.is_terminal());
     assert!(!Indication::Error { code: ErrorCode::F }.is_terminal());
     assert!(!Indication::Error { code: ErrorCode::J }.is_terminal());
-    assert!(!Indication::UnitData { data: Bytes::from_static(b"x") }.is_terminal());
 }
 
 // --- Disconnected transitions ---
-
-fn ui_frame(poll: bool, data: &[u8]) -> Frame {
-    Frame::command_u(
-        id("NJ7P"),
-        id("N7LEM"),
-        Unnumbered::Ui(Pid::NoLayer3),
-        if poll { Poll::Poll } else { Poll::NoPoll },
-    )
-    .with_info(Bytes::copy_from_slice(data))
-}
 
 #[test]
 fn a_call_to_an_unknown_station_asks_before_it_connects() {
@@ -739,38 +728,6 @@ fn disconnected_on_disc_p0() {
     assert_eq!(
         dm.control(),
         ControlField::U { kind: UnnumberedKind::Dm, poll_final: PollFinal::Final(Final::NotFinal) }
-    );
-}
-
-#[test]
-fn disconnected_on_ui_delivers_payload() {
-    let ctx = link_context();
-    let (state, effects) = Disconnected.on_ui(&ctx, &ui_frame(false, b"hello"));
-
-    assert_eq!(state, Disconnected);
-    assert!(effects.transmit.is_empty());
-    assert_eq!(
-        effects.indications,
-        vec![Indication::UnitData { data: Bytes::from_static(b"hello") }]
-    );
-}
-
-#[test]
-fn disconnected_on_ui_p1_also_sends_dm() {
-    let ctx = link_context();
-    let (_, effects) = Disconnected.on_ui(&ctx, &ui_frame(true, b"poll"));
-
-    assert_eq!(
-        effects.indications,
-        vec![Indication::UnitData { data: Bytes::from_static(b"poll") }]
-    );
-
-    let [ref dm] = effects.transmit[..] else {
-        panic!("expected Send");
-    };
-    assert_eq!(
-        dm.control(),
-        ControlField::U { kind: UnnumberedKind::Dm, poll_final: PollFinal::Final(Final::Final) }
     );
 }
 
