@@ -379,7 +379,9 @@ fn long_info_fields() -> NeighborOptions {
 
 fn link_placed_by_rose(station: &Station) -> Option<station::Id> {
     match station.management.recv_timeout(Duration::from_secs(5)) {
-        Ok(switch::Command::NewLink(born)) if matches!(*born.served, switch::Served::Rose(_)) => {
+        Ok(switch::Command::NewLink(born))
+            if matches!(*born.served, switch::Served::Layer3(switch::Owner::Rose, _)) =>
+        {
             Some(born.key.remote)
         }
         _ => None,
@@ -516,7 +518,9 @@ fn routed_to_vk2aaa(identity: Identity) -> (Station, RoseNeighbor) {
     station.stack.add_rose(route_through("VK2AAA")).unwrap();
     let placed = station.management.recv_timeout(Duration::from_secs(5));
     let Ok(switch::Command::NewLink(born)) = placed else { panic!("a link to VK2AAA") };
-    let switch::Served::Rose(link) = *born.served else { panic!("a link for ROSE") };
+    let switch::Served::Layer3(switch::Owner::Rose, link) = *born.served else {
+        panic!("a link for ROSE")
+    };
     (station, RoseNeighbor::up(link, tap))
 }
 
@@ -822,7 +826,7 @@ fn link_placed_by_flexnet(station: &Station) -> Option<switch::LinkKey> {
     loop {
         match station.management.recv_deadline(deadline) {
             Ok(switch::Command::NewLink(born))
-                if matches!(*born.served, switch::Served::Flexnet(_)) =>
+                if matches!(*born.served, switch::Served::Layer3(switch::Owner::Flexnet, _)) =>
             {
                 return Some(born.key);
             }

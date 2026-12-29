@@ -4041,7 +4041,7 @@ fn new_link(
 
 fn link_placed(mgmt_rx: &crossbeam_channel::Receiver<crate::switch::Command>) -> Option<Neighbor> {
     let born = new_link(mgmt_rx)?;
-    let crate::switch::Served::Rose(link) = *born.served else {
+    let crate::switch::Served::Layer3(crate::switch::Owner::Rose, link) = *born.served else {
         panic!("a link for ROSE");
     };
     Some(Neighbor { via: super::Via { id: born.key.remote, port: born.key.port }, link })

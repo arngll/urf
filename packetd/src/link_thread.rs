@@ -610,13 +610,7 @@ impl LinkThread {
             switch::Served::Called(session, frame, settings) => {
                 self.serve_called(session, *frame, &settings);
             }
-            switch::Served::Router(router) => {
-                self.serve_as(Writer::Layer3(Owner::Netrom), router, None);
-            }
-            switch::Served::Rose(rose) => self.serve_as(Writer::Layer3(Owner::Rose), rose, None),
-            switch::Served::Flexnet(flexnet) => {
-                self.serve_as(Writer::Layer3(Owner::Flexnet), flexnet, None);
-            }
+            switch::Served::Layer3(owner, end) => self.serve_as(Writer::Layer3(owner), end, None),
             switch::Served::Circuit(pid, attachment, paclen) => {
                 self.serve_as(Writer::Client(pid), attachment, paclen);
             }

@@ -205,15 +205,6 @@ impl Owner {
         }
     }
 
-    /// How a link it places is served.
-    pub(crate) fn served(self) -> fn(session::Attachment) -> Served {
-        match self {
-            Self::Netrom => Served::Router,
-            Self::Rose => Served::Rose,
-            Self::Flexnet => Served::Flexnet,
-        }
-    }
-
     pub(crate) fn allows_other_pids(self) -> bool {
         match self {
             Self::Netrom | Self::Rose => true,
@@ -707,11 +698,8 @@ pub(crate) enum Served {
     Nobody,
     /// The session that placed the call.
     Session(crate::session::Attachment, Option<NonZeroU16>),
-    /// The router, which placed the link to a neighbor node.
-    Router(crate::session::Attachment),
-    /// ROSE, which placed the link to a ROSE neighbor.
-    Rose(crate::session::Attachment),
-    Flexnet(crate::session::Attachment),
+    /// The router, ROSE or FlexNet, which placed the link to a neighbor.
+    Layer3(Owner, crate::session::Attachment),
     Circuit(urf::ax25::wire::ClientPid, crate::session::Attachment, Option<NonZeroU16>),
     Called(crate::session::Attachment, Box<urf::ax25::codec::Addressed>, Settings<Setting>),
 }
@@ -721,9 +709,7 @@ impl Served {
         match self {
             Self::Nobody => None,
             Self::Session(attachment, _)
-            | Self::Router(attachment)
-            | Self::Rose(attachment)
-            | Self::Flexnet(attachment)
+            | Self::Layer3(_, attachment)
             | Self::Circuit(_, attachment, _)
             | Self::Called(attachment, ..) => Some(attachment),
         }
@@ -2337,7 +2323,7 @@ impl Handle {
         remote: station::Id,
         local: Identity,
         tries: Option<std::num::NonZeroU8>,
-        serve: fn(session::Attachment) -> Served,
+        serve: impl FnOnce(session::Attachment) -> Served,
     ) -> Result<session::Session, CallRefused> {
         let key = LinkKey { port: local.port(), remote, local: local.id() };
         let tried = |params| LinkParams { call_tries: tries, ..params };
@@ -2346,14 +2332,10 @@ impl Handle {
         self.place_on(key, Route::through(via.to_vec()), None, tried, serve, IfLinked::Ride)
     }
 
-    pub(crate) fn ride(
-        &self,
-        key: &LinkKey,
-        serve: fn(session::Attachment) -> Served,
-    ) -> Option<session::Session> {
+    pub(crate) fn ride(&self, key: &LinkKey, owner: Owner) -> Option<session::Session> {
         let entry = self.shared.links.read().link(key).cloned()?;
         let (attachment, session) = session::attach();
-        entry.attach(serve(attachment));
+        entry.attach(Served::Layer3(owner, attachment));
         Some(session.riding())
     }
 

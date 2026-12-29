@@ -1515,10 +1515,10 @@ fn the_router_rides_the_link_there_is_to_a_station() {
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
     let first = handle.dial(key, vec![], None, &[], IfLinked::Ride).expect("the first call");
     let link = born(&mgmt_rx);
-    let _router = handle.place_trying(id("W1AW"), local, None, Served::Router).expect("attached");
+    let _router = handle.place_trying(id("W1AW"), local, None, by_the_router).expect("attached");
     assert!(mgmt_rx.try_recv().is_err(), "one link per pair of stations");
     assert_eq!(handle.link_count(), 1);
-    assert!(matches!(link.inbox.attach.try_recv(), Ok(Served::Router(_))));
+    assert!(matches!(link.inbox.attach.try_recv(), Ok(Served::Layer3(Owner::Netrom, _))));
     drop(first);
 }
 
@@ -1528,7 +1528,7 @@ fn a_call_whose_link_no_thread_can_run_ends_for_want_of_room_for_everyone_on_it(
     let local = handle.identity(id("NJ7P"), None).unwrap();
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
     let mut caller = handle.dial(key, vec![], None, &[], IfLinked::Ride).expect("the first call");
-    let mut router = handle.place_trying(id("W1AW"), local, None, Served::Router).expect("joined");
+    let mut router = handle.place_trying(id("W1AW"), local, None, by_the_router).expect("joined");
 
     let no_thread = std::io::Error::from(std::io::ErrorKind::WouldBlock);
     born(&mgmt_rx).not_started(&no_thread, &handle);
@@ -4639,12 +4639,16 @@ fn answered(held: crate::served::Held<Setting>) -> crate::session::Session {
     held.answer().try_recv().ok().flatten().expect("the call is answered")
 }
 
+fn by_the_router(end: crate::session::Attachment) -> Served {
+    Served::Layer3(Owner::Netrom, end)
+}
+
 fn placed_by_the_router(
     handle: &Handle,
     remote: &str,
 ) -> Result<crate::session::Session, CallRefused> {
     let local = handle.identity(id("NJ7P"), None).unwrap();
-    handle.place_trying(id(remote), local, None, Served::Router)
+    handle.place_trying(id(remote), local, None, by_the_router)
 }
 
 fn n7lem_to_nj7p(kind: Unnumbered) -> Bytes {

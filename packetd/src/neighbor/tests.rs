@@ -352,7 +352,7 @@ fn a_link_ridden_is_up_once_it_says_so() {
     let mut links: Links<u8> = Links::new(Owner::Flexnet, us());
     assert!(links.ride(via(), &switch));
     assert!(!links.is_up(via()));
-    let Ok(switch::Served::Flexnet(link)) = inbox.attach.try_recv() else {
+    let Ok(switch::Served::Layer3(switch::Owner::Flexnet, link)) = inbox.attach.try_recv() else {
         panic!("FlexNet's end")
     };
     link.say(Received::Connected(session::Established::Loopback));
@@ -576,7 +576,9 @@ fn what_goes_to_a_neighbor_whose_link_was_let_go_is_held_for_a_link_placed_anew(
     assert_eq!(links.poll(), Polled::default(), "the end of the old link is nobody's loss");
 
     let Ok(switch::Command::NewLink(born)) = mgmt.try_recv() else { panic!("a link placed") };
-    let switch::Served::Router(second) = *born.served else { panic!("the router's end") };
+    let switch::Served::Layer3(switch::Owner::Netrom, second) = *born.served else {
+        panic!("the router's end")
+    };
     let up = Received::Connected(session::Established::Loopback);
     second.room().expect("the link is there").expect("room").send(up);
     assert_eq!(links.poll(), Polled { up: vec![via()], lost: vec![], ended: vec![] });

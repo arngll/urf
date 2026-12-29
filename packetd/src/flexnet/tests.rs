@@ -135,7 +135,7 @@ impl Node {
 
     fn placed(&self) -> Option<Link> {
         let born = self.born()?;
-        let Served::Flexnet(end) = *born.served else {
+        let Served::Layer3(switch::Owner::Flexnet, end) = *born.served else {
             panic!("a link for FlexNet");
         };
         Some(Link { key: born.key, end })
@@ -146,7 +146,7 @@ impl Node {
         self.switch.route_frame(caller.port, &sabm.encode());
         let born = self.born().expect("a link that answers the neighbor");
         self.step(ticks, Picked::Tap(FromLink::Up(born.key, CameUp::Answered)));
-        let Ok(Served::Flexnet(end)) = born.inbox.attach.try_recv() else {
+        let Ok(Served::Layer3(switch::Owner::Flexnet, end)) = born.inbox.attach.try_recv() else {
             panic!("FlexNet takes the link");
         };
         end.say(link_up());
@@ -360,7 +360,7 @@ fn a_link_that_is_up_when_flexnet_starts_is_used_and_greeted_on() {
     node.switch.insert_link(key, entry);
     node.at(0);
     assert!(node.placed().is_none());
-    let Ok(Served::Flexnet(end)) = inbox.attach.try_recv() else {
+    let Ok(Served::Layer3(switch::Owner::Flexnet, end)) = inbox.attach.try_recv() else {
         panic!("FlexNet takes the link");
     };
     end.say(link_up());

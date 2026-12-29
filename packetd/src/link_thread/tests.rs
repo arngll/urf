@@ -1097,7 +1097,7 @@ fn a_link_that_ends_leaves_the_link_table_before_anyone_is_told() {
     let (attachment, mut session) = session::attach();
     lt.attach(attachment, None);
     let (router, mut routing) = session::attach();
-    lt.serve(switch::Served::Router(router));
+    lt.serve(switch::Served::Layer3(Owner::Netrom, router));
     for frame in [sabm_frame(), disc_frame()] {
         assert!(lt.switch.lookup_link(&key).is_some());
         frame_tx.send(&frame).unwrap();
@@ -2000,7 +2000,7 @@ fn link_rose_and_text_use() -> (
     let (mut lt, frame_tx, port_rx, mut text) = connected_with_session();
     assert_eq!(text.try_recv(), Some(up()));
     let (attachment, mut rose) = session::attach();
-    lt.serve(switch::Served::Rose(attachment));
+    lt.serve(switch::Served::Layer3(Owner::Rose, attachment));
     assert_eq!(rose.try_recv(), Some(up()));
     (lt, frame_tx, port_rx, text, rose)
 }
@@ -2106,7 +2106,7 @@ fn a_session_text_rings_for_on_a_link_long_quiet_has_the_whole_idle_time() {
 fn a_quiet_pid_circuit_on_a_link_a_network_layer_uses_ends_as_idle_and_the_link_stays_up() {
     let (mut lt, _frame_tx, port_rx, mut circuit) = link_with_a_pid_circuit();
     let (attachment, mut rose) = session::attach();
-    lt.serve(switch::Served::Rose(attachment));
+    lt.serve(switch::Served::Layer3(Owner::Rose, attachment));
     assert_eq!(rose.try_recv(), Some(up()));
 
     let quiet = Instant::now() + KILL_TIMEOUT;
@@ -2128,7 +2128,7 @@ fn a_quiet_pid_circuit_on_a_link_a_network_layer_uses_ends_as_idle_and_the_link_
 fn what_an_idle_pid_circuit_had_queued_is_dropped_and_the_next_under_its_pid_starts_with_nothing() {
     let (mut lt, frame_tx, port_rx, mut circuit) = link_with_a_pid_circuit();
     let (attachment, _rose) = session::attach();
-    lt.serve(switch::Served::Rose(attachment));
+    lt.serve(switch::Served::Layer3(Owner::Rose, attachment));
     deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
     circuit.send(Pid::from(ip()), Bytes::from_static(b"old")).unwrap();
     stepped(&mut lt, Instant::now());
@@ -2884,7 +2884,7 @@ impl Layer3 {
         assert_eq!(text.try_recv(), Some(up_with(up)));
         let mut owned = |owner: Owner| {
             let (attachment, mut end) = session::attach();
-            lt.serve(owner.served()(attachment));
+            lt.serve(switch::Served::Layer3(owner, attachment));
             assert_eq!(end.try_recv(), Some(up_with(session::Effective { largest_packet, ..up })));
             end
         };
@@ -3184,28 +3184,28 @@ fn a_session_served_on_a_running_link_is_told_it_is_up_and_a_second_is_told_busy
     assert_eq!(second_session.try_recv(), Some(Received::Closed(session::Closed::AlreadyLinked)));
     // The router's end is its own slot.
     let (router, mut router_session) = session::attach();
-    lt.serve(switch::Served::Router(router));
+    lt.serve(switch::Served::Layer3(Owner::Netrom, router));
     assert_eq!(router_session.try_recv(), Some(up()));
     let (again, mut again_session) = session::attach();
-    lt.serve(switch::Served::Router(again));
+    lt.serve(switch::Served::Layer3(Owner::Netrom, again));
     assert_eq!(again_session.try_recv(), Some(Received::Closed(session::Closed::AlreadyLinked)));
     assert_eq!(first_session.try_recv(), None, "the first is still served");
 }
 
 #[test]
 fn a_session_is_refused_a_link_with_netrom_or_rose_on_it() {
-    refuses_a_session_beside(switch::Served::Router);
-    refuses_a_session_beside(switch::Served::Rose);
+    refuses_a_session_beside(Owner::Netrom);
+    refuses_a_session_beside(Owner::Rose);
 }
 
 /// A link up with `owner` on it: a session served on it is told
 /// the link is an internode link, and nothing goes out.
-fn refuses_a_session_beside(owner: fn(session::Attachment) -> switch::Served) {
+fn refuses_a_session_beside(owner: Owner) {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA");
     let (end, mut owner_session) = session::attach();
-    lt.serve(owner(end));
+    lt.serve(switch::Served::Layer3(owner, end));
     assert_eq!(owner_session.try_recv(), Some(up()));
 
     let (session, mut refused) = session::attach();
@@ -3247,7 +3247,7 @@ fn text_on_a_link_the_router_placed_reaches_no_listener_and_the_link_stays() {
         opened: switch::Opened::Outbound,
     };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
-        born(key, link_params, origin, switch::Served::Router(router)),
+        born(key, link_params, origin, switch::Served::Layer3(Owner::Netrom, router)),
         Instant::now(),
     );
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
@@ -3292,7 +3292,7 @@ fn calling_n7lem_for_the_router(
     let origin =
         switch::Origin { route: switch::Route::through(vec![]), opened: switch::Opened::Outbound };
     let (mut lt, frame_tx, _port_rx, _mgmt_rx) = link_thread_of(
-        born(key, link_params, origin, switch::Served::Router(router)),
+        born(key, link_params, origin, switch::Served::Layer3(Owner::Netrom, router)),
         Instant::now(),
     );
     lt.taps.rose = Some(rose);
@@ -3418,7 +3418,7 @@ fn rose_is_told_a_link_is_up_once_its_full_tap_has_room() {
 fn a_link_placed_for_netrom_tells_the_router_it_is_up_and_that_it_is_gone() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     let (router, mut session) = session::attach();
-    lt.serve(switch::Served::Router(router));
+    lt.serve(switch::Served::Layer3(Owner::Netrom, router));
     assert_eq!(session.try_recv(), None, "not up yet");
     // The far end opens the link; the router hears it come up.
     deliver(&mut lt, &frame_tx, &sabm_frame());
@@ -5093,7 +5093,7 @@ fn calling_n7lem_for_flexnet()
     lt.taps.flexnet = Some(flexnet_tx);
     lt.switch.flexnet_neighbors_are([n7lem()].into());
     let (attachment, flexnet) = session::attach();
-    lt.serve(switch::Served::Flexnet(attachment));
+    lt.serve(switch::Served::Layer3(Owner::Flexnet, attachment));
     (lt, frame_tx, flexnet, flexnet_rx)
 }
 
@@ -5358,7 +5358,7 @@ fn a_network_layer_that_leaves_a_link_text_uses_is_given_up_after_n2_polls_of_a_
 fn a_network_layer_given_a_link_that_is_not_yet_up_keeps_it() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     let (attachment, mut router) = session::attach();
-    let served = Woke::Attach(Ok(switch::Served::Router(attachment)));
+    let served = Woke::Attach(Ok(switch::Served::Layer3(Owner::Netrom, attachment)));
     assert!(lt.step(served, Instant::now()), "its SABM is still to be read");
     deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA for the SABM");
@@ -5392,7 +5392,7 @@ fn a_layer3_frame_either_way_puts_a_link_layer3_had_finished_with_in_use_again()
     };
     let sent = |lt: &mut LinkThread, _: &FrameTx| {
         let (attachment, router) = session::attach();
-        lt.serve(switch::Served::Router(attachment));
+        lt.serve(switch::Served::Layer3(Owner::Netrom, attachment));
         router.send(Pid::NetRom, Bytes::from_static(b"more")).unwrap();
         router
     };
@@ -5413,12 +5413,12 @@ fn a_layer3_frame_either_way_puts_a_link_layer3_had_finished_with_in_use_again()
 fn what_a_network_layer_wrote_before_its_end_was_dropped_goes_before_what_its_next_end_writes() {
     let (mut lt, _frame_tx, port_rx, _session, _router) = shared_link();
     let (attachment, rose) = session::attach();
-    lt.serve(switch::Served::Rose(attachment));
+    lt.serve(switch::Served::Layer3(Owner::Rose, attachment));
     rose.send(Pid::X25Plp, Bytes::from_static(b"clear 1 ")).unwrap();
     rose.send(Pid::X25Plp, Bytes::from_static(b"clear 2 ")).unwrap();
     drop(rose);
     let (attachment, mut rebuilt) = session::attach();
-    let served = Woke::Attach(Ok(switch::Served::Rose(attachment)));
+    let served = Woke::Attach(Ok(switch::Served::Layer3(Owner::Rose, attachment)));
     assert!(lt.step(served, Instant::now()));
     assert_eq!(rest(&mut rebuilt), vec![up()]);
     rebuilt.send(Pid::X25Plp, Bytes::from_static(b"restart")).unwrap();
@@ -5439,14 +5439,14 @@ fn a_call_for_a_link_whose_disc_is_out_waits_for_the_answer_and_is_placed_on_a_n
     let (attach_tx, attach_rx) = crossbeam_channel::bounded(4);
     lt.inbox.attach = attach_rx;
     let (attachment, first) = session::attach();
-    lt.serve(switch::Served::Router(attachment));
+    lt.serve(switch::Served::Layer3(Owner::Netrom, attachment));
     deliver(&mut lt, &frame_tx, &sabm_frame());
     first.disconnect().unwrap();
     stepped(&mut lt, Instant::now());
     assert!(controls(&port_rx).contains(&disc()));
 
     let (attachment, mut again) = session::attach();
-    assert!(attach_tx.send(switch::Served::Router(attachment)).is_ok());
+    assert!(attach_tx.send(switch::Served::Layer3(Owner::Netrom, attachment)).is_ok());
     stepped(&mut lt, Instant::now());
     assert!(new_link(&mgmt_rx).is_none(), "the DISC is not answered yet");
     let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
@@ -5456,7 +5456,7 @@ fn a_call_for_a_link_whose_disc_is_out_waits_for_the_answer_and_is_placed_on_a_n
 
     let born = new_link(&mgmt_rx).expect("a link placed");
     assert_eq!(born.key, lt.key);
-    assert!(matches!(*born.served, switch::Served::Router(_)));
+    assert!(matches!(*born.served, switch::Served::Layer3(Owner::Netrom, _)));
     assert_eq!(rest(&mut again), vec![], "it waits for the new link");
 }
 
@@ -5464,7 +5464,7 @@ fn a_call_for_a_link_whose_disc_is_out_waits_for_the_answer_and_is_placed_on_a_n
 fn a_link_one_network_layer_has_finished_with_stays_up_for_the_other() {
     let (mut lt, _frame_tx, port_rx, session, router) = shared_link();
     let (attachment, rose) = session::attach();
-    lt.serve(switch::Served::Rose(attachment));
+    lt.serve(switch::Served::Layer3(Owner::Rose, attachment));
     drop(session);
     router.disconnect().unwrap();
     stepped(&mut lt, Instant::now());
@@ -5498,7 +5498,7 @@ fn rose_finishes_with_a_link_the_router_has_gone_from()
 -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
     let (mut lt, frame_tx, port_rx, session, router) = shared_link();
     let (attachment, mut rose) = session::attach();
-    lt.serve(switch::Served::Rose(attachment));
+    lt.serve(switch::Served::Layer3(Owner::Rose, attachment));
     assert_eq!(rest(&mut rose), vec![up()]);
     drop((session, router));
     stepped(&mut lt, Instant::now());
@@ -6747,7 +6747,7 @@ fn a_link_given_up_while_a_circuit_waits_for_its_last_write_starts_over_and_ends
 {
     let (mut lt, frame_tx, port_rx, [mut text, mut circuit]) = beside_a_pid_circuit();
     let (attachment, router) = session::attach();
-    lt.serve(switch::Served::Router(attachment));
+    lt.serve(switch::Served::Layer3(Owner::Netrom, attachment));
     text.send(Pid::NoLayer3, Bytes::from_static(b"taken")).unwrap();
     text.disconnect().unwrap();
     stepped(&mut lt, Instant::now());
@@ -7605,7 +7605,7 @@ fn everyone_on_a_link_has_what_the_link_has_now_when_the_peer_has_set_it_up_agai
     let (attachment, circuit) = session::attach();
     lt.serve(switch::Served::Circuit(ip(), attachment, None));
     let (attachment, rose) = session::attach();
-    lt.serve(switch::Served::Rose(attachment));
+    lt.serve(switch::Served::Layer3(Owner::Rose, attachment));
     step_now(&mut lt);
     let link = |ends: [&session::Session; 3]| ends.map(|end| end.figures().link);
     let v22 = session::Effective {
@@ -7660,7 +7660,7 @@ fn a_message_in_segments_the_old_link_took_is_put_together_though_a_sabm_ends_se
 fn a_write_the_new_link_cannot_send_is_dropped_and_the_one_behind_it_goes_at_once() {
     let (mut lt, frame_tx, port_rx, _session) = connected_at(Modulus::Mod128, false);
     let (attachment, _rose) = session::attach();
-    lt.serve(switch::Served::Rose(attachment));
+    lt.serve(switch::Served::Layer3(Owner::Rose, attachment));
     rose_writes(&mut lt, 700);
     rose_writes(&mut lt, 200);
     let lengths = |frames: Vec<(Pid, Bytes)>| -> Vec<usize> {
@@ -7700,7 +7700,7 @@ fn text_beside_a_tap(
         Owner::Flexnet => peer.lt.taps.flexnet = Some(tap),
     }
     let (attachment, end) = session::attach();
-    peer.lt.serve(owner.served()(attachment));
+    peer.lt.serve(switch::Served::Layer3(owner, attachment));
     (peer, end, tapped)
 }
 

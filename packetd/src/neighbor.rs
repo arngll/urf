@@ -257,7 +257,8 @@ impl<T: Default> Links<T> {
             warn!(owner = self.owner.name(), port = %via.port, "no port to reach a neighbor on");
             return false;
         };
-        match switch.place_trying(via.id, local, tries, self.owner.served()) {
+        let serve = |end| switch::Served::Layer3(self.owner, end);
+        match switch.place_trying(via.id, local, tries, serve) {
             Ok(session) => {
                 info!(owner = self.owner.name(), neighbor = %via.id, port = %via.port,
                     "placing a link to a neighbor");
@@ -274,7 +275,7 @@ impl<T: Default> Links<T> {
 
     pub(crate) fn ride(&mut self, via: Via<port::Num>, switch: &switch::Handle) -> bool {
         let key = LinkKey { port: via.port, remote: via.id, local: self.local };
-        let Some(session) = switch.ride(&key, self.owner.served()) else {
+        let Some(session) = switch.ride(&key, self.owner) else {
             return false;
         };
         self.links.insert(via, Link::new(self.local, session, false));
