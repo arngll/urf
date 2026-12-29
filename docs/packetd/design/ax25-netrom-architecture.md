@@ -6858,6 +6858,14 @@ after it (urf-knn.64).
 Nothing packetd sends ever claims to be a master's, there being no DAMA
 master here.
 
+The hold is each link's and not the port's.  A UI frame, a call to
+another station and a link no master has spoken on go by carrier sense
+on the same channel, and a turn's frames wait for the channel in the
+modem like any others.  A master's other stations cannot be relied on to
+hear us, so on a channel shared with them the port is not yet fit for
+use.  [dama.md](dama.md) says what a master expects, has a model of the
+port (`docs/packetd/formal/dama_port.tla`), and proposes the change.
+
 **Loop prevention**:
 - AX.25: H-bit mechanism — `digipeat()` only marks unrepeated hops.
   Once set, a hop is never re-consumed.
