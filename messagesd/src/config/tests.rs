@@ -71,7 +71,7 @@ fn a_directory_of_helpers_that_is_not_an_absolute_path_is_refused() {
 
 #[test]
 fn an_id_that_is_not_an_address_is_refused() {
-    let refused = parsed("id \"?\"\nstorage \"/x\"\n").unwrap_err();
+    let refused = parsed("id \"?\"\nstorage \"/x\"\nlibexec \"/y\"\n").unwrap_err();
     let refused = refused.to_string();
     assert!(refused.starts_with("invalid value for messagesd.id: '?' ("), "{refused}");
 }
