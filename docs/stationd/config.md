@@ -282,13 +282,14 @@ but not `netrom`, the station has no NET/ROM node and stationd answers
 no NET/ROM calls.
 
 The protocols this file names are those of packetd's file or fewer.
-packetd always does AX.25 and FlexNet; it does NET/ROM if its own file has a
-`netrom` block and ROSE if it has a `rose` block.  A station may leave
-out a protocol that packetd does, and a station with none of these
-blocks is an AX.25 station.  A station may not name one that packetd
-does not do: packetd then refuses the identity whole, and stationd ends
-with packetd's reason, as it does for a file it cannot read, and exits
-with status 1.
+packetd always does AX.25; it does NET/ROM if its own file has a
+`netrom` block, ROSE if it has a `rose` block and FlexNet if it has a
+`flexnet` block, which is written `flexnet {}`.  A station may leave out
+a protocol that packetd does, and a station with none of these blocks is
+an AX.25 station.  A station may not name one that packetd does not do:
+packetd then refuses the identity whole, and stationd ends with
+packetd's reason, as it does for a file it cannot read, and exits with
+status 1.
 
 ```
 Error: packetd will not take the station's identity: this node does no ROSE
@@ -320,9 +321,10 @@ The ROSE node, in the same grammar as `packetctl.kdl`.
 
 ## `flexnet` (stationd)
 
-The station's FlexNet node: `station.id`'s callsign with a range of its SSIDs,
-and the neighbors it exchanges routes with.  Without this block packetd runs
-no FlexNet.
+The station's FlexNet node: `station.id`'s callsign with a range of its
+SSIDs, and the neighbors it exchanges routes with.  Without this block
+the station has no FlexNet node.  packetd's own file has to have a
+`flexnet` block too.
 
 ```kdl
 flexnet {

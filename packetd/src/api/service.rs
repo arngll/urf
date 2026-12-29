@@ -548,6 +548,7 @@ impl Service {
         let asked = (backlog(bind.backlog), bind.answer_time);
         let mut live = self.live();
         self.admits_ax25(&bind.name)?;
+        answers.iter().flat_map(|a| &a.names).try_for_each(|&name| self.admits(name))?;
         match answers {
             Some(answers) => Ok(self.answer_on(contact, &mut live, answers, asked)?.0),
             None => self.bind_calls_only(contact, &mut live, bind.name, asked),

@@ -139,6 +139,8 @@ static ROSE: Section = Section {
     ],
 };
 
+static FLEXNET: Section = Section { keys: &[] };
+
 static MQTT_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
 
 static MQTT: Section = Section {
@@ -158,6 +160,7 @@ static CONFIG: Section = Section {
         with("port", Type::Blocks(&PORT), values(1)),
         key("netrom", Type::Block(&NETROM)),
         key("rose", Type::Block(&ROSE)),
+        key("flexnet", Type::Block(&FLEXNET)),
         key("mqtt", Type::Block(&MQTT)),
         key("peers", Type::Table(values(1))),
     ],

@@ -188,6 +188,14 @@ impl Owner {
         self.into()
     }
 
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Netrom => "NET/ROM",
+            Self::Rose => "ROSE",
+            Self::Flexnet => "FlexNet",
+        }
+    }
+
     /// The PID its frames go out under.
     pub(crate) fn pid(self) -> urf_protocol::ax25::Pid {
         match self {
@@ -233,6 +241,10 @@ impl Taps {
             Owner::Rose => self.rose.as_ref(),
             Owner::Flexnet => self.flexnet.as_ref(),
         }
+    }
+
+    pub(crate) fn owner_of(&self, pid: urf_protocol::ax25::Pid) -> Option<Owner> {
+        Owner::of(pid).filter(|&owner| self.get(owner).is_some())
     }
 
     /// Whether any owner has a tap.
@@ -990,6 +1002,10 @@ impl Handle {
     /// Where a link sends what is not text.
     pub(crate) fn taps(&self) -> Taps {
         self.shared.taps.clone()
+    }
+
+    pub(crate) fn owner_of(&self, pid: urf_protocol::ax25::Pid) -> Option<Owner> {
+        self.shared.taps.owner_of(pid)
     }
 
     /// Where links will send what is not text.  Set before any link is
@@ -2363,8 +2379,8 @@ impl Handle {
     }
 
     pub(crate) fn every_pid_of(&self, key: &LinkKey) -> Carries {
-        let (listeners, address, port) = (self.listeners().clone(), key.local, key.port);
-        Carries::Station(Unlisted { listeners, address, port })
+        let (listeners, taps) = (self.listeners().clone(), self.taps());
+        Carries::Station(Unlisted { listeners, taps, address: key.local, port: key.port })
     }
 
     pub(crate) fn dial(

@@ -5014,11 +5014,13 @@ neighbor's T0, are kept here.
 
 One OS thread (`src/flexnet.rs`) that owns everything FlexNet in the
 daemon: one `flexnet::routes::Table`, a `flexnet::peer::Peer` for each
-neighbor, and the links to the neighbors (`neighbor::Links`).  It runs
-while the identity has a FlexNet node, and starts again when that node or its
-list of neighbors changes.  The table and the peers decide what
-the protocol says, and the thread carries what they say between them, the
-links and the clock.  [flexnet.md](flexnet.md) is the design.
+neighbor, and the links to the neighbors (`neighbor::Links`).  The node
+does FlexNet when the config has a `flexnet` block, which has no keys,
+and the identity names a FlexNet node; without them there is no thread.
+The thread starts again when that node or its list of neighbors changes.
+The table and the peers decide what the protocol says, and the thread
+carries what they say between them, the links and the clock.
+[flexnet.md](flexnet.md) is the design.
 
 The clock counts ticks of 100 ms from when the thread was built.  On each
 the table is told the time first, and then each peer, which may ask for its
@@ -7802,9 +7804,10 @@ those that list none, or to none, and in any case to the monitor.  A
 SABM rings only an endpoint that lists no PID.
 
 **DP5.  I frames go by PID**, on every link and whoever answered it:
-0xCF to NET/ROM, 0x01 to ROSE, 0xCE to FlexNet, 0x08 to be reassembled and then
-dispatched by the PID within, 0xF0 to the link's text circuit, and a
-PID an AX.25 endpoint lists to that PID's circuit on the link.  A
+0xCF to NET/ROM, 0x01 to ROSE, 0xCE to FlexNet, 0x08 to be reassembled
+and then dispatched by the PID within, 0xF0 to the link's text circuit,
+and a PID an AX.25 endpoint lists to that PID's circuit on the link.  On
+a node that does no FlexNet, 0xCE is a PID that an endpoint may list.  A
 frame under any other PID is dropped and counted.  A link carries at
 most one text circuit, at most one circuit for each listed PID, and any
 number of layer 3 circuits.  A circuit under a listed PID never holds
@@ -8559,8 +8562,9 @@ connection).  The link thread's drain looks at the PID of the frame
 at the head of the receive window before taking it: text (0xF0) is
 taken only when the session has room, so what the session cannot
 take stays in the window and becomes RNR; NET/ROM (0xCF), ROSE
-(0x01) and FlexNet (0xCE) are handed to their taps (`switch::Taps`, given to every link
-when it is built) with a `try_send`, and a frame a full tap refuses is
+(0x01) and FlexNet (0xCE) are handed to their taps (`switch::Taps`, given
+to every link when it is built, with a tap for each of them that the node
+does) with a `try_send`, and a frame a full tap refuses is
 kept and offered again, so that what follows it fills the window and
 the peer hears RNR until the tap has room; a PID an endpoint lists
 goes to that PID's circuit, or is dropped and counted when the circuit

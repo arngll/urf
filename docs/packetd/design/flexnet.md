@@ -550,14 +550,20 @@ behind it (see "A Digipeater's Calls" in [packet-api.md](packet-api.md)).
 
 ## Configuration
 
-FlexNet is off unless it is configured.  What it needs is the range of
-SSIDs and the neighbors, each with its address, its port, and whether we
-place the link or only answer it.  The figures of the protocol (the
+packetd does FlexNet if its own file has a `flexnet` block, as it does
+NET/ROM and ROSE if it has a `netrom` and a `rose` block.  The block has
+no keys, so it is written `flexnet {}`.  The figures of the protocol (the
 ceiling, the room for destinations, the timers) have the values above
-and get keys only when a network shows that one has to change.
+and get keys there only when a network shows that one has to change.
+Without the block, packetd refuses an identity that names a FlexNet
+node, and PID 0xCE is one that a client may list.
 
-The identity and the neighbors are station configuration and reach
-packetd as those of NET/ROM and ROSE do.  The keys are a
+What the node itself needs is the range of SSIDs and the neighbors, each
+with its address, its port, and whether we place the link or only answer
+it.
+
+The range and the neighbors are station configuration and reach
+packetd as those of NET/ROM and ROSE do.  The keys there are a
 `flexnet` block with `ssid_range`, and in it a `neighbor` line for each
 neighbor with `port` and `passive`.  `ssid_range` has no default, and its
 lowest SSID comes first.  The callsign is the station's, which the
@@ -579,9 +585,11 @@ prints them.  The node's `ROUTES` and `NODES` are the places a user of
 the BBS would look, and what they print for FlexNet is left for the
 stage that adds it.
 
+`Info` says whether packetd does FlexNet.
+
 `packet-api.md` would change in "Routes", which today names only ROSE
-and NET/ROM routes, and in "Information and Statistics", where `Info`
-says which protocols are offered.  Those edits are the owner's.
+and NET/ROM routes, and in "Information and Statistics", which describes
+`Info`.  Those edits are the owner's.
 
 ## Order of work
 

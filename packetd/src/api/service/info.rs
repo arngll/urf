@@ -35,6 +35,7 @@ impl Service {
             netrom: stack.offers_netrom().then(|| offered::<Netrom>(LARGEST_PACKET)),
             rose: stack.offers_rose().then(|| offered::<Rose>(LARGEST_PACKET)),
             arngll: !carried.is_empty(),
+            flexnet: stack.offers_flexnet(),
             max_queued: QUEUED.into(),
             stream_window: STREAM_WINDOW,
             keepalive: KEEPALIVE,

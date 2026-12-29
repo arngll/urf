@@ -410,6 +410,7 @@ message InfoReply {
   bool serves_clients = 10;
   bool ports_started = 11;
   google.protobuf.Duration disconnect_within = 12;
+  bool flexnet = 13;
 }
 
 message ServeClientsRequest {}

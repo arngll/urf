@@ -439,6 +439,7 @@ pub(crate) struct Config {
     pub(crate) ports: BTreeMap<port::Name, PortConfig>,
     pub(crate) netrom: Option<NetromConfig>,
     pub(crate) rose: Option<RoseConfig>,
+    pub(crate) flexnet: bool,
     /// The MQTT broker the monitor publishes to, when there is one.
     pub(crate) mqtt: Option<MqttConfig>,
     /// Per-peer AX.25 version overrides.
@@ -566,9 +567,10 @@ impl Config {
         let netrom = parse_netrom(doc)?;
         let mqtt = parse_mqtt(doc)?;
         let rose = parse_rose(doc, &ports)?;
+        let flexnet = parse_flexnet(doc)?;
         let peers = parse_peers(doc)?;
 
-        Ok(Config { node, control, sessions, modems, ports, netrom, rose, mqtt, peers })
+        Ok(Config { node, control, sessions, modems, ports, netrom, rose, flexnet, mqtt, peers })
     }
 
     /// Parse a KDL string into a typed `Config`.
@@ -1219,6 +1221,14 @@ fn parse_rose(
         })
     };
     read().map(Some).map_err(|e| e.under("rose").into())
+}
+
+fn parse_flexnet(doc: &kdl::KdlDocument) -> Result<bool, Error> {
+    let Some(node) = kdl_node(doc, "flexnet") else {
+        return Ok(false);
+    };
+    block(node, "flexnet")?;
+    Ok(true)
 }
 
 fn parse_user_access(

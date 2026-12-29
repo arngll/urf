@@ -6,6 +6,7 @@ use urf_protocol::ax25::Pid;
 
 use crate::listener::Listeners;
 use crate::port;
+use crate::switch::Taps;
 
 #[derive(Clone, Default)]
 pub(crate) enum Carries {
@@ -21,6 +22,7 @@ pub(crate) enum Carries {
 #[derive(Clone)]
 pub(crate) struct Unlisted {
     pub(crate) listeners: Listeners,
+    pub(crate) taps: Taps,
     pub(crate) address: station::Id,
     pub(crate) port: port::Num,
 }
@@ -55,6 +57,9 @@ impl Carries {
 
 impl Unlisted {
     fn check(&self, pid: Pid) -> Result<(), NotCarried> {
+        if self.taps.owner_of(pid).is_some() {
+            return Err(NotCarried::Providers);
+        }
         let pid = ClientPid::try_from(u8::from(pid)).map_err(|_| NotCarried::Providers)?;
         if self.listeners.lists(self.address, self.port, pid) {
             return Err(NotCarried::Listed);

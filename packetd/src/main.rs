@@ -244,7 +244,7 @@ fn main() -> anyhow::Result<()> {
     let taps = switch::Taps {
         netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
         rose: config.rose.as_ref().map(|_| rose_tap_tx),
-        flexnet: Some(flexnet_tap_tx),
+        flexnet: config.flexnet.then_some(flexnet_tap_tx),
     };
     let (switch, mgmt_rx) = switch_over(&config, &ports, taps, rose_users_tx);
     let switch = switch.with_relaying(relaying_tx);
@@ -368,7 +368,8 @@ fn stack_of(
         users: rose_users,
         random: rose::random_byte,
     });
-    stack::Stack::new(switch.clone(), netrom, rose, flexnet_tap)
+    let flexnet = config.flexnet.then_some(flexnet_tap);
+    stack::Stack::new(switch.clone(), netrom, rose, flexnet)
         .disconnecting_within(config.node.disconnect_within)
 }
 

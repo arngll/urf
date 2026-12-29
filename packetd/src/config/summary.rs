@@ -30,6 +30,9 @@ impl Config {
         if self.rose.is_some() {
             out.push("rose".to_owned());
         }
+        if self.flexnet {
+            out.push("flexnet".to_owned());
+        }
         if let Some(mqtt) = &self.mqtt {
             out.push(format!("mqtt: {}:{}", mqtt.host, mqtt.port));
         }

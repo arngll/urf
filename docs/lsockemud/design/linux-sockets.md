@@ -1946,12 +1946,12 @@ is the same code for each.
   packet written under another is dropped, and every packet read has the
   circuit's.
 * With `AX25_PIDINCL`, a packet written under a PID that packetd keeps
-  for itself, 0x01, 0x08, 0xCE and 0xCF, or only 0x08 on a call through a
+  for itself, 0x01, 0x08 and 0xCF, or only 0x08 on a call through a
   digipeater, is dropped.  One written under a PID that another client of
-  packetd lists at the socket's address ends the circuit, with the
-  pending error `ENETDOWN`.  Frames that arrive under such PIDs go to
-  packetd's own protocols or to that client, and the socket never reads
-  them.
+  packetd lists at the socket's address, or under 0xCE where packetd does
+  FlexNet, ends the circuit, with the pending error `ENETDOWN`.  Frames
+  that arrive under such PIDs go to packetd's own protocols or to that
+  client, and the socket never reads them.
 * An address in a `sockaddr_ax25` is a callsign and an SSID, and seven
   octets that are not one are refused with `EINVAL`, where the kernel
   accepted any seven octets as an address.  The null address in a

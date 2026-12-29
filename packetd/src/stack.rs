@@ -37,6 +37,7 @@ pub(crate) struct Rose {
 const NO_NETROM: &str = "this node does no NET/ROM";
 const NO_NETROM_ON_PORT: &str = "the port does no NET/ROM";
 const NO_ROSE: &str = "this node does no ROSE";
+const NO_FLEXNET: &str = "this node does no FlexNet";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refused {
@@ -66,7 +67,7 @@ struct Inner {
     switch: switch::Handle,
     netrom: Option<(Netrom, Running<router::Handle>)>,
     rose: Option<(Rose, Running<rose::Handle>)>,
-    flexnet: (FlexnetTap, Running<flexnet::Handle>),
+    flexnet: Option<(FlexnetTap, Running<flexnet::Handle>)>,
     configured: Configured,
     routes: Routes,
 }
@@ -76,13 +77,13 @@ impl Stack {
         switch: switch::Handle,
         netrom: Option<Netrom>,
         rose: Option<Rose>,
-        flexnet: FlexnetTap,
+        flexnet: Option<FlexnetTap>,
     ) -> Self {
         let inner = Inner {
             switch,
             netrom: netrom.map(|n| (n, None)),
             rose: rose.map(|r| (r, None)),
-            flexnet: (flexnet, None),
+            flexnet: flexnet.map(|tap| (tap, None)),
             configured: Configured::default(),
             routes: Routes::default(),
         };
@@ -111,6 +112,10 @@ impl Stack {
 
     pub(crate) fn offers_rose(&self) -> bool {
         self.inner().rose.is_some()
+    }
+
+    pub(crate) fn offers_flexnet(&self) -> bool {
+        self.inner().flexnet.is_some()
     }
 
     pub(crate) fn router(&self) -> Option<router::Handle> {
@@ -265,7 +270,9 @@ impl Stack {
         if let Some((_, running)) = &mut inner.rose {
             panicked |= stop(running.take(), "rose", rose::Handle::shutdown);
         }
-        panicked |= stop(inner.flexnet.1.take(), "flexnet", flexnet::Handle::shutdown);
+        if let Some((_, running)) = &mut inner.flexnet {
+            panicked |= stop(running.take(), "flexnet", flexnet::Handle::shutdown);
+        }
         panicked
     }
 }
@@ -288,7 +295,7 @@ impl Inner {
     }
 
     fn flexnet(&self) -> Option<flexnet::Handle> {
-        self.flexnet.1.as_ref().map(|(handle, _)| handle.clone())
+        self.flexnet.as_ref()?.1.as_ref().map(|(handle, _)| handle.clone())
     }
 
     fn runs_netrom_on(&self, port: port::Num) -> bool {
@@ -337,6 +344,9 @@ impl Inner {
         }
         if identity.rose.is_some() && self.rose.is_none() {
             return Err(Refused::NotOffered(NO_ROSE));
+        }
+        if identity.flexnet.is_some() && self.flexnet.is_none() {
+            return Err(Refused::NotOffered(NO_FLEXNET));
         }
         Ok(())
     }
@@ -404,7 +414,9 @@ impl Inner {
 
     fn restart_flexnet(&mut self) {
         let node = self.configured.identity().flexnet.clone();
-        let (tap, running) = &mut self.flexnet;
+        let Some((tap, running)) = &mut self.flexnet else {
+            return;
+        };
         stop(running.take(), "flexnet", flexnet::Handle::shutdown);
         let neighbors = node.iter().flat_map(|node| &node.neighbors);
         self.switch.flexnet_neighbors_are(neighbors.map(|neighbor| neighbor.at).collect());

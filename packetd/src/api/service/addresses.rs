@@ -8,10 +8,12 @@ use urf::packet::wire::{Local, Malformed};
 use urf::rose::Address;
 use urf::station::{Id, Pattern};
 use urf::{ax25, netrom, rose};
+use urf_protocol::ax25::Pid;
 
 use super::{Binds, Live, Service};
 use crate::api::Number;
 use crate::api::descriptor::Descriptor;
+use crate::api::names::{Lists, Name};
 use crate::identity::{FlexnetNode, NetromNode, RoseNode};
 
 pub(super) fn not_configured(protocol: &str) -> Status {
@@ -24,6 +26,14 @@ fn not_available(why: String) -> Status {
 }
 
 impl Service {
+    pub(super) fn admits(&self, name: Name) -> Result<(), Status> {
+        let Name::Ax25 { lists: Lists::Pid(pid), .. } = name else { return Ok(()) };
+        self.0.switch.owner_of(Pid::from(pid)).map_or(Ok(()), |owner| {
+            let why = format!("{pid:#04X} is the provider's ({})", owner.title());
+            Err(Malformed::new("pid", why).into())
+        })
+    }
+
     pub(super) fn admits_ax25(&self, name: &ax25::wire::Name) -> Result<(), Status> {
         let (_, identity) = self.0.stack.configuration();
         match identity.flexnet.as_ref().map(FlexnetNode::address) {

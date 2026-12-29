@@ -1690,7 +1690,7 @@ impl LinkThread {
             return Some(Writer::Text);
         }
         let listed = || ClientPid::try_from(u8::from(pid)).ok().map(Writer::Client);
-        let place = Owner::of(pid).map(Writer::Layer3).or_else(listed);
+        let place = self.taps.owner_of(pid).map(Writer::Layer3).or_else(listed);
         let claimed = place.is_some_and(|by| self.has(by));
         if !claimed && self.text_carries(pid) { Some(Writer::Text) } else { place }
     }
@@ -2198,12 +2198,11 @@ impl LinkThread {
     }
 
     fn is_tapped(&self, owner: Owner) -> bool {
-        let runs_here = match owner {
+        match owner {
             Owner::Netrom => self.switch.mac(self.key.port).is_some_and(|mac| mac.runs_netrom()),
             Owner::Rose => true,
             Owner::Flexnet => self.switch.mac(self.key.port).is_some_and(|mac| mac.runs_flexnet()),
-        };
-        runs_here && self.taps.get(owner).is_some()
+        }
     }
 
     fn no_tap(&self, owner: Owner, len: usize) {

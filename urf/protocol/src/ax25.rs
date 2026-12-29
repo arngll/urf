@@ -288,7 +288,6 @@ impl Pid {
         match self {
             Self::X25Plp => Some("ROSE"),
             Self::SegmentationFragment => Some("segmentation"),
-            Self::FlexNet => Some("FlexNet"),
             Self::NetRom => Some("NET/ROM"),
             _ => None,
         }

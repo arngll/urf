@@ -1,8 +1,8 @@
 # packetd
 
 packetd is a daemon that provides packet radio to other programs.  It
-speaks AX.25 (v2.0 and v2.2), NET/ROM with INP3, ROSE and ARNGLL over
-one or more radio ports, and digipeats and bridges between them.
+speaks AX.25 (v2.0 and v2.2), NET/ROM with INP3, ROSE, FlexNet and ARNGLL
+over one or more radio ports, and digipeats and bridges between them.
 Applications reach it through `packet.v1`, a gRPC interface that gives
 them circuits and unconnected packets.  packetd does no modulation of
 its own: each port is a channel of a modem that packetd reaches over
@@ -100,6 +100,13 @@ mqtt {
     address tcp "mqtt.example.net" 1883
 }
 ```
+
+packetd does NET/ROM only if the file has a `netrom` block, ROSE only if
+it has a `rose` block and FlexNet only if it has a `flexnet` block.  The
+`flexnet` block has no keys, so it is written `flexnet {}`; every key of
+the `rose` block may be left out, so `rose {}` will do as well.  An
+identity that names a node of a protocol that packetd does not do is
+refused.
 
 The configuration holds no callsign, alias or address of the station.
 When packetd starts, it listens on the control socket only, and sends and
