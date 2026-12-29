@@ -3590,6 +3590,19 @@ fn a_refused_sabme_hands_out_what_the_peer_sent_first() {
 }
 
 #[test]
+fn a_link_with_no_route_hands_out_what_the_peer_sent_first() {
+    for up in [connected_link as Ask, timer_recovery_link] {
+        let mut ctx = link_context();
+        let link = holding_unread(up(&mut ctx), &mut ctx);
+        let (link, effects) = link.handle(&mut ctx, Event::NoRoute);
+        assert_eq!(
+            (link.to_string(), effects.indications),
+            ("Disconnected".to_string(), vec![unread(), Indication::NoRoute])
+        );
+    }
+}
+
+#[test]
 fn a_link_that_gives_up_at_n2_hands_out_what_the_peer_sent_first() {
     let mut ctx = link_context();
     let mut link = holding_unread(connected_link(&mut ctx), &mut ctx);

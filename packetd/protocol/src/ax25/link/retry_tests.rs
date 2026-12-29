@@ -244,36 +244,36 @@ fn finds_no_route(link: Link, ctx: &mut LinkContext) -> Effects {
 }
 
 #[test]
-fn a_call_with_no_route_is_given_up_at_the_first_frame_whatever_it_asked_with() {
+fn a_call_with_no_route_ends_for_want_of_one_at_the_first_frame_whatever_it_asked_with() {
     for version in [Version::Auto, Version::V22, Version::V20] {
         let mut ctx = station(version);
         let (link, asked) = calls(&mut ctx);
         assert_eq!(asked.len(), 1);
-        let given_up = Effects {
+        let ended = Effects {
             timers: Timers::stop(TimerId::T1),
-            indications: vec![Indication::Error { code: ErrorCode::G }],
+            indications: vec![Indication::NoRoute],
             ..Effects::EMPTY
         };
-        assert_eq!(finds_no_route(link, &mut ctx), given_up, "{version:?}");
+        assert_eq!(finds_no_route(link, &mut ctx), ended, "{version:?}");
     }
 }
 
 #[test]
-fn a_link_that_is_up_and_has_no_route_ends_as_it_does_at_n2() {
-    let given_up = |code| Effects {
+fn a_link_that_is_up_and_has_no_route_sends_dm_and_ends_for_want_of_one() {
+    let ended = Effects {
         transmit: vec![Frame::response_u(remote(), local(), Unnumbered::Dm, Final::NotFinal)],
-        indications: vec![Indication::Error { code }],
+        indications: vec![Indication::NoRoute],
         ..Effects::EMPTY
     };
     let mut ctx = counting(RetriesRestart::WhenRecovered);
     let link = asked_with_one_out(&mut ctx);
-    assert_eq!(finds_no_route(link, &mut ctx), given_up(ErrorCode::I), "recovering");
+    assert_eq!(finds_no_route(link, &mut ctx), ended, "recovering");
 
     let mut ctx = counting(RetriesRestart::WhenRecovered);
     let sabm = remote_to_local::u_command(Unnumbered::Sabm, Poll::Poll);
     let link = hears(Link::Disconnected(Disconnected), &mut ctx, sabm);
     assert!(matches!(link, Link::Connected(_)), "{link}");
-    assert_eq!(finds_no_route(link, &mut ctx), given_up(ErrorCode::T), "with nothing out");
+    assert_eq!(finds_no_route(link, &mut ctx), ended, "with nothing out");
 }
 
 #[test]
@@ -283,10 +283,10 @@ fn a_disc_with_no_route_is_not_sent_again() {
     let link = hears(Link::Disconnected(Disconnected), &mut ctx, sabm);
     let (link, _) = link.handle(&mut ctx, Event::DisconnectRequest);
     assert!(matches!(link, Link::AwaitingRelease(_)), "{link}");
-    let given_up = Effects {
+    let ended = Effects {
         timers: Timers::stop(TimerId::T1),
-        indications: vec![Indication::Error { code: ErrorCode::H }],
+        indications: vec![Indication::NoRoute],
         ..Effects::EMPTY
     };
-    assert_eq!(finds_no_route(link, &mut ctx), given_up);
+    assert_eq!(finds_no_route(link, &mut ctx), ended);
 }

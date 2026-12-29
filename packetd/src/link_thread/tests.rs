@@ -4110,6 +4110,17 @@ fn a_call_whose_first_frame_has_no_route_ends_at_once_and_sends_nothing_more() {
 }
 
 #[test]
+fn a_call_with_no_route_is_logged_as_that_and_not_as_a_timeout() {
+    let (mut lt, _frame_tx, port_rx, _session) = calling(Version::Auto, std::vec![]);
+    has_no_route(&port_rx.try_recv().expect("the call's first frame"));
+    let woke = lt.poll().expect("the answer wakes the link");
+    let log = logged(|| assert!(!lt.step(woke, Instant::now())));
+    let line = " INFO the modem has no route to the station; ending the link port=vhf \
+                remote=N7LEM local=NJ7P\n";
+    assert_eq!(log, line);
+}
+
+#[test]
 fn a_link_that_is_up_and_whose_frame_has_no_route_ends_at_once_with_that_reason() {
     let (mut lt, _frame_tx, port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(up()));
