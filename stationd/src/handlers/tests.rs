@@ -28,8 +28,8 @@ fn files(name: &str) -> TlsConfig {
 fn listening(services: &str, certificate: Option<&TlsConfig>) -> Result<Vec<Listener>, String> {
     let config = config(services);
     let destinations = Destinations::from_config(&config).unwrap();
-    listeners(&config, &destinations, Path::new("/usr/lib/urf"), certificate)
-        .map_err(|e| e.to_string())
+    let helpers = Helpers::parse("/usr/lib/urf").unwrap();
+    listeners(&config, &destinations, &helpers, certificate).map_err(|e| e.to_string())
 }
 
 #[test]

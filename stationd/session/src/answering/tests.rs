@@ -74,10 +74,10 @@ fn station_with(userd: impl FnOnce(&Path) -> Option<Listening>) -> Station {
     let config = urf_config::parse_kdl_station_config(SERVICES).unwrap().into_config();
     let directory = [(lookup::Service::Userd, address.clone())].into_iter().collect();
     let stop = CancellationToken::new();
-    let programs = dir.path().to_owned();
+    let helpers = Helpers::parse(dir.path().to_str().unwrap()).unwrap();
     Station {
         users: userd_client::Client::at(&address),
-        answering: Answering::new(&config, &config_path, remote, directory, programs, stop.clone())
+        answering: Answering::new(&config, &config_path, remote, directory, helpers, stop.clone())
             .unwrap(),
         stop,
         _userd: userd,

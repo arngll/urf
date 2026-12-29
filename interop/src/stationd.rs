@@ -42,14 +42,18 @@ pub const UP: &str = "stationd daemon up";
 pub const DEBUG: &[(&str, &str)] = &[("RUST_LOG", "debug")];
 
 pub fn spawn_stationd(config: &Path, flags: &[&str], env: &[(&str, &str)]) -> ChildGuard {
+    spawn_stationd_at(&Bins::from_env().bin("stationd"), config, flags, env)
+}
+
+pub fn spawn_stationd_at(
+    stationd: &Path,
+    config: &Path,
+    flags: &[&str],
+    env: &[(&str, &str)],
+) -> ChildGuard {
     let mut args = flags.to_vec();
     args.push(config.to_str().expect("a path in UTF-8"));
-    testkit::process::spawn_publishing(
-        &Bins::from_env().bin("stationd"),
-        &args,
-        &config.with_extension("log"),
-        env,
-    )
+    testkit::process::spawn_publishing(stationd, &args, &config.with_extension("log"), env)
 }
 
 pub fn stationd_up(dir: &Path, config: &str, env: &[(&str, &str)]) -> ChildGuard {

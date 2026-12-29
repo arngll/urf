@@ -167,7 +167,10 @@ impl Stations {
     }
 
     fn spawn(&mut self, config: &Path, data_dir: &Path) -> u16 {
-        let mut stationd = support::spawn_stationd(config, &[], &[]);
+        self.follow(support::spawn_stationd(config, &[], &[]), data_dir)
+    }
+
+    fn follow(&mut self, mut stationd: ChildGuard, data_dir: &Path) -> u16 {
         let telnet_port = stationd.bound("telnet", Duration::from_secs(20)).port();
         self.stationds.push(stationd);
         self.session_logs.push(data_dir.join("ubbnode.log"));
@@ -932,18 +935,9 @@ fn bbs(port: u16, node: &str, callsign: &str) -> Telnet {
     telnet
 }
 
-#[test]
-fn a_message_posted_on_one_stationd_reaches_another_over_abtp() {
-    let bin = Bins::from_env();
-    let mut stations = Stations::new(bin);
-    let modem = stations.ether(&["2m"]);
-    let a = stations.for_stationd("N7LEM", "2m", &modem, |s| s);
-    let b = stations.for_stationd("VK2DOT", "2m", &modem, |s| s);
-    let a_telnet = stations.stationd_as(
-        "N7LEM",
-        &a,
-        &format!(
-            r#"
+fn calling_vk2dot() -> String {
+    format!(
+        r#"
         forward_remote {{
             id "VK2DOT"
             to_calls {{
@@ -954,13 +948,14 @@ fn a_message_posted_on_one_stationd_reaches_another_over_abtp() {
             abtp password="{ABTP_PASSWORD}" id="VK2DOT-3"
         }}
 "#
-        ),
-        "",
-    );
+    )
+}
+
+fn vk2dot_called_by_n7lem(stations: &mut Stations, tnc: &str) -> u16 {
     support::add_user(&stations.dir.path().join("vk2dot-data"), "N7LEM", ABTP_PASSWORD);
-    let b_telnet = stations.stationd_as(
+    stations.stationd_as(
         "VK2DOT",
-        &b,
+        tnc,
         r#"
         abtp {
             address ax25 "VK2DOT-3"
@@ -970,8 +965,10 @@ fn a_message_posted_on_one_stationd_reaches_another_over_abtp() {
         }
 "#,
         "",
-    );
+    )
+}
 
+fn a_message_travels_by_abtp(stations: &Stations, a_telnet: u16, b_telnet: u16) {
     let mut sender = bbs(a_telnet, "N7LEM", "N7LEM");
     sender.say("SP VK2DOT");
     sender.expect("Subject:", Duration::from_secs(10));
@@ -1011,6 +1008,75 @@ fn a_message_posted_on_one_stationd_reaches_another_over_abtp() {
         logs.contains("message #1 acknowledged"),
         "the sender did not hear the acknowledgment:\n{logs}"
     );
+}
+
+#[test]
+fn a_message_posted_on_one_stationd_reaches_another_over_abtp() {
+    let mut stations = Stations::new(Bins::from_env());
+    let modem = stations.ether(&["2m"]);
+    let a = stations.for_stationd("N7LEM", "2m", &modem, |s| s);
+    let b = stations.for_stationd("VK2DOT", "2m", &modem, |s| s);
+    let a_telnet = stations.stationd_as("N7LEM", &a, &calling_vk2dot(), "");
+    let b_telnet = vk2dot_called_by_n7lem(&mut stations, &b);
+    a_message_travels_by_abtp(&stations, a_telnet, b_telnet);
+}
+
+struct Installed {
+    dir: tempfile::TempDir,
+}
+
+impl Installed {
+    fn from(bins: &Bins) -> Self {
+        let built = bins.bin("stationd");
+        let dir = tempfile::tempdir_in(built.parent().unwrap()).unwrap();
+        let installed = Self { dir };
+        std::fs::create_dir(installed.sbin()).unwrap();
+        std::fs::create_dir(installed.libexec()).unwrap();
+        for daemon in ["stationd", "userd", "messagesd"] {
+            std::fs::hard_link(bins.bin(daemon), installed.sbin().join(daemon)).unwrap();
+        }
+        for helper in ["telnet", "ubbnode", "rfmsgsfwd"] {
+            std::os::unix::fs::symlink(bins.bin(helper), installed.libexec().join(helper)).unwrap();
+        }
+        installed
+    }
+
+    fn sbin(&self) -> PathBuf {
+        self.dir.path().join("sbin")
+    }
+
+    fn libexec(&self) -> PathBuf {
+        self.dir.path().join("libexec")
+    }
+}
+
+#[test]
+fn a_station_with_its_helpers_apart_from_its_daemons_answers_telnet_and_the_air_and_forwards() {
+    let bins = Bins::from_env();
+    let installed = Installed::from(&bins);
+    let mut stations = Stations::new(bins);
+    let modem = stations.ether(&["2m"]);
+    let a = stations.for_stationd("N7LEM", "2m", &modem, |s| s);
+    let b = stations.for_stationd("VK2DOT", "2m", &modem, |s| s);
+    let data_dir = stations.dir.path().join("n7lem-data");
+    let config = station_config_for("N7LEM", &data_dir, &a, &calling_vk2dot(), "").replacen(
+        "station {\n",
+        &format!("station {{\n    libexec \"{}\"\n", installed.libexec().display()),
+        1,
+    );
+    let config = write_file(stations.dir.path(), "stationd-n7lem.kdl", &config);
+    let stationd =
+        support::spawn_stationd_at(&installed.sbin().join("stationd"), &config, &[], &[]);
+    let a_telnet = stations.follow(stationd, &data_dir);
+    let b_telnet = vk2dot_called_by_n7lem(&mut stations, &b);
+
+    stations.call_until(
+        &["N7LEM", "--from", "K1ABC", "--sessions", &stations.sessions(1), "--seconds", "3"],
+        "N7LEM > ",
+        "over ax25",
+        Duration::from_secs(30),
+    );
+    a_message_travels_by_abtp(&stations, a_telnet, b_telnet);
 }
 
 const CALLED_WITHIN: Duration = Duration::from_secs(150);

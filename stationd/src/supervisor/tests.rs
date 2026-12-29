@@ -178,16 +178,21 @@ async fn messagesd_is_given_the_station_and_its_directory_and_is_found_at_its_so
     let dir = tempfile::tempdir().unwrap();
     let mut config = urf_config::testing::config();
     config.storage.dir = "/var/lib/urf".into();
+    let helpers = urf_config::programs::Helpers::parse("/usr/local/libexec/urf").unwrap();
     let mut messagesd = script(
         dir.path(),
         Service::Messagesd,
         &format!("cat > read\necho end >> read\n{UNTIL_KILLED}"),
     );
-    messagesd.stanza = config.messagesd_stanza();
+    messagesd.stanza = config.messagesd_stanza(&helpers);
     let services = bound(dir.path(), vec![messagesd]);
     let supervisor = started(services.programs);
     let read = holds(dir.path().join("read"), |text| text.ends_with("end\n")).await;
-    assert_eq!(read, "messagesd {\n    id N7LEM\n    storage \"/var/lib/urf\"\n}\nend\n");
+    assert_eq!(
+        read,
+        "messagesd {\n    id N7LEM\n    storage \"/var/lib/urf\"\n    \
+         libexec \"/usr/local/libexec/urf\"\n}\nend\n"
+    );
     let socket = Address::Unix(dir.path().join("sockets/messagesd.sock"));
     assert_eq!(services.directory.get(Service::Messagesd), Some(&socket));
     supervisor.stop().await;

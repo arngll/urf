@@ -14,7 +14,7 @@ use strum::IntoEnumIterator;
 use crate::lsockemud::Addressing;
 use crate::lsockemud::tests::configurations;
 use crate::parse_kdl_station_config;
-use crate::programs::{CommandLine, Programs};
+use crate::programs::{CommandLine, Helpers, Programs};
 use crate::services::{self, Address, Bindings, GatewayCall, ServicesConfig, TcpBinding};
 use crate::{
     self as cfg, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, MailConfig,
@@ -48,6 +48,10 @@ fn text() -> impl Strategy<Value = String> {
 
 fn path() -> impl Strategy<Value = PathBuf> {
     text().prop_map(PathBuf::from)
+}
+
+fn helpers() -> impl Strategy<Value = Helpers> {
+    text().prop_map(|text| Helpers::parse(&format!("/{text}")).unwrap())
 }
 
 fn port_name() -> impl Strategy<Value = port::Name> {
@@ -932,7 +936,7 @@ fn station_config() -> BoxedStrategy<crate::Config> {
         ),
         option::of(services()),
         telemetry,
-        (path(), path(), option::of(path()), option::of(path())),
+        (path(), path(), option::of(path()), option::of(path()), option::of(helpers())),
         option::of(isp()),
         option::of(ttylink()),
         programs(),
@@ -943,7 +947,7 @@ fn station_config() -> BoxedStrategy<crate::Config> {
             } else {
                 Programs { modem: all.modem, axinetd: all.axinetd, ..Programs::default() }
             };
-            let (storage, sockets, users, messages) = kept;
+            let (storage, sockets, users, messages, libexec) = kept;
             let tls = tls.or(presenting(services.as_ref()));
             let ((netrom, rose, arngll, ports, reserve), lsockemud) = identity;
             let services = services.map(|mut services| {
@@ -985,6 +989,7 @@ fn station_config() -> BoxedStrategy<crate::Config> {
                 userd: cfg::UserdConfig { storage: users },
                 messagesd: cfg::MessagesdConfig { storage: messages },
                 programs,
+                libexec,
             }
         })
         .boxed()

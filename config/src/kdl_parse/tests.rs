@@ -1096,6 +1096,53 @@ fn a_station_names_the_directories_it_writes_in_and_reads_html_beside_its_config
     assert_eq!(storage.html(), std::path::Path::new("/nonexistent/HTML"));
 }
 
+fn helpers(directory: &str) -> crate::programs::Helpers {
+    crate::programs::Helpers::parse(directory).unwrap()
+}
+
+fn beside_stationd() -> crate::programs::Daemons {
+    std::path::PathBuf::from("/usr/local/sbin").try_into().unwrap()
+}
+
+#[test]
+fn a_stations_helpers_are_in_the_directory_that_libexec_names() {
+    let config =
+        accept(r#"station { id "N7LEM"; sockets "/run/urf"; libexec "/usr/local/libexec/urf" }"#);
+    let found = config.helpers(&beside_stationd());
+    assert_eq!(found, helpers("/usr/local/libexec/urf"));
+    assert_eq!(found.path("ubbnode"), std::path::Path::new("/usr/local/libexec/urf/ubbnode"));
+}
+
+#[test]
+fn a_station_without_libexec_has_its_helpers_beside_the_program_that_asks() {
+    let config = accept("");
+    assert_eq!(config.helpers(&beside_stationd()), helpers("/usr/local/sbin"));
+}
+
+#[test]
+fn a_daemon_is_beside_the_one_that_starts_it_unless_its_path_is_absolute() {
+    let daemons = beside_stationd();
+    assert_eq!(daemons.path("packetd"), std::path::Path::new("/usr/local/sbin/packetd"));
+    assert_eq!(daemons.path("/opt/tw/timberwolf"), std::path::Path::new("/opt/tw/timberwolf"));
+}
+
+#[test]
+fn a_libexec_that_is_not_an_absolute_path_is_refused() {
+    let refused = |directory: &str| {
+        let kdl =
+            format!("station {{ id \"N7LEM\"; sockets \"/run/urf\"; libexec \"{directory}\" }}");
+        parse_kdl_station_config(&kdl)
+            .map(super::super::ParsedConfig::into_config)
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(
+        refused("libexec/urf"),
+        "invalid value for station.libexec: 'libexec/urf' (is not an absolute path)"
+    );
+    assert_eq!(refused(""), "invalid value for station.libexec: '' (is not an absolute path)");
+}
+
 #[test]
 fn userd_is_given_where_its_files_are_and_what_a_password_costs_to_hash() {
     let given =
@@ -2267,22 +2314,27 @@ fn a_route_says_what_is_wrong_with_it() {
 }
 
 #[test]
-fn messagesd_is_given_the_station_and_where_its_files_are() {
-    let given =
-        |kdl: &str| crate::parse_kdl_station_config(kdl).unwrap().into_config().messagesd_stanza();
-    assert_eq!(
-        given(r#"station { id "N7LEM-1"; sockets "/run/urf" }"#),
-        "messagesd {\n    id N7LEM-1\n    storage \"./data\"\n}\n"
-    );
+fn messagesd_is_given_the_station_where_its_files_are_and_where_the_helpers_are() {
+    let given = |kdl: &str| {
+        let config = crate::parse_kdl_station_config(kdl).unwrap().into_config();
+        config.messagesd_stanza(&helpers("/usr/local/libexec/urf"))
+    };
+    let keeping = |storage: &str| {
+        format!(
+            "messagesd {{\n    id N7LEM-1\n    storage \"{storage}\"\n    \
+             libexec \"/usr/local/libexec/urf\"\n}}\n"
+        )
+    };
+    assert_eq!(given(r#"station { id "N7LEM-1"; sockets "/run/urf" }"#), keeping("./data"));
     assert_eq!(
         given(r#"station { id "N7LEM-1"; sockets "/run/urf"; storage "/var/lib/urf" }"#),
-        "messagesd {\n    id N7LEM-1\n    storage \"/var/lib/urf\"\n}\n"
+        keeping("/var/lib/urf")
     );
     assert_eq!(
         given(
             "station { id \"N7LEM-1\"; sockets \"/run/urf\"; storage \"/var/lib/urf\" }\nmessagesd { storage \"/srv/mail\" }\n"
         ),
-        "messagesd {\n    id N7LEM-1\n    storage \"/srv/mail\"\n}\n"
+        keeping("/srv/mail")
     );
 }
 
@@ -2291,15 +2343,20 @@ fn messagesd_is_told_that_the_station_has_an_internet_gateway() {
     let given = |isp: &str| {
         let station = r#"station { id "N7LEM-1"; sockets "/run/urf"; storage "/var/lib/urf" }"#;
         let kdl = format!("{station}\nisp {{ smtp_host \"smtp.example.net\"; {isp} }}\n");
-        crate::parse_kdl_station_config(&kdl).unwrap().into_config().messagesd_stanza()
+        crate::parse_kdl_station_config(&kdl)
+            .unwrap()
+            .into_config()
+            .messagesd_stanza(&helpers("/usr/local/libexec/urf"))
     };
     assert_eq!(
         given(""),
-        "messagesd {\n    id N7LEM-1\n    storage \"/var/lib/urf\"\n    isp_gateway\n}\n"
+        "messagesd {\n    id N7LEM-1\n    storage \"/var/lib/urf\"\n    \
+         libexec \"/usr/local/libexec/urf\"\n    isp_gateway\n}\n"
     );
     assert_eq!(
         given("remote_email \"ampr.org\""),
         "messagesd {\n    id N7LEM-1\n    storage \"/var/lib/urf\"\n    \
+         libexec \"/usr/local/libexec/urf\"\n    \
          isp_gateway \"AMPR.ORG\"\n}\n"
     );
 }
@@ -2325,7 +2382,8 @@ services {
 }
 "#;
     let config = crate::parse_kdl_station_config(kdl).unwrap().into_config();
-    let stanza: KdlDocument = config.messagesd_stanza().parse().unwrap();
+    let stanza: KdlDocument =
+        config.messagesd_stanza(&helpers("/usr/local/libexec/urf")).parse().unwrap();
     let settings = stanza.get("messagesd").unwrap().children().unwrap();
 
     let given = MailConfig::parse(settings.get("bbs").unwrap().children().unwrap()).unwrap();
