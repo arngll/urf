@@ -6,6 +6,7 @@ pub mod timers;
 
 pub mod arngll;
 pub mod ax25;
+pub mod flexnet;
 pub mod netrom;
 pub mod rose;
 pub mod seq;
