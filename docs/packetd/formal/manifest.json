@@ -193,6 +193,7 @@
   "flexnet_link_rehello.cfg": {"spec":"flexnet_link","expect":"violates","invariant":"NeverFails"},
   "flexnet_link_silent_caller.cfg": {"spec":"flexnet_link","expect":"violates","invariant":"BothBegin"},
   "flexnet_routes.cfg": {"spec":"flexnet_routes","expect":"holds"},
+  "flexnet_routes_calls_while_held.cfg": {"spec":"flexnet_routes","expect":"violates","invariant":"CallsGoToANeighbor"},
   "flexnet_routes_hides_bad_news.cfg": {"spec":"flexnet_routes","expect":"violates","invariant":"RoutesLeadThere"},
   "flexnet_routes_keeps_withdrawn.cfg": {"spec":"flexnet_routes","expect":"violates","invariant":"JoinedHaveRoutes"},
   "link_users.cfg": {"spec":"link_users","expect":"holds"},

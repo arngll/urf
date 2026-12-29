@@ -34,7 +34,10 @@
 \* on its way and no node has anything to send even with its hold ended:
 \* every route a node has leads to the destination (RoutesLeadThere), and
 \* every node joined to the destination has a route (JoinedHaveRoutes).
-\* No cost is ever over the ceiling (TypeOK).  And liveness, given that
+\* No cost is ever over the ceiling (TypeOK).  At every moment, a call
+\* that a node places by its table goes to a neighbor whose link is up
+\* and that offers a route, and only while the node is not holding down
+\* (CallsGoToANeighbor).  And liveness, given that
 \* each node goes on sending and reading and that holds end: the nodes
 \* come to rest (Settles).  A route to a destination that is gone is
 \* counted up to the ceiling and then dropped.
@@ -49,7 +52,8 @@
 \*
 \* Fault seeds bugs.  "KeepsWithdrawn": a node says nothing when it can
 \* no longer offer a route it sent.  "HidesBadNews": a node says nothing
-\* when the cost it sent has gone up.
+\* when the cost it sent has gone up.  "CallsWhileHeld": a node places a
+\* call by its table though it is holding down.
 \*
 \* To check:
 \*   tlc -deadlock -config flexnet_routes.cfg flexnet_routes
@@ -69,7 +73,7 @@ ASSUME Dest \in Nodes
 ASSUME \A l \in Links : l \subseteq Nodes /\ Cardinality(l) = 2
 ASSUME Ceiling \in Nat /\ Ceiling >= 2
 ASSUME Drops \in Nat /\ Restores \in Nat
-ASSUME Fault \in {"None", "KeepsWithdrawn", "HidesBadNews"}
+ASSUME Fault \in {"None", "KeepsWithdrawn", "HidesBadNews", "CallsWhileHeld"}
 
 Routers == Nodes \ {Dest}
 Costs == 0..Ceiling
@@ -122,6 +126,12 @@ Best(n) == BestOf(heard[n])
 Via(n) == ViaOf(heard[n])
 
 Worse(before, after) == before > 0 /\ (after = 0 \/ after > before)
+
+\* The neighbor a call that n places by its table goes to: a set of one,
+\* or of none when the table does not route the call.
+CallGoesTo(n) ==
+    IF Best(n) = 0 \/ (hold[n] /\ Fault /= "CallsWhileHeld") THEN {}
+    ELSE {Via(n)}
 
 \* ---- What a node announces ----
 
@@ -247,6 +257,12 @@ RoutesLeadThere ==
 
 JoinedHaveRoutes ==
     Quiet => \A n \in Routers : n \in JoinedToDest => Best(n) > 0
+
+CallsGoToANeighbor ==
+    \A n \in Routers : \A p \in CallGoesTo(n) :
+        /\ ~hold[n]
+        /\ {n, p} \in up
+        /\ heard[n][p] \in 1..Ceiling
 
 Settles == <>[]Quiet
 

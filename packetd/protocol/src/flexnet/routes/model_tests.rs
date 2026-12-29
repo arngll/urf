@@ -253,8 +253,28 @@ impl Network {
         }
     }
 
+    fn calls_go_to_a_neighbor(&self) {
+        for (node, table) in self.tables.iter().enumerate() {
+            for &dest in &self.nodes {
+                let Some(known) = table.resolve(dest).filter(|known| !known.held_down) else {
+                    continue;
+                };
+                let is_up = |link: &Link| {
+                    let ends = link.ends.map(|end| self.nodes[end]);
+                    link.up && ends.contains(&self.nodes[node]) && ends.contains(&known.route.via)
+                };
+                assert!(
+                    self.links.iter().any(is_up),
+                    "CallsGoToANeighbor: from {} to {dest}",
+                    self.nodes[node]
+                );
+            }
+        }
+    }
+
     fn check_invariants(&self) {
         self.type_ok();
+        self.calls_go_to_a_neighbor();
         if self.quiet() {
             self.routes_lead_there();
             self.joined_have_routes();
