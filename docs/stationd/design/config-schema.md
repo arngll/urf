@@ -86,9 +86,10 @@ arguments, each listener with its bindings, each service with the
 addresses it answers at and the ports that limit them, each `spawn`
 program with how it is attached, each beacon with its destination, ports
 and interval, each forwarding partner with its protocol and route, APRS,
-ISP) and exits 0.  Otherwise it prints the errors and exits 1.  Nothing
-is bound, spawned or attached.  The flag and the path may come in either
-order, and the path defaults as it does when booting.
+ISP, and the idle limit if it is not five minutes) and exits 0.
+Otherwise it prints the errors and exits 1.  Nothing is bound, spawned or
+attached.  The flag and the path may come in either order, and the path
+defaults as it does when booting.
 `summary::summary`, in stationd, renders the lines from the finalized
 `urf_config::Config` and the `Destinations` built from it, so what
 `--check` prints is what stationd would read, not a second reading of
@@ -117,6 +118,14 @@ position and storage.  The connect text is there and not in `beacons`,
 because it is not a beacon.  What the station offers is under
 `services`.  `isp` is at the top level because it is a gateway between
 the BBS and Internet mail providers, not something the station offers.
+
+The section also has the limits that hold for every session, whatever
+service it is at.  One of them is `idle-limit`, which `ubbnode` and
+`term` both use, so it is not a key of `services.node`.  Its value is a
+duration, or `#null` for a station that never ends a session for being
+idle, and it is parsed to `urf::circuit::IdleLimit`, which is either
+`After` a duration or `Never`.  Zero could be read as either no wait or
+no limit, so the parser refuses it and says to write `#null`.
 
 ## What this does not do
 

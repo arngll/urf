@@ -221,7 +221,7 @@ station depends on:
 * **A link is not subject to the idle timeout.**  A link's circuit is
   held by `chatd` and not by a session, so it is never timed out as
   an idle caller is.  Hosts send nothing when nobody talks, so the
-  timeout would drop every quiet link after five minutes.
+  timeout would drop every quiet link.
 * **What one host sends is relayed to the others.**  This covers a
   member's arrival, move or leave, what they say on a channel, a message
   or invitation to someone elsewhere, and their personal data.  All of

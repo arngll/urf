@@ -6,7 +6,7 @@ use messagesd_client::forward::Gone;
 use messagesd_client::forward::abtp::Frames;
 use messagesd_client::forward::abtp::framed;
 use messagesd_client::forward::session::{CircuitLink, Failure, Ledger, Link};
-use urf::circuit::Idle;
+use urf::circuit::{Idle, IdleLimit};
 use urf::station;
 use urf_forward::abtp::Outbound;
 use urf_forward::abtp::handshake;
@@ -66,7 +66,8 @@ async fn heard(
     silent: &mut Duration,
 ) -> Result<Vec<Step>, Error> {
     let output = l4.circuit().output();
-    let heard = output.unless_idle(&mut Instant::now(), RETRANSMIT_WAIT, frames.next(l4)).await;
+    let limit = IdleLimit::After(RETRANSMIT_WAIT);
+    let heard = output.unless_idle(&mut Instant::now(), limit, frames.next(l4)).await;
     let gone = match heard {
         Ok(Ok(frame)) => {
             *silent = Duration::ZERO;

@@ -10,6 +10,7 @@ use crate::forward::Handle as ForwardHandle;
 use crate::forward::Rejection;
 use crate::fwd_history::Outcome;
 use urf::circuit::Circuit;
+use urf::circuit::IdleLimit;
 use urf::circuit::Received;
 use urf::packetd::{NotConnected, ProtocolError};
 use urf::station;
@@ -180,13 +181,13 @@ pub trait Link: Send {
 
 pub struct CircuitLink {
     circuit: Circuit,
-    idle: Duration,
+    idle: IdleLimit,
     last_activity: Instant,
 }
 
 impl CircuitLink {
     pub fn new(circuit: Circuit, idle: Duration) -> Self {
-        Self { circuit, idle, last_activity: Instant::now() }
+        Self { circuit, idle: IdleLimit::After(idle), last_activity: Instant::now() }
     }
 
     pub fn circuit(&mut self) -> &mut Circuit {
@@ -194,7 +195,7 @@ impl CircuitLink {
     }
 
     pub fn restart_idle(&mut self, idle: Duration) {
-        self.idle = idle;
+        self.idle = IdleLimit::After(idle);
         self.last_activity = Instant::now();
     }
 

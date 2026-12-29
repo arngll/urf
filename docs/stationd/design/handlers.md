@@ -400,9 +400,9 @@ itself and do their own writing.  `ftp` sets it on its passive ports as
 well, and the connections that carry files and listings inherit it from
 them.  Fifteen minutes is about as long as Linux goes on sending to a host
 that has vanished.  It is also longer than the five minutes after which
-the node, unless its user sets another time, ends an idle session, so a
-user who stops the output of a terminal for a while is seldom cut off by
-it.
+the node ends an idle session, unless the station or the user sets another
+time, so a user who stops the output of a terminal for a while is seldom
+cut off by it.
 
 ### When a client sends too much
 

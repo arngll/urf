@@ -33,6 +33,7 @@ use std::time::Duration;
 
 use kdl::KdlDocument;
 use thiserror::Error;
+use urf::circuit::IdleLimit;
 pub(crate) use urf::geo::Position;
 use urf::packet::identity;
 use urf::port;
@@ -496,9 +497,11 @@ pub struct StationConfig {
     pub password_hash: argon2::Params,
     pub max_data_wait: std::time::Duration,
     pub shutdown_grace: std::time::Duration,
+    pub idle_limit: IdleLimit,
 }
 
 pub const DEFAULT_SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
+pub const DEFAULT_IDLE_LIMIT: IdleLimit = IdleLimit::After(Duration::from_secs(300));
 
 impl StationConfig {
     pub fn new(id: station::Id) -> Self {
@@ -511,6 +514,7 @@ impl StationConfig {
             password_hash: argon2::Params::DEFAULT,
             max_data_wait: std::time::Duration::from_millis(20),
             shutdown_grace: DEFAULT_SHUTDOWN_GRACE,
+            idle_limit: DEFAULT_IDLE_LIMIT,
         }
     }
 }

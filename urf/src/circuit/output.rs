@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::future::poll_fn;
+use std::future::{pending, poll_fn};
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::Poll;
@@ -16,6 +16,21 @@ const POLL: Duration = Duration::from_millis(500);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("nothing has passed for {0:?}")]
 pub struct Idle(pub Duration);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdleLimit {
+    After(Duration),
+    Never,
+}
+
+impl IdleLimit {
+    pub async fn passed(self, last_activity: Instant) -> Idle {
+        let Self::After(limit) = self else { return pending().await };
+        let Some(deadline) = last_activity.checked_add(limit) else { return pending().await };
+        tokio::time::sleep_until(deadline).await;
+        Idle(limit)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivered {
@@ -58,7 +73,7 @@ impl Output {
     pub async fn unless_idle<T>(
         mut self,
         last_activity: &mut Instant,
-        limit: Duration,
+        limit: IdleLimit,
         io: impl Future<Output = T>,
     ) -> Result<T, Idle> {
         let mut io = pin!(io);
@@ -67,7 +82,7 @@ impl Output {
             return Ok(done);
         }
         loop {
-            let idle_deadline = *last_activity + limit;
+            let last = *last_activity;
             tokio::select! {
                 biased;
                 done = &mut io => {
@@ -75,21 +90,21 @@ impl Output {
                     return Ok(done);
                 }
                 () = self.moved() => *last_activity = Instant::now(),
-                () = tokio::time::sleep_until(idle_deadline) => return Err(Idle(limit)),
+                idle = limit.passed(last) => return Err(idle),
             }
         }
     }
 
     pub async fn moved(&mut self) {
         if self.settled {
-            return std::future::pending().await;
+            return pending().await;
         }
         match self.step().await {
             Step::Moved => {}
             Step::Taken => self.settled = true,
             Step::Unknown => {
                 self.settled = true;
-                std::future::pending().await
+                pending().await
             }
         }
     }
@@ -97,10 +112,10 @@ impl Output {
     pub async fn delivered(
         mut self,
         last_activity: &mut Instant,
-        limit: Duration,
+        limit: IdleLimit,
     ) -> Result<Delivered, Idle> {
         loop {
-            let idle_deadline = *last_activity + limit;
+            let last = *last_activity;
             tokio::select! {
                 step = self.step() => match step {
                     Step::Moved => *last_activity = Instant::now(),
@@ -110,7 +125,7 @@ impl Output {
                     }
                     Step::Unknown => return Ok(Delivered::Unknown),
                 },
-                () = tokio::time::sleep_until(idle_deadline) => return Err(Idle(limit)),
+                idle = limit.passed(last) => return Err(idle),
             }
         }
     }

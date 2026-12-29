@@ -37,6 +37,9 @@ is turned off has none.  An AX.25 address that `ports=` limits has those
 ports after it, as in `N7LEM-1 (on port vhf0)`, and a TCP address with a
 `tls` block is marked `(tls)`.
 
+An idle limit other than five minutes has a line, `idle limit: 30m` or
+`idle limit: never`.
+
 The last lines give the path of every program that the station would
 start, each as `program NAME: PATH`: the daemons in the order stationd
 starts them, then the helpers, which are the programs started for a
@@ -213,6 +216,7 @@ so.
 | `station.password_hash.lanes` | integer, 1 or more | `1` | The lanes the memory is split into. |
 | `station.max_data_wait` | duration | `"20ms"` | How long output to a radio circuit is held, counted from its first byte, in case more follows, so that a burst of lines goes in as few packets as paclen allows.  Once 4096 bytes are held they are sent at once, and the session's flush or a switch to binary sends whatever is held.  Output to telnet, SSH and web sessions is not held. |
 | `station.shutdown_grace` | duration | `"1m"` | How long a station that is shutting down waits for its sessions and TTY-Link conversations to end, counted from when they are told.  The wait is over sooner if the last of them ends, and `0` waits for none (stationd). |
+| `station.idle-limit` | duration, or `#null` | `"5m"` | How long a session may be idle, with nothing passing in either direction, before it is ended.  `#null` is no limit, and zero is refused.  The node's `IDLETIME` command sets another limit for one session, and `IDLETIME 0` goes back to this one (ubbnode).  In a call over the air to a `spawn` program attached as `pty` or `socket` the limit is not applied while the program runs, only to the caller's taking the last of its output (`term`). |
 
 ## `tnc` (stationd)
 

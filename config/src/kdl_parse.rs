@@ -28,6 +28,7 @@ use crate::{
     LifetimeOverride, MailConfig,
 };
 use chatd_client::convers::{Name, NotAName};
+use urf::circuit::IdleLimit;
 use urf::netrom;
 use urf::packet::identity;
 use urf::port;
@@ -37,9 +38,9 @@ use urf_mail::message;
 
 use crate::ConfigError;
 use urf::kdl::{
-    Invalid, bounded, duration_of, integer_of, kdl_bool, kdl_char, kdl_children, kdl_duration,
-    kdl_node, kdl_position, kdl_str, kdl_strings, kdl_u16, kdl_u32, kdl_usize, nodes_named, ranged,
-    shown, string_of,
+    Invalid, bounded, duration_of, duration_value, integer_of, kdl_bool, kdl_char, kdl_children,
+    kdl_duration, kdl_node, kdl_position, kdl_str, kdl_strings, kdl_u16, kdl_u32, kdl_usize,
+    kdl_value, nodes_named, ranged, shown, string_of,
 };
 
 // ---------------------------------------------------------------------------
@@ -219,7 +220,21 @@ fn override_station_fields(
     set_str!(doc, cfg, locator);
     cfg.max_data_wait = kdl_duration(doc, "max_data_wait")?.unwrap_or(cfg.max_data_wait);
     cfg.shutdown_grace = kdl_duration(doc, "shutdown_grace")?.unwrap_or(cfg.shutdown_grace);
+    if let Some(value) = kdl_value(doc, "idle-limit")? {
+        cfg.idle_limit = idle_limit(value)?;
+    }
     Ok(())
+}
+
+fn idle_limit(value: &KdlValue) -> Result<IdleLimit, ConfigError> {
+    if value.is_null() {
+        return Ok(IdleLimit::Never);
+    }
+    let limit = duration_value("idle-limit", value)?;
+    if limit.is_zero() {
+        return Err(invalid("idle-limit", shown(value), "write #null for no limit"));
+    }
+    Ok(IdleLimit::After(limit))
 }
 
 fn parse_station_id(doc: &KdlDocument) -> Result<station::Id, ConfigError> {

@@ -47,11 +47,11 @@ impl State {
         output: Output,
         io: impl Future<Output = Result<T, Error>>,
     ) -> Result<T, Stopped> {
-        Ok(output.unless_idle(&mut self.last_activity, self.idle_timeout, io).await??)
+        Ok(output.unless_idle(&mut self.last_activity, self.idle_limit, io).await??)
     }
 
     async fn delivered(&mut self, output: Output) -> Result<Delivered, Stopped> {
-        Ok(output.delivered(&mut self.last_activity, self.idle_timeout).await?)
+        Ok(output.delivered(&mut self.last_activity, self.idle_limit).await?)
     }
 
     pub(crate) fn circuit_output(&self) -> Output {

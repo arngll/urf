@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::num::{NonZeroU32, NonZeroUsize};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,10 +12,10 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use stationd_session::program::{Attached, Attachment};
-use stationd_session::{IDLE_LIMIT, pty};
-use urf::circuit::{Gathering, Idle, Outbound, Output, Pumped, Sender};
+use stationd_session::pty;
+use urf::circuit::{Gathering, Idle, IdleLimit, Outbound, Output, Pumped, Sender};
 use urf::packetd::handed::Call;
-use urf::stationd::variables::HANDED;
+use urf::stationd::variables::{CONFIG, HANDED};
 use urf_term::far_end::{FarEnd, Input};
 
 mod arguments;
@@ -31,6 +32,8 @@ const MOST_GATHERED: NonZeroUsize = NonZeroUsize::new(16 * 1024).unwrap();
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let arguments = Arguments::parse(std::env::args_os().skip(1))?;
+    let config = std::env::var_os(CONFIG).with_context(|| format!("{CONFIG} is unset"))?;
+    let idle_limit = urf_config::load(Path::new(&config))?.station.idle_limit;
     let connection = urf::stationd::handed_connection()?;
     let (monitor, _) = broadcast::channel(1);
     let Call { circuit, over, paclen, protocol: _client, .. } =
@@ -39,7 +42,7 @@ async fn main() -> anyhow::Result<()> {
     let (ours, mut child) = match start(&arguments, paclen) {
         Ok(started) => started,
         Err(why) => {
-            let _ = circuit.hang_up(Instant::now(), IDLE_LIMIT).await;
+            let _ = circuit.hang_up(Instant::now(), idle_limit).await;
             anyhow::bail!("cannot run {}: {why}", arguments.program.display());
         }
     };
@@ -48,6 +51,7 @@ async fn main() -> anyhow::Result<()> {
         outbound: circuit.outbound(),
         pumped: ours.pump_gathered(circuit, gathering(paclen)),
         over,
+        idle_limit,
     };
     let ended = caller.until_exit(&mut child).await;
     let _ = caller.hang_up().await;
@@ -84,6 +88,7 @@ struct Caller {
     outbound: Option<Arc<dyn Outbound>>,
     pumped: Pumped,
     over: CancellationToken,
+    idle_limit: IdleLimit,
 }
 
 impl Caller {
@@ -114,7 +119,7 @@ impl Caller {
         let output = || Output::of(self.outbound.clone());
         let mut last_activity = Instant::now();
         let takes_nothing = async {
-            while output().delivered(&mut last_activity, IDLE_LIMIT).await.is_ok() {
+            while output().delivered(&mut last_activity, self.idle_limit).await.is_ok() {
                 tokio::time::sleep(ASKED_EVERY).await;
             }
         };
@@ -123,7 +128,7 @@ impl Caller {
             () = takes_nothing => {}
         }
         self.pumped.hang_up();
-        self.sender.hang_up(output(), self.over.cancelled(), last_activity, IDLE_LIMIT).await
+        self.sender.hang_up(output(), self.over.cancelled(), last_activity, self.idle_limit).await
     }
 }
 

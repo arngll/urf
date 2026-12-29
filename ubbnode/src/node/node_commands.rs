@@ -24,7 +24,7 @@ use crate::definitions::ValueType;
 use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
-use crate::session::IdleLimit;
+use crate::session::IdleTime;
 use crate::session::PortSet;
 use crate::session::State;
 use crate::session::mode::Next;
@@ -68,7 +68,7 @@ pub(crate) enum NodeCommands {
         length: Option<NonZeroU16>,
     },
     IdleTime {
-        limit: Option<IdleLimit>,
+        time: Option<IdleTime>,
     },
     Connect(Target),
     Version,
@@ -177,13 +177,8 @@ impl NodeCommands {
                 None => "Paclen: default\n".to_owned(),
             })),
             Self::Paclen { length: Some(n) } => Ok(Evaluated::text(state.apply_paclen(n))),
-            Self::IdleTime { limit: None } => Ok(Evaluated::text(format!(
-                "Idle timeout: {} seconds\n",
-                state.idle_timeout.as_secs()
-            ))),
-            Self::IdleTime { limit: Some(limit) } => {
-                Ok(Evaluated::text(state.apply_idletime(limit)))
-            }
+            Self::IdleTime { time: None } => Ok(Evaluated::text(state.idletime_status())),
+            Self::IdleTime { time: Some(time) } => Ok(Evaluated::text(state.apply_idletime(time))),
             Self::Connect(target) => {
                 let called = match target {
                     // A call to an address that this station answers goes
@@ -273,9 +268,9 @@ impl Bound for NodeCommands {
             "listen" => Self::Listen { ports: listen_ports(bound)? },
             "paclen" => Self::Paclen { length: paclen_of(bound)? },
             "idletime" => Self::IdleTime {
-                limit: bound.int_opt_as::<u16>("seconds")?.map(|seconds| match seconds {
-                    0 => IdleLimit::Default,
-                    n => IdleLimit::After(std::time::Duration::from_secs(n.into())),
+                time: bound.int_opt_as::<u16>("seconds")?.map(|seconds| match seconds {
+                    0 => IdleTime::Station,
+                    n => IdleTime::After(std::time::Duration::from_secs(n.into())),
                 }),
             },
             "connect" => {

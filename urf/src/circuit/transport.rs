@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::far_end::{Input, Octets, Sink, Source, Stream};
 use super::gathering::{Gathering, Held};
-use super::{Idle, Output};
+use super::{Idle, IdleLimit, Output};
 use crate::circuit::{Close, Reason, Received, Sent, Size, Terminal};
 
 /// Why a transport operation failed.
@@ -157,7 +157,7 @@ impl Sender {
         output: Output,
         closed: impl Future<Output = ()>,
         mut last_activity: Instant,
-        limit: Duration,
+        limit: IdleLimit,
     ) -> Result<(), Idle> {
         self.disconnect();
         let mut closed = pin!(closed);
@@ -264,7 +264,7 @@ impl Circuit {
         sender.leave().await;
     }
 
-    pub async fn hang_up(mut self, last_activity: Instant, limit: Duration) -> Result<(), Idle> {
+    pub async fn hang_up(mut self, last_activity: Instant, limit: IdleLimit) -> Result<(), Idle> {
         let output = self.output();
         self.sender.hang_up(output, self.reader.closed(), last_activity, limit).await
     }

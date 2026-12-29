@@ -25,7 +25,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 pub(crate) use urf::circuit::Delivered;
-use urf::circuit::Outbound;
+use urf::circuit::{Idle, IdleLimit, Outbound};
 use urf::monitor::wire::Observed;
 use urf::port;
 use urf::station;
@@ -169,10 +169,10 @@ impl PartialEq for Paclen {
         self.get() == other.get()
     }
 }
-/// What IDLETIME sets: the default limit, or one for this session.
+/// What IDLETIME sets: the station's limit, or one for this session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum IdleLimit {
-    Default,
+pub(crate) enum IdleTime {
+    Station,
     After(Duration),
 }
 
@@ -225,7 +225,8 @@ pub(crate) struct State {
     /// The packet length for this session, or the default if PACLEN has not
     /// set one.
     pub paclen: Paclen,
-    pub idle_timeout: Duration,
+    pub idle_limit: IdleLimit,
+    station_idle_limit: IdleLimit,
 }
 
 impl State {
@@ -234,6 +235,7 @@ impl State {
         proven: Proven,
         node_id: station::Id,
         sessions: Sessions,
+        station_idle_limit: IdleLimit,
     ) -> Self {
         Self {
             id,
@@ -250,7 +252,8 @@ impl State {
             circuit: None,
             listen: PortSet::default(),
             paclen: Paclen::default(),
-            idle_timeout: Self::DEFAULT_IDLE_TIMEOUT,
+            idle_limit: station_idle_limit,
+            station_idle_limit,
         }
     }
 
@@ -315,18 +318,17 @@ impl State {
         self.last_activity = Instant::now();
     }
 
-    /// Default idle timeout when no session-local override is set.
-    const DEFAULT_IDLE_TIMEOUT: Duration = stationd_session::IDLE_LIMIT;
-
-    /// Return the time at which the idle timeout expires.
-    pub(crate) fn idle_deadline(&self) -> Instant {
-        self.last_activity + self.idle_timeout
+    pub(crate) fn idle(&self) -> impl Future<Output = Idle> + use<> {
+        self.idle_limit.passed(self.last_activity)
     }
 
     /// Check if the session has exceeded its idle timeout.
     #[cfg(test)]
     pub(crate) fn idle_timeout(&self) -> bool {
-        Instant::now() >= self.idle_deadline()
+        match self.idle_limit {
+            IdleLimit::After(limit) => Instant::now() >= self.last_activity + limit,
+            IdleLimit::Never => false,
+        }
     }
 
     /// Apply a listen mask update and return a formatted confirmation.
@@ -352,16 +354,28 @@ impl State {
     }
 
     /// Apply an idle timeout update and return a formatted confirmation.
-    pub(crate) fn apply_idletime(&mut self, limit: IdleLimit) -> String {
-        match limit {
-            IdleLimit::Default => {
-                self.idle_timeout = Self::DEFAULT_IDLE_TIMEOUT;
-                format!("Idle timeout: default ({}s)\n", Self::DEFAULT_IDLE_TIMEOUT.as_secs())
+    pub(crate) fn apply_idletime(&mut self, time: IdleTime) -> String {
+        match time {
+            IdleTime::Station => {
+                self.idle_limit = self.station_idle_limit;
+                match self.station_idle_limit {
+                    IdleLimit::After(limit) => {
+                        format!("Idle timeout: default ({}s)\n", limit.as_secs())
+                    }
+                    IdleLimit::Never => "Idle timeout: default (never)\n".to_owned(),
+                }
             }
-            IdleLimit::After(after) => {
-                self.idle_timeout = after;
-                format!("Idle timeout: {} seconds\n", after.as_secs())
+            IdleTime::After(limit) => {
+                self.idle_limit = IdleLimit::After(limit);
+                self.idletime_status()
             }
+        }
+    }
+
+    pub(crate) fn idletime_status(&self) -> String {
+        match self.idle_limit {
+            IdleLimit::After(limit) => format!("Idle timeout: {} seconds\n", limit.as_secs()),
+            IdleLimit::Never => "Idle timeout: never\n".to_owned(),
         }
     }
 }

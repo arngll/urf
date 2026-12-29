@@ -20,7 +20,7 @@ pub use far_end::{Input, Sink, Source};
 #[cfg(feature = "circuit")]
 pub use gathering::Gathering;
 #[cfg(feature = "circuit")]
-pub use output::{Delivered, Idle, Output};
+pub use output::{Delivered, Idle, IdleLimit, Output};
 #[cfg(feature = "circuit")]
 pub use queued::Queued;
 #[cfg(feature = "full")]

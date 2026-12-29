@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use urf::circuit::IdleLimit;
 use urf::packet::identity::{NetromRoute, Port, PortNeighbor, Reserve};
 use urf::port::{self, Ports};
 use urf::rose;
@@ -77,6 +78,7 @@ fn station_lines(sc: &urf_config::Config) -> Vec<String> {
     }
     out.extend(password_hash(&sc.station.password_hash));
     out.extend(shutdown(sc.station.shutdown_grace));
+    out.extend(idle_limit(sc.station.idle_limit));
     out
 }
 
@@ -209,6 +211,16 @@ fn shutdown(grace: std::time::Duration) -> Option<String> {
     } else {
         let grace = urf::duration::friendly(grace);
         format!("shutdown: waits up to {grace} for the sessions")
+    })
+}
+
+fn idle_limit(limit: IdleLimit) -> Option<String> {
+    if limit == urf_config::DEFAULT_IDLE_LIMIT {
+        return None;
+    }
+    Some(match limit {
+        IdleLimit::After(limit) => format!("idle limit: {}", urf::duration::friendly(limit)),
+        IdleLimit::Never => "idle limit: never".to_owned(),
     })
 }
 

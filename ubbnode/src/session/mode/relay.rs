@@ -177,7 +177,7 @@ pub(super) async fn relay<F: FarEnd>(
 ) -> Option<Leave> {
     let mut output = state.output_once_quiet(tty);
     loop {
-        let idle_deadline = state.idle_deadline();
+        let idle = state.idle();
         let takes_typing = far_end.takes_typing();
         let then = tokio::select! {
             typed = F::read(tty), if takes_typing => {
@@ -190,7 +190,7 @@ pub(super) async fn relay<F: FarEnd>(
                 state.touch();
                 Then::Show(None)
             }
-            () = tokio::time::sleep_until(idle_deadline) => {
+            _ = idle => {
                 let told = state.timed_out(tty).await;
                 state.touch();
                 return told.is_ok().then_some(Leave::Back);

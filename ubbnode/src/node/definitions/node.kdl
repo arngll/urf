@@ -12,7 +12,7 @@ command "pac*len" category="Session" help="Set packet length" returns="text" {
         param "length" type="int" min=0 range="1..256"
     }
 }
-command "idle*time" category="Session" help="Set idle timeout" returns="text" {
+command "idle*time" category="Session" help="Set idle timeout in seconds; 0 for the station's" returns="text" {
     args {
         param "seconds" type="int" min=0 range="0..65535"
     }

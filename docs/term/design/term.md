@@ -27,8 +27,9 @@ stationd decides who serves the call, starts `term`, keeps the session in
 `userd`'s list, and carries none of its data.  If stationd stops, the
 caller and the program go on as before.
 
-There is one `term` for each call.  It listens for nothing, reads no
-configuration, and keeps nothing on disk.  Its failure ends one session.
+There is one `term` for each call.  It listens for nothing and keeps
+nothing on disk, and all it takes from the station's configuration is the
+idle limit.  Its failure ends one session.
 
 A program on `attach "tty"` is not served by `term`.  That attachment
 means that the program controls a line discipline itself, so on the air
@@ -65,6 +66,11 @@ The environment describes the caller (session-manager.md 4.6).  `term`
 passes it to the program with two changes.  It removes `URF_HANDED`,
 because the program's standard input is not a call.  On a pseudo-terminal
 it adds `URF_TERMINAL`, which is described below.
+
+The idle limit is `station.idle-limit` in the file that `URF_CONFIG`
+names, which `term` reads with stationd's parser (`urf_config`) before it
+takes the call, as `ubbnode` does.  If the variable is not set or the file
+cannot be read, `term` says so and exits with status 1.
 
 If descriptor 0 carries no call, `term` says so and exits with status 1.
 If the program cannot be run, `term` disconnects the caller, says why,
@@ -135,12 +141,13 @@ A caller's station can also stop taking what it is sent while its link
 stays up.  packetd carries out a disconnect only once that station has
 acknowledged everything, so `term` would wait for as long as it stayed
 silent.  After the program has exited, `term` therefore goes by the rule of
-a session without activity: when no output has moved for five minutes
-(`stationd_session::IDLE_LIMIT`, which is also the node's default), it
+a session without activity: when no output has moved for the station's idle
+limit, which is five minutes unless `station.idle-limit` sets another, it
 aborts the circuit.  packetd then discards what the caller has not taken and
-closes the circuit at once, and `term` exits.  While the program is running
-there is no such limit, because how long to wait for a caller is for the
-program to say.
+closes the circuit at once, and `term` exits.  At a station whose limit is
+`#null`, `term` waits until the caller has taken everything or the link
+ends.  While the program is running there is no such limit, because how
+long to wait for a caller is for the program to say.
 
 When **the caller disconnects or the circuit fails**, `term` closes its
 end of the terminal or socket.  On a terminal the kernel sends the program

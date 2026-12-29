@@ -253,7 +253,8 @@ struct State {
     call: Option<Info>,     // the call packetd handed over
     listen: PortSet,
     paclen: Paclen,
-    idle_timeout: Duration,
+    idle_limit: IdleLimit,         // of this session
+    station_idle_limit: IdleLimit, // what IDLETIME 0 goes back to
 }
 ```
 
@@ -276,11 +277,18 @@ ends with what the caller is doing now.
 
 ### When a session is idle
 
-A session is idle when nothing has passed in either direction for
-`idle_timeout`.  A line the user types is activity, and so is text on its
-way to the user, because a listing of 40 KB takes five minutes or more at
-1200 baud and the user has nothing to type meanwhile.  Text that arrives
-from a station the user has called is activity as well.  The modes that
+A session is idle when nothing has passed in either direction for its
+`idle_limit`, and it is then ended.  It starts with the station's limit,
+`station.idle-limit`, which is five minutes by default and may be `Never`
+([config](../../stationd/config.md)).  `IDLETIME n` sets a limit of `n`
+seconds for the one session, `IDLETIME 0` goes back to the station's, and
+`IDLETIME` alone shows the one in force.  A session whose limit is `Never`
+is not ended for being idle.
+
+A line the user types is activity, and so is text on its way to the user,
+because a listing of 40 KB takes five minutes or more at 1200 baud and the
+user has nothing to type meanwhile.  Text that arrives from a station the
+user has called is activity as well.  The modes that
 read lines (the node, the BBS, a call, chat and CONVERS) all follow this
 rule, and so do a DIDADIT transfer and the FBB and ABTP modes.  Whatever
 arrives in a transfer or from a forwarding partner is activity, and the wait

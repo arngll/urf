@@ -141,7 +141,7 @@ impl<U: LineUi> LineMode<U> {
     ) -> Result<Typed, Option<Leave>> {
         let mut output = state.output(tty);
         loop {
-            let deadline = state.idle_deadline();
+            let idle = state.idle();
             let got = tokio::select! {
                 typed = tty.read_line_within(longest) => match typed {
                     Ok(typed) => Got::Typed(typed),
@@ -152,7 +152,7 @@ impl<U: LineUi> LineMode<U> {
                 },
                 aside = self.ui.aside(state) => Got::Aside(aside),
                 () = output.moved() => Got::Moved,
-                () = tokio::time::sleep_until(deadline) => Got::Idle,
+                _ = idle => Got::Idle,
             };
             match got {
                 Got::Typed(typed) => {

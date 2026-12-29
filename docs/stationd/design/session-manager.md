@@ -679,7 +679,7 @@ by `ssh`.  The whole set:
 | `URF_AUTHENTICATED` | `true` when the caller authenticated to the program that started this one.  Unset or any other value means not authenticated. | only when true |
 | `URF_MAY_TRANSMIT` | `true` when the caller has proved they may transmit, so a program may place a call for them (4.5) | only when true |
 | `URF_HANDED` | `true` when standard input is a call handed over (4.1.2) | only when true; `term` removes it for the program it runs |
-| `URF_CONFIG` | the path of the station configuration stationd read, so the child finds the stores and its definitions | always |
+| `URF_CONFIG` | the path of the station configuration stationd read, so the child finds the stores, its definitions and the station's idle limit | always |
 | `URF_SESSION` | the number of this session in `userd`, a positive decimal integer | when the session is open in `userd` |
 
 Any other variable whose name begins with `URF_` is removed.  One that
