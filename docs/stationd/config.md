@@ -29,10 +29,13 @@ and options the block gives.  The options of a prefix or a neighbor are
 always in the same order, the one in which `packetctl` prints them,
 whatever their order in the file.  The rest says where packetd is, which
 programs stationd starts and with what arguments, what lsockemud serves,
-where each listener and service answers, what call each gateway places,
-and how each forwarding partner is reached.  An AX.25 address that
-`ports=` limits has those ports after it, as in `N7LEM-1 (on port vhf0)`,
-and a TCP address with a `tls` block is marked `(tls)`.
+where each listener and service answers, how the program of each `spawn`
+block is attached, what call each gateway places, where each beacon is
+sent and how often, and how each forwarding partner is reached.  The mail
+beacons of the BBS have a line each, to `FBB` and to `MAIL`, and one that
+is turned off has none.  An AX.25 address that `ports=` limits has those
+ports after it, as in `N7LEM-1 (on port vhf0)`, and a TCP address with a
+`tls` block is marked `(tls)`.
 
 The last lines give the path of every program that the station would
 start, each as `program NAME: PATH`: the daemons in the order stationd

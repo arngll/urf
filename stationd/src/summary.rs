@@ -13,10 +13,14 @@ use urf_config::destinations::{Destinations, Service};
 use urf_config::lsockemud;
 use urf_config::programs::CommandLine;
 use urf_config::services::{
-    Address, BeaconConfig, GatewayCall, GatewayServiceConfig, NodeService, ServicesConfig,
-    TcpBinding,
+    Address, Attach, BeaconConfig, GatewayCall, GatewayServiceConfig, NodeService, ServicesConfig,
+    SpawnServiceConfig, TcpBinding,
 };
-use urf_config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
+use urf_config::{
+    ForwardRemoteConfig, ForwardVia, MailBeaconConfig, MailConfig, Security, TncConfig,
+};
+
+use crate::services::ui_beacon::{HEADERS_DST, MAIL_FOR_DST};
 
 pub fn summary(sc: &urf_config::Config, destinations: &Destinations) -> Vec<String> {
     let mut out = station_lines(sc);
@@ -266,6 +270,22 @@ fn bbs_lines(mail: &MailConfig) -> Vec<String> {
     if let Some(abtp) = &mail.abtp {
         out.push(format!("abtp: answers at {}", addresses_or(abtp.address(), "no address")));
     }
+    out.extend(mail.beacon.iter().flat_map(mail_beacon_lines));
+    out
+}
+
+fn mail_beacon_lines(beacon: &MailBeaconConfig) -> Vec<String> {
+    let MailBeaconConfig { every, ports, headers, mail_for } = beacon;
+    let on = on_ports(ports);
+    let every = urf::duration::friendly(*every);
+    let line = |dst| format!("mail beacon: to {dst} {on} every {every}");
+    let mut out = Vec::new();
+    if *headers {
+        out.push(line(HEADERS_DST));
+    }
+    if *mail_for {
+        out.push(line(MAIL_FOR_DST));
+    }
     out
 }
 
@@ -281,20 +301,26 @@ fn program_lines(svc: &ServicesConfig) -> Vec<String> {
         ));
     }
     out.extend(bound("relay", svc.relay.as_ref().map(|s| &*s.tcp)));
-    for spawn in &svc.spawn {
-        let command = std::iter::once(spawn.program.to_string())
-            .chain(spawn.args.iter().map(|arg| arg.to_string_lossy().into_owned()))
-            .collect::<Vec<_>>()
-            .join(" ");
-        out.push(format!(
-            "spawn {}: {command}, answers at {}",
-            spawn.name,
-            addresses_or(&spawn.address, "no address")
-        ));
-    }
+    out.extend(svc.spawn.iter().map(spawn_line));
     out.extend(svc.gateway.iter().map(gateway));
     out.extend(svc.beacons.iter().map(beacon_line));
     out
+}
+
+fn spawn_line(spawn: &SpawnServiceConfig) -> String {
+    let SpawnServiceConfig { name, program, args, attach, address } = spawn;
+    let command = std::iter::once(program.to_string())
+        .chain(args.iter().map(|arg| arg.to_string_lossy().into_owned()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let attach = match attach {
+        Attach::Tty => "tty",
+        Attach::Socket => "socket",
+        Attach::Pty { signals: true } => "pty",
+        Attach::Pty { signals: false } => "pty signals=#false",
+    };
+    let answers = addresses_or(address, "no address");
+    format!("spawn {name}: {command}, attach {attach}, answers at {answers}")
 }
 
 fn beacon_line(beacon: &BeaconConfig) -> String {

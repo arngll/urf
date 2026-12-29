@@ -21,6 +21,9 @@ use urf_mail::{message, octets};
 
 use super::beacon::{Outcome, Ui};
 
+pub(crate) const HEADERS_DST: &str = "FBB";
+pub(crate) const MAIL_FOR_DST: &str = "MAIL";
+
 const FIRST_BEACON_FRAMES: usize = 4;
 
 #[derive(Clone, Copy)]
@@ -169,7 +172,7 @@ async fn run(
         via: &[],
         ports: &config.ports,
     };
-    let (fbb, mail) = (to("FBB"), to("MAIL"));
+    let (fbb, mail) = (to(HEADERS_DST), to(MAIL_FOR_DST));
     let mut last = None;
     let mut ticks = super::periodic::Ticks::every(config.every, cancel);
     while ticks.next().await {
