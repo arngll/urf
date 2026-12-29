@@ -2192,8 +2192,8 @@ that sent one such frame after another, each within T1 of the last,
 would keep the link from ever counting to N2.  Under a DAMA
 master T3 is what notices that the master is gone, so it runs all the
 time and each frame of the master's starts it over.  It is then no longer
-than the port's `dama-master-silence`, whatever a client has asked for,
-because the port sends nothing while it waits
+than the `master-silence` of the port's `dama-slave` block, whatever a
+client has asked for, because the port sends nothing while it waits
 (`LinkContext::masters_silence`).
 
 **T2, the response delay** (`resp_delay`, 500 ms by default): the
@@ -3984,8 +3984,9 @@ port "vhf" {
     digipeat-trace "WIDE" hops=2   // n-N aliases repeated with our call inserted
     digipeat-flood "TEMP" hops=2   // n-N aliases repeated without it
     digipeat-preempt "mark"        // optional: APRS 1.2 preemption, "mark" or "drop"
-    dama-slave #true        // a DAMA master coordinates this channel; #false when unset
-    dama-master-silence "3m"  // how long a master may say nothing; "3m" when unset
+    dama-slave {            // optional: a DAMA master coordinates this channel
+        master-silence "3m" // how long the master may say nothing; "3m" when unset
+    }
     compression #false      // offer LinBPQ's compression when negotiating
     options {               // optional: departures from AX.25 for every station on the port
         long-info-fields    // take information fields of up to 260 octets
@@ -6984,7 +6985,7 @@ a DAMA master (see DAMA slave, below).
 **DAMA slave.**  On some European channels a DAMA master
 coordinates every transmission: a station sends only in the turn a poll
 gives it, which is how those channels stay collision-free.  A port block
-says `dama-slave #true`, and its links run standard AX.25 until a master
+has a `dama-slave` block, and its links run standard AX.25 until a master
 speaks on one: a master's frames say so by clearing the low reserved bit
 of their source SSID byte (`Frame::from_dama_master`, Linux's
 `AX25_DAMA_FLAG`).  From then on the port sends nothing until

@@ -1035,19 +1035,13 @@ fn parse_ax25_params(
 }
 
 fn dama_slave(doc: &kdl::KdlDocument) -> Result<Option<DamaSlave>, Invalid> {
-    let is_slave = kdl_bool(doc, "dama-slave")?.unwrap_or(false);
-    let silence = nonzero_duration(doc, "dama-master-silence")?;
-    match (is_slave, silence) {
-        (true, silence) => {
-            Ok(Some(DamaSlave { master_silence: silence.unwrap_or(DEFAULT_MASTER_SILENCE) }))
-        }
-        (false, Some(silence)) => Err(invalid(
-            "dama-master-silence",
-            urf::duration::friendly(silence),
-            "means nothing without dama-slave #true",
-        )),
-        (false, None) => Ok(None),
-    }
+    let Some(node) = kdl_node(doc, "dama-slave") else {
+        return Ok(None);
+    };
+    let children = block(node, "dama-slave")?;
+    let silence =
+        nonzero_duration(children, "master-silence").map_err(|e| e.under("dama-slave"))?;
+    Ok(Some(DamaSlave { master_silence: silence.unwrap_or(DEFAULT_MASTER_SILENCE) }))
 }
 
 fn max_frame_size(

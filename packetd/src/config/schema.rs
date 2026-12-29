@@ -64,6 +64,8 @@ static ARNGLL: Section = Section {
     ],
 };
 
+static DAMA_SLAVE: Section = Section { keys: &[key("master-silence", Type::Value)] };
+
 static PORT: Section = Section {
     keys: &[
         key("modem", Type::Value),
@@ -82,8 +84,7 @@ static PORT: Section = Section {
         with("kill-timeout", Type::Value, ANY_VALUES),
         key("frame-lifetime", Type::Value),
         key("compression", Type::Value),
-        key("dama-slave", Type::Value),
-        key("dama-master-silence", Type::Value),
+        key("dama-slave", Type::Block(&DAMA_SLAVE)),
         key("digipeat-to", Type::Value),
         key("digipeat", Type::Value),
         with("digipeat-trace", Type::Values, named(&["hops"])),
