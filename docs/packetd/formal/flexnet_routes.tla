@@ -39,6 +39,14 @@
 \* come to rest (Settles).  A route to a destination that is gone is
 \* counted up to the ceiling and then dropped.
 \*
+\* The model leaves out the eighth that a node adds to the figure it
+\* sends.  With it, the sender holds its sum against the neighbor's
+\* ceiling and the neighbor holds the figure, an eighth larger, against
+\* its own.  A route whose sum is within an eighth of the ceiling is
+\* then announced and not kept, so JoinedHaveRoutes is true of the code
+\* only where costs stay under eight ninths of the ceiling.  The tests
+\* that join tables as this model does keep their costs far below it.
+\*
 \* Fault seeds bugs.  "KeepsWithdrawn": a node says nothing when it can
 \* no longer offer a route it sent.  "HidesBadNews": a node says nothing
 \* when the cost it sent has gone up.

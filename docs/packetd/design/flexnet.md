@@ -156,10 +156,10 @@ came up fails the link.
 
 The flags octet is 0x20, plus 2 if the node is "extended", plus 1 if it
 offers compression.  FluxNet sets the extended bit when the last digit
-of the node's callsign is not among its first three characters, and
-never offers compression.  A node that has the extended bit drops a
-link whose other end does not.  We do not know what the bit means to
-the original.
+of the node's callsign is not among its first three characters, or when
+the callsign has no digit, and never offers compression.  A node that
+has the extended bit drops a link whose other end does not.  We do not
+know what the bit means to the original.
 
 A node that receives a hello forgets everything it learned from and
 announced to that neighbor before, takes the SSID in it as the top of
@@ -167,6 +167,14 @@ the range of addresses the neighbor serves, and begins the exchange of
 routes.  The bottom of the range is the SSID of the address the link is
 to, and a hello whose SSID is under it gives a range of that one
 address.
+
+A hello that arrives when the exchange has already begun starts it over
+as the first one did.  The turn goes back to the node whose address
+sorts lower.  A probe that is still unanswered is forgotten, because the
+neighbor has forgotten it, and the next probe is due as it was after the
+first hello.  The samples of the link time are kept.  Since the node
+forgets what it announced, the neighbor is again owed the node's ceiling
+if that is under 3000.
 
 **Timing the link.**  A node sends a probe, and the neighbor answers
 with a link time message that carries its own mean.  The time from the
@@ -234,17 +242,23 @@ already announced.
 **Failing.**  A node that fails a link forgets what it learned over it,
 disconnects without waiting for what is queued, and places the link
 again after 1800 ticks.  A link that takes more than 600 ticks to come
-up is failed in the same way, and so is one that the AX.25 layer reports
-as down.  A neighbor may be one whose link we only answer and never
-place.  Its link is failed in the same way, and is answered again at
-once.
+up is failed in the same way.  A link that the AX.25 layer reports as
+down is forgotten and placed again after the same wait, and there is
+nothing to disconnect; the report that follows a failure changes
+nothing, so the 1800 ticks are counted from the failure.  A neighbor may
+be one whose link we only answer and never place.  Its link is failed in
+the same way, and is answered again at once.  FluxNet refuses a call
+from a neighbor whose link it places itself while those 1800 ticks run;
+we answer it, because a link that the neighbor has brought up is a link.
 
 When the neighbor resets the AX.25 link, the node forgets what it
 learned over it and begins again as the node that answered: it sends its
 hello.
 
 **What is sent when.**  Of what arrives before the neighbor's hello,
-only a probe has an effect: it is answered.  A node whose own ceiling is
+only a probe has an effect: it is answered, even by the node that
+placed the link and has not sent its own hello yet.  A node whose own
+ceiling is
 under 3000 sends a ceiling message after its hello, and sends another
 whenever its ceiling changes.  When several things are due at once they
 go in this order: the hello, a ceiling, the answer to a probe, a probe,
@@ -267,7 +281,14 @@ range that covers it.
 A neighbor is itself a destination: its address and the range from its
 hello, at the cost the node measured for the link.  A node therefore
 never announces its own range, and it ignores an entry for its own
-lowest address.
+lowest address.  An entry a neighbor sends for its own address is kept
+like any other, beside the cost the node measured, and the measured cost
+is the lower of the two in practice.
+
+FluxNet also sends a neighbor nothing new while its own best route to
+that neighbor goes through another node.  We leave that out: the tests
+above already keep new routes from a link without a measured cost, and
+a further rule would be a second check of the same condition.
 
 What a node announces to a neighbor for a destination is the cost of
 its own route, plus the cost of the link to that neighbor, plus 1.  It
@@ -275,6 +296,13 @@ announces nothing when its own route goes through that neighbor, when
 the destination is in its own range, or when the sum is over that
 neighbor's ceiling.  The figure it sends is the sum plus an eighth of
 it.
+
+The neighbor holds the figure, not the sum, against its own ceiling.  A
+route whose sum is within an eighth of the neighbor's ceiling is
+therefore announced and then taken as a withdrawal, and a destination
+that costs nearly as much as the ceiling is not reachable through that
+neighbor.  FluxNet does the same, and we have not changed it, because
+what the original accepts is not known.
 
 What it sends depends on what it sent before.
 
@@ -302,7 +330,8 @@ that destination.  This is what the papers call the adaptive hold-down
 timer.
 
 An announced cost above the node's own ceiling, or above 10000, is taken
-as a withdrawal.  The node's own ceiling starts at 3000.  A node holds
+as a withdrawal.  The ceiling is never over 3000, so the second limit
+needs no code of its own.  The node's own ceiling starts at 3000.  A node holds
 at most 2000 destinations.  At the end of a pass over its table, and not
 more often than every 1200 ticks, it changes its ceiling.  When it holds
 more than 1990, the new ceiling is an eighth under the old one or under
@@ -428,14 +457,16 @@ to them, so tests run them without a clock.
 `peer` does not hold the table and `routes` does not hold a link.  A
 `peer` is told that its link came up, and whether we placed it, that it
 was reset, and that it went down.  It is given each message that
-arrives, each tick, how many frames wait on the link, the node's own
-ceiling, and the entries `routes` owes its neighbor.  It answers with the
-messages to send and with what `routes` has to know: the neighbor's range
-from its hello, the cost of the link, the entries the neighbor announced,
-its ceiling, its pause, which entries were sent, and that the neighbor is
-to be forgotten.  `routes` is asked what it owes a neighbor, and whether new
-routes and lower costs may be among it, which `peer` knows from its
-probe and its queue.
+arrives, each tick, how many frames wait on the link, and what `routes`
+owes its neighbor: a ceiling message, if one is owed, and entries.  It
+answers with the messages to send and with what `routes` has to know: the
+neighbor's range from its hello, the cost of the link, the entries the
+neighbor announced, its ceiling, its pause, which entries and which
+ceiling were sent, and that the neighbor is to be forgotten.  Only
+`routes` keeps what a neighbor has been told.  Both are given the time
+as ticks since the caller's clock began.  `routes` is asked what it owes
+a neighbor, and whether new routes and lower costs may be among it,
+which `peer` knows from its probe and its queue.
 
 The states of `peer` are those of `flexnet_link.tla`, and its tests
 drive two of them joined by queues through that model's actions and
