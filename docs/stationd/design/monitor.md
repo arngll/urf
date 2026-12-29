@@ -1,7 +1,9 @@
 # The monitor
 
 The monitor shows what a port hears and what it sends.  This document
-describes the text that ubbnode prints for each frame, and why.
+describes the text for each frame, and why.  The node's `LISTEN` command,
+webd's monitor page and `packetctl monitor`
+([packetctl.md](../../packetd/packetctl.md)) all show the same text.
 
 ## A line
 

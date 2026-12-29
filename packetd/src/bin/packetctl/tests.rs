@@ -640,7 +640,7 @@ fn monitor_takes_the_client_socket_and_the_ports_to_watch() {
     let sessions = "unix:/run/packetd/sessions.sock";
     let every = monitoring(&["monitor", "--sessions", sessions]);
     assert_eq!(every.sessions, sessions.parse().unwrap());
-    assert_eq!(every.ports, vec![]);
+    assert!(every.ports.is_empty());
     let named = monitoring(&["monitor", "--sessions", sessions, "vhf", "hf"]);
     assert_eq!(named.ports, vec![vhf(), hf()]);
 }

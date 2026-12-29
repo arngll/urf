@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 //! The monitor, which shows the frames packetd observed as text for the
-//! LISTEN command and the monitor page.
+//! LISTEN command, the monitor page and `packetctl monitor`.
 
 mod layer3;
 mod xid;

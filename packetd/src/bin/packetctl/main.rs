@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+mod monitor;
 mod plan;
 
 use anyhow::Context;
@@ -25,7 +26,7 @@ use plan::Clients;
 #[derive(Parser)]
 #[command(
     name = "packetctl",
-    about = "Set packetd's station identity, neighbors and routes, and bring it up"
+    about = "Set packetd's station identity, neighbors and routes, bring it up, and watch its frames"
 )]
 struct Args {
     #[arg(long, default_value = "/etc/urf/packetctl.kdl")]
@@ -43,6 +44,13 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
+    Monitor(monitor::Command),
+    #[command(flatten)]
+    Control(ControlCommand),
+}
+
+#[derive(Subcommand)]
+enum ControlCommand {
     Apply,
     Up,
     Identity,
@@ -252,7 +260,7 @@ enum Asked {
     Change(Change),
 }
 
-impl Command {
+impl ControlCommand {
     fn asked(self, config: &std::path::Path) -> anyhow::Result<Asked> {
         Ok(match self {
             Self::Apply => Asked::Apply(read(config)?.identity),
@@ -301,7 +309,12 @@ async fn run(mut args: Args) -> anyhow::Result<()> {
         print!("{}", plan::describe(&read(&args.config)?.identity));
         return Ok(());
     }
-    let asked = args.command.take().unwrap_or(Command::Apply).asked(&args.config)?;
+    let command = match args.command.take() {
+        Some(Command::Monitor(monitor)) => return monitor.run(&mut std::io::stdout()).await,
+        Some(Command::Control(command)) => command,
+        None => ControlCommand::Apply,
+    };
+    let asked = command.asked(&args.config)?;
     let control = reach(&packetd(&args)?).await?;
     let said = asked.of(&control).await;
     print!("{}", said?);

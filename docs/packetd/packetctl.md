@@ -1,12 +1,14 @@
 # packetctl
 
 packetctl sets packetd's station identity, neighbors and ROSE routes,
-and tells packetd to serve its clients and start its ports.  It does
-this over `packet.v1.Control` (packet-api.md, "The Station"), which
-packetd serves on its control socket.  packetd's own configuration holds
-no callsign, alias, address, neighbor or route, so all of these are
-given to it once it runs.  packetctl reads them from a KDL file of its
-own, which is `/etc/urf/packetctl.kdl` unless `--config` names another.
+and tells packetd to serve its clients and start its ports.  It also
+shows the frames that packetd sends and receives ("Watching the frames",
+below).  It configures packetd over `packet.v1.Control` (packet-api.md,
+"The Station"), which packetd serves on its control socket.  packetd's
+own configuration holds no callsign, alias, address, neighbor or route,
+so all of these are given to it once it runs.  packetctl reads them from
+a KDL file of its own, which is `/etc/urf/packetctl.kdl` unless
+`--config` names another.
 
 `urf::packet::identity` reads the file and applies it (`File`,
 `Identity`).  The `netrom`, `rose`, `flexnet`, `arngll`, `reserve` and `port`
@@ -44,18 +46,61 @@ packetd restarts.
 | `packetctl route add PREFIX MASK NEIGHBOR PORT` | Adds a ROSE route through a neighbor that is already configured. |
 | `packetctl route remove PREFIX MASK NEIGHBOR PORT` | Removes a ROSE route. |
 | `packetctl route forget NODE` | Forgets a learned NET/ROM destination. |
+| `packetctl monitor --sessions ADDRESS [PORT]...` | Prints each frame that packetd sends or receives on the ports named, or on every port if none is named, until it is interrupted ("Watching the frames", below). |
 
 A ROSE route in the file does not need a separate statement for its
 neighbor.  `apply` configures the station that the route goes through as
 a neighbor on the route's port.
 
-packetctl connects to packetd's control socket, the one that `control`
-names in packetd's own configuration.  `--packetd` gives its path.
-Without that option packetctl uses the `packetd` address in the file,
-which is written `address unix "PATH"`.  There is no default, and if
-neither names a socket, packetctl says so and exits.  Whoever may
-connect to that socket may reconfigure the station, so the permissions
-of its directory decide who can use packetctl.
+Every command but `monitor` connects to packetd's control socket, the
+one that `control` names in packetd's own configuration.  `--packetd`
+gives its path.  Without that option packetctl uses the `packetd`
+address in the file, which is written `address unix "PATH"`.  There is no
+default, and if neither names a socket, packetctl says so and exits.
+Whoever may connect to that socket may reconfigure the station, so the
+permissions of its directory decide who can use these commands.
+
+## Watching the frames
+
+`packetctl monitor` is for an operator at a terminal who wants to see
+what is on the air.  It prints an entry for each frame as packetd sends
+or receives it:
+
+```
+$ packetctl monitor --sessions unix:/run/packetd/sessions.sock vhf0 udp0
+14:32:07 rx vhf0  N7LEM>NJ7P via RELAY*,WIDE2-2  I s3 r5 pid=F0 len=12
+    Hello, world
+14:32:08 tx vhf0  NJ7P>N7LEM via RELAY  RR r4
+```
+
+An entry gives the time in UTC, whether the frame was received or sent,
+the port, the path and the type of the frame.  What the frame carries is
+indented under it.  The node's `LISTEN` command and the web server's
+monitor page show the same text, which
+[monitor.md](../stationd/design/monitor.md) describes in full.  A frame
+that packetd cannot decode is not shown.
+
+A program that watches frames is a client of packetd, and packetd does
+not serve its clients on the control socket.  `monitor` therefore
+connects to the client socket, the one that `sessions` names in packetd's
+own configuration, and `--sessions` gives its address, which is
+`unix:PATH` or a URL.  packetctl's file names only the control socket, so
+`monitor` does not read the file, and the option is required.  The client
+socket exists once packetd has been told to serve its clients, which
+`packetctl up` or stationd does.  Whoever may connect to it may watch;
+the control socket is not needed.
+
+packetctl refuses to watch a port that packetd does not have, and says
+which ports it has:
+
+```
+Error: packetd has no port vhf9; its ports are vhf0, udp0, LOCAL
+```
+
+If packetctl reads more slowly than the frames arrive, packetd drops
+some, and a line among the entries says how many.  When packetd stops,
+`monitor` says that packetd ended the stream of frames and exits with a
+failure status.  It does not connect again.
 
 ## The file
 
