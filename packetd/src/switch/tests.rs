@@ -3463,6 +3463,7 @@ fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases
         ax25: crate::config::Ax25Params::default(),
         netrom: Some(crate::config::PortNetrom::default()),
         arngll: crate::config::PortArngll::default(),
+        long_info_fields: false,
     };
     let modem_up = tokio::sync::watch::channel(true).1;
     let mac =

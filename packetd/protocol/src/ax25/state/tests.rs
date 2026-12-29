@@ -31,7 +31,7 @@ impl IFrame {
         let Body::I { ns, nr, pid, ref info, .. } = *frame.body() else {
             panic!("not an I-frame");
         };
-        Self::new(ns, nr, frame.is_poll(), pid, info.clone())
+        Self { ns, nr, polled: frame.is_poll(), pid, info: info.clone() }
     }
 }
 
@@ -3034,7 +3034,7 @@ fn a_link_asked_for_after_an_frmr_that_comes_up_on_a_crossing_sabm_keeps_its_bou
     let (connected, _) = up(awaiting.on_peer_same(&mut ctx, &sabm));
     assert_eq!(connected.taken, Taken::NothingSinceAskedAgain);
     assert_eq!(
-        refused_call(connected.on_frmr(&mut ctx)),
+        refused_call(connected.establish_again(&mut ctx, ErrorCode::K)),
         Effects {
             transmit: vec![Frame::command_u(
                 ctx.remote_id,

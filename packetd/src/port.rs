@@ -153,6 +153,7 @@ pub(crate) struct Mac {
     beacons: crate::beacon::Beacons,
     /// Whether the port is a DAMA slave.
     dama_slave: bool,
+    long_info_fields: bool,
     /// The keys and frame counters ARNGLL frames on this port are
     /// sealed and heard with, when the port is secured.
     security: Option<crate::security::Port>,
@@ -195,6 +196,7 @@ impl Mac {
             beacons: crate::beacon::Beacons::new(&config.arngll, Instant::now()),
             arngll: config.arngll.clone(),
             dama_slave: config.ax25.dama_slave,
+            long_info_fields: config.long_info_fields,
             security: config
                 .arngll
                 .security
@@ -486,7 +488,8 @@ impl Mac {
     }
 
     pub(crate) fn least_receive_limit(&self, neighbor: station::Id) -> u16 {
-        if self.neighbor_has(neighbor, ax25::wire::Workaround::LongInfoFields) {
+        let option = ax25::wire::Workaround::LongInfoFields;
+        if self.long_info_fields || self.neighbor_has(neighbor, option) {
             LONG_INFO_FIELDS_LIMIT
         } else {
             protocol::ax25::LEAST_RECEIVE_LIMIT

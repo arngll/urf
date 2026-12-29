@@ -568,10 +568,10 @@ enum Transition {
 `Up` is the link still up, its frames in its send window.  The others
 are the states it can go to instead, with the frames that go with
 them: `Disconnected` on DISC, DM, a SABME refused or N2 tries given
-up; `AwaitingRelease` on a disconnect request; `Asked` on an FRMR,
-whose `ConnectRequestResult` names the state the restart goes to.  An
-up state is not among them, so the type rules out a link that leaves
-and stays up.
+up; `AwaitingRelease` on a disconnect request; `Asked` on an FRMR or an
+I field longer than the link takes, whose `ConnectRequestResult` names
+the state the restart goes to.  An up state is not among them, so the
+type rules out a link that leaves and stays up.
 
 Unhandled (state, event) combinations return the state unchanged with
 `Effects::EMPTY` — the port thread does not need to enumerate all
@@ -1418,7 +1418,7 @@ being outstanding on the new link.
 
 An FRMR on a link that is up, connected or recovering, is error K,
 and the link is asked for again from the top (C4.4b and C4.5b's
-establish data link, 6.5's resetting procedure, `Connected::on_frmr`):
+establish data link, 6.5's resetting procedure, `Connected::establish_again`):
 SABM at modulo 8 or SABME at 128, T3 stopped and T1 started, the new
 request's retry count at zero.  The station that receives it starts the
 link over with its port's own parameters, and so does this one with
@@ -1453,6 +1453,14 @@ confirmed and nothing asked for again.  A DISC that stays unanswered is
 sent again N2 times, N2 + 1 in all, and then the link ends with error H
 as it would on any release: C4.4 sets RC to 0 with the first DISC, where
 Establish Data Link sets it to 1 with the first SABM(E).
+
+An I frame whose information field is longer than the link takes is error
+O, and the link is asked for again as for an FRMR, by the same function
+(C4.4c and C4.5c's establish data link).  The frame is not taken, nor its
+N(R), and its poll draws nothing but the request.  The session is told
+what an FRMR tells it.  A peer that sends the frame again on the new link
+before it has taken an I frame of ours is given up on, as one that FRMRs
+the new link is.
 
 The session can ask for the same.  A connect request on a link that is
 up (DL-CONNECT Request, C4.4a and C4.5a) starts the link over as an FRMR
@@ -1666,24 +1674,27 @@ set included: a port or a call with an N1 of 128 sends no I field longer
 than that to a peer that never answered an XID.  It does not bound what
 the link takes from such a peer, which was told no limit and may send
 the 256 octets of v2.0.  An I field is too long (error O) when it is
-longer than both the N1 negotiated and 256 octets.  The link thread
-logs error O at warn with the field's length, the limit, the neighbor
-and the port.
+longer than both the N1 negotiated and 256 octets, and the link is then
+established again, as after an FRMR ("Version Negotiation" above).  The
+link thread logs error O at warn with the field's length, the limit, the
+neighbor and the port.
 
 A link to a neighbor with the `long-info-fields` option (packet-api.md,
 "Neighbors") takes an I field of up to 260 octets, whatever its N1, and
-answers only a longer one with error O.  This departs from AX.25,
-which bounds what a station sends by the receiver's N1 (6.7.2.1,
-4.3.3.7), and it exists
-only for Linux's ROSE: `rose_send_frame` (`net/rose/rose_link.c`)
-passes AX.25 a packet length of 260 whatever the device's is, so a
+only a longer one is error O.  So does a link to any station on a port
+that has the option in packetd's configuration file, which is for a
+station that calls in and that no neighbor entry names.  This departs
+from AX.25, which bounds what a station sends by the receiver's N1
+(6.7.2.1, 4.3.3.7), and it exists only for Linux's ROSE:
+`rose_send_frame` (`net/rose/rose_link.c`) passes AX.25 a packet length of 260 whatever the device's is, so a
 Linux node sends a ROSE packet of up to 260 octets in one I frame and
 cuts a longer one into segments of 259 octets.  Linux does not
 negotiate, so the neighbor has never been told otherwise.  The limit
-is the link's, given to it when it is made from the neighbor's entry
-in its port's neighbor table (`LinkParams::least_receive_limit`,
-`Mac::least_receive_limit`), whichever end places the link.  The link
-thread reads the entry again before each thing it does
+is the link's, given to it when it is made
+(`LinkParams::least_receive_limit`), whichever end places the link.
+`Mac::least_receive_limit` says what it is for a station, from the port's
+own option and the neighbor's entry in the port's neighbor table, either
+of which is enough.  The link thread asks again before each thing it does
 (`LinkThread::follow_neighbors_options`), so a neighbor given the option
 while its link is up, or no longer given it, has the new limit from the
 next frame; the limit is this end's alone, and nothing has to be agreed
@@ -1691,8 +1702,8 @@ with the neighbor again.  A ROSE neighbor's link may stay up for months,
 so a change that waited for the next link might never apply.  Nothing
 else changes: N1 still bounds what the link sends,
 and its XID still names N1 as what it receives.  Every other link keeps
-the limit above, so a Linux node without the option has its longer
-fields refused, and the warning says how long they were.
+the limit above, so a longer field from a Linux node without the option has
+the link established again, and the warning says how long the field was.
 
 A peer's receive limit (PI 6) below AX.25 v2.0's 256 octets is not
 credible: the link keeps 256, and the link thread logs the peer's call
@@ -2031,8 +2042,8 @@ A reassembly in progress is `Reassembly { pid, buf, awaiting }`,
 awaiting none is delivered, not held.  Each continuation taken
 lowers `awaiting` by one, so a unit is at most 128 segments of at
 most N1 octets each, or 256 where N1 is less, or 260 on a link to a
-neighbor with `long-info-fields` (the link refuses a longer I frame,
-error O); the reassembler itself bounds no segment.
+neighbor, or on a port, with `long-info-fields` (a longer I frame is
+error O and is not taken); the reassembler itself bounds no segment.
 - A frame that is not a segment, or a first segment, while a unit
   is being put together: `Abandoned`, the unit lost and the frame
   then taken as it would have been (AX.25 2.2 C6.3.2, error Z)
@@ -3967,6 +3978,9 @@ port "vhf" {
     digipeat-preempt "mark"        // optional: APRS 1.2 preemption, "mark" or "drop"
     dama-slave #false       // a DAMA master coordinates this channel
     compression #false      // offer LinBPQ's compression when negotiating
+    options {               // optional: departures from AX.25 for every station on the port
+        long-info-fields    // take information fields of up to 260 octets
+    }
     arngll {
         ack-timeout "3s"     // how long to wait for a MAC-level acknowledgment
         retries 3            // sends again while none comes

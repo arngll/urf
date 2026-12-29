@@ -11,14 +11,16 @@ use std::time::Duration;
 use protocol::ax25::state::{Mod8Window, RetriesRestart};
 use protocol::netrom::transport::Window;
 use urf::arngll::HamAddr;
+use urf::ax25::wire::Workaround;
 use urf::ax25::{N2, T1};
 use urf::netrom::routing::Quality;
 use urf::station;
+use urf::station::wire::NeighborOptions;
 use urf_protocol::ax25::Modulus;
 
 use urf::kdl::{
     Error, Invalid, argument, block, bounded, invalid, kdl_bool, kdl_bounded, kdl_duration,
-    kdl_integer, kdl_node, kdl_str, nodes_named, ranged, required, string_of,
+    kdl_integer, kdl_node, kdl_str, named_options, nodes_named, ranged, required, string_of,
 };
 
 use urf::packet::link::{Framing, Mode};
@@ -256,6 +258,7 @@ pub(crate) struct PortConfig {
     pub(crate) netrom: Option<PortNetrom>,
     /// How the port acknowledges ARNGLL.
     pub(crate) arngll: PortArngll,
+    pub(crate) long_info_fields: bool,
 }
 
 /// A port's ARNGLL policy: the `arngll` block in a port block.  A
@@ -816,10 +819,22 @@ fn parse_port(
             digipeat_preempt: opt_enum(children, "digipeat-preempt")?,
             netrom: parse_port_netrom(children)?,
             arngll: parse_port_arngll(children)?,
+            long_info_fields: long_info_fields(node)?,
             name: name.clone(),
         })
     };
     read().map_err(|e| e.under(&label))
+}
+
+fn long_info_fields(node: &kdl::KdlNode) -> Result<bool, Invalid> {
+    let mut given = NeighborOptions::default();
+    for name in named_options(node) {
+        given.add_named(name).map_err(|why| invalid("options", name, why.to_string()))?;
+        if name.parse() != Ok(Workaround::LongInfoFields) {
+            return Err(invalid("options", name, "a neighbor's option, not a port's"));
+        }
+    }
+    Ok(!given.link.is_empty())
 }
 
 /// A radio port's modulation and framing.

@@ -2481,7 +2481,7 @@ impl LinkThread {
             Indication::Failed => {
                 info!(
                     port = %self.port_name, %remote, %local,
-                    "peer refused the link again before taking anything on it — given up"
+                    "link to be established again before the peer took anything on it — given up"
                 );
                 self.close_session(session::Closed::FrameReject);
             }

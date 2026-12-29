@@ -89,20 +89,22 @@ program what the kernel would have given it.
 
 A workaround for an erratum is an option that the operator sets for one
 neighbor or, if the erratum is in ROSE, for all addresses that begin
-with a given prefix.  Every option is off by default, and setting one
-changes nothing for any station other than those it was set for.  R17 is
-the exception: its workaround concerns the users of the station's ROSE
-switch and not a neighbor, and is `user-link-resets #false` in the
-`rose` block.
+with a given prefix.  One option, `long-info-fields`, can also be set for
+a port.  Every option is off by default, and setting one changes nothing
+for any station other than those it was set for.  R17 is the exception:
+its workaround concerns the users of the station's ROSE switch and not a
+neighbor, and is `user-link-resets #false` in the `rose` block.
 
 packetd's options are for errata that show on the air, and they are of
 two kinds.  `long-info-fields` and `segment-unnegotiated` are for errata
 in AX.25.  These affect the link between packetd and its neighbor, so
-the options can be set only on a neighbor.  `long-data-packets`,
-`message-per-packet`, `nointerrupts`, `resend-after-reset` and
-`confirms-collisions` are for errata in ROSE.  These affect a call, and
-depend on the station at the far end of it, which may be the neighbor or
-may be several nodes beyond it.  The ROSE options can therefore be set
+the options are set on a neighbor.  `long-info-fields` can be set on a
+port as well, and then applies to every station on it, for a Linux
+station that calls in without being a neighbor in the identity file.
+`long-data-packets`, `message-per-packet`, `nointerrupts`,
+`resend-after-reset` and `confirms-collisions` are for errata in ROSE.
+These affect a call, and depend on the station at the far end of it,
+which may be the neighbor or may be several nodes beyond it.  The ROSE options can therefore be set
 either on a neighbor or on a prefix of the far end's address.  The
 exception is `nodiagnostics`, which is about the neighbor's own handling
 of a packet that belongs to no call, and can be set only on a neighbor.
@@ -129,6 +131,23 @@ port "vhf" {
 }
 ```
 
+A port's option goes in an `options` block of the same form, inside the
+port's block in packetd's own configuration file, which is where the
+port's modem and link parameters are.  It takes effect when packetd
+starts, and every other option is refused there:
+
+```kdl
+port "vhf" {
+    modem "tw"
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+    options {
+        long-info-fields
+    }
+}
+```
+
 Options for a range of ROSE addresses go in a `prefix` block inside the
 `rose` block.  They apply to every call whose far end has an address
 that begins with the digits of the prefix.  The `options` block has the
@@ -150,7 +169,7 @@ rose {
 
 | Option | Set on | Entry | With the option |
 |---|---|---|---|
-| `long-info-fields` | neighbor | R1 | packetd accepts information fields of up to 260 octets from the neighbor |
+| `long-info-fields` | neighbor or port | R1 | packetd accepts information fields of up to 260 octets from the neighbor, or from every station on the port |
 | `segment-unnegotiated` | neighbor | R2 | packetd segments layer 3 packets longer than N1 and reassembles segments, although neither was negotiated |
 | `long-data-packets` | neighbor or prefix | R3 | packetd accepts a ROSE DATA packet of any length, on calls of its own clients and on calls it switches |
 | `message-per-packet` | neighbor or prefix | R3, R4 | packetd sends each message of a call as one DATA packet with the M bit clear, if the link carries one that long |
@@ -255,7 +274,7 @@ it is reproduced here.
 
 | # | What the kernel does | Measured against | What urf does |
 |---|---|---|---|
-| R1 | ROSE sends AX.25 information fields of up to 260 octets when N1 is 256 | AX.25 6.7.2.1, 4.3.3.7 | packetd accepts 260 from a neighbor with `long-info-fields` |
+| R1 | ROSE sends AX.25 information fields of up to 260 octets when N1 is 256 | AX.25 6.7.2.1, 4.3.3.7 | packetd accepts 260 from a neighbor, or from any station on a port, with `long-info-fields`; otherwise it establishes the link again |
 | R2 | AX.25 segments without negotiating, and for ROSE into pieces longer than N1 | AX.25 6.6, C6 | packetd segments and reassembles only where an XID exchange agreed to it, or on links to a neighbor with `segment-unnegotiated` |
 | R3 | ROSE sends each write as one DATA packet of any length and never sets the M bit | X.25 4.3.2, 4.3.4 | packetd resets a call, whether its own or one it switches, for a DATA packet longer than the paclen, unless `long-data-packets` is set for the neighbor it came from or for the address of the station that sent it; it sends each message as one packet if `message-per-packet` is set for the call's neighbor or far end |
 | R4 | ROSE ignores the M bit on packets it receives | X.25 4.3.4, 4.3.5 | As R3 |
@@ -318,8 +337,14 @@ either: `net/ax25/ax25_in.c` tests only for frames that are too short.
 Two Linux nodes therefore exchange these frames without trouble, and the
 problem shows only against another implementation.
 
-**On the air.**  A receiver that enforces N1 drops the frame and does
-not acknowledge it.  Linux's T1 expires and it polls.  The receiver
+**On the air.**  AX.25's state tables have the receiver establish the
+link again on error O.  Going by the source, Linux answers the SABM,
+restarts its sequence numbers from zero and queues the same frame again
+(`ax25_std_state3_machine`), so the same error follows on the new link.
+This was not tried.
+
+A receiver may instead drop the frame and not acknowledge it, leaving the
+link up.  Linux's T1 expires and it polls.  The receiver
 answers the poll, and its answer still gives the long frame's sequence
 number as the next one it expects.  Linux takes an answer to its poll as
 proof that the link works, so it resets its retry count to zero and
@@ -333,32 +358,32 @@ them ahead of it.  Every call routed through the neighbor stalls in that
 direction, and no program is told.  One long write by one program is
 enough to cause this.
 
-AX.25's state tables have the receiver re-establish the link on error O.
-Going by the source, a receiver that did so would fare no better: Linux
-answers the SABM, restarts its sequence numbers from zero and queues the
-same frame again (`ax25_std_state3_machine`).  This was not tried.
-
 **packetd.**  packetd enforces N1 on reception.  On most links it
 accepts information fields up to the larger of 256 octets and the link's
-negotiated N1.  When a longer one arrives, it drops the frame, reports
-error O, keeps the link up, and answers each poll with the sequence
-number it still expects.  Against a Linux neighbor this produces exactly
-the stall described above.
+negotiated N1.  When a longer one arrives, it reports error O and
+establishes the link again, as the state tables have it.  It sends SABM
+or SABME if the neighbor has acknowledged an I frame on the link, and
+otherwise DISC and then a new call.  Whoever uses the link is told that it
+started over, as after an FRMR.  If the neighbor sends another
+frame that is too long on the new link, before it has acknowledged
+anything there, packetd disconnects it and does not ask for the link
+again on that account.
 
-On a link to a neighbor with the `long-info-fields` option, packetd
-accepts information fields of up to 260 octets.  Every other link keeps
-the standard limit, so the departure from AX.25 is confined to the
-neighbors that require it.  The option does not change what packetd
-sends: its I fields are no longer than N1, and its XID still gives N1 as
+On a link to a neighbor with the `long-info-fields` option, or to any
+station on a port with it, packetd accepts information fields of up to
+260 octets.  Every other link keeps the standard limit, so the departure
+from AX.25 is confined to the neighbors and ports that require it.  The
+option does not change what packetd sends: its I fields are no longer than N1, and its XID still gives N1 as
 the length it accepts.  The operator sets the option with `packetctl
 neighbor add NEIGHBOR PORT --option long-info-fields`, or in the
-neighbor's `options` block in the identity file.  If the link is already
-up, the larger limit applies from the next frame that arrives, so a
-frame that Linux is still retransmitting gets through without the link
-being established again.  When packetd drops a frame because its field
-is too long, it logs a warning with the field's length, the limit, the
+neighbor's `options` block in the identity file, or for a port in the
+port's `options` block in packetd's configuration file.  If a neighbor is
+given the option while its link is already up, the larger limit applies
+from the next frame that arrives, so a frame that Linux sends again after
+that gets through.  When a field is
+too long, packetd logs a warning with the field's length, the limit, the
 neighbor and the port.  An operator who has not set the option for a
-Linux neighbor can see from the warning why the link carries nothing.
+Linux neighbor can see from the warning why the link keeps starting over.
 
 **To reproduce.**  On a Linux node with a ROSE neighbor, open a ROSE
 socket, connect it to a station behind that neighbor, and `write` 257
@@ -366,10 +391,9 @@ octets in one call.  The packet length configured for the port does not
 matter, since ROSE does not use it.  A monitor on the channel (`listen
 -a`) shows one I frame with PID 0x01 and an information field of 260
 octets.  The test
-`r1_without_long_info_fields_packetd_refuses_the_260_octet_i_frame_and_linux_sends_it_for_ever`
-saw the frame, packetd's refusal, Linux's poll, packetd's answer and the
-same frame again, repeating well past N2, with T1 set to 1 s and N2 to
-3.
+`r1_without_long_info_fields_packetd_establishes_the_link_again_for_the_260_octet_i_frame`
+expects packetd to answer the frame with SABME, and Linux to answer that
+with UA.
 
 ## R2. Segmentation without negotiation, in pieces longer than N1
 

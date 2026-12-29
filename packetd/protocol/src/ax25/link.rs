@@ -864,9 +864,13 @@ impl Connected {
         let xid = self.xid_answered.take();
         match *frame.body() {
             Body::I { ns, nr, pid, ref info, .. } => {
-                let i = IFrame::new(ns, nr, frame.is_poll(), pid, info.clone());
-                let out = self.on_i_frame(ctx, i);
-                Transition::Up(Up::Connected(self), out)
+                match IFrame::new(ctx, ns, nr, frame.is_poll(), pid, info.clone()) {
+                    Ok(i) => {
+                        let out = self.on_i_frame(ctx, i);
+                        Transition::Up(Up::Connected(self), out)
+                    }
+                    Err(code) => Transition::Asked(self.establish_again(ctx, code)),
+                }
             }
             Body::S { kind, nr, .. } => {
                 let out = self.on_s_frame(ctx, SFrame::new(frame, kind, nr));
@@ -917,9 +921,13 @@ impl TimerRecovery {
         let xid = self.inner.xid_answered.take();
         match *frame.body() {
             Body::I { ns, nr, pid, ref info, .. } => {
-                let i = IFrame::new(ns, nr, frame.is_poll(), pid, info.clone());
-                let out = self.on_i_frame(ctx, i);
-                Transition::Up(Up::TimerRecovery(self), out)
+                match IFrame::new(ctx, ns, nr, frame.is_poll(), pid, info.clone()) {
+                    Ok(i) => {
+                        let out = self.on_i_frame(ctx, i);
+                        Transition::Up(Up::TimerRecovery(self), out)
+                    }
+                    Err(code) => Transition::Asked(self.inner.establish_again(ctx, code)),
+                }
             }
             Body::S { poll_final, kind, nr, .. }
                 if poll_final.is_set() && frame.command_response() == CommandResponse::Response =>
@@ -968,9 +976,13 @@ impl Negotiating {
         let xid = self.inner.xid_answered.take();
         match *frame.body() {
             Body::I { ns, nr, pid, ref info, .. } => {
-                let i = IFrame::new(ns, nr, frame.is_poll(), pid, info.clone());
-                let out = self.on_i_frame(ctx, i);
-                Transition::Up(Up::Negotiating(self), out)
+                match IFrame::new(ctx, ns, nr, frame.is_poll(), pid, info.clone()) {
+                    Ok(i) => {
+                        let out = self.on_i_frame(ctx, i);
+                        Transition::Up(Up::Negotiating(self), out)
+                    }
+                    Err(code) => Transition::Asked(self.inner.establish_again(ctx, code)),
+                }
             }
             Body::S { kind, nr, .. } => {
                 let out = self.on_s_frame(ctx, SFrame::new(frame, kind, nr));
@@ -1027,7 +1039,7 @@ fn unnumbered_on(
             let (next, out) = connected.on_disc(ctx, frame);
             Transition::Disconnected(next, out)
         }
-        Unnumbered::Frmr => Transition::Asked(connected.on_frmr(ctx)),
+        Unnumbered::Frmr => Transition::Asked(connected.establish_again(ctx, ErrorCode::K)),
         Unnumbered::Dm => {
             let (next, out) = connected.on_peer_dm(ctx);
             Transition::Disconnected(next, out)

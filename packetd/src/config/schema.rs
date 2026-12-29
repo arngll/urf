@@ -90,6 +90,7 @@ static PORT: Section = Section {
         key("digipeat-preempt", Type::Value),
         with("netrom", Type::ValueOrBlock(&PORT_NETROM), values(0)),
         with("arngll", Type::ValueOrBlock(&ARNGLL), values(0)),
+        key("options", Type::Table(values(0))),
     ],
 };
 

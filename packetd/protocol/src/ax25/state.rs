@@ -1256,13 +1256,18 @@ pub(crate) struct IFrame {
 
 impl IFrame {
     pub(crate) fn new(
+        ctx: &LinkContext,
         ns: Seq,
         nr: Seq,
         polled: bool,
         pid: urf_protocol::ax25::Pid,
         info: Bytes,
-    ) -> Self {
-        Self { ns, nr, polled, pid, info }
+    ) -> Result<Self, ErrorCode> {
+        let limit = ctx.receive_limit();
+        if info.len() > usize::from(limit) {
+            return Err(ErrorCode::O { octets: info.len(), limit });
+        }
+        Ok(Self { ns, nr, polled, pid, info })
     }
 }
 
@@ -1793,16 +1798,6 @@ impl Connected {
     fn on_i_content(&mut self, ctx: &LinkContext, frame: IFrame) -> WindowEffects {
         let nr = frame.nr;
 
-        // Error O: I-frame exceeds maximum allowed length.
-        let limit = ctx.receive_limit();
-        if frame.info.len() > usize::from(limit) {
-            let code = ErrorCode::O { octets: frame.info.len(), limit };
-            return WindowEffects {
-                indications: vec![Indication::Error { code }],
-                ..WindowEffects::NONE
-            };
-        }
-
         // Process N(R): acknowledge our frames up to N(R).
         if !nr.in_window(self.va(), self.vs()) {
             return WindowEffects {
@@ -2072,7 +2067,8 @@ impl Connected {
         (Disconnected, effects)
     }
 
-    /// The peer's FRMR: error K, T3 stopped, and what the receive
+    /// The peer's FRMR, error K, or its I field longer than the link
+    /// takes, error O: `code` is reported, T3 stopped, and what the receive
     /// window held that the session had not taken goes to it first, the
     /// window going with this state.  What follows turns on what the
     /// peer has [`Taken`] of ours.
@@ -2087,9 +2083,13 @@ impl Connected {
     /// asked for once the peer has let it go, both ends starting from
     /// zero.  A link asked for again that the peer
     /// FRMRs before taking anything of ours is given up.
-    pub(crate) fn on_frmr(mut self, ctx: &mut LinkContext) -> ConnectRequestResult {
+    pub(crate) fn establish_again(
+        mut self,
+        ctx: &mut LinkContext,
+        code: ErrorCode,
+    ) -> ConnectRequestResult {
         let mut indications = self.undelivered();
-        indications.push(Indication::Error { code: ErrorCode::K });
+        indications.push(Indication::Error { code });
         if self.taken == Taken::NothingSinceAskedAgain {
             return self.given_up(ctx, indications);
         }
