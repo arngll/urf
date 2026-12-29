@@ -2547,19 +2547,19 @@ fn the_programs_section_names_each_program_that_stationd_starts_and_its_argument
 programs {{
     kissemud "kissemud" "/etc/urf/kissemud.kdl"
     modem "timberwolf" "/etc/urf/timberwolf.kdl"
-    axinetd "axinetd" "--listen" "/run/axinetd/udp0.sock" "--peer" "peers=192.0.2.1:10093"
-    axinetd "axinetd" "--listen" "/run/axinetd/tcp.sock" "--tcp-connect" "kw1u=192.0.2.2:8772"
+    axinetd "axinetd" "/etc/urf/axudp.kdl"
+    axinetd "axinetd" "--port-file" "/run/axtcp.ports" "/etc/urf/axtcp.kdl"
     packetd "/opt/urf/bin/packetd" "/etc/urf/packetd.kdl"
 }}
 "#
     ));
-    let udp0 = ["--listen", "/run/axinetd/udp0.sock", "--peer", "peers=192.0.2.1:10093"];
-    let tcp = ["--listen", "/run/axinetd/tcp.sock", "--tcp-connect", "kw1u=192.0.2.2:8772"];
+    let udp = ["/etc/urf/axudp.kdl"];
+    let tcp = ["--port-file", "/run/axtcp.ports", "/etc/urf/axtcp.kdl"];
     assert_eq!(
         sc.programs,
         crate::programs::Programs {
             modem: vec![command_line("timberwolf", &["/etc/urf/timberwolf.kdl"])],
-            axinetd: vec![command_line("axinetd", &udp0), command_line("axinetd", &tcp)],
+            axinetd: vec![command_line("axinetd", &udp), command_line("axinetd", &tcp)],
             packetd: Some(command_line("/opt/urf/bin/packetd", &["/etc/urf/packetd.kdl"])),
             aprsd: None,
             ipgated: None,

@@ -100,7 +100,7 @@ fn a_file_is_read_to_its_sockets_and_channels() {
         Ok(Config {
             listen: Listen::Tcp((Ipv4Addr::LOCALHOST, 50051).into()),
             mtu: 330,
-            udp: vec![Socket { name: "udp0".into(), listed_as: "socket.udp0".into(), bind }],
+            udp: vec![Socket { name: "udp0".into(), bind }],
             tcp: vec![],
             channels: vec![Channel { name: "inet".into(), broadcast: vec![], routes: vec![route] }],
         })
@@ -321,6 +321,10 @@ fn a_route_whose_host_is_neither_an_address_nor_a_name_is_refused() {
         refused_route("route \"n7lem\" udp \"udp0\" \"two words\" 93"),
         "channel \"b\" route \"n7lem\" udp = \"two words\": \
          the host is not an IP address or a DNS name"
+    );
+    assert_eq!(
+        refused_route("route \"n7lem\" udp \"udp0\" \"\" 93"),
+        "channel \"b\" route \"n7lem\" udp = \"\": it has no host"
     );
 }
 

@@ -277,7 +277,7 @@ fn the_directory_names_each_services_socket_and_packetds() {
 #[tokio::test]
 async fn a_program_is_given_its_arguments_and_no_input_and_no_socket() {
     let dir = tempfile::tempdir().unwrap();
-    let args = ["--listen", "/run/axinetd/udp0.sock", "two words"];
+    let args = ["--check", "/etc/urf/axinetd.kdl", "two words"];
     let body = format!(
         "printf '%s\\n' \"$@\" > given\ncat >> given\n\
          for n in 3 4 5; do [ -S /dev/fd/$n ] && echo socket $n >> given; done\n\
@@ -285,7 +285,7 @@ async fn a_program_is_given_its_arguments_and_no_input_and_no_socket() {
     );
     let supervisor = started(vec![operated(dir.path(), "axinetd", &args, &body)]);
     let given = holds(dir.path().join("given"), |text| text.ends_with("end\n")).await;
-    assert_eq!(given, "--listen\n/run/axinetd/udp0.sock\ntwo words\nend\n");
+    assert_eq!(given, "--check\n/etc/urf/axinetd.kdl\ntwo words\nend\n");
     supervisor.stop().await;
 }
 
