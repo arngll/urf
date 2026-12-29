@@ -2109,7 +2109,7 @@ where
 fn first_attempt() -> ConnectEvent<Ax25> {
     ConnectEvent::Progress(ax25::wire::Progress::Attempt(urf::packet::link::Attempt {
         number: 1,
-        of: 11,
+        of: 10,
     }))
 }
 

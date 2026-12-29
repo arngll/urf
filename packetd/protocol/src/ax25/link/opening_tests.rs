@@ -60,7 +60,7 @@ pub(super) fn answered(ctx: &mut LinkContext, link: Link, kind: Unnumbered) -> (
 }
 
 #[test]
-fn a_station_that_answers_nothing_is_asked_two_xids_then_sabme_then_sabm_each_n2_times_again() {
+fn a_station_that_answers_nothing_is_asked_two_xids_then_sabme_then_sabm_each_n2_times() {
     use UnnumberedKind::{Sabm, Sabme, Xid};
     let mut ctx = station(Version::Auto);
     let (link, first) = calls(&mut ctx);
@@ -70,8 +70,8 @@ fn a_station_that_answers_nothing_is_asked_two_xids_then_sabme_then_sabm_each_n2
     assert_eq!((link.to_string().as_str(), asked), ("SabmeTried", vec![Xid, Sabme]));
     assert_eq!(ctx.params, NegotiatedParams::defaults_at(Modulus::Mod128));
 
-    let (link, asked, _) = unanswered(&mut ctx, link, 10);
-    assert_eq!((link.to_string().as_str(), asked), ("SabmeTried", vec![Sabme; 10]));
+    let (link, asked, _) = unanswered(&mut ctx, link, 9);
+    assert_eq!((link.to_string().as_str(), asked), ("SabmeTried", vec![Sabme; 9]));
 
     let (link, asked, effects) = unanswered(&mut ctx, link, 1);
     assert_eq!((link.to_string().as_str(), asked), ("SabmSent", vec![Sabm]));
@@ -79,8 +79,8 @@ fn a_station_that_answers_nothing_is_asked_two_xids_then_sabme_then_sabm_each_n2
     assert_eq!(effects.indications, []);
     assert_eq!(ctx.params, NegotiatedParams::v2_0_defaults());
 
-    let (link, asked, _) = unanswered(&mut ctx, link, 10);
-    assert_eq!((link.to_string().as_str(), asked), ("SabmSent", vec![Sabm; 10]));
+    let (link, asked, _) = unanswered(&mut ctx, link, 9);
+    assert_eq!((link.to_string().as_str(), asked), ("SabmSent", vec![Sabm; 9]));
 
     let (link, asked, effects) = unanswered(&mut ctx, link, 1);
     assert_eq!((link.to_string().as_str(), asked), ("Disconnected", vec![]));
@@ -98,12 +98,12 @@ fn a_station_that_answers_nothing_is_asked_at_the_ports_t1_and_n2_whichever_requ
     let (link, first) = calls(&mut ctx);
     assert_eq!(first, [Xid]);
 
-    let (link, asked, effects) = unanswered(&mut ctx, link, 4);
-    assert_eq!((link.to_string().as_str(), asked), ("SabmeTried", vec![Xid, Sabme, Sabme, Sabme]));
+    let (link, asked, effects) = unanswered(&mut ctx, link, 3);
+    assert_eq!((link.to_string().as_str(), asked), ("SabmeTried", vec![Xid, Sabme, Sabme]));
     assert_eq!(effects.timers, Timers::start(TimerId::T1, eight_seconds));
 
-    let (link, asked, effects) = unanswered(&mut ctx, link, 3);
-    assert_eq!((link.to_string().as_str(), asked), ("SabmSent", vec![Sabm; 3]));
+    let (link, asked, effects) = unanswered(&mut ctx, link, 2);
+    assert_eq!((link.to_string().as_str(), asked), ("SabmSent", vec![Sabm; 2]));
     assert_eq!(effects.timers, Timers::start(TimerId::T1, eight_seconds));
 
     let (link, asked, effects) = unanswered(&mut ctx, link, 1);
@@ -131,9 +131,9 @@ fn the_tries_a_call_is_given_end_it_whichever_request_is_out() {
     for (tries, sent) in [
         (2, [vec![Xid; 2], vec![], vec![]].concat()),
         (3, [vec![Xid; 2], vec![Sabme], vec![]].concat()),
-        (13, [vec![Xid; 2], vec![Sabme; 11], vec![]].concat()),
-        (14, [vec![Xid; 2], vec![Sabme; 11], vec![Sabm]].concat()),
-        (15, [vec![Xid; 2], vec![Sabme; 11], vec![Sabm; 2]].concat()),
+        (12, [vec![Xid; 2], vec![Sabme; 10], vec![]].concat()),
+        (13, [vec![Xid; 2], vec![Sabme; 10], vec![Sabm]].concat()),
+        (14, [vec![Xid; 2], vec![Sabme; 10], vec![Sabm; 2]].concat()),
     ] {
         let mut ctx = station(Version::Auto).with_call_tries(NonZeroU8::new(tries));
         let (link, mut asked) = calls(&mut ctx);
@@ -150,12 +150,40 @@ fn a_call_hung_up_while_its_tentative_sabme_goes_unanswered_ends_with_no_sabm() 
     let (link, _) = calls(&mut ctx);
     let (link, _, _) = unanswered(&mut ctx, link, 2);
     let (link, _) = link.handle(&mut ctx, Event::DisconnectRequest);
-    let (link, asked, last) = unanswered(&mut ctx, link, 11);
+    let (link, asked, last) = unanswered(&mut ctx, link, 10);
     assert_eq!(
         (link.to_string().as_str(), asked),
-        ("Disconnected", vec![UnnumberedKind::Sabme; 10])
+        ("Disconnected", vec![UnnumberedKind::Sabme; 9])
     );
     assert_eq!(last.indications, [Indication::DisconnectConfirm]);
+}
+
+fn asked_until_given_up(version: Version, n2: u8) -> Vec<UnnumberedKind> {
+    let params = NegotiatedParams::defaults_at(Modulus::Mod128)
+        .with_max_retries(NonZeroU8::new(n2).unwrap());
+    let mut ctx = LinkContext::new(local(), remote(), params, NonZeroU32::new(1200).unwrap())
+        .with_version(version);
+    let (link, mut asked) = calls(&mut ctx);
+    let (link, again, last) = unanswered(&mut ctx, link, usize::from(n2));
+    assert_eq!(link.to_string(), "Disconnected");
+    assert_eq!(last.indications, [Indication::Error { code: ErrorCode::G }]);
+    asked.extend(again);
+    asked
+}
+
+#[test]
+fn a_silent_station_is_sent_n2_sabms() {
+    assert_eq!(asked_until_given_up(Version::V20, 3), [UnnumberedKind::Sabm; 3]);
+}
+
+#[test]
+fn a_silent_station_is_sent_n2_sabmes() {
+    assert_eq!(asked_until_given_up(Version::V20Plus, 3), [UnnumberedKind::Sabme; 3]);
+}
+
+#[test]
+fn a_silent_station_is_sent_one_sabm_where_n2_is_one() {
+    assert_eq!(asked_until_given_up(Version::V20, 1), [UnnumberedKind::Sabm]);
 }
 
 #[test]

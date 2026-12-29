@@ -146,10 +146,10 @@ fn a_station_named_v22_minus_that_refuses_the_sabme_or_ignores_it_ends_the_call(
     }
     let mut ctx = station(Version::V22Minus);
     let (link, _) = calls(&mut ctx);
-    let (link, asked, last) = unanswered(&mut ctx, link, 11);
+    let (link, asked, last) = unanswered(&mut ctx, link, 10);
     assert_eq!(
         (link.to_string().as_str(), asked),
-        ("Disconnected", vec![UnnumberedKind::Sabme; 10])
+        ("Disconnected", vec![UnnumberedKind::Sabme; 9])
     );
     assert_eq!(last.indications, [Indication::Error { code: ErrorCode::G }]);
 }

@@ -733,6 +733,10 @@ fn disconnected_on_disc_p0() {
 
 // --- SabmSent and SabmeSent transitions ---
 
+fn requests(sent: u8) -> NonZeroU8 {
+    NonZeroU8::new(sent).unwrap()
+}
+
 fn ua_frame() -> Frame {
     remote_to_local::u_command(Unnumbered::Ua, Poll::Poll)
 }
@@ -763,7 +767,7 @@ fn awaiting_mod128_on_ua_connects() {
 #[test]
 fn awaiting_mod8_on_ua_connects() {
     let mut ctx = link_context();
-    let state = SabmSent { retry_count: 2, ..SabmSent::new() };
+    let state = SabmSent { requests: requests(3), ..SabmSent::new() };
     let (connected, effects) = up(state.on_ua(&mut ctx, &ua_frame()));
 
     assert_eq!(connected.modulus(), Modulus::Mod8);
@@ -838,7 +842,7 @@ fn awaiting_t1_retries_when_under_n2() {
     let Retry::Again(next, effects) = result else {
         panic!("expected Retry");
     };
-    assert_eq!(next.retry_count, 1);
+    assert_eq!(next.requests, requests(2));
 
     let [ref frame] = effects.transmit[..] else {
         panic!("expected Send");
@@ -1037,7 +1041,7 @@ fn an_xid_response_that_asks_for_mod_8_makes_the_v2_0_connection() {
 #[test]
 fn awaiting_t1_gives_up_at_n2() {
     let mut ctx = link_context();
-    let state = SabmeSent { retry_count: ctx.params.max_retries, ..SabmeSent::new() };
+    let state = SabmeSent { requests: requests(ctx.params.max_retries), ..SabmeSent::new() };
     let result = state.on_t1_expired(&mut ctx);
 
     let Retry::GiveUp(next, effects) = result else {
@@ -3043,7 +3047,7 @@ fn a_v20_link_that_takes_the_peers_sabm_is_up_at_once() {
         NegotiatedParams::defaults_at(Modulus::Mod8),
         std::num::NonZeroU32::new(1200).unwrap(),
     );
-    let awaiting = SabmSent { retry_count: 1, ..SabmSent::new() };
+    let awaiting = SabmSent { requests: requests(2), ..SabmSent::new() };
     let sabm = Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Sabm, Poll::Poll);
 
     let (mut connected, effects) = up(awaiting.on_peer_same(&mut ctx, &sabm));

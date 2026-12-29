@@ -2143,7 +2143,7 @@ fn a_link_started_over_after_a_frmr_says_so() {
     deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
     let frmr = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Frmr, Final::Final);
     deliver(&mut lt, &frame_tx, &frmr);
-    let attempt = Received::Progress(session::Progress::Attempt { number: 1, of: 11 });
+    let attempt = Received::Progress(session::Progress::Attempt { number: 1, of: 10 });
     assert_eq!(session.try_recv(), Some(attempt));
     let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
     deliver(&mut lt, &frame_tx, &ua);
@@ -2179,7 +2179,7 @@ fn a_session_that_asks_for_a_reset_starts_the_link_over_and_is_told_of_none() {
     let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
     deliver(&mut lt, &frame_tx, &ua);
     assert_eq!(i_frame_info(&port_rx), b"after");
-    let attempt = Received::Progress(session::Progress::Attempt { number: 1, of: 11 });
+    let attempt = Received::Progress(session::Progress::Attempt { number: 1, of: 10 });
     assert_eq!(rest(&mut session), [attempt]);
     assert_eq!(session.figures().resets, 1);
 
@@ -2220,7 +2220,7 @@ fn a_reset_asked_for_while_the_link_starts_over_is_part_of_it_and_the_session_is
     assert_eq!(controls(&port_rx), []);
     let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
     deliver(&mut lt, &frame_tx, &ua);
-    let attempt = Received::Progress(session::Progress::Attempt { number: 1, of: 11 });
+    let attempt = Received::Progress(session::Progress::Attempt { number: 1, of: 10 });
     assert_eq!(rest(&mut session), [attempt]);
     assert_eq!(session.figures().resets, 1);
 }
@@ -2240,7 +2240,7 @@ fn a_reset_of_a_link_whose_peer_has_taken_nothing_calls_it_again_and_leaves_the_
     let sabm =
         ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) };
     assert_eq!(controls(&port_rx), [sabm]);
-    let attempt = Received::Progress(session::Progress::Attempt { number: 1, of: 11 });
+    let attempt = Received::Progress(session::Progress::Attempt { number: 1, of: 10 });
     assert_eq!(rest(&mut session), [attempt]);
 
     deliver(&mut lt, &frame_tx, &ua);
@@ -2989,7 +2989,8 @@ fn a_call_given_up_in_the_wake_its_frame_lifetime_runs_out_still_waits_two_lifet
     let params = LinkParams {
         version: Version::V20,
         frame_lifetime: Some(lifetime),
-        params: NegotiatedParams::v2_0_defaults().with_max_retries(std::num::NonZeroU8::MIN),
+        params: NegotiatedParams::v2_0_defaults()
+            .with_max_retries(std::num::NonZeroU8::new(2).unwrap()),
         ..test_link_params()
     };
     let (mut lt, frame_tx, port_rx, _session) = connected_with_session_speaking(params);
@@ -4077,9 +4078,9 @@ fn heard(session: &mut session::Session) -> Vec<Received> {
 #[test]
 fn a_call_tells_its_session_each_sabm_it_sends_and_then_what_was_established() {
     let (mut lt, frame_tx, _port_rx, mut session) = calling(Version::V20, std::vec![]);
-    assert_eq!(heard(&mut session), [attempt(1, 11)]);
+    assert_eq!(heard(&mut session), [attempt(1, 10)]);
     lt.handle_event(Event::T1Expired);
-    assert_eq!(heard(&mut session), [attempt(2, 11)]);
+    assert_eq!(heard(&mut session), [attempt(2, 10)]);
     deliver(
         &mut lt,
         &frame_tx,
@@ -4109,7 +4110,7 @@ fn a_polled_ui_frame_on_a_link_that_is_up_is_answered_rr_with_f_and_the_link_sta
 fn answered_dm_while_calling(asked: &Frame) {
     let (mut lt, frame_tx, port_rx, mut session) = calling(Version::V20, std::vec![]);
     assert_eq!(is_kind(&sent(&port_rx, "the SABM")), UnnumberedKind::Sabm);
-    assert_eq!(heard(&mut session), [attempt(1, 11)]);
+    assert_eq!(heard(&mut session), [attempt(1, 10)]);
     deliver(&mut lt, &frame_tx, asked);
     let dm = Frame::response_u(id("N7LEM"), id("NJ7P"), Unnumbered::Dm, Final::Final);
     assert_eq!(sent(&port_rx, "the DM"), dm);
@@ -4184,7 +4185,7 @@ fn asking_an_xid_on_its_link()
     deliver(&mut lt, &frame_tx, &ua);
     assert_eq!(is_kind(&sent(&port_rx, "the XID")), UnnumberedKind::Xid);
     let up = up_with(session::Effective { modulus: Modulus::Mod128, ..v20() });
-    assert_eq!(heard(&mut session), [attempt(1, 11), up]);
+    assert_eq!(heard(&mut session), [attempt(1, 10), up]);
     (lt, frame_tx, port_rx, session)
 }
 
@@ -4288,14 +4289,14 @@ fn a_call_nothing_answers_counts_its_sabmes_and_says_it_settled_for_v20_before_i
     let (mut lt, _frame_tx, _port_rx, mut session) = calling(Version::Auto, std::vec![]);
     lt.handle_event(Event::T1Expired);
     assert_eq!(heard(&mut session), []);
-    for sabme in 1..=11 {
+    for sabme in 1..=10 {
         lt.handle_event(Event::T1Expired);
-        assert_eq!(heard(&mut session), [attempt(sabme, 11)]);
+        assert_eq!(heard(&mut session), [attempt(sabme, 10)]);
     }
     lt.handle_event(Event::T1Expired);
     assert_eq!(
         heard(&mut session),
-        [Received::Progress(session::Progress::Negotiated(v20())), attempt(1, 11)]
+        [Received::Progress(session::Progress::Negotiated(v20())), attempt(1, 10)]
     );
 }
 
@@ -4310,7 +4311,7 @@ fn attempts_a_session_does_not_read_leave_room_to_say_the_link_is_up() {
         &frame_tx,
         &Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final),
     );
-    let mut told: Vec<Received> = (1..=7).map(|number| attempt(number, 11)).collect();
+    let mut told: Vec<Received> = (1..=7).map(|number| attempt(number, 10)).collect();
     told.push(up());
     assert_eq!(heard(&mut session), told);
 }
@@ -4319,7 +4320,7 @@ fn attempts_a_session_does_not_read_leave_room_to_say_the_link_is_up() {
 fn a_digipeater_heard_repeating_a_call_is_reported_until_the_call_is_answered() {
     let hops = [id("VK3XX"), id("VK2DOT")];
     let (mut lt, frame_tx, port_rx, mut session) = calling(Version::V20, hops.to_vec());
-    assert_eq!(heard(&mut session), [attempt(1, 11)]);
+    assert_eq!(heard(&mut session), [attempt(1, 10)]);
     let mut repeated = sent(&port_rx, "the SABM");
     repeated.along(&[(hops[0], true), (hops[1], false)]);
     deliver(&mut lt, &frame_tx, &repeated);
@@ -4506,7 +4507,7 @@ fn a_call_through_a_digipeater_is_addressed_through_it() {
         &frame_tx,
         &Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final),
     );
-    assert_eq!(session.try_recv(), Some(attempt(1, 11)));
+    assert_eq!(session.try_recv(), Some(attempt(1, 10)));
     assert_eq!(session.try_recv(), Some(up()));
     session.send(Pid::NoLayer3, Bytes::from_static(b"through the digi")).unwrap();
     lt.process_requests();
@@ -4850,7 +4851,7 @@ fn put_through_to_a_user()
         &frame_tx,
         &Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final),
     );
-    assert_eq!(session.try_recv(), Some(attempt(1, 11)));
+    assert_eq!(session.try_recv(), Some(attempt(1, 10)));
     assert_eq!(session.try_recv(), Some(up()));
     (lt, frame_tx, port_rx, session)
 }
@@ -5007,7 +5008,7 @@ fn a_call_placed_after_one_refused_goes_when_two_frame_lifetimes_run_out() {
         &frame_tx,
         &Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Dm, Final::Final),
     );
-    assert_eq!(session.try_recv(), Some(attempt(1, 11)));
+    assert_eq!(session.try_recv(), Some(attempt(1, 10)));
     assert_eq!(session.try_recv(), Some(Received::Closed(session::Closed::Normal)));
     assert!(!lt.finished(), "the link waits out the lifetime");
     let refused_at = lt.timing.now;

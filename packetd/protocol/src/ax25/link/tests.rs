@@ -1667,9 +1667,9 @@ fn a_link_asking_for_a_connection_says_which_attempt_is_out_and_how_many_there_c
     let idle = Link::Disconnected(Disconnected);
     assert_eq!(idle.attempt(&ctx), None);
     let (link, _sabm) = idle.handle(&mut ctx, Event::ConnectRequest);
-    assert_eq!(link.attempt(&ctx), Some(Attempt { number: 1, of: 11 }));
+    assert_eq!(link.attempt(&ctx), Some(Attempt { number: 1, of: 10 }));
     let (link, _sabm) = link.handle(&mut ctx, Event::T1Expired);
-    assert_eq!(link.attempt(&ctx), Some(Attempt { number: 2, of: 11 }));
+    assert_eq!(link.attempt(&ctx), Some(Attempt { number: 2, of: 10 }));
     let (link, _up) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
     assert_eq!(link.attempt(&ctx), None);
 }
@@ -4031,6 +4031,15 @@ fn a_link_counts_its_tries_while_recovering_and_none_when_down() {
     assert_eq!(link.tries(), 1);
     let (link, _) = link.handle(&mut ctx, Event::T1Expired);
     assert_eq!(link.tries(), 2);
+}
+
+#[test]
+fn a_link_that_is_calling_counts_the_times_its_sabm_went_unanswered() {
+    let mut ctx = link_context().with_version(Version::V20);
+    let (link, _) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
+    assert_eq!(link.tries(), 0);
+    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
+    assert_eq!(link.tries(), 1);
 }
 
 #[test]
