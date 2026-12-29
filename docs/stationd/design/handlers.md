@@ -596,11 +596,12 @@ it leaves nothing behind that the next stationd would run into.
 takes the connection from descriptor 0, reads the environment into typed
 values (`Given`) and the stanza into its settings, loads the certificate,
 connects to stationd, and sets up logging on standard error.  It also
-turns on TCP keepalive and limits how long the client may leave what it is
-sent unread.  A variable that is missing or malformed is an error that
-names it.  It points descriptors 0 and 1 at `/dev/null` once it has the
-connection, so that closing the connection closes it and nothing printed
-by accident reaches the client.
+turns on TCP keepalive, limits how long the client may leave what it is
+sent unread, and keeps urgent data in line, so that every octet the client
+sends is read in the order it was sent.  A variable that is missing or
+malformed is an error that names it.  It points descriptors 0 and 1 at
+`/dev/null` once it has the connection, so that closing the connection
+closes it and nothing printed by accident reaches the client.
 
 `Handler::serve` runs the conversation until it ends or SIGTERM arrives.
 The conversation receives the connection as `Opened`: either `Secured`,

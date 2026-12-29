@@ -702,6 +702,15 @@ interrupt in raw mode while it places a call.  At the login prompt it is part
 of the line, as it is from a client in character mode.  The other commands
 that carry no option (NOP, AYT and the like) are dropped.
 
+A client commonly follows IP with the Synch of RFC 854: IAC DM (data mark),
+with the DM octet sent as TCP urgent data.  TCP delivers an urgent octet
+apart from the others unless the program asks for it in line, and `telnet`
+would then read the IAC together with whatever was typed next, and lose it.
+The connection is therefore set to keep urgent data in line
+([handlers](handlers.md)), so `telnet` reads IAC DM whole and drops it like
+the others.  RFC 854 also has the receiver of a Synch discard the data that
+comes before the mark.  `telnet` does not do that: it passes the data on.
+
 A telnet client ends a line with CR LF and sends a bare carriage return
 as CR NUL (RFC 854).  `telnet` gives whatever it serves a single CR for
 either pair, which is what a line ends with from a radio caller too.  A

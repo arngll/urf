@@ -320,6 +320,7 @@ fn inherited_connection() -> std::io::Result<TcpStream> {
     let stream = std::net::TcpStream::from(connection);
     stream.local_addr()?;
     end_if_gone_or_unread(&stream, serve::CLIENT_LIMITS)?;
+    rustix::net::sockopt::set_socket_oobinline(&stream, true)?;
     stream.set_nonblocking(true)?;
     TcpStream::from_std(stream)
 }
