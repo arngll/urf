@@ -4,7 +4,9 @@ Status: a draft for the owner to edit.  Nothing in it is built yet
 except where it says "today".  It follows two decisions of 28 December,
 made while the first station was being installed: the programs are split
 among `sbin`, `bin` and `libexec`, and the station's state is in
-systemd's state directory.
+systemd's state directory.  On 29 December the owner gave the split
+again, as the table below has it, and put a `spawn` service's own
+program with the helpers.
 
 ## The problem
 
@@ -28,8 +30,8 @@ in one directory.
 The **configuration** is read and never written.  It is the station's
 file and the file of each program that has one (`packetd.kdl`,
 `axinetd.kdl`, `timberwolf.kdl`, `aprsd.kdl`), with whatever else the
-operator keeps beside them, such as a program a `spawn` service runs or
-the `HTML` directory webd serves.  stationd is given the path of the
+operator keeps beside them, such as the `HTML` directory webd serves.
+stationd is given the path of the
 station's file, and that file names the others.  Root owns the
 directory and the daemon's user needs only to read it.
 
@@ -66,12 +68,17 @@ go in `libexec/urf`, which is never in `PATH`.
 |---|---|
 | `sbin` | `stationd`, `packetd`, `timberwolf`, `axinetd`, `userd`, `messagesd`, `chatd`, `webd`, and where a station runs them `aprsd`, `ipgated`, `lsockemud`, `kissemud`, `ether` |
 | `bin` | `call`, `packetctl` |
-| `libexec/urf` | `telnet`, `ssh`, `sftp`, `finger`, `smtp`, `pop3`, `imap`, `nntp`, `ftp`, `relay`, `term`, `ubbnode`, `rfmsgsfwd` |
+| `libexec/urf` | `telnet`, `ssh`, `sftp`, `finger`, `smtp`, `pop3`, `imap`, `nntp`, `ftp`, `relay`, `term`, `ubbnode`, `rfmsgsfwd`, and the program of a `spawn` service |
 
 `userd` is in `sbin` although the operator also runs it by hand
 (`userd add-sysop`), because it is the daemon and the command is
 administration.  `ether` is a modem with no radio in it, for trying a
 station without hardware, and goes where a modem goes.
+
+A `spawn` service runs a program of the operator's own for each call,
+as KZ2X's `pad` script starts the PAD.  It is started for a call like
+the others in `libexec/urf` and is installed there with them.  The
+service's `command` line gives its path, so nothing has to find it.
 
 ## How a program is found today
 
