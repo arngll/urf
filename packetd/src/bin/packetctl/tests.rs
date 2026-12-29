@@ -637,7 +637,7 @@ fn hello() -> Observed {
 
 #[test]
 fn monitor_takes_the_ports_to_watch() {
-    assert_eq!(monitoring(&["monitor"]).ports, vec![]);
+    assert!(monitoring(&["monitor"]).ports.is_empty());
     assert_eq!(monitoring(&["monitor", "vhf", "hf"]).ports, vec![vhf(), hf()]);
 }
 

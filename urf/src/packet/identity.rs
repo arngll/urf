@@ -174,8 +174,14 @@ pub enum FileError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
-    pub packetd: Option<crate::dial::SocketPath>,
+    pub packetd: Option<Packetd>,
     pub identity: Identity,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Packetd {
+    pub control: crate::dial::SocketPath,
+    pub sessions: Option<crate::dial::Address>,
 }
 
 impl File {

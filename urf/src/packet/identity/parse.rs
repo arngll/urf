@@ -8,13 +8,13 @@ use jiff::SignedDuration;
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use super::{
-    File, FileError, Identity, Netrom, NetromRoute, Port, PortNeighbor, Refused, Reserve, Rose,
-    nodes_apart,
+    File, FileError, Identity, Netrom, NetromRoute, Packetd, Port, PortNeighbor, Refused, Reserve,
+    Rose, nodes_apart,
 };
 use crate::ax25::wire::Path;
 use crate::kdl::schema::{
-    Args, Key, Kind, Positional, SOCKET_ADDRESS, Section, Type, key, kind, refused, some_values,
-    values, with,
+    Args, Key, Kind, Positional, SERVICE_ADDRESS, SOCKET_ADDRESS, Section, Type, key, kind,
+    refused, some_values, values, with,
 };
 use crate::kdl::{
     duration_text, kdl_children, kdl_node, kdl_str, named_options, nodes_named, shown,
@@ -98,7 +98,12 @@ static RESERVED: [Kind; 3] =
 
 pub static RESERVE: Section = Section { keys: &[key("address", Type::Addresses(&RESERVED))] };
 
-static PACKETD: Section = Section { keys: &[key("address", Type::Addresses(&SOCKET_ADDRESS))] };
+static PACKETD: Section = Section {
+    keys: &[
+        key("address", Type::Addresses(&SOCKET_ADDRESS)),
+        key("sessions", Type::Addresses(&SERVICE_ADDRESS)),
+    ],
+};
 
 static FILE: Section = Section {
     keys: &[
@@ -139,10 +144,13 @@ pub(super) fn file(text: &str) -> Result<File, FileError> {
     Ok(File { packetd, identity })
 }
 
-fn packetd(doc: &KdlDocument) -> Result<crate::dial::SocketPath, Refused> {
+fn packetd(doc: &KdlDocument) -> Result<Packetd, Refused> {
     const ADDRESS: &str = "packetd.address";
     let address = kdl_node(doc, "address").ok_or_else(|| Refused::Missing(ADDRESS.into()))?;
-    Ok(crate::kdl::socket_path(address, ADDRESS)?)
+    let sessions = kdl_node(doc, "sessions")
+        .map(|node| crate::kdl::service_address(node, "packetd.sessions"))
+        .transpose()?;
+    Ok(Packetd { control: crate::kdl::socket_path(address, ADDRESS)?, sessions })
 }
 
 pub fn netrom(doc: &KdlDocument) -> Result<Netrom, Refused> {

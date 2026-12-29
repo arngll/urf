@@ -46,7 +46,7 @@ packetd restarts.
 | `packetctl route add PREFIX MASK NEIGHBOR PORT` | Adds a ROSE route through a neighbor that is already configured. |
 | `packetctl route remove PREFIX MASK NEIGHBOR PORT` | Removes a ROSE route. |
 | `packetctl route forget NODE` | Forgets a learned NET/ROM destination. |
-| `packetctl monitor --sessions ADDRESS [PORT]...` | Prints each frame that packetd sends or receives on the ports named, or on every port if none is named, until it is interrupted ("Watching the frames", below). |
+| `packetctl monitor [--sessions ADDRESS] [PORT]...` | Prints each frame that packetd sends or receives on the ports named, or on every port if none is named, until it is interrupted ("Watching the frames", below). |
 
 A ROSE route in the file does not need a separate statement for its
 neighbor.  `apply` configures the station that the route goes through as
@@ -67,7 +67,7 @@ what is on the air.  It prints an entry for each frame as packetd sends
 or receives it:
 
 ```
-$ packetctl monitor --sessions unix:/run/packetd/sessions.sock vhf0 udp0
+$ packetctl monitor vhf0 udp0
 14:32:07 rx vhf0  N7LEM>NJ7P via RELAY*,WIDE2-2  I s3 r5 pid=F0 len=12
     Hello, world
 14:32:08 tx vhf0  NJ7P>N7LEM via RELAY  RR r4
@@ -83,12 +83,13 @@ that packetd cannot decode is not shown.
 A program that watches frames is a client of packetd, and packetd does
 not serve its clients on the control socket.  `monitor` therefore
 connects to the client socket, the one that `sessions` names in packetd's
-own configuration, and `--sessions` gives its address, which is
-`unix:PATH` or a URL.  packetctl's file names only the control socket, so
-`monitor` does not read the file, and the option is required.  The client
-socket exists once packetd has been told to serve its clients, which
-`packetctl up` or stationd does.  Whoever may connect to it may watch;
-the control socket is not needed.
+own configuration.  packetctl's file gives that socket's address in the
+`sessions` line of its `packetd` block, and `--sessions`, which is
+`unix:PATH` or a URL, gives another.  There is no default, and if neither
+names the socket, packetctl says so and exits.  The client socket exists
+once packetd has been told to serve its clients, which `packetctl up` or
+stationd does.  Whoever may connect to it may watch; the control socket
+is not needed.
 
 packetctl refuses to watch a port that packetd does not have, and says
 which ports it has:
@@ -107,6 +108,7 @@ failure status.  It does not connect again.
 ```kdl
 packetd {
     address unix "/run/packetd-control/control.sock"
+    sessions unix "/run/packetd/sessions.sock"
 }
 
 netrom {
@@ -151,7 +153,8 @@ port "vhf1" {
 
 | Statement | Means |
 |---|---|
-| `packetd { address unix\|url ... }` | Where packetd serves `packet.v1`. |
+| `packetd { address unix ... }` | packetd's control socket, the one that `control` names in packetd's own configuration. |
+| `packetd { sessions unix\|url ... }` | packetd's client socket, the one that `sessions` names in packetd's own configuration.  Only `monitor` uses it, and the line may be left out. |
 | `netrom { id; alias }` | The NET/ROM node.  `id` is the address that its links, circuits and NODES broadcasts come from, and `alias` is the alias that NODES gives it; without `alias` it has none.  Without this block packetd runs no NET/ROM. |
 | `netrom { route NEIGHBOR port= quality= inp3= negative-limit= }` | A static NET/ROM route.  The neighbor is locked on the port at the quality given, 1 to 255, and packetd brings up the link to it and keeps it up.  With `inp3=#true`, packetd also measures the link with INP3.  `negative-limit="30s"`, which only a neighbor with `inp3=#true` can have, is how long the link may take to accept word that a node is lost or further away.  When it takes longer, packetd drops the link and makes it again, as INP3 asks.  The limit is a time more than zero, with its unit, and is 10 s if not given; a slow link with a large window may need more.  `negative-limit="none"` leaves a slow link up (interop-gaps.md, "INP3 without a limit for negative news"). |
 | `rose { ax25; address ... }` | The ROSE node: the AX.25 address of its links, and every X.121 address it answers for, with one `address` for each.  Without this block packetd runs no ROSE. |

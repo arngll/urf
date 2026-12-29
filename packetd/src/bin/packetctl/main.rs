@@ -10,7 +10,7 @@ use urf::ax25::wire::Path;
 use urf::dial::SocketPath;
 use urf::netrom::routing::Quality;
 use urf::netrom::wire::{Inp3Settings, NegativeLimit, NeighborSettings};
-use urf::packet::identity::{File, Identity};
+use urf::packet::identity::{File, Identity, Packetd};
 use urf::packet::link::Mode;
 use urf::packet::wire::Bounded;
 use urf::packet::{self, Control};
@@ -237,12 +237,17 @@ impl Change {
     }
 }
 
+fn packetd_stanza(config: &std::path::Path) -> anyhow::Result<Option<Packetd>> {
+    let file = config.exists().then(|| read(config)).transpose()?;
+    Ok(file.and_then(|file| file.packetd))
+}
+
 fn packetd(args: &Args) -> anyhow::Result<SocketPath> {
     if let Some(given) = &args.packetd {
         return Ok(given.clone());
     }
-    let file = args.config.exists().then(|| read(&args.config)).transpose()?;
-    file.and_then(|file| file.packetd).with_context(|| {
+    let named = packetd_stanza(&args.config)?;
+    named.map(|packetd| packetd.control).with_context(|| {
         format!(
             "packetd's control socket is not known: give --packetd, or a packetd stanza in {}",
             args.config.display()
@@ -310,7 +315,9 @@ async fn run(mut args: Args) -> anyhow::Result<()> {
         return Ok(());
     }
     let command = match args.command.take() {
-        Some(Command::Monitor(monitor)) => return monitor.run(&mut std::io::stdout()).await,
+        Some(Command::Monitor(monitor)) => {
+            return monitor.run(&args.config, &mut std::io::stdout()).await;
+        }
         Some(Command::Control(command)) => command,
         None => ControlCommand::Apply,
     };
