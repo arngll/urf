@@ -1,29 +1,20 @@
 # Where an installed station's files go
 
-Status: a draft for the owner to edit.  Nothing in it is built yet
-except where it says "today".  It follows two decisions of 28 December,
-made while the first station was being installed: the programs are split
-among `sbin`, `bin` and `libexec`, and the station's state is in
-systemd's state directory.  On 29 December the owner gave the split
-again, as the table below has it, and put a `spawn` service's own
-program with the helpers.
+Status: approved by the owner and built (urf-knn.68.568).
 
 ## The problem
 
-Until now a station ran from a build tree or from a trial directory in
-which everything was in one place and everything was writable.  The
-first real installation showed what that had hidden.  Every program is
-found in the directory of the program that starts it, so all 23 had to
-be copied into one directory, and since that directory holds servers
-named `ssh`, `telnet` and `ftp` it cannot be in `PATH`, which leaves
-`stationd`, `packetctl` and `call` out of `PATH` too.  And some programs
-wrote beside the configuration file, which the daemon's user cannot do
-when root owns `/etc`.
+If every program is found in the directory of the program that starts
+it, all of them have to be installed in one directory.  Since that
+directory holds servers named `ssh`, `telnet` and `ftp`, it cannot be in
+`PATH`, and that leaves `stationd`, `packetctl` and `call` out of `PATH`
+too.  And a program that writes beside its configuration file fails when
+root owns `/etc`, because the daemon's user cannot write there.
 
 An installed station has four kinds of file, and each has a place that
 Unix and systemd already give it.  This document says which file goes
-where, and how a program finds another program once they are no longer
-in one directory.
+where, and how one program finds another when they are in different
+directories.
 
 ## The four places
 
@@ -31,8 +22,10 @@ The **configuration** is read and never written.  It is the station's
 file and the file of each program that has one (`packetd.kdl`,
 `axinetd.kdl`, `timberwolf.kdl`, `aprsd.kdl`), with whatever else the
 operator keeps beside them, such as the `HTML` directory webd serves.
-stationd is given the path of the
-station's file, and that file names the others.  Root owns the
+The operator writes that directory, so it belongs with the
+configuration, and not under `share` with files that a package installs.
+stationd is given the path of the station's file, and that file names the
+others.  Root owns the
 directory and the daemon's user needs only to read it.
 
 The **state** is what the station keeps between runs: the users, the
@@ -53,7 +46,7 @@ program that answered on it.
 The **programs** are the subject of the rest of this document.
 
 Nothing is written anywhere else.  In particular nothing is written
-beside the configuration file (urf-knn.68.566).
+beside the configuration file.
 
 ## Which program goes where
 
@@ -73,43 +66,23 @@ go in `libexec/urf`, which is never in `PATH`.
 `userd` is in `sbin` although the operator also runs it by hand
 (`userd add-sysop`), because it is the daemon and the command is
 administration.  `ether` is a modem with no radio in it, for trying a
-station without hardware, and goes where a modem goes.
+station without hardware, and goes where a modem goes.  `call` has the
+name of a program of ax25-apps.  A machine that has both in `PATH` runs
+whichever comes first, and a station that runs urf does not need the
+other.
 
 A `spawn` service runs a program of the operator's own for each call,
 as KZ2X's `pad` script starts the PAD.  It is started for a call like
 the others in `libexec/urf` and is installed there with them.  The
 service's `command` line gives its path, so nothing has to find it.
 
-## How a program is found today
+## How a program is found
 
-`stationd_session::programs::directory()` returns the directory of the
-program that is running, and every program that starts another joins a
-name to it:
-
-- stationd starts `userd`, `messagesd`, `chatd`, `webd` and `lsockemud`;
-  the modem, `axinetd` and packetd, whose command lines are in
-  station.kdl's `programs` section and may give a path of their own;
-  the program of each Internet listener, named for its protocol;
-  and `ubbnode` and `term` for calls over the air.
-- webd starts `ubbnode` for the terminal in a browser.
-- messagesd starts `rfmsgsfwd` for each call to a forwarding partner.
-- `telnet` and `ssh` start `ubbnode`, and `ssh` starts `sftp`.
-
-Linux gives a program its real path even when it was started through a
-symbolic link, so a link in `sbin` to a `stationd` in `libexec/urf`
-already works: stationd finds the others beside the real file.  That
-was tested.  It is a way to put `stationd` in `PATH` without changing
-anything, but it is not the split that was asked for, since the daemons
-would still be in `libexec`.
-
-## How a program is found after the split
-
-Two rules cover every case in the list above.
+Two rules cover every program that another program starts.
 
 A daemon is found beside the daemon that starts it.  stationd is in
 `sbin` and so are the services it starts and the three programs of the
-`programs` section, so this is today's rule and nothing changes.  A
-`programs` line may still give an absolute path, which is how a station
+`programs` section.  A `programs` line may still give an absolute path, which is how a station
 runs a modem or a packetd that is installed elsewhere.
 
 A program that is started for a connection, a session or a call is
@@ -121,24 +94,42 @@ libexec "/usr/local/libexec/urf"
 ```
 
 When the key is absent the helper directory is the directory of the
-program that is running, as it is today.  A build tree, a test and a
-station whose programs are all in one directory therefore need no key,
-and an installed station needs one line.
+program that is running.  A build tree, a test and a station whose
+programs are all in one directory therefore need no key, and an
+installed station needs one line.  The key is not required, as `sockets`
+is, because leaving it out writes nothing in an unexpected place, and
+because `stationd --check` finds the mistake if the helpers are
+elsewhere.
 
-Three programs in `sbin` start a helper, and each learns the directory
-the way it learns everything else.  stationd reads station.kdl.  webd
-reads it too, since stationd gives it the file's path.  messagesd does
-not read station.kdl; stationd gives it a stanza, and the stanza gains
-the directory.  `telnet` and `ssh` are themselves in the helper
-directory, and they also read station.kdl, so they use the key as well
-and there is one rule, not one for programs in `sbin` and another for
-programs in `libexec`.
+`Config::helpers` in the `urf-config` crate answers where the helpers
+are.  It takes the directory of the running program, which
+`stationd_session::programs::directory()` gives, and returns the
+directory that the key names or, without the key, the one it was given.
+Every program that reads station.kdl and starts a helper asks it.
+
+Five programs start a helper.  stationd starts the program of each
+Internet listener, named for its protocol, and `ubbnode` and `term` for
+calls over the air.  webd starts `ubbnode` for the terminal in a browser.
+`telnet` and `ssh` start `ubbnode`, and `ssh` starts `sftp`.  These four
+read station.kdl.  `telnet` and `ssh` are themselves in the helper
+directory, but they use the key as the others do, so that there is one
+rule and not a second one for programs in `libexec`.  The fifth is
+messagesd, which starts `rfmsgsfwd` for each call to a forwarding
+partner.  It does not read station.kdl but a stanza that stationd gives
+it, and the stanza always has the directory, as `libexec`.
+
+Linux gives a program its real path even when it was started through a
+symbolic link.  A link to `stationd` in some other directory therefore
+does not change where stationd looks for the daemons.
 
 `stationd --check` prints the path of every program the station would
-start and refuses the station when one is missing or cannot be
-executed.  Today it prints the command lines of the `programs` section
-and checks nothing, so a station with a program in the wrong place
-passes its check and fails when the first caller arrives.
+start, and refuses the station when one is missing or cannot be
+executed, naming the path and the reason.  Without this a station with a
+program in the wrong place would pass its check and fail when the first
+caller arrived.  The program of a `spawn` service is among those checked,
+although nothing has to find it.  A helper that no part of the
+configuration would start is not, so a station that forwards no mail over
+the air does not need `rfmsgsfwd` installed.
 
 ### What was considered and not chosen
 
@@ -153,42 +144,3 @@ first installation that names its directories otherwise breaks it.
 
 An environment variable in the unit is configuration that
 `stationd --check` cannot see.
-
-## What changes
-
-`programs::directory()` stays as the answer for daemons and as the
-default for helpers.  The configuration gains the key and a single
-function that answers "where are the station's helpers" from the key or
-the default, and stationd's listeners, its `ubbnode` and `term`, webd's
-`ubbnode`, messagesd's `rfmsgsfwd` and the session library's `ubbnode`
-and `sftp` ask it.  messagesd's stanza gains the directory.
-`stationd --check` gains the paths and the refusal.
-
-The documents that say a program "must be beside stationd's own"
-(`docs/stationd/config.md`, `handlers.md`, `supervision.md`,
-`session-manager.md`) say instead which of the two rules finds it.  The
-repository's README installs into the three directories, and the
-example station's unit runs `/usr/local/sbin/stationd`.
-
-The tests: a station whose helpers are in another directory answers a
-Telnet connection, a call over the air and a forwarding call; a station
-with no key finds them beside its own program, as every existing test
-already shows; `--check` refuses a station whose helper is missing and
-names the path it looked at.
-
-## For the owner to settle
-
-1. The key's name and place.  `libexec` in the `station` block is the
-   proposal.  `programs` is taken by the section of command lines.
-2. Whether the key is required, as `sockets` now is.  The proposal is
-   that it is not: its absence writes nothing and breaks nothing, and a
-   required key would have every test station say where its own build
-   directory is.
-3. `call` in `bin` has the name of ax25-apps' `call`.  A machine that
-   has both in `PATH` runs whichever comes first.  The proposal is to
-   leave the name, since a station that runs urf does not need the
-   other.
-4. The `HTML` directory webd serves is read from beside station.kdl.
-   It is configuration in the sense that the operator writes it, but a
-   package would install its files under `share`.  The proposal is to
-   leave it where it is until something is packaged.

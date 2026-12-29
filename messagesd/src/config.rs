@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use kdl::{KdlDocument, KdlNode};
 use urf::kdl::{invalid, kdl_children, kdl_node, kdl_str, string_of};
 use urf::station;
+use urf_config::programs::Helpers;
 use urf_config::{ConfigError, MailConfig};
 use urf_mail::{Gateway, message};
 
@@ -15,6 +16,7 @@ mod tests;
 pub struct Config {
     pub id: station::Id,
     pub storage: PathBuf,
+    pub helpers: Helpers,
     pub gateway: Option<Gateway>,
     pub mail: MailConfig,
 }
@@ -26,11 +28,14 @@ impl Config {
         };
         let id = required("id")?;
         let storage = required("storage")?;
+        let libexec = required("libexec")?;
         Ok(Self {
             id: id
                 .parse::<station::Id>()
                 .map_err(|e| invalid("messagesd.id", &id, e.to_string()))?,
             storage: storage.into(),
+            helpers: Helpers::parse(&libexec)
+                .map_err(|e| invalid("messagesd.libexec", &libexec, e.to_string()))?,
             gateway: kdl_node(stanza, "isp_gateway").map(gateway).transpose()?,
             mail: kdl_children(stanza, "bbs")
                 .map(MailConfig::parse)

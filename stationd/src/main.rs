@@ -4,13 +4,14 @@
 
 mod forward;
 mod mheard;
+mod programs;
 mod router;
 mod services;
 #[cfg(test)]
 mod sim_tests;
 mod summary;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -31,7 +32,7 @@ use urf::dial::Address;
 use urf::port_file::Listeners;
 use urf::stationd::lookup::Service;
 use urf_config::destinations::Destinations;
-use urf_config::programs::CommandLine;
+use urf_config::programs::{CommandLine, Daemons, Helpers};
 use urf_config::services::{Bindings, TlsConfig};
 use urf_config::{Command, ConfigError, Invocation};
 
@@ -46,73 +47,37 @@ fn packetd_state(sc: &urf_config::Config) -> String {
     }
 }
 
-fn check(invocation: &Invocation) -> anyhow::Result<()> {
-    let config = invocation.load()?;
-    packetd_sockets(&config, &Destinations::from_config(&config)?)?;
-    for line in summary::summary(&config) {
-        println!("{line}");
-    }
-    Ok(())
-}
-
-fn programs() -> anyhow::Result<PathBuf> {
+fn daemons() -> anyhow::Result<Daemons> {
     stationd_session::programs::directory().context("cannot find stationd's own program")
 }
 
-fn beside(program: impl AsRef<Path>) -> anyhow::Result<PathBuf> {
-    Ok(programs()?.join(program))
+fn check(invocation: &Invocation) -> anyhow::Result<()> {
+    let config = invocation.load()?;
+    let destinations = Destinations::from_config(&config)?;
+    packetd_sockets(&config, &destinations)?;
+    let daemons = daemons()?;
+    let helpers = config.helpers(&daemons);
+    let config_path = std::path::absolute(&invocation.config_path)?;
+    let programs = programs::listed(&config, &destinations, &daemons, &helpers, &config_path)?;
+    for line in summary::summary(&config) {
+        println!("{line}");
+    }
+    for program in &programs {
+        println!("program {program}");
+    }
+    Ok(programs::runnable(&programs, programs::executable)?)
 }
 
 fn services(
     sc: &urf_config::Config,
     socket_dir: &Locked,
-    config_path: &Path,
+    programs: Vec<ServiceProgram>,
     heard: Address,
     ttylink: Option<Address>,
     station: Station,
 ) -> anyhow::Result<Services> {
     let ttylink = ttylink.map(|address| (Service::TtyLink, address));
     let packetd = sc.tnc.as_ref().map(|tnc| (Service::Packetd, tnc.address.clone()));
-    let userd = ServiceProgram {
-        service: Service::Userd,
-        path: beside("userd")?,
-        stanza: sc.userd_stanza(),
-        config: None,
-        takes_descriptors: false,
-    };
-    let messagesd = ServiceProgram {
-        service: Service::Messagesd,
-        path: beside("messagesd")?,
-        stanza: sc.messagesd_stanza(),
-        config: None,
-        takes_descriptors: false,
-    };
-    let chatd = sc
-        .chatd_stanza()
-        .map(|stanza| {
-            let (service, path) = (Service::Chatd, beside("chatd")?);
-            anyhow::Ok(ServiceProgram {
-                service,
-                path,
-                stanza,
-                config: None,
-                takes_descriptors: true,
-            })
-        })
-        .transpose()?;
-    let http = sc.services.as_ref().and_then(|services| services.http.as_ref());
-    let webd = http
-        .map(|_| {
-            anyhow::Ok(ServiceProgram {
-                service: Service::Webd,
-                path: beside("webd")?,
-                stanza: "webd {\n}\n".to_owned(),
-                config: Some(config_path.to_owned()),
-                takes_descriptors: true,
-            })
-        })
-        .transpose()?;
-    let programs = [userd, messagesd].into_iter().chain(chatd).chain(webd).collect();
     let elsewhere = packetd.into_iter().chain(ttylink).chain([(Service::Heard, heard)]);
     Services::bind(socket_dir, programs, elsewhere, &sc.telemetry, station).with_context(|| {
         format!("cannot make the services' sockets in {}", socket_dir.path().display())
@@ -123,18 +88,18 @@ fn lsockemud(
     sc: &urf_config::Config,
     packetd: Option<&urf::packetd::Sockets>,
     services: &Services,
-) -> anyhow::Result<Option<Program>> {
-    let Some((lsockemud, packetd)) = sc.lsockemud.as_ref().zip(packetd) else { return Ok(None) };
+    daemons: &Daemons,
+) -> Option<Program> {
+    let (lsockemud, packetd) = sc.lsockemud.as_ref().zip(packetd)?;
     let stanza = lsockemud.stanza(&packetd.control);
-    Ok(Some(services.client("lsockemud", beside("lsockemud")?, stanza)))
+    Some(services.client("lsockemud", daemons.path("lsockemud"), stanza))
 }
 
-fn named(programs: Vec<(&'static str, &CommandLine)>) -> anyhow::Result<Vec<Program>> {
+fn named(programs: Vec<(&'static str, &CommandLine)>, daemons: &Daemons) -> Vec<Program> {
     programs
         .into_iter()
         .map(|(name, CommandLine { program, args })| {
-            let path = beside(program.as_path())?;
-            Ok(Program::with_arguments(name, path, args.clone()))
+            Program::with_arguments(name, daemons.path(program.as_path()), args.clone())
         })
         .collect()
 }
@@ -241,6 +206,7 @@ struct Starting<'a> {
     webd: Option<Passer>,
     directory: Directory,
     services: Vec<Program>,
+    helpers: Helpers,
     until: Until,
 }
 
@@ -271,17 +237,19 @@ async fn main() -> anyhow::Result<()> {
     let sockets = packetd_sockets(sc, &destinations)?;
     let socket_dir = Locked::open(&sc.storage.sockets)?;
     let mheard = mheard::Handle::open_in(&sc.storage.dir, sc.heard().map(|heard| heard.keep))?;
-    let packetd_and_its_modems = named(sc.programs.packetd_and_its_modems())?;
-    let mut clients_of_packetd = named(sc.programs.clients_of_packetd())?;
+    let daemons = daemons()?;
+    let helpers = sc.helpers(&daemons);
+    let packetd_and_its_modems = named(sc.programs.packetd_and_its_modems(), &daemons);
+    let mut clients_of_packetd = named(sc.programs.clients_of_packetd(), &daemons);
     let heard = socket_dir.path().join("heard.sock");
     mheard::socket::serve(&heard, mheard.clone())
         .with_context(|| format!("cannot serve the heard list on {}", heard.display()))?;
     let ttylink = destinations.ttylink().map(|port| (port, socket_dir.path().join("ttylink.sock")));
     let station = Station::started_at(jiff::Timestamp::now());
     let ttylink_at = ttylink.as_ref().map(|(_, path)| Address::Unix(path.clone()));
-    let services =
-        services(sc, &socket_dir, &config_path, Address::Unix(heard), ttylink_at, station)?;
-    clients_of_packetd.extend(lsockemud(sc, sockets.as_ref(), &services)?);
+    let programs = programs::services(sc, &daemons, &helpers, &config_path);
+    let services = services(sc, &socket_dir, programs, Address::Unix(heard), ttylink_at, station)?;
+    clients_of_packetd.extend(lsockemud(sc, sockets.as_ref(), &services, &daemons));
     if let Some((port, path)) = &ttylink {
         ttylink::socket::serve(path, (*port).clone())
             .with_context(|| format!("cannot serve TTY-Link on {}", path.display()))?;
@@ -315,6 +283,7 @@ async fn main() -> anyhow::Result<()> {
         webd,
         directory,
         services,
+        helpers,
         until: until.clone(),
     };
     let up = tokio::select! {
@@ -375,6 +344,7 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
         webd,
         directory,
         services,
+        helpers,
         until,
     } = starting;
     let my_id = sc.station.id;
@@ -418,16 +388,15 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
         ttylink: destinations.ttylink().cloned(),
         arriving: arriving.clone(),
     };
-    let handled =
-        stationd::handlers::listeners(sc, &destinations, &programs()?, certificate.as_ref())?;
+    let handled = stationd::handlers::listeners(sc, &destinations, &helpers, certificate.as_ref())?;
     let router = Arc::new(router::Router::new(
         destinations,
         users.auth.clone(),
         mheard.clone(),
         server.clone(),
         router::Settings {
-            ubbnode: beside("ubbnode")?,
-            term: beside("term")?,
+            ubbnode: helpers.path("ubbnode"),
+            term: helpers.path("term"),
             services: sc.services.clone().unwrap_or_default(),
             max_data_wait: sc.station.max_data_wait,
         },

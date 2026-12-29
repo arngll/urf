@@ -367,10 +367,10 @@ they arrived.  Line endings in what the child writes are converted to
 the origin's in cooked mode and left alone in raw.
 
 **Which program.**  The node, BBS, chat, CONVERS and ABTP services have
-their own blocks in the station configuration.  They run the ubbnode that
-is beside the program starting it, as `ubbnode node`, `ubbnode bbs`,
-`ubbnode chat`, `ubbnode convers` or `ubbnode abtp`.  A gateway is
-`ubbnode gateway NAME`.  A `spawn` block names any other program.
+their own blocks in the station configuration.  They run the ubbnode in
+the station's helper directory ([install-layout](install-layout.md)), as
+`ubbnode node`, `ubbnode bbs`, `ubbnode chat`, `ubbnode convers` or
+`ubbnode abtp`.  A gateway is `ubbnode gateway NAME`.  A `spawn` block names any other program.
 `stationd_session::session::Runs` makes this choice for stationd's router,
 `telnet`, `ssh` and `webd`.
 
@@ -467,7 +467,7 @@ If packetd refuses to hand the call over, stationd logs why, the call is
 rejected and no program is started.
 
 **Starting the program.**  The program is ubbnode, `term`, or the
-service's own.  stationd finds ubbnode and `term` beside its own program,
+service's own.  stationd finds ubbnode and `term` in the helper directory,
 and gives `term` the service's attachment and command as arguments.  Once
 stationd has the new connection it opens the session in `userd` and starts
 the program with:

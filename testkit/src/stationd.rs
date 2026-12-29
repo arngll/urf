@@ -26,6 +26,7 @@ use urf::station::testing::id;
 use urf::stationd::lookup::Service;
 use urf::stationd::testing::serving::Listening;
 use urf::time::Clock;
+use urf_config::programs::Helpers;
 use userd_client::sessions::Sessions;
 
 const WITHIN: Duration = Duration::from_secs(20);
@@ -157,13 +158,14 @@ impl Station {
 
     pub fn answering(&self, given: &Given) -> Answering {
         let config = urf_config::load(&given.config).expect("the station's configuration");
-        let programs = self.dir.path().to_owned();
+        let dir = self.dir.path().to_str().expect("a path in UTF-8");
+        let helpers = Helpers::parse(dir).expect("the directory of the programs");
         Answering::new(
             &config,
             &given.config,
             given.remote,
             self.directory(),
-            programs,
+            helpers,
             CancellationToken::new(),
         )
         .expect("what answers a caller")

@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::os::fd::AsFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -55,17 +55,34 @@ pub(crate) struct Router {
     settings: Settings,
 }
 
+pub(crate) fn answers_over_the_air<T: Clone>(
+    config: &urf_config::Config,
+    destinations: &Destinations<T>,
+) -> Vec<Service<T>> {
+    let netrom = config.netrom.as_ref().map(|netrom| netrom.id);
+    let called = destinations.ids().map(|(id, _)| *id).chain([config.station.id]).chain(netrom);
+    let rose = config.rose.iter().map(|_| Service::Node);
+    called.map(|id| destinations.service_for(&Address::Station(id))).chain(rose).collect()
+}
+
 pub(crate) fn hands_calls_over<T: Clone>(
     config: &urf_config::Config,
     destinations: &Destinations<T>,
 ) -> bool {
-    let netrom = config.netrom.as_ref().map(|netrom| netrom.id);
-    let mut called = destinations.ids().map(|(id, _)| *id).chain([config.station.id]).chain(netrom);
-    config.rose.is_some()
-        || called.any(|id| {
-            let service = destinations.service_for(&Address::Station(id));
-            !matches!(service, Service::TtyLink(_))
-        })
+    let services = answers_over_the_air(config, destinations);
+    services.iter().any(|service| !matches!(service, Service::TtyLink(_)))
+}
+
+pub(crate) fn over_the_air(program: Program, term: &Path) -> Program {
+    let how: &[&str] = match program.attach {
+        Attach::Tty => return program,
+        Attach::Pty { signals: true } => &["pty", "--"],
+        Attach::Pty { signals: false } => &["pty", "--no-signals", "--"],
+        Attach::Socket => &["socket", "--"],
+    };
+    let how = how.iter().map(OsString::from);
+    let args = how.chain([program.path.into()]).chain(program.args).collect();
+    Program { path: term.to_owned(), args, ..program }
 }
 
 impl Router {
@@ -139,21 +156,11 @@ impl Router {
     fn serving(&self, arrival: &Arrival) -> Serving {
         let service = self.destinations.service_for(&arrival.called);
         match Runs::of(&service, &self.settings.ubbnode) {
-            Runs::Program { program, .. } => Serving::Program(self.over_the_air(program)),
+            Runs::Program { program, .. } => {
+                Serving::Program(over_the_air(program, &self.settings.term))
+            }
             Runs::TtyLink(port) => Serving::TtyLink(port),
         }
-    }
-
-    fn over_the_air(&self, program: Program) -> Program {
-        let how: &[&str] = match program.attach {
-            Attach::Tty => return program,
-            Attach::Pty { signals: true } => &["pty", "--"],
-            Attach::Pty { signals: false } => &["pty", "--no-signals", "--"],
-            Attach::Socket => &["socket", "--"],
-        };
-        let how = how.iter().map(OsString::from);
-        let args = how.chain([program.path.into()]).chain(program.args).collect();
-        Program { path: self.settings.term.clone(), args, ..program }
     }
 
     fn heard(&self, caller: station::Id, port: Option<urf::port::Name>) {

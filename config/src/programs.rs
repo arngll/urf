@@ -2,8 +2,56 @@
 
 use std::ffi::OsString;
 use std::fmt;
+use std::path::{Path, PathBuf};
+
+use camino::{FromPathBufError, Utf8Path, Utf8PathBuf};
 
 use crate::services::Program;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Daemons(Utf8PathBuf);
+
+impl TryFrom<PathBuf> for Daemons {
+    type Error = FromPathBufError;
+
+    fn try_from(directory: PathBuf) -> Result<Self, FromPathBufError> {
+        Utf8PathBuf::try_from(directory).map(Self)
+    }
+}
+
+impl Daemons {
+    pub fn path(&self, program: impl AsRef<Path>) -> PathBuf {
+        self.0.as_std_path().join(program)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("is not an absolute path")]
+pub struct NotAbsolute;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Helpers(Utf8PathBuf);
+
+impl Helpers {
+    pub fn parse(directory: &str) -> Result<Self, NotAbsolute> {
+        let directory = Utf8Path::new(directory);
+        if directory.is_absolute() { Ok(Self(directory.to_owned())) } else { Err(NotAbsolute) }
+    }
+
+    pub fn path(&self, program: &str) -> PathBuf {
+        self.0.join(program).into()
+    }
+
+    pub(crate) fn directory(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl crate::Config {
+    pub fn helpers(&self, daemons: &Daemons) -> Helpers {
+        self.libexec.clone().unwrap_or_else(|| Helpers(daemons.0.clone()))
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandLine {

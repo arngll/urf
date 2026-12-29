@@ -8,7 +8,6 @@ use messagesd::calls::program::{LONGEST, Rfmsgsfwd, Settings};
 use messagesd::config::Config;
 use messagesd::store::Stores;
 use messagesd::{ANSWER_WITHIN, Started, Station};
-use stationd_session::programs;
 use stationd_session::station_socket::Directory;
 use urf::service::Service;
 use urf::stationd::lookup::Service as Found;
@@ -25,7 +24,7 @@ async fn main() -> anyhow::Result<()> {
     let lookup = service.station.lookup();
     let userd = lookup.find(Found::Userd).await.context("cannot find userd")?;
     let program = Rfmsgsfwd::new(Settings {
-        path: programs::directory()?.join("rfmsgsfwd"),
+        path: config.helpers.path("rfmsgsfwd"),
         station: config.id,
         mail: &config.mail,
         directory: Directory::of([Found::Messagesd, Found::Packetd], &lookup)

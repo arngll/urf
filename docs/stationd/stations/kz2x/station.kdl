@@ -23,6 +23,7 @@ station {
     info "KZ2X-1 Unix and public access dial-through for Amateur Radio Timesharing.  Cambridge MA USA\n"
     storage "/var/lib/stationd"
     sockets "/run/stationd/sockets"
+    libexec "/usr/local/libexec/urf"
 }
 
 netrom {
@@ -89,7 +90,7 @@ services {
     // gives the program its caller in the environment -- URF_REMOTE_USER,
     // URF_PROTOCOL -- so axpad is spawned directly.
     spawn "TIP" {
-        command "/opt/local/sbin/axpad"
+        command "/usr/local/libexec/urf/axpad"
         address ax25 "KZ2X-1"
         address netrom "KZPAD" quality=235
         attach "pty"

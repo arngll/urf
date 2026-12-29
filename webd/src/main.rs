@@ -28,11 +28,6 @@ const MONITOR: usize = 64;
 const GRACE: Duration = Duration::from_secs(5);
 const FINISH: Duration = Duration::from_secs(1);
 
-fn beside(program: &str) -> anyhow::Result<PathBuf> {
-    let programs = programs::directory().context("cannot find webd's own program")?;
-    Ok(programs.join(program))
-}
-
 fn packetd(directory: &Directory, log: &MonitorLog, stopping: &CancellationToken) -> Protocol {
     let Some(address) = directory.get(lookup::Service::Packetd) else { return Protocol::none() };
     let (monitor, _) = broadcast::channel(MONITOR);
@@ -64,6 +59,8 @@ async fn state(
     let messagesd = messagesd_client::Client::at(messagesd);
     let heard =
         directory.get(lookup::Service::Heard).context("the station serves no heard list")?;
+    let daemons = programs::directory().context("cannot find webd's own program")?;
+    let helpers = config.helpers(&daemons);
     let chat = config.services.as_ref().and_then(|services| services.chat.as_ref());
     let monitor_log = MonitorLog::new(MONITOR_LOG_CAPACITY);
     Ok(HttpState {
@@ -80,7 +77,7 @@ async fn state(
             .map(chatd_client::conference::Conferences::at),
         node: Node {
             server: session::Server::new(config_path, sessions, directory, GRACE),
-            ubbnode: beside("ubbnode")?,
+            ubbnode: helpers.path("ubbnode"),
         },
         station: Station {
             my_id: config.station.id,

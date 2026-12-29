@@ -1300,6 +1300,13 @@ fn node_alias_has_an_address(cfg: &crate::Config) -> Result<(), ConfigError> {
     }
 }
 
+fn parse_libexec(station: &KdlDocument) -> Result<Option<crate::programs::Helpers>, ConfigError> {
+    let Some(directory) = kdl_str(station, "libexec")? else { return Ok(None) };
+    let helpers = crate::programs::Helpers::parse(&directory)
+        .map_err(|e| invalid("station.libexec", &directory, e.to_string()))?;
+    Ok(Some(helpers))
+}
+
 /// Parse a [`KdlDocument`] into a [`crate::Config`].
 pub(crate) fn parse_station_config(doc: &KdlDocument) -> Result<crate::Config, ConfigError> {
     let Some(station_doc) = kdl_children(doc, "station") else {
@@ -1337,6 +1344,7 @@ pub(crate) fn parse_station_config(doc: &KdlDocument) -> Result<crate::Config, C
             .map(parse_programs)
             .transpose()?
             .unwrap_or_default(),
+        libexec: parse_libexec(station_doc)?,
     };
     node_alias_has_an_address(&cfg)?;
     cfg.reserve.beside(cfg.netrom.as_ref(), cfg.rose.as_ref())?;

@@ -21,6 +21,7 @@ use urf::station;
 use urf::telemetry::TelemetryConfig;
 use urf_config::destinations::{Destinations, Listening, Service};
 use urf_config::listener::{self, Serves};
+use urf_config::programs::Helpers;
 use urf_config::services::{Bindings, Destination, ServicesConfig, TcpBinding, TlsConfig};
 use urf_config::{Config, Transmit};
 
@@ -46,14 +47,14 @@ pub struct Listener {
 pub fn listeners<T: Clone>(
     config: &Config,
     destinations: &Destinations<T>,
-    programs: &Path,
+    helpers: &Helpers,
     certificate: Option<&TlsConfig>,
 ) -> Result<Vec<Listener>, Error> {
     let host_key = host_key::at(config)?;
     let mut served = telnet(config, destinations);
     served.extend(ssh(config, &host_key));
     served.extend(config.services.iter().flat_map(internet));
-    served.into_iter().map(|served| Listener::new(served, programs, certificate)).collect()
+    served.into_iter().map(|served| Listener::new(served, helpers, certificate)).collect()
 }
 
 struct Served {
@@ -154,14 +155,14 @@ fn internet(services: &ServicesConfig) -> Vec<Served> {
 impl Listener {
     fn new(
         Served { name, protocol, binding, stanza }: Served,
-        programs: &Path,
+        helpers: &Helpers,
         certificate: Option<&TlsConfig>,
     ) -> Result<Self, Error> {
         let files = internet_utils::tls::presented(&binding, certificate)?;
         Ok(Self {
             name,
             protocol,
-            program: programs.join(protocol.to_string()),
+            program: helpers.path(&protocol.to_string()),
             addr: binding.addr,
             stanza,
             tls: files.map(|files| Tls { starts: protocol.tls_starts(), files: files.clone() }),

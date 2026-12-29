@@ -98,6 +98,7 @@ static STATION_STANZA: Section = Section {
         with("position", Type::Value, values(2)),
         key("storage", Type::Value),
         key("sockets", Type::Value),
+        key("libexec", Type::Value),
         key("password_hash", Type::Block(&PASSWORD_HASH)),
         key("max_data_wait", Type::Value),
         key("shutdown_grace", Type::Value),

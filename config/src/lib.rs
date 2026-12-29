@@ -1013,6 +1013,7 @@ pub struct Config {
     pub userd: UserdConfig,
     pub messagesd: MessagesdConfig,
     pub programs: programs::Programs,
+    pub(crate) libexec: Option<programs::Helpers>,
 }
 
 impl Config {
@@ -1040,6 +1041,7 @@ impl Config {
             userd: UserdConfig::default(),
             messagesd: MessagesdConfig::default(),
             programs: programs::Programs::default(),
+            libexec: None,
         }
     }
 

@@ -26,6 +26,14 @@ sessions, `ubbnode.log`, are in `/var/lib/stationd`, and the sockets are in
 `/run/stationd/sockets`.  systemd makes `/var/lib/stationd` and
 `/run/stationd` for the station's user, as the unit below asks.
 
+The programs are in two directories.  stationd and the daemons it starts
+are in `/usr/local/sbin`.  The programs that are started for a
+connection, a session or a call are in `/usr/local/libexec/urf`, which
+`station.kdl` names as `libexec`, and `axpad`, the station's own
+dial-through program, is installed there with them.  That directory is
+not in `PATH`, since `ssh`, `telnet` and `ftp` there are the station's
+servers ([install-layout](../../design/install-layout.md)).
+
 Each channel in `timberwolf.kdl` has a `device`, which names the sound
 card of its radio.  ALSA knows a card by an id and by a number, and
 timberwolf accepts either: `hw:CARD=Device,DEV=0` and `hw:CARD=1,DEV=0`
@@ -57,7 +65,9 @@ one route is named `KZ2X`, so a frame has to be for KZ2X, with any SSID,
 to be sent there.
 
 `stationd --check /etc/urf/station.kdl` says what would run, with the
-arguments of each program.
+arguments of each program.  It also gives the path of every program the
+station would start, and fails if one of them is missing or cannot be
+executed.
 
 One systemd unit runs the station:
 
@@ -68,7 +78,7 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-ExecStart=/usr/local/libexec/urf/stationd /etc/urf/station.kdl
+ExecStart=/usr/local/sbin/stationd /etc/urf/station.kdl
 User=urf
 SupplementaryGroups=audio dialout
 AmbientCapabilities=CAP_NET_BIND_SERVICE
@@ -82,15 +92,12 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-The other programs are installed beside stationd, in a directory that
-is not in `PATH`, since `ssh`, `telnet` and `ftp` there are the
-station's servers.  With `KillMode=mixed`
-systemd sends SIGTERM to stationd alone, and stationd stops the programs
-it started in the reverse of the order it started them in
-([supervision](../../design/supervision.md)).  If stationd dies, systemd
-kills whatever is left before it starts stationd again, so that there are
-never two packetds.  A station that is stopped waits a minute for its
-callers to finish, packetd may take half a minute to disconnect its
-links, and stopping a program can take five seconds, or 25 for the
-modem, before stationd kills it.  The limit of three minutes leaves time
-for all of it.
+With `KillMode=mixed` systemd sends SIGTERM to stationd alone, and
+stationd stops the programs it started in the reverse of the order it
+started them in ([supervision](../../design/supervision.md)).  If
+stationd dies, systemd kills whatever is left before it starts stationd
+again, so that there are never two packetds.  A station that is stopped
+waits a minute for its callers to finish, packetd may take half a minute
+to disconnect its links, and stopping a program can take five seconds,
+or 25 for the modem, before stationd kills it.  The limit of three
+minutes leaves time for all of it.

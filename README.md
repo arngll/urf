@@ -292,22 +292,41 @@ plain `cargo build --release` builds these and everything else
 in the workspace.  `aprsd`, `ipgated`, `kissemud` and `lsockemud`
 are built the same way by a station that wants them.
 
-The programs go together in one directory:
+The programs go in three directories.  The daemons go in `sbin`,
+the programs a person runs at a shell go in `bin`, and the
+programs that another program starts for one connection, session
+or call go in `libexec/urf`:
 
 ```sh
-sudo install -d /usr/local/libexec/urf
-( cd target/release && sudo install -m 755 \
-    stationd ubbnode packetd axinetd call packetctl timberwolf \
-    userd messagesd chatd webd \
-    telnet ssh sftp term finger smtp pop3 imap nntp ftp relay \
-    rfmsgsfwd \
-    /usr/local/libexec/urf/ )
+sudo install -d /usr/local/sbin /usr/local/bin /usr/local/libexec/urf
+cd target/release
+sudo install -m 755 \
+    stationd packetd axinetd timberwolf userd messagesd chatd webd \
+    /usr/local/sbin/
+sudo install -m 755 call packetctl /usr/local/bin/
+sudo install -m 755 \
+    ubbnode telnet ssh sftp term finger smtp pop3 imap nntp ftp \
+    relay rfmsgsfwd \
+    /usr/local/libexec/urf/
 ```
 
-stationd looks for each program it starts in the directory its
-own program is in, which is why they share one.  That directory
-holds programs named `ssh`, `telnet` and `ftp`, which are the
-station's servers, so it stays out of `PATH`.
+`aprsd`, `ipgated`, `kissemud` and `lsockemud` are daemons too and
+go in `sbin`.  stationd finds the daemons it starts in the
+directory of its own program.  The others are found in the
+directory that the station's configuration file names as
+`libexec`:
+
+```kdl
+station {
+    libexec "/usr/local/libexec/urf"
+}
+```
+
+A station without that line has all of its programs in one
+directory.  `libexec/urf` holds programs named `ssh`, `telnet` and
+`ftp`, which are the station's servers, so it stays out of `PATH`.
+`docs/stationd/design/install-layout.md` says why the programs are
+divided this way.
 
 Nothing else has a fixed place.  stationd is given the path of
 the station's configuration file, and that file names the
@@ -328,6 +347,10 @@ packetd --check packetd.kdl
 axinetd --check axinetd.kdl
 timberwolf --check timberwolf.kdl
 ```
+
+`stationd --check` also prints the path of every program the
+station would start, and fails if one is missing or cannot be
+executed.
 
 A new station has no sysop until `userd add-sysop CALL
 station.kdl` names one.

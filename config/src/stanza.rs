@@ -195,10 +195,13 @@ impl crate::Config {
 }
 
 impl crate::Config {
-    pub fn messagesd_stanza(&self) -> String {
+    pub fn messagesd_stanza(&self, helpers: &crate::programs::Helpers) -> String {
         let storage = self.messagesd.storage.as_ref().unwrap_or(&self.storage.dir);
-        let mut settings =
-            vec![bare("id", self.station.id.to_string()), bare("storage", path(storage))];
+        let mut settings = vec![
+            bare("id", self.station.id.to_string()),
+            bare("storage", path(storage)),
+            bare("libexec", helpers.directory().to_owned()),
+        ];
         settings.extend(self.isp.as_ref().map(|isp| {
             node("isp_gateway", isp.remote_email.iter().map(|bbs| entry(bbs.to_string())))
         }));

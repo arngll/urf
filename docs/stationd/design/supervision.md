@@ -215,9 +215,13 @@ connection close.
 One supervisor, `stationd::supervisor`, runs both kinds, because what
 it does with a program that has ended does not depend on what the
 program was given.  It starts the programs in order and gives each a
-task that waits for it to end.  stationd looks for a service's program
-beside its own, as it does for `ubbnode`, and so also for a program that
-the configuration names by a relative path.
+task that waits for it to end.  Every program here is a daemon, and
+stationd looks for a daemon beside its own program.  That is so for the
+services, for `lsockemud`, and for a program that the configuration names
+by a relative path.  The programs started for a connection, a session or a
+call are found by another rule ([install-layout](install-layout.md)), so
+stationd writes the helper directory into `messagesd`'s block as `libexec`,
+and `messagesd` starts `rfmsgsfwd` from it.
 
 A program starts after those it depends on.  The modem is first, then
 `axinetd`, then packetd, which connects to both.  stationd then

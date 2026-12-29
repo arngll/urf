@@ -32,6 +32,16 @@ programs stationd starts and with what arguments, what lsockemud serves,
 where each listener and service answers, what call each gateway places,
 and how each forwarding partner is reached.
 
+The last lines give the path of every program that the station would
+start, each as `program NAME: PATH`: the daemons in the order stationd
+starts them, then the helpers, which are the programs started for a
+connection, a session or a call, and then the program of each `spawn`
+block.  A program that nothing in the configuration would start is not
+listed.  If one of those listed is missing or cannot be executed,
+`stationd --check` names it with its path and the reason, and fails.  It
+asks as the user who runs it, so a check by the station's own user is
+the one that says what the station can do.
+
 `stationd --port-file PATH` and `aprsd --port-file PATH` write the
 addresses they bound to `PATH` once everything is listening, as a JSON
 list of `service` and `address`.  This is how to find the port that was
@@ -181,6 +191,7 @@ so.
 | `station.id` | station ID | required | The station ID, at which the node answers and from which it calls. |
 | `station.storage` | path | `"./data"` | The directory of the SQLite databases, the SSH host key and `ubbnode.log`, the log of every session's ubbnode, which the web interface's log viewer shows; `":memory:"` keeps nothing, and the station then has a new host key each time it starts and no log of its sessions.  `messagesd.storage` can put the messages somewhere else. |
 | `station.sockets` | path | required | The directory of the Unix-domain sockets on which the station's services answer.  stationd makes it, open to its own user alone, and makes each service's socket in it when it starts.  Two stationds cannot share one: the second does not start (stationd). |
+| `station.libexec` | absolute path | the directory of the program that asks | The directory of the helpers, the programs started for a connection, a session or a call: `telnet`, `ssh`, `sftp`, `finger`, `smtp`, `pop3`, `imap`, `nntp`, `ftp`, `relay`, `term`, `ubbnode` and `rfmsgsfwd`.  A station whose programs are all in one directory needs no such line ([install-layout](design/install-layout.md)). |
 | `station.ctext` | string | `""` | The connect text sent to a caller (ubbnode). |
 | `station.info` | string | `""` | What the `INFO` command shows (ubbnode). |
 | `station.locator` | string | `""` | The Maidenhead locator, which the web interface reports (webd). |
@@ -386,8 +397,8 @@ configuration in which its address is also the node's, a service's or a
 
 stationd starts lsockemud once packetd has the station's identity and
 serves its clients, and tells it where packetd's sockets are, so the
-stanza needs the `tnc` section and says nothing of them.  The program
-must be beside stationd's own.  `stationd --check` prints the service
+stanza needs the `tnc` section and says nothing of them.  The program is
+a daemon, found beside stationd's own.  `stationd --check` prints the service
 socket, the interfaces, the users and the neighbors, and says when
 lsockemud refuses routing updates.  It does not ask the kernel for its
 interfaces.  lsockemud does when it starts, and does not run if the
@@ -516,11 +527,12 @@ programs {
 }
 ```
 
-If the path of a program is relative, stationd looks for it beside its
-own program.  The arguments are passed as they are written.  They name
-the program's own configuration file, which stationd does not read.  A
-relative path among them is relative to the directory stationd was
-started in.
+These programs are daemons.  If the path of one is relative, stationd
+looks for it beside its own program, and an absolute path names a program
+that is installed elsewhere.  The arguments are passed as they are
+written.  They name the program's own configuration file, which stationd
+does not read.  A relative path among them is relative to the directory
+stationd was started in.
 
 stationd does not start a program that has no line here.  If the station
 needs one, something else has to run it, and `tnc` still says where
@@ -590,16 +602,16 @@ refused, with a note that it belongs under `services`.
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `services.node` | block | The node's command interface: where it answers besides the station ID. |
-| `services.telnet` | block | Telnet bindings; the listener keys below.  stationd starts the program `telnet`, which must be beside its own, for each connection. |
-| `services.ssh` | block | SSH bindings.  stationd starts the program `ssh`, which must be beside its own, for each connection, and `ssh` starts `sftp` for a client that asks for files. |
+| `services.telnet` | block | Telnet bindings; the listener keys below.  stationd starts the program `telnet`, a helper in the directory `station.libexec` names, for each connection. |
+| `services.ssh` | block | SSH bindings.  stationd starts the program `ssh`, a helper in the directory `station.libexec` names, for each connection, and `ssh` starts the helper `sftp` for a client that asks for files. |
 | `services.http` | block | The web interface. |
-| `services.finger` | block | A finger listener; the listener keys.  stationd starts the program `finger`, which must be beside its own, for each connection. |
+| `services.finger` | block | A finger listener; the listener keys.  stationd starts the program `finger`, a helper in the directory `station.libexec` names, for each connection. |
 | `services.finger.address` | `tcp "host" port`, repeats | As `services.telnet.address`.  Every service that only listens takes it. |
 | `services.chat` | block | The chat conference, which `chatd` runs. |
 | `services.convers` | block | The CONVERS conference, which `chatd` runs. |
 | `services.aprs` | block | The APRS daemon, aprsd, that the node's APRS pages and commands read. |
 | `services.bbs` | block | The BBS: its settings, where it answers, and its listeners. |
-| `services.relay` | block | The FBB relay port.  stationd starts the program `relay`, which must be beside its own, for each connection. |
+| `services.relay` | block | The FBB relay port.  stationd starts the program `relay`, a helper in the directory `station.libexec` names, for each connection. |
 | `services.spawn` | blocks | `spawn "NAME" { … }`, an external command offered as a service. |
 | `services.gateway` | blocks | `gateway "NAME" { … }`, a callsign that places a call for whoever reaches it, as LinBPQ's CMDALIAS. |
 
@@ -735,11 +747,11 @@ its listeners.  The BBS runs if this block is present.
 | `services.bbs.filters` | block | none | Message filters; below. |
 | `services.bbs.autofwd` | block | none | Automatic route selection; below. |
 | `services.bbs.address` | an address kind, repeats | none | Where the BBS answers; the address kinds. |
-| `services.bbs.smtp` | block | none | An SMTP listener; the listener keys.  stationd starts the program `smtp`, which must be beside its own, for each connection. |
-| `services.bbs.pop3` | block | none | A POP3 listener; the listener keys.  stationd starts the program `pop3`, which must be beside its own, for each connection. |
-| `services.bbs.nntp` | block | none | An NNTP listener; the listener keys.  stationd starts the program `nntp`, which must be beside its own, for each connection. |
-| `services.bbs.imap` | block | none | An IMAP listener; the listener keys.  stationd starts the program `imap`, which must be beside its own, for each connection. |
-| `services.bbs.ftp` | block | none | An FTP listener.  stationd starts the program `ftp`, which must be beside its own, for each connection. |
+| `services.bbs.smtp` | block | none | An SMTP listener; the listener keys.  stationd starts the program `smtp`, a helper in the directory `station.libexec` names, for each connection. |
+| `services.bbs.pop3` | block | none | A POP3 listener; the listener keys.  stationd starts the program `pop3`, a helper in the directory `station.libexec` names, for each connection. |
+| `services.bbs.nntp` | block | none | An NNTP listener; the listener keys.  stationd starts the program `nntp`, a helper in the directory `station.libexec` names, for each connection. |
+| `services.bbs.imap` | block | none | An IMAP listener; the listener keys.  stationd starts the program `imap`, a helper in the directory `station.libexec` names, for each connection. |
+| `services.bbs.ftp` | block | none | An FTP listener.  stationd starts the program `ftp`, a helper in the directory `station.libexec` names, for each connection. |
 | `services.bbs.ftp.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`.  With a `tls` block the client connects in the clear and asks for TLS with `AUTH TLS` (explicit FTPS).  Until it has, no user name or password is taken.  A file or listing is sent only over TLS, by a data connection that resumes the control connection's TLS session.  Implicit FTPS (`ftps://`, port 990) is not served. |
 | `services.bbs.ftp.passive_ports` | two integers | `49152 65535` | The lowest and the highest port for passive data connections, each from 1 to 65535, shared by all FTP clients.  A range whose first port is above its last is refused.  Each transfer in progress takes one port, so the range limits how many can run at once. |
 | `services.bbs.charset` | string | `"iso-8859-1"` | The character set of mail from the air that is neither ASCII nor UTF-8, by the name that mail programs know it by, such as `"koi8-r"` or `"ibm850"`.  The Internet's servers and the gateway to the Internet provider label such text with it, and the web pages show the text as it decodes it.  The web terminal offers it beside UTF-8.  It changes nothing in what is stored or forwarded.  A name that is not 1 to 40 letters, digits, `-`, `_`, `+` and dots is refused; one that no mail program knows is not. |
@@ -885,7 +897,7 @@ services {
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.spawn.command` | program and arguments | required | `command "/usr/local/bin/wx" "--raw"`. |
+| `services.spawn.command` | program and arguments | required | `command "/usr/local/bin/wx" "--raw"`.  A program named without a directory is looked for in `PATH`. |
 | `services.spawn.attach` | `"tty"`, `"socket"` or `"pty"` | required | How the program is attached to the session.  `socket` is a socket pair with no discipline.  A line that a telnet caller ends with CR LF or CR NUL ends there with CR alone, as a line from the air does.  `pty` is a fresh pseudo-terminal, and `signals=#false` clears `ISIG`; it echoes what an Internet caller types and not what a caller over the air types.  `tty` is for a program that controls a line discipline itself.  From the Internet it is a socket pair under stationd's discipline, which the program controls through `Tty` on its station socket.  Over the air the program is handed the call, a connection to packetd on standard input, so an ordinary program with an `ax25` or `netrom` address must say `pty` or `socket` (session-manager.md 4.1.1).  There is no default: a block without `attach` is refused. |
 | `services.spawn.address` | an address kind, repeats | none | Where the command answers; the address kinds. |
 

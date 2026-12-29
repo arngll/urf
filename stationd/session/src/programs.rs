@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: ISC
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use tokio::process::Command;
 use urf::stationd::open_files;
+use urf_config::programs::Daemons;
 
-pub fn directory() -> std::io::Result<PathBuf> {
+pub fn directory() -> std::io::Result<Daemons> {
     let me = std::env::current_exe()?;
-    me.parent().map(ToOwned::to_owned).ok_or_else(|| std::io::ErrorKind::NotFound.into())
+    let directory = me.parent().ok_or(std::io::ErrorKind::NotFound)?;
+    Daemons::try_from(directory.to_owned()).map_err(|e| e.into_io_error())
 }
 
 pub fn command(program: &Path) -> Command {
@@ -30,7 +32,7 @@ mod tests {
     #[test]
     fn the_stations_programs_are_beside_the_one_that_is_running() {
         let me = std::env::current_exe().unwrap();
-        assert_eq!(directory().unwrap().join(me.file_name().unwrap()), me);
+        assert_eq!(directory().unwrap().path(me.file_name().unwrap()), me);
     }
 
     #[tokio::test]

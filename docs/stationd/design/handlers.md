@@ -494,19 +494,21 @@ starts and not when the first client connects.
 
 ## Starting
 
-stationd looks for a handler's program beside its own, under the name of
-the protocol.  `stationd::handlers::listeners` makes the list of
-listeners from the configuration: for each, its name, address, program,
-stanza and certificate.  The name is the one under which stationd
-publishes the port ([config](../config.md)): the protocol's, the
-service's, `ttylink.operator`, or `spawn.` or `gateway.` followed by the
-name of the block.  With the prefix, a block may be named `telnet` and
-still be told from the station's own telnet port.  The listeners of
-services are the TCP addresses in `Destinations`, the table by which
-`telnet` finds the service again, so no address in the table is left
-without a listener.  Making the list is a pure function, and so is
-the step from a listener and the two addresses of a connection to the
-environment.
+stationd looks for a handler's program in the station's helper
+directory, under the name of the protocol.  The helper directory is the
+one that `station.libexec` names, or the directory of stationd's own
+program if the station names none ([install-layout](install-layout.md)).
+`stationd::handlers::listeners` makes the list of listeners from the
+configuration: for each, its name, address, program, stanza and
+certificate.  The name is the one under which stationd publishes the
+port ([config](../config.md)): the protocol's, the service's,
+`ttylink.operator`, or `spawn.` or `gateway.` followed by the name of
+the block.  With the prefix, a block may be named `telnet` and still be
+told from the station's own telnet port.  The listeners of services are
+the TCP addresses in `Destinations`, the table by which `telnet` finds
+the service again, so no address in the table is left without a
+listener.  Making the list is a pure function, and so is the step from a
+listener and the two addresses of a connection to the environment.
 
 If the program cannot be started, stationd logs the reason and the
 connection closes.  The listener stays, so a program that is installed

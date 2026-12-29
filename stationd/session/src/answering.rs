@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -19,6 +19,7 @@ use urf::stationd::lookup::{self, Lookup};
 use urf::transport::{Address, Protocol};
 use urf_config::Config;
 use urf_config::destinations::Destinations;
+use urf_config::programs::Helpers;
 use urf_config::services::{Attach, Destination};
 use urf_term::Mode;
 use userd_client::auth::AuthService;
@@ -57,7 +58,7 @@ pub struct Answering {
     auth: AuthService,
     directory: Directory,
     server: Server,
-    programs: PathBuf,
+    helpers: Helpers,
     stop: CancellationToken,
 }
 
@@ -70,7 +71,8 @@ impl Answering {
     ) -> Result<Self, Error> {
         let config = urf_config::load(config_path).map_err(|e| Error::Config(format!("{e:#}")))?;
         let directory = Directory::found_by(lookup).await?;
-        Self::new(&config, config_path, remote, directory, programs::directory()?, stop)
+        let helpers = config.helpers(&programs::directory()?);
+        Self::new(&config, config_path, remote, directory, helpers, stop)
     }
 
     pub fn new(
@@ -78,7 +80,7 @@ impl Answering {
         config_path: &Path,
         remote: SocketAddr,
         directory: Directory,
-        programs: PathBuf,
+        helpers: Helpers,
         stop: CancellationToken,
     ) -> Result<Self, Error> {
         let userd = directory.get(lookup::Service::Userd).ok_or(Error::NoUserd)?;
@@ -91,7 +93,7 @@ impl Answering {
             auth,
             directory,
             server,
-            programs,
+            helpers,
             stop,
         })
     }
@@ -102,7 +104,7 @@ impl Answering {
 
     pub fn runs(&self, destination: &Destination) -> Runs<()> {
         let service = self.destinations.service_named(destination);
-        Runs::of(&service, &self.programs.join("ubbnode"))
+        Runs::of(&service, &self.helpers.path("ubbnode"))
     }
 
     async fn refusal(&self, id: station::Id) -> Option<Refusal> {
@@ -157,7 +159,7 @@ impl Answering {
             return;
         }
         let program = Program {
-            path: self.programs.join("sftp"),
+            path: self.helpers.path("sftp"),
             args: Vec::new(),
             attach: Attach::Socket,
             service: "sftp".to_owned(),
