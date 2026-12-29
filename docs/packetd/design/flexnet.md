@@ -201,8 +201,9 @@ send, sends a routes message with no entry and the suffix `+`, and waits
 up to 3000 ticks, after which it fails the link.  The node with the turn
 then sends everything it has to send and ends its last routes message
 with `-`, which gives the turn away.  That last message has no entry
-when there was nothing left to send.  A node that is given the turn when it did not ask sends what it
-has, which may be nothing, and gives it straight back.
+when there was nothing left to send.  A node that is given the turn when
+it did not ask sends what it has, which may be nothing, and gives it
+straight back.
 
 A node fails the link when the other breaks these rules: entries arrive
 while the node itself has the turn, a `+` arrives when the node does not
@@ -222,7 +223,21 @@ already announced.
 **Failing.**  A node that fails a link forgets what it learned over it,
 disconnects without waiting for what is queued, and places the link
 again after 1800 ticks.  A link that takes more than 600 ticks to come
-up is failed in the same way.
+up is failed in the same way, and so is one that the AX.25 layer reports
+as down.  A neighbor may be one whose link we only answer and never
+place.  Its link is failed in the same way, and is answered again at
+once.
+
+When the neighbor resets the AX.25 link, the node forgets what it
+learned over it and begins again as the node that answered: it sends its
+hello.
+
+**What is sent when.**  Of what arrives before the neighbor's hello,
+only a probe has an effect: it is answered.  A node whose own ceiling is
+under 3000 sends a ceiling message after its hello, and sends another
+whenever its ceiling changes.  When several things are due at once they
+go in this order: the hello, a ceiling, the answer to a probe, a probe,
+routes.
 
 The model `docs/packetd/formal/flexnet_link.tla` checks the hello and
 the turns: two nodes that follow these rules never see a fault, never
@@ -397,6 +412,24 @@ state machine that is given messages and ticks and says what to send.
 `routes` is the table: what each neighbor announced, which is used, what
 is owed to each neighbor, the hold-down and the ceiling.  Time is given
 to them, so tests run them without a clock.
+
+`peer` does not hold the table and `routes` does not hold a link.  A
+`peer` is told that its link came up, and whether we placed it, that it
+was reset, and that it went down.  It is given each message that
+arrives, each tick, how many frames wait on the link, and the entries
+`routes` owes its neighbor.  It answers with the messages to send and
+with what `routes` has to know: the neighbor's range from its hello, the
+cost of the link, the entries the neighbor announced, its ceiling, its
+pause, which entries were sent, and that the neighbor is to be
+forgotten.  `routes` is asked what it owes a neighbor, and whether new
+routes and lower costs may be among it, which `peer` knows from its
+probe and its queue.
+
+The states of `peer` are those of `flexnet_link.tla`, and its tests
+drive two of them joined by queues through that model's actions and
+check its invariants after each.  The tests of `routes` join several
+tables, take links down and bring them back, and check what
+`flexnet_routes.tla` checks when the tables are at rest.
 
 The thread in packetd owns one `routes` and a `peer` for each neighbor.
 It places and answers the links with the calls the NET/ROM router uses
