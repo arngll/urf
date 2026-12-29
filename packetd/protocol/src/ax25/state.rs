@@ -2655,6 +2655,14 @@ impl LinkContext {
         self.retime();
     }
 
+    fn settle_unanswered(&mut self, modulus: Modulus) {
+        self.settle(NegotiatedParams {
+            ack_timeout: self.configured.ack_timeout,
+            max_retries: self.configured.max_retries,
+            ..NegotiatedParams::defaults_at(modulus)
+        });
+    }
+
     /// Take what a negotiation `agreed`, keeping what XID has no field
     /// for, and wait as long as it says: T1 is the greater of the two
     /// offered (6.3.2) and N1 sizes the longest frame.
@@ -3225,12 +3233,12 @@ fn no_negotiation(ctx: &mut LinkContext) -> ConnectRequestResult {
         };
         return ConnectRequestResult::Refused(Disconnected, effects);
     }
-    ctx.settle(NegotiatedParams::v2_0_defaults());
+    ctx.settle_unanswered(Modulus::Mod8);
     ConnectRequestResult::Sabm(SabmSent::new(), ask(ctx, Unnumbered::Sabm))
 }
 
 fn ask_tentatively(ctx: &mut LinkContext) -> ConnectRequestResult {
-    ctx.settle(NegotiatedParams::defaults_at(Modulus::Mod128));
+    ctx.settle_unanswered(Modulus::Mod128);
     ConnectRequestResult::SabmeTried(SabmeTried::new(), ask(ctx, Unnumbered::Sabme))
 }
 

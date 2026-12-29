@@ -844,6 +844,15 @@ link afresh, T1 being the greater of the two offered (6.3.2), as far as
 a peer may raise it (see `XidParams::negotiate`), and N1
 the longest frame the channel floor is measured from.
 
+T1 and N2 are settled between two offers, each the greater of them
+(6.3.2).  A station that refuses the XID or does not answer it has
+offered nothing, so the port's `t1` and `n2` stand for the tentative
+SABME and for the SABM that follows it, as they do on a link the other
+station asked for and on a call under `v20` or `v20+`
+(`LinkContext::settle_unanswered`).  The rest of the default set is as
+6.3.2 gives it: implicit reject, 256 octets, and a window of 4 at
+modulo 8 and 32 at modulo 128, each still bounded by the port's own.
+
 Per-link state: each data-link instance tracks its negotiated parameters
 independently.  Some peers may be v2.2, others v2.0 simultaneously.
 
