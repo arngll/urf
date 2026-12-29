@@ -984,7 +984,7 @@ impl Asked for Refused {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asking<M: Asked> {
     /// Connection attempts so far.
-    pub(crate) retry_count: u8,
+    pub(crate) requests: NonZeroU8,
     pub(crate) asked: PhantomData<M>,
     /// The session hung up while this was asked.  C4.2 requeues the
     /// request rather than drop it, so the UA that answers is answered
@@ -1000,7 +1000,12 @@ pub struct Asking<M: Asked> {
 impl<M: Asked> Asking<M> {
     /// The first request, with nothing asked of it yet.
     pub(crate) fn new() -> Self {
-        Self { retry_count: 0, asked: PhantomData, disconnect_requested: false, asked_again: false }
+        Self {
+            requests: NonZeroU8::MIN,
+            asked: PhantomData,
+            disconnect_requested: false,
+            asked_again: false,
+        }
     }
 }
 
@@ -3542,7 +3547,7 @@ impl<M: Asked> Asking<M> {
     /// The same request, marked refused.
     fn refused(self) -> SabmeRefused {
         Asking {
-            retry_count: self.retry_count,
+            requests: self.requests,
             asked: PhantomData,
             disconnect_requested: self.disconnect_requested,
             asked_again: self.asked_again,
@@ -3571,24 +3576,35 @@ impl<M: Asked> Asking<M> {
             let (next, effects) = gave_up();
             return Retry::GiveUp(next, effects);
         }
-        let next = Self { retry_count: self.retry_count + 1, ..self };
-        Retry::Again(next, ask(ctx, M::KIND))
+        Retry::Again(self.requested_again(), ask(ctx, M::KIND))
     }
 
     pub(crate) fn attempt(&self, ctx: &LinkContext) -> Attempt {
-        let by_n2 = u16::from(ctx.params.max_retries) + 1;
+        let by_n2 = u16::from(ctx.params.max_retries);
         let by_call = ctx
             .call
             .filter(|_| !self.asked_again)
-            .map(|call| u16::from(self.retry_count) + u16::from(call.left()));
+            .map(|call| u16::from(self.unanswered()) + u16::from(call.left()));
         Attempt {
-            number: u16::from(self.retry_count) + 1,
+            number: u16::from(self.requests.get()),
             of: by_call.map_or(by_n2, |by_call| by_call.min(by_n2)),
         }
     }
 
+    pub(crate) fn unanswered(&self) -> u8 {
+        self.requests.get() - 1
+    }
+
+    fn requested_again(self) -> Self {
+        Self { requests: self.requests.saturating_add(1), ..self }
+    }
+
+    fn sent_n2(&self, ctx: &LinkContext) -> bool {
+        self.requests.get() >= ctx.params.max_retries
+    }
+
     fn out_of_tries(&self, ctx: &mut LinkContext) -> bool {
-        self.retry_count >= ctx.params.max_retries || (!self.asked_again && ctx.call_spent())
+        self.sent_n2(ctx) || (!self.asked_again && ctx.call_spent())
     }
 }
 
@@ -3598,11 +3614,10 @@ impl SabmeTried {
             let (next, effects) = gave_up();
             return ConnectRequestResult::Refused(next, effects);
         }
-        if self.retry_count >= ctx.params.max_retries {
+        if self.sent_n2(ctx) {
             return self.on_refusal_waited(ctx);
         }
-        let next = Self { retry_count: self.retry_count + 1, ..self };
-        ConnectRequestResult::SabmeTried(next, ask(ctx, Unnumbered::Sabme))
+        ConnectRequestResult::SabmeTried(self.requested_again(), ask(ctx, Unnumbered::Sabme))
     }
 }
 

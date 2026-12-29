@@ -343,7 +343,8 @@ pub struct XidSent {
 }
 
 pub struct Asking<M: Asked> {  // a SABM or a SABME out; which is the
-    retry_count: u8,           // type, not a field
+                               // type, not a field
+    requests: NonZeroU8,       // how many have been sent
     asked: PhantomData<M>,
     disconnect_requested: bool, // the session hung up meanwhile
 }
@@ -712,7 +713,12 @@ the SABME.  The state's type says which command is out.
    what it does not know, as some TNCs do, or one that is not there.
    The SABME is asked N2 times like any other request, and after the
    last of them the call goes on with SABM at 6.3.2's default set, which
-   is asked N2 times in its turn (`SabmeTried::on_silence`).  The port's
+   is asked N2 times in its turn (`SabmeTried::on_silence`).  N2 counts
+   the requests themselves and not the repeats of the first: Establish
+   Data Link sets RC to 1 (C4.7a), and T1 running out with RC at N2 ends
+   the asking (C4.2, C4.6).  `Asking::requests` is therefore how many
+   have gone out, which is never none, and what a session is told of
+   its call's attempts is that number and N2.  The port's
    limit on the tries of one call, where it sets one, counts the XIDs,
    the SABMEs and the SABMs together and may end the call before the
    SABM is reached.  A station that ignores SABME therefore costs a
@@ -1443,8 +1449,10 @@ nothing listening for a call back, answers the new SABM(E) with DM and
 the link is down.  LinBPQ closes its session on a reset anyway
 (`InformPartner` ahead of `L2SABM`, line 1291), so it sees no
 difference.  A session that hangs up meanwhile has the release
-confirmed and nothing asked for again, and N2 unanswered DISCs end the
-link with error H as they would any release.
+confirmed and nothing asked for again.  A DISC that stays unanswered is
+sent again N2 times, N2 + 1 in all, and then the link ends with error H
+as it would on any release: C4.4 sets RC to 0 with the first DISC, where
+Establish Data Link sets it to 1 with the first SABM(E).
 
 The session can ask for the same.  A connect request on a link that is
 up (DL-CONNECT Request, C4.4a and C4.5a) starts the link over as an FRMR
@@ -8500,7 +8508,7 @@ message or takes nothing of what it is sent, it aborts instead
 link that the neighbor placed as well.  If others use a link that is given
 up it starts over ("The users of a link", above).  Otherwise the link
 thread sends DISC and waits for the answer, sending it again when T1 runs
-out, up to N2 times, and a network layer that still has its end of the link
+out, up to N2 times more, and a network layer that still has its end of the link
 hears `Closed` when that wait is over (urf-knn.68.432).
 
 One link per pair of stations on a port, shared: a call to a station a
