@@ -30,6 +30,7 @@ async fn answers(t: &TestBbs, partner: Option<Offer>, lines: Vec<&str>) -> Vec<S
         Proven::Nothing,
         urf::station::testing::id("N7LEM"),
         userd::test_util::sessions(),
+        FIVE_MINUTES,
     )
     .called_over(Protocol::Ax25);
     mode.run(io.tty(), &mut state).await;

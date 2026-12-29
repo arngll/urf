@@ -152,7 +152,7 @@ async fn hear(seat: Seat, writer: TtyWriter) {
 mod tests {
     use bytes::Bytes;
     use tokio::time::Instant;
-    use urf::circuit::{Circuit, Received, pair};
+    use urf::circuit::{Circuit, IdleLimit, Received, pair};
     use urf_term::{Applied, Change, EchoPolicy, Error};
 
     use super::*;
@@ -177,7 +177,7 @@ mod tests {
     fn state_with(outbound: Option<OnePacketEvery>) -> State {
         let outbound = outbound.map(|outbound| Arc::new(outbound) as Arc<dyn Outbound>);
         let mut state = test_state().carried_by(outbound);
-        state.idle_timeout = IDLE_LIMIT;
+        state.idle_limit = IdleLimit::After(IDLE_LIMIT);
         state
     }
 

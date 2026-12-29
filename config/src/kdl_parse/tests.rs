@@ -316,6 +316,7 @@ station {
             password_hash: argon2::Params::DEFAULT,
             max_data_wait: std::time::Duration::from_millis(20),
             shutdown_grace: std::time::Duration::from_secs(60),
+            idle_limit: IdleLimit::After(Duration::from_secs(300)),
         }
     );
     assert_eq!(cfg.storage.dir, std::path::Path::new("/var/lib/ubbnode"));
@@ -333,6 +334,35 @@ fn radio_output_waits_as_long_as_max_data_wait_says_and_20ms_unless_it_says() {
     assert_eq!(parsed("").unwrap(), std::time::Duration::from_millis(20));
     assert_eq!(parsed("max_data_wait \"50ms\"").unwrap(), std::time::Duration::from_millis(50));
     assert_eq!(parsed("max_data_wait 0").unwrap(), std::time::Duration::ZERO);
+}
+
+#[test]
+fn a_session_may_be_idle_as_long_as_idle_limit_says_and_five_minutes_unless_it_says() {
+    let parsed = |line: &str| {
+        crate::parse_kdl_station_config(&format!(
+            "station {{\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n    {line}\n}}\n"
+        ))
+        .map(|parsed| parsed.into_config().station.idle_limit)
+        .map_err(|refused| refused.to_string())
+    };
+    let after = |seconds| Ok(IdleLimit::After(Duration::from_secs(seconds)));
+    assert_eq!(parsed(""), after(300));
+    assert_eq!(parsed("idle-limit \"30m\""), after(1800));
+    assert_eq!(parsed("idle-limit 90"), after(90));
+    assert_eq!(parsed("idle-limit #null"), Ok(IdleLimit::Never));
+    for zero in ["0", "\"0s\""] {
+        let written = zero.trim_matches('"');
+        assert_eq!(
+            parsed(&format!("idle-limit {zero}")),
+            Err(format!("invalid value for idle-limit: '{written}' (write #null for no limit)"))
+        );
+    }
+    assert_eq!(
+        parsed("idle-limit \"soon\""),
+        Err("invalid value for idle-limit: 'soon' \
+             (not a duration such as \"24h\" or \"90m\")"
+            .to_owned())
+    );
 }
 
 #[test]

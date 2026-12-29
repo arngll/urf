@@ -512,7 +512,7 @@ mod tests {
     use crate::session::Proven;
     use crate::session::mock_io::MockIo;
     use crate::test_util::{
-        config_with_w1aw, spawn_station, spawn_station_with_config, test_state,
+        FIVE_MINUTES, config_with_w1aw, spawn_station, spawn_station_with_config, test_state,
     };
     use urf::station::testing::id;
 
@@ -760,13 +760,23 @@ mod tests {
         keep_warnings();
         let (ts, _cancel) = spawn_station_with_config(config_with_w1aw());
         let maker = ts.maker();
-        let state =
-            State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+        let state = State::new(
+            id("VK2DOT"),
+            Proven::Nothing,
+            id("N7LEM"),
+            userd::test_util::sessions(),
+            FIVE_MINUTES,
+        );
         let mut mode: Box<dyn Mode> = maker.abtp(&state).await;
 
         let mut io = MockIo::new();
-        let mut state =
-            State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+        let mut state = State::new(
+            id("VK2DOT"),
+            Proven::Nothing,
+            id("N7LEM"),
+            userd::test_util::sessions(),
+            FIVE_MINUTES,
+        );
         assert_eq!(mode.run(io.tty(), &mut state).await, None);
         assert_eq!(
             warnings_about("ABTP from VK2DOT"),

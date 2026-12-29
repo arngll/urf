@@ -220,6 +220,7 @@ mod tests {
 
     use chatd_client::conference::Event;
     use tokio::sync::oneshot;
+    use urf::circuit::IdleLimit;
     use urf::station::testing::id;
 
     use super::*;
@@ -271,7 +272,7 @@ mod tests {
         while tokio::time::timeout(queued, writer.write_str("line\n")).await.is_ok() {}
 
         let mut state = test_state();
-        state.idle_timeout = Duration::from_secs(300);
+        state.idle_limit = IdleLimit::After(Duration::from_secs(300));
         let began = state.last_activity;
         fake.publish(&down(Event::Arrived { topic, member: here("KZ2X", "Dan") }));
         let clock = async {

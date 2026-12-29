@@ -12,7 +12,7 @@ use tokio::time::Instant;
 use tonic::{Request, Response, Status};
 
 use super::*;
-use crate::circuit::{Circuit, Close, Outgoing, Reason, Received};
+use crate::circuit::{Circuit, Close, IdleLimit, Outgoing, Reason, Received};
 use crate::packet::calls::{Cause, Figures};
 use crate::packet::double::example::{
     ax25_caller, ax25_established, handed_ax25, handed_netrom, handed_rose, netrom_caller,
@@ -765,7 +765,9 @@ async fn hanging_up_returns_once_packetd_has_what_was_sent_and_has_closed_the_ci
         packetd.send_on(0, Bytes::from_static(b"unread"));
     }
     taken.circuit.send(Bytes::from_static(b"73")).await.unwrap();
-    let hung_up = soon(taken.circuit.hang_up(Instant::now(), Duration::from_secs(300))).await;
+    let hung_up =
+        soon(taken.circuit.hang_up(Instant::now(), IdleLimit::After(Duration::from_secs(300))))
+            .await;
     assert_eq!(hung_up, Ok(()));
     assert_eq!((packetd.written(0), packetd.disconnects(0)), (vec!["73".into()], 1));
 }

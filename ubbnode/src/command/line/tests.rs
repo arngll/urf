@@ -7,12 +7,12 @@ use bytes::Bytes;
 use stationd_session::session::internet_terminal;
 use stationd_session::tty;
 use tokio::time::Instant;
-use urf::circuit::{self, Outbound, Outgoing, Received};
+use urf::circuit::{self, IdleLimit, Outbound, Outgoing, Received};
 use urf_mail::message;
 
 use super::*;
 use crate::session::mock_io::MockIo;
-use crate::test_util::{OnePacketEvery, test_state, within_an_hour};
+use crate::test_util::{OnePacketEvery, state_limited_to, test_state, within_an_hour};
 
 type Lines = Arc<Mutex<Vec<BString>>>;
 type Shown = Arc<Mutex<Vec<(String, u64)>>>;
@@ -97,7 +97,7 @@ async fn seconds_until_timeout(outbound: Option<Arc<dyn Outbound>>) -> u64 {
     let mut io = MockIo::new();
     let _user = io.feed();
     let mut state = test_state().carried_by(outbound);
-    state.idle_timeout = Duration::from_secs(300);
+    state.idle_limit = IdleLimit::After(Duration::from_secs(300));
     let began = Instant::now();
     assert_eq!(LineMode::new(Greeter::new()).run(io.tty(), &mut state).await, None);
     assert_eq!(io.take_output().await, ["Hello\n", "> ", "Timeout\n"]);
@@ -126,6 +126,32 @@ async fn a_session_with_no_circuit_of_its_own_goes_idle_at_its_limit() {
     assert_eq!(seconds_until_timeout(None).await, 300);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_session_ends_at_the_limit_of_its_station() {
+    let mut io = MockIo::new();
+    let _user = io.feed();
+    let mut state = state_limited_to(IdleLimit::After(Duration::from_secs(1800)));
+    let began = Instant::now();
+    assert_eq!(LineMode::new(Greeter::new()).run(io.tty(), &mut state).await, None);
+    assert_eq!(io.take_output().await, ["Hello\n", "> ", "Timeout\n"]);
+    assert_eq!(began.elapsed().as_secs(), 1800);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_session_at_a_station_with_no_limit_stays_until_its_caller_leaves() {
+    let mut io = MockIo::new();
+    let user = io.feed();
+    let mut state = state_limited_to(IdleLimit::Never);
+    let began = Instant::now();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(86_400)).await;
+        drop(user);
+    });
+    assert_eq!(LineMode::new(Greeter::new()).run(io.tty(), &mut state).await, None);
+    assert_eq!(io.take_output().await, ["Hello\n", "> "]);
+    assert_eq!(began.elapsed().as_secs(), 86_400);
+}
+
 #[tokio::test]
 async fn a_line_too_long_is_not_taken_and_the_next_one_is() {
     let long = "x".repeat(5000);
@@ -152,7 +178,7 @@ async fn a_line_too_long_is_activity() {
     let mut io = MockIo::new();
     let user = io.feed();
     let mut state = test_state();
-    state.idle_timeout = Duration::from_secs(300);
+    state.idle_limit = IdleLimit::After(Duration::from_secs(300));
     let began = Instant::now();
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(200)).await;
@@ -165,7 +191,7 @@ async fn a_line_too_long_is_activity() {
 
 async fn time_to_end(greeter: Greeter, io: &mut MockIo) -> Duration {
     let mut state = test_state();
-    state.idle_timeout = Duration::from_secs(300);
+    state.idle_limit = IdleLimit::After(Duration::from_secs(300));
     let mut mode = LineMode::new(greeter);
     let began = Instant::now();
     assert_eq!(within_an_hour(mode.run(io.tty(), &mut state)).await, None);
@@ -231,7 +257,7 @@ async fn read_two(outbound: Option<Arc<dyn Outbound>>) -> (Vec<(String, u64)>, V
     io.push_input("R 1 2");
     let _user = io.feed();
     let mut state = test_state().carried_by(outbound);
-    state.idle_timeout = Duration::from_secs(300);
+    state.idle_limit = IdleLimit::After(Duration::from_secs(300));
     assert_eq!(LineMode::new(greeter).run(io.tty(), &mut state).await, None);
     let shown = shown.lock().unwrap().clone();
     (shown, io.take_output().await)

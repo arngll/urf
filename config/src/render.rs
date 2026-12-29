@@ -12,6 +12,7 @@ use crate::stanza::{
     prop, relay, tcp_address, value, with_children,
 };
 use crate::{IspConfig, Security, Transmit, ttylink};
+use urf::circuit::IdleLimit;
 use urf::packet::identity;
 use urf::rose;
 use urf::rose::Prefix;
@@ -185,6 +186,10 @@ fn station_stanza(cfg: &crate::Config) -> KdlNode {
     children.push(password_hash(&station.password_hash));
     children.push(duration("max_data_wait", station.max_data_wait));
     children.push(duration("shutdown_grace", station.shutdown_grace));
+    children.push(match station.idle_limit {
+        IdleLimit::After(limit) => duration("idle-limit", limit),
+        IdleLimit::Never => value("idle-limit", KdlValue::Null),
+    });
     block("station", children)
 }
 

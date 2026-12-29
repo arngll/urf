@@ -174,6 +174,7 @@ mod tests {
     use crate::session::mock_io::MockIo;
     use crate::test_util::{test_state, within_an_hour};
     use urf::circuit::Circuit;
+    use urf::circuit::IdleLimit;
     use urf::circuit::pair;
     use urf::circuit::testing::{Script, Scripted};
     use urf::circuit::{Loss, ResetReason};
@@ -569,7 +570,7 @@ mod tests {
     /// timeout with `last_activity` backdated 2 seconds.
     fn expired_state() -> State {
         let mut state = test_state();
-        state.idle_timeout = Duration::from_secs(1);
+        state.idle_limit = IdleLimit::After(Duration::from_secs(1));
         state.last_activity = Instant::now() - Duration::from_secs(2);
         state
     }
@@ -587,7 +588,7 @@ mod tests {
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(io.take_output().await, ["Connected\n", "Timeout\n"]);
         within_an_hour(hung_up.cancelled()).await;
-        assert!(state.idle_deadline() > Instant::now());
+        assert!(!state.idle_timeout());
     }
 
     #[tokio::test(start_paused = true)]
@@ -603,7 +604,7 @@ mod tests {
             std::future::pending::<()>().await;
         });
         let mut state = test_state();
-        state.idle_timeout = Duration::from_secs(300);
+        state.idle_limit = IdleLimit::After(Duration::from_secs(300));
         let began = Instant::now();
 
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
@@ -624,7 +625,7 @@ mod tests {
             while script.send(Received::Data(Bytes::from("line\n"))).await.is_ok() {}
         });
         let mut state = test_state();
-        state.idle_timeout = Duration::from_secs(300);
+        state.idle_limit = IdleLimit::After(Duration::from_secs(300));
         let began = Instant::now();
 
         assert_eq!(within_an_hour(mode.run(io.tty(), &mut state)).await, None);
@@ -687,7 +688,7 @@ mod tests {
         let mut io = MockIo::new();
         io.feed().send(Bytes::from("73\r/B\r")).await.unwrap();
         let mut state = test_state();
-        state.idle_timeout = Duration::from_secs(300);
+        state.idle_limit = IdleLimit::After(Duration::from_secs(300));
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
     }
 

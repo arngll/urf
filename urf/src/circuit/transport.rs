@@ -587,7 +587,7 @@ mod channel_adapter_tests {
     async fn hanging_up_an_in_memory_circuit_ends_it_for_the_far_end_after_what_was_sent() {
         let (near, mut far) = pair(4);
         near.send(Bytes::from_static(b"73")).await.unwrap();
-        assert_eq!(near.hang_up(Instant::now(), LIMIT).await, Ok(()));
+        assert_eq!(near.hang_up(Instant::now(), IdleLimit::After(LIMIT)).await, Ok(()));
         assert_eq!(far.recv().await, Received::Data(Bytes::from_static(b"73")));
         assert_eq!(far.recv().await, Received::Closed(Close::normal()));
     }
@@ -1096,7 +1096,7 @@ mod channel_adapter_tests {
             cleared.send(()).unwrap();
         });
         let began = Instant::now();
-        let waited = circuit.hang_up(began, LIMIT).await;
+        let waited = circuit.hang_up(began, IdleLimit::After(LIMIT)).await;
         let seconds = began.elapsed().as_secs();
         HungUp { waited, seconds, aborted: ending.aborted.is_cancelled() }
     }

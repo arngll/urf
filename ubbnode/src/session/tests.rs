@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use crate::test_util::{FIVE_MINUTES, state_limited_to, test_state};
 use urf_term::Typed;
 use userd_client::auth::Role;
 
@@ -15,6 +16,7 @@ async fn prompt_format() {
         Proven::Callsign(Role::Sysop.into()),
         id("N7LEM"),
         userd::test_util::sessions(),
+        FIVE_MINUTES,
     );
     assert_eq!(session.prompt(), "N7LEM > ");
 }
@@ -26,6 +28,7 @@ async fn idle_timeout_fresh() {
         Proven::Callsign(Role::Sysop.into()),
         id("N7LEM"),
         userd::test_util::sessions(),
+        FIVE_MINUTES,
     );
     assert!(!session.idle_timeout());
 }
@@ -37,8 +40,9 @@ async fn a_session_goes_idle_at_its_limit_and_activity_starts_the_count_again() 
         Proven::Callsign(Role::Sysop.into()),
         id("N7LEM"),
         userd::test_util::sessions(),
+        FIVE_MINUTES,
     );
-    session.idle_timeout = Duration::from_secs(10);
+    session.idle_limit = IdleLimit::After(Duration::from_secs(10));
     tokio::time::advance(Duration::from_secs(9)).await;
     assert!(!session.idle_timeout());
     tokio::time::advance(Duration::from_secs(1)).await;
@@ -54,6 +58,7 @@ async fn touch_resets_activity() {
         Proven::Callsign(Role::Sysop.into()),
         id("N7LEM"),
         userd::test_util::sessions(),
+        FIVE_MINUTES,
     );
     session.touch();
     assert!(!session.idle_timeout());
@@ -61,8 +66,13 @@ async fn touch_resets_activity() {
 
 #[tokio::test]
 async fn apply_listen_mask_sets_field() {
-    let mut session =
-        State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+    let mut session = State::new(
+        id("N7LEM"),
+        Proven::Nothing,
+        id("N7LEM"),
+        userd::test_util::sessions(),
+        FIVE_MINUTES,
+    );
     assert!(session.listen.is_empty());
     let text =
         session.apply_listen(PortSet::default().with(port(1)).unwrap().with(port(3)).unwrap());
@@ -105,8 +115,13 @@ fn a_set_names_its_ports_in_order() {
 
 #[tokio::test]
 async fn apply_listen_mask_off() {
-    let mut session =
-        State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+    let mut session = State::new(
+        id("N7LEM"),
+        Proven::Nothing,
+        id("N7LEM"),
+        userd::test_util::sessions(),
+        FIVE_MINUTES,
+    );
     session.listen = PortSet::default().with(port(8)).unwrap();
     let text = session.apply_listen(PortSet::default());
     assert!(session.listen.is_empty());
@@ -115,8 +130,13 @@ async fn apply_listen_mask_off() {
 
 #[tokio::test]
 async fn apply_paclen_sets_field() {
-    let session =
-        State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+    let session = State::new(
+        id("N7LEM"),
+        Proven::Nothing,
+        id("N7LEM"),
+        userd::test_util::sessions(),
+        FIVE_MINUTES,
+    );
     let text = session.apply_paclen(NonZeroU16::new(236).unwrap());
     assert_eq!(session.paclen.get(), NonZeroU16::new(236));
     assert_eq!(text, "Paclen: 236\n");
@@ -128,30 +148,45 @@ fn port(n: u16) -> urf::port::Num {
 
 #[tokio::test]
 async fn apply_idletime_sets_field() {
-    let mut session =
-        State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
-    let text = session.apply_idletime(IdleLimit::After(Duration::from_secs(600)));
-    assert_eq!(session.idle_timeout, Duration::from_secs(600));
+    let mut session = test_state();
+    let text = session.apply_idletime(IdleTime::After(Duration::from_secs(600)));
+    assert_eq!(session.idle_limit, IdleLimit::After(Duration::from_secs(600)));
     assert_eq!(text, "Idle timeout: 600 seconds\n");
 }
 
 #[tokio::test]
-async fn apply_idletime_zero_shows_default() {
-    let mut session =
-        State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
-    session.idle_timeout = Duration::from_secs(500);
-    let text = session.apply_idletime(IdleLimit::Default);
-    assert_eq!(session.idle_timeout, Duration::from_secs(300));
-    assert_eq!(text, "Idle timeout: default (300s)\n");
+async fn apply_idletime_zero_goes_back_to_the_stations_limit() {
+    let half_an_hour = IdleLimit::After(Duration::from_secs(1800));
+    let mut session = state_limited_to(half_an_hour);
+    session.apply_idletime(IdleTime::After(Duration::from_secs(500)));
+    let text = session.apply_idletime(IdleTime::Station);
+    assert_eq!(session.idle_limit, half_an_hour);
+    assert_eq!(text, "Idle timeout: default (1800s)\n");
+}
+
+#[tokio::test]
+async fn apply_idletime_zero_goes_back_to_no_limit_at_a_station_that_has_none() {
+    let mut session = state_limited_to(IdleLimit::Never);
+    assert_eq!(session.idletime_status(), "Idle timeout: never\n");
+    session.apply_idletime(IdleTime::After(Duration::from_secs(500)));
+    assert_eq!(session.idletime_status(), "Idle timeout: 500 seconds\n");
+    let text = session.apply_idletime(IdleTime::Station);
+    assert_eq!(session.idle_limit, IdleLimit::Never);
+    assert_eq!(text, "Idle timeout: default (never)\n");
 }
 
 #[tokio::test]
 async fn defaults_are_zero() {
-    let session =
-        State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+    let session = State::new(
+        id("N7LEM"),
+        Proven::Nothing,
+        id("N7LEM"),
+        userd::test_util::sessions(),
+        FIVE_MINUTES,
+    );
     assert!(session.listen.is_empty());
     assert_eq!(session.paclen.get(), None);
-    assert_eq!(session.idle_timeout, Duration::from_secs(300));
+    assert_eq!(session.idle_limit, IdleLimit::After(Duration::from_secs(300)));
 }
 
 use super::mock_io::MockIo;
@@ -163,8 +198,13 @@ use userd_client::sessions::Number;
 fn make_session_parts(io: &mut MockIo) -> Session {
     let (mut ts, _cancel) = spawn_station();
     ts.packet = std::sync::Arc::new(urf::packetd::Protocol::none());
-    let state =
-        State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+    let state = State::new(
+        id("VK2DOT"),
+        Proven::Nothing,
+        id("N7LEM"),
+        userd::test_util::sessions(),
+        FIVE_MINUTES,
+    );
     Session::new(io.take_tty(), state, ts.maker(), ts.app_modes(), mode::Next::Node)
 }
 
@@ -177,8 +217,8 @@ async fn the_modes_of_a_session_start_at_once_while_userd_does_not_answer() {
     let seat = sessions.seat(Number::new(1).unwrap());
     let mut io = MockIo::with_input(vec!["C G8BPQ", "BYE"]);
     let mut session = make_session_parts(&mut io);
-    session.state =
-        State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"), sessions).seated(Some(seat));
+    session.state = State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"), sessions, FIVE_MINUTES)
+        .seated(Some(seat));
     let ended = tokio::time::timeout(Duration::from_secs(4), session.run()).await;
     assert_eq!(ended, Ok(()), "userd has five seconds to answer each request");
     assert_eq!(
@@ -218,7 +258,8 @@ async fn a_userd_that_answers_late_ends_with_the_newest_of_what_a_session_did_me
     let (late, far) = tokio::net::UnixStream::pair().unwrap();
     let seat = Sessions::over(urf::dial::over(far)).seat(opened.seat.number());
     let state =
-        State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"), sessions.clone()).seated(Some(seat));
+        State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"), sessions.clone(), FIVE_MINUTES)
+            .seated(Some(seat));
     state.doing("node", Lines::Shown);
     late.readable().await.unwrap();
     state.doing("BBS", Lines::Shown);
@@ -328,7 +369,7 @@ async fn run_idletime_updates_session() {
     let mut io = MockIo::with_input(vec!["IDLETIME 600"]);
     let mut session = make_session_parts(&mut io);
     let () = session.run().await;
-    assert_eq!(session.state.idle_timeout, Duration::from_secs(600));
+    assert_eq!(session.state.idle_limit, IdleLimit::After(Duration::from_secs(600)));
 }
 
 #[tokio::test]
@@ -365,8 +406,9 @@ fn session_of_w1aw(
     protocol: Protocol,
     proven: Proven,
 ) -> Session {
-    let state = State::new(id("W1AW"), proven, id("N7LEM"), userd::test_util::sessions())
-        .called_over(protocol);
+    let state =
+        State::new(id("W1AW"), proven, id("N7LEM"), userd::test_util::sessions(), FIVE_MINUTES)
+            .called_over(protocol);
     let services =
         mode::ServiceHandles { bbs_config: Some(BbsConfig::default()), ..Default::default() };
     let app_modes = ts.app_modes_with(&services, Entry::Node);
@@ -495,7 +537,13 @@ async fn bbs_normal_command_after_welcome() {
 async fn composing(lines: Vec<&str>) -> (Vec<String>, TestStation) {
     let mut io = MockIo::with_input(lines);
     let (ts, _cancel) = spawn_station();
-    let state = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+    let state = State::new(
+        id("N7LEM"),
+        Proven::Nothing,
+        id("N7LEM"),
+        userd::test_util::sessions(),
+        FIVE_MINUTES,
+    );
     let services =
         mode::ServiceHandles { bbs_config: Some(BbsConfig::default()), ..Default::default() };
     let app_modes = ts.app_modes_with(&services, Entry::Node);
@@ -717,7 +765,13 @@ async fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
     });
     let services = mode::ServiceHandles { conferences: Some(conferences), ..Default::default() };
     let modes = ts.app_modes_with(&services, Entry::of(&initial));
-    let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+    let state = State::new(
+        id("W1AW"),
+        Proven::Nothing,
+        id("N7LEM"),
+        userd::test_util::sessions(),
+        FIVE_MINUTES,
+    );
     Session::new(io.take_tty(), state, ts.maker(), modes, initial)
 }
 

@@ -53,6 +53,7 @@ mod tests {
 
     use messagesd_client::forward::abtp::framed;
     use tokio::time::Instant;
+    use urf::circuit::IdleLimit;
 
     use super::*;
     use crate::session::mock_io::MockIo;
@@ -66,7 +67,7 @@ mod tests {
         let (station, _cancel) = spawn_station();
         let mut io = MockIo::stopped_reading_after(&framed(HELLO_OF_ANOTHER)).await;
         let mut state = test_state();
-        state.idle_timeout = Duration::from_secs(300);
+        state.idle_limit = IdleLimit::After(Duration::from_secs(300));
         let began = Instant::now();
         let mut mode = AbtpMode::new(station.mail());
         assert_eq!(within_an_hour(mode.run(io.tty(), &mut state)).await, None);
@@ -88,7 +89,7 @@ mod tests {
             partner.send(framed(HELLO_OF_ANOTHER)).await.unwrap();
         });
         let mut state = test_state().carried_by(Some(Arc::new(slow)));
-        state.idle_timeout = Duration::from_secs(300);
+        state.idle_limit = IdleLimit::After(Duration::from_secs(300));
         let mut mode = AbtpMode::new(station.mail());
         assert_eq!(within_an_hour(mode.run(io.tty(), &mut state)).await, None);
         assert_eq!(

@@ -77,7 +77,7 @@ mod tests {
     use bytes::Bytes;
     use messagesd_client::forward::session::Link;
     use tokio::time::Instant;
-    use urf::circuit::Received;
+    use urf::circuit::{IdleLimit, Received};
     use urf::transport::Protocol;
     use urf_forward::fbb::lzhuf;
     use urf_forward::fbb::sid;
@@ -183,7 +183,7 @@ mod tests {
         let (station, _cancel) = spawn_station();
         let mut io = MockIo::stopped_reading_after(b"FF\r").await;
         let mut state = test_state();
-        state.idle_timeout = Duration::from_secs(300);
+        state.idle_limit = IdleLimit::After(Duration::from_secs(300));
         let began = Instant::now();
         let mut mode = answering(&station);
         assert_eq!(within_an_hour(mode.run(io.tty(), &mut state)).await, None);
@@ -205,7 +205,7 @@ mod tests {
             partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
         });
         let mut state = test_state().carried_by(Some(Arc::new(slow)));
-        state.idle_timeout = Duration::from_secs(300);
+        state.idle_limit = IdleLimit::After(Duration::from_secs(300));
         let mut mode = answering(&station);
         assert_eq!(within_an_hour(mode.run(io.tty(), &mut state)).await, None);
         assert_eq!(io.take_output().await, ["FQ\r"]);

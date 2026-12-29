@@ -14,7 +14,7 @@ use crate::session::Proven;
 use crate::session::mock_io::MockIo;
 use crate::session::mode::MailHandles;
 use crate::session::mode::Mode as _;
-use crate::test_util::{mail_with_w1aw, w1aw};
+use crate::test_util::{FIVE_MINUTES, mail_with_w1aw, w1aw};
 use userd_client::auth::{Role, Roles};
 
 mod areas;
@@ -147,7 +147,7 @@ fn session_of(caller: &str, proven: Proven) -> State {
 
 fn session_over(protocol: Protocol, caller: &str, proven: Proven) -> State {
     let id = caller.parse::<urf::station::Id>().unwrap();
-    State::new(id, proven, id, userd::test_util::sessions()).called_over(protocol)
+    State::new(id, proven, id, userd::test_util::sessions(), FIVE_MINUTES).called_over(protocol)
 }
 
 fn said(text: impl Into<BString>) -> Vec<Response> {

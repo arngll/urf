@@ -9,6 +9,7 @@ use jiff::Timestamp;
 use tokio_util::sync::CancellationToken;
 
 use crate::session::mode::convers::Entry;
+use urf::circuit::IdleLimit;
 pub(crate) use urf::circuit::testing::OnePacketEvery;
 use urf_config::testing::config;
 use urf_config::{ForwardRemoteConfig, MailConfig};
@@ -92,13 +93,20 @@ pub(crate) fn opening(caller: &str, number: Option<u64>) -> userd_client::sessio
     }
 }
 
+pub(crate) const FIVE_MINUTES: IdleLimit = IdleLimit::After(Duration::from_secs(300));
+
 pub(crate) fn test_state() -> crate::session::State {
+    state_limited_to(FIVE_MINUTES)
+}
+
+pub(crate) fn state_limited_to(idle_limit: IdleLimit) -> crate::session::State {
     let id = urf::station::testing::id("N7LEM");
     crate::session::State::new(
         id,
         crate::session::Proven::Nothing,
         id,
         userd::test_util::sessions(),
+        idle_limit,
     )
 }
 

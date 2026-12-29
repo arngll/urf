@@ -1178,6 +1178,24 @@ lsockemud {
     }
 
     #[test]
+    fn the_summary_gives_the_idle_limit_when_it_is_not_five_minutes() {
+        let got = |line: &str| {
+            lines(&format!(
+                "station {{\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n    {line}\n}}\n"
+            ))
+        };
+        assert_eq!(got("idle-limit \"5m\""), ["station: N7LEM", "tnc: not attached"]);
+        assert_eq!(
+            got("idle-limit \"30m\""),
+            ["station: N7LEM", "tnc: not attached", "idle limit: 30m"]
+        );
+        assert_eq!(
+            got("idle-limit #null"),
+            ["station: N7LEM", "tnc: not attached", "idle limit: never"]
+        );
+    }
+
+    #[test]
     fn a_daemon_config_summarises_its_own_sections() {
         let got = lines(
             r#"

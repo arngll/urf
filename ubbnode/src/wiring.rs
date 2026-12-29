@@ -137,7 +137,7 @@ mod tests {
     use crate::session::mock_io::MockIo;
     use crate::session::mode::Cache;
     use crate::session::mode::Next;
-    use crate::test_util::spawn_station_with_config;
+    use crate::test_util::{FIVE_MINUTES, spawn_station_with_config};
     use chatd_client::conference::{Attributes, Topic};
     use chatd_client::test_util::Asked;
     use urf::station;
@@ -171,8 +171,13 @@ mod tests {
             Entry::Node,
         );
         let mut cache = Cache::new();
-        let state =
-            State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+        let state = State::new(
+            id("W1AW"),
+            Proven::Nothing,
+            id("N7LEM"),
+            userd::test_util::sessions(),
+            FIVE_MINUTES,
+        );
         let mut io = MockIo::new();
         cache.get_or_create(&Next::Chat, &ts.maker(), &modes, &state, io.tty()).await;
         assert_eq!(

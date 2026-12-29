@@ -169,7 +169,7 @@ mod tests {
     use crate::session::State;
     use crate::session::mock_io::MockIo;
     use crate::session::mode::Leave;
-    use crate::test_util::{spawn_station, test_state};
+    use crate::test_util::{FIVE_MINUTES, spawn_station, test_state};
     use tokio::sync::watch;
     use urf::monitor::wire::{Event, Frame, How, Observed, Seen};
     use urf::netrom::codec::frame::Frame as Netrom;
@@ -435,8 +435,13 @@ mod tests {
             &services,
         );
         let id = "N7LEM".parse::<station::Id>().unwrap();
-        let mut state =
-            State::new(id, Proven::Callsign(Role::Sysop.into()), id, userd::test_util::sessions());
+        let mut state = State::new(
+            id,
+            Proven::Callsign(Role::Sysop.into()),
+            id,
+            userd::test_util::sessions(),
+            FIVE_MINUTES,
+        );
         let mut mode = make(&state).await.expect("node factory always succeeds");
         let mut io = MockIo::with_input(vec!["maint", "b"]);
 

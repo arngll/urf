@@ -188,7 +188,7 @@ mod tests {
 
     use super::*;
     use crate::session::Proven;
-    use crate::test_util::OnePacketEvery;
+    use crate::test_util::{FIVE_MINUTES, OnePacketEvery};
     use bytes::Bytes;
     use messagesd::test_util::{Served, make_places_unreadable, served, served_in};
     use tokio::sync::{mpsc, oneshot};
@@ -231,8 +231,13 @@ mod tests {
             },
             Transfer::Upload,
         );
-        let state =
-            State::new(id("VK2DOT-7"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+        let state = State::new(
+            id("VK2DOT-7"),
+            Proven::Nothing,
+            id("N7LEM"),
+            userd::test_util::sessions(),
+            FIVE_MINUTES,
+        );
         assert_eq!(
             mode.uploaded(&state, "notes.txt".into(), b"notes".to_vec()),
             Delivery {
@@ -297,8 +302,13 @@ mod tests {
             auth: users.auth.clone(),
         };
         let (mut tty, feed, wire) = wired();
-        let mut state =
-            State::new(id("VK2DOT-7"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+        let mut state = State::new(
+            id("VK2DOT-7"),
+            Proven::Nothing,
+            id("N7LEM"),
+            userd::test_util::sessions(),
+            FIVE_MINUTES,
+        );
         let mut mode = DidaditMode::new(mail, Transfer::Upload);
         let receiving = tokio::spawn(async move { mode.run(&mut tty, &mut state).await });
         Uploading { feed, wire, receiving }
@@ -511,9 +521,14 @@ mod tests {
             auth: ts.users.auth.clone(),
         };
         let (mut tty, feed, wire) = wired();
-        let mut state =
-            State::new(id("N7LEM"), Proven::Nothing, id("VK2DOT"), userd::test_util::sessions())
-                .carried_by(outbound);
+        let mut state = State::new(
+            id("N7LEM"),
+            Proven::Nothing,
+            id("VK2DOT"),
+            userd::test_util::sessions(),
+            FIVE_MINUTES,
+        )
+        .carried_by(outbound);
         let name = urf_mail::message::testing::name("N7LEM/1");
         let transfer = Transfer::Download { message: name.clone(), file: "1_Notes.txt".to_owned() };
         let mut mode = DidaditMode::new(mail, transfer);

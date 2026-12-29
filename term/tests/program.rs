@@ -22,6 +22,7 @@ struct Term {
     child: Child,
     _runtime: tokio::runtime::Runtime,
     _station: UnixStream,
+    _config: tempfile::TempDir,
 }
 
 impl Term {
@@ -36,6 +37,9 @@ impl Term {
             double::connection(double, call)
         };
         let (station, passed) = UnixStream::pair().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let station_kdl = config.path().join("station.kdl");
+        std::fs::write(&station_kdl, "station { id \"N7LEM\"; sockets \"/run/urf\" }\n").unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_term"));
         command
             .args(attach)
@@ -43,13 +47,14 @@ impl Term {
             .args(program)
             .env("URF_REMOTE_USER", "W1AW-5")
             .env("URF_HANDED", "true")
+            .env("URF_CONFIG", station_kdl)
             .env_remove("URF_TERMINAL")
             .stdin(Stdio::from(connection))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         urf::stationd::pass(passed.into(), &mut command).unwrap();
         let child = command.spawn().unwrap();
-        Self { packetd, child, _runtime: runtime, _station: station }
+        Self { packetd, child, _runtime: runtime, _station: station, _config: config }
     }
 
     fn running(attach: &[&str], script: &str) -> Self {

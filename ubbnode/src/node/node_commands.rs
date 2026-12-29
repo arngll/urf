@@ -320,7 +320,8 @@ mod tests {
     use crate::definitions::Definitions;
     use crate::node::text_ui::Response;
     use crate::session::Proven;
-    use crate::test_util::{opening, test_state};
+    use crate::test_util::{FIVE_MINUTES, opening, test_state};
+    use urf::circuit::IdleLimit;
     use urf::port;
     use urf::stationd::heard::List;
     use urf::stationd::testing::heard::{entry, list_of};
@@ -408,15 +409,15 @@ mod tests {
             bound("pac 128").unwrap(),
             NodeCommands::Paclen { length: NonZeroU16::new(128) }
         );
-        assert_eq!(bound("idle").unwrap(), NodeCommands::IdleTime { limit: None });
+        assert_eq!(bound("idle").unwrap(), NodeCommands::IdleTime { time: None });
         assert_eq!(
             bound("idle 0").unwrap(),
-            NodeCommands::IdleTime { limit: Some(IdleLimit::Default) }
+            NodeCommands::IdleTime { time: Some(IdleTime::Station) }
         );
         assert_eq!(
             bound("idle 60").unwrap(),
             NodeCommands::IdleTime {
-                limit: Some(IdleLimit::After(std::time::Duration::from_secs(60)))
+                time: Some(IdleTime::After(std::time::Duration::from_secs(60)))
             }
         );
         assert_eq!(
@@ -626,7 +627,7 @@ mod tests {
             say(&mut stack, &mut state, "idle 60").await,
             vec![Response::Output("Idle timeout: 60 seconds\n".into())]
         );
-        assert_eq!(state.idle_timeout, std::time::Duration::from_secs(60));
+        assert_eq!(state.idle_limit, IdleLimit::After(std::time::Duration::from_secs(60)));
         assert_eq!(
             say(&mut stack, &mut state, "listen 1,3 5").await,
             vec![Response::Output("Listen mode ON for port(s): 1, 3, 5\n".into())]
@@ -711,6 +712,7 @@ mod tests {
             crate::session::Proven::Callsign(Role::Sysop.into()),
             id("N7LEM"),
             userd::test_util::sessions(),
+            FIVE_MINUTES,
         );
 
         let responses = stack.dispatch("c N7LEM-4", &mut state).await;
@@ -749,6 +751,7 @@ mod tests {
             Proven::Callsign(Roles::default()),
             "N7LEM".parse::<station::Id>().unwrap(),
             userd::test_util::sessions(),
+            FIVE_MINUTES,
         );
         assert_eq!(
             say(&mut stack, &mut state, "connect VK2DOT").await,

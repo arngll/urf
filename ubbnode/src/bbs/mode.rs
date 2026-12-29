@@ -55,7 +55,7 @@ mod tests {
     use crate::session::mock_io::MockIo;
     use crate::session::mode::Leave;
     use crate::session::mode::Next;
-    use crate::test_util::{config_with_w1aw, spawn_station_with_config, test_state};
+    use crate::test_util::{FIVE_MINUTES, config_with_w1aw, spawn_station_with_config, test_state};
     use urf::station::testing::id;
     use urf::transport::Protocol;
     use urf_forward::fbb::sid;
@@ -96,9 +96,14 @@ mod tests {
         let make = factory(ts.mail(), ts.messagesd.traffic.clone(), BbsConfig::default());
 
         for (caller, prompt) in [("W1AW", "W1AW BBS>\n"), ("KZ2X", "KZ2X BBS> ")] {
-            let mut state =
-                State::new(id(caller), Proven::Nothing, id("N7LEM"), userd::test_util::sessions())
-                    .called_over(Protocol::Ax25);
+            let mut state = State::new(
+                id(caller),
+                Proven::Nothing,
+                id("N7LEM"),
+                userd::test_util::sessions(),
+                FIVE_MINUTES,
+            )
+            .called_over(Protocol::Ax25);
             let mut mode = make(&state).await.expect("a BBS");
             let mut io = MockIo::with_input(vec!["/B"]);
             mode.run(io.tty(), &mut state).await;
@@ -119,9 +124,14 @@ mod tests {
         let callers =
             [("W1AW", Protocol::Ax25), ("KZ2X", Protocol::Ax25), ("KZ2X", Protocol::Telnet)];
         for (caller, over) in callers {
-            let state =
-                State::new(id(caller), Proven::Nothing, id("N7LEM"), userd::test_util::sessions())
-                    .called_over(over);
+            let state = State::new(
+                id(caller),
+                Proven::Nothing,
+                id("N7LEM"),
+                userd::test_util::sessions(),
+                FIVE_MINUTES,
+            )
+            .called_over(over);
             let told = make(&state).await.err();
             assert_eq!(told.as_deref(), Some("BBS is not available.\n"), "{caller} over {over}");
         }
@@ -132,7 +142,8 @@ mod tests {
         let kz2x = urf::station::testing::who("KZ2X");
         ts.users.auth.grant(&kz2x, Role::Sysop).await.unwrap();
         let make = factory(ts.mail(), ts.messagesd.traffic.clone(), BbsConfig::default());
-        let mut state = State::new(id("KZ2X"), proven, id("N7LEM"), userd::test_util::sessions());
+        let mut state =
+            State::new(id("KZ2X"), proven, id("N7LEM"), userd::test_util::sessions(), FIVE_MINUTES);
         let mut mode = make(&state).await.expect("a BBS");
         let mut io = MockIo::with_input(vec!["/B"]);
         mode.run(io.tty(), &mut state).await;
@@ -165,8 +176,13 @@ mod tests {
         let kz2x = urf::station::testing::who("KZ2X");
         ts.users.auth.grant(&kz2x, Role::Sysop).await.unwrap();
         let make = factory(ts.mail(), ts.messagesd.traffic.clone(), BbsConfig::default());
-        let mut state =
-            State::new(id("KZ2X"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+        let mut state = State::new(
+            id("KZ2X"),
+            Proven::Nothing,
+            id("N7LEM"),
+            userd::test_util::sessions(),
+            FIVE_MINUTES,
+        );
         let mut mode = make(&state).await.expect("a BBS");
 
         let mut io = MockIo::with_input(vec!["UH ALL", "/B"]);
@@ -362,8 +378,13 @@ mod tests {
     async fn leaving_the_bbs_says_73_de_and_the_stations_id() {
         let mut mode = LineMode::new(TestBbs::new().ui("KZ2X"));
         let mut io = MockIo::with_input(vec!["B"]);
-        let mut state =
-            State::new(id("KZ2X"), Proven::Nothing, id("N7LEM-1"), userd::test_util::sessions());
+        let mut state = State::new(
+            id("KZ2X"),
+            Proven::Nothing,
+            id("N7LEM-1"),
+            userd::test_util::sessions(),
+            FIVE_MINUTES,
+        );
 
         assert_eq!(mode.run(io.tty(), &mut state).await, None);
         assert_eq!(

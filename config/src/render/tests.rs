@@ -21,6 +21,7 @@ use crate::{
     Security, TimeBand, Transmit, listener, ttylink,
 };
 use urf::ax25::wire::Path;
+use urf::circuit::IdleLimit;
 use urf::netrom::routing::Quality;
 use urf::netrom::wire::{Inp3Settings, NegativeLimit};
 use urf::packet::identity;
@@ -167,6 +168,10 @@ fn position() -> impl Strategy<Value = cfg::Position> {
     (number.clone(), number).prop_map(|(lat, lon)| cfg::Position::new(lat, lon))
 }
 
+fn idle_limit() -> impl Strategy<Value = IdleLimit> {
+    prop_oneof![Just(IdleLimit::Never), nonzero(duration()).prop_map(IdleLimit::After)]
+}
+
 fn station_stanza() -> BoxedStrategy<cfg::StationConfig> {
     (
         any::<station::Id>(),
@@ -175,10 +180,10 @@ fn station_stanza() -> BoxedStrategy<cfg::StationConfig> {
         text(),
         option::of(position()),
         params(),
-        (duration(), duration()),
+        (duration(), duration(), idle_limit()),
     )
         .prop_map(|(id, ctext, info, locator, position, password_hash, waits)| {
-            let (max_data_wait, shutdown_grace) = waits;
+            let (max_data_wait, shutdown_grace, idle_limit) = waits;
             cfg::StationConfig {
                 id,
                 ctext,
@@ -188,6 +193,7 @@ fn station_stanza() -> BoxedStrategy<cfg::StationConfig> {
                 password_hash,
                 max_data_wait,
                 shutdown_grace,
+                idle_limit,
             }
         })
         .boxed()
@@ -1093,7 +1099,7 @@ fn a_station_block_says_how_long_a_shutdown_waits() {
         "station {\n    id \"N7LEM\"\n    info \"\"\n    locator \"\"\n    storage \"./data\"\n    \
          sockets \"/run/urf\"\n    \
          password_hash {\n        memory_kib 19456\n        passes 2\n        lanes 1\n    }\n    \
-         max_data_wait \"PT0.020000000S\"\n    shutdown_grace 300\n}\n"
+         max_data_wait \"PT0.020000000S\"\n    shutdown_grace 300\n    idle-limit 300\n}\n"
     );
 }
 

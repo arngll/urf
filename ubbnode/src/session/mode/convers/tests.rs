@@ -19,6 +19,7 @@ use crate::session::mode::Leave;
 use crate::session::mode::Mode;
 use crate::session::mode::conference_tests::{asked, down, here, me, said, shown};
 use crate::session::mode::relay::{self, Relay, Then};
+use crate::test_util::FIVE_MINUTES;
 
 fn id(text: &str) -> station::Id {
     text.parse().unwrap()
@@ -52,8 +53,13 @@ async fn a_caller_names_themselves_moves_and_speaks_as_convers_shows_it() {
     let written = io.output_handle();
     let mut tty = io.take_tty();
     let running = tokio::spawn(async move {
-        let mut state =
-            State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+        let mut state = State::new(
+            id("W1AW"),
+            Proven::Nothing,
+            id("N7LEM"),
+            userd::test_util::sessions(),
+            FIVE_MINUTES,
+        );
         let left = mode.run(&mut tty, &mut state).await;
         (left, mode)
     });
@@ -105,8 +111,13 @@ async fn slash_who_lists_the_members_of_the_channel() {
     let written = io.output_handle();
     let mut tty = io.take_tty();
     let running = tokio::spawn(async move {
-        let mut state =
-            State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+        let mut state = State::new(
+            id("W1AW"),
+            Proven::Nothing,
+            id("N7LEM"),
+            userd::test_util::sessions(),
+            FIVE_MINUTES,
+        );
         mode.run(&mut tty, &mut state).await
     });
     feed.send(Bytes::from_static(b"/who\r")).await.unwrap();
@@ -139,8 +150,13 @@ async fn a_caller_whose_callsign_someone_here_goes_by_must_choose_another_name()
     let written = io.output_handle();
     let mut tty = io.take_tty();
     let running = tokio::spawn(async move {
-        let mut state =
-            State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+        let mut state = State::new(
+            id("W1AW"),
+            Proven::Nothing,
+            id("N7LEM"),
+            userd::test_util::sessions(),
+            FIVE_MINUTES,
+        );
         mode.run(&mut tty, &mut state).await
     });
     feed.send(Bytes::from_static(b"hello\r")).await.unwrap();
