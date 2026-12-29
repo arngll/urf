@@ -1115,7 +1115,11 @@ PeerDmWhileAwaiting ==
     /\ UNCHANGED <<rejects, disc_owed, reestablishes, acknowledged, recall>>
     /\ disconnect_requested' = FALSE
 
-\* AwaitingConnection: T1 expires -> retry or give up.
+\* AwaitingConnection: T1 expires -> retry or give up.  retry_count
+\* counts the requests after the first, so this action sends
+\* MaxRetries + 1 SABM(E)s and is the code at an N2 one above
+\* MaxRetries; ax25_negotiation.tla counts the requests themselves, as
+\* Asking::sent_n2 does (urf-knn.68.616).
 AwaitingT1Expired ==
     /\ UNCHANGED requeued
     /\ link_state = "AwaitingConnection"

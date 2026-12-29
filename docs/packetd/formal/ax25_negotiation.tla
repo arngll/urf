@@ -46,7 +46,7 @@
 \* fallback: a SABME asked after a DM to our XID, or after no answer to
 \* it, when nothing was settled (SabmeTried), is marked refused by a DM
 \* or FRMR (SabmeRefused) and followed by a SABM when T1 runs out,
-\* unless a UA comes first; and one that N2 retries leave unanswered is
+\* unless a UA comes first; and one that is sent N2 times unanswered is
 \* followed by a SABM too.  Otherwise a station asks for one thing, and a DM to
 \* it refuses the call rather than the version.  What that does for
 \* the pair, and what it does not, is ax25_collision.tla's to say.
@@ -113,7 +113,7 @@
 EXTENDS Integers
 
 CONSTANTS
-    MaxRetries,         \* N2: T1 retries of a SABM(E) before giving up
+    MaxRetries,         \* N2: SABM(E)s sent before giving up
     XidMaxRetries,      \* T1 retries of an XID before a station is taken for v2.0
     MaxEvents,          \* Bound on total events (for a finite model)
     Fallback,           \* whether a refused or unanswered SABME is followed
@@ -347,10 +347,14 @@ PeerDm ==
 \* on_t1_expired with a SABM(E) out: ask again, or give up at N2, or,
 \* under Fallback, follow the SABME with a SABM.  With the tentative
 \* SABME refused, T1 sends the SABM and 6.3.2's default set stands
-\* (on_refusal_waited).  A tentative SABME that N2 retries leave
+\* (on_refusal_waited).  A tentative SABME that is sent N2 times
 \* unanswered may have gone to a station that ignores what it does not
 \* know, so the SABM follows it as well, with retries of its own, unless
 \* the call's own limit ends it first (SabmeTried::on_silence).
+\* Asking::sent_n2.  The first request is not a retry, so the requests
+\* sent are one more than the retries (figure C4.7a starts RC at 1).
+SentN2 == retries + 1 >= MaxRetries
+
 T1Expired ==
     /\ state \in {"SabmSent", "SabmeSent", "SabmeTried", "SabmeRefused"}
     /\ Tick
@@ -359,13 +363,13 @@ T1Expired ==
             /\ settled' = 8
             /\ retries' = 0
             /\ UNCHANGED <<expiries, silent>>
-       ELSE IF state = "SabmeTried" /\ retries >= MaxRetries /\ ~CallSpent
+       ELSE IF state = "SabmeTried" /\ SentN2 /\ ~CallSpent
        THEN /\ state' = "SabmSent"
             /\ settled' = 8
             /\ retries' = 0
             /\ expiries' = expiries + 1
             /\ silent' = TRUE
-       ELSE IF retries >= MaxRetries
+       ELSE IF SentN2
        THEN /\ state' = IF Fallback /\ state = "SabmeSent" THEN "SabmSent" ELSE "Disconnected"
             /\ retries' = 0
             /\ UNCHANGED <<settled, expiries, silent>>
@@ -669,11 +673,11 @@ AsksForWhatWasSettled ==
     /\ (state = "SabmeSent" => settled = 128)
     /\ (state \in {"SabmeTried", "SabmeRefused"} => settled = 0)
 
-\* Retries are bounded by N2, and the XID's by its own limit.
+\* Requests are bounded by N2, and the XID's retries by their own limit.
 RetriesBounded ==
     /\ (state \in {"XidSent", "Negotiating"} => retries <= XidMaxRetries)
     /\ (state \in {"SabmSent", "SabmeSent", "SabmeTried", "SabmeRefused"}
-        => retries <= MaxRetries)
+        => retries + 1 <= MaxRetries)
 
 \* The XID in LinBPQ's order is asked only after an FRMR to the one in
 \* the figure's, and only once: a station that answered the first is

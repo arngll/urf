@@ -51,9 +51,9 @@
 \*
 \*     "SABM"             a SABM at once, as 6.3.2 reads.
 \*     "SABME"            the tentative SABME, and the call is given up
-\*                        when MaxRetries retries of it go unanswered.
+\*                        when N2 of them go unanswered.
 \*     "SABME then SABM"  the tentative SABME, and a SABM when
-\*                        MaxRetries retries of it go unanswered.  The
+\*                        N2 of them go unanswered.  The
 \*                        code (SabmeTried::on_silence).
 \*
 \*   The last SABM reaches a station that ignores a SABME, and it has a
@@ -173,7 +173,7 @@
 \* read at a width it was not written at.
 \*
 \* Configurations, each recorded in manifest.json with what it must
-\* find.  All run at MaxRetries 2, XidMaxRetries 1, MaxEvents 18 and
+\* find.  All run at MaxRetries 3, XidMaxRetries 1, MaxEvents 18 and
 \* MaxAir 3, and at AfterSilence "SABME then SABM" unless the entry
 \* names another value.
 \*   ax25_collision_adopt.cfg           the code, MaxDelay 1;
@@ -239,7 +239,7 @@
 EXTENDS Integers, Sequences
 
 CONSTANTS
-    MaxRetries,         \* N2: T1 retries of a SABM(E) before giving up
+    MaxRetries,         \* N2: SABM(E)s sent before giving up
     XidMaxRetries,      \* T1 retries of an XID before going on without it
     AfterSilence,       \* what a caller sends after an XID nothing
                         \* answered: "SABM", "SABME" or "SABME then SABM"
@@ -348,6 +348,10 @@ Taken(x) == [air EXCEPT ![x] = Tail(@)]
 Answered(x, y, g) == [Taken(x) EXCEPT ![y] = Append(@, g)]
 
 MaxTries == IF MaxRetries > XidMaxRetries THEN MaxRetries ELSE XidMaxRetries
+
+\* Asking::sent_n2.  The first request is not a retry, so the requests
+\* x has sent are one more than its retries (figure C4.7a starts RC at 1).
+SentN2(x) == retries[x] + 1 >= MaxRetries
 
 \* A SABM(E) from x that x no longer asks with: x has come up, given
 \* up, or asks for the other modulus now.
@@ -685,12 +689,12 @@ T1(x) ==
              ELSE IF \/ trial[x] = "Refused"
                      \/ /\ AfterSilence = "SABME then SABM"
                         /\ trial[x] = "Tentative"
-                        /\ retries[x] >= MaxRetries
+                        /\ SentN2(x)
              THEN /\ Room(x)
                   /\ Ask(x, 8)
                   /\ air' = [Aged(air) EXCEPT ![x] = Append(@, Sabm(8))]
                   /\ UNCHANGED <<modulus, heard>>
-             ELSE IF retries[x] >= MaxRetries
+             ELSE IF SentN2(x)
              THEN /\ GiveUp(x, Aged(air))
                   /\ UNCHANGED <<request, retries, modulus, heard>>
              ELSE /\ Room(x)
