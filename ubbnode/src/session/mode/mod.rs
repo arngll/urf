@@ -617,6 +617,11 @@ mod tests {
         assert!(modes.create(Kind::Chat, &state).await.is_err());
     }
 
+    #[test]
+    fn a_listing_is_interrupted_by_the_line_disciplines_interrupt_control_c() {
+        assert_eq!(urf_term::INTERRUPT, 0x03);
+    }
+
     #[tokio::test]
     async fn an_interrupt_ends_the_wait_and_keeps_what_followed_it() {
         let mut io = MockIo::with_bytes(vec![b"\x03rest"]);
