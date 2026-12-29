@@ -41,6 +41,7 @@ use crate::heard::Arrival;
 use crate::listener::{Listeners, NotTaken, Through};
 use crate::pids::{Carries, Unlisted};
 use crate::port;
+use crate::security::NotSent;
 use crate::served::{Abandoning, thread_for};
 use crate::session;
 use crate::sync::{AtomicBool, AtomicU64, Mutex, RwLock};
@@ -1105,6 +1106,23 @@ impl Handle {
         self.transmit(id, bytes, given, None);
     }
 
+    pub(crate) fn transmit_arngll(
+        &self,
+        (id, mac): (port::Num, &port::Mac),
+        raw: Bytes,
+        given: Option<Mode>,
+    ) -> Result<(), NotSent> {
+        if !self.ports_started() {
+            return Ok(());
+        }
+        let mode = mac.arngll_mode(given).inspect_err(|_| {
+            crate::metrics::record_frame_dropped("hdlc_not_heard");
+        })?;
+        self.observed((id, mac), &protocol::classify(&raw), &raw, How::Transmitted(mode));
+        mac.transmit(port::Leaving { frame: raw, mode, link: None });
+        Ok(())
+    }
+
     pub(crate) fn transmit_for_link(
         &self,
         id: port::Num,
@@ -1754,8 +1772,8 @@ impl Handle {
             request.send(|frame| {
                 tracing::debug!(port = %mac.name(), of = %peer.to_callsign(),
                     "ARNGLL: asking where a peer's counter is");
-                self.transmit_on_port(port_id, frame, None);
-            })
+                self.transmit_arngll((port_id, mac), frame, None)
+            })?
         });
         if let Err(refused) = sent {
             tracing::warn!(port = %mac.name(), %refused, "ARNGLL: beacon request not sent");
@@ -1805,7 +1823,7 @@ impl Handle {
         match mac.hear_arngll(frame, now) {
             Ok(opened) => self.take_arngll((port_id, mac), frame, &opened, reception, now),
             Err(NotHeard::Repeat) => {
-                self.acknowledge_arngll(port_id, frame, reception);
+                self.acknowledge_arngll((port_id, mac), frame, reception);
             }
             Err(refused) => self.not_heard(port_id, mac, frame.info(), &refused),
         }
@@ -1813,7 +1831,7 @@ impl Handle {
 
     fn acknowledge_arngll(
         &self,
-        port_id: port::Num,
+        (port_id, mac): (port::Num, &port::Mac),
         frame: &Arrived<'_>,
         reception: Option<Reception>,
     ) -> bool {
@@ -1821,8 +1839,13 @@ impl Handle {
             return false;
         };
         let mode = reception.and_then(|reception| reception.mode);
-        self.transmit_on_port(port_id, ack.frame().to_vec(&[]).into(), mode);
-        true
+        match self.transmit_arngll((port_id, mac), ack.frame().to_vec(&[]).into(), mode) {
+            Ok(()) => true,
+            Err(refused) => {
+                tracing::debug!(port = %mac.name(), %refused, "ARNGLL: not acknowledged");
+                false
+            }
+        }
     }
 
     fn relay_arngll(
@@ -1846,7 +1869,9 @@ impl Handle {
         if awaits && self.relay_until_acknowledged(port_id, frame.info(), &raw) {
             return;
         }
-        self.transmit_on_port(port_id, raw, None);
+        if let Err(refused) = self.transmit_arngll((port_id, mac), raw, None) {
+            tracing::debug!(port = %mac.name(), %refused, "ARNGLL: not relayed");
+        }
         self.hear_arngll((port_id, mac), &frame, None, now);
     }
 
@@ -1895,7 +1920,7 @@ impl Handle {
             let listed = under_its_protocol(mac, &aired);
             self.shared.listeners.deliver_arngll(&aired, listed.as_ref(), port_id);
         }
-        if ours && self.acknowledge_arngll(port_id, frame, reception) {
+        if ours && self.acknowledge_arngll((port_id, mac), frame, reception) {
             mac.acknowledged(info);
         }
     }

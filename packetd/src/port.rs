@@ -11,7 +11,7 @@ use protocol::ax25::{n_n, preempt};
 use tokio::sync::watch;
 use urf::arngll::HamAddr;
 use urf::ax25::wire::Path;
-use urf::packet::link::{Mode, Offers};
+use urf::packet::link::{Framing, Mode, Offers};
 use urf::rose::MaxCalls;
 use urf::station;
 use urf::station::wire::NeighborOptions;
@@ -534,6 +534,25 @@ impl Mac {
         Some(given.or(configured).unwrap_or(default))
     }
 
+    pub(crate) fn arngll_mode(&self, given: Option<Mode>) -> Result<Option<Mode>, NotSent> {
+        let Some(mode) = self.mode_to(None, given) else {
+            return Ok(None);
+        };
+        match mode.framing {
+            Framing::Hdlc | Framing::Ieee802154 => Ok(Some(mode)),
+            Framing::Fx25 | Framing::Il2p | Framing::Il2pc => {
+                let hdlc = Mode { framing: Framing::Hdlc, ..mode };
+                let fx25 = Mode { framing: Framing::Fx25, ..mode };
+                let offers = self.offers();
+                if offers.offers(hdlc) || offers.offers(fx25) {
+                    Ok(Some(hdlc))
+                } else {
+                    Err(NotSent::HdlcNotHeard)
+                }
+            }
+        }
+    }
+
     fn changing(&self, change: impl FnOnce(&Self)) -> Option<urf::packet::link::Port> {
         let before = self.described();
         change(self);
@@ -578,15 +597,16 @@ impl Mac {
         let mic = self.arngll.security.as_ref().map(|security| security.mic);
         let header = protocol::arngll::FrameInfo::longest_header(mic);
         let announced = self.announced().smallest().map(|mtu| usize::from(mtu.get()));
+        let mode = self.arngll_mode(mode).ok().flatten();
         let framing = mode.and_then(|mode| mode.framing.longest_frame());
         let longest = announced.into_iter().chain(framing).min()?;
         let carried = u16::try_from(longest.checked_sub(header)?).ok()?;
         NonZeroU16::new(carried)
     }
 
-    fn largest_frame(&self, most_carried: Option<NonZeroU16>) -> u32 {
-        let configured = self.default_params.max_info_len();
-        most_carried.map_or(configured, |most| configured.min(most.get())).into()
+    fn largest_frame(&self, mode: Option<Mode>) -> u32 {
+        let ax25 = self.params_in(mode, 0).max_info_len();
+        self.most_carried(mode).map_or(ax25, |arngll| ax25.min(arngll.get())).into()
     }
 
     fn offers(&self) -> Offers {
@@ -609,7 +629,7 @@ impl Mac {
             name: self.name.clone(),
             offers: self.offers(),
             bit_rate: self.baud_rate(mode).get(),
-            largest_frame: self.largest_frame(most_carried),
+            largest_frame: self.largest_frame(mode),
             paclen,
             arngll_protocol,
         }
@@ -629,7 +649,7 @@ impl Mac {
             port: self.name.clone(),
             medium,
             bit_rate: self.baud_rate(mode).get(),
-            largest_frame: self.largest_frame(self.most_carried(mode)),
+            largest_frame: self.largest_frame(mode),
         }
     }
 

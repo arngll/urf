@@ -66,9 +66,8 @@ pub(crate) async fn send(
         let waiting = frame.send(|raw| {
             let ack = held.as_ref().and_then(|_| Ack::to_await(info, &raw));
             let waiting = ack.map(|ack| Waiting::new(switch.acks(), port, ack));
-            switch.transmit_on_port(port, raw, mode);
-            waiting
-        })?;
+            switch.transmit_arngll((port, mac), raw, mode).map(|()| waiting)
+        })??;
         let awaiting = transmit.sent();
         let Some(mut waiting) = waiting else {
             return Ok(Sent { acknowledgment: None, tries: awaiting.acknowledged().get() });
@@ -121,7 +120,10 @@ async fn send_on(switch: &switch::Handle, timer: &dyn Timer, onward: &Relaying) 
     let onward = Outgoing::unsealed(frame.clone(), raw.clone());
     match send(switch, timer, (*port, mac), &onward, None).await {
         Ok(Sent { acknowledgment: Some(ack), .. }) => {
-            switch.transmit_on_port(*port, ack.frame().to_vec(&[]).into(), None);
+            let ack = ack.frame().to_vec(&[]).into();
+            if let Err(refused) = switch.transmit_arngll((*port, mac), ack, None) {
+                tracing::debug!(port = %mac.name(), %to, %refused, "ARNGLL: Ack not relayed");
+            }
         }
         Ok(Sent { acknowledgment: None, tries }) => {
             tracing::debug!(port = %mac.name(), %to, tries, "ARNGLL: relayed, not acknowledged");

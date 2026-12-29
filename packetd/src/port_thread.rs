@@ -150,8 +150,9 @@ impl Port {
         let Some((beacon, says)) = due else {
             return;
         };
+        let on = (self.port_id, self.mac.as_ref());
         let sent = self.mac.arngll_from_us(&beacon, &says).and_then(|beacon| {
-            beacon.send(|frame| self.switch.transmit_on_port(self.port_id, frame, None))
+            beacon.send(|frame| self.switch.transmit_arngll(on, frame, None))?
         });
         if let Err(refused) = sent {
             warn!(port = %self.mac.name(), %refused, "ARNGLL: beacon not sent");

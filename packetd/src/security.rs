@@ -57,6 +57,8 @@ pub(crate) enum NotSent {
     /// The counter could not be reserved in its file.
     #[error("the frame counter could not be reserved: {0}")]
     Storage(io::ErrorKind),
+    #[error("the port's channel does not hear HDLC, the framing an ARNGLL frame is sent in")]
+    HdlcNotHeard,
 }
 
 /// Why a frame was not heard.

@@ -115,7 +115,8 @@ port's own counter and its peers' counters, and the port's `Mac` holds
 it.  Every ARNGLL frame that this station makes comes from
 `Mac::arngll_from_us`, and every one that it hears and does not relay goes
 through `Mac::hear_arngll`.  An Ack, which has nothing to seal, goes straight to
-the port, and so does a frame that is relayed.
+`switch::Handle::transmit_arngll`, by which every ARNGLL frame leaves, and so
+does a frame that is relayed.
 A port with no `security` block drops secured frames, since it cannot
 check any of them.
 
