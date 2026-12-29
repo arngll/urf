@@ -7,7 +7,7 @@ use urf_protocol::ax25::{Final, Modulus, Seq, SupervisoryKind};
 use super::stations::{Hops, Station, along, read, told};
 use super::*;
 use crate::identity::Neighbor;
-use crate::listener::{Address, Kind, Ports};
+use crate::listener::{Address, Kind, Listing, Ports, Takes};
 
 const FROM_CALLER: Hops = &[("KZ2X-3", false)];
 const TO_CALLER: Hops = &[("KZ2X-3", true)];
@@ -29,6 +29,11 @@ fn seq(n: u8) -> Seq {
 fn data(from: &str, to: &str, pid: Pid, info: &'static [u8], hops: Hops) -> Frame {
     let info = Bytes::from_static(info);
     along(Frame::command_i(id(to), id(from), seq(0), seq(0), Poll::NoPoll, pid, info), hops)
+}
+
+fn ui(from: &str, to: &str, info: &[u8], hops: Hops) -> Frame {
+    let frame = Frame::command_u(id(to), id(from), Unnumbered::Ui(Pid::NoLayer3), Poll::Poll);
+    along(frame.with_info(Bytes::copy_from_slice(info)), hops)
 }
 
 struct Passer {
@@ -321,4 +326,50 @@ fn a_callers_xid_is_answered_by_the_node_and_the_call_after_it_goes_on() {
     assert_eq!(node.sends(UHF), [command(Unnumbered::Sabme, TO_CALLED)]);
     node.hears(UHF, &answer(Unnumbered::Ua, FROM_CALLED));
     assert_eq!(node.sends(VHF), [answer(Unnumbered::Ua, TO_CALLER)]);
+}
+
+#[test]
+fn a_ui_frame_through_the_node_goes_on_as_a_call_does() {
+    let mut node = Passer::new();
+    node.hears(VHF, &ui("W1AW", "HB9AJ-4", b"hello", FROM_CALLER));
+    assert_eq!(node.sends(UHF), [ui("W1AW", "HB9AJ-4", b"hello", TO_CALLED)]);
+    assert_eq!(node.sends(VHF), []);
+}
+
+#[test]
+fn a_ui_frame_back_to_a_user_goes_to_the_port_the_user_was_heard_on() {
+    let mut node = Passer::new();
+    node.hears(VHF, &ui("W1AW", "HB9AJ-4", b"hello", FROM_CALLER));
+    let _hello = node.sends(UHF);
+    node.hears(UHF, &ui("HB9AJ-4", "W1AW", b"and to you", FROM_CALLED));
+    assert_eq!(node.sends(VHF), [ui("HB9AJ-4", "W1AW", b"and to you", TO_CALLER)]);
+    assert_eq!(node.sends(UHF), []);
+}
+
+#[test]
+fn a_ui_frame_with_more_than_300_octets_of_information_is_dropped() {
+    let mut node = Passer::new();
+    node.hears(VHF, &ui("W1AW", "HB9AJ-4", &[b'x'; 300], FROM_CALLER));
+    assert_eq!(node.sends(UHF), [ui("W1AW", "HB9AJ-4", &[b'x'; 300], TO_CALLED)]);
+    node.hears(VHF, &ui("W1AW", "HB9AJ-4", &[b'x'; 301], FROM_CALLER));
+    assert_eq!((node.sends(VHF), node.sends(UHF)), (vec![], vec![]));
+}
+
+#[test]
+fn a_ui_frame_to_a_station_in_no_table_that_was_never_heard_is_dropped() {
+    let mut node = Passer::new();
+    node.hears(VHF, &ui("W1AW", "VK2DOT", b"hello", FROM_CALLER));
+    assert_eq!((node.sends(VHF), node.sends(UHF)), (vec![], vec![]));
+}
+
+#[test]
+fn a_ui_frame_through_the_node_to_an_address_a_client_has_bound_is_delivered_to_it() {
+    let mut node = Passer::new();
+    let bound = Address::Station(id("KZ2X-7"));
+    let takes = Takes::Only(Listing { octets: [0xF0].into(), peers: vec![] });
+    let (_listener, packets) =
+        node.station.switch.listeners().open_taking(Kind::Ax25, bound, Ports::Every, takes);
+    node.hears(VHF, &ui("W1AW", "KZ2X-7", b"hello", FROM_CALLER));
+    let packet = packets.try_packet().expect("the frame is delivered");
+    assert_eq!((packet.source, packet.info), (id("W1AW"), Bytes::from_static(b"hello")));
 }
