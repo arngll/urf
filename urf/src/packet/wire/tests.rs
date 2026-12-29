@@ -2165,3 +2165,14 @@ fn a_flexnet_destination_has_a_cost() {
         named("cost", "is absent")
     );
 }
+
+#[test]
+fn each_digipeater_of_a_path_takes_seven_octets_of_the_information_a_port_carries() {
+    let through = |digipeaters: usize| Path::new(vec![id("RELAY"); digipeaters]).unwrap();
+    assert_eq!(Path::DIRECT.info_left(239), 239);
+    assert_eq!(through(1).info_left(239), 232);
+    assert_eq!(through(2).info_left(239), 225);
+    assert_eq!(through(8).info_left(239), 183);
+    assert_eq!(through(8).info_left(57), 1);
+    assert_eq!(through(8).info_left(55), 0);
+}

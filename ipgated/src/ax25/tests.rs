@@ -106,12 +106,13 @@ async fn a_broadcast_goes_to_qst() {
 }
 
 #[tokio::test]
-async fn a_packet_too_long_for_the_ports_frame_is_dropped_as_too_long() {
+async fn a_packet_too_long_for_the_ports_frame_is_dropped_with_what_the_longest_path_leaves_of_it()
+{
     let (side, recorder) = side().await;
     let packet = ipv4(Ipv4Addr::new(44, 0, 0, 2));
     recorder.refuses_longer_than(28);
     let refused = side.send(id("N7LEM-1"), packet.clone()).await;
-    assert_eq!(refused, Err(Dropped::TooLong { largest: 28 }));
+    assert_eq!(refused, Err(Dropped::TooLong { largest: 14 }));
     recorder.refuses_longer_than(29);
     assert_eq!(side.send(id("N7LEM-1"), packet).await, Ok(()));
 }

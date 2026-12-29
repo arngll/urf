@@ -71,6 +71,35 @@ fn a_neighbor_without_a_mode_takes_the_interfaces() {
     assert_eq!(ax25.mode_to(id("K1ABC-4")), Mode::Datagram);
 }
 
+fn ax25_of(interfaces: &str) -> Ax25 {
+    let config = parse(interfaces).unwrap();
+    let Link::Ax25(ax25) = &config.interfaces[0].link else { panic!("AX.25") };
+    ax25.clone()
+}
+
+#[test]
+fn an_ax25_interfaces_mtu_is_what_its_longest_path_leaves_of_the_ports_paclen() {
+    assert_eq!(ax25_of(AX0).mtu(239), Ok(225));
+    let direct = AX0.replace("via \"RELAY-1\" \"RELAY-2\"", "");
+    assert_eq!(ax25_of(&direct).mtu(239), Ok(239));
+    let another = AX0.replace(
+        "neighbor \"W1AW-5\" mode=\"vc\"",
+        "neighbor \"W1AW-5\" {\n            via \"R-1\" \"R-2\" \"R-3\"\n        }",
+    );
+    assert_eq!(ax25_of(&another).mtu(239), Ok(218));
+}
+
+#[test]
+fn a_path_that_leaves_less_than_ipv4s_least_mtu_is_refused_by_neighbor_and_path() {
+    let ax25 = ax25_of(AX0);
+    assert_eq!(ax25.mtu(82), Ok(68));
+    assert_eq!(
+        ax25.mtu(81).unwrap_err().to_string(),
+        "interface ax25 neighbor via = \"RELAY-1 RELAY-2\": the path to N7LEM-1 leaves 67 of the \
+         81 octets that port vhf carries, and IPv4 needs 68"
+    );
+}
+
 #[test]
 fn an_interface_name_longer_than_fifteen_bytes_is_refused() {
     let long = AX0.replace("\"ax0\"", "\"ax0123456789abcd\"");

@@ -370,16 +370,68 @@ async fn each_packet_that_packetd_says_it_dropped_is_counted() {
 async fn the_mtu_is_the_ports_paclen_and_follows_it() {
     let (running, recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
     assert_eq!(running.kernel.mtu(), Some(256));
-    let port = urf::packet::link::Port {
+    vhf_becomes(&recorder, 160);
+    until(|| (running.kernel.mtu() == Some(160)).then_some(())).await;
+}
+
+fn vhf_with_paclen(paclen: u16) -> urf::packet::link::Port {
+    urf::packet::link::Port {
         name: vhf(),
         offers: urf::packet::link::Offers::Wire,
         bit_rate: 1200,
         largest_frame: 256,
-        paclen: NonZeroU16::new(160).unwrap(),
+        paclen: NonZeroU16::new(paclen).unwrap(),
         arngll_protocol: None,
-    };
-    recorder.tells(0, v1::ax25::listen_event::Event::PortChanged(port.into()));
-    until(|| (running.kernel.mtu() == Some(160)).then_some(())).await;
+    }
+}
+
+fn vhf_becomes(recorder: &Recorder, paclen: u16) {
+    let changed = v1::ax25::listen_event::Event::PortChanged(vhf_with_paclen(paclen).into());
+    recorder.tells(0, changed);
+}
+
+fn with_neighbor(
+    mut interface: config::Interface,
+    neighbor: &str,
+    via: &[&str],
+) -> config::Interface {
+    let config::Link::Ax25(ax25) = &mut interface.link else { panic!("AX.25") };
+    let via = config::Path::new(via.iter().map(|call| id(call)).collect()).unwrap();
+    ax25.neighbors.insert(id(neighbor), config::Neighbor { mode: None, via });
+    interface
+}
+
+async fn started_on_vhf(paclen: u16, interface: config::Interface) -> (Running, Recorder) {
+    let (double, recorder) = Double::recording();
+    recorder.ports_as(vec![vhf_with_paclen(paclen)]);
+    let running = start_at(&serve_at(double).await, interface);
+    (running, recorder)
+}
+
+#[tokio::test]
+async fn the_mtu_leaves_room_for_the_digipeaters_of_the_longest_path() {
+    let ax0 = with_neighbor(interface("KZ2X-7", "ax0", vhf()), "K1ABC-4", &["RELAY-1"]);
+    let ax0 = with_neighbor(ax0, "N7LEM-1", &["RELAY-1", "RELAY-2"]);
+    let ax0 = with_neighbor(ax0, "W1AW-5", &[]);
+    let (running, recorder) = started_on_vhf(239, ax0).await;
+    until(|| (running.kernel.carrier() == Some(true)).then_some(())).await;
+    assert_eq!(running.kernel.mtu(), Some(225));
+    vhf_becomes(&recorder, 178);
+    until(|| (running.kernel.mtu() == Some(164)).then_some(())).await;
+}
+
+#[tokio::test]
+async fn an_interface_whose_path_leaves_too_little_has_no_carrier_until_the_port_carries_more() {
+    let six = ["RELAY-1", "RELAY-2", "RELAY-3", "RELAY-4", "RELAY-5", "RELAY-6"];
+    let ax0 = with_neighbor(interface("KZ2X-7", "ax0", vhf()), "N7LEM-1", &six);
+    let (running, recorder) = started_on_vhf(109, ax0).await;
+    until(|| (running.kernel.carriers() == [false, false]).then_some(())).await;
+    assert_eq!(running.kernel.mtu(), None);
+    vhf_becomes(&recorder, 110);
+    until(|| (running.kernel.carriers() == [false, false, true]).then_some(())).await;
+    assert_eq!(running.kernel.mtu(), Some(68));
+    vhf_becomes(&recorder, 109);
+    until(|| (running.kernel.carriers() == [false, false, true, false]).then_some(())).await;
 }
 
 fn reserved() -> tokio::net::TcpSocket {
