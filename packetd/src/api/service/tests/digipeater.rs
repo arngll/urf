@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: ISC
 
+use urf::station::wire::Neighbor;
 use urf_protocol::ax25::Seq;
 
+use super::neighbors::direct;
 use super::*;
 
 pub(super) fn digipeater(call: &str) -> Bind<Ax25> {
@@ -259,6 +261,43 @@ async fn a_call_for_another_station_goes_by_eight_digipeaters_at_most() {
             "dial.behind: behind, the endpoint's address and via are 9 digipeaters, more than 8"
         )
     );
+}
+
+#[tokio::test]
+async fn the_path_of_a_configured_neighbor_counts_toward_the_eight_digipeaters_of_a_call_for_a_station()
+ {
+    let station = station();
+    let client = station.registered().await;
+    let bound = station.bind_ax25(&client, digipeater("NJ7P")).await.unwrap();
+    let through_two = Neighbor { via: path(&["K1ABC", "K1XX"]), ..direct("N7LEM") };
+    station.adds_neighbor(&client, through_two).await.unwrap();
+    let passed = |behind: &[&str]| {
+        let behind = behind.iter().map(|hop| id(hop)).collect();
+        let behalf = Some(ax25::wire::Behalf { source: id("W2VY"), behind });
+        ax25::wire::Dial { destination: id("N7LEM"), port: None, behalf, ..to_w1aw() }
+    };
+
+    let six = passed(&["V1", "V2", "V3", "V4", "V5", "V6"]);
+    let mut events = station.connect_ax25(&client, &bound.endpoint, six).await.unwrap();
+    let _: calls::Dialed<Ax25> = dialing(&mut events).await;
+    let failed = Outcome::<Ax25>::Failed(Cause::Local(Local::NoRoute));
+    assert_eq!(outcome(&mut events).await, failed);
+    assert!(station.vhf.is_empty(), "nothing is sent");
+
+    let five = passed(&["V1", "V2", "V3", "V4", "V5"]);
+    let _events = station.connect_ax25(&client, &bound.endpoint, five).await.unwrap();
+    let sabm = Frame::command_u(id("N7LEM"), id("W2VY"), Unnumbered::Sabm, Poll::Poll);
+    let eight = [
+        ("V1", true),
+        ("V2", true),
+        ("V3", true),
+        ("V4", true),
+        ("V5", true),
+        ("NJ7P", true),
+        ("K1ABC", false),
+        ("K1XX", false),
+    ];
+    assert_eq!(station.sent_frame().await, along(sabm, &eight));
 }
 
 fn wire_digipeater(
