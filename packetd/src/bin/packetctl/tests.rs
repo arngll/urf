@@ -572,7 +572,7 @@ fn the_flexnet_node_is_shown_with_its_range_and_neighbors_and_each_neighbor_is_c
     let file = r#"
 flexnet {
     callsign "KZ2X"
-    ssid-range 3 9
+    ssid_range 3 9
     neighbor "N7LEM" port="vhf"
     neighbor "DB0FHN" port="udp0" passive=#true
 }

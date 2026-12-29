@@ -158,7 +158,7 @@ pub(crate) struct LinkThread {
     joined: u64,
     awaits_its_user: bool,
     let_go: bool,
-    peer_called: bool,
+    coming_up: CameUp,
     queued: Queued,
     /// Reassembly of PID 0x08 segments from the peer, and the
     /// segmenting of what the session writes.
@@ -500,7 +500,7 @@ impl LinkThread {
             joined: 0,
             awaits_its_user: true,
             let_go: false,
-            peer_called: false,
+            coming_up: CameUp::Called,
             queued: Queued::default(),
             segments: SegmentSession::new(),
             reassembles: false,
@@ -1039,7 +1039,9 @@ impl LinkThread {
                 // A DAMA master polls the station, not the link: every
                 // link on the port has its turn.
                 let polled = frame.from_dama_master() && frame.is_poll();
-                self.peer_called |= asks_for_a_link(frame.control());
+                if asks_for_a_link(frame.control()) {
+                    self.coming_up = CameUp::Answered;
+                }
                 self.handle_event(Event::FrameReceived(frame));
                 if polled {
                     self.switch.polled(&self.key);
@@ -2046,25 +2048,19 @@ impl LinkThread {
         }
         self.queued.for_a_new_link(&sent_again_for);
         self.report_figures();
-        let answered = std::mem::take(&mut self.peer_called);
+        let how = std::mem::replace(&mut self.coming_up, CameUp::Called);
         let via = self.key.far_end();
         for owner in Owner::ALL {
             if self.switch.is_neighbor_of(owner, &via) {
-                let how = self.came_up_for(owner, answered);
+                let how = self.came_up_for(owner, how);
                 self.offer_tap(owner, switch::FromLink::Up(self.key, how));
             }
         }
     }
 
-    fn came_up_for(&self, owner: Owner, answered: bool) -> CameUp {
+    fn came_up_for(&self, owner: Owner, how: CameUp) -> CameUp {
         let user = self.users.get(&Writer::Layer3(owner)).filter(|user| !user.leaving);
-        if user.is_some_and(|user| user.told_up) {
-            CameUp::StartedOver
-        } else if answered {
-            CameUp::Answered
-        } else {
-            CameUp::Called
-        }
+        if user.is_some_and(|user| user.told_up) { CameUp::StartedOver } else { how }
     }
 
     /// Offer the connection to whoever listens for the address the
@@ -2593,7 +2589,7 @@ impl LinkThread {
     /// Tell the session, and the router, the link is down, once: the
     /// session after what it has not yet read.
     fn close_session(&mut self, why: session::Closed) {
-        self.peer_called = false;
+        self.coming_up = CameUp::Called;
         self.report_figures();
         self.figures = session::Figures::default();
         self.cut_short();

@@ -558,8 +558,8 @@ and get keys only when a network shows that one has to change.
 
 The identity and the neighbors are station configuration and reach
 packetd as those of NET/ROM and ROSE do.  The keys are a
-`flexnet` block with `ssid-range`, and in it a `neighbor` line for each
-neighbor with `port` and `passive`.  `ssid-range` has no default, and its
+`flexnet` block with `ssid_range`, and in it a `neighbor` line for each
+neighbor with `port` and `passive`.  `ssid_range` has no default, and its
 lowest SSID comes first.  The callsign is the station's, which the
 configuration of a packetd that runs without stationd has to give as
 `callsign`.

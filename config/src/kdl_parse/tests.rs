@@ -2316,7 +2316,7 @@ fn the_flexnet_node_is_the_stations_callsign_with_the_range_of_ssids_it_is_given
     let config = accept(
         r#"
 flexnet {
-    ssid-range 3 9
+    ssid_range 3 9
     neighbor "VK2DOT" port="vhf"
     neighbor "G8BPQ-2" port="hf" passive=#true
 }
@@ -2343,10 +2343,10 @@ flexnet {
 #[test]
 fn a_flexnet_block_without_a_range_or_with_its_highest_ssid_first_is_refused() {
     let refused = |kdl: &str| parse(kdl).unwrap_err().to_string();
-    assert_eq!(refused("flexnet {}"), "missing required parameter: flexnet ssid-range");
+    assert_eq!(refused("flexnet {}"), "missing required parameter: flexnet ssid_range");
     assert_eq!(
-        refused("flexnet { ssid-range 9 3 }"),
-        "invalid value for flexnet ssid-range: '9 3' (the lowest SSID comes first)"
+        refused("flexnet { ssid_range 9 3 }"),
+        "invalid value for flexnet ssid_range: '9 3' (the lowest SSID comes first)"
     );
 }
 
@@ -2725,7 +2725,7 @@ fn an_interface_of_lsockemuds_has_an_address_nothing_else_has_and_a_node_of_its_
     );
     let ax0 = "lsockemud { interface \"ax0\" { ax25 { port \"vhf\"; id \"N7LEM-3\" } } }";
     assert_eq!(
-        refused(&format!("flexnet {{ ssid-range 3 9 }}\n{ax0}")),
+        refused(&format!("flexnet {{ ssid_range 3 9 }}\n{ax0}")),
         "the flexnet block and lsockemud's interface ax0 are both configured at N7LEM-3"
     );
     assert_eq!(

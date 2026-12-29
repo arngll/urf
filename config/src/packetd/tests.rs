@@ -350,7 +350,7 @@ fn a_station_with_only_a_flexnet_block_gives_packetd_its_node_and_neighbors() {
     let identity = stated(
         r#"
 flexnet {
-    ssid-range 3 9
+    ssid_range 3 9
     neighbor "VK2DOT" port="vhf" passive=#true
 }
 "#,

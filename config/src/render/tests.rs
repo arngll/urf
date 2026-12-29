@@ -1181,7 +1181,7 @@ fn the_flexnet_node_is_written_with_its_range_and_which_neighbors_are_passive() 
     };
     assert_eq!(
         super::document(vec![super::flexnet(&node)]),
-        "flexnet {\n    ssid-range 3 9\n    neighbor \"DB0FHN\" port=\"vhf\" passive=#true\n    \
+        "flexnet {\n    ssid_range 3 9\n    neighbor \"DB0FHN\" port=\"vhf\" passive=#true\n    \
          neighbor \"N7LEM\" port=\"vhf\"\n}\n"
     );
 }

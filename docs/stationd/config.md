@@ -326,7 +326,7 @@ no FlexNet.
 
 ```kdl
 flexnet {
-    ssid-range 3 9
+    ssid_range 3 9
     neighbor "DB0FHN" port="vhf"
     neighbor "N7LEM-2" port="udp0" passive=#true
 }
@@ -334,7 +334,7 @@ flexnet {
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `flexnet.ssid-range` | two SSIDs | required in the block | The lowest and the highest SSID the node answers for, 0 to 15, the lowest first.  The network sends the station every call for an address in the range, so it should cover the addresses the station answers on. |
+| `flexnet.ssid_range` | two SSIDs | required in the block | The lowest and the highest SSID the node answers for, 0 to 15, the lowest first.  The network sends the station every call for an address in the range, so it should cover the addresses the station answers on. |
 | `flexnet.neighbor` | station ID, `port=`, `passive=`, repeats | none | A FlexNet node on the port.  packetd places the link to it and places it again after it fails, or with `passive=#true` only answers it.  Each neighbor may appear only once. |
 
 The links to the neighbors come from the lowest address of the range,

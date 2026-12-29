@@ -109,7 +109,7 @@ fn flexnet(flexnet: &urf::flexnet::wire::Node) -> KdlNode {
     let ssids = flexnet.addresses.ssids;
     let ssids = [ssids.lowest(), ssids.highest()];
     let ssids = ssids.map(|ssid| entry(KdlValue::Integer(u8::from(ssid).into())));
-    let mut c = vec![node("ssid-range", ssids)];
+    let mut c = vec![node("ssid_range", ssids)];
     c.extend(flexnet.neighbors.iter().map(|(address, neighbor)| {
         let mut line =
             node("neighbor", [entry(address.to_string()), prop("port", neighbor.port.as_str())]);

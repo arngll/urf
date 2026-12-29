@@ -317,12 +317,15 @@ impl Flexnet {
 
     fn on_link(&mut self, from_link: FromLink) {
         match from_link {
-            FromLink::Frame(tapped) => match self.neighbor_at(tapped.key) {
-                Some(via) => self.on_frame(via, tapped),
-                None => debug!(from = %tapped.key.remote, port = %tapped.key.port,
-                    local = %tapped.key.local,
-                    "FlexNet message from a station that is no neighbor; dropped"),
-            },
+            FromLink::Frame(tapped) => {
+                if let Some(via) = self.neighbor_at(tapped.key) {
+                    self.on_frame(via, tapped);
+                } else {
+                    debug!(from = %tapped.key.remote, port = %tapped.key.port,
+                        local = %tapped.key.local,
+                        "FlexNet message from a station that is no neighbor; dropped");
+                }
+            }
             FromLink::Up(key, how) => {
                 if let Some(via) = self.neighbor_at(key) {
                     self.on_link_up(via, how);

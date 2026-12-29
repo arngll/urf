@@ -77,7 +77,7 @@ pub static NETROM: Section = Section { keys: &[key("id", Type::Value), NETROM_RO
 static NETROM_NODE: Section =
     Section { keys: &[key("id", Type::Value), key("alias", Type::Value), NETROM_ROUTE] };
 
-const SSID_RANGE: Key = with("ssid-range", Type::Value, values(2));
+const SSID_RANGE: Key = with("ssid_range", Type::Value, values(2));
 
 const FLEXNET_NEIGHBOR: Key = with(
     "neighbor",
@@ -370,8 +370,8 @@ pub fn flexnet(doc: &KdlDocument, callsign: Callsign) -> Result<flexnet::wire::N
 }
 
 fn ssid_range(doc: &KdlDocument) -> Result<SsidRange, Refused> {
-    const KEY: &str = "flexnet ssid-range";
-    let node = kdl_node(doc, "ssid-range").ok_or_else(|| Refused::Missing(KEY.into()))?;
+    const KEY: &str = "flexnet ssid_range";
+    let node = kdl_node(doc, "ssid_range").ok_or_else(|| Refused::Missing(KEY.into()))?;
     let ssid = |at: usize| {
         let given = node.get(at).ok_or_else(|| Refused::Missing(KEY.into()))?;
         let ssid = given.as_integer().and_then(|n| u8::try_from(n).ok());

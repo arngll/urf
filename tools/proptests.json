@@ -259,6 +259,18 @@
     "decode_only": "IGMP reports are read from the kernel, and nothing here writes one",
     "never_panics": "ipgated::bin/ipgated ip::igmp::tests::any_octets_parse_or_are_refused"
   },
+  "urf/src/flexnet/wire.rs::Addresses": {
+    "round_trip": "urf packet::wire::tests::properties::configure_request::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::configure_request::altered_parses_or_is_refused"
+  },
+  "urf/src/flexnet/wire.rs::Destination": {
+    "round_trip": "urf packet::wire::tests::properties::route_stat_reply::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::route_stat_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/flexnet/wire.rs::Node": {
+    "round_trip": "urf packet::wire::tests::properties::configure_request::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::configure_request::altered_parses_or_is_refused"
+  },
   "urf/src/ip.rs::parse": {
     "decode_only": "the header is read from packets the kernel or another station wrote, and none is written from it",
     "never_panics": "urf ip::tests::any_octets_parse_or_are_refused"

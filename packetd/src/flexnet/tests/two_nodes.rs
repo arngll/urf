@@ -12,6 +12,7 @@ const TICKS_ON_THE_AIR: u32 = 3;
 
 struct Station {
     flexnet: Flexnet,
+    _handle: Handle,
     switch: switch::Handle,
     management: Management,
     asked: crossbeam_channel::Receiver<Asked>,
@@ -39,9 +40,9 @@ impl Station {
         let taps = switch::Taps { flexnet: Some(tap_tx), ..switch::Taps::default() };
         let switch = switch.with_taps(taps);
         switch.flexnet_neighbors_are([neighbor.at].into());
-        let (_, flexnet) = build(Setup { switch: switch.clone(), node, tap }, now);
+        let (handle, flexnet) = build(Setup { switch: switch.clone(), node, tap }, now);
         let management = Management::new(switch.clone());
-        Self { flexnet, switch, management, asked, links: Stepped::new(now), wire }
+        Self { flexnet, _handle: handle, switch, management, asked, links: Stepped::new(now), wire }
     }
 
     fn step(&mut self, now: Instant) {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use strum::IntoEnumIterator;
 use urf::ax25::codec::{Frame, Unnumbered};
@@ -818,13 +818,17 @@ fn flexnet_node(lowest: Ssid, role: Role) -> Identity {
 }
 
 fn link_placed_by_flexnet(station: &Station) -> Option<switch::LinkKey> {
-    match station.management.recv_timeout(Duration::from_secs(5)) {
-        Ok(switch::Command::NewLink(born))
-            if matches!(*born.served, switch::Served::Flexnet(_)) =>
-        {
-            Some(born.key)
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match station.management.recv_deadline(deadline) {
+            Ok(switch::Command::NewLink(born))
+                if matches!(*born.served, switch::Served::Flexnet(_)) =>
+            {
+                return Some(born.key);
+            }
+            Ok(_) => {}
+            Err(_) => return None,
         }
-        _ => None,
     }
 }
 
