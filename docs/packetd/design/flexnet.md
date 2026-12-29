@@ -135,6 +135,14 @@ FluxNet's older decoder also knows messages that begin with `6` and `7`
 and calls them relays.  Its peer does nothing with them, and neither it
 nor we know what they carry.
 
+A decimal number is one or more digits with no sign.  A hello is read
+from its first five octets, and whatever follows them is ignored.  Its
+SSID character is 0x30 to 0x3F.  A link time message is the digit, the
+number and the carriage return, and a ceiling message is the digit, the
+number, the space or `!`, and the carriage return.  Any message that
+begins with `2` is a probe.  A message that cannot be read, or that
+begins with any other octet, is ignored.
+
 **Hello.**  The node that answered the other's SABM sends its hello as
 soon as the link is up.  The node that placed the link waits for that
 hello and then sends its own.  A node sends one hello on a link, and
@@ -152,7 +160,9 @@ the original.
 A node that receives a hello forgets everything it learned from and
 announced to that neighbor before, takes the SSID in it as the top of
 the range of addresses the neighbor serves, and begins the exchange of
-routes.
+routes.  The bottom of the range is the SSID of the address the link is
+to, and a hello whose SSID is under it gives a range of that one
+address.
 
 **Timing the link.**  A node sends a probe, and the neighbor answers
 with a link time message that carries its own mean.  The time from the
@@ -177,14 +187,21 @@ space.  A cost of 0 withdraws the destination.  A routes message holds
 whole entries, and a node starts a new message once the one it is
 filling has passed 202 octets.
 
+When a routes message is read, an entry is left out, and the rest are
+kept, if either SSID character is not 0x30 to 0x3F, if the highest SSID
+is under the lowest, or if the six characters are not a callsign in
+upper case.  A message in which an entry has no cost, or no space after
+its cost, cannot be read at all.
+
 **Turns.**  Routes go one way at a time.  When the exchange begins, the
 node whose address sorts lower has the turn.  Addresses are compared as
 the padded callsign followed by the SSID character.  The node with the
 turn sends entries as it has them.  The other, when it has entries to
 send, sends a routes message with no entry and the suffix `+`, and waits
-up to 3000 ticks.  The node with the turn then finishes what it has to
-send and ends its last routes message with `-`, which gives the turn
-away.  A node that is given the turn when it did not ask sends what it
+up to 3000 ticks, after which it fails the link.  The node with the turn
+then sends everything it has to send and ends its last routes message
+with `-`, which gives the turn away.  That last message has no entry
+when there was nothing left to send.  A node that is given the turn when it did not ask sends what it
 has, which may be nothing, and gives it straight back.
 
 A node fails the link when the other breaks these rules: entries arrive
