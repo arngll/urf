@@ -365,7 +365,7 @@ impl Mac {
     }
 
     pub(crate) fn runs(&self, owner: Owner) -> bool {
-        self.answering().layer3.contains_key(&owner)
+        self.answers.read().layer3.contains_key(&owner)
     }
 
     /// The port a frame this one digipeats leaves by, when the

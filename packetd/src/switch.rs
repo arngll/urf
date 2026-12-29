@@ -1577,7 +1577,8 @@ impl Handle {
         self.shared.rose_users.as_ref()?;
         let hops: Vec<(station::Id, bool)> = frame.path().hops().collect();
         let next = hops.iter().position(|(_, repeated)| !repeated)?;
-        let ours = self.port_answering(hops[next].0).is_some();
+        let answering = self.port_answering(hops[next].0).and_then(|port| self.mac(port));
+        let ours = answering.is_some_and(|mac| mac.runs(Owner::Rose));
         let address = hops.get(next + 1).is_some_and(|(field, _)| is_address_field(field));
         (ours && address).then_some(next)
     }

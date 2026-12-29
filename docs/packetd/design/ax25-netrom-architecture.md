@@ -5156,7 +5156,9 @@ one that a port repeats as, and the field after it is all digits, the
 node does not repeat the frame, whatever the port's digipeat setting: it
 answers the
 link as its destination, places a ROSE call to that address for the
-called callsign, and puts the call through to the user's link.  A call
+called callsign, and puts the call through to the user's link.  A station
+with no ROSE node has nothing to place the call, and the hop is a
+digipeater like any other.  A call
 for this node's address or coverage that no listener takes goes the
 other way, to the user on the user port.  Linux does neither in the
 kernel: `rose_route_frame` (`net/rose/rose_route.c`) takes only PID
@@ -8593,9 +8595,13 @@ take stays in the window and becomes RNR; NET/ROM (0xCF), ROSE
 to every link when it is built, with a tap for each of them that the node
 does) with a `try_send`, and a frame a full tap refuses is
 kept and offered again, so that what follows it fills the window and
-the peer hears RNR until the tap has room; a PID an endpoint lists
+the peer hears RNR until the tap has room.  That holds on a port that
+runs the layer.  On one that does not, as when the station has no ROSE
+node, nothing reads the tap, so the layer's PID is one that nobody
+consumes, and what a link was keeping for the tap is dropped.  A PID an
+endpoint lists
 goes to that PID's circuit, or is dropped and counted when the circuit
-has no room; a PID nobody consumes is dropped and counted.  Text put together from
+has no room, and a PID nobody consumes is dropped and counted.  Text put together from
 segments or decompressed, and word of what the peer sent that could
 not be read, wait in order while the session has no room, and the
 drain stops there until it does.

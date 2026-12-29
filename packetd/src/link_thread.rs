@@ -1685,7 +1685,8 @@ impl LinkThread {
             return Some(Writer::Text);
         }
         let listed = || ClientPid::try_from(u8::from(pid)).ok().map(Writer::Client);
-        let place = self.taps.owner_of(pid).map(Writer::Layer3).or_else(listed);
+        let owner = self.taps.owner_of(pid).filter(|&owner| self.port_runs(owner));
+        let place = owner.map(Writer::Layer3).or_else(listed);
         let claimed = place.is_some_and(|by| self.has(by));
         if !claimed && self.text_carries(pid) { Some(Writer::Text) } else { place }
     }
@@ -2176,10 +2177,6 @@ impl LinkThread {
     /// A frame of `owner`'s to its tap.  The first one off a link the
     /// owner did not place brings the owner its end of the link.
     fn tap(&mut self, owner: Owner, data: Bytes) {
-        if !self.is_tapped(owner) {
-            self.no_tap(owner, data.len());
-            return;
-        }
         self.timing.last_data = Some(self.timing.now);
         let session = if self.uses(owner) {
             None
@@ -2192,16 +2189,8 @@ impl LinkThread {
         self.offer_tap(owner, switch::FromLink::Frame(tapped));
     }
 
-    fn is_tapped(&self, owner: Owner) -> bool {
-        owner == Owner::Rose || self.switch.mac(self.key.port).is_some_and(|mac| mac.runs(owner))
-    }
-
-    fn no_tap(&self, owner: Owner, len: usize) {
-        crate::metrics::record_frame_dropped("no_tap");
-        debug!(
-            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-            tap = owner.name(), len, "no tap for this PID yet"
-        );
+    fn port_runs(&self, owner: Owner) -> bool {
+        self.switch.mac(self.key.port).is_some_and(|mac| mac.runs(owner))
     }
 
     fn offer_tap(&mut self, owner: Owner, from_link: switch::FromLink) {
@@ -2213,7 +2202,10 @@ impl LinkThread {
     /// tap has no room.  Whether the drain may go on.
     fn flush_taps(&mut self) -> bool {
         while let Some((owner, from_link)) = self.untapped.pop_front() {
-            let Some(tap) = self.taps.get(owner) else {
+            let Some(tap) = self.taps.get(owner).filter(|_| self.port_runs(owner)) else {
+                if matches!(from_link, switch::FromLink::Frame(_)) {
+                    crate::metrics::record_frame_dropped("no_consumer");
+                }
                 continue;
             };
             match tap.try_send(from_link) {
