@@ -167,7 +167,9 @@ impl Side {
             mode: None,
         };
         self.handle.send(send).await.map_err(|why| match why {
-            Error::TooLong { largest, .. } => Dropped::TooLong { largest },
+            Error::TooLong { largest, .. } => {
+                Dropped::TooLong { largest: self.config.largest_packet(largest) }
+            }
             _ => Dropped::Unsent,
         })
     }

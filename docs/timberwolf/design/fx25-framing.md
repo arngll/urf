@@ -45,9 +45,10 @@ packetd gives a port with FX.25 framing a `paclen` of 178 when its
 configuration has none, and refuses one over 178. The `paclen` is what the
 station's own traffic is cut to, so the I frames that carry it always have
 their error correction, and a link through digipeaters has a shorter one to
-leave room for their addresses. The port's `max-frame-size`, the longest
-information field it sends at all, is not held to the block. The size of
-the block and the longest frame sure to fit it are in
+leave room for their addresses. The figure itself counts no digipeaters: a
+client that sends its own frames through a path takes seven octets off it for
+each one. The port's `max-frame-size`, the longest information field it
+sends at all, is not held to the block. The size of the block and the longest frame sure to fit it are in
 `urf_protocol::framing`, which `twl2`'s table of tags and packetd's
 configuration both use.
 

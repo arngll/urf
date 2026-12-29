@@ -12,6 +12,8 @@ use urf::kdl::{
 use urf::station;
 use urf::{arngll, interface, port, rose};
 
+use crate::device::Mtu;
+
 mod schema;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +82,31 @@ pub(crate) enum Encapsulation {
 impl Ax25 {
     pub(crate) fn mode_to(&self, station: station::Id) -> Mode {
         self.neighbors.get(&station).and_then(|neighbor| neighbor.mode).unwrap_or(self.mode)
+    }
+
+    fn longest_path(&self) -> Option<(station::Id, &Path)> {
+        let paths = self.neighbors.iter().map(|(station, neighbor)| (*station, &neighbor.via));
+        paths.filter(|(_, via)| !via.is_empty()).max_by_key(|(_, via)| via.len())
+    }
+
+    pub(crate) fn largest_packet(&self, port_carries: usize) -> usize {
+        self.longest_path().map_or(port_carries, |(_, via)| via.info_left(port_carries))
+    }
+
+    pub(crate) fn mtu(&self, paclen: usize) -> Result<usize, Invalid> {
+        let mtu = self.largest_packet(paclen);
+        let Some((neighbor, via)) = self.longest_path() else { return Ok(mtu) };
+        if mtu >= usize::from(Mtu::LEAST) {
+            return Ok(mtu);
+        }
+        let hops: Vec<String> = via.iter().map(ToString::to_string).collect();
+        let reason = format!(
+            "the path to {neighbor} leaves {mtu} of the {paclen} octets that port {} carries, \
+             and IPv4 needs {}",
+            self.port,
+            Mtu::LEAST
+        );
+        Err(invalid("interface ax25 neighbor via", hops.join(" "), reason))
     }
 }
 

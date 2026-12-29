@@ -10,7 +10,7 @@ pub const FX25_SURE_FRAME: usize = (FX25_BLOCK_DATA - FLAGS) * 5 / 6 - FCS;
 
 const FLAGS: usize = 2;
 const FCS: usize = 2;
-const ADDRESS: usize = 7;
+pub const ADDRESS: usize = 7;
 const PID: usize = 1;
 
 pub const fn info_in(frame: usize, modulus: Modulus, digipeaters: usize) -> usize {

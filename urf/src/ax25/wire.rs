@@ -6,6 +6,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use packet_api::v1;
 use urf_protocol::ax25::{Modulus, Pid};
+use urf_protocol::framing;
 use urf_protocol::seq::SequenceNumbers;
 
 use crate::ax25::{N2, T1};
@@ -24,6 +25,12 @@ pub mod testing;
 const DIGIPEATERS: usize = 8;
 
 pub type Path = Via<DIGIPEATERS>;
+
+impl Path {
+    pub fn info_left(&self, info: usize) -> usize {
+        info.saturating_sub(self.len() * framing::ADDRESS)
+    }
+}
 
 pub const T2_MOST: Duration = Duration::from_secs(300);
 pub const T3_MOST: Duration = Duration::from_secs(86_400);

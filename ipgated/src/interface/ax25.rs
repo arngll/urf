@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::net::Ipv4Addr;
+use std::num::NonZeroU16;
 use std::time::Instant;
 
 use bytes::Bytes;
@@ -21,6 +22,8 @@ pub(super) struct Ax25 {
     resolve: Resolve<Ipv4Addr, station::Id>,
     circuits: Circuits<station::Id>,
     side: Side,
+    bound: bool,
+    fits: bool,
     tap: Option<Tap<station::Id>>,
 }
 
@@ -50,7 +53,7 @@ impl Ax25 {
             Circuits::new(Crossing::Answered),
             tap.then(|| Tap::new(config.id, config.arp.clone())),
         );
-        Ok(Self { config, resolve, circuits, side, tap })
+        Ok(Self { config, resolve, circuits, side, bound: true, fits: true, tap })
     }
 
     async fn write_from(
@@ -169,15 +172,25 @@ impl Ax25 {
         sent(shell, done);
     }
 
-    async fn mtu(&self, shell: &mut impl Services) {
+    fn fit(&mut self, shell: &mut impl Services, paclen: NonZeroU16) {
+        let mtu = self.config.mtu(paclen.get().into());
+        self.fits = mtu.is_ok();
+        match mtu {
+            Ok(mtu) => shell.mtu(mtu),
+            Err(why) => tracing::error!("{why}"),
+        }
+    }
+
+    async fn mtu(&mut self, shell: &mut impl Services) {
         if let Some(paclen) = self.side.paclen().await {
-            shell.mtu(paclen.get().into());
+            self.fit(shell, paclen);
         } else {
             tracing::warn!("packetd does not describe port {}", self.config.port);
         }
     }
 
     async fn rebound(&mut self, shell: &mut impl Services, bound: bool) {
+        self.bound = bound;
         if bound {
             self.mtu(shell).await;
         } else {
@@ -187,7 +200,6 @@ impl Ax25 {
             self.steer(shell, held).await;
             self.side.lose_circuits();
         }
-        shell.carrier(bound);
     }
 
     fn answered(
@@ -233,7 +245,7 @@ impl Ax25 {
             }
             Heard::Arp(arp) => self.heard_arp(shell, arp).await,
             Heard::Unreadable => shell.count(Why::Unreadable),
-            Heard::Paclen(paclen) => shell.mtu(paclen.get().into()),
+            Heard::Paclen(paclen) => self.fit(shell, paclen),
             Heard::Lost(packets) => shell.count_packets(Why::Lost, packets),
             Heard::Bound(_)
             | Heard::Connected(_)
@@ -325,7 +337,7 @@ impl Carry for Ax25 {
 
     async fn attached(&mut self, shell: &mut impl Services) -> bool {
         self.mtu(shell).await;
-        true
+        self.fits
     }
 
     async fn outbound(
@@ -354,19 +366,20 @@ impl Carry for Ax25 {
         }
     }
 
-    async fn heard(&mut self, shell: &mut impl Services, heard: Heard, bound: bool) -> bool {
+    async fn heard(&mut self, shell: &mut impl Services, heard: Heard, was: bool) -> bool {
         match heard {
-            Heard::Bound(now) if now != bound => {
-                self.rebound(shell, now).await;
-                now
-            }
+            Heard::Bound(now) if now != self.bound => self.rebound(shell, now).await,
             heard => {
                 if let Some(heard) = self.connected(shell, heard).await {
                     self.unconnected(shell, heard).await;
                 }
-                bound
             }
         }
+        let carries = self.bound && self.fits;
+        if carries != was {
+            shell.carrier(carries);
+        }
+        carries
     }
 
     async fn tick(&mut self, shell: &mut impl Services) {

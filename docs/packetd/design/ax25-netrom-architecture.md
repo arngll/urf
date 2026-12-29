@@ -4089,10 +4089,15 @@ own or without a connection, is held to N1 as well, since paclen says where to
 cut and such a packet cannot be cut.  A client that can choose how long its
 unconnected packets are, because it packs a list into them or fragments a
 datagram, needs the paclen to choose by, so the description of a port gives
-the `paclen` beside the largest frame.  On a link that segments, a packet
-longer than the paclen goes in segments of the paclen.  That is so of a
-packet passed on as well, because the link thread is not told whose packet
-it is and the far end puts the segments together in any case.
+the `paclen` beside the largest frame.  Both are figures for a frame with no
+digipeaters, because the port does not know the path that a client will
+choose.  A client that sends an unconnected packet through digipeaters
+subtracts seven octets from the `paclen` for each one, with `Path::info_left`
+in `urf::ax25::wire`.  A link's paclen already counts the digipeaters of the
+link (`Mac::paclen_in`).  On a link that segments, a packet longer than the
+paclen goes in segments of the paclen.  That is so of a packet passed on as
+well, because the link thread is not told whose packet it is and the far end
+puts the segments together in any case.
 
 A port names one framing.  Its modem may hear several, and an FX.25
 channel hears plain HDLC too, but the one the port names is what it sends
@@ -8030,9 +8035,10 @@ nor one it covers is refused as `NOT_CONFIGURED`.
 **BN3 to BN5.  Unconnected packets.**  A port's largest frame is its N1,
 and bounds the information field of a UI or raw frame and the payload of
 an ARNGLL frame.  The paclen that is published with it is the port's
-`paclen`, or the largest frame where that is shorter, and does not bound
-what a client may send.  The loopback takes no unconnected packets, and
-naming it is `NO_SUCH_PORT`.  Received packets go through the table that
+`paclen`, or the largest frame where that is shorter.  It counts no
+digipeaters, so a client subtracts seven octets for each one in its path,
+and it does not bound what a client may send.  The loopback takes no
+unconnected packets, and naming it is `NO_SUCH_PORT`.  Received packets go through the table that
 rings calls, so one rule says which endpoint is the most specific.  A
 packet and a call that arrive at an endpoint are queued together and keep
 their order.

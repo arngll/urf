@@ -415,11 +415,12 @@ For AX.25, `id` is the address that the interface sends from and answers
 at.  `mode` says how IP is sent to a neighbor that has no entry, and is
 `datagram` by default.  Each `neighbor` corresponds to an entry of the
 kernel's AX.25 route table.  It gives the digipeaters through which that
-station is reached, in order, and the station's mode.  The interface's
-endpoint names every neighbor as a peer, whatever its mode, because the
-mode only says how this station sends, and a neighbor may open a link in
-either mode.  `arp` ties an IP address to a station, and ipgated then
-never sends an ARP request for it.
+station is reached, in order, and the station's mode.  The longest of
+these paths lowers the interface's MTU (see "The device").  The
+interface's endpoint names every neighbor as a peer, whatever its mode,
+because the mode only says how this station sends, and a neighbor may open
+a link in either mode.  `arp` ties an IP address to a station, and ipgated
+then never sends an ARP request for it.
 
 For NET/ROM, `id` is the station's node address, which the interface
 sends from and answers at.  packetd refuses a bind for any other.  Each
@@ -505,7 +506,13 @@ The MTU depends on the link layer:
 - For AX.25 it is the port's paclen, the length to which the station cuts
   its own traffic there.  The port may carry a longer UI frame, but on an
   FX.25 port, for example, that frame may not fit a block and would then
-  go without error correction.  Virtual circuit mode uses the same MTU.
+  go without error correction.  The paclen is the figure for a frame with
+  no digipeaters, and each digipeater's address takes seven octets of the
+  frame.  A device has one MTU for all its neighbors, so the MTU is the
+  paclen less seven octets for each digipeater of the longest path in the
+  interface's `neighbor` entries: 225 where the paclen is 239 and the
+  longest path has two.  Virtual circuit mode uses the same MTU, because
+  a link that does not segment sends an IP packet whole.
 - For NET/ROM it is 236, the most that a datagram holds.  The link toward
   a node's first hop may carry less, and only packetd knows how much, so
   packetd refuses a longer datagram (see "Failure").
@@ -522,6 +529,15 @@ The MTU depends on the link layer:
 
 When packetd reports that the paclen of an AX.25 or ARNGLL port has
 changed, ipgated changes the MTU to match.
+
+IPv4 needs an MTU of at least 68.  If the longest path of an AX.25
+interface leaves less than that, the interface is refused: ipgated logs an
+error that names the neighbor and its path, and the device has no carrier.
+ipgated learns the paclen from packetd and not from its own configuration,
+so it finds this when the interface attaches to packetd and not when it
+reads the file.  It checks again at each change of the paclen, because a
+beacon on the channel can lower the paclen for a while, and the carrier
+comes back when the path leaves enough.
 
 While ipgated does not hold its endpoints on packetd, it shows the
 device as having no carrier, on a system that lets a program do so, as
@@ -903,12 +919,14 @@ and a port's frames may become smaller while a packet is on its way.
 
 The size comes from whatever refused the packet.  For a circuit it is
 the circuit's largest packet.  For a UI frame, a NET/ROM datagram or an
-ARNGLL frame it is the size in packetd's refusal, `TOO_LONG`, which is
-what the client may give, so ipgated takes nothing off it.  Where IPv6
-goes in fragments under protocol 6, the size is 1280, whatever a frame
-carries.  A fragment that packetd refuses there was cut before the
-port's frames became smaller, so the packet is not too long, and is
-counted as unsent.
+ARNGLL frame it is the size in packetd's refusal, `TOO_LONG`.  For a
+datagram and an ARNGLL frame that is what the client may give, so ipgated
+takes nothing off it.  For a UI frame it is the port's figure, which counts
+no digipeaters, so ipgated takes off it what it takes off the paclen for
+the MTU.  Where IPv6 goes in fragments under protocol 6, the size is
+1280, whatever a frame carries.  A fragment that packetd refuses there was
+cut before the port's frames became smaller, so the packet is not too
+long, and is counted as unsent.
 
 An IPv4 packet whose header does not forbid it is then cut into
 fragments that fit, as RFC 791 (3.2) describes, and they go the way the
