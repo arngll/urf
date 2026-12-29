@@ -109,13 +109,16 @@ struct Neighbors {
 }
 
 impl Neighbors {
+    fn neighbor_of(&self, address: station::Id) -> Option<station::Id> {
+        if self.configured.contains_key(&address) || self.flexnet_ranges.contains_key(&address) {
+            return Some(address);
+        }
+        let mut ranges = self.flexnet_ranges.iter();
+        ranges.find(|(_, range)| range.contains(address)).map(|(&neighbor, _)| neighbor)
+    }
+
     fn at(&self, address: station::Id) -> Option<&Neighbor> {
-        let by_range = || {
-            let mut ranges = self.flexnet_ranges.iter();
-            let (neighbor, _) = ranges.find(|(_, range)| range.contains(address))?;
-            self.configured.get(neighbor)
-        };
-        self.configured.get(&address).or_else(by_range)
+        self.configured.get(&self.neighbor_of(address)?)
     }
 }
 
@@ -564,6 +567,10 @@ impl Mac {
     pub(crate) fn max_calls(&self, neighbor: station::Id) -> Option<MaxCalls> {
         let neighbors = self.neighbors.read();
         neighbors.at(neighbor)?.max_calls
+    }
+
+    pub(crate) fn neighbor_of(&self, station: station::Id) -> Option<station::Id> {
+        self.neighbors.read().neighbor_of(station)
     }
 
     pub(crate) fn path_to(&self, neighbor: station::Id) -> Path {

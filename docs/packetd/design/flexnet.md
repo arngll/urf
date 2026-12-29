@@ -394,6 +394,10 @@ its own sender is known, because the frame's way back leads through it.  A
 station is known when it is a configured neighbor or when the table has a
 route to it.  One that was only heard on a port is not known.
 
+The neighbor that a station belongs to is the one with its exact address,
+or else the one whose range of SSIDs holds the address.  A hop inside a
+neighbor's range is therefore that neighbor.
+
 Suppose a frame from `S` was repeated by `A` and then by `B` before it
 reached the node.  What the node keeps of the two hops depends on which
 stations it knows:
@@ -410,10 +414,11 @@ so is one with more than 300 octets of information.
 
 A SABM(E) is also dropped when it would go straight back to the neighbor
 that sent it.  That is so when it would leave on the port it came in on,
-the station it came from (the last hop that repeated it, or its source) is
-a configured neighbor on that port reached without digipeaters, and the
-next station in the rewritten path is that same neighbor.  A UI frame is
-sent back all the same.
+the station it came from (the last hop that repeated it, or its source)
+belongs to a configured neighbor on that port reached without digipeaters,
+and the next station in the rewritten path belongs to that same neighbor.
+A call that `DB0FHN` sent on with `DB0FHN-5` as its last hop is dropped if
+it would go back to `DB0FHN`.  A UI frame is sent back all the same.
 
 A SABM is not passed on as a frame.  The node places a link of its own
 toward the next station, with the caller's address as its source and the
@@ -729,12 +734,13 @@ It can therefore be given only once, on one port.
 How a neighbor is reached, by digipeaters or in another mode, is set by
 adding it as a neighbor of its port, as for a ROSE neighbor.  What is set
 there holds for every address in the neighbor's range, because a frame to
-any of them goes to that neighbor.  The port learns the range from the
-thread when the neighbor's hello gives it, and forgets it when the link
-fails or FlexNet stops.  Whether an address belongs to a configured neighbor
+any of them goes to that neighbor.  The thread tells the port its FlexNet
+neighbors and their ranges.  A neighbor's range is only its own address
+until its hello gives the range, and again when its link has failed.  Whether an address belongs to a configured neighbor
 is then one question with one answer (`port::Neighbors` in
 `packetd/src/port.rs`), which the mode of a frame, the options of a link and
-the path to a neighbor all use.  An address that is configured as a neighbor
+the path to a neighbor all use.  The thread asks it too, for a call that
+would go back and for a station the table has no route to.  An address that is configured as a neighbor
 itself has its own settings.
 
 While the FlexNet node names a neighbor, `NeighborRemove` is refused for it

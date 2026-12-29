@@ -62,9 +62,14 @@ impl Passing {
         (repeated.len() + ahead.len() <= MAX_DIGIPEATERS).then_some(Onward { repeated, ahead })
     }
 
-    pub fn goes_back_to(&self, onward: &Onward) -> Option<station::Id> {
+    pub fn goes_back_to(
+        &self,
+        onward: &Onward,
+        neighbor_of: impl Fn(station::Id) -> Option<station::Id>,
+    ) -> Option<station::Id> {
+        let came_from = neighbor_of(self.sender_after(&self.before))?;
         let next = onward.ahead.first().copied().unwrap_or(self.destination);
-        (next == self.sender_after(&self.before)).then_some(next)
+        (neighbor_of(next) == Some(came_from)).then_some(came_from)
     }
 
     fn sender_after(&self, hops: &[station::Id]) -> station::Id {

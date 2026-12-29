@@ -157,7 +157,7 @@ impl Flexnet {
             let remote = neighbor.at.id;
             (neighbor.at, Peer::new(callsign, ssids, remote, neighbor.role, began))
         });
-        Self {
+        let flexnet = Self {
             switch,
             node: node.addresses.lowest(),
             table,
@@ -171,7 +171,9 @@ impl Flexnet {
             began: now,
             now,
             next_tick: now,
-        }
+        };
+        flexnet.tell_ports_ranges();
+        flexnet
     }
 
     fn run(mut self) {
@@ -230,7 +232,7 @@ impl Flexnet {
             self.tell_table(via.id, news);
         }
         if ranges_change {
-            self.switch.flexnet_ranges_are(&self.neighbors_ranges());
+            self.tell_ports_ranges();
         }
         for message in messages {
             debug!(to = %via.id, ?message, "FlexNet message sent");
@@ -386,9 +388,11 @@ impl Flexnet {
             debug!(%caller, %called, "FlexNet: no way onward for a call through the node");
             return held.let_go();
         };
-        let is_neighbor_there = |id| self.is_direct_neighbor(Via { id, port });
-        if port == key.port && passing.goes_back_to(&onward).is_some_and(is_neighbor_there) {
-            debug!(%caller, %called, %port,
+        let neighbor_there = |station| self.direct_neighbor(port, station);
+        if port == key.port
+            && let Some(neighbor) = passing.goes_back_to(&onward, neighbor_there)
+        {
+            debug!(%caller, %called, %neighbor, %port,
                 "FlexNet: dropped a call that would go back to the neighbor it came from");
             return held.let_go();
         }
@@ -437,15 +441,19 @@ impl Flexnet {
     }
 
     fn way_to(&self, station: station::Id) -> Option<Way> {
-        let neighbor = || self.reached_at(station).map(Reached::Directly);
-        Way::known(station, &self.neighbors, self.resolve(station).or_else(neighbor))
+        let directly = || {
+            let is_station = |via: &&Via<port::Num>| {
+                self.switch.mac(via.port).and_then(|mac| mac.neighbor_of(station)) == Some(via.id)
+            };
+            self.peers.keys().find(is_station).copied().map(Reached::Directly)
+        };
+        Way::known(station, &self.neighbors, self.resolve(station).or_else(directly))
     }
 
-    fn is_direct_neighbor(&self, at: Via<port::Num>) -> bool {
-        match self.neighbors.iter().find(|known| known.at == at) {
-            Some(known) => known.via == Path::DIRECT,
-            None => self.peers.contains_key(&at),
-        }
+    fn direct_neighbor(&self, port: port::Num, station: station::Id) -> Option<station::Id> {
+        let mac = self.switch.mac(port)?;
+        let neighbor = mac.neighbor_of(station)?;
+        (mac.path_to(neighbor) == Path::DIRECT).then_some(neighbor)
     }
 
     fn pump_joined(&mut self) {
@@ -477,8 +485,13 @@ impl Flexnet {
         }
     }
 
-    fn neighbors_ranges(&self) -> BTreeMap<Via<port::Num>, Addresses> {
-        self.peers.keys().filter_map(|&via| Some((via, self.table.range_of(via.id)?))).collect()
+    fn tell_ports_ranges(&self) {
+        let range = |id: station::Id| {
+            let only_itself = Addresses { callsign: id.callsign(), ssids: id.ssid().into() };
+            self.table.range_of(id).unwrap_or(only_itself)
+        };
+        let ranges = self.peers.keys().map(|&via| (via, range(via.id))).collect();
+        self.switch.flexnet_ranges_are(&ranges);
     }
 
     fn reached_at(&self, neighbor: station::Id) -> Option<Via<port::Num>> {
