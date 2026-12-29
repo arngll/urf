@@ -28,7 +28,6 @@ pub struct NetromRoute {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Netrom {
     pub id: Id,
-    pub alias: Option<Alias>,
     pub routes: Vec<NetromRoute>,
 }
 
@@ -173,6 +172,7 @@ pub struct Identity {
 impl Identity {
     pub fn new(
         netrom: Option<&Netrom>,
+        alias: Option<Alias>,
         rose: Option<&Rose>,
         arngll: Option<arngll::Address>,
         ports: &[Port],
@@ -183,7 +183,7 @@ impl Identity {
             station: station::wire::Identity {
                 netrom: netrom.map(|n| netrom::wire::Node {
                     id: n.id,
-                    alias: n.alias,
+                    alias,
                     addresses: reserve.netrom.clone(),
                 }),
                 rose: rose.map(|rose| {

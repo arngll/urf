@@ -31,6 +31,7 @@ pub fn identity(config: &Config, listeners: &Listeners) -> Option<Identity> {
     }
     let mut identity = Identity::new(
         config.netrom.as_ref(),
+        config.node_alias().copied(),
         config.rose.as_ref(),
         config.arngll,
         &config.ports,

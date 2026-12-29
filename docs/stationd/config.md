@@ -63,7 +63,6 @@ tls {
 }
 netrom {
     id "N7LEM-3"
-    alias "LEM"
 }
 tnc {
     control unix "/run/packetd-control/control.sock"
@@ -74,6 +73,7 @@ telemetry {
     log_filter "info"
 }
 services {
+    node { address netrom "LEM" }
     aprs {
         address unix "/run/aprsd/aprs.sock"
     }
@@ -215,12 +215,13 @@ packet radio, and stationd logs a warning each time it fails.
 
 ## `netrom` (both)
 
-How this station is reached over NET/ROM.  The block gives the NET/ROM
-node's identity, which is its callsign and its alias, in the same
-grammar as `packetctl.kdl` (`urf::packet::identity::parse`).  The node's
-alias is set only here, by `netrom.alias`.  Each service is advertised
-under its own `address netrom`, so a caller asking for `KZPAD` gets
-whichever service claimed that alias.
+How this station is reached over NET/ROM.  The block gives the address
+of the NET/ROM node and its static routes, written as they are in
+`packetctl.kdl` (`urf::packet::identity::parse`).  The node's alias is
+the `address netrom` line of [`services.node`](#servicesnode), and other
+nodes list it with `netrom.id`.  Each service is advertised under its
+own `address netrom`, so a caller asking for `KZPAD` gets whichever
+service claimed that alias.
 
 The node answers NET/ROM circuits at `netrom.id`.  If there is no
 `netrom` block, it answers at `station.id`, and its alias is whatever
@@ -235,17 +236,16 @@ nothing answers it over NET/ROM.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `netrom.id` | station ID | required in the block | The station ID NET/ROM circuits are addressed to, when it is not `station.id`. |
-| `netrom.alias` | NET/ROM alias | none | The node's alias: what NODES calls it, and what the prompt and INFO show. |
 | `netrom.route` | neighbor, `port=`, `quality=`, `inp3=`, `negative-limit=`, repeats | none | A static NET/ROM route: `route "VK2DOT" port="vhf" quality=200 inp3=#true`, the neighbor locked at that quality (1 to 255), measured by INP3 when `inp3` is `#true`.  `negative-limit="30s"`, only with `inp3=#true`, is how long the link may take to accept word that a node is lost or further away before packetd makes the link again: a time more than zero, 10 s if not given, or `"none"` for no limit. |
 
 If the configuration names any of `netrom`, `rose`, `arngll` or `port`,
 stationd gives packetd the station's identity and static routes, at boot
 and again after packetd restarts.  It uses `Configure` and the
 `Neighbor*` and `Route*` operations of `Control` (packet-api.md, "The
-Station").  The NET/ROM node gets `netrom.id`, `netrom.alias` and, as
-the station's further addresses, the address of each service that has an
-`address netrom` line, that of each `netrom` interface of
-[`lsockemud`](#lsockemud-stationd) and those of
+Station").  The NET/ROM node gets `netrom.id`, the alias in
+`services.node` and, as the station's further addresses, the address of
+each service that has an `address netrom` line, that of each `netrom`
+interface of [`lsockemud`](#lsockemud-stationd) and those of
 [`reserve`](#reserve-stationd).  The static routes named here replace
 any that packetd had.  If the configuration names some of these blocks
 but not `netrom`, the station has no NET/ROM node and stationd answers
@@ -302,7 +302,6 @@ as `packetctl.kdl`:
 ```kdl
 netrom {
     id "KZ2X-3"
-    alias "KZNODE"
 }
 rose {
     ax25 "KZ2X"
@@ -350,7 +349,6 @@ tnc {
 }
 netrom {
     id "KZ2X-3"
-    alias "KZNODE"
 }
 rose {
     ax25 "KZ2X"
@@ -608,11 +606,30 @@ refused, with a note that it belongs under `services`.
 ### `services.node`
 
 The node answers at the station ID whatever this says, and the block
-adds more addresses.
+adds more addresses.  A `netrom` line gives the node its alias:
+
+```kdl
+netrom {
+    id "KZ2X-10"
+}
+services {
+    node {
+        address ax25 "KZ2X-2"
+        address netrom "KZNODE"
+    }
+}
+```
+
+The alias stands for `netrom.id` and not for the node's `ax25` address,
+so other nodes list this one as `KZNODE:KZ2X-10`.  It is the alias in
+the header of the NODES broadcasts, and the prompt and INFO show it.  It
+takes no `quality`, because each neighbor works out for itself what a
+route to the node is worth.  The node has at most one, and a station
+that has one needs the `netrom` block.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.node.address` | `ax25` or `tcp` address, repeats | none | Where the node also answers; the address kinds below, but not `netrom`: the node's alias is `netrom.alias`. |
+| `services.node.address` | an address kind, repeats | none | Where the node also answers, and its NET/ROM alias; the address kinds below, with at most one `netrom` line and no `quality` on it. |
 
 ### The listener keys, `services.telnet`
 
@@ -677,7 +694,7 @@ may repeat.
 | --- | --- |
 | `address ax25 "N7LEM-1"` | Answer AX.25 calls to this station ID, and ROSE calls to it at the station's X.121 addresses if the station has a `rose` block. |
 | `address ax25 "N7LEM-1" ports="vhf0,udp0"` | Answer AX.25 calls to this station ID on those ports only, named as packetd names them.  A call on another port is not answered at all, and neither is a ROSE call, which arrives on no port of the service's choosing.  LinBPQ's PERMITTEDAPPLS does the same. |
-| `address netrom "LEMBBS" quality=200` | Answer NET/ROM calls to this alias, advertised at this quality (1–255).  Not the node's: its alias is `netrom.alias`. |
+| `address netrom "LEMBBS" quality=200` | Answer NET/ROM calls to this alias, advertised at this quality (1–255).  In `services.node`, the line is the alias of the NET/ROM node itself and has no `quality`. |
 | `address tcp "host" port` | Answer telnet here, through the program `telnet`; a `tls` block as under `services.telnet.address`.  The caller logs in and is then connected to this service.  A caller who proved no callsign may connect out over the air only if this is a loopback address, as with `transmit "local"`.  Not ABTP's.  A spawn service answering here is a spawn port. |
 
 ### `services.bbs`

@@ -18,7 +18,6 @@ station {
 }
 netrom {
     id "N7LEM"
-    alias "LEM"
 }
 tnc {
     // packetd is the radio side.
@@ -61,6 +60,10 @@ services {
 
     // ── Built-in services ──────────────────────────────────────
     // A service declares where it answers, whoever implements it.
+
+    node {
+        address netrom "LEM"
+    }
 
     bbs {
         address ax25 "N7LEM-1"
@@ -120,10 +123,11 @@ services {
     service.
   - **Built-in services** (node, bbs, chat, convers) have `address` lines
     too, because a service declares where it answers, whoever implements
-    it.  Two of them do not take every kind.  The node's alias is
-    `netrom.alias`, so its block takes no `netrom` address.  ABTP takes
-    no `tcp` address, because `telnet` prompts a caller to log in before
-    it runs the service, and a forwarding partner's program sends binary
+    it.  The node's `netrom` address is the alias of the station's
+    NET/ROM node, so it differs from a service's: it takes no quality,
+    and the node has at most one (below, "Routing").  ABTP takes no
+    `tcp` address, because `telnet` prompts a caller to log in before it
+    runs the service, and a forwarding partner's program sends binary
     frames from the start.
 
 - **An address names its kind first.**  `address tcp "host" port`,
@@ -144,7 +148,8 @@ services {
     to those ports, as LinBPQ's PERMITTEDAPPLS does.  packetd then listens
     for it on those ports alone, so a call on any other port is never
     answered.
-  - `netrom <alias>` with `quality=N`: NET/ROM alias and quality.
+  - `netrom <alias>` with `quality=N`: NET/ROM alias and quality.  The
+    node's takes no quality.
 
 - **TLS is per TCP binding, not global.**  A binding is plain unless it
   has a `tls` block of its own; nothing is inherited station-wide.  The
@@ -198,6 +203,10 @@ this document describes.  These are the decisions behind its types:
 - **An address knows its own kind.**  `Address` is `Tcp`, `Ax25 { id,
   ports }` or `Netrom { alias, quality }`, so a service reachable
   three ways holds one list rather than three fields.
+- **The node's addresses are fields.**  `NodeService` has its AX.25
+  addresses, its TCP bindings and an `Option` of one alias.  A list of
+  `Address` could hold two aliases, or one with a quality, and neither
+  means anything for the node.
 
 ## Routing
 
@@ -234,19 +243,32 @@ for the node.  Because the node is not one of the names, a `spawn` block
 may have any name, `telnet` and `ssh` included, without taking the node's
 callers.
 
-A NET/ROM address also says what packetd should advertise.  A NET/ROM
+A NET/ROM address also says what packetd should advertise, and which
+callsign the alias stands for depends on whose address it is.  A NET/ROM
 connect request names a callsign and not an alias: the calling node
 resolves the alias, and what arrives is a circuit to the callsign.
-LinBPQ therefore advertises an application's alias with the
-application's own callsign (`APPLCALL`), and `Destinations::advertised`
-does the same.  It yields each alias with its quality and the callsign
-it reaches, which is the service's first `ax25` address.  packetd then
-listens on that callsign over NET/ROM and advertises the alias.  If a
-service has a `netrom` address and no `ax25` address, there is no
-callsign for the alias to reach.  That is a configuration error, and the
-station does not start.  The node's own alias is `netrom.alias`, which
-stationd gives packetd with the node's identity, and packetd advertises
-it.
+
+A service's alias stands for the service's own callsign.  LinBPQ
+advertises an application's alias with the application's own callsign
+(`APPLCALL`), and `Destinations::advertised` does the same.  It yields
+each alias with its quality and the callsign it reaches, which is the
+service's first `ax25` address.  packetd then listens on that callsign
+over NET/ROM and advertises the alias.  If a service has a `netrom`
+address and no `ax25` address, there is no callsign for the alias to
+reach.  That is a configuration error, and the station does not start.
+
+The node's alias stands for `netrom.id`, the callsign of the NET/ROM
+node, whatever `ax25` address the node's block has.  With `netrom { id
+"KZ2X-10" }` and `node { address ax25 "KZ2X-2"; address netrom "KZNODE"
+}`, other nodes list `KZNODE:KZ2X-10`, and a circuit to that callsign
+reaches the node.  `Destinations::advertised` does not yield this alias.
+`Config::node_alias` returns it, and stationd gives it to packetd with
+`netrom.id` as the node's identity.  packetd puts it in the header of
+its NODES broadcasts.  A neighbor hears it there with no quality and
+works out what the route is worth from its own setting for the link,
+which is why the line takes none.  A node with an alias in a station
+with no `netrom` block is a configuration error, because there is no
+callsign for the alias to stand for.
 
 In LinBPQ, an `APPLQUAL` of zero means "do not advertise".  Here, a
 service that should not be advertised has no `netrom` address, because

@@ -169,9 +169,10 @@ configuration names, and keeps them and its services running
 
 1. **Configures packetd** at boot, on packetd's control socket, with
    `Control.Configure` and `Route*`.  The identity comes from the
-   station configuration: the NET/ROM node is `netrom.id` with
-   `netrom.alias`, and the `rose`, `arngll` and `port` blocks give the
-   rest, in the grammar `packetctl.kdl` shares.  The `route` lines of
+   station configuration: the NET/ROM node is `netrom.id` with the alias
+   that the `node` service's `address netrom` line gives, and the
+   `rose`, `arngll` and `port` blocks give the rest, in the grammar
+   `packetctl.kdl` shares.  The `route` lines of
    the `netrom` and `rose` blocks are the static routes, and packetd's
    locked routes are made to match them exactly.  stationd then sends
    `ServeClients`, connects to the client socket, opens its listeners,

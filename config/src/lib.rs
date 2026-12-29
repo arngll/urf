@@ -1136,13 +1136,14 @@ impl Config {
 
     /// The node's NET/ROM alias, when it has one.
     pub fn node_alias(&self) -> Option<&urf::netrom::Alias> {
-        self.netrom.as_ref()?.alias.as_ref()
+        self.services.as_ref()?.node.as_ref()?.alias.as_ref()
     }
 
     /// The callsign the node answers on over AX.25, which is also the
     /// source of a call it places for a caller.
     pub fn node_ax25_address(&self) -> Option<&station::Id> {
-        self.services.as_ref()?.node.as_ref()?.ax25_address()
+        let first = self.services.as_ref()?.node.as_ref()?.ax25.first()?;
+        Some(&first.id)
     }
 }
 

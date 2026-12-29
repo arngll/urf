@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use urf::packet::identity::{Netrom, NetromRoute, Port, PortNeighbor, Reserve};
+use urf::packet::identity::{NetromRoute, Port, PortNeighbor, Reserve};
 use urf::port;
 use urf::rose;
 use urf::rose::Prefix;
@@ -11,7 +11,7 @@ use urf::station::wire::PortIdentity;
 use urf_config::lsockemud;
 use urf_config::programs::CommandLine;
 use urf_config::services::{
-    Address, GatewayCall, GatewayServiceConfig, ServicesConfig, TcpBinding,
+    Address, GatewayCall, GatewayServiceConfig, NodeService, ServicesConfig, TcpBinding,
 };
 use urf_config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
 
@@ -42,7 +42,7 @@ pub fn summary(sc: &urf_config::Config) -> Vec<String> {
 fn station_lines(sc: &urf_config::Config) -> Vec<String> {
     let mut out = vec![format!("station: {}", sc.station.id)];
     if let Some(netrom) = &sc.netrom {
-        out.push(netrom_line(netrom));
+        out.push(format!("netrom: {}", netrom.id));
         out.extend(netrom.routes.iter().map(netrom_route));
     }
     if let Some(rose) = &sc.rose {
@@ -97,14 +97,6 @@ fn lsockemud_lines(lsockemud: &lsockemud::Config) -> Vec<String> {
     let neighbors = lsockemud.neighbors.to_string();
     out.extend(neighbors.lines().map(|neighbor| format!("lsockemud {neighbor}")));
     out
-}
-
-fn netrom_line(netrom: &Netrom) -> String {
-    let mut line = format!("netrom: {}", netrom.id);
-    if let Some(alias) = netrom.alias {
-        line.push_str(&format!(" alias {alias}"));
-    }
-    line
 }
 
 fn netrom_route(route: &NetromRoute) -> String {
@@ -215,10 +207,18 @@ fn bound(name: &str, tcp: Option<&[TcpBinding]>) -> Option<String> {
     tcp.map(|tcp| format!("{name}: {}", bindings(tcp)))
 }
 
+fn node_line(node: &NodeService) -> String {
+    let ax25 = node.ax25.iter().map(|address| address.id.to_string());
+    let alias = node.alias.iter().map(|alias| format!("{alias} (NET/ROM)"));
+    let tcp = node.tcp.iter().map(|binding| binding.addr.to_string());
+    let at: Vec<String> = ax25.chain(alias).chain(tcp).collect();
+    format!("node: answers at {}", at.join(", "))
+}
+
 fn listener_lines(svc: &ServicesConfig) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(node) = &svc.node {
-        out.push(format!("node: answers at {}", addresses(node.address())));
+        out.push(node_line(node));
     }
     out.extend(
         [

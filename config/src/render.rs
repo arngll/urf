@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 use kdl::{KdlNode, KdlValue};
 
 use crate::programs::{CommandLine, Programs};
-use crate::services::{GatewayCall, ServicesConfig};
+use crate::services::{GatewayCall, NodeService, ServicesConfig};
 use crate::stanza::{
-    addresses, bindings, block, chat, comma_joined, convers, document, duration, duration_text,
-    entry, finger, integer, lsockemud, mail, node, password_hash, path, prop, relay, tcp_address,
-    value, with_children,
+    addresses, ax25_address, binding, bindings, block, chat, comma_joined, convers, document,
+    duration, duration_text, entry, finger, integer, lsockemud, mail, node, password_hash, path,
+    prop, relay, tcp_address, value, with_children,
 };
 use crate::{IspConfig, Security, Transmit, ttylink};
 use urf::packet::identity;
@@ -59,7 +59,6 @@ fn command_line(name: &str, CommandLine { program, args }: &CommandLine) -> KdlN
 
 fn netrom(netrom: &identity::Netrom) -> KdlNode {
     let mut c = vec![value("id", netrom.id.to_string())];
-    c.extend(netrom.alias.map(|alias| value("alias", alias.to_string())));
     c.extend(netrom.routes.iter().map(netrom_route));
     block("netrom", c)
 }
@@ -292,9 +291,18 @@ fn services(svc: &ServicesConfig) -> KdlNode {
         children.push(block("beacons", svc.beacons.iter().map(beacon).collect()));
     }
     children.extend(svc.heard.as_ref().map(heard));
-    children.extend(svc.node.as_ref().map(|n| block("node", addresses(n.address()))));
+    children.extend(svc.node.as_ref().map(node_service));
     children.extend(svc.aprs.as_ref().map(aprs));
     block("services", children)
+}
+
+fn node_service(service: &NodeService) -> KdlNode {
+    let NodeService { ax25, alias, tcp } = service;
+    let mut c: Vec<KdlNode> =
+        ax25.iter().map(|address| ax25_address(&address.id, &address.ports)).collect();
+    c.extend(alias.map(|alias| node("address", [entry("netrom"), entry(alias.to_string())])));
+    c.extend(tcp.iter().map(binding));
+    block("node", c)
 }
 
 fn telnet(telnet: &crate::TelnetConfig) -> KdlNode {

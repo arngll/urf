@@ -125,16 +125,16 @@ pub struct Elsewhere {
 }
 
 pub fn audit(source: &str, root: &KdlDocument, schema: &'static Section) -> Result<(), Mismatches> {
-    Audit::new(source, None).run(root, schema)
+    audit_noting(source, root, schema, &[])
 }
 
 pub fn audit_noting(
     source: &str,
     root: &KdlDocument,
     schema: &'static Section,
-    elsewhere: Elsewhere,
+    elsewhere: &[Elsewhere],
 ) -> Result<(), Mismatches> {
-    Audit::new(source, Some(elsewhere)).run(root, schema)
+    Audit::new(source, elsewhere).run(root, schema)
 }
 
 /// The 1-based line a node starts on.
@@ -145,13 +145,13 @@ pub(crate) fn line_of(source: &str, node: &KdlNode) -> usize {
 
 struct Audit<'s> {
     source: &'s str,
-    elsewhere: Option<Elsewhere>,
+    elsewhere: &'s [Elsewhere],
     path: Vec<&'static str>,
     errors: Vec<String>,
 }
 
 impl<'s> Audit<'s> {
-    fn new(source: &'s str, elsewhere: Option<Elsewhere>) -> Self {
+    fn new(source: &'s str, elsewhere: &'s [Elsewhere]) -> Self {
         Self { source, elsewhere, path: Vec::new(), errors: Vec::new() }
     }
 
@@ -388,7 +388,7 @@ impl<'s> Audit<'s> {
     ) -> String {
         // A service written where services are not read is misplaced
         // rather than misspelled.
-        if let Some(elsewhere) = self.elsewhere.filter(|elsewhere| (elsewhere.is)(name)) {
+        if let Some(elsewhere) = self.elsewhere.iter().find(|elsewhere| (elsewhere.is)(name)) {
             return format!("line {line}: unknown key \"{name}\" {place} ({})", elsewhere.note);
         }
         let hint = match nearest_key(name, section) {

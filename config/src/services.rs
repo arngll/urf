@@ -163,38 +163,19 @@ impl std::fmt::Display for Address {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ax25Address {
+    pub id: station::Id,
+    pub ports: Ports,
+}
+
 /// The node's command interface, with the addresses it answers at besides
 /// the station callsign.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NodeService {
-    address: Vec<Address>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the node's alias is netrom's: netrom {{ alias \"{0}\" }}")]
-pub struct NodeAlias(pub netrom::Alias);
-
-impl NodeService {
-    pub fn new(address: Vec<Address>) -> Result<Self, NodeAlias> {
-        match address.iter().find_map(|address| match address {
-            Address::Netrom { alias, .. } => Some(*alias),
-            _ => None,
-        }) {
-            Some(alias) => Err(NodeAlias(alias)),
-            None => Ok(Self { address }),
-        }
-    }
-
-    pub fn address(&self) -> &[Address] {
-        &self.address
-    }
-
-    pub(crate) fn ax25_address(&self) -> Option<&station::Id> {
-        self.address.iter().find_map(|address| match address {
-            Address::Ax25 { id, .. } => Some(id),
-            _ => None,
-        })
-    }
+    pub ax25: Vec<Ax25Address>,
+    pub alias: Option<netrom::Alias>,
+    pub tcp: Vec<TcpBinding>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -384,6 +365,7 @@ impl ServicesConfig {
             .chain(mail.map_or([None; 5], super::Listeners::listening))
             .flatten()
             .flatten()
+            .chain(self.node.iter().flat_map(|node| &node.tcp))
             .chain(self.answering().filter_map(Address::tcp))
     }
 
@@ -400,7 +382,6 @@ impl ServicesConfig {
     fn answering(&self) -> impl Iterator<Item = &Address> {
         let bbs = self.bbs.as_ref();
         [
-            self.node.as_ref().map(|s| &s.address),
             self.chat.as_ref().map(|s| &s.address),
             self.convers.as_ref().map(|s| &s.address),
             bbs.map(|s| &s.address),

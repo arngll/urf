@@ -11,6 +11,7 @@ use crate::{
 };
 use urf::dial::SocketPath;
 use urf::port::Ports;
+use urf::station;
 use urf_mail::charset::Charset;
 use urf_mail::ha;
 
@@ -159,17 +160,19 @@ pub(super) fn convers(convers: &crate::ConversConfig) -> KdlNode {
     block("convers", c)
 }
 
+pub(super) fn ax25_address(id: &station::Id, ports: &Ports) -> KdlNode {
+    let mut address = node("address", [entry("ax25"), entry(id.to_string())]);
+    if let Ports::Only(names) = ports {
+        address.push(prop("ports", comma_joined(names)));
+    }
+    address
+}
+
 pub(super) fn addresses(list: &[Address]) -> Vec<KdlNode> {
     list.iter()
         .map(|address| match address {
             Address::Tcp(b) => binding(b),
-            Address::Ax25 { id, ports } => {
-                let mut entries = vec![entry("ax25"), entry(id.to_string())];
-                if let Ports::Only(names) = ports {
-                    entries.push(prop("ports", comma_joined(names)));
-                }
-                node("address", entries)
-            }
+            Address::Ax25 { id, ports } => ax25_address(id, ports),
             Address::Netrom { alias, quality } => node(
                 "address",
                 [
@@ -332,7 +335,7 @@ pub(super) fn tcp_address(addr: &std::net::SocketAddr) -> KdlNode {
     )
 }
 
-fn binding(binding: &TcpBinding) -> KdlNode {
+pub(super) fn binding(binding: &TcpBinding) -> KdlNode {
     let address = tcp_address(&binding.addr);
     match &binding.tls {
         None => address,

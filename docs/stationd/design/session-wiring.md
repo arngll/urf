@@ -441,12 +441,14 @@ This is what urf does with the circuits that packetd gives it.
   packetd places a call from any callsign that another client does not
   hold (packet-api.md, HO1) and delivers the answers to the link it
   holds.
-* **The node's own alias is the `netrom` block's.**  It is half of the
-  NET/ROM identity, `netrom { id "N7LEM-3"; alias "LEMHUB" }`, which is
-  written the same way in station.kdl and packetctl.kdl, and which
-  stationd or packetctl gives packetd with `Configure`.  It is the alias
-  in the header of every NODES broadcast packetd sends, and the prompt
-  and INFO show it too.
+* **The node's own alias goes with the `netrom` block's `id`.**  The two
+  are the NET/ROM identity, which stationd or packetctl gives packetd
+  with `Configure`.  station.kdl writes the alias among the node's
+  addresses, `node { address netrom "LEMHUB" }`, where a caller's ways
+  of reaching the node are listed.  packetctl.kdl has no services, so
+  there the alias is beside the `id`, `netrom { id "N7LEM-3"; alias
+  "LEMHUB" }`.  It is the alias in the header of every NODES broadcast
+  packetd sends, and the prompt and INFO show it too.
 
   A service's alias is different.  A NET/ROM connect request names a
   callsign and not an alias, so a call to an alias advertised as

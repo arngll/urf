@@ -305,9 +305,7 @@ static CHAT_LINK: Section =
     Section { keys: &[key("remote", Type::Value), key("alias", Type::Value)] };
 
 /// `services { node { … } }` — where the node's command interface answers.
-static NODE_ADDRESS: [Kind; 2] = [AX25, TCP];
-
-static NODE: Section = Section { keys: &[key("address", Type::Addresses(&NODE_ADDRESS))] };
+static NODE: Section = Section { keys: &[key("address", Type::Addresses(&RADIO_ADDRESS))] };
 
 static HEARD: Section = Section { keys: &[key("keep", Type::Value), key("every", Type::Value)] };
 
@@ -482,6 +480,15 @@ pub(crate) fn is_service_key(key: &str) -> bool {
 
 // ── Audit ────────────────────────────────────────────────────────
 
+const ELSEWHERE: [Elsewhere; 2] = [
+    Elsewhere { is: is_service_key, note: "services belong under `services`" },
+    Elsewhere {
+        is: |key| key == "alias",
+        note: "the node's alias is written in the node's block: \
+               services { node { address netrom \"ALIAS\" } }",
+    },
+];
+
 /// Check `root` against the schema and report everything that does not fit.
 ///
 /// `source` is the file the document was parsed from, used to turn
@@ -495,8 +502,7 @@ pub(crate) fn validate_against(
     root: &KdlDocument,
     schema: &'static Section,
 ) -> Result<(), ConfigError> {
-    let elsewhere = Elsewhere { is: is_service_key, note: "services belong under `services`" };
-    Ok(audit_noting(source, root, schema, elsewhere)?)
+    Ok(audit_noting(source, root, schema, &ELSEWHERE)?)
 }
 
 #[cfg(test)]

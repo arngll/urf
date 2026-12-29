@@ -92,5 +92,5 @@ const DIGIPEAT: Elsewhere = Elsewhere {
 };
 
 pub(super) fn audited(input: &str) -> Result<kdl::KdlDocument, urf::kdl::Error> {
-    urf::kdl::audited_noting(input, &CONFIG, DIGIPEAT)
+    urf::kdl::audited_noting(input, &CONFIG, &[DIGIPEAT])
 }

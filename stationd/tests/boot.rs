@@ -129,11 +129,12 @@ fn the_reference_config_passes_check() {
         String::from_utf8_lossy(&output.stdout),
         [
             "station: N7LEM",
-            "netrom: N7LEM-3 alias LEM",
+            "netrom: N7LEM-3",
             "tnc: unix:/run/packetd/sessions.sock, configured at \
              unix:/run/packetd-control/control.sock, \
              calls handed over at unix:/run/packetd/descriptors.sock",
             "tls: self-signed certificate",
+            "node: answers at LEM (NET/ROM)",
             "telnet: 127.0.0.1:8010",
             "ssh: [::]:8022",
             "http: [::]:8080, [::]:8443 (tls)",
@@ -156,7 +157,7 @@ fn the_reference_config_passes_check() {
 }
 
 const KZ2X: &str = "station: KZ2X\n\
-                    netrom: KZ2X-3 alias KZNODE\n\
+                    netrom: KZ2X-3\n\
                     netrom route KA5D-7: on port inet, quality 200, inp3\n\
                     netrom route HB1BBS: on port inet, quality 200\n\
                     netrom route KY2D: on port inet, quality 200\n\
@@ -173,6 +174,7 @@ const KZ2X: &str = "station: KZ2X\n\
                     starts packetd: packetd /etc/urf/packetd.kdl\n\
                     starts aprsd: aprsd /etc/urf/aprsd.kdl\n\
                     tls: self-signed certificate\n\
+                    node: answers at KZNODE (NET/ROM)\n\
                     telnet: [::]:23, [::]:992 (tls)\n\
                     ssh: [::]:22\n\
                     http: 127.0.0.1:8080\n\

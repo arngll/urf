@@ -16,7 +16,7 @@ use urf::port;
 use urf::station;
 use urf::transport::Address;
 
-use crate::services::{Destination, ServicesConfig, TcpBinding};
+use crate::services::{Ax25Address, Destination, ServicesConfig, TcpBinding};
 
 /// The service a caller reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,7 +204,12 @@ impl<T: Clone> Destinations<T> {
             self.add(&gateway.address, &service)?;
         }
         if let Some(node) = node {
-            self.add(node.address(), &Service::Node)?;
+            for Ax25Address { id, ports } in &node.ax25 {
+                self.claim_id(id, ports, &Service::Node)?;
+            }
+            for binding in &node.tcp {
+                self.listen(binding, &Service::Node);
+            }
         }
         Ok(())
     }
@@ -226,21 +231,11 @@ impl<T: Clone> Destinations<T> {
         for address in addresses {
             match address {
                 crate::services::Address::Ax25 { id, ports } => {
-                    if let Some(existing) = self.by_id.get(id) {
-                        return Err(Error::Conflict {
-                            id: *id,
-                            first: existing.name().to_string(),
-                            second: name.to_string(),
-                        });
-                    }
-                    self.by_id.insert(*id, service.clone());
-                    self.ports.insert(*id, ports.clone());
+                    self.claim_id(id, ports, service)?;
                     reaching.get_or_insert(*id);
                 }
                 // A TCP address is a listening socket, not a station ID.
-                crate::services::Address::Tcp(binding) => self
-                    .listening
-                    .push(Listening { service: service.clone(), binding: binding.clone() }),
+                crate::services::Address::Tcp(binding) => self.listen(binding, service),
                 crate::services::Address::Netrom { .. } => {}
             }
         }
@@ -258,6 +253,28 @@ impl<T: Clone> Destinations<T> {
             }
         }
         Ok(())
+    }
+
+    fn claim_id(
+        &mut self,
+        id: &station::Id,
+        ports: &port::Ports,
+        service: &Service<T>,
+    ) -> Result<(), Error> {
+        if let Some(existing) = self.by_id.get(id) {
+            return Err(Error::Conflict {
+                id: *id,
+                first: existing.name().to_string(),
+                second: service.name().to_string(),
+            });
+        }
+        self.by_id.insert(*id, service.clone());
+        self.ports.insert(*id, ports.clone());
+        Ok(())
+    }
+
+    fn listen(&mut self, binding: &TcpBinding, service: &Service<T>) {
+        self.listening.push(Listening { service: service.clone(), binding: binding.clone() });
     }
 
     fn claim_name(

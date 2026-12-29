@@ -78,7 +78,7 @@ pub fn audited(input: &str, root: &'static schema::Section) -> Result<KdlDocumen
 pub fn audited_noting(
     input: &str,
     root: &'static schema::Section,
-    elsewhere: schema::Elsewhere,
+    elsewhere: &[schema::Elsewhere],
 ) -> Result<KdlDocument, Error> {
     let doc = parsed(input)?;
     schema::audit_noting(input, &doc, root, elsewhere)?;

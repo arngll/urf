@@ -25,12 +25,8 @@ station {
     sockets "/run/stationd/sockets"
 }
 
-// KZPAD belongs to axpad below, so the node takes an alias of its
-// own: a caller asking for KZNODE gets the node, one asking for KZPAD
-// gets axpad.
 netrom {
     id "KZ2X-3"
-    alias "KZNODE"
 
     // The neighbors over the Internet, which are all on the port of one
     // channel of axinetd; axinetd.kdl says where each is.  A configured route is locked: it
@@ -76,6 +72,13 @@ programs {
 }
 
 services {
+    // KZPAD belongs to axpad below, so the node takes an alias of its
+    // own: a caller asking for KZNODE gets the node, one asking for KZPAD
+    // gets axpad.
+    node {
+        address netrom "KZNODE"
+    }
+
     // axpad, the public access dial-through, at KZ2X-1 on every port
     // and at KZPAD over NET/ROM.
     //

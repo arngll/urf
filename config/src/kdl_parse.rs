@@ -740,34 +740,16 @@ fn parse_ttylink_slots(doc: &KdlDocument) -> Result<std::num::NonZeroUsize, Conf
 fn parse_address_block(doc: &KdlDocument) -> Result<Vec<crate::services::Address>, ConfigError> {
     let mut addrs = Vec::new();
     for (kind, node) in addresses(doc) {
-        let first = node.get(1).and_then(KdlValue::as_string).unwrap_or_default();
         match kind {
             "tcp" => {
                 addrs.push(crate::services::Address::Tcp(parse_tcp_binding_node(node)?));
             }
             "ax25" => {
-                let id = first
-                    .parse::<station::Id>()
-                    .map_err(|e| invalid("address ax25", first, e.to_string()))?;
-                let ports = match node.get("ports").and_then(KdlValue::as_string) {
-                    None => port::Ports::Every,
-                    Some(list) => {
-                        let named = port_list("address ax25 ports", list)?;
-                        if named.is_empty() {
-                            return Err(invalid(
-                                &format!("address ax25 {id} ports"),
-                                list,
-                                "ports are named, separated by commas",
-                            ));
-                        }
-                        port::Ports::Only(named)
-                    }
-                };
+                let crate::services::Ax25Address { id, ports } = parse_ax25_address(node)?;
                 addrs.push(crate::services::Address::Ax25 { id, ports });
             }
             "netrom" => {
-                let alias = netrom::Alias::parse(first)
-                    .map_err(|e| invalid("address netrom", first, e.to_string()))?;
+                let alias = parse_netrom_address(node)?;
                 let quality =
                     node.get("quality").and_then(KdlValue::as_integer).ok_or_else(|| {
                         invalid("address netrom", alias.to_string(), "needs quality=N (1-255)")
@@ -782,6 +764,60 @@ fn parse_address_block(doc: &KdlDocument) -> Result<Vec<crate::services::Address
         }
     }
     Ok(addrs)
+}
+
+fn parse_ax25_address(node: &KdlNode) -> Result<crate::services::Ax25Address, ConfigError> {
+    let text = node.get(1).and_then(KdlValue::as_string).unwrap_or_default();
+    let id =
+        text.parse::<station::Id>().map_err(|e| invalid("address ax25", text, e.to_string()))?;
+    let Some(list) = node.get("ports").and_then(KdlValue::as_string) else {
+        return Ok(crate::services::Ax25Address { id, ports: port::Ports::Every });
+    };
+    let named = port_list("address ax25 ports", list)?;
+    if named.is_empty() {
+        return Err(invalid(
+            &format!("address ax25 {id} ports"),
+            list,
+            "ports are named, separated by commas",
+        ));
+    }
+    Ok(crate::services::Ax25Address { id, ports: port::Ports::Only(named) })
+}
+
+fn parse_netrom_address(node: &KdlNode) -> Result<netrom::Alias, ConfigError> {
+    let text = node.get(1).and_then(KdlValue::as_string).unwrap_or_default();
+    netrom::Alias::parse(text).map_err(|e| invalid("address netrom", text, e.to_string()))
+}
+
+fn parse_node_service(doc: &KdlDocument) -> Result<crate::services::NodeService, ConfigError> {
+    let mut service = crate::services::NodeService::default();
+    for (kind, node) in addresses(doc) {
+        match kind {
+            "tcp" => service.tcp.push(parse_tcp_binding_node(node)?),
+            "ax25" => service.ax25.push(parse_ax25_address(node)?),
+            "netrom" => {
+                let alias = parse_node_alias(node)?;
+                if let Some(first) = service.alias.replace(alias) {
+                    let reason = format!("the node has one alias, and it is {first}");
+                    return Err(invalid("address netrom", alias.to_string(), reason));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(service)
+}
+
+fn parse_node_alias(node: &KdlNode) -> Result<netrom::Alias, ConfigError> {
+    if let Some(quality) = node.get("quality") {
+        return Err(invalid(
+            "address netrom quality",
+            shown(quality),
+            "the node is the NET/ROM node itself, and each neighbor works out what a route to it \
+             is worth",
+        ));
+    }
+    parse_netrom_address(node)
 }
 
 fn parse_heard(doc: &KdlDocument) -> Result<crate::services::HeardConfig, ConfigError> {
@@ -1231,10 +1267,7 @@ fn parse_services(doc: &KdlDocument) -> Result<crate::services::ServicesConfig, 
         svc.heard = Some(parse_heard(d)?);
     }
     if let Some(d) = kdl_children(doc, "node") {
-        svc.node = Some(
-            crate::services::NodeService::new(parse_address_block(d)?)
-                .map_err(|e| invalid("services.node.address", e.0, e.to_string()))?,
-        );
+        svc.node = Some(parse_node_service(d)?);
     }
     if let Some(d) = kdl_children(doc, "aprs") {
         svc.aprs = Some(parse_aprs_config(d)?);
@@ -1256,6 +1289,15 @@ fn parse_storage(station: &KdlDocument) -> Result<crate::StorageConfig, ConfigEr
     let sockets = kdl_str(station, "sockets")?
         .ok_or_else(|| ConfigError::Missing("station.sockets".to_string()))?;
     Ok(crate::StorageConfig { config_file_path: None, dir, sockets: sockets.into() })
+}
+
+fn node_alias_has_an_address(cfg: &crate::Config) -> Result<(), ConfigError> {
+    match (cfg.node_alias(), &cfg.netrom) {
+        (Some(alias), None) => Err(ConfigError::Missing(format!(
+            "netrom, which gives the address that the node's alias {alias} stands for"
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// Parse a [`KdlDocument`] into a [`crate::Config`].
@@ -1296,6 +1338,7 @@ pub(crate) fn parse_station_config(doc: &KdlDocument) -> Result<crate::Config, C
             .transpose()?
             .unwrap_or_default(),
     };
+    node_alias_has_an_address(&cfg)?;
     cfg.reserve.beside(cfg.netrom.as_ref(), cfg.rose.as_ref())?;
     cfg.lsockemud_beside_the_node()?;
     // A section that names no address is a configuration error rather

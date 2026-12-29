@@ -31,6 +31,8 @@ The audit reports the following, each with the offending line number:
   error;
 * a service written at the top level or in another section, with the
   note that services belong under `services`;
+* an `alias` in a section that takes none, such as `netrom`, with the
+  note that the node's alias is written in the node's block;
 * a block after a key that takes a value, and a key that takes a
   block written without one;
 * a section configured twice where one is allowed, without reporting the
