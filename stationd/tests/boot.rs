@@ -454,3 +454,24 @@ fn a_station_whose_only_address_is_the_ttylink_port_needs_no_descriptor_socket()
                    address tcp \"127.0.0.1\" 9030\n        callsign \"N7LEM\"\n        slots 1\n    }\n}\n";
     assert_eq!(check_of(ttylink, ""), (Some(0), String::new()));
 }
+
+#[test]
+fn check_says_what_the_flexnet_node_is_and_who_its_neighbors_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let flexnet = "flexnet {\n    ssid-range 3 9\n    neighbor \"VK2DOT\" port=\"vhf0\"\n    \
+                   neighbor \"G8BPQ\" port=\"udp0\" passive=#true\n}\n";
+    let config = write_config(dir.path(), &station(flexnet, DESCRIPTORS));
+    let output = Installed::in_one_directory().check(&config);
+    assert_eq!(output.status.code(), Some(0));
+    let said = String::from_utf8(output.stdout).unwrap();
+    let said: Vec<&str> = said.lines().take(4).collect();
+    assert_eq!(
+        said,
+        [
+            "station: N7LEM",
+            "flexnet: N7LEM 3-9",
+            "flexnet neighbor G8BPQ: on port udp0, passive",
+            "flexnet neighbor VK2DOT: on port vhf0",
+        ]
+    );
+}

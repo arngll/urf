@@ -1000,7 +1000,7 @@ async fn siocrsgl2call_gives_the_callsign_of_the_stations_rose_node_from_packetd
         coverage: Vec::new(),
         far_ends: Default::default(),
     };
-    let identity = Identity { netrom: None, rose: Some(node), arngll: None, ports: Vec::new() };
+    let identity = Identity { rose: Some(node), ..Identity::default() };
     recorder.identity_as(identity.clone());
     let socket = lsockemud.rose().await;
     assert_eq!(lsockemud.call(&socket, ioctl(SIOCRSGL2CALL, &[])).await, done(&KZ2X_WRITTEN));
@@ -1018,12 +1018,7 @@ async fn siocrssl2call_succeeds_for_the_callsign_of_the_stations_rose_node_and_i
         coverage: Vec::new(),
         far_ends: Default::default(),
     };
-    recorder.identity_as(Identity {
-        netrom: None,
-        rose: Some(node),
-        arngll: None,
-        ports: Vec::new(),
-    });
+    recorder.identity_as(Identity { rose: Some(node), ..Identity::default() });
     let socket = lsockemud.rose().await;
     let kz2x = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x00];
     assert_eq!(lsockemud.call(&socket, ioctl(SIOCRSSL2CALL, &kz2x)).await, done(&[]));

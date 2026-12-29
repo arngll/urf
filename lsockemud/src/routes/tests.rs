@@ -244,7 +244,7 @@ async fn clearing_the_rose_routes_and_adding_one_leaves_the_far_ends_options_alo
             BTreeSet::from([Workaround::NoInterrupts]),
         )]),
     };
-    let identity = Identity { netrom: None, rose: Some(node), arngll: None, ports: Vec::new() };
+    let identity = Identity { rose: Some(node), ..Identity::default() };
     recorder.identity_as(identity.clone());
     let listed = [route_to("3100760000", "G4KLX"), route_to("2080000000", "G4KLX")];
     recorder.routes_as(Routes { rose: listed.to_vec(), ..Routes::default() });

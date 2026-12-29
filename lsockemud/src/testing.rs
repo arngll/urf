@@ -66,7 +66,7 @@ pub(crate) fn identity() -> Identity {
         coverage: Vec::new(),
         far_ends: Default::default(),
     };
-    Identity { netrom: Some(netrom), rose: Some(rose), arngll: None, ports: Vec::new() }
+    Identity { netrom: Some(netrom), rose: Some(rose), ..Identity::default() }
 }
 
 pub(crate) fn configured(config: &str) -> Interfaces {

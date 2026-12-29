@@ -104,6 +104,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
             coverage: vec![],
             far_ends: Default::default(),
         }),
+        flexnet: None,
         arngll: None,
         ports: vec![PortIdentity {
             port: vhf(),

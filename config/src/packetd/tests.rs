@@ -12,7 +12,7 @@ use urf::rose::Address;
 use urf::station;
 use urf::station::testing::id;
 use urf::station::wire::{Neighbor, NeighborOptions, PortIdentity};
-use urf::{arngll, port, rose};
+use urf::{arngll, flexnet, port, rose};
 
 fn config(kdl: &str) -> Config {
     crate::testing::parse(&format!(
@@ -91,6 +91,7 @@ port "vhf" {
                 coverage: Vec::new(),
                 far_ends: Default::default(),
             }),
+            flexnet: None,
             arngll: Some(arngll::Address::parse("N7LEM").unwrap()),
             ports: vec![PortIdentity {
                 port: vhf(),
@@ -342,4 +343,29 @@ fn the_kz2x_example_gives_packetd_its_neighbors_and_its_rose_route() {
     assert_eq!((node.ax25, node.address), (id("KZ2X"), "2403110100".parse::<Address>().unwrap()));
     assert_eq!(identity.routes.len(), 1);
     assert_eq!(identity.station.arngll, Some(arngll::Address::parse("KZ2X").unwrap()));
+}
+
+#[test]
+fn a_station_with_only_a_flexnet_block_gives_packetd_its_node_and_neighbors() {
+    let identity = stated(
+        r#"
+flexnet {
+    ssid-range 3 9
+    neighbor "VK2DOT" port="vhf" passive=#true
+}
+"#,
+    );
+    let node = flexnet::wire::Node {
+        addresses: flexnet::Addresses {
+            callsign: id("N7LEM").callsign(),
+            ssids: station::SsidRange::new(station::Ssid::S3, station::Ssid::S9).unwrap(),
+        },
+        neighbors: [(id("VK2DOT"), flexnet::wire::Neighbor { port: vhf(), passive: true })].into(),
+    };
+    let expected = Identity {
+        station: station::wire::Identity { flexnet: Some(node), ..Default::default() },
+        neighbors: vec![Neighbor { netrom: None, ..vk2dot(None) }],
+        routes: Vec::new(),
+    };
+    assert_eq!(identity, Some(expected));
 }

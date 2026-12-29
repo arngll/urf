@@ -61,7 +61,7 @@ pub fn at_every_interface() -> Identity {
         coverage: Vec::new(),
         far_ends: Default::default(),
     };
-    Identity { netrom: Some(node), rose: Some(rose), arngll: None, ports: Vec::new() }
+    Identity { netrom: Some(node), rose: Some(rose), ..Identity::default() }
 }
 
 pub fn until(check: impl Fn() -> bool) {

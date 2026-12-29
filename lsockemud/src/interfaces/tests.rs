@@ -248,7 +248,7 @@ fn rose_node(address: &str, coverage: &[&str]) -> rose::wire::Node {
 }
 
 fn station(netrom: Option<netrom::wire::Node>, rose: Option<rose::wire::Node>) -> Identity {
-    Identity { netrom, rose, arngll: None, ports: Vec::new() }
+    Identity { netrom, rose, ..Identity::default() }
 }
 
 fn elsewhere(station: &Identity) -> Option<String> {

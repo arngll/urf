@@ -1147,7 +1147,7 @@ mod rose_calls {
             coverage: Vec::new(),
             far_ends: Default::default(),
         };
-        let identity = Identity { netrom: None, rose: Some(node), arngll: None, ports: Vec::new() };
+        let identity = Identity { rose: Some(node), ..Identity::default() };
         recorder.identity_as(identity.clone());
         let client = client(double).await;
         let configuration = client.configuration().await.unwrap();

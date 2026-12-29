@@ -30,13 +30,13 @@ use crate::packet::wire::{
 };
 use crate::rose::codec::packet::{InterruptData, Lci};
 use crate::rose::testing::max_calls;
-use crate::station;
 use crate::station::wire::{
     Client, Conditions, Configuration, Configure, Identity, Info, Instance, Loopback, Neighbor,
     NeighborOptions, NeighborRemove, NeighborStatus, Objects, PortIdentity, ProtocolObjects,
     Registered, RouteRemove, Routes,
 };
-use crate::{arngll, ax25, netrom, port, rose};
+use crate::station::{self, SsidRange};
+use crate::{arngll, ax25, flexnet, netrom, port, rose};
 
 fn one_of<T: IntoEnumIterator + Clone + std::fmt::Debug + 'static>() -> BoxedStrategy<T> {
     prop::sample::select(T::iter().collect::<Vec<_>>()).boxed()
@@ -1234,6 +1234,14 @@ pub(super) fn any_registered() -> impl Strategy<Value = Registered> {
     )
 }
 
+fn flexnet_addresses() -> impl Strategy<Value = flexnet::Addresses> {
+    let one = any::<station::Id>().prop_map(|id| (id.callsign(), id.ssid()));
+    (one, any::<station::Id>()).prop_map(|((callsign, one), other)| {
+        let ssids = SsidRange::new(one, other.ssid()).or(SsidRange::new(other.ssid(), one));
+        flexnet::Addresses { callsign, ssids: ssids.unwrap() }
+    })
+}
+
 fn identity() -> impl Strategy<Value = Identity> {
     let addresses = few(any::<station::Id>()).prop_map(BTreeSet::from_iter);
     let netrom = (any::<station::Id>(), prop::option::of(node_alias()), addresses)
@@ -1248,10 +1256,27 @@ fn identity() -> impl Strategy<Value = Identity> {
             far_ends,
         },
     );
+    let neighbor = (any::<station::Id>(), port_name(), any::<bool>())
+        .prop_map(|(id, port, passive)| (id, flexnet::wire::Neighbor { port, passive }));
+    let flexnet = (flexnet_addresses(), few(neighbor)).prop_map(|(addresses, neighbors)| {
+        flexnet::wire::Node { addresses, neighbors: neighbors.into_iter().collect() }
+    });
     let port = (port_name(), few(any::<station::Id>()), prop::option::of(any::<station::Id>()))
         .prop_map(|(port, digipeat, address)| PortIdentity { port, digipeat, address });
-    (prop::option::of(netrom), prop::option::of(rose), prop::option::of(ham_address()), few(port))
-        .prop_map(|(netrom, rose, arngll, ports)| Identity { netrom, rose, arngll, ports })
+    (
+        prop::option::of(netrom),
+        prop::option::of(rose),
+        prop::option::of(flexnet),
+        prop::option::of(ham_address()),
+        few(port),
+    )
+        .prop_map(|(netrom, rose, flexnet, arngll, ports)| Identity {
+            netrom,
+            rose,
+            flexnet,
+            arngll,
+            ports,
+        })
 }
 
 pub(super) fn any_configure() -> impl Strategy<Value = Configure> {

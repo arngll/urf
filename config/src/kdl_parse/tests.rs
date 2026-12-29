@@ -2312,6 +2312,45 @@ port "hf" {}
 }
 
 #[test]
+fn the_flexnet_node_is_the_stations_callsign_with_the_range_of_ssids_it_is_given() {
+    let config = accept(
+        r#"
+flexnet {
+    ssid-range 3 9
+    neighbor "VK2DOT" port="vhf"
+    neighbor "G8BPQ-2" port="hf" passive=#true
+}
+"#,
+    );
+    let id = |text: &str| text.parse::<station::Id>().unwrap();
+    let on = |port: &str, passive| urf::flexnet::wire::Neighbor {
+        port: port.parse::<urf::port::Name>().unwrap(),
+        passive,
+    };
+    assert_eq!(
+        config.flexnet,
+        Some(urf::flexnet::wire::Node {
+            addresses: urf::flexnet::Addresses {
+                callsign: id("N7LEM").callsign(),
+                ssids: station::SsidRange::new(station::Ssid::S3, station::Ssid::S9).unwrap(),
+            },
+            neighbors: [(id("G8BPQ-2"), on("hf", true)), (id("VK2DOT"), on("vhf", false))].into(),
+        })
+    );
+    assert_eq!(accept("").flexnet, None);
+}
+
+#[test]
+fn a_flexnet_block_without_a_range_or_with_its_highest_ssid_first_is_refused() {
+    let refused = |kdl: &str| parse(kdl).unwrap_err().to_string();
+    assert_eq!(refused("flexnet {}"), "missing required parameter: flexnet ssid-range");
+    assert_eq!(
+        refused("flexnet { ssid-range 9 3 }"),
+        "invalid value for flexnet ssid-range: '9 3' (the lowest SSID comes first)"
+    );
+}
+
+#[test]
 fn a_reserved_address_is_not_the_nodes_and_has_a_node_of_its_protocol() {
     let refused = |kdl: &str| parse(kdl).unwrap_err().to_string();
     assert_eq!(
@@ -2683,6 +2722,11 @@ fn an_interface_of_lsockemuds_has_an_address_nothing_else_has_and_a_node_of_its_
              reserve {{ address rose \"3100617001\" }}\n{rose0}"
         )),
         "the reserve stanza and lsockemud's interface rose0 are both configured at 3100617001"
+    );
+    let ax0 = "lsockemud { interface \"ax0\" { ax25 { port \"vhf\"; id \"N7LEM-3\" } } }";
+    assert_eq!(
+        refused(&format!("flexnet {{ ssid-range 3 9 }}\n{ax0}")),
+        "the flexnet block and lsockemud's interface ax0 are both configured at N7LEM-3"
     );
     assert_eq!(
         refused(&format!("port \"vhf\" {{ address \"N7LEM\" }}\n{nr0}")),

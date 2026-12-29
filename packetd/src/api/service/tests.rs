@@ -16,6 +16,7 @@ use tonic_health::server::HealthReporter;
 use urf::ax25;
 use urf::ax25::codec::{Frame, Unnumbered};
 use urf::dial::SocketPath;
+use urf::flexnet;
 use urf::listen::Listen;
 use urf::netrom::Alias;
 use urf::netrom::codec::nodes::Nodes;
@@ -25,10 +26,10 @@ use urf::packet::link::{Framing, Link, Medium, Mode, Modulation};
 use urf::packet::wire::{Bounded, Settings, Via};
 use urf::rose::Address as X121;
 use urf::rose::codec::packet::{Cause as ClearCause, Lci};
-use urf::station;
 use urf::station::testing::id;
 use urf::station::wire as station_wire;
 use urf::station::wire::{CLIENT_KEY, Client};
+use urf::station::{self, Ssid, SsidRange};
 use urf_protocol::ax25::{ControlField, Final, Modulus, Pid, Poll, UnnumberedKind};
 
 use super::super::client_socket::ClientSocket;
@@ -1719,6 +1720,7 @@ fn identity() -> station_wire::Identity {
                 [rose::wire::Workaround::MessagePerPacket].into(),
             )]),
         }),
+        flexnet: None,
         arngll: Some(urf::arngll::Address::parse("NJ7P").unwrap()),
         ports: vec![station_wire::PortIdentity {
             port: "vhf".parse::<port::Name>().unwrap(),
@@ -1726,6 +1728,24 @@ fn identity() -> station_wire::Identity {
             address: Some(id("NJ7P")),
         }],
     }
+}
+
+fn flexnet_node() -> flexnet::wire::Node {
+    let on_uhf = |passive| {
+        let port = "uhf".parse::<port::Name>().unwrap();
+        flexnet::wire::Neighbor { port, passive }
+    };
+    flexnet::wire::Node {
+        addresses: flexnet::Addresses {
+            callsign: id("NJ7P").callsign(),
+            ssids: SsidRange::new(Ssid::S3, Ssid::S8).unwrap(),
+        },
+        neighbors: [(id("VK2DOT"), on_uhf(false)), (id("W1ABC"), on_uhf(true))].into(),
+    }
+}
+
+fn flexnet_alone() -> station_wire::Identity {
+    station_wire::Identity { flexnet: Some(flexnet_node()), ..Default::default() }
 }
 
 impl Station {
@@ -1769,6 +1789,7 @@ impl Station {
 async fn the_identity_is_replaced_whole_and_read_back_as_it_was_stated() {
     let station = station_with(true, true);
     let client = station.registered().await;
+    let identity = || station_wire::Identity { flexnet: Some(flexnet_node()), ..identity() };
     assert_eq!(station.configure(&client, identity(), None).await.unwrap(), 1);
     assert_eq!(station.configure(&client, identity(), None).await.unwrap(), 1);
     let read = station.service.configuration(from(&client, v1::ConfigurationRequest {}));
@@ -1829,6 +1850,13 @@ async fn an_identity_the_station_cannot_take_changes_nothing() {
     let refused = station.configure(&client, with_ports(&["vhf", "vhf"]), None).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::Malformed);
     assert_eq!(refused.message(), "identity.ports[1].port: vhf is named twice");
+    let mut on_hf = flexnet_node();
+    on_hf.neighbors.get_mut(&id("W1ABC")).unwrap().port = "hf".parse::<port::Name>().unwrap();
+    let on_hf = station_wire::Identity { flexnet: Some(on_hf), ..Default::default() };
+    let refused = station.configure(&client, on_hf, None).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::NoSuchPort);
+    let why = "identity.flexnet.neighbors.port: there is no port hf";
+    assert_eq!(refused.message(), why);
     assert_eq!(station.configure(&client, with_ports(&["vhf"]), Some(0)).await.unwrap(), 1);
 }
 

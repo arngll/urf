@@ -17,6 +17,7 @@ use crate::packet::wire::Bounded;
 use crate::rose::{Address, MaxCalls};
 use crate::station::testing::id;
 use crate::station::wire::{NeighborOptions, Routes};
+use crate::station::{Ssid, SsidRange};
 
 async fn control(double: Double) -> (tempfile::TempDir, Control) {
     let dir = tempfile::tempdir().unwrap();
@@ -144,6 +145,7 @@ fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it
                     coverage: vec![x121("3100123457")],
                     far_ends: Default::default(),
                 }),
+                flexnet: None,
                 arngll: Some(arngll::Address::parse("KZ2X").unwrap()),
                 ports: vec![PortIdentity {
                     port: port("vhf"),
@@ -163,6 +165,82 @@ fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it
             ],
             routes: vec![route("3100000000", "K2ABC-7")],
         }
+    );
+}
+
+fn flexnet_given(block: &str) -> Result<Identity, String> {
+    File::parse(block).map(|file| file.identity).map_err(|refused| refused.to_string())
+}
+
+#[test]
+fn a_flexnet_block_gives_the_node_its_range_and_neighbors_and_configures_each_neighbor() {
+    let identity = flexnet_given(
+        r#"
+flexnet {
+    callsign "kz2x"
+    ssid-range 3 9
+    neighbor "N7LEM" port="vhf"
+    neighbor "DB0FHN-2" port="vhf" passive=#true
+}
+"#,
+    );
+    let neighbor_on_vhf = |passive| flexnet::wire::Neighbor { port: port("vhf"), passive };
+    let node = flexnet::wire::Node {
+        addresses: flexnet::Addresses {
+            callsign: id("KZ2X").callsign(),
+            ssids: SsidRange::new(Ssid::S3, Ssid::S9).unwrap(),
+        },
+        neighbors: [(id("DB0FHN-2"), neighbor_on_vhf(true)), (id("N7LEM"), neighbor_on_vhf(false))]
+            .into(),
+    };
+    let station = station::wire::Identity { flexnet: Some(node), ..Default::default() };
+    let neighbors = vec![neighbor("DB0FHN-2", None), neighbor("N7LEM", None)];
+    assert_eq!(identity, Ok(Identity { station, neighbors, routes: vec![] }));
+    assert_eq!(flexnet_given("").unwrap().station.flexnet, None);
+}
+
+#[test]
+fn a_flexnet_block_that_cannot_be_one_is_refused_naming_what_is_wrong() {
+    let refused = |keys: &str| {
+        flexnet_given(&format!("flexnet {{\n    callsign \"KZ2X\"\n{keys}\n}}\n")).unwrap_err()
+    };
+    assert_eq!(refused(""), "missing required parameter: flexnet ssid-range");
+    assert_eq!(
+        refused("    ssid-range 9 3"),
+        "invalid value for flexnet ssid-range: '9 3' (the lowest SSID comes first)"
+    );
+    assert_eq!(
+        refused("    ssid-range 0 16"),
+        "invalid value for flexnet ssid-range: '16' (an SSID is 0 to 15)"
+    );
+    assert_eq!(
+        refused("    ssid-range 0"),
+        "configuration does not match the schema:\n  \
+         line 3: \"ssid-range\" in flexnet takes 2 values, got 1"
+    );
+    assert_eq!(
+        refused("    ssid-range 0 7\n    neighbor \"N7LEM\""),
+        "missing required parameter: flexnet neighbor port"
+    );
+    assert_eq!(
+        refused("    ssid-range 0 7\n    neighbor \"N7LEM-16\" port=\"vhf\""),
+        "invalid value for flexnet neighbor: 'N7LEM-16' \
+         (not an address: SSID out of range (0-15): 16)"
+    );
+    assert_eq!(
+        refused("    ssid-range 0 7\n    neighbor \"N7LEM\" port=\"vhf\" passive=1"),
+        "invalid value for flexnet neighbor: '1' (passive is #true or #false)"
+    );
+    assert_eq!(
+        refused(
+            "    ssid-range 0 7\n    neighbor \"N7LEM\" port=\"vhf\"\n    \
+             neighbor \"N7LEM\" port=\"hf\""
+        ),
+        "invalid value for flexnet neighbor: 'N7LEM' (listed twice)"
+    );
+    assert_eq!(
+        flexnet_given("flexnet {\n    ssid-range 0 7\n}\n").unwrap_err(),
+        "missing required parameter: flexnet callsign"
     );
 }
 
@@ -633,7 +711,7 @@ async fn apply_puts_the_alternates_for_a_prefix_in_the_files_order() {
         },
         routes: vec![there.clone(), alternate.clone(), new.clone()],
     };
-    let identity = Identity::new(None, None, Some(&rose), None, &[], &Reserve::default());
+    let identity = Identity::new(None, None, Some(&rose), None, None, &[], &Reserve::default());
     identity.apply(&control).await.unwrap();
     let sent = |route: &rose::wire::Route| v1::RouteAddRequest { rose: Some(route.clone().into()) };
     assert_eq!(recorder.routes_added(), [sent(&there), sent(&alternate), sent(&new)]);

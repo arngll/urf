@@ -175,7 +175,7 @@ fn identity() -> Identity {
         coverage: Vec::new(),
         far_ends: Default::default(),
     };
-    Identity { netrom: Some(netrom), rose: Some(rose), arngll: None, ports: Vec::new() }
+    Identity { netrom: Some(netrom), rose: Some(rose), ..Identity::default() }
 }
 
 async fn attached(interface: config::Interface) -> (Running, Recorder) {

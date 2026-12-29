@@ -2025,3 +2025,32 @@ fn a_callsign_is_read_in_upper_case_or_is_refused() {
         "callsign: \"not a call\" is not a callsign"
     );
 }
+
+fn wire_flexnet_node(highest_ssid: u32, neighbors: &[&str]) -> v1::flexnet::Node {
+    let neighbor = |call: &&str| v1::flexnet::Neighbor {
+        address: Some(wire_id(call, 0)),
+        port: "vhf".into(),
+        passive: false,
+    };
+    v1::flexnet::Node {
+        addresses: Some(v1::flexnet::Addresses { lowest: Some(wire_id("KZ2X", 3)), highest_ssid }),
+        neighbors: neighbors.iter().map(neighbor).collect(),
+    }
+}
+
+#[test]
+fn a_flexnet_nodes_range_ends_no_lower_than_it_begins_and_its_neighbors_are_named_once() {
+    let refused = |node| refused::<crate::flexnet::wire::Node, _>(node);
+    assert_eq!(
+        refused(wire_flexnet_node(2, &[])),
+        named("addresses.highest_ssid", "it is below the lowest")
+    );
+    assert_eq!(
+        refused(wire_flexnet_node(16, &[])),
+        named("addresses.highest_ssid", "SSID out of range (0-15): 16")
+    );
+    assert_eq!(
+        refused(wire_flexnet_node(3, &["N7LEM", "W1AW", "N7LEM"])),
+        named("neighbors[2].address", "N7LEM is named twice")
+    );
+}

@@ -32,7 +32,7 @@ use urf::rose::MaxCalls;
 use urf::rose::testing::max_calls;
 use urf::station;
 use urf::station::wire::{NeighborOptions, PortIdentity};
-use urf::{ax25, netrom, port, rose};
+use urf::{ax25, flexnet, netrom, port, rose};
 use urf_mail::charset::Charset;
 use urf_mail::message;
 use urf_mail::{abtp, ha};
@@ -803,6 +803,7 @@ fn presenting(offered: Option<&ServicesConfig>) -> Option<cfg::Tls> {
 type Identity = (
     Option<identity::Netrom>,
     Option<identity::Rose>,
+    Option<flexnet::wire::Node>,
     Option<urf::arngll::Address>,
     Vec<identity::Port>,
     identity::Reserve,
@@ -843,6 +844,23 @@ fn rose_node() -> impl Strategy<Value = rose::wire::Node> {
             address,
             coverage,
             far_ends,
+        },
+    )
+}
+
+fn flexnet_node() -> impl Strategy<Value = flexnet::wire::Node> {
+    let neighbor = (any::<station::Id>(), port_name(), any::<bool>())
+        .prop_map(|(id, port, passive)| (id, flexnet::wire::Neighbor { port, passive }));
+    (any::<station::Id>(), any::<station::Id>(), vec(neighbor, 0..3)).prop_map(
+        |(one, other, neighbors)| {
+            let ssids = [one.ssid().min(other.ssid()), one.ssid().max(other.ssid())];
+            flexnet::wire::Node {
+                addresses: flexnet::Addresses {
+                    callsign: one.callsign(),
+                    ssids: station::SsidRange::new(ssids[0], ssids[1]).unwrap(),
+                },
+                neighbors: neighbors.into_iter().collect(),
+            }
         },
     )
 }
@@ -900,10 +918,11 @@ fn identity() -> BoxedStrategy<Identity> {
             neighbors,
         });
     let reserve = (btree_set(any::<station::Id>(), 0..3), btree_set(x121(), 0..3));
-    (option::of(netrom), option::of(rose), option::of(arngll), vec(port, 0..3), reserve)
-        .prop_map(|(netrom, rose, arngll, ports, reserve)| {
+    let flexnet = option::of(flexnet_node());
+    (option::of(netrom), option::of(rose), flexnet, option::of(arngll), vec(port, 0..3), reserve)
+        .prop_map(|(netrom, rose, flexnet, arngll, ports, reserve)| {
             let reserve = reservable(netrom.as_ref(), rose.as_ref(), reserve);
-            (netrom, rose, arngll, ports, reserve)
+            (netrom, rose, flexnet, arngll, ports, reserve)
         })
         .boxed()
 }
@@ -955,7 +974,12 @@ fn station_config() -> BoxedStrategy<crate::Config> {
             };
             let (storage, sockets, users, messages, libexec) = kept;
             let tls = tls.or(presenting(services.as_ref()));
-            let ((netrom, rose, arngll, ports, reserve), lsockemud) = identity;
+            let ((netrom, rose, flexnet, arngll, ports, reserve), lsockemud) = identity;
+            let callsign = station.id.callsign();
+            let flexnet = flexnet.map(|node: flexnet::wire::Node| flexnet::wire::Node {
+                addresses: flexnet::Addresses { callsign, ..node.addresses },
+                ..node
+            });
             let services = services.map(|mut services| {
                 if let Some(node) = &mut services.node {
                     node.alias = node.alias.filter(|_| netrom.is_some());
@@ -964,7 +988,9 @@ fn station_config() -> BoxedStrategy<crate::Config> {
             });
             let lsockemud = lsockemud.filter(|_| tnc.is_some()).map(|mut lsockemud| {
                 lsockemud.interfaces.retain(|interface| match interface.addressing {
-                    Addressing::Ax25 { .. } => true,
+                    Addressing::Ax25 { id, .. } => {
+                        flexnet.as_ref().is_none_or(|node| node.addresses.lowest() != id)
+                    }
                     Addressing::Netrom { id, .. } => {
                         netrom.as_ref().is_some_and(|netrom| netrom.id != id)
                             && !reserve.netrom.contains(&id)
@@ -981,6 +1007,7 @@ fn station_config() -> BoxedStrategy<crate::Config> {
                 station,
                 netrom,
                 rose,
+                flexnet,
                 arngll,
                 ports,
                 reserve,
@@ -1137,6 +1164,25 @@ fn a_rose_nodes_far_ends_are_written_as_prefix_blocks_with_their_options_in_one_
          prefix \"0\" mask=0 {\n        options {\n            nointerrupts\n        }\n    }\n    \
          prefix \"2080\" {\n        options {\n            \
          message-per-packet\n            nointerrupts\n        }\n    }\n}\n"
+    );
+}
+
+#[test]
+fn the_flexnet_node_is_written_with_its_range_and_which_neighbors_are_passive() {
+    let port = "vhf".parse::<port::Name>().unwrap();
+    let id = |text: &str| text.parse::<station::Id>().unwrap();
+    let neighbor = |passive| flexnet::wire::Neighbor { port: port.clone(), passive };
+    let node = flexnet::wire::Node {
+        addresses: flexnet::Addresses {
+            callsign: id("KZ2X").callsign(),
+            ssids: station::SsidRange::new(station::Ssid::S3, station::Ssid::S9).unwrap(),
+        },
+        neighbors: [(id("N7LEM"), neighbor(false)), (id("DB0FHN"), neighbor(true))].into(),
+    };
+    assert_eq!(
+        super::document(vec![super::flexnet(&node)]),
+        "flexnet {\n    ssid-range 3 9\n    neighbor \"DB0FHN\" port=\"vhf\" passive=#true\n    \
+         neighbor \"N7LEM\" port=\"vhf\"\n}\n"
     );
 }
 

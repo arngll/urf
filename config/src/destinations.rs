@@ -727,6 +727,27 @@ mod tests {
         assert_eq!(err.to_string(), "the BBS and chat are both configured at N7LEM-1");
     }
 
+    #[test]
+    fn no_service_answers_at_the_flexnet_nodes_lowest_address() {
+        let refused = |lowest: u8| {
+            let mut config = configured();
+            config.flexnet = Some(urf::flexnet::wire::Node {
+                addresses: urf::flexnet::Addresses {
+                    callsign: id("N7LEM").callsign(),
+                    ssids: station::Ssid::try_from(lowest).unwrap().into(),
+                },
+                neighbors: Default::default(),
+            });
+            Destinations::from_config(&config).err().map(|refused| refused.to_string())
+        };
+        let both = |service: &str, at: &str| {
+            Some(format!("the flexnet block and {service} are both configured at {at}"))
+        };
+        assert_eq!(refused(4), both("chat", "N7LEM-4"));
+        assert_eq!(refused(0), both("the node", "N7LEM"));
+        assert_eq!(refused(9), None);
+    }
+
     fn aliases_refused(rest: &str) -> String {
         let kdl = format!(
             "station {{ id \"N7LEM\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }}\n\

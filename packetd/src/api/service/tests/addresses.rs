@@ -263,3 +263,24 @@ async fn an_address_the_identity_lists_may_be_bound_and_is_still_listed_after() 
     assert_eq!(station.close(&client, endpoint).await.unwrap(), Found::Live);
     assert!(!station.learns_a_route_to("KZ2X-5", "N0AAA").await);
 }
+
+#[tokio::test]
+async fn no_ax25_endpoint_is_bound_at_the_flexnet_nodes_lowest_address() {
+    let station = station_with(false, false);
+    let client = station.registered().await;
+    let before = station.bind_ax25(&client, ax25("NJ7P-3")).await.unwrap();
+    let mut before = station.listen(&client, &before.endpoint).await.unwrap();
+    let beside = station.bind_ax25(&client, ax25("NJ7P-4")).await.unwrap();
+    let mut beside = station.listen(&client, &beside.endpoint).await.unwrap();
+
+    station.configure(&client, flexnet_alone(), None).await.unwrap();
+    let why = "NJ7P-3 is the address of the station's FlexNet node";
+    let ended = tokio::time::timeout(SOON, before.next()).await.unwrap().unwrap().unwrap_err();
+    assert_eq!(said(&ended), (ErrorReason::InUse, why));
+    assert!(beside.next().now_or_never().is_none(), "NJ7P-4 is not FlexNet's");
+    let refused = station.bind_ax25(&client, ax25("NJ7P-3")).await.unwrap_err();
+    assert_eq!(said(&refused), (ErrorReason::InUse, why));
+
+    station.configure(&client, Default::default(), None).await.unwrap();
+    station.bind_ax25(&client, ax25("NJ7P-3")).await.unwrap();
+}

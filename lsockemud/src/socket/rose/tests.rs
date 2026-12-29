@@ -947,7 +947,7 @@ fn rose_node(call: &str) -> Identity {
         coverage: Vec::new(),
         far_ends: Default::default(),
     };
-    Identity { netrom: None, rose: Some(node), arngll: None, ports: Vec::new() }
+    Identity { rose: Some(node), ..Identity::default() }
 }
 
 #[test]

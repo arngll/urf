@@ -232,7 +232,7 @@ arngll {
 #[test]
 fn the_identity_in_force_is_shown_with_its_generation() {
     let port = PortIdentity { port: vhf(), digipeat: vec![], address: Some(id("KZ2X")) };
-    let identity = Identity { netrom: None, rose: None, arngll: None, ports: vec![port] };
+    let identity = Identity { ports: vec![port], ..Identity::default() };
     assert_eq!(
         plan::configured(&Configuration { generation: 3, identity }),
         "generation 3\nport vhf address KZ2X\n"
@@ -508,7 +508,7 @@ fn the_rose_nodes_far_ends_are_shown_one_to_a_line_as_the_file_gives_them() {
             ),
         ]),
     };
-    let identity = Identity { netrom: None, rose: Some(node), arngll: None, ports: vec![] };
+    let identity = Identity { rose: Some(node), ..Identity::default() };
     assert_eq!(
         plan::configured(&Configuration { identity: identity.clone(), generation: 7 }),
         "generation 7\n\
@@ -547,4 +547,24 @@ fn a_prefix_block_is_shown_in_a_form_the_file_takes() {
                  prefix \"2080\" { options { message-per-packet; nointerrupts } }\n";
     let file = format!("rose {{\nax25 \"KZ2X-7\"\naddress \"3100123456\"\n{shown}}}\n");
     assert_eq!(check(&file), format!("rose node KZ2X-7 at 3100-123456\n{shown}"));
+}
+
+#[test]
+fn the_flexnet_node_is_shown_with_its_range_and_neighbors_and_each_neighbor_is_configured() {
+    let file = r#"
+flexnet {
+    callsign "KZ2X"
+    ssid-range 3 9
+    neighbor "N7LEM" port="vhf"
+    neighbor "DB0FHN" port="udp0" passive=#true
+}
+"#;
+    assert_eq!(
+        check(file),
+        "flexnet node KZ2X 3-9\n\
+         flexnet neighbor DB0FHN port udp0 passive\n\
+         flexnet neighbor N7LEM port vhf\n\
+         neighbor DB0FHN port udp0\n\
+         neighbor N7LEM port vhf\n"
+    );
 }
