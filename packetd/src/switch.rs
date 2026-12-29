@@ -513,6 +513,7 @@ enum Caller {
     Linked(Sender<urf::ax25::codec::Addressed>),
 }
 
+#[derive(Clone, Copy)]
 enum Claim {
     Ends,
     Digipeater { at: usize, modulus: Modulus },

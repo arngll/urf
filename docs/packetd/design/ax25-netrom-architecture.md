@@ -1151,7 +1151,7 @@ One configuration of each kind keeps the default, so that the count of
 the figures is still run.  The live tests of an AX.25 call between two
 packetd (`interop/tests/ours/packetd/ax25.rs`) start their stations
 without the option.  In the simulation, the first AX.25 seeds over the
-faulty channel are also run with the default count, and seed 163 as a
+faulty channel are also run with the default count, and seed 1070 as a
 ROSE call is kept as the worked example of what the option is for: with
 the default count both links fail although every piece was delivered.
 

@@ -4223,7 +4223,7 @@ fn a_listening_digipeater_takes_calls_through_a_digipeat_address_and_leaves_ui_f
     let sabm = command_along(Unnumbered::Sabm, "W1AW", "VE7APU", &[("RELAY", false)]);
     handle.route_frame(VHF, &sabm.encode());
     assert!(port_rx.try_recv().is_err(), "the call is not repeated");
-    let (key, _via, through, _held) = held_through(&calls);
+    let (key, _via, through, held) = held_through(&calls);
     assert_eq!((key.local, through.digipeater), (id("VE7APU"), id("RELAY")));
 
     let ui = Frame::ui(
@@ -4237,6 +4237,7 @@ fn a_listening_digipeater_takes_calls_through_a_digipeat_address_and_leaves_ui_f
     let repeated = Frame::parse(&port_rx.try_recv().expect("the UI frame is repeated")).unwrap();
     assert_eq!(repeated.path().hops().collect::<Vec<_>>(), vec![(id("RELAY"), true)]);
 
+    drop(held);
     handle.listeners().remove(listener);
     handle.route_frame(VHF, &sabm.encode());
     let repeated = Frame::parse(&port_rx.try_recv().expect("the call is repeated again")).unwrap();

@@ -7124,14 +7124,15 @@ fn on_a_port_with_long_info_fields_a_link_to_no_neighbor_takes_260_octets_and_no
     lt.switch.mac(port::num(1)).expect("port 1").neighbors_are(BTreeMap::new());
     let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
     lt.taps.rose = Some(rose_tx);
-    deliver(&mut lt, &frame_tx, &sabm_frame());
+    let now = Instant::now();
+    hear_at(&mut lt, &frame_tx, &sabm_frame(), now);
     port_rx.try_recv().expect("UA for the SABM");
 
     let packet = Bytes::from(vec![0x10; 260]);
-    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, &packet));
+    hear_at(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, &packet), now);
     let first = next_tapped(&rose_rx);
     assert_eq!(first.data, packet);
-    deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::X25Plp, &[0x10; 261]));
+    hear_at(&mut lt, &frame_tx, &i_frame_with(1, Pid::X25Plp, &[0x10; 261]), now);
     assert_eq!(tapped(&rose_rx), Vec::<Bytes>::new());
     assert_eq!(controls(&port_rx), vec![disc()]);
 }

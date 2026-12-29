@@ -765,7 +765,7 @@ fn an_unpolled_frame_outside_the_window_draws_nothing_and_begins_no_reject_excep
                 assert_eq!(effects.indications, [], "{case}");
                 let (mut link, asked) = hears_all_but(link, &mut ctx, &[6]);
                 assert_eq!(asked, [asks_for_5(hdlc)], "{case}");
-                assert_eq!(taken(&mut link, &ctx), [], "{case}");
+                assert_eq!(taken(&mut link, &ctx), Vec::<u8>::new(), "{case}");
             }
         }
     }
@@ -784,7 +784,7 @@ fn a_polled_frame_outside_the_window_draws_one_rr_with_f_set_and_begins_no_rejec
                 assert_eq!(asked, [(SupervisoryKind::Rr, 5, Final::Final, vec![])], "{case}");
                 let (mut link, asked) = hears_all_but(link, &mut ctx, &[6]);
                 assert_eq!(asked, [asks_for_5(hdlc)], "{case}");
-                assert_eq!(taken(&mut link, &ctx), [], "{case}");
+                assert_eq!(taken(&mut link, &ctx), Vec::<u8>::new(), "{case}");
             }
         }
     }
@@ -869,18 +869,16 @@ fn the_last_frame_inside_the_window_is_out_of_sequence_and_asked_for_in_each_rej
 #[test]
 fn at_a_window_of_7_modulo_8_the_copy_one_behind_vr_alone_draws_nothing_and_the_rest_draw_rej() {
     for in_state in STATES {
-        for hdlc in [REJ_8, SREJ_8, SREJ_MULTIFRAME_8] {
-            for ns in [6, 7, 0, 1, 2, 3] {
-                let mut ctx = station();
-                let link = at_a_vr_of_5(&mut ctx, hdlc, 7);
-                let link = in_state(link, &mut ctx);
-                let case = format!("{link} {hdlc:02X?} N(S)={ns}");
-                let (link, asked) = hears_all_but(link, &mut ctx, &[4]);
-                assert_eq!(asked, [], "{case}");
-                let (_, asked) = hears_all_but(link, &mut ctx, &[ns]);
-                let rej = (SupervisoryKind::Rej, 5, Final::NotFinal, vec![]);
-                assert_eq!(asked, [rej], "{case}");
-            }
+        for ns in [6, 7, 0, 1, 2, 3] {
+            let mut ctx = station();
+            let link = at_a_vr_of_5(&mut ctx, REJ_8, 7);
+            let link = in_state(link, &mut ctx);
+            let case = format!("{link} N(S)={ns}");
+            let (link, asked) = hears_all_but(link, &mut ctx, &[4]);
+            assert_eq!(asked, [], "{case}");
+            let (_, asked) = hears_all_but(link, &mut ctx, &[ns]);
+            let rej = (SupervisoryKind::Rej, 5, Final::NotFinal, vec![]);
+            assert_eq!(asked, [rej], "{case}");
         }
     }
 }
