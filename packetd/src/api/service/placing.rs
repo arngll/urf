@@ -178,11 +178,14 @@ impl Service {
         let Some(Route::Port { port, via }) = self.route(digipeater, name, dial)? else {
             return Ok(ready(Err(NotPlaced::Failed(Local::NoRoute))));
         };
-        let next = via.first().copied().unwrap_or(dial.destination);
-        let mode = self.0.switch.mode_to(port, next, dial.mode);
         let behind: Vec<station::Id> =
             dial.behalf.iter().flat_map(|behalf| behalf.behind.iter().copied()).collect();
-        let repeated = behind.iter().copied().chain([digipeater]).collect();
+        let repeated: Vec<station::Id> = behind.iter().copied().chain([digipeater]).collect();
+        if repeated.len() + via.len() > ax25::codec::MAX_DIGIPEATERS {
+            return Ok(ready(Err(NotPlaced::Failed(Local::NoRoute))));
+        }
+        let next = via.first().copied().unwrap_or(dial.destination);
+        let mode = self.0.switch.mode_to(port, next, dial.mode);
         let route = switch::Route::along(repeated, via.to_vec());
         let link = link_of(&self.0.switch);
         let caller = ax25::wire::Caller {

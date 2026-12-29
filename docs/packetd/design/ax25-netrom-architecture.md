@@ -8067,6 +8067,11 @@ without a port are looked up by the first of them, and where it is no
 configured neighbor the call goes by the last rule, with the path as
 given.  The port `LOCAL` is the loopback, which has no digipeaters.
 
+A call placed for another station by a digipeater endpoint carries the
+digipeaters it has passed as well as those ahead of it.  When the path
+found for it would make them more than eight together, the call has no
+route.
+
 **Configured neighbors.**  `Stack` holds them, with the ROSE routes that
 name them, so that a neighbor and the routes through it change together.
 A neighbor's path is the way to it for a link that NET/ROM or ROSE
