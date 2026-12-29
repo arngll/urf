@@ -22,8 +22,6 @@ const SHORTEST_SAMPLE: u32 = 1;
 const LONGEST_SAMPLE: u32 = 4095;
 const COST_OF_LONGEST_DELAY: u32 = 96;
 
-const STARTING_CEILING: Ceiling = Ceiling { highest_cost: 3000, resend: false };
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     Active,
@@ -40,7 +38,7 @@ pub enum Caller {
 pub struct Tick<'a> {
     pub now: Ticks,
     pub waiting: usize,
-    pub ceiling: Ceiling,
+    pub ceiling: Option<Ceiling>,
     pub owed: &'a [Entry],
 }
 
@@ -61,6 +59,7 @@ pub enum News {
     Ceiling(Ceiling),
     Pause,
     Resume,
+    CeilingSent(Ceiling),
     Sent(Vec<Entry>),
 }
 
@@ -102,7 +101,9 @@ impl Peer {
             Caller::Local { took } => {
                 Link::Called { since: now, timing: Timing::starting_with(took + took) }
             }
-            Caller::Remote => Link::Answered { since: now, timing: Timing::default(), told: None },
+            Caller::Remote => {
+                Link::Answered { since: now, timing: Timing::default(), hello_sent: false }
+            }
         };
     }
 
@@ -112,7 +113,13 @@ impl Peer {
     }
 
     pub fn went_down(&mut self, now: Ticks) -> Effects {
-        self.fail(now)
+        let table = match &self.link {
+            Link::Down { .. } => return Effects::default(),
+            Link::Placing { .. } | Link::Called { .. } | Link::Answered { .. } => Vec::new(),
+            Link::Begun(_) => vec![News::Forget],
+        };
+        self.link = Link::down(self.role, now + UNTIL_PLACED_AGAIN);
+        Effects { table, ..Effects::default() }
     }
 
     pub fn heard_another_pid(&mut self, now: Ticks) -> Effects {
@@ -142,8 +149,7 @@ impl Peer {
     }
 
     fn fail(&mut self, now: Ticks) -> Effects {
-        self.link = Link::down(self.role, now + UNTIL_PLACED_AGAIN);
-        Effects { messages: Vec::new(), table: vec![News::Forget], link: Some(LinkRequest::Drop) }
+        Effects { link: Some(LinkRequest::Drop), ..self.went_down(now) }
     }
 
     fn news(&mut self, now: Ticks, message: &Message) -> Result<Vec<News>, Fault> {
@@ -177,17 +183,18 @@ impl Peer {
         if self.hello.flags.extended() && !theirs.flags.extended() {
             return Err(Fault);
         }
-        let (timing, told, probe) = match &mut self.link {
+        let (placer, timing, hello_sent) = match &mut self.link {
             Link::Down { .. } | Link::Placing { .. } => return Ok(Vec::new()),
-            Link::Called { timing, .. } => {
-                (timing, None, Probe::Next { at: now + UNTIL_CALLER_PROBES })
+            Link::Called { timing, .. } => (Placer::Local, timing, false),
+            Link::Answered { timing, hello_sent, .. } => (Placer::Remote, timing, *hello_sent),
+            Link::Begun(Exchange { placer, timing, hello_sent, .. }) => {
+                (*placer, timing, *hello_sent)
             }
-            Link::Answered { timing, told, .. } => (timing, *told, Probe::Next { at: now }),
-            Link::Begun(Exchange { timing, told, probe, .. }) => (timing, *told, *probe),
         };
         let timing = std::mem::take(timing);
+        let probe = Probe::Next { at: now + placer.until_first_probe() };
         let turn = Turn::first(self.local, self.remote);
-        self.link = Link::Begun(Exchange { timing, told, probe, turn });
+        self.link = Link::Begun(Exchange { placer, timing, hello_sent, probe, turn });
 
         let lowest = self.remote.ssid();
         let range = SsidRange::new(lowest, theirs.highest).unwrap_or(SsidRange::from(lowest));
@@ -210,10 +217,10 @@ impl Peer {
             Link::Down { .. } | Link::Placing { .. } | Link::Called { .. } => {
                 Ok(Effects::default())
             }
-            Link::Answered { timing, told, .. } => {
+            Link::Answered { timing, hello_sent, .. } => {
                 let mut queue = Queue::behind(tick.waiting);
-                queue.send_due(self.hello, tick.ceiling, told, timing);
-                Ok(Effects { messages: queue.messages, ..Effects::default() })
+                queue.send_due(self.hello, tick.ceiling, hello_sent, timing);
+                Ok(queue.effects)
             }
             Link::Begun(exchange) => exchange.advance(self.hello, tick),
         }
@@ -222,7 +229,7 @@ impl Peer {
 
 fn is_extended(callsign: Callsign) -> bool {
     let last_digit = callsign.as_bytes().iter().rposition(u8::is_ascii_digit);
-    last_digit.is_some_and(|at| at >= 3)
+    last_digit.is_none_or(|at| at >= 3)
 }
 
 #[derive(Debug)]
@@ -233,7 +240,7 @@ enum Link {
     Down { place_at: Option<Ticks> },
     Placing { since: Ticks },
     Called { since: Ticks, timing: Timing },
-    Answered { since: Ticks, timing: Timing, told: Option<Ceiling> },
+    Answered { since: Ticks, timing: Timing, hello_sent: bool },
     Begun(Exchange),
 }
 
@@ -247,10 +254,26 @@ impl Link {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Placer {
+    Local,
+    Remote,
+}
+
+impl Placer {
+    fn until_first_probe(self) -> Ticks {
+        match self {
+            Self::Local => UNTIL_CALLER_PROBES,
+            Self::Remote => Ticks(0),
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Exchange {
+    placer: Placer,
     timing: Timing,
-    told: Option<Ceiling>,
+    hello_sent: bool,
     probe: Probe,
     turn: Turn,
 }
@@ -294,7 +317,7 @@ impl Exchange {
         }
 
         let mut queue = Queue::behind(waiting);
-        queue.send_due(hello, ceiling, &mut self.told, &mut self.timing);
+        queue.send_due(hello, ceiling, &mut self.hello_sent, &mut self.timing);
         if self.probe.is_due(now) && queue.send(Message::Probe) {
             self.probe = Probe::Unanswered { since: now };
         }
@@ -302,21 +325,24 @@ impl Exchange {
         let routes = self.turn.offer(now, owed, queue.room);
         let sent: Vec<Entry> =
             routes.iter().flat_map(|message| message.entries().iter().copied()).collect();
-        queue.messages.extend(routes.into_iter().map(Message::Routes));
-        let table = if sent.is_empty() { Vec::new() } else { vec![News::Sent(sent)] };
-        Ok(Effects { messages: queue.messages, table, link: None })
+        let mut effects = queue.effects;
+        effects.messages.extend(routes.into_iter().map(Message::Routes));
+        if !sent.is_empty() {
+            effects.table.push(News::Sent(sent));
+        }
+        Ok(effects)
     }
 }
 
 #[derive(Debug)]
 struct Queue {
     room: usize,
-    messages: Vec<Message>,
+    effects: Effects,
 }
 
 impl Queue {
     fn behind(waiting: usize) -> Self {
-        Self { room: MOST_FRAMES_WAITING.saturating_sub(waiting), messages: Vec::new() }
+        Self { room: MOST_FRAMES_WAITING.saturating_sub(waiting), effects: Effects::default() }
     }
 
     fn send(&mut self, message: Message) -> bool {
@@ -324,22 +350,24 @@ impl Queue {
             return false;
         }
         self.room -= 1;
-        self.messages.push(message);
+        self.effects.messages.push(message);
         true
     }
 
     fn send_due(
         &mut self,
         hello: Hello,
-        ceiling: Ceiling,
-        told: &mut Option<Ceiling>,
+        ceiling: Option<Ceiling>,
+        hello_sent: &mut bool,
         timing: &mut Timing,
     ) {
-        if told.is_none() && self.send(Message::Hello(hello)) {
-            *told = Some(STARTING_CEILING);
+        if !*hello_sent && self.send(Message::Hello(hello)) {
+            *hello_sent = true;
         }
-        if *told != Some(ceiling) && self.send(Message::Ceiling(ceiling)) {
-            *told = Some(ceiling);
+        if let Some(ceiling) = ceiling
+            && self.send(Message::Ceiling(ceiling))
+        {
+            self.effects.table.push(News::CeilingSent(ceiling));
         }
         if timing.answer_due && self.send(Message::LinkTime(timing.mean())) {
             timing.answer_due = false;
