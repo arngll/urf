@@ -1327,6 +1327,53 @@ fn a_frame_through_a_digipeater_that_no_link_takes_is_answered_back_along_it() {
     assert!(mgmt_rx.try_recv().is_err(), "no link");
 }
 
+fn test_from_n7lem(info: &'static [u8]) -> Bytes {
+    Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Test, urf_protocol::ax25::Poll::Poll)
+        .with_info(Bytes::from_static(info))
+        .encode()
+}
+
+fn test_response_to_n7lem(info: &'static [u8]) -> Frame {
+    Frame::response_u(id("N7LEM"), id("NJ7P"), Unnumbered::Test, Final::Final)
+        .with_info(Bytes::from_static(info))
+}
+
+#[test]
+fn a_test_command_from_a_station_with_no_link_is_answered_with_its_information() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    handle.route_frame(VHF, &test_from_n7lem(b"loop"));
+
+    let answer = Frame::parse(&port_rx.try_recv().expect("the TEST response")).unwrap();
+    assert_eq!(answer, test_response_to_n7lem(b"loop"));
+    assert!(port_rx.try_recv().is_err(), "and nothing else");
+    assert!(mgmt_rx.try_recv().is_err(), "no link");
+}
+
+#[test]
+fn a_test_command_from_a_station_with_a_link_is_answered_and_the_link_never_sees_it() {
+    let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (link_tx, link_rx) = crossbeam_channel::unbounded();
+    handle.insert_link(LinkKey::between(VHF, "N7LEM", "NJ7P"), LinkEntry::fed_by(link_tx));
+    handle.route_frame(VHF, &test_from_n7lem(b"loop"));
+
+    let answer = Frame::parse(&port_rx.try_recv().expect("the TEST response")).unwrap();
+    assert_eq!(answer, test_response_to_n7lem(b"loop"));
+    assert!(port_rx.try_recv().is_err(), "and nothing else");
+    assert!(link_rx.try_recv().is_err());
+}
+
+#[test]
+fn a_test_response_from_a_station_with_a_link_goes_no_further() {
+    let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (link_tx, link_rx) = crossbeam_channel::unbounded();
+    handle.insert_link(LinkKey::between(VHF, "N7LEM", "NJ7P"), LinkEntry::fed_by(link_tx));
+    let response = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Test, Final::Final);
+    handle.route_frame(VHF, &response.encode());
+
+    assert!(port_rx.try_recv().is_err());
+    assert!(link_rx.try_recv().is_err());
+}
+
 const N7LEM_THROUGH_OUR_RELAY: &[(&str, bool)] = &[("W7AAA", true), ("RELAY", false)];
 
 fn dm_back_through_our_relay() -> Frame {
@@ -2896,6 +2943,26 @@ fn the_users_later_frames_reach_its_link() {
     .with_digipeaters(&test_ids(&["NJ7P", "201478"]));
     handle.route_frame(VHF, &disc.encode());
     assert_eq!(born.inbox.frames.try_recv().map(|frame| frame.encode()), Ok(disc.encode()));
+}
+
+#[test]
+fn a_users_test_command_is_answered_along_the_path_its_links_frames_take() {
+    let (handle, mgmt_rx, port_rx, _users_rx) = rose_switch(crate::config::Digipeat::On);
+    let path = [("W1XX", true), ("NJ7P", false), ("201478", false)];
+    let sabm = command_along(Unnumbered::Sabm, "W1AW", "VE7APU", &path);
+    handle.route_frame(VHF, &sabm.encode());
+    let _born = born(&mgmt_rx);
+
+    let test = command_along(Unnumbered::Test, "W1AW", "VE7APU", &path)
+        .with_info(Bytes::from_static(b"loop"));
+    handle.route_frame(VHF, &test.encode());
+
+    let mut answer = Frame::response_u(id("W1AW"), id("VE7APU"), Unnumbered::Test, Final::Final)
+        .with_info(Bytes::from_static(b"loop"));
+    answer.along(&marked(&[("201478", true), ("NJ7P", true), ("W1XX", false)]));
+    let sent = Frame::parse(&port_rx.try_recv().expect("the TEST response")).unwrap();
+    assert_eq!(sent, answer);
+    assert!(port_rx.try_recv().is_err(), "and nothing else");
 }
 
 #[test]

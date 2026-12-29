@@ -1201,6 +1201,39 @@ fn a_ui_frame_with_no_link_and_no_poll_is_not_answered() {
     assert_eq!(effects, Effects::EMPTY);
 }
 
+fn test_command(info: &'static [u8], poll: Poll) -> Frame {
+    remote_to_local::u_command(Unnumbered::Test, poll).with_info(Bytes::from_static(info))
+}
+
+fn our_test_response(info: &'static [u8], f: Final) -> Effects {
+    let response = Frame::response_u(remote(), local(), Unnumbered::Test, f);
+    Effects { transmit: vec![response.with_info(Bytes::from_static(info))], ..Effects::EMPTY }
+}
+
+#[test]
+fn a_test_command_is_answered_test_with_its_information() {
+    let answer = stray(test_command(b"the quick brown fox", Poll::Poll));
+    assert_eq!(answer, our_test_response(b"the quick brown fox", Final::Final));
+}
+
+#[test]
+fn a_test_command_without_p_is_answered_test_without_f() {
+    let answer = stray(test_command(b"the quick brown fox", Poll::NoPoll));
+    assert_eq!(answer, our_test_response(b"the quick brown fox", Final::NotFinal));
+}
+
+#[test]
+fn a_test_command_with_no_information_is_answered_test_with_none() {
+    assert_eq!(stray(test_command(b"", Poll::Poll)), our_test_response(b"", Final::Final));
+}
+
+#[test]
+fn a_test_response_is_answered_with_nothing() {
+    let response = remote_to_local::u_response(Unnumbered::Test, Final::Final)
+        .with_info(Bytes::from_static(b"the quick brown fox"));
+    assert_eq!(stray(response), Effects::EMPTY);
+}
+
 // --- A SABME the link will not take ---
 
 #[test]
