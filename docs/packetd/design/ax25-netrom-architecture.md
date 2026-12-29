@@ -4518,10 +4518,10 @@ neighbor broadcasts has nothing to do with how often this node does.  If
 the table aged each time any port broadcast, a port with a five-minute
 interval would drop, after half an hour, the routes heard from neighbors
 that broadcast every hour.  So the router has one timer for the age of the
-table (`Timer::Age`) and one for each port (`Timer::Broadcast`).  A port's
-timer only marks the port as due.  The broadcast goes out at the end of the
-same turn, when every timer that was due has run, so it has no route that
-aged out at that moment.
+table (`NodesTimer::Age`) and one for each port
+(`NodesTimer::Broadcast`).  A port's timer only marks the port as due.  The
+broadcast goes out at the end of the same turn, when every timer that was
+due has run, so it has no route that aged out at that moment.
 
 The first broadcast on a port does not wait for the interval, which may be
 an hour.  It goes out as soon as the ports are started, the port's modem

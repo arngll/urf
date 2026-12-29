@@ -5,8 +5,8 @@
 \* Matches packetd/protocol/src/netrom/routing.rs (Table: heard_nodes,
 \* learn, lock, unlock, age, nodes_for, heard_rif, transport_changed,
 \* next_rif, interlink, interlink_lost, link_lost) and what
-\* packetd/src/router.rs does with it (fire_inp3, own_probe_reflected,
-\* on_tapped, link_lost).
+\* packetd/src/router.rs does with it (fire_nodes, fire_inp3,
+\* own_probe_reflected, on_tapped, link_lost).
 \*
 \* The nodes are a and b.  Each has two neighbors: the other node, "peer",
 \* and "rest", which stands for the rest of the network and may say
@@ -508,17 +508,23 @@ Entry(s) ==
                ELSE [via |-> "none", quality |-> 0]
     IN IF way.quality < MinQuality THEN [via |-> "none", quality |-> 0] ELSE way
 
+\* The node's interval passes: Table::age.  A port broadcasts at an
+\* interval of its own, so a node may broadcast many times between two
+\* agings, or age many times between two broadcasts.
+Ages(n) ==
+    /\ Nodes
+    /\ node' = [node EXCEPT ![n] = Aged(@)]
+    /\ UNCHANGED <<queue, offers, events>>
+
 \* A way through the node that hears it is a loop, and withdraws.
 Broadcasts(n) ==
     LET p == Other(n)
-        aged == Aged(node[n])
-        entry == Entry(aged)
+        entry == Entry(node[n])
         quality == IF entry.via = "peer" THEN 0 ELSE entry.quality - 1
     IN
     /\ Nodes
     /\ \E heard \in BOOLEAN :
-        node' = [node EXCEPT ![n] = aged,
-                             ![p] = IF heard /\ entry.via # "none"
+        node' = [node EXCEPT ![p] = IF heard /\ entry.via # "none"
                                     THEN HearQuality(@, "peer", quality)
                                     ELSE @]
     /\ UNCHANGED <<queue, offers, events>>
@@ -571,7 +577,7 @@ Next ==
         \/ GivesUp(n) \/ Links(n) \/ Measures(n) \/ TransportChanges(n)
         \/ HearsRif(n) \/ RestSays(n) \/ RestNames(n) \/ RestLost(n)
         \/ Tells(n) \/ RefreshDue(n)
-        \/ RestOffers(n) \/ RestBroadcasts(n) \/ Broadcasts(n)
+        \/ RestOffers(n) \/ RestBroadcasts(n) \/ Ages(n) \/ Broadcasts(n)
         \/ \E v \in Via : Learns(n, v) \/ Lock(n, v) \/ Unlock(n, v)
 
 Fairness ==
@@ -582,6 +588,7 @@ Fairness ==
         /\ WF_vars(Tells(n))
         /\ WF_vars(RefreshDue(n))
         /\ WF_vars(RestBroadcasts(n))
+        /\ WF_vars(Ages(n))
         /\ WF_vars(Broadcasts(n))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
