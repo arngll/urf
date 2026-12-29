@@ -437,10 +437,10 @@ async fn an_arngll_message_to_a_station_is_sent_until_acknowledged_or_given_up()
     let mut station = station();
     let mut acks = std::mem::replace(&mut station.acks, mpsc::unbounded_channel().1);
     let client = station.registered().await;
-    let il2p = reception().mode;
-    station.switch.modem_lists(VHF, il2p.into_iter().collect());
-    let in_il2p = arngll::wire::Send { mode: il2p, ..message(to_station("N7LEM")) };
-    let asked = station.sends_arngll(&client, in_il2p);
+    let hdlc = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Hdlc };
+    station.switch.modem_lists(VHF, vec![hdlc]);
+    let at_9600 = arngll::wire::Send { mode: Some(hdlc), ..message(to_station("N7LEM")) };
+    let asked = station.sends_arngll(&client, at_9600);
     let acknowledged = async {
         let (_, fire) = acks.recv().await.unwrap();
         fire.send(()).unwrap();
@@ -448,7 +448,7 @@ async fn an_arngll_message_to_a_station_is_sent_until_acknowledged_or_given_up()
         assert_eq!(waits, Duration::from_secs(3));
         let frames: Vec<port::Leaving> = station.vhf.try_iter().collect();
         let modes: Vec<_> = frames.iter().map(|sent| sent.mode).collect();
-        assert_eq!(modes, [il2p, il2p]);
+        assert_eq!(modes, [Some(hdlc), Some(hdlc)]);
         let (info, payload) = FrameInfo::parse(&frames[1]).unwrap();
         assert_eq!((info.src(), info.dst()), (ham("KZ2X"), ham("N7LEM")));
         assert_eq!(payload, b"hello");

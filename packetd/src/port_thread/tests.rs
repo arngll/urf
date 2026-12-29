@@ -119,6 +119,18 @@ fn a_port_that_beacons_sends_one_when_it_is_due_and_answers_a_request() {
 }
 
 #[test]
+fn a_port_whose_ax25_frames_go_in_fx25_beacons_in_plain_hdlc() {
+    let fx25 = Mode { modulation: Modulation::Afsk1200, framing: Framing::Fx25 };
+    let mut config = PortConfig { medium: Medium::Radio(fx25), ..PortConfig::for_tests("vhf") };
+    config.arngll.beacon_interval = Some(Duration::from_millis(50));
+    let mut running = Running::start(&config);
+
+    let sent = running.next_given().expect("a beacon");
+    assert_eq!((sent.modulation as i32, sent.framing as i32), (1, 1));
+    running.stop();
+}
+
+#[test]
 fn a_port_sends_no_beacon_until_the_ports_are_started_and_its_first_then() {
     let mut config = PortConfig::for_tests("vhf");
     config.arngll.beacon_interval = Some(Duration::from_millis(50));

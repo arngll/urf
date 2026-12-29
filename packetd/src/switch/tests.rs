@@ -2006,6 +2006,96 @@ fn an_arngll_frame_is_acknowledged_only_when_it_was_for_us() {
     assert!(port_rx.try_recv().is_err(), "nothing sent");
 }
 
+const fn mode(modulation: Modulation, framing: Framing) -> Mode {
+    Mode { modulation, framing }
+}
+
+fn handle_in(
+    medium: crate::config::Medium,
+    listed: &[Mode],
+) -> (Handle, crossbeam_channel::Receiver<Command>, crossbeam_channel::Receiver<crate::port::Leaving>)
+{
+    let (port_tx, port_rx) = crossbeam_channel::unbounded();
+    let mac = port::Mac::station_for_tests("vhf", "NJ7P", port_tx).with_medium(medium);
+    let (handle, mgmt_rx) =
+        Handle::new(Arc::new(BTreeMap::from([(VHF, Arc::new(mac))])), id("NJ7P"));
+    handle.modem_lists(VHF, listed.to_vec());
+    (handle, mgmt_rx, port_rx)
+}
+
+fn arngll_for_us_heard_in(handle: &Handle, mode: Option<Mode>) {
+    let raw = protocol::arngll::FrameInfo::data(ham("NJ7P"), ham("N7LEM"), None)
+        .with_ack_requested(true)
+        .to_vec(b"for us");
+    let reception = Reception { mode, level: 0.5, noise_floor: 0.1, snr_db: 14.0, corrected: None };
+    handle.route_frame_at(VHF, &raw, Some(reception), Instant::now());
+}
+
+fn arngll_through_us(handle: &Handle) {
+    let relay = Some((ham("NJ7P"), protocol::arngll::Direction::Inbound));
+    let raw = protocol::arngll::FrameInfo::data(ham("X1X"), ham("HUXLEY"), relay).to_vec(b"hi");
+    handle.route_frame(VHF, &raw);
+}
+
+#[test]
+fn on_an_fx25_port_arngll_is_relayed_and_acknowledged_in_hdlc_and_ax25_goes_in_fx25() {
+    let fx25 = mode(Modulation::Afsk1200, Framing::Fx25);
+    let hdlc = mode(Modulation::Afsk1200, Framing::Hdlc);
+    let (handle, _mgmt_rx, port_rx) = handle_in(crate::config::Medium::Radio(fx25), &[]);
+    arngll_through_us(&handle);
+    arngll_for_us_heard_in(&handle, Some(hdlc));
+    arngll_for_us_heard_in(&handle, None);
+    let ui = Frame::ui(id("N7LEM"), id("NJ7P"), &[], urf_protocol::ax25::Pid::NoLayer3, b"hello");
+    handle.transmit_on_port(VHF, ui.encode(), None);
+    let modes: Vec<_> = port_rx.try_iter().map(|leaving| leaving.mode).collect();
+    assert_eq!(modes, [Some(hdlc), Some(hdlc), Some(hdlc), Some(fx25)]);
+}
+
+#[test]
+fn on_an_il2p_port_that_hears_hdlc_arngll_goes_in_hdlc_and_ax25_in_il2p() {
+    let il2p = mode(Modulation::Afsk1200, Framing::Il2p);
+    let hdlc = mode(Modulation::Afsk1200, Framing::Hdlc);
+    let (handle, _mgmt_rx, port_rx) = handle_in(crate::config::Medium::Radio(il2p), &[il2p, hdlc]);
+    arngll_through_us(&handle);
+    let ui = Frame::ui(id("N7LEM"), id("NJ7P"), &[], urf_protocol::ax25::Pid::NoLayer3, b"hello");
+    handle.transmit_on_port(VHF, ui.encode(), None);
+    let modes: Vec<_> = port_rx.try_iter().map(|leaving| leaving.mode).collect();
+    assert_eq!(modes, [Some(hdlc), Some(il2p)]);
+}
+
+#[test]
+fn on_a_port_that_does_not_hear_hdlc_no_arngll_frame_leaves() {
+    let il2p = mode(Modulation::Afsk1200, Framing::Il2p);
+    let (handle, _mgmt_rx, port_rx) = handle_in(crate::config::Medium::Radio(il2p), &[il2p]);
+    arngll_through_us(&handle);
+    arngll_for_us_heard_in(&handle, Some(il2p));
+    let mac = handle.mac(VHF).unwrap();
+    let raw = protocol::arngll::FrameInfo::data(ham("N7LEM"), ham("NJ7P"), None).to_vec(b"hello");
+    let sent = handle.transmit_arngll((VHF, mac), raw.into(), None);
+    assert_eq!(sent, Err(crate::security::NotSent::HdlcNotHeard));
+    assert!(port_rx.is_empty());
+}
+
+#[test]
+fn on_an_802_15_4_port_arngll_keeps_the_ports_framing() {
+    let ieee802154 = mode(Modulation::Oqpsk, Framing::Ieee802154);
+    let (handle, _mgmt_rx, port_rx) = handle_in(crate::config::Medium::Radio(ieee802154), &[]);
+    arngll_through_us(&handle);
+    arngll_for_us_heard_in(&handle, Some(ieee802154));
+    let modes: Vec<_> = port_rx.try_iter().map(|leaving| leaving.mode).collect();
+    assert_eq!(modes, [Some(ieee802154), Some(ieee802154)]);
+}
+
+#[test]
+fn on_a_wire_arngll_goes_in_no_mode() {
+    let rate = std::num::NonZeroU32::new(64000).unwrap();
+    let (handle, _mgmt_rx, port_rx) = handle_in(crate::config::Medium::Wire { rate }, &[]);
+    arngll_through_us(&handle);
+    arngll_for_us_heard_in(&handle, None);
+    let modes: Vec<_> = port_rx.try_iter().map(|leaving| leaving.mode).collect();
+    assert_eq!(modes, [None, None]);
+}
+
 fn arngll_heard_by(
     handle: &Handle,
     call: &str,

@@ -124,6 +124,11 @@ impl Mac {
         self
     }
 
+    pub(crate) fn with_medium(mut self, medium: crate::config::Medium) -> Self {
+        self.medium = medium;
+        self
+    }
+
     pub(crate) fn with_long_info_fields(mut self) -> Self {
         self.long_info_fields = true;
         self
@@ -369,6 +374,119 @@ fn a_wire_offers_no_mode_whatever_its_modem_lists() {
     let mac = Mac::configured_as(&config, id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
     assert_eq!(mac.listed(vec![mode(Modulation::Afsk1200, Framing::Hdlc)]), None);
     assert_eq!((mac.described().offers, mac.described().bit_rate), (Offers::Wire, 64000));
+}
+
+fn arngll_mode_on(default: Mode, listed: &[Mode], given: Option<Mode>) -> Result<Mode, NotSent> {
+    let (mac, _rx) = test_mac();
+    let mac = mac.with_medium(crate::config::Medium::Radio(default));
+    let _ = mac.listed(listed.to_vec());
+    mac.arngll_mode(given).map(|mode| mode.expect("a radio port has a mode"))
+}
+
+#[test]
+fn an_arngll_frame_goes_in_plain_hdlc_on_an_hdlc_port_and_on_an_fx25_port() {
+    let hdlc = mode(Modulation::Afsk1200, Framing::Hdlc);
+    let fx25 = mode(Modulation::Afsk1200, Framing::Fx25);
+    assert_eq!(arngll_mode_on(hdlc, &[], None), Ok(hdlc));
+    assert_eq!(arngll_mode_on(fx25, &[], None), Ok(hdlc));
+    assert_eq!(arngll_mode_on(fx25, &[fx25], None), Ok(hdlc));
+}
+
+#[test]
+fn an_arngll_frame_goes_in_plain_hdlc_on_an_il2p_port_whose_channel_hears_hdlc() {
+    let hdlc = mode(Modulation::G3ruh9600, Framing::Hdlc);
+    let fx25 = mode(Modulation::G3ruh9600, Framing::Fx25);
+    for il2p in [Framing::Il2p, Framing::Il2pc].map(|framing| mode(Modulation::G3ruh9600, framing))
+    {
+        assert_eq!(arngll_mode_on(il2p, &[il2p, hdlc], None), Ok(hdlc));
+        assert_eq!(arngll_mode_on(il2p, &[il2p, fx25], None), Ok(hdlc));
+    }
+}
+
+#[test]
+fn an_arngll_frame_has_no_mode_on_an_il2p_port_whose_channel_does_not_hear_hdlc() {
+    let il2p = mode(Modulation::G3ruh9600, Framing::Il2p);
+    let il2pc = mode(Modulation::G3ruh9600, Framing::Il2pc);
+    let slower = mode(Modulation::Afsk1200, Framing::Hdlc);
+    assert_eq!(arngll_mode_on(il2p, &[], None), Err(NotSent::HdlcNotHeard));
+    assert_eq!(arngll_mode_on(il2p, &[il2p, il2pc], None), Err(NotSent::HdlcNotHeard));
+    assert_eq!(arngll_mode_on(il2p, &[il2p, slower], None), Err(NotSent::HdlcNotHeard));
+    assert_eq!(
+        NotSent::HdlcNotHeard.to_string(),
+        "the port's channel does not hear HDLC, the framing an ARNGLL frame is sent in"
+    );
+}
+
+#[test]
+fn an_arngll_frame_keeps_the_framing_of_an_802_15_4_port() {
+    let ieee802154 = mode(Modulation::Oqpsk, Framing::Ieee802154);
+    let hdlc = mode(Modulation::Oqpsk, Framing::Hdlc);
+    assert_eq!(arngll_mode_on(ieee802154, &[ieee802154, hdlc], None), Ok(ieee802154));
+}
+
+#[test]
+fn an_arngll_frame_given_a_mode_goes_in_its_modulation_and_in_plain_hdlc() {
+    let default = mode(Modulation::Afsk1200, Framing::Fx25);
+    let hdlc = mode(Modulation::G3ruh9600, Framing::Hdlc);
+    let il2p = mode(Modulation::G3ruh9600, Framing::Il2p);
+    let ieee802154 = mode(Modulation::Oqpsk, Framing::Ieee802154);
+    assert_eq!(arngll_mode_on(default, &[hdlc], Some(hdlc)), Ok(hdlc));
+    assert_eq!(arngll_mode_on(default, &[hdlc, il2p], Some(il2p)), Ok(hdlc));
+    assert_eq!(arngll_mode_on(default, &[ieee802154], Some(ieee802154)), Ok(ieee802154));
+}
+
+#[test]
+fn an_arngll_frame_has_no_mode_on_a_wire() {
+    let (mac, _rx) = test_mac();
+    let rate = NonZeroU32::new(64000).unwrap();
+    let mac = mac.with_medium(crate::config::Medium::Wire { rate });
+    assert_eq!(mac.arngll_mode(None), Ok(None));
+    assert_eq!(mac.arngll_mode(Some(mode(Modulation::Afsk1200, Framing::Il2p))), Ok(None));
+}
+
+fn sizes_described(framing: Framing, max_frame_size: u16, paclen: u16) -> (u32, u16) {
+    let ax25 = crate::config::Ax25Params {
+        link: protocol::ax25::state::Configured {
+            max_info_len: NonZeroU16::new(max_frame_size).unwrap(),
+            ..Default::default()
+        },
+        paclen: NonZeroU16::new(paclen).unwrap(),
+        ..crate::config::Ax25Params::default()
+    };
+    let modulation =
+        if framing == Framing::Ieee802154 { Modulation::Oqpsk } else { Modulation::Afsk1200 };
+    let medium = crate::config::Medium::Radio(mode(modulation, framing));
+    let config = PortConfig { ax25, medium, ..PortConfig::for_tests("vhf") };
+    let (tx, _rx) = crossbeam_channel::unbounded();
+    let mac = Mac::configured_as(&config, id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
+    let port = mac.described();
+    (port.largest_frame, port.paclen.get())
+}
+
+#[test]
+fn an_fx25_port_is_described_with_its_own_sizes() {
+    assert_eq!(sizes_described(Framing::Fx25, 256, 178), (256, 178));
+}
+
+#[test]
+fn an_il2p_port_is_described_with_the_most_its_ax25_frames_carry() {
+    assert_eq!(sizes_described(Framing::Il2p, 1006, 1006), (1006, 1006));
+}
+
+#[test]
+fn an_802_15_4_port_is_described_with_what_is_left_behind_an_arngll_header() {
+    assert_eq!(sizes_described(Framing::Ieee802154, 108, 108), (97, 97));
+}
+
+#[test]
+fn a_link_in_il2p_is_described_with_the_most_an_ax25_frame_carries_in_it() {
+    let (mac, _rx) = test_mac();
+    let mac = mac.with_params(NegotiatedParams::from(protocol::ax25::state::Configured {
+        max_info_len: NonZeroU16::new(2000).unwrap(),
+        ..Default::default()
+    }));
+    assert_eq!(mac.link(Some(mode(Modulation::Afsk1200, Framing::Il2p))).largest_frame, 1006);
+    assert_eq!(mac.link(None).largest_frame, 2000);
 }
 
 fn beacon_from(call: &str, mtu: Option<u16>) -> (protocol::arngll::FrameInfo, Vec<u8>) {

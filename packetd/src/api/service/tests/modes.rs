@@ -162,10 +162,48 @@ async fn what_a_port_comes_to_offer_may_be_named_by_a_call_and_by_a_packet() {
     let raw = ax25::wire::SendRaw { mode: Some(IL2P), ..packets::raw(frame) };
     station.sends_raw(&client, raw).await.unwrap();
     assert_eq!(station.on_the_air().await.mode, Some(IL2P));
+}
+
+fn to_all_in(mode: Option<Mode>) -> urf::arngll::wire::Send {
     let to_all = urf::arngll::wire::Destination::AllStations;
-    let message = urf::arngll::wire::Send { mode: Some(IL2P), ..packets::message(to_all) };
-    station.sends_arngll(&client, message).await.unwrap();
-    assert_eq!(station.on_the_air().await.mode, Some(IL2P));
+    urf::arngll::wire::Send { mode, ..packets::message(to_all) }
+}
+
+#[tokio::test]
+async fn an_arngll_packet_may_name_an_hdlc_mode_and_not_an_il2p_or_fx25_one() {
+    let station = station();
+    let client = station.registered().await;
+    let hdlc = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Hdlc };
+    let fx25 = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Fx25 };
+    station.switch.modem_lists(VHF, vec![hdlc, fx25, IL2P]);
+    station.sends_arngll(&client, to_all_in(Some(hdlc))).await.unwrap();
+    assert_eq!(station.on_the_air().await.mode, Some(hdlc));
+
+    for (mode, why) in [
+        (fx25, "arngll.mode: an ARNGLL frame is not sent in FX25"),
+        (IL2P, "arngll.mode: an ARNGLL frame is not sent in IL2P"),
+    ] {
+        let refused = station.sends_arngll(&client, to_all_in(Some(mode))).await.unwrap_err();
+        assert_eq!((reason(&refused), refused.message()), (ErrorReason::ModeNotOffered, why));
+    }
+    assert!(station.vhf.is_empty());
+}
+
+#[tokio::test]
+async fn an_arngll_packet_is_refused_on_a_port_whose_channel_does_not_hear_hdlc() {
+    let il2p = crate::config::Medium::Radio(IL2P);
+    let station = station_over(None, false, |vhf| vhf.with_medium(il2p));
+    let client = station.registered().await;
+    let refused = station.sends_arngll(&client, to_all_in(None)).await.unwrap_err();
+    let why = "arngll.port: the port's channel does not hear HDLC, the framing an ARNGLL frame is \
+               sent in";
+    assert_eq!((reason(&refused), refused.message()), (ErrorReason::ModeNotOffered, why));
+    assert!(station.vhf.is_empty());
+
+    let hdlc = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Hdlc };
+    station.switch.modem_lists(VHF, vec![IL2P, hdlc]);
+    station.sends_arngll(&client, to_all_in(None)).await.unwrap();
+    assert_eq!(station.on_the_air().await.mode, Some(hdlc));
 }
 
 #[tokio::test]
