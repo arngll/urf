@@ -57,7 +57,7 @@ pub enum Framing {
 }
 
 impl Framing {
-    pub fn longest_frame(self) -> Option<usize> {
+    fn longest_frame(self) -> Option<usize> {
         match self {
             Self::Hdlc | Self::Fx25 => None,
             Self::Il2p | Self::Il2pc => Some(IL2P_PAYLOAD),

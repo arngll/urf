@@ -4389,20 +4389,28 @@ modem I/O and shutdown, and one memory that is the port's own: how
 each AX.25 station was last heard on it (the modem's modulation and
 framing, up to 256 stations, the oldest forgotten), so that
 `transmit_to_modem` sends a frame the way the station it is
-addressed to was heard, and the port's configured modulation and
-framing otherwise.
+addressed to was heard, and in the port's default mode otherwise.
 
-FX.25 and IL2P are framings of AX.25 frames.  ARNGLL is beside them: an
-ARNGLL frame is not an AX.25 frame, and it is never sent inside either.  It
-leaves in plain HDLC with the port's modulation, whatever framing the
-port's AX.25 frames have.  Only a port whose framing is IEEE 802.15.4 sends
-ARNGLL in its own framing, and a wire has none.  `Mac::arngll_mode` says
-which mode an ARNGLL frame has on a port, and the switch asks it for every
-ARNGLL frame that it transmits, whoever made the frame.  A channel that is to
-hear ARNGLL therefore lists `hdlc` or `fx25` in its `framing` in timberwolf's
-configuration, since a channel runs its HDLC decoder for either
-([fx25-framing.md](/docs/timberwolf/design/fx25-framing.md)).  One that lists
-only IL2P does not hear it.
+A mode, which is a modulation and a framing, belongs to a frame and not to
+its port.  The modem is given the mode of each frame that it is to send and
+reports the mode of each that it hears, so frames of several modulations and
+framings share a channel.  A port has only a default mode, for a frame that
+is given no other.
+
+An ARNGLL frame is not an AX.25 frame.  FX.25 and IL2P are framings of AX.25
+frames, and ARNGLL is beside them, not inside them.  packetd sends an ARNGLL
+frame in raw HDLC, and tells the modem so with the frame.  Only the framing is
+fixed.  The modulation is that of the mode the frame would otherwise have had:
+the one its sender gave it, as for an Ack, which is given the mode in which
+the frame it answers was heard, or else the port's default.
+`Mac::arngll_mode` is that rule, and the switch applies it to every ARNGLL
+frame that it transmits, whoever made the frame.  A frame on a wire has no
+mode.
+
+A channel hears the framings that its `framing` list in timberwolf's
+configuration runs, so a channel that is to hear ARNGLL frames has to run the
+HDLC decoder, which it does when it lists `hdlc` or `fx25`
+([fx25-framing.md](/docs/timberwolf/design/fx25-framing.md)).
 
 #### `link_thread`
 
@@ -7994,8 +8002,8 @@ port has named goes to none.  A client that gives up on a `SendPkt`
 waiting for an acknowledgment stops the resending.  On a secured port, a
 destination with which no key is shared, and a payload that cannot be
 sealed, are malformed, and a frame counter that is used up or cannot be
-saved is `NO_ROOM`.  Of a mode that an ARNGLL packet names, the modulation is
-used, and the framing only when it is IEEE 802.15.4.
+saved is `NO_ROOM`.  Of a mode that an ARNGLL packet names, only the
+modulation is used, since the frame goes in HDLC.
 
 **A smaller MTU announced.**  A beacon's PHY-MTU bounds a whole ARNGLL
 frame, so what a port publishes as its largest frame is that MTU less the
@@ -8004,11 +8012,11 @@ or its N1 when that is smaller.  The specification allows no PHY-MTU under
 127, and `PhyMtu`, the type of an announced MTU, holds none: a beacon that
 gives a smaller one is read as if it gave none, so it bounds nothing.  The
 longest header with its security fields is 50 octets, so what is left is
-always long enough for a packet.  The most that IEEE 802.15.4 carries in
-one frame bounds it in the same way, so a port with `IEEE802154` framing
-publishes at most 97.  FX.25 and IL2P do not, because no ARNGLL frame goes
-inside them; what IL2P carries bounds the port's AX.25 frames alone, at
-1006.  The paclen published is never
+always long enough for a packet.  No framing bounds an ARNGLL frame, because
+HDLC has no limit.  What IL2P and IEEE 802.15.4 carry bounds AX.25 frames, and
+the largest frame published is one that either protocol can send in the port's
+default mode, so it is at most 1006 where that mode is IL2P and 108 where it is
+IEEE 802.15.4.  The paclen published is never
 longer than the largest frame, so it comes down with it.  Only a beacon of
 the port's own network counts, meaning one that names the same network id,
 or none when the port has none.  A secured port hears unsecured beacons,
@@ -8256,10 +8264,10 @@ acknowledgment, belongs to the exchange the other station began, and is
 given the mode that station used.  Where a frame is heard on one port
 and answered on another, the mode it was heard in says nothing of the
 second port and is not used.  The neighbors are AX.25 stations, so an
-ARNGLL frame given no mode goes in the port's default modulation.  Its
-framing is plain HDLC, given a mode or not, unless the mode is IEEE
-802.15.4 ("`port` and `port_thread`").  The link that a NET/ROM or ROSE
-circuit runs over is reported in the mode that link is in.
+ARNGLL frame given no mode goes in the modulation of the port's default.  Its
+framing is HDLC whatever mode it is given ("`port` and `port_thread`").  The
+link that a NET/ROM or ROSE circuit runs over is reported in the mode that link
+is in.
 
 **LM2.  What is learned chooses no mode.**  The mode a station was heard
 in informs routing and shaping, and `NeighborStat` shows it.  Choosing
