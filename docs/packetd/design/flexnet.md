@@ -11,13 +11,11 @@ This document has three parts.  The first says how a FlexNet network
 routes, from the published papers.  The second says what two FlexNet
 nodes send each other, which the papers leave out.  The third is a
 design for packetd to take part in such a network as a node, beside
-NET/ROM, ROSE and ARNGLL.  **Of the design, the messages, a neighbor's
-link, the table of destinations, the thread that runs them, its
-configuration, the listing of its table, the routing of its own calls, and
-connections and UI frames through the node are built.**  A node that is
-configured learns the network, other nodes learn the way to it, and calls
-placed by it and through it follow the table.  It announces no destination
-yet.
+NET/ROM, ROSE and ARNGLL.  **All of the design is built but the finding of
+neighbors by `FLXNET` frames and the search for a station, which are the
+last stage in "Order of work".**  A node that is configured learns the
+network and announces what it has learned, other nodes learn the way to it
+and through it, and calls placed by it and through it follow the table.
 
 ## Sources
 
@@ -356,7 +354,9 @@ that is gone is counted up to the ceiling and then dropped.  It also checks
 that at every moment, at rest or not, a node's route goes through a
 neighbor whose link is up, so that no call is sent to a neighbor that is
 gone.  The model leaves out the eighth that is added to the figure sent,
-the ranges, the pause, and the changing of ceilings.
+the ranges, the pause, and the changing of ceilings.  In it every link costs
+1 for good, and a node may send whenever it has something to say, where a
+node here measures its links again and again and waits for its turn.
 
 ## Finding neighbors and stations
 
@@ -495,10 +495,11 @@ called: both send their hello without waiting, and neither can wait for the
 other.  A link that was up before the thread first used it is treated as one the
 neighbor placed, for the same reason.
 
-The thread gives each `peer` the entries it owes its neighbor on every
-tick.  Until connections through the node are built it gives none, whatever
-`routes` holds, so nothing learned is announced.  A ceiling that is owed is
-sent.
+On every tick the thread asks each `peer` what may be sent to its neighbor
+now, asks `routes` what is owed to that neighbor within those limits, and
+gives the entries, with a ceiling message if one is owed, back to the
+`peer`.  The `peer` sends them when the turn and the gathering allow, and
+what it says it has sent goes back to `routes`.
 
 A connection through the node is the work of the switch and the thread
 together, as a user's call to a ROSE address is.  The switch decides whose
@@ -722,7 +723,8 @@ Each stage leaves a node that behaves correctly toward its neighbors.
    `packetd/protocol`, with their tests.  Nothing runs yet.
 2. The thread, the links to configured neighbors, and `RouteStat`.  The
    node learns the network and is reachable from it.  It announces no
-   destination to anyone, so no neighbor routes through it.
+   destination to anyone, so no neighbor routes through it until the
+   fourth stage.
 3. Calls placed from here follow the table.
 4. Connections and UI frames through the node, and with them the
    announcing of learned destinations to other neighbors.  Stations on

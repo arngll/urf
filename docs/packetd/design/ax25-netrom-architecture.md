@@ -118,8 +118,8 @@ holds the evidence that decided it.
 dependencies.  Contains all protocol logic as data transformations:
 ARNCE address encoding (`hamaddr` module), the AX.25 state machine, ARNGLL
 frame parsing, digipeat/relay functions, NET/ROM and ROSE routing
-and circuits, and FlexNet's messages, neighbors' links and table of
-destinations.  AX.25's frames, and the formats NET/ROM and ROSE send
+and circuits, and FlexNet's messages, neighbors' links, table of
+destinations and paths through a node.  AX.25's frames, and the formats NET/ROM and ROSE send
 above the link layer (NET/ROM's headers and NODES broadcasts, ROSE's
 packets and facilities), are read and written by the `codec` modules of
 `urf::ax25`, `urf::netrom` and `urf::rose`, which other programs use

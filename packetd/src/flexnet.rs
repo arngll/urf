@@ -8,7 +8,7 @@ use bytes::Bytes;
 use protocol::flexnet::peer::{Caller, Effects, LinkRequest, News, Peer, Tick};
 use protocol::flexnet::routes::{self, Table};
 use protocol::flexnet::through::{MAX_UI_INFO, Passing};
-use protocol::flexnet::wire::{Entry, Message, Ticks};
+use protocol::flexnet::wire::{Message, Ticks};
 use protocol::netrom::routing::Via;
 use tokio::sync::oneshot;
 use tracing::{debug, info};
@@ -202,11 +202,15 @@ impl Flexnet {
         if !self.switch.ports_started() || self.quiescing.is_asked() {
             return;
         }
-        let neighbors: Vec<Via<port::Num>> = self.peers.keys().copied().collect();
-        for via in neighbors {
+        let now = self.ticks();
+        let state = |(&via, peer): (&Via<port::Num>, &Peer)| {
             let waiting = self.links.unsent(via);
+            (via, waiting, peer.permits(now, waiting))
+        };
+        let states: Vec<_> = self.peers.iter().map(state).collect();
+        for (via, waiting, permits) in states {
             let ceiling = self.table.owed_ceiling(via.id);
-            let owed: Vec<Entry> = Vec::new();
+            let owed = self.table.owed(via.id, permits);
             self.drive(via, |peer, now| peer.tick(Tick { now, waiting, ceiling, owed: &owed }));
         }
     }
