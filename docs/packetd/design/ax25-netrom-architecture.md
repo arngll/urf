@@ -2520,8 +2520,8 @@ A neighbor is kept for as long as something uses it: it is configured,
 a route of either kind goes through it, its interlink is measured, or
 the node has a link to it, up or being set up.
 `forget_unused_neighbors(has_link)` drops the others, and the router
-calls it at each broadcast interval, just after `age()`.  The table does
-not know the links, so the router says which neighbors have one.  A
+calls it at each of the node's broadcast intervals, just after `age()`.
+The table does not know the links, so the router says which neighbors have one.  A
 neighbor that falls silent therefore goes when the last route through it
 does, which is `obsolescence_init` intervals after it last said anything
 that renewed one.  The neighbors left after each interval are the
@@ -3946,6 +3946,9 @@ port "axip" {
     channel "vk2rza"
     rate 64000              // bits per second: a wire has no modulation
     frame-lifetime "2s"     // how long a copy may live on the Internet path
+    netrom {
+        broadcast-interval "5m"   // between NODES broadcasts here; the node's when unset
+    }
 }
 
 netrom {
@@ -4499,18 +4502,39 @@ to drop frames in transit, and frames that waited while the link started
 over and came to carry less.  ROSE asks where it hands a packet to the link
 (see `rose::state`).
 
-**NODES.**  Every `broadcast-interval` the table is aged and
-`Table::nodes_for` goes out on every port that does NET/ROM and can
-send, as UI frames from the node's address to NODES under PID 0xCF.  The
-first broadcast on a port does not wait for the interval, which may be
+**NODES.**  `Table::nodes_for` goes out on every port that does NET/ROM and
+can send, as UI frames from the node's address to NODES under PID 0xCF.
+Each such port broadcasts at an interval of its own, the
+`broadcast-interval` of its `netrom` block, or the node's if the port has
+none, because what a broadcast costs depends on the channel.  An
+hour suits a radio channel at 1200 bps, while on a port over the Internet a
+broadcast every five minutes costs next to nothing, and a neighbor there
+learns of a change that much sooner.
+
+The table ages at the node's `broadcast-interval`, whatever the ports'
+are.  The obsolescence count of a route says how many broadcasts of the
+neighbor's may be missed before the route is dropped, and how often the
+neighbor broadcasts has nothing to do with how often this node does.  If
+the table aged each time any port broadcast, a port with a five-minute
+interval would drop, after half an hour, the routes heard from neighbors
+that broadcast every hour.  So the router has one timer for the age of the
+table (`Timer::Age`) and one for each port (`Timer::Broadcast`).  A port's
+timer only marks the port as due.  The broadcast goes out at the end of the
+same turn, when every timer that was due has run, so it has no route that
+aged out at that moment.
+
+The first broadcast on a port does not wait for the interval, which may be
 an hour.  It goes out as soon as the ports are started, the port's modem
 is there and something answers at the node.  A broadcast sent before
 then would be lost, and the neighbors on that port would know the node
 by its bare address, or not at all, until the next one.  The router
 keeps the set of ports that it has announced the node on
-(`Router::announced_on`) and drops a port from the set when its modem
-goes away, so the node is announced again on that port when the modem
-comes back, since the neighbors may have dropped its routes meanwhile.
+(`Router::announced_on`), and broadcasts on each port that is not in the
+set and can send.  A port leaves the set when its timer runs out.  It also
+leaves when its modem goes away, so the node is announced again on that port
+when the modem comes back, since the neighbors may have dropped its routes
+meanwhile.  A broadcast that is sent early in this way does not move the
+port's timer.
 A new `Configure` that restarts the router with other aliases has every
 port announced on again.
 
@@ -4770,11 +4794,14 @@ must be greater than zero, or it would be due again as soon as it had
 passed, so
 `broadcast-interval`, `negative-delay`, `positive-delay`, `rif-interval`
 and a port's `beacon-interval` are refused at zero where the file is read
-(`repeat_interval`).  A
-port block's `netrom { enabled; quality; normalize; broadcast }` is the
+(`repeat_interval`), and so is a port's own `broadcast-interval`.  A
+port block's `netrom { enabled; quality; normalize; broadcast;
+broadcast-interval }` is the
 port's policy, and `enabled` is whether NET/ROM runs on the port, as
 described under "Ports" above.  `broadcast` is `"all"`, the default, or `"own"`, and says
-what the port announces, as described under "NODES" above.
+what the port announces, and `broadcast-interval` how often, the node's
+when the port has none, both as described under "NODES" above.  `--check`
+prints a port's interval where it differs from the node's.
 
 **The station's own addresses.**  The identity's further addresses come
 with the router's `Setup`.  When all that `Configure` changes is to add

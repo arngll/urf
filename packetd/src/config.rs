@@ -325,6 +325,7 @@ pub(crate) struct PortNetrom {
     /// end thinks of its link to us.  Default false.
     pub(crate) normalize: bool,
     pub(crate) broadcast: Broadcast,
+    pub(crate) broadcast_interval: Option<Duration>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, strum::EnumString)]
@@ -959,6 +960,7 @@ fn parse_port_netrom(doc: &kdl::KdlDocument) -> Result<Option<PortNetrom>, Error
                 .parse()
                 .map_err(|_| invalid("broadcast", &word, "expected \"all\" or \"own\""))?;
         }
+        policy.broadcast_interval = repeat_interval(children, "broadcast-interval")?;
         Ok(enabled.then_some(policy))
     };
     read().map_err(|e| e.under("netrom").into())

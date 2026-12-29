@@ -97,7 +97,7 @@ netrom {
     quality 200
     // Seconds.  LinBPQ's NODESINTERVAL is minutes, so a neighbor
     // saying 5 there means 300 here.  obsolescence-init counts OUR
-    // broadcasts, so a route lives 6 x 300 s unheard.
+    // intervals, so a route lives 6 x 300 s unheard.
     broadcast-interval 300
     ttl 7
     min-quality 10

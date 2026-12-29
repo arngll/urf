@@ -345,6 +345,33 @@ pub(crate) fn build(setup: Setup, now: Instant) -> (Handle, Router) {
     (Handle { commands, node: setup.node }, Router::new(setup, commands_rx, now))
 }
 
+fn started(
+    config: &NetromConfig,
+    ports: &BTreeMap<port::Num, PortNetrom>,
+    now: Instant,
+) -> Timers<Timer> {
+    let mut timers = Timers::default();
+    timers.set(Timer::Age, now + config.broadcast_interval);
+    for &port in ports.keys() {
+        let interval = interval_on(port, ports, config.broadcast_interval);
+        timers.set(Timer::Broadcast(port), now + interval);
+    }
+    if let Some(inp3) = &config.inp3 {
+        timers.set(Timer::Inp3(Inp3Timer::Negative), now + inp3.negative_delay);
+        timers.set(Timer::Inp3(Inp3Timer::Positive), now + inp3.positive_delay);
+        timers.set(Timer::Inp3(Inp3Timer::Refresh), now + inp3.rif_interval);
+    }
+    timers
+}
+
+fn interval_on(
+    port: port::Num,
+    ports: &BTreeMap<port::Num, PortNetrom>,
+    node: Duration,
+) -> Duration {
+    ports.get(&port).and_then(|netrom| netrom.broadcast_interval).unwrap_or(node)
+}
+
 fn worth(route: &StaticRoute, ports: &BTreeMap<port::Num, PortNetrom>, node: Quality) -> Quality {
     let on_port = || ports.get(&route.port).and_then(|port| port.quality);
     route.quality.or_else(on_port).unwrap_or(node)
@@ -450,7 +477,8 @@ enum Timer {
     T2(CircuitId),
     Busy(CircuitId),
     Idle(CircuitId),
-    Broadcast,
+    Age,
+    Broadcast(port::Num),
     Inp3(Inp3Timer),
 }
 
@@ -532,13 +560,7 @@ impl Router {
                 measured.insert(via, settings);
             }
         }
-        let mut timers = Timers::default();
-        timers.set(Timer::Broadcast, now + config.broadcast_interval);
-        if let Some(inp3) = &config.inp3 {
-            timers.set(Timer::Inp3(Inp3Timer::Negative), now + inp3.negative_delay);
-            timers.set(Timer::Inp3(Inp3Timer::Positive), now + inp3.positive_delay);
-            timers.set(Timer::Inp3(Inp3Timer::Refresh), now + inp3.rif_interval);
-        }
+        let timers = started(&config, &setup.ports, now);
         let mut router = Self {
             switch: setup.switch,
             node: setup.node,
@@ -1195,7 +1217,7 @@ impl Router {
             Command::Addresses(addresses) => self.on_addresses(addresses),
             Command::Report(report) => self.on_report(report),
             Command::PortsStarted => self.place_every_kept(),
-            Command::Announce => self.broadcast(),
+            Command::Announce => self.announced_on.clear(),
             Command::Route(command) => self.on_route(command),
             Command::Datagram { destination, family, info, sent } => {
                 let _ = sent.send(self.send_datagram(destination, family, &info));
@@ -1677,11 +1699,18 @@ impl Router {
                 Timer::T2(id) => self.drive(id, Circuit::t2_expired),
                 Timer::Busy(id) => self.drive(id, |c| c.busy_expired(now)),
                 Timer::Idle(id) => self.drive(id, Circuit::idle_expired),
-                Timer::Broadcast => {
+                Timer::Age => {
                     self.table.age();
                     self.table.forget_unused_neighbors(|via| self.links.own(via).is_some());
-                    self.broadcast();
-                    self.timers.set(Timer::Broadcast, now + self.broadcast_interval);
+                    self.timers.set(Timer::Age, now + self.broadcast_interval);
+                }
+                Timer::Broadcast(port) => {
+                    if !self.answered() {
+                        debug!(node = %self.node, %port, "nothing answers at the node; no NODES");
+                    }
+                    self.announced_on.remove(&port);
+                    let interval = interval_on(port, &self.ports, self.broadcast_interval);
+                    self.timers.set(Timer::Broadcast(port), now + interval);
                 }
                 Timer::Inp3(timer) => self.fire_inp3(timer),
             }
@@ -1722,15 +1751,6 @@ impl Router {
     /// answers at announces nothing.
     fn answered(&self) -> bool {
         self.switch.listeners().listens_at(Kind::Netrom, Called::Station(self.node))
-    }
-
-    /// NODES on every port that does NET/ROM.
-    fn broadcast(&mut self) {
-        if !self.answered() {
-            debug!(node = %self.node, "nothing answers at the node; no NODES");
-        }
-        self.announced_on.clear();
-        self.announce();
     }
 
     fn announce(&mut self) {

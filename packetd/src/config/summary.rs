@@ -24,6 +24,7 @@ impl Config {
         out.extend(ports.iter().copied().map(port));
         if let Some(netrom) = &self.netrom {
             out.push("netrom".to_owned());
+            out.extend(ports.iter().filter_map(|port| own_interval(port, netrom)));
             out.extend(ports.iter().filter_map(|port| short_of_netrom(port, netrom)));
         }
         if self.rose.is_some() {
@@ -59,6 +60,18 @@ fn port(port: &PortConfig) -> String {
         "port {} {}: modem {} channel {}, {medium}, max-frame-size {size}{shorter}",
         port.number, port.name, port.modem, port.channel
     )
+}
+
+fn own_interval(port: &PortConfig, netrom: &NetromConfig) -> Option<String> {
+    let own = port.netrom.as_ref()?.broadcast_interval?;
+    (own != netrom.broadcast_interval).then(|| {
+        let [own, node] = [own, netrom.broadcast_interval].map(urf::duration::friendly);
+        format!(
+            "netrom on port {} {}: NODES goes out every {own}, and not at the node's interval of \
+             {node}",
+            port.number, port.name
+        )
+    })
 }
 
 fn short_of_netrom(port: &PortConfig, netrom: &NetromConfig) -> Option<String> {

@@ -39,6 +39,7 @@ static PORT_NETROM: Section = Section {
         key("quality", Type::Value),
         key("normalize", Type::Value),
         key("broadcast", Type::Value),
+        key("broadcast-interval", Type::Value),
     ],
 };
 
