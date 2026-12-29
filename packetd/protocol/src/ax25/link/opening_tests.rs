@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::num::{NonZeroU8, NonZeroU32};
+use std::time::Duration;
 
 use urf::ax25::codec::Unnumbered;
 use urf_protocol::ax25::{ControlField, Final, Modulus, Poll, PollFinal, UnnumberedKind};
@@ -80,6 +81,30 @@ fn a_station_that_answers_nothing_is_asked_two_xids_then_sabme_then_sabm_each_n2
 
     let (link, asked, _) = unanswered(&mut ctx, link, 10);
     assert_eq!((link.to_string().as_str(), asked), ("SabmSent", vec![Sabm; 10]));
+
+    let (link, asked, effects) = unanswered(&mut ctx, link, 1);
+    assert_eq!((link.to_string().as_str(), asked), ("Disconnected", vec![]));
+    assert_eq!(effects.indications, [Indication::Error { code: ErrorCode::G }]);
+}
+
+#[test]
+fn a_station_that_answers_nothing_is_asked_at_the_ports_t1_and_n2_whichever_request_is_out() {
+    use UnnumberedKind::{Sabm, Sabme, Xid};
+    let eight_seconds = Duration::from_secs(8);
+    let port = NegotiatedParams::v2_0_defaults()
+        .with_ack_timeout(eight_seconds)
+        .with_max_retries(NonZeroU8::new(2).unwrap());
+    let mut ctx = LinkContext::new(local(), remote(), port, NonZeroU32::new(1200).unwrap());
+    let (link, first) = calls(&mut ctx);
+    assert_eq!(first, [Xid]);
+
+    let (link, asked, effects) = unanswered(&mut ctx, link, 4);
+    assert_eq!((link.to_string().as_str(), asked), ("SabmeTried", vec![Xid, Sabme, Sabme, Sabme]));
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, eight_seconds));
+
+    let (link, asked, effects) = unanswered(&mut ctx, link, 3);
+    assert_eq!((link.to_string().as_str(), asked), ("SabmSent", vec![Sabm; 3]));
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, eight_seconds));
 
     let (link, asked, effects) = unanswered(&mut ctx, link, 1);
     assert_eq!((link.to_string().as_str(), asked), ("Disconnected", vec![]));
