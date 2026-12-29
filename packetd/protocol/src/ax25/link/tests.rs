@@ -3536,6 +3536,136 @@ fn a_link_asked_for_again_after_an_frmr_is_up_on_the_ua() {
     assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
 }
 
+fn i_field_of(ctx: &LinkContext, octets: usize, [ns, nr]: [u8; 2], poll: Poll) -> Frame {
+    let seq = |value| Seq::new(value, ctx.modulus()).unwrap();
+    let info = Bytes::from(vec![0xAA; octets]);
+    let pid = urf_protocol::ax25::Pid::NoLayer3;
+    Frame::command_i(local(), remote(), seq(ns), seq(nr), poll, pid, info)
+}
+
+fn too_long(octets: usize, limit: u16) -> Indication {
+    Indication::Error { code: super::super::state::ErrorCode::O { octets, limit } }
+}
+
+fn rr_from_peer(ctx: &LinkContext, nr: u8) -> Event {
+    let nr = Seq::new(nr, ctx.modulus()).unwrap();
+    let f = Final::NotFinal;
+    Event::FrameReceived(Frame::response_s(local(), remote(), SupervisoryKind::Rr, nr, f))
+}
+
+#[test]
+fn an_i_field_of_n1_octets_is_taken() {
+    for up in [connected_link as Ask, timer_recovery_link, connected_v22_link] {
+        let mut ctx = link_context();
+        let link = up(&mut ctx);
+        let state = link.to_string();
+        let frame = i_field_of(&ctx, 256, [0, 0], Poll::NoPoll);
+        let (mut link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
+        assert_eq!((link.to_string(), effects.indications), (state, vec![]));
+        let (_, data, _) = link.take_rx_data(&ctx).expect("the peer's frame");
+        assert_eq!(data.len(), 256);
+    }
+}
+
+#[test]
+fn an_i_field_longer_than_n1_before_the_peer_has_acknowledged_ours_releases_the_link_to_ask_again()
+{
+    for up in [connected_link as Ask, timer_recovery_link, connected_v22_link] {
+        let mut ctx = link_context();
+        let link = up(&mut ctx);
+        let frame = i_field_of(&ctx, 257, [0, 0], Poll::NoPoll);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
+        let expected = Effects {
+            transmit: vec![disc_out()],
+            timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.t1()),
+            indications: vec![too_long(257, 256)],
+            ..Effects::EMPTY
+        };
+        assert_eq!((link.to_string(), effects), ("AwaitingRelease".to_string(), expected));
+    }
+}
+
+#[test]
+fn an_i_field_longer_than_n1_after_the_peer_has_acknowledged_ours_asks_for_the_link_again() {
+    for (up, state, kind) in [
+        (connected_link as Ask, "SabmSent", Unnumbered::Sabm),
+        (connected_v22_link, "SabmeSent", Unnumbered::Sabme),
+    ] {
+        for recovering in [false, true] {
+            for poll in [Poll::NoPoll, Poll::Poll] {
+                let mut ctx = link_context();
+                let (link, _) = send(up(&mut ctx), &mut ctx);
+                let acknowledged = rr_from_peer(&ctx, 1);
+                let (mut link, _) = link.handle(&mut ctx, acknowledged);
+                if recovering {
+                    link = send(link, &mut ctx).0;
+                    link = link.handle(&mut ctx, Event::T1Expired).0;
+                    assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+                }
+                let frame = i_field_of(&ctx, 257, [0, 1], poll);
+                let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
+                let expected = Effects {
+                    transmit: vec![Frame::command_u(remote(), local(), kind, Poll::Poll)],
+                    timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.t1()),
+                    indications: vec![too_long(257, 256)],
+                    ..Effects::EMPTY
+                };
+                let case = format!("recovering: {recovering}, {poll:?}");
+                assert_eq!((link.to_string(), effects), (state.to_string(), expected), "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_i_field_longer_than_n1_hands_out_what_the_peer_sent_before_it() {
+    let mut ctx = link_context();
+    let link = connected_link(&mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(first_i_frame()));
+    let frame = i_field_of(&ctx, 257, [1, 0], Poll::NoPoll);
+    let (_, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
+    assert_eq!(effects.indications, vec![unread(), too_long(257, 256)]);
+}
+
+#[test]
+fn a_link_that_takes_260_octets_stays_up_for_260_and_is_established_again_for_261() {
+    for up in [connected_link as Ask, timer_recovery_link] {
+        let mut ctx = link_context().with_least_receive_limit(260);
+        let link = up(&mut ctx);
+        let state = link.to_string();
+        let frame = i_field_of(&ctx, 260, [0, 0], Poll::NoPoll);
+        let (mut link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
+        assert_eq!((link.to_string(), effects.indications), (state, vec![]));
+        let (_, data, _) = link.take_rx_data(&ctx).expect("the peer's frame");
+        assert_eq!(data.len(), 260);
+
+        let frame = i_field_of(&ctx, 261, [1, 0], Poll::NoPoll);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
+        assert_eq!(link.to_string(), "AwaitingRelease");
+        assert_eq!(effects.transmit, vec![disc_out()]);
+        assert_eq!(effects.indications, vec![too_long(261, 260)]);
+    }
+}
+
+#[test]
+fn a_peer_that_sends_the_long_i_field_again_before_taking_anything_is_given_up_on() {
+    let mut ctx = link_context().with_version(Version::V20);
+    let link = called_v20(&mut ctx);
+    let frame = i_field_of(&ctx, 257, [0, 0], Poll::NoPoll);
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(frame.clone()));
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+    assert_eq!(link.to_string(), "SabmSent");
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
+    let expected = Effects {
+        transmit: vec![disc_out()],
+        timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
+        indications: vec![too_long(257, 256), Indication::Failed],
+        ..Effects::EMPTY
+    };
+    assert_eq!((link.to_string(), effects), ("Disconnected".to_string(), expected));
+}
+
 // --- What the peer sent goes to the session before the link does ---
 
 /// What `first_i_frame` hands the session when the link it arrived on goes.

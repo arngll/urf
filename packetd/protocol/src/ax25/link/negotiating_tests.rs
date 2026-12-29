@@ -351,6 +351,22 @@ fn an_frmr_to_the_xid_asks_for_the_link_again_and_the_link_that_comes_up_asks_no
 }
 
 #[test]
+fn an_i_field_longer_than_n1_while_our_xid_is_out_has_the_link_established_again() {
+    let mut ctx = station(Version::V22Minus);
+    let link = negotiating(&mut ctx);
+    let info = Bytes::from(vec![0xAA; 257]);
+    let long =
+        Frame::command_i(local(), remote(), seq(0), seq(0), Poll::NoPoll, Pid::NoLayer3, info);
+    let (link, effects) = hears(link, &mut ctx, long);
+    assert_eq!(
+        (link.to_string().as_str(), commands(&effects)),
+        ("AwaitingRelease", vec![UnnumberedKind::Disc])
+    );
+    let code = ErrorCode::O { octets: 257, limit: 256 };
+    assert_eq!(effects.indications, [Indication::Error { code }]);
+}
+
+#[test]
 fn a_dm_while_our_xid_is_out_ends_the_link_and_so_does_a_disc() {
     let down = Timers::stop(TimerId::T1).and_stop(TimerId::T3);
     let mut ctx = station(Version::V22Minus);

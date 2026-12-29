@@ -16,7 +16,7 @@ use crate::packetd::frames::{
 };
 use crate::packetd::peer::Peer;
 use crate::packetd::rose::{
-    ADDRESS, GUEST_ADDRESS, LINUX_OPTIONS, NEIGHBOR, rose_call, routed, routed_from, routed_with,
+    ADDRESS, GUEST_ADDRESS, LINUX_OPTIONS, NEIGHBOR, rose_call, routed, routed_with,
 };
 use crate::packetd::station::{CALL, GuestAndPacketd, PORT, axudp};
 use interop::guest::Guest;
@@ -166,34 +166,25 @@ fn packets_by_sender(frames: &[Frame]) -> Vec<String> {
     [rose(&sent(frames, FROM_PACKETD)), rose(&sent(frames, FROM_THE_GUEST))].concat()
 }
 
-fn sent_again(frames: &[Frame], times: usize) -> bool {
-    let sent = information(&sent(frames, FROM_THE_GUEST));
-    sent.iter().filter(|field| *field == "pid 01 260 octets").count() > times
+fn from_the_long_field_on(frames: &[Frame]) -> Vec<String> {
+    let every = every(&between(frames, ON_THE_LINK));
+    let long = every.iter().position(|frame| frame.ends_with("pid 01 260 octets"));
+    long.map_or_else(Vec::new, |long| every[long..].to_vec())
 }
 
 #[test]
-fn r1_without_long_info_fields_packetd_refuses_the_260_octet_i_frame_and_linux_sends_it_for_ever() {
-    let guest = Guest::reset();
-    guest.run(
-        "echo 1000 | sudo tee /proc/sys/net/ax25/ax0/t1_timeout >/dev/null && \
-         echo 3 | sudo tee /proc/sys/net/ax25/ax0/maximum_retry_count >/dev/null",
-    );
-    let mut linux = routed_from(guest, &without("long-info-fields"));
+fn r1_without_long_info_fields_packetd_establishes_the_link_again_for_the_260_octet_i_frame() {
+    let mut linux = routed(&without("long-info-fields"));
     let _server = listen(&linux);
-    let caller = linux.guest.spawn("caller", "sock", &call_args(&["fill", "257", "drain"]));
-    let frames = linux.frames_until(|frames| sent_again(frames, 5));
+    let _caller = linux.guest.spawn("caller", "sock", &call_args(&["fill", "257", "drain"]));
+    let frames = linux.frames_until(|frames| from_the_long_field_on(frames).len() >= 3);
 
-    let every = every(&between(&frames, ON_THE_LINK));
-    let refused = every.iter().position(|frame| frame.ends_with("pid 01 260 octets")).unwrap();
-    let again = [
+    let expected = [
         "VM1LNX-1>K1URF I s2 r2 pid 01 260 octets",
-        "VM1LNX-1>K1URF RR r2 p",
-        "K1URF>VM1LNX-1 RR r2 f",
+        "K1URF>VM1LNX-1 SABME p",
+        "VM1LNX-1>K1URF UA f",
     ];
-    let mut expected: Vec<&str> = again.into_iter().cycle().take(5 * again.len()).collect();
-    expected.push(again[0]);
-    assert_eq!(every[refused..], expected, "{}", linux.log());
-    assert_eq!(caller.output(), "connected\nwrote 257\n");
+    assert_eq!(from_the_long_field_on(&frames)[..3], expected, "{}", linux.log());
     assert!(
         linux.log_says("code=O: an I field of 260 octets, longer than the 256 the link takes"),
         "{}",

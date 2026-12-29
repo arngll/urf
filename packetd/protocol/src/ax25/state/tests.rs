@@ -1366,24 +1366,6 @@ fn pending_ns_derived_from_position() {
 }
 
 #[test]
-fn i_frame_exceeding_max_info_len_error_o() {
-    let ctx = link_context();
-    let mut conn = default_connected();
-
-    // max_info_len is 256 (v2.0 default). Send I-frame with 257 bytes.
-    let oversized = vec![0xAA; 257];
-    let effects = conn.on_i_frame(
-        &ctx,
-        IFrame::of(&inbound_i_frame_with_pid(0, 0, urf_protocol::ax25::Pid::NoLayer3, &oversized)),
-    );
-
-    // Error O: exceeds max length. Frame not inserted.
-    let code = ErrorCode::O { octets: 257, limit: 256 };
-    assert_eq!(effects.indications, vec![Indication::Error { code }]);
-    assert!(conn.windows.rx.take_next().is_none(), "oversized frame should not be buffered");
-}
-
-#[test]
 fn connected_receive_invalid_nr_is_error_j() {
     let ctx = link_context();
     let mut conn = default_connected();
@@ -4015,16 +3997,7 @@ fn an_n1_asked_for_with_an_answer_bounds_what_is_sent_and_not_what_is_received()
     ctx.ask(|params| params.with_max_info_len(NonZeroU16::new(128).unwrap()));
     assert_eq!(ctx.max_info_len(), 128);
 
-    let mut conn = default_connected();
-    let heard = |info: &[u8], ns| {
-        IFrame::of(&inbound_i_frame_with_pid(ns, 0, urf_protocol::ax25::Pid::NoLayer3, info))
-    };
-    let effects = conn.on_i_frame(&ctx, heard(&[0xAA; 256], 0));
-    assert_eq!(effects.indications, vec![]);
-    assert_eq!(conn.windows.rx.take_next().map(|(_, info)| info.len()), Some(256));
-    let effects = conn.on_i_frame(&ctx, heard(&[0xAA; 257], 1));
-    let code = ErrorCode::O { octets: 257, limit: 256 };
-    assert_eq!(effects.indications, vec![Indication::Error { code }]);
+    assert_eq!(ctx.receive_limit(), 256);
 
     ctx.ask(|params| params.with_max_retries(NonZeroU8::new(4).unwrap()));
     assert_eq!(ctx.max_info_len(), 128, "another option leaves it");
@@ -4044,16 +4017,8 @@ fn a_station_told_no_limit_may_send_256_octets_to_a_link_whose_own_n1_is_less() 
 
     let mut ctx = ctx_with(short);
     let sabm = remote_to_local::u_command(Unnumbered::Sabm, Poll::Poll);
-    let (mut conn, _) = Disconnected.on_sabm(&mut ctx, &sabm);
-    let heard = |octets: usize, ns| {
-        let pid = urf_protocol::ax25::Pid::NoLayer3;
-        IFrame::of(&inbound_i_frame_with_pid(ns, 0, pid, &vec![0xAA; octets]))
-    };
-    assert_eq!(conn.on_i_frame(&ctx, heard(256, 0)).indications, vec![]);
-    let effects = conn.on_i_frame(&ctx, heard(257, 1));
-    let code = ErrorCode::O { octets: 257, limit: 256 };
-    assert_eq!(effects.indications, vec![Indication::Error { code }]);
-    assert_eq!(ctx.max_info_len(), 128);
+    let _ = Disconnected.on_sabm(&mut ctx, &sabm);
+    assert_eq!((ctx.max_info_len(), ctx.receive_limit()), (128, 256));
 }
 
 #[test]
@@ -4078,24 +4043,6 @@ fn an_n1_asked_for_leaves_what_the_link_receives_as_its_port_and_its_xid_have_it
     assert_eq!((ctx.max_info_len(), ctx.receive_limit()), (300, 512));
     ctx.start_over(Modulus::Mod8);
     assert_eq!((ctx.max_info_len(), ctx.receive_limit()), (300, 512));
-}
-
-fn i_frame_of(octets: usize, ns: u8) -> IFrame {
-    let pid = urf_protocol::ax25::Pid::X25Plp;
-    IFrame::of(&inbound_i_frame_with_pid(ns, 0, pid, &vec![0xAA; octets]))
-}
-
-#[test]
-fn a_link_that_takes_260_octets_where_n1_is_256_takes_260_and_answers_261_with_error_o() {
-    let ctx = link_context().with_least_receive_limit(260);
-    let mut conn = default_connected();
-    assert_eq!(conn.on_i_frame(&ctx, i_frame_of(260, 0)).indications, vec![]);
-    assert_eq!(conn.windows.rx.take_next().map(|(_, info)| info.len()), Some(260));
-    let effects = conn.on_i_frame(&ctx, i_frame_of(261, 1));
-    let code = ErrorCode::O { octets: 261, limit: 260 };
-    assert_eq!(effects.indications, vec![Indication::Error { code }]);
-    assert!(conn.windows.rx.take_next().is_none());
-    assert_eq!((ctx.max_info_len(), ctx.receive_limit()), (256, 260));
 }
 
 #[test]

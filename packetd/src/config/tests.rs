@@ -26,6 +26,7 @@ impl PortConfig {
             ax25: Ax25Params::default(),
             netrom: Some(PortNetrom::default()),
             arngll: PortArngll::default(),
+            long_info_fields: false,
         }
     }
 }
@@ -1422,6 +1423,32 @@ fn a_port_says_whether_it_offers_compression() {
     assert!(cfg.ports["vhf"].ax25.link.compression);
     let cfg = Config::parse(&config_with_ax25("")).unwrap();
     assert!(!cfg.ports["vhf"].ax25.link.compression, "none by default");
+}
+
+#[test]
+fn a_ports_options_say_whether_its_stations_may_send_long_info_fields() {
+    let long =
+        |body: &str| Config::parse(&config_with_ax25(body)).unwrap().ports["vhf"].long_info_fields;
+    assert!(long("options {\n        long-info-fields\n    }"));
+    assert!(!long("options {\n    }"));
+    assert!(!long(""));
+}
+
+#[test]
+fn an_option_a_port_cannot_have_is_refused_saying_why() {
+    let refused = |options: &str| {
+        let body = format!("options {{ {options}; }}");
+        Config::parse(&config_with_ax25(&body)).unwrap_err().to_string()
+    };
+    assert_eq!(refused("keep-link-up"), "port \"vhf\" options = \"keep-link-up\": no such option");
+    let twice = "long-info-fields; long-info-fields";
+    assert_eq!(refused(twice), "port \"vhf\" options = \"long-info-fields\": listed twice");
+    for option in ["segment-unnegotiated", "nointerrupts", "nodiagnostics"] {
+        assert_eq!(
+            refused(option),
+            format!("port \"vhf\" options = \"{option}\": a neighbor's option, not a port's")
+        );
+    }
 }
 
 #[test]

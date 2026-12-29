@@ -190,12 +190,16 @@ fn test_link_thread_speaking(
     crossbeam_channel::Receiver<crate::port::Leaving>,
     crossbeam_channel::Receiver<switch::Command>,
 ) {
+    link_thread_of(called_by_n7lem(params), Instant::now())
+}
+
+fn called_by_n7lem(params: LinkParams) -> switch::Born {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let origin = switch::Origin {
         route: switch::Route::through(vec![]),
         opened: switch::Opened::Inbound(switch::Admitted::TextService),
     };
-    link_thread_of(born(key, params, origin, switch::Served::Nobody), Instant::now())
+    born(key, params, origin, switch::Served::Nobody)
 }
 
 fn born(
@@ -238,8 +242,21 @@ fn n7lem_is_given(lt: &LinkThread, options: &[ax25::wire::Workaround]) {
 }
 
 fn link_thread_of(
+    born: switch::Born,
+    at: Instant,
+) -> (
+    LinkThread,
+    FrameTx,
+    crossbeam_channel::Receiver<crate::port::Leaving>,
+    crossbeam_channel::Receiver<switch::Command>,
+) {
+    link_thread_on(born, at, |mac| mac)
+}
+
+fn link_thread_on(
     mut born: switch::Born,
     at: Instant,
+    set: impl FnOnce(port::Mac) -> port::Mac,
 ) -> (
     LinkThread,
     FrameTx,
@@ -248,7 +265,7 @@ fn link_thread_of(
 ) {
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
-    let mac = port::Mac::station_for_tests("vhf", "NJ7P", port_tx);
+    let mac = set(port::Mac::station_for_tests("vhf", "NJ7P", port_tx));
     mac.neighbors_are(BTreeMap::from([(born.key.remote, neighbor_with(&born.link_params))]));
     ports.insert(port::num(1), Arc::new(mac));
     let (switch, mgmt_rx) = switch::Handle::new(Arc::new(ports), id("NJ7P"));
@@ -7084,19 +7101,39 @@ fn a_link_with_segment_unnegotiated_puts_259_octet_segments_back_together() {
 }
 
 #[test]
-fn a_link_taking_long_info_fields_neither_takes_nor_acknowledges_a_261_octet_i_frame() {
+fn a_link_taking_long_info_fields_is_established_again_for_a_261_octet_i_frame() {
     let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(260);
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, &[0x10; 261]));
     assert_eq!(tapped(&rose_rx), Vec::<Bytes>::new());
-    assert_eq!(acknowledged(&mut lt, &port_rx), vec![]);
+    assert_eq!(controls(&port_rx), vec![disc()]);
 }
 
 #[test]
-fn a_link_to_any_other_neighbor_neither_takes_nor_acknowledges_a_257_octet_i_frame() {
+fn a_link_to_any_other_neighbor_is_established_again_for_a_257_octet_i_frame() {
     let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(256);
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, &[0x10; 257]));
     assert_eq!(tapped(&rose_rx), Vec::<Bytes>::new());
-    assert_eq!(acknowledged(&mut lt, &port_rx), vec![]);
+    assert_eq!(controls(&port_rx), vec![disc()]);
+}
+
+#[test]
+fn on_a_port_with_long_info_fields_a_link_to_no_neighbor_takes_260_octets_and_no_more() {
+    let born = called_by_n7lem(test_link_params());
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) =
+        link_thread_on(born, Instant::now(), port::Mac::with_long_info_fields);
+    lt.switch.mac(port::num(1)).expect("port 1").neighbors_are(BTreeMap::new());
+    let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
+    lt.taps.rose = Some(rose_tx);
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    port_rx.try_recv().expect("UA for the SABM");
+
+    let packet = Bytes::from(vec![0x10; 260]);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, &packet));
+    let first = next_tapped(&rose_rx);
+    assert_eq!(first.data, packet);
+    deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::X25Plp, &[0x10; 261]));
+    assert_eq!(tapped(&rose_rx), Vec::<Bytes>::new());
+    assert_eq!(controls(&port_rx), vec![disc()]);
 }
 
 #[test]
@@ -7126,7 +7163,7 @@ fn a_link_that_is_up_takes_260_octets_while_its_neighbor_has_long_info_fields() 
     n7lem_is_given(&lt, &[]);
     hear_at(&mut lt, &frame_tx, &i_frame_with(1, Pid::X25Plp, &packet), now);
     assert_eq!(tapped(&rose_rx), Vec::<Bytes>::new());
-    assert_eq!(acknowledged(&mut lt, &port_rx), vec![rr(1)]);
+    assert_eq!(controls(&port_rx), vec![disc()]);
 }
 
 #[test]

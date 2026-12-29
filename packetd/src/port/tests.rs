@@ -71,6 +71,7 @@ impl Mac {
             beacons: crate::beacon::Beacons::new(&PortArngll::default(), Instant::now()),
             arngll: PortArngll::default(),
             dama_slave: false,
+            long_info_fields: false,
             security: None,
         }
     }
@@ -120,6 +121,11 @@ impl Mac {
 
     pub(crate) fn with_modem(mut self, up: watch::Receiver<bool>) -> Self {
         self.modem_up = up;
+        self
+    }
+
+    pub(crate) fn with_long_info_fields(mut self) -> Self {
+        self.long_info_fields = true;
         self
     }
 
@@ -341,6 +347,18 @@ fn a_port_offers_its_default_first_and_what_its_modem_lists_and_says_when_that_c
     assert_eq!(mac.listed(vec![il2p]), None);
     assert_eq!(mac.described(), offering(&[default, il2p]));
     assert_eq!(mac.listed(vec![]), Some(offering(&[default])));
+}
+
+#[test]
+fn a_port_with_long_info_fields_takes_260_octets_from_every_station_on_it() {
+    let least = |long_info_fields| {
+        let config = PortConfig { long_info_fields, ..PortConfig::for_tests("vhf") };
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let mac =
+            Mac::configured_as(&config, id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
+        mac.least_receive_limit(id("N7LEM"))
+    };
+    assert_eq!([true, false].map(least), [260, 256]);
 }
 
 #[test]
