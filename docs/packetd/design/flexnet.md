@@ -11,10 +11,10 @@ This document has three parts.  The first says how a FlexNet network
 routes, from the published papers.  The second says what two FlexNet
 nodes send each other, which the papers leave out.  The third is a
 design for packetd to take part in such a network as a node, beside
-NET/ROM, ROSE and ARNGLL.  **Of the design, only the messages and a
-neighbor's link are built, and nothing in packetd uses them yet.**  Today
-packetd can use a FlexNet network only the way a user does, which the
-last section of the first part describes.
+NET/ROM, ROSE and ARNGLL.  **Of the design, the messages, a neighbor's
+link and the table of destinations are built, and nothing in packetd
+uses them yet.**  Today packetd can use a FlexNet network only the way a
+user does, which the last section of the first part describes.
 
 ## Sources
 
