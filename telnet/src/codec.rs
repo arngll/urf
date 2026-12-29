@@ -768,6 +768,12 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_data_mark_after_an_interrupt_is_dropped() {
+        assert_eq!(typed(&[&[b'a', IAC, 0xF4, IAC, 0xF2, b'b']]), b"a\x03b");
+        assert_eq!(typed(&[&[b'a', IAC, 0xF4, IAC], &[0xF2, b'b']]), b"a\x03b");
+    }
+
     #[tokio::test]
     async fn a_doubled_iac_is_read_as_one_0xff() {
         assert_eq!(

@@ -7654,6 +7654,7 @@ dependencies = [
  "nectar",
  "proptest",
  "rand 0.10.5",
+ "rustix 1.1.6",
  "stationd-session",
  "testkit",
  "thiserror 2.0.21",

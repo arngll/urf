@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use internet_utils::handler::Protocol;
+use rustix::net::SendFlags;
 use testkit::stationd::{Program, Station};
 use tokio::io::AsyncWriteExt as _;
 use urf::station::testing::who;
@@ -28,6 +29,11 @@ const SERVICES: &str = r#"services {
         address tcp "127.0.0.1" 8014
         attach "pty"
     }
+    spawn "OCTETS" {
+        command "/bin/sh" "-c" "echo up; while octet=$(od -An -tx1 -N1); do echo $octet; [ $octet = 0d ] && exit; done"
+        address tcp "127.0.0.1" 8015
+        attach "socket"
+    }
 }
 "#;
 
@@ -36,6 +42,8 @@ const SB: u8 = 0xFA;
 const SE: u8 = 0xF0;
 const WILL: u8 = 0xFB;
 const NAWS: u8 = 0x1F;
+const INTERRUPT_PROCESS: u8 = 0xF4;
+const DATA_MARK: u8 = 0xF2;
 
 async fn running() -> Station {
     let station = Station::running().configured(SERVICES);
@@ -162,6 +170,20 @@ async fn a_program_on_a_pseudo_terminal_reads_one_line_for_each_the_caller_ends(
     telnet.says("up\r\n").await;
     telnet.is_told("one\r\ntwo\r\0").await;
     assert_eq!(telnet.rest().await, "one\r\ntwo\r\none, two\r\n");
+}
+
+#[tokio::test]
+async fn a_data_mark_sent_as_urgent_data_after_an_interrupt_takes_no_typing_with_it() {
+    let station = running().await;
+    let mut telnet = telnet(&station, "OCTETS", false).await;
+    telnet.is_told("w1aw\r\n").await;
+    telnet.says("up\n").await;
+    telnet.client.write_all(&[b'a', IAC, INTERRUPT_PROCESS, IAC]).await.unwrap();
+    let marked = rustix::net::send(&telnet.client, &[DATA_MARK], SendFlags::OOB);
+    assert_eq!(marked, Ok(1));
+    assert_eq!(telnet.says("03\n").await, "61\n03\n");
+    telnet.is_told("b\r\n").await;
+    assert_eq!(telnet.rest().await, "62\n0d\n");
 }
 
 #[tokio::test]

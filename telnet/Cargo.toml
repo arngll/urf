@@ -36,6 +36,7 @@ userd-client.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 rand.workspace = true
+rustix = { workspace = true, features = ["net"] }
 testkit = { workspace = true, features = ["services"] }
 tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
