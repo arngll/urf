@@ -36,6 +36,9 @@ fn started_with(rose: &str, digipeat: config::Digipeat) -> Started {
     let config = config::Config::parse(&format!("{CONFIG}{rose}")).expect("a configuration");
     let (sending, sent) = crossbeam_channel::unbounded();
     let mac = port::Mac::for_tests("vhf", id("NJ7P"), sending).with_digipeating(digipeat);
+    if config.rose.is_some() {
+        mac.also_runs(Owner::Rose);
+    }
     let port = PortSetup {
         name: port::name("vhf"),
         id: port::num(1),

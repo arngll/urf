@@ -808,7 +808,8 @@ async fn an_arngll_endpoint_hears_what_is_for_it_and_for_all_and_the_station_ack
     let relay = (ham("W1AW"), Direction::Outbound);
     let raw = hears(ham("KZ2X"), Some(relay), b"for one");
     let sent = station.on_the_air().await;
-    assert_eq!(sent.mode, reception().mode);
+    let hdlc = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
+    assert_eq!(sent.mode, Some(hdlc));
     let (ack, _) = FrameInfo::parse(&sent).unwrap();
     assert_eq!(ack.frame_type(), FrameType::Ack);
     assert_eq!(ack.ack_crc(), relay::acknowledgment(&raw));

@@ -2820,12 +2820,13 @@ fn a_full_tap_holds_rose_frames_in_the_window_and_the_peer_is_told_rnr() {
 
 #[test]
 fn the_pid_of_a_layer_the_port_does_not_run_is_nobodys_whatever_tap_there_is() {
-    for owner in [Owner::Rose, Owner::Flexnet] {
+    let a_clients = Writer::Client(ClientPid::try_from(0xCE).unwrap());
+    for (owner, place) in [(Owner::Rose, None), (Owner::Flexnet, Some(a_clients))] {
         let (mut lt, _frame_tx, _port_rx, _session) = connected_with_session();
         let (tap, tapped) = crossbeam_channel::unbounded();
         lt.taps.0.insert(owner, tap.clone());
         let pid = owner.pid();
-        assert_eq!(lt.taker(pid), None);
+        assert_eq!(lt.taker(pid), place);
         let log = logged_at(tracing::Level::DEBUG, || {
             assert!(lt.deliver(pid, Bytes::from_static(b"plp")));
         });
