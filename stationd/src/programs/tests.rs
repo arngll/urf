@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: ISC
 
+use std::ffi::OsStr;
+use std::os::unix::fs::PermissionsExt;
+
 use super::*;
 
 fn programs_of(kdl: &str) -> Vec<Listed> {
@@ -175,5 +178,47 @@ fn every_program_that_cannot_be_run_is_named() {
          messagesd: /usr/local/sbin/messagesd: entity not found\n  \
          telnet: /usr/local/libexec/urf/telnet: entity not found\n  \
          ubbnode: /usr/local/libexec/urf/ubbnode: entity not found"
+    );
+}
+
+fn searched(commands: &[&str], path: &str) -> Option<String> {
+    let spawns: Vec<String> = commands
+        .iter()
+        .enumerate()
+        .map(|(n, command)| {
+            format!("    spawn \"S{n}\" {{ command \"{command}\"; attach \"socket\"; }}\n")
+        })
+        .collect();
+    let station = "station { id \"KZ2X\"; sockets \"/run/urf\"; }";
+    let programs = programs_of(&format!("{station}\nservices {{\n{}}}\n", spawns.concat()));
+    path_searched(&programs, OsStr::new(path))
+}
+
+#[test]
+fn the_path_is_given_once_when_any_program_is_only_a_name() {
+    assert_eq!(
+        searched(&["/usr/local/bin/wx", "tip", "pat"], "/usr/local/bin:/usr/bin"),
+        Some("PATH searched: /usr/local/bin:/usr/bin".to_owned())
+    );
+}
+
+#[test]
+fn the_path_is_not_given_when_every_program_is_in_a_directory_the_station_names() {
+    assert_eq!(searched(&["/usr/local/bin/wx", "bin/tip"], "/usr/local/bin:/usr/bin"), None);
+}
+
+#[test]
+fn a_program_that_is_only_a_name_is_looked_for_in_the_path_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let wx = dir.path().join("wx");
+    std::fs::write(&wx, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&wx, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths([Path::new("/nonexistent"), dir.path()]).unwrap();
+    assert!(executable(Path::new("wx"), &path).is_ok());
+
+    let refused = executable(Path::new("wx"), OsStr::new("/nonexistent/a:/nonexistent/b"));
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "not found in PATH, which is /nonexistent/a:/nonexistent/b"
     );
 }

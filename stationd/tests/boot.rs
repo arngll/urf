@@ -22,13 +22,13 @@ fn write_config(dir: &Path, contents: &str) -> std::path::PathBuf {
 }
 
 fn spawn_stationd_with(flags: &[&str], config: &Path) -> ChildGuard {
-    spawn(Path::new(env!("CARGO_BIN_EXE_stationd")), flags, config)
+    spawn(Path::new(env!("CARGO_BIN_EXE_stationd")), flags, config, &[])
 }
 
-fn spawn(stationd: &Path, flags: &[&str], config: &Path) -> ChildGuard {
+fn spawn(stationd: &Path, flags: &[&str], config: &Path, env: &[(&str, &str)]) -> ChildGuard {
     let mut args = flags.to_vec();
     args.push(config.to_str().expect("a path in UTF-8"));
-    testkit::process::spawn_publishing(stationd, &args, &config.with_extension("log"), &[])
+    testkit::process::spawn_publishing(stationd, &args, &config.with_extension("log"), env)
 }
 
 const DAEMONS: [&str; 8] =
@@ -85,7 +85,11 @@ impl Installed {
     }
 
     fn check(&self, config: &Path) -> Output {
-        spawn(&self.daemons().join("stationd"), &["--check"], config)
+        self.check_with(config, &[])
+    }
+
+    fn check_with(&self, config: &Path, env: &[(&str, &str)]) -> Output {
+        spawn(&self.daemons().join("stationd"), &["--check"], config, env)
             .wait_exit(Duration::from_secs(10))
     }
 
@@ -362,30 +366,45 @@ fn check_refuses_a_station_whose_helper_is_not_executable_and_names_the_path() {
 }
 
 #[test]
-fn check_looks_in_path_for_a_spawn_services_program_that_is_only_a_name() {
-    let of = |program: &str| check_of(&running(program, "socket"), DESCRIPTORS);
-    assert_eq!(of("sh"), (Some(0), String::new()));
+fn check_says_which_path_it_searched_for_a_spawn_services_program_that_is_only_a_name() {
+    let installed = Installed::in_one_directory();
+    let path = format!("/nonexistent:{}", installed.helpers.display());
+    let of = |program: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let config = write_config(dir.path(), &station(&running(program, "socket"), DESCRIPTORS));
+        let output = installed.check_with(&config, &[("PATH", &path)]);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, spawned) = stdout.split_at(stdout.find("program spawn WX: ").unwrap());
+        (output.status.code(), spawned.to_owned(), String::from_utf8(output.stderr).unwrap())
+    };
+    assert_eq!(
+        of("wx"),
+        (Some(0), format!("program spawn WX: wx\nPATH searched: {path}\n"), String::new())
+    );
     assert_eq!(
         of("nonesuch"),
         (
             Some(1),
-            "Error: the station would start programs that cannot be run:\n  \
-             spawn WX: nonesuch: not found in PATH\n"
-                .to_owned()
+            format!("program spawn WX: nonesuch\nPATH searched: {path}\n"),
+            format!(
+                "Error: the station would start programs that cannot be run:\n  \
+                 spawn WX: nonesuch: not found in PATH, which is {path}\n"
+            )
         )
     );
 }
 
+fn station(services: &str, tnc: &str) -> String {
+    format!(
+        "station {{\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n}}\n{services}tnc {{\n    \
+         control unix \"/run/packetd-control/control.sock\"\n    \
+         address unix \"/run/packetd/sessions.sock\"\n{tnc}}}\n"
+    )
+}
+
 fn check_of(services: &str, tnc: &str) -> (Option<i32>, String) {
     let dir = tempfile::tempdir().unwrap();
-    let config = write_config(
-        dir.path(),
-        &format!(
-            "station {{\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n}}\n{services}tnc {{\n    \
-             control unix \"/run/packetd-control/control.sock\"\n    \
-             address unix \"/run/packetd/sessions.sock\"\n{tnc}}}\n"
-        ),
-    );
+    let config = write_config(dir.path(), &station(services, tnc));
     let output = Installed::in_one_directory().check(&config);
     (output.status.code(), String::from_utf8_lossy(&output.stderr).into_owned())
 }
