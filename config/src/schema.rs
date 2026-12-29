@@ -102,7 +102,7 @@ static STATION_STANZA: Section = Section {
         key("password_hash", Type::Block(&PASSWORD_HASH)),
         key("max_data_wait", Type::Value),
         key("shutdown_grace", Type::Value),
-        key("idle-limit", Type::Value),
+        key("idle_limit", Type::Value),
     ],
 };
 

@@ -120,7 +120,7 @@ because it is not a beacon.  What the station offers is under
 the BBS and Internet mail providers, not something the station offers.
 
 The section also has the limits that hold for every session, whatever
-service it is at.  One of them is `idle-limit`, which `ubbnode` and
+service it is at.  One of them is `idle_limit`, which `ubbnode` and
 `term` both use, so it is not a key of `services.node`.  Its value is a
 duration, or `#null` for a station that never ends a session for being
 idle, and it is parsed to `urf::circuit::IdleLimit`, which is either

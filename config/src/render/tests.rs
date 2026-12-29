@@ -1099,7 +1099,7 @@ fn a_station_block_says_how_long_a_shutdown_waits() {
         "station {\n    id \"N7LEM\"\n    info \"\"\n    locator \"\"\n    storage \"./data\"\n    \
          sockets \"/run/urf\"\n    \
          password_hash {\n        memory_kib 19456\n        passes 2\n        lanes 1\n    }\n    \
-         max_data_wait \"PT0.020000000S\"\n    shutdown_grace 300\n    idle-limit 300\n}\n"
+         max_data_wait \"PT0.020000000S\"\n    shutdown_grace 300\n    idle_limit 300\n}\n"
     );
 }
 

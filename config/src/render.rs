@@ -187,8 +187,8 @@ fn station_stanza(cfg: &crate::Config) -> KdlNode {
     children.push(duration("max_data_wait", station.max_data_wait));
     children.push(duration("shutdown_grace", station.shutdown_grace));
     children.push(match station.idle_limit {
-        IdleLimit::After(limit) => duration("idle-limit", limit),
-        IdleLimit::Never => value("idle-limit", KdlValue::Null),
+        IdleLimit::After(limit) => duration("idle_limit", limit),
+        IdleLimit::Never => value("idle_limit", KdlValue::Null),
     });
     block("station", children)
 }

@@ -1196,13 +1196,13 @@ lsockemud {
                 "station {{\n    id \"N7LEM\"\n    sockets \"/run/urf\"\n    {line}\n}}\n"
             ))
         };
-        assert_eq!(got("idle-limit \"5m\""), ["station: N7LEM", "tnc: not attached"]);
+        assert_eq!(got("idle_limit \"5m\""), ["station: N7LEM", "tnc: not attached"]);
         assert_eq!(
-            got("idle-limit \"30m\""),
+            got("idle_limit \"30m\""),
             ["station: N7LEM", "tnc: not attached", "idle limit: 30m"]
         );
         assert_eq!(
-            got("idle-limit #null"),
+            got("idle_limit #null"),
             ["station: N7LEM", "tnc: not attached", "idle limit: never"]
         );
     }

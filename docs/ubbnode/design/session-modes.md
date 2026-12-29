@@ -279,7 +279,7 @@ ends with what the caller is doing now.
 
 A session is idle when nothing has passed in either direction for its
 `idle_limit`, and it is then ended.  It starts with the station's limit,
-`station.idle-limit`, which is five minutes by default and may be `Never`
+`station.idle_limit`, which is five minutes by default and may be `Never`
 ([config](../../stationd/config.md)).  `IDLETIME n` sets a limit of `n`
 seconds for the one session, `IDLETIME 0` goes back to the station's, and
 `IDLETIME` alone shows the one in force.  A session whose limit is `Never`

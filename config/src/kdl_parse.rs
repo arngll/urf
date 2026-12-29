@@ -220,7 +220,7 @@ fn override_station_fields(
     set_str!(doc, cfg, locator);
     cfg.max_data_wait = kdl_duration(doc, "max_data_wait")?.unwrap_or(cfg.max_data_wait);
     cfg.shutdown_grace = kdl_duration(doc, "shutdown_grace")?.unwrap_or(cfg.shutdown_grace);
-    if let Some(value) = kdl_value(doc, "idle-limit")? {
+    if let Some(value) = kdl_value(doc, "idle_limit")? {
         cfg.idle_limit = idle_limit(value)?;
     }
     Ok(())
@@ -230,9 +230,9 @@ fn idle_limit(value: &KdlValue) -> Result<IdleLimit, ConfigError> {
     if value.is_null() {
         return Ok(IdleLimit::Never);
     }
-    let limit = duration_value("idle-limit", value)?;
+    let limit = duration_value("idle_limit", value)?;
     if limit.is_zero() {
-        return Err(invalid("idle-limit", shown(value), "write #null for no limit"));
+        return Err(invalid("idle_limit", shown(value), "write #null for no limit"));
     }
     Ok(IdleLimit::After(limit))
 }

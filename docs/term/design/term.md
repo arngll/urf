@@ -67,7 +67,7 @@ passes it to the program with two changes.  It removes `URF_HANDED`,
 because the program's standard input is not a call.  On a pseudo-terminal
 it adds `URF_TERMINAL`, which is described below.
 
-The idle limit is `station.idle-limit` in the file that `URF_CONFIG`
+The idle limit is `station.idle_limit` in the file that `URF_CONFIG`
 names, which `term` reads with stationd's parser (`urf_config`) before it
 takes the call, as `ubbnode` does.  If the variable is not set or the file
 cannot be read, `term` says so and exits with status 1.
@@ -142,7 +142,7 @@ stays up.  packetd carries out a disconnect only once that station has
 acknowledged everything, so `term` would wait for as long as it stayed
 silent.  After the program has exited, `term` therefore goes by the rule of
 a session without activity: when no output has moved for the station's idle
-limit, which is five minutes unless `station.idle-limit` sets another, it
+limit, which is five minutes unless `station.idle_limit` sets another, it
 aborts the circuit.  packetd then discards what the caller has not taken and
 closes the circuit at once, and `term` exits.  At a station whose limit is
 `#null`, `term` waits until the caller has taken everything or the link

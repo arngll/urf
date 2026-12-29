@@ -347,19 +347,19 @@ fn a_session_may_be_idle_as_long_as_idle_limit_says_and_five_minutes_unless_it_s
     };
     let after = |seconds| Ok(IdleLimit::After(Duration::from_secs(seconds)));
     assert_eq!(parsed(""), after(300));
-    assert_eq!(parsed("idle-limit \"30m\""), after(1800));
-    assert_eq!(parsed("idle-limit 90"), after(90));
-    assert_eq!(parsed("idle-limit #null"), Ok(IdleLimit::Never));
+    assert_eq!(parsed("idle_limit \"30m\""), after(1800));
+    assert_eq!(parsed("idle_limit 90"), after(90));
+    assert_eq!(parsed("idle_limit #null"), Ok(IdleLimit::Never));
     for zero in ["0", "\"0s\""] {
         let written = zero.trim_matches('"');
         assert_eq!(
-            parsed(&format!("idle-limit {zero}")),
-            Err(format!("invalid value for idle-limit: '{written}' (write #null for no limit)"))
+            parsed(&format!("idle_limit {zero}")),
+            Err(format!("invalid value for idle_limit: '{written}' (write #null for no limit)"))
         );
     }
     assert_eq!(
-        parsed("idle-limit \"soon\""),
-        Err("invalid value for idle-limit: 'soon' \
+        parsed("idle_limit \"soon\""),
+        Err("invalid value for idle_limit: 'soon' \
              (not a duration such as \"24h\" or \"90m\")"
             .to_owned())
     );
