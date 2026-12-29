@@ -136,11 +136,14 @@ mod tests {
     }
 
     #[test]
-    fn config_index_links_editor_and_chat_status() {
+    fn config_index_links_configuration_file_and_chat_status() {
         let html = page_config_index(&id("N7LEM")).into_string();
-        assert!(html.contains("/config/editor"));
-        assert!(html.contains("/config/chat/status"));
-        assert!(html.contains("restart"));
+        let (_, shown) = html.split_once("<h2>").unwrap();
+        assert_eq!(
+            shown,
+            "Configuration</h2><ul><li><a href=\"/config/file\">Configuration file</a></li>\
+             <li><a href=\"/config/chat/status\">Chat status</a></li></ul></body></html>"
+        );
     }
 
     #[test]

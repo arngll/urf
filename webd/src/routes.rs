@@ -1101,6 +1101,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_sysop_is_shown_the_configuration_file_as_it_is_on_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let ts = station_kept_in(dir.path());
+        add_sysop(&ts).await;
+        let file = dir.path().join("station.kdl");
+        std::fs::write(&file, "station {\n    id \"N7LEM\" // <K1ABC>\n}\n").unwrap();
+
+        let (status, page) = get_as_sysop(&app_for(&ts), "/config/file").await;
+
+        assert_eq!(status, StatusCode::OK);
+        let (_, shown) = page.split_once("<h2>").unwrap();
+        assert_eq!(
+            shown,
+            format!(
+                "Configuration File</h2><p>File: <code>{}</code></p>\
+                 <p>To change the configuration, edit this file as root and restart the \
+                 station.</p><pre>station {{\n    id &quot;N7LEM&quot; // &lt;K1ABC&gt;\n}}\n</pre>\
+                 </body></html>",
+                file.display()
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn a_configuration_file_that_cannot_be_read_is_said_to_be_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let ts = station_kept_in(dir.path());
+        add_sysop(&ts).await;
+
+        let (status, page) = get_as_sysop(&app_for(&ts), "/config/file").await;
+
+        assert_eq!(status, StatusCode::OK);
+        let why = "<div class=\"err\">The file cannot be read: \
+                   No such file or directory (os error 2)</div>";
+        assert!(page.contains(why), "{page}");
+    }
+
+    #[tokio::test]
+    async fn the_configuration_file_is_shown_to_nobody_who_has_not_logged_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let ts = station_kept_in(dir.path());
+        std::fs::write(dir.path().join("station.kdl"), "station { id \"N7LEM\" }\n").unwrap();
+
+        let (status, page, _) = get_from(&app_for(&ts), "/config/file").await;
+
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(!page.contains("station {"), "{page}");
+    }
+
+    #[tokio::test]
+    async fn the_configuration_file_cannot_be_posted() {
+        let dir = tempfile::tempdir().unwrap();
+        let ts = station_kept_in(dir.path());
+        add_sysop(&ts).await;
+        let file = dir.path().join("station.kdl");
+        std::fs::write(&file, "station { id \"N7LEM\" }\n").unwrap();
+
+        let form = "content=station+%7B+id+%22W1AW%22+%7D";
+        let status = post_as_sysop(&app_for(&ts), "/config/file", "same-origin", form).await;
+
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "station { id \"N7LEM\" }\n");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
     async fn a_saved_configuration_replaces_the_file_and_keeps_its_mode() {
         let dir = tempfile::tempdir().unwrap();
         let ts = station_kept_in(dir.path());
