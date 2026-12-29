@@ -65,6 +65,7 @@ channel "inet" {
     route "hb1bbs"  udp "udp0" "hb1bbs.net"         93
     route "gb7xyz"  tcp connect "gb7xyz.example.net" 8093
     route "gb7zyx"  tcp listen "tcp0" "gb7zyx.ampr.org"
+    route "g8pzt"   axtcp connect "g8pzt.ath.cx" 9393 alias="KIDDER" from="KZ2X-10"
 }
 
 // F6BVP, Paris: the ROSE test link (FPAC on Linux).  A channel of its
@@ -83,7 +84,8 @@ port.  It is required.
 command line.  It does not limit what axinetd reads.  On a TCP connection
 that limit is what a datagram could carry, 65,535 octets before escaping,
 and axinetd closes a connection on which a longer frame arrives and makes
-or accepts another.
+or accepts another.  The length field of an AXTCP record cannot say more
+than that.
 
 ### Sockets
 
@@ -130,6 +132,7 @@ The rest of the line is how frames for that station travel.
 | `tcp connect` | host, port number | A station that listens for TCP.  axinetd connects, as LinBPQ's `TCP-Master` does, and looks the name up each time it connects. |
 | `tcp listen` | socket, host | A station that connects to the named TCP socket, as to LinBPQ's `TCP-Slave`.  It is known by the address it connects from. |
 | `kiss listen` | socket, host | A KISS host that connects to the named TCP socket, as to a TNC's TCP port, and is known by the address it connects from. |
+| `axtcp connect` | host, port number, `alias=`, `from=` | An XRouter node that is an AXTCP server.  axinetd connects, and looks the name up each time, as for `tcp connect`.  `alias` is the server's NET/ROM alias and `from` the address this station gives it; the section on AXTCP describes both. |
 
 axinetd binds its sockets and then looks up the host name of every `udp`
 route, all at the same time.  It serves the modem interface once each of
@@ -168,7 +171,67 @@ broadcast destinations are on a line before its routes:
 ```
 channel inet broadcast: NODES QST
 channel inet route KW1U: udp to kw1u.net:10093 from udp0
+channel inet route G8PZT: axtcp connect to KIDDER at g8pzt.ath.cx:9393 from KZ2X-10
 ```
+
+### AXTCP
+
+XRouter has a TCP framing of its own, which it calls AXTCP, and several
+public XRouter nodes run a server for it.  It is not the framing of a
+`tcp connect` route, which is LinBPQ's: AXTCP puts no FEND between frames
+and escapes nothing.  An `axtcp connect` route makes axinetd a client of
+such a server.  axinetd is not a server itself, so another AXTCP client
+cannot connect to it.
+
+```kdl
+route "G8PZT" axtcp connect "g8pzt.ath.cx" 9393 alias="KIDDER" from="KZ2X-10"
+```
+
+What is known of AXTCP comes from XRouter's manual, in its AXTCP(9) and
+AXTCP-IFACE(6) pages, and from one independent description.  They say
+that the client makes the connection, and that each frame on it is a
+two-octet length, the AX.25 frame, and a two-octet CRC.  The independent
+description says that the length is big-endian.  The first packet
+"needs to have your alias in the destination field, and your callsign in
+the source field, the control field can be anything, and the CRC must
+match."  XRouter's own client is configured with the NET/ROM alias of the
+server, a host and a port number.  No port number is conventional.
+
+The manual leaves the rest open, and axinetd does what seems most likely.
+None of the following has been tried against a real server, so it is the
+place to look when one does not answer:
+
+- The manual gives the length as "(framelength-2)" and does not say what
+  the frame length includes.  axinetd counts the octets that follow the
+  length, which are the frame and its CRC, and not the length itself.
+- The independent description calls the CRC "AX.25 CRC16", and the order
+  of its octets is not stated.  axinetd uses the one it puts after a frame
+  for LinBPQ and ax25ipd, CRC-16/X.25 with the low octet first.
+- "Your alias" could be the alias of either end.  axinetd takes it to be
+  the server's, because that is the alias XRouter's client is configured
+  with.  The first frame on every connection therefore
+  goes from the address in `from` to the alias in `alias`.  The alias is
+  written in the address field as a callsign is, padded with spaces to six
+  characters, with SSID 0.
+- Since the control field can be anything, the first frame is a UI frame
+  (control 0x03) with PID 0xF0 and no information.
+- The manual describes no keepalive, no timeout and no rule for connecting
+  again.  axinetd sends nothing on the connection that is not a frame.  It
+  finds a dead connection by the limits it sets on every TCP connection,
+  connects again as it does for `tcp connect`, and sends the first frame
+  again before any other.
+
+A record whose CRC does not agree with its frame is skipped, and the next
+is read.
+
+`alias` and `from` are both required on an `axtcp` route and refused on
+any other.  They are written on the route because the alias is a fact
+about that server, and because axinetd's file says nowhere else what this
+station's address is: axinetd runs without stationd, and no other route
+needs the address.  The alias has one to six letters and digits, which are
+the characters that an AX.25 address field can hold.  The route's name is
+still the station that frames are for, as on any route, and need not be
+the alias.
 
 ### Strangers
 
@@ -366,7 +429,8 @@ is the reason to give a route a channel of its own.
 The options are for trying a route by hand, and say less than the file
 can: one UDP socket (`--bind`), and
 `--peer`, `--tcp-connect`, `--tcp-listen` and `--kiss-listen`, each
-`name=host:port`, where the name is the channel's.  A route given by an
+`name=host:port`, where the name is the channel's.  No option gives an
+`axtcp connect` route.  A route given by an
 option names no station, as a route named `"*"` in the file, so its
 stations are learned, and no option names a channel's broadcast
 destinations.  A channel given by options therefore sends a frame only to

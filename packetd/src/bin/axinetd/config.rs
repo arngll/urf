@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
+use std::str::FromStr;
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
 use urf::kdl::schema::{
@@ -12,7 +13,7 @@ use urf::kdl::{
     kdl_usize, listen_address, nodes_named, ranged, shown, string_of,
 };
 use urf::listen::Listen;
-use urf::station::Pattern;
+use urf::station::{Callsign, Id, Pattern};
 
 use super::Framing;
 use super::peer::{Address, Families, Host};
@@ -24,7 +25,7 @@ const ANYWHERE: &str = "*";
 
 static LISTEN_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
 
-const ROUTE: Args = Args { positional: Positional::AtLeast(4), properties: &[] };
+const ROUTE: Args = Args { positional: Positional::AtLeast(4), properties: &["alias", "from"] };
 
 static CHANNEL: Section = Section {
     keys: &[with("broadcast", Type::Value, some_values()), with("route", Type::Values, ROUTE)],
@@ -90,6 +91,11 @@ pub(crate) enum Remote {
     },
     /// This end connects to the address.
     TcpConnect(Address),
+    AxtcpConnect {
+        peer: Address,
+        alias: Callsign,
+        from: Id,
+    },
     TcpListen {
         socket: usize,
         framing: Framing,
@@ -135,7 +141,9 @@ impl Reach {
     fn is_from_anywhere(&self) -> bool {
         match self {
             Self::Peer(Remote::TcpListen { caller, .. }) => *caller == Caller::Anyone,
-            Self::Peer(Remote::Udp { .. } | Remote::TcpConnect(_)) => false,
+            Self::Peer(
+                Remote::Udp { .. } | Remote::TcpConnect(_) | Remote::AxtcpConnect { .. },
+            ) => false,
             Self::UdpStrangers { .. } => true,
         }
     }
@@ -148,7 +156,7 @@ impl Reach {
                     socket: other_socket, caller: other_caller, ..
                 }),
             ) => socket == other_socket && caller == other_caller,
-            (Self::Peer(Remote::TcpConnect(_)), _) => false,
+            (Self::Peer(Remote::TcpConnect(_) | Remote::AxtcpConnect { .. }), _) => false,
             _ => self == other,
         }
     }
@@ -225,6 +233,9 @@ impl Config {
                 format!("udp to and from anyone on {}", self.udp[*socket].name)
             }
             Reach::Peer(Remote::TcpConnect(peer)) => format!("tcp connect to {peer}"),
+            Reach::Peer(Remote::AxtcpConnect { peer, alias, from }) => {
+                format!("axtcp connect to {alias} at {peer} from {from}")
+            }
             Reach::Peer(Remote::TcpListen { socket, framing, caller }) => {
                 let caller = match caller {
                     Caller::At(host) => host.to_string(),
@@ -263,7 +274,10 @@ impl Config {
         }
         let label = format!("route \"{name}\"");
         let words: Vec<&KdlValue> = arguments(node).skip(1).collect();
-        let reach = self.parse_reach(&label, &words)?;
+        let reach = self.parse_reach(&label, node, &words)?;
+        if !matches!(reach, Reach::Peer(Remote::AxtcpConnect { .. })) {
+            check_has_no_properties(node).map_err(|e| e.under(&label))?;
+        }
         if reach.is_from_anywhere() && station != Station::Any {
             let reason = "a route whose host is \"*\" has no station to name, so its name is \"*\"";
             return Err(invalid("route", name, reason));
@@ -272,16 +286,23 @@ impl Config {
         Ok(Route { station, reach })
     }
 
-    fn parse_reach(&self, label: &str, words: &[&KdlValue]) -> Result<Reach, Invalid> {
+    fn parse_reach(
+        &self,
+        label: &str,
+        node: &KdlNode,
+        words: &[&KdlValue],
+    ) -> Result<Reach, Invalid> {
         let keywords = [0, 1].map(|at| words.get(at).and_then(|word| word.as_string()));
         let reach = match keywords {
             [Some("udp"), _] => self.parse_udp(&words[1..]),
-            [Some("tcp"), Some("connect")] => parse_connect(&words[2..]),
+            [Some("tcp"), Some("connect")] => parse_peer("tcp connect", &words[2..])
+                .map(|peer| Reach::Peer(Remote::TcpConnect(peer))),
+            [Some("axtcp"), Some("connect")] => parse_axtcp_connect(node, &words[2..]),
             [Some("tcp"), Some("listen")] => self.parse_listener(Framing::Trailer, &words[2..]),
             [Some("kiss"), Some("listen")] => self.parse_listener(Framing::Kiss, &words[2..]),
             _ => {
                 let given = words.first().map(|word| shown(word)).unwrap_or_default();
-                let reason = "expected udp, tcp connect, tcp listen or kiss listen";
+                let reason = "expected udp, tcp connect, tcp listen, kiss listen or axtcp connect";
                 return Err(invalid(label, given, reason));
             }
         };
@@ -334,7 +355,7 @@ impl Config {
             Reach::Peer(Remote::TcpListen { socket, caller, .. }) => {
                 (&self.tcp[*socket].name, caller.to_string())
             }
-            Reach::Peer(Remote::TcpConnect(_)) => return Ok(()),
+            Reach::Peer(Remote::TcpConnect(_) | Remote::AxtcpConnect { .. }) => return Ok(()),
         };
         for other in &self.channels {
             if other.routes.iter().any(|route| route.reach.has_the_address_of(reach)) {
@@ -357,13 +378,17 @@ impl Config {
                 Reach::Peer(Remote::Udp { socket, .. }) | Reach::UdpStrangers { socket } => {
                     *socket == at
                 }
-                Reach::Peer(Remote::TcpConnect(_) | Remote::TcpListen { .. }) => false,
+                Reach::Peer(
+                    Remote::TcpConnect(_) | Remote::AxtcpConnect { .. } | Remote::TcpListen { .. },
+                ) => false,
             })
         };
         let tcp_used = |at: usize| {
             reaches().any(|reach| match reach {
                 Reach::Peer(Remote::TcpListen { socket, .. }) => *socket == at,
-                Reach::Peer(Remote::Udp { .. } | Remote::TcpConnect(_))
+                Reach::Peer(
+                    Remote::Udp { .. } | Remote::TcpConnect(_) | Remote::AxtcpConnect { .. },
+                )
                 | Reach::UdpStrangers { .. } => false,
             })
         };
@@ -450,13 +475,39 @@ fn parse_broadcast(channel: &KdlDocument) -> Result<Vec<Pattern>, Invalid> {
         .collect()
 }
 
-fn parse_connect(words: &[&KdlValue]) -> Result<Reach, Invalid> {
+fn parse_peer(key: &str, words: &[&KdlValue]) -> Result<Address, Invalid> {
     let &[host, port] = words else {
-        return Err(invalid("tcp connect", "", "expected a host and a port number"));
+        return Err(invalid(key, "", "expected a host and a port number"));
     };
-    let host = parse_host("tcp connect", host)?;
-    let peer = Address::new(host, parse_port("tcp connect", port)?);
-    Ok(Reach::Peer(Remote::TcpConnect(peer)))
+    Ok(Address::new(parse_host(key, host)?, parse_port(key, port)?))
+}
+
+fn parse_axtcp_connect(node: &KdlNode, words: &[&KdlValue]) -> Result<Reach, Invalid> {
+    let peer = parse_peer("axtcp connect", words)?;
+    let alias = parse_property(
+        node,
+        "alias",
+        "expected the server's alias, one to six letters and digits",
+    )?;
+    let from = parse_property(node, "from", "expected this station's address, such as KZ2X-10")?;
+    Ok(Reach::Peer(Remote::AxtcpConnect { peer, alias, from }))
+}
+
+fn parse_property<T: FromStr>(node: &KdlNode, name: &str, expected: &str) -> Result<T, Invalid> {
+    let key = format!("axtcp connect {name}");
+    let value = node.get(name).ok_or_else(|| invalid(&key, "", expected))?;
+    let text = string_of(&key, value)?;
+    text.parse().map_err(|_| invalid(&key, &text, expected))
+}
+
+fn check_has_no_properties(node: &KdlNode) -> Result<(), Invalid> {
+    for entry in node.entries() {
+        if let Some(name) = entry.name() {
+            let reason = "only an axtcp route takes it";
+            return Err(invalid(name.value(), shown(entry.value()), reason));
+        }
+    }
+    Ok(())
 }
 
 fn parse_host(key: &str, value: &KdlValue) -> Result<Host, Invalid> {

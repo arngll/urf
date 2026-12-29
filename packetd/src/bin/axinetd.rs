@@ -41,7 +41,7 @@
 // That is tonic's shape, not ours, and every handler here returns one.
 #![allow(clippy::result_large_err)]
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::fmt::Display;
@@ -59,9 +59,12 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_stream::{Stream, StreamExt};
-use tokio_util::codec::FramedRead;
+use tokio_util::codec::{Decoder, Encoder, FramedRead, LengthDelimitedCodec};
 use tonic::{Request, Response, Status, Streaming};
+use urf::ax25::codec::Frame;
 use urf::kiss::{Delimited, FEND, fended, longest_escaped, unescaped};
+use urf::station::{self, Callsign};
+use urf_protocol::ax25::Pid;
 
 pub use modem_api as modem;
 
@@ -125,7 +128,7 @@ const PEER_LIMITS: Limits = Limits {
     most_unread: Duration::from_secs(90),
 };
 
-/// What a frame is on the wire to a peer, before any escaping.
+/// What a frame is on the wire to a peer, before any escaping or length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Framing {
     /// The frame and its CRC-16/X.25 trailer: LinBPQ's and ax25ipd's,
@@ -134,21 +137,33 @@ enum Framing {
     /// A KISS data frame: the command byte for TNC port 0, then the
     /// frame.
     Kiss,
+    Axtcp,
 }
 
 impl Framing {
     /// `frame` as this framing puts it on the wire.
     fn body(self, frame: &[u8]) -> Vec<u8> {
         match self {
-            Self::Trailer => with_trailer(frame),
+            Self::Trailer | Self::Axtcp => with_trailer(frame),
             Self::Kiss => [&[DATA][..], frame].concat(),
+        }
+    }
+
+    fn on_stream(self, body: &[u8]) -> std::io::Result<Vec<u8>> {
+        match self {
+            Self::Trailer | Self::Kiss => Ok(fended(body)),
+            Self::Axtcp => {
+                let mut record = BytesMut::new();
+                length_delimited().encode(body, &mut record)?;
+                Ok(record.into())
+            }
         }
     }
 
     /// The frame in `body`, if it holds one.
     fn frame_in(self, body: &[u8]) -> Option<&[u8]> {
         match self {
-            Self::Trailer => frame_in(body),
+            Self::Trailer | Self::Axtcp => frame_in(body),
             Self::Kiss => match body.split_first() {
                 Some((&DATA, frame)) if !frame.is_empty() => Some(frame),
                 _ => None,
@@ -160,32 +175,59 @@ impl Framing {
         match self {
             Self::Trailer => "tcp",
             Self::Kiss => "kiss",
+            Self::Axtcp => "axtcp",
         }
     }
 
     /// What [`body`](Self::body) adds to a frame.
     fn adds(self) -> &'static str {
         match self {
-            Self::Trailer => "the trailer",
+            Self::Trailer | Self::Axtcp => "the trailer",
             Self::Kiss => "the command byte",
         }
     }
 }
 
-/// A stream of frames between FENDs, each framed as its [`Framing`]
-/// says.  Decoding takes each FEND-delimited piece as it completes and
-/// hands on the frames in it; a keepalive, a corrupt frame or a KISS
-/// command between FENDs is skipped, and what follows the last FEND
+/// A stream of frames between FENDs, or each after its length, framed
+/// as its [`Framing`] says.  Decoding takes each delimited piece as it
+/// completes and hands on the frames in it; a keepalive, a corrupt frame
+/// or a KISS command is skipped, and what follows the last whole piece
 /// waits for more.
-fn delimited(framing: Framing) -> Delimited<()> {
-    Delimited::new(
-        FEND,
-        longest_escaped(LONGEST_BODY),
-        match framing {
-            Framing::Trailer => |raw| read(Framing::Trailer, raw),
-            Framing::Kiss => |raw| read(Framing::Kiss, raw),
-        },
-    )
+fn delimited(framing: Framing) -> Pieces {
+    let decode: fn(&[u8]) -> Result<Vec<u8>, ()> = match framing {
+        Framing::Trailer => |raw| read(Framing::Trailer, raw),
+        Framing::Kiss => |raw| read(Framing::Kiss, raw),
+        Framing::Axtcp => return Pieces::AfterLengths(length_delimited()),
+    };
+    Pieces::BetweenFends(Delimited::new(FEND, longest_escaped(LONGEST_BODY), decode))
+}
+
+enum Pieces {
+    BetweenFends(Delimited<()>),
+    AfterLengths(LengthDelimitedCodec),
+}
+
+impl Decoder for Pieces {
+    type Item = Vec<u8>;
+    type Error = std::io::Error;
+
+    fn decode(&mut self, src: &mut BytesMut) -> std::io::Result<Option<Vec<u8>>> {
+        match self {
+            Self::BetweenFends(delimited) => delimited.decode(src),
+            Self::AfterLengths(codec) => {
+                while let Some(body) = codec.decode(src)? {
+                    if let Some(frame) = Framing::Axtcp.frame_in(&body) {
+                        return Ok(Some(frame.to_vec()));
+                    }
+                }
+                Ok(None)
+            }
+        }
+    }
+}
+
+fn length_delimited() -> LengthDelimitedCodec {
+    LengthDelimitedCodec::builder().big_endian().length_field_type::<u16>().new_codec()
 }
 
 fn read(framing: Framing, raw: &[u8]) -> Result<Vec<u8>, ()> {
@@ -210,6 +252,10 @@ fn frame_in(datagram: &[u8]) -> Option<&[u8]> {
         return None;
     }
     Some(&datagram[..datagram.len() - 2])
+}
+
+fn first_frame(alias: Callsign, from: station::Id) -> Bytes {
+    Frame::ui(alias.into(), from, &[], Pid::NoLayer3, &[]).encode()
 }
 
 #[derive(Parser)]
@@ -350,7 +396,13 @@ impl Peer {
             }
             Remote::TcpConnect(peer) => {
                 let names = Arc::clone(&opening.names);
-                (Connecting::To { peer: peer.clone(), names }, Framing::Trailer)
+                let first_frame = None;
+                (Connecting::To { peer: peer.clone(), names, first_frame }, Framing::Trailer)
+            }
+            Remote::AxtcpConnect { peer, alias, from } => {
+                let names = Arc::clone(&opening.names);
+                let first_frame = Some(first_frame(*alias, *from));
+                (Connecting::To { peer: peer.clone(), names, first_frame }, Framing::Axtcp)
             }
             Remote::TcpListen { socket, framing, caller } => {
                 let (connections, waiting) = mpsc::channel(1);
@@ -497,17 +549,21 @@ struct Axinetd {
 
 /// The TCP connection a channel's stream task makes or takes.
 enum Connecting {
-    To { peer: peer::Address, names: Arc<dyn NameLookup> },
+    To { peer: peer::Address, names: Arc<dyn NameLookup>, first_frame: Option<Bytes> },
     From(mpsc::Receiver<TcpStream>),
 }
 
 impl Connecting {
     async fn next(&mut self) -> std::io::Result<TcpStream> {
         match self {
-            Self::To { peer, names } => {
+            Self::To { peer, names, first_frame } => {
                 let addrs = peer.resolve(&**names).await?;
-                let stream = TcpStream::connect(&addrs[..]).await?;
+                let mut stream = TcpStream::connect(&addrs[..]).await?;
                 end_if_gone_or_unread(&stream, PEER_LIMITS)?;
+                if let Some(frame) = first_frame {
+                    let body = Framing::Axtcp.body(frame);
+                    stream.write_all(&Framing::Axtcp.on_stream(&body)?).await?;
+                }
                 Ok(stream)
             }
             Self::From(connections) => connections
@@ -624,7 +680,8 @@ impl Axinetd {
             }
             Peer::Tcp { outbox, framing } => {
                 let framed = self.framed(*framing, frame)?;
-                outbox.borrow().try_send(fended(&framed)).map_err(|e| match e {
+                let bytes = framing.on_stream(&framed).map_err(|e| e.to_string())?;
+                outbox.borrow().try_send(bytes).map_err(|e| match e {
                     TrySendError::Closed(_) => "the TCP peer is not connected".to_owned(),
                     TrySendError::Full(_) => "the TCP peer is not keeping up".to_owned(),
                 })
