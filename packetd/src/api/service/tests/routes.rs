@@ -60,7 +60,7 @@ impl Station {
         self.service.route_remove(from(client, route.into())).await.map(|_| ())
     }
 
-    async fn routes(&self, client: &Client) -> Routes {
+    pub(super) async fn routes(&self, client: &Client) -> Routes {
         let reply = self.service.route_stat(from(client, v1::RouteStatRequest {})).await;
         reply.unwrap().into_inner().try_into().unwrap()
     }
@@ -221,6 +221,21 @@ async fn each_bound_name_has_a_loopback_route_until_it_is_closed() {
 }
 
 impl Station {
+    pub(super) async fn is_joined_to_db0fhn(
+        &self,
+        client: &Client,
+        ports: Vec<station_wire::PortIdentity>,
+    ) {
+        let db0fhn = flexnet::wire::Neighbor { port: vhf_name(), passive: true };
+        let node =
+            flexnet::wire::Node { neighbors: [(id("DB0FHN"), db0fhn)].into(), ..flexnet_node() };
+        let identity = station_wire::Identity { flexnet: Some(node), ports, ..Default::default() };
+        self.configure(client, identity, None).await.unwrap();
+        self.hears(&sabm("DB0FHN", "NJ7P-3"));
+        self.greets_db0fhn().await;
+        self.hears_from_db0fhn(0, b"0?   \r");
+    }
+
     async fn greets_db0fhn(&self) {
         let is_hello = |frame: &Frame| {
             frame.pid() == Some(Pid::FlexNet) && frame.info().as_ref() == b"08   \r"
@@ -233,7 +248,7 @@ impl Station {
         tokio::time::timeout(SOON, greeted).await.expect("our hello");
     }
 
-    fn hears_from_db0fhn(&self, ns: u8, message: &'static [u8]) {
+    pub(super) fn hears_from_db0fhn(&self, ns: u8, message: &'static [u8]) {
         let [ns, nr] = [ns, 0].map(|n| Seq::new(n, Modulus::Mod8).unwrap());
         let (to, from) = (id("NJ7P-3"), id("DB0FHN"));
         self.hears(&Frame::command_i(to, from, ns, nr, Poll::NoPoll, Pid::FlexNet, message.into()));
@@ -245,13 +260,7 @@ async fn the_flexnet_destinations_are_listed_with_their_range_cost_and_neighbor(
     let station = station_with_flexnet_and(false, false);
     let client = station.registered().await;
     assert_eq!(station.routes(&client).await.flexnet, []);
-    let db0fhn = flexnet::wire::Neighbor { port: vhf_name(), passive: true };
-    let node = flexnet::wire::Node { neighbors: [(id("DB0FHN"), db0fhn)].into(), ..flexnet_node() };
-    let identity = station_wire::Identity { flexnet: Some(node), ..Default::default() };
-    station.configure(&client, identity, None).await.unwrap();
-    station.hears(&sabm("DB0FHN", "NJ7P-3"));
-    station.greets_db0fhn().await;
-    station.hears_from_db0fhn(0, b"0?   \r");
+    station.is_joined_to_db0fhn(&client, vec![]).await;
     station.hears_from_db0fhn(1, b"3HB9AJ 45450 VK2DOT07123 \r");
     station.hears_from_db0fhn(2, b"3VK2DOT07150 \r");
 

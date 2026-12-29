@@ -3,10 +3,14 @@
 use std::collections::VecDeque;
 
 use protocol::ax25::Version;
+use urf::ax25::wire::{Dial, Path, Setting};
+use urf::packet::wire::Settings;
 
 use super::*;
+use crate::api::route::{self, Route};
+use crate::listener::{Address, Kind, Ports};
 use crate::sim_tests::Stepped;
-use crate::switch::Management;
+use crate::switch::{IfLinked, Management};
 
 const TICKS_ON_THE_AIR: u32 = 3;
 
@@ -86,32 +90,88 @@ impl Air {
     }
 }
 
-#[test]
-fn two_nodes_learn_each_others_range_at_the_cost_their_probes_measure() {
-    let start = Instant::now();
-    let node = |callsign, ssids, at, role| FlexnetNode {
-        addresses: Addresses { callsign: who(callsign), ssids },
-        neighbors: vec![FlexnetNeighbor { at, role }],
-    };
-    let (kz2x, n7lem) = (at("KZ2X-3", VHF), at("N7LEM", VHF));
-    let to_n7lem = node("KZ2X", ssids(Ssid::S3, Ssid::S9), n7lem, Role::Active);
-    let to_kz2x = node("N7LEM", ssids(Ssid::S0, Ssid::S7), kz2x, Role::Passive);
-    let mut caller = Station::new(to_n7lem, start);
-    let mut called = Station::new(to_kz2x, start);
-    let (mut to_called, mut to_caller) = (Air::default(), Air::default());
+struct Pair {
+    start: Instant,
+    caller: Station,
+    called: Station,
+    to_caller: Air,
+    to_called: Air,
+}
 
-    for ticks in 0..200 {
-        let now = start + TICK * ticks;
-        to_called.deliver(ticks, &called);
-        to_caller.deliver(ticks, &caller);
-        caller.step(now);
-        called.step(now);
-        to_called.carry(ticks, caller.sent());
-        to_caller.carry(ticks, called.sent());
+impl Pair {
+    fn joined_for(ticks: u32) -> Self {
+        let start = Instant::now();
+        let node = |callsign, ssids, at, role| FlexnetNode {
+            addresses: Addresses { callsign: who(callsign), ssids },
+            neighbors: vec![FlexnetNeighbor { at, role }],
+        };
+        let to_n7lem = node("KZ2X", ssids(Ssid::S3, Ssid::S9), at("N7LEM", VHF), Role::Active);
+        let to_kz2x = node("N7LEM", ssids(Ssid::S0, Ssid::S7), at("KZ2X-3", VHF), Role::Passive);
+        let mut pair = Self {
+            start,
+            caller: Station::new(to_n7lem, start),
+            called: Station::new(to_kz2x, start),
+            to_caller: Air::default(),
+            to_called: Air::default(),
+        };
+        pair.run(0..ticks);
+        pair
     }
 
-    let known = [destination("N7LEM", (Ssid::S0, Ssid::S7), 8, n7lem)];
-    assert_eq!(caller.flexnet.destinations(), known);
-    let known = [destination("KZ2X", (Ssid::S3, Ssid::S9), 9, kz2x)];
-    assert_eq!(called.flexnet.destinations(), known);
+    fn run(&mut self, ticks: std::ops::Range<u32>) {
+        for ticks in ticks {
+            let now = self.start + TICK * ticks;
+            self.to_called.deliver(ticks, &self.called);
+            self.to_caller.deliver(ticks, &self.caller);
+            self.caller.step(now);
+            self.called.step(now);
+            self.to_called.carry(ticks, self.caller.sent());
+            self.to_caller.carry(ticks, self.called.sent());
+        }
+    }
+}
+
+#[test]
+fn two_nodes_learn_each_others_range_at_the_cost_their_probes_measure() {
+    let nodes = Pair::joined_for(200);
+    let known = [destination("N7LEM", (Ssid::S0, Ssid::S7), 8, at("N7LEM", VHF))];
+    assert_eq!(nodes.caller.flexnet.destinations(), known);
+    let known = [destination("KZ2X", (Ssid::S3, Ssid::S9), 9, at("KZ2X-3", VHF))];
+    assert_eq!(nodes.called.flexnet.destinations(), known);
+}
+
+#[test]
+fn a_call_from_one_node_to_an_address_in_the_others_range_is_answered_there() {
+    let mut nodes = Pair::joined_for(200);
+    let service = Address::Station(id("N7LEM-5"));
+    let (_listener, calls) =
+        nodes.called.switch.listeners().open(Kind::Ax25, service, Ports::Every);
+
+    let source = id("KZ2X-7");
+    let dial = Dial {
+        destination: id("N7LEM-5"),
+        ssid: None,
+        via: Path::DIRECT,
+        port: None,
+        mode: None,
+        options: Settings::new(vec![Setting::Version(urf::ax25::wire::Version::V2_0)]).unwrap(),
+        behalf: None,
+    };
+    let switch = &nodes.caller.switch;
+    let described = switch.mac(VHF).expect("the one port").described();
+    let ports = [route::Port { num: VHF, address: Some(id("KZ2X")), described }];
+    let reached = nodes.caller.flexnet.resolve(dial.destination);
+    let route = Route::of(source, &dial, false, &ports, &[], reached).expect("a route");
+    assert_eq!(route, Route::Port { port: VHF, via: Path::DIRECT });
+    let placed = route.place(switch, source, &dial, None, None, IfLinked::Ride);
+    let mut dialed = placed.expect("a call placed");
+
+    nodes.run(200..210);
+    let _answered = calls.accept_held();
+    nodes.run(210..220);
+    let said: Vec<Received> = std::iter::from_fn(|| dialed.read_now()).collect();
+    assert!(
+        said.iter().any(|said| matches!(said, Received::Connected(session::Established::Ax25(_)))),
+        "{said:?}"
+    );
 }

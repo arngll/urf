@@ -189,7 +189,7 @@ impl Node {
         self.answer(async |handle| handle.destinations().await).expect("the thread runs")
     }
 
-    fn resolves(&mut self, address: &str) -> Option<Via<port::Num>> {
+    fn resolves(&mut self, address: &str) -> Option<Reached> {
         let address = id(address);
         self.answer(async move |handle| handle.resolve(address).await).expect("the thread runs")
     }
@@ -253,11 +253,36 @@ fn what_a_neighbor_announces_is_read_and_resolves_to_the_neighbor_and_its_port()
         destination("VK2DOT", (Ssid::S0, Ssid::S7), 123, db0fhn),
     ];
     assert_eq!(node.destinations(), known);
-    assert_eq!(node.resolves("VK2DOT-5"), Some(db0fhn));
-    assert_eq!(node.resolves("HB9AJ-4"), Some(db0fhn));
-    assert_eq!(node.resolves("DB0FHN-12"), Some(db0fhn));
+    assert_eq!(node.resolves("VK2DOT-5"), Some(Reached::Through(db0fhn)));
+    assert_eq!(node.resolves("HB9AJ-4"), Some(Reached::Through(db0fhn)));
+    assert_eq!(node.resolves("DB0FHN"), Some(Reached::Directly(db0fhn)));
+    assert_eq!(node.resolves("DB0FHN-12"), Some(Reached::Directly(db0fhn)));
     assert_eq!(node.resolves("VK2DOT-8"), None);
     assert_eq!(node.resolves("W1AW"), None);
+}
+
+#[test]
+fn a_destination_that_is_held_down_is_not_resolved_until_the_hold_ends() {
+    let db0fhn = at("DB0FHN", UHF);
+    let mut node = Node::new(&[(db0fhn, Role::Passive)]);
+    let link = node.exchanges_with(db0fhn);
+    node.hears(30, &link, b"3VK2DOT07123 \r");
+    node.hears(40, &link, b"3VK2DOT07150 \r");
+    assert_eq!(node.resolves("VK2DOT-5"), None);
+    node.at(939);
+    assert_eq!(node.resolves("VK2DOT-5"), None);
+    node.at(940);
+    assert_eq!(node.resolves("VK2DOT-5"), Some(Reached::Through(db0fhn)));
+}
+
+#[test]
+fn a_neighbor_that_another_neighbor_reaches_at_less_cost_is_reached_through_it() {
+    let (db0fhn, n7lem) = (at("DB0FHN", UHF), at("N7LEM", VHF));
+    let mut node = Node::new(&[(db0fhn, Role::Passive), (n7lem, Role::Passive)]);
+    let link = node.exchanges_from(10, db0fhn);
+    node.exchanges_from(30, n7lem);
+    node.hears(50, &link, b"3N7LEM 0?1 \r");
+    assert_eq!(node.resolves("N7LEM-4"), Some(Reached::Through(db0fhn)));
 }
 
 #[test]
@@ -265,7 +290,7 @@ fn a_fault_drops_the_link_and_what_the_neighbor_said_is_forgotten() {
     let n7lem = at("N7LEM", VHF);
     let mut node = Node::new(&[(n7lem, Role::Passive)]);
     let link = node.exchanges_with(n7lem);
-    assert_eq!(node.resolves("N7LEM-4"), Some(n7lem));
+    assert_eq!(node.resolves("N7LEM-4"), Some(Reached::Directly(n7lem)));
     node.hears(30, &link, b"3VK2DOT07123 \r");
     assert!(link.was_dropped());
     assert_eq!(node.destinations(), []);

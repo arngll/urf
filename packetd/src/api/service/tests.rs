@@ -52,6 +52,7 @@ mod control;
 mod dama;
 mod digipeater;
 mod every_pid;
+mod flexnet_calls;
 mod handing;
 mod info;
 mod modes;

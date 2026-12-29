@@ -191,8 +191,8 @@ impl Network {
     }
 
     fn via(&self, node: usize, dest: usize) -> Option<usize> {
-        let route = self.tables[node].resolve(self.nodes[dest].with_ssid(Ssid::S4))?;
-        self.nodes.iter().position(|&address| address == route.via)
+        let known = self.tables[node].resolve(self.nodes[dest].with_ssid(Ssid::S4))?;
+        self.nodes.iter().position(|&address| address == known.route.via)
     }
 
     fn leads(&self, node: usize, dest: usize, hops: usize) -> bool {

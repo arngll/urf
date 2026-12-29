@@ -95,7 +95,7 @@ fn table_that_told_b_of_x_at_100() -> Table {
 }
 
 fn via_and_cost(table: &Table, address: station::Id) -> Option<(station::Id, u32)> {
-    table.resolve(address).map(|route| (route.via, route.cost.get()))
+    table.resolve(address).map(|known| (known.route.via, known.route.cost.get()))
 }
 
 fn held_down(table: &Table) -> bool {
@@ -118,7 +118,11 @@ fn the_neighbor_with_the_lowest_cost_is_used() {
     announce(&mut table, b(), cost(99));
     assert_eq!(
         table.resolve(x()),
-        Some(Route { ssids: ssids(Ssid::S0, Ssid::S15), cost: ticks(99), via: b() })
+        Some(Destination {
+            lowest: x(),
+            route: Route { ssids: ssids(Ssid::S0, Ssid::S15), cost: ticks(99), via: b() },
+            held_down: false,
+        })
     );
 }
 
@@ -151,6 +155,35 @@ fn an_address_is_found_by_its_own_entry_and_then_by_the_cheapest_range() {
 }
 
 #[test]
+fn an_address_in_the_range_of_a_destination_that_is_held_down_is_found_held_down() {
+    let mut table = joined_table();
+    announce(&mut table, a(), cost(100));
+    announce(&mut table, a(), cost(200));
+    let route = Route { ssids: ssids(Ssid::S0, Ssid::S15), cost: ticks(200), via: a() };
+    let held = Destination { lowest: x(), route, held_down: true };
+    assert_eq!(table.resolve(x()), Some(held));
+    assert_eq!(table.resolve(id("DB0XXX-7")), Some(held));
+    table.tick(Ticks(1000));
+    assert_eq!(table.resolve(id("DB0XXX-7")), Some(Destination { held_down: false, ..held }));
+}
+
+#[test]
+fn a_neighbor_serves_the_range_of_its_hello_whatever_else_it_announces() {
+    let mut table = joined_table();
+    table.announced(
+        a(),
+        &[entry(id("DB0AAA-4"), Ssid::S4, cost(5)), entry(x(), Ssid::S5, cost(50))],
+    );
+    assert!(table.serves(a(), a()));
+    assert!(table.serves(a(), id("DB0AAA-4")));
+    assert!(table.serves(a(), id("DB0AAA-5")));
+    assert!(!table.serves(a(), id("DB0AAA-6")));
+    assert!(!table.serves(a(), x()));
+    table.forget(a());
+    assert!(!table.serves(a(), a()));
+}
+
+#[test]
 fn a_neighbor_is_a_destination_at_the_cost_of_its_link() {
     let mut table = empty_table();
     table.hello(a(), ssids(Ssid::S0, Ssid::S5));
@@ -158,8 +191,9 @@ fn a_neighbor_is_a_destination_at_the_cost_of_its_link() {
 
     table.link_cost(a(), ticks(10));
     let route = Route { ssids: ssids(Ssid::S0, Ssid::S5), cost: ticks(10), via: a() };
-    assert_eq!(table.resolve(a()), Some(route));
-    assert_eq!(table.resolve(id("DB0AAA-5")), Some(route));
+    let known = Destination { lowest: a(), route, held_down: false };
+    assert_eq!(table.resolve(a()), Some(known));
+    assert_eq!(table.resolve(id("DB0AAA-5")), Some(known));
     assert_eq!(table.resolve(id("DB0AAA-6")), None);
 
     table.link_cost(a(), ticks(12));

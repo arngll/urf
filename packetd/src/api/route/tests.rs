@@ -6,6 +6,7 @@ use urf::station::testing::id;
 use urf::station::wire::NeighborOptions;
 
 use super::*;
+use crate::flexnet::Reached;
 
 const VHF: port::Num = port::num(1);
 const UHF: port::Num = port::num(2);
@@ -44,10 +45,9 @@ fn ports() -> Vec<Port> {
     ]
 }
 
-fn neighbor(at: &str, port: port::Num, via: &[&str]) -> Neighbor {
-    let at = protocol::netrom::routing::Via { id: id(at), port };
+fn neighbor(call: &str, port: port::Num, via: &[&str]) -> Neighbor {
     Neighbor {
-        at,
+        at: at(call, port),
         via: path(via),
         mode: None,
         netrom: None,
@@ -79,11 +79,19 @@ fn dial(destination: &str) -> Dial {
 }
 
 fn routed(source: &str, dial: &Dial) -> Result<Route, NotRouted> {
-    Route::of(id(source), dial, false, &ports(), &neighbors())
+    Route::of(id(source), dial, false, &ports(), &neighbors(), None)
 }
 
 fn on(port: port::Num, via: &[&str]) -> Route {
     Route::Port { port, via: path(via) }
+}
+
+fn at(call: &str, port: port::Num) -> protocol::netrom::routing::Via<port::Num> {
+    protocol::netrom::routing::Via { id: id(call), port }
+}
+
+fn with_flexnet(source: &str, dial: &Dial, reached: Reached) -> Result<Route, NotRouted> {
+    Route::of(id(source), dial, false, &ports(), &neighbors(), Some(reached))
 }
 
 #[test]
@@ -98,7 +106,7 @@ fn the_port_and_path_a_request_gives_are_what_it_gets() {
 
 #[test]
 fn a_call_to_a_name_answered_here_goes_over_the_loopback_unless_it_gives_a_route() {
-    let here = |dial: &Dial| Route::of(id("KZ2X-1"), dial, true, &ports(), &neighbors());
+    let here = |dial: &Dial| Route::of(id("KZ2X-1"), dial, true, &ports(), &neighbors(), None);
     let local = dial("KZ2X-7");
     assert_eq!(here(&local), Ok(Route::Loopback));
     let out = Dial { port: Some(name("vhf")), ..local.clone() };
@@ -136,10 +144,54 @@ fn a_call_to_anyone_else_goes_by_the_lowest_port_its_source_is_the_callsign_of()
 }
 
 #[test]
+fn a_destination_flexnet_reaches_through_a_neighbor_goes_by_it_on_its_port() {
+    let through = Reached::Through(at("DB0FHN", UHF));
+    assert_eq!(with_flexnet("KZ2X-9", &dial("W1AW"), through), Ok(on(UHF, &["DB0FHN"])));
+    assert_eq!(with_flexnet("KZ2X-1", &dial("W1AW"), through), Ok(on(UHF, &["DB0FHN"])));
+}
+
+#[test]
+fn a_flexnet_neighbor_and_an_address_in_its_range_are_called_without_a_digipeater() {
+    let directly = Reached::Directly(at("DB0FHN", UHF));
+    assert_eq!(with_flexnet("KZ2X-1", &dial("DB0FHN"), directly), Ok(on(UHF, &[])));
+    assert_eq!(with_flexnet("KZ2X-1", &dial("DB0FHN-12"), directly), Ok(on(UHF, &[])));
+}
+
+#[test]
+fn a_flexnet_neighbor_configured_with_a_path_is_reached_by_it() {
+    let n7lem = at("N7LEM", UHF);
+    let through = with_flexnet("KZ2X-1", &dial("W1AW"), Reached::Through(n7lem));
+    assert_eq!(through, Ok(on(UHF, &["WIDE", "N7LEM"])));
+    let directly = with_flexnet("KZ2X-1", &dial("N7LEM-3"), Reached::Directly(n7lem));
+    assert_eq!(directly, Ok(on(UHF, &["WIDE"])));
+}
+
+#[test]
+fn a_route_given_the_loopback_and_a_configured_neighbor_go_before_flexnet() {
+    let through = Reached::Through(at("DB0FHN", UHF));
+    let named = Dial { port: Some(name("uhf")), ..dial("W1AW") };
+    assert_eq!(with_flexnet("KZ2X-1", &named, through), Ok(on(UHF, &[])));
+    let digipeated = Dial { via: path(&["WIDE"]), ..dial("W1AW") };
+    assert_eq!(with_flexnet("KZ2X-1", &digipeated, through), Ok(on(VHF, &["WIDE"])));
+    let here = Route::of(id("KZ2X-1"), &dial("W1AW"), true, &ports(), &neighbors(), Some(through));
+    assert_eq!(here, Ok(Route::Loopback));
+    assert_eq!(with_flexnet("KZ2X-1", &dial("RELAY"), through), Ok(on(UHF, &[])));
+}
+
+#[test]
+fn a_flexnet_neighbor_on_a_port_the_call_may_not_use_gives_no_route() {
+    let vhf_alone = &ports()[..1];
+    let through = Some(Reached::Through(at("DB0FHN", UHF)));
+    let routed = |source| Route::of(id(source), &dial("W1AW"), false, vhf_alone, &[], through);
+    assert_eq!(routed("KZ2X-1"), Ok(on(VHF, &[])));
+    assert_eq!(routed("KZ2X-9"), Err(NotRouted::NoRoute));
+}
+
+#[test]
 fn a_mode_is_one_the_port_offers() {
     let asking = |mode| Dial { mode: Some(mode), ..dial("W1AW") };
     assert_eq!(routed("KZ2X-2", &asking(G3RUH)), Ok(on(UHF, &[])));
     assert_eq!(routed("KZ2X-2", &asking(AFSK)), Err(NotRouted::ModeNotOffered));
-    let looped = Route::of(id("KZ2X-2"), &asking(AFSK), true, &ports(), &neighbors());
+    let looped = Route::of(id("KZ2X-2"), &asking(AFSK), true, &ports(), &neighbors(), None);
     assert_eq!(looped, Err(NotRouted::ModeNotOffered));
 }
