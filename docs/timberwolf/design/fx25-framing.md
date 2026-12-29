@@ -74,9 +74,10 @@ it as HDLC.
 FX.25 is AX.25 with a wrapper, so a channel with `fx25` in its `framing`
 runs the HDLC decoder too, whether or not `hdlc` is listed. It hears
 stations that send plain HDLC, and the frames of FX.25 stations that are
-too long for a block. It also hears ARNGLL frames. packetd sends each of
-them in raw HDLC and says so with the frame, because FX.25 and IL2P are
-framings of AX.25 frames and an ARNGLL frame is not one. A channel that is
+too long for a block. It also hears ARNGLL frames. In packetd the sender of
+an ARNGLL frame names the frame's framing, and raw HDLC is the only one there
+is today. FX.25 and IL2P are framings of AX.25 frames and an ARNGLL frame is
+not one, so a request to send one in either is refused. A channel that is
 to hear ARNGLL frames therefore lists `hdlc` or `fx25` in its `framing`. A
 channel that lists only IL2P does not hear them.
 

@@ -29,6 +29,8 @@ pub enum Error {
 mod eui;
 mod ham_addr;
 mod ham_char;
+#[cfg(feature = "packet-api")]
+pub mod link;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
 #[cfg(feature = "packet-api")]

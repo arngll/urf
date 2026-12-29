@@ -9,7 +9,8 @@ use protocol::arngll::retry::{Expired, Transmit};
 use protocol::arngll::{Direction, FrameInfo};
 use tokio::sync::mpsc;
 
-use urf::packet::link::Mode;
+use urf::arngll::link::Framing;
+use urf::packet::link::Modulation;
 
 use crate::acks::{Awaited, Timer};
 use crate::security::{NotSent, Outgoing};
@@ -51,7 +52,8 @@ pub(crate) async fn send(
     timer: &dyn Timer,
     (port, mac): (port::Num, &port::Mac),
     frame: &Outgoing<'_>,
-    mode: Option<Mode>,
+    modulation: Option<Modulation>,
+    framing: Framing,
 ) -> Result<Sent, NotSent> {
     let info = frame.info();
     let asks = acknowledger(info).is_some();
@@ -66,7 +68,7 @@ pub(crate) async fn send(
         let waiting = frame.send(|raw| {
             let ack = held.as_ref().and_then(|_| Ack::to_await(info, &raw));
             let waiting = ack.map(|ack| Waiting::new(switch.acks(), port, ack));
-            switch.transmit_on_port(port, raw, mode);
+            switch.transmit_arngll(port, raw, modulation, framing);
             waiting
         })?;
         let awaiting = transmit.sent();
@@ -119,9 +121,10 @@ async fn send_on(switch: &switch::Handle, timer: &dyn Timer, onward: &Relaying) 
     };
     let to = frame.dst().to_callsign();
     let onward = Outgoing::unsealed(frame.clone(), raw.clone());
-    match send(switch, timer, (*port, mac), &onward, None).await {
+    match send(switch, timer, (*port, mac), &onward, None, Framing::Hdlc).await {
         Ok(Sent { acknowledgment: Some(ack), .. }) => {
-            switch.transmit_on_port(*port, ack.frame().to_vec(&[]).into(), None);
+            let ack = ack.frame().to_vec(&[]).into();
+            switch.transmit_arngll(*port, ack, None, Framing::Hdlc);
         }
         Ok(Sent { acknowledgment: None, tries }) => {
             tracing::debug!(port = %mac.name(), %to, tries, "ARNGLL: relayed, not acknowledged");

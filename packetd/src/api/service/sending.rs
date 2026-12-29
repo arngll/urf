@@ -79,9 +79,10 @@ impl Service {
     }
 
     fn arngll_leaving(&self, send: &arngll::wire::Send) -> Result<(Leaving, bytes::Bytes), Status> {
-        let leaving = self.leaving(("arngll", &send.port), send.mode, ("payload", 0))?;
+        let mode = send.mode.map(Mode::from);
+        let leaving = self.leaving(("arngll", &send.port), mode, ("payload", 0))?;
         let payload = framed(send, Protocol::new(leaving.mac.arngll().protocol))?;
-        let largest = leaving.mac.link(send.mode).largest_frame as usize;
+        let largest = leaving.mac.link(mode).largest_frame as usize;
         let given = send.payload.len();
         let most = largest.saturating_sub(payload.len() - given);
         fits(("arngll", "payload"), &send.port, most, given)?;
@@ -159,7 +160,12 @@ impl Service {
         let info = frame_info(&send);
         let (switch, timer) = (&self.0.switch, self.0.ack_timer.as_ref());
         let frame = mac.arngll_from_us(&info, &payload).map_err(|why| not_sent(&why))?;
-        let sent = crate::arngll::send(switch, timer, (port, &mac), &frame, send.mode).await;
+        let (modulation, framing) = match send.mode {
+            Some(arngll::link::Mode { modulation, framing }) => (Some(modulation), framing),
+            None => (None, arngll::link::Framing::Hdlc),
+        };
+        let sent =
+            crate::arngll::send(switch, timer, (port, &mac), &frame, modulation, framing).await;
         let sent = sent.map_err(|why| not_sent(&why))?;
         Ok(v1::arngll::Sent { acknowledged: sent.acknowledgment.is_some(), tries: sent.tries })
     }

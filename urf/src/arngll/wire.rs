@@ -5,9 +5,10 @@ use std::collections::BTreeSet;
 use bytes::Bytes;
 use packet_api::v1;
 
+use crate::arngll::link::Mode;
 use crate::arngll::{Address, Group, HamAddr, Protocol};
 use crate::packet::calls::Endpoint;
-use crate::packet::link::{Mode, Port, Reception};
+use crate::packet::link::{Port, Reception};
 use crate::packet::wire::{Malformed, each, moment, optional, port_name, required, wires};
 use crate::{port, time};
 

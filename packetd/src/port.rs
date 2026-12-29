@@ -12,7 +12,7 @@ use tokio::sync::watch;
 use urf::arngll::HamAddr;
 use urf::ax25::wire::Path;
 use urf::flexnet::Addresses;
-use urf::packet::link::{Framing, Mode, Offers};
+use urf::packet::link::{Mode, Offers};
 use urf::rose::MaxCalls;
 use urf::station;
 use urf::station::wire::NeighborOptions;
@@ -542,10 +542,6 @@ impl Mac {
         let neighbors = self.neighbors.read();
         let configured = next.and_then(|next| neighbors.get(&next)?.mode);
         Some(given.or(configured).unwrap_or(default))
-    }
-
-    pub(crate) fn arngll_mode(&self, given: Option<Mode>) -> Option<Mode> {
-        self.mode_to(None, given).map(|mode| Mode { framing: Framing::Hdlc, ..mode })
     }
 
     fn changing(&self, change: impl FnOnce(&Self)) -> Option<urf::packet::link::Port> {

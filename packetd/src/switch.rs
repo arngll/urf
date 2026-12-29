@@ -27,10 +27,11 @@ use protocol::netrom::routing::Via;
 use protocol::rose::access::is_address_field;
 use protocol::seq::Window;
 use strum::VariantArray as _;
+use urf::arngll;
 use urf::ax25;
 use urf::ax25::wire::{Setting, Workaround};
 use urf::monitor::wire::{How, Observed};
-use urf::packet::link::{Mode, Reception};
+use urf::packet::link::{Mode, Modulation, Reception};
 use urf::packet::wire::Settings;
 use urf::station;
 use urf::station::wire::Step;
@@ -1166,26 +1167,47 @@ impl Handle {
         given: Option<Mode>,
         link: Option<Sender<port::NoRoute>>,
     ) {
-        if !self.ports_started() {
+        let Some(mac) = self.transmitting_on(id) else {
             return;
+        };
+        let classified = protocol::classify(&bytes);
+        let next = match &classified {
+            Ok(protocol::LinkFrame::Ax25(frame)) => Some(frame.path().next_hop()),
+            Ok(protocol::LinkFrame::Arngll(..)) | Err(_) => None,
+        };
+        let mode = mac.mode_to(next, given);
+        self.observed((id, mac), &classified, &bytes, How::Transmitted(mode));
+        mac.transmit(port::Leaving { frame: bytes, mode, link });
+    }
+
+    pub(crate) fn transmit_arngll(
+        &self,
+        id: port::Num,
+        frame: Bytes,
+        modulation: Option<Modulation>,
+        framing: arngll::link::Framing,
+    ) {
+        let Some(mac) = self.transmitting_on(id) else {
+            return;
+        };
+        let mode = mac.mode_to(None, None).map(|default| {
+            let modulation = modulation.unwrap_or(default.modulation);
+            Mode::from(arngll::link::Mode { modulation, framing })
+        });
+        let classified = protocol::classify(&frame);
+        self.observed((id, mac), &classified, &frame, How::Transmitted(mode));
+        mac.transmit(port::Leaving { frame, mode, link: None });
+    }
+
+    fn transmitting_on(&self, id: port::Num) -> Option<&port::Mac> {
+        if !self.ports_started() {
+            return None;
         }
-        match self.shared.ports.get(&id) {
-            Some(mac) => {
-                let classified = protocol::classify(&bytes);
-                let mode = match &classified {
-                    Ok(protocol::LinkFrame::Ax25(frame)) => {
-                        mac.mode_to(Some(frame.path().next_hop()), given)
-                    }
-                    Ok(protocol::LinkFrame::Arngll(..)) => mac.arngll_mode(given),
-                    Err(_) => mac.mode_to(None, given),
-                };
-                self.observed((id, mac), &classified, &bytes, How::Transmitted(mode));
-                mac.transmit(port::Leaving { frame: bytes, mode, link });
-            }
-            None => {
-                warn!(port = %id, "transmit on unknown port");
-            }
+        let mac = self.shared.ports.get(&id);
+        if mac.is_none() {
+            warn!(port = %id, "transmit on unknown port");
         }
+        mac.map(Arc::as_ref)
     }
 
     fn observed(
@@ -1853,7 +1875,7 @@ impl Handle {
             request.send(|frame| {
                 tracing::debug!(port = %mac.name(), of = %peer.to_callsign(),
                     "ARNGLL: asking where a peer's counter is");
-                self.transmit_on_port(port_id, frame, None);
+                self.transmit_arngll(port_id, frame, None, arngll::link::Framing::Hdlc);
             })
         });
         if let Err(refused) = sent {
@@ -1919,8 +1941,10 @@ impl Handle {
         let Some(ack) = frame.ack() else {
             return false;
         };
-        let mode = reception.and_then(|reception| reception.mode);
-        self.transmit_on_port(port_id, ack.frame().to_vec(&[]).into(), mode);
+        let heard_in = reception.and_then(|reception| reception.mode);
+        let modulation = heard_in.map(|mode| mode.modulation);
+        let ack = ack.frame().to_vec(&[]).into();
+        self.transmit_arngll(port_id, ack, modulation, arngll::link::Framing::Hdlc);
         true
     }
 
@@ -1945,7 +1969,7 @@ impl Handle {
         if awaits && self.relay_until_acknowledged(port_id, frame.info(), &raw) {
             return;
         }
-        self.transmit_on_port(port_id, raw, None);
+        self.transmit_arngll(port_id, raw, None, arngll::link::Framing::Hdlc);
         self.hear_arngll((port_id, mac), &frame, None, now);
     }
 

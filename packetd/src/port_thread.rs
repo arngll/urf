@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use tracing::{info, warn};
+use urf::arngll::link::Framing;
 
 use crate::modem_adapter::{PortHandle, TransmitRequest};
 use crate::port::{Leaving, Mac, Num};
@@ -151,7 +152,9 @@ impl Port {
             return;
         };
         let sent = self.mac.arngll_from_us(&beacon, &says).and_then(|beacon| {
-            beacon.send(|frame| self.switch.transmit_on_port(self.port_id, frame, None))
+            beacon.send(|frame| {
+                self.switch.transmit_arngll(self.port_id, frame, None, Framing::Hdlc);
+            })
         });
         if let Err(refused) = sent {
             warn!(port = %self.mac.name(), %refused, "ARNGLL: beacon not sent");

@@ -1052,6 +1052,9 @@
     "round_trip": "urf packet::wire::tests::properties::ax25_connect_request::comes_back",
     "never_panics": "urf packet::wire::tests::properties::ax25_connect_request::altered_parses_or_is_refused"
   },
+  "urf/src/arngll/link.rs::Mode": {
+    "covered_by": "urf/src/arngll/wire.rs::Send"
+  },
   "urf/src/arngll/wire.rs::Address": {
     "round_trip": "urf packet::wire::tests::properties::arngll_send::comes_back",
     "never_panics": "urf packet::wire::tests::properties::arngll_send::altered_parses_or_is_refused"
