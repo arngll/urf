@@ -1427,13 +1427,13 @@ fn dama_slave(body: &str) -> Result<Option<DamaSlave>, String> {
     Ok(config.ports["vhf"].ax25.dama_slave)
 }
 
-fn waiting_for(seconds: u64) -> Option<DamaSlave> {
-    Some(DamaSlave { master_silence: Duration::from_secs(seconds) })
+fn waiting_for(seconds: u64) -> DamaSlave {
+    DamaSlave { master_silence: Duration::from_secs(seconds) }
 }
 
 #[test]
 fn a_port_says_whether_it_is_a_dama_slave() {
-    assert_eq!(dama_slave("dama-slave #true"), Ok(waiting_for(180)));
+    assert_eq!(dama_slave("dama-slave #true"), Ok(Some(waiting_for(180))));
     assert_eq!(dama_slave("dama-slave #false"), Ok(None));
     assert_eq!(dama_slave(""), Ok(None), "a channel with no master");
 }
@@ -1441,8 +1441,8 @@ fn a_port_says_whether_it_is_a_dama_slave() {
 #[test]
 fn a_dama_slave_says_how_long_its_master_may_be_silent() {
     let slave = |silence: &str| dama_slave(&format!("dama-slave #true\n{silence}"));
-    assert_eq!(slave("dama-master-silence \"5m\""), Ok(waiting_for(300)));
-    assert_eq!(slave("dama-master-silence 90"), Ok(waiting_for(90)));
+    assert_eq!(slave("dama-master-silence \"5m\""), Ok(Some(waiting_for(300))));
+    assert_eq!(slave("dama-master-silence 90"), Ok(Some(waiting_for(90))));
     let zero = "port \"vhf\" dama-master-silence = \"0\": must be greater than zero";
     assert_eq!(slave("dama-master-silence \"0s\""), Err(zero.to_owned()));
 }

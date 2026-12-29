@@ -202,7 +202,7 @@ fn a_station_that_was_only_heard_is_not_known_and_a_configured_one_is() {
 fn a_call_that_would_go_back_to_the_neighbor_it_came_from_is_dropped() {
     let mut node = Passer::new();
     node.hears(UHF, &command(Unnumbered::Sabm, &[("DB0FHN", true), ("KZ2X-3", false)]));
-    let from_db0fhn = Frame::command_u(id("HB9AJ-4"), id("DB0FHN"), Unnumbered::Sabme, Poll::Poll);
+    let from_db0fhn = Frame::command_u(id("HB9AJ-4"), id("DB0FHN"), Unnumbered::Sabm, Poll::Poll);
     node.hears(UHF, &along(from_db0fhn, FROM_CALLER));
     node.runs(100);
     assert_eq!((node.sends(VHF), node.sends(UHF)), (vec![], vec![]));
