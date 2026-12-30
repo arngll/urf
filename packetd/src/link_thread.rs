@@ -1342,7 +1342,7 @@ impl LinkThread {
             OptionName::Window => {
                 Bounded::new(self.link.window(&self.ctx).into()).map(Setting::Window)
             }
-            OptionName::N1 => Bounded::new(self.ctx.max_info_len().into()).map(Setting::N1),
+            OptionName::N1 => Bounded::new(self.ctx.max_info_len().get().into()).map(Setting::N1),
             OptionName::N2 => ax25::N2::new(params.max_retries()).map(Setting::N2),
             OptionName::T1 => ax25::T1::new(params.ack_timeout()).map(Setting::T1),
             OptionName::T2 => Some(Setting::T2(params.resp_delay())),
@@ -1361,8 +1361,7 @@ impl LinkThread {
     }
 
     fn held_to_n1(&self, asked: Option<NonZeroU16>) -> NonZeroU16 {
-        let paclen = asked.unwrap_or(self.paclen);
-        NonZeroU16::new(self.ctx.max_info_len()).map_or(paclen, |n1| paclen.min(n1))
+        asked.unwrap_or(self.paclen).min(self.ctx.max_info_len())
     }
 
     fn cut(&self, written: &Written) -> Result<VecDeque<(Pid, Bytes)>, Uncut> {
@@ -1436,7 +1435,7 @@ impl LinkThread {
         data: Bytes,
         longest: u16,
     ) -> Result<VecDeque<(Pid, Bytes)>, Uncut> {
-        let n1 = self.ctx.max_info_len();
+        let n1 = self.ctx.max_info_len().get();
         if self.ctx.segments() {
             let shortest = u16::try_from(SegmentSession::shortest_piece(data.len()));
             let longest = longest.max(shortest.unwrap_or(n1)).min(n1);
@@ -2444,7 +2443,7 @@ impl LinkThread {
 
     fn effective(&self, by: Writer) -> session::Effective {
         let modulus = self.ctx.modulus();
-        let n1 = self.ctx.max_info_len();
+        let n1 = self.ctx.max_info_len().get();
         by.carried_by(session::Effective {
             modulus,
             window: self.link.window(&self.ctx),

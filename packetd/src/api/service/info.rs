@@ -27,7 +27,7 @@ impl Service {
         let stack = &self.0.stack;
         let ports = self.0.switch.port_list();
         let macs = ports.iter().filter_map(|port| self.0.switch.mac(port.id));
-        let carried: Vec<_> = macs.map(|mac| mac.default_params().max_info_len()).collect();
+        let carried: Vec<_> = macs.map(|mac| mac.default_params().max_info_len().get()).collect();
         Info {
             instance: self.0.clients.instance(),
             software: SOFTWARE.to_owned(),

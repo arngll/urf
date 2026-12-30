@@ -9,6 +9,7 @@
 //!
 //! Reference: AX.25 v2.2 spec section 4.3.3.7, figure 4.5.
 
+use std::num::NonZeroU16;
 use std::time::Duration;
 
 use super::recovery::Recovery;
@@ -19,7 +20,7 @@ use urf_protocol::ax25::Modulus;
 
 /// AX.25 v2.0's I field, 256 octets: the least receive limit a peer
 /// is believed to have.
-pub const LEAST_RECEIVE_LIMIT: u16 = 256;
+pub const LEAST_RECEIVE_LIMIT: NonZeroU16 = NonZeroU16::new(256).unwrap();
 
 fn offered_modulus(v22: bool) -> Modulus {
     if v22 { Modulus::Mod128 } else { Modulus::Mod8 }
@@ -35,8 +36,9 @@ fn reject_functions(mode: RejectMode) -> HdlcOptions {
 
 /// The most the peer says it can receive, unless that is less than
 /// AX.25 v2.0's default: a limit below it is not credible.
-fn credible_receive_limit(peer: &XidParams) -> u16 {
-    peer.i_field_length_rx.max(LEAST_RECEIVE_LIMIT)
+fn credible_receive_limit(peer: &XidParams) -> NonZeroU16 {
+    NonZeroU16::new(peer.i_field_length_rx)
+        .map_or(LEAST_RECEIVE_LIMIT, |named| named.max(LEAST_RECEIVE_LIMIT))
 }
 
 pub(crate) trait Negotiation: Sized {
@@ -85,7 +87,7 @@ impl Negotiation for XidParams {
             hdlc_options: HdlcOptions::ALWAYS
                 | reject_functions(params.recovery.reject_mode())
                 | modulus,
-            i_field_length_rx: params.max_info_len,
+            i_field_length_rx: params.max_info_len.get(),
             window_size_rx: params.recovery.window_size().get(),
             ack_timer_ms: u32::try_from(params.ack_timeout.as_millis()).unwrap_or(u32::MAX),
             retries: params.max_retries,
@@ -117,7 +119,7 @@ impl Negotiation for XidParams {
     }
 
     fn ignored_receive_limit(&self) -> Option<u16> {
-        (self.i_field_length_rx < LEAST_RECEIVE_LIMIT).then_some(self.i_field_length_rx)
+        (self.i_field_length_rx < LEAST_RECEIVE_LIMIT.get()).then_some(self.i_field_length_rx)
     }
 
     fn command(params: &NegotiatedParams, v22: bool, order: Order) -> Vec<u8> {
@@ -142,12 +144,16 @@ impl Negotiation for XidParams {
         // Clamp to 1 if both peers advertised 0 (defensive).
         let window_size = WindowSize::new(raw_window, modulus).unwrap_or(WindowSize::one(modulus));
 
+        let peer_takes = credible_receive_limit(peer);
+        let max_info_len =
+            NonZeroU16::new(self.i_field_length_rx).map_or(peer_takes, |ours| ours.min(peer_takes));
+
         let our_t1 = Duration::from_millis(u64::from(self.ack_timer_ms));
         let peer_t1 = Duration::from_millis(u64::from(peer.ack_timer_ms));
 
         NegotiatedParams {
             recovery: Recovery::new(self.reject_mode().min(peer.reject_mode()), window_size),
-            max_info_len: self.i_field_length_rx.min(credible_receive_limit(peer)),
+            max_info_len,
             ack_timeout: our_t1.max(peer_t1.min(T1::MOST)),
             resp_delay: Duration::from_millis(500),
             idle_timeout: Some(Duration::from_secs(180)),

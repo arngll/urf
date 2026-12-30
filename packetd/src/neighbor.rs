@@ -448,7 +448,7 @@ impl<T: Default> Links<T> {
         }
         let path = mac.path_to(via.id);
         let mode = mac.mode_to(Some(path.first().copied().unwrap_or(via.id)), None);
-        let n1 = mac.params_in(mode, path.len()).max_info_len();
+        let n1 = mac.params_in(mode, path.len()).max_info_len().get();
         Some(Carried {
             n1,
             paclen: mac.paclen_in(mode, path.len()).get().min(n1),

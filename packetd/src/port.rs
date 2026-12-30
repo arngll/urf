@@ -466,7 +466,7 @@ impl Mac {
     pub(crate) fn params_in(&self, mode: Option<Mode>, digipeaters: usize) -> NegotiatedParams {
         let most = mode.and_then(|mode| mode.framing.largest_info(Modulus::Mod128, digipeaters));
         match most {
-            Some(most) if most.get() < self.default_params.max_info_len() => {
+            Some(most) if most < self.default_params.max_info_len() => {
                 self.default_params.with_max_info_len(most)
             }
             _ => self.default_params,
@@ -541,7 +541,7 @@ impl Mac {
         if self.long_info_fields || self.neighbor_has(neighbor, option) {
             LONG_INFO_FIELDS_LIMIT
         } else {
-            protocol::ax25::LEAST_RECEIVE_LIMIT
+            protocol::ax25::LEAST_RECEIVE_LIMIT.get()
         }
     }
 
@@ -638,7 +638,7 @@ impl Mac {
 
     fn largest_frame(&self, mode: Option<Mode>) -> u32 {
         let ax25 = self.params_in(mode, 0).max_info_len();
-        self.most_carried().map_or(ax25, |arngll| ax25.min(arngll.get())).into()
+        self.most_carried().map_or(ax25, |arngll| ax25.min(arngll)).get().into()
     }
 
     fn offers(&self) -> Offers {

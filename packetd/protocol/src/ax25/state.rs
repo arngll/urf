@@ -582,7 +582,7 @@ impl From<Configured> for NegotiatedParams {
     fn from(configured: Configured) -> Self {
         Self {
             recovery: Recovery::new(RejectMode::Rej, WindowSize::Mod8(configured.window_size)),
-            max_info_len: configured.max_info_len.get(),
+            max_info_len: configured.max_info_len,
             ack_timeout: configured.t1.get(),
             resp_delay: configured.t2,
             idle_timeout: Some(configured.t3),
@@ -642,7 +642,7 @@ impl Compression {
 pub struct NegotiatedParams {
     pub(crate) recovery: Recovery,
     /// N1: maximum I-field length in octets.
-    pub(crate) max_info_len: u16,
+    pub(crate) max_info_len: NonZeroU16,
     /// T1: outstanding frame acknowledgment timeout.
     pub(crate) ack_timeout: Duration,
     /// T2: response delay (delayed acknowledgment) timeout.
@@ -678,7 +678,7 @@ impl NegotiatedParams {
     /// The most information one frame may hold under these
     /// parameters, which is what a UI frame on the port keeps to as
     /// much as an I-frame on a link does.
-    pub fn max_info_len(&self) -> u16 {
+    pub fn max_info_len(&self) -> NonZeroU16 {
         self.max_info_len
     }
 
@@ -703,7 +703,7 @@ impl NegotiatedParams {
     fn max_frame_octets(&self) -> u32 {
         // Dest(7) + Src(7) + Control(2) + PID(1) + FCS(2) + Flag(1).
         const AX25_OVERHEAD: u32 = 20;
-        u32::from(self.max_info_len) + AX25_OVERHEAD
+        u32::from(self.max_info_len.get()) + AX25_OVERHEAD
     }
 
     /// What a negotiation settled, with this station's own response
@@ -760,7 +760,7 @@ impl NegotiatedParams {
 
     #[must_use]
     pub fn with_max_info_len(self, max_info_len: NonZeroU16) -> Self {
-        Self { max_info_len: max_info_len.get(), ..self }
+        Self { max_info_len, ..self }
     }
 
     #[must_use]
@@ -2529,7 +2529,7 @@ pub struct LinkContext {
     pub(crate) params: NegotiatedParams,
     /// What the port gave the link: what it starts over from.
     pub(crate) configured: NegotiatedParams,
-    pub(crate) sends_at_most: Option<u16>,
+    pub(crate) sends_at_most: Option<NonZeroU16>,
     pub(crate) window_asked: Option<crate::seq::Window<127>>,
     /// How long the link waits: T1, floored by the channel, and a
     /// question's own time.
@@ -2594,7 +2594,7 @@ impl LinkContext {
             dama: Dama::None,
             version: Version::Auto,
             call: None,
-            least_receive_limit: super::xid::LEAST_RECEIVE_LIMIT,
+            least_receive_limit: super::xid::LEAST_RECEIVE_LIMIT.get(),
             negotiated: false,
             xid_unanswered: false,
             segment_unnegotiated: false,
@@ -2742,13 +2742,13 @@ impl LinkContext {
     }
 
     /// The largest I-field the link may send.
-    pub fn max_info_len(&self) -> u16 {
+    pub fn max_info_len(&self) -> NonZeroU16 {
         let most = self.params.max_info_len.min(self.configured.max_info_len);
         self.sends_at_most.map_or(most, |asked| asked.min(most))
     }
 
     fn receive_limit(&self) -> u16 {
-        self.params.max_info_len.max(self.least_receive_limit)
+        self.params.max_info_len.get().max(self.least_receive_limit)
     }
 
     #[must_use]
@@ -2758,7 +2758,7 @@ impl LinkContext {
     }
 
     pub fn set_least_receive_limit(&mut self, octets: u16) {
-        self.least_receive_limit = octets.max(super::xid::LEAST_RECEIVE_LIMIT);
+        self.least_receive_limit = octets.max(super::xid::LEAST_RECEIVE_LIMIT.get());
     }
 
     #[must_use]

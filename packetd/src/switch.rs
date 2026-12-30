@@ -772,8 +772,8 @@ pub(crate) fn tuned(params: NegotiatedParams, settings: &[Setting]) -> Negotiate
     let longest = params.max_info_len();
     settings.iter().fold(params, |params, setting| match *setting {
         Setting::N1(n1) => {
-            let n1 = u16::try_from(n1.get()).unwrap_or(u16::MAX).min(longest);
-            params.with_max_info_len(NonZeroU16::new(n1).unwrap_or(NonZeroU16::MIN))
+            let n1 = u16::try_from(n1.get()).ok().and_then(NonZeroU16::new);
+            params.with_max_info_len(n1.map_or(longest, |n1| n1.min(longest)))
         }
         Setting::N2(n2) => params.with_max_retries(n2.get()),
         Setting::T1(t1) => params.with_ack_timeout(t1.get()),
