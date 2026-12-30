@@ -316,13 +316,13 @@ fn a_peer_that_does_no_xid_leaves_this_stations_t2_and_t3_and_the_default_set_st
     let (link, _effects) = link.handle(&mut ctx, dm());
     assert!(matches!(link, Link::SabmeTried(_)), "{link}");
     assert_eq!(own_timers(&ctx), (OWN_T2, Some(OWN_T3)));
-    assert_eq!((ctx.params.recovery.window_size().get(), ctx.params.max_info_len), (32, 256));
+    assert_eq!((ctx.params.recovery.window_size().get(), ctx.params.max_info_len.get()), (32, 256));
 
     // The DM to that and T1: the SABM, with v2.0's.
     let (link, _effects) = refused_and_waited(&mut ctx, link, Unnumbered::Dm);
     assert!(matches!(link, Link::SabmSent(_)), "{link}");
     assert_eq!(own_timers(&ctx), (OWN_T2, Some(OWN_T3)));
-    assert_eq!((ctx.params.recovery.window_size().get(), ctx.params.max_info_len), (4, 256));
+    assert_eq!((ctx.params.recovery.window_size().get(), ctx.params.max_info_len.get()), (4, 256));
 }
 
 #[test]
@@ -1451,7 +1451,11 @@ fn a_peer_that_xids_first_gets_the_lesser_of_the_two_and_its_sabm_makes_the_link
     };
     assert_eq!(connected.windows.rx.capacity(), 2);
     assert_eq!(
-        (ctx.params.modulus(), ctx.params.recovery.window_size().get(), ctx.params.max_info_len),
+        (
+            ctx.params.modulus(),
+            ctx.params.recovery.window_size().get(),
+            ctx.params.max_info_len.get()
+        ),
         (Modulus::Mod8, 2, 256)
     );
 }
@@ -1485,7 +1489,7 @@ fn an_xid_command_with_no_link_is_answered_with_what_this_station_can_do() {
     let said = super::super::xid::XidParams::parse(answer.info()).expect("our own XID");
     assert!(said.supports_mod128(), "we would take a v2.2 link");
     assert_eq!(said.window_size_rx, ctx.params.recovery.window_size().get());
-    assert_eq!(said.i_field_length_rx, ctx.params.max_info_len);
+    assert_eq!(said.i_field_length_rx, ctx.params.max_info_len.get());
 
     // And an XID with nothing in it settles nothing: the modulus is
     // still what the SABM(E) that follows will say.
@@ -4546,7 +4550,7 @@ fn port_with_a_window_of_7_and_an_n1_of_512() -> LinkContext {
 fn configured_at(modulus: Modulus) -> NegotiatedParams {
     NegotiatedParams {
         recovery: Recovery::new(RejectMode::Rej, WindowSize::new(7, modulus).unwrap()),
-        max_info_len: 512,
+        max_info_len: NonZeroU16::new(512).unwrap(),
         ack_timeout: Duration::from_millis(3000),
         resp_delay: Duration::from_millis(500),
         idle_timeout: Some(Duration::from_secs(180)),
@@ -4560,7 +4564,7 @@ fn configured_at(modulus: Modulus) -> NegotiatedParams {
 fn agreed_at(modulus: Modulus) -> NegotiatedParams {
     NegotiatedParams {
         recovery: Recovery::new(RejectMode::Rej, WindowSize::new(2, modulus).unwrap()),
-        max_info_len: 256,
+        max_info_len: NonZeroU16::new(256).unwrap(),
         ack_timeout: Duration::from_millis(4096),
         max_retries: 12,
         ..configured_at(modulus)

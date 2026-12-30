@@ -647,7 +647,11 @@ fn stations_that_ask_an_xid_on_the_link_end_with_the_same_parameters_whichever_a
             assert_eq!(end.link.to_string(), "Connected", "{both}");
             assert!(end.ctx.negotiated, "{both}");
             assert_eq!(
-                (params.modulus(), params.recovery.window_size().get(), params.max_info_len()),
+                (
+                    params.modulus(),
+                    params.recovery.window_size().get(),
+                    params.max_info_len().get()
+                ),
                 (Mod128, 32, 256),
                 "{both}"
             );

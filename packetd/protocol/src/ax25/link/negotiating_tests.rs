@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::num::NonZeroU16;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -98,7 +99,7 @@ fn settled_with_a_window_of(window: u8) -> NegotiatedParams {
             RejectMode::SrejMultiframe,
             WindowSize::new(window, Modulus::Mod128).unwrap(),
         ),
-        max_info_len: 256,
+        max_info_len: NonZeroU16::new(256).unwrap(),
         ack_timeout: Duration::from_millis(3000),
         resp_delay: Duration::from_millis(500),
         idle_timeout: Some(T3),

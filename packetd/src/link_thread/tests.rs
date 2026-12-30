@@ -2491,7 +2491,7 @@ fn a_write_held_across_a_reset_is_cut_at_the_new_links_n1() {
         session::Effective { segments: true, ..v20() },
         std::slice::from_ref(&data),
     );
-    assert_eq!(lt.ctx.max_info_len(), 512);
+    assert_eq!(lt.ctx.max_info_len().get(), 512);
     assert_eq!(sent, vec![(Pid::NoLayer3, data.slice(..512)), (Pid::NoLayer3, data.slice(512..)),]);
     assert_eq!(read_by_the_far_end(&sent), data);
 }

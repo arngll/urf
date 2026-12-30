@@ -180,7 +180,7 @@ impl Mac {
 
     pub(crate) fn with_params(mut self, params: NegotiatedParams) -> Self {
         self.default_params = params;
-        self.paclen = NonZeroU16::new(params.max_info_len()).unwrap();
+        self.paclen = params.max_info_len();
         self
     }
 

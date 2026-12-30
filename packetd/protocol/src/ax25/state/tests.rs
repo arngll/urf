@@ -309,7 +309,7 @@ fn configured_parameters_start_a_link_at_modulo_8_with_rej_and_no_compression() 
         NegotiatedParams::from(configured),
         NegotiatedParams {
             recovery: Recovery::new(RejectMode::Rej, WindowSize::new(2, Modulus::Mod8).unwrap()),
-            max_info_len: 128,
+            max_info_len: NonZeroU16::new(128).unwrap(),
             ack_timeout: Duration::from_secs(7),
             resp_delay: Duration::from_millis(250),
             idle_timeout: Some(Duration::from_secs(60)),
@@ -358,7 +358,7 @@ fn v2_0_defaults_window_size_is_4() {
 
 #[test]
 fn v2_0_defaults_max_info_len_is_256() {
-    assert_eq!(NegotiatedParams::v2_0_defaults().max_info_len(), 256);
+    assert_eq!(NegotiatedParams::v2_0_defaults().max_info_len().get(), 256);
 }
 
 #[test]
@@ -683,14 +683,14 @@ fn a_bare_sabm_or_sabme_starts_the_parameters_over() {
     {
         let mut ctx = link_context();
         ctx.params = ctx.params.with_compression(true);
-        ctx.params.max_info_len = 64;
+        ctx.params.max_info_len = NonZeroU16::new(64).unwrap();
         let sabm = remote_to_local::u_command(kind, Poll::Poll);
         let _ = match kind {
             Unnumbered::Sabm => Disconnected.on_sabm(&mut ctx, &sabm),
             _ => Disconnected.on_sabme(&mut ctx, &sabm),
         };
         assert!(!ctx.compression(), "{kind:?}");
-        assert_eq!(ctx.params.max_info_len, 256, "{kind:?}");
+        assert_eq!(ctx.params.max_info_len.get(), 256, "{kind:?}");
         assert_eq!(ctx.params.modulus(), modulus);
     }
 }
@@ -3056,7 +3056,10 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
     let mut ctx = LinkContext::new(
         id("NJ7P"),
         id("N7LEM"),
-        NegotiatedParams { max_info_len: 1024, ..NegotiatedParams::defaults_at(Modulus::Mod128) },
+        NegotiatedParams {
+            max_info_len: NonZeroU16::new(1024).unwrap(),
+            ..NegotiatedParams::defaults_at(Modulus::Mod128)
+        },
         std::num::NonZeroU32::new(1200).unwrap(),
     );
     let mut conn =
@@ -3072,7 +3075,7 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
 
     assert_eq!(conn.on_xid_command(&mut ctx, &xid), WindowEffects::NONE);
     assert_eq!(ctx.params.recovery.window_size().get(), 2, "the smaller window");
-    assert_eq!(ctx.params.max_info_len, 512, "the smaller I-field");
+    assert_eq!(ctx.params.max_info_len.get(), 512, "the smaller I-field");
     assert_eq!(ctx.params.modulus(), Modulus::Mod128);
     assert_eq!(conn.windows.rx.capacity(), 2, "the receive window takes the size agreed");
     let frames = conn.take_frames();
@@ -3289,7 +3292,7 @@ fn tla_trace3_accumulation_overflow_loses_the_batch() {
 
     let mut ctx = link_context();
     // Allow large I-frames so Error O doesn't reject them first.
-    ctx.params.max_info_len = 8192;
+    ctx.params.max_info_len = NonZeroU16::new(8192).unwrap();
     let mut conn = Connected::initial(Recovery::new(
         RejectMode::Rej,
         WindowSize::new(32, Modulus::Mod128).unwrap(),
@@ -3718,7 +3721,7 @@ fn an_xid_command_asking_for_another_modulus_is_answered_at_it_and_leaves_the_li
         ctx.params,
         NegotiatedParams {
             recovery: Recovery::new(RejectMode::Rej, WindowSize::new(32, Modulus::Mod128).unwrap()),
-            max_info_len: 256,
+            max_info_len: NonZeroU16::new(256).unwrap(),
             ack_timeout: Duration::from_secs(3),
             resp_delay: Duration::from_millis(500),
             idle_timeout: Some(Duration::from_secs(180)),
@@ -3759,7 +3762,7 @@ fn a_link_fills_and_compresses_as_its_negotiation_settled() {
         })
         .with_compression(true),
     );
-    assert_eq!(ctx.max_info_len(), 512);
+    assert_eq!(ctx.max_info_len().get(), 512);
     assert!(ctx.compression());
 
     let peer = NegotiatedParams::from(Configured {
@@ -3767,7 +3770,7 @@ fn a_link_fills_and_compresses_as_its_negotiation_settled() {
         ..Configured::default()
     });
     let _ = XidSent::new(Order::Figure).on_xid_response(&mut ctx, &xid_response_saying(&peer));
-    assert_eq!(ctx.max_info_len(), 300);
+    assert_eq!(ctx.max_info_len().get(), 300);
     assert!(!ctx.compression(), "the peer does not compress");
 }
 
@@ -3785,7 +3788,7 @@ fn a_receive_limit_that_is_not_believed_is_told() {
     else {
         panic!("a SABME");
     };
-    assert_eq!(ctx.params.max_info_len, 256);
+    assert_eq!(ctx.params.max_info_len.get(), 256);
     assert_eq!(effects.indications, vec![Indication::ReceiveLimitIgnored { octets: 128 }]);
 
     let mut ctx = ctx_with(NegotiatedParams::defaults_at(Modulus::Mod128));
@@ -3794,7 +3797,7 @@ fn a_receive_limit_that_is_not_believed_is_told() {
     let mut xid = remote_to_local::u_command(Unnumbered::Xid, Poll::Poll);
     xid = xid.with_info(Bytes::from(super::super::xid::XidParams::from_params(&peer).encode()));
     let effects = conn.on_xid_command(&mut ctx, &xid);
-    assert_eq!(ctx.params.max_info_len, 256);
+    assert_eq!(ctx.params.max_info_len.get(), 256);
     assert_eq!(effects.indications, vec![Indication::ReceiveLimitIgnored { octets: 128 }]);
 }
 
@@ -3937,7 +3940,7 @@ fn what_a_link_asks_for_replaces_what_its_port_is_configured_with() {
         asked,
         NegotiatedParams {
             recovery: Recovery::new(RejectMode::Rej, WindowSize::new(7, Modulus::Mod8).unwrap()),
-            max_info_len: 128,
+            max_info_len: NonZeroU16::new(128).unwrap(),
             ack_timeout: Duration::from_secs(9),
             resp_delay: Duration::from_secs(1),
             idle_timeout: None,
@@ -3985,7 +3988,7 @@ fn what_is_asked_after_an_xid_goes_no_further_than_the_xid_settled() {
     };
     ctx.ask(more);
     let mut ctx = ctx.with_window_asked(Some(window(6)));
-    assert_eq!((ctx.window().get(), ctx.max_info_len(), ctx.compression()), (3, 256, true));
+    assert_eq!((ctx.window().get(), ctx.max_info_len().get(), ctx.compression()), (3, 256, true));
     assert_eq!(ctx.params.max_retries, 4);
     ctx.window_asked = Some(window(2));
     assert_eq!(ctx.window().get(), 2);
@@ -3995,16 +3998,16 @@ fn what_is_asked_after_an_xid_goes_no_further_than_the_xid_settled() {
 fn an_n1_asked_for_with_an_answer_bounds_what_is_sent_and_not_what_is_received() {
     let mut ctx = ctx_with(NegotiatedParams::v2_0_defaults());
     ctx.ask(|params| params.with_max_info_len(NonZeroU16::new(128).unwrap()));
-    assert_eq!(ctx.max_info_len(), 128);
+    assert_eq!(ctx.max_info_len().get(), 128);
 
     assert_eq!(ctx.receive_limit(), 256);
 
     ctx.ask(|params| params.with_max_retries(NonZeroU8::new(4).unwrap()));
-    assert_eq!(ctx.max_info_len(), 128, "another option leaves it");
+    assert_eq!(ctx.max_info_len().get(), 128, "another option leaves it");
     ctx.start_over(Modulus::Mod8);
-    assert_eq!(ctx.max_info_len(), 128, "and so does the link starting over");
+    assert_eq!(ctx.max_info_len().get(), 128, "and so does the link starting over");
     ctx.settle(NegotiatedParams::v2_0_defaults().with_max_info_len(NonZeroU16::new(64).unwrap()));
-    assert_eq!(ctx.max_info_len(), 64, "the peer takes no more");
+    assert_eq!(ctx.max_info_len().get(), 64, "the peer takes no more");
 }
 
 #[test]
@@ -4013,12 +4016,12 @@ fn a_station_told_no_limit_may_send_256_octets_to_a_link_whose_own_n1_is_less() 
     let mut ctx = ctx_with(short);
     let silent = no_negotiation(&mut ctx);
     assert!(matches!(silent, ConnectRequestResult::Sabm(..)));
-    assert_eq!(ctx.max_info_len(), 128, "a peer that does not negotiate raises nothing");
+    assert_eq!(ctx.max_info_len().get(), 128, "a peer that does not negotiate raises nothing");
 
     let mut ctx = ctx_with(short);
     let sabm = remote_to_local::u_command(Unnumbered::Sabm, Poll::Poll);
     let _ = Disconnected.on_sabm(&mut ctx, &sabm);
-    assert_eq!((ctx.max_info_len(), ctx.receive_limit()), (128, 256));
+    assert_eq!((ctx.max_info_len().get(), ctx.receive_limit()), (128, 256));
 }
 
 #[test]
@@ -4040,9 +4043,9 @@ fn an_n1_asked_for_leaves_what_the_link_receives_as_its_port_and_its_xid_have_it
     let n1 = |octets| NonZeroU16::new(octets).unwrap();
     let mut ctx = ctx_with(NegotiatedParams::v2_0_defaults().with_max_info_len(n1(512)));
     ctx.ask(|params| params.with_max_info_len(n1(300)));
-    assert_eq!((ctx.max_info_len(), ctx.receive_limit()), (300, 512));
+    assert_eq!((ctx.max_info_len().get(), ctx.receive_limit()), (300, 512));
     ctx.start_over(Modulus::Mod8);
-    assert_eq!((ctx.max_info_len(), ctx.receive_limit()), (300, 512));
+    assert_eq!((ctx.max_info_len().get(), ctx.receive_limit()), (300, 512));
 }
 
 #[test]

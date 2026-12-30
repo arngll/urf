@@ -3739,7 +3739,7 @@ fn a_call_asks_for_no_longer_an_i_field_than_its_port_carries() {
     let Ok(Command::NewLink(Born { link_params, .. })) = mgmt_rx.try_recv() else {
         panic!("a link is built");
     };
-    assert_eq!(link_params.params.max_info_len(), 256);
+    assert_eq!(link_params.params.max_info_len().get(), 256);
 }
 
 #[test]
@@ -3897,7 +3897,7 @@ fn a_link_in_a_mode_of_its_own_asks_for_no_longer_an_i_field_than_that_framing_c
         let key = LinkKey::between(VHF, "W1AW", local);
         let _session =
             handle.dial(key, Route::through(via), Some(given), &[], IfLinked::Ride).unwrap();
-        born(&mgmt_rx).link_params.params.max_info_len()
+        born(&mgmt_rx).link_params.params.max_info_len().get()
     };
     let ieee802154 = Mode { modulation: Modulation::Oqpsk, framing: Framing::Ieee802154 };
     assert_eq!(n1("KZ2X-1", &[], ieee802154), 108);
@@ -3916,7 +3916,7 @@ fn a_link_in_fx25_keeps_its_ports_n1_and_has_the_paclen_one_block_carries_past_i
         let _session =
             handle.dial(key, Route::through(via), Some(FX25), &[], IfLinked::Ride).unwrap();
         let link_params = born(&mgmt_rx).link_params;
-        (link_params.params.max_info_len(), link_params.paclen.get())
+        (link_params.params.max_info_len().get(), link_params.paclen.get())
     };
     assert_eq!(sizes("KZ2X-1", &[]), (256, 178));
     assert_eq!(sizes("KZ2X-2", &["K1ABC"]), (256, 171));

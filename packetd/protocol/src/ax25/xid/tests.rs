@@ -8,7 +8,7 @@ use crate::tests::strategy;
 fn v22_negotiated() -> NegotiatedParams {
     NegotiatedParams {
         recovery: Recovery::new(RejectMode::Rej, WindowSize::new(7, Modulus::Mod128).unwrap()),
-        max_info_len: 256,
+        max_info_len: NonZeroU16::new(256).unwrap(),
         ack_timeout: Duration::from_millis(3000),
         resp_delay: Duration::from_millis(500),
         idle_timeout: Some(Duration::from_secs(180)),
@@ -47,7 +47,7 @@ fn negotiate_uses_min_i_field() {
     let ours = XidParams { i_field_length_rx: 1024, ..v22_params() };
     let theirs = XidParams { i_field_length_rx: 512, ..v22_params() };
     let result = ours.negotiate(&theirs);
-    assert_eq!(result.max_info_len, 512);
+    assert_eq!(result.max_info_len.get(), 512);
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn negotiating_with_jnos2_keeps_our_i_field() {
         ours.negotiate(&theirs),
         NegotiatedParams {
             recovery: Recovery::new(RejectMode::Rej, WindowSize::new(1, Modulus::Mod128).unwrap()),
-            max_info_len: 256,
+            max_info_len: NonZeroU16::new(256).unwrap(),
             ack_timeout: Duration::from_millis(4000),
             resp_delay: Duration::from_millis(500),
             idle_timeout: Some(Duration::from_secs(180)),
@@ -233,9 +233,17 @@ fn a_receive_limit_below_256_octets_is_taken_as_256() {
     let default = XidParams::parse(&receive_limit_of(256)).unwrap();
     assert_eq!((small.i_field_length_rx, default.i_field_length_rx), (128, 256));
     assert_eq!(
-        (ours.negotiate(&small).max_info_len, ours.negotiate(&default).max_info_len),
+        (ours.negotiate(&small).max_info_len.get(), ours.negotiate(&default).max_info_len.get()),
         (256, 256)
     );
+}
+
+#[test]
+fn a_receive_limit_of_no_octets_is_taken_as_256_and_is_not_believed() {
+    let ours = XidParams::from_params(&NegotiatedParams::v2_0_defaults());
+    let none = XidParams::parse(&receive_limit_of(0)).unwrap();
+    assert_eq!(ours.negotiate(&none).max_info_len(), NonZeroU16::new(256).unwrap());
+    assert_eq!(none.ignored_receive_limit(), Some(0));
 }
 
 fn offer_at(modulus: Modulus) -> XidParams {
