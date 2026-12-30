@@ -396,6 +396,13 @@ mod tests {
     }
 
     #[test]
+    fn an_ax25_call_that_names_no_port_reads_with_its_digipeaters() {
+        let via = vec![id("N1CALL"), id("N2CALL")];
+        let called = Called::Ax25 { port: None, dst: id("VK2DOT"), via };
+        assert_eq!(called.to_string(), "VK2DOT via N1CALL, N2CALL");
+    }
+
+    #[test]
     fn an_endpoint_is_what_is_called_and_the_source_of_the_call() {
         let ax25 = Endpoint {
             called: Called::Ax25 { port: Some(udp0()), dst: id("VK2DOT"), via: vec![id("N1CALL")] },
