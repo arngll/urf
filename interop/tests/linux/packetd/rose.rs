@@ -3,16 +3,20 @@
 use std::time::Duration;
 
 use urf::packet::Arrival;
-use urf::packet::calls::Rose;
+use urf::packet::calls::{Netrom, Rose};
 use urf::packet::wire::Settings;
 use urf::rose::wire::{Dial, Digipeaters, Name, Path, Role};
 
 use crate::packetd::frames::{
     Sent, between, rose, rose_digipeaters, rose_octets, sent, unnumbered,
 };
+use crate::packetd::netrom::{NODE, heard_in_nodes};
 use crate::packetd::station::{CALL, GuestAndPacketd, PORT};
 use interop::guest::Guest;
-use interop::packetd::{Taken, client_at, listening, placed, rose_listen, station, until, x121};
+use interop::packetd::{
+    Netrom as NetromBlock, Taken, client_at, connected, listening, netrom_dial, node_answering,
+    placed, rose_listen, station, until, x121,
+};
 
 pub const ADDRESS: &str = "2080175502";
 pub const GUEST_ADDRESS: &str = "2080175501";
@@ -309,6 +313,83 @@ fn the_guest_calls_an_address_nobody_answers_at_packetd_while_a_call_of_packetds
         linux.log()
     );
     linux.within("hanging up", call.hang_up());
+
+    let frames = linux.frames();
+    assert_eq!(
+        rose(&between(&frames, [CALL, NEIGHBOR])),
+        [
+            "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF restart confirmation",
+            "K1URF>VM1LNX-1 call request 50: K1URF-5 at 2080175502 to VM1LNX-5 at 2080175501",
+            "VM1LNX-1>K1URF call accepted 50",
+            "K1URF>VM1LNX-1 data 50 s0 r0 10 octets",
+            "VM1LNX-1>K1URF data 50 s0 r1 7 octets",
+            "VM1LNX-1>K1URF call request 1: VM1LNX-6 at 2080175501 to K1URF-8 at 2080175502",
+            "K1URF>VM1LNX-1 clear request 1: network congestion, diagnostic 120",
+            "VM1LNX-1>K1URF clear confirmation 1",
+            "K1URF>VM1LNX-1 clear request 50: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF clear confirmation 50",
+        ],
+        "{}",
+        linux.log()
+    );
+}
+
+#[test]
+fn the_guest_calls_an_address_nobody_answers_while_netrom_and_rose_calls_of_packetds_are_up() {
+    let guest = Guest::reset();
+    guest.run(&format!("sudo rsparms -nodes add {ADDRESS} ax0 {CALL}"));
+    let route = format!("route \"{GUEST_ADDRESS}\" via=\"{NEIGHBOR}\" port=\"{PORT}\"");
+    let mut linux = GuestAndPacketd::start(guest, |station| {
+        station
+            .block(&NetromBlock::every(1).kdl())
+            .netrom_alias("URFNOD")
+            .netrom_route(&format!("route \"{NODE}\" port=\"{PORT}\" quality=200"))
+            .block("rose {\n}\n")
+            .neighbor(PORT, NEIGHBOR, 50, &LINUX_OPTIONS)
+            .rose(ADDRESS, &route)
+            .rose_node(CALL)
+    });
+    linux.guest.run("sudo netromd -i </dev/null >/dev/null 2>&1");
+    let _node = linux.runtime.block_on(node_answering(&linux.client_socket, CALL));
+    heard_in_nodes(&linux);
+    let node_listener = linux.guest.spawn(
+        "node-listener",
+        "sock",
+        &["netrom", "listen", NODE, "write", "hello from Linux\\r", "drain"],
+    );
+    node_listener.wait_for("listening\n");
+    let mut over_netrom = linux.within(
+        "packetd's NET/ROM call",
+        connected::<Netrom>(&linux.client_socket, netrom_dial(NODE, "K1URF-5")),
+    );
+    let greeting = linux.within("the guest's line over NET/ROM", over_netrom.hear());
+    assert_eq!(greeting.as_deref(), Some(&b"hello from Linux\r"[..]), "{}", linux.log());
+
+    let listener = linux.guest.spawn(
+        "listener",
+        "sock",
+        &["rose", "listen", GUEST_ADDRESS, "VM1LNX-5", "read", "write", "trying\\r", "drain"],
+    );
+    listener.wait_for("listening\n");
+    let mut call =
+        linux.within("packetd's ROSE call", rose_call(&linux.client_socket, "K1URF-5", "VM1LNX-5"));
+    linux.within("the line to the guest", call.say("call back"));
+    let caller = linux.guest.spawn(
+        "caller",
+        "sock",
+        &["rose", "call", GUEST_ADDRESS, "VM1LNX-6", ADDRESS, "K1URF-8"],
+    );
+    let heard = linux.within("the guest's line over ROSE", call.hear());
+    assert_eq!(heard.as_deref(), Some(&b"trying\r"[..]), "{}", linux.log());
+    assert_eq!(
+        caller.exited(Duration::from_secs(30)),
+        "connect: ECONNREFUSED\n",
+        "{}",
+        linux.log()
+    );
+    linux.within("hanging up the ROSE call", call.hang_up());
+    linux.within("hanging up the NET/ROM call", over_netrom.hang_up());
 
     let frames = linux.frames();
     assert_eq!(

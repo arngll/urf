@@ -9,7 +9,7 @@ use crate::packetd::station::{CALL, GuestAndPacketd, PORT};
 use interop::guest::Guest;
 use interop::packetd::{Netrom as NetromBlock, connected, netrom_dial, node_answering, until};
 
-const NODE: &str = "VM1LNX-2";
+pub const NODE: &str = "VM1LNX-2";
 
 fn routed() -> GuestAndPacketd {
     let linux = GuestAndPacketd::start(Guest::reset(), |station| {
@@ -22,7 +22,7 @@ fn routed() -> GuestAndPacketd {
     linux
 }
 
-fn heard_in_nodes(linux: &GuestAndPacketd) {
+pub fn heard_in_nodes(linux: &GuestAndPacketd) {
     until(
         Duration::from_secs(30),
         |nodes| format!("the guest never learned {CALL} from its NODES: {nodes}\n{}", linux.log()),
