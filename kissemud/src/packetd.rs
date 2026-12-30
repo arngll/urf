@@ -4,7 +4,6 @@
 //! sending UI frames and monitoring a port.
 
 use std::fmt;
-use std::iter;
 use std::num::NonZeroU16;
 use std::str::FromStr;
 
@@ -15,7 +14,7 @@ use urf::ax25::wire::ClientPid;
 use urf::monitor::wire::{Ax25Filter, Direction, Watch, Watched};
 use urf::packet;
 use urf::packet::calls::{Ax25, Cause, Figures};
-use urf::packet::wire::{Bounded, Setting as _, Settings};
+use urf::packet::wire::Settings;
 use urf::port;
 use urf::station;
 
@@ -60,9 +59,9 @@ impl fmt::Display for Paclen {
     }
 }
 
-impl From<Paclen> for u32 {
+impl From<Paclen> for NonZeroU16 {
     fn from(paclen: Paclen) -> Self {
-        u32::from(paclen.0.get())
+        paclen.0
     }
 }
 
@@ -152,16 +151,15 @@ pub(crate) struct Circuit {
 }
 
 fn asked(port: &str, path: &Path, paclen: Option<Paclen>) -> Result<ax25::wire::Dial, Error> {
-    let paclen =
-        paclen.and_then(|paclen| Bounded::new(paclen.into())).map(ax25::wire::Setting::Paclen);
-    let options = iter::once(ax25::wire::Setting::STREAM).chain(paclen).collect();
+    let options = Settings::stream_with_paclen(paclen.map(NonZeroU16::from))
+        .map_err(|why| Error::Failed(why.to_string()))?;
     Ok(ax25::wire::Dial {
         destination: path.dst,
         ssid: None,
         via: path.via.clone(),
         port: Some(port.parse::<port::Name>()?),
         mode: None,
-        options: Settings::new(options).map_err(|why| Error::Failed(why.to_string()))?,
+        options,
         behalf: None,
     })
 }
@@ -238,6 +236,7 @@ pub(crate) async fn monitor(client: &Client, port: &str) -> Result<packet::Monit
 
 #[cfg(test)]
 mod tests {
+    use urf::packet::wire::Bounded;
 
     use super::*;
 
