@@ -101,7 +101,7 @@ fn a_restart_of_a_live_interface_clears_its_calls() {
         first,
         Effects {
             transmit: vec![RESTART_CONFIRMATION, call_accepted(1)],
-            t0: Some(TimerChange::Stop),
+            t0: None,
             calls_cleared: false,
         },
         "{asked:?}"
@@ -115,7 +115,7 @@ fn a_restart_of_a_live_interface_clears_its_calls() {
 }
 
 #[test]
-fn the_end_that_answers_a_dtes_restart_is_the_dce_until_it_asks_for_one_itself() {
+fn an_end_is_the_dte_after_its_own_restart_and_the_dce_after_the_neighbors() {
     let mut a = Neighbor::default();
     assert_eq!(a.role(), Role::Dte);
     let _ = a.restart();
@@ -123,16 +123,24 @@ fn the_end_that_answers_a_dtes_restart_is_the_dce_until_it_asks_for_one_itself()
     assert_eq!(a.role(), Role::Dte);
     let _ = a.on_channel_zero(&restart_request(), Role::Dte);
     assert_eq!(a.role(), Role::Dce);
-    let _ = a.t0_expired();
-    assert_eq!(a.role(), Role::Dte);
+}
+
+fn restarted_with_ours_unanswered(when_crossed: Role) -> Neighbor {
+    let mut a = Neighbor::default();
+    assert_eq!(a.restart().transmit, vec![RESTART_REQUEST]);
+    assert_eq!(
+        a.on_channel_zero(&restart_request(), when_crossed),
+        Effects { transmit: vec![RESTART_CONFIRMATION], t0: None, calls_cleared: false }
+    );
+    a
 }
 
 fn restarts_crossed(when_crossed: Role) -> Neighbor {
-    let mut a = Neighbor::default();
-    assert_eq!(a.restart().transmit, vec![RESTART_REQUEST]);
-    let crossed = a.on_channel_zero(&restart_request(), when_crossed);
-    assert_eq!(crossed.transmit, vec![RESTART_CONFIRMATION]);
-    let _ = a.on_channel_zero(&restart_confirmation(), when_crossed);
+    let mut a = restarted_with_ours_unanswered(when_crossed);
+    assert_eq!(
+        a.on_channel_zero(&restart_confirmation(), when_crossed),
+        Effects { transmit: vec![], t0: Some(TimerChange::Stop), calls_cleared: false }
+    );
     a
 }
 
@@ -155,6 +163,31 @@ fn an_end_that_is_to_be_the_dce_after_a_crossing_is_and_takes_channels_from_the_
     let a = restarts_crossed(Role::Dce);
     assert_eq!(a.role(), Role::Dce);
     assert_eq!(first_two_channels(&a), [1, 2]);
+}
+
+fn is_the_dce_while_ours_is_unanswered(when_crossed: Role) {
+    let a = restarted_with_ours_unanswered(when_crossed);
+    assert!(a.is_restarted());
+    assert_eq!(a.role(), Role::Dce);
+    assert_eq!(first_two_channels(&a), [1, 2]);
+}
+
+#[test]
+fn an_end_whose_own_request_is_not_confirmed_is_the_dce_though_a_crossing_would_make_it_the_dte() {
+    is_the_dce_while_ours_is_unanswered(Role::Dte);
+}
+
+#[test]
+fn an_end_whose_own_request_is_not_confirmed_is_the_dce_as_a_crossing_would_make_it() {
+    is_the_dce_while_ours_is_unanswered(Role::Dce);
+}
+
+#[test]
+fn t0_running_out_on_a_link_the_neighbor_restarted_sends_nothing_and_changes_no_role() {
+    let mut a = restarted_with_ours_unanswered(Role::Dte);
+    assert_eq!(a.t0_expired(), Effects::default());
+    assert!(a.is_restarted());
+    assert_eq!(a.role(), Role::Dce);
 }
 
 fn is_the_dce_after_answering(when_crossed: Role) {
@@ -199,7 +232,16 @@ fn a_request_that_is_not_dte_originated_leaves_this_end_the_dte_even_when_it_cro
         Packet { lci: Lci::ZERO, body: PacketBody::RestartRequest { cause, diagnostic: 0 } };
     let mut a = Neighbor::default();
     let _ = a.restart();
-    let _ = a.on_channel_zero(&request, Role::Dce);
+    assert_eq!(
+        a.on_channel_zero(&request, Role::Dce),
+        Effects {
+            transmit: vec![RESTART_CONFIRMATION],
+            t0: Some(TimerChange::Stop),
+            calls_cleared: false,
+        }
+    );
+    assert_eq!(a.role(), Role::Dte);
+    let _ = a.on_channel_zero(&restart_confirmation(), Role::Dce);
     assert_eq!(a.role(), Role::Dte);
 }
 

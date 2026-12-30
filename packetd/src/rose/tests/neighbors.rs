@@ -54,6 +54,26 @@ fn a_neighbor_that_restarts_first_makes_this_end_the_dce() {
 }
 
 #[test]
+fn a_neighbor_that_restarts_and_never_confirms_our_request_is_not_asked_again() {
+    let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
+    rose.begin();
+    let l = link_placed(&mgmt_rx).expect("a link placed");
+    l.link.say(link_up());
+    let start = rose.now;
+    step_at(&mut rose, start);
+    assert_eq!(l.heard(), vec![restart_request()]);
+
+    l.sends(&mut rose, &restart_request());
+    assert_eq!(l.heard(), vec![restart_confirmation()]);
+    assert_eq!(state_of(&rose, l.via), Some(with_calls(0)));
+
+    step_at(&mut rose, start + T0);
+    assert_eq!(l.heard(), vec![]);
+    assert_eq!(state_of(&rose, l.via), Some(with_calls(0)));
+    assert_eq!(rose.deadline(), None);
+}
+
+#[test]
 fn a_neighbor_that_cannot_be_reached_is_out_of_order_until_the_period_has_passed() {
     let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();

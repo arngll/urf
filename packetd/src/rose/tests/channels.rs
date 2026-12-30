@@ -17,10 +17,15 @@ fn linked_as_the_dte(rose: &mut super::super::Rose, call: &str) -> Neighbor {
     neighbor
 }
 
-fn linked_with_restarts_crossed(rose: &mut super::super::Rose, call: &str) -> Neighbor {
+fn restarted_with_ours_unconfirmed(rose: &mut super::super::Rose, call: &str) -> Neighbor {
     let neighbor = asked_to_restart(rose, call);
     neighbor.sends(rose, &restart_request());
     assert_eq!(neighbor.heard(), vec![restart_confirmation()]);
+    neighbor
+}
+
+fn linked_with_restarts_crossed(rose: &mut super::super::Rose, call: &str) -> Neighbor {
+    let neighbor = restarted_with_ours_unconfirmed(rose, call);
     neighbor.sends(rose, &restart_confirmation());
     assert_eq!(neighbor.heard(), vec![]);
     neighbor
@@ -161,6 +166,27 @@ fn after_restarts_that_cross_a_neighbor_with_dce_when_restarts_cross_is_called_o
     let mut rose = with_dce_when_restarts_cross("N0R");
     let r = linked_with_restarts_crossed(&mut rose, "N0R");
     assert_eq!(first_channel_to(&mut rose, &r), vec![lci(4095)]);
+}
+
+#[test]
+fn a_neighbor_of_higher_address_that_restarts_and_never_confirms_ours_is_called_on_channel_1() {
+    let (mut rose, _switch) = rose_at(HERE);
+    let w = restarted_with_ours_unconfirmed(&mut rose, "W1XYZ");
+    assert_eq!(first_channel_to(&mut rose, &w), vec![lci(1)]);
+}
+
+#[test]
+fn a_neighbor_of_lower_address_that_restarts_and_never_confirms_ours_is_called_on_channel_1() {
+    let (mut rose, _switch) = rose_at(HERE);
+    let r = restarted_with_ours_unconfirmed(&mut rose, "N0R");
+    assert_eq!(first_channel_to(&mut rose, &r), vec![lci(1)]);
+}
+
+#[test]
+fn a_neighbor_with_dce_when_restarts_cross_that_never_confirms_ours_is_called_on_channel_1() {
+    let mut rose = with_dce_when_restarts_cross("N0R");
+    let r = restarted_with_ours_unconfirmed(&mut rose, "N0R");
+    assert_eq!(first_channel_to(&mut rose, &r), vec![lci(1)]);
 }
 
 #[test]
