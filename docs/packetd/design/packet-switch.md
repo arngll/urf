@@ -369,9 +369,9 @@ expired; that way, repeated calls to the same node wouldn't have to
 negotiate every time."
 
 The switch already keeps each station with the port it was last heard
-on, and forgets it after a silence.  The proposal is that it also keeps,
-for the station, how its last link opened, as one of the values a
-`peers` line can give:
+on.  The proposal is that it keeps, beside that table and keyed by
+station in the same way, how the station's last negotiated link opened,
+as one of the values a `peers` line can give:
 
 | The link opened by | Remembered as |
 | --- | --- |
@@ -394,21 +394,26 @@ remembered as `v22` or `v22-` is therefore still asked its XID, once and
 in the place where it answers, and the values come from that exchange as
 they do now.  The time saved is that of the questions nobody answers.
 
-A remembered value can be wrong: the station has new software, or
-another station now has the address.  The link then fails where the
-value put it, and falls back from there exactly as a link under `auto`
-would, and what it settles replaces the value.  The one case that does
-not correct itself is `v20`, because a station that has since learned
-SABME still takes a SABM.  The value is forgotten with the station's
-entry, so a station that falls silent for the forgetting time is asked
-afresh, and a station that never falls silent keeps its `v20` until
-packetd restarts.
+What is remembered has a time of its own, which the owner settled on
+30 December 2026: "the metadata would be cached beside the entry and
+timed out separately.  If it exists, great; if it doesn't, it is
+rebuilt.  The normal timeouts would prevent it from being reused
+indefinitely."  The time runs from the link that negotiated, and a link
+that opened from the remembered value does not start it again.  So the
+value is used for that long however often the station is heard, and the
+first link after it has run out opens as `auto` and remembers afresh.
+The time is the one after which a silent station is forgotten, an hour
+unless the configuration gives another.  Because the table is apart from
+the one that says where a station is, a station that a `bind` line fixes
+to a port is remembered like any other, and a station whose port has
+been forgotten may still be remembered.
 
-A station that a `bind` line fixes to a port has no learned entry, since
-its port is not learned.  The remembered value is kept for it all the
-same and forgotten after the same silence, so the table of what is
-remembered is keyed by station as the learned table is and does not
-depend on which of the two says where the station is.
+A remembered value can be wrong before its time is up: the station has
+new software, or another station now has the address.  The link then
+fails where the value put it, and falls back from there exactly as a
+link under `auto` would, and what it settles replaces the value.  A
+station remembered as `v20` that has since learned SABME still takes a
+SABM, so that one is corrected only when the value runs out.
 
 Nothing is written to disk.  A packetd that restarts asks every station
 afresh.
@@ -771,8 +776,7 @@ fourth station comes back the same way.
    frame while it waits for a clear channel, so a frame can go out later
    than the wait allows for.
 5. "What a link settled" is a proposal and nothing of it is built
-   (urf-knn.68.661).  It leaves three things to the owner: whether a
+   (urf-knn.68.661).  It leaves two things to the owner: whether a
    link that a station places to us teaches anything (its SABME shows
-   that it takes one, and an XID before it shows `v22`), whether a
-   remembered `v20` should be tried as `auto` again after some longer
-   time, and whether `packetctl` should list what is remembered.
+   that it takes one, and an XID before it shows `v22`), and whether
+   `packetctl` should list what is remembered.
