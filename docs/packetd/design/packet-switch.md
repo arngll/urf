@@ -1,8 +1,8 @@
 # packetd's switch: frames between switched ports
 
 This is a design for the owner to edit and approve.  The first of its
-stages, which is the IP modem's part, is built.  Nothing of the switch in
-packetd is.
+stages, which is the IP modem's part, is built, and so is the second,
+the model.  Nothing of the switch in packetd is.
 
 ## The problem
 
@@ -115,15 +115,43 @@ port "uhf" {
 A port that names no switch behaves as it does today.  packetd refuses
 at start a switch with one port.
 
+A switch may have a block of its own for the spanning tree:
+
+```kdl
+switch "lan" {
+    spanning-tree #true
+    hello "1m"
+    priority 128
+}
+```
+
+`spanning-tree` turns the tree on.  It is off unless the operator sets
+it, as the owner asked on 30 December 2026, and a switch with the tree
+off sends no hellos, takes none and blocks no port.  `hello` is the
+hello time that the tree uses while this switch is its root, and
+`priority` takes part in choosing the root; both have the defaults shown
+and mean nothing with the tree off.  All three are described under "The
+spanning tree".
+
 ### What it learns
 
 A station is an ARNGLL address.  From every ARNGLL frame it hears on a
-switched port, the switch learns that the stations that have handled the
-frame are at that port: the source, the relay when the direction bit
-says the relay sent it, and for an acknowledgment the station that
-acknowledges.  A learned station is forgotten after an hour of silence,
-and a switch remembers at most 1024.  A frame the port's security
-refuses teaches nothing.
+switched port, the switch learns that the station that put the frame on
+the channel is at that port: the relay when the direction bit says the
+relay sent it, otherwise the source, and for an acknowledgment the
+station that acknowledges.  A learned station is forgotten after an hour
+of silence, and a switch remembers at most 1024.  A frame that is not of
+the port's network teaches nothing and is not sent on, as a relay sends
+none on.
+
+The switch learns less from a frame than the modem does.  The modem
+learns every station that has handled a frame, because all of them are
+behind the Internet address the frame came from.  A switch cannot,
+because a frame may have crossed it already: a station on one port sends
+through a relay on the other, the switch sends the frame on, and the
+relay's copy comes back to the switch from the relay's port with the
+source's address still in it.  The source is not at that port.  Only the
+station that sent the copy is.
 
 ### Where a frame goes
 
@@ -135,16 +163,26 @@ not this station's to relay, goes to the first of these that applies.
    itself, as it does today.
 2. An acknowledgment goes to the port on which the frame it answers
    arrived.
-3. A frame for one station goes to the port that station was last heard
-   on, when that is another port.
+3. A frame for one station that the switch has heard goes to the port
+   the station was last heard on, when that is another port.
+4. A frame for one station that the switch has not heard goes to every
+   other port of the switch.
 
 A frame is never sent back to the port it arrived on, since the stations
-there have heard it.  If none applies, the frame goes nowhere: a frame
-for a station nobody has heard is not sent to every port.  On an
-Ethernet it would be, but here every port is a radio channel that other
-stations share, and a frame for one station is air time taken from all
-of them.  A station becomes known by what it sends: its beacon, a frame
-to a group, or a frame to a station on its own channel.
+there have heard it.  So a frame for a station last heard on the port
+the frame arrived on goes nowhere, and so does an acknowledgment that
+answers no frame the switch remembers.
+
+The fourth rule is an Ethernet switch's, and the owner chose it on
+30 December 2026 over a draft that sent such a frame nowhere.  It costs
+air time on each port until the station answers.  The first frame the
+station sends, which may be the answer, teaches every switch that hears
+it where the station is.  It also means that a request for a beacon,
+which packetd addresses to a station whose counter it does not know,
+crosses a switch before anything from that station has been heard.
+
+A frame longer than the other port carries is dropped and counted.  A
+beacon's PHY-MTU is what a sender has to go by.
 
 The switch alters nothing in a frame it sends on.  It is not the
 frame's relay, so it sets no direction bit, and a sealed frame crosses
@@ -178,72 +216,197 @@ delay, at the cost that the frame may be sent twice.
 ### AX.25
 
 Switching is a matter of layer two, and AX.25 is a layer two as ARNGLL
-is, so the switch is to carry AX.25 frames by the same rules.  That is
-a later stage and is not part of the first.  Until it is built, a
-station on another port is reached through this station as a digipeater
-or through a network layer, as today.
+is, so the switch carries AX.25 frames by the same rules.  That is
+stage 4, which the owner asked for on 30 December 2026.  Until it is
+built, a station on another port is reached through this station as a
+digipeater or through a network layer, as today.
 
 Nothing in the rules above is ARNGLL's alone.  A station is then an
 address of either protocol, as it already is in the modem's table, and
 the table under "What the modem keeps" says for each protocol which
-stations have handled a frame and which station is next.  The switch
-learns the first and sends the frame toward the second.  For AX.25 the
-next station is the first digipeater that has not repeated the frame,
-or the destination.  A frame whose next station is an address of ours
-is taken or digipeated as today and is not switched.
+station is next.  The switch learns the station that put the frame on
+the channel, which for AX.25 is the last digipeater that has repeated
+it, or the source when none has.  So it knows on which port each AX.25
+station was last heard, and it sends the frame toward the next station,
+which is the first digipeater that has not repeated the frame, or the
+destination.
 
-Two things are AX.25's own and have to be settled when that stage is
-designed.  AX.25 has no group addresses, so which UI frames go to every
-other port needs a rule; the modem has the `broadcast` line for it.
-And a link reckons its first T1 for one channel, while a frame across
-the switch crosses two; the smoothed round trip corrects T1 once an
-exchange has been timed.
+AX.25 has no group addresses, and the fourth rule makes one unnecessary.
+A UI frame to `NODES`, `QST` or `APRS` is for an address that no station
+sends from, so the switch never hears it and the frame goes to every
+other port.
+
+Digipeating across ports follows from this.  Today a frame that packetd
+digipeats leaves by the port named in the arrival port's `digipeat-to`,
+or by the port it arrived on.  On a switched port, packetd marks its own
+hop as repeated, as it does today, and the frame then has a next station
+like any other frame: it leaves by the port that station was last heard
+on, which may be the port the frame arrived on, since the repeated frame
+is a new one that the stations there have not heard.  When the next
+station has not been heard it leaves by every port of the switch.  A
+switched port names no `digipeat-to`, and packetd refuses at start one
+that does.
+
+A frame whose next station is an address of ours on the port it arrived
+on is taken as today.  An address this station holds only on another
+port of the switch is not learned, because the station does not hear
+itself, so a frame for it is sent on to the other ports and nothing
+answers it there.  That is no worse than today, when a caller reaches a
+service only on a port that serves it.
+
+One thing is AX.25's own.  A link reckons its first T1 for one channel,
+while a frame across the switch crosses two.  Nothing is done about it:
+the smoothed round trip corrects T1 once an exchange has been timed.
 
 ### The spanning tree
+
+The switches of this section are different stations.  One station's
+switch cannot make a loop by itself: it hears no hellos, and all its
+switched ports carry traffic.  The tree is for the day a second station
+in range switches too, which is why it is off unless the operator turns
+it on.  With it off, two stations that switch between the same two
+channels send a group frame around forever.
 
 Two stations that each switch between the same two channels send a
 group frame around forever, because ARNGLL does not count the hops a
 frame has made.  A station that does not switch cannot be part of a
-loop.  So the tree is
-a matter between switches, and it is kept by the algorithm Ethernet
-bridges use (IEEE 802.1D).  The rules below are that algorithm in this
-document's words.  The standard's text was not read for this draft, and
-nothing here is quoted from it.
+loop.  So the tree is a matter between switches, and it is kept by the
+algorithm Ethernet bridges use (IEEE 802.1D).  The rules below are that
+algorithm in this document's words, with what the model showed it needs
+here.  The standard's text was not read for this draft, and nothing here
+is quoted from it.
 
-Each switch has an identity, which is the station's ARNGLL address, and
-the switch with the least identity is the root of the tree.  Each switch
-says in a hello, on every switched port, what it believes: who the root
-is, how many switches lie between it and the root, who it is, and which
-of its ports the hello left by.  A switch that hears a hello on a port
-keeps the best one heard there.  From what it has kept it finds the
-root, which is the least identity it has heard of or its own, and its
-root port, which is the port with the best hello toward that root.  On
-every other port it compares what it would say with what it heard: if
-its own hello is the better, or it has heard none, the channel is its
-to serve.  A port that is neither the root port nor its to serve is
-blocked.  A blocked port carries hellos and this station's own frames,
-and nothing is sent on to it or from it.
+A hello is a short frame that each switch sends on every switched port
+at a fixed interval, the hello time.  It is how switches find each other
+and agree on the tree.  It is an ARNGLL frame to the broadcast address
+that a switch takes and does not send on.  The hello time is the
+switch's `hello` key, one minute unless the operator says otherwise.  An
+Ethernet bridge says hello every two seconds, which is far too often at
+1200 baud; at one minute a port waits about five minutes before it
+carries other stations' frames, and the tree mends in about as long.
+Each switch counts the others' silence and its own wait in hello times,
+so the switches of one tree have to count in the same one, and nothing
+can make their operators configure the same number.  So they do not
+have to: a hello carries the root's hello time, each switch repeats in
+its own hello the one its root port heard, and every switch sends and
+counts by the root's.  A switch's own `hello` key is used only while
+that switch is the root.  Ethernet bridges do the same with their
+timers.
 
-A radio channel is a shared segment, which is the case the algorithm was
-made for: of the switches on one channel, one serves it.
+Each switch has an identity, which is its `priority` and then the
+station's ARNGLL address, and the switch with the least identity is the
+root of the tree.  The priority is a number from 0 to 255, and 128
+unless the operator says otherwise.  With every priority left alone the
+root is the switch with the least address, which is an accident of
+callsigns; the tree is shortest when the root is the switch in the
+middle of the network, and its operator gives it a lower priority.  Each switch
+says in its hello what it believes: who the root is, how many switches
+lie between it and the root, who it is, and which of its ports the hello
+left by.  From the hellos its ports keep, a switch finds the root, which
+is the least identity it has heard of or its own, and its root port,
+which is the port with the best hello toward that root.  On every other
+port it compares what it would say with what it heard: if its own hello
+is the better, or it has heard none, the channel is its to serve.  A
+port that is the root port or the switch's to serve is open, and any
+other is blocked.  A blocked port carries hellos and this station's own
+frames, and nothing is sent on to it or from it.
 
-Three rules keep the tree from failing open.
+A radio channel is one port of a switch.  The owner's words: the ARNGLL
+specification "defines how it behaves in a single shared medium; we may
+think of that as analogous to an Ethernet collision domain; ie, a single
+switch port."  A shared segment is the case the algorithm was made for:
+of the switches on one channel, one serves it.
 
-A port takes part in sending frames on only after it has been up for
-two hello times.  Until then it carries hellos and this station's own
-frames.  The station's own traffic therefore starts at once, and a loop
-cannot form through a port that has not yet had the time to hear who
-else is there.
+The model found five rules that the tree needs beyond these, and a
+draft of this section had two of them wrong.
 
-A port on which a hello has been heard has another switch on it from
-then on.  If the hellos stop, the port is blocked, and it serves again
-when a hello is heard.  A lost frame can therefore close a path and
-cannot open a loop.
+Which hello a port keeps.  A port keeps the hello it hears when it
+keeps none, when the hello is better than the one it keeps, and when it
+is from the switch whose hello it keeps.  The third case matters when a
+switch has worse news than before, as when its root has stopped: a port
+that kept only the best hello it ever heard would believe in the stopped
+root for good.  A port that hears no hello for some hello times forgets
+the one it kept.
 
-A hello is an ARNGLL frame to the broadcast address that the switch
-takes and does not send on.  Its form and its period are open; a hello
-is air time on a radio channel, and the period that suits an Ethernet
-does not suit 1200 baud.
+How far a root may be.  When a root stops, the switches that are left
+each still hear the others speak of it, and each says it is one switch
+further from the root than its neighbor said.  The number rises without
+end unless it has a ceiling.  So a hello that says the root is at the
+ceiling or beyond is kept and not believed: it counts for nothing when
+the switch finds its root.  The ceiling is a number of switches no path
+in a real network reaches.
+
+The wait.  A port sends frames on only after it has been open for a
+wait.  Until then it carries hellos and this station's own frames, so
+the station's own traffic starts at once.  The wait is two hello times,
+and one more for each hello in a row that may be lost, and one more for
+each hello time a frame may spend waiting for a channel.  The second
+term keeps a loop from closing while two switches have not yet heard
+each other.  The third keeps a frame that was sent on before the tree
+changed from arriving after it and being sent on again by the new tree.
+The hello time in which the port opens is not a whole one and is not
+counted.
+
+A port that opens waits again.  The wait starts over whenever a port is
+blocked, so a port that was blocked and opens because its hellos stopped
+waits as a port that has just come up does.  A draft had a separate
+rule, that a port on which the hellos stop stays blocked until one is
+heard.  With the wait starting over, the model holds without it, so it
+is gone.
+
+How long a frame is held.  The third term of the wait is a promise the
+switch has to keep: it drops, and counts, a frame that has waited for a
+channel longer than that many hello times.
+
+What a hello looks like on the air is open, under "Open points".
+
+### Detecting a loop directly
+
+The owner asked on 30 December 2026 whether a switch could "just use a
+random nonce" instead of the tree, and then chose the tree, because it
+is already modeled.  This section records the other way, which is not
+built and not modeled.
+
+Each switch sends a probe on every switched port at an interval of its
+own choosing.  A probe is a frame to the broadcast address that carries
+a random number.  Other switches send a probe on as they send on any
+group frame, and each remembers the numbers it has sent on so that it
+sends none on twice.  A switch that hears its own number on a port
+other than the one it sent it from knows that a loop passes through
+those two ports.
+
+The root, the priority, the count of switches to the root and its
+ceiling, the rule for which hello a port keeps, and the hello time that
+the whole tree has to share all go.  Each switch counts in its own time
+only.
+
+Working it through by hand shows three things it still needs.
+
+Who blocks.  Every switch on a loop hears its own probe come back.  If
+each of them blocked a port, the loop would be cut in several places and
+its channels cut off from one another.  So a probe also carries the
+greatest of the ports it has passed, a port being a switch's address
+and the number of its port, and each switch that sends it on raises
+that to its own two ports when they are greater.  The switch whose
+probe comes back blocks only when a port of its own is the greatest on
+the loop.  One port of each loop is blocked, and always the same one.
+
+A number for each port.  If a switch sent the same number from all its
+ports, the copies would meet at a switch in the middle and the second
+would be dropped as already sent on, so nothing would come back.
+
+Starting and opening again.  A port that comes up sends probes and
+passes those of others, and carries no other station's frames until a
+few of its own probes have shown no loop in which it is the greatest.
+A blocked port goes on sending probes, and starts again in that way
+when a few in a row have not come back.  "A few" has to be more than
+the probes that may be lost in a row, and has to cover a frame that is
+still waiting for a channel, as the wait of the tree does.
+
+It costs more air time than the tree in a large network.  A hello is
+heard by the switches on one channel.  A probe crosses every channel,
+so each channel carries one probe in each interval for every switched
+port in the whole network.
 
 ## What a client sees
 
@@ -253,23 +416,38 @@ client's ARNGLL packet is sent on the port the client names.
 ## Models and tests
 
 Each part is modeled before it is built, as NET/ROM and ROSE routing
-are.  For switching, a model `arngll_switch.tla` in
-`docs/packetd/formal/` has a few switches joined in a triangle of
-channels, a station or two on each,
-hellos that can be lost, and frames for a group, for one station and
-acknowledgments.  It checks that:
+are.  The model `arngll_switch.tla` in `docs/packetd/formal/` has three
+switches joined in a triangle of channels and a station on each channel.
+Hellos can be lost, a switch can stop and start again, a frame can wait
+for a channel, and the stations send frames to the group and frames to
+one station that ask for an acknowledgment.  It has no relay and no
+digipeater, so every frame in it comes from its source.  It checks that:
 
-- once hellos have been exchanged, the ports that are not blocked form
-  a tree that reaches every channel;
-- a group frame reaches each station at most once, and reaches every
-  station that the tree connects;
-- no frame is sent on without end;
-- an acknowledgment reaches the station whose frame it answers, and no
-  other channel than those on the way.
+- the ports that send frames on never close a loop (`NoLoop`);
+- once every running switch has waited and keeps what the others now
+  say, those ports join every channel in a tree (`Tree`), and that
+  state is reached again whatever stops (`Settles`);
+- no frame is sent more than once on a channel, so no station hears it
+  twice and none goes around (`Once`);
+- an acknowledgment is sent only on channels its frame crossed
+  (`AckOnTheWay`);
+- on a settled tree, a group frame crosses every channel, and a frame
+  for one station reaches it, whether or not the station has been heard,
+  and its acknowledgment comes back (`Reached`).
 
-Each property has a configuration with a seeded fault that breaks it:
-a port that serves before it has waited, a port that opens when its
-hellos stop, a frame sent back to the port it arrived on.
+Four configurations seed a fault and expect a property to fail: a port
+that sends frames on as soon as it opens again, a port that keeps the
+best hello it ever heard, a group frame sent back to the port it arrived
+on, and a frame for an unheard station that goes nowhere.  Two more show
+what the wait is for: one too short for the hellos that may be lost
+closes a loop, and one too short for a frame that is still on its way
+sends the frame twice.
+
+The model's instances of the wait are these.  With one hello lost, a
+wait of two hello times closes a loop and three holds; with two lost,
+four holds.  With a frame held one hello time on each channel and no
+hello lost, three sends a frame twice and four holds.  Lost hellos and
+held frames together have not been run.
 
 The code is tested as the model is stepped, and two packetd stations
 joined through channels of the IP modem show a frame crossing a switch.
@@ -280,28 +458,21 @@ That is the use the modem's ARNGLL table is for.
 1. The modem's table keyed by a station of either protocol, and
    `arngll=#true`.  This stage is built, and ARNGLL can be tested over
    the modem.
-2. The model.
-3. Switched ports, learning, where a frame goes, hellos and the tree,
-   together, for ARNGLL frames.  Switching without the tree fails open,
-   so it is not built as a stage of its own.
-4. AX.25 frames across the switch.  Later.
+2. The model.  This stage is built.
+3. Switched ports, learning, where a frame goes and acknowledgments,
+   for ARNGLL frames.
+4. AX.25 frames across the switch.
+5. The spanning tree, off unless the operator turns it on.
 
 ## Open points
 
-1. Whether a frame for a station nobody has heard should go nowhere, as
-   written, or to every port as on an Ethernet.  One case needs an
-   answer either way: packetd asks a station whose counter it does not
-   know for a beacon, and the request is addressed to that station.  As
-   written, the request crosses a switch only once something the station
-   sent has been heard on the other side.
-2. Which AX.25 UI frames go to every other port of a switch, for the
-   stage that carries AX.25.
-3. The hello: its form, its period, and whether an operator should be
-   able to choose the root.
-4. A frame longer than the other port carries.  The draft has not said
-   what happens; dropping it and counting it is the plain answer, and a
-   beacon's PHY-MTU is what a sender has to go by.
-5. The ARNGLL specification.  I searched it for bridging, switching,
-   forwarding and hops and found nothing; I did not read it through for
-   this draft, so whether it forbids or foresees a switch is not
-   settled.
+1. What a hello looks like on the air: which ARNGLL frame type carries
+   it and how its fields are laid out.  This can wait until the stage
+   that builds it.
+2. The numbers the rules above leave open: how many hellos in a row may
+   be lost, how many hello times a frame may wait for a channel, how
+   many hello times of silence make a port forget, and the ceiling on
+   how far a root may be.
+3. The model counts in one hello time throughout.  It does not check
+   the moments after the root changes to a switch with another hello
+   time, when some switches still count by the old one.
