@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use interop::packetd as support;
 use support::{
-    Address, LogDir, Packetd, Station, bins, client_at, flexnet_destination, free_ports, ipmodemd,
+    Address, LogDir, Packetd, Station, bins, client_at, flexnet_destinations, free_ports, ipmodemd,
     log_dir, port_named,
 };
 use testkit::packetd::Bins;
@@ -38,7 +38,7 @@ fn start_ipmodemd(
 }
 
 async fn joins(client: &Handle, neighbor: &str, highest: Ssid) {
-    let found = flexnet_destination(client, TO_JOIN).await;
+    let [found] = flexnet_destinations(client, TO_JOIN).await;
     let ssids = SsidRange::new(Ssid::S0, highest).unwrap();
     assert_eq!(found.addresses, Addresses { callsign: who(neighbor), ssids });
     assert_eq!(found.neighbor, id(neighbor));

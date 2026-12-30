@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::monitor::Frame;
+use urf::monitor::{Frame, Hop};
 use urf_protocol::ax25::ControlField;
 
 use crate::packetd::station;
@@ -35,5 +35,16 @@ pub fn texts(frames: &[Frame]) -> Vec<String> {
         .iter()
         .filter(|frame| matches!(frame.control, ControlField::I { .. }))
         .map(|frame| String::from_utf8_lossy(&frame.info).into_owned())
+        .collect()
+}
+
+pub fn unnumbered_with_paths(frames: &[Frame]) -> Vec<String> {
+    frames
+        .iter()
+        .filter(|frame| matches!(frame.control, ControlField::U { .. }))
+        .map(|frame| {
+            let via: Vec<String> = frame.via.iter().map(Hop::to_string).collect();
+            format!("{}>{} via {} {}", frame.src, frame.dst, via.join(","), frame.control)
+        })
         .collect()
 }

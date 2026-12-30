@@ -1068,21 +1068,38 @@ lower, so FluxNet places the link and packetd answers it.  In another
 packetd places it.  In both, each node hears the other's announcement,
 the two exchange hellos, packetd lists FluxNet's range as a destination
 through the neighbor, and FluxNet's node tells a user who asks for its
-destinations that packetd's node is one, at a cost of 1.  Not yet tried
-against FluxNet are a configured neighbor, a call and a UI frame through
-either node, a withdrawal, and the search.  After FluxNet comes a
-FlexNet or XNet node on the air or over AXUDP.
+destinations that packetd's node is one, at a cost of 1.
+
+Two more tests put FluxNet between two packetd nodes, which it finds on
+one AXUDP port.  The first packetd learns the second's range from
+FluxNet at a cost of 3, which is the cost of FluxNet's link to the
+second, the cost of the link between FluxNet and the first, and 1.  A
+client of the first then calls an address of the second and gives no
+route, so the table sends the call through FluxNet, and FluxNet joins it
+to a link of its own to the second.  The tests assert the path of every
+unnumbered frame at both packetd nodes and what each end hears from the
+other.  In one test the caller's address is in the first node's range,
+and the path is FluxNet alone.  In the other the address is a user's,
+and the path names the first node as a digipeater already passed and
+then FluxNet.  The second node answers by FluxNet and then the first
+node.  FluxNet sends each frame of an AXUDP port to every peer of the
+port, so each packetd also hears what FluxNet sends the other, and the
+frames that the tests list include those.
+
+Not yet tried against FluxNet are a configured neighbor, a call and a UI
+frame through packetd's node, a withdrawal, and the search.  After
+FluxNet comes a FlexNet or XNet node on the air or over AXUDP.
 
 FluxNet's AX.25 answers neither an XID nor a SABME.  It says nothing to
 either.  When packetd has not been told a station's version it sends
 XID, then SABME, and then SABM once N2 SABMEs have gone unanswered, so a
 link that it places to FluxNet comes up about 40 seconds after the first
-XID.  A third test shows that opening: two XIDs, ten SABMEs, and the
+XID.  One test shows that opening: two XIDs, ten SABMEs, and the
 SABM that FluxNet answers.  The time the call took, doubled, is the
 link's first sample, so packetd then reports a link time of about 800
 ticks, and the cost of the link stays high until later samples replace
 that one.  A `peers` line that gives the station as `v20` makes packetd
-send SABM first, and the first two tests have one.  The operator cannot
+send SABM first, and every other test has one.  The operator cannot
 write that line for a neighbor that the node finds, because its address
 is not known beforehand.
 

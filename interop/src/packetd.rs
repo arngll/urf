@@ -114,19 +114,22 @@ pub fn bins() -> testkit::packetd::Bins {
     testkit::packetd::Bins::from_env()
 }
 
-pub async fn flexnet_destination(client: &Handle, within: Duration) -> flexnet::wire::Destination {
+pub async fn flexnet_destinations<const N: usize>(
+    client: &Handle,
+    within: Duration,
+) -> [flexnet::wire::Destination; N] {
     let found = until_async(
         within,
-        |routes| format!("no FlexNet destination was learned: {routes:?}"),
+        |routes| format!("{N} FlexNet destinations were not learned: {routes:?}"),
         async || {
             let routes = client.routes().await.unwrap();
-            if routes.flexnet.is_empty() { Err(routes) } else { Ok(routes.flexnet) }
+            if routes.flexnet.len() < N { Err(routes) } else { Ok(routes.flexnet) }
         },
     )
     .await;
-    match <[_; 1]>::try_from(found) {
-        Ok([found]) => found,
-        Err(found) => panic!("one FlexNet destination: {found:?}"),
+    match <[_; N]>::try_from(found) {
+        Ok(found) => found,
+        Err(found) => panic!("{N} FlexNet destinations: {found:?}"),
     }
 }
 
