@@ -44,6 +44,12 @@ fn an_empty_message_on_a_connection_is_asked_about() {
 }
 
 #[test]
+fn a_stream_that_gives_nothing_is_asked_about() {
+    assert_eq!(empty(Kind::Stream, 0), Empty::Ask { peeked: false });
+    assert_eq!(empty(Kind::Stream, libc::MSG_PEEK), Empty::Ask { peeked: true });
+}
+
+#[test]
 fn an_empty_message_on_any_other_socket_is_an_empty_datagram() {
     for kind in OTHER_KINDS {
         assert_eq!(empty(kind, 0), Empty::Datagram, "{kind}");
@@ -55,6 +61,12 @@ fn an_empty_message_on_any_other_socket_is_an_empty_datagram() {
 fn a_descriptor_that_comes_to_a_sequenced_packet_socket_is_a_waiting_call() {
     assert_eq!(attached(Kind::Seqpacket, 0), Attached::CallTaken);
     assert_eq!(attached(Kind::Seqpacket, libc::MSG_DONTWAIT), Attached::CallTaken);
+}
+
+#[test]
+fn a_descriptor_that_comes_to_a_stream_socket_is_a_waiting_call() {
+    assert_eq!(attached(Kind::Stream, 0), Attached::CallTaken);
+    assert_eq!(attached(Kind::Stream, libc::MSG_PEEK), Attached::CallPeeked);
 }
 
 #[test]

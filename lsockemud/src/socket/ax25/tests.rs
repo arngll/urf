@@ -50,7 +50,7 @@ const AX25_T2: i32 = 5;
 const AX25_IDLE: i32 = 9;
 
 fn text() -> Connection {
-    Connection::new(ClientPid::TEXT)
+    Connection::new(CircuitKind::Packet, ClientPid::TEXT)
 }
 
 fn setsockopt(name: i32, value: &[u8]) -> Call {
@@ -263,7 +263,7 @@ fn connect_places_a_call_by_its_digipeaters_on_the_sockets_port_under_its_pid() 
 #[test]
 fn a_connect_of_sixteen_octets_places_a_call_with_no_digipeaters() {
     let pid = ClientPid::try_from(0x06).unwrap();
-    let mut socket = Connection::new(pid);
+    let mut socket = Connection::new(CircuitKind::Packet, pid);
     socket.bound(Holding::Station(Hold { address: id("KZ2X-7"), on: Ports::One(vhf()) }));
     let options = vec![Setting::Pid(pid)];
     let expected = Place {
@@ -1099,7 +1099,7 @@ fn an_accepted_socket_has_the_listeners_options_and_its_call_is_answered_with_al
 #[test]
 fn a_call_to_a_listener_of_another_pid_is_answered_under_that_pid() {
     let pid = ClientPid::try_from(0x06).unwrap();
-    let mut listener = Connection::new(pid);
+    let mut listener = Connection::new(CircuitKind::Packet, pid);
     listener.bound(Holding::Listener {
         hold: Hold { address: id("KZ2X-7"), on: Ports::One(vhf()) },
         iamdigi: Iamdigi::Off,
@@ -1753,3 +1753,4 @@ fn a_socket_whose_circuit_has_ended_keeps_its_name_has_no_peer_and_takes_no_call
 
 mod digipeater;
 mod every_pid;
+mod stream;

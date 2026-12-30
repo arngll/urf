@@ -12,8 +12,8 @@ use rax25_testkit::socket::{
 };
 use rax25_wire::{Call, Family, Interrupted, Kind, Monotonic, Name, Reply, Request, monotonic};
 use rustix::event::{PollFd, PollFlags, Timespec};
-use rustix::net::SendFlags;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt};
+use rustix::net::{RecvFlags, SendFlags};
 use rustix::process::{Uid, getuid};
 use tempfile::TempDir;
 use urf::ax25;
@@ -511,6 +511,23 @@ async fn written(recorder: &Recorder, count: usize) -> Vec<bytes::Bytes> {
     until(|| Some(recorder.written(0)).filter(|written| written.len() >= count)).await
 }
 
+async fn octets(socket: &OwnedFd, count: usize) -> Vec<u8> {
+    let socket = socket.try_clone().unwrap();
+    tokio::task::spawn_blocking(move || {
+        set_receive_timeout(&socket);
+        let mut octets = vec![0; count];
+        let received = rustix::net::recv(&socket, &mut octets, RecvFlags::WAITALL).unwrap();
+        octets.truncate(received.0);
+        octets
+    })
+    .await
+    .unwrap()
+}
+
+async fn stream_written(recorder: &Recorder, count: usize) -> Vec<u8> {
+    until(|| Some(recorder.written(0).concat()).filter(|written| written.len() >= count)).await
+}
+
 async fn forgotten(live: &mut watch::Receiver<HashSet<Cookie>>, socket: OwnedFd) {
     let cookie = Cookie::of(&socket).unwrap();
     drop(socket);
@@ -565,8 +582,11 @@ async fn each_family_and_type_of_ours_is_named_for_itself() {
     let wanted = [
         (AF_AX25, SOCK_DGRAM, 0, "ax25/dgram"),
         (AF_AX25, SOCK_RAW, 0, "ax25/raw"),
+        (AF_AX25, SOCK_STREAM, 0, "ax25/stream"),
         (AF_NETROM, SOCK_SEQPACKET, 0, "netrom/seqpacket"),
+        (AF_NETROM, SOCK_STREAM, 0, "netrom/stream"),
         (AF_ROSE, SOCK_SEQPACKET, 0, "rose/seqpacket"),
+        (AF_ROSE, SOCK_STREAM, 0, "rose/stream"),
         (AF_PACKET, SOCK_PACKET, ETH_P_AX25, "packet/packet"),
         (AF_PACKET, SOCK_RAW, ETH_P_AX25, "packet/raw"),
         (AF_PACKET, SOCK_DGRAM, ETH_P_AX25, "packet/dgram"),
@@ -602,7 +622,7 @@ async fn an_ax25_protocol_outside_an_octet_is_einval() {
 #[tokio::test]
 async fn an_ax25_type_the_family_lacks_is_esocktnosupport() {
     let lsockemud = lsockemud().await;
-    assert_eq!(lsockemud.refuses(AF_AX25, SOCK_STREAM, 0).await, failed(libc::ESOCKTNOSUPPORT));
+    assert_eq!(lsockemud.refuses(AF_AX25, SOCK_PACKET, 0).await, failed(libc::ESOCKTNOSUPPORT));
 }
 
 #[tokio::test]
@@ -2124,3 +2144,4 @@ mod netrom;
 mod packet_sockets;
 mod rose;
 mod routes;
+mod stream;

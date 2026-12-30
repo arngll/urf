@@ -241,7 +241,7 @@ fn connect_through_a_digipeater_carries_a_timer_no_longer_than_packetd_allows() 
 
 #[test]
 fn connect_through_a_digipeater_from_a_socket_of_another_protocol_is_einval() {
-    let mut socket = Connection::new(ClientPid::try_from(0x06).unwrap());
+    let mut socket = Connection::new(CircuitKind::Packet, ClientPid::try_from(0x06).unwrap());
     socket.bound(Holding::Station(digipeater_on_vhf()));
     let mut socket = with_iamdigi(socket);
     let path = sockaddr_ax25(N0CALL, 1, &[repeated(KZ2X_1)]);

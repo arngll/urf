@@ -12,7 +12,13 @@ fn any_family() -> impl Strategy<Value = Family> {
 }
 
 fn any_kind() -> impl Strategy<Value = Kind> {
-    prop_oneof![Just(Kind::Seqpacket), Just(Kind::Dgram), Just(Kind::Raw), Just(Kind::Packet),]
+    prop_oneof![
+        Just(Kind::Seqpacket),
+        Just(Kind::Stream),
+        Just(Kind::Dgram),
+        Just(Kind::Raw),
+        Just(Kind::Packet),
+    ]
 }
 
 pub(crate) fn any_name() -> impl Strategy<Value = Name> {

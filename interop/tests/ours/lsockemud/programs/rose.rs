@@ -18,8 +18,8 @@ use urf::station::testing::id;
 
 use crate::lsockemud::programs::answers::hello_answered;
 use crate::lsockemud::programs::calls::{
-    ENDED, Station, interrupted_while_placed, read_once_readable, until,
-    until_a_thread_waits_in_read, waited,
+    ENDED, STREAM_SOCKET, STREAMED, Station, answered as line_answered, interrupted_while_placed,
+    read_once_readable, until, until_a_thread_waits_in_read, waited,
 };
 
 const ROSE0: &str = r#"interface "rose0" { rose { address "3100123456"; }; }"#;
@@ -201,6 +201,25 @@ fn a_rose_client_preloaded_calls_from_rose0_and_sends_data_and_qualified_data() 
 #[test]
 fn a_rose_client_linked_statically_calls_from_rose0_and_sends_data_and_qualified_data() {
     client(Linking::Static);
+}
+
+#[test]
+fn a_rose_stream_socket_places_a_stream_call_reads_a_line_in_parts_and_then_its_end() {
+    let daemon = serving();
+    daemon.recorder.rose_circuits_as(Some(circuit()));
+    let program = daemon.run(Linking::Linked, &[Path::new("rose-stream")]);
+    line_answered(&daemon.recorder);
+    daemon.recorder.close(0);
+    let expected = format!(
+        "{STREAM_SOCKET}\
+         setsockopt(SOL_ROSE, ROSE_QBITINCL, 1): -1 ENOPROTOOPT\n\
+         getsockopt(SOL_ROSE, ROSE_QBITINCL): -1 ENOPROTOOPT\n\
+         \x20 -1\n\
+         {STREAMED}"
+    );
+    assert_eq!(program.output(), expected);
+    let stream = vec![option(v1::rose::option::Value::Stream(true))];
+    assert_eq!(daemon.recorder.rose_connects(), far_called(stream));
 }
 
 fn refused(linking: Linking) {

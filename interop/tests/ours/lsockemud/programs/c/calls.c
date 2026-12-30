@@ -1033,6 +1033,64 @@ static void answer_forked(void)
 	CALL("close", close(fd));
 }
 
+static int stream_socket(int family)
+{
+	int fd, type = -1;
+	socklen_t length = sizeof type;
+
+	OPEN("socket", fd, socket(family, SOCK_STREAM, 0));
+	CALL("getsockopt(SOL_SOCKET, SO_TYPE)",
+	    getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &length));
+	printf("  %s\n", type == SOCK_STREAM ? "SOCK_STREAM" : "another type");
+	return fd;
+}
+
+static void streamed(int fd)
+{
+	char line[LINE];
+	ssize_t received = -1;
+
+	CALL("write", write(fd, "hello\r", 6));
+	CALL("recv(MSG_WAITALL)", received = recv(fd, line, 3, MSG_WAITALL));
+	line_of(line, received);
+	received = -1;
+	CALL("recv(MSG_WAITALL)", received = recv(fd, line, 5, MSG_WAITALL));
+	line_of(line, received);
+	ready("poll", fd, POLLIN, 10000);
+	CALL("read", read(fd, line, sizeof line - 1));
+	CALL("close", close(fd));
+}
+
+static void stream(void)
+{
+	int fd = stream_socket(AF_AX25);
+
+	OPTION(fd, AX25_PIDINCL, 1);
+	OPTION(fd, AX25_PACLEN, 128);
+	bind_kz2x_7(fd);
+	connect_n0call(fd);
+	streamed(fd);
+}
+
+static void netrom_stream(void)
+{
+	int fd = stream_socket(AF_NETROM);
+
+	bind_nr0(fd);
+	connect_node(fd);
+	streamed(fd);
+}
+
+static void rose_stream(void)
+{
+	int fd = stream_socket(AF_ROSE);
+
+	ROSE_OPTION(fd, ROSE_QBITINCL, 1);
+	bind_rose0(fd);
+	connect_far(fd);
+	streamed(fd);
+}
+
 int main(int argc, char **argv)
 {
 	setvbuf(stdout, NULL, _IOLBF, 0);
@@ -1120,6 +1178,12 @@ int main(int argc, char **argv)
 		rose_server();
 	else if (argc == 2 && strcmp(argv[1], "rose-deferred") == 0)
 		rose_deferred();
+	else if (argc == 2 && strcmp(argv[1], "stream") == 0)
+		stream();
+	else if (argc == 2 && strcmp(argv[1], "netrom-stream") == 0)
+		netrom_stream();
+	else if (argc == 2 && strcmp(argv[1], "rose-stream") == 0)
+		rose_stream();
 	else if (argc == 2 && strcmp(argv[1], "interrupted") == 0)
 		connect_interrupted(bound(), connect_n0call);
 	else if (argc == 2 && strcmp(argv[1], "netrom-interrupted") == 0)

@@ -41,6 +41,7 @@ fn each_family_has_its_word() {
 fn each_type_has_its_word() {
     let cases = [
         (Kind::Seqpacket, "rax25/packet/seqpacket/3"),
+        (Kind::Stream, "rax25/packet/stream/3"),
         (Kind::Dgram, "rax25/packet/dgram/3"),
         (Kind::Raw, "rax25/packet/raw/3"),
         (Kind::Packet, "rax25/packet/packet/3"),
@@ -93,7 +94,7 @@ fn an_unknown_family_is_refused() {
 #[test]
 fn an_unknown_type_is_refused() {
     assert_refused(
-        &[b"rax25/ax25/stream/1f", b"rax25/ax25/SEQPACKET/1f", b"rax25/ax25//1f"],
+        &[b"rax25/ax25/rdm/1f", b"rax25/ax25/SEQPACKET/1f", b"rax25/ax25//1f"],
         NameError::Kind,
     );
 }
@@ -143,7 +144,7 @@ proptest! {
 
     #[test]
     fn a_path_like_a_name_is_refused_or_is_a_name_written_as_it(
-        path in "rax25/(ax25|netrom|rose|packet|[a-z]{0,6})/(seqpacket|dgram|raw|packet|[a-z]{0,6})/[0-9a-fA-F+x-]{0,18}"
+        path in "rax25/(ax25|netrom|rose|packet|[a-z]{0,6})/(seqpacket|stream|dgram|raw|packet|[a-z]{0,6})/[0-9a-fA-F+x-]{0,18}"
     ) {
         if let Ok(name) = Name::read(path.as_bytes()) {
             prop_assert_eq!(name.to_string(), path);

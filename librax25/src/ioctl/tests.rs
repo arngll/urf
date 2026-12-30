@@ -96,6 +96,19 @@ fn the_queues_of_a_socket_of_ours_are_measured_at_its_own_end() {
 }
 
 #[test]
+fn the_kernel_counts_the_octets_waiting_on_a_stream_and_the_rest_is_as_on_a_circuit_of_packets() {
+    let info = Shape { copied_in: 0, copied_out: 76 };
+    for family in CIRCUIT_FAMILIES {
+        let stream = Owner::Ours(Name { family, kind: Kind::Stream, cookie: 1 });
+        assert_eq!(choose_on(stream, FIONREAD), Target::Kernel, "{family}");
+        assert_eq!(choose_on(stream, TIOCOUTQ), Target::SendBufferSpace, "{family}");
+        assert_eq!(choose_on(stream, libc::SIOCGIFADDR), Target::Refused, "{family}");
+    }
+    let stream = Owner::Ours(Name { family: Family::Ax25, kind: Kind::Stream, cookie: 1 });
+    assert_eq!(choose_on(stream, SIOCAX25GETINFO), Target::Ours(info));
+}
+
+#[test]
 fn a_packet_socket_has_the_length_of_the_next_frame_and_leaves_the_rest_to_the_kernel() {
     let packet = ours(Family::Packet);
     assert_eq!(choose_on(packet, FIONREAD), Target::NextFrameLength);

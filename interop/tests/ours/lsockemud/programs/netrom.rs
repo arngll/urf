@@ -15,8 +15,8 @@ use urf::station::testing::id;
 
 use crate::lsockemud::programs::answers::{LISTENING, hello_answered};
 use crate::lsockemud::programs::calls::{
-    ENDED, Station, answered, interrupted_while_placed, read_once_readable, until,
-    until_a_thread_waits_in_read, waited,
+    ENDED, STREAM_SOCKET, STREAMED, Station, answered, interrupted_while_placed,
+    read_once_readable, until, until_a_thread_waits_in_read, waited,
 };
 
 const NR0: &str = r#"interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }"#;
@@ -68,19 +68,14 @@ fn option(value: v1::netrom::option::Value) -> v1::netrom::Option {
     v1::netrom::Option { value: Some(value) }
 }
 
-fn node_called() -> Vec<v1::netrom::ConnectRequest> {
+fn node_called(options: Vec<v1::netrom::Option>) -> Vec<v1::netrom::ConnectRequest> {
     let descriptor = Bytes::from_static(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1]);
     let node = v1::ax25::Address { callsign: "N0CALL".to_owned(), ssid: 0 };
     let dial = v1::netrom::Dial {
         destination: Some(v1::netrom::dial::Destination::Node(node)),
         user: Some(v1::ax25::Address { callsign: "KZ2X".to_owned(), ssid: 2 }),
         through: None,
-        options: vec![
-            option(v1::netrom::option::Value::T1(seconds(30))),
-            option(v1::netrom::option::Value::N2(5)),
-            option(v1::netrom::option::Value::Busy(seconds(60))),
-            option(v1::netrom::option::Value::Idle(seconds(600))),
-        ],
+        options,
     };
     let endpoint = Some(v1::netrom::Endpoint { descriptor });
     vec![v1::netrom::ConnectRequest { endpoint, dial: Some(dial) }]
@@ -130,7 +125,24 @@ fn client(linking: Linking) {
     let no_address =
         v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Netrom(no_address)) };
     assert_eq!(station.recorder.binds(), vec![no_address]);
-    assert_eq!(station.recorder.netrom_connects(), node_called());
+    let carried = vec![
+        option(v1::netrom::option::Value::T1(seconds(30))),
+        option(v1::netrom::option::Value::N2(5)),
+        option(v1::netrom::option::Value::Busy(seconds(60))),
+        option(v1::netrom::option::Value::Idle(seconds(600))),
+    ];
+    assert_eq!(station.recorder.netrom_connects(), node_called(carried));
+}
+
+#[test]
+fn a_netrom_stream_socket_places_a_stream_call_reads_a_line_in_parts_and_then_its_end() {
+    let station = station();
+    let program = station.run(Linking::Linked, &[Path::new("netrom-stream")]);
+    answered(&station.recorder);
+    station.recorder.close(0);
+    assert_eq!(program.output(), format!("{STREAM_SOCKET}{STREAMED}"));
+    let stream = vec![option(v1::netrom::option::Value::Stream(true))];
+    assert_eq!(station.recorder.netrom_connects(), node_called(stream));
 }
 
 #[test]

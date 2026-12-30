@@ -344,6 +344,61 @@ fn each_sol_ax25_option_reads_back_as_set_and_the_call_carries_the_circuits_sett
     assert_eq!(station.recorder.connects(), placed(settings));
 }
 
+pub const STREAM_SOCKET: &str = "socket: descriptor EDOM\n\
+                                 getsockopt(SOL_SOCKET, SO_TYPE): 0 EDOM\n\
+                                 \x20 SOCK_STREAM\n";
+
+pub const STREAMED: &str = "bind: 0 EDOM\n\
+                            connect: 0 EDOM\n\
+                            write: 6 EDOM\n\
+                            recv(MSG_WAITALL): 3 EDOM\n\
+                            \x20 | wel\n\
+                            recv(MSG_WAITALL): 5 EDOM\n\
+                            \x20 | come\n\
+                            poll: 1 EDOM\n\
+                            \x20 revents: POLLIN POLLHUP\n\
+                            read: -1 ENOTCONN\n\
+                            close: 0 EDOM\n";
+
+fn streamed(linking: Linking) {
+    let station = Station::start(Some(established()));
+    let program = station.run(linking, &[Path::new("stream")]);
+    answered(&station.recorder);
+    station.recorder.close(0);
+    let expected = format!(
+        "{STREAM_SOCKET}\
+         setsockopt(SOL_AX25, AX25_PIDINCL, 1): -1 ENOPROTOOPT\n\
+         getsockopt(SOL_AX25, AX25_PIDINCL): -1 ENOPROTOOPT\n\
+         \x20 -1\n\
+         setsockopt(SOL_AX25, AX25_PACLEN, 128): 0 EDOM\n\
+         getsockopt(SOL_AX25, AX25_PACLEN): 0 EDOM\n\
+         \x20 128\n\
+         {STREAMED}"
+    );
+    assert_eq!(program.output(), expected);
+    let settings = vec![
+        option(v1::ax25::option::Value::Pid(0xf0)),
+        option(v1::ax25::option::Value::Stream(true)),
+        option(v1::ax25::option::Value::Paclen(128)),
+    ];
+    assert_eq!(station.recorder.connects(), placed(settings));
+}
+
+#[test]
+fn an_ax25_stream_socket_places_a_stream_call_reads_a_line_in_parts_and_then_its_end() {
+    streamed(Linking::Linked);
+}
+
+#[test]
+fn an_ax25_stream_socket_preloaded_places_a_stream_call_and_reads_a_line_in_parts() {
+    streamed(Linking::Preloaded);
+}
+
+#[test]
+fn an_ax25_stream_socket_linked_statically_places_a_stream_call_and_reads_a_line_in_parts() {
+    streamed(Linking::Static);
+}
+
 #[test]
 fn getsockname_and_getpeername_of_a_connected_socket_are_its_callsigns_and_digipeaters() {
     let station = Station::start(Some(established()));

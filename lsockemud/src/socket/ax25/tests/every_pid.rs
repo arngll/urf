@@ -97,7 +97,7 @@ fn a_socket_whose_pidincl_is_cleared_once_connected_has_its_protocol_alone() {
 }
 
 fn bound_under(pid: u8) -> Connection {
-    let mut socket = Connection::new(ClientPid::try_from(pid).unwrap());
+    let mut socket = Connection::new(CircuitKind::Packet, ClientPid::try_from(pid).unwrap());
     socket.bound(Holding::Station(Hold { address: id("KZ2X-7"), on: Ports::One(vhf()) }));
     socket
 }

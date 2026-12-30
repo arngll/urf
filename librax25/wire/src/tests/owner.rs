@@ -40,16 +40,19 @@ fn assert_owners(cases: &[((i32, i32, i32), Owner)]) {
 fn an_ax25_socket_of_each_type_the_family_has_is_ours() {
     assert_owners(&[
         ((AF_AX25, SOCK_SEQPACKET, 0), ours(Family::Ax25, Kind::Seqpacket)),
+        ((AF_AX25, SOCK_STREAM, 0), ours(Family::Ax25, Kind::Stream)),
         ((AF_AX25, SOCK_DGRAM, 0), ours(Family::Ax25, Kind::Dgram)),
         ((AF_AX25, SOCK_RAW, 0), ours(Family::Ax25, Kind::Raw)),
     ]);
 }
 
 #[test]
-fn netrom_and_rose_sockets_are_sequenced_packets() {
+fn netrom_and_rose_sockets_are_sequenced_packets_or_streams() {
     assert_owners(&[
         ((AF_NETROM, SOCK_SEQPACKET, 0), ours(Family::Netrom, Kind::Seqpacket)),
         ((AF_ROSE, SOCK_SEQPACKET, 0), ours(Family::Rose, Kind::Seqpacket)),
+        ((AF_NETROM, SOCK_STREAM, 0), ours(Family::Netrom, Kind::Stream)),
+        ((AF_ROSE, SOCK_STREAM, 0), ours(Family::Rose, Kind::Stream)),
     ]);
 }
 
@@ -58,6 +61,7 @@ fn a_type_is_read_without_its_flag_bits() {
     assert_owners(&[
         ((AF_AX25, SOCK_SEQPACKET | SOCK_NONBLOCK, 0), ours(Family::Ax25, Kind::Seqpacket)),
         ((AF_AX25, SOCK_DGRAM | SOCK_CLOEXEC, 0), ours(Family::Ax25, Kind::Dgram)),
+        ((AF_AX25, SOCK_STREAM | SOCK_NONBLOCK, 0), ours(Family::Ax25, Kind::Stream)),
         (
             (AF_NETROM, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0),
             ours(Family::Netrom, Kind::Seqpacket),
@@ -70,13 +74,12 @@ fn a_type_is_read_without_its_flag_bits() {
 #[test]
 fn a_family_of_ours_with_a_type_it_does_not_have_is_ours_without_a_type() {
     assert_owners(&[
-        ((AF_AX25, SOCK_STREAM, 0), without_a_type(Family::Ax25)),
         ((AF_AX25, SOCK_PACKET, 0), without_a_type(Family::Ax25)),
         ((AF_AX25, 0, 0), without_a_type(Family::Ax25)),
         ((AF_AX25, 12, 0), without_a_type(Family::Ax25)),
         ((AF_NETROM, SOCK_DGRAM, 0), without_a_type(Family::Netrom)),
         ((AF_NETROM, SOCK_RAW, 0), without_a_type(Family::Netrom)),
-        ((AF_ROSE, SOCK_STREAM, 0), without_a_type(Family::Rose)),
+        ((AF_ROSE, SOCK_DGRAM, 0), without_a_type(Family::Rose)),
         ((AF_ROSE, SOCK_RAW, 0), without_a_type(Family::Rose)),
     ]);
 }
@@ -110,6 +113,7 @@ fn any_other_packet_socket_is_the_kernels() {
         ((AF_PACKET, SOCK_RAW, ETH_P_IP), Owner::Kernel),
         ((AF_PACKET, SOCK_PACKET, ETH_P_IP), Owner::Kernel),
         ((AF_PACKET, SOCK_SEQPACKET, ETH_P_AX25), Owner::Kernel),
+        ((AF_PACKET, SOCK_STREAM, ETH_P_AX25), Owner::Kernel),
         ((AF_PACKET, SOCK_PACKET, 0x0002), Owner::Kernel),
         ((AF_PACKET, SOCK_PACKET, 0), Owner::Kernel),
     ]);

@@ -17,12 +17,13 @@ fn a_connection_is_accepted_with_either_flag_or_both_or_neither() {
     let both = libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC;
     for flags in [0, libc::SOCK_NONBLOCK, libc::SOCK_CLOEXEC, both] {
         assert_eq!(check_flags_and_kind(flags, Kind::Seqpacket), Ok(()), "{flags:#o}");
+        assert_eq!(check_flags_and_kind(flags, Kind::Stream), Ok(()), "{flags:#o}");
     }
 }
 
 #[test]
 fn any_other_flag_is_invalid_on_every_kind_of_socket() {
-    for kind in [Kind::Seqpacket, Kind::Dgram, Kind::Raw, Kind::Packet] {
+    for kind in [Kind::Seqpacket, Kind::Stream, Kind::Dgram, Kind::Raw, Kind::Packet] {
         assert_eq!(check_flags_and_kind(1, kind), Err(Errno(libc::EINVAL)), "{kind}");
         let flags = libc::SOCK_CLOEXEC | libc::O_APPEND;
         assert_eq!(check_flags_and_kind(flags, kind), Err(Errno(libc::EINVAL)), "{kind}");
@@ -30,7 +31,7 @@ fn any_other_flag_is_invalid_on_every_kind_of_socket() {
 }
 
 #[test]
-fn only_a_sequenced_packet_socket_accepts() {
+fn a_datagram_raw_or_packet_socket_does_not_accept() {
     for kind in [Kind::Dgram, Kind::Raw, Kind::Packet] {
         assert_eq!(check_flags_and_kind(0, kind), Err(Errno(libc::EOPNOTSUPP)), "{kind}");
     }

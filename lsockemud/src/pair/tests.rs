@@ -256,3 +256,62 @@ async fn a_datagram_offered_to_a_full_socket_is_not_taken() {
     assert!(taken > 0 && taken < 1000, "{taken} taken");
     assert!(offered[taken..].iter().all(|offered| *offered == Offered::Full));
 }
+
+fn stream() -> Pair {
+    Pair::new(Family::Ax25, Kind::Stream).unwrap()
+}
+
+#[tokio::test]
+async fn the_programs_end_of_a_stream_is_a_stream_socket_named_for_its_cookie() {
+    let pair = stream();
+    let cookie = sockopt::socket_cookie(&pair.program).unwrap();
+    assert_eq!(name_of(&pair.program), format!("rax25/ax25/stream/{cookie:x}"));
+    assert_eq!(sockopt::socket_type(&pair.program).unwrap(), SocketType::STREAM);
+}
+
+#[tokio::test]
+async fn what_the_program_writes_on_a_stream_arrives_joined_and_then_its_close() {
+    let mut pair = stream();
+    send(&pair.program, b"one", None);
+    send(&pair.program, b"two", None);
+    drop(pair.program);
+    assert_eq!(message(pair.ours.incoming.receive().await.unwrap()).data, &b"onetwo"[..]);
+    assert!(matches!(pair.ours.incoming.receive().await.unwrap(), Received::Closed));
+}
+
+#[tokio::test]
+async fn a_receive_of_up_to_a_length_leaves_the_rest_of_a_stream() {
+    let mut pair = stream();
+    send(&pair.program, b"fffdata", None);
+    assert_eq!(message(pair.ours.incoming.receive_up_to(3).await.unwrap()).data, &b"fff"[..]);
+    assert_eq!(message(pair.ours.incoming.receive().await.unwrap()).data, &b"data"[..]);
+}
+
+#[tokio::test]
+async fn a_send_longer_than_a_stream_has_room_for_says_how_much_it_took() {
+    let pair = stream();
+    let taken = pair.ours.outgoing.try_send(&[0; 10_000_000], None).unwrap();
+    assert!(taken > 0 && taken < 10_000_000, "{taken} taken");
+}
+
+#[tokio::test]
+async fn a_finished_stream_ends_every_read_refuses_a_write_and_hangs_up_when_the_program_closes() {
+    let Pair { ours, program, .. } = stream();
+    ours.outgoing.try_send(b"last", None).unwrap();
+    ours.finish().unwrap();
+    ours.send_end_of_file().await.unwrap();
+    for expected in [&b"last"[..], b"", b""] {
+        assert_eq!(receive(&program).data, expected);
+    }
+    let late = rustix::net::send(&program, b"late", SendFlags::NOSIGNAL);
+    assert_eq!(late, Err(Errno::PIPE));
+    let waited = tokio::time::timeout(Duration::from_millis(100), ours.hung_up());
+    assert!(waited.await.is_err(), "the end of the stream was taken for the program's close");
+    let closing = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(program);
+    });
+    tokio::time::timeout(PATIENCE, ours.hung_up()).await.unwrap().unwrap();
+    closing.await.unwrap();
+    tokio::time::timeout(PATIENCE, ours.hung_up()).await.unwrap().unwrap();
+}

@@ -30,7 +30,16 @@ const ETH_P_ALL: i32 = 0x0300;
 const ETH_P_IP: i32 = 0x0008;
 
 fn seqpacket(pid: u8) -> Socket {
-    Socket::Ax25(Ax25::Connection(ax25::Connection::new(ClientPid::try_from(pid).unwrap())))
+    connection(CircuitKind::Packet, pid)
+}
+
+fn stream(pid: u8) -> Socket {
+    connection(CircuitKind::Stream, pid)
+}
+
+fn connection(circuit: CircuitKind, pid: u8) -> Socket {
+    let pid = ClientPid::try_from(pid).unwrap();
+    Socket::Ax25(Ax25::Connection(ax25::Connection::new(circuit, pid)))
 }
 
 fn dgram(pid: u8) -> Socket {
@@ -68,6 +77,8 @@ fn an_ax25_socket_of_protocol_0_or_pf_ax25_carries_text_unless_it_is_raw() {
     assert_created(&[
         ((AF_AX25, SOCK_SEQPACKET, 0), seqpacket(0xf0)),
         ((AF_AX25, SOCK_SEQPACKET, 3), seqpacket(0xf0)),
+        ((AF_AX25, SOCK_STREAM, 0), stream(0xf0)),
+        ((AF_AX25, SOCK_STREAM, 3), stream(0xf0)),
         ((AF_AX25, SOCK_DGRAM, 0), dgram(0xf0)),
         ((AF_AX25, SOCK_DGRAM, 3), dgram(0xf0)),
         ((AF_AX25, SOCK_RAW, 0), raw(0)),
@@ -80,6 +91,7 @@ fn an_ax25_socket_of_another_protocol_carries_that_pid() {
     assert_created(&[
         ((AF_AX25, SOCK_SEQPACKET, 0x06), seqpacket(0x06)),
         ((AF_AX25, SOCK_SEQPACKET, 0xff), seqpacket(0xff)),
+        ((AF_AX25, SOCK_STREAM, 0x06), stream(0x06)),
         ((AF_AX25, SOCK_DGRAM, 0xcc), dgram(0xcc)),
         ((AF_AX25, SOCK_DGRAM, 0xcf), dgram(0xcf)),
         ((AF_AX25, SOCK_RAW, 0xcc), raw(0xcc)),
@@ -106,8 +118,13 @@ fn a_packet_socket_of_any_type_is_made_only_for_a_privileged_caller() {
 #[test]
 fn netrom_and_rose_sockets_have_no_protocol() {
     assert_created(&[
-        ((AF_NETROM, SOCK_SEQPACKET, 0), Socket::Netrom(netrom::Connection::new())),
-        ((AF_ROSE, SOCK_SEQPACKET, 0), Socket::Rose(rose::Connection::new())),
+        (
+            (AF_NETROM, SOCK_SEQPACKET, 0),
+            Socket::Netrom(netrom::Connection::new(CircuitKind::Packet)),
+        ),
+        ((AF_ROSE, SOCK_SEQPACKET, 0), Socket::Rose(rose::Connection::new(CircuitKind::Packet))),
+        ((AF_NETROM, SOCK_STREAM, 0), Socket::Netrom(netrom::Connection::new(CircuitKind::Stream))),
+        ((AF_ROSE, SOCK_STREAM, 0), Socket::Rose(rose::Connection::new(CircuitKind::Stream))),
     ]);
 }
 
@@ -125,10 +142,21 @@ fn a_packet_socket_sees_ax25_frames_or_all_of_them() {
 fn a_socket_says_its_family_and_type() {
     let cases = [
         (seqpacket(0xf0), Family::Ax25, Kind::Seqpacket),
+        (stream(0xf0), Family::Ax25, Kind::Stream),
         (dgram(0xf0), Family::Ax25, Kind::Dgram),
         (raw(0), Family::Ax25, Kind::Raw),
-        (Socket::Netrom(netrom::Connection::new()), Family::Netrom, Kind::Seqpacket),
-        (Socket::Rose(rose::Connection::new()), Family::Rose, Kind::Seqpacket),
+        (
+            Socket::Netrom(netrom::Connection::new(CircuitKind::Packet)),
+            Family::Netrom,
+            Kind::Seqpacket,
+        ),
+        (Socket::Rose(rose::Connection::new(CircuitKind::Packet)), Family::Rose, Kind::Seqpacket),
+        (
+            Socket::Netrom(netrom::Connection::new(CircuitKind::Stream)),
+            Family::Netrom,
+            Kind::Stream,
+        ),
+        (Socket::Rose(rose::Connection::new(CircuitKind::Stream)), Family::Rose, Kind::Stream),
         (packet(packet::Type::Packet, Frames::All), Family::Packet, Kind::Packet),
         (packet(packet::Type::Raw, Frames::Ax25), Family::Packet, Kind::Raw),
         (packet(packet::Type::Dgram, Frames::Ax25), Family::Packet, Kind::Dgram),
@@ -186,13 +214,13 @@ fn an_ax25_protocol_outside_an_octet_is_einval_before_the_type_is_looked_at() {
 #[test]
 fn an_ax25_type_the_family_lacks_is_esocktnosupport() {
     assert_refused(
-        &[(AF_AX25, SOCK_STREAM, 0), (AF_AX25, 0, 0), (AF_AX25, SOCK_PACKET, 0), (AF_AX25, 4, 0)],
+        &[(AF_AX25, 0, 0), (AF_AX25, SOCK_PACKET, 0), (AF_AX25, 4, 0)],
         Errno::SOCKTNOSUPPORT,
     );
 }
 
 #[test]
-fn an_ax25_seqpacket_socket_for_a_protocol_the_kernel_carried_itself_is_esocktnosupport() {
+fn an_ax25_connection_for_a_protocol_the_kernel_carried_itself_is_esocktnosupport() {
     assert_refused(
         &[
             (AF_AX25, SOCK_SEQPACKET, 0x08),
@@ -200,20 +228,26 @@ fn an_ax25_seqpacket_socket_for_a_protocol_the_kernel_carried_itself_is_esocktno
             (AF_AX25, SOCK_SEQPACKET, 0xcd),
             (AF_AX25, SOCK_SEQPACKET, 0xcf),
             (AF_AX25, SOCK_SEQPACKET, 0x01),
+            (AF_AX25, SOCK_STREAM, 0x08),
+            (AF_AX25, SOCK_STREAM, 0xcc),
+            (AF_AX25, SOCK_STREAM, 0xcd),
+            (AF_AX25, SOCK_STREAM, 0xcf),
+            (AF_AX25, SOCK_STREAM, 0x01),
         ],
         Errno::SOCKTNOSUPPORT,
     );
 }
 
 #[test]
-fn a_netrom_or_rose_socket_other_than_seqpacket_of_protocol_0_is_esocktnosupport() {
+fn a_netrom_or_rose_socket_other_than_a_connection_of_protocol_0_is_esocktnosupport() {
     assert_refused(
         &[
             (AF_NETROM, SOCK_DGRAM, 0),
-            (AF_NETROM, SOCK_STREAM, 0),
+            (AF_NETROM, SOCK_STREAM, 1),
             (AF_NETROM, SOCK_SEQPACKET, 1),
             (AF_NETROM, SOCK_SEQPACKET, 0xcf),
             (AF_ROSE, SOCK_RAW, 0),
+            (AF_ROSE, SOCK_STREAM, 1),
             (AF_ROSE, SOCK_SEQPACKET, 1),
             (AF_ROSE, SOCK_SEQPACKET, -1),
         ],

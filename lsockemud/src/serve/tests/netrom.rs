@@ -190,7 +190,7 @@ async fn closes(recorder: &Recorder) -> Vec<v1::CloseRequest> {
 #[tokio::test]
 async fn a_netrom_socket_of_a_protocol_other_than_0_or_of_another_type_is_esocktnosupport() {
     let lsockemud = lsockemud().await;
-    for (kind, protocol) in [(SOCK_SEQPACKET, 1), (SOCK_RAW, 0), (SOCK_STREAM, 0)] {
+    for (kind, protocol) in [(SOCK_SEQPACKET, 1), (SOCK_RAW, 0), (SOCK_STREAM, 1)] {
         let refused = lsockemud.refuses(AF_NETROM, kind, protocol).await;
         assert_eq!(refused, failed(libc::ESOCKTNOSUPPORT), "{kind} {protocol}");
     }
@@ -784,4 +784,48 @@ async fn a_netrom_socket_closed_while_its_call_is_placed_has_no_line_in_proc_net
     drop(socket);
     lsockemud.until_file_reads(b"/proc/net/nr", NR_HEADER).await;
     assert!(live.borrow().contains(&closing), "the call had already ended");
+}
+
+#[tokio::test]
+async fn a_netrom_stream_socket_connects_with_a_stream_circuit_and_carries_octets() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.netrom_circuits_as(Some(circuit()));
+    let (socket, _) = lsockemud.made(AF_NETROM, SOCK_STREAM, 0).await;
+    let bind = bind(sockaddr_netrom(KZ2X_2, 0, &[]));
+    assert_eq!(lsockemud.call(&socket, bind).await, done(&[]));
+    assert_eq!(lsockemud.call(&socket, connect(to_node())).await, done(&[]));
+    let options = vec![setting(v1::netrom::option::Value::Stream(true))];
+    assert_eq!(recorder.netrom_connects(), vec![node_called("KZ2X-2", options)]);
+    let long: Vec<u8> = (0..=250).cycle().take(600).collect();
+    send(&socket, &long, None);
+    assert_eq!(stream_written(&recorder, 600).await, long);
+    recorder.send_on(0, Bytes::from_static(b"hello\r"));
+    assert_eq!(octets(&socket, 2).await, b"he");
+    assert_eq!(octets(&socket, 4).await, b"llo\r");
+    let mut live = lsockemud.table.live();
+    recorder.close(0);
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
+    forgotten(&mut live, socket).await;
+}
+
+#[tokio::test]
+async fn a_netrom_stream_socket_that_listens_accepts_a_stream_socket() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.netrom_circuits_as(Some(circuit()));
+    let (listener, _) = lsockemud.made(AF_NETROM, SOCK_STREAM, 0).await;
+    let bind = bind(sockaddr_netrom(KZ2X_2, 0, &[]));
+    assert_eq!(lsockemud.call(&listener, bind).await, done(&[]));
+    lsockemud.listen(&listener, 5).await;
+    recorder.netrom_rings(0, caller());
+    let options = vec![setting(v1::netrom::option::Value::Stream(true))];
+    let expected = answered_with(&[b'r', 0, 0, 0, 0, 0, 0, 0, 3], options);
+    assert_eq!(answers(&recorder, 1).await, vec![expected]);
+    let Message { data, attached } = accept(&listener).await;
+    assert_eq!(data, sockaddr_netrom(G4KLX_WRITTEN, 1, &[N0CALL_WRITTEN]));
+    let accepted = attached.unwrap();
+    assert_eq!(name_of(&accepted), named(&accepted, "netrom/stream"));
+    assert_eq!(sockopt::socket_type(&accepted).unwrap(), SocketType::STREAM);
+    send(&accepted, b"welcome\r", None);
+    assert_eq!(stream_written(&recorder, 8).await, b"welcome\r");
 }

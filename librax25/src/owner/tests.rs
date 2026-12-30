@@ -29,8 +29,13 @@ fn any_name() -> impl Strategy<Value = Name> {
         Just(Family::Rose),
         Just(Family::Packet),
     ];
-    let kind =
-        prop_oneof![Just(Kind::Seqpacket), Just(Kind::Dgram), Just(Kind::Raw), Just(Kind::Packet)];
+    let kind = prop_oneof![
+        Just(Kind::Seqpacket),
+        Just(Kind::Stream),
+        Just(Kind::Dgram),
+        Just(Kind::Raw),
+        Just(Kind::Packet)
+    ];
     (family, kind, any::<u64>()).prop_map(|(family, kind, cookie)| Name { family, kind, cookie })
 }
 
