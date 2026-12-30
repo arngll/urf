@@ -65,6 +65,7 @@ pub struct Params {
     /// Frames unacknowledged at once.
     pub window: Window,
     pub paclen: NonZeroUsize,
+    pub client_paclen: Option<NonZeroUsize>,
     pub link_carries: NonZeroUsize,
     pub workarounds: Workarounds,
     pub cleared_at: Option<Failed>,
@@ -112,6 +113,7 @@ impl Default for Params {
             idle: None,
             window: Window::MAX,
             paclen: PACLEN,
+            client_paclen: None,
             link_carries: NonZeroUsize::MAX,
             workarounds: Workarounds::empty(),
             cleared_at: None,
@@ -135,6 +137,14 @@ fn refuses_the_packet(diagnostic: u8) -> bool {
 impl Params {
     pub fn has(&self, workaround: Workarounds) -> bool {
         self.workarounds.contains(workaround)
+    }
+
+    pub fn cut_at(&self) -> NonZeroUsize {
+        self.client_paclen.unwrap_or(self.paclen)
+    }
+
+    pub fn paclen_in_force(&self) -> NonZeroUsize {
+        self.cut_at().min(self.link_carries)
     }
 
     fn longest_piece(&self, waiting: &Waiting) -> NonZeroUsize {
@@ -484,7 +494,6 @@ pub struct Call {
     lci: Lci,
     state: State,
     params: Params,
-    longest_taken: NonZeroUsize,
     /// What is out: V(A) to V(S) and the pieces between them.
     window: Unacknowledged<Mod8, Piece>,
     /// V(R), and V(L): the last N(R) we sent.
@@ -564,7 +573,6 @@ impl Call {
             lci,
             state,
             params,
-            longest_taken: params.paclen,
             window,
             vr: Seq::zero(Mod8),
             vl: Seq::zero(Mod8),
@@ -592,7 +600,6 @@ impl Call {
         let mut out = Effects::default();
         let changed = self.params.idle != params.idle;
         self.params = params;
-        self.longest_taken = self.longest_taken.max(params.paclen);
         if changed && self.state == State::DataTransfer {
             out.timers.idle = Some(params.idle.map_or(TimerChange::Stop, TimerChange::Start));
         }
@@ -601,7 +608,6 @@ impl Call {
 
     pub fn run_as(&mut self, params: Params) {
         self.params = params;
-        self.longest_taken = params.paclen;
     }
 
     /// The channel this call is on.
@@ -634,7 +640,7 @@ impl Call {
             .outbox
             .stream
             .as_ref()
-            .map_or(0, |stream| stream.full_frames(self.stream_paclen()));
+            .map_or(0, |stream| stream.full_frames(self.params.paclen_in_force()));
         self.again.len() + unsent.sum::<usize>() + frames
     }
 
@@ -654,15 +660,11 @@ impl Call {
     }
 
     pub fn cut_size(&self) -> Option<NonZeroUsize> {
-        self.outbox.stream.as_ref().map(|_| self.stream_paclen())
+        self.outbox.stream.as_ref().map(|_| self.params.paclen_in_force())
     }
 
     pub fn next_cut(&self) -> Option<Instant> {
-        self.outbox.next_cut(self.stream_paclen(), self.link_for_stream())
-    }
-
-    fn stream_paclen(&self) -> NonZeroUsize {
-        self.params.paclen.min(self.params.link_carries)
+        self.outbox.next_cut(self.params.paclen_in_force(), self.link_for_stream())
     }
 
     fn link_for_stream(&self) -> stream::Link {
@@ -803,7 +805,7 @@ impl Call {
     pub fn send_piece(&mut self, piece: Piece) -> Effects {
         let mut out = Effects::default();
         if self.takes_data() {
-            self.outbox.push(piece, self.params.paclen);
+            self.outbox.push(piece, self.params.cut_at());
             self.kick(&mut out);
         }
         out
@@ -1101,7 +1103,7 @@ impl Call {
 
     fn on_data(&mut self, packet: DataPacket<'_>, out: &mut Effects) {
         let DataPacket { ns, nr, q, more, data } = packet;
-        if data.len() > self.longest_taken.get() && !self.params.has(Workarounds::LONG_DATA_PACKETS)
+        if data.len() > self.params.paclen.get() && !self.params.has(Workarounds::LONG_DATA_PACKETS)
         {
             self.reset_for_error(PACKET_TOO_LONG, out);
         } else if self.acknowledge(nr, out).is_err() {
@@ -1268,7 +1270,7 @@ impl Call {
     }
 
     fn next_frame(&mut self, now: Instant) -> Option<Piece> {
-        self.outbox.next_frame(now, self.stream_paclen(), self.link_for_stream())
+        self.outbox.next_frame(now, self.params.paclen_in_force(), self.link_for_stream())
     }
 
     /// RR, or RNR while we have no room, at V(R) (rose_enquiry_response).

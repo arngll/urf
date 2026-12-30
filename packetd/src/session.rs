@@ -395,6 +395,10 @@ pub(crate) struct RoseCall {
     pub(crate) idle: Option<Instant>,
 }
 
+pub(crate) fn held_to_providers<N: Copy + Ord>(asked: Option<N>, paclen: N) -> N {
+    asked.map_or(paclen, |asked| asked.min(paclen))
+}
+
 pub(crate) fn tries(t1: Option<Instant>, retries: u8) -> u32 {
     t1.map_or(0, |_| u32::from(retries) + 1)
 }

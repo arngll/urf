@@ -239,7 +239,9 @@ fn with_ours(
 ) -> ax25::wire::Effective {
     for setting in settings {
         match setting {
-            ax25::wire::Setting::Paclen(asked) => effective.paclen = asked.get().min(effective.n1),
+            ax25::wire::Setting::Paclen(asked) => {
+                effective.paclen = session::held_to_providers(Some(asked.get()), effective.paclen);
+            }
             ax25::wire::Setting::Pid(pid) => effective.pid = (*pid).into(),
             ax25::wire::Setting::Window(asked) => {
                 effective.window = asked.get().min(effective.window)

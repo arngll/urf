@@ -818,9 +818,9 @@ impl Rose {
 
     fn tune(&mut self, key: CallKey, tuning: session::Tuning<Setting>) {
         if let (Some(served), session::Ask::Set(setting)) = (self.calls.get(&key), &tuning.ask) {
-            let mut params = tuned(served.call.params(), std::slice::from_ref(setting));
-            params.paclen = params.paclen.min(self.paclen_link_carries(key));
-            self.drive(key, |c| c.retune(params));
+            let params = tuned(served.call.params(), std::slice::from_ref(setting));
+            let link_carries = self.paclen_link_carries(key);
+            self.drive(key, |c| c.retune(state::Params { link_carries, ..params }));
         }
         let name = tuning.ask.name();
         tuning.answer(self.calls.get(&key).and_then(|s| value(&s.call.params(), name)));
@@ -1849,13 +1849,12 @@ impl Rose {
         let Some(params) = self.calls.get(&key).map(|served| served.call.params()) else {
             return false;
         };
-        let paclen = params.paclen.min(link_carries);
         let hold_limit = self.hold_limit(key);
         self.drive(key, |c| {
             c.set_hold_limit(hold_limit);
-            c.retune(state::Params { paclen, link_carries, ..params })
+            c.retune(state::Params { link_carries, ..params })
         });
-        paclen < params.paclen
+        params.cut_at() > link_carries
     }
 
     fn fit_what_waits_to_link(&mut self, key: CallKey) {
@@ -2178,8 +2177,8 @@ fn tuned(mut params: state::Params, settings: &[Setting]) -> state::Params {
             Setting::Idle(idle) => params.idle = idle,
             Setting::HoldBack(hold_back) => params.hold_back = hold_back,
             Setting::Paclen(paclen) => {
-                let paclen = usize::try_from(paclen.get()).ok().and_then(NonZeroUsize::new);
-                params.paclen = paclen.unwrap_or(params.paclen);
+                params.client_paclen =
+                    usize::try_from(paclen.get()).ok().and_then(NonZeroUsize::new);
             }
             Setting::Stream(_) => {}
         }
@@ -2194,7 +2193,7 @@ fn value(params: &state::Params, name: OptionName) -> Option<Setting> {
         OptionName::T3 => Some(Setting::T3(params.t3)),
         OptionName::Idle => Some(Setting::Idle(params.idle)),
         OptionName::HoldBack => Some(Setting::HoldBack(params.hold_back)),
-        OptionName::Paclen => u32::try_from(params.paclen.get())
+        OptionName::Paclen => u32::try_from(params.paclen_in_force().get())
             .ok()
             .and_then(urf::packet::wire::Bounded::new)
             .map(Setting::Paclen),

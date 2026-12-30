@@ -538,16 +538,16 @@ DATA packet, and a frame whose PID is not text produces one that is two
 octets longer.
 
 **packetd.**  On reception, packetd limits a DATA packet on a call of
-its own clients to the call's paclen, which is the packet size in force
-because ROSE does not negotiate one.  A longer DATA packet is not
+its own clients to the `rose` block's paclen, which is the packet size in
+force because ROSE does not negotiate one.  A longer DATA packet is not
 delivered, and packetd resets the call with cause local procedure error
-and diagnostic 39.  If a client lowers the paclen of a call that is up,
-packets as long as the call's longest paclen are still delivered.  If
+and diagnostic 39.  A paclen that a client asks for applies to what the
+call sends and does not change this limit.  If
 the call's neighbor or far end has the `long-data-packets` option,
 packetd accepts a DATA packet of any length and delivers it whole.
 
 Each half of a call that packetd switches between two neighbors is
-limited to the `rose` block's paclen in the same way.  A longer DATA
+limited in the same way.  A longer DATA
 packet from either side is not passed on, and packetd resets both halves
 of the call with diagnostic 39.  The cause is local procedure error on
 the half that the packet came from, and remote procedure error on the

@@ -394,7 +394,7 @@ fn tuned(params: &transport::Params, settings: &[Setting]) -> transport::Params 
             Setting::Idle(idle) => params.idle = idle,
             Setting::Paclen(paclen) => {
                 let paclen = usize::try_from(paclen.get()).ok().and_then(NonZeroUsize::new);
-                params.paclen = paclen.map_or(params.paclen, |paclen| paclen.min(params.paclen));
+                params.paclen = session::held_to_providers(paclen, params.paclen);
             }
             Setting::Stream(_) => {}
         }

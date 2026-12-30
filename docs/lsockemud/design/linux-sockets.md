@@ -1304,8 +1304,8 @@ bit clear, and the circuit's largest packet is the most one DATA packet
 carries on the link the call goes over.
 
 The same Linux program sends each of its own writes as one DATA packet,
-however long.  When a DATA packet is longer than the call's paclen,
-packetd resets the call with the cause local procedure error and
+however long.  When a DATA packet is longer than the paclen of
+packetd's `rose` block, packetd resets the call with the cause local procedure error and
 diagnostic 39, which is what X.25 asks for.  The packet is not
 delivered, and a program on lsockemud's socket is told nothing of the
 reset: the call goes on, as it did in the kernel after a reset, and what

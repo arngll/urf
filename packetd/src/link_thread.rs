@@ -1361,7 +1361,7 @@ impl LinkThread {
     }
 
     fn held_to_n1(&self, asked: Option<NonZeroU16>) -> NonZeroU16 {
-        asked.unwrap_or(self.paclen).min(self.ctx.max_info_len())
+        session::held_to_providers(asked, self.paclen).min(self.ctx.max_info_len())
     }
 
     fn cut(&self, written: &Written) -> Result<VecDeque<(Pid, Bytes)>, Uncut> {

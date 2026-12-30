@@ -2023,11 +2023,10 @@ Layering order (RX): `take_rx_data` → `SegmentSession` →
 The link thread calls it with the paclen in force for the writer in the
 place of `max_info_len`, or with the shortest piece that 128 segments can
 carry the write in, up to N1, if that is longer.  The paclen in force is
-the one that the session asked for, which may be as long as N1, or the
-link's own (`LinkThread::held_to_n1`).  So a write is cut into segments
-when it is longer than the paclen, although a frame of N1 would hold it.
-It stays one unit, and the far end
-reads it whole.  The cutting is done when the write's first piece is
+the link's own, or the one that the session asked for if that is shorter,
+and never more than N1 (`LinkThread::held_to_n1`).  So a write is cut into
+segments when it is longer than the paclen, although a frame of N1 would
+hold it.  It stays one unit, and the far end reads it whole.  The cutting is done when the write's first piece is
 offered to the transmit window, under the parameters of the link that is
 up then, not when the session hands the write over.
 
@@ -3363,17 +3362,17 @@ it, and waits for them; the thread has the call cut the octets
 and every packet cut from that has the M bit.  A DATA packet longer than the
 link's N1 goes down it in AX.25 segments where the link segments
 (`ax25::segment`), and is not sent on a link that does not.  What arrives
-is held to paclen, the packet size in force, as X.25 holds a DATA
+is held to the `rose` block's paclen, as X.25 holds a DATA
 packet to its packet size (4.3.2): a longer one resets the call with
 cause local procedure error and diagnostic 39 and is not delivered
-(`Call::on_data`).  Raising paclen on a call in progress raises this
-limit with it, but lowering paclen leaves the limit where it was
-(`Call::retune`), because the far end does not learn of the change and
-may have packets of the longer size in flight.  On a call with the `long-data-packets` option
-(`Workarounds::LONG_DATA_PACKETS`), a DATA packet of any length
-is taken.  The pieces of one marked M are put back together, up to the
+(`Call::on_data`).  A paclen that the client asks for, when the call is
+set up or later, does not move this limit.  It says how the client's own
+data is cut, and the far end never learns of it.  So the call keeps the
+two apart, as `Params::paclen` and `Params::client_paclen`.  On a call with
+the `long-data-packets` option (`Workarounds::LONG_DATA_PACKETS`), a DATA
+packet of any length is taken.  The pieces of one marked M are put back together, up to the
 largest packet, 32,639 bytes.  Each half of a switched call is
-held to the `rose` block's paclen in the same way, unless that half has
+held to the same limit, unless that half has
 the `long-data-packets` option.
 
 These five options work around the ROSE implementation at the far end
@@ -3437,9 +3436,9 @@ neighbor's mode and path, segmented only for a neighbor with
 circuits are held to the paclen in the same way, less NET/ROM's headers.
 When a call is
 accepted with a paclen longer than that, it reports that as its largest
-packet, so a longer write is refused as too long, and its paclen is
-brought down to it; with a paclen no longer, it reports the largest
-packet, and cuts what is longer at paclen.  A paclen set later goes no
+packet, so a longer write is refused as too long, and that is its paclen
+in force (`Params::paclen_in_force`); with a paclen no longer, it reports
+the largest packet, and cuts what is longer at paclen.  A paclen set later goes no
 higher than what the link carries.  A link may come to carry less while a
 call is up, because its neighbor lost the `segment-unnegotiated` option,
 so the call is told what the link carries before it takes a message
@@ -4092,8 +4091,15 @@ better sent as plain HDLC than dropped, and a neighbor that cannot reassemble
 segments can take it in no other way.
 
 A session that asks for a paclen of its own, with the node's `PACLEN`
-command or a client's option, has it up to N1, because it has said what it
-wants.  A packet that a client writes to be sent whole, under a PID of its
+command or a client's option, can only shorten its frames.  It has the
+smaller of what it asked for and the link's paclen, because the operator
+chose the port's for the channel.  NET/ROM holds a circuit's to the node's own by the same function
+(`session::held_to_providers`).  A ROSE call still takes a longer one from
+its client, since that is a way to send a Linux program each message as one
+DATA packet ([errata R3](../../design/linux-ax25-errata.md)).  On none of
+the three does the paclen asked for limit what the circuit receives.
+
+A packet that a client writes to be sent whole, under a PID of its
 own or without a connection, is held to N1 as well, since paclen says where to
 cut and such a packet cannot be cut.  A client that can choose how long its
 unconnected packets are, because it packs a list into them or fragments a
@@ -5150,7 +5156,7 @@ one, `--to-call` naming the callsign called there.
 `t1`, `t2`, `t3`, `hold-back`, `idle` (0 for none) and `window` (1 to
 7), Linux's defaults when unset; `paclen`, the paclen of a call whose
 client sets none, placed, answered or made for a user through the
-switch, and the longest DATA packet a half of a switched call takes (1 to
+switch, and the longest DATA packet that any call takes (1 to
 32,639, 253 when unset; a node whose neighbors are Linux
 nodes sets it as long as the messages its calls carry, so each goes as
 one packet);
@@ -8240,8 +8246,8 @@ turn, by the thread that runs the circuit, and so follows the data
 written before it.  The answer is the value then in effect.  A window
 bounds what we have out and has the limit described above for the one
 asked for at setup; lowered below what is out, it waits for
-acknowledgments.  Paclen goes no higher than N1, although it is the port's
-`paclen` until a client asks for one; NET/ROM's goes no higher than
+acknowledgments.  On AX.25, paclen goes no higher than the link's own,
+which is the port's `paclen` or less; NET/ROM's goes no higher than
 the node's own or than what the links toward the circuit's node carry of this
 station's traffic;
 ROSE's no higher than one DATA packet of this station's that the neighbor's

@@ -479,8 +479,14 @@ streams too.
 A program may ask for a paclen of its own when it places a call.  Two do,
 because their users have a `PACLEN` command: `ubbnode` for the calls that
 its connect commands place, and `kissemud` for the calls of its TNC2.
-packetd cuts that call at the paclen asked for, or at a smaller one that
-the protocol or the link sets.
+On AX.25 and NET/ROM packetd cuts the call at the smaller of the paclen
+asked for and its own for that port or node, so a user can shorten the
+frames that the operator chose and cannot lengthen them.  A ROSE call can
+still be given a longer paclen than the node's, up to what the link
+carries, for the reason in
+[ax25-netrom-architecture.md](ax25-netrom-architecture.md).  This is the
+same for a packet circuit and a stream, and for a call that is already up.
+The paclen asked for is never a limit on what the circuit receives.
 
 A program flushes where it turns from writing to reading.  For one that
 has the circuit whole, as `rfmsgsfwd` and `chatd`'s links do, the turn
