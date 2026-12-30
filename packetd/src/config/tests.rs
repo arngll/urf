@@ -1996,6 +1996,15 @@ fn a_switch_with_one_port_is_refused() {
 }
 
 #[test]
+fn a_switched_port_that_names_a_port_to_digipeat_to_is_refused() {
+    let vhf = "switch \"lan\"\n    digipeat-to 2";
+    assert_eq!(
+        refusal(&with_uhf(vhf, "switch \"lan\"")),
+        "port \"vhf\" digipeat-to = \"2\": a port of a switch repeats a frame toward its next station"
+    );
+}
+
+#[test]
 fn a_port_names_the_port_it_digipeats_to() {
     let cfg = Config::parse(&config_with_ax25("digipeat-to 2")).unwrap();
     assert_eq!(cfg.ports["vhf"].digipeat_to, Some(port::Num::new(2).unwrap()));

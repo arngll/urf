@@ -9,17 +9,20 @@ use crossbeam_channel::Receiver;
 use protocol::arngll::beacon::MacCommand;
 use protocol::arngll::relay::{Ack, acknowledgment};
 use protocol::arngll::{Direction, FrameInfo, FrameType, NetworkId};
+use protocol::ax25::n_n::{Alias, Kind};
 use protocol::ax25::state::NegotiatedParams;
 use urf::arngll::HamAddr;
 use urf::arngll::testing::ham;
 use urf::arngll::wire::{Destination, Received};
+use urf::ax25::codec::{Frame, Unnumbered};
 use urf::packet::link::{Framing, Mode, Modulation};
 use urf::station::testing::id;
+use urf_protocol::ax25::{Final, Pid, Poll};
 
-use crate::config::Medium;
-use crate::listener::Arrivals;
-use crate::port::{self, Leaving, Mac};
-use crate::switch::Handle;
+use crate::config::{Digipeat, Medium};
+use crate::listener::{self, Arrivals};
+use crate::port::{self, Answers, Leaving, Mac};
+use crate::switch::{FromLink, Handle, Owner, Taps};
 
 const VHF: port::Num = port::num(1);
 const UHF: port::Num = port::num(2);
@@ -37,6 +40,14 @@ impl Switched {
     }
 
     fn with_uhf(uhf: impl FnOnce(Mac) -> Mac) -> Self {
+        Self::with(|vhf| vhf, uhf)
+    }
+
+    fn with_vhf(vhf: impl FnOnce(Mac) -> Mac) -> Self {
+        Self::with(vhf, |uhf| uhf)
+    }
+
+    fn with(vhf: impl FnOnce(Mac) -> Mac, uhf: impl FnOnce(Mac) -> Mac) -> Self {
         let mut leaving = BTreeMap::new();
         let mut port = |num, name| {
             let (tx, rx) = crossbeam_channel::unbounded();
@@ -44,7 +55,7 @@ impl Switched {
             Mac::station_for_tests(name, "NJ7P", tx)
         };
         let ports = [
-            (VHF, port(VHF, "vhf").with_switch("lan")),
+            (VHF, vhf(port(VHF, "vhf")).with_switch("lan")),
             (UHF, uhf(port(UHF, "uhf")).with_switch("lan")),
             (HF, port(HF, "hf").with_switch("lan")),
             (APART, port(APART, "apart")),
@@ -76,6 +87,12 @@ impl Switched {
         self
     }
 
+    fn knowing_ax25(self, station: &str, port: port::Num) -> Self {
+        self.hears(port, &ui("NJ7P", station, &[]));
+        assert_eq!(self.sent(), []);
+        self
+    }
+
     fn listens_on_vhf(&self) -> Arrivals<Received> {
         let bound = self.handle.listeners().bind_arngll(VHF, ham("NJ7P"), Vec::new(), None);
         self.handle.listeners().listen_arngll(bound).expect("nobody listens on it yet")
@@ -88,6 +105,24 @@ fn data(dst: HamAddr, src: &str) -> FrameInfo {
 
 fn ack(from: &str, frame: &[u8]) -> Vec<u8> {
     Ack { acs: acknowledgment(frame), from: ham(from) }.frame().to_vec(&[])
+}
+
+fn along(mut frame: Frame, hops: &[(&str, bool)]) -> Vec<u8> {
+    let hops: Vec<_> = hops.iter().map(|&(hop, repeated)| (id(hop), repeated)).collect();
+    frame.along(&hops);
+    frame.encode().to_vec()
+}
+
+fn ui(dst: &str, src: &str, hops: &[(&str, bool)]) -> Vec<u8> {
+    ui_of(dst, src, hops, b"hello")
+}
+
+fn ui_of(dst: &str, src: &str, hops: &[(&str, bool)], info: &[u8]) -> Vec<u8> {
+    along(Frame::ui(id(dst), id(src), &[], Pid::NoLayer3, info), hops)
+}
+
+fn sabm(dst: &str, src: &str, hops: &[(&str, bool)]) -> Vec<u8> {
+    along(Frame::command_u(id(dst), id(src), Unnumbered::Sabm, Poll::Poll), hops)
 }
 
 fn on(ports: &[port::Num], raw: &[u8]) -> Vec<(port::Num, Bytes)> {
@@ -205,4 +240,150 @@ fn nothing_passes_to_or_from_a_port_that_names_no_switch() {
     let raw = data(ham("KZ2X"), "N7LEM").to_vec(b"hello");
     assert_eq!(station.sent_after_hearing(APART, &raw), []);
     assert_eq!(station.sent_after_hearing(VHF, &raw), on(&[UHF, HF], &raw));
+}
+
+#[test]
+fn an_ax25_frame_leaves_by_the_port_its_next_station_was_heard_on_unaltered() {
+    let station = Switched::new().knowing_ax25("KZ2X", UHF).knowing_ax25("K1MAL", HF);
+    for (port, raw) in [
+        (UHF, ui("KZ2X", "N7LEM", &[])),
+        (UHF, sabm("KZ2X", "N7LEM", &[("W1AW", true)])),
+        (HF, sabm("KZ2X", "N7LEM", &[("W1AW", true), ("K1MAL", false)])),
+    ] {
+        assert_eq!(station.sent_after_hearing(VHF, &raw), on(&[port], &raw));
+    }
+}
+
+#[test]
+fn an_ax25_frame_for_a_station_heard_on_the_port_it_arrived_on_goes_nowhere() {
+    let station = Switched::new().knowing_ax25("KZ2X", VHF);
+    assert_eq!(station.sent_after_hearing(VHF, &sabm("KZ2X", "N7LEM", &[])), []);
+}
+
+#[test]
+fn an_ax25_frame_for_a_station_not_heard_goes_to_every_other_port_of_the_switch() {
+    let station = Switched::new();
+    let raw = sabm("KZ2X", "N7LEM", &[]);
+    assert_eq!(station.sent_after_hearing(VHF, &raw), on(&[UHF, HF], &raw));
+}
+
+#[test]
+fn a_nodes_broadcast_goes_to_every_other_port_and_is_also_taken() {
+    let (tap, tapped) = crossbeam_channel::bounded(1);
+    let Switched { handle, leaving } = Switched::new();
+    let handle = handle.with_taps(Taps([(Owner::Netrom, tap.into())].into()));
+    let station = Switched { handle, leaving };
+    let raw = Frame::ui(id("NODES"), id("KZ2X"), &[], Pid::NetRom, b"nodes").encode();
+    assert_eq!(station.sent_after_hearing(VHF, &raw), on(&[UHF, HF], &raw));
+    assert!(matches!(tapped.try_recv(), Ok(FromLink::Nodes { .. })));
+}
+
+#[test]
+fn a_call_to_this_station_is_answered_where_it_was_heard_and_not_sent_on() {
+    let station = Switched::new();
+    let raw = sabm("NJ7P-7", "N7LEM", &[]);
+    let every = listener::Ports::Every;
+    let address = listener::Address::Station(id("NJ7P-7"));
+    let _calls = station.handle.listeners().open(listener::Kind::Ax25, address, every);
+    assert_eq!(station.sent_after_hearing(VHF, &raw), []);
+
+    let dm = Frame::response_u(id("N7LEM"), id("NJ7P"), Unnumbered::Dm, Final::Final).encode();
+    let unserved = sabm("NJ7P", "N7LEM", &[]);
+    assert_eq!(station.sent_after_hearing(VHF, &unserved), on(&[VHF], &dm));
+}
+
+#[test]
+fn a_frame_a_digipeater_repeated_teaches_the_digipeaters_port_and_not_the_sources() {
+    let station = Switched::new().knowing_ax25("N7LEM", VHF);
+    station.hears(UHF, &ui("NJ7P", "N7LEM", &[("K1MAL", true)]));
+    assert_eq!(station.sent(), []);
+    let to_the_source = ui("N7LEM", "KZ2X", &[]);
+    assert_eq!(station.sent_after_hearing(HF, &to_the_source), on(&[VHF], &to_the_source));
+    let to_the_digipeater = ui("N7LEM", "KZ2X", &[("K1MAL", false)]);
+    assert_eq!(station.sent_after_hearing(HF, &to_the_digipeater), on(&[UHF], &to_the_digipeater));
+}
+
+#[test]
+fn a_digipeated_frame_leaves_by_the_port_its_next_station_was_heard_on_or_by_every_port() {
+    let station = Switched::new().knowing_ax25("KZ2X", UHF).knowing_ax25("K1MAL", VHF);
+    for (ports, dst) in [(&[UHF][..], "KZ2X"), (&[VHF], "K1MAL"), (&[VHF, UHF, HF], "W1AW")] {
+        let raw = sabm(dst, "N7LEM", &[("NJ7P", false)]);
+        let repeated = sabm(dst, "N7LEM", &[("NJ7P", true)]);
+        assert_eq!(station.sent_after_hearing(VHF, &raw), on(ports, &repeated), "{dst}");
+    }
+}
+
+#[test]
+fn a_frame_through_this_station_that_the_port_does_not_repeat_goes_nowhere() {
+    let station = Switched::with_vhf(|vhf| vhf.with_digipeating(Digipeat::Off));
+    assert_eq!(station.sent_after_hearing(VHF, &ui("KZ2X", "N7LEM", &[("NJ7P", false)])), []);
+}
+
+#[test]
+fn a_frame_passed_by_an_n_n_alias_leaves_as_a_digipeated_one_and_its_copy_goes_nowhere() {
+    let wide = || vec![Alias::new("WIDE", 2, Kind::Trace).unwrap()];
+    let station = Switched::with_vhf(|vhf| vhf.with_n_n(wide())).knowing_ax25("K1MAL", UHF);
+    let raw = ui("APRS", "N7LEM", &[("WIDE1-1", false), ("K1MAL", false)]);
+    let passed = ui("APRS", "N7LEM", &[("NJ7P", true), ("WIDE1", true), ("K1MAL", false)]);
+    assert_eq!(station.sent_after_hearing(VHF, &raw), on(&[UHF], &passed));
+    let copy = ui("APRS", "N7LEM", &[("W1AW", true), ("WIDE1-1", false)]);
+    assert_eq!(station.sent_after_hearing(VHF, &copy), []);
+}
+
+#[test]
+fn a_frame_for_an_address_held_only_on_another_port_is_sent_on_and_not_answered() {
+    let station = Switched::with_uhf(|uhf| {
+        uhf.answer(Answers { address: Some(id("VK3XX")), ..Answers::default() });
+        uhf
+    });
+    for raw in [sabm("VK3XX", "N7LEM", &[]), ui("KZ2X", "N7LEM", &[("VK3XX", false)])] {
+        assert_eq!(station.sent_after_hearing(VHF, &raw), on(&[UHF, HF], &raw));
+    }
+}
+
+#[test]
+fn a_frame_for_an_address_a_client_has_bound_on_the_port_is_not_sent_on() {
+    let station = Switched::new();
+    let only = |port| listener::Ports::Only([port].into());
+    let bound = listener::Address::Station(id("VK3XX"));
+    let _calls = station.handle.listeners().open(listener::Kind::Ax25, bound, only(VHF));
+    let raw = ui("VK3XX", "N7LEM", &[]);
+    assert_eq!(station.sent_after_hearing(VHF, &raw), []);
+    assert_eq!(station.sent_after_hearing(UHF, &raw), on(&[VHF, HF], &raw));
+}
+
+#[test]
+fn an_ax25_frame_longer_than_the_other_port_carries_is_dropped_there() {
+    let at_most = |octets| NegotiatedParams::v2_0_defaults().with_max_info_len(octets);
+    let station = Switched::with_uhf(|uhf| uhf.with_params(at_most(NonZeroU16::new(100).unwrap())));
+    let via = [("W1AW", true)];
+    let longest = ui_of("KZ2X", "N7LEM", &via, &[b'a'; 100]);
+    let too_long = ui_of("KZ2X", "N7LEM", &via, &[b'a'; 101]);
+    assert_eq!(station.sent_after_hearing(VHF, &longest), on(&[UHF, HF], &longest));
+    assert_eq!(station.sent_after_hearing(VHF, &too_long), on(&[HF], &too_long));
+}
+
+#[test]
+fn an_i_frame_of_a_modulo_128_link_may_be_as_long_as_the_other_port_carries() {
+    let at_most = |octets| NegotiatedParams::v2_0_defaults().with_max_info_len(octets);
+    let station = Switched::with_uhf(|uhf| uhf.with_params(at_most(NonZeroU16::new(100).unwrap())));
+    let i_frame = |octets| {
+        let mut raw = ui_of("KZ2X", "N7LEM", &[], &vec![b'a'; octets]);
+        raw.splice(14..15, [0, 0]);
+        raw
+    };
+    let longest = i_frame(100);
+    assert_eq!(station.sent_after_hearing(VHF, &longest), on(&[UHF, HF], &longest));
+    let too_long = i_frame(101);
+    assert_eq!(station.sent_after_hearing(VHF, &too_long), on(&[HF], &too_long));
+}
+
+#[test]
+fn no_ax25_frame_passes_to_or_from_a_port_that_names_no_switch() {
+    let station = Switched::new();
+    let raw = ui("KZ2X", "N7LEM", &[]);
+    assert_eq!(station.sent_after_hearing(APART, &raw), []);
+    let repeated = ui("KZ2X", "N7LEM", &[("NJ7P", true)]);
+    let through = ui("KZ2X", "N7LEM", &[("NJ7P", false)]);
+    assert_eq!(station.sent_after_hearing(APART, &through), on(&[APART], &repeated));
 }
