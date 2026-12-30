@@ -9,6 +9,7 @@ use crate::arngll::Direction;
 use crate::tests::frames::{ack, arngll, asking, ui};
 
 const SECOND: Duration = Duration::from_secs(1);
+const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const ACKNOWLEDGED_WITHIN: Duration = Duration::from_secs(18);
 
@@ -246,9 +247,80 @@ fn a_repeated_frame_leaves_by_the_port_its_next_station_was_heard_on_or_by_every
     let mut lan = lan();
     hear(&mut lan, UHF, &ui("QST", "KZ2X", &[]), now);
     let kz2x = Hop::Ax25(id("KZ2X"));
-    assert_eq!(lan.leaves_by(kz2x, now), Onward::Port(UHF));
-    assert_eq!(lan.leaves_by(Hop::Ax25(id("W1AW")), now), Onward::Each(vec![VHF, UHF, SHF]));
-    assert_eq!(lan.leaves_by(kz2x, now + HOUR), Onward::Each(vec![VHF, UHF, SHF]));
+    assert_eq!(lan.leaves_by(kz2x, VHF, now), Onward::Port(UHF));
+    assert_eq!(lan.leaves_by(Hop::Ax25(id("W1AW")), VHF, now), Onward::Each(vec![VHF, UHF, SHF]));
+    assert_eq!(lan.leaves_by(kz2x, VHF, now + HOUR), Onward::Each(vec![VHF, UHF, SHF]));
+}
+
+#[test]
+fn a_frame_goes_only_to_the_ports_that_take_part() {
+    let now = Instant::now();
+    let mut lan = lan();
+    hear(&mut lan, UHF, &cq_from("KZ2X"), now);
+    lan.set_taking_part(vec![VHF, SHF]);
+    assert_eq!(hear(&mut lan, VHF, &cq_from("N7LEM"), now), Onward::Each(vec![SHF]));
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), now), Onward::Nowhere);
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("K1MAL"), now), Onward::Each(vec![SHF]));
+}
+
+#[test]
+fn a_frame_heard_on_a_port_that_does_not_take_part_goes_nowhere_and_teaches() {
+    let now = Instant::now();
+    let mut lan = lan();
+    lan.set_taking_part(vec![VHF, SHF]);
+    assert_eq!(hear(&mut lan, UHF, &cq_from("KZ2X"), now), Onward::Nowhere);
+    lan.set_taking_part(vec![VHF, UHF, SHF]);
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), now), Onward::Port(UHF));
+}
+
+#[test]
+fn a_frame_for_every_station_goes_nowhere_when_no_other_port_takes_part() {
+    let mut lan = lan();
+    lan.set_taking_part(vec![VHF]);
+    assert_eq!(hear(&mut lan, VHF, &cq_from("N7LEM"), Instant::now()), Onward::Nowhere);
+}
+
+#[test]
+fn an_acknowledgment_is_awaited_only_for_a_frame_that_was_sent_on() {
+    let now = Instant::now();
+    let mut lan = lan();
+    let raw = asking(ham("KZ2X"), "N7LEM", None);
+    lan.set_taking_part(vec![VHF]);
+    assert_eq!(hear(&mut lan, VHF, &raw, now), Onward::Nowhere);
+    lan.set_taking_part(vec![VHF, UHF, SHF]);
+    assert_eq!(hear(&mut lan, UHF, &ack("KZ2X", 0x8515), now), Onward::Nowhere);
+}
+
+#[test]
+fn an_acknowledgment_does_not_go_to_a_port_that_no_longer_takes_part() {
+    let now = Instant::now();
+    let mut lan = lan();
+    let raw = asking(ham("KZ2X"), "N7LEM", None);
+    assert_eq!(hear(&mut lan, VHF, &raw, now), Onward::Each(vec![UHF, SHF]));
+    lan.set_taking_part(vec![UHF, SHF]);
+    assert_eq!(hear(&mut lan, UHF, &ack("KZ2X", 0x8515), now), Onward::Nowhere);
+}
+
+#[test]
+fn a_repeated_frame_leaves_by_no_port_unless_the_port_it_arrived_on_takes_part() {
+    let now = Instant::now();
+    let mut lan = lan();
+    let w1aw = Hop::Ax25(id("W1AW"));
+    lan.set_taking_part(vec![UHF, SHF]);
+    assert_eq!(lan.leaves_by(w1aw, VHF, now), Onward::Nowhere);
+    assert_eq!(lan.leaves_by(w1aw, UHF, now), Onward::Each(vec![UHF, SHF]));
+}
+
+#[test]
+fn a_station_is_forgotten_after_the_silence_that_was_set_last() {
+    let now = Instant::now();
+    let mut lan = lan();
+    hear(&mut lan, UHF, &cq_from("KZ2X"), now);
+    lan.forget_stations_after(5 * MINUTE);
+    let just_before = now + 5 * MINUTE - SECOND;
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), just_before), Onward::Port(UHF));
+    let after = now + 5 * MINUTE;
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), after), Onward::Each(vec![UHF, SHF]));
 }
 
 mod properties {
