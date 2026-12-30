@@ -776,7 +776,7 @@ fn assert_full_port_policies(vhf: &PortConfig, uhf: &PortConfig) {
             },
             beacon_interval: Some(Duration::from_secs(600)),
             protocol: 90,
-            network_name: Some("9AM-TALK".into()),
+            network_name: protocol::arngll::beacon::NetworkName::new("9AM-TALK"),
             netid: protocol::arngll::NetworkId::new(0x1337),
             security: None,
         }

@@ -46,7 +46,7 @@ pub enum Param {
     /// 2: what the station can do.
     Caps(Caps),
     /// 4: the network's name, UTF-8, at most 16 bytes.
-    NetworkName(String),
+    NetworkName(NetworkName),
     /// 6: the sender's temporary short address.
     Tsa(u16),
     /// 8: the physical layer's most transmissible unit, at least 127.
@@ -59,6 +59,21 @@ pub enum Param {
         /// The value as it came.
         value: Vec<u8>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetworkName(String);
+
+impl NetworkName {
+    const LONGEST: usize = 16;
+
+    pub fn new(name: &str) -> Option<Self> {
+        (name.len() <= Self::LONGEST).then(|| Self(name.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -254,10 +269,12 @@ impl Param {
     fn of(number: u16, value: &[u8]) -> Self {
         match (number, value) {
             (CAPS, [flags]) => Self::Caps(Caps::from_bits_retain(*flags)),
-            (NETWORK_NAME, text) if text.len() <= 16 => match std::str::from_utf8(text) {
-                Ok(name) => Self::NetworkName(name.to_owned()),
-                Err(_) => Self::Other { number, value: value.to_vec() },
-            },
+            (NETWORK_NAME, text) => {
+                match std::str::from_utf8(text).ok().and_then(NetworkName::new) {
+                    Some(name) => Self::NetworkName(name),
+                    None => Self::Other { number, value: value.to_vec() },
+                }
+            }
             (TSA, bytes) if bytes.len() <= 2 => Self::Tsa(be_u16(bytes)),
             (PHY_MTU, bytes) if bytes.len() <= 2 => match PhyMtu::new(be_u16(bytes)) {
                 Some(mtu) => Self::PhyMtu(mtu),
@@ -271,7 +288,7 @@ impl Param {
     fn wire(&self) -> (u16, Vec<u8>) {
         match self {
             Self::Caps(caps) => (CAPS, vec![caps.bits()]),
-            Self::NetworkName(name) => (NETWORK_NAME, name.as_bytes().to_vec()),
+            Self::NetworkName(name) => (NETWORK_NAME, name.as_str().as_bytes().to_vec()),
             Self::Tsa(tsa) => (TSA, uint(*tsa)),
             Self::PhyMtu(mtu) => (PHY_MTU, uint(mtu.get())),
             Self::Other { number, value } => (*number, value.clone()),

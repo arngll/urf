@@ -8,7 +8,7 @@ fn a_beacon_roundtrips_with_its_parameters_and_nonce() {
         protocol: 6,
         params: vec![
             Param::Caps(Caps::RELAY),
-            Param::NetworkName("9AM-TALK".into()),
+            Param::NetworkName(NetworkName::new("9AM-TALK").unwrap()),
             Param::Tsa(0x0123),
             Param::PhyMtu(PhyMtu::new(255).unwrap()),
             Param::Other { number: 300, value: vec![1, 2, 3] },

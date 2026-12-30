@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use protocol::arngll::beacon::{Beacon, Caps, Nonce, Param};
+use protocol::arngll::beacon::{Beacon, Caps, NetworkName, Nonce, Param};
 use protocol::arngll::{Direction, FrameInfo, FrameType};
 use urf::arngll::HamAddr;
 
@@ -37,7 +37,7 @@ pub(crate) struct Beacons {
 /// The beacon's content, fixed by the port's configuration.
 struct Said {
     protocol: u32,
-    network_name: Option<String>,
+    network_name: Option<NetworkName>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -7,7 +7,7 @@ fn policy(interval: Option<Duration>) -> PortArngll {
     PortArngll {
         beacon_interval: interval,
         protocol: 90,
-        network_name: Some("TEST".into()),
+        network_name: NetworkName::new("TEST"),
         ..PortArngll::default()
     }
 }
@@ -40,7 +40,10 @@ fn a_port_that_beacons_sends_one_every_interval_from_its_address_to_all_nodes() 
         beacon,
         Beacon {
             protocol: 90,
-            params: vec![Param::Caps(Caps::RELAY), Param::NetworkName("TEST".into()),],
+            params: vec![
+                Param::Caps(Caps::RELAY),
+                Param::NetworkName(NetworkName::new("TEST").unwrap()),
+            ],
             nonce: None,
         }
     );

@@ -281,7 +281,7 @@ pub(crate) struct PortArngll {
     /// multi-protocol.
     pub(crate) protocol: u32,
     /// The network's name in the beacons, at most 16 bytes.
-    pub(crate) network_name: Option<String>,
+    pub(crate) network_name: Option<protocol::arngll::beacon::NetworkName>,
     /// The network the port's frames are on.
     pub(crate) netid: protocol::arngll::NetworkId,
     /// How the port's frames are secured, when they are.
@@ -1015,10 +1015,10 @@ fn parse_port_arngll(doc: &kdl::KdlDocument) -> Result<PortArngll, Error> {
             policy.protocol = protocol;
         }
         if let Some(name) = kdl_str(children, "network-name")? {
-            if name.len() > 16 {
+            let Some(network_name) = protocol::arngll::beacon::NetworkName::new(&name) else {
                 return Err(invalid("network-name", name, "at most 16 bytes").into());
-            }
-            policy.network_name = Some(name);
+            };
+            policy.network_name = Some(network_name);
         }
         if let Some(netid) = urf::kdl::kdl_u16(children, "netid")? {
             policy.netid = protocol::arngll::NetworkId::new(netid);
