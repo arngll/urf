@@ -14,13 +14,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use tracing::{info, trace, warn};
+use tracing::{debug, info, trace, warn};
 use urf::arngll::link::Framing;
 
 use crate::busy;
 use crate::dama::{self, Departure, Sending};
 use crate::modem_adapter::{PortHandle, TransmitRequest};
-use crate::port::{Leaving, Mac, Num};
+use crate::port::{Leaving, Mac, Num, Waits};
 use crate::switch;
 
 /// Port-side connection to the switch: the shared routing table and
@@ -97,7 +97,9 @@ impl Port {
         loop {
             let idle = self
                 .until_beacon()
-                .map_or(SHUTDOWN_CHECK_INTERVAL, |until| until.min(SHUTDOWN_CHECK_INTERVAL));
+                .into_iter()
+                .chain(self.switch.until_hellos(self.port_id, Instant::now()))
+                .fold(SHUTDOWN_CHECK_INTERVAL, Duration::min);
             crossbeam_channel::select! {
                 recv(self.handle.rx) -> result => {
                     if let Ok(frame) = result {
@@ -137,6 +139,7 @@ impl Port {
             }
             self.switch.announcements_lapse(self.port_id, Instant::now());
             self.send_due_beacon();
+            self.switch.say_due_hellos(self.port_id, Instant::now());
             if self.shutdown.load(Ordering::Relaxed) {
                 // Graceful shutdown is now handled by link threads.
                 self.hear_from_masters();
@@ -214,7 +217,13 @@ impl Port {
 
     /// Wrap raw bytes in a TransmitRequest and send to the modem.
     fn transmit_to_modem(&self, departure: Departure) {
-        let Departure { leaving: Leaving { frame, mode, link }, skip_persistence } = departure;
+        let Departure { leaving: Leaving { frame, mode, link, waits }, skip_persistence } =
+            departure;
+        if let Some(reason) = waits.dropped_at(Instant::now()) {
+            crate::metrics::record_frame_dropped(reason);
+            debug!(port = %self.mac.name(), reason, "frame dropped: it waited too long to go out");
+            return;
+        }
         let place = match self.handle.tx.try_reserve() {
             Ok(place) => place,
             Err(e) => {
@@ -224,7 +233,18 @@ impl Port {
         };
         self.switch.transmitted((self.port_id, &self.mac), &frame, mode);
         let (modulation, framing) = crate::link_mode::asked(mode);
-        place.send(TransmitRequest { modulation, framing, payload: frame, skip_persistence, link });
+        let went_out = match waits {
+            Waits::HelloUntil { went_out, .. } => Some(went_out),
+            Waits::AsLongAsItTakes | Waits::SentOnUntil(_) => None,
+        };
+        place.send(TransmitRequest {
+            modulation,
+            framing,
+            payload: frame,
+            skip_persistence,
+            link,
+            went_out,
+        });
     }
 }
 

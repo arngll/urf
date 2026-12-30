@@ -55,7 +55,12 @@ pub struct Hello {
 }
 
 impl Hello {
+    pub(super) const COMMAND: u8 = 128;
     const LENGTH: usize = 15;
+
+    pub fn is_said_by(payload: &[u8]) -> bool {
+        payload.first() == Some(&Self::COMMAND)
+    }
 
     pub(super) fn parse(payload: &[u8]) -> Result<Self, Error> {
         let octets: &[u8; Self::LENGTH] =

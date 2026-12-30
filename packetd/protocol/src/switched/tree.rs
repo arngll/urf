@@ -165,10 +165,6 @@ impl Tree {
         self.ports.iter().map(|(&num, port)| (num, self.standing(num, port))).collect()
     }
 
-    pub fn takes_part(&self, num: port::Num) -> bool {
-        self.ports.get(&num).is_some_and(|port| self.standing(num, port) == Standing::TakesPart)
-    }
-
     fn standing(&self, num: port::Num, port: &Port) -> Standing {
         if !self.is_open(num, port) {
             Standing::Blocked

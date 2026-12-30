@@ -1,8 +1,9 @@
 # packetd's switch: frames between switched ports
 
-This is a design for the owner to edit and approve.  The first four of its
-stages are built: the IP modem's part, the model, and the switching of
-ARNGLL and AX.25 frames in packetd.  There is no spanning tree yet.
+This is a design for the owner to edit and approve.  All five of its
+stages are built: the IP modem's part, the model, the switching of
+ARNGLL and AX.25 frames in packetd, and the spanning tree, which is off
+unless the operator turns it on.
 
 ## The problem
 
@@ -365,7 +366,15 @@ port it compares what it would say with what it heard: if its own hello
 is the better, or it has heard none, the channel is its to serve.  A
 port that is the root port or the switch's to serve is open, and any
 other is blocked.  A blocked port carries hellos and this station's own
-frames, and nothing is sent on to it or from it.
+frames, and nothing is sent on to it or from it.  That holds for every
+frame the switch would send on: an AX.25 frame that this station
+digipeats is one of them, and an acknowledgment whose way back is a port
+that no longer takes part goes nowhere.
+
+A hello heard is for the tree only.  The switch learns no station from
+it, and one of another network is neither taken nor sent on.  packetd
+logs a line when a port is blocked, opens or begins to take part, and
+when the root changes.
 
 A radio channel is one port of a switch.  The owner's words: the ARNGLL
 specification "defines how it behaves in a single shared medium; we may
@@ -416,7 +425,10 @@ is gone.
 
 How long a frame is held.  The third term of the wait is a promise the
 switch has to keep: it drops, and counts, a frame that has waited for a
-channel longer than that many hello times.
+channel longer than that many hello times.  packetd keeps it for as long
+as the frame is its own to hold, which is until it gives the frame to
+the port's modem.  The modem then waits for a clear channel without a
+limit, and packetd cannot take the frame back (open point 6).
 
 The numbers.  The rules above leave four numbers to choose.  They are
 fixed in the code and are not keys.  Two hellos in a row may be lost,
@@ -459,6 +471,12 @@ frames on, and a switch that hears the others and is not heard does not
 close a loop.  The model has every running switch say every hello; this
 rule holds the code to that.
 
+A hello has gone out when the port's modem answers that it sent it, and
+one that is answered after the next is due counts as not said.  When a
+hello time ends, the switch first counts the silence and the wait of
+each port, and then says the next hello, which carries what it believes
+after counting.
+
 A switch whose tree is off.  Such a switch takes no hello.  To it a
 hello is a frame for the broadcast address, and it sends the hello on as
 it does any other.  The switches around it whose tree is on then hear
@@ -468,9 +486,11 @@ switch may hear its own hello that way, on another of its ports, and it
 may also when two of its ports are on one channel.  It treats that hello
 as any other.  The number of the port a hello left by is the last thing
 compared, so of two ports of one switch that hear each other, the one
-with the lesser number serves and the other is blocked.  For the same
-reason a port keeps a newer hello in place of the one it keeps when both
-came from the same port of the same switch, and not merely from the same
+with the lesser number serves and the other is blocked.  A port that
+hears the very hello it sent is blocked too, since what it sends comes
+back to it.  Because one switch may be heard from two of its ports, a
+port keeps a newer hello in place of the one it keeps when both came
+from the same port of the same switch, and not merely from the same
 switch.
 
 What a hello looks like on the air.  A hello is an ARNGLL MAC command
@@ -497,9 +517,18 @@ MAC command it does not know.  On a port with security a hello is sealed
 and opened as the port's other frames for the broadcast address are, so
 the switches of one tree hold the network's key; a hello that a switch
 cannot open is to it a frame for the broadcast address like any other.
-A switch whose tree is on needs an ARNGLL address for its identity, and
-packetd refuses at start a switch with `spanning-tree` on at a station
-that has none.
+A hello whose counter was used before, or whose sender's counter the
+switch does not know, is neither taken nor sent on.  In the second case
+the switch asks the sender for a beacon, as it does for any secured
+frame, and takes the sender's next hello.
+
+A switch whose tree is on needs an ARNGLL address for its identity.  The
+station's addresses are not in packetd's configuration; a client gives
+them with `Control.Configure`.  So packetd refuses a station identity
+with no ARNGLL address when a switch has `spanning-tree` on.  Until the
+station has one, such a switch says no hello and none of its ports takes
+part.  When the address changes the switch is another switch to the
+others, and starts its tree over.
 
 ### Detecting a loop directly
 
@@ -609,7 +638,8 @@ That is the use the modem's ARNGLL table is for.
 3. Switched ports, learning, where a frame goes and acknowledgments,
    for ARNGLL frames.  This stage is built.
 4. AX.25 frames across the switch.  This stage is built.
-5. The spanning tree, off unless the operator turns it on.
+5. The spanning tree, off unless the operator turns it on.  This stage is
+   built.
 
 ## Open points
 
@@ -626,3 +656,13 @@ That is the use the modem's ARNGLL table is for.
 4. The model counts the hellos that may be lost in all, where the rules
    speak of hellos lost in a row, and its runs use a silence of two
    hello times where the code uses three.
+5. Switches whose `hello` keys differ can close a loop for a time.  A
+   switch that starts counts its wait by its own key until it hears the
+   root.  One with a hello time of a second, joining a tree whose root
+   has a minute, sends frames on after six seconds, and may not hear the
+   root's hello for most of a minute.  The rules do not cover this.
+   Until they do, the operators of one tree have to give `hello` the
+   same value.
+6. The modem interface has no limit on how long the modem may hold a
+   frame while it waits for a clear channel, so a frame can go out later
+   than the wait allows for.

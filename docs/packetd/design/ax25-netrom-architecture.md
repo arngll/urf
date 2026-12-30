@@ -66,6 +66,7 @@ packetd/
 │       ├── arngll/
 │       │   ├── mod.rs
 │       │   ├── frame.rs   # FrameInfo, Direction, FCF, NetworkId, frame types
+│       │   ├── hello.rs   # A switch's hello, MAC command 128
 │       │   └── relay.rs   # Pure relay function
 │       ├── netrom/
 │       │   ├── mod.rs
@@ -80,6 +81,8 @@ packetd/
 │   ├── switch.rs          # switch::Handle (links, identities, listeners),
 │   │                      #   run_management (link lifecycle)
 │   ├── switch/table.rs    # The table of links and held calls
+│   ├── switch/onward.rs   # Frames sent on between switched ports
+│   ├── switch/spanning.rs # A switch's spanning tree: hellos, their timer
 │   ├── port.rs            # port::Mac, the port's typed face
 │   ├── port_thread.rs     # Thin per-port I/O thread
 │   ├── link_thread.rs     # Per-link OS thread (state machine,
@@ -7050,6 +7053,23 @@ a DAMA master (see DAMA slave, below).
    mode, but an ARNGLL frame always as plain HDLC.  The state is one
    `switched::Ports` for each switch, behind a lock that its ports share.
    [packet-switch.md](packet-switch.md) has the rules.
+
+   Behind the same lock is the spanning tree of a switch that has one,
+   `switched::tree::Tree`, which has no clock and does no I/O.  A frame
+   that may be a hello goes to `Handle::hear_command_to_all` before the
+   steps above, because a frame with security can be opened only once.
+   Each port's thread wakes when the next hello is due, and the first of
+   them to ask ends the hello time and says the hellos of all the
+   switch's ports (`Handle::say_due_hellos`).  After every change the
+   tree tells `switched::Ports` which ports take part.
+
+   A frame on its way to a port's thread says how long it may wait there
+   (`port::Waits`).  The thread drops one that has waited too long when it
+   would give it to the modem, and counts it for `switched_too_late`, or
+   for `hello_too_late` when it is a hello.  A hello also carries a flag,
+   `port::WentOut`, which the modem adapter sets when the modem answers
+   that it sent the frame, and which the tree reads when the hello time
+   ends.
 
 **DAMA slave.**  On some European channels a DAMA master
 coordinates every transmission: a station sends only in the turn a poll

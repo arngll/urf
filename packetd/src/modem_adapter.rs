@@ -18,7 +18,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tracing::{info, warn};
 
 use crate::busy::Report;
-use crate::port::NoRoute;
+use crate::port::{NoRoute, WentOut};
 
 /// Channel capacity for per-port frame queues.
 const CHANNEL_CAPACITY: usize = 64;
@@ -68,6 +68,7 @@ pub(crate) struct TransmitRequest {
     pub(crate) payload: bytes::Bytes,
     pub(crate) skip_persistence: bool,
     pub(crate) link: Option<Sender<NoRoute>>,
+    pub(crate) went_out: Option<WentOut>,
 }
 
 /// Handle to the running modem adapter.
@@ -422,11 +423,16 @@ const MAX_TRANSMIT_ATTEMPTS: u32 = 5;
 
 const MAX_UNANSWERED: usize = 64;
 
+struct Unanswered {
+    link: Option<Sender<NoRoute>>,
+    went_out: Option<WentOut>,
+}
+
 struct TransmitStream<'a> {
     channel: &'a str,
     frames: Option<tokio::sync::mpsc::Sender<modem_api::TransmitRequest>>,
     results: tonic::Streaming<modem_api::TransmitResponse>,
-    unanswered: VecDeque<Option<Sender<NoRoute>>>,
+    unanswered: VecDeque<Unanswered>,
     port: &'a Sender<Report>,
 }
 
@@ -487,7 +493,8 @@ impl<'a> TransmitStream<'a> {
     }
 
     fn hand_over(&mut self, request: TransmitRequest) {
-        let TransmitRequest { modulation, framing, payload, skip_persistence, link } = request;
+        let TransmitRequest { modulation, framing, payload, skip_persistence, link, went_out } =
+            request;
         let request = modem_api::TransmitRequest {
             channel: self.channel.to_owned(),
             modulation: modulation as i32,
@@ -498,16 +505,22 @@ impl<'a> TransmitStream<'a> {
         if self.unanswered.is_empty() {
             self.is_sending(true);
         }
-        self.unanswered.push_back(link);
+        self.unanswered.push_back(Unanswered { link, went_out });
         if let Some(frames) = &self.frames {
             let _ = frames.try_send(request);
         }
     }
 
     fn answered(&mut self, result: &modem_api::TransmitResponse) {
-        let link = self.unanswered.pop_front().flatten();
+        let answers = self.unanswered.pop_front();
         if self.unanswered.is_empty() {
             self.is_sending(false);
+        }
+        let Some(Unanswered { link, went_out }) = answers else {
+            return;
+        };
+        if let Some(went_out) = went_out.filter(|_| result.accepted) {
+            went_out.tell();
         }
         if !result.accepted {
             crate::metrics::record_frame_dropped("transmit_rejected");

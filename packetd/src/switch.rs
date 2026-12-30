@@ -7,6 +7,7 @@
 //! Management commands ([`Command`]) are private to this module —
 //! callers interact through typed methods on [`Handle`].
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::sync::Arc;
@@ -43,12 +44,13 @@ use crate::beacon::Ends;
 use crate::heard::Arrival;
 use crate::listener::{self, Called, Listeners, NotTaken, Through};
 use crate::pids::{Carries, Unlisted};
-use crate::port;
+use crate::port::{self, Waits};
 use crate::served::{Abandoning, thread_for};
 use crate::session;
 use crate::sync::{AtomicBool, AtomicU64, Mutex, RwLock};
 
 mod onward;
+mod spanning;
 mod table;
 
 use onward::Switched;
@@ -1018,7 +1020,7 @@ impl Handle {
         let handle = Self {
             shared: Arc::new(Shared {
                 links: Arc::new(RwLock::new(Table::default())),
-                switched: Switched::from(&*ports),
+                switched: Switched::joining(&ports, &BTreeMap::new()),
                 ports,
                 max_links,
                 listeners: Listeners::new(),
@@ -1234,7 +1236,7 @@ impl Handle {
             Ok(protocol::LinkFrame::Arngll(..)) | Err(_) => None,
         };
         let mode = mac.mode_to(next, given);
-        Some((mac, port::Leaving { frame: bytes, mode, link }))
+        Some((mac, port::Leaving { frame: bytes, mode, link, waits: Waits::AsLongAsItTakes }))
     }
 
     pub(crate) fn transmit_arngll(
@@ -1244,14 +1246,24 @@ impl Handle {
         modulation: Option<Modulation>,
         framing: arngll::link::Framing,
     ) {
-        let Some(mac) = self.transmitting_on(id) else {
-            return;
-        };
+        if let Some((mac, leaving)) = self.arngll_leaving(id, frame, modulation, framing) {
+            mac.transmit(leaving);
+        }
+    }
+
+    fn arngll_leaving(
+        &self,
+        id: port::Num,
+        frame: Bytes,
+        modulation: Option<Modulation>,
+        framing: arngll::link::Framing,
+    ) -> Option<(&port::Mac, port::Leaving)> {
+        let mac = self.transmitting_on(id)?;
         let mode = mac.mode_to(None, None).map(|default| {
             let modulation = modulation.unwrap_or(default.modulation);
             Mode::from(arngll::link::Mode { modulation, framing })
         });
-        mac.transmit(port::Leaving { frame, mode, link: None });
+        Some((mac, port::Leaving { frame, mode, link: None, waits: Waits::AsLongAsItTakes }))
     }
 
     pub(crate) fn transmitted(
@@ -1481,6 +1493,11 @@ impl Handle {
 
         let classified = protocol::classify(raw);
         self.observed((port_id, mac), &classified, raw, How::Received(reception));
+        if let Ok(frame) = &classified
+            && self.hear_command_to_all((port_id, mac), frame, raw, reception, now)
+        {
+            return;
+        }
         let for_another_station = classified
             .as_ref()
             .is_ok_and(|frame| self.switch_onward((port_id, mac), frame, raw, now));
@@ -1534,8 +1551,9 @@ impl Handle {
 
         // Retransmit if we digipeated but the frame isn't for us here.
         if !for_us {
+            let waits = self.waits_when_sent_on(port_id, now);
             for port in leaving {
-                self.transmit_on_port(port, frame.encode(), None);
+                self.send_ax25_on(port, frame.encode(), waits.clone());
             }
         }
 
@@ -2000,8 +2018,20 @@ impl Handle {
         reception: Option<Reception>,
         now: Instant,
     ) {
+        let opened = mac.hear_arngll(frame, now);
+        self.take_opened((port_id, mac), frame, opened, reception, now);
+    }
+
+    fn take_opened(
+        &self,
+        (port_id, mac): (port::Num, &port::Mac),
+        frame: &Arrived<'_>,
+        opened: Result<Cow<'_, [u8]>, crate::security::NotHeard>,
+        reception: Option<Reception>,
+        now: Instant,
+    ) {
         use crate::security::NotHeard;
-        match mac.hear_arngll(frame, now) {
+        match opened {
             Ok(opened) => self.take_arngll((port_id, mac), frame, &opened, reception, now),
             Err(NotHeard::Repeat) => {
                 self.acknowledge_arngll(port_id, frame, reception);

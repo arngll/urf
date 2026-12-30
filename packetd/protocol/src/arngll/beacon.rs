@@ -190,8 +190,6 @@ impl<'a> FromExternalError<Input<'a>, Error> for Error {
 /// The most a protocol number can be: three bytes of seven bits.
 pub const MAX_PROTOCOL: u32 = urf::arngll::Protocol::MOST;
 
-const HELLO: u8 = 128;
-
 const CAPS: u16 = 2;
 const NETWORK_NAME: u16 = 4;
 const TSA: u16 = 6;
@@ -313,7 +311,7 @@ impl MacCommand {
                     })
                 },
             ),
-            HELLO => token::rest.try_map(Hello::parse).map(Self::Hello),
+            Hello::COMMAND => token::rest.try_map(Hello::parse).map(Self::Hello),
             number => token::rest.map(|payload: &[u8]| Self::Other {
                 number,
                 payload: payload.to_vec(),
@@ -341,7 +339,7 @@ impl MacCommand {
                 report.tx_power.cast_unsigned(),
             ],
             Self::Hello(hello) => {
-                let mut out = vec![HELLO];
+                let mut out = vec![Hello::COMMAND];
                 out.extend(hello.encode());
                 out
             }

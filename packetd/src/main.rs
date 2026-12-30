@@ -337,9 +337,12 @@ fn switch_over(
     let (switch, mgmt_rx) =
         switch::Handle::with_max_links(Arc::new(switch_ports), config.node.max_links);
     let user_access = config.rose.as_ref().and_then(|rose| rose.user_access);
-    let switch = switch.with_taps(taps).with_rose_users(
-        user_access.map(|access| switch::RoseUsers { link_resets: access.link_resets }),
-    );
+    let switch = switch
+        .with_taps(taps)
+        .with_rose_users(
+            user_access.map(|access| switch::RoseUsers { link_resets: access.link_resets }),
+        )
+        .with_spanning_trees(&config.spanning_trees);
     (switch, mgmt_rx)
 }
 

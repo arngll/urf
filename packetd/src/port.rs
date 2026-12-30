@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU16, NonZeroU32};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -25,6 +27,7 @@ use crate::dama;
 use crate::heard;
 use crate::security::{NotSent, Outgoing};
 use crate::switch::Owner;
+use crate::sync::AtomicBool;
 
 pub(crate) use urf::port::{LOCAL, LOCAL_NAME, Name, Num};
 
@@ -130,6 +133,43 @@ pub(crate) struct Leaving {
     pub(crate) frame: Bytes,
     pub(crate) mode: Option<Mode>,
     pub(crate) link: Option<crossbeam_channel::Sender<NoRoute>>,
+    pub(crate) waits: Waits,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Waits {
+    AsLongAsItTakes,
+    SentOnUntil(Instant),
+    HelloUntil { until: Instant, went_out: WentOut },
+}
+
+impl Waits {
+    pub(crate) fn dropped_at(&self, now: Instant) -> Option<&'static str> {
+        match self {
+            Self::SentOnUntil(until) if now > *until => Some("switched_too_late"),
+            Self::HelloUntil { until, .. } if now >= *until => Some("hello_too_late"),
+            Self::AsLongAsItTakes | Self::SentOnUntil(_) | Self::HelloUntil { .. } => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct WentOut(Arc<AtomicBool>);
+
+impl Default for WentOut {
+    fn default() -> Self {
+        Self(Arc::new(AtomicBool::new(false)))
+    }
+}
+
+impl WentOut {
+    pub(crate) fn tell(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn is_told(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
 }
 
 /// The port's typed face to upper layers.

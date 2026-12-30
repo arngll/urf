@@ -214,6 +214,10 @@ impl From<stack::Refused> for Status {
             stack::Refused::NotOffered(why) => {
                 status::refused(ErrorReason::ProtocolNotOffered, why)
             }
+            stack::Refused::NoArngllAddress => {
+                let why = "a switch of this station has its spanning tree on and needs an address";
+                status::field(ErrorReason::Malformed, &Malformed::new("identity.arngll", why))
+            }
             stack::Refused::UnknownNeighbor(at) => {
                 let why = format!("{} is not a configured neighbor on that port", at.id);
                 status::refused(ErrorReason::NeighborNotFound, why)

@@ -42,6 +42,7 @@ const NO_FLEXNET: &str = "this node does no FlexNet";
 pub(crate) enum Refused {
     Changed { generation: u64 },
     NotOffered(&'static str),
+    NoArngllAddress,
     UnknownNeighbor(Via<port::Num>),
     NeighborInUse(Via<port::Num>, Owner),
 }
@@ -344,6 +345,9 @@ impl Inner {
         }
         if identity.flexnet.is_some() && self.flexnet.is_none() {
             return Err(Refused::NotOffered(NO_FLEXNET));
+        }
+        if identity.arngll.is_none() && self.switch.has_spanning_tree() {
+            return Err(Refused::NoArngllAddress);
         }
         Ok(())
     }
