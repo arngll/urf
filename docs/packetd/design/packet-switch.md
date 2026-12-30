@@ -625,9 +625,10 @@ four holds.  With a frame held one hello time on each channel and no
 hello lost, three sends a frame twice and four holds.  Lost hellos and
 held frames together have not been run.
 
-The code is tested as the model is stepped, and two packetd stations
-joined through channels of the IP modem show a frame crossing a switch.
-That is the use the modem's ARNGLL table is for.
+The code is tested as the model is stepped.  Three packetd stations in a
+row, joined through channels of the IP modem, show AX.25 and ARNGLL
+frames crossing the switch of the station in the middle.  That is the use
+the modem's ARNGLL table is for.
 
 ## Stages
 

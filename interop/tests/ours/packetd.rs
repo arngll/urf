@@ -15,3 +15,4 @@ mod netrom;
 mod reorder;
 mod rose;
 mod socket;
+mod switch;
