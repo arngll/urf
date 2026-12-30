@@ -3,9 +3,8 @@
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use urf::station::Pattern;
-
 use super::*;
+use crate::hops::Hop;
 use crate::routes::{NotSent, pattern};
 use crate::testing::ui;
 
@@ -27,12 +26,12 @@ fn stations() -> Stations {
     Stations::new([("kw1u".parse().unwrap(), 0)], nodes(), [UDP0, UDP1])
 }
 
-fn nodes() -> [Pattern; 1] {
-    [pattern("nodes").unwrap()]
+fn nodes() -> Broadcast {
+    Broadcast { names: vec![pattern("nodes").unwrap()], arngll: false }
 }
 
 fn unknown(station: &str) -> Result<Vec<Address>, NotSent> {
-    Err(NotSent::Unknown(station.parse().unwrap()))
+    Err(NotSent::Unknown(Hop::Ax25(station.parse().unwrap())))
 }
 
 fn from(src: &str) -> Vec<u8> {

@@ -27,6 +27,11 @@ channel "f6bvp" {
     route "*"     udp "udp0" "*"
 }
 
+channel "test" {
+    broadcast "nodes" arngll=#true
+    route "peer" udp "udp1" "127.0.0.1" 10096
+}
+
 channel "kiss" {
     route "*" kiss listen "tcp0" "*"
 }
@@ -80,6 +85,8 @@ fn check_says_what_was_read() {
          channel inet route G8PZT: xaxtcp connect to KIDDER at g8pzt.ath.cx:9393 from KZ2X-10\n\
          channel f6bvp route F6BVP: udp to [2001:db8::1]:10096 from udp0\n\
          channel f6bvp route *: udp to and from anyone on udp0\n\
+         channel test broadcast: NODES arngll=#true\n\
+         channel test route PEER: udp to 127.0.0.1:10096 from udp1\n\
          channel kiss route *: kiss listen on tcp0 for anyone"
     );
 }
@@ -102,7 +109,11 @@ fn a_file_is_read_to_its_sockets_and_channels() {
             mtu: 330,
             udp: vec![Socket { name: "udp0".into(), bind }],
             tcp: vec![],
-            channels: vec![Channel { name: "inet".into(), broadcast: vec![], routes: vec![route] }],
+            channels: vec![Channel {
+                name: "inet".into(),
+                broadcast: Broadcast::default(),
+                routes: vec![route]
+            }],
         })
     );
 }
@@ -157,6 +168,23 @@ fn a_name_on_the_broadcast_line_that_is_no_station_is_refused() {
     assert_eq!(
         with_broadcast("\"*\""),
         "channel \"b\" broadcast = \"*\": invalid character in callsign: *"
+    );
+}
+
+#[test]
+fn a_broadcast_line_allows_arnglls_groups_only_when_it_says_so() {
+    let allows = |line: &str| {
+        let route = "route \"*\" udp \"udp0\" \"*\"";
+        let config = Config::parse(&with_routes(&format!("{route}\n{line}")));
+        config.map(|config| config.channels[1].broadcast.arngll).map_err(|e| e.to_string())
+    };
+    assert_eq!(allows("broadcast \"NODES\" arngll=#true"), Ok(true));
+    assert_eq!(allows("broadcast \"NODES\" arngll=#false"), Ok(false));
+    assert_eq!(allows("broadcast \"NODES\""), Ok(false));
+    assert_eq!(allows(""), Ok(false));
+    assert_eq!(
+        allows("broadcast \"NODES\" arngll=\"yes\""),
+        Err("channel \"b\" broadcast arngll = \"yes\": expected #true or #false".to_owned())
     );
 }
 

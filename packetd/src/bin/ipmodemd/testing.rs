@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: ISC
 
+use protocol::arngll::relay::Ack;
+use protocol::arngll::{Direction, FrameInfo};
+use urf::arngll::HamAddr;
+use urf::arngll::testing::ham;
+
 pub(crate) const SABM: &[u8] = b"\x3f";
 pub(crate) const SABME: &[u8] = b"\x7f";
 pub(crate) const DISC: &[u8] = b"\x53";
@@ -18,6 +23,15 @@ pub(crate) fn frame(dst: &str, src: &str, via: &[(&str, bool)], rest: &[u8]) -> 
     }
     frame.extend(rest);
     frame
+}
+
+pub(crate) fn arngll(dst: HamAddr, src: &str, relay: Option<(&str, Direction)>) -> Vec<u8> {
+    let relay = relay.map(|(relay, direction)| (ham(relay), direction));
+    FrameInfo::data(dst, ham(src), relay).to_vec(b"hi")
+}
+
+pub(crate) fn ack(from: &str) -> Vec<u8> {
+    Ack { acs: 0x1234, from: ham(from) }.frame().to_vec(&[])
 }
 
 fn subfield(address: &str, high_bit: bool, last: bool) -> [u8; 7] {

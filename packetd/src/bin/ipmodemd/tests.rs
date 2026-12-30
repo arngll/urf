@@ -12,12 +12,14 @@ use tokio::net::{TcpListener, TcpSocket, UdpSocket};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 use tokio_util::codec::Decoder;
+use urf::arngll::HamAddr;
+use urf::arngll::testing::ham;
 use urf::listen;
 
 use config::{Bind, Socket};
 use peer::{Address, HostName, LOOK_UP_EVERY, NameLookup};
 use sockets::Sockets;
-use testing::{DISC, I, SABM, SABME, frame, ui};
+use testing::{DISC, I, SABM, SABME, ack, arngll, frame, ui};
 
 struct Answers {
     now: Mutex<Result<Vec<IpAddr>, io::ErrorKind>>,
@@ -139,6 +141,14 @@ fn a_datagram_whose_trailer_agrees_is_a_frame_and_one_that_does_not_is_not() {
     assert_eq!(frame_in(&corrupt), None);
     assert_eq!(frame_in(&with_trailer(b"1234567")), None, "nine bytes is a keepalive");
     assert_eq!(frame_in(&[]), None);
+}
+
+#[test]
+fn a_nine_byte_datagram_that_holds_an_arngll_acknowledgment_is_a_frame() {
+    let ack = b"\x21\x5c\xdc\x21\x48\x12\x34";
+    let datagram = with_trailer(ack);
+    assert_eq!(datagram.len(), 9);
+    assert_eq!(frame_in(&datagram), Some(&ack[..]));
 }
 
 #[test]
@@ -433,6 +443,89 @@ async fn a_frame_transmitted_to_a_peer_is_received_there_as_it_was() {
     let too_big = transmitted(&a, &to_n7lem_of(499)).await;
     assert!(!too_big.accepted);
     assert_eq!(too_big.error, "501 bytes with the trailer, and the peer reads 500");
+}
+
+fn arngll_over_udp(port: u16) -> Config {
+    file(&format!(
+        r#"
+socket "udp" bind udp "127.0.0.1" 0
+channel "link" {{
+    broadcast "NODES" arngll=#true
+    route "peer" udp "udp" "127.0.0.1" {port}
+}}
+"#
+    ))
+}
+
+#[tokio::test]
+async fn arngll_frames_and_acknowledgments_cross_between_the_channels_of_two_modems() {
+    let socket = arngll_over_udp(10093).udp;
+    let sockets_a = Sockets::bind(&socket, &[]).unwrap();
+    let sockets_b = Sockets::bind(&socket, &[]).unwrap();
+    let peered =
+        |sockets: &Sockets| arngll_over_udp(sockets.listeners.at("socket.udp").unwrap().port());
+    let (to_a, to_b) = (peered(&sockets_a), peered(&sockets_b));
+    let a = started_on(sockets_a, &to_b, no_names()).await;
+    let b = started_on(sockets_b, &to_a, no_names()).await;
+    let mut heard_at_a = hearing(&a).await;
+    let mut heard_at_b = hearing(&b).await;
+
+    let data = arngll(ham("N7LEM"), "KZ2X", None);
+    let answer = transmitted(&a, &data).await;
+    let error = "no route names ARNGLL station N7LEM and it has not been heard".to_owned();
+    assert_eq!(answer, modem::TransmitResponse { accepted: false, error, no_route: true });
+
+    let to_everyone = arngll(HamAddr::BROADCAST, "N7LEM", None);
+    assert_eq!(transmitted(&b, &to_everyone).await, accepted());
+    assert_eq!(next(&mut heard_at_a).await.payload, to_everyone);
+
+    assert_eq!(transmitted(&a, &data).await, accepted());
+    assert_eq!(next(&mut heard_at_b).await.payload, data);
+
+    let acknowledgment = ack("N7LEM");
+    assert_eq!(transmitted(&b, &acknowledgment).await, accepted());
+    assert_eq!(next(&mut heard_at_a).await.payload, acknowledgment);
+}
+
+#[tokio::test]
+async fn an_arngll_frame_for_more_than_one_address_is_refused_unless_the_channel_allows_it() {
+    let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let ipmodemd = started(&over_udp("127.0.0.1", port_of(&peer)), no_names()).await;
+    let to_everyone = transmitted(&ipmodemd, &arngll(HamAddr::BROADCAST, "KZ2X", None)).await;
+    let why = "the frame is for the ARNGLL group FFFF, and the channel's broadcast line does \
+               not say arngll=#true";
+    assert_eq!(to_everyone, refused(why.to_owned()));
+    let acknowledgment = transmitted(&ipmodemd, &ack("KZ2X")).await;
+    let why = "an ARNGLL acknowledgment names no destination, and the channel's broadcast line \
+               does not say arngll=#true";
+    assert_eq!(acknowledgment, refused(why.to_owned()));
+}
+
+#[tokio::test]
+async fn an_arngll_frame_from_one_peer_is_not_sent_on_to_another() {
+    let near = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let far = UdpSocket::bind((loopback(2), 0)).await.unwrap();
+    let config = file(&format!(
+        r#"
+socket "udp" bind udp "127.0.0.1" 0
+channel "link" {{
+    broadcast "NODES" arngll=#true
+    route "near" udp "udp" "127.0.0.1" {}
+    route "far"  udp "udp" "127.0.0.2" {}
+}}
+"#,
+        port_of(&near),
+        port_of(&far),
+    ));
+    let ipmodemd = started(&config, no_names()).await;
+    let mut heard = hearing(&ipmodemd).await;
+    let from_near = arngll(HamAddr::BROADCAST, "N7LEM", None);
+    near.send_to(&with_trailer(&from_near), receiving_on(&ipmodemd)).await.unwrap();
+    assert_eq!(next(&mut heard).await.payload, from_near);
+
+    let ours = arngll(HamAddr::BROADCAST, "KZ2X", None);
+    assert_eq!(transmitted(&ipmodemd, &ours).await, accepted());
+    assert_eq!(received(&far).await, with_trailer(&ours), "the first frame it is sent");
 }
 
 #[tokio::test]

@@ -2,11 +2,15 @@
 
 use std::time::Duration;
 
+use protocol::arngll::Direction;
 use tokio::time::Instant;
+use urf::arngll::testing::ham;
+use urf::arngll::{Address, HamAddr};
 use urf::station;
 
 use super::{NotSent, Routes, Station, pattern};
-use crate::testing::{DISC, I, SABM, SABME, frame, ui};
+use crate::hops::{Broadcast, Hop};
+use crate::testing::{DISC, I, SABM, SABME, ack, arngll, frame, ui};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -18,7 +22,8 @@ const UNNAMED: &str = "192.0.2.4:10093";
 
 fn routes(named: &[(&str, &'static str)]) -> Routes<&'static str> {
     let named = named.iter().map(|&(station, address)| (station.parse().unwrap(), address));
-    Routes::new(named, ["nodes", "qst-0"].map(|name| pattern(name).unwrap()))
+    let names = ["nodes", "qst-0"].map(|name| pattern(name).unwrap()).to_vec();
+    Routes::new(named, Broadcast { names, arngll: true })
 }
 
 fn inet() -> Routes<&'static str> {
@@ -28,7 +33,7 @@ fn inet() -> Routes<&'static str> {
 type SentTo = Result<Vec<&'static str>, NotSent>;
 
 fn nowhere(station: &str) -> SentTo {
-    Err(NotSent::Unknown(station.parse().unwrap()))
+    Err(NotSent::Unknown(Hop::Ax25(station.parse().unwrap())))
 }
 
 fn to(routes: &mut Routes<&'static str>, dst: &str) -> SentTo {
@@ -125,7 +130,7 @@ fn a_ui_frame_for_a_name_that_is_not_on_the_broadcast_line_is_not_sent() {
 
 #[test]
 fn a_channel_with_no_broadcast_line_sends_nothing_to_every_address() {
-    let mut routes = Routes::new([("kw1u".parse().unwrap(), KW1U)], []);
+    let mut routes = Routes::new([("kw1u".parse().unwrap(), KW1U)], Broadcast::default());
     assert_eq!(to(&mut routes, "NODES"), nowhere("NODES"));
 }
 
@@ -230,15 +235,95 @@ fn a_named_station_does_not_move() {
 }
 
 #[test]
-fn a_frame_that_is_not_ax25_is_not_sent_and_teaches_nothing() {
-    let mut routes = inet();
-    routes.heard(b"not an AX.25 frame", HB1BBS, Instant::now());
-    let refused = routes.addresses_for(b"not an AX.25 frame", Instant::now()).unwrap_err();
-    assert_eq!(refused, NotSent::NotAx25);
+fn a_frame_of_neither_protocol_is_not_sent() {
+    let refused = inet().addresses_for(b"\xff\xff\xff\xff\xff", Instant::now()).unwrap_err();
+    assert_eq!(refused, NotSent::Unreadable);
     assert_eq!(
         refused.to_string(),
-        "the frame is not AX.25, so the station it is for is not known"
+        "the frame is neither AX.25 nor ARNGLL, so the station it is for is not known"
     );
+}
+
+fn to_arngll(routes: &mut Routes<&'static str>, dst: &str) -> SentTo {
+    routes.addresses_for(&arngll(ham(dst), "KZ2X", None), Instant::now())
+}
+
+fn no_arngll_station(address: &str) -> SentTo {
+    Err(NotSent::Unknown(Hop::Arngll(Address::parse(address).unwrap())))
+}
+
+#[test]
+fn an_arngll_station_is_learned_at_the_address_its_frame_came_from() {
+    let mut routes = inet();
+    assert_eq!(to_arngll(&mut routes, "N7LEM/1"), no_arngll_station("N7LEM/1"));
+    routes.heard(&arngll(HamAddr::BROADCAST, "N7LEM/1", None), HB1BBS, Instant::now());
+    assert_eq!(to_arngll(&mut routes, "N7LEM/1"), Ok(vec![HB1BBS]));
+    assert_eq!(to_arngll(&mut routes, "N7LEM"), no_arngll_station("N7LEM"));
+}
+
+#[test]
+fn an_arngll_relay_is_learned_when_it_has_sent_the_frame_and_not_before() {
+    let mut routes = inet();
+    let toward = arngll(ham("KZ2X"), "N7LEM", Some(("VK3XX", Direction::Inbound)));
+    routes.heard(&toward, HB1BBS, Instant::now());
+    assert_eq!(to_arngll(&mut routes, "N7LEM"), Ok(vec![HB1BBS]));
+    assert_eq!(to_arngll(&mut routes, "VK3XX"), no_arngll_station("VK3XX"));
+    let from = arngll(ham("KZ2X"), "N7LEM", Some(("VK3XX", Direction::Outbound)));
+    routes.heard(&from, HB1BBS, Instant::now());
+    assert_eq!(to_arngll(&mut routes, "VK3XX"), Ok(vec![HB1BBS]));
+    assert_eq!(to_arngll(&mut routes, "KZ2X"), no_arngll_station("KZ2X"));
+}
+
+#[test]
+fn an_arngll_station_that_acknowledges_is_learned() {
+    let mut routes = inet();
+    routes.heard(&ack("N7LEM"), HB1BBS, Instant::now());
+    assert_eq!(to_arngll(&mut routes, "N7LEM"), Ok(vec![HB1BBS]));
+}
+
+#[test]
+fn a_learned_arngll_station_moves_and_is_forgotten_after_an_hour() {
+    let start = Instant::now();
+    let mut routes = inet();
+    let beacon = arngll(HamAddr::BROADCAST, "N7LEM", None);
+    routes.heard(&beacon, UNNAMED, start);
+    routes.heard(&beacon, HB1BBS, start);
+    let to_n7lem = arngll(ham("N7LEM"), "KZ2X", None);
+    let last = start + 59 * MINUTE + 59 * SECOND;
+    assert_eq!(routes.addresses_for(&to_n7lem, last), Ok(vec![HB1BBS]));
+    assert_eq!(routes.addresses_for(&to_n7lem, start + 60 * MINUTE), no_arngll_station("N7LEM"));
+}
+
+#[test]
+fn a_station_heard_in_one_protocol_is_not_known_in_the_other() {
+    let mut routes = inet();
+    routes.heard(&ui("KZ2X", "N7LEM", &[]), HB1BBS, Instant::now());
+    assert_eq!(to_arngll(&mut routes, "N7LEM"), no_arngll_station("N7LEM"));
+    routes.heard(&arngll(ham("KZ2X"), "VK2DOT", None), HB1BBS, Instant::now());
+    assert_eq!(to(&mut routes, "VK2DOT"), nowhere("VK2DOT"));
+}
+
+#[test]
+fn a_route_pins_no_arngll_station() {
+    let mut routes = inet();
+    assert_eq!(to_arngll(&mut routes, "KW1U"), no_arngll_station("KW1U"));
+    routes.heard(&arngll(ham("KZ2X"), "KW1U", None), UNNAMED, Instant::now());
+    assert_eq!(to_arngll(&mut routes, "KW1U"), Ok(vec![UNNAMED]));
+    assert_eq!(to(&mut routes, "KW1U"), Ok(vec![KW1U]));
+}
+
+#[test]
+fn an_arngll_group_frame_and_an_acknowledgment_go_to_every_address_that_the_line_allows() {
+    let mut routes = inet();
+    let beacon = arngll(HamAddr::BROADCAST, "KZ2X", None);
+    assert_eq!(routes.addresses_for(&beacon, Instant::now()), Ok(EVERY.to_vec()));
+    assert_eq!(routes.addresses_for(&ack("KZ2X"), Instant::now()), Ok(EVERY.to_vec()));
+}
+
+#[test]
+fn an_arngll_frame_that_is_not_sent_says_which_station_is_not_known() {
+    let refused = to_arngll(&mut inet(), "KW1U").unwrap_err();
+    assert_eq!(refused.to_string(), "no route names ARNGLL station KW1U and it has not been heard");
 }
 
 #[test]
