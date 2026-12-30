@@ -60,6 +60,14 @@ impl<P: Copy + Eq> Ports<P> {
         onward
     }
 
+    pub fn leaves_by(&mut self, next: Hop, now: Instant) -> Onward<P> {
+        self.forget_silent(now);
+        match self.learned.get(&next) {
+            Some(&port) => Onward::Port(port),
+            None => Onward::Each(self.joined.clone()),
+        }
+    }
+
     fn every_other(&self, from: P) -> Onward<P> {
         Onward::Each(self.joined.iter().copied().filter(|&port| port != from).collect())
     }
