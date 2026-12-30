@@ -70,7 +70,8 @@ pub enum Link {
     /// Our SABME sent, awaiting UA.
     SabmeSent(SabmeSent),
     /// Our tentative SABME sent, a DM or nothing having answered our
-    /// XID: awaiting UA, or a refusal and our SABM.
+    /// XID, or the station remembered as taking one: awaiting UA, or a
+    /// refusal and our SABM.
     SabmeTried(SabmeTried),
     /// Our tentative SABME refused, waiting out T1 for a UA before our
     /// SABM goes.
@@ -961,6 +962,7 @@ impl Negotiating {
             {
                 negotiated(self.on_xid_response(ctx, frame))
             }
+            Body::U { kind: Unnumbered::Frmr, .. } => Transition::Asked(self.on_frmr(ctx)),
             Body::U { kind, .. } => {
                 let retry_count = self.retry_count;
                 let stay = move |inner| Up::Negotiating(Negotiating { inner, retry_count });

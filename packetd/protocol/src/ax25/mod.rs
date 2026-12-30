@@ -22,5 +22,5 @@ mod paired;
 #[cfg(test)]
 mod property_tests;
 
-pub use state::Version;
+pub use state::{Lesson, Opening, Version};
 pub use xid::LEAST_RECEIVE_LIMIT;

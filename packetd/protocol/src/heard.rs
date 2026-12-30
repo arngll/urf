@@ -50,6 +50,12 @@ impl<K: Copy + Eq + Hash, V: PartialEq> Table<K, V> {
         forgotten
     }
 
+    pub fn replace(&mut self, key: &K, value: V) {
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.value = value;
+        }
+    }
+
     pub fn take(&mut self, key: &K) -> Option<V> {
         self.entries.remove(key).map(|entry| entry.value)
     }

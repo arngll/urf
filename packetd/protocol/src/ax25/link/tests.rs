@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use super::super::recovery::Recovery;
 use super::super::state::{
-    Compression, Configured, Disconnect, Effects, Indication, Mod8Window, NegotiatedParams,
-    RejectMode, RetriesRestart, RoundTrip, TimerId, Timers, Version, WindowEffects, WindowSize,
+    Compression, Configured, Disconnect, Effects, Indication, Lesson, Mod8Window, NegotiatedParams,
+    Opening, RejectMode, RetriesRestart, RoundTrip, TimerId, Timers, Version, WindowEffects,
+    WindowSize,
 };
 use super::super::xid::Negotiation;
 use super::*;
@@ -3063,8 +3064,9 @@ fn negotiating(ctx: &mut LinkContext) -> Link {
 
 #[test]
 fn a_link_asking_with_sabm_answers_each_frame_the_peer_may_send() {
+    let taught = Effects { lesson: Some(Lesson::Negotiated(Opening::V20)), ..came_up() };
     for (frame, expected) in [
-        (sabm_command(), ("Connected".to_string(), Modulus::Mod8, came_up())),
+        (sabm_command(), ("Connected".to_string(), Modulus::Mod8, taught)),
         (sabme_command(), ("Disconnected".to_string(), Modulus::Mod8, collided())),
         (frmr_response(), ("Disconnected".to_string(), Modulus::Mod8, refused_call())),
     ] {
@@ -3104,14 +3106,19 @@ fn a_link_negotiating_answers_each_frame_the_peer_may_send() {
         0x09, 0x04, 0x00, 0x00, 0x0B, 0xB8, //
         0x0A, 0x01, 0x0A,
     ]);
-    let answer = Effects { transmit: vec![ours], ..Effects::EMPTY };
+    let answer = Effects {
+        transmit: vec![ours],
+        lesson: Some(Lesson::Called(Opening::V22)),
+        ..Effects::EMPTY
+    };
+    let called = Effects { lesson: Some(Lesson::Called(Opening::V22Minus)), ..came_up() };
     for (frame, expected) in [
         (
             remote_to_local::u_response(Unnumbered::Dm, Final::Final),
             ("SabmeTried".to_string(), Modulus::Mod128, tentative),
         ),
         (sabm_command(), ("Connected".to_string(), Modulus::Mod8, came_up())),
-        (sabme_command(), ("Connected".to_string(), Modulus::Mod128, came_up())),
+        (sabme_command(), ("Connected".to_string(), Modulus::Mod128, called)),
         (
             remote_to_local::u_command(Unnumbered::Xid, Poll::Poll),
             ("XidSent".to_string(), Modulus::Mod8, answer),

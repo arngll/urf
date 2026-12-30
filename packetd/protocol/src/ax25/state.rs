@@ -401,6 +401,30 @@ impl RoundTrip {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opening {
+    V20,
+    V20Plus,
+    V22Minus,
+    V22,
+}
+
+impl Opening {
+    pub fn takes_a_sabme(self) -> bool {
+        match self {
+            Self::V20 => false,
+            Self::V20Plus | Self::V22Minus | Self::V22 => true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lesson {
+    Negotiated(Opening),
+    Corrected(Opening),
+    Called(Opening),
+}
+
 /// Structured effects from a state machine transition.
 ///
 /// Each transition says what to transmit, up to two timer operations,
@@ -416,6 +440,7 @@ pub struct Effects {
     pub indications: Vec<Indication>,
     /// Where a round trip the link is timing begins or ends.
     pub round_trip: RoundTrip,
+    pub lesson: Option<Lesson>,
 }
 
 impl Effects {
@@ -426,6 +451,7 @@ impl Effects {
         timers: Timers::NONE,
         indications: Vec::new(),
         round_trip: RoundTrip::None,
+        lesson: None,
     };
 }
 
@@ -442,12 +468,17 @@ pub(crate) struct WindowEffects {
     pub(crate) indications: Vec<Indication>,
     /// Where a round trip the link is timing begins or ends.
     pub(crate) round_trip: RoundTrip,
+    pub(crate) lesson: Option<Lesson>,
 }
 
 impl WindowEffects {
     /// No timer changes, nothing told, nothing timed.
-    pub(crate) const NONE: Self =
-        Self { timers: Timers::NONE, indications: Vec::new(), round_trip: RoundTrip::None };
+    pub(crate) const NONE: Self = Self {
+        timers: Timers::NONE,
+        indications: Vec::new(),
+        round_trip: RoundTrip::None,
+        lesson: None,
+    };
 }
 
 impl From<WindowEffects> for Effects {
@@ -457,6 +488,7 @@ impl From<WindowEffects> for Effects {
             timers: effects.timers,
             indications: effects.indications,
             round_trip: effects.round_trip,
+            lesson: effects.lesson,
         }
     }
 }
@@ -932,7 +964,8 @@ impl Asked for Sabme {
     const MODULUS: Modulus = Modulus::Mod128;
 }
 
-/// A SABME asked after a DM to our XID, or no answer to it: modulo 128
+/// A SABME asked after a DM to our XID, or no answer to it, or of a
+/// station remembered as taking one: modulo 128
 /// if the peer takes it, and nothing settled.  A DM says the peer has no link, not that
 /// it has no v2.2, since a station with no link answers any command
 /// but SABM(E) with DM (C4.1) and C5.2 takes only an FRMR to the XID
@@ -1724,7 +1757,7 @@ impl Connected {
         } else {
             Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
         };
-        WindowEffects { timers, indications, round_trip: self.sent_again() }
+        WindowEffects { timers, indications, round_trip: self.sent_again(), lesson: None }
     }
 
     fn send_selected(&mut self, ctx: &LinkContext, nr: Seq, selected: Selected) -> Vec<Indication> {
@@ -2038,7 +2071,7 @@ impl Connected {
             transmit: vec![ua],
             timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
             indications,
-            round_trip: RoundTrip::None,
+            ..Effects::EMPTY
         };
         (Disconnected, effects)
     }
@@ -2063,7 +2096,7 @@ impl Connected {
             transmit: vec![dm],
             timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
             indications,
-            round_trip: RoundTrip::None,
+            ..Effects::EMPTY
         };
         (Disconnected, effects)
     }
@@ -2127,7 +2160,7 @@ impl Connected {
             transmit: vec![command_u(ctx, Unnumbered::Disc)],
             timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
             indications,
-            round_trip: RoundTrip::None,
+            ..Effects::EMPTY
         };
         ConnectRequestResult::Refused(Disconnected, effects)
     }
@@ -2325,6 +2358,7 @@ impl TimerRecovery {
             timers: Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3),
             indications,
             round_trip,
+            ..WindowEffects::NONE
         };
         Answered::Recovering(self, effects)
     }
@@ -2446,7 +2480,7 @@ impl Negotiating {
 
     pub(crate) fn on_t1_expired(mut self, ctx: &LinkContext) -> Negotiated {
         if self.retry_count >= ctx.params.xid_max_retries {
-            return self.over(ctx, Vec::new());
+            return self.over(ctx, Opening::V20Plus, Vec::new());
         }
         self.retry_count += 1;
         let timers = self.ask(ctx);
@@ -2467,16 +2501,28 @@ impl Negotiating {
         if ctx.xid_unanswered {
             indications.push(Indication::XidAnsweredOnlyOnTheLink);
         }
-        self.over(ctx, indications)
+        self.over(ctx, Opening::V22Minus, indications)
     }
 
-    fn over(self, ctx: &LinkContext, indications: Vec<Indication>) -> Negotiated {
+    pub(crate) fn on_frmr(self, ctx: &mut LinkContext) -> ConnectRequestResult {
+        let mut asked = self.inner.establish_again(ctx, ErrorCode::K);
+        asked.effects_mut().lesson = ctx.link_opened_as(Opening::V20Plus);
+        asked
+    }
+
+    fn over(
+        self,
+        ctx: &LinkContext,
+        opened_as: Opening,
+        indications: Vec<Indication>,
+    ) -> Negotiated {
         let timers = if self.inner.flow.contains(Busy::TX) {
             Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
         } else {
             Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout)
         };
-        let out = WindowEffects { timers, indications, ..WindowEffects::NONE };
+        let lesson = ctx.link_opened_as(opened_as);
+        let out = WindowEffects { timers, indications, lesson, ..WindowEffects::NONE };
         Negotiated::Over(self.inner, out)
     }
 
@@ -2547,6 +2593,7 @@ pub struct LinkContext {
     pub(crate) dama: Dama,
     /// Per-peer version override.
     pub(crate) version: Version,
+    pub(crate) remembered: Option<Opening>,
     pub(crate) call: Option<CallTries>,
     pub(crate) least_receive_limit: u16,
     pub(crate) negotiated: bool,
@@ -2598,6 +2645,7 @@ impl LinkContext {
             frame_lifetime: None,
             dama: Dama::None,
             version: Version::Auto,
+            remembered: None,
             call: None,
             least_receive_limit: super::xid::LEAST_RECEIVE_LIMIT.get(),
             negotiated: false,
@@ -2807,6 +2855,26 @@ impl LinkContext {
         self.version = version;
         self
     }
+
+    #[must_use]
+    pub fn with_remembered(mut self, remembered: Option<Opening>) -> Self {
+        self.remembered = remembered;
+        self
+    }
+
+    fn link_opened_as(&self, opening: Opening) -> Option<Lesson> {
+        match (self.version, self.remembered) {
+            (Version::Auto, None) => Some(Lesson::Negotiated(opening)),
+            (Version::Auto, Some(remembered)) if remembered != opening => {
+                Some(Lesson::Corrected(opening))
+            }
+            _ => None,
+        }
+    }
+
+    fn called_as(&self, opening: Opening) -> Option<Lesson> {
+        (self.version == Version::Auto).then_some(Lesson::Called(opening))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2935,23 +3003,28 @@ pub(crate) fn answer_test(ctx: &LinkContext, frame: &Frame) -> Effects {
 impl Disconnected {
     /// Upper layer requests connection.  Respects `version`:
     /// - `Auto` and `V22`: send XID P=1, and let the answer decide.
+    ///   `Auto` opens as what is remembered of the station says.
     /// - `V20`: send SABM P=1, asking nothing.
     /// - `V20Plus` and `V22Minus`: send SABME P=1, asking nothing.
     pub(crate) fn on_connect_request(self, ctx: &mut LinkContext) -> ConnectRequestResult {
         ctx.call_starts();
         ctx.start_over(ctx.configured.modulus());
         ctx.xid_unanswered = false;
-        match ctx.version {
+        match (ctx.version, ctx.remembered) {
+            (Version::Auto, Some(Opening::V20)) => no_negotiation(ctx),
+            (Version::Auto, Some(Opening::V20Plus | Opening::V22Minus)) => ask_tentatively(ctx),
             // Negotiate before the connection is made, which is what
             // the 2017 revision of 6.3.2 has a station do.  What comes
             // back decides which request follows.
-            Version::Auto | Version::V22 => {
+            (Version::Auto, None | Some(Opening::V22)) | (Version::V22, _) => {
                 ConnectRequestResult::Xid(XidSent::new(Order::Figure), ask_xid(ctx, Order::Figure))
             }
             // The operator has already said what this station speaks,
             // so there is nothing to ask it.
-            Version::V20 => ConnectRequestResult::Sabm(SabmSent::new(), ask(ctx, Unnumbered::Sabm)),
-            Version::V20Plus | Version::V22Minus => {
+            (Version::V20, _) => {
+                ConnectRequestResult::Sabm(SabmSent::new(), ask(ctx, Unnumbered::Sabm))
+            }
+            (Version::V20Plus | Version::V22Minus, _) => {
                 ConnectRequestResult::Sabme(SabmeSent::new(), ask(ctx, Unnumbered::Sabme))
             }
         }
@@ -2972,7 +3045,8 @@ impl Disconnected {
         ctx: &mut LinkContext,
         frame: &Frame,
     ) -> (Connected, WindowEffects) {
-        accepted(ctx, frame, Modulus::Mod128)
+        let (connected, out) = accepted(ctx, frame, Modulus::Mod128);
+        (connected, WindowEffects { lesson: ctx.called_as(Opening::V22Minus), ..out })
     }
 
     /// Peer sends SABME but this link does not do v2.2 — respond DM.
@@ -3037,6 +3111,7 @@ impl Disconnected {
             Effects {
                 transmit: vec![answer],
                 indications: peer.as_ref().map_or_else(Vec::new, doubted),
+                lesson: ctx.called_as(Opening::V22),
                 ..Effects::EMPTY
             },
         )
@@ -3070,7 +3145,8 @@ pub(crate) enum ConnectRequestResult {
     /// SABME sent: a v2.2 link, at modulo 128 if the peer takes it.
     Sabme(SabmeSent, Effects),
     /// The tentative SABME sent after a DM to our XID, or no answer to
-    /// it: modulo 128 if the peer takes it, and a SABM if it does not.
+    /// it, or to a station remembered as taking one: modulo 128 if the
+    /// peer takes it, and a SABM if it does not.
     SabmeTried(SabmeTried, Effects),
     /// The tentative SABME refused, waiting out T1 for a UA that
     /// would still make the link at modulo 128.
@@ -3084,6 +3160,20 @@ pub(crate) enum ConnectRequestResult {
     Refused(Disconnected, Effects),
 }
 
+impl ConnectRequestResult {
+    fn effects_mut(&mut self) -> &mut Effects {
+        match self {
+            Self::Xid(_, effects)
+            | Self::Sabm(_, effects)
+            | Self::Sabme(_, effects)
+            | Self::SabmeTried(_, effects)
+            | Self::SabmeRefused(_, effects)
+            | Self::Released(_, effects)
+            | Self::Refused(_, effects) => effects,
+        }
+    }
+}
+
 /// Accept an incoming connection (shared by on_sabm and on_sabme).
 fn accept_connection(
     ctx: &mut LinkContext,
@@ -3095,7 +3185,7 @@ fn accept_connection(
     let effects = WindowEffects {
         timers,
         indications: vec![Indication::Connect { remote: ctx.remote_id }],
-        round_trip: RoundTrip::None,
+        ..WindowEffects::NONE
     };
     (connected, effects)
 }
@@ -3145,7 +3235,7 @@ fn collided_differently(ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effe
         transmit: vec![response_u_echoing(ctx, Unnumbered::Dm, frame)],
         timers: Timers::stop(TimerId::T1),
         indications: vec![Indication::Disconnect { remote: ctx.remote_id }],
-        round_trip: RoundTrip::None,
+        ..Effects::EMPTY
     };
     (Disconnected, effects)
 }
@@ -3217,7 +3307,7 @@ fn asked_again(
         transmit: vec![command_u(ctx, mode_setting_command(modulus))],
         timers: timers.and_start(TimerId::T1, ctx.timing.t1()),
         indications,
-        round_trip: RoundTrip::None,
+        ..Effects::EMPTY
     };
     match modulus {
         Modulus::Mod8 => {
@@ -3358,6 +3448,7 @@ impl XidSent {
         let effects = Effects {
             transmit: vec![answer],
             indications: peer.as_ref().map_or_else(Vec::new, doubted),
+            lesson: ctx.called_as(Opening::V22),
             ..Effects::EMPTY
         };
         (Self { answered, ..self }, effects)
@@ -3381,8 +3472,13 @@ impl XidSent {
         ctx: &mut LinkContext,
         frame: &Frame,
     ) -> (Connected, WindowEffects) {
+        let lesson = match self.answered {
+            Some(_) => None,
+            None => ctx.called_as(Opening::V22Minus),
+        };
         ctx.start_over_after(self.answered, Modulus::Mod128);
-        collided_alike(ctx, frame, Modulus::Mod128)
+        let (connected, out) = collided_alike(ctx, frame, Modulus::Mod128);
+        (connected, WindowEffects { lesson, ..out })
     }
 
     /// T1 expired — ask again, or go on without an answer.
@@ -3475,13 +3571,32 @@ impl<M: Asked> Asking<M> {
             let out = WindowEffects { timers: out.timers.then(asked), ..out };
             Reply::Up(Up::Negotiating(negotiating), out)
         } else {
-            Reply::Up(Up::Connected(up), out)
+            Reply::Up(Up::Connected(up), WindowEffects { lesson: self.lesson(ctx), ..out })
+        }
+    }
+
+    fn lesson(&self, ctx: &LinkContext) -> Option<Lesson> {
+        if self.asked_again {
+            return None;
+        }
+        if ctx.negotiated {
+            return ctx.link_opened_as(Opening::V22);
+        }
+        match M::MODULUS {
+            Modulus::Mod8 => ctx.link_opened_as(Opening::V20),
+            Modulus::Mod128 => None,
         }
     }
 
     fn negotiates(&self, ctx: &LinkContext) -> bool {
+        let takes_an_xid_on_the_link = match (ctx.version, ctx.remembered) {
+            (Version::Auto, None | Some(Opening::V20 | Opening::V22Minus | Opening::V22)) => true,
+            (Version::Auto, Some(Opening::V20Plus)) => false,
+            (Version::V22Minus, _) => true,
+            (Version::V20 | Version::V20Plus | Version::V22, _) => false,
+        };
         M::MODULUS == Modulus::Mod128
-            && matches!(ctx.version, Version::Auto | Version::V22Minus)
+            && takes_an_xid_on_the_link
             && !ctx.negotiated
             && !self.asked_again
             && !matches!(ctx.dama, Dama::UnderMaster { .. })

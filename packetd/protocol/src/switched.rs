@@ -3,13 +3,17 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use urf::station;
+
 use crate::LinkFrame;
+use crate::ax25::{Lesson, Opening};
 use crate::heard::Table;
 use crate::hops::{Hop, Next};
 
 pub mod tree;
 
 const MOST_LEARNED: usize = 1024;
+const MOST_REMEMBERED: usize = 1024;
 const MOST_EXPECTED: usize = 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +28,7 @@ pub struct Ports<P> {
     taking_part: Vec<P>,
     bound: HashMap<Hop, P>,
     learned: Table<Hop, P>,
+    remembered: Table<station::Id, Opening>,
     expected: Table<u16, P>,
 }
 
@@ -33,6 +38,7 @@ impl<P: Copy + Eq> Ports<P> {
             taking_part: ports,
             bound: HashMap::new(),
             learned: Table::holding(MOST_LEARNED),
+            remembered: Table::holding(MOST_REMEMBERED),
             expected: Table::holding(MOST_EXPECTED).forgetting_after(acknowledged_within),
         }
     }
@@ -54,8 +60,29 @@ impl<P: Copy + Eq> Ports<P> {
         self.forget_silent(now);
         if let Some(station) = frame.sent_by()
             && !self.bound.contains_key(&station)
+            && let Some(forgotten) = self.learned.heard(station, from, now)
         {
-            self.learned.heard(station, from, now);
+            self.forget_how_it_opened(forgotten);
+        }
+    }
+
+    pub fn remembered(&mut self, station: station::Id, now: Instant) -> Option<Opening> {
+        self.forget_silent(now);
+        self.remembered.get(&station).copied()
+    }
+
+    pub fn remember(&mut self, station: station::Id, lesson: Lesson, now: Instant) {
+        self.forget_silent(now);
+        match lesson {
+            Lesson::Negotiated(opening) => {
+                self.remembered.heard(station, opening, now);
+            }
+            Lesson::Corrected(opening) => self.remembered.replace(&station, opening),
+            Lesson::Called(opening) => {
+                if self.remembered.get(&station).is_none() {
+                    self.remembered.heard(station, opening, now);
+                }
+            }
         }
     }
 
@@ -124,8 +151,17 @@ impl<P: Copy + Eq> Ports<P> {
     }
 
     fn forget_silent(&mut self, now: Instant) {
-        self.learned.forget_silent(now);
+        for station in self.learned.forget_silent(now) {
+            self.forget_how_it_opened(station);
+        }
+        self.remembered.forget_silent(now);
         self.expected.forget_silent(now);
+    }
+
+    fn forget_how_it_opened(&mut self, station: Hop) {
+        if let Hop::Ax25(id) = station {
+            self.remembered.take(&id);
+        }
     }
 }
 
