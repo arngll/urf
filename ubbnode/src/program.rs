@@ -14,6 +14,7 @@ use chatd_client::conference::Conferences;
 use urf::station;
 use urf::stationd::heard;
 use urf::stationd::lookup::Service;
+use urf::stationd::station::Station;
 use urf::stationd::variables::{
     AUTHENTICATED, CONFIG, HANDED, MAY_TRANSMIT, PROTOCOL, REMOTE_USER, SESSION,
 };
@@ -188,6 +189,9 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
 
     let stationd = socket.lookup().find(Service::Stationd).await?;
     let mheard = heard::List::at(&stationd);
+    let stats = Station::at(&stationd).stats().await;
+    let stats =
+        stats.inspect_err(|e| log::warn!("cannot learn when the station started: {e}")).ok();
     let userd = socket.lookup().find(Service::Userd).await?;
     let sessions = Sessions::at(&userd);
     let users = userd_client::Client::at(&userd);
@@ -220,8 +224,12 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         .on_call(call)
         .on_circuit(circuit);
 
-    let station =
-        StationView { my_id, my_alias: config.node_alias().cloned(), config: config.clone() };
+    let station = StationView {
+        my_id,
+        my_alias: config.node_alias().cloned(),
+        config: config.clone(),
+        started: stats.map(|stats| stats.started),
+    };
     let mail = MailHandles {
         clock: urf::time::Clock::system(),
         messages: messagesd.messages.clone(),

@@ -163,6 +163,8 @@ impl ResponseFormat for command::StatsData {
     fn format(&self) -> BString {
         let mut out = String::new();
         let sys = &self.system;
+        let uptime = sys.uptime.map_or_else(|| "unknown".to_owned(), format_age);
+        let _ = writeln!(out, "Uptime: {uptime}");
         let _ = writeln!(out, "Session age: {}", format_age(sys.session_age));
         let _ = writeln!(out, "Sessions: {}", sys.sessions);
         let _ = writeln!(out, "packetd: {}", self.packetd);

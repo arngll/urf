@@ -2,7 +2,7 @@
 
 //! Command implementations for the node shell.
 
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use urf::netrom::routing::Destination;
 use urf::station;
 
@@ -85,11 +85,19 @@ pub(crate) async fn cmd_wp(
 }
 
 pub(crate) fn cmd_stats(
-    session_age: SignedDuration,
+    station_started: Option<Timestamp>,
+    session_started: Timestamp,
     sessions: &[Session],
     packetd: urf::packetd::Attachment,
+    now: Timestamp,
 ) -> StatsData {
-    StatsData { system: SystemStats { session_age, sessions: sessions.len() }, packetd }
+    let age = |started: Timestamp| now.duration_since(started).max(SignedDuration::ZERO);
+    let system = SystemStats {
+        uptime: station_started.map(age),
+        session_age: age(session_started),
+        sessions: sessions.len(),
+    };
+    StatsData { system, packetd }
 }
 
 pub(crate) fn users(listed: &[Session], now: jiff::Timestamp) -> crate::command::UsersData {

@@ -51,6 +51,7 @@ pub(crate) struct NodeHandles {
     pub config: std::sync::Arc<urf_config::Config>,
     pub sessions: Sessions,
     pub mheard: urf::stationd::heard::List,
+    pub station_started: Option<jiff::Timestamp>,
 }
 
 /// The node's own operations, one variant for each that its definitions
@@ -212,13 +213,14 @@ impl NodeCommands {
                     Ok(listed) => listed,
                     Err(e) => return Ok(Evaluated::text(format!("*** STATS: {e}\n"))),
                 };
-                let session_age = handles.clock.now().duration_since(state.started_at);
                 let packetd =
                     urf::packetd::Attachment::from(handles.packet.status().await.as_ref());
                 Ok(shown(&commands::cmd_stats(
-                    session_age.max(jiff::SignedDuration::ZERO),
+                    handles.station_started,
+                    state.started_at,
                     &listed,
                     packetd,
+                    handles.clock.now(),
                 )))
             }
             Self::Dump => match handles.sessions.list().await {

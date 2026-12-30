@@ -286,12 +286,13 @@ impl AppModes {
 
 // Design: [maker-decomposition](/docs/Archive/maker-decomposition.md)
 
-/// The station's identity and configuration.  It is cheap to clone.
+/// The station's identity, its configuration and when it started.  It is cheap to clone.
 #[derive(Clone)]
 pub struct StationView {
     pub my_id: station::Id,
     pub my_alias: Option<urf::netrom::Alias>,
     pub config: Arc<urf_config::Config>,
+    pub started: Option<jiff::Timestamp>,
 }
 
 /// Handles to packetd, the station's mail and shared session state.

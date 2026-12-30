@@ -116,7 +116,7 @@ pub(crate) struct AprsStation {
     pub last_port: Option<port::Name>,
 }
 
-/// Session age, session count and packetd attachment (for the `STATS` command).
+/// Uptime, session age, session count and packetd attachment (for the `STATS` command).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StatsData {
     /// System-level statistics.
@@ -127,6 +127,7 @@ pub(crate) struct StatsData {
 /// System-wide statistics.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SystemStats {
+    pub uptime: Option<jiff::SignedDuration>,
     /// Age of the session that asks.
     pub session_age: jiff::SignedDuration,
     /// Number of active sessions.

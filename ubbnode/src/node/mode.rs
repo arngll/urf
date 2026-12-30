@@ -91,6 +91,7 @@ impl Wired {
                 config: std::sync::Arc::clone(&self.station.config),
                 sessions: self.handles.sessions.clone(),
                 mheard: self.mheard.clone(),
+                station_started: self.station.started,
             },
         );
         let station_tables = DefinitionsParser::<StationCommands>::new(

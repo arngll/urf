@@ -504,7 +504,9 @@ variants answer `The heard list is not available.`, `DUMP` shows the
 number of stations heard as `not available`, and the reason is in
 ubbnode's log.  A new
 stationd does not take the old sessions over, but it serves the heard
-list at the same address, so `MHEARD` works in them again.
+list at the same address, so `MHEARD` works in them again.  `STATS` in
+such a session still counts the uptime from when the old stationd
+started, because ubbnode asked for that only once.
 
 ### 4.2 ubbnode, the per-session program
 
@@ -515,6 +517,11 @@ relayed on standard input and output (4.1.1).  It:
 
 - asks stationd for the heard list, on one port or on all of them, at the
   address of stationd's own socket, which `Lookup` gives (4.3);
+- asks stationd once, as it starts, when the station started, at the same
+  address.  STATS shows the time since then on its first line, as in
+  `Uptime: 3d 4h`, and then the session's age, the number of sessions and
+  the state of the attachment to packetd.  If stationd did not answer, the
+  line is `Uptime: unknown`;
 - finds `messagesd` through `Lookup` (4.4) and asks it for the
   messages, the forwarding history, and whatever a forwarding session
   needs;
