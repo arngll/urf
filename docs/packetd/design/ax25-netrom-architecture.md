@@ -5302,7 +5302,7 @@ station called, whose frames go back by a `Route` whose
 hops from the switch's on are marked repeated already, so that they
 reach the user as though from the station called, and whose hops before
 it, the user's own digipeaters, are still to repeat.  The link's session
-goes to the ROSE thread as a `UserLink`, with the call the fields ask
+goes to the ROSE thread by its tap, as a `UserLink` with the call the fields ask
 for (`rose::access::Access`: a six-digit national field at the switch's
 own DNIC, or a four-digit DNIC field and then it, and the called side's
 digipeaters after, `FAC_NATIONAL_DIGIS` as Linux sends them,

@@ -381,7 +381,7 @@ impl Flexnet {
             }
             FromLink::Call(call) => self.on_call(*call),
             FromLink::Ui(ui) => self.on_ui(*ui),
-            FromLink::Nodes { .. } | FromLink::ChannelClear(_) => {}
+            FromLink::Nodes { .. } | FromLink::ChannelClear(_) | FromLink::User(_) => {}
         }
     }
 

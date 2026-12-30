@@ -282,9 +282,6 @@ pub(crate) struct Setup {
     /// to its users on, if any.
     pub(crate) user_port: Option<port::Num>,
     pub(crate) user_link_resets: bool,
-    /// Where the switch sends the links of users calling a ROSE
-    /// address through this node.
-    pub(crate) users: crossbeam_channel::Receiver<switch::UserLink>,
     /// Where links send ROSE.
     pub(crate) tap: crossbeam_channel::Receiver<FromLink>,
 }
@@ -542,7 +539,6 @@ pub(crate) struct Rose {
     tap: crossbeam_channel::Receiver<FromLink>,
     user_port: Option<port::Num>,
     user_link_resets: bool,
-    users: crossbeam_channel::Receiver<switch::UserLink>,
     /// Users' links spliced to their calls, until both sides end.
     splices: Vec<Splice>,
     holding: served::Holding<CallKey, session::Session, urf::rose::wire::Setting>,
@@ -583,7 +579,6 @@ impl Rose {
             tap: setup.tap,
             user_port: setup.user_port,
             user_link_resets: setup.user_link_resets,
-            users: setup.users,
             splices: Vec::new(),
             holding: served::Holding::default(),
             commands,
@@ -616,15 +611,13 @@ impl Rose {
     }
 
     /// What the thread polls rather than waits on: the links' readers
-    /// and what waits to go down them, the users' links the switch
-    /// has answered, then what is held for the sessions and what the
-    /// splices pass.
+    /// and what waits to go down them, then what is held for the
+    /// sessions and what the splices pass.
     fn tend(&mut self) {
         self.poll_links();
         self.flush_all();
         self.give_up_overfull_links();
         self.let_go_of_unused();
-        self.take_users();
         self.give_up_what_links_cannot_carry();
         self.poll_aborts();
         self.deliver_pending();
@@ -765,6 +758,7 @@ impl served::Thread for Rose {
             Picked::Session(key, Err(session::Gone)) => self.session_gone(key),
             Picked::Aborted(key, clear) => self.aborted(key, clear),
             Picked::Tap(FromLink::ChannelClear(port)) => self.cut_streams(Some(port)),
+            Picked::Tap(FromLink::User(user)) => self.on_user(*user),
             Picked::Tap(FromLink::Nodes { .. } | FromLink::Call(_) | FromLink::Ui(_))
             | Picked::Nothing => {}
         }
@@ -1511,30 +1505,28 @@ impl Rose {
         }
     }
 
-    /// Take the users' links the switch has answered as a ROSE
-    /// switch's: each is spliced to the call it asks for, placed as
+    /// Take a user's link the switch has answered as a ROSE
+    /// switch's: it is spliced to the call it asks for, placed as
     /// the session server's are, the user calling from this node's
     /// address (W2VY, Addressing).
-    fn take_users(&mut self) {
-        while let Ok(user) = self.users.try_recv() {
-            let switch::LinkKey { port, remote: user_call, local: called } = user.key;
-            let dst = user.access.address(self.addresses.node());
-            info!(%user_call, %called, dst = %dst.hyphenated(), %port, "ROSE: a user's call through this switch");
-            let (attachment, call) = session::attach();
-            let placed = RoseCall::placed(called, self.user_link_resets);
-            self.splices.push(Splice::new((placed, call), (UserLink, user.session)));
-            self.place(
-                Placing {
-                    called: Station { address: dst, ax25: called },
-                    called_digis: user.access.digis,
-                    calling: Station { address: self.addresses.node(), ax25: user_call },
-                    calling_digis: user.digis,
-                    options: Settings::default(),
-                    user_data: UserData::default(),
-                },
-                attachment,
-            );
-        }
+    fn on_user(&mut self, user: switch::UserLink) {
+        let switch::LinkKey { port, remote: user_call, local: called } = user.key;
+        let dst = user.access.address(self.addresses.node());
+        info!(%user_call, %called, dst = %dst.hyphenated(), %port, "ROSE: a user's call through this switch");
+        let (attachment, call) = session::attach();
+        let placed = RoseCall::placed(called, self.user_link_resets);
+        self.splices.push(Splice::new((placed, call), (UserLink, user.session)));
+        self.place(
+            Placing {
+                called: Station { address: dst, ax25: called },
+                called_digis: user.access.digis,
+                calling: Station { address: self.addresses.node(), ax25: user_call },
+                calling_digis: user.digis,
+                options: Settings::default(),
+                user_data: UserData::default(),
+            },
+            attachment,
+        );
     }
 
     /// Place `placing` for `attachment`.  An address this station

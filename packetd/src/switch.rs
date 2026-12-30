@@ -152,6 +152,7 @@ pub(crate) enum FromLink {
     Call(Box<Calling>),
     Ui(Box<PassingUi>),
     ChannelClear(port::Num),
+    User(Box<UserLink>),
 }
 
 #[derive(Debug)]
@@ -529,7 +530,6 @@ impl Route {
 
 #[derive(Clone)]
 pub(crate) struct RoseUsers {
-    pub(crate) links: Sender<UserLink>,
     pub(crate) link_resets: bool,
 }
 
@@ -542,6 +542,15 @@ pub(crate) struct UserLink {
     pub(crate) access: protocol::rose::access::Access,
     pub(crate) digis: Vec<station::Id>,
     pub(crate) session: session::Session,
+}
+
+impl std::fmt::Debug for UserLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UserLink")
+            .field("key", &self.key)
+            .field("access", &self.access)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What admits a link a peer opened to a station ID something here
@@ -1766,10 +1775,9 @@ impl Handle {
     ) {
         let (attachment, session) = session::attach();
         let key = heard.key;
-        let user = UserLink { key, access, digis, session };
-        let taken =
-            self.shared.rose_users.as_ref().is_some_and(|users| users.links.try_send(user).is_ok());
-        if !taken {
+        let user = FromLink::User(Box::new(UserLink { key, access, digis, session }));
+        let tap = self.shared.taps.get(Owner::Rose);
+        if tap.is_none_or(|tap| tap.try_send(user).is_err()) {
             warn!(port = %heard.key.port, remote = %key.remote, local = %key.local,
                 "ROSE is not taking users' links; refusing");
             self.refuse_along(heard, route);

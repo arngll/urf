@@ -243,7 +243,6 @@ fn main() -> anyhow::Result<()> {
     let netrom_tap = switch::Tap::default();
     let rose_tap = switch::Tap::default();
     let flexnet_tap = switch::Tap::default();
-    let (rose_users_tx, rose_users_rx) = crossbeam_channel::bounded(16);
     let (relaying_tx, relaying_rx) = tokio::sync::mpsc::channel(64);
     let taps = [
         config.netrom.as_ref().map(|_| (Owner::Netrom, netrom_tap.clone())),
@@ -251,11 +250,10 @@ fn main() -> anyhow::Result<()> {
         config.flexnet.then_some((Owner::Flexnet, flexnet_tap.clone())),
     ];
     let taps = switch::Taps(taps.into_iter().flatten().collect());
-    let (switch, mgmt_rx) = switch_over(&config, &ports, taps, rose_users_tx);
+    let (switch, mgmt_rx) = switch_over(&config, &ports, taps);
     let switch = switch.with_relaying(relaying_tx);
     runtime.spawn(arngll::relay(switch.clone(), Arc::new(acks::Tokio), relaying_rx));
-    let stack =
-        Arc::new(stack_of(&config, &switch, netrom_tap, rose_tap, rose_users_rx, flexnet_tap));
+    let stack = Arc::new(stack_of(&config, &switch, netrom_tap, rose_tap, flexnet_tap));
 
     let health = runtime.block_on(serve_control(
         &config,
@@ -333,18 +331,15 @@ fn switch_over(
     config: &config::Config,
     ports: &[PortSetup],
     taps: switch::Taps,
-    rose_users_tx: crossbeam_channel::Sender<switch::UserLink>,
 ) -> (switch::Handle, crossbeam_channel::Receiver<switch::Command>) {
     let switch_ports: BTreeMap<port::Num, Arc<port::Mac>> =
         ports.iter().map(|p| (p.id, Arc::clone(&p.mac))).collect();
     let (switch, mgmt_rx) =
         switch::Handle::with_max_links(Arc::new(switch_ports), config.node.max_links);
     let user_access = config.rose.as_ref().and_then(|rose| rose.user_access);
-    let switch =
-        switch.with_taps(taps).with_rose_users(user_access.map(|access| switch::RoseUsers {
-            links: rose_users_tx,
-            link_resets: access.link_resets,
-        }));
+    let switch = switch.with_taps(taps).with_rose_users(
+        user_access.map(|access| switch::RoseUsers { link_resets: access.link_resets }),
+    );
     (switch, mgmt_rx)
 }
 
@@ -353,7 +348,6 @@ fn stack_of(
     switch: &switch::Handle,
     netrom_tap: switch::Tap,
     rose_tap: switch::Tap,
-    rose_users: crossbeam_channel::Receiver<switch::UserLink>,
     flexnet_tap: switch::Tap,
 ) -> stack::Stack {
     let netrom = config.netrom.clone().map(|netrom| stack::Netrom {
@@ -364,7 +358,6 @@ fn stack_of(
     let rose = config.rose.clone().map(|rose| stack::Rose {
         config: rose,
         tap: rose_tap,
-        users: rose_users,
         random: rose::random_byte,
     });
     let flexnet = config.flexnet.then_some(flexnet_tap);

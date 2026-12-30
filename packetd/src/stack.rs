@@ -30,7 +30,6 @@ pub(crate) struct Netrom {
 pub(crate) struct Rose {
     pub(crate) config: RoseConfig,
     pub(crate) tap: switch::Tap,
-    pub(crate) users: crossbeam_channel::Receiver<switch::UserLink>,
     pub(crate) random: fn() -> u8,
 }
 
@@ -401,7 +400,6 @@ impl Inner {
             coverage: node.coverage,
             user_port: rose.config.user_access.and_then(|access| access.port),
             user_link_resets: rose.config.user_access.is_none_or(|access| access.link_resets),
-            users: rose.users.clone(),
             tap: rose.tap.open(),
         };
         match rose::start(setup) {
