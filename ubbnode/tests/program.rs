@@ -18,8 +18,9 @@ use urf::packet::double::example::{
     netrom_established, node_identity, rose_caller, rose_established,
 };
 use urf::packet::double::{self, Double, Recorder};
-use urf::stationd::testing::heard;
+use urf::stationd::station::Stats;
 use urf::stationd::testing::serving::Listening;
+use urf::stationd::testing::{heard, station};
 use urf::transport::Protocol;
 use userd_client::sessions::{Number, Opening, Sessions, Terminal};
 
@@ -415,6 +416,35 @@ fn a_session_shows_the_heard_list_that_stationd_has_until_stationd_is_gone() {
     assert_eq!(refused, format!("{listed}The heard list is not available.\nN7LEM > "));
     ubbnode.is_told("BYE\n");
     assert!(ubbnode.ended().success());
+}
+
+fn stats_from(stationd: fn() -> tonic::transport::server::Router) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("stationd.sock");
+    let _stationd = Listening::on("stationd", UnixListener::bind(&path).unwrap(), stationd);
+    let directory = Directory { stationd: Some(path), ..Directory::default() };
+    let mut ubbnode = Ubbnode::started(dir.path(), directory, None);
+    ubbnode.says(b"N7LEM > ");
+    ubbnode.is_told("STATS\n");
+    let said = ubbnode.says(b"\nN7LEM > ");
+    ubbnode.is_told("BYE\n");
+    assert!(ubbnode.ended().success());
+    said
+}
+
+#[test]
+fn a_session_shows_how_long_the_station_is_up_from_when_stationd_says_it_started() {
+    let said = stats_from(|| {
+        let started = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(76);
+        heard::serving(Vec::new()).add_service(station::serving(Stats { started }))
+    });
+    assert!(said.starts_with("N7LEM > Uptime: 3d 4h"), "{said:?}");
+}
+
+#[test]
+fn a_session_shows_that_the_uptime_is_unknown_when_stationd_does_not_give_it() {
+    let said = stats_from(|| heard::serving(Vec::new()));
+    assert!(said.starts_with("N7LEM > Uptime: unknown\nSession age: "), "{said:?}");
 }
 
 fn srp_answer(challenge: &str, password: &str) -> String {

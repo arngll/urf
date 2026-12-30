@@ -56,6 +56,7 @@ fn make_ui_asking(auth: AuthService) -> TextUi {
             config: std::sync::Arc::clone(&shared.config),
             sessions: shared.sessions.clone(),
             mheard: mheard.clone(),
+            station_started: None,
         },
     );
     let station = DefinitionsParser::<StationCommands>::new(

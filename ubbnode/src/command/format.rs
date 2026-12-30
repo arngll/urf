@@ -395,9 +395,10 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn stats_say_the_age_of_the_session_the_sessions_and_packetd() {
-        let data = command::StatsData {
+    fn stats_say_how_long_the_station_is_up_the_age_of_the_session_the_sessions_and_packetd() {
+        let mut data = command::StatsData {
             system: command::SystemStats {
+                uptime: Some(jiff::SignedDuration::from_hours(76)),
                 session_age: jiff::SignedDuration::from_secs(5400),
                 sessions: 2,
             },
@@ -405,7 +406,14 @@ mod tests {
         };
         assert_eq!(
             data.format(),
-            "Session age: 1h 30m\nSessions: 2\npacketd: attached: 3 listener(s), 1 circuit(s)\n"
+            "Uptime: 3d 4h\nSession age: 1h 30m\nSessions: 2\n\
+             packetd: attached: 3 listener(s), 1 circuit(s)\n"
+        );
+        data.system.uptime = None;
+        assert_eq!(
+            data.format(),
+            "Uptime: unknown\nSession age: 1h 30m\nSessions: 2\n\
+             packetd: attached: 3 listener(s), 1 circuit(s)\n"
         );
     }
 

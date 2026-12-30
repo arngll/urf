@@ -257,6 +257,7 @@ impl TestStation {
             my_id: self.my_id,
             my_alias: self.my_alias,
             config: Arc::clone(&self.config),
+            started: None,
         }
     }
 

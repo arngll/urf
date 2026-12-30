@@ -306,6 +306,8 @@ mod tests {
     use userd_client::auth::{Role, Roles};
     use userd_client::sessions::Lines;
 
+    const STATION_STARTED: jiff::Timestamp = jiff::Timestamp::constant(1_699_726_400, 0);
+
     fn handles_with(config: urf_config::Config) -> NodeHandles {
         let (ts, cancel) = crate::test_util::spawn_station_with_config(config);
         std::mem::forget(cancel);
@@ -317,6 +319,7 @@ mod tests {
             config: std::sync::Arc::clone(&ts.config),
             sessions: ts.sessions.clone(),
             mheard: crate::test_util::spawn_station().0.mheard.clone(),
+            station_started: Some(STATION_STARTED),
         }
     }
 
@@ -465,7 +468,7 @@ mod tests {
         assert_eq!(
             say(&mut stack, &mut state, "stats").await,
             vec![Response::Output(
-                "Session age: 1h 1m 1s\nSessions: 0\npacketd: attached: 1 listener(s), 0 circuit(s)\n"
+                "Uptime: 3d 4h\nSession age: 1h 1m 1s\nSessions: 0\npacketd: attached: 1 listener(s), 0 circuit(s)\n"
                     .into()
             )]
         );
@@ -473,6 +476,40 @@ mod tests {
             say(&mut stack, &mut state, "dump").await,
             vec![Response::Output(
                 "=== Node State Dump ===\nCall: N7LEM\nSessions: 0\nMHeard: 0\npacketd: attached: 1 listener(s), 0 circuit(s)\n\n--- Active Sessions ---\n".into()
+            )]
+        );
+    }
+
+    async fn stats_of_a_station_started(station_started: Option<jiff::Timestamp>) -> Vec<Response> {
+        let mut handles = handles_with(urf_config::testing::config());
+        handles.packet = std::sync::Arc::new(urf::packetd::Protocol::none());
+        handles.station_started = station_started;
+        let parser =
+            DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
+        let mut stack = CommandStack::new(vec![Box::new(parser)]);
+        let mut state = test_state();
+        state.started_at = jiff::Timestamp::constant(1_699_996_339, 0);
+        say(&mut stack, &mut state, "stats").await
+    }
+
+    #[tokio::test]
+    async fn stats_say_that_the_uptime_is_unknown_when_stationd_did_not_give_it() {
+        assert_eq!(
+            stats_of_a_station_started(None).await,
+            vec![Response::Output(
+                "Uptime: unknown\nSession age: 1h 1m 1s\nSessions: 0\npacketd: not attached\n"
+                    .into()
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_uptime_is_nothing_when_the_clock_is_behind_the_time_the_station_started() {
+        let later = jiff::Timestamp::constant(1_700_000_001, 0);
+        assert_eq!(
+            stats_of_a_station_started(Some(later)).await,
+            vec![Response::Output(
+                "Uptime: 0s\nSession age: 1h 1m 1s\nSessions: 0\npacketd: not attached\n".into()
             )]
         );
     }
@@ -583,7 +620,7 @@ mod tests {
         assert_eq!(
             say(&mut stack, &mut state, "stats").await,
             vec![Response::Output(
-                "Session age: 1h 1m 1s\nSessions: 0\npacketd: not attached\n".into()
+                "Uptime: 3d 4h\nSession age: 1h 1m 1s\nSessions: 0\npacketd: not attached\n".into()
             )]
         );
         for line in ["users", "info", "dump", "linked"] {
@@ -793,6 +830,7 @@ mod tests {
             config: std::sync::Arc::clone(&ts.config),
             sessions: ts.sessions.clone(),
             mheard: crate::test_util::spawn_station().0.mheard.clone(),
+            station_started: Some(STATION_STARTED),
         };
         let parser =
             DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
