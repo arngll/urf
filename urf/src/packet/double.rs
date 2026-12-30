@@ -1567,6 +1567,12 @@ fn ports(recording: Option<&Recorder>) -> Vec<v1::Port> {
 impl Recorder {
     fn bind(&self, asked: &v1::BindRequest) -> Result<v1::Bound, Status> {
         let mut recorded = self.recorded();
+        if recorded.registrations.is_empty() {
+            return Err(crate::packet::status::refused(
+                v1::ErrorReason::NotRegistered,
+                "the registration is over",
+            ));
+        }
         recorded.binds.push(asked.clone());
         recorded.at_the_stations_address(asked)?;
         if recorded.refuses(asked) {

@@ -784,6 +784,20 @@ async fn the_client_a_call_came_on_places_calls_and_lists_packetds_ports() {
 }
 
 #[tokio::test]
+async fn the_client_a_call_came_on_is_gone_once_its_registration_ends() {
+    let (double, packetd) = Double::recording();
+    let taken = took(handed_ax25(ax25_caller()), &packetd, double).await;
+    packetd.end_registration();
+    let gone = Err(ProtocolError::Failed("packetd is out of reach".to_owned()));
+    soon(async {
+        while taken.protocol.status().await.map(drop) != gone {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_handed_calls_circuit_is_over_once_packetd_says_it_has_closed() {
     let (double, packetd) = Double::recording();
     let mut taken = took(handed_ax25(ax25_caller()), &packetd, double).await;

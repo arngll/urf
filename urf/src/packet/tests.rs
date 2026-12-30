@@ -134,6 +134,22 @@ mod recording {
     }
 
     #[tokio::test]
+    async fn an_endpoint_of_a_client_registered_once_ends_with_the_registration() {
+        let (double, recorder) = Double::recording();
+        let address = serve_at(double).await;
+        let client = Handle::register_once(crate::dial::dial_lazy(&address)).await.unwrap();
+        let mut endpoint = client.bind::<Ax25>(bind("KZ2X-7")).await.unwrap();
+        recorder.hears(0, received());
+        recorder.end_registration();
+        let wait = Duration::from_secs(5);
+        let arrived = tokio::time::timeout(wait, endpoint.next()).await.unwrap();
+        assert!(matches!(arrived, Some(Arrival::Packet(packet)) if packet == received()));
+        let ended = tokio::time::timeout(wait, endpoint.next()).await.unwrap();
+        assert!(ended.is_none());
+        assert_eq!(recorder.binds().len(), 1);
+    }
+
+    #[tokio::test]
     async fn an_endpoint_closed_is_closed_at_packetd_when_close_returns() {
         let (double, recorder) = Double::recording();
         let client = client(double).await;
