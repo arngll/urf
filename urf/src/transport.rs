@@ -227,15 +227,18 @@ impl std::fmt::Display for Endpoint {
 impl std::fmt::Display for Called {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            // A call to an address this station answers at names no port,
-            // because packetd serves it here.
-            Self::Ax25 { port: None, dst, .. } => write!(f, "{dst}"),
-            Self::Ax25 { port: Some(port), dst, via } if via.is_empty() => {
-                write!(f, "{dst} on port {port}")
-            }
-            Self::Ax25 { port: Some(port), dst, via } => {
-                let path: Vec<String> = via.iter().map(ToString::to_string).collect();
-                write!(f, "{dst} on port {port} via {}", path.join(", "))
+            Self::Ax25 { port, dst, via } => {
+                write!(f, "{dst}")?;
+                // A call to an address this station answers at names no port,
+                // because packetd serves it here.
+                if let Some(port) = port {
+                    write!(f, " on port {port}")?;
+                }
+                if !via.is_empty() {
+                    let path: Vec<String> = via.iter().map(ToString::to_string).collect();
+                    write!(f, " via {}", path.join(", "))?;
+                }
+                Ok(())
             }
             Self::Netrom { dst } => write!(f, "{dst}"),
             Self::Rose { dst, called: Some(called) } => write!(f, "{called} at {dst}"),
