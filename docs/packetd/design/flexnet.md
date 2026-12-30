@@ -1062,13 +1062,20 @@ node's announcements and what it does with those it hears.
 The tests that say something about the protocol are against FluxNet,
 which runs in the Linux test guest and is joined to packetd over AXUDP.
 They are in `interop/tests/fluxnet/packetd/flexnet.rs`, and
-`tools/interop.sh fluxnet` runs them.  Neither node is told of the other
-in any of them.  In one test FluxNet's node has the address that sorts
-lower, so FluxNet places the link and packetd answers it.  In another
-packetd places it.  In both, each node hears the other's announcement,
-the two exchange hellos, packetd lists FluxNet's range as a destination
-through the neighbor, and FluxNet's node tells a user who asks for its
-destinations that packetd's node is one, at a cost of 1.
+`tools/interop.sh fluxnet` runs them.  Except in the two tests of
+configured neighbors below, neither node is told of the other.  In one
+test FluxNet's node has the address that sorts lower, so FluxNet places
+the link and packetd answers it.  In another packetd places it.  In
+both, each node hears the other's announcement, the two exchange hellos,
+packetd lists FluxNet's range as a destination through the neighbor, and
+FluxNet's node tells a user who asks for its destinations that packetd's
+node is one, at a cost of 1.
+
+A cost comes from a measured time, and a first measurement may be high.
+In one run FluxNet announced at 4 a route that it announces at 3 once
+its links are measured.  So where a test names costs, it waits until
+packetd's destinations, or the list that FluxNet's node gives, are
+exactly what it expects, and it fails with what they were last.
 
 Two more tests put FluxNet between two packetd nodes, which it finds on
 one AXUDP port.  The first packetd learns the second's range from
