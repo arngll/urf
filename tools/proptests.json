@@ -210,6 +210,9 @@
   "packetd/protocol/src/arngll/frame.rs::Mic": {
     "covered_by": "packetd/protocol/src/arngll/frame.rs::FrameInfo"
   },
+  "packetd/protocol/src/arngll/hello.rs::Hello": {
+    "covered_by": "packetd/protocol/src/arngll/beacon.rs::MacCommand"
+  },
   "packetd/protocol/src/ax25/compress.rs::compress": {
     "round_trip": "protocol ax25::property_tests::what_is_compressed_decompresses_to_what_was_sent",
     "never_panics": "protocol ax25::property_tests::any_segments_or_compressed_pieces_are_taken_or_refused"

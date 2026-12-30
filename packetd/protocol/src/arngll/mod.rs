@@ -8,6 +8,7 @@
 pub mod beacon;
 pub mod counter;
 pub mod frame;
+pub mod hello;
 #[cfg(test)]
 mod property_tests;
 pub mod relay;

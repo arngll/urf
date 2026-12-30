@@ -24,6 +24,8 @@ use winnow::{binary, token};
 
 use urf::codec::Input;
 
+use super::hello::Hello;
+
 /// A beacon's payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Beacon {
@@ -117,6 +119,7 @@ pub enum MacCommand {
     SignalReportRequest,
     /// 3: how the request was received.
     SignalReportResponse(SignalReport),
+    Hello(Hello),
     /// A command this implementation does not know, as it came.
     Other {
         /// The command number.
@@ -157,6 +160,12 @@ pub enum Error {
     /// A MAC command with no command byte.
     #[error("MAC command frame with no command")]
     NoCommand,
+    #[error("a hello is 15 octets, not {0}")]
+    HelloLength(usize),
+    #[error("a hello whose root is not the address of a station")]
+    HelloRoot,
+    #[error("a hello with a hello time of 0 seconds")]
+    HelloTime,
 }
 
 impl<'a> ParserError<Input<'a>> for Error {
@@ -180,6 +189,8 @@ impl<'a> FromExternalError<Input<'a>, Error> for Error {
 
 /// The most a protocol number can be: three bytes of seven bits.
 pub const MAX_PROTOCOL: u32 = urf::arngll::Protocol::MOST;
+
+const HELLO: u8 = 128;
 
 const CAPS: u16 = 2;
 const NETWORK_NAME: u16 = 4;
@@ -302,6 +313,7 @@ impl MacCommand {
                     })
                 },
             ),
+            HELLO => token::rest.try_map(Hello::parse).map(Self::Hello),
             number => token::rest.map(|payload: &[u8]| Self::Other {
                 number,
                 payload: payload.to_vec(),
@@ -328,6 +340,11 @@ impl MacCommand {
                 report.lqi,
                 report.tx_power.cast_unsigned(),
             ],
+            Self::Hello(hello) => {
+                let mut out = vec![HELLO];
+                out.extend(hello.encode());
+                out
+            }
             Self::Other { number, payload } => {
                 let mut out = vec![*number];
                 out.extend(payload);
