@@ -238,7 +238,7 @@ packet radio, and stationd logs a warning each time it fails.
 | --- | --- | --- | --- |
 | `tnc.control` | `unix "/path"` | required by stationd | packetd's control socket, the one that `control` names in packetd's own configuration. |
 | `tnc.address` | `unix "/path"` or `url "http://host:port"` | required | packetd's session interface: a socket on this host, or an endpoint elsewhere. |
-| `tnc.descriptors` | `unix "/path"` | required by stationd if a call over the air can reach a program | The socket on which packetd passes file descriptors, the one that `client` names as `descriptors` in packetd's own configuration.  stationd takes each call that a program will answer from this socket, for `ubbnode` and for a `spawn` service alike, and gives a call to `chatd` when another node calls a conference to link to it.  A station needs none if every callsign it answers at belongs to `ttylink`, and it has no `rose` section, because the node answers at every address no service claims. |
+| `tnc.descriptors` | `unix "/path"` | required by stationd if a call over the air can reach a program | The socket on which packetd passes file descriptors, the one that `clients` names as `descriptors` in packetd's own configuration.  stationd takes each call that a program will answer from this socket, for `ubbnode` and for a `spawn` service alike, and gives a call to `chatd` when another node calls a conference to link to it.  A station needs none if every callsign it answers at belongs to `ttylink`, and it has no `rose` section, because the node answers at every address no service claims. |
 
 ## `netrom` (both)
 

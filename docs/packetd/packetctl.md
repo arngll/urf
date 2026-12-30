@@ -37,7 +37,7 @@ packetd restarts.
 | Command | Does |
 |---|---|
 | `packetctl apply` | Makes packetd's configured neighbors, ROSE routes and identity match the file.  It removes the routes the file does not list, adds the neighbors and routes it does, sends `Configure` with the whole identity from the file, and then removes the neighbors the file does not list.  The identity goes after the neighbors so that a node that starts knows them before it answers them, and it is sent even if packetd refuses a neighbor or a route.  The neighbors are removed last because packetd refuses to remove one that a ROSE route or the FlexNet node in force still names.  Routes for the same prefix end in the order the file gives them: one that packetd has out of that order is removed and added again.  What packetd has learned is left alone.  Prints the generation in force. |
-| `packetctl up` | Tells packetd to serve its clients (`ServeClients`) and then to start its ports (`StartPorts`).  Prints a line for each, which says whether it was already done; doing it again has no effect.  If packetd's configuration has no `client` stanza, as a digipeater's need not, `up` says that no clients are served and starts the ports.  If packetd cannot create the client socket, `up` says so and fails, and does not start the ports. |
+| `packetctl up` | Tells packetd to serve its clients (`ServeClients`) and then to start its ports (`StartPorts`).  Prints a line for each, which says whether it was already done; doing it again has no effect.  If packetd's configuration has no `clients` stanza, as a digipeater's need not, `up` says that no clients are served and starts the ports.  If packetd cannot create the client socket, `up` says so and fails, and does not start the ports. |
 | `packetctl --check` | Reads the file and prints what `apply` would send, without connecting to packetd. |
 | `packetctl identity` | Prints the identity in force (`Configuration`).  The ROSE node's prefix blocks follow the node, one to a line, in the syntax of the file, and the FlexNet node's neighbors follow it. |
 | `packetctl neighbors` | Prints the neighbor table, configured and learned (`NeighborStat`). |
@@ -112,7 +112,7 @@ that packetd cannot decode is not shown.
 
 A program that watches frames is a client of packetd, and packetd does
 not serve its clients on the control socket.  `monitor` therefore
-connects to the client socket, the one that `client` names in packetd's
+connects to the client socket, the one that `clients` names in packetd's
 own configuration.  packetctl's file gives that socket's address in the
 `client` line of its `packetd` block, and `--client`, which is
 `unix:PATH` or a URL, gives another.  There is no default, and if neither
@@ -184,7 +184,7 @@ port "vhf1" {
 | Statement | Means |
 |---|---|
 | `packetd { control unix ... }` | packetd's control socket, the one that `control` names in packetd's own configuration. |
-| `packetd { client unix\|url ... }` | packetd's client socket, the one that `client` names in packetd's own configuration.  Only `monitor` uses it, and the line may be left out. |
+| `packetd { client unix\|url ... }` | packetd's client socket, the one that `clients` names in packetd's own configuration.  Only `monitor` uses it, and the line may be left out. |
 | `netrom { id; alias }` | The NET/ROM node.  `id` is the address that its links, circuits and NODES broadcasts come from, and `alias` is the alias that NODES gives it; without `alias` it has none.  Without this block packetd runs no NET/ROM. |
 | `netrom { route NEIGHBOR port= quality= inp3= negative-limit= }` | A static NET/ROM route.  The neighbor is locked on the port at the quality given, 1 to 255, and packetd brings up the link to it and keeps it up.  With `inp3=#true`, packetd also measures the link with INP3.  `negative-limit="30s"`, which only a neighbor with `inp3=#true` can have, is how long the link may take to accept word that a node is lost or further away.  When it takes longer, packetd drops the link and makes it again, as INP3 asks.  The limit is a time more than zero, with its unit, and is 10 s if not given; a slow link with a large window may need more.  `negative-limit="none"` leaves a slow link up (interop-gaps.md, "INP3 without a limit for negative news"). |
 | `rose { ax25; address ... }` | The ROSE node: the AX.25 address of its links, and every X.121 address it answers for, with one `address` for each.  Without this block packetd runs no ROSE. |

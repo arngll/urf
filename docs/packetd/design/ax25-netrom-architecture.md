@@ -4009,7 +4009,7 @@ control {
     address unix "/run/packetd-control/control.sock"   // where the station is configured
 }
 
-client {
+clients {
     address unix "/run/packetd/client.sock"   // where clients reach this node
 }
 
@@ -4279,7 +4279,7 @@ same channel of the same modem.  Nothing is checked against the
 modem's own channel list; a frame on a channel no port names is
 dropped with a warning.  There is no `--address`: the table is the
 one place a modem's address lives, and no `--client` either: the
-`client` block says where the session interface is served, `address
+`clients` block says where the session interface is served, `address
 tcp "host" port` or `address unix "/path"`, one or the other.  A station
 that has no clients may leave it out.  The `control` block says where
 packetd is configured and brought up.  It is required, and its address
@@ -7781,7 +7781,7 @@ steps when it is told to
 ([control-socket.md](control-socket.md), "Overview").
 
 `api::ClientSocket` owns the client socket.  It holds the address the
-`client` block gives, and binds and serves it at the first
+`clients` block gives, and binds and serves it at the first
 `ServeClients`.  Two requests at once bind it once.  A bind that fails
 is not remembered, so a later request tries again.
 

@@ -114,28 +114,28 @@ services are already listening.
 ### Where it is
 
 packetd's own configuration file names both sockets, one in its
-`control` stanza and the other in its `client` stanza:
+`control` stanza and the other in its `clients` stanza:
 
 ```kdl
 control {
     address unix "/run/packetd-control/control.sock"
 }
 
-client {
+clients {
     address unix "/run/packetd/client.sock"
 }
 ```
 
 The `control` stanza is required, and its address is a `unix` address;
-any other kind is an error when the file is read.  The `client` stanza
+any other kind is an error when the file is read.  The `clients` stanza
 may be left out by a station that has no clients, and `ServeClients` is
 then refused.
 
-The `client` stanza may name a second socket, on which packetd passes
+The `clients` stanza may name a second socket, on which packetd passes
 file descriptors to its clients:
 
 ```kdl
-client {
+clients {
     address unix "/run/packetd/client.sock"
     descriptors unix "/run/packetd/descriptors.sock"
 }
@@ -197,7 +197,7 @@ descriptor, and gives none when it does not.
 
 ### `ServeClients`
 
-`ServeClients` takes nothing.  packetd binds the address its `client`
+`ServeClients` takes nothing.  packetd binds the address its `clients`
 stanza names and serves the client services and `Station` there.  If the
 stanza names a descriptor socket, packetd binds that first, so that a
 client which can register can also connect to it.  The reply says
@@ -206,7 +206,7 @@ whether the socket was already being served.
 It can be sent before or after `Configure`, and before or after
 `StartPorts`.  Sending it again has no effect.  It fails if the socket
 cannot be bound, with the system's reason in the message, and it is
-refused with `NOT_CONFIGURED` if packetd's file has no `client`
+refused with `NOT_CONFIGURED` if packetd's file has no `clients`
 stanza.
 
 There is no request that stops serving clients.  Stopping packetd does.
@@ -476,7 +476,7 @@ address on TCP.
 
 `packetctl apply` sends the identity, neighbors and routes from its
 file, as now.  A new command, `packetctl up`, sends `ServeClients` and
-`StartPorts`.  If packetd's file has no `client` stanza, as a
+`StartPorts`.  If packetd's file has no `clients` stanza, as a
 digipeater's need not, `up` says that no clients are served and starts
 the ports all the same.  A station without stationd runs `packetctl apply` and
 then `packetctl up` after packetd starts.  The commands that read
@@ -612,7 +612,7 @@ Each of these is my reading or my choice.  Strike or change any of them.
    to start serving connections on the network" could instead mean that
    opening `Listen` on the client socket is what starts them, with no
    request of its own.
-3. **The client socket may still be TCP.**  The `client` stanza
+3. **The client socket may still be TCP.**  The `clients` stanza
    accepts a `tcp` address, for a client on another machine.  Every
    example and default uses `unix`.  The alternative is to make it
    Unix-domain only, like the control socket.

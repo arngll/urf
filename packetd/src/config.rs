@@ -651,13 +651,13 @@ fn address_node<'a>(children: &'a kdl::KdlDocument, only: &str) -> Result<&'a kd
     Ok(node)
 }
 
-/// `client { address tcp "host" port }` or `client { address unix
+/// `clients { address tcp "host" port }` or `clients { address unix
 /// "path" }`: where the session daemon reaches this node.
 fn parse_client(doc: &kdl::KdlDocument) -> Result<Option<Client>, Error> {
-    let Some(node) = kdl_node(doc, "client") else {
+    let Some(node) = kdl_node(doc, "clients") else {
         return Ok(None);
     };
-    let children = block(node, "client")?;
+    let children = block(node, "clients")?;
     let read = || {
         let address = address_node(children, "the session interface is served in one place")?;
         Ok(Client {
@@ -665,7 +665,7 @@ fn parse_client(doc: &kdl::KdlDocument) -> Result<Option<Client>, Error> {
             descriptors: parse_descriptors(children)?,
         })
     };
-    read().map(Some).map_err(|e: Error| e.under("client"))
+    read().map(Some).map_err(|e: Error| e.under("clients"))
 }
 
 fn parse_descriptors(children: &kdl::KdlDocument) -> Result<Option<urf::dial::SocketPath>, Error> {

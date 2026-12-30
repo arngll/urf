@@ -17,7 +17,7 @@ impl Config {
         let mut out = vec![
             node(&self.node),
             format!("control: unix {}", self.control.path().display()),
-            format!("client: {client}"),
+            format!("clients: {client}"),
         ];
         let descriptors = self.client.as_ref().and_then(|client| client.descriptors.as_ref());
         out.extend(descriptors.map(|at| format!("descriptors: unix {}", at.path().display())));

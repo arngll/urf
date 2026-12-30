@@ -31,7 +31,7 @@ control {
     address unix "/run/packetd-control/control.sock"
 }
 
-client {
+clients {
     address unix "/run/packetd/client.sock"
     descriptors unix "/run/packetd/descriptors.sock"
 }

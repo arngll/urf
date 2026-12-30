@@ -500,7 +500,7 @@ impl Station {
     /// clients at `client`.
     fn to_kdl(&self, control: &Path, client: &Path, descriptors: &Path) -> String {
         format!(
-            "{node}control {{\n    address unix \"{control}\"\n}}\n\nclient {{\n    address unix \"{client}\"\n    descriptors unix \"{descriptors}\"\n}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
+            "{node}control {{\n    address unix \"{control}\"\n}}\n\nclients {{\n    address unix \"{client}\"\n    descriptors unix \"{descriptors}\"\n}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
             node = self.node,
             control = control.display(),
             client = client.display(),

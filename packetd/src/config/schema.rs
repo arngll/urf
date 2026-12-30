@@ -164,7 +164,7 @@ static CONFIG: Section = Section {
     keys: &[
         key("node", Type::Block(&NODE)),
         key("control", Type::Block(&CONTROL)),
-        key("client", Type::Block(&CLIENT)),
+        key("clients", Type::Block(&CLIENT)),
         with("modem", Type::Blocks(&MODEM), values(1)),
         with("port", Type::Blocks(&PORT), values(1)),
         with("switch", Type::Blocks(&SWITCH), values(1)),
