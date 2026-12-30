@@ -1416,6 +1416,35 @@ mod monitoring {
     }
 
     #[tokio::test]
+    async fn a_monitor_of_a_client_registered_once_ends_with_the_registration() {
+        let (double, recorder) = Double::recording();
+        let address = serve_at(double).await;
+        let client = Handle::register_once(crate::dial::dial_lazy(&address)).await.unwrap();
+        let mut monitor = client.monitor(frames_on_vhf()).await.unwrap();
+        recorder.observes(heard());
+        recorder.end_registration();
+        let seen = tokio::time::timeout(WAIT, monitor.next()).await.unwrap();
+        assert_eq!(seen, Some(heard()));
+        let ended = tokio::time::timeout(WAIT, monitor.next()).await.unwrap();
+        assert_eq!(ended, None);
+        assert_eq!(recorder.steps(), ["register"]);
+    }
+
+    #[tokio::test]
+    async fn a_monitor_of_a_client_that_registers_again_follows_the_new_registration() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let mut monitor = client.monitor(frames_on_vhf()).await.unwrap();
+        recorder.end_registration();
+        until(|| recorder.watching() == 1).await;
+        recorder.observes(heard());
+        let seen = tokio::time::timeout(WAIT, monitor.next()).await.unwrap();
+        assert_eq!(seen, Some(heard()));
+        assert_eq!(recorder.steps(), ["register", "register"]);
+        assert_eq!(recorder.watches(), vec![v1::MonitorRequest::from(frames_on_vhf()); 2]);
+    }
+
+    #[tokio::test]
     async fn a_raw_frame_sent_is_recorded_as_sent() {
         let (double, recorder) = Double::recording();
         let client = client(double).await;

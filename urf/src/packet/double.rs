@@ -1490,6 +1490,7 @@ impl Recorder {
         recorded.rose.clear();
         recorded.arngll.clear();
         recorded.ringing.clear();
+        recorded.watchers.clear();
         recorded.descriptor_socket = None;
     }
 }
