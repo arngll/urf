@@ -434,6 +434,20 @@ async fn an_interface_whose_path_leaves_too_little_has_no_carrier_until_the_port
     until(|| (running.kernel.carriers() == [false, false, true, false]).then_some(())).await;
 }
 
+#[tokio::test]
+async fn an_ax25_interface_has_no_carrier_while_the_ports_paclen_is_less_than_ipv4_needs() {
+    let (running, recorder) = started_on_vhf(67, interface("KZ2X-7", "ax0", vhf())).await;
+    until(|| (running.kernel.carriers() == [false, false]).then_some(())).await;
+    assert_eq!(running.kernel.mtu(), None);
+    vhf_becomes(&recorder, 68);
+    until(|| (running.kernel.carriers() == [false, false, true]).then_some(())).await;
+    assert_eq!(running.kernel.mtu(), Some(68));
+    vhf_becomes(&recorder, 67);
+    until(|| (running.kernel.carriers() == [false, false, true, false]).then_some(())).await;
+    running.kernel.sends(packet(W1AW_AT));
+    counted(&running.handle, Counts { detached: 1, ..Counts::default() }).await;
+}
+
 fn reserved() -> tokio::net::TcpSocket {
     let reserved = tokio::net::TcpSocket::new_v4().unwrap();
     reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
@@ -1243,6 +1257,22 @@ async fn a_network_without_protocol_4_has_no_carrier_until_the_port_carries_it()
     recorder.arngll_tells(0, v1::arngll::listen_event::Event::PortChanged(changed.into()));
     until(|| (running.kernel.carrier() == Some(true)).then_some(())).await;
     assert_eq!(running.kernel.mtu(), Some(200));
+}
+
+#[tokio::test]
+async fn an_arngll_interface_has_no_carrier_while_the_ports_paclen_is_less_than_ipv4_needs() {
+    let becomes = |recorder: &Recorder, paclen| {
+        let changed = uhf_with_paclen(1, 256, paclen).into();
+        recorder.arngll_tells(0, v1::arngll::listen_event::Event::PortChanged(changed));
+    };
+    let (running, recorder) = on_arngll_port(uhf_with_paclen(1, 256, 68)).await;
+    assert_eq!(running.kernel.carriers(), [false, false]);
+    assert_eq!(running.kernel.mtu(), None);
+    becomes(&recorder, 69);
+    until(|| (running.kernel.carriers() == [false, false, true]).then_some(())).await;
+    assert_eq!(running.kernel.mtu(), Some(68));
+    becomes(&recorder, 68);
+    until(|| (running.kernel.carriers() == [false, false, true, false]).then_some(())).await;
 }
 
 #[tokio::test]
