@@ -152,3 +152,10 @@ fn a_parse_error_is_its_own_inner_error() {
         Ok(Error::NoCommand)
     );
 }
+
+#[test]
+fn a_network_name_holds_at_most_16_bytes() {
+    assert_eq!(NetworkName::new("SIXTEEN-LETTERS!").unwrap().as_str(), "SIXTEEN-LETTERS!");
+    assert_eq!(NetworkName::new("SEVENTEEN-LETTERS"), None);
+    assert_eq!(NetworkName::new("ÅÅÅÅÅÅÅÅÅ"), None);
+}
