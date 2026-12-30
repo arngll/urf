@@ -625,7 +625,7 @@ fn a_flexnet_block_switches_flexnet_on_and_holds_no_key_of_the_identity() {
     let with = |block: &str| format!("{MINIMAL_CONFIG}{block}");
     assert_eq!(Config::parse(MINIMAL_CONFIG).unwrap().flexnet, None);
     let on = Config::parse(&with("flexnet {}\n")).unwrap();
-    assert_eq!(on.flexnet, Some(FlexnetConfig { version: Version::Auto }));
+    assert_eq!(on.flexnet, Some(FlexnetConfig { version: None }));
     assert_eq!(on.summary().last().unwrap(), "flexnet");
     assert_eq!(
         refusal(&with("flexnet {\n    highest_ssid 3\n}\n")),
@@ -638,9 +638,9 @@ fn a_flexnet_block_switches_flexnet_on_and_holds_no_key_of_the_identity() {
 fn a_flexnet_block_names_the_version_its_neighbors_speak_in_the_words_of_peers() {
     let with = |word: &str| format!("{MINIMAL_CONFIG}flexnet {{\n    version \"{word}\"\n}}\n");
     let read = |word: &str| Config::parse(&with(word)).unwrap().flexnet;
-    assert_eq!(read("v20"), Some(FlexnetConfig { version: Version::V20 }));
-    assert_eq!(read("v22-"), Some(FlexnetConfig { version: Version::V22Minus }));
-    assert_eq!(read("auto"), Some(FlexnetConfig { version: Version::Auto }));
+    assert_eq!(read("v20"), Some(FlexnetConfig { version: Some(Version::V20) }));
+    assert_eq!(read("v22-"), Some(FlexnetConfig { version: Some(Version::V22Minus) }));
+    assert_eq!(read("auto"), Some(FlexnetConfig { version: Some(Version::Auto) }));
     assert_eq!(
         refusal(&with("v21")),
         "flexnet version = \"v21\": expected v20, v20+, v22, v22-, or auto"

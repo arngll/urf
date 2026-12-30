@@ -307,6 +307,7 @@ fn test_link_params() -> LinkParams {
         frame_lifetime: None,
         dama_slave: None,
         version: Version::Auto,
+        remembered: None,
         call_tries: None,
         window: None,
         least_receive_limit: 256,

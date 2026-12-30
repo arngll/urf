@@ -243,7 +243,7 @@ impl Mac {
     }
 
     pub(crate) fn with_flexnet_neighbors_version(mut self, version: Version) -> Self {
-        self.versions.flexnet_neighbors = version;
+        self.versions.flexnet_neighbors = Some(version);
         self
     }
 
@@ -439,6 +439,21 @@ fn an_address_in_a_flexnet_neighbors_range_speaks_their_version_unless_peers_nam
 
     mac.flexnet_ranges_are(BTreeMap::new());
     assert_eq!(version_of("N7LEM-1"), Version::Auto);
+}
+
+#[test]
+fn a_version_is_named_by_peers_or_for_flexnet_neighbors_and_for_no_other_station() {
+    let named_in = |mac: &Mac, call: &str| mac.named_version_of(id(call));
+    let (mac, _rx) = test_mac();
+    let mac = mac.with_peer_versions(BTreeMap::from([(id("VK2DOT"), Version::Auto)]));
+    mac.flexnet_ranges_are(BTreeMap::from([up_to_7("N7LEM-1")]));
+    assert_eq!(named_in(&mac, "VK2DOT"), Some(Version::Auto));
+    assert_eq!(named_in(&mac, "G8BPQ"), None);
+    assert_eq!(named_in(&mac, "N7LEM-1"), None, "the flexnet block gives no version");
+
+    let mac = mac.with_flexnet_neighbors_version(Version::Auto);
+    assert_eq!(named_in(&mac, "N7LEM-1"), Some(Version::Auto));
+    assert_eq!(named_in(&mac, "G8BPQ"), None);
 }
 
 #[test]
