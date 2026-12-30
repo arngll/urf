@@ -11,9 +11,9 @@ the user typed as one piece of text, and `Target::parse` in
 `ubbnode/src/node/connect.rs` decides from the shape of the text which
 protocol is meant.  Ten digits are a ROSE address, with the station to
 call after them when the far node needs one.  A shorter number is a
-port, so what follows is an AX.25 call on that port, with digipeaters
-after `VIA`.  Anything else is an address or an alias and becomes a
-NET/ROM circuit.
+port, and so is any other word with an address after it, so what follows
+is an AX.25 call on that port, with digipeaters after `VIA`.  Anything
+else is an address or an alias and becomes a NET/ROM circuit.
 
 That serves the three networks the node knew, and people's habits from
 other node programs.  By itself it leaves three gaps.
@@ -49,6 +49,7 @@ address says the address is FlexNet's:
 ```
 C KZNODE                  a NET/ROM circuit to the node KZNODE
 C 2 W1AW VIA RELAY        an AX.25 call on port 2 through RELAY
+C vhf0 BROCK              an AX.25 call to BROCK on the port named vhf0
 C 3100617401 KZ2X-1       a ROSE call to KZ2X-1 at 3100617401
 C *DB0FHN-3               a call to DB0FHN-3 through FlexNet
 ```
@@ -61,6 +62,36 @@ repeated the frame.
 `CONNECT` stays one command with one parser.  `Target` gains a fourth
 kind beside `Netrom`, `Ax25` and `Rose`, and `Target::parse` gains the
 one shape.
+
+## A port by number or by name
+
+The owner asked on 30 December 2026 "to be able to use a port **name**
+when issuing an AX25 connect command. E.g., `c vhf0 brock`."  `PORTS`
+lists each port's number and name, and `CONNECT` and `AC` take either.
+
+`Syntax::port` in `connect.rs` reads the port for both commands, from the
+shape of the text alone.  A first word that is all digits is a port's
+number.  Any other first word is a port's name when a second word follows
+it and that word is not `VIA`.  In `AC f6bvp F6BVP-11` the port is `f6bvp`,
+although that is a callsign too, and in `AC W1AW VIA RELAY` there is no
+port.  A word in the port's place that no port could have as its name, such
+as `vhf.1`, is refused with the reason.
+
+The parser does not know which ports there are.  `Target` keeps the number
+or the name as the user typed it, and `Target::call` looks it up among the
+ports that packetd offers.  Names are compared without regard to ASCII case,
+because users type in either case.  Two ports may have names that differ
+only in case, so a port whose name is exactly what was typed is taken first.
+If neither name is exactly what was typed, the port with the lower number is
+taken.  When no port matches, the answer is `there is no port` and the word
+that the user typed.  This is also the answer to `C W1AW RELAY`, where
+`W1AW` is read as a port.
+
+A port whose name is all digits cannot be given by its name, because the
+digits are read as a number.  It is called by its number.  `VIA` is never
+a port's name, so `AC VIA RELAY` is answered with the usage.  `CONNECT` also
+reads a word with the form of an X.121 address, such as `2080-175526`, as a
+ROSE address and never as a port's name.
 
 ## AC, NC, RC and FC
 
@@ -138,8 +169,7 @@ command "fc" category="Session" returns="text" {
 no way to declare a port that may be left out before an address, nor the
 word `VIA`.  Qualifiers would declare both, but `AC 2 W1AW VIA RELAY` is
 the order people know.  `Target::parse_ax25` reads the text, and reads the
-digipeaters with the code that `Target::parse` uses.  A first word that is
-all digits is a port.
+port and the digipeaters with the code that `Target::parse` uses.
 
 All five commands end in the same operation, `Target::call`, which has a
 case for each kind of `Target`.  `CONNECT` chooses the kind by the shape
@@ -326,7 +356,8 @@ NET/ROM there.
 
 ## What changes for a user
 
-`CONNECT` gains the `*`.  `NC` is NET/ROM's command, and
+`CONNECT` gains the `*`, and takes a port by its name as well as by its
+number.  `NC` is NET/ROM's command, and
 `NC port address` does not place an AX.25 call.  `AC`, `RC`, `FC` and
 the six listings named for a network are new.  `NODES` and `ROUTES`
 print FlexNet's and ROSE's sections after NET/ROM's on a station that

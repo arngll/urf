@@ -11,9 +11,12 @@ use crate::definitions::Diagnostic;
 use crate::definitions::Value;
 use crate::session::mode::Next;
 use bstr::BString;
+use std::collections::BTreeMap;
+use std::fmt;
 use urf::port;
 use urf::rose;
 use urf::station;
+use urf::transport;
 use urf::transport::Called;
 use urf_mail::octets;
 use winnow::ascii::multispace1;
@@ -28,18 +31,48 @@ pub(crate) const USAGE: &str =
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Target {
     Netrom { dst: station::Id },
-    Ax25 { port: Option<port::Num>, dst: station::Id, via: Vec<station::Id> },
+    Ax25 { port: Option<Port>, dst: station::Id, via: Vec<station::Id> },
     Rose { dst: rose::Address, called: Option<station::Id> },
     Flexnet { dst: station::Id },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Port {
+    Number(port::Num),
+    Name(port::Name),
+}
+
+impl Port {
+    fn find<'a>(&self, ports: &'a BTreeMap<port::Num, transport::Port>) -> Option<&'a port::Name> {
+        match self {
+            Self::Number(num) => transport::named(ports, *num),
+            Self::Name(name) => transport::matching(ports, name),
+        }
+    }
+}
+
+impl fmt::Display for Port {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Number(num) => num.fmt(f),
+            Self::Name(name) => name.fmt(f),
+        }
+    }
 }
 
 struct Syntax {
     verb: &'static str,
     usage: &'static str,
+    numbers: &'static str,
 }
 
-const CONNECT: Syntax = Syntax { verb: "CONNECT", usage: USAGE };
-const AC: Syntax = Syntax { verb: "AC", usage: "AC [port] address [VIA digi,...]" };
+const CONNECT: Syntax = Syntax {
+    verb: "CONNECT",
+    usage: USAGE,
+    numbers: "a port (1-65535) or an X.121 address (10 digits)",
+};
+const AC: Syntax =
+    Syntax { verb: "AC", usage: "AC [port] address [VIA digi,...]", numbers: "a port (1-65535)" };
 
 impl Syntax {
     fn usage(&self) -> Diagnostic {
@@ -53,6 +86,30 @@ impl Syntax {
     fn utf8<'a>(&self, text: &'a [u8]) -> Result<&'a str, Diagnostic> {
         std::str::from_utf8(text)
             .map_err(|_| self.malformed(octets::between("bad address '", text, "'")))
+    }
+
+    fn port(&self, first: &str, mut rest: &str) -> Result<Option<Port>, Diagnostic> {
+        if first.bytes().all(|b| b.is_ascii_digit()) {
+            return match first.parse::<port::Num>() {
+                Ok(num) if first.len() < rose::DIGITS => Ok(Some(Port::Number(num))),
+                _ => Err(self.malformed(format!("{first} is not {}", self.numbers))),
+            };
+        }
+        if first.eq_ignore_ascii_case("via") {
+            return Err(self.usage());
+        }
+        match next_word(&mut rest) {
+            Some(second) if !second.eq_ignore_ascii_case("via") => first
+                .parse::<port::Name>()
+                .map(|name| Some(Port::Name(name)))
+                .map_err(|e| self.malformed(format!("bad port '{first}': {e}"))),
+            _ => Ok(None),
+        }
+    }
+
+    fn address(&self, input: &mut &str) -> Result<station::Id, Diagnostic> {
+        let raw = next_word(input).ok_or_else(|| self.usage())?;
+        self.station_id(raw)
     }
 
     fn station_id(&self, raw: &str) -> Result<station::Id, Diagnostic> {
@@ -100,40 +157,28 @@ impl Target {
             }
             return Ok(Self::Rose { dst, called });
         }
-        if first.bytes().all(|b| b.is_ascii_digit()) {
-            let port =
-                if first.len() < rose::DIGITS { first.parse::<port::Num>().ok() } else { None };
-            let port = port.ok_or_else(|| {
-                CONNECT.malformed(format!(
-                    "{first} is not a port (1-65535) or an X.121 address (10 digits)"
-                ))
-            })?;
-            let dst = CONNECT.station_id(next_word(&mut input).ok_or_else(|| CONNECT.usage())?)?;
-            let via = CONNECT.digipeaters(&mut input)?;
-            return Ok(Self::Ax25 { port: Some(port), dst, via });
-        }
-        let dst = CONNECT.station_id(first)?;
-        match next_word(&mut input) {
-            None => Ok(Self::Netrom { dst }),
-            Some(word) if word.eq_ignore_ascii_case("via") => Err(CONNECT.malformed(
-                "digipeaters need a port: CONNECT port address VIA digi,...".to_owned(),
-            )),
-            Some(_) => Err(CONNECT.usage()),
-        }
+        let Some(port) = CONNECT.port(first, input)? else {
+            let dst = CONNECT.station_id(first)?;
+            if next_word(&mut input).is_some() {
+                return Err(CONNECT.malformed(
+                    "digipeaters need a port: CONNECT port address VIA digi,...".to_owned(),
+                ));
+            }
+            return Ok(Self::Netrom { dst });
+        };
+        let dst = CONNECT.address(&mut input)?;
+        let via = CONNECT.digipeaters(&mut input)?;
+        Ok(Self::Ax25 { port: Some(port), dst, via })
     }
 
     pub(crate) fn parse_ax25(text: impl AsRef<[u8]>) -> Result<Self, Diagnostic> {
         let mut input = AC.utf8(text.as_ref().trim_ascii())?;
         let first = word.parse_next(&mut input).map_err(|_| AC.usage())?;
-        let (port, dst) = if first.bytes().all(|b| b.is_ascii_digit()) {
-            let port = first
-                .parse::<port::Num>()
-                .map_err(|_| AC.malformed(format!("{first} is not a port (1-65535)")))?;
-            (Some(port), next_word(&mut input).ok_or_else(|| AC.usage())?)
-        } else {
-            (None, first)
+        let port = AC.port(first, input)?;
+        let dst = match port {
+            Some(_) => AC.address(&mut input)?,
+            None => AC.station_id(first)?,
         };
-        let dst = AC.station_id(dst)?;
         let via = AC.digipeaters(&mut input)?;
         Ok(Self::Ax25 { port, dst, via })
     }
@@ -157,10 +202,10 @@ impl Target {
             Self::Ax25 { port: None, dst, via } => Called::Ax25 { port: None, dst, via },
             Self::Ax25 { port: Some(port), dst, via } => {
                 let ports = packet.ports();
-                let Some(port) = urf::transport::named(&ports, port) else {
+                let Some(name) = port.find(&ports) else {
                     return Evaluated::text(format!("*** {verb}: there is no port {port}\n"));
                 };
-                Called::Ax25 { port: Some(port.to_owned()), dst, via }
+                Called::Ax25 { port: Some(name.to_owned()), dst, via }
             }
             Self::Rose { dst, called } => Called::Rose { dst, called },
             Self::Flexnet { .. } if config.flexnet.is_none() => {
@@ -220,12 +265,12 @@ mod tests {
         s.parse().unwrap()
     }
 
-    fn numbered(num: u16) -> Option<Port> {
-        port::Num::new(num).map(Port::Number)
+    fn numbered(num: u16) -> Port {
+        Port::Number(port::Num::new(num).unwrap())
     }
 
-    fn named(name: &str) -> Option<Port> {
-        Some(Port::Name(name.parse().unwrap()))
+    fn named(name: &str) -> Port {
+        Port::Name(name.parse().unwrap())
     }
 
     #[test]
@@ -262,19 +307,19 @@ mod tests {
     fn a_port_and_an_address_are_an_ax25_link_with_its_digipeaters() {
         assert_eq!(
             Target::parse("1 VK2DOT").unwrap(),
-            Target::Ax25 { port: numbered(1), dst: id("VK2DOT"), via: vec![] }
+            Target::Ax25 { port: Some(numbered(1)), dst: id("VK2DOT"), via: vec![] }
         );
         assert_eq!(
             Target::parse("2 VK2DOT via N1ABC,N2ABC N3ABC").unwrap(),
             Target::Ax25 {
-                port: numbered(2),
+                port: Some(numbered(2)),
                 dst: id("VK2DOT"),
                 via: vec![id("N1ABC"), id("N2ABC"), id("N3ABC")]
             }
         );
         assert_eq!(
             Target::parse("1 W1VIA").unwrap(),
-            Target::Ax25 { port: numbered(1), dst: id("W1VIA"), via: vec![] },
+            Target::Ax25 { port: Some(numbered(1)), dst: id("W1VIA"), via: vec![] },
             "an address with VIA in it is an address"
         );
         assert_eq!(Target::parse("1").unwrap_err().to_bstring(), format!("*** Usage: {USAGE}"));
@@ -300,18 +345,22 @@ mod tests {
     fn a_port_is_given_to_connect_by_its_name_as_well() {
         assert_eq!(
             Target::parse("vhf0 brock").unwrap(),
-            Target::Ax25 { port: named("vhf0"), dst: id("BROCK"), via: vec![] }
+            Target::Ax25 { port: Some(named("vhf0")), dst: id("BROCK"), via: vec![] }
         );
         assert_eq!(
             Target::parse("vhf0 W1AW VIA RELAY,N1ABC").unwrap(),
             Target::Ax25 {
-                port: named("vhf0"),
+                port: Some(named("vhf0")),
                 dst: id("W1AW"),
                 via: vec![id("RELAY"), id("N1ABC")]
             }
         );
         assert_eq!(
             Target::parse("vhf0 W1AW RELAY").unwrap_err().to_bstring(),
+            format!("*** Usage: {USAGE}")
+        );
+        assert_eq!(
+            Target::parse("VIA RELAY").unwrap_err().to_bstring(),
             format!("*** Usage: {USAGE}")
         );
     }
@@ -361,14 +410,14 @@ mod tests {
         assert_eq!(
             Target::parse_ax25("2 W1AW via N1ABC,N2ABC").unwrap(),
             Target::Ax25 {
-                port: numbered(2),
+                port: Some(numbered(2)),
                 dst: id("W1AW"),
                 via: vec![id("N1ABC"), id("N2ABC")]
             }
         );
         assert_eq!(
             Target::parse_ax25("1 w1aw-3").unwrap(),
-            Target::Ax25 { port: numbered(1), dst: id("W1AW-3"), via: vec![] }
+            Target::Ax25 { port: Some(numbered(1)), dst: id("W1AW-3"), via: vec![] }
         );
     }
 
@@ -376,15 +425,15 @@ mod tests {
     fn ac_takes_a_port_by_its_name() {
         assert_eq!(
             Target::parse_ax25("vhf0 BROCK").unwrap(),
-            Target::Ax25 { port: named("vhf0"), dst: id("BROCK"), via: vec![] }
+            Target::Ax25 { port: Some(named("vhf0")), dst: id("BROCK"), via: vec![] }
         );
         assert_eq!(
             Target::parse_ax25("vhf0 W1AW VIA RELAY").unwrap(),
-            Target::Ax25 { port: named("vhf0"), dst: id("W1AW"), via: vec![id("RELAY")] }
+            Target::Ax25 { port: Some(named("vhf0")), dst: id("W1AW"), via: vec![id("RELAY")] }
         );
         assert_eq!(
             Target::parse_ax25("f6bvp F6BVP-11").unwrap(),
-            Target::Ax25 { port: named("f6bvp"), dst: id("F6BVP-11"), via: vec![] },
+            Target::Ax25 { port: Some(named("f6bvp")), dst: id("F6BVP-11"), via: vec![] },
             "a port's name may also be a callsign"
         );
     }
@@ -408,6 +457,7 @@ mod tests {
         assert_eq!(Target::parse_ax25("2").unwrap_err().to_bstring(), usage);
         assert_eq!(Target::parse_ax25("2 W1AW VIA").unwrap_err().to_bstring(), usage);
         assert_eq!(Target::parse_ax25("VIA").unwrap_err().to_bstring(), usage);
+        assert_eq!(Target::parse_ax25("VIA RELAY").unwrap_err().to_bstring(), usage);
         assert_eq!(Target::parse_ax25("vhf0 W1AW RELAY").unwrap_err().to_bstring(), usage);
     }
 

@@ -274,6 +274,15 @@ pub fn named(ports: &BTreeMap<port::Num, Port>, num: port::Num) -> Option<&port:
     ports.get(&num).map(|port| &port.name)
 }
 
+pub fn matching<'a>(
+    ports: &'a BTreeMap<port::Num, Port>,
+    typed: &port::Name,
+) -> Option<&'a port::Name> {
+    let names = || ports.values().map(|port| &port.name);
+    let exact = names().find(|name| *name == typed);
+    exact.or_else(|| names().find(|name| name.eq_ignore_ascii_case(typed)))
+}
+
 /// packetd offers no port with the number a caller named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("no port {0}")]
