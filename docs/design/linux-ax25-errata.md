@@ -851,9 +851,12 @@ channel, and both ends of the call are told.
 a socket, `rose_route_frame` (the block under the comment "Find an
 existing socket") sets the socket's cause to "network congestion", closes
 its call without sending anything, and then treats the request as a new
-call.  When the channel carries a switched call, Linux clears the other
-half of that call with the same cause and gives the channel to the new
-call.
+call.  It leaves the socket's error at zero.  A program that is still
+waiting in `connect` on that socket (`net/rose/af_rose.c:1095`) is
+therefore given 0, as if its call had been accepted, and its next write
+fails with `EPIPE`.  When the channel carries a switched call, Linux
+clears the other half of that call with the same cause and gives the
+channel to the new call.
 
 **On the air.**  This lets a neighbor that has lost track of its
 channels place a call anyway, at the cost of a call that was working.  A
@@ -880,7 +883,9 @@ discarded.  Otherwise packetd takes the neighbor's call and places its
 own again on another channel.  Linux always gives up its own call for the
 one that arrives, so one call survives in either order.  There is no
 option, because a Linux program whose
-call is cleared calls again, and by then the channel is free.
+call is cleared calls again, and by then the channel is free.  The
+program is not told that its call was given up, as above: it finds out
+when it writes.
 
 **To reproduce.**  With a call up between a Linux program and a station
 behind a neighbor, send from that neighbor a CALL REQUEST on the call's
