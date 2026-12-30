@@ -25,6 +25,15 @@ fn a_send_line_may_have_its_marks_joined_to_the_names_and_be_in_lowercase() {
 }
 
 #[test]
+fn a_recipient_ends_at_the_first_mark() {
+    assert_eq!(parse_send_line("SB WANT@USA < W8AAA $1029_N0XYZ"), Some(Ok(wanted())));
+    assert_eq!(parse_send_line("SB WANT@ USA < W8AAA $1029_N0XYZ"), Some(Ok(wanted())));
+    let header = proposal::Header { at_bbs: None, ..wanted() };
+    assert_eq!(parse_send_line("SB WANT<W8AAA $1029_N0XYZ"), Some(Ok(header.clone())));
+    assert_eq!(parse_send_line("SB WANT$1029_N0XYZ < W8AAA"), Some(Ok(header)));
+}
+
+#[test]
 fn a_send_line_without_a_bbs_is_for_a_message_at_no_bbs() {
     let header = proposal::Header { at_bbs: None, ..wanted() };
     assert_eq!(parse_send_line("SB WANT < W8AAA $1029_N0XYZ"), Some(Ok(header)));
@@ -56,6 +65,12 @@ fn a_send_line_that_lacks_a_name_says_which() {
 }
 
 #[test]
+fn a_send_line_whose_first_name_begins_with_a_mark_lacks_a_recipient() {
+    assert_eq!(refusal("SB @ USA < W8AAA $1029_N0XYZ"), "MISSING RECIPIENT");
+    assert_eq!(refusal("SB <W8AAA $1029_N0XYZ"), "MISSING RECIPIENT");
+}
+
+#[test]
 fn a_line_that_marks_neither_a_sender_nor_a_bid_is_a_persons_command() {
     for line in ["S", "SB", "SP VK2DOT", "st VK2DOT@N7LEM", "SB WANT @ USA"] {
         assert_eq!(parse_send_line(line), None, "{line:?}");
@@ -79,12 +94,16 @@ fn word(longest: usize) -> impl Strategy<Value = Vec<u8>> {
     prop::collection::vec(prop_oneof![0x21u8..0x7f, 0x80u8..], 1..=longest)
 }
 
+fn word_without_marks(longest: usize) -> impl Strategy<Value = Vec<u8>> {
+    word(longest).prop_filter("has a mark", |word| !word.iter().any(|octet| b"@<$".contains(octet)))
+}
+
 fn header() -> impl Strategy<Value = proposal::Header> {
     let kinds = vec![message::Type::Personal, message::Type::Bulletin, message::Type::Traffic];
     (
         prop::sample::select(kinds),
         word(6),
-        word(6),
+        word_without_marks(6),
         prop::option::of(word(40)),
         word(message::Bid::MAX_LEN),
     )

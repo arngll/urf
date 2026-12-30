@@ -72,6 +72,15 @@ async fn a_partner_that_sends_text_is_answered_ok_and_its_message_keeps_its_send
 }
 
 #[tokio::test]
+async fn a_partner_may_join_the_bbs_to_the_recipient() {
+    let t = a_bbs_that_refuses_mail_to_spam();
+    let lines = vec!["SB WX@NOAM < K1ABC $7_W1AW", "Rain", "It will rain.", "/EX"];
+    let said = answers(&t, Some(text_offer()), lines).await;
+    assert_eq!(said, [WELCOME, PROMPT, "OK\n", PROMPT]);
+    assert_eq!(stored(&t, 1).await.dst, station("WX", "NOAM"));
+}
+
+#[tokio::test]
 async fn a_partner_is_told_no_for_a_bid_we_have_and_for_what_the_filters_refuse() {
     let t = a_bbs_that_refuses_mail_to_spam();
     let known = message::New {
