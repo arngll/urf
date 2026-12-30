@@ -26,7 +26,7 @@ use crate::packet::{Handed, Rung, link};
 use crate::rose;
 use crate::rose::Address;
 use crate::session::Ringing;
-use crate::station::wire::{Identity as StationIdentity, Routes};
+use crate::station::wire::{Identity as StationIdentity, NeighborStatus, Routes};
 use crate::stationd::lookup::Lookup;
 use crate::stationd::testing::station_socket;
 use crate::telemetry::testing::{keep_warnings, warnings_about};
@@ -316,6 +316,7 @@ async fn a_station_with_no_packetd_places_no_call_and_offers_no_port() {
     assert_eq!(sent, Err(ProtocolError::NotConfigured));
     assert_eq!(protocol.paclen(&vhf()).await, Err(ProtocolError::NotConfigured));
     assert_eq!(protocol.routes().await.err(), Some(ProtocolError::NotConfigured));
+    assert_eq!(protocol.networks().await.err(), Some(ProtocolError::NotConfigured));
     assert_eq!(protocol.status().await.err(), Some(ProtocolError::NotConfigured));
     assert!(protocol.ports().is_empty());
 }
@@ -343,6 +344,94 @@ async fn the_paclen_of_a_port_is_what_packetd_says_of_it_when_asked_and_not_its_
         protocol.paclen(&uhf).await,
         Err(ProtocolError::Failed("packetd offers no such port".to_owned()))
     );
+}
+
+fn every_network() -> Networks {
+    use crate::netrom::routing::{Destination, Obsolescence, Quality, Word};
+    use crate::packetd::testing::{neighbor_link, neighbor_status};
+    use crate::station::SsidRange;
+
+    let quality = Quality::new(192).unwrap();
+    let db0fhn = id("DB0FHN");
+    let ssids = SsidRange::new(db0fhn.ssid(), id("DB0FHN-15").ssid()).unwrap();
+    let rose = rose::wire::NeighborState {
+        restarted: true,
+        role: rose::wire::Role::Dte,
+        restart_again_in: None,
+        out_of_order_for: None,
+        calls: 2,
+    };
+    Networks {
+        routes: Routes {
+            destinations: vec![Destination {
+                station: id("VK3XYZ"),
+                aliases: Vec::new(),
+                neighbor: id("VK2DOT-2"),
+                quality,
+                word: Word::Netrom { obsolescence: Obsolescence::count(6).unwrap() },
+                port: vhf(),
+            }],
+            rose: vec![rose::wire::Route {
+                prefix: "2080000000".parse::<Address>().unwrap(),
+                digits: crate::packet::wire::Bounded::new(4).unwrap(),
+                neighbor: id("F6BVP-11"),
+                port: vhf(),
+            }],
+            flexnet: vec![crate::flexnet::wire::Destination {
+                addresses: crate::flexnet::Addresses { callsign: db0fhn.callsign(), ssids },
+                cost: std::num::NonZeroU32::new(12).unwrap(),
+                neighbor: db0fhn,
+                port: vhf(),
+                held_down: false,
+            }],
+            loopback: Vec::new(),
+        },
+        neighbors: vec![
+            NeighborStatus {
+                configured: true,
+                quality: Some(192),
+                ..neighbor_status(vhf(), id("VK2DOT-2"))
+            },
+            NeighborStatus { rose: Some(rose), ..neighbor_status(vhf(), id("F6BVP-11")) },
+        ],
+        neighbor_links: vec![neighbor_link(vhf(), id("N7LEM-3"), db0fhn)],
+    }
+}
+
+#[tokio::test]
+async fn the_networks_are_all_that_packetd_reports_of_its_routes_neighbors_and_links() {
+    let (double, packetd) = Double::recording();
+    let reported = every_network();
+    packetd.routes_as(reported.routes.clone());
+    packetd.neighbors_as(reported.neighbors.clone());
+    packetd.neighbor_links_as(reported.neighbor_links.clone());
+    let protocol = Protocol::attach(&serve_at(double).await, broadcast::channel(4).0);
+    soon(protocol.until_attached()).await;
+    assert_eq!(protocol.networks().await, Ok(reported));
+}
+
+#[test]
+fn netroms_tables_are_its_destinations_and_the_neighbors_with_a_quality() {
+    use crate::netrom::routing::{Neighbor, Quality, Tables};
+    let networks = every_network();
+    let vk2dot = Neighbor {
+        station: id("VK2DOT-2"),
+        port: vhf(),
+        quality: Quality::new(192).unwrap(),
+        locked: true,
+    };
+    assert_eq!(
+        networks.netrom(),
+        Tables { destinations: networks.routes.destinations.clone(), neighbors: vec![vk2dot] }
+    );
+}
+
+#[tokio::test]
+async fn a_double_with_netroms_tables_gives_them_as_routes_and_as_networks() {
+    let tables = every_network().netrom();
+    let protocol = crate::packetd::testing::Double::routing(tables.clone()).protocol();
+    assert_eq!(protocol.networks().await.unwrap().netrom(), tables);
+    assert_eq!(protocol.routes().await, Ok(tables));
 }
 
 fn two_meters() -> BTreeMap<port::Num, Port> {
