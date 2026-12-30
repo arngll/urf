@@ -387,3 +387,55 @@ fn no_ax25_frame_passes_to_or_from_a_port_that_names_no_switch() {
     let through = ui("KZ2X", "N7LEM", &[("NJ7P", false)]);
     assert_eq!(station.sent_after_hearing(APART, &through), on(&[APART], &repeated));
 }
+
+#[test]
+fn a_port_alone_repeats_a_frame_through_it_on_itself_whether_or_not_its_next_station_was_heard() {
+    let through = ui("KZ2X", "N7LEM", &[("NJ7P", false)]);
+    let repeated = ui("KZ2X", "N7LEM", &[("NJ7P", true)]);
+    let never_heard = Switched::new();
+    assert_eq!(never_heard.sent_after_hearing(APART, &through), on(&[APART], &repeated));
+    let heard = Switched::new().knowing_ax25("KZ2X", APART);
+    assert_eq!(heard.sent_after_hearing(APART, &through), on(&[APART], &repeated));
+    let heard_elsewhere = Switched::new().knowing_ax25("KZ2X", VHF);
+    assert_eq!(heard_elsewhere.sent_after_hearing(APART, &through), on(&[APART], &repeated));
+}
+
+#[test]
+fn a_port_alone_sends_nothing_on_and_answers_nothing_for_a_frame_that_is_not_through_it() {
+    let station = Switched::new().knowing_ax25("KZ2X", VHF).knowing("KZ2X", UHF);
+    for raw in [
+        ui("KZ2X", "N7LEM", &[]),
+        sabm("KZ2X", "N7LEM", &[]),
+        sabm("KZ2X", "N7LEM", &[("W1AW", false)]),
+        sabm("KZ2X", "N7LEM", &[("W1AW", false), ("NJ7P", false)]),
+        data(ham("KZ2X"), "N7LEM").to_vec(b"hello"),
+        data(HamAddr::BROADCAST, "N7LEM").to_vec(b"hello"),
+    ] {
+        assert_eq!(station.sent_after_hearing(APART, &raw), []);
+    }
+}
+
+#[test]
+fn a_port_alone_relays_an_arngll_frame_on_itself() {
+    let station = Switched::new();
+    let to_relay = Some((ham("NJ7P"), Direction::Inbound));
+    let relayed = Some((ham("NJ7P"), Direction::Outbound));
+    let raw = FrameInfo::data(ham("KZ2X"), ham("N7LEM"), to_relay).to_vec(b"hello");
+    let sent = FrameInfo::data(ham("KZ2X"), ham("N7LEM"), relayed).to_vec(b"hello");
+    assert_eq!(station.sent_after_hearing(APART, &raw), on(&[APART], &sent));
+}
+
+#[test]
+fn a_call_for_an_address_that_only_a_port_of_another_switch_holds_is_not_answered() {
+    let station = Switched::with_vhf(|vhf| {
+        vhf.answer(Answers { address: Some(id("VK3XX")), ..Answers::default() });
+        vhf
+    });
+    let only_vhf = listener::Ports::Only([VHF].into());
+    let bound = listener::Address::Station(id("NJ7P-7"));
+    let _calls = station.handle.listeners().open(listener::Kind::Ax25, bound, only_vhf);
+    for held_on_vhf in ["VK3XX", "NJ7P-7"] {
+        let call = sabm(held_on_vhf, "N7LEM", &[]);
+        assert_eq!(station.sent_after_hearing(APART, &call), [], "{held_on_vhf}");
+    }
+}

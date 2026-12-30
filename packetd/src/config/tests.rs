@@ -13,7 +13,6 @@ impl PortConfig {
     pub(crate) fn for_tests(name: &str) -> Self {
         PortConfig {
             switch: None,
-            digipeat_to: None,
             digipeat: Digipeat::On,
             digipeat_n_n: Vec::new(),
             digipeat_preempt: None,
@@ -2098,14 +2097,19 @@ fn ports_that_name_the_same_switch_are_joined_and_the_summary_lists_them() {
 }
 
 #[test]
-fn a_switch_with_one_port_is_refused() {
+fn a_port_may_name_a_switch_that_no_other_port_names() {
+    let config = Config::parse(&with_uhf("switch \"lan\"", "")).unwrap();
+    assert_eq!(config.ports["vhf"].switch, Some("lan".into()));
+    assert_eq!(config.ports["uhf"].switch, None);
+    assert_eq!(config.summary().last().unwrap(), "switch lan: ports vhf");
+}
+
+#[test]
+fn a_port_block_has_no_digipeat_to_key() {
     assert_eq!(
-        refusal(&with_uhf("switch \"lan\"", "")),
-        "port \"vhf\" switch = \"lan\": no other port names this switch, and a switch joins at least two"
-    );
-    assert_eq!(
-        refusal(&with_uhf("switch \"lan\"", "switch \"Lan\"")),
-        "port \"uhf\" switch = \"Lan\": no other port names this switch, and a switch joins at least two"
+        refusal(&with_uhf("", "digipeat-to 1")),
+        "configuration does not match the schema:\n  line 28: unknown key \"digipeat-to\" in port \
+         (did you mean \"digipeat\"?)"
     );
 }
 
@@ -2205,25 +2209,6 @@ fn ports_that_share_no_switch_may_be_on_different_arngll_networks() {
     let config = Config::parse(&with_uhf(&apart(4919), &apart(7))).unwrap();
     assert_eq!(config.ports["vhf"].arngll.netid, protocol::arngll::NetworkId::new(4919));
     assert_eq!(config.ports["uhf"].arngll.netid, protocol::arngll::NetworkId::new(7));
-}
-
-#[test]
-fn a_switched_port_that_names_a_port_to_digipeat_to_is_refused() {
-    let vhf = "switch \"lan\"\n    digipeat-to 2";
-    assert_eq!(
-        refusal(&with_uhf(vhf, "switch \"lan\"")),
-        "port \"vhf\" digipeat-to = \"2\": a port of a switch repeats a frame toward its next station"
-    );
-}
-
-#[test]
-fn a_port_names_the_port_it_digipeats_to() {
-    let cfg = Config::parse(&config_with_ax25("digipeat-to 2")).unwrap();
-    assert_eq!(cfg.ports["vhf"].digipeat_to, Some(port::Num::new(2).unwrap()));
-    assert_eq!(
-        refusal(&config_with_ax25("digipeat-to 0")),
-        "port \"vhf\" digipeat-to = \"0\": expected an integer from 1 to 65535"
-    );
 }
 
 #[test]

@@ -61,7 +61,6 @@ impl Mac {
                 ..Answers::default()
             }),
             switch: None,
-            digipeat_to: None,
             digipeat: Digipeat::On,
             digipeat_n_n: Vec::new(),
             digipeat_preempt: None,
@@ -175,9 +174,8 @@ impl Mac {
         self
     }
 
-    pub(crate) fn with_digipeat(mut self, ids: Vec<station::Id>, to: Option<Num>) -> Self {
+    pub(crate) fn with_digipeat(mut self, ids: Vec<station::Id>) -> Self {
         self.answer(Answers { digipeat: ids, ..self.answering() });
-        self.digipeat_to = to;
         self
     }
 
@@ -290,7 +288,7 @@ fn test_mac() -> (Mac, crossbeam_channel::Receiver<crate::port::Leaving>) {
     let (tx, rx) = crossbeam_channel::unbounded();
     let mac = Mac::for_tests("vhf", id("VK3XX-1"), tx)
         .with_hamaddrs(&[ham("VK3XX")])
-        .with_digipeat(vec![id("RELAY")], None)
+        .with_digipeat(vec![id("RELAY")])
         .with_params(NegotiatedParams::from(protocol::ax25::state::Configured {
             window_size: Mod8Window::new(7).unwrap(),
             ..Default::default()

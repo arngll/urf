@@ -695,21 +695,10 @@ fn test_mac_with_digipeat(
     aliases: &[&str],
     tx: crossbeam_channel::Sender<crate::port::Leaving>,
 ) -> Arc<port::Mac> {
-    test_mac_digipeating_to(name, local, aliases, None, tx)
-}
-
-/// The same, for a port that repeats out another.
-fn test_mac_digipeating_to(
-    name: &str,
-    local: &str,
-    aliases: &[&str],
-    digipeat_to: Option<port::Num>,
-    tx: crossbeam_channel::Sender<crate::port::Leaving>,
-) -> Arc<port::Mac> {
     Arc::new(
         port::Mac::for_tests(name, id(local), tx)
             .with_hamaddrs(&[HamAddr::try_from_callsign(local).unwrap()])
-            .with_digipeat(aliases.iter().map(|a| id(a)).collect(), digipeat_to),
+            .with_digipeat(aliases.iter().map(|a| id(a)).collect()),
     )
 }
 
@@ -817,43 +806,13 @@ fn route_frame_ax25_digipeat_retransmits() {
 }
 
 #[test]
-fn a_port_that_repeats_to_another_sends_the_frame_out_that_one() {
-    // A station between two radios: what it hears on one it
-    // repeats on the other, which is BPQ's cross-port digipeating
-    // and what a digipeater in the middle of two point-to-point
-    // links has to do.
-    let (vhf_tx, vhf_rx) = crossbeam_channel::unbounded();
-    let (uhf_tx, uhf_rx) = crossbeam_channel::unbounded();
-    let uhf = port::num(2);
-    let mut ports = BTreeMap::new();
-    ports.insert(VHF, test_mac_digipeating_to("vhf", "NJ7P", &["RELAY"], Some(uhf), vhf_tx));
-    ports.insert(uhf, test_mac_digipeating_to("uhf", "NJ7P-2", &[], Some(VHF), uhf_tx));
-    let (handle, _mgmt_rx) = Handle::new(Arc::new(ports), id("NJ7P"));
-
-    let frame = Frame::command_u(
-        id("VK3XX"),
-        id("N7LEM"),
-        Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
-        urf_protocol::ax25::Poll::NoPoll,
-    )
-    .with_digipeaters(&[id("RELAY")]);
-    handle.route_frame(VHF, &frame.encode());
-
-    assert!(vhf_rx.try_recv().is_err(), "not back out the radio that heard it");
-    let out = uhf_rx.try_recv().expect("repeated on the other radio");
-    let retx = Frame::parse(&out).unwrap();
-    assert!(retx.path_complete(), "and marked repeated");
-    assert_eq!(retx.dst_id(), &id("VK3XX"));
-}
-
-#[test]
 fn a_frame_repeated_as_an_address_two_ports_share_leaves_by_the_port_that_heard_it() {
     let (vhf_tx, vhf_rx) = crossbeam_channel::unbounded();
     let (inet_tx, inet_rx) = crossbeam_channel::unbounded();
     let inet = port::num(2);
     let mut ports = BTreeMap::new();
-    ports.insert(VHF, test_mac_digipeating_to("vhf", "NJ7P", &[], None, vhf_tx));
-    ports.insert(inet, test_mac_digipeating_to("inet", "NJ7P", &[], None, inet_tx));
+    ports.insert(VHF, test_mac_with_digipeat("vhf", "NJ7P", &[], vhf_tx));
+    ports.insert(inet, test_mac_with_digipeat("inet", "NJ7P", &[], inet_tx));
     let (handle, _mgmt_rx) = Handle::new(Arc::new(ports), id("NJ7P"));
 
     let frame = Frame::command_u(
@@ -1227,12 +1186,11 @@ fn dm_to_n7lem() -> Frame {
 }
 
 #[test]
-fn a_call_to_a_name_bound_on_another_port_is_refused() {
+fn a_call_to_a_name_bound_on_another_port_draws_nothing() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let elsewhere = crate::listener::Ports::named([port::num(9)]);
     let calls = listening(&handle, crate::listener::Kind::Ax25, elsewhere);
     handle.route_frame(VHF, &from_n7lem(Unnumbered::Sabm));
-    assert_eq!(Frame::parse(&port_rx.try_recv().unwrap()).unwrap(), dm_to_n7lem());
     assert!(port_rx.try_recv().is_err());
     assert!(calls.try_take().is_none());
     assert!(mgmt_rx.try_recv().is_err());
@@ -1512,7 +1470,7 @@ fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
 #[test]
 fn the_router_rides_the_link_there_is_to_a_station() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let local = handle.identity(id("NJ7P"), None).unwrap();
+    let local = handle.identity(id("NJ7P"), VHF).unwrap();
 
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
     let first = handle
@@ -1529,7 +1487,7 @@ fn the_router_rides_the_link_there_is_to_a_station() {
 #[test]
 fn a_call_whose_link_no_thread_can_run_ends_for_want_of_room_for_everyone_on_it() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let local = handle.identity(id("NJ7P"), None).unwrap();
+    let local = handle.identity(id("NJ7P"), VHF).unwrap();
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
     let mut caller = handle
         .dial(key, Route::through(vec![]), None, &[], IfLinked::Ride)
@@ -1575,12 +1533,10 @@ fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port
     let (handle, mgmt_rx, port_rxs) = test_handle(&["NJ7P", "NJ7P"]);
     let one = port::num(1);
     let two = port::num(2);
-    // Either port is an identity for the callsign when named; unnamed,
-    // one of them is.
-    assert_eq!(handle.identity(id("NJ7P"), Some(one)).map(|i| i.port()), Some(one));
-    assert_eq!(handle.identity(id("NJ7P"), Some(two)).map(|i| i.port()), Some(two));
-    assert!(handle.identity(id("NJ7P"), None).is_some());
-    assert!(handle.identity(id("W1AW"), Some(one)).is_none());
+    // Either port is an identity for the callsign.
+    assert_eq!(handle.identity(id("NJ7P"), one).map(|i| i.port()), Some(one));
+    assert_eq!(handle.identity(id("NJ7P"), two).map(|i| i.port()), Some(two));
+    assert!(handle.identity(id("W1AW"), one).is_none());
 
     // A SABM heard on port two builds the link on port two.
     let (_listener, calls) = handle.listeners().open(
@@ -1603,6 +1559,33 @@ fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port
         other => panic!("expected NewLink, got {other:?}"),
     }
     assert!(port_rxs[&one].try_recv().is_err(), "port one has nothing to say");
+}
+
+#[test]
+fn a_listener_that_names_no_port_is_called_on_every_port() {
+    let (handle, mgmt_rx, _port_rxs) = test_handle(&["vhf", "uhf"]);
+    let (_listener, calls) = handle.listeners().open(
+        crate::listener::Kind::Ax25,
+        crate::listener::Address::Station(id("NJ7P-7")),
+        crate::listener::Ports::Every,
+    );
+    let sabm = Frame::command_u(
+        id("NJ7P-7"),
+        id("N7LEM"),
+        Unnumbered::Sabm,
+        urf_protocol::ax25::Poll::Poll,
+    );
+    let mut links = Vec::new();
+    for port in [VHF, UHF] {
+        handle.route_frame(port, &sabm.encode());
+        let session = calls.accept_held();
+        let born = match mgmt_rx.try_recv().expect("a NewLink") {
+            Command::NewLink(born) => born,
+            other => panic!("expected NewLink, got {other:?}"),
+        };
+        assert_eq!(born.key, LinkKey::between(port, "N7LEM", "NJ7P-7"));
+        links.push((session, born));
+    }
 }
 
 fn broadcasts_tapped(tapped: &Receiver<FromLink>) -> Vec<(Via<port::Num>, Bytes)> {
@@ -1836,28 +1819,20 @@ fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
 fn an_identity_is_an_address_on_the_port_that_answers_to_it() {
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
 
-    let own = handle.identity(id("NJ7P"), None).expect("the port's callsign");
+    let own = handle.identity(id("NJ7P"), VHF).expect("the port's callsign");
     assert_eq!((own.id(), own.port()), (id("NJ7P"), VHF));
-    let alias = handle.identity(id("RELAY"), Some(VHF)).expect("an alias, on the port named");
+    let alias = handle.identity(id("RELAY"), VHF).expect("an alias, on the port named");
     assert_eq!((alias.id(), alias.port()), (id("RELAY"), VHF));
 
-    assert_eq!(handle.identity(id("W1AW"), None), None, "an address of nobody's");
-    assert_eq!(
-        handle.identity(id("NJ7P"), Some(port::num(2))),
-        None,
-        "our address, but not that port's"
-    );
+    assert_eq!(handle.identity(id("W1AW"), VHF), None, "an address of nobody's");
+    assert_eq!(handle.identity(id("NJ7P"), port::num(2)), None, "our address, but not that port's");
 }
 
 #[test]
 fn a_callsign_a_session_listens_on_is_an_address_of_the_port_it_listens_on() {
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
 
-    assert_eq!(
-        handle.identity(id("NJ7P-4"), Some(VHF)),
-        None,
-        "a service SSID nobody has registered"
-    );
+    assert_eq!(handle.identity(id("NJ7P-4"), VHF), None, "a service SSID nobody has registered");
 
     let (_listener, _calls) = handle.listeners().open(
         crate::listener::Kind::Ax25,
@@ -1865,9 +1840,8 @@ fn a_callsign_a_session_listens_on_is_an_address_of_the_port_it_listens_on() {
         crate::listener::Ports::Every,
     );
 
-    let bbs = handle
-        .identity(id("NJ7P-4"), Some(VHF))
-        .expect("the BBS answers on the port it listens on");
+    let bbs =
+        handle.identity(id("NJ7P-4"), VHF).expect("the BBS answers on the port it listens on");
     assert_eq!((bbs.id(), bbs.port()), (id("NJ7P-4"), VHF));
     assert!(handle.answers_to(VHF, id("NJ7P-4")));
 }
@@ -2872,13 +2846,13 @@ fn check_one_hop(
 
     // Drain channels before routing.
     while vhf_rx.try_recv().is_ok() {}
-    while uhf_rx.try_recv().is_ok() {}
 
     handle.route_frame(VHF, &raw);
 
-    let transmitted = vhf_rx.try_recv().is_ok() || uhf_rx.try_recv().is_ok();
-    let dst_is_ours = ["NJ7P", "RELAY", "VK3XX"].contains(&dst_name);
-    let digi_is_ours = ["NJ7P", "RELAY", "VK3XX"].contains(&digi_name);
+    assert!(uhf_rx.is_empty(), "dst={dst_name} digi={digi_name}: sent on UHF");
+    let transmitted = vhf_rx.try_recv().is_ok();
+    let dst_is_ours = ["NJ7P", "RELAY"].contains(&dst_name);
+    let digi_is_ours = ["NJ7P", "RELAY"].contains(&digi_name);
 
     // After routing a UI frame (not SABM), "delivered" means
     // the switch called dispatch_to_link.  For UI frames to
@@ -2914,30 +2888,27 @@ fn check_one_hop(
     }
 }
 
-/// Cross-port digipeat: frame arrives on VHF, hop matches UHF's
-/// identity, retransmit goes out on UHF.
 #[test]
-fn routing_cross_port_retransmit() {
+fn a_frame_through_an_address_that_only_another_port_holds_is_not_repeated() {
     let (handle, _mgmt_rx, vhf_rx, uhf_rx) = test_two_port_handle("NJ7P", &[], "VK3XX", &[]);
+    for hops in [&["VK3XX"][..], &["VK3XX", "NJ7P"]] {
+        let frame = Frame::command_u(
+            id("OTHER"),
+            id("N7LEM"),
+            Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
+            urf_protocol::ax25::Poll::NoPoll,
+        )
+        .with_digipeaters(&test_ids(hops));
 
-    // Frame arrives on VHF, digi hop is VK3XX (UHF's identity).
-    let frame = Frame::command_u(
-        id("OTHER"),
-        id("N7LEM"),
-        Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
-        urf_protocol::ax25::Poll::NoPoll,
-    )
-    .with_digipeaters(&[id("VK3XX")]);
+        handle.route_frame(VHF, &frame.encode());
 
-    handle.route_frame(VHF, &frame.encode());
-
-    // Retransmit should go out on UHF (VK3XX's port), not VHF.
-    assert!(vhf_rx.try_recv().is_err(), "should not retransmit on input port (VHF)");
-    assert!(uhf_rx.try_recv().is_ok(), "should retransmit on VK3XX's port (UHF)");
+        assert!(vhf_rx.is_empty(), "{hops:?}");
+        assert!(uhf_rx.is_empty(), "{hops:?}");
+    }
 }
 
 #[test]
-fn a_frame_repeated_through_hops_on_two_ports_leaves_by_the_last_hops_port() {
+fn a_port_that_repeats_its_own_hop_repeats_the_hops_of_other_ports_that_follow_it() {
     let (handle, _mgmt_rx, vhf_rx, uhf_rx) = test_two_port_handle("NJ7P", &[], "VK3XX", &[]);
     let frame = Frame::command_u(
         id("OTHER"),
@@ -2948,13 +2919,13 @@ fn a_frame_repeated_through_hops_on_two_ports_leaves_by_the_last_hops_port() {
     .with_digipeaters(&[id("NJ7P"), id("VK3XX")]);
     let raw = frame.encode();
 
-    handle.route_frame(UHF, &raw);
+    handle.route_frame(VHF, &raw);
 
     let mut expected = raw.to_vec();
     expected[20] |= 0x80;
     expected[27] |= 0x80;
-    assert_eq!(uhf_rx.try_recv().map(|b| b.to_vec()), Ok(expected));
-    assert!(vhf_rx.is_empty());
+    assert_eq!(vhf_rx.try_recv().map(|b| b.to_vec()), Ok(expected));
+    assert!(uhf_rx.is_empty());
 }
 
 #[test]
@@ -2978,7 +2949,7 @@ fn a_port_repeats_only_the_frames_its_digipeat_setting_allows() {
     ] {
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
         let mac = port::Mac::for_tests("vhf", id("NJ7P"), port_tx)
-            .with_digipeat(vec![id("RELAY")], None)
+            .with_digipeat(vec![id("RELAY")])
             .with_digipeating(digipeat);
         let ports = BTreeMap::from([(VHF, Arc::new(mac))]);
         let (handle, _mgmt_rx) = Handle::new(Arc::new(ports), id("NJ7P"));
@@ -3290,9 +3261,10 @@ fn a_users_link_starts_over_at_a_gap_unless_user_link_resets_is_off() {
 /// digipeat.tla's rules for a ROSE switch, over every path of three
 /// hops from our ids, another station's and an address field, each
 /// port repeating: a frame is taken as a user's link exactly when the
-/// run of our hops next in line ends at one with an address after it
-/// (TakenExactly), and no hop of ours with an address after it is ever
-/// repeated (HopsBeforeAnAddressAreNotRepeated).
+/// run of our hops next in line starts at one of the hearing port's and
+/// ends at one with an address after it (TakenExactly), and no hop of
+/// ours with an address after it is ever repeated
+/// (HopsBeforeAnAddressAreNotRepeated).
 #[test]
 fn routing_properties_of_user_access() {
     let (handle, _mgmt_rx, vhf_rx, uhf_rx) = test_two_port_handle("NJ7P", &["RELAY"], "VK3XX", &[]);
@@ -3304,7 +3276,8 @@ fn routing_properties_of_user_access() {
     for path in three_hop_paths(&names) {
         handle.route_frame(VHF, &user_sabm(&path).encode());
         let run = path.iter().take_while(|name| ours(name)).count();
-        let taken = (0..run).any(|j| path.get(j + 1).is_some_and(|next| digits(next)));
+        let taken = path[0] != "VK3XX"
+            && (0..run).any(|j| path.get(j + 1).is_some_and(|next| digits(next)));
         assert_eq!(users_rx.try_recv().is_ok(), taken, "{path:?}: taken as a user's link");
         for sent in vhf_rx.try_iter().chain(uhf_rx.try_iter()) {
             check_no_repeated_hop_before_digits(&path, &sent);
@@ -3373,16 +3346,12 @@ struct AprsDigipeater {
     uhf: crossbeam_channel::Receiver<crate::port::Leaving>,
 }
 
-fn aprs_digipeater(
-    setting: crate::config::Digipeat,
-    exact: &[&str],
-    digipeat_to: Option<port::Num>,
-) -> AprsDigipeater {
+fn aprs_digipeater(setting: crate::config::Digipeat, exact: &[&str]) -> AprsDigipeater {
     use protocol::ax25::n_n::{Alias, Kind};
     let (vhf_tx, vhf) = crossbeam_channel::unbounded();
     let (uhf_tx, uhf) = crossbeam_channel::unbounded();
     let vhf_mac = port::Mac::for_tests("vhf", id("VK3XX-1"), vhf_tx)
-        .with_digipeat(test_ids(exact), digipeat_to)
+        .with_digipeat(test_ids(exact))
         .with_digipeating(setting)
         .with_n_n(vec![
             Alias::new("WIDE", 2, Kind::Trace).unwrap(),
@@ -3396,7 +3365,7 @@ fn aprs_digipeater(
 
 #[test]
 fn a_ui_frame_through_a_trace_alias_is_repeated_with_the_ports_callsign_before_it() {
-    let digi = aprs_digipeater(crate::config::Digipeat::On, &[], None);
+    let digi = aprs_digipeater(crate::config::Digipeat::On, &[]);
     let now = Instant::now();
 
     digi.handle.route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), None, now);
@@ -3413,7 +3382,7 @@ fn a_ui_frame_through_a_trace_alias_is_repeated_with_the_ports_callsign_before_i
 
 #[test]
 fn a_ui_frame_through_a_flood_alias_is_repeated_counted_down() {
-    let digi = aprs_digipeater(crate::config::Digipeat::On, &[], None);
+    let digi = aprs_digipeater(crate::config::Digipeat::On, &[]);
     let now = Instant::now();
 
     digi.handle.route_frame_at(VHF, &aprs_ui("TEMP2-2", b"!position"), None, now);
@@ -3437,7 +3406,7 @@ fn only_a_ui_frame_on_a_port_repeating_ui_frames_passes_an_n_n_alias() {
         (Digipeat::Off, &ui, "UI", None),
         (Digipeat::UiOnly, &ui, "UI", Some("VK3XX-1*,WIDE2-1")),
     ] {
-        let digi = aprs_digipeater(setting, &[], None);
+        let digi = aprs_digipeater(setting, &[]);
         digi.handle.route_frame_at(VHF, raw, None, Instant::now());
         assert_eq!(sent_via(&digi.vhf).as_deref(), want, "{kind} on a port set to {setting}");
     }
@@ -3445,7 +3414,7 @@ fn only_a_ui_frame_on_a_port_repeating_ui_frames_passes_an_n_n_alias() {
 
 #[test]
 fn an_exact_alias_is_repeated_before_an_n_n_alias_is_tried() {
-    let digi = aprs_digipeater(crate::config::Digipeat::On, &["WIDE1-1"], None);
+    let digi = aprs_digipeater(crate::config::Digipeat::On, &["WIDE1-1"]);
 
     digi.handle.route_frame_at(
         VHF,
@@ -3505,18 +3474,8 @@ fn aprs_digipeater_preempting(preempt: Option<protocol::ax25::preempt::Preempt>)
 }
 
 #[test]
-fn a_frame_passed_by_an_n_n_alias_leaves_by_the_ports_digipeat_to() {
-    let digi = aprs_digipeater(crate::config::Digipeat::On, &[], Some(UHF));
-
-    digi.handle.route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), None, Instant::now());
-
-    assert_eq!(sent_via(&digi.vhf), None);
-    assert_eq!(sent_via(&digi.uhf).as_deref(), Some("VK3XX-1*,WIDE2-1"));
-}
-
-#[test]
 fn a_copy_of_a_frame_passed_by_an_n_n_alias_is_not_repeated_for_thirty_seconds() {
-    let digi = aprs_digipeater(crate::config::Digipeat::On, &[], None);
+    let digi = aprs_digipeater(crate::config::Digipeat::On, &[]);
     let heard = Instant::now();
     let at = |secs| heard + Duration::from_secs(secs);
 
@@ -3542,7 +3501,7 @@ fn a_copy_of_a_frame_passed_by_an_n_n_alias_is_not_repeated_for_thirty_seconds()
 
 #[test]
 fn a_frame_repeated_by_an_exact_alias_is_not_held_back_as_a_copy() {
-    let digi = aprs_digipeater(crate::config::Digipeat::On, &["RELAY"], None);
+    let digi = aprs_digipeater(crate::config::Digipeat::On, &["RELAY"]);
     let now = Instant::now();
 
     digi.handle.route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), None, now);
@@ -3554,7 +3513,7 @@ fn a_frame_repeated_by_an_exact_alias_is_not_held_back_as_a_copy() {
 
 #[test]
 fn a_ui_frame_passed_by_an_n_n_alias_is_heard_by_the_path_it_came_with() {
-    let digi = aprs_digipeater(crate::config::Digipeat::On, &[], None);
+    let digi = aprs_digipeater(crate::config::Digipeat::On, &[]);
     let mut watching = digi.handle.monitor().subscribe(crate::monitor::Filter::every_frame());
 
     digi.handle.route_frame_at(VHF, &aprs_ui("W1AW*,WIDE2-1", b"!position"), None, Instant::now());
@@ -3570,14 +3529,6 @@ fn a_ui_frame_passed_by_an_n_n_alias_is_heard_by_the_path_it_came_with() {
     assert_eq!(via, test_ids(&["W1AW", "WIDE2-1"]));
     assert_eq!(seen.frame.pid, Some(urf_protocol::ax25::Pid::NoLayer3));
     assert_eq!(sent_via(&digi.vhf).as_deref(), Some("W1AW*,VK3XX-1*,WIDE2*"));
-}
-
-fn exact_hop_port(hop: &str) -> Option<port::Num> {
-    match hop {
-        "RELAY" => Some(VHF),
-        "VK3XX-2" => Some(UHF),
-        _ => None,
-    }
 }
 
 fn n_n_counted(hop: &str, room: bool) -> Option<Vec<String>> {
@@ -3601,7 +3552,6 @@ fn n_n_counted(hop: &str, room: bool) -> Option<Vec<String>> {
 }
 
 struct Routed {
-    port: port::Num,
     via: String,
     by_n_n: bool,
 }
@@ -3610,7 +3560,6 @@ fn routed_by_digipeat_tla(
     path: &[String],
     ui: bool,
     setting: crate::config::Digipeat,
-    digipeat_to: Option<port::Num>,
 ) -> Option<Routed> {
     use crate::config::Digipeat;
     let repeats = match setting {
@@ -3622,13 +3571,16 @@ fn routed_by_digipeat_tla(
     if !repeats {
         return None;
     }
-    let run = path[at..].iter().take_while(|hop| exact_hop_port(hop).is_some()).count();
-    let (port, replaced, by_n_n) = if run > 0 {
+    let run = if path[at] == "RELAY" {
+        path[at..].iter().take_while(|hop| ["RELAY", "VK3XX-2"].contains(&hop.as_str())).count()
+    } else {
+        0
+    };
+    let (replaced, by_n_n) = if run > 0 {
         let marked = path[at..at + run].iter().map(|hop| format!("{hop}*"));
-        let port = exact_hop_port(&path[at + run - 1])?;
-        (port, marked.collect(), false)
+        (marked.collect(), false)
     } else if ui {
-        (VHF, n_n_counted(&path[at], path.len() < 8)?, true)
+        (n_n_counted(&path[at], path.len() < 8)?, true)
     } else {
         return None;
     };
@@ -3639,7 +3591,7 @@ fn routed_by_digipeat_tla(
         .chain(path[at + run.max(1)..].iter().cloned())
         .collect::<Vec<_>>()
         .join(",");
-    Some(Routed { port: digipeat_to.unwrap_or(port), via, by_n_n })
+    Some(Routed { via, by_n_n })
 }
 
 fn every_path_of_n_n_hops() -> Vec<Vec<String>> {
@@ -3686,29 +3638,22 @@ fn routing_properties_of_n_n_aliases() {
     let paths = every_path_of_n_n_hops();
     let mut heard = 0u32;
     for setting in [Digipeat::Off, Digipeat::UiOnly, Digipeat::On] {
-        for digipeat_to in [None, Some(UHF)] {
-            check_n_n_paths(&paths, setting, digipeat_to, &mut heard);
-        }
+        check_n_n_paths(&paths, setting, &mut heard);
     }
 }
 
-fn check_n_n_paths(
-    paths: &[Vec<String>],
-    setting: crate::config::Digipeat,
-    digipeat_to: Option<port::Num>,
-    heard: &mut u32,
-) {
-    let digi = aprs_digipeater(setting, &["RELAY"], digipeat_to);
+fn check_n_n_paths(paths: &[Vec<String>], setting: crate::config::Digipeat, heard: &mut u32) {
+    let digi = aprs_digipeater(setting, &["RELAY"]);
     let now = Instant::now();
     for path in paths {
         for ui in [true, false] {
             *heard += 1;
             let raw = n_n_frame(&path.join(","), ui, format!("!{heard}").as_bytes());
-            let want = routed_by_digipeat_tla(path, ui, setting, digipeat_to);
-            let first: Vec<_> = want.iter().map(|r| (r.port, r.via.clone())).collect();
+            let want = routed_by_digipeat_tla(path, ui, setting);
+            let first: Vec<_> = want.iter().map(|r| (VHF, r.via.clone())).collect();
             let again: Vec<_> =
-                want.iter().filter(|r| !r.by_n_n).map(|r| (r.port, r.via.clone())).collect();
-            let case = format!("{path:?} ui={ui} {setting} to={digipeat_to:?}");
+                want.iter().filter(|r| !r.by_n_n).map(|r| (VHF, r.via.clone())).collect();
+            let case = format!("{path:?} ui={ui} {setting}");
             digi.handle.route_frame_at(VHF, &raw, None, now);
             assert_eq!(sent_by(&digi), first, "{case}");
             digi.handle.route_frame_at(VHF, &raw, None, now);
@@ -3722,7 +3667,6 @@ fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let config = crate::config::PortConfig {
         switch: None,
-        digipeat_to: None,
         digipeat: crate::config::Digipeat::On,
         digipeat_n_n: Vec::new(),
         digipeat_preempt: None,
@@ -3950,20 +3894,6 @@ fn a_repeated_frame_goes_on_in_the_mode_of_whoever_hears_it_next() {
     assert_eq!(repeated("W1AW", &["RELAY"]), Some(G3RUH));
     assert_eq!(repeated("W1AW", &["RELAY", "K1ABC"]), Some(FX25));
     assert_eq!(repeated("VK2DOT", &["RELAY"]), Some(DEFAULT));
-}
-
-#[test]
-fn a_frame_heard_on_another_port_is_answered_in_the_answering_ports_own_mode() {
-    let (vhf_tx, _vhf_rx) = crossbeam_channel::unbounded();
-    let (uhf_tx, uhf_rx) = crossbeam_channel::unbounded();
-    let ports = BTreeMap::from([
-        (VHF, Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", vhf_tx))),
-        (UHF, Arc::new(port::Mac::station_for_tests("uhf", "NJ7P-7", uhf_tx))),
-    ]);
-    let (handle, _mgmt_rx) = Handle::new(Arc::new(ports), id("NJ7P"));
-    handle.route_frame_at(VHF, &from_n7lem(Unnumbered::Sabm), Some(heard_in(IL2P)), Instant::now());
-    let refusal = uhf_rx.try_recv().expect("the port it called answers");
-    assert_eq!(refusal.mode, Some(DEFAULT));
 }
 
 #[test]
@@ -4952,7 +4882,7 @@ fn ui_through_the_rose_node() -> Bytes {
 }
 
 #[test]
-fn a_frame_through_the_rose_node_is_repeated_only_out_the_port_whose_own_address_it_is() {
+fn a_frame_through_the_rose_node_is_repeated_only_by_the_port_whose_own_address_it_is() {
     let (handle, _mgmt_rx, sent) = beside_a_rose_node("KZ2X-2");
     handle.route_frame(VHF, &ui_through_the_rose_node());
     assert!(sent[&VHF].try_recv().is_err());
@@ -4960,6 +4890,10 @@ fn a_frame_through_the_rose_node_is_repeated_only_out_the_port_whose_own_address
 
     let (handle, _mgmt_rx, sent) = beside_a_rose_node("KZ2X-9");
     handle.route_frame(VHF, &ui_through_the_rose_node());
+    assert!(sent[&VHF].try_recv().is_err());
+    assert!(sent[&UHF].try_recv().is_err());
+
+    handle.route_frame(UHF, &ui_through_the_rose_node());
     assert!(sent[&VHF].try_recv().is_err());
     let repeated = Frame::parse(&sent[&UHF].try_recv().expect("repeated on uhf")).unwrap();
     assert!(repeated.path_complete());
@@ -5062,7 +4996,7 @@ fn placed_by_the_router(
     handle: &Handle,
     remote: &str,
 ) -> Result<crate::session::Session, CallRefused> {
-    let local = handle.identity(id("NJ7P"), None).unwrap();
+    let local = handle.identity(id("NJ7P"), VHF).unwrap();
     handle.place_trying(id(remote), local, None, by_the_router)
 }
 
