@@ -1225,13 +1225,11 @@ impl Handle {
         link: Option<Sender<port::NoRoute>>,
     ) -> Option<(&port::Mac, port::Leaving)> {
         let mac = self.transmitting_on(id)?;
-        let classified = protocol::classify(&bytes);
-        let next = match &classified {
+        let next = match protocol::classify(&bytes) {
             Ok(protocol::LinkFrame::Ax25(frame)) => Some(frame.path().next_hop()),
             Ok(protocol::LinkFrame::Arngll(..)) | Err(_) => None,
         };
         let mode = mac.mode_to(next, given);
-        self.observed((id, mac), &classified, &bytes, How::Transmitted(mode));
         Some((mac, port::Leaving { frame: bytes, mode, link }))
     }
 
@@ -1249,9 +1247,17 @@ impl Handle {
             let modulation = modulation.unwrap_or(default.modulation);
             Mode::from(arngll::link::Mode { modulation, framing })
         });
-        let classified = protocol::classify(&frame);
-        self.observed((id, mac), &classified, &frame, How::Transmitted(mode));
         mac.transmit(port::Leaving { frame, mode, link: None });
+    }
+
+    pub(crate) fn transmitted(
+        &self,
+        (on, mac): (port::Num, &port::Mac),
+        frame: &[u8],
+        mode: Option<Mode>,
+    ) {
+        crate::metrics::record_frame_transmitted(mac.name());
+        self.observed((on, mac), &protocol::classify(frame), frame, How::Transmitted(mode));
     }
 
     fn transmitting_on(&self, id: port::Num) -> Option<&port::Mac> {

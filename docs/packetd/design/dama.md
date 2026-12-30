@@ -173,8 +173,9 @@ the port holds a frame counts as time the channel is busy (`busy::Report::Holdin
 so T1 of a link to a third station does not run while its frame waits, and
 neither does the wait for an ARNGLL acknowledgment.
 
-The monitor and the port's counts show a frame when it is handed to the
-port, which under a master is before it is on the air.
+The monitor and the port's counts show a frame when the port gives it to
+the modem.  A frame that waits for a turn is therefore shown when its turn
+comes, and one that is lost on the way to the modem is not shown.
 
 ## The port, as a model
 

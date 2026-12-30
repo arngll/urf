@@ -7600,20 +7600,23 @@ sleeps no longer than the next beacon is away, sends what is due
 through `transmit_on_port`.  A signal report request is not answered,
 which the specification allows.
 
-**Monitor** (`monitor`).  Every frame the switch receives on a port
-and every one it transmits (`transmit_on_port` is the one place
-everything goes out) is an event for whoever asked to watch, with its
-port, the time, how it was received or the mode it was sent in, the
-frame decoded and the bytes as they appeared.  The switch reads only
-addresses, so the link thread records its modulus in its entry in the
-link table when the link is built and whenever it changes, and the
-monitor reads a numbered frame by that modulus.  A frame that no link
-of ours sends or receives is read modulo 8 and says that its modulus
-is not known.  What cannot be decoded is given as its bytes, and so is
-an ARNGLL frame the interface has no message for: a beacon, a MAC
-command, or an acknowledgment.  The stations heard are a received
-frame's source, each AX.25 digipeater marked as having repeated it, and
-an ARNGLL relay that has sent it on.
+**Monitor** (`monitor`).  Every frame the switch receives on a port and
+every one the port transmits is an event for whoever asked to watch,
+with its port, the time, how it was received or the mode it was sent in,
+the frame decoded and the bytes as they appeared.  A frame is
+transmitted when the port gives it to the modem.  The port tells the
+switch so (`Handle::transmitted`), and the switch then counts the frame
+and shows it.  A frame that the port still holds, or that is lost
+because a queue on the way to the modem is full, is neither counted nor
+shown.  The switch reads only addresses, so the link thread records its
+modulus in its entry in the link table when the link is built and
+whenever it changes, and the monitor reads a numbered frame by that
+modulus.  A frame that no link of ours sends or receives is read modulo
+8 and says that its modulus is not known.  What cannot be decoded is
+given as its bytes, and so is an ARNGLL frame the interface has no
+message for: a beacon, a MAC command, or an acknowledgment.  The
+stations heard are a received frame's source, each AX.25 digipeater
+marked as having repeated it, and an ARNGLL relay that has sent it on.
 
 The filter is applied before anything is queued, so a watcher falls
 behind only on what it asked for.  Its subscribers are

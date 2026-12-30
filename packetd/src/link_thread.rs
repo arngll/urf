@@ -2629,7 +2629,6 @@ impl LinkThread {
             self.route.address(&mut frame);
             next_hop = Some(frame.path().next_hop());
             self.figures.frames.send(rejects(frame.control()));
-            crate::metrics::record_frame_transmitted(&self.port_name);
             let link = Some(self.no_route.told_by.clone());
             let leaving = self.switch.leaving(self.key.port, frame.encode(), self.mode, link);
             let Some((mac, leaving)) = leaving else {
