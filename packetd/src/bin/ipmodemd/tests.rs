@@ -699,39 +699,52 @@ channel "link" {{
     assert_eq!(received(&peer).await, with_trailer(&nodes));
 }
 
-fn sender_of(src: &str, peers: &[(&'static str, &str)]) -> Option<&'static str> {
+fn peers_at(src: &str, peers: &[(&'static str, &str)]) -> Vec<&'static str> {
     let peers = peers.iter().map(|&(channel, at)| (channel, at.parse().unwrap()));
-    peer::sender_of(src.parse().unwrap(), peers)
+    peer::peers_at(src.parse().unwrap(), peers)
 }
 
 #[test]
 fn a_datagram_is_from_the_peer_whose_address_and_port_it_came_from() {
     let peers = [("ka5d", "192.0.2.1:10093"), ("hb1bbs", "192.0.2.3:10093")];
-    assert_eq!(sender_of("192.0.2.3:10093", &peers), Some("hb1bbs"));
+    assert_eq!(peers_at("192.0.2.3:10093", &peers), ["hb1bbs"]);
 }
 
 #[test]
 fn a_datagram_from_another_port_is_from_the_one_peer_with_its_address() {
     let peers = [("ka5d", "192.0.2.1:10093"), ("hb1bbs", "192.0.2.3:10093")];
-    assert_eq!(sender_of("192.0.2.3:40001", &peers), Some("hb1bbs"));
+    assert_eq!(peers_at("192.0.2.3:40001", &peers), ["hb1bbs"]);
 }
 
 #[test]
 fn a_datagram_from_neither_port_of_two_peers_at_one_address_is_from_nobody() {
     let peers = [("bbs", "192.0.2.1:10093"), ("chat", "192.0.2.1:10094")];
-    assert_eq!(sender_of("192.0.2.1:40001", &peers), None);
+    assert_eq!(peers_at("192.0.2.1:40001", &peers), [""; 0]);
 }
 
 #[test]
 fn a_datagram_from_the_port_of_one_of_two_peers_at_one_address_is_from_that_one() {
     let peers = [("bbs", "192.0.2.1:10093"), ("chat", "192.0.2.1:10094")];
-    assert_eq!(sender_of("192.0.2.1:10094", &peers), Some("chat"));
+    assert_eq!(peers_at("192.0.2.1:10094", &peers), ["chat"]);
 }
 
 #[test]
 fn a_datagram_from_an_address_no_peer_has_is_from_nobody() {
     let peers = [("ka5d", "192.0.2.1:10093"), ("hb1bbs", "192.0.2.3:10093")];
-    assert_eq!(sender_of("192.0.2.4:10093", &peers), None);
+    assert_eq!(peers_at("192.0.2.4:10093", &peers), [""; 0]);
+}
+
+#[test]
+fn a_datagram_from_an_address_and_port_two_peers_have_may_be_from_either() {
+    let peers =
+        [("inet", "192.0.2.1:10096"), ("hb1bbs", "192.0.2.3:93"), ("f6bvp", "192.0.2.1:10096")];
+    assert_eq!(peers_at("192.0.2.1:10096", &peers), ["inet", "f6bvp"]);
+}
+
+#[test]
+fn a_datagram_from_another_port_of_an_address_two_peers_have_may_be_from_either() {
+    let peers = [("kw1u", "192.0.2.1:10093"), ("kw1u-7", "192.0.2.1:10093")];
+    assert_eq!(peers_at("192.0.2.1:40001", &peers), ["kw1u", "kw1u-7"]);
 }
 
 #[tokio::test]
@@ -747,12 +760,6 @@ async fn a_peer_that_sends_from_another_port_is_heard_and_is_sent_to_at_its_own(
 
     assert!(transmitted(&ipmodemd, &to_n7lem(b"in answer")).await.accepted);
     assert_eq!(received(&peer).await, with_trailer(&to_n7lem(b"in answer")));
-}
-
-#[test]
-fn a_datagram_from_another_port_of_an_address_two_names_have_is_from_one_of_them() {
-    let peers = [("kw1u", "192.0.2.1:10093"), ("kw1u-7", "192.0.2.1:10093")];
-    assert_eq!(sender_of("192.0.2.1:40001", &peers), Some("kw1u"));
 }
 
 #[tokio::test]
@@ -833,6 +840,110 @@ channel "link" {{
     let nodes = ui("NODES", "KZ2X", &[]);
     assert!(transmitted(&ipmodemd, &nodes).await.accepted);
     assert_eq!(received(&peer).await, with_trailer(&nodes));
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Delivered {
+    inet: Vec<Vec<u8>>,
+    f6bvp: Vec<Vec<u8>>,
+}
+
+fn delivered_on(frames: &mut broadcast::Receiver<modem::Frame>) -> Vec<Vec<u8>> {
+    std::iter::from_fn(|| frames.try_recv().ok()).map(|frame| frame.payload.to_vec()).collect()
+}
+
+async fn delivered_from_a_shared_address(
+    inet_route: &str,
+    f6bvp_route: &str,
+    datagrams: &[Vec<u8>],
+) -> Delivered {
+    let shared = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let last = UdpSocket::bind((loopback(2), 0)).await.unwrap();
+    let config = file(&format!(
+        r#"
+socket "udp" bind udp "127.0.0.1" 0
+channel "inet"  {{ route "{inet_route}" udp "udp" "127.0.0.1" {shared}; }}
+channel "f6bvp" {{ route "{f6bvp_route}" udp "udp" "127.0.0.1" {shared}; }}
+channel "last"  {{ route "kw1u" udp "udp" "127.0.0.2" {last}; }}
+"#,
+        shared = port_of(&shared),
+        last = port_of(&last),
+    ));
+    let ipmodemd = started(&config, no_names()).await;
+    let [mut inet, mut f6bvp, mut on_last] = ["inet", "f6bvp", "last"]
+        .map(|channel| ipmodemd.channels[channel].reception.received.subscribe());
+
+    let at = receiving_on(&ipmodemd);
+    for datagram in datagrams {
+        shared.send_to(datagram, at).await.unwrap();
+    }
+    last.send_to(&with_trailer(&ui("KZ2X", "N7LEM", &[])), at).await.unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), on_last.recv()).await;
+    assert_eq!(ended.expect("the last frame is heard").unwrap().payload, ui("KZ2X", "N7LEM", &[]));
+    Delivered { inet: delivered_on(&mut inet), f6bvp: delivered_on(&mut f6bvp) }
+}
+
+#[tokio::test]
+async fn a_frame_from_an_address_two_channels_have_is_heard_where_its_sender_is_named_best() {
+    let from_5 = ui("KZ2X", "F6BVP-5", &[]);
+    let from_11 = ui("KZ2X", "F6BVP-11", &[]);
+    let datagrams = [&from_5, &from_11].map(|frame| with_trailer(frame));
+    let expected = Delivered { inet: vec![from_5], f6bvp: vec![from_11] };
+    assert_eq!(delivered_from_a_shared_address("F6BVP-5", "F6BVP", &datagrams).await, expected);
+}
+
+#[tokio::test]
+async fn a_repeated_frame_from_a_shared_address_is_heard_where_its_last_digipeaters_frames_are() {
+    let by_5 = ui("KZ2X", "F6BVP-11", &[("F6BVP-5", true), ("KW1U", false)]);
+    let by_11 = ui("KZ2X", "F6BVP-5", &[("F6BVP-5", true), ("F6BVP-11", true)]);
+    let not_yet = ui("KZ2X", "F6BVP-11", &[("F6BVP-5", false)]);
+    let datagrams = [&by_5, &by_11, &not_yet].map(|frame| with_trailer(frame));
+    let expected = Delivered { inet: vec![by_5], f6bvp: vec![by_11, not_yet] };
+    assert_eq!(delivered_from_a_shared_address("F6BVP-5", "F6BVP", &datagrams).await, expected);
+}
+
+#[tokio::test]
+async fn what_no_route_at_a_shared_address_names_is_heard_on_no_channel() {
+    let datagrams = [
+        with_trailer(&ui("KZ2X", "KY2D", &[])),
+        with_trailer(&ui("KZ2X", "F6BVP-5", &[("KY2D", true)])),
+        with_trailer(&arngll(ham("KZ2X"), "F6BVP", None)),
+        with_trailer(b"\xff\xff\xff\xff\xff"),
+        ui("KZ2X", "F6BVP-5", &[]),
+        with_trailer(b"1234567"),
+    ];
+    let nothing = Delivered { inet: vec![], f6bvp: vec![] };
+    assert_eq!(delivered_from_a_shared_address("F6BVP-5", "F6BVP", &datagrams).await, nothing);
+}
+
+#[tokio::test]
+async fn a_route_that_names_no_station_hears_what_the_others_at_a_shared_address_do_not_name() {
+    let from_5 = ui("KZ2X", "F6BVP-5", &[]);
+    let from_ky2d = ui("KZ2X", "KY2D", &[]);
+    let over_arngll = arngll(ham("KZ2X"), "F6BVP", None);
+    let datagrams = [&from_5, &from_ky2d, &over_arngll].map(|frame| with_trailer(frame));
+    let expected = Delivered { inet: vec![from_ky2d, over_arngll], f6bvp: vec![from_5] };
+    assert_eq!(delivered_from_a_shared_address("*", "F6BVP", &datagrams).await, expected);
+}
+
+#[tokio::test]
+async fn a_channel_that_has_an_address_alone_hears_every_station_there() {
+    let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let config = file(&format!(
+        r#"
+socket "udp" bind udp "127.0.0.1" 0
+channel "link" {{
+    route "F6BVP-5" udp "udp" "127.0.0.1" {port}
+    route "KW1U"    udp "udp" "127.0.0.1" {port}
+}}
+"#,
+        port = port_of(&peer),
+    ));
+    let ipmodemd = started(&config, no_names()).await;
+    let mut heard = hearing(&ipmodemd).await;
+    let from_ky2d = ui("KZ2X", "KY2D", &[]);
+    peer.send_to(&with_trailer(&from_ky2d), receiving_on(&ipmodemd)).await.unwrap();
+    assert_eq!(next(&mut heard).await.payload, from_ky2d);
 }
 
 #[test]

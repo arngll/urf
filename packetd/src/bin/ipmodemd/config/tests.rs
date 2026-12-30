@@ -395,12 +395,64 @@ fn a_route_to_an_address_of_a_family_its_socket_does_not_have_is_refused() {
 }
 
 #[test]
-fn routes_of_two_channels_with_one_socket_host_and_port_are_refused() {
+fn routes_of_two_channels_with_one_name_socket_host_and_port_are_refused() {
+    let refused = |known: &str, name: &str| {
+        let route = format!("route \"{name}\" udp \"udp0\" \"KW1U.net\" 10093");
+        let input = with_routes(&route);
+        refusal(&input.replace("route \"kw1u\"", &format!("route \"{known}\"")))
+    };
     assert_eq!(
-        refused_route("route \"n7lem\" udp \"udp0\" \"KW1U.net\" 10093"),
-        "channel \"b\" route \"n7lem\" socket \"udp0\" = \"kw1u.net:10093\": \
-         already on channel \"a\" from this socket"
+        refused("f6bvp-5", "F6BVP-5"),
+        "channel \"b\" route \"F6BVP-5\" socket \"udp0\" = \"kw1u.net:10093\": \
+         already on channel \"a\" from this socket under the same name"
     );
+    assert_eq!(
+        refused("f6bvp", "F6BVP"),
+        "channel \"b\" route \"F6BVP\" socket \"udp0\" = \"kw1u.net:10093\": \
+         already on channel \"a\" from this socket under the same name"
+    );
+    assert_eq!(
+        refused("*", "*"),
+        "channel \"b\" route \"*\" socket \"udp0\" = \"kw1u.net:10093\": \
+         already on channel \"a\" from this socket under the same name"
+    );
+}
+
+#[test]
+fn routes_of_two_channels_with_other_names_may_have_one_socket_host_and_port() {
+    let config = Config::parse(
+        r#"
+listen unix "/run/ipmodemd.sock"
+socket "udp0" bind udp "*" 10093
+channel "inet" {
+    broadcast "NODES" "QST"
+    route "KW1U" udp "udp0" "kw1u.net" 10093
+    route "F6BVP-5" udp "udp0" "f6bvp.example.net" 10096
+}
+channel "f6bvp" {
+    broadcast "NODES"
+    route "F6BVP" udp "udp0" "f6bvp.example.net" 10096
+}
+channel "others" {
+    route "*" udp "udp0" "f6bvp.example.net" 10096
+}
+"#,
+    );
+    assert_eq!(
+        config.unwrap().summary()[3..],
+        [
+            "channel inet broadcast: NODES QST",
+            "channel inet route KW1U: udp to kw1u.net:10093 from udp0",
+            "channel inet route F6BVP-5: udp to f6bvp.example.net:10096 from udp0",
+            "channel f6bvp broadcast: NODES",
+            "channel f6bvp route F6BVP: udp to f6bvp.example.net:10096 from udp0",
+            "channel others route *: udp to f6bvp.example.net:10096 from udp0",
+        ]
+    );
+}
+
+#[test]
+fn routes_of_two_channels_with_one_socket_and_caller_are_refused() {
     assert_eq!(
         refused_socket("channel \"b\" { route \"n7lem\" kiss listen \"tcp0\" \"kw1u.net\"; }"),
         "channel \"b\" route \"n7lem\" socket \"tcp0\" = \"kw1u.net\": \

@@ -8,7 +8,7 @@ use urf::arngll::testing::ham;
 use urf::arngll::{Address, HamAddr};
 use urf::station;
 
-use super::{NotSent, Routes, Station, pattern};
+use super::{NotSent, Routes, Station, names_of, pattern};
 use crate::broadcast_line::Broadcast;
 use crate::testing::{DISC, I, SABM, SABME, ack, arngll, asking, frame, ui};
 
@@ -493,6 +493,34 @@ fn a_route_is_named_for_a_callsign_or_an_address_or_no_station() {
     assert_eq!(misnamed("kw1u-16"), station::Error::SsidOutOfRange(16));
     assert_eq!(misnamed("kw1u-*"), station::Error::InvalidSsid("*".to_owned()));
     assert_eq!(misnamed("kw1u.net"), station::Error::TooLong("kw1u.net".to_owned()));
+}
+
+#[test]
+fn an_ax25_station_is_named_by_its_address_and_then_its_callsign() {
+    let names = names_of(Hop::Ax25("F6BVP-5".parse().unwrap()));
+    assert_eq!(names, ["f6bvp-5", "f6bvp"].map(|name| pattern(name).unwrap()));
+}
+
+#[test]
+fn no_route_name_is_an_arngll_stations() {
+    assert_eq!(names_of(Hop::Arngll(Address::of(ham("F6BVP")).unwrap())), []);
+}
+
+#[test]
+fn a_channel_has_a_route_at_an_address_only_under_the_name_it_is_given() {
+    let routes = inet();
+    let has = |name: &str, address| routes.has_route(name.parse().unwrap(), address);
+    assert!(has("kw1u", KW1U));
+    assert!(!has("kw1u", KW1U_7));
+    assert!(has("kw1u-7", KW1U_7));
+    assert!(!has("kw1u-3", KW1U));
+    assert!(has("*", UNNAMED));
+    assert!(!has("*", KW1U));
+}
+
+#[test]
+fn a_route_that_names_no_station_is_not_where_an_unknown_stations_frames_go() {
+    assert_eq!(to(&mut routes(&[("*", UNNAMED)]), "KY2D"), nowhere("KY2D"));
 }
 
 mod properties {
