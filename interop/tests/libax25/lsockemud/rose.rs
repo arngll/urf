@@ -89,6 +89,7 @@ fn segmenting_and(option: Workaround) -> NeighborOptions {
         link: BTreeSet::from([ax25::wire::Workaround::SegmentUnnegotiated]),
         call: BTreeSet::from([option]),
         no_diagnostics: false,
+        dce_when_restarts_cross: false,
     }
 }
 

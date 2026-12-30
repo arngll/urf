@@ -894,9 +894,14 @@ fn identity() -> BoxedStrategy<Identity> {
         vec(any::<station::Id>(), 0..=8),
         option::of(mode),
         option::of(max_calls()),
-        (some_of(), some_of(), any::<bool>()).prop_map(|(link, call, no_diagnostics)| {
-            NeighborOptions { link, call, no_diagnostics }
-        }),
+        (some_of(), some_of(), any::<bool>(), any::<bool>()).prop_map(
+            |(link, call, no_diagnostics, dce_when_restarts_cross)| NeighborOptions {
+                link,
+                call,
+                no_diagnostics,
+                dce_when_restarts_cross,
+            },
+        ),
     )
         .prop_map(|(address, via, mode, max_calls, options)| identity::PortNeighbor {
             address,
@@ -1266,6 +1271,7 @@ fn a_ports_neighbors_limit_and_options_are_written_in_one_order() {
                 rose::wire::Workaround::MessagePerPacket,
             ]),
             no_diagnostics: true,
+            dce_when_restarts_cross: true,
         },
     };
     let port = identity::Port {
@@ -1280,7 +1286,7 @@ fn a_ports_neighbors_limit_and_options_are_written_in_one_order() {
         super::document(vec![super::port(&port)]),
         "port \"vhf\" {\n    neighbor \"K2ABC-7\" max-calls=254 {\n        options {\n            \
          long-info-fields\n            message-per-packet\n            nointerrupts\n            \
-         nodiagnostics\n        }\n    }\n}\n"
+         nodiagnostics\n            dce-when-restarts-cross\n        }\n    }\n}\n"
     );
 }
 

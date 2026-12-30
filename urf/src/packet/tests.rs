@@ -1573,6 +1573,7 @@ mod tables {
                     link: BTreeSet::from([ax25::wire::Workaround::LongInfoFields]),
                     call: BTreeSet::from([rose::wire::Workaround::MessagePerPacket]),
                     no_diagnostics: false,
+                    dce_when_restarts_cross: false,
                 },
             },
             configured: false,

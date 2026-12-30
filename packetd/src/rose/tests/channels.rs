@@ -2,11 +2,44 @@
 
 use super::*;
 
-fn linked_as_the_dte(rose: &mut super::super::Rose, call: &str) -> Neighbor {
+fn asked_to_restart(rose: &mut super::super::Rose, call: &str) -> Neighbor {
     let (neighbor, session) = Neighbor::new(call);
-    rose.on_tapped(neighbor.tapped(Some(session), &restart_confirmation()));
+    let before_the_restart = on(lci(9), clear_request(Cause::DteOriginated));
+    rose.on_tapped(neighbor.tapped(Some(session), &before_the_restart));
+    assert_eq!(neighbor.heard(), vec![restart_request()]);
+    neighbor
+}
+
+fn linked_as_the_dte(rose: &mut super::super::Rose, call: &str) -> Neighbor {
+    let neighbor = asked_to_restart(rose, call);
+    neighbor.sends(rose, &restart_confirmation());
     assert_eq!(neighbor.heard(), vec![]);
     neighbor
+}
+
+fn linked_with_restarts_crossed(rose: &mut super::super::Rose, call: &str) -> Neighbor {
+    let neighbor = asked_to_restart(rose, call);
+    neighbor.sends(rose, &restart_request());
+    assert_eq!(neighbor.heard(), vec![restart_confirmation()]);
+    neighbor.sends(rose, &restart_confirmation());
+    assert_eq!(neighbor.heard(), vec![]);
+    neighbor
+}
+
+fn with_dce_when_restarts_cross(call: &str) -> super::super::Rose {
+    let (switch, _mgmt_rx) = switch_on_port_1();
+    let neighbor = crate::port::Neighbor {
+        via: urf::ax25::wire::Path::DIRECT,
+        mode: None,
+        max_calls: None,
+        options: NeighborOptions { dce_when_restarts_cross: true, ..NeighborOptions::default() },
+    };
+    let mac = switch.mac(crate::port::num(1)).expect("port 1");
+    mac.neighbors_are(std::collections::BTreeMap::from([(id(call), neighbor)]));
+    let (setup, _, _) = setup_at(HERE);
+    let setup = super::super::Setup { switch, ..setup };
+    let (_handle, rose) = super::super::build(setup, Instant::now());
+    rose
 }
 
 fn with_n0l_limited_to_254() -> (super::super::Rose, Neighbor, Neighbor) {
@@ -102,15 +135,52 @@ fn a_call_up_when_its_neighbors_limit_is_lowered_keeps_its_channel() {
     assert_eq!(state, protocol::rose::state::State::DataTransfer);
 }
 
+fn first_channel_to(rose: &mut super::super::Rose, neighbor: &Neighbor) -> Vec<Lci> {
+    route_through(rose, neighbor);
+    let _call = place_call(rose);
+    channels_heard(neighbor)
+}
+
+#[test]
+fn after_restarts_that_cross_the_end_of_lower_address_calls_on_the_top_channel() {
+    let (mut rose, _switch) = rose_at(HERE);
+    let w = linked_with_restarts_crossed(&mut rose, "W1XYZ");
+    assert_eq!(first_channel_to(&mut rose, &w), vec![lci(4095)]);
+}
+
+#[test]
+fn after_restarts_that_cross_the_end_of_higher_address_calls_on_channel_1() {
+    let (mut rose, _switch) = rose_at(HERE);
+    let r = linked_with_restarts_crossed(&mut rose, "N0R");
+    assert_eq!(first_channel_to(&mut rose, &r), vec![lci(1)]);
+}
+
+#[test]
+fn after_restarts_that_cross_a_neighbor_with_dce_when_restarts_cross_is_called_on_the_top_channel()
+{
+    let mut rose = with_dce_when_restarts_cross("N0R");
+    let r = linked_with_restarts_crossed(&mut rose, "N0R");
+    assert_eq!(first_channel_to(&mut rose, &r), vec![lci(4095)]);
+}
+
+#[test]
+fn a_neighbor_with_dce_when_restarts_cross_that_alone_asks_for_the_restart_is_called_on_channel_1()
+{
+    let mut rose = with_dce_when_restarts_cross("N0R");
+    let r = Neighbor::linked(&mut rose, "N0R");
+    assert_eq!(first_channel_to(&mut rose, &r), vec![lci(1)]);
+}
+
 fn called_on(
     rose: &mut super::super::Rose,
     neighbor: &Neighbor,
+    channel: Lci,
 ) -> (Packet, crate::session::Reader) {
     let (reader, _writer) = place_call(rose);
     let [call] = &neighbor.heard()[..] else {
         panic!("one CALL REQUEST");
     };
-    assert_eq!(call.lci, lci(1));
+    assert_eq!(call.lci, channel);
     (call.clone(), reader)
 }
 
@@ -123,32 +193,37 @@ fn connected_on(reader: &mut crate::session::Reader) -> Lci {
 }
 
 #[test]
-fn a_call_that_collides_with_one_from_a_neighbor_of_lower_address_moves_to_another_channel() {
-    let (mut rose, l, r) = switching();
-    let (ours, mut reader) = called_on(&mut rose, &r);
-    let theirs = call_request(lci(1), "2080123456", "N7LEM");
-    r.sends(&mut rose, &theirs);
-    assert_eq!(r.heard(), vec![switched(&ours, lci(2))]);
-    assert_eq!(l.heard(), vec![switched(&theirs, lci(1))]);
+fn a_call_that_collides_where_this_node_is_the_dte_keeps_its_channel_though_its_address_is_higher()
+{
+    let (mut rose, _switch) = rose_at(HERE);
+    let r = linked_as_the_dte(&mut rose, "N0R");
+    let l = Neighbor::linked(&mut rose, "N0L");
+    route_through(&mut rose, &r);
+    route_through(&mut rose, &l);
+    let (_ours, mut reader) = called_on(&mut rose, &r, lci(4095));
+    r.sends(&mut rose, &call_request(lci(4095), "2080123456", "N7LEM"));
+    assert_eq!(r.heard(), vec![]);
+    assert_eq!(l.heard(), vec![]);
 
-    r.sends(&mut rose, &on(lci(2), PacketBody::CallAccepted));
-    assert_eq!(connected_on(&mut reader), lci(2));
+    r.sends(&mut rose, &on(lci(4095), PacketBody::CallAccepted));
+    assert_eq!(connected_on(&mut reader), lci(4095));
 }
 
 #[test]
-fn a_call_that_collides_with_one_from_a_neighbor_of_higher_address_keeps_its_channel() {
+fn a_call_that_collides_where_this_node_is_the_dce_moves_though_its_address_is_lower() {
     let (mut rose, _switch) = rose_at(HERE);
     let w = Neighbor::linked(&mut rose, "W1XYZ");
     let l = Neighbor::linked(&mut rose, "N0L");
-    rose.routes.add(address(THERE).prefix(10), w.via);
-    rose.routes.add(address(THERE).prefix(10), l.via);
-    let (_ours, mut reader) = called_on(&mut rose, &w);
-    w.sends(&mut rose, &call_request(lci(1), "2080123456", "N7LEM"));
-    assert_eq!(w.heard(), vec![]);
-    assert_eq!(l.heard(), vec![]);
+    route_through(&mut rose, &w);
+    route_through(&mut rose, &l);
+    let (ours, mut reader) = called_on(&mut rose, &w, lci(1));
+    let theirs = call_request(lci(1), "2080123456", "N7LEM");
+    w.sends(&mut rose, &theirs);
+    assert_eq!(w.heard(), vec![switched(&ours, lci(2))]);
+    assert_eq!(l.heard(), vec![switched(&theirs, lci(1))]);
 
-    w.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
-    assert_eq!(connected_on(&mut reader), lci(1));
+    w.sends(&mut rose, &on(lci(2), PacketBody::CallAccepted));
+    assert_eq!(connected_on(&mut reader), lci(2));
 }
 
 #[test]
@@ -156,7 +231,7 @@ fn a_call_that_must_move_and_has_no_other_channel_ends_and_the_neighbors_is_take
     use crate::session::{Closed, Received};
     let (mut rose, l, r) = switching_one_call_at_a_time();
     rose.routes.add(address("2080123456").prefix(10), l.via);
-    let (_ours, mut reader) = called_on(&mut rose, &r);
+    let (_ours, mut reader) = called_on(&mut rose, &r, lci(1));
     let PacketBody::CallRequest { facilities, .. } = call_request(lci(1), THERE, "VK2DOT").body
     else {
         panic!("a CALL REQUEST");

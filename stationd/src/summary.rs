@@ -570,7 +570,7 @@ port "vhf" {
         }
     }
     neighbor "KZ2Z" via="KZ2W-1,KZ2W-2" mode="G3RUH9600 IL2PC" max-calls=254 {
-        options { message-per-packet; }
+        options { dce-when-restarts-cross; message-per-packet; }
     }
 }
 port "uhf" {
@@ -591,7 +591,7 @@ port "hf" {
                 "neighbor KZ2Y-11: on port vhf, \
                  options long-info-fields segment-unnegotiated nointerrupts",
                 "neighbor KZ2Z: on port vhf, via KZ2W-1,KZ2W-2, mode G3RUH9600 IL2PC, \
-                 max-calls 254, options message-per-packet",
+                 max-calls 254, options message-per-packet dce-when-restarts-cross",
                 "port uhf: address KZ2X-1",
                 "neighbor KZ2Z: on port uhf",
                 "tnc: not attached",

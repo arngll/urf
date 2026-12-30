@@ -29,10 +29,10 @@ fn nothing_goes_until_the_link_is_restarted_and_then_what_waited_goes() {
     assert!(again.transmit.is_empty(), "one request at a time");
 
     // B answers; A's queue goes.
-    let answered = b.on_channel_zero(&restart_request());
+    let answered = b.on_channel_zero(&restart_request(), Role::Dte);
     assert_eq!(answered.transmit, vec![RESTART_CONFIRMATION]);
     assert!(b.is_restarted());
-    let flushed = a.on_channel_zero(&restart_confirmation());
+    let flushed = a.on_channel_zero(&restart_confirmation(), Role::Dte);
     assert!(a.is_restarted());
     assert_eq!(flushed.t0, Some(TimerChange::Stop));
     assert_eq!(flushed.transmit, vec![call_accepted(1), call_accepted(2)]);
@@ -49,7 +49,7 @@ fn the_dte_numbers_channels_from_the_top_and_the_dce_from_the_bottom() {
     let mut a = Neighbor::default();
     let mut b = Neighbor::default();
     assert_eq!(a.restart().transmit, vec![RESTART_REQUEST]);
-    let _ = b.on_channel_zero(&restart_request());
+    let _ = b.on_channel_zero(&restart_request(), Role::Dte);
     let limit = MaxCalls::try_from(50).expect("a limit");
     assert_eq!(a.new_lci(limit, |_| false), Lci::try_from(50).ok());
     assert_eq!(b.new_lci(limit, |_| false), Lci::try_from(1).ok());
@@ -80,7 +80,7 @@ fn what_waits_for_the_restart_is_counted() {
     let _ = a.send(call_accepted(1));
     let _ = a.send(call_accepted(2));
     assert_eq!(a.waiting(), 2);
-    let _ = a.on_channel_zero(&restart_confirmation());
+    let _ = a.on_channel_zero(&restart_confirmation(), Role::Dte);
     assert_eq!(a.waiting(), 0);
     a.link_lost();
     let _ = a.send(call_accepted(3));
@@ -96,7 +96,7 @@ fn what_waits_for_the_restart_is_counted() {
 fn a_restart_of_a_live_interface_clears_its_calls() {
     let mut a = Neighbor::default();
     let asked = a.send(call_accepted(1));
-    let first = a.on_channel_zero(&restart_request());
+    let first = a.on_channel_zero(&restart_request(), Role::Dte);
     assert_eq!(
         first,
         Effects {
@@ -107,7 +107,7 @@ fn a_restart_of_a_live_interface_clears_its_calls() {
         "{asked:?}"
     );
 
-    let again = a.on_channel_zero(&restart_request());
+    let again = a.on_channel_zero(&restart_request(), Role::Dte);
     assert_eq!(
         again,
         Effects { transmit: vec![RESTART_CONFIRMATION], t0: None, calls_cleared: true }
@@ -117,14 +117,100 @@ fn a_restart_of_a_live_interface_clears_its_calls() {
 #[test]
 fn the_end_that_answers_a_dtes_restart_is_the_dce_until_it_asks_for_one_itself() {
     let mut a = Neighbor::default();
-    assert!(!a.is_dce());
+    assert_eq!(a.role(), Role::Dte);
     let _ = a.restart();
-    let _ = a.on_channel_zero(&restart_confirmation());
-    assert!(!a.is_dce());
-    let _ = a.on_channel_zero(&restart_request());
-    assert!(a.is_dce());
+    let _ = a.on_channel_zero(&restart_confirmation(), Role::Dte);
+    assert_eq!(a.role(), Role::Dte);
+    let _ = a.on_channel_zero(&restart_request(), Role::Dte);
+    assert_eq!(a.role(), Role::Dce);
     let _ = a.t0_expired();
-    assert!(!a.is_dce());
+    assert_eq!(a.role(), Role::Dte);
+}
+
+fn restarts_crossed(when_crossed: Role) -> Neighbor {
+    let mut a = Neighbor::default();
+    assert_eq!(a.restart().transmit, vec![RESTART_REQUEST]);
+    let crossed = a.on_channel_zero(&restart_request(), when_crossed);
+    assert_eq!(crossed.transmit, vec![RESTART_CONFIRMATION]);
+    let _ = a.on_channel_zero(&restart_confirmation(), when_crossed);
+    a
+}
+
+fn first_two_channels(neighbor: &Neighbor) -> [u16; 2] {
+    let limit = MaxCalls::try_from(50).expect("a limit");
+    let first = neighbor.new_lci(limit, |_| false).expect("a channel");
+    let second = neighbor.new_lci(limit, |lci| lci == first).expect("a channel");
+    [first.value(), second.value()]
+}
+
+#[test]
+fn an_end_that_is_to_be_the_dte_after_a_crossing_is_and_takes_channels_from_the_top() {
+    let a = restarts_crossed(Role::Dte);
+    assert_eq!(a.role(), Role::Dte);
+    assert_eq!(first_two_channels(&a), [50, 49]);
+}
+
+#[test]
+fn an_end_that_is_to_be_the_dce_after_a_crossing_is_and_takes_channels_from_the_bottom() {
+    let a = restarts_crossed(Role::Dce);
+    assert_eq!(a.role(), Role::Dce);
+    assert_eq!(first_two_channels(&a), [1, 2]);
+}
+
+fn is_the_dce_after_answering(when_crossed: Role) {
+    let mut a = Neighbor::default();
+    let _ = a.on_channel_zero(&restart_request(), when_crossed);
+    assert_eq!(a.role(), Role::Dce);
+    assert_eq!(first_two_channels(&a), [1, 2]);
+}
+
+#[test]
+fn an_end_that_only_answers_is_the_dce_though_it_would_be_the_dte_after_a_crossing() {
+    is_the_dce_after_answering(Role::Dte);
+}
+
+#[test]
+fn an_end_that_only_answers_is_the_dce_as_it_would_be_after_a_crossing() {
+    is_the_dce_after_answering(Role::Dce);
+}
+
+fn is_the_dte_once_confirmed(when_crossed: Role) {
+    let mut a = Neighbor::default();
+    let _ = a.restart();
+    let _ = a.on_channel_zero(&restart_confirmation(), when_crossed);
+    assert_eq!(a.role(), Role::Dte);
+    assert_eq!(first_two_channels(&a), [50, 49]);
+}
+
+#[test]
+fn an_end_whose_request_is_confirmed_is_the_dte_though_it_would_be_the_dce_after_a_crossing() {
+    is_the_dte_once_confirmed(Role::Dce);
+}
+
+#[test]
+fn an_end_whose_request_is_confirmed_is_the_dte_as_it_would_be_after_a_crossing() {
+    is_the_dte_once_confirmed(Role::Dte);
+}
+
+#[test]
+fn a_request_that_is_not_dte_originated_leaves_this_end_the_dte_even_when_it_crosses_ours() {
+    let cause = RestartCause::NetworkOperational;
+    let request =
+        Packet { lci: Lci::ZERO, body: PacketBody::RestartRequest { cause, diagnostic: 0 } };
+    let mut a = Neighbor::default();
+    let _ = a.restart();
+    let _ = a.on_channel_zero(&request, Role::Dce);
+    assert_eq!(a.role(), Role::Dte);
+}
+
+#[test]
+fn an_end_that_was_the_dce_is_the_dte_once_it_asks_again_after_its_link_is_lost() {
+    let mut a = Neighbor::default();
+    let _ = a.on_channel_zero(&restart_request(), Role::Dce);
+    a.link_lost();
+    let _ = a.restart();
+    let _ = a.on_channel_zero(&restart_confirmation(), Role::Dce);
+    assert_eq!(a.role(), Role::Dte);
 }
 
 /// The link coming up asks for a restart only when none is asked for
@@ -137,7 +223,7 @@ fn the_link_coming_up_asks_for_a_restart_only_once() {
     assert_eq!(asked.restart(), Effects::default(), "one is out already");
 
     let mut answered = Neighbor::default();
-    let _ = answered.on_channel_zero(&restart_request());
+    let _ = answered.on_channel_zero(&restart_request(), Role::Dte);
     assert_eq!(answered.restart(), Effects::default(), "restarted already");
     assert!(answered.is_restarted());
 }
@@ -149,6 +235,6 @@ fn a_packet_on_channel_zero_that_is_no_restart_does_nothing() {
     let explanation = bytes::Bytes::from_static(&[0x10]);
     let packet =
         Packet { lci: Lci::ZERO, body: PacketBody::Diagnostic { code: 0x26, explanation } };
-    assert_eq!(a.on_channel_zero(&packet), Effects::default());
+    assert_eq!(a.on_channel_zero(&packet, Role::Dte), Effects::default());
     assert!(!a.is_restarted());
 }
