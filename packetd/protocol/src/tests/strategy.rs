@@ -13,10 +13,12 @@ use proptest::prelude::*;
 use crate::arngll::beacon::{
     Beacon, Caps, MAX_PROTOCOL, MacCommand, Nonce, Param, PhyMtu, SignalReport,
 };
+use crate::arngll::hello::{self, HelloTime};
 use crate::flexnet::wire::{
     Announcement, Ceiling, Entry, Flags as HelloFlags, Hello, Message, Routes, Suffix, Ticks,
 };
 use crate::netrom::inp3::{Flags, Metric, Rif, Rip, RipOption, RttMessage};
+use urf::arngll::Address;
 use urf::netrom::Alias;
 use urf::station::{self, SsidRange};
 use urf_protocol::ax25::Modulus;
@@ -153,9 +155,30 @@ pub(crate) fn mac_command() -> impl Strategy<Value = MacCommand> {
         any::<(i8, i8, u8, i8)>().prop_map(|(rssi, noise_floor, lqi, tx_power)| {
             MacCommand::SignalReportResponse(SignalReport { rssi, noise_floor, lqi, tx_power })
         }),
+        hello().prop_map(MacCommand::Hello),
         (4u8.., prop::collection::vec(any::<u8>(), 0..40))
+            .prop_filter("128 is a hello", |&(number, _)| number != 128)
             .prop_map(|(number, payload)| MacCommand::Other { number, payload }),
     ]
+}
+
+fn hello_identity() -> impl Strategy<Value = hello::Identity> {
+    (any::<u8>(), "[A-Z0-9/-]{1,12}").prop_map(|(priority, address)| hello::Identity {
+        priority,
+        address: Address::parse(&address).expect("one to twelve characters of the alphabet"),
+    })
+}
+
+fn hello() -> impl Strategy<Value = hello::Hello> {
+    (hello_identity(), any::<(u8, u8, u16)>(), 1u64..=65_535).prop_map(
+        |(root, (switches_to_root, priority, port), seconds)| hello::Hello {
+            root,
+            switches_to_root,
+            priority,
+            port,
+            hello_time: HelloTime::of(Duration::from_secs(seconds)).expect("1 to 65535 seconds"),
+        },
+    )
 }
 
 fn ssid_range() -> impl Strategy<Value = SsidRange> {
