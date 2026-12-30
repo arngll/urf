@@ -146,37 +146,14 @@ pub struct Identity {
     pub ports: Vec<PortIdentity>,
 }
 
-fn flexnet_apart(
-    flexnet: &flexnet::wire::Node,
-    netrom: Option<&netrom::wire::Node>,
-    rose: Option<&rose::wire::Node>,
-) -> Result<(), Malformed> {
-    let lowest = flexnet.addresses.lowest();
-    let holder = if netrom.is_some_and(|node| node.id == lowest) {
-        "NET/ROM"
-    } else if rose.is_some_and(|node| node.ax25 == lowest) {
-        "ROSE"
-    } else {
-        return Ok(());
-    };
-    let why = format!("{lowest} is the address of the {holder} node");
-    Err(Malformed::new("flexnet.addresses.lowest", why))
-}
-
 impl TryFrom<v1::Identity> for Identity {
     type Error = Malformed;
 
     fn try_from(identity: v1::Identity) -> Result<Self, Malformed> {
-        let netrom = optional(identity.netrom, "netrom")?;
-        let rose = optional(identity.rose, "rose")?;
-        let flexnet = optional(identity.flexnet, "flexnet")?;
-        if let Some(flexnet) = &flexnet {
-            flexnet_apart(flexnet, netrom.as_ref(), rose.as_ref())?;
-        }
         Ok(Self {
-            netrom,
-            rose,
-            flexnet,
+            netrom: optional(identity.netrom, "netrom")?,
+            rose: optional(identity.rose, "rose")?,
+            flexnet: optional(identity.flexnet, "flexnet")?,
             arngll: optional(identity.arngll, "arngll")?,
             ports: each(identity.ports, "ports")?,
         })

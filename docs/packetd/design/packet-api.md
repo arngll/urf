@@ -1657,11 +1657,12 @@ identity does not name.
 
 An identity is malformed if it gives a port twice, or if its ROSE node
 has no X.121 address.  It is malformed if its FlexNet node's highest SSID
-is below its lowest, if the node lists a neighbor twice or lists one that
-is in its own range, or if the node's own address is also that of the
-NET/ROM node or of the ROSE node.  A provider that keeps a spanning tree
-among its ports needs the station's ARNGLL address for it, and to such a
-provider an identity without that address is malformed.
+is below its lowest, or if the node lists a neighbor twice or lists one
+that is in its own range.  The FlexNet node may have the address of the
+NET/ROM node or of the ROSE node, and a link to that address then carries
+each of those networks.  A provider that keeps a spanning tree among its
+ports needs the station's ARNGLL address for it, and to such a provider an
+identity without that address is malformed.
 
 `Configure` replaces the whole identity at once, and sending the same
 identity twice changes nothing.  Its reply carries a generation number.

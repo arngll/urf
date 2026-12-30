@@ -1296,13 +1296,6 @@ fn identity() -> impl Strategy<Value = Identity> {
         prop::option::of(ham_address()),
         few(port),
     )
-        .prop_filter("no two nodes at one address", |(netrom, rose, flexnet, ..)| {
-            flexnet.as_ref().is_none_or(|flexnet| {
-                let lowest = flexnet.addresses.lowest();
-                netrom.as_ref().is_none_or(|node| node.id != lowest)
-                    && rose.as_ref().is_none_or(|node| node.ax25 != lowest)
-            })
-        })
         .prop_map(|(netrom, rose, flexnet, arngll, ports)| Identity {
             netrom,
             rose,
