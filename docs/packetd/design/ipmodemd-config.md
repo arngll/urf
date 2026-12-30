@@ -157,11 +157,11 @@ pause.  A route that listens waits in the same way before it takes its
 peer's next connection.
 
 `broadcast` names the destinations whose UI frames every station on the
-channel should hear.  There is at most one such line in a channel, with
-one destination or more, and a channel without it has no broadcasts.  A
-destination is written as a route's name is: `"NODES"` is NODES with
-every SSID, and `"NODES-0"` is that address alone.  The name `"*"` is
-refused here, because it would make every destination a broadcast.
+channel should hear.  There is at most one such line in a channel, and a
+channel without it has no broadcasts.  A destination is written as a
+route's name is: `"NODES"` is NODES with every SSID, and `"NODES-0"` is
+that address alone.  The name `"*"` is refused here, because it would
+make every destination a broadcast.
 
 ARNGLL has group addresses of its own, the broadcast address and the
 multicast addresses.  They are not callsigns, so the line cannot name
@@ -174,7 +174,10 @@ channel "test" {
 }
 ```
 
-Without `arngll=#true` no ARNGLL frame goes to more than one address.
+Without `arngll=#true` no ARNGLL frame goes to more than one address.  A
+channel that carries only ARNGLL says `broadcast arngll=#true` and names
+no destination.  A line that names none and does not say `arngll=#true`
+is refused.
 
 A file needs at least one channel, and a channel at least one route.
 Two channels may not have one name, nor two routes of one channel.
@@ -191,7 +194,8 @@ know, with the line it is on, as the other programs do.
 `ipmodemd --check FILE` reads the file, prints what it understood, and
 exits without binding a socket or looking up a name.  A channel's
 broadcast destinations are on a line before its routes, with
-`arngll=#true` after them if the channel allows ARNGLL's groups:
+`arngll=#true` after them, or alone, if the channel allows ARNGLL's
+groups:
 
 ```
 channel inet broadcast: NODES QST

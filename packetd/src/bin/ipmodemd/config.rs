@@ -26,7 +26,7 @@ static LISTEN_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
 
 const ROUTE: Args = Args { positional: Positional::AtLeast(4), properties: &["alias", "from"] };
 
-const BROADCAST: Args = Args { positional: Positional::AtLeast(1), properties: &["arngll"] };
+const BROADCAST: Args = Args { positional: Positional::AtLeast(0), properties: &["arngll"] };
 
 static CHANNEL: Section = Section {
     keys: &[with("broadcast", Type::Value, BROADCAST), with("route", Type::Values, ROUTE)],
@@ -190,7 +190,7 @@ impl Config {
         out.extend(self.tcp.iter().map(|s| format!("socket {}: tcp {}", s.name, s.bind)));
         for channel in &self.channels {
             let Broadcast { names, arngll } = &channel.broadcast;
-            if !names.is_empty() {
+            if !names.is_empty() || *arngll {
                 let mut words: Vec<String> =
                     names.iter().map(|name| Station::Named(*name).to_string()).collect();
                 if *arngll {
@@ -456,7 +456,7 @@ fn parse_broadcast(channel: &KdlDocument) -> Result<Broadcast, Invalid> {
             let name = string_of("broadcast", name)?;
             pattern(&name).map_err(|e| invalid("broadcast", &name, e.to_string()))
         })
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let arngll = match node.get("arngll") {
         None => false,
         Some(KdlValue::Bool(allowed)) => *allowed,
@@ -464,6 +464,9 @@ fn parse_broadcast(channel: &KdlDocument) -> Result<Broadcast, Invalid> {
             return Err(invalid("broadcast arngll", shown(other), "expected #true or #false"));
         }
     };
+    if names.is_empty() && !arngll {
+        return Err(invalid("broadcast", "", "expected a destination or arngll=#true"));
+    }
     Ok(Broadcast { names, arngll })
 }
 
