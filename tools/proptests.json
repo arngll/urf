@@ -1149,6 +1149,10 @@
     "round_trip": "urf packet::wire::tests::properties::ax25_bind::comes_back",
     "never_panics": "urf packet::wire::tests::properties::ax25_bind::altered_parses_or_is_refused"
   },
+  "urf/src/ax25/wire.rs::NeighborLink": {
+    "round_trip": "urf packet::wire::tests::properties::objects_reply::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::objects_reply::altered_parses_or_is_refused"
+  },
   "urf/src/ax25/wire.rs::NeighborLinked": {
     "round_trip": "urf packet::wire::tests::properties::netrom_connect_event::comes_back",
     "never_panics": "urf packet::wire::tests::properties::netrom_connect_event::altered_parses_or_is_refused"
@@ -1199,6 +1203,10 @@
   "urf/src/packet/calls.rs::Figures": {
     "round_trip": "urf packet::wire::tests::properties::objects_reply::comes_back",
     "never_panics": "urf packet::wire::tests::properties::objects_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/packet/calls.rs::HandedCall": {
+    "round_trip": "urf packet::wire::tests::properties::register_reply::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::register_reply::altered_parses_or_is_refused"
   },
   "urf/src/monitor/wire/frame.rs::Frame": {
     "round_trip": "urf packet::wire::tests::properties::ax25_send_raw::comes_back",
