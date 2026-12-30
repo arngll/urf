@@ -141,6 +141,14 @@ fn a_circuit_whose_client_asked_for_no_paclen_has_its_links() {
 }
 
 #[test]
+fn a_circuit_whose_client_asked_for_a_longer_paclen_than_its_links_has_its_links() {
+    let up = session::Effective { paclen: 160, ..up_at_mod8(false) };
+    let asked = ax25::wire::Setting::Paclen(Bounded::new(200).unwrap());
+    let settled = effective(&up, ax25::wire::ClientPid::TEXT, &[asked]);
+    assert_eq!((settled.n1, settled.paclen), (256, 160));
+}
+
+#[test]
 fn a_rose_call_takes_an_option_that_only_its_setup_can_settle() {
     let at = |address: &str, call| rose::wire::Station {
         address: address.parse::<Address>().unwrap(),

@@ -3248,13 +3248,12 @@ fn a_call_is_run_by_the_options_it_is_asked_for_with() {
         t3: Duration::from_secs(30),
         idle: Some(Duration::from_secs(60)),
         hold_back: Duration::from_secs(7),
-        paclen: NonZeroUsize::new(4).unwrap(),
+        client_paclen: NonZeroUsize::new(4),
         ..usual
     };
     assert_eq!(super::tuned(usual, &asked_for()), expected);
     let long = Setting::Paclen(urf::packet::wire::Bounded::new(1000).unwrap());
-    let raised =
-        protocol::rose::state::Params { paclen: NonZeroUsize::new(1000).unwrap(), ..usual };
+    let raised = protocol::rose::state::Params { client_paclen: NonZeroUsize::new(1000), ..usual };
     assert_eq!(super::tuned(usual, &[long]), raised);
 }
 
@@ -4294,6 +4293,19 @@ fn a_call_is_reset_for_a_data_packet_longer_than_its_paclen_and_the_packet_is_no
     assert_eq!(sent, [[0x10, 0x01, 0x1B, 0x05, 0x27]]);
     let reset = Reset::Rose { cause: ResetCause::RemoteProcedure, diagnostic: 39 };
     assert_eq!(told(&mut reader), vec![Received::Reset(reset)]);
+}
+
+#[test]
+fn a_call_whose_client_asks_for_a_paclen_of_64_takes_a_data_packet_as_long_as_the_nodes_own() {
+    let (mut rose, _l, r) = switching_through_n0r_with(NeighborOptions::default());
+    let options = urf::packet::wire::Settings::new(vec![paclen(64)]).unwrap();
+    let call = Dial { options, ..dial(THERE, id("VK2DOT")) };
+    let (mut reader, _writer) = dialed(&mut rose, call);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = told(&mut reader);
+    let _ = r.heard();
+    r.sends(&mut rose, &data_of_length(253));
+    assert_eq!(told(&mut reader), vec![data_received(bytes::Bytes::from(vec![0x55; 253]))]);
 }
 
 #[test]

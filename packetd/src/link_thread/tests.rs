@@ -5857,18 +5857,18 @@ fn text_goes_in_pieces_of_the_links_paclen_when_its_writer_asked_for_none() {
 }
 
 #[test]
-fn a_writer_that_asks_for_a_longer_paclen_than_the_links_has_it_up_to_n1() {
+fn a_writer_that_asks_for_a_longer_paclen_than_the_links_has_the_links() {
     let (mut lt, _frame_tx, port_rx, session) = connected_with_session_speaking(cut_at_160());
     let paclen = |n| Setting::Paclen(Bounded::new(n).unwrap());
-    assert_eq!(answered(&mut lt, Ask::Set(paclen(200))), Some(paclen(200)));
+    assert_eq!(answered(&mut lt, Ask::Set(paclen(100))), Some(paclen(100)));
+    assert_eq!(answered(&mut lt, Ask::Set(paclen(200))), Some(paclen(160)));
     let text = counted_lines(300);
     session.send(Pid::NoLayer3, text.clone()).unwrap();
     lt.process_requests();
     assert_eq!(
         i_frames(&port_rx, Modulus::Mod8),
-        [(Pid::NoLayer3, text.slice(..200)), (Pid::NoLayer3, text.slice(200..))]
+        [(Pid::NoLayer3, text.slice(..160)), (Pid::NoLayer3, text.slice(160..))]
     );
-    assert_eq!(answered(&mut lt, Ask::Set(paclen(1000))), Some(paclen(256)));
 }
 
 #[test]

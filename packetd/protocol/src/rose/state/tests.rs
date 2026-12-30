@@ -2076,7 +2076,7 @@ fn what_is_written_before_paclen_changes_goes_at_the_old_paclen_and_the_rest_at_
         let (mut a, _b) = connected_with(start);
         let first = a.send(Bytes::from_static(b"01234567"), false);
         assert_eq!(data_sent(&first), vec![piece(b"012", true)]);
-        let _ = a.retune(Params { paclen: NonZeroUsize::new(new).unwrap(), ..start });
+        let _ = a.retune(Params { client_paclen: NonZeroUsize::new(new), ..start });
         let _ = a.send(Bytes::from_static(b"abcd"), false);
         assert_eq!(a.queued(), queued, "a paclen of {new}");
         let gone: Vec<_> = (1..=4).flat_map(|nr| sent_on_acknowledging(&mut a, nr)).collect();
@@ -2345,48 +2345,41 @@ fn a_call_with_long_data_packets_delivers_a_data_packet_of_any_length() {
     assert_eq!(a.state(), State::DataTransfer);
 }
 
-#[test]
-fn the_size_in_force_is_the_paclen_the_call_was_retuned_to() {
-    let (mut a, _b) = connected();
-    let longer = NonZeroUsize::new(700).unwrap();
-    let _ = a.retune(Params { paclen: longer, ..a.params() });
-    let taken = a.on_packet(&data_of(700));
-    let data = Bytes::from(vec![0x55; 700]);
-    assert_eq!(taken.indications, vec![Indication::Data { data, qualified: false, more: false }]);
-    assert_eq!(a.state(), State::DataTransfer);
-}
-
-#[test]
-fn a_call_retuned_to_a_longer_paclen_is_reset_by_a_packet_longer_than_that() {
-    let (mut a, _b) = connected();
-    let longer = NonZeroUsize::new(700).unwrap();
-    let _ = a.retune(Params { paclen: longer, ..a.params() });
-    let resetting = a.on_packet(&data_of(701));
-    let (cause, diagnostic) = (ResetCause::RemoteProcedure, 39);
-    assert_eq!(resetting.indications, vec![Indication::Reset { cause, diagnostic }]);
-    assert_eq!(a.state(), State::AwaitingResetConfirmation);
-}
-
-#[test]
-fn a_call_retuned_to_a_shorter_paclen_still_takes_packets_of_the_longer_one() {
-    let (mut a, _b) = connected();
-    let shorter = NonZeroUsize::new(64).unwrap();
-    let _ = a.retune(Params { paclen: shorter, ..a.params() });
-    let taken = a.on_packet(&data_of(253));
+fn takes_253_octets_and_is_reset_by_254(call: impl Fn() -> Call) {
     let data = Bytes::from(vec![0x55; 253]);
+    let taken = call().on_packet(&data_of(253));
     assert_eq!(taken.indications, vec![Indication::Data { data, qualified: false, more: false }]);
-    assert_eq!(a.state(), State::DataTransfer);
+    let resetting = call().on_packet(&data_of(254));
+    let (cause, diagnostic) = (ResetCause::RemoteProcedure, 39);
+    assert_eq!(resetting.indications, vec![Indication::Reset { cause, diagnostic }]);
 }
 
 #[test]
-fn a_call_retuned_to_a_shorter_paclen_is_reset_by_a_packet_longer_than_the_longer_one() {
-    let (mut a, _b) = connected();
-    let shorter = NonZeroUsize::new(64).unwrap();
-    let _ = a.retune(Params { paclen: shorter, ..a.params() });
-    let resetting = a.on_packet(&data_of(254));
-    let (cause, diagnostic) = (ResetCause::RemoteProcedure, 39);
-    assert_eq!(resetting.indications, vec![Indication::Reset { cause, diagnostic }]);
-    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+fn a_call_set_up_with_its_clients_paclen_takes_packets_as_long_as_the_nodes_own_and_no_longer() {
+    for asked in [64, 700] {
+        let params = Params { client_paclen: NonZeroUsize::new(asked), ..Params::default() };
+        takes_253_octets_and_is_reset_by_254(|| connected_with(params).0);
+    }
+}
+
+#[test]
+fn a_call_retuned_to_its_clients_paclen_takes_packets_as_long_as_the_nodes_own_and_no_longer() {
+    for asked in [64, 700] {
+        takes_253_octets_and_is_reset_by_254(|| {
+            let (mut a, _b) = connected();
+            let _ = a.retune(Params { client_paclen: NonZeroUsize::new(asked), ..a.params() });
+            a
+        });
+    }
+}
+
+#[test]
+fn a_call_is_cut_at_its_clients_paclen_and_not_at_the_nodes_own() {
+    let params = Params { client_paclen: NonZeroUsize::new(4), ..Params::default() };
+    let (mut a, _b) = connected_with(params);
+    let sent = a.send(Bytes::from_static(b"CQ CQ DE"), false);
+    let piece = |data: &'static [u8], more| (Bytes::from_static(data), false, more);
+    assert_eq!(data_sent(&sent), vec![piece(b"CQ C", true), piece(b"Q DE", false)]);
 }
 
 #[test]
