@@ -7516,7 +7516,7 @@ fn a_segment_on_a_link_that_does_not_segment_is_logged_at_warn_with_the_option_t
     let log = logged(|| deliver(&mut lt, &frame_tx, &last));
     let line = " WARN segment dropped: the link has not agreed to segment and the neighbor \
                 does not have the option port=vhf remote=N7LEM local=NJ7P len=3 \
-                option=segment-unnegotiated\n";
+                option=segment_unnegotiated\n";
     assert_eq!(log, line);
 }
 

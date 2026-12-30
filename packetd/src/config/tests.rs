@@ -615,8 +615,8 @@ fn parse_minimal_config() {
 #[test]
 fn a_rose_block_with_max_calls_is_refused() {
     assert_eq!(
-        refusal(&format!("{MINIMAL_CONFIG}rose {{\n    max-calls 254\n}}\n")),
-        "configuration does not match the schema:\n  line 22: unknown key \"max-calls\" in rose"
+        refusal(&format!("{MINIMAL_CONFIG}rose {{\n    max_calls 254\n}}\n")),
+        "configuration does not match the schema:\n  line 22: unknown key \"max_calls\" in rose"
     );
 }
 
@@ -1592,7 +1592,7 @@ fn a_port_says_whether_it_offers_compression() {
 fn a_ports_options_say_whether_its_stations_may_send_long_info_fields() {
     let long =
         |body: &str| Config::parse(&config_with_ax25(body)).unwrap().ports["vhf"].long_info_fields;
-    assert!(long("options {\n        long-info-fields\n    }"));
+    assert!(long("options {\n        long_info_fields\n    }"));
     assert!(!long("options {\n    }"));
     assert!(!long(""));
 }
@@ -1603,11 +1603,11 @@ fn an_option_a_port_cannot_have_is_refused_saying_why() {
         let body = format!("options {{ {options}; }}");
         Config::parse(&config_with_ax25(&body)).unwrap_err().to_string()
     };
-    assert_eq!(refused("keep-link-up"), "port \"vhf\" options = \"keep-link-up\": no such option");
-    let twice = "long-info-fields; long-info-fields";
-    assert_eq!(refused(twice), "port \"vhf\" options = \"long-info-fields\": listed twice");
+    assert_eq!(refused("keep_link_up"), "port \"vhf\" options = \"keep_link_up\": no such option");
+    let twice = "long_info_fields; long_info_fields";
+    assert_eq!(refused(twice), "port \"vhf\" options = \"long_info_fields\": listed twice");
     for option in
-        ["segment-unnegotiated", "nointerrupts", "nodiagnostics", "dce-when-restarts-cross"]
+        ["segment_unnegotiated", "nointerrupts", "nodiagnostics", "dce_when_restarts_cross"]
     {
         assert_eq!(
             refused(option),

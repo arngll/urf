@@ -161,7 +161,7 @@ fn a_connected_datagram_socket_linked_statically_writes_to_its_peer_and_reads_fr
 #[test]
 fn a_datagram_socket_reads_a_frame_from_a_neighbor_with_the_option_without_its_first_octet() {
     let configured = format!(
-        "{INTERFACES}\nneighbor \"N0CALL\" {{ options {{ drop-first-datagram-octet; }}; }}\n"
+        "{INTERFACES}\nneighbor \"N0CALL\" {{ options {{ drop_first_datagram_octet; }}; }}\n"
     );
     let station = Station::serving(&configured, "ax0");
     let program = run(&station, Linking::Linked, "connected");

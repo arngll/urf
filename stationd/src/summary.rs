@@ -520,7 +520,7 @@ netrom {
     id "KZ2X-3"
     route "KZ2Y-7" port="vhf" quality=200 inp3=#true
     route "KZ2Z" port="uhf" quality=120
-    route "KZ2W" port="uhf" quality=120 inp3=#true negative-limit="none"
+    route "KZ2W" port="uhf" quality=120 inp3=#true negative_limit="none"
 }
 rose {
     ax25 "KZ2X-9"
@@ -545,7 +545,7 @@ lsockemud {
                 "netrom: KZ2X-3",
                 "netrom route KZ2Y-7: on port vhf, quality 200, inp3",
                 "netrom route KZ2Z: on port uhf, quality 120",
-                "netrom route KZ2W: on port uhf, quality 120, inp3, negative-limit none",
+                "netrom route KZ2W: on port uhf, quality 120, inp3, negative_limit none",
                 "rose: KZ2X-9 at 3100617001, covers 3100617005, 3100617002, 3100617003",
                 "rose route 2080: via KZ2Y-11 on port vhf",
                 "rose route 3100555123: via KZ2Z-11 on port uhf",
@@ -574,12 +574,12 @@ port "vhf" {
     neighbor "KZ2Y-11" {
         options {
             nointerrupts
-            segment-unnegotiated
-            long-info-fields
+            segment_unnegotiated
+            long_info_fields
         }
     }
-    neighbor "KZ2Z" via="KZ2W-1,KZ2W-2" mode="G3RUH9600 IL2PC" max-calls=254 {
-        options { dce-when-restarts-cross; message-per-packet; }
+    neighbor "KZ2Z" via="KZ2W-1,KZ2W-2" mode="G3RUH9600 IL2PC" max_calls=254 {
+        options { dce_when_restarts_cross; message_per_packet; }
     }
 }
 port "uhf" {
@@ -598,9 +598,9 @@ port "hf" {
                 "rose route 2080: via KZ2Y-11 on port vhf",
                 "reserve: rose 3100617003",
                 "neighbor KZ2Y-11: on port vhf, \
-                 options long-info-fields segment-unnegotiated nointerrupts",
+                 options long_info_fields segment_unnegotiated nointerrupts",
                 "neighbor KZ2Z: on port vhf, via KZ2W-1,KZ2W-2, mode G3RUH9600 IL2PC, \
-                 max-calls 254, options message-per-packet dce-when-restarts-cross",
+                 max_calls 254, options message_per_packet dce_when_restarts_cross",
                 "port uhf: address KZ2X-1",
                 "neighbor KZ2Z: on port uhf",
                 "tnc: not attached",
@@ -644,18 +644,18 @@ rose {
     ax25 "KZ2X-9"
     address "3100617001"
     prefix "3100555" {
-        options { resend-after-reset; }
+        options { resend_after_reset; }
     }
     route "2080" via="KZ2Y-11" port="vhf"
     prefix "2080" {
         options {
             nointerrupts
-            message-per-packet
-            long-data-packets
+            message_per_packet
+            long_data_packets
         }
     }
     prefix "0" mask=0 {
-        options { message-per-packet; }
+        options { message_per_packet; }
     }
 }
 arngll { address "KZ2X/1"; }
@@ -684,9 +684,9 @@ port "tenm" {
                 "station: KZ2X",
                 "rose: KZ2X-9 at 3100617001, covers 3100617003",
                 "rose route 2080: via KZ2Y-11 on port vhf",
-                "rose prefix 0 mask 0: options message-per-packet",
-                "rose prefix 2080: options long-data-packets message-per-packet nointerrupts",
-                "rose prefix 3100555: options resend-after-reset",
+                "rose prefix 0 mask 0: options message_per_packet",
+                "rose prefix 2080: options long_data_packets message_per_packet nointerrupts",
+                "rose prefix 3100555: options resend_after_reset",
                 "arngll: KZ2X/1",
                 "reserve: rose 3100617003",
                 "port vhf: address KZ2X-1, digipeats for KZ2X-7, RELAY",
@@ -1141,7 +1141,7 @@ lsockemud {
     interface "axcheck0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
     interface "nrcheck0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
     user 1000 "KZ2X"
-    neighbor "KZ2Y-5" { options { drop-first-datagram-octet; }; }
+    neighbor "KZ2Y-5" { options { drop_first_datagram_octet; }; }
     neighbor "KZ2Z"
 }
 "#,
@@ -1157,7 +1157,7 @@ lsockemud {
                 "lsockemud interface axcheck0: ax25 KZ2X-1 on vhf",
                 "lsockemud interface nrcheck0: netrom KZ2X-2 alias KZNODE",
                 "lsockemud user 1000 KZ2X",
-                "lsockemud neighbor KZ2Y-5 drop-first-datagram-octet",
+                "lsockemud neighbor KZ2Y-5 drop_first_datagram_octet",
                 "lsockemud neighbor KZ2Z",
             ]
         );

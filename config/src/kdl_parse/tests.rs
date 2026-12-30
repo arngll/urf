@@ -2246,7 +2246,7 @@ fn the_station_names_its_identity_and_static_routes_for_packetd() {
         r#"
 netrom {
     id "N7LEM-3"
-    route "VK2DOT" port="vhf" quality=200 inp3=#true negative-limit="1m 30s"
+    route "VK2DOT" port="vhf" quality=200 inp3=#true negative_limit="1m 30s"
     route "G8BPQ-2" port="hf" quality=1
 }
 rose {

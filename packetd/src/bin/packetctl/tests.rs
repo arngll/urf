@@ -390,8 +390,8 @@ fn a_neighbor_is_added_with_its_options_and_shown_with_them() {
     };
     assert_eq!(
         changed(
-            "neighbor add K2ABC-7 vhf --option dce-when-restarts-cross --option nointerrupts \
-             --option long-info-fields"
+            "neighbor add K2ABC-7 vhf --option dce_when_restarts_cross --option nointerrupts \
+             --option long_info_fields"
         ),
         Ok(Change::NeighborAdd(k2abc.clone()))
     );
@@ -411,17 +411,17 @@ fn a_neighbor_is_added_with_its_options_and_shown_with_them() {
     };
     assert_eq!(
         plan::neighbors(&[status]),
-        "neighbor K2ABC-7 port vhf options long-info-fields nointerrupts \
-         dce-when-restarts-cross configured sent 0 received 0\n"
+        "neighbor K2ABC-7 port vhf options long_info_fields nointerrupts \
+         dce_when_restarts_cross configured sent 0 received 0\n"
     );
     assert_eq!(
         check(
             "port \"vhf\" {\n    neighbor \"K2ABC-7\" {\n        options {\n            \
-             dce-when-restarts-cross\n            nointerrupts\n            \
-             long-info-fields\n        }\n    }\n}\n"
+             dce_when_restarts_cross\n            nointerrupts\n            \
+             long_info_fields\n        }\n    }\n}\n"
         ),
-        "port vhf\nneighbor K2ABC-7 port vhf options long-info-fields nointerrupts \
-         dce-when-restarts-cross\n"
+        "port vhf\nneighbor K2ABC-7 port vhf options long_info_fields nointerrupts \
+         dce_when_restarts_cross\n"
     );
 }
 
@@ -436,8 +436,8 @@ fn a_neighbor_is_added_with_its_channel_limit_and_shown_with_it() {
     };
     assert_eq!(changed("neighbor add W2XYZ vhf --max-calls 254"), Ok(Change::NeighborAdd(limited)));
     assert_eq!(
-        check("port \"vhf\" {\n    neighbor \"W2XYZ\" max-calls=254\n}\n"),
-        "port vhf\nneighbor W2XYZ port vhf max-calls 254\n"
+        check("port \"vhf\" {\n    neighbor \"W2XYZ\" max_calls=254\n}\n"),
+        "port vhf\nneighbor W2XYZ port vhf max_calls 254\n"
     );
 }
 
@@ -460,10 +460,10 @@ fn every_option_is_added_by_its_name() {
     let k2abc = Neighbor { via: Path::DIRECT, mode: None, netrom: None, options, ..w2xyz() };
     assert_eq!(
         changed(
-            "neighbor add W2XYZ vhf --option long-info-fields --option segment-unnegotiated \
-             --option long-data-packets --option message-per-packet --option nointerrupts \
-             --option resend-after-reset --option confirms-collisions \
-             --option nodiagnostics --option dce-when-restarts-cross"
+            "neighbor add W2XYZ vhf --option long_info_fields --option segment_unnegotiated \
+             --option long_data_packets --option message_per_packet --option nointerrupts \
+             --option resend_after_reset --option confirms_collisions \
+             --option nodiagnostics --option dce_when_restarts_cross"
         ),
         Ok(Change::NeighborAdd(k2abc))
     );
@@ -472,8 +472,8 @@ fn every_option_is_added_by_its_name() {
 #[test]
 fn an_option_packetd_does_not_have_is_refused_naming_it() {
     assert_eq!(
-        changed("neighbor add K2ABC-7 vhf --option keep-link-up"),
-        Err("keep-link-up: no such option".into())
+        changed("neighbor add K2ABC-7 vhf --option keep_link_up"),
+        Err("keep_link_up: no such option".into())
     );
     assert_eq!(
         changed("neighbor add K2ABC-7 vhf --linux-rose"),
@@ -495,8 +495,8 @@ fn an_inp3_neighbor_is_added_with_a_limit_or_none_and_shown_with_it() {
     for (given, shown) in [
         ("", ""),
         (" --negative-limit 10s", ""),
-        (" --negative-limit 30s", " negative-limit 30s"),
-        (" --negative-limit none", " negative-limit none"),
+        (" --negative-limit 30s", " negative_limit 30s"),
+        (" --negative-limit none", " negative_limit none"),
     ] {
         let Ok(Change::NeighborAdd(neighbor)) = changed(&format!("{add}{given}")) else {
             panic!("a neighbor is added with {given:?}");
@@ -568,8 +568,8 @@ fn the_rose_nodes_far_ends_are_shown_one_to_a_line_as_the_file_gives_them() {
         plan::configured(&Configuration { identity: identity.clone(), generation: 7 }),
         "generation 7\n\
          rose node KZ2X-7 at 3100-123456\n\
-         prefix \"0\" mask=0 { options { resend-after-reset } }\n\
-         prefix \"2080\" { options { message-per-packet; nointerrupts } }\n"
+         prefix \"0\" mask=0 { options { resend_after_reset } }\n\
+         prefix \"2080\" { options { message_per_packet; nointerrupts } }\n"
     );
     assert_eq!(
         plan::describe(&urf::packet::identity::Identity {
@@ -579,8 +579,8 @@ fn the_rose_nodes_far_ends_are_shown_one_to_a_line_as_the_file_gives_them() {
             rose_nodes: vec![],
         }),
         "rose node KZ2X-7 at 3100-123456\n\
-         prefix \"0\" mask=0 { options { resend-after-reset } }\n\
-         prefix \"2080\" { options { message-per-packet; nointerrupts } }\n\
+         prefix \"0\" mask=0 { options { resend_after_reset } }\n\
+         prefix \"2080\" { options { message_per_packet; nointerrupts } }\n\
          rose route 3100 mask 4 via K2ABC-7 port vhf\n"
     );
 }
@@ -599,8 +599,8 @@ fn a_rose_route_takes_no_option() {
 
 #[test]
 fn a_prefix_block_is_shown_in_a_form_the_file_takes() {
-    let shown = "prefix \"0\" mask=0 { options { resend-after-reset } }\n\
-                 prefix \"2080\" { options { message-per-packet; nointerrupts } }\n";
+    let shown = "prefix \"0\" mask=0 { options { resend_after_reset } }\n\
+                 prefix \"2080\" { options { message_per_packet; nointerrupts } }\n";
     let file = format!("rose {{\nax25 \"KZ2X-7\"\naddress \"3100123456\"\n{shown}}}\n");
     assert_eq!(check(&file), format!("rose node KZ2X-7 at 3100-123456\n{shown}"));
 }

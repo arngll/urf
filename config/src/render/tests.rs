@@ -1236,7 +1236,7 @@ fn a_rose_block_is_written_with_its_named_nodes_and_its_far_ends_options_in_one_
          node \"2080175526\" \"F6BVP-10\"\n    \
          prefix \"0\" mask=0 {\n        options {\n            nointerrupts\n        }\n    }\n    \
          prefix \"2080\" {\n        options {\n            \
-         message-per-packet\n            nointerrupts\n        }\n    }\n}\n"
+         message_per_packet\n            nointerrupts\n        }\n    }\n}\n"
     );
 }
 
@@ -1295,9 +1295,9 @@ fn a_ports_neighbors_limit_and_options_are_written_in_one_order() {
     };
     assert_eq!(
         super::document(vec![super::port(&port)]),
-        "port \"vhf\" {\n    neighbor \"K2ABC-7\" max-calls=254 {\n        options {\n            \
-         long-info-fields\n            message-per-packet\n            nointerrupts\n            \
-         nodiagnostics\n            dce-when-restarts-cross\n        }\n    }\n}\n"
+        "port \"vhf\" {\n    neighbor \"K2ABC-7\" max_calls=254 {\n        options {\n            \
+         long_info_fields\n            message_per_packet\n            nointerrupts\n            \
+         nodiagnostics\n            dce_when_restarts_cross\n        }\n    }\n}\n"
     );
 }
 

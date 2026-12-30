@@ -147,7 +147,7 @@ fn a_far_end_that_is_not_one_is_refused_naming_it() {
     let refusal = |far_end| refused::<rose::wire::Node, _>(wire_node(vec![far_end]));
     assert_eq!(
         refusal(wire_far_end(4, vec![2, 2])),
-        named("far_ends[0].options[1]", "message-per-packet is listed twice")
+        named("far_ends[0].options[1]", "message_per_packet is listed twice")
     );
     assert_eq!(
         refusal(wire_far_end(4, vec![6])),
@@ -710,7 +710,7 @@ fn a_rose_name_lists_an_identifier_once() {
 fn each_ax25_option_has_its_name_and_number() {
     let options: Vec<_> =
         ax25::wire::Workaround::iter().map(|o| (o.to_string(), i32::from(o))).collect();
-    assert_eq!(options, [("long-info-fields".into(), 1), ("segment-unnegotiated".into(), 2)]);
+    assert_eq!(options, [("long_info_fields".into(), 1), ("segment_unnegotiated".into(), 2)]);
 }
 
 #[test]
@@ -739,11 +739,11 @@ fn each_rose_option_has_its_name_and_number() {
     let options: Vec<_> =
         rose::wire::Workaround::iter().map(|o| (o.to_string(), i32::from(o))).collect();
     let expected = [
-        ("long-data-packets".into(), 1),
-        ("message-per-packet".into(), 2),
+        ("long_data_packets".into(), 1),
+        ("message_per_packet".into(), 2),
         ("nointerrupts".into(), 3),
-        ("resend-after-reset".into(), 4),
-        ("confirms-collisions".into(), 5),
+        ("resend_after_reset".into(), 4),
+        ("confirms_collisions".into(), 5),
     ];
     assert_eq!(options, expected);
 }
@@ -778,7 +778,7 @@ fn a_neighbor_lists_each_option_of_each_kind_once() {
     assert_eq!(v1::Neighbor::from(given), neighbor(vec![1], vec![1, 3]));
 
     let refusals = [
-        (neighbor(vec![1, 1], vec![]), "link_options[1]", "long-info-fields is listed twice"),
+        (neighbor(vec![1, 1], vec![]), "link_options[1]", "long_info_fields is listed twice"),
         (neighbor(vec![0], vec![]), "link_options[0]", "0 names no option"),
         (neighbor(vec![1, 3], vec![]), "link_options[1]", "3 names no option"),
         (neighbor(vec![], vec![3, 3]), "call_options[1]", "nointerrupts is listed twice"),

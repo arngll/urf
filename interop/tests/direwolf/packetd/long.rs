@@ -54,7 +54,7 @@ fn with_no_xid_exchange_direwolf_still_sends_segments_and_packetd_drops_them() {
 #[test]
 fn with_no_xid_exchange_the_segment_unnegotiated_option_sends_600_octets_each_way_in_segments() {
     let mut pair =
-        Setup::default().direwolf_is("v20+").neighbor_option("segment-unnegotiated").start();
+        Setup::default().direwolf_is("v20+").neighbor_option("segment_unnegotiated").start();
     let mut call = pair.packetd_calls();
     pair.agw.say(DIREWOLF, PACKETD, message("Direwolf").as_bytes());
     let heard = pair.within("Direwolf's message", call.hear());

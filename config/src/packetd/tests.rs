@@ -65,7 +65,7 @@ fn the_identity_and_routes_are_what_the_configuration_names() {
         r#"
 netrom {
     id "N7LEM-3"
-    route "VK2DOT" port="vhf" quality=200 inp3=#true negative-limit="none"
+    route "VK2DOT" port="vhf" quality=200 inp3=#true negative_limit="none"
 }
 services {
     node { address netrom "LEMNOD" }

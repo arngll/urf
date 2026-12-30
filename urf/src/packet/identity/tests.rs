@@ -487,7 +487,7 @@ rose {
     route "2080" via="W2XYZ" port="vhf"
 }
 port "vhf" {
-    neighbor "K2ABC-7" max-calls=254
+    neighbor "K2ABC-7" max_calls=254
 }
 "#,
     )
@@ -497,7 +497,7 @@ port "vhf" {
 }
 
 fn refusal_of_max_calls(limit: &str) -> String {
-    let text = format!("port \"vhf\" {{\n    neighbor \"K2ABC\" max-calls={limit}\n}}\n");
+    let text = format!("port \"vhf\" {{\n    neighbor \"K2ABC\" max_calls={limit}\n}}\n");
     File::parse(&text).unwrap_err().to_string()
 }
 
@@ -505,7 +505,7 @@ fn refusal_of_max_calls(limit: &str) -> String {
 fn a_channel_limit_of_zero_is_refused_naming_the_neighbor() {
     assert_eq!(
         refusal_of_max_calls("0"),
-        "invalid value for port vhf neighbor K2ABC max-calls: '0' (a channel limit is 1 to 4095)"
+        "invalid value for port vhf neighbor K2ABC max_calls: '0' (a channel limit is 1 to 4095)"
     );
 }
 
@@ -513,7 +513,7 @@ fn a_channel_limit_of_zero_is_refused_naming_the_neighbor() {
 fn a_channel_limit_above_the_lci_field_is_refused_naming_the_neighbor() {
     assert_eq!(
         refusal_of_max_calls("4096"),
-        "invalid value for port vhf neighbor K2ABC max-calls: '4096' \
+        "invalid value for port vhf neighbor K2ABC max_calls: '4096' \
          (a channel limit is 1 to 4095)"
     );
 }
@@ -531,7 +531,7 @@ port "vhf" {
     neighbor "K2ABC-7" {
         options {
             nointerrupts
-            long-info-fields
+            long_info_fields
         }
     }
 }
@@ -553,15 +553,15 @@ fn every_option_is_read_by_its_name() {
 port "vhf" {
     neighbor "K2ABC-7" {
         options {
-            long-info-fields
-            segment-unnegotiated
-            long-data-packets
-            message-per-packet
+            long_info_fields
+            segment_unnegotiated
+            long_data_packets
+            message_per_packet
             nointerrupts
-            resend-after-reset
-            confirms-collisions
+            resend_after_reset
+            confirms_collisions
             nodiagnostics
-            dce-when-restarts-cross
+            dce_when_restarts_cross
         }
     }
 }
@@ -592,18 +592,18 @@ rose {
     route "2080" via="K2ABC-7" port="vhf"
     prefix "2080" {
         options {
-            message-per-packet
+            message_per_packet
             nointerrupts
         }
     }
     prefix "310099" mask=4 {
         options {
-            long-data-packets
+            long_data_packets
         }
     }
     prefix "0" mask=0 {
         options {
-            resend-after-reset
+            resend_after_reset
         }
     }
 }
@@ -635,8 +635,8 @@ rose {
 
 #[test]
 fn every_call_option_is_read_in_a_prefix_block_by_its_name() {
-    let every = "long-data-packets; message-per-packet; nointerrupts; resend-after-reset; \
-                 confirms-collisions";
+    let every = "long_data_packets; message_per_packet; nointerrupts; resend_after_reset; \
+                 confirms_collisions";
     assert_eq!(
         prefixes_given(&format!("prefix \"2080\" {{ options {{ {every}; }}; }}")),
         Ok(rose::wire::FarEnds::from([(
@@ -652,13 +652,13 @@ fn an_option_a_prefix_cannot_have_is_refused_saying_why() {
         prefixes_given(&format!("prefix \"2080\" {{ options {{ {option}; }}; }}")).unwrap_err()
     };
     assert_eq!(
-        refused("long-info-fields"),
-        "invalid value for rose prefix 2080 options: 'long-info-fields' \
+        refused("long_info_fields"),
+        "invalid value for rose prefix 2080 options: 'long_info_fields' \
          (a neighbor's option, not a prefix's)"
     );
     assert_eq!(
-        refused("segment-unnegotiated"),
-        "invalid value for rose prefix 2080 options: 'segment-unnegotiated' \
+        refused("segment_unnegotiated"),
+        "invalid value for rose prefix 2080 options: 'segment_unnegotiated' \
          (a neighbor's option, not a prefix's)"
     );
     assert_eq!(
@@ -667,21 +667,21 @@ fn an_option_a_prefix_cannot_have_is_refused_saying_why() {
          (a neighbor's option, not a prefix's)"
     );
     assert_eq!(
-        refused("dce-when-restarts-cross"),
-        "invalid value for rose prefix 2080 options: 'dce-when-restarts-cross' \
+        refused("dce_when_restarts_cross"),
+        "invalid value for rose prefix 2080 options: 'dce_when_restarts_cross' \
          (a neighbor's option, not a prefix's)"
     );
     assert_eq!(
-        refused("keep-link-up"),
-        "invalid value for rose prefix 2080 options: 'keep-link-up' (no such option)"
+        refused("keep_link_up"),
+        "invalid value for rose prefix 2080 options: 'keep_link_up' (no such option)"
     );
 }
 
 #[test]
 fn a_far_end_block_is_an_unknown_key() {
     assert_eq!(
-        prefixes_given("far-end \"2080\" { options { nointerrupts; }; }").unwrap_err(),
-        "configuration does not match the schema:\n  line 4: unknown key \"far-end\" in rose"
+        prefixes_given("far_end \"2080\" { options { nointerrupts; }; }").unwrap_err(),
+        "configuration does not match the schema:\n  line 4: unknown key \"far_end\" in rose"
     );
 }
 
@@ -787,7 +787,7 @@ rose {
     address "3100123456"
     prefix "2080" {
         options {
-            message-per-packet
+            message_per_packet
         }
     }
 }
@@ -912,12 +912,12 @@ async fn apply_configures_the_node_though_packetd_refuses_a_neighbor_or_route() 
 #[test]
 fn an_option_packetd_does_not_have_is_refused_naming_it() {
     let refused = File::parse(
-        "port \"vhf\" {\n    neighbor \"K2ABC\" {\n        options {\n            keep-link-up\n        }\n    }\n}\n",
+        "port \"vhf\" {\n    neighbor \"K2ABC\" {\n        options {\n            keep_link_up\n        }\n    }\n}\n",
     )
     .unwrap_err();
     assert_eq!(
         refused.to_string(),
-        "invalid value for port vhf neighbor options: 'keep-link-up' (no such option)"
+        "invalid value for port vhf neighbor options: 'keep_link_up' (no such option)"
     );
 }
 
@@ -1010,9 +1010,9 @@ fn what_is_not_an_identity_is_refused_naming_it() {
     );
     assert_eq!(
         refused(
-            "netrom {\n    id \"KZ2X\"\n    route \"W2XYZ\" port=\"vhf\" quality=192 negative-limit=\"30s\"\n}\n"
+            "netrom {\n    id \"KZ2X\"\n    route \"W2XYZ\" port=\"vhf\" quality=192 negative_limit=\"30s\"\n}\n"
         ),
-        "invalid value for netrom route: '30s' (negative-limit is for a neighbor with inp3=#true)"
+        "invalid value for netrom route: '30s' (negative_limit is for a neighbor with inp3=#true)"
     );
     assert_eq!(
         refused("netrom {\n    id \"KZ2X\"\n    own_address \"KZ2X-5\"\n}\n"),
@@ -1078,9 +1078,9 @@ fn negative_limit(settings: &str) -> Result<NegativeLimit, String> {
 fn an_inp3_neighbor_has_ten_seconds_for_word_of_a_lost_route_unless_the_file_says_otherwise() {
     let after = |millis| NegativeLimit::after(Duration::from_millis(millis)).unwrap();
     assert_eq!(negative_limit(""), Ok(after(10_000)));
-    assert_eq!(negative_limit("negative-limit=\"30s\""), Ok(after(30_000)));
-    assert_eq!(negative_limit("negative-limit=\"1m 500ms\""), Ok(after(60_500)));
-    assert_eq!(negative_limit("negative-limit=\"none\""), Ok(NegativeLimit::NONE));
+    assert_eq!(negative_limit("negative_limit=\"30s\""), Ok(after(30_000)));
+    assert_eq!(negative_limit("negative_limit=\"1m 500ms\""), Ok(after(60_500)));
+    assert_eq!(negative_limit("negative_limit=\"none\""), Ok(NegativeLimit::NONE));
 }
 
 #[test]
@@ -1088,10 +1088,10 @@ fn a_negative_limit_that_is_zero_or_not_a_time_is_refused() {
     for (given, shown) in [("\"0s\"", "0s"), ("\"-5s\"", "-5s"), ("\"soon\"", "soon"), ("30", "30")]
     {
         assert_eq!(
-            negative_limit(&format!("negative-limit={given}")),
+            negative_limit(&format!("negative_limit={given}")),
             Err(format!(
                 "invalid value for netrom route: '{shown}' \
-                 (a negative-limit is a time more than zero, such as \"30s\", or \"none\")"
+                 (a negative_limit is a time more than zero, such as \"30s\", or \"none\")"
             ))
         );
     }

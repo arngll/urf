@@ -174,7 +174,7 @@ fn from_the_long_field_on(frames: &[Frame]) -> Vec<String> {
 
 #[test]
 fn r1_without_long_info_fields_packetd_establishes_the_link_again_for_the_260_octet_i_frame() {
-    let mut linux = routed(&without("long-info-fields"));
+    let mut linux = routed(&without("long_info_fields"));
     let _server = listen(&linux);
     let _caller = linux.guest.spawn("caller", "sock", &call_args(&["fill", "257", "drain"]));
     let frames = linux.frames_until(|frames| from_the_long_field_on(frames).len() >= 3);
@@ -303,7 +303,7 @@ fn r1_r3_with_the_options_packetd_takes_257_octets_written_on_a_call_it_answered
 
 #[test]
 fn r2_without_segment_unnegotiated_packetd_drops_the_segments_and_resets_on_the_next_packet() {
-    let mut linux = routed(&without("segment-unnegotiated"));
+    let mut linux = routed(&without("segment_unnegotiated"));
     let Ends { guest, packetd } =
         guest_calls_and_writes(&linux, &["fill", "700", "write", "after\\r", "drain"]);
     let frames = linux.frames();
@@ -353,7 +353,7 @@ fn r2_without_segment_unnegotiated_packetd_drops_the_segments_and_resets_on_the_
 
 #[test]
 fn r3_without_long_data_packets_packetd_resets_the_call_for_the_703_octet_packet() {
-    let mut linux = routed(&without("long-data-packets"));
+    let mut linux = routed(&without("long_data_packets"));
     let Ends { guest, packetd } = guest_calls_and_writes(&linux, &["fill", "700", "drain"]);
     let frames = linux.frames();
     let seen = Seen {
@@ -397,7 +397,7 @@ fn r3_without_long_data_packets_packetd_resets_the_call_for_the_703_octet_packet
 
 #[test]
 fn r3_r4_without_message_per_packet_packetd_splits_263_octets_and_linux_reads_253_then_10() {
-    let (mut linux, Ends { guest, packetd }) = packetd_sends(&without("message-per-packet"));
+    let (mut linux, Ends { guest, packetd }) = packetd_sends(&without("message_per_packet"));
     let frames = linux.frames();
     let seen = Seen {
         guest,
@@ -440,11 +440,11 @@ fn r3_r4_with_message_per_packet_packetd_sends_263_octets_as_one_packet_that_lin
 
 #[test]
 fn r3_r4_with_message_per_packet_on_a_prefix_alone_linux_reads_263_octets_whole() {
-    let link = ["long-info-fields", "segment-unnegotiated"];
+    let link = ["long_info_fields", "segment_unnegotiated"];
     let linux = routed_with(
         Guest::reset(),
         &link,
-        &["prefix \"2080\" { options { message-per-packet; }; }"],
+        &["prefix \"2080\" { options { message_per_packet; }; }"],
     );
     linux_reads_263_octets_whole(packetd_sends_on(linux));
 }

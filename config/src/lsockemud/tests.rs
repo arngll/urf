@@ -38,7 +38,7 @@ interface "rose0" {
 user 1000 "KZ2X"
 neighbor "KZ2Y-5" {
     options {
-        drop-first-datagram-octet
+        drop_first_datagram_octet
     }
 }
 "#;
@@ -321,7 +321,7 @@ fn a_link_says_its_family_and_address() {
 #[test]
 fn a_neighbor_is_an_address_with_its_options() {
     let config =
-        parse("neighbor \"kz2y-5\" { options { drop-first-datagram-octet; }; }\n").unwrap();
+        parse("neighbor \"kz2y-5\" { options { drop_first_datagram_octet; }; }\n").unwrap();
     let errata = BTreeSet::from([Erratum::DropFirstDatagramOctet]);
     assert_eq!(config.neighbors, Neighbors(BTreeMap::from([(id("KZ2Y-5"), errata)])));
 }
@@ -349,7 +349,7 @@ fn a_neighbor_that_is_not_a_string_is_refused() {
 #[test]
 fn an_erratum_is_reproduced_toward_the_whole_address_that_names_it() {
     let config =
-        parse("neighbor \"KZ2Y-5\" { options { drop-first-datagram-octet; }; }\n").unwrap();
+        parse("neighbor \"KZ2Y-5\" { options { drop_first_datagram_octet; }; }\n").unwrap();
     let reproduces =
         |address| config.neighbors.reproduces(Erratum::DropFirstDatagramOctet, id(address));
     assert!(reproduces("KZ2Y-5"));
@@ -361,7 +361,7 @@ fn an_erratum_is_reproduced_toward_the_whole_address_that_names_it() {
 fn a_neighbor_is_named_once() {
     assert_eq!(
         error(
-            "neighbor \"KZ2Y-5\"\nneighbor \"kz2y-5\" { options { drop-first-datagram-octet; }; }\n"
+            "neighbor \"KZ2Y-5\"\nneighbor \"kz2y-5\" { options { drop_first_datagram_octet; }; }\n"
         ),
         "neighbor = \"KZ2Y-5\": named twice"
     );
@@ -370,8 +370,8 @@ fn a_neighbor_is_named_once() {
 #[test]
 fn an_option_lsockemud_does_not_have_is_refused() {
     assert_eq!(
-        error("neighbor \"KZ2Y-5\" { options { message-per-packet; }; }\n"),
-        "neighbor KZ2Y-5 options = \"message-per-packet\": no such option"
+        error("neighbor \"KZ2Y-5\" { options { message_per_packet; }; }\n"),
+        "neighbor KZ2Y-5 options = \"message_per_packet\": no such option"
     );
 }
 
@@ -386,7 +386,7 @@ fn a_neighbor_is_an_ax25_address() {
 #[test]
 fn a_neighbor_reads_as_it_is_configured() {
     let config = parse(DESIGN).unwrap();
-    assert_eq!(config.neighbors.to_string(), "neighbor KZ2Y-5 drop-first-datagram-octet\n");
+    assert_eq!(config.neighbors.to_string(), "neighbor KZ2Y-5 drop_first_datagram_octet\n");
     let bare = parse("neighbor \"kz2z\"\n").unwrap();
     assert_eq!(bare.neighbors.to_string(), "neighbor KZ2Z\n");
 }
@@ -394,7 +394,7 @@ fn a_neighbor_reads_as_it_is_configured() {
 fn configuration_like() -> impl Strategy<Value = String> {
     vec(
         prop_oneof![
-            "(address|control|unix|socket|allow_routing_updates|#true|#false|interface|ax25|netrom|rose|port|id|alias|user|neighbor|options|drop-first-datagram-octet)",
+            "(address|control|unix|socket|allow_routing_updates|#true|#false|interface|ax25|netrom|rose|port|id|alias|user|neighbor|options|drop_first_datagram_octet)",
             "\"[ -~]{0,12}\"",
             "\"[A-Z0-9]{1,6}(-[0-9]{1,2})?\"",
             "[0-9]{1,11}",

@@ -19,12 +19,12 @@ pub const GUEST_ADDRESS: &str = "2080175501";
 pub const NEIGHBOR: &str = "VM1LNX-1";
 const ROSE_NODE: &str = "K1URF-4";
 pub const LINUX_OPTIONS: [&str; 6] = [
-    "long-info-fields",
-    "segment-unnegotiated",
-    "long-data-packets",
-    "message-per-packet",
+    "long_info_fields",
+    "segment_unnegotiated",
+    "long_data_packets",
+    "message_per_packet",
     "nointerrupts",
-    "confirms-collisions",
+    "confirms_collisions",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
