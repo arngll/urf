@@ -2177,8 +2177,8 @@ fn tuned(mut params: state::Params, settings: &[Setting]) -> state::Params {
             Setting::Idle(idle) => params.idle = idle,
             Setting::HoldBack(hold_back) => params.hold_back = hold_back,
             Setting::Paclen(paclen) => {
-                params.client_paclen =
-                    usize::try_from(paclen.get()).ok().and_then(NonZeroUsize::new);
+                let asked = usize::try_from(paclen.get()).ok().and_then(NonZeroUsize::new);
+                params.client_paclen = Some(session::held_to_providers(asked, params.paclen));
             }
             Setting::Stream(_) => {}
         }

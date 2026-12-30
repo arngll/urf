@@ -155,10 +155,8 @@ gives a `PACLEN`, a call names none and has packetd's own.
 The node does not compare the number with the port's paclen, because the
 limit is packetd's to apply, and packetd does not report that it applied one.
 On an AX.25 call packetd uses the smaller of the number and the link's
-paclen, and on a NET/ROM call the smaller of the number and its own NET/ROM
-paclen.  On a ROSE call it uses the number in place of its own ROSE paclen, up
-to what the link to the neighbor carries.  The number never limits what the
-far end may send.
+paclen, and on a NET/ROM or ROSE call the smaller of the number and its own
+paclen for that protocol.  The number never limits what the far end may send.
 
 A number that the protocol's option cannot hold, such as one over 32,639 for
 ROSE, fails the call, and the user is told why.

@@ -3341,10 +3341,10 @@ bytes, which with the three of the packet header fills an information
 field of 256.  What the session writes goes in one DATA packet when it is
 no longer than paclen, and otherwise in several, all but the last with
 the M bit set, as Linux cuts it when built with `M_BIT`.  A call's
-paclen is the client's, longer or shorter than the default, or the
-`rose` block's when the client sets none; one as long as the messages a
-call carries sends each as one DATA packet with no M bit, as Linux
-built without `M_BIT` sends every write.  A call with the
+paclen is the `rose` block's, or the client's when it asks for a shorter
+one (`session::held_to_providers`).  A `rose` block whose paclen is as long
+as the messages its calls carry sends each as one DATA packet with no M
+bit, as Linux built without `M_BIT` sends every write.  A call with the
 `message-per-packet` option
 (`Workarounds::MESSAGE_PER_PACKET`, set by `Rose::params_through`) sends
 each message as one DATA packet with no M bit whatever its paclen, if the
@@ -3373,7 +3373,9 @@ cause local procedure error and diagnostic 39 and is not delivered
 (`Call::on_data`).  A paclen that the client asks for, when the call is
 set up or later, does not move this limit.  It says how the client's own
 data is cut, and the far end never learns of it.  So the call keeps the
-two apart, as `Params::paclen` and `Params::client_paclen`.  On a call with
+two apart, as `Params::paclen` and `Params::client_paclen`, and a client
+that shortened its paclen can lengthen it again, up to the `rose` block's.
+On a call with
 the `long-data-packets` option (`Workarounds::LONG_DATA_PACKETS`), a DATA
 packet of any length is taken.  The pieces of one marked M are put back together, up to the
 largest packet, 32,639 bytes.  Each half of a switched call is
@@ -4107,10 +4109,12 @@ segments can take it in no other way.
 A session that asks for a paclen of its own, with the node's `PACLEN`
 command or a client's option, can only shorten its frames.  It has the
 smaller of what it asked for and the link's paclen, because the operator
-chose the port's for the channel.  NET/ROM holds a circuit's to the node's own by the same function
-(`session::held_to_providers`).  A ROSE call still takes a longer one from
-its client, since that is a way to send a Linux program each message as one
-DATA packet ([errata R3](../../design/linux-ax25-errata.md)).  On none of
+chose the port's for the channel.  NET/ROM holds a circuit's to the node's
+own, and ROSE holds a call's to the `rose` block's, by the same function
+(`session::held_to_providers`).  A ROSE call sends a DATA packet longer than
+that only with the `message-per-packet` option, which the operator gives for
+Linux programs that read each packet as a message
+([errata R3](../../design/linux-ax25-errata.md)).  On none of
 the three does the paclen asked for limit what the circuit receives.
 
 A packet that a client writes to be sent whole, under a PID of its
@@ -5168,9 +5172,9 @@ one, `--to-call` naming the callsign called there.
 
 **Config.**  The `rose` block holds the call's timers in seconds,
 `t1`, `t2`, `t3`, `hold-back`, `idle` (0 for none) and `window` (1 to
-7), Linux's defaults when unset; `paclen`, the paclen of a call whose
-client sets none, placed, answered or made for a user through the
-switch, and the longest DATA packet that any call takes (1 to
+7), Linux's defaults when unset; `paclen`, the paclen of a call, placed,
+answered or made for a user through the switch, whose client asks for no
+shorter one, and the longest DATA packet that any call takes (1 to
 32,639, 253 when unset; a node whose neighbors are Linux
 nodes sets it as long as the messages its calls carry, so each goes as
 one packet);
@@ -8245,10 +8249,10 @@ backed off, it goes no higher than ten minutes or the T1 asked for,
 whichever is longer.  Paclen is never more than the node's own, nor than
 what the links toward the circuit's node carry of this station's traffic.
 
-On a ROSE call, T1, T2, T3, the hold-back, the idle timeout and paclen
-replace the node's own, paclen as long as the largest packet but no longer than one
-DATA packet of this station's that the link to the neighbor carries.  An
-`Answer` gives them as the
+On a ROSE call, T1, T2, T3, the hold-back and the idle timeout replace the
+node's own.  Paclen is never more than the node's own, nor than one DATA
+packet of this station's that the link to the neighbor carries.  An
+`Answer` gives all of these as the
 call is accepted, so T1, which times a CALL REQUEST, has nothing left to
 do there.  A ROSE call names digipeaters for each side: those through
 which the switch at the called address is to reach the station called, and
@@ -8283,8 +8287,8 @@ acknowledgments.  On AX.25, paclen goes no higher than the link's own,
 which is the port's `paclen` or less; NET/ROM's goes no higher than
 the node's own or than what the links toward the circuit's node carry of this
 station's traffic;
-ROSE's no higher than one DATA packet of this station's that the neighbor's
-link carries.  T2 goes
+ROSE's no higher than the node's own or than one DATA packet of this
+station's that the neighbor's link carries.  T2 goes
 no higher than T1.  A
 protocol timer already running runs out as it was started, and the new
 value times the next.  The idle timeout is the exception: it runs from

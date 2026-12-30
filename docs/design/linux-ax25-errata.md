@@ -561,19 +561,19 @@ but the last.
 
 When sending, packetd follows X.25 by default: it splits a message into
 packets of the call's paclen, with the M bit set on all but the last.
-The paclen is 253 octets unless the `rose` block or the call says
-otherwise.  A Linux program would read those packets as separate
-messages (R4).  If the neighbor or far end of a call has the
+The paclen is 253 octets unless the `rose` block gives another or the
+client asks for a shorter one.  A Linux program would read those packets
+as separate messages (R4).  If the neighbor or far end of a call has the
 `message-per-packet` option, packetd sends each message as one DATA
 packet with the M bit clear, up to the most that one can carry on the
 link.  A client's call reports that as its largest packet, and packetd
 refuses a longer message.  lsockemud divides a longer
-write from a program that it serves into messages of that size.  A
-client can also achieve this on
-any call by raising the call's `paclen` option.  lsockemud does not set
-a paclen on a ROSE socket, so writes from a program that it serves are
-split at the call's paclen unless the call's neighbor or far end has
-`message-per-packet`.
+write from a program that it serves into messages of that size.
+Without the option, no packet of a call is longer than the `rose` block's
+paclen, because a client's own `paclen` option can only shorten the
+packets.  lsockemud does not set a paclen on a ROSE socket, so writes from
+a program that it serves are split at the `rose` block's paclen unless the
+call's neighbor or far end has `message-per-packet`.
 
 **To reproduce.**  As for R2, but reassemble the three segments: they
 hold one ROSE DATA packet of 703 octets whose M bit is clear.  The test
