@@ -2,9 +2,9 @@ binds "RoseCommands"
 command "rc" category="Session" returns="text" {
     help "Call a station through the ROSE network"
     args {
-        param "address" type="word" help="The X.121 address, ten digits"
+        param "node" type="word" help="The node's X.121 address, ten digits, or its AX.25 address in RNODES"
         param "station" type="station" min=0 help="The station to call there"
     }
 }
 command "rr*outes" category="Networks" help="ROSE routes" returns="text"
-command "rn*odes" category="Networks" help="ROSE neighbors" returns="text"
+command "rn*odes" category="Networks" help="ROSE nodes and neighbors" returns="text"

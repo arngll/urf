@@ -184,7 +184,7 @@ const ROSE_SIGNATURES: &[Signature] = &[
     Signature {
         operation: "rc",
         params: &[
-            Reads::required("address", ValueType::Word),
+            Reads::required("node", ValueType::Word),
             Reads::optional("station", ValueType::Station),
         ],
         quals: &[],
@@ -195,17 +195,47 @@ const ROSE_SIGNATURES: &[Signature] = &[
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RoseCommands {
-    Call { dst: rose::Address, called: Option<station::Id> },
+    Call { node: CalledNode, called: Option<station::Id> },
     Routes,
     Nodes,
 }
 
-fn x121(bound: &Invocation<'_>) -> Result<rose::Address, Diagnostic> {
-    let typed = bound.word("address")?;
-    octets::parse::<rose::Address>(&typed).ok_or_else(|| Diagnostic::Malformed {
-        verb: bound.verb.name.clone(),
-        what: octets::between("", typed, " is not an X.121 address (10 digits)"),
-    })
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CalledNode {
+    At(rose::Address),
+    Named(station::Id),
+}
+
+impl CalledNode {
+    fn parse(typed: &[u8]) -> Result<Self, Diagnostic> {
+        let at = octets::parse::<rose::Address>(typed).map(Self::At);
+        at.or_else(|| octets::parse::<station::Id>(typed).map(Self::Named))
+            .ok_or_else(|| no_such_node(typed))
+    }
+
+    async fn target(
+        self,
+        called: Option<station::Id>,
+        packet: &Protocol,
+    ) -> Result<Target, Diagnostic> {
+        let name = match self {
+            Self::At(dst) => return Ok(Target::Rose { dst, called }),
+            Self::Named(name) => name,
+        };
+        let networks = packet.networks().await.map_err(|why| rc_refused(why.to_string()))?;
+        let node = networks.routes.rose_nodes.iter().find(|node| node.ax25 == name);
+        let node = node.ok_or_else(|| no_such_node(name.to_string().as_bytes()))?;
+        Ok(Target::Rose { dst: node.address, called: called.or(Some(name)) })
+    }
+}
+
+fn rc_refused(what: impl Into<BString>) -> Diagnostic {
+    Diagnostic::Malformed { verb: "RC".to_owned(), what: what.into() }
+}
+
+fn no_such_node(typed: &[u8]) -> Diagnostic {
+    let why = " is neither a ROSE address (10 digits) nor a ROSE node this station names";
+    rc_refused(octets::between("", typed, why))
 }
 
 impl Bound for RoseCommands {
@@ -217,7 +247,10 @@ impl Bound for RoseCommands {
 
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
-            "rc" => Ok(Self::Call { dst: x121(bound)?, called: station_opt(bound, "station")? }),
+            "rc" => Ok(Self::Call {
+                node: CalledNode::parse(&bound.word("node")?)?,
+                called: station_opt(bound, "station")?,
+            }),
             "rroutes" => Ok(Self::Routes),
             "rnodes" => Ok(Self::Nodes),
             other => Err(Diagnostic::unknown(other)),
@@ -235,8 +268,9 @@ impl Commands for RoseCommands {
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         match self {
-            Self::Call { dst, called } => {
-                Ok(Target::Rose { dst, called }.call("RC", &context.packet, &context.config).await)
+            Self::Call { node, called } => {
+                let target = node.target(called, &context.packet).await?;
+                Ok(target.call("RC", &context.packet, &context.config).await)
             }
             Self::Routes => {
                 Ok(listed(&context.packet, "routes", network_listings::rose_routes).await)

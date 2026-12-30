@@ -84,8 +84,10 @@ address.  It takes no port, so `NC 2 W1AW` is answered with its usage.
 As with `CONNECT`, a call to an address that this station answers goes
 over packetd's loopback.
 
-`RC` places a ROSE call to an X.121 address, with the station to call
-after it when the far node needs one.
+`RC` places a ROSE call to a node, given by its X.121 address or by the
+AX.25 address of a node that the station names ("ROSE nodes by name",
+below).  The station to call there may follow.  A node given by its AX.25
+address is itself the station called when no other follows.
 
 `FC` places a call through FlexNet, and is what `C *address` means.  The
 node places an AX.25 call for the user and gives no route, so packetd
@@ -119,7 +121,7 @@ command "nc" category="Session" returns="text" {
 command "rc" category="Session" returns="text" {
     help "Call a station through the ROSE network"
     args {
-        param "address" type="word" help="The X.121 address, ten digits"
+        param "node" type="word" help="The node's X.121 address, ten digits, or its AX.25 address in RNODES"
         param "station" type="station" min=0 help="The station to call there"
     }
 }
@@ -182,9 +184,10 @@ FlexNet the two words mean what they always have for NET/ROM: `nodes` are
 what can be reached, and `routes` are the neighbors that calls go
 through.  ROSE keeps its own words, as the owner decided the same day:
 "stick with what rose says.  The prefix is a route."  ROSE's routes are
-its table of address prefixes, and its nodes are the neighbors those
-routes name, together with any other neighbor that has a ROSE link to this
-node.
+its table of address prefixes.  Its nodes are those that the station's
+configuration names, and its neighbors, listed after them, are the
+neighbors its routes name, together with any other neighbor that has a
+ROSE link to this node.
 
 | Command | What it prints |
 |---|---|
@@ -193,22 +196,24 @@ node.
 | `FNODES` | FlexNet's destinations: each one's callsign and range of SSIDs, its cost and its neighbor; `FNODES address` the route to one, with its port and whether it is held down |
 | `FROUTES` | FlexNet's neighbors: each one's port and address, whether its link is up, and its cost when FlexNet has a route to it |
 | `RROUTES` | ROSE's routes: each prefix, how many of its digits must match, the neighbor and the port |
-| `RNODES` | ROSE's neighbor nodes: each one's port and address, how many calls its link carries, and whether the link is out of order or not restarted |
-| `NODES` | Every network's `nodes` listing, one section for each network the station does |
+| `RNODES` | The ROSE nodes the station names: each one's X.121 address and AX.25 address, and the port and neighbor it is routed through.  Then ROSE's neighbors: each one's port and address, how many calls its link carries, and whether the link is out of order or not restarted |
+| `NODES` | Every network's `nodes` listing, one section for each network the station does and two for ROSE |
 | `ROUTES` | Every network's `routes` listing, in the same way |
 
 `NODES name` looks the name up in every network and prints what each
 has, so a user sees at once whether a station is NET/ROM's, FlexNet's or
 both, and which connect command reaches it.  On a station that does more
 than NET/ROM, what each network has is under that network's heading.
-ROSE's nodes are looked up by their address.  A name that no network has
-is answered `Not found`.
+A ROSE node is looked up by its X.121 address or its AX.25 address, and a
+ROSE neighbor by its AX.25 address.  A name that no network has is
+answered `Not found`.
 
 Each may be shortened as far as it stays unlike the others: `FN`, `FR`,
 `NN`, `NR`, `RN`, `RR`, and `N` and `R` for the combined two.
 
-`FNODES` and `RROUTES` print what packetd's `RouteStat` gives a client,
-and `RNODES` the neighbors from `NeighborStat`.  The six are in their
+`FNODES` and `RROUTES` print what packetd's `RouteStat` gives a client.
+`RNODES` prints the named nodes from `RouteStat` and the neighbors from
+`NeighborStat`.  The six are in their
 protocols' definitions files, so a station has only those of the networks
 it does, and `NODES` and `ROUTES` print a section for each network in the
 station's configuration.  A section with nothing in it says `(none)`.  On a
@@ -225,6 +230,9 @@ FlexNet nodes:
 DB0FHN 0-15     12 DB0FHN
 DB0RGB 0-9      47 DB0FHN
 ROSE nodes:
+2080175526 F6BVP-10  f6bvp F6BVP-11
+2080175520 F6BVP-8   f6bvp F6BVP-11
+ROSE neighbors:
 f6bvp F6BVP-11  2 calls
 KZ2X > RROUTES
 ROSE routes:
@@ -252,54 +260,69 @@ configuration.  Whether a link is up is in the `neighbor_links` of
 as their local one.  The cost that a neighbor adds is the cost of the
 destination in `RouteStat` whose range holds the neighbor's address.
 
-## ROSE nodes by name (proposed, not built)
+## ROSE nodes by name
 
-`RNODES` lists ROSE's neighbors, and a neighbor is not what a user needs to
-place a call.  `RC` takes the ten-digit address of the node to call, and
-nothing the station prints says what that address is.  ROSE has no
-broadcast by which a node announces its address, as NET/ROM has NODES, so
-the station can know only the addresses that its operator writes down.  At
-KZ2X they are in comments of `station.kdl`, where a caller cannot see them.
+A neighbor is not what a user needs to place a ROSE call.  The call goes to
+the ten-digit address of the node called, and ROSE has no broadcast by
+which a node announces its address, as NET/ROM has NODES.  The station can
+know only the addresses that its operator writes down.  When `RNODES`
+printed only the neighbors, the owner said of it: "It doesn't tell me which
+number to use to talk to Bernard."
 
-The proposal is that the `rose` block of `station.kdl` names the nodes the
-operator knows, each with its address, its callsign and, if the operator
-wants, a note:
+The `rose` block of the station's configuration therefore names the nodes
+that the operator knows, each with its X.121 address and its AX.25 address:
 
 ```kdl
 rose {
     ax25 "KZ2X-10"
     address "3100617401"
     route "2080" via="F6BVP-11" port="f6bvp"
-    node "2080175526" "F6BVP-10" note="FPAC, Paris"
+    node "2080175526" "F6BVP-10"
     node "2080175520" "F6BVP-8"
 }
 ```
 
-`RNODES` prints these nodes first, each with the port and the neighbor that
-its address is routed through, and then the neighbors as it does now.
-`RROUTES` is unchanged, because the prefix is a route.
+An AX.25 address may be given only once, because it has to lead to one
+X.121 address.  Two AX.25 addresses may name the same one.
+
+The owner decided on 30 December 2026 where the list is kept: "I think the
+list belongs to packetd, like routes do."  It reaches packetd as the ROSE
+routes do, when the station's configuration is applied, and every client of
+packetd reads it in `RouteStat`.  The list changes no routing, so a node
+whose address no `route` line matches cannot be reached by naming it.
+
+`RNODES` prints the named nodes first, in the order that packetd lists
+them, and then the neighbors.  Beside each node is the port and the
+neighbor that its address is routed through.  The listing works that out
+from the ROSE routes as packetd does: the longest prefix that matches the
+address is used, and the first route when several have that prefix.
+packetd tries the others when that neighbor cannot be reached, which the
+listing does not show.  A node whose address no route matches says
+`no route`.  `RROUTES` prints only the routes, because the prefix is a
+route.
 
 ```
 KZ2X > RNODES
 ROSE nodes:
-2080175526 F6BVP-10  f6bvp F6BVP-11  FPAC, Paris
+2080175526 F6BVP-10  f6bvp F6BVP-11
 2080175520 F6BVP-8   f6bvp F6BVP-11
-Neighbors:
+ROSE neighbors:
 f6bvp F6BVP-11  0 calls
 ```
 
-A node whose address no route matches says `no route` where the port and
-the neighbor would be.  `NODES name` finds a ROSE node by its callsign as
-well as by its address, so `NODES F6BVP-10` answers with the address to
-give `RC`.
+`NODES F6BVP-10` prints the row of that node, so it answers with the
+address, and `NODES 2080175526` prints the rows of the nodes at that
+address.
 
-Two things are left for the owner to decide by editing this section.  The
-first is whether `RC` also takes a listed node's callsign in place of its
-address, so that `RC F6BVP-10` calls 2080175526.  The second is where the
-list is kept.  It is proposed for `station.kdl` because it changes no
-routing and only the node's listings read it; the alternative is to give it
-to packetd with the routes, so that every client of packetd sees it in
-`RouteStat`.
+`RC` takes a named node in place of an address.  The owner decided this on
+the same day: "I think that rc f6bvp-10 _should_ look up the address, yes."
+`RC F6BVP-10` calls 2080175526, and the station called there is F6BVP-10.
+`RC F6BVP-10 F6BVP-8` calls the station F6BVP-8 at the same address.  The
+node reads the list from packetd and places the call to the address it
+finds, so packetd looks up no name.  When the first argument is neither an
+X.121 address nor a named node, `RC` says so and places nothing.
+`CONNECT` does not look in the list, because an address alone already means
+NET/ROM there.
 
 ## What changes for a user
 
