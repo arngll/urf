@@ -10,6 +10,7 @@ pub mod flexnet;
 pub mod netrom;
 pub mod rose;
 pub mod seq;
+pub mod stream;
 
 pub mod fcs;
 
