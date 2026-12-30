@@ -345,6 +345,8 @@ unless the operator says otherwise.  With every priority left alone the
 root is the switch with the least address, which is an accident of
 callsigns; the tree is shortest when the root is the switch in the
 middle of the network, and its operator gives it a lower priority.
+Addresses are compared as the numbers that their eight octets make when
+they are sent, in which letters come before digits.
 
 So the hellos settle two things.  The root is the switch with the least
 priority, and among those with the same priority the one with the least
@@ -356,7 +358,9 @@ says in its hello what it believes: who the root is, how many switches
 lie between it and the root, who it is, and which of its ports the hello
 left by.  From the hellos its ports keep, a switch finds the root, which
 is the least identity it has heard of or its own, and its root port,
-which is the port with the best hello toward that root.  On every other
+which is the port with the best hello toward that root.  Two ports that
+hear the same hello are equally good, and the one with the lesser number
+is then the root port.  On every other
 port it compares what it would say with what it heard: if its own hello
 is the better, or it has heard none, the channel is its to serve.  A
 port that is the root port or the switch's to serve is open, and any
@@ -377,8 +381,12 @@ keeps none, when the hello is better than the one it keeps, and when it
 is from the switch whose hello it keeps.  The third case matters when a
 switch has worse news than before, as when its root has stopped: a port
 that kept only the best hello it ever heard would believe in the stopped
-root for good.  A port that hears no hello for some hello times forgets
-the one it kept.
+root for good.  A port forgets the hello it keeps when the port of the switch
+that sent it has been silent for some hello times.  Other hellos heard
+meanwhile do not make up for that: of three switches on one channel, two
+hear the third stop while they still hear each other.  A hello that is
+heard and not kept is not remembered, so when a port has forgotten the
+one it kept, it keeps the next it hears.
 
 How far a root may be.  When a root stops, the switches that are left
 each still hear the others speak of it, and each says it is one switch

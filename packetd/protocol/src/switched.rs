@@ -6,6 +6,8 @@ use crate::LinkFrame;
 use crate::heard::Table;
 use crate::hops::{Hop, Next};
 
+pub mod tree;
+
 const MOST_LEARNED: usize = 1024;
 const MOST_EXPECTED: usize = 1024;
 
