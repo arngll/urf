@@ -32,7 +32,7 @@ use crate::testing::addresses::{
 use crate::testing::calls::{
     bind, connect, connect_nonblocking, getsockopt, ioctl, listen, set_error,
 };
-use crate::testing::seqpacket::{decide, done, refused};
+use crate::testing::connection::{decide, done, refused};
 use crate::testing::{interfaces, short_sockaddr_ax25 as short, sockaddr_ax25, to_n0call};
 
 const SOL_SOCKET: i32 = 1;
@@ -49,8 +49,8 @@ const AX25_T3: i32 = 4;
 const AX25_T2: i32 = 5;
 const AX25_IDLE: i32 = 9;
 
-fn text() -> Seqpacket {
-    Seqpacket::new(ClientPid::TEXT)
+fn text() -> Connection {
+    Connection::new(ClientPid::TEXT)
 }
 
 fn setsockopt(name: i32, value: &[u8]) -> Call {
@@ -77,11 +77,11 @@ fn hf() -> Port {
     port("ax1", "hf", "KZ2X-2")
 }
 
-fn hold(address: &str, on: Ports<Port>) -> Decision<Seqpacket> {
+fn hold(address: &str, on: Ports<Port>) -> Decision<Connection> {
     Decision::Hold(Holding::Station(Hold { address: id(address), on }))
 }
 
-fn bound(address: &str, on: Ports<Port>) -> Seqpacket {
+fn bound(address: &str, on: Ports<Port>) -> Connection {
     let mut socket = text();
     assert_eq!(
         socket.bound(Holding::Station(Hold { address: id(address), on })),
@@ -90,7 +90,7 @@ fn bound(address: &str, on: Ports<Port>) -> Seqpacket {
     socket
 }
 
-fn bound_on_vhf() -> Seqpacket {
+fn bound_on_vhf() -> Connection {
     bound("KZ2X-7", Ports::One(vhf()))
 }
 
@@ -124,15 +124,15 @@ fn place_carrying(carried: Setting, settings: Vec<Setting>) -> Place<Ax25> {
     Place { from: Origin::Held(from("KZ2X-7", "vhf")), dial: dial(via, "vhf", options) }
 }
 
-fn placing(settings: Vec<Setting>) -> Decision<Seqpacket> {
+fn placing(settings: Vec<Setting>) -> Decision<Connection> {
     Decision::Place(place(settings))
 }
 
-fn placing_every_pid(settings: Vec<Setting>) -> Decision<Seqpacket> {
+fn placing_every_pid(settings: Vec<Setting>) -> Decision<Connection> {
     Decision::Place(place_carrying(Setting::EveryPid(true), settings))
 }
 
-fn connected() -> Seqpacket {
+fn connected() -> Connection {
     let mut socket = bound_on_vhf();
     assert_eq!(decide(&mut socket, connect(to_n0call())), placing(Vec::new()));
     assert_eq!(
@@ -142,7 +142,7 @@ fn connected() -> Seqpacket {
     socket
 }
 
-fn so_error(socket: &mut Seqpacket) -> Decision<Seqpacket> {
+fn so_error(socket: &mut Connection) -> Decision<Connection> {
     decide(socket, getsockopt(SOL_SOCKET, SO_ERROR, 4))
 }
 
@@ -263,7 +263,7 @@ fn connect_places_a_call_by_its_digipeaters_on_the_sockets_port_under_its_pid() 
 #[test]
 fn a_connect_of_sixteen_octets_places_a_call_with_no_digipeaters() {
     let pid = ClientPid::try_from(0x06).unwrap();
-    let mut socket = Seqpacket::new(pid);
+    let mut socket = Connection::new(pid);
     socket.bound(Holding::Station(Hold { address: id("KZ2X-7"), on: Ports::One(vhf()) }));
     let options = vec![Setting::Pid(pid)];
     let expected = Place {
@@ -827,12 +827,12 @@ fn send_to(flags: i32, address: Vec<u8>, payload: &[u8]) -> Call {
     Call::SendTo { flags, address, payload: payload.to_vec() }
 }
 
-fn writes(packet: &'static [u8], written: i64) -> Decision<Seqpacket> {
+fn writes(packet: &'static [u8], written: i64) -> Decision<Connection> {
     let reply = Reply::Done { result: written, data: Vec::new() };
     Decision::ReplyAndWrite { reply, packet: Bytes::from_static(packet) }
 }
 
-fn sent(written: i64) -> Decision<Seqpacket> {
+fn sent(written: i64) -> Decision<Connection> {
     Decision::Reply(Reply::Done { result: written, data: Vec::new() })
 }
 
@@ -926,11 +926,11 @@ fn listener(on: Ports<Port>, iamdigi: Iamdigi, backlog: i32) -> Holding {
     Holding::Listener { hold, iamdigi, backlog: Backlog::new(backlog) }
 }
 
-fn listens(on: Ports<Port>, backlog: i32) -> Decision<Seqpacket> {
+fn listens(on: Ports<Port>, backlog: i32) -> Decision<Connection> {
     Decision::HoldAndListen(listener(on, Iamdigi::Off, backlog))
 }
 
-fn listening(on: Ports<Port>, backlog: i32) -> Seqpacket {
+fn listening(on: Ports<Port>, backlog: i32) -> Connection {
     let mut socket = bound("KZ2X-7", on.clone());
     assert_eq!(decide(&mut socket, listen(backlog)), listens(on.clone(), backlog));
     assert_eq!(
@@ -958,11 +958,11 @@ fn caller(port: &str) -> Caller {
     }
 }
 
-fn decide_call(listener: &Seqpacket, port: &str, waiting: u32) -> CallDecision<Seqpacket> {
+fn decide_call(listener: &Connection, port: &str, waiting: u32) -> CallDecision<Connection> {
     listener.decide_call(&caller(port), waiting, &interfaces())
 }
 
-fn answered(listener: &Seqpacket, port: &str) -> Answer<Seqpacket> {
+fn answered(listener: &Connection, port: &str) -> Answer<Connection> {
     let CallDecision::Answer(answer) = decide_call(listener, port, 0) else {
         panic!("the call was refused");
     };
@@ -1099,7 +1099,7 @@ fn an_accepted_socket_has_the_listeners_options_and_its_call_is_answered_with_al
 #[test]
 fn a_call_to_a_listener_of_another_pid_is_answered_under_that_pid() {
     let pid = ClientPid::try_from(0x06).unwrap();
-    let mut listener = Seqpacket::new(pid);
+    let mut listener = Connection::new(pid);
     listener.bound(Holding::Listener {
         hold: Hold { address: id("KZ2X-7"), on: Ports::One(vhf()) },
         iamdigi: Iamdigi::Off,
@@ -1136,7 +1136,7 @@ const SET_CONNECTED: [u8; 76] = [
     0, 0, 5, 0, 0, 0, 0x80, 0, 0, 0, 4, 0, 0, 0,
 ];
 
-fn with_options_set(mut socket: Seqpacket) -> Seqpacket {
+fn with_options_set(mut socket: Connection) -> Connection {
     for (name, value) in [(2, 5), (3, 12), (9, 2), (10, 200)] {
         assert_eq!(decide(&mut socket, setsockopt(name, &int(value))), done(&[]), "{name}");
     }
@@ -1343,7 +1343,7 @@ fn cookie() -> Cookie {
     Cookie::new(0x2a)
 }
 
-fn line_of(socket: &Seqpacket, status: Option<&CircuitStatus<Ax25>>) -> Option<String> {
+fn line_of(socket: &Connection, status: Option<&CircuitStatus<Ax25>>) -> Option<String> {
     let reported = status.map_or(Reported::Nothing, Reported::Status);
     let numbers = NeighborNumbers::default();
     socket.line(cookie(), Inode::new(4711), reported, &interfaces(), &numbers, at(0))
@@ -1446,7 +1446,7 @@ fn ip_mode(port: [u8; 7], mode: u8) -> Vec<u8> {
     [&port[..], &N0CALL, &[0, 0], &2_i32.to_le_bytes(), &i32::from(mode).to_le_bytes()].concat()
 }
 
-fn as_superuser(socket: &mut Seqpacket, call: Call) -> Decision<Seqpacket> {
+fn as_superuser(socket: &mut Connection, call: Call) -> Decision<Connection> {
     socket.decide(call, Association::AnyAddress, Privilege::Privileged, &interfaces())
 }
 

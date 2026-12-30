@@ -16,7 +16,7 @@ use crate::interfaces::Interfaces;
 
 pub(crate) mod addresses;
 pub(crate) mod calls;
-pub(crate) mod seqpacket;
+pub(crate) mod connection;
 
 use addresses::{G4KLX, N0CALL};
 

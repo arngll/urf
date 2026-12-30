@@ -18,15 +18,15 @@ use crate::linux::proc::NeighborNumbers;
 use crate::names::{self, Lease, Origin, Ring, Rings};
 use crate::pair::{Cookie, End, Incoming, Inode, Received};
 use crate::socket::{
-    self, Answer, Ask, Asker, Asking, CallDecision, Command, ConnectOutcome, ControlReply,
-    Controlled, Decision, Host, Place, Privilege, Reading, Reported, Ringing, Seqpacket, Table,
+    self, Answer, Ask, Asker, Asking, CallDecision, Command, ConnectOutcome, Connection,
+    ControlReply, Controlled, Decision, Host, Place, Privilege, Reading, Reported, Ringing, Table,
     Written,
 };
 use crate::{linux, routes};
 
 const WRITE_QUEUE: usize = 1;
 
-pub(crate) struct Socket<S: Seqpacket> {
+pub(crate) struct Socket<S: Connection> {
     cookie: Cookie,
     inode: Inode,
     state: S,
@@ -38,7 +38,7 @@ pub(crate) struct Socket<S: Seqpacket> {
     table: Table,
 }
 
-pub(crate) struct Accepted<S: Seqpacket> {
+pub(crate) struct Accepted<S: Connection> {
     pub(crate) state: S,
     pub(crate) call: Call<S::Protocol>,
     pub(crate) lease: Lease<S::Protocol>,
@@ -49,7 +49,7 @@ pub(crate) enum Call<P: Calls> {
     Ringing(Ring<P>),
 }
 
-enum Phase<S: Seqpacket> {
+enum Phase<S: Connection> {
     Idle,
     Placing(Placing<S::Protocol>),
     Connected(Carried<S>),
@@ -84,7 +84,7 @@ struct Waiting {
     interrupted: mpsc::Receiver<()>,
 }
 
-struct Carried<S: Seqpacket> {
+struct Carried<S: Connection> {
     cookie: Cookie,
     circuit: Circuit<S::Protocol>,
     writer: CircuitWriter<S::Protocol>,
@@ -120,7 +120,7 @@ enum Event<P: Calls> {
     Finished,
 }
 
-impl<S: Seqpacket> Socket<S>
+impl<S: Connection> Socket<S>
 where
     socket::Accepted: From<Accepted<S>>,
 {
@@ -587,7 +587,7 @@ async fn answer_unless_held<P: Calls>(
     ring.rung.answer(settings).await.map(Call::Answered)
 }
 
-impl<S: Seqpacket> Phase<S> {
+impl<S: Connection> Phase<S> {
     async fn next(&mut self, end: &mut End, state: &S) -> Event<S::Protocol> {
         match self {
             Self::Idle => Event::Closed(end.incoming.closed().await),
@@ -708,7 +708,7 @@ impl<P: Calls> Placing<P> {
     }
 }
 
-impl<S: Seqpacket> Carried<S> {
+impl<S: Connection> Carried<S> {
     fn new(cookie: Cookie, circuit: Circuit<S::Protocol>) -> Self {
         let writer = CircuitWriter::start(cookie, circuit.writer());
         Self { cookie, circuit, writer, undelivered: None }

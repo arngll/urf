@@ -8,7 +8,7 @@ use crate::testing::addresses::repeated;
 const AX25_PIDINCL: i32 = 8;
 const AX25_IAMDIGI: i32 = 12;
 
-fn with_option(mut socket: Seqpacket, name: i32, value: u32) -> Seqpacket {
+fn with_option(mut socket: Connection, name: i32, value: u32) -> Connection {
     assert_eq!(decide(&mut socket, setsockopt(name, &int(value))), done(&[]));
     socket
 }
@@ -17,7 +17,7 @@ fn every_pid_place() -> Place<Ax25> {
     place_carrying(Setting::EveryPid(true), Vec::new())
 }
 
-fn connected_with(mut socket: Seqpacket, address: Vec<u8>, place: Place<Ax25>) -> Seqpacket {
+fn connected_with(mut socket: Connection, address: Vec<u8>, place: Place<Ax25>) -> Connection {
     assert_eq!(decide(&mut socket, connect(address)), Decision::Place(place));
     assert_eq!(
         socket.connected(Asker::Waiting),
@@ -26,7 +26,7 @@ fn connected_with(mut socket: Seqpacket, address: Vec<u8>, place: Place<Ax25>) -
     socket
 }
 
-fn connected_with_every_pid() -> Seqpacket {
+fn connected_with_every_pid() -> Connection {
     let socket = with_option(bound_on_vhf(), AX25_PIDINCL, 1);
     connected_with(socket, to_n0call(), every_pid_place())
 }
@@ -35,7 +35,7 @@ fn under(pid: u8, data: &'static [u8]) -> Under {
     Under { pid, data: Bytes::from_static(data) }
 }
 
-fn written(socket: &Seqpacket, packet: &'static [u8]) -> Written<Ax25> {
+fn written(socket: &Connection, packet: &'static [u8]) -> Written<Ax25> {
     socket.written(Bytes::from_static(packet))
 }
 
@@ -96,8 +96,8 @@ fn a_socket_whose_pidincl_is_cleared_once_connected_has_its_protocol_alone() {
     assert_eq!(ip.received_under(under(0xCC, b"hi")), Some(Bytes::from_static(b"hi")));
 }
 
-fn bound_under(pid: u8) -> Seqpacket {
-    let mut socket = Seqpacket::new(ClientPid::try_from(pid).unwrap());
+fn bound_under(pid: u8) -> Connection {
+    let mut socket = Connection::new(ClientPid::try_from(pid).unwrap());
     socket.bound(Holding::Station(Hold { address: id("KZ2X-7"), on: Ports::One(vhf()) }));
     socket
 }

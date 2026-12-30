@@ -27,10 +27,10 @@ use crate::linux::{self, Backlog, OptionLength, Queue};
 use crate::names::{self, Origin, Take};
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
-use crate::socket::seqpacket::{self, Filler, Mode, Restart, StillConnecting};
+use crate::socket::connection::{self, Filler, Mode, Restart, StillConnecting};
 use crate::socket::{
-    self, AX25_P_SEGMENT, AX25_P_TEXT, Administered, Answer, Ask, CallDecision, Controlled,
-    Decision, Place, Privilege, Reported, Seqpacket as _, Written, refuse,
+    self, AX25_P_SEGMENT, AX25_P_TEXT, Administered, Answer, Ask, CallDecision, Connection as _,
+    Controlled, Decision, Place, Privilege, Reported, Written, refuse,
 };
 
 pub(crate) mod datagram;
@@ -80,7 +80,7 @@ pub(crate) enum Ports<P> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Seqpacket {
+pub(crate) struct Connection {
     pid: ClientPid,
     carries: Carries,
     block: ControlBlock<State>,
@@ -128,7 +128,7 @@ struct Sending<'a, S> {
     state: &'a S,
 }
 
-type State = seqpacket::State<Peer>;
+type State = connection::State<Peer>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Peer {
@@ -236,13 +236,13 @@ impl names::Protocol for Ax25 {
     }
 }
 
-impl Seqpacket {
+impl Connection {
     pub(crate) fn new(pid: ClientPid) -> Self {
         Self { pid, carries: Carries::OwnPid, block: ControlBlock::new(), error: None }
     }
 }
 
-impl socket::Seqpacket for Seqpacket {
+impl socket::Connection for Connection {
     type Protocol = Ax25;
     type Peer = Peer;
     type Hold = Holding;
@@ -264,7 +264,7 @@ impl socket::Seqpacket for Seqpacket {
             Call::SendTo { flags, address, payload } => {
                 self.send_to(flags, &address, payload, interfaces).unwrap_or_else(refuse)
             }
-            call => seqpacket::decide(self, call, association, privilege, interfaces),
+            call => connection::decide(self, call, association, privilege, interfaces),
         }
     }
 
@@ -528,7 +528,7 @@ impl socket::Seqpacket for Seqpacket {
     }
 }
 
-impl Seqpacket {
+impl Connection {
     fn end(&mut self, at: Monotonic, pending: Option<Errno>) {
         if let Binding::Bound { state, .. } = &mut self.block.binding {
             *state = State::Ended { at };
@@ -632,7 +632,7 @@ impl Seqpacket {
             State::Established { peer, .. } | State::Connected { peer }
                 if peer.destination == destination =>
             {
-                Ok(match socket::Seqpacket::written(self, Bytes::from(payload)) {
+                Ok(match socket::Connection::written(self, Bytes::from(payload)) {
                     Written::Send(packet) => Decision::ReplyAndWrite { reply, packet },
                     Written::Under(packet) => Decision::ReplyAndWriteUnder { reply, packet },
                     Written::Dropped => Decision::Reply(reply),

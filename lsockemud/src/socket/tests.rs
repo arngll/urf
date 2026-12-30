@@ -30,7 +30,7 @@ const ETH_P_ALL: i32 = 0x0300;
 const ETH_P_IP: i32 = 0x0008;
 
 fn seqpacket(pid: u8) -> Socket {
-    Socket::Ax25(Ax25::Seqpacket(ax25::Seqpacket::new(ClientPid::try_from(pid).unwrap())))
+    Socket::Ax25(Ax25::Connection(ax25::Connection::new(ClientPid::try_from(pid).unwrap())))
 }
 
 fn dgram(pid: u8) -> Socket {
@@ -106,8 +106,8 @@ fn a_packet_socket_of_any_type_is_made_only_for_a_privileged_caller() {
 #[test]
 fn netrom_and_rose_sockets_have_no_protocol() {
     assert_created(&[
-        ((AF_NETROM, SOCK_SEQPACKET, 0), Socket::Netrom(netrom::Seqpacket::new())),
-        ((AF_ROSE, SOCK_SEQPACKET, 0), Socket::Rose(rose::Seqpacket::new())),
+        ((AF_NETROM, SOCK_SEQPACKET, 0), Socket::Netrom(netrom::Connection::new())),
+        ((AF_ROSE, SOCK_SEQPACKET, 0), Socket::Rose(rose::Connection::new())),
     ]);
 }
 
@@ -127,8 +127,8 @@ fn a_socket_says_its_family_and_type() {
         (seqpacket(0xf0), Family::Ax25, Kind::Seqpacket),
         (dgram(0xf0), Family::Ax25, Kind::Dgram),
         (raw(0), Family::Ax25, Kind::Raw),
-        (Socket::Netrom(netrom::Seqpacket::new()), Family::Netrom, Kind::Seqpacket),
-        (Socket::Rose(rose::Seqpacket::new()), Family::Rose, Kind::Seqpacket),
+        (Socket::Netrom(netrom::Connection::new()), Family::Netrom, Kind::Seqpacket),
+        (Socket::Rose(rose::Connection::new()), Family::Rose, Kind::Seqpacket),
         (packet(packet::Type::Packet, Frames::All), Family::Packet, Kind::Packet),
         (packet(packet::Type::Raw, Frames::Ax25), Family::Packet, Kind::Raw),
         (packet(packet::Type::Dgram, Frames::Ax25), Family::Packet, Kind::Dgram),
@@ -248,13 +248,14 @@ fn an_ax25_seqpacket_socket_is_carried_by_the_circuit_task_with_the_ax25_names()
     let _: fn(
         Cookie,
         Inode,
-        ax25::Seqpacket,
+        ax25::Connection,
         End,
         Host,
         Table,
-    ) -> circuit::Socket<ax25::Seqpacket> = circuit::Socket::new;
-    let _: fn(&Host) -> &names::Handle<calls::Ax25> = <ax25::Seqpacket as Seqpacket>::names_handle;
-    let _: fn(circuit::Accepted<ax25::Seqpacket>) -> Accepted = Accepted::from;
+    ) -> circuit::Socket<ax25::Connection> = circuit::Socket::new;
+    let _: fn(&Host) -> &names::Handle<calls::Ax25> =
+        <ax25::Connection as Connection>::names_handle;
+    let _: fn(circuit::Accepted<ax25::Connection>) -> Accepted = Accepted::from;
 }
 
 #[test]
@@ -262,14 +263,14 @@ fn a_netrom_seqpacket_socket_is_carried_by_the_circuit_task_with_the_netrom_name
     let _: fn(
         Cookie,
         Inode,
-        netrom::Seqpacket,
+        netrom::Connection,
         End,
         Host,
         Table,
-    ) -> circuit::Socket<netrom::Seqpacket> = circuit::Socket::new;
+    ) -> circuit::Socket<netrom::Connection> = circuit::Socket::new;
     let _: fn(&Host) -> &names::Handle<calls::Netrom> =
-        <netrom::Seqpacket as Seqpacket>::names_handle;
-    let _: fn(circuit::Accepted<netrom::Seqpacket>) -> Accepted = Accepted::from;
+        <netrom::Connection as Connection>::names_handle;
+    let _: fn(circuit::Accepted<netrom::Connection>) -> Accepted = Accepted::from;
 }
 
 #[test]
@@ -277,13 +278,14 @@ fn a_rose_seqpacket_socket_is_carried_by_the_circuit_task_with_the_rose_names() 
     let _: fn(
         Cookie,
         Inode,
-        rose::Seqpacket,
+        rose::Connection,
         End,
         Host,
         Table,
-    ) -> circuit::Socket<rose::Seqpacket> = circuit::Socket::new;
-    let _: fn(&Host) -> &names::Handle<calls::Rose> = <rose::Seqpacket as Seqpacket>::names_handle;
-    let _: fn(circuit::Accepted<rose::Seqpacket>) -> Accepted = Accepted::from;
+    ) -> circuit::Socket<rose::Connection> = circuit::Socket::new;
+    let _: fn(&Host) -> &names::Handle<calls::Rose> =
+        <rose::Connection as Connection>::names_handle;
+    let _: fn(circuit::Accepted<rose::Connection>) -> Accepted = Accepted::from;
 }
 
 #[test]

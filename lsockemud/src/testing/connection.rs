@@ -7,25 +7,25 @@ use urf::packet::calls;
 use super::calls::getsockopt;
 use super::interfaces;
 use crate::associations::Association;
-use crate::socket::{Answer, CallDecision, Decision, Privilege, Seqpacket};
+use crate::socket::{Answer, CallDecision, Connection, Decision, Privilege};
 
-pub(crate) fn decide<S: Seqpacket>(socket: &mut S, call: Call) -> Decision<S> {
+pub(crate) fn decide<S: Connection>(socket: &mut S, call: Call) -> Decision<S> {
     socket.decide(call, Association::AnyAddress, Privilege::Unprivileged, &interfaces())
 }
 
-pub(crate) fn int<S: Seqpacket>(socket: &mut S, level: i32, name: i32) -> Decision<S> {
+pub(crate) fn int<S: Connection>(socket: &mut S, level: i32, name: i32) -> Decision<S> {
     decide(socket, getsockopt(level, name, 4))
 }
 
-pub(crate) fn refused<S: Seqpacket>(errno: Errno) -> Decision<S> {
+pub(crate) fn refused<S: Connection>(errno: Errno) -> Decision<S> {
     Decision::Reply(Reply::Failed { errno: errno.raw_os_error() })
 }
 
-pub(crate) fn done<S: Seqpacket>(data: &[u8]) -> Decision<S> {
+pub(crate) fn done<S: Connection>(data: &[u8]) -> Decision<S> {
     Decision::Reply(Reply::Done { result: 0, data: data.to_vec() })
 }
 
-pub(crate) fn answered<S: Seqpacket>(
+pub(crate) fn answered<S: Connection>(
     socket: &S,
     caller: &<S::Protocol as calls::Protocol>::Caller,
     waiting: u32,

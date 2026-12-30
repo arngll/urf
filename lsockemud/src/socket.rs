@@ -24,14 +24,14 @@ use crate::linux::{self, Backlog, OptionLength};
 use crate::names::{self, Origin};
 use crate::pair::{Charge, Cookie, Inode};
 use crate::routes::Change;
-use crate::socket::seqpacket::{Mode, State, StillConnecting};
+use crate::socket::connection::{Mode, State, StillConnecting};
 
 pub(crate) mod ax25;
+mod connection;
 mod handle;
 pub(crate) mod netrom;
 pub(crate) mod packet;
 pub(crate) mod rose;
-mod seqpacket;
 mod table;
 
 pub(crate) use handle::{Accepted, Asking, Command, ControlReply, Handle};
@@ -92,7 +92,7 @@ impl Privilege {
     }
 }
 
-pub(crate) trait Seqpacket: Sized {
+pub(crate) trait Connection: Sized {
     type Protocol: names::Protocol<Ended: fmt::Display, NotConnected: fmt::Display>;
     type Peer: Clone;
     type Hold: fmt::Debug + Clone + PartialEq;
@@ -178,7 +178,7 @@ pub(crate) trait Seqpacket: Sized {
         privilege: Privilege,
         interfaces: &Interfaces,
     ) -> Decision<Self> {
-        seqpacket::decide(self, call, association, privilege, interfaces)
+        connection::decide(self, call, association, privilege, interfaces)
     }
 
     fn protocol(&self) -> i32 {
@@ -259,8 +259,8 @@ impl<'a, P: calls::Protocol> Reported<'a, P> {
     }
 }
 
-type Under<S> = <<S as Seqpacket>::Protocol as calls::Protocol>::Under;
-type Qualified<S> = <<S as Seqpacket>::Protocol as calls::Protocol>::Qualified;
+type Under<S> = <<S as Connection>::Protocol as calls::Protocol>::Under;
+type Qualified<S> = <<S as Connection>::Protocol as calls::Protocol>::Qualified;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Place<P: names::Protocol> {
@@ -269,7 +269,7 @@ pub(crate) struct Place<P: names::Protocol> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Decision<S: Seqpacket> {
+pub(crate) enum Decision<S: Connection> {
     Reply(Reply),
     Hold(S::Hold),
     HoldAndListen(S::Hold),
@@ -284,7 +284,7 @@ pub(crate) enum Decision<S: Seqpacket> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Ask<S: Seqpacket> {
+pub(crate) enum Ask<S: Connection> {
     Status(S::Status),
     Identity(S::Identity),
     Uid(station::Id),
@@ -309,7 +309,7 @@ pub(crate) enum Controlled<T> {
     Refused(Errno),
 }
 
-impl<S: Seqpacket> From<Administered> for Decision<S> {
+impl<S: Connection> From<Administered> for Decision<S> {
     fn from(administered: Administered) -> Self {
         match administered {
             Administered::Route(change) => Self::Ask(Ask::Route(change)),
@@ -321,13 +321,13 @@ impl<S: Seqpacket> From<Administered> for Decision<S> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum CallDecision<S: Seqpacket> {
+pub(crate) enum CallDecision<S: Connection> {
     Refuse,
     Answer(Box<Answer<S>>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Answer<S: Seqpacket> {
+pub(crate) struct Answer<S: Connection> {
     pub(crate) settings: Settings<<S::Protocol as calls::Protocol>::Setting>,
     pub(crate) socket: S,
     pub(crate) caller: Vec<u8>,
@@ -378,14 +378,14 @@ pub(crate) enum Reading {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Socket {
     Ax25(Ax25),
-    Netrom(netrom::Seqpacket),
-    Rose(rose::Seqpacket),
+    Netrom(netrom::Connection),
+    Rose(rose::Connection),
     Packet(packet::Packet),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ax25 {
-    Seqpacket(ax25::Seqpacket),
+    Connection(ax25::Connection),
     Datagram(ax25::Datagram),
 }
 
@@ -411,10 +411,10 @@ impl Socket {
             Owner::Ours { .. } if type_flags & SOCK_TYPE_MASK >= SOCK_MAX => Err(Errno::INVAL),
             Owner::Ours { family: Family::Ax25, kind } => ax25(kind, protocol, privilege),
             Owner::Ours { family: Family::Netrom, kind } => {
-                seqpacket_only(kind, protocol, Socket::Netrom(netrom::Seqpacket::new()))
+                seqpacket_only(kind, protocol, Socket::Netrom(netrom::Connection::new()))
             }
             Owner::Ours { family: Family::Rose, kind } => {
-                seqpacket_only(kind, protocol, Socket::Rose(rose::Seqpacket::new()))
+                seqpacket_only(kind, protocol, Socket::Rose(rose::Connection::new()))
             }
             Owner::Ours { family: Family::Packet, kind } => packet(kind, protocol, privilege),
         }
@@ -431,7 +431,7 @@ impl Socket {
 
     pub(crate) fn kind(&self) -> Kind {
         match self {
-            Self::Ax25(Ax25::Seqpacket(_)) | Self::Netrom(_) | Self::Rose(_) => Kind::Seqpacket,
+            Self::Ax25(Ax25::Connection(_)) | Self::Netrom(_) | Self::Rose(_) => Kind::Seqpacket,
             Self::Ax25(Ax25::Datagram(datagram)) => datagram.kind().into(),
             Self::Packet(packet) => packet.kind().into(),
         }
@@ -459,7 +459,7 @@ fn ax25_of(kind: Kind, pid: u8) -> Result<Ax25, Errno> {
     match kind {
         Kind::Seqpacket => {
             let pid = ClientPid::try_from(pid).map_err(|_| Errno::SOCKTNOSUPPORT)?;
-            Ok(Ax25::Seqpacket(ax25::Seqpacket::new(pid)))
+            Ok(Ax25::Connection(ax25::Connection::new(pid)))
         }
         Kind::Dgram => Ok(Ax25::Datagram(ax25::Datagram::new(ax25::Type::Dgram, pid))),
         Kind::Raw => Ok(Ax25::Datagram(ax25::Datagram::new(ax25::Type::Raw, pid))),
@@ -515,7 +515,7 @@ pub(crate) fn set_error(errno: i32, error: &mut Option<Errno>) -> Result<Vec<u8>
     Ok(Vec::new())
 }
 
-pub(crate) fn refuse<S: Seqpacket>(errno: Errno) -> Decision<S> {
+pub(crate) fn refuse<S: Connection>(errno: Errno) -> Decision<S> {
     Decision::Reply(Reply::failed(errno))
 }
 

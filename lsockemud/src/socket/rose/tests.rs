@@ -27,7 +27,7 @@ use crate::testing::addresses::{
     FAR, G4KLX, G4KLX_WRITTEN, KZ2X_1, KZ2X_1_WRITTEN, N0CALL_7, N0CALL_7_WRITTEN, NULL, ROSE0,
 };
 use crate::testing::calls::{bind, connect, connect_nonblocking, getsockopt, ioctl, listen};
-use crate::testing::seqpacket::{answered, decide, done, int, refused};
+use crate::testing::connection::{answered, decide, done, int, refused};
 use crate::testing::{configured, interfaces};
 
 const ROSE_FAMILY: [u8; 2] = [0x0b, 0x00];
@@ -67,7 +67,11 @@ interface "rose1" { rose { address "3100999999"; }; }
 interface "rose0" { rose { address "3100123456"; }; }
 "#;
 
-fn decide_as(socket: &mut Seqpacket, call: Call, association: Association) -> Decision<Seqpacket> {
+fn decide_as(
+    socket: &mut Connection,
+    call: Call,
+    association: Association,
+) -> Decision<Connection> {
     socket.decide(call, association, Privilege::Unprivileged, &interfaces())
 }
 
@@ -126,8 +130,8 @@ fn place(from: Name, called: Option<&str>, via: &[&str], options: Vec<Setting>) 
     Place { from: Origin::Held(from), dial }
 }
 
-fn bound() -> Seqpacket {
-    let mut socket = Seqpacket::new();
+fn bound() -> Connection {
+    let mut socket = Connection::new();
     let Decision::Hold(held) = decide(&mut socket, bind(short(ROSE0, KZ2X_1))) else {
         panic!("bind held no name");
     };
@@ -135,8 +139,8 @@ fn bound() -> Seqpacket {
     socket
 }
 
-fn bound_through(digipeaters: &[[u8; 7]]) -> Seqpacket {
-    let mut socket = Seqpacket::new();
+fn bound_through(digipeaters: &[[u8; 7]]) -> Connection {
+    let mut socket = Connection::new();
     let Decision::Hold(held) = decide(&mut socket, bind(full(ROSE0, KZ2X_1, digipeaters))) else {
         panic!("bind held no name");
     };
@@ -144,20 +148,20 @@ fn bound_through(digipeaters: &[[u8; 7]]) -> Seqpacket {
     socket
 }
 
-fn dialed(decided: Decision<Seqpacket>) -> Dial {
+fn dialed(decided: Decision<Connection>) -> Dial {
     match decided {
         Decision::Place(place) => place.dial,
         decided => panic!("no call was placed: {decided:?}"),
     }
 }
 
-fn connected() -> Seqpacket {
+fn connected() -> Connection {
     let mut socket = bound();
     connected_from(&mut socket);
     socket
 }
 
-fn connected_from(socket: &mut Seqpacket) {
+fn connected_from(socket: &mut Connection) {
     decide(socket, connect(short(FAR, G4KLX)));
     assert_eq!(
         socket.connected(Asker::Waiting),
@@ -165,7 +169,7 @@ fn connected_from(socket: &mut Seqpacket) {
     );
 }
 
-fn listening(socket: &mut Seqpacket, backlog: i32) {
+fn listening(socket: &mut Connection, backlog: i32) {
     let listened = Decision::ReplyAndListen { reply: Reply::Done { result: 0, data: Vec::new() } };
     assert_eq!(decide(socket, listen(backlog)), listened);
 }
@@ -286,12 +290,12 @@ fn a_call_no_socket_at_a_station_name_listens_for_falls_to_the_name_of_its_addre
 
 #[test]
 fn bind_to_a_rose_interfaces_address_and_a_callsign_holds_them_as_a_rose_name() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     let octets = short(ROSE0, KZ2X_1);
     let decided = decide(&mut socket, bind(octets.clone()));
     assert_eq!(decided, Decision::Hold(hold(&octets, "KZ2X-1", State::Unconnected)));
     assert_eq!(
-        Seqpacket::name(&hold(&octets, "KZ2X-1", State::Unconnected)),
+        Connection::name(&hold(&octets, "KZ2X-1", State::Unconnected)),
         name("3100123456", "KZ2X-1")
     );
     let unbound = [&ROSE_FAMILY[..], &[0; 62]].concat();
@@ -305,7 +309,7 @@ fn bind_to_a_rose_interfaces_address_and_a_callsign_holds_them_as_a_rose_name() 
 
 #[test]
 fn bind_takes_the_callers_association_for_the_callsign() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     let decided =
         decide_as(&mut socket, bind(short(ROSE0, KZ2X_1)), Association::Address(id("N0CALL-7")));
     let associated = Hold {
@@ -318,7 +322,7 @@ fn bind_takes_the_callers_association_for_the_callsign() {
 
 #[test]
 fn bind_for_a_user_the_policy_refuses_is_eacces_once_the_interface_is_found() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     let decided = decide_as(&mut socket, bind(short(ROSE0, KZ2X_1)), Association::Refused);
     assert_eq!(decided, refused(Errno::ACCESS));
     let decided = decide_as(&mut socket, bind(short(FAR, KZ2X_1)), Association::Refused);
@@ -327,12 +331,12 @@ fn bind_for_a_user_the_policy_refuses_is_eacces_once_the_interface_is_found() {
 
 #[test]
 fn bind_keeps_the_digipeaters_for_getsockname_and_holds_the_name_without_them() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     let octets = full(ROSE0, KZ2X_1, &[G4KLX, N0CALL_7]);
     let Decision::Hold(held) = decide(&mut socket, bind(octets.clone())) else {
         panic!("bind held no name");
     };
-    assert_eq!(Seqpacket::name(&held), name("3100123456", "KZ2X-1"));
+    assert_eq!(Connection::name(&held), name("3100123456", "KZ2X-1"));
     socket.bound(held);
     let expected = [
         &ROSE_FAMILY[..],
@@ -350,7 +354,7 @@ fn bind_keeps_the_digipeaters_for_getsockname_and_holds_the_name_without_them() 
 
 #[test]
 fn bind_with_the_null_callsign_holds_no_name() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     assert_eq!(decide(&mut socket, bind(short(ROSE0, NULL))), done(&[]));
     let expected = [&ROSE_FAMILY[..], &ROSE0, &NULL, &PADDING, &[0; 4], &[0; 44]].concat();
     assert_eq!(decide(&mut socket, Call::GetSockName), done(&expected));
@@ -359,14 +363,14 @@ fn bind_with_the_null_callsign_holds_no_name() {
 #[test]
 fn bind_to_an_address_no_rose_interface_has_is_eaddrnotavail() {
     assert_eq!(
-        decide(&mut Seqpacket::new(), bind(short(FAR, KZ2X_1))),
+        decide(&mut Connection::new(), bind(short(FAR, KZ2X_1))),
         refused(Errno::ADDRNOTAVAIL)
     );
 }
 
 #[test]
 fn bind_refuses_a_sockaddr_that_does_not_read_with_einval() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     assert_eq!(
         decide(&mut socket, bind(short(ROSE0, KZ2X_1)[..27].to_vec())),
         refused(Errno::INVAL)
@@ -380,7 +384,7 @@ fn bind_refuses_a_sockaddr_that_does_not_read_with_einval() {
 fn a_second_bind_is_einval() {
     let mut socket = bound();
     assert_eq!(decide(&mut socket, bind(short(ROSE0, KZ2X_1))), refused(Errno::INVAL));
-    let mut null = Seqpacket::new();
+    let mut null = Connection::new();
     decide(&mut null, bind(short(ROSE0, NULL)));
     assert_eq!(decide(&mut null, bind(short(ROSE0, KZ2X_1))), refused(Errno::INVAL));
 }
@@ -432,7 +436,7 @@ fn a_call_answered_with_no_options_set_carries_no_options() {
 #[test]
 fn connect_on_an_unbound_socket_binds_it_to_the_first_rose_interface_with_the_association() {
     let interfaces = configured(TWO_ROSE);
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     let association = Association::Address(id("N0CALL-7"));
     let decided = socket.decide(
         connect(short(FAR, G4KLX)),
@@ -451,7 +455,7 @@ fn connect_on_an_unbound_socket_binds_it_to_the_first_rose_interface_with_the_as
 
 #[test]
 fn connect_on_an_unbound_socket_with_no_association_is_einval() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     assert_eq!(decide(&mut socket, connect(short(FAR, G4KLX))), refused(Errno::INVAL));
     let blocked = decide_as(&mut socket, connect(short(FAR, G4KLX)), Association::Refused);
     assert_eq!(blocked, refused(Errno::INVAL));
@@ -462,7 +466,7 @@ fn connect_on_an_unbound_socket_with_no_association_is_einval() {
 #[test]
 fn connect_on_an_unbound_socket_with_no_rose_interface_is_enetunreach() {
     let interfaces = configured(NO_ROSE);
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     let association = Association::Address(id("N0CALL-7"));
     let decided = socket.decide(
         connect(short(FAR, G4KLX)),
@@ -475,7 +479,7 @@ fn connect_on_an_unbound_socket_with_no_rose_interface_is_enetunreach() {
 
 #[test]
 fn connect_from_a_socket_bound_with_the_null_callsign_is_eaddrnotavail() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     decide(&mut socket, bind(short(ROSE0, NULL)));
     assert_eq!(decide(&mut socket, connect(short(FAR, G4KLX))), refused(Errno::ADDRNOTAVAIL));
 }
@@ -545,7 +549,7 @@ fn connect_once_connected_or_listening_is_eisconn() {
     let mut socket = bound();
     listening(&mut socket, 5);
     assert_eq!(decide(&mut socket, connect(short(FAR, G4KLX))), refused(Errno::ISCONN));
-    let mut unbound = Seqpacket::new();
+    let mut unbound = Connection::new();
     assert_eq!(decide(&mut unbound, listen(5)), done(&[]));
     assert_eq!(decide(&mut unbound, connect(short(FAR, G4KLX))), refused(Errno::ISCONN));
 }
@@ -631,7 +635,7 @@ fn a_nonblocking_connect_asks_for_the_filler_and_a_refusal_is_so_error_then_econ
 #[test]
 fn siocrsgfacilities_is_einval_on_a_socket_with_no_call() {
     let get = || ioctl(SIOCRSGFACILITIES, &[]);
-    assert_eq!(decide(&mut Seqpacket::new(), get()), refused(Errno::INVAL));
+    assert_eq!(decide(&mut Connection::new(), get()), refused(Errno::INVAL));
     let mut socket = bound();
     assert_eq!(decide(&mut socket, get()), refused(Errno::INVAL));
     listening(&mut socket, 5);
@@ -768,7 +772,7 @@ fn listen_on_a_socket_connecting_or_connected_is_einval() {
 
 #[test]
 fn listen_on_a_socket_bound_with_the_null_callsign_holds_its_address_alone_and_listens() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     decide(&mut socket, bind(short(ROSE0, NULL)));
     let backlog = Backlog::new(5);
     let held = Hold {
@@ -785,7 +789,7 @@ fn listen_on_a_socket_bound_with_the_null_callsign_holds_its_address_alone_and_l
 
 #[test]
 fn listen_with_the_null_callsign_and_digipeaters_holds_its_address_alone_and_listens() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     let octets = full(ROSE0, NULL, &[G4KLX]);
     decide(&mut socket, bind(octets.clone()));
     let backlog = Backlog::new(5);
@@ -799,7 +803,7 @@ fn listen_with_the_null_callsign_and_digipeaters_holds_its_address_alone_and_lis
 
 #[test]
 fn a_call_to_a_null_callsign_listener_makes_a_socket_named_by_the_callsign_called() {
-    let mut listener = Seqpacket::new();
+    let mut listener = Connection::new();
     decide(&mut listener, bind(short(ROSE0, NULL)));
     let Decision::HoldAndListen(held) = decide(&mut listener, listen(5)) else {
         panic!("listen held no name");
@@ -813,7 +817,7 @@ fn a_call_to_a_null_callsign_listener_makes_a_socket_named_by_the_callsign_calle
 
 #[test]
 fn listen_on_a_socket_bound_with_digipeaters_listens_and_hears_nothing() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     let Decision::Hold(held) = decide(&mut socket, bind(full(ROSE0, KZ2X_1, &[G4KLX]))) else {
         panic!("bind held no name");
     };
@@ -824,7 +828,7 @@ fn listen_on_a_socket_bound_with_digipeaters_listens_and_hears_nothing() {
 
 #[test]
 fn listen_on_an_unbound_socket_succeeds_and_bind_then_holds_the_name_and_listens() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     assert_eq!(decide(&mut socket, listen(3)), done(&[]));
     assert_eq!(int(&mut socket, SOL_SOCKET, SO_ACCEPTCONN), done(&[1, 0, 0, 0]));
     assert_eq!(decide(&mut socket, listen(3)), refused(Errno::OPNOTSUPP));
@@ -840,7 +844,7 @@ fn listen_on_an_unbound_socket_succeeds_and_bind_then_holds_the_name_and_listens
 
 #[test]
 fn bind_after_listening_unbound_with_digipeaters_holds_the_name_and_hears_nothing() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     decide(&mut socket, listen(3));
     let octets = full(ROSE0, KZ2X_1, &[G4KLX]);
     let decided = decide(&mut socket, bind(octets.clone()));
@@ -850,7 +854,7 @@ fn bind_after_listening_unbound_with_digipeaters_holds_the_name_and_hears_nothin
 
 #[test]
 fn bind_after_listening_unbound_with_the_null_callsign_holds_its_address_alone_and_listens() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     decide(&mut socket, listen(3));
     let octets = short(ROSE0, NULL);
     let backlog = Backlog::new(3);
@@ -924,7 +928,7 @@ fn with_rose_defer_the_socket_holds_the_call_ringing_until_siocrsaccept_answers_
 
 #[test]
 fn siocrsaccept_on_a_socket_holding_no_ringing_call_does_nothing() {
-    for mut socket in [Seqpacket::new(), bound(), connected()] {
+    for mut socket in [Connection::new(), bound(), connected()] {
         assert_eq!(decide(&mut socket, ioctl(SIOCRSACCEPT, &[])), done(&[]));
         assert_eq!(socket.ringing(), Ringing::No);
     }
@@ -952,7 +956,7 @@ fn rose_node(call: &str) -> Identity {
 
 #[test]
 fn siocrsgl2call_asks_packetd_for_the_stations_rose_callsign() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     let asked = decide(&mut socket, ioctl(SIOCRSGL2CALL, &[]));
     assert_eq!(asked, Decision::Ask(Ask::Identity(L2Call::Get)));
     let identity = rose_node("KZ2X-1");
@@ -1012,7 +1016,7 @@ fn other_requests_are_einval() {
 
 #[test]
 fn each_option_reads_back_as_set() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     let cases = [
         (ROSE_DEFER, 7, 1),
         (ROSE_T1, 30, 30),
@@ -1031,7 +1035,7 @@ fn each_option_reads_back_as_set() {
 
 #[test]
 fn a_timer_of_any_length_is_accepted_and_reads_back_as_set() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     for option in [ROSE_T1, ROSE_T2, ROSE_T3, ROSE_HOLDBACK, ROSE_IDLE] {
         for value in [3_601, 4_294_968, u32::MAX] {
             assert_eq!(decide(&mut socket, setsockopt(option, value)), done(&[]), "{option}");
@@ -1082,7 +1086,7 @@ fn a_live_circuit_is_given_a_timer_no_longer_than_packetd_allows() {
 
 #[test]
 fn an_option_never_set_reads_as_the_kernels_default() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     let cases = [
         (ROSE_DEFER, 0),
         (ROSE_T1, 200),
@@ -1100,7 +1104,7 @@ fn an_option_never_set_reads_as_the_kernels_default() {
 
 #[test]
 fn options_refuse_another_level_a_short_value_and_an_unknown_name_as_the_kernel_did() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     let ax25 = Call::SetSockOpt { level: SOL_AX25_LEVEL, name: ROSE_T1, value: vec![1, 0, 0, 0] };
     assert_eq!(decide(&mut socket, ax25), refused(Errno::NOPROTOOPT));
     let short = Call::SetSockOpt { level: SOL_ROSE_LEVEL, name: ROSE_T1, value: vec![1, 0, 0] };
@@ -1137,7 +1141,7 @@ fn a_circuit_option_set_on_a_connected_socket_changes_the_circuit() {
 
 #[test]
 fn the_socket_level_options_forwarded_are_a_rose_sequenced_packet_sockets() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     assert_eq!(int(&mut socket, SOL_SOCKET, SO_TYPE), done(&5i32.to_le_bytes()));
     assert_eq!(int(&mut socket, SOL_SOCKET, SO_DOMAIN), done(&11i32.to_le_bytes()));
     assert_eq!(int(&mut socket, SOL_SOCKET, SO_PROTOCOL), done(&[0, 0, 0, 0]));
@@ -1186,18 +1190,18 @@ fn shutdown_and_sendto_are_eopnotsupp() {
 
 #[test]
 fn getpeername_is_enotconn_until_a_call_connects() {
-    assert_eq!(decide(&mut Seqpacket::new(), Call::GetPeerName), refused(Errno::NOTCONN));
+    assert_eq!(decide(&mut Connection::new(), Call::GetPeerName), refused(Errno::NOTCONN));
     assert_eq!(decide(&mut bound(), Call::GetPeerName), refused(Errno::NOTCONN));
 }
 
 #[test]
 fn a_failed_call_is_the_errno_linux_rose_gives() {
     let unreachable = packet::NotConnected::Failed(Failure::Local(Local::NoRoute));
-    assert_eq!(Seqpacket::connect_failed(&unreachable), Errno::NETUNREACH);
-    assert_eq!(Seqpacket::connect_failed(&cleared(0, 0)), Errno::CONNREFUSED);
+    assert_eq!(Connection::connect_failed(&unreachable), Errno::NETUNREACH);
+    assert_eq!(Connection::connect_failed(&cleared(0, 0)), Errno::CONNREFUSED);
 }
 
-fn line_of(socket: &Seqpacket, status: Option<&CircuitStatus<Rose>>) -> Option<String> {
+fn line_of(socket: &Connection, status: Option<&CircuitStatus<Rose>>) -> Option<String> {
     let numbers = NeighborNumbers::default();
     let reported = status.map_or(Reported::Nothing, Reported::Status);
     socket.line(Cookie::new(0x2a), Inode::new(4711), reported, &interfaces(), &numbers, at(0))
@@ -1232,9 +1236,9 @@ fn circuit_status() -> CircuitStatus<Rose> {
 
 #[test]
 fn a_rose_socket_not_bound_has_no_line_even_listening() {
-    let mut listening_unbound = Seqpacket::new();
+    let mut listening_unbound = Connection::new();
     assert_eq!(decide(&mut listening_unbound, listen(5)), done(&[]));
-    for socket in [Seqpacket::new(), listening_unbound] {
+    for socket in [Connection::new(), listening_unbound] {
         assert_eq!(line_of(&socket, None), None);
     }
 }
@@ -1250,7 +1254,7 @@ fn a_bound_rose_socket_has_its_address_callsign_and_interface_with_no_destinatio
 
 #[test]
 fn a_rose_socket_bound_with_the_null_callsign_shows_its_callsign_as_unknown() {
-    let mut socket = Seqpacket::new();
+    let mut socket = Connection::new();
     assert_eq!(decide(&mut socket, bind(short(ROSE0, NULL))), done(&[]));
     let expected = "*          *         3100123456 ??????-?  rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
@@ -1278,7 +1282,7 @@ fn routed_through_n0call_7() -> NeighborNumbers {
     RoseRouting::default().numbers(&[route("KZ2Y"), route("N0CALL-7")])
 }
 
-fn line_at(socket: &Seqpacket, reported: Reported<'_, Rose>, seconds: u64) -> Option<String> {
+fn line_at(socket: &Connection, reported: Reported<'_, Rose>, seconds: u64) -> Option<String> {
     let (cookie, inode, numbers) = (Cookie::new(0x2a), Inode::new(4711), routed_through_n0call_7());
     socket.line(cookie, inode, reported, &interfaces(), &numbers, at(seconds * SECOND))
 }
@@ -1433,7 +1437,7 @@ fn rose_route(address: [u8; 5], digits: u16, device: &[u8], digipeaters: &[[u8; 
     octets
 }
 
-fn as_superuser(call: Call) -> Decision<Seqpacket> {
+fn as_superuser(call: Call) -> Decision<Connection> {
     bound().decide(call, Association::AnyAddress, Privilege::Privileged, &interfaces())
 }
 

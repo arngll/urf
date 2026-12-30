@@ -9,7 +9,7 @@ use rustix::process::Uid;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-use super::{Ax25, Host, Seqpacket, Socket, Table, ax25, netrom, rose};
+use super::{Ax25, Connection, Host, Socket, Table, ax25, netrom, rose};
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
 use crate::pair::{Cookie, End, Inode};
@@ -49,9 +49,9 @@ pub(crate) struct Asked {
 }
 
 pub(crate) enum Accepted {
-    Ax25(circuit::Accepted<ax25::Seqpacket>),
-    Netrom(circuit::Accepted<netrom::Seqpacket>),
-    Rose(circuit::Accepted<rose::Seqpacket>),
+    Ax25(circuit::Accepted<ax25::Connection>),
+    Netrom(circuit::Accepted<netrom::Connection>),
+    Rose(circuit::Accepted<rose::Connection>),
 }
 
 impl Accepted {
@@ -64,20 +64,20 @@ impl Accepted {
     }
 }
 
-impl From<circuit::Accepted<ax25::Seqpacket>> for Accepted {
-    fn from(accepted: circuit::Accepted<ax25::Seqpacket>) -> Self {
+impl From<circuit::Accepted<ax25::Connection>> for Accepted {
+    fn from(accepted: circuit::Accepted<ax25::Connection>) -> Self {
         Self::Ax25(accepted)
     }
 }
 
-impl From<circuit::Accepted<netrom::Seqpacket>> for Accepted {
-    fn from(accepted: circuit::Accepted<netrom::Seqpacket>) -> Self {
+impl From<circuit::Accepted<netrom::Connection>> for Accepted {
+    fn from(accepted: circuit::Accepted<netrom::Connection>) -> Self {
         Self::Netrom(accepted)
     }
 }
 
-impl From<circuit::Accepted<rose::Seqpacket>> for Accepted {
-    fn from(accepted: circuit::Accepted<rose::Seqpacket>) -> Self {
+impl From<circuit::Accepted<rose::Connection>> for Accepted {
+    fn from(accepted: circuit::Accepted<rose::Connection>) -> Self {
         Self::Rose(accepted)
     }
 }
@@ -195,7 +195,7 @@ async fn run(
 ) -> Cookie {
     tracing::debug!("socket {cookie}: made, {socket:?}");
     match socket {
-        Socket::Ax25(Ax25::Seqpacket(state)) => {
+        Socket::Ax25(Ax25::Connection(state)) => {
             circuit::Socket::new(cookie, inode, state, end, host, table).run(commands).await;
         }
         Socket::Ax25(Ax25::Datagram(state)) => {
@@ -213,7 +213,7 @@ async fn run(
     cookie
 }
 
-async fn run_accepted<S: Seqpacket>(
+async fn run_accepted<S: Connection>(
     cookie: Cookie,
     socket: circuit::Socket<S>,
     commands: mpsc::Receiver<Command>,

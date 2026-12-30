@@ -31,10 +31,10 @@ use crate::names::{self, Origin, Take};
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::ax25::route_port_named;
-use crate::socket::seqpacket::{self, Mode, Restart, StillConnecting};
+use crate::socket::connection::{self, Mode, Restart, StillConnecting};
 use crate::socket::{
-    self, Administered, Answer, Ask, Asker, CallDecision, ConnectOutcome, Decision, Place,
-    Privilege, Reported, Ringing, Seqpacket as _, Written, refuse,
+    self, Administered, Answer, Ask, Asker, CallDecision, ConnectOutcome, Connection as _,
+    Decision, Place, Privilege, Reported, Ringing, Written, refuse,
 };
 
 const QUALIFIED: u8 = 1;
@@ -57,7 +57,7 @@ pub(crate) struct Hold {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Seqpacket {
+pub(crate) struct Connection {
     binding: Binding,
     options: Options,
     placed: Option<Placed>,
@@ -110,7 +110,7 @@ enum Stage {
     Answering { peer: Sockaddr, settings: Settings<Setting> },
 }
 
-type State = seqpacket::State<Sockaddr>;
+type State = connection::State<Sockaddr>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum L2Call {
@@ -164,7 +164,7 @@ impl names::Protocol for Rose {
     }
 }
 
-impl Seqpacket {
+impl Connection {
     pub(crate) fn new() -> Self {
         Self {
             binding: Binding::Unbound(Unbound::Unconnected),
@@ -177,7 +177,7 @@ impl Seqpacket {
     }
 }
 
-impl socket::Seqpacket for Seqpacket {
+impl socket::Connection for Connection {
     type Protocol = Rose;
     type Peer = Sockaddr;
     type Hold = Hold;
@@ -560,7 +560,7 @@ impl socket::Seqpacket for Seqpacket {
     }
 }
 
-impl Seqpacket {
+impl Connection {
     fn cleared(&mut self, cleared: &Cleared) {
         self.cause = cleared.cause;
         if let Some(facilities) = &mut self.facilities {
@@ -702,7 +702,7 @@ impl Bound {
         }
     }
 
-    fn listen(&mut self, backlog: Backlog) -> Result<Decision<Seqpacket>, Errno> {
+    fn listen(&mut self, backlog: Backlog) -> Result<Decision<Connection>, Errno> {
         match self.stage {
             Stage::Plain(State::Unconnected) => {}
             Stage::Plain(State::Listening { .. }) => return Err(Errno::OPNOTSUPP),
@@ -748,7 +748,7 @@ impl Options {
     }
 }
 
-fn listen_at(hold: Hold) -> Decision<Seqpacket> {
+fn listen_at(hold: Hold) -> Decision<Connection> {
     match (&hold.name, hold.sockaddr.digipeaters()) {
         (Name::Station(_), [_, ..]) => Decision::Hold(hold),
         (Name::Station(_), []) | (Name::Address(_), _) => Decision::HoldAndListen(hold),

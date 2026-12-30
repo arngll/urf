@@ -7,7 +7,7 @@ use crate::testing::addresses::repeated;
 
 const AX25_IAMDIGI: i32 = 12;
 
-fn with_iamdigi(mut socket: Seqpacket) -> Seqpacket {
+fn with_iamdigi(mut socket: Connection) -> Connection {
     assert_eq!(decide(&mut socket, setsockopt(AX25_IAMDIGI, &int(1))), done(&[]));
     socket
 }
@@ -16,7 +16,7 @@ fn digipeater_on_vhf() -> Hold {
     Hold { address: id("KZ2X-7"), on: Ports::One(vhf()) }
 }
 
-fn listening_as_digipeater() -> Seqpacket {
+fn listening_as_digipeater() -> Connection {
     let mut socket = with_iamdigi(bound_on_vhf());
     let holding = listener(Ports::One(vhf()), Iamdigi::On, 5);
     assert_eq!(decide(&mut socket, listen(5)), Decision::HoldAndListen(holding.clone()));
@@ -75,7 +75,7 @@ fn listen_with_ax25_iamdigi_holds_the_address_bound_as_a_digipeater_on_the_socke
         ports: Ports::One("vhf".parse::<port::Name>().unwrap()),
         role: Role::Digipeater,
     };
-    assert_eq!(Seqpacket::name(&holding), name);
+    assert_eq!(Connection::name(&holding), name);
     let socket = listening_as_digipeater();
     let acceptconn = decide(&mut socket.clone(), getsockopt(SOL_SOCKET, SO_ACCEPTCONN, 4));
     assert_eq!(acceptconn, done(&[1, 0, 0, 0]));
@@ -83,7 +83,7 @@ fn listen_with_ax25_iamdigi_holds_the_address_bound_as_a_digipeater_on_the_socke
     let holding = listener(Ports::Every, Iamdigi::On, 3);
     assert_eq!(decide(&mut every_port, listen(3)), Decision::HoldAndListen(holding.clone()));
     let everywhere = Name { address: id("KZ2X-7"), ports: Ports::Every, role: Role::Digipeater };
-    assert_eq!(Seqpacket::name(&holding), everywhere);
+    assert_eq!(Connection::name(&holding), everywhere);
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn listen_without_ax25_iamdigi_holds_the_station_name_as_before() {
         ports: Ports::One("vhf".parse::<port::Name>().unwrap()),
         role: Role::Station,
     };
-    assert_eq!(Seqpacket::name(&station), name);
+    assert_eq!(Connection::name(&station), name);
 }
 
 #[test]
@@ -241,7 +241,7 @@ fn connect_through_a_digipeater_carries_a_timer_no_longer_than_packetd_allows() 
 
 #[test]
 fn connect_through_a_digipeater_from_a_socket_of_another_protocol_is_einval() {
-    let mut socket = Seqpacket::new(ClientPid::try_from(0x06).unwrap());
+    let mut socket = Connection::new(ClientPid::try_from(0x06).unwrap());
     socket.bound(Holding::Station(digipeater_on_vhf()));
     let mut socket = with_iamdigi(socket);
     let path = sockaddr_ax25(N0CALL, 1, &[repeated(KZ2X_1)]);

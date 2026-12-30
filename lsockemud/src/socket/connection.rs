@@ -48,12 +48,12 @@ pub(crate) enum Mode {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Restart<S: socket::Seqpacket> {
+pub(crate) enum Restart<S: socket::Connection> {
     Answered(Decision<S>),
     Place,
 }
 
-pub(crate) fn decide<S: socket::Seqpacket>(
+pub(crate) fn decide<S: socket::Connection>(
     socket: &mut S,
     call: Call,
     association: Association,
@@ -89,7 +89,7 @@ pub(crate) fn decide<S: socket::Seqpacket>(
     decided.unwrap_or_else(refuse)
 }
 
-fn getsockopt<S: socket::Seqpacket>(
+fn getsockopt<S: socket::Connection>(
     socket: &mut S,
     level: i32,
     name: i32,
@@ -126,7 +126,7 @@ impl StillConnecting {
 }
 
 impl<P: Clone> State<P> {
-    pub(crate) fn connecting<S: socket::Seqpacket>(
+    pub(crate) fn connecting<S: socket::Connection>(
         &mut self,
         peer: P,
         place: Place<S::Protocol>,
@@ -219,7 +219,7 @@ impl<P: Clone> State<P> {
         }
     }
 
-    pub(crate) fn filled<S: socket::Seqpacket>(&mut self, count: u32) -> Decision<S> {
+    pub(crate) fn filled<S: socket::Connection>(&mut self, count: u32) -> Decision<S> {
         match self {
             Self::Connecting { reply, .. } => match *reply {
                 ConnectReply::FillRequested { answer } => {
@@ -249,7 +249,7 @@ impl<P: Clone> State<P> {
         }
     }
 
-    pub(crate) fn restart<S: socket::Seqpacket>(
+    pub(crate) fn restart<S: socket::Connection>(
         &mut self,
         connecting: StillConnecting,
     ) -> Restart<S> {

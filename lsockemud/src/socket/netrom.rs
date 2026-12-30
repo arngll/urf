@@ -28,10 +28,10 @@ use crate::names::{self, Origin, Take};
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::ax25::route_port_named;
-use crate::socket::seqpacket::{self, Mode, Restart, StillConnecting};
+use crate::socket::connection::{self, Mode, Restart, StillConnecting};
 use crate::socket::{
-    self, Administered, Answer, CallDecision, Decision, Place, Privilege, Reported, Seqpacket as _,
-    Written, refuse,
+    self, Administered, Answer, CallDecision, Connection as _, Decision, Place, Privilege,
+    Reported, Written, refuse,
 };
 
 const NOTHING_UNSENT: u32 = 0;
@@ -51,7 +51,7 @@ pub(crate) struct Hold {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Seqpacket {
+pub(crate) struct Connection {
     binding: Binding,
     options: Options,
     error: Option<Errno>,
@@ -77,7 +77,7 @@ enum Unbound {
     Listening { backlog: Backlog },
 }
 
-type State = seqpacket::State<station::Id>;
+type State = connection::State<station::Id>;
 
 type Options = linux::option::Options<Sockopt>;
 
@@ -124,7 +124,7 @@ impl names::Protocol for Netrom {
     }
 }
 
-impl Seqpacket {
+impl Connection {
     pub(crate) fn new() -> Self {
         Self {
             binding: Binding::Unbound(Unbound::Unconnected),
@@ -134,7 +134,7 @@ impl Seqpacket {
     }
 }
 
-impl socket::Seqpacket for Seqpacket {
+impl socket::Connection for Connection {
     type Protocol = Netrom;
     type Peer = station::Id;
     type Hold = Hold;
@@ -408,7 +408,7 @@ impl socket::Seqpacket for Seqpacket {
     }
 }
 
-impl Seqpacket {
+impl Connection {
     fn restart(&mut self) -> Restart<Self> {
         match &mut self.binding {
             Binding::Bound(bound) => bound.state.restart(Self::STILL_CONNECTING),
