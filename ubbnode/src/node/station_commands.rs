@@ -28,9 +28,8 @@ use crate::definitions::ValueType;
 use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
+use crate::node::network_commands::{absent, netrom_nodes, netrom_routes};
 use crate::session::State;
-use urf::netrom::routing;
-use urf::packetd::ProtocolError;
 use urf::port;
 
 /// The definitions of the station's commands.
@@ -98,19 +97,6 @@ fn ports_listing(ports: &std::collections::BTreeMap<port::Num, urf::transport::P
         let _ = writeln!(out, "{:>3} {}", p.num, p.name);
     }
     out
-}
-
-fn absent(what: &str, why: &ProtocolError) -> String {
-    match why {
-        ProtocolError::NotConfigured => {
-            format!("No {what} \u{2014} packetd not attached\n")
-        }
-        reason => format!("No {what}: {reason}\n"),
-    }
-}
-
-async fn tables(packet: &urf::packetd::Protocol, what: &str) -> Result<routing::Tables, String> {
-    packet.routes().await.map_err(|e| absent(what, &e))
 }
 
 /// The port given to a heard-list command, if any.  The definition limits
@@ -196,24 +182,12 @@ impl Commands for StationCommands {
                 };
                 Ok(Evaluated::text(command::MheardExtDisplay { entries, tz, verbose }.format()))
             }
-            Self::Nodes { node } => {
-                Ok(Evaluated::text(match tables(&context.packet, "nodes").await {
-                    Err(why) => why.into(),
-                    Ok(tables) => match node {
-                        None => commands::cmd_nodes(&tables).format(),
-                        Some(name) => commands::cmd_node(&tables, &name)
-                            .map_or_else(|| "Not found\n".into(), |routes| routes.format()),
-                    },
-                }))
-            }
+            Self::Nodes { node } => Ok(Evaluated::text(netrom_nodes(&context.packet, node).await)),
             Self::Links => Ok(Evaluated::text(match context.packet.status().await {
                 Ok(status) => commands::cmd_links(&status, context.clock.now()).format(),
                 Err(why) => absent("links", &why).into(),
             })),
-            Self::Routes => Ok(Evaluated::text(match tables(&context.packet, "routes").await {
-                Ok(tables) => commands::cmd_routes(&tables).format(),
-                Err(why) => why.into(),
-            })),
+            Self::Routes => Ok(Evaluated::text(netrom_routes(&context.packet).await)),
         }
     }
 }
@@ -228,6 +202,7 @@ mod tests {
     use crate::test_util::test_state;
 
     use urf::netrom::Alias;
+    use urf::netrom::routing;
     use urf::station::testing::id;
     use urf::stationd::heard::List;
     use urf::stationd::testing::heard::{entry, list_of};

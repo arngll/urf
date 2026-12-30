@@ -1,11 +1,12 @@
 # Connect commands and each network's listings
 
-`AC`, `NC` and `RC` are built, each in its protocol's definitions.  `FC`,
-the `*` of `CONNECT` and the listings are not.  FlexNet's destinations
-and ROSE's routes and neighbors reach the packet interface, but
-`urf::packetd::Protocol`, the client ubbnode has, gives only NET/ROM's
-tables ("Its packetd client" in [rf-calls.md](rf-calls.md)); that is
-urf-fxq.21.
+`AC`, `NC`, `RC`, `NNODES` and `NROUTES` are built, each in its
+protocol's definitions.  `FC`, the `*` of `CONNECT` and the listings of
+FlexNet and ROSE are not, so `NODES` and `ROUTES` print only NET/ROM's
+tables.  FlexNet's destinations and ROSE's routes and neighbors reach the
+packet interface, but `urf::packetd::Protocol`, the client ubbnode has,
+gives only NET/ROM's tables ("Its packetd client" in
+[rf-calls.md](rf-calls.md)); that is urf-fxq.21.
 
 ## The problem
 

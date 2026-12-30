@@ -2,6 +2,8 @@
 
 use crate::command::eval::Commands;
 use crate::command::eval::Evaluated;
+use crate::command::format::ResponseFormat;
+use crate::commands;
 use crate::definitions::Binding;
 use crate::definitions::Diagnostic;
 use crate::definitions::Invocation;
@@ -14,7 +16,10 @@ use crate::definitions::parsed_once;
 use crate::node::connect::Target;
 use crate::session::State;
 use async_trait::async_trait;
+use bstr::BString;
 use std::sync::Arc;
+use urf::netrom::routing;
+use urf::packetd::ProtocolError;
 use urf::rose;
 use urf::station;
 use urf_mail::octets;
@@ -76,15 +81,59 @@ impl Commands for Ax25Commands {
     }
 }
 
-const NETROM_SIGNATURES: &[Signature] = &[Signature {
-    operation: "nc",
-    params: &[Reads::required("node", ValueType::Station)],
-    quals: &[],
-}];
+pub(super) fn absent(what: &str, why: &ProtocolError) -> String {
+    match why {
+        ProtocolError::NotConfigured => {
+            format!("No {what} \u{2014} packetd not attached\n")
+        }
+        reason => format!("No {what}: {reason}\n"),
+    }
+}
+
+async fn tables(packet: &urf::packetd::Protocol, what: &str) -> Result<routing::Tables, String> {
+    packet.routes().await.map_err(|e| absent(what, &e))
+}
+
+pub(super) async fn netrom_nodes(
+    packet: &urf::packetd::Protocol,
+    node: Option<BString>,
+) -> BString {
+    match tables(packet, "nodes").await {
+        Err(why) => why.into(),
+        Ok(tables) => match node {
+            None => commands::cmd_nodes(&tables).format(),
+            Some(name) => commands::cmd_node(&tables, &name)
+                .map_or_else(|| "Not found\n".into(), |routes| routes.format()),
+        },
+    }
+}
+
+pub(super) async fn netrom_routes(packet: &urf::packetd::Protocol) -> BString {
+    match tables(packet, "routes").await {
+        Ok(tables) => commands::cmd_routes(&tables).format(),
+        Err(why) => why.into(),
+    }
+}
+
+const NETROM_SIGNATURES: &[Signature] = &[
+    Signature {
+        operation: "nc",
+        params: &[Reads::required("node", ValueType::Station)],
+        quals: &[],
+    },
+    Signature {
+        operation: "nnodes",
+        params: &[Reads::optional("node", ValueType::Word)],
+        quals: &[],
+    },
+    Signature { operation: "nroutes", params: &[], quals: &[] },
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NetromCommands {
     Connect { dst: station::Id },
+    Nodes { node: Option<BString> },
+    Routes,
 }
 
 impl Bound for NetromCommands {
@@ -97,6 +146,8 @@ impl Bound for NetromCommands {
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
             "nc" => Ok(Self::Connect { dst: bound.station("node")? }),
+            "nnodes" => Ok(Self::Nodes { node: bound.word_opt("node")? }),
+            "nroutes" => Ok(Self::Routes),
             other => Err(Diagnostic::unknown(other)),
         }
     }
@@ -115,6 +166,8 @@ impl Commands for NetromCommands {
             Self::Connect { dst } => {
                 Ok(Target::Netrom { dst }.call("NC", &context.packet, &context.config))
             }
+            Self::Nodes { node } => Ok(Evaluated::text(netrom_nodes(&context.packet, node).await)),
+            Self::Routes => Ok(Evaluated::text(netrom_routes(&context.packet).await)),
         }
     }
 }
@@ -189,7 +242,6 @@ mod tests {
     use crate::session::mode::Next;
     use crate::test_util::test_state;
     use urf::netrom::Alias;
-    use urf::netrom::routing;
     use urf::station::testing::id;
     use urf::transport::Called;
 

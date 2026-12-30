@@ -100,6 +100,7 @@ These are the commands of each parser.  The definitions are in
 **AX.25** (always present), **NET/ROM** and **ROSE** (each if configured):
 - AC, NC and RC, which place a call by that protocol
   ([connect-commands](connect-commands.md))
+- NNODES and NROUTES, which list NET/ROM's tables
 
 **White Pages and CMS** (always present):
 - WP, CMS, FLMSG
