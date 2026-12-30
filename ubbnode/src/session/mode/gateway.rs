@@ -164,6 +164,7 @@ mod tests {
     use std::time::Duration;
 
     use bytes::Bytes;
+    use stationd_session::tty;
     use tokio::sync::{broadcast, mpsc, watch};
     use tokio::time::Instant;
     use tokio_util::sync::CancellationToken;
@@ -520,6 +521,7 @@ mod tests {
         });
         user.send(Bytes::from("before\r")).await.unwrap();
         assert!(matches!(to_call.recv().await, Some(Sent::Data(data)) if data == "before\r"));
+        assert!(matches!(to_call.recv().await, Some(Sent::Flush(_))));
         resets.send_modify(|heard| *heard += 1);
         assert!(matches!(to_call.recv().await, Some(Sent::Reset)));
         user.send(Bytes::from("after\r")).await.unwrap();
@@ -528,6 +530,36 @@ mod tests {
         script.send(Received::Closed(Close::normal())).await.unwrap();
         drop(to_call);
         assert_eq!(running.await.unwrap(), Some(Leave::Back));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_the_called_station_says_is_flushed_to_the_caller_at_once() {
+        let (mut mode, _far, script, _collected) = scripted();
+        let (put, mut to_caller) = mpsc::channel(16);
+        let (_typed, typing) = mpsc::channel(1);
+        let caller =
+            Circuit::new(Sender::new(put, CancellationToken::new()), Box::new(Scripted(typing)));
+        let attached = tty::attach(caller, tty::Terminal::radio());
+        let mut callers_tty = Tty::new(attached.reader, attached.writer);
+        let mut state = test_state();
+        let began = tokio::time::Instant::now();
+        let hears = async {
+            after(3000).await;
+            script.send(Received::Data(Bytes::from("name? "))).await.unwrap();
+            loop {
+                match to_caller.recv().await {
+                    Some(Sent::Data(data)) if data == "name? " => break,
+                    Some(Sent::Data(_) | Sent::Flush(_)) => {}
+                    other => panic!("{other:?}"),
+                }
+            }
+            assert!(matches!(to_caller.recv().await, Some(Sent::Flush(_))));
+            assert_eq!(began.elapsed(), Duration::from_secs(3));
+        };
+        tokio::select! {
+            left = mode.run(&mut callers_tty, &mut state) => panic!("{left:?}"),
+            () = hears => {}
+        }
     }
 
     #[tokio::test]

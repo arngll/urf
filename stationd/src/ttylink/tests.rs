@@ -4,7 +4,10 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use bytes::Bytes;
-use urf::circuit::{Circuit, Received, pair};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+use urf::circuit::testing::Scripted;
+use urf::circuit::{Circuit, Received, Sender, Sent, pair};
 use urf::port::Ports;
 use urf::station;
 use urf::time::Clock;
@@ -364,4 +367,39 @@ async fn a_port_that_takes_no_more_calls_says_when_its_last_conversation_is_over
     call.hears(b"73\r").await;
     call.circuit.disconnect();
     tokio::time::timeout(Duration::from_secs(5), over).await.expect("the conversation is over");
+}
+
+fn over_a_queue() -> (Circuit, mpsc::Receiver<Sent>, mpsc::Sender<Received>) {
+    let (sent, to_send) = mpsc::channel(8);
+    let (typed, script) = mpsc::channel(4);
+    let sender = Sender::new(sent, CancellationToken::new());
+    (Circuit::new(sender, Box::new(Scripted(script))), to_send, typed)
+}
+
+async fn sent_and_flushed(to_send: &mut mpsc::Receiver<Sent>, expected: &str) {
+    let mut next = async || {
+        let next = tokio::time::timeout(Duration::from_secs(5), to_send.recv()).await;
+        next.expect("something is sent")
+    };
+    let data = next().await;
+    assert!(matches!(&data, Some(Sent::Data(data)) if data == expected), "{data:?}");
+    let flush = next().await;
+    assert!(matches!(flush, Some(Sent::Flush(_))), "{flush:?}");
+}
+
+#[tokio::test]
+async fn each_line_said_to_a_caller_is_flushed_and_nobody_waits_for_the_flush() {
+    let port = port(1);
+    let operator = operator(&port).await;
+    let (circuit, mut to_caller, _typed) = over_a_queue();
+    let call = Call { caller: id("N0CALL"), protocol: Protocol::Ax25 };
+    let answering = port.clone();
+    tokio::spawn(async move { answering.answer(call, radio(), circuit).await });
+    sent_and_flushed(&mut to_caller, "Welcome to TTY-Link at KZ2X\r").await;
+    for line in ["hello", "still there?"] {
+        operator.types(&format!("{line}\r")).await;
+        sent_and_flushed(&mut to_caller, &format!("{line}\r")).await;
+    }
+    assert_eq!(port.tell("The station is closing.\n").await, 1);
+    sent_and_flushed(&mut to_caller, "The station is closing.\r").await;
 }

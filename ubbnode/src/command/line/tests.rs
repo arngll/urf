@@ -6,8 +6,11 @@ use std::time::Duration;
 use bytes::Bytes;
 use stationd_session::session::internet_terminal;
 use stationd_session::tty;
+use tokio::sync::mpsc;
 use tokio::time::Instant;
-use urf::circuit::{self, IdleLimit, Outbound, Outgoing, Received};
+use tokio_util::sync::CancellationToken;
+use urf::circuit::testing::Scripted;
+use urf::circuit::{self, IdleLimit, Outbound, Outgoing, Received, Sent};
 use urf_mail::message;
 
 use super::*;
@@ -355,4 +358,45 @@ async fn a_message_still_queued_when_the_callers_connection_breaks_is_not_shown(
         tokio::time::sleep(Duration::from_secs(1)).await;
     });
     assert_eq!(shown.await, []);
+}
+
+async fn next_sent(to_send: &mut mpsc::Receiver<Sent>) -> String {
+    match to_send.recv().await {
+        Some(Sent::Data(data)) => String::from_utf8(data.to_vec()).unwrap(),
+        Some(Sent::Flush(written)) => {
+            let _ = written.send(());
+            "(flush)".to_owned()
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_listing_the_circuit_takes_slowly_is_flushed_only_behind_the_prompt_that_follows_it() {
+    let (sent, mut to_send) = mpsc::channel(1);
+    let (typed, script) = mpsc::channel(4);
+    let sender = circuit::Sender::new(sent, CancellationToken::new());
+    let near = circuit::Circuit::new(sender, Box::new(Scripted(script)));
+    let attached = tty::attach(near, tty::Terminal::radio());
+    let mut tty = Tty::new(attached.reader, attached.writer);
+    let lines = (0..40).map(|_| Response::Output("line\n".into())).collect();
+    let mut mode = LineMode::new(Greeter::saying(lines));
+    let mut state = test_state();
+    let reads = async {
+        for expected in ["Hello\r", "> ", "(flush)"] {
+            assert_eq!(next_sent(&mut to_send).await, expected);
+        }
+        typed.send(Received::Data(Bytes::from_static(b"LIST\r"))).await.unwrap();
+        for _ in 0..40 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert_eq!(next_sent(&mut to_send).await, "line\r");
+        }
+        for expected in ["> ", "(flush)"] {
+            assert_eq!(next_sent(&mut to_send).await, expected);
+        }
+    };
+    tokio::select! {
+        left = mode.run(&mut tty, &mut state) => panic!("{left:?}"),
+        read = tokio::time::timeout(Duration::from_secs(250), reads) => read.unwrap(),
+    }
 }
