@@ -11,9 +11,9 @@ This document has three parts.  The first says how a FlexNet network
 routes, from the published papers.  The second says what two FlexNet
 nodes send each other, which the papers leave out.  The third is a
 design for packetd to take part in such a network as a node, beside
-NET/ROM, ROSE and ARNGLL.  **All of the design is built but the finding of
-neighbors by `FLXNET` frames and the search for a station, which are the
-last stage in "Order of work".**  A node that is configured learns the
+NET/ROM, ROSE and ARNGLL.  **All of the design is built but the search
+for a station, which is the last of the work in "Order of work".**  A node
+that is configured finds neighbors on the ports set to do so, learns the
 network and announces what it has learned, other nodes learn the way to it
 and through it, and calls placed by it and through it follow the table.
 
@@ -541,14 +541,16 @@ packetd.  The owner chose packetd on 29 December 2026.
 ## The pieces
 
 The protocol itself is written without I/O in `packetd/protocol`, in a
-module `flexnet` with three parts, as the other protocols there are.
+module `flexnet` with four parts, as the other protocols there are.
 `wire` holds the messages as types and their encoding, and divides the
 entries a node has to send into messages.  `peer` is one neighbor's
 link: the hello, the timing, the turns and the failures, as a state
 machine that is given messages and ticks and says what to send.
 `routes` is the table: what each neighbor announced, which is used, what
-is owed to each neighbor, the hold-down and the ceiling.  Time is given
-to them, so tests run them without a clock.
+is owed to each neighbor, the hold-down and the ceiling.  `discovery`
+decides when the node announces itself, which stations are new neighbors
+and which are forgotten ("Finding neighbors").  Time is given to them, so
+tests run them without a clock.
 
 `peer` does not hold the table and `routes` does not hold a link.  A
 `peer` is told that its link came up, and whether we placed it, that the
@@ -568,9 +570,13 @@ The states of `peer` are those of `flexnet_link.tla`, and its tests
 drive two of them joined by queues through that model's actions and
 check its invariants after each.  The tests of `routes` join several
 tables, take links down and bring them back, and check what
-`flexnet_routes.tla` checks when the tables are at rest.
+`flexnet_routes.tla` checks when the tables are at rest.  Those of
+`discovery` drive two nodes on a channel through the actions of
+`flexnet_neighbors.tla`, check its invariants after each, and then check
+that the two join once nothing more fails.
 
-The thread in packetd owns one `routes` and a `peer` for each neighbor.
+The thread in packetd owns one `routes`, one `discovery` and a `peer` for
+each neighbor.
 It places and answers the links with the calls the NET/ROM router uses
 for its neighbors, reads and writes them under PID 0xCE, and feeds the
 state machines.  A message that cannot be read is ignored.  It exposes a
@@ -629,8 +635,8 @@ nobody here takes is dropped and counted, and the link stays up.  AX.25
 endpoints may be bound at the node's address, as they may at the NET/ROM
 node's.
 
-FlexNet's messages go only to the stations that the configuration names as
-its neighbors, and NET/ROM and ROSE send on a link only to a station that
+FlexNet's messages go only to its neighbors, which the configuration names
+or the node finds, and NET/ROM and ROSE send on a link only to a station that
 is a neighbor of theirs.  A FlexNet neighbor that takes another PID for a
 fault, as FluxNet does, hears none from them unless the operator has also
 made it a NET/ROM or a ROSE neighbor.
@@ -817,7 +823,10 @@ calls, and which neighbors are forgotten.
 
 **Announcing.**  The announcement is the frame of "Finding neighbors and
 stations", from the node's lowest address.  A port announces when
-packetd's ports start, and every five minutes after that.  Five minutes
+packetd's ports start, and every five minutes after that.  A port whose
+modem is down announces when its modem is up, and its five minutes begin
+then.  The announcement that answers a new neighbor does not change when
+the next one is due.  Five minutes
 is what FlexNet has at 1200 bit/s.  packetd has it on every port, where
 FluxNet announces more often on a faster channel, because one
 announcement that is heard is enough for two nodes to join and a
@@ -836,7 +845,9 @@ network's PID to that network's broadcast address, heard on a port that
 takes such frames, goes to the network's thread with its sender and its
 port.  For FlexNet the address is `FLXNET` and the ports are those that
 find neighbors.  An announcement that came through a digipeater is not
-taken, since a neighbor is a station on the channel.
+taken, since a neighbor is a station on the channel.  A node that is
+stopping its links before packetd stops announces nothing and takes no
+announcement.
 
 What the thread does depends on the sender:
 
@@ -866,7 +877,9 @@ meant is the one the thread uses for the neighbor, so a link that the
 thread has left ("Failing") does not count.  To forget a neighbor is to
 end its link if one is being placed, to drop from the table what it
 announced, as when its link fails, and to remove its `peer` and its
-column.  A neighbor whose link is up is never forgotten.
+column.  A neighbor whose link is up is never forgotten.  On each tick the
+thread forgets before it announces and before it asks each `peer` what to
+do, so a neighbor whose time has passed is not called once more.
 
 Two waits of three minutes meet here.  A link that failed, and one that
 was left, is placed again after 1800 ticks.  If the neighbor has not
@@ -978,7 +991,7 @@ adding it as a neighbor of its port, as for a ROSE neighbor.  What is set
 there holds for every address in the neighbor's range, because a frame to
 any of them goes to that neighbor.  The thread tells the port its FlexNet
 neighbors and their ranges.  A neighbor's range is only its own address
-until its hello gives the range, and again when its link has failed.  Whether an address belongs to a configured neighbor
+until its hello gives the range, and again when its link has failed.  Whether an address belongs to a neighbor
 is then one question with one answer (`port::Neighbors` in
 `packetd/src/port.rs`), which the mode of a frame, the options of a link and
 the path to a neighbor all use.  The thread asks it too, for a call that
@@ -1017,7 +1030,7 @@ Each stage leaves a node that behaves correctly toward its neighbors.
    announcing of learned destinations to other neighbors.  Stations on
    our own ports can then enter the network through us.
 5. Finding neighbors by the `FLXNET` frames, and the search.  The
-   finding of neighbors is built first, as "Finding neighbors" has it.
+   finding of neighbors is built, as "Finding neighbors" has it.
    Of the search, passing the answering DM back through the node comes
    next, and sending a search waits for the request that "The search"
    says the packet interface lacks.
@@ -1039,7 +1052,12 @@ of the way onward and the rewriting of the path are under no model and have
 worked examples and a property test.  The wire format gets round-trip property tests, and the state
 machines get worked examples written from the tables above.  Two packetd
 nodes joined in a test show that we agree with ourselves, which proves
-little about the original.  The test that matters is against FluxNet,
+little about the original.  Two of those tests have no neighbor configured
+and find each other by their announcements: one in
+`packetd/src/flexnet/tests/two_nodes.rs`, where the test gives the time, and
+one in `interop/tests/ours/packetd/flexnet.rs`, where two packetd programs
+are joined by ipmodemd.  `packetd/src/flexnet/tests/finding.rs` tests one
+node's announcements and what it does with those it hears.  The test that matters is against FluxNet,
 which runs in the Linux test guest and is joined to packetd over AXUDP,
 and after that against a FlexNet or XNet node on the air or over AXUDP.
 

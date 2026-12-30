@@ -260,6 +260,7 @@ pub(crate) struct PortConfig {
     pub(crate) digipeat_preempt: Option<protocol::ax25::preempt::Preempt>,
     /// How the port does NET/ROM, where it does.
     pub(crate) netrom: Option<PortNetrom>,
+    pub(crate) find_flexnet_neighbors: bool,
     /// How the port acknowledges ARNGLL.
     pub(crate) arngll: PortArngll,
     pub(crate) long_info_fields: bool,
@@ -581,7 +582,7 @@ impl Config {
         let netrom = parse_netrom(doc)?;
         let mqtt = parse_mqtt(doc)?;
         let rose = parse_rose(doc, &ports)?;
-        let flexnet = parse_flexnet(doc)?;
+        let flexnet = parse_flexnet(doc, &ports)?;
         let peers = parse_peers(doc)?;
 
         Ok(Config {
@@ -892,6 +893,7 @@ fn parse_port(
             digipeat_n_n: parse_digipeat_n_n(children)?,
             digipeat_preempt: opt_enum(children, "digipeat-preempt")?,
             netrom: parse_port_netrom(children)?,
+            find_flexnet_neighbors: parse_port_flexnet(children)?,
             arngll: parse_port_arngll(children)?,
             long_info_fields: long_info_fields(node)?,
             name: name.clone(),
@@ -1053,6 +1055,14 @@ fn parse_port_netrom(doc: &kdl::KdlDocument) -> Result<Option<PortNetrom>, Error
         Ok(enabled.then_some(policy))
     };
     read().map_err(|e| e.under("netrom").into())
+}
+
+fn parse_port_flexnet(doc: &kdl::KdlDocument) -> Result<bool, Invalid> {
+    let Some(children) = urf::kdl::kdl_children(doc, "flexnet") else {
+        return Ok(false);
+    };
+    let find_neighbors = kdl_bool(children, "find-neighbors").map_err(|e| e.under("flexnet"))?;
+    Ok(find_neighbors.unwrap_or(false))
 }
 
 fn parse_ax25_params(
@@ -1298,12 +1308,20 @@ fn parse_rose(
     read().map(Some).map_err(|e| e.under("rose").into())
 }
 
-fn parse_flexnet(doc: &kdl::KdlDocument) -> Result<bool, Error> {
-    let Some(node) = kdl_node(doc, "flexnet") else {
-        return Ok(false);
-    };
-    block(node, "flexnet")?;
-    Ok(true)
+fn parse_flexnet(
+    doc: &kdl::KdlDocument,
+    ports: &BTreeMap<port::Name, PortConfig>,
+) -> Result<bool, Error> {
+    if let Some(node) = kdl_node(doc, "flexnet") {
+        block(node, "flexnet")?;
+        return Ok(true);
+    }
+    if let Some(port) = ports.values().find(|port| port.find_flexnet_neighbors) {
+        let why = "the file has no flexnet block, so packetd does no FlexNet";
+        let refused = invalid("flexnet find-neighbors", "#true", why);
+        return Err(refused.under(&format!("port \"{}\"", port.name)).into());
+    }
+    Ok(false)
 }
 
 fn parse_user_access(

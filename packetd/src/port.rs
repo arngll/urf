@@ -220,6 +220,7 @@ pub(crate) struct Mac {
     /// Whether the port is a DAMA slave.
     dama_slave: Option<DamaSlave>,
     long_info_fields: bool,
+    find_flexnet_neighbors: bool,
     /// The keys and frame counters ARNGLL frames on this port are
     /// sealed and heard with, when the port is secured.
     security: Option<crate::security::Port>,
@@ -265,6 +266,7 @@ impl Mac {
             arngll: config.arngll.clone(),
             dama_slave: config.ax25.dama_slave,
             long_info_fields: config.long_info_fields,
+            find_flexnet_neighbors: config.find_flexnet_neighbors,
             security: config
                 .arngll
                 .security
@@ -450,6 +452,18 @@ impl Mac {
 
     pub(crate) fn runs(&self, owner: Owner) -> bool {
         self.answers.read().layer3.contains_key(&owner)
+    }
+
+    pub(crate) fn finds_flexnet_neighbors(&self) -> bool {
+        self.find_flexnet_neighbors && self.runs(Owner::Flexnet)
+    }
+
+    pub(crate) fn takes_broadcast(&self, owner: Owner, path: &urf::ax25::codec::Path) -> bool {
+        match owner {
+            Owner::Netrom => self.runs(Owner::Netrom),
+            Owner::Rose => false,
+            Owner::Flexnet => self.finds_flexnet_neighbors() && path.digipeaters().is_empty(),
+        }
     }
 
     pub(crate) fn flexnet_node(&self) -> Option<Addresses> {

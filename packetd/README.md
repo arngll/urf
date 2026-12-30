@@ -105,7 +105,9 @@ mqtt {
 packetd does NET/ROM only if the file has a `netrom` block, ROSE only if
 it has a `rose` block and FlexNet only if it has a `flexnet` block.  The
 `flexnet` block has no keys, so it is written `flexnet {}`; every key of
-the `rose` block may be left out, so `rose {}` will do as well.  An
+the `rose` block may be left out, so `rose {}` will do as well.  A port
+finds FlexNet neighbors, and announces the node to them, only if its own
+block has `flexnet { find-neighbors #true }`.  An
 identity that names a node of a protocol that packetd does not do is
 refused.
 

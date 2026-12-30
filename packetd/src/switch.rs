@@ -24,6 +24,7 @@ use protocol::ax25::link::Link;
 use protocol::ax25::n_n;
 use protocol::ax25::state::{DamaSlave, LinkContext, NegotiatedParams};
 use protocol::flexnet::through::Passing;
+use protocol::flexnet::wire::FLXNET;
 use protocol::netrom::routing::Via;
 use protocol::rose::access::is_address_field;
 use protocol::seq::Window;
@@ -153,7 +154,7 @@ impl std::fmt::Debug for Tapped {
 pub(crate) enum FromLink {
     Frame(Tapped),
     Up(LinkKey, CameUp),
-    Nodes { via: Via<port::Num>, info: Bytes },
+    Broadcast { via: Via<port::Num>, info: Bytes },
     Call(Box<Calling>),
     Ui(Box<PassingUi>),
     ChannelClear(port::Num),
@@ -241,6 +242,14 @@ impl Owner {
             Self::Netrom => urf_protocol::ax25::Pid::NetRom,
             Self::Rose => urf_protocol::ax25::Pid::X25Plp,
             Self::Flexnet => urf_protocol::ax25::Pid::FlexNet,
+        }
+    }
+
+    fn broadcast_address(self) -> Option<station::Id> {
+        match self {
+            Self::Netrom => Some(nodes_address()),
+            Self::Rose => None,
+            Self::Flexnet => Some(*FLXNET),
         }
     }
 }
@@ -576,7 +585,7 @@ fn admission(
 
 /// The stations a node knows as neighbors, each on its port: ROSE's,
 /// which its routes name, NET/ROM's, which the router learns, and
-/// FlexNet's, which the configuration names.
+/// FlexNet's, which the configuration names or the thread finds.
 type Neighbors = BTreeMap<Owner, BTreeSet<Via<port::Num>>>;
 
 struct Heard {
@@ -1111,7 +1120,8 @@ impl Handle {
         self.shared.neighbors.write().insert(owner, neighbors);
     }
 
-    pub(crate) fn flexnet_ranges_are(&self, ranges: &BTreeMap<Via<port::Num>, Addresses>) {
+    pub(crate) fn flexnet_neighbors_are(&self, ranges: &BTreeMap<Via<port::Num>, Addresses>) {
+        self.neighbors_are(Owner::Flexnet, ranges.keys().copied().collect());
         for (&port, mac) in self.shared.ports.iter() {
             let here = ranges.iter().filter(|(via, _)| via.port == port);
             mac.flexnet_ranges_are(here.map(|(via, range)| (via.id, *range)).collect());
@@ -1511,7 +1521,7 @@ impl Handle {
         match classified {
             Ok(protocol::LinkFrame::Ax25(frame)) => {
                 let heard = frame.ui();
-                heard.iter().for_each(|heard| self.tap_nodes(port_id, heard));
+                heard.iter().for_each(|heard| self.tap_broadcast(port_id, heard));
                 self.heard_repeated(port_id, &frame);
                 if !for_another_station {
                     self.route_ax25(port_id, frame, heard.as_ref(), reception, now);
@@ -1923,20 +1933,24 @@ impl Handle {
         }
     }
 
-    fn tap_nodes(&self, port: port::Num, ui: &urf::ax25::codec::Ui) {
+    fn tap_broadcast(&self, port: port::Num, ui: &urf::ax25::codec::Ui) {
         let path = ui.path();
-        let is_nodes = ui.pid() == Owner::Netrom.pid() && *path.dst_id() == nodes_address();
+        let Some(owner) = Owner::of(ui.pid()) else {
+            return;
+        };
         let mac = &self.shared.ports[&port];
-        if !is_nodes || !mac.runs(Owner::Netrom) {
+        if owner.broadcast_address() != Some(*path.dst_id()) || !mac.takes_broadcast(owner, path) {
             return;
         }
-        let Some(tap) = self.shared.taps.get(Owner::Netrom) else {
+        let Some(tap) = self.shared.taps.get(owner) else {
             return;
         };
         let via = Via { id: *path.src_id(), port };
-        if let Err(e) = tap.sender().try_send(FromLink::Nodes { via, info: ui.info().clone() }) {
-            crate::metrics::record_frame_dropped("nodes_not_tapped");
-            warn!(port = %mac.name(), from = %via.id, error = %e, "NODES broadcast lost");
+        if let Err(e) = tap.sender().try_send(FromLink::Broadcast { via, info: ui.info().clone() })
+        {
+            crate::metrics::record_frame_dropped("broadcast_not_tapped");
+            warn!(owner = owner.name(), port = %mac.name(), from = %via.id, error = %e,
+                "a network's broadcast lost");
         }
     }
 

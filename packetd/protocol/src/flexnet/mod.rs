@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+pub mod discovery;
 pub mod peer;
 #[cfg(test)]
 mod property_tests;

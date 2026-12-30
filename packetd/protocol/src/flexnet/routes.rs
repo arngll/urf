@@ -70,6 +70,15 @@ impl Table {
         }
     }
 
+    pub fn add_neighbor(&mut self, address: station::Id) {
+        self.neighbors.push(Neighbor { address, exchange: None });
+    }
+
+    pub fn remove_neighbor(&mut self, address: station::Id) {
+        self.forget(address);
+        self.neighbors.retain(|known| known.address != address);
+    }
+
     pub fn hello(&mut self, neighbor: station::Id, ssids: SsidRange) {
         self.replace_exchange(neighbor, Some(Exchange::new(ssids)));
     }

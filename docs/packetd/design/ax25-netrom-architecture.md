@@ -122,7 +122,7 @@ dependencies.  Contains all protocol logic as data transformations:
 ARNCE address encoding (`hamaddr` module), the AX.25 state machine, ARNGLL
 frame parsing, digipeat/relay functions, NET/ROM and ROSE routing
 and circuits, and FlexNet's messages, neighbors' links, table of
-destinations and paths through a node.  AX.25's frames, and the formats NET/ROM and ROSE send
+destinations, finding of neighbors and paths through a node.  AX.25's frames, and the formats NET/ROM and ROSE send
 above the link layer (NET/ROM's headers and NODES broadcasts, ROSE's
 packets and facilities), are read and written by the `codec` modules of
 `urf::ax25`, `urf::netrom` and `urf::rose`, which other programs use
@@ -4047,6 +4047,9 @@ port "axip" {
     netrom {
         broadcast-interval "5m"   // between NODES broadcasts here; the node's when unset
     }
+    flexnet {
+        find-neighbors #true      // announce the node to FLXNET here and find neighbors
+    }
 }
 
 switch "lan" {              // optional: a switch has no spanning tree without it
@@ -4063,6 +4066,8 @@ netrom {
     obsolescence-init 6
     window-size 4
 }
+
+flexnet {}                  // optional: packetd does no FlexNet without it
 
 ```
 
@@ -4522,9 +4527,11 @@ static route by that port could carry nothing (urf-knn.68.359).
 **Inputs.**  NET/ROM frames come off links as `switch::Tapped`,
 through the tap every link is given at birth.  A NODES broadcast comes
 on no link, so the switch itself puts it in the same tap, as
-`switch::FromLink::Nodes`, with the station and port it was heard from.
+`switch::FromLink::Broadcast`, with the station and port it was heard from.
 The switch knows a broadcast by its PID and destination, and passes it
-on only while the port that heard it has a NET/ROM node.  The channel in
+on only while the port that heard it has a NET/ROM node.  FlexNet's
+broadcast, to `FLXNET`, goes to FlexNet's tap by the same rule, from the
+ports that find FlexNet neighbors.  The channel in
 the tap belongs to one run of the router: a router that starts opens the
 tap anew (`switch::Tap::open`), and what one that stops has not read is
 dropped with its end of the channel, along with the link's session if a
@@ -4974,7 +4981,11 @@ port's policy, and `enabled` is whether NET/ROM runs on the port, as
 described under "Ports" above.  `broadcast` is `"all"`, the default, or `"own"`, and says
 what the port announces, and `broadcast-interval` how often, the node's
 when the port has none, both as described under "NODES" above.  `--check`
-prints a port's interval where it differs from the node's.
+prints a port's interval where it differs from the node's.  A port block's
+`flexnet { find-neighbors }` says whether the port announces the FlexNet
+node and finds neighbors for it, as "Finding neighbors" in
+[flexnet.md](flexnet.md) has it.  It is `#false` when left out, and
+`--check` prints a line for each port that has it.
 
 **The station's own addresses.**  The identity's further addresses come
 with the router's `Setup`.  When all that `Configure` changes is to add
@@ -5118,12 +5129,16 @@ neighbor's T0, are kept here.
 
 One OS thread (`src/flexnet.rs`) that owns everything FlexNet in the
 daemon: one `flexnet::routes::Table`, a `flexnet::peer::Peer` for each
-neighbor, and the links to the neighbors (`neighbor::Links`).  The node
+neighbor, the `flexnet::discovery::Discovery` that finds neighbors on the
+ports set to do so, and the links to the neighbors (`neighbor::Links`).  The node
 does FlexNet when the config has a `flexnet` block, which has no keys,
 and the identity names a FlexNet node; without them there is no thread.
 The thread starts again when that node or its list of neighbors changes.
-The table and the peers decide what the protocol says, and the thread
-carries what they say between them, the links and the clock.
+A neighbor that it finds is added to those of the list, and forgotten
+again, while the thread runs.  The thread tells the switch which stations
+are its neighbors, at its start and whenever they change.
+The table, the peers and the discovery decide what the protocol says, and
+the thread carries what they say between them, the links and the clock.
 [flexnet.md](flexnet.md) is the design.
 
 The thread also has the connections through the node.  The switch gives it a

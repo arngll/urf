@@ -2,6 +2,7 @@
 
 use std::num::NonZeroU32;
 use std::ops::{Add, Sub};
+use std::sync::LazyLock;
 
 use bitfield_struct::bitfield;
 use winnow::ascii::digit1;
@@ -12,7 +13,9 @@ use winnow::prelude::*;
 use winnow::token::one_of;
 
 use urf::codec::{self, Input};
-use urf::station::{Callsign, Ssid, SsidRange};
+use urf::station::{self, Callsign, Ssid, SsidRange};
+
+pub static FLXNET: LazyLock<station::Id> = LazyLock::new(|| "FLXNET".parse().expect("a callsign"));
 
 const HELLO: u8 = b'0';
 const LINK_TIME: u8 = b'1';

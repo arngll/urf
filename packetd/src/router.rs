@@ -712,7 +712,7 @@ impl served::Thread for Router {
         self.now = now;
         match picked {
             Picked::Tap(FromLink::Frame(tapped)) => self.on_tapped(tapped),
-            Picked::Tap(FromLink::Nodes { via, info }) => self.on_nodes(via, &info),
+            Picked::Tap(FromLink::Broadcast { via, info }) => self.on_nodes(via, &info),
             Picked::TapGone => {
                 info!("the switch is gone; router stopping");
                 return false;

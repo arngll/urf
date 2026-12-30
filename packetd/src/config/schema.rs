@@ -43,6 +43,8 @@ static PORT_NETROM: Section = Section {
     ],
 };
 
+static PORT_FLEXNET: Section = Section { keys: &[key("find-neighbors", Type::Value)] };
+
 static ARNGLL_SECURITY: Section = Section {
     keys: &[
         key("mic", Type::Value),
@@ -92,6 +94,7 @@ static PORT: Section = Section {
         with("digipeat-flood", Type::Values, named(&["hops"])),
         key("digipeat-preempt", Type::Value),
         with("netrom", Type::ValueOrBlock(&PORT_NETROM), values(0)),
+        with("flexnet", Type::ValueOrBlock(&PORT_FLEXNET), values(0)),
         with("arngll", Type::ValueOrBlock(&ARNGLL), values(0)),
         key("options", Type::Table(values(0))),
     ],

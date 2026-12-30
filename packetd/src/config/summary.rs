@@ -35,6 +35,8 @@ impl Config {
         }
         if self.flexnet {
             out.push("flexnet".to_owned());
+            let finding = ports.iter().filter(|port| port.find_flexnet_neighbors);
+            out.extend(finding.map(|port| finds_flexnet_neighbors(port)));
         }
         if let Some(mqtt) = &self.mqtt {
             out.push(format!("mqtt: {}:{}", mqtt.host, mqtt.port));
@@ -100,6 +102,13 @@ fn own_interval(port: &PortConfig, netrom: &NetromConfig) -> Option<String> {
             port.number, port.name
         )
     })
+}
+
+fn finds_flexnet_neighbors(port: &PortConfig) -> String {
+    format!(
+        "flexnet on port {} {}: announces the node to FLXNET and finds neighbors",
+        port.number, port.name
+    )
 }
 
 fn short_of_netrom(port: &PortConfig, netrom: &NetromConfig) -> Option<String> {

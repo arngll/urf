@@ -5,16 +5,19 @@ use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use protocol::flexnet::peer::{Caller, Effects, LinkRequest, News, Peer, Tick};
+use protocol::flexnet::discovery::{Discovery, Found, Sender};
+use protocol::flexnet::peer::{Caller, Effects, LinkRequest, News, Peer, Role, Tick};
 use protocol::flexnet::routes::{self, Table};
 use protocol::flexnet::through::{MAX_UI_INFO, Onward, Passing};
-use protocol::flexnet::wire::{Message, Ticks};
+use protocol::flexnet::wire::{FLXNET, Message, Ticks};
 use protocol::netrom::routing::Via;
 use tokio::sync::oneshot;
 use tracing::{debug, info};
+use urf::ax25::codec::Frame;
 use urf::ax25::wire::Path;
 use urf::flexnet::Addresses;
 use urf::station;
+use urf_protocol::ax25::Pid;
 
 use crate::api::route::Way;
 use crate::identity::{FlexnetNode, Neighbor};
@@ -138,9 +141,10 @@ enum Link {
 
 pub(crate) struct Flexnet {
     switch: switch::Handle,
-    node: station::Id,
+    node: Addresses,
     table: Table,
     peers: BTreeMap<Via<port::Num>, Peer>,
+    discovery: Discovery<port::Num>,
     links: Links<Link>,
     neighbors: Vec<Neighbor>,
     joined: Vec<Joined>,
@@ -163,11 +167,16 @@ impl Flexnet {
             let remote = neighbor.at.id;
             (neighbor.at, Peer::new(callsign, ssids, remote, neighbor.role, began))
         });
+        let finds =
+            |port: &port::Num| switch.mac(*port).is_some_and(|mac| mac.finds_flexnet_neighbors());
+        let finding = switch.radio_ports().into_iter().filter(finds);
+        let discovery = Discovery::new(node.addresses.lowest(), finding);
         let flexnet = Self {
             switch,
-            node: node.addresses.lowest(),
+            node: node.addresses,
             table,
             peers: peers.collect(),
+            discovery,
             links: Links::new(Owner::Flexnet, node.addresses.lowest()),
             neighbors: configured,
             joined: Vec::new(),
@@ -178,12 +187,12 @@ impl Flexnet {
             now,
             next_tick: now,
         };
-        flexnet.tell_ports_ranges();
+        flexnet.tell_ports_neighbors();
         flexnet
     }
 
     fn run(mut self) {
-        info!(address = %self.node, "flexnet started");
+        info!(address = %self.node.lowest(), "flexnet started");
         served::run(&mut self);
         info!("flexnet stopped");
     }
@@ -198,7 +207,10 @@ impl Flexnet {
         self.pump_joined();
         if self.now >= self.next_tick {
             self.next_tick = self.began + TICK * self.ticks().0.saturating_add(1);
-            self.tick_peers();
+            if self.may_transmit() {
+                self.tick_discovery();
+                self.tick_peers();
+            }
         }
         self.flush_links();
         if self.quiescing.is_asked() && !self.links.have_more_to_send() {
@@ -206,10 +218,29 @@ impl Flexnet {
         }
     }
 
-    fn tick_peers(&mut self) {
-        if !self.switch.ports_started() || self.quiescing.is_asked() {
-            return;
+    fn may_transmit(&self) -> bool {
+        self.switch.ports_started() && !self.quiescing.is_asked()
+    }
+
+    fn tick_discovery(&mut self) {
+        let now = self.ticks();
+        let is_up = |via| matches!(self.links.own(via), Some(Link::Up));
+        for via in self.discovery.forget_silent(now, is_up) {
+            self.forget_neighbor(via);
         }
+        let can_send = |port| self.switch.can_send(port);
+        for port in self.discovery.announcements_due(now, can_send) {
+            self.announce(port);
+        }
+    }
+
+    fn announce(&self, port: port::Num) {
+        let frame = Frame::ui(*FLXNET, self.node.lowest(), &[], Pid::FlexNet, b"");
+        self.switch.transmit_on_port(port, frame.encode(), None);
+        debug!(%port, "FlexNet: announced the node");
+    }
+
+    fn tick_peers(&mut self) {
         let now = self.ticks();
         let state = |(&via, peer): (&Via<port::Num>, &Peer)| {
             let waiting = self.links.unsent(via);
@@ -238,7 +269,7 @@ impl Flexnet {
             self.tell_table(via.id, news);
         }
         if ranges_change {
-            self.tell_ports_ranges();
+            self.tell_ports_neighbors();
         }
         for message in messages {
             debug!(to = %via.id, ?message, "FlexNet message sent");
@@ -328,7 +359,7 @@ impl Flexnet {
 
     fn neighbor_at(&self, key: LinkKey) -> Option<Via<port::Num>> {
         let via = key.far_end();
-        (key.local == self.node && self.peers.contains_key(&via)).then_some(via)
+        (key.local == self.node.lowest() && self.peers.contains_key(&via)).then_some(via)
     }
 
     fn on_link_up(&mut self, via: Via<port::Num>, how: CameUp) {
@@ -381,8 +412,54 @@ impl Flexnet {
             }
             FromLink::Call(call) => self.on_call(*call),
             FromLink::Ui(ui) => self.on_ui(*ui),
-            FromLink::Nodes { .. } | FromLink::ChannelClear(_) | FromLink::User(_) => {}
+            FromLink::Broadcast { via, .. } => self.on_announcement(via),
+            FromLink::ChannelClear(_) | FromLink::User(_) => {}
         }
+    }
+
+    fn on_announcement(&mut self, from: Via<port::Num>) {
+        if !self.may_transmit() {
+            return;
+        }
+        let now = self.ticks();
+        let sender = self.sender(from);
+        if let Some(found) = self.discovery.heard(now, from, sender) {
+            self.announce(from.port);
+            self.add_neighbor(from, found);
+        }
+    }
+
+    fn sender(&self, from: Via<port::Num>) -> Sender {
+        if self.node.contains(from.id) {
+            Sender::OurNode
+        } else if self.discovery.has_found(from) {
+            Sender::FoundHere
+        } else if self.neighbor_with(from.id).is_some() {
+            Sender::OtherNeighbor
+        } else {
+            Sender::new_to_node_with(self.peers.len())
+        }
+    }
+
+    fn add_neighbor(&mut self, via: Via<port::Num>, Found { role, first_call }: Found) {
+        let caller = match role {
+            Role::Active => self.node.lowest(),
+            Role::Passive => via.id,
+        };
+        info!(neighbor = %via.id, port = %via.port, %caller, "FlexNet: found a neighbor");
+        let Addresses { callsign, ssids } = self.node;
+        self.table.add_neighbor(via.id);
+        self.peers.insert(via, Peer::new(callsign, ssids, via.id, role, first_call));
+        self.tell_ports_neighbors();
+    }
+
+    fn forget_neighbor(&mut self, via: Via<port::Num>) {
+        info!(neighbor = %via.id, port = %via.port,
+            "FlexNet: forgot a neighbor that has no link up and does not announce itself");
+        self.links.forget(via);
+        self.table.remove_neighbor(via.id);
+        self.peers.remove(&via);
+        self.tell_ports_neighbors();
     }
 
     fn on_call(&mut self, call: Calling) {
@@ -445,13 +522,15 @@ impl Flexnet {
     }
 
     fn way_to(&self, station: station::Id) -> Option<Way> {
-        let directly = || {
-            let is_station = |via: &&Via<port::Num>| {
-                self.switch.mac(via.port).and_then(|mac| mac.neighbor_of(station)) == Some(via.id)
-            };
-            self.peers.keys().find(is_station).copied().map(Reached::Directly)
-        };
+        let directly = || self.neighbor_with(station).map(Reached::Directly);
         Way::known(station, &self.neighbors, self.resolve(station).or_else(directly))
+    }
+
+    fn neighbor_with(&self, address: station::Id) -> Option<Via<port::Num>> {
+        let has_it = |via: &&Via<port::Num>| {
+            self.switch.mac(via.port).and_then(|mac| mac.neighbor_of(address)) == Some(via.id)
+        };
+        self.peers.keys().find(has_it).copied()
     }
 
     fn direct_neighbor(&self, port: port::Num, station: station::Id) -> Option<station::Id> {
@@ -489,13 +568,13 @@ impl Flexnet {
         }
     }
 
-    fn tell_ports_ranges(&self) {
+    fn tell_ports_neighbors(&self) {
         let range = |id: station::Id| {
             let only_itself = Addresses { callsign: id.callsign(), ssids: id.ssid().into() };
             self.table.range_of(id).unwrap_or(only_itself)
         };
         let ranges = self.peers.keys().map(|&via| (via, range(via.id))).collect();
-        self.switch.flexnet_ranges_are(&ranges);
+        self.switch.flexnet_neighbors_are(&ranges);
     }
 
     fn reached_at(&self, neighbor: station::Id) -> Option<Via<port::Num>> {
