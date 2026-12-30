@@ -188,12 +188,18 @@ mod tests {
     use crate::node::text_ui::Response;
     use crate::session::mode::Next;
     use crate::test_util::test_state;
+    use urf::netrom::Alias;
+    use urf::netrom::routing;
     use urf::station::testing::id;
     use urf::transport::Called;
 
     async fn ask(line: &str) -> Vec<Response> {
+        ask_of(urf::packetd::testing::Double::offering().protocol(), line).await
+    }
+
+    async fn ask_of(packet: urf::packetd::Protocol, line: &str) -> Vec<Response> {
         let handles = NetworkHandles {
-            packet: Arc::new(urf::packetd::testing::Double::offering().protocol()),
+            packet: Arc::new(packet),
             config: Arc::new(urf_config::testing::config()),
         };
         let mut stack = CommandStack::new(vec![
@@ -233,7 +239,9 @@ mod tests {
         assert_eq!(defs.binds(), Some("NetromCommands"));
         assert_eq!(defs.aligned_with(NetromCommands::signatures()), Ok(()));
         let names: Vec<&str> = defs.commands().iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["NC"]);
+        assert_eq!(names, ["NC", "NNODES", "NROUTES"]);
+        assert_eq!(defs.command("nn").unwrap().usage(), "NN[ODES] [node]");
+        assert_eq!(defs.command("nr").unwrap().usage(), "NR[OUTES]");
     }
 
     #[test]
@@ -306,6 +314,58 @@ mod tests {
         assert_eq!(ask("NC").await, said("*** Usage: NC node\n"));
         assert_eq!(ask("NC 2 W1AW").await, said("*** Usage: NC node\n"));
         assert_eq!(ask("NC V!").await, said("*** NC: node takes a station ID, not \"V!\"\n"));
+    }
+
+    fn knowing_melb() -> urf::packetd::Protocol {
+        let tables = routing::Tables {
+            destinations: vec![routing::Destination {
+                station: id("VK3XYZ"),
+                aliases: vec![Alias::parse("MELB").unwrap()],
+                neighbor: id("VK2DOT-2"),
+                quality: routing::Quality::new(192).unwrap(),
+                word: routing::Word::Netrom {
+                    obsolescence: routing::Obsolescence::count(6).unwrap(),
+                },
+                port: "vhf0".parse().unwrap(),
+            }],
+            neighbors: vec![routing::Neighbor {
+                station: id("VK2DOT-2"),
+                port: "vhf0".parse().unwrap(),
+                quality: routing::Quality::new(192).unwrap(),
+                locked: true,
+            }],
+        };
+        urf::packetd::testing::Double::routing(tables).protocol()
+    }
+
+    #[tokio::test]
+    async fn nnodes_lists_netroms_destinations_or_the_routes_to_one() {
+        assert_eq!(ask_of(knowing_melb(), "NNODES").await, said("Nodes:\nMELB:VK3XYZ\n"));
+        assert_eq!(
+            ask_of(knowing_melb(), "nn melb").await,
+            said("Routes to MELB:VK3XYZ\n> 192 6 vhf0 VK2DOT-2\n")
+        );
+        assert_eq!(ask_of(knowing_melb(), "NNODES VK9NON").await, said("Not found\n"));
+    }
+
+    #[tokio::test]
+    async fn nroutes_lists_netroms_neighbors() {
+        assert_eq!(
+            ask_of(knowing_melb(), "NROUTES").await,
+            said("Routes:\nvhf0 VK2DOT-2 192 1!\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_netrom_listings_say_that_packetd_is_not_attached() {
+        assert_eq!(
+            ask_of(urf::packetd::Protocol::none(), "NNODES").await,
+            said("No nodes \u{2014} packetd not attached\n")
+        );
+        assert_eq!(
+            ask_of(urf::packetd::Protocol::none(), "NROUTES").await,
+            said("No routes \u{2014} packetd not attached\n")
+        );
     }
 
     #[tokio::test]

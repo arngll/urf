@@ -617,8 +617,8 @@ mod tests {
                 "N7LEM > ",
                 concat!(
                     "AC BYE CMS CONNECT DATE DUMP EXIT FLMSG HELP IDLETIME INFO LINKED LINKS LISTEN\n",
-                    "MHEARD MHL MHLV MHU MHUV MHV NC NODES PACLEN PASSWORD PORTS QUIT ROUTES STATS\n",
-                    "USERS VERSION WP\n",
+                    "MHEARD MHL MHLV MHU MHUV MHV NC NNODES NODES NROUTES PACLEN PASSWORD PORTS QUIT\n",
+                    "ROUTES STATS USERS VERSION WP\n",
                 ),
                 "N7LEM > ",
             ]
