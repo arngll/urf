@@ -175,15 +175,16 @@ pub enum Kind {
 
 impl Kind {
     pub fn of<S: Setting>(settings: &[S]) -> Self {
-        if settings.iter().any(S::is_stream) { Self::Stream } else { Self::Packet }
+        if settings.contains(&S::STREAM) { Self::Stream } else { Self::Packet }
     }
 }
 
 pub trait Setting: calls::Value {
     type Name: calls::Value + Copy + Eq + Default + Into<i32> + TryFrom<i32>;
 
+    const STREAM: Self;
+
     fn name(&self) -> Self::Name;
-    fn is_stream(&self) -> bool;
 
     fn conflict(_settings: &[Self]) -> Option<Conflict> {
         None
@@ -204,6 +205,10 @@ impl<S> Default for Settings<S> {
 }
 
 impl<S: Setting> Settings<S> {
+    pub fn stream() -> Self {
+        Self(vec![S::STREAM])
+    }
+
     pub fn new(settings: Vec<S>) -> Result<Self, Conflict> {
         let twice = settings
             .iter()

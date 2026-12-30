@@ -139,6 +139,8 @@ pub enum Setting {
 impl crate::packet::wire::Setting for Setting {
     type Name = OptionName;
 
+    const STREAM: Self = Self::Stream(true);
+
     fn name(&self) -> Self::Name {
         use OptionName as N;
         match self {
@@ -150,10 +152,6 @@ impl crate::packet::wire::Setting for Setting {
             Self::Paclen(_) => N::Paclen,
             Self::Stream(_) => N::Stream,
         }
-    }
-
-    fn is_stream(&self) -> bool {
-        matches!(self, Self::Stream(true))
     }
 }
 

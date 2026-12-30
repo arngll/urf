@@ -209,7 +209,7 @@ pub(super) struct Answered {
 }
 
 pub(super) async fn answered<P: Carries>(rung: &mut Rung<P>) -> Result<Answered, NotConnected> {
-    match rung.answer(Settings::default()).await {
+    match rung.answer(Settings::stream()).await {
         Ok(answered) => {
             let id = CircuitId(answered.number());
             Ok(Answered { id, adapted: circuit::adapt(answered) })

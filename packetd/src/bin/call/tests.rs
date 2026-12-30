@@ -111,7 +111,7 @@ fn a_call_is_placed_over_the_protocol_named() {
                 via: Path::new(vec![id("RELAY")]).unwrap(),
                 port: Some(vhf()),
                 mode: None,
-                options: Settings::default(),
+                options: Settings::stream(),
                 behalf: None,
             },
         }))

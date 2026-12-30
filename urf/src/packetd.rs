@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::monitor::wire::{Event, Watch, Watched};
 use crate::packet::identity::Identity;
+use crate::packet::wire::Settings;
 use crate::packet::{Control, Error, Handle, calls as protocols};
 use crate::retry::Backoff;
 use crate::session;
@@ -462,7 +463,7 @@ impl Attached {
         let placed = match calls::Dial::try_from(endpoint).map_err(failed)? {
             calls::Dial::Ax25 { from, dial } => established(handle.call::<Ax25>(from, dial).await),
             calls::Dial::Netrom { name, user } => {
-                established(handle.call_node_or_alias(name, user).await)
+                established(handle.call_node_or_alias(name, user, Settings::stream()).await)
             }
             calls::Dial::Rose { user, dial } => established(handle.call_rose(user, dial).await),
         };

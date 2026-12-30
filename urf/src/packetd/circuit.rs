@@ -21,7 +21,6 @@ const ASKED_EVERY: Duration = Duration::from_secs(30);
 pub(super) struct Adapted {
     pub(super) circuit: Circuit,
     pub(super) over: CancellationToken,
-    pub(super) paclen: oneshot::Receiver<u32>,
     pub(super) link: watch::Receiver<session::Link>,
 }
 
@@ -29,10 +28,9 @@ pub(super) fn adapt<P: Carries>(circuit: packet::Circuit<P>) -> Adapted {
     let (sent, to_send) = mpsc::channel(QUEUE);
     let (deliver, received) = mpsc::channel(QUEUE);
     let (leave, left) = oneshot::channel();
-    let (known, paclen) = oneshot::channel();
     let ending = Ending::default();
     let writer = circuit.writer();
-    tokio::spawn(write(writer.clone(), known, to_send, ending.clone()));
+    tokio::spawn(write(writer.clone(), to_send, ending.clone()));
     let over = CancellationToken::new();
     let (moved, link) = watch::channel(P::info(circuit.established()).link);
     let reading = read(Attached { circuit, link: moved }, deliver, leave, ending.clone());
@@ -46,7 +44,7 @@ pub(super) fn adapt<P: Carries>(circuit: packet::Circuit<P>) -> Adapted {
     let sender = Sender::ending_with(sent, ending);
     let outbound = Arc::new(Observed { writer, sent: sender.sent() });
     let circuit = Circuit::new(sender, Box::new(stream)).observed_by(outbound);
-    Adapted { circuit, over, paclen, link }
+    Adapted { circuit, over, link }
 }
 
 struct Observed<P: Carries> {
@@ -68,28 +66,23 @@ impl<P: Carries> Outbound for Observed<P> {
     }
 }
 
-async fn paclen<P: Carries>(writer: &packet::Writer<P>) -> u32 {
-    let set = writer.get(P::PACLEN).await.ok().and_then(Result::ok);
-    set.and_then(|setting| P::paclen(&setting)).unwrap_or_else(|| writer.largest_packet())
-}
-
 async fn write<P: Carries>(
     writer: packet::Writer<P>,
-    known: oneshot::Sender<u32>,
     mut to_send: mpsc::Receiver<Sent>,
     ending: Ending,
 ) {
-    let paclen = paclen(&writer).await;
-    let _ = known.send(paclen.min(writer.largest_packet()));
     while let Some(sent) = ending.next(&mut to_send).await {
         match sent {
             Sent::Data(data) => {
-                if writer.write(data, paclen).await.is_err() {
+                if writer.send(data).await.is_err() {
                     return;
                 }
             }
             Sent::Terminal(_) => {}
             Sent::Flush(written) => {
+                if writer.flush().await.is_err() {
+                    return;
+                }
                 let _ = written.send(());
             }
             Sent::Reset => {

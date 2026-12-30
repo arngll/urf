@@ -5,8 +5,6 @@ use bytes::Bytes;
 #[cfg(feature = "circuit")]
 mod far_end;
 #[cfg(feature = "circuit")]
-mod gathering;
-#[cfg(feature = "circuit")]
 mod output;
 #[cfg(feature = "circuit")]
 mod queued;
@@ -17,8 +15,6 @@ mod transport;
 
 #[cfg(feature = "circuit")]
 pub use far_end::{Input, Sink, Source};
-#[cfg(feature = "circuit")]
-pub use gathering::Gathering;
 #[cfg(feature = "circuit")]
 pub use output::{Delivered, Idle, IdleLimit, Output};
 #[cfg(feature = "circuit")]

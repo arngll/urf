@@ -254,7 +254,7 @@ impl Args {
                         via: path(&self.digipeaters)?,
                         port,
                         mode: None,
-                        options: Settings::default(),
+                        options: Settings::stream(),
                         behalf: None,
                     },
                 }
@@ -267,7 +267,7 @@ impl Args {
                     called: self.to_call.as_deref().map(id).transpose()?,
                     via: x25::Digipeaters::DIRECT,
                     user_data: x25::UserData::default(),
-                    options: Settings::default(),
+                    options: Settings::stream(),
                 },
             },
             Protocol::Arngll => return Err(Refused::ArngllNotConnected),
@@ -412,7 +412,8 @@ async fn main() -> anyhow::Result<()> {
                     talk(handle.call::<Ax25>(from, dial).await, asked).await
                 }
                 Dial::Netrom { name, user } => {
-                    talk(handle.call_node_or_alias(name, user).await, asked).await
+                    talk(handle.call_node_or_alias(name, user, Settings::stream()).await, asked)
+                        .await
                 }
                 Dial::Rose { user, dial } => talk(handle.call_rose(user, dial).await, asked).await,
             }
@@ -476,7 +477,9 @@ async fn talk<P: Called>(
         P::PROTOCOL
     );
     if let Some(line) = send {
-        circuit.writer().write(format!("{line}\r").into(), u32::MAX).await?;
+        let writer = circuit.writer();
+        writer.send(format!("{line}\r").into()).await?;
+        writer.flush().await?;
     }
     deliver(circuit, seconds).await.map(|()| 0)
 }

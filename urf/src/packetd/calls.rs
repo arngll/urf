@@ -20,7 +20,6 @@ pub(super) trait Carries: Calls {
     fn user(established: &Self::Established, inbound: bool) -> Option<station::Id>;
     fn named(name: &Self::Name) -> Option<station::Id>;
     fn dialed(source: &Self::Source, dial: &Self::Dial) -> Vec<station::Id>;
-    fn paclen(setting: &Self::Setting) -> Option<u32>;
     fn not_connected(why: Self::NotConnected) -> NotConnected;
     fn ended(why: Self::Ended) -> Close;
     fn lost(why: Self::Lost) -> Loss;
@@ -130,13 +129,6 @@ impl Carries for Ax25 {
         vec![*source, dial.destination]
     }
 
-    fn paclen(setting: &ax25::wire::Setting) -> Option<u32> {
-        match setting {
-            ax25::wire::Setting::Paclen(paclen) => Some(paclen.get()),
-            _ => None,
-        }
-    }
-
     fn not_connected(why: ax25::wire::NotConnected) -> NotConnected {
         match why {
             ax25::wire::NotConnected::Refused => NotConnected::Refused,
@@ -211,13 +203,6 @@ impl Carries for Netrom {
         [Some(*source), Some(dial.user), called].into_iter().flatten().collect()
     }
 
-    fn paclen(setting: &netrom::wire::Setting) -> Option<u32> {
-        match setting {
-            netrom::wire::Setting::Paclen(paclen) => Some(paclen.get()),
-            _ => None,
-        }
-    }
-
     fn not_connected(why: netrom::wire::NotConnected) -> NotConnected {
         match why {
             netrom::wire::NotConnected::Refused => NotConnected::Refused,
@@ -272,13 +257,6 @@ impl Carries for Rose {
 
     fn dialed(source: &rose::wire::Station, dial: &rose::wire::Dial) -> Vec<station::Id> {
         std::iter::once(source.ax25).chain(dial.called).collect()
-    }
-
-    fn paclen(setting: &rose::wire::Setting) -> Option<u32> {
-        match setting {
-            rose::wire::Setting::Paclen(paclen) => Some(paclen.get()),
-            _ => None,
-        }
     }
 
     fn not_connected(why: rose::wire::Cleared) -> NotConnected {
@@ -362,13 +340,13 @@ impl TryFrom<Endpoint> for Dial {
                     via: path(&via)?,
                     port,
                     mode: None,
-                    options: Settings::default(),
+                    options: Settings::stream(),
                     behalf: None,
                 },
             },
             Called::Netrom { dst } => Self::Netrom { name: dst, user: src },
             Called::Rose { dst, called } => {
-                let (via, options) = (rose::wire::Digipeaters::DIRECT, Settings::default());
+                let (via, options) = (rose::wire::Digipeaters::DIRECT, Settings::stream());
                 let user_data = rose::wire::UserData::default();
                 Self::Rose {
                     user: src,

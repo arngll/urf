@@ -78,7 +78,8 @@ The session owns its `circuit::Circuit` and calls:
 - `recv().await`: pulls from the wire.  Blocks until something arrives.
   Returns `Received::Data`, `Received::Reset` when the link beneath
   started over, or `Received::Closed` with the reason when either end
-  or the transport ended the conversation.
+  or the transport ended the conversation.  If it has to wait, it first
+  flushes what was sent since the last flush.
 - `disconnect()`: a non-blocking teardown request.
 
 `circuit::Error` has only one value, `Disconnected`, which means that
@@ -90,6 +91,23 @@ the circuit has closed and takes no more.  The reason is in the
 circuits.
 
 ### Flushing a circuit
+
+A flush does two things.  On a circuit from packetd it says that nothing
+more is coming for now, so packetd sends what it holds of the stream and
+does not wait for more to join it
+([stream-circuits](../../packetd/design/stream-circuits.md), "Flush").  On
+any circuit it is also a question that is answered when what was sent before
+it has been passed on.
+
+A program has nothing more to send when it turns to read, and
+`Circuit::recv` is where it does so.  `recv` therefore flushes the circuit
+itself, if anything has been sent since the last flush and nothing has
+arrived to be read already.  Forwarding sessions, chat and CONVERS links and
+the gateway read their circuits in this way and need no flush of their own.
+`recv` does not wait for the answer, and if the circuit's queue has no room
+for the flush it goes on reading, and flushes at a later call.  A circuit
+that has been split is read through its `Reader`, which cannot flush, because
+the task that reads is then not the one that writes.
 
 `Sender::send` returns when the data is in the circuit's queue, which says
 nothing about whether anyone has read it.  A program that must know, as the
@@ -106,10 +124,10 @@ tells the reader so, and it can't check.  A program that collects several
 items and writes them later, or that puts each one in a queue of its own and
 asks for the next, does not keep the promise, and a flush would be answered
 while the data was still in its hands.  Such a program may read a circuit
-only if the other end never flushes.
+only if the other end does not wait for the answer.
 
-The one thing that flushes a circuit is the terminal that `tty::attach` puts
-on a session's end of it, so the promise binds whoever reads the other end:
+The one thing that waits for the answer is the terminal that `tty::attach` puts
+on a session's end of a circuit, so the promise binds whoever reads the other end:
 the relays to a caller's connection in `telnet`, `ssh` and `webd`, and
 TTY-Link's socket.  The terminal's own reader queues what the caller types,
 and chat links, forwarding sessions and the gateway collect input into lines
@@ -138,7 +156,7 @@ connection, or, for `ssh`, in the queue between a channel and the task that
 encrypts for the whole connection.
 
 On a circuit from packetd the task that writes to packetd answers the flush
-after it has given packetd the data.  How much of that has gone out over
+after it has given packetd the data and the flush itself.  How much of that has gone out over
 the air is what `Outbound` is for.
 
 ### Telling a person of a reset or a loss
@@ -200,7 +218,7 @@ finishes with a Close frame, which tells the page that the session has ended.
 
 `pump` is the same two directions as tasks, for a program that stationd or
 `term` has started: whoever started it has the process to watch as well, and
-may want its output gathered into packets or its terminal resized.  A program
+may want its terminal resized.  A program
 that has closed its input goes on with its output, so a write that fails ends
 nothing there.
 
@@ -323,8 +341,9 @@ exits, and what packetd has not taken is lost.
   `urf::packet`: from `Handle::dial` for a call the station places, or
   by answering a call that rings at an `Endpoint`.  `adapt`
   (`urf/src/packetd/circuit.rs`) makes it a `circuit::Circuit` with three
-  tasks.  One writes what the `Sender` sends to the circuit's `Writer`,
-  in packets of the circuit's paclen.  Once the token is canceled or
+  tasks.  One writes what the `Sender` sends to the circuit's `Writer`.
+  Every circuit is a stream circuit, for a call placed and for one
+  answered, so packetd cuts the packets.  Once the token is canceled or
   the sender dropped, it finishes what was sent before and ends with
   `Disconnect`.  Another reads the circuit's packets, resets and losses
   into the `Reader`, and ends the circuit with packetd's reason when packetd

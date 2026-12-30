@@ -28,7 +28,6 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::far_end::{Input, Octets, Sink, Source, Stream};
-use super::gathering::{Gathering, Held};
 use super::{Idle, IdleLimit, Output};
 use crate::circuit::{Close, Reason, Received, Sent, Size, Terminal};
 
@@ -217,11 +216,12 @@ pub struct Circuit {
     sender: Sender,
     reader: Box<dyn Reader>,
     outbound: Option<Arc<dyn Outbound>>,
+    flushed: u64,
 }
 
 impl Circuit {
     pub fn new(sender: Sender, reader: Box<dyn Reader>) -> Self {
-        Self { sender, reader, outbound: None }
+        Self { sender, reader, outbound: None, flushed: 0 }
     }
 
     #[must_use]
@@ -242,7 +242,22 @@ impl Circuit {
     }
 
     pub async fn recv(&mut self) -> Received {
-        self.reader.recv().await
+        let Self { sender, reader, flushed, .. } = self;
+        let mut reading = reader.recv();
+        let sent = sender.sent.load(Ordering::Relaxed);
+        if sent != *flushed {
+            let (written, _) = oneshot::channel();
+            tokio::select! {
+                biased;
+                received = &mut reading => return received,
+                asked = sender.flush(written) => {
+                    if asked.is_ok() {
+                        *flushed = sent;
+                    }
+                }
+            }
+        }
+        reading.await
     }
 
     pub fn disconnect(&self) {
@@ -314,15 +329,10 @@ pub fn pump<IO>(circuit: Circuit, io: IO) -> Pumped
 where
     IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
 {
-    pump_resized(circuit, io, None, |_| {})
+    pump_resized(circuit, io, |_| {})
 }
 
-pub fn pump_resized<IO>(
-    circuit: Circuit,
-    io: IO,
-    gathering: Option<Gathering>,
-    resize: impl Fn(Size) + Send + 'static,
-) -> Pumped
+pub fn pump_resized<IO>(circuit: Circuit, io: IO, resize: impl Fn(Size) + Send + 'static) -> Pumped
 where
     IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
 {
@@ -334,9 +344,8 @@ where
     let outbound = pump_outbound(reader, to, sender.clone(), hung_up.clone(), Broken::default());
     let outbound = tokio::spawn(outbound).abort_handle();
     let from = Octets::new(from_io);
-    let held = Held::new(gathering);
     let broken = Broken::default();
-    let inbound = pump_inbound(from, sender, held, hung_up.clone(), exited.clone(), broken);
+    let inbound = pump_inbound(from, sender, hung_up.clone(), exited.clone(), broken);
     Pumped { hung_up, exited, done: tokio::spawn(inbound), outbound }
 }
 
@@ -358,9 +367,8 @@ pub async fn carry(
     let broken = Broken::default();
     let over = CancellationToken::new();
     let runs_on = CancellationToken::new();
-    let held = Held::new(None);
     let outbound = pump_outbound(reader, to, sender.clone(), over.clone(), broken.clone());
-    let inbound = pump_inbound(from, sender.clone(), held, over, runs_on, broken.clone());
+    let inbound = pump_inbound(from, sender.clone(), over, runs_on, broken.clone());
     let carrying = async {
         let (mut reader, ()) = tokio::join!(outbound, inbound);
         sender.disconnect();
@@ -406,7 +414,6 @@ async fn quiet_after(exited: &CancellationToken) {
 async fn pump_inbound(
     mut from: impl Source,
     inbound: Sender,
-    mut held: Held,
     hung_up: CancellationToken,
     exited: CancellationToken,
     broken: Broken,
@@ -416,23 +423,11 @@ async fn pump_inbound(
             biased;
             () = hung_up.cancelled() => return,
             next = from.next() => next,
-            () = held.delay_over() => {
-                if send_all(&inbound, held.rest()).await.is_err() {
-                    return;
-                }
-                continue;
-            }
             () = quiet_after(&exited) => break,
         };
         let sent = match next {
-            Ok(Some(Input::Data(data))) => {
-                held.push(&data);
-                send_all(&inbound, std::iter::from_fn(|| held.ready())).await
-            }
-            Ok(Some(Input::Terminal(terminal))) => {
-                let sent = send_all(&inbound, held.rest()).await;
-                sent.and(inbound.set_terminal(terminal).await)
-            }
+            Ok(Some(Input::Data(data))) => inbound.send(data).await,
+            Ok(Some(Input::Terminal(terminal))) => inbound.set_terminal(terminal).await,
             Ok(None) => break,
             Err(why) => {
                 broken.note(why);
@@ -443,16 +438,7 @@ async fn pump_inbound(
             return;
         }
     }
-    if send_all(&inbound, held.rest()).await.is_ok() {
-        inbound.close(broken.close());
-    }
-}
-
-async fn send_all(inbound: &Sender, packets: impl IntoIterator<Item = Bytes>) -> Result<(), Error> {
-    for packet in packets {
-        inbound.send(packet).await?;
-    }
-    Ok(())
+    inbound.close(broken.close());
 }
 
 async fn pump_outbound(

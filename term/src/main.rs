@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: ISC
 
-use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
 use tokio::process::{Child, Command};
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::broadcast;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use stationd_session::program::{Attached, Attachment};
 use stationd_session::pty;
-use urf::circuit::{Gathering, Idle, IdleLimit, Outbound, Output, Pumped, Sender};
+use urf::circuit::{Idle, IdleLimit, Outbound, Output, Pumped, Sender};
 use urf::packetd::handed::Call;
 use urf::stationd::variables::{CONFIG, HANDED};
 use urf_term::far_end::{FarEnd, Input};
@@ -24,10 +23,7 @@ use arguments::{Arguments, Attach};
 
 const TERMINAL: &str = "URF_TERMINAL";
 const GRACE: Duration = Duration::from_secs(5);
-const PACLEN_WITHIN: Duration = Duration::from_secs(2);
 const ASKED_EVERY: Duration = Duration::from_millis(500);
-const GATHER_WITHIN: Duration = Duration::from_millis(250);
-const MOST_GATHERED: NonZeroUsize = NonZeroUsize::new(16 * 1024).unwrap();
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -36,10 +32,8 @@ async fn main() -> anyhow::Result<()> {
     let idle_limit = urf_config::load(Path::new(&config))?.station.idle_limit;
     let connection = urf::stationd::handed_connection()?;
     let (monitor, _) = broadcast::channel(1);
-    let Call { circuit, over, paclen, protocol: _client, .. } =
-        Call::answer(connection, monitor).await?;
-    let paclen = known(paclen).await;
-    let (ours, mut child) = match start(&arguments, paclen) {
+    let Call { circuit, over, protocol: _client, .. } = Call::answer(connection, monitor).await?;
+    let (ours, mut child) = match start(&arguments) {
         Ok(started) => started,
         Err(why) => {
             let _ = circuit.hang_up(Instant::now(), idle_limit).await;
@@ -49,7 +43,7 @@ async fn main() -> anyhow::Result<()> {
     let caller = Caller {
         sender: circuit.sender(),
         outbound: circuit.outbound(),
-        pumped: ours.pump_gathered(circuit, gathering(paclen)),
+        pumped: ours.pump(circuit),
         over,
         idle_limit,
     };
@@ -58,23 +52,13 @@ async fn main() -> anyhow::Result<()> {
     ended.context("cannot learn how the program ended")
 }
 
-async fn known(paclen: oneshot::Receiver<u32>) -> Option<NonZeroU32> {
-    let paclen = tokio::time::timeout(PACLEN_WITHIN, paclen).await.ok()?.ok()?;
-    NonZeroU32::new(paclen)
-}
-
-fn gathering(paclen: Option<NonZeroU32>) -> Gathering {
-    let limit = paclen.and_then(|paclen| paclen.try_into().ok()).unwrap_or(MOST_GATHERED);
-    Gathering { limit, delay: GATHER_WITHIN }
-}
-
-fn start(arguments: &Arguments, paclen: Option<NonZeroU32>) -> std::io::Result<(Attached, Child)> {
+fn start(arguments: &Arguments) -> std::io::Result<(Attached, Child)> {
     let mut command = Command::new(&arguments.program);
     command.args(&arguments.args).env_remove(HANDED).env_remove(TERMINAL);
     let Attachment { ours, program } = match arguments.attach {
         Attach::Socket => Attachment::socket()?,
         Attach::Pty { signals } => {
-            let far_end = FarEnd { input: Input::Line, paclen };
+            let far_end = FarEnd { input: Input::Line };
             command.env(TERMINAL, far_end.to_string());
             Attachment::terminal(pty::Settings { signals, echo: false })?
         }

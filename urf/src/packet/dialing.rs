@@ -93,9 +93,10 @@ impl Handle {
         &self,
         name: station::Id,
         user: station::Id,
+        options: Settings<netrom::wire::Setting>,
     ) -> Result<Circuit<Netrom>, NotConnected<Netrom>> {
         let called = |destination| {
-            let options = Settings::default();
+            let options = options.clone();
             let dial = netrom::wire::Dial { destination, user, through: None, options };
             self.call::<Netrom>(netrom::wire::Name::CallsOnly, dial)
         };

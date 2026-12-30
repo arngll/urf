@@ -393,10 +393,7 @@ it restarts.  A call that ubbnode holds itself does neither.  How
 ubbnode serves such a call is in
 [rf-calls](../../ubbnode/design/rf-calls.md).  A program that knows
 nothing of packetd cannot hold a call, so `term` holds it for the
-program ([term](../../term/design/term.md)).  `term` also gathers what
-the program writes into packets of the circuit's length, waiting up to
-250 ms for a packet to fill, so that a program that prints a line at a
-time does not send a packet for each line.
+program ([term](../../term/design/term.md)).
 
 **The decision.**  The router (`stationd/src/router.rs`) sees a call
 while it rings, as a `urf::session::Ringing`, which it can answer, hand
@@ -692,8 +689,7 @@ or the caller's roles, which `userd` knows.  It does not carry the
 remote address or port either.  They are used to open the session in
 `userd`.  A program on a PTY in a call over the air also has
 `URF_TERMINAL`, in which `term` says how the caller's end of the
-terminal behaves and how long the circuit's packets are
-([term](../../term/design/term.md)).
+terminal behaves ([term](../../term/design/term.md)).
 
 The names in the table are written in `urf::stationd::variables`, which
 every program of the station that sets or reads them uses.

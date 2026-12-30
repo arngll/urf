@@ -105,27 +105,23 @@ The kernel's line discipline is between the program and the caller, and
 The rest is the kernel's default, and the program may change any of it.
 A program that turns the echo on gets an echo.
 
-## Gathering the output
+## The program's output
 
-Many programs write a line at a time.  If each line were sent as it came,
-each would be a packet of its own, and every packet, however short, costs
-the channel a header and an acknowledgment.  `term` therefore gathers
-what the program writes, on either attachment.  From the first bytes it
-reads, it waits until it holds as many as the circuit's packet length or
-until 250 ms have passed, and then sends what it holds.  When it holds
-more than one packet's worth, it sends the full packets at once and keeps
-the rest as the start of the next, which has 250 ms of its own.
+`term` sends what the program writes as soon as it reads it, on either
+attachment.  The circuit is a stream circuit, so packetd decides where
+each packet ends.  Many programs write a line at a time, and packetd joins
+the lines that follow one another closely, sends full packets while more
+is coming, and sends the last piece when the program has been quiet for a
+short time ([stream-circuits](../../packetd/design/stream-circuits.md),
+"When a frame is cut").
 
-What is held when the program exits or closes its output is sent before
-the call is disconnected.  If the packet length is not known, `term`
-gathers by time alone, except that it holds no more than 16 KiB, and
-`urf::packetd` divides what it sends into packets.
+A program that is about to read its input can tell packetd not to wait,
+by flushing the circuit.  `term` cannot do this for the program it runs,
+because nothing on a socket or a pseudo-terminal shows it that the program
+has turned to read.  The quiet time serves instead.
 
-The delay is a constant and not a setting: a quarter of a second is hard
-to notice over the air, and it is long enough for a program that is
-printing a screen to finish it.  Only `term` gathers.  The other programs
-that use `urf::circuit` for a session relay it over the Internet, where a
-short packet costs little and a delayed echo is noticed.
+What the program has written when it exits or closes its output is sent
+before the call is disconnected.
 
 ## How a session ends
 
@@ -164,7 +160,7 @@ The program learns who is calling from the environment that stationd
 sets.  What stationd cannot tell it is how the far end of the terminal
 behaves.  The kernel's terminal settings say that there is no echo, but
 not that the caller sees their own typing anyway.  A program that wants
-to choose a screen format or a packet's worth of text needs to know.
+to choose a screen format needs to know.
 
 On a pseudo-terminal `term` therefore sets `URF_TERMINAL`, a list of
 words separated by spaces, each a name and a value:
@@ -175,11 +171,9 @@ words separated by spaces, each a name and a value:
 | `input=character` | it arrives as each character is typed |
 | `echo=far` | the caller's own terminal shows what they type |
 | `echo=near` | the caller sees only what this end echoes |
-| `paclen=N` | the longest packet the circuit sends, in bytes; absent if it is not known |
 
-Over the air the value is `input=line echo=far` with the circuit's packet
-length, for example `input=line echo=far paclen=128`.  A reader should
-pass over a word it does not know.  The form is `urf_term::far_end`'s.
+Over the air the value is `input=line echo=far`.  A reader should pass
+over a word it does not know.  The form is `urf_term::far_end`'s.
 
 On a socket there is no terminal, and the variable is not set.
 
@@ -191,7 +185,6 @@ On a socket there is no terminal, and the variable is not set.
 | the pseudo-terminal and its settings | `stationd_session::pty` |
 | attaching a program to a terminal or socket | `stationd_session::program` |
 | carrying bytes between a circuit and a program | `urf::circuit::pump` |
-| gathering a program's output into packets | `urf::circuit::Gathering` |
 | disconnecting a caller, or aborting the circuit at the limit | `urf::circuit::Sender::hang_up` |
 | ending a process that outlasts its caller | `stationd_session::child` |
 | answering a call that was handed over | `urf::packetd::handed` |
