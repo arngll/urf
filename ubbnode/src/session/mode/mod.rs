@@ -84,7 +84,7 @@ impl Link for Bridge<'_> {
     }
 
     async fn send(&mut self, data: Bytes) -> Result<(), Gone> {
-        let output = self.state.output_once_quiet(self.tty);
+        let output = self.state.circuit_output();
         self.state.unless_idle(output, self.tty.send_raw(&data)).await.map_err(Gone::from)
     }
 

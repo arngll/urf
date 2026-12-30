@@ -36,8 +36,13 @@ pub struct Port {
     clock: Clock,
 }
 
+async fn send(writer: &TtyWriter, text: impl Into<Bytes>) {
+    let _ = writer.write_text(text.into()).await;
+    let _ = writer.ask_to_flush().await;
+}
+
 async fn say(writer: &TtyWriter, text: &str) {
-    let _ = writer.write_str(&format!("{text}\n")).await;
+    send(writer, format!("{text}\n")).await;
 }
 
 async fn hang_up(attached: &Attachment, text: &str) {
@@ -71,7 +76,7 @@ async fn unless_hung_up(
 }
 
 async fn relay(line: Bytes, to: &TtyWriter) {
-    let _ = to.write_text(Bytes::from([&line[..], b"\n"].concat())).await;
+    send(to, [&line[..], b"\n"].concat()).await;
 }
 
 pub(crate) struct Operator {
@@ -138,7 +143,7 @@ impl Port {
         let told = conversations.len();
         for end in conversations.into_iter().flatten() {
             let line = line.to_owned();
-            tokio::spawn(async move { end.write_str(&line).await });
+            tokio::spawn(async move { send(&end, line).await });
         }
         told
     }

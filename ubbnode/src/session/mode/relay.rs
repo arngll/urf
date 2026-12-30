@@ -175,7 +175,7 @@ pub(super) async fn relay<F: FarEnd>(
     tty: &mut Tty,
     state: &mut State,
 ) -> Option<Leave> {
-    let mut output = state.output_once_quiet(tty);
+    let mut output = state.output(tty);
     loop {
         let idle = state.idle();
         let takes_typing = far_end.takes_typing();
@@ -204,7 +204,7 @@ pub(super) async fn relay<F: FarEnd>(
                     log::debug!("{}: {stopped}", state.id);
                     return None;
                 }
-                output = state.output_once_quiet(tty);
+                output = state.output(tty);
             }
             Then::End(why) => {
                 return state.say(tty, why).await.is_ok().then_some(Leave::Back);

@@ -162,7 +162,7 @@ impl<U: LineUi> LineMode<U> {
                 Got::Gone | Got::Aside(Aside::Hangup) => return Err(None),
                 Got::Aside(Aside::Say(text)) => {
                     tell(state, tty, text).await?;
-                    output = state.output_once_quiet(tty);
+                    output = state.output(tty);
                 }
                 Got::Moved => state.touch(),
                 Got::Idle => {

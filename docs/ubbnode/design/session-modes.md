@@ -324,10 +324,16 @@ own, and leaves it to the link that each program gives it
 ([forward-session](../../messagesd/design/forward-session.md)).
 
 The question is only worth asking once the terminal has passed on what it
-holds, so `Output` begins with a flush.  After a prompt it flushes at once,
-because nothing more is coming.  While text arrives in pieces, from a called
-station or a conference, it waits for half a second without any, so that the
-terminal can still gather small pieces into one packet.
+was given, so an `Output` that waits for delivery begins with a flush.  The
+flush also tells packetd that nothing more is coming, so that it sends the
+last of the text at once
+([stream-circuits](../../packetd/design/stream-circuits.md), "Flush").  A
+mode therefore flushes where it turns from writing to reading: behind a
+prompt, before it reads the other side's answer in a transfer or from a
+forwarding partner, and when it has shown what a called station or a
+conference said.  `State::say` does not flush, because more text usually
+follows what it writes, and a listing that is flushed line by line would go
+out in short packets.
 
 A session relayed by `telnet`, `ssh` or `webd` knows less.  Its flush
 returns when that program has written the text to the caller's connection, and

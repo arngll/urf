@@ -307,9 +307,13 @@ impl TtyWriter {
 
     /// Flush buffered output.
     pub async fn flush(&self) -> Result<(), Error> {
+        self.ask_to_flush().await?.await.map_err(|_| Error::Disconnected)
+    }
+
+    pub async fn ask_to_flush(&self) -> Result<oneshot::Receiver<()>, Error> {
         let (reply, done) = oneshot::channel();
         self.cmd_tx.send(Cmd::Flush(reply)).await.map_err(|_| Error::Disconnected)?;
-        done.await.map_err(|_| Error::Disconnected)
+        Ok(done)
     }
 
     pub async fn apply(&self, change: Change) -> Result<Applied, Error> {

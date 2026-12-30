@@ -147,8 +147,11 @@ end closes the circuit before the reader comes to it.
 TTY-Link's socket keeps less than the whole promise.  Its reader feeds a
 gRPC stream, which asks for the next message when it has encoded the last,
 so the answer says that the text is in the stream's buffer.  That is enough
-for TTY-Link, which flushes only its last words to a party before it hangs
-up and decides nothing by the answer.
+for TTY-Link.  It flushes each line it says or relays to a party, so that
+packetd sends the line at once to a caller over the air, but it does not
+wait for the answer, because one party may take no text while the other goes
+on typing.  It waits only for its last words to a party before it hangs up,
+and decides nothing by the answer.
 
 The answer means that the relay has written the text, and not that the
 caller has it.  Text may still be in the kernel's buffers for the

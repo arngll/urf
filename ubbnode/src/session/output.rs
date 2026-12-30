@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-use std::time::Duration;
-
 use urf::circuit::{Delivered, Idle, Output};
 use urf_term::{Error, Tty};
 
 use super::State;
-
-const QUIET: Duration = Duration::from_millis(500);
 
 impl State {
     pub(crate) async fn deliver(
@@ -29,7 +25,7 @@ impl State {
         tty: &mut Tty,
         text: impl AsRef<[u8]>,
     ) -> Result<(), Stopped> {
-        let output = self.output_once_quiet(tty);
+        let output = self.circuit_output();
         self.unless_idle(output, tty.send_bytes(text.as_ref())).await
     }
 
@@ -61,15 +57,6 @@ impl State {
     pub(crate) fn output(&self, tty: &Tty) -> Output {
         let writer = tty.writer();
         Output::new(async move { writer.flush().await }, self.outbound.clone())
-    }
-
-    pub(crate) fn output_once_quiet(&self, tty: &Tty) -> Output {
-        let writer = tty.writer();
-        let flush = async move {
-            tokio::time::sleep(QUIET).await;
-            writer.flush().await
-        };
-        Output::new(flush, self.outbound.clone())
     }
 }
 

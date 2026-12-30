@@ -145,7 +145,7 @@ async fn exchange(
         for action in actions {
             match action {
                 Action::Send(bytes) => {
-                    let output = state.output_once_quiet(tty);
+                    let output = state.circuit_output();
                     state.unless_idle(output, tty.send_raw(&bytes)).await?;
                 }
                 Action::Error(e) => return Err(Failed::Protocol(e)),
