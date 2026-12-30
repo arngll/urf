@@ -4144,3 +4144,211 @@ fn an_rtt_message_of_ours_is_held_to_the_ports_paclen_and_a_neighbors_goes_back_
     assert_eq!(back.len(), 256);
     assert_eq!(netrom_frames(&link), [Bytes::from(back)]);
 }
+
+fn as_a_stream() -> Settings<Setting> {
+    Settings::new(vec![Setting::Stream(true)]).unwrap()
+}
+
+fn stream_up_to(router: &mut Router, via: Via<port::Num>) -> (CircuitId, session::Session) {
+    let call = Call { settings: as_a_stream(), ..calling(via.id, id("N7LEM")) };
+    let before: BTreeSet<CircuitId> = router.served.keys().copied().collect();
+    let (_, caller) = places(router, call);
+    let added = router.served.keys().find(|circuit| !before.contains(circuit));
+    let circuit = *added.expect("the circuit is served");
+    router.on_local(via, &said_on(circuit, via, Opcode::ConnectAck, (5, 9), &[2]));
+    (circuit, caller)
+}
+
+struct Streaming {
+    router: Router,
+    via: Via<port::Num>,
+    link: Attachment,
+    circuit: CircuitId,
+    caller: session::Session,
+    _frames: crossbeam_channel::Receiver<crate::port::Leaving>,
+}
+
+fn streaming() -> Streaming {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (link, session) = session::attach();
+    router.links.adopt(link_to(via), session);
+    let (circuit, caller) = stream_up_to(&mut router, via);
+    let _ = netrom_frames(&link);
+    Streaming { router, via, link, circuit, caller, _frames }
+}
+
+fn texts_sent(link: &Attachment) -> Vec<Bytes> {
+    let sent = netrom_frames_sent(link);
+    sent.iter()
+        .map(|frame| {
+            let (header, info) = frame.transport().unwrap();
+            assert_eq!((header.opcode(), header.more_follows()), (Opcode::Information, false));
+            info
+        })
+        .collect()
+}
+
+impl Streaming {
+    fn writes(&mut self, circuit: CircuitId, text: &'static str) {
+        let data = Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(text.as_bytes()) };
+        self.steps(Picked::Session(circuit, Ok(data)));
+    }
+
+    fn steps(&mut self, picked: Picked<FromLink, Command, CircuitId>) {
+        let now = self.router.now;
+        assert!(self.router.step(picked, now));
+    }
+
+    fn waits(&mut self, ms: u64) {
+        self.router.now += Duration::from_millis(ms);
+        self.steps(Picked::Nothing);
+    }
+
+    fn channel_is(&self, busy: bool) {
+        let mac = self.router.switch.mac(self.via.port).unwrap();
+        mac.hears_of_channel(crate::busy::Report::Carrier(busy), self.router.now);
+    }
+
+    fn channel_clears(&mut self) {
+        self.steps(Picked::Tap(FromLink::ChannelClear(self.via.port)));
+    }
+}
+
+#[test]
+fn a_stream_circuit_is_cut_at_what_its_link_carries_and_reports_that_size() {
+    let mut stream = streaming();
+    writes(&mut stream.router, stream.circuit, 90);
+    assert_eq!(lengths_sent(&stream.link), [60, 60, 30]);
+    assert_eq!(stream.caller.figures().paclen, Bounded::new(40));
+}
+
+#[test]
+fn a_stream_circuit_is_not_cut_while_a_frame_waits_for_its_link() {
+    let mut stream = streaming();
+    let circuit = stream.circuit;
+    stream.writes(circuit, "a");
+    stream.writes(circuit, "b");
+    stream.writes(circuit, "c");
+    assert_eq!(texts_sent(&stream.link), ["a"]);
+    stream.steps(Picked::Nothing);
+    assert_eq!(texts_sent(&stream.link), ["bc"]);
+}
+
+#[test]
+fn a_stream_circuit_is_not_cut_while_the_channel_is_busy_and_is_when_it_clears() {
+    let mut stream = streaming();
+    let circuit = stream.circuit;
+    stream.channel_is(true);
+    stream.writes(circuit, "a");
+    stream.writes(circuit, "b");
+    assert_eq!(texts_sent(&stream.link), [""; 0]);
+    stream.channel_clears();
+    assert_eq!(texts_sent(&stream.link), ["ab"], "though the channel is taken again");
+    stream.writes(circuit, "c");
+    assert_eq!(texts_sent(&stream.link), [""; 0]);
+    stream.channel_is(false);
+    stream.steps(Picked::Nothing);
+    assert_eq!(texts_sent(&stream.link), ["c"]);
+}
+
+#[test]
+fn a_stream_circuits_remainder_goes_after_its_quiet_time_and_the_router_wakes_for_it() {
+    let mut stream = streaming();
+    let (start, circuit) = (stream.router.now, stream.circuit);
+    stream.writes(circuit, "a");
+    assert_eq!(texts_sent(&stream.link), ["a"]);
+    stream.waits(200);
+    stream.writes(circuit, "b");
+    assert_eq!(texts_sent(&stream.link), [""; 0]);
+    let deadline = served::Thread::deadline(&stream.router);
+    assert_eq!(deadline, Some(start + Duration::from_millis(600)));
+    stream.waits(400);
+    assert_eq!(texts_sent(&stream.link), ["b"]);
+}
+
+#[test]
+fn a_stream_circuits_remainder_waits_no_longer_than_t2_of_its_port() {
+    let mut stream = streaming();
+    let circuit = stream.circuit;
+    stream.writes(circuit, "a");
+    stream.waits(400);
+    assert_eq!(texts_sent(&stream.link), ["a"]);
+    stream.writes(circuit, "b");
+    stream.waits(400);
+    stream.writes(circuit, "c");
+    assert_eq!(texts_sent(&stream.link), [""; 0]);
+    stream.waits(100);
+    assert_eq!(texts_sent(&stream.link), ["bc"], "500 ms after b was written");
+}
+
+#[test]
+fn a_flush_of_a_stream_circuit_sends_its_remainder() {
+    let mut stream = streaming();
+    let circuit = stream.circuit;
+    stream.writes(circuit, "a");
+    stream.waits(200);
+    stream.writes(circuit, "b");
+    assert_eq!(texts_sent(&stream.link), ["a"]);
+    stream.steps(Picked::Session(circuit, Ok(Request::Flush)));
+    assert_eq!(texts_sent(&stream.link), ["b"]);
+}
+
+#[test]
+fn stream_circuits_through_one_neighbor_are_all_cut_when_the_channel_clears() {
+    let mut stream = streaming();
+    let first = stream.circuit;
+    let (second, _caller) = stream_up_to(&mut stream.router, stream.via);
+    let _ = netrom_frames(&stream.link);
+    stream.channel_is(true);
+    stream.writes(first, "one");
+    stream.writes(second, "two");
+    stream.channel_clears();
+    assert_eq!(texts_sent(&stream.link), ["one", "two"]);
+}
+
+#[test]
+fn a_stream_circuit_that_is_disconnected_sends_what_it_holds_first() {
+    let mut stream = streaming();
+    let (circuit, via) = (stream.circuit, stream.via);
+    stream.writes(circuit, "7");
+    stream.waits(200);
+    stream.writes(circuit, "3");
+    assert_eq!(texts_sent(&stream.link), ["7"]);
+    stream.steps(Picked::Session(circuit, Ok(Request::Disconnect(None))));
+    assert_eq!(texts_sent(&stream.link), ["3"]);
+    stream.router.on_local(via, &said_on(circuit, via, Opcode::InformationAck, (0, 2), b""));
+    assert_eq!(opcodes_sent(&stream.link), [Opcode::DisconnectRequest]);
+}
+
+#[tokio::test]
+async fn a_circuit_answered_as_a_stream_is_cut_and_one_answered_without_is_not() {
+    for (settings, expected) in [(as_a_stream(), vec!["ab"]), (Settings::default(), vec!["a", "b"])]
+    {
+        let (mut router, small, _large, _frames) = test_router();
+        let calls = listening_at(&router, "NJ7P-1");
+        let via = Via { id: id("VK2AAA"), port: small };
+        let (link, session) = session::attach();
+        router.links.adopt(link_to(via), session);
+        router.on_local(via, &asked_by("VK2AAA-3", "NJ7P-1"));
+        let Some(Incoming::Circuit { held, .. }) = calls.try_take() else {
+            panic!("a NET/ROM call is offered held");
+        };
+        let accepted = tokio::spawn(held.accept(settings));
+        tokio::task::yield_now().await;
+        let now = router.now;
+        assert!(router.step(Picked::Nothing, now));
+        let _caller = accepted.await.unwrap().expect("accepted");
+        let _ = netrom_frames(&link);
+        let circuit = CircuitId::new(1, 1);
+        let mac = router.switch.mac(small).unwrap();
+        mac.hears_of_channel(crate::busy::Report::Carrier(true), now);
+        for text in ["a", "b"] {
+            let data = Bytes::from_static(text.as_bytes());
+            let written = Request::Data { pid: Pid::NoLayer3, data };
+            assert!(router.step(Picked::Session(circuit, Ok(written)), now));
+        }
+        assert!(router.step(Picked::Tap(FromLink::ChannelClear(small)), now));
+        assert_eq!(texts_sent(&link), expected);
+    }
+}

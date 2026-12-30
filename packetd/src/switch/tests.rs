@@ -5249,3 +5249,33 @@ fn a_call_placed_while_many_commands_wait_is_given_to_management() {
         .collect();
     assert_eq!(asked, [key]);
 }
+
+#[test]
+fn a_clear_channel_is_told_to_netrom_and_rose_where_the_port_runs_them_and_not_to_flexnet() {
+    let (handle, _mgmt_rx, _port_rxs) = test_handle(&["vhf", "uhf"]);
+    let owners = [Owner::Netrom, Owner::Rose, Owner::Flexnet];
+    let heard = owners.map(|owner| (owner, crossbeam_channel::unbounded()));
+    let taps = Taps(heard.iter().map(|(owner, (tap, _))| (*owner, tap.clone())).collect());
+    let handle = handle.with_taps(taps);
+    let node = id("NJ7P");
+    handle.mac(VHF).unwrap().answer(port::Answers {
+        address: Some(node),
+        layer3: [(Owner::Netrom, node), (Owner::Rose, node), (Owner::Flexnet, node)].into(),
+        flexnet: None,
+        digipeat: vec![],
+        hamaddr: None,
+    });
+    let told = || {
+        heard.each_ref().map(|(_, (_, rx))| {
+            let clear = |from_link| match from_link {
+                FromLink::ChannelClear(port) => port,
+                other => panic!("not a clear channel: {other:?}"),
+            };
+            rx.try_iter().map(clear).collect::<Vec<_>>()
+        })
+    };
+    handle.channel_clear(VHF);
+    assert_eq!(told(), [vec![VHF], vec![VHF], vec![]]);
+    handle.channel_clear(UHF);
+    assert_eq!(told(), [vec![UHF], vec![], vec![]]);
+}

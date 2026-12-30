@@ -2379,3 +2379,147 @@ fn a_circuits_round_trip_is_none_until_one_is_measured() {
     let _ = c.on_frame(start + Duration::from_secs(3), &iack(1), Bytes::new());
     assert_eq!(c.round_trip(), Some(Duration::from_secs(3)));
 }
+
+const T2: Duration = Duration::from_secs(10);
+
+fn streaming(params: Params) -> Circuit {
+    let (mut c, _) = connecting(Params { paclen: NonZeroUsize::new(4).unwrap(), ..params });
+    c.send_as_stream(T2);
+    let ack = hdr(LOCAL, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
+    let _ = c.on_frame(t0(), &ack, Bytes::from_static(&[127]));
+    assert!(c.is_connected());
+    c
+}
+
+fn writes(c: &mut Circuit, now: Instant, data: &'static [u8]) {
+    let effects = c.send(now, Bytes::from_static(data));
+    assert_eq!(effects.transmit, []);
+}
+
+fn streamed(effects: &Effects) -> Vec<(u8, &[u8])> {
+    let frames = effects.transmit.iter();
+    frames
+        .map(|out| {
+            assert_eq!(out.header.opcode(), Opcode::Information);
+            assert!(!out.header.more_follows());
+            (out.header.tx_seq(), &out.info[..])
+        })
+        .collect()
+}
+
+#[test]
+fn a_stream_is_cut_at_the_paclen_and_its_remainder_goes_after_the_quiet_time() {
+    let mut c = streaming(params());
+    let start = t0();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    writes(&mut c, at(0), b"ab");
+    writes(&mut c, at(1), b"cdef");
+    assert_eq!(streamed(&c.cut(at(1))), [(0, &b"abcd"[..])]);
+    assert_eq!(c.next_cut(), Some(at(3)));
+    assert_eq!(streamed(&c.cut(at(2))), []);
+    assert_eq!(streamed(&c.cut(at(3))), [(1, &b"ef"[..])]);
+    assert_eq!(c.next_cut(), None);
+}
+
+#[test]
+fn a_flushed_stream_sends_its_remainder_at_the_next_cut() {
+    let mut c = streaming(params());
+    let start = t0();
+    writes(&mut c, start, b"a");
+    writes(&mut c, start + Duration::from_secs(1), b"b");
+    let now = start + Duration::from_secs(1);
+    assert_eq!(streamed(&c.cut(now)), []);
+    assert_eq!(c.flush(), Effects::default());
+    assert_eq!(streamed(&c.cut(now)), [(0, &b"ab"[..])]);
+}
+
+#[test]
+fn a_stream_is_cut_no_further_than_the_window_and_an_acknowledgment_alone_cuts_nothing() {
+    let mut c = streaming(windowed(2));
+    let now = t0();
+    writes(&mut c, now, b"abcdefghijkl");
+    assert_eq!(c.queued(), 3);
+    assert_eq!(streamed(&c.cut(now)), [(0, &b"abcd"[..]), (1, b"efgh")]);
+    assert_eq!((c.queued(), c.next_cut()), (1, None));
+    assert_eq!(c.on_frame(now, &iack(1), Bytes::new()).transmit, []);
+    assert_eq!(c.next_cut(), Some(now));
+    assert_eq!(streamed(&c.cut(now)), [(2, &b"ijkl"[..])]);
+}
+
+#[test]
+fn a_choked_circuit_does_not_cut_its_stream_and_t1_ends_the_wait() {
+    let mut c = streaming(params());
+    let now = t0();
+    writes(&mut c, now, b"abcd");
+    let effects = c.on_frame(now, &iack(0).with_flags(false, false, true), Bytes::new());
+    assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO)));
+    assert_eq!(c.next_cut(), None);
+    assert_eq!(streamed(&c.cut(now)), []);
+    let _ = c.t1_expired(now + RTO);
+    assert_eq!(streamed(&c.cut(now + RTO)), [(0, &b"abcd"[..])]);
+}
+
+#[test]
+fn a_streams_goodbye_sends_what_it_holds_and_waits_for_its_acknowledgment() {
+    let mut c = streaming(params());
+    let start = t0();
+    let now = start + Duration::from_secs(1);
+    writes(&mut c, start, b"7");
+    writes(&mut c, now, b"3");
+    assert_eq!(c.disconnect().transmit, []);
+    assert_eq!(streamed(&c.cut(now)), [(0, &b"73"[..])]);
+    let effects = c.on_frame(now, &iack(1), Bytes::new());
+    assert_eq!(sent(&effects), [(0, 0, Opcode::DisconnectRequest, &b""[..])]);
+}
+
+#[test]
+fn what_is_written_to_a_stream_before_its_circuit_is_up_is_cut_once_it_is() {
+    let (mut c, _) = connecting(Params { paclen: NonZeroUsize::new(4).unwrap(), ..params() });
+    c.send_as_stream(T2);
+    let now = t0();
+    writes(&mut c, now, b"abcd");
+    assert_eq!(c.next_cut(), None);
+    assert_eq!(c.cut(now), Effects::default());
+    let ack = hdr(LOCAL, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
+    assert_eq!(c.on_frame(now, &ack, Bytes::from_static(&[127])).transmit, []);
+    assert_eq!(streamed(&c.cut(now)), [(0, &b"abcd"[..])]);
+}
+
+#[test]
+fn each_write_of_a_stream_counts_once_when_the_frame_it_ends_in_is_acknowledged() {
+    let mut c = streaming(params());
+    let now = t0();
+    for write in [&b"ab"[..], b"cde", b"f"] {
+        writes(&mut c, now, write);
+    }
+    assert_eq!(c.unsent(), 3);
+    assert_eq!(streamed(&c.cut(now)), [(0, &b"abcd"[..]), (1, b"ef")]);
+    assert_eq!(c.unsent(), 0);
+    let _ = c.on_frame(now, &iack(1), Bytes::new());
+    assert_eq!(c.messages_acknowledged(), 1);
+    let _ = c.on_frame(now, &iack(2), Bytes::new());
+    assert_eq!(c.messages_acknowledged(), 3);
+}
+
+#[test]
+fn a_stream_is_cut_to_what_its_link_carries_from_the_next_cut_on() {
+    let mut c = streaming(windowed(1));
+    let now = t0();
+    writes(&mut c, now, b"abcdefg");
+    assert_eq!(c.cut_size(), NonZeroUsize::new(4));
+    assert_eq!(streamed(&c.cut(now)), [(0, &b"abcd"[..])]);
+    c.fit(NonZeroUsize::new(2).unwrap());
+    assert_eq!(c.cut_size(), NonZeroUsize::new(2));
+    let _ = c.on_frame(now, &iack(1), Bytes::new());
+    assert_eq!(streamed(&c.cut(now)), [(1, &b"ef"[..])]);
+    assert_eq!(connected(params()).cut_size(), None);
+}
+
+#[test]
+fn an_aborted_stream_drops_what_it_holds() {
+    let mut c = streaming(params());
+    let now = t0();
+    writes(&mut c, now, b"abcd");
+    assert_eq!(sent(&c.abort()), [(0, 0, Opcode::DisconnectRequest, &b""[..])]);
+    assert_eq!((c.unsent(), c.next_cut()), (0, None));
+}

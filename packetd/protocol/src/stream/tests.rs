@@ -36,6 +36,19 @@ fn stream_with_interval(start: Instant, interval: Duration, hold_limit: Duration
 }
 
 #[test]
+fn a_cleared_stream_holds_nothing_and_forgets_its_flush() {
+    let start = Instant::now();
+    let mut stream = Stream::new(ticks(100));
+    stream.write(start, text("a"));
+    stream.flush();
+    stream.clear();
+    assert_eq!((stream.held(), stream.unsent()), (0, 0));
+    assert_eq!(stream.due_at(size(8), Link::Open), None);
+    stream.write(start + ticks(10), text("b"));
+    assert_eq!(stream.due_at(size(8), Link::Open), Some(start + ticks(30)));
+}
+
+#[test]
 fn a_first_short_write_goes_at_once() {
     let now = Instant::now();
     let mut stream = Stream::new(ticks(100));
