@@ -404,7 +404,8 @@ command "lb*" category="Mail" help="List bulletins" bind="list-bulletins" return
 `bind=` names the operation.  A command without it binds the operation
 that has the command's own name in lower case.  The set is a Rust enum
 with one variant per operation and typed fields: `BbsCommands`,
-`NodeCommands`, `StationCommands`, `SysopCommands` and one per service.
+`NodeCommands`, `StationCommands`, `SysopCommands`, one per network
+protocol and one per service.
 Each implements `Bound`, which has three parts:
 
 - `NAME`, which the file's `binds` must match.
@@ -624,17 +625,18 @@ In the `ubbnode` crate:
 The node's commands are definitions files under
 `ubbnode/src/node/definitions/`, each bound to a command set in the
 directory above: `node.kdl` (`NodeCommands`, `node_commands.rs`),
-`station.kdl` (`StationCommands`, `station_commands.rs`), `wp.kdl`,
-`cms.kdl`, `mail.kdl`, `chat.kdl`, `convers.kdl` and `aprs.kdl`
+`station.kdl` (`StationCommands`, `station_commands.rs`), `ax25.kdl`,
+`netrom.kdl` and `rose.kdl` (`network_commands.rs`), `wp.kdl`, `cms.kdl`,
+`mail.kdl`, `chat.kdl`, `convers.kdl` and `aprs.kdl`
 (`service_commands.rs`), and, for a sysop, `sysop.kdl` (`SysopCommands`,
 `sysop_commands.rs`) and `aprs_sysop.kdl` (`AprsSysopCommands`,
 `service_commands.rs`).  `ui.kdl` has HELP, `?` and PASSWORD, which the
-text UI reads before the stack.  `?` prints the names of the commands
-the stack has, which each parser supplies (`CommandParser::names`).
-`HELP` or `?`  with a word looks the word up as a call would and prints
-that command's usage and help line, or what an abbreviation stands for.
-The stack handles `def` and `end` itself: while a definition is open,
-every line the UI is given goes to it.
+text UI reads before the stack.  `?` prints the names of the commands the
+stack has, which each parser supplies (`CommandParser::names`).  `HELP` or
+`?`  with a word looks the word up as a call would and prints that
+command's usage and help line, or what an abbreviation stands for.  The
+stack handles `def` and `end` itself: while a definition is open, every
+line the UI is given goes to it.
 
 The BBS's commands are in `ubbnode/src/bbs/definitions/bbs.kdl`, bound
 to `BbsCommands` over the session's `Bbs`, with the LinBPQ spellings

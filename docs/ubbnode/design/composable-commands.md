@@ -64,8 +64,11 @@ Top:     AprsSysopCommands   — if the sysop's, and APRS is configured
          SysopCommands       — if the session is the sysop's
          ┆
          StationCommands     — always present
+         Ax25Commands        — always present
          WpCommands          — always present
          CmsCommands         — always present
+         NetromCommands      — if the station has a NET/ROM node
+         RoseCommands        — if the station has a ROSE node
          Enter (BBS)         — if mail is configured
          Enter (CHAT)        — if chat is configured
          Enter (CONVERS)     — if CONVERS is configured
@@ -88,11 +91,15 @@ These are the commands of each parser.  The definitions are in
 - Session management: BYE, QUIT, EXIT, LISTEN, PACLEN, IDLETIME
 - Connection: CONNECT
 - Information: VERSION, DATE, USERS, INFO, STATS, DUMP, LINKED
-- Abbreviations: NC, TIME, CAL, WHO
+- Abbreviations: TIME, CAL, WHO
 
 **Station** (always present):
 - Ports: PORTS, MHEARD and its variants
 - NET/ROM: NODES, LINKS, ROUTES
+
+**AX.25** (always present), **NET/ROM** and **ROSE** (each if configured):
+- AC, NC and RC, which place a call by that protocol
+  ([connect-commands](connect-commands.md))
 
 **White Pages and CMS** (always present):
 - WP, CMS, FLMSG

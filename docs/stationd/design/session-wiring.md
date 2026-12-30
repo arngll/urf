@@ -481,4 +481,5 @@ This is what urf does with the circuits that packetd gives it.
   is reported as such and not read as a port with leading zeros.
   `Target::parse` (`ubbnode/src/node/connect.rs`) decides this from the
   digits as they were typed, so the operator does not have to mark an
-  address as one.
+  address as one.  `RC` takes the same address and station, on a node
+  that does ROSE.

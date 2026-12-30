@@ -1,5 +1,184 @@
 // SPDX-License-Identifier: ISC
 
+use crate::command::eval::Commands;
+use crate::command::eval::Evaluated;
+use crate::definitions::Binding;
+use crate::definitions::Diagnostic;
+use crate::definitions::Invocation;
+use crate::definitions::Value;
+use crate::definitions::ValueType;
+use crate::definitions::bind::Bound;
+use crate::definitions::bind::Reads;
+use crate::definitions::bind::Signature;
+use crate::definitions::parsed_once;
+use crate::node::connect::Target;
+use crate::session::State;
+use async_trait::async_trait;
+use std::sync::Arc;
+use urf::rose;
+use urf::station;
+use urf_mail::octets;
+
+pub(crate) const AX25: &str = include_str!("definitions/ax25.kdl");
+pub(crate) const NETROM: &str = include_str!("definitions/netrom.kdl");
+pub(crate) const ROSE: &str = include_str!("definitions/rose.kdl");
+
+parsed_once! { pub(crate) fn ax25_definitions() -> Binding<Ax25Commands> = AX25; }
+parsed_once! { pub(crate) fn netrom_definitions() -> Binding<NetromCommands> = NETROM; }
+parsed_once! { pub(crate) fn rose_definitions() -> Binding<RoseCommands> = ROSE; }
+
+#[derive(Clone)]
+pub(crate) struct NetworkHandles {
+    pub packet: Arc<urf::packetd::Protocol>,
+    pub config: Arc<urf_config::Config>,
+}
+
+const AX25_SIGNATURES: &[Signature] = &[Signature {
+    operation: "ac",
+    params: &[Reads::optional("target", ValueType::Text)],
+    quals: &[],
+}];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Ax25Commands {
+    Call(Target),
+}
+
+impl Bound for Ax25Commands {
+    const NAME: &'static str = "Ax25Commands";
+
+    fn signatures() -> &'static [Signature] {
+        AX25_SIGNATURES
+    }
+
+    fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        match operation {
+            "ac" => {
+                Ok(Self::Call(Target::parse_ax25(bound.text_opt("target")?.unwrap_or_default())?))
+            }
+            other => Err(Diagnostic::unknown(other)),
+        }
+    }
+}
+
+#[async_trait]
+impl Commands for Ax25Commands {
+    type Context = NetworkHandles;
+
+    async fn run(
+        self,
+        context: &mut Self::Context,
+        _state: &mut State,
+    ) -> Result<Evaluated, Diagnostic> {
+        match self {
+            Self::Call(target) => Ok(target.call("AC", &context.packet, &context.config)),
+        }
+    }
+}
+
+const NETROM_SIGNATURES: &[Signature] = &[Signature {
+    operation: "nc",
+    params: &[Reads::required("node", ValueType::Station)],
+    quals: &[],
+}];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NetromCommands {
+    Connect { dst: station::Id },
+}
+
+impl Bound for NetromCommands {
+    const NAME: &'static str = "NetromCommands";
+
+    fn signatures() -> &'static [Signature] {
+        NETROM_SIGNATURES
+    }
+
+    fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        match operation {
+            "nc" => Ok(Self::Connect { dst: bound.station("node")? }),
+            other => Err(Diagnostic::unknown(other)),
+        }
+    }
+}
+
+#[async_trait]
+impl Commands for NetromCommands {
+    type Context = NetworkHandles;
+
+    async fn run(
+        self,
+        context: &mut Self::Context,
+        _state: &mut State,
+    ) -> Result<Evaluated, Diagnostic> {
+        match self {
+            Self::Connect { dst } => {
+                Ok(Target::Netrom { dst }.call("NC", &context.packet, &context.config))
+            }
+        }
+    }
+}
+
+const ROSE_SIGNATURES: &[Signature] = &[Signature {
+    operation: "rc",
+    params: &[
+        Reads::required("address", ValueType::Word),
+        Reads::optional("station", ValueType::Station),
+    ],
+    quals: &[],
+}];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RoseCommands {
+    Call { dst: rose::Address, called: Option<station::Id> },
+}
+
+fn x121(bound: &Invocation<'_>) -> Result<rose::Address, Diagnostic> {
+    let typed = bound.word("address")?;
+    octets::parse::<rose::Address>(&typed).ok_or_else(|| Diagnostic::Malformed {
+        verb: bound.verb.name.clone(),
+        what: octets::between("", typed, " is not an X.121 address (10 digits)"),
+    })
+}
+
+impl Bound for RoseCommands {
+    const NAME: &'static str = "RoseCommands";
+
+    fn signatures() -> &'static [Signature] {
+        ROSE_SIGNATURES
+    }
+
+    fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        match operation {
+            "rc" => Ok(Self::Call {
+                dst: x121(bound)?,
+                called: match bound.param("station")? {
+                    Some(Value::Station(id)) => Some(*id),
+                    _ => None,
+                },
+            }),
+            other => Err(Diagnostic::unknown(other)),
+        }
+    }
+}
+
+#[async_trait]
+impl Commands for RoseCommands {
+    type Context = NetworkHandles;
+
+    async fn run(
+        self,
+        context: &mut Self::Context,
+        _state: &mut State,
+    ) -> Result<Evaluated, Diagnostic> {
+        match self {
+            Self::Call { dst, called } => {
+                Ok(Target::Rose { dst, called }.call("RC", &context.packet, &context.config))
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -9,36 +188,24 @@ mod tests {
     use crate::node::text_ui::Response;
     use crate::session::mode::Next;
     use crate::test_util::test_state;
-    use std::sync::Arc;
-    use urf::rose;
     use urf::station::testing::id;
     use urf::transport::Called;
 
-    fn handles(config: urf_config::Config) -> NetworkHandles {
-        NetworkHandles {
-            packet: Arc::new(urf::packetd::testing::Double::offering().protocol()),
-            config: Arc::new(config),
-        }
-    }
-
     async fn ask(line: &str) -> Vec<Response> {
-        ask_with(urf_config::testing::config(), line).await
-    }
-
-    async fn ask_with(config: urf_config::Config, line: &str) -> Vec<Response> {
+        let handles = NetworkHandles {
+            packet: Arc::new(urf::packetd::testing::Double::offering().protocol()),
+            config: Arc::new(urf_config::testing::config()),
+        };
         let mut stack = CommandStack::new(vec![
             Box::new(DefinitionsParser::<Ax25Commands>::new(
                 ax25_definitions().clone(),
-                handles(config.clone()),
+                handles.clone(),
             )),
             Box::new(DefinitionsParser::<NetromCommands>::new(
                 netrom_definitions().clone(),
-                handles(config.clone()),
+                handles.clone(),
             )),
-            Box::new(DefinitionsParser::<RoseCommands>::new(
-                rose_definitions().clone(),
-                handles(config),
-            )),
+            Box::new(DefinitionsParser::<RoseCommands>::new(rose_definitions().clone(), handles)),
         ]);
         stack.dispatch(line, &mut test_state()).await
     }
@@ -125,11 +292,8 @@ mod tests {
 
     #[tokio::test]
     async fn nc_to_an_address_that_this_station_answers_goes_over_the_loopback() {
-        let mut config = urf_config::testing::config();
-        config.netrom =
-            Some(urf::packet::identity::Netrom { id: id("N7LEM-3"), routes: Vec::new() });
         assert_eq!(
-            ask_with(config, "NC N7LEM").await,
+            ask("NC N7LEM").await,
             calls(
                 "Connecting to N7LEM...\n",
                 Called::Ax25 { port: None, dst: id("N7LEM"), via: Vec::new() }

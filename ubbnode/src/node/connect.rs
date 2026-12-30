@@ -5,11 +5,16 @@
 //! digipeaters after VIA, is an AX.25 link.  Ten digits, with or without a
 //! callsign after them, is a ROSE circuit.
 
+use crate::command::eval::Control;
+use crate::command::eval::Evaluated;
 use crate::definitions::Diagnostic;
+use crate::definitions::Value;
+use crate::session::mode::Next;
 use bstr::BString;
 use urf::port;
 use urf::rose;
 use urf::station;
+use urf::transport::Called;
 use urf_mail::octets;
 use winnow::ascii::multispace1;
 use winnow::combinator::{delimited, preceded, separated};
@@ -22,36 +27,68 @@ pub(crate) const USAGE: &str = "C[ONNECT] address | port address [VIA digi,...] 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Target {
     Netrom { dst: station::Id },
-    Ax25 { port: port::Num, dst: station::Id, via: Vec<station::Id> },
+    Ax25 { port: Option<port::Num>, dst: station::Id, via: Vec<station::Id> },
     Rose { dst: rose::Address, called: Option<station::Id> },
 }
 
-fn usage() -> Diagnostic {
-    Diagnostic::Usage(USAGE.to_owned())
+struct Syntax {
+    verb: &'static str,
+    usage: &'static str,
 }
 
-fn malformed(what: impl Into<BString>) -> Diagnostic {
-    Diagnostic::Malformed { verb: "CONNECT".to_owned(), what: what.into() }
-}
+const CONNECT: Syntax = Syntax { verb: "CONNECT", usage: USAGE };
+const AC: Syntax = Syntax { verb: "AC", usage: "AC [port] address [VIA digi,...]" };
 
-fn station_id(raw: &str) -> Result<station::Id, Diagnostic> {
-    if raw.eq_ignore_ascii_case("via") {
-        return Err(usage());
+impl Syntax {
+    fn usage(&self) -> Diagnostic {
+        Diagnostic::Usage(self.usage.to_owned())
     }
-    raw.parse::<station::Id>().map_err(|e| malformed(format!("bad address '{raw}': {e}")))
+
+    fn malformed(&self, what: impl Into<BString>) -> Diagnostic {
+        Diagnostic::Malformed { verb: self.verb.to_owned(), what: what.into() }
+    }
+
+    fn utf8<'a>(&self, text: &'a [u8]) -> Result<&'a str, Diagnostic> {
+        std::str::from_utf8(text)
+            .map_err(|_| self.malformed(octets::between("bad address '", text, "'")))
+    }
+
+    fn station_id(&self, raw: &str) -> Result<station::Id, Diagnostic> {
+        if raw.eq_ignore_ascii_case("via") {
+            return Err(self.usage());
+        }
+        raw.parse::<station::Id>().map_err(|e| self.malformed(format!("bad address '{raw}': {e}")))
+    }
+
+    fn digipeaters(&self, input: &mut &str) -> Result<Vec<station::Id>, Diagnostic> {
+        match next_word(input) {
+            None => Ok(Vec::new()),
+            Some(word) if word.eq_ignore_ascii_case("via") => {
+                let via: Vec<station::Id> = digis
+                    .parse_next(input)
+                    .map_err(|_| self.usage())?
+                    .into_iter()
+                    .map(|raw| self.station_id(raw))
+                    .collect::<Result<_, _>>()?;
+                if via.is_empty() {
+                    return Err(self.usage());
+                }
+                Ok(via)
+            }
+            Some(_) => Err(self.usage()),
+        }
+    }
 }
 
 impl Target {
     /// Parse the text after CONNECT.
     pub(crate) fn parse(text: impl AsRef<[u8]>) -> Result<Self, Diagnostic> {
-        let text = text.as_ref().trim_ascii();
-        let mut input = std::str::from_utf8(text)
-            .map_err(|_| malformed(octets::between("bad address '", text, "'")))?;
-        let first = word.parse_next(&mut input).map_err(|_| usage())?;
+        let mut input = CONNECT.utf8(text.as_ref().trim_ascii())?;
+        let first = word.parse_next(&mut input).map_err(|_| CONNECT.usage())?;
         if let Ok(dst) = first.parse::<rose::Address>() {
-            let called = next_word(&mut input).map(station_id).transpose()?;
+            let called = next_word(&mut input).map(|raw| CONNECT.station_id(raw)).transpose()?;
             if !input.trim().is_empty() {
-                return Err(usage());
+                return Err(CONNECT.usage());
             }
             return Ok(Self::Rose { dst, called });
         }
@@ -59,38 +96,81 @@ impl Target {
             let port =
                 if first.len() < rose::DIGITS { first.parse::<port::Num>().ok() } else { None };
             let port = port.ok_or_else(|| {
-                malformed(format!(
+                CONNECT.malformed(format!(
                     "{first} is not a port (1-65535) or an X.121 address (10 digits)"
                 ))
             })?;
-            let dst = station_id(next_word(&mut input).ok_or_else(usage)?)?;
-            let via = match next_word(&mut input) {
-                None => Vec::new(),
-                Some(word) if word.eq_ignore_ascii_case("via") => {
-                    let via: Vec<station::Id> = digis
-                        .parse_next(&mut input)
-                        .map_err(|_| usage())?
-                        .into_iter()
-                        .map(station_id)
-                        .collect::<Result<_, _>>()?;
-                    if via.is_empty() {
-                        return Err(usage());
-                    }
-                    via
-                }
-                Some(_) => return Err(usage()),
-            };
-            return Ok(Self::Ax25 { port, dst, via });
+            let dst = CONNECT.station_id(next_word(&mut input).ok_or_else(|| CONNECT.usage())?)?;
+            let via = CONNECT.digipeaters(&mut input)?;
+            return Ok(Self::Ax25 { port: Some(port), dst, via });
         }
-        let dst = station_id(first)?;
+        let dst = CONNECT.station_id(first)?;
         match next_word(&mut input) {
             None => Ok(Self::Netrom { dst }),
-            Some(word) if word.eq_ignore_ascii_case("via") => Err(malformed(
+            Some(word) if word.eq_ignore_ascii_case("via") => Err(CONNECT.malformed(
                 "digipeaters need a port: CONNECT port address VIA digi,...".to_owned(),
             )),
-            Some(_) => Err(usage()),
+            Some(_) => Err(CONNECT.usage()),
         }
     }
+
+    pub(crate) fn parse_ax25(text: impl AsRef<[u8]>) -> Result<Self, Diagnostic> {
+        let mut input = AC.utf8(text.as_ref().trim_ascii())?;
+        let first = word.parse_next(&mut input).map_err(|_| AC.usage())?;
+        let (port, dst) = if first.bytes().all(|b| b.is_ascii_digit()) {
+            let port = first
+                .parse::<port::Num>()
+                .map_err(|_| AC.malformed(format!("{first} is not a port (1-65535)")))?;
+            (Some(port), next_word(&mut input).ok_or_else(|| AC.usage())?)
+        } else {
+            (None, first)
+        };
+        let dst = AC.station_id(dst)?;
+        let via = AC.digipeaters(&mut input)?;
+        Ok(Self::Ax25 { port, dst, via })
+    }
+
+    pub(crate) fn call(
+        self,
+        verb: &str,
+        packet: &urf::packetd::Protocol,
+        config: &urf_config::Config,
+    ) -> Evaluated {
+        let called = match self {
+            // A call to an address that this station answers goes
+            // over packetd's loopback, so the call names no
+            // port.  A NET/ROM circuit would not work, because
+            // packetd offers one only to a NET/ROM listener, and
+            // most of the station's services listen on AX.25.
+            Self::Netrom { dst } if answers_here(config, &dst) => {
+                Called::Ax25 { port: None, dst, via: Vec::new() }
+            }
+            Self::Netrom { dst } => Called::Netrom { dst },
+            Self::Ax25 { port: None, dst, via } => Called::Ax25 { port: None, dst, via },
+            Self::Ax25 { port: Some(port), dst, via } => {
+                let ports = packet.ports();
+                let Some(port) = urf::transport::named(&ports, port) else {
+                    return Evaluated::text(format!("*** {verb}: there is no port {port}\n"));
+                };
+                Called::Ax25 { port: Some(port.to_owned()), dst, via }
+            }
+            Self::Rose { dst, called } => Called::Rose { dst, called },
+        };
+        Evaluated {
+            value: Some(Value::Text(format!("Connecting to {called}...\n").into())),
+            control: Control::Transition(Next::Call(called)),
+        }
+    }
+}
+
+/// Whether this station answers calls to `dst`, which may be the address of
+/// one of its services or of the node itself.
+///
+/// A call to such an address goes over packetd's loopback, not over the air
+/// or to the router.
+fn answers_here(config: &urf_config::Config, dst: &station::Id) -> bool {
+    urf_config::destinations::Destinations::from_config(config)
+        .is_ok_and(|answering| answering.answers_at(dst))
 }
 
 fn word<'a>(input: &mut &'a str) -> ModalResult<&'a str> {

@@ -27,12 +27,10 @@ use crate::definitions::bind::Signature;
 use crate::session::IdleTime;
 use crate::session::PortSet;
 use crate::session::State;
-use crate::session::mode::Next;
 use async_trait::async_trait;
 use bstr::ByteSlice as _;
 use urf::port;
 use urf::station;
-use urf::transport::Called;
 use urf_mail::octets;
 use userd_client::sessions::Sessions;
 
@@ -152,16 +150,6 @@ fn paclen_of(bound: &Invocation<'_>) -> Result<Option<NonZeroU16>, Diagnostic> {
         .transpose()
 }
 
-/// Whether this station answers calls to `dst`, which may be the address of
-/// one of its services or of the node itself.
-///
-/// A call to such an address goes over packetd's loopback, not over the air
-/// or to the router.
-fn answers_here(handles: &NodeHandles, dst: &station::Id) -> bool {
-    urf_config::destinations::Destinations::from_config(&handles.config)
-        .is_ok_and(|answering| answering.answers_at(dst))
-}
-
 impl NodeCommands {
     async fn perform(
         self,
@@ -179,33 +167,7 @@ impl NodeCommands {
             Self::Paclen { length: Some(n) } => Ok(Evaluated::text(state.apply_paclen(n))),
             Self::IdleTime { time: None } => Ok(Evaluated::text(state.idletime_status())),
             Self::IdleTime { time: Some(time) } => Ok(Evaluated::text(state.apply_idletime(time))),
-            Self::Connect(target) => {
-                let called = match target {
-                    // A call to an address that this station answers goes
-                    // over packetd's loopback, so the call names no
-                    // port.  A NET/ROM circuit would not work, because
-                    // packetd offers one only to a NET/ROM listener, and
-                    // most of the station's services listen on AX.25.
-                    Target::Netrom { dst } if answers_here(handles, &dst) => {
-                        Called::Ax25 { port: None, dst, via: Vec::new() }
-                    }
-                    Target::Netrom { dst } => Called::Netrom { dst },
-                    Target::Ax25 { port, dst, via } => {
-                        let ports = handles.packet.ports();
-                        let Some(port) = urf::transport::named(&ports, port) else {
-                            return Ok(Evaluated::text(format!(
-                                "*** CONNECT: there is no port {port}\n"
-                            )));
-                        };
-                        Called::Ax25 { port: Some(port.to_owned()), dst, via }
-                    }
-                    Target::Rose { dst, called } => Called::Rose { dst, called },
-                };
-                Ok(Evaluated {
-                    value: Some(Value::Text(format!("Connecting to {called}...\n").into())),
-                    control: Control::Transition(Next::Call(called)),
-                })
-            }
+            Self::Connect(target) => Ok(target.call("CONNECT", &handles.packet, &handles.config)),
             Self::Version => Ok(Evaluated::text(commands::cmd_version())),
             Self::Date => {
                 Ok(Evaluated::text(format!("{}\n", commands::cmd_date(handles.clock.now()))))
@@ -315,11 +277,13 @@ mod tests {
     use crate::definitions::Definitions;
     use crate::node::text_ui::Response;
     use crate::session::Proven;
+    use crate::session::mode::Next;
     use crate::test_util::{FIVE_MINUTES, opening, test_state};
     use urf::circuit::IdleLimit;
     use urf::port;
     use urf::stationd::heard::List;
     use urf::stationd::testing::heard::{entry, list_of};
+    use urf::transport::Called;
     use userd_client::auth::{Role, Roles};
     use userd_client::sessions::Lines;
 

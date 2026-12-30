@@ -1,0 +1,7 @@
+binds "Ax25Commands"
+command "ac" category="Session" returns="text" {
+    help "Call a station over AX.25"
+    args {
+        param "target" type="text" min=0 help="[port] address [VIA digi,...]"
+    }
+}

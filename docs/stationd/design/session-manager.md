@@ -627,12 +627,14 @@ A program run for a user never connects out as the station's callsign.
 
 A session's `CONNECT` names an endpoint in one of the forms that
 `ubbnode/src/node/connect.rs` reads: a NET/ROM callsign, a port and
-callsign with digipeaters, or a ROSE address.  ubbnode places the
-circuit with its own packetd client, from the source address described
-in session-wiring.md: the caller's callsign with the SSID flipped, or
-with another SSID if that address is not free.  The rule is the same
-whether the caller arrived over the air or by telnet, SSH or the web.
-ubbnode relays the circuit to its terminal
+callsign with digipeaters, or a ROSE address.  `AC`, `NC` and `RC` name
+one in the form of one protocol
+([connect-commands](../../ubbnode/design/connect-commands.md)).  ubbnode
+places the circuit with its own packetd client, from the source address
+described in session-wiring.md: the caller's callsign with the SSID
+flipped, or with another SSID if that address is not free.  The rule is
+the same whether the caller arrived over the air or by telnet, SSH or the
+web.  ubbnode relays the circuit to its terminal
 (`ubbnode/src/session/mode/gateway.rs`) until the user leaves.
 
 ubbnode never places the call from any of the station's own addresses:

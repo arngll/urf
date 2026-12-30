@@ -1,7 +1,11 @@
 # Connect commands and each network's listings
 
-This is a design for the owner to edit and approve.  Nothing in it is
-built.
+`AC`, `NC` and `RC` are built, each in its protocol's definitions.  `FC`,
+the `*` of `CONNECT` and the listings are not.  FlexNet's destinations
+and ROSE's routes and neighbors reach the packet interface, but
+`urf::packetd::Protocol`, the client ubbnode has, gives only NET/ROM's
+tables ("Its packetd client" in [rf-calls.md](rf-calls.md)); that is
+urf-fxq.21.
 
 ## The problem
 
@@ -15,18 +19,17 @@ after `VIA`.  Anything else is an address or an alias and becomes a
 NET/ROM circuit.
 
 That serves the three networks the node knew, and people's habits from
-other node programs.  It leaves three gaps.
+other node programs.  By itself it leaves three gaps.
 
 A FlexNet destination has no shape.  It is an address, and an address
 alone already means NET/ROM.  packetd sends an AX.25 call through the
-FlexNet network when the call gives no route
-("Calls placed from here" in
+FlexNet network when the call gives no route ("Calls placed from here" in
 [flexnet.md](../../packetd/design/flexnet.md)), but `CONNECT` can only
-place an AX.25 call that names a port, which is a route.  A user at the
-node therefore cannot reach a FlexNet destination (urf-fxq.11).
+place an AX.25 call that names a port, which is a route.  A user
+therefore cannot reach a FlexNet destination with it (urf-fxq.11).
 
-A user cannot say which network is meant.  When the guess is wrong
-there is nothing else to type.
+With `CONNECT` alone a user cannot say which network is meant.  When the
+guess is wrong there is nothing else to type.
 
 The node shows only NET/ROM.  `NODES` and `ROUTES` print NET/ROM's
 destinations and neighbors.  packetd already reports ROSE's routes and
@@ -54,9 +57,10 @@ C 3100617401 KZ2X-1       a ROSE call to KZ2X-1 at 3100617401
 C *DB0FHN-3               a call to DB0FHN-3 through FlexNet
 ```
 
-The mark goes before the address and not after it, because a `*` after
-an address already means something in packet radio: a monitor prints it
-on a digipeater that has repeated the frame.
+The mark is a `*`, one of the owner's own examples.  It goes before the
+address and not after it, because a `*` after an address already means
+something in packet radio: a monitor prints it on a digipeater that has
+repeated the frame.
 
 `CONNECT` stays one command with one parser.  `Target` gains a fourth
 kind beside `Netrom`, `Ax25` and `Rose`, and `Target::parse` gains the
@@ -69,14 +73,20 @@ takes only what its protocol has.
 
 `AC` places an AX.25 call.  `AC 2 W1AW VIA RELAY` is the call that
 `C 2 W1AW VIA RELAY` places.  The port may be left out: `AC W1AW` gives
-no route, and packetd finds one in its own order, which is an address
-bound at this station, a configured neighbor, the FlexNet table, and the
-port the caller was heard on.  This is the AX.25 call that `CONNECT`
-cannot express.
+no route, and packetd finds one in its own order.  It looks for an
+address bound at this station, then for a configured neighbor, and then in
+the FlexNet table.  Its last resort is the port that has the call's source
+as its address.  A user's call never has one of the station's addresses as
+its source, so when the first three find nothing packetd refuses the call
+for want of a route.  With digipeaters and no port, as in
+`AC W1AW VIA RELAY`, the port is the first digipeater's, when that is a
+configured neighbor.  This is the AX.25 call that `CONNECT` cannot
+express.
 
 `NC` opens a NET/ROM circuit to a node, named by its alias or its
-address.  `NC` is an abbreviation for `connect` today, so `NC 2 W1AW`
-places an AX.25 call; as the NET/ROM command it no longer does.
+address.  It takes no port, so `NC 2 W1AW` is answered with its usage.
+As with `CONNECT`, a call to an address that this station answers goes
+over packetd's loopback.
 
 `RC` places a ROSE call to an X.121 address, with the station to call
 after it when the far node needs one.
@@ -85,9 +95,26 @@ after it when the far node needs one.
 node places an AX.25 call for the user and gives no route, so packetd
 sends it to the neighbor its FlexNet table names.  `FC` first reads the
 table, and when FlexNet has no route to the address it says so and
-places nothing.  Without that, `FC` to a station FlexNet does not know
-would quietly become a direct call on the port the user was heard on,
-which is not what the user asked for.
+places nothing.  Without that, `FC` to a configured neighbor that is not
+FlexNet's would quietly become a direct call, which is not what the user
+asked for.  The node reads the destinations and refuses, so the packet
+interface needs no way to say that a call goes by FlexNet or not at all.
+An address is matched against a destination's range of SSIDs by
+`urf::flexnet::Addresses::contains`.
+
+A call by `FC` goes out to the neighbor, but as ubbnode places calls
+today the network does not in general bring the answer back.  The source
+is the caller's own callsign with a free SSID (`Calls::place` in
+`ubbnode/src/calls.rs`), and the path has no address of ours: ubbnode
+calls from an endpoint that is bound to the source, and only a call from
+a digipeater endpoint puts our address before the neighbor's.  The network
+knows the way back to the addresses in the node's range, so the answer
+comes only when the caller's callsign is the node's and the SSID chosen is
+in its range.  For any other caller the call must carry an address of
+ours that is in the range ("Calls placed from here" in
+[flexnet.md](../../packetd/design/flexnet.md)), which neither
+`urf::transport::Called` nor `Protocol::connect` can ask for
+(urf-fxq.22).
 
 `NC`, `RC` and `FC` declare their arguments in the definitions, so the
 command language checks them and writes their usage and help:
@@ -118,18 +145,22 @@ command "fc" category="Session" returns="text" {
 
 `AC` takes its text as `CONNECT` does, because the command language has
 no way to declare a port that may be left out before an address, nor the
-word `VIA`.  It reads the text with the part of `Target::parse` that
-reads an AX.25 call.
+word `VIA`.  Qualifiers would declare both, but `AC 2 W1AW VIA RELAY` is
+the order people know.  `Target::parse_ax25` reads the text, and reads the
+digipeaters with the code that `Target::parse` uses.  A first word that is
+all digits is a port.
 
-All five commands end in the same four operations, one for each kind of
-`Target`.  `CONNECT` chooses the kind by the shape of its text, and the
-other four are told it by their names.
+All five commands end in the same operation, `Target::call`, which has a
+case for each kind of `Target`.  `CONNECT` chooses the kind by the shape
+of its text, and the other four are told it by their names.
 
-Each protocol's commands are in a definitions file of their own, which
-is put on the stack only when the station does that protocol, as the
-sysop's commands are put there only for a sysop.  A station with no
-FlexNet node has no `FC`, `?` does not list it, and `C *address` answers
-that the station does not do FlexNet.
+Each protocol's commands are in a definitions file of their own, which is
+put on the stack only when the station does that protocol, as the sysop's
+commands are put there only for a sysop.  Every station does AX.25, so
+`AC` is always there.  A station does NET/ROM, ROSE or FlexNet when its
+configuration has the `netrom`, `rose` or `flexnet` block.  A station
+with no FlexNet node has no `FC`, `?` does not list it, and `C *address`
+answers that the station does not do FlexNet.
 
 ## Seeing each network
 
@@ -165,12 +196,11 @@ both, and which connect command reaches it.
 Each may be shortened as far as it stays unlike the others: `FN`, `FR`,
 `NN`, `NR`, `RN`, `RR`, and `N` and `R` for the combined two, as today.
 
-`FNODES` and `RROUTES` print what packetd's `RouteStat` already gives a
-client, and `FROUTES` and `RNODES` the neighbors from `NeighborStat`.
-The six are in their protocols' definitions files, so a station has only
-those of the networks it does, and `NODES` and `ROUTES` print a section
-for each that is there.  On a station that does only NET/ROM they print
-what they print today.
+`FNODES` and `RROUTES` print what packetd's `RouteStat` gives a client,
+and `RNODES` the neighbors from `NeighborStat`.  The six are in their
+protocols' definitions files, so a station has only those of the networks
+it does, and `NODES` and `ROUTES` print a section for each that is there.
+On a station that does only NET/ROM they print what they print today.
 
 ```
 KZ2X > NODES
@@ -190,35 +220,19 @@ Route to DB0RGB 0-9
 > 47 inet DB0FHN
 ```
 
-The columns above are a proposal.
+`FROUTES` takes its neighbors from two places, because `NeighborStat` says
+nothing of FlexNet.  It does not say that a neighbor is FlexNet's, whether
+the link is up, or what time FlexNet measured for it.  The neighbors
+themselves, with their ports, are in the `flexnet` block of the station's
+configuration.  Whether a link is up is in the `neighbor_links` of
+`ObjectsStat`, which lists FlexNet's links with the node's lowest address
+as their local one.  The cost that a neighbor adds is the cost of the
+destination in `RouteStat` whose range holds the neighbor's address.
 
 ## What changes for a user
 
-`CONNECT` gains the `*`.  `NC` becomes NET/ROM's command, so
-`NC port address` no longer places an AX.25 call.  `AC`, `RC`, `FC` and
+`CONNECT` gains the `*`.  `NC` is NET/ROM's command, and
+`NC port address` does not place an AX.25 call.  `AC`, `RC`, `FC` and
 the six listings named for a network are new.  `NODES` and `ROUTES`
 print FlexNet's and ROSE's sections after NET/ROM's on a station that
 does those networks, each under a heading that names the network.
-
-## Open points
-
-1. The mark: `*`, or another character, and before the address or after
-   it.
-2. `FC` to a station FlexNet has no route to.  The proposal has the node
-   read FlexNet's destinations and refuse.  That puts in the node the
-   matching of an address against a range of SSIDs, which packetd's
-   table already does.  The other way is for packetd to refuse, which
-   needs the packet interface to let a call say that it is to go by
-   FlexNet or not at all.
-3. The address of ours in the path of a call for a user.  flexnet.md
-   says the network brings the answer back only when that address is in
-   the node's FlexNet range.  I have not traced which address ubbnode's
-   AX.25 calls for a user carry today, so whether a call by `FC` comes
-   back with the station's present configuration is not yet known.
-4. Whether `AC` should declare its arguments as the other three do,
-   with the port and the digipeaters as qualifiers
-   (`AC W1AW /port=2 /via=RELAY`), in place of the familiar order.
-5. What `FROUTES` says of a neighbor.  `NeighborStat` reports a neighbor's
-   address and port and the state of its link; whether it also reports
-   the time FlexNet measured for the link, which is the cost the
-   neighbor adds, I have not checked.

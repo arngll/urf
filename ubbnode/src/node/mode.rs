@@ -19,11 +19,12 @@ use crate::session::mode::Next;
 use crate::session::mode::ServiceHandles;
 use crate::session::mode::StationView;
 
+use super::network_commands::{Ax25Commands, NetromCommands, NetworkHandles, RoseCommands};
 use super::node_commands::{NodeCommands, NodeHandles};
 use super::service_commands::{AprsCommands, CmsCommands, Enter, WpCommands, WpHandles};
 use super::station_commands::{StationCommands, StationHandles};
 use super::sysop_commands::SysopHandles;
-use super::{TextUi, node_commands, service_commands, station_commands};
+use super::{TextUi, network_commands, node_commands, service_commands, station_commands};
 use crate::command::definitions_parser::DefinitionsParser;
 use crate::command::stack::{CommandParser, CommandStack};
 
@@ -105,9 +106,29 @@ impl Wired {
         );
         let cms =
             DefinitionsParser::<CmsCommands>::new(service_commands::cms_definitions().clone(), ());
+        let networks = NetworkHandles {
+            packet: self.handles.packet.clone(),
+            config: std::sync::Arc::clone(&self.station.config),
+        };
+        let ax25 = DefinitionsParser::<Ax25Commands>::new(
+            network_commands::ax25_definitions().clone(),
+            networks.clone(),
+        );
 
         let mut parsers: Vec<Box<dyn CommandParser>> =
-            vec![Box::new(station_tables), Box::new(wp), Box::new(cms)];
+            vec![Box::new(station_tables), Box::new(ax25), Box::new(wp), Box::new(cms)];
+        if self.station.config.netrom.is_some() {
+            parsers.push(Box::new(DefinitionsParser::<NetromCommands>::new(
+                network_commands::netrom_definitions().clone(),
+                networks.clone(),
+            )));
+        }
+        if self.station.config.rose.is_some() {
+            parsers.push(Box::new(DefinitionsParser::<RoseCommands>::new(
+                network_commands::rose_definitions().clone(),
+                networks,
+            )));
+        }
         if self.mail_configured {
             parsers.push(Box::new(DefinitionsParser::<Enter>::new(
                 service_commands::mail_definitions().clone(),

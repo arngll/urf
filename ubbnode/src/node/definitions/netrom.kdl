@@ -1,0 +1,7 @@
+binds "NetromCommands"
+command "nc" category="Session" returns="text" {
+    help "Open a NET/ROM circuit to a node"
+    args {
+        param "node" type="station" help="The node's alias or address"
+    }
+}

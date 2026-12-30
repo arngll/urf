@@ -1,0 +1,8 @@
+binds "RoseCommands"
+command "rc" category="Session" returns="text" {
+    help "Call a station through the ROSE network"
+    args {
+        param "address" type="word" help="The X.121 address, ten digits"
+        param "station" type="station" min=0 help="The station to call there"
+    }
+}
