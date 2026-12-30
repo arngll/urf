@@ -289,13 +289,20 @@ estimate of h, rounded down to a step, and held between the floor and
 the paclen.  It is a function of four numbers and is written and tested
 as one.
 
+H is what an I frame of the link carries around its data: the two flags,
+the addresses with the link's digipeaters, the control field, the PID
+and the frame check.  That is 20 octets on a direct link under modulo 8,
+7 more for each digipeater and 1 more under modulo 128.  What FX.25 or
+IL2P adds to a frame is left out; the third open point is about it.
+
 ### What a link measures
 
 A link knows the fate of every I frame it sends.  It keeps two counts:
 the octets it has put on the air in I frames, and the frames it lost.
 The estimate of h is the second divided by the first.  Both are halved
 whenever the octets pass a fixed horizon, so the estimate follows the
-channel and old history fades.
+channel and old history fades.  The horizon is 8192 octets, about a
+minute of sending at 1200 baud.
 
 A frame is counted lost when the far end asks for it again, by a REJ or
 an SREJ that names it, or when the answer to a poll shows that it did
