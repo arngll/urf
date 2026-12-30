@@ -50,15 +50,17 @@ async fn state(
     let directory = Directory::found_by(&service.station.lookup())
         .await
         .context("cannot find the station's services")?;
-    let started_at =
-        service.station.started().await.context("cannot learn when the station started")?;
     let userd = directory.get(lookup::Service::Userd).context("the station runs no userd")?;
     let sessions = userd_client::sessions::Sessions::at(userd);
     let messagesd =
         directory.get(lookup::Service::Messagesd).context("the station runs no messagesd")?;
     let messagesd = messagesd_client::Client::at(messagesd);
-    let heard =
-        directory.get(lookup::Service::Heard).context("the station serves no heard list")?;
+    let stationd =
+        directory.get(lookup::Service::Stationd).context("stationd gives no socket of its own")?;
+    let stats = urf::stationd::station::Station::at(stationd)
+        .stats()
+        .await
+        .context("cannot learn when the station started")?;
     let daemons = programs::directory().context("cannot find webd's own program")?;
     let helpers = config.helpers(&daemons);
     let chat = config.services.as_ref().and_then(|services| services.chat.as_ref());
@@ -68,7 +70,7 @@ async fn state(
         packetd: Arc::new(packetd(&directory, &monitor_log, stopping)),
         sessions: sessions.clone(),
         users: userd_client::Client::at(userd),
-        mheard: urf::stationd::heard::List::at(heard),
+        mheard: urf::stationd::heard::List::at(stationd),
         forward: messagesd.forward(),
         messagesd,
         aprs: aprs(&config),
@@ -84,7 +86,7 @@ async fn state(
             my_alias: config.node_alias().copied(),
             config,
             monitor_log,
-            started_at,
+            started_at: stats.started,
         },
     })
 }

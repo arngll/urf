@@ -31,7 +31,7 @@ use urf_store::error::{StoreError, corrupt};
 use urf_store::{db_path, param_usize};
 
 mod schema;
-pub(crate) mod socket;
+mod socket;
 
 /// How many stations to remember and show if the station's configuration
 /// does not say.

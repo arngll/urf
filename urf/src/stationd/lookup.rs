@@ -15,7 +15,7 @@ pub enum Service {
     Packetd,
     Webd,
     TtyLink,
-    Heard,
+    Stationd,
 }
 
 impl From<Service> for v1::Service {
@@ -27,7 +27,7 @@ impl From<Service> for v1::Service {
             Service::Packetd => Self::Packetd,
             Service::Webd => Self::Webd,
             Service::TtyLink => Self::Ttylink,
-            Service::Heard => Self::Heard,
+            Service::Stationd => Self::Stationd,
         }
     }
 }
@@ -44,7 +44,7 @@ impl TryFrom<v1::Service> for Service {
             v1::Service::Packetd => Ok(Self::Packetd),
             v1::Service::Webd => Ok(Self::Webd),
             v1::Service::Ttylink => Ok(Self::TtyLink),
-            v1::Service::Heard => Ok(Self::Heard),
+            v1::Service::Stationd => Ok(Self::Stationd),
         }
     }
 }

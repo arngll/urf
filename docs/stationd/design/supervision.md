@@ -55,8 +55,8 @@ depends on which program happened to start first.
 
 - **Descriptor 3 is a connection to stationd**, the station socket
   ([session-manager](session-manager.md) 4.4).  On it a service can ask
-  for the address of another service (`Lookup`) and for when the station
-  started (`Station`).
+  for the address of another service, or of stationd's own socket
+  (`Lookup`).
 - **Descriptor 4 is the service's listening socket.**  The service
   accepts connections on it and does not bind an address for itself.
   `chatd` also publishes, on a second socket that it does bind.
@@ -405,9 +405,10 @@ stationd carries none of the traffic between them.
 
 The services that can be asked for are an enumeration, in the interface
 and in Rust (`urf::stationd::lookup::Service`): `userd`, `messagesd`,
-`chatd`, `webd`, packetd's socket for its clients, and the sockets on
-which stationd serves the heard list ([session-manager](session-manager.md)
-4.3) and TTY-Link (4.8).  A misspelled name is therefore a compile error and not a failure
+`chatd`, `webd`, packetd's socket for its clients, stationd's own socket,
+on which it gives the heard list and says when it started
+([session-manager](session-manager.md) 4.3), and its socket for TTY-Link
+(4.8).  A misspelled name is therefore a compile error and not a failure
 at run time.  When the station does not run the service that is asked
 for, stationd refuses the request and the refusal says so.  A program
 can tell that apart from a service that is running and does not answer.
@@ -418,8 +419,6 @@ before any program is started, because a service's address does not
 change while stationd runs.  A program that needs several services, or
 serves station sockets of its own, asks for all of them with
 `Directory::found_by`.
-stationd's side of a service's station socket is
-`stationd::station_socket`.
 
 The alternative was to give each program the address of every service in
 its environment.  Each program would then carry a list of everything any

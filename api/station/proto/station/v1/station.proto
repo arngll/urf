@@ -102,7 +102,7 @@ enum Service {
   SERVICE_PACKETD = 4;
   SERVICE_WEBD = 5;
   SERVICE_TTYLINK = 6;
-  SERVICE_HEARD = 7;
+  SERVICE_STATIOND = 7;
 }
 
 message FindRequest {
@@ -114,13 +114,13 @@ message FindReply {
 }
 
 service Station {
-  rpc Started(StartedRequest) returns (StartedReply);
+  rpc Stats(StatsRequest) returns (StatsReply);
 }
 
-message StartedRequest {}
+message StatsRequest {}
 
-message StartedReply {
-  google.protobuf.Timestamp at = 1;
+message StatsReply {
+  google.protobuf.Timestamp started = 1;
 }
 
 service Heard {

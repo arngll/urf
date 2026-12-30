@@ -186,7 +186,8 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         crate::calls::sources(caller.id, caller.transmit, &crate::calls::own_addresses(&config)?);
     let socket = urf::stationd::Socket::inherited().await?;
 
-    let mheard = heard::List::at(&socket.lookup().find(Service::Heard).await?);
+    let stationd = socket.lookup().find(Service::Stationd).await?;
+    let mheard = heard::List::at(&stationd);
     let userd = socket.lookup().find(Service::Userd).await?;
     let sessions = Sessions::at(&userd);
     let users = userd_client::Client::at(&userd);

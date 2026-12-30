@@ -4,6 +4,7 @@
 
 mod forward;
 mod mheard;
+mod own_socket;
 mod programs;
 mod router;
 mod services;
@@ -23,7 +24,6 @@ use stationd::handlers::Handlers;
 use stationd::listening::Listening;
 use stationd::shutdown::{self, Shutdown};
 use stationd::sockets::Locked;
-use stationd::station_socket::Station;
 use stationd::supervisor::{Passer, Program, ServiceProgram, Services, Supervisor};
 use stationd::ttylink;
 use stationd_session::session::Server;
@@ -31,6 +31,7 @@ use stationd_session::station_socket::Directory;
 use urf::dial::Address;
 use urf::port_file::Listeners;
 use urf::stationd::lookup::Service;
+use urf::stationd::station::Stats;
 use urf_config::destinations::Destinations;
 use urf_config::programs::{CommandLine, Daemons, Helpers};
 use urf_config::services::{Bindings, TlsConfig};
@@ -76,14 +77,13 @@ fn services(
     sc: &urf_config::Config,
     socket_dir: &Locked,
     programs: Vec<ServiceProgram>,
-    heard: Address,
+    stationd: Address,
     ttylink: Option<Address>,
-    station: Station,
 ) -> anyhow::Result<Services> {
     let ttylink = ttylink.map(|address| (Service::TtyLink, address));
     let packetd = sc.tnc.as_ref().map(|tnc| (Service::Packetd, tnc.address.clone()));
-    let elsewhere = packetd.into_iter().chain(ttylink).chain([(Service::Heard, heard)]);
-    Services::bind(socket_dir, programs, elsewhere, &sc.telemetry, station).with_context(|| {
+    let elsewhere = packetd.into_iter().chain(ttylink).chain([(Service::Stationd, stationd)]);
+    Services::bind(socket_dir, programs, elsewhere, &sc.telemetry).with_context(|| {
         format!("cannot make the services' sockets in {}", socket_dir.path().display())
     })
 }
@@ -245,14 +245,14 @@ async fn main() -> anyhow::Result<()> {
     let helpers = sc.helpers(&daemons);
     let packetd_and_its_modems = named(sc.programs.packetd_and_its_modems(), &daemons);
     let mut clients_of_packetd = named(sc.programs.clients_of_packetd(), &daemons);
-    let heard = socket_dir.path().join("heard.sock");
-    mheard::socket::serve(&heard, mheard.clone())
-        .with_context(|| format!("cannot serve the heard list on {}", heard.display()))?;
+    let own_socket = socket_dir.path().join("stationd.sock");
+    let stats = Stats { started: jiff::Timestamp::now() };
+    own_socket::serve(&own_socket, mheard.clone(), stats)
+        .with_context(|| format!("cannot serve stationd's own socket {}", own_socket.display()))?;
     let ttylink = destinations.ttylink().map(|port| (port, socket_dir.path().join("ttylink.sock")));
-    let station = Station::started_at(jiff::Timestamp::now());
     let ttylink_at = ttylink.as_ref().map(|(_, path)| Address::Unix(path.clone()));
     let programs = programs::services(sc, &daemons, &helpers, &config_path);
-    let services = services(sc, &socket_dir, programs, Address::Unix(heard), ttylink_at, station)?;
+    let services = services(sc, &socket_dir, programs, Address::Unix(own_socket), ttylink_at)?;
     clients_of_packetd.extend(lsockemud(sc, sockets.as_ref(), &services, &daemons));
     if let Some((port, path)) = &ttylink {
         ttylink::socket::serve(path, (*port).clone())

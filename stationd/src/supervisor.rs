@@ -15,7 +15,6 @@ use tokio::time::Instant;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::sockets::Locked;
-use crate::station_socket::{self, Station};
 use stationd_session::child::terminate;
 use stationd_session::command::{self, Environment};
 use stationd_session::station_socket::Directory;
@@ -150,7 +149,6 @@ pub struct Services {
     pub programs: Vec<Program>,
     passers: BTreeMap<Service, Passer>,
     environment: Environment,
-    station: Station,
 }
 
 impl Services {
@@ -159,7 +157,6 @@ impl Services {
         programs: Vec<ServiceProgram>,
         elsewhere: impl IntoIterator<Item = (Service, Address)>,
         telemetry: &TelemetryConfig,
-        station: Station,
     ) -> std::io::Result<Self> {
         let listening = programs
             .into_iter()
@@ -187,13 +184,12 @@ impl Services {
                     passer: passers.get(&service).cloned(),
                     directory: directory.clone(),
                     environment: environment.clone(),
-                    station: station.clone(),
                 });
                 let stop_limit = if service == Service::Messagesd { MESSAGESD_STOP } else { STOP };
                 Program { name: service.to_string(), path, given, stop_limit }
             })
             .collect();
-        Ok(Self { directory, programs, passers, environment, station })
+        Ok(Self { directory, programs, passers, environment })
     }
 
     pub fn client(&self, name: impl Into<String>, path: PathBuf, stanza: String) -> Program {
@@ -204,7 +200,6 @@ impl Services {
             passer: None,
             directory: self.directory.clone(),
             environment: self.environment.clone(),
-            station: self.station.clone(),
         });
         Program { name: name.into(), path, given, stop_limit: STOP }
     }
@@ -288,7 +283,6 @@ struct Attached {
     passer: Option<Passer>,
     directory: Directory,
     environment: Environment,
-    station: Station,
 }
 
 struct Connected {
@@ -298,7 +292,7 @@ struct Connected {
 
 impl Attached {
     fn spawn(&self, mut command: Command) -> std::io::Result<(Child, Connected)> {
-        let (station, ended) = station_socket::service(&self.directory, self.station.clone())?;
+        let (station, ended) = self.directory.serve()?;
         let (passing, passed) = self.passer.as_ref().map(Passer::open).transpose()?.unzip();
         let listener = self.answering.as_ref().map(|a| a.listener.try_clone()).transpose()?;
         let inherited =

@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use std::path::Path;
-
 use station_api::v1;
-use station_api::v1::heard_server::{Heard, HeardServer};
-use tonic::transport::Server;
+use station_api::v1::heard_server::Heard;
 use tonic::{Request, Response, Status};
 
 use super::Handle;
@@ -12,10 +9,6 @@ use urf::packet::wire::Malformed;
 use urf::port;
 use urf::service::{asked, well_formed};
 use urf_store::StoreError;
-
-pub(crate) fn serve(path: &Path, mheard: Handle) -> std::io::Result<()> {
-    stationd::sockets::serve(path, Server::builder().add_service(HeardServer::new(mheard)))
-}
 
 fn unread(error: &StoreError) -> Status {
     log::error!("cannot read the heard list: {error}");

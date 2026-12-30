@@ -514,7 +514,7 @@ Its session is a call handed to it on standard input (4.1.2), or is
 relayed on standard input and output (4.1.1).  It:
 
 - asks stationd for the heard list, on one port or on all of them, at the
-  address `Lookup` gives (4.3);
+  address of stationd's own socket, which `Lookup` gives (4.3);
 - finds `messagesd` through `Lookup` (4.4) and asks it for the
   messages, the forwarding history, and whatever a forwarding session
   needs;
@@ -557,6 +557,7 @@ terminal.  All other shared state and station services are in stationd.
 | messages, mail filters and routing, the forwarding queue and history, housekeeping | `messagesd` | `messagesd-client`, at the address `Lookup` gives |
 | identities, profiles, White Pages | `userd` | `userd-client`, at the address `Lookup` gives |
 | the heard list | stationd | `urf::stationd::heard`, at the address `Lookup` gives |
+| when the station started | stationd | `urf::stationd::station`, at the same address |
 | monitor and routing tables | packetd | packet.v1, read directly |
 
 One address carries two kinds of caller.  Another node calling the chat
@@ -568,14 +569,20 @@ commands and formatting what is heard is in those modes.
 stationd is the only program that opens the heard list, which is in
 `mheard.db` and records the version of its schema as every store does
 (section 3).  stationd records each station heard, trims the list, and
-answers for it on `heard.sock`, in the directory of the services'
-sockets.  The interface is the service `Heard` of `api/station`, whose
-one request asks for the newest entries on one port or on every port, up
-to the number that the configuration says to keep.  It is not on the
-station socket itself, because the parent that serves a session's station
-socket may be `telnet`, `ssh` or `webd`, which do not have the list.
-`Lookup` gives its address, as it does for TTY-Link's socket (4.8), and
-ubbnode and `webd` ask stationd directly.
+answers for it on a socket of its own, `stationd.sock`, in the directory
+of the services' sockets.  The interface is the service `Heard` of
+`api/station`, whose one request asks for the newest entries on one port
+or on every port, up to the number that the configuration says to keep.
+The same socket has the service `Station`, whose one request, `Stats`,
+asks for figures about the station as a whole.  The reply says when
+stationd started, which is when the station did, and a further figure
+would be another field of it.
+
+Neither is on the station socket (4.4), because the parent that serves a
+session's station socket may be `telnet`, `ssh` or `webd`, which do not
+have the list and would have to ask for the figures to pass them on.
+`Lookup` gives the address of stationd's own socket, as it does for
+TTY-Link's (4.8), and ubbnode and `webd` ask stationd directly.
 
 What both stationd and ubbnode use is in `urf`, because programs never
 depend on programs ([layering](../../design/layering.md)).  That
@@ -616,8 +623,11 @@ that their `Lookup` gives from their own station sockets.  The services:
 - **`Lookup`**: the address of a service that the station runs
   ([supervision](supervision.md), "Finding a service").
 
-The station socket of a service has `Lookup` and `Station`.  A service has
-no session, and so no `Tty`.  `Station` says when the station started.
+The station socket of a service, of a program that serves one connection
+and of `rfmsgsfwd` has only `Lookup`, because none of them has a session
+whose terminal `Tty` could control.  What stationd itself knows, the
+heard list and when the station started, is on stationd's own socket
+(4.3), whose address `Lookup` gives.
 
 ### 4.5 Outgoing calls
 

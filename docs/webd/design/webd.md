@@ -357,7 +357,7 @@ directly.
 | packetd's status, and the frames that the monitor page shows | packetd, to which `webd` attaches itself |
 | the APRS stations | `aprsd`, at `services.aprs.address` |
 | the heard list | stationd, at the address that `Lookup` gives (`Heard`) |
-| when the station started | stationd, on the station socket (`Station`) |
+| when the station started | stationd, at the same address (`Stats` of `Station`) |
 
 The time that the station started is asked for once.  It cannot change
 while `webd` runs, because `webd` stops when stationd does.
