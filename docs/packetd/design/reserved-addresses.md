@@ -1,9 +1,9 @@
 # Addresses the station holds for other programs
 
-**Status: approved by the owner on 24 December 2026; not yet built.**
-When it is built, its text moves into `control-socket.md` ("The station's
+**Status: approved by the owner on 24 December 2026, and built.**  What it
+settles is now described in `control-socket.md` ("The station's
 addresses"), `docs/stationd/config.md`, `docs/packetd/packetctl.md` and
-`docs/lsockemud/design/linux-sockets.md`, and this file goes.
+`docs/lsockemud/design/linux-sockets.md`, so this file can go.
 
 ## The problem
 
@@ -15,14 +15,14 @@ listening there at the moment.  If it did not, an address would stop
 being the station's whenever its program restarted, and packetd would
 take a neighbor's route to it and relay its calls away.
 
-stationd already adds the addresses of its own services to the identity,
-from their `address netrom` lines.  For a program stationd knows nothing
-about, the operator writes an `own_address` line in the `netrom` block.
-That line has three faults.  Its name says nothing about what it is for.
-It sits in the block that describes the node, though it describes some
-other program.  And for lsockemud, the one program that needs it today,
-the same address is written a second time in lsockemud's own file, and
-lsockemud refuses to start when the two disagree.
+stationd already added the addresses of its own services to the identity,
+those that have an `address netrom` line.  For a program stationd knew
+nothing about, the operator wrote an `own_address` line in the `netrom`
+block.  That line had three faults.  Its name said nothing about what it
+was for.  It sat in the block that describes the node, though it described
+some other program.  And for lsockemud, the one program that needed it,
+the same address was written a second time in lsockemud's own file, and
+lsockemud refused to start when the two disagreed.
 
 ## Mechanism and policy
 
@@ -40,7 +40,7 @@ does it for them.
 
 ## The decision
 
-The `own_address` line goes.  Two things replace it.
+The `own_address` line went.  Two things replaced it.
 
 ### `lsockemud` is a stanza of the station's configuration
 
@@ -72,10 +72,10 @@ lsockemud {
 ```
 
 The stanza is lsockemud's whole configuration, in the grammar its own
-file has now, without the `daemon` block: stationd knows where packetd
-is from `tnc`.  stationd starts lsockemud because the stanza is there,
+file had, without the `daemon` block: stationd knows where packetd is
+from `tnc`.  stationd starts lsockemud because the stanza is there,
 and gives it the stanza and packetd's sockets, as it does for the
-services it starts.  The `programs.lsockemud` line goes, and so does
+services it starts.  The `programs.lsockemud` line went, and so did
 lsockemud's own configuration file: lsockemud is a program that stationd
 starts, and is not run without it.
 
@@ -87,7 +87,7 @@ after packetd has it.
 ### `reserve` holds an address for a program the configuration does not describe
 
 The identity part of a configuration (`station.kdl` and `packetctl.kdl`
-share it) gains a `reserve` stanza:
+share it) has a `reserve` stanza:
 
 ```kdl
 reserve {
@@ -106,8 +106,12 @@ client of the packet API with an address of its own, whether the station
 is run by stationd or is packetd alone, given its identity by
 `packetctl`.
 
-AX.25 has no line here.  An AX.25 address is not routed, so nothing has
-to be known about it before a program binds it.
+AX.25 has no line here.  Neither NET/ROM nor ROSE routes to an AX.25
+address, so nothing has to be known about one before a program binds it.
+The one exception is the FlexNet node, to which FlexNet routes a range of
+the SSIDs of one callsign.  The `flexnet` block gives that range, so it
+needs no line here either.  A program may bind an AX.25 endpoint at an
+address in the range.
 
 A ROSE address may also be written as an `address` line of the `rose`
 block, which lists the X.121 addresses the node answers for.  The two
@@ -124,24 +128,28 @@ SSID, and is never called a callsign.
 | | Configuration | API (`Node`) | Code |
 |---|---|---|---|
 | The node's own address | `netrom { id }` | `id` | `id` |
-| The node's alias | `netrom { alias }` | `alias` | `alias` |
-| The station's further NET/ROM addresses | not written as a list: they are the services' `address netrom` lines, lsockemud's `netrom` interfaces and the `address netrom` lines of `reserve` | `addresses` | `addresses` |
+| The node's alias | `netrom { alias }` in `packetctl.kdl`; the `address netrom` line of `services.node` in `station.kdl` | `alias` | `alias` |
+| The station's further NET/ROM addresses | not written as a list: they are the addresses of the services that have an `address netrom` line, lsockemud's `netrom` interfaces and the `address netrom` lines of `reserve` | `addresses` | `addresses` |
+| The FlexNet node's own address, and the range that begins there | `flexnet { id; highest_ssid }` | `addresses`, with `lowest` and `highest_ssid` | `addresses` |
 
-The `netrom` block is then `id`, `alias` and `route`.
+The `netrom` block is `id` and `route`, and in `packetctl.kdl` also
+`alias`.
 
 ## What stationd sends packetd
 
 The NET/ROM part of the identity has the node's `id` and `alias`, and as
-its `addresses` the union of three sources: every service's
-`address netrom` line, every `netrom` interface of the `lsockemud`
-stanza, and every `address netrom` line of `reserve`.  The ROSE part has
-the `rose` block's addresses, the `rose` interfaces of the `lsockemud`
-stanza and the `address rose` lines of `reserve`.  An address named in
-two of the sources is refused when the configuration is read, with both
-places named, because two programs cannot both answer at it.
+its `addresses` the union of three sources: the address of every service
+that has an `address netrom` line, every `netrom` interface of the
+`lsockemud` stanza, and every `address netrom` line of `reserve`.  The
+ROSE part has the `rose` block's addresses, the `rose` interfaces of the
+`lsockemud` stanza and the `address rose` lines of `reserve`.  The
+FlexNet part has the range and the neighbors of the `flexnet` block.  An
+address named in two of the sources is refused when the configuration is
+read, with both places named, because two programs cannot both answer at
+it.
 
 `packetctl` sends the same from `packetctl.kdl`, where the only sources
-are the `netrom` and `rose` blocks and `reserve`.
+are the `netrom`, `rose` and `flexnet` blocks and `reserve`.
 
 ## Settled by the owner, 24 December 2026
 
