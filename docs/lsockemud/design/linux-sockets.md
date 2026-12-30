@@ -195,7 +195,9 @@ program may as well use that.
    plain `read` or `recv` gets the payload alone, and the kernel
    discards the attachment.  The usual alternative, a header before the
    payload, would need `read` intercepted in every program, on every
-   descriptor, to strip it.
+   descriptor, to strip it.  A call that waits on a listening socket is
+   sent in the same way, with its caller's address in an attached
+   descriptor.
 
 7. **lsockemud holds all the behavior.**  librax25 forwards each call's
    arguments as the program gave them, a `sockaddr` as its bytes, and
@@ -520,7 +522,9 @@ limit, becomes 4096.
 program's `poll` expects.  lsockemud answers each call when it rings,
 because the kernel completed a connection before `accept` saw it.  It
 makes a pair for the call, and sends one message on the listening socket
-with the new socket attached and the caller's address as its payload.
+with two descriptors attached: the new socket, and a memory file that
+holds the caller's address.  The payload is one octet that means
+nothing, there because a stream carries no descriptor without an octet.
 If the program closes the listening socket with calls still queued, the
 kernel closes the descriptors in the queue, lsockemud sees its ends
 closed, and the calls are disconnected.
@@ -535,19 +539,23 @@ whether the socket listens, with the request that
 socket would remove a packet.  If the socket does not listen, `accept`
 fails with `EINVAL`, as the kernel's did.  Otherwise it receives one
 message with the real `recvmsg`, so the wait, `EAGAIN` on a non-blocking
-socket and `EINTR` are the kernel's own.  The descriptor that comes with
-the message is the new socket, received close-on-exec when
+socket and `EINTR` are the kernel's own.  The first descriptor that comes
+with the message is the new socket, received close-on-exec when
 `SOCK_CLOEXEC` is asked and made non-blocking when `SOCK_NONBLOCK` is.
 If a message comes without one, `accept` fails with `EPROTO`.  The
-payload is the caller's address, copied out by the rule `getsockname`
-follows for a short buffer, or not at all when the program passes no
-address.
+caller's address is read from the second, which is then closed, and
+copied out by the rule `getsockname` follows for a short buffer, or not
+at all when the program passes no address.  `accept` therefore needs
+room for two descriptors in the program's table while it runs.  If there
+is room for only one and the program asked for the address, `accept`
+fails with `EMFILE` and the call is disconnected.
 
 lsockemud knows how many calls wait to be accepted without being told of
 each `accept`.  The kernel reports how much of what lsockemud sent on
-its end has not yet been received (`SIOCOUTQ`).  The kernel counts the
-same number of bytes against each of these messages, so dividing the
-`SIOCOUTQ` value by that number gives the number of calls waiting.
+its end has not yet been received (`SIOCOUTQ`).  These messages are all
+of one octet, so the kernel counts the same number of bytes against each
+of them, and dividing the `SIOCOUTQ` value by that number gives the
+number of calls waiting.
 lsockemud learns that amount once, when it starts, by sending one such
 message on a pair of its own.  A call that rings while more calls than
 the backlog are waiting is refused, which is the test the kernel made.
@@ -729,15 +737,16 @@ to a second after the program closes it.
 
 Each filler message of a non-blocking `connect` is one octet, so the
 count that librax25 gives is also the number of octets that lsockemud
-discards from a stream.  The message that carries a waiting call is sent
-on a listening stream socket too.  Its descriptor marks where it ends,
-since a receive never reads past an attached descriptor.
+discards from a stream.
 
-A receive on a listening stream socket fails with `ENOTCONN` and gives
-the call back, as on a packet socket.  If its buffer is shorter than the
-caller's address, though, the rest of the address stays in the stream in
-front of the next call, and the caller's address that the next `accept`
-gives is wrong.
+The message that carries a waiting call is sent on a listening stream
+socket too.  A receive never reads past an attached descriptor, so it
+takes one call at most, and a payload of one octet cannot be divided by
+a short buffer.  A receive therefore fails with `ENOTCONN` and gives the
+call back, as on a packet socket, whatever the length of its buffer.  A
+receive that asks for no octets also takes the descriptors, but leaves
+the octet in the stream.  `accept` has room for 64 octets, so it reads
+past any left in this way to the next call.
 
 ## librax25
 
@@ -828,24 +837,26 @@ removed nothing.  librax25 cannot ask lsockemud before each receive
 whether the socket listens, since that would put a request in front of
 every read of a connected socket.  It finds out from what it received
 instead, and undoes the receive.  On a sequenced-packet or stream socket
-lsockemud attaches a descriptor to a message only when it queues a call,
+lsockemud attaches descriptors to a message only when it queues a call,
 and on a datagram, raw or packet socket the descriptor is the memory
 file of decision 6.  If a descriptor comes with a message on a
 sequenced-packet or stream socket of ours, it is therefore the socket of
-a call that was waiting.
+a call that was waiting.  The caller's address is attached after that
+socket, and the receive has room for one descriptor, so the kernel
+discards the address.
 
 librax25 gives that call back.  It sends lsockemud a request of its own
 with two descriptors attached, the listening socket and the call's
 socket, and closes its copy of the call's socket, and the receive fails
 with `ENOTCONN`.  lsockemud finds both sockets by their cookies, asks
-the call's socket for its peer, which is the caller's address the
-message carried, and sends the message again on the listening socket
-with the call's socket attached.  The call stays up, and a later
-`accept` returns it with the caller's address.  If the call's circuit
-ended while it waited, it has no peer any more, and lsockemud closes it
-rather than queue it again.  librax25 makes the request through any
-signal, as it does the empty read, because the receive has already
-removed the message, and a request lost to a signal would lose the call.
+the call's socket for its peer, which is the caller's address, and
+queues the call on the listening socket again.  The call stays up, and a
+later `accept` returns it with the caller's address.  If the call's
+circuit ended while it waited, it has no peer any more, and lsockemud
+closes it rather than queue it again.  librax25 makes the request
+through any signal, as it does the empty read, because the receive has
+already removed the message, and a request lost to a signal would lose
+the call.
 
 With `MSG_PEEK` the message is still queued, so nothing is given back:
 librax25 closes the copy of the descriptor the peek installed, and the
@@ -2219,9 +2230,9 @@ is the same code for each.
   because lsockemud keeps no time for the packets it delivers.  The
   kernel answered with the time the last packet was received, or
   `ENOENT` before the first.
-* `TIOCINQ` on a listening socket is the length of the address the next
-  `accept` would give; the kernel's was the length of the frame that
-  asked for the connection.
+* `TIOCINQ` on a listening socket is 1 when a call waits, or on a stream
+  socket the number of calls waiting; the kernel's was the length of the
+  frame that asked for the connection.
 * A packet socket of lsockemud's knows only lsockemud's AX.25
   interfaces.  Under `ETH_P_ALL` it sees none of the kernel's
   interfaces, where the kernel's socket saw every one, and nothing of a

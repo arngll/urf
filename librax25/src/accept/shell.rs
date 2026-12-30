@@ -11,12 +11,13 @@ use crate::errno::{Errno, returned};
 use crate::kernel;
 use crate::owner::{self, Owner};
 use crate::service::{self, Rights};
-use crate::socket::{LONGEST_ADDRESS, copy_out};
+use crate::socket::{copy_out, read_address};
+
+const OCTETS_BEFORE_A_CALL: usize = 64;
 
 struct Accepted {
     socket: Descriptor,
-    caller: [u8; LONGEST_ADDRESS],
-    caller_length: usize,
+    caller: Option<Descriptor>,
 }
 
 #[unsafe(no_mangle)]
@@ -63,7 +64,11 @@ unsafe fn accept_ours(
     let accepted = next_call(fd, flags)?;
     // SAFETY: `address` and `length` are what the caller of `accept_ours`
     // passed, and `hand_over` needs the same of them.
-    if let Err(errno) = unsafe { hand_over(&accepted, address, length, flags) } {
+    let handed_over = unsafe { hand_over(&accepted, address, length, flags) };
+    if let Some(caller) = accepted.caller {
+        caller.close();
+    }
+    if let Err(errno) = handed_over {
         accepted.socket.close();
         return Err(errno);
     }
@@ -84,10 +89,12 @@ unsafe fn hand_over(
     if address.is_null() {
         return Ok(());
     }
+    let caller = accepted.caller.as_ref().ok_or(Errno(libc::EMFILE))?;
+    let caller = read_address(caller)?;
     // SAFETY: `address` is not null, so the contract of `accept4` makes
     // `length` valid for reads and writes, and `address` valid for writes of
     // `*length` octets. The data we copy is in an array of our own.
-    unsafe { copy_out(&accepted.caller[..accepted.caller_length], address.cast(), length) }
+    unsafe { copy_out(caller.octets(), address.cast(), length) }
 }
 
 fn ask_whether_listening(fd: c_int) -> Result<(), Errno> {
@@ -102,20 +109,21 @@ fn ask_whether_listening(fd: c_int) -> Result<(), Errno> {
 }
 
 fn next_call(fd: c_int, flags: c_int) -> Result<Accepted, Errno> {
-    let mut caller = [0; LONGEST_ADDRESS];
-    let mut data = iovec { iov_base: caller.as_mut_ptr().cast(), iov_len: caller.len() };
-    let mut rights = Rights::new();
+    let mut octets = [0u8; OCTETS_BEFORE_A_CALL];
+    let mut data = iovec { iov_base: octets.as_mut_ptr().cast(), iov_len: octets.len() };
+    let mut rights = Rights::<2>::new();
     // SAFETY: `msghdr` holds only integers and raw pointers, and all of them
     // may be zero or null.
     let mut message: msghdr = unsafe { mem::zeroed() };
     message.msg_iov = &raw mut data;
     message.msg_iovlen = 1;
     rights.set_control_for_receiving(&mut message);
-    // SAFETY: `message` describes `caller`, through `data`, with its own size,
+    // SAFETY: `message` describes `octets`, through `data`, with its own size,
     // and `rights`, with a length that is no greater than its size. All of them
     // are locals that outlive the call, and nothing else uses them during it.
-    let received = unsafe { kernel::recvmsg(fd, &raw mut message, receive_flags(flags)) };
-    let Ok(received) = usize::try_from(received) else { return Err(Errno::last()) };
-    let socket = rights.attached(&message).ok_or(Errno(libc::EPROTO))?;
-    Ok(Accepted { socket, caller, caller_length: received })
+    if unsafe { kernel::recvmsg(fd, &raw mut message, receive_flags(flags)) } < 0 {
+        return Err(Errno::last());
+    }
+    let [socket, caller] = rights.descriptors();
+    Ok(Accepted { socket: socket.ok_or(Errno(libc::EPROTO))?, caller })
 }

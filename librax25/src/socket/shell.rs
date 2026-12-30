@@ -5,9 +5,10 @@ use rax25_wire::option::{self, Access, Answerer};
 use rax25_wire::{Head, ReplyHead};
 
 use super::{
-    AfterWaiting, Unsent, after_placing, after_waiting, copied_length, given_address, given_option,
-    not_made, on_exec, room, unsent,
+    AfterWaiting, LONGEST_ADDRESS, Unsent, after_placing, after_waiting, copied_length,
+    given_address, given_option, not_made, on_exec, room, unsent,
 };
+use crate::descriptor::Descriptor;
 use crate::errno::{Errno, returned};
 use crate::owner::{self, Owner};
 use crate::signal::Blocked;
@@ -298,4 +299,23 @@ pub(crate) unsafe fn copy_out(
     unsafe { memory::write(&data[..copied], buffer) }?;
     *length = socklen_t::try_from(data.len()).map_err(|_| Errno(libc::EPROTO))?;
     Ok(())
+}
+
+pub(crate) struct Address {
+    pub(crate) room: [u8; LONGEST_ADDRESS],
+    pub(crate) length: usize,
+}
+
+impl Address {
+    pub(crate) fn octets(&self) -> &[u8] {
+        &self.room[..self.length]
+    }
+}
+
+pub(crate) fn read_address(file: &Descriptor) -> Result<Address, Errno> {
+    let mut room = [0; LONGEST_ADDRESS];
+    let Ok(length) = usize::try_from(kernel::pread(file.raw(), &mut room, 0)) else {
+        return Err(Errno::last());
+    };
+    Ok(Address { room, length })
 }

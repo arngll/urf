@@ -15,7 +15,7 @@ use crate::descriptor::Descriptor;
 use crate::errno::{Errno, returned};
 use crate::owner::{self, Owner};
 use crate::service::{self, Rights};
-use crate::socket::{LONGEST_ADDRESS, copy_out};
+use crate::socket::{Address, LONGEST_ADDRESS, copy_out, read_address};
 use crate::{clock, kernel, memory};
 
 #[cfg(target_env = "gnu")]
@@ -469,25 +469,6 @@ unsafe fn copy_back_to_caller(
     // promises that it is valid for writes of `msg_namelen` octets. `address`
     // is an array of our own, so it does not overlap them.
     unsafe { copy_out(address.octets(), name, &raw mut (*caller).msg_namelen) }
-}
-
-struct Address {
-    room: [u8; LONGEST_ADDRESS],
-    length: usize,
-}
-
-impl Address {
-    fn octets(&self) -> &[u8] {
-        &self.room[..self.length]
-    }
-}
-
-fn read_address(file: &Descriptor) -> Result<Address, Errno> {
-    let mut room = [0; LONGEST_ADDRESS];
-    let Ok(length) = usize::try_from(kernel::pread(file.raw(), &mut room, 0)) else {
-        return Err(Errno::last());
-    };
-    Ok(Address { room, length })
 }
 
 fn peer(fd: c_int) -> Address {

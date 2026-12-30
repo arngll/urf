@@ -24,6 +24,8 @@ pub(crate) const MOST_DATA_BUFFERS: usize = 16;
 const PATH: usize = offset_of!(sockaddr_un, sun_path);
 // SAFETY: `CMSG_LEN` only does arithmetic on its argument and uses no memory.
 const RIGHTS: c_uint = unsafe { libc::CMSG_LEN(size_of::<c_int>() as c_uint) };
+// SAFETY: `CMSG_LEN` only does arithmetic on its argument and uses no memory.
+const CONTROL_HEADER: c_uint = unsafe { libc::CMSG_LEN(0) };
 const SCM_PIDFD: c_int = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +108,13 @@ impl Answer {
 }
 
 impl Control {
+    fn descriptors(&self) -> usize {
+        if self.level != libc::SOL_SOCKET || self.kind != libc::SCM_RIGHTS {
+            return 0;
+        }
+        self.length.saturating_sub(CONTROL_HEADER as usize) / size_of::<c_int>()
+    }
+
     fn attachment(&self) -> Attachment {
         if self.length < RIGHTS as usize || self.level != libc::SOL_SOCKET {
             return Attachment::Nothing;

@@ -14,7 +14,7 @@ mod shell;
 mod tests;
 
 #[cfg(not(test))]
-pub(crate) use shell::{bind, copy_out, socket};
+pub(crate) use shell::{Address, bind, copy_out, read_address, socket};
 
 pub(crate) const LONGEST_ADDRESS: usize = size_of::<libc::sockaddr_storage>();
 

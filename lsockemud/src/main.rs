@@ -93,8 +93,7 @@ async fn run(
         checked = at_the_stations_addresses(&interfaces, packetd.clone()) => checked?,
         () = program.told_to_stop() => return Ok(()),
     }
-    let charge = Charge::measure(linux::ax25::FULL)
-        .context("measuring what a socket pair charges for a message")?;
+    let charge = Charge::measure().context("measuring what a socket pair charges for a call")?;
     let ax25 = names::Handle::start(packetd.clone());
     let netrom = names::Handle::start(packetd.clone());
     let rose = names::Handle::start(packetd.clone());

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::array;
 use std::mem;
 use std::ptr;
 
@@ -9,8 +10,8 @@ use libc::{
 use rax25_wire::{Head, Monotonic, ReplyHead, SOCKET_PATH, SOCKET_VARIABLE_CSTR};
 
 use super::{
-    Answer, Attachment, Control, Failure, MOST_DATA_BUFFERS, OnExec, OnSignal, RIGHTS, Waited,
-    address_of, checked_reply_length, errno_of, fits_in_a_message, lost, not_connected,
+    Answer, Attachment, Control, Failure, MOST_DATA_BUFFERS, OnExec, OnSignal, Waited, address_of,
+    checked_reply_length, errno_of, fits_in_a_message, lost, not_connected,
 };
 use crate::descriptor::Descriptor;
 use crate::errno::{Errno, preserving_errno};
@@ -34,17 +35,6 @@ pub(crate) struct Rights<const N: usize = 1> {
 }
 
 impl Rights {
-    pub(crate) fn new() -> Self {
-        // SAFETY: `Rights` holds a `cmsghdr` and an array of descriptors, all
-        // of them integers, which may be zero.
-        unsafe { mem::zeroed() }
-    }
-
-    pub(crate) fn set_control_for_receiving(&mut self, header: &mut msghdr) {
-        header.msg_control = ptr::from_mut(self).cast();
-        header.msg_controllen = RIGHTS as _;
-    }
-
     pub(crate) fn attached(&self, header: &msghdr) -> Option<Descriptor> {
         let control = Control {
             length: header.msg_controllen as _,
@@ -63,13 +53,34 @@ impl Rights {
 }
 
 impl<const N: usize> Rights<N> {
-    fn with_fds(fds: [c_int; N]) -> Self {
+    // SAFETY: `CMSG_LEN` only does arithmetic on its argument and uses no
+    // memory.
+    const LENGTH: c_uint = unsafe { libc::CMSG_LEN(size_of::<[c_int; N]>() as c_uint) };
+
+    pub(crate) fn new() -> Self {
         // SAFETY: `Rights` holds a `cmsghdr` and an array of descriptors, all
         // of them integers, which may be zero.
-        let mut rights: Self = unsafe { mem::zeroed() };
-        // SAFETY: `CMSG_LEN` only does arithmetic on its argument and uses no
-        // memory.
-        rights.header.cmsg_len = unsafe { libc::CMSG_LEN(size_of::<[c_int; N]>() as c_uint) } as _;
+        unsafe { mem::zeroed() }
+    }
+
+    pub(crate) fn set_control_for_receiving(&mut self, header: &mut msghdr) {
+        header.msg_control = ptr::from_mut(self).cast();
+        header.msg_controllen = Self::LENGTH as _;
+    }
+
+    pub(crate) fn descriptors(&self) -> [Option<Descriptor>; N] {
+        let control = Control {
+            length: self.header.cmsg_len as _,
+            level: self.header.cmsg_level,
+            kind: self.header.cmsg_type,
+        };
+        let count = control.descriptors();
+        array::from_fn(|at| if at < count { Some(Descriptor::new(self.fds[at])) } else { None })
+    }
+
+    fn with_fds(fds: [c_int; N]) -> Self {
+        let mut rights = Self::new();
+        rights.header.cmsg_len = Self::LENGTH as _;
         rights.header.cmsg_level = libc::SOL_SOCKET;
         rights.header.cmsg_type = libc::SCM_RIGHTS;
         rights.fds = fds;

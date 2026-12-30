@@ -23,6 +23,7 @@ use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 
 const SIOCOUTQ: Opcode = libc::TIOCOUTQ as Opcode;
+const CALL: [u8; 1] = [0];
 const CLOSE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -130,11 +131,11 @@ impl Pair {
 }
 
 impl Charge {
-    pub(crate) fn measure(length: usize) -> io::Result<Self> {
+    pub(crate) fn measure() -> io::Result<Self> {
         let (ours, _program) = socketpair(SocketType::SEQPACKET)?;
-        send(ours.as_fd(), &vec![0; length], Some(ours.as_fd()))?;
+        send(ours.as_fd(), &CALL, &[ours.as_fd()])?;
         let charged = unreceived(ours.as_fd())?;
-        let nothing = || io::Error::other("a message on a socket pair was charged nothing");
+        let nothing = || io::Error::other("a call on a socket pair was charged nothing");
         NonZeroU32::new(charged).map(Self).ok_or_else(nothing)
     }
 }
@@ -235,7 +236,9 @@ impl Outgoing {
         data: &[u8],
         attached: Option<BorrowedFd<'_>>,
     ) -> io::Result<usize> {
-        self.socket.async_io(Interest::WRITABLE, |fd| send(fd.as_fd(), data, attached)).await
+        self.socket
+            .async_io(Interest::WRITABLE, |fd| send(fd.as_fd(), data, attached.as_slice()))
+            .await
     }
 
     pub(crate) fn try_send(
@@ -243,7 +246,13 @@ impl Outgoing {
         data: &[u8],
         attached: Option<BorrowedFd<'_>>,
     ) -> io::Result<usize> {
-        send(self.socket.get_ref().as_fd(), data, attached)
+        send(self.socket.get_ref().as_fd(), data, attached.as_slice())
+    }
+
+    pub(crate) fn queue_call(&self, call: BorrowedFd<'_>, caller: &[u8]) -> io::Result<()> {
+        let caller = attachment(caller)?;
+        send(self.socket.get_ref().as_fd(), &CALL, &[call, caller.as_fd()])?;
+        Ok(())
     }
 
     pub(crate) fn offer(&self, data: &[u8], address: &[u8]) -> io::Result<Offered> {
@@ -327,10 +336,9 @@ fn receive(fd: BorrowedFd<'_>, socket_type: SocketType, buffer: &mut [u8]) -> io
     Ok(Received::Message(Message { data, attached }))
 }
 
-fn send(fd: BorrowedFd<'_>, data: &[u8], attached: Option<BorrowedFd<'_>>) -> io::Result<usize> {
-    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+fn send(fd: BorrowedFd<'_>, data: &[u8], attached: &[BorrowedFd<'_>]) -> io::Result<usize> {
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
     let mut control = SendAncillaryBuffer::new(&mut space);
-    let attached = attached.as_slice();
     if !attached.is_empty() {
         control.push(SendAncillaryMessage::ScmRights(attached));
     }

@@ -267,8 +267,8 @@ where
 
     fn give_back(&self, caller: &[u8], call: &OwnedFd) -> Reply {
         let Phase::Listening(_) = self.phase else { return Reply::failed(Errno::INVAL) };
-        match self.end.outgoing.try_send(caller, Some(call.as_fd())) {
-            Ok(_) => Reply::done(Vec::new()),
+        match self.end.outgoing.queue_call(call.as_fd(), caller) {
+            Ok(()) => Reply::done(Vec::new()),
             Err(why) => {
                 tracing::debug!("socket {}: queueing a call given back: {why}", self.cookie);
                 Reply::failed(linux::errno_of_io(&why))
@@ -528,7 +528,7 @@ where
                 return;
             }
         };
-        if let Err(why) = self.end.outgoing.try_send(&caller, Some(program.as_fd())) {
+        if let Err(why) = self.end.outgoing.queue_call(program.as_fd(), &caller) {
             tracing::debug!("socket {}: queueing a call to be accepted: {why}", self.cookie);
         }
     }
