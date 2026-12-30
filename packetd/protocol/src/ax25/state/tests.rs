@@ -797,6 +797,7 @@ fn a_dm_or_frmr_to_our_sabme_is_the_peer_refusing_the_call() {
             timers: Timers::stop(TimerId::T1),
             indications: vec![Indication::Disconnect { remote: ctx.remote_id }],
             round_trip: RoundTrip::None,
+            lesson: None,
         }
     );
 
@@ -826,6 +827,7 @@ fn a_dm_to_our_sabm_is_the_peer_refusing() {
             timers: Timers::stop(TimerId::T1),
             indications: vec![Indication::Disconnect { remote: ctx.remote_id }],
             round_trip: RoundTrip::None,
+            lesson: None,
         }
     );
 }
@@ -3045,6 +3047,7 @@ fn a_link_asked_for_after_an_frmr_that_comes_up_on_a_crossing_sabm_keeps_its_bou
             timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
             indications: vec![Indication::Error { code: ErrorCode::K }, Indication::Failed],
             round_trip: RoundTrip::None,
+            lesson: None,
         }
     );
 }

@@ -6,6 +6,7 @@ use urf::station::testing::id;
 
 use super::*;
 use crate::arngll::Direction;
+use crate::ax25::{Lesson, Opening};
 use crate::tests::frames::{ack, arngll, asking, ui};
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -380,6 +381,135 @@ fn a_station_is_forgotten_after_the_silence_that_was_set_last() {
     assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), just_before), Onward::Port(UHF));
     let after = now + 5 * MINUTE;
     assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), after), Onward::Each(vec![UHF, SHF]));
+}
+
+fn hear_kz2x(lan: &mut Ports<&'static str>, now: Instant) {
+    hear(lan, UHF, &ui("QST", "KZ2X", &[]), now);
+}
+
+fn lan_where_kz2x_negotiated(opening: Opening, now: Instant) -> Ports<&'static str> {
+    let mut lan = lan();
+    hear_kz2x(&mut lan, now);
+    lan.remember(id("KZ2X"), Lesson::Negotiated(opening), now);
+    lan
+}
+
+#[test]
+fn nothing_is_remembered_of_a_station_whose_links_taught_nothing() {
+    let now = Instant::now();
+    let mut lan = lan();
+    hear_kz2x(&mut lan, now);
+    assert_eq!(lan.remembered(id("KZ2X"), now), None);
+}
+
+#[test]
+fn what_a_link_negotiated_is_remembered_for_an_hour_however_often_the_station_is_heard() {
+    let start = Instant::now();
+    let mut lan = lan_where_kz2x_negotiated(Opening::V20Plus, start);
+    hear_kz2x(&mut lan, start + 30 * MINUTE);
+    hear_kz2x(&mut lan, start + 59 * MINUTE);
+    let before = start + HOUR - SECOND;
+    assert_eq!(lan.remembered(id("KZ2X"), before), Some(Opening::V20Plus));
+    assert_eq!(lan.remembered(id("KZ2X"), start + HOUR), None);
+}
+
+#[test]
+fn opening_by_what_is_remembered_does_not_start_its_hour_again() {
+    let start = Instant::now();
+    let mut lan = lan_where_kz2x_negotiated(Opening::V20, start);
+    hear_kz2x(&mut lan, start + 59 * MINUTE);
+    assert_eq!(lan.remembered(id("KZ2X"), start + 59 * MINUTE), Some(Opening::V20));
+    assert_eq!(lan.remembered(id("KZ2X"), start + HOUR), None);
+}
+
+#[test]
+fn a_correction_replaces_what_is_remembered_and_keeps_its_hour() {
+    let start = Instant::now();
+    let mut lan = lan_where_kz2x_negotiated(Opening::V22Minus, start);
+    let later = start + 50 * MINUTE;
+    hear_kz2x(&mut lan, later);
+    lan.remember(id("KZ2X"), Lesson::Corrected(Opening::V20Plus), later);
+    let before = start + HOUR - SECOND;
+    assert_eq!(lan.remembered(id("KZ2X"), before), Some(Opening::V20Plus));
+    assert_eq!(lan.remembered(id("KZ2X"), start + HOUR), None);
+}
+
+#[test]
+fn a_correction_of_what_has_run_out_is_not_remembered() {
+    let start = Instant::now();
+    let mut lan = lan_where_kz2x_negotiated(Opening::V22Minus, start);
+    let after = start + HOUR;
+    hear_kz2x(&mut lan, after);
+    lan.remember(id("KZ2X"), Lesson::Corrected(Opening::V20Plus), after);
+    assert_eq!(lan.remembered(id("KZ2X"), after), None);
+}
+
+#[test]
+fn a_link_that_negotiates_afresh_starts_the_hour_again() {
+    let start = Instant::now();
+    let mut lan = lan_where_kz2x_negotiated(Opening::V20, start);
+    let again = start + HOUR;
+    hear_kz2x(&mut lan, again);
+    lan.remember(id("KZ2X"), Lesson::Negotiated(Opening::V22), again);
+    let before = again + HOUR - SECOND;
+    hear_kz2x(&mut lan, before);
+    assert_eq!(lan.remembered(id("KZ2X"), before), Some(Opening::V22));
+    assert_eq!(lan.remembered(id("KZ2X"), again + HOUR), None);
+}
+
+#[test]
+fn what_a_call_teaches_is_remembered_for_an_hour() {
+    let start = Instant::now();
+    let mut lan = lan();
+    hear_kz2x(&mut lan, start);
+    lan.remember(id("KZ2X"), Lesson::Called(Opening::V22Minus), start);
+    let before = start + HOUR - SECOND;
+    hear_kz2x(&mut lan, before);
+    assert_eq!(lan.remembered(id("KZ2X"), before), Some(Opening::V22Minus));
+    assert_eq!(lan.remembered(id("KZ2X"), start + HOUR), None);
+}
+
+#[test]
+fn what_a_call_teaches_neither_replaces_what_is_remembered_nor_starts_its_hour_again() {
+    let start = Instant::now();
+    let mut lan = lan_where_kz2x_negotiated(Opening::V20Plus, start);
+    let later = start + 50 * MINUTE;
+    hear_kz2x(&mut lan, later);
+    lan.remember(id("KZ2X"), Lesson::Called(Opening::V22Minus), later);
+    assert_eq!(lan.remembered(id("KZ2X"), later), Some(Opening::V20Plus));
+    assert_eq!(lan.remembered(id("KZ2X"), start + HOUR), None);
+}
+
+#[test]
+fn what_is_remembered_of_a_station_goes_when_the_station_falls_silent_before_the_hour_is_up() {
+    let start = Instant::now();
+    let mut lan = lan_where_kz2x_negotiated(Opening::V20Plus, start);
+    lan.forget_stations_after(5 * MINUTE);
+    let before = start + 5 * MINUTE - SECOND;
+    assert_eq!(lan.remembered(id("KZ2X"), before), Some(Opening::V20Plus));
+    assert_eq!(lan.remembered(id("KZ2X"), start + 5 * MINUTE), None);
+}
+
+#[test]
+fn what_is_remembered_of_a_station_goes_when_the_station_makes_room_for_another() {
+    let start = Instant::now();
+    let mut lan = lan_where_kz2x_negotiated(Opening::V20Plus, start);
+    hear_others(&mut lan, 1023, start + SECOND);
+    assert_eq!(lan.remembered(id("KZ2X"), start + SECOND), Some(Opening::V20Plus));
+    hear(&mut lan, SHF, &cq_from("VK2DOT"), start + 2 * SECOND);
+    assert_eq!(lan.remembered(id("KZ2X"), start + 2 * SECOND), None);
+}
+
+#[test]
+fn what_is_remembered_of_a_bound_station_goes_only_when_its_hour_is_up() {
+    let start = Instant::now();
+    let mut lan = lan_with_kz2x_bound_to_uhf();
+    lan.forget_stations_after(5 * MINUTE);
+    lan.remember(id("KZ2X"), Lesson::Negotiated(Opening::V20Plus), start);
+    hear_others(&mut lan, 1025, start + SECOND);
+    let before = start + HOUR - SECOND;
+    assert_eq!(lan.remembered(id("KZ2X"), before), Some(Opening::V20Plus));
+    assert_eq!(lan.remembered(id("KZ2X"), start + HOUR), None);
 }
 
 mod properties {

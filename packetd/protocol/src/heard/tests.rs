@@ -66,6 +66,23 @@ fn what_is_taken_is_gone() {
 }
 
 #[test]
+fn a_value_that_is_replaced_keeps_the_time_of_the_one_before_it() {
+    let start = Instant::now();
+    let mut table = table();
+    table.heard("N7LEM", 1, start);
+    table.replace(&"N7LEM", 2);
+    assert_eq!(table.get(&"N7LEM"), Some(&2));
+    assert_eq!(table.forget_silent(start + HOUR), ["N7LEM"]);
+}
+
+#[test]
+fn nothing_is_replaced_where_nothing_was_heard() {
+    let mut table = table();
+    table.replace(&"N7LEM", 2);
+    assert_eq!(table.get(&"N7LEM"), None);
+}
+
+#[test]
 fn every_entry_with_a_value_is_forgotten_and_no_other() {
     let start = Instant::now();
     let mut table = table();

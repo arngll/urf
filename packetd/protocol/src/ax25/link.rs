@@ -1106,6 +1106,8 @@ fn enquired(retry: Retry<TimerRecovery, WindowEffects>) -> Transition {
 }
 
 #[cfg(test)]
+mod lesson_tests;
+#[cfg(test)]
 mod loss_tests;
 #[cfg(test)]
 mod negotiating_tests;

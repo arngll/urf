@@ -751,6 +751,7 @@ fn process_effects_transmit() {
         timers: Timers::NONE,
         indications: Vec::new(),
         round_trip: RoundTrip::None,
+        lesson: None,
     };
     lt.process_effects(effects, When::AsItComes);
 

@@ -4377,6 +4377,7 @@ fn a_connected_link_given_data_stays_up_with_the_frame_in_its_window() {
             timers: Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3),
             indications: Vec::new(),
             round_trip: RoundTrip::Begin,
+            lesson: None,
         }
     );
     assert_eq!(s.windows.tx.take_frames().len(), 1);

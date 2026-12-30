@@ -9,8 +9,8 @@ use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind, Unnumb
 
 use super::super::recovery::Recovery;
 use super::super::state::{
-    Compression, Dama, Effects, ErrorCode, Indication, LinkContext, NegotiatedParams, RejectMode,
-    RetriesRestart, RoundTrip, TimerId, Timers, Version, WindowSize,
+    Compression, Dama, Effects, ErrorCode, Indication, Lesson, LinkContext, NegotiatedParams,
+    Opening, RejectMode, RetriesRestart, RoundTrip, TimerId, Timers, Version, WindowSize,
 };
 use super::opening_tests::{answered, calls, commands, station, unanswered};
 use super::{Disconnected, Event, Link};
@@ -33,20 +33,20 @@ fn xid(functions: [u8; 3], window: u8) -> Bytes {
     ])
 }
 
-const EVERY_REJECT_AT_128: [u8; 3] = [0x86, 0xA8, 0x22];
-const SREJ_LISTS_AT_128: [u8; 3] = [0x84, 0xA8, 0x22];
-const REJ_AT_8: [u8; 3] = [0x82, 0xA4, 0x02];
+pub(super) const EVERY_REJECT_AT_128: [u8; 3] = [0x86, 0xA8, 0x22];
+pub(super) const SREJ_LISTS_AT_128: [u8; 3] = [0x84, 0xA8, 0x22];
+pub(super) const REJ_AT_8: [u8; 3] = [0x82, 0xA4, 0x02];
 
 fn our_xid() -> Frame {
     Frame::command_u(remote(), local(), Unnumbered::Xid, Poll::Poll)
         .with_info(xid(EVERY_REJECT_AT_128, 32))
 }
 
-fn response(functions: [u8; 3], window: u8, f: Final) -> Frame {
+pub(super) fn response(functions: [u8; 3], window: u8, f: Final) -> Frame {
     remote_to_local::u_response(Unnumbered::Xid, f).with_info(xid(functions, window))
 }
 
-fn hears(link: Link, ctx: &mut LinkContext, frame: Frame) -> (Link, Effects) {
+pub(super) fn hears(link: Link, ctx: &mut LinkContext, frame: Frame) -> (Link, Effects) {
     link.handle(ctx, Event::FrameReceived(frame))
 }
 
@@ -86,6 +86,7 @@ fn up_and_asking() -> Effects {
         timers: Timers::start(TimerId::T1, XID_WAIT).and_stop(TimerId::T3),
         indications: vec![Indication::ConnectConfirm],
         round_trip: RoundTrip::None,
+        lesson: None,
     }
 }
 
@@ -246,14 +247,18 @@ fn a_station_that_never_answers_an_xid_is_not_told_of_and_a_second_call_starts_a
     let (link, _, _) = unanswered(&mut ctx, link, 2);
     let (link, _) = answered(&mut ctx, link, Unnumbered::Ua);
     let (link, _, last) = unanswered(&mut ctx, link, 2);
-    assert_eq!((link.to_string().as_str(), last), ("Connected", negotiation_over()));
+    let taught =
+        Effects { lesson: Some(Lesson::Negotiated(Opening::V20Plus)), ..negotiation_over() };
+    assert_eq!((link.to_string().as_str(), last), ("Connected", taught));
 
     let (link, _) = answered(&mut ctx, link, Unnumbered::Dm);
     let (link, _) = link.handle(&mut ctx, Event::ConnectRequest);
     let (link, _) = answered(&mut ctx, link, Unnumbered::Dm);
     let (link, _) = answered(&mut ctx, link, Unnumbered::Ua);
     let (_, effects) = hears(link, &mut ctx, response(SREJ_LISTS_AT_128, 2, Final::Final));
-    assert_eq!(effects, negotiation_over());
+    let taught =
+        Effects { lesson: Some(Lesson::Negotiated(Opening::V22Minus)), ..negotiation_over() };
+    assert_eq!(effects, taught);
 }
 
 #[test]
