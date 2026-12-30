@@ -620,6 +620,18 @@ row, joined through channels of the IP modem, show AX.25 and ARNGLL
 frames crossing the switch of the station in the middle.  That is the use
 the modem's ARNGLL table is for.
 
+One live test turns the tree on.  Two stations each switch between the
+same two channels, a third station is on one channel and a fourth on the
+other.  One switch has the lower `priority` and is the root.  The test
+waits until the switches' logs say that the root's two ports and the
+other switch's first port take part and that the other's second port is
+blocked.  That is the wait of five hello times, so the test runs for a
+little over five minutes.  A packet for all stations that the third
+station sends before then is not sent on.  One sent afterward is heard
+once by the fourth station: the root sends it on, and the other switch
+hears it on both of its ports and sends nothing.  A packet from the
+fourth station comes back the same way.
+
 ## Stages
 
 1. The modem's table keyed by a station of either protocol, and
