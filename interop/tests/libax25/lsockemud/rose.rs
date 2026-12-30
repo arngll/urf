@@ -27,7 +27,7 @@ fn call_connects_over_rose_through_lsockemud_to_the_far_station_by_its_address_a
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let conversation = runtime.block_on(async {
-        let echo = Listener::rose(&far.sessions.url(), "KZ2Y-9", FAR_X121).await;
+        let echo = Listener::rose(&far.client.url(), "KZ2Y-9", FAR_X121).await;
         support::converse_over_rose(&near, echo, "KZ2Y-9", FAR_X121).await
     });
     assert_eq!(conversation.echoed, "hello from call\n");
@@ -94,7 +94,7 @@ fn segmenting_and(option: Workaround) -> NeighborOptions {
 
 async fn write_600_octets(near: &support::Lsockemud, far: &Packetd, data_packets: u64) {
     let program = support::compiled(&near.dir, "rose_call", &[], &[(support::librax25(), "rax25")]);
-    let echo = Listener::rose(&far.sessions.url(), "KZ2Y-9", FAR_X121).await;
+    let echo = Listener::rose(&far.client.url(), "KZ2Y-9", FAR_X121).await;
     let echoed = tokio::spawn(echo.echo_counting_frames());
     let output = timeout(
         PATIENCE,
@@ -120,7 +120,7 @@ fn a_program_reads_the_cause_and_diagnostic_the_far_station_cleared_its_call_wit
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let listener = Listener::rose(&far.sessions.url(), "KZ2Y-9", FAR_X121).await;
+        let listener = Listener::rose(&far.client.url(), "KZ2Y-9", FAR_X121).await;
         let cause = Cause { cause: 0x01, diagnostic: 0x30 };
         let cleared = tokio::spawn(listener.clear_after_a_packet(cause));
         let output = timeout(

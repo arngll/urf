@@ -60,11 +60,11 @@ fn call_between(a_extra: &str, b_extra: &str) -> (std::vec::Vec<Observed>, Strin
     let b = station_with("VK2DOT", &ether.at, LONG_TIMERS, b_extra);
     let a = Packetd::start(&bins, &dir, "a", &a);
     let b = Packetd::start(&bins, &dir, "b", &b);
-    let a_sessions = a.sessions.url();
-    let b_sessions = b.sessions.url();
+    let a_client_socket = a.client.url();
+    let b_client_socket = b.client.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&a_sessions, ax25_listen("N7LEM")));
+    let listener = runtime.block_on(listening(&a_client_socket, ax25_listen("N7LEM")));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from N7LEM",
@@ -73,7 +73,7 @@ fn call_between(a_extra: &str, b_extra: &str) -> (std::vec::Vec<Observed>, Strin
         None,
     ));
     // Watching before the call, so the whole setup goes by.
-    let mut frames = runtime.block_on(watch(&b_sessions));
+    let mut frames = runtime.block_on(watch(&b_client_socket));
 
     let (_, stdout, stderr) = bins.place_call(&[
         "N7LEM",
@@ -83,8 +83,8 @@ fn call_between(a_extra: &str, b_extra: &str) -> (std::vec::Vec<Observed>, Strin
         "ax25",
         "--port",
         "vhf",
-        "--sessions",
-        &b_sessions,
+        "--client",
+        &b_client_socket,
         "--send",
         "hello from the caller",
         "--seconds",

@@ -39,7 +39,7 @@ fn netromd_broadcasts_its_interfaces_node_and_is_refused_the_nodes_it_hears_whic
     let far = support::far_node(&near);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let _far_node = Listener::netrom(&far.sessions.url(), "KZ2Y", Some("KZYNOD")).await;
+        let _far_node = Listener::netrom(&far.client.url(), "KZ2Y", Some("KZYNOD")).await;
         let mut heard = Heard::on_vhf(&far, "KZ2X-2", "NODES").await;
         let netromd = netromd(&near);
         netromd.logs(TRANSMITTING, FIRST_BROADCAST);
@@ -78,7 +78,7 @@ fn netromd_leaves_no_route_to_the_stations_own_interface() {
     let far = support::far_node(&near);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let _far_node = Listener::netrom(&far.sessions.url(), "KZ2Y", Some("KZYNOD")).await;
+        let _far_node = Listener::netrom(&far.client.url(), "KZ2Y", Some("KZYNOD")).await;
         let _netromd = netromd(&near);
         support::learned(&far, "KZ2X-2").await;
         let own_interface = polled(PATIENCE, || {

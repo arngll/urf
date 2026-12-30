@@ -18,7 +18,7 @@ fn a_station_with_two_ports_is_numbered_in_order() {
         );
     assert_eq!(
         kdl,
-        "node {\n    n2-restarts-on-progress #true\n}\n\ncontrol {\n    address unix \"/tmp/n7lem-control.sock\"\n}\n\nsessions {\n    address unix \"/tmp/n7lem.sock\"\n    descriptors unix \"/tmp/n7lem-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address url \"http://127.0.0.1:1234\"\n}\n\nport \"vhf\" {\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n}\n\nport \"uhf\" {\n    modem \"tw\"\n    channel \"70cm\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n    t1 \"1s\"\n    t2 \"300ms\"\n}\nnetrom {\n    quality 200\n}\n"
+        "node {\n    n2-restarts-on-progress #true\n}\n\ncontrol {\n    address unix \"/tmp/n7lem-control.sock\"\n}\n\nclient {\n    address unix \"/tmp/n7lem.sock\"\n    descriptors unix \"/tmp/n7lem-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address url \"http://127.0.0.1:1234\"\n}\n\nport \"vhf\" {\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n}\n\nport \"uhf\" {\n    modem \"tw\"\n    channel \"70cm\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n    t1 \"1s\"\n    t2 \"300ms\"\n}\nnetrom {\n    quality 200\n}\n"
     );
 }
 
@@ -40,18 +40,18 @@ fn a_station_names_the_three_sockets_it_is_given_in_their_own_blocks() {
     let modem = Address::Unix(PathBuf::from("/tmp/ether.sock"));
     let station = Station::new("N7LEM", &modem)
         .control_at(Path::new("/tmp/a-control.sock"))
-        .sessions_at(Path::new("/tmp/a.sock"))
+        .client_at(Path::new("/tmp/a.sock"))
         .descriptors_at(Path::new("/tmp/a-descriptors.sock"));
     assert_eq!(station.descriptors.as_deref(), Some(Path::new("/tmp/a-descriptors.sock")));
     assert_eq!(station.control.as_deref(), Some(Path::new("/tmp/a-control.sock")));
-    assert_eq!(station.sessions.as_deref(), Some(Path::new("/tmp/a.sock")));
+    assert_eq!(station.client.as_deref(), Some(Path::new("/tmp/a.sock")));
     assert_eq!(
         station.to_kdl(
             Path::new("/tmp/a-control.sock"),
             Path::new("/tmp/a.sock"),
             Path::new("/tmp/a-descriptors.sock")
         ),
-        "node {\n    n2-restarts-on-progress #true\n}\n\ncontrol {\n    address unix \"/tmp/a-control.sock\"\n}\n\nsessions {\n    address unix \"/tmp/a.sock\"\n    descriptors unix \"/tmp/a-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address unix \"/tmp/ether.sock\"\n}\n\n"
+        "node {\n    n2-restarts-on-progress #true\n}\n\ncontrol {\n    address unix \"/tmp/a-control.sock\"\n}\n\nclient {\n    address unix \"/tmp/a.sock\"\n    descriptors unix \"/tmp/a-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address unix \"/tmp/ether.sock\"\n}\n\n"
     );
 }
 
@@ -65,7 +65,7 @@ fn a_station_counting_retries_as_the_sdl_does_has_no_node_block() {
             Path::new("/tmp/a.sock"),
             Path::new("/tmp/a-descriptors.sock")
         ),
-        "control {\n    address unix \"/tmp/a-control.sock\"\n}\n\nsessions {\n    address unix \"/tmp/a.sock\"\n    descriptors unix \"/tmp/a-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address unix \"/tmp/ether.sock\"\n}\n\n"
+        "control {\n    address unix \"/tmp/a-control.sock\"\n}\n\nclient {\n    address unix \"/tmp/a.sock\"\n    descriptors unix \"/tmp/a-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address unix \"/tmp/ether.sock\"\n}\n\n"
     );
 }
 
@@ -83,9 +83,9 @@ fn an_address_is_spelled_for_a_config_a_client_and_a_listener() {
 
 #[test]
 fn a_stationds_tnc_stanza_names_the_three_sockets() {
-    let sessions = Address::Unix(PathBuf::from("/tmp/a.sock"));
+    let client = Address::Unix(PathBuf::from("/tmp/a.sock"));
     assert_eq!(
-        tnc(Path::new("/tmp/a-control.sock"), &sessions, Path::new("/tmp/a-descriptors.sock")),
+        tnc(Path::new("/tmp/a-control.sock"), &client, Path::new("/tmp/a-descriptors.sock")),
         "tnc {\n    control unix \"/tmp/a-control.sock\"\n    address unix \"/tmp/a.sock\"\n    descriptors unix \"/tmp/a-descriptors.sock\"\n}\n"
     );
 }

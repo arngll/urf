@@ -327,7 +327,7 @@ impl Lsockemud {
 
         let socket = socket_at(&dir, "lsockemud.sock");
         let (mut command, stationd) = as_stationd_starts(
-            packetd.sessions.url().parse().unwrap(),
+            packetd.client.url().parse().unwrap(),
             &packetd.control,
             &socket,
             &format!("{INTERFACES}{extra_config}"),
@@ -432,8 +432,8 @@ fn control(at: &Packetd) -> Control {
     Control::over(dial::dial_lazy(&socket.into()))
 }
 
-async fn client(sessions: &str) -> Handle {
-    let channel = dial::dial(&sessions.parse().unwrap()).await.unwrap();
+async fn client(client_socket: &str) -> Handle {
+    let channel = dial::dial(&client_socket.parse().unwrap()).await.unwrap();
     Handle::register(channel).await.unwrap()
 }
 
@@ -465,7 +465,7 @@ pub struct Caller<P: Calls = Ax25> {
 
 impl Caller {
     pub async fn call(far: &Packetd, from: &str, to: &str) -> Self {
-        let client = client(&far.sessions.url()).await;
+        let client = client(&far.client.url()).await;
         let circuit = timeout(PATIENCE, client.call::<Ax25>(name(from), dial(to)))
             .await
             .expect("the call is answered in time")
@@ -499,7 +499,7 @@ impl Caller {
 
     async fn placed_until_answered(far: &Packetd, from: &str, dial: ax25::wire::Dial) -> Self {
         let to = dial.destination;
-        let client = client(&far.sessions.url()).await;
+        let client = client(&far.client.url()).await;
         let call = async || client.call::<Ax25>(name(from), dial.clone()).await;
         let circuit = tried_async(PATIENCE, async || match call().await {
             Err(NotConnected::Failed(Cause::Protocol(ax25::wire::NotConnected::Refused))) => {
@@ -531,7 +531,7 @@ impl Caller {
 
 impl Caller<NetromCalls> {
     pub async fn netrom(far: &Packetd, user: &str, to: netrom::wire::Called) -> Self {
-        let client = client(&far.sessions.url()).await;
+        let client = client(&far.client.url()).await;
         let from = netrom::wire::Name::CallsOnly;
         let dial = netrom::wire::Dial {
             destination: to,
@@ -553,7 +553,7 @@ impl Caller<NetromCalls> {
 
 impl Caller<RoseCalls> {
     pub async fn rose(far: &Packetd, user: &str, to: &str, called: &str) -> Self {
-        let client = client(&far.sessions.url()).await;
+        let client = client(&far.client.url()).await;
         let dial = rose::wire::Dial {
             destination: x121(to),
             called: Some(id(called)),
@@ -627,7 +627,7 @@ pub struct Unconnected {
 
 impl Unconnected {
     pub async fn bind(far: &Packetd, callsign: &str) -> Self {
-        let client = client(&far.sessions.url()).await;
+        let client = client(&far.client.url()).await;
         let bind = Bind { name: name(callsign), backlog: None, answer_time: None };
         let endpoint = client.bind::<Ax25>(bind).await.unwrap();
         Self { client, endpoint }
@@ -710,7 +710,7 @@ pub async fn converse(near: &Lsockemud, far: &Packetd) -> Conversation {
 }
 
 pub async fn converse_through(call: Command, near: &Lsockemud, far: &Packetd) -> Conversation {
-    let echo = Listener::ax25(&far.sessions.url(), "KZ2Y").await;
+    let echo = Listener::ax25(&far.client.url(), "KZ2Y").await;
     let echoed = tokio::spawn(async move {
         let Echoed { caller, heard } = echo.echo().await;
         Echoed { caller: caller.remote, heard }
@@ -742,7 +742,7 @@ pub fn far_rose_node_unrouted(near: &Lsockemud) -> Packetd {
 }
 
 pub async fn rose_role_toward(at: &Packetd, neighbor: &str) -> rose::wire::Role {
-    let neighbors = client(&at.sessions.url()).await.neighbors().await.unwrap();
+    let neighbors = client(&at.client.url()).await.neighbors().await.unwrap();
     let status = neighbors.into_iter().find(|status| status.neighbor.address == id(neighbor));
     status.and_then(|status| status.rose).expect("a ROSE neighbor").role
 }
@@ -777,7 +777,7 @@ fn rose_node(station: Station, address: &str, timers: &str, route: &str) -> Stat
 }
 
 pub async fn learned(at: &Packetd, node: &str) {
-    let client = client(&at.sessions.url()).await;
+    let client = client(&at.client.url()).await;
     let node = id(node);
     tried_async(Duration::from_secs(30), async || {
         let routes = client.routes().await.map_err(|why| why.to_string())?;
@@ -789,7 +789,7 @@ pub async fn learned(at: &Packetd, node: &str) {
 }
 
 pub async fn routed(at: &Packetd, expected: &[(&str, &str, &str, u8)]) {
-    let client = client(&at.sessions.url()).await;
+    let client = client(&at.client.url()).await;
     let mut expected: Vec<(station::Id, Option<Alias>, station::Id, u8)> = expected
         .iter()
         .map(|&(node, alias, neighbor, quality)| {
@@ -892,8 +892,8 @@ fn id(callsign: &str) -> station::Id {
 }
 
 impl Listener<Ax25> {
-    pub async fn ax25(sessions: &str, callsign: &str) -> Self {
-        let client = client(sessions).await;
+    pub async fn ax25(client_socket: &str, callsign: &str) -> Self {
+        let client = client(client_socket).await;
         let bind = Bind { name: name(callsign), backlog: None, answer_time: None };
         let endpoint = client.bind::<Ax25>(bind).await.unwrap();
         Self { _client: client, endpoint }
@@ -901,8 +901,8 @@ impl Listener<Ax25> {
 }
 
 impl Listener<NetromCalls> {
-    pub async fn netrom(sessions: &str, callsign: &str, alias: Option<&str>) -> Self {
-        let client = client(sessions).await;
+    pub async fn netrom(client_socket: &str, callsign: &str, alias: Option<&str>) -> Self {
+        let client = client(client_socket).await;
         let advertise = alias
             .map(|alias| netrom::wire::Advertisement {
                 alias: Alias::new(alias).unwrap(),
@@ -918,8 +918,8 @@ impl Listener<NetromCalls> {
 }
 
 impl Listener<RoseCalls> {
-    pub async fn rose(sessions: &str, callsign: &str, address: &str) -> Self {
-        let client = client(sessions).await;
+    pub async fn rose(client_socket: &str, callsign: &str, address: &str) -> Self {
+        let client = client(client_socket).await;
         let name = rose::wire::Name::new(rose::wire::Station {
             address: x121(address),
             ax25: id(callsign),
@@ -1019,7 +1019,7 @@ pub struct Heard {
 
 impl Heard {
     pub async fn on_vhf(at: &Packetd, from: &str, to: &str) -> Self {
-        let client = client(&at.sessions.url()).await;
+        let client = client(&at.client.url()).await;
         let filter = Ax25Filter {
             sources: vec![id(from).into()],
             destinations: vec![id(to).into()],

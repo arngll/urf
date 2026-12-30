@@ -105,17 +105,17 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     );
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let a_sessions = a.sessions.url();
-    let c_sessions = c.sessions.url();
+    let a_client_socket = a.client.url();
+    let c_client_socket = c.client.url();
 
     // A is NODEA and C is NODEC because their listeners say so: A's
     // is the INP3 listener C calls later, so that one listener serves
     // N7LEM and there is no question of which takes the circuit.
-    let listener = runtime.block_on(listening(&a_sessions, netrom_listen("N7LEM", "NODEA")));
-    let _c_named = runtime.block_on(listening(&c_sessions, netrom_listen("VK3XX", "NODEC")));
+    let listener = runtime.block_on(listening(&a_client_socket, netrom_listen("N7LEM", "NODEA")));
+    let _c_named = runtime.block_on(listening(&c_client_socket, netrom_listen("VK3XX", "NODEC")));
     // The middle node answers at its callsign, as a session daemon's
     // node would, or it tells no RIFs.
-    let _b_node = runtime.block_on(node_answering(&b.sessions.url(), "VK2DOT"));
+    let _b_node = runtime.block_on(node_answering(&b.client.url(), "VK2DOT"));
     let logs = || {
         ["A", "B", "C"]
             .iter()
@@ -134,7 +134,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     // C learns N7LEM from B's RIFs: through VK2DOT, and worth what two
     // hops and the summed time say, which is less than a one-hop route.
     runtime.block_on(async {
-        let on_c = client_at(&c_sessions).await;
+        let on_c = client_at(&c_client_socket).await;
         // A NET/ROM NODES broadcast teaches these routes too, and
         // names their aliases as INP3 does, so the wait is for the
         // routes INP3 taught: only those say how many hops away the
@@ -172,7 +172,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     // A has learned C the same way before C calls, so that both ends
     // report the circuit as INP3's: each reports its own route's word.
     runtime.block_on(async {
-        let on_a = client_at(&a_sessions).await;
+        let on_a = client_at(&a_client_socket).await;
         until_async(
             learn_deadline(),
             |routes| format!("A never learned VK3XX: {routes:?}\n{}", logs()),
@@ -206,8 +206,8 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         "VK3XX-5",
         "--protocol",
         "netrom",
-        "--sessions",
-        &c_sessions,
+        "--client",
+        &c_client_socket,
         "--send",
         "hello from C",
         "--seconds",
@@ -234,7 +234,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     drop(a);
     let gone_at = Instant::now();
     runtime.block_on(async {
-        let on_c = client_at(&c_sessions).await;
+        let on_c = client_at(&c_client_socket).await;
         loop {
             let routes = on_c.routes().await.unwrap();
             if !routes.destinations.iter().any(|d| d.station == station("N7LEM")) {

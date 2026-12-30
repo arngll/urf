@@ -41,7 +41,7 @@ const ON_A_LINK: &str = "ARP 44.0.0.1 KZ2X-7 1 V\n";
 
 struct Rig {
     dir: testkit::LogDir,
-    sessions: std::path::PathBuf,
+    client_socket: std::path::PathBuf,
     _children: Vec<testkit::ChildGuard>,
 }
 
@@ -64,8 +64,8 @@ fn rig(arp: &str, netrom: bool) -> Rig {
         .bind(packetd_udp)
         .peer("2m", LINBPQ, bpq_udp)
         .start(&bins, &dir.join("ipmodemd.log"));
-    let sessions = socket_at(&dir, "sessions.sock");
-    let station = Station::new("N7LEM", &modem).port("udp", "2m").sessions_at(&sessions);
+    let client_socket = socket_at(&dir, "sessions.sock");
+    let station = Station::new("N7LEM", &modem).port("udp", "2m").client_at(&client_socket);
     let station = if netrom {
         let route = format!("route \"{LINBPQ}\" port=\"udp\" quality=200");
         station.block(&Netrom::every(1).kdl()).netrom_route(&route)
@@ -73,7 +73,7 @@ fn rig(arp: &str, netrom: bool) -> Rig {
         station
     };
     let packetd = Packetd::start(&bins, &dir, "packetd", &station);
-    Rig { dir, sessions, _children: vec![linbpq, ipmodemd, packetd.child] }
+    Rig { dir, client_socket, _children: vec![linbpq, ipmodemd, packetd.child] }
 }
 
 fn ping(rig: &Rig, neighbors: &[(&str, &str)]) -> (u32, u32) {
@@ -83,7 +83,7 @@ fn ping(rig: &Rig, neighbors: &[(&str, &str)]) -> (u32, u32) {
 fn pinged(rig: &Rig, neighbors: &[(&str, &str)], tap: bool) -> ((u32, u32), Vec<String>) {
     let arp = [("44.0.0.3", LINBPQ)];
     let interface = support::Interface { port: "udp", id: "KZ2X-7", neighbors, arp: &arp };
-    let config = support::config(&rig.sessions, &interface);
+    let config = support::config(&rig.client_socket, &interface);
     let config = if tap { support::tapped(&config) } else { config };
     let config = write_file(&rig.dir, "ipgated.kdl", &config);
     let log = rig.dir.join("ipgated.log");
@@ -112,7 +112,8 @@ fn ipgated_pings_linbpq_in_virtual_circuit_mode_beside_a_text_session() {
     }
     let rig = rig(ON_A_LINK, false);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let mut text = runtime.block_on(support::Text::call(&rig.sessions, "udp", "KZ2X-7", LINBPQ));
+    let mut text =
+        runtime.block_on(support::Text::call(&rig.client_socket, "udp", "KZ2X-7", LINBPQ));
     runtime.block_on(text.say("PORTS"));
     let ports = runtime.block_on(text.hear("Telnet", Duration::from_secs(20)));
     assert!(ports.contains("AXIP"), "{ports}");
@@ -129,7 +130,7 @@ fn a_link_linbpq_opens_to_carry_ip_rings_no_node_here() {
     }
     let rig = rig(ON_A_LINK, false);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let mut node = runtime.block_on(support::node(&rig.sessions, "udp", "KZ2X-7"));
+    let mut node = runtime.block_on(support::node(&rig.client_socket, "udp", "KZ2X-7"));
     assert_eq!(ping(&rig, &[(LINBPQ, "datagram")]), (5, 5));
     assert!(!runtime.block_on(support::rang(&mut node)), "the node here was rung");
 }
@@ -143,8 +144,8 @@ fn ipgated_pings_linbpqs_ip_gateway_across_netrom() {
     }
     let rig = rig(AT_PACKETD, true);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime.block_on(support::routed(&rig.sessions, LINBPQ));
-    let config = support::netrom_config(&rig.sessions, "N7LEM", &[("44.0.0.3", LINBPQ)]);
+    runtime.block_on(support::routed(&rig.client_socket, LINBPQ));
+    let config = support::netrom_config(&rig.client_socket, "N7LEM", &[("44.0.0.3", LINBPQ)]);
     let config = write_file(&rig.dir, "ipgated.kdl", &config);
     let ping = support::Ping {
         device: "nr0",
@@ -186,8 +187,8 @@ fn ipgated_in_tap_mode_pings_linbpqs_ip_gateway_across_netrom() {
     }
     let rig = rig(AT_PACKETD, true);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime.block_on(support::routed(&rig.sessions, LINBPQ));
-    let config = support::netrom_config(&rig.sessions, "N7LEM", &[("44.0.0.3", LINBPQ)]);
+    runtime.block_on(support::routed(&rig.client_socket, LINBPQ));
+    let config = support::netrom_config(&rig.client_socket, "N7LEM", &[("44.0.0.3", LINBPQ)]);
     let config = write_file(&rig.dir, "ipgated.kdl", &support::tapped(&config));
     let ping = support::Ping {
         device: "nr0",

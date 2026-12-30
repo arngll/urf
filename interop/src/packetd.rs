@@ -31,15 +31,15 @@ pub use testkit::{
 pub const LONG_TIMERS: &str = "t1 \"60s\"\nt2 \"30s\"";
 pub const TIMERS_FOR_TWO_XID_WAITS: &str = "t1 \"30s\"\nt2 \"20s\"";
 
-/// A client of the session interface at `sessions`.
-pub async fn client_at(sessions: &str) -> Handle {
-    let channel = dial::dial(&sessions.parse().unwrap()).await.unwrap();
+/// A client of the session interface at `client_socket`.
+pub async fn client_at(client_socket: &str) -> Handle {
+    let channel = dial::dial(&client_socket.parse().unwrap()).await.unwrap();
     Handle::register(channel).await.expect("registered")
 }
 
 /// The frames one station saw, in the order they went by.
-pub async fn watch(sessions: &str) -> tokio::sync::mpsc::Receiver<Observed> {
-    let client = client_at(sessions).await;
+pub async fn watch(client_socket: &str) -> tokio::sync::mpsc::Receiver<Observed> {
+    let client = client_at(client_socket).await;
     let every_frame = Watch {
         watched: Watched::Frames,
         ports: vec![],
@@ -226,7 +226,7 @@ impl Spoken for Rose {
     }
 }
 
-/// A listener the node at `sessions` has taken, its first circuit
+/// A listener the node at `client_socket` has taken, its first circuit
 /// not yet accepted.  It is registered before the caller starts, so
 /// the call cannot beat it and be refused.
 pub struct Listening<P: Spoken> {
@@ -242,9 +242,9 @@ pub struct Taken<P: Spoken> {
     endpoint: Option<Endpoint<P>>,
 }
 
-/// Listen as `bind` says on the node at `sessions`.
-pub async fn listening<P: Spoken>(sessions: &str, bind: Bind<P>) -> Listening<P> {
-    let client = client_at(sessions).await;
+/// Listen as `bind` says on the node at `client_socket`.
+pub async fn listening<P: Spoken>(client_socket: &str, bind: Bind<P>) -> Listening<P> {
+    let client = client_at(client_socket).await;
     let endpoint = client.bind::<P>(bind).await.unwrap();
     Listening { client, endpoint }
 }
@@ -253,14 +253,14 @@ pub async fn listening<P: Spoken>(sessions: &str, bind: Bind<P>) -> Listening<P>
 /// at the node's own callsign, advertising no alias.  A node nothing
 /// answers at announces nothing, so a station that is to be
 /// heard in NODES holds one of these for as long as it is.
-pub async fn node_answering(sessions: &str, call: &str) -> Listening<calls::Netrom> {
+pub async fn node_answering(client_socket: &str, call: &str) -> Listening<calls::Netrom> {
     let name = netrom::wire::Name::Station { id: station(call), advertise: vec![] };
-    listening(sessions, bind(name)).await
+    listening(client_socket, bind(name)).await
 }
 
-/// A circuit placed at `sessions` as `dial` says, once it is up.
-pub async fn connected<P: Spoken>(sessions: &str, dial: (P::Name, P::Dial)) -> Taken<P> {
-    placed(client_at(sessions).await, dial).await
+/// A circuit placed at `client_socket` as `dial` says, once it is up.
+pub async fn connected<P: Spoken>(client_socket: &str, dial: (P::Name, P::Dial)) -> Taken<P> {
+    placed(client_at(client_socket).await, dial).await
 }
 
 /// A circuit `client` places as `dial` says, once it is up.

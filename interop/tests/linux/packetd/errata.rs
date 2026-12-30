@@ -106,7 +106,7 @@ async fn answered(listener: Listening<Rose>) -> String {
 
 fn listen(linux: &GuestAndPacketd) -> tokio::task::JoinHandle<String> {
     let listener =
-        linux.runtime.block_on(listening(&linux.sessions, rose_listen("K1URF-9", ADDRESS)));
+        linux.runtime.block_on(listening(&linux.client_socket, rose_listen("K1URF-9", ADDRESS)));
     linux.runtime.spawn(answered(listener))
 }
 
@@ -132,7 +132,7 @@ fn packetd_calls_and_guest_writes(linux: &GuestAndPacketd, length: &str) -> Ends
     );
     listener.wait_for("listening\n");
     let packetd = linux.within("packetd's call", async {
-        first_delivery(rose_call(&linux.sessions, "K1URF-5", "VM1LNX-5").await).await
+        first_delivery(rose_call(&linux.client_socket, "K1URF-5", "VM1LNX-5").await).await
     });
     Ends { guest: listener.exited(Duration::from_secs(30)), packetd }
 }
@@ -156,7 +156,7 @@ fn packetd_sends_on(linux: GuestAndPacketd) -> (GuestAndPacketd, Ends) {
     );
     listener.wait_for("listening\n");
     let packetd = linux.within("packetd's call", async {
-        sends_263_octets(rose_call(&linux.sessions, "K1URF-5", "VM1LNX-5").await).await
+        sends_263_octets(rose_call(&linux.client_socket, "K1URF-5", "VM1LNX-5").await).await
     });
     let guest = listener.exited(Duration::from_secs(30));
     (linux, Ends { guest, packetd })
@@ -489,7 +489,7 @@ fn linux_reads_263_octets_whole((mut linux, ends): (GuestAndPacketd, Ends)) {
 fn r3_r4_with_message_per_packet_packetd_sends_263_octets_as_one_packet_on_a_call_it_answered() {
     let mut linux = routed(&LINUX_OPTIONS);
     let listener =
-        linux.runtime.block_on(listening(&linux.sessions, rose_listen("K1URF-9", ADDRESS)));
+        linux.runtime.block_on(listening(&linux.client_socket, rose_listen("K1URF-9", ADDRESS)));
     let server =
         linux.runtime.spawn(async move { sends_263_octets(listener.accept().await).await });
     let caller = linux.guest.spawn("caller", "sock", &call_args(&["drain"]));
@@ -564,8 +564,8 @@ fn ui_to(linux: &GuestAndPacketd, call: &str) {
         PORT,
         "--msg",
         "HELLO",
-        "--sessions",
-        &linux.sessions,
+        "--client",
+        &linux.client_socket,
     ]);
     assert!(sent, "{said}");
 }
@@ -751,7 +751,7 @@ impl GuestAndPeer {
 }
 
 pub struct PacketdAndPeer {
-    pub sessions: String,
+    pub client_socket: String,
     pub runtime: Runtime,
     pub peer: Peer,
     pub ether: Ether,
@@ -792,7 +792,7 @@ impl PacketdAndPeer {
             peer
         });
         Self {
-            sessions: packetd.sessions.url(),
+            client_socket: packetd.client.url(),
             runtime,
             peer,
             ether,
@@ -802,7 +802,8 @@ impl PacketdAndPeer {
     }
 
     fn listening(&self, call: &str) -> tokio::task::JoinHandle<Taken<Rose>> {
-        let listener = self.runtime.block_on(listening(&self.sessions, rose_listen(call, ADDRESS)));
+        let listener =
+            self.runtime.block_on(listening(&self.client_socket, rose_listen(call, ADDRESS)));
         self.runtime.spawn(listener.accept())
     }
 
@@ -908,7 +909,7 @@ fn interrupts_and_then_writes(
     );
     listener.wait_for("listening\n");
     let told = linux.within("packetd's call", async {
-        let call = rose_call(&linux.sessions, "K1URF-5", "VM1LNX-5").await;
+        let call = rose_call(&linux.client_socket, "K1URF-5", "VM1LNX-5").await;
         let data = InterruptData::new(Bytes::from_static(b"U")).unwrap();
         let told = call.circuit.writer().interrupt(data).await;
         call.say("after the interrupt").await;

@@ -36,7 +36,7 @@ use testkit::jnos2::{FTPUSERS, JNOS2, autoexec, jnos2_bin, mailbox_banner, mailb
 struct Net {
     dir: support::LogDir,
     /// Each station's session interface, in the order they were named.
-    sessions: Vec<String>,
+    client_sockets: Vec<String>,
     /// The serial lines and the short root JNOS2 runs from, held for
     /// as long as it runs.
     _lines: Vec<SerialLine>,
@@ -105,7 +105,7 @@ fn net(callsigns: &[&str], netrom: bool, port: &str) -> Net {
     std::os::unix::fs::symlink(&jnos, &at).unwrap();
     children.push(spawn(&bin, &["-d", at.to_str().unwrap()], &dir.join("jnos.log")));
 
-    let mut sessions = Vec::new();
+    let mut client_sockets = Vec::new();
     for (call, modem) in callsigns.iter().zip(modems) {
         let station = Station::new(call, &modem).port_with("kiss", "link", port);
         let station = if netrom {
@@ -116,10 +116,10 @@ fn net(callsigns: &[&str], netrom: bool, port: &str) -> Net {
             station
         };
         let packetd = Packetd::start(&bins, &dir, &format!("packetd-{call}"), &station);
-        sessions.push(packetd.sessions.url());
+        client_sockets.push(packetd.client.url());
         children.push(packetd.child);
     }
-    Net { dir, sessions, _lines: lines, _root: root, _children: children }
+    Net { dir, client_sockets, _lines: lines, _root: root, _children: children }
 }
 /// An AX.25 call placed through the session interface and held, for a
 /// conversation of more than one line.
@@ -130,8 +130,8 @@ struct Dialed {
 
 impl Dialed {
     /// Call `dst` from `src` on the port, and wait for the link.
-    async fn to(sessions: &str, dst: &str, src: &str) -> Self {
-        let taken = support::connected(sessions, support::ax25_dial(dst, src, "kiss")).await;
+    async fn to(client_socket: &str, dst: &str, src: &str) -> Self {
+        let taken = support::connected(client_socket, support::ax25_dial(dst, src, "kiss")).await;
         Self { taken, heard: String::new() }
     }
 
@@ -245,10 +245,10 @@ const JNOS2_XID: [u8; 34] = [
 fn a_call_from_packetd_has_its_xid_answered_with_dm_and_after_the_sabme_on_the_link() {
     let pair = net(&["N7LEM"], false, LONG_TIMERS);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let mut frames = runtime.block_on(watch(&pair.sessions[0]));
+    let mut frames = runtime.block_on(watch(&pair.client_sockets[0]));
 
     let heard = runtime.block_on(async {
-        let mut caller = Dialed::to(&pair.sessions[0], JNOS2, "N7LEM").await;
+        let mut caller = Dialed::to(&pair.client_sockets[0], JNOS2, "N7LEM").await;
         // Its mailbox waits for the caller to speak first.
         caller.say("").await;
         let heard = caller.hear(">\r", Duration::from_secs(20)).await;
@@ -301,13 +301,13 @@ fn a_call_from_packetd_has_its_xid_answered_with_dm_and_after_the_sabme_on_the_l
 fn a_call_from_jnos2_comes_up_at_v2_0_and_data_crosses_both_ways() {
     let pair = pair(false);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&pair.sessions[0], ax25_listen("N7LEM")));
+    let listener = runtime.block_on(listening(&pair.client_sockets[0], ax25_listen("N7LEM")));
     let server = runtime.spawn(say_then_hear(listener, greeting(), long_line()));
-    let mut frames = runtime.block_on(watch(&pair.sessions[0]));
+    let mut frames = runtime.block_on(watch(&pair.client_sockets[0]));
 
     let (at_caller, at_listener) = runtime
         .block_on(async {
-            let mut caller = Dialed::to(&pair.sessions[0], JNOS2, "N7LEM-2").await;
+            let mut caller = Dialed::to(&pair.client_sockets[0], JNOS2, "N7LEM-2").await;
             caller.say("").await;
             caller.hear(">\r", Duration::from_secs(20)).await?;
             caller.say("C kiss0 N7LEM").await;
@@ -367,13 +367,13 @@ fn a_call_from_jnos2_comes_up_at_v2_0_and_data_crosses_both_ways() {
 fn jnos2s_receive_buffer_does_not_raise_our_n1() {
     let pair = pair(false);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&pair.sessions[0], ax25_listen("N7LEM")));
+    let listener = runtime.block_on(listening(&pair.client_sockets[0], ax25_listen("N7LEM")));
     let server = runtime.spawn(say_then_hear(listener, "ready\r".into(), long_line()));
-    let mut frames = runtime.block_on(watch(&pair.sessions[0]));
+    let mut frames = runtime.block_on(watch(&pair.client_sockets[0]));
 
     runtime
         .block_on(async {
-            let mut caller = Dialed::to(&pair.sessions[0], JNOS2, "N7LEM-2").await;
+            let mut caller = Dialed::to(&pair.client_sockets[0], JNOS2, "N7LEM-2").await;
             caller.say("").await;
             caller.hear(">\r", Duration::from_secs(20)).await?;
             caller.say("C kiss0 N7LEM").await;
@@ -410,8 +410,9 @@ fn jnos2s_receive_buffer_does_not_raise_our_n1() {
 fn a_netrom_circuit_to_jnos2s_node_reaches_its_mailbox() {
     let pair = pair(true);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let _named = runtime.block_on(listening(&pair.sessions[0], netrom_listen("N7LEM", "NODEA")));
-    runtime.block_on(routed(&pair.sessions[0], JNOS2));
+    let _named =
+        runtime.block_on(listening(&pair.client_sockets[0], netrom_listen("N7LEM", "NODEA")));
+    runtime.block_on(routed(&pair.client_sockets[0], JNOS2));
 
     let heard = until(
         Duration::from_secs(120),
@@ -423,8 +424,8 @@ fn a_netrom_circuit_to_jnos2s_node_reaches_its_mailbox() {
                 "N7LEM-5",
                 "--protocol",
                 "netrom",
-                "--sessions",
-                &pair.sessions[0],
+                "--client",
+                &pair.client_sockets[0],
                 "--send",
                 "",
                 "--seconds",
@@ -438,9 +439,9 @@ fn a_netrom_circuit_to_jnos2s_node_reaches_its_mailbox() {
     assert_eq!(heard, mailbox_banner("n7lem") + &mailbox_prompt("n7lem"), "{}", pair.logs());
 }
 
-/// Wait until the station at `sessions` has a route to `node`.
-async fn routed(sessions: &str, node: &str) {
-    let client = support::client_at(sessions).await;
+/// Wait until the station at `client_socket` has a route to `node`.
+async fn routed(client_socket: &str, node: &str) {
+    let client = support::client_at(client_socket).await;
     until_async(
         Duration::from_secs(120),
         |routes| format!("no route to {node}: {routes:?}"),
@@ -466,15 +467,17 @@ async fn routed(sessions: &str, node: &str) {
 fn a_netrom_circuit_crosses_jnos2s_node_between_two_packetd() {
     let net = net(&["N7LEM", "VK2DOT"], true, "");
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let _named = runtime.block_on(listening(&net.sessions[0], netrom_listen("N7LEM", "NODEA")));
-    let listener = runtime.block_on(listening(&net.sessions[1], netrom_listen("VK2DOT", "NODEB")));
+    let _named =
+        runtime.block_on(listening(&net.client_sockets[0], netrom_listen("N7LEM", "NODEA")));
+    let listener =
+        runtime.block_on(listening(&net.client_sockets[1], netrom_listen("VK2DOT", "NODEB")));
     let server = runtime.spawn(support::serve_netrom(
         listener,
         "VK2DOT behind JNOS2",
         "hello through JNOS2",
         "N7LEM-5",
     ));
-    runtime.block_on(routed(&net.sessions[0], "VK2DOT"));
+    runtime.block_on(routed(&net.client_sockets[0], "VK2DOT"));
 
     let (_, stdout, stderr) = bins().place_call(&[
         "VK2DOT",
@@ -482,8 +485,8 @@ fn a_netrom_circuit_crosses_jnos2s_node_between_two_packetd() {
         "N7LEM-5",
         "--protocol",
         "netrom",
-        "--sessions",
-        &net.sessions[0],
+        "--client",
+        &net.client_sockets[0],
         "--send",
         "hello through JNOS2",
         "--seconds",

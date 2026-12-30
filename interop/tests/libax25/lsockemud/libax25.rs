@@ -348,7 +348,7 @@ fn a_circuit_and_a_listener_are_read(linking: Linking) {
     let _digipeater = Packetd::start(&near.bins, &near.dir, "kz2z", &digipeater);
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let echo = runtime.block_on(Listener::ax25(&far.sessions.url(), "KZ2Y"));
+    let echo = runtime.block_on(Listener::ax25(&far.client.url(), "KZ2Y"));
     let echoed = runtime.spawn(echo.echo());
     let output = ran(&near, linking, "proc_ax25");
     let circuit = "magic=circuit dev=ax0 src_addr=KZ2X-1 dest_addr=KZ2Y-0 ndigi=1 \
@@ -541,7 +541,7 @@ fn the_rose_files_are_read(linking: Linking) {
     let near = support::Lsockemud::rose();
     let far = support::far_rose_node(&near);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let echo = runtime.block_on(Listener::rose(&far.sessions.url(), "KZ2Y-9", FAR_X121));
+    let echo = runtime.block_on(Listener::rose(&far.client.url(), "KZ2Y-9", FAR_X121));
     let echoed = runtime.spawn(echo.echo());
 
     let output = ran(&near, linking, "proc_rose");
@@ -607,9 +607,8 @@ fn the_netrom_files_are_read(linking: Linking) {
         .block(&Netrom::every(1).kdl());
     let kz2z = Packetd::start(&near.bins, &near.dir, "kz2z", &kz2z);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let echo = runtime.block_on(Listener::netrom(&kz2y.sessions.url(), "KZ2Y", Some("KZYNOD")));
-    let _kz2z_node =
-        runtime.block_on(Listener::netrom(&kz2z.sessions.url(), "KZ2Z", Some("KZZNOD")));
+    let echo = runtime.block_on(Listener::netrom(&kz2y.client.url(), "KZ2Y", Some("KZYNOD")));
+    let _kz2z_node = runtime.block_on(Listener::netrom(&kz2z.client.url(), "KZ2Z", Some("KZZNOD")));
     let echoed = runtime.spawn(echo.echo());
     let expected = [
         ("KZ2Y", "KZYNOD", "KZ2Y", 200),

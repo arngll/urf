@@ -37,7 +37,6 @@ use super::super::rings::Rings;
 use super::super::route;
 use super::*;
 use crate::acks::Elapsing;
-use crate::config::Sessions;
 use crate::identity::StaticRoute;
 use crate::listener::{Incoming, Kind};
 use crate::served::{Abandoning, Decision, Held};
@@ -128,10 +127,10 @@ fn waiting_station_over(
     rose: bool,
     flexnet: bool,
     as_configured: impl FnOnce(port::Mac) -> port::Mac,
-    has_sessions: bool,
+    has_client_socket: bool,
 ) -> Station {
     let dir = tempfile::tempdir().unwrap();
-    let sessions = has_sessions.then(|| Sessions {
+    let client = has_client_socket.then(|| crate::config::Client {
         address: Listen::Unix(dir.path().join(CLIENTS)),
         descriptors: Some(SocketPath::new(dir.path().join(DESCRIPTORS)).unwrap()),
     });
@@ -170,7 +169,7 @@ fn waiting_station_over(
     let (ack_timer, acks) = mpsc::unbounded_channel();
     let timers =
         Timers { answer: Arc::new(Manual(answer_timer)), ack: Arc::new(Manual(ack_timer)) };
-    let clients = ClientSocket::at(sessions, HealthReporter::new());
+    let clients = ClientSocket::at(client, HealthReporter::new());
     let service = Service::start(switch.clone(), Arc::clone(&stack), timers, clients).unwrap();
     let registrations = Mutex::default();
     Station { service, switch, stack, dir, vhf, registrations, answers, acks, relaying }

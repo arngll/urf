@@ -523,12 +523,12 @@ fn a_packet_crosses_the_ether_from_one_interface_to_the_other() {
     let station = |call: &str| Station::new(call, &ether.at).port("vhf", "2m");
     let a = Packetd::start(&bins, &dir, "a", &station("KZ2X"));
     let b = Packetd::start(&bins, &dir, "b", &station("W1AW"));
-    let sessions =
-        |packetd: &Packetd| packetd.sessions.url().parse::<urf::dial::Address>().unwrap();
+    let client_socket =
+        |packetd: &Packetd| packetd.client.url().parse::<urf::dial::Address>().unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let here = start_as(&sessions(&a), interface("KZ2X-7", "ax0", vhf()), HERE);
-        let there = start_as(&sessions(&b), interface("W1AW-5", "ax1", vhf()), W1AW_AT);
+        let here = start_as(&client_socket(&a), interface("KZ2X-7", "ax0", vhf()), HERE);
+        let there = start_as(&client_socket(&b), interface("W1AW-5", "ax1", vhf()), W1AW_AT);
         for running in [&here, &there] {
             until(|| (running.kernel.carrier() == Some(true)).then_some(())).await;
         }

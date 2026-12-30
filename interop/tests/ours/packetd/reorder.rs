@@ -92,11 +92,11 @@ fn ax25_lines(peers: &str) {
     };
     let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
     let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
-    let a_sessions = a.sessions.url();
-    let b_sessions = b.sessions.url();
+    let a_client_socket = a.client.url();
+    let b_client_socket = b.client.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&a_sessions, ax25_listen("N7LEM")));
+    let listener = runtime.block_on(listening(&a_client_socket, ax25_listen("N7LEM")));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
     let (_, stdout, stderr) = bins.place_call(&[
         "N7LEM",
@@ -106,8 +106,8 @@ fn ax25_lines(peers: &str) {
         "ax25",
         "--port",
         "vhf",
-        "--sessions",
-        &b_sessions,
+        "--client",
+        &b_client_socket,
         "--send",
         "hello from the caller",
         "--seconds",
@@ -143,8 +143,14 @@ fn ax25_at_mod_128_with_srej_hears_its_data_once_and_in_order_over_a_jittery_dup
     ax25_lines("");
 }
 
-async fn learned(sessions: &str, call: &str, alias: Option<&str>, within: Duration, what: &str) {
-    let client = client_at(sessions).await;
+async fn learned(
+    client_socket: &str,
+    call: &str,
+    alias: Option<&str>,
+    within: Duration,
+    what: &str,
+) {
+    let client = client_at(client_socket).await;
     until_async(
         within,
         |routes| format!("{what}: {routes:?}"),
@@ -182,13 +188,13 @@ fn a_netrom_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_cha
         &on_ether("N7LEM").netrom_route(r#"route "VK2DOT" port="vhf" quality=200"#),
     );
     let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
-    let a_sessions = a.sessions.url();
-    let b_sessions = b.sessions.url();
+    let a_client_socket = a.client.url();
+    let b_client_socket = b.client.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&a_sessions, netrom_listen("N7LEM", "NODEA")));
+    let listener = runtime.block_on(listening(&a_client_socket, netrom_listen("N7LEM", "NODEA")));
     runtime.block_on(learned(
-        &b_sessions,
+        &b_client_socket,
         "N7LEM",
         Some("NODEA"),
         Duration::from_secs(30),
@@ -201,8 +207,8 @@ fn a_netrom_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_cha
         "VK2DOT-5",
         "--protocol",
         "netrom",
-        "--sessions",
-        &b_sessions,
+        "--client",
+        &b_client_socket,
         "--send",
         "hello from the caller",
         "--seconds",
@@ -262,17 +268,17 @@ fn an_inp3_call_two_hops_away_hears_its_data_once_and_in_order_over_jittery_dupl
             .block(&Netrom::every(3600).inp3(Inp3::FAST).kdl())
             .netrom_route(r#"route "VK2DOT" port="uhf" quality=200 inp3=#true"#),
     );
-    let a_sessions = a.sessions.url();
-    let c_sessions = c.sessions.url();
+    let a_client_socket = a.client.url();
+    let c_client_socket = c.client.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     // The middle node and C's answer at their callsigns, as a session
     // daemon's node would, or they announce nothing.
-    let _b_node = runtime.block_on(node_answering(&b.sessions.url(), "VK2DOT"));
-    let _c_node = runtime.block_on(node_answering(&c_sessions, "VK3XX"));
-    let listener = runtime.block_on(listening(&a_sessions, netrom_listen("N7LEM", "NODEA")));
+    let _b_node = runtime.block_on(node_answering(&b.client.url(), "VK2DOT"));
+    let _c_node = runtime.block_on(node_answering(&c_client_socket, "VK3XX"));
+    let listener = runtime.block_on(listening(&a_client_socket, netrom_listen("N7LEM", "NODEA")));
     runtime.block_on(learned(
-        &c_sessions,
+        &c_client_socket,
         "N7LEM",
         Some("NODEA"),
         Duration::from_secs(2 * (2 + 30)),
@@ -285,8 +291,8 @@ fn an_inp3_call_two_hops_away_hears_its_data_once_and_in_order_over_jittery_dupl
         "VK3XX-5",
         "--protocol",
         "netrom",
-        "--sessions",
-        &c_sessions,
+        "--client",
+        &c_client_socket,
         "--send",
         "hello from the caller",
         "--seconds",
@@ -325,11 +331,12 @@ fn a_rose_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_chann
     };
     let a = Packetd::start(&bins, &dir, "a", &rose("N7LEM", "2080000001", "VK2DOT", "2080000002"));
     let b = Packetd::start(&bins, &dir, "b", &rose("VK2DOT", "2080000002", "N7LEM", "2080000001"));
-    let a_sessions = a.sessions.url();
-    let b_sessions = b.sessions.url();
+    let a_client_socket = a.client.url();
+    let b_client_socket = b.client.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&a_sessions, rose_listen("N7LEM-9", "2080000001")));
+    let listener =
+        runtime.block_on(listening(&a_client_socket, rose_listen("N7LEM-9", "2080000001")));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
     let (_, stdout, stderr) = bins.place_call(&[
         "2080000001",
@@ -339,8 +346,8 @@ fn a_rose_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_chann
         "rose",
         "--to-call",
         "N7LEM-9",
-        "--sessions",
-        &b_sessions,
+        "--client",
+        &b_client_socket,
         "--send",
         "hello from the caller",
         "--seconds",

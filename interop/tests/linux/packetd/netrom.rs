@@ -37,7 +37,7 @@ fn heard_in_nodes(linux: &GuestAndPacketd) {
 fn packetd_routed_by_hand_calls_a_listener_on_the_guests_node_which_learned_packetd_from_its_nodes()
 {
     let mut linux = routed();
-    let _node = linux.runtime.block_on(node_answering(&linux.sessions, CALL));
+    let _node = linux.runtime.block_on(node_answering(&linux.client_socket, CALL));
     heard_in_nodes(&linux);
     let listener = linux.guest.spawn(
         "listener",
@@ -47,7 +47,8 @@ fn packetd_routed_by_hand_calls_a_listener_on_the_guests_node_which_learned_pack
     listener.wait_for("listening\n");
 
     let heard = linux.within("packetd's call", async {
-        let mut call = connected::<Netrom>(&linux.sessions, netrom_dial(NODE, "K1URF-5")).await;
+        let mut call =
+            connected::<Netrom>(&linux.client_socket, netrom_dial(NODE, "K1URF-5")).await;
         let heard = call.hear().await;
         call.say("hello from packetd").await;
         call.hang_up().await;
@@ -92,7 +93,7 @@ fn packetd_routed_by_hand_calls_a_listener_on_the_guests_node_which_learned_pack
 #[test]
 fn the_guests_node_which_learned_packetd_from_its_nodes_calls_a_listener_on_packetd() {
     let mut linux = routed();
-    let listener = linux.runtime.block_on(node_answering(&linux.sessions, CALL));
+    let listener = linux.runtime.block_on(node_answering(&linux.client_socket, CALL));
     heard_in_nodes(&linux);
     let server = linux.runtime.spawn(async move {
         let mut taken = listener.accept().await;

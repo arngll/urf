@@ -95,7 +95,7 @@ fn a_rose_route_the_file_does_not_name_is_stale() {
 }
 
 const KZ2X: &str = r#"
-packetd { address unix "/run/packetd-control/control.sock" }
+packetd { control unix "/run/packetd-control/control.sock" }
 netrom {
     id "KZ2X-1"
     alias "KZ2X"
@@ -118,30 +118,30 @@ port "vhf" {
 
 #[test]
 fn a_packetctl_file_reaches_packetd_by_a_socket_and_by_nothing_else() {
-    let refused = File::parse("packetd { address tcp \"127.0.0.1:7320\"; }").unwrap_err();
+    let refused = File::parse("packetd { control tcp \"127.0.0.1:7320\"; }").unwrap_err();
     assert_eq!(
         refused.to_string(),
         "configuration does not match the schema:\n  \
-         line 1: unknown address kind \"tcp\" in packetd; a packetd address is unix"
+         line 1: unknown address kind \"tcp\" in packetd; a control address is unix"
     );
 }
 
 #[test]
 fn a_packetctl_file_may_name_the_socket_where_packetd_serves_its_clients() {
-    let sessions = |line: &str| {
-        let control = "address unix \"/run/packetd-control/control.sock\"";
+    let client = |line: &str| {
+        let control = "control unix \"/run/packetd-control/control.sock\"";
         File::parse(&format!("packetd {{\n    {control}\n    {line}\n}}\n"))
-            .map(|file| file.packetd.unwrap().sessions)
+            .map(|file| file.packetd.unwrap().client)
             .map_err(|refused| refused.to_string())
     };
     let unix = "unix:/run/packetd/sessions.sock".parse().unwrap();
-    assert_eq!(sessions("sessions unix \"/run/packetd/sessions.sock\""), Ok(Some(unix)));
+    assert_eq!(client("client unix \"/run/packetd/sessions.sock\""), Ok(Some(unix)));
     let url = "http://192.0.2.7:50052".parse().unwrap();
-    assert_eq!(sessions("sessions url \"http://192.0.2.7:50052\""), Ok(Some(url)));
+    assert_eq!(client("client url \"http://192.0.2.7:50052\""), Ok(Some(url)));
     assert_eq!(
-        sessions("sessions tcp \"127.0.0.1\" 50052"),
+        client("client tcp \"127.0.0.1\" 50052"),
         Err("configuration does not match the schema:\n  \
-             line 3: unknown address kind \"tcp\" in packetd; a sessions address is unix or url"
+             line 3: unknown address kind \"tcp\" in packetd; a client address is unix or url"
             .to_owned())
     );
 }
@@ -150,7 +150,7 @@ fn a_packetctl_file_may_name_the_socket_where_packetd_serves_its_clients() {
 fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it_names() {
     let file = File::parse(KZ2X).unwrap();
     let control = "/run/packetd-control/control.sock".parse().unwrap();
-    assert_eq!(file.packetd, Some(Packetd { control, sessions: None }));
+    assert_eq!(file.packetd, Some(Packetd { control, client: None }));
     assert_eq!(
         file.identity,
         Identity {

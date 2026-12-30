@@ -135,15 +135,15 @@ async fn a_telnet_caller_talks_to_the_operator_who_logged_in_over_ssh() {
     );
 }
 
-fn ax25(bins: &Bins, from: &str, sessions: &str, seconds: &str, send: Option<&str>) -> String {
+fn ax25(bins: &Bins, from: &str, client_socket: &str, seconds: &str, send: Option<&str>) -> String {
     let mut args = vec![
         "N7LEM-4",
         "--from",
         from,
         "--port",
         "vhf",
-        "--sessions",
-        sessions,
+        "--client",
+        client_socket,
         "--seconds",
         seconds,
     ];
@@ -178,18 +178,20 @@ async fn an_ax25_caller_finds_the_operator_away_then_available_then_busy() {
     );
     let (_stationd, operator) =
         stationd(dir.path(), &n7lem.tnc(), "    address ax25 \"N7LEM-4\"\n");
-    let sessions = vk2dot.sessions.url();
+    let client_socket = vk2dot.client.url();
 
     let away = {
-        let (bins, sessions) = (bins.clone(), sessions.clone());
-        tokio::task::spawn_blocking(move || ax25(&bins, "VK2DOT", &sessions, "3", None))
+        let (bins, client_socket) = (bins.clone(), client_socket.clone());
+        tokio::task::spawn_blocking(move || ax25(&bins, "VK2DOT", &client_socket, "3", None))
     };
     assert_eq!(away.await.unwrap(), "The operator is away.  Leave mail for KZ2X at N7LEM.\n");
 
     let mut operator = Operator::connects(operator).await;
     let talking = {
-        let (bins, sessions) = (bins.clone(), sessions.clone());
-        tokio::task::spawn_blocking(move || ax25(&bins, "VK2DOT", &sessions, "8", Some("hello")))
+        let (bins, client_socket) = (bins.clone(), client_socket.clone());
+        tokio::task::spawn_blocking(move || {
+            ax25(&bins, "VK2DOT", &client_socket, "8", Some("hello"))
+        })
     };
     notice_from(&operator.hears("\r\n").await, "\x07*** TTY-Link call from VK2DOT by AX.25 at ");
     assert_eq!(operator.hears("hello\r\n").await, "hello\r\n");
@@ -197,15 +199,16 @@ async fn an_ax25_caller_finds_the_operator_away_then_available_then_busy() {
     assert_eq!(operator.hears("hi\r\n").await, "hi\r\n");
 
     let busy = {
-        let (bins, sessions) = (bins.clone(), sessions.clone());
-        tokio::task::spawn_blocking(move || ax25(&bins, "VK2DOT-1", &sessions, "3", None))
+        let (bins, client_socket) = (bins.clone(), client_socket.clone());
+        tokio::task::spawn_blocking(move || ax25(&bins, "VK2DOT-1", &client_socket, "3", None))
     };
     assert_eq!(busy.await.unwrap(), "The operator is busy.  Leave mail for KZ2X at N7LEM.\n");
 
     assert_eq!(talking.await.unwrap(), "Welcome to TTY-Link at N7LEM\nhi\n");
     assert_eq!(operator.hears("*** VK2DOT disconnected\r\n").await, "*** VK2DOT disconnected\r\n");
 
-    let again = tokio::task::spawn_blocking(move || ax25(&bins, "VK2DOT-2", &sessions, "3", None));
+    let again =
+        tokio::task::spawn_blocking(move || ax25(&bins, "VK2DOT-2", &client_socket, "3", None));
     assert_eq!(again.await.unwrap(), "Welcome to TTY-Link at N7LEM\n");
     notice_from(&operator.hears("\r\n").await, "\x07*** TTY-Link call from VK2DOT-2 by AX.25 at ");
 }

@@ -19,7 +19,8 @@ fn packetd_calls_the_kernel_over_audio_each_sends_a_line_and_packetd_hangs_up() 
     listener.wait_for("listening\n");
 
     let heard = linux.within("packetd's call", async {
-        let mut call = connected::<Ax25>(&linux.sessions, ax25_dial("VM1LNX-5", CALL, PORT)).await;
+        let mut call =
+            connected::<Ax25>(&linux.client_socket, ax25_dial("VM1LNX-5", CALL, PORT)).await;
         let heard = call.hear().await;
         call.say("hello from packetd").await;
         call.hang_up().await;
@@ -37,7 +38,7 @@ fn packetd_calls_the_kernel_over_audio_each_sends_a_line_and_packetd_hangs_up() 
 #[test]
 fn the_kernel_calls_packetd_over_audio_each_sends_a_line_and_the_kernel_hangs_up() {
     let linux = GuestAndPacketd::over_audio();
-    let listener = linux.runtime.block_on(listening(&linux.sessions, ax25_listen("K1URF-9")));
+    let listener = linux.runtime.block_on(listening(&linux.client_socket, ax25_listen("K1URF-9")));
     let server = linux.runtime.spawn(async move {
         let mut taken = listener.accept().await;
         let line = taken.hear().await;

@@ -56,8 +56,8 @@ fn ttylinkd_answers_a_netrom_caller_and_gives_up_after_a_minute_with_no_talk_dae
     let ax25d = ringing(&near, "<netrom>");
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let _near_node = Listener::netrom(&near.packetd.sessions.url(), "KZ2X", None).await;
-        let _far_node = Listener::netrom(&far.sessions.url(), "KZ2Y", None).await;
+        let _near_node = Listener::netrom(&near.packetd.client.url(), "KZ2X", None).await;
+        let _far_node = Listener::netrom(&far.client.url(), "KZ2Y", None).await;
         support::learned(&far, "KZ2X-2").await;
         support::learned(&near.packetd, "KZ2Y").await;
         let called = Called::Node("KZ2X-2".parse::<station::Id>().unwrap());

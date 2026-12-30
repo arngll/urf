@@ -53,7 +53,7 @@ enum Joined {
 
 pub struct GuestAndPacketd {
     pub guest: Guest,
-    pub sessions: String,
+    pub client_socket: String,
     pub runtime: Runtime,
     frames: Receiver<Observed>,
     dir: LogDir,
@@ -99,11 +99,11 @@ impl GuestAndPacketd {
         patience: Duration,
     ) -> Self {
         let packetd = Packetd::serving(bins, &dir, "k1urf", station);
-        let sessions = packetd.sessions.url();
+        let client_socket = packetd.client.url();
         let runtime = Runtime::new().unwrap();
-        let frames = runtime.block_on(watch(&sessions));
+        let frames = runtime.block_on(watch(&client_socket));
         packetd.start_ports();
-        Self { guest, sessions, runtime, frames, dir, _packetd: packetd, joined, patience }
+        Self { guest, client_socket, runtime, frames, dir, _packetd: packetd, joined, patience }
     }
 
     pub fn within<T>(&self, what: &str, future: impl Future<Output = T>) -> T {
@@ -114,7 +114,7 @@ impl GuestAndPacketd {
     }
 
     pub fn packetd_sends_ui(&self, dst: &str, info: &'static [u8]) {
-        let client = self.within("the registration", client_at(&self.sessions));
+        let client = self.within("the registration", client_at(&self.client_socket));
         let sent = self.within("packetd's UI frame", client.send(ax25_ui(dst, CALL, PORT, info)));
         sent.expect("packetd takes the UI frame");
     }

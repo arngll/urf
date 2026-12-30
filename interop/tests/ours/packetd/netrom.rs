@@ -58,8 +58,8 @@ struct Nodes {
     _a: Packetd,
     _b: Packetd,
     runtime: tokio::runtime::Runtime,
-    a_sessions: String,
-    b_sessions: String,
+    a_client_socket: String,
+    b_client_socket: String,
     /// A's node, serving N7LEM as NODEA, for a test to take.
     a_node: Option<support::Listening<calls::Netrom>>,
     _b_node: support::Listening<calls::Netrom>,
@@ -73,17 +73,17 @@ fn nodes() -> Nodes {
     let b = Packetd::start(&bins, &dir, "b", &vhf_node("VK2DOT", &ether.at));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let a_sessions = a.sessions.url();
-    let b_sessions = b.sessions.url();
+    let a_client_socket = a.client.url();
+    let b_client_socket = b.client.url();
 
     // Each node answers at its callsign, as a session daemon's node
     // would, or it announces nothing.
-    let a_node = runtime.block_on(listening(&a_sessions, netrom_listen("N7LEM", "NODEA")));
-    let b_node = runtime.block_on(node_answering(&b_sessions, "VK2DOT"));
+    let a_node = runtime.block_on(listening(&a_client_socket, netrom_listen("N7LEM", "NODEA")));
+    let b_node = runtime.block_on(node_answering(&b_client_socket, "VK2DOT"));
 
     // B learns N7LEM from A's NODES within a few intervals.
     runtime.block_on(async {
-        let on_b = client_at(&b_sessions).await;
+        let on_b = client_at(&b_client_socket).await;
         until_async(
             Duration::from_secs(20),
             |routes| format!("B never learned N7LEM: {routes:?}"),
@@ -105,8 +105,8 @@ fn nodes() -> Nodes {
         _a: a,
         _b: b,
         runtime,
-        a_sessions,
-        b_sessions,
+        a_client_socket,
+        b_client_socket,
         a_node: Some(a_node),
         _b_node: b_node,
     }
@@ -115,7 +115,7 @@ fn nodes() -> Nodes {
 #[test]
 fn a_netrom_call_between_two_packetd_reaches_the_listener_and_answers() {
     let mut nodes = nodes();
-    let (dir, runtime, b_sessions) = (&nodes.dir, &nodes.runtime, &nodes.b_sessions);
+    let (dir, runtime, b_client_socket) = (&nodes.dir, &nodes.runtime, &nodes.b_client_socket);
 
     // A serves N7LEM over NET/ROM, answering the circuit with a greeting.
     let listener = nodes.a_node.take().expect("A's node");
@@ -133,8 +133,8 @@ fn a_netrom_call_between_two_packetd_reaches_the_listener_and_answers() {
         "VK2DOT-5",
         "--protocol",
         "netrom",
-        "--sessions",
-        b_sessions,
+        "--client",
+        b_client_socket,
         "--send",
         "hello from the caller",
         "--seconds",
@@ -166,8 +166,8 @@ fn a_netrom_call_between_two_packetd_reaches_the_listener_and_answers() {
         "N7LEM",
         "--from",
         "VK2DOT",
-        "--sessions",
-        b_sessions,
+        "--client",
+        b_client_socket,
         "--send",
         "over ax25",
         "--seconds",
@@ -190,7 +190,7 @@ fn a_link_to_the_node_from_a_station_that_is_not_a_neighbor_is_greeted_before_it
     let nodes = nodes();
     let (dir, runtime) = (&nodes.dir, &nodes.runtime);
 
-    let listener = runtime.block_on(listening(&nodes.a_sessions, ax25_listen("N7LEM")));
+    let listener = runtime.block_on(listening(&nodes.a_client_socket, ax25_listen("N7LEM")));
     let server = runtime.spawn(say_and_hang_up(listener, "hello from N7LEM"));
 
     let (_, stdout, stderr) = bins().place_call(&[
@@ -201,8 +201,8 @@ fn a_link_to_the_node_from_a_station_that_is_not_a_neighbor_is_greeted_before_it
         "ax25",
         "--port",
         "vhf",
-        "--sessions",
-        &nodes.b_sessions,
+        "--client",
+        &nodes.b_client_socket,
         "--seconds",
         "5",
     ]);
@@ -235,12 +235,12 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
     let c = Packetd::start(&bins, &dir, "c", &node_station("VK3XX", &ether.at).port("uhf", "70cm"));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let a_sessions = a.sessions.url();
-    let c_sessions = c.sessions.url();
+    let a_client_socket = a.client.url();
+    let c_client_socket = c.client.url();
     // The middle node and C's answer at their callsigns, as a session
     // daemon's node would, or they announce nothing.
-    let _b_node = runtime.block_on(node_answering(&b.sessions.url(), "VK2DOT"));
-    let _c_node = runtime.block_on(node_answering(&c_sessions, "VK3XX"));
+    let _b_node = runtime.block_on(node_answering(&b.client.url(), "VK2DOT"));
+    let _c_node = runtime.block_on(node_answering(&c_client_socket, "VK3XX"));
     let logs = || {
         format!(
             "A:\n{}\nB:\n{}\nC:\n{}",
@@ -251,7 +251,7 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
     };
 
     // A serves N7LEM, which puts NODEA in its NODES for B to pass on.
-    let listener = runtime.block_on(listening(&a_sessions, netrom_listen("N7LEM", "NODEA")));
+    let listener = runtime.block_on(listening(&a_client_socket, netrom_listen("N7LEM", "NODEA")));
     let server = runtime.spawn(serve_netrom(
         listener,
         "hello from NODEA",
@@ -261,7 +261,7 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
 
     // C learns N7LEM, with its alias, through VK2DOT on C's only port.
     runtime.block_on(async {
-        let on_c = client_at(&c_sessions).await;
+        let on_c = client_at(&c_client_socket).await;
         let to_a = until_async(
             Duration::from_secs(30),
             |routes| format!("C never learned N7LEM two hops away: {routes:?}\n{}", logs()),
@@ -289,8 +289,8 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
         "VK3XX-5",
         "--protocol",
         "netrom",
-        "--sessions",
-        &c_sessions,
+        "--client",
+        &c_client_socket,
         "--send",
         "hello from the caller",
         "--seconds",

@@ -23,8 +23,8 @@ fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on()
     };
     let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
     let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
-    let a_sessions = a.sessions.url();
-    let b_sessions = b.sessions.url();
+    let a_client_socket = a.client.url();
+    let b_client_socket = b.client.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
@@ -33,7 +33,7 @@ fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on()
     // the link comes down, however many times the channel loses it.
     // It waits to be spoken to so that the caller is established:
     // greeting on connect is its own case, in tests/linbpq/packetd.rs.
-    let listener = runtime.block_on(listening(&a_sessions, ax25_listen("N7LEM")));
+    let listener = runtime.block_on(listening(&a_client_socket, ax25_listen("N7LEM")));
     let server = runtime.spawn(hear_then_say_and_hang_up(listener, "hello and goodbye"));
 
     let (_, stdout, stderr) = bins.place_call(&[
@@ -44,8 +44,8 @@ fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on()
         "ax25",
         "--port",
         "vhf",
-        "--sessions",
-        &b_sessions,
+        "--client",
+        &b_client_socket,
         // A session on an AX.25 link is offered on its first text
         // frame, so the caller speaks first here.
         "--send",

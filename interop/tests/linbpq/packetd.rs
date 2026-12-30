@@ -63,7 +63,7 @@ fn packetd_station(modem: &Address, callsign: &str, setup: Setup) -> Station {
 /// `ipmodemd` that is packetd's radio.
 struct Pair {
     dir: support::LogDir,
-    sessions: String,
+    client_socket: String,
     telnet: u16,
     /// The processes, held so they die with the pair.
     _children: Vec<support::ChildGuard>,
@@ -205,10 +205,10 @@ fn pair_over(bin: &Path, packetd_call: &str, nodecall: &str, setup: Setup) -> Pa
 
     let packetd =
         Packetd::start(&bins, &dir, "packetd", &packetd_station(&modem, packetd_call, setup));
-    let sessions = packetd.sessions.url();
+    let client_socket = packetd.client.url();
     children.push(packetd.child);
 
-    Pair { dir, sessions, telnet, _children: children }
+    Pair { dir, client_socket, telnet, _children: children }
 }
 
 fn relay_all_but(
@@ -247,8 +247,8 @@ fn a_call_from_packetd_reaches_linbpqs_node_and_its_answer_comes_back() {
         "ax25",
         "--port",
         "udp",
-        "--sessions",
-        &pair.sessions,
+        "--client",
+        &pair.client_socket,
         "--send",
         "PORTS",
         "--seconds",
@@ -297,8 +297,8 @@ fn a_second_call_to_linbpq_lands_and_asks_at_most_twice() {
             "ax25",
             "--port",
             "udp",
-            "--sessions",
-            &pair.sessions,
+            "--client",
+            &pair.client_socket,
             "--send",
             "B",
             "--seconds",
@@ -320,7 +320,7 @@ packetd:
     );
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let mut frames = runtime.block_on(watch(&pair.sessions));
+    let mut frames = runtime.block_on(watch(&pair.client_socket));
     let second = ask();
     assert!(
         support::ended_normally(&second),
@@ -368,7 +368,7 @@ fn linbpq_frmrs_our_xid_and_takes_the_one_in_its_own_order() {
     let setup = Setup { port: LONG_TIMERS, ..Setup::default() };
     let pair = pair_over(&bin, "N7LEM", "G8BPQ-1", setup);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let mut frames = runtime.block_on(watch(&pair.sessions));
+    let mut frames = runtime.block_on(watch(&pair.client_socket));
 
     let (_, stdout, _) = bins().place_call(&[
         "G8BPQ-1",
@@ -378,8 +378,8 @@ fn linbpq_frmrs_our_xid_and_takes_the_one_in_its_own_order() {
         "ax25",
         "--port",
         "udp",
-        "--sessions",
-        &pair.sessions,
+        "--client",
+        &pair.client_socket,
         "--send",
         "PORTS",
         "--seconds",
@@ -449,8 +449,8 @@ fn a_call_to_linbpq_completes_over_a_channel_that_loses() {
         "ax25",
         "--port",
         "udp",
-        "--sessions",
-        &pair.sessions,
+        "--client",
+        &pair.client_socket,
         "--send",
         "B",
         "--seconds",
@@ -493,9 +493,9 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
     let greeting = format!("{bulk}END OF BULK\r");
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&pair.sessions, ax25_listen("N7LEM")));
+    let listener = runtime.block_on(listening(&pair.client_socket, ax25_listen("N7LEM")));
     let server = runtime.spawn(say_and_hang_up(listener, greeting.leak()));
-    let mut frames = runtime.block_on(watch(&pair.sessions));
+    let mut frames = runtime.block_on(watch(&pair.client_socket));
 
     let mut node = Node::login(pair.telnet);
     node.say("C 1 N7LEM");
@@ -580,7 +580,7 @@ fn linbpq_asks_with_srej_for_the_frame_it_missed_and_packetd_sends_that_one_alon
         },
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let mut frames = runtime.block_on(watch(&pair.sessions));
+    let mut frames = runtime.block_on(watch(&pair.client_socket));
 
     let (_, _, stderr) = bins().place_call(&[
         "G8BPQ-1",
@@ -590,8 +590,8 @@ fn linbpq_asks_with_srej_for_the_frame_it_missed_and_packetd_sends_that_one_alon
         "ax25",
         "--port",
         "udp",
-        "--sessions",
-        &pair.sessions,
+        "--client",
+        &pair.client_socket,
         "--send",
         &"PORTS\r".repeat(200),
         "--seconds",
@@ -649,7 +649,7 @@ fn packetd_asks_with_srej_for_the_frame_it_missed_and_linbpq_sends_it_at_once() 
         },
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let mut frames = runtime.block_on(watch(&pair.sessions));
+    let mut frames = runtime.block_on(watch(&pair.client_socket));
 
     let (_, stdout, _) = bins().place_call(&[
         "G8BPQ-1",
@@ -659,8 +659,8 @@ fn packetd_asks_with_srej_for_the_frame_it_missed_and_linbpq_sends_it_at_once() 
         "ax25",
         "--port",
         "udp",
-        "--sessions",
-        &pair.sessions,
+        "--client",
+        &pair.client_socket,
         "--send",
         "INFO",
         "--seconds",
@@ -726,7 +726,7 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
     // up here would end LinBPQ's session and, with DisconnectOnClose,
     // the operator's socket with it.
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&pair.sessions, ax25_listen("N7LEM")));
+    let listener = runtime.block_on(listening(&pair.client_socket, ax25_listen("N7LEM")));
     let inbound = runtime.spawn(async {
         let taken = listener.accept().await;
         taken.say("packetd answering LinBPQ").await;
@@ -798,7 +798,7 @@ fn linbpq_hangs_up_first_and_the_session_ends() {
     let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&pair.sessions, ax25_listen("N7LEM")));
+    let listener = runtime.block_on(listening(&pair.client_socket, ax25_listen("N7LEM")));
     // A listener that greets and then waits to be hung up on.
     let held = runtime.spawn(greet_and_wait(listener, "packetd waiting to be hung up on"));
 
@@ -840,7 +840,7 @@ fn a_call_from_linbpq_reaches_a_listener_on_packetd() {
     // without waiting to be spoken to first: a caller expects the
     // banner on connect, and LinBPQ's operator is one.
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&pair.sessions, ax25_listen("N7LEM")));
+    let listener = runtime.block_on(listening(&pair.client_socket, ax25_listen("N7LEM")));
     let server = runtime.spawn(say_and_hang_up(listener, "packetd answering LinBPQ"));
 
     // LinBPQ's operator calls it from the node prompt.
@@ -869,7 +869,7 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
 
     // The node is NODEA because a listener says so.
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let _named = runtime.block_on(listening(&pair.sessions, netrom_listen("N7LEM", "NODEA")));
+    let _named = runtime.block_on(listening(&pair.client_socket, netrom_listen("N7LEM", "NODEA")));
 
     // Each broadcasts NODES on the link between them, and each must
     // read the other's: packetd every second, LinBPQ every minute.
@@ -895,7 +895,7 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
     // allows; that it reads them is worth its own test.  What matters
     // here is that a circuit crosses.
     runtime.block_on(async {
-        let client = support::client_at(&pair.sessions).await;
+        let client = support::client_at(&pair.client_socket).await;
         until_async(
             Duration::from_secs(180),
             |routes| {
@@ -922,8 +922,8 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
         "N7LEM-5",
         "--protocol",
         "netrom",
-        "--sessions",
-        &pair.sessions,
+        "--client",
+        &pair.client_socket,
         "--send",
         "PORTS",
         "--seconds",
@@ -1009,7 +1009,7 @@ fn trio_over(
     });
     children.push(linbpq::start(bin, &dir, &cfg, telnet, &dir.join("linbpq.log"), &[]));
 
-    let mut sessions = Vec::new();
+    let mut client_sockets = Vec::new();
     for (call, udp, name, neighbor) in
         [("N7LEM", a_udp, "a", caller), ("VK2DOT", b_udp, "b", answerer)]
     {
@@ -1024,10 +1024,10 @@ fn trio_over(
             &format!("packetd-{name}"),
             &packetd_station(&modem, call, Setup { neighbor, ..Setup::default() }),
         );
-        sessions.push(packetd.sessions.url());
+        client_sockets.push(packetd.client.url());
         children.push(packetd.child);
     }
-    let [caller, answerer] = <[String; 2]>::try_from(sessions).expect("two stations");
+    let [caller, answerer] = <[String; 2]>::try_from(client_sockets).expect("two stations");
 
     Trio { dir, caller, answerer, telnet, _children: children }
 }
@@ -1063,7 +1063,7 @@ fn a_call_linbpq_digipeats_reaches_a_node_behind_it() {
         "udp",
         "--via",
         "G8BPQ-4",
-        "--sessions",
+        "--client",
         &trio.caller,
         "--send",
         "hello through the digi",
@@ -1100,7 +1100,8 @@ fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_packetd() {
     // packetd listens over NET/ROM for its own node and greets whoever
     // calls, and says so in its broadcasts.
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&pair.sessions, netrom_listen("N7LEM", "NODEA")));
+    let listener =
+        runtime.block_on(listening(&pair.client_socket, netrom_listen("N7LEM", "NODEA")));
     let server = runtime.spawn(serve_netrom(
         listener,
         "hello from N7LEM",
@@ -1180,7 +1181,7 @@ fn a_call_linbpq_digipeats_reaches_the_station_behind_it() {
         "udp",
         "--via",
         "G8BPQ-4",
-        "--sessions",
+        "--client",
         &trio.caller,
         "--send",
         "hello through the digi",
@@ -1220,7 +1221,8 @@ fn a_service_linbpq_asks_for_by_number_is_refused_out_loud() {
     // A listener is up at packetd's node, so a request that did reach the
     // router would be answered rather than refused for want of one.
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&pair.sessions, netrom_listen("N7LEM", "NODEA")));
+    let listener =
+        runtime.block_on(listening(&pair.client_socket, netrom_listen("N7LEM", "NODEA")));
     let _server = runtime.spawn(serve_netrom(
         listener,
         "hello from N7LEM",
@@ -1340,12 +1342,12 @@ fn linbpq_and_packetd_learn_nodes_from_each_others_rifs_and_a_circuit_crosses_th
         );
     }
 
-    for (sessions, far) in [
+    for (client_socket, far) in [
         (&trio.caller, "NODEB:VK2DOT hops 2 via G8BPQ-3 on udp"),
         (&trio.answerer, "NODEA:N7LEM hops 2 via G8BPQ-3 on udp"),
     ] {
         runtime.block_on(async {
-            let client = client_at(sessions).await;
+            let client = client_at(client_socket).await;
             until_async(
                 Duration::from_secs(60),
                 |routes| format!("LinBPQ's RIFs did not teach {far}: {routes:?}\n{}", trio.logs()),
@@ -1433,11 +1435,11 @@ fn a_batch_linbpq_compresses_into_three_frames_arrives_whole_at_packetd() {
     let (first, rest) = lines.split_first().expect("thirteen lines");
     let expected = format!("BPQNOD:G8BPQ-1}} {first} \r{}\r", rest.join("\r"));
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let mut frames = runtime.block_on(watch(&pair.sessions));
+    let mut frames = runtime.block_on(watch(&pair.client_socket));
 
     let (compression, heard) = runtime.block_on(async {
         let dial = ax25_dial("G8BPQ-1", "N7LEM", "udp");
-        let mut link = connected::<Ax25>(&pair.sessions, dial).await;
+        let mut link = connected::<Ax25>(&pair.client_socket, dial).await;
         link.say("INFO").await;
         let mut heard = Vec::new();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
@@ -1468,8 +1470,8 @@ where
     F: Future<Output = Taken<Ax25>> + Send,
 {
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let mut frames = runtime.block_on(watch(&pair.sessions));
-    let listener = runtime.block_on(listening(&pair.sessions, ax25_listen("N7LEM")));
+    let mut frames = runtime.block_on(watch(&pair.client_socket));
+    let listener = runtime.block_on(listening(&pair.client_socket, ax25_listen("N7LEM")));
     let server = runtime.spawn(async move {
         let mut taken = say(listener.accept().await).await;
         taken.read_to_end().await;

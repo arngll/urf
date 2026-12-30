@@ -126,7 +126,7 @@ fn a_call_from_packetd_through_packetd_reaches_linbpq() {
     let (radio, a_modem) = ipmodemd(&bins, &dir, "a", a_udp, &[("2m", "RELAY", d_udp)]);
     children.push(radio);
     let a = Packetd::start(&bins, &dir, "a", &end_station(&a_modem, "N7LEM", "2m"));
-    let a_sessions = a.sessions.url();
+    let a_client_socket = a.client.url();
     children.push(a.child);
     children.push(bpq_end(
         &dir,
@@ -150,8 +150,8 @@ fn a_call_from_packetd_through_packetd_reaches_linbpq() {
         "p1",
         "--via",
         "RELAY",
-        "--sessions",
-        &a_sessions,
+        "--client",
+        &a_client_socket,
         "--send",
         "PORTS",
         "--seconds",
@@ -199,12 +199,12 @@ fn a_call_from_linbpq_through_packetd_reaches_packetd() {
     let (radio, b_modem) = ipmodemd(&bins, &dir, "b", b_udp, &[("70cm", "RELAY", d_udp)]);
     children.push(radio);
     let b = Packetd::start(&bins, &dir, "b", &end_station(&b_modem, "VK2DOT", "70cm"));
-    let b_sessions = b.sessions.url();
+    let b_client_socket = b.client.url();
     children.push(b.child);
 
     // The packetd at the far end greets whoever calls it.
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&b_sessions, ax25_listen("VK2DOT")));
+    let listener = runtime.block_on(listening(&b_client_socket, ax25_listen("VK2DOT")));
     let server = runtime.spawn(say_and_hang_up(listener, "VK2DOT through the relay"));
 
     let mut node = Node::login(telnet);

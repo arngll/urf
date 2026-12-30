@@ -40,7 +40,7 @@ fn a_call_crosses_two_axudp_peered_over_tcp() {
     let b = Packetd::start(&bins, &dir, "b", &station_on(&b_modem, "VK2DOT"));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&a.sessions.url(), ax25_listen("N7LEM")));
+    let listener = runtime.block_on(listening(&a.client.url(), ax25_listen("N7LEM")));
     let server = runtime.spawn(say_and_hang_up(listener, "N7LEM over TCP"));
 
     let (_, stdout, stderr) = bins.place_call(&[
@@ -51,8 +51,8 @@ fn a_call_crosses_two_axudp_peered_over_tcp() {
         "ax25",
         "--port",
         "tcp",
-        "--sessions",
-        &b.sessions.url(),
+        "--client",
+        &b.client.url(),
         "--seconds",
         "30",
     ]);
@@ -99,7 +99,7 @@ fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
     let packetd = Packetd::start(&bins, &dir, "packetd", &station_on(&modem, "N7LEM"));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&packetd.sessions.url(), ax25_listen("N7LEM")));
+    let listener = runtime.block_on(listening(&packetd.client.url(), ax25_listen("N7LEM")));
     let _accepting = runtime.spawn(listener.accept());
     let log = dir.join("packetd.log");
     assert!(

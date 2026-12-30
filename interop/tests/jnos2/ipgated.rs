@@ -15,7 +15,7 @@ const VC: &str = "mode kiss0 vc\n";
 
 struct Rig {
     dir: testkit::LogDir,
-    sessions: std::path::PathBuf,
+    client_socket: std::path::PathBuf,
     _root: tempfile::TempDir,
     _line: SerialLine,
     _children: Vec<testkit::ChildGuard>,
@@ -39,8 +39,8 @@ fn rig(netrom: bool, extra: &str) -> Rig {
     let at = root.path().join("r");
     std::os::unix::fs::symlink(&jnos, &at).unwrap();
     let jnos = spawn(&bin, &["-d", at.to_str().unwrap()], &dir.join("jnos.log"));
-    let sessions = socket_at(&dir, "sessions.sock");
-    let station = Station::new("N7LEM", &modem).port("kiss", "link").sessions_at(&sessions);
+    let client_socket = socket_at(&dir, "sessions.sock");
+    let station = Station::new("N7LEM", &modem).port("kiss", "link").client_at(&client_socket);
     let station = if netrom {
         let route = format!("route \"{JNOS2}\" port=\"kiss\" quality=200");
         station.block(&Netrom::every(1).kdl()).netrom_route(&route)
@@ -48,7 +48,13 @@ fn rig(netrom: bool, extra: &str) -> Rig {
         station
     };
     let packetd = Packetd::start(&bins, &dir, "packetd", &station);
-    Rig { dir, sessions, _root: root, _line: line, _children: vec![ipmodemd, jnos, packetd.child] }
+    Rig {
+        dir,
+        client_socket,
+        _root: root,
+        _line: line,
+        _children: vec![ipmodemd, jnos, packetd.child],
+    }
 }
 
 fn ping(rig: &Rig, neighbors: &[(&str, &str)]) -> (u32, u32) {
@@ -57,7 +63,7 @@ fn ping(rig: &Rig, neighbors: &[(&str, &str)]) -> (u32, u32) {
 
 fn pinged(rig: &Rig, neighbors: &[(&str, &str)], tap: bool) -> ((u32, u32), Vec<String>) {
     let interface = support::Interface { port: "kiss", id: "KZ2X-7", neighbors, arp: &[] };
-    let config = support::config(&rig.sessions, &interface);
+    let config = support::config(&rig.client_socket, &interface);
     let config = if tap { support::tapped(&config) } else { config };
     let config = write_file(&rig.dir, "ipgated.kdl", &config);
     let log = rig.dir.join("ipgated.log");
@@ -80,7 +86,8 @@ fn ipgated_pings_jnos2_through_a_gateway_in_ax25_ui_frames() {
 fn ipgated_pings_jnos2_in_virtual_circuit_mode_beside_a_text_session() {
     let rig = rig(false, VC);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let mut text = runtime.block_on(support::Text::call(&rig.sessions, "kiss", "KZ2X-7", JNOS2));
+    let mut text =
+        runtime.block_on(support::Text::call(&rig.client_socket, "kiss", "KZ2X-7", JNOS2));
     runtime.block_on(text.say(""));
     let banner = runtime.block_on(text.hear(">\r", Duration::from_secs(20)));
     assert_eq!(banner, mailbox_banner("kz2x"));
@@ -94,7 +101,7 @@ fn ipgated_pings_jnos2_in_virtual_circuit_mode_beside_a_text_session() {
 fn a_link_jnos2_opens_to_carry_ip_rings_no_node_here() {
     let rig = rig(false, VC);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let mut node = runtime.block_on(support::node(&rig.sessions, "kiss", "KZ2X-7"));
+    let mut node = runtime.block_on(support::node(&rig.client_socket, "kiss", "KZ2X-7"));
     assert_eq!(ping(&rig, &[(JNOS2, "datagram")]), (5, 5));
     assert!(!runtime.block_on(support::rang(&mut node)), "the node here was rung");
 }
@@ -105,8 +112,8 @@ const OVER_NETROM: &str = "route add 44.0.0.1/32 netrom\narp add 44.0.0.1 netrom
 fn ipgated_pings_jnos2_across_netrom() {
     let rig = rig(true, OVER_NETROM);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime.block_on(support::routed(&rig.sessions, JNOS2));
-    let config = support::netrom_config(&rig.sessions, "N7LEM", &[("44.0.0.2", JNOS2)]);
+    runtime.block_on(support::routed(&rig.client_socket, JNOS2));
+    let config = support::netrom_config(&rig.client_socket, "N7LEM", &[("44.0.0.2", JNOS2)]);
     let config = write_file(&rig.dir, "ipgated.kdl", &config);
     let ping = support::Ping {
         device: "nr0",
@@ -139,8 +146,8 @@ fn ipgated_in_tap_mode_pings_jnos2_in_virtual_circuit_mode() {
 fn ipgated_in_tap_mode_pings_jnos2_across_netrom() {
     let rig = rig(true, OVER_NETROM);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime.block_on(support::routed(&rig.sessions, JNOS2));
-    let config = support::netrom_config(&rig.sessions, "N7LEM", &[("44.0.0.2", JNOS2)]);
+    runtime.block_on(support::routed(&rig.client_socket, JNOS2));
+    let config = support::netrom_config(&rig.client_socket, "N7LEM", &[("44.0.0.2", JNOS2)]);
     let config = write_file(&rig.dir, "ipgated.kdl", &support::tapped(&config));
     let ping = support::Ping {
         device: "nr0",

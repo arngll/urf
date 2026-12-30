@@ -23,7 +23,7 @@ fn waiting() -> Station {
     waiting_station_over(Some(Duration::from_secs(300)), true, false, |vhf| vhf, true)
 }
 
-fn waiting_without_sessions() -> Station {
+fn waiting_without_a_client_socket() -> Station {
     waiting_station_over(None, false, false, |vhf| vhf, false)
 }
 
@@ -211,7 +211,7 @@ async fn a_client_connects_only_once_the_client_socket_is_served() {
 
 #[tokio::test]
 async fn a_station_whose_configuration_names_no_client_socket_serves_none() {
-    let station = waiting_without_sessions();
+    let station = waiting_without_a_client_socket();
     for _ in 0..2 {
         let refused = station.serves_clients().await.unwrap_err();
         assert_eq!(reason(&refused), ErrorReason::NotConfigured);
@@ -227,8 +227,8 @@ async fn a_client_socket_that_cannot_be_bound_is_refused_with_the_systems_reason
     let blocked = station.dir.path().join("blocked");
     std::fs::write(&blocked, b"").unwrap();
     let at = Listen::Unix(blocked.join(CLIENTS));
-    let sessions = Sessions { address: at.clone(), descriptors: None };
-    let clients = ClientSocket::at(Some(sessions), HealthReporter::new());
+    let client = crate::config::Client { address: at.clone(), descriptors: None };
+    let clients = ClientSocket::at(Some(client), HealthReporter::new());
     let (switch, stack) = (station.switch.clone(), Arc::clone(&station.stack));
     station.service = Service::start(switch, stack, Timers::elapsing(), clients).unwrap();
 

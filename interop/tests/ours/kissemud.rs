@@ -83,7 +83,7 @@ fn a_silent_pty_fails_the_expectation_by_its_deadline() {
     drop(slave);
 }
 
-fn call_n7lem_7(bins: &Bins, sessions: &str) -> (bool, String, String) {
+fn call_n7lem_7(bins: &Bins, client_socket: &str) -> (bool, String, String) {
     bins.place_call(&[
         "N7LEM-7",
         "--from",
@@ -92,8 +92,8 @@ fn call_n7lem_7(bins: &Bins, sessions: &str) -> (bool, String, String) {
         "ax25",
         "--port",
         "vhf",
-        "--sessions",
-        sessions,
+        "--client",
+        client_socket,
         "--send",
         "hello from W1AW",
         "--seconds",
@@ -115,7 +115,7 @@ fn a_station_calling_the_tnc_is_not_answered() {
     let kissemud = kissemud(
         &dir,
         "kissemud",
-        &near.sessions.kdl(),
+        &near.client.kdl(),
         &format!(
             "tnc_emu_port {{\n    id \"N7LEM-7\"\n    pty_path \"{}\"\n    port \"vhf\"\n}}\n",
             pty.display()
@@ -130,7 +130,7 @@ fn a_station_calling_the_tnc_is_not_answered() {
     terminal.write_all(b"ECHO OFF\r").unwrap();
     expect(&mut terminal, &mut seen, "ECHO OFFcmd: ", Duration::from_secs(10));
 
-    let (connected, stdout, stderr) = call_n7lem_7(&bins, &calling.sessions.url());
+    let (connected, stdout, stderr) = call_n7lem_7(&bins, &calling.client.url());
     assert_eq!(
         (connected, stdout.as_str(), stderr.as_str()),
         (false, "", "call failed: timed out\n"),
@@ -143,11 +143,16 @@ fn a_station_calling_the_tnc_is_not_answered() {
     assert_eq!(seen, "cmd: ECHO OFFcmd: A: DISCONNECTED \r\ncmd: ");
 }
 
-fn kissemud(dir: &Path, name: &str, sessions: &str, ports: &str) -> testkit::process::ChildGuard {
+fn kissemud(
+    dir: &Path,
+    name: &str,
+    client_socket: &str,
+    ports: &str,
+) -> testkit::process::ChildGuard {
     let config = write_file(
         dir,
         &format!("{name}.kdl"),
-        &format!("daemon {{\n    address {sessions}\n}}\n{ports}"),
+        &format!("daemon {{\n    address {client_socket}\n}}\n{ports}"),
     );
     testkit::process::spawn_with(
         &Bins::from_env().bin("kissemud"),
@@ -172,7 +177,7 @@ fn what_one_tnc_sends_unproto_another_monitors() {
     let sender = kissemud(
         &dir,
         "sender",
-        &near.sessions.kdl(),
+        &near.client.kdl(),
         &format!(
             "tnc_emu_port {{\n    id \"N7LEM-7\"\n    pty_path \"{}\"\n    port \"vhf\"\n}}\n",
             sending.display()
@@ -181,7 +186,7 @@ fn what_one_tnc_sends_unproto_another_monitors() {
     let listener = kissemud(
         &dir,
         "listener",
-        &far.sessions.kdl(),
+        &far.client.kdl(),
         &format!(
             "tnc_emu_port {{\n    id \"W1AW-7\"\n    pty_path \"{}\"\n    port \"vhf\"\n}}\n",
             hearing.display()
@@ -262,7 +267,7 @@ fn a_station_calling_a_wa8ded_tnc_is_not_answered() {
     let kissemud = kissemud(
         &dir,
         "kissemud",
-        &near.sessions.kdl(),
+        &near.client.kdl(),
         &format!(
             "tnc_emu_port {{\n    id \"N7LEM-7\"\n    pty_path \"{}\"\n    port \"vhf\"\n    mode \"wa8ded\"\n}}\n",
             pty.display()
@@ -276,7 +281,7 @@ fn a_station_calling_a_wa8ded_tnc_is_not_answered() {
     assert_eq!(host_command(&mut terminal, 1, b"G"), [1, 0]);
     assert_eq!(host_command(&mut terminal, 0, b"I"), b"\x00\x01N7LEM-7\x00");
 
-    let (connected, stdout, stderr) = call_n7lem_7(&bins, &calling.sessions.url());
+    let (connected, stdout, stderr) = call_n7lem_7(&bins, &calling.client.url());
     assert_eq!(
         (connected, stdout.as_str(), stderr.as_str()),
         (false, "", "call failed: timed out\n"),

@@ -37,8 +37,8 @@ fn an_arngll_message_from_one_packetd_reaches_the_other_directly_and_through_a_r
     let a = Packetd::start(&bins, &dir, "a", &plain_station("N7LEM", &ether.at));
     let b = Packetd::start(&bins, &dir, "b", &plain_station("VK2DOT", &ether.at));
     let _c = Packetd::start(&bins, &dir, "c", &plain_station("VK3XX", &ether.at));
-    let a_sessions = a.sessions.url();
-    let b_sessions = b.sessions.url();
+    let a_client_socket = a.client.url();
+    let b_client_socket = b.client.url();
 
     // A listens for ARNGLL datagrams, and says so before B sends.
     let recv_log = dir.join("a-recv.log");
@@ -54,8 +54,8 @@ fn an_arngll_message_from_one_packetd_reaches_the_other_directly_and_through_a_r
             "vhf",
             "--seconds",
             "20",
-            "--sessions",
-            &a_sessions,
+            "--client",
+            &a_client_socket,
         ],
         &recv_log,
     );
@@ -76,8 +76,8 @@ fn an_arngll_message_from_one_packetd_reaches_the_other_directly_and_through_a_r
         "vhf",
         "--msg",
         "hello from B",
-        "--sessions",
-        &b_sessions,
+        "--client",
+        &b_client_socket,
     ]);
     assert!(
         ok && stderr.contains("acknowledged by N7LEM on port vhf, try 1"),
@@ -119,8 +119,8 @@ fn an_arngll_message_from_one_packetd_reaches_the_other_directly_and_through_a_r
         "VK3XX",
         "--msg",
         "hello via C",
-        "--sessions",
-        &b_sessions,
+        "--client",
+        &b_client_socket,
     ]);
     assert!(
         ok && stderr.contains("acknowledged by N7LEM on port vhf, try 1"),
@@ -176,7 +176,7 @@ fn a_secured_arngll_message_crosses_between_two_packetd_sharing_a_key_and_an_uns
         &secured("VK2DOT", &ether.at, &sharing("N7LEM", "b.counter")),
     );
     let d = Packetd::start(&bins, &dir, "d", &plain_station("W1AW", &ether.at));
-    let a_sessions = a.sessions.url();
+    let a_client_socket = a.client.url();
     assert_eq!(
         std::fs::read_to_string(dir.join("b.counter")).unwrap(),
         "1000\n",
@@ -196,8 +196,8 @@ fn a_secured_arngll_message_crosses_between_two_packetd_sharing_a_key_and_an_uns
             "vhf",
             "--seconds",
             "20",
-            "--sessions",
-            &a_sessions,
+            "--client",
+            &a_client_socket,
         ],
         &recv_log,
     );
@@ -207,7 +207,7 @@ fn a_secured_arngll_message_crosses_between_two_packetd_sharing_a_key_and_an_uns
         tail(&recv_log)
     );
 
-    let send = |from: &str, sessions: &str, text: &str| {
+    let send = |from: &str, client_socket: &str, text: &str| {
         bins.place_call(&[
             "N7LEM",
             "--from",
@@ -218,14 +218,14 @@ fn a_secured_arngll_message_crosses_between_two_packetd_sharing_a_key_and_an_uns
             "vhf",
             "--msg",
             text,
-            "--sessions",
-            sessions,
+            "--client",
+            client_socket,
         ])
     };
 
     // B shares a key with A, which asks it for a beacon first: its message
     // is heard and acknowledged on the second try.
-    let (ok, _, stderr) = send("VK2DOT", &b.sessions.url(), "sealed by B");
+    let (ok, _, stderr) = send("VK2DOT", &b.client.url(), "sealed by B");
     assert!(
         ok && stderr.contains("acknowledged by N7LEM on port vhf, try 2"),
         "B's message was not acknowledged:\nstderr: {stderr}\nA:\n{}\nB:\n{}",
@@ -244,7 +244,7 @@ fn a_secured_arngll_message_crosses_between_two_packetd_sharing_a_key_and_an_uns
     );
 
     // D sends unsecured: A neither hears nor acknowledges it.
-    let (_, _, stderr) = send("W1AW", &d.sessions.url(), "plain from D");
+    let (_, _, stderr) = send("W1AW", &d.client.url(), "plain from D");
     assert!(
         stderr.contains("no acknowledgment from N7LEM after 3 tries"),
         "D's message was acknowledged:\nstderr: {stderr}\nA:\n{}",

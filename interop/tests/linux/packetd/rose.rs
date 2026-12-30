@@ -140,12 +140,17 @@ fn until_the_guest_has_no_link_to(guest: &Guest, ax25: &str) {
     );
 }
 
-pub async fn rose_call(sessions: &str, user: &str, called: &str) -> Taken<Rose> {
-    rose_call_via(sessions, user, called, Digipeaters::DIRECT).await
+pub async fn rose_call(client_socket: &str, user: &str, called: &str) -> Taken<Rose> {
+    rose_call_via(client_socket, user, called, Digipeaters::DIRECT).await
 }
 
-async fn rose_call_via(sessions: &str, user: &str, called: &str, via: Digipeaters) -> Taken<Rose> {
-    let client = client_at(sessions).await;
+async fn rose_call_via(
+    client_socket: &str,
+    user: &str,
+    called: &str,
+    via: Digipeaters,
+) -> Taken<Rose> {
+    let client = client_at(client_socket).await;
     let from = client.rose_station(station(user)).await.unwrap();
     let dial = Dial {
         destination: x121(GUEST_ADDRESS),
@@ -168,7 +173,7 @@ fn packetd_calls_a_listener_on_the_guests_rose_address_and_each_end_sends_a_line
     listener.wait_for("listening\n");
 
     let heard = linux.within("packetd's call", async {
-        let mut call = rose_call(&linux.sessions, "K1URF-5", "VM1LNX-5").await;
+        let mut call = rose_call(&linux.client_socket, "K1URF-5", "VM1LNX-5").await;
         let heard = call.hear().await;
         call.say("hello from packetd").await;
         call.hang_up().await;
@@ -216,7 +221,7 @@ fn packetd_calls_a_listener_on_the_guests_rose_address_and_each_end_sends_a_line
 fn the_guest_calls_a_listener_on_packetds_rose_address_and_each_end_sends_a_line() {
     let mut linux = routed(&LINUX_OPTIONS);
     let listener =
-        linux.runtime.block_on(listening(&linux.sessions, rose_listen("K1URF-9", ADDRESS)));
+        linux.runtime.block_on(listening(&linux.client_socket, rose_listen("K1URF-9", ADDRESS)));
     let server = linux.runtime.spawn(async move {
         let mut taken = listener.accept().await;
         let heard = taken.hear().await;
@@ -288,7 +293,7 @@ fn packetd_calls_the_guest_on_a_link_from_its_rose_nodes_address_and_not_its_por
     listener.wait_for("listening\n");
 
     let heard = linux.within("packetd's call", async {
-        let mut call = rose_call(&linux.sessions, "K1URF-5", "VM1LNX-5").await;
+        let mut call = rose_call(&linux.client_socket, "K1URF-5", "VM1LNX-5").await;
         let heard = call.hear().await;
         call.hang_up().await;
         heard
@@ -334,7 +339,7 @@ fn packetd_calls_the_guest_on_a_link_from_its_rose_nodes_address_and_not_its_por
 fn the_guest_calls_packetd_on_a_link_it_places_to_packetds_rose_nodes_address() {
     let mut linux = routed_to(ROSE_NODE, Guest::reset(), &LINUX_OPTIONS, &[]);
     let listener =
-        linux.runtime.block_on(listening(&linux.sessions, rose_listen("K1URF-9", ADDRESS)));
+        linux.runtime.block_on(listening(&linux.client_socket, rose_listen("K1URF-9", ADDRESS)));
     let server = linux.runtime.spawn(async move { listener.accept().await.hear().await });
     linux.guest.run(&format!("sudo axctl ax0 {ROSE_NODE} {NEIGHBOR} kill"));
     until_the_guest_has_no_link_to(&linux.guest, ROSE_NODE);
@@ -419,7 +424,7 @@ fn the_guest_is_given_the_calling_sides_digipeaters_in_the_order_packetd_was_giv
     let calling = Path::new(vec![station("KZ2Q-1"), station("KZ2R-2")]).unwrap();
     let via = Digipeaters::DIRECT.with_calling_side(calling).unwrap();
     linux.within("packetd's call", async {
-        let mut call = rose_call_via(&linux.sessions, "K1URF-5", "VM1LNX-5", via).await;
+        let mut call = rose_call_via(&linux.client_socket, "K1URF-5", "VM1LNX-5", via).await;
         call.hear().await;
         call.hang_up().await;
     });
@@ -444,7 +449,7 @@ fn the_guest_is_given_the_calling_sides_digipeaters_in_the_order_packetd_was_giv
 fn packetd_rings_with_the_calling_sides_digipeaters_in_the_reverse_of_the_guests_order() {
     let mut linux = routed(&LINUX_OPTIONS);
     let (client, mut endpoint) = linux.runtime.block_on(async {
-        let client = client_at(&linux.sessions).await;
+        let client = client_at(&linux.client_socket).await;
         let endpoint = client.bind::<Rose>(rose_listen("K1URF-9", ADDRESS)).await.unwrap();
         (client, endpoint)
     });

@@ -85,8 +85,8 @@ struct Stations {
     bin: Bins,
     dir: tempfile::TempDir,
     children: Vec<ChildGuard>,
-    /// Each packetd's session socket, in the order spawned.
-    sessions: Vec<Address>,
+    /// Each packetd's client socket, in the order spawned.
+    client_sockets: Vec<Address>,
     stationds: Vec<ChildGuard>,
     session_logs: Vec<PathBuf>,
 }
@@ -97,7 +97,7 @@ impl Stations {
             bin,
             dir: tempfile::tempdir().unwrap(),
             children: Vec::new(),
-            sessions: Vec::new(),
+            client_sockets: Vec::new(),
             stationds: Vec::new(),
             session_logs: Vec::new(),
         }
@@ -141,7 +141,7 @@ impl Stations {
     fn runs(&mut self, packetd: Packetd) -> String {
         let tnc = packetd.tnc();
         self.children.push(packetd.child);
-        self.sessions.push(packetd.sessions);
+        self.client_sockets.push(packetd.client);
         tnc
     }
 
@@ -178,8 +178,8 @@ impl Stations {
         telnet_port
     }
 
-    fn sessions(&self, nth: usize) -> String {
-        self.sessions[nth].url()
+    fn client_socket(&self, nth: usize) -> String {
+        self.client_sockets[nth].url()
     }
 
     /// Run packetd's `call` with these arguments.  Returns whether it
@@ -254,8 +254,8 @@ fn a_call_through_a_live_packetd_reaches_the_node_prompt() {
             "N7LEM",
             "--from",
             "VK2DOT",
-            "--sessions",
-            &stations.sessions(1),
+            "--client",
+            &stations.client_socket(1),
             "--send",
             "BOGUSCMD",
             "--seconds",
@@ -331,10 +331,10 @@ fn kill_stationd(stations: &mut Stations) {
 #[test]
 fn a_caller_at_the_node_prompt_is_still_answered_after_stationd_is_killed() {
     let mut stations = pair(Bins::from_env(), |s| s, |s| s);
-    let sessions = stations.sessions(1);
+    let client_socket = stations.client_socket(1);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let channel = urf::dial::dial(&sessions.parse().unwrap()).await.unwrap();
+        let channel = urf::dial::dial(&client_socket.parse().unwrap()).await.unwrap();
         let client = Handle::register(channel).await.unwrap();
         let mut circuit = greeted_in_time(&stations, &client, "N7LEM", "N7LEM > ").await;
         kill_stationd(&mut stations);
@@ -367,10 +367,10 @@ spawn "WX" {
 }
 "#;
     stations.stationd_as("N7LEM", &a, "", echoes);
-    let sessions = stations.sessions(1);
+    let client_socket = stations.client_socket(1);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let channel = urf::dial::dial(&sessions.parse().unwrap()).await.unwrap();
+        let channel = urf::dial::dial(&client_socket.parse().unwrap()).await.unwrap();
         let client = Handle::register(channel).await.unwrap();
         let mut circuit = greeted_in_time(&stations, &client, "N7LEM-4", "where? ").await;
         circuit.send("Lerwick\r".into()).await.unwrap();
@@ -430,7 +430,15 @@ fn stationd_answers_again_once_packetd_restarts() {
     stations.stationd(&tnc);
     let reaches_the_node = |stations: &Stations| {
         stations.call_until(
-            &["N7LEM", "--from", "VK2DOT", "--sessions", &stations.sessions(1), "--seconds", "3"],
+            &[
+                "N7LEM",
+                "--from",
+                "VK2DOT",
+                "--client",
+                &stations.client_socket(1),
+                "--seconds",
+                "3",
+            ],
             "N7LEM > ",
             "over ax25",
             Duration::from_secs(60),
@@ -464,8 +472,8 @@ fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
             "VK2DOT-5",
             "--protocol",
             "netrom",
-            "--sessions",
-            &stations.sessions(1),
+            "--client",
+            &stations.client_socket(1),
             "--send",
             "BOGUSCMD",
             "--seconds",
@@ -484,8 +492,8 @@ fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
             "VK2DOT-5",
             "--protocol",
             "netrom",
-            "--sessions",
-            &stations.sessions(1),
+            "--client",
+            &stations.client_socket(1),
             "--seconds",
             "3",
         ],
@@ -674,8 +682,8 @@ fn an_inp3_call_from_two_hops_away_reaches_the_node_prompt() {
             "VK3XX-5",
             "--protocol",
             "netrom",
-            "--sessions",
-            &stations.sessions(2),
+            "--client",
+            &stations.client_socket(2),
             "--send",
             "BOGUSCMD",
             "--seconds",
@@ -705,8 +713,8 @@ fn a_rose_call_reaches_the_node_prompt() {
             "VK2DOT-5",
             "--protocol",
             "rose",
-            "--sessions",
-            &stations.sessions(1),
+            "--client",
+            &stations.client_socket(1),
             "--send",
             "BOGUSCMD",
             "--seconds",
@@ -736,8 +744,8 @@ fn a_rose_call_to_a_services_station_id_reaches_the_service() {
             "VK2DOT-5",
             "--protocol",
             "rose",
-            "--sessions",
-            &stations.sessions(1),
+            "--client",
+            &stations.client_socket(1),
             "--seconds",
             "3",
         ],
@@ -761,8 +769,8 @@ fn an_arngll_datagram_to_the_node_is_acknowledged_by_its_packetd() {
         "vhf",
         "--msg",
         "hello from VK2DOT",
-        "--sessions",
-        &stations.sessions(1),
+        "--client",
+        &stations.client_socket(1),
     ]);
     assert!(
         ok && stderr.contains("acknowledged by N7LEM on port vhf"),
@@ -796,8 +804,8 @@ fn a_call_over_axudp_reaches_the_node_prompt() {
             "N7LEM",
             "--from",
             "VK2DOT",
-            "--sessions",
-            &stations.sessions(1),
+            "--client",
+            &stations.client_socket(1),
             "--send",
             "BOGUSCMD",
             "--seconds",
@@ -857,7 +865,15 @@ fn stationd_alone_runs_a_station_that_a_caller_reaches_and_stops_all_of_it() {
     let (mut stations, _) = stationd_that_runs_its_packetd("60");
     let reaches_the_node = |stations: &Stations| {
         stations.call_until(
-            &["N7LEM", "--from", "VK2DOT", "--sessions", &stations.sessions(0), "--seconds", "3"],
+            &[
+                "N7LEM",
+                "--from",
+                "VK2DOT",
+                "--client",
+                &stations.client_socket(0),
+                "--seconds",
+                "3",
+            ],
             "N7LEM > ",
             "over ax25",
             Duration::from_secs(60),
@@ -888,10 +904,10 @@ fn stationd_alone_runs_a_station_that_a_caller_reaches_and_stops_all_of_it() {
 #[test]
 fn callers_are_told_of_a_shutdown_and_disconnected_and_no_caller_is_taken_in_the_meantime() {
     let (mut stations, telnet_port) = stationd_that_runs_its_packetd("20");
-    let sessions = stations.sessions(0);
+    let client_socket = stations.client_socket(0);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let channel = urf::dial::dial(&sessions.parse().unwrap()).await.unwrap();
+        let channel = urf::dial::dial(&client_socket.parse().unwrap()).await.unwrap();
         let client = Handle::register(channel).await.unwrap();
         let mut circuit = greeted_in_time(&stations, &client, "N7LEM", "N7LEM > ").await;
         let mut telnet = support::login(telnet_port, "KZ2X", "N7LEM").unwrap();
@@ -1105,8 +1121,8 @@ fn a_station_with_its_helpers_apart_from_its_daemons_answers_telnet_and_the_air_
             "K1ABC",
             "--port",
             "vhf",
-            "--sessions",
-            &stations.sessions(1),
+            "--client",
+            &stations.client_socket(1),
             "--seconds",
             "3",
         ],

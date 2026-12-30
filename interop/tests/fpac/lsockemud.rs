@@ -167,7 +167,7 @@ fn a_user_calls_through_fpad_to_a_station_at_the_far_rose_address() {
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let (far_end, caller) = runtime.block_on(async {
-        let echo = Listener::rose(&far.sessions.url(), "KZ2Y-7", FAR_X121).await;
+        let echo = Listener::rose(&far.client.url(), "KZ2Y-7", FAR_X121).await;
         let echoed = tokio::spawn(echo.echo());
         let mut caller =
             Caller::call_through_until_answered(&far, "KZ2Y-5", "KZ2Y-7", &USER_CALL).await;
@@ -207,7 +207,7 @@ fn a_users_frame_under_pid_0xcc_crosses_fpad_as_qualified_data_and_one_comes_bac
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let far_end = runtime.block_on(async {
-        let listener = Listener::rose(&far.sessions.url(), "KZ2Y-7", FAR_X121).await;
+        let listener = Listener::rose(&far.client.url(), "KZ2Y-7", FAR_X121).await;
         let echoed = tokio::spawn(listener.echo_a_qualified_packet());
         let mut caller = Caller::call_through_with_every_pid_until_answered(
             &far, "KZ2Y-5", "KZ2Y-7", &USER_CALL,
@@ -232,7 +232,7 @@ fn fpad_clears_the_rose_call_when_the_user_disconnects() {
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let far_end = runtime.block_on(async {
-        let echo = Listener::rose(&far.sessions.url(), "KZ2Y-7", FAR_X121).await;
+        let echo = Listener::rose(&far.client.url(), "KZ2Y-7", FAR_X121).await;
         let echoed = tokio::spawn(echo.echo());
         let mut caller =
             Caller::call_through_until_answered(&far, "KZ2Y-5", "KZ2Y-7", &USER_CALL).await;
@@ -278,7 +278,7 @@ fn a_call_placed_outward_from_fpacnode_reaches_a_station_at_the_far_rose_address
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let (progress, far_end) = runtime.block_on(async {
-        let echo = Listener::rose(&far.sessions.url(), "KZ2Y-7", FAR_X121).await;
+        let echo = Listener::rose(&far.client.url(), "KZ2Y-7", FAR_X121).await;
         let echoed = tokio::spawn(echo.echo());
         let mut caller = at_the_node(&far).await;
         caller.send(b"C KZ2Y-7 3100765432\r").await;
@@ -306,7 +306,7 @@ fn a_rose_call_for_a_users_callsign_comes_out_through_fpad_as_an_ax25_call_throu
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let user_end = runtime.block_on(async {
-        let user = Listener::ax25(&far.sessions.url(), "KZ2Y-3").await;
+        let user = Listener::ax25(&far.client.url(), "KZ2Y-3").await;
         let echoed = tokio::spawn(user.echo());
         let mut caller = Caller::rose(&far, "KZ2Y-5", NEAR_X121, "KZ2Y-3").await;
         caller.send(b"hello user\r").await;

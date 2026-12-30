@@ -33,8 +33,8 @@ fn called_over_netrom(called: &str) {
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let conversation = runtime.block_on(async {
-        let echo = Listener::netrom(&far.sessions.url(), "KZ2Y", Some("KZYNOD")).await;
-        let _near_node = Listener::netrom(&near.packetd.sessions.url(), "KZ2X", None).await;
+        let echo = Listener::netrom(&far.client.url(), "KZ2Y", Some("KZYNOD")).await;
+        let _near_node = Listener::netrom(&near.packetd.client.url(), "KZ2X", None).await;
         support::learned(&near.packetd, "KZ2Y").await;
         support::learned(&far, "KZ2X").await;
         support::converse_over_netrom(&near, echo, called).await
@@ -64,8 +64,8 @@ fn answered_over_netrom(called: Called) {
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let _near_node = Listener::netrom(&near.packetd.sessions.url(), "KZ2X", None).await;
-        let _far_node = Listener::netrom(&far.sessions.url(), "KZ2Y", None).await;
+        let _near_node = Listener::netrom(&near.packetd.client.url(), "KZ2X", None).await;
+        let _far_node = Listener::netrom(&far.client.url(), "KZ2Y", None).await;
         let mut program = Command::new(answer)
             .arg("netrom")
             .envs(near.environment())

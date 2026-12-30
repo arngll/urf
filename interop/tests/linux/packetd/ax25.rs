@@ -21,7 +21,8 @@ fn packetd_calls_a_listener_in_the_guest_each_end_sends_a_line_and_packetd_hangs
     listener.wait_for("listening\n");
 
     let heard = linux.within("packetd's call", async {
-        let mut call = connected::<Ax25>(&linux.sessions, ax25_dial("VM1LNX-5", CALL, PORT)).await;
+        let mut call =
+            connected::<Ax25>(&linux.client_socket, ax25_dial("VM1LNX-5", CALL, PORT)).await;
         let heard = call.hear().await;
         call.say("hello from packetd").await;
         call.hang_up().await;
@@ -60,7 +61,7 @@ fn packetd_calls_a_listener_in_the_guest_each_end_sends_a_line_and_packetd_hangs
 fn the_guest_calls_a_listener_on_packetd_each_end_sends_a_line_and_the_guest_hangs_up() {
     let guest = Guest::reset();
     let mut linux = GuestAndPacketd::start(guest, |station| station);
-    let listener = linux.runtime.block_on(listening(&linux.sessions, ax25_listen("K1URF-9")));
+    let listener = linux.runtime.block_on(listening(&linux.client_socket, ax25_listen("K1URF-9")));
     let server = linux.runtime.spawn(async move {
         let mut taken = listener.accept().await;
         taken.say("hello from packetd").await;

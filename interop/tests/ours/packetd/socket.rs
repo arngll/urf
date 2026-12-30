@@ -22,11 +22,11 @@ fn a_call_goes_between_two_packetd_on_a_modem_at_a_socket_path() {
     let on_ether = |callsign: &str| Station::new(callsign, &ether.at).port("vhf", "2m");
     let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
     let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
-    let a_sessions = a.sessions.url();
-    let b_sessions = b.sessions.url();
+    let a_client_socket = a.client.url();
+    let b_client_socket = b.client.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&a_sessions, ax25_listen("N7LEM")));
+    let listener = runtime.block_on(listening(&a_client_socket, ax25_listen("N7LEM")));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello over the socket",
@@ -43,8 +43,8 @@ fn a_call_goes_between_two_packetd_on_a_modem_at_a_socket_path() {
         "ax25",
         "--port",
         "vhf",
-        "--sessions",
-        &b_sessions,
+        "--client",
+        &b_client_socket,
         "--send",
         "hello from the caller",
         "--seconds",
@@ -66,24 +66,24 @@ fn a_call_goes_between_two_packetd_on_a_modem_at_a_socket_path() {
 }
 
 /// The session interface is reached over a socket too: a packetd told
-/// to serve sessions at a path answers a client that dials it.
+/// to serve clients at a path answers a client that dials it.
 #[test]
 fn the_session_interface_is_served_on_a_socket_path() {
     let dir = log_dir();
     let bins = bins();
-    let sessions = socket_at(&dir, "a.sessions.sock");
+    let client_socket = socket_at(&dir, "a.sessions.sock");
     let ether = Ether::start(&bins, &dir, &["2m"]);
     let a = Packetd::start(
         &bins,
         &dir,
         "a",
-        &Station::new("N7LEM", &ether.at).sessions_at(&sessions).port("vhf", "2m"),
+        &Station::new("N7LEM", &ether.at).client_at(&client_socket).port("vhf", "2m"),
     );
-    assert_eq!(a.sessions, Address::Unix(sessions.clone()));
+    assert_eq!(a.client, Address::Unix(client_socket.clone()));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let ports = runtime.block_on(async {
-        let client = client_at(&a.sessions.url()).await;
+        let client = client_at(&a.client.url()).await;
         client.ports().await.unwrap()
     });
     // The loopback is where a call to an address this station

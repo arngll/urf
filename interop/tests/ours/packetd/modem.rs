@@ -42,19 +42,23 @@ fn ether_again(bins: &Bins, dir: &Path, at: &Address) -> Ether {
     Ether::start_at(bins, dir, "ether-2.log", &at.listen(), &["2m"], &[])
 }
 
-async fn health(sessions: &str) -> ServingStatus {
-    let channel = dial::dial(&sessions.parse().unwrap()).await.unwrap();
+async fn health(client_socket: &str) -> ServingStatus {
+    let channel = dial::dial(&client_socket.parse().unwrap()).await.unwrap();
     let mut client = HealthClient::new(channel);
     let response =
         client.check(HealthCheckRequest { service: String::new() }).await.unwrap().into_inner();
     ServingStatus::try_from(response.status).unwrap()
 }
 
-/// The health of `sessions` once it is `wanted`, or what it still
+/// The health of `client_socket` once it is `wanted`, or what it still
 /// is after `within`.
-async fn health_becomes(sessions: &str, wanted: ServingStatus, within: Duration) -> ServingStatus {
+async fn health_becomes(
+    client_socket: &str,
+    wanted: ServingStatus,
+    within: Duration,
+) -> ServingStatus {
     tried_async(within, async || {
-        let status = health(sessions).await;
+        let status = health(client_socket).await;
         if status == wanted { Ok(status) } else { Err(status) }
     })
     .await
@@ -68,26 +72,27 @@ fn health_says_serving_only_while_the_modem_is_there() {
     let first = Ether::start_with(&bins, &dir, "ether-1.log", &["2m"], &[]);
     let modem = first.at.clone();
     let a = Packetd::start(&bins, &dir, "a", &station_on("N7LEM", &modem));
-    let a_sessions = a.sessions.url();
+    let a_client_socket = a.client.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         assert_eq!(
-            health(&a_sessions).await,
+            health(&a_client_socket).await,
             ServingStatus::Serving,
             "A:\n{}",
             tail(&dir.join("a.log"))
         );
         drop(first);
         assert_eq!(
-            health_becomes(&a_sessions, ServingStatus::NotServing, Duration::from_secs(10)).await,
+            health_becomes(&a_client_socket, ServingStatus::NotServing, Duration::from_secs(10))
+                .await,
             ServingStatus::NotServing,
             "the modem is gone but A still says it serves:\n{}",
             tail(&dir.join("a.log"))
         );
         let _second = ether_again(&bins, &dir, &modem);
         assert_eq!(
-            health_becomes(&a_sessions, ServingStatus::Serving, Duration::from_secs(40)).await,
+            health_becomes(&a_client_socket, ServingStatus::Serving, Duration::from_secs(40)).await,
             ServingStatus::Serving,
             "the modem is back but A still says it does not serve:\n{}",
             tail(&dir.join("a.log"))
@@ -102,19 +107,19 @@ fn a_modem_not_there_yet_is_waited_for() {
     let modem = Address::Unix(socket_at(&dir, "ether.sock"));
     let a = Packetd::serving(&bins, &dir, "a", &station_on("N7LEM", &modem));
     a.start_ports();
-    let a_sessions = a.sessions.url();
+    let a_client_socket = a.client.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         assert_eq!(
-            health(&a_sessions).await,
+            health(&a_client_socket).await,
             ServingStatus::NotServing,
             "A:\n{}",
             tail(&dir.join("a.log"))
         );
         let _ether = ether_again(&bins, &dir, &modem);
         assert_eq!(
-            health_becomes(&a_sessions, ServingStatus::Serving, Duration::from_secs(40)).await,
+            health_becomes(&a_client_socket, ServingStatus::Serving, Duration::from_secs(40)).await,
             ServingStatus::Serving,
             "the modem is there but A still says it does not serve:\n{}",
             tail(&dir.join("a.log"))
@@ -130,11 +135,11 @@ fn a_link_comes_down_when_its_modem_comes_back() {
     let modem = first.at.clone();
     let a = Packetd::start(&bins, &dir, "a", &station_on("N7LEM", &modem));
     let b = Packetd::start(&bins, &dir, "b", &station_on("VK2DOT", &modem));
-    let a_sessions = a.sessions.url();
-    let b_sessions = b.sessions.url();
+    let a_client_socket = a.client.url();
+    let b_client_socket = b.client.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&a_sessions, ax25_listen("N7LEM")));
+    let listener = runtime.block_on(listening(&a_client_socket, ax25_listen("N7LEM")));
     let caller = std::thread::spawn(move || {
         support::bins().place_call(&[
             "N7LEM",
@@ -144,8 +149,8 @@ fn a_link_comes_down_when_its_modem_comes_back() {
             "ax25",
             "--port",
             "vhf",
-            "--sessions",
-            &b_sessions,
+            "--client",
+            &b_client_socket,
             "--send",
             "hello from the caller",
             "--seconds",

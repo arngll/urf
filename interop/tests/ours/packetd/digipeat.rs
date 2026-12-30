@@ -29,7 +29,7 @@ fn a_call_packetd_digipeats_between_two_packetd_reaches_the_far_end() {
 
     // The far end greets whoever calls it.
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&b.sessions.url(), ax25_listen("VK2DOT")));
+    let listener = runtime.block_on(listening(&b.client.url(), ax25_listen("VK2DOT")));
     let server = runtime.spawn(say_and_hang_up(listener, "VK2DOT behind the relay"));
 
     let (_, stdout, stderr) = bins.place_call(&[
@@ -42,8 +42,8 @@ fn a_call_packetd_digipeats_between_two_packetd_reaches_the_far_end() {
         "p1",
         "--via",
         "RELAY",
-        "--sessions",
-        &a.sessions.url(),
+        "--client",
+        &a.client.url(),
         "--seconds",
         "30",
     ]);

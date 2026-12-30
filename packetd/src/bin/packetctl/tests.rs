@@ -90,7 +90,7 @@ fn check_says_what_apply_sends() {
     assert_eq!(
         check(
             r#"
-packetd { address unix "/run/packetd-control/control.sock" }
+packetd { control unix "/run/packetd-control/control.sock" }
 netrom {
     id "KZ2X-1"
     alias "KZ2X"
@@ -134,7 +134,7 @@ fn args(words: &[&str]) -> Args {
 fn packetd_is_reached_at_the_control_socket_given_or_the_one_the_file_names() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("packetctl.kdl");
-    std::fs::write(&file, "packetd { address unix \"/run/a/control.sock\"; }\n").unwrap();
+    std::fs::write(&file, "packetd { control unix \"/run/a/control.sock\"; }\n").unwrap();
     let file = file.to_str().unwrap();
     let named = packetd(&args(&["--config", file, "up"])).unwrap();
     assert_eq!(named, "/run/a/control.sock".parse().unwrap());
@@ -174,7 +174,7 @@ async fn up_starts_the_ports_of_a_station_whose_packetd_serves_no_clients() {
     let control = Control::over(urf::dial::dial(&at.into()).await.unwrap());
     assert_eq!(
         up(&control).await.unwrap(),
-        "clients not served: packetd's configuration has no sessions stanza\nports started\n"
+        "clients not served: packetd's configuration has no client stanza\nports started\n"
     );
     assert_eq!(recorder.steps(), ["serve_clients", "start_ports"]);
 }
@@ -205,7 +205,7 @@ fn a_station_with_netrom_and_rose_neighbors_is_its_node_and_routes() {
         check(
             r#"
 packetd {
-    address unix "/run/packetd-control/control.sock"
+    control unix "/run/packetd-control/control.sock"
 }
 
 netrom {
@@ -647,14 +647,14 @@ fn monitor_reaches_packetd_at_the_client_socket_given_or_the_one_the_file_names(
     let file = dir.path().join("packetctl.kdl");
     let packetd = r#"
 packetd {
-    address unix "/run/a/control.sock"
-    sessions unix "/run/a/sessions.sock"
+    control unix "/run/a/control.sock"
+    client unix "/run/a/sessions.sock"
 }
 "#;
     std::fs::write(&file, packetd).unwrap();
     let named = monitoring(&["monitor"]).client_socket(&file).unwrap();
     assert_eq!(named, "unix:/run/a/sessions.sock".parse().unwrap());
-    let given = monitoring(&["monitor", "--sessions", "unix:/run/b/sessions.sock"]);
+    let given = monitoring(&["monitor", "--client", "unix:/run/b/sessions.sock"]);
     assert_eq!(given.client_socket(&file).unwrap(), "unix:/run/b/sessions.sock".parse().unwrap());
 }
 
@@ -664,14 +664,14 @@ fn there_is_no_client_socket_unless_one_is_named() {
     let file = dir.path().join("packetctl.kdl");
     let unknown = |file: &std::path::Path| {
         format!(
-            "packetd's client socket is not known: give --sessions, or a sessions line in the \
+            "packetd's client socket is not known: give --client, or a client line in the \
              packetd stanza in {}",
             file.display()
         )
     };
     let refused = monitoring(&["monitor"]).client_socket(&file).unwrap_err();
     assert_eq!(refused.to_string(), unknown(&file), "no file");
-    std::fs::write(&file, "packetd { address unix \"/run/a/control.sock\"; }\n").unwrap();
+    std::fs::write(&file, "packetd { control unix \"/run/a/control.sock\"; }\n").unwrap();
     let refused = monitoring(&["monitor"]).client_socket(&file).unwrap_err();
     assert_eq!(refused.to_string(), unknown(&file), "a file without the line");
 }
@@ -722,8 +722,8 @@ fn monitor_shows_nothing_for_a_frame_that_cannot_be_decoded_or_a_station_heard()
 #[tokio::test]
 async fn monitor_prints_each_frame_until_packetd_ends_the_stream() {
     let (double, recorder) = Double::recording();
-    let sessions = serve_at(double).await.to_string();
-    let command = monitoring(&["monitor", "--sessions", &sessions, "vhf"]);
+    let client = serve_at(double).await.to_string();
+    let command = monitoring(&["monitor", "--client", &client, "vhf"]);
     let (mut out, printed) = std::os::unix::net::UnixStream::pair().unwrap();
     printed.set_nonblocking(true).unwrap();
     let mut printed = BufReader::new(tokio::net::UnixStream::from_std(printed).unwrap()).lines();

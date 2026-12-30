@@ -22,8 +22,8 @@ struct Ether {
     _ether: support::Ether,
     _a: Packetd,
     _b: Packetd,
-    a_sessions: String,
-    b_sessions: String,
+    a_client_socket: String,
+    b_client_socket: String,
 }
 
 /// Start the ether's 2m channel and both stations on it, each doing
@@ -38,8 +38,8 @@ fn ether() -> Ether {
     let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
     let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
     Ether {
-        a_sessions: a.sessions.url(),
-        b_sessions: b.sessions.url(),
+        a_client_socket: a.client.url(),
+        b_client_socket: b.client.url(),
         dir,
         _ether: ether,
         _a: a,
@@ -50,12 +50,13 @@ fn ether() -> Ether {
 #[test]
 fn an_ax25_call_between_two_packetd_reaches_the_listener_and_answers() {
     let ether = ether();
-    let (dir, a_sessions, b_sessions) = (&ether.dir, &ether.a_sessions, &ether.b_sessions);
+    let (dir, a_client_socket, b_client_socket) =
+        (&ether.dir, &ether.a_client_socket, &ether.b_client_socket);
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
     // A listens on its callsign, on every port, before B calls.
-    let listener = runtime.block_on(listening(a_sessions, ax25_listen("N7LEM")));
+    let listener = runtime.block_on(listening(a_client_socket, ax25_listen("N7LEM")));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from N7LEM",
@@ -73,8 +74,8 @@ fn an_ax25_call_between_two_packetd_reaches_the_listener_and_answers() {
         "ax25",
         "--port",
         "vhf",
-        "--sessions",
-        b_sessions,
+        "--client",
+        b_client_socket,
         "--send",
         "hello from the caller",
         "--seconds",
@@ -106,13 +107,14 @@ fn an_ax25_call_between_two_packetd_reaches_the_listener_and_answers() {
 #[test]
 fn an_ax25_call_to_a_service_callsign_reaches_its_listener() {
     let ether = ether();
-    let (dir, a_sessions, b_sessions) = (&ether.dir, &ether.a_sessions, &ether.b_sessions);
+    let (dir, a_client_socket, b_client_socket) =
+        (&ether.dir, &ether.a_client_socket, &ether.b_client_socket);
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
     // The BBS on N7LEM-4, where the port is N7LEM and nothing else
     // on the station answers to the SSID.
-    let listener = runtime.block_on(listening(a_sessions, ax25_listen("N7LEM-4")));
+    let listener = runtime.block_on(listening(a_client_socket, ax25_listen("N7LEM-4")));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from the BBS",
@@ -129,8 +131,8 @@ fn an_ax25_call_to_a_service_callsign_reaches_its_listener() {
         "ax25",
         "--port",
         "vhf",
-        "--sessions",
-        b_sessions,
+        "--client",
+        b_client_socket,
         "--send",
         "hello from the caller",
         "--seconds",
@@ -163,11 +165,12 @@ fn an_ax25_call_to_a_service_callsign_reaches_its_listener() {
 #[test]
 fn an_ax25_call_from_an_operators_callsign_is_heard_as_the_operator_and_answered() {
     let ether = ether();
-    let (dir, a_sessions, b_sessions) = (&ether.dir, &ether.a_sessions, &ether.b_sessions);
+    let (dir, a_client_socket, b_client_socket) =
+        (&ether.dir, &ether.a_client_socket, &ether.b_client_socket);
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
-    let listener = runtime.block_on(listening(a_sessions, ax25_listen("N7LEM")));
+    let listener = runtime.block_on(listening(a_client_socket, ax25_listen("N7LEM")));
     let server = runtime.spawn(async move {
         let mut taken = listener.accept().await;
         let heard = taken.remote();
@@ -184,8 +187,8 @@ fn an_ax25_call_from_an_operators_callsign_is_heard_as_the_operator_and_answered
         "ax25",
         "--port",
         "vhf",
-        "--sessions",
-        b_sessions,
+        "--client",
+        b_client_socket,
         "--send",
         "hello from the caller",
         "--seconds",

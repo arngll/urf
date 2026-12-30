@@ -179,8 +179,8 @@ fn a_telnet_caller_and_an_ax25_caller_each_reach_a_process_of_their_own() {
             "N7LEM-5",
             "--from",
             "VK2DOT",
-            "--sessions",
-            &vk2dot.sessions.url(),
+            "--client",
+            &vk2dot.client.url(),
             "--send",
             "hello",
             "--seconds",
@@ -252,7 +252,7 @@ fn a_telnet_caller_and_an_ax25_caller_reach_the_node_at_once_in_two_ubbnode_proc
     telnet.say("W1AW");
     telnet.expect("N7LEM > ", WITHIN);
 
-    let sessions = vk2dot.sessions.url();
+    let client_socket = vk2dot.client.url();
     let calling = std::thread::spawn(move || {
         let bins = Bins::from_env();
         let deadline = Instant::now() + WITHIN;
@@ -261,8 +261,8 @@ fn a_telnet_caller_and_an_ax25_caller_reach_the_node_at_once_in_two_ubbnode_proc
                 "N7LEM",
                 "--from",
                 "VK2DOT",
-                "--sessions",
-                &sessions,
+                "--client",
+                &client_socket,
                 "--seconds",
                 "8",
             ]);

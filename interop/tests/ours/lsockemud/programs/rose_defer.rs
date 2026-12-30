@@ -41,7 +41,7 @@ impl Served {
 
         let socket = socket_at(dir, &format!("{name}-lsockemud.sock"));
         let (mut command, stationd) = as_stationd_starts(
-            packetd.sessions.url().parse().unwrap(),
+            packetd.client.url().parse().unwrap(),
             &packetd.control,
             &socket,
             &format!(r#"interface "rose0" {{ rose {{ address "{address}"; }}; }}"#),

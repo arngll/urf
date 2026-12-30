@@ -37,11 +37,11 @@ fn a_ringing_call_handed_to_another_connection_is_answered_there_and_carries_a_l
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let first = client_at(&called.sessions.url()).await;
+        let first = client_at(&called.client.url()).await;
         let mut endpoint = first.bind::<Ax25>(ax25_listen("N7LEM")).await.unwrap();
-        let sessions = calling.sessions.url();
+        let client_socket = calling.client.url();
         let caller = tokio::spawn(async move {
-            connected::<Ax25>(&sessions, ax25_dial("N7LEM", "VK2DOT", "vhf")).await
+            connected::<Ax25>(&client_socket, ax25_dial("N7LEM", "VK2DOT", "vhf")).await
         });
         let descriptors = dial::SocketPath::new(&descriptors).unwrap();
         let connection = hands_the_first_ring(&first, &mut endpoint, &descriptors).await;

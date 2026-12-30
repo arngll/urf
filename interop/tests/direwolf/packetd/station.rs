@@ -27,7 +27,7 @@ pub const PORT: &str = "direwolf";
 const QUIET: Duration = Duration::from_secs(5);
 
 pub struct Pair {
-    sessions: String,
+    client_socket: String,
     runtime: Runtime,
     pub agw: Agw,
     frames: Receiver<Observed>,
@@ -83,14 +83,14 @@ impl Setup {
             .port_in(PORT, PORT, self.medium.mode(), self.port_lines)
             .block(&self.peers);
         let packetd = Packetd::start(&bins, &dir, "packetd", &config);
-        let sessions = packetd.sessions.url();
+        let client_socket = packetd.client.url();
         let runtime = Runtime::new().unwrap();
-        let frames = runtime.block_on(watch(&sessions));
+        let frames = runtime.block_on(watch(&client_socket));
         if let Some(neighbor) = self.neighbor {
             packetd.apply(&bins, &dir, "neighbor", &neighbor);
         }
         Pair {
-            sessions,
+            client_socket,
             runtime,
             agw,
             frames,
@@ -106,13 +106,14 @@ impl Setup {
 impl Pair {
     pub fn packetd_calls(&mut self) -> Taken<Ax25> {
         let dial = ax25_dial(DIREWOLF, PACKETD, PORT);
-        let call = self.within("packetd's call", connected(&self.sessions, dial));
+        let call = self.within("packetd's call", connected(&self.client_socket, dial));
         assert_eq!(self.agw.notice(), ('C', format!("*** CONNECTED To Station {PACKETD}")));
         call
     }
 
     pub fn direwolf_calls(&mut self) -> Taken<Ax25> {
-        let listener = self.within("the bind", listening(&self.sessions, ax25_listen(PACKETD)));
+        let listener =
+            self.within("the bind", listening(&self.client_socket, ax25_listen(PACKETD)));
         self.agw.call(DIREWOLF, PACKETD);
         let call = self.within("Direwolf's call", listener.accept());
         assert_eq!(self.agw.notice(), ('C', format!("*** CONNECTED With Station {PACKETD}")));
@@ -121,7 +122,7 @@ impl Pair {
 
     pub fn packetd_sends_ui(&self, info: &'static [u8]) {
         let ui = ax25_ui(DIREWOLF, PACKETD, PORT, info);
-        let client = self.within("the registration", client_at(&self.sessions));
+        let client = self.within("the registration", client_at(&self.client_socket));
         let sent = self.within("packetd's UI frame", client.send(ui));
         sent.expect("packetd takes the UI frame");
     }

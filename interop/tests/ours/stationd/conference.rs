@@ -56,7 +56,7 @@ fn conference() -> Conference {
     let mut stationd = support::spawn_stationd(&config, &[], &[]);
     stationd.says(support::UP, WITHIN);
     let telnet = stationd.bound("telnet", WITHIN).port();
-    let url = vk2dot.sessions.url();
+    let url = vk2dot.client.url();
     Conference {
         dir,
         _children: vec![ether.child, n7lem.child, vk2dot.child, stationd],
@@ -67,7 +67,8 @@ fn conference() -> Conference {
 
 impl Conference {
     fn call(&self, called: &str, send: &str) -> std::thread::JoinHandle<String> {
-        let (called, send, sessions) = (called.to_owned(), send.to_owned(), self.vk2dot.clone());
+        let (called, send, client_socket) =
+            (called.to_owned(), send.to_owned(), self.vk2dot.clone());
         std::thread::spawn(move || {
             let bins = Bins::from_env();
             let deadline = Instant::now() + WITHIN;
@@ -76,8 +77,8 @@ impl Conference {
                     &called,
                     "--from",
                     "VK2DOT",
-                    "--sessions",
-                    &sessions,
+                    "--client",
+                    &client_socket,
                     "--send",
                     &send,
                     "--seconds",

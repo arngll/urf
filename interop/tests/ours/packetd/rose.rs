@@ -24,9 +24,9 @@ use support::{
     plain, serve_circuit, station, tail, until, until_async, x121,
 };
 
-async fn every_neighbor_restarted(sessions: &str) {
-    let client = support::client_at(sessions).await;
-    let waiting = |why: String| format!("{sessions}: {why}");
+async fn every_neighbor_restarted(client_socket: &str) {
+    let client = support::client_at(client_socket).await;
+    let waiting = |why: String| format!("{client_socket}: {why}");
     until_async(Duration::from_secs(20), waiting, async || {
         let neighbors = client.neighbors().await.map_err(|why| why.to_string())?;
         let restarted = neighbors
@@ -40,14 +40,14 @@ async fn every_neighbor_restarted(sessions: &str) {
 
 async fn every_link_restarted(stations: &[&Packetd]) {
     for station in stations {
-        every_neighbor_restarted(&station.sessions.url()).await;
+        every_neighbor_restarted(&station.client.url()).await;
     }
 }
 
-/// A ROSE call placed at `sessions` to `dst` for `user`, calling
+/// A ROSE call placed at `client_socket` to `dst` for `user`, calling
 /// `called`: the circuit once packetd has it up, which keeps the call
 /// up while it is held.
-async fn place_rose_call(sessions: &str, dst: &str, user: &str, called: &str) -> Taken<Rose> {
+async fn place_rose_call(client_socket: &str, dst: &str, user: &str, called: &str) -> Taken<Rose> {
     let dial = Dial {
         destination: x121(dst),
         called: Some(station(called)),
@@ -55,7 +55,7 @@ async fn place_rose_call(sessions: &str, dst: &str, user: &str, called: &str) ->
         options: Settings::default(),
         user_data: Default::default(),
     };
-    let client = support::client_at(sessions).await;
+    let client = support::client_at(client_socket).await;
     let from = client.rose_station(station(user)).await.unwrap();
     support::placed(client, (Name::new(from), dial)).await
 }
@@ -72,9 +72,9 @@ struct Three {
     _a: Packetd,
     _b: Packetd,
     _c: Packetd,
-    a_sessions: String,
-    b_sessions: String,
-    c_sessions: String,
+    a_client_socket: String,
+    b_client_socket: String,
+    c_client_socket: String,
 }
 
 impl Three {
@@ -100,9 +100,9 @@ impl Three {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(every_link_restarted(&[&a, &b, &c]));
         Self {
-            a_sessions: a.sessions.url(),
-            b_sessions: b.sessions.url(),
-            c_sessions: c.sessions.url(),
+            a_client_socket: a.client.url(),
+            b_client_socket: b.client.url(),
+            c_client_socket: c.client.url(),
             dir,
             _ether: ether,
             _a: a,
@@ -151,8 +151,8 @@ impl Three {
             "rose",
             "--to-call",
             "VK3XX-9",
-            "--sessions",
-            &self.a_sessions,
+            "--client",
+            &self.a_client_socket,
             "--send",
             "hello from the caller",
             "--seconds",
@@ -205,13 +205,14 @@ fn a_rose_call_between_two_packetd_reaches_the_listener_and_answers() {
         "b",
         &paired("VK2DOT", &ether.at, "2080000002", "N7LEM", "2080000001"),
     );
-    let a_sessions = a.sessions.url();
-    let b_sessions = b.sessions.url();
+    let a_client_socket = a.client.url();
+    let b_client_socket = b.client.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
     // A serves whatever is dialled over ROSE, before B calls.
-    let listener = runtime.block_on(listening(&a_sessions, rose_listen("N7LEM-9", "2080000001")));
+    let listener =
+        runtime.block_on(listening(&a_client_socket, rose_listen("N7LEM-9", "2080000001")));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from NODEA",
@@ -229,8 +230,8 @@ fn a_rose_call_between_two_packetd_reaches_the_listener_and_answers() {
         "rose",
         "--to-call",
         "N7LEM-9",
-        "--sessions",
-        &b_sessions,
+        "--client",
+        &b_client_socket,
         "--send",
         "hello from the caller",
         "--seconds",
@@ -303,8 +304,8 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
             "    route \"2080000001\" via=\"VK2DOT\" port=\"vhf\"",
         ),
     );
-    let a_sessions = a.sessions.url();
-    let c_sessions = c.sessions.url();
+    let a_client_socket = a.client.url();
+    let c_client_socket = c.client.url();
     let logs = || {
         format!(
             "A:\n{}\nB:\n{}\nC:\n{}",
@@ -318,7 +319,8 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
     runtime.block_on(every_link_restarted(&[&a, &b, &c]));
 
     // C serves whatever is dialled over ROSE, before A calls.
-    let listener = runtime.block_on(listening(&c_sessions, rose_listen("VK3XX-9", "2080000003")));
+    let listener =
+        runtime.block_on(listening(&c_client_socket, rose_listen("VK3XX-9", "2080000003")));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from NODEC",
@@ -336,8 +338,8 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
         "rose",
         "--to-call",
         "VK3XX-9",
-        "--sessions",
-        &a_sessions,
+        "--client",
+        &a_client_socket,
         "--send",
         "hello from the caller",
         "--seconds",
@@ -419,8 +421,8 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
             "    route \"2080000001\" via=\"VK2DOT\" port=\"vhf\"",
         ),
     );
-    let a_sessions = a.sessions.url();
-    let c_sessions = c.sessions.url();
+    let a_client_socket = a.client.url();
+    let c_client_socket = c.client.url();
     let log_of = |name: &str| plain(&std::fs::read_to_string(dir.join(name)).unwrap_or_default());
     let logs = || {
         format!(
@@ -438,7 +440,8 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
     runtime.block_on(every_link_restarted(&[&a, &b, &c]));
 
     // C greets and stays; it will not live to see the end.
-    let listener = runtime.block_on(listening(&c_sessions, rose_listen("VK3XX-9", "2080000003")));
+    let listener =
+        runtime.block_on(listening(&c_client_socket, rose_listen("VK3XX-9", "2080000003")));
     let _server = runtime.spawn(greet_and_wait(listener, "hello from NODEC"));
 
     // The call from A, through B, kept up for as long as it lasts.
@@ -451,8 +454,8 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
             "rose",
             "--to-call",
             "VK3XX-9",
-            "--sessions",
-            &a_sessions,
+            "--client",
+            &a_client_socket,
             "--send",
             "hello from the caller",
             "--seconds",
@@ -551,7 +554,7 @@ fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
     // C takes every call, and holds them.
-    let listener = runtime.block_on(listening(&three.c_sessions, every_call()));
+    let listener = runtime.block_on(listening(&three.c_client_socket, every_call()));
     let _answering = runtime.spawn(listener.answer_all());
 
     // B fills its channels to C: B's limit for C is 50 calls, and B
@@ -561,7 +564,7 @@ fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
         for n in 0..50 {
             held.push(
                 place_rose_call(
-                    &three.b_sessions,
+                    &three.b_client_socket,
                     "2080000003",
                     &format!("VK2DOT-{}", n % 15 + 1),
                     "VK3XX-9",
@@ -605,14 +608,14 @@ fn every_clear_reaches_the_neighbor_when_many_calls_let_go_at_once() {
         "    route \"2080000001\" via=\"VK2DOT\" port=\"vhf\"",
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&three.c_sessions, every_call()));
+    let listener = runtime.block_on(listening(&three.c_client_socket, every_call()));
     let _answering = runtime.spawn(listener.answer_all());
     let held: Vec<_> = runtime.block_on(async {
         let mut held = Vec::new();
         for n in 0..50 {
             held.push(
                 place_rose_call(
-                    &three.b_sessions,
+                    &three.b_client_socket,
                     "2080000003",
                     &format!("VK2DOT-{}", n % 15 + 1),
                     "VK3XX-9",
@@ -678,7 +681,7 @@ fn a_user_calls_through_a_switch(fields: &[&str]) {
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener =
-        runtime.block_on(listening(&a.sessions.url(), rose_listen("N7LEM-9", "2080000001")));
+        runtime.block_on(listening(&a.client.url(), rose_listen("N7LEM-9", "2080000001")));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from NODEA",
@@ -691,8 +694,8 @@ fn a_user_calls_through_a_switch(fields: &[&str]) {
     for field in std::iter::once("VK2DOT").chain(fields.iter().copied()) {
         args.extend(["--via", field]);
     }
-    let sessions = user.sessions.url();
-    args.extend(["--sessions", &sessions, "--send", "hello from the user", "--seconds", "15"]);
+    let client_socket = user.client.url();
+    args.extend(["--client", &client_socket, "--send", "hello from the user", "--seconds", "15"]);
     let (_, stdout, stderr) = bins.place_call(&args);
     let logs = || {
         format!(
@@ -772,7 +775,7 @@ fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
         ),
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&user.sessions.url(), ax25_listen("W1AW")));
+    let listener = runtime.block_on(listening(&user.client.url(), ax25_listen("W1AW")));
     let server = runtime.spawn(greet_and_wait(listener, "hello from W1AW"));
 
     let (_, stdout, stderr) = bins.place_call(&[
@@ -783,8 +786,8 @@ fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
         "rose",
         "--to-call",
         "W1AW",
-        "--sessions",
-        &a.sessions.url(),
+        "--client",
+        &a.client.url(),
         "--seconds",
         "10",
     ]);
@@ -843,7 +846,7 @@ fn a_switch_with_user_access_false_answers_no_user_and_puts_no_call_through_to_o
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(every_link_restarted(&[&a, &b]));
-    let _listener = runtime.block_on(listening(&user.sessions.url(), ax25_listen("W1AW")));
+    let _listener = runtime.block_on(listening(&user.client.url(), ax25_listen("W1AW")));
     let logs = || {
         format!(
             "A:\n{}\nB:\n{}\nuser:\n{}",
@@ -853,11 +856,11 @@ fn a_switch_with_user_access_false_answers_no_user_and_puts_no_call_through_to_o
         )
     };
 
-    let user_sessions = user.sessions.url();
+    let user_client_socket = user.client.url();
     let through_b = ["--via", "VK2DOT", "--via", "2080", "--via", "000001"];
     let mut args = vec!["N7LEM-9", "--from", "W1AW-1", "--protocol", "ax25", "--port", "vhf"];
     args.extend(through_b);
-    args.extend(["--sessions", &user_sessions, "--seconds", "5"]);
+    args.extend(["--client", &user_client_socket, "--seconds", "5"]);
     let (connected, stdout, stderr) = bins.place_call(&args);
     assert_eq!(
         (connected, stdout.as_str(), stderr.as_str()),
@@ -866,10 +869,10 @@ fn a_switch_with_user_access_false_answers_no_user_and_puts_no_call_through_to_o
         logs()
     );
 
-    let a_sessions = a.sessions.url();
+    let a_client_socket = a.client.url();
     let args = ["2080000002", "--from", "N7LEM-5", "--protocol", "rose", "--to-call", "W1AW"];
     let (connected, stdout, stderr) =
-        bins.place_call(&[&args[..], &["--sessions", &a_sessions, "--seconds", "5"]].concat());
+        bins.place_call(&[&args[..], &["--client", &a_client_socket, "--seconds", "5"]].concat());
     assert!(!connected && stdout.is_empty(), "stdout: {stdout}\nstderr: {stderr}\n{}", logs());
     assert!(
         stderr.contains("call failed: cleared, cause 5 diagnostic 120"),

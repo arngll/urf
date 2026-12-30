@@ -56,9 +56,9 @@ async fn vk2dot_calls_n7lem(
     dir: &Path,
     logs: &[&str],
 ) -> (Taken<Ax25>, Taken<Ax25>) {
-    let listener = listening(&far.sessions.url(), ax25_listen("N7LEM")).await;
-    let sessions = near.sessions.url();
-    let call = connected::<Ax25>(&sessions, ax25_dial("N7LEM", "VK2DOT", "inet"));
+    let listener = listening(&far.client.url(), ax25_listen("N7LEM")).await;
+    let client_socket = near.client.url();
+    let call = connected::<Ax25>(&client_socket, ax25_dial("N7LEM", "VK2DOT", "inet"));
     let both_up = async { tokio::join!(call, listener.accept()) };
     let up = tokio::time::timeout(Duration::from_secs(30), both_up).await;
     let (caller, answered) = up.unwrap_or_else(|_| {
@@ -149,12 +149,12 @@ fn vk2dot_with_a_route_to_kz2x_and_none_to_n7lem() -> Three {
 fn a_call_to_a_station_no_route_names_and_not_heard_reaches_no_address_and_fails() {
     let three = vk2dot_with_a_route_to_kz2x_and_none_to_n7lem();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let mut far_frames = runtime.block_on(watch(&three.far.sessions.url()));
-    let mut other_frames = runtime.block_on(watch(&three.other.sessions.url()));
+    let mut far_frames = runtime.block_on(watch(&three.far.client.url()));
+    let mut other_frames = runtime.block_on(watch(&three.other.client.url()));
 
     let failed = runtime.block_on(async {
         let (from, dial) = ax25_dial("N7LEM", "VK2DOT", "inet");
-        let client = client_at(&three.near.sessions.url()).await;
+        let client = client_at(&three.near.client.url()).await;
         let call = client.dial::<Ax25>(from, dial).await.unwrap();
         let ended = tokio::time::timeout(Duration::from_secs(5), call.connected()).await;
         ended.expect("the call ends").err().map(|why| why.to_string())
@@ -173,11 +173,11 @@ fn a_station_no_route_names_is_called_at_the_address_it_was_heard_from() {
     let three = vk2dot_with_a_route_to_kz2x_and_none_to_n7lem();
     let Three { dir, near, far, other, .. } = &three;
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let mut near_frames = runtime.block_on(watch(&near.sessions.url()));
-    let mut far_frames = runtime.block_on(watch(&far.sessions.url()));
-    let mut other_frames = runtime.block_on(watch(&other.sessions.url()));
+    let mut near_frames = runtime.block_on(watch(&near.client.url()));
+    let mut far_frames = runtime.block_on(watch(&far.client.url()));
+    let mut other_frames = runtime.block_on(watch(&other.client.url()));
     runtime.block_on(async {
-        let n7lem = client_at(&far.sessions.url()).await;
+        let n7lem = client_at(&far.client.url()).await;
         n7lem.send(ax25_ui("VK2DOT", "N7LEM", "inet", b"hello")).await.expect("a UI frame is sent");
         soon(near_frames.recv()).await.expect("N7LEM is heard");
 

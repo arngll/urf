@@ -18,17 +18,23 @@ fn two_ipgated_ping_each_other_over_arngll_in_ipv4() {
     let dir = log_dir();
     let bins = Bins::from_env();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let (a_sessions, b_sessions) = (socket_at(&dir, "a.sock"), socket_at(&dir, "b.sock"));
+    let (a_client_socket, b_client_socket) = (socket_at(&dir, "a.sock"), socket_at(&dir, "b.sock"));
     let _a =
-        Packetd::start(&bins, &dir, "a", &station("N7LEM", &ether.at).sessions_at(&a_sessions));
+        Packetd::start(&bins, &dir, "a", &station("N7LEM", &ether.at).client_at(&a_client_socket));
     let _b =
-        Packetd::start(&bins, &dir, "b", &station("VK2DOT", &ether.at).sessions_at(&b_sessions));
-    let config_b =
-        write_file(&dir, "ipgated-b.kdl", &support::arngll_config(&b_sessions, "vhf", "VK2DOT"));
+        Packetd::start(&bins, &dir, "b", &station("VK2DOT", &ether.at).client_at(&b_client_socket));
+    let config_b = write_file(
+        &dir,
+        "ipgated-b.kdl",
+        &support::arngll_config(&b_client_socket, "vhf", "VK2DOT"),
+    );
     let _answering =
         support::Answering::start(&config_b, &dir.join("ipgated-b.log"), "ar4", "44.0.3.2/24");
-    let config_a =
-        write_file(&dir, "ipgated-a.kdl", &support::arngll_config(&a_sessions, "vhf", "N7LEM"));
+    let config_a = write_file(
+        &dir,
+        "ipgated-a.kdl",
+        &support::arngll_config(&a_client_socket, "vhf", "N7LEM"),
+    );
     let ping = |size| support::Ping {
         device: "ar4",
         address: "44.0.3.1/24",
@@ -55,17 +61,27 @@ fn two_ipgated_ping_each_other_over_arngll_in_ipv6() {
     let dir = log_dir();
     let bins = Bins::from_env();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let (a_sessions, b_sessions) = (socket_at(&dir, "a.sock"), socket_at(&dir, "b.sock"));
+    let (a_client_socket, b_client_socket) = (socket_at(&dir, "a.sock"), socket_at(&dir, "b.sock"));
     let _a =
-        Packetd::start(&bins, &dir, "a", &station6("N7LEM", &ether.at).sessions_at(&a_sessions));
-    let _b =
-        Packetd::start(&bins, &dir, "b", &station6("VK2DOT", &ether.at).sessions_at(&b_sessions));
-    let config_b =
-        write_file(&dir, "ipgated-b.kdl", &support::arngll6_config(&b_sessions, "vhf", "VK2DOT"));
+        Packetd::start(&bins, &dir, "a", &station6("N7LEM", &ether.at).client_at(&a_client_socket));
+    let _b = Packetd::start(
+        &bins,
+        &dir,
+        "b",
+        &station6("VK2DOT", &ether.at).client_at(&b_client_socket),
+    );
+    let config_b = write_file(
+        &dir,
+        "ipgated-b.kdl",
+        &support::arngll6_config(&b_client_socket, "vhf", "VK2DOT"),
+    );
     let _answering =
         support::Answering::start(&config_b, &dir.join("ipgated-b.log"), "ar6", "2001:db8:3::2/64");
-    let config_a =
-        write_file(&dir, "ipgated-a.kdl", &support::arngll6_config(&a_sessions, "vhf", "N7LEM"));
+    let config_a = write_file(
+        &dir,
+        "ipgated-a.kdl",
+        &support::arngll6_config(&a_client_socket, "vhf", "N7LEM"),
+    );
     let ping = |target| support::Ping {
         device: "ar6",
         address: "2001:db8:3::1/64",
@@ -92,16 +108,22 @@ fn two_ipgated_ping_each_other_over_arngll_under_protocol_6_in_fragments() {
     let dir = log_dir();
     let bins = Bins::from_env();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let (a_sessions, b_sessions) = (socket_at(&dir, "a.sock"), socket_at(&dir, "b.sock"));
-    let a = station_lowpan("N7LEM", &ether.at).sessions_at(&a_sessions);
-    let b = station_lowpan("VK2DOT", &ether.at).sessions_at(&b_sessions);
+    let (a_client_socket, b_client_socket) = (socket_at(&dir, "a.sock"), socket_at(&dir, "b.sock"));
+    let a = station_lowpan("N7LEM", &ether.at).client_at(&a_client_socket);
+    let b = station_lowpan("VK2DOT", &ether.at).client_at(&b_client_socket);
     let (_a, _b) = (Packetd::start(&bins, &dir, "a", &a), Packetd::start(&bins, &dir, "b", &b));
-    let config_b =
-        write_file(&dir, "ipgated-b.kdl", &support::arngll6_config(&b_sessions, "vhf", "VK2DOT"));
+    let config_b = write_file(
+        &dir,
+        "ipgated-b.kdl",
+        &support::arngll6_config(&b_client_socket, "vhf", "VK2DOT"),
+    );
     let _answering =
         support::Answering::start(&config_b, &dir.join("ipgated-b.log"), "ar6", "2001:db8:3::2/64");
-    let config_a =
-        write_file(&dir, "ipgated-a.kdl", &support::arngll6_config(&a_sessions, "vhf", "N7LEM"));
+    let config_a = write_file(
+        &dir,
+        "ipgated-a.kdl",
+        &support::arngll6_config(&a_client_socket, "vhf", "N7LEM"),
+    );
     let ping = |target, size| support::Ping {
         device: "ar6",
         address: "2001:db8:3::1/64",
@@ -127,20 +149,23 @@ fn tap_to_tun(
     let dir = log_dir();
     let bins = Bins::from_env();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let (a_sessions, b_sessions) = (socket_at(&dir, "a.sock"), socket_at(&dir, "b.sock"));
-    let a = Packetd::start(&bins, &dir, "a", &station("N7LEM", &ether.at).sessions_at(&a_sessions));
+    let (a_client_socket, b_client_socket) = (socket_at(&dir, "a.sock"), socket_at(&dir, "b.sock"));
+    let a =
+        Packetd::start(&bins, &dir, "a", &station("N7LEM", &ether.at).client_at(&a_client_socket));
     let b =
-        Packetd::start(&bins, &dir, "b", &station("VK2DOT", &ether.at).sessions_at(&b_sessions));
+        Packetd::start(&bins, &dir, "b", &station("VK2DOT", &ether.at).client_at(&b_client_socket));
     let (config_b, device, address) = match family {
-        "ipv4" => (support::arngll_config(&b_sessions, "vhf", "VK2DOT"), "ar4", "44.0.3.2/24"),
-        _ => (support::arngll6_config(&b_sessions, "vhf", "VK2DOT"), "ar6", "2001:db8:3::2/64"),
+        "ipv4" => (support::arngll_config(&b_client_socket, "vhf", "VK2DOT"), "ar4", "44.0.3.2/24"),
+        _ => {
+            (support::arngll6_config(&b_client_socket, "vhf", "VK2DOT"), "ar6", "2001:db8:3::2/64")
+        }
     };
     let config_b = write_file(&dir, "ipgated-b.kdl", &config_b);
     let answering =
         support::Answering::start(&config_b, &dir.join("ipgated-b.log"), device, address);
     let config_a = match family {
-        "ipv4" => support::arngll_config(&a_sessions, "vhf", "N7LEM"),
-        _ => support::arngll6_config(&a_sessions, "vhf", "N7LEM"),
+        "ipv4" => support::arngll_config(&a_client_socket, "vhf", "N7LEM"),
+        _ => support::arngll6_config(&a_client_socket, "vhf", "N7LEM"),
     };
     let config_a = write_file(&dir, "ipgated-a.kdl", &support::tapped(&config_a));
     let kept: Vec<Box<dyn std::any::Any>> =

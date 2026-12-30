@@ -34,7 +34,7 @@ aprs {{
     id "N7LEM-9"
 }}
 "#,
-            hearing.sessions.kdl(),
+            hearing.client.kdl(),
             serve.display()
         ),
     );
@@ -46,7 +46,7 @@ aprs {{
     );
     testkit::wait::wait_for_socket("aprsd", &serve, Duration::from_secs(10));
 
-    send_position(&bins, &sending.sessions.url());
+    send_position(&bins, &sending.client.url());
 
     let heard = heard(&serve, "W1AW", 1, &aprsd);
     assert_eq!(heard.last_port, "vhf");
@@ -58,7 +58,7 @@ aprs {{
     );
 }
 
-fn send_position(bins: &Bins, sessions: &str) {
+fn send_position(bins: &Bins, client_socket: &str) {
     let sent = Command::new(bins.call())
         .args([
             "APRS",
@@ -68,8 +68,8 @@ fn send_position(bins: &Bins, sessions: &str) {
             "ax25",
             "--port",
             "vhf",
-            "--sessions",
-            sessions,
+            "--client",
+            client_socket,
             "--msg",
             "!4200.00N/07200.00W#",
         ])
@@ -114,7 +114,7 @@ fn aprsd_hears_again_once_packetd_restarts() {
     let dir = log_dir();
     let ether = Ether::start(&bins, &dir, &["2m"]);
     let socket = socket_at(&dir, "n7lem.sock");
-    let station = Station::new("N7LEM", &ether.at).sessions_at(&socket).port("vhf", "2m");
+    let station = Station::new("N7LEM", &ether.at).client_at(&socket).port("vhf", "2m");
     let hearing = Packetd::start(&bins, &dir, "n7lem", &station);
     let sending =
         Packetd::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
@@ -146,14 +146,14 @@ aprs {{
         &[("RUST_LOG", "debug")],
     );
     testkit::wait::wait_for_socket("aprsd", &serve, Duration::from_secs(10));
-    send_position(&bins, &sending.sessions.url());
+    send_position(&bins, &sending.client.url());
     heard(&serve, "W1AW", 1, &aprsd);
 
     drop(hearing);
     let _again = Packetd::start(&bins, &dir, "n7lem-again", &station);
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        send_position(&bins, &sending.sessions.url());
+        send_position(&bins, &sending.client.url());
         let count = record(&serve, "W1AW").map_or(0, |s| s.packet_count);
         if count > 1 {
             break;

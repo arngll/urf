@@ -91,26 +91,26 @@ impl Drop for Answering {
     }
 }
 
-pub fn arngll6_config(sessions: &Path, port: &str, address: &str) -> String {
+pub fn arngll6_config(client_socket: &Path, port: &str, address: &str) -> String {
     format!(
         "daemon {{\n    address unix \"{}\"\n}}\ninterface \"ar6\" {{\n    arngll {{\n        port \"{port}\"\n        address \"{address}\"\n        family \"ipv6\"\n        encapsulation \"plain\"\n    }}\n}}\n",
-        sessions.display()
+        client_socket.display()
     )
 }
 
-pub fn arngll_config(sessions: &Path, port: &str, address: &str) -> String {
+pub fn arngll_config(client_socket: &Path, port: &str, address: &str) -> String {
     format!(
         "daemon {{\n    address unix \"{}\"\n}}\ninterface \"ar4\" {{\n    arngll {{\n        port \"{port}\"\n        address \"{address}\"\n        family \"ipv4\"\n    }}\n}}\n",
-        sessions.display()
+        client_socket.display()
     )
 }
 
-pub fn rose_config(sessions: &Path, address: &str, hosts: &[(&str, &str)]) -> String {
+pub fn rose_config(client_socket: &Path, address: &str, hosts: &[(&str, &str)]) -> String {
     let hosts: String =
         hosts.iter().map(|(at, x121)| format!("        host \"{at}\" \"{x121}\"\n")).collect();
     format!(
         "daemon {{\n    address unix \"{}\"\n}}\ninterface \"rs0\" {{\n    rose {{\n        address \"{address}\"\n{hosts}    }}\n}}\n",
-        sessions.display()
+        client_socket.display()
     )
 }
 
@@ -136,7 +136,7 @@ pub struct Interface<'a> {
     pub arp: &'a [(&'a str, &'a str)],
 }
 
-pub fn config(sessions: &Path, interface: &Interface) -> String {
+pub fn config(client_socket: &Path, interface: &Interface) -> String {
     let neighbors: String = interface
         .neighbors
         .iter()
@@ -149,23 +149,23 @@ pub fn config(sessions: &Path, interface: &Interface) -> String {
         .collect();
     format!(
         "daemon {{\n    address unix \"{}\"\n}}\ninterface \"ax0\" {{\n    ax25 {{\n        port \"{}\"\n        id \"{}\"\n{neighbors}{arp}    }}\n}}\n",
-        sessions.display(),
+        client_socket.display(),
         interface.port,
         interface.id
     )
 }
 
-pub fn netrom_config(sessions: &Path, node: &str, hosts: &[(&str, &str)]) -> String {
+pub fn netrom_config(client_socket: &Path, node: &str, hosts: &[(&str, &str)]) -> String {
     let hosts: String =
         hosts.iter().map(|(at, node)| format!("        host \"{at}\" \"{node}\"\n")).collect();
     format!(
         "daemon {{\n    address unix \"{}\"\n}}\ninterface \"nr0\" {{\n    netrom {{\n        id \"{node}\"\n{hosts}    }}\n}}\n",
-        sessions.display()
+        client_socket.display()
     )
 }
 
-pub async fn routed(sessions: &Path, node: &str) {
-    let address = urf::dial::Address::Unix(sessions.to_path_buf());
+pub async fn routed(client_socket: &Path, node: &str) {
+    let address = urf::dial::Address::Unix(client_socket.to_path_buf());
     let handle = Handle::register(urf::dial::dial(&address).await.unwrap()).await.unwrap();
     let routing = async {
         loop {
@@ -180,8 +180,8 @@ pub async fn routed(sessions: &Path, node: &str) {
     assert!(routed.is_ok(), "packetd has no route to {node}");
 }
 
-pub async fn node(sessions: &Path, port: &str, station: &str) -> Endpoint<Ax25> {
-    let address = urf::dial::Address::Unix(sessions.to_path_buf());
+pub async fn node(client_socket: &Path, port: &str, station: &str) -> Endpoint<Ax25> {
+    let address = urf::dial::Address::Unix(client_socket.to_path_buf());
     let handle = Handle::register(urf::dial::dial(&address).await.unwrap()).await.unwrap();
     let name = ax25::wire::Name::new(id(station).into(), vec![port.parse::<port::Name>().unwrap()]);
     handle.bind::<Ax25>(Bind { name, backlog: None, answer_time: None }).await.unwrap()
@@ -202,8 +202,8 @@ pub async fn rang(node: &mut Endpoint<Ax25>) -> bool {
 pub struct Text(Circuit<Ax25>);
 
 impl Text {
-    pub async fn call(sessions: &Path, port: &str, from: &str, to: &str) -> Self {
-        let address = urf::dial::Address::Unix(sessions.to_path_buf());
+    pub async fn call(client_socket: &Path, port: &str, from: &str, to: &str) -> Self {
+        let address = urf::dial::Address::Unix(client_socket.to_path_buf());
         let handle = Handle::register(urf::dial::dial(&address).await.unwrap()).await.unwrap();
         let port = port.parse::<port::Name>().unwrap();
         let name = ax25::wire::Name::new(id(from).into(), vec![port.clone()]);

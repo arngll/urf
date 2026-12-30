@@ -25,7 +25,7 @@ impl Connected {
         let near = Lsockemud::start();
         let far = support::far_station(&near);
         let runtime = Runtime::new().unwrap();
-        let echo = runtime.block_on(Listener::ax25(&far.sessions.url(), "KZ2Y"));
+        let echo = runtime.block_on(Listener::ax25(&far.client.url(), "KZ2Y"));
         let echoed = runtime.spawn(async move {
             let Echoed { caller, heard } = echo.echo().await;
             Echoed { caller: caller.remote, heard }

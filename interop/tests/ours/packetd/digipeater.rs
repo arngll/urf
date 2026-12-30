@@ -32,7 +32,7 @@ fn a_digipeater_that_is_only_packetd_and_packetctl_repeats_for_its_alias() {
     let observer =
         Packetd::start(&bins, &dir, "observer", &Station::new("W1AW", &ether.at).port("2m", "2m"));
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let mut frames = runtime.block_on(watch(&observer.sessions.url()));
+    let mut frames = runtime.block_on(watch(&observer.client.url()));
 
     let (ok, stdout, stderr) = bins.place_call(&[
         "CQ",
@@ -44,8 +44,8 @@ fn a_digipeater_that_is_only_packetd_and_packetctl_repeats_for_its_alias() {
         "RELAY",
         "--msg",
         "hello all",
-        "--sessions",
-        &sender.sessions.url(),
+        "--client",
+        &sender.client.url(),
     ]);
     assert!(ok, "the UI frame was not sent:\nstdout: {stdout}\nstderr: {stderr}");
 
