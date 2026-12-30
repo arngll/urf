@@ -1,9 +1,8 @@
 # packetd's switch: frames between switched ports
 
-This is a design for the owner to edit and approve.  The first three of
-its stages are built: the IP modem's part, the model, and the switching of
-ARNGLL frames in packetd.  AX.25 frames are not switched yet, and there is
-no spanning tree.
+This is a design for the owner to edit and approve.  The first four of its
+stages are built: the IP modem's part, the model, and the switching of
+ARNGLL and AX.25 frames in packetd.  There is no spanning tree yet.
 
 ## The problem
 
@@ -239,9 +238,7 @@ delay, at the cost that the frame may be sent twice.
 
 Switching is a matter of layer two, and AX.25 is a layer two as ARNGLL
 is, so the switch carries AX.25 frames by the same rules.  That is
-stage 4, which the owner asked for on 30 December 2026.  Until it is
-built, a station on another port is reached through this station as a
-digipeater or through a network layer, as today.
+stage 4, which the owner asked for on 30 December 2026.
 
 Nothing in the rules above is ARNGLL's alone.  A station is then an
 address of either protocol, as it already is in the modem's table, and
@@ -258,23 +255,49 @@ A UI frame to `NODES`, `QST` or `APRS` is for an address that no station
 sends from, so the switch never hears it and the frame goes to every
 other port.
 
-Digipeating across ports follows from this.  Today a frame that packetd
-digipeats leaves by the port named in the arrival port's `digipeat-to`,
-or by the port it arrived on.  On a switched port, packetd marks its own
-hop as repeated, as it does today, and the frame then has a next station
-like any other frame: it leaves by the port that station was last heard
-on, which may be the port the frame arrived on, since the repeated frame
-is a new one that the stations there have not heard.  When the next
-station has not been heard it leaves by every port of the switch.  A
-switched port names no `digipeat-to`, and packetd refuses at start one
-that does.
+Digipeating across ports follows from this.  On a port of no switch, a
+frame that packetd digipeats leaves by the port named in the arrival
+port's `digipeat-to`, or else by the port that repeats as the last hop it
+marked.  On a switched port, packetd marks its own hop as repeated, as it
+does there, and the frame then has a next station like any other frame:
+it leaves by the port that station was last heard on, which may be the
+port the frame arrived on, since the repeated frame is a new one that the
+stations there have not heard.  When the next station has not been heard
+it leaves by every port of the switch.  A switched port names no
+`digipeat-to`, and packetd refuses at start one that does.
+
+A UI frame that the port repeats by an n-N alias or by preemption is
+digipeated too, and leaves in the same way.  When the port would repeat a
+frame so but has already repeated a copy of it, the copy is not sent on
+either.  When the port's `digipeat` setting does not let it repeat a frame
+through one of its addresses, the frame goes nowhere.
 
 A frame whose next station is an address of ours on the port it arrived
 on is taken as today.  An address this station holds only on another
 port of the switch is not learned, because the station does not hear
 itself, so a frame for it is sent on to the other ports and nothing
 answers it there.  That is no worse than today, when a caller reaches a
-service only on a port that serves it.
+service only on a port that serves it.  This is so of a digipeater's
+address as well as of a destination.  Once the port has marked a hop of
+its own, though, it marks the hops of this station that follow it,
+whichever port they belong to, because nobody else would.
+
+The addresses of ours on a port are the port's own and its digipeat
+aliases, those of the network layers on it, the FlexNet node's range, and
+those that clients have bound there.  A client that binds an address such
+as `QST` on a port therefore keeps frames for it from crossing.  A frame
+for a link this station has on the port is also for this station, though
+the link be placed for an operator from an address that is not ours.
+
+An n-N alias that a digipeater has marked as repeated names no station.
+The switch learns the last hop marked that is not such an alias, and
+nothing when only aliases are marked.
+
+The length of an AX.25 frame is that of its information field, held
+against the other port's `max-frame-size` in its default mode.  A frame
+does not say whether its link counts modulo 8 or modulo 128, so the
+control field of any but a UI frame is taken to be two octets, and one
+octet too many may pass on a link that counts modulo 8.
 
 One thing is AX.25's own.  A link reckons its first T1 for one channel,
 while a frame across the switch crosses two.  Nothing is done about it:
@@ -577,7 +600,7 @@ That is the use the modem's ARNGLL table is for.
 2. The model.  This stage is built.
 3. Switched ports, learning, where a frame goes and acknowledgments,
    for ARNGLL frames.  This stage is built.
-4. AX.25 frames across the switch.
+4. AX.25 frames across the switch.  This stage is built.
 5. The spanning tree, off unless the operator turns it on.
 
 ## Open points

@@ -10,8 +10,11 @@ use protocol::arngll::FrameType;
 use protocol::hops::{Hop, Next};
 use protocol::switched::{Onward, Ports};
 use urf::arngll::link::Framing;
+use urf::ax25::codec::Addressed;
+use urf_protocol::ax25::Modulus;
+use urf_protocol::framing::info_in;
 
-use super::Handle;
+use super::{Claim, Handle, LinkKey};
 use crate::config::SwitchName;
 use crate::port;
 use crate::sync::Mutex;
@@ -41,55 +44,132 @@ impl From<&BTreeMap<port::Num, Arc<port::Mac>>> for Switched {
 }
 
 impl Handle {
+    pub(super) fn is_switched(&self, port: port::Num) -> bool {
+        self.shared.switched.0.contains_key(&port)
+    }
+
     pub(super) fn switch_onward(
         &self,
         (from, mac): (port::Num, &port::Mac),
         frame: &LinkFrame,
         raw: &[u8],
         now: Instant,
-    ) {
+    ) -> bool {
         let Some(switch) = self.shared.switched.0.get(&from) else {
-            return;
+            return false;
         };
-        let LinkFrame::Arngll(info, payload) = frame else {
-            return;
-        };
-        if info.frame_type() != FrameType::Ack && !mac.on_our_network(info, payload) {
-            return;
+        if let LinkFrame::Arngll(info, payload) = frame
+            && info.frame_type() != FrameType::Ack
+            && !mac.on_our_network(info, payload)
+        {
+            return false;
         }
-        let for_this_station = matches!(
-            frame.next_hop(),
-            Next::Station(Hop::Arngll(next)) if self.holds_arngll((from, mac), next.ham_addr())
-        );
+        let for_another_station = !self.is_for_this_station((from, mac), frame);
         let onward = {
             let mut switch = switch.lock();
             switch.learn(frame, from, now);
-            if for_this_station { Onward::Nowhere } else { switch.onward(frame, raw, from, now) }
+            if for_another_station { switch.onward(frame, raw, from, now) } else { Onward::Nowhere }
         };
-        let ports = match onward {
-            Onward::Nowhere => return,
-            Onward::Port(port) => vec![port],
-            Onward::Each(ports) => ports,
-        };
-        let raw = Bytes::copy_from_slice(raw);
-        for port in ports {
-            self.send_arngll_onward(port, payload.len(), raw.clone());
+        for port in ports_of(onward) {
+            self.send_onward(port, frame, raw);
+        }
+        for_another_station
+    }
+
+    fn is_for_this_station(&self, on: (port::Num, &port::Mac), frame: &LinkFrame) -> bool {
+        match (frame, frame.next_hop()) {
+            (LinkFrame::Ax25(frame), _) => self.takes_ax25(on, frame),
+            (LinkFrame::Arngll(..), Next::Station(Hop::Arngll(next))) => {
+                self.holds_arngll(on, next.ham_addr())
+            }
+            (LinkFrame::Arngll(..), _) => false,
         }
     }
 
-    fn send_arngll_onward(&self, port: port::Num, payload: usize, raw: Bytes) {
-        let Some(mac) = self.mac(port) else {
-            return;
+    fn takes_ax25(&self, (port, mac): (port::Num, &port::Mac), frame: &Addressed) -> bool {
+        let next = frame.path().next_hop();
+        let held = mac.answers_as(next)
+            || mac.flexnet_node().is_some_and(|node| node.contains(next))
+            || self.shared.listeners.holds(next, port);
+        let key = LinkKey { port, remote: *frame.src_id(), local: *frame.dst_id() };
+        let on_a_link = || frame.path_complete() && self.lookup_link(&key).is_some();
+        let claimed = || {
+            matches!(
+                self.claimed(port, frame),
+                Some(Claim::Ends | Claim::Digipeater { .. } | Claim::Flexnet(_))
+            )
         };
-        let largest = mac.link(None).largest_frame;
-        if payload > largest as usize {
-            crate::metrics::record_frame_dropped("switched_too_long");
-            tracing::debug!(port = %mac.name(), payload, largest,
-                "ARNGLL: frame longer than the port carries is not sent on");
-            return;
-        }
-        self.transmit_arngll(port, raw, None, Framing::Hdlc);
+        let passed =
+            || frame.ui().is_some() && mac.digipeat().repeats(true) && mac.passed(frame).is_some();
+        held || on_a_link() || claimed() || passed()
     }
+
+    pub(super) fn switched_toward(
+        &self,
+        (hearing, mac): (port::Num, &port::Mac),
+        frame: &Addressed,
+        now: Instant,
+    ) -> Option<Vec<port::Num>> {
+        let switch = self.shared.switched.0.get(&hearing)?;
+        if frame.path_complete() && self.takes_ax25((hearing, mac), frame) {
+            return Some(Vec::new());
+        }
+        let onward = switch.lock().leaves_by(Hop::Ax25(frame.path().next_hop()), now);
+        let mut ports = ports_of(onward);
+        ports.retain(|&port| port == hearing || self.carries_ax25(port, frame));
+        Some(ports)
+    }
+
+    fn send_onward(&self, port: port::Num, frame: &LinkFrame, raw: &[u8]) {
+        match frame {
+            LinkFrame::Ax25(frame) => {
+                if self.carries_ax25(port, frame) {
+                    self.transmit_on_port(port, Bytes::copy_from_slice(raw), None);
+                }
+            }
+            LinkFrame::Arngll(_, payload) => {
+                if self.carries_arngll(port, payload.len()) {
+                    self.transmit_arngll(port, Bytes::copy_from_slice(raw), None, Framing::Hdlc);
+                }
+            }
+        }
+    }
+
+    fn carries_ax25(&self, port: port::Num, frame: &Addressed) -> bool {
+        let Some(mac) = self.mac(port) else {
+            return false;
+        };
+        let digipeaters = frame.digipeaters().len();
+        let info = frame.ui().map_or_else(
+            || info_in(frame.encode().len(), Modulus::Mod128, digipeaters),
+            |ui| ui.info().len(),
+        );
+        let mode = mac.mode_to(Some(frame.path().next_hop()), None);
+        carries(mac, info, mac.params_in(mode, digipeaters).max_info_len().get().into())
+    }
+
+    fn carries_arngll(&self, port: port::Num, payload: usize) -> bool {
+        self.mac(port)
+            .is_some_and(|mac| carries(mac, payload, mac.link(None).largest_frame as usize))
+    }
+}
+
+fn ports_of(onward: Onward<port::Num>) -> Vec<port::Num> {
+    match onward {
+        Onward::Nowhere => Vec::new(),
+        Onward::Port(port) => vec![port],
+        Onward::Each(ports) => ports,
+    }
+}
+
+fn carries(mac: &port::Mac, length: usize, largest: usize) -> bool {
+    if length > largest {
+        crate::metrics::record_frame_dropped("switched_too_long");
+        tracing::debug!(port = %mac.name(), length, largest,
+            "frame longer than the port carries is not sent on");
+        return false;
+    }
+    true
 }
 
 #[cfg(test)]

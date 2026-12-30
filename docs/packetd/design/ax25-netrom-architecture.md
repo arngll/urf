@@ -2280,6 +2280,9 @@ where to transmit.  The switch determines the output:
 - **Cross-port**: the last hop repeated is not the receiving port's:
   transmit on the port it belongs to (`port_repeating_as`), which is
   the station that transmits it.
+- **On a port of a switch**: transmit where the frame's next station was
+  last heard, or on every port of the switch
+  ([packet-switch.md](packet-switch.md), "AX.25").
 
 #### n-N aliases
 
@@ -2309,7 +2312,8 @@ it repeated so, is not repeated again for 30 seconds: one with the same source, 
 and information field heard again in that time is a copy coming back
 from another digipeater (the APRS duplicate check, as aprsd and
 Direwolf keep it).  The frame leaves by the port's `digipeat-to`, else
-the port that heard it.
+the port that heard it, and on a port of a switch by the ports the switch
+names for its next station.
 
 After an n-N hop, a hop of ours further on is not repeated: the frame
 goes out with it still ahead, as AX.25 2.2 repeats one hop per
@@ -2342,7 +2346,8 @@ the port's callsign only while the path has room
 and a copy is not passed again (`RemembersWhatItRepeats`,
 `NoDuplicateIsRepeated`), the 30 seconds abstracted to an expiry that
 may come at any time; and it leaves by `digipeat-to`, else the port
-that heard it (`SentByTheHearingPort`).  A configuration for each rule
+that heard it (`SentByTheHearingPort`).  The model has no switch, so that
+last rule is for a port that names none.  A configuration for each rule
 seeds a switch without it, and TLC finds it broken.  The switch's
 routing tests check the same rules over every path of one or two hops,
 and each padded to eight digipeaters (`routing_properties_of_n_n_aliases`).
@@ -4073,11 +4078,12 @@ bound to it.
 Port numbers and modulation/framing are validated as the config is
 parsed.
 
-Ports whose blocks name the same `switch` are joined, and an ARNGLL frame
-heard on one is sent on to the others by the rules in
-[packet-switch.md](packet-switch.md).  A port that names none is joined to
-nothing.  packetd refuses at start a switch that only one port names, and
-the summary that `--check` prints lists each switch with its ports.
+Ports whose blocks name the same `switch` are joined, and a frame heard
+on one, ARNGLL or AX.25, is sent on to the others by the rules in
+[packet-switch.md](packet-switch.md).  A port that names none is joined
+to nothing.  packetd refuses at start a switch that only one port names
+and a port of a switch that has a `digipeat-to`, and the summary that
+`--check` prints lists each switch with its ports.
 
 A port's `window-size` is 1 to 7, and 7 when it is unset.  It is the window
 of a link that exchanges no XID.  A link that an XID settles at modulo 8 has
@@ -7004,7 +7010,14 @@ a DAMA master (see DAMA slave, below).
    between two radios, or between two point-to-point links, needs
    the first: what it hears on one it repeats on the other, and the
    reverse path comes back the same way because each port names the
-   other.
+   other.  On a port of a switch it is neither, but the ports
+   `switched_toward` gives.
+
+   A frame heard on a port of a switch whose next station is not one this
+   station answers to there (`takes_ax25`) is not routed by a to d.  The
+   switch sends it on, as described for ARNGLL below, and this station
+   takes from it only a NODES broadcast and the copy of a request that a
+   digipeater of one of its links has repeated.
 3. ARNGLL path: `Heard::of(info, payload, raw)`.  An Ack goes to the sender
    that awaits it.  A frame toward this station as its relay →
    `TowardRelay::sent_on` → transmit on port.
@@ -7012,15 +7025,16 @@ a DAMA master (see DAMA slave, below).
    `arngll::relay`, which awaits the Ack.  A frame for this station is
    delivered, and its `Arrived::ack` → transmit on port.
 
-   A frame heard on a port that names a `switch` is first shown to that
-   switch (`Handle::switch_onward`).  A frame that is not of the port's
-   network goes no further there; an Ack carries no network number and is
-   not held to this.  Otherwise the switch learns from the frame
-   (`switched::Ports::learn`), and when its next station is not this one,
-   `switched::Ports::onward` says which ports it goes to.  It is sent there
-   unaltered, as plain HDLC in each port's default modulation.  The state
-   is one `switched::Ports` for each switch, behind a lock that its ports
-   share.  [packet-switch.md](packet-switch.md) has the rules.
+   A frame heard on a port that names a `switch`, of either protocol, is
+   first shown to that switch (`Handle::switch_onward`).  An ARNGLL frame
+   that is not of the port's network goes no further there; an Ack
+   carries no network number and is not held to this.  Otherwise the
+   switch learns from the frame (`switched::Ports::learn`), and when its
+   next station is not this one, `switched::Ports::onward` says which
+   ports it goes to.  It is sent there unaltered, in each port's default
+   mode, but an ARNGLL frame always as plain HDLC.  The state is one
+   `switched::Ports` for each switch, behind a lock that its ports share.
+   [packet-switch.md](packet-switch.md) has the rules.
 
 **DAMA slave.**  On some European channels a DAMA master
 coordinates every transmission: a station sends only in the turn a poll

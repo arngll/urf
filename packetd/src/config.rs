@@ -761,6 +761,10 @@ fn check_switches(ports: &BTreeMap<port::Name, PortConfig>) -> Result<(), Invali
             let why = "no other port names this switch, and a switch joins at least two";
             return Err(invalid("switch", switch, why).under(&format!("port \"{}\"", port.name)));
         }
+        if let Some(to) = port.digipeat_to {
+            let why = "a port of a switch repeats a frame toward its next station";
+            return Err(invalid("digipeat-to", to, why).under(&format!("port \"{}\"", port.name)));
+        }
     }
     Ok(())
 }

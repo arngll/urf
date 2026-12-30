@@ -1481,12 +1481,17 @@ impl Handle {
 
         let classified = protocol::classify(raw);
         self.observed((port_id, mac), &classified, raw, How::Received(reception));
-        if let Ok(frame) = &classified {
-            self.switch_onward((port_id, mac), frame, raw, now);
-        }
+        let for_another_station = classified
+            .as_ref()
+            .is_ok_and(|frame| self.switch_onward((port_id, mac), frame, raw, now));
         match classified {
             Ok(protocol::LinkFrame::Ax25(frame)) => {
-                self.route_ax25(port_id, frame, reception, now);
+                let heard = frame.ui();
+                heard.iter().for_each(|heard| self.tap_nodes(port_id, heard));
+                self.heard_repeated(port_id, &frame);
+                if !for_another_station {
+                    self.route_ax25(port_id, frame, heard.as_ref(), reception, now);
+                }
             }
             Ok(protocol::LinkFrame::Arngll(info, payload)) => {
                 let heard = protocol::arngll::relay::Heard::of(info, &payload, raw);
@@ -1506,14 +1511,12 @@ impl Handle {
         &self,
         port_id: port::Num,
         mut frame: urf::ax25::codec::Addressed,
+        heard: Option<&urf::ax25::codec::Ui>,
         reception: Option<Reception>,
         now: Instant,
     ) {
-        let heard = frame.ui();
-        heard.iter().for_each(|heard| self.tap_nodes(port_id, heard));
-        self.heard_repeated(port_id, &frame);
-        let leaving = self.leaves_by(port_id, &mut frame, heard.as_ref(), now);
-        if let Some(ui) = &heard
+        let leaving = self.leaves_by(port_id, &mut frame, heard, now);
+        if let Some(ui) = heard
             && frame.path_complete()
         {
             self.shared.listeners.deliver(self.received(port_id, &frame, ui, reception), port_id);
@@ -1530,10 +1533,10 @@ impl Handle {
         let for_us = ours && path_done;
 
         // Retransmit if we digipeated but the frame isn't for us here.
-        if let Some(leaving) = leaving
-            && !for_us
-        {
-            self.transmit_on_port(leaving, frame.encode(), None);
+        if !for_us {
+            for port in leaving {
+                self.transmit_on_port(port, frame.encode(), None);
+            }
         }
 
         // Deliver if addressed to us and the path is fully traversed.
@@ -1560,6 +1563,9 @@ impl Handle {
         if self.answers_to(hearing, local) || self.lookup_link(&here).is_some() {
             return (here, true);
         }
+        if self.is_switched(hearing) {
+            return (here, self.shared.listeners.expects(local, hearing, remote));
+        }
         match self.port_answering(local) {
             Some(port) => (LinkKey { port, ..here }, true),
             None => (here, self.shared.listeners.takes_calls_at(local, remote)),
@@ -1582,17 +1588,22 @@ impl Handle {
         frame: &mut urf::ax25::codec::Addressed,
         heard: Option<&urf::ax25::codec::Ui>,
         now: Instant,
-    ) -> Option<port::Num> {
-        if let Some(hop) = self.repeat(hearing, frame, heard.is_some()) {
-            return Some(self.repeats_to(hearing, hop));
-        }
+    ) -> Vec<port::Num> {
         let mac = &self.shared.ports[&hearing];
-        let passed = heard.is_some_and(|heard| {
-            mac.digipeat().repeats(true)
-                && self.claimed(hearing, frame).is_none()
-                && mac.passes(frame, heard, now)
-        });
-        passed.then(|| mac.digipeat_to().unwrap_or(hearing))
+        let to = if let Some(hop) = self.repeat(hearing, frame, heard.is_some()) {
+            self.repeats_to(hearing, hop)
+        } else {
+            let passed = heard.is_some_and(|heard| {
+                mac.digipeat().repeats(true)
+                    && self.claimed(hearing, frame).is_none()
+                    && mac.passes(frame, heard, now)
+            });
+            if !passed {
+                return Vec::new();
+            }
+            mac.digipeat_to().unwrap_or(hearing)
+        };
+        self.switched_toward((hearing, mac), frame, now).unwrap_or_else(|| vec![to])
     }
 
     /// Mark repeated every hop of ours next in line in a frame heard on

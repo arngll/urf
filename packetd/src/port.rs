@@ -435,15 +435,9 @@ impl Mac {
         heard: &urf::ax25::codec::Ui,
         now: Instant,
     ) -> bool {
-        let Some(local_id) = self.local_id() else {
+        let Some(passed) = self.passed(frame) else {
             return false;
         };
-        let mut passed = frame.clone();
-        if !self.preempts(&mut passed, local_id)
-            && !n_n::repeat(passed.path_mut(), &self.digipeat_n_n, local_id)
-        {
-            return false;
-        }
         let key = crate::dupe::Key {
             src: *heard.path().src_id(),
             dst: *heard.path().dst_id(),
@@ -454,6 +448,17 @@ impl Mac {
         }
         *frame = passed;
         true
+    }
+
+    pub(crate) fn passed(
+        &self,
+        frame: &urf::ax25::codec::Addressed,
+    ) -> Option<urf::ax25::codec::Addressed> {
+        let local_id = self.local_id()?;
+        let mut passed = frame.clone();
+        let repeated = self.preempts(&mut passed, local_id)
+            || n_n::repeat(passed.path_mut(), &self.digipeat_n_n, local_id);
+        repeated.then_some(passed)
     }
 
     fn preempts(&self, frame: &mut urf::ax25::codec::Addressed, local_id: station::Id) -> bool {

@@ -528,6 +528,13 @@ impl Listeners {
         table.matching(kind, dialled, None).next().is_some()
     }
 
+    pub(crate) fn holds(&self, address: station::Id, port: port::Num) -> bool {
+        let table = self.registered.read();
+        [Called::Station(address), Called::Digipeater(address)]
+            .into_iter()
+            .any(|called| table.matching(Kind::Ax25, called, Some(port)).next().is_some())
+    }
+
     pub(crate) fn expects(
         &self,
         dialled: station::Id,
