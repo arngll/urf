@@ -173,7 +173,7 @@ The kernel's constraints, and what each cost:
 | Kernel constraint | What it cost | What packet.v1 does instead |
 |---|---|---|
 | Everything is an untyped integer descriptor | A dialing call, a connected one and a listener cannot be told apart | Descriptors typed by state and protocol (DS1) |
-| `read` and `write` move bytes | Socket types exist only to say whether boundaries matter | Packets, with no types (PK1 to PK3) |
+| `read` and `write` move bytes | Socket types exist only to say whether boundaries matter | Packets, or a stream of octets if the client asks for one (PK1 to PK3) |
 | Errors are `errno` integers; reasons sit out of band | Why a call ended is lost or hard to reach | Typed outcomes in order with the data (ER2) |
 | One process blocks in `accept` or `select` | Polling loops | A stream per object (ST2) |
 | The kernel confirms a call before `accept` returns | The application cannot decide | Every call rings until answered (AN2) |
@@ -257,25 +257,32 @@ operation, which repeated each verb three times.
 
 ### 5.4 Packets
 
-Socket types (`STREAM`, `SEQPACKET`) went with the kernel's byte
-streams.  Every circuit carries packets, a write is a packet, and the
-implementation fragments a packet larger than a frame by the
-protocol's own means (PK1).  Continuation marking, `T_MORE` and the
-NET/ROM more-follows flag, belongs to the implementation: on the air
-the same flag also serves the sender's own fragmentation and LinBPQ's
-compressed batches (PID 0xF1 and 0xF2), so it cannot be handed to
-clients as their records.  Real NET/ROM receivers differ: Linux
+A circuit is a packet circuit or a stream circuit, and the client
+chooses with an option of the call (PK3).  On a packet circuit a write
+is a packet, and the implementation fragments a packet larger than a
+frame by the protocol's own means (PK1).  Continuation marking, `T_MORE`
+and the NET/ROM more-follows flag, belongs to the implementation: on the
+air the same flag also serves the sender's own fragmentation and
+LinBPQ's compressed batches (PID 0xF1 and 0xF2), so it cannot be handed
+to clients as their records.  Real NET/ROM receivers differ: Linux
 reassembles up to 64 KiB (`nr_in.c`), LinBPQ reassembles compressed
-sequences into an 8 KiB buffer (`L4Code.c`), and JNOS2 ignores the
-flag.  A packet is therefore whole only where the far end
-reassembles, and the interface says so (PK3).
+sequences into an 8 KiB buffer (`L4Code.c`), and JNOS2 ignores the flag.
+A packet is therefore whole only where the far end reassembles, and the
+interface says so (PK3).
+
+On a stream circuit writes have no boundaries, and the implementation
+decides where each frame is cut.  A program that writes text a line at a
+time would otherwise send a short frame for each line, or have to gather
+the lines itself, without knowing when the link can send or how long a
+frame should be.  The implementation knows both.
+[stream-circuits.md](stream-circuits.md) gives the design.  The far end
+cannot tell the two kinds of circuit apart.
 
 The implementation may split any circuit packet into frames as the
-channel suggests.  An unconnected packet is always one frame (BN5).  The
-difference is the mechanism: an unconnected packet is an explicit
-request, and a circuit is a stream.  A Kantronics TNC, for example,
-learns nearby nodes from beacon and ID frames, which it cannot read in
-pieces.
+channel suggests.  An unconnected packet is always one frame (BN5),
+because it is a request to send that frame.  A Kantronics TNC, for
+example, learns nearby nodes from beacon and ID frames, which it cannot
+read in pieces.
 
 ### 5.5 Endpoints, routing and link modes
 
@@ -346,6 +353,10 @@ neighbor, or the port's default (LM1).  What the implementation learns
 is never used to choose a mode (LM2): if the stations around a node call
 in AX.25 only because none tried IL2P, learning would entrench AX.25 and
 the better mode configured as the port's default would never be used.
+The rule is about modes only.  The implementation does remember for a
+time how a station's last link opened, which is a matter of AX.25 version
+and of XID, so that repeated calls to the station need not find it out
+again ([packet-switch.md](packet-switch.md), "What a link settled").
 
 ### 5.6 Control in band
 
@@ -396,7 +407,7 @@ By the owner, 2026-10-13 unless dated otherwise.
 | Telnet and SSH | Not part of the interface; stationd answers them itself (2026-10-16). |
 | INP3 | A NET/ROM routing method ("Protocol Notes"). |
 | Retention | None.  A circuit that closes before its client has attached keeps what arrived, and its cause, for that one attachment (LC7; 2026-12-16). |
-| Station callsigns | The implementation knows none of its own; an AX.25 or ARNGLL address comes from `Bind` or `Configure`, a NET/ROM or ROSE address from `Configure` alone, and the rest from a neighbor or route (SI1). |
+| Station callsigns | The implementation knows none of its own; an AX.25 or ARNGLL address comes from `Bind` or `Configure`, a NET/ROM or ROSE address, or a FlexNet node's range, from `Configure` alone, and the rest from a neighbor or route (SI1). |
 | Station identity | A declarative, station-owned `Configure`; dispatch DP1 to DP4; PID dispatch and shared links (SI1, DP1 to DP9). |
 | Implementation configuration | Holds no address or route; those come from the station surface (SI1, SI2; 2026-10-16). |
 | Monitor `heard` | Kept ("Monitoring"). |
@@ -410,15 +421,15 @@ By the owner, 2026-10-13 unless dated otherwise.
 | Names | Plan 9's, with `Bind` for announce: `Bind`, `Listen`, `Answer`, `Reject`, and `Connect` (2026-12-16); `Dialed` and `Ringing`; `Unanswered`; `Connected` and `Failed`; `Attach`, `SendPkt`, `CircuitStat`; `Control` and `ControlResponse`; `Port` (2026-10-19). |
 | Answering | Every call rings until answered or rejected; answer times AX.25 5 s, NET/ROM 30 s, ROSE 60 s, longer on request up to a configured maximum (AN4; 2026-10-13, renamed 2026-10-19). |
 | Endpoints | One object for a name, for calls and unconnected packets alike; owned by one client; no endpoint for every callsign, but an open SSID allowed, the most specific winning (BN1, AN8; 2026-10-19); a ROSE endpoint may name its X.121 address alone and takes the callsigns there no other endpoint names, since a call for an address of the station's is already this station's (BN1; 2026-12-21); an AX.25 or ROSE endpoint that only places calls holds no address, as a NET/ROM one holds none, so that a program can call from the station's address with a client of its own, and all it has ends with it (2026-12-27). |
-| Packets | No circuit types; a write is a packet; continuation marking is the implementation's; each circuit reports its largest packet (PK1 to PK3; 2026-10-19). |
+| Packets | A circuit carries packets unless the client asks for a stream; on a packet circuit a write is a packet, continuation marking is the implementation's, and the circuit reports its largest packet; a stream has no boundaries and no largest write (PK1 to PK3; 2026-10-19; for the stream, stream-circuits.md). |
 | Unconnected packets | Sent explicitly by `SendPkt`, from an endpoint or an address no other client holds; always one frame; never looped back; link-local (BN4, BN5; 2026-10-19). |
 | Raw transmit | From an endpoint whose address is the source or a repeated digipeater (BN3). |
 | Sources | A call or packet comes from an endpoint the client holds, an endpoint that only places calls, or an address no other client holds; AX.25 allows one link per pair of addresses on a port (BN2, HO2; 2026-10-19). |
-| Routing | Every call is routed: the request's route, a configured neighbor or route, a learned route, the port's default; a bound name is a loopback route (RG1, RG2; 2026-10-19). |
+| Routing | Every call is routed: the request's route, a configured neighbor or route, a learned route, which for an AX.25 call is FlexNet's, the port's default; a bound name is a loopback route (RG1, RG2; 2026-10-19). |
 | NET/ROM aliases | A call may name an alias, resolved to the best route, ties by node callsign; a route the request gives outranks it (RG3; 2026-10-19). |
 | Link modes | Per frame: the frame's own, then the configured neighbor's for the next hop, then the port's default; never what was learned; fixed for a circuit's life (LM1 to LM4; 2026-10-19). |
-| Neighbors | A callsign on a port; configured by the station through their own RPCs, learned and tracked by the implementation (NB1 to NB3; 2026-10-19).  A neighbor carries a set of options, each a workaround for another implementation's erratum that the station names for that neighbor alone; none is on by default, because each departs from a standard (NB1; 2026-12-21).  The options that describe the neighbor's AX.25 are the neighbor's alone; those that describe the ROSE implementation at the far end of a call may be set on a neighbor or, in the ROSE node's configuration, on a prefix of the far end's address (NB1, SI1; 2026-12-22). |
-| Port description | A port reports its medium, bit rate, largest frame, paclen, default mode and the modes it offers; a modem's and channel's names stay out ("Information and Statistics"; 2026-10-13, revised 2026-10-19). |
+| Neighbors | A callsign on a port; configured by the station through their own RPCs, learned and tracked by the implementation (NB1 to NB3; 2026-10-19).  A neighbor carries a set of options, each a workaround for another implementation's erratum that the station names for that neighbor alone; none is on by default, because each departs from a standard (NB1; 2026-12-21).  The options that describe the neighbor's AX.25 are the neighbor's alone; those that describe the ROSE implementation at the far end of a call may be set on a neighbor or, in the ROSE node's configuration, on a prefix of the far end's address (NB1, SI1; 2026-12-22).  Two ROSE options, `no_diagnostics` and `dce_when_restarts_cross`, are about the packet layer between the station and the neighbor, and are the neighbor's alone.  `long_info_fields` may also be set for a whole port, in the implementation's own configuration. |
+| Port description | A port reports its medium, bit rate, largest frame, paclen, default mode and the modes it offers, and, when `Ports` asks, the loss and occupancy measured on it and the size at which a new stream would be cut; a modem's and channel's names stay out ("Information and Statistics"; 2026-10-13, revised 2026-10-19). |
 | Control | In band on a circuit's stream, one `ControlResponse` for each `Control`; options one at a time; circuits only (CO1, CO2; 2026-10-19). |
 | Abort | A request of its own, as XTI's `t_snddis` is, so that it never waits behind data (LC3; 2026-12-16). |
 | Statistics | Per circuit (`CircuitStat`) and per neighbor (`NeighborStat`), queried; no reception data on circuit packets ("Information and Statistics", NB3, "Monitoring"; 2026-10-19). |
@@ -501,11 +512,12 @@ SABM.  A name is answered for only in its own protocol, so that a
 NET/ROM endpoint's callsign does not cause DMs to be sent to AX.25
 callers.
 
-**Routing (RG1 to RG3, RT1).**  `RouteAdd` takes ROSE routes only, as
-NET/ROM's static routing is a property of its neighbors.  Where a first
-hop is a neighbor on two ports and the request names neither, the
-provider refuses rather than guesses, since the wrong choice transmits
-on the wrong channel.
+**Routing (RG1 to RG3, RT1).**  `RouteAdd` takes ROSE routes, and the
+names of ROSE nodes, which route nothing.  It takes no NET/ROM routes, as
+NET/ROM's static routing is a property of its neighbors, and none for
+FlexNet, which learns all of its routes.  Where a first hop is a neighbor
+on two ports and the request names neither, the provider refuses rather
+than guesses, since the wrong choice transmits on the wrong channel.
 
 **Far-end options (NB1, SI1).**  The implementation that a ROSE call
 option works around may be several nodes past the neighbor, so a station
@@ -571,7 +583,7 @@ layer 2, or as a page of the SDL, so every label has two letters.
 
 ## 8. A circuit that carries every PID
 
-*Proposed 2026-12-24 (urf-ln5.19.37); not yet decided.*
+*Proposed 2026-12-24 (urf-ln5.19.37); built 2026-12-26.*
 
 A circuit had one PID (TY7), and a frame on its link under a PID that
 nothing took was acknowledged and dropped.  Two kinds of client need
@@ -609,13 +621,12 @@ later has to ask from the start in any case.  Asking costs no other
 client anything, because a PID that another endpoint lists still goes to
 that endpoint, and the client can discard what it does not want.
 
-The circuit of a digipeater endpoint carries NET/ROM's and ROSE's PIDs
-too.  Its link is between two other stations, and those frames are their
-traffic and not this station's; the paper's own examples are two NOS
-users and two G8BPQ nodes connecting through a ROSE network.
-Segmentation's PID stays the
-provider's on every link, because the pieces are the link's business and
-the client reads whole packets.
+The circuit of a digipeater endpoint carries the PIDs of NET/ROM, ROSE
+and FlexNet too.  Its link is between two other stations, and those
+frames are their traffic and not this station's; the paper's own
+examples are two NOS users and two G8BPQ nodes connecting through a ROSE
+network.  Segmentation's PID stays the provider's on every link, because
+the pieces are the link's business and the client reads whole packets.
 
 One number still gives the largest packet.  A text packet and a packet
 under another PID can have different limits on a modulo-8 link that
