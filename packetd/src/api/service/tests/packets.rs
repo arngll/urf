@@ -96,6 +96,11 @@ impl Station {
         self.sends_pkt(client, v1::send_pkt_request::Packet::Arngll(packet.into())).await
     }
 
+    pub(super) fn gives_the_modem(&self, leaving: &port::Leaving) {
+        let vhf = self.switch.mac(VHF).unwrap();
+        self.switch.transmitted((VHF, vhf), &leaving.frame, leaving.mode);
+    }
+
     pub(super) async fn on_the_air(&self) -> port::Leaving {
         let deadline = tokio::time::Instant::now() + SOON;
         loop {

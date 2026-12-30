@@ -3975,9 +3975,10 @@ fn the_monitor_reads_a_links_frames_by_the_modulus_it_numbers_them_by_each_way()
     };
     handle.route_frame(VHF, &ready("NJ7P", "N7LEM"));
     assert_eq!(seen(), (3, true));
-    handle.transmit_on_port(VHF, ready("N7LEM", "NJ7P"), None);
+    let vhf = (VHF, &**handle.mac(VHF).unwrap());
+    handle.transmitted(vhf, &ready("N7LEM", "NJ7P"), None);
     assert_eq!(seen(), (3, true));
-    handle.transmit_on_port(VHF, ready("W1AW", "NJ7P"), None);
+    handle.transmitted(vhf, &ready("W1AW", "NJ7P"), None);
     assert_eq!(seen(), (0, false));
 }
 

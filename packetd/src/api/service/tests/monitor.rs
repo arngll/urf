@@ -77,6 +77,7 @@ async fn a_frame_sent_is_seen_with_its_mode_and_what_cannot_be_read_is_seen_as_b
     let client = station.registered().await;
     let mut events = station.monitor(&client, everything()).await.unwrap();
     station.sends_ui(&client, packets::packet("KZ2X-9", "QST", b"hello")).await.unwrap();
+    station.gives_the_modem(&station.on_the_air().await);
     let sent = observed(&mut events).await;
     assert_eq!(sent.how, How::Transmitted(Some(AFSK)));
     assert!(matches!(sent.frame, Seen::Ax25(seen) if seen.frame.src == id("KZ2X-9")));
@@ -99,6 +100,7 @@ async fn an_aprs_client_sees_only_the_ui_frames_received_on_its_port() {
     };
     let mut events = station.monitor(&client, watch).await.unwrap();
     station.sends_ui(&client, packets::packet("KZ2X-9", "QST", b"sent")).await.unwrap();
+    station.gives_the_modem(&station.on_the_air().await);
     station.switch.route_frame(UHF, &aprs(b"uhf"));
     let nodes = urf::ax25::codec::Frame::ui(id("NODES"), id("N7LEM"), &[], Pid::NetRom, b"\xFF");
     station.switch.route_frame(VHF, &nodes.encode());

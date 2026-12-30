@@ -10,9 +10,13 @@ use urf::ax25::codec::Unnumbered;
 
 use crate::busy::Report;
 use crate::config::{Medium, PortConfig};
+use crate::monitor;
 use crate::port::{Description, num};
+use crate::subscribers::{Subscription, Told};
 
+use urf::monitor::wire::How;
 use urf::packet::link::{Framing, Mode, Modulation};
+use urf::station;
 use urf::station::testing::id;
 
 /// A port thread running as `config` says, as VK3XX.
@@ -411,6 +415,64 @@ fn a_port_under_a_master_gives_the_modem_nothing_until_a_turn_whose_frames_skip_
     assert_eq!(given_in_one_pass(&mut port, &mut ch), std::slice::from_ref(&by_carrier_sense));
     port.mac.transmit(leaving(beacon));
     assert_eq!(given_in_one_pass(&mut port, &mut ch), [by_carrier_sense]);
+}
+
+type Watching = Subscription<monitor::Event>;
+
+fn seen_sent(watching: &mut Watching) -> Vec<(station::Id, How)> {
+    std::iter::from_fn(|| watching.try_recv())
+        .map(|told| {
+            let Told::Item(monitor::Event::Frame(passed)) = told else {
+                panic!("not a frame: {told:?}");
+            };
+            let urf::monitor::wire::Frame::Ax25(seen) = passed.observed.frame else {
+                panic!("not AX.25");
+            };
+            (seen.frame.dst, passed.observed.how)
+        })
+        .collect()
+}
+
+fn hears_n7lem_and_then_watches(port: &Port) -> Watching {
+    port.switch.route_frame(num(1), &sabm("W1AW", "N7LEM"));
+    port.switch.monitor().subscribe(monitor::Filter::every_frame())
+}
+
+fn counted_to_n7lem(port: &Port) -> u64 {
+    port.mac.observed(Instant::now())[&id("N7LEM")].sent.frames
+}
+
+#[test]
+fn a_frame_held_for_a_master_is_seen_and_counted_as_sent_when_its_turn_comes_and_not_before() {
+    let (mut port, mut ch) = test_port_channels();
+    let mut watching = hears_n7lem_and_then_watches(&port);
+    let master = port.mac.master_speaks();
+    ch._switch.transmit_on_port(num(1), sabm("N7LEM", "VK3XX"), None);
+    assert_eq!(given_in_one_pass(&mut port, &mut ch), []);
+    assert_eq!((seen_sent(&mut watching), counted_to_n7lem(&port)), (vec![], 0));
+
+    master.gives(dama::Turn::default());
+    assert_eq!(given_in_one_pass(&mut port, &mut ch), [(sabm("N7LEM", "VK3XX"), true)]);
+    let mode = port.mac.mode_to(None, None);
+    let sent = vec![(id("N7LEM"), How::Transmitted(mode))];
+    assert_eq!((seen_sent(&mut watching), counted_to_n7lem(&port)), (sent, 1));
+}
+
+#[test]
+fn a_frame_the_modem_has_no_room_for_is_neither_seen_nor_counted_as_sent() {
+    let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
+    let (out_tx, mut out_rx) = tokio::sync::mpsc::channel(1);
+    let (mut port, switch, _mgmt_rx) =
+        port_on_switch(&PortConfig::for_tests("vhf"), port_handle(in_rx, out_tx));
+    let mut watching = hears_n7lem_and_then_watches(&port);
+    for _ in 0..2 {
+        switch.transmit_on_port(num(1), sabm("N7LEM", "VK3XX"), None);
+    }
+    port.shutdown.store(true, Ordering::Relaxed);
+    port.run();
+    assert!(out_rx.try_recv().is_ok());
+    assert!(out_rx.try_recv().is_err(), "the second had no room");
+    assert_eq!((seen_sent(&mut watching).len(), counted_to_n7lem(&port)), (1, 1));
 }
 
 #[test]

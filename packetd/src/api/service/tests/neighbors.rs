@@ -262,6 +262,7 @@ async fn the_neighbor_table_is_the_stations_configured_and_heard_with_what_was_o
         station.adds_neighbor(&client, neighbor.clone()).await.unwrap();
     }
     let called = async || {
+        station.vhf.try_iter().for_each(|leaving| station.gives_the_modem(&leaving));
         let listed = station.neighbors(&client).await;
         listed
             .iter()
@@ -278,6 +279,7 @@ async fn the_neighbor_table_is_the_stations_configured_and_heard_with_what_was_o
     let reply = Frame::ui(id("N7LEM"), id("NJ7P"), &[id("K1ABC")], Pid::NoLayer3, b"hi");
     station.switch.transmit_on_port(VHF, reply.encode(), None);
     station.switch.transmit_on_port(VHF, cq("NJ7P", &[]), None);
+    station.vhf.try_iter().for_each(|leaving| station.gives_the_modem(&leaving));
 
     let mut listed = station.neighbors(&client).await;
     for status in &mut listed {
