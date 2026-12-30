@@ -129,7 +129,7 @@ out from measurements of an original node, and
 `docs/packetd/design/flexnet.md` describes it from FluxNet's source and
 notes: the five messages and their encoding, the hello and the turns,
 how a link is timed and costed, and the rules by which routes are
-chosen, announced, held down and withdrawn.  The two models in
+chosen, announced, held down and withdrawn.  The FlexNet models in
 `docs/packetd/formal/` and the code in `urf/src/flexnet/codec.rs` and
 `packetd/protocol/src/flexnet` are written from that document.
 `docs/packetd/design/dama.md` takes what a FlexNet/32 DAMA master and

@@ -1076,7 +1076,19 @@ said on the other has gone into it, the line that names a failed link
 included; and that when one link has ended the other does too.  It has a
 configuration for each of five faults that these have to find.  The choice
 of the way onward and the rewriting of the path are under no model and have
-worked examples and a property test.  The wire format gets round-trip property tests, and the state
+worked examples and a property test.
+
+Which frames the node takes is in the switch's model of a heard frame,
+`docs/packetd/formal/digipeat.tla`, beside the digipeater's rules and the
+other claims of "Connections taken here".  It checks that the node takes a
+frame exactly when one of its addresses is the next hop, the frame does not
+end here, and no earlier claim holds; that a hop the node takes is not
+repeated; and that the node's hops of a frame that ends here are marked
+whatever the port's digipeat setting, so the frame is delivered.  Three
+configurations seed a fault each: FlexNet asked before ROSE, a frame taken
+that ends here, and a taken hop repeated.
+
+The wire format gets round-trip property tests, and the state
 machines get worked examples written from the tables above.  Two packetd
 nodes joined in a test show that we agree with ourselves, which proves
 little about the original.  Two of those tests have no neighbor configured
