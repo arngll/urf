@@ -474,7 +474,6 @@ pub struct StationConfig {
     pub locator: String,
     pub position: Option<Position>,
     pub password_hash: argon2::Params,
-    pub max_data_wait: std::time::Duration,
     pub shutdown_grace: std::time::Duration,
     pub idle_limit: IdleLimit,
 }
@@ -491,7 +490,6 @@ impl StationConfig {
             locator: String::new(),
             position: None,
             password_hash: argon2::Params::DEFAULT,
-            max_data_wait: std::time::Duration::from_millis(20),
             shutdown_grace: DEFAULT_SHUTDOWN_GRACE,
             idle_limit: DEFAULT_IDLE_LIMIT,
         }

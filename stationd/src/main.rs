@@ -402,7 +402,6 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
             ubbnode: helpers.path("ubbnode"),
             term: helpers.path("term"),
             services: sc.services.clone().unwrap_or_default(),
-            max_data_wait: sc.station.max_data_wait,
         },
         chatd,
     ));

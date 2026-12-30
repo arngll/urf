@@ -1,107 +1,23 @@
 // SPDX-License-Identifier: ISC
 
-use std::time::Duration;
+use bytes::Bytes;
+use tokio::sync::oneshot;
 
-use bytes::{Bytes, BytesMut};
-use tokio::sync::{mpsc, oneshot};
-use tokio::time::Instant;
-
-use urf::circuit;
-use urf::circuit::Terminal;
+use urf::circuit::{Sender, Terminal};
 use urf_term::{Mode, NetworkHandle};
 
-const QUEUE: usize = 4;
-const MOST_HELD: usize = 4096;
-
-enum Output {
-    Write(Bytes),
-    Flush(oneshot::Sender<()>),
-    Mode(Mode),
-}
-
-pub(super) struct Network {
-    output: mpsc::Sender<Output>,
-}
-
-impl Network {
-    pub(super) fn new(sender: circuit::Sender, hold: Duration) -> Self {
-        let (output, queued) = mpsc::channel(QUEUE);
-        let held = Held { sender, hold, bytes: BytesMut::new(), due: None };
-        tokio::spawn(held.run(queued));
-        Self { output }
-    }
-}
+pub(super) struct Network(pub(super) Sender);
 
 impl NetworkHandle for Network {
     async fn write(&mut self, data: &[u8]) {
-        let _ = self.output.send(Output::Write(Bytes::copy_from_slice(data))).await;
+        let _ = self.0.send(Bytes::copy_from_slice(data)).await;
     }
 
     async fn flush(&mut self, done: oneshot::Sender<()>) {
-        let _ = self.output.send(Output::Flush(done)).await;
+        let _ = self.0.flush(done).await;
     }
 
     async fn set_mode(&mut self, mode: Mode) {
-        let _ = self.output.send(Output::Mode(mode)).await;
-    }
-}
-
-struct Held {
-    sender: circuit::Sender,
-    hold: Duration,
-    bytes: BytesMut,
-    due: Option<Instant>,
-}
-
-impl Held {
-    async fn run(mut self, mut queued: mpsc::Receiver<Output>) {
-        loop {
-            tokio::select! {
-                biased;
-                () = wait_until(self.due) => self.send().await,
-                output = queued.recv() => match output {
-                    Some(output) => self.take(output).await,
-                    None => break,
-                },
-            }
-        }
-        self.send().await;
-    }
-
-    async fn take(&mut self, output: Output) {
-        match output {
-            Output::Write(data) => self.write(&data).await,
-            Output::Flush(done) => {
-                self.send().await;
-                let _ = self.sender.flush(done).await;
-            }
-            Output::Mode(mode) => {
-                self.send().await;
-                let _ = self.sender.set_terminal(Terminal::Binary(mode == Mode::Raw)).await;
-            }
-        }
-    }
-
-    async fn write(&mut self, data: &[u8]) {
-        self.bytes.extend_from_slice(data);
-        if self.hold.is_zero() || self.bytes.len() >= MOST_HELD {
-            self.send().await;
-        } else if self.due.is_none() {
-            self.due = Some(Instant::now() + self.hold);
-        }
-    }
-
-    async fn send(&mut self) {
-        self.due = None;
-        if !self.bytes.is_empty() {
-            let _ = self.sender.send(self.bytes.split().freeze()).await;
-        }
-    }
-}
-
-async fn wait_until(due: Option<Instant>) {
-    match due {
-        Some(due) => tokio::time::sleep_until(due).await,
-        None => std::future::pending().await,
+        let _ = self.0.set_terminal(Terminal::Binary(mode == Mode::Raw)).await;
     }
 }

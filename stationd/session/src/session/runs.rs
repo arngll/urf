@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 use std::path::Path;
-use std::time::Duration;
 
 use super::Program;
 use crate::tty::Terminal;
@@ -68,7 +67,7 @@ pub fn internet_terminal(local_echo: bool) -> Terminal {
         mode: Mode::Cooked,
         charset: Charset::Ascii,
     };
-    Terminal { config, hold: Duration::ZERO, size: None }
+    Terminal { config, size: None }
 }
 
 #[cfg(test)]

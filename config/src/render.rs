@@ -202,7 +202,6 @@ fn station_stanza(cfg: &crate::Config) -> KdlNode {
     children.push(value("sockets", path(&cfg.storage.sockets)));
     children.extend(cfg.libexec.as_ref().map(|helpers| value("libexec", helpers.directory())));
     children.push(password_hash(&station.password_hash));
-    children.push(duration("max_data_wait", station.max_data_wait));
     children.push(duration("shutdown_grace", station.shutdown_grace));
     children.push(match station.idle_limit {
         IdleLimit::After(limit) => duration("idle_limit", limit),

@@ -42,16 +42,13 @@ pub(crate) struct Carried {
     hung_up: CancellationToken,
 }
 
-pub(crate) async fn handed(
-    hold: Duration,
-    monitor: broadcast::Sender<Event>,
-) -> anyhow::Result<Terminal> {
+pub(crate) async fn handed(monitor: broadcast::Sender<Event>) -> anyhow::Result<Terminal> {
     let connection = urf::stationd::handed_connection()?;
     let handed::Call { info, circuit, link, protocol, .. } =
         handed::Call::answer(connection, monitor).await?;
     let outbound = circuit.outbound();
     let tty::Attachment { reader, writer, sender, hung_up, resets, hearing } =
-        tty::attach(circuit, tty::Terminal::radio(hold));
+        tty::attach(circuit, tty::Terminal::radio());
     Ok(Terminal {
         tty: Tty::new(reader, writer),
         circuit: Some(CallersCircuit::new(sender.clone(), resets)),

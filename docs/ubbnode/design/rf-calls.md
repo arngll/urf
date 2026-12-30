@@ -57,10 +57,11 @@ knows there are two ways to make one.
 For a call it was handed, `ubbnode` runs the line discipline in its own
 process.  `stationd_session::tty` attaches the discipline to the circuit
 with the settings that suit a radio caller: no echo, because the caller's
-own terminal shows what they type, and a CR at the end of each line.  Output
-is held for `station.max_data_wait` so that short writes share a packet.
-stationd uses the same function for the radio calls it still answers, so
-the two cannot come to treat a caller differently.
+own terminal shows what they type, and a CR at the end of each line.  The
+circuit is a stream circuit, so packetd joins short writes into packets, and
+a flush after the prompt tells it that nothing more is coming.  stationd uses
+the same function for the radio calls it still answers, so the two cannot
+come to treat a caller differently.
 
 For any other session, `ubbnode` reads standard input and writes standard
 output.  The program that started it, `telnet`, `ssh` or `webd`, has the

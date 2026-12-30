@@ -560,44 +560,37 @@ time-sensitive:
 
 ## Output Buffering
 
-On a circuit that came over the air, the `NetworkHandle` holds
-output for a short time, so that a burst of small writes goes out in few
-packets:
+The TTY holds no output.  Each `write()` is sent on the circuit as it is
+made, a `flush()` is sent behind it, and a change of mode goes in its place
+among them.
 
-- `write()` adds to what is held.
-- `flush()` sends all of it on the circuit at once.  The circuit's
-  writer cuts it into packets of the circuit's paclen, which only it
-  knows.  The flush is answered when that writer has given packetd all of
-  it, and it fails if the circuit ends first.
-- If no flush comes, a timer sends what is held.  The delay is
-  `station.max_data_wait`, 20 ms by default, counted from the first byte
-  held.  Once 4096 bytes are held they are sent without waiting for it.
-- When the mode changes, what is held is sent before the change.
-
-The node does not pace output by channel state.  packetd controls
-channel access (its p-persistence and RNR), and the node sees
+On a circuit that came over the air, packetd joins the writes.  The circuit
+is a stream circuit, and packetd, which knows when the link can send, cuts
+it into packets: full ones while there is enough text for them, and one for
+what is left when the session flushes or writes nothing more for a short
+time ([stream-circuits](../../packetd/design/stream-circuits.md), "When a
+frame is cut").  The node does not pace output by channel state.  packetd
+controls channel access (its p-persistence and RNR), and the node sees
 backpressure only through the circuit's flow control.
 
-A typical BBS interaction therefore produces minimal packets:
+A typical BBS interaction therefore produces few packets:
 
 1. User types "NODES\r" across two radio packets → channel buffers
    both.
 2. Session calls `read` → TTY pulls from channel, processes all
    bytes, and returns `Read::Line`.  The caller's own terminal echoed
    the typing.
-3. Session generates multi-line output, calls `write_str()` several
-   times → `NetworkHandle` buffers.
-4. Session calls `flush()` (or timer fires) → `NetworkHandle` sends the
-   output on the circuit in one piece, and packetd's client cuts it into
-   packets.
+3. Session generates multi-line output and calls `write_str()` several
+   times → each write is sent on the circuit, and packetd sends a packet
+   whenever it has enough for a full one.
+4. Session writes its prompt and calls `flush()` → packetd sends the rest
+   at the link's next chance.
 
-Output to telnet, SSH and web sessions is not held: each `write()` is
-sent on the circuit at once.  The circuit there is a queue in memory
-between the TTY and the code that writes to the caller's connection, so
-text on the circuit may not have reached the connection.  `flush()`
-therefore goes through the same queue, and is answered when everything
-ahead of it has been written to the connection
-([session-wiring](session-wiring.md), "Flushing a circuit").
+The circuit of a telnet, SSH or web session is a queue in memory between the
+TTY and the code that writes to the caller's connection, so text on the
+circuit may not have reached the connection.  `flush()` goes through the
+same queue, and is answered when everything ahead of it has been written to
+the connection ([session-wiring](session-wiring.md), "Flushing a circuit").
 
 ## Line Ending Configuration
 

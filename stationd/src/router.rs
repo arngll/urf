@@ -43,7 +43,6 @@ pub(crate) struct Settings {
     pub(crate) ubbnode: PathBuf,
     pub(crate) term: PathBuf,
     pub(crate) services: urf_config::services::ServicesConfig,
-    pub(crate) max_data_wait: Duration,
 }
 
 pub(crate) struct Router {
@@ -188,7 +187,7 @@ impl Router {
     }
 
     fn terminal(&self) -> Terminal {
-        Terminal::radio(self.settings.max_data_wait)
+        Terminal::radio()
     }
 
     fn talk(port: ttylink::Port, arrival: &Arrival, terminal: Terminal, circuit: Circuit) {

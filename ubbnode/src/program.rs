@@ -196,9 +196,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
 
     let (monitor_tx, _) = tokio::sync::broadcast::channel(urf::monitor::MONITOR_BROADCAST_CAPACITY);
     let Terminal { tty, line, outbound, call, circuit, protocol, packet } = match caller.arrival {
-        Arrival::Handed => {
-            terminal::handed(config.station.max_data_wait, monitor_tx.clone()).await?
-        }
+        Arrival::Handed => terminal::handed(monitor_tx.clone()).await?,
         Arrival::Relayed => {
             terminal::relayed(&socket, mode.terminal(), caller.protocol, monitor_tx.clone()).await
         }

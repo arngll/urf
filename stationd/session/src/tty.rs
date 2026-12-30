@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::time::Duration;
-
 use bytes::Bytes;
 use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
@@ -17,19 +15,18 @@ use network::Network;
 #[derive(Clone, Copy)]
 pub struct Terminal {
     pub config: Config,
-    pub hold: Duration,
     pub size: Option<Size>,
 }
 
 impl Terminal {
-    pub fn radio(hold: Duration) -> Self {
+    pub fn radio() -> Self {
         let config = Config {
             echo: None,
             line_ending: LineEnding::Cr,
             mode: Mode::Cooked,
             charset: Charset::Ascii,
         };
-        Self { config, hold, size: None }
+        Self { config, size: None }
     }
 }
 
@@ -44,8 +41,7 @@ pub struct Attachment {
 
 pub fn attach(circuit: Circuit, terminal: Terminal) -> Attachment {
     let (sender, reader) = circuit.split();
-    let (tty_reader, writer, feed) =
-        urf_term::spawn(terminal.config, Network::new(sender.clone(), terminal.hold));
+    let (tty_reader, writer, feed) = urf_term::spawn(terminal.config, Network(sender.clone()));
     let hung_up = CancellationToken::new();
     let (reset, resets) = watch::channel(0);
     let hearing =

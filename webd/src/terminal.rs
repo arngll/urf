@@ -12,7 +12,6 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{ConnectInfo, State};
@@ -42,7 +41,6 @@ const TERMINAL: Terminal = Terminal {
         mode: Mode::Cooked,
         charset: Charset::Ascii,
     },
-    hold: Duration::ZERO,
     size: None,
 };
 
