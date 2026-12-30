@@ -404,11 +404,11 @@ value is used for that long however often the station is heard, and the
 first link after it has run out opens as `auto` and remembers afresh.
 The time is an hour unless the operator sets another, which the owner
 asked for the same day: "Make it configurable, default an hour."
-`remember-link` in the `node` block sets it:
+`remember_link` in the `node` block sets it:
 
 ```kdl
 node {
-    remember-link "1h"
+    remember_link "1h"
 }
 ```
 
