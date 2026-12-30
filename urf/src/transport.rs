@@ -449,6 +449,36 @@ mod tests {
         assert_eq!(endpoint_for(&ports, Some(absent), &local, &remote), Err(NoSuchPort(absent)));
     }
 
+    fn ports_called(names: &[&str]) -> BTreeMap<port::Num, Port> {
+        (1..)
+            .zip(names)
+            .map(|(num, name)| {
+                let num = port::Num::new(num).unwrap();
+                (num, Port { name: name.parse().unwrap(), num })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_port_is_found_by_its_name_in_either_case() {
+        let ports = ports_called(&["vhf0", "udp0", "HF"]);
+        let udp0 = udp0();
+        assert_eq!(matching(&ports, &udp0), Some(&udp0));
+        assert_eq!(matching(&ports, &"UDP0".parse().unwrap()), Some(&udp0));
+        assert_eq!(matching(&ports, &"hf".parse().unwrap()), Some(&"HF".parse().unwrap()));
+        assert_eq!(matching(&ports, &"nope".parse().unwrap()), None);
+    }
+
+    #[test]
+    fn a_port_with_exactly_the_name_given_is_found_before_one_in_another_case() {
+        let ports = ports_called(&["VHF", "vhf"]);
+        for name in ["VHF", "vhf"] {
+            let name = name.parse().unwrap();
+            assert_eq!(matching(&ports, &name), Some(&name));
+        }
+        assert_eq!(matching(&ports, &"Vhf".parse().unwrap()), Some(&"VHF".parse().unwrap()));
+    }
+
     #[test]
     fn an_endpoint_names_its_protocol_and_the_port_it_goes_out_on() {
         let ax25 = Called::Ax25 { port: Some(udp0()), dst: id("VK2DOT"), via: Vec::new() };

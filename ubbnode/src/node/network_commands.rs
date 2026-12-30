@@ -456,6 +456,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ac_calls_on_the_port_named_in_either_case() {
+        let brock = calls(
+            "Connecting to BROCK on port vhf1...\n",
+            Called::Ax25 { port: Some("vhf1".parse().unwrap()), dst: id("BROCK"), via: Vec::new() },
+        );
+        assert_eq!(ask("ac vhf1 brock").await, brock);
+        assert_eq!(ask("AC VHF1 BROCK").await, brock);
+    }
+
+    #[tokio::test]
     async fn ac_with_no_port_leaves_the_route_to_packetd() {
         assert_eq!(
             ask("ac w1aw").await,
@@ -470,6 +480,7 @@ mod tests {
     async fn ac_refuses_what_it_cannot_call() {
         assert_eq!(ask("AC").await, said("*** Usage: AC [port] address [VIA digi,...]\n"));
         assert_eq!(ask("AC 9 W1AW").await, said("*** AC: there is no port 9\n"));
+        assert_eq!(ask("AC nope W1AW").await, said("*** AC: there is no port nope\n"));
         assert_eq!(ask("AC 70000 W1AW").await, said("*** AC: 70000 is not a port (1-65535)\n"));
     }
 

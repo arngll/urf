@@ -294,6 +294,7 @@ mod tests {
     use crate::command::definitions_parser::DefinitionsParser;
     use crate::command::stack::CommandStack;
     use crate::definitions::Definitions;
+    use crate::node::connect::Port;
     use crate::node::text_ui::Response;
     use crate::session::Proven;
     use crate::session::mode::Next;
@@ -421,7 +422,7 @@ mod tests {
         assert_eq!(
             bound("c 1 vk2dot").unwrap(),
             NodeCommands::Connect(Target::Ax25 {
-                port: port::Num::new(1),
+                port: port::Num::new(1).map(Port::Number),
                 dst: "VK2DOT".parse::<station::Id>().unwrap(),
                 via: vec![]
             })
@@ -753,6 +754,26 @@ mod tests {
                 "*** CONNECT: 70000 is not a port (1-65535) or an X.121 address (10 digits)\n"
                     .into()
             )]
+        );
+    }
+
+    #[tokio::test]
+    async fn connect_calls_on_the_port_it_is_given_by_name() {
+        let mut stack = session_stack();
+        assert_eq!(
+            say(&mut stack, &mut test_state(), "c vhf0 brock").await,
+            vec![
+                Response::Output("Connecting to BROCK on port vhf0...\n".into()),
+                Response::Transition(Next::Call(Called::Ax25 {
+                    port: Some("vhf0".parse().unwrap()),
+                    dst: "BROCK".parse::<station::Id>().unwrap(),
+                    via: Vec::new(),
+                }))
+            ]
+        );
+        assert_eq!(
+            say(&mut stack, &mut test_state(), "c nope brock").await,
+            vec![Response::Output("*** CONNECT: there is no port nope\n".into())]
         );
     }
 
