@@ -1995,6 +1995,78 @@ fn a_switch_with_one_port_is_refused() {
     );
 }
 
+fn with_a_switch_block(keys: &str) -> String {
+    let ports = with_uhf("switch \"lan\"", "switch \"lan\"");
+    format!("{ports}switch \"lan\" {{\n{keys}\n}}\n")
+}
+
+fn tree_of(keys: &str) -> Option<SpanningTree> {
+    Config::parse(&with_a_switch_block(keys)).unwrap().spanning_trees.get("lan").copied()
+}
+
+#[test]
+fn a_switch_keeps_a_spanning_tree_only_when_its_block_turns_the_tree_on() {
+    let ports = with_uhf("switch \"lan\"", "switch \"lan\"");
+    assert!(Config::parse(&ports).unwrap().spanning_trees.is_empty());
+    assert_eq!(tree_of(""), None);
+    assert_eq!(tree_of("spanning-tree #false"), None);
+    assert_eq!(tree_of("hello \"30s\"\npriority 1"), None);
+}
+
+#[test]
+fn a_spanning_tree_says_hello_every_minute_and_has_priority_128_unless_the_block_says() {
+    let hello = |seconds| HelloTime::of(Duration::from_secs(seconds)).unwrap();
+    assert_eq!(
+        tree_of("spanning-tree #true"),
+        Some(SpanningTree { hello: hello(60), priority: 128 })
+    );
+    assert_eq!(
+        tree_of("spanning-tree #true\nhello \"90s\"\npriority 0"),
+        Some(SpanningTree { hello: hello(90), priority: 0 })
+    );
+}
+
+#[test]
+fn the_summary_says_the_hello_time_and_the_priority_of_a_switch_whose_tree_is_on() {
+    let last =
+        |keys| Config::parse(&with_a_switch_block(keys)).unwrap().summary().last().unwrap().clone();
+    assert_eq!(last("hello \"30s\""), "switch lan: ports vhf, uhf");
+    assert_eq!(
+        last("spanning-tree #true"),
+        "switch lan: ports vhf, uhf; spanning tree, hello 1m, priority 128"
+    );
+}
+
+#[test]
+fn a_hello_time_that_is_not_a_whole_number_of_seconds_from_1_to_65535_is_refused() {
+    let refused = |hello: &str| refusal(&with_a_switch_block(&format!("hello {hello}")));
+    let expected = "expected a whole number of seconds from 1 to 65535";
+    assert_eq!(refused("0"), format!("switch \"lan\" hello = \"0ns\": {expected}"));
+    assert_eq!(refused("\"1500ms\""), format!("switch \"lan\" hello = \"1.5s\": {expected}"));
+    assert_eq!(refused("65536"), format!("switch \"lan\" hello = \"65536s\": {expected}"));
+}
+
+#[test]
+fn a_priority_that_is_not_from_0_to_255_is_refused() {
+    assert_eq!(
+        refusal(&with_a_switch_block("priority 256")),
+        "switch \"lan\" priority = \"256\": expected an integer from 0 to 255"
+    );
+}
+
+#[test]
+fn a_switch_block_that_no_port_names_or_that_comes_twice_is_refused() {
+    let one = with_a_switch_block("");
+    assert_eq!(
+        refusal(&format!("{one}switch \"wan\" {{\n}}\n")),
+        "switch = \"wan\": no port names this switch"
+    );
+    assert_eq!(
+        refusal(&format!("{one}switch \"lan\" {{\n}}\n")),
+        "switch = \"lan\": duplicate switch name"
+    );
+}
+
 #[test]
 fn a_switched_port_that_names_a_port_to_digipeat_to_is_refused() {
     let vhf = "switch \"lan\"\n    digipeat-to 2";
