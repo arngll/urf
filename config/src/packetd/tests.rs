@@ -241,7 +241,7 @@ reserve {
     address netrom "N7LEM-9"
     address rose "3100555125"
 }
-tnc { address unix "/run/packetd/sessions.sock" }
+tnc { address unix "/run/packetd/client.sock" }
 services {
     chat { address ax25 "N7LEM-2"; address netrom "LEMCHT" quality=200 }
 }
@@ -275,7 +275,7 @@ rose {
     address "3100555123"
     address "3100555124"
 }
-tnc { address unix "/run/packetd/sessions.sock" }
+tnc { address unix "/run/packetd/client.sock" }
 services {
     node { address ax25 "N7LEM-2" }
     chat { address ax25 "N7LEM-4"; address ax25 "LEMCHT" ports="vhf" }

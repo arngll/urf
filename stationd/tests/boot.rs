@@ -242,7 +242,7 @@ fn the_reference_config_passes_check() {
         [
             "station: N7LEM",
             "netrom: N7LEM-3",
-            "tnc: unix:/run/packetd/sessions.sock, configured at \
+            "tnc: unix:/run/packetd/client.sock, configured at \
              unix:/run/packetd-control/control.sock, \
              calls handed over at unix:/run/packetd/descriptors.sock",
             "tls: self-signed certificate",
@@ -278,7 +278,7 @@ const KZ2X: &str = "station: KZ2X\n\
                     rose: KZ2X at 2403110100\n\
                     rose route 2403110: via KA5D-7 on port inet\n\
                     arngll: KZ2X\n\
-                    tnc: unix:/run/packetd/sessions.sock, configured at \
+                    tnc: unix:/run/packetd/client.sock, configured at \
                     unix:/run/packetd-control/control.sock, \
              calls handed over at unix:/run/packetd/descriptors.sock\n\
                     starts modem: timberwolf /etc/urf/timberwolf.kdl\n\
@@ -403,7 +403,7 @@ fn station(services: &str, tnc: &str) -> String {
     format!(
         "station {{\n    id \"N7LEM\"\n    storage \"/var/lib/urf\"\n    sockets \"/run/urf\"\n}}\n{services}tnc {{\n    \
          control unix \"/run/packetd-control/control.sock\"\n    \
-         address unix \"/run/packetd/sessions.sock\"\n{tnc}}}\n"
+         address unix \"/run/packetd/client.sock\"\n{tnc}}}\n"
     )
 }
 

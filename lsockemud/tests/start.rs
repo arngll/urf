@@ -12,7 +12,7 @@ fn lsockemud() -> Command {
 
 fn started_with(stanza: &str) -> Output {
     let mut command = lsockemud();
-    let packetd = "unix:/run/packetd/sessions.sock".parse().unwrap();
+    let packetd = "unix:/run/packetd/client.sock".parse().unwrap();
     let _stationd = Stationd::starting(&mut command, stanza, packetd);
     command.output().expect("lsockemud runs")
 }

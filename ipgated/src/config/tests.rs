@@ -10,7 +10,7 @@ use urf::station::testing::id;
 
 use super::*;
 
-const DAEMON: &str = "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\n";
+const DAEMON: &str = "daemon {\n    address unix \"/run/packetd/client.sock\"\n}\n";
 
 fn parse(interfaces: &str) -> Result<Config, urf::kdl::Error> {
     Config::parse(&format!("{DAEMON}{interfaces}"))
@@ -46,7 +46,7 @@ fn the_designs_ax25_interface_parses() {
     ]);
     let expected = Config {
         telemetry: false,
-        daemon: urf::dial::Address::Unix("/run/packetd/sessions.sock".into()),
+        daemon: urf::dial::Address::Unix("/run/packetd/client.sock".into()),
         interfaces: vec![Interface {
             name: Name::parse("ax0").unwrap(),
             tap: false,
@@ -153,7 +153,7 @@ fn a_name_the_kernel_refuses_is_refused() {
 #[test]
 fn telemetry_is_off_unless_the_daemon_turns_it_on() {
     assert!(!Config::parse(DAEMON).unwrap().telemetry);
-    let on = "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n    telemetry #true\n}\n";
+    let on = "daemon {\n    address unix \"/run/packetd/client.sock\"\n    telemetry #true\n}\n";
     assert!(Config::parse(on).unwrap().telemetry);
 }
 

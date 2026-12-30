@@ -5,7 +5,7 @@
 //!
 //! ```kdl
 //! daemon {
-//!     address unix "/run/packetd/sessions.sock"
+//!     address unix "/run/packetd/client.sock"
 //! }
 //! tnc_emu_port {
 //!     id "N7LEM-7"
@@ -146,7 +146,7 @@ impl Port {
 mod tests {
     use super::*;
 
-    const DAEMON: &str = "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\n";
+    const DAEMON: &str = "daemon {\n    address unix \"/run/packetd/client.sock\"\n}\n";
 
     fn parse(ports: &str) -> Result<Config, Error> {
         Config::parse(&format!("{DAEMON}{ports}"))
@@ -165,7 +165,7 @@ mod tests {
         assert_eq!(
             config,
             Config {
-                daemon: urf::dial::Address::Unix("/run/packetd/sessions.sock".into()),
+                daemon: urf::dial::Address::Unix("/run/packetd/client.sock".into()),
                 ports: vec![
                     Port {
                         enabled: true,

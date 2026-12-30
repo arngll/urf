@@ -278,7 +278,7 @@ services {
 }
 tnc {
     control unix "/run/packetd-control/control.sock"
-    address unix "/run/packetd/sessions.sock"
+    address unix "/run/packetd/client.sock"
     descriptors unix "/run/packetd/descriptors.sock"
 }
 "#

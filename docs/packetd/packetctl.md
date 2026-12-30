@@ -138,7 +138,7 @@ failure status.  It does not connect again.
 ```kdl
 packetd {
     control unix "/run/packetd-control/control.sock"
-    client unix "/run/packetd/sessions.sock"
+    client unix "/run/packetd/client.sock"
 }
 
 netrom {

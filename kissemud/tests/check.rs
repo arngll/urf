@@ -24,7 +24,7 @@ fn failure(output: &Output) -> (Option<i32>, String, String) {
 #[test]
 fn check_says_what_the_daemon_would_run_and_exits() {
     let (output, _, _dir) = check(
-        "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\n\
+        "daemon {\n    address unix \"/run/packetd/client.sock\"\n}\n\
          tnc_emu_port {\n    id \"N7LEM-7\"\n    pty_path \"/run/kissemud/tnc0\"\n    port \"vhf\"\n    \
          streams 4\n}\n\
          tnc_emu_port {\n    id \"N7LEM-8\"\n    pty_path \"/run/kissemud/tnc1\"\n    port \"hf\"\n    \
@@ -36,7 +36,7 @@ fn check_says_what_the_daemon_would_run_and_exits() {
         (output.status.code(), String::from_utf8_lossy(&output.stdout).as_ref()),
         (
             Some(0),
-            "daemon: unix:/run/packetd/sessions.sock\n\
+            "daemon: unix:/run/packetd/client.sock\n\
              tnc /run/kissemud/tnc0: N7LEM-7 on vhf, tnc2, streams 4\n\
              tnc /run/kissemud/tnc1: N7LEM-8 on hf, wa8ded, streams 1\n\
              tnc /run/kissemud/tnc2: disabled\n"
@@ -49,7 +49,7 @@ fn check_says_what_the_daemon_would_run_and_exits() {
 #[test]
 fn check_names_what_it_refuses_and_fails() {
     let (output, config, _dir) = check(
-        "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\n\
+        "daemon {\n    address unix \"/run/packetd/client.sock\"\n}\n\
          tnc_emu_port {\n    id \"N7LEM-7\"\n    port \"vhf\"\n}\n",
     );
     assert_eq!(
@@ -68,7 +68,7 @@ fn check_names_what_it_refuses_and_fails() {
 #[test]
 fn check_names_every_key_its_schema_refuses() {
     let (output, config, _dir) = check(
-        "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\n\
+        "daemon {\n    address unix \"/run/packetd/client.sock\"\n}\n\
          tnc_emu_port {\n    id \"N7LEM-7\"\n    pty_path \"/run/kissemud/tnc0\"\n    port \"vhf\"\n    \
          stream 4\n}\n\
          tnc_emu_port {\n    id \"N7LEM-8\"\n    pty_path \"/run/kissemud/tnc1\"\n    port \"hf\"\n    \

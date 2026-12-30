@@ -2,7 +2,7 @@
 // Direwolf did.
 
 daemon {
-    address unix "/run/packetd/sessions.sock"
+    address unix "/run/packetd/client.sock"
 }
 
 serve {

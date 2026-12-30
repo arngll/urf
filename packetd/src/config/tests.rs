@@ -460,10 +460,10 @@ fn an_address_names_its_kind() {
         "http://127.0.0.1:50051".parse::<urf::dial::Address>().unwrap()
     );
     let cfg = addressed(
-        "address unix \"/run/packetd/sessions.sock\"",
+        "address unix \"/run/packetd/client.sock\"",
         "address unix \"/run/timberwolf/modem.sock\"",
     );
-    let address = urf::listen::Listen::Unix("/run/packetd/sessions.sock".into());
+    let address = urf::listen::Listen::Unix("/run/packetd/client.sock".into());
     assert_eq!(cfg.client, Some(Client { address, descriptors: None }));
     assert_eq!(
         cfg.modems["tw"].address,
@@ -491,7 +491,7 @@ fn an_address_names_its_kind() {
     );
     assert_eq!(
         address_error(
-            "address tcp \"127.0.0.1\" 50052\n    address unix \"/run/packetd/sessions.sock\"",
+            "address tcp \"127.0.0.1\" 50052\n    address unix \"/run/packetd/client.sock\"",
             MODEM_URL
         ),
         "client address = \"unix\": the session interface is served in one place"

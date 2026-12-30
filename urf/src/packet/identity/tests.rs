@@ -134,8 +134,8 @@ fn a_packetctl_file_may_name_the_socket_where_packetd_serves_its_clients() {
             .map(|file| file.packetd.unwrap().client)
             .map_err(|refused| refused.to_string())
     };
-    let unix = "unix:/run/packetd/sessions.sock".parse().unwrap();
-    assert_eq!(client("client unix \"/run/packetd/sessions.sock\""), Ok(Some(unix)));
+    let unix = "unix:/run/packetd/client.sock".parse().unwrap();
+    assert_eq!(client("client unix \"/run/packetd/client.sock\""), Ok(Some(unix)));
     let url = "http://192.0.2.7:50052".parse().unwrap();
     assert_eq!(client("client url \"http://192.0.2.7:50052\""), Ok(Some(url)));
     assert_eq!(

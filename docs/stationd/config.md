@@ -91,7 +91,7 @@ netrom {
 }
 tnc {
     control unix "/run/packetd-control/control.sock"
-    address unix "/run/packetd/sessions.sock"
+    address unix "/run/packetd/client.sock"
     descriptors unix "/run/packetd/descriptors.sock"
 }
 telemetry {
@@ -172,7 +172,7 @@ first appears, and the other places refer to it.
 
 An `address` names its kind first: `address tcp "127.0.0.1" 8010`,
 `address ax25 "N7LEM-1"`, `address netrom "LEMBBS" quality=200`,
-`address unix "/run/packetd/sessions.sock"`,
+`address unix "/run/packetd/client.sock"`,
 `address url "http://host:port"`.  The kinds a section takes are listed
 with it.
 
@@ -397,7 +397,7 @@ it if this stanza is present, and the stanza is its whole configuration:
 ```kdl
 tnc {
     control unix "/run/packetd-control/control.sock"
-    address unix "/run/packetd/sessions.sock"
+    address unix "/run/packetd/client.sock"
 }
 netrom {
     id "KZ2X-3"
@@ -557,7 +557,7 @@ program and then its arguments:
 ```kdl
 tnc {
     control unix "/run/packetd-control/control.sock"
-    address unix "/run/packetd/sessions.sock"
+    address unix "/run/packetd/client.sock"
     descriptors unix "/run/packetd/descriptors.sock"
 }
 programs {

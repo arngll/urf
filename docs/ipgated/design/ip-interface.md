@@ -358,7 +358,7 @@ endpoints, and the interfaces share nothing with each other.
 
 ```kdl
 daemon {
-    address unix "/run/packetd/sessions.sock"
+    address unix "/run/packetd/client.sock"
 }
 interface "ax0" {
     ax25 {

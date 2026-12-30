@@ -256,9 +256,9 @@ mod tests {
 
     #[test]
     fn an_address_may_be_a_socket_path() {
-        let address = parse("unix:/run/packetd/sessions.sock").unwrap();
-        assert_eq!(address, Address::Unix("/run/packetd/sessions.sock".into()));
-        assert_eq!(address.to_string(), "unix:/run/packetd/sessions.sock");
+        let address = parse("unix:/run/packetd/client.sock").unwrap();
+        assert_eq!(address, Address::Unix("/run/packetd/client.sock".into()));
+        assert_eq!(address.to_string(), "unix:/run/packetd/client.sock");
     }
 
     #[test]

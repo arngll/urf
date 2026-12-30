@@ -14,7 +14,7 @@ fn check_says_what_kz2x_would_run_and_exits() {
         (output.status.code(), String::from_utf8_lossy(&output.stdout).as_ref()),
         (
             Some(0),
-            "packetd: unix:/run/packetd/sessions.sock\n\
+            "packetd: unix:/run/packetd/client.sock\n\
              serve: unix /run/aprsd/aprs.sock\n\
              aprs: KZ2X-5 on vhf1\n\
              beacon: every 10m\n\
@@ -29,7 +29,7 @@ fn check_says_what_kz2x_would_run_and_exits() {
 fn check_names_what_it_refuses_and_fails() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("aprsd.kdl");
-    std::fs::write(&config, "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\n")
+    std::fs::write(&config, "daemon {\n    address unix \"/run/packetd/client.sock\"\n}\n")
         .unwrap();
     let output = check(config.to_str().unwrap());
     assert_eq!(
@@ -53,7 +53,7 @@ fn check_names_every_key_its_schema_refuses() {
     let config = dir.path().join("aprsd.kdl");
     std::fs::write(
         &config,
-        "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\n\
+        "daemon {\n    address unix \"/run/packetd/client.sock\"\n}\n\
          serve {\n    address unix \"/run/aprsd/aprs.sock\"\n}\n\
          aprs {\n    id \"KZ2X-5\"\n    port \"vhf1\"\n    beacon {\n        interval \"10m\"\n        \
          simbol \"/\" \"#\"\n    }\n}\n",
@@ -87,7 +87,7 @@ fn check_says_that_ubbnode_is_served_at_a_unix_socket() {
     let config = dir.path().join("aprsd.kdl");
     std::fs::write(
         &config,
-        "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\n\
+        "daemon {\n    address unix \"/run/packetd/client.sock\"\n}\n\
          serve {\n    address unix \"/run/aprsd/aprs.sock\"\n}\n\
          aprs {\n    id \"KZ2X-5\"\n}\n",
     )
@@ -97,7 +97,7 @@ fn check_says_that_ubbnode_is_served_at_a_unix_socket() {
         (output.status.code(), String::from_utf8_lossy(&output.stdout).as_ref()),
         (
             Some(0),
-            "packetd: unix:/run/packetd/sessions.sock\n\
+            "packetd: unix:/run/packetd/client.sock\n\
              serve: unix /run/aprsd/aprs.sock\n\
              aprs: KZ2X-5 on every port packetd offers\n"
         ),

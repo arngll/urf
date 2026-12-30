@@ -39,7 +39,7 @@ fn rig(netrom: bool, extra: &str) -> Rig {
     let at = root.path().join("r");
     std::os::unix::fs::symlink(&jnos, &at).unwrap();
     let jnos = spawn(&bin, &["-d", at.to_str().unwrap()], &dir.join("jnos.log"));
-    let client_socket = socket_at(&dir, "sessions.sock");
+    let client_socket = socket_at(&dir, "client.sock");
     let station = Station::new("N7LEM", &modem).port("kiss", "link").client_at(&client_socket);
     let station = if netrom {
         let route = format!("route \"{JNOS2}\" port=\"kiss\" quality=200");

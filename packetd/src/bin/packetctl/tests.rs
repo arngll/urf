@@ -656,14 +656,14 @@ fn monitor_reaches_packetd_at_the_client_socket_given_or_the_one_the_file_names(
     let packetd = r#"
 packetd {
     control unix "/run/a/control.sock"
-    client unix "/run/a/sessions.sock"
+    client unix "/run/a/client.sock"
 }
 "#;
     std::fs::write(&file, packetd).unwrap();
     let named = monitoring(&["monitor"]).client_socket(&file).unwrap();
-    assert_eq!(named, "unix:/run/a/sessions.sock".parse().unwrap());
-    let given = monitoring(&["monitor", "--client", "unix:/run/b/sessions.sock"]);
-    assert_eq!(given.client_socket(&file).unwrap(), "unix:/run/b/sessions.sock".parse().unwrap());
+    assert_eq!(named, "unix:/run/a/client.sock".parse().unwrap());
+    let given = monitoring(&["monitor", "--client", "unix:/run/b/client.sock"]);
+    assert_eq!(given.client_socket(&file).unwrap(), "unix:/run/b/client.sock".parse().unwrap());
 }
 
 #[test]

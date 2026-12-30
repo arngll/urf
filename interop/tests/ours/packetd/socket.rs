@@ -71,7 +71,7 @@ fn a_call_goes_between_two_packetd_on_a_modem_at_a_socket_path() {
 fn the_session_interface_is_served_on_a_socket_path() {
     let dir = log_dir();
     let bins = bins();
-    let client_socket = socket_at(&dir, "a.sessions.sock");
+    let client_socket = socket_at(&dir, "a.client.sock");
     let ether = Ether::start(&bins, &dir, &["2m"]);
     let a = Packetd::start(
         &bins,

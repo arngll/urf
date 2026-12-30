@@ -154,7 +154,7 @@ station {{
 }}
 tnc {{
     control unix "{dir}/control.sock"
-    address unix "{dir}/sessions.sock"
+    address unix "{dir}/client.sock"
     descriptors unix "{dir}/descriptors.sock"
 }}
 programs {{
@@ -206,7 +206,7 @@ station {{
 }}
 tnc {{
     control unix "{dir}/control.sock"
-    address unix "{dir}/sessions.sock"
+    address unix "{dir}/client.sock"
     descriptors unix "{dir}/descriptors.sock"
 }}
 programs {{
@@ -404,7 +404,7 @@ fn stationd_refuses_a_tnc_without_packetds_control_socket() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
-        "station {\n    id \"N7LEM\"\n    storage \"/var/lib/urf\"\n    sockets \"/run/urf\"\n}\ntnc {\n    address unix \"/run/packetd/sessions.sock\"\n}\n",
+        "station {\n    id \"N7LEM\"\n    storage \"/var/lib/urf\"\n    sockets \"/run/urf\"\n}\ntnc {\n    address unix \"/run/packetd/client.sock\"\n}\n",
     );
     for args in [&["--check"][..], &[]] {
         let output = spawn_stationd_with(args, &config).wait_exit(Duration::from_secs(10));

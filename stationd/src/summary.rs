@@ -525,7 +525,7 @@ rose {
     route "3100555123" via="KZ2Z-11" port="uhf"
 }
 reserve { address rose "3100617003"; }
-tnc { address unix "/run/packetd/sessions.sock" }
+tnc { address unix "/run/packetd/client.sock" }
 lsockemud {
     interface "rscheck0" { rose { address "3100617002"; }; }
 }
@@ -543,7 +543,7 @@ lsockemud {
                 "rose route 2080: via KZ2Y-11 on port vhf",
                 "rose route 3100555123: via KZ2Z-11 on port uhf",
                 "reserve: rose 3100617003",
-                "tnc: unix:/run/packetd/sessions.sock",
+                "tnc: unix:/run/packetd/client.sock",
                 "starts lsockemud: serves /run/lsockemud/lsockemud.sock",
                 "lsockemud interface rscheck0: rose 3100617002",
             ]
@@ -1094,7 +1094,7 @@ services {
         let got = lines(
             r#"
 station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
-tnc { address unix "/run/packetd/sessions.sock" }
+tnc { address unix "/run/packetd/client.sock" }
 programs {
     aprsd "aprsd" "/etc/urf/aprsd.kdl"
     packetd "packetd" "/etc/urf/packetd.kdl"
@@ -1108,7 +1108,7 @@ programs {
             got,
             [
                 "station: N7LEM",
-                "tnc: unix:/run/packetd/sessions.sock",
+                "tnc: unix:/run/packetd/client.sock",
                 "starts modem: /opt/tw/timberwolf /etc/urf/timberwolf.kdl",
                 "starts ipmodemd: ipmodemd /etc/urf/axudp.kdl",
                 "starts ipmodemd: ipmodemd --port-file /run/axtcp.ports /etc/urf/axtcp.kdl",
@@ -1124,7 +1124,7 @@ programs {
             r#"
 station { id "KZ2X"; storage "/var/lib/urf"; sockets "/run/urf" }
 netrom { id "KZ2X-3" }
-tnc { address unix "/run/packetd/sessions.sock" }
+tnc { address unix "/run/packetd/client.sock" }
 programs {
     kissemud "kissemud"
 }
@@ -1142,7 +1142,7 @@ lsockemud {
             [
                 "station: KZ2X",
                 "netrom: KZ2X-3",
-                "tnc: unix:/run/packetd/sessions.sock",
+                "tnc: unix:/run/packetd/client.sock",
                 "starts kissemud: kissemud",
                 "starts lsockemud: serves /run/lsockemud/lsockemud.sock",
                 "lsockemud interface axcheck0: ax25 KZ2X-1 on vhf",
@@ -1159,13 +1159,13 @@ lsockemud {
         let got = |line: &str| {
             lines(&format!(
                 "station {{ id \"KZ2X\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }}\n\
-                 tnc {{ address unix \"/run/packetd/sessions.sock\" }}\n\
+                 tnc {{ address unix \"/run/packetd/client.sock\" }}\n\
                  lsockemud {{\n    user 1000 \"KZ2X\"\n    {line}\n}}\n"
             ))
         };
         let allowed = [
             "station: KZ2X",
-            "tnc: unix:/run/packetd/sessions.sock",
+            "tnc: unix:/run/packetd/client.sock",
             "starts lsockemud: serves /run/lsockemud/lsockemud.sock",
             "lsockemud user 1000 KZ2X",
         ];
@@ -1175,7 +1175,7 @@ lsockemud {
             got("allow_routing_updates #false"),
             [
                 "station: KZ2X",
-                "tnc: unix:/run/packetd/sessions.sock",
+                "tnc: unix:/run/packetd/client.sock",
                 "starts lsockemud: serves /run/lsockemud/lsockemud.sock",
                 "lsockemud refuses routing updates",
                 "lsockemud user 1000 KZ2X",
@@ -1232,7 +1232,7 @@ station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 tnc {
     control unix "/run/packetd-control/control.sock"
-    address unix "/run/packetd/sessions.sock"
+    address unix "/run/packetd/client.sock"
 }
 "#,
         );
@@ -1240,7 +1240,7 @@ tnc {
             got,
             [
                 "station: N7LEM",
-                "tnc: unix:/run/packetd/sessions.sock, \
+                "tnc: unix:/run/packetd/client.sock, \
                  configured at unix:/run/packetd-control/control.sock",
             ]
         );
@@ -1249,7 +1249,7 @@ tnc {
 station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 tnc {
     control unix "/run/packetd-control/control.sock"
-    address unix "/run/packetd/sessions.sock"
+    address unix "/run/packetd/client.sock"
     descriptors unix "/run/packetd/descriptors.sock"
 }
 "#,
@@ -1258,7 +1258,7 @@ tnc {
             got,
             [
                 "station: N7LEM",
-                "tnc: unix:/run/packetd/sessions.sock, \
+                "tnc: unix:/run/packetd/client.sock, \
                  configured at unix:/run/packetd-control/control.sock, \
                  calls handed over at unix:/run/packetd/descriptors.sock",
             ]

@@ -478,7 +478,7 @@ proptest! {
     fn any_text_in_the_stanza_of_a_station_is_a_configuration_or_is_refused(
         text in configuration_like(),
     ) {
-        let tnc = "tnc { address unix \"/run/packetd/sessions.sock\" }";
+        let tnc = "tnc { address unix \"/run/packetd/client.sock\" }";
         let station = format!("station {{ id \"KZ2X\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }}\n{tnc}\nlsockemud {{\n{text}\n}}\n");
         let _ = testing::parse(&station);
     }

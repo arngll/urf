@@ -1479,7 +1479,7 @@ mod tests {
 
     fn configured(aprs: &str) -> Igate {
         let daemon = crate::config::Daemon::parse(&format!(
-            "daemon {{ address unix \"/run/packetd/sessions.sock\" }}\n\
+            "daemon {{ address unix \"/run/packetd/client.sock\" }}\n\
              serve {{ address unix \"/run/aprsd/aprs.sock\" }}\n\
              aprs {{\n{aprs}\n}}\n"
         ))

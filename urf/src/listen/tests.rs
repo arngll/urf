@@ -60,7 +60,7 @@ async fn a_connection_accepted_over_tcp_has_nagle_off() {
 #[tokio::test]
 async fn a_bound_socket_is_at_the_path_it_was_given() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("sessions.sock");
+    let path = dir.path().join("client.sock");
     let bound = bind(&Listen::Unix(path.clone())).await.expect("a socket binds");
     assert_eq!(bound.at().unwrap(), Listen::Unix(path));
 }

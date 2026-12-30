@@ -207,7 +207,7 @@ impl std::fmt::Display for Passcode {
 ///
 /// ```kdl
 /// daemon {
-///     address unix "/run/packetd/sessions.sock"
+///     address unix "/run/packetd/client.sock"
 /// }
 /// serve {
 ///     address unix "/run/aprsd/aprs.sock"
@@ -515,7 +515,7 @@ mod tests {
     fn kz2x_is_a_configuration() {
         let daemon =
             Daemon::parse(include_str!("../../docs/stationd/stations/kz2x/aprsd.kdl")).unwrap();
-        assert_eq!(daemon.packetd, urf::dial::Address::Unix("/run/packetd/sessions.sock".into()));
+        assert_eq!(daemon.packetd, urf::dial::Address::Unix("/run/packetd/client.sock".into()));
         assert_eq!(daemon.serve, Listen::Unix("/run/aprsd/aprs.sock".into()));
         let aprs = daemon.aprs;
         assert_eq!(
@@ -556,7 +556,7 @@ mod tests {
 
     fn aprs(block: &str) -> Result<AprsConfig, Error> {
         Daemon::parse(&format!(
-            "daemon {{ address unix \"/run/packetd/sessions.sock\" }}\n\
+            "daemon {{ address unix \"/run/packetd/client.sock\" }}\n\
              serve {{ address unix \"/run/aprsd/aprs.sock\" }}\n\
              aprs {{\n    id \"N7LEM-9\"\n{block}\n}}\n"
         ))

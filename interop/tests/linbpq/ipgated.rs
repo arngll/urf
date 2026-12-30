@@ -64,7 +64,7 @@ fn rig(arp: &str, netrom: bool) -> Rig {
         .bind(packetd_udp)
         .peer("2m", LINBPQ, bpq_udp)
         .start(&bins, &dir.join("ipmodemd.log"));
-    let client_socket = socket_at(&dir, "sessions.sock");
+    let client_socket = socket_at(&dir, "client.sock");
     let station = Station::new("N7LEM", &modem).port("udp", "2m").client_at(&client_socket);
     let station = if netrom {
         let route = format!("route \"{LINBPQ}\" port=\"udp\" quality=200");

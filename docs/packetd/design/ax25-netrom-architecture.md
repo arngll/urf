@@ -4010,7 +4010,7 @@ control {
 }
 
 client {
-    address unix "/run/packetd/sessions.sock"   // where clients reach this node
+    address unix "/run/packetd/client.sock"   // where clients reach this node
 }
 
 modem "tw" {

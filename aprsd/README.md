@@ -25,7 +25,7 @@ The configuration is a KDL document:
 
 ```kdl
 daemon {
-    address unix "/run/packetd/sessions.sock"
+    address unix "/run/packetd/client.sock"
 }
 serve {
     address unix "/run/aprsd/aprs.sock"

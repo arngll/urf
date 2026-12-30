@@ -97,14 +97,14 @@ fn the_tnc_section_says_where_packetd_is_controlled() {
 station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 tnc {
     control unix "/run/packetd-control/control.sock"
-    address unix "/run/packetd/sessions.sock"
+    address unix "/run/packetd/client.sock"
 }
 "#,
     );
     let control = cfg.tnc.unwrap().control;
     assert_eq!(control, Some("/run/packetd-control/control.sock".parse().unwrap()));
     let over_tcp =
-        r#"tnc { control url "http://127.0.0.1:1"; address unix "/run/packetd/sessions.sock" }"#;
+        r#"tnc { control url "http://127.0.0.1:1"; address unix "/run/packetd/client.sock" }"#;
     assert_eq!(
         parse(over_tcp).unwrap_err().to_string(),
         "configuration does not match the schema:\n  line 1: unknown address kind \"url\" in tnc; a control address is unix"
@@ -117,7 +117,7 @@ fn the_tnc_section_says_where_packetd_passes_descriptors() {
         r#"
 station { id "N7LEM"; storage "/var/lib/urf"; sockets "/run/urf" }
 tnc {
-    address unix "/run/packetd/sessions.sock"
+    address unix "/run/packetd/client.sock"
     descriptors unix "/run/packetd/descriptors.sock"
 }
 "#,
@@ -476,7 +476,7 @@ station {
     sockets "/run/urf"
 }
 tnc {
-    address unix "/run/packetd/sessions.sock"
+    address unix "/run/packetd/client.sock"
 }
 services {
     telnet {
@@ -492,7 +492,7 @@ services {
     );
     assert_eq!(
         cfg.tnc.unwrap().address,
-        urf::dial::Address::Unix("/run/packetd/sessions.sock".into())
+        urf::dial::Address::Unix("/run/packetd/client.sock".into())
     );
     let svc = cfg.services.unwrap();
     let telnet = svc.telnet.unwrap();
@@ -2623,7 +2623,7 @@ services {
 const TNC: &str = r#"
 tnc {
     control unix "/run/packetd-control/control.sock"
-    address unix "/run/packetd/sessions.sock"
+    address unix "/run/packetd/client.sock"
 }
 "#;
 

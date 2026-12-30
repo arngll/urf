@@ -731,7 +731,7 @@ mod tests {
         let kdl = format!(
             "station {{ id \"N7LEM\"; storage \"/var/lib/urf\"; sockets \"/run/urf\" }}\n\
              netrom {{ id \"N7LEM-9\" }}\n\
-             tnc {{ address unix \"/run/packetd/sessions.sock\" }}\n{rest}"
+             tnc {{ address unix \"/run/packetd/client.sock\" }}\n{rest}"
         );
         let config = crate::testing::parse(&kdl).unwrap();
         Destinations::from_config(&config).unwrap_err().to_string()
