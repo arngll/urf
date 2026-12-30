@@ -10,7 +10,7 @@ use urf::station;
 
 use super::{NotSent, Routes, Station, pattern};
 use crate::hops::{Broadcast, Hop};
-use crate::testing::{DISC, I, SABM, SABME, ack, arngll, frame, ui};
+use crate::testing::{DISC, I, SABM, SABME, ack, arngll, asking, frame, ui};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -277,7 +277,7 @@ fn an_arngll_relay_is_learned_when_it_has_sent_the_frame_and_not_before() {
 #[test]
 fn an_arngll_station_that_acknowledges_is_learned() {
     let mut routes = inet();
-    routes.heard(&ack("N7LEM"), HB1BBS, Instant::now());
+    routes.heard(&ack("N7LEM", 0x1234), HB1BBS, Instant::now());
     assert_eq!(to_arngll(&mut routes, "N7LEM"), Ok(vec![HB1BBS]));
 }
 
@@ -313,11 +313,91 @@ fn a_route_pins_no_arngll_station() {
 }
 
 #[test]
-fn an_arngll_group_frame_and_an_acknowledgment_go_to_every_address_that_the_line_allows() {
+fn an_arngll_group_frame_goes_to_every_address_that_the_line_allows() {
     let mut routes = inet();
     let beacon = arngll(HamAddr::BROADCAST, "KZ2X", None);
     assert_eq!(routes.addresses_for(&beacon, Instant::now()), Ok(EVERY.to_vec()));
-    assert_eq!(routes.addresses_for(&ack("KZ2X"), Instant::now()), Ok(EVERY.to_vec()));
+}
+
+const FROM_N7LEM: u16 = 0x8515;
+
+fn acknowledging(routes: &mut Routes<&'static str>, checksum: u16, now: Instant) -> SentTo {
+    routes.addresses_for(&ack("KZ2X", checksum), now)
+}
+
+#[test]
+fn an_acknowledgment_goes_once_to_the_address_the_frame_it_answers_came_from() {
+    let now = Instant::now();
+    for allowed in [false, true] {
+        let mut routes = Routes::new(
+            [("kw1u".parse().unwrap(), KW1U), (Station::Any, UNNAMED)],
+            Broadcast { names: vec![], arngll: allowed },
+        );
+        routes.heard(&asking(ham("KZ2X"), "N7LEM", None), HB1BBS, now);
+        routes.heard(&arngll(HamAddr::BROADCAST, "N7LEM", None), UNNAMED, now);
+        assert_eq!(acknowledging(&mut routes, FROM_N7LEM, now), Ok(vec![HB1BBS]));
+        assert_eq!(
+            acknowledging(&mut routes, FROM_N7LEM, now),
+            Err(NotSent::Unasked(FROM_N7LEM)),
+            "it is forgotten once used"
+        );
+    }
+}
+
+#[test]
+fn an_acknowledgment_of_a_frame_that_was_not_heard_or_did_not_ask_is_not_sent() {
+    let now = Instant::now();
+    let mut routes = inet();
+    routes.heard(&arngll(ham("KZ2X"), "N7LEM", None), HB1BBS, now);
+    routes.heard(&asking(HamAddr::BROADCAST, "N7LEM", None), HB1BBS, now);
+    let refused = acknowledging(&mut routes, FROM_N7LEM, now).unwrap_err();
+    assert_eq!(refused, NotSent::Unasked(FROM_N7LEM));
+    assert_eq!(
+        refused.to_string(),
+        "no frame has been heard that asks for the ARNGLL acknowledgment 8515"
+    );
+}
+
+#[test]
+fn a_relay_that_passes_an_acknowledgment_back_finds_the_sender_of_the_frame_it_relayed() {
+    let now = Instant::now();
+    let mut routes = inet();
+    let toward_vk3xx = asking(ham("KZ2X"), "N7LEM", Some(("VK3XX", Direction::Inbound)));
+    routes.heard(&toward_vk3xx, HB1BBS, now);
+    assert_eq!(acknowledging(&mut routes, 0xa7e2, now), Ok(vec![HB1BBS]));
+}
+
+#[test]
+fn a_frame_that_asks_again_from_another_address_is_acknowledged_there() {
+    let now = Instant::now();
+    let mut routes = inet();
+    let asks = asking(ham("KZ2X"), "N7LEM", None);
+    routes.heard(&asks, UNNAMED, now);
+    routes.heard(&asks, HB1BBS, now + SECOND);
+    assert_eq!(acknowledging(&mut routes, FROM_N7LEM, now + SECOND), Ok(vec![HB1BBS]));
+}
+
+#[test]
+fn a_frame_that_asked_is_forgotten_after_an_hour() {
+    let start = Instant::now();
+    let asks = asking(ham("KZ2X"), "N7LEM", None);
+    let unasked = Err(NotSent::Unasked(FROM_N7LEM));
+    let last = start + 60 * MINUTE - SECOND;
+    for (now, expected) in [(last, Ok(vec![HB1BBS])), (start + 60 * MINUTE, unasked)] {
+        let mut routes = inet();
+        routes.heard(&asks, HB1BBS, start);
+        assert_eq!(acknowledging(&mut routes, FROM_N7LEM, now), expected);
+    }
+}
+
+#[test]
+fn a_frame_that_asked_is_forgotten_with_the_address_it_came_from() {
+    let now = Instant::now();
+    let mut routes = inet();
+    routes.heard(&asking(ham("KZ2X"), "N7LEM", None), HB1BBS, now);
+    routes.forget(HB1BBS);
+    let unasked = Err(NotSent::Unasked(FROM_N7LEM));
+    assert_eq!(acknowledging(&mut routes, FROM_N7LEM, now), unasked);
 }
 
 #[test]

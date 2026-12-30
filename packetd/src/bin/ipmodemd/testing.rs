@@ -26,12 +26,20 @@ pub(crate) fn frame(dst: &str, src: &str, via: &[(&str, bool)], rest: &[u8]) -> 
 }
 
 pub(crate) fn arngll(dst: HamAddr, src: &str, relay: Option<(&str, Direction)>) -> Vec<u8> {
-    let relay = relay.map(|(relay, direction)| (ham(relay), direction));
-    FrameInfo::data(dst, ham(src), relay).to_vec(b"hi")
+    data(dst, src, relay).to_vec(b"hi")
 }
 
-pub(crate) fn ack(from: &str) -> Vec<u8> {
-    Ack { acs: 0x1234, from: ham(from) }.frame().to_vec(&[])
+pub(crate) fn asking(dst: HamAddr, src: &str, relay: Option<(&str, Direction)>) -> Vec<u8> {
+    data(dst, src, relay).with_ack_requested(true).to_vec(b"hi")
+}
+
+fn data(dst: HamAddr, src: &str, relay: Option<(&str, Direction)>) -> FrameInfo {
+    let relay = relay.map(|(relay, direction)| (ham(relay), direction));
+    FrameInfo::data(dst, ham(src), relay)
+}
+
+pub(crate) fn ack(from: &str, acs: u16) -> Vec<u8> {
+    Ack { acs, from: ham(from) }.frame().to_vec(&[])
 }
 
 fn subfield(address: &str, high_bit: bool, last: bool) -> [u8; 7] {

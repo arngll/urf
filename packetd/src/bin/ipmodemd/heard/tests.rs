@@ -49,6 +49,14 @@ fn one_more_than_the_table_holds_takes_the_place_of_the_one_heard_longest_ago() 
 }
 
 #[test]
+fn what_is_taken_is_gone() {
+    let mut table = table();
+    table.heard("N7LEM", 1, Instant::now());
+    assert_eq!(table.take(&"N7LEM"), Some(1));
+    assert_eq!(table.take(&"N7LEM"), None);
+}
+
+#[test]
 fn every_entry_with_a_value_is_forgotten_and_no_other() {
     let start = Instant::now();
     let mut table = table();
