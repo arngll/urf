@@ -48,6 +48,7 @@ impl Mac {
                 layer3: [(Owner::Netrom, local_id)].into(),
                 ..Answers::default()
             }),
+            switch: None,
             digipeat_to: None,
             digipeat: Digipeat::On,
             digipeat_n_n: Vec::new(),
@@ -157,6 +158,11 @@ impl Mac {
     pub(crate) fn with_digipeat(mut self, ids: Vec<station::Id>, to: Option<Num>) -> Self {
         self.answer(Answers { digipeat: ids, ..self.answering() });
         self.digipeat_to = to;
+        self
+    }
+
+    pub(crate) fn with_switch(mut self, name: &str) -> Self {
+        self.switch = Some(name.into());
         self
     }
 

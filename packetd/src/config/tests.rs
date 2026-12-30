@@ -11,6 +11,7 @@ use urf::station::testing::id;
 impl PortConfig {
     pub(crate) fn for_tests(name: &str) -> Self {
         PortConfig {
+            switch: None,
             digipeat_to: None,
             digipeat: Digipeat::On,
             digipeat_n_n: Vec::new(),
@@ -1952,6 +1953,45 @@ fn a_port_with_a_bad_modulation_or_timer_is_refused() {
     assert_eq!(
         refusal(&config_with_ax25("t1 -1")),
         "port \"vhf\" t1 = \"-1\": expected an integer from 0 to 18446744073709551615"
+    );
+}
+
+fn with_uhf(vhf: &str, uhf: &str) -> String {
+    let vhf = config_with_ax25(vhf);
+    format!(
+        "{vhf}
+port \"uhf\" {{
+    modem \"tw\"
+    channel \"70cm\"
+    modulation \"G3RUH9600\"
+    framing \"HDLC\"
+    {uhf}
+}}
+"
+    )
+}
+
+#[test]
+fn ports_that_name_the_same_switch_are_joined_and_the_summary_lists_them() {
+    let config = Config::parse(&with_uhf("switch \"lan\"", "switch \"lan\"")).unwrap();
+    assert_eq!(config.ports["vhf"].switch, Some("lan".into()));
+    assert_eq!(config.ports["uhf"].switch, Some("lan".into()));
+    assert_eq!(config.summary().last().unwrap(), "switch lan: ports vhf, uhf");
+
+    let apart = Config::parse(&with_uhf("", "")).unwrap();
+    assert_eq!(apart.ports["vhf"].switch, None);
+    assert!(!apart.summary().iter().any(|line| line.starts_with("switch")));
+}
+
+#[test]
+fn a_switch_with_one_port_is_refused() {
+    assert_eq!(
+        refusal(&with_uhf("switch \"lan\"", "")),
+        "port \"vhf\" switch = \"lan\": no other port names this switch, and a switch joins at least two"
+    );
+    assert_eq!(
+        refusal(&with_uhf("switch \"lan\"", "switch \"Lan\"")),
+        "port \"uhf\" switch = \"Lan\": no other port names this switch, and a switch joins at least two"
     );
 }
 
