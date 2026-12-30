@@ -44,19 +44,14 @@ impl Command {
         let offered = client.ports().await.context("Ports")?;
         let offered: Vec<port::Name> = offered.into_iter().map(|port| port.name).collect();
         let watch = watch(self.ports, &offered)?;
-        let ended = client.registration().borrow().over();
         let mut monitor = client.monitor(watch).await.context("Monitor")?;
-        loop {
-            let event = tokio::select! {
-                biased;
-                Some(event) = monitor.next() => event,
-                () = ended.cancelled() => bail!("packetd ended the stream of frames"),
-            };
+        while let Some(event) = monitor.next().await {
             if let Some(text) = shown(&event) {
                 writeln!(out, "{text}")?;
                 out.flush()?;
             }
         }
+        bail!("packetd ended the stream of frames")
     }
 }
 

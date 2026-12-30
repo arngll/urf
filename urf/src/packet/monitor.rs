@@ -5,7 +5,7 @@ use packet_api::v1::packet_client::PacketClient;
 use tokio::sync::mpsc;
 use tonic::Streaming;
 
-use super::{Error, Handle, retrying};
+use super::{Error, Gone, Handle, retrying};
 use crate::monitor::wire::{Event, Watch};
 
 const EVENTS: usize = 64;
@@ -65,6 +65,7 @@ impl Watching {
                         backoff.reset();
                     }
                 }
+                Err(Error::Gone(Gone::Ended)) => return,
                 Err(why) => ::log::debug!("monitoring again: {why}"),
             }
             tokio::time::sleep(backoff.wait()).await;
