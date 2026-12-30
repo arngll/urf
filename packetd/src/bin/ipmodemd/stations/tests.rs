@@ -3,8 +3,9 @@
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
+use protocol::hops::Hop;
+
 use super::*;
-use crate::hops::Hop;
 use crate::routes::{NotSent, pattern};
 use crate::testing::ui;
 

@@ -5730,9 +5730,10 @@ neither named nor learned is not sent, and the answer to packetd names
 the station.  No frame of a link can therefore reach more than one host.
 An ARNGLL frame is for its relay, if it has one that has not sent it, or
 else its destination, and goes to the address that station was last
-heard from.  One for a group address, or an acknowledgment, goes to
-every address of a channel whose `broadcast` line says `arngll=#true`
-and is refused on any other.  `Routes` in `ipmodemd/routes.rs` makes the
+heard from.  One for a group address goes to every address of a channel
+whose `broadcast` line says `arngll=#true` and is refused on any other.
+An acknowledgment goes to the address that the frame it answers came
+from.  `Routes` in `ipmodemd/routes.rs` makes the
 choice, without I/O.
 
 A route gives its host by IP address or by DNS name, as many AXUDP
@@ -5756,7 +5757,7 @@ takes strangers: the address becomes one of the channel's, to be learned
 from and sent to, until an hour passes with nothing from it.  A socket has
 at most 64 strangers, and a new one takes the place of the one heard least
 recently.  Strangers and learned stations are kept in the same kind of
-table (`heard::Table` in `ipmodemd/heard.rs`).
+table (`protocol::heard::Table`).
 
 An error in receiving on a UDP socket ends ipmodemd with that error, and
 stationd starts it again.  If it stayed up it could still send, but it

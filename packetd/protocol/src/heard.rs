@@ -2,14 +2,12 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::time::Duration;
-
-use tokio::time::Instant;
+use std::time::{Duration, Instant};
 
 const FORGOTTEN_AFTER: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Debug)]
-pub(crate) struct Table<K, V> {
+pub struct Table<K, V> {
     most: usize,
     entries: HashMap<K, Entry<V>>,
 }
@@ -21,15 +19,15 @@ struct Entry<V> {
 }
 
 impl<K: Copy + Eq + Hash, V: PartialEq> Table<K, V> {
-    pub(crate) fn holding(most: usize) -> Self {
+    pub fn holding(most: usize) -> Self {
         Self { most, entries: HashMap::new() }
     }
 
-    pub(crate) fn get(&self, key: &K) -> Option<&V> {
+    pub fn get(&self, key: &K) -> Option<&V> {
         self.entries.get(key).map(|entry| &entry.value)
     }
 
-    pub(crate) fn heard(&mut self, key: K, value: V, now: Instant) -> Option<K> {
+    pub fn heard(&mut self, key: K, value: V, now: Instant) -> Option<K> {
         let mut forgotten = None;
         if !self.entries.contains_key(&key) && self.entries.len() >= self.most {
             forgotten =
@@ -42,20 +40,19 @@ impl<K: Copy + Eq + Hash, V: PartialEq> Table<K, V> {
         forgotten
     }
 
-    pub(crate) fn take(&mut self, key: &K) -> Option<V> {
+    pub fn take(&mut self, key: &K) -> Option<V> {
         self.entries.remove(key).map(|entry| entry.value)
     }
 
-    pub(crate) fn forget_silent(&mut self, now: Instant) -> Vec<K> {
+    pub fn forget_silent(&mut self, now: Instant) -> Vec<K> {
         let silent = |last: Instant| now.duration_since(last) >= FORGOTTEN_AFTER;
         self.entries.extract_if(|_, entry| silent(entry.last)).map(|(key, _)| key).collect()
     }
 
-    pub(crate) fn forget_value(&mut self, value: &V) {
+    pub fn forget_value(&mut self, value: &V) {
         self.entries.retain(|_, entry| entry.value != *value);
     }
 }
 
 #[cfg(test)]
-#[path = "heard/tests.rs"]
 mod tests;

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: ISC
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use protocol::arngll::Direction;
-use tokio::time::Instant;
+use protocol::hops::Hop;
 use urf::arngll::testing::ham;
 use urf::arngll::{Address, HamAddr};
 use urf::station;
 
 use super::{NotSent, Routes, Station, pattern};
-use crate::hops::{Broadcast, Hop};
+use crate::broadcast_line::Broadcast;
 use crate::testing::{DISC, I, SABM, SABME, ack, arngll, asking, frame, ui};
 
 const SECOND: Duration = Duration::from_secs(1);

@@ -83,14 +83,12 @@ use routes::NotSent;
 use sockets::{Sockets, Udp};
 use stations::{Address, Stations};
 
+#[path = "ipmodemd/broadcast_line.rs"]
+mod broadcast_line;
 #[path = "ipmodemd/callers.rs"]
 mod callers;
 #[path = "ipmodemd/config.rs"]
 mod config;
-#[path = "ipmodemd/heard.rs"]
-mod heard;
-#[path = "ipmodemd/hops.rs"]
-mod hops;
 #[path = "ipmodemd/peer.rs"]
 mod peer;
 #[path = "ipmodemd/routes.rs"]
@@ -248,7 +246,7 @@ fn frame_in(datagram: &[u8]) -> Option<&[u8]> {
         return None;
     }
     let frame = &datagram[..datagram.len() - 2];
-    if datagram.len() == KEEPALIVE && hops::Frame::parse(frame).is_none() {
+    if datagram.len() == KEEPALIVE && protocol::classify(frame).is_err() {
         return None;
     }
     Some(frame)
@@ -352,12 +350,12 @@ impl Reception {
     }
 
     fn heard(&self, frame: &[u8], peer: usize) {
-        self.stations().heard(frame, peer, Instant::now());
+        self.stations().heard(frame, peer, Instant::now().into_std());
         self.deliver(frame);
     }
 
     fn heard_stranger(&self, socket: usize, at: SocketAddr, frame: Option<&[u8]>) {
-        self.stations().heard_stranger(socket, at, frame, Instant::now());
+        self.stations().heard_stranger(socket, at, frame, Instant::now().into_std());
         if let Some(frame) = frame {
             self.deliver(frame);
         }
@@ -635,7 +633,8 @@ impl Ipmodemd {
             return refused(unknown_channel(&request.channel));
         };
         let frame = &request.payload;
-        let found = channel.reception.stations().addresses_for(frame, Instant::now());
+        let now = Instant::now().into_std();
+        let found = channel.reception.stations().addresses_for(frame, now);
         let addresses = match found {
             Ok(addresses) => addresses,
             Err(why) => {

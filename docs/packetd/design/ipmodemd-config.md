@@ -419,9 +419,10 @@ neither AX.25 nor ARNGLL is refused too.
 
 The two protocols differ in which stations have handled a frame, which
 is next, whether the frame is a broadcast, and whether it asks for an
-acknowledgment.  `Frame` in `ipmodemd/hops.rs` answers those four
-questions for both, and `Routes` in `ipmodemd/routes.rs` chooses the
-addresses without knowing which protocol a frame is.
+acknowledgment.  `protocol::hops` answers for both, except that
+`Broadcast` in `ipmodemd/broadcast_line.rs` says what the channel's
+`broadcast` line makes a broadcast.  `Routes` in `ipmodemd/routes.rs`
+chooses the addresses without knowing which protocol a frame is.
 
 A datagram of nine octets is a keepalive, and ipmodemd drops it.  An
 ARNGLL acknowledgment from a callsign of four to six characters is nine

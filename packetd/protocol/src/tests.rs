@@ -7,6 +7,7 @@ use urf::station::testing::id;
 use urf_protocol::ax25::Pid;
 
 pub(crate) mod fixtures;
+pub(crate) mod frames;
 pub(crate) mod strategy;
 
 // Known AX.25 frame (Figure 3.4 from Task 6): NJ7P ← N7LEM, I frame.

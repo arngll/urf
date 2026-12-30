@@ -14,7 +14,7 @@ use urf::listen::Listen;
 use urf::station::{Callsign, Id};
 
 use super::Framing;
-use super::hops::Broadcast;
+use super::broadcast_line::Broadcast;
 use super::peer::{Address, Families, Host};
 use super::routes::{Station, pattern};
 

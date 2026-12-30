@@ -3,13 +3,14 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
+use std::time::Instant;
 
-use tokio::time::Instant;
+use protocol::heard;
+use protocol::hops::Hop;
 use urf::arngll::HamAddr;
 use urf::station::{self, Callsign, Id, Pattern};
 
-use super::heard;
-use super::hops::{Broadcast, Frame, Hop, To};
+use super::broadcast_line::{Broadcast, To};
 
 const MOST_LEARNED: usize = 1024;
 
@@ -106,10 +107,10 @@ impl<A: Copy + Eq> Routes<A> {
         self.asked.forget_value(&address);
     }
 
-    pub(crate) fn heard(&mut self, frame: &[u8], from: A, now: Instant) {
+    pub(crate) fn heard(&mut self, raw: &[u8], from: A, now: Instant) {
         self.forget_silent(now);
-        let Some(frame) = Frame::parse(frame) else { return };
-        if let Some(acknowledgment) = frame.asks_for() {
+        let Ok(frame) = protocol::classify(raw) else { return };
+        if let Some(acknowledgment) = frame.asks_for(raw) {
             self.asked.heard(acknowledgment, from, now);
         }
         for hop in frame.handled_by() {
@@ -121,8 +122,8 @@ impl<A: Copy + Eq> Routes<A> {
 
     pub(crate) fn addresses_for(&mut self, frame: &[u8], now: Instant) -> Result<Vec<A>, NotSent> {
         self.forget_silent(now);
-        let frame = Frame::parse(frame).ok_or(NotSent::Unreadable)?;
-        let next = match frame.goes_to(&self.broadcast)? {
+        let frame = protocol::classify(frame).map_err(|_| NotSent::Unreadable)?;
+        let next = match self.broadcast.goes_to(&frame)? {
             To::Every => return Ok(self.addresses.clone()),
             To::SenderOf(acknowledged) => {
                 let sender = self.asked.take(&acknowledged);
@@ -142,7 +143,9 @@ impl<A: Copy + Eq> Routes<A> {
     }
 
     fn named(&self, hop: Hop) -> Option<A> {
-        hop.route_names()?.iter().find_map(|name| self.named.get(name)).copied()
+        let Hop::Ax25(id) = hop else { return None };
+        let names = [id.into(), Pattern { callsign: id.callsign(), ssid: None }];
+        names.iter().find_map(|name| self.named.get(name)).copied()
     }
 }
 

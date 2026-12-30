@@ -2,11 +2,11 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::time::Instant;
 
-use tokio::time::Instant;
+use protocol::heard;
 
-use super::heard;
-use super::hops::Broadcast;
+use super::broadcast_line::Broadcast;
 use super::routes::{NotSent, Routes, Station};
 
 const MOST_STRANGERS: usize = 64;
