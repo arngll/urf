@@ -494,7 +494,11 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(&pair.client_socket, ax25_listen("N7LEM")));
-    let server = runtime.spawn(say_and_hang_up(listener, greeting.leak()));
+    let server = runtime.spawn(async move {
+        let taken = listener.accept_as_a_stream().await;
+        taken.say(&greeting).await;
+        taken.hang_up().await;
+    });
     let mut frames = runtime.block_on(watch(&pair.client_socket));
 
     let mut node = Node::login(pair.telnet);
@@ -575,7 +579,7 @@ fn linbpq_asks_with_srej_for_the_frame_it_missed_and_packetd_sends_that_one_alon
         "G8BPQ-1",
         Setup {
             loss: Some(LOSES_THE_EIGHTH_FRAME),
-            port: "t1 \"10s\"\nt2 \"9s\"",
+            port: "t1 \"10s\"\nt2 \"9s\"\npaclen 256",
             ..Setup::default()
         },
     );

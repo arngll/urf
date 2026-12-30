@@ -289,23 +289,28 @@ pub async fn placed<P: Spoken>(client: Handle, (from, dial): (P::Name, P::Dial))
 }
 
 impl<P: Spoken> Listening<P> {
-    async fn rung(&mut self) -> Option<Circuit<P>> {
+    async fn rung(&mut self, settings: Settings<P::Setting>) -> Option<Circuit<P>> {
         loop {
             if let Arrival::Ring(mut rung) = self.endpoint.next().await? {
-                return Some(rung.answer(Settings::default()).await.expect("the call is answered"));
+                return Some(rung.answer(settings).await.expect("the call is answered"));
             }
         }
     }
 
     /// Take the first circuit, once packetd establishes it.
     pub async fn accept(mut self) -> Taken<P> {
-        let circuit = self.rung().await.expect("a call");
+        let circuit = self.rung(Settings::default()).await.expect("a call");
+        Taken { circuit, client: self.client, endpoint: Some(self.endpoint) }
+    }
+
+    pub async fn accept_as_a_stream(mut self) -> Taken<P> {
+        let circuit = self.rung(Settings::stream()).await.expect("a call");
         Taken { circuit, client: self.client, endpoint: Some(self.endpoint) }
     }
 
     pub async fn answer_all(mut self) {
         let mut answered = Vec::new();
-        while let Some(circuit) = self.rung().await {
+        while let Some(circuit) = self.rung(Settings::default()).await {
             answered.push(circuit);
         }
     }
