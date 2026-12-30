@@ -28,7 +28,8 @@ use crate::definitions::ValueType;
 use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
-use crate::node::network_commands::{absent, netrom_nodes, netrom_routes};
+use crate::node::network_commands::{absent, listed, route_to};
+use crate::node::network_listings;
 use crate::session::State;
 use urf::port;
 
@@ -182,12 +183,22 @@ impl Commands for StationCommands {
                 };
                 Ok(Evaluated::text(command::MheardExtDisplay { entries, tz, verbose }.format()))
             }
-            Self::Nodes { node } => Ok(Evaluated::text(netrom_nodes(&context.packet, node).await)),
+            Self::Nodes { node: None } => {
+                Ok(listed(&context.packet, "nodes", network_listings::netrom_nodes).await)
+            }
+            Self::Nodes { node: Some(name) } => {
+                let route = |networks: &urf::packetd::Networks| {
+                    route_to(network_listings::netrom_route(networks, &name))
+                };
+                Ok(listed(&context.packet, "nodes", route).await)
+            }
             Self::Links => Ok(Evaluated::text(match context.packet.status().await {
                 Ok(status) => commands::cmd_links(&status, context.clock.now()).format(),
                 Err(why) => absent("links", &why).into(),
             })),
-            Self::Routes => Ok(Evaluated::text(netrom_routes(&context.packet).await)),
+            Self::Routes => {
+                Ok(listed(&context.packet, "routes", network_listings::netrom_routes).await)
+            }
         }
     }
 }

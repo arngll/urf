@@ -477,7 +477,7 @@ impl Defined for CommandStack {
 const CATEGORY_ORDER: &[&str] = &[
     "Session",
     "Info",
-    "NET/ROM",
+    "Networks",
     "Ports",
     "BBS",
     "Mail",

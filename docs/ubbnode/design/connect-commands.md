@@ -1,7 +1,7 @@
 # Connect commands and each network's listings
 
-`CONNECT`, `AC`, `NC`, `RC`, `FC`, `NNODES` and `NROUTES` are built.  The
-listings of FlexNet and ROSE are not, so `NODES` and `ROUTES` print only
+The five connect commands and each network's two listings are built.
+`NODES` and `ROUTES` do not combine the networks yet, and print only
 NET/ROM's tables.
 
 ## The problem
@@ -167,16 +167,17 @@ what can be reached, and `routes` are the neighbors that calls go
 through.  ROSE keeps its own words, as the owner decided the same day:
 "stick with what rose says.  The prefix is a route."  ROSE's routes are
 its table of address prefixes, and its nodes are the neighbors those
-routes name.
+routes name, together with any other neighbor that has a ROSE link to this
+node.
 
 | Command | What it prints |
 |---|---|
 | `NNODES` | NET/ROM's destinations, as `NODES` prints today; `NNODES name` the routes to one |
 | `NROUTES` | NET/ROM's neighbors, as `ROUTES` prints today |
-| `FNODES` | FlexNet's destinations: each one's lowest address and highest SSID, its cost and its neighbor; `FNODES address` the route to one, with its port and whether it is held down |
-| `FROUTES` | FlexNet's neighbors: each one's address and port, and whether its link is up |
+| `FNODES` | FlexNet's destinations: each one's callsign and range of SSIDs, its cost and its neighbor; `FNODES address` the route to one, with its port and whether it is held down |
+| `FROUTES` | FlexNet's neighbors: each one's port and address, whether its link is up, and its cost when FlexNet has a route to it |
 | `RROUTES` | ROSE's routes: each prefix, how many of its digits must match, the neighbor and the port |
-| `RNODES` | ROSE's neighbor nodes: each one's address and port, whether its link is restarted or out of order, and how many calls it carries |
+| `RNODES` | ROSE's neighbor nodes: each one's port and address, how many calls its link carries, and whether the link is out of order or not restarted |
 | `NODES` | Every network's `nodes` listing, one section for each network the station does |
 | `ROUTES` | Every network's `routes` listing, in the same way |
 
@@ -204,11 +205,15 @@ ROSE nodes:
 f6bvp F6BVP-11  2 calls
 KZ2X > RROUTES
 ROSE routes:
-2080    4 f6bvp F6BVP-11
-3020    4 vhf   VE7APU-9
+2080        4 f6bvp F6BVP-11
+3020        4 vhf   VE7APU-9
 KZ2X > FNODES DB0RGB-3
 Route to DB0RGB 0-9
 > 47 inet DB0FHN
+KZ2X > FROUTES
+FlexNet routes:
+inet DB0FHN    up 12
+vhf  DB0ODW    down
 ```
 
 `FROUTES` takes its neighbors from two places, because `NeighborStat` says

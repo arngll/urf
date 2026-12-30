@@ -5,3 +5,9 @@ command "fc" category="Session" returns="text" {
         param "address" type="station" help="The station to call"
     }
 }
+command "fn*odes" category="Networks" help="FlexNet destinations" returns="text" {
+    args {
+        param "address" type="station" min=0 help="A station, for the route to it"
+    }
+}
+command "fr*outes" category="Networks" help="FlexNet neighbors" returns="text"

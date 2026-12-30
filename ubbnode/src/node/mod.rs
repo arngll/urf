@@ -11,6 +11,7 @@
 pub(crate) mod connect;
 pub(crate) mod mode;
 pub(crate) mod network_commands;
+pub(crate) mod network_listings;
 pub(crate) mod node_commands;
 pub(crate) mod service_commands;
 pub(crate) mod station_commands;

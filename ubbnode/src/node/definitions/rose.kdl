@@ -6,3 +6,5 @@ command "rc" category="Session" returns="text" {
         param "station" type="station" min=0 help="The station to call there"
     }
 }
+command "rr*outes" category="Networks" help="ROSE routes" returns="text"
+command "rn*odes" category="Networks" help="ROSE neighbors" returns="text"

@@ -96,13 +96,14 @@ These are the commands of each parser.  The definitions are in
 
 **Station** (always present):
 - Ports: PORTS, MHEARD and its variants
-- NET/ROM: NODES, LINKS, ROUTES
+- Networks: NODES, LINKS, ROUTES
 
 **AX.25** (always present), **NET/ROM**, **ROSE** and **FlexNet** (each if
 configured):
 - AC, NC, RC and FC, which place a call by that protocol
   ([connect-commands](connect-commands.md))
-- NNODES and NROUTES, which list NET/ROM's tables
+- NNODES and NROUTES, FNODES and FROUTES, and RNODES and RROUTES, which list
+  what one network knows
 
 **White Pages and CMS** (always present):
 - WP, CMS, FLMSG
@@ -181,7 +182,7 @@ category, sorts them alphabetically within each category, and formats
 them with category headers:
 
 ```
-NET/ROM:
+Networks:
   L[INKS]     Live links and circuits
   N[ODES]     NET/ROM nodes
   R[OUTES]    NET/ROM neighbors

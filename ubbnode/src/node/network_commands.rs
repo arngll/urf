@@ -2,8 +2,6 @@
 
 use crate::command::eval::Commands;
 use crate::command::eval::Evaluated;
-use crate::command::format::ResponseFormat;
-use crate::commands;
 use crate::definitions::Binding;
 use crate::definitions::Diagnostic;
 use crate::definitions::Invocation;
@@ -14,11 +12,13 @@ use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
 use crate::definitions::parsed_once;
 use crate::node::connect::Target;
+use crate::node::network_listings;
 use crate::session::State;
 use async_trait::async_trait;
 use bstr::BString;
 use std::sync::Arc;
-use urf::netrom::routing;
+use urf::packetd::Networks;
+use urf::packetd::Protocol;
 use urf::packetd::ProtocolError;
 use urf::rose;
 use urf::station;
@@ -36,7 +36,7 @@ parsed_once! { pub(crate) fn flexnet_definitions() -> Binding<FlexnetCommands> =
 
 #[derive(Clone)]
 pub(crate) struct NetworkHandles {
-    pub packet: Arc<urf::packetd::Protocol>,
+    pub packet: Arc<Protocol>,
     pub config: Arc<urf_config::Config>,
 }
 
@@ -92,29 +92,26 @@ pub(super) fn absent(what: &str, why: &ProtocolError) -> String {
     }
 }
 
-async fn tables(packet: &urf::packetd::Protocol, what: &str) -> Result<routing::Tables, String> {
-    packet.routes().await.map_err(|e| absent(what, &e))
+pub(super) async fn listed(
+    packet: &Protocol,
+    what: &str,
+    print: impl FnOnce(&Networks) -> BString + Send,
+) -> Evaluated {
+    Evaluated::text(match packet.networks().await {
+        Ok(networks) => print(&networks),
+        Err(why) => absent(what, &why).into(),
+    })
 }
 
-pub(super) async fn netrom_nodes(
-    packet: &urf::packetd::Protocol,
-    node: Option<BString>,
-) -> BString {
-    match tables(packet, "nodes").await {
-        Err(why) => why.into(),
-        Ok(tables) => match node {
-            None => commands::cmd_nodes(&tables).format(),
-            Some(name) => commands::cmd_node(&tables, &name)
-                .map_or_else(|| "Not found\n".into(), |routes| routes.format()),
-        },
-    }
+pub(super) fn route_to(route: Option<BString>) -> BString {
+    route.unwrap_or_else(|| "Not found\n".into())
 }
 
-pub(super) async fn netrom_routes(packet: &urf::packetd::Protocol) -> BString {
-    match tables(packet, "routes").await {
-        Ok(tables) => commands::cmd_routes(&tables).format(),
-        Err(why) => why.into(),
-    }
+fn station_opt(bound: &Invocation<'_>, name: &str) -> Result<Option<station::Id>, Diagnostic> {
+    Ok(match bound.param(name)? {
+        Some(Value::Station(id)) => Some(*id),
+        _ => None,
+    })
 }
 
 const NETROM_SIGNATURES: &[Signature] = &[
@@ -168,24 +165,39 @@ impl Commands for NetromCommands {
             Self::Connect { dst } => {
                 Ok(Target::Netrom { dst }.call("NC", &context.packet, &context.config).await)
             }
-            Self::Nodes { node } => Ok(Evaluated::text(netrom_nodes(&context.packet, node).await)),
-            Self::Routes => Ok(Evaluated::text(netrom_routes(&context.packet).await)),
+            Self::Nodes { node: None } => {
+                Ok(listed(&context.packet, "nodes", network_listings::netrom_nodes).await)
+            }
+            Self::Nodes { node: Some(name) } => {
+                let route =
+                    |networks: &Networks| route_to(network_listings::netrom_route(networks, &name));
+                Ok(listed(&context.packet, "nodes", route).await)
+            }
+            Self::Routes => {
+                Ok(listed(&context.packet, "routes", network_listings::netrom_routes).await)
+            }
         }
     }
 }
 
-const ROSE_SIGNATURES: &[Signature] = &[Signature {
-    operation: "rc",
-    params: &[
-        Reads::required("address", ValueType::Word),
-        Reads::optional("station", ValueType::Station),
-    ],
-    quals: &[],
-}];
+const ROSE_SIGNATURES: &[Signature] = &[
+    Signature {
+        operation: "rc",
+        params: &[
+            Reads::required("address", ValueType::Word),
+            Reads::optional("station", ValueType::Station),
+        ],
+        quals: &[],
+    },
+    Signature { operation: "rroutes", params: &[], quals: &[] },
+    Signature { operation: "rnodes", params: &[], quals: &[] },
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RoseCommands {
     Call { dst: rose::Address, called: Option<station::Id> },
+    Routes,
+    Nodes,
 }
 
 fn x121(bound: &Invocation<'_>) -> Result<rose::Address, Diagnostic> {
@@ -205,13 +217,9 @@ impl Bound for RoseCommands {
 
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
-            "rc" => Ok(Self::Call {
-                dst: x121(bound)?,
-                called: match bound.param("station")? {
-                    Some(Value::Station(id)) => Some(*id),
-                    _ => None,
-                },
-            }),
+            "rc" => Ok(Self::Call { dst: x121(bound)?, called: station_opt(bound, "station")? }),
+            "rroutes" => Ok(Self::Routes),
+            "rnodes" => Ok(Self::Nodes),
             other => Err(Diagnostic::unknown(other)),
         }
     }
@@ -230,19 +238,33 @@ impl Commands for RoseCommands {
             Self::Call { dst, called } => {
                 Ok(Target::Rose { dst, called }.call("RC", &context.packet, &context.config).await)
             }
+            Self::Routes => {
+                Ok(listed(&context.packet, "routes", network_listings::rose_routes).await)
+            }
+            Self::Nodes => Ok(listed(&context.packet, "nodes", network_listings::rose_nodes).await),
         }
     }
 }
 
-const FLEXNET_SIGNATURES: &[Signature] = &[Signature {
-    operation: "fc",
-    params: &[Reads::required("address", ValueType::Station)],
-    quals: &[],
-}];
+const FLEXNET_SIGNATURES: &[Signature] = &[
+    Signature {
+        operation: "fc",
+        params: &[Reads::required("address", ValueType::Station)],
+        quals: &[],
+    },
+    Signature {
+        operation: "fnodes",
+        params: &[Reads::optional("address", ValueType::Station)],
+        quals: &[],
+    },
+    Signature { operation: "froutes", params: &[], quals: &[] },
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FlexnetCommands {
     Connect { dst: station::Id },
+    Nodes { address: Option<station::Id> },
+    Routes,
 }
 
 impl Bound for FlexnetCommands {
@@ -255,6 +277,8 @@ impl Bound for FlexnetCommands {
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
             "fc" => Ok(Self::Connect { dst: bound.station("address")? }),
+            "fnodes" => Ok(Self::Nodes { address: station_opt(bound, "address")? }),
+            "froutes" => Ok(Self::Routes),
             other => Err(Diagnostic::unknown(other)),
         }
     }
@@ -273,6 +297,23 @@ impl Commands for FlexnetCommands {
             Self::Connect { dst } => {
                 Ok(Target::Flexnet { dst }.call("FC", &context.packet, &context.config).await)
             }
+            Self::Nodes { address: None } => {
+                Ok(listed(&context.packet, "nodes", network_listings::flexnet_nodes).await)
+            }
+            Self::Nodes { address: Some(address) } => {
+                let route = |networks: &Networks| {
+                    route_to(network_listings::flexnet_route(networks, address))
+                };
+                Ok(listed(&context.packet, "nodes", route).await)
+            }
+            Self::Routes => {
+                let Some(node) = &context.config.flexnet else {
+                    return Ok(Evaluated::text("*** FROUTES: this station does not do FlexNet\n"));
+                };
+                let neighbors =
+                    |networks: &Networks| network_listings::flexnet_routes(networks, node);
+                Ok(listed(&context.packet, "routes", neighbors).await)
+            }
         }
     }
 }
@@ -289,6 +330,7 @@ mod tests {
         config_with_every_network, every_network, flexnet_destinations, test_state,
     };
     use urf::netrom::Alias;
+    use urf::netrom::routing;
     use urf::packetd::Networks;
     use urf::station::testing::id;
     use urf::station::wire::Routes;

@@ -5,9 +5,9 @@ command "nc" category="Session" returns="text" {
         param "node" type="station" help="The node's alias or address"
     }
 }
-command "nn*odes" category="NET/ROM" help="NET/ROM nodes" returns="text" {
+command "nn*odes" category="Networks" help="NET/ROM nodes" returns="text" {
     args {
         param "node" type="word" min=0 help="A node, for the routes to it"
     }
 }
-command "nr*outes" category="NET/ROM" help="NET/ROM neighbors" returns="text"
+command "nr*outes" category="Networks" help="NET/ROM neighbors" returns="text"
