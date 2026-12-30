@@ -108,15 +108,18 @@ impl Neighbor {
             PacketBody::RestartRequest { cause, .. } => {
                 out.calls_cleared = self.restarted;
                 self.restarted = true;
-                self.role = match cause {
-                    RestartCause::DteOriginated if self.t0_running => when_crossed,
-                    RestartCause::DteOriginated => Role::Dce,
-                    _ => Role::Dte,
-                };
-                self.stop_t0(&mut out);
+                if *cause == RestartCause::DteOriginated {
+                    self.role = Role::Dce;
+                } else {
+                    self.role = Role::Dte;
+                    self.stop_t0(&mut out);
+                }
                 out.transmit.push(on_channel_zero(PacketBody::RestartConfirmation));
             }
             PacketBody::RestartConfirmation => {
+                if self.restarted && self.t0_running {
+                    self.role = when_crossed;
+                }
                 self.restarted = true;
                 self.stop_t0(&mut out);
             }
@@ -128,11 +131,11 @@ impl Neighbor {
         out
     }
 
-    /// T0 ran out: RESTART REQUEST again.
+    /// T0 ran out: RESTART REQUEST again, unless the link is restarted.
     pub fn t0_expired(&mut self) -> Effects {
         let mut out = Effects::default();
         self.t0_running = false;
-        self.ask(&mut out);
+        self.ask_unless_asked(&mut out);
         out
     }
 

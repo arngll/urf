@@ -1446,14 +1446,14 @@ impl Rose {
     }
 
     fn neighbor_state(&self, via: Via<port::Num>) -> NeighborState {
-        let neighbor = self.links.own(via);
+        let restarted = self.is_restarted(via);
         NeighborState {
-            restarted: neighbor.is_some_and(Neighbor::is_restarted),
+            restarted,
             role: match self.role_with(via) {
                 neighbor::Role::Dte => Role::Dte,
                 neighbor::Role::Dce => Role::Dce,
             },
-            restart_again_at: self.timers.deadline(Timer::T0(via)),
+            restart_again_at: self.timers.deadline(Timer::T0(via)).filter(|_| !restarted),
             out_of_order_until: self.out_of_order_until(via),
             calls: self.calls.keys().filter(|key| key.0 == via).count(),
         }

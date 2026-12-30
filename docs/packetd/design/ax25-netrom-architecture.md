@@ -3544,7 +3544,7 @@ The link to one neighbor, `Neighbor`: nothing goes on it until it
 is restarted, RESTART REQUEST on channel 0 answered by RESTART
 CONFIRMATION or by the neighbor's own request, which is confirmed
 (`rose_link.c`); packets for calls wait meanwhile and go when it
-is; T0 (180 s) asks again; a lost link forgets what waited.  A packet
+is; T0 (180 s) asks again while it is not; a lost link forgets what waited.  A packet
 for a call that comes from the neighbor before then is discarded, and
 the restart asked for if it has not been: the restart would end the call
 at the neighbor, and a packet left from before it may name the channel
@@ -3569,6 +3569,22 @@ the role for a crossing each time a packet arrives on channel 0 and
 passes it to `on_channel_zero` (`Rose::role_when_restarts_cross`), so an
 option that is changed while the link is up counts from the next
 crossing on, and does not change the roles of a link already restarted.
+
+The crossing is settled when the neighbor's RESTART CONFIRMATION
+arrives, and not when its request does.  A request that arrives while
+ours is unanswered does not show that the neighbor has seen ours: it may
+have been down when we asked, or its program may have stopped before it
+answered.  Such a neighbor has asked and been answered, so it is the DTE.
+This node therefore becomes the DCE on the neighbor's request, as it does
+when it has not asked, and the link is restarted and carries calls.  T0
+goes on running, because our request is still unanswered.  If the
+confirmation then arrives, each end has both asked and answered, and this
+node takes the role for a crossing.  If T0 runs out first, nothing is
+sent, since a second RESTART REQUEST would clear the calls on the link,
+and this node stays the DCE.  `NeighborStat` gives no time until the
+restart is sent again for such a link.  A RESTART REQUEST with a cause
+other than DTE originated makes this node the DTE whatever the neighbor
+answers, so it stops T0.
 
 The range of channels belongs to the link with one neighbor, since a
 channel number identifies a call on one link only (section 6.1 of the
@@ -8512,7 +8528,7 @@ conditions, which is always so on a port whose modem reports none.
 The quality is the one NET/ROM gives the neighbor.  The ROSE thread is
 asked for the state of its neighbors (`rose::Handle::neighbors`), which
 are those its routes name and those it has a link with.  It answers with
-the instants at which the restart timer (T0) runs out and the neighbor
+the instants at which the restart is asked for again and the neighbor
 stops being out of order, and `NeighborStat` turns each into the time
 left as it replies.  Every call that holds a channel to the neighbor is
 counted, whether it is a session's, one side of a switched call, or one
