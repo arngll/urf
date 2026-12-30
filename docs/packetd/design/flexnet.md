@@ -154,15 +154,15 @@ octet, is ignored.
 soon as the link is up.  The node that placed the link waits for that
 hello and then sends its own.  A node sends one hello on a link, and
 sends it again only when the link is reset.  No other message is sent
-before the hello.  A hello that has not come 600 ticks after the link
-came up fails the link.
+before the hello.  When no hello has come 600 ticks after the link came
+up, the node leaves the link ("Failing" below).
 
 The flags octet is 0x20, plus 2 if the node is "extended", plus 1 if it
 offers compression.  FluxNet sets the extended bit when the last digit
 of the node's callsign is not among its first three characters, or when
 the callsign has no digit, and never offers compression.  A node that
-has the extended bit drops a link whose other end does not.  We do not
-know what the bit means to the original.
+has the extended bit does not begin with a neighbor that lacks it, and
+leaves the link.  We do not know what the bit means to the original.
 
 A node that receives a hello forgets everything it learned from and
 announced to that neighbor before, takes the SSID in it as the top of
@@ -253,6 +253,17 @@ be one whose link we only answer and never place.  Its link is failed in
 the same way, and is answered again at once.  FluxNet refuses a call
 from a neighbor whose link it places itself while those 1800 ticks run;
 we answer it, because a link that the neighbor has brought up is a link.
+
+A link on which the exchange has not begun is left instead of failed.
+That is the case when the neighbor sends no hello, or one that we refuse.
+The neighbor has learned no route from us, so there is nothing that it has
+to forget.  To leave a link is to stop using it, as any of its users may:
+what was sent on it is still delivered, and it is disconnected only if
+nobody else uses it.  A node takes up a link it has left when the neighbor
+sends something on it, when it starts over, or after 1800 ticks if the
+neighbor is one whose link we place.  If the link has stayed up meanwhile,
+the node waits for the neighbor's hello for another 600 ticks.  It sends
+its own then only if it had not sent it on that link before.
 
 When the neighbor resets the AX.25 link, the node forgets what it
 learned over it and begins again as the node that answered: it sends its
@@ -492,17 +503,17 @@ is owed to each neighbor, the hold-down and the ceiling.  Time is given
 to them, so tests run them without a clock.
 
 `peer` does not hold the table and `routes` does not hold a link.  A
-`peer` is told that its link came up, and whether we placed it, that it
-was reset, and that it went down.  It is given each message that
-arrives, each tick, how many frames wait on the link, and what `routes`
-owes its neighbor: a ceiling message, if one is owed, and entries.  It
-answers with the messages to send and with what `routes` has to know: the
-neighbor's range from its hello, the cost of the link, the entries the
-neighbor announced, its ceiling, its pause, which entries and which
-ceiling were sent, and that the neighbor is to be forgotten.  Only
-`routes` keeps what a neighbor has been told.  Both are given the time
-as ticks since the caller's clock began.  `routes` is asked what it owes
-a neighbor, and whether new routes and lower costs may be among it,
+`peer` is told that its link came up, and whether we placed it, that the
+link is a new one, that it was reset, and that it went down.  It is given
+each message that arrives, each tick, how many frames wait on the link,
+and what `routes` owes its neighbor: a ceiling message, if one is owed,
+and entries.  It answers with the messages to send and with what `routes`
+has to know: the neighbor's range from its hello, the cost of the link,
+the entries the neighbor announced, its ceiling, its pause, which entries
+and which ceiling were sent, and that the neighbor is to be forgotten.
+Only `routes` keeps what a neighbor has been told.  Both are given the
+time as ticks since the caller's clock began.  `routes` is asked what it
+owes a neighbor, and whether new routes and lower costs may be among it,
 which `peer` knows from its probe and its queue.
 
 The states of `peer` are those of `flexnet_link.tla`, and its tests
@@ -576,16 +587,20 @@ is a neighbor of theirs.  A FlexNet neighbor that takes another PID for a
 fault, as FluxNet does, hears none from them unless the operator has also
 made it a NET/ROM or a ROSE neighbor.
 
-FlexNet's exchange begins with the link, so when the exchange fails
-FlexNet gives the link up.  If FlexNet is the only user, the link is
-disconnected, and placed again after the wait that "Failing" gives.  If
-others use it, the link starts over with a new SABM and stays theirs.
-What NET/ROM and ROSE had unacknowledged is sent again and their circuits
-stay up, and a text circuit is told of a reset and loses what it had on
-the air.  FlexNet joins the link again as soon as it is up, and the hellos
-follow at once, without the wait.  A neighbor that never says hello
-therefore has a shared link start over about once a minute.  An operator who
-wants FlexNet's failures kept apart gives the node an address that the
+A neighbor of NET/ROM or ROSE need not run FlexNet.  If one that is
+configured as a FlexNet neighbor sends no hello, FlexNet leaves the link,
+and the others that use it notice nothing.
+
+Once the exchange has begun, the neighbor holds routes of ours and a turn,
+and it drops them only when it sees the link start over or end.  So when
+the exchange fails after that, FlexNet gives the link up.  If FlexNet is
+the only user, the link is disconnected, and placed again after the wait
+that "Failing" gives.  If others use it, the link starts over with a new
+SABM and stays theirs.  What NET/ROM and ROSE had unacknowledged is sent
+again and their circuits stay up, and a text circuit is told of a reset
+and loses what it had on the air.  FlexNet joins the link again as soon as
+it is up, and the hellos follow at once, without the wait.  An operator
+who wants FlexNet's failures kept apart gives the node an address that the
 others do not have.
 
 ## Calls placed from here

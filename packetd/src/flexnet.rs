@@ -246,6 +246,11 @@ impl Flexnet {
         }
         match link {
             Some(LinkRequest::Place) => self.place(via),
+            Some(LinkRequest::Leave) => {
+                info!(neighbor = %via.id, port = %via.port,
+                    "FlexNet: leaving a link whose neighbor sent no hello we can use");
+                self.links.leave(via);
+            }
             Some(LinkRequest::Drop) => {
                 info!(neighbor = %via.id, port = %via.port, "FlexNet: dropping the link to a neighbor");
                 self.links.forget(via);
@@ -327,6 +332,9 @@ impl Flexnet {
     }
 
     fn on_link_up(&mut self, via: Via<port::Num>, how: CameUp) {
+        if let Some(peer) = self.peers.get_mut(&via) {
+            peer.link_is_new();
+        }
         if self.links.own(via).is_none() {
             self.links.ride(via, &self.switch);
         }

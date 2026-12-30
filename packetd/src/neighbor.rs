@@ -565,6 +565,10 @@ impl<T: Default> Links<T> {
         true
     }
 
+    pub(crate) fn leave(&mut self, via: Via<port::Num>) {
+        self.links.remove(&via);
+    }
+
     pub(crate) fn clear(&mut self) {
         self.links.clear();
     }

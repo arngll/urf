@@ -66,6 +66,7 @@ pub enum News {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkRequest {
     Place,
+    Leave,
     Drop,
 }
 
@@ -76,6 +77,7 @@ pub struct Peer {
     remote: station::Id,
     role: Role,
     link: Link,
+    hello_sent: bool,
 }
 
 impl Peer {
@@ -93,26 +95,34 @@ impl Peer {
             remote,
             role,
             link: Link::down(role, now),
+            hello_sent: false,
+        }
+    }
+
+    pub fn link_is_new(&mut self) {
+        if matches!(self.link, Link::Down { .. } | Link::Placing { .. }) {
+            self.hello_sent = false;
         }
     }
 
     pub fn came_up(&mut self, now: Ticks, caller: Caller) {
         self.link = match caller {
             Caller::Local { took } => {
+                self.hello_sent = false;
                 Link::Called { since: now, timing: Timing::starting_with(took + took) }
             }
-            Caller::Remote => {
-                Link::Answered { since: now, timing: Timing::default(), hello_sent: false }
-            }
+            Caller::Remote => Link::Answered { since: now, timing: Timing::default() },
         };
     }
 
     pub fn was_reset(&mut self, now: Ticks) -> Effects {
+        self.hello_sent = false;
         self.came_up(now, Caller::Remote);
         Effects { table: vec![News::Forget], ..Effects::default() }
     }
 
     pub fn went_down(&mut self, now: Ticks) -> Effects {
+        self.hello_sent = false;
         let table = match &self.link {
             Link::Down { .. } => return Effects::default(),
             Link::Placing { .. } | Link::Called { .. } | Link::Answered { .. } => Vec::new(),
@@ -145,7 +155,17 @@ impl Peer {
     }
 
     fn fail(&mut self, now: Ticks) -> Effects {
-        Effects { link: Some(LinkRequest::Drop), ..self.went_down(now) }
+        match &self.link {
+            Link::Called { .. } | Link::Answered { .. } => self.leave(now),
+            Link::Down { .. } | Link::Placing { .. } | Link::Begun(_) => {
+                Effects { link: Some(LinkRequest::Drop), ..self.went_down(now) }
+            }
+        }
+    }
+
+    fn leave(&mut self, now: Ticks) -> Effects {
+        self.link = Link::down(self.role, now + UNTIL_PLACED_AGAIN);
+        Effects { link: Some(LinkRequest::Leave), ..Effects::default() }
     }
 
     fn news(&mut self, now: Ticks, message: &Message) -> Result<Vec<News>, Fault> {
@@ -179,18 +199,16 @@ impl Peer {
         if self.hello.flags.extended() && !theirs.flags.extended() {
             return Err(Fault);
         }
-        let (placer, timing, hello_sent) = match &mut self.link {
+        let (placer, timing) = match &mut self.link {
             Link::Down { .. } | Link::Placing { .. } => return Ok(Vec::new()),
-            Link::Called { timing, .. } => (Placer::Local, timing, false),
-            Link::Answered { timing, hello_sent, .. } => (Placer::Remote, timing, *hello_sent),
-            Link::Begun(Exchange { placer, timing, hello_sent, .. }) => {
-                (*placer, timing, *hello_sent)
-            }
+            Link::Called { timing, .. } => (Placer::Local, timing),
+            Link::Answered { timing, .. } => (Placer::Remote, timing),
+            Link::Begun(Exchange { placer, timing, .. }) => (*placer, timing),
         };
         let timing = std::mem::take(timing);
         let probe = Probe::Next { at: now + placer.until_first_probe() };
         let turn = Turn::first(self.local, self.remote);
-        self.link = Link::Begun(Exchange { placer, timing, hello_sent, probe, turn });
+        self.link = Link::Begun(Exchange { placer, timing, probe, turn });
 
         let lowest = self.remote.ssid();
         let range = SsidRange::new(lowest, theirs.highest).unwrap_or(SsidRange::from(lowest));
@@ -213,12 +231,12 @@ impl Peer {
             Link::Down { .. } | Link::Placing { .. } | Link::Called { .. } => {
                 Ok(Effects::default())
             }
-            Link::Answered { timing, hello_sent, .. } => {
+            Link::Answered { timing, .. } => {
                 let mut queue = Queue::behind(tick.waiting);
-                queue.send_due(self.hello, tick.ceiling, hello_sent, timing);
+                queue.send_due(self.hello, tick.ceiling, &mut self.hello_sent, timing);
                 Ok(queue.effects)
             }
-            Link::Begun(exchange) => exchange.advance(self.hello, tick),
+            Link::Begun(exchange) => exchange.advance(self.hello, &mut self.hello_sent, tick),
         }
     }
 }
@@ -236,7 +254,7 @@ enum Link {
     Down { place_at: Option<Ticks> },
     Placing { since: Ticks },
     Called { since: Ticks, timing: Timing },
-    Answered { since: Ticks, timing: Timing, hello_sent: bool },
+    Answered { since: Ticks, timing: Timing },
     Begun(Exchange),
 }
 
@@ -269,7 +287,6 @@ impl Placer {
 struct Exchange {
     placer: Placer,
     timing: Timing,
-    hello_sent: bool,
     probe: Probe,
     turn: Turn,
 }
@@ -306,14 +323,19 @@ impl Exchange {
         Ok(news)
     }
 
-    fn advance(&mut self, hello: Hello, tick: Tick<'_>) -> Result<Effects, Fault> {
+    fn advance(
+        &mut self,
+        hello: Hello,
+        hello_sent: &mut bool,
+        tick: Tick<'_>,
+    ) -> Result<Effects, Fault> {
         let Tick { now, waiting, ceiling, owed } = tick;
         if self.probe.is_overdue(now) || self.turn.is_overdue(now) {
             return Err(Fault);
         }
 
         let mut queue = Queue::behind(waiting);
-        queue.send_due(hello, ceiling, &mut self.hello_sent, &mut self.timing);
+        queue.send_due(hello, ceiling, hello_sent, &mut self.timing);
         if self.probe.is_due(now) && queue.send(Message::Probe) {
             self.probe = Probe::Unanswered { since: now };
         }

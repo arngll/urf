@@ -8616,7 +8616,8 @@ in one function for all of them:
   `Writer::aborts_the_link`).  The others see an ordinary restart, as in the
   item above, and if the neighbor does not answer it the link ends for all
   of them after N2 tries.  A layer that leaves for any other reason, as when
-  its link is quiet or packetd stops, closes (urf-knn.68.535).
+  its link is quiet, packetd stops, or a FlexNet neighbor sends no hello,
+  closes (urf-knn.68.535, urf-fxq.25).
 - **The link ends.**  Every user is taken from the collection, the link
   gives up its place in the switch's table, and then each user is given
   what it has not read and the cause.  A client that has read `Closed` can
