@@ -170,7 +170,9 @@ fn waiting_station_over(
     let timers =
         Timers { answer: Arc::new(Manual(answer_timer)), ack: Arc::new(Manual(ack_timer)) };
     let clients = ClientSocket::at(client, HealthReporter::new());
-    let service = Service::start(switch.clone(), Arc::clone(&stack), timers, clients).unwrap();
+    let channels = Channels::default();
+    let service =
+        Service::start(switch.clone(), Arc::clone(&stack), timers, clients, channels).unwrap();
     let registrations = Mutex::default();
     Station { service, switch, stack, dir, vhf, registrations, answers, acks, relaying }
 }

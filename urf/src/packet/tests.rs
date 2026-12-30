@@ -1340,6 +1340,9 @@ mod arngll_packets {
             largest_frame: 200,
             paclen: std::num::NonZeroU16::new(160).unwrap(),
             arngll_protocol: Protocol::new(4),
+            loss: None,
+            occupancy: None,
+            effective_packet_size: None,
         };
         recorder.ports_as(vec![port.clone()]);
         let client = client(double).await;

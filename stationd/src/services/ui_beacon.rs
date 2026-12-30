@@ -514,6 +514,9 @@ mod tests {
             largest_frame: 256,
             paclen: NonZeroU16::new(160).unwrap(),
             arngll_protocol: None,
+            loss: None,
+            occupancy: None,
+            effective_packet_size: None,
         }]);
         let packet = Protocol::attach(&serve_at(double).await, broadcast::channel(4).0);
         packet.until_attached().await;

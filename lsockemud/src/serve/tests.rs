@@ -806,6 +806,9 @@ async fn siocgifflags_gives_an_ax25_interface_whose_port_packetd_does_not_list_i
         largest_frame: 330,
         paclen: std::num::NonZeroU16::new(256).unwrap(),
         arngll_protocol: None,
+        loss: None,
+        occupancy: None,
+        effective_packet_size: None,
     };
     recorder.ports_as(vec![hf]);
     let (directory, path) = service_path();

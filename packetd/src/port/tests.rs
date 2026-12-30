@@ -6,7 +6,7 @@ use protocol::paclen::Tally;
 use std::collections::BTreeMap;
 
 use urf::arngll::testing::ham;
-use urf::packet::link::{Framing, Medium, Modulation, Port};
+use urf::packet::link::{Framing, Loss, Medium, Modulation, Port};
 use urf::station;
 use urf::station::testing::id;
 use urf::station::{Ssid, SsidRange};
@@ -466,6 +466,26 @@ fn a_new_link_starts_at_the_size_that_fits_what_the_ports_links_have_lost() {
 }
 
 #[test]
+fn a_port_gives_what_its_links_have_lost_and_the_size_a_new_link_starts_at() {
+    let (mac, _rx) = test_mac();
+    let mac = mac.with_paclen_range(64, 256);
+    let octets = |n| NonZeroU16::new(n).unwrap();
+    assert_eq!(mac.loss_and_starting_size(), (None, octets(256)));
+    mac.tally(Tally { frames: 1, data: 980, lost: 0 }, 20);
+    assert_eq!(mac.loss_and_starting_size(), (Loss::new(0.0), octets(256)));
+    mac.tally(Tally { frames: 1, data: 980, lost: 2 }, 20);
+    assert_eq!(mac.loss_and_starting_size(), (Loss::new(0.001), octets(128)));
+}
+
+#[test]
+fn a_loss_counted_while_a_port_hears_from_its_modem_is_not_a_change_of_the_port() {
+    let (mac, _rx) = test_mac();
+    let mac = mac.with_paclen_range(64, 256);
+    let lost = Tally { frames: 1, data: 980, lost: 1 };
+    assert_eq!(mac.changing(|mac| mac.tally(lost, 20)), None);
+}
+
+#[test]
 fn a_port_offers_its_default_first_and_what_its_modem_lists_and_says_when_that_changes() {
     let (mac, _rx) = test_mac();
     let default = mode(Modulation::Afsk1200, Framing::Hdlc);
@@ -477,6 +497,9 @@ fn a_port_offers_its_default_first_and_what_its_modem_lists_and_says_when_that_c
         largest_frame: 256,
         paclen: NonZeroU16::new(256).unwrap(),
         arngll_protocol: urf::arngll::Protocol::new(1),
+        loss: None,
+        occupancy: None,
+        effective_packet_size: None,
     };
     assert_eq!(mac.described(), offering(&[default]));
     assert_eq!(mac.listed(vec![default]), None);

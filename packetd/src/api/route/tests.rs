@@ -34,6 +34,9 @@ fn port(num: port::Num, named: &str, callsign: &str, mode: Mode) -> Port {
         largest_frame: 256,
         paclen: std::num::NonZeroU16::new(256).unwrap(),
         arngll_protocol: None,
+        loss: None,
+        occupancy: None,
+        effective_packet_size: None,
     };
     Port { num, address: Some(id(callsign)), described }
 }

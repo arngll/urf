@@ -23,7 +23,7 @@ use crate::packet::calls::{
     Reject, Response, Ring, Ringing, RingingStatus, Rose, SequenceNumbers,
 };
 use crate::packet::link::{
-    Attempt, Framing, Link, Medium, Mode, Modulation, Offers, Port, Reception,
+    Attempt, Framing, Link, Loss, Medium, Mode, Modulation, Occupancy, Offers, Port, Reception,
 };
 use crate::packet::wire::{
     Bounded, Local, OptionRefused, ResetRefused, Setting, Settings, State, Via,
@@ -133,14 +133,27 @@ pub(super) fn any_port() -> impl Strategy<Value = Port> {
         Just(Offers::Wire),
     ];
     let sizes = (any::<u32>(), any::<std::num::NonZeroU16>());
-    (port_name(), offers, any::<u32>(), sizes, prop::option::of(arngll_protocol())).prop_map(
-        |(name, offers, bit_rate, (largest_frame, paclen), arngll_protocol)| Port {
-            name,
-            offers,
-            bit_rate,
-            largest_frame,
-            paclen,
-            arngll_protocol,
+    let measured = (
+        prop::option::of((0.0..=1.0_f64).prop_map(|loss| Loss::new(loss).unwrap())),
+        prop::option::of((0.0..=1.0_f64).prop_map(|fraction| Occupancy::new(fraction).unwrap())),
+        any::<Option<std::num::NonZeroU16>>(),
+    );
+    let protocol = prop::option::of(arngll_protocol());
+    (port_name(), offers, any::<u32>(), sizes, protocol, measured).prop_map(
+        |(name, offers, bit_rate, sizes, arngll_protocol, measured)| {
+            let (largest_frame, paclen) = sizes;
+            let (loss, occupancy, effective_packet_size) = measured;
+            Port {
+                name,
+                offers,
+                bit_rate,
+                largest_frame,
+                paclen,
+                arngll_protocol,
+                loss,
+                occupancy,
+                effective_packet_size,
+            }
         },
     )
 }

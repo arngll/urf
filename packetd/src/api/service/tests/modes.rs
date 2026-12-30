@@ -116,6 +116,9 @@ fn offering(modes: &[Mode]) -> link::Port {
         largest_frame: 256,
         paclen: std::num::NonZeroU16::new(256).unwrap(),
         arngll_protocol: urf::arngll::Protocol::new(1),
+        loss: None,
+        occupancy: None,
+        effective_packet_size: None,
     }
 }
 

@@ -4,6 +4,7 @@ mod properties;
 mod strategy;
 
 use std::collections::BTreeSet;
+use std::num::NonZeroU16;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -26,7 +27,7 @@ use crate::packet::calls::{
     AttachEvent, AttachRequest, Ax25, Bind, Cause, Circuit, ConnectRequest, Control, Endpoint,
     Figures, ListenEvent, Netrom, Outcome, Reject, Rose, SequenceNumbers, Unfit,
 };
-use crate::packet::link::{Framing, Medium, Mode, Modulation, Port};
+use crate::packet::link::{Framing, Loss, Medium, Mode, Modulation, Occupancy, Port};
 use crate::packet::status;
 use crate::rose::codec::packet::Lci;
 use crate::rose::{Address as X121, MaxCalls};
@@ -296,6 +297,9 @@ fn a_ports_paclen_goes_beside_its_largest_frame_both_ways_and_is_1_to_65535() {
         largest_frame: 256,
         arngll_protocol: None,
         paclen,
+        loss: None,
+        occupancy: None,
+        effective_packet_size: None,
     };
     let port = Port::try_from(wire(160)).unwrap();
     assert_eq!((port.largest_frame, port.paclen.get()), (256, 160));
@@ -303,6 +307,66 @@ fn a_ports_paclen_goes_beside_its_largest_frame_both_ways_and_is_1_to_65535() {
     for (paclen, why) in [(0, "0 is not 1 to 65535"), (65_536, "65536 is not 1 to 65535")] {
         assert_eq!(refused::<Port, _>(wire(paclen)), named("paclen", why));
     }
+}
+
+fn wire_port() -> v1::Port {
+    v1::Port {
+        name: "vhf".to_owned(),
+        medium: Some(v1::port::Medium::Wire(v1::Wire {})),
+        bit_rate: 1200,
+        largest_frame: 256,
+        arngll_protocol: None,
+        paclen: 236,
+        loss: Some(0.00052),
+        occupancy: Some(0.12),
+        effective_packet_size: Some(160),
+    }
+}
+
+#[test]
+fn a_ports_loss_occupancy_and_effective_packet_size_go_both_ways() {
+    let port = Port::try_from(wire_port()).unwrap();
+    assert_eq!(port.loss, Loss::new(0.00052));
+    assert_eq!(port.occupancy, Occupancy::new(0.12));
+    assert_eq!(port.effective_packet_size, NonZeroU16::new(160));
+    assert_eq!(v1::Port::from(port), wire_port());
+}
+
+#[test]
+fn a_port_without_a_loss_an_occupancy_or_an_effective_packet_size_goes_both_ways_without_them() {
+    let wire = v1::Port { loss: None, occupancy: None, effective_packet_size: None, ..wire_port() };
+    let port = Port::try_from(wire.clone()).unwrap();
+    assert_eq!((port.loss, port.occupancy, port.effective_packet_size), (None, None, None));
+    assert_eq!(v1::Port::from(port), wire);
+}
+
+#[test]
+fn a_loss_is_a_number_not_below_zero() {
+    let refusal = |loss| refused::<Port, _>(v1::Port { loss: Some(loss), ..wire_port() });
+    assert_eq!(refusal(-0.5), named("loss", "-0.5 is not a number from 0 up"));
+    assert_eq!(refusal(f64::NAN), named("loss", "NaN is not a number from 0 up"));
+    assert_eq!(refusal(f64::INFINITY), named("loss", "inf is not a number from 0 up"));
+}
+
+#[test]
+fn an_occupancy_is_0_to_1() {
+    let refusal =
+        |occupancy| refused::<Port, _>(v1::Port { occupancy: Some(occupancy), ..wire_port() });
+    assert_eq!(refusal(-0.5), named("occupancy", "-0.5 is not 0 to 1"));
+    assert_eq!(refusal(1.5), named("occupancy", "1.5 is not 0 to 1"));
+    assert_eq!(refusal(f64::NAN), named("occupancy", "NaN is not 0 to 1"));
+    for whole in [0.0, 1.0] {
+        let port = Port::try_from(v1::Port { occupancy: Some(whole), ..wire_port() }).unwrap();
+        assert_eq!(port.occupancy.map(Occupancy::fraction), Some(whole));
+    }
+}
+
+#[test]
+fn an_effective_packet_size_is_1_to_65535() {
+    let refusal =
+        |size| refused::<Port, _>(v1::Port { effective_packet_size: Some(size), ..wire_port() });
+    assert_eq!(refusal(0), named("effective_packet_size", "0 is not 1 to 65535"));
+    assert_eq!(refusal(65_536), named("effective_packet_size", "65536 is not 1 to 65535"));
 }
 
 #[test]

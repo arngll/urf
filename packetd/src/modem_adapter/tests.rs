@@ -229,6 +229,13 @@ struct Listing {
     channels: tokio::sync::watch::Receiver<Vec<modem_api::ChannelInfo>>,
     carrier: tokio::sync::watch::Receiver<CarrierReport>,
     transmissions: tokio::sync::mpsc::UnboundedSender<Transmission>,
+    statistics: Statistics,
+}
+
+pub(crate) enum Statistics {
+    Unimplemented,
+    Occupancy(f64),
+    Unanswered(tokio::sync::mpsc::UnboundedSender<()>),
 }
 
 type Streaming<T> =
@@ -292,9 +299,24 @@ impl modem_api::modem_server::Modem for Listing {
 
     async fn get_channel_stats(
         &self,
-        _: tonic::Request<modem_api::ChannelStatsRequest>,
+        request: tonic::Request<modem_api::ChannelStatsRequest>,
     ) -> Result<tonic::Response<modem_api::ChannelStatsResponse>, tonic::Status> {
-        Err(tonic::Status::unimplemented("not asked for"))
+        let occupancy = match &self.statistics {
+            Statistics::Unimplemented => return packetd::modems::no_statistics(),
+            Statistics::Occupancy(occupancy) => *occupancy,
+            Statistics::Unanswered(asked) => {
+                let _ = asked.send(());
+                std::future::pending().await
+            }
+        };
+        let of = |channel: String, occupancy| modem_api::ChannelStats {
+            channel,
+            occupancy,
+            ..Default::default()
+        };
+        let asked_for = request.into_inner().channel;
+        let channels = vec![of("70cm".to_owned(), 0.75), of(asked_for, occupancy)];
+        Ok(tonic::Response::new(modem_api::ChannelStatsResponse { channels }))
     }
 }
 
@@ -333,6 +355,16 @@ fn connected_at(address: impl Into<urf::dial::Address>) -> ModemHandle {
     start(&tokio::runtime::Handle::current(), &[spec])
 }
 
+pub(crate) async fn channels_of_a_modem_with(statistics: Statistics) -> Channels {
+    let listing = Listing {
+        channels: tokio::sync::watch::channel(vec![]).1,
+        carrier: tokio::sync::watch::channel(Some(Ok(false))).1,
+        transmissions: tokio::sync::mpsc::unbounded_channel().0,
+        statistics,
+    };
+    connected_to(listing).await.channels
+}
+
 #[tokio::test]
 async fn each_time_a_modem_connects_it_is_asked_what_its_channels_can_do() {
     let channel = |name: &str, framing: modem_api::Framing| modem_api::ChannelInfo {
@@ -346,7 +378,13 @@ async fn each_time_a_modem_connects_it_is_asked_what_its_channels_can_do() {
     let (list, listing) = tokio::sync::watch::channel(first);
     let (_carrier, reports) = tokio::sync::watch::channel(Some(Ok(false)));
     let (transmissions, _) = tokio::sync::mpsc::unbounded_channel();
-    let handle = connected_to(Listing { channels: listing, carrier: reports, transmissions }).await;
+    let handle = connected_to(Listing {
+        channels: listing,
+        carrier: reports,
+        transmissions,
+        statistics: Statistics::Unimplemented,
+    })
+    .await;
     let vhf = &handle.ports[&crate::port::name("vhf")];
     let told = async || {
         let asked = tokio::time::timeout(Duration::from_secs(10), async {
@@ -370,7 +408,12 @@ async fn a_ports_modem_is_up_while_the_modem_serves_it_frames() {
     let (list, listing) = tokio::sync::watch::channel(vec![]);
     let (_carrier, reports) = tokio::sync::watch::channel(Some(Ok(false)));
     let (transmissions, _) = tokio::sync::mpsc::unbounded_channel();
-    let modem = Listing { channels: listing, carrier: reports, transmissions };
+    let modem = Listing {
+        channels: listing,
+        carrier: reports,
+        transmissions,
+        statistics: Statistics::Unimplemented,
+    };
     let mut handle = connected_to(modem).await;
     let vhf = handle.ports.get_mut(&crate::port::name("vhf")).unwrap();
     assert!(!*vhf.modem_up.borrow(), "it has not been reached yet");
@@ -397,7 +440,13 @@ async fn carrier_is_clear_until_the_modem_is_back(gone: CarrierReport) {
     let (_list, channels) = tokio::sync::watch::channel(vec![]);
     let (carrier, reports) = tokio::sync::watch::channel(Some(Ok(true)));
     let (transmissions, _) = tokio::sync::mpsc::unbounded_channel();
-    let handle = connected_to(Listing { channels, carrier: reports, transmissions }).await;
+    let handle = connected_to(Listing {
+        channels,
+        carrier: reports,
+        transmissions,
+        statistics: Statistics::Unimplemented,
+    })
+    .await;
     let vhf = &handle.ports[&crate::port::name("vhf")];
     hears_carrier(vhf, true).await;
     carrier.send(gone).unwrap();
@@ -562,7 +611,13 @@ impl Transmitting {
         let (list, channels) = tokio::sync::watch::channel(vec![]);
         let (carrier, reports) = tokio::sync::watch::channel(Some(Ok(false)));
         let (opened, transmissions) = tokio::sync::mpsc::unbounded_channel();
-        let modem = serving(Listing { channels, carrier: reports, transmissions: opened }).await;
+        let modem = serving(Listing {
+            channels,
+            carrier: reports,
+            transmissions: opened,
+            statistics: Statistics::Unimplemented,
+        })
+        .await;
         let mut handle = connected_at(relayed_until(modem_stops, modem).await);
         let vhf = handle.ports.remove(&crate::port::name("vhf")).unwrap();
         Self { port: vhf.tx, reports: vhf.channel_rx, transmissions, _list: list, carrier }

@@ -230,7 +230,8 @@ async fn a_client_socket_that_cannot_be_bound_is_refused_with_the_systems_reason
     let client = crate::config::Client { address: at.clone(), descriptors: None };
     let clients = ClientSocket::at(Some(client), HealthReporter::new());
     let (switch, stack) = (station.switch.clone(), Arc::clone(&station.stack));
-    station.service = Service::start(switch, stack, Timers::elapsing(), clients).unwrap();
+    station.service =
+        Service::start(switch, stack, Timers::elapsing(), clients, Channels::default()).unwrap();
 
     let refused = station.serves_clients().await.unwrap_err();
     assert_eq!(refused.code(), Code::FailedPrecondition);
@@ -314,8 +315,14 @@ async fn quiescing_answers_when_its_time_is_up_with_the_links_that_are_left() {
     let stack = Stack::new(station.switch.clone(), None, None, None).disconnecting_within(within);
     let clients = ClientSocket::at(None, HealthReporter::new());
     let timers = Timers::elapsing();
-    station.service =
-        Service::start(station.switch.clone(), Arc::new(stack), timers, clients).unwrap();
+    station.service = Service::start(
+        station.switch.clone(),
+        Arc::new(stack),
+        timers,
+        clients,
+        Channels::default(),
+    )
+    .unwrap();
     let client = station.registered().await;
     let (_endpoint, _events, ringing) = station.ringing(&client).await;
     connected(station.answer_ax25(&client, &ringing).await.unwrap());

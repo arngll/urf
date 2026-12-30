@@ -332,6 +332,9 @@ async fn the_paclen_of_a_port_is_what_packetd_says_of_it_when_asked_and_not_its_
         largest_frame: 256,
         paclen,
         arngll_protocol: None,
+        loss: None,
+        occupancy: None,
+        effective_packet_size: None,
     };
     let (double, packetd) = Double::recording();
     packetd.ports_as(vec![offering(octets(160))]);

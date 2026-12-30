@@ -382,6 +382,9 @@ fn vhf_with_paclen(paclen: u16) -> urf::packet::link::Port {
         largest_frame: 256,
         paclen: NonZeroU16::new(paclen).unwrap(),
         arngll_protocol: None,
+        loss: None,
+        occupancy: None,
+        effective_packet_size: None,
     }
 }
 
@@ -1142,6 +1145,9 @@ fn uhf_carrying(protocol: u32, largest_frame: u32) -> urf::packet::link::Port {
         largest_frame,
         paclen: NonZeroU16::new(u16::try_from(largest_frame).unwrap()).unwrap(),
         arngll_protocol: urf::arngll::Protocol::new(protocol),
+        loss: None,
+        occupancy: None,
+        effective_packet_size: None,
     }
 }
 

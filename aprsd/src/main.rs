@@ -180,6 +180,9 @@ mod tests {
             largest_frame: 330,
             paclen: std::num::NonZeroU16::new(256).unwrap(),
             arngll_protocol: None,
+            loss: None,
+            occupancy: None,
+            effective_packet_size: None,
         };
         assert_eq!(super::on_the_air(vec![port(vhf.clone()), port(port::Name::local())]), [vhf]);
     }

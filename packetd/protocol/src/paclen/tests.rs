@@ -98,8 +98,8 @@ fn a_range_of_one_size_never_moves() {
 }
 
 #[test]
-fn counts_with_no_history_have_lost_nothing() {
-    assert_eq!(Counts::default().loss(), 0.0);
+fn counts_with_no_history_have_no_estimate_of_the_loss() {
+    assert_eq!(Counts::default().loss(), None);
 }
 
 #[test]
@@ -109,7 +109,14 @@ fn the_loss_is_the_frames_lost_for_each_octet_sent() {
     counts.sent(1000);
     counts.lost(1);
     assert_eq!(counts, Counts { octets: 2000.0, lost: 1.0 });
-    assert_eq!(counts.loss(), 0.0005);
+    assert_eq!(counts.loss(), Some(0.0005));
+}
+
+#[test]
+fn a_loss_of_zero_is_an_estimate() {
+    let mut counts = Counts::default();
+    counts.sent(1000);
+    assert_eq!(counts.loss(), Some(0.0));
 }
 
 #[test]
@@ -182,7 +189,7 @@ proptest! {
         overhead in 20..=77_usize,
         range in any_range(),
     ) {
-        let size = effective(counted(octets, lost).loss(), overhead, range);
+        let size = effective(counted(octets, lost).loss().unwrap(), overhead, range);
         prop_assert!(range.floor() <= size && size <= range.ceiling());
     }
 
@@ -194,17 +201,18 @@ proptest! {
         overhead in 20..=77_usize,
         range in any_range(),
     ) {
-        let before = effective(counted(octets, lost).loss(), overhead, range);
-        let after = effective(counted(octets, lost + more).loss(), overhead, range);
+        let before = effective(counted(octets, lost).loss().unwrap(), overhead, range);
+        let after = effective(counted(octets, lost + more).loss().unwrap(), overhead, range);
         prop_assert!(after <= before);
     }
 
     #[test]
     fn the_size_is_the_ceiling_when_nothing_has_been_lost(
-        octets in 0..=100_000_usize,
+        octets in 1..=100_000_usize,
         overhead in 20..=77_usize,
         range in any_range(),
     ) {
-        prop_assert_eq!(effective(counted(octets, 0).loss(), overhead, range), range.ceiling());
+        let loss = counted(octets, 0).loss().unwrap();
+        prop_assert_eq!(effective(loss, overhead, range), range.ceiling());
     }
 }

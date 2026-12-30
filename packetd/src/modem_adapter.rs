@@ -584,4 +584,4 @@ async fn open_transmit_stream<'a>(
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

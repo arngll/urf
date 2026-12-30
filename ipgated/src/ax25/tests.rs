@@ -208,6 +208,9 @@ async fn a_port_change_is_heard_as_the_ports_paclen() {
         largest_frame: 256,
         paclen: NonZeroU16::new(160).unwrap(),
         arngll_protocol: None,
+        loss: None,
+        occupancy: None,
+        effective_packet_size: None,
     };
     recorder.tells(0, v1::ax25::listen_event::Event::PortChanged(port.into()));
     assert_eq!(next(&mut side).await, Heard::Paclen(NonZeroU16::new(160).unwrap()));
