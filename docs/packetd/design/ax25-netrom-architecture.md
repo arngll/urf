@@ -4098,7 +4098,9 @@ switch of its own.  The summary that
 `--check` prints lists each named switch with its ports.  A `switch` block beside
 the port blocks turns the spanning tree of that switch on and sets its
 priority.  packetd refuses a block for a switch that no port names, and a
-second block for one switch.  The summary gives the priority of a switch
+second block for one switch.  A port's `bind` names the stations that are
+always at that port, and packetd refuses a file that binds one station on
+two ports of a switch.  The summary gives the priority of a switch
 whose tree is on.
 
 A port's `window-size` is 1 to 7, and 7 when it is unset.  It is the window
@@ -7064,7 +7066,8 @@ a DAMA master (see DAMA slave, below).
    carries no network number and is not held to this.  Otherwise the
    switch learns from the frame (`switched::Ports::learn`), and when its
    next station is not this one, `switched::Ports::onward` says which
-   ports it goes to.  It is sent there unaltered, in each port's default
+   ports it goes to.  A station that a port binds is always at that port
+   (`switched::Ports::binding`).  The frame is sent there unaltered, in each port's default
    mode, but an ARNGLL frame always as plain HDLC.  The state is one
    `switched::Ports` for each switch, behind a lock that its ports share.
    [packet-switch.md](packet-switch.md) has the rules.

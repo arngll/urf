@@ -57,7 +57,9 @@ impl Switched {
             .map(|num| ports[num].arngll().retry.through_relay().ack_timeout)
             .max()
             .unwrap_or_default();
-        let joining = Ports::joining(nums.clone(), acknowledged_within);
+        let bound =
+            nums.iter().flat_map(|&num| ports[&num].bound().iter().map(move |&at| (at, num)));
+        let joining = Ports::joining(nums.clone(), acknowledged_within).binding(bound);
         let switch = Arc::new(Mutex::new(Switch::new(joining, spanning)));
         self.0.extend(nums.into_iter().map(|num| (num, Arc::clone(&switch))));
     }

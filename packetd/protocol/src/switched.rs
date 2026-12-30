@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crate::LinkFrame;
@@ -21,6 +22,7 @@ pub enum Onward<P> {
 #[derive(Debug)]
 pub struct Ports<P> {
     taking_part: Vec<P>,
+    bound: HashMap<Hop, P>,
     learned: Table<Hop, P>,
     expected: Table<u16, P>,
 }
@@ -29,9 +31,15 @@ impl<P: Copy + Eq> Ports<P> {
     pub fn joining(ports: Vec<P>, acknowledged_within: Duration) -> Self {
         Self {
             taking_part: ports,
+            bound: HashMap::new(),
             learned: Table::holding(MOST_LEARNED),
             expected: Table::holding(MOST_EXPECTED).forgetting_after(acknowledged_within),
         }
+    }
+
+    #[must_use]
+    pub fn binding(self, bound: impl IntoIterator<Item = (Hop, P)>) -> Self {
+        Self { bound: bound.into_iter().collect(), ..self }
     }
 
     pub fn set_taking_part(&mut self, ports: Vec<P>) {
@@ -44,7 +52,9 @@ impl<P: Copy + Eq> Ports<P> {
 
     pub fn learn(&mut self, frame: &LinkFrame, from: P, now: Instant) {
         self.forget_silent(now);
-        if let Some(station) = frame.sent_by() {
+        if let Some(station) = frame.sent_by()
+            && !self.bound.contains_key(&station)
+        {
             self.learned.heard(station, from, now);
         }
     }
@@ -53,8 +63,8 @@ impl<P: Copy + Eq> Ports<P> {
         self.forget_silent(now);
         let onward = match frame.next_hop() {
             Next::Group(_) => self.every_other(from),
-            Next::Station(next) => match self.learned.get(&next) {
-                Some(&port) => self.toward(port, from),
+            Next::Station(next) => match self.port_of(&next) {
+                Some(port) => self.toward(port, from),
                 None => self.every_other(from),
             },
             Next::SenderOf(acknowledged) => match self.expected.take(&acknowledged) {
@@ -75,11 +85,15 @@ impl<P: Copy + Eq> Ports<P> {
         if !self.takes_part(from) {
             return Onward::Nowhere;
         }
-        match self.learned.get(&next) {
-            Some(&port) if self.takes_part(port) => Onward::Port(port),
+        match self.port_of(&next) {
+            Some(port) if self.takes_part(port) => Onward::Port(port),
             Some(_) => Onward::Nowhere,
             None => Onward::Each(self.taking_part.clone()),
         }
+    }
+
+    fn port_of(&self, station: &Hop) -> Option<P> {
+        self.bound.get(station).or_else(|| self.learned.get(station)).copied()
     }
 
     fn takes_part(&self, port: P) -> bool {

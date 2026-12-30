@@ -137,8 +137,7 @@ packetd refuses at start a switch whose ports have different ARNGLL
 on and is then sent on without another test, so the ports of a switch are
 on one network.
 
-**Stations bound to a port (approved, not built).**  A port block may name stations that are
-always at that port:
+A port block may name stations that are always at that port:
 
 ```kdl
 port "uhf" {
@@ -148,20 +147,20 @@ port "uhf" {
 ```
 
 A bound station is in the switch's table from the start.  It is never
-forgotten, and a frame from it heard on another port does not move it.
-A frame whose next station is bound leaves by that port and by no
-other, so it is not sent to every port while the station is silent.
-An address is written as it is for a `key`'s `peer`, and stands for the
-AX.25 address and for the ARNGLL address of the same text.  A station
-is bound on one port of a switch, and packetd refuses a file that binds
-it on two.  On a port that shares its switch with no other, `bind`
-changes nothing, because every frame leaves by that port already.
+forgotten, a frame from it heard on another port does not move it, and it
+does not count toward the most stations the switch remembers.  A frame
+whose next station is bound leaves by that port and by no other, so it is
+not sent to every port while the station is silent.  When the spanning
+tree has blocked the port, such a frame goes nowhere.  A station that is
+neither bound nor heard is still sent to on every port until it is heard.
 
-Without `bind`, a frame that a port repeats for a station the switch has
-not heard leaves by every port of the switch.  `bind` removes the
-transmissions on the other ports for the stations the operator names.  A
-station that nobody has named or heard is still sent to on every port
-until it is heard.
+An address is written as it is for a `key`'s `peer`, and stands for the
+AX.25 address and for the ARNGLL address of the same text.  Text that is
+an ARNGLL address and not an AX.25 one, such as `KZ2X/P`, stands for the
+ARNGLL address alone.  A station is bound on one port of a switch, and
+packetd refuses a file that binds it on two.  On a port that shares its
+switch with no other, `bind` changes nothing, because every frame leaves
+by that port already.
 
 A switch may have a block of its own for the spanning tree:
 
@@ -212,9 +211,10 @@ not this station's to relay, goes to the first of these that applies.
 2. An acknowledgment goes to the port on which the frame it answers
    arrived.
 3. A frame for one station that the switch has heard goes to the port
-   the station was last heard on, when that is another port.
-4. A frame for one station that the switch has not heard goes to every
-   other port of the switch.
+   the station was last heard on, when that is another port.  One for a
+   station that a port binds goes to that port, wherever it was heard.
+4. A frame for one station that the switch has not heard and no port
+   binds goes to every other port of the switch.
 
 The station a frame is for is its next station, as in the table under
 "What the modem keeps".  A frame on its way to a relay is therefore for

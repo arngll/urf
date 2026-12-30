@@ -4,14 +4,15 @@
 //! `HamAddr`, port names are validated, modulation/framing strings map
 //! to enums.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
 use protocol::ax25::state::{DamaSlave, Mod8Window, RetriesRestart};
+use protocol::hops::Hop;
 use protocol::netrom::transport::Window;
 use protocol::paclen::Range;
-use urf::arngll::HamAddr;
+use urf::arngll::{Address, HamAddr};
 use urf::ax25::wire::Workaround;
 use urf::ax25::{N2, T1};
 use urf::netrom::routing::Quality;
@@ -21,8 +22,8 @@ use urf_protocol::ax25::Modulus;
 
 use urf::kdl::{
     Error, Invalid, argument, arguments, block, bounded, integer_of, invalid, kdl_bool,
-    kdl_bounded, kdl_duration, kdl_integer, kdl_node, kdl_str, named_options, nodes_named, ranged,
-    required, string_of,
+    kdl_bounded, kdl_duration, kdl_integer, kdl_node, kdl_str, kdl_strings, named_options,
+    nodes_named, ranged, required, string_of,
 };
 
 use urf::packet::link::{Framing, Mode};
@@ -250,6 +251,7 @@ pub(crate) struct PortConfig {
     pub(crate) medium: Medium,
     pub(crate) ax25: Ax25Params,
     pub(crate) switch: Option<SwitchName>,
+    pub(crate) bound: Vec<Hop>,
     /// Which frames the port repeats; every one when unset.
     pub(crate) digipeat: Digipeat,
     pub(crate) digipeat_n_n: Vec<protocol::ax25::n_n::Alias>,
@@ -583,6 +585,7 @@ impl Config {
         let ports = parse_ports(doc, node.retries_restart)?;
         check_ports_on_modems(&modems, &ports)?;
         check_switch_networks(&ports)?;
+        check_bound_stations(&ports)?;
         let spanning_trees = parse_switches(doc, &ports)?;
         let netrom = parse_netrom(doc)?;
         let mqtt = parse_mqtt(doc)?;
@@ -779,11 +782,17 @@ fn check_ports_on_modems(
     Ok(())
 }
 
+fn switched(
+    ports: &BTreeMap<port::Name, PortConfig>,
+) -> impl Iterator<Item = (&PortConfig, &SwitchName)> {
+    ports.values().filter_map(|port| Some((port, port.switch.as_ref()?)))
+}
+
 fn check_switch_networks(ports: &BTreeMap<port::Name, PortConfig>) -> Result<(), Invalid> {
-    let switched = || ports.values().filter_map(|port| Some((port, port.switch.as_ref()?)));
-    for (port, switch) in switched() {
+    for (port, switch) in switched(ports) {
         let netid = port.arngll.netid;
-        let mut joined = switched().filter(|(_, other)| *other == switch).map(|(port, _)| port);
+        let mut joined =
+            switched(ports).filter(|(_, other)| *other == switch).map(|(port, _)| port);
         let Some(other) = joined.find(|other| other.arngll.netid != netid) else {
             continue;
         };
@@ -793,6 +802,23 @@ fn check_switch_networks(ports: &BTreeMap<port::Name, PortConfig>) -> Result<(),
             other.name, other.arngll.netid
         );
         return Err(invalid("netid", netid, why).under(&format!("port \"{}\" arngll", port.name)));
+    }
+    Ok(())
+}
+
+fn check_bound_stations(ports: &BTreeMap<port::Name, PortConfig>) -> Result<(), Invalid> {
+    let mut bound = HashMap::new();
+    for (port, switch) in switched(ports) {
+        for station in &port.bound {
+            let other = *bound.entry((switch, *station)).or_insert(&port.name);
+            if *other != port.name {
+                let why = format!(
+                    "port \"{other}\" of switch \"{switch}\" binds it too, and a station is bound on \
+                     one port of a switch"
+                );
+                return Err(invalid("bind", station, why).under(&format!("port \"{}\"", port.name)));
+            }
+        }
     }
     Ok(())
 }
@@ -892,6 +918,7 @@ fn parse_port(
             ax25: parse_ax25_params(children, retries_restart, &medium)?,
             medium,
             switch: kdl_str(children, "switch")?.map(Into::into),
+            bound: parse_bind(children)?,
             digipeat: opt_enum(children, "digipeat")?.unwrap_or_default(),
             digipeat_n_n: parse_digipeat_n_n(children)?,
             digipeat_preempt: opt_enum(children, "digipeat-preempt")?,
@@ -903,6 +930,16 @@ fn parse_port(
         })
     };
     read().map_err(|e| e.under(&label))
+}
+
+fn parse_bind(children: &kdl::KdlDocument) -> Result<Vec<Hop>, Invalid> {
+    let mut bound = Vec::new();
+    for text in kdl_strings(children, "bind")? {
+        let address = Address::parse(&text).map_err(|e| invalid("bind", &text, e.to_string()))?;
+        bound.extend(text.parse().ok().map(Hop::Ax25));
+        bound.push(Hop::Arngll(address));
+    }
+    Ok(bound)
 }
 
 fn long_info_fields(node: &kdl::KdlNode) -> Result<bool, Invalid> {

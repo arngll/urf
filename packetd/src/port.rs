@@ -11,6 +11,7 @@ use crossbeam_channel::{Receiver, Sender};
 
 use protocol::ax25::state::{DamaSlave, NegotiatedParams};
 use protocol::ax25::{Version, n_n, preempt};
+use protocol::hops::Hop;
 use protocol::paclen::{self, Counts, Range, Tally};
 use tokio::sync::watch;
 use urf::arngll::HamAddr;
@@ -204,6 +205,7 @@ pub(crate) struct Mac {
     channel: crate::config::ChannelName,
     answers: crate::sync::RwLock<Answers>,
     switch: Option<SwitchName>,
+    bound: Vec<Hop>,
     /// Which frames the port repeats.
     digipeat: Digipeat,
     digipeat_n_n: Vec<n_n::Alias>,
@@ -259,6 +261,7 @@ impl Mac {
             channel: config.channel.clone(),
             answers: crate::sync::RwLock::new(Answers::default()),
             switch: config.switch.clone(),
+            bound: config.bound.clone(),
             digipeat: config.digipeat,
             digipeat_n_n: config.digipeat_n_n.clone(),
             digipeat_preempt: config.digipeat_preempt,
@@ -367,6 +370,10 @@ impl Mac {
 
     pub(crate) fn switch(&self) -> Option<&SwitchName> {
         self.switch.as_ref()
+    }
+
+    pub(crate) fn bound(&self) -> &[Hop] {
+        &self.bound
     }
 
     /// When the port's ARNGLL beacons go.
