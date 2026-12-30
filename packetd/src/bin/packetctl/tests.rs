@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeSet;
+use std::num::NonZeroU16;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -21,7 +22,7 @@ use urf::monitor::{Frame, Hop};
 use urf::netrom::Alias;
 use urf::netrom::routing::{Destination, Obsolescence, Quality, Word};
 use urf::netrom::wire::NeighborSettings;
-use urf::packet::link::{Framing, Mode, Modulation};
+use urf::packet::link::{Framing, Loss, Mode, Modulation, Occupancy, Offers, Port};
 use urf::packet::wire::Bounded;
 use urf::rose::MaxCalls;
 use urf::station::testing::id;
@@ -752,4 +753,82 @@ async fn monitor_prints_each_frame_until_packetd_ends_the_stream() {
     );
     assert_eq!(ended, "packetd ended the stream of frames");
     assert_eq!(recorder.watches(), vec![v1::MonitorRequest::from(every_frame_on(vec![vhf()]))]);
+}
+
+fn vhf0() -> Port {
+    Port {
+        name: "vhf0".parse::<port::Name>().unwrap(),
+        offers: Offers::Radio { default: None, modes: vec![] },
+        bit_rate: 1200,
+        largest_frame: 256,
+        paclen: NonZeroU16::new(236).unwrap(),
+        arngll_protocol: None,
+        loss: Some(Loss::new(0.00052).unwrap()),
+        occupancy: Some(Occupancy::new(0.12).unwrap()),
+        effective_packet_size: NonZeroU16::new(160),
+    }
+}
+
+fn inet() -> Port {
+    Port {
+        name: "inet".parse::<port::Name>().unwrap(),
+        paclen: NonZeroU16::new(256).unwrap(),
+        loss: None,
+        occupancy: None,
+        effective_packet_size: NonZeroU16::new(256),
+        ..vhf0()
+    }
+}
+
+#[test]
+fn a_port_is_a_line_with_its_paclen_its_effective_packet_size_its_loss_and_its_occupancy() {
+    assert_eq!(
+        plan::ports(&[vhf0()]),
+        "vhf0: paclen 236, streams cut at 160, 0.52 frames lost per 1000 octets, \
+         channel busy 12%\n"
+    );
+}
+
+#[test]
+fn a_port_with_no_loss_or_occupancy_is_a_line_without_them() {
+    assert_eq!(plan::ports(&[inet()]), "inet: paclen 256, streams cut at 256\n");
+}
+
+#[test]
+fn a_port_with_a_loss_and_no_occupancy_is_a_line_that_ends_with_the_loss() {
+    assert_eq!(
+        plan::ports(&[Port { occupancy: None, ..vhf0() }]),
+        "vhf0: paclen 236, streams cut at 160, 0.52 frames lost per 1000 octets\n"
+    );
+}
+
+#[test]
+fn the_loopback_port_is_a_line_with_its_paclen_alone() {
+    let loopback = Port {
+        name: port::Name::local(),
+        paclen: NonZeroU16::MAX,
+        effective_packet_size: None,
+        ..inet()
+    };
+    assert_eq!(plan::ports(&[loopback]), "LOCAL: paclen 65535\n");
+}
+
+#[tokio::test]
+async fn ports_asks_the_control_socket_and_prints_a_line_for_each_port() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = SocketPath::new(dir.path().join("control.sock")).unwrap();
+    let (double, recorder) = Double::recording();
+    recorder.ports_as(vec![vhf0(), inet()]);
+    serve_control(double, &at).await;
+    let control = Control::over(urf::dial::dial(&at.into()).await.unwrap());
+    let Some(Command::Control(command)) = args(&["ports"]).command else {
+        panic!("a command for the control socket");
+    };
+    let asked = command.asked(std::path::Path::new("none.kdl")).unwrap();
+    assert_eq!(
+        asked.of(&control).await.unwrap(),
+        "vhf0: paclen 236, streams cut at 160, 0.52 frames lost per 1000 octets, \
+         channel busy 12%\n\
+         inet: paclen 256, streams cut at 256\n"
+    );
 }

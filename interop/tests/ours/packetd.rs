@@ -13,6 +13,7 @@ mod lossy;
 mod modem;
 mod negotiate;
 mod netrom;
+mod packetctl;
 mod reorder;
 mod rose;
 mod socket;
