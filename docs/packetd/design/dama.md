@@ -107,6 +107,14 @@ links, and each one that is under a master takes its turn too.  When the
 last link under a master is gone, the port sends what it still holds by
 carrier sense.
 
+A master may poll a link that the station no longer has, because the
+station lost it and the master did not hear of it.  That poll is the
+station's turn as well.  The switch answers it with a DM, as it answers
+any frame for a link that does not exist, and the DM is the turn's
+answer: it goes at once, and what the port held goes after it.  A DM
+that waited with the port's other frames would leave the master waiting
+on its poll until another link's turn.
+
 A call to the master goes by carrier sense, since no poll can come before
 the link exists, and XNet's connect slot is there for it.  If another link
 of the port is under a master already, the call waits for a turn like any
@@ -198,13 +206,20 @@ other station (`NoCollision`), that the port is closed exactly while a
 master speaks to us (`GateMatches`), and that everything that arises is
 sent, given that the master goes on polling (`AllIsSent`).
 
-Three configurations seed a bug each and are expected to fail.
+The master in the model may also list a link to us that we no longer
+have, and poll it.  It waits for an answer as long as one can come and
+gives up on one that cannot.  The model checks that the master stops
+waiting for us only when our turn ends, so that no poll of ours goes
+unanswered (`PollsAreAnswered`).
+
+Four configurations seed a bug each and are expected to fail.
 
 | Configuration | The bug | What fails |
 |---|---|---|
 | `dama_port_per_link.cfg` | Only the link to the master waits for a turn. | `NoCollision` |
 | `dama_port_backoff.cfg` | A turn's frames wait for the channel like any others. | `NoCollision` |
 | `dama_port_no_release.cfg` | The port stays closed when the last link to a master is gone. | `AllIsSent` |
+| `dama_port_stale_waits.cfg` | The DM for a link we no longer have is held like any other frame while another link is under the master. | `PollsAreAnswered` |
 
 The tests in `packetd/src/dama/tests.rs` take `dama::Sending` through the
 same steps.  They visit every state that the model's actions reach with

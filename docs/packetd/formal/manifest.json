@@ -150,6 +150,7 @@
   "dama_port_backoff.cfg": {"spec":"dama_port","expect":"violates","invariant":"NoCollision"},
   "dama_port_no_release.cfg": {"spec":"dama_port","expect":"violates","invariant":"AllIsSent"},
   "dama_port_per_link.cfg": {"spec":"dama_port","expect":"violates","invariant":"NoCollision"},
+  "dama_port_stale_waits.cfg": {"spec":"dama_port","expect":"violates","invariant":"PollsAreAnswered"},
   "digipeat.cfg": {"spec":"digipeat","expect":"holds"},
   "digipeat_alias_before_exact.cfg": {"spec":"digipeat","expect":"violates","invariant":"ExactMatchFirst"},
   "digipeat_alias_before_preempt.cfg": {"spec":"digipeat","expect":"violates","invariant":"PreemptsBeforeAnAlias"},
