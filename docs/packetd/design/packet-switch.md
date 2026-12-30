@@ -453,6 +453,12 @@ has found out more, and it starts the time as a negotiated link does.
 
 A link to or from a station whose version is named teaches nothing.
 
+`packetctl neighbors` shows the remembered value beside the station on
+each port, which it reads with `NeighborStat`.  That lists the stations
+whose frames the port has heard directly and the configured neighbors, so
+a station that is reached only through a digipeater, and is not
+configured, is not listed though its value is kept.
+
 Nothing is written to disk.  A packetd that restarts asks every station
 afresh.
 

@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use packet_api::v1::ErrorReason;
+use protocol::ax25;
 use protocol::netrom::routing::Via;
 use tonic::Status;
-use urf::ax25::wire::Path;
+use urf::ax25::wire::{Opening, Path};
 use urf::packet::status as refusal;
 use urf::packet::wire::Malformed;
 use urf::rose;
@@ -53,6 +54,7 @@ fn status(
     observed: &Observed,
     quality: Option<u8>,
     rose: Option<rose::wire::NeighborState>,
+    opening: Option<Opening>,
 ) -> NeighborStatus {
     NeighborStatus {
         neighbor: neighbor(port, at, configured),
@@ -66,6 +68,16 @@ fn status(
         conditions: observed.conditions,
         quality,
         rose,
+        opening,
+    }
+}
+
+fn as_listed(remembered: ax25::Opening) -> Opening {
+    match remembered {
+        ax25::Opening::V20 => Opening::V20,
+        ax25::Opening::V20Plus => Opening::V20Plus,
+        ax25::Opening::V22Minus => Opening::V22Minus,
+        ax25::Opening::V22 => Opening::V22,
     }
 }
 
@@ -126,7 +138,8 @@ impl Service {
             let at = Via { id, port: port.id };
             let quality = qualities.get(&at).copied();
             let rose = rose_states.get(&at).map(|state| state.at(now));
-            status(&port.name, at, routes.neighbor(at), &observed, quality, rose)
+            let opening = self.0.switch.remembered(port.id, id, now).map(as_listed);
+            status(&port.name, at, routes.neighbor(at), &observed, quality, rose, opening)
         };
         Some(known.into_iter().map(status).collect())
     }

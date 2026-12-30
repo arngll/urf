@@ -127,6 +127,9 @@ fn observed(status: &NeighborStatus) -> String {
     if let Some(mode) = status.heard_in {
         let _ = write!(out, " in {mode}");
     }
+    if let Some(opening) = status.opening {
+        let _ = write!(out, " opens {opening}");
+    }
     out
 }
 

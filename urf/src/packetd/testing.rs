@@ -115,6 +115,7 @@ pub fn neighbor_status(port: port::Name, address: station::Id) -> NeighborStatus
         conditions: None,
         quality: None,
         rose: None,
+        opening: None,
     }
 }
 

@@ -35,6 +35,14 @@ enum Workaround {
   WORKAROUND_SEGMENT_UNNEGOTIATED = 2;
 }
 
+enum Opening {
+  OPENING_UNSPECIFIED = 0;
+  OPENING_V20 = 1;
+  OPENING_V20_PLUS = 2;
+  OPENING_V22_MINUS = 3;
+  OPENING_V22 = 4;
+}
+
 enum Modulus {
   MODULUS_UNSPECIFIED = 0;
   MODULUS_8 = 1;

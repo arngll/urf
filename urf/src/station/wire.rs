@@ -425,6 +425,7 @@ pub struct NeighborStatus {
     pub conditions: Option<Conditions>,
     pub quality: Option<u8>,
     pub rose: Option<rose::wire::NeighborState>,
+    pub opening: Option<ax25::wire::Opening>,
 }
 
 fn neighbor_in_known_mode(neighbor: Option<v1::Neighbor>) -> Result<Neighbor, Malformed> {
@@ -450,6 +451,7 @@ impl TryFrom<v1::NeighborStatus> for NeighborStatus {
             conditions: optional(status.conditions, "conditions")?,
             quality: status.quality.map(|n| octet("quality", n)).transpose()?,
             rose: optional(status.rose, "rose")?,
+            opening: status.opening.and_then(ax25::wire::Opening::known),
         })
     }
 }
@@ -468,6 +470,7 @@ impl From<NeighborStatus> for v1::NeighborStatus {
             conditions: status.conditions.map(Into::into),
             quality: status.quality.map(u32::from),
             rose: status.rose.map(Into::into),
+            opening: status.opening.map(Into::into),
         }
     }
 }

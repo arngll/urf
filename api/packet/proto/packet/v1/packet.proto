@@ -359,6 +359,7 @@ message NeighborStatus {
   optional Conditions conditions = 9;
   optional uint32 quality = 10;
   optional rose.NeighborState rose = 11;
+  optional ax25.Opening opening = 12;
 }
 
 message NeighborStatReply { repeated NeighborStatus neighbors = 1; }

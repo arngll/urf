@@ -177,6 +177,42 @@ impl From<Workaround> for i32 {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::EnumIter)]
+pub enum Opening {
+    #[strum(serialize = "v20")]
+    V20,
+    #[strum(serialize = "v20+")]
+    V20Plus,
+    #[strum(serialize = "v22-")]
+    V22Minus,
+    #[strum(serialize = "v22")]
+    V22,
+}
+
+impl Opening {
+    pub(crate) fn known(n: i32) -> Option<Self> {
+        match v1::ax25::Opening::try_from(n).ok()? {
+            v1::ax25::Opening::Unspecified => None,
+            v1::ax25::Opening::V20 => Some(Self::V20),
+            v1::ax25::Opening::V20Plus => Some(Self::V20Plus),
+            v1::ax25::Opening::V22Minus => Some(Self::V22Minus),
+            v1::ax25::Opening::V22 => Some(Self::V22),
+        }
+    }
+}
+
+impl From<Opening> for i32 {
+    fn from(opening: Opening) -> Self {
+        let wire = match opening {
+            Opening::V20 => v1::ax25::Opening::V20,
+            Opening::V20Plus => v1::ax25::Opening::V20Plus,
+            Opening::V22Minus => v1::ax25::Opening::V22Minus,
+            Opening::V22 => v1::ax25::Opening::V22,
+        };
+        wire.into()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
 pub enum Version {
     #[strum(serialize = "2.0")]
