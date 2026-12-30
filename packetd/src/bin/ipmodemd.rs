@@ -639,7 +639,7 @@ impl Ipmodemd {
         let addresses = match found {
             Ok(addresses) => addresses,
             Err(why) => {
-                let no_route = matches!(why, NotSent::Unknown(_));
+                let no_route = matches!(why, NotSent::Unknown(_) | NotSent::Unasked(_));
                 return modem::TransmitResponse { no_route, ..refused(why.to_string()) };
             }
         };

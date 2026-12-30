@@ -42,6 +42,10 @@ impl<K: Copy + Eq + Hash, V: PartialEq> Table<K, V> {
         forgotten
     }
 
+    pub(crate) fn take(&mut self, key: &K) -> Option<V> {
+        self.entries.remove(key).map(|entry| entry.value)
+    }
+
     pub(crate) fn forget_silent(&mut self, now: Instant) -> Vec<K> {
         let silent = |last: Instant| now.duration_since(last) >= FORGOTTEN_AFTER;
         self.entries.extract_if(|_, entry| silent(entry.last)).map(|(key, _)| key).collect()

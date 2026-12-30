@@ -3,7 +3,8 @@
 use std::fmt;
 
 use protocol::LinkFrame;
-use protocol::arngll::{Direction, FrameType};
+use protocol::arngll::Direction;
+use protocol::arngll::relay::Ack;
 use urf::arngll;
 use urf::station::{Id, Pattern};
 use urf_protocol::ax25::UnnumberedKind;
@@ -44,18 +45,29 @@ pub(crate) struct Broadcast {
 pub(crate) enum To {
     Next(Hop),
     Every,
+    SenderOf(u16),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Frame(LinkFrame);
+pub(crate) struct Frame<'a> {
+    raw: &'a [u8],
+    link: LinkFrame,
+}
 
-impl Frame {
-    pub(crate) fn parse(raw: &[u8]) -> Option<Self> {
-        protocol::classify(raw).ok().map(Self)
+impl<'a> Frame<'a> {
+    pub(crate) fn parse(raw: &'a [u8]) -> Option<Self> {
+        protocol::classify(raw).ok().map(|link| Self { raw, link })
+    }
+
+    pub(crate) fn asks_for(&self) -> Option<u16> {
+        match &self.link {
+            LinkFrame::Ax25(_) => None,
+            LinkFrame::Arngll(info, _) => Ack::to_await(info, self.raw).map(|ack| ack.acs),
+        }
     }
 
     pub(crate) fn handled_by(&self) -> Vec<Hop> {
-        match &self.0 {
+        match &self.link {
             LinkFrame::Ax25(frame) => {
                 let path = frame.path();
                 let repeaters = path.hops().filter(|&(_, repeated)| repeated).map(|(id, _)| id);
@@ -76,7 +88,7 @@ impl Frame {
     }
 
     pub(crate) fn goes_to(&self, broadcast: &Broadcast) -> Result<To, NotSent> {
-        match &self.0 {
+        match &self.link {
             LinkFrame::Ax25(frame) => {
                 let next = frame.path().next_hop();
                 let is_ui = frame.unnumbered() == Some(UnnumberedKind::Ui);
@@ -86,6 +98,9 @@ impl Frame {
                 Ok(To::Next(Hop::Ax25(next)))
             }
             LinkFrame::Arngll(info, _) => {
+                if let Some(ack) = Ack::heard(info) {
+                    return Ok(To::SenderOf(ack.acs));
+                }
                 let next = match info.relay() {
                     Some((relay, Direction::Inbound)) => relay,
                     Some((_, Direction::Outbound)) | None => info.dst(),
@@ -93,7 +108,6 @@ impl Frame {
                 match arngll::Address::of(next) {
                     Some(address) => Ok(To::Next(Hop::Arngll(address))),
                     None if broadcast.arngll => Ok(To::Every),
-                    None if info.frame_type() == FrameType::Ack => Err(NotSent::Acknowledgment),
                     None => Err(NotSent::Group(next)),
                 }
             }

@@ -60,11 +60,8 @@ pub(crate) enum NotSent {
          arngll=#true"
     )]
     Group(HamAddr),
-    #[error(
-        "an ARNGLL acknowledgment names no destination, and the channel's broadcast line does \
-         not say arngll=#true"
-    )]
-    Acknowledgment,
+    #[error("no frame has been heard that asks for the ARNGLL acknowledgment {0:04X}")]
+    Unasked(u16),
 }
 
 #[derive(Debug)]
@@ -72,6 +69,7 @@ pub(crate) struct Routes<A> {
     named: HashMap<Pattern, A>,
     broadcast: Broadcast,
     learned: heard::Table<Hop, A>,
+    asked: heard::Table<u16, A>,
     addresses: Vec<A>,
 }
 
@@ -84,6 +82,7 @@ impl<A: Copy + Eq> Routes<A> {
             named: HashMap::new(),
             broadcast,
             learned: heard::Table::holding(MOST_LEARNED),
+            asked: heard::Table::holding(MOST_LEARNED),
             addresses: Vec::new(),
         };
         for (station, address) in routes {
@@ -104,11 +103,15 @@ impl<A: Copy + Eq> Routes<A> {
     pub(crate) fn forget(&mut self, address: A) {
         self.addresses.retain(|known| *known != address);
         self.learned.forget_value(&address);
+        self.asked.forget_value(&address);
     }
 
     pub(crate) fn heard(&mut self, frame: &[u8], from: A, now: Instant) {
-        self.learned.forget_silent(now);
+        self.forget_silent(now);
         let Some(frame) = Frame::parse(frame) else { return };
+        if let Some(acknowledgment) = frame.asks_for() {
+            self.asked.heard(acknowledgment, from, now);
+        }
         for hop in frame.handled_by() {
             if self.named(hop).is_none() {
                 self.learned.heard(hop, from, now);
@@ -117,16 +120,25 @@ impl<A: Copy + Eq> Routes<A> {
     }
 
     pub(crate) fn addresses_for(&mut self, frame: &[u8], now: Instant) -> Result<Vec<A>, NotSent> {
-        self.learned.forget_silent(now);
+        self.forget_silent(now);
         let frame = Frame::parse(frame).ok_or(NotSent::Unreadable)?;
         let next = match frame.goes_to(&self.broadcast)? {
             To::Every => return Ok(self.addresses.clone()),
+            To::SenderOf(acknowledged) => {
+                let sender = self.asked.take(&acknowledged);
+                return sender.map(|at| vec![at]).ok_or(NotSent::Unasked(acknowledged));
+            }
             To::Next(next) => next,
         };
         self.named(next)
             .or_else(|| self.learned.get(&next).copied())
             .map(|address| vec![address])
             .ok_or(NotSent::Unknown(next))
+    }
+
+    fn forget_silent(&mut self, now: Instant) {
+        self.learned.forget_silent(now);
+        self.asked.forget_silent(now);
     }
 
     fn named(&self, hop: Hop) -> Option<A> {

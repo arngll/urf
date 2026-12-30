@@ -58,16 +58,26 @@ next:
 | | AX.25 | ARNGLL |
 | --- | --- | --- |
 | Have handled it | the source, and each digipeater that has repeated it | the source; the relay too, when the direction bit says the relay sent it; for an acknowledgment, the station that acknowledges |
-| Next station | the first digipeater that has not repeated it, or the destination | the relay, when there is one and it has not sent the frame; otherwise the destination |
+| Next station | the first digipeater that has not repeated it, or the destination | the relay, when there is one and it has not sent the frame; otherwise the destination; for an acknowledgment, the station whose frame it answers |
 | For every station | a UI frame whose next station is on the channel's `broadcast` line | the broadcast address or a multicast address, on a channel whose `broadcast` line allows ARNGLL's groups |
 
 A route's name pins an AX.25 station.  An ARNGLL station is always
 learned.
 
-An ARNGLL acknowledgment names no destination.  On a radio channel
-every station hears it.  On a channel of the modem's that allows
-ARNGLL's groups it goes to every address of the channel, which is the
-same thing and needs no memory of which frame it answers.
+An ARNGLL acknowledgment names no destination, only the checksum of the
+frame it answers.  On a radio channel every station hears it.  The modem
+learns where to send it, as the owner decided on 30 December 2026:
+
+> The whole point of a switch is to learn.
+
+When the modem hears a frame that asks for an acknowledgment, it
+remembers the Internet address the frame came from under the checksum
+that the acknowledgment will carry.  The acknowledgment goes to that
+address, on any channel, and the entry is forgotten.  An entry that is
+not used is forgotten after an hour, and a channel keeps at most 1024 of
+them, the same bounds as for the stations it has learned.  An
+acknowledgment that matches no entry is refused, as a frame for a
+station that has not been heard is.
 
 The `broadcast` line allows ARNGLL's groups with a property, because
 the group addresses are not callsigns:
@@ -80,7 +90,7 @@ channel "test" {
 ```
 
 A channel without `arngll=#true` sends no ARNGLL frame to more than one
-address, and refuses an acknowledgment.
+address.
 
 The modem sends no frame from one of its peers on to another, keeps no
 tree and sends no hellos.
@@ -291,11 +301,7 @@ That is the use the modem's ARNGLL table is for.
 4. A frame longer than the other port carries.  The draft has not said
    what happens; dropping it and counting it is the plain answer, and a
    beacon's PHY-MTU is what a sender has to go by.
-5. Whether the modem should send an ARNGLL acknowledgment to every
-   address of a channel, as written, or remember where the frame it
-   answers came from.  The first is simpler and is enough for a test,
-   and it is what is built.
-6. The ARNGLL specification.  I searched it for bridging, switching,
+5. The ARNGLL specification.  I searched it for bridging, switching,
    forwarding and hops and found nothing; I did not read it through for
    this draft, so whether it forbids or foresees a switch is not
    settled.

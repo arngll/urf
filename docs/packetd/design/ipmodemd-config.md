@@ -309,17 +309,20 @@ for each frame packetd transmits.  A frame is for the next station that
 has to handle it.  For an AX.25 frame that is the first digipeater in
 its path that has not repeated it, or its destination if there is none.
 For an ARNGLL frame it is the relay, if the frame has one that has not
-sent it yet, or else its destination.  ipmodemd is meant to know where
-each station is, and a channel only groups the stations that packetd
-reaches through one port.  The addresses of a channel are other people's
-hosts, so a frame for one station is not theirs to receive, and least of
-all a connect request, which each of them may answer.  A frame goes to
-the first of these that applies:
+sent it yet, or else its destination.  An ARNGLL acknowledgment names
+no destination, and is for the station whose frame it answers.
+ipmodemd is meant to know where each station is, and a channel only
+groups the stations that packetd reaches through one port.  The
+addresses of a channel are other people's hosts, so a frame for one
+station is not theirs to receive, and least of all a connect request,
+which each of them may answer.  A frame goes to the first of these that
+applies:
 
 1. every address of the channel, once each, if the frame is a broadcast
    that the channel's `broadcast` line allows;
 2. the route that names the station;
-3. the address the station was last heard from.
+3. the address the station was last heard from, or, for an ARNGLL
+   acknowledgment, the address the frame it answers came from.
 
 If none applies, the frame is not sent.
 
@@ -335,11 +338,7 @@ nor a frame that arrives from one can narrow a broadcast to a single
 host.
 
 In ARNGLL a broadcast is a frame whose next station is a group address,
-and the line allows it with `arngll=#true`.  An acknowledgment is sent
-in the same way and needs the same word.  It names the station that
-acknowledges and no destination.  On a radio channel every station hears
-it, and when ipmodemd sends it to every address it does not have to
-remember which frame the acknowledgment answers.
+and the line allows it with `arngll=#true`.
 
 The second is the routes' names.  A route named with an address is for
 that address alone, and a route named with a callsign is for every SSID
@@ -388,6 +387,19 @@ could otherwise fill the table.  Once a station is forgotten, no frame
 is sent to it until it is heard again, so a station that this one calls
 should have a route.  A station that a route names is never forgotten.
 
+ipmodemd learns where an ARNGLL acknowledgment goes in the same way.  An
+acknowledgment names the station that acknowledges and the checksum of
+the frame it answers.  When a frame arrives that asks for one, ipmodemd
+remembers the address it came from under the checksum that the
+acknowledgment will carry.  The two checksums are the same unless the
+frame is still on its way to a relay: the relay changes the direction bit
+when it sends the frame on, and the acknowledgment answers the frame as
+the relay sent it.  The acknowledgment goes to the address remembered
+under its checksum, and that entry is then forgotten.  An entry that no
+acknowledgment uses is forgotten after an hour, and a channel keeps at
+most 1024 of them beside the stations it has learned, forgetting the
+oldest to make room for another.
+
 A frame that is not sent is refused, and the answer to packetd names the
 station: `no route names KA5D-7 and it has not been heard`.  packetd logs
 the answer.  The answer also says, as a value (`no_route`), that ipmodemd has
@@ -397,17 +409,19 @@ fails at once with the reason "no route".  No other refusal ends a link:
 a TCP peer that is not connected may be back before the next retry.
 
 An ARNGLL frame for a station that has not been heard is refused in the
-same way: `no route names ARNGLL station KA5D and it has not been heard`,
-with `no_route`.  A channel whose `broadcast` line does not say
-`arngll=#true` refuses a frame for a group and an acknowledgment, and the
-answer says that the word is missing.  A frame that is neither AX.25 nor
-ARNGLL is refused too.
+same way: `no route names ARNGLL station KA5D and it has not been
+heard`, with `no_route`.  So is an acknowledgment that answers no frame
+ipmodemd remembers: `no frame has been heard that asks for the ARNGLL
+acknowledgment 8515`, where 8515 is the checksum.  A channel whose
+`broadcast` line does not say `arngll=#true` refuses a frame for a
+group, and the answer says that the word is missing.  A frame that is
+neither AX.25 nor ARNGLL is refused too.
 
 The two protocols differ in which stations have handled a frame, which
-is next, and whether the frame is a broadcast.  `Frame` in
-`ipmodemd/hops.rs` answers those three questions for both, and `Routes`
-in `ipmodemd/routes.rs` chooses the addresses without knowing which
-protocol a frame is.
+is next, whether the frame is a broadcast, and whether it asks for an
+acknowledgment.  `Frame` in `ipmodemd/hops.rs` answers those four
+questions for both, and `Routes` in `ipmodemd/routes.rs` chooses the
+addresses without knowing which protocol a frame is.
 
 A datagram of nine octets is a keepalive, and ipmodemd drops it.  An
 ARNGLL acknowledgment from a callsign of four to six characters is nine
