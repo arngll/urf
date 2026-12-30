@@ -11,6 +11,10 @@ use urf::station::testing::id;
 use urf::station::{Ssid, SsidRange};
 use urf_protocol::ax25::Pid;
 
+fn range(floor: u16, ceiling: u16) -> Range {
+    Range::new(NonZeroU16::new(floor).unwrap(), NonZeroU16::new(ceiling).unwrap()).unwrap()
+}
+
 impl std::ops::Deref for Leaving {
     type Target = Bytes;
 
@@ -62,7 +66,7 @@ impl Mac {
             digipeat_preempt: None,
             repeated: crate::dupe::Repeated::new(),
             default_params: NegotiatedParams::v2_0_defaults(),
-            paclen: NonZeroU16::new(256).unwrap(),
+            paclen: NonZeroU16::new(256).unwrap().into(),
             medium: crate::config::Medium::Radio(urf::packet::link::Mode {
                 modulation: urf::packet::link::Modulation::Afsk1200,
                 framing: urf::packet::link::Framing::Hdlc,
@@ -204,12 +208,17 @@ impl Mac {
 
     pub(crate) fn with_params(mut self, params: NegotiatedParams) -> Self {
         self.default_params = params;
-        self.paclen = params.max_info_len();
+        self.paclen = params.max_info_len().into();
         self
     }
 
     pub(crate) fn with_paclen(mut self, paclen: u16) -> Self {
-        self.paclen = NonZeroU16::new(paclen).unwrap();
+        self.paclen = NonZeroU16::new(paclen).unwrap().into();
+        self
+    }
+
+    pub(crate) fn with_paclen_range(mut self, floor: u16, ceiling: u16) -> Self {
+        self.paclen = range(floor, ceiling);
         self
     }
 
@@ -409,7 +418,7 @@ fn a_links_paclen_is_the_ports_or_what_its_framing_is_sure_to_carry_through_its_
     let paclen_in = |of_port: u16, framing, digipeaters| {
         let (mac, _rx) = test_mac();
         let mode = mode(Modulation::Afsk1200, framing);
-        mac.with_paclen(of_port).paclen_in(Some(mode), digipeaters).get()
+        mac.with_paclen(of_port).paclen_in(Some(mode), digipeaters).ceiling().get()
     };
     assert_eq!(paclen_in(256, Framing::Hdlc, 8), 256);
     assert_eq!(paclen_in(256, Framing::Il2p, 1), 256);
@@ -424,7 +433,18 @@ fn a_links_paclen_is_the_ports_or_what_its_framing_is_sure_to_carry_through_its_
 #[test]
 fn a_link_on_a_wire_has_the_ports_paclen_however_many_digipeaters_it_goes_through() {
     let (mac, _rx) = test_mac();
-    assert_eq!(mac.with_paclen(160).paclen_in(None, 8).get(), 160);
+    assert_eq!(mac.with_paclen(160).paclen_in(None, 8).ceiling().get(), 160);
+}
+
+#[test]
+fn a_link_has_its_ports_floor_held_to_what_its_framing_is_sure_to_carry() {
+    let fx25_through = |digipeaters, floor| {
+        let (mac, _rx) = test_mac();
+        let mode = mode(Modulation::Afsk1200, Framing::Fx25);
+        mac.with_paclen_range(floor, 256).paclen_in(Some(mode), digipeaters)
+    };
+    assert_eq!(fx25_through(1, 64), range(64, 171));
+    assert_eq!(fx25_through(1, 200), range(171, 171));
 }
 
 #[test]
@@ -476,7 +496,7 @@ fn sizes_described(framing: Framing, max_frame_size: u16, paclen: u16) -> (u32, 
             max_info_len: NonZeroU16::new(max_frame_size).unwrap(),
             ..Default::default()
         },
-        paclen: NonZeroU16::new(paclen).unwrap(),
+        paclen: NonZeroU16::new(paclen).unwrap().into(),
         ..crate::config::Ax25Params::default()
     };
     let modulation =
@@ -551,7 +571,7 @@ fn a_smaller_mtu_announced_leaves_room_for_the_header_and_a_larger_one_changes_n
 #[test]
 fn a_port_is_described_with_the_paclen_configured_or_its_largest_frame_when_that_is_shorter() {
     let ax25 = crate::config::Ax25Params {
-        paclen: NonZeroU16::new(160).unwrap(),
+        paclen: range(64, 160),
         ..crate::config::Ax25Params::default()
     };
     let config = PortConfig { ax25, ..PortConfig::for_tests("vhf") };

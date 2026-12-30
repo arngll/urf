@@ -1208,8 +1208,9 @@ fn max_info_len(modulation: Modulation, framing: Framing, line: &str) -> Result<
     ax25_params(modulation, framing, line).map(|params| params.link.max_info_len.get())
 }
 
-fn paclen(modulation: Modulation, framing: Framing, line: &str) -> Result<u16, String> {
-    ax25_params(modulation, framing, line).map(|params| params.paclen.get())
+fn paclen(modulation: Modulation, framing: Framing, line: &str) -> Result<(u16, u16), String> {
+    let ends = |paclen: Range| (paclen.floor().get(), paclen.ceiling().get());
+    ax25_params(modulation, framing, line).map(|params| ends(params.paclen))
 }
 
 #[test]
@@ -1256,28 +1257,69 @@ fn a_port_with_no_max_frame_size_has_256_or_the_most_its_framing_can_send() {
 }
 
 #[test]
-fn a_port_with_no_paclen_has_its_max_frame_size_or_what_its_framing_is_sure_to_carry() {
+fn a_port_with_no_paclen_has_64_to_its_max_frame_size_or_what_its_framing_is_sure_to_carry() {
     let afsk = |framing, line: &str| paclen(Modulation::Afsk1200, framing, line);
-    assert_eq!(afsk(Framing::Hdlc, ""), Ok(256));
-    assert_eq!(afsk(Framing::Hdlc, "max-frame-size 1500"), Ok(1500));
-    assert_eq!(afsk(Framing::Fx25, ""), Ok(178));
-    assert_eq!(afsk(Framing::Fx25, "max-frame-size 1500"), Ok(178));
-    assert_eq!(afsk(Framing::Fx25, "max-frame-size 128"), Ok(128));
-    assert_eq!(afsk(Framing::Il2p, ""), Ok(256));
-    assert_eq!(afsk(Framing::Il2p, "max-frame-size 1006"), Ok(1006));
-    assert_eq!(paclen(Modulation::Oqpsk, Framing::Ieee802154, ""), Ok(108));
+    assert_eq!(afsk(Framing::Hdlc, ""), Ok((64, 256)));
+    assert_eq!(afsk(Framing::Hdlc, "max-frame-size 1500"), Ok((64, 1500)));
+    assert_eq!(afsk(Framing::Hdlc, "max-frame-size 50"), Ok((50, 50)));
+    assert_eq!(afsk(Framing::Fx25, ""), Ok((64, 178)));
+    assert_eq!(afsk(Framing::Fx25, "max-frame-size 1500"), Ok((64, 178)));
+    assert_eq!(afsk(Framing::Fx25, "max-frame-size 128"), Ok((64, 128)));
+    assert_eq!(afsk(Framing::Il2p, ""), Ok((64, 256)));
+    assert_eq!(afsk(Framing::Il2p, "max-frame-size 1006"), Ok((64, 1006)));
+    assert_eq!(paclen(Modulation::Oqpsk, Framing::Ieee802154, ""), Ok((64, 108)));
+}
+
+#[test]
+fn a_paclen_of_two_sizes_is_a_floor_and_a_ceiling_and_one_of_one_size_is_both() {
+    let hdlc = |line: &str| paclen(Modulation::Afsk1200, Framing::Hdlc, line);
+    assert_eq!(hdlc("paclen 160"), Ok((160, 160)));
+    assert_eq!(hdlc("paclen 64 236"), Ok((64, 236)));
+    assert_eq!(hdlc("paclen 32 32"), Ok((32, 32)));
+}
+
+#[test]
+fn a_paclen_with_its_floor_above_its_ceiling_is_refused() {
+    let hdlc = |line: &str| paclen(Modulation::Afsk1200, Framing::Hdlc, line);
+    let refusal = "port \"vhf\" paclen = \"236 64\": the floor, 236, is above the ceiling, 64";
+    assert_eq!(hdlc("paclen 236 64"), Err(refusal.to_owned()));
+}
+
+#[test]
+fn a_paclen_of_three_sizes_is_refused() {
+    let hdlc = |line: &str| paclen(Modulation::Afsk1200, Framing::Hdlc, line);
+    let refusal =
+        "port \"vhf\" paclen = \"32 64 236\": expected one size, or a floor and a ceiling";
+    assert_eq!(hdlc("paclen 32 64 236"), Err(refusal.to_owned()));
+}
+
+#[test]
+fn either_size_of_a_paclen_is_held_to_what_one_size_is() {
+    let refused = |framing, line: &str| paclen(Modulation::Afsk1200, framing, line).unwrap_err();
+    assert_eq!(
+        refused(Framing::Hdlc, "paclen 64 257"),
+        "port \"vhf\" paclen = \"257\": must be no more than max-frame-size (256)"
+    );
+    assert_eq!(
+        refused(Framing::Fx25, "paclen 64 179"),
+        "port \"vhf\" paclen = \"179\": FX25 framing is sure to carry at most 178 octets of information"
+    );
+    assert_eq!(
+        refused(Framing::Hdlc, "paclen 0 236"),
+        "port \"vhf\" paclen = \"0\": expected an integer from 1 to 65535"
+    );
 }
 
 #[test]
 fn a_paclen_leaves_the_max_frame_size_as_it_is() {
     let port = ax25_params(Modulation::Afsk1200, Framing::Fx25, "paclen 160").unwrap();
-    assert_eq!((port.link.max_info_len.get(), port.paclen.get()), (256, 160));
+    assert_eq!((port.link.max_info_len.get(), port.paclen.ceiling().get()), (256, 160));
 }
 
 #[test]
 fn a_paclen_that_a_ports_framing_is_not_sure_to_carry_is_refused() {
     let fx25 = |line: &str| paclen(Modulation::Afsk1200, Framing::Fx25, line);
-    assert_eq!(fx25("paclen 178"), Ok(178));
+    assert_eq!(fx25("paclen 178"), Ok((178, 178)));
     let refusal = "port \"vhf\" paclen = \"179\": FX25 framing is sure to carry at most 178 octets of information";
     assert_eq!(fx25("paclen 179"), Err(refusal.to_owned()));
 }
@@ -1285,7 +1327,7 @@ fn a_paclen_that_a_ports_framing_is_not_sure_to_carry_is_refused() {
 #[test]
 fn a_paclen_over_the_ports_max_frame_size_is_refused() {
     let hdlc = |line: &str| paclen(Modulation::Afsk1200, Framing::Hdlc, line);
-    assert_eq!(hdlc("paclen 256"), Ok(256));
+    assert_eq!(hdlc("paclen 256"), Ok((256, 256)));
     let unset = "port \"vhf\" paclen = \"257\": must be no more than max-frame-size (256)";
     assert_eq!(hdlc("paclen 257"), Err(unset.to_owned()));
     let set = "port \"vhf\" paclen = \"129\": must be no more than max-frame-size (128)";
@@ -1358,6 +1400,19 @@ fn the_summary_says_a_paclen_that_differs_from_the_max_frame_size_and_what_it_le
              is longer than 200",
         ]
     );
+}
+
+#[test]
+fn the_summary_says_a_paclen_unless_it_is_64_to_the_max_frame_size() {
+    let said = |line: &str| {
+        let summary = Config::parse(&config_with_ax25(line)).unwrap().summary().split_off(4);
+        summary[0].split_once("max-frame-size ").unwrap().1.to_owned()
+    };
+    assert_eq!(said(""), "256");
+    assert_eq!(said("paclen 64 256"), "256");
+    assert_eq!(said("paclen 64 236"), "256, paclen 64 to 236");
+    assert_eq!(said("paclen 128 256"), "256, paclen 128 to 256");
+    assert_eq!(said("paclen 256"), "256, paclen 256");
 }
 
 #[test]

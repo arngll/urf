@@ -15,7 +15,7 @@ struct StreamLink {
 impl StreamLink {
     fn speaking(params: &LinkParams) -> Self {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) =
-            test_link_thread_speaking(LinkParams { paclen: CUT_AT, ..*params });
+            test_link_thread_speaking(LinkParams { paclen: CUT_AT.into(), ..*params });
         let (attachment, mut stream) = session::attach();
         lt.attach(attachment.carrying(Carries::Stream), None);
         deliver(&mut lt, &frame_tx, &sabm_frame());

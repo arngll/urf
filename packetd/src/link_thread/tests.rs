@@ -148,7 +148,7 @@ fn test_link_params() -> LinkParams {
     LinkParams {
         mode: None,
         params: NegotiatedParams::v2_0_defaults(),
-        paclen: NonZeroU16::new(256).unwrap(),
+        paclen: NonZeroU16::new(256).unwrap().into(),
         baud_rate: NonZeroU32::new(1200).unwrap(),
         kill_timeout: Some(Duration::from_secs(600)),
         frame_lifetime: None,
@@ -2461,7 +2461,7 @@ fn held_across_a_reset(
 ) -> (LinkThread, Vec<(Pid, Bytes)>) {
     let mut params = test_link_params();
     params.params = NegotiatedParams::from(configured);
-    params.paclen = configured.max_info_len;
+    params.paclen = configured.max_info_len.into();
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let (attachment, mut session) = session::attach();
     lt.attach(attachment, None);
@@ -3052,7 +3052,7 @@ impl Layer3 {
     fn beside_text_speaking(params: LinkParams) -> Self {
         let segments = params.segment_unnegotiated;
         let largest_packet = if segments { 32_639 } else { 256 };
-        let up = session::Effective { segments, paclen: params.paclen.get(), ..v20() };
+        let up = session::Effective { segments, paclen: params.paclen.ceiling().get(), ..v20() };
         let (mut lt, frame_tx, port_rx, mut text) = connected_with_session_speaking(params);
         assert_eq!(text.try_recv(), Some(up_with(up)));
         let mut owned = |owner: Owner| {
@@ -5864,7 +5864,7 @@ fn a_paclen_cuts_what_is_written_after_it_and_not_before() {
 }
 
 fn cut_at_160() -> LinkParams {
-    LinkParams { paclen: NonZeroU16::new(160).unwrap(), ..test_link_params() }
+    LinkParams { paclen: NonZeroU16::new(160).unwrap().into(), ..test_link_params() }
 }
 
 #[test]

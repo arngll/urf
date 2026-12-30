@@ -301,7 +301,7 @@ fn test_link_params() -> LinkParams {
     LinkParams {
         mode: None,
         params: NegotiatedParams::v2_0_defaults(),
-        paclen: NonZeroU16::new(256).unwrap(),
+        paclen: NonZeroU16::new(256).unwrap().into(),
         baud_rate: NonZeroU32::new(1200).unwrap(),
         kill_timeout: Some(Duration::from_secs(600)),
         frame_lifetime: None,
@@ -4018,7 +4018,7 @@ fn a_link_in_fx25_keeps_its_ports_n1_and_has_the_paclen_one_block_carries_past_i
         let _session =
             handle.dial(key, Route::through(via), Some(FX25), &[], IfLinked::Ride).unwrap();
         let link_params = born(&mgmt_rx).link_params;
-        (link_params.params.max_info_len().get(), link_params.paclen.get())
+        (link_params.params.max_info_len().get(), link_params.paclen.ceiling().get())
     };
     assert_eq!(sizes("KZ2X-1", &[]), (256, 178));
     assert_eq!(sizes("KZ2X-2", &["K1ABC"]), (256, 171));

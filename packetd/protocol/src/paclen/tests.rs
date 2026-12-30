@@ -143,6 +143,24 @@ fn a_loss_that_carries_the_counts_past_the_horizon_is_halved_with_what_was_sent(
     assert_eq!(counts, Counts { octets: 4500.0, lost: 1.0 });
 }
 
+#[test]
+fn a_range_up_to_a_size_begins_at_64_or_at_the_size_when_that_is_less() {
+    let ends = |most| {
+        let range = Range::up_to(size(most));
+        (range.floor().get(), range.ceiling().get())
+    };
+    assert_eq!(
+        [ends(256), ends(65), ends(64), ends(50)],
+        [(64, 256), (64, 65), (64, 64), (50, 50)]
+    );
+}
+
+#[test]
+fn a_range_is_shown_as_its_two_sizes_or_as_one_when_they_are_the_same() {
+    assert_eq!(range(64, 236).to_string(), "64 to 236");
+    assert_eq!(range(160, 160).to_string(), "160");
+}
+
 fn any_range() -> impl Strategy<Value = Range> {
     (1..=u16::MAX, 1..=u16::MAX).prop_map(|(a, b)| range(a.min(b), a.max(b)))
 }
