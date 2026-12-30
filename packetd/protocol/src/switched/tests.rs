@@ -2,10 +2,11 @@
 
 use urf::arngll::testing::ham;
 use urf::arngll::{Group, HamAddr};
+use urf::station::testing::id;
 
 use super::*;
 use crate::arngll::Direction;
-use crate::tests::frames::{ack, arngll, asking};
+use crate::tests::frames::{ack, arngll, asking, ui};
 
 const SECOND: Duration = Duration::from_secs(1);
 const HOUR: Duration = Duration::from_secs(60 * 60);
@@ -200,6 +201,56 @@ fn a_relays_copy_leaves_the_acknowledgment_going_to_the_port_the_frame_first_arr
     assert_eq!(hear(&mut lan, UHF, &ack("KZ2X", 0xa7e2), now), Onward::Port(VHF));
 }
 
+#[test]
+fn an_ax25_frame_goes_to_the_port_its_next_station_was_heard_on() {
+    let now = Instant::now();
+    let mut lan = lan();
+    hear(&mut lan, UHF, &ui("QST", "KZ2X", &[]), now);
+    hear(&mut lan, SHF, &ui("QST", "VK3XX", &[]), now);
+    assert_eq!(hear(&mut lan, VHF, &ui("KZ2X", "N7LEM", &[]), now), Onward::Port(UHF));
+    let through = ui("KZ2X", "N7LEM", &[("VK3XX", false)]);
+    assert_eq!(hear(&mut lan, VHF, &through, now), Onward::Port(SHF));
+    assert_eq!(hear(&mut lan, UHF, &ui("KZ2X", "N7LEM", &[]), now), Onward::Nowhere);
+}
+
+#[test]
+fn an_ax25_frame_for_an_address_no_station_sends_from_goes_to_every_other_port() {
+    let raw = ui("NODES", "N7LEM", &[]);
+    assert_eq!(hear(&mut lan(), VHF, &raw, Instant::now()), Onward::Each(vec![UHF, SHF]));
+}
+
+#[test]
+fn a_frame_a_digipeater_repeated_teaches_where_the_digipeater_is_and_not_where_the_source_is() {
+    let now = Instant::now();
+    let mut lan = lan();
+    hear(&mut lan, VHF, &ui("QST", "N7LEM", &[]), now);
+    let repeated = ui("QST", "N7LEM", &[("K1MAL", true), ("VK3XX", true), ("W1AW", false)]);
+    hear(&mut lan, UHF, &repeated, now);
+    assert_eq!(hear(&mut lan, SHF, &ui("N7LEM", "KZ2X", &[]), now), Onward::Port(VHF));
+    assert_eq!(hear(&mut lan, SHF, &ui("VK3XX", "KZ2X", &[]), now), Onward::Port(UHF));
+    let to_the_first = hear(&mut lan, SHF, &ui("K1MAL", "KZ2X", &[]), now);
+    assert_eq!(to_the_first, Onward::Each(vec![VHF, UHF]));
+}
+
+#[test]
+fn an_address_is_one_station_in_ax25_and_another_in_arngll() {
+    let now = Instant::now();
+    let mut lan = lan();
+    hear(&mut lan, UHF, &ui("QST", "KZ2X", &[]), now);
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), now), Onward::Each(vec![UHF, SHF]));
+}
+
+#[test]
+fn a_repeated_frame_leaves_by_the_port_its_next_station_was_heard_on_or_by_every_port() {
+    let now = Instant::now();
+    let mut lan = lan();
+    hear(&mut lan, UHF, &ui("QST", "KZ2X", &[]), now);
+    let kz2x = Hop::Ax25(id("KZ2X"));
+    assert_eq!(lan.leaves_by(kz2x, now), Onward::Port(UHF));
+    assert_eq!(lan.leaves_by(Hop::Ax25(id("W1AW")), now), Onward::Each(vec![VHF, UHF, SHF]));
+    assert_eq!(lan.leaves_by(kz2x, now + HOUR), Onward::Each(vec![VHF, UHF, SHF]));
+}
+
 mod properties {
     use proptest::prelude::*;
 
@@ -233,13 +284,22 @@ mod properties {
         })
     }
 
+    fn ax25() -> impl Strategy<Value = Vec<u8>> {
+        let hops = prop::collection::vec(station(), 0..3);
+        (station(), station(), hops, 0..3usize).prop_map(|(dst, src, hops, repeated)| {
+            let hops: Vec<_> =
+                hops.into_iter().enumerate().map(|(at, hop)| (hop, at < repeated)).collect();
+            ui(dst, src, &hops)
+        })
+    }
+
     fn acknowledgment() -> impl Strategy<Value = Vec<u8>> {
         let answered = prop::sample::select(vec![0x8515, 0xa7e2]);
         (station(), answered).prop_map(|(from, acs)| ack(from, acs))
     }
 
     fn heard() -> impl Strategy<Value = Heard> {
-        let raw = prop_oneof![3 => data(), 1 => acknowledgment()];
+        let raw = prop_oneof![3 => data(), 3 => ax25(), 1 => acknowledgment()];
         let from = prop::sample::select(vec![VHF, UHF, SHF]);
         let silence = prop_oneof![0u64..30, 3590u64..3610].prop_map(Duration::from_secs);
         (raw, from, silence).prop_map(|(raw, from, silence)| Heard { raw, from, silence })
