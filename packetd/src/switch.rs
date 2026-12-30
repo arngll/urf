@@ -25,6 +25,7 @@ use protocol::ax25::n_n;
 use protocol::ax25::state::{DamaSlave, LinkContext, NegotiatedParams};
 use protocol::flexnet::through::Passing;
 use protocol::netrom::routing::Via;
+use protocol::paclen::Range;
 use protocol::rose::access::is_address_field;
 use protocol::seq::Window;
 use strum::VariantArray as _;
@@ -819,7 +820,7 @@ fn serving(
 pub(crate) struct LinkParams {
     pub(crate) mode: Option<Mode>,
     pub(crate) params: protocol::ax25::state::NegotiatedParams,
-    pub(crate) paclen: NonZeroU16,
+    pub(crate) paclen: Range,
     pub(crate) baud_rate: NonZeroU32,
     pub(crate) kill_timeout: Option<std::time::Duration>,
     pub(crate) frame_lifetime: Option<std::time::Duration>,

@@ -451,7 +451,7 @@ impl<T: Default> Links<T> {
         let n1 = mac.params_in(mode, path.len()).max_info_len().get();
         Some(Carried {
             n1,
-            paclen: mac.paclen_in(mode, path.len()).get().min(n1),
+            paclen: mac.paclen_in(mode, path.len()).ceiling().get().min(n1),
             segments: mac.neighbor_has(via.id, ax25::wire::Workaround::SegmentUnnegotiated),
         })
     }

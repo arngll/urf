@@ -19,6 +19,7 @@ use protocol::ax25::state::{
     Dama, Disconnect, Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, RoundTrip,
     TimerId,
 };
+use protocol::paclen::Range;
 use protocol::seq::Window;
 use protocol::stream::{self, Stream};
 use protocol::timers::{Attempt, TimerChange};
@@ -164,7 +165,7 @@ pub(crate) struct LinkThread {
     /// Link context (params, RTT estimator, version override).
     ctx: LinkContext,
     master: Option<dama::Master>,
-    paclen: NonZeroU16,
+    paclen: Range,
     /// Frames, attachments and control from the switch.
     inbox: switch::Inbox,
     no_route: NoRouteChannel,
@@ -1361,7 +1362,7 @@ impl LinkThread {
     }
 
     fn held_to_n1(&self, asked: Option<NonZeroU16>) -> NonZeroU16 {
-        session::held_to_providers(asked, self.paclen).min(self.ctx.max_info_len())
+        session::held_to_providers(asked, self.paclen.ceiling()).min(self.ctx.max_info_len())
     }
 
     fn cut(&self, written: &Written) -> Result<VecDeque<(Pid, Bytes)>, Uncut> {

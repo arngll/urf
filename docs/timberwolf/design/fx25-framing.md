@@ -41,8 +41,8 @@ across codeblocks is marked or put together again. timberwolf does not cut
 a packet across blocks, and neither does Direwolf. What a station itself
 sends on an FX.25 port is therefore held to what one block is sure to carry.
 
-packetd gives a port with FX.25 framing a `paclen` of 178 when its
-configuration has none, and refuses one over 178. The `paclen` is what the
+packetd gives a port with FX.25 framing a `paclen` of 64 to 178 when its
+configuration has none, and refuses a size over 178. The `paclen` is what the
 station's own traffic is cut to, so the I frames that carry it always have
 their error correction, and a link through digipeaters has a shorter one to
 leave room for their addresses. The figure itself counts no digipeaters: a

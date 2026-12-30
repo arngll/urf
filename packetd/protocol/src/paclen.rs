@@ -2,6 +2,8 @@
 
 use std::num::NonZeroU16;
 
+const LEAST: NonZeroU16 = NonZeroU16::new(64).unwrap();
+
 const STEP: f64 = 32.0;
 
 const HORIZON: f64 = 8192.0;
@@ -15,6 +17,10 @@ pub struct Range {
 impl Range {
     pub fn new(floor: NonZeroU16, ceiling: NonZeroU16) -> Option<Self> {
         (floor <= ceiling).then_some(Self { floor, ceiling })
+    }
+
+    pub fn up_to(ceiling: NonZeroU16) -> Self {
+        Self { floor: LEAST.min(ceiling), ceiling }
     }
 
     pub fn floor(self) -> NonZeroU16 {
@@ -34,6 +40,13 @@ impl Range {
 impl From<NonZeroU16> for Range {
     fn from(size: NonZeroU16) -> Self {
         Self { floor: size, ceiling: size }
+    }
+}
+
+impl std::fmt::Display for Range {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { floor, ceiling } = self;
+        if floor == ceiling { write!(f, "{ceiling}") } else { write!(f, "{floor} to {ceiling}") }
     }
 }
 

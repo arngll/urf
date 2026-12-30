@@ -11,6 +11,7 @@ use crossbeam_channel::{Receiver, Sender};
 
 use protocol::ax25::state::{DamaSlave, NegotiatedParams};
 use protocol::ax25::{n_n, preempt};
+use protocol::paclen::Range;
 use tokio::sync::watch;
 use urf::arngll::HamAddr;
 use urf::ax25::wire::Path;
@@ -195,7 +196,7 @@ pub(crate) struct Mac {
     repeated: crate::dupe::Repeated,
     /// Default negotiated params for new links.
     default_params: NegotiatedParams,
-    paclen: NonZeroU16,
+    paclen: Range,
     /// Physical link medium.
     medium: crate::config::Medium,
     modem_up: watch::Receiver<bool>,
@@ -543,13 +544,13 @@ impl Mac {
     }
 
     pub(crate) fn paclen(&self) -> NonZeroU16 {
-        self.paclen
+        self.paclen.ceiling()
     }
 
-    pub(crate) fn paclen_in(&self, mode: Option<Mode>, digipeaters: usize) -> NonZeroU16 {
+    pub(crate) fn paclen_in(&self, mode: Option<Mode>, digipeaters: usize) -> Range {
         let sure =
             mode.and_then(|mode| mode.framing.largest_sure_info(Modulus::Mod128, digipeaters));
-        sure.map_or(self.paclen, |sure| sure.min(self.paclen))
+        sure.map_or(self.paclen, |sure| self.paclen.held_to(sure))
     }
 
     pub(crate) fn neighbors_are(&self, neighbors: BTreeMap<station::Id, Neighbor>) {
@@ -723,7 +724,7 @@ impl Mac {
 
     pub(crate) fn described(&self) -> urf::packet::link::Port {
         let mode = self.mode_to(None, None);
-        let paclen = self.most_carried().map_or(self.paclen, |most| most.min(self.paclen));
+        let paclen = self.most_carried().map_or(self.paclen(), |most| most.min(self.paclen()));
         let arngll_protocol = urf::arngll::Protocol::new(self.arngll.protocol);
         urf::packet::link::Port {
             name: self.name.clone(),

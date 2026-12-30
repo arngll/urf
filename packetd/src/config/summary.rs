@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use protocol::paclen::Range;
 use urf::netrom::codec::frame::Frame;
 use urf::netrom::wire::DATAGRAM_MOST;
 
@@ -64,9 +65,10 @@ fn port(port: &PortConfig) -> String {
     };
     let size = port.ax25.link.max_info_len;
     let paclen = port.ax25.paclen;
-    let shorter = if paclen < size { format!(", paclen {paclen}") } else { String::new() };
+    let cut_to =
+        if paclen == Range::up_to(size) { String::new() } else { format!(", paclen {paclen}") };
     format!(
-        "port {} {}: modem {} channel {}, {medium}, max-frame-size {size}{shorter}",
+        "port {} {}: modem {} channel {}, {medium}, max-frame-size {size}{cut_to}",
         port.number, port.name, port.modem, port.channel
     )
 }
@@ -113,7 +115,7 @@ fn finds_flexnet_neighbors(port: &PortConfig) -> String {
 
 fn short_of_netrom(port: &PortConfig, netrom: &NetromConfig) -> Option<String> {
     let size = usize::from(port.ax25.link.max_info_len.get());
-    let paclen = usize::from(port.ax25.paclen.get());
+    let paclen = usize::from(port.ax25.paclen.ceiling().get());
     port.netrom.as_ref().filter(|_| paclen < NETROM_LONGEST)?;
     let data = paclen.saturating_sub(Frame::HEADERS_LEN).max(1).min(netrom.paclen.get().into());
     let dropped = if size < NETROM_LONGEST {

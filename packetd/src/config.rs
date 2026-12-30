@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use protocol::ax25::state::{DamaSlave, Mod8Window, RetriesRestart};
 use protocol::netrom::transport::Window;
+use protocol::paclen::Range;
 use urf::arngll::HamAddr;
 use urf::ax25::wire::Workaround;
 use urf::ax25::{N2, T1};
@@ -19,8 +20,9 @@ use urf::station::wire::NeighborOptions;
 use urf_protocol::ax25::Modulus;
 
 use urf::kdl::{
-    Error, Invalid, argument, block, bounded, invalid, kdl_bool, kdl_bounded, kdl_duration,
-    kdl_integer, kdl_node, kdl_str, named_options, nodes_named, ranged, required, string_of,
+    Error, Invalid, argument, arguments, block, bounded, integer_of, invalid, kdl_bool,
+    kdl_bounded, kdl_duration, kdl_integer, kdl_node, kdl_str, named_options, nodes_named, ranged,
+    required, string_of,
 };
 
 use urf::packet::link::{Framing, Mode};
@@ -66,7 +68,7 @@ pub(crate) struct Ax25Params {
     /// The link parameters proper: timers, counts, window and frame
     /// size, as the port hands them to every link it starts.
     pub(crate) link: protocol::ax25::state::Configured,
-    pub(crate) paclen: NonZeroU16,
+    pub(crate) paclen: Range,
     /// Kill timer: a link idle this long with no user data is
     /// disconnected; none, never.
     pub(crate) kill_timeout: Option<Duration>,
@@ -98,7 +100,7 @@ impl Default for Ax25Params {
             ..Default::default()
         };
         Self {
-            paclen: link.max_info_len,
+            paclen: Range::up_to(link.max_info_len),
             link,
             kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
@@ -559,7 +561,11 @@ fn bounded_t1(doc: &kdl::KdlDocument, field: &str) -> Result<Option<T1>, Invalid
 }
 
 fn nonzero_u16(doc: &kdl::KdlDocument, field: &str) -> Result<Option<NonZeroU16>, Invalid> {
-    kdl_bounded(doc, field, "an integer from 1 to 65535", |n| {
+    kdl_integer(doc, field)?.map(|n| nonzero_u16_of(field, n)).transpose()
+}
+
+fn nonzero_u16_of(field: &str, n: i128) -> Result<NonZeroU16, Invalid> {
+    bounded(field, n, "an integer from 1 to 65535", |n| {
         u16::try_from(n).ok().and_then(NonZeroU16::new)
     })
 }
@@ -1140,19 +1146,32 @@ fn port_paclen(
     doc: &kdl::KdlDocument,
     framing: Option<Framing>,
     max_frame_size: NonZeroU16,
-) -> Result<NonZeroU16, Invalid> {
-    let written = nonzero_u16(doc, "paclen")?;
-    if let Some(paclen) = written
-        && paclen > max_frame_size
-    {
-        let why = format!("must be no more than max-frame-size ({max_frame_size})");
-        return Err(invalid("paclen", paclen, why));
-    }
+) -> Result<Range, Invalid> {
     let bound = framing.and_then(|framing| {
         let most = framing.largest_sure_info(Modulus::Mod128, 0)?;
         Some(FramingBound { framing, most })
     });
-    within_framing("paclen", written, bound, max_frame_size)
+    let size = |value: &kdl::KdlValue| {
+        let size = nonzero_u16_of("paclen", integer_of("paclen", value)?)?;
+        if size > max_frame_size {
+            let why = format!("must be no more than max-frame-size ({max_frame_size})");
+            return Err(invalid("paclen", size, why));
+        }
+        within_framing("paclen", Some(size), bound, max_frame_size)
+    };
+    let sizes = kdl_node(doc, "paclen").into_iter().flat_map(arguments).map(size);
+    match sizes.collect::<Result<Vec<_>, _>>()?[..] {
+        [] => within_framing("paclen", None, bound, max_frame_size).map(Range::up_to),
+        [size] => Ok(size.into()),
+        [floor, ceiling] => Range::new(floor, ceiling).ok_or_else(|| {
+            let why = format!("the floor, {floor}, is above the ceiling, {ceiling}");
+            invalid("paclen", format!("{floor} {ceiling}"), why)
+        }),
+        ref sizes => {
+            let written: Vec<String> = sizes.iter().map(ToString::to_string).collect();
+            Err(invalid("paclen", written.join(" "), "expected one size, or a floor and a ceiling"))
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

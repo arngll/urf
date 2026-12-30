@@ -4001,7 +4001,7 @@ port "vhf" {
     t3 "30s"
     n2 10
     max-frame-size 256      // N1, the longest information field; 256 or less when unset
-    paclen 160              // what our own traffic is cut to; as long as may be when unset
+    paclen 64 236           // what our own traffic is cut to, at least and at most; or one size
     window-size 7
     digipeat "on"           // every frame; "ui-only" as LinBPQ's DIGIFLAG -1, or "off"
     digipeat-trace "WIDE" hops=2   // n-N aliases repeated with our call inserted
@@ -4110,19 +4110,23 @@ of a link that exchanges no XID.  A link that an XID settles at modulo 8 has
 a window of at most 4 whatever the port says ("XID Parameter Negotiation").
 At modulo 128 the port's figure stands, unless the peer names a smaller one.
 
-A port has two sizes.  `max-frame-size` is N1: the longest information
-field that the port sends at all, and what it tells a peer that it
-receives.  `paclen` is what the station cuts its own traffic to on the
-port.  That is the text of its sessions, the frames of its NET/ROM
-circuits, its NODES and RIF broadcasts, the datagrams it originates and the
-packets of its ROSE calls.  It does not bound a frame that is passed on for
-another station, or anything that the port receives.  The two are apart
+A port has two sizes.  `max-frame-size` is N1: the longest information field
+that the port sends at all, and what it tells a peer that it receives.
+`paclen` is what the station cuts its own traffic to on the port.  That is
+the text of its sessions, the frames of its NET/ROM circuits, its NODES and
+RIF broadcasts, the datagrams it originates and the packets of its ROSE
+calls.  It does not bound a frame that is passed on for another station, or
+anything that the port receives.  It is written as two sizes, a floor and a
+ceiling, or as one that is both.  The ceiling is what "paclen" means in this
+document wherever the floor is not mentioned.  The size of a stream's frames
+may move between the two, and nothing else uses the floor
+([stream-circuits.md](stream-circuits.md) says how).  The two are apart
 because the station chooses the length of its own frames and not that of the
-others.  On an FX.25 port, for example, the station's own frames
-should be short enough for one block and so have their error correction.  A
-NET/ROM frame of 256 octets that has to go out there for another node is
-better sent as plain HDLC than dropped, and a neighbor that cannot reassemble
-segments can take it in no other way.
+others.  On an FX.25 port, for example, the station's own frames should be
+short enough for one block and so have their error correction.  A NET/ROM
+frame of 256 octets that has to go out there for another node is better sent
+as plain HDLC than dropped, and a neighbor that cannot reassemble segments
+can take it in no other way.
 
 A session that asks for a paclen of its own, with the node's `PACLEN`
 command or a client's option, can only shorten its frames.  It has the
@@ -4160,18 +4164,21 @@ as plain HDLC, and neither do `HDLC` and a wire.  `paclen` is bounded by
 `max-frame-size` and by the longest information field that the framing is
 sure to carry, whatever its bits are, in a frame with no digipeaters.  For
 `FX25` that is 178 octets, and for the others it is the figure that bounds
-`max-frame-size`.  `--check` and the start both refuse a size over its bound.
-When it is unset, `max-frame-size` is 256 or its bound,
-whichever is smaller, and `paclen` is the most that it may be.  So an FX.25
-port that sets neither has an N1 of 256 and a paclen of 178.
+`max-frame-size`.  `--check` and the start both refuse a size over its bound,
+and a `paclen` whose floor is above its ceiling.
+When it is unset, `max-frame-size` is 256 or its bound, whichever is
+smaller, and `paclen` is 64 to the most that it may be, or that size alone
+if it is less than 64.  So an FX.25 port that sets neither has an N1 of 256
+and a paclen of 64 to 178.
 
 `--check` prints the `max-frame-size` in force on the port's line, and the
-`paclen` after it where the two differ.  NET/ROM's longest frame is 256
-octets, so a port that does NET/ROM and has a smaller paclen has a line of
-its own.  It gives the most data that a circuit of this station sends in a
-frame there on a link that does not segment.  If `max-frame-size` is under
-256 too, the line also says that a longer frame passed on for another node is
-dropped.
+`paclen` after it, as `paclen 160` or `paclen 64 to 236`, unless that is 64
+to the `max-frame-size`, which is what most ports have.  NET/ROM's longest
+frame is 256 octets, so a port that does NET/ROM and has a smaller paclen
+has a line of its own.  It gives the most data that a circuit of this
+station sends in a frame there on a link that does not segment.  If
+`max-frame-size` is under 256 too, the line also says that a longer frame
+passed on for another node is dropped.
 
 `Framing::largest_sure_info` and `Framing::largest_info` in
 `urf::packet::link` compute the two bounds, what the framing is sure to carry
@@ -4197,11 +4204,11 @@ mode is held to it as to an announced MTU.  A link in FX.25 keeps the port's
 size, whatever the port's framing.  A link's paclen is the smallest of the
 port's `paclen`, what the link's framing is sure to carry with its
 digipeaters (`Mac::paclen_in`), and the link's N1, which the peer may have
-lowered.  With a `paclen` of 178, a link in FX.25 has 171 through one
-digipeater, and with 160 it has 160 through two and 157 through three.  The
-link thread, NET/ROM and ROSE all use this figure.  The AX.25 state machine
-knows only N1, which is what it may send; the paclen is for whoever decides
-what to write.
+lowered.  The floor is held to the same size.  With a `paclen` of 178, a
+link in FX.25 has 171 through one digipeater, and with 160 it has 160
+through two and 157 through three.  The link thread, NET/ROM and ROSE all
+use this figure.  The AX.25 state machine knows only N1, which is what it
+may send; the paclen is for whoever decides what to write.
 
 Some frames can still be longer than IL2P or IEEE 802.15.4 carries: one
 repeated for another station, an unconnected packet with digipeaters in its

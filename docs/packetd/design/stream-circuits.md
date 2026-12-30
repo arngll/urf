@@ -244,10 +244,14 @@ effective size is that size and never moves.  The files that exist say
 the adaptation on or off; a range that has room in it is what allows
 it.
 
-With no `paclen` at all the proposed range is 64 to what the framing is
-sure to carry.  The (X)NET manual in `docs/packetd/specs` has the same
-lower bound: its table of transport parameters gives a packet length of
-236 with the range 64 to 236.
+With no `paclen` at all the range is 64 to what the framing is sure to
+carry, or to the port's `max-frame-size` if that is less.  A port whose
+ceiling is then under 64 has that one size.  A floor above the ceiling
+is refused.  A link that carries less than the port's ceiling, because
+of its mode or its digipeaters, has what it carries as its ceiling, and
+a floor above that comes down to it.  The (X)NET manual in
+`docs/packetd/specs` has the same lower bound: its table of transport
+parameters gives a packet length of 236 with the range 64 to 236.
 
 A remainder may still be shorter than the floor.  The floor bounds the
 size at which a stream with data in hand is cut, not the size of the
@@ -293,7 +297,7 @@ H is what an I frame of the link carries around its data: the two flags,
 the addresses with the link's digipeaters, the control field, the PID
 and the frame check.  That is 20 octets on a direct link under modulo 8,
 7 more for each digipeater and 1 more under modulo 128.  What FX.25 or
-IL2P adds to a frame is left out; the third open point is about it.
+IL2P adds to a frame is left out; the second open point is about it.
 
 ### What a link measures
 
@@ -550,12 +554,10 @@ channel.  The fourth adds the gain on a bad one.
 
 1. **Occupancy.**  Whether the modem's occupancy feeds the size from the
    start, or is shown beside the measured loss first, as proposed.
-2. **The default range.**  With no `paclen`, 64 to what the framing is
-   sure to carry, as proposed, or a single size as now.
-3. **Steps and code blocks.**  Steps of 32 octets are proposed.  On an
+2. **Steps and code blocks.**  Steps of 32 octets are proposed.  On an
    FX.25 or IL2P port a frame fills a code block of a fixed size, and
    the better step may be the sizes that fill a block exactly.
-4. **Frames in a transmission.**  FlexNet adapts MAXFRAME.  That is a
+3. **Frames in a transmission.**  FlexNet adapts MAXFRAME.  That is a
    second control over the same quantity, time on the air, and is not
    part of this design.
 
