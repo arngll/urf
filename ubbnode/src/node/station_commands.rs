@@ -210,10 +210,11 @@ mod tests {
     use crate::command::stack::CommandStack;
     use crate::definitions::Definitions;
     use crate::node::text_ui::Response;
-    use crate::test_util::test_state;
+    use crate::test_util::{config_with_every_network, every_network, test_state};
 
     use urf::netrom::Alias;
     use urf::netrom::routing;
+    use urf::packetd::Networks;
     use urf::station::testing::id;
     use urf::stationd::heard::List;
     use urf::stationd::testing::heard::{entry, list_of};
@@ -307,11 +308,12 @@ mod tests {
         }
     }
 
-    fn stack(packet: Arc<urf::packetd::Protocol>) -> CommandStack {
+    fn stack(config: urf_config::Config, packet: Arc<urf::packetd::Protocol>) -> CommandStack {
         let handles = StationHandles {
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_800_000_312, 0)),
             timezone: jiff::tz::TimeZone::get("US/Eastern").unwrap(),
             packet,
+            config: Arc::new(config),
             mheard: crate::test_util::spawn_station().0.mheard.clone(),
         };
         let parser =
@@ -320,7 +322,17 @@ mod tests {
     }
 
     async fn ask(packet: Arc<urf::packetd::Protocol>, line: &str) -> Vec<Response> {
-        stack(packet).dispatch(line, &mut test_state()).await
+        stack(urf_config::testing::config(), packet).dispatch(line, &mut test_state()).await
+    }
+
+    async fn ask_every_network(networks: Networks, line: &str) -> Vec<Response> {
+        ask_of(config_with_every_network(), networks, line).await
+    }
+
+    async fn ask_of(config: urf_config::Config, networks: Networks, line: &str) -> Vec<Response> {
+        let packet =
+            urf::packetd::testing::Double { networks: Some(networks), ..Default::default() };
+        stack(config, Arc::new(packet.protocol())).dispatch(line, &mut test_state()).await
     }
 
     fn said(text: &str) -> Vec<Response> {
@@ -433,6 +445,7 @@ mod tests {
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
             timezone: jiff::tz::TimeZone::UTC,
             packet: Arc::new(urf::packetd::testing::Double::offering().protocol()),
+            config: Arc::new(urf_config::testing::config()),
             mheard,
         };
         let mut state = test_state();
@@ -453,6 +466,7 @@ mod tests {
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
             timezone: jiff::tz::TimeZone::get("US/Eastern").unwrap(),
             packet: Arc::new(urf::packetd::Protocol::none()),
+            config: Arc::new(urf_config::testing::config()),
             mheard,
         };
         let mut state = test_state();
@@ -481,6 +495,7 @@ mod tests {
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
             timezone: jiff::tz::TimeZone::UTC,
             packet: Arc::new(urf::packetd::testing::Double::offering().protocol()),
+            config: Arc::new(urf_config::testing::config()),
             mheard: List::at(&nowhere),
         };
         let mut state = test_state();
@@ -576,6 +591,135 @@ mod tests {
         assert_eq!(
             ask(unattached, "LINKS").await,
             said("No links \u{2014} packetd not attached\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_station_that_does_only_netrom_lists_its_tables_under_plain_headings() {
+        let netrom_only = || {
+            let mut config = config_with_every_network();
+            config.rose = None;
+            config.flexnet = None;
+            config
+        };
+        assert_eq!(
+            ask_of(netrom_only(), every_network(), "NODES").await,
+            said("Nodes:\nBKWNDE:W1BKW-15\n")
+        );
+        assert_eq!(
+            ask_of(netrom_only(), every_network(), "NODES BKWNDE").await,
+            said("Routes to BKWNDE:W1BKW-15\n> 192 6 vhf N1XP-15\n")
+        );
+        assert_eq!(
+            ask_of(netrom_only(), every_network(), "NODES DB0FHN").await,
+            said("Not found\n")
+        );
+        assert_eq!(
+            ask_of(netrom_only(), every_network(), "ROUTES").await,
+            said("Routes:\nvhf N1XP-15 192 1\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn nodes_has_a_section_for_each_network_the_station_does() {
+        assert_eq!(
+            ask_every_network(every_network(), "NODES").await,
+            said(concat!(
+                "NET/ROM nodes:\n",
+                "BKWNDE:W1BKW-15\n",
+                "FlexNet nodes:\n",
+                "DB0FHN 0-15     12 DB0FHN\n",
+                "DB0RGB 0-9      47 DB0FHN\n",
+                "DB0XYZ 3-3      60 DB0ODW\n",
+                "ROSE nodes:\n",
+                "f6bvp F6BVP-11  2 calls\n",
+                "vhf   KB1TAE-9  1 call, not restarted\n",
+                "vhf   VE7APU-9  0 calls, out of order\n",
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn routes_has_a_section_for_each_network_the_station_does() {
+        assert_eq!(
+            ask_every_network(every_network(), "ROUTES").await,
+            said(concat!(
+                "NET/ROM routes:\n",
+                "vhf N1XP-15 192 1\n",
+                "FlexNet routes:\n",
+                "inet DB0FHN    up 12\n",
+                "vhf  DB0ODW    down\n",
+                "ROSE routes:\n",
+                "2080        4 f6bvp F6BVP-11\n",
+                "3020        4 vhf   VE7APU-9\n",
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_network_the_station_does_not_do_has_no_section() {
+        let rose_only = || {
+            let mut config = config_with_every_network();
+            config.netrom = None;
+            config.flexnet = None;
+            config
+        };
+        assert_eq!(
+            ask_of(rose_only(), Networks::default(), "NODES").await,
+            said("ROSE nodes:\n  (none)\n")
+        );
+        assert_eq!(
+            ask_of(rose_only(), Networks::default(), "ROUTES").await,
+            said("ROSE routes:\n  (none)\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_section_with_nothing_in_it_says_none() {
+        assert_eq!(
+            ask_every_network(Networks::default(), "NODES").await,
+            said(concat!(
+                "NET/ROM nodes:\n  (none)\n",
+                "FlexNet nodes:\n  (none)\n",
+                "ROSE nodes:\n  (none)\n",
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn nodes_with_a_name_says_which_network_has_it() {
+        assert_eq!(
+            ask_every_network(every_network(), "NODES bkwnde").await,
+            said("NET/ROM nodes:\nRoutes to BKWNDE:W1BKW-15\n> 192 6 vhf N1XP-15\n")
+        );
+        assert_eq!(
+            ask_every_network(every_network(), "NODES db0rgb-3").await,
+            said("FlexNet nodes:\nRoute to DB0RGB 0-9\n> 47 inet DB0FHN\n")
+        );
+        assert_eq!(
+            ask_every_network(every_network(), "NODES f6bvp-11").await,
+            said("ROSE nodes:\nf6bvp F6BVP-11  2 calls\n")
+        );
+        assert_eq!(ask_every_network(every_network(), "NODES VK9NON").await, said("Not found\n"));
+    }
+
+    #[tokio::test]
+    async fn nodes_with_a_name_that_two_networks_have_prints_both() {
+        let mut networks = every_network();
+        let fhn = networks.routes.flexnet[0].clone();
+        networks.routes.flexnet.push(urf::flexnet::wire::Destination {
+            addresses: urf::flexnet::Addresses {
+                callsign: id("W1BKW").callsign(),
+                ..fhn.addresses
+            },
+            ..fhn
+        });
+        assert_eq!(
+            ask_every_network(networks, "NODES W1BKW-15").await,
+            said(concat!(
+                "NET/ROM nodes:\nRoutes to BKWNDE:W1BKW-15\n> 192 6 vhf N1XP-15\n",
+                "FlexNet nodes:\nRoute to W1BKW 0-15\n> 12 inet DB0FHN\n",
+            ))
         );
     }
 }

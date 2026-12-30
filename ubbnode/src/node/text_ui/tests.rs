@@ -64,6 +64,7 @@ fn make_ui_asking(auth: AuthService) -> TextUi {
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             timezone: jiff::tz::TimeZone::UTC,
             packet: shared.packet.clone(),
+            config: std::sync::Arc::clone(&shared.config),
             mheard: mheard.clone(),
         },
     );
@@ -117,8 +118,8 @@ const NODE_HELP: &str = concat!(
     "  V[ERSION]   Software version\n",
     "Networks:\n",
     "  L[INKS]     Live links and circuits\n",
-    "  N[ODES]     NET/ROM nodes\n",
-    "  R[OUTES]    NET/ROM neighbors\n",
+    "  N[ODES]     Nodes of each network\n",
+    "  R[OUTES]    Routes of each network\n",
     "Ports:\n",
     "  MHL         Heard stations (local time)\n",
     "  MHLV        Heard stations (verbose, local time)\n",
