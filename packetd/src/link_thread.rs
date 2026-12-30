@@ -2377,7 +2377,7 @@ impl LinkThread {
 
     /// Whether `owner`'s tap can take nothing more now.
     fn tap_is_full(&self, owner: Owner) -> bool {
-        self.taps.get(owner).is_some_and(crossbeam_channel::Sender::is_full)
+        self.taps.get(owner).is_some_and(switch::Tap::is_full)
     }
 
     fn takes_text(&mut self) -> bool {

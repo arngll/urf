@@ -4488,9 +4488,13 @@ through the tap every link is given at birth.  A NODES broadcast comes
 on no link, so the switch itself puts it in the same tap, as
 `switch::FromLink::Nodes`, with the station and port it was heard from.
 The switch knows a broadcast by its PID and destination, and passes it
-on only while the port that heard it has a NET/ROM node, so that none
-waits in the tap for a router started later.  It does not wait for room:
-a broadcast that finds the tap full is dropped and counted.  The switch
+on only while the port that heard it has a NET/ROM node.  The channel in
+the tap belongs to one run of the router: a router that starts opens the
+tap anew (`switch::Tap::open`), and what one that stops has not read is
+dropped with its end of the channel, along with the link's session if a
+frame brought it, so that no router reads what was tapped for the one
+before it.  The taps of ROSE and FlexNet are the same.  A broadcast does
+not wait for room: one that finds the tap full is dropped and counted.  The switch
 also says there, and on ROSE's tap, when the channel of a port that has
 the node clears (`switch::FromLink::ChannelClear`), because a stream circuit is cut when
 the channel is clear.  That word is not kept for a full tap: the router
@@ -8684,7 +8688,8 @@ kept and offered again, so that what follows it fills the window and
 the peer hears RNR until the tap has room.  That holds on a port that
 runs the layer.  On one that does not, as when the station has no ROSE
 node, nothing reads the tap, so the layer's PID is one that nobody
-consumes, and what a link was keeping for the tap is dropped.  A PID an
+consumes, and what a link was keeping for the tap is dropped.  What the
+layer had not read when it stopped goes with its end of the tap.  A PID an
 endpoint lists
 goes to that PID's circuit, or is dropped and counted when the circuit
 has no room, and a PID nobody consumes is dropped and counted.  Text put together from

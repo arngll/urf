@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender, TrySendError};
 use tokio::sync::{mpsc, oneshot};
 use tracing::warn;
 
@@ -239,16 +239,50 @@ impl Owner {
     }
 }
 
+const TAP_ROOM: usize = 1024;
+
+#[derive(Debug, Clone)]
+pub(crate) struct Tap(Arc<RwLock<Sender<FromLink>>>);
+
+impl Default for Tap {
+    fn default() -> Self {
+        let (never_read, _) = crossbeam_channel::bounded(TAP_ROOM);
+        Self::from(never_read)
+    }
+}
+
+impl From<Sender<FromLink>> for Tap {
+    fn from(tap: Sender<FromLink>) -> Self {
+        Self(Arc::new(RwLock::new(tap)))
+    }
+}
+
+impl Tap {
+    pub(crate) fn open(&self) -> Receiver<FromLink> {
+        let (tap, tapped) = crossbeam_channel::bounded(TAP_ROOM);
+        *self.0.write() = tap;
+        tapped
+    }
+
+    pub(crate) fn try_send(&self, from_link: FromLink) -> Result<(), TrySendError<FromLink>> {
+        self.0.read().try_send(from_link)
+    }
+
+    pub(crate) fn is_full(&self) -> bool {
+        self.0.read().is_full()
+    }
+}
+
 /// Where each PID that is not text goes, if anywhere yet.
 ///
 /// Set once at startup; every link is given a copy when it is built.
 /// A PID with no tap is dropped and counted.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Taps(pub(crate) BTreeMap<Owner, Sender<FromLink>>);
+pub(crate) struct Taps(pub(crate) BTreeMap<Owner, Tap>);
 
 impl Taps {
     /// The tap `owner`'s frames go to, once it has one.
-    pub(crate) fn get(&self, owner: Owner) -> Option<&Sender<FromLink>> {
+    pub(crate) fn get(&self, owner: Owner) -> Option<&Tap> {
         self.0.get(&owner)
     }
 

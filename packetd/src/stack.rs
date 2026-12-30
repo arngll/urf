@@ -24,12 +24,12 @@ use crate::sync::Mutex;
 pub(crate) struct Netrom {
     pub(crate) config: NetromConfig,
     pub(crate) ports: BTreeMap<port::Num, PortNetrom>,
-    pub(crate) tap: crossbeam_channel::Receiver<switch::FromLink>,
+    pub(crate) tap: switch::Tap,
 }
 
 pub(crate) struct Rose {
     pub(crate) config: RoseConfig,
-    pub(crate) tap: crossbeam_channel::Receiver<switch::FromLink>,
+    pub(crate) tap: switch::Tap,
     pub(crate) users: crossbeam_channel::Receiver<switch::UserLink>,
     pub(crate) random: fn() -> u8,
 }
@@ -59,15 +59,13 @@ pub(crate) struct Stack {
     quiescing_since: OnceLock<Instant>,
 }
 
-type FlexnetTap = crossbeam_channel::Receiver<switch::FromLink>;
-
 type Running<H> = Option<(H, JoinHandle<()>)>;
 
 struct Inner {
     switch: switch::Handle,
     netrom: Option<(Netrom, Running<router::Handle>)>,
     rose: Option<(Rose, Running<rose::Handle>)>,
-    flexnet: Option<(FlexnetTap, Running<flexnet::Handle>)>,
+    flexnet: Option<(switch::Tap, Running<flexnet::Handle>)>,
     configured: Configured,
     routes: Routes,
 }
@@ -77,7 +75,7 @@ impl Stack {
         switch: switch::Handle,
         netrom: Option<Netrom>,
         rose: Option<Rose>,
-        flexnet: Option<FlexnetTap>,
+        flexnet: Option<switch::Tap>,
     ) -> Self {
         let inner = Inner {
             switch,
@@ -371,7 +369,7 @@ impl Inner {
             config: netrom.config.clone(),
             routes,
             ports: netrom.ports.clone(),
-            tap: netrom.tap.clone(),
+            tap: netrom.tap.open(),
         };
         match router::start(setup) {
             Ok(started) => *running = Some(started),
@@ -404,7 +402,7 @@ impl Inner {
             user_port: rose.config.user_access.and_then(|access| access.port),
             user_link_resets: rose.config.user_access.is_none_or(|access| access.link_resets),
             users: rose.users.clone(),
-            tap: rose.tap.clone(),
+            tap: rose.tap.open(),
         };
         match rose::start(setup) {
             Ok(started) => *running = Some(started),
@@ -429,7 +427,7 @@ impl Inner {
             switch: self.switch.clone(),
             node,
             neighbors: configured,
-            tap: tap.clone(),
+            tap: tap.open(),
         };
         match flexnet::start(setup) {
             Ok(started) => *running = Some(started),

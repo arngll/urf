@@ -240,28 +240,22 @@ fn main() -> anyhow::Result<()> {
 
     // NET/ROM: every link sends the router what it taps, so the tap is
     // given to the switch before any link is built.
-    let (netrom_tap_tx, netrom_tap_rx) = crossbeam_channel::bounded(1024);
-    let (rose_tap_tx, rose_tap_rx) = crossbeam_channel::bounded(1024);
-    let (flexnet_tap_tx, flexnet_tap_rx) = crossbeam_channel::bounded(1024);
+    let netrom_tap = switch::Tap::default();
+    let rose_tap = switch::Tap::default();
+    let flexnet_tap = switch::Tap::default();
     let (rose_users_tx, rose_users_rx) = crossbeam_channel::bounded(16);
     let (relaying_tx, relaying_rx) = tokio::sync::mpsc::channel(64);
     let taps = [
-        config.netrom.as_ref().map(|_| (Owner::Netrom, netrom_tap_tx)),
-        config.rose.as_ref().map(|_| (Owner::Rose, rose_tap_tx)),
-        config.flexnet.then_some((Owner::Flexnet, flexnet_tap_tx)),
+        config.netrom.as_ref().map(|_| (Owner::Netrom, netrom_tap.clone())),
+        config.rose.as_ref().map(|_| (Owner::Rose, rose_tap.clone())),
+        config.flexnet.then_some((Owner::Flexnet, flexnet_tap.clone())),
     ];
     let taps = switch::Taps(taps.into_iter().flatten().collect());
     let (switch, mgmt_rx) = switch_over(&config, &ports, taps, rose_users_tx);
     let switch = switch.with_relaying(relaying_tx);
     runtime.spawn(arngll::relay(switch.clone(), Arc::new(acks::Tokio), relaying_rx));
-    let stack = Arc::new(stack_of(
-        &config,
-        &switch,
-        netrom_tap_rx,
-        rose_tap_rx,
-        rose_users_rx,
-        flexnet_tap_rx,
-    ));
+    let stack =
+        Arc::new(stack_of(&config, &switch, netrom_tap, rose_tap, rose_users_rx, flexnet_tap));
 
     let health = runtime.block_on(serve_control(
         &config,
@@ -357,10 +351,10 @@ fn switch_over(
 fn stack_of(
     config: &config::Config,
     switch: &switch::Handle,
-    netrom_tap: crossbeam_channel::Receiver<switch::FromLink>,
-    rose_tap: crossbeam_channel::Receiver<switch::FromLink>,
+    netrom_tap: switch::Tap,
+    rose_tap: switch::Tap,
     rose_users: crossbeam_channel::Receiver<switch::UserLink>,
-    flexnet_tap: crossbeam_channel::Receiver<switch::FromLink>,
+    flexnet_tap: switch::Tap,
 ) -> stack::Stack {
     let netrom = config.netrom.clone().map(|netrom| stack::Netrom {
         config: netrom,
