@@ -2010,40 +2010,32 @@ fn a_switch_keeps_a_spanning_tree_only_when_its_block_turns_the_tree_on() {
     assert!(Config::parse(&ports).unwrap().spanning_trees.is_empty());
     assert_eq!(tree_of(""), None);
     assert_eq!(tree_of("spanning-tree #false"), None);
-    assert_eq!(tree_of("hello \"30s\"\npriority 1"), None);
+    assert_eq!(tree_of("priority 1"), None);
 }
 
 #[test]
-fn a_spanning_tree_says_hello_every_minute_and_has_priority_128_unless_the_block_says() {
-    let hello = |seconds| HelloTime::of(Duration::from_secs(seconds)).unwrap();
-    assert_eq!(
-        tree_of("spanning-tree #true"),
-        Some(SpanningTree { hello: hello(60), priority: 128 })
-    );
-    assert_eq!(
-        tree_of("spanning-tree #true\nhello \"90s\"\npriority 0"),
-        Some(SpanningTree { hello: hello(90), priority: 0 })
-    );
+fn a_spanning_tree_has_priority_128_unless_the_block_says() {
+    assert_eq!(tree_of("spanning-tree #true"), Some(SpanningTree { priority: 128 }));
+    assert_eq!(tree_of("spanning-tree #true\npriority 0"), Some(SpanningTree { priority: 0 }));
 }
 
 #[test]
-fn the_summary_says_the_hello_time_and_the_priority_of_a_switch_whose_tree_is_on() {
+fn the_summary_says_the_priority_of_a_switch_whose_tree_is_on() {
     let last =
         |keys| Config::parse(&with_a_switch_block(keys)).unwrap().summary().last().unwrap().clone();
-    assert_eq!(last("hello \"30s\""), "switch lan: ports vhf, uhf");
+    assert_eq!(last("priority 1"), "switch lan: ports vhf, uhf");
     assert_eq!(
         last("spanning-tree #true"),
-        "switch lan: ports vhf, uhf; spanning tree, hello 1m, priority 128"
+        "switch lan: ports vhf, uhf; spanning tree, priority 128"
     );
 }
 
 #[test]
-fn a_hello_time_that_is_not_a_whole_number_of_seconds_from_1_to_65535_is_refused() {
-    let refused = |hello: &str| refusal(&with_a_switch_block(&format!("hello {hello}")));
-    let expected = "expected a whole number of seconds from 1 to 65535";
-    assert_eq!(refused("0"), format!("switch \"lan\" hello = \"0ns\": {expected}"));
-    assert_eq!(refused("\"1500ms\""), format!("switch \"lan\" hello = \"1.5s\": {expected}"));
-    assert_eq!(refused("65536"), format!("switch \"lan\" hello = \"65536s\": {expected}"));
+fn a_switch_block_with_a_hello_key_is_refused() {
+    assert_eq!(
+        refusal(&with_a_switch_block("hello \"1m\"")),
+        "configuration does not match the schema:\n  line 31: unknown key \"hello\" in switch"
+    );
 }
 
 #[test]

@@ -5,7 +5,6 @@ use std::sync::Arc;
 use bytes::Bytes;
 use crossbeam_channel::Receiver;
 use protocol::arngll::NetworkId;
-use protocol::arngll::hello::HelloTime;
 use protocol::arngll::security;
 use urf::arngll::testing::ham;
 use urf::ax25::codec::Frame;
@@ -24,7 +23,7 @@ const UHF: port::Num = port::num(2);
 const MINUTE: Duration = Duration::from_secs(60);
 const SECOND: Duration = Duration::from_secs(1);
 
-const TREE: SpanningTree = SpanningTree { hello: HelloTime::MINUTE, priority: 128 };
+const TREE: SpanningTree = SpanningTree { priority: 128 };
 
 struct Station {
     handle: Handle,
@@ -126,7 +125,6 @@ fn hello_payload(from: &str, port: u16) -> Vec<u8> {
         switches_to_root: 0,
         priority: 128,
         port,
-        hello_time: HelloTime::MINUTE,
     })
     .encode()
 }
@@ -174,7 +172,7 @@ fn a_hello_goes_out_on_each_port_from_the_stations_address_to_every_station() {
     station.handle.say_due_hellos(VHF, station.now);
     let mut octets = vec![
         0x31, 0x40, 0x00, 0x00, 0xFF, 0xFF, 0x59, 0x32, 0x64, 0x00, 128, 128, 0x59, 0x32, 0x64, 0,
-        0, 0, 0, 0, 0, 128, 0, 1, 0, 60,
+        0, 0, 0, 0, 0, 128, 0, 1,
     ];
     let on_vhf = Bytes::from(octets.clone());
     octets[23] = 2;
@@ -242,7 +240,7 @@ fn a_hello_is_not_sent_on_and_any_other_frame_for_every_station_is() {
 #[test]
 fn command_128_that_is_not_a_hello_is_dropped() {
     let station = Station::taking_part();
-    let short = command_to_all("K1AAA").to_vec(&hello_payload("K1AAA", 1)[..15]);
+    let short = command_to_all("K1AAA").to_vec(&hello_payload("K1AAA", 1)[..13]);
     assert_eq!(station.sent_after_hearing(VHF, &short), []);
     assert_eq!(station.sent_after_hearing(UHF, &short), []);
     assert_eq!(station.crosses(), [true, true]);
@@ -341,21 +339,12 @@ fn a_hello_teaches_nothing() {
 }
 
 #[test]
-fn the_next_hellos_are_due_by_the_roots_hello_time() {
+fn a_hello_of_the_root_does_not_move_when_the_next_hellos_are_due() {
     let mut station = Station::starting();
     station.say_hellos();
-    let from_the_root = |seconds| {
-        let hello_time = HelloTime::of(Duration::from_secs(seconds)).unwrap();
-        let root = Identity { priority: 128, address: Address::parse("K1AAA").unwrap() };
-        let hello = Hello { root, switches_to_root: 0, priority: 128, port: 1, hello_time };
-        command_to_all("K1AAA").to_vec(&MacCommand::Hello(hello).encode())
-    };
-    station.hears(VHF, &from_the_root(90));
-    let until = |station: &Station| station.handle.until_hellos(VHF, station.now);
-    assert_eq!(until(&station), Some(90 * SECOND));
     station.now += 20 * SECOND;
-    station.hears(VHF, &from_the_root(30));
-    assert_eq!(until(&station), Some(10 * SECOND));
+    station.hears(VHF, &hello("K1AAA", 1));
+    assert_eq!(station.handle.until_hellos(VHF, station.now), Some(40 * SECOND));
 }
 
 #[test]

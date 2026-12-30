@@ -655,8 +655,7 @@ fn a_port_says_the_hello_of_its_switch_when_it_is_due() {
         let mac = Arc::new(Mac::station_for_tests("vhf", "NJ7P", tx).with_switch("lan"));
         let ports = Arc::new(BTreeMap::from([(port.port_id, Arc::clone(&mac))]));
         port.mac = mac;
-        let hello = protocol::arngll::hello::HelloTime::MINUTE;
-        let tree = crate::config::SpanningTree { hello, priority: 128 };
+        let tree = crate::config::SpanningTree { priority: 128 };
         let (switch, _) = switch::Handle::new(ports, id("NJ7P"));
         switch.with_spanning_trees(&BTreeMap::from([("lan".into(), tree)]))
     };

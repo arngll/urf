@@ -13,7 +13,7 @@ use proptest::prelude::*;
 use crate::arngll::beacon::{
     Beacon, Caps, MAX_PROTOCOL, MacCommand, Nonce, Param, PhyMtu, SignalReport,
 };
-use crate::arngll::hello::{self, HelloTime};
+use crate::arngll::hello;
 use crate::flexnet::wire::{
     Announcement, Ceiling, Entry, Flags as HelloFlags, Hello, Message, Routes, Suffix, Ticks,
 };
@@ -170,13 +170,12 @@ fn hello_identity() -> impl Strategy<Value = hello::Identity> {
 }
 
 fn hello() -> impl Strategy<Value = hello::Hello> {
-    (hello_identity(), any::<(u8, u8, u16)>(), 1u64..=65_535).prop_map(
-        |(root, (switches_to_root, priority, port), seconds)| hello::Hello {
+    (hello_identity(), any::<(u8, u8, u16)>()).prop_map(
+        |(root, (switches_to_root, priority, port))| hello::Hello {
             root,
             switches_to_root,
             priority,
             port,
-            hello_time: HelloTime::of(Duration::from_secs(seconds)).expect("1 to 65535 seconds"),
         },
     )
 }

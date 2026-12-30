@@ -5,8 +5,7 @@ use urf::arngll::Address;
 use super::*;
 use crate::arngll::beacon::MacCommand;
 
-const PAYLOAD: [u8; 16] =
-    [128, 100, 0x59, 0x32, 0x64, 0, 0, 0, 0, 0, 2, 128, 0x01, 0x02, 0x00, 0x3C];
+const PAYLOAD: [u8; 14] = [128, 100, 0x59, 0x32, 0x64, 0, 0, 0, 0, 0, 2, 128, 0x01, 0x02];
 
 fn identity(priority: u8, address: &str) -> Identity {
     Identity { priority, address: Address::parse(address).unwrap() }
@@ -19,13 +18,12 @@ fn with(at: usize, octets: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn a_hello_is_command_128_and_fifteen_octets() {
+fn a_hello_is_command_128_and_thirteen_octets() {
     let hello = MacCommand::Hello(Hello {
         root: identity(100, "NJ7P"),
         switches_to_root: 2,
         priority: 128,
         port: 258,
-        hello_time: HelloTime::of(Duration::from_secs(60)).unwrap(),
     });
     assert_eq!(hello.encode(), PAYLOAD);
     assert_eq!(MacCommand::parse(&PAYLOAD), Ok(hello));
@@ -33,8 +31,9 @@ fn a_hello_is_command_128_and_fifteen_octets() {
 
 #[test]
 fn command_128_with_another_length_is_refused() {
-    assert_eq!(MacCommand::parse(&PAYLOAD[..15]), Err(Error::HelloLength(14)));
-    assert_eq!(MacCommand::parse(&[&PAYLOAD[..], &[0]].concat()), Err(Error::HelloLength(16)));
+    assert_eq!(MacCommand::parse(&PAYLOAD[..13]), Err(Error::HelloLength(12)));
+    let fifteen = [&PAYLOAD[..], &[0, 60]].concat();
+    assert_eq!(MacCommand::parse(&fifteen), Err(Error::HelloLength(15)));
     assert_eq!(MacCommand::parse(&[128]), Err(Error::HelloLength(0)));
 }
 
@@ -42,21 +41,6 @@ fn command_128_with_another_length_is_refused() {
 fn a_hello_whose_root_is_not_a_station_is_refused() {
     assert_eq!(MacCommand::parse(&with(2, &[0xFF, 0xFF, 0, 0])), Err(Error::HelloRoot));
     assert_eq!(MacCommand::parse(&with(2, &[0; 8])), Err(Error::HelloRoot));
-}
-
-#[test]
-fn a_hello_with_a_hello_time_of_no_seconds_is_refused() {
-    assert_eq!(MacCommand::parse(&with(14, &[0, 0])), Err(Error::HelloTime));
-}
-
-#[test]
-fn a_hello_time_is_a_whole_number_of_seconds_from_1_to_65535() {
-    let of = |time| HelloTime::of(time).map(HelloTime::duration);
-    assert_eq!(of(Duration::ZERO), None);
-    assert_eq!(of(Duration::from_millis(1500)), None);
-    assert_eq!(of(Duration::from_secs(1)), Some(Duration::from_secs(1)));
-    assert_eq!(of(Duration::from_secs(65_535)), Some(Duration::from_secs(65_535)));
-    assert_eq!(of(Duration::from_secs(65_536)), None);
 }
 
 #[test]

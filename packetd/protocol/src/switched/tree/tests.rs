@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-use std::time::Duration;
-
 use proptest::prelude::*;
 use urf::arngll::Address;
 use urf::port;
 
 use super::Standing::{Blocked, Open, TakesPart};
 use super::*;
-use crate::arngll::hello::HelloTime;
 use crate::tests::strategy;
 
 const A: port::Num = port::Num::new(1).unwrap();
@@ -17,27 +14,17 @@ const C: port::Num = port::Num::new(3).unwrap();
 
 const HELLO_TIMES_TO_TAKE_PART: usize = 6;
 
-fn seconds(seconds: u64) -> HelloTime {
-    HelloTime::of(Duration::from_secs(seconds)).unwrap()
-}
-
 fn switch(address: &str) -> Identity {
     Identity { priority: 128, address: Address::parse(address).unwrap() }
 }
 
 fn tree(address: &str, ports: &[port::Num]) -> Tree {
-    Tree::new(switch(address), seconds(60), ports.iter().copied())
+    Tree::new(switch(address), ports.iter().copied())
 }
 
 fn hello(root: &str, switches_to_root: u8, sender: &str, port: u16) -> Heard {
     Heard {
-        hello: Hello {
-            root: switch(root),
-            switches_to_root,
-            priority: 128,
-            port,
-            hello_time: seconds(60),
-        },
+        hello: Hello { root: switch(root), switches_to_root, priority: 128, port },
         sender: Address::parse(sender).unwrap(),
     }
 }
@@ -321,21 +308,6 @@ fn a_port_whose_hello_did_not_go_out_three_times_in_a_row_starts_its_wait_over()
     assert_eq!(tree.standings(), [(A, TakesPart), (B, Open)].into());
     hello_times(&mut tree, 1);
     assert_eq!(tree.standings(), [(A, TakesPart), (B, TakesPart)].into());
-}
-
-#[test]
-fn the_hello_time_is_the_roots_and_the_switchs_own_while_it_is_the_root() {
-    let mut tree = tree("K5EEE", &[A, B]);
-    assert_eq!(tree.hello_time(), seconds(60));
-
-    let mut from_the_root = hello("K1AAA", 0, "K1AAA", 1);
-    from_the_root.hello.hello_time = seconds(90);
-    tree.hear(from_the_root, A);
-    assert_eq!(tree.hello_time(), seconds(90));
-    assert_eq!(tree.hello(B).hello_time, seconds(90));
-
-    hello_times(&mut tree, 4);
-    assert_eq!(tree.hello_time(), seconds(60));
 }
 
 #[derive(Debug, Clone)]
