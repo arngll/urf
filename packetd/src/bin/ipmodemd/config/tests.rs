@@ -189,6 +189,26 @@ fn a_broadcast_line_allows_arnglls_groups_only_when_it_says_so() {
 }
 
 #[test]
+fn a_broadcast_line_may_allow_arnglls_groups_and_name_no_ax25_destination() {
+    let route = "route \"*\" udp \"udp0\" \"*\"";
+    let config = Config::parse(&with_routes(&format!("{route}\nbroadcast arngll=#true"))).unwrap();
+    assert_eq!(config.channels[1].broadcast, Broadcast { names: vec![], arngll: true });
+    assert_eq!(
+        config.summary()[4..],
+        ["channel b broadcast: arngll=#true", "channel b route *: udp to and from anyone on udp0"]
+    );
+}
+
+#[test]
+fn a_broadcast_line_that_allows_nothing_is_refused_with_what_it_needs() {
+    let route = "route \"*\" udp \"udp0\" \"*\"";
+    let refused = |line: &str| refused_route(&format!("{route}\n{line}"));
+    let why = "channel \"b\" broadcast = \"\": expected a destination or arngll=#true";
+    assert_eq!(refused("broadcast"), why);
+    assert_eq!(refused("broadcast arngll=#false"), why);
+}
+
+#[test]
 fn two_channels_with_one_name_are_refused() {
     let route = "route \"n7lem\" tcp listen \"tcp0\" \"n7lem.net\"";
     assert_eq!(
