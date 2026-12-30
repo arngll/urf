@@ -416,7 +416,6 @@ fn rose_setup(
         coverage: vec![],
         user_port: None,
         user_link_resets: true,
-        users: crossbeam_channel::never(),
         tap,
     }
 }

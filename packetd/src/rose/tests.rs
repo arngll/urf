@@ -55,7 +55,6 @@ fn setup_at(
         coverage: vec![],
         user_port: None,
         user_link_resets: true,
-        users: crossbeam_channel::never(),
         tap,
     };
     (setup, switch, tap_tx)
@@ -1888,19 +1887,15 @@ fn settle(rose: &mut super::Rose) {
 /// after the switch's hop, handed to `rose`: the link thread's end of
 /// the user's link.
 fn user_calls(rose: &mut super::Rose, fields: &[&str]) -> crate::session::Attachment {
-    let (users_tx, users_rx) = crossbeam_channel::bounded(1);
-    rose.users = users_rx;
     let (link, session) = crate::session::attach();
     let fields: Vec<station::Id> =
         fields.iter().map(|field| field.parse::<station::Id>().expect("a field")).collect();
-    users_tx
-        .send(crate::switch::UserLink {
-            key: crate::switch::LinkKey::between(crate::port::num(1), "W1AW", "VE7APU"),
-            access: protocol::rose::access::Access::parse(&fields).expect("an address"),
-            digis: vec![id("W1XX")],
-            session,
-        })
-        .expect("the ROSE thread takes it");
+    rose.on_user(crate::switch::UserLink {
+        key: crate::switch::LinkKey::between(crate::port::num(1), "W1AW", "VE7APU"),
+        access: protocol::rose::access::Access::parse(&fields).expect("an address"),
+        digis: vec![id("W1XX")],
+        session,
+    });
     settle(rose);
     link
 }

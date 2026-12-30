@@ -2918,8 +2918,22 @@ fn an_owner_is_named_in_lowercase_for_logs_and_metrics() {
 
 // --- ROSE user access ---
 
-fn rose_users(links: Sender<UserLink>) -> RoseUsers {
-    RoseUsers { links, link_resets: true }
+struct Users(crossbeam_channel::Receiver<FromLink>);
+
+impl Users {
+    fn try_recv(&self) -> Result<UserLink, crossbeam_channel::TryRecvError> {
+        self.0.try_recv().map(|from_link| match from_link {
+            FromLink::User(user) => *user,
+            other => panic!("a user's link, not {other:?}"),
+        })
+    }
+}
+
+fn taking_users(handle: Handle) -> (Handle, Users) {
+    let tap = Tap::default();
+    let users = Users(tap.open());
+    let handle = handle.with_taps(Taps([(Owner::Rose, tap)].into()));
+    (handle.with_rose_users(Some(RoseUsers { link_resets: true })), users)
 }
 
 /// NJ7P, a ROSE switch on one port repeating as `setting` says: the
@@ -2931,17 +2945,17 @@ fn rose_switch(
     Handle,
     crossbeam_channel::Receiver<Command>,
     crossbeam_channel::Receiver<crate::port::Leaving>,
-    crossbeam_channel::Receiver<UserLink>,
+    Users,
 ) {
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mac = port::Mac::for_tests("vhf", id("NJ7P"), port_tx)
         .with_hamaddrs(&[ham("NJ7P")])
         .with_digipeating(setting);
     mac.also_runs(Owner::Rose);
-    let (users_tx, users_rx) = crossbeam_channel::bounded(4);
     let (handle, mgmt_rx) =
         Handle::new(Arc::new(BTreeMap::from([(VHF, Arc::new(mac))])), id("NJ7P"));
-    (handle.with_rose_users(Some(rose_users(users_tx))), mgmt_rx, port_rx, users_rx)
+    let (handle, users) = taking_users(handle);
+    (handle, mgmt_rx, port_rx, users)
 }
 
 fn test_ids(calls: &[&str]) -> Vec<station::Id> {
@@ -3170,8 +3184,7 @@ fn a_users_frame_of_any_pid_goes_to_the_session_rose_has_of_its_link() {
 fn a_users_link_starts_over_at_a_gap_unless_user_link_resets_is_off() {
     for link_resets in [true, false] {
         let (handle, mgmt_rx, _port_rx, _users) = rose_switch(crate::config::Digipeat::On);
-        let (links, _calling) = crossbeam_channel::bounded(1);
-        let handle = handle.with_rose_users(Some(RoseUsers { links, link_resets }));
+        let handle = handle.with_rose_users(Some(RoseUsers { link_resets }));
         handle.route_frame(VHF, &user_sabm(&["NJ7P", "201478"]).encode());
         let calling = born(&mgmt_rx);
         let _called = handle
@@ -3199,8 +3212,7 @@ fn routing_properties_of_user_access() {
     for port in [VHF, UHF] {
         handle.mac(port).expect("a port").also_runs(Owner::Rose);
     }
-    let (users_tx, users_rx) = crossbeam_channel::unbounded();
-    let handle = handle.with_rose_users(Some(rose_users(users_tx)));
+    let (handle, users_rx) = taking_users(handle);
     let names = ["NJ7P", "RELAY", "VK3XX", "OTHER", "201478"];
     for path in three_hop_paths(&names) {
         handle.route_frame(VHF, &user_sabm(&path).encode());
@@ -4793,8 +4805,7 @@ fn a_frame_through_the_rose_node_is_repeated_only_out_the_port_whose_own_address
 #[test]
 fn a_user_calls_a_rose_address_through_the_rose_nodes_own_address() {
     let (handle, mgmt_rx, sent) = beside_a_rose_node("KZ2X-2");
-    let (users_tx, users) = crossbeam_channel::bounded(1);
-    let handle = handle.with_rose_users(Some(rose_users(users_tx)));
+    let (handle, users) = taking_users(handle);
     handle.route_frame(VHF, &user_sabm(&["KZ2X-9", "3020", "617385"]).encode());
     assert!(sent[&VHF].try_recv().is_err());
     let route = Route::along(test_ids(&["617385", "3020", "KZ2X-9"]), vec![]);

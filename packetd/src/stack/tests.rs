@@ -62,7 +62,7 @@ pub(crate) fn rose(tap: switch::Tap) -> Rose {
         out_of_order: Duration::from_secs(60),
         user_access: None,
     };
-    Rose { config, tap, users: crossbeam_channel::never(), random: || 0 }
+    Rose { config, tap, random: || 0 }
 }
 
 fn station() -> Station {

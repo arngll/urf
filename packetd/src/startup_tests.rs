@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crossbeam_channel::{Receiver, TryRecvError};
+use crossbeam_channel::Receiver;
 use urf::ax25::codec::{Frame, Unnumbered};
 use urf::station::testing::id;
 use urf_protocol::ax25::Poll;
@@ -29,11 +29,11 @@ struct Started {
     switch: switch::Handle,
     commands: Receiver<switch::Command>,
     sent: Receiver<port::Leaving>,
-    users: Receiver<switch::UserLink>,
+    rose: Receiver<switch::FromLink>,
 }
 
-fn started_with(rose: &str, digipeat: config::Digipeat) -> Started {
-    let config = config::Config::parse(&format!("{CONFIG}{rose}")).expect("a configuration");
+fn started_with(block: &str, digipeat: config::Digipeat) -> Started {
+    let config = config::Config::parse(&format!("{CONFIG}{block}")).expect("a configuration");
     let (sending, sent) = crossbeam_channel::unbounded();
     let mac = port::Mac::for_tests("vhf", id("NJ7P"), sending).with_digipeating(digipeat);
     if config.rose.is_some() {
@@ -52,12 +52,13 @@ fn started_with(rose: &str, digipeat: config::Digipeat) -> Started {
             modem_up: tokio::sync::watch::channel(true).1,
         },
     };
-    let (users_tx, users) = crossbeam_channel::bounded(1);
-    let rose = config.rose.as_ref().map(|_| (Owner::Rose, switch::Tap::default()));
-    let taps = switch::Taps(rose.into_iter().collect());
-    let (switch, commands) = switch_over(&config, &[port], taps, users_tx);
+    let tap = switch::Tap::default();
+    let rose = tap.open();
+    let taps = config.rose.as_ref().map(|_| (Owner::Rose, tap));
+    let taps = switch::Taps(taps.into_iter().collect());
+    let (switch, commands) = switch_over(&config, &[port], taps);
     switch.start_ports();
-    Started { switch, commands, sent, users }
+    Started { switch, commands, sent, rose }
 }
 
 fn a_users_sabm() -> Frame {
@@ -65,10 +66,12 @@ fn a_users_sabm() -> Frame {
         .with_digipeaters(&["NJ7P", "3020", "617385"].map(id))
 }
 
-fn answers_the_user(rose: &str) {
-    let Started { switch, commands, sent, users } = started_with(rose, config::Digipeat::On);
+fn answers_the_user(block: &str) {
+    let Started { switch, commands, sent, rose } = started_with(block, config::Digipeat::On);
     switch.route_frame(port::num(1), &a_users_sabm().encode());
-    let asked = users.try_recv().expect("the user's link goes to ROSE");
+    let Ok(switch::FromLink::User(asked)) = rose.try_recv() else {
+        panic!("the user's link goes to ROSE");
+    };
     let own = "3100555001".parse::<urf::rose::Address>().unwrap();
     let called = "3020617385".parse::<urf::rose::Address>().unwrap();
     assert_eq!(asked.access.address(own), called);
@@ -88,7 +91,7 @@ fn a_rose_switch_with_user_access_true_answers_a_users_request_through_its_calls
 
 #[test]
 fn a_rose_switch_with_user_access_false_repeats_a_users_request_and_does_not_answer_it() {
-    let Started { switch, commands, sent, users } =
+    let Started { switch, commands, sent, rose } =
         started_with("rose {\n    user-access #false\n}\n", config::Digipeat::On);
     switch.route_frame(port::num(1), &a_users_sabm().encode());
 
@@ -97,18 +100,18 @@ fn a_rose_switch_with_user_access_false_repeats_a_users_request_and_does_not_ans
     let frame = sent.try_recv().expect("the frame, repeated").frame;
     assert_eq!(Frame::parse(&frame).unwrap(), repeated);
     assert!(sent.try_recv().is_err(), "and nothing more");
-    assert_eq!(users.try_recv().err(), Some(TryRecvError::Disconnected));
+    assert!(rose.try_recv().is_err(), "nothing for ROSE");
     assert!(commands.try_recv().is_err(), "no link");
 }
 
 #[test]
 fn a_port_that_does_not_digipeat_sends_nothing_for_a_users_request_with_user_access_false() {
-    let Started { switch, commands, sent, users } =
+    let Started { switch, commands, sent, rose } =
         started_with("rose {\n    user-access #false\n}\n", config::Digipeat::Off);
     switch.route_frame(port::num(1), &a_users_sabm().encode());
 
     assert!(sent.try_recv().is_err(), "nothing sent");
-    assert_eq!(users.try_recv().err(), Some(TryRecvError::Disconnected));
+    assert!(rose.try_recv().is_err(), "nothing for ROSE");
     assert!(commands.try_recv().is_err(), "no link");
 }
 
