@@ -443,6 +443,11 @@ pub(crate) struct Client {
     pub(crate) descriptors: Option<urf::dial::SocketPath>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FlexnetConfig {
+    pub(crate) version: protocol::ax25::Version,
+}
+
 /// Top-level daemon configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
@@ -454,7 +459,7 @@ pub(crate) struct Config {
     pub(crate) spanning_trees: BTreeMap<SwitchName, SpanningTree>,
     pub(crate) netrom: Option<NetromConfig>,
     pub(crate) rose: Option<RoseConfig>,
-    pub(crate) flexnet: bool,
+    pub(crate) flexnet: Option<FlexnetConfig>,
     /// The MQTT broker the monitor publishes to, when there is one.
     pub(crate) mqtt: Option<MqttConfig>,
     /// Per-peer AX.25 version overrides.
@@ -1300,15 +1305,16 @@ fn parse_peers(
             let id = address
                 .parse::<station::Id>()
                 .map_err(|e| invalid("address", address, e.to_string()))?;
-            let mode = argument(entry, address)?;
-            let mode = mode
-                .parse::<protocol::ax25::Version>()
-                .map_err(|_| invalid(address, &mode, "expected v20, v20+, v22, v22-, or auto"))?;
-            peers.insert(id, mode);
+            let version = argument(entry, address)?;
+            peers.insert(id, ax25_version(address, &version)?);
         }
         Ok(peers)
     };
     read().map_err(|e| e.under("peers").into())
+}
+
+fn ax25_version(field: &str, word: &str) -> Result<protocol::ax25::Version, Invalid> {
+    word.parse().map_err(|_| invalid(field, word, "expected v20, v20+, v22, v22-, or auto"))
 }
 
 /// The port called `name`, which `field` names.
@@ -1349,17 +1355,22 @@ fn parse_rose(
 fn parse_flexnet(
     doc: &kdl::KdlDocument,
     ports: &BTreeMap<port::Name, PortConfig>,
-) -> Result<bool, Error> {
+) -> Result<Option<FlexnetConfig>, Error> {
     if let Some(node) = kdl_node(doc, "flexnet") {
-        block(node, "flexnet")?;
-        return Ok(true);
+        let children = block(node, "flexnet")?;
+        let read = || -> Result<FlexnetConfig, Invalid> {
+            let version = kdl_str(children, "version")?;
+            let version = version.map(|word| ax25_version("version", &word)).transpose()?;
+            Ok(FlexnetConfig { version: version.unwrap_or_default() })
+        };
+        return read().map(Some).map_err(|e| e.under("flexnet").into());
     }
     if let Some(port) = ports.values().find(|port| port.find_flexnet_neighbors) {
         let why = "the file has no flexnet block, so packetd does no FlexNet";
         let refused = invalid("flexnet find-neighbors", "#true", why);
         return Err(refused.under(&format!("port \"{}\"", port.name)).into());
     }
-    Ok(false)
+    Ok(None)
 }
 
 fn parse_user_access(

@@ -4069,7 +4069,9 @@ netrom {
     window-size 4
 }
 
-flexnet {}                  // optional: packetd does no FlexNet without it
+flexnet {                   // optional: packetd does no FlexNet without it
+    version "v20"           // what FlexNet neighbors speak, as in peers; auto when unset
+}
 
 ```
 
@@ -4192,8 +4194,8 @@ FX.25, [il2p-wire.md](/docs/timberwolf/design/il2p-wire.md) for IL2P, and
 for IEEE 802.15.4 it is the 127 octets its length octet may count, less the
 FCS.  The control field is taken as modulo 128's two octets, because any
 port may have a link at modulo 128: a station's version is set in `peers`
-or found when it is called, and not by the port.  At modulo 8 one octet
-more would fit.
+or, for a FlexNet neighbor, in the `flexnet` block, or found when it is
+called, and not by the port.  At modulo 8 one octet more would fit.
 
 A link or an unconnected packet may be in another mode than its port's, and
 each digipeater in a link's path takes seven octets more.  IL2P and IEEE
@@ -5145,8 +5147,8 @@ One OS thread (`src/flexnet.rs`) that owns everything FlexNet in the
 daemon: one `flexnet::routes::Table`, a `flexnet::peer::Peer` for each
 neighbor, the `flexnet::discovery::Discovery` that finds neighbors on the
 ports set to do so, and the links to the neighbors (`neighbor::Links`).  The node
-does FlexNet when the config has a `flexnet` block, which has no keys,
-and the identity names a FlexNet node; without them there is no thread.
+does FlexNet when the config has a `flexnet` block and the identity names
+a FlexNet node; without them there is no thread.
 The thread starts again when that node or its list of neighbors changes.
 A neighbor that it finds is added to those of the list, and forgotten
 again, while the thread runs.  The thread tells the switch which stations
@@ -5634,9 +5636,13 @@ call is placed from an address, and when the identity changes.
 Version detection and fallback is per-link, handled entirely within
 the state machine types.  The daemon does not need to know which version
 a peer uses; it simply delivers events and executes output actions.
-An operator names the version a station speaks in the `peers` block
-(`peer_versions` on the port's Mac, `protocol::ax25::Version`).  Five
-values, each with a station behind it:
+An operator names the version a station speaks in the `peers` block, and
+the version of the addresses in the ranges of the FlexNet neighbors with
+`version` in the `flexnet` block.  An entry in `peers` comes first, and a
+station that neither covers is `auto`.  The port's Mac gives the answer
+(`Mac::version_of`, a `protocol::ax25::Version`) for a link placed to the
+station and for a call from it.  Five values, each with a station behind
+it:
 
 | value | XID first | opens with | XID on the link | who it is for |
 |-------|-----------|------------|-----------------|---------------|

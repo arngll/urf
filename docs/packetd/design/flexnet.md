@@ -958,14 +958,15 @@ flexnet {
 
 It holds for a link to any address in the range of a FlexNet neighbor,
 whether the neighbor is configured or was found, and an entry for the
-address in `peers` comes before it.  Without the key such a link is
-placed as any other is, by negotiating first.  The key is there because
-a node that speaks only version 2.0 and answers neither an XID nor a
-SABME, as FluxNet does, is reached only when the tries of both have run
-out, about 40 seconds, and a neighbor that is found cannot be listed
-under `peers` beforehand.  The owner chose the key on 30 December 2026
-over a rule that FlexNet links start with SABM, which would have been a
-rule for one protocol.
+address in `peers` comes before it.  As with such an entry, a SABME from
+a station that is taken to speak `v20` is refused with DM.  Without the
+key such a link is placed as any other is, by negotiating first.  The key
+is there because a node that speaks only version 2.0 and answers neither
+an XID nor a SABME, as FluxNet does, is reached only when the tries of
+both have run out, about 40 seconds, and a neighbor that is found cannot
+be listed under `peers` beforehand.  The owner chose the key on 30
+December 2026 over a rule that FlexNet links start with SABM, which would
+have been a rule for one protocol.
 Without the block, packetd refuses an identity that names a FlexNet
 node, and PID 0xCE is one that a client may list.
 
@@ -1016,10 +1017,12 @@ any of them goes to that neighbor.  The thread tells the port its FlexNet
 neighbors and their ranges.  A neighbor's range is only its own address
 until its hello gives the range, and again when its link has failed.  Whether an address belongs to a neighbor
 is then one question with one answer (`port::Neighbors` in
-`packetd/src/port.rs`), which the mode of a frame, the options of a link and
-the path to a neighbor all use.  The thread asks it too, for a call that
-would go back and for a station the table has no route to.  An address that is configured as a neighbor
-itself has its own settings.
+`packetd/src/port.rs`), which the mode of a frame, the options of a link,
+the path to a neighbor and the version of a link all use.  The thread asks
+it too, for a call that would go back and for a station the table has no route to.  An address that is configured as a neighbor
+itself has its own settings.  The version is not one of them, so the
+block's `version` holds for such an address too if it is in a FlexNet
+neighbor's range.
 
 While the FlexNet node names a neighbor, `NeighborRemove` is refused for it
 with `NEIGHBOR_IN_USE`, as it is for one that a ROSE route names.
@@ -1172,9 +1175,12 @@ SABM that FluxNet answers.  The time the call took, doubled, is the
 link's first sample, so packetd then reports a link time of about 800
 ticks, and the cost of the link stays high until later samples replace
 that one.  A `peers` line that gives the station as `v20` makes packetd
-send SABM first, and every other test has one.  The operator cannot
-write that line for a neighbor that the node finds, because its address
-is not known beforehand.
+send SABM first.  The operator cannot write that line for a neighbor
+that the node finds, because its address is not known beforehand, and
+writes `version "v20"` in the `flexnet` block instead ("Configuration").
+One test finds FluxNet with that key and no `peers` line, and the link
+comes up with the first SABM.  The tests other than these two have the
+`peers` line.
 
 ## Decisions
 

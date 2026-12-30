@@ -34,7 +34,7 @@ impl Config {
         if self.rose.is_some() {
             out.push("rose".to_owned());
         }
-        if self.flexnet {
+        if self.flexnet.is_some() {
             out.push("flexnet".to_owned());
             let finding = ports.iter().filter(|port| port.find_flexnet_neighbors);
             out.extend(finding.map(|port| finds_flexnet_neighbors(port)));

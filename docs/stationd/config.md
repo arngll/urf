@@ -283,7 +283,7 @@ no NET/ROM calls.
 The protocols this file names are those of packetd's file or fewer.
 packetd always does AX.25; it does NET/ROM if its own file has a
 `netrom` block, ROSE if it has a `rose` block and FlexNet if it has a
-`flexnet` block, which is written `flexnet {}`.  A station may leave out
+`flexnet` block, which may be written `flexnet {}`.  A station may leave out
 a protocol that packetd does, and a station with none of these blocks is
 an AX.25 station.  A station may not name one that packetd does not do:
 packetd then refuses the identity whole, and stationd ends with

@@ -248,7 +248,7 @@ fn main() -> anyhow::Result<()> {
     let taps = [
         config.netrom.as_ref().map(|_| (Owner::Netrom, netrom_tap.clone())),
         config.rose.as_ref().map(|_| (Owner::Rose, rose_tap.clone())),
-        config.flexnet.then_some((Owner::Flexnet, flexnet_tap.clone())),
+        config.flexnet.map(|_| (Owner::Flexnet, flexnet_tap.clone())),
     ];
     let taps = switch::Taps(taps.into_iter().flatten().collect());
     let (switch, mgmt_rx) = switch_over(&config, &ports, taps);
@@ -311,6 +311,10 @@ fn ports_of(
     config: &config::Config,
     modem: &mut modem_adapter::ModemHandle,
 ) -> anyhow::Result<Vec<PortSetup>> {
+    let versions = port::Versions {
+        peers: config.peers.clone(),
+        flexnet_neighbors: config.flexnet.map(|flexnet| flexnet.version).unwrap_or_default(),
+    };
     let mut ports = Vec::new();
     for (name, handle) in modem.ports.drain() {
         let port_config = config
@@ -319,7 +323,7 @@ fn ports_of(
             .ok_or_else(|| anyhow::anyhow!("modem port {name} is not configured"))?;
         let (tx, rx) = crossbeam_channel::bounded(128);
         let mac =
-            port::Mac::from_config(port_config, config.peers.clone(), handle.modem_up.clone(), tx)
+            port::Mac::from_config(port_config, versions.clone(), handle.modem_up.clone(), tx)
                 .map_err(|e| anyhow::anyhow!("port {name}: {e}"))?;
         ports.push(PortSetup { name, id: port_config.number, mac: Arc::new(mac), rx, handle });
     }
@@ -365,7 +369,7 @@ fn stack_of(
         tap: rose_tap,
         random: rose::random_byte,
     });
-    let flexnet = config.flexnet.then_some(flexnet_tap);
+    let flexnet = config.flexnet.map(|_| flexnet_tap);
     stack::Stack::new(switch.clone(), netrom, rose, flexnet)
         .disconnecting_within(config.node.disconnect_within)
 }

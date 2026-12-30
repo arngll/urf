@@ -10,7 +10,7 @@ use bytes::Bytes;
 use crossbeam_channel::{Receiver, Sender};
 
 use protocol::ax25::state::{DamaSlave, NegotiatedParams};
-use protocol::ax25::{n_n, preempt};
+use protocol::ax25::{Version, n_n, preempt};
 use protocol::paclen::{self, Counts, Range, Tally};
 use tokio::sync::watch;
 use urf::arngll::HamAddr;
@@ -118,7 +118,14 @@ struct Neighbors {
 
 impl Neighbors {
     fn neighbor_of(&self, address: station::Id) -> Option<station::Id> {
-        if self.configured.contains_key(&address) || self.flexnet_ranges.contains_key(&address) {
+        if self.configured.contains_key(&address) {
+            return Some(address);
+        }
+        self.flexnet_neighbor_of(address)
+    }
+
+    fn flexnet_neighbor_of(&self, address: station::Id) -> Option<station::Id> {
+        if self.flexnet_ranges.contains_key(&address) {
             return Some(address);
         }
         let mut ranges = self.flexnet_ranges.iter();
@@ -128,6 +135,13 @@ impl Neighbors {
     fn at(&self, address: station::Id) -> Option<&Neighbor> {
         self.configured.get(&self.neighbor_of(address)?)
     }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Versions {
+    /// Per-peer version overrides.
+    pub(crate) peers: BTreeMap<station::Id, Version>,
+    pub(crate) flexnet_neighbors: Version,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,8 +227,7 @@ pub(crate) struct Mac {
     frame_lifetime: Option<Duration>,
     /// Kill timer duration for new links.
     kill_timeout: Option<Duration>,
-    /// Per-peer version overrides.
-    peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
+    versions: Versions,
     /// Transmit channel (hidden — use [`Mac::transmit`]).
     tx: crossbeam_channel::Sender<Leaving>,
     busy: watch::Sender<crate::busy::Clock>,
@@ -239,7 +252,7 @@ impl Mac {
     /// read or reserved.
     pub(crate) fn from_config(
         config: &PortConfig,
-        peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
+        versions: Versions,
         modem_up: watch::Receiver<bool>,
         tx: crossbeam_channel::Sender<Leaving>,
     ) -> std::io::Result<Self> {
@@ -265,7 +278,7 @@ impl Mac {
             heard: crate::sync::Mutex::default(),
             kill_timeout: config.ax25.kill_timeout,
             frame_lifetime: config.ax25.frame_lifetime,
-            peer_versions,
+            versions,
             tx,
             busy: watch::Sender::default(),
             from_masters: crossbeam_channel::unbounded(),
@@ -796,9 +809,14 @@ impl Mac {
         self.kill_timeout
     }
 
-    /// Per-peer version overrides.
-    pub(crate) fn peer_versions(&self) -> &BTreeMap<station::Id, protocol::ax25::Version> {
-        &self.peer_versions
+    pub(crate) fn version_of(&self, station: station::Id) -> Version {
+        if let Some(&version) = self.versions.peers.get(&station) {
+            return version;
+        }
+        if self.neighbors.read().flexnet_neighbor_of(station).is_some() {
+            return self.versions.flexnet_neighbors;
+        }
+        Version::default()
     }
 }
 

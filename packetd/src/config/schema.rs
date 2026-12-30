@@ -148,7 +148,7 @@ static ROSE: Section = Section {
     ],
 };
 
-static FLEXNET: Section = Section { keys: &[] };
+static FLEXNET: Section = Section { keys: &[key("version", Type::Value)] };
 
 static MQTT_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
 

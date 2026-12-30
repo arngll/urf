@@ -2522,7 +2522,7 @@ impl Handle {
             dama_slave: mac.dama_slave(),
             // v2.2 first, falling back to v2.0, unless the operator
             // says otherwise for this peer.
-            version: mac.peer_versions().get(&key.remote).copied().unwrap_or_default(),
+            version: mac.version_of(key.remote),
             call_tries: None,
             window: None,
             least_receive_limit: mac.least_receive_limit(key.remote),
@@ -2594,9 +2594,7 @@ impl Handle {
     /// Whether a link with `key` would refuse `frame`: a SABME from a
     /// peer this station speaks v2.0 to.
     fn refuses_v22(&self, heard: &Heard) -> bool {
-        let speaks = |mac: &Arc<port::Mac>| {
-            mac.peer_versions().get(&heard.key.remote).copied().unwrap_or_default().speaks_v22()
-        };
+        let speaks = |mac: &Arc<port::Mac>| mac.version_of(heard.key.remote).speaks_v22();
         asks_for_v22(&heard.frame) && !self.mac(heard.key.port).is_some_and(speaks)
     }
 
