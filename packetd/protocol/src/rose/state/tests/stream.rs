@@ -51,6 +51,19 @@ fn a_stream_is_cut_at_the_paclen_without_the_m_bit_and_its_remainder_goes_after_
 }
 
 #[test]
+fn a_stream_is_cut_at_what_its_link_carries_of_a_stream_when_that_is_less_than_the_paclen() {
+    let octets = |n| NonZeroUsize::new(n).unwrap();
+    let mut call = streaming(short());
+    let now = Instant::now();
+    call.fit_stream(octets(3));
+    writes(&mut call, now, b"abcdefg");
+    assert_eq!((call.cut_size(), call.params().paclen_in_force()), (Some(octets(3)), octets(4)));
+    assert_eq!(sent(&call.cut(now)), [frame(0, b"abc"), frame(1, b"def"), frame(2, b"g")]);
+    call.fit_stream(octets(1000));
+    assert_eq!(call.cut_size(), Some(octets(4)));
+}
+
+#[test]
 fn a_flushed_stream_sends_its_remainder_at_the_next_cut() {
     let mut call = streaming(short());
     let start = Instant::now();

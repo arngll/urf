@@ -2575,6 +2575,7 @@ fn a_session_is_given_the_figures_of_its_circuit() {
         },
         link: None,
         paclen: None,
+        effective_packet_size: None,
         call: Some(Call::Netrom(NetromCall {
             t1: Some(start + Duration::from_secs(10)),
             tries: 1,
@@ -4220,7 +4221,50 @@ fn a_stream_circuit_is_cut_at_what_its_link_carries_and_reports_that_size() {
     let mut stream = streaming();
     writes(&mut stream.router, stream.circuit, 70);
     assert_eq!(lengths_sent(&stream.link), [60, 50]);
-    assert_eq!(stream.caller.figures().paclen, Bounded::new(40));
+    assert_eq!(stream.caller.figures().effective_packet_size, Bounded::new(40));
+}
+
+fn link_cuts_streams_at(link: &Attachment, size: u32) {
+    let up = session::Effective {
+        modulus: urf_protocol::ax25::Modulus::Mod8,
+        window: 4,
+        n1: 256,
+        paclen: 256,
+        compression: false,
+        largest_packet: 256,
+        segments: false,
+    };
+    link.report_figures(session::Figures {
+        link: Some(up),
+        effective_packet_size: Bounded::new(size),
+        ..session::Figures::default()
+    });
+}
+
+#[test]
+fn a_stream_circuit_is_cut_at_the_size_its_link_has_fallen_to_less_the_headers_and_says_so() {
+    let mut stream = streaming();
+    let size = |stream: &Streaming| stream.caller.figures().effective_packet_size;
+    link_cuts_streams_at(&stream.link, 96);
+    writes(&mut stream.router, stream.circuit, 130);
+    assert_eq!(lengths_sent(&stream.link), [96, 74]);
+    assert_eq!(size(&stream), Bounded::new(76));
+    link_cuts_streams_at(&stream.link, 64);
+    stream.steps(Picked::Nothing);
+    assert_eq!(size(&stream), Bounded::new(44));
+    link_cuts_streams_at(&stream.link, 256);
+    stream.steps(Picked::Nothing);
+    assert_eq!(size(&stream), Bounded::new(236));
+}
+
+#[test]
+fn a_packet_circuit_is_not_cut_at_the_size_its_link_has_fallen_to() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (circuit, link, _caller) = circuit_up_to(&mut router, via);
+    link_cuts_streams_at(&link, 96);
+    writes(&mut router, circuit, 130);
+    assert_eq!(lengths_sent(&link), [150]);
 }
 
 #[test]

@@ -460,8 +460,11 @@ async fn whether_a_circuit_is_a_stream_is_read_and_not_set() {
 async fn the_status_of_a_stream_and_of_no_other_circuit_says_the_size_it_is_cut_at() {
     for (up, size) in [(stream_up(), Some(128)), (ax25_up(), None)] {
         assert_eq!(up.status().await.effective_packet_size, None);
-        let paclen = Bounded::new(128);
-        up.link.report_figures(session::Figures { paclen, ..session::Figures::default() });
+        up.link.report_figures(session::Figures {
+            paclen: Bounded::new(256),
+            effective_packet_size: Bounded::new(128),
+            ..session::Figures::default()
+        });
         assert_eq!(up.status().await.effective_packet_size, size);
     }
 }
@@ -949,6 +952,7 @@ async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_report
         },
         link: None,
         paclen: None,
+        effective_packet_size: None,
         call: None,
         through: None,
         resets: 1,

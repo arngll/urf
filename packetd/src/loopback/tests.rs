@@ -122,7 +122,7 @@ fn what_a_stream_writes_arrives_in_pieces_of_its_paclen_and_is_counted_as_one_wr
     to_caller.disconnect().unwrap();
     assert_eq!(told(&mut callee), Some(Received::Closed(Closed::Local)));
     let figures = caller.figures();
-    assert_eq!((figures.taken, figures.paclen), (2, Bounded::new(4)));
+    assert_eq!((figures.taken, figures.effective_packet_size), (2, Bounded::new(4)));
 }
 
 #[test]

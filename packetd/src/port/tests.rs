@@ -2,6 +2,7 @@
 
 use super::*;
 use protocol::ax25::state::Mod8Window;
+use protocol::paclen::Tally;
 use std::collections::BTreeMap;
 
 use urf::arngll::testing::ham;
@@ -67,6 +68,7 @@ impl Mac {
             repeated: crate::dupe::Repeated::new(),
             default_params: NegotiatedParams::v2_0_defaults(),
             paclen: NonZeroU16::new(256).unwrap().into(),
+            counts: crate::sync::Mutex::default(),
             medium: crate::config::Medium::Radio(urf::packet::link::Mode {
                 modulation: urf::packet::link::Modulation::Afsk1200,
                 framing: urf::packet::link::Framing::Hdlc,
@@ -445,6 +447,22 @@ fn a_link_has_its_ports_floor_held_to_what_its_framing_is_sure_to_carry() {
     };
     assert_eq!(fx25_through(1, 64), range(64, 171));
     assert_eq!(fx25_through(1, 200), range(171, 171));
+}
+
+#[test]
+fn a_new_link_starts_at_the_size_that_fits_what_the_ports_links_have_lost() {
+    let (mac, _rx) = test_mac();
+    let mac = mac.with_paclen_range(64, 256);
+    let fx25 = mode(Modulation::Afsk1200, Framing::Fx25);
+    assert_eq!(mac.starting_size(None, 0).get(), 256);
+    assert_eq!(mac.starting_size(Some(fx25), 0).get(), 178);
+    mac.tally(Tally { frames: 4, data: 1000, lost: 1 }, 20);
+    assert_eq!(mac.starting_size(None, 0).get(), 128);
+    assert_eq!(mac.starting_size(None, 2).get(), 160);
+    let (mac, _rx) = test_mac();
+    let mac = mac.with_paclen(160);
+    mac.tally(Tally { frames: 1, data: 480, lost: 5 }, 20);
+    assert_eq!(mac.starting_size(None, 0).get(), 160);
 }
 
 #[test]

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
-use urf::packet::wire::Settings;
+use urf::packet::wire::{Bounded, Settings};
 
 use super::*;
 use crate::session::{Reader, Request, Writer};
 use crate::switch::FromLink;
+
+const SEVENS: &str = "7777777777777777777777777777777777777777777777777777777777777777777777\
+                      777777777777777777777777777777777777777777777777777777777777";
 
 struct Streaming {
     rose: super::super::Rose,
@@ -16,8 +19,11 @@ struct Streaming {
 }
 
 fn streaming_with(options: &[Setting]) -> Streaming {
+    calling_with([&[Setting::Stream(true)], options].concat())
+}
+
+fn calling_with(options: Vec<Setting>) -> Streaming {
     let (mut rose, _l, r) = switching_through_n0r_with(NeighborOptions::default());
-    let options = [&[Setting::Stream(true)], options].concat();
     let call = Dial { options: Settings::new(options).unwrap(), ..dial(THERE, id("VK2DOT")) };
     let (reader, _writer) = dialed(&mut rose, call);
     let _ = r.heard();
@@ -26,6 +32,15 @@ fn streaming_with(options: &[Setting]) -> Streaming {
 }
 
 impl Streaming {
+    fn link_cuts_streams_at(&mut self, size: u32) {
+        self.r.link.report_figures(crate::session::Figures {
+            link: Some(carrying(false, 256, 256)),
+            effective_packet_size: Bounded::new(size),
+            ..crate::session::Figures::default()
+        });
+        self.steps(Picked::Nothing);
+    }
+
     fn asks(&mut self, request: Request) {
         self.steps(Picked::Session((self.r.via, lci(1)), Ok(request)));
     }
@@ -60,7 +75,31 @@ fn a_stream_call_is_cut_at_its_paclen_without_the_m_bit_and_reports_that_size() 
     let mut stream = streaming_with(&[paclen(4)]);
     stream.writes("abcdefghi");
     assert_eq!(stream.sent(), [data(0, 0, b"abcd"), data(1, 0, b"efgh"), data(2, 0, b"i")]);
-    assert_eq!(stream.reader.figures().paclen, urf::packet::wire::Bounded::new(4));
+    assert_eq!(stream.reader.figures().effective_packet_size, Bounded::new(4));
+}
+
+#[test]
+fn a_stream_call_is_cut_at_the_size_its_link_has_fallen_to_less_the_header_and_says_so() {
+    let mut stream = streaming_with(&[]);
+    let size = |stream: &Streaming| stream.reader.figures().effective_packet_size;
+    stream.link_cuts_streams_at(64);
+    assert_eq!(size(&stream), Bounded::new(61));
+    stream.writes(SEVENS);
+    assert_eq!(
+        stream.sent(),
+        [data(0, 0, &[b'7'; 61]), data(1, 0, &[b'7'; 61]), data(2, 0, &[b'7'; 8])]
+    );
+    stream.link_cuts_streams_at(256);
+    assert_eq!(size(&stream), Bounded::new(253));
+}
+
+#[test]
+fn a_call_that_is_no_stream_is_not_cut_at_the_size_its_link_has_fallen_to() {
+    let mut call = calling_with(vec![]);
+    call.link_cuts_streams_at(64);
+    call.writes(SEVENS);
+    let lengths: Vec<usize> = call.r.heard_octets().iter().map(Vec::len).collect();
+    assert_eq!(lengths, [133]);
 }
 
 #[test]

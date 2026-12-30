@@ -2516,6 +2516,18 @@ fn a_stream_is_cut_to_what_its_link_carries_from_the_next_cut_on() {
 }
 
 #[test]
+fn a_stream_is_cut_at_what_its_link_carries_of_a_stream_when_that_is_less_than_the_paclen() {
+    let mut c = streaming(&windowed(1));
+    let now = t0();
+    c.fit_stream(NonZeroUsize::new(3).unwrap());
+    writes(&mut c, now, b"abcdefg");
+    assert_eq!((c.cut_size(), c.paclen()), (NonZeroUsize::new(3), NonZeroUsize::new(4).unwrap()));
+    assert_eq!(streamed(&c.cut(now)), [(0, &b"abc"[..])]);
+    c.fit_stream(NonZeroUsize::new(1000).unwrap());
+    assert_eq!(c.cut_size(), NonZeroUsize::new(4));
+}
+
+#[test]
 fn an_aborted_stream_drops_what_it_holds() {
     let mut c = streaming(&params());
     let now = t0();

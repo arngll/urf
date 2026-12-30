@@ -3494,6 +3494,7 @@ fn a_session_is_given_the_figures_of_its_call() {
         acknowledged: 0,
         link: None,
         paclen: None,
+        effective_packet_size: None,
         call: Some(quiet),
         through: None,
         resets: 0,

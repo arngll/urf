@@ -20,3 +20,6 @@ pub const fn info_in(frame: usize, modulus: Modulus, digipeaters: usize) -> usiz
     };
     frame.saturating_sub((2 + digipeaters) * ADDRESS + control + PID)
 }
+
+#[cfg(test)]
+mod tests;

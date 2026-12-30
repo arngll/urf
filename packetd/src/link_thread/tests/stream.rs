@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use protocol::paclen::Tally;
 
 const CUT_AT: NonZeroU16 = NonZeroU16::new(8).unwrap();
 
@@ -14,13 +15,27 @@ struct StreamLink {
 
 impl StreamLink {
     fn speaking(params: &LinkParams) -> Self {
+        Self::on_a_port_that_lost(Tally::default(), LinkParams { paclen: CUT_AT.into(), ..*params })
+    }
+
+    fn cut_between(floor: u16, ceiling: u16) -> Self {
+        Self::on_a_port_that_lost(Tally::default(), ranged(floor, ceiling))
+    }
+
+    fn on_a_port_that_lost(tally: Tally, params: LinkParams) -> Self {
+        let (floor, paclen) = (params.paclen.floor().get(), params.paclen.ceiling().get());
+        let now = Instant::now();
         let (mut lt, frame_tx, port_rx, _mgmt_rx) =
-            test_link_thread_speaking(LinkParams { paclen: CUT_AT.into(), ..*params });
+            link_thread_on(called_by_n7lem(params), now, |mac| {
+                let mac = mac.with_paclen_range(floor, paclen);
+                mac.tally(tally, 20);
+                mac
+            });
         let (attachment, mut stream) = session::attach();
         lt.attach(attachment.carrying(Carries::Stream), None);
         deliver(&mut lt, &frame_tx, &sabm_frame());
         assert!(is_ua(sent(&port_rx, "the UA").control()));
-        assert_eq!(rest(&mut stream), [up_with(session::Effective { paclen: 8, ..v20() })]);
+        assert_eq!(rest(&mut stream), [up_with(session::Effective { paclen, ..v20() })]);
         Self { lt, frame_tx, port_rx, stream, came_up: Instant::now() }
     }
 
@@ -61,9 +76,27 @@ impl StreamLink {
         i_frames_of(&self.port_rx)
     }
 
+    fn writes_sevens(&mut self, count: usize) {
+        self.stream.send(Pid::NoLayer3, Bytes::from(vec![b'7'; count])).unwrap();
+        self.steps(0);
+    }
+
+    fn lengths_sent(&self) -> Vec<usize> {
+        self.sent().iter().map(|(_, data)| data.len()).collect()
+    }
+
+    fn size(&self) -> Option<u32> {
+        self.stream.figures().effective_packet_size.map(Bounded::get)
+    }
+
     fn joined_by(&mut self, end: session::Attachment) {
         self.lt.serve(switch::Served::Circuit(ip(), end, None));
     }
+}
+
+fn ranged(floor: u16, ceiling: u16) -> LinkParams {
+    let [floor, ceiling] = [floor, ceiling].map(|size| NonZeroU16::new(size).unwrap());
+    LinkParams { paclen: Range::new(floor, ceiling).unwrap(), ..test_link_params() }
 }
 
 fn text(pieces: &[&'static str]) -> Vec<(Pid, Bytes)> {
@@ -454,4 +487,85 @@ fn an_abort_drops_what_a_stream_holds() {
     link.wakes(Woke::Aborted(Writer::Text), 110);
     assert_eq!(rest(&mut link.stream), [Received::Closed(Closed::Local)]);
     assert!(matches!(controls(&link.port_rx)[..], [control] if is_disc(&control)));
+}
+
+#[test]
+fn a_loss_makes_the_next_frames_of_a_stream_shorter_and_they_grow_back_when_nothing_is_lost() {
+    let mut link = StreamLink::cut_between(64, 256);
+    link.writes_sevens(4000);
+    assert_eq!((link.lengths_sent(), link.size()), (vec![256; 4], Some(256)));
+    link.hears(&peer_says(SupervisoryKind::Rej, 1), 10);
+    assert_eq!(link.lengths_sent(), [256, 256, 256, 160]);
+    let mut grown = Vec::new();
+    for (ms, nr) in (20..).zip([2, 3, 4, 5, 6, 7, 0, 1]) {
+        link.hears(&peer_says(SupervisoryKind::Rr, nr), ms);
+        grown.extend(link.lengths_sent());
+    }
+    assert_eq!(grown, [192, 192, 192, 224, 224, 224, 224, 256]);
+    assert_eq!(link.size(), Some(256));
+    assert_eq!(link.stream.figures().paclen, Bounded::new(256));
+}
+
+#[test]
+fn a_stream_on_a_port_with_one_paclen_is_cut_there_however_much_is_lost() {
+    let mut link = StreamLink::cut_between(128, 128);
+    link.writes_sevens(2000);
+    assert_eq!(link.lengths_sent(), [128; 4]);
+    for ms in 10..14 {
+        link.hears(&peer_says(SupervisoryKind::Rej, 0), ms);
+        assert_eq!(link.lengths_sent(), [128; 4]);
+    }
+    link.hears(&peer_says(SupervisoryKind::Rr, 4), 20);
+    assert_eq!((link.lengths_sent(), link.size()), (vec![128; 4], Some(128)));
+}
+
+#[test]
+fn a_link_adds_what_it_loses_to_its_ports_counts_and_a_new_link_starts_from_them() {
+    let mut link = StreamLink::cut_between(64, 256);
+    link.writes_sevens(1024);
+    link.hears(&peer_says(SupervisoryKind::Rej, 1), 10);
+    let mac = link.lt.switch.mac(port::num(1)).unwrap();
+    assert_eq!(mac.starting_size(None, 0).get(), 160);
+
+    let lost = Tally { frames: 4, data: 1000, lost: 1 };
+    let mut next = StreamLink::on_a_port_that_lost(lost, ranged(64, 256));
+    assert_eq!(next.size(), Some(128));
+    next.writes_sevens(200);
+    assert_eq!(next.lengths_sent(), [128, 72]);
+}
+
+const MOST_ARE_LOST: Tally = Tally { frames: 1, data: 480, lost: 5 };
+
+#[test]
+fn a_stream_is_cut_at_the_floor_when_most_is_lost_or_at_a_clients_paclen_that_is_less() {
+    for (asked, size) in [(None, 64), (Some(100), 64), (Some(40), 40)] {
+        let mut link = StreamLink::on_a_port_that_lost(MOST_ARE_LOST, ranged(64, 256));
+        if let Some(asked) = asked {
+            let paclen = Setting::Paclen(Bounded::new(asked).unwrap());
+            assert_eq!(answered(&mut link.lt, Ask::Set(paclen.clone())), Some(paclen));
+        }
+        link.writes_sevens(2 * size);
+        assert_eq!(link.lengths_sent(), [size; 2]);
+        assert_eq!(link.size(), u32::try_from(size).ok());
+    }
+}
+
+#[test]
+fn a_packet_goes_whole_on_a_link_whose_streams_are_cut_short() {
+    let mut link = StreamLink::on_a_port_that_lost(MOST_ARE_LOST, ranged(64, 256));
+    let (attachment, circuit) = session::attach();
+    link.joined_by(attachment);
+    circuit.send(ip().into(), Bytes::from(vec![b'7'; 256])).unwrap();
+    link.steps(0);
+    assert_eq!(link.lengths_sent(), [256]);
+}
+
+#[test]
+fn a_stream_that_is_compressed_goes_in_a_batch_of_frames_of_the_size_it_is_cut_at() {
+    let mut link = Compressing::at(Modulus::Mod8);
+    link.lt.paclen = ranged(64, 256).paclen;
+    link.lt.counts.add(Tally { frames: 4, data: 1000, lost: 1 }, 20);
+    let data = counted_lines(600);
+    link.writes(&data, Instant::now());
+    assert_eq!(link.sent(), compressed_batch_in(128, Pid::NoLayer3, &data));
 }

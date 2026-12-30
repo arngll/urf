@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::session::{Loss, Request, Reset};
+use protocol::paclen::Tally;
 use urf::station;
 use urf::station::testing::id;
 
@@ -19,8 +20,15 @@ fn us() -> station::Id {
 fn switch_with_room_for(
     max_links: usize,
 ) -> (switch::Handle, crossbeam_channel::Receiver<switch::Command>) {
+    switch_over(|mac| mac, max_links)
+}
+
+fn switch_over(
+    set: impl FnOnce(port::Mac) -> port::Mac,
+    max_links: usize,
+) -> (switch::Handle, crossbeam_channel::Receiver<switch::Command>) {
     let (port_tx, _) = crossbeam_channel::unbounded();
-    let mac = Arc::new(port::Mac::for_tests("vhf", us(), port_tx));
+    let mac = Arc::new(set(port::Mac::for_tests("vhf", us(), port_tx)));
     let ports = BTreeMap::from([(via().port, mac)]);
     let (switch, mgmt_rx) = switch::Handle::with_max_links(Arc::new(ports), max_links);
     switch.start_ports();
@@ -288,6 +296,39 @@ fn what_a_link_carries_of_our_own_is_at_the_paclen_of_its_path_until_it_reports_
             session::Figures { link: Some(reports(segments)), ..session::Figures::default() };
         attachment.report_figures(figures);
         assert_eq!(carried(&links), expected);
+    }
+}
+
+#[test]
+fn what_a_link_carries_of_a_stream_is_the_size_it_has_fallen_to_or_else_what_it_carries_of_ours() {
+    use urf::packet::wire::Bounded;
+    let (switch, _mgmt_rx) = switch_over(|mac| mac.with_paclen_range(64, 256), 1);
+    let mut links: Links<u8> = Links::new(Owner::Netrom, us());
+    assert_eq!(links.stream_unit_carried(via(), &switch), Some(256));
+    let mac = switch.mac(via().port).unwrap();
+    mac.tally(Tally { frames: 4, data: 1000, lost: 1 }, 20);
+    assert_eq!(links.stream_unit_carried(via(), &switch), Some(128));
+
+    let (attachment, session) = session::attach();
+    adopt(&mut links, via(), session);
+    for (segments, size, carried) in
+        [(false, 160, 160), (true, 160, 20_351), (false, 96, 96), (true, 96, 96)]
+    {
+        let link = session::Effective {
+            modulus: urf_protocol::ax25::Modulus::Mod8,
+            window: 4,
+            n1: 256,
+            paclen: 160,
+            compression: false,
+            largest_packet: 256,
+            segments,
+        };
+        attachment.report_figures(session::Figures {
+            link: Some(link),
+            effective_packet_size: Bounded::new(size),
+            ..session::Figures::default()
+        });
+        assert_eq!(links.stream_unit_carried(via(), &switch), Some(carried), "{segments} {size}");
     }
 }
 

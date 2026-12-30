@@ -1979,12 +1979,16 @@ fn compressed_batch(data: &[u8]) -> Vec<(Pid, Bytes)> {
 }
 
 fn compressed_batch_under(pid: Pid, data: &[u8]) -> Vec<(Pid, Bytes)> {
+    compressed_batch_in(256, pid, data)
+}
+
+fn compressed_batch_in(size: usize, pid: Pid, data: &[u8]) -> Vec<(Pid, Bytes)> {
     let mut plaintext = vec![u8::from(pid)];
     plaintext.extend_from_slice(data);
     let deflated = protocol::ax25::compress::compress(&plaintext).expect("counted lines compress");
-    let last = deflated.len().div_ceil(256) - 1;
+    let last = deflated.len().div_ceil(size) - 1;
     deflated
-        .chunks(256)
+        .chunks(size)
         .enumerate()
         .map(|(n, piece)| {
             let pid = if n == last { Pid::CompressedFinal } else { Pid::CompressedMore };
@@ -6107,6 +6111,7 @@ fn a_session_is_given_the_figures_of_its_link() {
         },
         link: Some(v20()),
         paclen: Bounded::new(256),
+        effective_packet_size: Bounded::new(256),
         call: Some(Call::Ax25(Ax25Call {
             t1: Some(after(3)),
             t2: Some(start + T2),
