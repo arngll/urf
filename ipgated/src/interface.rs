@@ -133,6 +133,7 @@ struct Shell<D, K, C, T> {
     commands: mpsc::Receiver<Command>,
     link_local: Option<Ipv6Addr>,
     tap: bool,
+    fits: bool,
 }
 
 enum Instead {
@@ -164,8 +165,7 @@ trait Services: Send {
     }
     fn addresses(&mut self) -> impl Future<Output = Option<Vec<fib::Address>>> + Send;
     fn next_hop<V: Version>(&mut self, destination: V) -> impl Future<Output = Option<V>> + Send;
-    fn mtu(&self, largest: usize);
-    fn carrier(&self, on: bool);
+    fn mtu(&mut self, largest: usize);
 }
 
 trait Version: Copy + Send + Sync + Into<IpAddr> {
@@ -292,6 +292,7 @@ where
         commands: received,
         link_local: None,
         tap: interface.tap,
+        fits: true,
     };
     tokio::spawn(shell.run(interface.link, channel));
     Handle(commands)
@@ -391,17 +392,25 @@ where
 
     async fn carry<L: Carry>(&mut self, carrying: &mut L) {
         let mut bound = carrying.attached(self).await;
-        self.carrier(bound);
+        let mut carries = bound && self.fits;
+        self.carrier(carries);
         loop {
             let deadline = carrying.deadline();
             tokio::select! {
                 read = self.device.read() => match read {
-                    Ok(packet) if bound => self.on_device(carrying, packet).await,
+                    Ok(packet) if carries => self.on_device(carrying, packet).await,
                     Ok(_) => self.count(Why::Detached),
                     Err(why) => return self.failed(&why),
                 },
                 heard = carrying.next() => match heard {
-                    Some(heard) => bound = carrying.heard(self, heard, bound).await,
+                    Some(heard) => {
+                        bound = carrying.heard(self, heard, bound).await;
+                        let now = bound && self.fits;
+                        if now != carries {
+                            self.carrier(now);
+                            carries = now;
+                        }
+                    }
                     None => return tracing::error!("{}: its endpoints have ended", self.name),
                 },
                 () = until(&self.clock, deadline) => carrying.tick(self).await,
@@ -486,6 +495,12 @@ where
         }
     }
 
+    fn carrier(&self, on: bool) {
+        if let Err(why) = self.device.set_carrier(on) {
+            tracing::warn!("{}: setting the carrier: {why}", self.name);
+        }
+    }
+
     fn failed(&self, why: &std::io::Error) {
         tracing::error!("{}: the device failed: {why}", self.name);
     }
@@ -547,23 +562,18 @@ where
         }
     }
 
-    fn mtu(&self, largest: usize) {
+    fn mtu(&mut self, largest: usize) {
         let mtu = Mtu::new(u16::try_from(largest).unwrap_or(u16::MAX));
+        self.fits = mtu.is_some();
         let Some(mtu) = mtu else {
-            return tracing::warn!(
-                "{}: an MTU of {largest} octets is less than IPv4's least, {}",
+            return tracing::error!(
+                "{}: no carrier: it can carry packets of {largest} octets, and IPv4 needs {}",
                 self.name,
                 Mtu::LEAST
             );
         };
         if let Err(why) = self.device.set_mtu(mtu) {
             tracing::warn!("{}: setting the MTU to {largest}: {why}", self.name);
-        }
-    }
-
-    fn carrier(&self, on: bool) {
-        if let Err(why) = self.device.set_carrier(on) {
-            tracing::warn!("{}: setting the carrier: {why}", self.name);
         }
     }
 }

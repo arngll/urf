@@ -530,14 +530,17 @@ The MTU depends on the link layer:
 When packetd reports that the paclen of an AX.25 or ARNGLL port has
 changed, ipgated changes the MTU to match.
 
-IPv4 needs an MTU of at least 68.  If the longest path of an AX.25
-interface leaves less than that, the interface is refused: ipgated logs an
-error that names the neighbor and its path, and the device has no carrier.
-ipgated learns the paclen from packetd and not from its own configuration,
-so it finds this when the interface attaches to packetd and not when it
-reads the file.  It checks again at each change of the paclen, because a
-beacon on the channel can lower the paclen for a while, and the carrier
-comes back when the path leaves enough.
+IPv4 needs an MTU of at least 68.  A port's paclen can be less than that,
+or the longest path of an AX.25 interface can leave less.  The device of
+such an interface has no carrier, whatever its link layer, and ipgated
+logs an error that names the interface, the size and the least that IPv4
+needs.  For an AX.25 interface with a path, the log also says what the
+port carries and what the path to which neighbor leaves of it.  ipgated
+learns the paclen from packetd and not from its own configuration, so it
+finds this when the interface attaches to packetd and not when it reads
+the file.  It checks again at each change of the paclen, because a beacon
+on the channel can lower the paclen for a while, and the carrier comes
+back when the size is enough.
 
 While ipgated does not hold its endpoints on packetd, it shows the
 device as having no carrier, on a system that lets a program do so, as

@@ -419,13 +419,13 @@ impl<V: Family> Arngll<V> {
         }
     }
 
-    async fn rebound(&mut self, shell: &mut impl Services, now: bool, was: bool) -> bool {
+    async fn rebound(&mut self, shell: &mut impl Services, now: bool) -> bool {
         self.bound = now;
         if !now {
             let waiting = self.resolve.forget_waiting();
             self.act(shell, waiting).await;
         }
-        self.carrier(shell, None, was)
+        self.bound && self.carries
     }
 
     async fn readdressed(&mut self, shell: &mut impl Services) {
@@ -505,8 +505,8 @@ impl<V: Family> Carry for Arngll<V> {
                     (Some(Instead::Answer(_)) | None, _) => {}
                 }
             }
-            Heard::PortChanged(port) => return self.carrier(shell, Some(&port), bound),
-            Heard::Bound(now) => return self.rebound(shell, now, bound).await,
+            Heard::PortChanged(port) => return self.port_is(shell, Some(&port)),
+            Heard::Bound(now) => return self.rebound(shell, now).await,
             other => missed(shell, &other),
         }
         bound
@@ -548,18 +548,5 @@ fn missed<V: Family>(shell: &mut impl Services, heard: &Heard<V>) {
         Heard::Lost(packets) => shell.count_packets(Why::Lost, *packets),
         Heard::Refused(refused) => shell.count(refusal::<V>(*refused)),
         _ => shell.count(Why::Unsent),
-    }
-}
-
-impl<V: Family> Arngll<V> {
-    fn carrier(&mut self, shell: &mut impl Services, port: Option<&Port>, was: bool) -> bool {
-        let now = match port {
-            Some(port) => self.port_is(shell, Some(port)),
-            None => self.bound && self.carries,
-        };
-        if now != was {
-            shell.carrier(now);
-        }
-        now
     }
 }

@@ -116,11 +116,7 @@ impl Carry for Netrom {
             Heard::Packet { from, packet } => self.hosts.carried(shell, from, &packet).await,
             Heard::Unreadable => shell.count(Why::Unreadable),
             Heard::Lost(packets) => shell.count_packets(Why::Lost, packets),
-            Heard::Bound(now) if now != bound => {
-                shell.carrier(now);
-                return now;
-            }
-            Heard::Bound(_) => {}
+            Heard::Bound(now) => return now,
         }
         bound
     }

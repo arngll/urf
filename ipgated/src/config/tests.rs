@@ -78,26 +78,15 @@ fn ax25_of(interfaces: &str) -> Ax25 {
 }
 
 #[test]
-fn an_ax25_interfaces_mtu_is_what_its_longest_path_leaves_of_the_ports_paclen() {
-    assert_eq!(ax25_of(AX0).mtu(239), Ok(225));
+fn an_ax25_interfaces_largest_packet_is_what_its_longest_path_leaves_of_the_ports_paclen() {
+    assert_eq!(ax25_of(AX0).largest_packet(239), 225);
     let direct = AX0.replace("via \"RELAY-1\" \"RELAY-2\"", "");
-    assert_eq!(ax25_of(&direct).mtu(239), Ok(239));
+    assert_eq!(ax25_of(&direct).largest_packet(239), 239);
     let another = AX0.replace(
         "neighbor \"W1AW-5\" mode=\"vc\"",
         "neighbor \"W1AW-5\" {\n            via \"R-1\" \"R-2\" \"R-3\"\n        }",
     );
-    assert_eq!(ax25_of(&another).mtu(239), Ok(218));
-}
-
-#[test]
-fn a_path_that_leaves_less_than_ipv4s_least_mtu_is_refused_by_neighbor_and_path() {
-    let ax25 = ax25_of(AX0);
-    assert_eq!(ax25.mtu(82), Ok(68));
-    assert_eq!(
-        ax25.mtu(81).unwrap_err().to_string(),
-        "interface ax25 neighbor via = \"RELAY-1 RELAY-2\": the path to N7LEM-1 leaves 67 of the \
-         81 octets that port vhf carries, and IPv4 needs 68"
-    );
+    assert_eq!(ax25_of(&another).largest_packet(239), 218);
 }
 
 #[test]

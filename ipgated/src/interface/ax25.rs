@@ -22,8 +22,6 @@ pub(super) struct Ax25 {
     resolve: Resolve<Ipv4Addr, station::Id>,
     circuits: Circuits<station::Id>,
     side: Side,
-    bound: bool,
-    fits: bool,
     tap: Option<Tap<station::Id>>,
 }
 
@@ -53,7 +51,7 @@ impl Ax25 {
             Circuits::new(Crossing::Answered),
             tap.then(|| Tap::new(config.id, config.arp.clone())),
         );
-        Ok(Self { config, resolve, circuits, side, bound: true, fits: true, tap })
+        Ok(Self { config, resolve, circuits, side, tap })
     }
 
     async fn write_from(
@@ -172,16 +170,20 @@ impl Ax25 {
         sent(shell, done);
     }
 
-    fn fit(&mut self, shell: &mut impl Services, paclen: NonZeroU16) {
-        let mtu = self.config.mtu(paclen.get().into());
-        self.fits = mtu.is_ok();
-        match mtu {
-            Ok(mtu) => shell.mtu(mtu),
-            Err(why) => tracing::error!("{why}"),
+    fn fit(&self, shell: &mut impl Services, paclen: NonZeroU16) {
+        let largest = self.config.largest_packet(paclen.get().into());
+        if let Some((neighbor, via)) = self.config.longest_path() {
+            tracing::info!(
+                "port {} carries {paclen} octets; the path to {neighbor} (digipeaters: {}) \
+                 leaves {largest}",
+                self.config.port,
+                via.len()
+            );
         }
+        shell.mtu(largest);
     }
 
-    async fn mtu(&mut self, shell: &mut impl Services) {
+    async fn mtu(&self, shell: &mut impl Services) {
         if let Some(paclen) = self.side.paclen().await {
             self.fit(shell, paclen);
         } else {
@@ -190,7 +192,6 @@ impl Ax25 {
     }
 
     async fn rebound(&mut self, shell: &mut impl Services, bound: bool) {
-        self.bound = bound;
         if bound {
             self.mtu(shell).await;
         } else {
@@ -337,7 +338,7 @@ impl Carry for Ax25 {
 
     async fn attached(&mut self, shell: &mut impl Services) -> bool {
         self.mtu(shell).await;
-        self.fits
+        true
     }
 
     async fn outbound(
@@ -366,20 +367,21 @@ impl Carry for Ax25 {
         }
     }
 
-    async fn heard(&mut self, shell: &mut impl Services, heard: Heard, was: bool) -> bool {
+    async fn heard(&mut self, shell: &mut impl Services, heard: Heard, bound: bool) -> bool {
         match heard {
-            Heard::Bound(now) if now != self.bound => self.rebound(shell, now).await,
+            Heard::Bound(now) => {
+                if now != bound {
+                    self.rebound(shell, now).await;
+                }
+                return now;
+            }
             heard => {
                 if let Some(heard) = self.connected(shell, heard).await {
                     self.unconnected(shell, heard).await;
                 }
             }
         }
-        let carries = self.bound && self.fits;
-        if carries != was {
-            shell.carrier(carries);
-        }
-        carries
+        bound
     }
 
     async fn tick(&mut self, shell: &mut impl Services) {
