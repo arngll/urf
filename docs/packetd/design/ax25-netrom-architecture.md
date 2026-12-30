@@ -7147,8 +7147,10 @@ The answer to a polled UI frame on a link is the link's and is held
 like any other: a master's polled UI frame is a poll and grants a turn,
 which the RR or RNR begins, and another station's is answered in the
 next turn.  The answer to a TEST command and a DM to a station with no
-link are the station's and not a link's, and the port holds them for the
-next turn with everything else.
+link are the station's and not a link's.  When they answer a master's
+command that has P set, that command is the station's turn and they go in
+it (`port::Mac::take_turn`).  Otherwise the port holds them for the next
+turn with everything else.
 
 While any link of a port is under a master, the port holds every frame
 it is handed, whichever link or station it is for.  A master's other

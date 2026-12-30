@@ -113,7 +113,15 @@ station's turn as well.  The switch answers it with a DM, as it answers
 any frame for a link that does not exist, and the DM is the turn's
 answer: it goes at once, and what the port held goes after it.  A DM
 that waited with the port's other frames would leave the master waiting
-on its poll until another link's turn.
+on its poll until another link's turn.  The switch then wakes the port's
+links, as after any other poll.  A link whose thread is still there
+after the link went down answers the poll itself, in the same way.
+
+The switch also answers a marked DISC, a marked TEST, and a marked SABM
+that it refuses as it hears it, and each of these answers is a turn's if
+the command has P set.  A call that was offered to a program and is
+refused later is different.  The master may be polling another station by
+then, so that DM goes as any other frame of the port does.
 
 A call to the master goes by carrier sense, since no poll can come before
 the link exists, and XNet's connect slot is there for it.  If another link
@@ -146,11 +154,14 @@ slave" in [ax25-netrom-architecture.md](ax25-netrom-architecture.md) has
 the details.
 
 A link tells its port of the master by holding a `dama::Master`, which the
-port's `Mac` gives it when the master first speaks.  The link gives each
-turn through it, and dropping it tells the port that the link is no longer
-under the master.  A link whose thread ends for any reason drops it, so a
-port cannot be left in turns by a link that has gone.  The port counts the
-links that hold one.
+port's `Mac` gives it when the master first speaks.  Dropping it tells the
+port that the link is no longer under the master.  A link whose thread ends
+for any reason drops it, so a port cannot be left in turns by a link that
+has gone.  The port counts the links that hold one.
+
+A turn comes from the master's poll and not from a link, so giving one to
+the port takes no `dama::Master`.  Whatever answers the poll, the link or
+the switch, gives the port the turn's frames with `Mac::take_turn`.
 
 ### The modem's part
 
@@ -223,9 +234,12 @@ Four configurations seed a bug each and are expected to fail.
 
 The tests in `packetd/src/dama/tests.rs` take `dama::Sending` through the
 same steps.  They visit every state that the model's actions reach with
-three frames, check the three safety properties in each, and check that
-from each one everything can still be sent.  Each of the three bugs also
-has a test of its own.
+three frames, check the three invariants in each and `PollsAreAnswered`
+at each step between two, and check that from each one everything can
+still be sent.  Each of the four bugs also has a test of its own.  For the
+fourth, `packetd/src/port_thread/tests.rs` and
+`packetd/src/switch/tests.rs` check that the switch gives its answer to
+the port as a turn's.
 
 The model has the port transmit a frame as soon as it stops holding it.
 In packetd the frame goes to the modem, which may keep it while it waits

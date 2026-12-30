@@ -41,6 +41,7 @@ use urf_protocol::ax25::Modulus;
 use urf_protocol::ax25::UnnumberedKind;
 
 use crate::beacon::Ends;
+use crate::dama;
 use crate::heard::Arrival;
 use crate::listener::{self, Called, Listeners, NotTaken, Through};
 use crate::pids::{Carries, Unlisted};
@@ -584,6 +585,12 @@ struct Heard {
     frame: urf::ax25::codec::Addressed,
 }
 
+struct Answer<'a> {
+    mac: &'a port::Mac,
+    frames: Vec<port::Leaving>,
+    is_a_turn: bool,
+}
+
 struct Holding {
     serial: u64,
     abandoning: Option<Abandoning>,
@@ -666,7 +673,7 @@ impl Held {
             | InsertOutcome::AtCapacity
             | InsertOutcome::Stopping) => {
                 self.switch.log_if_at_capacity(&refused, &self.key);
-                self.switch.refuse_along(heard, &self.refusal);
+                self.switch.refuse_later(heard, &self.refusal);
                 self.switch.shared.report_if_down();
                 return false;
             }
@@ -695,7 +702,7 @@ impl Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
-        self.end(|held, heard| held.switch.refuse_along(heard, &held.refusal));
+        self.end(|held, heard| held.switch.refuse_later(heard, &held.refusal));
     }
 }
 
@@ -2508,10 +2515,27 @@ impl Handle {
     /// Answer a frame no link will take as [`Handle::answer_disconnected`]
     /// does, the answer going by `route`.
     fn refuse_along(&self, heard: Heard, route: &Route) {
-        let Heard { key, mode, frame } = heard;
-        let Some(mac) = self.mac(key.port) else {
+        let key = heard.key;
+        let Some(Answer { mac, frames, is_a_turn }) = self.answer_along(heard, route) else {
             return;
         };
+        if is_a_turn {
+            mac.take_turn(dama::Turn { answer: frames, data: Vec::new() });
+            self.polled(&key);
+        } else {
+            frames.into_iter().for_each(|leaving| mac.transmit(leaving));
+        }
+    }
+
+    fn refuse_later(&self, heard: Heard, route: &Route) {
+        if let Some(Answer { mac, frames, .. }) = self.answer_along(heard, route) {
+            frames.into_iter().for_each(|leaving| mac.transmit(leaving));
+        }
+    }
+
+    fn answer_along(&self, heard: Heard, route: &Route) -> Option<Answer<'_>> {
+        let Heard { key, mode, frame } = heard;
+        let mac = self.mac(key.port)?;
         let params = Self::link_params_for(mac, &key, mode, route.hops.len());
         let mut ctx = params.context(&key);
         let frame = match frame.into_frame(ctx.modulus()) {
@@ -2521,16 +2545,19 @@ impl Handle {
                     port = %mac.name(), remote = %key.remote, local = %key.local,
                     error = %e, "frame no link can read"
                 );
-                return;
+                return None;
             }
         };
+        let is_a_turn = mac.dama_slave().is_some() && frame.is_dama_poll();
         let effects = Link::answer_disconnected(&mut ctx, frame);
-        for mut reply in effects.transmit {
+        let frames = effects.transmit.into_iter().filter_map(|mut reply| {
             route.address(&mut reply);
-            self.transmit_on_port(key.port, reply.encode(), mode);
-        }
+            let (_, leaving) = self.leaving(key.port, reply.encode(), mode, None)?;
+            Some(leaving)
+        });
         // A UI frame's data was delivered to the listeners when it was
         // heard; only the answer to its poll is the link's business.
+        Some(Answer { mac, frames: frames.collect(), is_a_turn })
     }
 
     /// Whether a link with `key` would refuse `frame`: a SABME from a
@@ -2961,7 +2988,7 @@ impl Born {
             remote = %key.remote, local = %key.local, %why, "cannot start a thread for a link"
         );
         for frame in inbox.frames.try_iter() {
-            switch.refuse_along(Heard { key, mode: link_params.mode, frame }, &origin.route);
+            switch.refuse_later(Heard { key, mode: link_params.mode, frame }, &origin.route);
         }
         drop(registered);
         std::iter::once(*served)

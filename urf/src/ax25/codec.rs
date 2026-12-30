@@ -644,6 +644,10 @@ impl Frame {
         }
     }
 
+    pub fn is_dama_poll(&self) -> bool {
+        self.from_dama_master() && self.is_poll()
+    }
+
     /// The same frame, as a DAMA master sends it: its source address
     /// says so.
     #[must_use]

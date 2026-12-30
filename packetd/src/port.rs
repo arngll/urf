@@ -380,6 +380,10 @@ impl Mac {
         dama::Master::speaks(self.from_masters.0.clone())
     }
 
+    pub(crate) fn take_turn(&self, turn: dama::Turn) {
+        let _ = self.from_masters.0.send(dama::Report::Turn(turn));
+    }
+
     pub(crate) fn dama_reports(&self) -> Receiver<dama::Report> {
         self.from_masters.1.clone()
     }

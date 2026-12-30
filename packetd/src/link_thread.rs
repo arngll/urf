@@ -1110,7 +1110,7 @@ impl LinkThread {
                 );
                 // A DAMA master polls the station, not the link: every
                 // link on the port has its turn.
-                let polled = frame.from_dama_master() && frame.is_poll();
+                let polled = frame.is_dama_poll();
                 if asks_for_a_link(frame.control()) {
                     self.coming_up = CameUp::Answered;
                 }
@@ -2619,6 +2619,7 @@ impl LinkThread {
     }
 
     fn put_on_the_air(&mut self, frames: Vec<urf::ax25::codec::Frame>, when: When) {
+        let goes_in_turn = when == When::InTurn && self.ctx.dama() != Dama::None;
         let mut next_hop = None;
         let mut turn = dama::Turn::default();
         for mut frame in frames {
@@ -2634,7 +2635,7 @@ impl LinkThread {
             let Some((mac, leaving)) = leaving else {
                 continue;
             };
-            if when == When::AsItComes || self.master.is_none() {
+            if !goes_in_turn {
                 mac.transmit(leaving);
             } else if matches!(frame.control(), ControlField::I { .. }) {
                 turn.data.push(leaving);
@@ -2642,10 +2643,10 @@ impl LinkThread {
                 turn.answer.push(leaving);
             }
         }
-        if let Some(master) = &self.master
-            && !turn.is_empty()
+        if !turn.is_empty()
+            && let Some(mac) = self.switch.mac(self.key.port)
         {
-            master.gives(turn);
+            mac.take_turn(turn);
         }
         let sent_again = self.link.take_sent_again();
         self.figures.frames.again += sent_again;

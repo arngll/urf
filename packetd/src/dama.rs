@@ -32,10 +32,6 @@ impl Master {
         let _ = port.send(Report::MasterSpeaks);
         Self { port }
     }
-
-    pub(crate) fn gives(&self, turn: Turn) {
-        let _ = self.port.send(Report::Turn(turn));
-    }
 }
 
 impl Drop for Master {
