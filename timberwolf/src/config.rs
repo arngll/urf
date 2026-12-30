@@ -713,7 +713,7 @@ server {
 
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 44100
+    sample_rate 44100
     modulation { afsk1200 }
     framing "hdlc"
 }
@@ -729,14 +729,14 @@ server {
 
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 44100
+    sample_rate 44100
     modulation { afsk1200 }
     framing "hdlc" "fx25" "il2p"
 }
 
 channel "uhf" {
     device "hw:2,0"
-    sample-rate 48000
+    sample_rate 48000
     modulation { g3ruh9600 }
     framing "hdlc" "il2p"
 }
@@ -808,7 +808,7 @@ server {
 }
 channel "test" {
     device "default"
-    sample-rate 44100
+    sample_rate 44100
     modulation { afsk1200 }
     framing "hdlc"
 }
@@ -828,7 +828,7 @@ server {
 }
 channel "test" {
     device "default"
-    sample-rate 44100
+    sample_rate 44100
     modulation { afsk1200 }
     framing "hdlc"
 }
@@ -845,7 +845,7 @@ channel "test" {
         let input = r#"
 channel "test" {
     device "default"
-    sample-rate 44100
+    sample_rate 44100
     modulation { afsk1200 }
     framing "hdlc"
 }
@@ -863,7 +863,7 @@ server {
 }
 channel "test" {
     device "default"
-    sample-rate 44100
+    sample_rate 44100
     modulation { afsk1200 }
     framing "hdlc"
 }
@@ -895,7 +895,7 @@ server {
 }
 channel "test" {
     device "default"
-    sample-rate 44100
+    sample_rate 44100
     modulation { fsk300 }
     framing "hdlc"
 }
@@ -915,7 +915,7 @@ server {
 }
 channel "test" {
     device "default"
-    sample-rate 44100
+    sample_rate 44100
     modulation { afsk1200 }
     framing "hdlc" "il2pc"
 }
@@ -937,7 +937,7 @@ server {
 }
 channel "test" {
     device "default"
-    sample-rate 44100
+    sample_rate 44100
     modulation { afsk1200 }
     framing "il2p" "il2pc"
 }
@@ -967,7 +967,7 @@ channel "vhf" {{
     }
 
     fn channel_with(keys: &str) -> Result<ChannelConfig> {
-        channel_of(&format!("sample-rate 44100\nmodulation {{ afsk1200 }}\n{keys}"))
+        channel_of(&format!("sample_rate 44100\nmodulation {{ afsk1200 }}\n{keys}"))
     }
 
     fn refusal(channel: Result<ChannelConfig>) -> String {
@@ -977,7 +977,7 @@ channel "vhf" {{
     #[test]
     fn a_slot_time_is_from_10_ms_to_2550_ms() {
         let slot_time = |time: &str| {
-            channel_with(&format!("framing \"hdlc\"\nslot-time \"{time}\""))
+            channel_with(&format!("framing \"hdlc\"\nslot_time \"{time}\""))
                 .map(|channel| channel.access.slot_time.duration())
         };
         assert_eq!(slot_time("10ms").unwrap(), Duration::from_millis(10));
@@ -986,7 +986,7 @@ channel "vhf" {{
             assert_eq!(
                 format!("{:#}", slot_time(refused).unwrap_err()),
                 format!(
-                    "channel 'vhf': slot-time = \"{refused}\": \
+                    "channel 'vhf': slot_time = \"{refused}\": \
                      expected a duration from 10ms to 2550ms"
                 )
             );
@@ -1001,16 +1001,16 @@ channel "vhf" {{
             "channel 'vhf': device = \"5\": expected a string"
         );
         assert_eq!(
-            refusal(channel_of("sample-rate \"fast\"\nmodulation { afsk1200 }\nframing \"hdlc\"")),
-            "channel 'vhf': sample-rate = \"fast\": expected an integer"
+            refusal(channel_of("sample_rate \"fast\"\nmodulation { afsk1200 }\nframing \"hdlc\"")),
+            "channel 'vhf': sample_rate = \"fast\": expected an integer"
         );
     }
 
     #[test]
     fn an_afsk_path_setting_that_is_not_a_boolean_is_refused() {
-        for key in ["pre-emphasis", "dc-block", "agc"] {
+        for key in ["pre_emphasis", "dc_block", "agc"] {
             let body = format!(
-                "sample-rate 44100\nmodulation {{ afsk1200 {{ path {key}=\"yes\"; }}; }}\n\
+                "sample_rate 44100\nmodulation {{ afsk1200 {{ path {key}=\"yes\"; }}; }}\n\
                  framing \"hdlc\""
             );
             assert_eq!(
@@ -1022,14 +1022,14 @@ channel "vhf" {{
 
     #[test]
     fn a_psk_fec_that_is_not_a_string_is_refused() {
-        let body = "sample-rate 48000\nframing \"hdlc\"\n\
-                    modulation { qpsk { symbol-rate 1600; fec 7; }; }";
+        let body = "sample_rate 48000\nframing \"hdlc\"\n\
+                    modulation { qpsk { symbol_rate 1600; fec 7; }; }";
         assert_eq!(refusal(channel_of(body)), "channel 'vhf': fec = \"7\": expected a string");
     }
 
     fn qpsk(settings: &str) -> Result<ChannelConfig> {
         channel_of(&format!(
-            "sample-rate 48000\nframing \"hdlc\"\nmodulation {{\nqpsk {{\n{settings}\n}}\n}}"
+            "sample_rate 48000\nframing \"hdlc\"\nmodulation {{\nqpsk {{\n{settings}\n}}\n}}"
         ))
     }
 
@@ -1043,14 +1043,14 @@ channel "vhf" {{
     #[test]
     fn a_psk_symbol_is_a_whole_number_of_samples_from_3_to_40() {
         for rate in [16000.0, 1600.0, 1200.0] {
-            let psk = only_psk(&qpsk(&format!("symbol-rate {rate}")).unwrap());
+            let psk = only_psk(&qpsk(&format!("symbol_rate {rate}")).unwrap());
             assert_eq!(psk.symbol_rate, rate);
         }
         for refused in ["0", "-1600", "62500", "24000", "7000", "1800", "1000"] {
             assert_eq!(
-                refusal(qpsk(&format!("symbol-rate {refused}"))),
+                refusal(qpsk(&format!("symbol_rate {refused}"))),
                 format!(
-                    "channel 'vhf': symbol-rate = \"{refused}\": expected 48000, \
+                    "channel 'vhf': symbol_rate = \"{refused}\": expected 48000, \
                      the sample rate, divided by a whole number from 3 to 40"
                 )
             );
@@ -1060,14 +1060,14 @@ channel "vhf" {{
     #[test]
     fn an_rrc_roll_off_is_from_a_tenth_to_one() {
         for alpha in [0.1, 1.0] {
-            let psk = only_psk(&qpsk(&format!("symbol-rate 1600\nrrc-alpha {alpha:?}")).unwrap());
+            let psk = only_psk(&qpsk(&format!("symbol_rate 1600\nrrc_alpha {alpha:?}")).unwrap());
             assert_eq!(psk.rrc_alpha, alpha);
         }
         for refused in ["0", "0.09", "1.01", "-0.25"] {
             assert_eq!(
-                refusal(qpsk(&format!("symbol-rate 1600\nrrc-alpha {refused}"))),
+                refusal(qpsk(&format!("symbol_rate 1600\nrrc_alpha {refused}"))),
                 format!(
-                    "channel 'vhf': rrc-alpha = \"{refused}\": expected a number from 0.1 to 1"
+                    "channel 'vhf': rrc_alpha = \"{refused}\": expected a number from 0.1 to 1"
                 )
             );
         }
@@ -1076,12 +1076,12 @@ channel "vhf" {{
     #[test]
     fn a_carrier_leaves_room_for_the_signal_above_0_and_below_half_the_sample_rate() {
         for carrier_hz in [1000.0, 1700.0, 23000.0] {
-            let settings = format!("symbol-rate 1600\nbaseband \"carrier\" {carrier_hz}");
+            let settings = format!("symbol_rate 1600\nbaseband \"carrier\" {carrier_hz}");
             let psk = only_psk(&qpsk(&settings).unwrap());
             assert_eq!(psk.baseband, IqMode::Carrier { carrier_hz });
         }
         for refused in ["-1700", "0", "999", "23001"] {
-            let settings = format!("symbol-rate 1600\nbaseband \"carrier\" {refused}");
+            let settings = format!("symbol_rate 1600\nbaseband \"carrier\" {refused}");
             assert_eq!(
                 refusal(qpsk(&settings)),
                 format!(
@@ -1095,7 +1095,7 @@ channel "vhf" {{
     #[test]
     fn a_wider_signal_needs_a_higher_carrier() {
         assert_eq!(
-            refusal(qpsk("symbol-rate 16000\nbaseband \"carrier\" 1700")),
+            refusal(qpsk("symbol_rate 16000\nbaseband \"carrier\" 1700")),
             "channel 'vhf': baseband carrier = \"1700\": expected at least \
              10000 Hz, half the signal's width, from both 0 and 24000 Hz"
         );
@@ -1105,7 +1105,7 @@ channel "vhf" {{
     fn g3ruh9600_needs_at_least_44100_samples_a_second() {
         let g3ruh_at = |rate: u32| {
             channel_of(&format!(
-                "sample-rate {rate}\nmodulation {{ g3ruh9600; }}\nframing \"hdlc\""
+                "sample_rate {rate}\nmodulation {{ g3ruh9600; }}\nframing \"hdlc\""
             ))
         };
         assert_eq!(g3ruh_at(44100).unwrap().sample_rate, 44100);
@@ -1113,7 +1113,7 @@ channel "vhf" {{
             assert_eq!(
                 refusal(g3ruh_at(refused)),
                 format!(
-                    "channel 'vhf': sample-rate = \"{refused}\": \
+                    "channel 'vhf': sample_rate = \"{refused}\": \
                      expected at least 44100 for g3ruh9600"
                 )
             );
@@ -1122,37 +1122,37 @@ channel "vhf" {{
 
     #[test]
     fn a_ptt_block_that_names_two_lines_is_refused() {
-        let ptt = "ptt {\nserial-rts \"/dev/ttyS0\"\nserial-dtr \"/dev/ttyS0\"\n}";
+        let ptt = "ptt {\nserial_rts \"/dev/ttyS0\"\nserial_dtr \"/dev/ttyS0\"\n}";
         assert_eq!(
             refusal(channel_with(&format!("framing \"hdlc\"\n{ptt}"))),
-            "channel 'vhf': ptt = \"serial-rts, serial-dtr\": \
-             expected one of noop, serial-rts, serial-dtr or gpio"
+            "channel 'vhf': ptt = \"serial_rts, serial_dtr\": \
+             expected one of noop, serial_rts, serial_dtr or gpio"
         );
     }
 
     #[test]
     fn a_tx_delay_is_at_most_1500_ms() {
-        let longest = channel_with("framing \"hdlc\"\ntx-delay \"1500ms\"").unwrap();
+        let longest = channel_with("framing \"hdlc\"\ntx_delay \"1500ms\"").unwrap();
         assert_eq!(longest.tx_delay, Some(Duration::from_millis(1500)));
         assert_eq!(
-            refusal(channel_with("framing \"hdlc\"\ntx-delay \"1501ms\"")),
-            "channel 'vhf': tx-delay = \"1501ms\": expected a duration of at most 1500ms"
+            refusal(channel_with("framing \"hdlc\"\ntx_delay \"1501ms\"")),
+            "channel 'vhf': tx_delay = \"1501ms\": expected a duration of at most 1500ms"
         );
     }
 
     #[test]
     fn a_tx_tail_is_at_most_500_ms() {
-        let longest = channel_with("framing \"hdlc\"\ntx-tail \"500ms\"").unwrap();
+        let longest = channel_with("framing \"hdlc\"\ntx_tail \"500ms\"").unwrap();
         assert_eq!(longest.tx_tail, Some(Duration::from_millis(500)));
         assert_eq!(
-            refusal(channel_with("framing \"hdlc\"\ntx-tail \"501ms\"")),
-            "channel 'vhf': tx-tail = \"501ms\": expected a duration of at most 500ms"
+            refusal(channel_with("framing \"hdlc\"\ntx_tail \"501ms\"")),
+            "channel 'vhf': tx_tail = \"501ms\": expected a duration of at most 500ms"
         );
     }
 
     #[test]
     fn a_channel_may_key_up_for_no_time() {
-        let channel = channel_with("framing \"hdlc\"\ntx-delay \"0ms\"\ntx-tail \"0ms\"").unwrap();
+        let channel = channel_with("framing \"hdlc\"\ntx_delay \"0ms\"\ntx_tail \"0ms\"").unwrap();
         assert_eq!(
             (channel.tx_delay, channel.tx_tail),
             (Some(Duration::ZERO), Some(Duration::ZERO))
@@ -1160,7 +1160,7 @@ channel "vhf" {{
     }
 
     fn sampled_at(rate: &str) -> Result<ChannelConfig> {
-        channel_of(&format!("sample-rate {rate}\nmodulation {{ afsk1200 }}\nframing \"hdlc\""))
+        channel_of(&format!("sample_rate {rate}\nmodulation {{ afsk1200 }}\nframing \"hdlc\""))
     }
 
     #[test]
@@ -1170,7 +1170,7 @@ channel "vhf" {{
             assert_eq!(
                 refusal(sampled_at(refused)),
                 format!(
-                    "channel 'vhf': sample-rate = \"{refused}\": \
+                    "channel 'vhf': sample_rate = \"{refused}\": \
                      expected an integer from 7200 to 4294967295"
                 )
             );
@@ -1179,7 +1179,7 @@ channel "vhf" {{
 
     fn one_path(settings: &str) -> Result<ChannelConfig> {
         channel_of(&format!(
-            "sample-rate 48000\nmodulation {{\nafsk1200 {{\npath {settings}\n}}\n}}\n\
+            "sample_rate 48000\nmodulation {{\nafsk1200 {{\npath {settings}\n}}\n}}\n\
              framing \"hdlc\""
         ))
     }
@@ -1212,8 +1212,8 @@ channel "vhf" {{
     #[test]
     fn a_phase_correction_is_from_0_to_1() {
         assert_eq!(
-            refusal(one_path("phase-correction=1.5")),
-            "channel 'vhf': afsk1200 path phase-correction = \"1.5\": \
+            refusal(one_path("phase_correction=1.5")),
+            "channel 'vhf': afsk1200 path phase_correction = \"1.5\": \
              expected a number from 0 to 1"
         );
     }
@@ -1221,7 +1221,7 @@ channel "vhf" {{
     fn two_channels(names: [&str; 2], devices: [&str; 2]) -> Result<DaemonConfig> {
         let channel = |at: usize| {
             format!(
-                "channel \"{}\" {{\n device \"{}\"\n sample-rate 48000\n \
+                "channel \"{}\" {{\n device \"{}\"\n sample_rate 48000\n \
                  modulation {{ afsk1200 }}\n framing \"hdlc\"\n}}\n",
                 names[at], devices[at]
             )
@@ -1251,7 +1251,7 @@ channel "vhf" {{
     #[test]
     fn a_channel_with_il2p_or_il2pc_may_set_the_fec_level_bit() {
         for framing in ["il2p", "il2pc"] {
-            let keys = format!("framing \"hdlc\" \"{framing}\"\nil2p-max-fec-bit #true");
+            let keys = format!("framing \"hdlc\" \"{framing}\"\nil2p_max_fec_bit #true");
             let channel = channel_with(&keys).unwrap();
             assert_eq!(channel.il2p_fec_level_bit, FecLevelBit::Set, "{framing}");
         }
@@ -1261,18 +1261,18 @@ channel "vhf" {{
     fn the_fec_level_bit_is_clear_unless_the_channel_sets_it() {
         let silent = channel_with("framing \"il2p\"").unwrap();
         assert_eq!(silent.il2p_fec_level_bit, FecLevelBit::Clear);
-        let explicit = channel_with("framing \"il2p\"\nil2p-max-fec-bit #false").unwrap();
+        let explicit = channel_with("framing \"il2p\"\nil2p_max_fec_bit #false").unwrap();
         assert_eq!(explicit.il2p_fec_level_bit, FecLevelBit::Clear);
     }
 
     #[test]
     fn a_fec_level_bit_on_a_channel_without_il2p_is_refused() {
         for value in ["#true", "#false"] {
-            let keys = format!("framing \"hdlc\" \"fx25\"\nil2p-max-fec-bit {value}");
+            let keys = format!("framing \"hdlc\" \"fx25\"\nil2p_max_fec_bit {value}");
             let err = channel_with(&keys).unwrap_err();
             assert_eq!(
                 format!("{err:#}"),
-                "channel 'vhf': il2p-max-fec-bit requires framing 'il2p' or 'il2pc'",
+                "channel 'vhf': il2p_max_fec_bit requires framing 'il2p' or 'il2pc'",
                 "{value}"
             );
         }
@@ -1280,10 +1280,10 @@ channel "vhf" {{
 
     #[test]
     fn a_fec_level_bit_that_is_not_a_boolean_is_refused() {
-        let err = channel_with("framing \"il2p\"\nil2p-max-fec-bit \"yes\"").unwrap_err();
+        let err = channel_with("framing \"il2p\"\nil2p_max_fec_bit \"yes\"").unwrap_err();
         assert_eq!(
             format!("{err:#}"),
-            "channel 'vhf': il2p-max-fec-bit = \"yes\": expected #true or #false"
+            "channel 'vhf': il2p_max_fec_bit = \"yes\": expected #true or #false"
         );
     }
 
@@ -1297,7 +1297,7 @@ server {
 }
 channel "test" {
     device "default"
-    sample-rate 44100
+    sample_rate 44100
     modulation { afsk1200 }
     framing "scramble"
 }
@@ -1321,7 +1321,7 @@ server {
 }
 channel "test" {
     device "default"
-    sample-rate 44100
+    sample_rate 44100
     modulation { afsk1200 }
     framing "hdlc"
 }
@@ -1343,12 +1343,12 @@ server {
     tls {
         cert "/etc/timberwolf/server.crt"
         key "/etc/timberwolf/server.key"
-        client-ca "/etc/timberwolf/ca.crt"
+        client_ca "/etc/timberwolf/ca.crt"
     }
 }
 channel "test" {
     device "default"
-    sample-rate 44100
+    sample_rate 44100
     modulation { afsk1200 }
     framing "hdlc"
 }
@@ -1373,7 +1373,7 @@ server {
 }
 channel "test" {
     device "default"
-    sample-rate 44100
+    sample_rate 44100
     modulation { afsk1200 }
     framing "hdlc"
 }
@@ -1393,7 +1393,7 @@ server {
 }
 channel "test" {
     device "default"
-    sample-rate 44100
+    sample_rate 44100
     modulation { afsk1200 }
     framing "hdlc"
 }
@@ -1420,7 +1420,7 @@ channel "test" {
         for (keys, refused) in [
             ("cert 5\nkey \"k\"", "tls cert"),
             ("cert \"c\"\nkey 5", "tls key"),
-            ("cert \"c\"\nkey \"k\"\nclient-ca 5", "tls client-ca"),
+            ("cert \"c\"\nkey \"k\"\nclient_ca 5", "tls client_ca"),
         ] {
             assert_eq!(
                 server_refusal(&format!("tls {{\n{keys}\n}}")),
@@ -1445,13 +1445,13 @@ server {
 }
 channel "psk" {
     device "hw:1,0"
-    sample-rate 48000
+    sample_rate 48000
     framing "hdlc"
     modulation {
         qpsk {
-            symbol-rate 1600
-            rrc-alpha 0.25
-            fec "viterbi-k7"
+            symbol_rate 1600
+            rrc_alpha 0.25
+            fec "viterbi_k7"
             baseband "carrier" 1700
         }
     }
@@ -1482,18 +1482,18 @@ server {
 }
 channel "psk" {
     device "hw:1,0"
-    sample-rate 48000
+    sample_rate 48000
     framing "hdlc"
     modulation {
         qpsk {
-            symbol-rate 16000
-            rrc-alpha "wide"
+            symbol_rate 16000
+            rrc_alpha "wide"
         }
     }
 }
 "#;
         let err = DaemonConfig::parse(input).unwrap_err();
-        assert_eq!(err.root_cause().to_string(), "rrc-alpha = \"wide\": expected a number");
+        assert_eq!(err.root_cause().to_string(), "rrc_alpha = \"wide\": expected a number");
     }
 
     #[test]
@@ -1506,11 +1506,11 @@ server {
 }
 channel "sdr" {
     device "hw:1,0"
-    sample-rate 48000
+    sample_rate 48000
     framing "hdlc"
     modulation {
         oqpsk {
-            symbol-rate 16000
+            symbol_rate 16000
             baseband "direct"
         }
     }
@@ -1538,12 +1538,12 @@ server {
 }
 channel "multi" {
     device "default"
-    sample-rate 48000
+    sample_rate 48000
     framing "hdlc"
     modulation {
         afsk1200
         qpsk {
-            symbol-rate 16000
+            symbol_rate 16000
         }
     }
 }
@@ -1564,7 +1564,7 @@ server {
     }
 }
 channel "test" {
-    sample-rate 44100
+    sample_rate 44100
     modulation { afsk1200 }
     framing "hdlc"
 }
@@ -1581,7 +1581,7 @@ channel "test" {
 
     #[test]
     fn a_serial_ptt_names_its_line_and_its_port() {
-        for (key, line) in [("serial-rts", SerialLine::Rts), ("serial-dtr", SerialLine::Dtr)] {
+        for (key, line) in [("serial_rts", SerialLine::Rts), ("serial_dtr", SerialLine::Dtr)] {
             let ptt = format!("framing \"hdlc\"\nptt {{\n{key} \"/dev/ttyUSB0\"\n}}");
             assert_eq!(
                 channel_with(&ptt).unwrap().ptt,
@@ -1592,7 +1592,7 @@ channel "test" {
 
     #[test]
     fn a_serial_ptt_whose_port_is_not_a_string_is_refused() {
-        for key in ["serial-rts", "serial-dtr"] {
+        for key in ["serial_rts", "serial_dtr"] {
             assert_eq!(
                 refusal(channel_with(&format!("framing \"hdlc\"\nptt {{\n{key} 5\n}}"))),
                 format!("channel 'vhf': ptt {key} = \"5\": expected a string")
@@ -1610,7 +1610,7 @@ server {
 }
 channel "uhf" {
     device "default"
-    sample-rate 48000
+    sample_rate 48000
     modulation { g3ruh9600 }
     framing "hdlc"
     ptt {
@@ -1651,7 +1651,7 @@ server {
 }
 channel "bad" {
     device "default"
-    sample-rate 44100
+    sample_rate 44100
     modulation { afsk1200 }
     framing "ieee802154"
 }
@@ -1672,10 +1672,10 @@ server {
 }
 channel "zigbee" {
     device "default"
-    sample-rate 48000
+    sample_rate 48000
     modulation {
         oqpsk {
-            symbol-rate 16000
+            symbol_rate 16000
             baseband "direct"
         }
     }
@@ -1707,13 +1707,13 @@ server {
 }
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 48000
+    sample_rate 48000
     modulation {
         afsk1200 {
-            path phase-correction=0.07
-            path phase-correction=0.10
-            path pre-emphasis=#true phase-correction=0.07
-            path window=1.5 phase-correction=0.05
+            path phase_correction=0.07
+            path phase_correction=0.10
+            path pre_emphasis=#true phase_correction=0.07
+            path window=1.5 phase_correction=0.05
         }
     }
     framing "hdlc"
@@ -1724,7 +1724,7 @@ channel "vhf" {
             ModulationConfig::Afsk1200(paths) => {
                 assert_eq!(paths.len(), 4);
 
-                // Path 0: all defaults except phase-correction.
+                // Path 0: all defaults except phase_correction.
                 assert!(!paths[0].pre_emphasis);
                 assert!(!paths[0].dc_block);
                 assert!(!paths[0].agc);
@@ -1753,10 +1753,10 @@ server {
 }
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 48000
+    sample_rate 48000
     modulation {
         afsk1200 {
-            path dc-block=#true agc=#true pre-emphasis=#true window=1.25 phase-correction=0.03
+            path dc_block=#true agc=#true pre_emphasis=#true window=1.25 phase_correction=0.03
         }
     }
     framing "hdlc"
@@ -1787,7 +1787,7 @@ server {
 }
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 48000
+    sample_rate 48000
     modulation {
         afsk1200 {
             path
@@ -1821,7 +1821,7 @@ server {
 }
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 48000
+    sample_rate 48000
     modulation {
         afsk1200 {
         }
@@ -1844,7 +1844,7 @@ server {
 }
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 48000
+    sample_rate 48000
     modulation {
         afsk1200 {
             path window=0.0
@@ -1868,10 +1868,10 @@ server {
 }
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 48000
+    sample_rate 48000
     modulation {
         afsk1200 {
-            path phase-correction=-0.1
+            path phase_correction=-0.1
         }
     }
     framing "hdlc"
@@ -1879,7 +1879,7 @@ channel "vhf" {
 "#;
         let err = DaemonConfig::parse(input).unwrap_err();
         let msg = format!("{:#}", err);
-        assert!(msg.contains("phase-correction"), "should mention 'phase-correction': {}", msg);
+        assert!(msg.contains("phase_correction"), "should mention 'phase_correction': {}", msg);
     }
 
     #[test]
@@ -1892,10 +1892,10 @@ server {
 }
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 48000
+    sample_rate 48000
     modulation {
         afsk1200 {
-            paht phase-correction=0.07
+            paht phase_correction=0.07
         }
     }
     framing "hdlc"
@@ -1915,9 +1915,9 @@ server {
 }
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 44100
-    tx-delay "120ms"
-    tx-tail "30ms"
+    sample_rate 44100
+    tx_delay "120ms"
+    tx_tail "30ms"
     modulation { afsk1200 }
     framing "hdlc"
 }
@@ -1941,8 +1941,8 @@ server {
 }
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 44100
-    tx-delay "soon"
+    sample_rate 44100
+    tx_delay "soon"
     modulation { afsk1200 }
     framing "hdlc"
 }
@@ -1950,7 +1950,7 @@ channel "vhf" {
         let err = format!("{:#}", DaemonConfig::parse(input).unwrap_err());
         assert_eq!(
             err,
-            "channel 'vhf': tx-delay = \"soon\": not a duration such as \"24h\" or \"90m\""
+            "channel 'vhf': tx_delay = \"soon\": not a duration such as \"24h\" or \"90m\""
         );
     }
 
@@ -1964,8 +1964,8 @@ server {
 }
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 44100
-    dcd-hold "50ms"
+    sample_rate 44100
+    dcd_hold "50ms"
     modulation { afsk1200 }
     framing "hdlc"
 }
@@ -1992,10 +1992,10 @@ server {
 }
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 44100
+    sample_rate 44100
     persist 127
-    slot-time "50ms"
-    full-duplex #true
+    slot_time "50ms"
+    full_duplex #true
     modulation { afsk1200 }
     framing "hdlc"
 }
@@ -2027,7 +2027,7 @@ server {
 }
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 44100
+    sample_rate 44100
     persist 256
     modulation { afsk1200 }
     framing "hdlc"
@@ -2047,14 +2047,14 @@ server {
 }
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 44100
-    full-duplex "yes"
+    sample_rate 44100
+    full_duplex "yes"
     modulation { afsk1200 }
     framing "hdlc"
 }
 "#;
         let err = format!("{:#}", DaemonConfig::parse(input).unwrap_err());
-        assert_eq!(err, "channel 'vhf': full-duplex = \"yes\": expected #true or #false");
+        assert_eq!(err, "channel 'vhf': full_duplex = \"yes\": expected #true or #false");
     }
 
     #[test]
@@ -2067,8 +2067,8 @@ server {
 }
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 44100
-    slot-time "soon"
+    sample_rate 44100
+    slot_time "soon"
     modulation { afsk1200 }
     framing "hdlc"
 }
@@ -2076,7 +2076,7 @@ channel "vhf" {
         let err = format!("{:#}", DaemonConfig::parse(input).unwrap_err());
         assert_eq!(
             err,
-            "channel 'vhf': slot-time = \"soon\": not a duration such as \"24h\" or \"90m\""
+            "channel 'vhf': slot_time = \"soon\": not a duration such as \"24h\" or \"90m\""
         );
     }
 
@@ -2090,15 +2090,15 @@ server {
 }
 channel "vhf" {
     device "hw:1,0"
-    sample-rate 44100
-    dcd-hold "banana"
+    sample_rate 44100
+    dcd_hold "banana"
     modulation { afsk1200 }
     framing "hdlc"
 }
 "#;
         let err = DaemonConfig::parse(input).unwrap_err();
         let msg = format!("{:#}", err);
-        assert!(msg.contains("dcd-hold"), "error should mention dcd-hold: {}", msg);
+        assert!(msg.contains("dcd_hold"), "error should mention dcd_hold: {}", msg);
     }
 
     mod properties {

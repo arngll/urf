@@ -68,7 +68,7 @@ fn opened_for(modulations: &str) -> Vec<Opened> {
         }}
         channel "uhf" {{
             device "hw:1,0"
-            sample-rate 48000
+            sample_rate 48000
             modulation {{
                 {modulations}
             }}
@@ -89,19 +89,19 @@ fn both_opened_as(channels: Channels) -> Vec<Opened> {
 
 #[test]
 fn psk_with_direct_baseband_opens_a_stereo_output_and_input() {
-    let opened = opened_for("qpsk {\n symbol-rate 16000\n baseband \"direct\"\n }");
+    let opened = opened_for("qpsk {\n symbol_rate 16000\n baseband \"direct\"\n }");
     assert_eq!(opened, both_opened_as(Channels::Stereo));
 }
 
 #[test]
 fn afsk_beside_psk_with_direct_baseband_opens_a_stereo_output_and_input() {
-    let opened = opened_for("afsk1200\n oqpsk {\n symbol-rate 16000\n baseband \"direct\"\n }");
+    let opened = opened_for("afsk1200\n oqpsk {\n symbol_rate 16000\n baseband \"direct\"\n }");
     assert_eq!(opened, both_opened_as(Channels::Stereo));
 }
 
 #[test]
 fn psk_on_a_carrier_opens_a_mono_output_and_input() {
-    let opened = opened_for("qpsk {\n symbol-rate 1200\n baseband \"carrier\" 1700\n }");
+    let opened = opened_for("qpsk {\n symbol_rate 1200\n baseband \"carrier\" 1700\n }");
     assert_eq!(opened, both_opened_as(Channels::Mono));
 }
 
@@ -157,7 +157,7 @@ fn ptt_refusal(line: &str, port: &str) -> String {
         }}
         channel "vhf" {{
             device "hw:1,0"
-            sample-rate 48000
+            sample_rate 48000
             modulation {{ afsk1200 }}
             framing "hdlc"
             ptt {{
@@ -172,7 +172,7 @@ fn ptt_refusal(line: &str, port: &str) -> String {
 
 #[test]
 fn a_ptt_port_that_cannot_be_opened_is_refused_with_the_systems_reason() {
-    for (line, name) in [("serial-rts", "RTS"), ("serial-dtr", "DTR")] {
+    for (line, name) in [("serial_rts", "RTS"), ("serial_dtr", "DTR")] {
         assert_eq!(
             ptt_refusal(line, "/nonexistent/ttyVHF0"),
             format!(
@@ -185,7 +185,7 @@ fn a_ptt_port_that_cannot_be_opened_is_refused_with_the_systems_reason() {
 
 #[test]
 fn a_ptt_port_whose_line_cannot_be_set_is_refused_with_the_systems_reason() {
-    for (line, name) in [("serial-rts", "RTS"), ("serial-dtr", "DTR")] {
+    for (line, name) in [("serial_rts", "RTS"), ("serial_dtr", "DTR")] {
         let controller = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
         grantpt(&controller).unwrap();
         unlockpt(&controller).unwrap();

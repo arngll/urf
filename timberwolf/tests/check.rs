@@ -40,9 +40,9 @@ fn check_says_what_kz2x_would_run_without_opening_a_device() {
             Some(0),
             "listen: unix /run/timberwolf/modem.sock\n\
              channel 2m: device hw:CARD=Device,DEV=0 at 48000 Hz; afsk1200; framing hdlc fx25 il2p; \
-             ptt serial-rts /dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_2m-if00-port0\n\
+             ptt serial_rts /dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_2m-if00-port0\n\
              channel aprs: device hw:CARD=Device_1,DEV=0 at 48000 Hz; afsk1200; framing hdlc; \
-             ptt serial-rts /dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_aprs-if00-port0\n"
+             ptt serial_rts /dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_aprs-if00-port0\n"
         ),
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
@@ -56,8 +56,8 @@ fn check_says_what_a_psk_channel_would_run() {
     std::fs::write(
         &config,
         "server {\n    listen {\n        unix \"/run/timberwolf/modem.sock\"\n    }\n}\n\
-         channel \"uhf\" {\n    device \"default\"\n    sample-rate 48000\n    modulation {\n        \
-         g3ruh9600\n        oqpsk {\n            symbol-rate 1600\n            fec \"viterbi-k7\"\n        \
+         channel \"uhf\" {\n    device \"default\"\n    sample_rate 48000\n    modulation {\n        \
+         g3ruh9600\n        oqpsk {\n            symbol_rate 1600\n            fec \"viterbi_k7\"\n        \
          }\n    }\n    ptt {\n        gpio \"/dev/gpiochip0\" 17\n    }\n    framing \"hdlc\" \"il2pc\"\n}\n",
     )
     .unwrap();
@@ -67,7 +67,7 @@ fn check_says_what_a_psk_channel_would_run() {
         (
             Some(0),
             "listen: unix /run/timberwolf/modem.sock\n\
-             channel uhf: device default at 48000 Hz; g3ruh9600; oqpsk 1600 baud fec viterbi-k7 baseband direct; \
+             channel uhf: device default at 48000 Hz; g3ruh9600; oqpsk 1600 baud fec viterbi_k7 baseband direct; \
              framing hdlc il2pc; ptt gpio /dev/gpiochip0 17\n"
         ),
         "stderr: {}",
@@ -82,7 +82,7 @@ fn check_names_what_it_refuses_and_fails() {
     std::fs::write(
         &config,
         "server {\n    listen {\n        unix \"/run/timberwolf/modem.sock\"\n    }\n}\n\
-         channel \"2m\" {\n    sample-rate 48000\n}\n",
+         channel \"2m\" {\n    sample_rate 48000\n}\n",
     )
     .unwrap();
     let output = check(config.to_str().unwrap());
@@ -111,9 +111,9 @@ fn check_names_every_key_its_schema_refuses() {
     std::fs::write(
         &config,
         "server {\n    listen {\n        unix \"/run/timberwolf/modem.sock\"\n    }\n}\n\
-         channel \"2m\" {\n    device \"default\"\n    sample-rate 48000\n    modulation {\n        \
-         afsk1200\n    }\n    tx-dealy \"120ms\"\n    framing \"hdlc\"\n}\n\
-         channel \"aprs\" {\n    device \"hw:1,0\"\n    sample-rate 48000\n    modulation {\n        \
+         channel \"2m\" {\n    device \"default\"\n    sample_rate 48000\n    modulation {\n        \
+         afsk1200\n    }\n    tx_dealy \"120ms\"\n    framing \"hdlc\"\n}\n\
+         channel \"aprs\" {\n    device \"hw:1,0\"\n    sample_rate 48000\n    modulation {\n        \
          afsk1200 {\n            path agc=#true windw=1.5\n        }\n    }\n    framing \"hdlc\"\n}\n",
     )
     .unwrap();
@@ -130,7 +130,7 @@ fn check_names_every_key_its_schema_refuses() {
             format!(
                 "Error: parsing config file: {}\n\nCaused by:\n    \
                  configuration does not match the schema:\n      \
-                 line 12: unknown key \"tx-dealy\" in channel (did you mean \"tx-delay\"?)\n      \
+                 line 12: unknown key \"tx_dealy\" in channel (did you mean \"tx_delay\"?)\n      \
                  line 20: unknown property \"windw\" on \"path\" in channel > modulation > afsk1200 \
                  (did you mean \"window\"?)\n",
                 config.display()
