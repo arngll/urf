@@ -402,8 +402,10 @@ indefinitely."  The time runs from the link that negotiated, and a link
 that opened from the remembered value does not start it again.  So the
 value is used for that long however often the station is heard, and the
 first link after it has run out opens as `auto` and remembers afresh.
-The time is the one after which a silent station is forgotten, an hour
-unless the configuration gives another.  Because the table is apart from
+The time is an hour, which is how long a silent station is kept by a
+switch whose tree is off.  A tree does not shorten it, because a change
+in the tree moves a station and does not change what it speaks.  Because
+the table is apart from
 the one that says where a station is, a station that a `bind` line fixes
 to a port is remembered like any other, and a station whose port has
 been forgotten may still be remembered.
@@ -411,9 +413,25 @@ been forgotten may still be remembered.
 A remembered value can be wrong before its time is up: the station has
 new software, or another station now has the address.  The link then
 fails where the value put it, and falls back from there exactly as a
-link under `auto` would, and what it settles replaces the value.  A
-station remembered as `v20` that has since learned SABME still takes a
-SABM, so that one is corrected only when the value runs out.
+link under `auto` would, and what it settles replaces the value without
+starting its time again.  A station remembered as `v20` that has since
+learned SABME still takes a SABM, so that one is corrected only when the
+value runs out.
+
+A link that the station places to this one teaches too, which the owner
+settled on 30 December 2026.  A station that sends an XID command with
+no link up negotiates before the connection, and is remembered as `v22`.
+A station that sends a SABME with no XID before it takes a SABME, and is
+remembered as `v22-`: the next link placed to it opens with a SABME and
+asks its XID on the link, and if that goes unanswered the value becomes
+`v20+`.  A station that sends a SABM teaches nothing, because a station
+may call with a SABM and still take a SABME, and LinBPQ sends its SABM
+after an XID of its own.  What a call from the station teaches is kept
+only when nothing is remembered of it, since a link this station placed
+has found out more, and it starts the time as a negotiated link does.
+
+`packetctl neighbors` shows the remembered value beside the station,
+which it reads with `NeighborStat`.
 
 Nothing is written to disk.  A packetd that restarts asks every station
 afresh.
@@ -775,8 +793,6 @@ fourth station comes back the same way.
 4. The modem interface has no limit on how long the modem may hold a
    frame while it waits for a clear channel, so a frame can go out later
    than the wait allows for.
-5. "What a link settled" is a proposal and nothing of it is built
-   (urf-knn.68.661).  It leaves two things to the owner: whether a
-   link that a station places to us teaches anything (its SABME shows
-   that it takes one, and an XID before it shows `v22`), and whether
-   `packetctl` should list what is remembered.
+5. "What a link settled" is not built yet (urf-knn.68.661).  The owner
+   settled its open points on 30 December 2026: a link that a station
+   places to us teaches, and `packetctl` lists what is remembered.
