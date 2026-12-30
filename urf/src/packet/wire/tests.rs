@@ -2256,7 +2256,7 @@ fn a_flexnet_node_has_no_neighbor_in_its_own_range() {
 }
 
 #[test]
-fn the_flexnet_node_shares_no_address_with_the_netrom_or_the_rose_node() {
+fn the_flexnet_node_may_have_the_address_of_the_netrom_or_the_rose_node() {
     let stated = |netrom: u32, rose: u32| {
         let identity = v1::Identity {
             netrom: Some(v1::netrom::Node {
@@ -2276,12 +2276,9 @@ fn the_flexnet_node_shares_no_address_with_the_netrom_or_the_rose_node() {
         };
         crate::station::wire::Identity::try_from(identity).map(|_| ())
     };
-    let taken = |by: &str| {
-        let why = format!("KZ2X-3 is the address of the {by} node");
-        Err(Malformed::new("flexnet.addresses.lowest", why))
-    };
-    assert_eq!(stated(3, 2), taken("NET/ROM"));
-    assert_eq!(stated(2, 3), taken("ROSE"));
+    assert_eq!(stated(3, 2), Ok(()));
+    assert_eq!(stated(2, 3), Ok(()));
+    assert_eq!(stated(3, 3), Ok(()));
     assert_eq!(stated(4, 5), Ok(()));
 }
 
