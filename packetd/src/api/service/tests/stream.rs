@@ -57,20 +57,44 @@ async fn a_call_placed_as_a_stream_under_a_pid_is_cut_and_goes_under_it() {
 }
 
 impl Station {
-    async fn attach_netrom(
+    async fn attach_end<P, M, W>(
         &self,
         client: &Client,
-        circuit: calls::Circuit<Netrom>,
-    ) -> Attached<Netrom, v1::netrom::AttachRequest> {
+        circuit: calls::Circuit<P>,
+    ) -> Attached<P, M>
+    where
+        P: Rung,
+        M: From<calls::AttachRequest<P>> + Send + 'static,
+        calls::AttachRequest<P>: TryFrom<M, Error = calls::Unfit>,
+        W: From<calls::AttachEvent<P>> + Send + 'static,
+        calls::AttachEvent<P>: TryFrom<W, Error: std::fmt::Debug>,
+    {
         let (writes, written) = mpsc::unbounded_channel();
-        let first = calls::AttachRequest::<Netrom>::Attach(calls::Attach { circuit });
-        writes.send(first.into()).unwrap();
+        let first = calls::AttachRequest::<P>::Attach(calls::Attach { circuit });
+        assert!(writes.send(first.into()).is_ok());
         let contact = self.service.contact(&from(client, ())).unwrap();
         let written = UnboundedReceiverStream::new(written).map(Ok);
-        let attached =
-            self.service.attach_to::<Netrom, _, v1::netrom::AttachEvent>(contact, written);
+        let attached = self.service.attach_to::<P, M, W>(contact, written);
         let events = attached.await.unwrap().into_inner();
         Attached { writes, events: Box::pin(events.map(|event| Ok(event?.try_into().unwrap()))) }
+    }
+}
+
+async fn both_ends_are_streams<P: Protocol + std::fmt::Debug, W>(
+    mut ends: [Attached<P, W>; 2],
+    option: impl Fn() -> (calls::AttachRequest<P>, calls::AttachEvent<P>),
+) where
+    W: From<calls::AttachRequest<P>>,
+    calls::AttachEvent<P>: std::fmt::Debug + PartialEq,
+{
+    for [writer, reader] in [[0, 1], [1, 0]] {
+        let (get, value) = option();
+        ends[writer].writes(get);
+        assert_eq!(ends[writer].reads().await, value);
+        ends[writer].writes(calls::AttachRequest::Flush);
+        ends[writer].writes(calls::AttachRequest::Data(Bytes::from_static(b"73")));
+        let data = calls::AttachEvent::Data(Bytes::from_static(b"73"));
+        assert_eq!(ends[reader].reads().await, data);
     }
 }
 
@@ -94,18 +118,59 @@ async fn a_netrom_circuit_is_a_stream_at_each_end_that_asks_for_one() {
     let answered = connected::<Netrom>(answered.try_into().unwrap());
     let placed = connected::<Netrom>(outcome(&mut events).await);
 
-    let mut ends = [
-        station.attach_netrom(&client, answered.circuit).await,
-        station.attach_netrom(&client, placed.circuit).await,
+    type Request = v1::netrom::AttachRequest;
+    type Event = v1::netrom::AttachEvent;
+    let ends = [
+        station.attach_end::<Netrom, Request, Event>(&client, answered.circuit).await,
+        station.attach_end::<Netrom, Request, Event>(&client, placed.circuit).await,
     ];
-    for [writer, reader] in [[0, 1], [1, 0]] {
+    both_ends_are_streams(ends, || {
         let get = calls::Control::Get(netrom::wire::OptionName::Stream);
-        ends[writer].writes(calls::AttachRequest::Control(get));
         let value = calls::Response::Option(netrom::wire::Setting::Stream(true));
-        assert_eq!(ends[writer].reads().await, calls::AttachEvent::Response(value));
-        ends[writer].writes(calls::AttachRequest::Flush);
-        ends[writer].writes(calls::AttachRequest::Data(Bytes::from_static(b"73")));
-        let data = calls::AttachEvent::Data(Bytes::from_static(b"73"));
-        assert_eq!(ends[reader].reads().await, data);
-    }
+        (calls::AttachRequest::Control(get), calls::AttachEvent::Response(value))
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_rose_circuit_is_a_stream_at_each_end_that_asks_for_one() {
+    let station = station_with(true, true);
+    let client = station.registered().await;
+    station.configure(&client, identity(), None).await.unwrap();
+    let address = "2043651001".parse::<X121>().unwrap();
+    let name = rose::wire::Station { address, ax25: id("KZ2X-7") };
+    let endpoint = station.bind_rose(&client, name).await.unwrap();
+    let mut listening = station.listen_rose(&client, endpoint).await;
+    let options = Settings::new(vec![rose::wire::Setting::Stream(true)]).unwrap();
+    let dial = rose::wire::Dial {
+        destination: address,
+        called: Some(id("KZ2X-7")),
+        via: rose::wire::Digipeaters::DIRECT,
+        options: options.clone(),
+        user_data: Default::default(),
+    };
+    let covered = "2043651002".parse::<X121>().unwrap();
+    let source = rose::wire::Station { address: covered, ax25: id("N7LEM") };
+    let mut events = station.dial_rose(&client, source, dial).await.unwrap();
+    let _: calls::Dialed<Rose> = dialing(&mut events).await;
+    let ring: Ring<Rose> = rung(&mut listening).await;
+    let answer = calls::Answer::<Rose> { ringing: ring.ringing, options };
+    let answer = v1::answer_request::Protocol::Rose(answer.into());
+    let answered = station.answer(&client, answer).await.unwrap();
+    let v1::answer_reply::Protocol::Rose(answered) = answered else { panic!("{answered:?}") };
+    let answered = connected::<Rose>(answered.try_into().unwrap());
+    let placed = connected::<Rose>(outcome(&mut events).await);
+
+    type Request = v1::rose::AttachRequest;
+    type Event = v1::rose::AttachEvent;
+    let ends = [
+        station.attach_end::<Rose, Request, Event>(&client, answered.circuit).await,
+        station.attach_end::<Rose, Request, Event>(&client, placed.circuit).await,
+    ];
+    both_ends_are_streams(ends, || {
+        let get = calls::Control::Get(rose::wire::OptionName::Stream);
+        let value = calls::Response::Option(rose::wire::Setting::Stream(true));
+        (calls::AttachRequest::Control(get), calls::AttachEvent::Response(value))
+    })
+    .await;
 }

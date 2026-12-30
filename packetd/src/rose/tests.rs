@@ -24,6 +24,7 @@ mod channels;
 mod goodbyes;
 mod neighbors;
 mod routing;
+mod stream;
 mod switched;
 
 const SWITCHED_AT: jiff::Timestamp = jiff::Timestamp::constant(1_766_400_000, 0);

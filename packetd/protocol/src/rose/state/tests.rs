@@ -5,6 +5,7 @@ use urf::rose::Address;
 use urf::rose::codec::facility::Party;
 use urf::rose::codec::packet::ResetCause;
 
+mod stream;
 mod switched;
 
 fn seq(value: u8) -> Seq<Mod8> {
