@@ -5,7 +5,7 @@ use std::num::NonZeroU16;
 use std::time::Duration;
 
 use bytes::Bytes;
-use packet_api::v1::bind_request;
+use packet_api::v1::{answer_request, bind_request};
 use station_api::v1::{FindReply, FindRequest, lookup_server};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::Instant;
@@ -1055,16 +1055,85 @@ async fn a_station_with_no_packetd_is_not_waited_for() {
 }
 
 #[tokio::test]
-async fn a_handed_call_says_the_longest_packet_its_circuit_sends() {
-    for (call, longest) in [
-        (handed_ax25(ax25_caller()), 300),
-        (handed_netrom(netrom_caller()), 32_639),
-        (handed_rose(rose_caller()), 32_639),
-    ] {
+async fn every_handed_call_is_answered_as_a_stream() {
+    use answer_request::Protocol::{Ax25, Netrom, Rose};
+    for call in
+        [handed_ax25(ax25_caller()), handed_netrom(netrom_caller()), handed_rose(rose_caller())]
+    {
         let (double, packetd) = Double::recording();
-        let taken = took(call, &packetd, double).await;
-        assert_eq!(soon(taken.paclen).await, Ok(longest));
+        let _taken = took(call, &packetd, double).await;
+        let [answer] = &packetd.answers()[..] else { panic!("one answer") };
+        match answer.protocol.clone().unwrap() {
+            Ax25(answer) => assert_eq!(answer.options, [ax25::wire::Setting::Stream(true).into()]),
+            Netrom(answer) => {
+                assert_eq!(answer.options, [netrom::wire::Setting::Stream(true).into()]);
+            }
+            Rose(answer) => assert_eq!(answer.options, [rose::wire::Setting::Stream(true).into()]),
+        }
     }
+}
+
+async fn calls_in_memory(called: transport::Called) -> (Recorder, Circuit, Protocol) {
+    let (double, packetd) = Double::recording();
+    let netrom = node_identity().netrom;
+    let identity = rose_node("2043651001", rose::wire::FarEnds::new());
+    packetd.identity_as(StationIdentity { netrom, ..identity });
+    packetd.circuits_as(Some(ax25_established()));
+    packetd.netrom_circuits_as(Some(netrom_established()));
+    packetd.rose_circuits_as(Some(rose_established()));
+    let client = Handle::register(channel(double)).await.unwrap();
+    let protocol = Protocol::over(client, broadcast::channel(4).0).await;
+    let placed = protocol.connect(Endpoint { called, src: id("W1AW-10") }).await.unwrap();
+    (packetd, placed.circuit, protocol)
+}
+
+fn over_ax25() -> transport::Called {
+    transport::Called::Ax25 { port: None, dst: id("N0CALL"), via: vec![] }
+}
+
+#[tokio::test]
+async fn every_call_placed_is_placed_as_a_stream() {
+    let (packetd, ..) = calls_in_memory(over_ax25()).await;
+    let options = packetd.connects().remove(0).dial.unwrap().options;
+    assert_eq!(options, [ax25::wire::Setting::Stream(true).into()]);
+
+    let (packetd, ..) = calls_in_memory(transport::Called::Netrom { dst: id("N0CALL") }).await;
+    let options = packetd.netrom_connects().remove(0).dial.unwrap().options;
+    assert_eq!(options, [netrom::wire::Setting::Stream(true).into()]);
+
+    let dst = "3100555123".parse::<Address>().unwrap();
+    let called = transport::Called::Rose { dst, called: Some(id("N0CALL")) };
+    let (packetd, ..) = calls_in_memory(called).await;
+    let options = packetd.rose_connects().remove(0).dial.unwrap().options;
+    assert_eq!(options, [rose::wire::Setting::Stream(true).into()]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_prompt_written_in_three_pieces_is_flushed_once_where_the_program_turns_to_read() {
+    let (packetd, mut circuit, _protocol) = calls_in_memory(over_ax25()).await;
+    let prompt = ["KZ2X de ", "W1AW", "> "];
+    for piece in prompt {
+        circuit.send(piece.into()).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        (packetd.written(0), packetd.flushes(0)),
+        (prompt.map(Bytes::from).to_vec(), vec![])
+    );
+    for _ in 0..2 {
+        let read = tokio::time::timeout(Duration::from_secs(1), circuit.recv()).await;
+        assert!(read.is_err(), "{read:?}");
+    }
+    assert_eq!(packetd.flushes(0), [3]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_write_longer_than_a_packet_is_given_to_packetd_whole() {
+    let (packetd, circuit, _protocol) = calls_in_memory(over_ax25()).await;
+    let listing = Bytes::from(vec![b'x'; 1000]);
+    circuit.send(listing.clone()).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(packetd.written(0), [listing]);
 }
 
 #[tokio::test]

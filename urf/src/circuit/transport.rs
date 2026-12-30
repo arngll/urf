@@ -709,6 +709,70 @@ mod channel_adapter_tests {
         assert!(flushed.await.is_err());
     }
 
+    fn over_a_queue(room: usize) -> (Circuit, mpsc::Receiver<Sent>, mpsc::Sender<Received>) {
+        let (sent, to_send) = mpsc::channel(room);
+        let (script, scripted) = mpsc::channel(4);
+        let sender = Sender::new(sent, CancellationToken::new());
+        (Circuit::new(sender, Box::new(Scripted(scripted))), to_send, script)
+    }
+
+    fn queued(to_send: &mut mpsc::Receiver<Sent>) -> Vec<String> {
+        let sent = std::iter::from_fn(|| to_send.try_recv().ok());
+        sent.map(|sent| match sent {
+            Sent::Data(data) => data.escape_ascii().to_string(),
+            Sent::Flush(_) => "flush".to_owned(),
+            other => panic!("{other:?}"),
+        })
+        .collect()
+    }
+
+    async fn reads_nothing(circuit: &mut Circuit) {
+        let read = tokio::time::timeout(Duration::from_secs(1), circuit.recv()).await;
+        assert!(read.is_err(), "{read:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_flushes_what_was_sent_since_the_last_flush_and_only_once() {
+        let (mut circuit, mut to_send, _script) = over_a_queue(8);
+        reads_nothing(&mut circuit).await;
+        assert_eq!(queued(&mut to_send), Vec::<String>::new());
+        for text in ["name", "? "] {
+            circuit.send(text.into()).await.unwrap();
+        }
+        reads_nothing(&mut circuit).await;
+        reads_nothing(&mut circuit).await;
+        assert_eq!(queued(&mut to_send), ["name", "? ", "flush"]);
+        circuit.sender().send("call? ".into()).await.unwrap();
+        reads_nothing(&mut circuit).await;
+        assert_eq!(queued(&mut to_send), ["call? ", "flush"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_has_already_arrived_is_read_without_a_flush() {
+        let (mut circuit, mut to_send, script) = over_a_queue(8);
+        circuit.send("FF".into()).await.unwrap();
+        script.send(Received::Data("FQ".into())).await.unwrap();
+        assert_eq!(circuit.recv().await, Received::Data("FQ".into()));
+        assert_eq!(queued(&mut to_send), ["FF"]);
+        reads_nothing(&mut circuit).await;
+        assert_eq!(queued(&mut to_send), ["flush"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_flush_that_finds_no_room_does_not_hold_up_a_read_and_is_asked_for_by_the_next() {
+        let (mut circuit, mut to_send, script) = over_a_queue(1);
+        circuit.send("one".into()).await.unwrap();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            script.send(Received::Data("two".into())).await.unwrap();
+            script.closed().await;
+        });
+        assert_eq!(circuit.recv().await, Received::Data("two".into()));
+        assert_eq!(queued(&mut to_send), ["one"]);
+        reads_nothing(&mut circuit).await;
+        assert_eq!(queued(&mut to_send), ["flush"]);
+    }
+
     struct Failing;
 
     impl tokio::io::AsyncRead for Failing {
@@ -759,15 +823,11 @@ mod channel_adapter_tests {
     }
 
     #[tokio::test]
-    async fn output_gathered_before_the_stream_fails_is_sent_before_the_circuit_ends() {
+    async fn what_was_read_before_a_pumped_stream_fails_is_sent_before_the_circuit_ends() {
         use tokio::io::AsyncReadExt;
         let (ours, mut theirs) = pair(4);
         let output = tokio::io::join((&b"73"[..]).chain(Failing), tokio::io::sink());
-        let gathering = Gathering {
-            limit: std::num::NonZeroUsize::new(256).unwrap(),
-            delay: Duration::from_millis(250),
-        };
-        pump_resized(ours, output, Some(gathering), |_| {});
+        pump(ours, output);
         assert_eq!(theirs.recv().await, Received::Data(Bytes::from_static(b"73")));
         assert_eq!(
             theirs.recv().await,

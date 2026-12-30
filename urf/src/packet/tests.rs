@@ -790,11 +790,16 @@ mod netrom_calls {
         recorder.netrom_circuits_as(Some(established()));
         recorder.no_route_to(vec![id("KZXBBS")]);
         let client = client(double).await;
-        client.call_node_or_alias(id("KZXBBS"), id("G4KLX-5")).await.unwrap();
+        let (name, user) = (id("KZXBBS"), id("G4KLX-5"));
+        client.call_node_or_alias(name, user, Settings::stream()).await.unwrap();
         let user = v1::ax25::Address { callsign: "G4KLX".to_owned(), ssid: 5 };
         let connects = recorder.netrom_connects();
-        let users: Vec<_> = connects.into_iter().map(|asked| asked.dial.unwrap().user).collect();
+        let dials: Vec<_> = connects.into_iter().map(|asked| asked.dial.unwrap()).collect();
+        let users: Vec<_> = dials.iter().map(|dial| dial.user.clone()).collect();
         assert_eq!(users, [Some(user.clone()), Some(user)]);
+        let options: Vec<_> = dials.into_iter().map(|dial| dial.options).collect();
+        let stream = v1::netrom::Option::from(netrom::wire::Setting::Stream(true));
+        assert_eq!(options, [[stream.clone()], [stream]]);
         let bind = v1::netrom::Bind {
             name: Some(v1::netrom::Name { station: None, advertise: vec![], families: vec![] }),
             backlog: None,

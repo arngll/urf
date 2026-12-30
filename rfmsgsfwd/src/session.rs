@@ -416,6 +416,24 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_proposal_is_flushed_once_when_the_turn_passes_to_the_partner() {
+        let called = Called::with_mail(Figures::default()).await;
+        called.hears(b"[FBB-7.0.10-FHB$]\rW1AW BBS>\r");
+        let flushed = async {
+            while called.packetd.flushes(0).is_empty() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(600), flushed).await.unwrap();
+        sleep(Duration::from_secs(1)).await;
+        let written = called.packetd.written(0);
+        let proposed = String::from_utf8(written.concat()).unwrap();
+        let last = proposed.trim_end_matches('\r').rsplit('\r').next().unwrap();
+        assert!(last.starts_with("F> "), "{proposed:?}");
+        assert_eq!(called.packetd.flushes(0), [written.len()]);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_partner_whose_output_is_still_going_out_when_the_limit_passes_is_waited_for() {
         let called = Called::with_mail(going_out(2)).await;
         called.hears(b"[FBB-7.0.10-FHB$]\rW1AW BBS>\r");

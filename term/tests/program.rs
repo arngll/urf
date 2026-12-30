@@ -78,6 +78,15 @@ impl Term {
         }
     }
 
+    fn sends_write(&self, number: usize, expected: &[u8]) {
+        let deadline = Instant::now() + WITHIN;
+        while self.packetd.written(0).len() <= number {
+            assert!(Instant::now() < deadline, "no write {number}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(self.packetd.written(0)[number], expected);
+    }
+
     fn hears(&self, typed: &'static [u8]) {
         self.packetd.send_on(0, bytes::Bytes::from_static(typed));
     }
@@ -141,23 +150,23 @@ fn a_program_on_a_socket_is_sent_the_callers_bytes_and_its_own_reach_the_caller_
 }
 
 #[test]
-fn a_program_that_prints_a_line_at_a_time_is_sent_as_one_write() {
-    for attach in [TERMINAL, SOCKET] {
-        let script = "stty -onlcr 2>/dev/null; for n in 1 2 3; do echo line $n; done; read line";
+fn a_programs_output_is_sent_as_it_comes_with_no_wait_for_more() {
+    for (attach, enter) in [(TERMINAL, b"\r"), (SOCKET, b"\n")] {
+        let script = "stty -onlcr 2>/dev/null; for n in 1 2 3; do echo line $n; read next; done";
         let term = Term::running(attach, script);
-        term.sends(b"line 1\nline 2\nline 3\n");
-        assert_eq!(term.packetd.written(0), [&b"line 1\nline 2\nline 3\n"[..]]);
-        term.hears(b"\r\n");
+        for (heard, written) in [&b"line 1\n"[..], b"line 2\n", b"line 3\n"].iter().enumerate() {
+            term.sends_write(heard, written);
+            term.hears(enter);
+        }
         term.succeeds();
     }
 }
 
 #[test]
-fn a_program_that_writes_more_than_a_packet_is_sent_whole_packets() {
-    let term = Term::running(SOCKET, "head -c 200 /dev/zero; head -c 500 /dev/zero; read line");
-    term.sends(&[0; 700]);
-    let sizes: Vec<usize> = term.packetd.written(0).iter().map(|sent| sent.len()).collect();
-    assert_eq!(sizes, [300, 300, 100]);
+fn a_program_that_writes_more_than_a_packet_has_it_cut_by_packetd_and_not_by_term() {
+    let term = Term::running(SOCKET, "head -c 1000 /dev/zero; read line");
+    term.sends(&[0; 1000]);
+    assert_eq!(term.packetd.written(0), [vec![0; 1000]]);
     term.hears(b"\n");
     term.succeeds();
 }
@@ -184,7 +193,7 @@ fn a_program_has_its_callers_environment_and_the_station_socket_and_is_told_of_t
     let script = "echo \"${URF_TERMINAL-unset} ${URF_HANDED-unset} $URF_REMOTE_USER\"
         test -S /dev/fd/3 && echo station";
     let term = Term::running(TERMINAL, script);
-    term.sends(b"input=line echo=far paclen=300 unset W1AW-5\r\nstation\r\n");
+    term.sends(b"input=line echo=far unset W1AW-5\r\nstation\r\n");
     term.succeeds();
     let term = Term::running(SOCKET, script);
     term.sends(b"unset unset W1AW-5\nstation\n");

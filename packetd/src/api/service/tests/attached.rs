@@ -10,6 +10,7 @@ use urf::packetd::{NotConnected, Protocol as Attached, ProtocolError, Sockets};
 use urf::session::{Established, Info, Ringing, Router};
 use urf::transport::{self, Address, Endpoint, Protocol as Over};
 use urf_config::destinations::Destinations;
+use urf_protocol::ax25::{Seq, SupervisoryKind};
 
 use super::client::{Cable, soon};
 use super::*;
@@ -121,7 +122,7 @@ async fn failed(call: impl Future<Output = Result<Established, ProtocolError>>) 
 }
 
 #[tokio::test]
-async fn a_call_placed_is_named_by_its_ends_and_is_cut_into_packets_of_the_circuits_paclen() {
+async fn a_call_placed_is_named_by_its_ends_and_what_it_sends_is_cut_at_the_circuits_paclen() {
     let station = station();
     let at = station.serve().await;
     let client = client::registered(&at).await;
@@ -180,6 +181,46 @@ async fn text_for_a_link_that_segments_still_goes_out_in_packets_of_the_links_pa
     })
     .await;
     assert_eq!(lengths, [256, 256, 1]);
+}
+
+impl Station {
+    async fn sends_text(&self) -> String {
+        let frame = self.sent_frame().await;
+        assert_eq!(frame.pid(), Some(Pid::NoLayer3), "{frame:?}");
+        String::from_utf8(frame.info().to_vec()).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_listing_and_a_prompt_in_several_writes_go_out_in_full_frames_and_one_for_the_rest() {
+    let station = station();
+    let mut attached = Attachment::to(&station, &station.serve().await, "").await;
+    answered(&station, Kind::Ax25, Called::Station(id("KZ2X"))).await;
+    station.hears(&sabm("N7LEM", "KZ2X"));
+    let (_, Established { mut circuit, .. }) = attached.called().await;
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Ua));
+
+    circuit.send("x".repeat(4 * 256).into()).await.unwrap();
+    for _ in 0..4 {
+        assert_eq!(station.sends_text().await, "x".repeat(256));
+    }
+    let (listing, rest) = ("a".repeat(300), "b".repeat(100));
+    for text in [&listing, &rest, "KZ2X> "] {
+        circuit.send(text.to_owned().into()).await.unwrap();
+    }
+    let outbound = circuit.outbound().unwrap();
+    let reading = tokio::spawn(async move { circuit.recv().await });
+    until(async || outbound.outgoing().await.unwrap().accepted == 4 * 256 + 406).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(station.vhf.is_empty());
+
+    let acknowledged = Seq::new(4, Modulus::Mod8).unwrap();
+    let kind = SupervisoryKind::Rr;
+    let rr = Frame::response_s(id("KZ2X"), id("N7LEM"), kind, acknowledged, Final::NotFinal);
+    station.hears(&rr);
+    assert_eq!(station.sends_text().await, "a".repeat(256));
+    assert_eq!(station.sends_text().await, format!("{}{rest}KZ2X> ", "a".repeat(44)));
+    reading.abort();
 }
 
 #[tokio::test]

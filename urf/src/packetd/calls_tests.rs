@@ -144,6 +144,7 @@ fn each_protocols_dial_names_the_source_of_the_call() {
     };
     assert_eq!(from, ax25::wire::Name::calls_only(n7lem, vec![]));
     assert_eq!((dial.destination, dial.port), (w1aw, Some(vhf)));
+    assert_eq!(dial.options, Settings::stream());
     assert_eq!(dial.via, ax25::wire::Path::new(vec![id("RELAY")]).unwrap());
 
     let netrom = Called::Netrom { dst: w1aw };
@@ -160,4 +161,5 @@ fn each_protocols_dial_names_the_source_of_the_call() {
         panic!("a ROSE call");
     };
     assert_eq!((user, dial.destination, dial.called), (n7lem, number, Some(w1aw)));
+    assert_eq!(dial.options, Settings::stream());
 }
