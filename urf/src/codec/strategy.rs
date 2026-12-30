@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: ISC
 
+use std::num::NonZeroU32;
+
 use bytes::Bytes;
 use proptest::prelude::*;
 use urf_protocol::netrom::Opcode;
 use urf_protocol::seq::{Mod8, Seq};
 
+use crate::flexnet::codec::{
+    Announcement, Ceiling, Entry, Flags as HelloFlags, Hello, Message, Routes, Suffix, Ticks,
+};
 use crate::netrom::Alias;
 use crate::netrom::codec::frame::Frame;
 use crate::netrom::codec::header::{
@@ -17,7 +22,7 @@ use crate::rose::codec::packet::{
     Cause, InterruptData, Lci, Packet, PacketBody, ResetCause, RestartCause,
 };
 use crate::rose::testing::rose_address;
-use crate::station;
+use crate::station::{self, SsidRange};
 
 /// A node's address in a NET/ROM header.
 pub(crate) fn node_address() -> impl Strategy<Value = NodeAddress> {
@@ -160,4 +165,58 @@ pub(crate) fn facilities() -> impl Strategy<Value = Facilities> {
             rand,
             failed: failed.map(|(call, address)| Failed { call, address }),
         })
+}
+
+fn ssid_range() -> impl Strategy<Value = SsidRange> {
+    any::<(station::Ssid, station::Ssid)>()
+        .prop_map(|(a, b)| SsidRange::new(a.min(b), a.max(b)).expect("in order"))
+}
+
+fn announcement() -> impl Strategy<Value = Announcement> {
+    prop_oneof![
+        Just(Announcement::Withdrawal),
+        (1u32..=10_000)
+            .prop_map(|cost| Announcement::Cost(NonZeroU32::new(cost).expect("at least 1"))),
+        any::<NonZeroU32>().prop_map(Announcement::Cost),
+    ]
+}
+
+pub(crate) fn route_entry() -> impl Strategy<Value = Entry> {
+    (any::<station::Callsign>(), ssid_range(), announcement())
+        .prop_map(|(callsign, ssids, announcement)| Entry { callsign, ssids, announcement })
+}
+
+pub(crate) fn suffix() -> impl Strategy<Value = Suffix> {
+    prop_oneof![
+        Just(Suffix::AskForTurn),
+        Just(Suffix::GiveTurn),
+        Just(Suffix::Resume),
+        Just(Suffix::Pause),
+    ]
+}
+
+fn routes() -> impl Strategy<Value = Routes> {
+    (
+        prop::collection::vec(route_entry(), 0..40),
+        prop::option::of(suffix()),
+        any::<prop::sample::Index>(),
+    )
+        .prop_filter_map("nothing to send is no message", |(entries, suffix, which)| {
+            let messages = Routes::pack(entries, suffix);
+            (!messages.is_empty()).then(|| which.get(&messages).clone())
+        })
+}
+
+pub(crate) fn flexnet_message() -> impl Strategy<Value = Message> {
+    prop_oneof![
+        (any::<station::Ssid>(), any::<u8>()).prop_map(|(highest, flags)| {
+            Message::Hello(Hello { highest, flags: HelloFlags::from_bits(flags) })
+        }),
+        any::<u32>().prop_map(|mean| Message::LinkTime(Ticks(mean))),
+        Just(Message::Probe),
+        routes().prop_map(Message::Routes),
+        any::<(u32, bool)>().prop_map(|(highest_cost, resend)| {
+            Message::Ceiling(Ceiling { highest_cost, resend })
+        }),
+    ]
 }

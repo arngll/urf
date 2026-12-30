@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use urf::station::testing::who;
+use crate::station::testing::who;
 
 fn cost(ticks: u32) -> Announcement {
     Announcement::Cost(NonZeroU32::new(ticks).expect("a cost is at least 1"))

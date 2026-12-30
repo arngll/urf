@@ -2,8 +2,6 @@
 
 pub mod discovery;
 pub mod peer;
-#[cfg(test)]
-mod property_tests;
 pub mod routes;
 pub mod through;
 pub mod wire;

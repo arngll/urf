@@ -2,8 +2,8 @@
 
 use proptest::prelude::*;
 
-use super::wire::{Announcement, Entry, Message, Routes};
-use crate::tests::strategy;
+use super::{Announcement, Entry, Message, Routes};
+use crate::codec::strategy;
 
 const FULL: usize = 202;
 
@@ -20,7 +20,7 @@ fn octets(entries: &[Entry]) -> usize {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+    #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
     fn a_message_reads_back(message in strategy::flexnet_message()) {

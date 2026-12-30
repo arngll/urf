@@ -4,7 +4,6 @@
 //! definition of what a valid instance is.  Each strategy builds the
 //! value from its parts rather than through the parser under test.
 
-use std::num::NonZeroU32;
 use std::time::Duration;
 
 use ipnet::Ipv4Net;
@@ -14,13 +13,10 @@ use crate::arngll::beacon::{
     Beacon, Caps, MAX_PROTOCOL, MacCommand, NetworkName, Nonce, Param, PhyMtu, SignalReport,
 };
 use crate::arngll::hello;
-use crate::flexnet::wire::{
-    Announcement, Ceiling, Entry, Flags as HelloFlags, Hello, Message, Routes, Suffix, Ticks,
-};
 use crate::netrom::inp3::{Flags, Metric, Rif, Rip, RipOption, RttMessage};
 use urf::arngll::Address;
 use urf::netrom::Alias;
-use urf::station::{self, SsidRange};
+use urf::station;
 use urf_protocol::ax25::Modulus;
 
 /// Proptest's case count for every codec property.
@@ -178,58 +174,4 @@ fn hello() -> impl Strategy<Value = hello::Hello> {
             port,
         },
     )
-}
-
-fn ssid_range() -> impl Strategy<Value = SsidRange> {
-    any::<(station::Ssid, station::Ssid)>()
-        .prop_map(|(a, b)| SsidRange::new(a.min(b), a.max(b)).expect("in order"))
-}
-
-fn announcement() -> impl Strategy<Value = Announcement> {
-    prop_oneof![
-        Just(Announcement::Withdrawal),
-        (1u32..=10_000)
-            .prop_map(|cost| Announcement::Cost(NonZeroU32::new(cost).expect("at least 1"))),
-        any::<NonZeroU32>().prop_map(Announcement::Cost),
-    ]
-}
-
-pub(crate) fn route_entry() -> impl Strategy<Value = Entry> {
-    (any::<station::Callsign>(), ssid_range(), announcement())
-        .prop_map(|(callsign, ssids, announcement)| Entry { callsign, ssids, announcement })
-}
-
-pub(crate) fn suffix() -> impl Strategy<Value = Suffix> {
-    prop_oneof![
-        Just(Suffix::AskForTurn),
-        Just(Suffix::GiveTurn),
-        Just(Suffix::Resume),
-        Just(Suffix::Pause),
-    ]
-}
-
-fn routes() -> impl Strategy<Value = Routes> {
-    (
-        prop::collection::vec(route_entry(), 0..40),
-        prop::option::of(suffix()),
-        any::<prop::sample::Index>(),
-    )
-        .prop_filter_map("nothing to send is no message", |(entries, suffix, which)| {
-            let messages = Routes::pack(entries, suffix);
-            (!messages.is_empty()).then(|| which.get(&messages).clone())
-        })
-}
-
-pub(crate) fn flexnet_message() -> impl Strategy<Value = Message> {
-    prop_oneof![
-        (any::<station::Ssid>(), any::<u8>()).prop_map(|(highest, flags)| {
-            Message::Hello(Hello { highest, flags: HelloFlags::from_bits(flags) })
-        }),
-        any::<u32>().prop_map(|mean| Message::LinkTime(Ticks(mean))),
-        Just(Message::Probe),
-        routes().prop_map(Message::Routes),
-        any::<(u32, bool)>().prop_map(|(highest_cost, resend)| {
-            Message::Ceiling(Ceiling { highest_cost, resend })
-        }),
-    ]
 }

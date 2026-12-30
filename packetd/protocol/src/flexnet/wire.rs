@@ -271,6 +271,3 @@ fn ssid(octet: u8) -> Option<Ssid> {
 fn ssid_octet(ssid: Ssid) -> u8 {
     b'0' + u8::from(ssid)
 }
-
-#[cfg(test)]
-mod tests;
