@@ -467,12 +467,19 @@ impl<T: Default> Links<T> {
             .map_or(0, |link| link.queued.len() + link.reader.figures().sending.unsent)
     }
 
-    pub(crate) fn is_empty_to(&self, via: Via<port::Num>) -> bool {
-        self.links.get(&via).is_none_or(|link| {
+    pub(crate) fn may_cut(
+        &self,
+        via: Via<port::Num>,
+        cleared: Option<port::Num>,
+        switch: &switch::Handle,
+        now: Instant,
+    ) -> bool {
+        let nothing_waits = self.links.get(&via).is_none_or(|link| {
             link.queued.is_empty()
                 && link.writer.waiting() == 0
                 && link.reader.figures().sending.unsent == 0
-        })
+        });
+        nothing_waits && (cleared == Some(via.port) || !switch.busy(via.port, now).busy)
     }
 
     pub(crate) fn have_more_to_send(&self) -> bool {

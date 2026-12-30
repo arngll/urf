@@ -100,15 +100,13 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
     fn carries(
         _endpoint: &Self::Name,
         _caller: &Self::Caller,
-        _settings: &[Self::Setting],
+        settings: &[Self::Setting],
         _switch: &switch::Handle,
     ) -> Carries {
-        Carries::OnePid
+        wire::Kind::of(settings).into()
     }
 
-    fn own(_established: &Self::Established, _carries: &Carries) -> Vec<Self::Setting> {
-        Vec::new()
-    }
+    fn own(established: &Self::Established, carries: &Carries) -> Vec<Self::Setting>;
 
     fn pid(_own: &[Self::Setting]) -> Pid {
         Pid::NoLayer3
@@ -629,15 +627,6 @@ impl Rings for Netrom {
         (told.through != now.through).then(|| now.through.clone())
     }
 
-    fn carries(
-        _endpoint: &netrom::wire::Name,
-        _caller: &netrom::wire::Caller,
-        settings: &[netrom::wire::Setting],
-        _switch: &switch::Handle,
-    ) -> Carries {
-        wire::Kind::of(settings).into()
-    }
-
     fn own(
         _established: &netrom::wire::Established,
         carries: &Carries,
@@ -845,6 +834,10 @@ impl Rings for Rose {
 
     fn clear(rose::wire::Cause { cause, diagnostic }: rose::wire::Cause) -> session::Clear {
         session::Clear { cause: cause.into(), diagnostic }
+    }
+
+    fn own(_established: &rose::wire::Established, carries: &Carries) -> Vec<rose::wire::Setting> {
+        vec![rose::wire::Setting::Stream(carries.is_stream())]
     }
 
     fn ended(reason: Reason) -> rose::wire::Cleared {

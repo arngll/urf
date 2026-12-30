@@ -1486,10 +1486,8 @@ impl Router {
     }
 
     fn may_cut(&self, circuit: &Circuit, cleared: Option<port::Num>) -> bool {
-        self.hop(circuit.local(), circuit.remote_node()).is_none_or(|via| {
-            self.links.is_empty_to(via)
-                && (cleared == Some(via.port) || !self.switch.busy(via.port, self.now).busy)
-        })
+        self.hop(circuit.local(), circuit.remote_node())
+            .is_none_or(|via| self.links.may_cut(via, cleared, &self.switch, self.now))
     }
 
     fn next_cut(&self) -> Option<Instant> {

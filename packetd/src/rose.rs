@@ -50,7 +50,7 @@ use protocol::rose::state::{
 };
 use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
-use urf::packet::wire::{ResetRefused, Settings};
+use urf::packet::wire::{self, ResetRefused, Settings};
 use urf::rose::codec::facility::{self, Facilities, Failed, Party};
 use urf::rose::codec::packet::{Cause, DATA_HEADER, Error, Lci, Packet, PacketBody, Refused};
 use urf::rose::wire::{
@@ -633,6 +633,32 @@ impl Rose {
         self.pump_splices();
         self.poll_answers();
         self.quiesce();
+        self.cut_streams(None);
+    }
+
+    fn next_cut(&self) -> Option<Instant> {
+        let may_cut = |key: &CallKey| self.links.may_cut(key.0, None, &self.switch, self.now);
+        let open = self.calls.iter().filter(|(key, _)| may_cut(key));
+        open.filter_map(|(_, served)| served.call.next_cut()).min()
+    }
+
+    fn cut_streams(&mut self, cleared: Option<port::Num>) {
+        let now = self.now;
+        let due: Vec<CallKey> = self
+            .calls
+            .iter()
+            .filter(|(_, served)| served.call.next_cut().is_some_and(|at| at <= now))
+            .map(|(key, _)| *key)
+            .filter(|key| self.links.may_cut(key.0, cleared, &self.switch, now))
+            .collect();
+        for key in due {
+            self.fit_to_link(key);
+            self.drive(key, |c| c.cut(now));
+        }
+    }
+
+    fn hold_limit(&self, (via, _): CallKey) -> Duration {
+        self.switch.t2_on(via.port).unwrap_or(self.params.hold_back)
     }
 
     fn quiesce(&mut self) {
@@ -684,8 +710,12 @@ impl Rose {
         if !deferred {
             return None;
         }
+        let hold_limit = self.hold_limit(key);
         self.drive(key, |c| {
             c.run_as(tuned(c.params(), settings));
+            if wire::Kind::of(settings) == wire::Kind::Stream {
+                c.send_as_stream(hold_limit);
+            }
             c.accept()
         });
         self.deliver_connected(key);
@@ -709,9 +739,10 @@ impl served::Thread for Rose {
         served::pick(&self.tap, &self.commands, &self.aborts(), &requests, timeout)
     }
 
-    /// The next time the thread has something to do unwoken: a timer.
+    /// The next time the thread has something to do unwoken: a timer,
+    /// or a stream to cut.
     fn deadline(&self) -> Option<Instant> {
-        self.timers.next().into_iter().chain(self.links.next_relink()).min()
+        [self.timers.next(), self.links.next_relink(), self.next_cut()].into_iter().flatten().min()
     }
 
     /// What one wake does at `now`: what woke the thread, the timers
@@ -733,12 +764,12 @@ impl served::Thread for Rose {
             Picked::Session(key, Ok(request)) => self.on_request(key, request),
             Picked::Session(key, Err(session::Gone)) => self.session_gone(key),
             Picked::Aborted(key, clear) => self.aborted(key, clear),
+            Picked::Tap(FromLink::ChannelClear(port)) => self.cut_streams(Some(port)),
             Picked::Tap(
                 FromLink::Nodes { .. }
                 | FromLink::AnotherPid(_)
                 | FromLink::Call(_)
-                | FromLink::Ui(_)
-                | FromLink::ChannelClear(_),
+                | FromLink::Ui(_),
             )
             | Picked::Nothing => {}
         }
@@ -751,8 +782,12 @@ impl served::Thread for Rose {
 impl Rose {
     fn on_request(&mut self, key: CallKey, request: Request) {
         match request {
-            Request::Data { data, .. } => self.on_written(key, data, false),
-            Request::Qualified(data) => self.on_written(key, data, true),
+            Request::Data { data, .. } => {
+                let now = self.now;
+                self.on_written(key, |c| c.write(now, data));
+            }
+            Request::Qualified(data) => self.on_written(key, |c| c.send(data, true)),
+            Request::Flush => self.drive(key, Call::flush),
             Request::Rose(tuning) => self.tune(key, tuning),
             Request::Interrupt(interrupting) => self.interrupt(key, interrupting),
             Request::Reset(resetting) => self.reset(key, resetting),
@@ -760,16 +795,16 @@ impl Rose {
                 let Clear { cause, diagnostic } = clear.unwrap_or(GOODBYE);
                 self.drive(key, |c| c.goodbye(cause, diagnostic));
             }
-            Request::Flush | Request::Ax25(_) | Request::Netrom(_) => {
+            Request::Ax25(_) | Request::Netrom(_) => {
                 debug!(via = %key.0.id, lci = %key.1, ?request, "not ROSE's; dropped");
             }
         }
     }
 
-    fn on_written(&mut self, key: CallKey, data: Bytes, qualified: bool) {
+    fn on_written(&mut self, key: CallKey, write: impl FnOnce(&mut Call) -> state::Effects) {
         self.served_mut(key).into_iter().for_each(served::Served::took);
         self.fit_to_link(key);
-        self.drive(key, |c| c.send(data, qualified));
+        self.drive(key, write);
     }
 
     fn on_command(&mut self, command: Command) {
@@ -1542,9 +1577,12 @@ impl Rose {
         info!(dst = %dst.hyphenated(), %called, %user, neighbor = %via.id, %lci, "ROSE: placing a call");
         let params = self.params_through(via, &dst, tuned(self.params, &placing.options));
         let request = CallRequest::new(&facilities, &placing.user_data);
-        let (call, effects) = Call::request(lci, request.clone(), params);
+        let (mut call, effects) = Call::request(lci, request.clone(), params);
         let placed = Placed { facilities, request, alternatives };
         let key = (via, lci);
+        if wire::Kind::of(&placing.options) == wire::Kind::Stream {
+            call.send_as_stream(self.hold_limit(key));
+        }
         let user = User::Session(Box::new(served::Served::new(attachment)));
         self.calls.insert(key, Served { call, user, placed: Some(placed) });
         self.report_requested(key);
@@ -1784,6 +1822,9 @@ impl Rose {
             session.was_reset();
         }
         session.report_call(reported_call(call.state(), key, &self.timers));
+        if let Some(size) = call.cut_size() {
+            session.report_paclen(size);
+        }
         session.report(call.sent_again(), sending(call));
     }
 
@@ -1822,7 +1863,11 @@ impl Rose {
             return false;
         };
         let paclen = params.paclen.min(link_carries);
-        self.drive(key, |c| c.retune(state::Params { paclen, link_carries, ..params }));
+        let hold_limit = self.hold_limit(key);
+        self.drive(key, |c| {
+            c.set_hold_limit(hold_limit);
+            c.retune(state::Params { paclen, link_carries, ..params })
+        });
         paclen < params.paclen
     }
 

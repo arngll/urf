@@ -7,9 +7,10 @@ decide where each frame is cut.  The second is the **effective packet
 size**, the size at which packetd cuts a stream at a given moment, which
 moves between a floor and the configured paclen as the channel changes.
 
-Of the stages below, the first is built for AX.25 and NET/ROM circuits.
-ROSE circuits do not take the option yet.  The open points are listed at
-the end.
+Of the stages below, the first is built: a circuit of any of the three
+protocols may be a stream, cut at the paclen.  The effective packet size
+is the paclen until the fourth is.  The open points are listed at the
+end.
 
 ## Problem
 
@@ -106,6 +107,13 @@ the boundary that the marking drew is not passed on.  Qualified data,
 interrupts and resets on a ROSE circuit are what they are on a packet
 circuit.
 
+Qualified data on a ROSE stream is still in packets, and keeps its place
+among the octets.  Those written before it go first.  They are due at
+once, because nothing written later may join them, and no frame holds
+octets from both sides of it.  A reset loses what was on the air and
+leaves what had not been cut, except that a reset the client asks for
+discards that too, as it does on a packet circuit.
+
 ### When a frame is cut
 
 packetd keeps a stream's unsent octets as octets.  It cuts a frame from
@@ -169,14 +177,15 @@ stream with a frame due take turns.  A packet that has gone in part is
 finished first, because a frame between two segments ends the
 reassembly at the far end.
 
-A NET/ROM circuit is cut by the node, when the circuit's own window has
-room, the far end is not choking it, nothing the node has sent waits for
-the link to the first neighbor, and the channel of that link's port is
-clear.  The hold limit is that port's T2.  When the channel clears, the
-node looks at its links once and then cuts every stream that is due, so
-several circuits through one neighbor share the chance.  A node that is
-a DAMA slave there has no poll of its own to wait for: it cuts when the
-channel is clear, and the link holds the frame until the master's poll.
+A NET/ROM circuit or a ROSE call is cut by the node, when the circuit's
+own window has room, the far end is not holding it (a choke, or RNR),
+nothing the node has sent waits for the link to the first neighbor, and
+the channel of that link's port is clear.  The hold limit is that port's
+T2.  When the channel clears, the node looks at its links once and then
+cuts every stream that is due, so several circuits through one neighbor
+share the chance.  A node that is a DAMA slave there has no poll of its
+own to wait for: it cuts when the channel is clear, and the link holds
+the frame until the master's poll.
 
 When an AX.25 link is set up again under its circuits, a frame that was
 sent and not acknowledged goes back to the head of its stream, and its

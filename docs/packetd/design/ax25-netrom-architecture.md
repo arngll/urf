@@ -3348,7 +3348,11 @@ call also keeps with each message the paclen that was in force when it was
 written, so a new paclen applies only to what is written after the change.
 What the link carries when a packet goes out can make the packet shorter
 than that, and never longer.  A NET/ROM circuit keeps its messages by the
-same rule, in the same type (`Waiting`).
+same rule, in the same type (`Waiting`).  On a stream circuit the
+session's data is octets in a `stream::Stream`, and only qualified data is
+messages.  Each message knows how many unsent octets were written before
+it, and waits for them; the thread has the call cut the octets
+(`Call::cut`) as [stream-circuits.md](stream-circuits.md) describes.
 `Call::send_piece` takes data of which more follows,
 and every packet cut from that has the M bit.  A DATA packet longer than the
 link's N1 goes down it in AX.25 segments where the link segments
@@ -4486,8 +4490,8 @@ The switch knows a broadcast by its PID and destination, and passes it
 on only while the port that heard it has a NET/ROM node, so that none
 waits in the tap for a router started later.  It does not wait for room:
 a broadcast that finds the tap full is dropped and counted.  The switch
-also says there when the channel of a port that has a NET/ROM node clears
-(`switch::FromLink::ChannelClear`), because a stream circuit is cut when
+also says there, and on ROSE's tap, when the channel of a port that has
+the node clears (`switch::FromLink::ChannelClear`), because a stream circuit is cut when
 the channel is clear.  That word is not kept for a full tap: the router
 wakes for a frame that is in it, and looks at the channel then.  The session
 server sends commands through `router::Handle`: a circuit to place, an

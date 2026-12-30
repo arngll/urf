@@ -26,8 +26,9 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::num::NonZeroUsize;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use crate::stream::{self, Stream};
 use crate::timers::TimerChange;
 use crate::waiting::Waiting;
 
@@ -396,17 +397,63 @@ struct Message {
     waiting: Waiting,
     qualified: bool,
     more: bool,
+    behind: usize,
 }
 
 #[derive(Debug, Default)]
 struct Outbox {
     messages: VecDeque<Message>,
     mid_message: bool,
+    stream: Option<Stream>,
 }
 
 impl Outbox {
+    fn push(&mut self, Piece { data, qualified, more }: Piece, paclen: NonZeroUsize) {
+        let held = self.stream.as_ref().map_or(0, Stream::held);
+        let ahead: usize = self.messages.iter().map(|message| message.behind).sum();
+        let (waiting, behind) = (Waiting::new(paclen, data), held - ahead);
+        self.messages.push_back(Message { waiting, qualified, more, behind });
+    }
+
+    fn unsent(&self) -> usize {
+        self.messages.len() + self.stream.as_ref().map_or(0, Stream::unsent)
+    }
+
+    fn clear(&mut self) {
+        self.messages.clear();
+        self.mid_message = false;
+        if let Some(stream) = &mut self.stream {
+            stream.clear();
+        }
+    }
+
+    fn cut_size(&self, paclen: NonZeroUsize) -> Option<NonZeroUsize> {
+        match self.messages.front() {
+            Some(message) => NonZeroUsize::new(message.behind).map(|behind| behind.min(paclen)),
+            None => Some(paclen),
+        }
+    }
+
+    fn next_cut(&self, paclen: NonZeroUsize, link: stream::Link) -> Option<Instant> {
+        self.stream.as_ref()?.due_at(self.cut_size(paclen)?, link)
+    }
+
+    fn next_frame(
+        &mut self,
+        now: Instant,
+        paclen: NonZeroUsize,
+        link: stream::Link,
+    ) -> Option<Piece> {
+        let size = self.cut_size(paclen)?;
+        let stream::Frame { data, .. } = self.stream.as_mut()?.cut(now, size, link)?;
+        if let Some(message) = self.messages.front_mut() {
+            message.behind -= data.len();
+        }
+        Some(Piece { data, qualified: false, more: false })
+    }
+
     fn next_piece(&mut self, params: &Params) -> Option<Piece> {
-        let message = self.messages.front_mut()?;
+        let message = self.messages.front_mut().filter(|message| message.behind == 0)?;
         let data = message.waiting.next_piece(params.longest_piece(&message.waiting));
         let cut = !message.waiting.is_empty();
         let piece = Piece { data, qualified: message.qualified, more: cut || message.more };
@@ -583,11 +630,43 @@ impl Call {
     /// Pieces waiting for the window.
     pub fn queued(&self) -> usize {
         let unsent = self.outbox.messages.iter().map(|message| self.params.packets_for(message));
-        self.again.len() + unsent.sum::<usize>()
+        let frames = self
+            .outbox
+            .stream
+            .as_ref()
+            .map_or(0, |stream| stream.full_frames(self.stream_paclen()));
+        self.again.len() + unsent.sum::<usize>() + frames
     }
 
     pub fn unsent(&self) -> usize {
-        self.outbox.messages.iter().filter(|message| !message.more).count()
+        let continued = self.outbox.messages.iter().filter(|message| message.more).count();
+        self.outbox.unsent() - continued
+    }
+
+    pub fn send_as_stream(&mut self, hold_limit: Duration) {
+        self.outbox.stream = Some(Stream::new(hold_limit));
+    }
+
+    pub fn set_hold_limit(&mut self, hold_limit: Duration) {
+        if let Some(stream) = &mut self.outbox.stream {
+            stream.set_hold_limit(hold_limit);
+        }
+    }
+
+    pub fn cut_size(&self) -> Option<NonZeroUsize> {
+        self.outbox.stream.as_ref().map(|_| self.stream_paclen())
+    }
+
+    pub fn next_cut(&self) -> Option<Instant> {
+        self.outbox.next_cut(self.stream_paclen(), self.link_for_stream())
+    }
+
+    fn stream_paclen(&self) -> NonZeroUsize {
+        self.params.paclen.min(self.params.link_carries)
+    }
+
+    fn link_for_stream(&self) -> stream::Link {
+        if self.can_send() { stream::Link::Open } else { stream::Link::Closed }
     }
 
     pub fn outstanding(&self) -> usize {
@@ -646,6 +725,9 @@ impl Call {
         let mut out = Effects::default();
         if self.goodbye.is_none() {
             self.goodbye = Some(clear);
+            if let Some(stream) = &mut self.outbox.stream {
+                stream.end();
+            }
             out.timers.goodbye = self.goodbye_start();
         }
         out
@@ -657,7 +739,7 @@ impl Call {
 
     /// What the far end has yet to acknowledge, queued and sent alike.
     fn owed(&self) -> usize {
-        self.outbox.messages.len() + self.outstanding() + self.interrupts.unconfirmed()
+        self.outbox.unsent() + self.outstanding() + self.interrupts.unconfirmed()
     }
 
     /// Refuse a deferred call, or clear one, for `cause`: CLEAR
@@ -720,16 +802,41 @@ impl Call {
 
     pub fn send_piece(&mut self, piece: Piece) -> Effects {
         let mut out = Effects::default();
-        if self.goodbye.is_some()
-            || self.state == State::Ready
-            || self.state == State::AwaitingClearConfirmation
-        {
-            return out;
+        if self.takes_data() {
+            self.outbox.push(piece, self.params.paclen);
+            self.kick(&mut out);
         }
-        let Piece { data, qualified, more } = piece;
-        let waiting = Waiting::new(self.params.paclen, data);
-        self.outbox.messages.push_back(Message { waiting, qualified, more });
-        self.kick(&mut out);
+        out
+    }
+
+    fn takes_data(&self) -> bool {
+        self.goodbye.is_none()
+            && !matches!(self.state, State::Ready | State::AwaitingClearConfirmation)
+    }
+
+    pub fn write(&mut self, now: Instant, data: Bytes) -> Effects {
+        let takes_data = self.takes_data();
+        match &mut self.outbox.stream {
+            Some(stream) => {
+                if takes_data {
+                    stream.write(now, data);
+                }
+                Effects::default()
+            }
+            None => self.send(data, false),
+        }
+    }
+
+    pub fn flush(&mut self) -> Effects {
+        if let Some(stream) = &mut self.outbox.stream {
+            stream.flush();
+        }
+        Effects::default()
+    }
+
+    pub fn cut(&mut self, now: Instant) -> Effects {
+        let mut out = Effects::default();
+        self.send_while_able(&mut out, |call| call.next_piece().or_else(|| call.next_frame(now)));
         out
     }
 
@@ -766,7 +873,7 @@ impl Call {
 
     pub fn discard_unsent(&mut self) {
         if !self.params.has(Workarounds::RESEND_AFTER_RESET) {
-            self.outbox = Outbox::default();
+            self.outbox.clear();
             self.interrupts.waiting.clear();
         }
     }
@@ -1120,15 +1227,17 @@ impl Call {
     /// Send from the outbox while the window has room and the far
     /// end is not busy (Linux rose_kick).
     fn kick(&mut self, out: &mut Effects) {
-        if self.state != State::DataTransfer
-            || self.peer_busy
-            || self.queued() == 0
-            || self.window.is_full()
-        {
-            return;
-        }
-        while !self.window.is_full()
-            && let Some(piece) = self.next_piece()
+        self.send_while_able(out, Self::next_piece);
+    }
+
+    fn can_send(&self) -> bool {
+        self.state == State::DataTransfer && !self.peer_busy && !self.window.is_full()
+    }
+
+    fn send_while_able(&mut self, out: &mut Effects, next: impl Fn(&mut Self) -> Option<Piece>) {
+        let before = self.window.vs();
+        while self.can_send()
+            && let Some(piece) = next(self)
             && let Ok(ns) = self.window.send(piece.clone())
         {
             out.transmit.push(self.packet(PacketBody::Data {
@@ -1138,6 +1247,9 @@ impl Call {
                 more: piece.more,
                 data: piece.data,
             }));
+        }
+        if self.window.vs() == before {
+            return;
         }
         out.timers.idle = self.idle_start();
         self.vl = self.vr;
@@ -1153,6 +1265,10 @@ impl Call {
             return Some(piece);
         }
         self.outbox.next_piece(&self.params)
+    }
+
+    fn next_frame(&mut self, now: Instant) -> Option<Piece> {
+        self.outbox.next_frame(now, self.stream_paclen(), self.link_for_stream())
     }
 
     /// RR, or RNR while we have no room, at V(R) (rose_enquiry_response).
@@ -1228,7 +1344,7 @@ impl Call {
     /// Nothing waiting, nothing out, and so no goodbye waiting on
     /// either (rose_clear_queues).
     fn clear_queues(&mut self, out: &mut Effects) {
-        self.outbox = Outbox::default();
+        self.outbox.clear();
         self.again.clear();
         self.interrupts = Interrupts::default();
         self.interrupt_in = InterruptIn::NoneIn;

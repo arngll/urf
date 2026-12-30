@@ -20,7 +20,6 @@ use crate::api::{Number, Refused};
 use crate::flexnet;
 use crate::identity::{Neighbor, RoseNode};
 use crate::listener::{Called, Kind};
-use crate::pids::Carries;
 use crate::router::{self, FirstHop};
 use crate::switch::{Beneath, CallRefused, IfLinked};
 use crate::{port, switch};
@@ -353,15 +352,11 @@ impl Service {
             random_number: None,
         };
         let link = link_of(&self.0.switch);
+        let carries = wire::Kind::of(&dial.options).into();
         let session =
             thread.connect(local, dial.clone()).map_err(|crate::rose::NoRose| stopping())?;
         let established = Box::new(move |up: &_| Rose::established(&caller, up, &[], link));
-        Ok(ready(Ok(Placed {
-            session,
-            established,
-            carries: Carries::OnePid,
-            live: Settings::default(),
-        })))
+        Ok(ready(Ok(Placed { session, established, carries, live: Settings::default() })))
     }
 }
 
