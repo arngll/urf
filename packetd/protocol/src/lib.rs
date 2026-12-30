@@ -10,6 +10,7 @@ pub mod flexnet;
 pub mod heard;
 pub mod hops;
 pub mod netrom;
+pub mod paclen;
 pub mod rose;
 pub mod seq;
 pub mod stream;
