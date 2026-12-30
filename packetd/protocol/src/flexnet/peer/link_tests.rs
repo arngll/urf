@@ -80,12 +80,7 @@ impl End {
     }
 
     fn greeted(&self) -> bool {
-        match &self.peer.link {
-            Link::Answered { hello_sent, .. } | Link::Begun(Exchange { hello_sent, .. }) => {
-                *hello_sent
-            }
-            _ => false,
-        }
+        self.peer.hello_sent
     }
 
     fn holds(&self) -> bool {

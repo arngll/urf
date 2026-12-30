@@ -86,6 +86,10 @@ fn drops() -> Effects {
     Effects { messages: vec![], table: vec![], link: Some(LinkRequest::Drop) }
 }
 
+fn leaves() -> Effects {
+    Effects { messages: vec![], table: vec![], link: Some(LinkRequest::Leave) }
+}
+
 fn owing(peer: &mut Peer, now: u32, owed: &[Entry]) -> Effects {
     peer.tick(Tick { now: Ticks(now), waiting: 0, ceiling: None, owed })
 }
@@ -194,8 +198,17 @@ fn extended() -> Peer {
 }
 
 #[test]
-fn an_extended_node_drops_a_link_whose_other_end_is_not() {
-    assert_eq!(read(&mut extended(), 1, &their_hello()), drops());
+fn an_extended_node_leaves_a_link_whose_other_end_is_not() {
+    assert_eq!(read(&mut extended(), 1, &their_hello()), leaves());
+}
+
+#[test]
+fn a_second_hello_that_an_extended_node_refuses_fails_the_link() {
+    let mut peer = extended();
+    let hello = Message::Hello(Hello { highest: Ssid::S15, flags: Flags::from_bits(0x22) });
+    let range = ssids(Ssid::S0, Ssid::S15);
+    assert_eq!(read(&mut peer, 1, &hello), tells([News::Forget, News::Range(range)]));
+    assert_eq!(read(&mut peer, 2, &their_hello()), fails());
 }
 
 #[test]
@@ -430,18 +443,77 @@ fn a_probe_without_an_answer_for_3000_ticks_fails_the_link() {
 }
 
 #[test]
-fn a_hello_that_does_not_come_in_600_ticks_fails_the_link_of_the_node_that_answered() {
+fn a_node_that_answered_leaves_the_link_when_no_hello_comes_in_600_ticks() {
     let mut peer = answered("N7LEM");
     assert_eq!(idle(&mut peer, 0), sends([our_hello()]));
     assert_eq!(idle(&mut peer, 599), nothing());
-    assert_eq!(idle(&mut peer, 600), drops());
+    assert_eq!(idle(&mut peer, 600), leaves());
 }
 
 #[test]
-fn a_hello_that_does_not_come_in_600_ticks_fails_the_link_of_the_node_that_placed_it() {
+fn a_node_that_placed_the_link_leaves_it_when_no_hello_comes_in_600_ticks() {
     let mut peer = placed("N7LEM");
     assert_eq!(idle(&mut peer, 599), nothing());
-    assert_eq!(idle(&mut peer, 600), drops());
+    assert_eq!(idle(&mut peer, 600), leaves());
+}
+
+fn greeted_and_left() -> Peer {
+    let mut peer = answered("N7LEM");
+    assert_eq!(idle(&mut peer, 0), sends([our_hello()]));
+    assert_eq!(idle(&mut peer, 600), leaves());
+    peer
+}
+
+#[test]
+fn a_node_that_left_a_link_asks_for_it_1800_ticks_later_and_does_not_greet_twice_on_it() {
+    let mut peer = greeted_and_left();
+    assert_eq!(idle(&mut peer, 2399), nothing());
+    assert_eq!(idle(&mut peer, 2400), places());
+    peer.came_up(Ticks(2400), Caller::Remote);
+    assert_eq!(idle(&mut peer, 2400), nothing());
+    assert_eq!(idle(&mut peer, 2999), nothing());
+    assert_eq!(idle(&mut peer, 3000), leaves());
+}
+
+#[test]
+fn a_hello_that_comes_on_a_link_the_node_has_left_begins_the_exchange() {
+    let mut peer = greeted_and_left();
+    peer.came_up(Ticks(700), Caller::Remote);
+    let range = ssids(Ssid::S0, Ssid::S15);
+    assert_eq!(read(&mut peer, 700, &their_hello()), tells([News::Forget, News::Range(range)]));
+    assert_eq!(idle(&mut peer, 700), sends([Message::Probe]));
+}
+
+#[test]
+fn a_node_that_left_a_link_without_greeting_greets_when_it_takes_it_up_again() {
+    let mut peer = placed("N7LEM");
+    assert_eq!(idle(&mut peer, 600), leaves());
+    assert_eq!(idle(&mut peer, 2400), places());
+    peer.came_up(Ticks(2400), Caller::Remote);
+    assert_eq!(idle(&mut peer, 2400), sends([our_hello()]));
+}
+
+#[test]
+fn a_node_that_left_a_link_greets_on_a_new_one() {
+    let mut peer = greeted_and_left();
+    peer.link_is_new();
+    peer.came_up(Ticks(700), Caller::Remote);
+    assert_eq!(idle(&mut peer, 700), sends([our_hello()]));
+
+    let mut peer = greeted_and_left();
+    assert_eq!(idle(&mut peer, 2400), places());
+    peer.came_up(Ticks(2404), Caller::Local { took: Ticks(4) });
+    let range = ssids(Ssid::S0, Ssid::S15);
+    assert_eq!(read(&mut peer, 2410, &their_hello()), tells([News::Forget, News::Range(range)]));
+    assert_eq!(idle(&mut peer, 2410), sends([our_hello()]));
+}
+
+#[test]
+fn a_link_that_is_said_to_be_new_after_the_node_greeted_on_it_is_not_greeted_on_again() {
+    let mut peer = answered("N7LEM");
+    assert_eq!(idle(&mut peer, 0), sends([our_hello()]));
+    peer.link_is_new();
+    assert_eq!(idle(&mut peer, 1), nothing());
 }
 
 #[test]

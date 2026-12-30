@@ -421,6 +421,75 @@ fn a_link_that_is_up_when_flexnet_starts_is_used_and_greeted_on() {
     assert_eq!(Link { key, end }.heard(), [OUR_HELLO]);
 }
 
+struct Silent {
+    node: Node,
+    key: LinkKey,
+    inbox: switch::Inbox,
+}
+
+impl Silent {
+    fn left_at_601() -> Self {
+        let mut node = Node::new(&[(at("N7LEM", VHF), Role::Active)]);
+        let (entry, inbox) = switch::LinkEntry::new();
+        let key = LinkKey::between(VHF, "N7LEM", "KZ2X-3");
+        node.switch.insert_link(key, entry);
+        node.at(0);
+        let mut silent = Self { node, key, inbox };
+        let link = silent.taken().expect("FlexNet takes the link");
+        link.end.say(link_up());
+        silent.node.at(1);
+        assert_eq!(link.heard(), [OUR_HELLO]);
+        silent.node.at(600);
+        assert!(!link.end.leaving());
+        silent.node.at(601);
+        assert!(link.end.leaving());
+        assert!(!link.was_dropped());
+        silent
+    }
+
+    fn taken(&self) -> Option<Link> {
+        match self.inbox.attach.try_recv() {
+            Ok(Served::Layer3(switch::Owner::Flexnet, end)) => Some(Link { key: self.key, end }),
+            _ => None,
+        }
+    }
+}
+
+#[test]
+fn a_link_whose_neighbor_says_no_hello_is_left_and_taken_up_again_1800_ticks_later() {
+    let mut silent = Silent::left_at_601();
+    silent.node.at(2400);
+    assert!(silent.taken().is_none());
+    silent.node.at(2401);
+    let link = silent.taken().expect("FlexNet takes the link again");
+    link.end.say(link_up());
+    silent.node.at(2402);
+    assert_eq!(link.heard(), Vec::<Vec<u8>>::new());
+    silent.node.hears(2500, &link, HELLO_UP_TO_7);
+    assert_eq!(link.heard(), [PROBE]);
+}
+
+#[test]
+fn a_hello_on_a_link_flexnet_has_left_is_taken_and_not_answered_with_a_second() {
+    let mut silent = Silent::left_at_601();
+    let (end, session) = session::attach();
+    end.say(link_up());
+    let data = Bytes::from_static(HELLO_UP_TO_7);
+    let tapped = Tapped { key: silent.key, data, session: Some(session) };
+    silent.node.step(700, Picked::Tap(FromLink::Frame(tapped)));
+    assert_eq!(Link { key: silent.key, end }.heard(), [PROBE]);
+}
+
+#[test]
+fn a_link_flexnet_has_left_is_greeted_on_once_it_starts_over() {
+    let mut silent = Silent::left_at_601();
+    silent.node.step(700, Picked::Tap(FromLink::Up(silent.key, CameUp::Answered)));
+    let link = silent.taken().expect("FlexNet takes the link again");
+    link.end.say(link_up());
+    silent.node.at(701);
+    assert_eq!(link.heard(), [OUR_HELLO]);
+}
+
 #[test]
 fn a_message_that_cannot_be_read_changes_nothing() {
     let db0fhn = at("DB0FHN", UHF);

@@ -38,21 +38,25 @@ struct Pair {
 }
 
 impl Pair {
-    fn joined_for(ticks: u32) -> Self {
+    fn new(neighbor_of_the_called: Via<port::Num>) -> Self {
         let start = Instant::now();
         let node = |addresses, at, role| FlexnetNode {
             addresses,
             neighbors: vec![FlexnetNeighbor { at, role }],
         };
-        let to_n7lem = node(kz2x_3_to_9(), at("N7LEM", VHF), Role::Active);
-        let to_kz2x = node(n7lem_0_to_7(), at("KZ2X-3", VHF), Role::Passive);
-        let mut pair = Self {
+        let caller = node(kz2x_3_to_9(), at("N7LEM", VHF), Role::Active);
+        let called = node(n7lem_0_to_7(), neighbor_of_the_called, Role::Passive);
+        Self {
             start,
-            caller: Station::new(to_n7lem, start),
-            called: Station::new(to_kz2x, start),
+            caller: Station::new(caller, start),
+            called: Station::new(called, start),
             to_caller: Air::default(),
             to_called: Air::default(),
-        };
+        }
+    }
+
+    fn joined_for(ticks: u32) -> Self {
+        let mut pair = Self::new(at("KZ2X-3", VHF));
         pair.run(0..ticks);
         pair
     }
@@ -138,6 +142,38 @@ fn a_flexnet_fault_starts_a_shared_link_over_and_netrom_stays_on_it() {
     caller.send(Pid::NetRom, Bytes::from_static(b"after")).unwrap();
     nodes.run(500..510);
     assert_eq!(&nodes.called.tapped_for_netrom().data[..], b"after");
+}
+
+#[test]
+fn a_neighbor_that_says_no_hello_loses_flexnet_and_netrom_keeps_the_link() {
+    let mut nodes = Pair::new(at("W1AW", VHF));
+    let (to_n7lem, to_kz2x) = (at("N7LEM", VHF), at("KZ2X-3", VHF));
+    nodes.called.switch.neighbors_are(Owner::Netrom, [to_kz2x].into());
+    nodes.run(0..20);
+    let up = nodes.called.netrom.try_recv();
+    assert!(matches!(up, Ok(FromLink::Up(_, CameUp::Answered))));
+
+    let key = LinkKey { port: VHF, remote: to_n7lem.id, local: id("KZ2X-3") };
+    let mut caller = nodes.caller.switch.ride(&key, Owner::Netrom).expect("FlexNet's link");
+    nodes.run(20..30);
+    caller.send(Pid::NetRom, Bytes::from_static(b"before")).unwrap();
+    nodes.run(30..40);
+    let before = nodes.called.tapped_for_netrom();
+    assert_eq!(&before.data[..], b"before");
+    let _called = before.session.expect("an end of the link");
+    nodes.run(40..590);
+    assert_eq!(nodes.caller.flexnet.links.listed().len(), 1);
+
+    nodes.run(590..700);
+    assert_eq!(nodes.caller.flexnet.links.listed(), []);
+    caller.send(Pid::NetRom, Bytes::from_static(b"after")).unwrap();
+    nodes.run(700..710);
+    assert_eq!(&nodes.called.tapped_for_netrom().data[..], b"after");
+    let said: Vec<Received> = std::iter::from_fn(|| caller.read_now()).collect();
+    let is_a_reset = |said: &Received| matches!(said, Received::Reset(_) | Received::Closed(_));
+    assert!(!said.iter().any(is_a_reset), "{said:?}");
+    assert_eq!(nodes.caller.switch.link_count(), 1);
+    assert_eq!(nodes.called.switch.link_count(), 1);
 }
 
 #[test]

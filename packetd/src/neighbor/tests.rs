@@ -477,6 +477,17 @@ fn forgetting_a_link_aborts_it() {
 }
 
 #[test]
+fn leaving_a_link_gives_up_our_end_and_does_not_abort_it() {
+    let mut links: Links<u8> = Links::new(Owner::Flexnet, us());
+    let (attachment, session) = session::attach();
+    adopt(&mut links, via(), session);
+    links.leave(via());
+    assert!(attachment.aborts().try_recv().is_err());
+    assert!(attachment.leaving());
+    assert_eq!(links.own(via()), None);
+}
+
+#[test]
 fn what_the_protocol_keeps_of_each_link_is_its_own_to_read_and_change() {
     let mut links: Links<u8> = Links::new(Owner::Rose, us());
     let other = Via { id: id("W1AW"), ..via() };
