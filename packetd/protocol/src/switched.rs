@@ -33,12 +33,12 @@ pub struct Ports<P> {
 }
 
 impl<P: Copy + Eq> Ports<P> {
-    pub fn joining(ports: Vec<P>, acknowledged_within: Duration) -> Self {
+    pub fn joining(ports: Vec<P>, acknowledged_within: Duration, remembered_for: Duration) -> Self {
         Self {
             taking_part: ports,
             bound: HashMap::new(),
             learned: Table::holding(MOST_LEARNED),
-            remembered: Table::holding(MOST_REMEMBERED),
+            remembered: Table::holding(MOST_REMEMBERED).forgetting_after(remembered_for),
             expected: Table::holding(MOST_EXPECTED).forgetting_after(acknowledged_within),
         }
     }

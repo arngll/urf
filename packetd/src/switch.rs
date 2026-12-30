@@ -1054,7 +1054,11 @@ impl Handle {
         let handle = Self {
             shared: Arc::new(Shared {
                 links: Arc::new(RwLock::new(Table::default())),
-                switched: Switched::joining(&ports, &BTreeMap::new()),
+                switched: Switched::joining(
+                    &ports,
+                    &BTreeMap::new(),
+                    crate::config::DEFAULT_REMEMBER_LINK,
+                ),
                 ports,
                 max_links,
                 listeners: Listeners::new(),

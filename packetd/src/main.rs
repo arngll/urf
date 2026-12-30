@@ -348,7 +348,7 @@ fn switch_over(
         .with_rose_users(
             user_access.map(|access| switch::RoseUsers { link_resets: access.link_resets }),
         )
-        .with_spanning_trees(&config.spanning_trees);
+        .with_switches(&config.spanning_trees, config.node.remember_link);
     (switch, mgmt_rx)
 }
 

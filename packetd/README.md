@@ -113,6 +113,10 @@ it.  A port finds FlexNet neighbors, and announces the node to them, only
 if its own block has `flexnet { find-neighbors #true }`.  An identity that
 names a node of a protocol that packetd does not do is refused.
 
+The optional `node` block has the settings of the whole station.  One of
+them is `remember_link "1h"`, which says how long packetd remembers
+how the last link to a station opened and opens the next one the same way.
+
 The configuration holds no callsign, alias or address of the station.
 When packetd starts, it listens on the control socket only, and sends and
 receives nothing.  stationd connects there, gives packetd its identity,

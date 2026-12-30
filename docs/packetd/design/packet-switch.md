@@ -398,9 +398,11 @@ value would send, so it goes straight to what worked.  The remembered
 value is only another source for a choice the link already makes.  A
 `peers` line still comes first, then the `version` of a FlexNet range,
 then what the switch remembers, and `auto` when it remembers nothing.  A
-version that the caller asks for comes before all of them.  What a link
-opened from a remembered value runs with, before any XID agrees
-otherwise, is what `auto` would have come to by the same frame.
+caller that asks for version 2.0 has a SABM sent whatever these say, and
+one that asks for version 2.2 of a station remembered as `v20` has it
+asked afresh.  What a link opened from a remembered value runs with,
+before any XID agrees otherwise, is what `auto` would have come to by the
+same frame.
 
 What one end can remember is how the other answers.  What an XID agreed,
 the window, the longest I field and the kind of reject, binds both ends,
@@ -417,17 +419,31 @@ indefinitely."  The time runs from the link that negotiated, and a link
 that opened from the remembered value does not start it again.  So the
 value is used for that long however often the station is heard, and the
 first link after it has run out opens as `auto` and remembers afresh.
-The time is an hour.  The value also goes whenever the switch forgets
-which port the station is on, which the owner settled the same day: "It
-should be discarded if the station's port is discarded."  That happens
+The time is an hour unless the operator sets another, which the owner
+asked for the same day: "Make it configurable, default an hour."
+`remember_link` in the `node` block sets it:
+
+```kdl
+node {
+    remember_link "1h"
+}
+```
+
+It is one time for the station and not one for each switch, because a
+port that names no switch is on a switch that has no block to hold a
+key.  With a time of 0 nothing is remembered.
+
+The value also goes whenever the switch forgets which port the station
+is on, which the owner settled the same day: "It should be discarded if
+the station's port is discarded."  That happens
 when the station has been silent for the forgetting time, sooner in a
 switch whose tree is on, and when the table is full and the station is
-the one heard longest ago.  So a value lasts until its hour is up or its
+the one heard longest ago.  So a value lasts until its time is up or its
 station is forgotten, whichever comes first.  A station that a `bind`
 line fixes to a port is never forgotten, and what is remembered of it
-goes only by the hour.  The same is true of a station that is heard only
-through a digipeater, because the switch keeps the port of the station
-that transmitted, which is the digipeater.
+goes only when its time is up.  The same is true of a station that is
+heard only through a digipeater, because the switch keeps the port of the
+station that transmitted, which is the digipeater.
 
 A remembered value can be wrong before its time is up: the station has
 new software, or another station now has the address.  The link then

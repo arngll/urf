@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use protocol::LinkFrame;
@@ -29,13 +29,14 @@ impl Switched {
     pub(super) fn joining(
         ports: &BTreeMap<port::Num, Arc<port::Mac>>,
         trees: &BTreeMap<SwitchName, SpanningTree>,
+        remembered_for: Duration,
     ) -> Self {
         let mut switched = Self(BTreeMap::new());
         let mut named: BTreeMap<&SwitchName, Vec<port::Num>> = BTreeMap::new();
         for (&num, mac) in ports {
             match mac.switch() {
                 Some(name) => named.entry(name).or_default().push(num),
-                None => switched.join(ports, vec![num], None),
+                None => switched.join(ports, vec![num], None, remembered_for),
             }
         }
         for (name, nums) in named {
@@ -43,7 +44,7 @@ impl Switched {
                 let named = nums.iter().map(|&num| (num, ports[&num].name().clone()));
                 Spanning::new(name.clone(), tree, named.collect())
             });
-            switched.join(ports, nums, spanning);
+            switched.join(ports, nums, spanning, remembered_for);
         }
         switched
     }
@@ -53,6 +54,7 @@ impl Switched {
         ports: &BTreeMap<port::Num, Arc<port::Mac>>,
         nums: Vec<port::Num>,
         spanning: Option<Spanning>,
+        remembered_for: Duration,
     ) {
         let acknowledged_within = nums
             .iter()
@@ -61,7 +63,8 @@ impl Switched {
             .unwrap_or_default();
         let bound =
             nums.iter().flat_map(|&num| ports[&num].bound().iter().map(move |&at| (at, num)));
-        let joining = Ports::joining(nums.clone(), acknowledged_within).binding(bound);
+        let joining =
+            Ports::joining(nums.clone(), acknowledged_within, remembered_for).binding(bound);
         let switch = Arc::new(Mutex::new(Switch::new(joining, spanning)));
         self.0.extend(nums.into_iter().map(|num| (num, Arc::clone(&switch))));
     }
@@ -76,11 +79,12 @@ impl Switched {
 }
 
 impl Handle {
-    pub(crate) fn with_spanning_trees(
+    pub(crate) fn with_switches(
         mut self,
         trees: &BTreeMap<SwitchName, SpanningTree>,
+        remembered_for: Duration,
     ) -> Self {
-        let switched = Switched::joining(&self.shared.ports, trees);
+        let switched = Switched::joining(&self.shared.ports, trees, remembered_for);
         Arc::make_mut(&mut self.shared).switched = switched;
         self
     }

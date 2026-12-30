@@ -17,6 +17,7 @@ static NODE: Section = Section {
         key("max-links", Type::Value),
         key("n2-restarts-on-progress", Type::Value),
         key("disconnect-within", Type::Value),
+        key("remember_link", Type::Value),
     ],
 };
 

@@ -4003,6 +4003,7 @@ node {
     max-links 1024          // optional: the AX.25 links held at once
     n2-restarts-on-progress #true   // optional: count retries from the last progress
     disconnect-within "30s" // optional: how long circuits and links have to disconnect as it stops
+    remember_link "1h"      // optional: how long the switch remembers how a station's link opened
 }
 
 control {

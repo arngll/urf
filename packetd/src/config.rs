@@ -123,6 +123,7 @@ pub(crate) struct NodeConfig {
     pub(crate) max_links: usize,
     pub(crate) retries_restart: RetriesRestart,
     pub(crate) disconnect_within: Duration,
+    pub(crate) remember_link: Duration,
 }
 
 /// A name the operator gave something, shared by reference count so
@@ -185,6 +186,7 @@ macro_rules! shared_name {
 /// Zero is valid (digipeat-only node with no connected-mode links).
 pub(crate) const DEFAULT_MAX_LINKS: usize = 1024;
 pub(crate) const DEFAULT_DISCONNECT_WITHIN: Duration = Duration::from_secs(30);
+pub(crate) const DEFAULT_REMEMBER_LINK: Duration = Duration::from_secs(60 * 60);
 
 /// How long a neighbor that cannot be reached is passed over when the
 /// operator does not say: Linux's `ROSE_DEFAULT_FAIL_TIMEOUT`.
@@ -621,6 +623,7 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, Error> {
             max_links: DEFAULT_MAX_LINKS,
             retries_restart: RetriesRestart::default(),
             disconnect_within: DEFAULT_DISCONNECT_WITHIN,
+            remember_link: DEFAULT_REMEMBER_LINK,
         });
     };
     parse_node_keys(block(node, "node")?).map_err(|e| e.under("node").into())
@@ -636,6 +639,7 @@ fn parse_node_keys(children: &kdl::KdlDocument) -> Result<NodeConfig, Invalid> {
         },
         disconnect_within: kdl_duration(children, "disconnect-within")?
             .unwrap_or(DEFAULT_DISCONNECT_WITHIN),
+        remember_link: kdl_duration(children, "remember_link")?.unwrap_or(DEFAULT_REMEMBER_LINK),
     })
 }
 
