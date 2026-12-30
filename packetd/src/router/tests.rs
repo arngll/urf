@@ -1228,6 +1228,7 @@ fn carry(
             Request::Data { data, .. } if lose(to.call(), &data) => {}
             Request::Data { data, .. } => to.hears(from.call(), data, now),
             request @ (Request::Qualified(_)
+            | Request::Flush
             | Request::Ax25(_)
             | Request::Netrom(_)
             | Request::Rose(_)

@@ -399,6 +399,73 @@ async fn whether_a_circuit_carries_every_pid_is_read_and_not_set() {
     }
 }
 
+fn stream_up() -> Up<Ax25> {
+    up_carrying(&over_ax25(0xF0), Carries::Stream)
+}
+
+#[tokio::test]
+async fn a_stream_is_written_messages_of_any_length_and_an_empty_one_is_ignored() {
+    let up = stream_up();
+    let mut client = up.attach().await;
+    let long = Bytes::from(vec![b'x'; 70_000]);
+    client.writes(AttachRequest::Data(long.clone()));
+    client.writes(write(""));
+    client.writes(AttachRequest::Under(under(0xF0, "named")));
+    assert_eq!(up.asked().await, Request::Data { pid: Pid::NoLayer3, data: long });
+    assert_eq!(up.asked().await, sent(0xF0, "named"));
+    let figures = up.status().await.figures;
+    assert_eq!((figures.packets_sent, figures.bytes_sent), (2, 70_005));
+    up.says(text("heard"));
+    assert_eq!(client.reads().await, read("heard"));
+}
+
+#[tokio::test]
+async fn a_flush_keeps_its_place_among_what_a_stream_is_written() {
+    let up = stream_up();
+    let client = up.attach().await;
+    for message in [write("one"), AttachRequest::Flush, write("two")] {
+        client.writes(message);
+    }
+    assert_eq!(up.asked().await, sent(0xF0, "one"));
+    assert_eq!(up.asked().await, Request::Flush);
+    assert_eq!(up.asked().await, sent(0xF0, "two"));
+}
+
+#[tokio::test]
+async fn a_flush_of_a_packet_circuit_ends_the_attachment() {
+    for up in [ax25_up(), every_pid_up()] {
+        let mut client = up.attach().await;
+        client.writes(AttachRequest::Flush);
+        let why = "flush: the circuit is not a stream".to_owned();
+        assert_eq!(client.refused().await, (Some(ErrorReason::Malformed), why));
+        assert_eq!(up.asked().await, Request::Disconnect(None));
+    }
+}
+
+#[tokio::test]
+async fn whether_a_circuit_is_a_stream_is_read_and_not_set() {
+    use ax25::wire::Setting::Stream;
+    for (up, stream) in [(stream_up(), true), (ax25_up(), false), (every_pid_up(), false)] {
+        let mut client = up.attach().await;
+        client.controls(Control::Get(ax25::wire::OptionName::Stream));
+        assert_eq!(client.reads().await, value(Stream(stream)));
+        client.controls(Control::Set(Stream(!stream)));
+        assert_eq!(client.reads().await, no(OptionRefused::NotLive));
+        client.controls(Control::Get(ax25::wire::OptionName::Stream));
+        assert_eq!(client.reads().await, value(Stream(stream)));
+    }
+}
+
+#[tokio::test]
+async fn the_status_of_a_stream_and_of_no_other_circuit_says_the_size_it_is_cut_at() {
+    for (up, size) in [(stream_up(), Some(128)), (ax25_up(), None)] {
+        assert_eq!(up.status().await.effective_packet_size, None);
+        let paclen = Bounded::new(128);
+        up.link.report_figures(session::Figures { paclen, ..session::Figures::default() });
+        assert_eq!(up.status().await.effective_packet_size, size);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn nothing_behind_what_cannot_be_written_is_sent() {
     let up = ax25_up();

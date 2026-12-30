@@ -105,6 +105,27 @@ fn a_packet_under_another_pid_reaches_the_far_end_only_if_it_carries_every_pid()
 }
 
 #[test]
+fn what_a_stream_writes_arrives_in_pieces_of_its_paclen_and_is_counted_as_one_write() {
+    use ax25::wire::Setting::{Paclen, Stream};
+    let (listeners, calls) = answering_at_nj7p_1();
+    let settings = Settings::new(vec![Stream(true), Paclen(Bounded::new(4).unwrap())]).unwrap();
+    let (caller, to_callee) = serve(&listeners, (id("NJ7P"), id("NJ7P-1")), settings).split();
+    let (mut callee, to_caller) = accepted(ringing(&calls)).expect("the call is there").split();
+    assert_eq!(told(&mut callee), Some(Received::Connected(Established::Loopback)));
+    to_callee.send(Pid::NoLayer3, Bytes::from_static(b"0123456789")).unwrap();
+    to_callee.try_ask(Request::Flush).unwrap();
+    to_callee.send(Pid::NoLayer3, Bytes::from_static(b"ab")).unwrap();
+    let data = |data| Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(data) };
+    for piece in [&b"0123"[..], b"4567", b"89", b"ab"] {
+        assert_eq!(told(&mut callee), Some(data(piece)));
+    }
+    to_caller.disconnect().unwrap();
+    assert_eq!(told(&mut callee), Some(Received::Closed(Closed::Local)));
+    let figures = caller.figures();
+    assert_eq!((figures.taken, figures.paclen), (2, Bounded::new(4)));
+}
+
+#[test]
 fn a_call_refused_is_never_connected_and_carries_the_cause_given() {
     let (listeners, calls) = answering_at_nj7p_1();
     let (mut caller, _to_callee) =

@@ -389,6 +389,39 @@ fn refused(effects: &Effects) -> bool {
     matches!(effects.indications[..], [Indication::DataRequestRejected { .. }])
 }
 
+fn busy_peer_link(ctx: &mut LinkContext) -> Link {
+    let rnr = Frame::command_s(
+        local(),
+        remote(),
+        SupervisoryKind::Rnr,
+        Seq::zero(Modulus::Mod8),
+        Poll::NoPoll,
+    );
+    connected_link(ctx).handle(ctx, Event::FrameReceived(rnr)).0
+}
+
+fn full_link(ctx: &mut LinkContext) -> Link {
+    let link = connected_link(ctx);
+    (0..link.window(ctx)).fold(link, |link, _| send(link, ctx).0)
+}
+
+#[test]
+fn a_link_can_send_whenever_it_would_take_data_and_at_no_other_time() {
+    let can_send_and_does = |made: fn(&mut LinkContext) -> Link| {
+        let mut ctx = link_context();
+        let link = made(&mut ctx);
+        let can_send = link.can_send();
+        let (_, effects) = send(link, &mut ctx);
+        (can_send, !refused(&effects))
+    };
+    for made in [connected_link, timer_recovery_link] {
+        assert_eq!(can_send_and_does(made), (true, true));
+    }
+    for made in [busy_peer_link, full_link, negotiating, awaiting_release_link] {
+        assert_eq!(can_send_and_does(made), (false, false));
+    }
+}
+
 // --- T1 adapted to the round trips the link measures ---
 
 /// The first frame out starts T1 and the timing; its

@@ -66,3 +66,13 @@ fn a_circuit_put_through_to_a_user_carries_every_pid() {
     assert!(carries.every_pid());
     assert_eq!(checked(&carries, PIDS), [Ok(()); 6]);
 }
+
+#[test]
+fn a_stream_carries_one_pid_and_is_what_the_kind_of_circuit_asked_for_says() {
+    use urf::packet::wire::Kind;
+    let carries = Carries::from(Kind::Stream);
+    assert!(carries.is_stream() && !carries.every_pid());
+    assert_eq!(checked(&carries, PIDS), [Err(NotCarried::OnePid); 6]);
+    let carries = Carries::from(Kind::Packet);
+    assert!(!carries.is_stream() && !carries.every_pid());
+}

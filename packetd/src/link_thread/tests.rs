@@ -29,6 +29,8 @@ use crate::pids::Carries;
 use crate::port;
 use crate::switch::LinkParams;
 
+mod stream;
+
 const SLAVE: DamaSlave = DamaSlave { master_silence: Duration::from_secs(180) };
 
 impl LinkThread {
@@ -71,7 +73,7 @@ impl LinkThread {
             Ok(frame) => {
                 self.handle_frame(frame);
                 self.drain_to_session();
-                self.offer_held();
+                self.offer_held(When::AsItComes);
                 self.disconnect_if_sent();
                 true
             }
@@ -88,7 +90,7 @@ impl LinkThread {
     pub(crate) fn process_requests(&mut self) {
         loop {
             self.drain_to_session();
-            self.offer_held();
+            self.offer_held(When::AsItComes);
             self.disconnect_if_sent();
             let Some(requests) = self.requests_of(Writer::Text) else {
                 return;
@@ -2989,7 +2991,7 @@ fn the_first_netrom_frame_brings_the_router_an_end_that_writes_down_the_link() {
         session::Request::Data { pid: Pid::NetRom, data: Bytes::from_static(b"reply") },
         Writer::Layer3(Owner::Netrom),
     );
-    lt.offer_held();
+    lt.offer_held(When::AsItComes);
     assert_eq!(i_frames_of(&port_rx), vec![(Pid::NetRom, Bytes::from_static(b"reply"))]);
 
     // The router lets go: with no session, the link comes down.
@@ -4393,14 +4395,14 @@ fn a_write_while_an_xid_is_out_on_the_link_is_cut_by_what_the_response_agrees() 
     let data = counted_lines(600);
     session.send(Pid::NoLayer3, data.clone()).unwrap();
     lt.process_requests();
-    lt.offer_held();
+    lt.offer_held(When::AsItComes);
     assert_eq!(i_frames(&port_rx, Modulus::Mod128), vec![]);
 
     let agreed = xid_offering(&v22_xid(false));
     let response = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Xid, Final::Final)
         .with_info(agreed.info().clone());
     deliver(&mut lt, &frame_tx, &response);
-    lt.offer_held();
+    lt.offer_held(When::AsItComes);
     let segments = protocol::ax25::segment::SegmentSession::new()
         .segment_outbound(Pid::NoLayer3, &data, 256)
         .unwrap();
@@ -4415,12 +4417,12 @@ fn a_write_while_an_xid_goes_unanswered_on_the_link_goes_plainly_after_the_secon
     session.send(Pid::NoLayer3, data.clone()).unwrap();
     lt.process_requests();
     lt.handle_event(Event::T1Expired);
-    lt.offer_held();
+    lt.offer_held(When::AsItComes);
     assert_eq!(is_kind(&sent(&port_rx, "the second XID")), UnnumberedKind::Xid);
     assert_eq!(i_frames(&port_rx, Modulus::Mod128), vec![]);
 
     lt.handle_event(Event::T1Expired);
-    lt.offer_held();
+    lt.offer_held(When::AsItComes);
     assert_eq!(
         i_frames(&port_rx, Modulus::Mod128),
         vec![(Pid::NoLayer3, data.slice(..256)), (Pid::NoLayer3, data.slice(256..))]
@@ -5905,6 +5907,7 @@ fn a_packet_longer_than_paclen_is_segmented_on_a_v22_link_and_arrives_whole() {
             user: Number(1),
             pid: Pid::NoLayer3,
             data: data.clone(),
+            writes: 1,
             paclen: lt.paclen_asked(Writer::Text),
             _slot: None,
         };
@@ -7371,7 +7374,7 @@ fn a_link_with_segment_unnegotiated_sends_no_longer_an_i_field_than_n1() {
         session::Request::Data { pid: Pid::X25Plp, data: Bytes::from(vec![0x20; 700]) },
         Writer::Layer3(Owner::Rose),
     );
-    lt.offer_held();
+    lt.offer_held(When::AsItComes);
     let lengths: Vec<usize> = i_frames_of(&port_rx).iter().map(|(_, info)| info.len()).collect();
     assert_eq!(lengths, [256, 256, 192]);
 }
@@ -7491,7 +7494,7 @@ fn rose_writes(lt: &mut LinkThread, len: usize) {
         session::Request::Data { pid: Pid::X25Plp, data: Bytes::from(vec![0x20; len]) },
         Writer::Layer3(Owner::Rose),
     );
-    lt.offer_held();
+    lt.offer_held(When::AsItComes);
 }
 
 #[test]

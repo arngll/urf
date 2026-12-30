@@ -61,6 +61,7 @@ mod neighbors;
 mod objects;
 mod packets;
 mod routes;
+mod stream;
 
 const VHF: port::Num = port::num(1);
 const UHF: port::Num = port::num(2);
