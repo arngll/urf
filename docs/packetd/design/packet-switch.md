@@ -352,6 +352,67 @@ One thing is AX.25's own.  A link reckons its first T1 for one channel,
 while a frame across the switch crosses two.  Nothing is done about it:
 the smoothed round trip corrects T1 once an exchange has been timed.
 
+### What a link settled (proposed, not built)
+
+A link to a station that no `peers` line names opens as `auto` does: an
+XID first, then a SABM or SABME as the answer says, or the tentative
+SABME when nothing answers, and an XID on the link where the first
+settled nothing (ax25-netrom-architecture.md, "Interop Strategy").  That
+is right for a station nobody knows, and it costs time with most of
+them.  Linux answers no XID, so a link to it waits out two before the
+SABME and two more after.  Direwolf waits out two.  A TNC that ignores a
+SABME gets its SABM only after N2 of them have gone unanswered.  The
+next link to the same station pays all of it again, because nothing
+remembers what the last one found.  The owner asked on 30 December 2026
+for the switch to keep what a connection negotiated "until the entry
+expired; that way, repeated calls to the same node wouldn't have to
+negotiate every time."
+
+The switch already keeps each station with the port it was last heard
+on, and forgets it after a silence.  The proposal is that it also keeps,
+for the station, how its last link opened, as one of the values a
+`peers` line can give:
+
+| The link opened by | Remembered as |
+| --- | --- |
+| an XID that the station answered before the connection | `v22` |
+| a SABME, after which the station answered an XID on the link | `v22-` |
+| a SABME, after which it answered no XID on the link | `v20+` |
+| a SABM, because it refused or ignored the SABME | `v20` |
+
+The next link placed to the station opens as if a `peers` line named
+that value, so it goes straight to what worked.  Nothing else in the
+link changes, because the remembered value is only another source for a
+choice the link already makes.  A `peers` line still comes first, then
+the `version` of a FlexNet range, then what the switch remembers, and
+`auto` when it remembers nothing.
+
+What one end can remember is how the other answers.  What an XID agreed,
+the window, the longest I field and the kind of reject, binds both ends,
+and the other end does not know that this one remembers.  A station
+remembered as `v22` or `v22-` is therefore still asked its XID, once and
+in the place where it answers, and the values come from that exchange as
+they do now.  The time saved is that of the questions nobody answers.
+
+A remembered value can be wrong: the station has new software, or
+another station now has the address.  The link then fails where the
+value put it, and falls back from there exactly as a link under `auto`
+would, and what it settles replaces the value.  The one case that does
+not correct itself is `v20`, because a station that has since learned
+SABME still takes a SABM.  The value is forgotten with the station's
+entry, so a station that falls silent for the forgetting time is asked
+afresh, and a station that never falls silent keeps its `v20` until
+packetd restarts.
+
+A station that a `bind` line fixes to a port has no learned entry, since
+its port is not learned.  The remembered value is kept for it all the
+same and forgotten after the same silence, so the table of what is
+remembered is keyed by station as the learned table is and does not
+depend on which of the two says where the station is.
+
+Nothing is written to disk.  A packetd that restarts asks every station
+afresh.
+
 ### The spanning tree
 
 The switches of this section are different stations.  One station's
@@ -709,3 +770,9 @@ fourth station comes back the same way.
 4. The modem interface has no limit on how long the modem may hold a
    frame while it waits for a clear channel, so a frame can go out later
    than the wait allows for.
+5. "What a link settled" is a proposal and nothing of it is built
+   (urf-knn.68.661).  It leaves three things to the owner: whether a
+   link that a station places to us teaches anything (its SABME shows
+   that it takes one, and an XID before it shows `v22`), whether a
+   remembered `v20` should be tried as `auto` again after some longer
+   time, and whether `packetctl` should list what is remembered.
