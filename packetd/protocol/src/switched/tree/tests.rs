@@ -292,6 +292,14 @@ fn a_switch_that_hears_its_own_hello_blocks_the_port_with_the_greater_number() {
 }
 
 #[test]
+fn a_port_that_hears_the_hello_it_sent_is_blocked() {
+    let mut tree = tree("K5EEE", &[A, B]);
+    let on_a = said_by(&tree, "K5EEE", A);
+    tree.hear(on_a, A);
+    assert_eq!(tree.standings(), [(A, Blocked), (B, Open)].into());
+}
+
+#[test]
 fn a_port_whose_hello_did_not_go_out_three_times_in_a_row_starts_its_wait_over() {
     let mut tree = tree("K5EEE", &[A, B]);
     hello_times(&mut tree, 6);

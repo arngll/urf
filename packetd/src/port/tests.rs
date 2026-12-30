@@ -19,6 +19,13 @@ impl std::ops::Deref for Leaving {
     }
 }
 
+impl Leaving {
+    pub(crate) fn for_tests(frame: &'static [u8]) -> Self {
+        let frame = Bytes::from_static(frame);
+        Self { frame, mode: None, link: None, waits: Waits::AsLongAsItTakes }
+    }
+}
+
 impl Neighbor {
     pub(crate) fn sent_to_in(mode: Mode) -> Self {
         Self {
@@ -166,6 +173,11 @@ impl Mac {
         self
     }
 
+    pub(crate) fn with_security(mut self, security: crate::config::ArngllSecurity) -> Self {
+        self.security = Some(crate::security::Port::start(security).unwrap());
+        self
+    }
+
     pub(crate) fn with_digipeating(mut self, digipeat: Digipeat) -> Self {
         self.digipeat = digipeat;
         self
@@ -278,8 +290,7 @@ fn mac_accessors() {
 #[test]
 fn mac_transmit_sends_on_channel() {
     let (mac, rx) = test_mac();
-    let leaving = Leaving { frame: Bytes::from_static(b"test-frame"), mode: None, link: None };
-    mac.transmit(leaving);
+    mac.transmit(Leaving::for_tests(b"test-frame"));
     assert_eq!(rx.try_recv().expect("the frame").frame, b"test-frame"[..]);
 }
 
@@ -293,7 +304,7 @@ fn mac_transmit_full_channel_does_not_panic() {
         }))
         .with_kill_timeout(None);
     // Should log a warning, not panic.
-    mac.transmit(Leaving { frame: Bytes::from_static(b"dropped"), mode: None, link: None });
+    mac.transmit(Leaving::for_tests(b"dropped"));
 }
 
 const fn mode(modulation: Modulation, framing: Framing) -> Mode {

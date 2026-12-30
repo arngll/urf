@@ -142,6 +142,7 @@ fn transmit_request_fields() {
         payload: bytes::Bytes::from_static(&[0xDE, 0xAD]),
         skip_persistence: false,
         link: None,
+        went_out: None,
     };
     assert_eq!(req.modulation, modem_api::Modulation::Afsk1200);
     assert_eq!(req.framing, modem_api::Framing::Fx25);
@@ -482,6 +483,7 @@ fn a_frame_with_no_modem_to_send_it_is_a_warning_for_each_attempt_and_the_last_s
         payload: Bytes::from_static(b"for nobody"),
         skip_persistence: false,
         link: None,
+        went_out: None,
     };
     let warnings = warnings_while(no_modem_for(Duration::from_secs(4), Some(request)));
     let transmit: Vec<_> =
@@ -635,6 +637,7 @@ fn in_fx25(payload: &'static [u8]) -> TransmitRequest {
         payload: Bytes::from_static(payload),
         skip_persistence: false,
         link: None,
+        went_out: None,
     }
 }
 
@@ -799,4 +802,28 @@ async fn a_frame_for_a_modem_that_is_not_there_does_not_make_the_port_sending() 
     transmitting.transmit(b"for nobody");
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(transmitting.says_nothing_more_of_sending());
+}
+
+#[tokio::test]
+async fn a_hello_has_gone_out_when_the_modem_accepts_it_and_not_when_it_refuses_it() {
+    let mut transmitting = Transmitting::start().await;
+    let refused = WentOut::default();
+    let accepted = WentOut::default();
+    for went_out in [&refused, &accepted] {
+        let hello = TransmitRequest { went_out: Some(went_out.clone()), ..in_fx25(b"hello") };
+        transmitting.port.try_send(hello).unwrap();
+    }
+    let mut modem = transmitting.opened().await;
+    modem.frame().await;
+    modem.frame().await;
+    assert!(!accepted.is_told());
+    modem.answer(false, "no such channel");
+    modem.answer(true, "");
+    let told = tokio::time::timeout(PATIENCE, async {
+        while !accepted.is_told() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    told.await.expect("the modem accepted the second hello");
+    assert!(!refused.is_told());
 }

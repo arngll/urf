@@ -11,7 +11,7 @@ use urf::ax25::codec::Unnumbered;
 use crate::busy::Report;
 use crate::config::{Medium, PortConfig};
 use crate::monitor;
-use crate::port::{Description, num};
+use crate::port::{Description, Waits, WentOut, num};
 use crate::subscribers::{Subscription, Told};
 
 use urf::monitor::wire::How;
@@ -370,7 +370,7 @@ fn a_frame_is_given_to_the_modem_in_its_mode_and_on_a_wire_in_none() {
     let il2p = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p };
     let frame = sabm("N7LEM", "VK3XX-1");
     let departs = |mode| {
-        let leaving = Leaving { frame: frame.clone(), mode, link: None };
+        let leaving = Leaving { frame: frame.clone(), mode, ..leaving(b"") };
         port.transmit_to_modem(Departure { leaving, skip_persistence: false });
     };
     departs(Some(il2p));
@@ -380,7 +380,7 @@ fn a_frame_is_given_to_the_modem_in_its_mode_and_on_a_wire_in_none() {
 }
 
 fn leaving(frame: &'static [u8]) -> Leaving {
-    Leaving { frame: Bytes::from_static(frame), mode: None, link: None }
+    Leaving::for_tests(frame)
 }
 
 fn given_in_one_pass(port: &mut Port, ch: &mut TestChannels) -> Vec<(Bytes, bool)> {
@@ -614,4 +614,55 @@ fn a_port_told_to_stop_gives_the_modem_what_was_sent_to_it_first() {
     drop(in_tx);
     let given = std::iter::from_fn(|| out_rx.try_recv().ok().map(|request| request.payload));
     assert_eq!(given.collect::<Vec<_>>(), frames);
+}
+
+#[test]
+fn a_frame_that_waited_too_long_is_not_given_to_the_modem() {
+    let (mut port, mut ch) = test_port_channels();
+    let now = Instant::now();
+    let later = now + Duration::from_secs(60);
+    for (frame, waits) in [
+        (&b"sent on late"[..], Waits::SentOnUntil(now - Duration::from_secs(1))),
+        (b"sent on", Waits::SentOnUntil(later)),
+        (b"late hello", Waits::HelloUntil { until: now, went_out: WentOut::default() }),
+        (b"hello", Waits::HelloUntil { until: later, went_out: WentOut::default() }),
+    ] {
+        port.mac.transmit(Leaving { waits, ..leaving(frame) });
+    }
+    let given = given_in_one_pass(&mut port, &mut ch);
+    assert_eq!(given, [(Bytes::from("sent on"), false), (Bytes::from("hello"), false)]);
+}
+
+#[test]
+fn a_hello_is_given_to_the_modem_with_where_to_say_that_it_went_out() {
+    let (port, mut ch) = test_port_channels();
+    let went_out = WentOut::default();
+    let until = Instant::now() + Duration::from_secs(60);
+    let waits = Waits::HelloUntil { until, went_out: went_out.clone() };
+    let leaving = Leaving { waits, ..leaving(b"hello") };
+    port.transmit_to_modem(Departure { leaving, skip_persistence: false });
+    assert!(!went_out.is_told());
+    ch._out_rx.try_recv().unwrap().went_out.unwrap().tell();
+    assert!(went_out.is_told());
+}
+
+#[test]
+fn a_port_says_the_hello_of_its_switch_when_it_is_due() {
+    let (mut port, mut ch) = test_port_channels();
+    port.switch = {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        port.port_rx = rx;
+        let mac = Arc::new(Mac::station_for_tests("vhf", "NJ7P", tx).with_switch("lan"));
+        let ports = Arc::new(BTreeMap::from([(port.port_id, Arc::clone(&mac))]));
+        port.mac = mac;
+        let hello = protocol::arngll::hello::HelloTime::MINUTE;
+        let tree = crate::config::SpanningTree { hello, priority: 128 };
+        let (switch, _) = switch::Handle::new(ports, id("NJ7P"));
+        switch.with_spanning_trees(&BTreeMap::from([("lan".into(), tree)]))
+    };
+    let given = given_in_one_pass(&mut port, &mut ch);
+    assert_eq!(given.len(), 1);
+    let (_, payload) = protocol::arngll::FrameInfo::parse(&given[0].0).unwrap();
+    let said = protocol::arngll::beacon::MacCommand::parse(payload);
+    assert!(matches!(said, Ok(protocol::arngll::beacon::MacCommand::Hello(_))));
 }

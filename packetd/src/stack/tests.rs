@@ -909,3 +909,20 @@ fn a_flexnet_neighbor_is_answered_at_the_flexnet_address_and_any_other_station_i
     assert!(answered_dm(&station));
     station.stack.shutdown();
 }
+
+#[test]
+fn an_identity_with_no_arngll_address_is_refused_while_a_switch_has_its_spanning_tree_on() {
+    let (wire_tx, _wire) = crossbeam_channel::unbounded();
+    let mac = port::Mac::for_tests("vhf", id("NJ7P-1"), wire_tx).with_switch("lan");
+    let ports = Arc::new(BTreeMap::from([(VHF, Arc::new(mac))]));
+    let (switch, _management) = switch::Handle::waiting(ports, id("NJ7P"));
+    let hello = protocol::arngll::hello::HelloTime::MINUTE;
+    let tree = crate::config::SpanningTree { hello, priority: 128 };
+    let switch = switch.with_spanning_trees(&BTreeMap::from([("lan".into(), tree)]));
+    let stack = Stack::new(switch, None, None, None);
+
+    let unnamed = answering_on_vhf(None);
+    assert_eq!(stack.configure(None, unnamed.clone()), Err(Refused::NoArngllAddress));
+    let arngll = Some(urf::arngll::Address::parse("NJ7P").unwrap());
+    assert!(stack.configure(None, Identity { arngll, ..unnamed }).is_ok());
+}

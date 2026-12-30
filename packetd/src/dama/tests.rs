@@ -7,7 +7,7 @@ use bytes::Bytes;
 use super::*;
 
 fn leaving(frame: &'static [u8]) -> Leaving {
-    Leaving { frame: Bytes::from_static(frame), mode: None, link: None }
+    Leaving::for_tests(frame)
 }
 
 fn turn(answer: &[&'static [u8]], data: &[&'static [u8]]) -> Report {
