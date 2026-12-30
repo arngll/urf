@@ -25,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 use crate::monitor::wire::{Event, Watch, Watched};
 use crate::packet::identity::Identity;
 use crate::packet::wire::Settings;
-use crate::packet::{Control, Error, Handle, calls as protocols};
+use crate::packet::{Control, Error, Gone, Handle, calls as protocols};
 use crate::retry::Backoff;
 use crate::session;
 use crate::station;
@@ -578,14 +578,9 @@ impl Attaching {
     }
 
     async fn keep(self, client: Handle) {
-        let over = client.registration().borrow().over();
-        let keeping = async {
-            self.offer(&client).await;
-            let _ = self.registered.send(Some(client.clone()));
-            monitor(&client, &self.monitor).await;
-        };
-        over.run_until_cancelled(keeping).await;
-        over.cancelled().await;
+        self.offer(&client).await;
+        let _ = self.registered.send(Some(client.clone()));
+        monitor(&client, &self.monitor).await;
         let _ = self.registered.send(None);
     }
 
@@ -614,7 +609,6 @@ impl Attaching {
                 tokio::join!(monitor(&handle, &self.monitor), serving);
             };
             over.run_until_cancelled(serving).await;
-            over.cancelled().await;
             let _ = self.registered.send(None);
             if bringing_up.is_cancelled() {
                 return;
@@ -703,14 +697,14 @@ async fn monitor(handle: &Handle, events: &broadcast::Sender<Event>) {
         ax25: None,
         arngll: None,
     };
+    let mut backoff = retrying();
     let mut monitor = loop {
         match handle.monitor(everything.clone()).await {
             Ok(monitor) => break monitor,
-            Err(why) => {
-                log::warn!("packetd will not be monitored: {why}");
-                tokio::time::sleep(LONGEST_RETRY).await;
-            }
+            Err(Error::Gone(Gone::Ended)) => return,
+            Err(why) => log::warn!("packetd will not be monitored: {why}"),
         }
+        tokio::time::sleep(backoff.wait()).await;
     };
     while let Some(event) = monitor.next().await {
         let _ = events.send(event);

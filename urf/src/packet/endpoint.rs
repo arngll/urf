@@ -126,7 +126,10 @@ impl<B: Binds> Listening<B> {
             };
             ::log::debug!("an endpoint is gone: {why}");
             self.bound.send_replace(false);
-            self.bind().await;
+            if let Err(why) = self.bind_again().await {
+                ::log::debug!("an endpoint has ended: {why}");
+                return;
+            }
             opened = self.events().await;
             self.bound.send_replace(opened.is_ok());
         }
@@ -145,12 +148,20 @@ impl<B: Binds> Listening<B> {
         }
     }
 
-    async fn bind(&mut self) {
+    async fn bind_again(&mut self) -> Result<(), Gone> {
         let handle = self.held.handle.clone();
         let asked = self.asked.borrow().clone();
-        let bound = retrying().until_ok("binding again", || handle.bound::<B>(&asked)).await;
-        (self.held, self.endpoint) = bound;
+        let mut backoff = retrying();
+        (self.held, self.endpoint) = loop {
+            match handle.bound::<B>(&asked).await {
+                Ok(bound) => break bound,
+                Err(Error::Gone(Gone::Ended)) => return Err(Gone::Ended),
+                Err(why) => ::log::warn!("binding again: {why}"),
+            }
+            tokio::time::sleep(backoff.wait()).await;
+        };
         self.current.send_replace((self.held.clone(), self.endpoint.clone()));
+        Ok(())
     }
 
     async fn close(&self) {
