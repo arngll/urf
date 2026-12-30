@@ -258,17 +258,114 @@ fn a_stream_cuts_nothing_between_the_segments_of_a_packet() {
     assert_eq!(i_frames_of(&port_rx), text(&["hello"]));
 }
 
+struct Compressing {
+    lt: LinkThread,
+    frame_tx: FrameTx,
+    port_rx: crossbeam_channel::Receiver<crate::port::Leaving>,
+    stream: session::Session,
+    modulus: Modulus,
+}
+
+impl Compressing {
+    fn at(modulus: Modulus) -> Self {
+        let (mut lt, frame_tx, port_rx, stream) = connected_at(modulus, true);
+        assert_eq!(answered(&mut lt, Ask::Set(Setting::Stream(true))), None);
+        Self { lt, frame_tx, port_rx, stream, modulus }
+    }
+
+    fn writes(&mut self, data: &Bytes, at: Instant) {
+        self.stream.send(Pid::NoLayer3, data.clone()).unwrap();
+        stepped(&mut self.lt, at);
+    }
+
+    fn hears(&mut self, kind: SupervisoryKind, nr: u8, at: Instant) {
+        hear_at(&mut self.lt, &self.frame_tx, &peer_says(kind, nr), at);
+    }
+
+    fn sent(&self) -> Vec<(Pid, Bytes)> {
+        i_frames(&self.port_rx, self.modulus)
+    }
+}
+
+fn inflated(frames: Vec<(Pid, Bytes)>) -> Vec<u8> {
+    let mut compression = CompressSession::new();
+    let mut text = Vec::new();
+    for (pid, data) in frames {
+        match compression.decompress_inbound(pid, data) {
+            DecompressResult::Data(data) | DecompressResult::Decompressed(_, data) => {
+                text.extend_from_slice(&data);
+            }
+            DecompressResult::Accumulating => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    text
+}
+
 #[test]
-fn a_stream_is_neither_segmented_nor_compressed_on_a_link_that_does_both() {
-    let (mut lt, _frame_tx, port_rx, session) = connected_at(Modulus::Mod128, true);
-    assert_eq!(answered(&mut lt, Ask::Set(Setting::Stream(true))), None);
-    let data = counted_lines(300);
-    session.send(Pid::NoLayer3, data.clone()).unwrap();
-    lt.process_requests();
+fn a_stream_goes_in_one_compressed_batch_on_a_link_that_compresses() {
+    for modulus in [Modulus::Mod8, Modulus::Mod128] {
+        let mut link = Compressing::at(modulus);
+        let data = counted_lines(600);
+        link.writes(&data, Instant::now());
+        let batch = compressed_batch(&data);
+        assert_eq!(batch.len(), 2);
+        assert_eq!(link.sent(), batch);
+    }
+}
+
+#[test]
+fn a_stream_that_does_not_compress_goes_plain_and_unsegmented_on_a_link_that_compresses() {
+    let mut link = Compressing::at(Modulus::Mod128);
+    let data: Bytes = (0..=255).chain((0..44).rev()).collect();
+    link.writes(&data, Instant::now());
     assert_eq!(
-        i_frames(&port_rx, Modulus::Mod128),
+        link.sent(),
         [(Pid::NoLayer3, data.slice(..256)), (Pid::NoLayer3, data.slice(256..))]
     );
+}
+
+#[test]
+fn what_a_stream_wrote_while_the_peer_was_busy_is_compressed_together_and_each_write_counted() {
+    let mut link = Compressing::at(Modulus::Mod8);
+    let now = Instant::now();
+    link.hears(SupervisoryKind::Rnr, 0, now);
+    let data = counted_lines(600);
+    for write in writes(&data, 200) {
+        link.writes(&write, now);
+    }
+    assert_eq!(link.sent(), []);
+    link.hears(SupervisoryKind::Rr, 0, now + Duration::from_secs(2));
+    assert_eq!(link.sent(), compressed_batch(&data));
+    let counted = |link: &Compressing| {
+        let figures = link.stream.figures();
+        (figures.taken, figures.acknowledged, figures.sending.unsent)
+    };
+    assert_eq!(counted(&link), (3, 0, 0));
+    link.hears(SupervisoryKind::Rr, 1, now + Duration::from_secs(3));
+    assert_eq!(counted(&link), (3, 0, 0));
+    link.hears(SupervisoryKind::Rr, 2, now + Duration::from_secs(4));
+    assert_eq!(counted(&link), (3, 3, 0));
+}
+
+#[test]
+fn a_batch_of_a_stream_takes_nothing_written_after_the_remainder_the_stream_still_holds() {
+    let mut link = Compressing::at(Modulus::Mod8);
+    let began = Instant::now();
+    let at = |ms| began + Duration::from_millis(ms);
+    link.hears(SupervisoryKind::Rnr, 0, at(0));
+    let data = counted_lines(1320);
+    for (write, ms) in writes(&data, 220).iter().zip([0, 100, 200, 300, 400, 410]) {
+        link.writes(write, at(ms));
+    }
+    assert_eq!(link.stream.figures().taken, 5);
+    link.hears(SupervisoryKind::Rr, 0, at(450));
+    let first = compressed_batch(&data[..1024]);
+    assert_eq!(link.sent(), first);
+    link.hears(SupervisoryKind::Rr, u8::try_from(first.len()).unwrap(), at(2000));
+    stepped(&mut link.lt, at(2000));
+    assert!(link.lt.step(Woke::Timeout, at(3000)));
+    assert_eq!(inflated(link.sent()), data[1024..]);
 }
 
 #[test]
