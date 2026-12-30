@@ -182,12 +182,8 @@ impl Router {
             log::info!("{caller} called {}: refused, the station is barred", arrival.called);
         }
         let mut line = refusal.to_string().into_bytes();
-        line.extend_from_slice(self.terminal().config.line_ending.as_bytes());
+        line.extend_from_slice(Terminal::radio().config.line_ending.as_bytes());
         circuit.refuse(Bytes::from(line)).await;
-    }
-
-    fn terminal(&self) -> Terminal {
-        Terminal::radio()
     }
 
     fn talk(port: ttylink::Port, arrival: &Arrival, terminal: Terminal, circuit: Circuit) {
@@ -239,7 +235,7 @@ impl urf::session::Router for Router {
             }
             Serving::TtyLink(port) => {
                 if let Ok(established) = call.answer().await {
-                    Self::talk(port, &arrival, self.terminal(), established.circuit);
+                    Self::talk(port, &arrival, Terminal::radio(), established.circuit);
                 }
             }
         }

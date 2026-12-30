@@ -785,7 +785,7 @@ mod netrom_calls {
         assert_eq!(users, [Some(user.clone()), Some(user)]);
         let options: Vec<_> = dials.into_iter().map(|dial| dial.options).collect();
         let stream = v1::netrom::Option::from(netrom::wire::Setting::Stream(true));
-        assert_eq!(options, [[stream.clone()], [stream]]);
+        assert_eq!(options, [[stream], [stream]]);
         let bind = v1::netrom::Bind {
             name: Some(v1::netrom::Name { station: None, advertise: vec![], families: vec![] }),
             backlog: None,
