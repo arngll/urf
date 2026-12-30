@@ -53,15 +53,15 @@ fn read_nothing(asked: usize, received: ssize_t) -> bool {
 
 fn empty(kind: Kind, flags: c_int) -> Empty {
     match kind {
-        Kind::Seqpacket => Empty::Ask { peeked: flags & libc::MSG_PEEK != 0 },
+        Kind::Seqpacket | Kind::Stream => Empty::Ask { peeked: flags & libc::MSG_PEEK != 0 },
         Kind::Dgram | Kind::Raw | Kind::Packet => Empty::Datagram,
     }
 }
 
 fn attached(kind: Kind, flags: c_int) -> Attached {
     match kind {
-        Kind::Seqpacket if flags & libc::MSG_PEEK != 0 => Attached::CallPeeked,
-        Kind::Seqpacket => Attached::CallTaken,
+        Kind::Seqpacket | Kind::Stream if flags & libc::MSG_PEEK != 0 => Attached::CallPeeked,
+        Kind::Seqpacket | Kind::Stream => Attached::CallTaken,
         Kind::Dgram | Kind::Raw | Kind::Packet => Attached::Address,
     }
 }

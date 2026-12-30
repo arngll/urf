@@ -15,6 +15,7 @@ pub enum Family {
 #[strum(serialize_all = "lowercase")]
 pub enum Kind {
     Seqpacket,
+    Stream,
     Dgram,
     Raw,
     Packet,
@@ -33,7 +34,7 @@ pub enum NameError {
     Form,
     #[error("the family is not ax25, netrom, rose or packet")]
     Family,
-    #[error("the type is not seqpacket, dgram, raw or packet")]
+    #[error("the type is not seqpacket, stream, dgram, raw or packet")]
     Kind,
     #[error("the cookie is not lowercase hexadecimal without leading zeros")]
     Cookie,

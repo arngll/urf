@@ -10,7 +10,7 @@ use rustix::process::{Uid, geteuid};
 use tokio::sync::watch;
 use urf::ax25::wire::ClientPid;
 use urf::packet::calls::{self, CircuitStatus};
-use urf::packet::wire::Settings;
+use urf::packet::wire::{Kind as CircuitKind, Setting, Settings};
 use urf::packet::{Closed, NotConnected};
 use urf::station;
 use urf::station::wire::Identity;
@@ -103,6 +103,7 @@ pub(crate) trait Connection: Sized {
     const DOMAIN: i32;
     const STILL_CONNECTING: StillConnecting;
 
+    fn circuit(&self) -> CircuitKind;
     fn bind(
         &mut self,
         octets: &[u8],
@@ -411,10 +412,12 @@ impl Socket {
             Owner::Ours { .. } if type_flags & SOCK_TYPE_MASK >= SOCK_MAX => Err(Errno::INVAL),
             Owner::Ours { family: Family::Ax25, kind } => ax25(kind, protocol, privilege),
             Owner::Ours { family: Family::Netrom, kind } => {
-                seqpacket_only(kind, protocol, Socket::Netrom(netrom::Connection::new()))
+                let circuit = circuit_of(kind, protocol)?;
+                Ok(Socket::Netrom(netrom::Connection::new(circuit)))
             }
             Owner::Ours { family: Family::Rose, kind } => {
-                seqpacket_only(kind, protocol, Socket::Rose(rose::Connection::new()))
+                let circuit = circuit_of(kind, protocol)?;
+                Ok(Socket::Rose(rose::Connection::new(circuit)))
             }
             Owner::Ours { family: Family::Packet, kind } => packet(kind, protocol, privilege),
         }
@@ -431,10 +434,26 @@ impl Socket {
 
     pub(crate) fn kind(&self) -> Kind {
         match self {
-            Self::Ax25(Ax25::Connection(_)) | Self::Netrom(_) | Self::Rose(_) => Kind::Seqpacket,
+            Self::Ax25(Ax25::Connection(connection)) => kind_with(connection.circuit()),
+            Self::Netrom(connection) => kind_with(connection.circuit()),
+            Self::Rose(connection) => kind_with(connection.circuit()),
             Self::Ax25(Ax25::Datagram(datagram)) => datagram.kind().into(),
             Self::Packet(packet) => packet.kind().into(),
         }
+    }
+}
+
+fn kind_with(circuit: CircuitKind) -> Kind {
+    match circuit {
+        CircuitKind::Packet => Kind::Seqpacket,
+        CircuitKind::Stream => Kind::Stream,
+    }
+}
+
+fn stream<T: Setting>(circuit: CircuitKind) -> Option<T> {
+    match circuit {
+        CircuitKind::Packet => None,
+        CircuitKind::Stream => Some(T::STREAM),
     }
 }
 
@@ -445,9 +464,9 @@ fn ax25(kind: Option<Kind>, protocol: i32, privilege: Privilege) -> Result<Socke
         privilege.require_privileged()?;
     }
     let pid = match (kind, pid) {
-        (Kind::Seqpacket | Kind::Dgram, 0 | PF_AX25) => AX25_P_TEXT,
+        (Kind::Seqpacket | Kind::Stream | Kind::Dgram, 0 | PF_AX25) => AX25_P_TEXT,
         (
-            Kind::Seqpacket,
+            Kind::Seqpacket | Kind::Stream,
             AX25_P_SEGMENT | AX25_P_ARP | AX25_P_IP | AX25_P_NETROM | AX25_P_ROSE,
         ) => return Err(Errno::SOCKTNOSUPPORT),
         _ => pid,
@@ -457,19 +476,23 @@ fn ax25(kind: Option<Kind>, protocol: i32, privilege: Privilege) -> Result<Socke
 
 fn ax25_of(kind: Kind, pid: u8) -> Result<Ax25, Errno> {
     match kind {
-        Kind::Seqpacket => {
-            let pid = ClientPid::try_from(pid).map_err(|_| Errno::SOCKTNOSUPPORT)?;
-            Ok(Ax25::Connection(ax25::Connection::new(pid)))
-        }
+        Kind::Seqpacket => ax25_connection(CircuitKind::Packet, pid),
+        Kind::Stream => ax25_connection(CircuitKind::Stream, pid),
         Kind::Dgram => Ok(Ax25::Datagram(ax25::Datagram::new(ax25::Type::Dgram, pid))),
         Kind::Raw => Ok(Ax25::Datagram(ax25::Datagram::new(ax25::Type::Raw, pid))),
         Kind::Packet => Err(Errno::SOCKTNOSUPPORT),
     }
 }
 
-fn seqpacket_only(kind: Option<Kind>, protocol: i32, socket: Socket) -> Result<Socket, Errno> {
+fn ax25_connection(circuit: CircuitKind, pid: u8) -> Result<Ax25, Errno> {
+    let pid = ClientPid::try_from(pid).map_err(|_| Errno::SOCKTNOSUPPORT)?;
+    Ok(Ax25::Connection(ax25::Connection::new(circuit, pid)))
+}
+
+fn circuit_of(kind: Option<Kind>, protocol: i32) -> Result<CircuitKind, Errno> {
     match (kind, protocol) {
-        (Some(_), 0) => Ok(socket),
+        (Some(Kind::Seqpacket), 0) => Ok(CircuitKind::Packet),
+        (Some(Kind::Stream), 0) => Ok(CircuitKind::Stream),
         _ => Err(Errno::SOCKTNOSUPPORT),
     }
 }
@@ -480,7 +503,7 @@ fn packet(kind: Option<Kind>, protocol: i32, privilege: Privilege) -> Result<Soc
         Kind::Packet => packet::Type::Packet,
         Kind::Raw => packet::Type::Raw,
         Kind::Dgram => packet::Type::Dgram,
-        Kind::Seqpacket => return Err(Errno::SOCKTNOSUPPORT),
+        Kind::Seqpacket | Kind::Stream => return Err(Errno::SOCKTNOSUPPORT),
     };
     let all = i32::from(linux::packet::ETH_P_ALL.to_be());
     let frames = if protocol == all { Frames::All } else { Frames::Ax25 };

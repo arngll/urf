@@ -235,7 +235,9 @@ impl Datagram {
         payload: Bytes,
         interfaces: &Interfaces,
     ) -> Result<Unconnected, Errno> {
-        let Sending { address, port, state } = self.block.sending(payload.len(), interfaces)?;
+        let sending = self.block.sending(interfaces)?;
+        sending.check_length(payload.len())?;
+        let Sending { address, port, state, .. } = sending;
         let peer = match octets {
             Some(octets) => Peer::called(SockaddrOctets::read(octets)?, Iamdigi::Off)?,
             None => state.clone().ok_or(Errno::NOTCONN)?,

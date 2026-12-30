@@ -7,9 +7,10 @@ decide where each frame is cut.  The second is the **effective packet
 size**, the size at which packetd cuts a stream at a given moment, which
 moves between a floor and the configured paclen as the channel changes.
 
-Of the stages below, the first and the third are built: a circuit of any
-of the three protocols may be a stream, and our own programs' circuits
-are streams.  A stream is cut at the paclen, and the effective packet
+Of the stages below, the first three are built: a circuit of any of the
+three protocols may be a stream, a program behind lsockemud opens one
+with `SOCK_STREAM`, and our own programs' circuits are streams.  A
+stream is cut at the paclen, and the effective packet
 size is the paclen until the fourth stage is built.  The open points are
 listed at the end.
 
@@ -30,11 +31,10 @@ full frames would have carried the same octets.  And because a write is
 a unit that packetd may not join to another or cut differently, packetd
 cannot do better even when it knows better.
 
-The same gap shows in the sockets.  Linux refuses
+The same gap shows in Linux's sockets.  Linux refuses
 `socket(AF_AX25, SOCK_STREAM, …)`, and the same call for NET/ROM and
-ROSE, with `ESOCKTNOSUPPORT`, and lsockemud does as Linux does.  A
-program written for a stream has to be rewritten around packets before
-it can use the stack at all.
+ROSE, with `ESOCKTNOSUPPORT`.  A program written for a stream has to be
+rewritten around packets before it can use Linux's stack at all.
 
 The size itself is the other half.  A port's `paclen` is one number,
 chosen by the operator once.  On a quiet channel the best frame is the
@@ -343,16 +343,20 @@ well it predicts.  This is the first open point.
 socket as a Unix stream socket to lsockemud, where a `SOCK_SEQPACKET`
 socket is a Unix sequenced-packet socket, so partial reads, `MSG_PEEK`,
 `poll` and the rest of what a program expects of a stream come from the
-kernel's own implementation.  A listening stream socket accepts stream
-sockets.  `AX25_PACLEN` on a stream socket asks for a lower ceiling for
-that circuit, as it asks for a paclen on a packet socket.  The sockets
-have no call that flushes, so a program behind one is served by the
-quiet time.
+kernel's own implementation.  The protocol of a NET/ROM or ROSE socket
+is 0, as it is for `SOCK_SEQPACKET`.  A listening stream socket accepts
+stream sockets.  `AX25_PACLEN` on a stream socket asks for a lower
+ceiling for that circuit, as it asks for a paclen on a packet socket.
+The sockets have no call that flushes, so a program behind one is served
+by the quiet time.  The options that put an octet in front of each
+packet, `AX25_PIDINCL` and `ROSE_QBITINCL`, do not exist on a stream
+socket and fail with `ENOPROTOOPT`.
 
 Linux refuses these calls, so no program written for Linux makes them,
 and none can be surprised by the answer.  This is an addition and not an
-erratum; lsockemud's document says that it is one.  lsockemud's test that
-`SOCK_STREAM` is refused is replaced by tests of what it then does.
+erratum.  The section "Stream sockets" of lsockemud's
+[document](../../lsockemud/design/linux-sockets.md) says so, and says
+what each call, option and flag does on one.
 
 ## What changes in the packet interface
 

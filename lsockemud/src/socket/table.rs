@@ -6,7 +6,7 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
-use rax25_wire::{Family, Kind, Reply};
+use rax25_wire::{Family, Reply};
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
@@ -171,7 +171,7 @@ impl Live {
     }
 
     fn accept(&mut self, accepted: Accepted) -> io::Result<OwnedFd> {
-        let Pair { cookie, inode, ours, program } = Pair::new(accepted.family(), Kind::Seqpacket)?;
+        let Pair { cookie, inode, ours, program } = Pair::new(accepted.family(), accepted.kind())?;
         let host = self.host.clone();
         let table = self.table()?;
         let handle =

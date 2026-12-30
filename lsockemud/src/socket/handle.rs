@@ -3,13 +3,13 @@
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
-use rax25_wire::{Call, Family, Monotonic, Reply};
+use rax25_wire::{Call, Family, Kind, Monotonic, Reply};
 use rustix::io::Errno;
 use rustix::process::Uid;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-use super::{Ax25, Connection, Host, Socket, Table, ax25, netrom, rose};
+use super::{Ax25, Connection, Host, Socket, Table, ax25, kind_with, netrom, rose};
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
 use crate::pair::{Cookie, End, Inode};
@@ -61,6 +61,14 @@ impl Accepted {
             Self::Netrom(_) => Family::Netrom,
             Self::Rose(_) => Family::Rose,
         }
+    }
+
+    pub(crate) fn kind(&self) -> Kind {
+        kind_with(match self {
+            Self::Ax25(accepted) => accepted.state.circuit(),
+            Self::Netrom(accepted) => accepted.state.circuit(),
+            Self::Rose(accepted) => accepted.state.circuit(),
+        })
     }
 }
 

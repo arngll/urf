@@ -9,7 +9,7 @@ use rustix::io::Errno;
 use urf::ax25::wire::NeighborLinked;
 use urf::packet;
 use urf::packet::calls::{self, Bind, CircuitStatus, Never, Rose};
-use urf::packet::wire::{Conflict, Settings};
+use urf::packet::wire::{Conflict, Kind as CircuitKind, Settings};
 use urf::rose::wire::{
     self, CallState, CallStatus, Caller, Cause, Cleared, DIGIPEATERS, Dial, Digipeaters, Party,
     Requested, Setting, Station, UserData,
@@ -58,6 +58,7 @@ pub(crate) struct Hold {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Connection {
+    circuit: CircuitKind,
     binding: Binding,
     options: Options,
     placed: Option<Placed>,
@@ -165,8 +166,9 @@ impl names::Protocol for Rose {
 }
 
 impl Connection {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(circuit: CircuitKind) -> Self {
         Self {
+            circuit,
             binding: Binding::Unbound(Unbound::Unconnected),
             options: Options::default(),
             placed: None,
@@ -187,6 +189,10 @@ impl socket::Connection for Connection {
     const LEVEL: i32 = SOL_ROSE;
     const DOMAIN: i32 = libc::AF_ROSE;
     const STILL_CONNECTING: StillConnecting = StillConnecting::Already;
+
+    fn circuit(&self) -> CircuitKind {
+        self.circuit
+    }
 
     fn bind(
         &mut self,
@@ -274,6 +280,7 @@ impl socket::Connection for Connection {
         if level != SOL_ROSE {
             return Err(Errno::NOPROTOOPT);
         }
+        self.check_option(name)?;
         let option = Sockopt::read(name, value)?;
         self.options.set(option);
         let reply = Reply::done(Vec::new());
@@ -325,6 +332,7 @@ impl socket::Connection for Connection {
     }
 
     fn option(&self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
+        self.check_option(name)?;
         let length = OptionLength::new(length)?;
         Ok(self.options.get(SockoptName::read(name)?).write(length))
     }
@@ -424,7 +432,7 @@ impl socket::Connection for Connection {
     fn decide_call(&self, caller: &Caller, waiting: u32, _: &Interfaces) -> CallDecision<Self> {
         let Some(backlog) = self.bound_backlog() else { return CallDecision::Refuse };
         let Queue::Room = backlog.queue(waiting) else { return CallDecision::Refuse };
-        let Ok(settings) = self.options.settings() else { return CallDecision::Refuse };
+        let Ok(settings) = self.options.settings(self.circuit) else { return CallDecision::Refuse };
         let peer = Sockaddr::new(caller.remote, caller.via.iter().rev().copied());
         let written = peer.write();
         let stage = match self.options.defer() {
@@ -432,7 +440,7 @@ impl socket::Connection for Connection {
             Defer::On => Stage::Ringing { peer: peer.clone() },
         };
         let sockaddr = Sockaddr::new(caller.local, caller.called_via.iter().copied());
-        let mut socket = Self::new();
+        let mut socket = Self::new(self.circuit);
         socket.facilities = Some(Facilities {
             local: sockaddr.clone(),
             remote: peer,
@@ -561,6 +569,15 @@ impl socket::Connection for Connection {
 }
 
 impl Connection {
+    fn check_option(&self, name: i32) -> Result<(), Errno> {
+        match self.circuit {
+            CircuitKind::Stream if SockoptName::read(name) == Ok(SockoptName::Qbitincl) => {
+                Err(Errno::NOPROTOOPT)
+            }
+            CircuitKind::Packet | CircuitKind::Stream => Ok(()),
+        }
+    }
+
     fn cleared(&mut self, cleared: &Cleared) {
         self.cause = cleared.cause;
         if let Some(facilities) = &mut self.facilities {
@@ -596,7 +613,7 @@ impl Connection {
         let via = Digipeaters::called_side(peer.path()?)
             .with_calling_side(from.path()?)
             .ok_or(Errno::INVAL)?;
-        let options = self.options.settings().map_err(|_| Errno::INVAL)?;
+        let options = self.options.settings(self.circuit).map_err(|_| Errno::INVAL)?;
         let destination = peer.address();
         let called = peer.called();
         let dial = Dial { destination, called, via, options, user_data: UserData::default() };
@@ -623,7 +640,9 @@ impl Connection {
         if let Binding::Bound(bound) = &mut self.binding
             && let Stage::Ringing { peer } = &bound.stage
         {
-            let Ok(settings) = self.options.settings() else { return Err(Errno::INVAL) };
+            let Ok(settings) = self.options.settings(self.circuit) else {
+                return Err(Errno::INVAL);
+            };
             bound.stage = Stage::Answering { peer: peer.clone(), settings };
         }
         Ok(Decision::Reply(Reply::done(Vec::new())))
@@ -739,12 +758,12 @@ impl Options {
         Qbitincl::of(self.get(SockoptName::Qbitincl).int())
     }
 
-    fn settings(&self) -> Result<Settings<Setting>, Conflict> {
-        let circuit = self.iter().filter_map(|option| match option {
+    fn settings(&self, circuit: CircuitKind) -> Result<Settings<Setting>, Conflict> {
+        let set = self.iter().filter_map(|option| match option {
             Sockopt::Circuit(circuit) => Some(Setting::from(circuit)),
             Sockopt::Defer(_) | Sockopt::Qbitincl(_) => None,
         });
-        Settings::new(circuit.collect())
+        Settings::new(socket::stream(circuit).into_iter().chain(set).collect())
     }
 }
 

@@ -9,7 +9,7 @@ use rustix::io::Errno;
 use urf::ax25::wire::{self, Behalf, Caller, ClientPid, Dial, Path, Received, Setting, Under};
 use urf::packet;
 use urf::packet::calls::{Ax25, Bind, CircuitStatus, Never};
-use urf::packet::wire::{Conflict, Settings};
+use urf::packet::wire::{Conflict, Kind as CircuitKind, Settings};
 use urf::station;
 use urf::{interface, port};
 
@@ -81,6 +81,7 @@ pub(crate) enum Ports<P> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Connection {
+    circuit: CircuitKind,
     pid: ClientPid,
     carries: Carries,
     block: ControlBlock<State>,
@@ -126,6 +127,7 @@ struct Sending<'a, S> {
     address: station::Id,
     port: &'a Port,
     state: &'a S,
+    mtu: u32,
 }
 
 type State = connection::State<Peer>;
@@ -237,8 +239,8 @@ impl names::Protocol for Ax25 {
 }
 
 impl Connection {
-    pub(crate) fn new(pid: ClientPid) -> Self {
-        Self { pid, carries: Carries::OwnPid, block: ControlBlock::new(), error: None }
+    pub(crate) fn new(circuit: CircuitKind, pid: ClientPid) -> Self {
+        Self { circuit, pid, carries: Carries::OwnPid, block: ControlBlock::new(), error: None }
     }
 }
 
@@ -252,6 +254,10 @@ impl socket::Connection for Connection {
     const LEVEL: i32 = SOL_AX25;
     const DOMAIN: i32 = libc::AF_AX25;
     const STILL_CONNECTING: StillConnecting = StillConnecting::InProgress;
+
+    fn circuit(&self) -> CircuitKind {
+        self.circuit
+    }
 
     fn decide(
         &mut self,
@@ -294,7 +300,7 @@ impl socket::Connection for Connection {
         }
         let peer = Peer::called(given, *iamdigi)?;
         let carries = Carries::asked(*pidincl, peer.placed_from());
-        let place = place(&peer, *address, ports, carries, self.pid, options)?;
+        let place = place(&peer, *address, ports, self.circuit, carries, self.pid, options)?;
         self.carries = carries;
         Ok(state.connecting(peer, place, mode))
     }
@@ -332,6 +338,7 @@ impl socket::Connection for Connection {
         value: &[u8],
         interfaces: &Interfaces,
     ) -> Result<Decision<Self>, Errno> {
+        self.check_option(name)?;
         let set = self.block.setsockopt(level, name, value, interfaces)?;
         let reply = Reply::done(Vec::new());
         match set {
@@ -364,6 +371,7 @@ impl socket::Connection for Connection {
     }
 
     fn option(&self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
+        self.check_option(name)?;
         self.block.ax25_option(name, length)
     }
 
@@ -465,7 +473,8 @@ impl socket::Connection for Connection {
             return CallDecision::Refuse;
         };
         let carries = self.carries_when_answered();
-        let Ok(settings) = self.block.options.answering(carries.setting(self.pid)) else {
+        let carries = carries.setting(self.pid);
+        let Ok(settings) = self.block.options.answering(self.circuit, carries) else {
             return CallDecision::Refuse;
         };
         let Some(peer) = self.peer_of(caller) else { return CallDecision::Refuse };
@@ -570,7 +579,21 @@ impl Connection {
             pidincl: self.block.pidincl,
             iamdigi: self.block.iamdigi,
         };
-        Self { pid: self.pid, carries: self.carries_when_answered(), block, error: None }
+        Self {
+            circuit: self.circuit,
+            pid: self.pid,
+            carries: self.carries_when_answered(),
+            block,
+            error: None,
+        }
+    }
+
+    fn check_option(&self, name: i32) -> Result<(), Errno> {
+        const PIDINCL: SockoptName = SockoptName::Socket(SocketOptionName::Pidincl);
+        match self.circuit {
+            CircuitKind::Stream if SockoptName::read(name) == Ok(PIDINCL) => Err(Errno::NOPROTOOPT),
+            CircuitKind::Packet | CircuitKind::Stream => Ok(()),
+        }
     }
 
     fn info(&self, form: InfoForm) -> Decision<Self> {
@@ -625,10 +648,13 @@ impl Connection {
         interfaces: &Interfaces,
     ) -> Result<Decision<Self>, Errno> {
         sending_flags(flags)?;
-        let Sending { state, .. } = self.block.sending(payload.len(), interfaces)?;
+        let sending = self.block.sending(interfaces)?;
+        if self.circuit == CircuitKind::Packet {
+            sending.check_length(payload.len())?;
+        }
         let destination = Sockaddr::read(octets)?.address();
         let reply = Reply::Done { result: payload.len() as i64, data: Vec::new() };
-        match state {
+        match sending.state {
             State::Established { peer, .. } | State::Connected { peer }
                 if peer.destination == destination =>
             {
@@ -649,6 +675,12 @@ impl Connection {
             | State::Connected { .. }
             | State::Listening { .. } => Err(Errno::ISCONN),
         }
+    }
+}
+
+impl<S> Sending<'_, S> {
+    fn check_length(&self, length: usize) -> Result<(), Errno> {
+        if length > self.mtu as usize { Err(Errno::MSGSIZE) } else { Ok(()) }
     }
 }
 
@@ -687,16 +719,13 @@ impl<S> ControlBlock<S> {
         self.binding = Binding::Bound { address: hold.address, state };
     }
 
-    fn sending(&self, length: usize, interfaces: &Interfaces) -> Result<Sending<'_, S>, Errno> {
+    fn sending(&self, interfaces: &Interfaces) -> Result<Sending<'_, S>, Errno> {
         let Binding::Bound { address, state } = &self.binding else {
             return Err(Errno::ADDRNOTAVAIL);
         };
         let Ports::One(port) = &self.ports else { return Err(Errno::NETUNREACH) };
         let interface = interfaces.by_name(port.interface.as_str()).ok_or(Errno::NETUNREACH)?;
-        if length > interface.mtu as usize {
-            return Err(Errno::MSGSIZE);
-        }
-        Ok(Sending { address: *address, port, state })
+        Ok(Sending { address: *address, port, state, mtu: interface.mtu })
     }
 
     fn info(&self, data_link: DataLink, form: InfoForm) -> Vec<u8> {
@@ -834,15 +863,23 @@ impl Options {
         self.circuit.set(circuit);
     }
 
-    fn settings(&self, carries: Option<Setting>) -> Result<Settings<Setting>, Conflict> {
+    fn settings(
+        &self,
+        circuit: CircuitKind,
+        carries: Option<Setting>,
+    ) -> Result<Settings<Setting>, Conflict> {
         let set = self.circuit.iter().map(CircuitOption::setting);
-        Settings::new(carries.into_iter().chain(set).collect())
+        Settings::new(carries.into_iter().chain(socket::stream(circuit)).chain(set).collect())
     }
 
-    fn answering(&self, carries: Setting) -> Result<Settings<Setting>, Conflict> {
+    fn answering(
+        &self,
+        circuit: CircuitKind,
+        carries: Setting,
+    ) -> Result<Settings<Setting>, Conflict> {
         let set = self.circuit.iter().filter(|option| !LEFT_TO_PACKETD.contains(&option.name()));
         let set = set.map(CircuitOption::setting);
-        Settings::new([carries].into_iter().chain(set).collect())
+        Settings::new([carries].into_iter().chain(socket::stream(circuit)).chain(set).collect())
     }
 }
 
@@ -885,6 +922,7 @@ fn place(
     peer: &Peer,
     source: station::Id,
     port: &Ports<Port>,
+    circuit: CircuitKind,
     carries: Carries,
     pid: ClientPid,
     options: &Options,
@@ -892,7 +930,8 @@ fn place(
     let Ports::One(port) = port else { return Err(Errno::HOSTUNREACH) };
     let ports = Ports::One(port.name.clone());
     let Some((&digipeater, behind)) = peer.via[..peer.repeated].split_last() else {
-        let options = options.settings(Some(carries.setting(pid))).map_err(|_| Errno::INVAL)?;
+        let options = options.settings(circuit, Some(carries.setting(pid)));
+        let options = options.map_err(|_| Errno::INVAL)?;
         let dial = Dial {
             destination: peer.destination,
             ssid: None,
@@ -912,7 +951,7 @@ fn place(
         Carries::OwnPid => None,
         Carries::EveryPid(_) => Some(carries.setting(pid)),
     };
-    let options = options.settings(every_pid).map_err(|_| Errno::INVAL)?;
+    let options = options.settings(circuit, every_pid).map_err(|_| Errno::INVAL)?;
     let dial = Dial {
         destination: peer.destination,
         ssid: None,

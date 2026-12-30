@@ -18,7 +18,7 @@ fn check_flags_and_kind(flags: c_int, kind: Kind) -> Result<(), Errno> {
         return Err(Errno(libc::EINVAL));
     }
     match kind {
-        Kind::Seqpacket => Ok(()),
+        Kind::Seqpacket | Kind::Stream => Ok(()),
         Kind::Dgram | Kind::Raw | Kind::Packet => Err(Errno(libc::EOPNOTSUPP)),
     }
 }

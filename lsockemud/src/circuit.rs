@@ -258,7 +258,7 @@ where
         let replied = self.state.empty_read(entered);
         if !peeked
             && let Phase::Cleared(_) = self.phase
-            && let Err(why) = self.end.outgoing.try_send(&[], None)
+            && let Err(why) = self.end.send_end_of_file_again()
         {
             tracing::debug!("socket {}: sending end of file again: {why}", self.cookie);
         }
@@ -268,7 +268,7 @@ where
     fn give_back(&self, caller: &[u8], call: &OwnedFd) -> Reply {
         let Phase::Listening(_) = self.phase else { return Reply::failed(Errno::INVAL) };
         match self.end.outgoing.try_send(caller, Some(call.as_fd())) {
-            Ok(()) => Reply::done(Vec::new()),
+            Ok(_) => Reply::done(Vec::new()),
             Err(why) => {
                 tracing::debug!("socket {}: queueing a call given back: {why}", self.cookie);
                 Reply::failed(linux::errno_of_io(&why))
@@ -283,11 +283,8 @@ where
     }
 
     fn enter_cleared(&mut self, ending: Option<Ending<S::Protocol>>) {
-        if let Err(why) = self.end.stop_reading() {
-            tracing::warn!(
-                "socket {}: shutting down reading of the program's end: {why}",
-                self.cookie
-            );
+        if let Err(why) = self.end.finish() {
+            tracing::warn!("socket {}: shutting down the program's end: {why}", self.cookie);
         }
         self.phase = Phase::Cleared(Cleared { end_of_file: EndOfFile::Unsent, ending });
     }
@@ -555,9 +552,10 @@ where
     }
 
     async fn discard(&mut self, count: u32) {
-        for _ in 0..count {
-            match self.end.incoming.receive().await {
-                Ok(Received::Message(_)) => {}
+        let mut left = count as usize;
+        while left > 0 {
+            match self.end.incoming.receive_up_to(left).await {
+                Ok(Received::Message(message)) => left -= message.data.len(),
                 Ok(Received::Closed) => return,
                 Err(why) => {
                     tracing::warn!("socket {}: discarding the filler: {why}", self.cookie);
@@ -687,13 +685,13 @@ async fn disconnected<P: Calls>(ending: &mut Option<Ending<P>>) {
 impl EndOfFile {
     async fn then_hang_up(&mut self, end: &End) -> io::Result<()> {
         if let Self::Unsent = self {
-            match end.outgoing.send(&[], None).await {
+            match end.send_end_of_file().await {
                 Ok(()) => *self = Self::Sent,
                 Err(why) if why.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
                 Err(why) => return Err(why),
             }
         }
-        end.outgoing.hung_up().await
+        end.hung_up().await
     }
 }
 
@@ -715,7 +713,7 @@ impl<S: Connection> Carried<S> {
     }
 
     async fn next(&mut self, end: &mut End, state: &S) -> Event<S::Protocol> {
-        let End { incoming, outgoing } = end;
+        let End { incoming, outgoing, .. } = end;
         let reading = state.reading();
         loop {
             let held = self.undelivered.as_deref();
@@ -726,10 +724,10 @@ impl<S: Connection> Carried<S> {
                     }
                 }
                 sent = outgoing.send(held.unwrap_or_default(), None), if held.is_some() => {
-                    if let Err(why) = sent {
-                        return Event::Closed(Err(why));
+                    match sent {
+                        Ok(count) => self.delivered(count),
+                        Err(why) => return Event::Closed(Err(why)),
                     }
-                    self.undelivered = None;
                 }
                 from = from_program(&self.writer, incoming, reading) => match from.received {
                     Ok(Received::Message(message)) => match state.written(message.data) {
@@ -742,6 +740,14 @@ impl<S: Connection> Carried<S> {
                     Err(why) => return Event::Closed(Err(why)),
                 },
             }
+        }
+    }
+
+    fn delivered(&mut self, count: usize) {
+        let Some(mut data) = self.undelivered.take() else { return };
+        data.advance(count);
+        if !data.is_empty() {
+            self.undelivered = Some(data);
         }
     }
 

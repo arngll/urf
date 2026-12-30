@@ -10,7 +10,7 @@ use urf::netrom::routing::Quality;
 use urf::netrom::wire::{self, Advertisement, Called, Caller, Dial, Received, Setting};
 use urf::packet;
 use urf::packet::calls::{Bind, CircuitStatus, Netrom, Never};
-use urf::packet::wire::{Conflict, Settings};
+use urf::packet::wire::{Conflict, Kind as CircuitKind, Settings};
 use urf::station;
 use urf::station::wire::Identity;
 
@@ -52,6 +52,7 @@ pub(crate) struct Hold {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Connection {
+    circuit: CircuitKind,
     binding: Binding,
     options: Options,
     error: Option<Errno>,
@@ -125,8 +126,9 @@ impl names::Protocol for Netrom {
 }
 
 impl Connection {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(circuit: CircuitKind) -> Self {
         Self {
+            circuit,
             binding: Binding::Unbound(Unbound::Unconnected),
             options: Options::default(),
             error: None,
@@ -144,6 +146,10 @@ impl socket::Connection for Connection {
     const LEVEL: i32 = SOL_NETROM;
     const DOMAIN: i32 = libc::AF_NETROM;
     const STILL_CONNECTING: StillConnecting = StillConnecting::Already;
+
+    fn circuit(&self) -> CircuitKind {
+        self.circuit
+    }
 
     fn bind(
         &mut self,
@@ -183,7 +189,7 @@ impl socket::Connection for Connection {
             Binding::Bound(bound) => bound,
             Binding::Unbound(_) => bind_first_interface(association, interfaces)?,
         };
-        let Ok(options) = self.options.settings() else { return Err(Errno::INVAL) };
+        let Ok(options) = self.options.settings(self.circuit) else { return Err(Errno::INVAL) };
         let destination = Called::Node(called);
         let dial = Dial { destination, user: bound.user, through: None, options };
         let place = Place { from: Origin::OwnEndpoint(wire::Name::CallsOnly), dial };
@@ -344,9 +350,10 @@ impl socket::Connection for Connection {
             return CallDecision::Refuse;
         };
         let Queue::Room = backlog.queue(waiting) else { return CallDecision::Refuse };
-        let Ok(settings) = self.options.settings() else { return CallDecision::Refuse };
+        let Ok(settings) = self.options.settings(self.circuit) else { return CallDecision::Refuse };
         let state = State::Connected { peer: caller.remote.node };
         let socket = Self {
+            circuit: self.circuit,
             binding: Binding::Bound(Bound::new(address, caller.remote.user, state)),
             options: self.options.clone(),
             error: None,
@@ -430,12 +437,12 @@ impl Bound {
 }
 
 impl Options {
-    fn settings(&self) -> Result<Settings<Setting>, Conflict> {
-        let circuit = self.iter().filter_map(|option| match option {
+    fn settings(&self, circuit: CircuitKind) -> Result<Settings<Setting>, Conflict> {
+        let set = self.iter().filter_map(|option| match option {
             Sockopt::Circuit(circuit) => Some(circuit.setting()),
             Sockopt::T2(_) => None,
         });
-        Settings::new(circuit.collect())
+        Settings::new(socket::stream(circuit).into_iter().chain(set).collect())
     }
 }
 

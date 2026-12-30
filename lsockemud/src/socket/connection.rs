@@ -2,6 +2,7 @@
 
 use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
+use urf::packet::wire::Kind as CircuitKind;
 
 use crate::associations::Association;
 use crate::interfaces::Interfaces;
@@ -101,8 +102,12 @@ fn getsockopt<S: socket::Connection>(
     if level != libc::SOL_SOCKET {
         return Err(Errno::NOPROTOOPT);
     }
+    let kind = match socket.circuit() {
+        CircuitKind::Packet => libc::SOCK_SEQPACKET,
+        CircuitKind::Stream => libc::SOCK_STREAM,
+    };
     let level = SocketLevel {
-        kind: libc::SOCK_SEQPACKET,
+        kind,
         domain: S::DOMAIN,
         protocol: socket.protocol(),
         listening: socket.backlog().is_some(),

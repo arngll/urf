@@ -3,8 +3,8 @@
 use std::ops::RangeInclusive;
 
 use libc::{c_int, c_ulong, ifreq};
-use rax25_wire::Family;
 use rax25_wire::ioctl::{self, Shape, TIOCINQ, TIOCOUTQ};
+use rax25_wire::{Family, Kind, Name};
 
 use crate::errno::Errno;
 use crate::owner::Owner;
@@ -57,18 +57,19 @@ fn socket_answers(request: c_ulong) -> bool {
 
 fn choose_on(owner: Owner, request: c_ulong) -> Target {
     match owner {
-        Owner::Ours(name) => choose_on_ours(name.family, request),
+        Owner::Ours(name) => choose_on_ours(name, request),
         Owner::Kernel => Target::Kernel,
     }
 }
 
-fn choose_on_ours(family: Family, request: c_ulong) -> Target {
-    match (family, request) {
+fn choose_on_ours(name: Name, request: c_ulong) -> Target {
+    match (name.family, request) {
+        (_, TIOCINQ) if name.kind == Kind::Stream => Target::Kernel,
         (_, TIOCINQ) => Target::NextFrameLength,
         (Family::Packet, _) => Target::Kernel,
         (_, TIOCOUTQ) => Target::SendBufferSpace,
         _ if ADDRESS_AND_METRIC.contains(&request) => Target::Refused,
-        _ => ioctl::socket(family, request).map_or(Target::Kernel, Target::Ours),
+        _ => ioctl::socket(name.family, request).map_or(Target::Kernel, Target::Ours),
     }
 }
 
