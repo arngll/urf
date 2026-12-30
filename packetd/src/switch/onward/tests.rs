@@ -182,8 +182,7 @@ fn a_request_for_a_beacon_crosses_to_a_station_not_yet_heard() {
 #[test]
 fn a_frame_longer_than_the_other_port_carries_is_dropped_there() {
     let at_most = |octets| NegotiatedParams::v2_0_defaults().with_max_info_len(octets);
-    let station =
-        Switched::with_uhf(|uhf| uhf.with_params(at_most(NonZeroU16::new(100).unwrap())));
+    let station = Switched::with_uhf(|uhf| uhf.with_params(at_most(NonZeroU16::new(100).unwrap())));
     let longest = data(ham("KZ2X"), "N7LEM").to_vec(&[b'a'; 100]);
     let too_long = data(ham("KZ2X"), "N7LEM").to_vec(&[b'a'; 101]);
     assert_eq!(station.sent_after_hearing(VHF, &longest), on(&[UHF, HF], &longest));

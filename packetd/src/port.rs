@@ -20,7 +20,7 @@ use urf::station::wire::NeighborOptions;
 use urf::{ax25, rose};
 use urf_protocol::ax25::Modulus;
 
-use crate::config::{Digipeat, PortArngll, PortConfig};
+use crate::config::{Digipeat, PortArngll, PortConfig, SwitchName};
 use crate::dama;
 use crate::heard;
 use crate::security::{NotSent, Outgoing};
@@ -144,6 +144,7 @@ pub(crate) struct Mac {
     /// The channel of that modem.
     channel: crate::config::ChannelName,
     answers: crate::sync::RwLock<Answers>,
+    switch: Option<SwitchName>,
     /// The port a frame this one digipeats leaves by, when the
     /// operator said it is another.
     digipeat_to: Option<Num>,
@@ -200,6 +201,7 @@ impl Mac {
             modem: config.modem.clone(),
             channel: config.channel.clone(),
             answers: crate::sync::RwLock::new(Answers::default()),
+            switch: config.switch.clone(),
             digipeat_to: config.digipeat_to,
             digipeat: config.digipeat,
             digipeat_n_n: config.digipeat_n_n.clone(),
@@ -303,6 +305,10 @@ impl Mac {
     /// How ARNGLL frames sent on this port are acknowledged.
     pub(crate) fn arngll(&self) -> &PortArngll {
         &self.arngll
+    }
+
+    pub(crate) fn switch(&self) -> Option<&SwitchName> {
+        self.switch.as_ref()
     }
 
     /// When the port's ARNGLL beacons go.

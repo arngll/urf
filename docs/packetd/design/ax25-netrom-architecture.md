@@ -4025,11 +4025,13 @@ port "uhf" {
     channel "70cm"
     modulation "G3RUH9600"
     framing "HDLC"
+    switch "lan"            // optional: frames pass between the ports that name one switch
 }
 
 port "axip" {
     modem "udp"
     channel "vk2rza"
+    switch "lan"
     rate 64000              // bits per second: a wire has no modulation
     frame-lifetime "2s"     // how long a copy may live on the Internet path
     netrom {
@@ -4070,6 +4072,12 @@ bound to it.
 
 Port numbers and modulation/framing are validated as the config is
 parsed.
+
+Ports whose blocks name the same `switch` are joined, and an ARNGLL frame
+heard on one is sent on to the others by the rules in
+[packet-switch.md](packet-switch.md).  A port that names none is joined to
+nothing.  packetd refuses at start a switch that only one port names, and
+the summary that `--check` prints lists each switch with its ports.
 
 A port's `window-size` is 1 to 7, and 7 when it is unset.  It is the window
 of a link that exchanges no XID.  A link that an XID settles at modulo 8 has
@@ -7003,6 +7011,16 @@ a DAMA master (see DAMA slave, below).
    A frame that asks for an acknowledgment is sent on by the task
    `arngll::relay`, which awaits the Ack.  A frame for this station is
    delivered, and its `Arrived::ack` → transmit on port.
+
+   A frame heard on a port that names a `switch` is first shown to that
+   switch (`Handle::switch_onward`).  A frame that is not of the port's
+   network goes no further there; an Ack carries no network number and is
+   not held to this.  Otherwise the switch learns from the frame
+   (`switched::Ports::learn`), and when its next station is not this one,
+   `switched::Ports::onward` says which ports it goes to.  It is sent there
+   unaltered, as plain HDLC in each port's default modulation.  The state
+   is one `switched::Ports` for each switch, behind a lock that its ports
+   share.  [packet-switch.md](packet-switch.md) has the rules.
 
 **DAMA slave.**  On some European channels a DAMA master
 coordinates every transmission: a station sends only in the turn a poll

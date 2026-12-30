@@ -126,8 +126,8 @@ pub(crate) struct NodeConfig {
 /// a log field or metrics label is a clone of it, not a copy of the
 /// text.
 macro_rules! shared_name {
-    ($name:ident, $doc:literal) => {
-        #[doc = $doc]
+    ($name:ident $(, $doc:literal)?) => {
+        $(#[doc = $doc])?
         #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub(crate) struct $name(std::sync::Arc<str>);
 
@@ -195,6 +195,7 @@ shared_name!(
     ChannelName,
     "A channel's name on its modem, as the operator and the modem both call it."
 );
+shared_name!(SwitchName);
 
 impl ChannelName {
     /// The name as a metrics label carries it.
@@ -246,6 +247,7 @@ pub(crate) struct PortConfig {
     /// What the port's frames go over.
     pub(crate) medium: Medium,
     pub(crate) ax25: Ax25Params,
+    pub(crate) switch: Option<SwitchName>,
     /// The port a frame this port digipeats leaves by, when that is
     /// not this one: BPQ's cross-port digipeating, where a station
     /// repeats between two radios rather than back out the one it
@@ -566,6 +568,7 @@ impl Config {
         let modems = parse_modems(doc)?;
         let ports = parse_ports(doc, node.retries_restart)?;
         check_ports_on_modems(&modems, &ports)?;
+        check_switches(&ports)?;
         let netrom = parse_netrom(doc)?;
         let mqtt = parse_mqtt(doc)?;
         let rose = parse_rose(doc, &ports)?;
@@ -749,6 +752,19 @@ fn check_ports_on_modems(
     Ok(())
 }
 
+fn check_switches(ports: &BTreeMap<port::Name, PortConfig>) -> Result<(), Invalid> {
+    for port in ports.values() {
+        let Some(switch) = &port.switch else {
+            continue;
+        };
+        if ports.values().filter(|other| other.switch.as_ref() == Some(switch)).count() < 2 {
+            let why = "no other port names this switch, and a switch joins at least two";
+            return Err(invalid("switch", switch, why).under(&format!("port \"{}\"", port.name)));
+        }
+    }
+    Ok(())
+}
+
 fn parse_ports(
     doc: &kdl::KdlDocument,
     retries_restart: RetriesRestart,
@@ -815,6 +831,7 @@ fn parse_port(
             channel: required(kdl_str(children, "channel")?, "channel")?.into(),
             ax25: parse_ax25_params(children, retries_restart, &medium)?,
             medium,
+            switch: kdl_str(children, "switch")?.map(Into::into),
             digipeat_to: kdl_bounded(children, "digipeat-to", "an integer from 1 to 65535", |n| {
                 u16::try_from(n).ok().and_then(port::Num::new)
             })?,

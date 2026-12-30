@@ -3634,6 +3634,7 @@ fn check_n_n_paths(
 fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases() {
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let config = crate::config::PortConfig {
+        switch: None,
         digipeat_to: None,
         digipeat: crate::config::Digipeat::On,
         digipeat_n_n: Vec::new(),

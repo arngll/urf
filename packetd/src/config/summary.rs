@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeMap;
+
 use urf::netrom::codec::frame::Frame;
 use urf::netrom::wire::DATAGRAM_MOST;
 
-use super::{Config, Medium, NetromConfig, NodeConfig, PortConfig};
+use super::{Config, Medium, NetromConfig, NodeConfig, PortConfig, SwitchName};
 
 const NETROM_LONGEST: usize = Frame::HEADERS_LEN + DATAGRAM_MOST;
 
@@ -22,6 +24,7 @@ impl Config {
         let mut ports: Vec<&PortConfig> = self.ports.values().collect();
         ports.sort_by_key(|p| p.number);
         out.extend(ports.iter().copied().map(port));
+        out.extend(switches(&ports));
         if let Some(netrom) = &self.netrom {
             out.push("netrom".to_owned());
             out.extend(ports.iter().filter_map(|port| own_interval(port, netrom)));
@@ -64,6 +67,19 @@ fn port(port: &PortConfig) -> String {
         "port {} {}: modem {} channel {}, {medium}, max-frame-size {size}{shorter}",
         port.number, port.name, port.modem, port.channel
     )
+}
+
+fn switches(ports: &[&PortConfig]) -> Vec<String> {
+    let mut joined: BTreeMap<&SwitchName, Vec<&str>> = BTreeMap::new();
+    for port in ports {
+        if let Some(switch) = &port.switch {
+            joined.entry(switch).or_default().push(&port.name);
+        }
+    }
+    joined
+        .into_iter()
+        .map(|(switch, ports)| format!("switch {switch}: ports {}", ports.join(", ")))
+        .collect()
 }
 
 fn own_interval(port: &PortConfig, netrom: &NetromConfig) -> Option<String> {

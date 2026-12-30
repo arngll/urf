@@ -51,6 +51,7 @@ use crate::sync::{AtomicBool, AtomicU64, Mutex, RwLock};
 mod onward;
 mod table;
 
+use onward::Switched;
 use table::{Entry, Table};
 
 /// Whether this frame is asking to open a link.
@@ -982,6 +983,7 @@ struct Shared {
     links: Arc<RwLock<Table>>,
     /// Port Mac objects.  Frozen at startup -- no `RwLock` needed.
     ports: Arc<BTreeMap<port::Num, Arc<port::Mac>>>,
+    switched: Switched,
     /// Maximum number of concurrent link entries.
     max_links: usize,
     /// Who answers an incoming call.  A call to a callsign nobody
@@ -1016,6 +1018,7 @@ impl Handle {
         let handle = Self {
             shared: Arc::new(Shared {
                 links: Arc::new(RwLock::new(Table::default())),
+                switched: Switched::from(&*ports),
                 ports,
                 max_links,
                 listeners: Listeners::new(),
@@ -1478,6 +1481,9 @@ impl Handle {
 
         let classified = protocol::classify(raw);
         self.observed((port_id, mac), &classified, raw, How::Received(reception));
+        if let Ok(frame) = &classified {
+            self.switch_onward((port_id, mac), frame, raw, now);
+        }
         match classified {
             Ok(protocol::LinkFrame::Ax25(frame)) => {
                 self.route_ax25(port_id, frame, reception, now);

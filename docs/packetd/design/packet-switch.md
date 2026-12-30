@@ -1,8 +1,9 @@
 # packetd's switch: frames between switched ports
 
-This is a design for the owner to edit and approve.  The first of its
-stages, which is the IP modem's part, is built, and so is the second,
-the model.  Nothing of the switch in packetd is.
+This is a design for the owner to edit and approve.  The first three of
+its stages are built: the IP modem's part, the model, and the switching of
+ARNGLL frames in packetd.  AX.25 frames are not switched yet, and there is
+no spanning tree.
 
 ## The problem
 
@@ -143,7 +144,8 @@ station that acknowledges.  A learned station is forgotten after an hour
 of silence, and a switch remembers at most 1024.  A switch whose
 spanning tree is on forgets sooner, for the reason given under "After
 the tree changes".  A frame that is not of the port's network teaches
-nothing and is not sent on, as a relay sends none on.
+nothing and is not sent on, as a relay sends none on.  An acknowledgment
+carries no network number, so this does not apply to it.
 
 The switch learns less from a frame than the modem does.  The modem
 learns every station that has handled a frame, because all of them are
@@ -173,7 +175,9 @@ The station a frame is for is its next station, as in the table under
 "What the modem keeps".  A frame on its way to a relay is therefore for
 the relay, even when its destination is a group or this station, and it
 goes to the port the relay is at and not to every port.  The relay's copy
-is for the destination, and the switch sends that on in its turn.
+is for the destination, and the switch sends that on in its turn.  This
+station's addresses on a port are its own there and those that clients
+have bound there, and a frame for either is not sent on.
 
 A frame is never sent back to the port it arrived on, since the stations
 there have heard it.  So a frame for a station last heard on the port
@@ -188,8 +192,10 @@ it where the station is.  It also means that a request for a beacon,
 which packetd addresses to a station whose counter it does not know,
 crosses a switch before anything from that station has been heard.
 
-A frame longer than the other port carries is dropped and counted.  A
-beacon's PHY-MTU is what a sender has to go by.
+A frame longer than the other port carries is dropped and counted.  What a
+port carries is what it carries for a client: the payload may be as long as
+the port's `max-frame-size`, or less when a beacon heard there announced a
+smaller PHY-MTU.  A beacon's PHY-MTU is what a sender has to go by.
 
 The switch alters nothing in a frame it sends on.  It is not the
 frame's relay, so it sets no direction bit, and a sealed frame crosses
@@ -570,7 +576,7 @@ That is the use the modem's ARNGLL table is for.
    the modem.
 2. The model.  This stage is built.
 3. Switched ports, learning, where a frame goes and acknowledgments,
-   for ARNGLL frames.
+   for ARNGLL frames.  This stage is built.
 4. AX.25 frames across the switch.
 5. The spanning tree, off unless the operator turns it on.
 
