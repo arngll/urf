@@ -272,12 +272,13 @@ fn handle_transmit_on_port() {
     let vhf_rx = &port_rxs[&VHF];
 
     // Transmit on a known port.
-    handle.transmit_on_port(VHF, Bytes::from_static(b"test"), None);
+    let ui = Frame::ui(id("N7LEM"), id("NJ7P"), &[], urf_protocol::ax25::Pid::NoLayer3, b"test");
+    handle.transmit_on_port(VHF, &ui, None);
     let received = vhf_rx.recv().unwrap();
-    assert_eq!(&received[..], b"test");
+    assert_eq!(received.frame, ui.encode());
 
     // Transmit on unknown port should not panic (just logs).
-    handle.transmit_on_port(UHF, Bytes::from_static(b"gone"), None);
+    handle.transmit_on_port(UHF, &ui, None);
 }
 
 #[test]
@@ -2148,7 +2149,7 @@ fn on_an_fx25_port_arngll_is_relayed_and_acknowledged_in_hdlc_and_ax25_goes_in_f
     arngll_for_us_heard_in(&handle, Some(hdlc));
     arngll_for_us_heard_in(&handle, None);
     let ui = Frame::ui(id("N7LEM"), id("NJ7P"), &[], urf_protocol::ax25::Pid::NoLayer3, b"hello");
-    handle.transmit_on_port(VHF, ui.encode(), None);
+    handle.transmit_on_port(VHF, &ui, None);
     let modes: Vec<_> = port_rx.try_iter().map(|leaving| leaving.mode).collect();
     assert_eq!(modes, [Some(hdlc), Some(hdlc), Some(hdlc), Some(fx25)]);
 }
@@ -2163,7 +2164,7 @@ fn on_an_il2p_port_arngll_goes_in_hdlc_and_ax25_in_il2p() {
     let raw = protocol::arngll::FrameInfo::data(ham("N7LEM"), ham("NJ7P"), None).to_vec(b"hello");
     handle.transmit_arngll(VHF, raw.into(), None, urf::arngll::link::Framing::Hdlc);
     let ui = Frame::ui(id("N7LEM"), id("NJ7P"), &[], urf_protocol::ax25::Pid::NoLayer3, b"hello");
-    handle.transmit_on_port(VHF, ui.encode(), None);
+    handle.transmit_on_port(VHF, &ui, None);
     let modes: Vec<_> = port_rx.try_iter().map(|leaving| leaving.mode).collect();
     assert_eq!(modes, [Some(hdlc), Some(hdlc), Some(hdlc), Some(il2p)]);
 }
@@ -2202,7 +2203,7 @@ fn where_the_default_mode_is_802_15_4_arngll_goes_in_hdlc_and_ax25_in_802_15_4()
     arngll_through_us(&handle);
     arngll_for_us_heard_in(&handle, Some(hdlc));
     let ui = Frame::ui(id("N7LEM"), id("NJ7P"), &[], urf_protocol::ax25::Pid::NoLayer3, b"hello");
-    handle.transmit_on_port(VHF, ui.encode(), None);
+    handle.transmit_on_port(VHF, &ui, None);
     let modes: Vec<_> = port_rx.try_iter().map(|leaving| leaving.mode).collect();
     assert_eq!(modes, [Some(hdlc), Some(hdlc), Some(ieee802154)]);
 }
@@ -4152,11 +4153,11 @@ fn no_frame_is_sent_or_delivered_or_seen_until_the_ports_are_started_and_none_is
     let mut watching = handle.monitor().subscribe(crate::monitor::Filter::every_frame());
     let poll = urf_protocol::ax25::Poll::Poll;
     let sabm = Frame::command_u(id("NJ7P-7"), id("N7LEM"), Unnumbered::Sabm, poll).encode();
-    let to_n7lem = Frame::command_u(id("N7LEM"), id("NJ7P"), Unnumbered::Sabm, poll).encode();
+    let to_n7lem = Frame::command_u(id("N7LEM"), id("NJ7P"), Unnumbered::Sabm, poll);
 
     assert!(!handle.ports_started());
     handle.route_frame(VHF, &sabm);
-    handle.transmit_on_port(VHF, to_n7lem.clone(), None);
+    handle.transmit_on_port(VHF, &to_n7lem, None);
     assert!(calls.try_take().is_none(), "the call is not delivered");
     assert!(port_rx.try_recv().is_err(), "nothing is sent");
     assert!(watching.try_recv().is_none(), "nothing is seen");
@@ -4169,8 +4170,8 @@ fn no_frame_is_sent_or_delivered_or_seen_until_the_ports_are_started_and_none_is
     handle.route_frame(VHF, &sabm);
     let ringing = calls.try_take();
     assert!(ringing.is_some(), "a call heard now is delivered");
-    handle.transmit_on_port(VHF, to_n7lem.clone(), None);
-    assert_eq!(port_rx.try_recv().expect("sent now").frame, to_n7lem);
+    handle.transmit_on_port(VHF, &to_n7lem, None);
+    assert_eq!(port_rx.try_recv().expect("sent now").frame, to_n7lem.encode());
     assert_eq!(handle.start_ports(), Step::TakenBefore);
     assert!(mgmt_rx.try_recv().is_err(), "no link is built for a call nobody has answered");
 }

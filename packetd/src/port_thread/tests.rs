@@ -297,14 +297,13 @@ fn what_the_modem_says_of_a_frame_goes_with_it() {
 
 // -- how a frame goes out --
 
-fn sabm(dst: &str, src: &str) -> Bytes {
+fn sabm(dst: &str, src: &str) -> urf::ax25::codec::Frame {
     urf::ax25::codec::Frame::command_u(
         id(dst),
         id(src),
         Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     )
-    .encode()
 }
 
 fn sent(out_rx: &mut tokio::sync::mpsc::Receiver<TransmitRequest>) -> (i32, i32) {
@@ -373,7 +372,7 @@ fn a_port_wakes_its_links_when_its_channel_becomes_clear_and_not_before() {
 fn a_frame_is_given_to_the_modem_in_its_mode_and_on_a_wire_in_none() {
     let (port, mut ch) = test_port_channels();
     let il2p = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p };
-    let frame = sabm("N7LEM", "VK3XX-1");
+    let frame = sabm("N7LEM", "VK3XX-1").encode();
     let departs = |mode| {
         let leaving = Leaving { frame: frame.clone(), mode, ..leaving(b"") };
         port.transmit_to_modem(Departure { leaving, skip_persistence: false });
@@ -502,7 +501,7 @@ fn seen_sent(watching: &mut Watching) -> Vec<(station::Id, How)> {
 }
 
 fn hears_n7lem_and_then_watches(port: &Port) -> Watching {
-    port.switch.route_frame(num(1), &sabm("W1AW", "N7LEM"));
+    port.switch.route_frame(num(1), &sabm("W1AW", "N7LEM").encode());
     port.switch.monitor().subscribe(monitor::Filter::every_frame())
 }
 
@@ -515,12 +514,12 @@ fn a_frame_held_for_a_master_is_seen_and_counted_as_sent_when_its_turn_comes_and
     let (mut port, mut ch) = test_port_channels();
     let mut watching = hears_n7lem_and_then_watches(&port);
     let _master = port.mac.master_speaks();
-    ch._switch.transmit_on_port(num(1), sabm("N7LEM", "VK3XX"), None);
+    ch._switch.transmit_on_port(num(1), &sabm("N7LEM", "VK3XX"), None);
     assert_eq!(given_in_one_pass(&mut port, &mut ch), []);
     assert_eq!((seen_sent(&mut watching), counted_to_n7lem(&port)), (vec![], 0));
 
     port.mac.take_turn(dama::Turn::default());
-    assert_eq!(given_in_one_pass(&mut port, &mut ch), [(sabm("N7LEM", "VK3XX"), true)]);
+    assert_eq!(given_in_one_pass(&mut port, &mut ch), [(sabm("N7LEM", "VK3XX").encode(), true)]);
     let mode = port.mac.mode_to(None, None);
     let sent = vec![(id("N7LEM"), How::Transmitted(mode))];
     assert_eq!((seen_sent(&mut watching), counted_to_n7lem(&port)), (sent, 1));
@@ -534,7 +533,7 @@ fn a_frame_the_modem_has_no_room_for_is_neither_seen_nor_counted_as_sent() {
         port_on_switch(&PortConfig::for_tests("vhf"), port_handle(in_rx, out_tx));
     let mut watching = hears_n7lem_and_then_watches(&port);
     for _ in 0..2 {
-        switch.transmit_on_port(num(1), sabm("N7LEM", "VK3XX"), None);
+        switch.transmit_on_port(num(1), &sabm("N7LEM", "VK3XX"), None);
     }
     port.shutdown.store(true, Ordering::Relaxed);
     port.run();
@@ -675,13 +674,13 @@ fn a_port_told_to_stop_gives_the_modem_what_was_sent_to_it_first() {
         port_on_switch(&PortConfig::for_tests("vhf"), port_handle(in_rx, out_tx));
     let frames = [sabm("N7LEM", "VK3XX"), sabm("W1AW", "VK3XX"), sabm("KZ2X", "VK3XX")];
     for frame in &frames {
-        switch.transmit_on_port(num(1), frame.clone(), None);
+        switch.transmit_on_port(num(1), frame, None);
     }
     port.shutdown.store(true, Ordering::Relaxed);
     port.run();
     drop(in_tx);
     let given = std::iter::from_fn(|| out_rx.try_recv().ok().map(|request| request.payload));
-    assert_eq!(given.collect::<Vec<_>>(), frames);
+    assert_eq!(given.collect::<Vec<_>>(), frames.map(|frame| frame.encode()));
 }
 
 #[test]

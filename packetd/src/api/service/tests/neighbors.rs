@@ -277,8 +277,9 @@ async fn the_neighbor_table_is_the_stations_configured_and_heard_with_what_was_o
     station.hears_well(&cq("W7AAA", &[("NJ7P", true)]));
     station.hears_well(&cq("W7AAA", &[("WIDE1", true)]));
     let reply = Frame::ui(id("N7LEM"), id("NJ7P"), &[id("K1ABC")], Pid::NoLayer3, b"hi");
-    station.switch.transmit_on_port(VHF, reply.encode(), None);
-    station.switch.transmit_on_port(VHF, cq("NJ7P", &[]), None);
+    station.switch.transmit_on_port(VHF, &reply, None);
+    let cq_from_us = Frame::ui(id("CQ"), id("NJ7P"), &[], Pid::NoLayer3, b"hello");
+    station.switch.transmit_on_port(VHF, &cq_from_us, None);
     station.vhf.try_iter().for_each(|leaving| station.gives_the_modem(&leaving));
 
     let mut listed = station.neighbors(&client).await;
