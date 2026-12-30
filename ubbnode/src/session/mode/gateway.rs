@@ -263,16 +263,15 @@ mod tests {
         assert_eq!(collected.recv().await.as_deref(), Some(&b"next\r"[..]));
     }
 
-    async fn sent_when_the_user_types(typed: &'static [u8], pieces: usize) -> Vec<Bytes> {
+    async fn sent_when_the_user_types(typed: &'static [u8], writes: usize) -> Vec<Bytes> {
         let (mut mode, _far, _script, mut collected) = scripted();
         let mut io = MockIo::new();
         let user = io.feed();
         let mut state = test_state();
-        state.paclen.set(std::num::NonZeroU16::new(8).unwrap());
         user.send(Bytes::from_static(typed)).await.unwrap();
         let calling = tokio::spawn(async move { mode.run(io.tty(), &mut state).await });
         let mut sent = Vec::new();
-        for _ in 0..pieces {
+        for _ in 0..writes {
             sent.push(within_an_hour(collected.recv()).await.unwrap());
         }
         user.send(Bytes::from_static(b"/B\r")).await.unwrap();
@@ -288,9 +287,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn what_was_typed_before_a_key_goes_out_with_it_in_paclen_sized_pieces_without_a_cr() {
-        let sent = sent_when_the_user_types(b"sleep 100\x03", 2).await;
-        assert_eq!(sent, [&b"sleep 10"[..], b"0\x03"]);
+    async fn what_was_typed_before_a_key_goes_out_with_it_without_a_cr() {
+        let sent = sent_when_the_user_types(b"sleep 100\x03", 1).await;
+        assert_eq!(sent, [&b"sleep 100\x03"[..]]);
     }
 
     #[tokio::test]
@@ -320,28 +319,6 @@ mod tests {
         assert_eq!(mode.run(io.tty(), &mut test_state()).await, Some(Leave::Back));
         let line = Bytes::from_static(b"NODES\x03");
         assert_eq!(io.tty().read_line().await, Ok(urf_term::Typed::Line(line)));
-    }
-
-    #[tokio::test]
-    async fn a_line_goes_out_to_the_called_station_in_paclen_sized_pieces() {
-        let (mut mode, _far, _script, mut collected) = scripted();
-        let mut io = MockIo::new();
-        let user = io.feed();
-        tokio::spawn(async move {
-            after(10).await;
-            user.send(Bytes::from("Hello from user\r")).await.unwrap();
-            after(10).await;
-            user.send(Bytes::from("/B\r")).await.unwrap();
-        });
-        let mut state = test_state();
-        state.paclen.set(std::num::NonZeroU16::new(4).unwrap());
-
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
-        let mut pieces = Vec::new();
-        for _ in 0..4 {
-            pieces.push(collected.recv().await.unwrap());
-        }
-        assert_eq!(pieces, [&b"Hell"[..], b"o fr", b"om u", b"ser\r"]);
     }
 
     #[tokio::test]
@@ -680,7 +657,7 @@ mod tests {
         let seat = Some(opened.seat.clone());
         let calling = Calls::new(from, sources, std::sync::Arc::new(packet), seat);
         let to = urf::transport::Called::Netrom { dst: id("VK2DOT") };
-        let mut mode = GatewayMode::new(calling.place(to).await.unwrap());
+        let mut mode = GatewayMode::new(calling.place(to, None).await.unwrap());
         let (_, mut far) = calls.recv().await.unwrap();
         tokio::spawn(async move { while !matches!(far.recv().await, Received::Closed(_)) {} });
         assert!(sessions.list().await.unwrap()[0].placed.is_some());
@@ -712,7 +689,7 @@ mod tests {
         let sources = sources(from, Transmit::Proved, &std::collections::BTreeSet::new());
         let calls = Calls::new(from, sources, std::sync::Arc::new(packet), None);
         let to = urf::transport::Called::Netrom { dst: id("VK2DOT") };
-        let mode = GatewayMode::new(calls.place(to).await.unwrap());
+        let mode = GatewayMode::new(calls.place(to, None).await.unwrap());
         Called { packetd, _calls: calls, mode }
     }
 

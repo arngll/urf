@@ -575,17 +575,28 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             say(&mut stack, &mut state, "paclen").await,
-            vec![Response::Output("Paclen: default\n".into())]
+            vec![Response::Output(
+                "Paclen: default (largest frame of calls placed from now on)\n".into()
+            )]
         );
         assert_eq!(
             say(&mut stack, &mut state, "pac 128").await,
-            vec![Response::Output("Paclen: 128\n".into())]
+            vec![Response::Output(
+                "Paclen: 128 (largest frame of calls placed from now on)\n".into()
+            )]
         );
-        assert_eq!(state.paclen.get(), NonZeroU16::new(128));
+        assert_eq!(state.paclen, NonZeroU16::new(128));
         assert_eq!(
             say(&mut stack, &mut state, "paclen x").await,
             vec![Response::Output("*** PACLEN: length takes an integer, not \"x\"\n".into())]
         );
+        assert_eq!(
+            say(&mut stack, &mut state, "paclen 0").await,
+            vec![Response::Output("*** PACLEN: length takes 1..65535, not \"0\"\n".into())]
+        );
+        assert_eq!(state.paclen, NonZeroU16::new(128));
+        say(&mut stack, &mut state, "paclen 1024").await;
+        assert_eq!(state.paclen, NonZeroU16::new(1024));
         assert_eq!(
             say(&mut stack, &mut state, "idle 60").await,
             vec![Response::Output("Idle timeout: 60 seconds\n".into())]

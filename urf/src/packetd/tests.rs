@@ -22,6 +22,7 @@ use crate::packet::double::{
     Double, Recorder, channel, connection, serve_at, serve_control, serve_descriptors, serve_on,
 };
 use crate::packet::identity::File;
+use crate::packet::wire::Bounded;
 use crate::packet::{Handed, Rung, link};
 use crate::rose;
 use crate::rose::Address;
@@ -1087,7 +1088,7 @@ async fn every_handed_call_is_answered_as_a_stream() {
     }
 }
 
-async fn calls_in_memory(called: transport::Called) -> (Recorder, Circuit, Protocol) {
+async fn every_network_in_memory() -> (Recorder, Protocol) {
     let (double, packetd) = Double::recording();
     let netrom = node_identity().netrom;
     let identity = rose_node("2043651001", rose::wire::FarEnds::new());
@@ -1096,7 +1097,11 @@ async fn calls_in_memory(called: transport::Called) -> (Recorder, Circuit, Proto
     packetd.netrom_circuits_as(Some(netrom_established()));
     packetd.rose_circuits_as(Some(rose_established()));
     let client = Handle::register(channel(double)).await.unwrap();
-    let protocol = Protocol::over(client, broadcast::channel(4).0).await;
+    (packetd, Protocol::over(client, broadcast::channel(4).0).await)
+}
+
+async fn calls_in_memory(called: transport::Called) -> (Recorder, Circuit, Protocol) {
+    let (packetd, protocol) = every_network_in_memory().await;
     let placed = protocol.connect(Endpoint { called, src: id("W1AW-10") }).await.unwrap();
     (packetd, placed.circuit, protocol)
 }
@@ -1120,6 +1125,43 @@ async fn every_call_placed_is_placed_as_a_stream() {
     let (packetd, ..) = calls_in_memory(called).await;
     let options = packetd.rose_connects().remove(0).dial.unwrap().options;
     assert_eq!(options, [rose::wire::Setting::Stream(true).into()]);
+}
+
+#[tokio::test]
+async fn a_call_placed_with_a_paclen_is_a_stream_with_that_paclen() {
+    let (packetd, protocol) = every_network_in_memory().await;
+    let paclen = NonZeroU16::new(64);
+    let to = |called| Endpoint { called, src: id("W1AW-10") };
+
+    protocol.connect_with_paclen(to(over_ax25()), paclen).await.unwrap();
+    let options = packetd.connects().remove(0).dial.unwrap().options;
+    let sixty_four = ax25::wire::Setting::Paclen(Bounded::new(64).unwrap());
+    assert_eq!(options, [ax25::wire::Setting::Stream(true).into(), sixty_four.into()]);
+
+    let node = transport::Called::Netrom { dst: id("N0CALL") };
+    protocol.connect_with_paclen(to(node), paclen).await.unwrap();
+    let options = packetd.netrom_connects().remove(0).dial.unwrap().options;
+    let sixty_four = netrom::wire::Setting::Paclen(Bounded::new(64).unwrap());
+    assert_eq!(options, [netrom::wire::Setting::Stream(true).into(), sixty_four.into()]);
+
+    let dst = "3100555123".parse::<Address>().unwrap();
+    let number = transport::Called::Rose { dst, called: Some(id("N0CALL")) };
+    protocol.connect_with_paclen(to(number), paclen).await.unwrap();
+    let options = packetd.rose_connects().remove(0).dial.unwrap().options;
+    let sixty_four = rose::wire::Setting::Paclen(Bounded::new(64).unwrap());
+    assert_eq!(options, [rose::wire::Setting::Stream(true).into(), sixty_four.into()]);
+}
+
+#[tokio::test]
+async fn a_paclen_longer_than_a_rose_packet_places_no_rose_call() {
+    let (packetd, protocol) = every_network_in_memory().await;
+    let dst = "3100555123".parse::<Address>().unwrap();
+    let called = transport::Called::Rose { dst, called: None };
+    let endpoint = Endpoint { called, src: id("W1AW-10") };
+    let refused = protocol.connect_with_paclen(endpoint, NonZeroU16::new(32_640)).await;
+    let why = "paclen: 32640 is not 1 to 32639".to_owned();
+    assert_eq!(refused.err(), Some(ProtocolError::Failed(why)));
+    assert_eq!(packetd.rose_connects(), []);
 }
 
 #[tokio::test(start_paused = true)]

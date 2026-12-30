@@ -103,7 +103,7 @@ const NODE_HELP: &str = concat!(
     "  EX[IT]      Disconnect from node\n",
     "  IDLE[TIME]  Set idle timeout in seconds; 0 for the station's\n",
     "  LIS[TEN]    Set listen ports\n",
-    "  PAC[LEN]    Set packet length\n",
+    "  PAC[LEN]    Set largest frame of new calls; a call already up keeps its size\n",
     "  PASS[WORD]  Authenticate as sysop\n",
     "  Q[UIT]      Disconnect from node\n",
     "Info:\n",
@@ -637,7 +637,12 @@ async fn paclen_show() {
     let mut ui = make_ui();
     let mut state = test_state();
     let responses = ui.process_line("PACLEN", &mut state).await;
-    assert_eq!(responses, vec![Response::Output("Paclen: default\n".into())]);
+    assert_eq!(
+        responses,
+        vec![Response::Output(
+            "Paclen: default (largest frame of calls placed from now on)\n".into()
+        )]
+    );
 }
 
 #[tokio::test]
@@ -645,8 +650,11 @@ async fn paclen_set() {
     let mut ui = make_ui();
     let mut state = test_state();
     let responses = ui.process_line("PACLEN 128", &mut state).await;
-    assert_eq!(responses, vec![Response::Output("Paclen: 128\n".into())]);
-    assert_eq!(state.paclen.get(), std::num::NonZeroU16::new(128));
+    assert_eq!(
+        responses,
+        vec![Response::Output("Paclen: 128 (largest frame of calls placed from now on)\n".into())]
+    );
+    assert_eq!(state.paclen, std::num::NonZeroU16::new(128));
 }
 
 #[tokio::test]

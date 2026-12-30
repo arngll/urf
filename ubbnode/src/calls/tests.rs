@@ -161,7 +161,7 @@ async fn source_beside(circuits: Vec<CircuitStatus>, called: Called) -> station:
 async fn source_with(status: Status, called: Called) -> station::Id {
     let (answered, mut far) = mpsc::channel(1);
     let packet = answering_with(answered, status);
-    calls(packet, Ok(proved("KZ2X-7"))).place(called).await.unwrap();
+    calls(packet, Ok(proved("KZ2X-7"))).place(called, None).await.unwrap();
     far.recv().await.unwrap().0.src
 }
 
@@ -207,7 +207,7 @@ async fn a_caller_with_no_free_ssid_is_told_so_and_no_call_is_placed() {
     let (answered, mut far) = mpsc::channel(1);
     let packet = answering_with(answered, Status::default());
     let sources = sources(id("KZ2X-7"), Transmit::Proved, &every_ssid_of("KZ2X"));
-    let refused = calls(packet, sources).place(to_vk2dot()).await;
+    let refused = calls(packet, sources).place(to_vk2dot(), None).await;
     assert_eq!(
         refused.err().map(|why| why.to_string()),
         Some("every SSID of KZ2X is in use".to_owned())
@@ -227,7 +227,7 @@ async fn a_call_over_each_protocol_is_placed_from_the_callers_source() {
     ] {
         let (answered, mut far) = mpsc::channel(1);
         let packet = answering_with(answered, Status::default());
-        calls(packet, Ok(proved("KZ2X-7"))).place(called.clone()).await.unwrap();
+        calls(packet, Ok(proved("KZ2X-7"))).place(called.clone(), None).await.unwrap();
         assert_eq!(far.recv().await.unwrap().0, Endpoint { called, src });
     }
 }
@@ -236,7 +236,8 @@ async fn a_call_over_each_protocol_is_placed_from_the_callers_source() {
 async fn a_refused_caller_is_told_why_and_packetd_is_asked_for_nothing() {
     let (answered, mut far) = mpsc::channel(1);
     let packet = answering_with(answered, Status::default());
-    let refused = calls(packet, Err(Refused::NotProved(id("KZ2X-7")))).place(to_vk2dot()).await;
+    let refused =
+        calls(packet, Err(Refused::NotProved(id("KZ2X-7")))).place(to_vk2dot(), None).await;
     assert_eq!(
         refused.err().map(|why| why.to_string()),
         Some("KZ2X-7 has not proved they may transmit".to_owned())
@@ -247,7 +248,7 @@ async fn a_refused_caller_is_told_why_and_packetd_is_asked_for_nothing() {
 #[tokio::test]
 async fn a_station_without_packetd_says_so() {
     let refused =
-        calls(urf::packetd::Protocol::none(), Ok(proved("KZ2X-7"))).place(to_vk2dot()).await;
+        calls(urf::packetd::Protocol::none(), Ok(proved("KZ2X-7"))).place(to_vk2dot(), None).await;
     assert_eq!(refused.err().map(|why| why.to_string()), Some("no packetd configured".to_owned()));
 }
 
@@ -259,7 +260,7 @@ async fn a_call_placed_is_listed_on_its_session_until_the_user_leaves_it() {
     let opened = sessions.open(&crate::test_util::opening("KZ2X-7", None)).await.unwrap();
     let calls = Calls::new(id("KZ2X-7"), Ok(proved("KZ2X-7")), packet, Some(opened.seat.clone()));
 
-    let mut placed = calls.place(to_vk2dot()).await.unwrap();
+    let mut placed = calls.place(to_vk2dot(), None).await.unwrap();
     let (_, far) = far.recv().await.unwrap();
     far.send(Bytes::from_static(b"VK2DOT> ")).await.unwrap();
     assert_eq!(placed.circuit.recv().await, Received::Data(Bytes::from_static(b"VK2DOT> ")));

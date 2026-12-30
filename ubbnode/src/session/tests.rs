@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::test_util::{FIVE_MINUTES, state_limited_to, test_state};
+use crate::test_util::{
+    FIVE_MINUTES, config_with_every_network, flexnet_destinations, state_limited_to, test_state,
+    within_an_hour,
+};
+use bytes::Bytes;
+use urf::packet::Handle;
+use urf::packet::calls::Figures;
+use urf::packet::double::example::{
+    ax25_established, netrom_established, node_identity, rose_established,
+};
+use urf::packet::double::{Double, Recorder, channel};
+use urf::packet::wire::Bounded;
+use urf::station::wire::{Identity, Routes};
 use urf_term::Typed;
 use userd_client::auth::Role;
 
@@ -130,7 +142,7 @@ async fn apply_listen_mask_off() {
 
 #[tokio::test]
 async fn apply_paclen_sets_field() {
-    let session = State::new(
+    let mut session = State::new(
         id("N7LEM"),
         Proven::Nothing,
         id("N7LEM"),
@@ -138,8 +150,8 @@ async fn apply_paclen_sets_field() {
         FIVE_MINUTES,
     );
     let text = session.apply_paclen(NonZeroU16::new(236).unwrap());
-    assert_eq!(session.paclen.get(), NonZeroU16::new(236));
-    assert_eq!(text, "Paclen: 236\n");
+    assert_eq!(session.paclen, NonZeroU16::new(236));
+    assert_eq!(text, "Paclen: 236 (largest frame of calls placed from now on)\n");
 }
 
 fn port(n: u16) -> urf::port::Num {
@@ -185,7 +197,7 @@ async fn defaults_are_zero() {
         FIVE_MINUTES,
     );
     assert!(session.listen.is_empty());
-    assert_eq!(session.paclen.get(), None);
+    assert_eq!(session.paclen, None);
     assert_eq!(session.idle_limit, IdleLimit::After(Duration::from_secs(300)));
 }
 
@@ -361,7 +373,7 @@ async fn run_paclen_updates_session() {
     let mut io = MockIo::with_input(vec!["PACLEN 236"]);
     let mut session = make_session_parts(&mut io);
     let () = session.run().await;
-    assert_eq!(session.state.paclen.get(), NonZeroU16::new(236));
+    assert_eq!(session.state.paclen, NonZeroU16::new(236));
 }
 
 #[tokio::test]
@@ -749,6 +761,131 @@ async fn session_survives_gateway_abort_then_commands() {
         ],
         "the refused connect, then PORTS, then BYE"
     );
+}
+
+async fn session_on_every_network(io: &mut MockIo) -> (Session, Recorder) {
+    let config = config_with_every_network();
+    let (double, packetd) = Double::recording();
+    let rose = config.rose.as_ref().map(|rose| rose.node.clone());
+    packetd.identity_as(Identity { rose, ..node_identity() });
+    packetd.circuits_as(Some(ax25_established()));
+    packetd.netrom_circuits_as(Some(netrom_established()));
+    packetd.rose_circuits_as(Some(rose_established()));
+    packetd.routes_as(Routes { flexnet: flexnet_destinations(), ..Routes::default() });
+    packetd.neighbors_as(Vec::new());
+    packetd.figures_as(Some(Figures::default()));
+    let client = Handle::register(channel(double)).await.unwrap();
+    let (mut ts, _cancel) = spawn_station_with_config(config);
+    ts.packet = Arc::new(urf::packetd::Protocol::over(client, ts.monitor_tx.clone()).await);
+    let session =
+        Session::new(io.take_tty(), test_state(), ts.maker(), ts.app_modes(), mode::Next::Node);
+    (session, packetd)
+}
+
+async fn calls_placed_by(typed: Vec<&str>) -> Recorder {
+    let mut io = MockIo::with_input(typed);
+    let (mut session, packetd) = session_on_every_network(&mut io).await;
+    within_an_hour(session.run()).await;
+    packetd
+}
+
+fn octets(n: u32) -> Bounded<1, 65_535> {
+    Bounded::new(n).unwrap()
+}
+
+#[tokio::test]
+async fn ax25_calls_placed_after_paclen_have_it_as_their_paclen() {
+    use urf::ax25::wire::Setting;
+    let typed = vec!["PACLEN 64", "C 1 W1AW", "/B", "AC 1 W1AW", "/B", "BYE"];
+    let placed = calls_placed_by(typed).await.connects();
+    assert_eq!(placed.len(), 2);
+    for call in placed {
+        assert_eq!(
+            call.dial.unwrap().options,
+            [Setting::Stream(true).into(), Setting::Paclen(octets(64)).into()]
+        );
+    }
+}
+
+#[tokio::test]
+async fn flexnet_calls_placed_after_paclen_have_it_as_their_paclen() {
+    use urf::ax25::wire::Setting;
+    let typed = vec!["PACLEN 64", "C *DB0FHN-3", "/B", "FC DB0FHN-3", "/B", "BYE"];
+    let placed = calls_placed_by(typed).await.connects();
+    assert_eq!(placed.len(), 2);
+    for call in placed {
+        assert_eq!(
+            call.dial.unwrap().options,
+            [Setting::Stream(true).into(), Setting::Paclen(octets(64)).into()]
+        );
+    }
+}
+
+#[tokio::test]
+async fn netrom_calls_have_the_paclen_that_is_set_when_each_is_placed() {
+    use urf::netrom::wire::Setting;
+    let typed = vec!["PACLEN 64", "C VK2DOT", "/B", "PACLEN 128", "NC VK2DOT", "/B", "BYE"];
+    let mut placed = calls_placed_by(typed).await.netrom_connects();
+    assert_eq!(placed.len(), 2);
+    assert_eq!(
+        placed.remove(0).dial.unwrap().options,
+        [Setting::Stream(true).into(), Setting::Paclen(octets(64)).into()]
+    );
+    assert_eq!(
+        placed.remove(0).dial.unwrap().options,
+        [Setting::Stream(true).into(), Setting::Paclen(octets(128)).into()]
+    );
+}
+
+#[tokio::test]
+async fn rose_calls_placed_after_paclen_have_it_as_their_paclen() {
+    use urf::rose::wire::Setting;
+    let typed = vec!["PACLEN 64", "C 2043651001 W1AW", "/B", "RC 2043651001 W1AW", "/B", "BYE"];
+    let placed = calls_placed_by(typed).await.rose_connects();
+    assert_eq!(placed.len(), 2);
+    for call in placed {
+        let sixty_four = Setting::Paclen(Bounded::new(64).unwrap());
+        assert_eq!(call.dial.unwrap().options, [Setting::Stream(true).into(), sixty_four.into()]);
+    }
+}
+
+#[tokio::test]
+async fn calls_placed_with_no_paclen_set_name_none() {
+    let typed = vec!["C 1 W1AW", "/B", "C VK2DOT", "/B", "C 2043651001 W1AW", "/B", "BYE"];
+    let packetd = calls_placed_by(typed).await;
+    let ax25 = packetd.connects().remove(0).dial.unwrap().options;
+    assert_eq!(ax25, [urf::ax25::wire::Setting::Stream(true).into()]);
+    let netrom = packetd.netrom_connects().remove(0).dial.unwrap().options;
+    assert_eq!(netrom, [urf::netrom::wire::Setting::Stream(true).into()]);
+    let rose = packetd.rose_connects().remove(0).dial.unwrap().options;
+    assert_eq!(rose, [urf::rose::wire::Setting::Stream(true).into()]);
+}
+
+#[tokio::test]
+async fn a_line_longer_than_the_paclen_reaches_packetd_as_one_write() {
+    let line = "x".repeat(200);
+    let packetd = calls_placed_by(vec!["PACLEN 64", "C VK2DOT", &line, "/B", "BYE"]).await;
+    assert_eq!(packetd.written(0), [line + "\r"]);
+}
+
+#[tokio::test]
+async fn a_paclen_that_a_rose_call_cannot_have_is_told_to_the_user_who_places_it() {
+    let mut io = MockIo::with_input(vec!["PACLEN 40000", "C 2043651001", "BYE"]);
+    let (mut session, packetd) = session_on_every_network(&mut io).await;
+    within_an_hour(session.run()).await;
+    assert_eq!(
+        io.take_output().await,
+        [
+            "N7LEM > ",
+            "Paclen: 40000 (largest frame of calls placed from now on)\n",
+            "N7LEM > ",
+            "Connecting to 2043651001...\n",
+            "Connect failed: paclen: 40000 is not 1 to 32639\n",
+            "N7LEM > ",
+            "73 de N7LEM\n"
+        ]
+    );
+    assert_eq!(packetd.rose_connects(), []);
 }
 
 async fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
