@@ -148,7 +148,7 @@ fn packetd_is_reached_at_the_control_socket_given_or_the_one_the_file_names() {
     let file = file.to_str().unwrap();
     let named = packetd(&args(&["--config", file, "up"])).unwrap();
     assert_eq!(named, "/run/a/control.sock".parse().unwrap());
-    let given = args(&["--config", file, "--packetd", "/run/b/control.sock", "up"]);
+    let given = args(&["--config", file, "--control", "/run/b/control.sock", "up"]);
     assert_eq!(packetd(&given).unwrap(), "/run/b/control.sock".parse().unwrap());
 }
 
@@ -157,9 +157,9 @@ fn there_is_no_control_socket_unless_one_is_named() {
     let refused = packetd(&args(&["--config", "none.kdl", "up"])).unwrap_err();
     assert_eq!(
         refused.to_string(),
-        "packetd's control socket is not known: give --packetd, or a packetd stanza in none.kdl"
+        "packetd's control socket is not known: give --control, or a packetd stanza in none.kdl"
     );
-    let url = Args::try_parse_from(["packetctl", "--packetd", "http://127.0.0.1:50052", "up"]);
+    let url = Args::try_parse_from(["packetctl", "--control", "http://127.0.0.1:50052", "up"]);
     assert_eq!(url.err().unwrap().kind(), clap::error::ErrorKind::ValueValidation);
 }
 
@@ -674,13 +674,13 @@ fn monitor_reaches_packetd_at_the_client_socket_given_or_the_one_the_file_names(
     let packetd = r#"
 packetd {
     control unix "/run/a/control.sock"
-    client unix "/run/a/client.sock"
+    server unix "/run/a/client.sock"
 }
 "#;
     std::fs::write(&file, packetd).unwrap();
     let named = monitoring(&["monitor"]).client_socket(&file).unwrap();
     assert_eq!(named, "unix:/run/a/client.sock".parse().unwrap());
-    let given = monitoring(&["monitor", "--client", "unix:/run/b/client.sock"]);
+    let given = monitoring(&["--server", "unix:/run/b/client.sock", "monitor"]);
     assert_eq!(given.client_socket(&file).unwrap(), "unix:/run/b/client.sock".parse().unwrap());
 }
 
@@ -690,7 +690,7 @@ fn there_is_no_client_socket_unless_one_is_named() {
     let file = dir.path().join("packetctl.kdl");
     let unknown = |file: &std::path::Path| {
         format!(
-            "packetd's client socket is not known: give --client, or a client line in the \
+            "packetd's client socket is not known: give --server, or a server line in the \
              packetd stanza in {}",
             file.display()
         )
@@ -756,7 +756,7 @@ fn monitor_shows_nothing_for_a_station_heard() {
 async fn monitor_prints_each_frame_until_packetd_ends_the_stream() {
     let (double, recorder) = Double::recording();
     let client = serve_at(double).await.to_string();
-    let command = monitoring(&["monitor", "--client", &client, "vhf"]);
+    let command = monitoring(&["--server", &client, "monitor", "vhf"]);
     let (mut out, printed) = std::os::unix::net::UnixStream::pair().unwrap();
     printed.set_nonblocking(true).unwrap();
     let mut printed = BufReader::new(tokio::net::UnixStream::from_std(printed).unwrap()).lines();

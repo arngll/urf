@@ -142,13 +142,13 @@ fn a_packetctl_file_may_name_the_socket_where_packetd_serves_its_clients() {
             .map_err(|refused| refused.to_string())
     };
     let unix = "unix:/run/packetd/client.sock".parse().unwrap();
-    assert_eq!(client("client unix \"/run/packetd/client.sock\""), Ok(Some(unix)));
+    assert_eq!(client("server unix \"/run/packetd/client.sock\""), Ok(Some(unix)));
     let url = "http://192.0.2.7:50052".parse().unwrap();
-    assert_eq!(client("client url \"http://192.0.2.7:50052\""), Ok(Some(url)));
+    assert_eq!(client("server url \"http://192.0.2.7:50052\""), Ok(Some(url)));
     assert_eq!(
-        client("client tcp \"127.0.0.1\" 50052"),
+        client("server tcp \"127.0.0.1\" 50052"),
         Err("configuration does not match the schema:\n  \
-             line 3: unknown address kind \"tcp\" in packetd; a client address is unix or url"
+             line 3: unknown address kind \"tcp\" in packetd; a server address is unix or url"
             .to_owned())
     );
 }
