@@ -480,7 +480,8 @@ file, as now.  A new command, `packetctl up`, sends `ServeClients` and
 digipeater's need not, `up` says that no clients are served and starts
 the ports all the same.  A station without stationd runs `packetctl apply` and
 then `packetctl up` after packetd starts.  The commands that read
-(`identity`, `neighbors`, `routes`) use `Station` on the control socket.
+(`identity`, `neighbors`, `routes`, `ports`) use `Station` on the control
+socket.
 `packetctl monitor`, which prints the frames packetd sends and receives,
 is a client like any other and uses the client socket.
 

@@ -26,7 +26,7 @@ use plan::Clients;
 #[derive(Parser)]
 #[command(
     name = "packetctl",
-    about = "Set packetd's station identity, neighbors and routes, bring it up, and watch its frames"
+    about = "Set packetd's station identity, neighbors and routes, bring it up, show its ports, and watch its frames"
 )]
 struct Args {
     #[arg(long, default_value = "/etc/urf/packetctl.kdl")]
@@ -56,6 +56,7 @@ enum ControlCommand {
     Identity,
     Neighbors,
     Routes,
+    Ports,
     Neighbor {
         #[command(subcommand)]
         change: NeighborChange,
@@ -262,6 +263,7 @@ enum Asked {
     Identity,
     Neighbors,
     Routes,
+    Ports,
     Change(Change),
 }
 
@@ -273,6 +275,7 @@ impl ControlCommand {
             Self::Identity => Asked::Identity,
             Self::Neighbors => Asked::Neighbors,
             Self::Routes => Asked::Routes,
+            Self::Ports => Asked::Ports,
             Self::Neighbor { change } => Asked::Change(neighbor_change(change)?),
             Self::Route { change } => Asked::Change(route_change(change)?),
         })
@@ -291,6 +294,7 @@ impl Asked {
             }
             Self::Neighbors => plan::neighbors(&control.neighbors().await.context("NeighborStat")?),
             Self::Routes => plan::routes(&control.routes().await.context("RouteStat")?),
+            Self::Ports => plan::ports(&control.ports().await.context("Ports")?),
             Self::Change(change) => {
                 change.make(control).await?;
                 String::new()

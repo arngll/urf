@@ -2,13 +2,14 @@
 
 packetctl sets packetd's station identity, neighbors and ROSE routes,
 and tells packetd to serve its clients and start its ports.  It also
-shows the frames that packetd sends and receives ("Watching the frames",
-below).  It configures packetd over `packet.v1.Control` (packet-api.md,
-"The Station"), which packetd serves on its control socket.  packetd's
-own configuration holds no callsign, alias, address, neighbor or route,
-so all of these are given to it once it runs.  packetctl reads them from
-a KDL file of its own, which is `/etc/urf/packetctl.kdl` unless
-`--config` names another.
+shows what packetd measures on each port ("The ports", below) and the
+frames that packetd sends and receives ("Watching the frames", below).
+It configures packetd over `packet.v1.Control` (packet-api.md, "The
+Station"), which packetd serves on its control socket.  packetd's own
+configuration holds no callsign, alias, address, neighbor or route, so
+all of these are given to it once it runs.  packetctl reads them from a
+KDL file of its own, which is `/etc/urf/packetctl.kdl` unless `--config`
+names another.
 
 `urf::packet::identity` reads the file and applies it (`File`,
 `Identity`).  The `netrom`, `rose`, `flexnet`, `arngll`, `reserve` and `port`
@@ -41,6 +42,7 @@ packetd restarts.
 | `packetctl identity` | Prints the identity in force (`Configuration`).  The ROSE node's prefix blocks follow the node, one to a line, in the syntax of the file, and the FlexNet node's neighbors follow it. |
 | `packetctl neighbors` | Prints the neighbor table, configured and learned (`NeighborStat`). |
 | `packetctl routes` | Prints the NET/ROM destinations, the ROSE routes, the FlexNet destinations and the names answered at this station (`RouteStat`).  A FlexNet destination that is held down has `held-down` at the end of its line. |
+| `packetctl ports` | Prints a line for each port, with its paclen, the size at which streams are cut, the measured loss and how busy the channel is (`Ports`; "The ports", below). |
 | `packetctl neighbor add NEIGHBOR PORT [--via DIGIPEATER]... [--mode MODULATION FRAMING] [--netrom [--quality QUALITY] [--inp3 [--negative-limit TIME\|none]]] [--max-calls CALLS] [--option NAME]...` | Adds a neighbor, or replaces its settings if it is already configured.  `--negative-limit` is `negative-limit` of the file, below.  `--max-calls` sets the highest channel, 1 to 4095, for ROSE calls to and from the neighbor.  It is the range agreed for the link and binds both ends, so for a Linux neighbor it must be at least that system's `rose_maximum_vcs`, 50 unless changed.  Each `--option` names a workaround for an erratum in the neighbor's implementation: `long-info-fields`, `segment-unnegotiated`, `long-data-packets`, `message-per-packet`, `nointerrupts`, `resend-after-reset`, `confirms-collisions` or `nodiagnostics` (linux-ax25-errata.md, "Options"). |
 | `packetctl neighbor remove NEIGHBOR PORT` | Removes a neighbor. |
 | `packetctl route add PREFIX MASK NEIGHBOR PORT` | Adds a ROSE route through a neighbor that is already configured. |
@@ -60,6 +62,33 @@ There is no default, and if neither names a socket, packetctl says so
 and exits.
 Whoever may connect to that socket may reconfigure the station, so the
 permissions of its directory decide who can use these commands.
+
+## The ports
+
+`packetctl ports` prints a line for each port, the loopback port `LOCAL`
+among them, and ends:
+
+```
+$ packetctl ports
+vhf0: paclen 236, streams cut at 160, 0.52 frames lost per 1000 octets, channel busy 12%
+inet: paclen 256, streams cut at 256
+LOCAL: paclen 65535
+```
+
+`paclen` is the most that a frame of the port's own traffic carries.
+packetd cuts a stream at a smaller size while a port loses frames, and
+the size shown is the one that a new link with no digipeaters would start
+with, in the port's default mode.  The loss is what the port's links have
+measured lately, so a port that has sent no I frames has none.  How busy
+the channel is comes from the modem, which packetd asks each time.  A
+modem that does not measure it, as ipmodemd does not, or that does not
+answer within a second, leaves it out of the line.
+[stream-circuits.md](design/stream-circuits.md) says how the loss is
+counted and how the size follows from it.
+
+Only the answer to `Ports` gives the three figures that packetd measures.
+The event that tells a client of a changed port, `PortChanged`, carries
+none of them.
 
 ## Watching the frames
 

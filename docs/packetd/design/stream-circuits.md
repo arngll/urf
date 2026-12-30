@@ -7,14 +7,13 @@ decide where each frame is cut.  The second is the **effective packet
 size**, the size at which packetd cuts a stream at a given moment, which
 moves between a floor and the configured paclen as the channel changes.
 
-Of the stages below, the first three are built: a circuit of any of the
-three protocols may be a stream, a program behind lsockemud opens one
-with `SOCK_STREAM`, and our own programs' circuits are streams.  Of the
-fourth, a stream is cut at the effective packet size and its status gives
-that size, and the description of a port gives the port's measured loss,
-its occupancy and the size at which a new link starts.  The command of
-`packetctl` that shows them is not built.  The open points are listed at
-the end.
+The four stages below are built.  A circuit of any of the three protocols
+may be a stream, a program behind lsockemud opens one with `SOCK_STREAM`,
+and our own programs' circuits are streams.  A stream is cut at the
+effective packet size, and its status gives that size.  The answer to
+`Ports` gives each port's measured loss, its occupancy and the size at
+which a new link starts, and `packetctl ports` prints them.  The open
+points are listed at the end.
 
 ## Problem
 
@@ -574,8 +573,8 @@ to divide a longer write as Linux programs expect.
    programs, which flush where they turn to read.  (urf-ln5.65)
 4. The effective packet size: the two counts, the function, `paclen`
    as a range, and the cut (urf-knn.68.619.2); then the size and the
-   measured loss shown by `packetctl`, and the occupancy beside them
-   (urf-knn.68.619.3).
+   measured loss of each port shown by `packetctl ports`, and the
+   occupancy beside them (urf-knn.68.619.3).
 
 Each stage stands alone.  After the first three, every stream is cut by
 packetd in full frames, which is most of the gain on an ordinary

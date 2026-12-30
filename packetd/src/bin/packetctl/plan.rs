@@ -5,6 +5,7 @@ use std::fmt::Write;
 
 use urf::netrom::routing::Destination;
 use urf::packet::identity::Identity;
+use urf::packet::link::Port;
 use urf::rose::Prefix;
 use urf::station::Id;
 use urf::station::wire::{
@@ -220,6 +221,24 @@ pub(crate) fn routes(routes: &Routes) -> String {
     let rose = routes.rose.iter().map(rose_route);
     let flexnet = routes.flexnet.iter().map(flexnet_destination);
     lines(nodes.chain(rose).chain(flexnet).chain(routes.loopback.iter().map(loopback)))
+}
+
+fn measured(port: &Port) -> String {
+    let paclen = format!("paclen {}", port.paclen);
+    let size = port.effective_packet_size.map(|size| format!("streams cut at {size}"));
+    let loss = port
+        .loss
+        .map(|loss| format!("{:.2} frames lost per 1000 octets", loss.per_octet() * 1000.0));
+    let occupancy = port
+        .occupancy
+        .map(|occupancy| format!("channel busy {:.0}%", occupancy.fraction() * 100.0));
+    let figures: Vec<String> =
+        [Some(paclen), size, loss, occupancy].into_iter().flatten().collect();
+    format!("{}: {}", port.name, figures.join(", "))
+}
+
+pub(crate) fn ports(ports: &[Port]) -> String {
+    lines(ports.iter().map(measured))
 }
 
 #[derive(Clone, Copy)]
