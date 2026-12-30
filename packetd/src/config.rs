@@ -250,12 +250,6 @@ pub(crate) struct PortConfig {
     pub(crate) medium: Medium,
     pub(crate) ax25: Ax25Params,
     pub(crate) switch: Option<SwitchName>,
-    /// The port a frame this port digipeats leaves by, when that is
-    /// not this one: BPQ's cross-port digipeating, where a station
-    /// repeats between two radios rather than back out the one it
-    /// heard.  Unset means the frame goes out by the port that answers
-    /// to the last hop repeated, the station that transmits it.
-    pub(crate) digipeat_to: Option<port::Num>,
     /// Which frames the port repeats; every one when unset.
     pub(crate) digipeat: Digipeat,
     pub(crate) digipeat_n_n: Vec<protocol::ax25::n_n::Alias>,
@@ -588,7 +582,6 @@ impl Config {
         let modems = parse_modems(doc)?;
         let ports = parse_ports(doc, node.retries_restart)?;
         check_ports_on_modems(&modems, &ports)?;
-        check_switches(&ports)?;
         check_switch_networks(&ports)?;
         let spanning_trees = parse_switches(doc, &ports)?;
         let netrom = parse_netrom(doc)?;
@@ -786,23 +779,6 @@ fn check_ports_on_modems(
     Ok(())
 }
 
-fn check_switches(ports: &BTreeMap<port::Name, PortConfig>) -> Result<(), Invalid> {
-    for port in ports.values() {
-        let Some(switch) = &port.switch else {
-            continue;
-        };
-        if ports.values().filter(|other| other.switch.as_ref() == Some(switch)).count() < 2 {
-            let why = "no other port names this switch, and a switch joins at least two";
-            return Err(invalid("switch", switch, why).under(&format!("port \"{}\"", port.name)));
-        }
-        if let Some(to) = port.digipeat_to {
-            let why = "a port of a switch repeats a frame toward its next station";
-            return Err(invalid("digipeat-to", to, why).under(&format!("port \"{}\"", port.name)));
-        }
-    }
-    Ok(())
-}
-
 fn check_switch_networks(ports: &BTreeMap<port::Name, PortConfig>) -> Result<(), Invalid> {
     let switched = || ports.values().filter_map(|port| Some((port, port.switch.as_ref()?)));
     for (port, switch) in switched() {
@@ -916,9 +892,6 @@ fn parse_port(
             ax25: parse_ax25_params(children, retries_restart, &medium)?,
             medium,
             switch: kdl_str(children, "switch")?.map(Into::into),
-            digipeat_to: kdl_bounded(children, "digipeat-to", "an integer from 1 to 65535", |n| {
-                u16::try_from(n).ok().and_then(port::Num::new)
-            })?,
             digipeat: opt_enum(children, "digipeat")?.unwrap_or_default(),
             digipeat_n_n: parse_digipeat_n_n(children)?,
             digipeat_preempt: opt_enum(children, "digipeat-preempt")?,

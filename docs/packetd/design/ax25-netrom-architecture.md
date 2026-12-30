@@ -2274,20 +2274,13 @@ needs, and `digipeat` is `Path::repeat` on its addresses.  It mutates
 the frame in place: if the next unrepeated digipeater address matches
 one of our station IDs (all preceding H-bits set), it sets the H-bit on
 the matching entry and returns the matched ID.  Returns `None` if no
-digipeating is needed.  The matched ID tells the caller which port the
-hop belongs to (for cross-port digipeat tracking).
+digipeating is needed.
 
 The digipeat function only modifies the frame — it does not decide
-where to transmit.  The switch determines the output:
-- **Same-port**: the last hop repeated is the receiving port's.  Ports
-  may share an address, and then the receiving port is the one of them
-  that transmits.
-- **Cross-port**: the last hop repeated is not the receiving port's:
-  transmit on the port it belongs to (`port_repeating_as`), which is
-  the station that transmits it.
-- **On a port of a switch**: transmit where the frame's next station was
-  last heard, or on every port of the switch
-  ([packet-switch.md](packet-switch.md), "AX.25").
+where to transmit.  The switch the receiving port is on does: the frame
+leaves where its next station was last heard, or by every port of the
+switch when that station has not been heard
+([packet-switch.md](packet-switch.md), "AX.25").
 
 #### n-N aliases
 
@@ -2316,9 +2309,8 @@ tried first.  A UI frame the port has repeated by an n-N alias, among the last 2
 it repeated so, is not repeated again for 30 seconds: one with the same source, destination
 and information field heard again in that time is a copy coming back
 from another digipeater (the APRS duplicate check, as aprsd and
-Direwolf keep it).  The frame leaves by the port's `digipeat-to`, else
-the port that heard it, and on a port of a switch by the ports the switch
-names for its next station.
+Direwolf keep it).  The frame leaves by the ports the switch names for
+its next station, as one repeated by an exact match does.
 
 After an n-N hop, a hop of ours further on is not repeated: the frame
 goes out with it still ahead, as AX.25 2.2 repeats one hop per
@@ -2350,9 +2342,11 @@ the port's callsign only while the path has room
 (`InsertsOurCallWhenTracing`, `PathFits`); a frame passed is remembered
 and a copy is not passed again (`RemembersWhatItRepeats`,
 `NoDuplicateIsRepeated`), the 30 seconds abstracted to an expiry that
-may come at any time; and it leaves by `digipeat-to`, else the port
-that heard it (`SentByTheHearingPort`).  The model has no switch, so that
-last rule is for a port that names none.  A configuration for each rule
+may come at any time; and it leaves by the port the model's
+`digipeat_to` names, else the port that heard it
+(`SentByTheHearingPort`).  The model has no switch, so that last rule is
+the model's alone, and packetd sends the frame where its switch says.  A
+configuration for each rule
 seeds a switch without it, and TLC finds it broken.  The switch's
 routing tests check the same rules over every path of one or two hops,
 and each padded to eight digipeaters (`routing_properties_of_n_n_aliases`).
@@ -3959,7 +3953,7 @@ config load time (parse, don't validate).
 
 A port is numbered by its place in the file: the first `port` block is
 port 1 and the next is port 2, to at most 65534.  The number is the
-`port::Num` the switch routes by, and the one `digipeat-to` takes.
+`port::Num` the switch routes by.
 `packet.v1` names a port by its name alone (TY8), and the server turns
 the name into the `port::Num` at the boundary; a name no port has is
 refused as an invalid argument that says which name it was.
@@ -4099,10 +4093,9 @@ parsed.
 
 Ports whose blocks name the same `switch` are joined, and a frame heard
 on one, ARNGLL or AX.25, is sent on to the others by the rules in
-[packet-switch.md](packet-switch.md).  A port that names none is joined
-to nothing.  packetd refuses at start a switch that only one port names
-and a port of a switch that has a `digipeat-to`, and the summary that
-`--check` prints lists each switch with its ports.  A `switch` block beside
+[packet-switch.md](packet-switch.md).  A port that names none is on a
+switch of its own.  The summary that
+`--check` prints lists each named switch with its ports.  A `switch` block beside
 the port blocks turns the spanning tree of that switch on and sets its
 priority.  packetd refuses a block for a switch that no port names, and a
 second block for one switch.  The summary gives the priority of a switch
@@ -6851,14 +6844,12 @@ logs and `Ports`; routing uses the number.
   an alias is reached as the alias.
 - `ports: Arc<BTreeMap<port::Num, Arc<port::Mac>>>` — frozen at
   startup, no lock needed.
-- `all_ids`, `port_repeating_as` — every address this station repeats
-  frames as (each port's callsign and digipeat aliases) and the port
-  that owns it.
-- `answers_to`, `port_answering` — whether a port answers to an address,
-  and the first port that does.  A port answers to the addresses it
-  repeats as, to the NET/ROM node's and to the ROSE node's; `answers_to`
-  counts those a session listens at there as well.  They decide that a
-  frame is for us, and what `identity` proves.
+- `all_ids` — every address this station repeats frames as (each port's
+  callsign and digipeat aliases).
+- `answers_to` — whether a port answers to an address.  A port answers to
+  the addresses it repeats as, to the NET/ROM node's, to the ROSE node's
+  and to those a session listens at there.  It decides that a frame is
+  for us, and what `identity` proves.
 - `listeners: Listeners` — the table the session server registers
   into (`listener`), and the one place a listener's address and ports
   live; the server keeps only which client owns
@@ -6908,8 +6899,8 @@ logs and `Ports`; routing uses the number.
 - `transmit_on_port(port_id, bytes)` — looks up `Arc<Mac>`, calls
   `mac.transmit()`.
 - `mac(port_id)` — returns `Option<&Arc<Mac>>`.
-- `identity(id, named_port)` — `id` as one of this station's
-  addresses on the port that answers to it, or `None`.
+- `identity(id, port)` — `id` as one of this station's addresses on
+  `port`, or `None` when that port does not answer to it.
 - `dial(key, via, mode, settings)` — builds the outbound link, on
   the port its key names, or says why not:
   `CallRefused::AlreadyLinked`, `AtCapacity` or `Stopping`.  `local`
@@ -6933,11 +6924,10 @@ a DAMA master (see DAMA slave, below).
 1. `classify(raw)` → AX.25, parsed to its addresses, or ARNGLL.
 2. AX.25 path:
    a. **Digipeat**: `route_ax25` has `Handle::repeat` call
-      `frame.digipeat(all_ids)` until it answers `None`, which marks
+      `frame.digipeat(all_ids)` until it answers `None`, when the next
+      hop is one the port that heard the frame repeats as.  That marks
       all consecutive hops that belong to any of our ports without
-      intermediate RF transmission, and remembers the last hop it
-      marked.  Cross-port digipeating falls out naturally, since
-      `port_repeating_as` finds the hop's port.  The port that heard the frame
+      intermediate RF transmission.  The port that heard the frame
       says whether it is repeated at all (`digipeat`, LinBPQ's
       DIGIFLAG, and AX.25 2.2 C3.2's user parameter): every frame,
       UI frames only, or none, in which case no hop is marked and a
@@ -6981,16 +6971,13 @@ a DAMA master (see DAMA slave, below).
       shape, and it fails as already linked rather than ride a link
       the station has between its two ends.
    b. If digipeated and the frame is not for us: retransmit on the
-      port `repeats_to` names.  A UI frame in which no hop of ours
+      ports `switched_toward` gives.  A UI frame in which no hop of ours
       was marked may instead pass the hearing port's n-N aliases (n-N
-      aliases, above), and leaves by that port's `digipeat-to`, else
-      that port.
-   c. If `dst_id` is one of our identities, or the frame is for a link
-      this station holds on the port that heard it, and the path is
-      fully traversed (`path_complete`): `dispatch_to_link` with the key
-      `heard_for` gives.  That is the port that heard the frame when it
-      answers to `dst_id` or has the link, and otherwise the port that
-      answers to `dst_id`.  The held link is how the answers to a call
+      aliases, above), and leaves in the same way.
+   c. If the port that heard the frame answers to `dst_id`, or the frame
+      is for a link this station holds on that port, and the path is
+      fully traversed (`path_complete`): `dispatch_to_link` with the
+      key of a link on that port.  The held link is how the answers to a call
       placed for an operator arrive, since the operator's callsign is
       not one of ours; a SABM to it with no link is nobody's.  A UI
       frame without P is done with here, its data already delivered.  An
@@ -7054,18 +7041,13 @@ a DAMA master (see DAMA slave, below).
    d. Self-test case (dst is us, we are also a digipeater in the
       path): deliver without retransmitting.
 
-   Where a repeated frame goes next is the port the operator said
-   this one repeats to (`digipeat-to`, BPQ's cross-port
-   digipeating), else the port repeating as the last hop repeated,
-   the station that transmits it, which may be another.  A station
-   between two radios, or between two point-to-point links, needs
-   the first: what it hears on one it repeats on the other, and the
-   reverse path comes back the same way because each port names the
-   other.  On a port of a switch it is neither, but the ports
-   `switched_toward` gives.
+   A station between two radios, or between two point-to-point links,
+   puts its two ports on one switch: what it hears on one for a station
+   on the other it repeats on the other, and the reverse path comes back
+   the same way.
 
-   A frame heard on a port of a switch whose next station is not one this
-   station answers to there (`takes_ax25`) is not routed by a to d.  The
+   A frame whose next station is not one this station answers to on the
+   port that heard it (`takes_ax25`) is not routed by a to d.  The
    switch sends it on, as described for ARNGLL below, and this station
    takes from it only a NODES broadcast and the copy of a request that a
    digipeater of one of its links has repeated.
@@ -7076,8 +7058,8 @@ a DAMA master (see DAMA slave, below).
    `arngll::relay`, which awaits the Ack.  A frame for this station is
    delivered, and its `Arrived::ack` → transmit on port.
 
-   A frame heard on a port that names a `switch`, of either protocol, is
-   first shown to that switch (`Handle::switch_onward`).  An ARNGLL frame
+   A frame of either protocol is first shown to the switch of the port
+   that heard it (`Handle::switch_onward`).  An ARNGLL frame
    that is not of the port's network goes no further there; an Ack
    carries no network number and is not held to this.  Otherwise the
    switch learns from the frame (`switched::Ports::learn`), and when its
@@ -7987,12 +7969,14 @@ destination, by the first of these rules that applies:
   link is held for the endpoint, and what arrives on it goes by PID.
 - **DP2.  An endpoint.**  An AX.25 endpoint matches the destination, the
   most specific first (AN8), and the call rings there.
-- **DP3.  Answered for, with no endpoint.**  The destination is in the
-  identity, or held by an AX.25 endpoint on another port.  The call is
+- **DP3.  Answered for, with no endpoint.**  The destination is an
+  address the identity gives the port that heard the call.  The call is
   refused at once with DM.
 - **DP4.  Anything else is not ours.**  The frame is ignored.  No DM is
   sent, since on a shared channel most calls are between other
-  stations.  An address that only endpoints listing PIDs hold takes no
+  stations.  An address held only on another port is one of these: a
+  call to it is answered on that port and not on this one.  An address
+  that only endpoints listing PIDs hold takes no
   calls but its peers', so a call to it from anyone else falls here.
 
 Before any of these, a frame of any kind whose next unrepeated
@@ -8861,7 +8845,7 @@ there.
 A link is known by its port and the addresses at its two ends (`LinkKey`), so the
 same two stations may have a link on each of two ports.  A frame is for
 the link on the port it was heard on, if there is one, and otherwise for
-the port that answers to its destination.  The switch hands the
+that port when it answers to the destination.  The switch hands the
 caller's session, or the router's end, to the link there is
 (`LinkEntry::attach`, `Served`, the link thread's `Inbox`), which
 tells it the link is up, or that the link already serves one of that

@@ -732,7 +732,8 @@ other frame whose hop is in the FlexNet node's range is FlexNet's, and what
 is left is digipeated.  ROSE is asked before FlexNet because its test also
 needs the field of digits after the hop, so the two can use the same
 address.  A frame that has only our own hops left and is addressed to an
-address of this station has arrived, and FlexNet does not take it.
+address this station answers to on the port that heard it has arrived, and
+FlexNet does not take it.
 
 A frame is FlexNet's on any port that runs FlexNet, whoever sent it.  Ports
 have no SSIDs here, so a station that is not a neighbor can enter the

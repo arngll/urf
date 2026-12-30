@@ -204,9 +204,6 @@ pub(crate) struct Mac {
     channel: crate::config::ChannelName,
     answers: crate::sync::RwLock<Answers>,
     switch: Option<SwitchName>,
-    /// The port a frame this one digipeats leaves by, when the
-    /// operator said it is another.
-    digipeat_to: Option<Num>,
     /// Which frames the port repeats.
     digipeat: Digipeat,
     digipeat_n_n: Vec<n_n::Alias>,
@@ -262,7 +259,6 @@ impl Mac {
             channel: config.channel.clone(),
             answers: crate::sync::RwLock::new(Answers::default()),
             switch: config.switch.clone(),
-            digipeat_to: config.digipeat_to,
             digipeat: config.digipeat,
             digipeat_n_n: config.digipeat_n_n.clone(),
             digipeat_preempt: config.digipeat_preempt,
@@ -488,13 +484,6 @@ impl Mac {
 
     pub(crate) fn flexnet_node(&self) -> Option<Addresses> {
         self.answers.read().flexnet
-    }
-
-    /// The port a frame this one digipeats leaves by, when the
-    /// operator said it is another: a station between two radios
-    /// repeats from one to the other.
-    pub(crate) fn digipeat_to(&self) -> Option<Num> {
-        self.digipeat_to
     }
 
     /// Which frames the port repeats.

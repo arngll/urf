@@ -174,7 +174,7 @@ impl Mac {
         self
     }
 
-    pub(crate) fn with_digipeat(mut self, ids: Vec<station::Id>) -> Self {
+    pub(crate) fn with_digipeat(self, ids: Vec<station::Id>) -> Self {
         self.answer(Answers { digipeat: ids, ..self.answering() });
         self
     }

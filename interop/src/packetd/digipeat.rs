@@ -4,7 +4,7 @@
 //!
 //! Each link is its own UDP pair, so the station in the middle hears
 //! one neighbor on one port and the other on the other, and repeats
-//! across (`digipeat-to`, BPQ's cross-port digipeating).  LinBPQ does
+//! across (its two ports name one `switch`).  LinBPQ does
 //! it the other way round, resolving each destination callsign to its
 //! own peer on one port, so both shapes appear here.
 //!
@@ -22,13 +22,13 @@ use testkit::packetd::Bins;
 
 use super::{Address, ChildGuard, Station, ipmodemd};
 
-/// The station in the middle: a port on each channel, each repeating
-/// to the other for `alias`, on the modem at `modem`.
+/// The station in the middle: a port on each channel, both on one
+/// switch and repeating for `alias`, on the modem at `modem`.
 pub fn relay_station(modem: &Address, callsign: &str, alias: &str, channels: [&str; 2]) -> Station {
     let [first, second] = channels;
     Station::new(callsign, modem)
-        .port_with("p1", first, "digipeat-to 2")
-        .port_with("p2", second, "digipeat-to 1")
+        .port_with("p1", first, "switch \"lan\"")
+        .port_with("p2", second, "switch \"lan\"")
         .digipeat("p1", alias)
         .digipeat("p2", alias)
 }

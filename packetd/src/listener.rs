@@ -558,14 +558,6 @@ impl Listeners {
         table.matching(Kind::Ax25, called, port).any(|l| l.takes.lists(pid.into()))
     }
 
-    pub(crate) fn takes_calls_at(&self, dialled: station::Id, caller: station::Id) -> bool {
-        let table = self.registered.read();
-        let called = Called::Station(dialled);
-        table
-            .matching(Kind::Ax25, called, None)
-            .any(|l| l.takes.is_rest() || l.takes.expects(caller))
-    }
-
     pub(crate) fn listens_as_digipeater(&self, digipeater: station::Id, port: port::Num) -> bool {
         let table = self.registered.read();
         let called = Called::Digipeater(digipeater);

@@ -7,17 +7,19 @@ unless the operator turns it on.
 
 ## The problem
 
-packetd's switch is where the station's ports meet.  It moves a frame
-from one port to another in two ways today.  An AX.25 frame that names
-one of our addresses in its path is digipeated, and leaves by the port
-the operator chose for it.  And the network layers, NET/ROM, ROSE and
-FlexNet, carry data from a link on one port to a link on another.
+packetd's switch is where the station's ports meet.  The network layers,
+NET/ROM, ROSE and FlexNet, carry data from a link on one port to a link
+on another.  Below them, something has to carry a frame from one port to
+another.  An AX.25 frame can name the digipeaters it goes through, but
+its path does not say on which of a digipeater's channels the next
+station is.
 
-An ARNGLL frame has neither.  ARNGLL is a link layer.  It is not routed,
+An ARNGLL frame has less.  ARNGLL is a link layer.  It is not routed,
 and its frame has a destination, a source and at most one relay, which
 is a station that repeats the frame once on the channel it heard it on.
-So two ARNGLL stations on different channels of this station, one on a
-VHF port and one on a UHF port, cannot reach each other through it.
+So without a switch, two ARNGLL stations on different channels of this
+station, one on a VHF port and one on a UHF port, cannot reach each other
+through it.
 
 The owner's words for what an ARNGLL frame is: "conceptually closer to
 an Ethernet frame than to a NET/ROM frame."  What joins the segments of
@@ -100,6 +102,8 @@ tree and sends no hellos.
 
 ### Switched ports
 
+Every port is on a switch, and the switch is the only way a frame gets
+from one port to another or is repeated on the port that heard it.
 Nothing passes between two ports unless the operator says so.  A port
 block names the switch it belongs to, and the ports that name the same
 switch are joined:
@@ -113,69 +117,27 @@ port "uhf" {
 }
 ```
 
-A port that names no switch behaves as it does today.  packetd refuses
-at start a switch with one port.  It also refuses a switch whose ports
-have different ARNGLL `netid`s.  A frame is tested against the network
-of the port it arrived on and is then sent on without another test, so
-the ports of a switch are on one network.
+A port that names no switch is on a switch of its own, which has no name
+and which no other port can join.  The rules below need no exception for
+it.  A frame that is not this station's to repeat or relay goes to every
+other port of its switch, and there is none, so it goes nowhere.  A frame
+that this station digipeats leaves by the port its next station was last
+heard on, or by every port of the switch when that station has not been
+heard, and either way that is the one port.  The switch keeps its table
+of where stations were heard there too, though the table decides nothing,
+so that there is one path through the code.
 
-### One mechanism: every port is on a switch (approved, not built)
+A port may name a switch that no other port names, and its switch then
+behaves in the same way.  Two ports that are to repeat for each other name
+one switch.  That joins them for the frames that are not digipeated as
+well, and there is no way to ask for the one without the other.
 
-The switch was built beside the way a port repeated frames before it,
-and both are still in the code.  A port that names no switch never
-reaches the switch.  It follows three older rules instead:
+packetd refuses at start a switch whose ports have different ARNGLL
+`netid`s.  A frame is tested against the network of the port it arrived
+on and is then sent on without another test, so the ports of a switch are
+on one network.
 
-1. A frame that it digipeats leaves by the port named in its
-   `digipeat-to`, if it has one.
-2. Otherwise a frame that it digipeats leaves by the port that holds
-   the address it was repeated through, which may be another port than
-   the one that heard it.
-3. A call heard for an address that only another port holds is answered
-   as if that port had heard it.
-
-That is two mechanisms for one job.  The owner said on 30 December 2026
-that the switch was meant to be the one way to do this, and approved
-what follows the same day, with `bind` added.
-
-Every port is on a switch.  A port that names none
-is on a switch of its own, which has no name and which no other port
-can join.  On the air such a port behaves as a lone port does today,
-and no rule is needed to say so, because the rules of this document
-already give a switch of one port that behavior:
-
-- A frame that is not this station's to repeat or relay goes to every
-  other port of its switch.  There is none, so it goes nowhere.
-- A frame that this station digipeats or relays leaves by the port its
-  next station was last heard on, or by every port of the switch when
-  that station has not been heard.  Either way that is the one port.
-
-What goes:
-
-- `digipeat-to`.  Two ports that are to repeat for each other name the
-  same switch.  That joins them for frames that are not digipeated as
-  well, which `digipeat-to` did not do, and there is then no way to ask
-  for digipeating across two ports without joining them.  No example
-  file and no site file uses the key.
-- The second and third rules above.  A port repeats a frame only
-  through an address it holds, and answers a call only to an address it
-  holds or a client has bound there.  A station that gives each port a
-  different address and expects one port to repeat or answer for the
-  other's has to give both ports the address.  This is the one change
-  an operator could notice.
-- The refusal of a switch with one port.  A port may name a switch that
-  nothing else has joined yet.
-- In the code, every branch that asks whether a port is in a switch:
-  `Handle::is_switched`, the missing switch that `switched.of` may
-  return, `repeats_to`, `port_repeating_as`, `port_answering` as a way
-  to answer for another port, `Mac::digipeat_to`, and the fallbacks in
-  `switch/onward.rs` and `switch/spanning.rs` for a port with no
-  switch.  The tests of the three rules go with them, and the live test
-  of digipeating between two ports names a switch.
-- In `digipeat.tla`, the input port's `digipeat-to`, `RepeatsTo`, the
-  fault `IgnoresDigipeatTo` and `SentByTheHearingPort`.  The model gets
-  the switch's rule for where a digipeated frame leaves in their place.
-
-**Stations bound to a port.**  A port block may name stations that are
+**Stations bound to a port (approved, not built).**  A port block may name stations that are
 always at that port:
 
 ```kdl
@@ -195,20 +157,11 @@ is bound on one port of a switch, and packetd refuses a file that binds
 it on two.  On a port that shares its switch with no other, `bind`
 changes nothing, because every frame leaves by that port already.
 
-`bind` takes over most of what `digipeat-to` was for.  `digipeat-to`
-sent every frame that a port repeated out another port, whoever it was
-for.  Two ports of one switch do that already for a station the switch
-has heard, and for one it has not heard they send the frame out both.
-`bind` removes the second transmission for the stations the operator
-names.  What it does not give is a rule for stations that nobody has
-named or heard: there the switch sends to every port until the station
-is heard, as the owner chose for an unknown destination.
-
-What stays as it is: a switch of one port keeps the table of where
-stations were heard, though it decides nothing there, so that the code
-has one path; the spanning tree is off unless a `switch` block turns it
-on, and a `switch` block still has to name a switch that some port
-names.
+Without `bind`, a frame that a port repeats for a station the switch has
+not heard leaves by every port of the switch.  `bind` removes the
+transmissions on the other ports for the stations the operator names.  A
+station that nobody has named or heard is still sent to on every port
+until it is heard.
 
 A switch may have a block of its own for the spanning tree:
 
@@ -255,7 +208,7 @@ not this station's to relay, goes to the first of these that applies.
 
 1. A frame for the broadcast address or a multicast address goes to
    every other port of the switch.  The station also takes it for
-   itself, as it does today.
+   itself.
 2. An acknowledgment goes to the port on which the frame it answers
    arrived.
 3. A frame for one station that the switch has heard goes to the port
@@ -308,8 +261,8 @@ acknowledgment has to come back through a relay, since here too the
 frame crosses a second channel: 18 seconds with the defaults of the
 `arngll` block, and the longest among the switch's ports when they
 differ.  An acknowledgment that matches no entry is not sent on.  packetd
-keeps the same kind of memory today for the frames it relays and the
-frames it sends.
+keeps the same kind of memory for the frames it relays and the frames it
+sends.
 
 The switch may hear one frame twice, from its source on one port and from
 its relay on another, and the same acknowledgment answers both.  The
@@ -348,16 +301,14 @@ A UI frame to `NODES`, `QST` or `APRS` is for an address that no station
 sends from, so the switch never hears it and the frame goes to every
 other port.
 
-Digipeating across ports follows from this.  On a port of no switch, a
-frame that packetd digipeats leaves by the port named in the arrival
-port's `digipeat-to`, or else by the port that repeats as the last hop it
-marked.  On a switched port, packetd marks its own hop as repeated, as it
-does there, and the frame then has a next station like any other frame:
-it leaves by the port that station was last heard on, which may be the
-port the frame arrived on, since the repeated frame is a new one that the
-stations there have not heard.  When the next station has not been heard
-it leaves by every port of the switch.  A switched port names no
-`digipeat-to`, and packetd refuses at start one that does.
+Digipeating follows from this, on one port and across ports.  packetd
+marks its own hop as repeated, and the frame then has a next station like
+any other frame: it leaves by the port that station was last heard on,
+which may be the port the frame arrived on, since the repeated frame is a
+new one that the stations there have not heard.  When the next station
+has not been heard it leaves by every port of the switch.  A frame whose
+destination, once its path is done, is an address of ours on the port has
+arrived and is not repeated.
 
 A UI frame that the port repeats by an n-N alias or by preemption is
 digipeated too, and leaves in the same way.  When the port would repeat a
@@ -366,14 +317,19 @@ either.  When the port's `digipeat` setting does not let it repeat a frame
 through one of its addresses, the frame goes nowhere.
 
 A frame whose next station is an address of ours on the port it arrived
-on is taken as today.  An address this station holds only on another
+on is taken and not sent on.  A port repeats a frame only through an
+address it holds, and answers a call only to an address it holds or a
+client has bound there.  An address this station holds only on another
 port of the switch is not learned, because the station does not hear
 itself, so a frame for it is sent on to the other ports and nothing
-answers it there.  That is no worse than today, when a caller reaches a
-service only on a port that serves it.  This is so of a digipeater's
-address as well as of a destination.  Once the port has marked a hop of
-its own, though, it marks the hops of this station that follow it,
-whichever port they belong to, because nobody else would.
+answers it there.  A caller reaches a service only on a port that serves
+it, and a client that binds an address without naming a port serves it on
+every port.  This is so of a digipeater's address as well as of a
+destination.  A station that gives each port a different address, and is
+to repeat or answer for both on either port, gives both ports both
+addresses.  Once the port has marked a hop of its own, though, it marks
+the hops of this station that follow it, whichever port they belong to,
+because nobody else would.
 
 The addresses of ours on a port are the port's own and its digipeat
 aliases, those of the network layers on it, the FlexNet node's range, and
@@ -400,7 +356,7 @@ the smoothed round trip corrects T1 once an exchange has been timed.
 
 The switches of this section are different stations.  One station's
 switch cannot make a loop by itself: it hears no hellos, and all its
-switched ports carry traffic.  The tree is for the day a second station
+ports carry traffic.  The tree is for the day a second station
 in range switches too, which is why it is off unless the operator turns
 it on.  With it off, two stations that switch between the same two
 channels send a group frame around forever.
@@ -664,7 +620,7 @@ port in the whole network.
 
 ## What a client sees
 
-Nothing new.  A frame for this station is taken as it is today, and a
+Nothing new.  A frame for this station is taken and not sent on, and a
 client's ARNGLL packet is sent on the port the client names.
 
 ## Models and tests

@@ -212,18 +212,15 @@ impl Handle {
             return None;
         }
         let station = self.arngll_station(port)?;
-        self.shared.switched.of(port)?.lock().until_hellos(station, now)
+        self.shared.switched.of(port).lock().until_hellos(station, now)
     }
 
     pub(crate) fn say_due_hellos(&self, port: port::Num, now: Instant) {
         if !self.ports_started() {
             return;
         }
-        let Some(switch) = self.shared.switched.of(port) else {
-            return;
-        };
         let station = self.arngll_station(port);
-        let due = switch.lock().hellos_due(station, now);
+        let due = self.shared.switched.of(port).lock().hellos_due(station, now);
         for saying in due {
             if let Some(station) = station {
                 self.say_hello(station, saying);
@@ -267,12 +264,13 @@ impl Handle {
             return false;
         };
         let to_all = info.frame_type() == FrameType::MacCommand && info.dst() == HamAddr::BROADCAST;
-        let Some(switch) = self.shared.switched.of(port_id).filter(|_| to_all) else {
+        if !to_all {
             return false;
-        };
+        }
         let relay::Heard::Arrived(arrived) = relay::Heard::of(info.clone(), payload, raw) else {
             return false;
         };
+        let switch = self.shared.switched.of(port_id);
         if switch.lock().spanning.is_none() {
             return false;
         }

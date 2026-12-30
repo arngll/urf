@@ -88,7 +88,6 @@ static PORT: Section = Section {
         key("compression", Type::Value),
         key("dama-slave", Type::Block(&DAMA_SLAVE)),
         key("switch", Type::Value),
-        key("digipeat-to", Type::Value),
         key("digipeat", Type::Value),
         with("digipeat-trace", Type::Values, named(&["hops"])),
         with("digipeat-flood", Type::Values, named(&["hops"])),

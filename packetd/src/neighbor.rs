@@ -266,7 +266,7 @@ impl<T: Default> Links<T> {
         if self.links.get(&via).is_some_and(|link| !link.let_go) {
             return true;
         }
-        let Some(local) = switch.identity(self.local, Some(via.port)) else {
+        let Some(local) = switch.identity(self.local, via.port) else {
             warn!(owner = self.owner.name(), port = %via.port, "no port to reach a neighbor on");
             return false;
         };

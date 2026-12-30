@@ -28,31 +28,42 @@ impl Switched {
         ports: &BTreeMap<port::Num, Arc<port::Mac>>,
         trees: &BTreeMap<SwitchName, SpanningTree>,
     ) -> Self {
-        let mut joined: BTreeMap<&SwitchName, Vec<port::Num>> = BTreeMap::new();
+        let mut switched = Self(BTreeMap::new());
+        let mut named: BTreeMap<&SwitchName, Vec<port::Num>> = BTreeMap::new();
         for (&num, mac) in ports {
-            if let Some(name) = mac.switch() {
-                joined.entry(name).or_default().push(num);
+            match mac.switch() {
+                Some(name) => named.entry(name).or_default().push(num),
+                None => switched.join(ports, vec![num], None),
             }
         }
-        let switched = joined.into_iter().flat_map(|(name, nums)| {
-            let acknowledged_within = nums
-                .iter()
-                .map(|num| ports[num].arngll().retry.through_relay().ack_timeout)
-                .max()
-                .unwrap_or_default();
+        for (name, nums) in named {
             let spanning = trees.get(name).map(|&tree| {
                 let named = nums.iter().map(|&num| (num, ports[&num].name().clone()));
                 Spanning::new(name.clone(), tree, named.collect())
             });
-            let joining = Ports::joining(nums.clone(), acknowledged_within);
-            let switch = Arc::new(Mutex::new(Switch::new(joining, spanning)));
-            nums.into_iter().map(move |num| (num, Arc::clone(&switch)))
-        });
-        Self(switched.collect())
+            switched.join(ports, nums, spanning);
+        }
+        switched
     }
 
-    pub(super) fn of(&self, port: port::Num) -> Option<&Mutex<Switch>> {
-        self.0.get(&port).map(Arc::as_ref)
+    fn join(
+        &mut self,
+        ports: &BTreeMap<port::Num, Arc<port::Mac>>,
+        nums: Vec<port::Num>,
+        spanning: Option<Spanning>,
+    ) {
+        let acknowledged_within = nums
+            .iter()
+            .map(|num| ports[num].arngll().retry.through_relay().ack_timeout)
+            .max()
+            .unwrap_or_default();
+        let joining = Ports::joining(nums.clone(), acknowledged_within);
+        let switch = Arc::new(Mutex::new(Switch::new(joining, spanning)));
+        self.0.extend(nums.into_iter().map(|num| (num, Arc::clone(&switch))));
+    }
+
+    pub(super) fn of(&self, port: port::Num) -> &Mutex<Switch> {
+        &self.0[&port]
     }
 
     pub(super) fn switches(&self) -> impl Iterator<Item = &Mutex<Switch>> {
@@ -70,10 +81,6 @@ impl Handle {
         self
     }
 
-    pub(super) fn is_switched(&self, port: port::Num) -> bool {
-        self.shared.switched.of(port).is_some()
-    }
-
     pub(super) fn switch_onward(
         &self,
         (from, mac): (port::Num, &port::Mac),
@@ -81,9 +88,6 @@ impl Handle {
         raw: &[u8],
         now: Instant,
     ) -> bool {
-        let Some(switch) = self.shared.switched.of(from) else {
-            return false;
-        };
         if let LinkFrame::Arngll(info, payload) = frame
             && info.frame_type() != FrameType::Ack
             && !mac.on_our_network(info, payload)
@@ -91,7 +95,7 @@ impl Handle {
             return false;
         }
         let for_another_station = !self.is_for_this_station((from, mac), frame);
-        let mut switch = switch.lock();
+        let mut switch = self.shared.switched.of(from).lock();
         switch.ports.learn(frame, from, now);
         if !for_another_station {
             return false;
@@ -138,23 +142,19 @@ impl Handle {
         (hearing, mac): (port::Num, &port::Mac),
         frame: &Addressed,
         now: Instant,
-    ) -> Option<Vec<port::Num>> {
-        let switch = self.shared.switched.of(hearing)?;
+    ) -> Vec<port::Num> {
         if frame.path_complete() && self.takes_ax25((hearing, mac), frame) {
-            return Some(Vec::new());
+            return Vec::new();
         }
-        let onward =
-            switch.lock().ports.leaves_by(Hop::Ax25(frame.path().next_hop()), hearing, now);
+        let next = Hop::Ax25(frame.path().next_hop());
+        let onward = self.shared.switched.of(hearing).lock().ports.leaves_by(next, hearing, now);
         let mut ports = ports_of(onward);
         ports.retain(|&port| port == hearing || self.carries_ax25(port, frame));
-        Some(ports)
+        ports
     }
 
     pub(super) fn waits_when_sent_on(&self, from: port::Num, now: Instant) -> Waits {
-        self.shared
-            .switched
-            .of(from)
-            .map_or(Waits::AsLongAsItTakes, |switch| switch.lock().waits_when_sent_on(now))
+        self.shared.switched.of(from).lock().waits_when_sent_on(now)
     }
 
     pub(super) fn send_ax25_on(

@@ -45,7 +45,7 @@ use urf_protocol::ax25::UnnumberedKind;
 use crate::beacon::Ends;
 use crate::dama;
 use crate::heard::Arrival;
-use crate::listener::{self, Called, Listeners, NotTaken, Through};
+use crate::listener::{Listeners, NotTaken, Through};
 use crate::pids::{Carries, Unlisted};
 use crate::port::{self, Waits};
 use crate::served::{Abandoning, thread_for};
@@ -1337,9 +1337,11 @@ impl Handle {
             return;
         }
         let modulus = match (frame, &how) {
-            (Ok(protocol::LinkFrame::Ax25(frame)), How::Received(_)) => {
-                self.modulus_of(&self.heard_for(on, frame).0)
-            }
+            (Ok(protocol::LinkFrame::Ax25(frame)), How::Received(_)) => self.modulus_of(&LinkKey {
+                port: on,
+                remote: *frame.src_id(),
+                local: *frame.dst_id(),
+            }),
             (Ok(protocol::LinkFrame::Ax25(frame)), How::Transmitted(_)) => self
                 .modulus_of(&LinkKey { port: on, remote: *frame.dst_id(), local: *frame.src_id() }),
             _ => None,
@@ -1483,24 +1485,13 @@ impl Handle {
     /// The identity the port `port` answers as: the port's own station.
     pub(crate) fn identity_on(&self, port: port::Num) -> Option<Identity> {
         let id = self.mac(port)?.local_id()?;
-        self.identity(id, Some(port))
+        self.identity(id, port)
     }
 
-    /// `id` as one of this station's addresses: on `named`, when that
-    /// port answers to it, or else on the port that does.  `None` when
-    /// no port answers to `id`, or `named` does not.  Ports may share a
-    /// callsign, so a named port is asked itself.
-    pub(crate) fn identity(&self, id: station::Id, named: Option<port::Num>) -> Option<Identity> {
-        let port = match named {
-            Some(n) => {
-                if !self.answers_to(n, id) {
-                    return None;
-                }
-                n
-            }
-            None => self.port_answering(id)?,
-        };
-        Some(Identity { id, port })
+    /// `id` as one of this station's addresses on `port`.  `None` when
+    /// that port does not answer to `id`.
+    pub(crate) fn identity(&self, id: station::Id, port: port::Num) -> Option<Identity> {
+        self.answers_to(port, id).then_some(Identity { id, port })
     }
 
     // -- Frame routing ---------------------------------------------------
@@ -1557,7 +1548,7 @@ impl Handle {
     /// Route a classified AX.25 frame: digipeat, then deliver if for us.
     ///
     /// Which hops of ours it repeats is [`Handle::repeat`], across
-    /// ports, and where the frame goes next [`Handle::repeats_to`].
+    /// ports, and where the frame goes next [`Handle::switched_toward`].
     fn route_ax25(
         &self,
         port_id: port::Num,
@@ -1572,16 +1563,15 @@ impl Handle {
         {
             self.shared.listeners.deliver(self.received(port_id, &frame, ui, reception), port_id);
         }
+        let key = LinkKey { port: port_id, remote: *frame.src_id(), local: *frame.dst_id() };
+        let mode = reception.and_then(|reception| reception.mode);
         if let Some(claim) = self.claimed(port_id, &frame) {
-            let key = LinkKey { port: port_id, remote: *frame.src_id(), local: *frame.dst_id() };
-            let mode = reception.and_then(|reception| reception.mode);
             self.take_claimed(claim, Heard { key, mode, frame });
             return;
         }
 
-        let path_done = frame.path_complete();
-        let (key, ours) = self.heard_for(port_id, &frame);
-        let for_us = ours && path_done;
+        let for_us = frame.path_complete()
+            && (self.lookup_link(&key).is_some() || self.serves(port_id, key.local, key.remote));
 
         // Retransmit if we digipeated but the frame isn't for us here.
         if !for_us {
@@ -1593,34 +1583,7 @@ impl Handle {
 
         // Deliver if addressed to us and the path is fully traversed.
         if for_us {
-            let mode =
-                reception.filter(|_| key.port == port_id).and_then(|reception| reception.mode);
             self.dispatch_to_link(Heard { key, mode, frame });
-        }
-    }
-
-    /// For us on the port that heard it, when that port answers to
-    /// the address: ports may share a callsign, and a link is on
-    /// the port its frames come in on.  So it is for a link this
-    /// station holds there from the address, which is how the answers
-    /// to a call placed for an operator arrive.  Else on whichever
-    /// port does.
-    fn heard_for(
-        &self,
-        hearing: port::Num,
-        frame: &urf::ax25::codec::Addressed,
-    ) -> (LinkKey, bool) {
-        let (remote, local) = (*frame.src_id(), *frame.dst_id());
-        let here = LinkKey { port: hearing, remote, local };
-        if self.answers_to(hearing, local) || self.lookup_link(&here).is_some() {
-            return (here, true);
-        }
-        if self.is_switched(hearing) {
-            return (here, self.shared.listeners.expects(local, hearing, remote));
-        }
-        match self.port_answering(local) {
-            Some(port) => (LinkKey { port, ..here }, true),
-            None => (here, self.shared.listeners.takes_calls_at(local, remote)),
         }
     }
 
@@ -1642,46 +1605,47 @@ impl Handle {
         now: Instant,
     ) -> Vec<port::Num> {
         let mac = &self.shared.ports[&hearing];
-        let to = if let Some(hop) = self.repeat(hearing, frame, heard.is_some()) {
-            self.repeats_to(hearing, hop)
-        } else {
-            let passed = heard.is_some_and(|heard| {
+        let repeated = self.repeat(hearing, frame, heard.is_some())
+            || heard.is_some_and(|heard| {
                 mac.digipeat().repeats(true)
                     && self.claimed(hearing, frame).is_none()
                     && mac.passes(frame, heard, now)
             });
-            if !passed {
-                return Vec::new();
-            }
-            mac.digipeat_to().unwrap_or(hearing)
-        };
-        self.switched_toward((hearing, mac), frame, now).unwrap_or_else(|| vec![to])
+        if !repeated {
+            return Vec::new();
+        }
+        self.switched_toward((hearing, mac), frame, now)
     }
 
     /// Mark repeated every hop of ours next in line in a frame heard on
-    /// `hearing`, when that port repeats a frame of its kind, and say
-    /// which hop was last: consecutive hops that belong to any of our
-    /// ports are consumed without intermediate RF transmission.  A hop
-    /// of ours a user calls a ROSE address through is not repeated but
-    /// answered ([`Handle::user_access`]).
+    /// `hearing`, when that port repeats a frame of its kind and holds
+    /// the first of them, and say whether there was one: consecutive
+    /// hops that belong to any of our ports are consumed without
+    /// intermediate RF transmission.  A hop of ours a user calls a ROSE
+    /// address through is not repeated but answered
+    /// ([`Handle::user_access`]).
     fn repeat(
         &self,
         hearing: port::Num,
         frame: &mut urf::ax25::codec::Addressed,
         ui: bool,
-    ) -> Option<station::Id> {
+    ) -> bool {
         let mac = &self.shared.ports[&hearing];
+        let next = frame.path().next_hop();
+        let held =
+            mac.repeats_as(next) || mac.flexnet_node().is_some_and(|node| node.contains(next));
+        if !held {
+            return false;
+        }
         let mut ours = if mac.digipeat().repeats(ui) { self.all_ids() } else { Vec::new() };
         if let Some(node) = mac.flexnet_node() {
             ours.extend(frame.digipeaters().into_iter().filter(|hop| node.contains(*hop)));
         }
-        std::iter::from_fn(|| {
-            if self.claimed(hearing, frame).is_some() {
-                return None;
-            }
-            frame.digipeat(&ours)
-        })
-        .last()
+        let mut repeated = false;
+        while self.claimed(hearing, frame).is_none() && frame.digipeat(&ours).is_some() {
+            repeated = true;
+        }
+        repeated
     }
 
     fn claimed(&self, port: port::Num, frame: &urf::ax25::codec::Addressed) -> Option<Claim> {
@@ -1705,18 +1669,15 @@ impl Handle {
         let node = self.mac(hearing)?.flexnet_node()?;
         let passing = Passing::new(frame.path(), node)?;
         let (remote, local) = (*frame.src_id(), *frame.dst_id());
-        let called = Called::Station(local);
         let is_ui_for_an_endpoint = matches!(frame.unnumbered(), Some(UnnumberedKind::Ui))
-            && self.shared.listeners.answers_at(listener::Kind::Ax25, called);
+            && self.shared.listeners.holds(local, hearing);
         let ends_here = !passing.has_hops_ahead()
             && (is_ui_for_an_endpoint || self.serves(hearing, local, remote));
         (!ends_here).then_some(passing)
     }
 
     fn serves(&self, hearing: port::Num, local: station::Id, remote: station::Id) -> bool {
-        self.answers_to(hearing, local)
-            || self.port_answering(local).is_some()
-            || self.shared.listeners.takes_calls_at(local, remote)
+        self.answers_to(hearing, local) || self.shared.listeners.expects(local, hearing, remote)
     }
 
     fn between_ends(
@@ -1807,8 +1768,8 @@ impl Handle {
         self.shared.rose_users.as_ref()?;
         let hops: Vec<(station::Id, bool)> = frame.path().hops().collect();
         let next = hops.iter().position(|(_, repeated)| !repeated)?;
-        let answering = self.port_answering(hops[next].0).and_then(|port| self.mac(port));
-        let ours = answering.is_some_and(|mac| mac.runs(Owner::Rose));
+        let mut ports = self.shared.ports.values();
+        let ours = ports.any(|mac| mac.answers_as(hops[next].0) && mac.runs(Owner::Rose));
         let address = hops.get(next + 1).is_some_and(|(field, _)| is_address_field(field));
         (ours && address).then_some(next)
     }
@@ -1866,22 +1827,6 @@ impl Handle {
         }
     }
 
-    /// The port a frame heard on `hearing`, whose last hop repeated
-    /// was `hop`, leaves by: the port the operator said the hearing
-    /// one repeats to, if any, which is what a station between two
-    /// radios wants; else the port repeating as `hop`, the station
-    /// that transmits it, which may be another.
-    fn repeats_to(&self, hearing: port::Num, hop: station::Id) -> port::Num {
-        let heard_on = &self.shared.ports[&hearing];
-        if let Some(to) = heard_on.digipeat_to() {
-            return to;
-        }
-        if heard_on.repeats_as(hop) {
-            return hearing;
-        }
-        self.port_repeating_as(hop).unwrap_or(hearing)
-    }
-
     pub(crate) fn radio_ports(&self) -> Vec<port::Num> {
         self.shared.ports.keys().copied().collect()
     }
@@ -1906,14 +1851,6 @@ impl Handle {
         let hops = frame.digipeaters();
         let repeated = frame.path().hops().take_while(|(_, repeated)| *repeated).count();
         self.way_back(&hops, repeated)
-    }
-
-    fn port_answering(&self, id: station::Id) -> Option<port::Num> {
-        self.shared.ports.iter().find(|(_, mac)| mac.answers_as(id)).map(|(&port, _)| port)
-    }
-
-    fn port_repeating_as(&self, id: station::Id) -> Option<port::Num> {
-        self.shared.ports.iter().find(|(_, mac)| mac.repeats_as(id)).map(|(&port, _)| port)
     }
 
     fn all_ids(&self) -> Vec<station::Id> {
