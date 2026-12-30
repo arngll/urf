@@ -130,18 +130,19 @@ mod tests {
     use super::*;
     use crate::stationd::testing::serving::{self, Listening};
 
-    const STARTED: v1::StartedReply =
-        v1::StartedReply { at: Some(prost_types::Timestamp { seconds: 1_700_000_000, nanos: 0 }) };
+    const STATS: v1::StatsReply = v1::StatsReply {
+        started: Some(prost_types::Timestamp { seconds: 1_700_000_000, nanos: 0 }),
+    };
 
-    struct Started;
+    struct Answering;
 
     #[tonic::async_trait]
-    impl Station for Started {
-        async fn started(
+    impl Station for Answering {
+        async fn stats(
             &self,
-            _: Request<v1::StartedRequest>,
-        ) -> Result<Response<v1::StartedReply>, Status> {
-            Ok(Response::new(STARTED))
+            _: Request<v1::StatsRequest>,
+        ) -> Result<Response<v1::StatsReply>, Status> {
+            Ok(Response::new(STATS))
         }
     }
 
@@ -149,21 +150,21 @@ mod tests {
 
     #[tonic::async_trait]
     impl Station for Refusing {
-        async fn started(
+        async fn stats(
             &self,
-            _: Request<v1::StartedRequest>,
-        ) -> Result<Response<v1::StartedReply>, Status> {
+            _: Request<v1::StatsRequest>,
+        ) -> Result<Response<v1::StatsReply>, Status> {
             Err(Status::unavailable("the station is shutting down"))
         }
     }
 
     fn router() -> Router {
-        Server::builder().add_service(StationServer::new(Started))
+        Server::builder().add_service(StationServer::new(Answering))
     }
 
-    async fn when_started(calls: &Calls) -> Result<v1::StartedReply, Error> {
+    async fn stats_of(calls: &Calls) -> Result<v1::StatsReply, Error> {
         let mut client = StationClient::new(calls.channel());
-        let asked = async move { client.started(v1::StartedRequest {}).await };
+        let asked = async move { client.stats(v1::StatsRequest {}).await };
         calls.ask(asked).await.map(Response::into_inner)
     }
 
@@ -173,14 +174,14 @@ mod tests {
         let path = dir.path().join("station");
         let _serving = Listening::on("station", UnixListener::bind(&path).unwrap(), router);
         let calls = Calls::at(&Address::Unix(path), WITHIN);
-        assert_eq!(when_started(&calls).await.unwrap(), STARTED);
+        assert_eq!(stats_of(&calls).await.unwrap(), STATS);
     }
 
     #[tokio::test]
     async fn the_calls_of_a_client_over_a_connection_reach_the_service_at_its_other_end() {
         let stream = serving::over_a_pair("station", router);
         let calls = Calls::over(stream, WITHIN).unwrap();
-        assert_eq!(when_started(&calls).await.unwrap(), STARTED);
+        assert_eq!(stats_of(&calls).await.unwrap(), STATS);
     }
 
     #[tokio::test]
@@ -188,7 +189,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let calls = Calls::at(&Address::Unix(dir.path().join("station")), WITHIN);
         assert_eq!(
-            when_started(&calls).await.unwrap_err().to_string(),
+            stats_of(&calls).await.unwrap_err().to_string(),
             "No such file or directory (os error 2)"
         );
     }
@@ -203,17 +204,17 @@ mod tests {
     #[tokio::test]
     async fn a_call_to_a_service_returns_the_message_it_replies_with() {
         let station = station(router);
-        let asked = v1::StartedRequest {};
-        let reply = station.ask(|mut client| async move { client.started(asked).await }).await;
-        assert_eq!(reply.unwrap(), STARTED);
+        let asked = v1::StatsRequest {};
+        let reply = station.ask(|mut client| async move { client.stats(asked).await }).await;
+        assert_eq!(reply.unwrap(), STATS);
     }
 
     #[tokio::test]
     async fn a_call_that_a_service_refuses_is_the_error_that_its_client_makes_of_it() {
         let refusing = || Server::builder().add_service(StationServer::new(Refusing));
         let station = station(refusing);
-        let asked = v1::StartedRequest {};
-        let reply = station.ask(|mut client| async move { client.started(asked).await }).await;
+        let asked = v1::StatsRequest {};
+        let reply = station.ask(|mut client| async move { client.stats(asked).await }).await;
         assert_eq!(reply.unwrap_err(), "userd: the station is shutting down");
     }
 
@@ -221,10 +222,10 @@ mod tests {
 
     #[tonic::async_trait]
     impl Station for Silent {
-        async fn started(
+        async fn stats(
             &self,
-            _: Request<v1::StartedRequest>,
-        ) -> Result<Response<v1::StartedReply>, Status> {
+            _: Request<v1::StatsRequest>,
+        ) -> Result<Response<v1::StatsReply>, Status> {
             self.0.send(()).unwrap();
             std::future::pending().await
         }
@@ -242,7 +243,7 @@ mod tests {
             taken.recv().await.unwrap();
             drop(serving);
         };
-        let (reply, ()) = tokio::join!(when_started(&calls), service_ends);
+        let (reply, ()) = tokio::join!(stats_of(&calls), service_ends);
         assert!(reply.unwrap_err().outcome_is_unknown());
     }
 
@@ -252,21 +253,21 @@ mod tests {
         let path = dir.path().join("station");
         let _silent = UnixListener::bind(&path).unwrap();
         let calls = Calls::at(&Address::Unix(path), Duration::from_millis(200));
-        assert!(when_started(&calls).await.unwrap_err().outcome_is_unknown());
+        assert!(stats_of(&calls).await.unwrap_err().outcome_is_unknown());
     }
 
     #[tokio::test]
     async fn the_outcome_of_a_call_is_known_when_no_connection_could_be_made() {
         let dir = tempfile::tempdir().unwrap();
         let calls = Calls::at(&Address::Unix(dir.path().join("station")), WITHIN);
-        assert!(!when_started(&calls).await.unwrap_err().outcome_is_unknown());
+        assert!(!stats_of(&calls).await.unwrap_err().outcome_is_unknown());
     }
 
     #[tokio::test]
     async fn the_outcome_of_a_call_that_the_service_refuses_is_known() {
         let refusing = || Server::builder().add_service(StationServer::new(Refusing));
         let calls = Calls::over(serving::over_a_pair("station", refusing), WITHIN).unwrap();
-        assert!(!when_started(&calls).await.unwrap_err().outcome_is_unknown());
+        assert!(!stats_of(&calls).await.unwrap_err().outcome_is_unknown());
     }
 
     #[tokio::test]
@@ -276,6 +277,6 @@ mod tests {
         let _silent = UnixListener::bind(&path).unwrap();
         let within = Duration::from_millis(200);
         let calls = Calls::at(&Address::Unix(path), within);
-        assert_eq!(when_started(&calls).await.unwrap_err().to_string(), "no reply within 200ms");
+        assert_eq!(stats_of(&calls).await.unwrap_err().to_string(), "no reply within 200ms");
     }
 }

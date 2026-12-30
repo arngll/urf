@@ -6,7 +6,7 @@ use station_api::v1;
 
 use super::heard::{self, Entry};
 use super::lookup::Service;
-use super::started;
+use super::station::Stats;
 use crate::{port, station};
 
 fn mode() -> impl Strategy<Value = heard::Mode> {
@@ -56,7 +56,7 @@ proptest! {
             Service::Packetd,
             Service::Webd,
             Service::TtyLink,
-            Service::Heard,
+            Service::Stationd,
         ]),
     ) {
         prop_assert_eq!(Service::try_from(v1::Service::from(service)).ok(), Some(service));
@@ -75,8 +75,8 @@ proptest! {
         seconds in 0i64..253_402_207_200,
         nanos in 0i32..1_000_000_000,
     ) {
-        let at = jiff::Timestamp::new(seconds, nanos).unwrap();
-        prop_assert_eq!(started::read(&started::reply(at)).ok(), Some(at));
+        let stats = Stats { started: jiff::Timestamp::new(seconds, nanos).unwrap() };
+        prop_assert_eq!(Stats::try_from(v1::StatsReply::from(stats)).ok(), Some(stats));
     }
 
     #[test]

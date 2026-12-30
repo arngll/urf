@@ -49,7 +49,7 @@ async fn a_program_can_ask_for_every_service_and_have_the_directory_that_answere
         (Service::Packetd, "http://127.0.0.1:50052".parse().unwrap()),
         (Service::Webd, Address::Unix("/run/urf/webd.sock".into())),
         (Service::TtyLink, Address::Unix("/run/urf/ttylink.sock".into())),
-        (Service::Heard, Address::Unix("/run/urf/heard.sock".into())),
+        (Service::Stationd, Address::Unix("/run/urf/stationd.sock".into())),
     ]
     .into_iter()
     .collect();
@@ -74,8 +74,9 @@ async fn a_program_given_the_directory_is_answered_lookups_and_nothing_else() {
     let (socket, _ended) = directory.serve().unwrap();
     let socket = urf::stationd::Socket::over(socket.into()).await.unwrap();
     assert_eq!(socket.lookup().find(Service::Userd).await.unwrap(), userd);
-    let (code, _) = refused(socket.started().await);
-    assert_eq!(code, Code::Unimplemented);
+    let mut station = v1::station_client::StationClient::new(socket.channel());
+    let status = station.stats(v1::StatsRequest {}).await.unwrap_err();
+    assert_eq!(status.code(), Code::Unimplemented);
 }
 
 #[tokio::test]

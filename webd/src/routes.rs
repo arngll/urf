@@ -1251,7 +1251,7 @@ mod tests {
     #[tokio::test]
     async fn a_heard_list_that_stationd_does_not_give_is_an_error_and_not_an_empty_list() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let nowhere = urf::dial::Address::Unix("/nonexistent/heard.sock".into());
+        let nowhere = urf::dial::Address::Unix("/nonexistent/stationd.sock".into());
         let app = app_with(HttpState { mheard: List::at(&nowhere), ..state_for(&ts) });
         for path in ["/mheard", "/api/mheard"] {
             let status = get_from(&app, path).await.0;

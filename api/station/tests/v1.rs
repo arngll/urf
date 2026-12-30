@@ -44,11 +44,11 @@ fn a_lookup_names_a_service_and_is_answered_with_its_address() {
 
 #[test]
 fn the_station_says_when_it_started() {
-    round_trip(&v1::StartedRequest {});
-    let at = prost_types::Timestamp { seconds: 1_760_000_000, nanos: 0 };
-    let started = v1::StartedReply { at: Some(at) };
-    assert_eq!(started.encode_to_vec(), [0x0a, 6, 0x08, 0x80, 0xf0, 0x9d, 0xc7, 0x06]);
-    round_trip(&started);
+    round_trip(&v1::StatsRequest {});
+    let started = prost_types::Timestamp { seconds: 1_760_000_000, nanos: 0 };
+    let stats = v1::StatsReply { started: Some(started) };
+    assert_eq!(stats.encode_to_vec(), [0x0a, 6, 0x08, 0x80, 0xf0, 0x9d, 0xc7, 0x06]);
+    round_trip(&stats);
 }
 
 #[test]

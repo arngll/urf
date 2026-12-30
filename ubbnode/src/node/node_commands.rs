@@ -479,7 +479,7 @@ mod tests {
 
     #[tokio::test]
     async fn dump_counts_the_stations_heard_or_says_that_the_list_is_not_available() {
-        let nowhere = urf::dial::Address::Unix("/nonexistent/heard.sock".into());
+        let nowhere = urf::dial::Address::Unix("/nonexistent/stationd.sock".into());
         for (mheard, expected) in [
             (list_of(vec![entry("W1AW", "vhf0"), entry("KZ2X-7", "udp0")]), "2"),
             (List::at(&nowhere), "not available"),

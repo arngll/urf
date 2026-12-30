@@ -7,6 +7,7 @@ use super::*;
 use urf::dial::Address;
 use urf::station::testing::id;
 use urf::stationd::heard::{self, Entry, List, Mode};
+use urf::stationd::station::Stats;
 use urf::stationd::testing::heard::entry;
 
 struct Station {
@@ -18,9 +19,10 @@ struct Station {
 fn station() -> Station {
     let dir = tempfile::tempdir().unwrap();
     let mheard = Handle::open(&dir.path().join("mheard.db"), 2).unwrap();
-    let path = dir.path().join("heard.sock");
+    let path = dir.path().join("stationd.sock");
     std::fs::write(&path, "left by an earlier run").unwrap();
-    serve(&path, mheard.clone()).unwrap();
+    let stats = Stats { started: jiff::Timestamp::UNIX_EPOCH };
+    crate::own_socket::serve(&path, mheard.clone(), stats).unwrap();
     Station { mheard, address: Address::Unix(path), dir }
 }
 

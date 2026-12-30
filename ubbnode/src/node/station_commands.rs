@@ -495,7 +495,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_heard_list_command_says_so_while_stationd_does_not_answer() {
-        let nowhere = urf::dial::Address::Unix("/nonexistent/heard.sock".into());
+        let nowhere = urf::dial::Address::Unix("/nonexistent/stationd.sock".into());
         let mut context = StationHandles {
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
             timezone: jiff::tz::TimeZone::UTC,

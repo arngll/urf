@@ -77,7 +77,7 @@ struct Directory {
     userd: Option<PathBuf>,
     messagesd: Option<PathBuf>,
     chatd: Option<PathBuf>,
-    heard: Option<PathBuf>,
+    stationd: Option<PathBuf>,
     packetd: Option<urf::dial::Address>,
 }
 
@@ -92,7 +92,7 @@ impl v1::lookup_server::Lookup for Directory {
             v1::Service::Userd => self.userd.clone().map(urf::dial::Address::Unix),
             v1::Service::Messagesd => self.messagesd.clone().map(urf::dial::Address::Unix),
             v1::Service::Chatd => self.chatd.clone().map(urf::dial::Address::Unix),
-            v1::Service::Heard => self.heard.clone().map(urf::dial::Address::Unix),
+            v1::Service::Stationd => self.stationd.clone().map(urf::dial::Address::Unix),
             v1::Service::Packetd => self.packetd.clone(),
             _ => None,
         };
@@ -153,7 +153,7 @@ fn spawned(command: &mut Command, mut directory: Directory) -> (Child, Serving) 
         directory.userd = Some(path);
         userd::test_util::listening(listener, Path::new(":memory:"))
     });
-    directory.heard.get_or_insert_with(|| sockets.path().join("heard.sock"));
+    directory.stationd.get_or_insert_with(|| sockets.path().join("stationd.sock"));
     let station = tonic::transport::Server::builder()
         .add_service(v1::tty_server::TtyServer::new(Discipline))
         .add_service(v1::lookup_server::LookupServer::new(directory));
@@ -396,11 +396,11 @@ fn chat_is_refused_while_chatd_does_not_answer() {
 #[test]
 fn a_session_shows_the_heard_list_that_stationd_has_until_stationd_is_gone() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("heard.sock");
-    let stationd = Listening::on("heard", UnixListener::bind(&path).unwrap(), || {
+    let path = dir.path().join("stationd.sock");
+    let stationd = Listening::on("stationd", UnixListener::bind(&path).unwrap(), || {
         heard::serving(vec![heard::entry("W1AW", "vhf0")])
     });
-    let directory = Directory { heard: Some(path), ..Directory::default() };
+    let directory = Directory { stationd: Some(path), ..Directory::default() };
     let mut ubbnode = Ubbnode::started(dir.path(), directory, None);
     ubbnode.says(b"N7LEM > ");
     ubbnode.is_told("MHU\n");

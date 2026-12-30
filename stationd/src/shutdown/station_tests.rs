@@ -16,7 +16,6 @@ use tonic::{Request, Response, Status};
 
 use super::{Packetd, Shutdown, Within};
 use crate::sockets::Locked;
-use crate::station_socket::Station;
 use crate::supervisor::{Program, ServiceProgram, Services, Supervisor};
 use crate::ttylink::tests as talk;
 use urf::packetd::{Protocol, ProtocolError, Scripted};
@@ -114,10 +113,9 @@ fn bound(dir: &Path, service: Service, path: PathBuf) -> Services {
         config: None,
         takes_descriptors: false,
     };
-    let station = Station::started_at(jiff::Timestamp::UNIX_EPOCH);
     let telemetry = TelemetryConfig::default();
     let sockets = Locked::open(&dir.join("sockets")).unwrap();
-    Services::bind(&sockets, vec![program], [], &telemetry, station).unwrap()
+    Services::bind(&sockets, vec![program], [], &telemetry).unwrap()
 }
 
 async fn calls(sessions: &Sessions, caller: &str) -> Result<Opened, Error> {

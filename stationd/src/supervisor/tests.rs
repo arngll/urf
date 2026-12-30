@@ -63,9 +63,8 @@ fn operated(dir: &Path, name: &'static str, args: &[&str], body: &str) -> Progra
 fn bound(dir: &Path, programs: Vec<ServiceProgram>) -> Services {
     let packetd = (Service::Packetd, "unix:/run/packetd.sock".parse().unwrap());
     let telemetry = TelemetryConfig::default();
-    let station = Station::started_at(jiff::Timestamp::UNIX_EPOCH);
     let sockets = Locked::open(&dir.join("sockets")).unwrap();
-    Services::bind(&sockets, programs, [packetd], &telemetry, station).unwrap()
+    Services::bind(&sockets, programs, [packetd], &telemetry).unwrap()
 }
 
 fn started(programs: Vec<Program>) -> Supervisor {

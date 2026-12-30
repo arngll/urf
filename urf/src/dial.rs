@@ -292,7 +292,7 @@ mod tests {
         let _silent = tokio::net::UnixListener::bind(&path).unwrap();
         let channel = dial_lazy_within(&Address::Unix(path), Duration::from_millis(200));
         let mut station = station_api::v1::station_client::StationClient::new(channel);
-        let status = station.started(station_api::v1::StartedRequest {}).await.unwrap_err();
+        let status = station.stats(station_api::v1::StatsRequest {}).await.unwrap_err();
         assert_eq!((status.code(), status.message()), (tonic::Code::Cancelled, "Timeout expired"));
     }
 
