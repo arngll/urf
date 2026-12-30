@@ -4,7 +4,7 @@ use urf::netrom::codec::nodes::{Nodes, NodesEntry};
 use urf::netrom::routing::{Destination, Obsolescence, Word};
 use urf::netrom::testing::alias;
 use urf::netrom::wire::NeighborSettings;
-use urf::station::wire::{Loopback, Neighbor, RouteRemove, Routes};
+use urf::station::wire::{Loopback, Neighbor, RouteAdd, RouteRemove, Routes};
 use urf_protocol::ax25::Seq;
 
 use super::neighbors::direct;
@@ -52,8 +52,11 @@ fn learned(station: &str, alias: Alias, worth: u8) -> Destination {
 
 impl Station {
     async fn adds_route(&self, client: &Client, route: &rose::wire::Route) -> Result<(), Status> {
-        let request = v1::RouteAddRequest { rose: Some(route.clone().into()) };
-        self.service.route_add(from(client, request)).await.map(|_| ())
+        self.adds(client, RouteAdd::Rose(route.clone())).await
+    }
+
+    async fn adds(&self, client: &Client, route: RouteAdd) -> Result<(), Status> {
+        self.service.route_add(from(client, route.into())).await.map(|_| ())
     }
 
     async fn removes_route(&self, client: &Client, route: RouteRemove) -> Result<(), Status> {
@@ -105,6 +108,42 @@ async fn a_rose_route_added_again_is_listed_once_in_its_place() {
     assert_eq!(station.routes(&client).await.rose, [alternate]);
 }
 
+fn named_node(ax25: &str, address: &str) -> rose::wire::NamedNode {
+    rose::wire::NamedNode { ax25: id(ax25), address: address.parse::<X121>().unwrap() }
+}
+
+#[tokio::test]
+async fn a_named_rose_node_is_listed_until_it_is_removed() {
+    let station = station_with(false, true);
+    let client = station.registered().await;
+    let ten = named_node("F6BVP-10", "2080175526");
+    let eight = named_node("F6BVP-8", "2080175520");
+    for node in [ten, eight] {
+        station.adds(&client, RouteAdd::RoseNode(node)).await.unwrap();
+    }
+    let expected = Routes { rose_nodes: vec![ten, eight], ..Routes::default() };
+    assert_eq!(station.routes(&client).await, expected);
+
+    let elsewhere = named_node("F6BVP-10", "2080175520");
+    let refused = station.removes_route(&client, RouteRemove::RoseNode(elsewhere)).await;
+    let refused = refused.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::RouteNotFound);
+    assert_eq!(refused.message(), "there is no ROSE node F6BVP-10 at 2080175520");
+    station.removes_route(&client, RouteRemove::RoseNode(ten)).await.unwrap();
+    assert_eq!(station.routes(&client).await.rose_nodes, [eight]);
+}
+
+#[tokio::test]
+async fn a_station_that_does_no_rose_is_given_no_named_rose_node() {
+    let station = station();
+    let client = station.registered().await;
+    let node = named_node("F6BVP-10", "2080175526");
+    let refused = station.adds(&client, RouteAdd::RoseNode(node)).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::ProtocolNotOffered);
+    let refused = station.removes_route(&client, RouteRemove::RoseNode(node)).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::ProtocolNotOffered);
+}
+
 #[tokio::test]
 async fn a_route_names_a_port_there_is_and_a_protocol_the_station_does() {
     let station = station();
@@ -122,7 +161,7 @@ async fn a_route_names_a_port_there_is_and_a_protocol_the_station_does() {
     let refused = station.adds_route(&client, &on_hf).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::NoSuchPort);
     assert_eq!(refused.message(), "rose.port: there is no port hf");
-    let absent = station.service.route_add(from(&client, v1::RouteAddRequest { rose: None }));
+    let absent = station.service.route_add(from(&client, v1::RouteAddRequest::default()));
     assert_eq!(reason(&absent.await.unwrap_err()), ErrorReason::Malformed);
 }
 

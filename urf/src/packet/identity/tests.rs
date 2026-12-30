@@ -16,7 +16,7 @@ use crate::packet::link::{Framing, Modulation};
 use crate::packet::wire::Bounded;
 use crate::rose::{Address, MaxCalls};
 use crate::station::testing::id;
-use crate::station::wire::{NeighborOptions, Routes};
+use crate::station::wire::{NeighborOptions, RouteAdd, Routes};
 use crate::station::{Ssid, SsidRange};
 
 async fn control(double: Double) -> (tempfile::TempDir, Control) {
@@ -766,7 +766,7 @@ async fn apply_puts_the_alternates_for_a_prefix_in_the_files_order() {
     };
     let identity = Identity::new(None, None, Some(&rose), None, None, &[], &Reserve::default());
     identity.apply(&control).await.unwrap();
-    let sent = |route: &rose::wire::Route| v1::RouteAddRequest { rose: Some(route.clone().into()) };
+    let sent = |route: &rose::wire::Route| v1::RouteAddRequest::from(RouteAdd::Rose(route.clone()));
     assert_eq!(recorder.routes_added(), [sent(&there), sent(&alternate), sent(&new)]);
     let removed = v1::RouteRemoveRequest::from(RouteRemove::Rose(alternate.clone()));
     assert_eq!(recorder.routes_removed(), [removed]);

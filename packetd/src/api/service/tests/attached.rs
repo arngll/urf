@@ -472,7 +472,7 @@ async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
         neighbor: id(neighbor),
         port: vhf.clone(),
     };
-    control.route_add(route(3, "W1AW")).await.unwrap();
+    control.route_add(station_wire::RouteAdd::Rose(route(3, "W1AW"))).await.unwrap();
 
     let named = format!("{IDENTITY}services {{ node {{ address netrom \"OZARK\" }} }}\n");
     let attached = Attachment::to(&station, &at, &named).await;

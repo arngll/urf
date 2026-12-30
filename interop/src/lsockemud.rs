@@ -32,7 +32,7 @@ use urf::packet::{
 use urf::rose::codec::packet::{Packet, PacketBody};
 use urf::service::testing::Stationd;
 use urf::station;
-use urf::station::wire::{Neighbor, NeighborOptions};
+use urf::station::wire::{Neighbor, NeighborOptions, RouteAdd};
 use urf::{ax25, netrom, port, rose};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
@@ -755,7 +755,10 @@ pub async fn rose_route_added(at: &Packetd, address: &str, neighbor: &str) {
         neighbor: id(neighbor),
         port: "vhf".parse::<port::Name>().unwrap(),
     };
-    control.route_add(route).await.unwrap_or_else(|why| panic!("{address} via {neighbor}: {why}"));
+    control
+        .route_add(RouteAdd::Rose(route))
+        .await
+        .unwrap_or_else(|why| panic!("{address} via {neighbor}: {why}"));
 }
 
 struct RoseNode<'a> {

@@ -381,6 +381,10 @@ fn every_network() -> Networks {
                 neighbor: id("F6BVP-11"),
                 port: vhf(),
             }],
+            rose_nodes: vec![rose::wire::NamedNode {
+                ax25: id("F6BVP-10"),
+                address: "2080175526".parse::<Address>().unwrap(),
+            }],
             flexnet: vec![crate::flexnet::wire::Destination {
                 addresses: crate::flexnet::Addresses { callsign: db0fhn.callsign(), ssids },
                 cost: std::num::NonZeroU32::new(12).unwrap(),

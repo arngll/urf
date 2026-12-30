@@ -33,7 +33,7 @@ use crate::rose::testing::max_calls;
 use crate::station::wire::{
     BroughtUp, Client, Conditions, Configuration, Configure, Identity, Info, Instance, Loopback,
     Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, Objects, PortIdentity,
-    ProtocolObjects, Registered, RouteRemove, Routes,
+    ProtocolObjects, Registered, RouteAdd, RouteRemove, Routes,
 };
 use crate::station::{self, SsidRange};
 use crate::{arngll, ax25, flexnet, netrom, port, rose};
@@ -1422,16 +1422,29 @@ fn rose_route() -> impl Strategy<Value = rose::wire::Route> {
     )
 }
 
+fn rose_named_node() -> impl Strategy<Value = rose::wire::NamedNode> {
+    (any::<station::Id>(), rose_address())
+        .prop_map(|(ax25, address)| rose::wire::NamedNode { ax25, address })
+}
+
 pub(super) fn any_far_end() -> impl Strategy<Value = rose::wire::FarEnd> {
     (rose_address(), 0u32..=10, some_of()).prop_map(|(address, digits, options)| {
         rose::wire::FarEnd { prefix: address.prefix(digits), options }
     })
 }
 
+pub(super) fn any_route_add() -> impl Strategy<Value = RouteAdd> {
+    prop_oneof![
+        rose_route().prop_map(RouteAdd::Rose),
+        rose_named_node().prop_map(RouteAdd::RoseNode)
+    ]
+}
+
 pub(super) fn any_route_remove() -> impl Strategy<Value = RouteRemove> {
     prop_oneof![
         any::<station::Id>().prop_map(RouteRemove::Forget),
-        rose_route().prop_map(RouteRemove::Rose)
+        rose_route().prop_map(RouteRemove::Rose),
+        rose_named_node().prop_map(RouteRemove::RoseNode)
     ]
 }
 
@@ -1471,9 +1484,14 @@ pub(super) fn any_routes() -> impl Strategy<Value = Routes> {
     let flexnet = flexnet.prop_map(|(addresses, cost, neighbor, port, held_down)| {
         flexnet::wire::Destination { addresses, cost, neighbor, port, held_down }
     });
-    (few(destination), few(rose_route()), few(flexnet), few(loopback)).prop_map(
-        |(destinations, rose, flexnet, loopback)| Routes { destinations, rose, flexnet, loopback },
-    )
+    (few(destination), few(rose_route()), few(rose_named_node()), few(flexnet), few(loopback))
+        .prop_map(|(destinations, rose, rose_nodes, flexnet, loopback)| Routes {
+            destinations,
+            rose,
+            rose_nodes,
+            flexnet,
+            loopback,
+        })
 }
 
 pub(super) fn any_info() -> impl Strategy<Value = Info> {

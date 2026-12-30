@@ -240,6 +240,38 @@ fn rose_routes_keep_the_order_they_were_added_in() {
     assert_eq!(routes.rose(), &[rose("W1AW-7")]);
 }
 
+fn named(ax25: &str, address: &str) -> NamedNode {
+    NamedNode { ax25: id(ax25), address: address.parse::<Address>().unwrap() }
+}
+
+#[test]
+fn named_rose_nodes_need_no_neighbor_and_keep_the_order_they_were_added_in() {
+    let mut routes = Routes::default();
+    let [ten, eight] = [named("F6BVP-10", "2080175526"), named("F6BVP-8", "2080175520")];
+    for node in [&ten, &eight, &ten] {
+        routes.add_rose_node(*node);
+    }
+    assert_eq!(routes.rose_nodes(), &[ten, eight]);
+    assert!(routes.remove_rose_node(&ten));
+    assert!(!routes.remove_rose_node(&ten));
+    assert_eq!(routes.rose_nodes(), &[eight]);
+}
+
+#[test]
+fn a_rose_node_named_again_at_another_address_is_moved_there() {
+    let mut routes = Routes::default();
+    let [there, other, moved] = [
+        named("F6BVP-10", "2080175526"),
+        named("F6BVP-8", "2080175526"),
+        named("F6BVP-10", "2080175520"),
+    ];
+    for node in [&there, &other, &moved] {
+        routes.add_rose_node(*node);
+    }
+    assert_eq!(routes.rose_nodes(), &[moved, other]);
+    assert!(!routes.remove_rose_node(&there));
+}
+
 #[test]
 fn rose_routes_that_differ_only_past_the_mask_are_one() {
     let mut routes = with_neighbors(&["K2ABC-7"]);

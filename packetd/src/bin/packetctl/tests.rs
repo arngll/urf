@@ -28,7 +28,7 @@ use urf::rose::MaxCalls;
 use urf::station::testing::id;
 use urf::station::wire::{
     Configuration, Identity, Loopback, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus,
-    PortIdentity, RouteRemove, Routes, Step,
+    PortIdentity, RouteAdd, RouteRemove, Routes, Step,
 };
 use urf::station::{Ssid, SsidRange};
 use urf::{ax25, flexnet, netrom, port, rose};
@@ -70,6 +70,13 @@ fn to_31() -> rose::wire::Route {
         digits: Bounded::new(4).unwrap(),
         neighbor: id("K2ABC-7"),
         port: vhf(),
+    }
+}
+
+fn f6bvp_10() -> rose::wire::NamedNode {
+    rose::wire::NamedNode {
+        ax25: id("F6BVP-10"),
+        address: "2080175526".parse::<urf::rose::Address>().unwrap(),
     }
 }
 
@@ -289,7 +296,7 @@ fn a_neighbor_is_shown_with_its_settings_and_what_was_observed_of_it() {
 }
 
 #[test]
-fn the_routes_are_the_nodes_the_rose_routes_the_flexnet_destinations_and_the_names_bound_here() {
+fn the_routes_are_the_nodes_and_routes_of_each_network_and_the_names_bound_here() {
     let node = Destination {
         station: id("KZ2X"),
         aliases: vec![Alias::new("KZNODE").unwrap(), Alias::new("KZBBS").unwrap()],
@@ -326,6 +333,7 @@ fn the_routes_are_the_nodes_the_rose_routes_the_flexnet_destinations_and_the_nam
     let routes = Routes {
         destinations: vec![node, nameless],
         rose: vec![to_31()],
+        rose_nodes: vec![f6bvp_10()],
         flexnet: vec![vk2dot, held_down],
         loopback: bound,
     };
@@ -334,6 +342,7 @@ fn the_routes_are_the_nodes_the_rose_routes_the_flexnet_destinations_and_the_nam
         "netrom destination KZ2X KZNODE KZBBS via W2XYZ port vhf quality 150\n\
          netrom destination KZ2X via W2XYZ port vhf quality 150\n\
          rose route 3100 mask 4 via K2ABC-7 port vhf\n\
+         rose named node F6BVP-10 at 2080-175526\n\
          flexnet destination VK2DOT 0-7 via DB0FHN port vhf cost 123\n\
          flexnet destination VK2DOT 0-7 via DB0FHN port vhf cost 123 held-down\n\
          loopback ax25 KZ2X-7 port vhf\n\
@@ -506,7 +515,10 @@ fn netrom_settings_need_netrom() {
 
 #[test]
 fn a_rose_route_is_added_and_removed_and_a_node_forgotten() {
-    assert_eq!(changed("route add 3100 4 K2ABC-7 vhf"), Ok(Change::RouteAdd(to_31())));
+    assert_eq!(
+        changed("route add 3100 4 K2ABC-7 vhf"),
+        Ok(Change::RouteAdd(RouteAdd::Rose(to_31())))
+    );
     assert_eq!(
         changed("route remove 3100 4 K2ABC-7 vhf"),
         Ok(Change::RouteRemove(RouteRemove::Rose(to_31())))

@@ -1274,6 +1274,25 @@ fn two_rose_routes_are_the_same_as_far_as_the_mask_through_one_neighbor_and_port
 }
 
 #[test]
+fn a_named_rose_node_has_both_its_addresses() {
+    let named_node = v1::rose::NamedNode {
+        address: Some(v1::rose::Address { dnic: "2080".to_owned(), number: "175526".to_owned() }),
+        ax25: Some(id("F6BVP-10").into()),
+    };
+    assert_eq!(
+        rose::wire::NamedNode::try_from(named_node.clone()),
+        Ok(rose::wire::NamedNode {
+            ax25: id("F6BVP-10"),
+            address: "2080175526".parse::<crate::rose::Address>().unwrap(),
+        })
+    );
+    let nowhere = v1::rose::NamedNode { address: None, ..named_node.clone() };
+    assert_eq!(refused::<rose::wire::NamedNode, _>(nowhere), named("address", "is absent"));
+    let nameless = v1::rose::NamedNode { ax25: None, ..named_node };
+    assert_eq!(refused::<rose::wire::NamedNode, _>(nameless), named("ax25", "is absent"));
+}
+
+#[test]
 fn a_rose_paclen_is_at_most_the_largest_packet() {
     let paclen = |n| v1::rose::Option { value: Some(v1::rose::option::Value::Paclen(n)) };
     let longest = rose::wire::Setting::Paclen(Bounded::new(32_639).unwrap());

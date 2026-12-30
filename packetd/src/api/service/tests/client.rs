@@ -665,7 +665,7 @@ async fn packets_are_sent_and_one_packetd_refuses_gives_the_reason() {
 #[tokio::test]
 async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
     use urf::station::wire::{
-        Configuration, Neighbor, NeighborOptions, NeighborRemove, RouteRemove,
+        Configuration, Neighbor, NeighborOptions, NeighborRemove, RouteAdd, RouteRemove,
     };
     let station = station_with(true, true);
     let client = station.client().await;
@@ -696,8 +696,16 @@ async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
         neighbor: id("N7LEM"),
         port: vhf.clone(),
     };
-    control.route_add(route.clone()).await.unwrap();
+    control.route_add(RouteAdd::Rose(route.clone())).await.unwrap();
     assert_eq!(client.routes().await.unwrap().rose, std::slice::from_ref(&route));
+    let named = rose::wire::NamedNode {
+        ax25: id("F6BVP-10"),
+        address: "2080175526".parse::<X121>().unwrap(),
+    };
+    control.route_add(RouteAdd::RoseNode(named)).await.unwrap();
+    assert_eq!(client.routes().await.unwrap().rose_nodes, std::slice::from_ref(&named));
+    control.route_remove(RouteRemove::RoseNode(named)).await.unwrap();
+    assert_eq!(client.routes().await.unwrap().rose_nodes, []);
     let remove = NeighborRemove { port: vhf.clone(), address: id("N7LEM") };
     let refused = control.neighbor_remove(remove.clone()).await.unwrap_err();
     assert_eq!(refused.reason(), Some(ErrorReason::NeighborInUse));

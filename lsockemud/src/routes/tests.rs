@@ -17,7 +17,8 @@ use urf::rose::Address;
 use urf::rose::wire::{FarEnds, Node, Route, Workaround};
 use urf::station::testing::id;
 use urf::station::wire::{
-    Identity, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, RouteRemove, Routes,
+    Identity, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, RouteAdd, RouteRemove,
+    Routes,
 };
 
 use super::*;
@@ -107,7 +108,7 @@ fn route_to(prefix: &str, neighbor: &str) -> Route {
 }
 
 fn route_added(route: Route) -> v1::RouteAddRequest {
-    v1::RouteAddRequest { rose: Some(route.into()) }
+    RouteAdd::Rose(route).into()
 }
 
 fn route_removed(route: Route) -> v1::RouteRemoveRequest {
