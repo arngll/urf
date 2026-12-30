@@ -737,7 +737,8 @@ impl served::Thread for Rose {
                 FromLink::Nodes { .. }
                 | FromLink::AnotherPid(_)
                 | FromLink::Call(_)
-                | FromLink::Ui(_),
+                | FromLink::Ui(_)
+                | FromLink::ChannelClear(_),
             )
             | Picked::Nothing => {}
         }

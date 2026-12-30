@@ -7,7 +7,7 @@ decide where each frame is cut.  The second is the **effective packet
 size**, the size at which packetd cuts a stream at a given moment, which
 moves between a floor and the configured paclen as the channel changes.
 
-Of the stages below, the first is built for AX.25 circuits.  NET/ROM and
+Of the stages below, the first is built for AX.25 and NET/ROM circuits.
 ROSE circuits do not take the option yet.  The open points are listed at
 the end.
 
@@ -168,6 +168,15 @@ in one queue, in the order they were written, and that queue and each
 stream with a frame due take turns.  A packet that has gone in part is
 finished first, because a frame between two segments ends the
 reassembly at the far end.
+
+A NET/ROM circuit is cut by the node, when the circuit's own window has
+room, the far end is not choking it, nothing the node has sent waits for
+the link to the first neighbor, and the channel of that link's port is
+clear.  The hold limit is that port's T2.  When the channel clears, the
+node looks at its links once and then cuts every stream that is due, so
+several circuits through one neighbor share the chance.  A node that is
+a DAMA slave there has no poll of its own to wait for: it cuts when the
+channel is clear, and the link holds the frame until the master's poll.
 
 When an AX.25 link is set up again under its circuits, a frame that was
 sent and not acknowledged goes back to the head of its stream, and its

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use urf::packet::calls::{Ax25, Cause, HandedCall, Netrom, Never, Protocol, Ring, Rose};
 use urf::packet::link::Link;
-use urf::packet::wire::{Bounded, Local, Malformed, Setting, Via};
+use urf::packet::wire::{self, Bounded, Local, Malformed, Setting, Via};
 use urf::rose::codec::facility::Failed;
 use urf::rose::codec::packet::{Cause as ClearCause, InterruptData};
 use urf::station;
@@ -627,6 +627,22 @@ impl Rings for Netrom {
         now: &netrom::wire::Established,
     ) -> Option<ax25::wire::NeighborLinked> {
         (told.through != now.through).then(|| now.through.clone())
+    }
+
+    fn carries(
+        _endpoint: &netrom::wire::Name,
+        _caller: &netrom::wire::Caller,
+        settings: &[netrom::wire::Setting],
+        _switch: &switch::Handle,
+    ) -> Carries {
+        wire::Kind::of(settings).into()
+    }
+
+    fn own(
+        _established: &netrom::wire::Established,
+        carries: &Carries,
+    ) -> Vec<netrom::wire::Setting> {
+        vec![netrom::wire::Setting::Stream(carries.is_stream())]
     }
 
     fn call_status(call: session::Call, now: Instant) -> Option<netrom::wire::CallStatus> {

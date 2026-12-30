@@ -59,7 +59,7 @@ use urf::netrom::codec::nodes::Nodes;
 use urf::netrom::routing::{Obsolescence, Quality};
 use urf::netrom::wire::{Inp3Settings, NegativeLimit, OptionName, Setting};
 use urf::netrom::{self, Alias};
-use urf::packet::wire::{Bounded, Settings};
+use urf::packet::wire::{self, Bounded, Settings};
 use urf::station;
 use urf_protocol::ax25::Pid;
 use urf_protocol::netrom::Opcode;
@@ -651,6 +651,7 @@ impl Router {
         self.poll_aborts();
         self.deliver_pending();
         self.quiesce();
+        self.cut_streams(None);
         self.report_links_beneath();
         self.announce();
         self.tell_switch_neighbors();
@@ -686,7 +687,7 @@ impl served::Thread for Router {
     }
 
     /// The next time the router has something to do unwoken: a timer,
-    /// or a probe.
+    /// a probe, or a stream to cut.
     fn deadline(&self) -> Option<Instant> {
         let probes = self
             .links
@@ -699,7 +700,10 @@ impl served::Thread for Router {
             })
             .flatten()
             .min();
-        [self.timers.next(), self.links.next_relink(), probes].into_iter().flatten().min()
+        [self.timers.next(), self.links.next_relink(), probes, self.next_cut()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// What one wake does at `now`: what woke the router, the timers
@@ -727,7 +731,6 @@ impl served::Thread for Router {
                 id,
                 Ok(
                     request @ (Request::Qualified(_)
-                    | Request::Flush
                     | Request::Ax25(_)
                     | Request::Rose(_)
                     | Request::Interrupt(_)
@@ -736,12 +739,14 @@ impl served::Thread for Router {
             ) => {
                 debug!(circuit = %id, ?request, "not NET/ROM's; dropped");
             }
+            Picked::Session(id, Ok(Request::Flush)) => self.drive(id, Circuit::flush),
             Picked::Session(id, Ok(Request::Disconnect(_))) => {
                 self.drive(id, Circuit::disconnect);
             }
             Picked::Session(id, Err(session::Gone)) => self.session_gone(id),
             Picked::Aborted(id, clear) => self.aborted(id, clear),
             Picked::Tap(FromLink::Up(key, _)) => self.link_started_over(key.far_end()),
+            Picked::Tap(FromLink::ChannelClear(port)) => self.cut_streams(Some(port)),
             Picked::Tap(FromLink::AnotherPid(_) | FromLink::Call(_) | FromLink::Ui(_))
             | Picked::Nothing => {}
         }
@@ -1281,6 +1286,8 @@ impl Router {
         if let Some(via) = first_hop {
             self.first_hops.insert(id, via);
         }
+        self.send_as_asked(id, &call.settings);
+        self.fit(id);
         info!(circuit = %id, %node, %user, "circuit requested");
         if let Some(via) = self.hop(id, node)
             && self.links.is_up(via)
@@ -1460,6 +1467,48 @@ impl Router {
         if let Some(info) = least {
             self.circuits.fit(id, NonZeroUsize::new(info).unwrap_or(NonZeroUsize::MIN));
         }
+        self.circuits.set_hold_limit(id, self.hold_limit(id, node));
+    }
+
+    fn send_as_asked(&mut self, id: CircuitId, settings: &[Setting]) {
+        if wire::Kind::of(settings) == wire::Kind::Stream
+            && let Some(circuit) = self.circuits.get(id)
+        {
+            let hold_limit = self.hold_limit(id, circuit.remote_node());
+            self.circuits.send_as_stream(id, hold_limit);
+        }
+    }
+
+    fn hold_limit(&self, id: CircuitId, remote: station::Id) -> Duration {
+        self.hop(id, remote)
+            .and_then(|via| self.switch.t2_on(via.port))
+            .unwrap_or(self.params.ack_delay)
+    }
+
+    fn may_cut(&self, circuit: &Circuit, cleared: Option<port::Num>) -> bool {
+        self.hop(circuit.local(), circuit.remote_node()).is_none_or(|via| {
+            self.links.is_empty_to(via)
+                && (cleared == Some(via.port) || !self.switch.busy(via.port, self.now).busy)
+        })
+    }
+
+    fn next_cut(&self) -> Option<Instant> {
+        let may_cut = self.circuits.iter().filter(|circuit| self.may_cut(circuit, None));
+        may_cut.filter_map(Circuit::next_cut).min()
+    }
+
+    fn cut_streams(&mut self, cleared: Option<port::Num>) {
+        let now = self.now;
+        let due: Vec<CircuitId> = self
+            .circuits
+            .iter()
+            .filter(|circuit| circuit.next_cut().is_some_and(|at| at <= now))
+            .filter(|circuit| self.may_cut(circuit, cleared))
+            .map(Circuit::local)
+            .collect();
+        for id in due {
+            self.drive(id, |c| c.cut(now));
+        }
     }
 
     fn info_carried(&self, via: Via<port::Num>) -> Option<usize> {
@@ -1551,6 +1600,9 @@ impl Router {
             Some(circuit) => {
                 served.report_call(Some(reported_call(circuit, &self.timers)));
                 served.acknowledged(circuit.messages_acknowledged());
+                if let Some(size) = circuit.cut_size() {
+                    served.report_paclen(size);
+                }
                 served.report(circuit.sent_again(), sending(circuit));
             }
             None => served.report_frames(),
@@ -1652,6 +1704,7 @@ impl Router {
         let (attachment, session) = session::attach();
         self.served.insert(id, Served::new(attachment));
         let params = tuned(&self.params, settings);
+        self.send_as_asked(id, settings);
         self.drive(id, |c| {
             c.run_as(params);
             c.accept()

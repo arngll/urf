@@ -5,7 +5,7 @@ use tonic::Status;
 use urf::packet::calls::{Ax25, Netrom, Protocol, Rose};
 use urf::packet::link::Link;
 use urf::packet::status;
-use urf::packet::wire::{Local, Malformed, Settings, Via};
+use urf::packet::wire::{self, Local, Malformed, Settings, Via};
 use urf::rose::codec::packet::Lci;
 use urf::station;
 use urf::{ax25, netrom, rose};
@@ -297,6 +297,7 @@ impl Service {
         };
         let (session, placed) = router.connect(call).map_err(|router::NoRouter| stopping())?;
         let (node, link) = (router.node(), link_of(&self.0.switch));
+        let carries = wire::Kind::of(&dial.options).into();
         Ok(Box::pin(async move {
             let placed = placed.await.map_err(|_| NotPlaced::Failed(Local::Stopping))?;
             let reached = placed.map_err(|why| match why {
@@ -318,7 +319,7 @@ impl Service {
                 let established = Netrom::established(&caller, up, &[], link);
                 netrom::wire::Established { local, ..established }
             });
-            Ok(Placed { session, established, carries: Carries::OnePid, live: Settings::default() })
+            Ok(Placed { session, established, carries, live: Settings::default() })
         }))
     }
 

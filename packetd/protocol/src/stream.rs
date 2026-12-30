@@ -18,14 +18,14 @@ pub struct Frame {
     pub writes: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Written {
     at: Instant,
     data: Bytes,
     writes: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Stream {
     hold_limit: Duration,
     queue: VecDeque<Written>,
@@ -98,6 +98,12 @@ impl Stream {
         self.held += frame.data.len();
         self.flushed += frame.data.len();
         self.queue.push_front(Written { at: now, data: frame.data, writes: frame.writes });
+    }
+
+    pub fn clear(&mut self) {
+        self.queue.clear();
+        self.held = 0;
+        self.flushed = 0;
     }
 
     pub fn held(&self) -> usize {

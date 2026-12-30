@@ -7,11 +7,12 @@
 //! written once, in order, here.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Receiver;
 
-use urf::packet::wire::Settings;
+use urf::packet::wire::{Bounded, Settings};
 
 use crate::session::{
     self, Asked, Attachment, Call, Clear, Figures, Received, Request, Sending, Session,
@@ -88,6 +89,10 @@ impl Served {
 
     pub(crate) fn report_call(&mut self, call: Option<Call>) {
         self.figures.call = call;
+    }
+
+    pub(crate) fn report_paclen(&mut self, paclen: NonZeroUsize) {
+        self.figures.paclen = u32::try_from(paclen.get()).ok().and_then(Bounded::new);
     }
 
     pub(crate) fn report_through(&mut self, through: LinkKey) {

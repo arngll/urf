@@ -467,6 +467,14 @@ impl<T: Default> Links<T> {
             .map_or(0, |link| link.queued.len() + link.reader.figures().sending.unsent)
     }
 
+    pub(crate) fn is_empty_to(&self, via: Via<port::Num>) -> bool {
+        self.links.get(&via).is_none_or(|link| {
+            link.queued.is_empty()
+                && link.writer.waiting() == 0
+                && link.reader.figures().sending.unsent == 0
+        })
+    }
+
     pub(crate) fn have_more_to_send(&self) -> bool {
         self.links.values().any(|link| link.up && !link.queued.is_empty())
     }

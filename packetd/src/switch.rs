@@ -152,6 +152,7 @@ pub(crate) enum FromLink {
     Nodes { via: Via<port::Num>, info: Bytes },
     Call(Box<Calling>),
     Ui(Box<PassingUi>),
+    ChannelClear(port::Num),
 }
 
 #[derive(Debug)]
@@ -1156,6 +1157,19 @@ impl Handle {
         for (_, entry) in table.links().filter(|(key, _)| key.port == port) {
             entry.channel_clear();
         }
+        drop(table);
+        let Some(mac) = self.mac(port) else {
+            return;
+        };
+        for owner in [Owner::Netrom, Owner::Rose].into_iter().filter(|&owner| mac.runs(owner)) {
+            if let Some(tap) = self.shared.taps.get(owner) {
+                let _ = tap.try_send(FromLink::ChannelClear(port));
+            }
+        }
+    }
+
+    pub(crate) fn t2_on(&self, port: port::Num) -> Option<Duration> {
+        Some(self.mac(port)?.params_in(None, 0).resp_delay())
     }
 
     /// Transmit raw bytes on a port.

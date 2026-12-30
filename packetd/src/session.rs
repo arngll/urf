@@ -814,6 +814,10 @@ impl Writer {
         Some(Room { down: self.down.clone(), slot: Slot { _permit: permit } })
     }
 
+    pub(crate) fn waiting(&self) -> usize {
+        DOWN_CAPACITY.saturating_sub(self.room.available_permits())
+    }
+
     pub(crate) async fn room(&self) -> Result<Room, Gone> {
         let permit = Arc::clone(&self.room).acquire_owned().await.map_err(|_| Gone)?;
         Ok(Room { down: self.down.clone(), slot: Slot { _permit: permit } })

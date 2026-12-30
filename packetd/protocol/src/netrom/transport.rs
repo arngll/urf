@@ -53,6 +53,7 @@ use bytes::Bytes;
 
 use crate::ax25::timer::JacobsonKarels;
 use crate::seq::{Mod256, ReceiveWindow, Unacknowledged};
+use crate::stream::{self, Stream};
 use crate::timers::{Attempt, TimerChange};
 use crate::waiting::Waiting;
 use urf::netrom::codec::header::{CircuitT1, ConnectAckInfo, ConnectRequestInfo, TransportHeader};
@@ -328,6 +329,48 @@ struct Held {
     data: Bytes,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Sent {
+    held: Held,
+    messages: usize,
+}
+
+impl From<Held> for Sent {
+    fn from(held: Held) -> Self {
+        let messages = usize::from(!held.more_follows);
+        Self { held, messages }
+    }
+}
+
+impl From<stream::Frame> for Sent {
+    fn from(frame: stream::Frame) -> Self {
+        let held = Held { more_follows: false, data: frame.data };
+        Self { held, messages: frame.writes }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum Outbox {
+    Packets(VecDeque<Waiting>),
+    Stream(Stream),
+}
+
+impl Outbox {
+    fn unsent(&self) -> usize {
+        match self {
+            Self::Packets(waiting) => waiting.len(),
+            Self::Stream(stream) => stream.unsent(),
+        }
+    }
+
+    fn clear(&mut self) {
+        match self {
+            Self::Packets(waiting) => waiting.clear(),
+            Self::Stream(stream) => stream.clear(),
+        }
+    }
+}
+
 /// One end of a NET/ROM circuit.
 ///
 /// Five of the booleans are the model's variables (goodbye,
@@ -350,9 +393,9 @@ pub struct Circuit {
 
     // Sending.
     /// What is out: V(A) to V(S) and the frames between them.
-    unacked: Unacknowledged<Mod256, Held>,
+    unacked: Unacknowledged<Mod256, Sent>,
     /// What the window has not taken yet.
-    outbox: VecDeque<Waiting>,
+    outbox: Outbox,
     carried: NonZeroUsize,
     /// Set when the session has said it is done.  Nothing it writes
     /// after is taken, and the disconnect request waits until the far
@@ -394,7 +437,7 @@ pub struct Circuit {
 }
 
 /// An empty send window `window` wide.
-fn sending(window: Window) -> Unacknowledged<Mod256, Held> {
+fn sending(window: Window) -> Unacknowledged<Mod256, Sent> {
     Unacknowledged::new(Mod256, window.into()).expect("a window is one to 127")
 }
 
@@ -422,7 +465,7 @@ impl Circuit {
             reseq: receiving(params.window),
             unacked: sending(params.window),
             params,
-            outbox: VecDeque::new(),
+            outbox: Outbox::Packets(VecDeque::new()),
             carried: NonZeroUsize::MAX,
             goodbye: false,
             ends_as: Closed::Local,
@@ -562,7 +605,10 @@ impl Circuit {
     /// Pieces waiting for the window.
     pub fn queued(&self) -> usize {
         let pieces = |waiting: &Waiting| waiting.pieces(waiting.longest_piece(self.carried));
-        self.outbox.iter().map(pieces).sum()
+        match &self.outbox {
+            Outbox::Packets(waiting) => waiting.iter().map(pieces).sum(),
+            Outbox::Stream(stream) => stream.full_frames(self.paclen()),
+        }
     }
 
     /// Frames sent and not acknowledged.
@@ -571,7 +617,7 @@ impl Circuit {
     }
 
     pub fn unsent(&self) -> usize {
-        self.outbox.len()
+        self.outbox.unsent()
     }
 
     pub fn sequence(&self) -> SequenceNumbers {
@@ -600,6 +646,27 @@ impl Circuit {
 
     pub fn fit(&mut self, carried: NonZeroUsize) {
         self.carried = carried;
+    }
+
+    pub fn send_as_stream(&mut self, hold_limit: Duration) {
+        self.outbox = Outbox::Stream(Stream::new(hold_limit));
+    }
+
+    pub fn set_hold_limit(&mut self, hold_limit: Duration) {
+        if let Outbox::Stream(stream) = &mut self.outbox {
+            stream.set_hold_limit(hold_limit);
+        }
+    }
+
+    pub fn cut_size(&self) -> Option<NonZeroUsize> {
+        matches!(self.outbox, Outbox::Stream(_)).then(|| self.paclen())
+    }
+
+    pub fn next_cut(&self) -> Option<Instant> {
+        match &self.outbox {
+            Outbox::Packets(_) => None,
+            Outbox::Stream(stream) => stream.due_at(self.paclen(), self.link_for_stream()),
+        }
     }
 
     pub fn at_once(&self) -> NonZeroU8 {
@@ -677,13 +744,31 @@ impl Circuit {
         if !self.takes_data() {
             return effects;
         }
-        self.outbox.push_back(Waiting::new(self.params.paclen, data));
+        match &mut self.outbox {
+            Outbox::Packets(waiting) => waiting.push_back(Waiting::new(self.params.paclen, data)),
+            Outbox::Stream(stream) => stream.write(now, data),
+        }
         let State::Connected { remote } = self.state else {
             return effects;
         };
         self.stir(&mut effects);
         self.pump(now, &mut effects, remote);
         effects
+    }
+
+    pub fn cut(&mut self, now: Instant) -> Effects {
+        let mut effects = Effects::default();
+        if let State::Connected { remote } = self.state {
+            self.send_while_able(now, &mut effects, remote, |circuit| circuit.next_frame(now));
+        }
+        effects
+    }
+
+    pub fn flush(&mut self) -> Effects {
+        if let Outbox::Stream(stream) = &mut self.outbox {
+            stream.flush();
+        }
+        Effects::default()
     }
 
     /// Whether what the session writes is taken: while the circuit is
@@ -738,6 +823,9 @@ impl Circuit {
     pub fn disconnect(&mut self) -> Effects {
         let mut effects = Effects::default();
         self.goodbye = true;
+        if let Outbox::Stream(stream) = &mut self.outbox {
+            stream.end();
+        }
         match self.state {
             State::Connected { .. } | State::AwaitingAck { .. }
                 if self.owed_to_the_far_end() > 0 => {}
@@ -896,7 +984,7 @@ impl Circuit {
                 }
                 self.measuring = None;
                 let again: Vec<(Seq<Mod256>, Held)> =
-                    self.unacked.held().map(|(seq, held)| (seq, held.clone())).collect();
+                    self.unacked.held().map(|(seq, sent)| (seq, sent.held.clone())).collect();
                 for (seq, held) in again {
                     self.sent_again += 1;
                     self.send_information(&mut effects, remote, seq, &held);
@@ -955,7 +1043,7 @@ impl Circuit {
     /// wait: a far end that never acknowledges closes the circuit as
     /// a timeout instead.
     fn owed_to_the_far_end(&self) -> usize {
-        self.outbox.len() + usize::from(self.outstanding())
+        self.unsent() + usize::from(self.outstanding())
     }
 
     /// Ask the far end to bring the circuit down.
@@ -969,18 +1057,7 @@ impl Circuit {
 
     /// Send what the window and the far end's choke allow.
     fn pump(&mut self, now: Instant, effects: &mut Effects, remote: CircuitId) {
-        let was_idle = self.unacked.is_empty();
-        while !self.peer_choked
-            && !self.unacked.is_full()
-            && let Some(piece) = self.next_piece()
-            && let Ok(seq) = self.unacked.send(piece.clone())
-        {
-            if self.measuring.is_none() {
-                self.measuring = Some((seq, now));
-            }
-            self.send_information(effects, remote, seq, &piece);
-        }
-        self.time_sending(effects, was_idle);
+        self.send_while_able(now, effects, remote, Self::next_piece);
         // The last acknowledgment the session's goodbye was waiting on.
         if self.goodbye
             && matches!(self.state, State::Connected { .. })
@@ -990,14 +1067,57 @@ impl Circuit {
         }
     }
 
-    fn next_piece(&mut self) -> Option<Held> {
-        let message = self.outbox.front_mut()?;
+    fn send_while_able(
+        &mut self,
+        now: Instant,
+        effects: &mut Effects,
+        remote: CircuitId,
+        next: impl Fn(&mut Self) -> Option<Sent>,
+    ) {
+        let was_idle = self.unacked.is_empty();
+        while self.can_send()
+            && let Some(sent) = next(self)
+            && let Ok(seq) = self.unacked.send(sent.clone())
+        {
+            if self.measuring.is_none() {
+                self.measuring = Some((seq, now));
+            }
+            self.send_information(effects, remote, seq, &sent.held);
+        }
+        self.time_sending(effects, was_idle);
+    }
+
+    fn can_send(&self) -> bool {
+        !self.peer_choked && !self.unacked.is_full()
+    }
+
+    fn link_for_stream(&self) -> stream::Link {
+        if matches!(self.state, State::Connected { .. }) && self.can_send() {
+            stream::Link::Open
+        } else {
+            stream::Link::Closed
+        }
+    }
+
+    fn next_frame(&mut self, now: Instant) -> Option<Sent> {
+        let (size, link) = (self.paclen(), self.link_for_stream());
+        match &mut self.outbox {
+            Outbox::Packets(_) => None,
+            Outbox::Stream(stream) => stream.cut(now, size, link).map(Sent::from),
+        }
+    }
+
+    fn next_piece(&mut self) -> Option<Sent> {
+        let Outbox::Packets(waiting) = &mut self.outbox else {
+            return None;
+        };
+        let message = waiting.front_mut()?;
         let data = message.next_piece(message.longest_piece(self.carried));
         let more_follows = !message.is_empty();
         if !more_follows {
-            self.outbox.pop_front();
+            waiting.pop_front();
         }
-        Some(Held { more_follows, data })
+        Some(Held { more_follows, data }.into())
     }
 
     /// T1 after sending: started afresh when a window that was idle
@@ -1007,7 +1127,7 @@ impl Circuit {
     /// LinBPQ runs its session timer while choked with data queued.
     fn time_sending(&mut self, effects: &mut Effects, was_idle: bool) {
         let choked_with_a_queue =
-            self.params.busy.is_none() && self.peer_choked && !self.outbox.is_empty();
+            self.params.busy.is_none() && self.peer_choked && self.unsent() > 0;
         if (was_idle && !self.unacked.is_empty()) || (choked_with_a_queue && !self.t1_running) {
             self.start_t1(effects);
         }
@@ -1118,7 +1238,7 @@ impl Circuit {
     }
 
     fn messages_unacknowledged(&self) -> u64 {
-        self.unacked.held().map(|(_, held)| u64::from(!held.more_follows)).sum()
+        self.unacked.held().map(|(_, sent)| sent.messages as u64).sum()
     }
 
     fn acknowledged(&mut self, now: Instant, effects: &mut Effects, va: Seq<Mod256>, count: u8) {
@@ -1140,7 +1260,8 @@ impl Circuit {
 
     fn resend_oldest(&mut self, effects: &mut Effects, remote: CircuitId) {
         if self.naks < self.params.n2
-            && let Some((seq, first)) = self.unacked.oldest().map(|(seq, held)| (seq, held.clone()))
+            && let Some((seq, first)) =
+                self.unacked.oldest().map(|(seq, sent)| (seq, sent.held.clone()))
         {
             // The far end has a gap: the oldest unacknowledged frame
             // again, and its round trip no longer counts.  At most N2
@@ -1499,6 +1620,18 @@ impl Circuits {
     pub fn fit(&mut self, local: CircuitId, carried: NonZeroUsize) {
         if let Some(circuit) = self.circuits.get_mut(&local) {
             circuit.fit(carried);
+        }
+    }
+
+    pub fn send_as_stream(&mut self, local: CircuitId, hold_limit: Duration) {
+        if let Some(circuit) = self.circuits.get_mut(&local) {
+            circuit.send_as_stream(hold_limit);
+        }
+    }
+
+    pub fn set_hold_limit(&mut self, local: CircuitId, hold_limit: Duration) {
+        if let Some(circuit) = self.circuits.get_mut(&local) {
+            circuit.set_hold_limit(hold_limit);
         }
     }
 

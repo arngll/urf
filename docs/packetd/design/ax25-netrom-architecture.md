@@ -2898,7 +2898,10 @@ hears it (urf-knn.68.497).
   go.  A piece is as long as the paclen that was in force when the message
   was written, or as what the way there carries now if that is less
   (`Circuit::fit`), with more-follows on every piece but the last, so an
-  empty message is one frame with no octets.  While our request
+  empty message is one frame with no octets.  A stream circuit has no
+  messages: its octets wait in a `stream::Stream`, and the router has the
+  circuit cut them (`Circuit::cut`) when the link beneath can send, as
+  [stream-circuits.md](stream-circuits.md) describes.  While our request
   is out, `send` queues all of it, to go on the connect
   acknowledgment, and a goodbye with pieces queued waits for them as
   it does once connected.  The session reads the pieces
@@ -4482,7 +4485,11 @@ on no link, so the switch itself puts it in the same tap, as
 The switch knows a broadcast by its PID and destination, and passes it
 on only while the port that heard it has a NET/ROM node, so that none
 waits in the tap for a router started later.  It does not wait for room:
-a broadcast that finds the tap full is dropped and counted.  The session
+a broadcast that finds the tap full is dropped and counted.  The switch
+also says there when the channel of a port that has a NET/ROM node clears
+(`switch::FromLink::ChannelClear`), because a stream circuit is cut when
+the channel is clear.  That word is not kept for a full tap: the router
+wakes for a frame that is in it, and looks at the channel then.  The session
 server sends commands through `router::Handle`: a circuit to place, an
 application to advertise or withdraw, the addresses that are the
 station's own, the table to read, shutdown.
