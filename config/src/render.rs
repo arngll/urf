@@ -84,7 +84,7 @@ fn netrom_route(r: &identity::NetromRoute) -> KdlNode {
     if let Some(inp3) = r.inp3 {
         route.push(prop("inp3", true));
         if let Some(limit) = inp3.negative_limit.unless_default() {
-            route.push(prop("negative-limit", limit.to_string()));
+            route.push(prop("negative_limit", limit.to_string()));
         }
     }
     route
@@ -175,7 +175,7 @@ fn port_neighbor(neighbor: &identity::PortNeighbor) -> KdlNode {
         line.push(prop("mode", mode.to_string()));
     }
     if let Some(max_calls) = neighbor.max_calls {
-        line.push(prop("max-calls", KdlValue::Integer(max_calls.get().into())));
+        line.push(prop("max_calls", KdlValue::Integer(max_calls.get().into())));
     }
     with_options(line, neighbor.options.names())
 }

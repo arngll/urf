@@ -20,7 +20,7 @@
 \* that cross are one reset with nothing sent.  A confirmation that
 \* arrives after either does not belong there, and is Unfit or BadNr as
 \* the table has it.  Linux confirms both all the same, so with the
-\* call's confirms-collisions option (ConfirmsCollisions) one
+\* call's confirms_collisions option (ConfirmsCollisions) one
 \* confirmation is discarded after each (`crossed`): a CLEAR
 \* CONFIRMATION until T3, which goes on running, runs out
 \* (LateClearConfirm), and a RESET CONFIRMATION only if it is the first
@@ -50,7 +50,7 @@
 \* again looks like one left running: PeerAccept, an acknowledgment
 \* of something (GoodbyeTimerAt) and InterruptConfirmed start it again, and how long it runs,
 \* 180 seconds, is checked by the code's tests alone.  Requeue is the call's
-\* resend-after-reset option (urf-ln5.24.21).  Without it, as X.25
+\* resend_after_reset option (urf-ln5.24.21).  Without it, as X.25
 \* 4.4.3 has it and rose_call.cfg checks, a reset discards everything
 \* that was out (ResetDiscardsWhatWasOut), and rose_call_unrequeued.cfg
 \* shows ResetLosesNothing fails.  With it (rose_call_resend.cfg) a reset
@@ -97,8 +97,8 @@ CONSTANTS
     MaxEvents,  \* bound on total events
     MaxInterrupts, \* bound on the session's interrupts unconfirmed at once
     MaxRejects, \* REJs in a row with nothing acknowledged before a reset
-    Requeue,    \* resend-after-reset: whether a reset sends again what was unacknowledged
-    ConfirmsCollisions, \* confirms-collisions: whether the far end confirms a clear or reset that crossed its own
+    Requeue,    \* resend_after_reset: whether a reset sends again what was unacknowledged
+    ConfirmsCollisions, \* confirms_collisions: whether the far end confirms a clear or reset that crossed its own
     IdleTimeout \* whether the operator set an idle timeout
 
 ASSUME Window >= 1 /\ Window <= 7

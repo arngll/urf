@@ -90,7 +90,7 @@ fn neighbor(neighbor: &Neighbor) -> String {
         out.push_str(&netrom_settings(netrom));
     }
     if let Some(max_calls) = neighbor.max_calls {
-        let _ = write!(out, " max-calls {}", max_calls.get());
+        let _ = write!(out, " max_calls {}", max_calls.get());
     }
     out.push_str(&options(&neighbor.options.names()));
     out
@@ -108,7 +108,7 @@ fn netrom_settings(netrom: netrom::wire::NeighborSettings) -> String {
     if let Some(inp3) = netrom.inp3 {
         out.push_str(" inp3");
         if let Some(limit) = inp3.negative_limit.unless_default() {
-            let _ = write!(out, " negative-limit {limit}");
+            let _ = write!(out, " negative_limit {limit}");
         }
     }
     out

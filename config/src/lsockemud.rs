@@ -57,7 +57,7 @@ pub struct User {
 pub struct Neighbors(pub BTreeMap<station::Id, BTreeSet<Erratum>>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, strum::Display, strum::EnumString)]
-#[strum(serialize_all = "kebab-case")]
+#[strum(serialize_all = "snake_case")]
 pub enum Erratum {
     DropFirstDatagramOctet,
 }

@@ -13,7 +13,7 @@
 \* the DTE and the end that answers is the DCE.  When both ask at once
 \* neither rule says which is which, and something else must: here the
 \* end with the lower address is the DTE, unless the option
-\* dce-when-restarts-cross says the neighbor is always the DCE then.
+\* dce_when_restarts_cross says the neighbor is always the DCE then.
 \*
 \* An end cannot tell that the requests crossed when the neighbor's
 \* request arrives.  Its own request may never have been taken: a Linux
@@ -80,7 +80,7 @@ EXTENDS Naturals, Sequences
 CONSTANTS
     LowIs,          \* what runs at the lower address: "packetd" or "linux"
     HighIs,         \* and at the higher
-    LowOption,      \* whether the lower end has dce-when-restarts-cross set
+    LowOption,      \* whether the lower end has dce_when_restarts_cross set
     HighOption,     \* and the higher
     Fault,          \* a rule packetd's end breaks, or "None"
     MaxAsks,        \* bound on the RESTART REQUESTs an end sends

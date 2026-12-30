@@ -34,7 +34,7 @@ const NETROM_ROUTE: Key = with(
     Type::Values,
     Args {
         positional: Positional::Exactly(1),
-        properties: &["port", "quality", "inp3", "negative-limit"],
+        properties: &["port", "quality", "inp3", "negative_limit"],
     },
 );
 
@@ -67,7 +67,7 @@ pub static PORT: Section = Section {
         with(
             "neighbor",
             Type::Entries(&NEIGHBOR),
-            Args { positional: Positional::Exactly(1), properties: &["via", "mode", "max-calls"] },
+            Args { positional: Positional::Exactly(1), properties: &["via", "mode", "max_calls"] },
         ),
     ],
 };
@@ -241,11 +241,11 @@ fn netrom_route(node: &KdlNode) -> Result<NetromRoute, Refused> {
 
 fn inp3(node: &KdlNode, key: &str) -> Result<Option<Inp3Settings>, Refused> {
     let measured = flag(node, key, "inp3")?;
-    let Some(value) = node.get("negative-limit") else {
+    let Some(value) = node.get("negative_limit") else {
         return Ok(measured.then(Inp3Settings::default));
     };
     if !measured {
-        let why = "negative-limit is for a neighbor with inp3=#true";
+        let why = "negative_limit is for a neighbor with inp3=#true";
         return Err(invalid(key, shown(value), why));
     }
     let limit = value.as_string().ok_or(NotANegativeLimit).and_then(str::parse);
@@ -254,7 +254,7 @@ fn inp3(node: &KdlNode, key: &str) -> Result<Option<Inp3Settings>, Refused> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("a negative-limit is a time more than zero, such as \"30s\", or \"none\"")]
+#[error("a negative_limit is a time more than zero, such as \"30s\", or \"none\"")]
 pub struct NotANegativeLimit;
 
 impl FromStr for NegativeLimit {
@@ -411,10 +411,10 @@ fn port_neighbor(key: &str, node: &KdlNode) -> Result<PortNeighbor, Refused> {
 }
 
 fn neighbor_max_calls(key: &str, node: &KdlNode) -> Result<Option<MaxCalls>, Refused> {
-    let Some(limit) = node.get("max-calls") else {
+    let Some(limit) = node.get("max_calls") else {
         return Ok(None);
     };
-    let key = format!("{key} max-calls");
+    let key = format!("{key} max_calls");
     limit
         .as_integer()
         .and_then(|n| u32::try_from(n).ok())

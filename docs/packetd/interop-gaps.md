@@ -97,8 +97,8 @@ routes it had through the node.  LinBPQ does not reset an interlink for
 this.  Its neighbor gets the news when the link comes to it.
 
 packetd follows INP3 by default, and counts the 10 s from when the news is
-next to go on the link.  `negative-limit` on the neighbor's route sets
-another time.  `negative-limit="none"` is a departure from INP3: packetd
+next to go on the link.  `negative_limit` on the neighbor's route sets
+another time.  `negative_limit="none"` is a departure from INP3: packetd
 then never resets a link for being slow, as LinBPQ does not.  The news still
 goes ahead of the other frames that wait, and a neighbor that accepts
 nothing is given up when it does not answer the RTT request.  The option is

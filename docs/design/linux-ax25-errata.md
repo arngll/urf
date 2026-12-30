@@ -89,26 +89,26 @@ program what the kernel would have given it.
 
 A workaround for an erratum is an option that the operator sets for one
 neighbor or, if the erratum is in ROSE, for all addresses that begin
-with a given prefix.  One option, `long-info-fields`, can also be set for
+with a given prefix.  One option, `long_info_fields`, can also be set for
 a port.  Every option is off by default, and setting one changes nothing
 for any station other than those it was set for.  R17 is the exception:
 its workaround concerns the users of the station's ROSE switch and not a
 neighbor, and is `user-link-resets #false` in the `rose` block.
 
 packetd's options are for errata that show on the air, and they are of
-two kinds.  `long-info-fields` and `segment-unnegotiated` are for errata
+two kinds.  `long_info_fields` and `segment_unnegotiated` are for errata
 in AX.25.  These affect the link between packetd and its neighbor, so
-the options are set on a neighbor.  `long-info-fields` can be set on a
+the options are set on a neighbor.  `long_info_fields` can be set on a
 port as well, and then applies to every station on it, for a Linux
 station that calls in without being a neighbor in the identity file.
-`long-data-packets`, `message-per-packet`, `nointerrupts`,
-`resend-after-reset` and `confirms-collisions` are for errata in ROSE.
+`long_data_packets`, `message_per_packet`, `nointerrupts`,
+`resend_after_reset` and `confirms_collisions` are for errata in ROSE.
 These affect a call, and depend on the station at the far end of it,
 which may be the neighbor or may be several nodes beyond it.  The ROSE options can therefore be set
 either on a neighbor or on a prefix of the far end's address.  The
 exceptions are `nodiagnostics`, which is about the neighbor's own
 handling of a packet that belongs to no call, and
-`dce-when-restarts-cross`, which is about the two ends of the neighbor's
+`dce_when_restarts_cross`, which is about the two ends of the neighbor's
 link.  These two can be set only on a neighbor.
 
 A neighbor's options go in an `options` block under the neighbor's line,
@@ -120,15 +120,15 @@ by `packetctl`, the command that controls packetd, and by stationd.
 port "vhf" {
     neighbor "KZ2Y-8" {
         options {
-            long-info-fields
-            segment-unnegotiated
-            long-data-packets
-            message-per-packet
+            long_info_fields
+            segment_unnegotiated
+            long_data_packets
+            message_per_packet
             nointerrupts
-            resend-after-reset
-            confirms-collisions
+            resend_after_reset
+            confirms_collisions
             nodiagnostics
-            dce-when-restarts-cross
+            dce_when_restarts_cross
         }
     }
 }
@@ -146,7 +146,7 @@ port "vhf" {
     modulation "AFSK1200"
     framing "HDLC"
     options {
-        long-info-fields
+        long_info_fields
     }
 }
 ```
@@ -155,7 +155,7 @@ Options for a range of ROSE addresses go in a `prefix` block inside the
 `rose` block.  They apply to every call whose far end has an address
 that begins with the digits of the prefix.  The `options` block has the
 same form as a neighbor's, but the two AX.25 options, `nodiagnostics`
-and `dce-when-restarts-cross` are refused in it.
+and `dce_when_restarts_cross` are refused in it.
 The prefix is 1 to 10 digits, and `mask=`, as on a route, limits the
 comparison to that many leading digits:
 
@@ -163,7 +163,7 @@ comparison to that many leading digits:
 rose {
     prefix "2080" {
         options {
-            message-per-packet
+            message_per_packet
             nointerrupts
         }
     }
@@ -172,15 +172,15 @@ rose {
 
 | Option | Set on | Entry | With the option |
 |---|---|---|---|
-| `long-info-fields` | neighbor or port | R1 | packetd accepts information fields of up to 260 octets from the neighbor, or from every station on the port |
-| `segment-unnegotiated` | neighbor | R2 | packetd segments layer 3 packets longer than N1 and reassembles segments, although neither was negotiated |
-| `long-data-packets` | neighbor or prefix | R3 | packetd accepts a ROSE DATA packet of any length, on calls of its own clients and on calls it switches |
-| `message-per-packet` | neighbor or prefix | R3, R4 | packetd sends each message of a call as one DATA packet with the M bit clear, if the link carries one that long |
+| `long_info_fields` | neighbor or port | R1 | packetd accepts information fields of up to 260 octets from the neighbor, or from every station on the port |
+| `segment_unnegotiated` | neighbor | R2 | packetd segments layer 3 packets longer than N1 and reassembles segments, although neither was negotiated |
+| `long_data_packets` | neighbor or prefix | R3 | packetd accepts a ROSE DATA packet of any length, on calls of its own clients and on calls it switches |
+| `message_per_packet` | neighbor or prefix | R3, R4 | packetd sends each message of a call as one DATA packet with the M bit clear, if the link carries one that long |
 | `nointerrupts` | neighbor or prefix | R5 | packetd originates no INTERRUPT packet on a call, and refuses a client's request to send one |
-| `resend-after-reset` | neighbor or prefix | R12 | after a call is reset, packetd retransmits the DATA packets that were unacknowledged, unless the far end reset the call because it refused the packet itself |
-| `confirms-collisions` | neighbor or prefix | R15, R16 | packetd discards one CLEAR CONFIRMATION after a clear collision, and one RESET CONFIRMATION after a reset collision if it is the next packet to arrive |
+| `resend_after_reset` | neighbor or prefix | R12 | after a call is reset, packetd retransmits the DATA packets that were unacknowledged, unless the far end reset the call because it refused the packet itself |
+| `confirms_collisions` | neighbor or prefix | R15, R16 | packetd discards one CLEAR CONFIRMATION after a clear collision, and one RESET CONFIRMATION after a reset collision if it is the next packet to arrive |
 | `nodiagnostics` | neighbor | R11 | packetd sends the neighbor no DIAGNOSTIC packet, and drops the packets it would answer with one |
-| `dce-when-restarts-cross` | neighbor | R18 | after its RESTART REQUEST and the neighbor's cross, packetd is the DTE on the link whatever the two addresses: it numbers its channels from the top, and its call stands in a call collision |
+| `dce_when_restarts_cross` | neighbor | R18 | after its RESTART REQUEST and the neighbor's cross, packetd is the DTE on the link whatever the two addresses: it numbers its channels from the top, and its call stands in a call collision |
 
 If the neighbor is itself a Linux node, the operator sets the ROSE
 options on the neighbor, and they apply to every call that goes through
@@ -192,16 +192,16 @@ shorter prefixes also match, their options are not added.  A prefix with
 a mask of 0 matches every address, so its options apply to every call
 that matches no other prefix.
 
-An operator who gives a Linux neighbor a `max-calls` has to allow for
+An operator who gives a Linux neighbor a `max_calls` has to allow for
 the channels Linux picks, although nothing is wrong with how it picks
-them.  `max-calls` is the range of channels agreed for the link, as X.25
+them.  `max_calls` is the range of channels agreed for the link, as X.25
 has it, and it binds both ends.  Linux numbers the calls it places from
 its sysctl `rose_maximum_vcs`, 50 by default, downward when it is the
 DTE of the link, and from 1 upward when it is the DCE (`rose_new_lci`,
 `net/rose/af_rose.c`), so its first call may arrive on channel 50.  If
-`max-calls` is lower, packetd answers that CALL REQUEST with a
+`max_calls` is lower, packetd answers that CALL REQUEST with a
 DIAGNOSTIC packet, diagnostic 36.  Linux does nothing about it, and its
-caller waits until its own timer runs out.  `max-calls` for a Linux
+caller waits until its own timer runs out.  `max_calls` for a Linux
 neighbor must therefore be at least that system's `rose_maximum_vcs`.
 
 The options are kept separate from the routes because the operator does
@@ -230,14 +230,14 @@ where `neighbor` gives the far station's address:
 ```kdl
 neighbor "KZ2Y-5" {
     options {
-        drop-first-datagram-octet
+        drop_first_datagram_octet
     }
 }
 ```
 
 | Option | Entry | With the option, for this neighbor only |
 |---|---|---|
-| `drop-first-datagram-octet` | A1 | a datagram socket without `AX25_PIDINCL` loses the first octet of each frame from the neighbor, as it did in the kernel for frames from every station |
+| `drop_first_datagram_octet` | A1 | a datagram socket without `AX25_PIDINCL` loses the first octet of each frame from the neighbor, as it did in the kernel for frames from every station |
 
 All of these options are implemented.  packetd takes its options from
 the identity file, from `packetctl` and through packet.v1, its gRPC
@@ -278,9 +278,9 @@ it is reproduced here.
 
 | # | What the kernel does | Measured against | What urf does |
 |---|---|---|---|
-| R1 | ROSE sends AX.25 information fields of up to 260 octets when N1 is 256 | AX.25 6.7.2.1, 4.3.3.7 | packetd accepts 260 from a neighbor, or from any station on a port, with `long-info-fields`; otherwise it establishes the link again |
-| R2 | AX.25 segments without negotiating, and for ROSE into pieces longer than N1 | AX.25 6.6, C6 | packetd segments and reassembles only where an XID exchange agreed to it, or on links to a neighbor with `segment-unnegotiated` |
-| R3 | ROSE sends each write as one DATA packet of any length and never sets the M bit | X.25 4.3.2, 4.3.4 | packetd resets a call, whether its own or one it switches, for a DATA packet longer than the paclen, unless `long-data-packets` is set for the neighbor it came from or for the address of the station that sent it; it sends each message as one packet if `message-per-packet` is set for the call's neighbor or far end |
+| R1 | ROSE sends AX.25 information fields of up to 260 octets when N1 is 256 | AX.25 6.7.2.1, 4.3.3.7 | packetd accepts 260 from a neighbor, or from any station on a port, with `long_info_fields`; otherwise it establishes the link again |
+| R2 | AX.25 segments without negotiating, and for ROSE into pieces longer than N1 | AX.25 6.6, C6 | packetd segments and reassembles only where an XID exchange agreed to it, or on links to a neighbor with `segment_unnegotiated` |
+| R3 | ROSE sends each write as one DATA packet of any length and never sets the M bit | X.25 4.3.2, 4.3.4 | packetd resets a call, whether its own or one it switches, for a DATA packet longer than the paclen, unless `long_data_packets` is set for the neighbor it came from or for the address of the station that sent it; it sends each message as one packet if `message_per_packet` is set for the call's neighbor or far end |
 | R4 | ROSE ignores the M bit on packets it receives | X.25 4.3.4, 4.3.5 | As R3 |
 | R5 | ROSE neither confirms nor sends INTERRUPT packets | X.25 4.3.7 | packetd confirms and delivers those it receives, sends a client's one at a time, and passes on those on switched calls; it sends none for a client if `nointerrupts` is set for the call's neighbor or far end |
 | R6 | IP over the `rose0` device cannot work | its own purpose | ipgated carries IP over ROSE by RFC 1356 |
@@ -289,14 +289,14 @@ it is reproduced here.
 | R9 | A CALL REQUEST on a channel that has a call replaces the call | X.25 table C.3 | packetd discards the request and clears the call in both directions, with diagnostic 23 in data transfer |
 | R10 | A ROSE reset never says why | X.25 table C.4 | packetd resets with local procedure error and diagnostic 1 or 2 |
 | R11 | ROSE ignores a packet whose type it does not know on a call that ends at a socket and on channel 0, and never sends a DIAGNOSTIC packet | X.25 tables C.1 to C.4 | packetd resets or clears with diagnostic 33, and answers a short packet or a bad format identifier with a DIAGNOSTIC packet |
-| R12 | After a reset ROSE retransmits every DATA packet that was unacknowledged, whatever the reset's diagnostic | X.25 4.4.3 | packetd discards them; if `resend-after-reset` is set for the call's neighbor or far end, it retransmits them unless the far end's reset refused the packet |
+| R12 | After a reset ROSE retransmits every DATA packet that was unacknowledged, whatever the reset's diagnostic | X.25 4.4.3 | packetd discards them; if `resend_after_reset` is set for the call's neighbor or far end, it retransmits them unless the far end's reset refused the packet |
 | R13 | Two refusals of a call do not give the reason: one for a call without its address facilities, and one for a call whose possible neighbors all have their links down | X.25 annex E; W2VY 1989 | packetd clears the first with cause 0x03 and diagnostic 76, and the second with cause 0x09 and diagnostic 0 |
 | R14 | A CALL REQUEST with six digipeaters counts six in its facilities and holds five | the facility's own length octet | packetd refuses the block, and clears the call with cause 0x03 and diagnostic 76 |
-| R15 | A socket that has sent a CLEAR REQUEST answers one that crosses it with a CLEAR CONFIRMATION | X.25 4.1.9 | packetd sends no confirmation after a clear collision, and answers one with a CLEAR REQUEST, diagnostic 20; if `confirms-collisions` is set, it discards the one that Linux sends |
-| R16 | A socket that has sent a RESET REQUEST answers one that crosses it with a RESET CONFIRMATION | X.25 4.4.3.3 | packetd sends no confirmation after a reset collision, and answers one with a RESET REQUEST, diagnostic 27; if `confirms-collisions` is set, it discards one that arrives before anything else |
+| R15 | A socket that has sent a CLEAR REQUEST answers one that crosses it with a CLEAR CONFIRMATION | X.25 4.1.9 | packetd sends no confirmation after a clear collision, and answers one with a CLEAR REQUEST, diagnostic 20; if `confirms_collisions` is set, it discards the one that Linux sends |
+| R16 | A socket that has sent a RESET REQUEST answers one that crosses it with a RESET CONFIRMATION | X.25 4.4.3.3 | packetd sends no confirmation after a reset collision, and answers one with a RESET REQUEST, diagnostic 27; if `confirms_collisions` is set, it discards one that arrives before anything else |
 | R17 | ROSE does not tell a program that its call was reset | X.25 4.6.1 | packetd tells a client of each reset, and starts over the AX.25 link of a user whose call is reset; with `user-link-resets #false` it leaves the user's link alone |
-| R18 | After two RESTART REQUESTs cross, both ends are the DCE and number their channels from 1 | X.25 4.1.2 note 3, 4.1.6, Annex A notes 5 and 6 | packetd makes the end whose address sorts lower the DTE; if `dce-when-restarts-cross` is set for the neighbor, packetd is the DTE |
-| A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, except that it drops the first octet of a frame from a neighbor with `drop-first-datagram-octet` |
+| R18 | After two RESTART REQUESTs cross, both ends are the DCE and number their channels from 1 | X.25 4.1.2 note 3, 4.1.6, Annex A notes 5 and 6 | packetd makes the end whose address sorts lower the DTE; if `dce_when_restarts_cross` is set for the neighbor, packetd is the DTE |
+| A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, except that it drops the first octet of a frame from a neighbor with `drop_first_datagram_octet` |
 | L1 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | lsockemud writes the file as the kernel did |
 | L2 | libax25's `rs_config_get_paclen` returns 128 for any name | its own header | Nothing: the function uses nothing that lsockemud provides |
 | T1 | `ax25d` no longer listens as a digipeater for a callsign marked with an asterisk | ax25d.conf(5) | lsockemud gives a listener with `AX25_IAMDIGI` the calls sent through it, but `ax25d` never sets the option |
@@ -374,13 +374,13 @@ frame that is too long on the new link, before it has acknowledged
 anything there, packetd disconnects it and does not ask for the link
 again on that account.
 
-On a link to a neighbor with the `long-info-fields` option, or to any
+On a link to a neighbor with the `long_info_fields` option, or to any
 station on a port with it, packetd accepts information fields of up to
 260 octets.  Every other link keeps the standard limit, so the departure
 from AX.25 is confined to the neighbors and ports that require it.  The
 option does not change what packetd sends: its I fields are no longer than N1, and its XID still gives N1 as
 the length it accepts.  The operator sets the option with `packetctl
-neighbor add NEIGHBOR PORT --option long-info-fields`, or in the
+neighbor add NEIGHBOR PORT --option long_info_fields`, or in the
 neighbor's `options` block in the identity file, or for a port in the
 port's `options` block in packetd's configuration file.  If a neighbor is
 given the option while its link is already up, the larger limit applies
@@ -466,7 +466,7 @@ reassemble it, but acknowledges and drops it, as it does any other frame
 whose PID has no protocol or client to receive it, and logs a warning
 that names the neighbor, the port and the option below.
 
-With the `segment-unnegotiated` option set for a neighbor, packetd does
+With the `segment_unnegotiated` option set for a neighbor, packetd does
 as Linux does on that neighbor's links: it segments its own layer 3
 traffic and its clients' packets, except that text on a modulo-8 link
 still goes in plain I frames, and it reassembles the segments it
@@ -548,7 +548,7 @@ force because ROSE does not negotiate one.  A longer DATA packet is not
 delivered, and packetd resets the call with cause local procedure error
 and diagnostic 39.  A paclen that a client asks for applies to what the
 call sends and does not change this limit.  If
-the call's neighbor or far end has the `long-data-packets` option,
+the call's neighbor or far end has the `long_data_packets` option,
 packetd accepts a DATA packet of any length and delivers it whole.
 
 Each half of a call that packetd switches between two neighbors is
@@ -557,10 +557,10 @@ packet from either side is not passed on, and packetd resets both halves
 of the call with diagnostic 39.  The cause is local procedure error on
 the half that the packet came from, and remote procedure error on the
 other.  The option is applied to each half separately: if
-`long-data-packets` is set for the neighbor on one half, or for the
+`long_data_packets` is set for the neighbor on one half, or for the
 address of the station at that half's far end, packetd accepts a DATA
 packet of any length from that half.  The other half sends it as it
-sends any data: in one packet if it has `message-per-packet` and its link
+sends any data: in one packet if it has `message_per_packet` and its link
 carries one that long, and otherwise in several with the M bit set on all
 but the last.
 
@@ -569,7 +569,7 @@ packets of the call's paclen, with the M bit set on all but the last.
 The paclen is 253 octets unless the `rose` block gives another or the
 client asks for a shorter one.  A Linux program would read those packets
 as separate messages (R4).  If the neighbor or far end of a call has the
-`message-per-packet` option, packetd sends each message as one DATA
+`message_per_packet` option, packetd sends each message as one DATA
 packet with the M bit clear, up to the most that one can carry on the
 link.  A client's call reports that as its largest packet, and packetd
 refuses a longer message.  lsockemud divides a longer
@@ -578,7 +578,7 @@ Without the option, no packet of a call is longer than the `rose` block's
 paclen, because a client's own `paclen` option can only shorten the
 packets.  lsockemud does not set a paclen on a ROSE socket, so writes from
 a program that it serves are split at the `rose` block's paclen unless the
-call's neighbor or far end has `message-per-packet`.
+call's neighbor or far end has `message_per_packet`.
 
 **To reproduce.**  As for R2, but reassemble the three segments: they
 hold one ROSE DATA packet of 703 octets whose M bit is clear.  The test
@@ -617,7 +617,7 @@ treats the socket as a stream of bytes does not notice, but one that
 depends on record boundaries does.
 
 **packetd.**  The workaround is the one described in R3.  With the
-`message-per-packet` option set for the neighbor that a call goes
+`message_per_packet` option set for the neighbor that a call goes
 through, or for a prefix of the far end's address, packetd sends each
 message as one packet, so that the Linux program at the far end reads it
 whole.  packetd itself honors the M bit on reception and delivers a
@@ -995,7 +995,7 @@ answer to a packet too short to name a channel, one with an invalid
 general format identifier, or one on channel zero that is of an unknown
 type or has none.  With diagnostic 36 it answers a packet on channel zero
 that belongs to a call, and a packet on a channel above the neighbor's
-`max-calls`.  Its explanation field is the first three octets
+`max_calls`.  Its explanation field is the first three octets
 received.  A DIAGNOSTIC packet that arrives is logged with its code and
 explanation and not answered.
 
@@ -1048,7 +1048,7 @@ acknowledged.  If the rest of a partly sent message was still waiting,
 it discards that too.  It tells the client of the reset, with its cause
 and diagnostic, and sends nothing again.
 
-With the `resend-after-reset` option set for the call's neighbor or far
+With the `resend_after_reset` option set for the call's neighbor or far
 end, packetd sends the unacknowledged DATA packets again from P(S) 0 as
 Linux does.  The exception is a reset from the far end with diagnostic
 39, 38 or 33, which means that the packet itself was refused; Linux
@@ -1188,7 +1188,7 @@ confirmation arrives in that call and clears it.
 channel is ready at once, as the standard specifies.  A CLEAR
 CONFIRMATION that arrives then is answered as table C.3 has it.
 
-With the `confirms-collisions` option set for the neighbor or far end,
+With the `confirms_collisions` option set for the neighbor or far end,
 packetd discards one CLEAR CONFIRMATION on the channel after a clear
 collision.  It places no call of its own there until that confirmation
 arrives, the neighbor places a call on the channel, or T3 runs out.  A
@@ -1227,7 +1227,7 @@ time.  Data sent since the first reset can be lost.
 standard specifies, and answers a RESET CONFIRMATION that arrives then
 with a RESET REQUEST, diagnostic 27.
 
-With the `confirms-collisions` option set for the call's neighbor or far
+With the `confirms_collisions` option set for the call's neighbor or far
 end, packetd discards a RESET CONFIRMATION that is the next packet on the
 channel after a reset collision.  Any other packet shows that no
 confirmation is coming, because a link delivers in order, and a RESET
@@ -1325,7 +1325,7 @@ the DTE.  In a call collision the DTE's call keeps the channel, as 4.1.6
 has it, and the DCE takes the DTE's call and places its own again on
 another channel.
 
-With the `dce-when-restarts-cross` option set for a neighbor, packetd is
+With the `dce_when_restarts_cross` option set for a neighbor, packetd is
 the DTE after a crossing whatever the two addresses, because that
 neighbor has made itself the DCE.  The two then number from opposite
 ends, and calls placed at once collide only when every channel between
@@ -1379,7 +1379,7 @@ read.
 **urf.**  lsockemud gives a datagram socket the whole information field.
 If a program was written to expect the loss, the operator can name the
 station that the program hears from as a `neighbor` in lsockemud's
-configuration, with the `drop-first-datagram-octet` option.  A datagram
+configuration, with the `drop_first_datagram_octet` option.  A datagram
 socket without `AX25_PIDINCL` then reads each frame from that station
 without its first octet.
 

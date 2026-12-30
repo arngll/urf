@@ -125,7 +125,7 @@ kernel did.
 
 A `neighbor` block, which the example leaves out, names a far station
 and sets options for it.  The one option so far,
-`drop-first-datagram-octet`, reproduces a defect of the kernel's
+`drop_first_datagram_octet`, reproduces a defect of the kernel's
 datagram sockets for a program that depends on it.  [The errata
 document](../docs/design/linux-ax25-errata.md) describes the defect
 under A1 and shows the block.
@@ -176,7 +176,7 @@ packetd's control program, `packetctl`.  When running FPAC, keep the
 station's ROSE routes in FPAC's configuration and nowhere else.
 
 Options that work around the ROSE implementation at the far end of a
-call, such as `message-per-packet` for a Linux node, are not routes.
+call, such as `message_per_packet` for a Linux node, are not routes.
 They stay in packetd's identity file, in a `prefix` block, and apply to
 calls whose far end has an address beginning with that block's digits.
 `fpad` cannot change them by clearing and adding routes.

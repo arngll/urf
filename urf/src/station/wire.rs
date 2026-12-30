@@ -269,7 +269,7 @@ pub enum OptionRefused {
 }
 
 const NO_DIAGNOSTICS: &str = "nodiagnostics";
-const DCE_WHEN_RESTARTS_CROSS: &str = "dce-when-restarts-cross";
+const DCE_WHEN_RESTARTS_CROSS: &str = "dce_when_restarts_cross";
 
 impl NeighborOptions {
     pub fn add_named(&mut self, name: &str) -> Result<(), OptionRefused> {

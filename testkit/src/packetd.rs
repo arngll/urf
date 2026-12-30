@@ -370,7 +370,7 @@ impl Station {
     #[must_use]
     pub fn neighbor(mut self, port: &str, call: &str, max_calls: u16, options: &[&str]) -> Self {
         if let Some((_, lines)) = self.identities.iter_mut().find(|(name, _)| name == port) {
-            lines.push(format!("neighbor \"{call}\" max-calls={max_calls} {{"));
+            lines.push(format!("neighbor \"{call}\" max_calls={max_calls} {{"));
             lines.push("    options {".to_owned());
             lines.extend(options.iter().map(|option| format!("        {option}")));
             lines.push("    }".to_owned());

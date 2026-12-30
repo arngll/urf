@@ -120,7 +120,7 @@ fn netrom_route(route: &NetromRoute) -> String {
     if let Some(inp3) = inp3 {
         line.push_str(", inp3");
         if let Some(limit) = inp3.negative_limit.unless_default() {
-            line.push_str(&format!(", negative-limit {limit}"));
+            line.push_str(&format!(", negative_limit {limit}"));
         }
     }
     line
@@ -198,7 +198,7 @@ fn neighbor_line(port: &port::Name, neighbor: &PortNeighbor) -> String {
         line.push_str(&format!(", mode {mode}"));
     }
     if let Some(max_calls) = max_calls {
-        line.push_str(&format!(", max-calls {}", max_calls.get()));
+        line.push_str(&format!(", max_calls {}", max_calls.get()));
     }
     let options = options.names();
     if !options.is_empty() {

@@ -627,7 +627,7 @@ fn random_number(number: Option<u32>) -> Result<Option<u16>, Malformed> {
     strum::EnumString,
     strum::EnumIter,
 )]
-#[strum(serialize_all = "kebab-case")]
+#[strum(serialize_all = "snake_case")]
 pub enum Workaround {
     LongDataPackets,
     MessagePerPacket,

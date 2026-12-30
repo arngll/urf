@@ -1687,7 +1687,7 @@ established again, as after an FRMR ("Version Negotiation" above).  The
 link thread logs error O at warn with the field's length, the limit, the
 neighbor and the port.
 
-A link to a neighbor with the `long-info-fields` option (packet-api.md,
+A link to a neighbor with the `long_info_fields` option (packet-api.md,
 "Neighbors") takes an I field of up to 260 octets, whatever its N1, and
 only a longer one is error O.  So does a link to any station on a port
 that has the option in packetd's configuration file, which is for a
@@ -1977,7 +1977,7 @@ nothing takes is.  Direwolf sends segments on every modulo 128 link
 whether or not XID was exchanged, and the client is told nothing of
 what it lost, so the link thread logs each one at warn with the neighbor,
 the port and the option that would have it reassembled.  A
-neighbor with the `segment-unnegotiated` option (packet-api.md,
+neighbor with the `segment_unnegotiated` option (packet-api.md,
 "Neighbors") has links
 that segment and reassemble as though they had agreed
 (`LinkParams::segment_unnegotiated`, `Mac::neighbor_has`), as
@@ -1985,7 +1985,7 @@ IP's implementations segment every PID but text whatever the version:
 the kernel's `ax25_output`, LinBPQ's `Send_AX_Connected` and JNOS2's
 `segmenter` alike.  A piece of a layer 3 packet under its own PID would
 be read as a packet of its own.  A change to the option takes effect on
-a link that is up, as one to `long-info-fields` does.
+a link that is up, as one to `long_info_fields` does.
 
 **Wire format (Figure 6.2):**
 
@@ -2056,7 +2056,7 @@ A reassembly in progress is `Reassembly { pid, buf, awaiting }`,
 awaiting none is delivered, not held.  Each continuation taken
 lowers `awaiting` by one, so a unit is at most 128 segments of at
 most N1 octets each, or 256 where N1 is less, or 260 on a link to a
-neighbor, or on a port, with `long-info-fields` (a longer I frame is
+neighbor, or on a port, with `long_info_fields` (a longer I frame is
 error O and is not taken); the reassembler itself bounds no segment.
 - A frame that is not a segment, or a first segment, while a unit
   is being put together: `Abandoned`, the unit lost and the frame
@@ -3232,7 +3232,7 @@ and not acknowledged, with the rest of a message partly sent, whether
 or not the pieces sent were acknowledged (`Call::discard`); nothing is
 sent again, and the session, told of the reset, knows that what was in
 flight may be lost.  On a
-call with the `resend-after-reset` option
+call with the `resend_after_reset` option
 (`Workarounds::RESEND_AFTER_RESET`, linux-ax25-errata.md R12) a reset sends
 what was unacknowledged again from zero, as Linux's
 `rose_requeue_frames` does, so that it may repeat a piece and never
@@ -3259,7 +3259,7 @@ reject for every resend goes as DTE originated, diagnostic 0.  Two
 that cross are one reset: the far end's completes ours, and no
 confirmation is sent (4.4.3.3).  Linux does send one (R16 of
 linux-ax25-errata.md), and it arrives in Data Transfer, where the table
-answers it with a reset.  On a call with the `confirms-collisions` option
+answers it with a reset.  On a call with the `confirms_collisions` option
 (`Workarounds::CONFIRMS_COLLISIONS`), one RESET CONFIRMATION is discarded
 after resets that crossed, provided nothing else has arrived first.
 An INTERRUPT that arrives in Data Transfer is handed to the session
@@ -3344,7 +3344,7 @@ paclen is the `rose` block's, or the client's when it asks for a shorter
 one (`session::held_to_providers`).  A `rose` block whose paclen is as long
 as the messages its calls carry sends each as one DATA packet with no M
 bit, as Linux built without `M_BIT` sends every write.  A call with the
-`message-per-packet` option
+`message_per_packet` option
 (`Workarounds::MESSAGE_PER_PACKET`, set by `Rose::params_through`) sends
 each message as one DATA packet with no M bit whatever its paclen, if the
 link carries one that long, and reports as its largest packet the most
@@ -3375,11 +3375,11 @@ data is cut, and the far end never learns of it.  So the call keeps the
 two apart, as `Params::paclen` and `Params::client_paclen`, and a client
 that shortened its paclen can lengthen it again, up to the `rose` block's.
 On a call with
-the `long-data-packets` option (`Workarounds::LONG_DATA_PACKETS`), a DATA
+the `long_data_packets` option (`Workarounds::LONG_DATA_PACKETS`), a DATA
 packet of any length is taken.  The pieces of one marked M are put back together, up to the
 largest packet, 32,639 bytes.  Each half of a switched call is
 held to the same limit, unless that half has
-the `long-data-packets` option.
+the `long_data_packets` option.
 
 These five options work around the ROSE implementation at the far end
 of a call, and an operator sets them on a neighbor or on a prefix of the
@@ -3432,13 +3432,13 @@ traffic is.  Each half of a switched call is held to the link's N1
 cutting one that the link carries whole would only make more packets of it.
 On a link that segments, its
 XID exchange having agreed to it or its neighbor having the
-`segment-unnegotiated` option, the most is what 128 segments of that
+`segment_unnegotiated` option, the most is what 128 segments of that
 length carry (`ax25::segment::SegmentSession::largest_unit`), 32,636
 bytes of data at 256; on one that does not, it is one frame, with 253 bytes
 of data at 256 and 157 at 160.  The link says whether it segments, its N1 and its
 paclen when it comes up.  Before then the figures are the port's for the
 neighbor's mode and path, segmented only for a neighbor with
-`segment-unnegotiated`.  NET/ROM's
+`segment_unnegotiated`.  NET/ROM's
 circuits are held to the paclen in the same way, less NET/ROM's headers.
 When a call is
 accepted with a paclen longer than that, it reports that as its largest
@@ -3446,7 +3446,7 @@ packet, so a longer write is refused as too long, and that is its paclen
 in force (`Params::paclen_in_force`); with a paclen no longer, it reports
 the largest packet, and cuts what is longer at paclen.  A paclen set later goes no
 higher than what the link carries.  A link may come to carry less while a
-call is up, because its neighbor lost the `segment-unnegotiated` option,
+call is up, because its neighbor lost the `segment_unnegotiated` option,
 so the call is told what the link carries before it takes a message
 (`Rose::fit_to_link`), and before a packet from the neighbor that may let
 what waits go (`Rose::fit_what_waits_to_link`).  A packet already cut and
@@ -3562,7 +3562,7 @@ neighbor's range down (`new_lci`), the side that answered a DTE-originated
 request is the DCE and takes them from the bottom, so the two do
 not pick the same channel at once.  When the two requests cross, the
 side whose address on the link sorts lower is the DTE, or this node is
-if the neighbor has the `dce-when-restarts-cross` option
+if the neighbor has the `dce_when_restarts_cross` option
 ([rose-x25-interfaces.md](rose-x25-interfaces.md), "Calls").
 `Neighbor` knows neither the addresses nor the option.  `Rose` works out
 the role for a crossing each time a packet arrives on channel 0 and
@@ -3599,7 +3599,7 @@ The range of channels belongs to the link with one neighbor, since a
 channel number identifies a call on one link only (section 6.1 of the
 descriptive specification).  It is 1 to 4095, all that the LCI field
 allows, unless the neighbor's declaration gives a lower top as its
-`max-calls`, beside its path and mode (packet-api.md, "Neighbors").  A
+`max_calls`, beside its path and mode (packet-api.md, "Neighbors").  A
 RATS switch needs one of 254 or less, because it accepts channels only up
 to 254 (section 6.2).
 
@@ -3826,7 +3826,7 @@ A CLEAR REQUEST that crosses this node's own ends the call, and no
 confirmation is sent.  The channel is free, and a CLEAR CONFIRMATION
 that arrives there is answered with a clear, diagnostic 20.  A Linux
 neighbor confirms the clear it was sent even so (R15 of
-linux-ax25-errata.md), so with the `confirms-collisions` option the
+linux-ax25-errata.md), so with the `confirms_collisions` option the
 channel is not yet given to a call this node places.  One CLEAR
 CONFIRMATION is discarded there, and T3 goes on running from when the
 clear was sent.  A CALL REQUEST from the neighbor is taken there,
@@ -3968,7 +3968,7 @@ told that it is over, which is before the CLEAR CONFIRMATION when the
 clear was for a fault of the far end's; everything the session wrote is
 acknowledged, out, queued or discarded by a reset; by default a reset
 discards what was out (`rose_call.cfg`), so that TLC finds one that
-loses data (`rose_call_unrequeued.cfg`), and with `resend-after-reset`
+loses data (`rose_call_unrequeued.cfg`), and with `resend_after_reset`
 a reset loses nothing but what a far end's refusal of the packet
 discards (`rose_call_resend.cfg`); a frame out
 of turn is acknowledged up to the last in turn and resets the call; and a
@@ -4044,7 +4044,7 @@ port "vhf" {
     }
     compression #false      // offer LinBPQ's compression when negotiating
     options {               // optional: departures from AX.25 for every station on the port
-        long-info-fields    // take information fields of up to 260 octets
+        long_info_fields    // take information fields of up to 260 octets
     }
     arngll {
         ack-timeout "3s"     // how long to wait for a MAC-level acknowledgment
@@ -4169,7 +4169,7 @@ smaller of what it asked for and the link's paclen, because the operator
 chose the port's for the channel.  NET/ROM holds a circuit's to the node's
 own, and ROSE holds a call's to the `rose` block's, by the same function
 (`session::held_to_providers`).  A ROSE call sends a DATA packet longer than
-that only with the `message-per-packet` option, which the operator gives for
+that only with the `message_per_packet` option, which the operator gives for
 Linux programs that read each packet as a message
 ([errata R3](../../design/linux-ax25-errata.md)).  On none of
 the three does the paclen asked for limit what the circuit receives.
@@ -4661,7 +4661,7 @@ transport headers.  What a link carries is a fact about the link, which
 both network layers need, so one rule has it (in
 the `Links` that the router, ROSE and FlexNet share): what the link reported
 when it came up, or before that the port's figures, segmented only for a
-neighbor with the `segment-unnegotiated` option.  It gives three answers.
+neighbor with the `segment_unnegotiated` option.  It gives three answers.
 `Links::own_unit_carried` is for what this station originates and goes by
 the link's paclen, and `Links::unit_carried` is for what it passes on and
 goes by the link's N1.  Each layer takes off its own header.  A circuit of
@@ -4895,7 +4895,7 @@ simulation it cost one or two more resets before it stopped.  Frames sent
 again and a channel shared with other stations, which were not simulated,
 make the wait longer.
 
-So the limit is a setting of the neighbor, `negative-limit`
+So the limit is a setting of the neighbor, `negative_limit`
 (`urf::netrom::wire::NegativeLimit`), kept with the rest of what a static
 route says of INP3.  It is 10 s unless given, and 10 s for a neighbor that
 no route names and that started INP3 itself.  A slow link with a large
@@ -5005,7 +5005,7 @@ address however many ports it hears the node on.  The `netrom` block holds `qual
 `max-destinations`, `obsolescence-init` (1 to 255), `window-size` (1 to 127),
 optional `paclen` (236), `n2` (5) and `ack-delay` (1000 ms).  Its
 configured neighbors, locked, are static routes (`NeighborAdd`,
-packet-api.md, "Neighbors"), each with its own `negative-limit` if INP3
+packet-api.md, "Neighbors"), each with its own `negative_limit` if INP3
 measures it.  Its `inp3` block: `max-hops` (4),
 `max-rtt` (90 s), `rtt-interval` (240 s), `rtt-timeout` (60 s),
 `rtt-retries` (2), `negative-delay` (10 s), `positive-delay` (300 s)
@@ -5537,7 +5537,7 @@ frame.  The two octets matter for a full frame: 256 octets from a user
 become 258, which is two packets at the default paclen of 253.  A far end
 that takes each packet as a message by itself, as a program on Linux's ROSE
 sockets does, reads the second one as Qualified data with no PID, and needs
-the `message-per-packet` option (linux-ax25-errata.md, R4).
+the `message_per_packet` option (linux-ax25-errata.md, R4).
 
 A link gives its text session only the frames with PID 0xF0, and hands
 NET/ROM, ROSE and the PIDs that clients listen for to others.  A user's link
@@ -6088,7 +6088,7 @@ which can lower the figure.
 On a `v20+` link there has been no exchange, so packetd acknowledges the
 segments and drops them, and the message is lost with no more than a
 debug line in the log (urf-73c.7).  Direwolf's entry as a neighbor
-therefore needs the `segment-unnegotiated` option wherever it is named
+therefore needs the `segment_unnegotiated` option wherever it is named
 `v20+`.  With the option, 600 octets cross whole in both directions.
 
 The tests lose one or two I frames of four by putting a relay between

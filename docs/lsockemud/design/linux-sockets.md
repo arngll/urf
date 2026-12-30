@@ -995,7 +995,7 @@ lsockemud {
     user 1000 "KZ2X"
     neighbor "KZ2Y-5" {
         options {
-            drop-first-datagram-octet
+            drop_first_datagram_octet
         }
     }
 }
@@ -1086,7 +1086,7 @@ uppercase like every other address.  Its `options` block names the
 errata of the kernel's that lsockemud reproduces for that station alone
 ("Options" in the [errata](../../design/linux-ax25-errata.md), which
 lists the faults of Linux's implementation).  The one option is
-`drop-first-datagram-octet`: a datagram socket without `AX25_PIDINCL`
+`drop_first_datagram_octet`: a datagram socket without `AX25_PIDINCL`
 reads each frame from the station without its first octet, as the kernel
 read every frame (errata A1).  A neighbor without an `options` block has
 no options.  lsockemud refuses a configuration that names the same
@@ -1146,7 +1146,7 @@ that address, and lsockemud sorts frames by PID itself.
 | `connect` on a datagram or raw socket | Sets the socket's peer to the address and its digipeaters at once, placing no call |
 | `sendto` on a datagram or raw socket, or `write` on a connected one | Sends one unconnected packet from the bound address on the socket's port to the address through its digipeaters, under the socket's protocol or, with `AX25_PIDINCL`, the first octet written. Under a PID that packetd keeps for its own protocols, sends a raw UI frame |
 | A raw socket | Receives the UI frames for its address under its protocol: the PID and then the information, or with `AX25_PIDINCL` the control field, the PID and the information |
-| A datagram socket | Receives the text frames that come from its peer: the whole information of each, without the first octet when the peer is a neighbor with `drop-first-datagram-octet` and the socket has no `AX25_PIDINCL` |
+| A datagram socket | Receives the text frames that come from its peer: the whole information of each, without the first octet when the peer is a neighbor with `drop_first_datagram_octet` and the socket has no `AX25_PIDINCL` |
 | `sendto` on a sequenced-packet socket | Sends a packet on the circuit as a `write` does when the address is the peer's callsign, whatever digipeaters it names; with another address, fails with `EISCONN` |
 | `AX25_WINDOW`, `AX25_T1`, `AX25_T2`, `AX25_T3`, `AX25_N2`, `AX25_IDLE`, `AX25_PACLEN`, `AX25_EXTSEQ` | The circuit's window, timers, retries, idle timeout, paclen and version, in the kernel's units: seconds from 1 for the timers, and minutes for the idle timeout, 0 for none. Any such value of a timer or the idle timeout is accepted and read back as the kernel's were. packetd is given each option set, with the call or the answer, and on a live circuit where it allows the change, but at most five minutes for T1 and T2, and a day for T3 and the idle timeout |
 | `SO_BINDTODEVICE` | Sets the socket's port, by its interface's name |
@@ -1195,7 +1195,7 @@ a datagram socket with the control field and PID already removed, and
 without `AX25_PIDINCL` read the information without its first octet
 (errata A1).  lsockemud gives a datagram socket the whole information,
 with `AX25_PIDINCL` or without it.  The exception is a frame whose
-source is a neighbor with the `drop-first-datagram-octet` option, which
+source is a neighbor with the `drop_first_datagram_octet` option, which
 without `AX25_PIDINCL` loses its first octet, as in the kernel.
 
 The kernel gave a datagram socket only the frames addressed to the
@@ -1389,7 +1389,7 @@ packetd reports for the circuit.
 
 A Linux program at the far end would read each DATA packet of a sequence
 as a record of its own.  For calls to such programs the operator gives
-the `message-per-packet` option, in packetd's identity file, which
+the `message_per_packet` option, in packetd's identity file, which
 describes the station, to the neighbor they are routed through or, in a
 `prefix` block, to calls whose far end's address begins with the digits
 those programs' addresses share (errata, "Options").  A program cannot
@@ -1405,7 +1405,7 @@ packetd's `rose` block, packetd resets the call with the cause local procedure e
 diagnostic 39, which is what X.25 asks for.  The packet is not
 delivered, and a program on lsockemud's socket is told nothing of the
 reset: the call goes on, as it did in the kernel after a reset, and what
-the far program wrote is missing.  With the `long-data-packets` option
+the far program wrote is missing.  With the `long_data_packets` option
 on the same neighbor or prefix, packetd accepts a DATA packet of any
 length on those calls, and the program reads it as one record.  A
 station that talks to Linux programs over ROSE therefore usually wants
@@ -2068,7 +2068,7 @@ is the same code for each.
   request and gets the kernel's answer.
 * A datagram socket without `AX25_PIDINCL` reads the whole information
   of a frame, where the kernel removed its first octet.  A frame from a
-  neighbor with the `drop-first-datagram-octet` option loses that octet
+  neighbor with the `drop_first_datagram_octet` option loses that octet
   once, when it is queued for the program.  The kernel removed an octet
   from the queued frame at every call that read it, so a frame looked at
   first with `MSG_PEEK` lost one octet to that call and another to the
@@ -2451,7 +2451,7 @@ is the same code for each.
   lsockemud divides it into writes of that length, each a record of its
   own at the far end.  Qualified data is not divided: a qualified
   `write` longer than the circuit's largest packet is dropped.  A call
-  whose neighbor or far end has `message-per-packet` in packetd's
+  whose neighbor or far end has `message_per_packet` in packetd's
   identity file sends each write as one DATA packet, as the kernel did.
 * `sendto` with an address on a ROSE socket is refused with
   `EOPNOTSUPP`, where the kernel sent the data when the address was
@@ -2706,8 +2706,8 @@ numbered 1, and the call's socket naming that neighbor.
 A program of ours writes 600 octets in one `write` on a ROSE socket, and
 the far station reads one record of 600 octets, which reaches it in
 three DATA packets of 253, 253 and 94 octets.  When the near packetd's
-neighbor has `segment-unnegotiated` and `message-per-packet`, and the
-far packetd's has `segment-unnegotiated` and `long-data-packets`, each
+neighbor has `segment_unnegotiated` and `message_per_packet`, and the
+far packetd's has `segment_unnegotiated` and `long_data_packets`, each
 given before the route that names it, the same write is one DATA packet.
 `call` cannot show either, since it writes a ROSE socket 128 octets at a
 time.  After the far station clears its call with a cause, the same

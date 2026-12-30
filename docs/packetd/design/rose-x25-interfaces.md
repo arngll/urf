@@ -130,18 +130,18 @@ user until the neighbor confirms or T3 runs out.
 
 Table C.1 and Table C.2 cover what is not on a call's channel: a
 packet of fewer than two octets, a general format identifier ROSE
-does not use, a channel number above the neighbor's `max-calls`, and
+does not use, a channel number above the neighbor's `max_calls`, and
 anything but a restart packet on channel 0.  X.25 answers these with
 a DIAGNOSTIC packet (38, 40, 36 and 36) and changes no state.  On
 channel 0, a packet with no type draws 38 and one of a type this node
 does not know draws 33 (Table C.2).  packetd does the same.  A
 neighbor that has no DIAGNOSTIC packet is given the option
-`nodiagnostics`, and is then sent none.  `max-calls` is the range of
+`nodiagnostics`, and is then sent none.  `max_calls` is the range of
 channels agreed for the link and binds both ends, so it must take in
 every channel the neighbor may choose.  A Linux neighbor may place its
 first call on the channel its `rose_maximum_vcs` names, 50 by default,
 and does nothing about the DIAGNOSTIC packet it draws when that is above
-`max-calls`.
+`max_calls`.
 
 ## What is decided outside the table
 
@@ -188,7 +188,7 @@ has each end take the other's as the end of the call and send no
 confirmation.  Linux, awaiting a confirmation, answers a CLEAR REQUEST
 with a CLEAR CONFIRMATION.  That confirmation then arrives on a
 channel which is free, where the table says Clear 20, and this node
-answers it so.  The per-neighbor option `confirms-collisions` is for a
+answers it so.  The per-neighbor option `confirms_collisions` is for a
 neighbor that does as Linux does.  With it, after a clear collision the
 channel discards one CLEAR CONFIRMATION: it stays unavailable for a new
 call of ours until one arrives, a CALL REQUEST arrives, or T3 runs out.
@@ -198,7 +198,7 @@ Without it the channel is free as soon as the clears cross.
 reset complete at both ends with no confirmation.  Linux answers with
 a RESET CONFIRMATION, which arrives in Data Transfer, where the table
 says Reset 27, and this node answers it so.  With
-`confirms-collisions`, after a reset collision the call discards one
+`confirms_collisions`, after a reset collision the call discards one
 RESET CONFIRMATION that arrives before anything else on the channel.
 
 **Calls.**  Our CALL REQUEST and the neighbor's name the same channel.
@@ -239,7 +239,7 @@ that crosses its own, so two Linux nodes whose requests cross are both
 the DCE and both number from channel 1.  It also always gives up its own
 call for an incoming one, as a DCE does, and does not tell the program
 whose call it was (errata R9).  The per-neighbor option
-`dce-when-restarts-cross` is for such a neighbor.  With it this node is
+`dce_when_restarts_cross` is for such a neighbor.  With it this node is
 the DTE after a crossing whatever the addresses, so the two ends number
 from opposite ends, and in a collision this node's call stands and
 Linux answers it.  Without the option, a node whose address sorts
@@ -325,12 +325,12 @@ has.  A clear and a reset are confirmed by this node when it takes them,
 where the confirmation used to come from the far end.  A reset or a
 clear that crosses ours draws no confirmation, and a confirmation that a
 neighbor sends after such a crossing is an error, unless the neighbor
-has the option `confirms-collisions`.  Packets that do not fit their
+has the option `confirms_collisions`.  Packets that do not fit their
 channel's state are answered as the table says where some were dropped.
 DIAGNOSTIC packets go to neighbors that are not marked `nodiagnostics`.
 
 None of this asks anything new of a Linux neighbor that has the option
-`confirms-collisions`.  A Linux end sees a neighbor that confirms
+`confirms_collisions`.  A Linux end sees a neighbor that confirms
 promptly and acknowledges promptly.  A Linux switch between this node
 and the far end relays every packet of a call with its channel
 rewritten, so this node's half and the far end run the call between them
@@ -350,7 +350,7 @@ packets when it goes out, for the neighbor it goes to.  A call that
 moves to an alternative route before it is accepted therefore sends
 packets its new neighbor takes.  The paclen that a message is cut at is
 the one in force when the user wrote it, since a change of paclen takes
-its place among the user's writes.  On a call with `message-per-packet`,
+its place among the user's writes.  On a call with `message_per_packet`,
 paclen does not come into it.
 
 No packet is cut longer than the AX.25 link to the neighbor carries: 128
@@ -361,7 +361,7 @@ the same where the receiving interface takes shorter packets than the
 sending one (4.3.5).  A reset with diagnostic 39 is for a packet longer
 than the interface it arrives on allows (4.3.2), and not for one that is
 too long for the next.  The rule is one for a call of a client and for a
-half of a switched call, and it comes before `message-per-packet`: a
+half of a switched call, and it comes before `message_per_packet`: a
 message too long for one packet on the link goes in several, since the
 other choice is to lose it.
 
@@ -375,7 +375,7 @@ and table C.3, list a, 35).
 
 `rose_call.tla` is one channel against a neighbor that may send
 anything.  Its actions follow the table, and it is checked both with
-`confirms-collisions`, where one confirmation is discarded after a
+`confirms_collisions`, where one confirmation is discarded after a
 collision, and without.  `rose_transit.tla` is two such channels with
 this node between them, and the routing of a call among alternatives;
 its properties about alternatives, loops and lost links are stated over
@@ -390,7 +390,7 @@ once the restart is over (`RolesDiffer`) and that both ends decide a
 call collision the same way (`CollisionsAgree`).  Each rule under
 "Calls" and "Restarts" above has a configuration that leaves the rule
 out and fails, and two more show Linux's own behavior, with and without
-`dce-when-restarts-cross` at this node.
+`dce_when_restarts_cross` at this node.
 
 ## Order of work
 

@@ -51,7 +51,7 @@
 \* The model lets this happen to any call not yet accepted.
 \*
 \* Left out are calls to and from this node, which only make a channel
-\* busy; the option confirms-collisions, which concerns one channel and
+\* busy; the option confirms_collisions, which concerns one channel and
 \* is in rose_call.tla; and the count of clears confirmed in a row.
 \*
 \* To check: tlc -deadlock -config rose_transit.cfg rose_transit

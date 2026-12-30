@@ -151,7 +151,7 @@ impl From<ClientPid> for Pid {
     strum::EnumString,
     strum::EnumIter,
 )]
-#[strum(serialize_all = "kebab-case")]
+#[strum(serialize_all = "snake_case")]
 pub enum Workaround {
     LongInfoFields,
     SegmentUnnegotiated,
