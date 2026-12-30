@@ -1,8 +1,8 @@
 # Connect commands and each network's listings
 
-The five connect commands and each network's two listings are built.
-`NODES` and `ROUTES` do not combine the networks yet, and print only
-NET/ROM's tables.
+All of this is built.  The commands are in
+`ubbnode/src/node/network_commands.rs` and `connect.rs`, and what the
+listings print is in `network_listings.rs`.
 
 ## The problem
 
@@ -28,10 +28,9 @@ therefore cannot reach a FlexNet destination with it (urf-fxq.11).
 With `CONNECT` alone a user cannot say which network is meant.  When the
 guess is wrong there is nothing else to type.
 
-The node shows only NET/ROM.  `NODES` and `ROUTES` print NET/ROM's
-destinations and neighbors.  packetd already reports ROSE's routes and
-FlexNet's destinations to its clients, and the node prints neither, so a
-user cannot see what there is to call.
+NET/ROM's tables alone do not show what there is to call.  packetd reports
+ROSE's routes and FlexNet's destinations to its clients beside NET/ROM's
+nodes, and a user needs to see all three.
 
 ## The decision
 
@@ -44,7 +43,7 @@ need to be able to see rose routes and flex net routes.  And nodes."
 
 ## CONNECT
 
-`CONNECT` does what it does today, and one thing more.  A `*` before an
+`CONNECT` reads its text as above, and one shape more.  A `*` before an
 address says the address is FlexNet's:
 
 ```
@@ -155,14 +154,14 @@ answers that the station does not do FlexNet.
 
 ## Seeing each network
 
-The node's listings today are NET/ROM's: `NODES` prints the
-destinations, `NODES name` the routes to one, and `ROUTES` the
-neighbors.  The owner decided the names for the rest on 29 December
-2026: "froutes fnodes, nroutes, nnodes, rroutes, rnodes, etc.  unadorned
-routes and nodes should give a combined listing."
+On a station that does only NET/ROM, `NODES` prints its destinations,
+`NODES name` the routes to one, and `ROUTES` the neighbors.  The owner
+decided the names for the rest on 29 December 2026: "froutes fnodes,
+nroutes, nnodes, rroutes, rnodes, etc.  unadorned routes and nodes should
+give a combined listing."
 
 So each network has two listings, named by its letter.  For NET/ROM and
-FlexNet the two words mean what they mean for NET/ROM today: `nodes` are
+FlexNet the two words mean what they always have for NET/ROM: `nodes` are
 what can be reached, and `routes` are the neighbors that calls go
 through.  ROSE keeps its own words, as the owner decided the same day:
 "stick with what rose says.  The prefix is a route."  ROSE's routes are
@@ -172,8 +171,8 @@ node.
 
 | Command | What it prints |
 |---|---|
-| `NNODES` | NET/ROM's destinations, as `NODES` prints today; `NNODES name` the routes to one |
-| `NROUTES` | NET/ROM's neighbors, as `ROUTES` prints today |
+| `NNODES` | NET/ROM's destinations; `NNODES name` the routes to one |
+| `NROUTES` | NET/ROM's neighbors, each with its port, its quality and how many destinations go through it |
 | `FNODES` | FlexNet's destinations: each one's callsign and range of SSIDs, its cost and its neighbor; `FNODES address` the route to one, with its port and whether it is held down |
 | `FROUTES` | FlexNet's neighbors: each one's port and address, whether its link is up, and its cost when FlexNet has a route to it |
 | `RROUTES` | ROSE's routes: each prefix, how many of its digits must match, the neighbor and the port |
@@ -183,16 +182,23 @@ node.
 
 `NODES name` looks the name up in every network and prints what each
 has, so a user sees at once whether a station is NET/ROM's, FlexNet's or
-both, and which connect command reaches it.
+both, and which connect command reaches it.  On a station that does more
+than NET/ROM, what each network has is under that network's heading.
+ROSE's nodes are looked up by their address.  A name that no network has
+is answered `Not found`.
 
 Each may be shortened as far as it stays unlike the others: `FN`, `FR`,
-`NN`, `NR`, `RN`, `RR`, and `N` and `R` for the combined two, as today.
+`NN`, `NR`, `RN`, `RR`, and `N` and `R` for the combined two.
 
 `FNODES` and `RROUTES` print what packetd's `RouteStat` gives a client,
 and `RNODES` the neighbors from `NeighborStat`.  The six are in their
 protocols' definitions files, so a station has only those of the networks
-it does, and `NODES` and `ROUTES` print a section for each that is there.
-On a station that does only NET/ROM they print what they print today.
+it does, and `NODES` and `ROUTES` print a section for each network in the
+station's configuration.  A section with nothing in it says `(none)`.  On a
+station that does neither FlexNet nor ROSE there are no sections, and the
+two print NET/ROM's tables under the headings `Nodes:` and `Routes:`.  The
+routes of every network come from one reply of packetd, which
+`Protocol::networks` reads.
 
 ```
 KZ2X > NODES
@@ -208,6 +214,10 @@ ROSE routes:
 2080        4 f6bvp F6BVP-11
 3020        4 vhf   VE7APU-9
 KZ2X > FNODES DB0RGB-3
+Route to DB0RGB 0-9
+> 47 inet DB0FHN
+KZ2X > NODES DB0RGB-3
+FlexNet nodes:
 Route to DB0RGB 0-9
 > 47 inet DB0FHN
 KZ2X > FROUTES

@@ -31,6 +31,7 @@ use crate::definitions::bind::Signature;
 use crate::node::network_commands::{absent, listed, route_to};
 use crate::node::network_listings;
 use crate::session::State;
+use urf::packetd::Networks;
 use urf::port;
 
 /// The definitions of the station's commands.
@@ -46,6 +47,7 @@ pub(crate) struct StationHandles {
     pub clock: urf::time::Clock,
     pub timezone: jiff::tz::TimeZone,
     pub packet: Arc<urf::packetd::Protocol>,
+    pub config: Arc<urf_config::Config>,
     pub mheard: urf::stationd::heard::List,
 }
 
@@ -184,11 +186,13 @@ impl Commands for StationCommands {
                 Ok(Evaluated::text(command::MheardExtDisplay { entries, tz, verbose }.format()))
             }
             Self::Nodes { node: None } => {
-                Ok(listed(&context.packet, "nodes", network_listings::netrom_nodes).await)
+                let nodes =
+                    |networks: &Networks| network_listings::nodes(networks, &context.config);
+                Ok(listed(&context.packet, "nodes", nodes).await)
             }
             Self::Nodes { node: Some(name) } => {
-                let route = |networks: &urf::packetd::Networks| {
-                    route_to(network_listings::netrom_route(networks, &name))
+                let route = |networks: &Networks| {
+                    route_to(network_listings::node(networks, &context.config, &name))
                 };
                 Ok(listed(&context.packet, "nodes", route).await)
             }
@@ -197,7 +201,9 @@ impl Commands for StationCommands {
                 Err(why) => absent("links", &why).into(),
             })),
             Self::Routes => {
-                Ok(listed(&context.packet, "routes", network_listings::netrom_routes).await)
+                let routes =
+                    |networks: &Networks| network_listings::routes(networks, &context.config);
+                Ok(listed(&context.packet, "routes", routes).await)
             }
         }
     }
@@ -214,7 +220,6 @@ mod tests {
 
     use urf::netrom::Alias;
     use urf::netrom::routing;
-    use urf::packetd::Networks;
     use urf::station::testing::id;
     use urf::stationd::heard::List;
     use urf::stationd::testing::heard::{entry, list_of};

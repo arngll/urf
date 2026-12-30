@@ -245,19 +245,27 @@ impl ResponseFormat for command::DumpData {
     }
 }
 
+pub(crate) fn section(heading: &str, rows: &[String]) -> BString {
+    if rows.is_empty() {
+        return format!("{heading}\n  (none)\n").into();
+    }
+    format!("{heading}\n{}\n", rows.join("\n")).into()
+}
+
+impl command::NodesData {
+    pub(crate) fn rows(&self) -> Vec<String> {
+        let row = |nodes: &[command::NodeName]| {
+            let names: Vec<String> =
+                nodes.iter().map(|node| format!("{:<16}", node.to_string())).collect();
+            names.join(" ").trim_end().to_owned()
+        };
+        self.nodes.chunks(4).map(row).collect()
+    }
+}
+
 impl ResponseFormat for command::NodesData {
     fn format(&self) -> BString {
-        let mut out = String::from("Nodes:\n");
-        if self.nodes.is_empty() {
-            out.push_str("  (none)\n");
-        }
-        for row in self.nodes.chunks(4) {
-            let line: Vec<String> =
-                row.iter().map(|node| format!("{:<16}", node.to_string())).collect();
-            out.push_str(line.join(" ").trim_end());
-            out.push('\n');
-        }
-        out.into()
+        section("Nodes:", &self.rows())
     }
 }
 
@@ -304,18 +312,20 @@ impl ResponseFormat for command::LinksData {
     }
 }
 
-impl ResponseFormat for command::RoutesData {
-    fn format(&self) -> BString {
-        let mut out = String::from("Routes:\n");
-        if self.neighbors.is_empty() {
-            out.push_str("  (none)\n");
-        }
-        for entry in &self.neighbors {
+impl command::RoutesData {
+    pub(crate) fn rows(&self) -> Vec<String> {
+        let row = |entry: &command::NeighborEntry| {
             let n = &entry.neighbor;
             let locked = if n.locked { "!" } else { "" };
-            let _ = writeln!(out, "{} {} {} {}{locked}", n.port, n.station, n.quality, entry.nodes);
-        }
-        out.into()
+            format!("{} {} {} {}{locked}", n.port, n.station, n.quality, entry.nodes)
+        };
+        self.neighbors.iter().map(row).collect()
+    }
+}
+
+impl ResponseFormat for command::RoutesData {
+    fn format(&self) -> BString {
+        section("Routes:", &self.rows())
     }
 }
 

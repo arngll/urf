@@ -751,9 +751,8 @@ with `NEIGHBOR_IN_USE`, as it is for one that a ROSE route names.
 The table is read with `RouteStat`, which lists the FlexNet destinations
 with the NET/ROM and ROSE routes, each with its range, its cost, the
 neighbor and its port, and whether it is held down.  `packetctl routes`
-prints them.  The node's `ROUTES` and `NODES` are the places a user of
-the BBS would look, and what they print for FlexNet is left for the
-stage that adds it.
+prints them.  A user of the node sees them with `FNODES` and in `NODES`
+([connect-commands.md](../../ubbnode/design/connect-commands.md)).
 
 `Info` says whether packetd does FlexNet.
 

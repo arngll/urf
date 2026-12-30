@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: ISC
 
 use crate::command::format::ResponseFormat;
+use crate::command::format::section;
 use crate::commands;
 use bstr::BString;
+use bstr::ByteVec;
 use urf::flexnet::wire::Destination;
 use urf::flexnet::wire::Node;
 use urf::packetd::Networks;
@@ -11,12 +13,70 @@ use urf::rose::wire::NeighborState;
 use urf::rose::wire::Route;
 use urf::station;
 use urf::station::wire::NeighborStatus;
+use urf_config::Config;
+use urf_mail::octets;
 
-fn section(heading: &str, rows: &[String]) -> BString {
-    if rows.is_empty() {
-        return format!("{heading}\n  (none)\n").into();
+const NETROM_NODES: &str = "NET/ROM nodes:";
+const FLEXNET_NODES: &str = "FlexNet nodes:";
+const ROSE_NODES: &str = "ROSE nodes:";
+
+fn does_only_netrom(config: &Config) -> bool {
+    config.flexnet.is_none() && config.rose.is_none()
+}
+
+pub(super) fn nodes(networks: &Networks, config: &Config) -> BString {
+    if does_only_netrom(config) {
+        return netrom_nodes(networks);
     }
-    format!("{heading}\n{}\n", rows.join("\n")).into()
+    let mut out = BString::default();
+    if config.netrom.is_some() {
+        let rows = commands::cmd_nodes(&networks.netrom()).rows();
+        out.push_str(section(NETROM_NODES, &rows));
+    }
+    if config.flexnet.is_some() {
+        out.push_str(flexnet_nodes(networks));
+    }
+    if config.rose.is_some() {
+        out.push_str(rose_nodes(networks));
+    }
+    out
+}
+
+pub(super) fn node(networks: &Networks, config: &Config, name: &[u8]) -> Option<BString> {
+    if does_only_netrom(config) {
+        return netrom_route(networks, name);
+    }
+    let address = octets::parse::<station::Id>(name);
+    let netrom = config.netrom.as_ref().and_then(|_| netrom_route(networks, name));
+    let flexnet =
+        config.flexnet.as_ref().and(address).and_then(|address| flexnet_route(networks, address));
+    let rose = config.rose.as_ref().and(address).and_then(|address| rose_node(networks, address));
+    let sections: Vec<BString> =
+        [(NETROM_NODES, netrom), (FLEXNET_NODES, flexnet), (ROSE_NODES, rose)]
+            .into_iter()
+            .filter_map(|(heading, found)| {
+                Some(octets::between(&format!("{heading}\n"), found?, ""))
+            })
+            .collect();
+    (!sections.is_empty()).then(|| bstr::concat(sections).into())
+}
+
+pub(super) fn routes(networks: &Networks, config: &Config) -> BString {
+    if does_only_netrom(config) {
+        return netrom_routes(networks);
+    }
+    let mut out = BString::default();
+    if config.netrom.is_some() {
+        let rows = commands::cmd_routes(&networks.netrom()).rows();
+        out.push_str(section("NET/ROM routes:", &rows));
+    }
+    if let Some(node) = &config.flexnet {
+        out.push_str(flexnet_routes(networks, node));
+    }
+    if config.rose.is_some() {
+        out.push_str(rose_routes(networks));
+    }
+    out
 }
 
 fn width<'a>(ports: impl Iterator<Item = &'a port::Name>) -> usize {
@@ -40,7 +100,7 @@ pub(super) fn flexnet_nodes(networks: &Networks) -> BString {
         format!("{:<12} {:>5} {}", to.addresses.to_string(), to.cost, to.neighbor)
     };
     let rows: Vec<String> = networks.routes.flexnet.iter().map(row).collect();
-    section("FlexNet nodes:", &rows)
+    section(FLEXNET_NODES, &rows)
 }
 
 pub(super) fn flexnet_route(networks: &Networks, address: station::Id) -> Option<BString> {
@@ -98,10 +158,6 @@ pub(super) fn rose_routes(networks: &Networks) -> BString {
     section("ROSE routes:", &rows)
 }
 
-fn rose_neighbors(networks: &Networks) -> impl Iterator<Item = (&NeighborStatus, &NeighborState)> {
-    networks.neighbors.iter().filter_map(|status| Some((status, status.rose.as_ref()?)))
-}
-
 fn rose_neighbor(status: &NeighborStatus, state: &NeighborState, width: usize) -> String {
     let calls = match state.calls {
         1 => "1 call".to_owned(),
@@ -118,10 +174,22 @@ fn rose_neighbor(status: &NeighborStatus, state: &NeighborState, width: usize) -
     format!("{port:<width$} {:<9} {calls}{wrong}", status.neighbor.address.to_string())
 }
 
-pub(super) fn rose_nodes(networks: &Networks) -> BString {
-    let width = width(rose_neighbors(networks).map(|(status, _)| &status.neighbor.port));
-    let rows: Vec<String> = rose_neighbors(networks)
-        .map(|(status, state)| rose_neighbor(status, state, width))
+fn rose_rows(networks: &Networks, wanted: impl Fn(station::Id) -> bool) -> Vec<String> {
+    let neighbors: Vec<(&NeighborStatus, &NeighborState)> = networks
+        .neighbors
+        .iter()
+        .filter_map(|status| Some((status, status.rose.as_ref()?)))
+        .filter(|(status, _)| wanted(status.neighbor.address))
         .collect();
-    section("ROSE nodes:", &rows)
+    let width = width(neighbors.iter().map(|(status, _)| &status.neighbor.port));
+    neighbors.into_iter().map(|(status, state)| rose_neighbor(status, state, width)).collect()
+}
+
+pub(super) fn rose_nodes(networks: &Networks) -> BString {
+    section(ROSE_NODES, &rose_rows(networks, |_| true))
+}
+
+fn rose_node(networks: &Networks, address: station::Id) -> Option<BString> {
+    let rows = rose_rows(networks, |neighbor| neighbor == address);
+    (!rows.is_empty()).then(|| (rows.join("\n") + "\n").into())
 }

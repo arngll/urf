@@ -99,6 +99,7 @@ impl Wired {
                 clock: urf::time::Clock::system(),
                 timezone: jiff::tz::TimeZone::system(),
                 packet: self.handles.packet.clone(),
+                config: std::sync::Arc::clone(&self.station.config),
                 mheard: self.mheard.clone(),
             },
         );

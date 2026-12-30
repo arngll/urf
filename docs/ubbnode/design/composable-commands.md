@@ -184,8 +184,8 @@ them with category headers:
 ```
 Networks:
   L[INKS]     Live links and circuits
-  N[ODES]     NET/ROM nodes
-  R[OUTES]    NET/ROM neighbors
+  N[ODES]     Nodes of each network
+  R[OUTES]    Routes of each network
 Ports:
   MHL         Heard stations (local time)
   ...
