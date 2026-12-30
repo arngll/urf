@@ -91,8 +91,12 @@ impl Served {
         self.figures.call = call;
     }
 
-    pub(crate) fn report_paclen(&mut self, paclen: NonZeroUsize) {
-        self.figures.paclen = u32::try_from(paclen.get()).ok().and_then(Bounded::new);
+    pub(crate) fn report_cut_size(&mut self, size: NonZeroUsize) {
+        let size = u32::try_from(size.get()).ok().and_then(Bounded::new);
+        if self.figures.effective_packet_size != size {
+            self.figures.effective_packet_size = size;
+            self.report_frames();
+        }
     }
 
     pub(crate) fn report_through(&mut self, through: LinkKey) {

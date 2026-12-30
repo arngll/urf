@@ -79,11 +79,16 @@ impl<T: Default> Link<T> {
     fn effective(&self) -> Option<session::Effective> {
         self.reader.figures().link.or(self.came_up_with)
     }
+
+    fn stream_size(&self) -> Option<u16> {
+        u16::try_from(self.reader.figures().effective_packet_size?.get()).ok()
+    }
 }
 
 struct Carried {
     n1: u16,
     paclen: u16,
+    stream_size: u16,
     segments: bool,
 }
 
@@ -93,6 +98,14 @@ impl Carried {
             SegmentSession::largest_unit(longest_frame)
         } else {
             usize::from(longest_frame)
+        }
+    }
+
+    fn stream_unit(&self) -> usize {
+        if self.stream_size < self.paclen {
+            usize::from(self.stream_size)
+        } else {
+            self.unit_in(self.paclen)
         }
     }
 }
@@ -440,11 +453,21 @@ impl<T: Default> Links<T> {
         Some(carried.unit_in(carried.paclen))
     }
 
+    pub(crate) fn stream_unit_carried(
+        &self,
+        via: Via<port::Num>,
+        switch: &switch::Handle,
+    ) -> Option<usize> {
+        Some(self.carried(via, switch)?.stream_unit())
+    }
+
     fn carried(&self, via: Via<port::Num>, switch: &switch::Handle) -> Option<Carried> {
         let mac = switch.mac(via.port)?;
-        if let Some(effective) = self.links.get(&via).and_then(Link::effective) {
+        let link = self.links.get(&via);
+        if let Some(effective) = link.and_then(Link::effective) {
             let session::Effective { n1, paclen, segments, .. } = effective;
-            return Some(Carried { n1, paclen, segments });
+            let stream_size = link.and_then(Link::stream_size).unwrap_or(paclen);
+            return Some(Carried { n1, paclen, stream_size, segments });
         }
         let path = mac.path_to(via.id);
         let mode = mac.mode_to(Some(path.first().copied().unwrap_or(via.id)), None);
@@ -452,6 +475,7 @@ impl<T: Default> Links<T> {
         Some(Carried {
             n1,
             paclen: mac.paclen_in(mode, path.len()).ceiling().get().min(n1),
+            stream_size: mac.starting_size(mode, path.len()).get(),
             segments: mac.neighbor_has(via.id, ax25::wire::Workaround::SegmentUnnegotiated),
         })
     }

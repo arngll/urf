@@ -9,10 +9,10 @@ moves between a floor and the configured paclen as the channel changes.
 
 Of the stages below, the first three are built: a circuit of any of the
 three protocols may be a stream, a program behind lsockemud opens one
-with `SOCK_STREAM`, and our own programs' circuits are streams.  A
-stream is cut at the paclen, and the effective packet
-size is the paclen until the fourth stage is built.  The open points are
-listed at the end.
+with `SOCK_STREAM`, and our own programs' circuits are streams.  Of the
+fourth, a stream is cut at the effective packet size and its status gives
+that size.  What `packetctl` shows of it, and the modem's occupancy, are not
+built.  The open points are listed at the end.
 
 ## Problem
 
@@ -100,13 +100,14 @@ so it never needs the protocol's fragmentation, and a far end that does
 not reassemble loses nothing.
 
 The exception is text on an AX.25 link whose two ends have agreed to
-compress.  What is due at one chance to send is cut at the packet size as
-on any link, and the pieces are then the writes of one compressed batch,
-under the limits that a packet circuit's writes have (see "Data
-Compression" in ax25-netrom-architecture.md).  Pieces that the batch has
-no room for go in the next one, and a piece that is no shorter
-compressed goes as a plain frame.  The far end has agreed to put the
-batch back together, and the boundary it draws means nothing on a stream.
+compress.  What is due at one chance to send is cut at the effective
+packet size as on any link, and the pieces are then the writes of one
+compressed batch, under the limits that a packet circuit's writes have
+(see "Data Compression" in ax25-netrom-architecture.md).  Pieces that
+the batch has no room for go in the next one, and a piece that is no
+shorter compressed goes as a plain frame.  The far end has agreed to put
+the batch back together, and the boundary it draws means nothing on a
+stream.
 
 In the other direction packetd delivers the octets of each frame as they
 arrive in sequence.  If the far end segments, or sets more-follows or
@@ -328,14 +329,24 @@ with everything acknowledged lost an acknowledgment, not a frame, and
 says nothing about the size.  FlexNet draws the same line for the
 quantity it adapts (see "Prior art").
 
-A link that has just come up has no history.  It starts from the port's
-estimate, which is the same two counts kept over all the port's links.
-A port with no history starts at the ceiling.  On a port without a
-radio, where nothing is lost, the estimate stays at zero and the size
-stays at the ceiling, with no rule that says so.
+A link that has just been made has no history.  It starts from the
+port's estimate, which is the same two counts kept over all the port's
+links, and from then on counts for itself and for the port.  A link that
+is set up again keeps its counts.  A port with no history starts at the
+ceiling.  On a port without a radio, where nothing is lost, the estimate
+stays at zero and the size stays at the ceiling, with no rule that says
+so.
 
 A NET/ROM or ROSE stream circuit is cut at the effective size of the
-link to its first neighbor, less the protocol's own header.  What a
+link to its first neighbor, less the protocol's own header, and never
+above the circuit's own paclen.  If a better route takes a NET/ROM
+circuit to another neighbor, the next frame is cut for the link to that
+one.  While a link's effective size is its paclen, a stream over it is
+cut as it would be with no adaptation: on a link that segments, a frame
+of the circuit may then be longer than one frame of the link.  Once the
+size has fallen, each frame of the circuit goes in one frame of the
+link, because the loss of one segment loses all of them.  Before the
+link is up the size is the one that a new link would start with.  What a
 station farther along does with the frame is as it is for any transit
 frame.
 
@@ -543,8 +554,9 @@ to divide a longer write as Linux programs expect.
 3. The library's attachment opens stream circuits for our own
    programs, which flush where they turn to read.  (urf-ln5.65)
 4. The effective packet size: the two counts, the function, `paclen`
-   as a range, and the size and the measured loss shown by `packetctl`.
-   (urf-knn.68.619)
+   as a range, and the cut (urf-knn.68.619.2); then the size and the
+   measured loss shown by `packetctl`, and the occupancy beside them
+   (urf-knn.68.619.3).
 
 Each stage stands alone.  After the first three, every stream is cut by
 packetd in full frames, which is most of the gain on an ordinary
@@ -563,4 +575,4 @@ channel.  The fourth adds the gain on a bad one.
 
 The modem's telemetry does not reach packetd.  `GetChannelStats`, in the
 modem's interface, gives the occupancy and the collisions of a channel,
-and packetd does not call it; the fourth stage would.
+and packetd does not call it; the rest of the fourth stage would.

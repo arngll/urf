@@ -397,6 +397,7 @@ pub struct Circuit {
     /// What the window has not taken yet.
     outbox: Outbox,
     carried: NonZeroUsize,
+    stream_carried: NonZeroUsize,
     /// Set when the session has said it is done.  Nothing it writes
     /// after is taken, and the disconnect request waits until the far
     /// end has taken everything it wrote, since the far end would never
@@ -467,6 +468,7 @@ impl Circuit {
             params,
             outbox: Outbox::Packets(VecDeque::new()),
             carried: NonZeroUsize::MAX,
+            stream_carried: NonZeroUsize::MAX,
             goodbye: false,
             ends_as: Closed::Local,
             peer_choked: false,
@@ -607,7 +609,7 @@ impl Circuit {
         let pieces = |waiting: &Waiting| waiting.pieces(waiting.longest_piece(self.carried));
         match &self.outbox {
             Outbox::Packets(waiting) => waiting.iter().map(pieces).sum(),
-            Outbox::Stream(stream) => stream.full_frames(self.paclen()),
+            Outbox::Stream(stream) => stream.full_frames(self.stream_paclen()),
         }
     }
 
@@ -644,8 +646,16 @@ impl Circuit {
         self.params.paclen.min(self.carried)
     }
 
+    fn stream_paclen(&self) -> NonZeroUsize {
+        self.paclen().min(self.stream_carried)
+    }
+
     pub fn fit(&mut self, carried: NonZeroUsize) {
         self.carried = carried;
+    }
+
+    pub fn fit_stream(&mut self, carried: NonZeroUsize) {
+        self.stream_carried = carried;
     }
 
     pub fn send_as_stream(&mut self, hold_limit: Duration) {
@@ -659,13 +669,13 @@ impl Circuit {
     }
 
     pub fn cut_size(&self) -> Option<NonZeroUsize> {
-        matches!(self.outbox, Outbox::Stream(_)).then(|| self.paclen())
+        matches!(self.outbox, Outbox::Stream(_)).then(|| self.stream_paclen())
     }
 
     pub fn next_cut(&self) -> Option<Instant> {
         match &self.outbox {
             Outbox::Packets(_) => None,
-            Outbox::Stream(stream) => stream.due_at(self.paclen(), self.link_for_stream()),
+            Outbox::Stream(stream) => stream.due_at(self.stream_paclen(), self.link_for_stream()),
         }
     }
 
@@ -1100,7 +1110,7 @@ impl Circuit {
     }
 
     fn next_frame(&mut self, now: Instant) -> Option<Sent> {
-        let (size, link) = (self.paclen(), self.link_for_stream());
+        let (size, link) = (self.stream_paclen(), self.link_for_stream());
         match &mut self.outbox {
             Outbox::Packets(_) => None,
             Outbox::Stream(stream) => stream.cut(now, size, link).map(Sent::from),
@@ -1620,6 +1630,12 @@ impl Circuits {
     pub fn fit(&mut self, local: CircuitId, carried: NonZeroUsize) {
         if let Some(circuit) = self.circuits.get_mut(&local) {
             circuit.fit(carried);
+        }
+    }
+
+    pub fn fit_stream(&mut self, local: CircuitId, carried: NonZeroUsize) {
+        if let Some(circuit) = self.circuits.get_mut(&local) {
+            circuit.fit_stream(carried);
         }
     }
 

@@ -1467,7 +1467,23 @@ impl Router {
         if let Some(info) = least {
             self.circuits.fit(id, NonZeroUsize::new(info).unwrap_or(NonZeroUsize::MIN));
         }
+        if let Some(info) = self.hop(id, node).and_then(|via| self.stream_info_carried(via)) {
+            self.circuits.fit_stream(id, NonZeroUsize::new(info).unwrap_or(NonZeroUsize::MIN));
+        }
         self.circuits.set_hold_limit(id, self.hold_limit(id, node));
+    }
+
+    fn fit_streams(&mut self) {
+        let is_stream = |circuit: &&Circuit| circuit.cut_size().is_some();
+        let streams: Vec<CircuitId> =
+            self.circuits.iter().filter(is_stream).map(Circuit::local).collect();
+        for id in streams {
+            self.fit(id);
+            let size = self.circuits.get(id).and_then(Circuit::cut_size);
+            if let (Some(size), Some(served)) = (size, self.served.get_mut(&id)) {
+                served.report_cut_size(size);
+            }
+        }
     }
 
     fn send_as_asked(&mut self, id: CircuitId, settings: &[Setting]) {
@@ -1496,6 +1512,7 @@ impl Router {
     }
 
     fn cut_streams(&mut self, cleared: Option<port::Num>) {
+        self.fit_streams();
         let now = self.now;
         let due: Vec<CircuitId> = self
             .circuits
@@ -1516,6 +1533,11 @@ impl Router {
 
     fn own_info_carried(&self, via: Via<port::Num>) -> Option<usize> {
         let unit = self.links.own_unit_carried(via, &self.switch)?;
+        Some(unit.saturating_sub(Frame::HEADERS_LEN))
+    }
+
+    fn stream_info_carried(&self, via: Via<port::Num>) -> Option<usize> {
+        let unit = self.links.stream_unit_carried(via, &self.switch)?;
         Some(unit.saturating_sub(Frame::HEADERS_LEN))
     }
 
@@ -1599,7 +1621,7 @@ impl Router {
                 served.report_call(Some(reported_call(circuit, &self.timers)));
                 served.acknowledged(circuit.messages_acknowledged());
                 if let Some(size) = circuit.cut_size() {
-                    served.report_paclen(size);
+                    served.report_cut_size(size);
                 }
                 served.report(circuit.sent_again(), sending(circuit));
             }

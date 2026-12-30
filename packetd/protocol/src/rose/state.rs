@@ -494,6 +494,7 @@ pub struct Call {
     lci: Lci,
     state: State,
     params: Params,
+    stream_carried: NonZeroUsize,
     /// What is out: V(A) to V(S) and the pieces between them.
     window: Unacknowledged<Mod8, Piece>,
     /// V(R), and V(L): the last N(R) we sent.
@@ -573,6 +574,7 @@ impl Call {
             lci,
             state,
             params,
+            stream_carried: NonZeroUsize::MAX,
             window,
             vr: Seq::zero(Mod8),
             vl: Seq::zero(Mod8),
@@ -640,7 +642,7 @@ impl Call {
             .outbox
             .stream
             .as_ref()
-            .map_or(0, |stream| stream.full_frames(self.params.paclen_in_force()));
+            .map_or(0, |stream| stream.full_frames(self.stream_paclen()));
         self.again.len() + unsent.sum::<usize>() + frames
     }
 
@@ -659,12 +661,24 @@ impl Call {
         }
     }
 
+    pub fn fit_stream(&mut self, carried: NonZeroUsize) {
+        self.stream_carried = carried;
+    }
+
+    pub fn stream_carried(&self) -> NonZeroUsize {
+        self.stream_carried
+    }
+
+    fn stream_paclen(&self) -> NonZeroUsize {
+        self.params.paclen_in_force().min(self.stream_carried)
+    }
+
     pub fn cut_size(&self) -> Option<NonZeroUsize> {
-        self.outbox.stream.as_ref().map(|_| self.params.paclen_in_force())
+        self.outbox.stream.as_ref().map(|_| self.stream_paclen())
     }
 
     pub fn next_cut(&self) -> Option<Instant> {
-        self.outbox.next_cut(self.params.paclen_in_force(), self.link_for_stream())
+        self.outbox.next_cut(self.stream_paclen(), self.link_for_stream())
     }
 
     fn link_for_stream(&self) -> stream::Link {
@@ -1270,7 +1284,7 @@ impl Call {
     }
 
     fn next_frame(&mut self, now: Instant) -> Option<Piece> {
-        self.outbox.next_frame(now, self.params.paclen_in_force(), self.link_for_stream())
+        self.outbox.next_frame(now, self.stream_paclen(), self.link_for_stream())
     }
 
     /// RR, or RNR while we have no room, at V(R) (rose_enquiry_response).

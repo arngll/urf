@@ -13,12 +13,20 @@ const FCS: usize = 2;
 pub const ADDRESS: usize = 7;
 const PID: usize = 1;
 
-pub const fn info_in(frame: usize, modulus: Modulus, digipeaters: usize) -> usize {
+const fn header(modulus: Modulus, digipeaters: usize) -> usize {
     let control = match modulus {
         Modulus::Mod8 => 1,
         Modulus::Mod128 => 2,
     };
-    frame.saturating_sub((2 + digipeaters) * ADDRESS + control + PID)
+    (2 + digipeaters) * ADDRESS + control + PID
+}
+
+pub const fn info_in(frame: usize, modulus: Modulus, digipeaters: usize) -> usize {
+    frame.saturating_sub(header(modulus, digipeaters))
+}
+
+pub const fn overhead(modulus: Modulus, digipeaters: usize) -> usize {
+    FLAGS + header(modulus, digipeaters) + FCS
 }
 
 #[cfg(test)]

@@ -526,6 +526,10 @@ impl Route {
         self.hops.iter().filter(|(_, repeated)| !repeated).map(|(id, _)| *id).collect()
     }
 
+    pub(crate) fn digipeaters(&self) -> usize {
+        self.hops.len()
+    }
+
     fn last_repeated(&self) -> Option<station::Id> {
         self.hops.iter().rev().find(|(_, repeated)| *repeated).map(|(id, _)| *id)
     }
@@ -2497,7 +2501,7 @@ impl Handle {
         Unplaced {
             entry: LinkEntry { mode, last_repeated: route.last_repeated(), ..entry },
             inbox,
-            params: Self::link_params_for(mac, key, mode, route.hops.len()),
+            params: Self::link_params_for(mac, key, mode, route.digipeaters()),
         }
     }
 
@@ -2563,7 +2567,7 @@ impl Handle {
     fn answer_along(&self, heard: Heard, route: &Route) -> Option<Answer<'_>> {
         let Heard { key, mode, frame } = heard;
         let mac = self.mac(key.port)?;
-        let params = Self::link_params_for(mac, &key, mode, route.hops.len());
+        let params = Self::link_params_for(mac, &key, mode, route.digipeaters());
         let mut ctx = params.context(&key);
         let frame = match frame.into_frame(ctx.modulus()) {
             Ok(frame) => frame,

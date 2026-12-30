@@ -1825,10 +1825,11 @@ therefore write no further ahead of the peer on a link that compresses
 than on one that does not.
 
 The text of a stream circuit is compressed in the same batches.  When the
-link can send, what the stream has due is cut at the paclen, and each
-piece is a write that waits to be sent, so the batch gathers them as it
-gathers a packet circuit's writes.  Pieces that wait count towards the
-window of full frames beyond which the link reads no more of the stream.
+link can send, what the stream has due is cut at the effective packet
+size, and each piece is a write that waits to be sent, so the batch
+gathers them as it gathers a packet circuit's writes.  Pieces that wait
+count towards the window of full frames beyond which the link reads no
+more of the stream.
 
 A write under any other PID goes out as it came, under that PID, on a
 link that agreed compression or not, as LinBPQ
@@ -4120,13 +4121,13 @@ anything that the port receives.  It is written as two sizes, a floor and a
 ceiling, or as one that is both.  The ceiling is what "paclen" means in this
 document wherever the floor is not mentioned.  The size of a stream's frames
 may move between the two, and nothing else uses the floor
-([stream-circuits.md](stream-circuits.md) says how).  The two are apart
-because the station chooses the length of its own frames and not that of the
-others.  On an FX.25 port, for example, the station's own frames should be
-short enough for one block and so have their error correction.  A NET/ROM
-frame of 256 octets that has to go out there for another node is better sent
-as plain HDLC than dropped, and a neighbor that cannot reassemble segments
-can take it in no other way.
+([stream-circuits.md](stream-circuits.md) says how).  `paclen` and
+`max-frame-size` are apart because the station chooses the length of its own
+frames and not that of the others.  On an FX.25 port, for example, the
+station's own frames should be short enough for one block and so have their
+error correction.  A NET/ROM frame of 256 octets that has to go out there
+for another node is better sent as plain HDLC than dropped, and a neighbor
+that cannot reassemble segments can take it in no other way.
 
 A session that asks for a paclen of its own, with the node's `PACLEN`
 command or a client's option, can only shorten its frames.  It has the
@@ -4626,7 +4627,7 @@ transport headers.  What a link carries is a fact about the link, which
 both network layers need, so one rule has it (in
 the `Links` that the router, ROSE and FlexNet share): what the link reported
 when it came up, or before that the port's figures, segmented only for a
-neighbor with the `segment-unnegotiated` option.  It gives two answers.
+neighbor with the `segment-unnegotiated` option.  It gives three answers.
 `Links::own_unit_carried` is for what this station originates and goes by
 the link's paclen, and `Links::unit_carried` is for what it passes on and
 goes by the link's N1.  Each layer takes off its own header.  A circuit of
@@ -4634,7 +4635,11 @@ this station's is held to the first, so on a port with a paclen of 160 its
 frames have at most 140 octets of data.  On a link that segments, both are
 far above NET/ROM's 256.  The `netrom` block's `paclen` then decides how
 much data a circuit's frame has, and the link cuts the frame into segments
-of the link's paclen.
+of the link's paclen.  `Links::stream_unit_carried` is for a stream.  It is
+the effective packet size of the link when that has fallen below the paclen,
+and what the first answer is when it has not.  A circuit that carries a
+stream is held to it for the link that its next frame goes by
+([stream-circuits.md](stream-circuits.md) says why).
 
 A circuit differs from a ROSE call in that it has no link of its own.  Its
 frames go by whatever route is best when each is sent, and the route can
@@ -4659,7 +4664,8 @@ the window is cut only then, so the data that waits follows the routes as
 they change.  Nothing has to be cut before the circuit is up, because
 nothing goes before the connect acknowledgment, and by then the link it
 came by has reported.  A link that is not up, on another route, counts at
-its port's paclen.  The paclen that a session reads is the one in force.
+its port's paclen.  The paclen that a session reads is the one in force.  The
+size that a stream is cut at now is in its status and is not an option.
 
 The size of a frame from another node is not ours to choose, and the paclen
 does not bound it.  One passed on
@@ -7890,7 +7896,8 @@ option, so a client that has read the answer finds the new value in
 `CircuitStat`.  A link that is going down keeps the last window it had.
 Paclen is reported for an AX.25 circuit, on a link or within the
 station; what a NET/ROM circuit or a ROSE call established does not
-include one.
+include one.  The size that a stream is being cut at travels with the
+figures too, apart from the paclen, for a stream of any protocol.
 
 The link a NET/ROM circuit is on travels with them as well, because the
 circuit moves to another neighbor when its route changes.  The router

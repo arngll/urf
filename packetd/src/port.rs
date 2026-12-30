@@ -11,7 +11,7 @@ use crossbeam_channel::{Receiver, Sender};
 
 use protocol::ax25::state::{DamaSlave, NegotiatedParams};
 use protocol::ax25::{n_n, preempt};
-use protocol::paclen::Range;
+use protocol::paclen::{self, Counts, Range, Tally};
 use tokio::sync::watch;
 use urf::arngll::HamAddr;
 use urf::ax25::wire::Path;
@@ -22,6 +22,7 @@ use urf::station;
 use urf::station::wire::NeighborOptions;
 use urf::{ax25, rose};
 use urf_protocol::ax25::Modulus;
+use urf_protocol::framing::overhead;
 
 use crate::config::{Digipeat, PortArngll, PortConfig, SwitchName};
 use crate::dama;
@@ -197,6 +198,7 @@ pub(crate) struct Mac {
     /// Default negotiated params for new links.
     default_params: NegotiatedParams,
     paclen: Range,
+    counts: crate::sync::Mutex<Counts>,
     /// Physical link medium.
     medium: crate::config::Medium,
     modem_up: watch::Receiver<bool>,
@@ -251,6 +253,7 @@ impl Mac {
             repeated: crate::dupe::Repeated::new(),
             default_params: NegotiatedParams::from(config.ax25.link),
             paclen: config.ax25.paclen,
+            counts: crate::sync::Mutex::default(),
             medium: config.medium.clone(),
             modem_up,
             modem_lists: crate::sync::RwLock::new(Vec::new()),
@@ -551,6 +554,20 @@ impl Mac {
         let sure =
             mode.and_then(|mode| mode.framing.largest_sure_info(Modulus::Mod128, digipeaters));
         sure.map_or(self.paclen, |sure| self.paclen.held_to(sure))
+    }
+
+    pub(crate) fn counts(&self) -> Counts {
+        *self.counts.lock()
+    }
+
+    pub(crate) fn tally(&self, tally: Tally, overhead: usize) {
+        self.counts.lock().add(tally, overhead);
+    }
+
+    pub(crate) fn starting_size(&self, mode: Option<Mode>, digipeaters: usize) -> NonZeroU16 {
+        let n1 = self.params_in(mode, digipeaters).max_info_len();
+        let range = self.paclen_in(mode, digipeaters).held_to(n1);
+        paclen::effective(self.counts().loss(), overhead(Modulus::Mod8, digipeaters), range)
     }
 
     pub(crate) fn neighbors_are(&self, neighbors: BTreeMap<station::Id, Neighbor>) {

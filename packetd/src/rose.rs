@@ -635,7 +635,22 @@ impl Rose {
         open.filter_map(|(_, served)| served.call.next_cut()).min()
     }
 
+    fn fit_streams(&mut self) {
+        let is_fitted = |key: CallKey, call: &Call| {
+            call.cut_size().is_none() || call.stream_carried() == self.paclen_of_a_stream(key)
+        };
+        let calls = self.calls.iter();
+        let moved: Vec<CallKey> = calls
+            .filter(|(key, served)| !is_fitted(**key, &served.call))
+            .map(|(key, _)| *key)
+            .collect();
+        for key in moved {
+            self.fit_to_link(key);
+        }
+    }
+
     fn cut_streams(&mut self, cleared: Option<port::Num>) {
+        self.fit_streams();
         let now = self.now;
         let due: Vec<CallKey> = self
             .calls
@@ -1810,7 +1825,7 @@ impl Rose {
         }
         session.report_call(reported_call(call.state(), key, &self.timers));
         if let Some(size) = call.cut_size() {
-            session.report_paclen(size);
+            session.report_cut_size(size);
         }
         session.report(call.sent_again(), sending(call));
     }
@@ -1849,9 +1864,10 @@ impl Rose {
         let Some(params) = self.calls.get(&key).map(|served| served.call.params()) else {
             return false;
         };
-        let hold_limit = self.hold_limit(key);
+        let (hold_limit, stream_carried) = (self.hold_limit(key), self.paclen_of_a_stream(key));
         self.drive(key, |c| {
             c.set_hold_limit(hold_limit);
+            c.fit_stream(stream_carried);
             c.retune(state::Params { link_carries, ..params })
         });
         params.cut_at() > link_carries
@@ -1896,11 +1912,11 @@ impl Rose {
         } else {
             self.links.own_unit_carried(key.0, &self.switch)
         };
-        let Some(unit) = unit else {
-            return LONGEST_PACLEN;
-        };
-        let data = unit.saturating_sub(DATA_HEADER);
-        NonZeroUsize::new(data).map_or(NonZeroUsize::MIN, |data| data.min(LONGEST_PACLEN))
+        data_carried_in(unit)
+    }
+
+    fn paclen_of_a_stream(&self, key: CallKey) -> NonZeroUsize {
+        data_carried_in(self.links.stream_unit_carried(key.0, &self.switch))
     }
 
     /// The call at `key` is up: its session is told.
@@ -2114,6 +2130,14 @@ impl Rose {
         }
         self.links.clear();
     }
+}
+
+fn data_carried_in(unit: Option<usize>) -> NonZeroUsize {
+    let Some(unit) = unit else {
+        return LONGEST_PACLEN;
+    };
+    let data = unit.saturating_sub(DATA_HEADER);
+    NonZeroUsize::new(data).map_or(NonZeroUsize::MIN, |data| data.min(LONGEST_PACLEN))
 }
 
 /// A CLEAR REQUEST's facilities may say where the call failed and at

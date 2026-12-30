@@ -5,7 +5,7 @@
 //! drives the link state machine, timer store, and transmit path.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::num::{NonZeroU16, NonZeroUsize};
+use std::num::NonZeroU16;
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
@@ -19,7 +19,7 @@ use protocol::ax25::state::{
     Dama, Disconnect, Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, RoundTrip,
     TimerId,
 };
-use protocol::paclen::Range;
+use protocol::paclen::{self, Counts, Range};
 use protocol::seq::Window;
 use protocol::stream::{self, Stream};
 use protocol::timers::{Attempt, TimerChange};
@@ -29,6 +29,7 @@ use urf::ax25::codec::Addressed;
 use urf::ax25::wire::{ClientPid, OptionName, Setting};
 use urf::packet::wire::{Bounded, ResetRefused};
 use urf_protocol::ax25::{ControlField, Modulus, Pid, SupervisoryKind, UnnumberedKind};
+use urf_protocol::framing;
 
 use crate::dama;
 use crate::deadlines::Deadlines;
@@ -166,6 +167,7 @@ pub(crate) struct LinkThread {
     ctx: LinkContext,
     master: Option<dama::Master>,
     paclen: Range,
+    counts: Counts,
     /// Frames, attachments and control from the switch.
     inbox: switch::Inbox,
     no_route: NoRouteChannel,
@@ -527,6 +529,7 @@ impl LinkThread {
             ctx: born.link_params.context(&born.key),
             master: None,
             paclen: born.link_params.paclen,
+            counts: switch.mac(born.key.port).map(|mac| mac.counts()).unwrap_or_default(),
             inbox: *born.inbox,
             no_route: NoRouteChannel::new(),
             taps: switch.taps(),
@@ -915,7 +918,7 @@ impl LinkThread {
         let waiting = self.queued.waiting_from(user.number).count();
         let has_room = match &user.stream {
             Some(stream) => {
-                let full_frames = stream.full_frames(self.cut_size(user));
+                let full_frames = stream.full_frames(self.stream_size(user.paclen).into());
                 waiting + full_frames < self.link.window(&self.ctx).into()
             }
             None => waiting == 0,
@@ -1365,6 +1368,15 @@ impl LinkThread {
         session::held_to_providers(asked, self.paclen.ceiling()).min(self.ctx.max_info_len())
     }
 
+    fn stream_size(&self, asked: Option<NonZeroU16>) -> NonZeroU16 {
+        let range = self.paclen.held_to(self.held_to_n1(asked));
+        paclen::effective(self.counts.loss(), self.overhead(), range)
+    }
+
+    fn overhead(&self) -> usize {
+        framing::overhead(self.ctx.modulus(), self.route.digipeaters())
+    }
+
     fn cut(&self, written: &Written) -> Result<VecDeque<(Pid, Bytes)>, Uncut> {
         let (pid, data) = (written.pid, written.data.clone());
         // Cut to the I-field: segments where the link segments, at v2.2
@@ -1523,6 +1535,7 @@ impl LinkThread {
             acknowledged: user.acknowledged,
             sending: session::Sending { unsent, ..self.figures.sending },
             paclen: self.paclen_in_force(by),
+            effective_packet_size: Bounded::new(self.stream_size(user.paclen).get().into()),
             link: self.figures.link.map(|link| by.carried_by(link)),
             resets: user.resets,
             ..self.figures
@@ -1765,17 +1778,13 @@ impl LinkThread {
         if channel_is_ours && can_send { stream::Link::Open } else { stream::Link::Closed }
     }
 
-    fn cut_size(&self, user: &User) -> NonZeroUsize {
-        NonZeroUsize::from(self.held_to_n1(user.paclen))
-    }
-
     fn next_cut(&self) -> Option<Instant> {
         let link = self.link_for_streams(When::AsItComes);
         self.users.values().filter_map(|user| self.next_cut_of(user, link)).min()
     }
 
     fn next_cut_of(&self, user: &User, link: stream::Link) -> Option<Instant> {
-        user.stream.as_ref()?.due_at(self.cut_size(user), link)
+        user.stream.as_ref()?.due_at(self.stream_size(user.paclen).into(), link)
     }
 
     fn hold_streams_for_t2(&mut self) {
@@ -1802,11 +1811,11 @@ impl LinkThread {
 
     fn next_cut_from(&mut self, by: Writer, when: When) -> Option<Written> {
         let (now, link) = (self.timing.now, self.link_for_streams(when));
-        let size = self.cut_size(self.users.get(&by)?);
+        let size = self.stream_size(self.users.get(&by)?.paclen);
         let user = self.users.get_mut(&by)?;
-        let stream::Frame { data, writes } = user.stream.as_mut()?.cut(now, size, link)?;
-        let (user, paclen, pid) = (user.number, user.paclen, by.pid());
-        Some(Written { by, user, pid, data, writes, paclen, _slot: None })
+        let stream::Frame { data, writes } = user.stream.as_mut()?.cut(now, size.into(), link)?;
+        let (user, pid) = (user.number, by.pid());
+        Some(Written { by, user, pid, data, writes, paclen: Some(size), _slot: None })
     }
 
     fn take_back_streams(&mut self) {
@@ -2649,10 +2658,19 @@ impl LinkThread {
         {
             mac.take_turn(turn);
         }
+        self.tally();
         let sent_again = self.link.take_sent_again();
         self.figures.frames.again += sent_again;
         if let Some(next_hop) = next_hop.filter(|_| sent_again > 0) {
             self.switch.sent_again(self.key.port, next_hop, sent_again);
+        }
+    }
+
+    fn tally(&mut self) {
+        let (tally, overhead) = (self.link.take_tally(), self.overhead());
+        self.counts.add(tally, overhead);
+        if let Some(mac) = self.switch.mac(self.key.port) {
+            mac.tally(tally, overhead);
         }
     }
 

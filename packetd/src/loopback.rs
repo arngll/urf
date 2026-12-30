@@ -304,9 +304,14 @@ impl End {
         };
         settings.iter().for_each(|setting| end.set(setting));
         if end.kind == Kind::Stream {
-            end.figures.paclen = Some(end.paclen.into());
+            end.reports_its_paclen();
         }
         end
+    }
+
+    fn reports_its_paclen(&mut self) {
+        self.figures.paclen = Some(self.paclen.into());
+        self.figures.effective_packet_size = self.figures.paclen;
     }
 
     fn set<S: Loops>(&mut self, setting: &S) {
@@ -322,7 +327,7 @@ impl End {
     fn tune<S: Loops>(&mut self, tuning: Tuning<S>) {
         if let Ask::Set(setting) = &tuning.ask {
             self.set(setting);
-            self.figures.paclen = Some(self.paclen.into());
+            self.reports_its_paclen();
             self.attachment.report_figures(self.figures);
         }
         let name = tuning.ask.name();

@@ -444,8 +444,8 @@ impl<P: Rings> Task<P> {
     }
 
     fn effective_packet_size(&self) -> Option<u32> {
-        let paclen = self.reader.figures().paclen?;
-        self.carries.is_stream().then_some(paclen.get())
+        let size = self.reader.figures().effective_packet_size?;
+        self.carries.is_stream().then_some(size.get())
     }
 
     fn current(&self) -> P::Established {
