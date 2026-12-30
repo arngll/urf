@@ -219,7 +219,7 @@ a program of ours that cannot see where its output ends.
 ### The bounds
 
 The port's `paclen` is a range, written as two sizes, the floor and the
-ceiling, as `ssid_range` is two SSIDs:
+ceiling:
 
     paclen 64 236
 

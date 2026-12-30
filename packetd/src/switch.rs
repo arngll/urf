@@ -148,7 +148,6 @@ impl std::fmt::Debug for Tapped {
 pub(crate) enum FromLink {
     Frame(Tapped),
     Up(LinkKey, CameUp),
-    AnotherPid(LinkKey),
     Nodes { via: Via<port::Num>, info: Bytes },
     Call(Box<Calling>),
     Ui(Box<PassingUi>),
@@ -236,13 +235,6 @@ impl Owner {
             Self::Netrom => urf_protocol::ax25::Pid::NetRom,
             Self::Rose => urf_protocol::ax25::Pid::X25Plp,
             Self::Flexnet => urf_protocol::ax25::Pid::FlexNet,
-        }
-    }
-
-    pub(crate) fn allows_other_pids(self) -> bool {
-        match self {
-            Self::Netrom | Self::Rose => true,
-            Self::Flexnet => false,
         }
     }
 }
@@ -2511,7 +2503,7 @@ impl Handle {
     pub(crate) fn dial(
         &self,
         key: LinkKey,
-        via: Vec<station::Id>,
+        route: Route,
         given: Option<Mode>,
         settings: &[Setting],
         if_linked: IfLinked,
@@ -2519,7 +2511,7 @@ impl Handle {
         let asked = |params: LinkParams| params.dialing(settings);
         let carries = carries(settings, || self.every_pid_of(&key));
         let serve = serving(carries, paclen(settings));
-        self.place_on(key, Route::through(via), given, asked, serve, if_linked)
+        self.place_on(key, route, given, asked, serve, if_linked)
     }
 
     pub(crate) fn dial_along(
@@ -2574,7 +2566,7 @@ impl Handle {
     pub(crate) fn dial_under(
         &self,
         key: LinkKey,
-        via: Vec<station::Id>,
+        route: Route,
         given: Option<Mode>,
         settings: &[Setting],
         pid: urf::ax25::wire::ClientPid,
@@ -2585,7 +2577,7 @@ impl Handle {
         let serve = move |attachment: session::Attachment| {
             Served::Circuit(pid, attachment.carrying(kind.into()), paclen(settings))
         };
-        self.place_on(key, Route::through(via), given, asked, serve, if_linked)
+        self.place_on(key, route, given, asked, serve, if_linked)
     }
 
     /// Place the link `key` on `port_id` by `route`, and hand

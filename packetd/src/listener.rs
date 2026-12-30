@@ -30,7 +30,7 @@ use urf_protocol::ax25::Modulus;
 use crate::port;
 use crate::served::Held;
 use crate::session::Session;
-use crate::switch::{LinkKey, Owner};
+use crate::switch::LinkKey;
 use crate::sync::{AtomicU64, RwLock};
 
 /// Names one registered listener.
@@ -334,7 +334,6 @@ struct Registered {
 #[derive(Default)]
 struct Registry {
     listeners: BTreeMap<Id, Registered>,
-    kept: BTreeMap<station::Id, Owner>,
 }
 
 impl Registry {
@@ -344,9 +343,7 @@ impl Registry {
         dialled: Called,
         port: Option<port::Num>,
     ) -> impl Iterator<Item = &Registered> {
-        let kept = kind == Kind::Ax25
-            && matches!(dialled, Called::Station(id) if self.kept.contains_key(&id));
-        self.listeners.values().filter(move |l| !kept && l.matches(kind, dialled, port))
+        self.listeners.values().filter(move |l| l.matches(kind, dialled, port))
     }
 }
 
@@ -404,14 +401,6 @@ pub(crate) struct Listeners {
 impl Listeners {
     pub(crate) fn new() -> Self {
         Self::default()
-    }
-
-    pub(crate) fn keep(&self, kept: BTreeMap<station::Id, Owner>) {
-        self.registered.write().kept = kept;
-    }
-
-    pub(crate) fn keeper_of(&self, address: station::Id) -> Option<Owner> {
-        self.registered.read().kept.get(&address).copied()
     }
 
     /// Register a listener, returning its id.

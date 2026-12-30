@@ -98,13 +98,12 @@ interface needs no way to say that a call goes by FlexNet or not at all.
 An address is matched against a destination's range of SSIDs by
 `urf::flexnet::Addresses::contains`.
 
-The answer comes back through FlexNet only when the caller's address is
-one that the network routes back to this node (urf-fxq.22).  The call is
-placed as `AC address` places one: its source is the caller's own callsign
-with a free SSID (`Calls::place` in `ubbnode/src/calls.rs`), and its path
-has no address of ours.  A call for a user that carries one is described
-under "Calls placed from here" in
-[flexnet.md](../../packetd/design/flexnet.md).
+The call is placed as `AC address` places one, and its source is the
+caller's own callsign with a free SSID (`Calls::place` in
+`ubbnode/src/calls.rs`).  packetd puts the FlexNet node's address in the
+path as a digipeater already passed, and by that the network knows the way
+back ("Calls placed from here" in
+[flexnet.md](../../packetd/design/flexnet.md)).
 
 `NC`, `RC` and `FC` declare their arguments in the definitions, so the
 command language checks them and writes their usage and help:

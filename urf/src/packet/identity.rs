@@ -106,28 +106,6 @@ pub fn rose_beside(address: Address, holder: &str, rose: Option<&Rose>) -> Resul
     Ok(())
 }
 
-pub fn flexnet_beside(
-    address: Id,
-    holder: &str,
-    flexnet: Option<&flexnet::wire::Node>,
-) -> Result<(), NamedTwice> {
-    if flexnet.is_some_and(|node| node.addresses.lowest() == address) {
-        return Err(NamedTwice::new(address, "the flexnet block", holder));
-    }
-    Ok(())
-}
-
-pub fn nodes_apart(
-    netrom: Option<&Netrom>,
-    rose: Option<&Rose>,
-    flexnet: Option<&flexnet::wire::Node>,
-) -> Result<(), Refused> {
-    let netrom = netrom.map(|netrom| (netrom.id, "the netrom block"));
-    let rose = rose.map(|rose| (rose.node.ax25, "the rose block"));
-    let mut nodes = netrom.into_iter().chain(rose);
-    Ok(nodes.try_for_each(|(address, holder)| flexnet_beside(address, holder, flexnet))?)
-}
-
 fn needed(block: &str, holder: &str, address: impl std::fmt::Display) -> Refused {
     Refused::Missing(format!("{block}, which {holder} needs for {address}"))
 }

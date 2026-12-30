@@ -1940,16 +1940,7 @@ impl LinkThread {
             self.heard_for_a_peer();
             self.ring_if_new(pid);
         }
-        self.tell_of_another_pid(pid);
         self.deliver(pid, data)
-    }
-
-    fn tell_of_another_pid(&mut self, pid: Pid) {
-        for &owner in Owner::VARIANTS {
-            if owner.pid() != pid && !owner.allows_other_pids() && self.uses(owner) {
-                self.offer_tap(owner, switch::FromLink::AnotherPid(self.key));
-            }
-        }
     }
 
     fn start_over_or_tell_of(&mut self, lost: Vec<Lost>) {

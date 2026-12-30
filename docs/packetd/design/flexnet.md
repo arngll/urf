@@ -123,7 +123,9 @@ Two neighbors keep one connected AX.25 link between them, from each
 node's lowest address to the other's.  Either may place it.  Every I
 frame on it has PID 0xCE and carries one message.  A message is ASCII
 text that begins with a digit, which says what it is, and ends with a
-carriage return.  An I frame under another PID on this link is a fault.
+carriage return.  FluxNet keeps the link for FlexNet alone and fails it
+when an I frame comes under another PID.  packetd does not ("Addresses",
+below).
 
 | Digit | Message | Contents after the digit |
 |---|---|---|
@@ -541,187 +543,50 @@ is rewritten in the same way and sent on.
 ## Addresses
 
 A FlexNet node is one callsign and a range of its SSIDs, and its
-neighbors send it everything addressed to that range.  A urf station is
-already that: its services are SSIDs of one callsign.  So the node's
-FlexNet identity is the station's callsign with a lowest and a highest
-SSID, the links to neighbors are held from the lowest address, and the
-range should cover the addresses the station answers on.
+neighbors send it everything addressed to that range.  The configuration
+gives the node's address, as it gives the NET/ROM node's and that of the
+ROSE node's links, and the three may be one address or different ones.
+
+The range begins at the node's address, because the protocol has it so: a
+node holds its links from its lowest address, and its hello says only the
+highest SSID.  The configuration may give the highest SSID, and without it
+the range is the one address.  The range says which addresses the FlexNet
+network routes to us by itself.  It is not a list of what the station
+answers on.  A service at an SSID outside the range is reached as it is at
+any FlexNet node, by naming the node as the last digipeater.
 
 A call that arrives through the network for one of the station's
-addresses needs nothing new.  The last node sends it to us as an
-ordinary frame for that address with every digipeater marked as
-repeated, and packetd answers along the reverse path as it does today.
-
-A link that carries FlexNet carries no other PID, so the lowest address
-may not be the one that the NET/ROM node or the ROSE node has for its
-links.  A neighbor may not be an address in the node's own range.  Both
-are refused in the configuration, and again by packetd in the identity
-that it is given.
-
-The lowest address is one more address of the station that is in use
-and that no service may bind.  The station's configuration is refused if
-it puts a service there.  packetd refuses to bind an AX.25 endpoint to it
-with `IN_USE`, and closes one that was bound there before the identity
-named the address.  An endpoint that leaves its SSID open stays bound,
-but it does not answer at the lowest address, and it may not call or send
-from it.  A text call to it from a neighbor is refused as one to a
-NET/ROM neighbor's link is.
-
-## Proposed: the node's address is given, and a link carries every network
-
-*Not built.  This section is a proposal to edit.  When it is built it
-replaces "Addresses" above and the sentences of "The link between two
-nodes", "Calls placed from here" and "Configuration" that it names, and
-this heading goes.*
-
-### What is wrong now
-
-The design above took one rule from FluxNet, that a link between two
-FlexNet nodes carries nothing but FlexNet, and wrote it as a property of
-FlexNet's links.  Everything that makes FlexNet awkward beside NET/ROM
-and ROSE follows from that one sentence.
-
-Because the link could carry nothing else, the node needed an address
-that NET/ROM and ROSE did not hold their links from, and the
-configuration refuses a FlexNet node at their address.  Because the
-address had to be a spare one, it was not given but derived, as the
-station's callsign with the lowest SSID of a range, and the range was
-drawn to cover the services.  A station whose services have the low
-SSIDs, as KZ2X's do, then has no range that fits.  The address also had
-to be one that nothing may bind, which is a rule that NET/ROM's and
-ROSE's address does not have.  The link code got a rule for one network
-only, by which a frame under another PID is reported to FlexNet as a
-fault.  And a call placed for a user had no address of ours to carry,
-since the one address that the neighbors are sure to route to us was the
-one nothing else might use (urf-fxq.22).
-
-The rule is FluxNet's and not the protocol's.  Every I frame carries its
-PID, and FlexNet's messages are the frames under 0xCE.  The link in
-packetd already works that way for everything else.  A link has one user
-for each kind of traffic on it: a text session, NET/ROM, ROSE, FlexNet,
-and a client for a PID that it listed.  Each frame goes to the user that
-takes its PID on that port, and a frame under a PID that nobody takes is
-dropped and counted (`taker` and `pass_to_circuit` in
-`packetd/src/link_thread.rs`).  NET/ROM and ROSE may hold their links
-from one address and share a neighbor's link by this alone, with no rule
-that names either.  FlexNet was made the exception to a mechanism that
-was already general.
-
-### The proposal
-
-The `flexnet` block gives the node's address, as the `netrom` block
-gives NET/ROM's and the `rose` block gives ROSE's.  The three may be one
-address or different ones.
-
-```kdl
-netrom { id "KZ2X-10" }
-rose { ax25 "KZ2X-10"; address "3100617401" }
-flexnet {
-    id "KZ2X-10"
-    neighbor "DB0XYZ-1" port="inet"
-}
-```
-
-The node's range begins at that address.  The protocol makes it so: a
-node places the link from its lowest address, and its hello says only
-the highest SSID.  `highest_ssid` gives the other end of the range and
-may be left out, in which case the range is the one address.  The range
-says which addresses the FlexNet network routes to us by itself.  It is
-not the list of what the station answers on.  A service at an SSID
-outside the range is reached as it is at any FlexNet node, by naming the
-node as the last digipeater, or by connecting to the node and calling on
-from its prompt.
+addresses needs nothing of FlexNet's here.  The last node sends it to us
+as an ordinary frame for that address with every digipeater marked as
+repeated, and packetd answers along the reverse path.
 
 A link between the node's address and a neighbor's carries each network
-that this station does with that neighbor.  A frame under 0xCE goes to
-FlexNet, one under 0xCF to NET/ROM and one under 0x01 to ROSE.  A frame
-under a PID that nothing here takes is dropped and counted, on this link
-as on every other, and the link stays up.  That is the whole of the
-error for a protocol we do not do; there is no error for one we do.
+that this station does with that neighbor.  Every I frame names its PID,
+and the link gives a frame to the user that takes its PID: one under 0xCE
+to FlexNet, one under 0xCF to NET/ROM, one under 0x01 to ROSE, and text to
+a text circuit ("The users of a link" in the
+[architecture](ax25-netrom-architecture.md)).  A frame under a PID that
+nobody here takes is dropped and counted, and the link stays up.  AX.25
+endpoints may be bound at the node's address, as they may at the NET/ROM
+node's.
 
-What we send is unchanged.  FlexNet's messages go only to the stations
-that the `flexnet` block names as neighbors, and NET/ROM and ROSE send
-on a link only to a station that is their neighbor.  A FlexNet neighbor
-that keeps FluxNet's rule therefore hears no other PID from us, unless
-the operator has also made it a NET/ROM or a ROSE neighbor.
+FlexNet's messages go only to the stations that the configuration names as
+its neighbors, and NET/ROM and ROSE send on a link only to a station that
+is a neighbor of theirs.  A FlexNet neighbor that takes another PID for a
+fault, as FluxNet does, hears none from them unless the operator has also
+made it a NET/ROM or a ROSE neighbor.
 
-A call for a user that follows the FlexNet table carries the node's
-address before the neighbor's, as a digipeater already passed.  That
-address is in the range by construction, so the network always knows the
-way back.  The address belongs to the route and not to the endpoint:
-`Route::of` adds it when it takes a route from the table for a call
-whose source is not in the node's range.  The client binds nothing at
-the node's address and needs no digipeater endpoint, and the answers
-reach the call as those of any call with digipeaters do, because the
-switch gives a frame between the two ends of a link it has to that link
-before it considers repeating it (`between_ends` in
-`packetd/src/switch.rs`).  This settles urf-fxq.22 without a choice for
-the operator.
-
-The node's address is then one more address that a network holds its
-links from, and the rule for it is the one that NET/ROM's and ROSE's
-already has ([reserved-addresses.md](reserved-addresses.md)).  A
-FlexNet user expects the node's prompt at the node's address, and
-that rule decides whether the node program may answer there.
-
-### What it removes
-
-- The refusal of a FlexNet node at NET/ROM's or ROSE's address:
-  `identity::nodes_apart` and `flexnet_beside` in
-  `urf/src/packet/identity.rs`, their two callers, and the error that
-  names two blocks at one address.
-- The fault for another PID: `Owner::allows_other_pids`,
-  `tell_of_another_pid` in the link, `FromLink::AnotherPid` with the
-  arms of the router and of ROSE that ignore it, and
-  `Peer::heard_another_pid` in the protocol crate.
-- The addresses that nothing may bind: `kept_addresses` in
-  `packetd/src/identity.rs`, the `IN_USE` refusal that it feeds, and the
-  refusal of a service at the lowest address in the station's
-  configuration.
-- `ssid_range`, and the `callsign` key that a packetd without stationd
-  needs for FlexNet alone.  The address carries the callsign.
-- In this document: the sentence "An I frame under another PID on this
-  link is a fault", the last two paragraphs of "Addresses", and in
-  "Calls placed from here" the sentences that say the address in the
-  path is the endpoint's, that it is never the node's lowest, and that
-  the operator chooses a range to cover it.
-
-### What the code needs
-
-The configuration takes `id` and `highest_ssid` in the `flexnet` block
-and makes the range from them, so a range whose highest SSID is below
-the address's cannot be written down twice in two keys that disagree; it
-is refused where it is read.  The identity that packetd is given does
-not change shape, since it already carries the range.
-
-`Route::of` puts the node's address in the path of a call that it routes
-by the table when the source is outside the range.  It has the table's
-answer and the node already; it needs nothing from the endpoint.
-
-FlexNet joins a neighbor's link when the link comes up, as it does now,
-and is one user of it among the others.  NET/ROM and ROSE join at their
-first frame, as they do now.
-
-One thing does not come free.  When FlexNet's exchange with a neighbor
-fails, FlexNet disconnects the link and places it again, because the
-exchange begins with the link.  On a link that NET/ROM or ROSE also use,
-that ends the link for them too, and they recover as they do from any
-loss of a link.  A reset of the link by either network has the same
-reach.  An operator who wants FlexNet's failures kept apart gives the
-`flexnet` block an address of its own, which stays possible.
-
-No model has the fault for another PID, so `flexnet_link.tla` does not
-change.  `digipeat.tla` is still to be given FlexNet's claim on a frame
-through the node (urf-fxq.14), and that work is not changed by this.
-
-The tests that prove it: a station with `netrom`, `rose` and `flexnet` at
-one address is read; a link that FlexNet uses gives a NET/ROM frame to
-the router and FlexNet is told nothing; two nodes exchange hellos and
-NET/ROM information frames over one link; a call for a user by the table
-goes out through the node's address and its answer reaches the call.
-FluxNet itself cannot be the peer for the shared link, since it keeps
-its rule, so the test against it in the Linux guest (urf-fxq.7) covers
-FlexNet alone.
+FlexNet's exchange begins with the link, so when the exchange fails
+FlexNet gives the link up.  If FlexNet is the only user, the link is
+disconnected, and placed again after the wait that "Failing" gives.  If
+others use it, the link starts over with a new SABM and stays theirs.
+What NET/ROM and ROSE had unacknowledged is sent again and their circuits
+stay up, and a text circuit is told of a reset and loses what it had on
+the air.  FlexNet joins the link again as soon as it is up, and the hellos
+follow at once, without the wait.  A neighbor that never says hello
+therefore has a shared link start over about once a minute.  An operator who
+wants FlexNet's failures kept apart gives the node an address that the
+others do not have.
 
 ## Calls placed from here
 
@@ -760,27 +625,29 @@ UI frames do not follow the table.  A client names the port of each one it
 sends, and that is a route it gives.
 
 The path of a frame names the node where it entered the network, unless
-its source is that node.  A call from one of the station's own addresses
-therefore carries no hop for our node: the source is in the range our
-neighbors route to us, so the way back is known.  A call placed for a
-user has the user's address as its source, which is not in that range, so
-it carries an address of ours before the neighbor's as a digipeater already
-passed.  That is the frame the user would have sent through us over the
-air, and it is what FluxNet's node sends and reports as matching the
-original.
+its source is in that node's range.  A call from an address in our range
+therefore carries no hop for our node, because our neighbors route its
+source to us and the way back is known.  A call from any other address,
+such as one placed for a user under the user's own callsign, carries the
+node's address before the neighbor's, as a digipeater already passed.
+That is the frame the user would have sent through us over the air, and it
+is what FluxNet's node sends and reports as matching the original.
 
-The packet interface places a call for a user from a digipeater endpoint
-(see "A Digipeater's Calls" in [packet-api.md](packet-api.md)), and our
-address in the path is the one that the endpoint is bound to.  It is never
-the node's lowest address, which no endpoint may bind.  The neighbors know
-the way back to it only if it is in the node's range, so the operator
-chooses a range that covers it.  The node program's calls do not go from
-such an endpoint yet (urf-fxq.22).
+The node's address belongs to the route and not to the endpoint.
+`Route::of` adds it when it takes the route from the table and the source
+is not in the node's range, whether the call goes through the neighbor or
+to an address in the neighbor's range.  The client binds nothing at the
+node's address, and `Established` names only the digipeaters ahead of us.
+The answer comes with the node's address as its next digipeater, and the
+switch gives a frame between the two ends of a link that it holds to that
+link before it considers anything else ("Connections taken here", below).
 
-A call follows the table whatever its source is.  packetd does not check
-that the source, or our address in the path of a call for a user, is in the
-node's range.  When it is not, the call goes out all the same, but the
-network does not bring the answer back.
+The packet interface places a call for another station from a digipeater
+endpoint (see "A Digipeater's Calls" in [packet-api.md](packet-api.md)).
+Such a call has passed the address that the endpoint is bound to, and if
+that is outside the range it passes the node's address after it.  The
+node's address counts toward the eight digipeaters that a path may have,
+and a call whose path would have more does not go by the table.
 
 ## Connections taken here
 
@@ -869,17 +736,25 @@ and get keys there only when a network shows that one has to change.
 Without the block, packetd refuses an identity that names a FlexNet
 node, and PID 0xCE is one that a client may list.
 
-What the node itself needs is the range of SSIDs and the neighbors, each
-with its address, its port, and whether we place the link or only answer
-it.
+What the node itself needs is its address, the highest SSID of its range,
+and the neighbors, each with its address, its port, and whether we place
+the link or only answer it.  These are station configuration and reach
+packetd as those of NET/ROM and ROSE do, in a `flexnet` block:
 
-The range and the neighbors are station configuration and reach
-packetd as those of NET/ROM and ROSE do.  The keys there are a
-`flexnet` block with `ssid_range`, and in it a `neighbor` line for each
-neighbor with `port` and `passive`.  `ssid_range` has no default, and its
-lowest SSID comes first.  The callsign is the station's, which the
-configuration of a packetd that runs without stationd has to give as
-`callsign`.
+```kdl
+netrom { id "KZ2X-10" }
+rose { ax25 "KZ2X-10"; address "3100617401" }
+flexnet {
+    id "KZ2X-10"
+    highest_ssid 12
+    neighbor "DB0FHN" port="vhf"
+    neighbor "N7LEM-2" port="udp0" passive=#true
+}
+```
+
+`id` is required.  `highest_ssid` may be left out, and is refused if it is
+below the SSID of `id`.  A neighbor may not be an address in the node's own
+range.
 
 The neighbors are a part of the node's identity, so packetd is given the range
 and all the neighbors in one request, and FlexNet starts again when any of
@@ -956,10 +831,9 @@ and after that against a FlexNet or XNet node on the air or over AXUDP.
 
 The owner decided these on 29 December 2026.
 
-FlexNet goes into packetd as a third network layer.  The range of SSIDs
-is a key that the configuration must give, and KZ2X's range is chosen
-when the node is built.  A call for a user carries our node in its path
-and a call from one of the station's own addresses does not, as "Calls
+FlexNet goes into packetd as a third network layer.  KZ2X's range is
+chosen when the node is built.  A call for a user carries our node in its
+path and a call from an address in the node's range does not, as "Calls
 placed from here" says.  Ports get no SSIDs at first: a spliced
 connection knows the port of each of its links, and a UI frame back to a
 user goes to the port the user was heard on.  Elixir and Erlang are
@@ -969,4 +843,7 @@ that calls during the 1800 ticks after its link failed is answered, as
 "Failing" says, though FluxNet refuses that call.
 
 The owner approved the design as a whole the same day, and asked that
-its behavior be bounded by models, as that of NET/ROM and ROSE is.
+its behavior be bounded by models, as that of NET/ROM and ROSE is.  The
+owner decided afterward that FlexNet is to use the mechanism that NET/ROM
+and ROSE use and be no exception to it, so its node's address is given and
+its links carry every network.

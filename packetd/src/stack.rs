@@ -160,7 +160,6 @@ impl Stack {
         }
         let new = inner.configured.identity().clone();
         inner.switch.neighbors_are(Owner::Rose, inner.rose_neighbors());
-        inner.switch.listeners().keep(new.kept_addresses());
         for port in inner.switch.radio_ports() {
             inner.switch.answer_on(port, inner.answers_on(port));
         }

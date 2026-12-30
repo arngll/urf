@@ -107,9 +107,10 @@ fn rose(rose: &identity::Rose) -> KdlNode {
 
 fn flexnet(flexnet: &urf::flexnet::wire::Node) -> KdlNode {
     let ssids = flexnet.addresses.ssids;
-    let ssids = [ssids.lowest(), ssids.highest()];
-    let ssids = ssids.map(|ssid| entry(KdlValue::Integer(u8::from(ssid).into())));
-    let mut c = vec![node("ssid_range", ssids)];
+    let mut c = vec![value("id", flexnet.addresses.lowest().to_string())];
+    if ssids.highest() > ssids.lowest() {
+        c.push(integer("highest_ssid", u8::from(ssids.highest())));
+    }
     c.extend(flexnet.neighbors.iter().map(|(address, neighbor)| {
         let mut line =
             node("neighbor", [entry(address.to_string()), prop("port", neighbor.port.as_str())]);

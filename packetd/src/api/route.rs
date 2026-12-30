@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: ISC
 
+use urf::ax25::codec::MAX_DIGIPEATERS;
 use urf::ax25::wire::{ClientPid, Dial, Path};
+use urf::flexnet::Addresses;
 use urf::packet::link::Mode;
 use urf::station;
 
@@ -20,13 +22,20 @@ pub(crate) struct Port {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Route {
     Loopback,
-    Port { port: port::Num, via: Path },
+    Port { port: port::Num, repeated: Option<station::Id>, via: Path },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ByFlexnet {
+    pub(crate) node: Addresses,
+    pub(crate) reached: Reached,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Way {
     pub(crate) port: port::Num,
     pub(crate) via: Path,
+    pub(crate) by_flexnet: bool,
 }
 
 impl Way {
@@ -41,7 +50,7 @@ impl Way {
     fn configured(destination: station::Id, neighbors: &[Neighbor]) -> Option<Self> {
         let known = neighbors.iter().filter(|known| known.at.id == destination);
         let lowest = known.min_by_key(|known| known.at.port)?;
-        Some(Self { port: lowest.at.port, via: lowest.via.clone() })
+        Some(Self { port: lowest.at.port, via: lowest.via.clone(), by_flexnet: false })
     }
 
     fn by_flexnet(reached: Reached, neighbors: &[Neighbor]) -> Option<Self> {
@@ -53,13 +62,7 @@ impl Way {
         let configured = neighbors.iter().find(|known| known.at == at);
         let way = configured.map_or(Path::DIRECT, |known| known.via.clone());
         let via = Path::new(way.iter().copied().chain(digipeater).collect()).ok()?;
-        Some(Self { port: at.port, via })
-    }
-}
-
-impl From<Way> for Route {
-    fn from(Way { port, via }: Way) -> Self {
-        Self::Port { port, via }
+        Some(Self { port: at.port, via, by_flexnet: true })
     }
 }
 
@@ -78,7 +81,7 @@ impl Route {
         answered_here: bool,
         ports: &[Port],
         neighbors: &[Neighbor],
-        flexnet: Option<Reached>,
+        flexnet: Option<ByFlexnet>,
     ) -> Result<Self, NotRouted> {
         let route = match &dial.port {
             Some(name) if *name == port::Name::local() => {
@@ -90,18 +93,18 @@ impl Route {
             Some(name) => {
                 let named = ports.iter().find(|port| port.described.name == *name);
                 let port = named.ok_or(NotRouted::NoSuchPort)?.num;
-                Self::Port { port, via: dial.via.clone() }
+                Self::Port { port, repeated: None, via: dial.via.clone() }
             }
             None => {
                 let known = match dial.via.first() {
                     Some(first) => Self::by_first_hop(*first, dial, neighbors)?,
                     None if answered_here => Some(Self::Loopback),
                     None => {
-                        let usable = |reached: &Reached| {
-                            ports.iter().any(|port| port.num == reached.neighbor().port)
+                        let usable = |by: &ByFlexnet| {
+                            ports.iter().any(|port| port.num == by.reached.neighbor().port)
                         };
-                        let known = Way::known(dial.destination, neighbors, flexnet.filter(usable));
-                        known.map(Self::from)
+                        let flexnet = flexnet.filter(usable);
+                        Self::known(source, dial.destination, neighbors, flexnet)
                     }
                 };
                 known
@@ -110,6 +113,20 @@ impl Route {
             }
         };
         if route.offers(dial, ports) { Ok(route) } else { Err(NotRouted::ModeNotOffered) }
+    }
+
+    fn known(
+        source: station::Id,
+        destination: station::Id,
+        neighbors: &[Neighbor],
+        flexnet: Option<ByFlexnet>,
+    ) -> Option<Self> {
+        let reached = flexnet.map(|by| by.reached);
+        let Way { port, via, by_flexnet } = Way::known(destination, neighbors, reached)?;
+        let node = flexnet.map(|by| by.node).filter(|node| by_flexnet && !node.contains(source));
+        let repeated = node.map(Addresses::lowest);
+        let hops = via.len() + usize::from(repeated.is_some());
+        (hops <= MAX_DIGIPEATERS).then_some(Self::Port { port, repeated, via })
     }
 
     fn by_first_hop(
@@ -125,13 +142,13 @@ impl Route {
         if on.any(|other| other != port) {
             return Err(NotRouted::SeveralPorts);
         }
-        Ok(Some(Self::Port { port, via: dial.via.clone() }))
+        Ok(Some(Self::Port { port, repeated: None, via: dial.via.clone() }))
     }
 
     fn from_source(source: station::Id, dial: &Dial, ports: &[Port]) -> Option<Self> {
         let sources = ports.iter().filter(|port| port.address == Some(source));
         let port = sources.map(|port| port.num).min()?;
-        Some(Self::Port { port, via: dial.via.clone() })
+        Some(Self::Port { port, repeated: None, via: dial.via.clone() })
     }
 
     fn offers(&self, dial: &Dial, ports: &[Port]) -> bool {
@@ -160,9 +177,10 @@ impl Route {
                 let key = (source, dial.destination);
                 Ok(crate::loopback::serve(switch.listeners(), key, dial.options.clone()))
             }
-            Self::Port { port, via } => {
+            Self::Port { port, repeated, via } => {
                 let key = LinkKey { port, remote: dial.destination, local: source };
-                dial_port(switch, key, (&via, mode, dial), listed, if_linked)
+                let route = switch::Route::along(repeated.into_iter().collect(), via.to_vec());
+                dial_port(switch, key, (route, mode, dial), listed, if_linked)
             }
         }
     }
@@ -174,12 +192,12 @@ mod tests;
 fn dial_port(
     switch: &switch::Handle,
     key: LinkKey,
-    (via, mode, dial): (&Path, Option<Mode>, &Dial),
+    (route, mode, dial): (switch::Route, Option<Mode>, &Dial),
     listed: Option<ClientPid>,
     if_linked: IfLinked,
 ) -> Result<Session, CallRefused> {
     match listed {
-        Some(pid) => switch.dial_under(key, via.to_vec(), mode, &dial.options, pid, if_linked),
-        None => switch.dial(key, via.to_vec(), mode, &dial.options, if_linked),
+        Some(pid) => switch.dial_under(key, route, mode, &dial.options, pid, if_linked),
+        None => switch.dial(key, route, mode, &dial.options, if_linked),
     }
 }

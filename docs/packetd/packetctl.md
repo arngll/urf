@@ -131,8 +131,8 @@ rose {
 }
 
 flexnet {
-    callsign "KZ2X"
-    ssid_range 3 9
+    id "KZ2X-3"
+    highest_ssid 9
     neighbor "DB0FHN" port="vhf1"
     neighbor "N7LEM" port="ka5d" passive=#true
 }
@@ -161,7 +161,7 @@ port "vhf1" {
 | `rose { ax25; address ... }` | The ROSE node: the AX.25 address of its links, and every X.121 address it answers for, with one `address` for each.  Without this block packetd runs no ROSE. |
 | `rose { route PREFIX via= port= mask= }` | A static ROSE route: calls for addresses that begin with the prefix, 1 to 10 digits, go to the neighbor `via` on the port.  `mask` is the number of digits that must match, and defaults to the length of the prefix.  Routes for the same prefix are tried in the order the file gives them. |
 | `rose { prefix PREFIX mask= { options { NAME ... } } }` | A prefix block: the options for calls whose far end has an address that begins with the prefix, one name to a line.  Each is a workaround for an erratum in the ROSE implementation there: `long-data-packets`, `message-per-packet`, `nointerrupts`, `resend-after-reset` or `confirms-collisions` (linux-ax25-errata.md, "Options").  The prefix and `mask` are written as they are for a route, and a prefix may be given only once.  packetctl refuses an option that only a neighbor can have, a name packetd does not know, a prefix block without options, and an `options` block under a `route`. |
-| `flexnet { callsign; ssid_range LOWEST HIGHEST }` | The FlexNet node: a callsign and the range of its SSIDs that the node answers for, 0 to 15, the lowest first.  `ssid_range` has no default.  The links to the neighbors come from the callsign with the lowest SSID, and packetd lets no program bind that address.  It may not be the NET/ROM node's `id` or the ROSE node's `ax25`.  Without this block packetd runs no FlexNet. |
+| `flexnet { id; highest_ssid }` | The FlexNet node.  `id` is the address that its links to the neighbors come from, and may be the NET/ROM node's `id` or the ROSE node's `ax25`.  The node answers for the SSIDs from that of `id` to `highest_ssid`, which is 0 to 15 and not below it; without `highest_ssid` it answers for `id` alone.  Without this block packetd runs no FlexNet. |
 | `flexnet { neighbor NEIGHBOR port= passive= }` | A FlexNet node on the port, which `apply` also configures as a neighbor.  packetd places the link to it, or with `passive=#true` only answers it.  A neighbor may be given only once, and may not be an address in the node's own range. |
 | `arngll { address }` | The station's ARNGLL address. |
 | `reserve { address netrom ADDRESS }` | A further NET/ROM address of the station's, with one line for each.  Every address where a program receives NET/ROM calls has to be listed here unless it is the node's `id`, because packetd refuses a program that binds any other.  packetd takes no NET/ROM route to it from a neighbor, whatever a broadcast says, and refuses a call to it while no program has it bound.  Adding an address does not restart NET/ROM.  Taking one away does, which ends every NET/ROM circuit, and packetd closes the endpoints bound there. |

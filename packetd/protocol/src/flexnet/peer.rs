@@ -122,10 +122,6 @@ impl Peer {
         Effects { table, ..Effects::default() }
     }
 
-    pub fn heard_another_pid(&mut self, now: Ticks) -> Effects {
-        self.fail(now)
-    }
-
     pub fn read(&mut self, now: Ticks, message: &Message) -> Effects {
         match self.news(now, message) {
             Ok(table) => Effects { table, ..Effects::default() },

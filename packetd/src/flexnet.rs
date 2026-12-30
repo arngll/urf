@@ -32,6 +32,7 @@ const TICK: Duration = Duration::from_millis(100);
 
 #[derive(Clone)]
 pub(crate) struct Handle {
+    node: Addresses,
     commands: crossbeam_channel::Sender<Command>,
 }
 
@@ -74,6 +75,10 @@ impl Reached {
 pub(crate) struct NoFlexnet;
 
 impl Handle {
+    pub(crate) fn node(&self) -> Addresses {
+        self.node
+    }
+
     pub(crate) async fn resolve(&self, address: station::Id) -> Result<Option<Reached>, NoFlexnet> {
         let report = |reply| Command::Report(Report::Resolve(address, reply));
         served::ask(&self.commands, report).await.ok_or(NoFlexnet)
@@ -117,7 +122,8 @@ pub(crate) fn start(setup: Setup) -> std::io::Result<(Handle, std::thread::JoinH
 
 pub(crate) fn build(setup: Setup, now: Instant) -> (Handle, Flexnet) {
     let (commands, commands_rx) = crossbeam_channel::unbounded();
-    (Handle { commands }, Flexnet::new(setup, commands_rx, now))
+    let node = setup.node.addresses;
+    (Handle { node, commands }, Flexnet::new(setup, commands_rx, now))
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -349,11 +355,6 @@ impl Flexnet {
         }
     }
 
-    fn on_another_pid(&mut self, via: Via<port::Num>) {
-        self.poll_links();
-        self.drive(via, Peer::heard_another_pid);
-    }
-
     fn on_link(&mut self, from_link: FromLink) {
         match from_link {
             FromLink::Frame(tapped) => {
@@ -368,11 +369,6 @@ impl Flexnet {
             FromLink::Up(key, how) => {
                 if let Some(via) = self.neighbor_at(key) {
                     self.on_link_up(via, how);
-                }
-            }
-            FromLink::AnotherPid(key) => {
-                if let Some(via) = self.neighbor_at(key) {
-                    self.on_another_pid(via);
                 }
             }
             FromLink::Call(call) => self.on_call(*call),
@@ -433,9 +429,9 @@ impl Flexnet {
         let next = passing.next_station();
         let heard = || {
             let port = self.switch.last_heard_on(next)?;
-            Some(Way { port, via: Path::DIRECT })
+            Some(Way { port, via: Path::DIRECT, by_flexnet: false })
         };
-        let Way { port, via } = self.way_to(next).or_else(heard)?;
+        let Way { port, via, .. } = self.way_to(next).or_else(heard)?;
         let onward = passing.onward(&via, |station| self.way_to(station).is_some())?;
         Some((port, onward))
     }

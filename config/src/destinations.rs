@@ -130,23 +130,8 @@ impl<T: Clone> Destinations<T> {
     ) -> Result<Self, Error> {
         let table = Self::of_services(config, ttylink)?;
         table.beside_the_held(config)?;
-        table.beside_the_flexnet_node(config)?;
         table.each_alias_claimed_once(config)?;
         Ok(table)
-    }
-
-    fn beside_the_flexnet_node(&self, config: &crate::Config) -> Result<(), Error> {
-        let Some(id) = config.flexnet.as_ref().map(|node| node.addresses.lowest()) else {
-            return Ok(());
-        };
-        match self.by_id.get(&id) {
-            None => Ok(()),
-            Some(service) => Err(Error::Conflict {
-                id,
-                first: "the flexnet block".to_owned(),
-                second: service.name().to_string(),
-            }),
-        }
     }
 
     fn beside_the_held(&self, config: &crate::Config) -> Result<(), Error> {

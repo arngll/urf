@@ -1347,15 +1347,12 @@ pub(crate) fn parse_station_config(
         return Err(ConfigError::Missing("station.id".to_string()));
     };
     let station = parse_station_stanza(station_doc)?;
-    let callsign = station.id.callsign();
     let (tls, services) = tls_and_services(doc)?;
     let mut cfg = crate::Config {
         station,
         netrom: kdl_children(doc, "netrom").map(identity::parse::netrom).transpose()?,
         rose: kdl_children(doc, "rose").map(identity::parse::rose).transpose()?,
-        flexnet: kdl_children(doc, "flexnet")
-            .map(|flexnet| identity::parse::flexnet(flexnet, callsign))
-            .transpose()?,
+        flexnet: kdl_children(doc, "flexnet").map(identity::parse::flexnet).transpose()?,
         arngll: kdl_children(doc, "arngll").map(identity::parse::arngll).transpose()?,
         ports: nodes_named(doc, "port").map(identity::parse::port).collect::<Result<_, _>>()?,
         reserve: kdl_children(doc, "reserve")
@@ -1386,7 +1383,6 @@ pub(crate) fn parse_station_config(
     };
     node_alias_has_an_address(&cfg)?;
     cfg.reserve.beside(cfg.netrom.as_ref(), cfg.rose.as_ref())?;
-    identity::nodes_apart(cfg.netrom.as_ref(), cfg.rose.as_ref(), cfg.flexnet.as_ref())?;
     cfg.lsockemud_beside_the_node()?;
     // A section that names no address is a configuration error rather
     // than an unattached station: the operator asked for packetd

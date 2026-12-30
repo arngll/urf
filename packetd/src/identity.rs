@@ -115,12 +115,6 @@ impl Identity {
         ];
         nodes.into_iter().filter_map(|(owner, address)| Some((owner, address?))).collect()
     }
-
-    pub(crate) fn kept_addresses(&self) -> BTreeMap<station::Id, Owner> {
-        let nodes = self.node_addresses().into_iter();
-        let kept = nodes.filter(|(owner, _)| !owner.allows_other_pids());
-        kept.map(|(owner, address)| (address, owner)).collect()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

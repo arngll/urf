@@ -2,11 +2,11 @@
 
 use packet_api::v1::ErrorReason;
 use tonic::Status;
-use urf::packet::calls::{Ax25, Endpoint, Netrom, Rose};
+use urf::packet::calls::{Endpoint, Netrom, Rose};
 use urf::packet::status;
 use urf::packet::wire::{Local, Malformed};
 use urf::rose::Address;
-use urf::station::{Id, Pattern};
+use urf::station::Pattern;
 use urf::{ax25, netrom, rose};
 use urf_protocol::ax25::Pid;
 
@@ -26,29 +26,16 @@ fn not_available(why: String) -> Status {
 
 impl Service {
     pub(super) fn admits_ax25_name(&self, name: &ax25::wire::Name) -> Result<(), Status> {
-        self.admits_ax25(whole_address(name), listed(name))
+        self.admits_ax25(listed(name))
     }
 
-    pub(super) fn admits_ax25(
-        &self,
-        address: Option<Id>,
-        pids: impl IntoIterator<Item = Pid>,
-    ) -> Result<(), Status> {
-        if let Some(kept) = address.and_then(|address| self.kept(address)) {
-            return Err(kept);
-        }
+    pub(super) fn admits_ax25(&self, pids: impl IntoIterator<Item = Pid>) -> Result<(), Status> {
         let mut pids = pids.into_iter();
         let ours = pids.find_map(|pid| Some((pid, self.0.switch.owner_of(pid)?)));
         ours.map_or(Ok(()), |(pid, owner)| {
             let why = format!("{:#04X} is the provider's ({})", u8::from(pid), owner.title());
             Err(Malformed::new("pid", why).into())
         })
-    }
-
-    pub(super) fn kept(&self, address: Id) -> Option<Status> {
-        let owner = self.0.switch.listeners().keeper_of(address)?;
-        let why = format!("{address} is the address of the station's {} node", owner.title());
-        Some(status::refused(ErrorReason::InUse, why))
     }
 
     pub(super) fn admits_netrom(&self, name: &netrom::wire::Name) -> Result<(), Status> {
@@ -78,9 +65,6 @@ impl Service {
         let (_, identity) = self.0.stack.configuration();
         let netrom = identity.netrom.as_ref().map(NetromNode::all_addresses);
         let rose = identity.rose.as_ref().map(RoseNode::all_addresses);
-        for (number, why) in self.ax25_kept(live) {
-            self.close_elsewhere::<Ax25>(live, number, why);
-        }
         for (number, address) in netrom_elsewhere(live, netrom.as_ref()) {
             let why = format!("the station no longer has the NET/ROM address {address}");
             self.close_elsewhere::<Netrom>(live, number, not_available(why));
@@ -91,13 +75,6 @@ impl Service {
         }
     }
 
-    fn ax25_kept(&self, live: &Live) -> Vec<(Number, Status)> {
-        let kept = live.ax25.all().filter_map(|(names, open)| {
-            Some((names.number, self.kept(whole_address(&open.name)?)?))
-        });
-        kept.collect()
-    }
-
     fn close_elsewhere<P: Binds>(&self, live: &mut Live, number: Number, why: Status)
     where
         Endpoint<P>: Descriptor,
@@ -105,13 +82,6 @@ impl Service {
         if let Ok(Some(listen)) = self.take_down::<P>(live, number, Local::Stopping) {
             let _ = listen.send(why);
         }
-    }
-}
-
-fn whole_address(name: &ax25::wire::Name) -> Option<Id> {
-    match &name.role {
-        ax25::wire::Role::Station { station, .. } => station.id(),
-        ax25::wire::Role::Digipeater(id) | ax25::wire::Role::CallsOnly(id) => Some(*id),
     }
 }
 

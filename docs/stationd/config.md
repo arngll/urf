@@ -321,14 +321,15 @@ The ROSE node, in the same grammar as `packetctl.kdl`.
 
 ## `flexnet` (stationd)
 
-The station's FlexNet node: `station.id`'s callsign with a range of its
-SSIDs, and the neighbors it exchanges routes with.  Without this block
+The station's FlexNet node: its address, the range of SSIDs that begins
+there, and the neighbors it exchanges routes with.  Without this block
 the station has no FlexNet node.  packetd's own file has to have a
 `flexnet` block too.
 
 ```kdl
 flexnet {
-    ssid_range 3 9
+    id "N7LEM-3"
+    highest_ssid 9
     neighbor "DB0FHN" port="vhf"
     neighbor "N7LEM-2" port="udp0" passive=#true
 }
@@ -336,16 +337,9 @@ flexnet {
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `flexnet.ssid_range` | two SSIDs | required in the block | The lowest and the highest SSID the node answers for, 0 to 15, the lowest first.  The network sends the station every call for an address in the range, so it should cover the addresses the station answers on. |
+| `flexnet.id` | station ID | required in the block | The node's address, which its links to the neighbors come from.  It may be `netrom.id`, `rose.ax25` or the address of a service.  A call that goes by FlexNet from an address outside the node's range passes through this address. |
+| `flexnet.highest_ssid` | integer 0 to 15 | the SSID of `flexnet.id` | The highest SSID the node answers for; the lowest is that of `flexnet.id`, and this may not be below it.  The FlexNet network sends the station every call for an address in the range. |
 | `flexnet.neighbor` | station ID, `port=`, `passive=`, repeats | none | A FlexNet node on the port.  packetd places the link to it and places it again after it fails, or with `passive=#true` only answers it.  Each neighbor may appear only once, and none may be an address in the node's own range. |
-
-The links to the neighbors come from the lowest address of the range,
-`N7LEM-3` for a station `N7LEM` with the range above.  Nothing else may
-have that address: stationd refuses a file in which a service, or an
-`ax25` interface of `lsockemud`, is configured at it, or in which it is
-`station.id` itself, where the node answers.  It may not be `netrom.id`
-or `rose.ax25` either, since a link that carries FlexNet carries nothing
-else.
 
 ## `arngll` (stationd)
 

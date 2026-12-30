@@ -15,9 +15,8 @@ use super::{Service, not_offered, stopping};
 use crate::api::dialing::{NotPlaced, Placed, Placing};
 use crate::api::names::{Lists, Name};
 use crate::api::rings::{self, Rings, pid_given};
-use crate::api::route::{NotRouted, Port, Route};
+use crate::api::route::{ByFlexnet, NotRouted, Port, Route};
 use crate::api::{Number, Refused};
-use crate::flexnet;
 use crate::identity::{Neighbor, RoseNode};
 use crate::listener::{Called, Kind};
 use crate::router::{self, FirstHop};
@@ -71,8 +70,8 @@ fn may_go_out_on(name: &ax25::wire::Name, port: &port::Name) -> bool {
 
 impl Service {
     pub(super) fn ours(&self, client: Number, name: Name) -> Result<(), Status> {
-        if let Name::Ax25 { station, lists, .. } = name {
-            self.admits_ax25(station.id(), lists.pid())?;
+        if let Name::Ax25 { lists, .. } = name {
+            self.admits_ax25(lists.pid())?;
         }
         Ok(self.live().names.free_for(client, name)?)
     }
@@ -129,7 +128,7 @@ impl Service {
         source: station::Id,
         name: &ax25::wire::Name,
         dial: &ax25::wire::Dial,
-        flexnet: Option<flexnet::Reached>,
+        flexnet: Option<ByFlexnet>,
     ) -> Result<Option<Route>, Status> {
         let called = Called::Station(dial.destination);
         let answered_here = self.0.switch.listeners().answers_at(Kind::Ax25, called);
@@ -152,9 +151,10 @@ impl Service {
         }
     }
 
-    async fn reached_by_flexnet(&self, destination: station::Id) -> Option<flexnet::Reached> {
+    async fn reached_by_flexnet(&self, destination: station::Id) -> Option<ByFlexnet> {
         let flexnet = self.0.stack.flexnet()?;
-        flexnet.resolve(destination).await.ok()?
+        let reached = flexnet.resolve(destination).await.ok()??;
+        Some(ByFlexnet { node: flexnet.node(), reached })
     }
 
     pub(super) fn place_ax25(
@@ -185,18 +185,21 @@ impl Service {
         digipeater: station::Id,
         &From { name, source, .. }: &From<'_, Ax25>,
         dial: &ax25::wire::Dial,
-        flexnet: Option<flexnet::Reached>,
+        flexnet: Option<ByFlexnet>,
     ) -> Result<Placed<Ax25>, NotPlaced> {
         if pid_given(&dial.options).is_some() {
             let why = "a call placed for another station names no PID";
             return Err(Malformed::new("dial.options", why).into());
         }
-        let Some(Route::Port { port, via }) = self.route(digipeater, name, dial, flexnet)? else {
+        let Some(Route::Port { port, repeated: node, via }) =
+            self.route(digipeater, name, dial, flexnet)?
+        else {
             return Err(NotPlaced::Failed(Local::NoRoute));
         };
         let behind: Vec<station::Id> =
             dial.behalf.iter().flat_map(|behalf| behalf.behind.iter().copied()).collect();
-        let repeated: Vec<station::Id> = behind.iter().copied().chain([digipeater]).collect();
+        let repeated: Vec<station::Id> =
+            behind.iter().copied().chain([digipeater]).chain(node).collect();
         if repeated.len() + via.len() > ax25::codec::MAX_DIGIPEATERS {
             return Err(NotPlaced::Failed(Local::NoRoute));
         }
@@ -231,14 +234,14 @@ impl Service {
         &self,
         &From { client, name, source }: &From<'_, Ax25>,
         dial: &ax25::wire::Dial,
-        flexnet: Option<flexnet::Reached>,
+        flexnet: Option<ByFlexnet>,
     ) -> Result<Placed<Ax25>, NotPlaced> {
         let Some(route) = self.route(source, name, dial, flexnet)? else {
             return Err(NotPlaced::Failed(Local::NoRoute));
         };
         let (port, via) = match &route {
             Route::Loopback => (port::LOCAL, Via::DIRECT),
-            Route::Port { port, via } => (*port, via.clone()),
+            Route::Port { port, via, .. } => (*port, via.clone()),
         };
         let next = via.first().copied().unwrap_or(dial.destination);
         let mode = self.0.switch.mode_to(port, next, dial.mode);

@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 
 use urf::netrom::codec::nodes::NodesEntry;
-use urf_protocol::ax25::{PollFinal, Seq, SupervisoryKind};
 
 use super::*;
 

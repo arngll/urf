@@ -1075,9 +1075,7 @@ impl Config {
         for interface in self.interfaces() {
             let holder = interface.holder();
             match interface.addressing {
-                lsockemud::Addressing::Ax25 { id, .. } => {
-                    identity::flexnet_beside(id, &holder, self.flexnet.as_ref())?;
-                }
+                lsockemud::Addressing::Ax25 { .. } => {}
                 lsockemud::Addressing::Netrom { id, .. } => {
                     identity::netrom_beside(id, &holder, self.netrom.as_ref())?;
                     self.reserve.netrom_free(id, &holder)?;

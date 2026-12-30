@@ -4058,15 +4058,10 @@ that of the ROSE node's links and at the FlexNet node's lowest, whatever
 its own is, but it repeats frames only as its own address and its
 aliases.  A port with no address repeats nothing and sends no beacon.
 
-The NET/ROM and ROSE nodes share their addresses with AX.25 endpoints: a
-link to one carries text as well, and a text call there rings the
-endpoint that is bound to it.  A link that carries FlexNet carries
-nothing else, so the FlexNet node's lowest address is no endpoint's.  The
-identity gives the switch's listeners the addresses of the nodes that
-allow no other PID (`Listeners::keep`).  At such an address no AX.25
-endpoint answers a call or is given a UI frame, one that leaves its SSID
-open among them, and the packet interface asks the same table before it
-binds an endpoint, places a call or sends a frame from an address.
+The NET/ROM, ROSE and FlexNet nodes may have one address or different
+ones, and they share their addresses with AX.25 endpoints: a link to one
+carries text as well, and a text call there rings the endpoint that is
+bound to it.
 
 Port numbers and modulation/framing are validated as the config is
 parsed.
@@ -5112,11 +5107,6 @@ over (`CameUp::StartedOver`).  The neighbor that called sends nothing until
 it has our hello, so no first frame would bring FlexNet its end of that
 link.  It joins the link as soon as it is told of it
 (`neighbor::Links::ride`), which never places one.
-
-A frame under any PID but 0xCE on a FlexNet neighbor's link is a fault of the
-protocol.  The link thread tells an owner that allows no other PID of each
-such frame (`FromLink::AnotherPid`) and then does with the frame what it does
-on any layer 3 link.
 
 **Timers due in one wake.**  Of those due in one wake the earliest is
 fired, and what is due is asked again before the next is, so a timer that
@@ -8129,8 +8119,10 @@ route:
 3. a configured neighbor or route for the destination;
 4. for NET/ROM, a route learned from NODES or INP3;
 5. for AX.25, the neighbor through which FlexNet reaches the destination,
-   if the call's endpoint may use that neighbor's port ("Calls placed from
-   here" in [flexnet.md](flexnet.md));
+   if the call's endpoint may use that neighbor's port, with the FlexNet
+   node's address as a digipeater already passed when the call's source is
+   not in the node's range ("Calls placed from here" in
+   [flexnet.md](flexnet.md));
 6. for AX.25, the port whose callsign is the call's source, the lowest
    numbered if there are several.
 

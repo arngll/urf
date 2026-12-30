@@ -72,8 +72,7 @@ impl Service {
         let repeated = frame.via.iter().filter(|hop| hop.repeated).map(|hop| hop.id);
         let lists = frame.pid.map_or(Lists::Nothing, |pid| Lists::Pid(pid.into()));
         let bound = |station: station::Id| Name::Ax25 { port, station: station.into(), lists };
-        let from = std::iter::once(frame.src).chain(repeated);
-        let from = from.filter(|&station| self.kept(station).is_none()).map(bound);
+        let from = std::iter::once(frame.src).chain(repeated).map(bound);
         let held = if frame.pid.is_some() { Names::held_by } else { Names::holds_any };
         self.holds_one_of(client, from, held)
     }
