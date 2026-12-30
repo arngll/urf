@@ -792,7 +792,8 @@ pub(crate) fn tuned(params: NegotiatedParams, settings: &[Setting]) -> Negotiate
         | Setting::Version(_)
         | Setting::Idle(_)
         | Setting::Pid(_)
-        | Setting::EveryPid(_) => params,
+        | Setting::EveryPid(_)
+        | Setting::Stream(_) => params,
     })
 }
 

@@ -17,7 +17,7 @@ use crate::packet::calls::{
     Rose,
 };
 use crate::packet::status;
-use crate::packet::wire::{Found, Local, Settings};
+use crate::packet::wire::{Found, Kind, Local, Settings};
 use crate::station;
 use crate::{netrom, rose};
 
@@ -73,6 +73,7 @@ struct Placed<P: Calls> {
     events: Events<ConnectEvent<P>>,
     dialed: Option<Dialed<P>>,
     source: Source<P>,
+    kind: Kind,
 }
 
 pub struct Dialing<P: Calls> {
@@ -146,9 +147,10 @@ impl<P: Calls> super::Endpoint<P> {
 
 impl<P: Calls> Source<P> {
     async fn dial(self, dial: P::Dial) -> Result<Dialing<P>, Error> {
+        let kind = Kind::of(P::options(&dial));
         let request = ConnectRequest { endpoint: self.endpoint.clone(), dial };
         let events = self.held.ask(|line| P::connect(line, request)).await?;
-        Ok(Dialing { placed: Some(Placed { events, dialed: None, source: self }) })
+        Ok(Dialing { placed: Some(Placed { events, dialed: None, source: self, kind }) })
     }
 }
 
@@ -198,7 +200,7 @@ impl<P: Calls> Placed<P> {
             }
             Ok(ConnectEvent::Progress(progress)) => Step::Progress(progress),
             Ok(ConnectEvent::Outcome(Outcome::Connected(connected))) => {
-                Step::Connected(Circuit::attach(self.source.held.clone(), connected))
+                Step::Connected(Circuit::attach(self.source.held.clone(), connected, self.kind))
             }
             Ok(ConnectEvent::Outcome(Outcome::Failed(cause))) => {
                 Step::Failed(NotConnected::Failed(cause))

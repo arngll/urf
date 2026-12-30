@@ -17,7 +17,9 @@ use crate::packet::calls::{
     self, Abort, Attach, AttachEvent, AttachRequest, Cause, CircuitStatus, Connected, Control,
     Response,
 };
-use crate::packet::wire::{Found, Malformed, OptionRefused, ResetRefused, Setting};
+use crate::packet::wire::{
+    Found, Kind, LARGEST_PACKET, Malformed, OptionRefused, ResetRefused, Setting,
+};
 
 const UP: usize = 8;
 const WRITES: usize = 4;
@@ -94,6 +96,7 @@ impl<P: Calls> From<Packet<P>> for AttachRequest<P> {
 
 enum Write<P: Calls> {
     Packet(Packet<P>),
+    Flush,
     Control(Control<P>, Asker<P>),
     Disconnect(Option<P::Clear>, oneshot::Sender<()>),
 }
@@ -147,6 +150,7 @@ pub struct Writer<P: Calls> {
     aborts: mpsc::Sender<Option<P::Clear>>,
     descriptor: Weak<Descriptor<P>>,
     largest: Arc<Largest>,
+    kind: Kind,
 }
 
 impl<P: Calls> Clone for Writer<P> {
@@ -156,6 +160,7 @@ impl<P: Calls> Clone for Writer<P> {
             aborts: self.aborts.clone(),
             descriptor: self.descriptor.clone(),
             largest: self.largest.clone(),
+            kind: self.kind,
         }
     }
 }
@@ -185,7 +190,23 @@ impl<P: Calls> Writer<P> {
     }
 
     pub async fn send(&self, data: Bytes) -> Result<(), Unsent> {
-        self.packet(Packet::Data(data)).await
+        match self.kind {
+            Kind::Packet => self.packet(Packet::Data(data)).await,
+            Kind::Stream => self.send_octets(data).await,
+        }
+    }
+
+    pub async fn flush(&self) -> Result<(), Unsent> {
+        self.writes.send(Write::Flush).await.map_err(|_| Unsent::Closed)
+    }
+
+    async fn send_octets(&self, mut data: Bytes) -> Result<(), Unsent> {
+        while !data.is_empty() {
+            let message = data.split_to(data.len().min(LARGEST_PACKET as usize));
+            let write = Write::Packet(Packet::Data(message));
+            self.writes.send(write).await.map_err(|_| Unsent::Closed)?;
+        }
+        Ok(())
     }
 
     pub async fn send_under(&self, packet: P::Under) -> Result<(), Unsent> {
@@ -287,7 +308,7 @@ pub struct Circuit<P: Calls> {
 }
 
 impl<P: Calls> Circuit<P> {
-    pub(super) fn attach(held: Held, connected: Connected<P>) -> Self {
+    pub(super) fn attach(held: Held, connected: Connected<P>, kind: Kind) -> Self {
         let Connected { circuit, number, established } = connected;
         let descriptor = Arc::new(Descriptor { held, circuit });
         let largest = Arc::new(Largest::new(P::largest_packet(&established)));
@@ -299,6 +320,7 @@ impl<P: Calls> Circuit<P> {
             aborts,
             descriptor: Arc::downgrade(&descriptor),
             largest: largest.clone(),
+            kind,
         };
         let attachment = Attachment {
             descriptor: descriptor.clone(),
@@ -442,6 +464,7 @@ impl<P: Calls> Attachment<P> {
     fn write(&mut self, write: Option<Write<P>>) -> AttachRequest<P> {
         match write {
             Some(Write::Packet(packet)) => packet.into(),
+            Some(Write::Flush) => AttachRequest::Flush,
             Some(Write::Control(control, asker)) => {
                 self.asked.push_back(asker);
                 AttachRequest::Control(control)

@@ -320,6 +320,15 @@ would need, for the owner to put in its words:
 - The interface says nothing of how the size is chosen.  That is the
   provider's.
 
+In the definitions the option is `stream`, on each protocol whose
+circuits it can shape; the flush is a message of its own on the
+attachment, because its place among the data messages is what gives it
+its meaning and it has no answer; and the status field is
+`effective_packet_size`, which a packet circuit's status leaves out.  In
+the `urf` library `Writer::flush` sends the flush.  `Writer::send` on a
+stream circuit refuses no length, and divides what is longer than one
+message may be into several, which the stream does not show.
+
 ## Prior art
 
 The references here were checked to exist and to say what is claimed of

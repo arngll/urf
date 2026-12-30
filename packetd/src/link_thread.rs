@@ -1241,7 +1241,8 @@ impl LinkThread {
             | Setting::N1(_)
             | Setting::Pid(_)
             | Setting::Compression(_)
-            | Setting::EveryPid(_) => {}
+            | Setting::EveryPid(_)
+            | Setting::Stream(_) => {}
         }
     }
 
@@ -1269,7 +1270,10 @@ impl LinkThread {
             OptionName::T3 => Some(Setting::T3(params.idle_timeout())),
             OptionName::Idle => Some(Setting::Idle(self.timing.kill_timeout)),
             OptionName::Compression => Some(Setting::Compression(self.ctx.compression())),
-            OptionName::Pid | OptionName::EveryPid | OptionName::Unspecified => None,
+            OptionName::Pid
+            | OptionName::EveryPid
+            | OptionName::Stream
+            | OptionName::Unspecified => None,
         }
     }
 

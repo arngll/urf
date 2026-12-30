@@ -667,6 +667,7 @@ pub enum Setting {
     Idle(Option<Duration>),
     Paclen(Bounded<1, LARGEST_PACKET>),
     HoldBack(Duration),
+    Stream(bool),
 }
 
 impl crate::packet::wire::Setting for Setting {
@@ -681,7 +682,12 @@ impl crate::packet::wire::Setting for Setting {
             Self::Idle(_) => N::Idle,
             Self::Paclen(_) => N::Paclen,
             Self::HoldBack(_) => N::HoldBack,
+            Self::Stream(_) => N::Stream,
         }
+    }
+
+    fn is_stream(&self) -> bool {
+        matches!(self, Self::Stream(true))
     }
 }
 
@@ -703,6 +709,7 @@ impl TryFrom<v1::rose::Option> for Setting {
             V::Idle(t) => Self::Idle(idle(t)?),
             V::Paclen(n) => Self::Paclen(Bounded::parse("paclen", n)?),
             V::HoldBack(t) => Self::HoldBack(timer("hold_back", t)?),
+            V::Stream(on) => Self::Stream(on),
         })
     }
 }
@@ -717,6 +724,7 @@ impl From<Setting> for v1::rose::Option {
             Setting::Idle(t) => V::Idle(span(t.unwrap_or_default())),
             Setting::Paclen(n) => V::Paclen(n.get()),
             Setting::HoldBack(t) => V::HoldBack(span(t)),
+            Setting::Stream(on) => V::Stream(on),
         };
         Self { value: Some(value) }
     }

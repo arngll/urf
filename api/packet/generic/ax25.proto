@@ -55,6 +55,7 @@ message Option {
     uint32 pid = 10;        // TY7; the circuit's PID, default 0xF0
     bool compression = 11;
     bool every_pid = 12;
+    bool stream = 13;
   }
 }
 

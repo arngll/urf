@@ -107,8 +107,11 @@ message AttachRequest {
     {Data} data = 2;
     Control control = 3;
 [qualified]    bytes qualified = 4;
+    Flush flush = 5;
   }
 }
+
+message Flush {}
 
 message Disconnecting {}
 
@@ -182,4 +185,5 @@ message CircuitStatus {
   packet.v1.Figures figures = 8;
   optional CallStatus call = 9;
   optional Closed ended = 10;
+  optional uint32 effective_packet_size = 11;
 }

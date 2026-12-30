@@ -314,6 +314,7 @@ pub enum AttachRequest<P: Protocol> {
     Under(P::Under),
     Qualified(P::Qualified),
     Control(Control<P>),
+    Flush,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -405,6 +406,7 @@ pub struct CircuitStatus<P: Protocol> {
     pub figures: Figures,
     pub call: Option<P::CallStatus>,
     pub ended: Option<Cause<P::Ended>>,
+    pub effective_packet_size: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -839,6 +841,7 @@ macro_rules! calls {
                     M::Control(control) => Self::Control(
                         Control::try_from(control).map_err(|unfit| unfit.within("control"))?,
                     ),
+                    M::Flush(_) => Self::Flush,
                 })
             },
             |request| {
@@ -849,6 +852,7 @@ macro_rules! calls {
                     AttachRequest::Under($uout) => $uoute,
                     AttachRequest::Qualified($qout) => $qoute,
                     AttachRequest::Control(control) => M::Control(control.into()),
+                    AttachRequest::Flush => M::Flush(v1::$wire::Flush {}),
                 };
                 Self { message: Some(message) }
             });
@@ -984,6 +988,7 @@ macro_rules! calls {
                 figures: required(m.figures, "figures")?,
                 call: optional(m.call, "call")?,
                 ended: m.ended.map(|closed| required(closed.cause, "ended.cause")).transpose()?,
+                effective_packet_size: m.effective_packet_size,
             }),
             |status| Self {
                 number: status.number,
@@ -996,6 +1001,7 @@ macro_rules! calls {
                 figures: Some(status.figures.into()),
                 call: status.call.map(Into::into),
                 ended: status.ended.map(|cause| v1::$wire::Closed { cause: Some(cause.into()) }),
+                effective_packet_size: status.effective_packet_size,
             });
     };
 }

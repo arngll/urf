@@ -55,6 +55,7 @@ message Option {
     uint32 pid = 10;        // TY7; the circuit's PID, default 0xF0
     bool compression = 11;
     bool every_pid = 12;
+    bool stream = 13;
   }
 }
 
@@ -447,8 +448,11 @@ message AttachRequest {
     Attach attach = 1;            // first, and only first (ST1)
     Data data = 2;
     Control control = 3;
+    Flush flush = 5;
   }
 }
+
+message Flush {}
 
 message Disconnecting {}
 
@@ -517,6 +521,7 @@ message CircuitStatus {
   packet.v1.Figures figures = 8;
   optional CallStatus call = 9;
   optional Closed ended = 10;
+  optional uint32 effective_packet_size = 11;
 }
 
 enum OptionName {
@@ -533,4 +538,5 @@ enum OptionName {
   OPTION_NAME_PID = 10;
   OPTION_NAME_COMPRESSION = 11;
   OPTION_NAME_EVERY_PID = 12;
+  OPTION_NAME_STREAM = 13;
 }

@@ -473,17 +473,13 @@ fn a_backlog_is_one_to_a_thousand_and_twenty_four() {
 
 #[test]
 fn a_circuit_is_of_packets_unless_a_stream_is_asked_for() {
-    use crate::{netrom, rose};
-    let ax25 = |settings| Settings::<ax25::wire::Setting>::new(settings).unwrap().kind();
-    let netrom = |settings| Settings::<netrom::wire::Setting>::new(settings).unwrap().kind();
-    let rose = |settings| Settings::<rose::wire::Setting>::new(settings).unwrap().kind();
-    assert_eq!(ax25(vec![]), Kind::Packet);
-    assert_eq!(ax25(vec![ax25::wire::Setting::Stream(false)]), Kind::Packet);
-    assert_eq!(ax25(vec![ax25::wire::Setting::Stream(true)]), Kind::Stream);
-    assert_eq!(netrom(vec![netrom::wire::Setting::Stream(false)]), Kind::Packet);
-    assert_eq!(netrom(vec![netrom::wire::Setting::Stream(true)]), Kind::Stream);
-    assert_eq!(rose(vec![rose::wire::Setting::Stream(false)]), Kind::Packet);
-    assert_eq!(rose(vec![rose::wire::Setting::Stream(true)]), Kind::Stream);
+    assert_eq!(Kind::of::<ax25::wire::Setting>(&[]), Kind::Packet);
+    assert_eq!(Kind::of(&[ax25::wire::Setting::Stream(false)]), Kind::Packet);
+    assert_eq!(Kind::of(&[ax25::wire::Setting::Stream(true)]), Kind::Stream);
+    assert_eq!(Kind::of(&[netrom::wire::Setting::Stream(false)]), Kind::Packet);
+    assert_eq!(Kind::of(&[netrom::wire::Setting::Stream(true)]), Kind::Stream);
+    assert_eq!(Kind::of(&[rose::wire::Setting::Stream(false)]), Kind::Packet);
+    assert_eq!(Kind::of(&[rose::wire::Setting::Stream(true)]), Kind::Stream);
 }
 
 #[test]

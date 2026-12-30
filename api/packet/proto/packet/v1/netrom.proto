@@ -43,6 +43,7 @@ message Option {
     google.protobuf.Duration busy = 4;  // T4: the wait after a choke
     google.protobuf.Duration idle = 5;  // 0 = off
     uint32 paclen = 6;
+    bool stream = 7;
   }
 }
 
@@ -336,8 +337,11 @@ message AttachRequest {
     Attach attach = 1;            // first, and only first (ST1)
     bytes data = 2;
     Control control = 3;
+    Flush flush = 5;
   }
 }
+
+message Flush {}
 
 message Disconnecting {}
 
@@ -401,6 +405,7 @@ message CircuitStatus {
   packet.v1.Figures figures = 8;
   optional CallStatus call = 9;
   optional Closed ended = 10;
+  optional uint32 effective_packet_size = 11;
 }
 
 enum OptionName {
@@ -411,4 +416,5 @@ enum OptionName {
   OPTION_NAME_BUSY = 4;
   OPTION_NAME_IDLE = 5;
   OPTION_NAME_PACLEN = 6;
+  OPTION_NAME_STREAM = 7;
 }

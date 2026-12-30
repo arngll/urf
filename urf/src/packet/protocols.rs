@@ -22,7 +22,7 @@ use crate::packet::calls::{
     ConnectEvent, ConnectRequest, Endpoint, ListenEvent, Netrom, Outcome, Protocol, Reject,
     Ringing, Rose, Value,
 };
-use crate::packet::wire::{Malformed, Setting};
+use crate::packet::wire::{Malformed, Setting, Settings};
 use crate::station::wire::{CLIENT_KEY, Client};
 use crate::{arngll, ax25, netrom, rose};
 
@@ -95,6 +95,7 @@ pub trait Calls:
     const PACLEN: <Self::Setting as Setting>::Name;
 
     fn largest_packet(established: &Self::Established) -> u32;
+    fn options(dial: &Self::Dial) -> &Settings<Self::Setting>;
     fn under(packet: &Self::Under) -> &[u8];
     fn qualified(data: &Self::Qualified) -> &[u8];
     fn answer(answer: Answer<Self>) -> v1::answer_request::Protocol;
@@ -176,6 +177,10 @@ macro_rules! calls {
 
             fn largest_packet(established: &$wire::wire::Established) -> u32 {
                 established.largest_packet
+            }
+
+            fn options(dial: &$wire::wire::Dial) -> &Settings<$wire::wire::Setting> {
+                &dial.options
             }
 
             fn under($packet: &<$P as Protocol>::Under) -> &[u8] {

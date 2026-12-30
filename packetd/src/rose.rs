@@ -2148,6 +2148,7 @@ fn tuned(mut params: state::Params, settings: &[Setting]) -> state::Params {
                 let paclen = usize::try_from(paclen.get()).ok().and_then(NonZeroUsize::new);
                 params.paclen = paclen.unwrap_or(params.paclen);
             }
+            Setting::Stream(_) => {}
         }
     }
     params
@@ -2164,7 +2165,7 @@ fn value(params: &state::Params, name: OptionName) -> Option<Setting> {
             .ok()
             .and_then(urf::packet::wire::Bounded::new)
             .map(Setting::Paclen),
-        OptionName::Unspecified => None,
+        OptionName::Stream | OptionName::Unspecified => None,
     }
 }
 

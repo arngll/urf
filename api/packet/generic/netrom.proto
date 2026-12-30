@@ -43,6 +43,7 @@ message Option {
     google.protobuf.Duration busy = 4;  // T4: the wait after a choke
     google.protobuf.Duration idle = 5;  // 0 = off
     uint32 paclen = 6;
+    bool stream = 7;
   }
 }
 

@@ -167,10 +167,23 @@ impl<const MOST: usize> Deref for Via<MOST> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Packet,
+    Stream,
+}
+
+impl Kind {
+    pub fn of<S: Setting>(settings: &[S]) -> Self {
+        if settings.iter().any(S::is_stream) { Self::Stream } else { Self::Packet }
+    }
+}
+
 pub trait Setting: calls::Value {
     type Name: calls::Value + Copy + Eq + Default + Into<i32> + TryFrom<i32>;
 
     fn name(&self) -> Self::Name;
+    fn is_stream(&self) -> bool;
 
     fn conflict(_settings: &[Self]) -> Option<Conflict> {
         None

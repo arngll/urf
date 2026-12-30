@@ -133,6 +133,7 @@ pub enum Setting {
     Busy(Duration),
     Idle(Option<Duration>),
     Paclen(Bounded<1, 65_535>),
+    Stream(bool),
 }
 
 impl crate::packet::wire::Setting for Setting {
@@ -147,7 +148,12 @@ impl crate::packet::wire::Setting for Setting {
             Self::Busy(_) => N::Busy,
             Self::Idle(_) => N::Idle,
             Self::Paclen(_) => N::Paclen,
+            Self::Stream(_) => N::Stream,
         }
+    }
+
+    fn is_stream(&self) -> bool {
+        matches!(self, Self::Stream(true))
     }
 }
 
@@ -163,6 +169,7 @@ impl TryFrom<v1::netrom::Option> for Setting {
             V::Busy(t) => Self::Busy(duration("busy", t, TIMER_LEAST..=TIMER_MOST)?),
             V::Idle(t) => Self::Idle(off_when_zero("idle", t, IDLE_MOST)?),
             V::Paclen(n) => Self::Paclen(Bounded::parse("paclen", n)?),
+            V::Stream(on) => Self::Stream(on),
         })
     }
 }
@@ -177,6 +184,7 @@ impl From<Setting> for v1::netrom::Option {
             Setting::Busy(t) => V::Busy(span(t)),
             Setting::Idle(t) => V::Idle(span(t.unwrap_or_default())),
             Setting::Paclen(n) => V::Paclen(n.get()),
+            Setting::Stream(on) => V::Stream(on),
         };
         Self { value: Some(value) }
     }

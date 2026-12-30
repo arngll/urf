@@ -98,6 +98,7 @@ message Option {
     google.protobuf.Duration idle = 4;  // 0 = off
     uint32 paclen = 5;
     google.protobuf.Duration hold_back = 6;
+    bool stream = 7;
   }
 }
 

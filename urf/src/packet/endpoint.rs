@@ -15,7 +15,7 @@ use crate::packet::calls::{
     Answer, Call, Cause, ListenEvent, Outcome, Protocol, Reject, Ring, Ringing,
 };
 use crate::packet::link::Port;
-use crate::packet::wire::{Malformed, Settings};
+use crate::packet::wire::{Kind, Malformed, Settings};
 
 const ARRIVALS: usize = 16;
 
@@ -300,6 +300,7 @@ impl<P: Calls> Ringer<P> {
     }
 
     async fn answer(self, options: Settings<<P as Protocol>::Setting>) -> Answered<P> {
+        let kind = Kind::of(&options);
         let answer = Answer::<P> { ringing: self.ringing, options };
         let request = v1::AnswerRequest { protocol: Some(P::answer(answer)) };
         let reply = self
@@ -308,7 +309,7 @@ impl<P: Calls> Ringer<P> {
             .await?;
         let answered = reply.protocol.ok_or_else(|| Malformed::absent("answered.protocol"))?;
         Ok(match P::answered(answered)? {
-            Outcome::Connected(connected) => Ok(Circuit::attach(self.held, connected)),
+            Outcome::Connected(connected) => Ok(Circuit::attach(self.held, connected, kind)),
             Outcome::Failed(cause) => Err(NotConnected::Failed(cause)),
         })
     }

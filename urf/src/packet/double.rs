@@ -206,6 +206,7 @@ fn ax25_asked(request: v1::ax25::AttachRequest) -> Asked {
         Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
             request: Some(v1::ax25::control::Request::Reset(_)),
         })) => Asked::Reset(v1::rose::ResetRequest::default()),
+        Some(v1::ax25::attach_request::Message::Flush(_)) => Asked::Flush,
         _ => Asked::Other,
     }
 }
@@ -225,6 +226,7 @@ fn netrom_asked(request: v1::netrom::AttachRequest) -> Asked {
         Some(v1::netrom::attach_request::Message::Control(v1::netrom::Control {
             request: Some(v1::netrom::control::Request::Reset(_)),
         })) => Asked::Reset(v1::rose::ResetRequest::default()),
+        Some(v1::netrom::attach_request::Message::Flush(_)) => Asked::Flush,
         _ => Asked::Other,
     }
 }
@@ -248,6 +250,7 @@ fn rose_asked(request: v1::rose::AttachRequest) -> Asked {
         Some(v1::rose::attach_request::Message::Control(v1::rose::Control {
             request: Some(v1::rose::control::Request::Reset(reset)),
         })) => Asked::Reset(reset),
+        Some(v1::rose::attach_request::Message::Flush(_)) => Asked::Flush,
         _ => Asked::Other,
     }
 }
@@ -465,6 +468,7 @@ enum Asked {
     Data(Bytes),
     Under(ax25::wire::Under),
     Qualified(Bytes),
+    Flush,
     Interrupt(Bytes),
     Reset(v1::rose::ResetRequest),
     Set(Setting),
@@ -480,6 +484,7 @@ struct Line {
     written: Vec<Bytes>,
     written_under: Vec<ax25::wire::Under>,
     qualified: Vec<Bytes>,
+    flushes: Vec<usize>,
     interrupts: Vec<Bytes>,
     resets: Vec<v1::rose::ResetRequest>,
     options: Vec<Setting>,
@@ -634,6 +639,7 @@ impl Recorded {
             written: Vec::new(),
             written_under: Vec::new(),
             qualified: Vec::new(),
+            flushes: Vec::new(),
             interrupts: Vec::new(),
             resets: Vec::new(),
             options: Vec::new(),
@@ -748,6 +754,7 @@ impl Recorded {
             figures,
             call: None,
             ended: None,
+            effective_packet_size: None,
         })
     }
 
@@ -1104,6 +1111,10 @@ impl Recorder {
         self.recorded().lines.get(circuit).map(|line| line.qualified.clone()).unwrap_or_default()
     }
 
+    pub fn flushes(&self, circuit: usize) -> Vec<usize> {
+        self.recorded().lines.get(circuit).map(|line| line.flushes.clone()).unwrap_or_default()
+    }
+
     pub fn interrupts(&self, circuit: usize) -> Vec<Bytes> {
         self.recorded().lines.get(circuit).map(|line| line.interrupts.clone()).unwrap_or_default()
     }
@@ -1427,6 +1438,7 @@ impl Recorder {
             Asked::Data(data) => line.written.push(data),
             Asked::Under(packet) => line.written_under.push(packet),
             Asked::Qualified(data) => line.qualified.push(data),
+            Asked::Flush => line.flushes.push(line.written.len()),
             Asked::Interrupt(data) => line.interrupted(data),
             Asked::Reset(asked) => line.reset(asked),
             Asked::Set(option) => {

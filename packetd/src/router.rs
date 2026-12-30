@@ -396,6 +396,7 @@ fn tuned(params: &transport::Params, settings: &[Setting]) -> transport::Params 
                 let paclen = usize::try_from(paclen.get()).ok().and_then(NonZeroUsize::new);
                 params.paclen = paclen.map_or(params.paclen, |paclen| paclen.min(params.paclen));
             }
+            Setting::Stream(_) => {}
         }
     }
     params
@@ -434,7 +435,7 @@ fn value(circuit: &Circuit, name: OptionName) -> Option<Setting> {
         OptionName::Paclen => {
             u32::try_from(circuit.paclen().get()).ok().and_then(Bounded::new).map(Setting::Paclen)
         }
-        OptionName::Unspecified => None,
+        OptionName::Stream | OptionName::Unspecified => None,
     }
 }
 
@@ -757,7 +758,11 @@ impl Router {
             match setting {
                 Setting::Paclen(_) => params.paclen = self.params.paclen,
                 Setting::T1(_) => params.max_rto = self.params.max_rto,
-                Setting::Window(_) | Setting::N2(_) | Setting::Busy(_) | Setting::Idle(_) => {}
+                Setting::Window(_)
+                | Setting::N2(_)
+                | Setting::Busy(_)
+                | Setting::Idle(_)
+                | Setting::Stream(_) => {}
             }
             let params = tuned(&params, std::slice::from_ref(setting));
             self.drive(id, |c| c.retune(now, params));

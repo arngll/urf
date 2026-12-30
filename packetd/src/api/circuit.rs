@@ -439,6 +439,7 @@ impl<P: Rings> Task<P> {
             figures: self.figures(),
             call: self.call_status(),
             ended,
+            effective_packet_size: None,
         }
     }
 
@@ -674,6 +675,9 @@ impl<P: Rings> Task<P> {
             AttachRequest::Qualified(data) => {
                 let data = P::qualified(data);
                 self.write(data.len(), Request::Qualified(data));
+            }
+            AttachRequest::Flush => {
+                self.refuse(Malformed::new("flush", "the circuit is not a stream"));
             }
             AttachRequest::Control(Control::Set(setting)) => self.tune(Ask::Set(setting)),
             AttachRequest::Control(Control::Get(name)) => self.tune(Ask::Get(name)),

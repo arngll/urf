@@ -238,6 +238,7 @@ pub enum Setting {
     Pid(ClientPid),
     Compression(bool),
     EveryPid(bool),
+    Stream(bool),
 }
 
 impl crate::packet::wire::Setting for Setting {
@@ -258,7 +259,12 @@ impl crate::packet::wire::Setting for Setting {
             Self::Pid(_) => N::Pid,
             Self::Compression(_) => N::Compression,
             Self::EveryPid(_) => N::EveryPid,
+            Self::Stream(_) => N::Stream,
         }
+    }
+
+    fn is_stream(&self) -> bool {
+        matches!(self, Self::Stream(true))
     }
 
     fn conflict(settings: &[Self]) -> Option<Conflict> {
@@ -271,6 +277,9 @@ impl crate::packet::wire::Setting for Setting {
         let names_a_pid = settings.iter().any(|s| matches!(s, Self::Pid(_)));
         if names_a_pid && settings.iter().any(|s| matches!(s, Self::EveryPid(_))) {
             return Some(Conflict("one PID and every PID".to_owned()));
+        }
+        if settings.contains(&Self::Stream(true)) && settings.contains(&Self::EveryPid(true)) {
+            return Some(Conflict("a stream and every PID".to_owned()));
         }
         let t1 =
             settings.iter().find_map(|s| if let Self::T1(t) = s { Some(t.get()) } else { None });
@@ -327,6 +336,7 @@ impl TryFrom<v1::ax25::Option> for Setting {
             V::Pid(pid) => Self::Pid(ClientPid::parse("pid", pid)?),
             V::Compression(on) => Self::Compression(on),
             V::EveryPid(on) => Self::EveryPid(on),
+            V::Stream(on) => Self::Stream(on),
         })
     }
 }
@@ -347,6 +357,7 @@ impl From<Setting> for v1::ax25::Option {
             Setting::Pid(pid) => V::Pid(u32::from(pid.0)),
             Setting::Compression(on) => V::Compression(on),
             Setting::EveryPid(on) => V::EveryPid(on),
+            Setting::Stream(on) => V::Stream(on),
         };
         Self { value: Some(value) }
     }
