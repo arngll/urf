@@ -4,7 +4,7 @@ use std::num::NonZeroU16;
 
 use proptest::prelude::*;
 
-use super::{Counts, Range, effective};
+use super::{Counts, Range, Tally, effective};
 
 const DIRECT: usize = 20;
 const TWO_DIGIPEATERS: usize = 34;
@@ -127,6 +127,20 @@ fn counts_that_pass_the_horizon_many_times_over_are_halved_until_they_are_within
     let mut counts = Counts { octets: 4000.0, lost: 4.0 };
     counts.sent(16_000);
     assert_eq!(counts, Counts { octets: 5000.0, lost: 1.0 });
+}
+
+#[test]
+fn a_tally_counts_the_data_of_its_frames_the_overhead_of_each_and_its_losses() {
+    let mut counts = Counts::default();
+    counts.add(Tally { frames: 2, data: 300, lost: 1 }, 20);
+    assert_eq!(counts, Counts { octets: 340.0, lost: 1.0 });
+}
+
+#[test]
+fn a_loss_that_carries_the_counts_past_the_horizon_is_halved_with_what_was_sent() {
+    let mut counts = Counts { octets: 8000.0, lost: 1.0 };
+    counts.add(Tally { frames: 1, data: 980, lost: 1 }, 20);
+    assert_eq!(counts, Counts { octets: 4500.0, lost: 1.0 });
 }
 
 fn any_range() -> impl Strategy<Value = Range> {
