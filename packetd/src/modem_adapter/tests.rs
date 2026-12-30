@@ -155,7 +155,7 @@ node {
 control {
 address unix "/run/packetd-control/control.sock"
 }
-client {
+clients {
 address tcp "127.0.0.1" 50052
 }
 modem "tw" {

@@ -93,7 +93,7 @@ fn every_modulation_says_its_baud_rate_and_how_it_is_spelled() {
 const MINIMAL_CONFIG: &str = r#"
 node {
 }
-client {
+clients {
     address tcp "127.0.0.1" 50052
 }
 control {
@@ -115,7 +115,7 @@ port "vhf" {
 const FULL_CONFIG: &str = r#"
 node {
 }
-client {
+clients {
     address tcp "127.0.0.1" 50052
 }
 control {
@@ -189,7 +189,7 @@ fn on_modems(ports: &str) -> String {
         r#"
 node {{
 }}
-client {{
+clients {{
     address tcp "127.0.0.1" 50052
 }}
 control {{
@@ -243,7 +243,7 @@ fn a_config_without_a_modem_is_refused() {
         r#"
 node {
 }
-client {
+clients {
     address tcp "127.0.0.1" 50052
 }
 control {
@@ -313,7 +313,7 @@ fn a_modem_named_twice_is_refused() {
         r#"
 node {{
 }}
-client {{
+clients {{
     address tcp "127.0.0.1" 50052
 }}
 control {{
@@ -338,7 +338,7 @@ fn a_modem_address_is_a_uri() {
         r#"
 node {{
 }}
-client {{
+clients {{
     address tcp "127.0.0.1" 50052
 }}
 control {{
@@ -363,7 +363,7 @@ fn the_mqtt_stanza_names_the_broker_and_its_credentials() {
         r#"
 node {{
 }}
-client {{
+clients {{
     address tcp "127.0.0.1" 50052
 }}
 control {{
@@ -398,7 +398,7 @@ fn a_broker_is_reached_over_tcp() {
         r#"
 node {{
 }}
-client {{
+clients {{
     address tcp "127.0.0.1" 50052
 }}
 control {{
@@ -424,7 +424,7 @@ fn with_addresses(client: &str, modem: &str) -> String {
         r#"
 node {{
 }}
-client {{
+clients {{
     {client}
 }}
 control {{
@@ -470,12 +470,12 @@ fn an_address_names_its_kind() {
         urf::dial::Address::Unix("/run/timberwolf/modem.sock".into())
     );
 
-    assert_eq!(address_error("", MODEM_URL), "missing client address");
-    assert_eq!(unaudited_address("tcp \"127.0.0.1\" 50052", MODEM_URL), "missing client address");
+    assert_eq!(address_error("", MODEM_URL), "missing clients address");
+    assert_eq!(unaudited_address("tcp \"127.0.0.1\" 50052", MODEM_URL), "missing clients address");
     assert_eq!(address_error(CLIENT_TCP, ""), "missing modem \"tw\" address");
     assert_eq!(
         unaudited_address("address tpc \"::1\" 60052", MODEM_URL),
-        "client address = \"tpc\": expected tcp or unix"
+        "clients address = \"tpc\": expected tcp or unix"
     );
     assert_eq!(
         unaudited_address(CLIENT_TCP, "address \"unix:/run/timberwolf/modem.sock\""),
@@ -487,19 +487,19 @@ fn an_address_names_its_kind() {
     );
     assert_eq!(
         address_error("address tcp \"engine\" 60052", MODEM_URL),
-        "client address tcp = \"engine\": expected an IP address"
+        "clients address tcp = \"engine\": expected an IP address"
     );
     assert_eq!(
         address_error(
             "address tcp \"127.0.0.1\" 50052\n    address unix \"/run/packetd/client.sock\"",
             MODEM_URL
         ),
-        "client address = \"unix\": the session interface is served in one place"
+        "clients address = \"unix\": the session interface is served in one place"
     );
 }
 
 const CONTROL: &str = "control {\n    address unix \"/run/packetd-control/control.sock\"\n}\n";
-const CLIENT: &str = "client {\n    address tcp \"127.0.0.1\" 50052\n}\n";
+const CLIENT: &str = "clients {\n    address tcp \"127.0.0.1\" 50052\n}\n";
 
 #[test]
 fn the_control_socket_is_a_unix_socket_and_is_required() {
@@ -539,7 +539,7 @@ fn a_station_with_no_clients_names_no_client_socket() {
         [
             "node: max-links 1024, disconnects within 30s",
             "control: unix /run/packetd-control/control.sock",
-            "client: not served",
+            "clients: not served",
             "modem tw: http://127.0.0.1:50051",
             "port 1 vhf: modem tw channel 2m, AFSK1200 HDLC, max-frame-size 256",
         ]
@@ -555,15 +555,15 @@ fn a_station_may_name_the_socket_descriptors_are_passed_on() {
     assert_eq!(client.descriptors, "/run/packetd/descriptors.sock".parse().ok());
     assert_eq!(
         config.summary()[2..4],
-        ["client: tcp 127.0.0.1:50052", "descriptors: unix /run/packetd/descriptors.sock"]
+        ["clients: tcp 127.0.0.1:50052", "descriptors: unix /run/packetd/descriptors.sock"]
     );
     assert_eq!(
         unaudited_address(&named("descriptors tcp \"127.0.0.1\" 50053"), MODEM_URL),
-        "client descriptors = \"tcp\": expected unix \"/path\""
+        "clients descriptors = \"tcp\": expected unix \"/path\""
     );
     assert_eq!(
         unaudited_address(&named(&format!("{socket}\n    {socket}")), MODEM_URL),
-        "client descriptors = \"unix\": descriptors are passed on one socket"
+        "clients descriptors = \"unix\": descriptors are passed on one socket"
     );
 }
 
@@ -840,7 +840,7 @@ fn error_unknown_modulation() {
     let input = r#"
 node {
 }
-client {
+clients {
     address tcp "127.0.0.1" 50052
 }
 control {
@@ -949,7 +949,7 @@ fn a_port_is_numbered_by_where_it_stands() {
     let config = r#"
 node {
 }
-client {
+clients {
     address tcp "127.0.0.1" 50052
 }
 control {
@@ -984,7 +984,7 @@ fn ports_are_numbered_in_the_order_they_are_written() {
     let config = r#"
 node {
 }
-client {
+clients {
     address tcp "127.0.0.1" 50052
 }
 control {
@@ -1019,7 +1019,7 @@ fn error_duplicate_port_name() {
     let input = r#"
 node {
 }
-client {
+clients {
     address tcp "127.0.0.1" 50052
 }
 control {
@@ -1059,7 +1059,7 @@ fn a_port_transmits_with_one_framing_and_a_second_is_refused() {
     let input = r#"
 node {
 }
-client {
+clients {
     address tcp "127.0.0.1" 50052
 }
 control {
@@ -1088,7 +1088,7 @@ fn a_port_transmits_with_one_modulation_and_a_second_is_refused() {
     let input = r#"
 node {
 }
-client {
+clients {
     address tcp "127.0.0.1" 50052
 }
 control {
@@ -1127,7 +1127,7 @@ fn config_with_ax25(overrides: &str) -> String {
         r#"
 node {{
 }}
-client {{
+clients {{
     address tcp "127.0.0.1" 50052
 }}
 control {{
@@ -1631,7 +1631,7 @@ fn port_with(body: &str) -> String {
         r#"
 node {{
 }}
-client {{
+clients {{
     address tcp "127.0.0.1" 50052
 }}
 control {{
@@ -1743,7 +1743,7 @@ fn telemetry_enabled() {
 node {
     telemetry #true
 }
-client {
+clients {
     address tcp "127.0.0.1" 50052
 }
 control {
@@ -1780,7 +1780,7 @@ fn max_links_explicit() {
 node {
     max-links 256
 }
-client {
+clients {
     address tcp "127.0.0.1" 50052
 }
 control {
@@ -1873,7 +1873,7 @@ fn peers_parsed() {
     let input = r#"
 node {
 }
-client {
+clients {
     address tcp "127.0.0.1" 50052
 }
 control {
@@ -1914,7 +1914,7 @@ fn zero_ports_rejected() {
     let input = r#"
 node {
 }
-client {
+clients {
     address tcp "127.0.0.1" 50052
 }
 control {
@@ -1933,7 +1933,7 @@ fn peers_invalid_mode() {
     let input = r#"
 node {
 }
-client {
+clients {
     address tcp "127.0.0.1" 50052
 }
 control {
@@ -2032,9 +2032,9 @@ fn unaudited(text: &str) -> String {
 fn a_stanza_without_its_block_or_its_name_is_refused() {
     assert_eq!(
         unaudited(
-            &MINIMAL_CONFIG.replace("client {\n    address tcp \"127.0.0.1\" 50052\n}", "client")
+            &MINIMAL_CONFIG.replace("clients {\n    address tcp \"127.0.0.1\" 50052\n}", "clients")
         ),
-        "client = \"\": expected a block"
+        "clients = \"\": expected a block"
     );
     assert_eq!(
         unaudited(&MINIMAL_CONFIG.replace("port \"vhf\" {", "port {")),
@@ -2046,13 +2046,13 @@ fn a_stanza_without_its_block_or_its_name_is_refused() {
 fn an_address_without_its_host_or_port_is_refused() {
     assert_eq!(
         unaudited(&MINIMAL_CONFIG.replace("address tcp \"127.0.0.1\" 50052", "address tcp")),
-        "client address tcp = \"\": expected a host and a port"
+        "clients address tcp = \"\": expected a host and a port"
     );
     assert_eq!(
         unaudited(
             &MINIMAL_CONFIG.replace("address tcp \"127.0.0.1\" 50052", "address tcp \"127.0.0.1\"")
         ),
-        "client address tcp = \"\": expected a host and a port"
+        "clients address tcp = \"\": expected a host and a port"
     );
     assert_eq!(
         unaudited(&format!("{MINIMAL_CONFIG}mqtt {{\n    address tcp \"127.0.0.1\"\n}}\n")),
@@ -2703,9 +2703,9 @@ fn the_schema_refuses_a_file_before_the_parser_reads_it() {
     );
     assert_eq!(
         refusal(
-            &MINIMAL_CONFIG.replace("client {\n    address tcp \"127.0.0.1\" 50052\n}", "client")
+            &MINIMAL_CONFIG.replace("clients {\n    address tcp \"127.0.0.1\" 50052\n}", "clients")
         ),
-        mismatch("line 4: \"client\" at the top level takes a block")
+        mismatch("line 4: \"clients\" at the top level takes a block")
     );
     assert_eq!(
         refusal(&MINIMAL_CONFIG.replace("port \"vhf\" {", "port {")),

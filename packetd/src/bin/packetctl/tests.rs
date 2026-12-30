@@ -175,7 +175,7 @@ async fn up_starts_the_ports_of_a_station_whose_packetd_serves_no_clients() {
     let control = Control::over(urf::dial::dial(&at.into()).await.unwrap());
     assert_eq!(
         up(&control).await.unwrap(),
-        "clients not served: packetd's configuration has no client stanza\nports started\n"
+        "clients not served: packetd's configuration has no clients stanza\nports started\n"
     );
     assert_eq!(recorder.steps(), ["serve_clients", "start_ports"]);
 }

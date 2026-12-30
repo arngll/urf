@@ -18,7 +18,7 @@ fn a_station_with_two_ports_is_numbered_in_order() {
         );
     assert_eq!(
         kdl,
-        "node {\n    n2-restarts-on-progress #true\n}\n\ncontrol {\n    address unix \"/tmp/n7lem-control.sock\"\n}\n\nclient {\n    address unix \"/tmp/n7lem.sock\"\n    descriptors unix \"/tmp/n7lem-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address url \"http://127.0.0.1:1234\"\n}\n\nport \"vhf\" {\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n}\n\nport \"uhf\" {\n    modem \"tw\"\n    channel \"70cm\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n    t1 \"1s\"\n    t2 \"300ms\"\n}\nnetrom {\n    quality 200\n}\n"
+        "node {\n    n2-restarts-on-progress #true\n}\n\ncontrol {\n    address unix \"/tmp/n7lem-control.sock\"\n}\n\nclients {\n    address unix \"/tmp/n7lem.sock\"\n    descriptors unix \"/tmp/n7lem-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address url \"http://127.0.0.1:1234\"\n}\n\nport \"vhf\" {\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n}\n\nport \"uhf\" {\n    modem \"tw\"\n    channel \"70cm\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n    t1 \"1s\"\n    t2 \"300ms\"\n}\nnetrom {\n    quality 200\n}\n"
     );
 }
 
@@ -51,7 +51,7 @@ fn a_station_names_the_three_sockets_it_is_given_in_their_own_blocks() {
             Path::new("/tmp/a.sock"),
             Path::new("/tmp/a-descriptors.sock")
         ),
-        "node {\n    n2-restarts-on-progress #true\n}\n\ncontrol {\n    address unix \"/tmp/a-control.sock\"\n}\n\nclient {\n    address unix \"/tmp/a.sock\"\n    descriptors unix \"/tmp/a-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address unix \"/tmp/ether.sock\"\n}\n\n"
+        "node {\n    n2-restarts-on-progress #true\n}\n\ncontrol {\n    address unix \"/tmp/a-control.sock\"\n}\n\nclients {\n    address unix \"/tmp/a.sock\"\n    descriptors unix \"/tmp/a-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address unix \"/tmp/ether.sock\"\n}\n\n"
     );
 }
 
@@ -65,7 +65,7 @@ fn a_station_counting_retries_as_the_sdl_does_has_no_node_block() {
             Path::new("/tmp/a.sock"),
             Path::new("/tmp/a-descriptors.sock")
         ),
-        "control {\n    address unix \"/tmp/a-control.sock\"\n}\n\nclient {\n    address unix \"/tmp/a.sock\"\n    descriptors unix \"/tmp/a-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address unix \"/tmp/ether.sock\"\n}\n\n"
+        "control {\n    address unix \"/tmp/a-control.sock\"\n}\n\nclients {\n    address unix \"/tmp/a.sock\"\n    descriptors unix \"/tmp/a-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address unix \"/tmp/ether.sock\"\n}\n\n"
     );
 }
 

@@ -16,7 +16,7 @@ fn check_says_what_kz2x_would_run_and_exits() {
             Some(0),
             "node: max-links 1024, disconnects within 30s\n\
              control: unix /run/packetd-control/control.sock\n\
-             client: unix /run/packetd/client.sock\n\
+             clients: unix /run/packetd/client.sock\n\
              descriptors: unix /run/packetd/descriptors.sock\n\
              modem ipmodemd: unix:/run/ipmodemd/ipmodemd.sock\n\
              modem tw: unix:/run/timberwolf/modem.sock\n\
@@ -60,7 +60,7 @@ fn check_names_every_key_its_schema_refuses() {
     std::fs::write(
         &config,
         "node {\n    telemtry #true\n}\n\
-         client {\n    address unix \"/run/packetd/client.sock\"\n}\n\
+         clients {\n    address unix \"/run/packetd/client.sock\"\n}\n\
          control {\n    address unix \"/run/packetd-control/control.sock\"\n}\n\
          modem \"tw\" {\n    address unix \"/run/timberwolf/modem.sock\"\n}\n\
          port \"vhf0\" {\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    \
