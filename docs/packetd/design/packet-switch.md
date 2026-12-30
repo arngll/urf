@@ -114,7 +114,10 @@ port "uhf" {
 ```
 
 A port that names no switch behaves as it does today.  packetd refuses
-at start a switch with one port.
+at start a switch with one port.  It also refuses a switch whose ports
+have different ARNGLL `netid`s.  A frame is tested against the network
+of the port it arrived on and is then sent on without another test, so
+the ports of a switch are on one network.
 
 A switch may have a block of its own for the spanning tree:
 

@@ -584,6 +584,7 @@ impl Config {
         let ports = parse_ports(doc, node.retries_restart)?;
         check_ports_on_modems(&modems, &ports)?;
         check_switches(&ports)?;
+        check_switch_networks(&ports)?;
         let spanning_trees = parse_switches(doc, &ports)?;
         let netrom = parse_netrom(doc)?;
         let mqtt = parse_mqtt(doc)?;
@@ -793,6 +794,24 @@ fn check_switches(ports: &BTreeMap<port::Name, PortConfig>) -> Result<(), Invali
             let why = "a port of a switch repeats a frame toward its next station";
             return Err(invalid("digipeat-to", to, why).under(&format!("port \"{}\"", port.name)));
         }
+    }
+    Ok(())
+}
+
+fn check_switch_networks(ports: &BTreeMap<port::Name, PortConfig>) -> Result<(), Invalid> {
+    let switched = || ports.values().filter_map(|port| Some((port, port.switch.as_ref()?)));
+    for (port, switch) in switched() {
+        let netid = port.arngll.netid;
+        let mut joined = switched().filter(|(_, other)| *other == switch).map(|(port, _)| port);
+        let Some(other) = joined.find(|other| other.arngll.netid != netid) else {
+            continue;
+        };
+        let why = format!(
+            "port \"{}\" of switch \"{switch}\" has netid {}, and the ports of a switch are on \
+             one network",
+            other.name, other.arngll.netid
+        );
+        return Err(invalid("netid", netid, why).under(&format!("port \"{}\" arngll", port.name)));
     }
     Ok(())
 }
