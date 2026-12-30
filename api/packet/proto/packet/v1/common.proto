@@ -43,6 +43,9 @@ message Port {
   uint32 largest_frame = 5;
   optional uint32 arngll_protocol = 6;
   uint32 paclen = 7;
+  optional double loss = 8;
+  optional double occupancy = 9;
+  optional uint32 effective_packet_size = 10;
 }
 
 message Link {

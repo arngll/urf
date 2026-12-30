@@ -10,7 +10,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use urf::packet::link::Mode;
+use urf::packet::link::{Mode, Occupancy};
 use urf::retry::Backoff;
 
 use crossbeam_channel::Sender;
@@ -31,6 +31,10 @@ const MAX_RAW_FRAME_SIZE: usize = 65535;
 const KEEPALIVE: Duration = Duration::from_secs(20);
 
 const KEEPALIVE_ANSWER: Duration = Duration::from_secs(10);
+
+const STATISTICS_ANSWER: Duration = Duration::from_secs(1);
+
+type Client = modem_api::modem_client::ModemClient<tonic::transport::Channel>;
 
 // ---------------------------------------------------------------------------
 // Backoff
@@ -80,6 +84,28 @@ pub(crate) struct ModemHandle {
     pub(crate) ports: HashMap<crate::port::Name, PortHandle>,
     /// Each modem's receive stream: up or not, as it changes.
     pub(crate) connected: HashMap<String, tokio::sync::watch::Receiver<bool>>,
+    pub(crate) channels: Channels,
+}
+
+#[derive(Clone)]
+struct Channel {
+    modem: Client,
+    name: crate::config::ChannelName,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Channels(HashMap<crate::port::Name, Channel>);
+
+impl Channels {
+    pub(crate) async fn occupancy(&self, port: &crate::port::Name) -> Option<Occupancy> {
+        let Channel { mut modem, name } = self.0.get(port)?.clone();
+        let request = modem_api::ChannelStatsRequest { channel: name.to_string() };
+        let asked = modem.get_channel_stats(request);
+        let reply = tokio::time::timeout(STATISTICS_ANSWER, asked).await.ok()?.ok()?;
+        let channels = reply.into_inner().channels;
+        let ours = channels.iter().find(|channel| name == channel.channel.as_str())?;
+        Occupancy::new(ours.occupancy)
+    }
 }
 
 /// Whether a modem whose stream was `up` before and is `up` now has
@@ -186,19 +212,30 @@ pub(crate) fn share_out(
 pub(crate) fn start(runtime: &tokio::runtime::Handle, modems: &[ModemSpec]) -> ModemHandle {
     let mut port_handles = HashMap::new();
     let mut connected = HashMap::new();
+    let mut channels = HashMap::new();
     for modem in modems {
         info!(modem = %modem.name, address = %modem.address, "connecting to modem");
-        let (ports, up) = connect(runtime, modem);
+        // Connect the gRPC client on the runtime.
+        // Tighten max_decoding_message_size from tonic's 4 MiB default
+        // to match MAX_RAW_FRAME_SIZE — defense in depth against a
+        // misbehaving modem server allocating oversized messages.
+        let client = {
+            let _runtime = runtime.enter();
+            dial(&modem.address).max_decoding_message_size(MAX_RAW_FRAME_SIZE + 1024)
+        };
+        for port in &modem.ports {
+            let channel = Channel { modem: client.clone(), name: port.channel.clone() };
+            channels.insert(port.name.clone(), channel);
+        }
+        let (ports, up) = connect(runtime, modem, client);
         port_handles.extend(ports);
         connected.insert(modem.name.to_string(), up);
     }
-    ModemHandle { ports: port_handles, connected }
+    ModemHandle { ports: port_handles, connected, channels: Channels(channels) }
 }
 
 /// A client for the modem at `address`.
-fn dial(
-    address: &urf::dial::Address,
-) -> modem_api::modem_client::ModemClient<tonic::transport::Channel> {
+fn dial(address: &urf::dial::Address) -> Client {
     let endpoint = address
         .endpoint()
         .http2_keep_alive_interval(KEEPALIVE)
@@ -211,16 +248,8 @@ fn dial(
 fn connect(
     runtime: &tokio::runtime::Handle,
     modem: &ModemSpec,
+    client: Client,
 ) -> (HashMap<crate::port::Name, PortHandle>, tokio::sync::watch::Receiver<bool>) {
-    // Connect the gRPC client on the runtime.
-    // Tighten max_decoding_message_size from tonic's 4 MiB default
-    // to match MAX_RAW_FRAME_SIZE — defense in depth against a
-    // misbehaving modem server allocating oversized messages.
-    let client = {
-        let _runtime = runtime.enter();
-        dial(&modem.address).max_decoding_message_size(MAX_RAW_FRAME_SIZE + 1024)
-    };
-
     // Build per-port channels.
     // inbound: modem → port (receive path)
     // outbound: port → modem (transmit path)
@@ -350,7 +379,7 @@ async fn streaming<T, Fut>(
 /// until the tokio runtime is dropped (ModemHandle dropped).
 async fn receive_loop(
     modem: &str,
-    client: modem_api::modem_client::ModemClient<tonic::transport::Channel>,
+    client: Client,
     senders: HashMap<crate::config::ChannelName, Sender<modem_api::Frame>>,
     listed: Arc<HashMap<crate::config::ChannelName, Sender<Vec<Mode>>>>,
     up: tokio::sync::watch::Sender<bool>,
@@ -375,7 +404,7 @@ async fn receive_loop(
 }
 
 async fn list_channels(
-    mut client: modem_api::modem_client::ModemClient<tonic::transport::Channel>,
+    mut client: Client,
     listed: Arc<HashMap<crate::config::ChannelName, Sender<Vec<Mode>>>>,
 ) {
     match client.list_channels(modem_api::ListChannelsRequest {}).await {
@@ -392,11 +421,7 @@ async fn list_channels(
 /// Subscribes to Timberwolf's WatchDcd stream.  First message is the
 /// current state; subsequent messages are edges.  Reconnects with
 /// exponential backoff when the stream dies.
-async fn dcd_watch_loop(
-    client: modem_api::modem_client::ModemClient<tonic::transport::Channel>,
-    channel_name: String,
-    port: Sender<Report>,
-) {
+async fn dcd_watch_loop(client: Client, channel_name: String, port: Sender<Report>) {
     let tell = |detected| {
         let _ = port.send(Report::Carrier(detected));
     };
@@ -438,7 +463,7 @@ struct TransmitStream<'a> {
 
 impl<'a> TransmitStream<'a> {
     async fn open(
-        client: &mut modem_api::modem_client::ModemClient<tonic::transport::Channel>,
+        client: &mut Client,
         channel: &'a str,
         port: &'a Sender<Report>,
     ) -> Result<Self, tonic::Status> {
@@ -540,7 +565,7 @@ impl<'a> TransmitStream<'a> {
 /// `MAX_TRANSMIT_ATTEMPTS` times for a frame before the frame is
 /// dropped.
 async fn transmit_loop(
-    mut client: modem_api::modem_client::ModemClient<tonic::transport::Channel>,
+    mut client: Client,
     channel_name: String,
     mut rx: tokio::sync::mpsc::Receiver<TransmitRequest>,
     port: Sender<Report>,
@@ -556,7 +581,7 @@ async fn transmit_loop(
 }
 
 async fn open_transmit_stream<'a>(
-    client: &mut modem_api::modem_client::ModemClient<tonic::transport::Channel>,
+    client: &mut Client,
     channel: &'a str,
     port: &'a Sender<Report>,
 ) -> Option<TransmitStream<'a>> {

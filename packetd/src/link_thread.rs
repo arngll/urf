@@ -1370,7 +1370,7 @@ impl LinkThread {
 
     fn stream_size(&self, asked: Option<NonZeroU16>) -> NonZeroU16 {
         let range = self.paclen.held_to(self.held_to_n1(asked));
-        paclen::effective(self.counts.loss(), self.overhead(), range)
+        paclen::effective(self.counts.loss().unwrap_or_default(), self.overhead(), range)
     }
 
     fn overhead(&self) -> usize {

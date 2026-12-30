@@ -16,7 +16,7 @@ use tokio::sync::watch;
 use urf::arngll::HamAddr;
 use urf::ax25::wire::Path;
 use urf::flexnet::Addresses;
-use urf::packet::link::{Mode, Offers};
+use urf::packet::link::{Loss, Mode, Offers};
 use urf::rose::MaxCalls;
 use urf::station;
 use urf::station::wire::NeighborOptions;
@@ -88,6 +88,9 @@ pub(crate) fn loopback() -> urf::packet::link::Port {
         largest_frame,
         paclen: NonZeroU16::MAX,
         arngll_protocol: None,
+        loss: None,
+        occupancy: None,
+        effective_packet_size: None,
     }
 }
 
@@ -567,7 +570,13 @@ impl Mac {
     pub(crate) fn starting_size(&self, mode: Option<Mode>, digipeaters: usize) -> NonZeroU16 {
         let n1 = self.params_in(mode, digipeaters).max_info_len();
         let range = self.paclen_in(mode, digipeaters).held_to(n1);
-        paclen::effective(self.counts().loss(), overhead(Modulus::Mod8, digipeaters), range)
+        let loss = self.counts().loss().unwrap_or_default();
+        paclen::effective(loss, overhead(Modulus::Mod8, digipeaters), range)
+    }
+
+    pub(crate) fn loss_and_starting_size(&self) -> (Option<Loss>, NonZeroU16) {
+        let loss = self.counts().loss().and_then(Loss::new);
+        (loss, self.starting_size(self.mode_to(None, None), 0))
     }
 
     pub(crate) fn neighbors_are(&self, neighbors: BTreeMap<station::Id, Neighbor>) {
@@ -750,6 +759,9 @@ impl Mac {
             largest_frame: self.largest_frame(mode),
             paclen,
             arngll_protocol,
+            loss: None,
+            occupancy: None,
+            effective_packet_size: None,
         }
     }
 

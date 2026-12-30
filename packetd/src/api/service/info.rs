@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use futures_util::future::join_all;
 use protocol::ax25::segment::SegmentSession;
 use urf::packet::calls::{Ax25, Netrom, Offered, Rose};
 use urf::packet::link::Port;
@@ -47,11 +48,17 @@ impl Service {
         }
     }
 
-    pub(super) fn described_ports(&self) -> Vec<Port> {
-        let described = |port: port::Description| match self.0.switch.mac(port.id) {
-            Some(mac) => mac.described(),
-            None => port::loopback(),
+    pub(super) async fn described_ports(&self) -> Vec<Port> {
+        let ports = self.0.switch.port_list();
+        join_all(ports.iter().map(|port| self.described_port(port.id))).await
+    }
+
+    async fn described_port(&self, port: port::Num) -> Port {
+        let Some(mac) = self.0.switch.mac(port) else {
+            return port::loopback();
         };
-        self.0.switch.port_list().into_iter().map(described).collect()
+        let occupancy = self.0.channels.occupancy(mac.name()).await;
+        let (loss, size) = mac.loss_and_starting_size();
+        Port { loss, occupancy, effective_packet_size: Some(size), ..mac.described() }
     }
 }

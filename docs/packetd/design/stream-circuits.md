@@ -11,8 +11,10 @@ Of the stages below, the first three are built: a circuit of any of the
 three protocols may be a stream, a program behind lsockemud opens one
 with `SOCK_STREAM`, and our own programs' circuits are streams.  Of the
 fourth, a stream is cut at the effective packet size and its status gives
-that size.  What `packetctl` shows of it, and the modem's occupancy, are not
-built.  The open points are listed at the end.
+that size, and the description of a port gives the port's measured loss,
+its occupancy and the size at which a new link starts.  The command of
+`packetctl` that shows them is not built.  The open points are listed at
+the end.
 
 ## Problem
 
@@ -354,7 +356,7 @@ frame.
 
 timberwolf already measures how busy the channel is.  Its telemetry
 carries the occupancy, as the fraction of time with a signal, and a
-count of collisions.  packetd reads neither today.
+count of collisions.  packetd reads the occupancy and not the collisions.
 
 Occupancy is the obvious signal for "the channel is busy, send less",
 and it has one advantage over a link's own losses: it is known before
@@ -363,11 +365,18 @@ receiver hears, and a frame is lost by what the far station's receiver
 hears, which on a channel with hidden stations is not the same thing.
 The link's own history measures the outcome on the path that matters.
 
-The proposal is that the first version sets the size from the links'
-history alone, that packetd reads the occupancy and shows it beside
-each port's measured loss, and that the occupancy becomes the starting
-estimate for a link with no history once what KZ2X records shows how
-well it predicts.  This is the first open point.
+The size is therefore set from the links' history alone, and the
+occupancy is only shown beside each port's measured loss.  The proposal
+is that the occupancy becomes the starting estimate for a link with no
+history once what KZ2X records shows how well it predicts.  This is the
+first open point.
+
+packetd keeps no copy of the occupancy.  When a client asks for the
+ports, packetd asks each port's modem for the statistics of the port's
+channel (`GetChannelStats`) and puts the occupancy in the answer.
+It asks for all the ports at once and waits at most a second, so a modem
+that keeps no statistics, is not connected or does not answer leaves its
+ports without an occupancy and does not hold up the answer for long.
 
 ## The sockets
 
@@ -407,6 +416,16 @@ would need, for the owner to put in its words:
   above.  A flush of a packet circuit is malformed.
 - A circuit's status gives the size at which a stream is being cut at
   the time, beside the largest packet it gives now.
+- The answer to `Ports` gives three figures for each port: the loss
+  measured on it, as the frames reported lost for each octet sent in I
+  frames; the fraction of the time that its modem finds the channel
+  occupied; and the size at which a new link's stream would be cut, in the
+  port's default mode and with no digipeaters.  A port that has sent no I
+  frame has no loss, which is not a loss of zero.  A port whose modem gives
+  no occupancy has none, and the loopback port has none of the three.
+- These three figures are in the answer to `Ports` only.  They move all the
+  time, so a `PortChanged` event is not sent when one of them does, and it
+  carries none of them when it is sent for another reason.
 - The interface says nothing of how the size is chosen.  That is the
   provider's.
 
@@ -564,8 +583,9 @@ channel.  The fourth adds the gain on a bad one.
 
 ## Open points
 
-1. **Occupancy.**  Whether the modem's occupancy feeds the size from the
-   start, or is shown beside the measured loss first, as proposed.
+1. **Occupancy.**  The modem's occupancy is shown beside the measured
+   loss and does not set the size, as proposed.  Whether it later becomes
+   the starting estimate for a link with no history is open.
 2. **Steps and code blocks.**  Steps of 32 octets are proposed.  On an
    FX.25 or IL2P port a frame fills a code block of a fixed size, and
    the better step may be the sizes that fill a block exactly.
@@ -573,6 +593,5 @@ channel.  The fourth adds the gain on a bad one.
    second control over the same quantity, time on the air, and is not
    part of this design.
 
-The modem's telemetry does not reach packetd.  `GetChannelStats`, in the
-modem's interface, gives the occupancy and the collisions of a channel,
-and packetd does not call it; the rest of the fourth stage would.
+`GetChannelStats`, in the modem's interface, also counts a channel's
+collisions.  packetd does not use that count.

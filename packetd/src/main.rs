@@ -195,13 +195,14 @@ async fn serve_control(
     config: &config::Config,
     switch: switch::Handle,
     stack: Arc<stack::Stack>,
+    channels: modem_adapter::Channels,
     port_file: Option<camino::Utf8PathBuf>,
 ) -> anyhow::Result<tonic_health::server::HealthReporter> {
     let health = tonic_health::server::HealthReporter::new();
     report(&health, false).await;
     let clients =
         api::ClientSocket::at(config.client.clone(), health.clone()).with_port_file(port_file);
-    let service = api::Service::start(switch, stack, api::Timers::elapsing(), clients)
+    let service = api::Service::start(switch, stack, api::Timers::elapsing(), clients, channels)
         .context("no random numbers for descriptors")?;
     api::serve_control(&service, &config.control)
         .await
@@ -259,6 +260,7 @@ fn main() -> anyhow::Result<()> {
         &config,
         switch.clone(),
         Arc::clone(&stack),
+        modem.channels.clone(),
         args.port_file,
     ))?;
     watch_modems(runtime.handle(), &modem, &modem_specs, &switch, &health);

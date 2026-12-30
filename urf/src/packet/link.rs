@@ -200,6 +200,46 @@ impl Offers {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Loss(f64);
+
+impl Eq for Loss {}
+
+impl Loss {
+    pub fn new(per_octet: f64) -> Option<Self> {
+        if per_octet.is_finite() && per_octet >= 0.0 { Some(Self(per_octet)) } else { None }
+    }
+
+    pub fn per_octet(self) -> f64 {
+        self.0
+    }
+
+    fn parse(field: &str, per_octet: f64) -> Result<Self, Malformed> {
+        Self::new(per_octet)
+            .ok_or_else(|| Malformed::new(field, format!("{per_octet} is not a number from 0 up")))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Occupancy(f64);
+
+impl Eq for Occupancy {}
+
+impl Occupancy {
+    pub fn new(fraction: f64) -> Option<Self> {
+        (0.0..=1.0).contains(&fraction).then_some(Self(fraction))
+    }
+
+    pub fn fraction(self) -> f64 {
+        self.0
+    }
+
+    fn parse(field: &str, fraction: f64) -> Result<Self, Malformed> {
+        Self::new(fraction)
+            .ok_or_else(|| Malformed::new(field, format!("{fraction} is not 0 to 1")))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Port {
     pub name: port::Name,
@@ -208,6 +248,16 @@ pub struct Port {
     pub largest_frame: u32,
     pub paclen: NonZeroU16,
     pub arngll_protocol: Option<Protocol>,
+    pub loss: Option<Loss>,
+    pub occupancy: Option<Occupancy>,
+    pub effective_packet_size: Option<NonZeroU16>,
+}
+
+fn packet_size(field: &str, n: u32) -> Result<NonZeroU16, Malformed> {
+    u16::try_from(n)
+        .ok()
+        .and_then(NonZeroU16::new)
+        .ok_or_else(|| Malformed::new(field, format!("{n} is not 1 to {}", u16::MAX)))
 }
 
 fn offers(medium: v1::port::Medium) -> Offers {
@@ -225,19 +275,24 @@ impl TryFrom<v1::Port> for Port {
 
     fn try_from(port: v1::Port) -> Result<Self, Malformed> {
         let offers = offers(port.medium.ok_or_else(|| Malformed::absent("medium"))?);
-        let paclen =
-            u16::try_from(port.paclen).ok().and_then(NonZeroU16::new).ok_or_else(|| {
-                Malformed::new("paclen", format!("{} is not 1 to {}", port.paclen, u16::MAX))
-            })?;
         Ok(Self {
             name: port_name("name", &port.name)?,
             offers,
             bit_rate: port.bit_rate,
             largest_frame: port.largest_frame,
-            paclen,
+            paclen: packet_size("paclen", port.paclen)?,
             arngll_protocol: port
                 .arngll_protocol
                 .map(|n| crate::arngll::wire::protocol("arngll_protocol", n))
+                .transpose()?,
+            loss: port.loss.map(|loss| Loss::parse("loss", loss)).transpose()?,
+            occupancy: port
+                .occupancy
+                .map(|fraction| Occupancy::parse("occupancy", fraction))
+                .transpose()?,
+            effective_packet_size: port
+                .effective_packet_size
+                .map(|size| packet_size("effective_packet_size", size))
                 .transpose()?,
         })
     }
@@ -259,6 +314,9 @@ impl From<Port> for v1::Port {
             largest_frame: port.largest_frame,
             paclen: port.paclen.get().into(),
             arngll_protocol: port.arngll_protocol.map(Protocol::get),
+            loss: port.loss.map(Loss::per_octet),
+            occupancy: port.occupancy.map(Occupancy::fraction),
+            effective_packet_size: port.effective_packet_size.map(|size| size.get().into()),
         }
     }
 }

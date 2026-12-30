@@ -1773,6 +1773,9 @@ fn wire(name: port::Name) -> v1::Port {
         largest_frame: 330,
         paclen: NonZeroU16::new(256).unwrap(),
         arngll_protocol: None,
+        loss: None,
+        occupancy: None,
+        effective_packet_size: None,
     }
     .into()
 }

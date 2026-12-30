@@ -48,6 +48,7 @@ use super::{Number, Refused};
 use crate::acks::{Timer, Tokio};
 use crate::advertised::{Advertised, Advertisement, Change};
 use crate::listener::{self, Address, Ports, Takes};
+use crate::modem_adapter::Channels;
 use crate::stack::{self, Stack};
 use crate::switch::Beneath;
 use crate::sync::{Mutex, MutexGuard};
@@ -179,6 +180,7 @@ struct Inner {
     answer_timer: Arc<dyn Timer>,
     ack_timer: Arc<dyn Timer>,
     client_socket: ClientSocket,
+    channels: Channels,
     live: Mutex<Live>,
     ax25: Arc<Table<Ax25>>,
     netrom: Arc<Table<Netrom>>,
@@ -350,6 +352,7 @@ impl Service {
         stack: Arc<Stack>,
         timers: Timers,
         client_socket: ClientSocket,
+        channels: Channels,
     ) -> Result<Self, getrandom::Error> {
         let (clients, mut ended) = clients::start(Minter::random()?);
         let service = Self(Arc::new(Inner {
@@ -361,6 +364,7 @@ impl Service {
             answer_timer: timers.answer,
             ack_timer: timers.ack,
             client_socket,
+            channels,
             live: Mutex::new(Live::default()),
             clients,
         }));
@@ -1196,7 +1200,7 @@ impl Station for Service {
         &self,
         _: Request<v1::PortsRequest>,
     ) -> Result<Response<v1::PortsReply>, Status> {
-        let ports = self.described_ports().into_iter().map(Into::into).collect();
+        let ports = self.described_ports().await.into_iter().map(Into::into).collect();
         Ok(Response::new(v1::PortsReply { ports }))
     }
 

@@ -81,8 +81,8 @@ impl Counts {
         self.sent(tally.data + tally.frames * overhead);
     }
 
-    pub fn loss(self) -> f64 {
-        self.lost / self.octets.max(1.0)
+    pub fn loss(self) -> Option<f64> {
+        if self.octets > 0.0 { Some(self.lost / self.octets) } else { None }
     }
 }
 
