@@ -260,6 +260,12 @@ same parsers when it starts.  Dispatch makes no check of its own for the
 sysop.  If the parser is in the stack, the command exists, and if it is
 not, the command does not exist.
 
+`IDLETIME NONE` is one argument of a command that everyone has, and the
+stack holds whole commands.  A sysop's definition of IDLETIME above the
+node's would repeat the command and list it twice in HELP.  IDLETIME
+therefore has one definition, and the operation asks whether the session is
+the sysop's before it takes the limit away.
+
 ### TextUi
 
 Because the stack handles dispatch, the node's `TextUi` has little left

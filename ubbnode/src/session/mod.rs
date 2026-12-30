@@ -145,11 +145,12 @@ impl Proven {
     }
 }
 
-/// What IDLETIME sets: the station's limit, or one for this session.
+/// What IDLETIME sets: the station's limit, or one or none for this session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IdleTime {
     Station,
     After(Duration),
+    Never,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -346,6 +347,10 @@ impl State {
             }
             IdleTime::After(limit) => {
                 self.idle_limit = IdleLimit::After(limit);
+                self.idletime_status()
+            }
+            IdleTime::Never => {
+                self.idle_limit = IdleLimit::Never;
                 self.idletime_status()
             }
         }

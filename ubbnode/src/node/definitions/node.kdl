@@ -13,9 +13,9 @@ command "pac*len" category="Session" returns="text" {
         param "length" type="int" min=0 range="1..65535"
     }
 }
-command "idle*time" category="Session" help="Set idle timeout in seconds; 0 for the station's" returns="text" {
+command "idle*time" category="Session" help="Set idle timeout in seconds, 0 (the station's) or NONE (sysop)" returns="text" {
     args {
-        param "seconds" type="int" min=0 range="0..65535"
+        param "seconds|NONE" type="word" min=0
     }
 }
 command "c*onnect" category="Session" returns="text" {

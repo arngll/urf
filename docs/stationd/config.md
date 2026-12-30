@@ -218,7 +218,7 @@ so.
 | `station.password_hash.passes` | integer, 1 or more | `2` | The passes over that memory. |
 | `station.password_hash.lanes` | integer, 1 or more | `1` | The lanes the memory is split into. |
 | `station.shutdown_grace` | duration | `"1m"` | How long a station that is shutting down waits for its sessions and TTY-Link conversations to end, counted from when they are told.  The wait is over sooner if the last of them ends, and `0` waits for none (stationd). |
-| `station.idle_limit` | duration, or `#null` | `"5m"` | How long a session may be idle, with nothing passing in either direction, before it is ended.  `#null` is no limit, and zero is refused.  The node's `IDLETIME` command sets another limit for one session, and `IDLETIME 0` goes back to this one (ubbnode).  In a call over the air to a `spawn` program attached as `pty` or `socket` the limit is not applied while the program runs, only to the caller's taking the last of its output (`term`). |
+| `station.idle_limit` | duration, or `#null` | `"5m"` | How long a session may be idle, with nothing passing in either direction, before it is ended.  `#null` is no limit, and zero is refused.  The node's `IDLETIME` command sets another limit for one session, or no limit if the sysop gives `IDLETIME NONE`, and `IDLETIME 0` goes back to this one (ubbnode).  In a call over the air to a `spawn` program attached as `pty` or `socket` the limit is not applied while the program runs, only to the caller's taking the last of its output (`term`). |
 
 ## `tnc` (stationd)
 

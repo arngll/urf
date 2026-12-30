@@ -92,7 +92,7 @@ const SIGNATURES: &[Signature] = &[
     },
     Signature {
         operation: "idletime",
-        params: &[Reads::optional("seconds", ValueType::Int)],
+        params: &[Reads::optional("seconds|NONE", ValueType::Word)],
         quals: &[],
     },
     Signature {
@@ -150,6 +150,23 @@ fn paclen_of(bound: &Invocation<'_>) -> Result<Option<NonZeroU16>, Diagnostic> {
         .transpose()
 }
 
+fn idle_time_of(bound: &Invocation<'_>) -> Result<Option<IdleTime>, Diagnostic> {
+    let Some(word) = bound.word_opt("seconds|NONE")? else {
+        return Ok(None);
+    };
+    if word.eq_ignore_ascii_case(b"none") {
+        return Ok(Some(IdleTime::Never));
+    }
+    match octets::parse::<u16>(&word) {
+        Some(0) => Ok(Some(IdleTime::Station)),
+        Some(n) => Ok(Some(IdleTime::After(std::time::Duration::from_secs(n.into())))),
+        None => Err(Diagnostic::Malformed {
+            verb: bound.verb.name.clone(),
+            what: octets::between("", word, " is not a number of seconds (0-65535) or NONE"),
+        }),
+    }
+}
+
 impl NodeCommands {
     async fn perform(
         self,
@@ -163,6 +180,12 @@ impl NodeCommands {
             Self::Paclen { length: None } => Ok(Evaluated::text(state.paclen_status())),
             Self::Paclen { length: Some(n) } => Ok(Evaluated::text(state.apply_paclen(n))),
             Self::IdleTime { time: None } => Ok(Evaluated::text(state.idletime_status())),
+            Self::IdleTime { time: Some(IdleTime::Never) } if !state.proven.sysop() => {
+                Err(Diagnostic::Malformed {
+                    verb: "IDLETIME".to_owned(),
+                    what: "only the sysop may turn the idle timeout off".into(),
+                })
+            }
             Self::IdleTime { time: Some(time) } => Ok(Evaluated::text(state.apply_idletime(time))),
             Self::Connect(target) => {
                 Ok(target.call("CONNECT", &handles.packet, &handles.config).await)
@@ -228,12 +251,7 @@ impl Bound for NodeCommands {
             "bye" => Self::Bye,
             "listen" => Self::Listen { ports: listen_ports(bound)? },
             "paclen" => Self::Paclen { length: paclen_of(bound)? },
-            "idletime" => Self::IdleTime {
-                time: bound.int_opt_as::<u16>("seconds")?.map(|seconds| match seconds {
-                    0 => IdleTime::Station,
-                    n => IdleTime::After(std::time::Duration::from_secs(n.into())),
-                }),
-            },
+            "idletime" => Self::IdleTime { time: idle_time_of(bound)? },
             "connect" => {
                 Self::Connect(Target::parse(bound.text_opt("target")?.unwrap_or_default())?)
             }

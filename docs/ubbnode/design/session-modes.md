@@ -283,8 +283,9 @@ A session is idle when nothing has passed in either direction for its
 `station.idle_limit`, which is five minutes by default and may be `Never`
 ([config](../../stationd/config.md)).  `IDLETIME n` sets a limit of `n`
 seconds for the one session, `IDLETIME 0` goes back to the station's, and
-`IDLETIME` alone shows the one in force.  A session whose limit is `Never`
-is not ended for being idle.
+`IDLETIME` alone shows the one in force.  `IDLETIME NONE` sets the session's
+limit to `Never`, and only the sysop may give it.  A session whose limit is
+`Never` is not ended for being idle.
 
 A line the user types is activity, and so is text on its way to the user,
 because a listing of 40 KB takes five minutes or more at 1200 baud and the
