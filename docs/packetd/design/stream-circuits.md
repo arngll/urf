@@ -399,13 +399,11 @@ erratum.  The section "Stream sockets" of lsockemud's
 [document](../../lsockemud/design/linux-sockets.md) says so, and says
 what each call, option and flag does on one.
 
-## What changes in the packet interface
+## In the packet interface
 
-packet-api.md is the owner's document.  These are the statements it
-would need, for the owner to put in its words:
+[packet-api.md](packet-api.md) has these statements, in its own words:
 
-- "Packets" says there are no stream and datagram modes (PK3).  A
-  circuit is instead a packet circuit or a stream circuit, chosen by an
+- A circuit is a packet circuit or a stream circuit, chosen by an
   option of `Connect` and `Answer` that cannot be changed on a live
   circuit, as `every_pid` cannot.  The two options exclude each other.
 - On a stream circuit a data message has no boundary in either

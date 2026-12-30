@@ -1039,9 +1039,8 @@ prints them.  A user of the node sees them with `FNODES` and in `NODES`
 
 `Info` says whether packetd does FlexNet.
 
-`packet-api.md` would change in "Routes", which today names only ROSE
-and NET/ROM routes, and in "Information and Statistics", which describes
-`Info`.  Those edits are the owner's.
+[packet-api.md](packet-api.md) says both, in "Routes" and in
+"Information and Statistics".
 
 ## Order of work
 

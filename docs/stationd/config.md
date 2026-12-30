@@ -392,8 +392,10 @@ A reserved address needs the `netrom` or `rose` block of its protocol,
 because packetd runs neither protocol without a node.  stationd refuses
 a configuration that reserves an address the node, a service or an
 interface of lsockemud's already has, and names both, because two
-programs cannot answer at one address.  An AX.25 address is not routed,
-so it needs no reservation, and `address ax25` is refused here.
+programs cannot answer at one address.  Neither NET/ROM nor ROSE routes
+to an AX.25 address, and the `flexnet` block gives the range that FlexNet
+routes to, so an AX.25 address needs no reservation, and `address ax25`
+is refused here.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

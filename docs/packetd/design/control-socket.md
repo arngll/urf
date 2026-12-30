@@ -336,9 +336,10 @@ The stanza is for a program that the configuration does not describe: any
 client of the packet API with an address of its own.  It is separate from
 the `netrom` and `rose` stanzas so that those describe the node alone.  A
 ROSE address may also be written as an `address` line of the `rose`
-stanza, and the two add to the same list.  AX.25 has no line here.  An
-AX.25 address is not routed, so nothing has to be known about it before a
-program binds it.
+stanza, and the two add to the same list.  AX.25 has no line here.
+Neither NET/ROM nor ROSE routes to an AX.25 address, so nothing has to be
+known about one before a program binds it.  FlexNet routes to a range of
+the SSIDs of one callsign, and the `flexnet` stanza gives that range.
 
 The list has to hold an address whether or not a program is listening
 there at the moment.  If it did not, an address would stop being the
@@ -541,32 +542,32 @@ it on the control socket, sends `ServeClients`, lets the test open its
 listeners, and then sends `StartPorts`.  Both sockets are files in the
 test's temporary directory, and no test of packetd needs a TCP port.
 
-## What changes in packet-api.md
+## In packet-api.md
 
 packet-api.md describes an interface and names no program or socket
-file.  It changes as follows.
+file.  It has the following.
 
 * "Technology Overview" says that the provider offers `Control` to
   whoever administers the station, apart from the services it offers its
   clients, and that a provider may not offer its client services until
   it is told to.
-* The table of RPCs moves `Configure`, `NeighborAdd`, `NeighborRemove`,
-  `RouteAdd` and `RouteRemove` to `packet.v1.Control`, and adds
+* The table of RPCs has `Configure`, `NeighborAdd`, `NeighborRemove`,
+  `RouteAdd` and `RouteRemove` in `packet.v1.Control`, with
   `ServeClients` and `StartPorts`.
-* "The Station" gains a section on bringing the provider up, which gives
+* "The Station" has a section on bringing the provider up, which gives
   the two requests and what the provider does before each.
 * "Identity" says that the identity is the only source of the station's
   NET/ROM and ROSE addresses, and describes the NET/ROM part's further
-  addresses.  Its first paragraph, which says that a name may come from
-  a client's `Bind`, is narrowed to AX.25.
+  addresses.  Its first paragraph says that only an AX.25 or ARNGLL name
+  may come from a client's `Bind`.
 * "Endpoints" says what `Bind` requires of a NET/ROM and a ROSE name,
   and describes the NET/ROM endpoint that names no address.
 * "Placing Calls" says that a NET/ROM call names its user, and where a
   call originates.
 * "Clients" says that the requests of `Control` and `Station` need no
   client descriptor.
-* "Errors" adds `ADDRESS_NOT_AVAILABLE`.
-* "Information and Statistics" adds the two facts `Info` reports.
+* "Errors" has `ADDRESS_NOT_AVAILABLE`.
+* "Information and Statistics" has the two facts `Info` reports.
 
 ## What was considered
 
