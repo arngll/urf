@@ -198,8 +198,8 @@ fn a_flexnet_block_gives_the_node_its_range_and_neighbors_and_configures_each_ne
     let identity = flexnet_given(
         r#"
 flexnet {
-    callsign "kz2x"
-    ssid_range 3 9
+    id "kz2x-3"
+    highest_ssid 9
     neighbor "N7LEM" port="vhf"
     neighbor "DB0FHN-2" port="vhf" passive=#true
 }
@@ -221,51 +221,56 @@ flexnet {
 }
 
 #[test]
+fn a_flexnet_node_given_no_highest_ssid_answers_for_its_one_address() {
+    let node = flexnet_given("flexnet { id \"KZ2X-3\"; }\n").unwrap().station.flexnet.unwrap();
+    let only = flexnet::Addresses { callsign: id("KZ2X").callsign(), ssids: Ssid::S3.into() };
+    assert_eq!(node, flexnet::wire::Node { addresses: only, neighbors: Default::default() });
+}
+
+#[test]
 fn a_flexnet_block_that_cannot_be_one_is_refused_naming_what_is_wrong() {
     let refused = |keys: &str| {
-        flexnet_given(&format!("flexnet {{\n    callsign \"KZ2X\"\n{keys}\n}}\n")).unwrap_err()
+        flexnet_given(&format!("flexnet {{\n    id \"KZ2X-3\"\n{keys}\n}}\n")).unwrap_err()
     };
-    assert_eq!(refused(""), "missing required parameter: flexnet ssid_range");
     assert_eq!(
-        refused("    ssid_range 9 3"),
-        "invalid value for flexnet ssid_range: '9 3' (the lowest SSID comes first)"
+        refused("    highest_ssid 2"),
+        "invalid value for flexnet highest_ssid: '2' (it is below the SSID of the node's address)"
     );
     assert_eq!(
-        refused("    ssid_range 0 16"),
-        "invalid value for flexnet ssid_range: '16' (an SSID is 0 to 15)"
+        refused("    highest_ssid 16"),
+        "invalid value for flexnet highest_ssid: '16' (an SSID is 0 to 15)"
     );
     assert_eq!(
-        refused("    ssid_range 0"),
-        "configuration does not match the schema:\n  \
-         line 3: \"ssid_range\" in flexnet takes 2 values, got 1"
-    );
-    assert_eq!(
-        refused("    ssid_range 0 7\n    neighbor \"N7LEM\""),
+        refused("    highest_ssid 7\n    neighbor \"N7LEM\""),
         "missing required parameter: flexnet neighbor port"
     );
     assert_eq!(
-        refused("    ssid_range 0 7\n    neighbor \"N7LEM-16\" port=\"vhf\""),
+        refused("    highest_ssid 7\n    neighbor \"N7LEM-16\" port=\"vhf\""),
         "invalid value for flexnet neighbor: 'N7LEM-16' \
          (not an address: SSID out of range (0-15): 16)"
     );
     assert_eq!(
-        refused("    ssid_range 0 7\n    neighbor \"N7LEM\" port=\"vhf\" passive=1"),
+        refused("    highest_ssid 7\n    neighbor \"N7LEM\" port=\"vhf\" passive=1"),
         "invalid value for flexnet neighbor: '1' (passive is #true or #false)"
     );
     assert_eq!(
         refused(
-            "    ssid_range 0 7\n    neighbor \"N7LEM\" port=\"vhf\"\n    \
+            "    highest_ssid 7\n    neighbor \"N7LEM\" port=\"vhf\"\n    \
              neighbor \"N7LEM\" port=\"hf\""
         ),
         "invalid value for flexnet neighbor: 'N7LEM' (listed twice)"
     );
     assert_eq!(
-        refused("    ssid_range 0 7\n    neighbor \"KZ2X-7\" port=\"vhf\""),
+        refused("    highest_ssid 7\n    neighbor \"KZ2X-7\" port=\"vhf\""),
         "invalid value for flexnet neighbor: 'KZ2X-7' (in the node's own range)"
     );
     assert_eq!(
-        flexnet_given("flexnet {\n    ssid_range 0 7\n}\n").unwrap_err(),
-        "missing required parameter: flexnet callsign"
+        flexnet_given("flexnet {\n    highest_ssid 7\n}\n").unwrap_err(),
+        "missing required parameter: flexnet id"
+    );
+    assert_eq!(
+        flexnet_given("flexnet {\n    id \"KZ2X-16\"\n}\n").unwrap_err(),
+        "invalid value for flexnet id: 'KZ2X-16' (not an address: SSID out of range (0-15): 16)"
     );
 }
 
@@ -371,19 +376,18 @@ fn an_address_of_the_nodes_own_is_not_reserved_as_well() {
 }
 
 #[test]
-fn the_flexnet_nodes_lowest_address_is_no_other_nodes() {
-    let flexnet = "flexnet {\n    callsign \"KZ2X\"\n    ssid_range 3 9\n}\n";
-    let refused = |kdl: &str| File::parse(&format!("{flexnet}{kdl}")).unwrap_err().to_string();
-    assert_eq!(
-        refused("netrom { id \"KZ2X-3\"; }\n"),
-        "the flexnet block and the netrom block are both configured at KZ2X-3"
+fn the_netrom_rose_and_flexnet_nodes_may_have_one_address() {
+    let file = File::parse(
+        r#"
+netrom { id "KZ2X-3"; }
+rose { ax25 "KZ2X-3"; address "3100123456"; }
+flexnet { id "KZ2X-3"; highest_ssid 9; }
+"#,
     );
-    assert_eq!(
-        refused("rose { ax25 \"KZ2X-3\"; address \"3100123456\"; }\n"),
-        "the flexnet block and the rose block are both configured at KZ2X-3"
-    );
-    let above = "netrom { id \"KZ2X-4\"; }\nrose { ax25 \"KZ2X-5\"; address \"3100123456\"; }\n";
-    assert!(File::parse(&format!("{flexnet}{above}")).is_ok());
+    let station = file.unwrap().identity.station;
+    assert_eq!(station.netrom.unwrap().id, id("KZ2X-3"));
+    assert_eq!(station.rose.unwrap().ax25, id("KZ2X-3"));
+    assert_eq!(station.flexnet.unwrap().addresses.lowest(), id("KZ2X-3"));
 }
 
 #[test]

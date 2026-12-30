@@ -2359,11 +2359,12 @@ port "hf" {}
 }
 
 #[test]
-fn the_flexnet_node_is_the_stations_callsign_with_the_range_of_ssids_it_is_given() {
+fn the_flexnet_node_has_the_address_it_is_given_and_those_up_to_its_highest_ssid() {
     let config = accept(
         r#"
 flexnet {
-    ssid_range 3 9
+    id "KZ2X-3"
+    highest_ssid 9
     neighbor "VK2DOT" port="vhf"
     neighbor "G8BPQ-2" port="hf" passive=#true
 }
@@ -2378,7 +2379,7 @@ flexnet {
         config.flexnet,
         Some(urf::flexnet::wire::Node {
             addresses: urf::flexnet::Addresses {
-                callsign: id("N7LEM").callsign(),
+                callsign: id("KZ2X").callsign(),
                 ssids: station::SsidRange::new(station::Ssid::S3, station::Ssid::S9).unwrap(),
             },
             neighbors: [(id("G8BPQ-2"), on("hf", true)), (id("VK2DOT"), on("vhf", false))].into(),
@@ -2388,21 +2389,34 @@ flexnet {
 }
 
 #[test]
-fn a_flexnet_block_without_a_range_or_with_its_highest_ssid_first_is_refused() {
+fn a_flexnet_block_without_an_address_or_with_a_highest_ssid_below_it_is_refused() {
     let refused = |kdl: &str| parse(kdl).unwrap_err().to_string();
-    assert_eq!(refused("flexnet {}"), "missing required parameter: flexnet ssid_range");
+    assert_eq!(refused("flexnet {}"), "missing required parameter: flexnet id");
     assert_eq!(
-        refused("flexnet { ssid_range 9 3 }"),
-        "invalid value for flexnet ssid_range: '9 3' (the lowest SSID comes first)"
+        refused("flexnet { id \"N7LEM-9\"; highest_ssid 3 }"),
+        "invalid value for flexnet highest_ssid: '3' (it is below the SSID of the node's address)"
     );
     assert_eq!(
-        refused("netrom { id \"N7LEM-3\" }\nflexnet { ssid_range 3 9 }"),
-        "the flexnet block and the netrom block are both configured at N7LEM-3"
-    );
-    assert_eq!(
-        refused("flexnet { ssid_range 3 9; neighbor \"N7LEM-4\" port=\"vhf\" }"),
+        refused("flexnet { id \"N7LEM-3\"; highest_ssid 9; neighbor \"N7LEM-4\" port=\"vhf\" }"),
         "invalid value for flexnet neighbor: 'N7LEM-4' (in the node's own range)"
     );
+}
+
+#[test]
+fn a_station_has_its_netrom_rose_and_flexnet_nodes_and_an_ax25_interface_at_one_address() {
+    let config = accept(&format!(
+        r#"{TNC}
+netrom {{ id "N7LEM-3" }}
+rose {{ ax25 "N7LEM-3"; address "3100555123" }}
+flexnet {{ id "N7LEM-3"; highest_ssid 9 }}
+lsockemud {{ interface "ax0" {{ ax25 {{ port "vhf"; id "N7LEM-3" }} }} }}
+"#
+    ));
+    let at = "N7LEM-3".parse::<station::Id>().unwrap();
+    assert_eq!(config.netrom.unwrap().id, at);
+    assert_eq!(config.rose.unwrap().node.ax25, at);
+    assert_eq!(config.flexnet.unwrap().addresses.lowest(), at);
+    assert_eq!(config.lsockemud.unwrap().interfaces.len(), 1);
 }
 
 #[test]
@@ -2777,11 +2791,6 @@ fn an_interface_of_lsockemuds_has_an_address_nothing_else_has_and_a_node_of_its_
              reserve {{ address rose \"3100617001\" }}\n{rose0}"
         )),
         "the reserve stanza and lsockemud's interface rose0 are both configured at 3100617001"
-    );
-    let ax0 = "lsockemud { interface \"ax0\" { ax25 { port \"vhf\"; id \"N7LEM-3\" } } }";
-    assert_eq!(
-        refused(&format!("flexnet {{ ssid_range 3 9 }}\n{ax0}")),
-        "the flexnet block and lsockemud's interface ax0 are both configured at N7LEM-3"
     );
     assert_eq!(
         refused(&format!("port \"vhf\" {{ address \"N7LEM\" }}\n{nr0}")),

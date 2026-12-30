@@ -765,7 +765,9 @@ impl Run {
             Layer::Links => {
                 let caller = &self.stations[0].switch;
                 let key = LinkKey { port: PORT, remote: nj7p, local: n7lem };
-                caller.dial(key, vec![], None, &[], IfLinked::Ride).expect("a call is placed")
+                caller
+                    .dial(key, switch::Route::through(vec![]), None, &[], IfLinked::Ride)
+                    .expect("a call is placed")
             }
         };
         let (reader, writer) = session.split();

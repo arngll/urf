@@ -2945,9 +2945,7 @@ fn rose_frames_on_a_port_that_runs_no_rose_do_not_hold_up_the_text_behind_them()
 #[test]
 fn what_waits_for_the_tap_of_a_layer_the_port_has_stopped_running_does_not_hold_up_the_link() {
     let (rose_tx, _rose_rx) = crossbeam_channel::bounded(1);
-    rose_tx
-        .send(switch::FromLink::AnotherPid(LinkKey::between(port::num(1), "KZ2X", "NJ7P")))
-        .unwrap();
+    rose_tx.send(switch::FromLink::ChannelClear(port::num(1))).unwrap();
     let (mut lt, frame_tx, _router) = calling_n7lem_for_the_router(rose_tx);
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
     lt.taps.0.insert(Owner::Netrom, netrom_tx);
@@ -5280,20 +5278,25 @@ fn flexnet_is_told_that_a_link_it_is_on_started_over() {
 }
 
 #[test]
-fn flexnet_is_told_of_each_frame_under_another_pid_on_its_link_and_the_text_is_discarded() {
+fn a_link_flexnet_uses_gives_each_layer_its_frames_and_flexnet_only_its_own() {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let (mut lt, frame_tx, _flexnet, flexnet_rx) = calling_n7lem_for_flexnet();
+    let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+    lt.taps.0.insert(Owner::Netrom, netrom_tx);
     n7lem_answers(&mut lt, &frame_tx);
     assert_eq!(told_flexnet(&flexnet_rx), [(key, CameUp::Called)]);
 
-    deliver(&mut lt, &frame_tx, &i_frame(0, b"hello"));
-    deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::X25Plp, b"rose"));
-    for _ in 0..2 {
-        let told = flexnet_rx.try_recv();
-        assert!(matches!(told, Ok(switch::FromLink::AnotherPid(on)) if on == key), "{told:?}");
-    }
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"netrom"));
+    let tapped = next_tapped(&netrom_rx);
+    assert_eq!((tapped.key, &tapped.data[..]), (key, &b"netrom"[..]));
+    deliver(&mut lt, &frame_tx, &i_frame(1, b"hello"));
+    deliver(&mut lt, &frame_tx, &i_frame_with(2, Pid::X25Plp, b"rose"));
     assert!(flexnet_rx.try_recv().is_err());
     assert_eq!(lt.switch.discarded().total(), switch::Discards { count: 1, bytes: 5 });
+
+    deliver(&mut lt, &frame_tx, &i_frame_with(3, Pid::FlexNet, b"flexnet"));
+    assert_eq!(&next_tapped(&flexnet_rx).data[..], b"flexnet");
+    assert!(netrom_rx.try_recv().is_err());
 }
 
 fn listening_at_nj7p(lt: &LinkThread) -> crate::listener::Arrivals {

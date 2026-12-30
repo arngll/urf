@@ -2,6 +2,7 @@
 
 use urf::station::wire::Neighbor;
 
+use super::calls_only::from_address;
 use super::digipeater::{along, digipeater};
 use super::neighbors::direct;
 use super::*;
@@ -35,6 +36,17 @@ impl Station {
             (self.routes(client).await.flexnet.len() == 3).then_some(())
         })
         .await;
+    }
+
+    async fn calls_as_w1aw(
+        &self,
+        client: &Client,
+        dial: ax25::wire::Dial,
+    ) -> Events<v1::ax25::ConnectEvent> {
+        let w1aw = self.bind_ax25(client, from_address("W1AW")).await.unwrap().endpoint;
+        let mut events = self.connect_ax25(client, &w1aw, dial).await.unwrap();
+        let _: calls::Dialed<Ax25> = dialing(&mut events).await;
+        events
     }
 
     async fn sabm_sent(&self) -> Frame {
@@ -143,6 +155,49 @@ async fn a_call_for_a_user_has_passed_our_address_before_the_flexnet_neighbors()
     station.hears(&along(ua, &[("DB0FHN", true), ("NJ7P-6", false)]));
     let circuit = connected::<Ax25>(outcome(&mut events).await);
     assert_eq!(circuit.established.via, path(&["DB0FHN"]));
+}
+
+#[tokio::test]
+async fn a_users_call_by_the_flexnet_table_goes_out_through_the_node_and_its_answer_comes_back() {
+    let station = station_with_flexnet_and(false, false);
+    let client = station.registered().await;
+    station.knows_db0fhn_hb9aj_and_vk2dot(&client).await;
+    let mut events = station.calls_as_w1aw(&client, unrouted("VK2DOT-5")).await;
+    let out = [("NJ7P-3", true), ("DB0FHN", false)];
+    assert_eq!(station.sabm_sent().await, along(sabm("W1AW", "VK2DOT-5"), &out));
+
+    let ua = Frame::response_u(id("W1AW"), id("VK2DOT-5"), Unnumbered::Ua, Final::Final);
+    station.hears(&along(ua, &[("DB0FHN", true), ("NJ7P-3", false)]));
+    let expected = ax25::wire::Established {
+        remote: id("VK2DOT-5"),
+        local: id("W1AW"),
+        via: path(&["DB0FHN"]),
+        ..over_afsk(ax25::wire::Version::V2_0)
+    };
+    assert_eq!(connected::<Ax25>(outcome(&mut events).await).established, expected);
+}
+
+#[tokio::test]
+async fn a_users_call_into_a_flexnet_neighbors_range_goes_out_through_the_node() {
+    let station = station_with_flexnet_and(false, false);
+    let client = station.registered().await;
+    station.knows_db0fhn_hb9aj_and_vk2dot(&client).await;
+    let _events = station.calls_as_w1aw(&client, unrouted("DB0FHN-12")).await;
+    let expected = along(sabm("W1AW", "DB0FHN-12"), &[("NJ7P-3", true)]);
+    assert_eq!(station.sabm_sent().await, expected);
+}
+
+#[tokio::test]
+async fn a_call_for_another_station_passes_the_digipeater_and_then_the_node() {
+    let station = station_with_flexnet_and(false, false);
+    let client = station.registered().await;
+    station.knows_db0fhn_hb9aj_and_vk2dot(&client).await;
+    let digi = station.bind_ax25(&client, digipeater("KZ2X-6")).await.unwrap().endpoint;
+    let behalf = Some(ax25::wire::Behalf { source: id("W1AW"), behind: vec![] });
+    let for_w1aw = ax25::wire::Dial { behalf, ..unrouted("VK2DOT-5") };
+    let _events = station.connect_ax25(&client, &digi, for_w1aw).await.unwrap();
+    let out = [("KZ2X-6", true), ("NJ7P-3", true), ("DB0FHN", false)];
+    assert_eq!(station.sabm_sent().await, along(sabm("W1AW", "VK2DOT-5"), &out));
 }
 
 #[tokio::test]

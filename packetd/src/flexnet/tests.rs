@@ -25,6 +25,7 @@ const UHF: port::Num = port::num(2);
 const OUR_HELLO: &[u8] = b"09   \r";
 const HELLO_UP_TO_15: &[u8] = b"0?   \r";
 const HELLO_UP_TO_7: &[u8] = b"07   \r";
+const ENTRIES_WITH_A_PLUS: &[u8] = b"3VK2DOT07123 +\r";
 const PROBE: &[u8] = &{
     let mut probe = [b' '; 201];
     probe[0] = b'2';
@@ -324,7 +325,7 @@ fn a_port_knows_a_neighbors_range_from_its_hello_until_its_link_fails() {
     assert_eq!(mode_to_n7lem_4(), default);
     node.hears(45, &link, HELLO_UP_TO_15);
     assert_eq!(mode_to_n7lem_4(), Some(il2p));
-    node.step(50, Picked::Tap(FromLink::AnotherPid(link.key)));
+    node.hears(50, &link, ENTRIES_WITH_A_PLUS);
     assert!(link.was_dropped());
     assert_eq!(mode_to_n7lem_4(), default);
 }
@@ -337,7 +338,8 @@ fn a_link_we_place_is_placed_again_1800_ticks_after_it_failed_or_went_down() {
     let first = node.placed().expect("a link placed");
     first.end.say(link_up());
     node.at(4);
-    node.step(30, Picked::Tap(FromLink::AnotherPid(first.key)));
+    node.hears(30, &first, HELLO_UP_TO_7);
+    node.hears(30, &first, ENTRIES_WITH_A_PLUS);
     assert!(first.was_dropped());
     node.at(1829);
     assert!(node.placed().is_none());
@@ -417,16 +419,6 @@ fn a_link_that_is_up_when_flexnet_starts_is_used_and_greeted_on() {
     end.say(link_up());
     node.at(1);
     assert_eq!(Link { key, end }.heard(), [OUR_HELLO]);
-}
-
-#[test]
-fn a_frame_under_another_pid_fails_the_link() {
-    let db0fhn = at("DB0FHN", UHF);
-    let mut node = Node::new(&[(db0fhn, Role::Passive)]);
-    let link = node.exchanges_with(db0fhn);
-    node.step(30, Picked::Tap(FromLink::AnotherPid(link.key)));
-    assert!(link.was_dropped());
-    assert_eq!(node.destinations(), []);
 }
 
 #[test]
@@ -527,7 +519,7 @@ fn a_destination_that_is_lost_is_withdrawn_from_the_neighbor_it_was_announced_to
 #[test]
 fn a_neighbor_whose_link_fails_is_withdrawn_with_what_it_announced() {
     let mut between = Between::announcing_vk2dot();
-    between.node.step(90, Picked::Tap(FromLink::AnotherPid(between.from_db0fhn.key)));
+    between.db0fhn_says(90, ENTRIES_WITH_A_PLUS);
     assert!(between.from_db0fhn.was_dropped());
     between.node.at(100);
     assert_eq!(between.from_n7lem.heard(), [b"3DB0FHN0?0 VK2DOT070 \r"]);

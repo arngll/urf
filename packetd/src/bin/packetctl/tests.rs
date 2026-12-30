@@ -583,8 +583,8 @@ fn a_prefix_block_is_shown_in_a_form_the_file_takes() {
 fn the_flexnet_node_is_shown_with_its_range_and_neighbors_and_each_neighbor_is_configured() {
     let file = r#"
 flexnet {
-    callsign "KZ2X"
-    ssid_range 3 9
+    id "KZ2X-3"
+    highest_ssid 9
     neighbor "N7LEM" port="vhf"
     neighbor "DB0FHN" port="udp0" passive=#true
 }

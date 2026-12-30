@@ -854,13 +854,10 @@ fn flexnet_node() -> impl Strategy<Value = flexnet::wire::Node> {
     (any::<station::Id>(), any::<station::Id>(), vec(neighbor, 0..3)).prop_map(
         |(one, other, neighbors)| {
             let ssids = [one.ssid().min(other.ssid()), one.ssid().max(other.ssid())];
-            flexnet::wire::Node {
-                addresses: flexnet::Addresses {
-                    callsign: one.callsign(),
-                    ssids: station::SsidRange::new(ssids[0], ssids[1]).unwrap(),
-                },
-                neighbors: neighbors.into_iter().collect(),
-            }
+            let ssids = station::SsidRange::new(ssids[0], ssids[1]).unwrap();
+            let addresses = flexnet::Addresses { callsign: one.callsign(), ssids };
+            let neighbors = neighbors.into_iter().filter(|(at, _)| !addresses.contains(*at));
+            flexnet::wire::Node { addresses, neighbors: neighbors.collect() }
         },
     )
 }
@@ -975,19 +972,6 @@ fn station_config() -> BoxedStrategy<crate::Config> {
             let (storage, sockets, users, messages, libexec) = kept;
             let tls = tls.or(presenting(services.as_ref()));
             let ((netrom, rose, flexnet, arngll, ports, reserve), lsockemud) = identity;
-            let callsign = station.id.callsign();
-            let flexnet = flexnet
-                .map(|node: flexnet::wire::Node| {
-                    let addresses = flexnet::Addresses { callsign, ..node.addresses };
-                    let neighbors = node.neighbors.into_iter();
-                    let neighbors = neighbors.filter(|(at, _)| !addresses.contains(*at)).collect();
-                    flexnet::wire::Node { addresses, neighbors }
-                })
-                .filter(|node| {
-                    let lowest = node.addresses.lowest();
-                    netrom.as_ref().is_none_or(|netrom| netrom.id != lowest)
-                        && rose.as_ref().is_none_or(|rose| rose.node.ax25 != lowest)
-                });
             let services = services.map(|mut services| {
                 if let Some(node) = &mut services.node {
                     node.alias = node.alias.filter(|_| netrom.is_some());
@@ -996,9 +980,7 @@ fn station_config() -> BoxedStrategy<crate::Config> {
             });
             let lsockemud = lsockemud.filter(|_| tnc.is_some()).map(|mut lsockemud| {
                 lsockemud.interfaces.retain(|interface| match interface.addressing {
-                    Addressing::Ax25 { id, .. } => {
-                        flexnet.as_ref().is_none_or(|node| node.addresses.lowest() != id)
-                    }
+                    Addressing::Ax25 { .. } => true,
                     Addressing::Netrom { id, .. } => {
                         netrom.as_ref().is_some_and(|netrom| netrom.id != id)
                             && !reserve.netrom.contains(&id)
@@ -1242,7 +1224,7 @@ fn a_rose_nodes_far_ends_are_written_as_prefix_blocks_with_their_options_in_one_
 }
 
 #[test]
-fn the_flexnet_node_is_written_with_its_range_and_which_neighbors_are_passive() {
+fn the_flexnet_node_is_written_with_its_highest_ssid_and_which_neighbors_are_passive() {
     let port = "vhf".parse::<port::Name>().unwrap();
     let id = |text: &str| text.parse::<station::Id>().unwrap();
     let neighbor = |passive| flexnet::wire::Neighbor { port: port.clone(), passive };
@@ -1255,9 +1237,18 @@ fn the_flexnet_node_is_written_with_its_range_and_which_neighbors_are_passive() 
     };
     assert_eq!(
         super::document(vec![super::flexnet(&node)]),
-        "flexnet {\n    ssid_range 3 9\n    neighbor \"DB0FHN\" port=\"vhf\" passive=#true\n    \
+        "flexnet {\n    id \"KZ2X-3\"\n    highest_ssid 9\n    \
+         neighbor \"DB0FHN\" port=\"vhf\" passive=#true\n    \
          neighbor \"N7LEM\" port=\"vhf\"\n}\n"
     );
+}
+
+#[test]
+fn a_flexnet_node_with_one_address_is_written_without_a_highest_ssid() {
+    let callsign = "KZ2X".parse::<station::Id>().unwrap().callsign();
+    let addresses = flexnet::Addresses { callsign, ssids: station::Ssid::S3.into() };
+    let node = flexnet::wire::Node { addresses, neighbors: Default::default() };
+    assert_eq!(super::document(vec![super::flexnet(&node)]), "flexnet {\n    id \"KZ2X-3\"\n}\n");
 }
 
 #[test]

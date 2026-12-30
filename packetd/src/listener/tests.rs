@@ -355,25 +355,6 @@ fn an_open_ssid_answers_every_ssid_of_its_callsign_and_no_other_callsign() {
 }
 
 #[test]
-fn an_open_ssid_answers_nothing_at_an_address_a_network_layer_keeps() {
-    let listeners = Listeners::new();
-    let vhf = port::num(1);
-    let (_id, calls) = listeners.open(Kind::Ax25, open("KZ2X"), Ports::Every);
-    listeners.keep([(id("KZ2X-3"), Owner::Flexnet)].into());
-    assert_eq!(listeners.keeper_of(id("KZ2X-3")), Some(Owner::Flexnet));
-    assert_eq!(listeners.answers(id("KZ2X-3"), vhf), Err(NotTaken::Refused));
-    assert!(!listeners.answers_at(Kind::Ax25, Called::Station(id("KZ2X-3"))));
-    assert_eq!(listeners.offer(call_to("KZ2X-3", vhf)), Err(NotTaken::Refused));
-    listeners.deliver(ui("KZ2X-3", 0xF0), vhf);
-    assert!(calls.try_take().is_none());
-
-    assert_eq!(listeners.keeper_of(id("KZ2X-4")), None);
-    assert_eq!(listeners.offer(call_to("KZ2X-4", vhf)), Ok(()));
-    listeners.keep(BTreeMap::new());
-    assert_eq!(listeners.offer(call_to("KZ2X-3", vhf)), Ok(()));
-}
-
-#[test]
 fn a_named_ssid_is_offered_the_call_before_an_open_one_though_the_open_one_names_the_port() {
     let listeners = Listeners::new();
     let on_two = Ports::named([port::num(2)]);

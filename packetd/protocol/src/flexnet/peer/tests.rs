@@ -389,12 +389,6 @@ fn a_minus_to_a_node_that_ends_its_turn_fails_the_link() {
 }
 
 #[test]
-fn a_frame_under_another_pid_fails_the_link() {
-    let mut peer = exchanging("N7LEM");
-    assert_eq!(peer.heard_another_pid(Ticks(20)), fails());
-}
-
-#[test]
 fn a_link_that_goes_down_after_the_hello_is_forgotten_and_placed_again_1800_ticks_later() {
     let mut peer = exchanging("N7LEM");
     assert_eq!(peer.went_down(Ticks(20)), tells([News::Forget]));

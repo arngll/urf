@@ -145,7 +145,7 @@ async fn an_endpoint_with_no_address_is_no_loopback_route() {
     assert_eq!(routes.loopback, []);
 }
 
-fn from_address(call: &str) -> Bind<Ax25> {
+pub(super) fn from_address(call: &str) -> Bind<Ax25> {
     Bind { name: ax25::wire::Name::calls_only(id(call), vec![]), ..ax25(call) }
 }
 

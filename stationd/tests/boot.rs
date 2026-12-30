@@ -458,7 +458,7 @@ fn a_station_whose_only_address_is_the_ttylink_port_needs_no_descriptor_socket()
 #[test]
 fn check_says_what_the_flexnet_node_is_and_who_its_neighbors_are() {
     let dir = tempfile::tempdir().unwrap();
-    let flexnet = "flexnet {\n    ssid_range 3 9\n    neighbor \"VK2DOT\" port=\"vhf0\"\n    \
+    let flexnet = "flexnet {\n    id \"N7LEM-3\"\n    highest_ssid 9\n    neighbor \"VK2DOT\" port=\"vhf0\"\n    \
                    neighbor \"G8BPQ\" port=\"udp0\" passive=#true\n}\n";
     let config = write_config(dir.path(), &station(flexnet, DESCRIPTORS));
     let output = Installed::in_one_directory().check(&config);

@@ -625,9 +625,9 @@ fn a_flexnet_block_switches_flexnet_on_and_holds_no_key() {
     assert!(on.flexnet);
     assert_eq!(on.summary().last().unwrap(), "flexnet");
     assert_eq!(
-        refusal(&with("flexnet {\n    ssid_range 0 3\n}\n")),
+        refusal(&with("flexnet {\n    highest_ssid 3\n}\n")),
         "configuration does not match the schema:\n  \
-         line 22: unknown key \"ssid_range\" in flexnet"
+         line 22: unknown key \"highest_ssid\" in flexnet"
     );
 }
 

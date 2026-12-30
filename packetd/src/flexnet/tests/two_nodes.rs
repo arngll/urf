@@ -8,7 +8,7 @@ use urf_protocol::ax25::{Final, Modulus, Seq};
 
 use super::stations::{Hops, Station, along, read, told};
 use super::*;
-use crate::api::route::{self, Route};
+use crate::api::route::{self, ByFlexnet, Route};
 use crate::listener::{Address, Kind, Ports};
 use crate::switch::IfLinked;
 
@@ -40,12 +40,12 @@ struct Pair {
 impl Pair {
     fn joined_for(ticks: u32) -> Self {
         let start = Instant::now();
-        let node = |callsign, ssids, at, role| FlexnetNode {
-            addresses: Addresses { callsign: who(callsign), ssids },
+        let node = |addresses, at, role| FlexnetNode {
+            addresses,
             neighbors: vec![FlexnetNeighbor { at, role }],
         };
-        let to_n7lem = node("KZ2X", ssids(Ssid::S3, Ssid::S9), at("N7LEM", VHF), Role::Active);
-        let to_kz2x = node("N7LEM", ssids(Ssid::S0, Ssid::S7), at("KZ2X-3", VHF), Role::Passive);
+        let to_n7lem = node(kz2x_3_to_9(), at("N7LEM", VHF), Role::Active);
+        let to_kz2x = node(n7lem_0_to_7(), at("KZ2X-3", VHF), Role::Passive);
         let mut pair = Self {
             start,
             caller: Station::new(to_n7lem, start),
@@ -70,6 +70,14 @@ impl Pair {
     }
 }
 
+fn kz2x_3_to_9() -> Addresses {
+    Addresses { callsign: who("KZ2X"), ssids: ssids(Ssid::S3, Ssid::S9) }
+}
+
+fn n7lem_0_to_7() -> Addresses {
+    Addresses { callsign: who("N7LEM"), ssids: ssids(Ssid::S0, Ssid::S7) }
+}
+
 #[test]
 fn two_nodes_learn_each_others_range_at_the_cost_their_probes_measure() {
     let nodes = Pair::joined_for(200);
@@ -77,6 +85,59 @@ fn two_nodes_learn_each_others_range_at_the_cost_their_probes_measure() {
     assert_eq!(nodes.caller.flexnet.destinations(), known);
     let known = [destination("KZ2X", (Ssid::S3, Ssid::S9), 9, at("KZ2X-3", VHF))];
     assert_eq!(nodes.called.flexnet.destinations(), known);
+}
+
+fn known_to(station: &Station) -> Vec<Addresses> {
+    station.flexnet.destinations().iter().map(|known| known.addresses).collect()
+}
+
+fn data_of(tapped: &Tapped) -> (LinkKey, &[u8]) {
+    (tapped.key, &tapped.data)
+}
+
+#[test]
+fn two_nodes_carry_netrom_and_flexnet_over_one_link() {
+    let mut nodes = Pair::joined_for(200);
+    let to_n7lem = LinkKey::between(VHF, "N7LEM", "KZ2X-3");
+    let to_kz2x = LinkKey::between(VHF, "KZ2X-3", "N7LEM");
+    let caller = nodes.caller.switch.ride(&to_n7lem, Owner::Netrom).expect("FlexNet's link");
+    nodes.run(200..210);
+    caller.send(Pid::NetRom, Bytes::from_static(b"to N7LEM")).unwrap();
+    nodes.run(210..220);
+    let heard = nodes.called.tapped_for_netrom();
+    assert_eq!(data_of(&heard), (to_kz2x, &b"to N7LEM"[..]));
+    let called = heard.session.expect("the first frame brings an end of the link");
+    called.send(Pid::NetRom, Bytes::from_static(b"to KZ2X-3")).unwrap();
+    nodes.run(220..230);
+    assert_eq!(data_of(&nodes.caller.tapped_for_netrom()), (to_n7lem, &b"to KZ2X-3"[..]));
+
+    nodes.run(230..400);
+    assert_eq!(nodes.caller.switch.link_count(), 1);
+    assert_eq!(nodes.called.switch.link_count(), 1);
+    assert_eq!(known_to(&nodes.caller), [n7lem_0_to_7()]);
+    assert_eq!(known_to(&nodes.called), [kz2x_3_to_9()]);
+}
+
+#[test]
+fn a_flexnet_fault_starts_a_shared_link_over_and_netrom_stays_on_it() {
+    let mut nodes = Pair::joined_for(200);
+    let to_n7lem = LinkKey::between(VHF, "N7LEM", "KZ2X-3");
+    let caller = nodes.caller.switch.ride(&to_n7lem, Owner::Netrom).expect("FlexNet's link");
+    nodes.run(200..210);
+    caller.send(Pid::NetRom, Bytes::from_static(b"before")).unwrap();
+    nodes.run(210..220);
+    let called = nodes.called.tapped_for_netrom().session.expect("an end of the link");
+
+    called.send(Pid::FlexNet, Bytes::from_static(ENTRIES_WITH_A_PLUS)).unwrap();
+    nodes.run(220..226);
+    assert_eq!(known_to(&nodes.caller), []);
+    nodes.run(226..500);
+    assert_eq!(known_to(&nodes.caller), [n7lem_0_to_7()]);
+    assert_eq!(known_to(&nodes.called), [kz2x_3_to_9()]);
+
+    caller.send(Pid::NetRom, Bytes::from_static(b"after")).unwrap();
+    nodes.run(500..510);
+    assert_eq!(&nodes.called.tapped_for_netrom().data[..], b"after");
 }
 
 #[test]
@@ -99,9 +160,11 @@ fn a_call_from_one_node_to_an_address_in_the_others_range_is_answered_there() {
     let switch = &nodes.caller.switch;
     let described = switch.mac(VHF).expect("the one port").described();
     let ports = [route::Port { num: VHF, address: Some(id("KZ2X")), described }];
+    let node = nodes.caller.handle.node();
     let reached = nodes.caller.flexnet.resolve(dial.destination);
+    let reached = reached.map(|reached| ByFlexnet { node, reached });
     let route = Route::of(source, &dial, false, &ports, &[], reached).expect("a route");
-    assert_eq!(route, Route::Port { port: VHF, via: Path::DIRECT });
+    assert_eq!(route, Route::Port { port: VHF, repeated: None, via: Path::DIRECT });
     let placed = route.place(switch, source, &dial, None, None, IfLinked::Ride);
     let mut dialed = placed.expect("a call placed");
 
