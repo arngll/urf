@@ -374,17 +374,65 @@ node here measures its links again and again and waits for its turn.
 ## Finding neighbors and stations
 
 FluxNet has a port setting under which a node finds its neighbors
-without being told.  The node sends a UI frame from its lowest address
-to `FLXNET` with PID 0xCE and no information, first after about 2.1
-seconds and then every 10.1 seconds.  A node that hears one from a node
-it does not know announces itself once at once, and the one whose
-address sorts lower places the link after at least 250 ms.
+without being told.  Its manual warns that a port so set can put frames
+on the air and place links with no command from anyone.
+
+The node announces itself on such a port with a UI frame from its lowest
+address to `FLXNET`, with PID 0xCE, no digipeaters and no information.
+How often depends on the speed of the channel.  FluxNet looks at its
+ports 2.1 seconds after it starts and every 10.1 seconds after that, and
+announces on a port when the last announcement there is older than
+368,640 seconds divided by the channel's bit rate: 307 seconds at 1200
+bit/s and 38 seconds at 9600 bit/s.  On a channel without a rate, such
+as one over UDP, it announces every time it looks.
+
+A node that hears an announcement on such a port looks at who sent it.
+One from its own address, or from a neighbor it was configured with, is
+ignored.  One from a neighbor that it found on the same port shows that
+the neighbor is still there.  One from a station that it found on
+another port is ignored, and so is one from a new station when the node
+has 20 neighbors already, configured and found together.  Any other
+sender is a new neighbor on that port, and the node announces itself
+once at once so that the new neighbor hears of it too.
+
+Of the two nodes, the one whose address sorts lower places the link and
+the other waits to be called.  Addresses are compared by their
+callsigns, as text filled with spaces to six characters, and then by
+their SSIDs.  The node that places the link waits at least 250 ms after
+its announcement, because a node that is called sooner has not yet taken
+the caller as a neighbor and answers it as it answers a user.  If the
+other node calls during that wait, the call is taken and none is placed.
+
+Once a minute a node looks at each neighbor that it found.  A neighbor
+whose link is up has three chances, and so has one that has announced
+itself since the last look.  One whose link is not up loses a chance,
+and when it has one left and the link is still not up it is dropped: its
+link is ended and what it announced is forgotten.  A neighbor that is
+found and never joined is therefore dropped after about three minutes of
+silence, and a neighbor whose link is up is kept however long it has not
+announced itself.
 
 A station that is in no table can be searched for.  The search is a UI
-frame with PID 0xF0 whose destination is the station and whose
-information is the 14 octets `FlexNet-Search`.  It is sent with the poll
-bit and with the searching user in the path, and a DM that comes back
-along that path is the answer.
+frame with PID 0xF0 whose source is the node, whose destination is the
+station searched for, and whose information is the 14 octets
+`FlexNet-Search`.  It has the poll bit.  Its path begins with the user
+who asked, marked as having repeated it, and goes on with the hops of a
+path that the sysop gave the node for searching; a node that was given
+none sends no search.  The frame travels as any UI frame through nodes
+does.  The station that it reaches answers as AX.25 has a station answer
+a polled frame on which it has no link, with a DM that has the final
+bit, and the DM comes back along the path reversed.  The node that
+searched knows the answer by its path, in which its own address and the
+user are all that is left, and tells the user that the station was found
+and through which hop.  FluxNet's manual calls the result a hint: the
+answer does not say which search it answers, and a DM that nobody asked
+for looks the same.
+
+A node without SSIDs for its ports searches in an older way.  It sends
+the frame, without a path, to each neighbor on a list, and a node that
+hears a search for a station that it cannot reach sends it on to its own
+list once, keeping for 30 seconds which searches it passed on.  Nothing
+comes back from such a search.
 
 ## Connections through a node
 
@@ -741,6 +789,140 @@ station is in no table and was never heard is dropped too.  That includes a
 beacon sent through the node to an address such as `BEACON`, which a plain
 digipeater would repeat.
 
+## Finding neighbors
+
+packetd finds neighbors on the ports that its own file sets to do so
+(see "Configuration"), and on no port otherwise, because such a port
+transmits without anyone asking.
+
+A neighbor that was found is a neighbor like any other.  It gets a
+`peer` and a column in the table, its link is placed and answered by the
+same calls and carries the same messages, its routes are learned and
+announced by the same rules, and the listings show it with the rest.
+Three things differ: the identity does not name it, it can be forgotten,
+and the first call to it waits a moment.  So the thread adds a neighbor
+to what it built for the configured ones at its start, and removes one,
+and tells the table and the ports as it does when a neighbor's range
+changes.  To the table a neighbor that is not there is one whose link is
+down, which `flexnet_routes.tla` covers.
+
+The rules are a fourth part of the protocol module, `discovery`, written
+without I/O as the other three are.  It keeps when each port last
+announced and, for each neighbor that was found, its port and when it
+last gave a sign of itself.  It is given the time, each announcement
+that is heard with what the thread knows of its sender, and which of the
+found neighbors have a link that is up.  It says on which ports to
+announce now, which station is a new neighbor and which of the two nodes
+calls, and which neighbors are forgotten.
+
+**Announcing.**  The announcement is the frame of "Finding neighbors and
+stations", from the node's lowest address.  A port announces when
+packetd's ports start, and every five minutes after that.  Five minutes
+is what FlexNet has at 1200 bit/s.  packetd has it on every port, where
+FluxNet announces more often on a faster channel, because one
+announcement that is heard is enough for two nodes to join and a
+neighbor whose link is up is kept without any.  On a fast channel
+packetd finds a new neighbor later than FluxNet would, by five minutes
+at most, and sooner if the neighbor announces first.
+
+The frame goes out as any UI frame of packetd's does.  On a port of the
+IP modem it goes to every address of the channel if `FLXNET` is on the
+channel's `broadcast` line.  Where it is not, the modem refuses the
+frame and nothing is sent.
+
+**Hearing.**  The switch gives the thread an announcement by the rule
+that gives the NET/ROM router its `NODES` broadcasts: a UI frame under a
+network's PID to that network's broadcast address, heard on a port that
+takes such frames, goes to the network's thread with its sender and its
+port.  For FlexNet the address is `FLXNET` and the ports are those that
+find neighbors.  An announcement that came through a digipeater is not
+taken, since a neighbor is a station on the channel.
+
+What the thread does depends on the sender:
+
+| The sender | What packetd does |
+|---|---|
+| is an address of the node's own range | nothing |
+| is the address of a neighbor found on this port | notes that the neighbor gave a sign |
+| belongs to any other neighbor: a configured one, one found on another port, or an address inside a neighbor's range | nothing |
+| is new, and the node has 20 neighbors | nothing |
+| is new | announces once at once on that port, and takes the sender as a neighbor there |
+
+Whether an address belongs to a neighbor is the question that the port
+already answers ("Configuration").  The 20 are FlexNet's limit, and they
+count configured and found neighbors together.
+
+packetd places the link to a new neighbor if the node's lowest address
+sorts below the neighbor's, by the comparison above, and waits for the
+neighbor's call if not.  It places the link three ticks after the
+announcement, which is 300 ms and the first whole number of ticks that
+is not below FluxNet's 250 ms.  A call that the neighbor places meanwhile
+is its link, as it would be for a configured neighbor.
+
+**Forgetting.**  A neighbor that was found is forgotten when three
+minutes have passed in which its link was not up and it did not announce
+itself.  This is FluxNet's three chances, said as a time.  The link
+meant is the one the thread uses for the neighbor, so a link that the
+thread has left ("Failing") does not count.  To forget a neighbor is to
+end its link if one is being placed, to drop from the table what it
+announced, as when its link fails, and to remove its `peer` and its
+column.  A neighbor whose link is up is never forgotten.
+
+Two waits of three minutes meet here.  A link that failed, and one that
+was left, is placed again after 1800 ticks.  If the neighbor has not
+announced itself by then, it is forgotten at about the same moment, and
+found again when it next announces; packetd then announces at once and
+calls 300 ms later, when the neighbor has just heard of it.  So two
+nodes that did not join try again whenever either of them announces.
+A node that is called by one it does not list answers the link, as it
+answers any station, and does not read the caller's hello; the caller
+leaves that link by the rule in "Failing".
+
+When FlexNet starts again because the identity changed, the neighbors
+that were found are lost with everything else, and are found again.
+
+packetd logs at `info` that a neighbor was found, with its port and
+which node calls, and that one was forgotten.
+
+The model `docs/packetd/formal/flexnet_neighbors.tla` checks these
+rules for two nodes on a channel, with time counted in minutes and with
+announcements that are lost, SABMs that go unanswered and links that
+fail, each a limited number of times.  From whatever minute each node
+first announces, the two end with their link up for good; a link that is
+up goes down only by failing; and no more than two announcements are
+sent at once in answer to one.  It has a configuration for each of three
+faults that these have to find: a node that forgets a neighbor by its
+announcements alone, one that answers every announcement, and a caller
+that keeps a link on which the other says nothing.  The hello on the
+link is left to `flexnet_link.tla`.
+
+## The search
+
+The search is not built with the finding of neighbors.  Part of it
+packetd does already, and the rest waits for the owner.
+
+A polled UI frame for an address that packetd answers, from a station
+with no link to it, is answered with a DM along the path reversed, as
+AX.25 says.  A search for one of the node's addresses is therefore
+answered today.  A search on its way through the node is a UI frame
+through the node, and is sent on.
+
+The DM that answers a search does not get back through the node.  The
+node sends on a UI frame, and joins two links for a SABM; a DM through
+it that belongs to no joined connection is to the node a frame for a
+link that it does not have, and goes no further.  For the search such a
+DM has to be sent on along its path, as a UI frame is.
+
+To send a search, a client has to ask for one, and nothing in the packet
+interface sends a polled UI frame and reports the DM that answers it.
+That request is the owner's to design.  FluxNet's paths for searching
+also begin with the SSID of one of the node's ports, and packetd's ports
+have no SSIDs.
+
+The older way, in which a node sends a search to a list of neighbors and
+each passes it on, is not built.  Nothing comes back from it, so it
+would put frames on the air that tell nobody anything.
+
 ## Configuration
 
 packetd does FlexNet if its own file has a `flexnet` block, as it does
@@ -750,6 +932,20 @@ ceiling, the room for destinations, the timers) have the values above
 and get keys there only when a network shows that one has to change.
 Without the block, packetd refuses an identity that names a FlexNet
 node, and PID 0xCE is one that a client may list.
+
+A port finds neighbors if its block in packetd's file has a `flexnet`
+block that says so, as its `netrom` block says whether it broadcasts:
+
+```kdl
+port "vhf" {
+    flexnet { find-neighbors #true }
+}
+```
+
+It is `#false` when left out.  packetd refuses at start a file in which
+a port finds neighbors and there is no `flexnet` block, because such a
+packetd never has a FlexNet node.  A port with the key announces nothing
+until an identity names a FlexNet node.
 
 What the node itself needs is its address, the highest SSID of its range,
 and the neighbors, each with its address, its port, and whether we place
@@ -820,14 +1016,19 @@ Each stage leaves a node that behaves correctly toward its neighbors.
 4. Connections and UI frames through the node, and with them the
    announcing of learned destinations to other neighbors.  Stations on
    our own ports can then enter the network through us.
-5. Finding neighbors by the `FLXNET` frames, and the search.
+5. Finding neighbors by the `FLXNET` frames, and the search.  The
+   finding of neighbors is built first, as "Finding neighbors" has it.
+   Of the search, passing the answering DM back through the node comes
+   next, and sending a search waits for the request that "The search"
+   says the packet interface lacks.
 
 Compression is not offered at any stage.
 
 ## Checking it
 
-Three models cover the link's hello and turns, the announcing of routes,
-and the joining of two links.  The third,
+Four models cover the link's hello and turns, the announcing of routes,
+the joining of two links, and the finding of neighbors, which
+"Finding neighbors" describes.  The third,
 `docs/packetd/formal/flexnet_through.tla`, checks that the caller gets a UA
 only while the far link is up, a DM only when the far side ended the call,
 and nothing after silence; that a link is disconnected only when everything
@@ -862,3 +1063,12 @@ its behavior be bounded by models, as that of NET/ROM and ROSE is.  The
 owner decided afterward that FlexNet is to use the mechanism that NET/ROM
 and ROSE use and be no exception to it, so its node's address is given and
 its links carry every network.
+
+On 30 December 2026, with the owner away, these were chosen for the
+finding of neighbors and are the owner's to confirm.  The key is
+`find-neighbors` in a `flexnet` block of the port in packetd's own file,
+and is off unless set.  Every port announces every five minutes,
+whatever its speed, and first when the ports start.  An announcement
+that came through a digipeater is not taken.  A neighbor is forgotten by
+a time of three minutes and not by a count of chances.  The search is
+left as "The search" says, and its older way is not built.
