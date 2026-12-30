@@ -1,7 +1,8 @@
 # packetd's switch: frames between ports, and the choice of a port
 
-This is a design for the owner to edit and approve.  Nothing in it is
-built.
+This is a design for the owner to edit and approve.  The first of its
+stages, which is the IP modem's part, is built.  Nothing of the switch in
+packetd is.
 
 ## The problem
 
@@ -25,8 +26,8 @@ spanning tree so that a frame cannot go around a loop.
 ## Where the switch belongs
 
 A first draft put that switch inside the IP modem, the program that
-carries frames over TCP and UDP, because ARNGLL does not run over the
-modem's channels today (urf-knn.68.576).  The owner decided otherwise
+carries frames over TCP and UDP, because ARNGLL did not run over the
+modem's channels then (urf-knn.68.576).  The owner decided otherwise
 on 29 December 2026:
 
 > The only reason we might want to push arngll frames over e.g. tcp or
@@ -47,13 +48,12 @@ sends what packetd gives it and gives packetd what it hears.
 ## What the modem keeps
 
 The IP modem keeps one table for each channel, which says at which
-Internet address a station is.  Today the table is keyed by an AX.25
-address and the modem refuses every frame that is not AX.25
-([ipmodemd-config.md](ipmodemd-config.md), "Which route a frame goes
-to").  For tests, the table is keyed by a station of either protocol,
-so that an ARNGLL frame goes to the address its next station was last
-heard from.  Each protocol says which stations have handled a frame and
-which station is next:
+Internet address a station is ([ipmodemd-config.md](ipmodemd-config.md),
+"Which route a frame goes to").  For tests, the table is keyed by a
+station of either protocol, so that an ARNGLL frame goes to the address
+its next station was last heard from.  This section is built.  Each
+protocol says which stations have handled a frame and which station is
+next:
 
 | | AX.25 | ARNGLL |
 | --- | --- | --- |
@@ -61,8 +61,8 @@ which station is next:
 | Next station | the first digipeater that has not repeated it, or the destination | the relay, when there is one and it has not sent the frame; otherwise the destination |
 | For every station | a UI frame whose next station is on the channel's `broadcast` line | the broadcast address or a multicast address, on a channel whose `broadcast` line allows ARNGLL's groups |
 
-A route's name pins an AX.25 station as it does today.  An ARNGLL
-station is always learned.
+A route's name pins an AX.25 station.  An ARNGLL station is always
+learned.
 
 An ARNGLL acknowledgment names no destination.  On a radio channel
 every station hears it.  On a channel of the modem's that allows
@@ -305,7 +305,8 @@ That is the use the modem's ARNGLL table is for.
 ## Stages
 
 1. The modem's table keyed by a station of either protocol, and
-   `arngll=#true`.  ARNGLL can then be tested over the modem.
+   `arngll=#true`.  This stage is built, and ARNGLL can be tested over
+   the modem.
 2. The model.
 3. Bridged ports, learning, where a frame goes, hellos and the tree,
    together.  Bridging without the tree fails open, so it is not built
@@ -331,14 +332,15 @@ That is the use the modem's ARNGLL table is for.
 3. Whether AX.25 frames should be bridged too.  The draft says no.
 4. The hello: its form, its period, and whether an operator should be
    able to choose the root.
-5. The words: `bridge` in a port block, and `arngll=#true` on the
-   modem's `broadcast` line.
+5. The word `bridge` in a port block.  The modem's word, `arngll=#true`
+   on the `broadcast` line, is built as written.
 6. A frame longer than the other port carries.  The draft has not said
    what happens; dropping it and counting it is the plain answer, and a
    beacon's PHY-MTU is what a sender has to go by.
 7. Whether the modem should send an ARNGLL acknowledgment to every
    address of a channel, as written, or remember where the frame it
-   answers came from.  The first is simpler and is enough for a test.
+   answers came from.  The first is simpler and is enough for a test,
+   and it is what is built.
 8. Layer three over more than one port: the four points under that
    heading.  It could be a document of its own once they are settled.
 9. The ARNGLL specification.  I searched it for bridging, switching,

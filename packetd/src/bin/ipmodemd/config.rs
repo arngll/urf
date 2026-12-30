@@ -5,17 +5,16 @@ use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
-use urf::kdl::schema::{
-    Args, Kind, Positional, Section, Type, key, kind, some_values, values, with,
-};
+use urf::kdl::schema::{Args, Kind, Positional, Section, Type, key, kind, values, with};
 use urf::kdl::{
-    Error, Invalid, argument, arguments, audited, block, integer_of, invalid, kdl_strings,
-    kdl_usize, listen_address, nodes_named, ranged, shown, string_of,
+    Error, Invalid, argument, arguments, audited, block, integer_of, invalid, kdl_node, kdl_usize,
+    listen_address, nodes_named, ranged, shown, string_of,
 };
 use urf::listen::Listen;
-use urf::station::{Callsign, Id, Pattern};
+use urf::station::{Callsign, Id};
 
 use super::Framing;
+use super::hops::Broadcast;
 use super::peer::{Address, Families, Host};
 use super::routes::{Station, pattern};
 
@@ -27,8 +26,10 @@ static LISTEN_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
 
 const ROUTE: Args = Args { positional: Positional::AtLeast(4), properties: &["alias", "from"] };
 
+const BROADCAST: Args = Args { positional: Positional::AtLeast(1), properties: &["arngll"] };
+
 static CHANNEL: Section = Section {
-    keys: &[with("broadcast", Type::Value, some_values()), with("route", Type::Values, ROUTE)],
+    keys: &[with("broadcast", Type::Value, BROADCAST), with("route", Type::Values, ROUTE)],
 };
 
 static FILE: Section = Section {
@@ -64,7 +65,7 @@ pub(crate) enum Bind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Channel {
     pub(crate) name: String,
-    pub(crate) broadcast: Vec<Pattern>,
+    pub(crate) broadcast: Broadcast,
     pub(crate) routes: Vec<Route>,
 }
 
@@ -188,13 +189,14 @@ impl Config {
         out.extend(self.udp.iter().map(|s| format!("socket {}: udp {}", s.name, s.bind)));
         out.extend(self.tcp.iter().map(|s| format!("socket {}: tcp {}", s.name, s.bind)));
         for channel in &self.channels {
-            if !channel.broadcast.is_empty() {
-                let names: Vec<String> = channel
-                    .broadcast
-                    .iter()
-                    .map(|name| Station::Named(*name).to_string())
-                    .collect();
-                out.push(format!("channel {} broadcast: {}", channel.name, names.join(" ")));
+            let Broadcast { names, arngll } = &channel.broadcast;
+            if !names.is_empty() {
+                let mut words: Vec<String> =
+                    names.iter().map(|name| Station::Named(*name).to_string()).collect();
+                if *arngll {
+                    words.push("arngll=#true".to_owned());
+                }
+                out.push(format!("channel {} broadcast: {}", channel.name, words.join(" ")));
             }
             out.extend(channel.routes.iter().map(|route| {
                 let reach = self.described(&route.reach);
@@ -447,12 +449,22 @@ fn parse_bind(key: &str, host: &KdlValue, port: &KdlValue) -> Result<Bind, Inval
     Ok(Bind::One(SocketAddr::new(ip, port)))
 }
 
-fn parse_broadcast(channel: &KdlDocument) -> Result<Vec<Pattern>, Invalid> {
-    let names = kdl_strings(channel, "broadcast")?;
-    names
-        .iter()
-        .map(|name| pattern(name).map_err(|e| invalid("broadcast", name, e.to_string())))
-        .collect()
+fn parse_broadcast(channel: &KdlDocument) -> Result<Broadcast, Invalid> {
+    let Some(node) = kdl_node(channel, "broadcast") else { return Ok(Broadcast::default()) };
+    let names = arguments(node)
+        .map(|name| {
+            let name = string_of("broadcast", name)?;
+            pattern(&name).map_err(|e| invalid("broadcast", &name, e.to_string()))
+        })
+        .collect::<Result<_, _>>()?;
+    let arngll = match node.get("arngll") {
+        None => false,
+        Some(KdlValue::Bool(allowed)) => *allowed,
+        Some(other) => {
+            return Err(invalid("broadcast arngll", shown(other), "expected #true or #false"));
+        }
+    };
+    Ok(Broadcast { names, arngll })
 }
 
 fn parse_peer(key: &str, words: &[&KdlValue]) -> Result<Address, Invalid> {

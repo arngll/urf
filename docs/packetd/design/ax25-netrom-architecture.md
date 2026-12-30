@@ -5689,30 +5689,34 @@ send it: its bytes and then a CRC-16/X.25 trailer, low byte first, in a
 UDP datagram.  The trailer is checked and stripped on receipt, so packetd
 sees what was on the air.  AX.25 and ARNGLL bytes are received alike,
 which is what ARNGLL over UDP means, neither specification defining an
-encapsulation.  Only AX.25 frames are sent, because ipmodemd finds the
-address a frame goes to from the frame's AX.25 path.
+encapsulation.  They are sent alike too, each to the address of the
+station that has to handle it next.
 
 ipmodemd reads its sockets and channels from a file of its own, which
 [ipmodemd-config.md](ipmodemd-config.md) describes.  A channel has a
 route for each station on it, named for the station, which says where
 the station is.  So one port of packetd's reaches every station of a
-channel, and ipmodemd chooses where each frame goes.  The frame is for
-the next station that has to handle it, the first digipeater that has
-not repeated it or else the destination.  If a route is named for that
-station, or for its callsign with any SSID, the frame goes there.  If
-none is, it goes to the address the station was last heard from, since
-ipmodemd learns from each frame it receives that the source and the
-digipeaters that repeated it are at the address it came from.  It
+channel, and ipmodemd chooses where each frame goes.  An AX.25 frame is
+for the next station that has to handle it, the first digipeater that
+has not repeated it or else the destination.  If a route is named for
+that station, or for its callsign with any SSID, the frame goes there.
+If none is, it goes to the address the station was last heard from,
+since ipmodemd learns from each frame it receives that the source and
+the digipeaters that repeated it are at the address it came from.  It
 forgets a station after an hour without a frame from it, and remembers
-at most 1024 on a channel, dropping the one heard longest ago for a
-new one, so that a sender of invented addresses cannot fill its
-memory.  A UI frame for a destination that the channel's `broadcast`
-line names, as it does `NODES` on a channel that carries NET/ROM, goes
-to every address of the channel, once to each.  Any other frame for a
-station that is neither named nor learned is not sent, and the answer
-to packetd names the station.  No frame of a link can therefore reach
-more than one host.  `Routes` in `ipmodemd/routes.rs` makes the choice,
-without I/O.
+at most 1024 on a channel, dropping the one heard longest ago for a new
+one, so that a sender of invented addresses cannot fill its memory.  A
+UI frame for a destination that the channel's `broadcast` line names, as
+it does `NODES` on a channel that carries NET/ROM, goes to every address
+of the channel, once to each.  Any other frame for a station that is
+neither named nor learned is not sent, and the answer to packetd names
+the station.  No frame of a link can therefore reach more than one host.
+An ARNGLL frame is for its relay, if it has one that has not sent it, or
+else its destination, and goes to the address that station was last
+heard from.  One for a group address, or an acknowledgment, goes to
+every address of a channel whose `broadcast` line says `arngll=#true`
+and is refused on any other.  `Routes` in `ipmodemd/routes.rs` makes the
+choice, without I/O.
 
 A route gives its host by IP address or by DNS name, as many AXUDP
 stations have only a dynamic DNS name to be known by.  A task for each

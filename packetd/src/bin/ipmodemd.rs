@@ -14,7 +14,8 @@
 //! two-byte CRC-16/X.25 trailer, low byte first.  The trailer is
 //! checked and stripped before delivery, so what packetd sees is what
 //! was on the air, and an ARNGLL acknowledgment's CRC matches.  A
-//! nine-byte datagram is a keepalive, not a frame, and is dropped.
+//! nine-byte datagram that is not an ARNGLL frame is a keepalive, and
+//! is dropped.
 //! AX.25 and ARNGLL bytes alike are received: that is what ARNGLL over
 //! UDP means, since neither specification defines an encapsulation.
 //!
@@ -88,6 +89,8 @@ mod callers;
 mod config;
 #[path = "ipmodemd/heard.rs"]
 mod heard;
+#[path = "ipmodemd/hops.rs"]
+mod hops;
 #[path = "ipmodemd/peer.rs"]
 mod peer;
 #[path = "ipmodemd/routes.rs"]
@@ -105,7 +108,7 @@ mod testing;
 /// complemented.
 const GOOD: u16 = 0x0F47;
 
-/// The length of a keepalive datagram, which is not a frame.
+/// The length of a keepalive datagram.
 const KEEPALIVE: usize = 9;
 
 const LONGEST_BODY: usize = 65_535;
@@ -241,13 +244,14 @@ fn with_trailer(frame: &[u8]) -> Vec<u8> {
 /// The frame in a datagram, if it is one: not a keepalive, and its
 /// trailer agrees with its bytes.
 fn frame_in(datagram: &[u8]) -> Option<&[u8]> {
-    if datagram.len() == KEEPALIVE || datagram.len() < 3 {
+    if datagram.len() < 3 || protocol::fcs::X25.checksum(datagram) != GOOD {
         return None;
     }
-    if protocol::fcs::X25.checksum(datagram) != GOOD {
+    let frame = &datagram[..datagram.len() - 2];
+    if datagram.len() == KEEPALIVE && hops::Frame::parse(frame).is_none() {
         return None;
     }
-    Some(&datagram[..datagram.len() - 2])
+    Some(frame)
 }
 
 fn first_frame(alias: Callsign, from: station::Id) -> Bytes {
@@ -412,11 +416,7 @@ impl Channel {
         let (received, _) = broadcast::channel(CHANNEL_DEPTH);
         let reception = Arc::new(Reception {
             channel: channel.name.clone(),
-            stations: Mutex::new(Stations::new(
-                routes,
-                channel.broadcast.iter().copied(),
-                open_sockets,
-            )),
+            stations: Mutex::new(Stations::new(routes, channel.broadcast.clone(), open_sockets)),
             received,
         });
         let peers = remotes

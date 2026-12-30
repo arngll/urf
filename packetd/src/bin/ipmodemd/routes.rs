@@ -5,11 +5,11 @@ use std::fmt;
 use std::str::FromStr;
 
 use tokio::time::Instant;
-use urf::ax25::codec::Addressed;
+use urf::arngll::HamAddr;
 use urf::station::{self, Callsign, Id, Pattern};
-use urf_protocol::ax25::UnnumberedKind;
 
 use super::heard;
+use super::hops::{Broadcast, Frame, Hop, To};
 
 const MOST_LEARNED: usize = 1024;
 
@@ -52,27 +52,37 @@ impl fmt::Display for Station {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum NotSent {
     #[error("no route names {0} and it has not been heard")]
-    Unknown(Id),
-    #[error("the frame is not AX.25, so the station it is for is not known")]
-    NotAx25,
+    Unknown(Hop),
+    #[error("the frame is neither AX.25 nor ARNGLL, so the station it is for is not known")]
+    Unreadable,
+    #[error(
+        "the frame is for the ARNGLL group {0}, and the channel's broadcast line does not say \
+         arngll=#true"
+    )]
+    Group(HamAddr),
+    #[error(
+        "an ARNGLL acknowledgment names no destination, and the channel's broadcast line does \
+         not say arngll=#true"
+    )]
+    Acknowledgment,
 }
 
 #[derive(Debug)]
 pub(crate) struct Routes<A> {
     named: HashMap<Pattern, A>,
-    broadcast: Vec<Pattern>,
-    learned: heard::Table<Id, A>,
+    broadcast: Broadcast,
+    learned: heard::Table<Hop, A>,
     addresses: Vec<A>,
 }
 
 impl<A: Copy + Eq> Routes<A> {
     pub(crate) fn new(
         routes: impl IntoIterator<Item = (Station, A)>,
-        broadcast: impl IntoIterator<Item = Pattern>,
+        broadcast: Broadcast,
     ) -> Self {
         let mut this = Self {
             named: HashMap::new(),
-            broadcast: broadcast.into_iter().collect(),
+            broadcast,
             learned: heard::Table::holding(MOST_LEARNED),
             addresses: Vec::new(),
         };
@@ -98,33 +108,29 @@ impl<A: Copy + Eq> Routes<A> {
 
     pub(crate) fn heard(&mut self, frame: &[u8], from: A, now: Instant) {
         self.learned.forget_silent(now);
-        let Ok(frame) = Addressed::parse(frame) else { return };
-        let path = frame.path();
-        let repeaters = path.hops().filter(|&(_, repeated)| repeated).map(|(id, _)| id);
-        for id in std::iter::once(*path.src_id()).chain(repeaters) {
-            if self.named(id).is_none() {
-                self.learned.heard(id, from, now);
+        let Some(frame) = Frame::parse(frame) else { return };
+        for hop in frame.handled_by() {
+            if self.named(hop).is_none() {
+                self.learned.heard(hop, from, now);
             }
         }
     }
 
     pub(crate) fn addresses_for(&mut self, frame: &[u8], now: Instant) -> Result<Vec<A>, NotSent> {
         self.learned.forget_silent(now);
-        let frame = Addressed::parse(frame).map_err(|_| NotSent::NotAx25)?;
-        let next = frame.path().next_hop();
-        let is_ui = frame.unnumbered() == Some(UnnumberedKind::Ui);
-        if is_ui && self.broadcast.iter().any(|name| name.matches(&next)) {
-            return Ok(self.addresses.clone());
-        }
+        let frame = Frame::parse(frame).ok_or(NotSent::Unreadable)?;
+        let next = match frame.goes_to(&self.broadcast)? {
+            To::Every => return Ok(self.addresses.clone()),
+            To::Next(next) => next,
+        };
         self.named(next)
             .or_else(|| self.learned.get(&next).copied())
             .map(|address| vec![address])
             .ok_or(NotSent::Unknown(next))
     }
 
-    fn named(&self, id: Id) -> Option<A> {
-        let every_ssid = Pattern { callsign: id.callsign(), ssid: None };
-        self.named.get(&id.into()).or_else(|| self.named.get(&every_ssid)).copied()
+    fn named(&self, hop: Hop) -> Option<A> {
+        hop.route_names()?.iter().find_map(|name| self.named.get(name)).copied()
     }
 }
 

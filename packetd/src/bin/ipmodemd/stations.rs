@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
 use tokio::time::Instant;
-use urf::station::Pattern;
 
 use super::heard;
+use super::hops::Broadcast;
 use super::routes::{NotSent, Routes, Station};
 
 const MOST_STRANGERS: usize = 64;
@@ -26,7 +26,7 @@ pub(crate) struct Stations {
 impl Stations {
     pub(crate) fn new(
         peers: impl IntoIterator<Item = (Station, usize)>,
-        broadcast: impl IntoIterator<Item = Pattern>,
+        broadcast: Broadcast,
         open_sockets: impl IntoIterator<Item = usize>,
     ) -> Self {
         let peers = peers.into_iter().map(|(station, peer)| (station, Address::Peer(peer)));
