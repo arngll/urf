@@ -1093,7 +1093,7 @@ node.  FluxNet sends each frame of an AXUDP port to every peer of the
 port, so each packetd also hears what FluxNet sends the other, and the
 frames that the tests list include those.
 
-The last test puts one packetd between another and FluxNet, so that the
+Another test puts one packetd between another and FluxNet, so that the
 farther packetd hears only the nearer one.  FluxNet's node then lists
 the farther packetd as a destination through the nearer at a cost of 3,
 which it can only have from what the nearer one announced.  A client of
@@ -1114,9 +1114,20 @@ node whose SABM is answered takes twice the time its call took as its
 first sample, and which node that is depends on which was started
 first.
 
-Not yet tried against FluxNet are a UI frame through a node, a
-withdrawal, and the search.  After FluxNet comes a FlexNet or XNet node
-on the air or over AXUDP.
+Two tests stop a packetd and wait for the other nodes to drop the route
+to it.  The stopped node says nothing as it goes, so its neighbor learns
+that it is gone only when the link between them fails.  In the first
+test the stopped node is the one behind another packetd.  The nearer
+packetd's link to it fails, the nearer one removes the destination and
+withdraws it, and FluxNet's node no longer lists it.  In the second test
+FluxNet is between the two.  FluxNet's link to the stopped node fails,
+FluxNet withdraws the destination, and the packetd that is left lists
+FluxNet's range alone.  Each took about 45 seconds from the stop when
+the tests were first run.
+
+Not yet tried against FluxNet are a UI frame through a node and the
+search.  After FluxNet comes a FlexNet or XNet node on the air or over
+AXUDP.
 
 FluxNet's AX.25 answers neither an XID nor a SABME.  It says nothing to
 either.  When packetd has not been told a station's version it sends

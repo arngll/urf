@@ -27,7 +27,7 @@ const HIGHEST_SSID: u8 = 5;
 const USER: &str = "K2USR";
 const PORT: &str = "axudp";
 const AXUDP_GUEST: u16 = 10193;
-const PATIENCE: Duration = Duration::from_secs(90);
+const PATIENCE: Duration = Duration::from_secs(180);
 const BETWEEN_LISTINGS: Duration = Duration::from_millis(200);
 
 type Call = (ax25::wire::Name, ax25::wire::Dial);
@@ -449,11 +449,15 @@ fn a_users_call_through_one_packetd_to_an_address_of_another_names_the_node_it_e
     );
 }
 
-#[test]
-fn fluxnet_learns_of_a_packetd_beyond_another_and_takes_a_call_that_the_nearer_passes_on() {
+fn w3urf_behind_k1urf() -> (Network, [Node; 2]) {
     let k1urf = Ours { routes: &[TO_N1FLX, Route { to: "W3URF", udp: W3URF.udp }], ..K1URF };
     let w3urf = Ours { routes: &[Route { to: "K1URF", udp: K1URF.udp }], ..W3URF };
-    let (network, [mut k1urf, w3urf]) = Network::start("N1FLX", &[k1urf, w3urf]);
+    Network::start("N1FLX", &[k1urf, w3urf])
+}
+
+#[test]
+fn fluxnet_learns_of_a_packetd_beyond_another_and_takes_a_call_that_the_nearer_passes_on() {
+    let (network, [mut k1urf, w3urf]) = w3urf_behind_k1urf();
     network.destinations_settle_at(
         &k1urf,
         &[through("N1FLX", "N1FLX", Ssid::S3, 1), through("W3URF", "W3URF", Ssid::S5, 1)],
@@ -521,4 +525,40 @@ fn configured_as_neighbors_packetd_and_fluxnet_join_when_each_places_the_link() 
     assert_eq!(found.addresses, Addresses { callsign: who("N1FLX"), ssids }, "{}", network.log());
     assert_eq!(found.neighbor, id("N1FLX"));
     assert_eq!(found.port, port_named(PORT));
+}
+
+#[test]
+fn packetd_withdraws_a_packetd_beyond_it_that_is_gone_and_fluxnet_drops_the_route() {
+    let (network, [k1urf, w3urf]) = w3urf_behind_k1urf();
+    network.fluxnet_tells_a_user(
+        &k1urf,
+        ax25_dial("N1FLX", USER, PORT),
+        "[FluxNet node N1FLX]  type HELP\r=>Destinations:\r  N1FLX via local (0)\r  \
+         K1URF via K1URF (1)\r  W3URF via K1URF (3)\r=>73!\r",
+    );
+    drop(w3urf);
+    network.destinations_settle_at(&k1urf, &[through("N1FLX", "N1FLX", Ssid::S3, 1)]);
+    network.fluxnet_tells_a_user(
+        &k1urf,
+        ax25_dial("N1FLX", USER, PORT),
+        "[FluxNet node N1FLX]  type HELP\r=>Destinations:\r  N1FLX via local (0)\r  \
+         K1URF via K1URF (1)\r=>73!\r",
+    );
+}
+
+#[test]
+fn fluxnet_withdraws_a_packetd_beyond_it_that_is_gone_and_packetd_drops_the_route() {
+    let (network, [k1urf, w3urf]) = Network::start("N1FLX", &[K1URF, W3URF]);
+    network.destinations_settle_at(
+        &k1urf,
+        &[through("N1FLX", "N1FLX", Ssid::S3, 1), through("N1FLX", "W3URF", Ssid::S5, 3)],
+    );
+    drop(w3urf);
+    network.destinations_settle_at(&k1urf, &[through("N1FLX", "N1FLX", Ssid::S3, 1)]);
+    network.fluxnet_tells_a_user(
+        &k1urf,
+        ax25_dial("N1FLX", USER, PORT),
+        "[FluxNet node N1FLX]  type HELP\r=>Destinations:\r  N1FLX via local (0)\r  \
+         K1URF via K1URF (1)\r=>73!\r",
+    );
 }
