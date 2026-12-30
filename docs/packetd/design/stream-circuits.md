@@ -302,7 +302,9 @@ the octets it has put on the air in I frames, and the frames it lost.
 The estimate of h is the second divided by the first.  Both are halved
 whenever the octets pass a fixed horizon, so the estimate follows the
 channel and old history fades.  The horizon is 8192 octets, about a
-minute of sending at 1200 baud.
+minute of sending at 1200 baud.  The counts keep fractions when they
+are halved, because one lost frame rounded to none or to two would change
+the estimate.
 
 A frame is counted lost when the far end asks for it again, by a REJ or
 an SREJ that names it, or when the answer to a poll shows that it did
