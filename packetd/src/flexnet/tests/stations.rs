@@ -41,6 +41,14 @@ pub(super) struct Station {
 
 impl Station {
     pub(super) fn new(node: FlexnetNode, now: Instant) -> Self {
+        Self::on_ports(node, now, |mac| mac)
+    }
+
+    pub(super) fn on_ports(
+        node: FlexnetNode,
+        now: Instant,
+        set: impl Fn(port::Mac) -> port::Mac,
+    ) -> Self {
         let own = id(&node.addresses.callsign);
         let versions: BTreeMap<station::Id, Version> =
             node.neighbors.iter().map(|neighbor| (neighbor.at.id, Version::V20)).collect();
@@ -60,7 +68,7 @@ impl Station {
                 flexnet: Some(node.addresses),
                 ..port::Answers::default()
             });
-            (Arc::new(mac), wire)
+            (Arc::new(set(mac)), wire)
         };
         let [(vhf, vhf_wire), (uhf, uhf_wire)] = ["vhf", "uhf"].map(port);
         let wires = BTreeMap::from([(VHF, vhf_wire), (UHF, uhf_wire)]);
@@ -71,8 +79,6 @@ impl Station {
         let taps = [(Owner::Netrom, netrom_tx.into()), (Owner::Flexnet, tap_tx.into())];
         let taps = switch::Taps(taps.into());
         let switch = switch.with_taps(taps);
-        let neighbors = node.neighbors.iter().map(|neighbor| neighbor.at);
-        switch.neighbors_are(Owner::Flexnet, neighbors.collect());
         let setup = Setup { switch: switch.clone(), node, neighbors: Vec::new(), tap };
         let (handle, flexnet) = build(setup, now);
         let management = Management::new(switch.clone());

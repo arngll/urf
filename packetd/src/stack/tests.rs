@@ -198,7 +198,7 @@ fn razors_nodes_from(neighbor: &str) -> switch::FromLink {
     let alias = Alias::new("RAZOR").expect("an alias");
     let nodes = Nodes { alias, entries: vec![] };
     let via = Via { id: id(neighbor), port: VHF };
-    switch::FromLink::Nodes { via, info: nodes.encode().into() }
+    switch::FromLink::Broadcast { via, info: nodes.encode().into() }
 }
 
 #[test]

@@ -567,6 +567,52 @@ fn a_failed_link_removes_every_route_through_the_neighbor() {
     assert_eq!(table.owed(a(), ALL), []);
 }
 
+fn a_new_neighbor() -> station::Id {
+    id("DB0NEW")
+}
+
+fn table_with_a_neighbor_added() -> Table {
+    let mut table = joined_table();
+    announce(&mut table, a(), cost(100));
+    table.add_neighbor(a_new_neighbor());
+    table
+}
+
+#[test]
+fn a_neighbor_added_later_is_owed_nothing_until_its_hello_and_then_what_every_neighbor_is() {
+    let mut table = table_with_a_neighbor_added();
+    assert_eq!(table.owed(a_new_neighbor(), ALL), []);
+    assert_eq!(table.range_of(a_new_neighbor()), None);
+    join(&mut table, a_new_neighbor(), 20);
+    assert_eq!(owed_for(&table, a_new_neighbor(), x(), ALL), Some(cost(136)));
+    assert_eq!(owed_to_b(&table), Some(cost(136)));
+}
+
+#[test]
+fn a_neighbor_added_later_is_learned_from() {
+    let mut table = table_with_a_neighbor_added();
+    join(&mut table, a_new_neighbor(), 20);
+    announce(&mut table, a_new_neighbor(), cost(50));
+    assert_eq!(via_and_cost(&table, x()), Some((a_new_neighbor(), 50)));
+    assert_eq!(via_and_cost(&table, a_new_neighbor()), Some((a_new_neighbor(), 20)));
+}
+
+#[test]
+fn a_neighbor_that_is_removed_takes_its_routes_and_what_it_was_owed_with_it() {
+    let mut table = table_with_a_neighbor_added();
+    join(&mut table, a_new_neighbor(), 20);
+    announce(&mut table, a_new_neighbor(), cost(50));
+    table.remove_neighbor(a_new_neighbor());
+    assert_eq!(via_and_cost(&table, x()), Some((a(), 100)));
+    assert_eq!(via_and_cost(&table, a_new_neighbor()), None);
+    assert_eq!(table.owed(a_new_neighbor(), ALL), []);
+
+    announce(&mut table, a_new_neighbor(), cost(50));
+    join(&mut table, a_new_neighbor(), 20);
+    assert_eq!(via_and_cost(&table, x()), Some((a(), 100)));
+    assert_eq!(table.range_of(a_new_neighbor()), None);
+}
+
 #[test]
 fn a_neighbor_that_asks_again_is_sent_what_it_was_sent_before_and_nothing_else() {
     let mut table = joined_table();

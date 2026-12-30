@@ -15,6 +15,7 @@ use crate::served::Thread as _;
 use crate::session::{self, Attachment, Closed, Received, Request};
 use crate::switch::{Command as Asked, Served};
 
+mod finding;
 mod passing;
 mod stations;
 mod two_nodes;
@@ -83,6 +84,7 @@ struct Node {
     handle: Handle,
     switch: switch::Handle,
     asked: crossbeam_channel::Receiver<Asked>,
+    wires: BTreeMap<port::Num, crossbeam_channel::Receiver<port::Leaving>>,
     start: Instant,
 }
 
@@ -94,24 +96,32 @@ impl Node {
     }
 
     fn waiting(neighbors: &[(Via<port::Num>, Role)]) -> Self {
+        Self::waiting_on(neighbors, |_, mac| mac)
+    }
+
+    fn waiting_on(
+        neighbors: &[(Via<port::Num>, Role)],
+        set: impl Fn(port::Num, port::Mac) -> port::Mac,
+    ) -> Self {
         let range = Addresses { callsign: who("KZ2X"), ssids: ssids(Ssid::S3, Ssid::S9) };
-        let mac = |name| {
-            let (port_tx, _) = crossbeam_channel::unbounded();
-            let mac = port::Mac::for_tests(name, id("KZ2X"), port_tx);
+        let port = |(num, name)| {
+            let (wire_tx, wire) = crossbeam_channel::unbounded();
+            let mac = set(num, port::Mac::for_tests(name, id("KZ2X"), wire_tx));
             mac.answer(port::Answers {
                 address: Some(id("KZ2X")),
                 layer3: [(Owner::Flexnet, id("KZ2X-3"))].into(),
                 flexnet: Some(range),
                 ..port::Answers::default()
             });
-            Arc::new(mac)
+            ((num, Arc::new(mac)), (num, wire))
         };
-        let ports = Arc::new(BTreeMap::from([(VHF, mac("vhf")), (UHF, mac("uhf"))]));
+        let (ports, wires): (BTreeMap<_, _>, BTreeMap<_, _>) =
+            [(VHF, "vhf"), (UHF, "uhf")].into_iter().map(port).unzip();
+        let ports = Arc::new(ports);
         let (switch, asked) = switch::Handle::waiting(ports, id("KZ2X"));
         let (tap_tx, tap) = crossbeam_channel::unbounded();
         let taps = switch::Taps([(Owner::Flexnet, tap_tx.into())].into());
         let switch = switch.with_taps(taps);
-        switch.neighbors_are(Owner::Flexnet, neighbors.iter().map(|(at, _)| *at).collect());
         let node = FlexnetNode {
             addresses: range,
             neighbors: neighbors.iter().map(|&(at, role)| FlexnetNeighbor { at, role }).collect(),
@@ -119,7 +129,7 @@ impl Node {
         let start = Instant::now();
         let (handle, flexnet) =
             build(Setup { switch: switch.clone(), node, neighbors: Vec::new(), tap }, start);
-        Self { flexnet, handle, switch, asked, start }
+        Self { flexnet, handle, switch, asked, wires, start }
     }
 
     fn step(&mut self, ticks: u32, picked: Picked<FromLink, Command, ()>) {

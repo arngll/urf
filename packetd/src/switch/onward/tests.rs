@@ -275,7 +275,7 @@ fn a_nodes_broadcast_goes_to_every_other_port_and_is_also_taken() {
     let station = Switched { handle, leaving };
     let raw = Frame::ui(id("NODES"), id("KZ2X"), &[], Pid::NetRom, b"nodes").encode();
     assert_eq!(station.sent_after_hearing(VHF, &raw), on(&[UHF, HF], &raw));
-    assert!(matches!(tapped.try_recv(), Ok(FromLink::Nodes { .. })));
+    assert!(matches!(tapped.try_recv(), Ok(FromLink::Broadcast { .. })));
 }
 
 #[test]

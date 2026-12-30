@@ -26,6 +26,7 @@ impl PortConfig {
             }),
             ax25: Ax25Params::default(),
             netrom: Some(PortNetrom::default()),
+            find_flexnet_neighbors: false,
             arngll: PortArngll::default(),
             long_info_fields: false,
         }
@@ -629,6 +630,51 @@ fn a_flexnet_block_switches_flexnet_on_and_holds_no_key() {
         refusal(&with("flexnet {\n    highest_ssid 3\n}\n")),
         "configuration does not match the schema:\n  \
          line 22: unknown key \"highest_ssid\" in flexnet"
+    );
+}
+
+#[test]
+fn a_port_finds_flexnet_neighbors_when_its_flexnet_block_says_so() {
+    let with = |block: &str| {
+        let text = format!("{}flexnet {{}}\n", config_with_ax25(block));
+        Config::parse(&text).unwrap()
+    };
+    let finds = |block: &str| with(block).ports["vhf"].find_flexnet_neighbors;
+    assert!(finds("flexnet { find-neighbors #true; }"));
+    assert!(!finds("flexnet { find-neighbors #false; }"));
+    assert!(!finds("flexnet"));
+    assert!(!finds("flexnet {}"));
+    assert!(!finds(""));
+
+    let summary = |block: &str| with(block).summary();
+    assert_eq!(
+        summary("flexnet { find-neighbors #true; }")[5..],
+        ["flexnet", "flexnet on port 1 vhf: announces the node to FLXNET and finds neighbors"]
+    );
+    assert_eq!(summary("")[5..], ["flexnet"]);
+}
+
+#[test]
+fn a_port_that_finds_flexnet_neighbors_is_refused_in_a_file_without_a_flexnet_block() {
+    assert_eq!(
+        refusal(&config_with_ax25("flexnet { find-neighbors #true; }")),
+        "port \"vhf\" flexnet find-neighbors = \"#true\": \
+         the file has no flexnet block, so packetd does no FlexNet"
+    );
+    assert!(Config::parse(&config_with_ax25("flexnet { find-neighbors #false; }")).is_ok());
+}
+
+#[test]
+fn a_ports_flexnet_block_holds_no_other_key_and_its_key_is_a_boolean() {
+    let refused = |line: &str| refusal(&format!("{}flexnet {{}}\n", config_with_ax25(line)));
+    assert_eq!(
+        refused("flexnet { find-neighbors \"yes\"; }"),
+        "port \"vhf\" flexnet find-neighbors = \"yes\": expected #true or #false"
+    );
+    assert_eq!(
+        refused("flexnet { passive #true; }"),
+        "configuration does not match the schema:\n  \
+         line 20: unknown key \"passive\" in port > flexnet"
     );
 }
 

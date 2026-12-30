@@ -56,7 +56,7 @@ impl Passer {
             table.hello(neighbor.id, ssids(Ssid::S0, Ssid::S7));
             table.link_cost(neighbor.id, NonZeroU32::new(5).expect("a cost"));
         }
-        station.flexnet.tell_ports_ranges();
+        station.flexnet.tell_ports_neighbors();
         let mut passer = Self { station, start, ticks: 0 };
         passer.announces("DB0FHN", b"3HB9AJ 0?123 \r");
         passer
@@ -158,7 +158,7 @@ fn a_hop_that_was_sent_the_frame_by_a_station_in_the_table_is_dropped_from_the_p
 fn a_neighbor_whose_link_is_down_is_known_and_is_called_on_its_port() {
     let mut node = Passer::new();
     node.station.flexnet.table.forget(id("N7LEM"));
-    node.station.flexnet.tell_ports_ranges();
+    node.station.flexnet.tell_ports_neighbors();
     let heard = [("N7LEM", true), ("RELAY", true), ("KZ2X-3", false)];
     node.hears(VHF, &command(Unnumbered::Sabm, &heard));
     let sent = [("N7LEM", true), ("KZ2X-3", true), ("DB0FHN", false)];
@@ -176,7 +176,7 @@ fn a_hop_in_the_range_of_a_neighbor_whose_cost_is_not_measured_yet_is_the_neighb
     let table = &mut node.station.flexnet.table;
     table.forget(id("N7LEM"));
     table.hello(id("N7LEM"), ssids(Ssid::S0, Ssid::S7));
-    node.station.flexnet.tell_ports_ranges();
+    node.station.flexnet.tell_ports_neighbors();
     let heard = [("N7LEM-4", true), ("RELAY", true), ("KZ2X-3", false)];
     node.hears(VHF, &command(Unnumbered::Sabm, &heard));
     let sent = [("N7LEM-4", true), ("KZ2X-3", true), ("DB0FHN", false)];

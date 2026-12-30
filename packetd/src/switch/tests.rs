@@ -1604,12 +1604,12 @@ fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port
     assert!(port_rxs[&one].try_recv().is_err(), "port one has nothing to say");
 }
 
-fn nodes_tapped(tapped: &Receiver<FromLink>) -> Vec<(Via<port::Num>, Bytes)> {
-    let nodes = |from_link| match from_link {
-        FromLink::Nodes { via, info } => (via, info),
-        other => panic!("a NODES broadcast, not {other:?}"),
+fn broadcasts_tapped(tapped: &Receiver<FromLink>) -> Vec<(Via<port::Num>, Bytes)> {
+    let broadcast = |from_link| match from_link {
+        FromLink::Broadcast { via, info } => (via, info),
+        other => panic!("a broadcast, not {other:?}"),
     };
-    tapped.try_iter().map(nodes).collect()
+    tapped.try_iter().map(broadcast).collect()
 }
 
 fn ui_from_n7lem(dst: &str, pid: urf_protocol::ax25::Pid, info: &[u8]) -> Bytes {
@@ -1630,7 +1630,7 @@ fn only_a_ui_frame_to_nodes_under_the_netrom_pid_goes_to_the_routers_tap() {
     handle.route_frame(VHF, &ui_from_n7lem("NODES", Pid::NetRom, b"nodes"));
 
     let n7lem = Via { id: id("N7LEM"), port: VHF };
-    assert_eq!(nodes_tapped(&netrom_rx), [(n7lem, Bytes::from_static(b"nodes"))]);
+    assert_eq!(broadcasts_tapped(&netrom_rx), [(n7lem, Bytes::from_static(b"nodes"))]);
     assert!(rose_rx.try_recv().is_err(), "ROSE has no use for one");
 }
 
@@ -1643,7 +1643,7 @@ fn a_nodes_broadcast_is_not_kept_for_a_node_that_does_no_netrom() {
 
     handle.route_frame(VHF, &ui_from_n7lem("NODES", urf_protocol::ax25::Pid::NetRom, b"nodes"));
 
-    assert_eq!(nodes_tapped(&netrom_rx), []);
+    assert_eq!(broadcasts_tapped(&netrom_rx), []);
 }
 
 #[test]
@@ -1657,7 +1657,93 @@ fn a_nodes_broadcast_the_routers_tap_has_no_room_for_is_lost() {
     }
 
     let n7lem = Via { id: id("N7LEM"), port: VHF };
-    assert_eq!(nodes_tapped(&netrom_rx), [(n7lem, Bytes::from_static(b"first"))]);
+    assert_eq!(broadcasts_tapped(&netrom_rx), [(n7lem, Bytes::from_static(b"first"))]);
+}
+
+struct HearingFlexnet {
+    handle: Handle,
+    flexnet: Receiver<FromLink>,
+    netrom: Receiver<FromLink>,
+}
+
+impl HearingFlexnet {
+    fn on_vhf_which_finds_and_uhf_which_does_not() -> Self {
+        let port = |name: &str| {
+            let (tx, _) = crossbeam_channel::unbounded();
+            port::Mac::station_for_tests(name, "NJ7P", tx)
+        };
+        let (vhf, uhf) = (port("vhf").finding_flexnet_neighbors(), port("uhf"));
+        for mac in [&vhf, &uhf] {
+            mac.also_runs(Owner::Flexnet);
+        }
+        let ports = BTreeMap::from([(VHF, Arc::new(vhf)), (UHF, Arc::new(uhf))]);
+        let (handle, _) = Handle::new(Arc::new(ports), id("NJ7P"));
+        let (netrom_tx, netrom) = crossbeam_channel::unbounded();
+        let (flexnet_tx, flexnet) = crossbeam_channel::unbounded();
+        let taps = [(Owner::Netrom, netrom_tx.into()), (Owner::Flexnet, flexnet_tx.into())];
+        Self { handle: handle.with_taps(Taps(taps.into())), flexnet, netrom }
+    }
+
+    fn tapped_after(&self, port: port::Num, raw: &[u8]) -> Vec<(Via<port::Num>, Bytes)> {
+        self.handle.route_frame(port, raw);
+        broadcasts_tapped(&self.flexnet)
+    }
+}
+
+#[test]
+fn a_flexnet_announcement_goes_to_flexnets_tap_with_its_sender_and_port() {
+    use urf_protocol::ax25::Pid;
+    let station = HearingFlexnet::on_vhf_which_finds_and_uhf_which_does_not();
+    let announcement = ui_from_n7lem("FLXNET", Pid::FlexNet, b"");
+    let from_n7lem = (Via { id: id("N7LEM"), port: VHF }, Bytes::new());
+    assert_eq!(station.tapped_after(VHF, &announcement), [from_n7lem]);
+    assert_eq!(broadcasts_tapped(&station.netrom), []);
+}
+
+#[test]
+fn only_a_ui_frame_to_flxnet_under_the_flexnet_pid_is_an_announcement() {
+    use urf_protocol::ax25::Pid;
+    let station = HearingFlexnet::on_vhf_which_finds_and_uhf_which_does_not();
+    for (dst, pid) in [("FLXNET", Pid::NoLayer3), ("FLXNET", Pid::NetRom), ("NODES", Pid::FlexNet)]
+    {
+        assert_eq!(station.tapped_after(VHF, &ui_from_n7lem(dst, pid, b"")), []);
+    }
+    assert_eq!(broadcasts_tapped(&station.netrom), []);
+}
+
+#[test]
+fn a_flexnet_announcement_is_not_taken_on_a_port_that_does_not_find_neighbors() {
+    let station = HearingFlexnet::on_vhf_which_finds_and_uhf_which_does_not();
+    let announcement = ui_from_n7lem("FLXNET", urf_protocol::ax25::Pid::FlexNet, b"");
+    assert_eq!(station.tapped_after(UHF, &announcement), []);
+}
+
+#[test]
+fn a_flexnet_announcement_is_not_taken_while_no_flexnet_node_is_configured() {
+    let station = HearingFlexnet::on_vhf_which_finds_and_uhf_which_does_not();
+    station.handle.mac(VHF).unwrap().stops_running(Owner::Flexnet);
+    let announcement = ui_from_n7lem("FLXNET", urf_protocol::ax25::Pid::FlexNet, b"");
+    assert_eq!(station.tapped_after(VHF, &announcement), []);
+}
+
+#[test]
+fn a_flexnet_announcement_with_a_digipeater_in_its_path_is_not_taken() {
+    let station = HearingFlexnet::on_vhf_which_finds_and_uhf_which_does_not();
+    for repeated in [true, false] {
+        let pid = urf_protocol::ax25::Pid::FlexNet;
+        let mut announcement = Frame::ui(id("FLXNET"), id("N7LEM"), &[], pid, b"");
+        announcement.along(&[(id("K1MAL"), repeated)]);
+        assert_eq!(station.tapped_after(VHF, &announcement.encode()), []);
+    }
+}
+
+#[test]
+fn a_nodes_broadcast_still_goes_to_the_router_on_a_port_that_finds_flexnet_neighbors() {
+    let station = HearingFlexnet::on_vhf_which_finds_and_uhf_which_does_not();
+    let nodes = ui_from_n7lem("NODES", urf_protocol::ax25::Pid::NetRom, b"nodes");
+    assert_eq!(station.tapped_after(VHF, &nodes), []);
+    let from_n7lem = (Via { id: id("N7LEM"), port: VHF }, Bytes::from_static(b"nodes"));
+    assert_eq!(broadcasts_tapped(&station.netrom), [from_n7lem]);
 }
 
 #[test]
@@ -3649,6 +3735,7 @@ fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases
         }),
         ax25: crate::config::Ax25Params::default(),
         netrom: Some(crate::config::PortNetrom::default()),
+        find_flexnet_neighbors: false,
         arngll: crate::config::PortArngll::default(),
         long_info_fields: false,
     };

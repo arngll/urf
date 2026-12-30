@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 
+use protocol::ax25::Version;
 use urf::ax25::wire::{Dial, Path, Setting};
 use urf::packet::wire::Settings;
 use urf_protocol::ax25::{Final, Modulus, Seq};
@@ -46,13 +47,25 @@ impl Pair {
         };
         let caller = node(kz2x_3_to_9(), at("N7LEM", VHF), Role::Active);
         let called = node(n7lem_0_to_7(), neighbor_of_the_called, Role::Passive);
-        Self {
-            start,
-            caller: Station::new(caller, start),
-            called: Station::new(called, start),
-            to_caller: Air::default(),
-            to_called: Air::default(),
-        }
+        Self::of(start, Station::new(caller, start), Station::new(called, start))
+    }
+
+    fn of(start: Instant, caller: Station, called: Station) -> Self {
+        Self { start, caller, called, to_caller: Air::default(), to_called: Air::default() }
+    }
+
+    fn finding_each_other() -> Self {
+        let start = Instant::now();
+        let station = |addresses, other| {
+            let node = FlexnetNode { addresses, neighbors: Vec::new() };
+            let versions = BTreeMap::from([(id(other), Version::V20)]);
+            Station::on_ports(node, start, |mac| {
+                mac.finding_flexnet_neighbors().with_peer_versions(versions.clone())
+            })
+        };
+        let caller = station(kz2x_3_to_9(), "N7LEM");
+        let called = station(n7lem_0_to_7(), "KZ2X-3");
+        Self::of(start, caller, called)
     }
 
     fn joined_for(ticks: u32) -> Self {
@@ -93,6 +106,27 @@ fn two_nodes_learn_each_others_range_at_the_cost_their_probes_measure() {
 
 fn known_to(station: &Station) -> Vec<Addresses> {
     station.flexnet.destinations().iter().map(|known| known.addresses).collect()
+}
+
+#[test]
+fn two_nodes_with_no_neighbor_configured_find_each_other_and_join() {
+    let mut nodes = Pair::finding_each_other();
+    nodes.run(0..200);
+    let (n7lem, kz2x) = (at("N7LEM", VHF), at("KZ2X-3", VHF));
+    let [to_n7lem] = nodes.caller.flexnet.destinations()[..] else {
+        panic!("one destination: {:?}", nodes.caller.flexnet.destinations());
+    };
+    assert_eq!((to_n7lem.addresses, to_n7lem.via), (n7lem_0_to_7(), n7lem));
+    let [to_kz2x] = nodes.called.flexnet.destinations()[..] else {
+        panic!("one destination: {:?}", nodes.called.flexnet.destinations());
+    };
+    assert_eq!((to_kz2x.addresses, to_kz2x.via), (kz2x_3_to_9(), kz2x));
+    assert_eq!(nodes.caller.switch.link_count(), 1);
+    assert_eq!(nodes.called.switch.link_count(), 1);
+
+    nodes.run(200..4000);
+    assert_eq!(known_to(&nodes.caller), [n7lem_0_to_7()]);
+    assert_eq!(known_to(&nodes.called), [kz2x_3_to_9()]);
 }
 
 fn data_of(tapped: &Tapped) -> (LinkKey, &[u8]) {

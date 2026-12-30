@@ -82,6 +82,7 @@ impl Mac {
             arngll: PortArngll::default(),
             dama_slave: None,
             long_info_fields: false,
+            find_flexnet_neighbors: false,
             security: None,
         }
     }
@@ -154,6 +155,11 @@ impl Mac {
 
     pub(crate) fn with_long_info_fields(mut self) -> Self {
         self.long_info_fields = true;
+        self
+    }
+
+    pub(crate) fn finding_flexnet_neighbors(mut self) -> Self {
+        self.find_flexnet_neighbors = true;
         self
     }
 

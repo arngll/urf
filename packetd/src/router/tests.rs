@@ -3380,7 +3380,7 @@ fn hears_a_broadcast(router: &mut Router, from: Via<port::Num>, nodes: &[(&str, 
         quality: Quality::new(q),
     });
     let nodes = Nodes { alias: Alias::BLANK, entries: entries.collect() };
-    let heard = FromLink::Nodes { via: from, info: Bytes::from(nodes.encode()) };
+    let heard = FromLink::Broadcast { via: from, info: Bytes::from(nodes.encode()) };
     let now = router.now;
     assert!(router.step(Picked::Tap(heard), now));
 }
