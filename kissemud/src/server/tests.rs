@@ -149,3 +149,27 @@ async fn host_modes_l_reports_what_packetd_says_is_outstanding_on_the_call() {
     assert_eq!(reply, "\x01\x011 0 3 2 5 4\0");
     emulating.abort();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_line_typed_to_a_connected_stream_is_sent_and_flushed() {
+    let (double, recorder) = urf::packet::double::Double::recording();
+    recorder.circuits_as(Some(established()));
+    let address = urf::packet::double::serve_at(double).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (master, config) = tnc(dir.path());
+    let pty_path = config.pty_path.clone();
+    let emulating = tokio::spawn(tnc_emu_loop(master, config, address));
+
+    let (mut terminal, _) = read_until(open(&pty_path), "cmd: ").await;
+    std::io::Write::write_all(&mut terminal, b"ECHO OFF\rC W1AW\r").unwrap();
+    let (mut terminal, _) = read_until(terminal, "*** CONNECTED to W1AW\r\n").await;
+    std::io::Write::write_all(&mut terminal, b"hello\rworld\r").unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while recorder.flushes(0).len() < 2 {
+        assert!(tokio::time::Instant::now() < deadline, "sent {:?}", recorder.written(0));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(recorder.written(0), [&b"hello\r"[..], b"world\r"]);
+    assert_eq!(recorder.flushes(0), [1, 2]);
+    emulating.abort();
+}

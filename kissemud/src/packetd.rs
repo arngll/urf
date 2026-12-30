@@ -240,7 +240,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_call_goes_by_the_path_typed_at_the_tncs_paclen() {
+    fn a_call_is_a_stream_by_the_path_typed_at_the_tncs_paclen() {
         let path = "W1AW VIA N1CALL".parse::<Path>().unwrap();
         let id = |call: &str| call.parse::<station::Id>().unwrap();
         let paclen = "128".parse::<Paclen>().unwrap();
@@ -252,14 +252,15 @@ mod tests {
                 via: ax25::wire::Path::new(vec![id("N1CALL")]).unwrap(),
                 port: Some("vhf".parse::<port::Name>().unwrap()),
                 mode: None,
-                options: Settings::new(vec![ax25::wire::Setting::Paclen(
-                    Bounded::new(128).unwrap()
-                )])
+                options: Settings::new(vec![
+                    ax25::wire::Setting::Stream(true),
+                    ax25::wire::Setting::Paclen(Bounded::new(128).unwrap()),
+                ])
                 .unwrap(),
                 behalf: None,
             }
         );
-        assert_eq!(asked("vhf", &path, None).unwrap().options, Settings::default());
+        assert_eq!(asked("vhf", &path, None).unwrap().options, Settings::stream());
     }
 
     #[test]
