@@ -84,6 +84,51 @@ async fn calls_waiting_on_a_stream_socket_are_counted_and_accepted_one_at_a_time
     }
 }
 
+async fn call_received_with_room_for(listener: &OwnedFd, longest: usize) -> OwnedFd {
+    let listener = listener.try_clone().unwrap();
+    tokio::task::spawn_blocking(move || {
+        set_receive_timeout(&listener);
+        receive_up_to(&listener, longest).attached.into_iter().next().unwrap()
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn after_a_short_receive_on_a_listening_stream_the_call_given_back_is_accepted_whole() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let listener = lsockemud.stream_on_vhf().await;
+    lsockemud.listen(&listener, 5).await;
+    recorder.rings(0, caller());
+    let call = call_received_with_room_for(&listener, 5).await;
+    let cookie = Cookie::of(&call).unwrap();
+    assert_eq!(lsockemud.give_back(&listener, call).await, done(&[]));
+    let Message { data, attached } = accept(&listener).await;
+    assert_eq!(data, sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]));
+    assert_eq!(Cookie::of(attached.unwrap()).unwrap(), cookie);
+    assert_eq!(recorder.disconnects(0), 0);
+}
+
+#[tokio::test]
+async fn a_short_read_on_a_listening_stream_loses_one_call_and_leaves_the_next_whole() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let listener = lsockemud.stream_on_vhf().await;
+    lsockemud.listen(&listener, 5).await;
+    recorder.rings(0, caller());
+    recorder.rings(0, caller());
+    answers(&recorder, 2).await;
+    assert!(readable_within(&listener, PATIENCE).await);
+    rustix::io::read(&listener, &mut [0; 5]).unwrap();
+    disconnected(&recorder, 0).await;
+    let Message { data, attached } = accept(&listener).await;
+    assert_eq!(data, sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]));
+    send(attached.unwrap(), b"welcome\r", None);
+    let written = until(|| Some(recorder.written(1)).filter(|written| !written.is_empty())).await;
+    assert_eq!(written.concat(), b"welcome\r");
+}
+
 #[tokio::test]
 async fn a_write_longer_than_a_frame_on_a_stream_socket_arrives_whole_and_in_order() {
     let (_lsockemud, recorder, socket) = on_a_stream().await;

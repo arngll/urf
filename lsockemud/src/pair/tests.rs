@@ -4,7 +4,9 @@ use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::time::Duration;
 
-use rax25_testkit::socket::{self, PATIENCE, name_of, receive, send, set_receive_timeout};
+use rax25_testkit::socket::{
+    self, PATIENCE, accept, name_of, receive, receive_up_to, send, set_receive_timeout,
+};
 use rax25_wire::{Family, Kind};
 use rustix::io::{Errno, FdFlags};
 use rustix::net::{SocketType, sockopt};
@@ -201,13 +203,13 @@ async fn the_program_closing_its_end_is_seen_after_what_it_sent_is_discarded() {
 }
 
 #[tokio::test]
-async fn the_messages_waiting_on_the_program_are_counted_by_what_one_is_charged() {
-    let charge = Charge::measure(72).unwrap();
+async fn the_calls_waiting_on_the_program_are_counted_by_what_one_is_charged() {
+    let charge = Charge::measure().unwrap();
     let pair = ax25();
     let attached = ax25();
     assert_eq!(pair.ours.outgoing.waiting(charge).unwrap(), 0);
     for _ in 0..3 {
-        pair.ours.outgoing.try_send(&[0; 72], Some(attached.program.as_fd())).unwrap();
+        pair.ours.outgoing.queue_call(attached.program.as_fd(), b"caller").unwrap();
     }
     assert_eq!(pair.ours.outgoing.waiting(charge).unwrap(), 3);
     receive(&pair.program);
@@ -218,11 +220,11 @@ async fn the_messages_waiting_on_the_program_are_counted_by_what_one_is_charged(
 }
 
 #[tokio::test]
-async fn a_message_the_program_has_no_room_for_is_refused_at_once() {
+async fn a_call_the_program_has_no_room_for_is_refused_at_once() {
     let pair = ax25();
     let attached = ax25();
     let refused = (0..100_000)
-        .map(|_| pair.ours.outgoing.try_send(&[0; 72], Some(attached.program.as_fd())))
+        .map(|_| pair.ours.outgoing.queue_call(attached.program.as_fd(), b"caller"))
         .find_map(Result::err)
         .unwrap();
     assert_eq!(refused.kind(), io::ErrorKind::WouldBlock);
@@ -314,4 +316,27 @@ async fn a_finished_stream_ends_every_read_refuses_a_write_and_hangs_up_when_the
     tokio::time::timeout(PATIENCE, ours.hung_up()).await.unwrap().unwrap();
     closing.await.unwrap();
     tokio::time::timeout(PATIENCE, ours.hung_up()).await.unwrap().unwrap();
+}
+
+fn assert_a_receive_leaves_the_next_call_whole(longest: usize) {
+    let listener = stream();
+    let first = stream();
+    let second = stream();
+    listener.ours.outgoing.queue_call(first.program.as_fd(), b"first caller").unwrap();
+    listener.ours.outgoing.queue_call(second.program.as_fd(), b"second caller").unwrap();
+    let mut taken = receive_up_to(&listener.program, longest).attached.into_iter();
+    assert_eq!(Cookie::of(taken.next().unwrap()), Ok(first.cookie));
+    let next = accept(&listener.program);
+    assert_eq!(next.data, b"second caller");
+    assert_eq!(Cookie::of(next.attached.unwrap()), Ok(second.cookie));
+}
+
+#[tokio::test]
+async fn a_receive_of_one_octet_takes_a_call_from_a_stream_and_leaves_the_next_whole() {
+    assert_a_receive_leaves_the_next_call_whole(1);
+}
+
+#[tokio::test]
+async fn a_receive_of_no_octets_takes_a_call_from_a_stream_and_leaves_the_next_whole() {
+    assert_a_receive_leaves_the_next_call_whole(0);
 }

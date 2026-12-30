@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use packet_api::v1;
 use rax25_testkit::socket::{
-    Message, PATIENCE, name_of, receive, send, send_attaching, set_receive_timeout,
+    self, Message, PATIENCE, name_of, receive, receive_up_to, send, send_attaching,
+    set_receive_timeout,
 };
 use rax25_wire::{Call, Family, Interrupted, Kind, Monotonic, Name, Reply, Request, monotonic};
 use rustix::event::{PollFd, PollFlags, Timespec};
@@ -27,7 +28,6 @@ use urf::station::testing::id;
 use super::*;
 use crate::associations;
 use crate::config::{Neighbors, User};
-use crate::linux::ax25::FULL;
 use crate::names;
 use crate::pair::Charge;
 use crate::socket::Host;
@@ -331,7 +331,7 @@ fn host(
         rose: names::Handle::start(packetd.clone()),
         packetd,
         control,
-        charge: Charge::measure(FULL).unwrap(),
+        charge: Charge::measure().unwrap(),
         clock: monotonic,
     }
 }
@@ -1836,7 +1836,7 @@ async fn accept(listener: &OwnedFd) -> Message {
     let listener = listener.try_clone().unwrap();
     tokio::task::spawn_blocking(move || {
         set_receive_timeout(&listener);
-        receive(&listener)
+        socket::accept(&listener)
     })
     .await
     .unwrap()

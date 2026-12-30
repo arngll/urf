@@ -23,7 +23,7 @@ fn addresses_program(linking: Linking) {
     let program = SOURCES.build("negative_lengths.c", linking).start(lsockemud.path(), &[]);
     let ours = Socket::new(Family::Ax25, Kind::Seqpacket);
     for message in [&b"one"[..], b"two", b"three", b"four"] {
-        ours.offer(message, None);
+        ours.offer(message);
     }
     lsockemud.asked(made()).alone().attaching(&done(&[]), &ours.program);
     let peer = Request::Call(Call::GetPeerName);

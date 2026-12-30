@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
@@ -226,9 +226,9 @@ fn accept_program(linking: Linking) {
     let name = listener.name.as_str();
     let first = text("N0CALL\n");
     let second = text("G4KLX\n");
-    listener.offer(&KZ2X_2, Some(first.as_fd()));
-    listener.offer(&KZ2X_1, Some(second.as_fd()));
-    listener.offer(&KZ2X_2, None);
+    listener.offer_call(&first, &KZ2X_2);
+    listener.offer_call(&second, &KZ2X_1);
+    listener.offer(&KZ2X_2);
     lsockemud.asked(socket(3, 5, 0)).alone().attaching(&done(), &listener.program);
     let acceptconn = call(Call::GetSockOpt { level: 1, name: 30, length: 4 });
     lsockemud.asked(acceptconn.clone()).about(name).reply(&done_with(&[0, 0, 0, 0]));

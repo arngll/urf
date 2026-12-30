@@ -189,6 +189,23 @@ fn only_a_whole_control_message_of_the_socket_level_has_a_descriptor() {
 }
 
 #[test]
+fn a_control_message_has_as_many_descriptors_as_its_length_says() {
+    let rights = Control { length: 24, level: libc::SOL_SOCKET, kind: libc::SCM_RIGHTS };
+    assert_eq!(rights.descriptors(), 2);
+    assert_eq!(Control { length: 20, ..rights }.descriptors(), 1);
+    assert_eq!(Control { length: 16, ..rights }.descriptors(), 0);
+    assert_eq!(Control { length: 0, ..rights }.descriptors(), 0);
+}
+
+#[test]
+fn only_a_control_message_of_rights_at_the_socket_level_has_descriptors_to_count() {
+    let rights = Control { length: 24, level: libc::SOL_SOCKET, kind: libc::SCM_RIGHTS };
+    assert_eq!(Control { level: libc::IPPROTO_IP, ..rights }.descriptors(), 0);
+    assert_eq!(Control { kind: libc::SCM_CREDENTIALS, ..rights }.descriptors(), 0);
+    assert_eq!(Control { kind: 4, ..rights }.descriptors(), 0);
+}
+
+#[test]
 fn a_descriptor_of_the_sending_process_is_told_from_one_that_was_sent() {
     let process = Control { length: 20, level: libc::SOL_SOCKET, kind: 4 };
     assert_eq!(process.attachment(), Attachment::ProcessDescriptor);

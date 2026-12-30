@@ -13,7 +13,9 @@ use rustix::io::Errno;
 use rustix::net::{AddressFamily, RecvFlags, SocketAddrUnix, SocketFlags, SocketType, sockopt};
 use tempfile::TempDir;
 
-use crate::socket::{LONGEST, Message, PATIENCE, name_of, receive, send, set_receive_timeout};
+use crate::socket::{
+    LONGEST, Message, PATIENCE, name_of, receive, send, send_attaching, set_receive_timeout,
+};
 
 const BACKLOG: i32 = 8;
 
@@ -194,8 +196,12 @@ impl Socket {
         ready[0].revents().contains(PollFlags::OUT)
     }
 
-    pub fn offer(&self, caller: &[u8], accepted: Option<BorrowedFd<'_>>) {
-        send(&self.ours, caller, accepted);
+    pub fn offer(&self, message: &[u8]) {
+        send(&self.ours, message, None);
+    }
+
+    pub fn offer_call(&self, call: impl AsFd, caller: &[u8]) {
+        send_attaching(&self.ours, &[0], &[call.as_fd(), file(caller).as_fd()]);
     }
 
     pub fn waiting(&self) -> Vec<Vec<u8>> {
@@ -209,8 +215,12 @@ impl Socket {
 }
 
 pub fn text(content: &str) -> OwnedFd {
-    let mut file = File::from(rustix::fs::memfd_create("text", MemfdFlags::CLOEXEC).unwrap());
-    file.write_all(content.as_bytes()).unwrap();
+    file(content.as_bytes())
+}
+
+fn file(content: &[u8]) -> OwnedFd {
+    let mut file = File::from(rustix::fs::memfd_create("content", MemfdFlags::CLOEXEC).unwrap());
+    file.write_all(content).unwrap();
     file.rewind().unwrap();
     file.into()
 }

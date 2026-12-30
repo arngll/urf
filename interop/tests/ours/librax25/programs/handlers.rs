@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::os::fd::AsFd;
 use std::path::Path;
 
 use rax25_testkit::program::{Linking, Running};
@@ -71,7 +70,7 @@ fn names_and_options_allocate_nothing(linking: Linking) {
     script.answers(blocking, &refused);
     script.answers(Call::Connect { nonblocking: true, address }, &refused);
     let accepted = text("N0CALL\n");
-    script.ours.offer(&KZ2X_1, Some(accepted.as_fd()));
+    script.ours.offer_call(&accepted, &KZ2X_1);
     script.answers_that_it_listens();
     let open = Request::Open { path: b"/proc/net/ax25".to_vec() };
     script.lsockemud.asked(open).alone().attaching(&done(&[]), text("none\n"));
@@ -105,12 +104,12 @@ fn the_calls_a_handler_may_make_about_names_and_options_preloaded_allocate_nothi
 fn data_calls_allocate_nothing(linking: Linking) {
     let (script, program) = Script::start(linking, "data");
     for message in [b"one", b"two", b"six", b"ten"] {
-        script.ours.offer(message, None);
+        script.ours.offer(message);
     }
-    script.ours.offer(b"three", None);
-    script.ours.offer(b"four", None);
-    script.ours.offer(b"five", None);
-    script.ours.offer(b"seven", None);
+    script.ours.offer(b"three");
+    script.ours.offer(b"four");
+    script.ours.offer(b"five");
+    script.ours.offer(b"seven");
     script.answers_sent(b"hi");
     for payload in [&b"abc"[..], b"abcdefghijklmnopqrst"] {
         script.answers_sent(payload);

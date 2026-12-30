@@ -28,7 +28,7 @@ impl Script {
         let running = program.start(lsockemud.path(), &[Path::new(mode)]);
         let ours = Socket::new(Family::Ax25, Kind::Seqpacket);
         for message in waiting {
-            ours.offer(message, None);
+            ours.offer(message);
         }
         let made = Request::Socket { domain: 3, kind: 5, protocol: 0 };
         lsockemud.asked(made).alone().attaching(&done(&[]), &ours.program);
