@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 use crate::session::mode::convers::Entry;
 use urf::circuit::IdleLimit;
 pub(crate) use urf::circuit::testing::OnePacketEvery;
+use urf::station::testing::id;
 use urf_config::testing::config;
 use urf_config::{ForwardRemoteConfig, MailConfig};
 
@@ -77,6 +78,50 @@ pub(crate) fn spawn_station_with_config(
     };
 
     (bundle, cancel)
+}
+
+pub(crate) fn config_with_every_network() -> urf_config::Config {
+    use urf::flexnet::wire::Neighbor;
+    let mut flexnet = urf::flexnet::wire::Node::new(flexnet_addresses("N7LEM-8", "N7LEM-9"));
+    for (address, port) in [("DB0FHN", "inet"), ("DB0ODW", "vhf")] {
+        let neighbor = Neighbor { port: port.parse().unwrap(), passive: false };
+        flexnet.add_neighbor(id(address), neighbor).unwrap();
+    }
+    let mut config = config();
+    config.flexnet = Some(flexnet);
+    config.netrom = Some(urf::packet::identity::Netrom { id: id("N7LEM-3"), routes: Vec::new() });
+    config.rose = Some(urf::packet::identity::Rose {
+        node: urf::rose::wire::Node {
+            ax25: id("N7LEM"),
+            address: "3100555123".parse().unwrap(),
+            coverage: Vec::new(),
+            far_ends: urf::rose::wire::FarEnds::default(),
+        },
+        routes: Vec::new(),
+    });
+    config
+}
+
+fn flexnet_addresses(lowest: &str, highest: &str) -> urf::flexnet::Addresses {
+    let (lowest, highest) = (id(lowest), id(highest));
+    let ssids = urf::station::SsidRange::new(lowest.ssid(), highest.ssid()).unwrap();
+    urf::flexnet::Addresses { callsign: lowest.callsign(), ssids }
+}
+
+pub(crate) fn flexnet_destinations() -> Vec<urf::flexnet::wire::Destination> {
+    use urf::flexnet::wire::Destination;
+    let destination = |lowest, highest, cost, neighbor, port: &str| Destination {
+        addresses: flexnet_addresses(lowest, highest),
+        cost: std::num::NonZeroU32::new(cost).unwrap(),
+        neighbor: id(neighbor),
+        port: port.parse().unwrap(),
+        held_down: false,
+    };
+    vec![
+        destination("DB0FHN", "DB0FHN-15", 12, "DB0FHN", "inet"),
+        destination("DB0RGB", "DB0RGB-9", 47, "DB0FHN", "inet"),
+        Destination { held_down: true, ..destination("DB0XYZ-3", "DB0XYZ-3", 60, "DB0ODW", "vhf") },
+    ]
 }
 
 pub(crate) fn opening(caller: &str, number: Option<u64>) -> userd_client::sessions::Opening {

@@ -190,7 +190,7 @@ mod tests {
     use crate::session::State;
     use crate::session::mock_io::MockIo;
     use crate::session::mode::Leave;
-    use crate::test_util::{FIVE_MINUTES, spawn_station, test_state};
+    use crate::test_util::{FIVE_MINUTES, config_with_every_network, spawn_station, test_state};
     use tokio::sync::watch;
     use urf::monitor::wire::{Event, Frame, How, Observed, Seen};
     use urf::netrom::codec::frame::Frame as Netrom;
@@ -645,6 +645,24 @@ mod tests {
                     "AC BYE CMS CONNECT DATE DUMP EXIT FLMSG HELP IDLETIME INFO LINKED LINKS LISTEN\n",
                     "MHEARD MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT RC ROUTES STATS\n",
                     "USERS VERSION WP\n",
+                ),
+                "N7LEM > ",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_station_with_a_flexnet_node_has_the_flexnet_commands() {
+        let mut config = urf_config::testing::config();
+        config.flexnet = config_with_every_network().flexnet;
+        assert_eq!(
+            listing(config).await,
+            [
+                "N7LEM > ",
+                concat!(
+                    "AC BYE CMS CONNECT DATE DUMP EXIT FC FLMSG HELP IDLETIME INFO LINKED LINKS\n",
+                    "LISTEN MHEARD MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT ROUTES\n",
+                    "STATS USERS VERSION WP\n",
                 ),
                 "N7LEM > ",
             ]

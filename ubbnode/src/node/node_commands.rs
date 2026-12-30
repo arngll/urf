@@ -278,7 +278,9 @@ mod tests {
     use crate::node::text_ui::Response;
     use crate::session::Proven;
     use crate::session::mode::Next;
-    use crate::test_util::{FIVE_MINUTES, opening, test_state};
+    use crate::test_util::{
+        FIVE_MINUTES, config_with_every_network, flexnet_destinations, opening, test_state,
+    };
     use urf::circuit::IdleLimit;
     use urf::port;
     use urf::stationd::heard::List;
@@ -630,6 +632,53 @@ mod tests {
                 "*** CONNECT: 70000 is not a port (1-65535) or an X.121 address (10 digits)\n"
                     .into()
             )]
+        );
+    }
+
+    fn station_with_flexnet(config: urf_config::Config) -> CommandStack {
+        let networks = urf::packetd::Networks {
+            routes: urf::station::wire::Routes {
+                flexnet: flexnet_destinations(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut handles = handles_with(config);
+        handles.packet = std::sync::Arc::new(
+            urf::packetd::testing::Double { networks: Some(networks), ..Default::default() }
+                .protocol(),
+        );
+        let parser =
+            DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
+        CommandStack::new(vec![Box::new(parser)])
+    }
+
+    #[tokio::test]
+    async fn connect_with_a_star_calls_a_destination_of_flexnet() {
+        let mut stack = station_with_flexnet(config_with_every_network());
+        assert_eq!(
+            say(&mut stack, &mut test_state(), "c *db0fhn-3").await,
+            vec![
+                Response::Output("Connecting to DB0FHN-3...\n".into()),
+                Response::Transition(Next::Call(Called::Ax25 {
+                    port: None,
+                    dst: "DB0FHN-3".parse::<station::Id>().unwrap(),
+                    via: Vec::new(),
+                }))
+            ]
+        );
+        assert_eq!(
+            say(&mut stack, &mut test_state(), "c *w1aw").await,
+            vec![Response::Output("*** CONNECT: FlexNet has no route to W1AW\n".into())]
+        );
+    }
+
+    #[tokio::test]
+    async fn connect_with_a_star_says_that_the_station_does_not_do_flexnet() {
+        let mut stack = station_with_flexnet(urf_config::testing::config());
+        assert_eq!(
+            say(&mut stack, &mut test_state(), "c *db0fhn-3").await,
+            vec![Response::Output("*** CONNECT: this station does not do FlexNet\n".into())]
         );
     }
 

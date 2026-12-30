@@ -211,7 +211,7 @@ mod tests {
     fn the_usage_line_says_what_follows_connect() {
         assert_eq!(
             Target::parse("").unwrap_err().to_bstring(),
-            "*** Usage: C[ONNECT] address | port address [VIA digi,...] | x121 [address]"
+            "*** Usage: C[ONNECT] address | *address | port address [VIA digi,...] | x121 [address]"
         );
     }
 
@@ -269,6 +269,28 @@ mod tests {
             Target::parse("20436510011").unwrap_err().to_bstring(),
             "*** CONNECT: 20436510011 is not a port (1-65535) or an X.121 address (10 digits)"
         );
+    }
+
+    #[test]
+    fn a_star_before_an_address_is_a_call_through_flexnet() {
+        assert_eq!(Target::parse("*DB0FHN-3").unwrap(), Target::Flexnet { dst: id("DB0FHN-3") });
+        assert_eq!(Target::parse("*db0fhn").unwrap(), Target::Flexnet { dst: id("DB0FHN") });
+        assert_eq!(
+            Target::parse("*DB0FHN-16").unwrap_err().to_bstring(),
+            format!(
+                "*** CONNECT: bad address 'DB0FHN-16': {}",
+                "DB0FHN-16".parse::<station::Id>().unwrap_err()
+            )
+        );
+    }
+
+    #[test]
+    fn a_star_takes_one_address_and_nothing_after_it() {
+        let usage = format!("*** Usage: {USAGE}");
+        assert_eq!(Target::parse("*").unwrap_err().to_bstring(), usage);
+        assert_eq!(Target::parse("* DB0FHN").unwrap_err().to_bstring(), usage);
+        assert_eq!(Target::parse("*DB0FHN VIA RELAY").unwrap_err().to_bstring(), usage);
+        assert_eq!(Target::parse("DB0FHN *").unwrap_err().to_bstring(), usage);
     }
 
     #[test]
@@ -377,6 +399,7 @@ mod tests {
         fn target() -> impl Strategy<Value = Target> {
             prop_oneof![
                 not_a_number().prop_map(|dst| Target::Netrom { dst }),
+                id().prop_map(|dst| Target::Flexnet { dst }),
                 (1u16.., id(), proptest::collection::vec(id(), 0..4)).prop_map(
                     |(port, dst, via)| { Target::Ax25 { port: port::Num::new(port), dst, via } }
                 ),
@@ -395,6 +418,7 @@ mod tests {
         fn typed(target: &Target) -> String {
             match target {
                 Target::Netrom { dst } => dst.to_string(),
+                Target::Flexnet { dst } => format!("*{dst}"),
                 Target::Ax25 { port, dst, via } => {
                     let port = port.map(|port| format!("{port} ")).unwrap_or_default();
                     let via: Vec<String> = via.iter().map(ToString::to_string).collect();

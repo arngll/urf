@@ -240,9 +240,11 @@ mod tests {
     use crate::definitions::Definitions;
     use crate::node::text_ui::Response;
     use crate::session::mode::Next;
-    use crate::test_util::test_state;
+    use crate::test_util::{config_with_every_network, flexnet_destinations, test_state};
     use urf::netrom::Alias;
+    use urf::packetd::Networks;
     use urf::station::testing::id;
+    use urf::station::wire::Routes;
     use urf::transport::Called;
 
     async fn ask(line: &str) -> Vec<Response> {
@@ -252,7 +254,7 @@ mod tests {
     async fn ask_of(packet: urf::packetd::Protocol, line: &str) -> Vec<Response> {
         let handles = NetworkHandles {
             packet: Arc::new(packet),
-            config: Arc::new(urf_config::testing::config()),
+            config: Arc::new(config_with_every_network()),
         };
         let mut stack = CommandStack::new(vec![
             Box::new(DefinitionsParser::<Ax25Commands>::new(
@@ -263,7 +265,14 @@ mod tests {
                 netrom_definitions().clone(),
                 handles.clone(),
             )),
-            Box::new(DefinitionsParser::<RoseCommands>::new(rose_definitions().clone(), handles)),
+            Box::new(DefinitionsParser::<RoseCommands>::new(
+                rose_definitions().clone(),
+                handles.clone(),
+            )),
+            Box::new(DefinitionsParser::<FlexnetCommands>::new(
+                flexnet_definitions().clone(),
+                handles,
+            )),
         ]);
         stack.dispatch(line, &mut test_state()).await
     }
@@ -417,6 +426,62 @@ mod tests {
         assert_eq!(
             ask_of(urf::packetd::Protocol::none(), "NROUTES").await,
             said("No routes \u{2014} packetd not attached\n")
+        );
+    }
+
+    #[test]
+    fn the_flexnet_definitions_are_held_to_their_command_set() {
+        let defs = Definitions::parse(FLEXNET).unwrap();
+        assert_eq!(defs.binds(), Some("FlexnetCommands"));
+        assert_eq!(defs.aligned_with(FlexnetCommands::signatures()), Ok(()));
+        let names: Vec<&str> = defs.commands().iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["FC"]);
+    }
+
+    fn knowing_flexnet() -> urf::packetd::Protocol {
+        let routes = Routes { flexnet: flexnet_destinations(), ..Routes::default() };
+        let networks = Networks { routes, ..Networks::default() };
+        urf::packetd::testing::Double { networks: Some(networks), ..Default::default() }.protocol()
+    }
+
+    #[tokio::test]
+    async fn fc_calls_an_address_in_a_destinations_range_and_names_no_port() {
+        assert_eq!(
+            ask_of(knowing_flexnet(), "FC DB0RGB-9").await,
+            calls(
+                "Connecting to DB0RGB-9...\n",
+                Called::Ax25 { port: None, dst: id("DB0RGB-9"), via: Vec::new() }
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn fc_refuses_an_address_that_flexnet_has_no_route_to() {
+        assert_eq!(
+            ask_of(knowing_flexnet(), "FC DB0RGB-10").await,
+            said("*** FC: FlexNet has no route to DB0RGB-10\n")
+        );
+        assert_eq!(
+            ask_of(knowing_flexnet(), "FC W1AW").await,
+            said("*** FC: FlexNet has no route to W1AW\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn fc_says_that_there_is_no_packetd_to_ask() {
+        assert_eq!(
+            ask_of(urf::packetd::Protocol::none(), "FC DB0FHN").await,
+            said("*** FC: no packetd configured\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn fc_takes_one_address() {
+        assert_eq!(ask("FC").await, said("*** Usage: FC address\n"));
+        assert_eq!(ask("FC DB0FHN W1AW").await, said("*** Usage: FC address\n"));
+        assert_eq!(
+            ask("FC *DB0FHN").await,
+            said("*** FC: address takes a station ID, not \"*DB0FHN\"\n")
         );
     }
 
