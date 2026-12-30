@@ -30,8 +30,10 @@ From the bottom:
 1. **The interfaces**, under `api/`:
    * `api/modem` -- Interface to a modem, e.g. `timberwolf`
    * `api/packet` -- Interface to `packetd`, the protocol provider
-   * `api/station` -- Interface to `stationd`, which a service or a
-     handler asks where another service is
+   * `api/station` -- Interface to `stationd`.  A program that
+     stationd started asks where a service is, and a session's program
+     controls the session's terminal; on a socket of its own stationd
+     gives the heard list and the station's statistics
    * `api/aprs` -- Interface to `aprsd`, a standalone APRS daemon
    * `api/weather` --- Interface to a standalone weather server
    * One interface for each of the services `userd`, `messagesd` and
@@ -69,10 +71,10 @@ From the bottom:
    | `urf::packet`, `urf::transport`, `urf::handover`, `urf::port_file` | The packet.v1 client: endpoints, dialed calls, circuits, unconnected packets and the monitor; the terms in which a program places a call; passing a connection to another program as a descriptor; and the file in which a program says which addresses it listens on |
    | `urf::circuit` | A circuit as a program holds it (the in-memory pair, `Sender`, `Reader`), what it delivers (`Received`, `Close`), and what joins one to a connection (`relay`, `Queued`) |
    | `urf::monitor` | The monitored frame, and showing and keeping monitored frames |
-   | `urf::kdl`, `urf::dial`, `urf::listen`, `urf::retry`, `urf::telemetry`, `urf::shutdown`, `urf::kiss`, `urf::silence`, `urf::tcp` | KDL helpers, gRPC channels and listeners, retrying, tracing setup, signal handling, KISS framing, the limit on how long a peer may send nothing, and the limits after which TCP ends a connection whose peer is gone or does not read |
+   | `urf::kdl`, `urf::dial`, `urf::listen`, `urf::retry`, `urf::telemetry`, `urf::shutdown`, `urf::kiss`, `urf::silence`, `urf::hangup`, `urf::tcp` | KDL helpers, gRPC channels and listeners, retrying, tracing setup, signal handling, KISS framing, the limit on how long a peer may send nothing, noticing that the peer of a socket has hung up, and the limits after which TCP ends a connection whose peer is gone or does not read |
    | `urf::calls` | The calls a service's client makes, each with a time limit |
    | `urf::session`, `urf::packetd` | Routing a circuit to a session, and the station's attachment to packetd |
-   | `urf::stationd`, `urf::service` | The client of the station socket, by which a program that stationd started asks where a service is, with the client of stationd's heard list; and what every service that stationd runs does the same way |
+   | `urf::stationd`, `urf::service` | The client of the station socket, by which a program that stationd started asks where a service is, with the clients of stationd's heard list and of its statistics; and what every service that stationd runs does the same way |
    | `urf::packet::double`, and a `testing` module beside each shared type | What the tests of several crates share: a packetd for tests to attach to, fixed values, and the proptest `Arbitrary` implementations (feature `test-util`) |
 
    What `urf` had for one subject leaves it with that subject.  Users
@@ -96,8 +98,9 @@ From the bottom:
    because every program that stationd starts uses it.  The design does
    not place `urf::transport`, `urf::session` or `urf::packetd` by name,
    and they are in `urf`.  The heard list is stationd's alone: stationd
-   keeps it and serves it, and webd and ubbnode ask stationd for it
-   through `urf::stationd::heard`.
+   keeps it and serves it on a socket of its own, with the time at which
+   the station started.  webd and ubbnode look that socket up and ask
+   stationd through `urf::stationd::heard` and `urf::stationd::station`.
 
 4. **The libraries beside `urf`**, each with one subject.  They may
    depend on `urf`, `urf-protocol`, the interfaces and one another, and
@@ -142,8 +145,9 @@ From the bottom:
 
    - **`packetd`** is the packet protocol stack.  Its crate
      `packetd/protocol` holds the state machines, the NET/ROM routing
-     table and INP3, FlexNet's link and table, and ARNGLL's link-layer
-     codec.  `ipmodemd`, `call`,
+     table and INP3, FlexNet's link, its routes and its search for a
+     destination, the packet switch's tables and its spanning tree, the
+     size of a stream's frames, and ARNGLL's link-layer codec.  `ipmodemd`, `call`,
      `ether` and `packetctl` are built with it.
    - **`timberwolf`** is the modem, with its crates `timberwolf/modem`,
      `timberwolf/l2`, `timberwolf/audio` and `timberwolf/gpu`.
@@ -243,13 +247,13 @@ group of declarations.  From the bottom:
 1. `station`, `port`, `interface`, `ax25`, `netrom`, `rose`, `flexnet`,
    `arngll`, `ip`, `arp`, `time`, `duration`, `geo`: the domain's
    types, each in the module of its subject, with each protocol's codec.
-2. `codec`, `dial`, `handover`, `kdl`, `kiss`, `listen`, `packet`,
-   `port_file`, `retry`, `shutdown`, `silence`, `sync`, `tcp`,
+2. `codec`, `dial`, `handover`, `hangup`, `kdl`, `kiss`, `listen`,
+   `packet`, `port_file`, `retry`, `shutdown`, `silence`, `sync`, `tcp`,
    `telemetry`, `transport`: what the codecs share, the plumbing, KISS
    framing, the limit on a peer's silence, the limits on a TCP
-   connection, passing a connection to another program
-   as a descriptor, the session interface's terms and the packet.v1
-   client.  Within the level,
+   connection, noticing that the peer of a socket has hung up, passing a
+   connection to another program as a descriptor, the session
+   interface's terms and the packet.v1 client.  Within the level,
    `kdl` reads a `dial::Address` and a `listen::Listen`, and `packet`
    places a call to a `transport::Endpoint`.
 3. `calls`: the calls a service's client makes, each with a time
@@ -298,13 +302,15 @@ mode is given.
 ubbnode reaches packetd through `urf::packetd`'s `packetd::Protocol`,
 for the monitor, the routing tables and the calls it places (`calls`).
 It asks on the station socket where packetd, userd, messagesd, chatd
-and the heard list are ([session-manager](../stationd/design/session-manager.md)).
+and stationd's own socket are, and has the heard list and the time the
+station started from the last
+([session-manager](../stationd/design/session-manager.md)).
 
 ## Crates beside the programs
 
 `interop` is the package of every test that starts another program:
-LinBPQ, JNOS2, Direwolf, the Linux guest, a libax25 program or a daemon
-of ours.  It is an ordinary member of the workspace, so an ordinary
+LinBPQ, JNOS2, Direwolf, the Linux guest, a libax25 program, FPAC,
+FluxNet or a daemon of ours.  It is an ordinary member of the workspace, so an ordinary
 build compiles it.  The default nextest profile leaves its tests out,
 and `tools/interop.sh` runs them with a profile of their own.
 
