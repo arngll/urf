@@ -7,10 +7,11 @@ decide where each frame is cut.  The second is the **effective packet
 size**, the size at which packetd cuts a stream at a given moment, which
 moves between a floor and the configured paclen as the channel changes.
 
-Of the stages below, the first is built: a circuit of any of the three
-protocols may be a stream, cut at the paclen.  The effective packet size
-is the paclen until the fourth is.  The open points are listed at the
-end.
+Of the stages below, the first and the third are built: a circuit of any
+of the three protocols may be a stream, and our own programs' circuits
+are streams.  A stream is cut at the paclen, and the effective packet
+size is the paclen until the fourth stage is built.  The open points are
+listed at the end.
 
 ## Problem
 
@@ -20,9 +21,7 @@ interface has no way to say so.  A circuit carries packets, each write
 is one packet and is sent as a unit, and a client that wants a stream
 "builds [it] from the packets itself" (packet-api.md, PK3).  Every such
 client therefore decides where frames are cut, and it decides when it
-writes, with what it knows then: the circuit's paclen.  `Writer::write`
-in the `urf` library does this for our own programs, by cutting what it
-is given into pieces of the largest packet the circuit reports.
+writes, with what it knows then: the circuit's paclen.
 
 Two things follow.  The cut is made by the party that knows least about
 the channel, and it is made early, so a program that writes forty short
@@ -352,7 +351,8 @@ quiet time.
 
 Linux refuses these calls, so no program written for Linux makes them,
 and none can be surprised by the answer.  This is an addition and not an
-erratum; lsockemud's document says that it is one.
+erratum; lsockemud's document says that it is one.  lsockemud's test that
+`SOCK_STREAM` is refused is replaced by tests of what it then does.
 
 ## What changes in the packet interface
 
@@ -466,34 +466,37 @@ rises when the losses rise, and it is the ceiling when nothing has been
 lost.  The counting of losses is tested against the link's own cases:
 REJ, SREJ, and a poll answered with everything acknowledged.
 
-## What this deletes
+## Our own programs
 
 Our programs reach packetd through the attachment in the `urf` library,
-and the attachment cuts every write of every one of them.  It learns
-the circuit's paclen, and `Writer::write` cuts what the program wrote
-into pieces of that size, asking the circuit again for its largest
-packet whenever a piece might no longer fit.  `ubbnode`, `stationd`,
-`chatd`, `webd`, `rfmsgsfwd`, `relay` and `term` all write through it.
+and the attachment asks for a stream whenever it connects or answers.
+`ubbnode`, `stationd`, `chatd`, `rfmsgsfwd`, `relay` and `term` write
+what they have, as they have it, and none of them is told the circuit's
+paclen.
+`call` and `kissemud`, which use the packet interface directly, ask for
+streams too.
 
-When the attachment opens stream circuits, a program's write goes to
-packetd as it is, and `Writer::write`, the record of the largest packet
-that it keeps, and the paclen the attachment hands each program for
-this purpose have no use and go.  A program flushes where it turns from
-writing to reading, as `ubbnode` does when it has printed its prompt.
-A circuit whose units are packets asks for a packet circuit, as
-`ipgated`'s do without the attachment.
+A program flushes where it turns from writing to reading.  For one that
+has the circuit whole, as `rfmsgsfwd` and `chatd`'s links do, the turn
+is the read itself: `Circuit::recv` flushes what was sent since the last
+flush if it has to wait for something to arrive.  What a forwarding
+protocol has said is therefore flushed when the turn passes to the
+partner, and the protocol has no flush of its own.  A program that reads
+and writes in separate tasks says where the turn is.  `ubbnode` flushes
+behind its prompt, before it reads an answer, and after it shows text
+that someone else wrote.  TTY-Link flushes each line that it says or
+relays, and `kissemud` flushes each line or piece that its terminal
+sends.  The terminal line discipline writes what it is given at once and
+passes on the flush of its session.  `term` and `relay` carry the octets
+of a program that they cannot see into, so they do not flush, and the
+quiet time serves them.
 
-The terminal line discipline already does by itself what "When a frame
-is cut" describes.  By `docs/stationd/config.md`, output to a radio
-circuit is held for `station.max_data_wait`, 20 ms from its first byte,
-in case more follows; 4096 held octets are sent at once; and the
-session's flush, or a switch to binary, sends what is held.  It is the
-same hold and the same flush, made by a program that cannot see the
-link.  On a stream circuit the discipline writes what it has and passes
-its flush on, and its hold and the `station.max_data_wait` key go.
-
-lsockemud's test that `SOCK_STREAM` is refused is replaced by tests of
-what it now does.
+A circuit whose units are packets is a packet circuit.  `ipgated` asks
+for one, because each packet is a datagram, and so does lsockemud for a
+`SOCK_SEQPACKET` socket, where each write of the program is a packet.
+`Writer::send` refuses a packet longer than such a circuit takes, and
+says how long one may be, which `ipgated` uses to fragment and lsockemud
+to divide a longer write as Linux programs expect.
 
 ## Stages
 
@@ -502,8 +505,7 @@ what it now does.
    (urf-ln5.64)
 2. `SOCK_STREAM` in lsockemud and librax25.  (urf-ln5.64)
 3. The library's attachment opens stream circuits for our own
-   programs, which flush where they turn to read, and its cutting is
-   removed.
+   programs, which flush where they turn to read.  (urf-ln5.65)
 4. The effective packet size: the two counts, the function, `paclen`
    as a range, and the size and the measured loss shown by `packetctl`.
    (urf-knn.68.619)

@@ -4,6 +4,7 @@
 //! sending UI frames and monitoring a port.
 
 use std::fmt;
+use std::iter;
 use std::num::NonZeroU16;
 use std::str::FromStr;
 
@@ -14,7 +15,7 @@ use urf::ax25::wire::ClientPid;
 use urf::monitor::wire::{Ax25Filter, Direction, Watch, Watched};
 use urf::packet;
 use urf::packet::calls::{Ax25, Cause, Figures};
-use urf::packet::wire::{Bounded, Settings};
+use urf::packet::wire::{Bounded, Setting as _, Settings};
 use urf::port;
 use urf::station;
 
@@ -126,12 +127,13 @@ pub(crate) enum Event {
 
 pub(crate) struct Uplink {
     writer: packet::Writer<Ax25>,
-    paclen: u32,
 }
 
 impl Uplink {
     pub(crate) async fn send(&self, data: Vec<u8>) {
-        let _ = self.writer.write(data.into(), self.paclen).await;
+        if self.writer.send(data.into()).await.is_ok() {
+            let _ = self.writer.flush().await;
+        }
     }
 
     pub(crate) async fn outstanding(&self) -> Result<Outstanding, Error> {
@@ -152,14 +154,14 @@ pub(crate) struct Circuit {
 fn asked(port: &str, path: &Path, paclen: Option<Paclen>) -> Result<ax25::wire::Dial, Error> {
     let paclen =
         paclen.and_then(|paclen| Bounded::new(paclen.into())).map(ax25::wire::Setting::Paclen);
+    let options = iter::once(ax25::wire::Setting::STREAM).chain(paclen).collect();
     Ok(ax25::wire::Dial {
         destination: path.dst,
         ssid: None,
         via: path.via.clone(),
         port: Some(port.parse::<port::Name>()?),
         mode: None,
-        options: Settings::new(paclen.into_iter().collect())
-            .map_err(|why| Error::Failed(why.to_string()))?,
+        options: Settings::new(options).map_err(|why| Error::Failed(why.to_string()))?,
         behalf: None,
     })
 }
@@ -175,8 +177,8 @@ pub(crate) async fn call(
     let name = ax25::wire::Name::new(from.into(), dial.port.iter().cloned().collect());
     let dialing = client.dial::<Ax25>(name, dial).await?;
     let mut placed = dialing.connected().await?;
-    let ax25::wire::Established { remote, ref effective, .. } = *placed.established();
-    let up = Uplink { writer: placed.writer(), paclen: effective.paclen };
+    let remote = placed.established().remote;
+    let up = Uplink { writer: placed.writer() };
     let (events_tx, events) = mpsc::channel(QUEUE);
     tokio::spawn(async move {
         loop {

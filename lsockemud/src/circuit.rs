@@ -4,13 +4,13 @@ use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::pin::Pin;
 
-use bytes::Bytes;
+use bytes::{Buf, Bytes};
 use rax25_wire::{Monotonic, Reply};
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot};
 use urf::packet::wire::Settings;
 use urf::packet::{
-    self, Calls, Circuit, Closed, Dialing, Error, Gone, NotConnected, Step, Writer, calls,
+    self, Calls, Circuit, Closed, Dialing, Error, Gone, NotConnected, Step, Unsent, Writer, calls,
 };
 
 use crate::linux::ax25::Control;
@@ -822,6 +822,20 @@ impl<P: Calls> WritePermit<P> {
     }
 }
 
+async fn send_split<P: Calls>(writer: &Writer<P>, mut data: Bytes) -> Result<(), Unsent> {
+    let mut longest = data.len();
+    while !data.is_empty() {
+        let piece = data.slice(..longest.min(data.len()));
+        let length = piece.len();
+        match writer.send(piece).await {
+            Ok(()) => data.advance(length),
+            Err(Unsent::TooLarge { largest, .. }) => longest = largest as usize,
+            Err(why) => return Err(why),
+        }
+    }
+    Ok(())
+}
+
 async fn write<P: Calls>(
     cookie: Cookie,
     writer: Writer<P>,
@@ -832,7 +846,7 @@ async fn write<P: Calls>(
         tokio::select! {
             message = packets.recv() => match message {
                 Some(ToCircuit::Data(packet)) => {
-                    if let Err(why) = writer.write(packet, u32::MAX).await {
+                    if let Err(why) = send_split(&writer, packet).await {
                         tracing::debug!("socket {cookie}: writing to the circuit: {why}");
                     }
                 }

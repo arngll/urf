@@ -370,20 +370,6 @@ mod calling {
     }
 
     #[tokio::test]
-    async fn what_is_written_is_cut_at_the_largest_packet_the_circuit_takes_now() {
-        let (double, recorder) = Double::recording();
-        recorder.circuits_as(Some(taking(256)));
-        recorder.figures_as(Some(figures()));
-        let client = client(double).await;
-        let circuit = client.call::<Ax25>(name(), dial()).await.unwrap();
-        recorder.circuits_as(Some(taking(500)));
-        let writer = circuit.writer();
-        let writing = writer.write(Bytes::from(vec![0x55; 600]), u32::MAX);
-        assert_eq!(tokio::time::timeout(WAIT, writing).await.unwrap(), Ok(()));
-        assert_eq!(sizes_written(&recorder, 2).await, [500, 100]);
-    }
-
-    #[tokio::test]
     async fn a_packet_longer_than_the_circuit_takes_now_is_refused_with_what_it_takes() {
         let (double, recorder) = Double::recording();
         recorder.circuits_as(Some(taking(256)));
@@ -872,7 +858,7 @@ mod rose_calls {
     use crate::packet::double::example::{rose_caller, rose_established as established};
     use crate::packet::double::{Double, Recorder, serve_at};
     use crate::packet::wire::Settings;
-    use crate::packet::{Arrival, Closed, Handle, NotConnected, Received};
+    use crate::packet::{Arrival, Closed, Handle, NotConnected, Received, Unsent};
     use crate::rose::codec::packet::InterruptData;
     use crate::rose::wire::{Digipeaters, Identifiers, Node, Station, UserData};
     use crate::rose::{self, Address};
@@ -1143,7 +1129,8 @@ mod rose_calls {
     }
 
     #[tokio::test]
-    async fn after_a_reset_what_is_written_is_cut_at_the_largest_packet_the_circuit_takes_now() {
+    async fn after_a_reset_a_packet_longer_than_the_circuit_takes_now_is_refused_with_what_it_takes()
+     {
         let (double, recorder) = Double::recording();
         recorder.identity_as(identity());
         recorder.figures_as(Some(Figures::default()));
@@ -1157,16 +1144,13 @@ mod rose_calls {
         recorder.rose_resets(0, rose::wire::Cause { cause: 0x07, diagnostic: 0x01 });
         let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
         assert_eq!(received, Received::Reset(rose::wire::Cause { cause: 0x07, diagnostic: 0x01 }));
-        let writer = circuit.writer();
-        let writing = writer.write(Bytes::from(vec![0x55; 200]), u32::MAX);
-        assert_eq!(tokio::time::timeout(WAIT, writing).await.unwrap(), Ok(()));
-        let written = until(|| Some(recorder.written(0)).filter(|sent| sent.len() >= 2)).await;
-        assert_eq!(written.iter().map(Bytes::len).collect::<Vec<_>>(), [128, 72]);
+        let sending = circuit.send(Bytes::from(vec![0x55; 200]));
+        let refused = Err(Unsent::TooLarge { length: 200, largest: 128 });
+        assert_eq!(tokio::time::timeout(WAIT, sending).await.unwrap(), refused);
     }
 
     #[tokio::test]
-    async fn after_a_reset_it_asked_for_a_client_cuts_at_the_largest_packet_the_circuit_takes_now()
-    {
+    async fn after_a_reset_it_asked_for_a_packet_longer_than_the_circuit_takes_now_is_refused() {
         let (double, recorder) = Double::recording();
         recorder.identity_as(identity());
         recorder.figures_as(Some(Figures::default()));
@@ -1180,10 +1164,9 @@ mod rose_calls {
         let writer = circuit.writer();
         let answered = async { writer.reset(None).await.unwrap().await.unwrap() };
         assert_eq!(tokio::time::timeout(WAIT, answered).await, Ok(Ok(())));
-        let writing = writer.write(Bytes::from(vec![0x55; 200]), u32::MAX);
-        assert_eq!(tokio::time::timeout(WAIT, writing).await.unwrap(), Ok(()));
-        let written = until(|| Some(recorder.written(0)).filter(|sent| sent.len() >= 2)).await;
-        assert_eq!(written.iter().map(Bytes::len).collect::<Vec<_>>(), [128, 72]);
+        let sending = writer.send(Bytes::from(vec![0x55; 200]));
+        let refused = Err(Unsent::TooLarge { length: 200, largest: 128 });
+        assert_eq!(tokio::time::timeout(WAIT, sending).await.unwrap(), refused);
     }
 
     #[tokio::test]

@@ -299,12 +299,11 @@ impl<P: Spoken> Taken<P> {
 
     /// A line of text down the circuit.
     pub async fn say(&self, text: &str) {
-        self.write(&format!("{text}\r")).await;
+        self.write(format!("{text}\r")).await;
     }
 
-    /// This text, cut to what one packet of the circuit holds.
-    pub async fn write(&self, text: &str) {
-        self.circuit.writer().write(text.to_owned().into(), u32::MAX).await.unwrap();
+    pub async fn write(&self, packet: impl AsRef<[u8]>) {
+        self.circuit.send(bytes::Bytes::copy_from_slice(packet.as_ref())).await.unwrap();
     }
 
     /// The next packet, or none once the circuit has closed.

@@ -213,17 +213,6 @@ impl<P: Calls> Writer<P> {
         self.packet(Packet::Under(packet)).await
     }
 
-    pub async fn write(&self, mut data: Bytes, longest: u32) -> Result<(), Unsent> {
-        let mut longest = usize::try_from(longest).unwrap_or(usize::MAX).max(1);
-        while !data.is_empty() {
-            let wanted = longest.min(data.len());
-            let largest = usize::try_from(self.largest_for(wanted).await).unwrap_or(usize::MAX);
-            longest = wanted.min(largest).max(1);
-            self.send(data.split_to(longest)).await?;
-        }
-        Ok(())
-    }
-
     pub async fn send_qualified(&self, data: P::Qualified) -> Result<(), Unsent> {
         self.packet(Packet::Qualified(data)).await
     }

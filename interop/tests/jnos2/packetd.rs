@@ -167,7 +167,9 @@ async fn say_then_hear(
     hears: String,
 ) -> String {
     let mut taken = listening.accept().await;
-    taken.write(&greeting).await;
+    for packet in greeting.as_bytes().chunks(256) {
+        taken.write(packet).await;
+    }
     let wanted = format!("{hears}\r");
     let mut heard = Vec::new();
     while let Some(data) = taken.hear().await {
