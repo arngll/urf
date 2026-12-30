@@ -28,6 +28,7 @@ use crate::packet::{Control, Error, Handle, calls as protocols};
 use crate::retry::Backoff;
 use crate::session;
 use crate::station;
+use crate::station::wire::{NeighborStatus, Routes};
 use crate::stationd;
 use crate::stationd::lookup::{Lookup, Service};
 use crate::sync::RwLock;
@@ -69,6 +70,19 @@ pub struct Sockets {
     pub control: crate::dial::SocketPath,
     pub clients: crate::dial::Address,
     pub descriptors: Option<crate::dial::SocketPath>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Networks {
+    pub routes: Routes,
+    pub neighbors: Vec<NeighborStatus>,
+    pub neighbor_links: Vec<ax25::wire::NeighborLink>,
+}
+
+impl Networks {
+    pub fn netrom(&self) -> netrom::routing::Tables {
+        wire::tables(&self.routes, &self.neighbors)
+    }
 }
 
 pub struct Protocol(Inner);
@@ -194,11 +208,31 @@ impl Protocol {
             Inner::Attached(attached) => {
                 let handle = attached.handle()?;
                 let routes = handle.routes().await.map_err(failed)?;
-                Ok(wire::tables(routes, handle.neighbors().await.map_err(failed)?))
+                let neighbors = handle.neighbors().await.map_err(failed)?;
+                Ok(wire::tables(&routes, &neighbors))
             }
             #[cfg(any(test, feature = "test-util"))]
             Inner::Scripted(scripted) => {
-                scripted.routes.clone().ok_or(ProtocolError::NotConfigured)
+                let networks = scripted.networks.as_ref().ok_or(ProtocolError::NotConfigured)?;
+                Ok(networks.netrom())
+            }
+        }
+    }
+
+    pub async fn networks(&self) -> Result<Networks, ProtocolError> {
+        match &self.0 {
+            Inner::NotConfigured => Err(ProtocolError::NotConfigured),
+            Inner::Attached(attached) => {
+                let handle = attached.handle()?;
+                Ok(Networks {
+                    routes: handle.routes().await.map_err(failed)?,
+                    neighbors: handle.neighbors().await.map_err(failed)?,
+                    neighbor_links: handle.objects().await.map_err(failed)?.neighbor_links,
+                })
+            }
+            #[cfg(any(test, feature = "test-util"))]
+            Inner::Scripted(scripted) => {
+                scripted.networks.clone().ok_or(ProtocolError::NotConfigured)
             }
         }
     }
@@ -320,7 +354,7 @@ pub struct Scripted {
     pub paclens: BTreeMap<port::Name, NonZeroU16>,
     pub dial: Option<Dial>,
     pub ui: Option<SendUi>,
-    pub routes: Option<netrom::routing::Tables>,
+    pub networks: Option<Networks>,
     pub status: Option<transport::Status>,
     pub quiesce: Option<Quiesce>,
 }

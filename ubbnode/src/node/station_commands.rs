@@ -219,7 +219,7 @@ mod tests {
     /// A packetd that reports these tables and this status.
     fn knowing(tables: routing::Tables, status: Status) -> urf::packetd::Protocol {
         urf::packetd::Protocol::double(urf::packetd::Scripted {
-            routes: Some(tables),
+            networks: Some(tables.into()),
             status: Some(status),
             ..urf::packetd::Scripted::default()
         })

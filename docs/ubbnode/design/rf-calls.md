@@ -80,10 +80,12 @@ own session and writes each line through the discipline
 
 The connection it was handed is the only packetd client that `ubbnode`
 has in such a session.  The monitor, the routing tables, the ports and
-outgoing calls all use it.  A registration made by handing a call over
-cannot be made again, so if packetd stops, the client, the call and the
-session end together.  A second client, attached by address, would
-survive packetd's restart but would have no session to serve.
+outgoing calls all use it.  `Protocol::networks` gives the routes of
+every network, the neighbors and the links to them in one answer.  A
+registration made by handing a call over cannot be made again, so if
+packetd stops, the client, the call and the session end together.  A
+second client, attached by address, would survive packetd's restart but
+would have no session to serve.
 
 In a session that was not handed to it, `ubbnode` asks stationd where
 packetd is, with `Lookup` on the station socket, as it does for `userd`,

@@ -22,19 +22,19 @@ pub(super) fn offered(ports: Vec<Port>) -> BTreeMap<port::Num, transport::Port> 
         .collect()
 }
 
-fn neighbor(status: NeighborStatus) -> Option<routing::Neighbor> {
+fn neighbor(status: &NeighborStatus) -> Option<routing::Neighbor> {
     Some(routing::Neighbor {
         station: status.neighbor.address,
-        port: status.neighbor.port,
+        port: status.neighbor.port.clone(),
         quality: status.quality.and_then(routing::Quality::new)?,
         locked: status.configured,
     })
 }
 
-pub(super) fn tables(routes: Routes, neighbors: Vec<NeighborStatus>) -> routing::Tables {
+pub(super) fn tables(routes: &Routes, neighbors: &[NeighborStatus]) -> routing::Tables {
     routing::Tables {
-        destinations: routes.destinations,
-        neighbors: neighbors.into_iter().filter_map(neighbor).collect(),
+        destinations: routes.destinations.clone(),
+        neighbors: neighbors.iter().filter_map(neighbor).collect(),
     }
 }
 

@@ -26,7 +26,7 @@ use crate::packet::{Handed, Rung, link};
 use crate::rose;
 use crate::rose::Address;
 use crate::session::Ringing;
-use crate::station::wire::{Identity as StationIdentity, NeighborStatus, Routes};
+use crate::station::wire::Identity as StationIdentity;
 use crate::stationd::lookup::Lookup;
 use crate::stationd::testing::station_socket;
 use crate::telemetry::testing::{keep_warnings, warnings_about};
