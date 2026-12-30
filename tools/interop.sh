@@ -2,15 +2,16 @@
 # interop.sh — the live tests: build the workspace's binaries, build or
 # find LinBPQ, JNOS2, Direwolf, libax25, ax25-apps, ax25-tools and FPAC,
 # then run every test of the package interop, which stands them up --
-# packetd against LinBPQ, JNOS2, Direwolf and Linux in a virtual machine,
-# lsockemud against programs built with libax25, and the workspace's
-# daemons (stationd, ubbnode, kissemud, aprsd, ipgated) against a live
-# packetd -- and the workspace's `#[ignore]`d unit tests.
+# packetd against LinBPQ, JNOS2, Direwolf, and Linux and FluxNet in a
+# virtual machine, lsockemud against programs built with libax25, and
+# the workspace's daemons (stationd, ubbnode, kissemud, aprsd, ipgated)
+# against a live packetd -- and the workspace's `#[ignore]`d unit tests.
 #
 #   tools/interop.sh [PEER]...
 #
 # PEER is one of interop's test binaries: linbpq, jnos2, direwolf,
-# linux, libax25, fpac or ours.  With any named, only their tests run.
+# linux, fluxnet, libax25, fpac or ours.  With any named, only their
+# tests run.
 #
 # Emits the same JSON shape as test.sh, nextest's status included, with
 # where it found packetd and each of the others.  Exit 0 = clean,
@@ -80,16 +81,16 @@ needs_ax25tools='(binary_id(interop::libax25) & test(/^lsockemud::(built_with_li
 needs_fakeroot='(binary_id(interop::libax25) & test(/^lsockemud::(ax25d|user_access|axspawn|axwrapper|axgetput|ttylinkd)::/))'
 needs_fpac="(binary_id(interop::fpac) | $built_with_libax25)"
 needs_ax25apps_librax25='(binary_id(interop::libax25) & test(/^lsockemud::built_with_librax25::/))'
-needs_linux_vm="(binary_id(interop::linux) | $over_audio)"
+needs_linux_vm="(binary_id(interop::linux) | binary_id(interop::fluxnet) | $over_audio)"
 
 usage() {
-  jq -nc '{blocked: true, error: "usage: tools/interop.sh [PEER]..., PEER being linbpq, jnos2, direwolf, linux, libax25, fpac or ours"}'
+  jq -nc '{blocked: true, error: "usage: tools/interop.sh [PEER]..., PEER being linbpq, jnos2, direwolf, linux, fluxnet, libax25, fpac or ours"}'
   exit 2
 }
 selected=
 for peer in "$@"; do
   case $peer in
-    linbpq | jnos2 | direwolf | linux | libax25 | fpac | ours)
+    linbpq | jnos2 | direwolf | linux | fluxnet | libax25 | fpac | ours)
       selected="${selected:+$selected | }binary_id(interop::$peer)" ;;
     *) usage ;;
   esac

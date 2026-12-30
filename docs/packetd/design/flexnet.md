@@ -515,8 +515,8 @@ where FluxNet starts at 3000, and room for 600 destinations where
 FluxNet has 2000.  The meaning of the extended bit and of the messages
 `6` and `7` is unknown.
 
-We have no FlexNet node to test against, and FluxNet cannot be run on
-the build machine today because Elixir is not installed there.
+We have no FlexNet node to test against.  FluxNet runs in the Linux test
+guest, and "Checking it" says what the tests against it show.
 
 # Design for packetd
 
@@ -1057,9 +1057,34 @@ and find each other by their announcements: one in
 `packetd/src/flexnet/tests/two_nodes.rs`, where the test gives the time, and
 one in `interop/tests/ours/packetd/flexnet.rs`, where two packetd programs
 are joined by ipmodemd.  `packetd/src/flexnet/tests/finding.rs` tests one
-node's announcements and what it does with those it hears.  The test that matters is against FluxNet,
-which runs in the Linux test guest and is joined to packetd over AXUDP,
-and after that against a FlexNet or XNet node on the air or over AXUDP.
+node's announcements and what it does with those it hears.
+
+The tests that say something about the protocol are against FluxNet,
+which runs in the Linux test guest and is joined to packetd over AXUDP.
+They are in `interop/tests/fluxnet/packetd/flexnet.rs`, and
+`tools/interop.sh fluxnet` runs them.  Neither node is told of the other
+in any of them.  In one test FluxNet's node has the address that sorts
+lower, so FluxNet places the link and packetd answers it.  In another
+packetd places it.  In both, each node hears the other's announcement,
+the two exchange hellos, packetd lists FluxNet's range as a destination
+through the neighbor, and FluxNet's node tells a user who asks for its
+destinations that packetd's node is one, at a cost of 1.  Not yet tried
+against FluxNet are a configured neighbor, a call and a UI frame through
+either node, a withdrawal, and the search.  After FluxNet comes a
+FlexNet or XNet node on the air or over AXUDP.
+
+FluxNet's AX.25 answers neither an XID nor a SABME.  It says nothing to
+either.  When packetd has not been told a station's version it sends
+XID, then SABME, and then SABM once N2 SABMEs have gone unanswered, so a
+link that it places to FluxNet comes up about 40 seconds after the first
+XID.  A third test shows that opening: two XIDs, ten SABMEs, and the
+SABM that FluxNet answers.  The time the call took, doubled, is the
+link's first sample, so packetd then reports a link time of about 800
+ticks, and the cost of the link stays high until later samples replace
+that one.  A `peers` line that gives the station as `v20` makes packetd
+send SABM first, and the first two tests have one.  The operator cannot
+write that line for a neighbor that the node finds, because its address
+is not known beforehand.
 
 ## Decisions
 

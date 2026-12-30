@@ -177,6 +177,13 @@ impl Guest {
         self.start(name, &command)
     }
 
+    pub fn start_script(&self, name: &str, script: &str, args: &[&str]) -> Program {
+        let script = format!("{PROGRAMS}/{script}");
+        let command: Vec<&str> =
+            ["sh", script.as_str()].into_iter().chain(args.iter().copied()).collect();
+        self.start(name, &command)
+    }
+
     pub fn start(&self, name: &str, command: &[&str]) -> Program {
         let pid = self.run(&format!(
             "sudo {} >{OUTPUT}/{name}.out 2>&1 </dev/null & echo $!",

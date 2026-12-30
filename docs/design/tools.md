@@ -135,6 +135,15 @@ on the kernel's tick, which in the guest comes 250 times a second.  With
 that timer timberwolf logged 73 overruns and underruns in 34 seconds and
 lost frames, and with the high-resolution timer most runs had none.
 
+The tests against FluxNet need a release of FluxNet in the guest, built
+in `/home/ham/fluxnet` with Erlang and Elixir.  The README in the
+guest's directory says how it was built.  The script does not look for
+it.  Those tests run `interop/src/guest/files/fluxnet.sh` in the guest,
+which fails and says so when the release is missing.  FluxNet listens
+on the UDP port that the guest's `ax25ipd` has, so `fluxnet.sh` stops
+`ax25ipd` before it starts FluxNet, and the reset that begins every
+test in the guest stops a FluxNet that an earlier test left.
+
 `status` reports whether the directory is there, whether the guest's
 QEMU is running, and whether the guest answers ssh.  It exits 0 only when
 the guest answers.  The guest's QEMU is the process whose id is in

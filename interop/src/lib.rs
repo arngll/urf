@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+pub mod frames;
 pub mod guest;
 pub mod ipgated;
 pub mod lsockemud;

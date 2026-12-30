@@ -13,7 +13,7 @@ use urf::packet::calls::{self, Ax25, Bind, Rose};
 use urf::packet::wire::Settings;
 use urf::packet::{Arrival, Calls, Circuit, Closed, Endpoint, Handle, Received};
 use urf::rose::wire as x25;
-use urf::{ax25, netrom, port, rose, station};
+use urf::{ax25, flexnet, netrom, port, rose, station};
 use urf_protocol::ax25::{ControlField, PollFinal, UnnumberedKind};
 
 pub mod digipeat;
@@ -112,6 +112,22 @@ pub async fn soon<T>(what: impl Future<Output = T>) -> T {
 /// `call`, beside each other.
 pub fn bins() -> testkit::packetd::Bins {
     testkit::packetd::Bins::from_env()
+}
+
+pub async fn flexnet_destination(client: &Handle, within: Duration) -> flexnet::wire::Destination {
+    let found = until_async(
+        within,
+        |routes| format!("no FlexNet destination was learned: {routes:?}"),
+        async || {
+            let routes = client.routes().await.unwrap();
+            if routes.flexnet.is_empty() { Err(routes) } else { Ok(routes.flexnet) }
+        },
+    )
+    .await;
+    match <[_; 1]>::try_from(found) {
+        Ok([found]) => found,
+        Err(found) => panic!("one FlexNet destination: {found:?}"),
+    }
 }
 
 /// The station `call` names.

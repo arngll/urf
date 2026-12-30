@@ -8,9 +8,11 @@ pkill -f "^$here/bin/" || true
 pkill -x netromd || true
 pkill -x kissattach || true
 pkill -x ax25ipd || true
+pkill -u ham -x beam.smp || true
 for _ in $(seq 1 50); do
   pgrep -f "^$here/bin/" >/dev/null || pgrep -x kissattach >/dev/null ||
-    pgrep -x ax25ipd >/dev/null || pgrep -x netromd >/dev/null || break
+    pgrep -x ax25ipd >/dev/null || pgrep -x netromd >/dev/null ||
+    pgrep -u ham -x beam.smp >/dev/null || break
   sleep 0.1
 done
 pkill -KILL -f "^$here/bin/" || true
