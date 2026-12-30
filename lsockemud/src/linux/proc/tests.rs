@@ -100,6 +100,7 @@ fn heard(address: &str, on: &str, via: &[&str], quality: Option<u8>) -> Neighbor
         conditions: None,
         quality,
         rose: None,
+        opening: None,
     }
 }
 

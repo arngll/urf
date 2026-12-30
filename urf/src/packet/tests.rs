@@ -1586,6 +1586,7 @@ mod tables {
             conditions: None,
             quality: Some(192),
             rose: None,
+            opening: None,
         }];
         recorder.neighbors_as(neighbors.clone());
         let client = client(double).await;

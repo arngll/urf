@@ -35,6 +35,7 @@ fn neighbor_heard(address: &str, port: &str, via: &[&str]) -> NeighborStatus {
         conditions: None,
         quality: None,
         rose: None,
+        opening: None,
     }
 }
 

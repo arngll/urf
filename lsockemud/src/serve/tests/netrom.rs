@@ -671,6 +671,7 @@ fn neighbor_heard(address: &str, port: &str, quality: Option<u8>) -> NeighborSta
         conditions: None,
         quality,
         rose: None,
+        opening: None,
     }
 }
 

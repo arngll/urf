@@ -33,7 +33,7 @@ use crate::rose::codec::packet::Lci;
 use crate::rose::{Address as X121, MaxCalls};
 use crate::station;
 use crate::station::testing::id;
-use crate::station::wire::{Client, Configure, Neighbor, NeighborOptions};
+use crate::station::wire::{Client, Configure, Neighbor, NeighborOptions, NeighborStatus};
 use crate::{arngll, ax25, netrom, port, rose};
 
 fn wire_id(callsign: &str, ssid: u32) -> v1::ax25::Address {
@@ -711,6 +711,27 @@ fn each_ax25_option_has_its_name_and_number() {
     let options: Vec<_> =
         ax25::wire::Workaround::iter().map(|o| (o.to_string(), i32::from(o))).collect();
     assert_eq!(options, [("long-info-fields".into(), 1), ("segment-unnegotiated".into(), 2)]);
+}
+
+#[test]
+fn each_way_a_link_opens_has_the_word_of_the_peers_block_and_its_number() {
+    let openings: Vec<_> =
+        ax25::wire::Opening::iter().map(|o| (o.to_string(), i32::from(o))).collect();
+    let expected = [("v20".into(), 1), ("v20+".into(), 2), ("v22-".into(), 3), ("v22".into(), 4)];
+    assert_eq!(openings, expected);
+}
+
+#[test]
+fn a_neighbors_opening_that_is_unspecified_or_unknown_is_none() {
+    let opening = |opening| {
+        let neighbor = Some(wire_neighbor_with_max_calls(254));
+        let status = v1::NeighborStatus { neighbor, opening, ..v1::NeighborStatus::default() };
+        NeighborStatus::try_from(status).unwrap().opening
+    };
+    assert_eq!(opening(None), None);
+    assert_eq!(opening(Some(0)), None);
+    assert_eq!(opening(Some(3)), Some(ax25::wire::Opening::V22Minus));
+    assert_eq!(opening(Some(5)), None);
 }
 
 #[test]

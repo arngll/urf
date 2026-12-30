@@ -1386,8 +1386,9 @@ pub(super) fn any_neighbor_status() -> impl Strategy<Value = NeighborStatus> {
         prop::option::of(at()),
         prop::option::of(conditions),
         prop::option::of(rose_neighbor_state()),
+        prop::option::of(one_of::<ax25::wire::Opening>()),
     )
-        .prop_map(|(neighbor, counts, heard_in, last_heard, conditions, rose)| {
+        .prop_map(|(neighbor, counts, heard_in, last_heard, conditions, rose, opening)| {
             NeighborStatus {
                 neighbor,
                 configured: counts.0,
@@ -1400,6 +1401,7 @@ pub(super) fn any_neighbor_status() -> impl Strategy<Value = NeighborStatus> {
                 conditions,
                 quality: counts.5,
                 rose,
+                opening,
             }
         })
 }

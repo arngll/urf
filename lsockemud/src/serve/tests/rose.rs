@@ -1106,6 +1106,7 @@ fn rose_neighbor_heard(address: &str, port: &str, via: &[&str]) -> NeighborStatu
         conditions: None,
         quality: None,
         rose: None,
+        opening: None,
     }
 }
 

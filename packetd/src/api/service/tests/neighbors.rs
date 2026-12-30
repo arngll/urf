@@ -3,6 +3,8 @@
 use std::collections::BTreeSet;
 use std::time::Instant;
 
+use protocol::ax25::Lesson;
+use urf::ax25::wire::Opening;
 use urf::netrom::wire::NeighborSettings;
 use urf::packet::link::Reception;
 use urf::station::wire::{Conditions, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus};
@@ -247,6 +249,30 @@ fn unobserved(neighbor: Neighbor) -> NeighborStatus {
         conditions: None,
         quality: None,
         rose: None,
+        opening: None,
+    }
+}
+
+#[tokio::test]
+async fn a_neighbor_is_listed_with_how_its_ports_switch_remembers_its_links_to_open() {
+    for (remembered, listed) in [
+        (protocol::ax25::Opening::V20, Opening::V20),
+        (protocol::ax25::Opening::V20Plus, Opening::V20Plus),
+        (protocol::ax25::Opening::V22Minus, Opening::V22Minus),
+        (protocol::ax25::Opening::V22, Opening::V22),
+    ] {
+        let station = station();
+        let client = station.registered().await;
+        let on_uhf = Neighbor { port: port_named("uhf"), ..direct("W1AW") };
+        for neighbor in [direct("W1AW"), on_uhf.clone()] {
+            station.adds_neighbor(&client, neighbor).await.unwrap();
+        }
+        station.switch.remember(VHF, id("W1AW"), Lesson::Negotiated(remembered), Instant::now());
+        let expected = [
+            NeighborStatus { opening: Some(listed), ..unobserved(direct("W1AW")) },
+            unobserved(on_uhf),
+        ];
+        assert_eq!(station.neighbors(&client).await, expected);
     }
 }
 

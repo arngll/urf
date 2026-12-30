@@ -275,6 +275,7 @@ fn status(neighbor: Neighbor, configured: bool) -> NeighborStatus {
         conditions: None,
         quality: None,
         rose: None,
+        opening: None,
     }
 }
 
@@ -286,6 +287,7 @@ fn a_neighbor_is_shown_with_its_settings_and_what_was_observed_of_it() {
         heard_in: Some(Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc }),
         last_heard: Some("2026-12-16T12:00:00Z".parse().unwrap()),
         quality: Some(191),
+        opening: Some(ax25::wire::Opening::V20Plus),
         ..status(learned, false)
     };
     assert_eq!(
@@ -293,7 +295,7 @@ fn a_neighbor_is_shown_with_its_settings_and_what_was_observed_of_it() {
         "neighbor W2XYZ port vhf via RELAY WIDE1-1 mode G3RUH9600 IL2P netrom quality 192 inp3 \
          configured sent 4 received 5\n\
          neighbor N7LEM port vhf learned route quality 191 sent 4 received 5 \
-         heard 2026-12-16T12:00:00Z in AFSK1200 HDLC\n"
+         heard 2026-12-16T12:00:00Z in AFSK1200 HDLC opens v20+\n"
     );
 }
 
@@ -405,6 +407,7 @@ fn a_neighbor_is_added_with_its_options_and_shown_with_them() {
         conditions: None,
         quality: None,
         rose: None,
+        opening: None,
     };
     assert_eq!(
         plan::neighbors(&[status]),

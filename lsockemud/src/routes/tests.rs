@@ -79,6 +79,7 @@ fn status(neighbor: Neighbor, configured: bool) -> NeighborStatus {
         conditions: None,
         quality: None,
         rose: None,
+        opening: None,
     }
 }
 
