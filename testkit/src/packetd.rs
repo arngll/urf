@@ -270,6 +270,7 @@ pub struct Station {
     reserved: Vec<String>,
     rose: Option<(String, String)>,
     rose_node: Option<String>,
+    flexnet_highest_ssid: Option<u8>,
     node: &'static str,
 }
 
@@ -291,6 +292,7 @@ impl Station {
             reserved: Vec::new(),
             rose: None,
             rose_node: None,
+            flexnet_highest_ssid: None,
             node: RETRIES_RESTART_ON_PROGRESS,
         }
     }
@@ -411,11 +413,17 @@ impl Station {
         self
     }
 
+    #[must_use]
+    pub fn flexnet_node(mut self, highest_ssid: u8) -> Self {
+        self.flexnet_highest_ssid = Some(highest_ssid);
+        self
+    }
+
     /// The `packetctl` configuration that applies the station's
     /// identity: its ARNGLL callsign, each port's callsign and
     /// digipeat aliases, its NET/ROM callsign and routes when it has a
-    /// `netrom` block, and its ROSE callsign, address and routes when
-    /// it has a ROSE identity.
+    /// `netrom` block, its ROSE callsign, address and routes when
+    /// it has a ROSE identity, and its FlexNet node when it has one.
     pub fn to_packetctl(&self) -> String {
         let call = &self.callsign;
         let mut out = format!("arngll {{\n    address \"{call}\"\n}}\n");
@@ -442,6 +450,11 @@ impl Station {
             let ax25 = self.rose_node.as_ref().unwrap_or(call);
             out.push_str(&format!(
                 "\nrose {{\n    ax25 \"{ax25}\"\n    address \"{address}\"\n{routes}}}\n"
+            ));
+        }
+        if let Some(highest) = self.flexnet_highest_ssid {
+            out.push_str(&format!(
+                "\nflexnet {{\n    id \"{call}\"\n    highest_ssid {highest}\n}}\n"
             ));
         }
         out

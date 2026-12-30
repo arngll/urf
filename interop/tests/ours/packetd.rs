@@ -5,6 +5,7 @@ mod ax25;
 mod axtcp;
 mod digipeat;
 mod digipeater;
+mod flexnet;
 mod handing;
 mod inp3;
 mod ipmodemd;

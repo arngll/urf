@@ -142,6 +142,15 @@ fn a_rose_station_names_its_address_and_routes_to_packetctl() {
 }
 
 #[test]
+fn a_flexnet_station_names_its_node_and_highest_ssid_to_packetctl() {
+    let modem = Address::Unix(PathBuf::from("/tmp/ether.sock"));
+    assert_eq!(
+        Station::new("KZ2X", &modem).flexnet_node(9).to_packetctl(),
+        "arngll {\n    address \"KZ2X\"\n}\n\nflexnet {\n    id \"KZ2X\"\n    highest_ssid 9\n}\n"
+    );
+}
+
+#[test]
 fn a_netrom_block_spells_its_intervals() {
     assert_eq!(
         Netrom::every(5).forgetting_after(30).kdl(),
