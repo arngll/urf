@@ -541,7 +541,7 @@ port "f6bvp" {
     channel "f6bvp"
     modulation "AFSK1200"
     framing "HDLC"
-    window-size 2
+    window_size 2
     netrom {
         enabled #false
     }

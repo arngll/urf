@@ -166,12 +166,12 @@ A switch may have a block of its own for the spanning tree:
 
 ```kdl
 switch "lan" {
-    spanning-tree #true
+    spanning_tree #true
     priority 128
 }
 ```
 
-`spanning-tree` turns the tree on.  It is off unless the operator sets
+`spanning_tree` turns the tree on.  It is off unless the operator sets
 it, as the owner asked on 30 December 2026, and a switch with the tree
 off sends no hellos, takes none and blocks no port.  `priority` takes
 part in choosing the root; its default is the one shown, and it means
@@ -239,7 +239,7 @@ crosses a switch before anything from that station has been heard.
 
 A frame longer than the other port carries is dropped and counted.  What a
 port carries is what it carries for a client: the payload may be as long as
-the port's `max-frame-size`, or less when a beacon heard there announced a
+the port's `max_frame_size`, or less when a beacon heard there announced a
 smaller PHY-MTU.  A beacon's PHY-MTU is what a sender has to go by.
 
 The switch alters nothing in a frame it sends on.  It is not the
@@ -343,7 +343,7 @@ The switch learns the last hop marked that is not such an alias, and
 nothing when only aliases are marked.
 
 The length of an AX.25 frame is that of its information field, held
-against the other port's `max-frame-size` in its default mode.  A frame
+against the other port's `max_frame_size` in its default mode.  A frame
 does not say whether its link counts modulo 8 or modulo 128, so the
 control field of any but a UI frame is taken to be two octets, and one
 octet too many may pass on a link that counts modulo 8.
@@ -691,7 +691,7 @@ hello.
 A switch whose tree is on needs an ARNGLL address for its identity.  The
 station's addresses are not in packetd's configuration; a client gives
 them with `Control.Configure`.  So packetd refuses a station identity
-with no ARNGLL address when a switch has `spanning-tree` on.  Until the
+with no ARNGLL address when a switch has `spanning_tree` on.  Until the
 station has one, such a switch says no hello and none of its ports takes
 part.  When the address changes the switch is another switch to the
 others, and starts its tree over.

@@ -104,7 +104,7 @@
 \* cross each answer gives up at N2 with nothing lost at all
 \* (Recovers, urf-73c.11).  packetd counts this way by default, as
 \* figures C4.5b and C4.5c of AX.25 2.2 do.  With RestartsOnProgress,
-\* its n2-restarts-on-progress, a frame that acknowledges something
+\* its n2_restarts_on_progress, a frame that acknowledges something
 \* new starts the count again, and the same sender recovers.  The
 \* configurations that check anything else have N2 too large for the
 \* count to matter.

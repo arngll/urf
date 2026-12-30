@@ -144,16 +144,16 @@ it does when there is no such program.  If a request goes through one of
 the station's own callsigns followed by a ROSE address, packetd answers
 it and places the ROSE call for the user itself.  If a ROSE call is made
 to the station's address and no program is listening for it, packetd puts
-it through to a user on the port named by `user-port` in the `rose` block
+it through to a user on the port named by `user_port` in the `rose` block
 of its configuration, if that is set.  Users are therefore still served
 while `fpad` is down, but by packetd and in a different way.
 
-To leave ROSE users to FPAC alone, set `user-access #false` in the `rose`
+To leave ROSE users to FPAC alone, set `user_access #false` in the `rose`
 block of packetd's configuration:
 
 ```kdl
 rose {
-    user-access #false
+    user_access #false
 }
 ```
 
@@ -166,7 +166,7 @@ as it repeats any frame that names the station as a digipeater, if the
 port is set to digipeat.  A ROSE call to the station's address that no
 program is listening for is cleared at once, with the cause for network
 congestion (5) and diagnostic 120.  packetd refuses a configuration that
-has `user-access #false` and also a `user-port` or a `user-link-resets`.
+has `user_access #false` and also a `user_port` or a `user_link_resets`.
 
 `fpad` sets the station's ROSE routes.  When it starts, it clears the
 ROSE routing table and then adds the routes listed in its own

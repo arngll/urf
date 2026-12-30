@@ -73,7 +73,7 @@ fn duplicated(dir: &LogDir) -> usize {
 
 /// The timers every port here runs: short, so a lost frame is
 /// retried within the test.
-const PORT_TIMERS: &str = "t1 \"1s\"\nt2 \"300ms\"\nn2 20\nframe-lifetime \"500ms\"";
+const PORT_TIMERS: &str = "t1 \"1s\"\nt2 \"300ms\"\nn2 20\nframe_lifetime \"500ms\"";
 
 fn logs(dir: &LogDir, names: &[&str]) -> String {
     names

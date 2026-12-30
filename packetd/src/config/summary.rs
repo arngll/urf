@@ -48,7 +48,7 @@ impl Config {
 
 fn node(node: &NodeConfig) -> String {
     let within = urf::duration::friendly(node.disconnect_within);
-    format!("node: max-links {}, disconnects within {within}", node.max_links)
+    format!("node: max_links {}, disconnects within {within}", node.max_links)
 }
 
 fn listen(address: &urf::listen::Listen) -> String {
@@ -68,7 +68,7 @@ fn port(port: &PortConfig) -> String {
     let cut_to =
         if paclen == Range::up_to(size) { String::new() } else { format!(", paclen {paclen}") };
     format!(
-        "port {} {}: modem {} channel {}, {medium}, max-frame-size {size}{cut_to}",
+        "port {} {}: modem {} channel {}, {medium}, max_frame_size {size}{cut_to}",
         port.number, port.name, port.modem, port.channel
     )
 }

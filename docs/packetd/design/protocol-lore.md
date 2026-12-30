@@ -102,7 +102,7 @@ Both n and N are a single digit.
 **packetd:** `Path::repeat`, in `urf::ax25::codec`, handles the standard
 case and matches only an exact station identity.  `ax25::n_n::repeat`
 handles trace and flood, and like `repeat` it is pure path rewriting.  A
-port's `digipeat-trace` and `digipeat-flood` settings name the aliases
+port's `digipeat_trace` and `digipeat_flood` settings name the aliases
 and the maximum n for each, and they apply only to UI frames.  See "n-N
 aliases" in the [architecture](ax25-netrom-architecture.md).
 

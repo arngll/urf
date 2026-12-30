@@ -708,7 +708,7 @@ the SABME.  The state's type says which command is out.
    silence does (step 5), rather than taking it for v2.0;
    `ax25_negotiation.tla`'s `V22IsV22` holds it to that.
 5. The XID unanswered after `xid_max_retries` repeats (default 1,
-   `xid-retries` in the port's `ax25` block) → silence is not refusal,
+   `xid_retries` in the port's `ax25` block) → silence is not refusal,
    and it does not say what the station speaks either.  Direwolf takes
    a SABME and negotiates, but it answers an XID only on a link that is
    up, and Linux says nothing to an XID for the callsign of a listening
@@ -1062,7 +1062,7 @@ it is up only until what they wrote is acknowledged
 recovery, even one that leaves nothing unacknowledged.  T1 runs on,
 the retry count stands, and after N2 polls the link is given up as any
 other is.  A frame newly acknowledged starts the count over whatever
-`n2-restarts-on-progress` says, so a peer that is slow but takes what
+`n2_restarts_on_progress` says, so a peer that is slow but takes what
 it is sent is given N2 polls for each step of it.  A link under a DAMA
 master is polled rather than polling, so there it is a turn in which
 the master is still busy that counts (`Link::take_turn`)
@@ -1118,7 +1118,7 @@ each answer, so that no answer ever acknowledges everything, and once
 T1 has run out N2 times the link goes down with the peer answering
 every enquiry and taking every frame (urf-73c.11).  It takes a T1
 that keeps running out early, one shorter than the peer's delay in
-acknowledging for example.  `n2-restarts-on-progress` in the `node`
+acknowledging for example.  `n2_restarts_on_progress` in the `node`
 block changes the count for every link packetd has: with it on, any
 frame that acknowledges one not acknowledged before starts the count
 over (`RetriesRestart::OnProgress`), and the next T1 to run out is
@@ -1149,7 +1149,7 @@ delivered.
 
 The default stays as the figures count, because the standard makes
 them normative.  Every example configuration here sets
-`n2-restarts-on-progress`, and so do the tests that run links:
+`n2_restarts_on_progress`, and so do the tests that run links:
 testkit's packetd for the live tests, and the simulation.  It is
 written out in each configuration, not made the default, so that the
 departure from the standard is visible where it is made, with the
@@ -2202,7 +2202,7 @@ that sent one such frame after another, each within T1 of the last,
 would keep the link from ever counting to N2.  Under a DAMA
 master T3 is what notices that the master is gone, so it runs all the
 time and each frame of the master's starts it over.  It is then no longer
-than the `master-silence` of the port's `dama-slave` block, whatever a
+than the `master_silence` of the port's `dama_slave` block, whatever a
 client has asked for, because the port sends nothing while it waits
 (`LinkContext::masters_silence`).
 
@@ -2288,12 +2288,12 @@ APRS paths name a digipeater by an n-N alias, `WIDEn-N` or `TRACEn-N`:
 `n` the hops the sender asked for and `N` the hops left.  A digipeater
 is not APRS's alone, so the port repeats them, not aprsd.
 
-A port's `digipeat-trace` and `digipeat-flood` name n-N aliases and
+A port's `digipeat_trace` and `digipeat_flood` name n-N aliases and
 the most hops (`n`) the port honors of each, one to seven; an alias
 is at most five characters, leaving room for `n`, and is named once
 on a port.  They apply to UI
 frames only, and only when the port repeats UI frames (`digipeat`
-`on` or `ui-only`).  When the next unrepeated hop of a UI frame is
+`on` or `ui_only`).  When the next unrepeated hop of a UI frame is
 `ALIASn-N` for an alias the port names, with `1 <= N <= n <= hops`:
 
 - **Trace:** our port's callsign goes into the path before the hop,
@@ -2315,7 +2315,7 @@ its next station, as one repeated by an exact match does.
 After an n-N hop, a hop of ours further on is not repeated: the frame
 goes out with it still ahead, as AX.25 2.2 repeats one hop per
 reception and as Dire Wolf leaves it by default (urf-9bm). A port's
-`digipeat-preempt` (`"mark"` or `"drop"`, unset by default) instead
+`digipeat_preempt` (`"mark"` or `"drop"`, unset by default) instead
 repeats such a frame as APRS 1.2's preemptive digipeating says
 (aprs.org/aprs12/preemptive-digipeating.txt): when a UI frame the port
 would pass names the port's callsign or one of its digipeat aliases
@@ -3692,7 +3692,7 @@ starts the timer only on a link failure, and a switch whose own
 alternatives ran out says out of order of a call that never reached
 it; routing passes over it, for a switched call as for one this
 node places (Linux passes over a failed neighbor only for a call it
-places, `rose_get_neigh`), until the `out-of-order` period has passed
+places, `rose_get_neigh`), until the `out_of_order` period has passed
 or its link comes up.  It does not matter who asked for that link.  Two
 stations have one AX.25 link between a pair of addresses, and NET/ROM may
 have placed it, or the neighbor, or a client, while ROSE has no end of
@@ -4000,9 +4000,9 @@ determines what was received.
 
 ```kdl
 node {
-    max-links 1024          // optional: the AX.25 links held at once
-    n2-restarts-on-progress #true   // optional: count retries from the last progress
-    disconnect-within "30s" // optional: how long circuits and links have to disconnect as it stops
+    max_links 1024          // optional: the AX.25 links held at once
+    n2_restarts_on_progress #true   // optional: count retries from the last progress
+    disconnect_within "30s" // optional: how long circuits and links have to disconnect as it stops
     remember_link "1h"      // optional: how long the switch remembers how a station's link opened
 }
 
@@ -4032,33 +4032,33 @@ port "vhf" {
     t2 "1s"
     t3 "30s"
     n2 10
-    max-frame-size 256      // N1, the longest information field; 256 or less when unset
+    max_frame_size 256      // N1, the longest information field; 256 or less when unset
     paclen 64 236           // what our own traffic is cut to, at least and at most; or one size
-    window-size 7
-    digipeat "on"           // every frame; "ui-only" as LinBPQ's DIGIFLAG -1, or "off"
-    digipeat-trace "WIDE" hops=2   // n-N aliases repeated with our call inserted
-    digipeat-flood "TEMP" hops=2   // n-N aliases repeated without it
-    digipeat-preempt "mark"        // optional: APRS 1.2 preemption, "mark" or "drop"
-    dama-slave {            // optional: a DAMA master coordinates this channel
-        master-silence "3m" // how long the master may say nothing; "3m" when unset
+    window_size 7
+    digipeat "on"           // every frame; "ui_only" as LinBPQ's DIGIFLAG -1, or "off"
+    digipeat_trace "WIDE" hops=2   // n-N aliases repeated with our call inserted
+    digipeat_flood "TEMP" hops=2   // n-N aliases repeated without it
+    digipeat_preempt "mark"        // optional: APRS 1.2 preemption, "mark" or "drop"
+    dama_slave {            // optional: a DAMA master coordinates this channel
+        master_silence "3m" // how long the master may say nothing; "3m" when unset
     }
     compression #false      // offer LinBPQ's compression when negotiating
     options {               // optional: departures from AX.25 for every station on the port
         long_info_fields    // take information fields of up to 260 octets
     }
     arngll {
-        ack-timeout "3s"     // how long to wait for a MAC-level acknowledgment
+        ack_timeout "3s"     // how long to wait for a MAC-level acknowledgment
         retries 3            // sends again while none comes
-        beacon-interval 600  // seconds between beacons; none when unset
+        beacon_interval 600  // seconds between beacons; none when unset
         protocol 1           // the network protocol the beacons say
-        network-name "9AM-TALK"
+        network_name "9AM-TALK"
         netid 4919           // the network the port is on; 0 when unset
         security {           // when the port's frames are secured
             mic 8            // octets of MIC: 4, 8, 12 or 16
-            counter-file "/var/lib/packetd/vhf.counter"   // begun by hand with 0
+            counter_file "/var/lib/packetd/vhf.counter"   // begun by hand with 0
             key peer="VK2DOT" "000102030405060708090a0b0c0d0e0f"
             key index=1 "ffeeddccbbaa99887766554433221100"
-            send-index 1     // seals what no pair key covers
+            send_index 1     // seals what no pair key covers
         }
     }
 }
@@ -4076,28 +4076,28 @@ port "axip" {
     channel "vk2rza"
     switch "lan"
     rate 64000              // bits per second: a wire has no modulation
-    frame-lifetime "2s"     // how long a copy may live on the Internet path
+    frame_lifetime "2s"     // how long a copy may live on the Internet path
     netrom {
-        broadcast-interval "5m"   // between NODES broadcasts here; the node's when unset
+        broadcast_interval "5m"   // between NODES broadcasts here; the node's when unset
     }
     flexnet {
-        find-neighbors #true      // announce the node to FLXNET here and find neighbors
+        find_neighbors #true      // announce the node to FLXNET here and find neighbors
     }
 }
 
 switch "lan" {              // optional: a switch has no spanning tree without it
-    spanning-tree #true     // default #false
+    spanning_tree #true     // default #false
     priority 128            // 0 to 255: the switch with the least is the root
 }
 
 netrom {
     quality 200
-    broadcast-interval 3600
+    broadcast_interval 3600
     ttl 7
-    min-quality 10
-    max-destinations 200
-    obsolescence-init 6
-    window-size 4
+    min_quality 10
+    max_destinations 200
+    obsolescence_init 6
+    window_size 4
 }
 
 flexnet {                   // optional: packetd does no FlexNet without it
@@ -4140,12 +4140,12 @@ always at that port, and packetd refuses a file that binds one station on
 two ports of a switch.  The summary gives the priority of a switch
 whose tree is on.
 
-A port's `window-size` is 1 to 7, and 7 when it is unset.  It is the window
+A port's `window_size` is 1 to 7, and 7 when it is unset.  It is the window
 of a link that exchanges no XID.  A link that an XID settles at modulo 8 has
 a window of at most 4 whatever the port says ("XID Parameter Negotiation").
 At modulo 128 the port's figure stands, unless the peer names a smaller one.
 
-A port has two sizes.  `max-frame-size` is N1: the longest information field
+A port has two sizes.  `max_frame_size` is N1: the longest information field
 that the port sends at all, and what it tells a peer that it receives.
 `paclen` is what the station cuts its own traffic to on the port.  That is
 the text of its sessions, the frames of its NET/ROM circuits, its NODES and
@@ -4156,7 +4156,7 @@ ceiling, or as one that is both.  The ceiling is what "paclen" means in this
 document wherever the floor is not mentioned.  The size of a stream's frames
 may move between the two, and nothing else uses the floor
 ([stream-circuits.md](stream-circuits.md) says how).  `paclen` and
-`max-frame-size` are apart because the station chooses the length of its own
+`max_frame_size` are apart because the station chooses the length of its own
 frames and not that of the others.  On an FX.25 port, for example, the
 station's own frames should be short enough for one block and so have their
 error correction.  A NET/ROM frame of 256 octets that has to go out there
@@ -4192,27 +4192,27 @@ puts the segments together in any case.
 A port names one framing.  Its modem may hear several, and an FX.25
 channel hears plain HDLC too, but the one the port names is what it sends
 unless a frame has a mode of its own, so that one bounds both sizes.
-`max-frame-size` is bounded only by a framing that cannot send a longer
+`max_frame_size` is bounded only by a framing that cannot send a longer
 frame: at 1006 octets for `IL2P` and `IL2PC`, and at 108 for `IEEE802154`.
 `FX25` does not bound it, because a frame that fits no FX.25 block goes out
 as plain HDLC, and neither do `HDLC` and a wire.  `paclen` is bounded by
-`max-frame-size` and by the longest information field that the framing is
+`max_frame_size` and by the longest information field that the framing is
 sure to carry, whatever its bits are, in a frame with no digipeaters.  For
 `FX25` that is 178 octets, and for the others it is the figure that bounds
-`max-frame-size`.  `--check` and the start both refuse a size over its bound,
+`max_frame_size`.  `--check` and the start both refuse a size over its bound,
 and a `paclen` whose floor is above its ceiling.
-When it is unset, `max-frame-size` is 256 or its bound, whichever is
+When it is unset, `max_frame_size` is 256 or its bound, whichever is
 smaller, and `paclen` is 64 to the most that it may be, or that size alone
 if it is less than 64.  So an FX.25 port that sets neither has an N1 of 256
 and a paclen of 64 to 178.
 
-`--check` prints the `max-frame-size` in force on the port's line, and the
+`--check` prints the `max_frame_size` in force on the port's line, and the
 `paclen` after it, as `paclen 160` or `paclen 64 to 236`, unless that is 64
-to the `max-frame-size`, which is what most ports have.  NET/ROM's longest
+to the `max_frame_size`, which is what most ports have.  NET/ROM's longest
 frame is 256 octets, so a port that does NET/ROM and has a smaller paclen
 has a line of its own.  It gives the most data that a circuit of this
 station sends in a frame there on a link that does not segment.  If
-`max-frame-size` is under 256 too, the line also says that a longer frame
+`max_frame_size` is under 256 too, the line also says that a longer frame
 passed on for another node is dropped.
 
 `Framing::largest_sure_info` and `Framing::largest_info` in
@@ -4232,7 +4232,7 @@ called, and not by the port.  At modulo 8 one octet more would fit.
 A link or an unconnected packet may be in another mode than its port's, and
 each digipeater in a link's path takes seven octets more.  IL2P and IEEE
 802.15.4 have no way to send a longer frame.  A link in one of those
-framings therefore starts from the smaller of the port's `max-frame-size`
+framings therefore starts from the smaller of the port's `max_frame_size`
 and what the framing carries with the link's digipeaters
 (`Mac::params_in`), and a client's unconnected packet that names such a
 mode is held to it as to an announced MTU.  A link in FX.25 keeps the port's
@@ -4733,13 +4733,13 @@ over and came to carry less.  ROSE asks where it hands a packet to the link
 **NODES.**  `Table::nodes_for` goes out on every port that does NET/ROM and
 can send, as UI frames from the node's address to NODES under PID 0xCF.
 Each such port broadcasts at an interval of its own, the
-`broadcast-interval` of its `netrom` block, or the node's if the port has
+`broadcast_interval` of its `netrom` block, or the node's if the port has
 none, because what a broadcast costs depends on the channel.  An
 hour suits a radio channel at 1200 bps, while on a port over the Internet a
 broadcast every five minutes costs next to nothing, and a neighbor there
 learns of a change that much sooner.
 
-The table ages at the node's `broadcast-interval`, whatever the ports'
+The table ages at the node's `broadcast_interval`, whatever the ports'
 are.  The obsolescence count of a route says how many broadcasts of the
 neighbor's may be missed before the route is dropped, and how often the
 neighbor broadcasts has nothing to do with how often this node does.  If
@@ -4795,8 +4795,8 @@ station's own.
 static routes whose `inp3` is set.  Each has its interlink
 measured once its link is up: an RTT request (`inp3::RttMessage`, an
 Information frame on circuit 0/0 to L3RTT with TTL 2, the 236-byte
-text LinBPQ sends) every `rtt-interval`, and `rtt-retries` more,
-`rtt-timeout` apart, before the neighbor is lost.  INP3 fills the text with
+text LinBPQ sends) every `rtt_interval`, and `rtt_retries` more,
+`rtt_timeout` apart, before the neighbor is lost.  INP3 fills the text with
 blanks "to reach MTU" and has the receiver scan it only for flags, so on a
 link that carries less than 256 octets, ours has fewer blanks, and so has a
 neighbor's that is reflected.  If what is before the blanks is still too
@@ -4827,8 +4827,8 @@ closed or a table that was full is told in the same way
 (urf-knn.68.538).
 
 The rest is news that can wait, and the timers make it due: new
-destinations and names every `negative-delay`, better news every
-`positive-delay`, and a refresh every `rif-interval`.  `negative-delay`
+destinations and names every `negative_delay`, better news every
+`positive_delay`, and a refresh every `rif_interval`.  `negative_delay`
 therefore delays no negative news.  It is how long a new destination may
 wait, so that several are told in one RIF.  A new interlink makes everything
 due to that neighbor at once.  Better news is told with whatever worse and
@@ -4911,7 +4911,7 @@ way to write one for a neighbor whose link is not measured.
 
 News other than worse has no limit.  A link that takes none of it is
 noticed at the first RTT request that goes unanswered: the request waits
-on the same link, and after `rtt-timeout` and its retries, 180 s with the
+on the same link, and after `rtt_timeout` and its retries, 180 s with the
 defaults, the neighbor is lost.
 
 A neighbor lost because its RTT went unanswered has its link given up in
@@ -5001,36 +5001,36 @@ apart.  A neighbor reaches the node by placing a link to the address it
 was advertised at, so every port that does NET/ROM answers at the node's
 address, whatever the port's own is, and the links packetd places to its NET/ROM neighbors
 are from it on every port.  A neighbor therefore knows the node by one
-address however many ports it hears the node on.  The `netrom` block holds `quality`, `broadcast-interval`, `ttl`, `min-quality`,
-`max-destinations`, `obsolescence-init` (1 to 255), `window-size` (1 to 127),
-optional `paclen` (236), `n2` (5) and `ack-delay` (1000 ms).  Its
+address however many ports it hears the node on.  The `netrom` block holds `quality`, `broadcast_interval`, `ttl`, `min_quality`,
+`max_destinations`, `obsolescence_init` (1 to 255), `window_size` (1 to 127),
+optional `paclen` (236), `n2` (5) and `ack_delay` (1000 ms).  Its
 configured neighbors, locked, are static routes (`NeighborAdd`,
 packet-api.md, "Neighbors"), each with its own `negative_limit` if INP3
-measures it.  Its `inp3` block: `max-hops` (4),
-`max-rtt` (90 s), `rtt-interval` (240 s), `rtt-timeout` (60 s),
-`rtt-retries` (2), `negative-delay` (10 s), `positive-delay` (300 s)
-and `rif-interval` (3600 s), the seconds as LinBPQ counts them.
+measures it.  Its `inp3` block: `max_hops` (4),
+`max_rtt` (90 s), `rtt_interval` (240 s), `rtt_timeout` (60 s),
+`rtt_retries` (2), `negative_delay` (10 s), `positive_delay` (300 s)
+and `rif_interval` (3600 s), the seconds as LinBPQ counts them.
 Every timer key, here and on a port, takes either a bare integer of
 seconds or a string with units as jiff reads them (urf::kdl's one
 duration grammar):
-`kill-timeout "10m"`, `t1 "2s"`, `ack-delay "250ms"`,
-`broadcast-interval "1h30m"`.  A port's `t1` is 1 to 300 seconds and its
+`kill_timeout "10m"`, `t1 "2s"`, `ack_delay "250ms"`,
+`broadcast_interval "1h30m"`.  A port's `t1` is 1 to 300 seconds and its
 `n2` 1 to 31, as the session interface has them, and packetd refuses to
 start with a value outside those limits, naming the key, the value and
 the limits (urf-knn.68.366).  An interval whose timer starts itself again
 must be greater than zero, or it would be due again as soon as it had
 passed, so
-`broadcast-interval`, `negative-delay`, `positive-delay`, `rif-interval`
-and a port's `beacon-interval` are refused at zero where the file is read
-(`nonzero_duration`), and so is a port's own `broadcast-interval`.  A
+`broadcast_interval`, `negative_delay`, `positive_delay`, `rif_interval`
+and a port's `beacon_interval` are refused at zero where the file is read
+(`nonzero_duration`), and so is a port's own `broadcast_interval`.  A
 port block's `netrom { enabled; quality; normalize; broadcast;
-broadcast-interval }` is the
+broadcast_interval }` is the
 port's policy, and `enabled` is whether NET/ROM runs on the port, as
 described under "Ports" above.  `broadcast` is `"all"`, the default, or `"own"`, and says
-what the port announces, and `broadcast-interval` how often, the node's
+what the port announces, and `broadcast_interval` how often, the node's
 when the port has none, both as described under "NODES" above.  `--check`
 prints a port's interval where it differs from the node's.  A port block's
-`flexnet { find-neighbors }` says whether the port announces the FlexNet
+`flexnet { find_neighbors }` says whether the port announces the FlexNet
 node and finds neighbors for it, as "Finding neighbors" in
 [flexnet.md](flexnet.md) has it.  It is `#false` when left out, and
 `--check` prints a line for each port that has it.
@@ -5106,7 +5106,7 @@ for calls wait until it is.  A neighbor that a ROSE route names
 (packet-api.md, "Neighbors") has its link placed without a call: when
 ROSE starts, when a route first names it (`Rose::begin`,
 `Rose::routes_are`), and again after the link is lost, once the
-`out-of-order` period has passed (`Linked::relink_due`).  The router's
+`out_of_order` period has passed (`Linked::relink_due`).  The router's
 links to the neighbors that static routes name are kept by the same code
 (`neighbor::Links`).
 The period is there so that a neighbor
@@ -5137,7 +5137,7 @@ at 1200 baud.  A neighbor with more waiting is out of order, and its
 link is given up as a lost one is (`Rose::give_up_overfull_links`): ROSE
 lets go of the link, which is disconnected, or starts over if something
 else uses it, and the calls on it end or go to their next alternatives.
-Routing passes over the neighbor for the `out-of-order` period, or until it
+Routing passes over the neighbor for the `out_of_order` period, or until it
 opens a link itself.  The limit counts every packet that waits, whatever
 its type, so no packet that a neighbor can cause is outside it.
 
@@ -5246,20 +5246,20 @@ port, or is cleared, as before.  `call --protocol rose <x121>` places
 one, `--to-call` naming the callsign called there.
 
 **Config.**  The `rose` block holds the call's timers in seconds,
-`t1`, `t2`, `t3`, `hold-back`, `idle` (0 for none) and `window` (1 to
+`t1`, `t2`, `t3`, `hold_back`, `idle` (0 for none) and `window` (1 to
 7), Linux's defaults when unset; `paclen`, the paclen of a call, placed,
 answered or made for a user through the switch, whose client asks for no
 shorter one, and the longest DATA packet that any call takes (1 to
 32,639, 253 when unset; a node whose neighbors are Linux
 nodes sets it as long as the messages its calls carry, so each goes as
 one packet);
-`out-of-order`, how long a neighbor that cannot be reached is passed
+`out_of_order`, how long a neighbor that cannot be reached is passed
 over, 60 to 600 seconds and 120 when unset, Linux's `link_fail_timeout` bounds and default;
-`user-access`, whether packetd gives users access to the network itself,
-`#true` when unset; `user-port`, the port a call for this switch
+`user_access`, whether packetd gives users access to the network itself,
+`#true` when unset; `user_port`, the port a call for this switch
 that no listener takes is put through to its user on (W2VY's
 USERPORT), none when unset, when such a call is refused as before; and
-`user-link-resets`, whether a reset of a user's call, or the loss of
+`user_link_resets`, whether a reset of a user's call, or the loss of
 something the user sent, starts the user's AX.25 link over, `#true` when
 unset.
 
@@ -5318,7 +5318,7 @@ access is in userspace.  Both directions are packetd's, applications
 first, then the user port.
 
 A station whose ROSE user access is a client's, such as FPAC's `fpad`
-through lsockemud, sets `user-access #false`, and packetd then does
+through lsockemud, sets `user_access #false`, and packetd then does
 neither, whether the client is running or not.  A client's digipeater
 endpoint and its ROSE listeners are offered what they always are, since
 both come before packetd's own user access.  What they do not take is
@@ -5328,9 +5328,9 @@ digipeats repeats the frame, one that does not ignores it, and either
 way nothing answers, so the user's TNC gives up after its retries.  A
 call for this node's address or coverage that no listener takes is
 cleared at once as network congestion, diagnostic 120, as it is when no
-`user-port` is set, and a call placed at this node to such an address is
-refused in the same way.  `user-access #false` with a `user-port` or a
-`user-link-resets` contradicts itself and is refused when the
+`user_port` is set, and a call placed at this node to such an address is
+refused in the same way.  `user_access #false` with a `user_port` or a
+`user_link_resets` contradicts itself and is refused when the
 configuration is read.  The three keys are read into one value,
 `Option<UserAccess>`, which holds the user port and whether links are
 reset; the switch is given the way to the ROSE thread for users'
@@ -5391,7 +5391,7 @@ the link up (`rose_splice_leaves_link.cfg`) is found.
 
 The switch does the uplink's routing (`route_ax25`, `user_access`,
 `answer_user`), and only while a ROSE thread takes users' links, which
-is to say while the node has a `rose` block without `user-access #false`,
+is to say while the node has a `rose` block without `user_access #false`,
 and no client's digipeater
 endpoint listens at the hop, since one that does is rung instead
 (packet-api.md, DG4): the run of its hops next in line is repeated as
@@ -5453,7 +5453,7 @@ the loss, and its link goes on.  A link that is ending, or that the peer
 starts over, is not started over for a gap found in what it still held:
 the loss is told, and then the end or the reset.
 
-With `user-link-resets #false` in the `rose` block, a reset of the call
+With `user_link_resets #false` in the `rose` block, a reset of the call
 is not passed to the user's link.  Linux tells a program nothing of a
 reset (linux-ax25-errata.md, R17), and a station that wants its users to
 see what they saw through a Linux node sets it.  The user then reads on
@@ -5591,8 +5591,8 @@ the system has no thread to give, the call ends at both ends with
 ```kdl
 rose {
     paclen 1024             // a message up to 1024 bytes goes as one DATA packet
-    out-of-order 120        // seconds a neighbor that cannot be reached is passed over
-    user-port "vhf"         // where calls no listener takes reach their users
+    out_of_order 120        // seconds a neighbor that cannot be reached is passed over
+    user_port "vhf"         // where calls no listener takes reach their users
 }
 ```
 
@@ -5600,7 +5600,7 @@ A station that leaves its ROSE users to a client has this instead:
 
 ```kdl
 rose {
-    user-access #false
+    user_access #false
 }
 ```
 
@@ -6412,7 +6412,7 @@ never stand together, that a frame dropped while an SREJ stands is
 remembered only until it is asked for or comes again, that recovery ends, and that where only I frames are
 lost no more of them go again by SREJ than were lost.  With N2 small it also
 shows a sender giving up with nothing lost, and the same sender recovering
-with `n2-restarts-on-progress` on (urf-73c.11).
+with `n2_restarts_on_progress` on (urf-73c.11).
 
 #### Stale copies and the frame lifetime
 
@@ -6432,7 +6432,7 @@ the caller.
 A sequence space this small cannot tell a stale copy from a fresh
 one, so the fix bounds age instead, as TCP does with its maximum
 segment lifetime.  A port whose medium may hold a copy of a frame for
-a while declares how long (`frame-lifetime`, a duration such as `"2s"`): an AXIP
+a while declares how long (`frame_lifetime`, a duration such as `"2s"`): an AXIP
 path, or a ring of digipeaters, rather than a radio.  A link on such a
 port sends a new frame only while the frames outstanding, the window,
 and the frames acknowledged within one lifetime come to less than the
@@ -6485,7 +6485,7 @@ held and goes when the two lifetimes run out, never refused.  The link
 thread lasts while it settles, and a caller placed on it asks for the
 held call (`call_if_settling`).  With it the stale and misread
 configurations hold.  A port with no frame lifetime settles for
-nothing, so set `frame-lifetime` on a medium that duplicates or
+nothing, so set `frame_lifetime` on a medium that duplicates or
 delays; as with the send guard, there is no default.  The wait covers
 both directions: waiting only for what the far end sent, the model
 found a station's own abandoned SABME, still in flight at MaxDelay 3,
@@ -6927,7 +6927,7 @@ logs and `Ports`; routing uses the number.
   node may have links, and a `LinkDown` is sent once for each link made.
   Until management has started more threads, only the links that already
   have one can end, so the messages waiting stay within a small multiple
-  of `max-links`.  `ModemReconnected` is sent once each time a modem
+  of `max_links`.  `ModemReconnected` is sent once each time a modem
   comes back.
 
 **Typed methods** (callers never construct `Command` variants):
@@ -7140,7 +7140,7 @@ a DAMA master (see DAMA slave, below).
 **DAMA slave.**  On some European channels a DAMA master
 coordinates every transmission: a station sends only in the turn a poll
 gives it, which is how those channels stay collision-free.  A port block
-has a `dama-slave` block, and its links run standard AX.25 until a master
+has a `dama_slave` block, and its links run standard AX.25 until a master
 speaks on one: a master's frames say so by clearing the low reserved bit
 of their source SSID byte (`Frame::from_dama_master`, Linux's
 `AX25_DAMA_FLAG`).  From then on the port sends nothing until
@@ -7344,7 +7344,7 @@ prevent self-referential keepalive on the channel.
 ([control-socket](control-socket.md)): the switch takes no more links,
 the router disconnects its circuits and the ROSE switch clears its
 calls, and then each link thread sends what it was given and then DISC,
-and ends when the far end answers.  All of it has the `disconnect-within`
+and ends when the far end answers.  All of it has the `disconnect_within`
 of the `node` stanza, and a second signal ends it early.
 
 The session of an AX.25 link, a NET/ROM circuit or a ROSE call that ends
@@ -7484,8 +7484,8 @@ An ARNGLL data frame to one station asks for the MAC-level
 acknowledgment the specification defines, an Ack frame naming the
 checksum of the frame as it went on the air
 (`arngll::relay::acknowledgment`), and goes again while none comes:
-`retries` times, `ack-timeout` apart, from the port block's `arngll {
-ack-timeout; retries }` (3000 ms and 3).  Which try a send is on, and
+`retries` times, `ack_timeout` apart, from the port block's `arngll {
+ack_timeout; retries }` (3000 ms and 3).  Which try a send is on, and
 whether it goes again or gives up, is `protocol::arngll::retry`:  a
 `Transmit` is a try to put on the air and an `Awaiting` one on it, and
 the caller reports that the try went, that its Ack came, or that its
@@ -7493,7 +7493,7 @@ timeout passed, so the machine keeps no clock.  The session server
 measures each timeout with an `acks::Timer`, Tokio's clock, which its
 tests replace to end each timeout themselves.
 
-`ack-timeout` is time for which the channel is clear, as T1 is on a link
+`ack_timeout` is time for which the channel is clear, as T1 is on a link
 ("T1 is paused while the channel is busy", above).  The frame may wait at
 the modem for a clear channel, and then takes its time on the air, and
 the other station cannot answer in that time or under another station's
@@ -7528,7 +7528,7 @@ sends it has the frame.
 - The destination acknowledges the frame that the relay sent, in the
   destination's name and with the checksum of the octets that the relay sent.
 - The relay awaits that Ack, and sends the frame again while none comes, with
-  the same `ack-timeout` and `retries` as for a frame of its own.  When the
+  the same `ack_timeout` and `retries` as for a frame of its own.  When the
   tries run out it drops the frame.
 - When the Ack comes, the relay sends it once more, with the same name and
   checksum and so with the same octets, because the source may be out of the
@@ -7549,7 +7549,7 @@ proof of who sent an Ack, which cannot be sealed.
 The specification leaves the timing open ("Exact timing requirements are
 TBD"), so the time that the source waits for each try is packetd's own choice.
 A source should not send its frame again while the relay is still trying.  With
-*T* for `ack-timeout` and *n* for the relay's tries, which are `retries` and one
+*T* for `ack_timeout` and *n* for the relay's tries, which are `retries` and one
 more, the relay's last wait can end *n*·*T* after it first sends the frame on.
 The source adds one *T* before that, for its frame to reach the relay and be
 sent on, and one after it, for an Ack that came at the last moment to be
@@ -7631,9 +7631,9 @@ above, or to the client, to expect a packet that comes twice or not at all.
 **Security** (`security`).  A port whose `arngll` block holds a `security`
 block seals every ARNGLL frame it sends and hears only what opens: the keys are
 given by the peer they are shared with or by index, with `mic` octets of MIC
-and the port's own frame counter reserved ahead in `counter-file`, which the
+and the port's own frame counter reserved ahead in `counter_file`, which the
 operator begins with `0` for new keys and without which the port does not
-start; `send-index` names the index key a frame to a station with no pair key
+start; `send_index` names the index key a frame to a station with no pair key
 is sealed with, and without it such a frame is not sent.  `security::Port` on
 the `Mac` holds them.  A frame that this station makes comes from
 `Mac::arngll_from_us`, which gives a `security::Outgoing` that says whether and
@@ -7656,7 +7656,7 @@ one channel, a third whose carrier may take it, and several sends under way
 at once.  A send ends as delivered when an Ack comes that names the checksum
 of the try it is on, and only then, so the other station must have taken a
 frame of that send.  A try is given up once the channel has been clear for
-the whole `ack-timeout`.  If the timeout is longer than the other station's
+the whole `ack_timeout`.  If the timeout is longer than the other station's
 Acks can wait on a clear channel, no try is given up while its Ack is still
 to come.  A send ends as failed when its last try is given up.  Every send
 ends, provided that the channel becomes clear again.  On a channel that never
@@ -7726,7 +7726,7 @@ handles the number.
 **Beacons** (`beacon`).  A port beacons when its `arngll` block says
 how often: a Beacon frame from the port's HAM-64 address to all nodes,
 saying the configured `protocol`, that the
-station relays (Caps), and the `network-name`.  A beacon request
+station relays (Caps), and the `network_name`.  A beacon request
 heard, to an address held on the port or to all nodes, is answered with
 one: at once, from the address asked to the station that asked, when it
 was to one address, through the relay that the request came through if there
@@ -8118,18 +8118,18 @@ number, chosen for circuits whose ends this node cannot see; ROSE keeps
 them only for a link to a station no route names, such as one that
 called in.
 
-A port's `kill-timeout` disconnects a link that has carried no data for
+A port's `kill_timeout` disconnects a link that has carried no data for
 that long, unless a network layer still uses it.  Data is what the link
 sends and what it delivers, in either direction, for a text circuit, a
 circuit under a listed PID or a network layer alike.  Until a network layer
 has finished with a link, the timer ends only what clients have on it.
 When a text circuit, or a circuit under a listed PID, is on such a link
-and the link has carried no data for the length of `kill-timeout`, the
+and the link has carried no data for the length of `kill_timeout`, the
 circuit ends as idle, no DISC is sent, and the link stays up for the
 network layer.  What the circuit wrote that the transmit window had not
 taken is dropped, so it does not go out after the circuit has closed or
 hold up a later circuit under the same PID (urf-knn.68.433).  A circuit
-that starts later has the whole of `kill-timeout` from its start.  So the
+that starts later has the whole of `kill_timeout` from its start.  So the
 link to a neighbor that a ROSE route or a static NET/ROM route names
 stays up however quiet it is.  A link to any other NET/ROM neighbor is
 disconnected as soon as the router has finished with it, if nobody else has
@@ -8137,7 +8137,7 @@ a place on it.  It does not matter which end placed the link.  AX.25 lets
 either station disconnect one (6.3.4), and it is layer 3 that asks for that.
 A link accepted for a network layer that has not used it yet waits for the
 first frame, though a text circuit comes and goes meanwhile, and
-`kill-timeout` ends it if none comes (urf-knn.68.539).
+`kill_timeout` ends it if none comes (urf-knn.68.539).
 
 A network layer that has finished with a link tells the link so.  It is
 closed once the neighbor has acknowledged what it wrote, or, if nobody else

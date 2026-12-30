@@ -24,7 +24,7 @@
 // something not acknowledged before.  "ax25::state" in
 // docs/packetd/design/ax25-netrom-architecture.md says more.
 node {
-    n2-restarts-on-progress #true
+    n2_restarts_on_progress #true
 }
 
 control {
@@ -68,7 +68,7 @@ port "vhf1" {
     netrom {
         quality 10
     }
-    digipeat-trace "WIDE" hops=2
+    digipeat_trace "WIDE" hops=2
 }
 
 // KA5D-7, HB1BBS, KY2D, N3HYM and KW1U.
@@ -96,24 +96,24 @@ port "loopback" {
 netrom {
     quality 200
     // Seconds.  LinBPQ's NODESINTERVAL is minutes, so a neighbor
-    // saying 5 there means 300 here.  obsolescence-init counts OUR
+    // saying 5 there means 300 here.  obsolescence_init counts OUR
     // intervals, so a route lives 6 x 300 s unheard.
-    broadcast-interval 300
+    broadcast_interval 300
     ttl 7
-    min-quality 10
-    max-destinations 200
-    obsolescence-init 6
-    window-size 4
+    min_quality 10
+    max_destinations 200
+    obsolescence_init 6
+    window_size 4
 
     inp3 {
-        max-hops 4
-        max-rtt 90
-        rtt-interval 300
-        rtt-timeout 10
-        rtt-retries 2
-        negative-delay 30
-        positive-delay 300
-        rif-interval 900
+        max_hops 4
+        max_rtt 90
+        rtt_interval 300
+        rtt_timeout 10
+        rtt_retries 2
+        negative_delay 30
+        positive_delay 300
+        rif_interval 900
     }
 }
 

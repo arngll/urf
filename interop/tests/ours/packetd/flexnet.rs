@@ -17,7 +17,7 @@ const TO_JOIN: Duration = Duration::from_secs(30);
 
 fn flexnet_station(callsign: &str, modem: &Address, highest_ssid: u8) -> Station {
     Station::new(callsign, modem)
-        .port_with("vhf", "2m", "flexnet { find-neighbors #true; }")
+        .port_with("vhf", "2m", "flexnet { find_neighbors #true; }")
         .block("flexnet {}\n")
         .flexnet_node(highest_ssid)
 }

@@ -278,7 +278,7 @@ fn a_call_from_packetd_reaches_linbpqs_node_and_its_answer_comes_back() {
 /// A call that hangs up cleanly leaves it none, so this sees the FRMR;
 /// a node it exchanges NET/ROM with always has one, and there the XIDs
 /// go unanswered and the SABM that follows resets the link.  What bounds
-/// the cost either way is xid-retries, which is why its default is one
+/// the cost either way is xid_retries, which is why its default is one
 /// and not three.
 #[test]
 fn a_second_call_to_linbpq_lands_and_asks_at_most_twice() {
@@ -647,7 +647,7 @@ fn packetd_asks_with_srej_for_the_frame_it_missed_and_linbpq_sends_it_at_once() 
         "G8BPQ-1",
         Setup {
             loses_from_linbpq: Some(Lost::Numbered(1)),
-            port: "window-size 4",
+            port: "window_size 4",
             info: Some(info.trim_end()),
             ..Setup::default()
         },
@@ -1538,7 +1538,7 @@ fn four_batches_packetd_cuts_into_two_frames_each_arrive_whole_at_linbpq() {
 fn text_written_while_the_window_is_full_reaches_linbpq_in_one_batch() {
     let losing = Arc::new(AtomicBool::new(false));
     let setup = Setup {
-        port: "compression #true\nwindow-size 1",
+        port: "compression #true\nwindow_size 1",
         globals: &["L2Compress=1"],
         loses_from_linbpq: Some(Lost::While(&losing)),
         ..Setup::default()

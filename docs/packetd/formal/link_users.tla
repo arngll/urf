@@ -50,7 +50,7 @@
 \*
 \* Left out: the order of the writes in the queue; what the peer sends, and
 \* how each kind of user is given it; the options; and a link whose user
-\* never comes, which kill-timeout ends.  An acknowledgment
+\* never comes, which kill_timeout ends.  An acknowledgment
 \* that never comes ends the whole link (LinkFails).
 \*
 \* Each constant named for a rule is TRUE where the rule is kept, and a

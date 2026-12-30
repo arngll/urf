@@ -36,7 +36,7 @@ use support::{
 /// A packetd station that does NET/ROM on the given ports, with NODES
 /// every second so a test need not wait an hour.
 ///
-/// The interval is also what `obsolescence-init` counts, so a station
+/// The interval is also what `obsolescence_init` counts, so a station
 /// that broadcasts every second forgets an unrefreshed route in six.
 /// Every station here broadcasts at the same rate, so each refreshes
 /// what the others learned of it long before that runs out.

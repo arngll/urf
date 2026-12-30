@@ -93,7 +93,7 @@ with a given prefix.  One option, `long_info_fields`, can also be set for
 a port.  Every option is off by default, and setting one changes nothing
 for any station other than those it was set for.  R17 is the exception:
 its workaround concerns the users of the station's ROSE switch and not a
-neighbor, and is `user-link-resets #false` in the `rose` block.
+neighbor, and is `user_link_resets #false` in the `rose` block.
 
 packetd's options are for errata that show on the air, and they are of
 two kinds.  `long_info_fields` and `segment_unnegotiated` are for errata
@@ -294,7 +294,7 @@ it is reproduced here.
 | R14 | A CALL REQUEST with six digipeaters counts six in its facilities and holds five | the facility's own length octet | packetd refuses the block, and clears the call with cause 0x03 and diagnostic 76 |
 | R15 | A socket that has sent a CLEAR REQUEST answers one that crosses it with a CLEAR CONFIRMATION | X.25 4.1.9 | packetd sends no confirmation after a clear collision, and answers one with a CLEAR REQUEST, diagnostic 20; if `confirms_collisions` is set, it discards the one that Linux sends |
 | R16 | A socket that has sent a RESET REQUEST answers one that crosses it with a RESET CONFIRMATION | X.25 4.4.3.3 | packetd sends no confirmation after a reset collision, and answers one with a RESET REQUEST, diagnostic 27; if `confirms_collisions` is set, it discards one that arrives before anything else |
-| R17 | ROSE does not tell a program that its call was reset | X.25 4.6.1 | packetd tells a client of each reset, and starts over the AX.25 link of a user whose call is reset; with `user-link-resets #false` it leaves the user's link alone |
+| R17 | ROSE does not tell a program that its call was reset | X.25 4.6.1 | packetd tells a client of each reset, and starts over the AX.25 link of a user whose call is reset; with `user_link_resets #false` it leaves the user's link alone |
 | R18 | After two RESTART REQUESTs cross, both ends are the DCE and number their channels from 1 | X.25 4.1.2 note 3, 4.1.6, Annex A notes 5 and 6 | packetd makes the end whose address sorts lower the DTE; if `dce_when_restarts_cross` is set for the neighbor, packetd is the DTE |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, except that it drops the first octet of a frame from a neighbor with `drop_first_datagram_octet` |
 | L1 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | lsockemud writes the file as the kernel did |
@@ -1267,13 +1267,13 @@ with its cause and diagnostic.  Where packetd is itself the ROSE switch
 for a user on an AX.25 link, a reset of the call starts the user's link
 over, which is the only way AX.25 has to say that data was lost.
 
-With `user-link-resets #false` in the `rose` block of its configuration,
+With `user_link_resets #false` in the `rose` block of its configuration,
 packetd leaves the user's link as it is when the call is reset, and the
 user is told nothing, as with Linux:
 
 ```kdl
 rose {
-    user-link-resets #false
+    user_link_resets #false
 }
 ```
 
@@ -1743,9 +1743,9 @@ ROSE neighbor is a station on a port that a ROSE route names.  packetd
 establishes and restarts the link to it as soon as ROSE starts or a
 route first names the neighbor, without waiting for a call, and never
 disconnects that link for being idle, whatever the port's
-`kill-timeout`.  When the link is lost, packetd establishes it again
+`kill_timeout`.  When the link is lost, packetd establishes it again
 once the neighbor's out-of-order period has passed (120 seconds unless
-the `rose` block's `out-of-order` says otherwise), so a neighbor that
+the `rose` block's `out_of_order` says otherwise), so a neighbor that
 cannot be reached is not called continuously.  When the last route
 naming the neighbor is removed, packetd stops trying to re-establish the
 link.

@@ -19,7 +19,7 @@ use urf::packet::calls::Ax25;
 use urf::packet::{Arrival, Endpoint, Handle};
 
 const SWITCHED: &str = "switch \"lan\"";
-const SWITCHED_WITH_SHORT_FRAMES: &str = "switch \"lan\"\nmax-frame-size 100";
+const SWITCHED_WITH_SHORT_FRAMES: &str = "switch \"lan\"\nmax_frame_size 100";
 
 struct Three {
     _dir: LogDir,
@@ -296,8 +296,8 @@ fn vk3xx_and_vk4yy_both_switch_between_n7lems_channel_and_vk2dots() -> TwoSwitch
             .block(&format!("switch \"lan\" {{\n{tree}}}\n"))
     };
     let n7lem = Station::new("N7LEM", &n7lem_modem).port("vhf", "2m");
-    let vk3xx = switching("VK3XX", &vk3xx_modem, "    spanning-tree #true\n    priority 64\n");
-    let vk4yy = switching("VK4YY", &vk4yy_modem, "    spanning-tree #true\n");
+    let vk3xx = switching("VK3XX", &vk3xx_modem, "    spanning_tree #true\n    priority 64\n");
+    let vk4yy = switching("VK4YY", &vk4yy_modem, "    spanning_tree #true\n");
     let vk2dot = Station::new("VK2DOT", &vk2dot_modem).port("uhf", "70cm");
     TwoSwitches {
         n7lem: Packetd::start(&bins, &dir, "n7lem", &n7lem),

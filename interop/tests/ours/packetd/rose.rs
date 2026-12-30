@@ -761,7 +761,7 @@ fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
         "b",
         &Station::new("VK2DOT", &ether.at)
             .port_with("vhf", "2m", "t1 \"2s\"\nt2 \"500ms\"\nt3 \"2s\"\nn2 3")
-            .block("rose {\n    user-port \"vhf\"\n}\n")
+            .block("rose {\n    user_port \"vhf\"\n}\n")
             .rose("2080000002", r#"route "2080000001" via="N7LEM" port="vhf""#),
     );
     let user = Packetd::start(
@@ -835,7 +835,7 @@ fn a_switch_with_user_access_false_answers_no_user_and_puts_no_call_through_to_o
         "b",
         &Station::new("VK2DOT", &ether.at)
             .port_with("vhf", "2m", port)
-            .block("rose {\n    user-access #false\n}\n")
+            .block("rose {\n    user_access #false\n}\n")
             .rose("2080000002", r#"route "2080000001" via="N7LEM" port="vhf""#),
     );
     let user = Packetd::start(

@@ -50,7 +50,7 @@ impl Side for RoseCall {
             {
                 debug!(
                     ?said,
-                    "ROSE: a call was reset; its user's link is left as it is (user-link-resets #false)"
+                    "ROSE: a call was reset; its user's link is left as it is (user_link_resets #false)"
                 );
                 None
             }

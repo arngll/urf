@@ -87,8 +87,8 @@ static CONFIG: Section = Section {
 
 const DIGIPEAT: Elsewhere = Elsewhere {
     is: |key| key == "digipeat",
-    note: "digipeating is packetd's; name the aliases on its port with digipeat-trace and \
-           digipeat-flood",
+    note: "digipeating is packetd's; name the aliases on its port with digipeat_trace and \
+           digipeat_flood",
 };
 
 pub(super) fn audited(input: &str) -> Result<kdl::KdlDocument, urf::kdl::Error> {

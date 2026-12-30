@@ -1016,7 +1016,7 @@ the outbox counters from `ax25_combined`. Bead ukza-831.96.86.
 - when the timer expires, places the held call or goes to
   Disconnected.
 
-L is the port setting `frame-lifetime` (`packetd/src/config.rs:158-163`,
+L is the port setting `frame_lifetime` (`packetd/src/config.rs:158-163`,
 1581-1583). It has no default (186). A port without it does not settle
 at all.
 

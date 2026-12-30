@@ -89,12 +89,12 @@ port "vhf" {
 
 netrom {
     quality 200
-    broadcast-interval 300
+    broadcast_interval 300
     ttl 7
-    min-quality 10
-    max-destinations 200
-    obsolescence-init 6
-    window-size 4
+    min_quality 10
+    max_destinations 200
+    obsolescence_init 6
+    window_size 4
 }
 
 mqtt {
@@ -110,7 +110,7 @@ version that FlexNet neighbors are taken to speak, in the words of the
 `peers` block: `flexnet { version "v20" }` is for neighbors that answer
 neither an XID nor a SABME.  A `peers` entry for an address comes before
 it.  A port finds FlexNet neighbors, and announces the node to them, only
-if its own block has `flexnet { find-neighbors #true }`.  An identity that
+if its own block has `flexnet { find_neighbors #true }`.  An identity that
 names a node of a protocol that packetd does not do is refused.
 
 The optional `node` block has the settings of the whole station.  One of

@@ -257,7 +257,7 @@ packetd was stopping.
 
 The reply comes when the last link is down.  A far end that no longer
 answers would hold it up for as long as the retries last, so packetd
-gives the whole of it a limited time, the `disconnect-within` of the
+gives the whole of it a limited time, the `disconnect_within` of the
 `node` stanza in its own configuration file.  When that time is up,
 packetd answers all the same, and the reply says how many links were
 still up.  `Info` says what the limit is, so that the program that asks

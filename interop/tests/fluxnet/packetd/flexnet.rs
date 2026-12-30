@@ -142,7 +142,7 @@ impl Node {
             .block(&format!("{}\npeers {{\n{peers}}}\n", ours.flexnet))
             .flexnet_node(HIGHEST_SSID);
         let station = match ours.neighbors {
-            Neighbors::Found => station.port_with(PORT, PORT, "flexnet { find-neighbors #true; }"),
+            Neighbors::Found => station.port_with(PORT, PORT, "flexnet { find_neighbors #true; }"),
             Neighbors::Configured(neighbors) => {
                 let mut station = station.port(PORT, PORT);
                 for neighbor in neighbors {

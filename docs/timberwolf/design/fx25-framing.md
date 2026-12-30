@@ -47,7 +47,7 @@ station's own traffic is cut to, so the I frames that carry it always have
 their error correction, and a link through digipeaters has a shorter one to
 leave room for their addresses. The figure itself counts no digipeaters: a
 client that sends its own frames through a path takes seven octets off it for
-each one. The port's `max-frame-size`, the longest information field it
+each one. The port's `max_frame_size`, the longest information field it
 sends at all, is not held to the block. The size of the block and the longest frame sure to fit it are in
 `urf_protocol::framing`, which `twl2`'s table of tags and packetd's
 configuration both use.

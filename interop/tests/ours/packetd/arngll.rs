@@ -20,7 +20,7 @@ fn secured(callsign: &str, modem: &Address, security: &str) -> Station {
     Station::new(callsign, modem).port_with(
         "vhf",
         "2m",
-        &format!("arngll {{\n    ack-timeout \"1s\"\n    retries 2\n    {security}\n}}"),
+        &format!("arngll {{\n    ack_timeout \"1s\"\n    retries 2\n    {security}\n}}"),
     )
 }
 
@@ -157,7 +157,7 @@ fn a_secured_arngll_message_crosses_between_two_packetd_sharing_a_key_and_an_uns
         std::fs::write(dir.join(counter), "0\n").unwrap();
         format!(
             r#"security {{
-            counter-file "{}"
+            counter_file "{}"
             key peer="{peer}" "000102030405060708090a0b0c0d0e0f"
         }}"#,
             dir.join(counter).display()

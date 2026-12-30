@@ -109,7 +109,7 @@ up to at most 10 minutes.
 
 aprsd does not digipeat, and refuses a `digipeat` block, because
 packetd's ports do that.  packetd's configuration sets it with
-`digipeat-trace` and `digipeat-flood`, and the station identity that
+`digipeat_trace` and `digipeat_flood`, and the station identity that
 packetd is given names further aliases with `digipeat`.
 
 Each `object "NAME"` block is an APRS object that the station beacons,

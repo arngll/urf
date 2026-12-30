@@ -9,7 +9,7 @@ fn station(call: &str, modem: &Address) -> Station {
     Station::new(call, modem).port_with(
         "vhf",
         "2m",
-        "arngll {\n    ack-timeout \"1s\"\n    retries 2\n}",
+        "arngll {\n    ack_timeout \"1s\"\n    retries 2\n}",
     )
 }
 
@@ -52,7 +52,7 @@ fn station6(call: &str, modem: &Address) -> Station {
     Station::new(call, modem).port_with(
         "vhf",
         "2m",
-        "max-frame-size 1500\narngll {\n    protocol 5\n    ack-timeout \"1s\"\n    retries 2\n}",
+        "max_frame_size 1500\narngll {\n    protocol 5\n    ack_timeout \"1s\"\n    retries 2\n}",
     )
 }
 
@@ -99,7 +99,7 @@ fn station_lowpan(call: &str, modem: &Address) -> Station {
     Station::new(call, modem).port_with(
         "vhf",
         "2m",
-        "max-frame-size 256\narngll {\n    protocol 6\n    ack-timeout \"1s\"\n    retries 2\n}",
+        "max_frame_size 256\narngll {\n    protocol 6\n    ack_timeout \"1s\"\n    retries 2\n}",
     )
 }
 

@@ -148,8 +148,8 @@ no uplink.  A beacon requires the station's position.  `ports 1 2` names
 the ports APRS uses, in place of a bit mask.  The APRS-IS server is an
 address like every other: `address tcp "host" port`.
 
-packetd does the digipeating.  A port's `digipeat-trace` and
-`digipeat-flood` name the n-N aliases it repeats, and aprsd refuses a
+packetd does the digipeating.  A port's `digipeat_trace` and
+`digipeat_flood` name the n-N aliases it repeats, and aprsd refuses a
 `digipeat` block.
 
 ## The other daemons' schemas
@@ -173,4 +173,4 @@ the audit serve the other daemons:
 * `audit_noting` reports a key written where it does not belong and says
   where it does belong, as for the station's services.  aprsd's
   `digipeat` block is refused that way, pointing at packetd's
-  `digipeat-trace` and `digipeat-flood`.
+  `digipeat_trace` and `digipeat_flood`.

@@ -40,7 +40,7 @@ mod summary;
 /// is enabled, a user parameter (C3.2), and LinBPQ's DIGIFLAG repeats
 /// every frame, UI frames only, or none.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, strum::EnumString, strum::Display)]
-#[strum(serialize_all = "kebab-case")]
+#[strum(serialize_all = "snake_case")]
 pub(crate) enum Digipeat {
     Off,
     UiOnly,
@@ -337,7 +337,7 @@ pub(crate) struct PortNetrom {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, strum::EnumString)]
-#[strum(serialize_all = "kebab-case")]
+#[strum(serialize_all = "snake_case")]
 pub(crate) enum Broadcast {
     #[default]
     All,
@@ -486,7 +486,7 @@ fn kill_timeout(node: &kdl::KdlNode) -> Result<Option<Duration>, Invalid> {
     if value.is_null() {
         return Ok(None);
     }
-    let timeout = urf::kdl::duration_value("kill-timeout", value)?;
+    let timeout = urf::kdl::duration_value("kill_timeout", value)?;
     Ok((!timeout.is_zero()).then_some(timeout))
 }
 
@@ -632,12 +632,12 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, Error> {
 fn parse_node_keys(children: &kdl::KdlDocument) -> Result<NodeConfig, Invalid> {
     Ok(NodeConfig {
         telemetry: kdl_bool(children, "telemetry")?.unwrap_or(false),
-        max_links: urf::kdl::kdl_usize(children, "max-links")?.unwrap_or(DEFAULT_MAX_LINKS),
-        retries_restart: match kdl_bool(children, "n2-restarts-on-progress")? {
+        max_links: urf::kdl::kdl_usize(children, "max_links")?.unwrap_or(DEFAULT_MAX_LINKS),
+        retries_restart: match kdl_bool(children, "n2_restarts_on_progress")? {
             Some(true) => RetriesRestart::OnProgress,
             Some(false) | None => RetriesRestart::WhenRecovered,
         },
-        disconnect_within: kdl_duration(children, "disconnect-within")?
+        disconnect_within: kdl_duration(children, "disconnect_within")?
             .unwrap_or(DEFAULT_DISCONNECT_WITHIN),
         remember_link: kdl_duration(children, "remember_link")?.unwrap_or(DEFAULT_REMEMBER_LINK),
     })
@@ -851,7 +851,7 @@ fn parse_spanning_tree(children: &kdl::KdlDocument) -> Result<Option<SpanningTre
     let priority =
         kdl_bounded(children, "priority", "an integer from 0 to 255", |n| u8::try_from(n).ok())?
             .unwrap_or(DEFAULT_PRIORITY);
-    let on = kdl_bool(children, "spanning-tree")?.unwrap_or(false);
+    let on = kdl_bool(children, "spanning_tree")?.unwrap_or(false);
     Ok(on.then_some(SpanningTree { priority }))
 }
 
@@ -925,7 +925,7 @@ fn parse_port(
             bound: parse_bind(children)?,
             digipeat: opt_enum(children, "digipeat")?.unwrap_or_default(),
             digipeat_n_n: parse_digipeat_n_n(children)?,
-            digipeat_preempt: opt_enum(children, "digipeat-preempt")?,
+            digipeat_preempt: opt_enum(children, "digipeat_preempt")?,
             netrom: parse_port_netrom(children)?,
             find_flexnet_neighbors: parse_port_flexnet(children)?,
             arngll: parse_port_arngll(children)?,
@@ -976,9 +976,9 @@ fn parse_arngll_security(node: &kdl::KdlNode) -> Result<ArngllSecurity, Error> {
         Some(16) => MicLen::Octets16,
         Some(other) => return Err(invalid("mic", other, "expected 4, 8, 12 or 16 octets").into()),
     };
-    let counter_file = required(kdl_str(children, "counter-file")?, "counter-file")?.into();
+    let counter_file = required(kdl_str(children, "counter_file")?, "counter_file")?.into();
     let (pair_keys, index_keys) = parse_arngll_keys(children)?;
-    let send_key = kdl_bounded(children, "send-index", "an index a key names", |n| {
+    let send_key = kdl_bounded(children, "send_index", "an index a key names", |n| {
         u8::try_from(n).ok().and_then(|i| index_keys.get(&i).map(|key| (i, key.clone())))
     })?;
     Ok(ArngllSecurity { mic, counter_file, pair_keys, index_keys, send_key })
@@ -1042,13 +1042,13 @@ fn parse_port_arngll(doc: &kdl::KdlDocument) -> Result<PortArngll, Error> {
         let Some(children) = node.children() else {
             return Ok(policy);
         };
-        if let Some(d) = kdl_duration(children, "ack-timeout")? {
+        if let Some(d) = kdl_duration(children, "ack_timeout")? {
             policy.retry.ack_timeout = d;
         }
         if let Some(retries) = kdl_integer(children, "retries")? {
             policy.retry.retries = ranged("retries", retries, 0, 255)?;
         }
-        if let Some(interval) = nonzero_duration(children, "beacon-interval")? {
+        if let Some(interval) = nonzero_duration(children, "beacon_interval")? {
             policy.beacon_interval = Some(interval);
         }
         if let Some(protocol) =
@@ -1058,9 +1058,9 @@ fn parse_port_arngll(doc: &kdl::KdlDocument) -> Result<PortArngll, Error> {
         {
             policy.protocol = protocol;
         }
-        if let Some(name) = kdl_str(children, "network-name")? {
+        if let Some(name) = kdl_str(children, "network_name")? {
             let Some(network_name) = protocol::arngll::beacon::NetworkName::new(&name) else {
-                return Err(invalid("network-name", name, "at most 16 bytes").into());
+                return Err(invalid("network_name", name, "at most 16 bytes").into());
             };
             policy.network_name = Some(network_name);
         }
@@ -1095,7 +1095,7 @@ fn parse_port_netrom(doc: &kdl::KdlDocument) -> Result<Option<PortNetrom>, Error
                 .parse()
                 .map_err(|_| invalid("broadcast", &word, "expected \"all\" or \"own\""))?;
         }
-        policy.broadcast_interval = nonzero_duration(children, "broadcast-interval")?;
+        policy.broadcast_interval = nonzero_duration(children, "broadcast_interval")?;
         Ok(enabled.then_some(policy))
     };
     read().map_err(|e| e.under("netrom").into())
@@ -1105,7 +1105,7 @@ fn parse_port_flexnet(doc: &kdl::KdlDocument) -> Result<bool, Invalid> {
     let Some(children) = urf::kdl::kdl_children(doc, "flexnet") else {
         return Ok(false);
     };
-    let find_neighbors = kdl_bool(children, "find-neighbors").map_err(|e| e.under("flexnet"))?;
+    let find_neighbors = kdl_bool(children, "find_neighbors").map_err(|e| e.under("flexnet"))?;
     Ok(find_neighbors.unwrap_or(false))
 }
 
@@ -1129,8 +1129,8 @@ fn parse_ax25_params(
     if let Some(n2) = bounded_n2(doc, "n2")? {
         params.link.n2 = n2;
     }
-    if let Some(v) = kdl_integer(doc, "xid-retries")? {
-        params.link.xid_retries = ranged("xid-retries", v, 0, 255)?;
+    if let Some(v) = kdl_integer(doc, "xid_retries")? {
+        params.link.xid_retries = ranged("xid_retries", v, 0, 255)?;
     }
     let framing = match medium {
         Medium::Radio(mode) => Some(mode.framing),
@@ -1140,15 +1140,15 @@ fn parse_ax25_params(
     params.paclen = port_paclen(doc, framing, params.link.max_info_len)?;
     // The most a link asks for by default; a v2.2 link may agree to
     // more when it negotiates modulo 128.
-    if let Some(window) = kdl_bounded(doc, "window-size", "an integer from 1 to 7", |n| {
+    if let Some(window) = kdl_bounded(doc, "window_size", "an integer from 1 to 7", |n| {
         u8::try_from(n).ok().and_then(Mod8Window::new)
     })? {
         params.link.window_size = window;
     }
-    if let Some(node) = kdl_node(doc, "kill-timeout") {
+    if let Some(node) = kdl_node(doc, "kill_timeout") {
         params.kill_timeout = kill_timeout(node)?;
     }
-    params.frame_lifetime = nonzero_duration(doc, "frame-lifetime")?;
+    params.frame_lifetime = nonzero_duration(doc, "frame_lifetime")?;
     if let Some(compression) = kdl_bool(doc, "compression")? {
         params.link.compression = compression;
     }
@@ -1159,12 +1159,12 @@ fn parse_ax25_params(
 }
 
 fn dama_slave(doc: &kdl::KdlDocument) -> Result<Option<DamaSlave>, Invalid> {
-    let Some(node) = kdl_node(doc, "dama-slave") else {
+    let Some(node) = kdl_node(doc, "dama_slave") else {
         return Ok(None);
     };
-    let children = block(node, "dama-slave")?;
+    let children = block(node, "dama_slave")?;
     let silence =
-        nonzero_duration(children, "master-silence").map_err(|e| e.under("dama-slave"))?;
+        nonzero_duration(children, "master_silence").map_err(|e| e.under("dama_slave"))?;
     Ok(Some(DamaSlave { master_silence: silence.unwrap_or(DEFAULT_MASTER_SILENCE) }))
 }
 
@@ -1177,7 +1177,7 @@ fn max_frame_size(
         let most = framing.largest_info(Modulus::Mod128, 0)?;
         Some(FramingBound { framing, most })
     });
-    within_framing("max-frame-size", nonzero_u16(doc, "max-frame-size")?, bound, default)
+    within_framing("max_frame_size", nonzero_u16(doc, "max_frame_size")?, bound, default)
 }
 
 fn port_paclen(
@@ -1192,7 +1192,7 @@ fn port_paclen(
     let size = |value: &kdl::KdlValue| {
         let size = nonzero_u16_of("paclen", integer_of("paclen", value)?)?;
         if size > max_frame_size {
-            let why = format!("must be no more than max-frame-size ({max_frame_size})");
+            let why = format!("must be no more than max_frame_size ({max_frame_size})");
             return Err(invalid("paclen", size, why));
         }
         within_framing("paclen", Some(size), bound, max_frame_size)
@@ -1257,8 +1257,8 @@ fn parse_digipeat_n_n(doc: &kdl::KdlDocument) -> Result<Vec<protocol::ax25::n_n:
     let mut aliases: Vec<protocol::ax25::n_n::Alias> = Vec::new();
     for node in doc.nodes() {
         let (field, kind) = match node.name().value() {
-            "digipeat-trace" => ("digipeat-trace", Kind::Trace),
-            "digipeat-flood" => ("digipeat-flood", Kind::Flood),
+            "digipeat_trace" => ("digipeat_trace", Kind::Trace),
+            "digipeat_flood" => ("digipeat_flood", Kind::Flood),
             _ => continue,
         };
         let (name, alias) = n_n_alias(node, field, kind)?;
@@ -1345,9 +1345,9 @@ fn port_named(
 
 /// The `rose` block: `address`, `route "<prefix>" via="CALL" port=N`
 /// lines (the mask is the prefix's digits unless `mask=` says), the
-/// call's timers in seconds (`t1`, `t2`, `t3`, `hold-back`, `idle`)
-/// and `window`, `paclen`, `out-of-order`, `coverage`,
-/// `user-access`, `user-port` and `user-link-resets`.
+/// call's timers in seconds (`t1`, `t2`, `t3`, `hold_back`, `idle`)
+/// and `window`, `paclen`, `out_of_order`, `coverage`,
+/// `user_access`, `user_port` and `user_link_resets`.
 fn parse_rose(
     doc: &kdl::KdlDocument,
     ports: &BTreeMap<port::Name, PortConfig>,
@@ -1381,7 +1381,7 @@ fn parse_flexnet(
     }
     if let Some(port) = ports.values().find(|port| port.find_flexnet_neighbors) {
         let why = "the file has no flexnet block, so packetd does no FlexNet";
-        let refused = invalid("flexnet find-neighbors", "#true", why);
+        let refused = invalid("flexnet find_neighbors", "#true", why);
         return Err(refused.under(&format!("port \"{}\"", port.name)).into());
     }
     Ok(None)
@@ -1391,25 +1391,25 @@ fn parse_user_access(
     children: &kdl::KdlDocument,
     ports: &BTreeMap<port::Name, PortConfig>,
 ) -> Result<Option<UserAccess>, Invalid> {
-    let port = kdl_str(children, "user-port")?;
-    let link_resets = kdl_bool(children, "user-link-resets")?;
-    if kdl_bool(children, "user-access")?.unwrap_or(true) {
-        let port = port.map(|name| port_named(&name, "user-port", ports)).transpose()?;
+    let port = kdl_str(children, "user_port")?;
+    let link_resets = kdl_bool(children, "user_link_resets")?;
+    if kdl_bool(children, "user_access")?.unwrap_or(true) {
+        let port = port.map(|name| port_named(&name, "user_port", ports)).transpose()?;
         return Ok(Some(UserAccess { port, link_resets: link_resets.unwrap_or(true) }));
     }
     if let Some(name) = port {
         return Err(invalid(
-            "user-port",
+            "user_port",
             name,
-            "user-access #false leaves ROSE users to a client, \
+            "user_access #false leaves ROSE users to a client, \
              and packetd puts no call through to one",
         ));
     }
     if let Some(link_resets) = link_resets {
         return Err(invalid(
-            "user-link-resets",
+            "user_link_resets",
             format!("#{link_resets}"),
-            "user-access #false leaves ROSE users to a client, \
+            "user_access #false leaves ROSE users to a client, \
              and packetd resets no link of theirs",
         ));
     }
@@ -1420,13 +1420,13 @@ fn parse_user_access(
 /// one to ten minutes, as Linux's `link_fail_timeout` bounds it, and
 /// two when unset, its default.
 fn parse_out_of_order(children: &kdl::KdlDocument) -> Result<Duration, Invalid> {
-    let Some(period) = kdl_duration(children, "out-of-order")? else {
+    let Some(period) = kdl_duration(children, "out_of_order")? else {
         return Ok(OUT_OF_ORDER);
     };
     if (60..=600).contains(&period.as_secs()) {
         return Ok(period);
     }
-    Err(invalid("out-of-order", format!("{}s", period.as_secs()), "expected 60 to 600 seconds"))
+    Err(invalid("out_of_order", format!("{}s", period.as_secs()), "expected 60 to 600 seconds"))
 }
 
 /// The ROSE timers, window and paclen: the defaults, with whatever the
@@ -1444,7 +1444,7 @@ fn parse_rose_params(
     secs("t1", &mut params.t1)?;
     secs("t2", &mut params.t2)?;
     secs("t3", &mut params.t3)?;
-    secs("hold-back", &mut params.hold_back)?;
+    secs("hold_back", &mut params.hold_back)?;
     if let Some(idle) = kdl_duration(children, "idle")? {
         params.idle = (!idle.is_zero()).then_some(idle);
     }
@@ -1485,23 +1485,23 @@ fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, Error> {
         };
         Ok(NetromConfig {
             quality: required_field(children, "quality", quality)?,
-            broadcast_interval: required_field(children, "broadcast-interval", nonzero_duration)?,
+            broadcast_interval: required_field(children, "broadcast_interval", nonzero_duration)?,
             ttl: u8_of("ttl")?,
-            min_quality: u8_of("min-quality")?,
-            max_destinations: required_field(children, "max-destinations", nonzero_u16)?,
-            obsolescence_init: required_field(children, "obsolescence-init", nonzero_u8)?,
+            min_quality: u8_of("min_quality")?,
+            max_destinations: required_field(children, "max_destinations", nonzero_u16)?,
+            obsolescence_init: required_field(children, "obsolescence_init", nonzero_u8)?,
             window: required(
-                kdl_bounded(children, "window-size", "an integer from 1 to 127", |n| {
+                kdl_bounded(children, "window_size", "an integer from 1 to 127", |n| {
                     u8::try_from(n).ok().and_then(Window::new)
                 })?,
-                "window-size",
+                "window_size",
             )?,
             paclen: nonzero_u16(children, "paclen")?.unwrap_or(DEFAULT_PACLEN),
             n2: kdl_integer(children, "n2")?
                 .map(|n| ranged("n2", n, 0, 255))
                 .transpose()?
                 .unwrap_or(5),
-            ack_delay: kdl_duration(children, "ack-delay")?.unwrap_or(Duration::from_secs(1)),
+            ack_delay: kdl_duration(children, "ack_delay")?.unwrap_or(Duration::from_secs(1)),
             inp3: kdl_node(children, "inp3")
                 .map(|inp3| parse_inp3(inp3).map_err(|e| e.under("inp3")))
                 .transpose()?,
@@ -1523,18 +1523,18 @@ fn parse_inp3(node: &kdl::KdlNode) -> Result<Inp3Config, Invalid> {
         }
         Ok(())
     };
-    if let Some(v) = kdl_integer(block, "max-hops")? {
-        inp3.max_hops = ranged("max-hops", v, 0, 255)?;
+    if let Some(v) = kdl_integer(block, "max_hops")? {
+        inp3.max_hops = ranged("max_hops", v, 0, 255)?;
     }
-    secs("max-rtt", &mut inp3.max_rtt)?;
-    secs("rtt-interval", &mut inp3.rtt_interval)?;
-    secs("rtt-timeout", &mut inp3.rtt_timeout)?;
-    if let Some(v) = kdl_integer(block, "rtt-retries")? {
-        inp3.rtt_retries = ranged("rtt-retries", v, 0, 255)?;
+    secs("max_rtt", &mut inp3.max_rtt)?;
+    secs("rtt_interval", &mut inp3.rtt_interval)?;
+    secs("rtt_timeout", &mut inp3.rtt_timeout)?;
+    if let Some(v) = kdl_integer(block, "rtt_retries")? {
+        inp3.rtt_retries = ranged("rtt_retries", v, 0, 255)?;
     }
-    inp3.negative_delay = nonzero_duration(block, "negative-delay")?.unwrap_or(inp3.negative_delay);
-    inp3.positive_delay = nonzero_duration(block, "positive-delay")?.unwrap_or(inp3.positive_delay);
-    inp3.rif_interval = nonzero_duration(block, "rif-interval")?.unwrap_or(inp3.rif_interval);
+    inp3.negative_delay = nonzero_duration(block, "negative_delay")?.unwrap_or(inp3.negative_delay);
+    inp3.positive_delay = nonzero_duration(block, "positive_delay")?.unwrap_or(inp3.positive_delay);
+    inp3.rif_interval = nonzero_duration(block, "rif_interval")?.unwrap_or(inp3.rif_interval);
     Ok(inp3)
 }
 

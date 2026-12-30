@@ -438,12 +438,12 @@ mod tests {
     #[test]
     fn a_bounded_integer_is_what_its_conversion_makes_of_it_or_says_its_range() {
         let window = |n| {
-            bounded("window-size", n, "an integer from 1 to 7", |n| {
+            bounded("window_size", n, "an integer from 1 to 7", |n| {
                 u8::try_from(n).ok().filter(|w| (1..=7).contains(w))
             })
         };
         assert_eq!(window(7), Ok(7));
-        assert_eq!(window(8), Err(invalid("window-size", 8, "expected an integer from 1 to 7")));
+        assert_eq!(window(8), Err(invalid("window_size", 8, "expected an integer from 1 to 7")));
         assert_eq!(
             ranged::<u8>("n2", 256, 0, 255),
             Err(invalid("n2", 256, "expected an integer from 0 to 255"))

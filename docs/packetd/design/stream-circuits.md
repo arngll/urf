@@ -247,7 +247,7 @@ the adaptation on or off; a range that has room in it is what allows
 it.
 
 With no `paclen` at all the range is 64 to what the framing is sure to
-carry, or to the port's `max-frame-size` if that is less.  A port whose
+carry, or to the port's `max_frame_size` if that is less.  A port whose
 ceiling is then under 64 has that one size.  A floor above the ceiling
 is refused.  A link that carries less than the port's ceiling, because
 of its mode or its digipeaters, has what it carries as its ceiling, and

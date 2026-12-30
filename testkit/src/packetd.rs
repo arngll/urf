@@ -118,7 +118,7 @@ impl Address {
 
 /// How long a process has to publish the addresses it bound.
 const TO_BIND: Duration = Duration::from_secs(20);
-const RETRIES_RESTART_ON_PROGRESS: &str = "node {\n    n2-restarts-on-progress #true\n}\n\n";
+const RETRIES_RESTART_ON_PROGRESS: &str = "node {\n    n2_restarts_on_progress #true\n}\n\n";
 
 /// An ether: a modem with no radio in it, serving the channels given.
 pub struct Ether {
@@ -181,15 +181,15 @@ impl Ether {
 /// A station's INP3 settings.  The times are in seconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Inp3 {
-    /// `rtt-interval`.
+    /// `rtt_interval`.
     pub rtt_interval: u64,
-    /// `rtt-timeout`.
+    /// `rtt_timeout`.
     pub rtt_timeout: u64,
-    /// `rtt-retries`.
+    /// `rtt_retries`.
     pub rtt_retries: u64,
-    /// `negative-delay`.
+    /// `negative_delay`.
     pub negative_delay: u64,
-    /// `positive-delay`.
+    /// `positive_delay`.
     pub positive_delay: u64,
 }
 
@@ -216,7 +216,7 @@ impl Netrom {
     /// Broadcast NODES every `seconds`, so that a test need not wait an
     /// hour.
     ///
-    /// `obsolescence-init` is counted in these intervals, so a station
+    /// `obsolescence_init` is counted in these intervals, so a station
     /// that broadcasts every second forgets a route six seconds after it
     /// was last refreshed.
     pub const fn every(seconds: u64) -> Self {
@@ -242,11 +242,11 @@ impl Netrom {
             let Inp3 { rtt_interval, rtt_timeout, rtt_retries, negative_delay, positive_delay } =
                 timers;
             format!(
-                "    inp3 {{\n        max-hops 4\n        max-rtt 90\n        rtt-interval {rtt_interval}\n        rtt-timeout {rtt_timeout}\n        rtt-retries {rtt_retries}\n        negative-delay {negative_delay}\n        positive-delay {positive_delay}\n    }}\n"
+                "    inp3 {{\n        max_hops 4\n        max_rtt 90\n        rtt_interval {rtt_interval}\n        rtt_timeout {rtt_timeout}\n        rtt_retries {rtt_retries}\n        negative_delay {negative_delay}\n        positive_delay {positive_delay}\n    }}\n"
             )
         });
         format!(
-            "netrom {{\n    quality 200\n    broadcast-interval {broadcast_interval}\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init {obsolescence_init}\n    window-size 4\n{inp3}}}\n"
+            "netrom {{\n    quality 200\n    broadcast_interval {broadcast_interval}\n    ttl 7\n    min_quality 10\n    max_destinations 200\n    obsolescence_init {obsolescence_init}\n    window_size 4\n{inp3}}}\n"
         )
     }
 }

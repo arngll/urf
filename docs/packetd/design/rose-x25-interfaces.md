@@ -300,7 +300,7 @@ has sent it.  Nothing is combined: a half never joins two packets into
 one.
 
 A call whose user is an AX.25 link follows the same rule for a reset:
-one of the call starts the link over, unless `user-link-resets #false`
+one of the call starts the link over, unless `user_link_resets #false`
 is set, and a link that starts over resets the call
 (ax25-netrom-architecture.md, "User access").
 

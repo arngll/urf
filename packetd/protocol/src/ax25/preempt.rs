@@ -7,7 +7,7 @@ use urf::station::codec::WireId;
 use super::n_n;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString, strum::Display)]
-#[strum(serialize_all = "kebab-case")]
+#[strum(serialize_all = "snake_case")]
 pub enum Preempt {
     Mark,
     Drop,

@@ -977,7 +977,7 @@ block that says so, as its `netrom` block says whether it broadcasts:
 
 ```kdl
 port "vhf" {
-    flexnet { find-neighbors #true }
+    flexnet { find_neighbors #true }
 }
 ```
 
@@ -1207,7 +1207,7 @@ its links carry every network.
 
 On 30 December 2026, with the owner away, these were chosen for the
 finding of neighbors and are the owner's to confirm.  The key is
-`find-neighbors` in a `flexnet` block of the port in packetd's own file,
+`find_neighbors` in a `flexnet` block of the port in packetd's own file,
 and is off unless set.  Every port announces every five minutes,
 whatever its speed, and first when the ports start.  An announcement
 that came through a digipeater is not taken.  A neighbor is forgotten by

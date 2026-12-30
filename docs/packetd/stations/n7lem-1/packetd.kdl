@@ -7,7 +7,7 @@
 // something not acknowledged before.  "ax25::state" in
 // docs/packetd/design/ax25-netrom-architecture.md says more.
 node {
-    n2-restarts-on-progress #true
+    n2_restarts_on_progress #true
 }
 
 control {
@@ -28,6 +28,6 @@ port "2m" {
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
-    digipeat "ui-only"
-    digipeat-trace "WIDE" hops=2
+    digipeat "ui_only"
+    digipeat_trace "WIDE" hops=2
 }
