@@ -137,6 +137,11 @@ fn a_network_id_shows_as_four_hex_digits() {
 }
 
 #[test]
+fn a_network_id_is_displayed_as_the_decimal_number_a_configuration_writes() {
+    assert_eq!(NetworkId::new(0x1337).to_string(), "4919");
+}
+
+#[test]
 fn an_ack_names_the_checksum_it_answers() {
     let (frame, payload) = FrameInfo::parse(&[0x21, 0x5C, 0xB6, 0x26, 0xE8, 0xBE, 0xEF]).unwrap();
     assert_eq!(

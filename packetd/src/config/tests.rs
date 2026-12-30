@@ -2160,6 +2160,40 @@ fn a_switch_block_that_no_port_names_or_that_comes_twice_is_refused() {
     );
 }
 
+fn on_network(netid: u16) -> String {
+    format!("switch \"lan\"\n    arngll {{\n        netid {netid}\n    }}")
+}
+
+#[test]
+fn ports_of_one_switch_on_different_arngll_networks_are_refused() {
+    assert_eq!(
+        refusal(&with_uhf(&on_network(4919), &on_network(7))),
+        "port \"uhf\" arngll netid = \"7\": port \"vhf\" of switch \"lan\" has netid 4919, \
+         and the ports of a switch are on one network"
+    );
+    assert_eq!(
+        refusal(&with_uhf(&on_network(4919), "switch \"lan\"")),
+        "port \"uhf\" arngll netid = \"0\": port \"vhf\" of switch \"lan\" has netid 4919, \
+         and the ports of a switch are on one network"
+    );
+}
+
+#[test]
+fn ports_of_one_switch_on_the_same_arngll_network_are_joined() {
+    let config = Config::parse(&with_uhf(&on_network(7), &on_network(7))).unwrap();
+    let seven = protocol::arngll::NetworkId::new(7);
+    assert_eq!(config.ports["vhf"].arngll.netid, seven);
+    assert_eq!(config.ports["uhf"].arngll.netid, seven);
+}
+
+#[test]
+fn ports_that_share_no_switch_may_be_on_different_arngll_networks() {
+    let apart = |netid: u16| format!("arngll {{\n        netid {netid}\n    }}");
+    let config = Config::parse(&with_uhf(&apart(4919), &apart(7))).unwrap();
+    assert_eq!(config.ports["vhf"].arngll.netid, protocol::arngll::NetworkId::new(4919));
+    assert_eq!(config.ports["uhf"].arngll.netid, protocol::arngll::NetworkId::new(7));
+}
+
 #[test]
 fn a_switched_port_that_names_a_port_to_digipeat_to_is_refused() {
     let vhf = "switch \"lan\"\n    digipeat-to 2";
