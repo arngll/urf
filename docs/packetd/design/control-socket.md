@@ -526,73 +526,6 @@ packetctl's file.  When lsockemud starts, it reads the identity with
 station's, with an error that names the interface, the address and the
 line to add.
 
-### One DATA packet for each write (proposed, not built)
-
-The owner asked on 30 December 2026 that lsockemud raise a ROSE call's
-packet size through a request of its own on the control socket, and
-that the `paclen` a client gives with a call no longer do so.  The second
-half is being built: a `paclen` asked for on a ROSE call is in force as
-the smaller of what was asked and the `rose` block's, as on AX.25 and
-NET/ROM (urf-ln5.68).  This section proposes the first half.  Nothing in
-it is built, and the owner edits it before anything is.
-
-What is there today.  The kernel sends each `write` on a ROSE socket as
-one DATA packet of any length, and reads each DATA packet as one record
-([errata](../../design/linux-ax25-errata.md), R3 and R4).  packetd
-follows X.25: it divides a message longer than the paclen into packets
-with the M bit set on all but the last.  A Linux program at the far end
-reads those as separate records, so for such a far end the operator
-gives `message-per-packet` to the neighbor or to a `prefix`, and packetd
-then sends each message as one DATA packet, as long as the link
-carries.  Those options already reach packetd on the control socket, in
-the identity and in `NeighborAdd`.  lsockemud itself sets nothing: a
-ROSE socket has no option for a packet size, and lsockemud has never
-asked for a paclen on a ROSE call.
-
-What is missing is a way for lsockemud to ask for the kernel's behavior
-for the programs it serves, whatever far end they call, without the
-operator listing every one.  A program built for the kernel expects its
-`write` to arrive as one record.
-
-The request proposed is `Control.MessagePerPacket`.  It names one of the
-station's X.121 addresses and says on or off.  While it is on, a call
-placed from that address or answered at it sends each message as one
-DATA packet with the M bit clear, as long as the link carries, which is
-what `message-per-packet` does for a neighbor or a prefix.  The same
-workaround then has three sources, the neighbor, the far end's prefix
-and the station's own address, and a call has it when any of them does.
-The request changes nothing on reception: a DATA packet longer than the
-paclen is still refused unless the neighbor or the far end has
-`long-data-packets`.
-
-Like the other requests of `Control` it acts for no client and holds
-nothing.  The setting lasts until it is turned off or packetd stops, and
-an identity that takes the address away takes the setting with it.
-
-lsockemud would send it once for each ROSE interface whose block asks
-for it, after it has read the identity:
-
-```kdl
-lsockemud {
-    interface "rose0" {
-        rose {
-            address "3100617001"
-            message-per-packet
-        }
-    }
-}
-```
-
-The key is off unless written, by the rule that the standard's behavior
-is the default and each departure of the kernel's is asked for by name.
-
-What was considered and not proposed.  A request that raises the paclen
-of one call would have to name a call, and a call belongs to the stream
-of the client that placed or answered it; the control socket knows no
-client.  A request that sets a number in place of on and off would give
-a paclen between the configured one and what the link carries, which no
-program of the kernel's asks for.
-
 ### The other clients
 
 ubbnode, aprsd, ipgated and kissemud use the client socket and do not
@@ -700,9 +633,3 @@ Each of these is my reading or my choice.  Strike or change any of them.
     modem interface, aprsd, kissemud, the weather and GPS feeds) from
     TCP on localhost to Unix-domain sockets.  That is its own work
     (urf-knn.66) and needs no design beyond the rule.
-11. **`Control.MessagePerPacket`** ("One DATA packet for each write"):
-    proposed and not built.  The points in it that are my choice: the
-    request names an address of the station's and not a call; it is on
-    or off and carries no number; it changes sending only; lsockemud
-    asks for it only when its `rose` block has the key, which is off by
-    default; and the name.
