@@ -1096,9 +1096,20 @@ and FluxNet's node answers the user.  The test asserts the destinations
 of each packetd, what FluxNet lists, and the path of every unnumbered
 frame of the call at the nearer node.
 
-Not yet tried against FluxNet are a configured neighbor, a UI frame
-through a node, a withdrawal, and the search.  After FluxNet comes a
-FlexNet or XNet node on the air or over AXUDP.
+In two tests no port finds neighbors, and each node is configured with
+the other as its neighbor.  FluxNet places a link to every neighbor it is
+configured with.  In the first test packetd's neighbor is `passive`, so
+FluxNet's SABM is the only one, and the test asserts the same frames,
+destination and list as the tests of finding.  In the second both place
+the link, and the test asserts only that packetd lists FluxNet's range as
+a destination through the neighbor.  It leaves the cost out, because the
+node whose SABM is answered takes twice the time its call took as its
+first sample, and which node that is depends on which was started
+first.
+
+Not yet tried against FluxNet are a UI frame through a node, a
+withdrawal, and the search.  After FluxNet comes a FlexNet or XNet node
+on the air or over AXUDP.
 
 FluxNet's AX.25 answers neither an XID nor a SABME.  It says nothing to
 either.  When packetd has not been told a station's version it sends

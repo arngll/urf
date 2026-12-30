@@ -43,15 +43,26 @@ struct Route {
 
 const TO_N1FLX: Route = Route { to: "N1FLX", udp: AXUDP_GUEST };
 
+enum Neighbors {
+    Found,
+    Configured(&'static [&'static str]),
+}
+
 struct Ours {
     call: &'static str,
     udp: u16,
     told_speak_v20: &'static [&'static str],
     routes: &'static [Route],
+    neighbors: Neighbors,
 }
 
-const K1URF: Ours =
-    Ours { call: "K1URF", udp: 10294, told_speak_v20: &["N1FLX"], routes: &[TO_N1FLX] };
+const K1URF: Ours = Ours {
+    call: "K1URF",
+    udp: 10294,
+    told_speak_v20: &["N1FLX"],
+    routes: &[TO_N1FLX],
+    neighbors: Neighbors::Found,
+};
 
 impl Ours {
     fn log_name(&self) -> String {
@@ -60,6 +71,10 @@ impl Ours {
 
     fn hears_fluxnet(&self) -> bool {
         self.routes.iter().any(|route| route.udp == AXUDP_GUEST)
+    }
+
+    fn is_found(&self) -> bool {
+        matches!(self.neighbors, Neighbors::Found)
     }
 }
 
@@ -79,17 +94,23 @@ fn start_ipmodemd(bins: &Bins, dir: &LogDir, ours: &Ours) -> (ChildGuard, Addres
 }
 
 fn start_fluxnet(guest: &Guest, node: &str, ours: &[Ours]) -> Program {
-    let peers: Vec<String> = ours
+    let heard: Vec<&Ours> = ours.iter().filter(|ours| ours.hears_fluxnet()).collect();
+    let peers: Vec<String> =
+        heard.iter().map(|ours| format!("\"10.0.2.2:{}\"", ours.udp)).collect();
+    let neighbors: Vec<String> = heard
         .iter()
-        .filter(|ours| ours.hears_fluxnet())
-        .map(|ours| format!("\"10.0.2.2:{}\"", ours.udp))
+        .filter(|ours| !ours.is_found())
+        .map(|ours| format!("{{call = \"{}\", ssid_hi = {HIGHEST_SSID}}}", ours.call))
         .collect();
+    let port_mode = if heard.iter().any(|ours| ours.is_found()) { "a" } else { "" };
     let config = format!(
         "mycall = \"{node}-15\"\n\n\
          [node]\ncall = \"{node}\"\nssid_lo = 0\nssid_hi = 3\n\n\
          [[port]]\nid = 0\ntype = \"axudp\"\nport = 10093\n\
-         peers = [{}]\ndigipeat = true\nnode_ssid = 0\nport_mode = \"a\"\n",
-        peers.join(", ")
+         peers = [{}]\ndigipeat = true\nnode_ssid = 0\nport_mode = \"{port_mode}\"\n\
+         neighbors = [{}]\n",
+        peers.join(", "),
+        neighbors.join(", ")
     );
     let config = guest.write_file("station.toml", &config);
     let fluxnet = guest.start_script("fluxnet", "fluxnet.sh", &[&config]);
@@ -114,9 +135,18 @@ impl Node {
             .map(|station| format!("    \"{station}\" \"v20\"\n"))
             .collect();
         let station = Station::new(ours.call, &modem)
-            .port_with(PORT, PORT, "flexnet { find-neighbors #true; }")
             .block(&format!("flexnet {{}}\npeers {{\n{peers}}}\n"))
             .flexnet_node(HIGHEST_SSID);
+        let station = match ours.neighbors {
+            Neighbors::Found => station.port_with(PORT, PORT, "flexnet { find-neighbors #true; }"),
+            Neighbors::Configured(neighbors) => {
+                let mut station = station.port(PORT, PORT);
+                for neighbor in neighbors {
+                    station = station.flexnet_neighbor(neighbor);
+                }
+                station
+            }
+        };
         let packetd = Packetd::serving(bins, dir, &ours.call.to_lowercase(), &station);
         let client_socket = packetd.client.url();
         let monitor = runtime.block_on(watch(&client_socket));
@@ -291,8 +321,7 @@ fn packetd_told_nothing_of_fluxnets_version_joins_once_its_xids_and_sabmes_go_un
     );
 }
 
-const W3URF: Ours =
-    Ours { call: "W3URF", udp: 10295, told_speak_v20: &["N1FLX"], routes: &[TO_N1FLX] };
+const W3URF: Ours = Ours { call: "W3URF", udp: 10295, ..K1URF };
 
 struct Crossed {
     heard_by_the_caller: String,
@@ -441,4 +470,36 @@ fn fluxnet_learns_of_a_packetd_beyond_another_and_takes_a_call_that_the_nearer_p
             "W3URF-1>N1FLX via K1URF UA f",
         ]
     );
+}
+
+#[test]
+fn configured_as_neighbors_fluxnet_places_the_link_to_a_packetd_that_only_answers() {
+    let fluxnet = &[r#"neighbor "N1FLX" port="axudp" passive=#true"#];
+    let k1urf = Ours { neighbors: Neighbors::Configured(fluxnet), ..K1URF };
+    let (network, [mut k1urf]) = Network::start("N1FLX", &[k1urf]);
+    assert_eq!(network.destinations_of(&k1urf), [through("N1FLX", "N1FLX", Ssid::S3, 1)]);
+    let frames = hellos_of(&network, &mut k1urf, ["K1URF", "N1FLX"]);
+    assert_eq!(
+        unnumbered(&between(&frames, ["K1URF", "N1FLX"])),
+        ["N1FLX>K1URF SABM p", "K1URF>N1FLX UA f"],
+        "{}",
+        network.log()
+    );
+    assert_eq!(
+        network.fluxnet_lists_destinations(&k1urf, ax25_dial("N1FLX", USER, PORT), "K1URF"),
+        "[FluxNet node N1FLX]  type HELP\r=>Destinations:\r  N1FLX via local (0)\r  \
+         K1URF via K1URF (1)\r=>73!\r"
+    );
+}
+
+#[test]
+fn configured_as_neighbors_packetd_and_fluxnet_join_when_each_places_the_link() {
+    let fluxnet = &[r#"neighbor "N1FLX" port="axudp""#];
+    let k1urf = Ours { neighbors: Neighbors::Configured(fluxnet), ..K1URF };
+    let (network, [k1urf]) = Network::start("N1FLX", &[k1urf]);
+    let [found] = network.destinations_of(&k1urf);
+    let ssids = SsidRange::new(Ssid::S0, Ssid::S3).unwrap();
+    assert_eq!(found.addresses, Addresses { callsign: who("N1FLX"), ssids }, "{}", network.log());
+    assert_eq!(found.neighbor, id("N1FLX"));
+    assert_eq!(found.port, port_named(PORT));
 }

@@ -271,6 +271,7 @@ pub struct Station {
     rose: Option<(String, String)>,
     rose_node: Option<String>,
     flexnet_highest_ssid: Option<u8>,
+    flexnet_neighbors: Vec<String>,
     node: &'static str,
 }
 
@@ -293,6 +294,7 @@ impl Station {
             rose: None,
             rose_node: None,
             flexnet_highest_ssid: None,
+            flexnet_neighbors: Vec::new(),
             node: RETRIES_RESTART_ON_PROGRESS,
         }
     }
@@ -419,6 +421,12 @@ impl Station {
         self
     }
 
+    #[must_use]
+    pub fn flexnet_neighbor(mut self, neighbor: &str) -> Self {
+        self.flexnet_neighbors.push(neighbor.trim().to_owned());
+        self
+    }
+
     /// The `packetctl` configuration that applies the station's
     /// identity: its ARNGLL callsign, each port's callsign and
     /// digipeat aliases, its NET/ROM callsign and routes when it has a
@@ -453,8 +461,10 @@ impl Station {
             ));
         }
         if let Some(highest) = self.flexnet_highest_ssid {
+            let neighbors: String =
+                self.flexnet_neighbors.iter().map(|neighbor| format!("    {neighbor}\n")).collect();
             out.push_str(&format!(
-                "\nflexnet {{\n    id \"{call}\"\n    highest_ssid {highest}\n}}\n"
+                "\nflexnet {{\n    id \"{call}\"\n    highest_ssid {highest}\n{neighbors}}}\n"
             ));
         }
         out
