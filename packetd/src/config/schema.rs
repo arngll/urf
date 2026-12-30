@@ -22,11 +22,11 @@ static NODE: Section = Section {
 
 static CONTROL: Section = Section { keys: &[key("address", Type::Addresses(&SOCKET_ADDRESS))] };
 
-static SESSIONS_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
+static CLIENT_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
 
-static SESSIONS: Section = Section {
+static CLIENT: Section = Section {
     keys: &[
-        key("address", Type::Addresses(&SESSIONS_ADDRESS)),
+        key("address", Type::Addresses(&CLIENT_ADDRESS)),
         key("descriptors", Type::Addresses(&SOCKET_ADDRESS)),
     ],
 };
@@ -157,7 +157,7 @@ static CONFIG: Section = Section {
     keys: &[
         key("node", Type::Block(&NODE)),
         key("control", Type::Block(&CONTROL)),
-        key("sessions", Type::Block(&SESSIONS)),
+        key("client", Type::Block(&CLIENT)),
         with("modem", Type::Blocks(&MODEM), values(1)),
         with("port", Type::Blocks(&PORT), values(1)),
         key("netrom", Type::Block(&NETROM)),

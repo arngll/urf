@@ -236,7 +236,7 @@ pub fn brought_up(clients: Clients, ports: Step) -> String {
     let clients = match clients {
         Clients::Served(step) => format!("clients {}served", already(step)),
         Clients::NoSocket => {
-            "clients not served: packetd's configuration has no sessions stanza".to_owned()
+            "clients not served: packetd's configuration has no client stanza".to_owned()
         }
     };
     format!("{clients}\nports {}started\n", already(ports))

@@ -100,8 +100,8 @@ pub static RESERVE: Section = Section { keys: &[key("address", Type::Addresses(&
 
 static PACKETD: Section = Section {
     keys: &[
-        key("address", Type::Addresses(&SOCKET_ADDRESS)),
-        key("sessions", Type::Addresses(&SERVICE_ADDRESS)),
+        key("control", Type::Addresses(&SOCKET_ADDRESS)),
+        key("client", Type::Addresses(&SERVICE_ADDRESS)),
     ],
 };
 
@@ -145,12 +145,12 @@ pub(super) fn file(text: &str) -> Result<File, FileError> {
 }
 
 fn packetd(doc: &KdlDocument) -> Result<Packetd, Refused> {
-    const ADDRESS: &str = "packetd.address";
-    let address = kdl_node(doc, "address").ok_or_else(|| Refused::Missing(ADDRESS.into()))?;
-    let sessions = kdl_node(doc, "sessions")
-        .map(|node| crate::kdl::service_address(node, "packetd.sessions"))
+    const CONTROL: &str = "packetd.control";
+    let control = kdl_node(doc, "control").ok_or_else(|| Refused::Missing(CONTROL.into()))?;
+    let client = kdl_node(doc, "client")
+        .map(|node| crate::kdl::service_address(node, "packetd.client"))
         .transpose()?;
-    Ok(Packetd { control: crate::kdl::socket_path(address, ADDRESS)?, sessions })
+    Ok(Packetd { control: crate::kdl::socket_path(control, CONTROL)?, client })
 }
 
 pub fn netrom(doc: &KdlDocument) -> Result<Netrom, Refused> {

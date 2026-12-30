@@ -425,7 +425,7 @@ pub(crate) struct UserAccess {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Sessions {
+pub(crate) struct Client {
     /// Where the session interface is served.
     pub(crate) address: urf::listen::Listen,
     pub(crate) descriptors: Option<urf::dial::SocketPath>,
@@ -436,7 +436,7 @@ pub(crate) struct Sessions {
 pub(crate) struct Config {
     pub(crate) node: NodeConfig,
     pub(crate) control: urf::dial::SocketPath,
-    pub(crate) sessions: Option<Sessions>,
+    pub(crate) client: Option<Client>,
     pub(crate) modems: BTreeMap<String, ModemConfig>,
     pub(crate) ports: BTreeMap<port::Name, PortConfig>,
     pub(crate) netrom: Option<NetromConfig>,
@@ -562,7 +562,7 @@ impl Config {
     pub(crate) fn from_kdl(doc: &kdl::KdlDocument) -> Result<Self, Error> {
         let node = parse_node(doc)?;
         let control = parse_control(doc)?;
-        let sessions = parse_sessions(doc)?;
+        let client = parse_client(doc)?;
         let modems = parse_modems(doc)?;
         let ports = parse_ports(doc, node.retries_restart)?;
         check_ports_on_modems(&modems, &ports)?;
@@ -572,7 +572,7 @@ impl Config {
         let flexnet = parse_flexnet(doc)?;
         let peers = parse_peers(doc)?;
 
-        Ok(Config { node, control, sessions, modems, ports, netrom, rose, flexnet, mqtt, peers })
+        Ok(Config { node, control, client, modems, ports, netrom, rose, flexnet, mqtt, peers })
     }
 
     /// Parse a KDL string into a typed `Config`.
@@ -618,21 +618,21 @@ fn address_node<'a>(children: &'a kdl::KdlDocument, only: &str) -> Result<&'a kd
     Ok(node)
 }
 
-/// `sessions { address tcp "host" port }` or `sessions { address unix
+/// `client { address tcp "host" port }` or `client { address unix
 /// "path" }`: where the session daemon reaches this node.
-fn parse_sessions(doc: &kdl::KdlDocument) -> Result<Option<Sessions>, Error> {
-    let Some(node) = kdl_node(doc, "sessions") else {
+fn parse_client(doc: &kdl::KdlDocument) -> Result<Option<Client>, Error> {
+    let Some(node) = kdl_node(doc, "client") else {
         return Ok(None);
     };
-    let children = block(node, "sessions")?;
+    let children = block(node, "client")?;
     let read = || {
         let address = address_node(children, "the session interface is served in one place")?;
-        Ok(Sessions {
+        Ok(Client {
             address: urf::kdl::listen_address(address, "address")?,
             descriptors: parse_descriptors(children)?,
         })
     };
-    read().map(Some).map_err(|e: Error| e.under("sessions"))
+    read().map(Some).map_err(|e: Error| e.under("client"))
 }
 
 fn parse_descriptors(children: &kdl::KdlDocument) -> Result<Option<urf::dial::SocketPath>, Error> {

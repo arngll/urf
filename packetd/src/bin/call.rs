@@ -69,7 +69,7 @@ struct Args {
 
     /// The node to place the call through.
     #[arg(long, default_value = "http://127.0.0.1:50052")]
-    sessions: dial::Address,
+    client: dial::Address,
 
     /// The port to transmit on, by the name packetd gives it.
     /// Unset lets the node choose.  AX.25 only: a circuit rides
@@ -392,7 +392,7 @@ async fn recv_msg(handle: &packet::Handle, bound: Bound, seconds: u64) -> anyhow
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    let sessions = args.sessions.clone();
+    let address = args.client.clone();
     let command = match args.command() {
         Ok(command) => command,
         Err(refused) => {
@@ -400,7 +400,7 @@ async fn main() -> anyhow::Result<()> {
             std::process::exit(2);
         }
     };
-    let channel = dial::dial(&sessions).await?;
+    let channel = dial::dial(&address).await?;
     let handle = packet::Handle::register(channel).await?;
     let outcome = match command {
         Command::Msg { station, send } => Ok(send_msg(&handle, &station, send).await),

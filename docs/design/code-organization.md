@@ -210,7 +210,7 @@ returned.  It would then start from an address and a secret where a TCP
 handler starts from a descriptor, and until the ticket was presented the
 call would live on stationd's connection, so the call would have two
 owners in turn and a time between them.  Or stationd could make the new
-connection to packetd's session socket, tell packetd on its own
+connection to packetd's client socket, tell packetd on its own
 connection which call it is for, and let the handler inherit it.
 Nothing but gRPC would pass between packetd and stationd, but packetd
 would have to identify a connection by the address its socket is bound

@@ -14,20 +14,20 @@ use super::packetd_stanza;
 #[derive(clap::Args)]
 pub(crate) struct Command {
     #[arg(long, value_name = "ADDRESS")]
-    pub(crate) sessions: Option<dial::Address>,
+    pub(crate) client: Option<dial::Address>,
     #[arg(value_name = "PORT")]
     pub(crate) ports: Vec<port::Name>,
 }
 
 impl Command {
     pub(crate) fn client_socket(&self, config: &Path) -> anyhow::Result<dial::Address> {
-        if let Some(given) = &self.sessions {
+        if let Some(given) = &self.client {
             return Ok(given.clone());
         }
         let named = packetd_stanza(config)?;
-        named.and_then(|packetd| packetd.sessions).with_context(|| {
+        named.and_then(|packetd| packetd.client).with_context(|| {
             format!(
-                "packetd's client socket is not known: give --sessions, or a sessions line in \
+                "packetd's client socket is not known: give --client, or a client line in \
                  the packetd stanza in {}",
                 config.display()
             )
@@ -35,12 +35,12 @@ impl Command {
     }
 
     pub(crate) async fn run(self, config: &Path, out: &mut impl Write) -> anyhow::Result<()> {
-        let sessions = self.client_socket(config)?;
+        let address = self.client_socket(config)?;
         let channel =
-            dial::dial(&sessions).await.with_context(|| format!("packetd at {sessions}"))?;
+            dial::dial(&address).await.with_context(|| format!("packetd at {address}"))?;
         let client = Handle::register_once(channel)
             .await
-            .with_context(|| format!("packetd at {sessions} did not register a client"))?;
+            .with_context(|| format!("packetd at {address} did not register a client"))?;
         let offered = client.ports().await.context("Ports")?;
         let offered: Vec<port::Name> = offered.into_iter().map(|port| port.name).collect();
         let watch = watch(self.ports, &offered)?;

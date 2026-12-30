@@ -14,10 +14,10 @@ use urf::station::wire::Step;
 use super::handed::Passed;
 use super::service::Service;
 use super::{descriptor_socket, serving};
-use crate::config::Sessions;
+use crate::config::Client;
 
 pub(crate) struct ClientSocket {
-    sessions: Option<Sessions>,
+    client: Option<Client>,
     health: HealthReporter,
     port_file: Option<Utf8PathBuf>,
     served: OnceCell<()>,
@@ -32,8 +32,8 @@ pub(super) enum NotServed {
 }
 
 impl ClientSocket {
-    pub(crate) fn at(sessions: Option<Sessions>, health: HealthReporter) -> Self {
-        Self { sessions, health, port_file: None, served: OnceCell::new() }
+    pub(crate) fn at(client: Option<Client>, health: HealthReporter) -> Self {
+        Self { client, health, port_file: None, served: OnceCell::new() }
     }
 
     pub(crate) fn with_port_file(self, port_file: Option<Utf8PathBuf>) -> Self {
@@ -45,18 +45,18 @@ impl ClientSocket {
     }
 
     pub(super) async fn serve(&self, service: &Service) -> Result<Step, NotServed> {
-        let sessions = self.sessions.as_ref().ok_or(NotServed::NotConfigured)?;
+        let client = self.client.as_ref().ok_or(NotServed::NotConfigured)?;
         let mut step = Step::TakenBefore;
         let bound = self.served.get_or_try_init(async || {
             step = Step::Taken;
-            self.bind(sessions, service).await
+            self.bind(client, service).await
         });
         bound.await?;
         Ok(step)
     }
 
-    async fn bind(&self, sessions: &Sessions, service: &Service) -> Result<(), NotServed> {
-        let Sessions { address, descriptors } = sessions;
+    async fn bind(&self, client: &Client, service: &Service) -> Result<(), NotServed> {
+        let Client { address, descriptors } = client;
         if let Some(at) = descriptors {
             let listener = urf::listen::bind_unix(at.path()).map_err(|why| {
                 NotServed::NotBound { at: Listen::Unix(at.path().to_owned()), why }
@@ -84,7 +84,7 @@ impl ClientSocket {
         let at = bound.at()?;
         let mut listeners = Listeners::default();
         if let Listen::Tcp(at) = at {
-            listeners.add("sessions", at);
+            listeners.add("client", at);
         }
         listeners.publish(self.port_file.as_deref()).map_err(io::Error::other)?;
         info!(%at, "serving clients");

@@ -65,7 +65,7 @@ aprs {
 ```
 
 `daemon.address` is the address that packetd's own configuration gives
-as `sessions.address`.  When aprsd starts, it waits for packetd by
+as `client.address`.  When aprsd starts, it waits for packetd by
 asking for its ports until packetd answers.  If packetd later ends the
 stream of frames that aprsd hears, or goes away, as it does when it is
 restarted, aprsd subscribes again.  It retries after 100 ms, doubling

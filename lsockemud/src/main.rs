@@ -32,7 +32,7 @@ use pair::Charge;
 use socket::Host;
 
 struct Packetd {
-    sessions: urf::dial::Address,
+    client: urf::dial::Address,
     control: Option<urf::dial::SocketPath>,
 }
 
@@ -53,9 +53,9 @@ async fn main() -> anyhow::Result<()> {
             interface.name
         );
     }
-    let sessions =
+    let client =
         program.station.lookup().find(Service::Packetd).await.context("cannot find packetd")?;
-    let packetd = Packetd { sessions, control };
+    let packetd = Packetd { client, control };
     run(&mut program, packetd, &socket, Arc::new(interfaces), users, neighbors).await
 }
 
@@ -88,7 +88,7 @@ async fn run(
     neighbors: Neighbors,
 ) -> anyhow::Result<()> {
     let shown = socket.display();
-    let packetd = serve::attach(&at.sessions);
+    let packetd = serve::attach(&at.client);
     tokio::select! {
         checked = at_the_stations_addresses(&interfaces, packetd.clone()) => checked?,
         () = program.told_to_stop() => return Ok(()),
@@ -113,12 +113,12 @@ async fn run(
     };
     let table = serve::start(socket, host, interfaces, packetd)
         .with_context(|| format!("serving {shown}"))?;
-    let Packetd { sessions, control } = &at;
+    let Packetd { client, control } = &at;
     let routing = match control {
         Some(control) => format!("routes changed at {control}"),
         None => "routing updates refused".to_owned(),
     };
-    tracing::info!("lsockemud up: serving {shown} through {sessions}, {routing}");
+    tracing::info!("lsockemud up: serving {shown} through {client}, {routing}");
     program.told_to_stop().await;
     tracing::info!("{} socket(s) open", table.live().borrow().len());
     Ok(())

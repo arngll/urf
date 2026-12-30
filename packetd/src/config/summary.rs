@@ -9,14 +9,14 @@ const NETROM_LONGEST: usize = Frame::HEADERS_LEN + DATAGRAM_MOST;
 
 impl Config {
     pub(crate) fn summary(&self) -> Vec<String> {
-        let address = self.sessions.as_ref().map(|sessions| listen(&sessions.address));
-        let sessions = address.unwrap_or_else(|| "not served".to_owned());
+        let address = self.client.as_ref().map(|client| listen(&client.address));
+        let client = address.unwrap_or_else(|| "not served".to_owned());
         let mut out = vec![
             node(&self.node),
             format!("control: unix {}", self.control.path().display()),
-            format!("sessions: {sessions}"),
+            format!("client: {client}"),
         ];
-        let descriptors = self.sessions.as_ref().and_then(|sessions| sessions.descriptors.as_ref());
+        let descriptors = self.client.as_ref().and_then(|client| client.descriptors.as_ref());
         out.extend(descriptors.map(|at| format!("descriptors: unix {}", at.path().display())));
         out.extend(self.modems.values().map(|m| format!("modem {}: {}", m.name, m.address)));
         let mut ports: Vec<&PortConfig> = self.ports.values().collect();

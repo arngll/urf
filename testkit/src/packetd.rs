@@ -252,14 +252,14 @@ impl Netrom {
 }
 
 /// A packetd station's configuration: its callsign, the address where it
-/// serves sessions, its modem, its ports, and the blocks for any
+/// serves its clients, its modem, its ports, and the blocks for any
 /// protocols it runs besides AX.25.
 pub struct Station {
     callsign: String,
     control: Option<PathBuf>,
-    /// The socket where sessions are served, or `None` for one beside
+    /// The socket where clients are served, or `None` for one beside
     /// the packetd's log.
-    sessions: Option<PathBuf>,
+    client: Option<PathBuf>,
     descriptors: Option<PathBuf>,
     modem: String,
     ports: Vec<String>,
@@ -275,12 +275,12 @@ pub struct Station {
 
 impl Station {
     /// A station named `callsign` on the modem at `modem`, serving
-    /// sessions on a Unix socket beside the packetd's log.
+    /// clients on a Unix socket beside the packetd's log.
     pub fn new(callsign: &str, modem: &Address) -> Self {
         Self {
             callsign: callsign.to_owned(),
             control: None,
-            sessions: None,
+            client: None,
             descriptors: None,
             modem: format!("address {}", modem.kdl()),
             ports: Vec::new(),
@@ -307,10 +307,10 @@ impl Station {
         self
     }
 
-    /// Serve sessions at `socket` instead of beside the log.
+    /// Serve clients at `socket` instead of beside the log.
     #[must_use]
-    pub fn sessions_at(mut self, socket: &Path) -> Self {
-        self.sessions = Some(socket.to_path_buf());
+    pub fn client_at(mut self, socket: &Path) -> Self {
+        self.client = Some(socket.to_path_buf());
         self
     }
 
@@ -459,13 +459,13 @@ impl Station {
 
     pub fn write(&self, dir: &Path, name: &str) -> Written {
         let beside = |log: String| socket_beside(&dir.join(log));
-        let sessions = self.sessions.clone().unwrap_or_else(|| beside(format!("{name}.log")));
+        let client = self.client.clone().unwrap_or_else(|| beside(format!("{name}.log")));
         let control = self.control.clone().unwrap_or_else(|| beside(format!("{name}-control.log")));
         let descriptors =
             self.descriptors.clone().unwrap_or_else(|| beside(format!("{name}-descriptors.log")));
-        let kdl = self.to_kdl(&control, &sessions, &descriptors);
+        let kdl = self.to_kdl(&control, &client, &descriptors);
         let config = write_file(dir, &format!("{name}.kdl"), &kdl);
-        Written { config, control, sessions: Address::Unix(sessions), descriptors }
+        Written { config, control, client: Address::Unix(client), descriptors }
     }
 
     /// The station's callsign.
@@ -474,13 +474,13 @@ impl Station {
     }
 
     /// The contents of the station's configuration file, which serves
-    /// sessions at `sessions`.
-    fn to_kdl(&self, control: &Path, sessions: &Path, descriptors: &Path) -> String {
+    /// clients at `client`.
+    fn to_kdl(&self, control: &Path, client: &Path, descriptors: &Path) -> String {
         format!(
-            "{node}control {{\n    address unix \"{control}\"\n}}\n\nsessions {{\n    address unix \"{sessions}\"\n    descriptors unix \"{descriptors}\"\n}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
+            "{node}control {{\n    address unix \"{control}\"\n}}\n\nclient {{\n    address unix \"{client}\"\n    descriptors unix \"{descriptors}\"\n}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
             node = self.node,
             control = control.display(),
-            sessions = sessions.display(),
+            client = client.display(),
             descriptors = descriptors.display(),
             modem = self.modem,
             ports = self.ports.join("\n"),
@@ -492,23 +492,23 @@ impl Station {
 pub struct Written {
     pub config: PathBuf,
     pub control: PathBuf,
-    pub sessions: Address,
+    pub client: Address,
     pub descriptors: PathBuf,
 }
 
 impl Written {
     pub fn tnc(&self) -> String {
-        tnc(&self.control, &self.sessions, &self.descriptors)
+        tnc(&self.control, &self.client, &self.descriptors)
     }
 }
 
-/// A running packetd and the address where it serves sessions.
+/// A running packetd and the address where it serves clients.
 pub struct Packetd {
     /// The process.
     pub child: ChildGuard,
     pub control: PathBuf,
-    /// The address where it serves sessions.
-    pub sessions: Address,
+    /// The address where it serves clients.
+    pub client: Address,
     pub descriptors: PathBuf,
 }
 
@@ -540,17 +540,17 @@ impl Packetd {
     }
 
     pub fn hearing(&self) {
-        let sessions = self.sessions.url();
+        let client = self.client.url();
         let heard = blocking(async || {
-            crate::wait::tried_async(TO_BIND, async || serving(&sessions).await).await
+            crate::wait::tried_async(TO_BIND, async || serving(&client).await).await
         });
         if let Err(why) = heard {
-            panic!("packetd at {sessions} does not hear its modem: {why}\n{}", self.child.tail());
+            panic!("packetd at {client} does not hear its modem: {why}\n{}", self.child.tail());
         }
     }
 
     pub fn tnc(&self) -> String {
-        tnc(&self.control, &self.sessions, &self.descriptors)
+        tnc(&self.control, &self.client, &self.descriptors)
     }
 
     fn controlled(
@@ -586,7 +586,7 @@ impl Packetd {
 
     pub fn launch(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
         let log = dir.join(format!("{name}.log"));
-        let Written { config, control, sessions, descriptors } = station.write(dir, name);
+        let Written { config, control, client, descriptors } = station.write(dir, name);
         let child = spawn_with(
             &bins.packetd(),
             &[config.to_str().expect("a path in UTF-8")],
@@ -594,7 +594,7 @@ impl Packetd {
             &[("RUST_LOG", &level())],
         );
         crate::wait::wait_for_socket(&format!("packetd {name}"), &control, TO_BIND);
-        Self { child, control, sessions, descriptors }
+        Self { child, control, client, descriptors }
     }
 }
 
@@ -608,8 +608,8 @@ fn blocking<T: Send>(asking: impl AsyncFnOnce() -> T + Send) -> T {
     })
 }
 
-async fn serving(sessions: &str) -> Result<(), String> {
-    let address: urf::dial::Address = sessions.parse().map_err(|e| format!("{e}"))?;
+async fn serving(client: &str) -> Result<(), String> {
+    let address: urf::dial::Address = client.parse().map_err(|e| format!("{e}"))?;
     let mut health = HealthClient::new(urf::dial::dial_lazy(&address));
     let asked = health.check(HealthCheckRequest { service: String::new() }).await;
     let status = asked.map_err(|e| e.to_string())?.into_inner().status;
@@ -619,11 +619,11 @@ async fn serving(sessions: &str) -> Result<(), String> {
     }
 }
 
-fn tnc(control: &Path, sessions: &Address, descriptors: &Path) -> String {
+fn tnc(control: &Path, client: &Address, descriptors: &Path) -> String {
     format!(
         "tnc {{\n    control unix \"{}\"\n    address {}\n    descriptors unix \"{}\"\n}}\n",
         control.display(),
-        sessions.kdl(),
+        client.kdl(),
         descriptors.display()
     )
 }

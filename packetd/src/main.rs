@@ -75,7 +75,7 @@ struct Args {
     config: std::path::PathBuf,
     #[arg(long, help = "Check the configuration, say what would run, and exit")]
     check: bool,
-    #[arg(long, help = "Write the address sessions are served at to this file, as JSON")]
+    #[arg(long, help = "Write the address clients are served at to this file, as JSON")]
     port_file: Option<camino::Utf8PathBuf>,
 }
 
@@ -200,7 +200,7 @@ async fn serve_control(
     let health = tonic_health::server::HealthReporter::new();
     report(&health, false).await;
     let clients =
-        api::ClientSocket::at(config.sessions.clone(), health.clone()).with_port_file(port_file);
+        api::ClientSocket::at(config.client.clone(), health.clone()).with_port_file(port_file);
     let service = api::Service::start(switch, stack, api::Timers::elapsing(), clients)
         .context("no random numbers for descriptors")?;
     api::serve_control(&service, &config.control)

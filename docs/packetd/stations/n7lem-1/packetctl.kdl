@@ -1,6 +1,6 @@
 packetd {
-    address unix "/run/packetd-control/control.sock"
-    sessions unix "/run/packetd/sessions.sock"
+    control unix "/run/packetd-control/control.sock"
+    client unix "/run/packetd/sessions.sock"
 }
 
 port "2m" {

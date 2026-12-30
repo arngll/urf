@@ -3962,7 +3962,7 @@ control {
     address unix "/run/packetd-control/control.sock"   // where the station is configured
 }
 
-sessions {
+client {
     address unix "/run/packetd/sessions.sock"   // where clients reach this node
 }
 
@@ -4194,8 +4194,8 @@ modem no port uses, a table with nothing in it, and two ports on the
 same channel of the same modem.  Nothing is checked against the
 modem's own channel list; a frame on a channel no port names is
 dropped with a warning.  There is no `--address`: the table is the
-one place a modem's address lives, and no `--sessions` either: the
-`sessions` block says where the session interface is served, `address
+one place a modem's address lives, and no `--client` either: the
+`client` block says where the session interface is served, `address
 tcp "host" port` or `address unix "/path"`, one or the other.  A station
 that has no clients may leave it out.  The `control` block says where
 packetd is configured and brought up.  It is required, and its address
@@ -4217,7 +4217,7 @@ names and addresses (`urf::port_file::Listeners`), so whoever started
 it can wait for the file and then connect.  The program already holds
 each port when it writes it down, so nothing else can take one in
 between, as it can when a port is found free first and configured
-afterwards.  packetd names `sessions`; `ether` names `modem`;
+afterwards.  packetd names `client`; `ether` names `modem`;
 `ipmodemd` names `modem`, and `socket.NAME` for each socket of its
 configuration file, so that no name chosen in the file can be `modem`.
 A socket path is not listed, since whoever asked for it knows it.  The file
@@ -4379,7 +4379,7 @@ therefore asks each modem for an answer with HTTP/2's keepalive
 for 20 seconds, and it closes the connection when the answer has not come
 in 10 seconds more.  All the streams to a modem share one connection, so
 they end together: the port has no carrier and no frame unanswered, and
-its links' T1 runs.  These are the times that packetd's sessions socket
+its links' T1 runs.  These are the times that packetd's client socket
 uses for its own clients.  The PING travels inside the connection, so it
 works over a Unix-domain socket as it does over TCP.  It shows that the
 modem's process answers, and no more: a modem that answers while its
@@ -7648,7 +7648,7 @@ steps when it is told to
 ([control-socket.md](control-socket.md), "Overview").
 
 `api::ClientSocket` owns the client socket.  It holds the address the
-`sessions` block gives, and binds and serves it at the first
+`client` block gives, and binds and serves it at the first
 `ServeClients`.  Two requests at once bind it once.  A bind that fails
 is not remembered, so a later request tries again.
 

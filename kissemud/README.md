@@ -32,7 +32,7 @@ tnc_emu_port {
 ```
 
 `daemon.address` is the address that packetd's own configuration gives
-as `sessions.address`, either `unix "/path"` or
+as `client.address`, either `unix "/path"` or
 `url "http://host:port"`.
 
 There is one `tnc_emu_port` block for each TNC.  `id`, `pty_path` and

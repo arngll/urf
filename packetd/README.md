@@ -62,7 +62,7 @@ packetd's configuration is a KDL document.  It names the control socket,
 where packetd is configured, and the address of the session interface,
 where its clients reach it.  It also says which modems packetd reaches,
 and which modem channel each port uses.  The `descriptors` line of the
-`sessions` stanza names the Unix-domain socket on which packetd passes
+`client` stanza names the Unix-domain socket on which packetd passes
 file descriptors to its clients.  It is needed only when a client hands
 ringing calls to other programs, and may be left out.
 
@@ -71,7 +71,7 @@ control {
     address unix "/run/packetd-control/control.sock"
 }
 
-sessions {
+client {
     address unix "/run/packetd/sessions.sock"
     descriptors unix "/run/packetd/descriptors.sock"
 }
