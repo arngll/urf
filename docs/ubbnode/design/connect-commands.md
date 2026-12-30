@@ -252,6 +252,55 @@ configuration.  Whether a link is up is in the `neighbor_links` of
 as their local one.  The cost that a neighbor adds is the cost of the
 destination in `RouteStat` whose range holds the neighbor's address.
 
+## ROSE nodes by name (proposed, not built)
+
+`RNODES` lists ROSE's neighbors, and a neighbor is not what a user needs to
+place a call.  `RC` takes the ten-digit address of the node to call, and
+nothing the station prints says what that address is.  ROSE has no
+broadcast by which a node announces its address, as NET/ROM has NODES, so
+the station can know only the addresses that its operator writes down.  At
+KZ2X they are in comments of `station.kdl`, where a caller cannot see them.
+
+The proposal is that the `rose` block of `station.kdl` names the nodes the
+operator knows, each with its address, its callsign and, if the operator
+wants, a note:
+
+```kdl
+rose {
+    ax25 "KZ2X-10"
+    address "3100617401"
+    route "2080" via="F6BVP-11" port="f6bvp"
+    node "2080175526" "F6BVP-10" note="FPAC, Paris"
+    node "2080175520" "F6BVP-8"
+}
+```
+
+`RNODES` prints these nodes first, each with the port and the neighbor that
+its address is routed through, and then the neighbors as it does now.
+`RROUTES` is unchanged, because the prefix is a route.
+
+```
+KZ2X > RNODES
+ROSE nodes:
+2080175526 F6BVP-10  f6bvp F6BVP-11  FPAC, Paris
+2080175520 F6BVP-8   f6bvp F6BVP-11
+Neighbors:
+f6bvp F6BVP-11  0 calls
+```
+
+A node whose address no route matches says `no route` where the port and
+the neighbor would be.  `NODES name` finds a ROSE node by its callsign as
+well as by its address, so `NODES F6BVP-10` answers with the address to
+give `RC`.
+
+Two things are left for the owner to decide by editing this section.  The
+first is whether `RC` also takes a listed node's callsign in place of its
+address, so that `RC F6BVP-10` calls 2080175526.  The second is where the
+list is kept.  It is proposed for `station.kdl` because it changes no
+routing and only the node's listings read it; the alternative is to give it
+to packetd with the routes, so that every client of packetd sees it in
+`RouteStat`.
+
 ## What changes for a user
 
 `CONNECT` gains the `*`.  `NC` is NET/ROM's command, and
