@@ -312,6 +312,7 @@ impl Sample for Ax25 {
             client_pid().prop_map(S::Pid),
             any::<bool>().prop_map(S::Compression),
             any::<bool>().prop_map(S::EveryPid),
+            any::<bool>().prop_map(S::Stream),
         ]
         .boxed()
     }
@@ -516,6 +517,7 @@ impl Sample for Netrom {
             seconds(1..=3600).prop_map(S::Busy),
             off_or_seconds().prop_map(S::Idle),
             bounded().prop_map(S::Paclen),
+            any::<bool>().prop_map(S::Stream),
         ]
         .boxed()
     }
@@ -633,6 +635,7 @@ impl Sample for Rose {
             off_or_seconds().prop_map(S::Idle),
             bounded().prop_map(S::Paclen),
             seconds(1..=3600).prop_map(S::HoldBack),
+            any::<bool>().prop_map(S::Stream),
         ]
         .boxed()
     }
@@ -856,6 +859,7 @@ pub(super) fn any_attach_request<P: Sample>() -> impl Strategy<Value = AttachReq
         attach.boxed(),
         data().prop_map(AttachRequest::Data).boxed(),
         control.prop_map(AttachRequest::Control).boxed(),
+        Just(AttachRequest::Flush).boxed(),
     ];
     arms.extend(P::under().into_iter().map(|u| u.prop_map(AttachRequest::Under).boxed()));
     arms.extend(P::qualified().into_iter().map(|q| q.prop_map(AttachRequest::Qualified).boxed()));
@@ -968,6 +972,7 @@ fn protocol_objects<P: Sample>() -> impl Strategy<Value = ProtocolObjects<P>> {
         figures(),
         prop::option::of(P::call()),
         prop::option::of(any_cause(P::ended())),
+        any::<Option<u32>>(),
     )
         .prop_map(
             |(
@@ -979,6 +984,7 @@ fn protocol_objects<P: Sample>() -> impl Strategy<Value = ProtocolObjects<P>> {
                 figures,
                 call,
                 ended,
+                effective_packet_size,
             )| {
                 CircuitStatus {
                     number,
@@ -991,6 +997,7 @@ fn protocol_objects<P: Sample>() -> impl Strategy<Value = ProtocolObjects<P>> {
                     figures,
                     call,
                     ended,
+                    effective_packet_size,
                 }
             },
         );

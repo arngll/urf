@@ -725,6 +725,7 @@ fn circuit_status() -> CircuitStatus<Netrom> {
         },
         call: None,
         ended: None,
+        effective_packet_size: None,
     }
 }
 

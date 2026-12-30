@@ -1181,6 +1181,7 @@ fn circuit_status() -> CircuitStatus<Ax25> {
         figures,
         call: None,
         ended: None,
+        effective_packet_size: None,
     }
 }
 

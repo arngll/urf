@@ -489,6 +489,49 @@ mod calling {
         assert!(matches!(received, Received::Packet(packet) if packet == "in"));
     }
 
+    fn a_stream() -> Settings<ax25::wire::Setting> {
+        Settings::new(vec![ax25::wire::Setting::Stream(true)]).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_write_on_a_stream_circuit_may_be_longer_than_the_largest_packet() {
+        let (double, recorder) = Double::recording();
+        recorder.circuits_as(Some(taking(256)));
+        let client = client(double).await;
+        let asked = ax25::wire::Dial { options: a_stream(), ..dial() };
+        let circuit = client.call::<Ax25>(name(), asked).await.unwrap();
+        let sending = circuit.send(Bytes::from(vec![0x55; 600]));
+        assert_eq!(tokio::time::timeout(WAIT, sending).await.unwrap(), Ok(()));
+        assert_eq!(sizes_written(&recorder, 1).await, [600]);
+    }
+
+    #[tokio::test]
+    async fn a_write_longer_than_a_message_on_a_stream_circuit_goes_in_several_messages() {
+        let (double, recorder) = Double::recording();
+        recorder.circuits_as(Some(taking(256)));
+        let client = client(double).await;
+        let asked = ax25::wire::Dial { options: a_stream(), ..dial() };
+        let circuit = client.call::<Ax25>(name(), asked).await.unwrap();
+        circuit.send(Bytes::from(vec![0x55; 70_000])).await.unwrap();
+        assert_eq!(sizes_written(&recorder, 3).await, [32_639, 32_639, 4_722]);
+    }
+
+    #[tokio::test]
+    async fn a_flush_reaches_packetd_in_its_place_among_the_writes() {
+        let (double, recorder) = Double::recording();
+        recorder.circuits_as(Some(taking(256)));
+        let client = client(double).await;
+        let (_endpoint, mut rung) = rung(&recorder, &client).await;
+        let circuit = rung.answer(a_stream()).await.unwrap();
+        let writer = circuit.writer();
+        writer.send(Bytes::from_static(b"one")).await.unwrap();
+        writer.send(Bytes::from_static(b"two")).await.unwrap();
+        writer.flush().await.unwrap();
+        writer.send(Bytes::from_static(b"three")).await.unwrap();
+        assert_eq!(sizes_written(&recorder, 3).await, [3, 3, 5]);
+        assert_eq!(recorder.flushes(0), [2]);
+    }
+
     #[tokio::test]
     async fn a_ring_rejected_is_recorded() {
         let (double, recorder) = Double::recording();

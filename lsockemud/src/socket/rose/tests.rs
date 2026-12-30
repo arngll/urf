@@ -1226,6 +1226,7 @@ fn circuit_status() -> CircuitStatus<Rose> {
         },
         call: None,
         ended: None,
+        effective_packet_size: None,
     }
 }
 

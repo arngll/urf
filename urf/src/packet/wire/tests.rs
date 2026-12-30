@@ -14,7 +14,7 @@ use tonic_types::StatusExt;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, Seq};
 
 use super::{
-    Bounded, Local, Malformed, OptionRefused, Settings, State, count, optional_moment,
+    Bounded, Kind, Local, Malformed, OptionRefused, Settings, State, count, optional_moment,
     read_callsign, read_count,
 };
 use crate::ax25::wire::{ClientPid, Path, Version};
@@ -469,6 +469,31 @@ fn a_backlog_is_one_to_a_thousand_and_twenty_four() {
     assert_eq!(refused::<Bind<Ax25>, _>(bind(0)), named("backlog", "0 is not 1 to 1024"));
     assert!(Bind::<Ax25>::try_from(bind(1024)).is_ok());
     assert_eq!(refused::<Bind<Ax25>, _>(bind(1025)), named("backlog", "1025 is not 1 to 1024"));
+}
+
+#[test]
+fn a_circuit_is_of_packets_unless_a_stream_is_asked_for() {
+    use crate::{netrom, rose};
+    let ax25 = |settings| Settings::<ax25::wire::Setting>::new(settings).unwrap().kind();
+    let netrom = |settings| Settings::<netrom::wire::Setting>::new(settings).unwrap().kind();
+    let rose = |settings| Settings::<rose::wire::Setting>::new(settings).unwrap().kind();
+    assert_eq!(ax25(vec![]), Kind::Packet);
+    assert_eq!(ax25(vec![ax25::wire::Setting::Stream(false)]), Kind::Packet);
+    assert_eq!(ax25(vec![ax25::wire::Setting::Stream(true)]), Kind::Stream);
+    assert_eq!(netrom(vec![netrom::wire::Setting::Stream(false)]), Kind::Packet);
+    assert_eq!(netrom(vec![netrom::wire::Setting::Stream(true)]), Kind::Stream);
+    assert_eq!(rose(vec![rose::wire::Setting::Stream(false)]), Kind::Packet);
+    assert_eq!(rose(vec![rose::wire::Setting::Stream(true)]), Kind::Stream);
+}
+
+#[test]
+fn a_stream_is_under_one_pid() {
+    use ax25::wire::Setting::{EveryPid, Pid, Stream};
+    let refused = Settings::new(vec![Stream(true), EveryPid(true)]).unwrap_err();
+    assert_eq!(refused.to_string(), "a stream and every PID");
+    assert!(Settings::new(vec![Stream(true), EveryPid(false)]).is_ok());
+    assert!(Settings::new(vec![Stream(false), EveryPid(true)]).is_ok());
+    assert!(Settings::new(vec![Stream(true), Pid(ax25::wire::ClientPid::IP)]).is_ok());
 }
 
 #[test]
