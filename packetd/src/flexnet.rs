@@ -318,8 +318,8 @@ impl Flexnet {
     }
 
     fn poll_links(&mut self) {
-        let Polled { up, lost, ended } = self.links.poll();
-        for via in up {
+        let Polled { up, reset, lost, ended } = self.links.poll();
+        for via in up.into_iter().chain(reset) {
             self.link_up(via);
         }
         for via in lost.into_iter().chain(ended) {

@@ -3577,14 +3577,23 @@ have been down when we asked, or its program may have stopped before it
 answered.  Such a neighbor has asked and been answered, so it is the DTE.
 This node therefore becomes the DCE on the neighbor's request, as it does
 when it has not asked, and the link is restarted and carries calls.  T0
-goes on running, because our request is still unanswered.  If the
-confirmation then arrives, each end has both asked and answered, and this
-node takes the role for a crossing.  If T0 runs out first, nothing is
-sent, since a second RESTART REQUEST would clear the calls on the link,
-and this node stays the DCE.  `NeighborStat` gives no time until the
-restart is sent again for such a link.  A RESTART REQUEST with a cause
-other than DTE originated makes this node the DTE whatever the neighbor
-answers, so it stops T0.
+stops, since it only sends the request again on a link that is not
+restarted, and a second RESTART REQUEST would clear the calls on this
+one.  Our request is still unanswered, however long that lasts.  If the
+confirmation arrives, each end has both asked and answered, and this node
+takes the role for a crossing.  If it never does, this node stays the
+DCE.  A RESTART REQUEST with a cause other than DTE originated makes this
+node the DTE and counts as the answer to ours, so a confirmation after it
+changes no role.
+
+When the link starts over and loses what was on the air, the restart
+packets may be among what was lost, and the calls may have lost data.
+`Links::poll` reports such a link apart from those that came up, and
+`Rose::link_reset` forgets the restart (`Neighbor::link_lost`), clears the
+calls on the neighbor, and asks for a restart as for a link that has just
+come up.  X.25 requires the same of a link that recovers from a possible
+loss of data (4.6.1 to 4.6.5).  A call that was not yet accepted goes to
+its next alternative.
 
 The range of channels belongs to the link with one neighbor, since a
 channel number identifies a call on one link only (section 6.1 of the
@@ -8763,10 +8772,10 @@ first did.
 The end of a network layer that finished is `Closed`, as it is for any
 user, and `neighbor::Links` takes it for a link that it let go and not for
 one that failed.  A restart that lost what a network layer had on the air
-reaches it as a reset, which `Links::poll` takes as the link being up again:
-its tap has the restart in its place among the frames, and at the reset
-ROSE restarts its interface to the neighbor, and NET/ROM measures the
-interlink again.
+reaches it as a reset, and `Links::poll` says which links were reset: its
+tap has the restart in its place among the frames, and at the reset ROSE
+clears the calls on the neighbor and restarts its interface to it, and
+NET/ROM measures the interlink again.
 
 Four things differ by kind, and each is decided from the user's place in
 one function:

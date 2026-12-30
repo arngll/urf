@@ -1446,14 +1446,13 @@ impl Rose {
     }
 
     fn neighbor_state(&self, via: Via<port::Num>) -> NeighborState {
-        let restarted = self.is_restarted(via);
         NeighborState {
-            restarted,
+            restarted: self.is_restarted(via),
             role: match self.role_with(via) {
                 neighbor::Role::Dte => Role::Dte,
                 neighbor::Role::Dce => Role::Dce,
             },
-            restart_again_at: self.timers.deadline(Timer::T0(via)).filter(|_| !restarted),
+            restart_again_at: self.timers.deadline(Timer::T0(via)),
             out_of_order_until: self.out_of_order_until(via),
             calls: self.calls.keys().filter(|key| key.0 == via).count(),
         }
@@ -2382,6 +2381,16 @@ impl Linked<Neighbor> for Rose {
         self.out_of_order.remove(&via);
         self.restart(via);
         self.flush(via);
+    }
+
+    fn link_reset(&mut self, via: Via<port::Num>) {
+        info!(neighbor = %via.id, port = %via.port, "ROSE: link to neighbor started over");
+        if let Some(neighbor) = self.links.own_mut(via) {
+            neighbor.link_lost();
+        }
+        self.timers.cancel(Timer::T0(via));
+        self.calls_lost(via);
+        self.link_up(via);
     }
 
     fn link_lost(&mut self, via: Via<port::Num>) {

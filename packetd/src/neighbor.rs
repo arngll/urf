@@ -120,10 +120,12 @@ pub(crate) struct Links<T> {
     relinks: Timers<Via<port::Num>>,
 }
 
-/// What polling the links found: those that came up, and those gone.
+/// What polling the links found: those that came up, those that
+/// started over, and those gone.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Polled {
     pub(crate) up: Vec<Via<port::Num>>,
+    pub(crate) reset: BTreeSet<Via<port::Num>>,
     pub(crate) lost: Vec<Via<port::Num>>,
     pub(crate) ended: Vec<Via<port::Num>>,
 }
@@ -140,6 +142,10 @@ pub(crate) trait Linked<T: Default> {
     fn relink_after(&self) -> Duration;
 
     fn link_up(&mut self, via: Via<port::Num>);
+
+    fn link_reset(&mut self, via: Via<port::Num>) {
+        self.link_up(via);
+    }
 
     /// The link to a neighbor is gone, and with it every call on it.
     fn link_lost(&mut self, via: Via<port::Num>);
@@ -220,11 +226,14 @@ pub(crate) trait Linked<T: Default> {
 
     fn turn(&mut self, _via: Via<port::Num>, _turn: Turn) {}
 
-    /// What the neighbor links have said: up, or gone.
+    /// What the neighbor links have said: up, started over, or gone.
     fn poll_links(&mut self) {
         let polled = self.links().poll();
         for via in polled.up {
             self.link_up(via);
+        }
+        for via in polled.reset {
+            self.link_reset(via);
         }
         for via in polled.lost {
             self.link_lost(via);
@@ -542,7 +551,7 @@ impl<T: Default> Links<T> {
             .collect()
     }
 
-    /// What the links have said: up, or gone.
+    /// What the links have said: up, started over, or gone.
     pub(crate) fn poll(&mut self) -> Polled {
         let mut polled = Polled::default();
         for (via, link) in &mut self.links {
@@ -555,7 +564,11 @@ impl<T: Default> Links<T> {
                         }
                         polled.up.push(*via);
                     }
-                    Ok(Some(Received::Reset(_))) => polled.up.push(*via),
+                    Ok(Some(Received::Reset(_))) => {
+                        if !polled.up.contains(via) {
+                            polled.reset.insert(*via);
+                        }
+                    }
                     // Neither reaches an owner: data goes by the tap,
                     // and a loss is a session's.
                     Ok(Some(

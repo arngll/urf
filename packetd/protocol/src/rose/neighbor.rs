@@ -51,7 +51,7 @@ pub enum Role {
 pub struct Neighbor {
     restarted: bool,
     role: Role,
-    t0_running: bool,
+    asked: bool,
     waiting: VecDeque<Bytes>,
 }
 
@@ -81,7 +81,7 @@ impl Neighbor {
     /// The link went down: nothing goes until it is restarted again.
     pub fn link_lost(&mut self) {
         self.restarted = false;
-        self.t0_running = false;
+        self.asked = false;
         self.waiting.clear();
     }
 
@@ -107,21 +107,21 @@ impl Neighbor {
         match &packet.body {
             PacketBody::RestartRequest { cause, .. } => {
                 out.calls_cleared = self.restarted;
-                self.restarted = true;
+                self.take_as_restarted(&mut out);
                 if *cause == RestartCause::DteOriginated {
                     self.role = Role::Dce;
                 } else {
                     self.role = Role::Dte;
-                    self.stop_t0(&mut out);
+                    self.asked = false;
                 }
                 out.transmit.push(on_channel_zero(PacketBody::RestartConfirmation));
             }
             PacketBody::RestartConfirmation => {
-                if self.restarted && self.t0_running {
+                if self.restarted && self.asked {
                     self.role = when_crossed;
                 }
-                self.restarted = true;
-                self.stop_t0(&mut out);
+                self.take_as_restarted(&mut out);
+                self.asked = false;
             }
             _ => {}
         }
@@ -131,11 +131,10 @@ impl Neighbor {
         out
     }
 
-    /// T0 ran out: RESTART REQUEST again, unless the link is restarted.
+    /// T0 ran out: RESTART REQUEST again.
     pub fn t0_expired(&mut self) -> Effects {
         let mut out = Effects::default();
-        self.t0_running = false;
-        self.ask_unless_asked(&mut out);
+        self.ask(&mut out);
         out
     }
 
@@ -156,7 +155,7 @@ impl Neighbor {
     /// Ask for a restart, unless the link is restarted or a request
     /// is out.
     fn ask_unless_asked(&mut self, out: &mut Effects) {
-        if !self.restarted && !self.t0_running {
+        if !self.restarted && !self.asked {
             self.ask(out);
         }
     }
@@ -165,15 +164,15 @@ impl Neighbor {
         let cause = RestartCause::DteOriginated;
         out.transmit.push(on_channel_zero(PacketBody::RestartRequest { cause, diagnostic: 0 }));
         self.role = Role::Dte;
-        self.t0_running = true;
+        self.asked = true;
         out.t0 = Some(TimerChange::Start(T0));
     }
 
-    fn stop_t0(&mut self, out: &mut Effects) {
-        if self.t0_running {
-            self.t0_running = false;
+    fn take_as_restarted(&mut self, out: &mut Effects) {
+        if self.asked && !self.restarted {
             out.t0 = Some(TimerChange::Stop);
         }
+        self.restarted = true;
     }
 }
 
