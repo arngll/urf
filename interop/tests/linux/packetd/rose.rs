@@ -283,6 +283,55 @@ fn the_guest_calls_a_listener_on_packetds_rose_address_and_each_end_sends_a_line
 }
 
 #[test]
+fn the_guest_calls_an_address_nobody_answers_at_packetd_while_a_call_of_packetds_is_up() {
+    let mut linux = routed(&LINUX_OPTIONS);
+    let listener = linux.guest.spawn(
+        "listener",
+        "sock",
+        &["rose", "listen", GUEST_ADDRESS, "VM1LNX-5", "read", "write", "trying\\r", "drain"],
+    );
+    listener.wait_for("listening\n");
+
+    let mut call =
+        linux.within("packetd's call", rose_call(&linux.client_socket, "K1URF-5", "VM1LNX-5"));
+    linux.within("the line to the guest", call.say("call back"));
+    let caller = linux.guest.spawn(
+        "caller",
+        "sock",
+        &["rose", "call", GUEST_ADDRESS, "VM1LNX-6", ADDRESS, "K1URF-8"],
+    );
+    let heard = linux.within("the guest's line", call.hear());
+    assert_eq!(heard.as_deref(), Some(&b"trying\r"[..]), "{}", linux.log());
+    assert_eq!(
+        caller.exited(Duration::from_secs(30)),
+        "connect: ECONNREFUSED\n",
+        "{}",
+        linux.log()
+    );
+    linux.within("hanging up", call.hang_up());
+
+    let frames = linux.frames();
+    assert_eq!(
+        rose(&between(&frames, [CALL, NEIGHBOR])),
+        [
+            "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF restart confirmation",
+            "K1URF>VM1LNX-1 call request 50: K1URF-5 at 2080175502 to VM1LNX-5 at 2080175501",
+            "VM1LNX-1>K1URF call accepted 50",
+            "K1URF>VM1LNX-1 data 50 s0 r0 10 octets",
+            "VM1LNX-1>K1URF data 50 s0 r1 7 octets",
+            "VM1LNX-1>K1URF call request 1: VM1LNX-6 at 2080175501 to K1URF-8 at 2080175502",
+            "K1URF>VM1LNX-1 clear request 1: network congestion, diagnostic 120",
+            "VM1LNX-1>K1URF clear confirmation 1",
+            "K1URF>VM1LNX-1 clear request 50: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF clear confirmation 50",
+        ],
+        "{}",
+        linux.log()
+    );
+}
+
+#[test]
 fn packetd_calls_the_guest_on_a_link_from_its_rose_nodes_address_and_not_its_ports() {
     let mut linux = routed_to(ROSE_NODE, Guest::reset(), &LINUX_OPTIONS, &[]);
     let listener = linux.guest.spawn(
