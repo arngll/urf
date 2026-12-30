@@ -140,9 +140,10 @@ switched port, the switch learns that the station that put the frame on
 the channel is at that port: the relay when the direction bit says the
 relay sent it, otherwise the source, and for an acknowledgment the
 station that acknowledges.  A learned station is forgotten after an hour
-of silence, and a switch remembers at most 1024.  A frame that is not of
-the port's network teaches nothing and is not sent on, as a relay sends
-none on.
+of silence, and a switch remembers at most 1024.  A switch whose
+spanning tree is on forgets sooner, for the reason given under "After
+the tree changes".  A frame that is not of the port's network teaches
+nothing and is not sent on, as a relay sends none on.
 
 The switch learns less from a frame than the modem does.  The modem
 learns every station that has handled a frame, because all of them are
@@ -299,7 +300,14 @@ root of the tree.  The priority is a number from 0 to 255, and 128
 unless the operator says otherwise.  With every priority left alone the
 root is the switch with the least address, which is an accident of
 callsigns; the tree is shortest when the root is the switch in the
-middle of the network, and its operator gives it a lower priority.  Each switch
+middle of the network, and its operator gives it a lower priority.
+
+So the hellos settle two things.  The root is the switch with the least
+priority, and among those with the same priority the one with the least
+address.  The hello time of the whole tree is the root's.  Nothing about
+either is open.
+
+Each switch
 says in its hello what it believes: who the root is, how many switches
 lie between it and the root, who it is, and which of its ports the hello
 left by.  From the hellos its ports keep, a switch finds the root, which
@@ -358,7 +366,88 @@ How long a frame is held.  The third term of the wait is a promise the
 switch has to keep: it drops, and counts, a frame that has waited for a
 channel longer than that many hello times.
 
-What a hello looks like on the air is open, under "Open points".
+The numbers.  The rules above leave four numbers to choose.  They are
+fixed in the code and are not keys.  Two hellos in a row may be lost,
+and a frame may wait one hello time for a channel, so the wait is five
+hello times: five minutes, unless the root's operator changed `hello`.
+A port forgets the hello it kept after three hello times of silence,
+which is one more than may be lost.  A hello that says eight switches or
+more lie between its sender and the root is not believed.  By these
+numbers the tree mends about eight minutes after a switch that is not
+the root stops, and up to about fifteen after the root does, because the
+others first count up to the ceiling.  The model's runs use smaller
+numbers that stand in the same relation.
+
+After the tree changes.  What a switch has learned belongs to the tree
+it was learned on.  In the model's triangle, switch 1 hears the station
+of channel c through switch 2 and learns that the station is at its
+port toward 2.  When 2 stops, the tree mends through switch 3, and 1
+still sends a frame for that station toward 2, where nothing sends it on
+any more.  The frame does not arrive until the station sends something
+or 1 forgets it, and with an hour's memory that may be an hour.  An
+Ethernet bridge has the same trouble, and shortens its memory when the
+tree changes, which it learns from a notice the bridges pass along.
+Here the memory is short whenever the tree is on: a switch whose tree is
+on forgets a station when the wait has passed since it last heard it.
+That needs no notice and adds nothing to the hello.  It costs air time:
+a frame for a station that has been silent for five minutes goes to
+every other port, as a frame for an unheard station does.  So once the
+tree has settled again, a station that stays silent is reached after
+one more wait at the latest, and a station that sends anything is found
+at once.
+
+A hello that does not go out.  A port's hello may not go out: the modem
+refuses it, or the channel is busy until the next hello is due, and the
+old one is then dropped.  To the other switches that is a hello lost.  A
+port that has not said its hello for three hello times in a row, which
+is as many as make the others forget it, starts its wait over as a port
+that has just come up does, and goes on starting over for as long as its
+hellos do not go out.  So a port that cannot say hellos never sends
+frames on, and a switch that hears the others and is not heard does not
+close a loop.  The model has every running switch say every hello; this
+rule holds the code to that.
+
+A switch whose tree is off.  Such a switch takes no hello.  To it a
+hello is a frame for the broadcast address, and it sends the hello on as
+it does any other.  The switches around it whose tree is on then hear
+each other through it as if its ports were one channel, and a loop that
+passes through it and through one of them is cut by one of them.  A
+switch may hear its own hello that way, on another of its ports, and it
+may also when two of its ports are on one channel.  It treats that hello
+as any other.  The number of the port a hello left by is the last thing
+compared, so of two ports of one switch that hear each other, the one
+with the lesser number serves and the other is blocked.  For the same
+reason a port keeps a newer hello in place of the one it keeps when both
+came from the same port of the same switch, and not merely from the same
+switch.
+
+What a hello looks like on the air.  A hello is an ARNGLL MAC command
+frame for the broadcast address, from the station's ARNGLL address, on
+the port's network, and it asks for no acknowledgment.  The
+specification numbers its MAC commands from 1 and has three.  The hello
+takes 128, which is ours and is in no specification.  After the command
+octet come these, each with its most significant octet first:
+
+| Octets | What it says |
+|---:|---|
+| 1 | The root's priority |
+| 8 | The root's ARNGLL address, at its full length |
+| 1 | How many switches lie between the sender and the root |
+| 1 | The sender's priority |
+| 2 | The number of the port the hello left by |
+| 2 | The root's hello time, in seconds |
+
+A frame with that command and any other length is not a hello, and a
+switch whose tree is on drops it.  The hello time is a whole number of
+seconds from 1 to 65535, and packetd refuses at start a `hello` that is
+not.  A station that is not a switch drops the frame, as it drops any
+MAC command it does not know.  On a port with security a hello is sealed
+and opened as the port's other frames for the broadcast address are, so
+the switches of one tree hold the network's key; a hello that a switch
+cannot open is to it a frame for the broadcast address like any other.
+A switch whose tree is on needs an ARNGLL address for its identity, and
+packetd refuses at start a switch with `spanning-tree` on at a station
+that has none.
 
 ### Detecting a loop directly
 
@@ -433,7 +522,10 @@ digipeater, so every frame in it comes from its source.  It checks that:
   (`AckOnTheWay`);
 - on a settled tree, a group frame crosses every channel, and a frame
   for one station reaches it, whether or not the station has been heard,
-  and its acknowledgment comes back (`Reached`).
+  and its acknowledgment comes back (`Reached`);
+- the same holds after a switch has stopped, once the tree has been
+  settled for as long as a switch remembers a station
+  (`arngll_switch_mended.cfg`).
 
 Four configurations seed a fault and expect a property to fail: a port
 that sends frames on as soon as it opens again, a port that keeps the
@@ -441,7 +533,10 @@ best hello it ever heard, a group frame sent back to the port it arrived
 on, and a frame for an unheard station that goes nowhere.  Two more show
 what the wait is for: one too short for the hellos that may be lost
 closes a loop, and one too short for a frame that is still on its way
-sends the frame twice.
+sends the frame twice.  A third shows what forgetting is for: with
+switches that never forget, a frame sent after a switch has stopped and
+the tree has mended goes the old way and does not arrive
+(`arngll_switch_never_forgets.cfg`).
 
 The model's instances of the wait are these.  With one hello lost, a
 wait of two hello times closes a loop and three holds; with two lost,
@@ -466,13 +561,16 @@ That is the use the modem's ARNGLL table is for.
 
 ## Open points
 
-1. What a hello looks like on the air: which ARNGLL frame type carries
-   it and how its fields are laid out.  This can wait until the stage
-   that builds it.
-2. The numbers the rules above leave open: how many hellos in a row may
-   be lost, how many hello times a frame may wait for a channel, how
-   many hello times of silence make a port forget, and the ceiling on
-   how far a root may be.
-3. The model counts in one hello time throughout.  It does not check
+1. Four things under "The spanning tree" were chosen on 30 December 2026
+   in the owner's absence, and are the owner's to change: the numbers,
+   the shorter memory of a switch whose tree is on, the rule for a hello
+   that does not go out, and the hello's layout with its command number.
+2. The model counts in one hello time throughout.  It does not check
    the moments after the root changes to a switch with another hello
    time, when some switches still count by the old one.
+3. The model has no switch whose tree is off, no switch that hears its
+   own hello, no hello that does not go out, and no security.  What the
+   document says of those was worked through by hand.
+4. The model counts the hellos that may be lost in all, where the rules
+   speak of hellos lost in a row, and its runs use a silence of two
+   hello times where the code uses three.

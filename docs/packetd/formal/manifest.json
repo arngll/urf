@@ -43,6 +43,8 @@
   "arngll_switch_frames_short_wait.cfg": {"spec":"arngll_switch","expect":"violates","invariant":"Once"},
   "arngll_switch_keeps_best.cfg": {"spec":"arngll_switch","expect":"violates","invariant":"Settles"},
   "arngll_switch_lossy.cfg": {"spec":"arngll_switch","expect":"holds"},
+  "arngll_switch_mended.cfg": {"spec":"arngll_switch","expect":"holds"},
+  "arngll_switch_never_forgets.cfg": {"spec":"arngll_switch","expect":"violates","invariant":"Reached"},
   "arngll_switch_opens_at_once.cfg": {"spec":"arngll_switch","expect":"violates","invariant":"NoLoop"},
   "arngll_switch_sends_back.cfg": {"spec":"arngll_switch","expect":"violates","invariant":"Once"},
   "arngll_switch_settles.cfg": {"spec":"arngll_switch","expect":"holds"},

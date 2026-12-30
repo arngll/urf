@@ -51,6 +51,16 @@
 \* the frame it answers arrived on.  Nothing is sent on from or to a port
 \* that does not take part.
 \*
+\* A switch forgets where it heard a station when Life hello times have
+\* ended since, or never when Life is 0.  What a switch learned on one
+\* tree may point the wrong way on the next: when 2 stops, 1 still holds
+\* that the station of c is on b, where nothing sends a frame on any
+\* more.  So after the tree changes, a station that has been silent is
+\* reached again only once the switches have forgotten it.  With When
+\* "Mended" the stations send on a tree that has been settled for Life
+\* hello times, whether or not every switch runs, and a frame that is in
+\* the air when a switch stops or starts is not held to Reached.
+\*
 \* ARNGLL's own frame, its security, the relay, modulation and the limits
 \* on what a switch remembers are not modeled.
 \*
@@ -68,7 +78,9 @@
 \*   Reached       on a settled tree, a group frame crosses every
 \*                 channel, and a frame for one station reaches it,
 \*                 whether or not the station has been heard, and its
-\*                 acknowledgment comes back.
+\*                 acknowledgment comes back.  With When "Mended" that
+\*                 holds after a switch has stopped as well
+\*                 (arngll_switch_mended.cfg).
 \*
 \* Fault seeds bugs: a port that takes part as soon as it opens again
 \* (arngll_switch_opens_at_once.cfg), a port that keeps the best hello it
@@ -81,7 +93,10 @@
 \* the hellos that may be lost a loop closes
 \* (arngll_switch_short_wait.cfg), and with one too short for a frame
 \* that is still on its way a frame is sent twice
-\* (arngll_switch_frames_short_wait.cfg).
+\* (arngll_switch_frames_short_wait.cfg).  A third shows what forgetting
+\* is for: a switch that never forgets sends a frame the old way after
+\* the tree has mended, and the frame does not arrive
+\* (arngll_switch_never_forgets.cfg).
 \*
 \* To check:
 \*   tlc -deadlock -config arngll_switch.cfg arngll_switch
@@ -97,13 +112,15 @@ CONSTANTS
     Frames,     \* how many frames the stations send, in all
     Held,       \* hello times that may end while a transmission waits
     Far,        \* switches between it and the root at which a hello is not believed
-    When,       \* "Always", or "Settled": stations send on a settled tree
+    Life,       \* hello times after which a switch forgets where a station is, or 0: never
+    When,       \* "Always"; "Settled": stations send on a settled tree with every
+                \* switch running; "Mended": on one settled for Life hello times
     Fault       \* the seeded bug, or "None"
 
 ASSUME Wait \in Nat /\ Deaf \in Nat \ {0}
 ASSUME Lost \in Nat /\ Failures \in Nat /\ Returns \in Nat
-ASSUME Frames \in Nat /\ Held \in Nat /\ Far \in Nat \ {0}
-ASSUME When \in {"Always", "Settled"}
+ASSUME Frames \in Nat /\ Held \in Nat /\ Far \in Nat \ {0} /\ Life \in Nat
+ASSUME When \in {"Always", "Settled", "Mended"}
 ASSUME Fault \in {"None", "OpensAtOnce", "KeepsBest", "SendsBack", "DropsUnknown"}
 
 Switches == 1..3
@@ -142,10 +159,12 @@ VARIABLES
     sent,       \* how often each frame, and its acknowledgment, was sent on each channel
     unsent,     \* frames a transmission of which waited too long
     learned,    \* the port each switch last heard each station on
+    since,      \* hello times that have ended since it heard the station there
+    rested,     \* hello times that have ended with the tree settled, to Life
     owed        \* the port a frame that asked for an acknowledgment arrived on
 
 tree == <<alive, age, kept, fresh, quiet, said, lost, stopped, returned>>
-traffic == <<frames, air, sent, unsent, learned, owed>>
+traffic == <<frames, air, sent, unsent, learned, since, rested, owed>>
 vars == <<tree, traffic>>
 
 Better(h, k) ==
@@ -203,6 +222,16 @@ TakesPart(s, c) ==
     /\ age[<<s, c>>] = Wait
     /\ Open(s, c)
 
+BestSaid(p) ==
+    LET others == (At(p[2]) \cap alive) \ {p[1]}
+    IN  IF others = {} THEN NoHello
+        ELSE Says(CHOOSE t \in others : \A u \in others : ~Better(Says(u), Says(t)))
+
+Settled ==
+    \A p \in Ports : p[1] \in alive =>
+        /\ kept[p] = BestSaid(p)
+        /\ Open(p[1], p[2]) => age[p] = Wait
+
 ----
 \* The tree.
 
@@ -221,6 +250,8 @@ Init ==
     /\ unsent = {}
     /\ sent = [k \in (1..Frames) \X BOOLEAN |-> [c \in Channels |-> 0]]
     /\ learned = [s \in Switches |-> [x \in Channels |-> "none"]]
+    /\ since = [s \in Switches |-> [x \in Channels |-> 0]]
+    /\ rested = 0
     /\ owed = [s \in Switches |-> [i \in 1..Frames |-> "none"]]
 
 \* Switch s says its hello on channel c, and the switches in H hear it.
@@ -247,9 +278,12 @@ Hello(s, c, H) ==
 
 \* A hello time ends: every port grows older, and a port that has heard
 \* no hello for Deaf of them forgets the one it kept.  A transmission
-\* that has waited through Held hello times is not sent.
+\* that has waited through Held hello times is not sent.  A switch
+\* forgets a station it heard Life hello times ago.
 Tick ==
     LET forgets(p) == kept[p] # NoHello /\ ~fresh[p] /\ quiet[p] + 1 >= Deaf
+        known(s, x) == Life > 0 /\ learned[s][x] # "none"
+        gone(s, x) == known(s, x) /\ since[s][x] + 1 >= Life
     IN  /\ \A p \in Ports : p[1] \in alive => said[p]
         /\ said' = [p \in Ports |-> FALSE]
         /\ fresh' = [p \in Ports |-> FALSE]
@@ -264,7 +298,17 @@ Tick ==
                        ELSE quiet[p] + 1]
         /\ air' = {[t EXCEPT !.waited = @ + 1] : t \in {u \in air : u.waited < Held}}
         /\ unsent' = unsent \cup {u.id : u \in {v \in air : v.waited >= Held}}
-        /\ UNCHANGED <<alive, lost, stopped, returned, frames, sent, learned, owed>>
+        /\ learned' = [s \in Switches |-> [x \in Channels |->
+                          IF gone(s, x) THEN "none" ELSE learned[s][x]]]
+        /\ since' = [s \in Switches |-> [x \in Channels |->
+                        IF known(s, x) /\ ~gone(s, x) THEN since[s][x] + 1 ELSE 0]]
+        /\ rested' = IF When # "Mended" \/ ~Settled THEN 0
+                     ELSE IF rested < Life THEN rested + 1 ELSE rested
+        /\ UNCHANGED <<alive, lost, stopped, returned, frames, sent, owed>>
+
+\* The frames in the air when a switch stops or starts, which Reached
+\* then says nothing of.
+Caught == IF When = "Mended" THEN {t.id : t \in air} ELSE {}
 
 \* A switch stops, and remembers nothing.
 Fail(s) ==
@@ -279,15 +323,21 @@ Fail(s) ==
         /\ quiet' = [p \in Ports |-> IF its(p) THEN 0 ELSE quiet[p]]
         /\ said' = [p \in Ports |-> ~its(p) /\ said[p]]
         /\ learned' = [learned EXCEPT ![s] = [x \in Channels |-> "none"]]
+        /\ since' = [since EXCEPT ![s] = [x \in Channels |-> 0]]
         /\ owed' = [owed EXCEPT ![s] = [i \in 1..Frames |-> "none"]]
-        /\ UNCHANGED <<lost, returned, frames, air, sent, unsent>>
+        /\ unsent' = unsent \cup Caught
+        /\ rested' = 0
+        /\ UNCHANGED <<lost, returned, frames, air, sent>>
 
 Return(s) ==
     /\ s \notin alive
     /\ returned < Returns
     /\ returned' = returned + 1
     /\ alive' = alive \cup {s}
-    /\ UNCHANGED <<age, kept, fresh, quiet, said, lost, stopped, traffic>>
+    /\ unsent' = unsent \cup Caught
+    /\ rested' = 0
+    /\ UNCHANGED <<age, kept, fresh, quiet, said, lost, stopped>>
+    /\ UNCHANGED <<frames, air, sent, learned, since, owed>>
 
 ----
 \* What the ports that take part join.
@@ -313,27 +363,18 @@ AllLinks == Links(1) + Links(2) + Links(3)
 \* As few links as join the parts: none closes a loop.
 Forest == AllLinks = Cardinality(Channels) - Cardinality(Parts)
 
-BestSaid(p) ==
-    LET others == (At(p[2]) \cap alive) \ {p[1]}
-    IN  IF others = {} THEN NoHello
-        ELSE Says(CHOOSE t \in others : \A u \in others : ~Better(Says(u), Says(t)))
-
-Settled ==
-    \A p \in Ports : p[1] \in alive =>
-        /\ kept[p] = BestSaid(p)
-        /\ Open(p[1], p[2]) => age[p] = Wait
-
 ----
 \* The frames.
 
 MaySend ==
     /\ Len(frames) < Frames
     /\ When = "Settled" => Settled /\ alive = Switches /\ air = {}
+    /\ When = "Mended" => Settled /\ air = {} /\ rested >= Life
 
 Transmit(frame, from) ==
     /\ frames' = Append(frames, frame)
     /\ air' = air \cup {[id |-> Len(frames) + 1, ack |-> FALSE, ch |-> from, by |-> 0, waited |-> 0]}
-    /\ UNCHANGED <<tree, sent, unsent, learned, owed>>
+    /\ UNCHANGED <<tree, sent, unsent, learned, since, rested, owed>>
 
 ToGroup(x) ==
     /\ MaySend
@@ -375,8 +416,11 @@ Hear(t) ==
         /\ learned' = [s \in Switches |->
                          IF s \in hearers THEN [learned[s] EXCEPT ![station] = t.ch]
                          ELSE learned[s]]
+        /\ since' = [s \in Switches |->
+                        IF s \in hearers THEN [since[s] EXCEPT ![station] = 0]
+                        ELSE since[s]]
         /\ owed' = [s \in Switches |-> IF s \in hearers THEN remembers(s) ELSE owed[s]]
-        /\ UNCHANGED <<tree, frames, unsent>>
+        /\ UNCHANGED <<tree, frames, unsent, rested>>
 
 ----
 
@@ -410,6 +454,8 @@ TypeOK ==
     /\ \A t \in air : /\ t.id \in 1..Len(frames) /\ t.ch \in Channels
                        /\ t.by \in 0..3 /\ t.waited \in 0..Held
     /\ learned \in [Switches -> [Channels -> Channels \cup {"none"}]]
+    /\ since \in [Switches -> [Channels -> 0..Life]]
+    /\ rested \in 0..Life
     /\ owed \in [Switches -> [1..Frames -> Channels \cup {"none"}]]
 
 NoLoop == Forest
@@ -429,7 +475,7 @@ AckOnTheWay ==
 \* and a frame for one station has reached it and its acknowledgment has
 \* come back.
 Reached ==
-    (When = "Settled" /\ air = {}) =>
+    (When # "Always" /\ air = {}) =>
         \A i \in (1..Len(frames)) \ unsent :
             LET f == frames[i]
             IN  /\ f.kind = "group" => \A c \in Channels : sent[<<i, FALSE>>][c] = 1
