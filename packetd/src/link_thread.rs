@@ -92,7 +92,7 @@ impl User {
         }
     }
 
-    fn as_stream(self, hold_limit: Duration) -> Self {
+    fn with_stream(self, hold_limit: Duration) -> Self {
         let stream = self.stream.unwrap_or_else(|| Stream::new(hold_limit));
         Self { end: self.end.carrying(Carries::Stream), stream: Some(stream), ..self }
     }
@@ -644,7 +644,7 @@ impl LinkThread {
     fn becomes_a_stream(&mut self, by: Writer) {
         let hold_limit = self.ctx.params().resp_delay();
         if let Some(user) = self.users.remove(&by) {
-            self.users.insert(by, user.as_stream(hold_limit));
+            self.users.insert(by, user.with_stream(hold_limit));
         }
     }
 

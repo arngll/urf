@@ -13,9 +13,9 @@ struct StreamLink {
 }
 
 impl StreamLink {
-    fn speaking(params: LinkParams) -> Self {
+    fn speaking(params: &LinkParams) -> Self {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) =
-            test_link_thread_speaking(LinkParams { paclen: CUT_AT, ..params });
+            test_link_thread_speaking(LinkParams { paclen: CUT_AT, ..*params });
         let (attachment, mut stream) = session::attach();
         lt.attach(attachment.carrying(Carries::Stream), None);
         deliver(&mut lt, &frame_tx, &sabm_frame());
@@ -25,7 +25,7 @@ impl StreamLink {
     }
 
     fn up() -> Self {
-        Self::speaking(test_link_params())
+        Self::speaking(&test_link_params())
     }
 
     fn at(&self, ms: u64) -> Instant {
@@ -182,7 +182,7 @@ fn a_stream_is_read_only_until_it_holds_a_window_of_full_frames() {
 #[test]
 fn a_dama_slave_cuts_a_stream_when_it_is_polled() {
     let params = LinkParams { dama_slave: Some(SLAVE), ..test_link_params() };
-    let mut link = StreamLink::speaking(params);
+    let mut link = StreamLink::speaking(&params);
     let from_master = from_master(&link.lt);
     link.hears(&masters_poll(0), 0);
     assert!(matches!(from_master.try_recv(), Ok(dama::Report::MasterSpeaks)));
@@ -203,7 +203,7 @@ fn a_dama_slave_cuts_a_stream_when_it_is_polled() {
 #[test]
 fn a_dama_slave_cuts_a_stream_when_another_link_on_its_port_is_polled() {
     let params = LinkParams { dama_slave: Some(SLAVE), ..test_link_params() };
-    let mut link = StreamLink::speaking(params);
+    let mut link = StreamLink::speaking(&params);
     let from_master = from_master(&link.lt);
     link.hears(&masters_poll(0), 0);
     assert!(matches!(from_master.try_recv(), Ok(dama::Report::MasterSpeaks)));

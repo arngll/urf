@@ -42,7 +42,8 @@ async fn a_call_placed_as_a_stream_under_a_pid_is_cut_and_goes_under_it() {
     let client = station.registered().await;
     let bound = station.bind_ax25(&client, listing("KZ2X-7", &[0xCC])).await.unwrap();
     let pid = ax25::wire::Setting::Pid(ax25::wire::ClientPid::IP);
-    let options = Settings::new(vec![STREAM, pid, paclen(4)]).unwrap();
+    let v2_0 = ax25::wire::Setting::Version(ax25::wire::Version::V2_0);
+    let options = Settings::new(vec![v2_0, STREAM, pid, paclen(4)]).unwrap();
     let dial = ax25::wire::Dial { options, ..to_w1aw() };
     let mut events = station.connect_ax25(&client, &bound.endpoint, dial).await.unwrap();
     let _: calls::Dialed<Ax25> = dialing(&mut events).await;

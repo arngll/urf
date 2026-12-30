@@ -18,8 +18,8 @@ fn size(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).unwrap()
 }
 
-fn frame(data: &'static str, writes: usize) -> Option<Frame> {
-    Some(Frame { data: Bytes::from_static(data.as_bytes()), writes })
+fn frame(data: &'static str, writes: usize) -> Frame {
+    Frame { data: Bytes::from_static(data.as_bytes()), writes }
 }
 
 fn text(data: &'static str) -> Bytes {
@@ -31,7 +31,7 @@ fn stream_with_interval(start: Instant, interval: Duration, hold_limit: Duration
     stream.write(start, text("a"));
     stream.write(start + interval, text("b"));
     stream.flush();
-    assert_eq!(stream.cut(start + interval, size(8), Link::Open), frame("ab", 2));
+    assert_eq!(stream.cut(start + interval, size(8), Link::Open), Some(frame("ab", 2)));
     stream
 }
 
@@ -54,7 +54,7 @@ fn a_first_short_write_goes_at_once() {
     let mut stream = Stream::new(ticks(100));
     stream.write(now, text("=> "));
     assert_eq!(stream.due_at(size(8), Link::Open), Some(now));
-    assert_eq!(stream.cut(now, size(8), Link::Open), frame("=> ", 1));
+    assert_eq!(stream.cut(now, size(8), Link::Open), Some(frame("=> ", 1)));
     assert_eq!(stream.cut(now, size(8), Link::Open), None);
 }
 
@@ -66,8 +66,8 @@ fn writes_are_joined_and_cut_at_exactly_the_size() {
     stream.write(now + ticks(1), text("two "));
     stream.write(now + ticks(2), text("three"));
     let now = now + ticks(2);
-    assert_eq!(stream.cut(now, size(6), Link::Open), frame("one tw", 1));
-    assert_eq!(stream.cut(now, size(6), Link::Open), frame("o thre", 1));
+    assert_eq!(stream.cut(now, size(6), Link::Open), Some(frame("one tw", 1)));
+    assert_eq!(stream.cut(now, size(6), Link::Open), Some(frame("o thre", 1)));
     assert_eq!(stream.cut(now, size(6), Link::Open), None);
     assert_eq!(stream.held(), 1);
 }
@@ -77,9 +77,9 @@ fn a_write_longer_than_the_size_ends_in_the_frame_that_has_its_last_octet() {
     let now = Instant::now();
     let mut stream = Stream::new(ticks(100));
     stream.write(now, text("abcdefg"));
-    assert_eq!(stream.cut(now, size(3), Link::Open), frame("abc", 0));
-    assert_eq!(stream.cut(now, size(3), Link::Open), frame("def", 0));
-    assert_eq!(stream.cut(now, size(3), Link::Open), frame("g", 1));
+    assert_eq!(stream.cut(now, size(3), Link::Open), Some(frame("abc", 0)));
+    assert_eq!(stream.cut(now, size(3), Link::Open), Some(frame("def", 0)));
+    assert_eq!(stream.cut(now, size(3), Link::Open), Some(frame("g", 1)));
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn a_remainder_waits_twice_the_interval_between_writes() {
     stream.write(now, text("c"));
     assert_eq!(stream.due_at(size(8), Link::Open), Some(now + ticks(8)));
     assert_eq!(stream.cut(now + ticks(7), size(8), Link::Open), None);
-    assert_eq!(stream.cut(now + ticks(8), size(8), Link::Open), frame("c", 1));
+    assert_eq!(stream.cut(now + ticks(8), size(8), Link::Open), Some(frame("c", 1)));
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn an_interval_longer_than_the_hold_limit_is_a_pause_and_not_a_sample() {
     for write in 0..3 {
         let now = start + ticks(101) * write;
         stream.write(now, text("line"));
-        assert_eq!(stream.cut(now, size(8), Link::Open), frame("line", 1));
+        assert_eq!(stream.cut(now, size(8), Link::Open), Some(frame("line", 1)));
     }
 }
 
@@ -160,7 +160,7 @@ fn octets_written_after_a_flush_share_its_frame_and_then_wait_by_the_ordinary_ru
     stream.write(now, text("abcde"));
     stream.flush();
     stream.write(now, text("fgh"));
-    assert_eq!(stream.cut(now, size(6), Link::Open), frame("abcdef", 1));
+    assert_eq!(stream.cut(now, size(6), Link::Open), Some(frame("abcdef", 1)));
     assert_eq!(stream.cut(now, size(6), Link::Open), None);
 }
 
@@ -172,7 +172,7 @@ fn an_ended_stream_sends_its_remainder_at_once() {
     stream.write(now, text("bye"));
     assert_eq!(stream.cut(now, size(8), Link::Open), None);
     stream.end();
-    assert_eq!(stream.cut(now, size(8), Link::Open), frame("bye", 1));
+    assert_eq!(stream.cut(now, size(8), Link::Open), Some(frame("bye", 1)));
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn a_frame_taken_back_goes_again_ahead_of_the_rest() {
     assert_eq!(lost, Frame { data: text("abc"), writes: 0 });
     stream.take_back(now, lost);
     assert_eq!(stream.held(), 4);
-    assert_eq!(stream.cut(now, size(8), Link::Open), frame("abcd", 1));
+    assert_eq!(stream.cut(now, size(8), Link::Open), Some(frame("abcd", 1)));
 }
 
 #[test]
@@ -196,7 +196,7 @@ fn a_frame_taken_back_does_not_wait() {
     stream.write(now, text("abc"));
     let lost = stream.cut(now, size(3), Link::Open).unwrap();
     stream.take_back(now, lost);
-    assert_eq!(stream.cut(now, size(8), Link::Open), frame("abc", 1));
+    assert_eq!(stream.cut(now, size(8), Link::Open), Some(frame("abc", 1)));
 }
 
 #[test]
@@ -206,7 +206,7 @@ fn unsent_counts_writes_until_their_last_octet_is_cut() {
     stream.write(now, text("abc"));
     stream.write(now, text("def"));
     assert_eq!((stream.unsent(), stream.full_frames(size(2))), (2, 3));
-    assert_eq!(stream.cut(now, size(4), Link::Open), frame("abcd", 1));
+    assert_eq!(stream.cut(now, size(4), Link::Open), Some(frame("abcd", 1)));
     assert_eq!((stream.unsent(), stream.full_frames(size(4))), (1, 0));
 }
 
@@ -219,7 +219,7 @@ fn no_wait_would_send_a_burst_in_a_frame_for_each_write() {
     assert_eq!(stream.cut(now, size(8), Link::Open), None);
     stream.write(now + ticks(4), text("d"));
     assert_eq!(stream.cut(now + ticks(4), size(8), Link::Open), None);
-    assert_eq!(stream.cut(now + ticks(12), size(8), Link::Open), frame("cd", 2));
+    assert_eq!(stream.cut(now + ticks(12), size(8), Link::Open), Some(frame("cd", 2)));
 }
 
 #[test]
@@ -233,7 +233,7 @@ fn no_hold_limit_would_keep_a_remainder_for_as_long_as_a_little_is_written() {
         assert_eq!(stream.cut(now, size(80), Link::Open), None);
     }
     assert_eq!(stream.due_at(size(80), Link::Open), Some(first + ticks(10)));
-    assert_eq!(stream.cut(first + ticks(10), size(80), Link::Open), frame("...", 3));
+    assert_eq!(stream.cut(first + ticks(10), size(80), Link::Open), Some(frame("...", 3)));
 }
 
 #[test]
@@ -245,7 +245,7 @@ fn flush_ignored_would_hold_a_flushed_remainder_for_the_quiet_time() {
     assert_eq!(stream.cut(now, size(8), Link::Open), None);
     stream.flush();
     assert_eq!(stream.due_at(size(8), Link::Open), Some(now));
-    assert_eq!(stream.cut(now, size(8), Link::Open), frame("=> ", 1));
+    assert_eq!(stream.cut(now, size(8), Link::Open), Some(frame("=> ", 1)));
 }
 
 #[test]
@@ -258,7 +258,7 @@ fn while_closed_would_cut_a_frame_the_link_cannot_send() {
     let later = now + ticks(1000);
     assert_eq!(stream.due_at(size(4), Link::Closed), None);
     assert_eq!(stream.cut(later, size(4), Link::Closed), None);
-    assert_eq!(stream.cut(later, size(4), Link::Open), frame("abcd", 0));
+    assert_eq!(stream.cut(later, size(4), Link::Open), Some(frame("abcd", 0)));
 }
 
 const OCTETS: usize = 40;

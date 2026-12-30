@@ -2382,8 +2382,8 @@ fn a_circuits_round_trip_is_none_until_one_is_measured() {
 
 const T2: Duration = Duration::from_secs(10);
 
-fn streaming(params: Params) -> Circuit {
-    let (mut c, _) = connecting(Params { paclen: NonZeroUsize::new(4).unwrap(), ..params });
+fn streaming(params: &Params) -> Circuit {
+    let (mut c, _) = connecting(Params { paclen: NonZeroUsize::new(4).unwrap(), ..params.clone() });
     c.send_as_stream(T2);
     let ack = hdr(LOCAL, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
     let _ = c.on_frame(t0(), &ack, Bytes::from_static(&[127]));
@@ -2409,7 +2409,7 @@ fn streamed(effects: &Effects) -> Vec<(u8, &[u8])> {
 
 #[test]
 fn a_stream_is_cut_at_the_paclen_and_its_remainder_goes_after_the_quiet_time() {
-    let mut c = streaming(params());
+    let mut c = streaming(&params());
     let start = t0();
     let at = |seconds| start + Duration::from_secs(seconds);
     writes(&mut c, at(0), b"ab");
@@ -2423,7 +2423,7 @@ fn a_stream_is_cut_at_the_paclen_and_its_remainder_goes_after_the_quiet_time() {
 
 #[test]
 fn a_flushed_stream_sends_its_remainder_at_the_next_cut() {
-    let mut c = streaming(params());
+    let mut c = streaming(&params());
     let start = t0();
     writes(&mut c, start, b"a");
     writes(&mut c, start + Duration::from_secs(1), b"b");
@@ -2435,7 +2435,7 @@ fn a_flushed_stream_sends_its_remainder_at_the_next_cut() {
 
 #[test]
 fn a_stream_is_cut_no_further_than_the_window_and_an_acknowledgment_alone_cuts_nothing() {
-    let mut c = streaming(windowed(2));
+    let mut c = streaming(&windowed(2));
     let now = t0();
     writes(&mut c, now, b"abcdefghijkl");
     assert_eq!(c.queued(), 3);
@@ -2448,7 +2448,7 @@ fn a_stream_is_cut_no_further_than_the_window_and_an_acknowledgment_alone_cuts_n
 
 #[test]
 fn a_choked_circuit_does_not_cut_its_stream_and_t1_ends_the_wait() {
-    let mut c = streaming(params());
+    let mut c = streaming(&params());
     let now = t0();
     writes(&mut c, now, b"abcd");
     let effects = c.on_frame(now, &iack(0).with_flags(false, false, true), Bytes::new());
@@ -2461,7 +2461,7 @@ fn a_choked_circuit_does_not_cut_its_stream_and_t1_ends_the_wait() {
 
 #[test]
 fn a_streams_goodbye_sends_what_it_holds_and_waits_for_its_acknowledgment() {
-    let mut c = streaming(params());
+    let mut c = streaming(&params());
     let start = t0();
     let now = start + Duration::from_secs(1);
     writes(&mut c, start, b"7");
@@ -2487,7 +2487,7 @@ fn what_is_written_to_a_stream_before_its_circuit_is_up_is_cut_once_it_is() {
 
 #[test]
 fn each_write_of_a_stream_counts_once_when_the_frame_it_ends_in_is_acknowledged() {
-    let mut c = streaming(params());
+    let mut c = streaming(&params());
     let now = t0();
     for write in [&b"ab"[..], b"cde", b"f"] {
         writes(&mut c, now, write);
@@ -2503,7 +2503,7 @@ fn each_write_of_a_stream_counts_once_when_the_frame_it_ends_in_is_acknowledged(
 
 #[test]
 fn a_stream_is_cut_to_what_its_link_carries_from_the_next_cut_on() {
-    let mut c = streaming(windowed(1));
+    let mut c = streaming(&windowed(1));
     let now = t0();
     writes(&mut c, now, b"abcdefg");
     assert_eq!(c.cut_size(), NonZeroUsize::new(4));
@@ -2517,7 +2517,7 @@ fn a_stream_is_cut_to_what_its_link_carries_from_the_next_cut_on() {
 
 #[test]
 fn an_aborted_stream_drops_what_it_holds() {
-    let mut c = streaming(params());
+    let mut c = streaming(&params());
     let now = t0();
     writes(&mut c, now, b"abcd");
     assert_eq!(sent(&c.abort()), [(0, 0, Opcode::DisconnectRequest, &b""[..])]);

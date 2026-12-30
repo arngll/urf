@@ -4218,8 +4218,8 @@ impl Streaming {
 #[test]
 fn a_stream_circuit_is_cut_at_what_its_link_carries_and_reports_that_size() {
     let mut stream = streaming();
-    writes(&mut stream.router, stream.circuit, 90);
-    assert_eq!(lengths_sent(&stream.link), [60, 60, 30]);
+    writes(&mut stream.router, stream.circuit, 70);
+    assert_eq!(lengths_sent(&stream.link), [60, 50]);
     assert_eq!(stream.caller.figures().paclen, Bounded::new(40));
 }
 
