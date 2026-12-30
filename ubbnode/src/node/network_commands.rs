@@ -401,6 +401,7 @@ mod tests {
         assert_eq!(defs.aligned_with(RoseCommands::signatures()), Ok(()));
         let names: Vec<&str> = defs.commands().iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["RC", "RROUTES", "RNODES"]);
+        assert_eq!(defs.command("rc").unwrap().usage(), "RC node [station]");
         assert_eq!(defs.command("rr").unwrap().usage(), "RR[OUTES]");
         assert_eq!(defs.command("rn").unwrap().usage(), "RN[ODES]");
     }
@@ -591,11 +592,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rnodes_lists_roses_neighbors_with_their_calls_and_what_is_wrong_with_a_link() {
+    async fn rnodes_lists_the_named_nodes_with_their_routes_and_then_the_neighbors() {
         assert_eq!(
             ask_of(knowing(every_network()), "RNODES").await,
             said(concat!(
                 "ROSE nodes:\n",
+                "2080175526 F6BVP-10  f6bvp F6BVP-11\n",
+                "2080175520 F6BVP-8   f6bvp F6BVP-11\n",
+                "3020123456 VE7APU-9  vhf   VE7APU-9\n",
+                "5050123456 VK2DOT-2  no route\n",
+                "ROSE neighbors:\n",
                 "f6bvp F6BVP-11  2 calls\n",
                 "vhf   KB1TAE-9  1 call, not restarted\n",
                 "vhf   VE7APU-9  0 calls, out of order\n",
@@ -604,11 +610,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_named_node_is_shown_with_the_longest_route_that_matches_its_address() {
+        let route = |prefix: &str, digits, neighbor| rose::wire::Route {
+            prefix: prefix.parse().unwrap(),
+            digits: urf::packet::wire::Bounded::new(digits).unwrap(),
+            neighbor: id(neighbor),
+            port: "vhf".parse().unwrap(),
+        };
+        let node = |address: &str| rose::wire::NamedNode {
+            ax25: id("F6BVP-10"),
+            address: address.parse().unwrap(),
+        };
+        let networks = |address| Networks {
+            routes: Routes {
+                rose: vec![
+                    route("0000000000", 0, "W1AW"),
+                    route("2080175526", 4, "K2ABC-7"),
+                    route("2080170000", 6, "N7LEM"),
+                    route("2080170000", 6, "KZ2X"),
+                ],
+                rose_nodes: vec![node(address)],
+                ..Routes::default()
+            },
+            ..Networks::default()
+        };
+        let listed = |address, neighbor| {
+            said(&format!(
+                "ROSE nodes:\n{address} F6BVP-10  vhf {neighbor}\nROSE neighbors:\n  (none)\n"
+            ))
+        };
+        let rnodes = |address| ask_of(knowing(networks(address)), "RNODES");
+        assert_eq!(rnodes("2080175526").await, listed("2080175526", "N7LEM"));
+        assert_eq!(rnodes("2080999999").await, listed("2080999999", "K2ABC-7"));
+        assert_eq!(rnodes("5050123456").await, listed("5050123456", "W1AW"));
+    }
+
+    #[tokio::test]
     async fn a_network_that_knows_nothing_lists_none() {
         let nothing = || knowing(Networks::default());
         assert_eq!(ask_of(nothing(), "FNODES").await, said("FlexNet nodes:\n  (none)\n"));
         assert_eq!(ask_of(nothing(), "RROUTES").await, said("ROSE routes:\n  (none)\n"));
-        assert_eq!(ask_of(nothing(), "RNODES").await, said("ROSE nodes:\n  (none)\n"));
+        assert_eq!(
+            ask_of(nothing(), "RNODES").await,
+            said("ROSE nodes:\n  (none)\nROSE neighbors:\n  (none)\n")
+        );
     }
 
     #[tokio::test]
@@ -680,19 +725,50 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rc_refuses_what_is_not_an_x121_address() {
-        assert_eq!(ask("RC").await, said("*** Usage: RC address [station]\n"));
+    async fn rc_calls_a_named_node_at_its_address() {
+        let dst = "2080175526".parse::<rose::Address>().unwrap();
         assert_eq!(
-            ask("RC 3100617401 KZ2X-1 W1AW").await,
-            said("*** Usage: RC address [station]\n")
+            ask_of(knowing(every_network()), "RC f6bvp-10").await,
+            calls(
+                "Connecting to F6BVP-10 at 2080175526...\n",
+                Called::Rose { dst, called: Some(id("F6BVP-10")) }
+            )
         );
         assert_eq!(
-            ask("RC 20436").await,
-            said("*** RC: 20436 is not an X.121 address (10 digits)\n")
+            ask_of(knowing(every_network()), "RC F6BVP-10 F6BVP-8").await,
+            calls(
+                "Connecting to F6BVP-8 at 2080175526...\n",
+                Called::Rose { dst, called: Some(id("F6BVP-8")) }
+            )
         );
+    }
+
+    #[tokio::test]
+    async fn rc_refuses_what_is_neither_an_x121_address_nor_a_named_node() {
+        let refused = |typed| {
+            said(&format!(
+                "*** RC: {typed} is neither a ROSE address (10 digits) nor a ROSE node this station names\n"
+            ))
+        };
+        let rc = |line| ask_of(knowing(every_network()), line);
+        assert_eq!(rc("RC W1AW").await, refused("W1AW"));
+        assert_eq!(rc("RC F6BVP-11 F6BVP-8").await, refused("F6BVP-11"));
+        assert_eq!(rc("RC 20801755261").await, refused("20801755261"));
+        assert_eq!(rc("RC V!").await, refused("V!"));
+    }
+
+    #[tokio::test]
+    async fn rc_to_a_name_says_that_there_is_no_packetd_to_ask() {
+        let unattached = || urf::packetd::Protocol::none();
         assert_eq!(
-            ask("RC W1AW").await,
-            said("*** RC: W1AW is not an X.121 address (10 digits)\n")
+            ask_of(unattached(), "RC F6BVP-10").await,
+            said("*** RC: no packetd configured\n")
         );
+    }
+
+    #[tokio::test]
+    async fn rc_takes_a_node_and_a_station() {
+        assert_eq!(ask("RC").await, said("*** Usage: RC node [station]\n"));
+        assert_eq!(ask("RC 3100617401 KZ2X-1 W1AW").await, said("*** Usage: RC node [station]\n"));
     }
 }

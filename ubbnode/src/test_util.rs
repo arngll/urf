@@ -135,6 +135,19 @@ fn rose_routes() -> Vec<urf::rose::wire::Route> {
     vec![route("2080000000", "F6BVP-11", "f6bvp"), route("3020000000", "VE7APU-9", "vhf")]
 }
 
+fn rose_named_nodes() -> Vec<urf::rose::wire::NamedNode> {
+    let named = |address: &str, ax25| urf::rose::wire::NamedNode {
+        ax25: id(ax25),
+        address: address.parse().unwrap(),
+    };
+    vec![
+        named("2080175526", "F6BVP-10"),
+        named("2080175520", "F6BVP-8"),
+        named("3020123456", "VE7APU-9"),
+        named("5050123456", "VK2DOT-2"),
+    ]
+}
+
 fn rose_neighbors() -> Vec<urf::station::wire::NeighborStatus> {
     use urf::packetd::testing::neighbor_status;
     use urf::rose::wire::{NeighborState, Role};
@@ -184,6 +197,7 @@ pub(crate) fn every_network() -> urf::packetd::Networks {
     });
     networks.routes.flexnet = flexnet_destinations();
     networks.routes.rose = rose_routes();
+    networks.routes.rose_nodes = rose_named_nodes();
     networks.neighbors.extend(rose_neighbors());
     let effective = Effective {
         version: None,

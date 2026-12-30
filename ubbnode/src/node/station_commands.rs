@@ -637,6 +637,11 @@ mod tests {
                 "DB0RGB 0-9      47 DB0FHN\n",
                 "DB0XYZ 3-3      60 DB0ODW\n",
                 "ROSE nodes:\n",
+                "2080175526 F6BVP-10  f6bvp F6BVP-11\n",
+                "2080175520 F6BVP-8   f6bvp F6BVP-11\n",
+                "3020123456 VE7APU-9  vhf   VE7APU-9\n",
+                "5050123456 VK2DOT-2  no route\n",
+                "ROSE neighbors:\n",
                 "f6bvp F6BVP-11  2 calls\n",
                 "vhf   KB1TAE-9  1 call, not restarted\n",
                 "vhf   VE7APU-9  0 calls, out of order\n",
@@ -671,7 +676,7 @@ mod tests {
         };
         assert_eq!(
             ask_of(rose_only(), Networks::default(), "NODES").await,
-            said("ROSE nodes:\n  (none)\n")
+            said("ROSE nodes:\n  (none)\nROSE neighbors:\n  (none)\n")
         );
         assert_eq!(
             ask_of(rose_only(), Networks::default(), "ROUTES").await,
@@ -687,6 +692,7 @@ mod tests {
                 "NET/ROM nodes:\n  (none)\n",
                 "FlexNet nodes:\n  (none)\n",
                 "ROSE nodes:\n  (none)\n",
+                "ROSE neighbors:\n  (none)\n",
             ))
         );
     }
@@ -703,9 +709,38 @@ mod tests {
         );
         assert_eq!(
             ask_every_network(every_network(), "NODES f6bvp-11").await,
-            said("ROSE nodes:\nf6bvp F6BVP-11  2 calls\n")
+            said("ROSE neighbors:\nf6bvp F6BVP-11  2 calls\n")
         );
         assert_eq!(ask_every_network(every_network(), "NODES VK9NON").await, said("Not found\n"));
+    }
+
+    #[tokio::test]
+    async fn nodes_finds_a_rose_node_by_either_of_its_addresses() {
+        let f6bvp_10 = said("ROSE nodes:\n2080175526 F6BVP-10  f6bvp F6BVP-11\n");
+        assert_eq!(ask_every_network(every_network(), "NODES f6bvp-10").await, f6bvp_10);
+        assert_eq!(ask_every_network(every_network(), "NODES 2080175526").await, f6bvp_10);
+        assert_eq!(ask_every_network(every_network(), "NODES 2080-175526").await, f6bvp_10);
+        assert_eq!(
+            ask_every_network(every_network(), "NODES VK2DOT-2").await,
+            said("ROSE nodes:\n5050123456 VK2DOT-2  no route\n")
+        );
+        assert_eq!(
+            ask_every_network(every_network(), "NODES 2080999999").await,
+            said("Not found\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn nodes_with_the_name_of_a_rose_node_that_is_a_neighbor_prints_both() {
+        assert_eq!(
+            ask_every_network(every_network(), "NODES VE7APU-9").await,
+            said(concat!(
+                "ROSE nodes:\n",
+                "3020123456 VE7APU-9  vhf VE7APU-9\n",
+                "ROSE neighbors:\n",
+                "vhf VE7APU-9  0 calls, out of order\n",
+            ))
+        );
     }
 
     #[tokio::test]
