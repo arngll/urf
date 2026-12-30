@@ -13,6 +13,7 @@ impl PortConfig {
     pub(crate) fn for_tests(name: &str) -> Self {
         PortConfig {
             switch: None,
+            bound: Vec::new(),
             digipeat: Digipeat::On,
             digipeat_n_n: Vec::new(),
             digipeat_preempt: None,
@@ -2111,6 +2112,56 @@ fn a_port_block_has_no_digipeat_to_key() {
         "configuration does not match the schema:\n  line 28: unknown key \"digipeat-to\" in port \
          (did you mean \"digipeat\"?)"
     );
+}
+
+fn both_addresses(text: &str) -> [Hop; 2] {
+    [Hop::Ax25(id(text)), Hop::Arngll(Address::parse(text).unwrap())]
+}
+
+#[test]
+fn a_port_binds_stations_by_their_ax25_and_arngll_addresses() {
+    let bound = |keys: &str| Config::parse(&with_uhf("", keys)).unwrap().ports["uhf"].bound.clone();
+    assert_eq!(bound(""), []);
+    assert_eq!(
+        bound("bind \"k1mal-7\" \"W1AW\""),
+        [both_addresses("K1MAL-7"), both_addresses("W1AW")].concat()
+    );
+    assert_eq!(bound("bind \"KZ2X/P\""), [Hop::Arngll(Address::parse("KZ2X/P").unwrap())]);
+}
+
+#[test]
+fn a_port_binds_only_what_is_an_address() {
+    assert_eq!(
+        refusal(&with_uhf("", "bind \"K1MAL\" \"W1_AW\"")),
+        "port \"uhf\" bind = \"W1_AW\": HAM-64 address has a character outside its alphabet: '_'"
+    );
+}
+
+#[test]
+fn a_station_bound_on_two_ports_of_one_switch_is_refused() {
+    assert_eq!(
+        refusal(&with_uhf(
+            "switch \"lan\"\n    bind \"W1AW\" \"K1MAL-7\"",
+            "switch \"lan\"\n    bind \"K1MAL-7\""
+        )),
+        "port \"vhf\" bind = \"K1MAL-7\": port \"uhf\" of switch \"lan\" binds it too, and a \
+         station is bound on one port of a switch"
+    );
+}
+
+#[test]
+fn a_station_may_be_bound_on_two_ports_that_share_no_switch() {
+    let ports = |vhf: &str, uhf: &str| {
+        let bind = "bind \"K1MAL-7\"";
+        Config::parse(&with_uhf(&format!("{vhf}\n    {bind}"), &format!("{uhf}\n    {bind}")))
+            .unwrap()
+            .ports
+    };
+    for (vhf, uhf) in [("", ""), ("switch \"lan\"", ""), ("switch \"lan\"", "switch \"hills\"")] {
+        let ports = ports(vhf, uhf);
+        assert_eq!(ports["vhf"].bound, both_addresses("K1MAL-7"));
+        assert_eq!(ports["uhf"].bound, both_addresses("K1MAL-7"));
+    }
 }
 
 fn with_a_switch_block(keys: &str) -> String {

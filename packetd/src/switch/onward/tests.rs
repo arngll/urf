@@ -11,9 +11,10 @@ use protocol::arngll::relay::{Ack, acknowledgment};
 use protocol::arngll::{Direction, FrameInfo, FrameType, NetworkId};
 use protocol::ax25::n_n::{Alias, Kind};
 use protocol::ax25::state::NegotiatedParams;
-use urf::arngll::HamAddr;
+use protocol::hops::Hop;
 use urf::arngll::testing::ham;
 use urf::arngll::wire::{Destination, Received};
+use urf::arngll::{Address, HamAddr};
 use urf::ax25::codec::{Frame, Unnumbered};
 use urf::packet::link::{Framing, Mode, Modulation};
 use urf::station::testing::id;
@@ -437,5 +438,33 @@ fn a_call_for_an_address_that_only_a_port_of_another_switch_holds_is_not_answere
     for held_on_vhf in ["VK3XX", "NJ7P-7"] {
         let call = sabm(held_on_vhf, "N7LEM", &[]);
         assert_eq!(station.sent_after_hearing(APART, &call), [], "{held_on_vhf}");
+    }
+}
+
+fn with_kz2x_bound_to_uhf() -> Switched {
+    let address = Address::parse("KZ2X").unwrap();
+    Switched::with_uhf(|uhf| uhf.with_bound(&[Hop::Ax25(id("KZ2X")), Hop::Arngll(address)]))
+}
+
+#[test]
+fn a_frame_for_a_station_bound_to_a_port_leaves_by_that_port_though_it_was_never_heard() {
+    let station = with_kz2x_bound_to_uhf();
+    for raw in [
+        ui("KZ2X", "N7LEM", &[]),
+        sabm("W1AW", "N7LEM", &[("KZ2X", false)]),
+        data(ham("KZ2X"), "N7LEM").to_vec(b"hello"),
+    ] {
+        assert_eq!(station.sent_after_hearing(VHF, &raw), on(&[UHF], &raw));
+    }
+    let through = ui("KZ2X", "N7LEM", &[("NJ7P", false)]);
+    let repeated = ui("KZ2X", "N7LEM", &[("NJ7P", true)]);
+    assert_eq!(station.sent_after_hearing(VHF, &through), on(&[UHF], &repeated));
+}
+
+#[test]
+fn a_bound_station_heard_on_another_port_stays_at_the_port_it_is_bound_to() {
+    let station = with_kz2x_bound_to_uhf().knowing_ax25("KZ2X", HF).knowing("KZ2X", HF);
+    for raw in [ui("KZ2X", "N7LEM", &[]), data(ham("KZ2X"), "N7LEM").to_vec(b"hello")] {
+        assert_eq!(station.sent_after_hearing(VHF, &raw), on(&[UHF], &raw));
     }
 }

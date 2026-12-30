@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use urf::arngll::testing::ham;
-use urf::arngll::{Group, HamAddr};
+use urf::arngll::{Address, Group, HamAddr};
 use urf::station::testing::id;
 
 use super::*;
@@ -96,15 +96,19 @@ fn a_station_is_forgotten_after_an_hour_of_silence() {
     assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), after), Onward::Each(vec![UHF, SHF]));
 }
 
+fn hear_others(lan: &mut Ports<&'static str>, others: u32, now: Instant) {
+    for n in 0..others {
+        let letter = |place: u32| char::from(b'A' + u8::try_from(n / place % 26).unwrap());
+        let station = format!("W1{}{}{}", letter(676), letter(26), letter(1));
+        hear(lan, SHF, &cq_from(&station), now);
+    }
+}
+
 fn onward_to_kz2x_after_hearing_it_and_then(others: u32) -> Onward<&'static str> {
     let start = Instant::now();
     let mut lan = lan();
     hear(&mut lan, UHF, &cq_from("KZ2X"), start);
-    for n in 0..others {
-        let letter = |place: u32| char::from(b'A' + u8::try_from(n / place % 26).unwrap());
-        let station = format!("W1{}{}{}", letter(676), letter(26), letter(1));
-        hear(&mut lan, SHF, &cq_from(&station), start + SECOND);
-    }
+    hear_others(&mut lan, others, start + SECOND);
     hear(&mut lan, VHF, &n7lem_to("KZ2X"), start + 2 * SECOND)
 }
 
@@ -250,6 +254,61 @@ fn a_repeated_frame_leaves_by_the_port_its_next_station_was_heard_on_or_by_every
     assert_eq!(lan.leaves_by(kz2x, VHF, now), Onward::Port(UHF));
     assert_eq!(lan.leaves_by(Hop::Ax25(id("W1AW")), VHF, now), Onward::Each(vec![VHF, UHF, SHF]));
     assert_eq!(lan.leaves_by(kz2x, VHF, now + HOUR), Onward::Each(vec![VHF, UHF, SHF]));
+}
+
+fn lan_with_kz2x_bound_to_uhf() -> Ports<&'static str> {
+    let address = Address::parse("KZ2X").unwrap();
+    lan().binding([(Hop::Ax25(id("KZ2X")), UHF), (Hop::Arngll(address), UHF)])
+}
+
+#[test]
+fn a_frame_for_a_bound_station_leaves_by_its_port_alone_though_it_was_never_heard() {
+    let now = Instant::now();
+    let mut lan = lan_with_kz2x_bound_to_uhf();
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), now), Onward::Port(UHF));
+    assert_eq!(hear(&mut lan, VHF, &ui("KZ2X", "N7LEM", &[]), now), Onward::Port(UHF));
+    assert_eq!(lan.leaves_by(Hop::Ax25(id("KZ2X")), VHF, now), Onward::Port(UHF));
+    assert_eq!(hear(&mut lan, UHF, &n7lem_to("KZ2X"), now), Onward::Nowhere);
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("W1AW"), now), Onward::Each(vec![UHF, SHF]));
+}
+
+#[test]
+fn a_frame_from_a_bound_station_heard_on_another_port_does_not_move_it() {
+    let now = Instant::now();
+    let mut lan = lan_with_kz2x_bound_to_uhf();
+    hear(&mut lan, SHF, &cq_from("KZ2X"), now);
+    hear(&mut lan, SHF, &ui("QST", "KZ2X", &[]), now);
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), now), Onward::Port(UHF));
+    assert_eq!(hear(&mut lan, VHF, &ui("KZ2X", "N7LEM", &[]), now), Onward::Port(UHF));
+}
+
+#[test]
+fn a_bound_station_is_not_forgotten_after_an_hour_of_silence() {
+    let start = Instant::now();
+    let mut lan = lan_with_kz2x_bound_to_uhf();
+    hear(&mut lan, UHF, &cq_from("KZ2X"), start);
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), start + 2 * HOUR), Onward::Port(UHF));
+}
+
+#[test]
+fn a_bound_station_is_not_one_of_the_1024_remembered() {
+    let start = Instant::now();
+    let mut lan = lan_with_kz2x_bound_to_uhf();
+    hear(&mut lan, UHF, &cq_from("K1MAL"), start);
+    hear(&mut lan, UHF, &cq_from("KZ2X"), start);
+    hear_others(&mut lan, 1022, start + SECOND);
+    let later = start + 2 * SECOND;
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("K1MAL"), later), Onward::Port(UHF));
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), later), Onward::Port(UHF));
+}
+
+#[test]
+fn a_frame_for_a_station_bound_to_a_port_that_takes_no_part_goes_nowhere() {
+    let now = Instant::now();
+    let mut lan = lan_with_kz2x_bound_to_uhf();
+    lan.set_taking_part(vec![VHF, SHF]);
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), now), Onward::Nowhere);
+    assert_eq!(lan.leaves_by(Hop::Ax25(id("KZ2X")), VHF, now), Onward::Nowhere);
 }
 
 #[test]

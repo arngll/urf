@@ -61,6 +61,7 @@ impl Mac {
                 ..Answers::default()
             }),
             switch: None,
+            bound: Vec::new(),
             digipeat: Digipeat::On,
             digipeat_n_n: Vec::new(),
             digipeat_preempt: None,
@@ -181,6 +182,11 @@ impl Mac {
 
     pub(crate) fn with_switch(mut self, name: &str) -> Self {
         self.switch = Some(name.into());
+        self
+    }
+
+    pub(crate) fn with_bound(mut self, stations: &[protocol::hops::Hop]) -> Self {
+        self.bound = stations.to_vec();
         self
     }
 
