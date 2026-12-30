@@ -60,6 +60,7 @@ fn station_lines(sc: &urf_config::Config) -> Vec<String> {
     if let Some(rose) = &sc.rose {
         out.push(rose_line(&rose.node, &sc.held().rose));
         out.extend(rose.routes.iter().map(rose_route));
+        out.extend(rose.named_nodes.iter().map(rose_named_node));
         out.extend(rose.node.far_ends.iter().map(rose_prefix));
     }
     out.extend(sc.flexnet.iter().flat_map(flexnet_lines));
@@ -146,6 +147,10 @@ fn rose_line(node: &rose::wire::Node, held: &BTreeSet<urf::rose::Address>) -> St
 fn rose_route(route: &rose::wire::Route) -> String {
     let prefix = digits_and_mask(&route.prefix.prefix(route.digits.get()));
     format!("rose route {prefix}: via {} on port {}", route.neighbor, route.port)
+}
+
+fn rose_named_node(node: &rose::wire::NamedNode) -> String {
+    format!("rose node {}: at {}", node.ax25, node.address)
 }
 
 fn rose_prefix((prefix, options): (&Prefix, &BTreeSet<rose::wire::Workaround>)) -> String {

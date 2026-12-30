@@ -174,7 +174,9 @@ configuration names, and keeps them and its services running
    `rose`, `flexnet`, `arngll` and `port` blocks give the rest, in the grammar
    `packetctl.kdl` shares.  The `route` lines of the `netrom` and
    `rose` blocks are the static routes, and
-   packetd's locked routes are made to match them exactly.  stationd then
+   packetd's locked routes are made to match them exactly.  packetd's
+   named ROSE nodes are made to match the `node` lines of the `rose`
+   block in the same way.  stationd then
    sends `ServeClients`, connects to the client socket, opens its
    listeners, and sends `StartPorts`, so the first call finds the station
    ready.  When its registration ends because packetd restarted, it goes

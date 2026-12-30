@@ -36,6 +36,7 @@ pub struct Netrom {
 pub struct Rose {
     pub node: rose::wire::Node,
     pub routes: Vec<rose::wire::Route>,
+    pub named_nodes: Vec<rose::wire::NamedNode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,6 +175,7 @@ pub struct Identity {
     pub station: station::wire::Identity,
     pub neighbors: Vec<Neighbor>,
     pub routes: Vec<rose::wire::Route>,
+    pub rose_nodes: Vec<rose::wire::NamedNode>,
 }
 
 impl Identity {
@@ -210,6 +212,7 @@ impl Identity {
                 ports,
             ),
             routes,
+            rose_nodes: rose.map_or_else(Vec::new, |rose| rose.named_nodes.clone()),
         }
     }
 
@@ -224,14 +227,21 @@ impl Identity {
     }
 
     async fn apply_neighbors_and_routes(&self, control: &Control) -> Result<(), Error> {
-        for stale in stale_routes(&control.routes().await?.rose, &self.routes) {
+        let there = control.routes().await?;
+        for stale in stale_routes(&there.rose, &self.routes) {
             control.route_remove(stale).await?;
+        }
+        for stale in there.rose_nodes.iter().filter(|node| !self.rose_nodes.contains(node)) {
+            control.route_remove(RouteRemove::RoseNode(*stale)).await?;
         }
         for neighbor in &self.neighbors {
             control.neighbor_add(neighbor.clone()).await?;
         }
         for route in &self.routes {
             control.route_add(RouteAdd::Rose(route.clone())).await?;
+        }
+        for node in &self.rose_nodes {
+            control.route_add(RouteAdd::RoseNode(*node)).await?;
         }
         Ok(())
     }

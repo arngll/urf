@@ -82,10 +82,10 @@ propagate with `?`.
 **`--check`.**  `stationd --check station.kdl` reads the file and runs
 the schema audit and the value parsing.  If both pass, it prints one
 line per thing that would run (the identity, each static NET/ROM and
-ROSE route, each ROSE prefix with its options, each port's addresses and
-neighbors, packetd, each program that stationd would start with its
-arguments, each listener with its bindings, each service with the
-addresses it answers at and the ports that limit them, each `spawn`
+ROSE route, each named ROSE node, each ROSE prefix with its options,
+each port's addresses and neighbors, packetd, each program that stationd
+would start with its arguments, each listener with its bindings, each service
+with the addresses it answers at and the ports that limit them, each `spawn`
 program with how it is attached, each beacon with its destination, ports
 and interval, each forwarding partner with its protocol and route, APRS,
 ISP, and the idle limit if it is not five minutes) and exits 0.

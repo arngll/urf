@@ -1,9 +1,10 @@
 # packetctl
 
-packetctl sets packetd's station identity, neighbors and ROSE routes,
-and tells packetd to serve its clients and start its ports.  It also
-shows what packetd measures on each port ("The ports", below) and the
-frames that packetd sends and receives ("Watching the frames", below).
+packetctl sets packetd's station identity, neighbors, ROSE routes and
+named ROSE nodes, and tells packetd to serve its clients and start its
+ports.  It also shows what packetd measures on each port ("The ports",
+below) and the frames that packetd sends and receives ("Watching the
+frames", below).
 It configures packetd over `packet.v1.Control` (packet-api.md, "The
 Station"), which packetd serves on its control socket.  packetd's own
 configuration holds no callsign, alias, address, neighbor or route, so
@@ -36,7 +37,7 @@ packetd restarts.
 
 | Command | Does |
 |---|---|
-| `packetctl apply` | Makes packetd's configured neighbors, ROSE routes and identity match the file.  It removes the routes the file does not list, adds the neighbors and routes it does, sends `Configure` with the whole identity from the file, and then removes the neighbors the file does not list.  The identity goes after the neighbors so that a node that starts knows them before it answers them, and it is sent even if packetd refuses a neighbor or a route.  The neighbors are removed last because packetd refuses to remove one that a ROSE route or the FlexNet node in force still names.  Routes for the same prefix end in the order the file gives them: one that packetd has out of that order is removed and added again.  What packetd has learned is left alone.  Prints the generation in force. |
+| `packetctl apply` | Makes packetd's configured neighbors, ROSE routes, named ROSE nodes and identity match the file.  It removes the routes and named nodes the file does not list, adds the neighbors, routes and named nodes it does, sends `Configure` with the whole identity from the file, and then removes the neighbors the file does not list.  The identity goes after the neighbors so that a node that starts knows them before it answers them, and it is sent even if packetd refuses a neighbor or a route.  The neighbors are removed last because packetd refuses to remove one that a ROSE route or the FlexNet node in force still names.  Routes for the same prefix end in the order the file gives them: one that packetd has out of that order is removed and added again.  What packetd has learned is left alone.  Prints the generation in force. |
 | `packetctl up` | Tells packetd to serve its clients (`ServeClients`) and then to start its ports (`StartPorts`).  Prints a line for each, which says whether it was already done; doing it again has no effect.  If packetd's configuration has no `clients` stanza, as a digipeater's need not, `up` says that no clients are served and starts the ports.  If packetd cannot create the client socket, `up` says so and fails, and does not start the ports. |
 | `packetctl --check` | Reads the file and prints what `apply` would send, without connecting to packetd. |
 | `packetctl identity` | Prints the identity in force (`Configuration`).  The ROSE node's prefix blocks follow the node, one to a line, in the syntax of the file, and the FlexNet node's neighbors follow it. |
@@ -151,6 +152,7 @@ rose {
     ax25 "KZ2X"
     address "2403110100"
     route "2403110" via="KA5D-7" port="ka5d"
+    node "2403110300" "N7LEM-9"
     prefix "2080" {
         options {
             message-per-packet
@@ -189,6 +191,7 @@ port "vhf1" {
 | `netrom { route NEIGHBOR port= quality= inp3= negative-limit= }` | A static NET/ROM route.  The neighbor is locked on the port at the quality given, 1 to 255, and packetd brings up the link to it and keeps it up.  With `inp3=#true`, packetd also measures the link with INP3.  `negative-limit="30s"`, which only a neighbor with `inp3=#true` can have, is how long the link may take to accept word that a node is lost or further away.  When it takes longer, packetd drops the link and makes it again, as INP3 asks.  The limit is a time more than zero, with its unit, and is 10 s if not given; a slow link with a large window may need more.  `negative-limit="none"` leaves a slow link up (interop-gaps.md, "INP3 without a limit for negative news"). |
 | `rose { ax25; address ... }` | The ROSE node: the AX.25 address of its links, and every X.121 address it answers for, with one `address` for each.  Without this block packetd runs no ROSE. |
 | `rose { route PREFIX via= port= mask= }` | A static ROSE route: calls for addresses that begin with the prefix, 1 to 10 digits, go to the neighbor `via` on the port.  `mask` is the number of digits that must match, and defaults to the length of the prefix.  Routes for the same prefix are tried in the order the file gives them. |
+| `rose { node X121 AX25 }` | A ROSE node that a caller can reach: its ten-digit X.121 address and its AX.25 address.  packetd gives the list to its clients and routes nothing by it, so a call to the node needs a `route` for its address.  An AX.25 address may be given only once, and two may name one X.121 address. |
 | `rose { prefix PREFIX mask= { options { NAME ... } } }` | A prefix block: the options for calls whose far end has an address that begins with the prefix, one name to a line.  Each is a workaround for an erratum in the ROSE implementation there: `long-data-packets`, `message-per-packet`, `nointerrupts`, `resend-after-reset` or `confirms-collisions` (linux-ax25-errata.md, "Options").  The prefix and `mask` are written as they are for a route, and a prefix may be given only once.  packetctl refuses an option that only a neighbor can have, a name packetd does not know, a prefix block without options, and an `options` block under a `route`. |
 | `flexnet { id; highest_ssid }` | The FlexNet node.  `id` is the address that its links to the neighbors come from, and may be the NET/ROM node's `id` or the ROSE node's `ax25`.  The node answers for the SSIDs from that of `id` to `highest_ssid`, which is 0 to 15 and not below it; without `highest_ssid` it answers for `id` alone.  Without this block packetd runs no FlexNet. |
 | `flexnet { neighbor NEIGHBOR port= passive= }` | A FlexNet node on the port, which `apply` also configures as a neighbor.  packetd places the link to it, or with `passive=#true` only answers it.  A neighbor may be given only once, and may not be an address in the node's own range. |

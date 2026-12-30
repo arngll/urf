@@ -208,7 +208,8 @@ fn lines(lines: impl IntoIterator<Item = String>) -> String {
 pub(crate) fn describe(identity: &Identity) -> String {
     let neighbors = identity.neighbors.iter().map(neighbor);
     let routes = identity.routes.iter().map(rose_route);
-    lines(station(&identity.station).into_iter().chain(neighbors).chain(routes))
+    let rose_nodes = identity.rose_nodes.iter().map(rose_named_node);
+    lines(station(&identity.station).into_iter().chain(neighbors).chain(routes).chain(rose_nodes))
 }
 
 pub(crate) fn configured(configuration: &Configuration) -> String {

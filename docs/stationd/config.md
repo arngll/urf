@@ -19,8 +19,9 @@ address, its X.121 address and the other addresses it covers, which are
 the rest of the `rose` block's, those that `reserve` holds and those of
 lsockemud's interfaces.  Each static ROSE route follows, with its
 neighbor, its port and the digits that an address must begin with to
-take it, and then each `prefix` block with its options, in the order of
-the prefixes' digits.  The station's ARNGLL address and the reserved
+take it, then each ROSE node that a `node` line names, with its address,
+and then each `prefix` block with its options, in the order of the
+prefixes' digits.  The station's ARNGLL address and the reserved
 addresses have a line each.  Then come the `port` blocks.  A port that
 has an address of its own, or addresses that it digipeats for, has a
 line that gives them.  After it comes each neighbor that the block
@@ -307,13 +308,24 @@ bind an address until packetd has it.
 
 ## `rose` (stationd)
 
-The ROSE node, in the same grammar as `packetctl.kdl`.
+The ROSE node, in the same grammar as `packetctl.kdl`:
+
+```kdl
+rose {
+    ax25 "KZ2X-10"
+    address "3100617401"
+    route "2080" via="F6BVP-11" port="f6bvp"
+    node "2080175526" "F6BVP-10"
+    node "2080175520" "F6BVP-8"
+}
+```
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `rose.ax25` | station ID | required in the block | The AX.25 address of the node's links. |
 | `rose.address` | X.121 address, repeats | required in the block | The node's ten-digit addresses: `address "3100555123"`.  ROSE has no port numbers: the callsign called at an address chooses the service.  At each of these addresses the node answers a call to `station.id` or to `rose.ax25`, and each service answers a call to a station ID it has an `address ax25` line for, unless that line limits it with `ports=`. |
 | `rose.route` | prefix, `via=`, `port=`, `mask=`, repeats | none | A static ROSE route: `route "3100" via="VK2DOT" port="vhf" mask=4`, the prefix 1 to 10 digits, the mask 0 to 10 significant digits and by default the prefix's length. |
+| `rose.node` | X.121 address, station ID, repeats | none | A ROSE node that a caller can reach, given by its ten-digit address and its AX.25 address: `node "2080175526" "F6BVP-10"`.  ROSE nodes do not announce their addresses, so the station knows only those listed here.  packetd holds the list and gives it to its clients.  A line routes nothing, so the address needs a `rose.route` too.  Each station ID may appear only once, and two may name one address. |
 | `rose.route.options` | refused | none | A route has no options.  The options of a call depend on the far end's address, and are set in `rose.prefix`. |
 | `rose.prefix` | prefix, `mask=`, `options`, repeats | none | A prefix block sets the options for calls whose far end has an X.121 address beginning with the prefix: `prefix "2080" { options { message-per-packet } }`.  The prefix is 1 to 10 digits.  The mask, 0 to 10, is the number of digits that must match, by default all that are written.  Each prefix may appear only once.  A call gets the options of the longest prefix that matches its far end's address, whatever route it takes, and also those of its neighbor (packet-api.md, "Identity"). |
 | `rose.prefix.options` | option names, one to a line | required in the block | The options for those calls, each a workaround for an erratum of the ROSE implementation at the far end.  The names are `long-data-packets`, `message-per-packet`, `nointerrupts`, `resend-after-reset` and `confirms-collisions`, which a neighbor may also have; a neighbor's other options are refused here (linux-ax25-errata.md, "Options"). |

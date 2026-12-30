@@ -47,6 +47,7 @@ pub static ROSE: Section = Section {
             Type::Entries(&ROSE_ROUTE),
             Args { positional: Positional::Exactly(1), properties: &["via", "port", "mask"] },
         ),
+        with("node", Type::Values, values(2)),
         with(
             "prefix",
             Type::Entries(&PREFIX),
@@ -280,7 +281,25 @@ impl fmt::Display for NegativeLimit {
 pub fn rose(doc: &KdlDocument) -> Result<Rose, Refused> {
     let node = rose_node(doc)?;
     let routes = nodes_named(doc, "route").map(rose_route).collect::<Result<Vec<_>, _>>()?;
-    Ok(Rose { node, routes })
+    Ok(Rose { node, routes, named_nodes: rose_named_nodes(doc)? })
+}
+
+fn rose_named_nodes(doc: &KdlDocument) -> Result<Vec<rose::wire::NamedNode>, Refused> {
+    const KEY: &str = "rose node";
+    let mut named: Vec<rose::wire::NamedNode> = Vec::new();
+    for node in nodes_named(doc, "node") {
+        let address = x121(KEY, positional(node, KEY)?)?;
+        let ax25 = node
+            .get(1)
+            .and_then(KdlValue::as_string)
+            .ok_or_else(|| Refused::Missing(format!("{KEY} {address}")))?;
+        let ax25 = station_id_of(KEY, ax25)?;
+        if named.iter().any(|other| other.ax25 == ax25) {
+            return Err(invalid(KEY, ax25, "listed twice"));
+        }
+        named.push(rose::wire::NamedNode { ax25, address });
+    }
+    Ok(named)
 }
 
 fn rose_node(doc: &KdlDocument) -> Result<rose::wire::Node, Refused> {

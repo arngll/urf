@@ -101,6 +101,7 @@ fn rose(rose: &identity::Rose) -> KdlNode {
     let addresses = std::iter::once(&rose.node.address).chain(&rose.node.coverage);
     c.extend(addresses.map(|a| value("address", a.digits())));
     c.extend(rose.routes.iter().map(rose_route));
+    c.extend(rose.named_nodes.iter().map(rose_named_node));
     c.extend(rose.node.far_ends.iter().map(prefix_block));
     block("rose", c)
 }
@@ -132,6 +133,10 @@ fn rose_route(route: &rose::wire::Route) -> KdlNode {
             prop("mask", KdlValue::Integer(i128::from(route.digits.get()))),
         ],
     )
+}
+
+fn rose_named_node(named: &rose::wire::NamedNode) -> KdlNode {
+    node("node", [entry(named.address.digits()), entry(named.ax25.to_string())])
 }
 
 fn prefix_block((prefix, options): (&Prefix, &BTreeSet<rose::wire::Workaround>)) -> KdlNode {
