@@ -1086,9 +1086,19 @@ node.  FluxNet sends each frame of an AXUDP port to every peer of the
 port, so each packetd also hears what FluxNet sends the other, and the
 frames that the tests list include those.
 
-Not yet tried against FluxNet are a configured neighbor, a call and a UI
-frame through packetd's node, a withdrawal, and the search.  After
-FluxNet comes a FlexNet or XNet node on the air or over AXUDP.
+The last test puts one packetd between another and FluxNet, so that the
+farther packetd hears only the nearer one.  FluxNet's node then lists
+the farther packetd as a destination through the nearer at a cost of 3,
+which it can only have from what the nearer one announced.  A client of
+the farther packetd calls FluxNet's node and gives no route.  The call
+goes to the nearer node, which joins it to a link of its own to FluxNet,
+and FluxNet's node answers the user.  The test asserts the destinations
+of each packetd, what FluxNet lists, and the path of every unnumbered
+frame of the call at the nearer node.
+
+Not yet tried against FluxNet are a configured neighbor, a UI frame
+through a node, a withdrawal, and the search.  After FluxNet comes a
+FlexNet or XNet node on the air or over AXUDP.
 
 FluxNet's AX.25 answers neither an XID nor a SABME.  It says nothing to
 either.  When packetd has not been told a station's version it sends

@@ -14,6 +14,7 @@ use interop::packetd::{
 use testkit::packetd::Bins;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Receiver;
+use urf::ax25;
 use urf::flexnet::Addresses;
 use urf::flexnet::wire::Destination;
 use urf::monitor::Frame;
@@ -29,25 +30,48 @@ const AXUDP_GUEST: u16 = 10193;
 const PATIENCE: Duration = Duration::from_secs(90);
 const BETWEEN_LISTINGS: Duration = Duration::from_millis(200);
 
+type Call = (ax25::wire::Name, ax25::wire::Dial);
+
+fn by_the_table((from, dial): Call) -> Call {
+    (from, ax25::wire::Dial { port: None, ..dial })
+}
+
+struct Route {
+    to: &'static str,
+    udp: u16,
+}
+
+const TO_N1FLX: Route = Route { to: "N1FLX", udp: AXUDP_GUEST };
+
 struct Ours {
     call: &'static str,
     udp: u16,
     told_speak_v20: &'static [&'static str],
+    routes: &'static [Route],
 }
 
-const K1URF: Ours = Ours { call: "K1URF", udp: 10294, told_speak_v20: &[] };
+const K1URF: Ours =
+    Ours { call: "K1URF", udp: 10294, told_speak_v20: &["N1FLX"], routes: &[TO_N1FLX] };
 
 impl Ours {
     fn log_name(&self) -> String {
         format!("{}.log", self.call.to_lowercase())
     }
+
+    fn hears_fluxnet(&self) -> bool {
+        self.routes.iter().any(|route| route.udp == AXUDP_GUEST)
+    }
 }
 
-fn start_ipmodemd(bins: &Bins, dir: &LogDir, ours: &Ours, fluxnet: &str) -> (ChildGuard, Address) {
+fn start_ipmodemd(bins: &Bins, dir: &LogDir, ours: &Ours) -> (ChildGuard, Address) {
+    let routes: String = ours
+        .routes
+        .iter()
+        .map(|Route { to, udp }| format!("    route \"{to}\" udp \"udp0\" \"127.0.0.1\" {udp}\n"))
+        .collect();
     let file = format!(
         "socket \"udp0\" bind udp \"127.0.0.1\" {}\n\
-         channel \"{PORT}\" {{\n    broadcast \"FLXNET\"\n    \
-         route \"{fluxnet}\" udp \"udp0\" \"127.0.0.1\" {AXUDP_GUEST}\n}}\n",
+         channel \"{PORT}\" {{\n    broadcast \"FLXNET\"\n{routes}}}\n",
         ours.udp
     );
     let log = dir.join(format!("ipmodemd-for-{}", ours.log_name()));
@@ -55,7 +79,11 @@ fn start_ipmodemd(bins: &Bins, dir: &LogDir, ours: &Ours, fluxnet: &str) -> (Chi
 }
 
 fn start_fluxnet(guest: &Guest, node: &str, ours: &[Ours]) -> Program {
-    let peers: Vec<String> = ours.iter().map(|ours| format!("\"10.0.2.2:{}\"", ours.udp)).collect();
+    let peers: Vec<String> = ours
+        .iter()
+        .filter(|ours| ours.hears_fluxnet())
+        .map(|ours| format!("\"10.0.2.2:{}\"", ours.udp))
+        .collect();
     let config = format!(
         "mycall = \"{node}-15\"\n\n\
          [node]\ncall = \"{node}\"\nssid_lo = 0\nssid_hi = 3\n\n\
@@ -78,8 +106,8 @@ struct Node {
 }
 
 impl Node {
-    fn start(runtime: &Runtime, bins: &Bins, dir: &LogDir, ours: &Ours, fluxnet: &str) -> Self {
-        let (ipmodemd, modem) = start_ipmodemd(bins, dir, ours, fluxnet);
+    fn start(runtime: &Runtime, bins: &Bins, dir: &LogDir, ours: &Ours) -> Self {
+        let (ipmodemd, modem) = start_ipmodemd(bins, dir, ours);
         let peers: String = ours
             .told_speak_v20
             .iter()
@@ -98,7 +126,6 @@ impl Node {
 }
 
 struct Network {
-    fluxnet_node: &'static str,
     runtime: Runtime,
     fluxnet: Program,
     packetd_logs: Vec<PathBuf>,
@@ -106,16 +133,15 @@ struct Network {
 }
 
 impl Network {
-    fn start<const N: usize>(fluxnet_node: &'static str, ours: &[Ours; N]) -> (Self, [Node; N]) {
+    fn start<const N: usize>(fluxnet_node: &str, ours: &[Ours; N]) -> (Self, [Node; N]) {
         let guest = Guest::reset();
         let dir = log_dir();
         let bins = bins();
         let runtime = Runtime::new().unwrap();
         let packetd_logs = ours.iter().map(|ours| dir.join(ours.log_name())).collect();
-        let packetds =
-            ours.each_ref().map(|ours| Node::start(&runtime, &bins, &dir, ours, fluxnet_node));
+        let packetds = ours.each_ref().map(|ours| Node::start(&runtime, &bins, &dir, ours));
         let fluxnet = start_fluxnet(&guest, fluxnet_node, ours);
-        (Self { fluxnet_node, runtime, fluxnet, packetd_logs, _dir: dir }, packetds)
+        (Self { runtime, fluxnet, packetd_logs, _dir: dir }, packetds)
     }
 
     fn within<T>(&self, what: &str, future: impl Future<Output = T>) -> T {
@@ -149,10 +175,9 @@ impl Network {
         })
     }
 
-    fn fluxnet_lists_destinations_for_a_user(&self, packetd: &Node, awaited: &str) -> String {
+    fn fluxnet_lists_destinations(&self, packetd: &Node, call: Call, awaited: &str) -> String {
         self.within("FluxNet's listing of its destinations", async {
-            let dial = ax25_dial(self.fluxnet_node, USER, PORT);
-            let mut user = connected::<Ax25>(&packetd.client_socket, dial).await;
+            let mut user = connected::<Ax25>(&packetd.client_socket, call).await;
             let banner = until_prompted(&mut user).await;
             let destinations = loop {
                 user.say("N").await;
@@ -208,7 +233,8 @@ fn hellos_of(network: &Network, packetd: &mut Node, ends: [&str; 2]) -> Vec<Fram
 
 #[test]
 fn fluxnet_finds_packetd_by_its_announcement_and_places_the_link() {
-    let k1urf = Ours { told_speak_v20: &["FX1NOD"], ..K1URF };
+    let to_fx1nod = &[Route { to: "FX1NOD", udp: AXUDP_GUEST }];
+    let k1urf = Ours { told_speak_v20: &["FX1NOD"], routes: to_fx1nod, ..K1URF };
     let (network, [mut k1urf]) = Network::start("FX1NOD", &[k1urf]);
     assert_eq!(network.destinations_of(&k1urf), [through("FX1NOD", "FX1NOD", Ssid::S3, 1)]);
     let frames = hellos_of(&network, &mut k1urf, ["K1URF", "FX1NOD"]);
@@ -221,7 +247,7 @@ fn fluxnet_finds_packetd_by_its_announcement_and_places_the_link() {
     assert_eq!(first_text(&frames, "K1URF", "FX1NOD").as_deref(), Some("05   \r"));
     assert_eq!(first_text(&frames, "FX1NOD", "K1URF").as_deref(), Some("03   \r"));
     assert_eq!(
-        network.fluxnet_lists_destinations_for_a_user(&k1urf, "K1URF"),
+        network.fluxnet_lists_destinations(&k1urf, ax25_dial("FX1NOD", USER, PORT), "K1URF"),
         "[FluxNet node FX1NOD]  type HELP\r=>Destinations:\r  FX1NOD via local (0)\r  \
          K1URF via K1URF (1)\r=>73!\r"
     );
@@ -229,8 +255,7 @@ fn fluxnet_finds_packetd_by_its_announcement_and_places_the_link() {
 
 #[test]
 fn packetd_finds_fluxnet_by_its_announcement_and_places_the_link() {
-    let k1urf = Ours { told_speak_v20: &["N1FLX"], ..K1URF };
-    let (network, [mut k1urf]) = Network::start("N1FLX", &[k1urf]);
+    let (network, [mut k1urf]) = Network::start("N1FLX", &[K1URF]);
     assert_eq!(network.destinations_of(&k1urf), [through("N1FLX", "N1FLX", Ssid::S3, 1)]);
     let frames = hellos_of(&network, &mut k1urf, ["K1URF", "N1FLX"]);
     assert_eq!(
@@ -242,7 +267,7 @@ fn packetd_finds_fluxnet_by_its_announcement_and_places_the_link() {
     assert_eq!(first_text(&frames, "K1URF", "N1FLX").as_deref(), Some("05   \r"));
     assert_eq!(first_text(&frames, "N1FLX", "K1URF").as_deref(), Some("03   \r"));
     assert_eq!(
-        network.fluxnet_lists_destinations_for_a_user(&k1urf, "K1URF"),
+        network.fluxnet_lists_destinations(&k1urf, ax25_dial("N1FLX", USER, PORT), "K1URF"),
         "[FluxNet node N1FLX]  type HELP\r=>Destinations:\r  N1FLX via local (0)\r  \
          K1URF via K1URF (1)\r=>73!\r"
     );
@@ -250,7 +275,8 @@ fn packetd_finds_fluxnet_by_its_announcement_and_places_the_link() {
 
 #[test]
 fn packetd_told_nothing_of_fluxnets_version_joins_once_its_xids_and_sabmes_go_unanswered() {
-    let (network, [mut k1urf]) = Network::start("N1FLX", &[K1URF]);
+    let k1urf = Ours { told_speak_v20: &[], ..K1URF };
+    let (network, [mut k1urf]) = Network::start("N1FLX", &[k1urf]);
     let [found] = network.destinations_of(&k1urf);
     assert_eq!(found.neighbor, id("N1FLX"), "{}", network.log());
     let frames = hellos_of(&network, &mut k1urf, ["K1URF", "N1FLX"]);
@@ -265,7 +291,8 @@ fn packetd_told_nothing_of_fluxnets_version_joins_once_its_xids_and_sabmes_go_un
     );
 }
 
-const W3URF: Ours = Ours { call: "W3URF", udp: 10295, told_speak_v20: &["N1FLX"] };
+const W3URF: Ours =
+    Ours { call: "W3URF", udp: 10295, told_speak_v20: &["N1FLX"], routes: &[TO_N1FLX] };
 
 struct Crossed {
     heard_by_the_caller: String,
@@ -293,9 +320,8 @@ fn call_across_fluxnet(caller: &str) -> Crossed {
                 answerer.hang_up().await;
                 heard
             });
-            let (from, mut dial) = ax25_dial("W3URF-2", caller, PORT);
-            dial.port = None;
-            let mut user = connected::<Ax25>(&k1urf.client_socket, (from, dial)).await;
+            let call = by_the_table(ax25_dial("W3URF-2", caller, PORT));
+            let mut user = connected::<Ax25>(&k1urf.client_socket, call).await;
             user.say("ping").await;
             let heard = user.read_to_end().await;
             (heard, answering.await.unwrap())
@@ -369,6 +395,50 @@ fn a_users_call_through_one_packetd_to_an_address_of_another_names_the_node_it_e
             "W3URF-2>K2USR via N1FLX,K1URF DISC p",
             "K2USR>W3URF-2 via K1URF*,N1FLX* UA f",
             "W3URF-2>K2USR via N1FLX*,K1URF DISC p",
+        ]
+    );
+}
+
+#[test]
+fn fluxnet_learns_of_a_packetd_beyond_another_and_takes_a_call_that_the_nearer_passes_on() {
+    let k1urf = Ours { routes: &[TO_N1FLX, Route { to: "W3URF", udp: W3URF.udp }], ..K1URF };
+    let w3urf = Ours { routes: &[Route { to: "K1URF", udp: K1URF.udp }], ..W3URF };
+    let (network, [mut k1urf, w3urf]) = Network::start("N1FLX", &[k1urf, w3urf]);
+    assert_eq!(
+        network.destinations_of(&k1urf),
+        [through("N1FLX", "N1FLX", Ssid::S3, 1), through("W3URF", "W3URF", Ssid::S5, 1)],
+        "{}",
+        network.log()
+    );
+    assert_eq!(
+        network.destinations_of(&w3urf),
+        [through("K1URF", "K1URF", Ssid::S5, 1), through("K1URF", "N1FLX", Ssid::S3, 3)],
+        "{}",
+        network.log()
+    );
+    let call = by_the_table(ax25_dial("N1FLX", "W3URF-1", PORT));
+    assert_eq!(
+        network.fluxnet_lists_destinations(&w3urf, call, "W3URF"),
+        "[FluxNet node N1FLX]  type HELP\r=>Destinations:\r  N1FLX via local (0)\r  \
+         K1URF via K1URF (1)\r  W3URF via K1URF (3)\r=>73!\r"
+    );
+    let of_the_call =
+        |frames: &[Frame]| unnumbered_with_paths(&between(frames, ["W3URF-1", "N1FLX"]));
+    let frames =
+        network.frames_once(&mut k1urf, "the call's frames at the node between", |frames| {
+            of_the_call(frames).len() == 8
+        });
+    assert_eq!(
+        of_the_call(&frames),
+        [
+            "W3URF-1>N1FLX via K1URF SABM p",
+            "W3URF-1>N1FLX via K1URF* SABM p",
+            "N1FLX>W3URF-1 via K1URF UA f",
+            "N1FLX>W3URF-1 via K1URF* UA f",
+            "N1FLX>W3URF-1 via K1URF DISC p",
+            "W3URF-1>N1FLX via K1URF* UA f",
+            "N1FLX>W3URF-1 via K1URF* DISC p",
+            "W3URF-1>N1FLX via K1URF UA f",
         ]
     );
 }
