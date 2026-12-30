@@ -101,7 +101,7 @@ fn a_restart_of_a_live_interface_clears_its_calls() {
         first,
         Effects {
             transmit: vec![RESTART_CONFIRMATION, call_accepted(1)],
-            t0: None,
+            t0: Some(TimerChange::Stop),
             calls_cleared: false,
         },
         "{asked:?}"
@@ -130,17 +130,18 @@ fn restarted_with_ours_unanswered(when_crossed: Role) -> Neighbor {
     assert_eq!(a.restart().transmit, vec![RESTART_REQUEST]);
     assert_eq!(
         a.on_channel_zero(&restart_request(), when_crossed),
-        Effects { transmit: vec![RESTART_CONFIRMATION], t0: None, calls_cleared: false }
+        Effects {
+            transmit: vec![RESTART_CONFIRMATION],
+            t0: Some(TimerChange::Stop),
+            calls_cleared: false,
+        }
     );
     a
 }
 
 fn restarts_crossed(when_crossed: Role) -> Neighbor {
     let mut a = restarted_with_ours_unanswered(when_crossed);
-    assert_eq!(
-        a.on_channel_zero(&restart_confirmation(), when_crossed),
-        Effects { transmit: vec![], t0: Some(TimerChange::Stop), calls_cleared: false }
-    );
+    assert_eq!(a.on_channel_zero(&restart_confirmation(), when_crossed), Effects::default());
     a
 }
 
@@ -183,10 +184,13 @@ fn an_end_whose_own_request_is_not_confirmed_is_the_dce_as_a_crossing_would_make
 }
 
 #[test]
-fn t0_running_out_on_a_link_the_neighbor_restarted_sends_nothing_and_changes_no_role() {
+fn an_end_whose_own_request_is_not_confirmed_asks_for_no_other_restart() {
     let mut a = restarted_with_ours_unanswered(Role::Dte);
-    assert_eq!(a.t0_expired(), Effects::default());
-    assert!(a.is_restarted());
+    assert_eq!(a.restart(), Effects::default());
+    assert_eq!(
+        a.send(call_accepted(1)),
+        Effects { transmit: vec![call_accepted(1)], ..Effects::default() }
+    );
     assert_eq!(a.role(), Role::Dce);
 }
 

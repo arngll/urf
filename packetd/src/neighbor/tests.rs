@@ -111,9 +111,9 @@ async fn polling_hears_a_link_come_up_and_go() {
         .expect("the link is there")
         .expect("room")
         .send(Received::Connected(session::Established::Loopback));
-    assert_eq!(links.poll(), Polled { up: vec![via()], lost: vec![], ended: vec![] });
+    assert_eq!(links.poll(), Polled { up: vec![via()], ..Polled::default() });
     drop(attachment);
-    assert_eq!(links.poll(), Polled { up: vec![], lost: vec![via()], ended: vec![] });
+    assert_eq!(links.poll(), Polled { lost: vec![via()], ..Polled::default() });
 }
 
 #[test]
@@ -217,12 +217,22 @@ fn polling_passes_over_data_and_losses() {
 }
 
 #[test]
-fn a_link_that_says_it_was_reset_is_up_again() {
+fn a_link_that_says_twice_it_was_reset_is_reset_once_and_still_up() {
     let (mut links, attachment) = carrying();
-    let reset = Received::Reset(Reset::FrameReject);
-    attachment.room().expect("the link is there").expect("room").send(reset);
-    assert_eq!(links.poll(), Polled { up: vec![via()], lost: vec![], ended: vec![] });
+    attachment.say(Received::Reset(Reset::FrameReject));
+    attachment.say(Received::Reset(Reset::Remote));
+    assert_eq!(links.poll(), Polled { reset: [via()].into(), ..Polled::default() });
     assert!(links.is_up(via()));
+}
+
+#[test]
+fn a_link_that_comes_up_and_is_reset_before_it_is_polled_has_only_come_up() {
+    let mut links: Links<u8> = Links::new(Owner::Rose, us());
+    let (attachment, session) = session::attach();
+    links.links.insert(via(), Link::new(us(), session, false));
+    attachment.say(Received::Connected(session::Established::Loopback));
+    attachment.say(Received::Reset(Reset::Remote));
+    assert_eq!(links.poll(), Polled { up: vec![via()], ..Polled::default() });
 }
 
 #[test]
@@ -401,7 +411,7 @@ fn a_link_ridden_is_up_once_it_says_so() {
         panic!("FlexNet's end")
     };
     link.say(Received::Connected(session::Established::Loopback));
-    assert_eq!(links.poll(), Polled { up: vec![via()], lost: vec![], ended: vec![] });
+    assert_eq!(links.poll(), Polled { up: vec![via()], ..Polled::default() });
     assert!(links.is_up(via()));
 }
 
@@ -601,7 +611,7 @@ fn a_link_let_go_is_asked_once_to_end_and_its_end_is_no_loss() {
     assert_eq!(links.own(via()), Some(&7), "kept while the link is up");
 
     attachment.send_closed(session::Closed::Normal);
-    assert_eq!(links.poll(), Polled { up: vec![], lost: vec![], ended: vec![via()] });
+    assert_eq!(links.poll(), Polled { ended: vec![via()], ..Polled::default() });
 }
 
 #[test]
@@ -613,7 +623,7 @@ fn a_link_let_go_that_the_neighbor_places_or_uses_again_is_lost_when_it_goes() {
     adopt(&mut links, via(), session);
     assert_eq!(links.own(via()), Some(&7), "the link has been up all the while");
     attachment.send_closed(session::Closed::Normal);
-    assert_eq!(links.poll(), Polled { up: vec![], lost: vec![via()], ended: vec![] });
+    assert_eq!(links.poll(), Polled { lost: vec![via()], ..Polled::default() });
 }
 
 #[test]
@@ -637,7 +647,7 @@ fn what_goes_to_a_neighbor_whose_link_was_let_go_is_held_for_a_link_placed_anew(
     };
     let up = Received::Connected(session::Established::Loopback);
     second.room().expect("the link is there").expect("room").send(up);
-    assert_eq!(links.poll(), Polled { up: vec![via()], lost: vec![], ended: vec![] });
+    assert_eq!(links.poll(), Polled { up: vec![via()], ..Polled::default() });
     assert!(!links.flush(via()));
     assert!(matches!(
         second.asked(),

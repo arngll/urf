@@ -269,3 +269,51 @@ fn a_call_that_must_move_and_has_no_other_channel_ends_and_the_neighbors_is_take
     assert_eq!(r.heard(), vec![]);
     assert_eq!(l.heard(), vec![on(lci(1), theirs)]);
 }
+
+fn starts_over(rose: &mut super::super::Rose, neighbor: &Neighbor) {
+    neighbor.link.say(crate::session::Received::Reset(crate::session::Reset::Remote));
+    let now = rose.now;
+    step_at(rose, now);
+}
+
+#[test]
+fn a_link_that_starts_over_clears_its_calls_and_takes_its_role_from_the_restart_that_follows() {
+    use crate::session::{Closed, Received};
+    let (mut rose, _switch) = rose_at(HERE);
+    let l = Neighbor::linked(&mut rose, "N0L");
+    let r = Neighbor::linked(&mut rose, "N0R");
+    route_through(&mut rose, &r);
+    accepted_from_l_to_r(&mut rose, &l, &r);
+    let (_ours, mut reader) = called_on(&mut rose, &r, lci(2));
+    r.sends(&mut rose, &on(lci(2), PacketBody::CallAccepted));
+    assert_eq!(connected_on(&mut reader), lci(2));
+
+    starts_over(&mut rose, &r);
+    assert_eq!(told(&mut reader), vec![Received::Closed(Closed::LinkFailure)]);
+    assert_eq!(l.heard(), vec![refused_here(lci(7), Cause::OutOfOrder, &here())]);
+    assert_eq!(r.heard(), vec![restart_request()]);
+
+    r.sends(&mut rose, &restart_confirmation());
+    assert_eq!(first_channel_to(&mut rose, &r), vec![lci(4095)]);
+}
+
+#[test]
+fn a_confirmation_after_the_link_starts_over_does_not_make_the_restarts_before_it_cross() {
+    let (mut rose, _switch) = rose_at(HERE);
+    let r = restarted_with_ours_unconfirmed(&mut rose, "N0R");
+    starts_over(&mut rose, &r);
+    assert_eq!(r.heard(), vec![restart_request()]);
+    r.sends(&mut rose, &restart_confirmation());
+    assert_eq!(first_channel_to(&mut rose, &r), vec![lci(4095)]);
+}
+
+#[test]
+fn a_call_not_yet_accepted_goes_to_the_next_neighbor_when_its_link_starts_over() {
+    let (mut rose, l, r) = switching();
+    let (_ours, mut reader) = called_on(&mut rose, &r, lci(1));
+    starts_over(&mut rose, &r);
+    assert_eq!(r.heard(), vec![restart_request()]);
+    assert_eq!(channels_heard(&l), vec![lci(1)]);
+    l.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    assert_eq!(connected_on(&mut reader), lci(1));
+}
