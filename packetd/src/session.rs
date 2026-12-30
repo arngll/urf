@@ -71,6 +71,7 @@ pub(crate) enum Request {
         data: Bytes,
     },
     Qualified(Bytes),
+    Flush,
     Ax25(Tuning<ax25::wire::Setting>),
     Netrom(Tuning<netrom::wire::Setting>),
     Rose(Tuning<rose::wire::Setting>),

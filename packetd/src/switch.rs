@@ -33,7 +33,7 @@ use urf::ax25::wire::{Setting, Workaround};
 use urf::flexnet::Addresses;
 use urf::monitor::wire::{How, Observed};
 use urf::packet::link::{Mode, Modulation, Reception};
-use urf::packet::wire::Settings;
+use urf::packet::wire::{Kind, Settings};
 use urf::station;
 use urf::station::wire::Step;
 use urf_protocol::ax25::Modulus;
@@ -807,8 +807,12 @@ pub(crate) fn idle_for(
     })
 }
 
-pub(crate) fn every_pid(settings: &[Setting]) -> bool {
-    settings.contains(&Setting::EveryPid(true))
+pub(crate) fn carries(settings: &[Setting], for_every_pid: impl FnOnce() -> Carries) -> Carries {
+    if settings.contains(&Setting::EveryPid(true)) {
+        for_every_pid()
+    } else {
+        Kind::of(settings).into()
+    }
 }
 
 pub(crate) fn paclen(settings: &[Setting]) -> Option<NonZeroU16> {
@@ -2183,7 +2187,7 @@ impl Handle {
         let held = crate::served::Held::abandoned_by(abandoned, move |decision| {
             if let crate::served::Decision::Accept(reply, settings) = decision {
                 let (attachment, session) = session::attach();
-                let carries = if every_pid(&settings) { for_every_pid } else { Carries::OnePid };
+                let carries = carries(&settings, || for_every_pid);
                 let accepted = call.accept(settings, attachment.carrying(carries));
                 reply.send(accepted.then_some(session));
             }
@@ -2499,7 +2503,7 @@ impl Handle {
         if_linked: IfLinked,
     ) -> Result<session::Session, CallRefused> {
         let asked = |params: LinkParams| params.dialing(settings);
-        let carries = if every_pid(settings) { self.every_pid_of(&key) } else { Carries::OnePid };
+        let carries = carries(settings, || self.every_pid_of(&key));
         let serve = serving(carries, paclen(settings));
         self.place_on(key, Route::through(via), given, asked, serve, if_linked)
     }
@@ -2512,7 +2516,7 @@ impl Handle {
         settings: &[Setting],
     ) -> Result<session::Session, CallRefused> {
         let asked = |params: LinkParams| params.dialing(settings);
-        let carries = if every_pid(settings) { Carries::Digipeated } else { Carries::OnePid };
+        let carries = carries(settings, || Carries::Digipeated);
         let serve = serving(carries, paclen(settings));
         let if_linked = IfLinked::Refuse(CallRefused::AlreadyLinked);
         self.place_on(key, route, given, asked, serve, if_linked)
@@ -2563,7 +2567,10 @@ impl Handle {
         if_linked: IfLinked,
     ) -> Result<session::Session, CallRefused> {
         let asked = |params: LinkParams| params.dialing(settings);
-        let serve = move |attachment| Served::Circuit(pid, attachment, paclen(settings));
+        let kind = Kind::of(settings);
+        let serve = move |attachment: session::Attachment| {
+            Served::Circuit(pid, attachment.carrying(kind.into()), paclen(settings))
+        };
         self.place_on(key, Route::through(via), given, asked, serve, if_linked)
     }
 

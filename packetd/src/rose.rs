@@ -759,7 +759,7 @@ impl Rose {
                 let Clear { cause, diagnostic } = clear.unwrap_or(GOODBYE);
                 self.drive(key, |c| c.goodbye(cause, diagnostic));
             }
-            Request::Ax25(_) | Request::Netrom(_) => {
+            Request::Flush | Request::Ax25(_) | Request::Netrom(_) => {
                 debug!(via = %key.0.id, lci = %key.1, ?request, "not ROSE's; dropped");
             }
         }

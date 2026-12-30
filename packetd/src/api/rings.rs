@@ -349,6 +349,7 @@ impl Rings for Ax25 {
         match setting {
             ax25::wire::Setting::Pid(pid) => *pid == caller.pid,
             ax25::wire::Setting::EveryPid(_) => caller.pid == ax25::wire::ClientPid::TEXT,
+            ax25::wire::Setting::Stream(_) => true,
             _ => false,
         }
     }
@@ -487,22 +488,20 @@ impl Rings for Ax25 {
         settings: &[ax25::wire::Setting],
         switch: &switch::Handle,
     ) -> Carries {
-        if !switch::every_pid(settings) {
-            return Carries::OnePid;
-        }
-        match endpoint.role {
+        switch::carries(settings, || match endpoint.role {
             ax25::wire::Role::Digipeater(_) => Carries::Digipeated,
             ax25::wire::Role::Station { .. } | ax25::wire::Role::CallsOnly(_) => {
                 let port = switch.port_named(caller.link.port.as_ref()).unwrap_or(port::LOCAL);
                 switch.every_pid_of(&LinkKey { port, remote: caller.remote, local: caller.local })
             }
-        }
+        })
     }
 
     fn own(established: &ax25::wire::Established, carries: &Carries) -> Vec<ax25::wire::Setting> {
         let pid = ax25::wire::ClientPid::try_from(established.effective.pid).ok();
         let every_pid = ax25::wire::Setting::EveryPid(carries.every_pid());
-        pid.map(ax25::wire::Setting::Pid).into_iter().chain([every_pid]).collect()
+        let stream = ax25::wire::Setting::Stream(carries.is_stream());
+        pid.map(ax25::wire::Setting::Pid).into_iter().chain([every_pid, stream]).collect()
     }
 
     fn pid(own: &[ax25::wire::Setting]) -> Pid {

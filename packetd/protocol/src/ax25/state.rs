@@ -1533,6 +1533,10 @@ impl Connected {
         (self.enquire(ctx), effects)
     }
 
+    pub(crate) fn can_send(&self) -> bool {
+        !self.flow.contains(Busy::TX) && !self.windows.tx.is_full()
+    }
+
     /// Upper layer requests data transmission.  Returns `Err(data)` if
     /// the send window is full or the peer is busy, giving the data back.
     /// Upper layer requests data transmission.
@@ -1555,7 +1559,7 @@ impl Connected {
         // would use, and its XID only asks whether the far end agrees
         // about the modulus, so waiting would cost a round trip on
         // every inbound link, and a T1 where the far end does no XID.
-        if self.flow.contains(Busy::TX) {
+        if !self.can_send() {
             return Err(data);
         }
         let was_idle = self.windows.tx.outstanding() == 0;

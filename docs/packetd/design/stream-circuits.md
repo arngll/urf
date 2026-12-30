@@ -7,7 +7,9 @@ decide where each frame is cut.  The second is the **effective packet
 size**, the size at which packetd cuts a stream at a given moment, which
 moves between a floor and the configured paclen as the channel changes.
 
-Nothing here is built.  The open points are listed at the end.
+Of the stages below, the first is built for AX.25 circuits.  NET/ROM and
+ROSE circuits do not take the option yet.  The open points are listed at
+the end.
 
 ## Problem
 
@@ -146,9 +148,33 @@ seconds, which are pauses and not samples, so each line leaves as it is
 written.  A source that produces a little every few hundred
 milliseconds is sent at least once in every hold limit.
 
-The hold limit is the port's T2.  T2 is the time a link already waits
+The hold limit is the T2 in force on the link, which is the port's unless
+the circuit's client set another.  T2 is the time a link already waits
 before it acknowledges, in case another frame is coming; the hold limit
 is the same wait at the sending end, and one number serves both.
+
+A link looks at its channel once for each thing that wakes it, and cuts
+every frame then due for which its window has room, so what one chance
+allows goes in one transmission.  When the channel clears, every link on
+the port has its chance, even if another has taken the channel again by
+the time it looks; otherwise a stream could be passed over for as long
+as the channel is busy.  A DAMA slave's chance is the master's poll, of
+that link or of any other on the port, because nothing of the station's
+leaves before it.
+
+Several circuits can share one AX.25 link and its window: text, circuits
+under other PIDs, and the network layers.  The packets among them wait
+in one queue, in the order they were written, and that queue and each
+stream with a frame due take turns.  A packet that has gone in part is
+finished first, because a frame between two segments ends the
+reassembly at the far end.
+
+When an AX.25 link is set up again under its circuits, a frame that was
+sent and not acknowledged goes back to the head of its stream, and its
+octets are cut again with those behind it.  This is for the circuits
+whose data survives a new link.  A text circuit is told of the reset and
+loses what was on the air, stream or not, and what it had not yet sent
+stays.
 
 ### Flush
 
@@ -465,16 +491,13 @@ channel.  The fourth adds the gain on a bad one.
    start, or is shown beside the measured loss first, as proposed.
 2. **The default range.**  With no `paclen`, 64 to what the framing is
    sure to carry, as proposed, or a single size as now.
-3. **The hold limit.**  The port's T2, as proposed, or a key of its own.
-4. **Steps and code blocks.**  Steps of 32 octets are proposed.  On an
+3. **Steps and code blocks.**  Steps of 32 octets are proposed.  On an
    FX.25 or IL2P port a frame fills a code block of a fixed size, and
    the better step may be the sizes that fill a block exactly.
-5. **Frames in a transmission.**  FlexNet adapts MAXFRAME.  That is a
+4. **Frames in a transmission.**  FlexNet adapts MAXFRAME.  That is a
    second control over the same quantity, time on the air, and is not
    part of this design.
 
-Three things have not been confirmed in the code and are to be before
-the first stage is planned: that a link can tell when frames it sent
-earlier are still waiting for the channel; where NET/ROM's and ROSE's
-circuits take their data, which is where they would cut; and how the
-modem's telemetry would reach packetd, which does not read it now.
+The modem's telemetry does not reach packetd.  `GetChannelStats`, in the
+modem's interface, gives the occupancy and the collisions of a channel,
+and packetd does not call it; the fourth stage would.

@@ -439,8 +439,13 @@ impl<P: Rings> Task<P> {
             figures: self.figures(),
             call: self.call_status(),
             ended,
-            effective_packet_size: None,
+            effective_packet_size: self.effective_packet_size(),
         }
+    }
+
+    fn effective_packet_size(&self) -> Option<u32> {
+        let paclen = self.reader.figures().paclen?;
+        self.carries.is_stream().then_some(paclen.get())
     }
 
     fn current(&self) -> P::Established {
@@ -662,19 +667,21 @@ impl<P: Rings> Task<P> {
                 self.refuse(Malformed::new("message", "follows the end of the circuit"));
             }
             AttachRequest::Data(data) => {
-                let length = data.len();
-                self.write(length, Request::Data { pid: P::pid(&self.own), data });
+                self.write_data(P::pid(&self.own), data);
             }
             AttachRequest::Under(packet) => {
                 let (pid, data) = P::named(packet);
                 match self.may_write(pid) {
-                    Ok(()) => self.write(data.len(), Request::Data { pid, data }),
+                    Ok(()) => self.write_data(pid, data),
                     Err(why) => self.refuse(why),
                 }
             }
             AttachRequest::Qualified(data) => {
                 let data = P::qualified(data);
                 self.write(data.len(), Request::Qualified(data));
+            }
+            AttachRequest::Flush if self.carries.is_stream() => {
+                self.input.queue.push_back(Request::Flush);
             }
             AttachRequest::Flush => {
                 self.refuse(Malformed::new("flush", "the circuit is not a stream"));
@@ -720,12 +727,26 @@ impl<P: Rings> Task<P> {
         self.input.asked = Some(Asked::Reset(replied));
     }
 
+    fn write_data(&mut self, pid: Pid, data: bytes::Bytes) {
+        let length = data.len();
+        let request = Request::Data { pid, data };
+        if !self.carries.is_stream() {
+            self.write(length, request);
+        } else if length > 0 {
+            self.accept(length, request);
+        }
+    }
+
     fn write(&mut self, length: usize, request: Request) {
         let most = P::largest_packet(&self.established, &self.reader.figures());
         if length > most as usize {
             let why = format!("{length} bytes is more than the {most} of a packet here");
             return self.refuse(Malformed::new("data", why));
         }
+        self.accept(length, request);
+    }
+
+    fn accept(&mut self, length: usize, request: Request) {
         self.accepted.add(length);
         self.input.queue.push_back(request);
     }

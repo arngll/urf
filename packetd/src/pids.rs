@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use urf::ax25::wire::ClientPid;
+use urf::packet::wire::Kind;
 use urf::station;
 use urf_protocol::ax25::Pid;
 
@@ -12,6 +13,7 @@ use crate::switch::Taps;
 pub(crate) enum Carries {
     #[default]
     OnePid,
+    Stream,
     RoseUser {
         link_resets: bool,
     },
@@ -34,9 +36,22 @@ pub(crate) enum NotCarried {
     Listed,
 }
 
+impl From<Kind> for Carries {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Packet => Self::OnePid,
+            Kind::Stream => Self::Stream,
+        }
+    }
+}
+
 impl Carries {
     pub(crate) fn every_pid(&self) -> bool {
-        !matches!(self, Self::OnePid)
+        !matches!(self, Self::OnePid | Self::Stream)
+    }
+
+    pub(crate) fn is_stream(&self) -> bool {
+        matches!(self, Self::Stream)
     }
 
     pub(crate) fn resets_at_a_gap(&self) -> bool {
@@ -45,7 +60,7 @@ impl Carries {
 
     pub(crate) fn check(&self, pid: Pid) -> Result<(), NotCarried> {
         match self {
-            Self::OnePid => Err(NotCarried::OnePid),
+            Self::OnePid | Self::Stream => Err(NotCarried::OnePid),
             _ if pid == Pid::NoLayer3 => Ok(()),
             Self::RoseUser { .. } => Ok(()),
             Self::Digipeated if pid == Pid::SegmentationFragment => Err(NotCarried::Providers),

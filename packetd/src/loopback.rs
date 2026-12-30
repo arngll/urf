@@ -27,7 +27,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use tracing::{debug, error, info};
-use urf::packet::wire::{Bounded, Setting, Settings};
+use urf::packet::wire::{Bounded, Kind, Setting, Settings};
 use urf::rose::codec::packet::ResetCause;
 use urf::station;
 use urf::{ax25, netrom, rose};
@@ -266,7 +266,9 @@ fn ring<S: Loops>(
                     written.push(Received::Reset(reset));
                     resetting.answer(Ok(()));
                 }
-                Ok(Request::Ax25(_) | Request::Netrom(_) | Request::Rose(_)) => {}
+                Ok(
+                    Request::Flush | Request::Ax25(_) | Request::Netrom(_) | Request::Rose(_),
+                ) => {}
                 Ok(Request::Disconnect(clear)) => return Rung::GivenUp(clear),
                 Err(crossbeam_channel::RecvError) => return Rung::GivenUp(None),
             },
@@ -280,6 +282,7 @@ struct End {
     idle: Option<Duration>,
     paclen: Paclen,
     every_pid: bool,
+    kind: Kind,
     reset_as: fn(ResetCause, u8) -> session::Reset,
     used: Instant,
     figures: Figures,
@@ -294,11 +297,15 @@ impl End {
             idle: None,
             paclen: LONGEST,
             every_pid: settings.iter().any(Loops::every_pid),
+            kind: Kind::of(settings),
             reset_as: S::reset_as,
             used: Instant::now(),
             figures: Figures::default(),
         };
         settings.iter().for_each(|setting| end.set(setting));
+        if end.kind == Kind::Stream {
+            end.figures.paclen = Some(end.paclen.into());
+        }
         end
     }
 
@@ -333,6 +340,7 @@ impl End {
         match request {
             Request::Data { pid, data } => self.writes(to, Received::Data { pid, data }),
             Request::Qualified(data) => self.writes(to, Received::Qualified(data)),
+            Request::Flush => {}
             Request::Interrupt(interrupting) => {
                 let data = interrupting.data.clone();
                 interrupting.answer(Ok(()));
@@ -359,7 +367,14 @@ impl End {
             debug!(?received, "the far end carries one PID; dropped");
             return;
         }
-        to.take(received);
+        match (self.kind, received) {
+            (Kind::Stream, Received::Data { pid, data }) => {
+                for piece in data.chunks(self.paclen.get() as usize) {
+                    to.take(Received::Data { pid, data: data.slice_ref(piece) });
+                }
+            }
+            (Kind::Packet | Kind::Stream, received) => to.take(received),
+        }
     }
 
     fn report(&mut self, to: &Self) {

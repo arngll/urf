@@ -222,6 +222,15 @@ impl Link {
         self.at_once().unwrap_or(ctx.window()).get()
     }
 
+    pub fn can_send(&self) -> bool {
+        match self {
+            Self::Connected(up) | Self::TimerRecovery(TimerRecovery { inner: up, .. }) => {
+                up.can_send()
+            }
+            _ => false,
+        }
+    }
+
     pub fn at_once(&self) -> Option<NonZeroU8> {
         self.windows().map(|windows| windows.tx.at_once())
     }

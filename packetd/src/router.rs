@@ -727,6 +727,7 @@ impl served::Thread for Router {
                 id,
                 Ok(
                     request @ (Request::Qualified(_)
+                    | Request::Flush
                     | Request::Ax25(_)
                     | Request::Rose(_)
                     | Request::Interrupt(_)

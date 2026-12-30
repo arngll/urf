@@ -7688,7 +7688,8 @@ packets on any of them.
 option is the link's text session with a wider choice of frames, as a
 user's link is ("Every PID" in packet-api.md).  `Carries`, in
 `packetd/src/pids.rs`, says which PIDs a session is given, and the link
-thread and the circuit's task both ask it.  A station's circuit asks the
+thread and the circuit's task both ask it.  It also says whether a circuit
+of one PID is a stream, which `stream-circuits.md` describes.  A station's circuit asks the
 listeners afresh for each packet whether an endpoint lists the PID at that
 address and port, so an endpoint bound while the circuit is up takes its
 PID from then on.  A circuit through a digipeater asks nobody, because no

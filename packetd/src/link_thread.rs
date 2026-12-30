@@ -5,7 +5,8 @@
 //! drives the link state machine, timer store, and transmit path.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroUsize};
+use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use tracing::{debug, info, trace, warn};
@@ -19,6 +20,7 @@ use protocol::ax25::state::{
     TimerId,
 };
 use protocol::seq::Window;
+use protocol::stream::{self, Stream};
 use protocol::timers::{Attempt, TimerChange};
 use strum::VariantArray as _;
 use urf::ax25;
@@ -29,6 +31,7 @@ use urf_protocol::ax25::{ControlField, Modulus, Pid, SupervisoryKind, Unnumbered
 
 use crate::dama;
 use crate::deadlines::Deadlines;
+use crate::pids::Carries;
 use crate::port::NoRoute;
 use crate::session;
 use crate::switch::{self, Admitted, CameUp, LinkKey, Opened, Owner};
@@ -55,6 +58,7 @@ enum StartingOver {
 struct User {
     number: Number,
     end: session::Attachment,
+    stream: Option<Stream>,
     told_up: bool,
     taken: u64,
     acknowledged: u64,
@@ -75,6 +79,7 @@ impl User {
         Self {
             number,
             end,
+            stream: None,
             told_up: false,
             taken: 0,
             acknowledged: 0,
@@ -87,8 +92,17 @@ impl User {
         }
     }
 
+    fn as_stream(self, hold_limit: Duration) -> Self {
+        let stream = self.stream.unwrap_or_else(|| Stream::new(hold_limit));
+        Self { end: self.end.carrying(Carries::Stream), stream: Some(stream), ..self }
+    }
+
     fn asked_to_leave(&self) -> bool {
         self.leaving || self.end.leaving()
+    }
+
+    fn holds_a_stream(&self) -> bool {
+        self.stream.as_ref().is_some_and(|stream| stream.held() > 0)
     }
 
     fn returns_by(&mut self, end: session::Attachment) {
@@ -230,10 +244,18 @@ struct Queued {
     held: Option<Held>,
     waiting: VecDeque<Written>,
     sent: VecDeque<Sent>,
+    last_turn: Turn,
     /// The piece the state machine handed back, because the transmit
     /// window is full or the peer is busy.  `offer_held` puts it at
     /// the front of `held` and stops offering.
     refused: Option<(Pid, Bytes)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+enum Turn {
+    #[default]
+    Packets,
+    Stream(Writer),
 }
 
 struct Held {
@@ -270,6 +292,14 @@ impl Writer {
         !matches!(self, Self::Layer3(_))
     }
 
+    fn pid(self) -> Pid {
+        match self {
+            Self::Text => Pid::NoLayer3,
+            Self::Layer3(owner) => owner.pid(),
+            Self::Client(listed) => listed.into(),
+        }
+    }
+
     fn loses_what_is_on_the_air(self, let_go: bool) -> bool {
         self == Self::Text || let_go
     }
@@ -300,6 +330,7 @@ struct Written {
     user: Number,
     pid: Pid,
     data: Bytes,
+    writes: usize,
     paclen: Option<NonZeroU16>,
     _slot: Option<session::Slot>,
 }
@@ -325,7 +356,7 @@ impl Batch {
     }
 
     fn writes(&self) -> usize {
-        1 + self.gathered.len()
+        self.first.writes + self.gathered.iter().map(|written| written.writes).sum::<usize>()
     }
 
     fn into_writes(self) -> impl Iterator<Item = Written> {
@@ -388,7 +419,7 @@ impl Queued {
     }
 
     fn acknowledged(&mut self) -> Option<Batch> {
-        let being_cut = usize::from(self.held.as_ref().is_some_and(|held| held.offered));
+        let being_cut = usize::from(self.is_part_way_through_a_packet());
         if self.sent.len() <= being_cut {
             return None;
         }
@@ -408,6 +439,10 @@ impl Queued {
             taken -= pieces;
         }
         users
+    }
+
+    fn is_part_way_through_a_packet(&self) -> bool {
+        self.held.as_ref().is_some_and(|held| held.offered)
     }
 
     fn put_back(&mut self, piece: (Pid, Bytes)) {
@@ -594,11 +629,22 @@ impl LinkThread {
             user.returns_by(end);
         } else {
             self.joined += 1;
+            let is_stream = end.carries().is_stream();
             self.users.insert(by, User::new(Number(self.joined), end, paclen));
+            if is_stream {
+                self.becomes_a_stream(by);
+            }
         }
         if self.is_up() {
             self.timing.last_data = Some(self.timing.now);
             self.tell_up();
+        }
+    }
+
+    fn becomes_a_stream(&mut self, by: Writer) {
+        let hold_limit = self.ctx.params().resp_delay();
+        if let Some(user) = self.users.remove(&by) {
+            self.users.insert(by, user.as_stream(hold_limit));
         }
     }
 
@@ -861,7 +907,13 @@ impl LinkThread {
     /// otherwise wait in its channel.
     fn requests_of(&self, by: Writer) -> Option<&crossbeam_channel::Receiver<session::Asked>> {
         let user = self.users.get(&by)?;
-        let reads = !user.leaving && self.queued.waiting_from(user.number) == 0;
+        let has_room = match &user.stream {
+            Some(stream) => {
+                stream.full_frames(self.cut_size(user)) < self.link.window(&self.ctx).into()
+            }
+            None => self.queued.waiting_from(user.number) == 0,
+        };
+        let reads = !user.leaving && has_room;
         reads.then(|| user.end.requests())
     }
 
@@ -879,7 +931,8 @@ impl LinkThread {
         // Anything at all may have made room: an ack that opened the
         // transmit window, or a session that read.
         self.drain_to_session();
-        self.offer_held();
+        self.hold_streams_for_t2();
+        self.offer_held(When::AsItComes);
         self.disconnect_if_sent();
         self.quiesce_if_sent();
         self.report_figures();
@@ -912,7 +965,11 @@ impl LinkThread {
         let retry = if self.waiting_for_room() { Some(self.timing.now + ROOM_RETRY) } else { None };
         let kill = self.idle_deadline();
         let peer = self.timing.held_for_a_peer.map(|heard| heard + crate::neighbor::QUIET);
-        [self.timing.timers.next_but(self.held()), retry, kill, peer].into_iter().flatten().min()
+        let cut = self.next_cut();
+        [self.timing.timers.next_but(self.held()), retry, kill, peer, cut]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// Whether something waits for room its taker did not have: a
@@ -938,6 +995,7 @@ impl LinkThread {
     fn goes(&mut self, by: Writer) {
         if let Some(user) = self.users.get_mut(&by) {
             user.leaving = true;
+            user.stream.iter_mut().for_each(Stream::end);
         }
     }
 
@@ -954,7 +1012,11 @@ impl LinkThread {
                 }
             }
             Woke::NoRoute => self.handle_event(Event::NoRoute),
-            Woke::Polled(Ok(())) => self.take_turn(),
+            Woke::Polled(Ok(())) => {
+                self.offer_held(When::InTurn);
+                self.take_turn();
+            }
+            Woke::ChannelClear if self.master.is_none() => self.offer_held(When::InTurn),
             Woke::ChannelClear
             | Woke::Polled(Err(_))
             | Woke::Control(Err(_))
@@ -1049,7 +1111,7 @@ impl LinkThread {
                 let when = if polled { When::InTurn } else { When::AsItComes };
                 self.dispatch(Event::FrameReceived(frame), when);
                 if polled {
-                    self.offer_held();
+                    self.offer_held(When::InTurn);
                     self.take_turn();
                     self.switch.polled(&self.key);
                 }
@@ -1148,8 +1210,17 @@ impl LinkThread {
             Writer::Text | Writer::Layer3(_) => pid,
         };
         user.taken += 1;
+        if let Some(stream) = &mut user.stream {
+            return stream.write(self.timing.now, data);
+        }
         let (paclen, user) = (user.paclen, user.number);
-        self.queued.waiting.push_back(Written { by, user, pid, data, paclen, _slot: None });
+        let written = Written { by, user, pid, data, writes: 1, paclen, _slot: None };
+        self.queued.waiting.push_back(written);
+    }
+
+    fn flush(&mut self, by: Writer) {
+        let user = self.users.get_mut(&by);
+        user.and_then(|user| user.stream.as_mut()).into_iter().for_each(Stream::flush);
     }
 
     fn paclen_asked(&self, by: Writer) -> Option<NonZeroU16> {
@@ -1159,6 +1230,7 @@ impl LinkThread {
     fn handle_request(&mut self, request: session::Request, by: Writer) {
         match request {
             session::Request::Data { pid, data } => self.take_data(pid, data, by),
+            session::Request::Flush => self.flush(by),
             session::Request::Ax25(tuning) => self.tune(tuning, by),
             session::Request::Reset(resetting) if by == Writer::Text => {
                 resetting.answer(self.reset_asked_by(by));
@@ -1237,6 +1309,7 @@ impl LinkThread {
                     self.users.insert(by, User { end, ..user });
                 }
             }
+            Setting::Stream(true) => self.becomes_a_stream(by),
             Setting::Version(_)
             | Setting::N1(_)
             | Setting::Pid(_)
@@ -1278,11 +1351,12 @@ impl LinkThread {
     }
 
     fn paclen_in_force(&self, by: Writer) -> Option<Bounded<1, 65_535>> {
-        Bounded::new(self.held_to_n1(self.paclen_asked(by)).into())
+        Bounded::new(self.held_to_n1(self.paclen_asked(by)).get().into())
     }
 
-    fn held_to_n1(&self, asked: Option<NonZeroU16>) -> u16 {
-        asked.unwrap_or(self.paclen).get().min(self.ctx.max_info_len())
+    fn held_to_n1(&self, asked: Option<NonZeroU16>) -> NonZeroU16 {
+        let paclen = asked.unwrap_or(self.paclen);
+        NonZeroU16::new(self.ctx.max_info_len()).map_or(paclen, |n1| paclen.min(n1))
     }
 
     fn cut(&self, written: &Written) -> Result<VecDeque<(Pid, Bytes)>, Uncut> {
@@ -1290,7 +1364,7 @@ impl LinkThread {
         // Cut to the I-field: segments where the link segments, at v2.2
         // or under a client's PID or for layer 3, plain pieces of text
         // otherwise.
-        let longest = self.held_to_n1(written.paclen);
+        let longest = self.held_to_n1(written.paclen).get();
         if pid == Pid::NoLayer3 && self.cuts_plainly(written.by) {
             return Ok(data
                 .chunks(usize::from(longest))
@@ -1312,7 +1386,7 @@ impl LinkThread {
             .chain(waiting.map(|next| &next.data))
             .chain(asked.iter().map_while(session::Asked::text))
             .collect();
-        let longest = self.held_to_n1(first.paclen).into();
+        let longest = self.held_to_n1(first.paclen).get().into();
         let window = self.link.window(&self.ctx);
         let cut = self.compression.compress_outbound(first.pid, &writes, longest, window);
 
@@ -1321,7 +1395,7 @@ impl LinkThread {
         gathered.extend(self.queued.waiting.drain(..from_waiting));
         for (data, slot) in asked.drain(..more - from_waiting).filter_map(session::Asked::into_text)
         {
-            gathered.push(Written { data, _slot: slot, ..*first });
+            gathered.push(Written { data, writes: 1, _slot: slot, ..*first });
             if let Some(user) = self.with_number(first.user) {
                 user.taken += 1;
             }
@@ -1430,7 +1504,8 @@ impl LinkThread {
     }
 
     fn figures_of(&self, by: Writer, user: &User) -> session::Figures {
-        let unsent = self.queued.waiting_from(user.number);
+        let unsent =
+            self.queued.waiting_from(user.number) + user.stream.as_ref().map_or(0, Stream::unsent);
         session::Figures {
             taken: user.taken,
             acknowledged: user.acknowledged,
@@ -1484,7 +1559,7 @@ impl LinkThread {
         }
         let sent: Vec<Writer> = self
             .users()
-            .filter(|(_, user)| user.leaving && !self.queued.any_from(user.number))
+            .filter(|(_, user)| user.leaving && !self.owes_data_of(user))
             .map(|(by, _)| by)
             .collect();
         for by in sent {
@@ -1543,7 +1618,9 @@ impl LinkThread {
     }
 
     fn holds_data(&self) -> bool {
-        self.owed_to_the_peer() > 0 || !self.queued.is_empty()
+        self.owed_to_the_peer() > 0
+            || !self.queued.is_empty()
+            || self.users().any(|(_, user)| user.holds_a_stream())
     }
 
     fn forget_acknowledged(&mut self) {
@@ -1607,7 +1684,11 @@ impl LinkThread {
     }
 
     fn others_wait_for_the_peer(&self, by: Writer) -> bool {
-        self.users().any(|(other, user)| other != by && self.queued.any_from(user.number))
+        self.users().any(|(other, user)| other != by && self.owes_data_of(user))
+    }
+
+    fn owes_data_of(&self, user: &User) -> bool {
+        user.holds_a_stream() || self.queued.any_from(user.number)
     }
 
     fn discard(&self, received: &session::Received) {
@@ -1622,18 +1703,105 @@ impl LinkThread {
     /// the peer is busy.  What comes back stays held, at the front,
     /// and is offered again when the window next opens, because the
     /// session was told we had it.
-    fn offer_held(&mut self) {
+    fn offer_held(&mut self, when: When) {
         if !matches!(self.link, Link::Connected(_) | Link::TimerRecovery(_)) {
             return;
         }
-        while let Some((pid, data)) = self.next_piece() {
-            self.handle_event(Event::DataRequest(pid, data));
-            if let Some(refused) = self.queued.refused.take() {
-                self.queued.put_back(refused);
-                return;
+        while let Some(turn) = self.next_turn(when)
+            && self.give_turn(turn, when).is_continue()
+        {}
+    }
+
+    fn next_turn(&self, when: When) -> Option<Turn> {
+        let link = self.link_for_streams(when);
+        let is_due = |user| self.next_cut_of(user, link).is_some_and(|due| due <= self.timing.now);
+        let streams = self.users().filter(|&(_, user)| is_due(user));
+        let packets = (!self.queued.is_empty()).then_some(Turn::Packets);
+        let ready: Vec<Turn> =
+            packets.into_iter().chain(streams.map(|(by, _)| Turn::Stream(by))).collect();
+        let next = ready.iter().find(|&&turn| turn > self.queued.last_turn);
+        next.or(ready.first()).copied()
+    }
+
+    fn give_turn(&mut self, turn: Turn, when: When) -> ControlFlow<()> {
+        match turn {
+            Turn::Packets => self.offer_piece()?,
+            Turn::Stream(by) => self.cut_stream(by, when),
+        }
+        self.queued.last_turn = turn;
+        ControlFlow::Continue(())
+    }
+
+    fn offer_piece(&mut self) -> ControlFlow<()> {
+        let Some((pid, data)) = self.next_piece() else {
+            return ControlFlow::Continue(());
+        };
+        self.handle_event(Event::DataRequest(pid, data));
+        if let Some(refused) = self.queued.refused.take() {
+            self.queued.put_back(refused);
+            return ControlFlow::Break(());
+        }
+        self.queued.took_one();
+        self.timing.last_data = Some(self.timing.now);
+        ControlFlow::Continue(())
+    }
+
+    fn link_for_streams(&self, when: When) -> stream::Link {
+        let channel_is_ours =
+            when == When::InTurn || self.master.is_none() && !self.timing.channel.busy;
+        let can_send = self.link.can_send() && !self.queued.is_part_way_through_a_packet();
+        if channel_is_ours && can_send { stream::Link::Open } else { stream::Link::Closed }
+    }
+
+    fn cut_size(&self, user: &User) -> NonZeroUsize {
+        NonZeroUsize::from(self.held_to_n1(user.paclen))
+    }
+
+    fn next_cut(&self) -> Option<Instant> {
+        let link = self.link_for_streams(When::AsItComes);
+        self.users.values().filter_map(|user| self.next_cut_of(user, link)).min()
+    }
+
+    fn next_cut_of(&self, user: &User, link: stream::Link) -> Option<Instant> {
+        user.stream.as_ref()?.due_at(self.cut_size(user), link)
+    }
+
+    fn hold_streams_for_t2(&mut self) {
+        let t2 = self.ctx.params().resp_delay();
+        for stream in self.users.values_mut().filter_map(|user| user.stream.as_mut()) {
+            stream.set_hold_limit(t2);
+        }
+    }
+
+    fn cut_stream(&mut self, by: Writer, when: When) {
+        let (now, link) = (self.timing.now, self.link_for_streams(when));
+        let Some(size) = self.users.get(&by).map(|user| self.cut_size(user)) else {
+            return;
+        };
+        let cut = self.users.get_mut(&by).and_then(|user| {
+            let stream::Frame { data, writes } = user.stream.as_mut()?.cut(now, size, link)?;
+            let (user, pid) = (user.number, by.pid());
+            Some(Written { by, user, pid, data, writes, paclen: None, _slot: None })
+        });
+        let Some(first) = cut else {
+            return;
+        };
+        self.handle_event(Event::DataRequest(first.pid, first.data.clone()));
+        self.queued.sent.push_back(Sent { batch: Batch { first, gathered: vec![] }, pieces: 1 });
+        self.timing.last_data = Some(self.timing.now);
+    }
+
+    fn take_back_streams(&mut self) {
+        let again = std::mem::take(&mut self.queued.waiting);
+        for written in again.into_iter().rev() {
+            let user = self.users.get_mut(&written.by);
+            match user.and_then(|user| user.stream.as_mut()) {
+                Some(stream) => {
+                    let Written { data, writes, .. } = written;
+                    stream.take_back(self.timing.now, stream::Frame { data, writes });
+                }
+                None => self.queued.waiting.push_front(written),
             }
-            self.queued.took_one();
-            self.timing.last_data = Some(self.timing.now);
         }
     }
 
@@ -2080,6 +2248,7 @@ impl LinkThread {
             }
         }
         self.queued.for_a_new_link(&sent_again_for);
+        self.take_back_streams();
         self.report_figures();
         let how = std::mem::replace(&mut self.coming_up, CameUp::Called);
         let via = self.key.far_end();
@@ -2271,7 +2440,7 @@ impl LinkThread {
             modulus,
             window: self.link.window(&self.ctx),
             n1,
-            paclen: self.held_to_n1(None),
+            paclen: self.held_to_n1(None).get(),
             compression: self.ctx.compression(),
             largest_packet: usize::from(n1),
             segments: self.ctx.segments(),
