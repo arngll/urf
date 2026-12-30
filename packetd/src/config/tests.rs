@@ -135,19 +135,19 @@ port "vhf" {
     t2 "1s"
     t3 "30s"
     n2 10
-    max-frame-size 256
-    window-size 7
+    max_frame_size 256
+    window_size 7
     netrom {
         quality 192
         normalize #true
         broadcast "own"
     }
     arngll {
-        ack-timeout "500ms"
+        ack_timeout "500ms"
         retries 1
-        beacon-interval 600
+        beacon_interval 600
         protocol 90
-        network-name "9AM-TALK"
+        network_name "9AM-TALK"
         netid 4919
     }
 }
@@ -161,15 +161,15 @@ port "uhf" {
 
 netrom {
     quality 200
-    broadcast-interval 3600
+    broadcast_interval 3600
     ttl 7
-    min-quality 10
-    max-destinations 200
-    obsolescence-init 6
-    window-size 4
+    min_quality 10
+    max_destinations 200
+    obsolescence_init 6
+    window_size 4
     inp3 {
-        max-hops 3
-        rtt-interval 30
+        max_hops 3
+        rtt_interval 30
     }
 }
 
@@ -537,11 +537,11 @@ fn a_station_with_no_clients_names_no_client_socket() {
     assert_eq!(
         config.summary(),
         [
-            "node: max-links 1024, disconnects within 30s",
+            "node: max_links 1024, disconnects within 30s",
             "control: unix /run/packetd-control/control.sock",
             "clients: not served",
             "modem tw: http://127.0.0.1:50051",
-            "port 1 vhf: modem tw channel 2m, AFSK1200 HDLC, max-frame-size 256",
+            "port 1 vhf: modem tw channel 2m, AFSK1200 HDLC, max_frame_size 256",
         ]
     );
 }
@@ -654,15 +654,15 @@ fn a_port_finds_flexnet_neighbors_when_its_flexnet_block_says_so() {
         Config::parse(&text).unwrap()
     };
     let finds = |block: &str| with(block).ports["vhf"].find_flexnet_neighbors;
-    assert!(finds("flexnet { find-neighbors #true; }"));
-    assert!(!finds("flexnet { find-neighbors #false; }"));
+    assert!(finds("flexnet { find_neighbors #true; }"));
+    assert!(!finds("flexnet { find_neighbors #false; }"));
     assert!(!finds("flexnet"));
     assert!(!finds("flexnet {}"));
     assert!(!finds(""));
 
     let summary = |block: &str| with(block).summary();
     assert_eq!(
-        summary("flexnet { find-neighbors #true; }")[5..],
+        summary("flexnet { find_neighbors #true; }")[5..],
         ["flexnet", "flexnet on port 1 vhf: announces the node to FLXNET and finds neighbors"]
     );
     assert_eq!(summary("")[5..], ["flexnet"]);
@@ -671,19 +671,19 @@ fn a_port_finds_flexnet_neighbors_when_its_flexnet_block_says_so() {
 #[test]
 fn a_port_that_finds_flexnet_neighbors_is_refused_in_a_file_without_a_flexnet_block() {
     assert_eq!(
-        refusal(&config_with_ax25("flexnet { find-neighbors #true; }")),
-        "port \"vhf\" flexnet find-neighbors = \"#true\": \
+        refusal(&config_with_ax25("flexnet { find_neighbors #true; }")),
+        "port \"vhf\" flexnet find_neighbors = \"#true\": \
          the file has no flexnet block, so packetd does no FlexNet"
     );
-    assert!(Config::parse(&config_with_ax25("flexnet { find-neighbors #false; }")).is_ok());
+    assert!(Config::parse(&config_with_ax25("flexnet { find_neighbors #false; }")).is_ok());
 }
 
 #[test]
 fn a_ports_flexnet_block_holds_no_other_key_and_its_key_is_a_boolean() {
     let refused = |line: &str| refusal(&format!("{}flexnet {{}}\n", config_with_ax25(line)));
     assert_eq!(
-        refused("flexnet { find-neighbors \"yes\"; }"),
-        "port \"vhf\" flexnet find-neighbors = \"yes\": expected #true or #false"
+        refused("flexnet { find_neighbors \"yes\"; }"),
+        "port \"vhf\" flexnet find_neighbors = \"yes\": expected #true or #false"
     );
     assert_eq!(
         refused("flexnet { passive #true; }"),
@@ -717,15 +717,15 @@ fn a_rose_neighbor_is_out_of_order_for_one_to_ten_minutes() {
     let period = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().out_of_order;
     let refused = |lines: &str| Config::parse(&rose(lines)).unwrap_err().to_string();
     assert_eq!(period(""), Duration::from_secs(120), "Linux's ftimer");
-    assert_eq!(period("    out-of-order 60\n"), Duration::from_secs(60));
-    assert_eq!(period("    out-of-order \"10m\"\n"), Duration::from_secs(600));
+    assert_eq!(period("    out_of_order 60\n"), Duration::from_secs(60));
+    assert_eq!(period("    out_of_order \"10m\"\n"), Duration::from_secs(600));
     assert_eq!(
-        refused("    out-of-order 59\n"),
-        "rose out-of-order = \"59s\": expected 60 to 600 seconds"
+        refused("    out_of_order 59\n"),
+        "rose out_of_order = \"59s\": expected 60 to 600 seconds"
     );
     assert_eq!(
-        refused("    out-of-order 601\n"),
-        "rose out-of-order = \"601s\": expected 60 to 600 seconds"
+        refused("    out_of_order 601\n"),
+        "rose out_of_order = \"601s\": expected 60 to 600 seconds"
     );
 }
 
@@ -1151,19 +1151,19 @@ port "vhf" {{
 
 #[test]
 fn error_window_size_zero() {
-    let err = Config::parse(&config_with_ax25("window-size 0")).unwrap_err();
+    let err = Config::parse(&config_with_ax25("window_size 0")).unwrap_err();
     assert_eq!(
         err.to_string(),
-        "port \"vhf\" window-size = \"0\": expected an integer from 1 to 7"
+        "port \"vhf\" window_size = \"0\": expected an integer from 1 to 7"
     );
 }
 
 #[test]
 fn error_window_size_exceeds_mod8() {
-    let err = Config::parse(&config_with_ax25("window-size 8")).unwrap_err();
+    let err = Config::parse(&config_with_ax25("window_size 8")).unwrap_err();
     assert_eq!(
         err.to_string(),
-        "port \"vhf\" window-size = \"8\": expected an integer from 1 to 7"
+        "port \"vhf\" window_size = \"8\": expected an integer from 1 to 7"
     );
 }
 
@@ -1183,11 +1183,11 @@ fn a_ports_n2_is_1_to_31_as_the_session_interface_has_it() {
 
 #[test]
 fn an_obsolescence_init_of_zero_is_refused() {
-    let zero = FULL_CONFIG.replace("obsolescence-init 6", "obsolescence-init 0");
+    let zero = FULL_CONFIG.replace("obsolescence_init 6", "obsolescence_init 0");
     let err = Config::parse(&zero).unwrap_err();
     assert_eq!(
         err.to_string(),
-        "netrom obsolescence-init = \"0\": expected an integer from 1 to 255"
+        "netrom obsolescence_init = \"0\": expected an integer from 1 to 255"
     );
 }
 
@@ -1204,10 +1204,10 @@ fn the_example_in_the_architecture_document_is_a_configuration() {
 
 #[test]
 fn error_max_frame_size_zero() {
-    let err = Config::parse(&config_with_ax25("max-frame-size 0")).unwrap_err();
+    let err = Config::parse(&config_with_ax25("max_frame_size 0")).unwrap_err();
     assert_eq!(
         err.to_string(),
-        "port \"vhf\" max-frame-size = \"0\": expected an integer from 1 to 65535"
+        "port \"vhf\" max_frame_size = \"0\": expected an integer from 1 to 65535"
     );
 }
 
@@ -1234,28 +1234,28 @@ fn a_max_frame_size_longer_than_a_ports_framing_can_send_is_refused() {
             Modulation::Afsk1200,
             Framing::Il2p,
             1006,
-            "port \"vhf\" max-frame-size = \"1007\": IL2P framing is sure to carry at most 1006 octets of information",
+            "port \"vhf\" max_frame_size = \"1007\": IL2P framing is sure to carry at most 1006 octets of information",
         ),
         (
             Modulation::Afsk1200,
             Framing::Il2pc,
             1006,
-            "port \"vhf\" max-frame-size = \"1007\": IL2PC framing is sure to carry at most 1006 octets of information",
+            "port \"vhf\" max_frame_size = \"1007\": IL2PC framing is sure to carry at most 1006 octets of information",
         ),
         (
             Modulation::Oqpsk,
             Framing::Ieee802154,
             108,
-            "port \"vhf\" max-frame-size = \"109\": IEEE802154 framing is sure to carry at most 108 octets of information",
+            "port \"vhf\" max_frame_size = \"109\": IEEE802154 framing is sure to carry at most 108 octets of information",
         ),
     ];
     for (modulation, framing, most, refusal) in cases {
         let sized =
-            |size: u16| max_info_len(modulation, framing, &format!("max-frame-size {size}"));
+            |size: u16| max_info_len(modulation, framing, &format!("max_frame_size {size}"));
         assert_eq!(sized(most), Ok(most));
         assert_eq!(sized(most + 1), Err(refusal.to_owned()));
     }
-    let longest = "max-frame-size 65535";
+    let longest = "max_frame_size 65535";
     assert_eq!(max_info_len(Modulation::Afsk1200, Framing::Hdlc, longest), Ok(65_535));
     assert_eq!(max_info_len(Modulation::Afsk1200, Framing::Fx25, longest), Ok(65_535));
 }
@@ -1274,13 +1274,13 @@ fn a_port_with_no_max_frame_size_has_256_or_the_most_its_framing_can_send() {
 fn a_port_with_no_paclen_has_64_to_its_max_frame_size_or_what_its_framing_is_sure_to_carry() {
     let afsk = |framing, line: &str| paclen(Modulation::Afsk1200, framing, line);
     assert_eq!(afsk(Framing::Hdlc, ""), Ok((64, 256)));
-    assert_eq!(afsk(Framing::Hdlc, "max-frame-size 1500"), Ok((64, 1500)));
-    assert_eq!(afsk(Framing::Hdlc, "max-frame-size 50"), Ok((50, 50)));
+    assert_eq!(afsk(Framing::Hdlc, "max_frame_size 1500"), Ok((64, 1500)));
+    assert_eq!(afsk(Framing::Hdlc, "max_frame_size 50"), Ok((50, 50)));
     assert_eq!(afsk(Framing::Fx25, ""), Ok((64, 178)));
-    assert_eq!(afsk(Framing::Fx25, "max-frame-size 1500"), Ok((64, 178)));
-    assert_eq!(afsk(Framing::Fx25, "max-frame-size 128"), Ok((64, 128)));
+    assert_eq!(afsk(Framing::Fx25, "max_frame_size 1500"), Ok((64, 178)));
+    assert_eq!(afsk(Framing::Fx25, "max_frame_size 128"), Ok((64, 128)));
     assert_eq!(afsk(Framing::Il2p, ""), Ok((64, 256)));
-    assert_eq!(afsk(Framing::Il2p, "max-frame-size 1006"), Ok((64, 1006)));
+    assert_eq!(afsk(Framing::Il2p, "max_frame_size 1006"), Ok((64, 1006)));
     assert_eq!(paclen(Modulation::Oqpsk, Framing::Ieee802154, ""), Ok((64, 108)));
 }
 
@@ -1312,7 +1312,7 @@ fn either_size_of_a_paclen_is_held_to_what_one_size_is() {
     let refused = |framing, line: &str| paclen(Modulation::Afsk1200, framing, line).unwrap_err();
     assert_eq!(
         refused(Framing::Hdlc, "paclen 64 257"),
-        "port \"vhf\" paclen = \"257\": must be no more than max-frame-size (256)"
+        "port \"vhf\" paclen = \"257\": must be no more than max_frame_size (256)"
     );
     assert_eq!(
         refused(Framing::Fx25, "paclen 64 179"),
@@ -1342,10 +1342,10 @@ fn a_paclen_that_a_ports_framing_is_not_sure_to_carry_is_refused() {
 fn a_paclen_over_the_ports_max_frame_size_is_refused() {
     let hdlc = |line: &str| paclen(Modulation::Afsk1200, Framing::Hdlc, line);
     assert_eq!(hdlc("paclen 256"), Ok((256, 256)));
-    let unset = "port \"vhf\" paclen = \"257\": must be no more than max-frame-size (256)";
+    let unset = "port \"vhf\" paclen = \"257\": must be no more than max_frame_size (256)";
     assert_eq!(hdlc("paclen 257"), Err(unset.to_owned()));
-    let set = "port \"vhf\" paclen = \"129\": must be no more than max-frame-size (128)";
-    assert_eq!(hdlc("max-frame-size 128\npaclen 129"), Err(set.to_owned()));
+    let set = "port \"vhf\" paclen = \"129\": must be no more than max_frame_size (128)";
+    assert_eq!(hdlc("max_frame_size 128\npaclen 129"), Err(set.to_owned()));
 }
 
 #[test]
@@ -1370,44 +1370,44 @@ fn the_summary_says_what_a_netrom_port_whose_frames_are_short_of_netroms_longest
     };
     let netrom_with = |more: &str| {
         format!(
-            "netrom {{\n    quality 200\n    broadcast-interval 3600\n    ttl 7\n    \
-             min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    \
-             window-size 4\n{more}}}"
+            "netrom {{\n    quality 200\n    broadcast_interval 3600\n    ttl 7\n    \
+             min_quality 10\n    max_destinations 200\n    obsolescence_init 6\n    \
+             window_size 4\n{more}}}"
         )
     };
     let netrom = &netrom_with("");
-    assert_eq!(summary("max-frame-size 256", netrom), ["netrom"]);
-    assert_eq!(summary("max-frame-size 255", netrom), ["netrom".to_owned(), said(235, 255)]);
-    assert_eq!(summary("max-frame-size 178", netrom), ["netrom".to_owned(), said(158, 178)]);
+    assert_eq!(summary("max_frame_size 256", netrom), ["netrom"]);
+    assert_eq!(summary("max_frame_size 255", netrom), ["netrom".to_owned(), said(235, 255)]);
+    assert_eq!(summary("max_frame_size 178", netrom), ["netrom".to_owned(), said(158, 178)]);
     let short = &netrom_with("    paclen 100\n");
-    assert_eq!(summary("max-frame-size 178", short), ["netrom".to_owned(), said(100, 178)]);
-    let off = "max-frame-size 178\nnetrom {\n    enabled #false\n}";
+    assert_eq!(summary("max_frame_size 178", short), ["netrom".to_owned(), said(100, 178)]);
+    let off = "max_frame_size 178\nnetrom {\n    enabled #false\n}";
     assert_eq!(summary(off, netrom), ["netrom"]);
-    assert_eq!(summary("max-frame-size 178", ""), Vec::<String>::new());
+    assert_eq!(summary("max_frame_size 178", ""), Vec::<String>::new());
 }
 
 #[test]
 fn the_summary_says_a_paclen_that_differs_from_the_max_frame_size_and_what_it_leaves_a_circuit() {
-    let netrom = "netrom {\n    quality 200\n    broadcast-interval 3600\n    ttl 7\n    \
-                  min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    \
-                  window-size 4\n}";
+    let netrom = "netrom {\n    quality 200\n    broadcast_interval 3600\n    ttl 7\n    \
+                  min_quality 10\n    max_destinations 200\n    obsolescence_init 6\n    \
+                  window_size 4\n}";
     let summary = |port: &str| {
         let written = format!("{}\n{netrom}\n", config_with_ax25(port));
         Config::parse(&written).unwrap().summary().split_off(4)
     };
     assert_eq!(
-        summary("max-frame-size 256\npaclen 160"),
+        summary("max_frame_size 256\npaclen 160"),
         [
-            "port 1 vhf: modem tw channel 2m, AFSK1200 HDLC, max-frame-size 256, paclen 160",
+            "port 1 vhf: modem tw channel 2m, AFSK1200 HDLC, max_frame_size 256, paclen 160",
             "netrom",
             "netrom on port 1 vhf: on a link that does not segment, a circuit sends at most 140 \
              octets of data in a frame",
         ]
     );
     assert_eq!(
-        summary("max-frame-size 200\npaclen 160"),
+        summary("max_frame_size 200\npaclen 160"),
         [
-            "port 1 vhf: modem tw channel 2m, AFSK1200 HDLC, max-frame-size 200, paclen 160",
+            "port 1 vhf: modem tw channel 2m, AFSK1200 HDLC, max_frame_size 200, paclen 160",
             "netrom",
             "netrom on port 1 vhf: on a link that does not segment, a circuit sends at most 140 \
              octets of data in a frame, and a frame passed on for another node is dropped if it \
@@ -1420,7 +1420,7 @@ fn the_summary_says_a_paclen_that_differs_from_the_max_frame_size_and_what_it_le
 fn the_summary_says_a_paclen_unless_it_is_64_to_the_max_frame_size() {
     let said = |line: &str| {
         let summary = Config::parse(&config_with_ax25(line)).unwrap().summary().split_off(4);
-        summary[0].split_once("max-frame-size ").unwrap().1.to_owned()
+        summary[0].split_once("max_frame_size ").unwrap().1.to_owned()
     };
     assert_eq!(said(""), "256");
     assert_eq!(said("paclen 64 256"), "256");
@@ -1437,8 +1437,8 @@ fn the_summary_says_a_ports_broadcast_interval_where_it_differs_from_the_nodes()
         summary.into_iter().filter(|line| line.starts_with("netrom")).collect::<Vec<_>>()
     };
     let own = "netrom on port 1 vhf: NODES goes out every 5m, and not at the node's interval of 1h";
-    assert_eq!(summary("        broadcast-interval \"5m\"\n"), ["netrom", own]);
-    assert_eq!(summary("        broadcast-interval \"1h\"\n"), ["netrom"]);
+    assert_eq!(summary("        broadcast_interval \"5m\"\n"), ["netrom", own]);
+    assert_eq!(summary("        broadcast_interval \"1h\"\n"), ["netrom"]);
     assert_eq!(summary(""), ["netrom"]);
 }
 
@@ -1451,11 +1451,11 @@ fn a_port_on_a_wire_has_any_max_frame_size_and_256_with_none() {
     };
     assert_eq!(
         on_a_wire(""),
-        "port 1 vhf: modem tw channel 2m, wire at 64000 bit/s, max-frame-size 256"
+        "port 1 vhf: modem tw channel 2m, wire at 64000 bit/s, max_frame_size 256"
     );
     assert_eq!(
-        on_a_wire("max-frame-size 65535"),
-        "port 1 vhf: modem tw channel 2m, wire at 64000 bit/s, max-frame-size 65535"
+        on_a_wire("max_frame_size 65535"),
+        "port 1 vhf: modem tw channel 2m, wire at 64000 bit/s, max_frame_size 65535"
     );
 }
 
@@ -1490,8 +1490,8 @@ fn error_t2_not_less_than_t1() {
 
 #[test]
 fn valid_ax25_boundary_values() {
-    // window-size=1, n2=1, max-frame-size=1, t1=1, t2 < t1 (defaults)
-    let cfg = Config::parse(&config_with_ax25("window-size 1\nn2 1\nmax-frame-size 1")).unwrap();
+    // window_size=1, n2=1, max_frame_size=1, t1=1, t2 < t1 (defaults)
+    let cfg = Config::parse(&config_with_ax25("window_size 1\nn2 1\nmax_frame_size 1")).unwrap();
     assert_eq!(cfg.ports["vhf"].ax25.link.window_size.get(), 1);
     assert_eq!(cfg.ports["vhf"].ax25.link.n2.get().get(), 1);
     assert_eq!(cfg.ports["vhf"].ax25.link.max_info_len.get(), 1);
@@ -1499,8 +1499,8 @@ fn valid_ax25_boundary_values() {
 
 #[test]
 fn valid_ax25_max_window() {
-    // window-size=7 is the Mod8 maximum.
-    let cfg = Config::parse(&config_with_ax25("window-size 7")).unwrap();
+    // window_size=7 is the Mod8 maximum.
+    let cfg = Config::parse(&config_with_ax25("window_size 7")).unwrap();
     assert_eq!(cfg.ports["vhf"].ax25.link.window_size.get(), 7);
 }
 
@@ -1508,9 +1508,9 @@ fn valid_ax25_max_window() {
 fn a_kill_timer_is_seconds_and_off_is_none() {
     let cfg = Config::parse(&config_with_ax25("")).unwrap();
     assert_eq!(cfg.ports["vhf"].ax25.kill_timeout, Some(Duration::from_secs(600)));
-    let cfg = Config::parse(&config_with_ax25("kill-timeout 90")).unwrap();
+    let cfg = Config::parse(&config_with_ax25("kill_timeout 90")).unwrap();
     assert_eq!(cfg.ports["vhf"].ax25.kill_timeout, Some(Duration::from_secs(90)));
-    for off in ["kill-timeout 0", "kill-timeout", "kill-timeout #null"] {
+    for off in ["kill_timeout 0", "kill_timeout", "kill_timeout #null"] {
         let cfg = Config::parse(&config_with_ax25(off)).unwrap();
         assert_eq!(cfg.ports["vhf"].ax25.kill_timeout, None, "{off}");
     }
@@ -1520,18 +1520,18 @@ fn a_kill_timer_is_seconds_and_off_is_none() {
 fn a_kill_timer_that_is_not_seconds_is_refused() {
     let refused = |bad: &str| Config::parse(&config_with_ax25(bad)).unwrap_err().to_string();
     assert_eq!(
-        refused("kill-timeout \"soon\""),
-        "port \"vhf\" kill-timeout = \"soon\": not a duration such as \"24h\" or \"90m\""
+        refused("kill_timeout \"soon\""),
+        "port \"vhf\" kill_timeout = \"soon\": not a duration such as \"24h\" or \"90m\""
     );
     assert_eq!(
-        refused("kill-timeout #true"),
-        "port \"vhf\" kill-timeout = \"#true\": expected a duration"
+        refused("kill_timeout #true"),
+        "port \"vhf\" kill_timeout = \"#true\": expected a duration"
     );
     assert_eq!(
-        refused("kill-timeout 1.5"),
-        "port \"vhf\" kill-timeout = \"1.5\": expected a duration"
+        refused("kill_timeout 1.5"),
+        "port \"vhf\" kill_timeout = \"1.5\": expected a duration"
     );
-    let cfg = Config::parse(&config_with_ax25("kill-timeout 65536")).unwrap();
+    let cfg = Config::parse(&config_with_ax25("kill_timeout 65536")).unwrap();
     assert_eq!(
         cfg.ports["vhf"].ax25.kill_timeout,
         Some(Duration::from_secs(65536)),
@@ -1549,25 +1549,25 @@ fn waiting_for(seconds: u64) -> DamaSlave {
 
 #[test]
 fn a_port_with_a_dama_slave_block_is_a_slave_and_one_without_has_no_master() {
-    assert_eq!(dama_slave("dama-slave {\n    }"), Ok(Some(waiting_for(180))));
+    assert_eq!(dama_slave("dama_slave {\n    }"), Ok(Some(waiting_for(180))));
     assert_eq!(dama_slave(""), Ok(None));
 }
 
 #[test]
 fn a_dama_slave_says_how_long_its_master_may_be_silent() {
-    let slave = |silence: &str| dama_slave(&format!("dama-slave {{\n    {silence}\n}}"));
-    assert_eq!(slave("master-silence \"5m\""), Ok(Some(waiting_for(300))));
-    assert_eq!(slave("master-silence 90"), Ok(Some(waiting_for(90))));
-    let zero = "port \"vhf\" dama-slave master-silence = \"0\": must be greater than zero";
-    assert_eq!(slave("master-silence \"0s\""), Err(zero.to_owned()));
+    let slave = |silence: &str| dama_slave(&format!("dama_slave {{\n    {silence}\n}}"));
+    assert_eq!(slave("master_silence \"5m\""), Ok(Some(waiting_for(300))));
+    assert_eq!(slave("master_silence 90"), Ok(Some(waiting_for(90))));
+    let zero = "port \"vhf\" dama_slave master_silence = \"0\": must be greater than zero";
+    assert_eq!(slave("master_silence \"0s\""), Err(zero.to_owned()));
 }
 
 #[test]
 fn a_dama_slave_is_a_block_and_takes_no_value() {
-    for body in ["dama-slave #true", "dama-slave #false"] {
+    for body in ["dama_slave #true", "dama_slave #false"] {
         let refusal = "configuration does not match the schema:\n  \
-                       line 20: \"dama-slave\" in port takes no values, got 1\n  \
-                       line 20: \"dama-slave\" in port takes a block";
+                       line 20: \"dama_slave\" in port takes no values, got 1\n  \
+                       line 20: \"dama_slave\" in port takes a block";
         assert_eq!(dama_slave(body), Err(refusal.to_owned()), "{body}");
     }
 }
@@ -1575,8 +1575,8 @@ fn a_dama_slave_is_a_block_and_takes_no_value() {
 #[test]
 fn a_masters_silence_is_a_key_of_the_dama_slave_block_and_not_of_the_port() {
     let refusal = "configuration does not match the schema:\n  \
-                   line 20: unknown key \"dama-master-silence\" in port";
-    assert_eq!(dama_slave("dama-master-silence \"3m\""), Err(refusal.to_owned()));
+                   line 20: unknown key \"dama_master_silence\" in port";
+    assert_eq!(dama_slave("dama_master_silence \"3m\""), Err(refusal.to_owned()));
 }
 
 /// A port offers LinBPQ's compression in its XIDs only when it says so.
@@ -1618,12 +1618,12 @@ fn an_option_a_port_cannot_have_is_refused_saying_why() {
 
 #[test]
 fn a_port_says_how_long_its_medium_may_hold_a_copy_of_a_frame() {
-    let cfg = Config::parse(&config_with_ax25("frame-lifetime \"250ms\"")).unwrap();
+    let cfg = Config::parse(&config_with_ax25("frame_lifetime \"250ms\"")).unwrap();
     assert_eq!(cfg.ports["vhf"].ax25.frame_lifetime, Some(Duration::from_millis(250)));
     let cfg = Config::parse(&config_with_ax25("")).unwrap();
     assert_eq!(cfg.ports["vhf"].ax25.frame_lifetime, None, "a radio does not hold copies");
-    let err = Config::parse(&config_with_ax25("frame-lifetime 0")).unwrap_err();
-    assert!(err.to_string().contains("frame-lifetime"), "{err}");
+    let err = Config::parse(&config_with_ax25("frame_lifetime 0")).unwrap_err();
+    assert!(err.to_string().contains("frame_lifetime"), "{err}");
 }
 
 fn port_with(body: &str) -> String {
@@ -1676,10 +1676,10 @@ fn a_ports_arngll_security_names_its_keys_counter_and_mic() {
     arngll {
         security {
             mic 12
-            counter-file "/var/lib/packetd/axip.counter"
+            counter_file "/var/lib/packetd/axip.counter"
             key peer="N7LEM" "000102030405060708090a0b0c0d0e0f"
             key index=1 "ffeeddccbbaa99887766554433221100"
-            send-index 1
+            send_index 1
         }
     }"#,
     );
@@ -1722,11 +1722,11 @@ fn arngll_security_without_a_counter_file_or_with_a_bad_key_is_refused() {
         )))
     };
     let missing = with(r#"key index=1 "000102030405060708090a0b0c0d0e0f""#).unwrap_err();
-    assert!(missing.to_string().contains("counter-file"), "{missing}");
-    let short = with(r#"counter-file "c"; key index=1 "0001""#).unwrap_err();
+    assert!(missing.to_string().contains("counter_file"), "{missing}");
+    let short = with(r#"counter_file "c"; key index=1 "0001""#).unwrap_err();
     assert!(short.to_string().contains("32 hexadecimal digits"), "{short}");
-    let unnamed = with(r#"counter-file "c"; send-index 3"#).unwrap_err();
-    assert!(unnamed.to_string().contains("send-index"), "{unnamed}");
+    let unnamed = with(r#"counter_file "c"; send_index 3"#).unwrap_err();
+    assert!(unnamed.to_string().contains("send_index"), "{unnamed}");
 }
 
 // --- Telemetry config ---
@@ -1765,7 +1765,7 @@ port "vhf" {
     assert!(cfg.node.telemetry);
 }
 
-// --- max-links config ---
+// --- max_links config ---
 
 #[test]
 fn max_links_defaults_to_1024() {
@@ -1779,7 +1779,7 @@ fn max_links_defaults_to_1024() {
 fn max_links_explicit() {
     let input = r#"
 node {
-    max-links 256
+    max_links 256
 }
 clients {
     address tcp "127.0.0.1" 50052
@@ -1811,21 +1811,21 @@ fn with_node(keys: &str) -> String {
 fn a_stopping_node_gives_its_links_as_long_to_disconnect_as_it_says_and_30_seconds_unless_it_does()
 {
     let within = |keys: &str| Config::parse(&with_node(keys)).unwrap().node.disconnect_within;
-    assert_eq!(within("max-links 256"), Duration::from_secs(30));
-    assert_eq!(within("disconnect-within \"2m\""), Duration::from_secs(120));
-    assert_eq!(within("disconnect-within 0"), Duration::ZERO);
+    assert_eq!(within("max_links 256"), Duration::from_secs(30));
+    assert_eq!(within("disconnect_within \"2m\""), Duration::from_secs(120));
+    assert_eq!(within("disconnect_within 0"), Duration::ZERO);
     assert_eq!(
-        Config::parse(&with_node("disconnect-within \"soon\"")).unwrap_err().to_string(),
-        "node disconnect-within = \"soon\": not a duration such as \"24h\" or \"90m\""
+        Config::parse(&with_node("disconnect_within \"soon\"")).unwrap_err().to_string(),
+        "node disconnect_within = \"soon\": not a duration such as \"24h\" or \"90m\""
     );
-    let summary = Config::parse(&with_node("disconnect-within \"2m\"")).unwrap().summary();
-    assert_eq!(summary[0], "node: max-links 1024, disconnects within 2m");
+    let summary = Config::parse(&with_node("disconnect_within \"2m\"")).unwrap().summary();
+    assert_eq!(summary[0], "node: max_links 1024, disconnects within 2m");
 }
 
 #[test]
 fn how_a_link_opened_is_remembered_for_as_long_as_the_node_says_and_an_hour_unless_it_does() {
     let remembered_for = |keys: &str| Config::parse(&with_node(keys)).unwrap().node.remember_link;
-    assert_eq!(remembered_for("max-links 256"), Duration::from_secs(3600));
+    assert_eq!(remembered_for("max_links 256"), Duration::from_secs(3600));
     assert_eq!(remembered_for("remember_link \"10m\""), Duration::from_secs(600));
     assert_eq!(remembered_for("remember_link 0"), Duration::ZERO);
     assert_eq!(
@@ -1842,13 +1842,13 @@ fn retries_restarts(config: &str) -> Vec<RetriesRestart> {
 #[test]
 fn a_links_retry_count_restarts_only_when_it_recovers_unless_the_node_says_otherwise() {
     assert_eq!(retries_restarts(FULL_CONFIG), [RetriesRestart::WhenRecovered; 2]);
-    let off = with_node("n2-restarts-on-progress #false");
+    let off = with_node("n2_restarts_on_progress #false");
     assert_eq!(retries_restarts(&off), [RetriesRestart::WhenRecovered; 2]);
 }
 
 #[test]
 fn a_node_whose_retry_counts_restart_on_progress_has_them_do_so_on_every_port() {
-    let on = with_node("n2-restarts-on-progress #true");
+    let on = with_node("n2_restarts_on_progress #true");
     assert_eq!(retries_restarts(&on), [RetriesRestart::OnProgress; 2]);
 }
 
@@ -1863,13 +1863,13 @@ fn each_example_station_restarts_its_retry_counts_on_progress() {
 #[test]
 fn what_restarts_the_retry_count_is_true_or_false_and_not_a_ports_to_say() {
     assert_eq!(
-        refusal(&with_node("n2-restarts-on-progress 1")),
-        "node n2-restarts-on-progress = \"1\": expected #true or #false"
+        refusal(&with_node("n2_restarts_on_progress 1")),
+        "node n2_restarts_on_progress = \"1\": expected #true or #false"
     );
     assert_eq!(
-        refusal(&config_with_ax25("n2-restarts-on-progress #true")),
+        refusal(&config_with_ax25("n2_restarts_on_progress #true")),
         "configuration does not match the schema:\n  \
-         line 20: unknown key \"n2-restarts-on-progress\" in port (did you mean \"n2\"?)"
+         line 20: unknown key \"n2_restarts_on_progress\" in port (did you mean \"n2\"?)"
     );
 }
 
@@ -1975,7 +1975,7 @@ peers {
 #[test]
 fn a_timer_takes_a_bare_integer_in_its_unit_or_a_duration_with_units() {
     let cfg = Config::parse(&config_with_ax25(
-        "t1 \"2s\"\nt2 \"250ms\"\nt3 \"1m\"\nkill-timeout \"10m\"\nframe-lifetime \"1500ms\"",
+        "t1 \"2s\"\nt2 \"250ms\"\nt3 \"1m\"\nkill_timeout \"10m\"\nframe_lifetime \"1500ms\"",
     ))
     .unwrap();
     let ax25 = &cfg.ports["vhf"].ax25;
@@ -1994,9 +1994,9 @@ fn a_timer_takes_a_bare_integer_in_its_unit_or_a_duration_with_units() {
 #[test]
 fn the_netrom_rose_and_inp3_timers_take_units_too() {
     let text = FULL_CONFIG
-        .replace("    broadcast-interval 3600\n", "    broadcast-interval \"1h\"\n")
-        .replace("    ttl 7\n", "    ttl 7\n    ack-delay \"250ms\"\n")
-        .replace("        rtt-interval 30\n", "        rtt-interval \"4m\"\n")
+        .replace("    broadcast_interval 3600\n", "    broadcast_interval \"1h\"\n")
+        .replace("    ttl 7\n", "    ttl 7\n    ack_delay \"250ms\"\n")
+        .replace("        rtt_interval 30\n", "        rtt_interval \"4m\"\n")
         .replace("    t1 30\n    idle 600\n", "    t1 \"3m\"\n    idle \"1h\"\n");
     let cfg = Config::parse(&text).unwrap();
     let netrom = cfg.netrom.as_ref().unwrap();
@@ -2021,13 +2021,13 @@ fn a_duration_that_is_not_one_is_refused_by_name() {
             refused("t1 \"soon\""),
             refused("t1 \"-2s\""),
             refused("t1 #true"),
-            refused("kill-timeout \"10 fortnights\""),
+            refused("kill_timeout \"10 fortnights\""),
         ],
         [
             "port \"vhf\" t1 = \"soon\": not a duration such as \"24h\" or \"90m\"",
             "port \"vhf\" t1 = \"-2s\": not a duration such as \"24h\" or \"90m\"",
             "port \"vhf\" t1 = \"#true\": expected a duration",
-            "port \"vhf\" kill-timeout = \"10 fortnights\": not a duration such as \"24h\" or \"90m\"",
+            "port \"vhf\" kill_timeout = \"10 fortnights\": not a duration such as \"24h\" or \"90m\"",
         ]
     );
 }
@@ -2123,8 +2123,8 @@ fn a_port_may_name_a_switch_that_no_other_port_names() {
 #[test]
 fn a_port_block_has_no_digipeat_to_key() {
     assert_eq!(
-        refusal(&with_uhf("", "digipeat-to 1")),
-        "configuration does not match the schema:\n  line 28: unknown key \"digipeat-to\" in port \
+        refusal(&with_uhf("", "digipeat_to 1")),
+        "configuration does not match the schema:\n  line 28: unknown key \"digipeat_to\" in port \
          (did you mean \"digipeat\"?)"
     );
 }
@@ -2193,14 +2193,14 @@ fn a_switch_keeps_a_spanning_tree_only_when_its_block_turns_the_tree_on() {
     let ports = with_uhf("switch \"lan\"", "switch \"lan\"");
     assert!(Config::parse(&ports).unwrap().spanning_trees.is_empty());
     assert_eq!(tree_of(""), None);
-    assert_eq!(tree_of("spanning-tree #false"), None);
+    assert_eq!(tree_of("spanning_tree #false"), None);
     assert_eq!(tree_of("priority 1"), None);
 }
 
 #[test]
 fn a_spanning_tree_has_priority_128_unless_the_block_says() {
-    assert_eq!(tree_of("spanning-tree #true"), Some(SpanningTree { priority: 128 }));
-    assert_eq!(tree_of("spanning-tree #true\npriority 0"), Some(SpanningTree { priority: 0 }));
+    assert_eq!(tree_of("spanning_tree #true"), Some(SpanningTree { priority: 128 }));
+    assert_eq!(tree_of("spanning_tree #true\npriority 0"), Some(SpanningTree { priority: 0 }));
 }
 
 #[test]
@@ -2209,7 +2209,7 @@ fn the_summary_says_the_priority_of_a_switch_whose_tree_is_on() {
         |keys| Config::parse(&with_a_switch_block(keys)).unwrap().summary().last().unwrap().clone();
     assert_eq!(last("priority 1"), "switch lan: ports vhf, uhf");
     assert_eq!(
-        last("spanning-tree #true"),
+        last("spanning_tree #true"),
         "switch lan: ports vhf, uhf; spanning tree, priority 128"
     );
 }
@@ -2283,7 +2283,7 @@ fn a_port_repeats_every_frame_ui_frames_only_or_none() {
         |line: &str| Config::parse(&config_with_ax25(line)).unwrap().ports["vhf"].digipeat;
     assert_eq!(digipeat(""), Digipeat::On);
     assert_eq!(digipeat("digipeat \"on\""), Digipeat::On);
-    assert_eq!(digipeat("digipeat \"ui-only\""), Digipeat::UiOnly);
+    assert_eq!(digipeat("digipeat \"ui_only\""), Digipeat::UiOnly);
     assert_eq!(digipeat("digipeat \"off\""), Digipeat::Off);
     assert_eq!(
         refusal(&config_with_ax25("digipeat \"sometimes\"")),
@@ -2299,8 +2299,8 @@ fn a_port_repeats_every_frame_ui_frames_only_or_none() {
 fn a_port_preempts_as_it_says_and_not_unless_it_says() {
     use protocol::ax25::preempt::Preempt;
     for (line, want) in [
-        ("digipeat-preempt \"mark\"", Some(Preempt::Mark)),
-        ("digipeat-preempt \"drop\"", Some(Preempt::Drop)),
+        ("digipeat_preempt \"mark\"", Some(Preempt::Mark)),
+        ("digipeat_preempt \"drop\"", Some(Preempt::Drop)),
         ("", None),
     ] {
         let cfg = Config::parse(&config_with_ax25(line)).unwrap();
@@ -2312,7 +2312,7 @@ fn a_port_preempts_as_it_says_and_not_unless_it_says() {
 fn a_port_names_its_n_n_aliases_and_the_hops_it_honors() {
     use protocol::ax25::n_n::{Alias, Kind};
     let cfg = Config::parse(&config_with_ax25(
-        "digipeat-trace \"WIDE\" hops=2\n    digipeat-flood \"temp\" hops=3\n    digipeat-trace \"TRACE\" hops=7",
+        "digipeat_trace \"WIDE\" hops=2\n    digipeat_flood \"temp\" hops=3\n    digipeat_trace \"TRACE\" hops=7",
     ))
     .unwrap();
     assert_eq!(
@@ -2329,30 +2329,30 @@ fn a_port_names_its_n_n_aliases_and_the_hops_it_honors() {
 #[test]
 fn a_bad_n_n_alias_is_refused() {
     assert_eq!(
-        unaudited(&config_with_ax25("digipeat-trace hops=2")),
-        "port \"vhf\" digipeat-trace = \"\": expected a value"
+        unaudited(&config_with_ax25("digipeat_trace hops=2")),
+        "port \"vhf\" digipeat_trace = \"\": expected a value"
     );
     for (line, refused) in [
-        ("digipeat-trace \"WIDE\"", "port \"vhf\" digipeat-trace hops = \"\": expected hops=1..=7"),
+        ("digipeat_trace \"WIDE\"", "port \"vhf\" digipeat_trace hops = \"\": expected hops=1..=7"),
         (
-            "digipeat-flood \"TEMP\" hops=\"2\"",
-            "port \"vhf\" digipeat-flood hops = \"2\": expected an integer",
+            "digipeat_flood \"TEMP\" hops=\"2\"",
+            "port \"vhf\" digipeat_flood hops = \"2\": expected an integer",
         ),
         (
-            "digipeat-trace \"WIDE\" hops=8",
-            "port \"vhf\" digipeat-trace hops = \"8\": expected an integer from 1 to 7",
+            "digipeat_trace \"WIDE\" hops=8",
+            "port \"vhf\" digipeat_trace hops = \"8\": expected an integer from 1 to 7",
         ),
         (
-            "digipeat-trace \"WIDE\" hops=300",
-            "port \"vhf\" digipeat-trace hops = \"300\": expected an integer from 1 to 7",
+            "digipeat_trace \"WIDE\" hops=300",
+            "port \"vhf\" digipeat_trace hops = \"300\": expected an integer from 1 to 7",
         ),
         (
-            "digipeat-flood \"WIDEST\" hops=2",
-            "port \"vhf\" digipeat-flood = \"WIDEST\": WIDEST leaves no room for n: an n-N alias is at most 5 characters",
+            "digipeat_flood \"WIDEST\" hops=2",
+            "port \"vhf\" digipeat_flood = \"WIDEST\": WIDEST leaves no room for n: an n-N alias is at most 5 characters",
         ),
         (
-            "digipeat-trace \"WIDE\" hops=2\n    digipeat-flood \"wide\" hops=1",
-            "port \"vhf\" digipeat-flood = \"wide\": WIDE is named twice",
+            "digipeat_trace \"WIDE\" hops=2\n    digipeat_flood \"wide\" hops=1",
+            "port \"vhf\" digipeat_flood = \"wide\": WIDE is named twice",
         ),
     ] {
         assert_eq!(refusal(&config_with_ax25(line)), refused, "{line}");
@@ -2361,7 +2361,7 @@ fn a_bad_n_n_alias_is_refused() {
 
 #[test]
 fn a_port_sets_its_xid_retries() {
-    let cfg = Config::parse(&config_with_ax25("xid-retries 4")).unwrap();
+    let cfg = Config::parse(&config_with_ax25("xid_retries 4")).unwrap();
     assert_eq!(cfg.ports["vhf"].ax25.link.xid_retries, 4);
 }
 
@@ -2389,8 +2389,8 @@ fn a_ports_netrom_and_arngll_blocks_may_be_empty_or_turn_netrom_off() {
     let cfg = Config::parse(&config_with_ax25("netrom { enabled #false; }")).unwrap();
     assert_eq!(cfg.ports["vhf"].netrom, None);
     assert_eq!(
-        refusal(&config_with_ax25("arngll { network-name \"SEVENTEEN-LETTERS\"; }")),
-        "port \"vhf\" arngll network-name = \"SEVENTEEN-LETTERS\": at most 16 bytes"
+        refusal(&config_with_ax25("arngll { network_name \"SEVENTEEN-LETTERS\"; }")),
+        "port \"vhf\" arngll network_name = \"SEVENTEEN-LETTERS\": at most 16 bytes"
     );
 }
 
@@ -2398,7 +2398,7 @@ fn a_ports_netrom_and_arngll_blocks_may_be_empty_or_turn_netrom_off() {
 fn arngll_security_takes_every_mic_length_and_refuses_others() {
     let mic = |length: &str| {
         Config::parse(&port_with(&format!(
-            "modulation \"AFSK1200\"\n    framing \"HDLC\"\n    arngll {{ security {{ mic {length}; counter-file \"c\" }} }}"
+            "modulation \"AFSK1200\"\n    framing \"HDLC\"\n    arngll {{ security {{ mic {length}; counter_file \"c\" }} }}"
         )))
     };
     let length = |length: &str| mic(length).unwrap().ports["axip"].arngll.security.clone().unwrap();
@@ -2415,7 +2415,7 @@ fn arngll_security_takes_every_mic_length_and_refuses_others() {
 fn an_arngll_key_names_a_good_peer_or_index_and_not_both() {
     let with = |key: &str| {
         refusal(&port_with(&format!(
-            "modulation \"AFSK1200\"\n    framing \"HDLC\"\n    arngll {{ security {{ counter-file \"c\"; {key} }} }}"
+            "modulation \"AFSK1200\"\n    framing \"HDLC\"\n    arngll {{ security {{ counter_file \"c\"; {key} }} }}"
         )))
     };
     assert_eq!(
@@ -2461,12 +2461,12 @@ fn a_netrom_stanza_with_a_bad_quality_is_refused() {
         with("    quality 200\n", "    quality \"high\"\n"),
         "netrom quality = \"high\": expected an integer"
     );
-    assert_eq!(with("    broadcast-interval 3600\n", ""), "missing netrom broadcast-interval");
+    assert_eq!(with("    broadcast_interval 3600\n", ""), "missing netrom broadcast_interval");
     assert_eq!(
         unaudited(
-            &FULL_CONFIG.replace("    broadcast-interval 3600\n", "    broadcast-interval\n")
+            &FULL_CONFIG.replace("    broadcast_interval 3600\n", "    broadcast_interval\n")
         ),
-        "netrom broadcast-interval = \"\": expected a duration"
+        "netrom broadcast_interval = \"\": expected a duration"
     );
 }
 
@@ -2477,8 +2477,8 @@ fn a_port_may_have_a_broadcast_interval_of_its_own() {
         cfg.ports["vhf"].netrom.as_ref().expect("NET/ROM is on").broadcast_interval
     };
     assert_eq!(interval("quality 10"), None);
-    assert_eq!(interval("broadcast-interval 90"), Some(Duration::from_secs(90)));
-    assert_eq!(interval("broadcast-interval \"5m\""), Some(Duration::from_secs(300)));
+    assert_eq!(interval("broadcast_interval 90"), Some(Duration::from_secs(90)));
+    assert_eq!(interval("broadcast_interval \"5m\""), Some(Duration::from_secs(300)));
 }
 
 #[test]
@@ -2489,11 +2489,11 @@ fn a_ports_broadcast_interval_that_is_zero_or_no_duration_is_refused_as_the_node
         ("\"soon\"", "\"soon\": not a duration such as \"24h\" or \"90m\""),
         ("#true", "\"#true\": expected a duration"),
     ] {
-        let of_the_node = refusal(&with_interval("broadcast-interval", value));
-        assert_eq!(of_the_node, format!("netrom broadcast-interval = {why}"));
-        let line = format!("netrom {{ broadcast-interval {value}; }}");
+        let of_the_node = refusal(&with_interval("broadcast_interval", value));
+        assert_eq!(of_the_node, format!("netrom broadcast_interval = {why}"));
+        let line = format!("netrom {{ broadcast_interval {value}; }}");
         let of_the_port = refusal(&config_with_ax25(&line));
-        assert_eq!(of_the_port, format!("port \"vhf\" netrom broadcast-interval = {why}"));
+        assert_eq!(of_the_port, format!("port \"vhf\" netrom broadcast_interval = {why}"));
     }
 }
 
@@ -2502,7 +2502,7 @@ fn an_inp3_block_may_be_empty_and_sets_its_rtt_retries() {
     let with = |inp3: &str| {
         Config::parse(
             &FULL_CONFIG
-                .replace("    inp3 {\n        max-hops 3\n        rtt-interval 30\n    }\n", inp3),
+                .replace("    inp3 {\n        max_hops 3\n        rtt_interval 30\n    }\n", inp3),
         )
         .unwrap()
         .netrom
@@ -2512,15 +2512,15 @@ fn an_inp3_block_may_be_empty_and_sets_its_rtt_retries() {
     };
     assert_eq!(with("    inp3\n"), Inp3Config::default());
     assert_eq!(
-        with("    inp3 {\n        rtt-retries 5\n    }\n"),
+        with("    inp3 {\n        rtt_retries 5\n    }\n"),
         Inp3Config { rtt_retries: 5, ..Inp3Config::default() }
     );
 }
 
 fn with_interval(key: &str, value: &str) -> String {
     let (line, stated) = match key {
-        "broadcast-interval" => ("    broadcast-interval 3600\n", format!("    {key} {value}\n")),
-        _ => ("        max-hops 3\n", format!("        max-hops 3\n        {key} {value}\n")),
+        "broadcast_interval" => ("    broadcast_interval 3600\n", format!("    {key} {value}\n")),
+        _ => ("        max_hops 3\n", format!("        max_hops 3\n        {key} {value}\n")),
     };
     assert!(FULL_CONFIG.contains(line));
     FULL_CONFIG.replace(line, &stated)
@@ -2529,10 +2529,10 @@ fn with_interval(key: &str, value: &str) -> String {
 #[test]
 fn a_netrom_or_inp3_interval_of_zero_is_refused() {
     for (key, refused) in [
-        ("broadcast-interval", "netrom broadcast-interval = \"0\": must be greater than zero"),
-        ("negative-delay", "netrom inp3 negative-delay = \"0\": must be greater than zero"),
-        ("positive-delay", "netrom inp3 positive-delay = \"0\": must be greater than zero"),
-        ("rif-interval", "netrom inp3 rif-interval = \"0\": must be greater than zero"),
+        ("broadcast_interval", "netrom broadcast_interval = \"0\": must be greater than zero"),
+        ("negative_delay", "netrom inp3 negative_delay = \"0\": must be greater than zero"),
+        ("positive_delay", "netrom inp3 positive_delay = \"0\": must be greater than zero"),
+        ("rif_interval", "netrom inp3 rif_interval = \"0\": must be greater than zero"),
     ] {
         for zero in ["0", "\"0s\""] {
             assert_eq!(refusal(&with_interval(key, zero)), refused);
@@ -2549,10 +2549,10 @@ fn a_netrom_or_inp3_interval_may_be_as_short_as_a_nanosecond() {
     };
     let shortest = Duration::from_nanos(1);
     let [hour, ten, five_minutes] = [3600, 10, 300].map(Duration::from_secs);
-    assert_eq!(intervals("broadcast-interval"), [shortest, ten, five_minutes, hour]);
-    assert_eq!(intervals("negative-delay"), [hour, shortest, five_minutes, hour]);
-    assert_eq!(intervals("positive-delay"), [hour, ten, shortest, hour]);
-    assert_eq!(intervals("rif-interval"), [hour, ten, five_minutes, shortest]);
+    assert_eq!(intervals("broadcast_interval"), [shortest, ten, five_minutes, hour]);
+    assert_eq!(intervals("negative_delay"), [hour, shortest, five_minutes, hour]);
+    assert_eq!(intervals("positive_delay"), [hour, ten, shortest, hour]);
+    assert_eq!(intervals("rif_interval"), [hour, ten, five_minutes, shortest]);
 }
 
 #[test]
@@ -2563,7 +2563,7 @@ fn a_refused_node_is_quoted_as_written_without_the_text_around_it() {
     );
     assert_eq!(
         refusal(&port_with(
-            "modulation \"AFSK1200\"\n    framing \"HDLC\"\n    arngll { security { counter-file \"c\"; key \"000102030405060708090a0b0c0d0e0f\"; } }"
+            "modulation \"AFSK1200\"\n    framing \"HDLC\"\n    arngll { security { counter_file \"c\"; key \"000102030405060708090a0b0c0d0e0f\"; } }"
         )),
         "port \"axip\" arngll security key = \"key \\\"000102030405060708090a0b0c0d0e0f\\\"\": a key names a peer= or an index=, and not both"
     );
@@ -2616,12 +2616,12 @@ fn a_rose_switch_puts_calls_through_to_users_on_the_port_it_names() {
     let user_access = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().user_access;
     assert_eq!(user_access(""), Some(UserAccess { port: None, link_resets: true }));
     assert_eq!(
-        user_access("    user-port \"vhf\"\n"),
+        user_access("    user_port \"vhf\"\n"),
         Some(UserAccess { port: Some(port::Num::new(1).unwrap()), link_resets: true })
     );
     assert_eq!(
-        Config::parse(&rose("    user-port \"uhf\"\n")).unwrap_err().to_string(),
-        "rose user-port = \"uhf\": no such port; the ports are \"vhf\""
+        Config::parse(&rose("    user_port \"uhf\"\n")).unwrap_err().to_string(),
+        "rose user_port = \"uhf\": no such port; the ports are \"vhf\""
     );
 }
 
@@ -2631,10 +2631,10 @@ fn a_rose_switch_gives_users_access_unless_its_configuration_leaves_that_to_a_cl
     let user_access = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().user_access;
     assert_eq!(user_access(""), Some(UserAccess { port: None, link_resets: true }));
     assert_eq!(
-        user_access("    user-access #true\n"),
+        user_access("    user_access #true\n"),
         Some(UserAccess { port: None, link_resets: true })
     );
-    assert_eq!(user_access("    user-access #false\n"), None);
+    assert_eq!(user_access("    user_access #false\n"), None);
 }
 
 #[test]
@@ -2642,16 +2642,16 @@ fn a_rose_switch_resets_its_users_links_unless_its_configuration_says_not_to() {
     let rose = |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n{lines}}}\n");
     let user_access = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().user_access;
     let access = |link_resets| Some(UserAccess { port: None, link_resets });
-    assert_eq!(user_access("    user-link-resets #true\n"), access(true));
-    assert_eq!(user_access("    user-link-resets #false\n"), access(false));
+    assert_eq!(user_access("    user_link_resets #true\n"), access(true));
+    assert_eq!(user_access("    user_link_resets #false\n"), access(false));
 }
 
 #[test]
 fn a_user_link_resets_with_user_access_left_to_a_client_is_refused() {
-    let both = "rose {\n    user-access #false\n    user-link-resets #false\n}\n";
+    let both = "rose {\n    user_access #false\n    user_link_resets #false\n}\n";
     assert_eq!(
         refusal(&format!("{MINIMAL_CONFIG}{both}")),
-        "rose user-link-resets = \"#false\": user-access #false leaves ROSE users to a client, \
+        "rose user_link_resets = \"#false\": user_access #false leaves ROSE users to a client, \
          and packetd resets no link of theirs"
     );
 }
@@ -2659,17 +2659,17 @@ fn a_user_link_resets_with_user_access_left_to_a_client_is_refused() {
 #[test]
 fn a_user_access_that_is_not_true_or_false_is_refused() {
     assert_eq!(
-        refusal(&format!("{MINIMAL_CONFIG}rose {{\n    user-access \"no\"\n}}\n")),
-        "rose user-access = \"no\": expected #true or #false"
+        refusal(&format!("{MINIMAL_CONFIG}rose {{\n    user_access \"no\"\n}}\n")),
+        "rose user_access = \"no\": expected #true or #false"
     );
 }
 
 #[test]
 fn a_user_port_with_user_access_left_to_a_client_is_refused() {
-    let both = "rose {\n    user-access #false\n    user-port \"vhf\"\n}\n";
+    let both = "rose {\n    user_access #false\n    user_port \"vhf\"\n}\n";
     assert_eq!(
         refusal(&format!("{MINIMAL_CONFIG}{both}")),
-        "rose user-port = \"vhf\": user-access #false leaves ROSE users to a client, \
+        "rose user_port = \"vhf\": user_access #false leaves ROSE users to a client, \
          and packetd puts no call through to one"
     );
 }
@@ -2711,8 +2711,8 @@ port "{name}" {{
 fn the_schema_refuses_a_file_before_the_parser_reads_it() {
     let mismatch = |problem: &str| format!("configuration does not match the schema:\n  {problem}");
     assert_eq!(
-        refusal(&config_with_ax25("dama-slave note=\"x\" {\n    }")),
-        mismatch("line 20: \"dama-slave\" in port takes no properties, got \"note\"")
+        refusal(&config_with_ax25("dama_slave note=\"x\" {\n    }")),
+        mismatch("line 20: \"dama_slave\" in port takes no properties, got \"note\"")
     );
     assert_eq!(
         refusal(
@@ -2729,8 +2729,8 @@ fn the_schema_refuses_a_file_before_the_parser_reads_it() {
         mismatch("line 22: unknown address kind \"unix\" in mqtt; a mqtt address is tcp")
     );
     assert_eq!(
-        refusal(&config_with_ax25("digipeat-trace hops=2")),
-        mismatch("line 20: \"digipeat-trace\" in port takes 1 value, got 0")
+        refusal(&config_with_ax25("digipeat_trace hops=2")),
+        mismatch("line 20: \"digipeat_trace\" in port takes 1 value, got 0")
     );
 }
 
@@ -2753,8 +2753,8 @@ fn an_identity_or_a_route_in_the_file_is_refused() {
     assert_eq!(refusal(&config_with_ax25("callsign \"VK3XX-1\"")), unknown(20, "callsign", "port"));
     assert_eq!(refusal(&config_with_ax25("hamaddr \"VK3XX-1\"")), unknown(20, "hamaddr", "port"));
     assert_eq!(
-        refusal(&config_with_ax25("digipeat-aliases \"RELAY\"")),
-        unknown(20, "digipeat-aliases", "port") + " (did you mean \"digipeat\"?)"
+        refusal(&config_with_ax25("digipeat_aliases \"RELAY\"")),
+        unknown(20, "digipeat_aliases", "port") + " (did you mean \"digipeat\"?)"
     );
     assert_eq!(rose("address \"2080931214\""), unknown(22, "address", "rose"));
     assert_eq!(rose("route \"2080\" via=\"VK2RZA\" port=\"vhf\""), unknown(22, "route", "rose"));
@@ -2766,10 +2766,10 @@ fn an_identity_or_a_route_in_the_file_is_refused() {
 #[test]
 fn a_value_of_the_wrong_type_is_refused_not_ignored() {
     assert_eq!(
-        Config::parse(&MINIMAL_CONFIG.replace("node {\n}", "node {\n    max-links \"many\"\n}"))
+        Config::parse(&MINIMAL_CONFIG.replace("node {\n}", "node {\n    max_links \"many\"\n}"))
             .unwrap_err()
             .to_string(),
-        "node max-links = \"many\": expected an integer"
+        "node max_links = \"many\": expected an integer"
     );
     assert_eq!(
         Config::parse(&config_with_ax25("digipeat 5")).unwrap_err().to_string(),

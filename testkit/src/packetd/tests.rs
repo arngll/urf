@@ -18,7 +18,7 @@ fn a_station_with_two_ports_is_numbered_in_order() {
         );
     assert_eq!(
         kdl,
-        "node {\n    n2-restarts-on-progress #true\n}\n\ncontrol {\n    address unix \"/tmp/n7lem-control.sock\"\n}\n\nclients {\n    address unix \"/tmp/n7lem.sock\"\n    descriptors unix \"/tmp/n7lem-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address url \"http://127.0.0.1:1234\"\n}\n\nport \"vhf\" {\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n}\n\nport \"uhf\" {\n    modem \"tw\"\n    channel \"70cm\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n    t1 \"1s\"\n    t2 \"300ms\"\n}\nnetrom {\n    quality 200\n}\n"
+        "node {\n    n2_restarts_on_progress #true\n}\n\ncontrol {\n    address unix \"/tmp/n7lem-control.sock\"\n}\n\nclients {\n    address unix \"/tmp/n7lem.sock\"\n    descriptors unix \"/tmp/n7lem-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address url \"http://127.0.0.1:1234\"\n}\n\nport \"vhf\" {\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n}\n\nport \"uhf\" {\n    modem \"tw\"\n    channel \"70cm\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n    t1 \"1s\"\n    t2 \"300ms\"\n}\nnetrom {\n    quality 200\n}\n"
     );
 }
 
@@ -51,7 +51,7 @@ fn a_station_names_the_three_sockets_it_is_given_in_their_own_blocks() {
             Path::new("/tmp/a.sock"),
             Path::new("/tmp/a-descriptors.sock")
         ),
-        "node {\n    n2-restarts-on-progress #true\n}\n\ncontrol {\n    address unix \"/tmp/a-control.sock\"\n}\n\nclients {\n    address unix \"/tmp/a.sock\"\n    descriptors unix \"/tmp/a-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address unix \"/tmp/ether.sock\"\n}\n\n"
+        "node {\n    n2_restarts_on_progress #true\n}\n\ncontrol {\n    address unix \"/tmp/a-control.sock\"\n}\n\nclients {\n    address unix \"/tmp/a.sock\"\n    descriptors unix \"/tmp/a-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address unix \"/tmp/ether.sock\"\n}\n\n"
     );
 }
 
@@ -167,7 +167,7 @@ fn a_flexnet_station_names_its_neighbors_to_packetctl() {
 fn a_netrom_block_spells_its_intervals() {
     assert_eq!(
         Netrom::every(5).forgetting_after(30).kdl(),
-        "netrom {\n    quality 200\n    broadcast-interval 5\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init 30\n    window-size 4\n}\n"
+        "netrom {\n    quality 200\n    broadcast_interval 5\n    ttl 7\n    min_quality 10\n    max_destinations 200\n    obsolescence_init 30\n    window_size 4\n}\n"
     );
 }
 
@@ -175,7 +175,7 @@ fn a_netrom_block_spells_its_intervals() {
 fn a_netrom_block_with_inp3_spells_its_timers() {
     assert_eq!(
         Netrom::every(3600).inp3(Inp3::FAST).kdl(),
-        "netrom {\n    quality 200\n    broadcast-interval 3600\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    window-size 4\n    inp3 {\n        max-hops 4\n        max-rtt 90\n        rtt-interval 2\n        rtt-timeout 2\n        rtt-retries 1\n        negative-delay 2\n        positive-delay 30\n    }\n}\n"
+        "netrom {\n    quality 200\n    broadcast_interval 3600\n    ttl 7\n    min_quality 10\n    max_destinations 200\n    obsolescence_init 6\n    window_size 4\n    inp3 {\n        max_hops 4\n        max_rtt 90\n        rtt_interval 2\n        rtt_timeout 2\n        rtt_retries 1\n        negative_delay 2\n        positive_delay 30\n    }\n}\n"
     );
 }
 

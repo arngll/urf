@@ -568,8 +568,8 @@ mod tests {
         assert_eq!(
             aprs(r#"digipeat { trace "WIDE" hops=7 }"#).unwrap_err().to_string(),
             "configuration does not match the schema:\n  line 5: unknown key \"digipeat\" in aprs \
-             (digipeating is packetd's; name the aliases on its port with digipeat-trace and \
-             digipeat-flood)"
+             (digipeating is packetd's; name the aliases on its port with digipeat_trace and \
+             digipeat_flood)"
         );
     }
 

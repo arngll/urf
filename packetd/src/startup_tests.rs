@@ -86,13 +86,13 @@ fn a_rose_switch_answers_a_users_request_through_its_callsign() {
 
 #[test]
 fn a_rose_switch_with_user_access_true_answers_a_users_request_through_its_callsign() {
-    answers_the_user("rose {\n    user-access #true\n}\n");
+    answers_the_user("rose {\n    user_access #true\n}\n");
 }
 
 #[test]
 fn a_rose_switch_with_user_access_false_repeats_a_users_request_and_does_not_answer_it() {
     let Started { switch, commands, sent, rose } =
-        started_with("rose {\n    user-access #false\n}\n", config::Digipeat::On);
+        started_with("rose {\n    user_access #false\n}\n", config::Digipeat::On);
     switch.route_frame(port::num(1), &a_users_sabm().encode());
 
     let mut repeated = a_users_sabm();
@@ -107,7 +107,7 @@ fn a_rose_switch_with_user_access_false_repeats_a_users_request_and_does_not_ans
 #[test]
 fn a_port_that_does_not_digipeat_sends_nothing_for_a_users_request_with_user_access_false() {
     let Started { switch, commands, sent, rose } =
-        started_with("rose {\n    user-access #false\n}\n", config::Digipeat::Off);
+        started_with("rose {\n    user_access #false\n}\n", config::Digipeat::Off);
     switch.route_frame(port::num(1), &a_users_sabm().encode());
 
     assert!(sent.try_recv().is_err(), "nothing sent");
@@ -122,7 +122,7 @@ fn the_configuration_does_not_check_while_a_ports_counter_file_is_missing_or_hol
     let secured = CONFIG.replace(
         "framing \"HDLC\"",
         &format!(
-            "framing \"HDLC\"\n    arngll {{\n        security {{\n            counter-file {:?}\n        }}\n    }}",
+            "framing \"HDLC\"\n    arngll {{\n        security {{\n            counter_file {:?}\n        }}\n    }}",
             file.display().to_string()
         ),
     );
