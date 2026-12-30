@@ -1065,6 +1065,7 @@ static void stream(void)
 {
 	int fd = stream_socket(AF_AX25);
 
+	device_of(fd);
 	OPTION(fd, AX25_PIDINCL, 1);
 	OPTION(fd, AX25_PACLEN, 128);
 	bind_kz2x_7(fd);

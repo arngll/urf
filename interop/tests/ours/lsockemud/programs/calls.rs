@@ -367,6 +367,9 @@ fn streamed(linking: Linking) {
     station.recorder.close(0);
     let expected = format!(
         "{STREAM_SOCKET}\
+         setsockopt(SOL_AX25, SO_BINDTODEVICE, ax0): 0 EDOM\n\
+         getsockopt(SOL_AX25, SO_BINDTODEVICE): 0 EDOM\n\
+         \x20 ax0\n\
          setsockopt(SOL_AX25, AX25_PIDINCL, 1): -1 ENOPROTOOPT\n\
          getsockopt(SOL_AX25, AX25_PIDINCL): -1 ENOPROTOOPT\n\
          \x20 -1\n\
