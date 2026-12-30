@@ -266,6 +266,14 @@ mod tests {
     }
 
     #[test]
+    fn a_paclen_as_a_number_of_octets_is_the_one_typed_and_0_is_256() {
+        let octets = |typed: &str| NonZeroU16::from(typed.parse::<Paclen>().unwrap()).get();
+        assert_eq!(octets("1"), 1);
+        assert_eq!(octets("128"), 128);
+        assert_eq!(octets("0"), 256);
+    }
+
+    #[test]
     fn a_station_that_refuses_is_busy_and_one_that_does_not_answer_is_not() {
         let failed = |why| {
             Error::from(packet::NotConnected::<Ax25>::Failed(Cause::Protocol(why))).to_string()
