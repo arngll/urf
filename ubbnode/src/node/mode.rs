@@ -634,7 +634,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_station_with_a_rose_node_has_the_rose_command() {
+    async fn a_station_with_a_rose_node_has_the_rose_commands() {
         let mut config = urf_config::testing::config();
         config.rose = Some(identity::Rose {
             node: urf::rose::wire::Node {
@@ -651,8 +651,8 @@ mod tests {
                 "N7LEM > ",
                 concat!(
                     "AC BYE CMS CONNECT DATE DUMP EXIT FLMSG HELP IDLETIME INFO LINKED LINKS LISTEN\n",
-                    "MHEARD MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT RC ROUTES STATS\n",
-                    "USERS VERSION WP\n",
+                    "MHEARD MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT RC RNODES ROUTES\n",
+                    "RROUTES STATS USERS VERSION WP\n",
                 ),
                 "N7LEM > ",
             ]
@@ -668,9 +668,9 @@ mod tests {
             [
                 "N7LEM > ",
                 concat!(
-                    "AC BYE CMS CONNECT DATE DUMP EXIT FC FLMSG HELP IDLETIME INFO LINKED LINKS\n",
-                    "LISTEN MHEARD MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT ROUTES\n",
-                    "STATS USERS VERSION WP\n",
+                    "AC BYE CMS CONNECT DATE DUMP EXIT FC FLMSG FNODES FROUTES HELP IDLETIME INFO\n",
+                    "LINKED LINKS LISTEN MHEARD MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS\n",
+                    "QUIT ROUTES STATS USERS VERSION WP\n",
                 ),
                 "N7LEM > ",
             ]

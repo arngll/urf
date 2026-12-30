@@ -124,6 +124,85 @@ pub(crate) fn flexnet_destinations() -> Vec<urf::flexnet::wire::Destination> {
     ]
 }
 
+fn rose_routes() -> Vec<urf::rose::wire::Route> {
+    let route = |prefix: &str, neighbor, port: &str| urf::rose::wire::Route {
+        prefix: prefix.parse().unwrap(),
+        digits: urf::packet::wire::Bounded::new(4).unwrap(),
+        neighbor: id(neighbor),
+        port: port.parse().unwrap(),
+    };
+    vec![route("2080000000", "F6BVP-11", "f6bvp"), route("3020000000", "VE7APU-9", "vhf")]
+}
+
+fn rose_neighbors() -> Vec<urf::station::wire::NeighborStatus> {
+    use urf::packetd::testing::neighbor_status;
+    use urf::rose::wire::{NeighborState, Role};
+    use urf::station::wire::NeighborStatus;
+    let up = NeighborState {
+        restarted: true,
+        role: Role::Dte,
+        restart_again_in: None,
+        out_of_order_for: None,
+        calls: 2,
+    };
+    let restarting = NeighborState { restarted: false, calls: 1, ..up };
+    let minute = Some(Duration::from_secs(60));
+    let failed = NeighborState { out_of_order_for: minute, calls: 0, ..restarting };
+    let neighbor = |port: &str, address, state| NeighborStatus {
+        rose: Some(state),
+        ..neighbor_status(port.parse().unwrap(), id(address))
+    };
+    vec![
+        neighbor("f6bvp", "F6BVP-11", up),
+        neighbor("vhf", "KB1TAE-9", restarting),
+        neighbor("vhf", "VE7APU-9", failed),
+    ]
+}
+
+pub(crate) fn every_network() -> urf::packetd::Networks {
+    use urf::ax25::wire::{Effective, NeighborLink};
+    use urf::netrom::routing;
+    use urf::packetd::testing::neighbor_link;
+    let quality = routing::Quality::new(192).unwrap();
+    let vhf = || "vhf".parse::<urf::port::Name>().unwrap();
+    let mut networks = urf::packetd::Networks::from(routing::Tables {
+        destinations: vec![routing::Destination {
+            station: id("W1BKW-15"),
+            aliases: vec![urf::netrom::Alias::parse("BKWNDE").unwrap()],
+            neighbor: id("N1XP-15"),
+            quality,
+            word: routing::Word::Netrom { obsolescence: routing::Obsolescence::count(6).unwrap() },
+            port: vhf(),
+        }],
+        neighbors: vec![routing::Neighbor {
+            station: id("N1XP-15"),
+            port: vhf(),
+            quality,
+            locked: false,
+        }],
+    });
+    networks.routes.flexnet = flexnet_destinations();
+    networks.routes.rose = rose_routes();
+    networks.neighbors.extend(rose_neighbors());
+    let effective = Effective {
+        version: None,
+        modulus: None,
+        window: 7,
+        n1: 256,
+        paclen: 256,
+        pid: 0xCE,
+        compression: false,
+    };
+    networks.neighbor_links = vec![
+        NeighborLink {
+            effective: Some(effective),
+            ..neighbor_link("inet".parse().unwrap(), id("N7LEM-8"), id("DB0FHN"))
+        },
+        neighbor_link(vhf(), id("N7LEM-8"), id("DB0ODW")),
+    ];
+    networks
+}
+
 pub(crate) fn opening(caller: &str, number: Option<u64>) -> userd_client::sessions::Opening {
     userd_client::sessions::Opening {
         number: number.and_then(userd_client::sessions::Number::new),

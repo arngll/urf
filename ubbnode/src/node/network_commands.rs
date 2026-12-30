@@ -285,7 +285,9 @@ mod tests {
     use crate::definitions::Definitions;
     use crate::node::text_ui::Response;
     use crate::session::mode::Next;
-    use crate::test_util::{config_with_every_network, flexnet_destinations, test_state};
+    use crate::test_util::{
+        config_with_every_network, every_network, flexnet_destinations, test_state,
+    };
     use urf::netrom::Alias;
     use urf::packetd::Networks;
     use urf::station::testing::id;
@@ -356,7 +358,9 @@ mod tests {
         assert_eq!(defs.binds(), Some("RoseCommands"));
         assert_eq!(defs.aligned_with(RoseCommands::signatures()), Ok(()));
         let names: Vec<&str> = defs.commands().iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["RC"]);
+        assert_eq!(names, ["RC", "RROUTES", "RNODES"]);
+        assert_eq!(defs.command("rr").unwrap().usage(), "RR[OUTES]");
+        assert_eq!(defs.command("rn").unwrap().usage(), "RN[ODES]");
     }
 
     #[tokio::test]
@@ -480,13 +484,100 @@ mod tests {
         assert_eq!(defs.binds(), Some("FlexnetCommands"));
         assert_eq!(defs.aligned_with(FlexnetCommands::signatures()), Ok(()));
         let names: Vec<&str> = defs.commands().iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["FC"]);
+        assert_eq!(names, ["FC", "FNODES", "FROUTES"]);
+        assert_eq!(defs.command("fn").unwrap().usage(), "FN[ODES] [address]");
+        assert_eq!(defs.command("fr").unwrap().usage(), "FR[OUTES]");
     }
 
     fn knowing_flexnet() -> urf::packetd::Protocol {
         let routes = Routes { flexnet: flexnet_destinations(), ..Routes::default() };
-        let networks = Networks { routes, ..Networks::default() };
+        knowing(Networks { routes, ..Networks::default() })
+    }
+
+    fn knowing(networks: Networks) -> urf::packetd::Protocol {
         urf::packetd::testing::Double { networks: Some(networks), ..Default::default() }.protocol()
+    }
+
+    #[tokio::test]
+    async fn fnodes_lists_flexnets_destinations_with_their_cost_and_neighbor() {
+        assert_eq!(
+            ask_of(knowing(every_network()), "FNODES").await,
+            said(concat!(
+                "FlexNet nodes:\n",
+                "DB0FHN 0-15     12 DB0FHN\n",
+                "DB0RGB 0-9      47 DB0FHN\n",
+                "DB0XYZ 3-3      60 DB0ODW\n",
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn fnodes_with_an_address_gives_the_route_to_the_range_that_holds_it() {
+        assert_eq!(
+            ask_of(knowing(every_network()), "FNODES DB0RGB-3").await,
+            said("Route to DB0RGB 0-9\n> 47 inet DB0FHN\n")
+        );
+        assert_eq!(ask_of(knowing(every_network()), "FNODES DB0RGB-10").await, said("Not found\n"));
+    }
+
+    #[tokio::test]
+    async fn fnodes_says_that_a_route_is_held_down() {
+        assert_eq!(
+            ask_of(knowing(every_network()), "FNODES DB0XYZ-3").await,
+            said("Route to DB0XYZ 3-3\n> 60 vhf DB0ODW held down\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn froutes_lists_the_configured_neighbors_with_their_link_and_its_cost() {
+        assert_eq!(
+            ask_of(knowing(every_network()), "FROUTES").await,
+            said("FlexNet routes:\ninet DB0FHN    up 12\nvhf  DB0ODW    down\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn rroutes_lists_each_prefix_its_digits_its_port_and_its_neighbor() {
+        assert_eq!(
+            ask_of(knowing(every_network()), "RROUTES").await,
+            said(concat!(
+                "ROSE routes:\n",
+                "2080        4 f6bvp F6BVP-11\n",
+                "3020        4 vhf   VE7APU-9\n",
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn rnodes_lists_roses_neighbors_with_their_calls_and_what_is_wrong_with_a_link() {
+        assert_eq!(
+            ask_of(knowing(every_network()), "RNODES").await,
+            said(concat!(
+                "ROSE nodes:\n",
+                "f6bvp F6BVP-11  2 calls\n",
+                "vhf   KB1TAE-9  1 call, not restarted\n",
+                "vhf   VE7APU-9  0 calls, out of order\n",
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_network_that_knows_nothing_lists_none() {
+        let nothing = || knowing(Networks::default());
+        assert_eq!(ask_of(nothing(), "FNODES").await, said("FlexNet nodes:\n  (none)\n"));
+        assert_eq!(ask_of(nothing(), "RROUTES").await, said("ROSE routes:\n  (none)\n"));
+        assert_eq!(ask_of(nothing(), "RNODES").await, said("ROSE nodes:\n  (none)\n"));
+    }
+
+    #[tokio::test]
+    async fn the_listings_of_flexnet_and_rose_say_that_packetd_is_not_attached() {
+        let unattached = urf::packetd::Protocol::none;
+        let nodes = said("No nodes \u{2014} packetd not attached\n");
+        let routes = said("No routes \u{2014} packetd not attached\n");
+        assert_eq!(ask_of(unattached(), "FNODES").await, nodes);
+        assert_eq!(ask_of(unattached(), "FROUTES").await, routes);
+        assert_eq!(ask_of(unattached(), "RNODES").await, nodes);
+        assert_eq!(ask_of(unattached(), "RROUTES").await, routes);
     }
 
     #[tokio::test]

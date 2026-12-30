@@ -115,7 +115,7 @@ const NODE_HELP: &str = concat!(
     "  S[TATS]     Sessions and packetd\n",
     "  U[SERS]     Active sessions\n",
     "  V[ERSION]   Software version\n",
-    "NET/ROM:\n",
+    "Networks:\n",
     "  L[INKS]     Live links and circuits\n",
     "  N[ODES]     NET/ROM nodes\n",
     "  R[OUTES]    NET/ROM neighbors\n",
