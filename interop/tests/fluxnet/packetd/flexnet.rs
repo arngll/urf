@@ -4,12 +4,13 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use bytes::Bytes;
 use interop::frames::{Sent, between, sent, texts, unnumbered, unnumbered_with_paths};
 use interop::guest::{Guest, Program};
 use interop::packetd::{
     Address, ChildGuard, LogDir, Packetd, Station, Taken, ax25_dial, ax25_frames, ax25_listen,
-    bins, client_at, connected, flexnet_destinations, ipmodemd, listening, log_dir, port_named,
-    tail, watch,
+    ax25_ui, bins, client_at, connected, flexnet_destinations, ipmodemd, listening, log_dir,
+    port_named, station, tail, watch,
 };
 use testkit::packetd::Bins;
 use tokio::runtime::Runtime;
@@ -22,6 +23,7 @@ use urf::monitor::wire::Observed;
 use urf::packet::calls::Ax25;
 use urf::station::testing::{id, who};
 use urf::station::{Ssid, SsidRange};
+use urf_protocol::ax25::Pid;
 
 const HIGHEST_SSID: u8 = 5;
 const USER: &str = "K2USR";
@@ -561,4 +563,77 @@ fn fluxnet_withdraws_a_packetd_beyond_it_that_is_gone_and_packetd_drops_the_rout
         "[FluxNet node N1FLX]  type HELP\r=>Destinations:\r  N1FLX via local (0)\r  \
          K1URF via K1URF (1)\r=>73!\r",
     );
+}
+
+const K4URF: Ours =
+    Ours { call: "K4URF", udp: 10296, routes: &[Route { to: "K1URF", udp: K1URF.udp }], ..K1URF };
+
+struct PassedOn {
+    at_k1urf: Vec<String>,
+    at_w3urf: Vec<String>,
+    pid_at_w3urf: Option<Pid>,
+    information_at_w3urf: Bytes,
+}
+
+fn ui_frame_through_k1urf_to_w3urf(source: &str) -> PassedOn {
+    let k1urf = Ours { routes: &[TO_N1FLX, Route { to: "K4URF", udp: K4URF.udp }], ..K1URF };
+    let (network, [k4urf, mut k1urf, mut w3urf]) = Network::start("N1FLX", &[K4URF, k1urf, W3URF]);
+    network.destinations_settle_at(
+        &k1urf,
+        &[
+            through("K4URF", "K4URF", Ssid::S5, 1),
+            through("N1FLX", "N1FLX", Ssid::S3, 1),
+            through("N1FLX", "W3URF", Ssid::S5, 3),
+        ],
+    );
+    let through_k1urf = ax25::wire::Path::new(vec![station("K1URF")]).unwrap();
+    let hello =
+        ax25::wire::Send { via: through_k1urf, ..ax25_ui("W3URF-2", source, PORT, b"hello") };
+    network.within("the sending of the UI frame", async {
+        let client = client_at(&k4urf.client_socket).await;
+        client.send(hello).await.expect("packetd sends the UI frame");
+    });
+    let of_the_frame = |frames: &[Frame]| sent(frames, Sent { from: source, to: "W3URF-2" });
+    let at_k1urf = network
+        .frames_once(&mut k1urf, "the UI frame at K1URF", |frames| of_the_frame(frames).len() == 3);
+    let at_w3urf = network.frames_once(&mut w3urf, "the UI frame at W3URF", |frames| {
+        !of_the_frame(frames).is_empty()
+    });
+    let at_w3urf = of_the_frame(&at_w3urf);
+    PassedOn {
+        at_k1urf: unnumbered_with_paths(&of_the_frame(&at_k1urf)),
+        at_w3urf: unnumbered_with_paths(&at_w3urf),
+        pid_at_w3urf: at_w3urf[0].pid,
+        information_at_w3urf: at_w3urf[0].info.clone(),
+    }
+}
+
+#[test]
+fn a_ui_frame_through_packetd_and_then_fluxnet_reaches_the_packetd_beyond_them() {
+    let passed_on = ui_frame_through_k1urf_to_w3urf("K4URF-1");
+    assert_eq!(
+        passed_on.at_k1urf,
+        [
+            "K4URF-1>W3URF-2 via K1URF UI",
+            "K4URF-1>W3URF-2 via K1URF*,N1FLX UI",
+            "K4URF-1>W3URF-2 via N1FLX* UI",
+        ]
+    );
+    assert_eq!(passed_on.at_w3urf, ["K4URF-1>W3URF-2 via N1FLX* UI"]);
+    assert_eq!(passed_on.pid_at_w3urf, Some(Pid::NoLayer3));
+    assert_eq!(passed_on.information_at_w3urf, "hello");
+}
+
+#[test]
+fn fluxnet_keeps_packetds_hop_in_the_path_of_a_ui_frame_from_a_source_it_has_no_route_to() {
+    let passed_on = ui_frame_through_k1urf_to_w3urf(USER);
+    assert_eq!(
+        passed_on.at_k1urf,
+        [
+            "K2USR>W3URF-2 via K1URF UI",
+            "K2USR>W3URF-2 via K1URF*,N1FLX UI",
+            "K2USR>W3URF-2 via K1URF*,N1FLX* UI",
+        ]
+    );
+    assert_eq!(passed_on.at_w3urf, ["K2USR>W3URF-2 via K1URF*,N1FLX* UI"]);
 }

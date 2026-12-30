@@ -1125,9 +1125,20 @@ FluxNet withdraws the destination, and the packetd that is left lists
 FluxNet's range alone.  Each took about 45 seconds from the stop when
 the tests were first run.
 
-Not yet tried against FluxNet are a UI frame through a node and the
-search.  After FluxNet comes a FlexNet or XNet node on the air or over
-AXUDP.
+Two tests send a UI frame through two nodes.  A third packetd hears only
+the first, and a client of it sends the frame to an address of the
+packetd beyond FluxNet, with the first packetd as its only digipeater.
+The first packetd's node marks its own hop as passed and puts FluxNet's
+node after it, and FluxNet sends the frame on to the last packetd, where
+its PID and its information are what the client sent.  What FluxNet
+keeps of the path follows the rule under "Connections through a node".
+When the source is an address of the third packetd, FluxNet has a route
+to it, and the frame arrives with FluxNet's hop alone.  When the source
+is a user's callsign that no table holds, the first packetd's hop stays
+in front of FluxNet's.
+
+Not yet tried against FluxNet is the search.  After FluxNet comes a
+FlexNet or XNet node on the air or over AXUDP.
 
 FluxNet's AX.25 answers neither an XID nor a SABME.  It says nothing to
 either.  When packetd has not been told a station's version it sends
