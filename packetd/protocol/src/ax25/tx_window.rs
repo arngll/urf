@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 
+use crate::paclen::Tally;
 use crate::seq::Unacknowledged;
 use urf::ax25::codec::Frame;
 use urf::station;
@@ -79,6 +80,8 @@ pub(crate) struct TransmitWindow {
     outbox: Vec<Frame>,
     first_unsent: Seq,
     sent_again: u64,
+    tally: Tally,
+    before_enquiry: u8,
     polled: bool,
     selected: Vec<Seq>,
 }
@@ -95,6 +98,8 @@ impl TransmitWindow {
             outbox: Vec::new(),
             first_unsent: Seq::zero(modulus),
             sent_again: 0,
+            tally: Tally::default(),
+            before_enquiry: 0,
             polled: false,
             selected: Vec::new(),
         }
@@ -185,6 +190,7 @@ impl TransmitWindow {
         let va = self.unacked.va();
         let count = self.unacked.acknowledge(nr).unwrap_or(0);
         self.forget_acknowledged(va, count);
+        self.before_enquiry = self.before_enquiry.saturating_sub(count);
         if let Some(recent) = &mut self.recent {
             recent.epochs[0] += u16::from(count);
         }
@@ -210,6 +216,7 @@ impl TransmitWindow {
         for iframe in again {
             self.push(iframe);
         }
+        self.before_enquiry = 0;
     }
 
     /// Retransmit one specific pending frame (SREJ recovery).
@@ -228,6 +235,7 @@ impl TransmitWindow {
         if let Some(iframe) = again {
             self.push(iframe);
             self.remember(ns);
+            self.tally.lost += 1;
         }
     }
 
@@ -245,8 +253,19 @@ impl TransmitWindow {
         self.selected.contains(&ns)
     }
 
+    pub(crate) fn rejected(&mut self) {
+        self.tally.lost += 1;
+    }
+
+    pub(crate) fn missing_at_enquiry(&mut self) {
+        if self.before_enquiry > 0 && !self.sent_since_enquiry(self.va()) {
+            self.tally.lost += 1;
+        }
+    }
+
     pub(crate) fn enquire(&mut self, enquiry: Frame) {
         self.selected.clear();
+        self.before_enquiry = self.outstanding();
         self.polled = true;
         self.push(enquiry);
     }
@@ -374,7 +393,12 @@ impl TransmitWindow {
 
     /// Drain the output queue — returns all frames for transmission.
     pub(crate) fn take_frames(&mut self) -> Vec<Frame> {
-        for ns in self.outbox.iter().filter_map(iframe_ns) {
+        for frame in &self.outbox {
+            let Some(ns) = iframe_ns(frame) else {
+                continue;
+            };
+            self.tally.frames += 1;
+            self.tally.data += frame.info().len();
             if ns == self.first_unsent {
                 self.first_unsent = ns.next();
             } else {
@@ -386,6 +410,10 @@ impl TransmitWindow {
 
     pub(crate) fn take_sent_again(&mut self) -> u64 {
         std::mem::take(&mut self.sent_again)
+    }
+
+    pub(crate) fn take_tally(&mut self) -> Tally {
+        std::mem::take(&mut self.tally)
     }
 
     pub(crate) fn take_polled(&mut self) -> bool {

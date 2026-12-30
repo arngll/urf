@@ -1762,6 +1762,7 @@ impl Connected {
             };
         }
         self.conditions.rejects += 1;
+        self.windows.tx.rejected();
         self.windows.tx.retransmit_from(ctx.local_id, ctx.remote_id, self.windows.rx.vr(), nr);
         WindowEffects {
             timers: Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3),
@@ -2298,6 +2299,7 @@ impl TimerRecovery {
         }
         let round_trip = self.answer_round_trip(ctx, kind);
         self.inner.acknowledge_up_to(ctx, nr);
+        let was_busy = self.inner.flow.contains(Busy::TX);
         if kind == SupervisoryKind::Rnr {
             self.inner.enter_tx_busy();
         } else {
@@ -2318,7 +2320,7 @@ impl TimerRecovery {
         if self.inner.va() == self.inner.vs() && !still_busy {
             return self.recovered(ctx, kind, round_trip);
         }
-        let indications = self.resend(ctx, frame);
+        let indications = self.resend(ctx, frame, was_busy);
         let effects = WindowEffects {
             timers: Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3),
             indications,
@@ -2327,7 +2329,7 @@ impl TimerRecovery {
         Answered::Recovering(self, effects)
     }
 
-    fn resend(&mut self, ctx: &LinkContext, frame: SFrame) -> Vec<Indication> {
+    fn resend(&mut self, ctx: &LinkContext, frame: SFrame, was_busy: bool) -> Vec<Indication> {
         self.requeued = frame.kind == SupervisoryKind::Rnr;
         match frame.kind {
             SupervisoryKind::Rnr => vec![],
@@ -2337,6 +2339,9 @@ impl TimerRecovery {
                 self.inner.send_selected(ctx, frame.nr, selected)
             }
             SupervisoryKind::Rr | SupervisoryKind::Rej => {
+                if !was_busy {
+                    self.inner.windows.tx.missing_at_enquiry();
+                }
                 self.resend_from_va(ctx);
                 vec![]
             }

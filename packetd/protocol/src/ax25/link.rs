@@ -16,6 +16,7 @@ use super::state::{
     WindowEffects, Windows, XidAnswered, XidSent, XidSentT1Result, answer_dm, answer_test,
     unasked_ua,
 };
+use crate::paclen::Tally;
 use crate::timers::{Attempt, TimerChange};
 use bytes::Bytes;
 use urf::ax25::codec::{Body, CommandResponse, Frame, Unnumbered};
@@ -181,6 +182,10 @@ impl Link {
 
     pub fn take_sent_again(&mut self) -> u64 {
         self.windows_mut().map_or(0, |w| w.tx.take_sent_again())
+    }
+
+    pub fn take_tally(&mut self) -> Tally {
+        self.windows_mut().map_or_else(Tally::default, |w| w.tx.take_tally())
     }
 
     pub fn take_polled(&mut self) -> bool {

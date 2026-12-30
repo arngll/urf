@@ -37,6 +37,13 @@ impl From<NonZeroU16> for Range {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Tally {
+    pub frames: usize,
+    pub data: usize,
+    pub lost: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Counts {
     octets: f64,
@@ -54,6 +61,11 @@ impl Counts {
 
     pub fn lost(&mut self, frames: usize) {
         self.lost += frames as f64;
+    }
+
+    pub fn add(&mut self, tally: Tally, overhead: usize) {
+        self.lost(tally.lost);
+        self.sent(tally.data + tally.frames * overhead);
     }
 
     pub fn loss(self) -> f64 {

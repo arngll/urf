@@ -308,7 +308,16 @@ the estimate.
 
 A frame is counted lost when the far end asks for it again, by a REJ or
 an SREJ that names it, or when the answer to a poll shows that it did
-not arrive.  Two things are not losses.  The frames after a rejected one
+not arrive.  Such an answer reports one frame lost, the one it names,
+because those behind it may have arrived and been discarded for being out
+of order.  A frame that was first sent after the poll is not reported by
+its answer, and one that a REJ or an SREJ has named since the poll is not
+counted a second time.  What a far end did not take because it was busy
+is not a loss either.  A DAMA slave sends all that is unacknowledged again
+in each of its turns, which says nothing of what arrived, so a slave
+counts only what a REJ or an SREJ names.
+
+Two more things are not losses.  The frames after a rejected one
 that are sent again only because REJ makes the link go back were not
 reported lost, and are not counted.  A T1 expiry whose poll is answered
 with everything acknowledged lost an acknowledgment, not a frame, and
