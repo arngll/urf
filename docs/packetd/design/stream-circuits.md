@@ -130,6 +130,8 @@ terms of that:
 - The quiet time is twice the smoothed interval between the stream's
   recent writes, and never more than the hold limit.  An interval longer
   than the hold limit is a pause between bursts and is not a sample.
+  The average is exponential: the newest interval counts for a quarter,
+  and the first is taken whole.
 - A stream that has never been written in a burst has a quiet time of
   zero, so its remainders go at the first chance.
 - A remainder is sent at once when the client flushes or ends the
@@ -388,6 +390,13 @@ all; and that no octet waits forever.  Four configurations seed a fault
 each, and each breaks the property named for it: a remainder sent
 without waiting, no hold limit, a flush that is ignored, and a frame cut
 while the link is closed.
+
+The implementation is `stream::Stream` in packetd's protocol crate,
+which does no I/O and reads no clock.  Its steps have the names of the
+model's actions.  A property test takes it through random sequences of
+those actions and checks the model's invariants by name after each one,
+and each seeded fault has a test with literal times that the fault would
+fail.
 
 The effective size is a pure function, with worked examples from the
 table above and properties: it is never outside its bounds, it never
