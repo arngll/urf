@@ -238,7 +238,7 @@ mod tests {
             mode: Mode::Cooked,
             charset: Charset::Ascii,
         };
-        let bridged = start(near, ours, Terminal { config, hold: Duration::ZERO, size: None });
+        let bridged = start(near, ours, Terminal { config, size: None });
         let (input, output) = tokio::io::split(theirs);
         let parent = Parent(bridged.discipline.clone());
         let mut tty = urf_term::remote::spawn(input, output, parent, Mode::Cooked);
@@ -267,7 +267,7 @@ mod tests {
             mode: Mode::Cooked,
             charset: Charset::Ascii,
         };
-        let bridged = start(near, ours, Terminal { config, hold: Duration::ZERO, size: None });
+        let bridged = start(near, ours, Terminal { config, size: None });
         let (input, output) = tokio::io::split(theirs);
         let parent = Parent(bridged.discipline.clone());
         let mut tty = urf_term::remote::spawn(input, output, parent, Mode::Cooked);
@@ -299,7 +299,7 @@ mod tests {
             mode: Mode::Cooked,
             charset: Charset::Ascii,
         };
-        let bridged = start(near, ours, Terminal { config, hold: Duration::ZERO, size: None });
+        let bridged = start(near, ours, Terminal { config, size: None });
         let (input, output) = tokio::io::split(theirs);
         let parent = Parent(bridged.discipline.clone());
         let mut tty = urf_term::remote::spawn(input, output, parent, Mode::Cooked);
@@ -346,7 +346,7 @@ mod tests {
             mode: Mode::Cooked,
             charset: Charset::Ascii,
         };
-        let bridged = start(near, ours, Terminal { config, hold: Duration::ZERO, size: None });
+        let bridged = start(near, ours, Terminal { config, size: None });
         let (input, output) = tokio::io::split(theirs);
         let parent = Parent(bridged.discipline.clone());
         let mut tty = urf_term::remote::spawn(input, output, parent, Mode::Cooked);
@@ -367,7 +367,7 @@ mod tests {
             mode: Mode::Cooked,
             charset: Charset::Ascii,
         };
-        let bridged = start(near, ours, Terminal { config, hold: Duration::ZERO, size: None });
+        let bridged = start(near, ours, Terminal { config, size: None });
         (bridged, theirs, far)
     }
 
@@ -437,7 +437,7 @@ mod tests {
             mode: Mode::Cooked,
             charset: Charset::Ascii,
         };
-        let bridged = start(near, ours, Terminal { config, hold: Duration::ZERO, size: None });
+        let bridged = start(near, ours, Terminal { config, size: None });
         let (input, output) = tokio::io::split(theirs);
         let parent = Parent(bridged.discipline.clone());
         let mut tty = urf_term::remote::spawn(input, output, parent, Mode::Cooked);
@@ -470,7 +470,7 @@ mod tests {
                 mode: Mode::Cooked,
                 charset: Charset::Ascii,
             };
-            let terminal = Terminal { config, hold: Duration::ZERO, size: None };
+            let terminal = Terminal { config, size: None };
             let bridged = start(near, ours, terminal);
             let telling = bridged.discipline.tell(b"\n*** KZ2X: Tr\xE8s bien\n".into());
             let told = heard_during(&mut far, telling).await;

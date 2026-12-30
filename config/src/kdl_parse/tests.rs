@@ -328,26 +328,11 @@ station {
             locator: "FN20xx".into(),
             position: None,
             password_hash: argon2::Params::DEFAULT,
-            max_data_wait: std::time::Duration::from_millis(20),
             shutdown_grace: std::time::Duration::from_secs(60),
             idle_limit: IdleLimit::After(Duration::from_secs(300)),
         }
     );
     assert_eq!(cfg.storage.dir, std::path::Path::new("/var/lib/ubbnode"));
-}
-
-#[test]
-fn radio_output_waits_as_long_as_max_data_wait_says_and_20ms_unless_it_says() {
-    let parsed = |line: &str| {
-        let doc: KdlDocument =
-            format!("station {{\n    id \"N7LEM\"\n    storage \"/var/lib/urf\"\n    sockets \"/run/urf\"\n    {line}\n}}\n")
-                .parse()
-                .unwrap();
-        parse_station_config(&doc).map(|cfg| cfg.station.max_data_wait)
-    };
-    assert_eq!(parsed("").unwrap(), std::time::Duration::from_millis(20));
-    assert_eq!(parsed("max_data_wait \"50ms\"").unwrap(), std::time::Duration::from_millis(50));
-    assert_eq!(parsed("max_data_wait 0").unwrap(), std::time::Duration::ZERO);
 }
 
 #[test]

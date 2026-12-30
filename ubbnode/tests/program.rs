@@ -120,7 +120,7 @@ fn command(dir: &Path, number: Option<Number>, services: &str) -> Command {
     let config = dir.join("station.kdl");
     let storage = dir.join("data");
     let kdl = format!(
-        "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n    sockets \"{}\"\n    max_data_wait \"1ms\"\n}}\n{services}",
+        "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n    sockets \"{}\"\n}}\n{services}",
         storage.display(),
         dir.join("sockets").display()
     );

@@ -53,7 +53,7 @@ fn terminal() -> Terminal {
         mode: Mode::Cooked,
         charset: Charset::Ascii,
     };
-    Terminal { config, hold: Duration::ZERO, size: None }
+    Terminal { config, size: None }
 }
 
 fn calling(sessions: &Sessions, program: Program) -> (Circuit, tokio::task::JoinHandle<()>) {

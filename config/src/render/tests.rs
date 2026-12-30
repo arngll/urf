@@ -180,22 +180,23 @@ fn station_stanza() -> BoxedStrategy<cfg::StationConfig> {
         text(),
         option::of(position()),
         params(),
-        (duration(), duration(), idle_limit()),
+        duration(),
+        idle_limit(),
     )
-        .prop_map(|(id, ctext, info, locator, position, password_hash, waits)| {
-            let (max_data_wait, shutdown_grace, idle_limit) = waits;
-            cfg::StationConfig {
-                id,
-                ctext,
-                info,
-                locator,
-                position,
-                password_hash,
-                max_data_wait,
-                shutdown_grace,
-                idle_limit,
-            }
-        })
+        .prop_map(
+            |(id, ctext, info, locator, position, password_hash, shutdown_grace, idle_limit)| {
+                cfg::StationConfig {
+                    id,
+                    ctext,
+                    info,
+                    locator,
+                    position,
+                    password_hash,
+                    shutdown_grace,
+                    idle_limit,
+                }
+            },
+        )
         .boxed()
 }
 
@@ -1186,7 +1187,7 @@ fn a_station_block_says_how_long_a_shutdown_waits() {
         "station {\n    id \"N7LEM\"\n    info \"\"\n    locator \"\"\n    storage \"/var/lib/urf\"\n    \
          sockets \"/run/urf\"\n    \
          password_hash {\n        memory_kib 19456\n        passes 2\n        lanes 1\n    }\n    \
-         max_data_wait \"PT0.020000000S\"\n    shutdown_grace 300\n    idle_limit 300\n}\n"
+         shutdown_grace 300\n    idle_limit 300\n}\n"
     );
 }
 

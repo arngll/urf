@@ -74,7 +74,6 @@ fn station(kdl: &str, config_path: &Path) -> Station {
         ubbnode: UBBNODE.into(),
         term: TERM.into(),
         services: config.services.clone().unwrap_or_default(),
-        max_data_wait: Duration::ZERO,
     };
     let router =
         Router::new(destinations, users.auth.clone(), mheard.clone(), server, settings, chatd);

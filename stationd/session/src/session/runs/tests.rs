@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::time::Duration;
-
 use super::*;
 use urf::transport::Address;
 use urf_config::destinations::Destinations;
@@ -132,8 +130,8 @@ fn a_caller_from_the_internet_reaches_what_the_service_its_listener_names_runs()
 #[test]
 fn a_caller_from_the_internet_is_echoed_each_character_unless_their_own_end_echoes() {
     let settings = |local_echo| {
-        let Terminal { config, hold, size } = internet_terminal(local_echo);
-        assert_eq!((hold, size), (Duration::ZERO, None));
+        let Terminal { config, size } = internet_terminal(local_echo);
+        assert_eq!(size, None);
         config
     };
     let echoed = Config {

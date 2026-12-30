@@ -36,7 +36,7 @@ pub(crate) fn port(slots: usize) -> Port {
 }
 
 fn radio() -> Terminal {
-    Terminal::radio(Duration::from_millis(20))
+    Terminal::radio()
 }
 
 pub(crate) struct End {

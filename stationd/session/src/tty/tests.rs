@@ -9,11 +9,9 @@ use urf::circuit::testing::{Script, Scripted};
 use urf::circuit::{Close, Loss, Reason, Reset, ResetReason, Sent};
 use urf_term::{Change, Charset, Error, LineEnding, Read};
 
-const HOLD: Duration = Duration::from_millis(20);
-
-fn attached(hold: Duration) -> (Attachment, Circuit) {
+fn attached() -> (Attachment, Circuit) {
     let (near, far) = urf::circuit::pair(16);
-    (attach(near, Terminal::radio(hold)), far)
+    (attach(near, Terminal::radio()), far)
 }
 
 async fn hear(far: &mut Circuit) -> Received {
@@ -23,18 +21,8 @@ async fn hear(far: &mut Circuit) -> Received {
 }
 
 #[tokio::test(start_paused = true)]
-async fn writes_within_the_hold_go_out_together_when_it_ends() {
-    let (attachment, mut far) = attached(HOLD);
-    let began = tokio::time::Instant::now();
-    attachment.writer.write_str("one\n").await.unwrap();
-    attachment.writer.write_str("two\n").await.unwrap();
-    assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"one\rtwo\r")));
-    assert_eq!(began.elapsed(), HOLD);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_flush_sends_what_is_held_at_once() {
-    let (attachment, mut far) = attached(HOLD);
+async fn a_flush_is_answered_when_the_text_ahead_of_it_has_been_read() {
+    let (attachment, mut far) = attached();
     let began = tokio::time::Instant::now();
     attachment.writer.write_str("prompt> ").await.unwrap();
     let flushing = attachment.writer.flush();
@@ -54,7 +42,7 @@ async fn a_flush_sends_what_is_held_at_once() {
 
 #[tokio::test(start_paused = true)]
 async fn a_flush_fails_when_the_circuit_ends_with_the_text_still_queued() {
-    let (attachment, far) = attached(Duration::ZERO);
+    let (attachment, far) = attached();
     attachment.writer.write_str("one\n").await.unwrap();
     let flushing = attachment.writer.flush();
     tokio::pin!(flushing);
@@ -64,24 +52,24 @@ async fn a_flush_fails_when_the_circuit_ends_with_the_text_still_queued() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_flush_fails_when_the_circuit_ended_before_it_took_what_is_held() {
-    let (attachment, far) = attached(HOLD);
+async fn a_flush_fails_when_the_circuit_has_ended_with_text_ahead_of_it() {
+    let (attachment, far) = attached();
     attachment.writer.write_str("prompt> ").await.unwrap();
     far.disconnect();
     assert_eq!(attachment.writer.flush().await, Err(Error::Disconnected));
 }
 
 #[tokio::test]
-async fn a_flush_with_nothing_held_fails_when_the_circuit_has_ended() {
-    let (attachment, far) = attached(Duration::ZERO);
+async fn a_flush_with_nothing_queued_fails_when_the_circuit_has_ended() {
+    let (attachment, far) = attached();
     drop(far);
     attachment.writer.write_str("one\n").await.unwrap();
     assert_eq!(attachment.writer.flush().await, Err(Error::Disconnected));
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_switch_of_mode_sends_what_is_held_ahead_of_it() {
-    let (attachment, mut far) = attached(HOLD);
+async fn a_switch_of_mode_goes_out_behind_the_text_written_before_it() {
+    let (attachment, mut far) = attached();
     let began = tokio::time::Instant::now();
     attachment.writer.write_str("go ahead\n").await.unwrap();
     attachment.writer.apply(Change::Mode(Mode::Raw)).await.unwrap();
@@ -92,18 +80,8 @@ async fn a_switch_of_mode_sends_what_is_held_ahead_of_it() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn as_much_output_as_can_be_held_goes_at_once() {
-    let (attachment, mut far) = attached(HOLD);
-    let began = tokio::time::Instant::now();
-    let output = Bytes::from(vec![b'x'; 4096]);
-    attachment.writer.write_text(output.clone()).await.unwrap();
-    assert_eq!(hear(&mut far).await, Received::Data(output));
-    assert_eq!(began.elapsed(), Duration::ZERO);
-}
-
-#[tokio::test(start_paused = true)]
-async fn output_with_no_hold_goes_out_as_it_is_written() {
-    let (attachment, mut far) = attached(Duration::ZERO);
+async fn output_goes_out_as_it_is_written() {
+    let (attachment, mut far) = attached();
     let began = tokio::time::Instant::now();
     attachment.writer.write_str("one\n").await.unwrap();
     attachment.writer.write_str("two\n").await.unwrap();
@@ -114,16 +92,16 @@ async fn output_with_no_hold_goes_out_as_it_is_written() {
 
 #[test]
 fn a_radio_terminal_echoes_nothing_and_ends_its_lines_with_a_cr() {
-    let Terminal { config, hold, .. } = Terminal::radio(HOLD);
+    let Terminal { config, size } = Terminal::radio();
     assert_eq!(
-        (config.echo, config.line_ending, config.mode, config.charset, hold),
-        (None, LineEnding::Cr, Mode::Cooked, Charset::Ascii, HOLD)
+        (config.echo, config.line_ending, config.mode, config.charset, size),
+        (None, LineEnding::Cr, Mode::Cooked, Charset::Ascii, None)
     );
 }
 
 #[tokio::test]
 async fn a_line_typed_on_a_radio_circuit_is_read_once_and_not_echoed() {
-    let (mut attachment, mut far) = attached(Duration::ZERO);
+    let (mut attachment, mut far) = attached();
     far.send(Bytes::from_static(b"US")).await.unwrap();
     far.send(Bytes::from_static(b"ERS\r")).await.unwrap();
     let read = attachment.reader.read(80).await;
@@ -137,7 +115,7 @@ fn scripted() -> (Attachment, Script, mpsc::Receiver<Sent>) {
     let (sent, written) = mpsc::channel(4);
     let sender = Sender::new(sent, CancellationToken::new());
     let circuit = Circuit::new(sender, Box::new(Scripted(received)));
-    (attach(circuit, Terminal::radio(Duration::ZERO)), script, written)
+    (attach(circuit, Terminal::radio()), script, written)
 }
 
 fn reset() -> Received {
@@ -149,6 +127,22 @@ async fn next_written(written: &mut mpsc::Receiver<Sent>) -> Bytes {
         Some(Sent::Data(data)) => data,
         other => panic!("{other:?}"),
     }
+}
+
+#[tokio::test]
+async fn a_listing_and_its_prompt_are_given_to_the_circuit_as_written_with_one_flush_behind_them() {
+    let (attachment, _script, mut written) = scripted();
+    let writer = attachment.writer.clone();
+    tokio::spawn(async move {
+        for text in ["NODES\n", "KZ2X-7\n", "> "] {
+            writer.write_str(text).await.unwrap();
+        }
+        writer.flush().await
+    });
+    for text in ["NODES\r", "KZ2X-7\r", "> "] {
+        assert_eq!(next_written(&mut written).await, text);
+    }
+    assert!(matches!(written.recv().await, Some(Sent::Flush(_))));
 }
 
 #[tokio::test]
@@ -203,7 +197,7 @@ async fn a_reset_or_a_loss_ends_the_session_of_a_program_that_reads_a_raw_termin
 
 #[tokio::test]
 async fn a_circuit_that_ends_hangs_up_and_its_reader_is_disconnected() {
-    let (mut attachment, far) = attached(Duration::ZERO);
+    let (mut attachment, far) = attached();
     far.sender().close(Close { reason: Reason::Timeout, detail: String::new() });
     attachment.hung_up.cancelled().await;
     assert_eq!(attachment.reader.read(80).await, Err(Error::Disconnected));
@@ -211,17 +205,17 @@ async fn a_circuit_that_ends_hangs_up_and_its_reader_is_disconnected() {
 
 #[tokio::test(start_paused = true)]
 async fn a_session_that_stops_hearing_lets_go_of_a_circuit_with_input_it_has_not_read() {
-    let (attachment, far) = attached(Duration::ZERO);
+    let (attachment, far) = attached();
     let typing = async { while far.send(Bytes::from_static(b"more\r")).await.is_ok() {} };
     tokio::pin!(typing);
-    assert!(tokio::time::timeout(HOLD, &mut typing).await.is_err());
+    assert!(tokio::time::timeout(Duration::from_secs(1), &mut typing).await.is_err());
     attachment.hearing.abort();
-    assert!(tokio::time::timeout(HOLD, &mut typing).await.is_ok());
+    assert!(tokio::time::timeout(Duration::from_secs(1), &mut typing).await.is_ok());
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_session_that_reads_no_input_is_hung_up_on_a_minute_after_its_circuit_ends() {
-    let (attachment, far) = attached(Duration::ZERO);
+    let (attachment, far) = attached();
     let typing = async { while far.send(Bytes::from_static(b"more\r")).await.is_ok() {} };
     assert!(tokio::time::timeout(Duration::from_secs(600), typing).await.is_err());
     assert!(!attachment.hung_up.is_cancelled());

@@ -169,7 +169,7 @@ mod tests {
     fn called() -> Called {
         let (ours, far) = pair(4);
         let tty::Attachment { reader, writer, sender, hung_up, hearing, .. } =
-            tty::attach(ours, tty::Terminal::radio(Duration::ZERO));
+            tty::attach(ours, tty::Terminal::radio());
         let line = Line::Circuit(Carried { sender, hearing, hung_up });
         Called { tty: Tty::new(reader, writer), line, far }
     }
