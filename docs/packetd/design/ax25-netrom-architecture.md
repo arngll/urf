@@ -4046,6 +4046,12 @@ port "axip" {
     }
 }
 
+switch "lan" {              // optional: a switch has no spanning tree without it
+    spanning-tree #true     // default #false
+    hello "1m"              // the hello time while this switch is the root
+    priority 128            // 0 to 255: the switch with the least is the root
+}
+
 netrom {
     quality 200
     broadcast-interval 3600
@@ -4085,7 +4091,12 @@ on one, ARNGLL or AX.25, is sent on to the others by the rules in
 [packet-switch.md](packet-switch.md).  A port that names none is joined
 to nothing.  packetd refuses at start a switch that only one port names
 and a port of a switch that has a `digipeat-to`, and the summary that
-`--check` prints lists each switch with its ports.
+`--check` prints lists each switch with its ports.  A `switch` block beside
+the port blocks turns the spanning tree of that switch on and sets its hello
+time, a whole number of seconds from 1 to 65535, and its priority.  packetd
+refuses a block for a switch that no port names, and a second block for one
+switch.  The summary gives the hello time and the priority of a switch whose
+tree is on.
 
 A port's `window-size` is 1 to 7, and 7 when it is unset.  It is the window
 of a link that exchanges no XID.  A link that an XID settles at modulo 8 has

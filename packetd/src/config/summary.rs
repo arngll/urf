@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use urf::netrom::codec::frame::Frame;
 use urf::netrom::wire::DATAGRAM_MOST;
 
-use super::{Config, Medium, NetromConfig, NodeConfig, PortConfig, SwitchName};
+use super::{Config, Medium, NetromConfig, NodeConfig, PortConfig, SpanningTree, SwitchName};
 
 const NETROM_LONGEST: usize = Frame::HEADERS_LEN + DATAGRAM_MOST;
 
@@ -24,7 +24,7 @@ impl Config {
         let mut ports: Vec<&PortConfig> = self.ports.values().collect();
         ports.sort_by_key(|p| p.number);
         out.extend(ports.iter().copied().map(port));
-        out.extend(switches(&ports));
+        out.extend(switches(&ports, &self.spanning_trees));
         if let Some(netrom) = &self.netrom {
             out.push("netrom".to_owned());
             out.extend(ports.iter().filter_map(|port| own_interval(port, netrom)));
@@ -69,7 +69,7 @@ fn port(port: &PortConfig) -> String {
     )
 }
 
-fn switches(ports: &[&PortConfig]) -> Vec<String> {
+fn switches(ports: &[&PortConfig], trees: &BTreeMap<SwitchName, SpanningTree>) -> Vec<String> {
     let mut joined: BTreeMap<&SwitchName, Vec<&str>> = BTreeMap::new();
     for port in ports {
         if let Some(switch) = &port.switch {
@@ -78,8 +78,16 @@ fn switches(ports: &[&PortConfig]) -> Vec<String> {
     }
     joined
         .into_iter()
-        .map(|(switch, ports)| format!("switch {switch}: ports {}", ports.join(", ")))
+        .map(|(switch, ports)| {
+            let tree = trees.get(switch).map(spanning_tree).unwrap_or_default();
+            format!("switch {switch}: ports {}{tree}", ports.join(", "))
+        })
         .collect()
+}
+
+fn spanning_tree(tree: &SpanningTree) -> String {
+    let hello = urf::duration::friendly(tree.hello.duration());
+    format!("; spanning tree, hello {hello}, priority {}", tree.priority)
 }
 
 fn own_interval(port: &PortConfig, netrom: &NetromConfig) -> Option<String> {

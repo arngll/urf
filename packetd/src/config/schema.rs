@@ -97,6 +97,14 @@ static PORT: Section = Section {
     ],
 };
 
+static SWITCH: Section = Section {
+    keys: &[
+        key("spanning-tree", Type::Value),
+        key("hello", Type::Value),
+        key("priority", Type::Value),
+    ],
+};
+
 static INP3: Section = Section {
     keys: &[
         key("max-hops", Type::Value),
@@ -161,6 +169,7 @@ static CONFIG: Section = Section {
         key("client", Type::Block(&CLIENT)),
         with("modem", Type::Blocks(&MODEM), values(1)),
         with("port", Type::Blocks(&PORT), values(1)),
+        with("switch", Type::Blocks(&SWITCH), values(1)),
         key("netrom", Type::Block(&NETROM)),
         key("rose", Type::Block(&ROSE)),
         key("flexnet", Type::Block(&FLEXNET)),

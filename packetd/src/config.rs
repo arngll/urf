@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
+use protocol::arngll::hello::HelloTime;
 use protocol::ax25::state::{DamaSlave, Mod8Window, RetriesRestart};
 use protocol::netrom::transport::Window;
 use urf::arngll::HamAddr;
@@ -426,6 +427,14 @@ pub(crate) struct UserAccess {
     pub(crate) link_resets: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SpanningTree {
+    pub(crate) hello: HelloTime,
+    pub(crate) priority: u8,
+}
+
+const DEFAULT_PRIORITY: u8 = 128;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Client {
     /// Where the session interface is served.
@@ -441,6 +450,7 @@ pub(crate) struct Config {
     pub(crate) client: Option<Client>,
     pub(crate) modems: BTreeMap<String, ModemConfig>,
     pub(crate) ports: BTreeMap<port::Name, PortConfig>,
+    pub(crate) spanning_trees: BTreeMap<SwitchName, SpanningTree>,
     pub(crate) netrom: Option<NetromConfig>,
     pub(crate) rose: Option<RoseConfig>,
     pub(crate) flexnet: bool,
@@ -569,13 +579,26 @@ impl Config {
         let ports = parse_ports(doc, node.retries_restart)?;
         check_ports_on_modems(&modems, &ports)?;
         check_switches(&ports)?;
+        let spanning_trees = parse_switches(doc, &ports)?;
         let netrom = parse_netrom(doc)?;
         let mqtt = parse_mqtt(doc)?;
         let rose = parse_rose(doc, &ports)?;
         let flexnet = parse_flexnet(doc)?;
         let peers = parse_peers(doc)?;
 
-        Ok(Config { node, control, client, modems, ports, netrom, rose, flexnet, mqtt, peers })
+        Ok(Config {
+            node,
+            control,
+            client,
+            modems,
+            ports,
+            spanning_trees,
+            netrom,
+            rose,
+            flexnet,
+            mqtt,
+            peers,
+        })
     }
 
     /// Parse a KDL string into a typed `Config`.
@@ -767,6 +790,45 @@ fn check_switches(ports: &BTreeMap<port::Name, PortConfig>) -> Result<(), Invali
         }
     }
     Ok(())
+}
+
+fn parse_switches(
+    doc: &kdl::KdlDocument,
+    ports: &BTreeMap<port::Name, PortConfig>,
+) -> Result<BTreeMap<SwitchName, SpanningTree>, Error> {
+    let mut trees = BTreeMap::new();
+    for node in nodes_named(doc, "switch") {
+        let name = SwitchName::from(argument(node, "switch")?);
+        if !ports.values().any(|port| port.switch.as_ref() == Some(&name)) {
+            return Err(invalid("switch", name, "no port names this switch").into());
+        }
+        let label = format!("switch \"{name}\"");
+        let tree = parse_spanning_tree(block(node, &label)?).map_err(|e| e.under(&label))?;
+        if trees.contains_key(&name) {
+            return Err(invalid("switch", name, "duplicate switch name").into());
+        }
+        trees.insert(name, tree);
+    }
+    Ok(trees.into_iter().filter_map(|(name, tree)| Some((name, tree?))).collect())
+}
+
+fn parse_spanning_tree(children: &kdl::KdlDocument) -> Result<Option<SpanningTree>, Invalid> {
+    let hello = hello_time(children, "hello")?.unwrap_or(HelloTime::MINUTE);
+    let priority =
+        kdl_bounded(children, "priority", "an integer from 0 to 255", |n| u8::try_from(n).ok())?
+            .unwrap_or(DEFAULT_PRIORITY);
+    let on = kdl_bool(children, "spanning-tree")?.unwrap_or(false);
+    Ok(on.then_some(SpanningTree { hello, priority }))
+}
+
+fn hello_time(doc: &kdl::KdlDocument, field: &str) -> Result<Option<HelloTime>, Invalid> {
+    let whole_seconds = |time| {
+        HelloTime::of(time).ok_or_else(|| {
+            let expected = "expected a whole number of seconds from 1 to 65535";
+            invalid(field, format!("{time:?}"), expected)
+        })
+    };
+    kdl_duration(doc, field)?.map(whole_seconds).transpose()
 }
 
 fn parse_ports(
