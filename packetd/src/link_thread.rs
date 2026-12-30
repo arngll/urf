@@ -356,7 +356,11 @@ impl Batch {
     }
 
     fn writes(&self) -> usize {
-        self.first.writes + self.gathered.iter().map(|written| written.writes).sum::<usize>()
+        self.iter().map(|written| written.writes).sum()
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Written> {
+        std::iter::once(&self.first).chain(&self.gathered)
     }
 
     fn into_writes(self) -> impl Iterator<Item = Written> {
@@ -398,10 +402,9 @@ impl Queued {
             + self.waiting.len()
     }
 
-    fn waiting_from(&self, user: Number) -> usize {
-        let held = self.held.as_ref().map(|held| &held.batch).filter(|batch| batch.user() == user);
-        let waiting = self.waiting.iter().filter(|written| written.user == user).count();
-        held.map_or(0, Batch::writes) + waiting
+    fn waiting_from(&self, user: Number) -> impl Iterator<Item = &Written> {
+        let held = self.held.iter().flat_map(|held| held.batch.iter());
+        held.chain(&self.waiting).filter(move |written| written.user == user)
     }
 
     fn took_one(&mut self) {
@@ -468,7 +471,8 @@ impl Queued {
     }
 
     fn any_from(&self, user: Number) -> bool {
-        self.waiting_from(user) > 0 || self.sent.iter().any(|sent| sent.batch.user() == user)
+        self.waiting_from(user).next().is_some()
+            || self.sent.iter().any(|sent| sent.batch.user() == user)
     }
 
     fn drop_all(&mut self) {
@@ -907,11 +911,13 @@ impl LinkThread {
     /// otherwise wait in its channel.
     fn requests_of(&self, by: Writer) -> Option<&crossbeam_channel::Receiver<session::Asked>> {
         let user = self.users.get(&by)?;
+        let waiting = self.queued.waiting_from(user.number).count();
         let has_room = match &user.stream {
             Some(stream) => {
-                stream.full_frames(self.cut_size(user)) < self.link.window(&self.ctx).into()
+                let full_frames = stream.full_frames(self.cut_size(user));
+                waiting + full_frames < self.link.window(&self.ctx).into()
             }
-            None => self.queued.waiting_from(user.number) == 0,
+            None => waiting == 0,
         };
         let reads = !user.leaving && has_room;
         reads.then(|| user.end.requests())
@@ -1376,7 +1382,7 @@ impl LinkThread {
 
     fn compressed(&mut self, batch: &mut Batch) -> Option<VecDeque<(Pid, Bytes)>> {
         let Batch { first, gathered } = batch;
-        if !self.ctx.compression() || first.pid != Pid::NoLayer3 {
+        if !self.compresses(first.pid) {
             return None;
         }
         let mut asked = self.asked_behind(first);
@@ -1406,10 +1412,15 @@ impl LinkThread {
         Some(cut?.frames.into())
     }
 
+    fn compresses(&self, pid: Pid) -> bool {
+        self.ctx.compression() && pid == Pid::NoLayer3
+    }
+
     fn asked_behind(&self, first: &Written) -> Vec<session::Asked> {
         let mut behind = self.queued.waiting.iter().skip_while(|next| next.joins(first));
         let text = self.users.get(&Writer::Text).filter(|text| {
-            (text.number, text.paclen) == (first.user, first.paclen)
+            text.stream.is_none()
+                && (text.number, text.paclen) == (first.user, first.paclen)
                 && behind.all(|next| next.user != text.number)
         });
         text.map_or_else(Vec::new, |text| text.end.take_waiting())
@@ -1504,8 +1515,9 @@ impl LinkThread {
     }
 
     fn figures_of(&self, by: Writer, user: &User) -> session::Figures {
-        let unsent =
-            self.queued.waiting_from(user.number) + user.stream.as_ref().map_or(0, Stream::unsent);
+        let waiting: usize =
+            self.queued.waiting_from(user.number).map(|written| written.writes).sum();
+        let unsent = waiting + user.stream.as_ref().map_or(0, Stream::unsent);
         session::Figures {
             taken: user.taken,
             acknowledged: user.acknowledged,
@@ -1774,21 +1786,27 @@ impl LinkThread {
     }
 
     fn cut_stream(&mut self, by: Writer, when: When) {
-        let (now, link) = (self.timing.now, self.link_for_streams(when));
-        let Some(size) = self.users.get(&by).map(|user| self.cut_size(user)) else {
+        if self.compresses(by.pid()) {
+            while let Some(written) = self.next_cut_from(by, when) {
+                self.queued.waiting.push_back(written);
+            }
             return;
-        };
-        let cut = self.users.get_mut(&by).and_then(|user| {
-            let stream::Frame { data, writes } = user.stream.as_mut()?.cut(now, size, link)?;
-            let (user, pid) = (user.number, by.pid());
-            Some(Written { by, user, pid, data, writes, paclen: None, _slot: None })
-        });
-        let Some(first) = cut else {
+        }
+        let Some(first) = self.next_cut_from(by, when) else {
             return;
         };
         self.handle_event(Event::DataRequest(first.pid, first.data.clone()));
         self.queued.sent.push_back(Sent { batch: Batch { first, gathered: vec![] }, pieces: 1 });
         self.timing.last_data = Some(self.timing.now);
+    }
+
+    fn next_cut_from(&mut self, by: Writer, when: When) -> Option<Written> {
+        let (now, link) = (self.timing.now, self.link_for_streams(when));
+        let size = self.cut_size(self.users.get(&by)?);
+        let user = self.users.get_mut(&by)?;
+        let stream::Frame { data, writes } = user.stream.as_mut()?.cut(now, size, link)?;
+        let (user, paclen, pid) = (user.number, user.paclen, by.pid());
+        Some(Written { by, user, pid, data, writes, paclen, _slot: None })
     }
 
     fn take_back_streams(&mut self) {

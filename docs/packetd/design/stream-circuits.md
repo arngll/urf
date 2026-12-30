@@ -100,6 +100,15 @@ data packet without the M bit.  A stream has no packets to reassemble,
 so it never needs the protocol's fragmentation, and a far end that does
 not reassemble loses nothing.
 
+The exception is text on an AX.25 link whose two ends have agreed to
+compress.  What is due at one chance to send is cut at the packet size as
+on any link, and the pieces are then the writes of one compressed batch,
+under the limits that a packet circuit's writes have (see "Data
+Compression" in ax25-netrom-architecture.md).  Pieces that the batch has
+no room for go in the next one, and a piece that is no shorter
+compressed goes as a plain frame.  The far end has agreed to put the
+batch back together, and the boundary it draws means nothing on a stream.
+
 In the other direction packetd delivers the octets of each frame as they
 arrive in sequence.  If the far end segments, or sets more-follows or
 the M bit, packetd reassembles as it does now and delivers the octets;

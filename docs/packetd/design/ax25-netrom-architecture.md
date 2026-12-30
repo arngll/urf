@@ -1820,6 +1820,12 @@ slot until the window has taken the whole batch.  A session can
 therefore write no further ahead of the peer on a link that compresses
 than on one that does not.
 
+The text of a stream circuit is compressed in the same batches.  When the
+link can send, what the stream has due is cut at the paclen, and each
+piece is a write that waits to be sent, so the batch gathers them as it
+gathers a packet circuit's writes.  Pieces that wait count towards the
+window of full frames beyond which the link reads no more of the stream.
+
 A write under any other PID goes out as it came, under that PID, on a
 link that agreed compression or not, as LinBPQ
 compresses only `PID == 240` (L2Code.c, the `AllowCompress` test before
