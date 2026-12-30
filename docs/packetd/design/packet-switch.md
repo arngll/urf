@@ -169,6 +169,12 @@ not this station's to relay, goes to the first of these that applies.
 4. A frame for one station that the switch has not heard goes to every
    other port of the switch.
 
+The station a frame is for is its next station, as in the table under
+"What the modem keeps".  A frame on its way to a relay is therefore for
+the relay, even when its destination is a group or this station, and it
+goes to the port the relay is at and not to every port.  The relay's copy
+is for the destination, and the switch sends that on in its turn.
+
 A frame is never sent back to the port it arrived on, since the stations
 there have heard it.  So a frame for a station last heard on the port
 the frame arrived on goes nowhere, and so does an acknowledgment that
@@ -198,10 +204,19 @@ names the frame only by its checksum.  When the switch sends on a frame
 that asks for one, it remembers the port the frame arrived on under that
 checksum.  An acknowledgment with that checksum goes to that port, and
 the entry is forgotten.  An entry that is not used is forgotten after
-the time packetd waits for an acknowledgment, and the switch keeps a
-bounded number of them.  An acknowledgment that matches no entry is not
-sent on.  packetd keeps the same kind of memory today for the frames it
-relays and the frames it sends.
+the time packetd waits for an acknowledgment, and the switch keeps at
+most 1024 of them.  That time is what packetd waits when the
+acknowledgment has to come back through a relay, since here too the
+frame crosses a second channel: 18 seconds with the defaults of the
+`arngll` block, and the longest among the switch's ports when they
+differ.  An acknowledgment that matches no entry is not sent on.  packetd
+keeps the same kind of memory today for the frames it relays and the
+frames it sends.
+
+The switch may hear one frame twice, from its source on one port and from
+its relay on another, and the same acknowledgment answers both.  The
+entry stays with the port the frame arrived on first, because that is
+where the source is.
 
 The switch does not acknowledge a frame it sends on, and does not send
 it again.  The owner ruled for a relay that it repeats the frame with

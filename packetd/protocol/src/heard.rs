@@ -9,6 +9,7 @@ const FORGOTTEN_AFTER: Duration = Duration::from_secs(60 * 60);
 #[derive(Debug)]
 pub struct Table<K, V> {
     most: usize,
+    forgotten_after: Duration,
     entries: HashMap<K, Entry<V>>,
 }
 
@@ -20,7 +21,12 @@ struct Entry<V> {
 
 impl<K: Copy + Eq + Hash, V: PartialEq> Table<K, V> {
     pub fn holding(most: usize) -> Self {
-        Self { most, entries: HashMap::new() }
+        Self { most, forgotten_after: FORGOTTEN_AFTER, entries: HashMap::new() }
+    }
+
+    #[must_use]
+    pub fn forgetting_after(self, silence: Duration) -> Self {
+        Self { forgotten_after: silence, ..self }
     }
 
     pub fn get(&self, key: &K) -> Option<&V> {
@@ -45,7 +51,8 @@ impl<K: Copy + Eq + Hash, V: PartialEq> Table<K, V> {
     }
 
     pub fn forget_silent(&mut self, now: Instant) -> Vec<K> {
-        let silent = |last: Instant| now.duration_since(last) >= FORGOTTEN_AFTER;
+        let forgotten_after = self.forgotten_after;
+        let silent = |last: Instant| now.duration_since(last) >= forgotten_after;
         self.entries.extract_if(|_, entry| silent(entry.last)).map(|(key, _)| key).collect()
     }
 

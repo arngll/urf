@@ -8,6 +8,7 @@ use urf::station::Id;
 use crate::LinkFrame;
 use crate::arngll::Direction;
 use crate::arngll::relay::Ack;
+use crate::ax25::n_n;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Hop {
@@ -45,6 +46,19 @@ impl LinkFrame {
             Some((_, Direction::Outbound)) | None => info.dst(),
         };
         Address::of(next).map_or(Next::Group(next), |address| Next::Station(Hop::Arngll(address)))
+    }
+
+    pub fn sent_by(&self) -> Option<Hop> {
+        match self {
+            Self::Ax25(frame) => n_n::transmitter(frame.path()).map(Hop::Ax25),
+            Self::Arngll(info, _) => {
+                let sender = match info.relay() {
+                    Some((relay, Direction::Outbound)) => relay,
+                    Some((_, Direction::Inbound)) | None => info.src(),
+                };
+                Address::of(sender).map(Hop::Arngll)
+            }
+        }
     }
 
     pub fn handled_by(&self) -> Vec<Hop> {
