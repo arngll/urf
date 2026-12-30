@@ -1230,12 +1230,17 @@ impl Handle {
         Some(self.mac(port)?.params_in(None, 0).resp_delay())
     }
 
-    /// Transmit raw bytes on a port.
+    /// Transmit an AX.25 frame on a port.
     ///
     /// Looks up the port's [`Mac`](port::Mac) and calls
     /// [`Mac::transmit`](port::Mac::transmit).
-    pub(crate) fn transmit_on_port(&self, id: port::Num, bytes: Bytes, given: Option<Mode>) {
-        if let Some((mac, leaving)) = self.leaving(id, bytes, given, None) {
+    pub(crate) fn transmit_on_port(
+        &self,
+        id: port::Num,
+        frame: &urf::ax25::codec::Frame,
+        given: Option<Mode>,
+    ) {
+        if let Some((mac, leaving)) = self.leaving(id, frame, given, None) {
             mac.transmit(leaving);
         }
     }
@@ -1243,17 +1248,24 @@ impl Handle {
     pub(crate) fn leaving(
         &self,
         id: port::Num,
-        bytes: Bytes,
+        frame: &urf::ax25::codec::Frame,
+        given: Option<Mode>,
+        link: Option<Sender<port::NoRoute>>,
+    ) -> Option<(&port::Mac, port::Leaving)> {
+        self.ax25_leaving(id, frame.path().next_hop(), frame.encode(), given, link)
+    }
+
+    fn ax25_leaving(
+        &self,
+        id: port::Num,
+        next: station::Id,
+        frame: Bytes,
         given: Option<Mode>,
         link: Option<Sender<port::NoRoute>>,
     ) -> Option<(&port::Mac, port::Leaving)> {
         let mac = self.transmitting_on(id)?;
-        let next = match protocol::classify(&bytes) {
-            Ok(protocol::LinkFrame::Ax25(frame)) => Some(frame.path().next_hop()),
-            Ok(protocol::LinkFrame::Arngll(..)) | Err(_) => None,
-        };
-        let mode = mac.mode_to(next, given);
-        Some((mac, port::Leaving { frame: bytes, mode, link, waits: Waits::AsLongAsItTakes }))
+        let mode = mac.mode_to(Some(next), given);
+        Some((mac, port::Leaving { frame, mode, link, waits: Waits::AsLongAsItTakes }))
     }
 
     pub(crate) fn transmit_arngll(
@@ -1570,7 +1582,7 @@ impl Handle {
         if !for_us {
             let waits = self.waits_when_sent_on(port_id, now);
             for port in leaving {
-                self.send_ax25_on(port, frame.encode(), waits.clone());
+                self.send_ax25_on(port, &frame, frame.encode(), waits.clone());
             }
         }
 
@@ -2566,7 +2578,7 @@ impl Handle {
         let effects = Link::answer_disconnected(&mut ctx, frame);
         let frames = effects.transmit.into_iter().filter_map(|mut reply| {
             route.address(&mut reply);
-            let (_, leaving) = self.leaving(key.port, reply.encode(), mode, None)?;
+            let (_, leaving) = self.leaving(key.port, &reply, mode, None)?;
             Some(leaving)
         });
         // A UI frame's data was delivered to the listeners when it was
@@ -2697,7 +2709,7 @@ impl Handle {
     ) {
         route.replaces_path_of(&mut frame);
         let next = route.next().unwrap_or(*frame.dst_id());
-        self.transmit_on_port(port, frame.encode(), self.mode_to(port, next, None));
+        self.transmit_on_port(port, &frame, self.mode_to(port, next, None));
     }
 
     pub(crate) fn dial_under(

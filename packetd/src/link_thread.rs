@@ -2631,7 +2631,7 @@ impl LinkThread {
             next_hop = Some(frame.path().next_hop());
             self.figures.frames.send(rejects(frame.control()));
             let link = Some(self.no_route.told_by.clone());
-            let leaving = self.switch.leaving(self.key.port, frame.encode(), self.mode, link);
+            let leaving = self.switch.leaving(self.key.port, &frame, self.mode, link);
             let Some((mac, leaving)) = leaving else {
                 continue;
             };

@@ -157,8 +157,15 @@ impl Handle {
             .map_or(Waits::AsLongAsItTakes, |switch| switch.lock().waits_when_sent_on(now))
     }
 
-    pub(super) fn send_ax25_on(&self, port: port::Num, frame: Bytes, waits: Waits) {
-        if let Some((mac, leaving)) = self.leaving(port, frame, None, None) {
+    pub(super) fn send_ax25_on(
+        &self,
+        port: port::Num,
+        frame: &Addressed,
+        octets: Bytes,
+        waits: Waits,
+    ) {
+        let next = frame.path().next_hop();
+        if let Some((mac, leaving)) = self.ax25_leaving(port, next, octets, None, None) {
             mac.transmit(Leaving { waits, ..leaving });
         }
     }
@@ -167,7 +174,7 @@ impl Handle {
         match frame {
             LinkFrame::Ax25(frame) => {
                 if self.carries_ax25(port, frame) {
-                    self.send_ax25_on(port, Bytes::copy_from_slice(raw), waits);
+                    self.send_ax25_on(port, frame, Bytes::copy_from_slice(raw), waits);
                 }
             }
             LinkFrame::Arngll(_, payload) => {

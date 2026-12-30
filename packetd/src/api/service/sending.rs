@@ -64,7 +64,7 @@ impl Service {
         self.ours(client, Name::Ax25 { port, station: send.source.into(), lists })?;
         let (to, from, pid) = (send.destination, send.source, Pid::from(send.pid));
         let frame = urf::ax25::codec::Frame::ui(to, from, &send.via, pid, &send.info);
-        self.0.switch.transmit_on_port(port, frame.encode(), send.mode);
+        self.0.switch.transmit_on_port(port, &frame, send.mode);
         Ok(v1::ax25::Sent {})
     }
 
@@ -101,8 +101,8 @@ impl Service {
                 "no endpoint of the client's is the frame's source or has repeated it",
             ));
         }
-        let given = urf::ax25::codec::Frame::from(&frame).encode();
-        self.0.switch.transmit_on_port(port, given, mode);
+        let given = urf::ax25::codec::Frame::from(&frame);
+        self.0.switch.transmit_on_port(port, &given, mode);
         Ok(v1::ax25::Sent {})
     }
 

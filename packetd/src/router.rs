@@ -1846,7 +1846,7 @@ impl Router {
                     Pid::NetRom,
                     &body,
                 );
-                self.switch.transmit_on_port(port, frame.encode(), None);
+                self.switch.transmit_on_port(port, &frame, None);
             }
             debug!(%port, "NODES sent");
         }
