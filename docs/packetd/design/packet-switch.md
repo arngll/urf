@@ -791,6 +791,22 @@ four holds.  With a frame held one hello time on each channel and no
 hello lost, three sends a frame twice and four holds.  Lost hellos and
 held frames together have not been run.
 
+What this station does with an AX.25 frame that names it as a digipeater
+is in `digipeat.tla`, the model of one heard frame.  That model has the
+switch's answer and not its table: the ports of the hearing port's switch
+that take part, and the port where the switch has the frame's next
+station, heard or bound.  It checks that a port begins to repeat a frame
+only at a hop it holds itself (`BeginsAtItsOwnHop`); that the station
+answers a frame only at an address answered on the port that heard it
+(`DeliveredExactly`); and that a repeated frame leaves by the port where
+its next station is known, by every port that takes part when the station
+is not known, and by none when the hearing port or the known one takes no
+part (`SentWhereTheSwitchSays`).  Four configurations seed a fault each: a
+port that repeats at a hop only another port holds, a station that
+answers at an address of another port, a frame sent back on the port
+that heard it whatever the switch knows, and a frame sent on a port that
+takes no part.
+
 The code is tested as the model is stepped.  Three packetd stations in a
 row, joined through channels of the IP modem, show AX.25 and ARNGLL
 frames crossing the switch of the station in the middle.  That is the use

@@ -2335,17 +2335,15 @@ reserved bits in `mark` mode is not done.
 ones, checked with TLC (`digipeat_n_n.cfg`): only a UI frame on a port
 repeating UI frames passes an alias (`AliasesRepeatOnlyUI`,
 `RepeatedAsThePortAllows`), and only when no exact hop was repeated and
-the hop is not one of ours (`ExactMatchFirst`); only an alias the port
+the hop is not one the port holds (`ExactMatchFirst`); only an alias the port
 names, within its hops (`PassesOnlyItsAliases`); the hop is counted down
 and marked repeated at zero (`CountsDownTheNextHop`), a trace inserts
 the port's callsign only while the path has room
 (`InsertsOurCallWhenTracing`, `PathFits`); a frame passed is remembered
 and a copy is not passed again (`RemembersWhatItRepeats`,
 `NoDuplicateIsRepeated`), the 30 seconds abstracted to an expiry that
-may come at any time; and it leaves by the port the model's
-`digipeat_to` names, else the port that heard it
-(`SentByTheHearingPort`).  The model has no switch, so that last rule is
-the model's alone, and packetd sends the frame where its switch says.  A
+may come at any time; and it leaves where the port's switch says, as a
+frame repeated by an exact hop does (`SentWhereTheSwitchSays`).  A
 configuration for each rule
 seeds a switch without it, and TLC finds it broken.  The switch's
 routing tests check the same rules over every path of one or two hops,

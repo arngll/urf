@@ -9,6 +9,20 @@
 \* The routing decision: consume consecutive hops that match our IDs
 \* (setting H-bits), then either deliver locally or retransmit.
 \*
+\* A port repeats a frame only when the first hop next in line is one it
+\* holds itself, and answers only at an address that is answered on that
+\* port (packet-switch.md, "AX.25").  Once it has begun, it marks the
+\* hops of this station that follow, whichever port holds them.
+\*
+\* Every port is on a switch, and the frame a port repeats leaves as its
+\* switch says: by the port the next station was heard on or is bound
+\* to, or by every port of the switch when the station is not known.
+\* The model has the switch's answer, not its table: the ports of the
+\* input port's switch that carry traffic (joined), and the port where
+\* the switch has the frame's next station (known_at).  A port the
+\* spanning tree has blocked is not one of joined.  The code does this
+\* in Handle::leaves_by and Handle::switched_toward.
+\*
 \* The properties are AX.25 2.2's repeater rules (3.12.4, 3.12.5) and
 \* the switch's routing decision, each stated against the frame as it
 \* was heard rather than against the actions.  Fault seeds one bug
@@ -56,18 +70,19 @@ CONSTANTS
 
 Faults == {"None", "ClearsH", "RepeatsAnyHop", "RepeatsPastAHop",
            "RewritesTheHop", "ConsumesAfterDeciding", "StopsEarly",
-           "DeliversIncomplete", "SendsWhenForUs", "FirstHopPort",
+           "DeliversIncomplete", "SendsWhenForUs", "RepeatsForAnotherPort",
            "IgnoresTheSetting", "NoUserAccess", "TakesOthersHop",
            "InsertsWhenFull", "FloodInserts", "MarksEveryCount",
            "RepeatsDuplicates", "Forgets", "RepeatsConnectedByAlias",
            "AliasIgnoresTheSetting", "AliasBeforeExact",
-           "AliasPastUserAccess", "PassesAnyCount", "IgnoresDigipeatTo",
+           "AliasPastUserAccess", "PassesAnyCount", "AnswersForAnotherPort",
            "PreemptsAnAlias", "AliasBeforePreempt", "PreemptsUnasked",
            "PreemptsAnyOfOurs", "DropsTheRest", "RepeatsAnEndpointsHop",
            "UserAccessFirst", "RingsAnyFrame", "LinkPastItsHop",
            "RepeatsTheNodesHop", "TakesOnlyARepeatingHop",
            "FlexnetFirst", "FlexnetTakesWhatEndsHere",
-           "RepeatsTheFlexnetHop"}
+           "RepeatsTheFlexnetHop", "IgnoresWhereItWasHeard",
+           "SendsOnABlockedPort"}
 
 ASSUME Ports # {}
 ASSUME PathLens \subseteq Nat
@@ -110,21 +125,24 @@ VARIABLES
     heard,          \* The path as the frame arrived: never changes
     path,           \* The path as it stands: a sequence of Hop
     dst,            \* Destination station ID
-    id_to_port,     \* Function: Ids -> Ports (only "our" IDs matter)
-    our_ids,        \* The IDs we repeat as (domain of id_to_port)
+    our_ids,        \* The IDs our ports repeat as
+    here,           \* Those of them the input port holds
     input_port,     \* Port the frame arrived on
-    digipeat_to,    \* The input port's digipeat-to, or NoPort
+    joined,         \* The ports of the input port's switch that carry
+                    \* traffic
+    known_at,       \* The port where that switch has the frame's next
+                    \* station, heard or bound, or NoPort
     digipeat,       \* The input port's digipeat setting
     ui,             \* The frame is a UI frame
-    answered,       \* A listener or a held link answers at dst
+    answered,       \* On the input port a network layer's address,
+                    \* a listener or a held link answers at dst
     node,           \* The ROSE node's address, or NoHop when this
                     \* station is no ROSE switch
     flex,           \* The FlexNet node's addresses on the input port,
                     \* or {} when the port has no node
-    last_hop,       \* The last hop consumed, or NoHop
     done,           \* Routing decision complete
     delivered,      \* Frame delivered to local link
-    sent_on,        \* The port the frame was retransmitted on, or NoPort
+    sent_on,        \* The ports the frame was retransmitted on
     taken,          \* The frame was taken as a ROSE user's link
     through,        \* The frame was taken by the FlexNet node
     local,
@@ -140,11 +158,11 @@ VARIABLES
     linked
 
 \* The frame as heard and the station hearing it: no action changes them.
-given == <<heard, dst, id_to_port, our_ids, input_port, digipeat_to,
+given == <<heard, dst, our_ids, here, input_port, joined, known_at,
            digipeat, ui, answered, node, flex, local, n_n, preempt,
            listening, request, circuit_at>>
 
-decided == <<given, path, last_hop, done, delivered, sent_on, taken, through,
+decided == <<given, path, done, delivered, sent_on, taken, through,
              n_n_at, preempt_at, rung, linked>>
 
 vars == <<decided, recent>>
@@ -152,6 +170,11 @@ vars == <<decided, recent>>
 \* ================================================================
 \* Helpers
 \* ================================================================
+
+\* The station has one port.  That port holds every ID of the station,
+\* nothing has blocked it, and a frame it repeats can only leave by it,
+\* so a configuration of one port varies none of the three.
+OnePort == Cardinality(Ports) = 1
 
 \* Index of first unrepeated hop, or 0 if all repeated.
 FirstUnrepeated ==
@@ -161,13 +184,29 @@ FirstUnrepeated ==
 \* All hops have H-bit set.
 PathComplete == \A i \in 1..Len(path) : path[i].h
 
-\* The switch answers at dst: one of our station IDs, the ROSE node's
-\* address, or, as route_ax25 also asks, an address a listener answers
-\* at or one a link this station holds from the source answers as.
-Answers == dst \in our_ids \/ dst = node \/ answered
+\* The switch answers at dst on the input port: one of the IDs the port
+\* holds, or, as route_ax25 also asks, a network layer's address there,
+\* an address a listener answers at or one a link this station holds
+\* from the source answers as.  An ID that only another port holds is
+\* not answered here.
+Answers == dst \in here \/ answered
 
 \* The frame is ours to take here.
 ForUs == Answers /\ PathComplete
+
+\* The path is done and the destination is one of the FlexNet node's
+\* addresses on the input port: the frame has arrived, whether or not
+\* anything answers there, and is not sent on.
+AtTheNode == PathComplete /\ dst \in flex
+
+\* The first hop next in line as the frame was heard is one the input
+\* port holds, or one of its FlexNet node's: the port may begin to
+\* repeat the frame.
+FirstHeard ==
+    LET unrep == {i \in 1..Len(heard) : ~heard[i].h}
+    IN IF unrep = {} THEN 0 ELSE CHOOSE i \in unrep : \A j \in unrep : i <= j
+
+Held == FirstHeard # 0 /\ heard[FirstHeard].id \in here \cup flex
 
 \* The input port repeats a frame of this kind.
 Repeats == digipeat = "on" \/ (digipeat = "ui-only" /\ ui)
@@ -206,12 +245,12 @@ FlexClaims == FlexNext /\ ~EndsHere
 \* The hops this station repeated: set now, clear as heard.
 Repeated == {i \in 1..Len(heard) : path[i].h /\ ~heard[i].h}
 
-\* The station that transmits the frame: the last hop repeated.
-LastRepeated == CHOOSE i \in Repeated : \A j \in Repeated : j <= i
-
-\* The port a frame repeated through `hop` leaves by.
-RepeatsTo(hop) ==
-    IF digipeat_to # NoPort THEN digipeat_to ELSE id_to_port[hop]
+\* The ports a frame that this station repeated leaves by, as the
+\* switch of the input port says.
+LeavesBy ==
+    CASE input_port \notin joined -> {}
+      [] known_at = NoPort -> joined
+      [] OTHER -> joined \cap {known_at}
 
 Moved(i) == IF Len(path') > Len(path) /\ i >= n_n_at' THEN i + 1 ELSE i
 
@@ -247,11 +286,6 @@ Inserting(i) ==
     \/ SettingOf(i).kind = "trace" /\ (Room \/ Fault = "InsertsWhenFull")
     \/ SettingOf(i).kind = "flood" /\ Room /\ Fault = "FloodInserts"
 
-AliasLeavesBy ==
-    IF digipeat_to # NoPort /\ Fault # "IgnoresDigipeatTo"
-    THEN digipeat_to
-    ELSE input_port
-
 Passing == n_n_at = 0 /\ n_n_at' # 0
 
 Passed == n_n_at # 0 \/ preempt_at # 0
@@ -268,11 +302,12 @@ Init ==
     /\ heard \in UNION {[1..k -> Hop] : k \in PathLens}
     /\ path = heard
     /\ dst \in Ids
-    /\ id_to_port \in [Ids \cup FillIn -> Ports]
     /\ our_ids \in SUBSET (Ids \cup FillIn)
     /\ our_ids # {}
+    /\ here \in IF OnePort THEN {our_ids} ELSE SUBSET our_ids
     /\ input_port \in Ports
-    /\ digipeat_to \in Ports \cup {NoPort}
+    /\ joined \in IF OnePort THEN {Ports} ELSE SUBSET Ports
+    /\ known_at \in IF OnePort THEN {NoPort} ELSE Ports \cup {NoPort}
     /\ digipeat \in Settings
     /\ ui \in BOOLEAN
     /\ request \in IF Endpoints /\ ~ui THEN BOOLEAN ELSE {FALSE}
@@ -283,16 +318,15 @@ Init ==
     /\ answered \in BOOLEAN
     /\ node \in (Ids \ Digits) \cup {NoHop}
     /\ flex \in IF Flexnet THEN SUBSET (Ids \ Digits) ELSE {{}}
-    /\ last_hop = NoHop
     /\ done = FALSE
     /\ delivered = FALSE
-    /\ sent_on = NoPort
+    /\ sent_on = {}
     /\ taken = FALSE
     /\ through = FALSE
     /\ preempt \in PreemptModes
     /\ preempt_at = 0
     /\ local \in IF NumAliases = 0 /\ PreemptModes = {"off"} THEN {NoHop}
-                 ELSE {i \in our_ids \cap Ids : id_to_port[i] = input_port}
+                 ELSE here \cap Ids
     /\ n_n \in [Aliases -> AliasSettings]
     /\ n_n_at = 0
     /\ recent \in IF NumAliases = 0 THEN {FALSE} ELSE BOOLEAN
@@ -300,6 +334,10 @@ Init ==
 \* ================================================================
 \* Actions
 \* ================================================================
+
+\* The port begins to repeat the frame; RepeatsForAnotherPort begins
+\* at a hop that only another port holds.
+Begins == Held \/ Fault = "RepeatsForAnotherPort"
 
 \* The hops ConsumeHop may take next: the first unrepeated one, when
 \* the input port repeats the frame or the hop is the FlexNet node's.
@@ -350,6 +388,7 @@ ConsumeHop ==
     /\ n_n_at = 0
     /\ preempt_at = 0
     /\ IF Fault = "RepeatsTheFlexnetHop" THEN ~ClaimedFirst ELSE ~Holds
+    /\ Begins
     /\ \E i \in NextHops :
           /\ \/ path[i].id \in flex
              \/ /\ Repeats \/ Fault \in {"IgnoresTheSetting", "RepeatsPastAHop"}
@@ -361,26 +400,24 @@ ConsumeHop ==
                        [] Fault = "RewritesTheHop" ->
                             [path EXCEPT ![i] = [id |-> dst, h |-> TRUE]]
                        [] OTHER -> [path EXCEPT ![i].h = TRUE]
-          /\ last_hop' = IF Fault = "FirstHopPort" /\ last_hop # NoHop
-                         THEN last_hop
-                         ELSE path[i].id
     /\ UNCHANGED <<given, done, delivered, sent_on, taken, through, n_n_at,
                    recent, preempt_at, rung, linked>>
 
 \* The next unrepeated hop is NOT ours (or no unrepeated hops), or
-\* the input port does not repeat the frame, or the switch answers it.
+\* the input port does not repeat the frame, or the switch answers it,
+\* or the first hop as heard was not the input port's to begin at.
 \* A hop of the FlexNet node's needs no setting.
 \* Finalize: decide retransmit vs deliver.
 CannotConsumeMore ==
     \/ FirstUnrepeated = 0
     \/ Holds
+    \/ ~Held
     \/ /\ FirstUnrepeated > 0
        /\ ~FlexNext
        /\ ~Repeats \/ path[FirstUnrepeated].id \notin our_ids
 
 PortIds ==
-    {i \in our_ids : id_to_port[i] = input_port}
-        \ (IF Fault = "PreemptsAnAlias" THEN {} ELSE DOMAIN NN)
+    here \ (IF Fault = "PreemptsAnAlias" THEN {} ELSE DOMAIN NN)
 
 PreemptTargets ==
     IF FirstUnrepeated = 0 THEN {}
@@ -440,7 +477,7 @@ PassAlias ==
                      ELSE [path EXCEPT ![at] = Counted(at)]
           /\ n_n_at' = at
     /\ recent' = (Fault # "Forgets" \/ recent)
-    /\ UNCHANGED <<given, last_hop, done, delivered, sent_on, taken, through,
+    /\ UNCHANGED <<given, done, delivered, sent_on, taken, through,
                    preempt_at, rung, linked>>
 
 PassPreempt ==
@@ -457,7 +494,7 @@ PassPreempt ==
           /\ path' = Preempted(j)
           /\ preempt_at' = j
     /\ recent' = TRUE
-    /\ UNCHANGED <<given, last_hop, done, delivered, sent_on, taken, through,
+    /\ UNCHANGED <<given, done, delivered, sent_on, taken, through,
                    n_n_at, rung, linked>>
 
 Expire ==
@@ -471,19 +508,25 @@ Finalize ==
        \/ Passed
        \/ Fault \in {"StopsEarly", "ConsumesAfterDeciding"}
     /\ done' = TRUE
-    /\ delivered' = IF Fault = "DeliversIncomplete" THEN Answers ELSE ForUs
-    /\ sent_on' = CASE /\ last_hop # NoHop
-                       /\ ~ForUs \/ Fault = "SendsWhenForUs"
-                       /\ ~Holds
-                         -> RepeatsTo(last_hop)
-                    [] Passed /\ ~ForUs /\ ~Holds -> AliasLeavesBy
-                    [] OTHER -> NoPort
+    /\ delivered' = CASE Fault = "DeliversIncomplete" -> Answers
+                       [] Fault = "AnswersForAnotherPort" ->
+                            PathComplete /\ (Answers \/ dst \in our_ids)
+                       [] OTHER -> ForUs
+    /\ sent_on' = IF /\ Passed \/ Repeated # {}
+                     /\ ~ForUs \/ (Fault = "SendsWhenForUs" /\ ~Passed)
+                     /\ ~AtTheNode
+                     /\ ~Holds
+                  THEN CASE Fault = "IgnoresWhereItWasHeard" -> {input_port}
+                         [] Fault = "SendsOnABlockedPort" /\ known_at # NoPort
+                              -> {known_at}
+                         [] OTHER -> LeavesBy
+                  ELSE {}
     /\ taken' = (Answering /\ ~LinkTakes /\ (~EndpointTakes \/ Fault = "UserAccessFirst"))
     /\ through' = /\ FlexTakes /\ ~LinkTakes /\ ~EndpointTakes
                   /\ ~Answering \/ Fault = "FlexnetFirst"
     /\ rung' = Rings
     /\ linked' = LinkTakes
-    /\ UNCHANGED <<given, path, last_hop, n_n_at, recent, preempt_at>>
+    /\ UNCHANGED <<given, path, n_n_at, recent, preempt_at>>
 
 Next == ConsumeHop \/ PassAlias \/ PassPreempt \/ Expire \/ Finalize
 
@@ -507,13 +550,28 @@ RepeatedAsThePortAllows ==
 DeliveredExactly ==
     done => (delivered <=> ForUs)
 
-\* A frame is retransmitted exactly when this station repeated a hop of
-\* it, and it is neither for us here nor taken as a user's link or by
-\* the FlexNet node.
+\* This station repeated a hop of the frame, and it is neither for us
+\* here, nor arrived at the FlexNet node, nor taken as a user's link or
+\* by the FlexNet node.
+Retransmits ==
+    /\ Passed \/ Repeated # {}
+    /\ ~ForUs /\ ~AtTheNode /\ ~taken /\ ~through /\ ~rung /\ ~linked
+
+\* A frame is retransmitted only then.
 RetransmittedExactly ==
-    done => ((sent_on # NoPort) <=>
-             /\ Passed \/ Repeated # {}
-             /\ ~ForUs /\ ~taken /\ ~through /\ ~rung /\ ~linked)
+    done /\ ~Retransmits => sent_on = {}
+
+\* And then it leaves as the switch of the input port says: by the port
+\* its next station is known at, by every port that carries traffic
+\* when the station is not known, and by none when the input port or
+\* the station's port is blocked.
+SentWhereTheSwitchSays ==
+    done /\ Retransmits => sent_on = LeavesBy
+
+\* A port begins to repeat only at a hop it holds itself, or one of its
+\* FlexNet node's.
+BeginsAtItsOwnHop ==
+    ~Passed /\ Repeated # {} => Held
 
 \* A ROSE switch takes a frame as a user's link exactly when one of its
 \* access hops is next with an address after it, whatever the input
@@ -533,15 +591,6 @@ ThroughExactly ==
     done => (through <=>
              FlexClaims /\ ~LinkClaims /\ ~EndpointClaims /\ ~UserAccess)
 
-\* A retransmission leaves by the input port's digipeat-to, else by the
-\* port of the last hop repeated, the station that transmits it.
-SentByTheLastHop ==
-    sent_on # NoPort /\ ~Passed => sent_on = RepeatsTo(path[LastRepeated].id)
-
-SentByTheHearingPort ==
-    sent_on # NoPort /\ Passed =>
-        sent_on = IF digipeat_to # NoPort THEN digipeat_to ELSE input_port
-
 AliasesRepeatOnlyUI ==
     Passed => ui
 
@@ -553,12 +602,12 @@ SafetyInvariant ==
     /\ RepeatedAsThePortAllows
     /\ DeliveredExactly
     /\ RetransmittedExactly
-    /\ SentByTheLastHop
+    /\ SentWhereTheSwitchSays
+    /\ BeginsAtItsOwnHop
     /\ TakenExactly
     /\ RungExactly
     /\ LinkedExactly
     /\ ThroughExactly
-    /\ SentByTheHearingPort
     /\ AliasesRepeatOnlyUI
     /\ PathFits
 
@@ -603,8 +652,13 @@ ClaimedHopsAreNotRepeated ==
          NewlySet(i) /\ i = FirstUnrepeated =>
              ~(LinkClaims \/ EndpointClaims \/ FlexClaims)]_vars
 
+\* An alias is passed only when the port that heard the frame could not
+\* repeat it by the exact rule: no hop has been repeated, and the next
+\* hop is not one that port holds.  A hop that only another port holds
+\* does not stop it, because a port begins to repeat a frame only at a
+\* hop it holds itself (BeginsAtItsOwnHop).
 ExactMatchFirst ==
-    [][Passing => path = heard /\ path[n_n_at'].id \notin our_ids]_vars
+    [][Passing => path = heard /\ path[n_n_at'].id \notin here]_vars
 
 PassesOnlyItsAliases ==
     [][Passing => IsAlias(n_n_at') /\ Named(n_n_at')]_vars
@@ -640,8 +694,7 @@ NeverPreemptsAnNNAlias ==
 PreemptsTheFirstOfOurs ==
     [][Preempting =>
          LET ours == {j \in FirstUnrepeated..Len(path) :
-                        /\ path[j].id \in our_ids \ DOMAIN NN
-                        /\ id_to_port[path[j].id] = input_port}
+                        path[j].id \in here \ DOMAIN NN}
              j == preempt_at'
          IN /\ j \in ours
             /\ \A k \in ours : j <= k
