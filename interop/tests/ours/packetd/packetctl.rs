@@ -22,7 +22,7 @@ fn packetctl_ports_prints_the_sizes_of_a_port_that_has_sent_nothing_and_of_the_l
     let packetd = Packetd::start(&bins, &dir, "packetd", &station);
 
     let output = Command::new(bins.packetctl())
-        .arg("--packetd")
+        .arg("--control")
         .arg(&packetd.control)
         .arg("ports")
         .output()

@@ -594,7 +594,7 @@ impl Packetd {
         let output = Command::new(bins.packetctl())
             .arg("--config")
             .arg(&config)
-            .arg("--packetd")
+            .arg("--control")
             .arg(&self.control)
             .arg("apply")
             .output()

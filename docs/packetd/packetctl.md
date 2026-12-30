@@ -49,14 +49,18 @@ packetd restarts.
 | `packetctl route add PREFIX MASK NEIGHBOR PORT` | Adds a ROSE route through a neighbor that is already configured. |
 | `packetctl route remove PREFIX MASK NEIGHBOR PORT` | Removes a ROSE route. |
 | `packetctl route forget NODE` | Forgets a learned NET/ROM destination. |
-| `packetctl monitor [--client ADDRESS] [PORT]...` | Prints each frame that packetd sends or receives on the ports named, or on every port if none is named, until it is interrupted ("Watching the frames", below). |
+| `packetctl monitor [PORT]...` | Prints each frame that packetd sends or receives on the ports named, or on every port if none is named, until it is interrupted ("Watching the frames", below). |
 
 A ROSE route in the file does not need a separate statement for its
 neighbor.  `apply` configures the station that the route goes through as
 a neighbor on the route's port.
 
+packetd has two sockets, and packetctl takes an option for each before
+the command: `packetctl --control PATH routes`, `packetctl --server
+ADDRESS monitor`.
+
 Every command but `monitor` connects to packetd's control socket, the
-one that `control` names in packetd's own configuration.  `--packetd`
+one that `control` names in packetd's own configuration.  `--control`
 gives its path.  Without that option packetctl uses the `control` line
 of the file's `packetd` block, which is written `control unix "PATH"`.
 There is no default, and if neither names a socket, packetctl says so
@@ -116,7 +120,7 @@ A program that watches frames is a client of packetd, and packetd does
 not serve its clients on the control socket.  `monitor` therefore
 connects to the client socket, the one that `clients` names in packetd's
 own configuration.  packetctl's file gives that socket's address in the
-`client` line of its `packetd` block, and `--client`, which is
+`server` line of its `packetd` block, and `--server`, which is
 `unix:PATH` or a URL, gives another.  There is no default, and if neither
 names the socket, packetctl says so and exits.  The client socket exists
 once packetd has been told to serve its clients, which `packetctl up` or
@@ -140,7 +144,7 @@ failure status.  It does not connect again.
 ```kdl
 packetd {
     control unix "/run/packetd-control/control.sock"
-    client unix "/run/packetd/client.sock"
+    server unix "/run/packetd/client.sock"
 }
 
 netrom {
@@ -187,7 +191,7 @@ port "vhf1" {
 | Statement | Means |
 |---|---|
 | `packetd { control unix ... }` | packetd's control socket, the one that `control` names in packetd's own configuration. |
-| `packetd { client unix\|url ... }` | packetd's client socket, the one that `clients` names in packetd's own configuration.  Only `monitor` uses it, and the line may be left out. |
+| `packetd { server unix\|url ... }` | packetd's client socket, the one that `clients` names in packetd's own configuration.  Only `monitor` uses it, and the line may be left out. |
 | `netrom { id; alias }` | The NET/ROM node.  `id` is the address that its links, circuits and NODES broadcasts come from, and `alias` is the alias that NODES gives it; without `alias` it has none.  Without this block packetd runs no NET/ROM. |
 | `netrom { route NEIGHBOR port= quality= inp3= negative_limit= }` | A static NET/ROM route.  The neighbor is locked on the port at the quality given, 1 to 255, and packetd brings up the link to it and keeps it up.  With `inp3=#true`, packetd also measures the link with INP3.  `negative_limit="30s"`, which only a neighbor with `inp3=#true` can have, is how long the link may take to accept word that a node is lost or further away.  When it takes longer, packetd drops the link and makes it again, as INP3 asks.  The limit is a time more than zero, with its unit, and is 10 s if not given; a slow link with a large window may need more.  `negative_limit="none"` leaves a slow link up (interop-gaps.md, "INP3 without a limit for negative news"). |
 | `rose { ax25; address ... }` | The ROSE node: the AX.25 address of its links, and every X.121 address it answers for, with one `address` for each.  Without this block packetd runs no ROSE. |

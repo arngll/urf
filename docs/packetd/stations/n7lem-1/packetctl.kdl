@@ -1,6 +1,6 @@
 packetd {
     control unix "/run/packetd-control/control.sock"
-    client unix "/run/packetd/client.sock"
+    server unix "/run/packetd/client.sock"
 }
 
 port "2m" {

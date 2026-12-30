@@ -161,7 +161,7 @@ pub struct File {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packetd {
     pub control: crate::dial::SocketPath,
-    pub client: Option<crate::dial::Address>,
+    pub server: Option<crate::dial::Address>,
 }
 
 impl File {

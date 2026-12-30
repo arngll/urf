@@ -98,7 +98,7 @@ pub static RESERVE: Section = Section { keys: &[key("address", Type::Addresses(&
 static PACKETD: Section = Section {
     keys: &[
         key("control", Type::Addresses(&SOCKET_ADDRESS)),
-        key("client", Type::Addresses(&SERVICE_ADDRESS)),
+        key("server", Type::Addresses(&SERVICE_ADDRESS)),
     ],
 };
 
@@ -143,10 +143,10 @@ pub(super) fn file(text: &str) -> Result<File, FileError> {
 fn packetd(doc: &KdlDocument) -> Result<Packetd, Refused> {
     const CONTROL: &str = "packetd.control";
     let control = kdl_node(doc, "control").ok_or_else(|| Refused::Missing(CONTROL.into()))?;
-    let client = kdl_node(doc, "client")
-        .map(|node| crate::kdl::service_address(node, "packetd.client"))
+    let server = kdl_node(doc, "server")
+        .map(|node| crate::kdl::service_address(node, "packetd.server"))
         .transpose()?;
-    Ok(Packetd { control: crate::kdl::socket_path(control, CONTROL)?, client })
+    Ok(Packetd { control: crate::kdl::socket_path(control, CONTROL)?, server })
 }
 
 pub fn netrom(doc: &KdlDocument) -> Result<Netrom, Refused> {

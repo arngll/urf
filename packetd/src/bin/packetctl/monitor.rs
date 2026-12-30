@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 use std::io::Write;
-use std::path::Path;
 
 use anyhow::{Context, bail};
 use urf::monitor::DecodedFrame;
@@ -9,38 +8,22 @@ use urf::monitor::wire::{Event, Watch, Watched};
 use urf::packet::Handle;
 use urf::{dial, port};
 
-use super::packetd_stanza;
-
 #[derive(clap::Args)]
 pub(crate) struct Command {
-    #[arg(long, value_name = "ADDRESS")]
-    pub(crate) client: Option<dial::Address>,
     #[arg(value_name = "PORT")]
     pub(crate) ports: Vec<port::Name>,
 }
 
 impl Command {
-    pub(crate) fn client_socket(&self, config: &Path) -> anyhow::Result<dial::Address> {
-        if let Some(given) = &self.client {
-            return Ok(given.clone());
-        }
-        let named = packetd_stanza(config)?;
-        named.and_then(|packetd| packetd.client).with_context(|| {
-            format!(
-                "packetd's client socket is not known: give --client, or a client line in \
-                 the packetd stanza in {}",
-                config.display()
-            )
-        })
-    }
-
-    pub(crate) async fn run(self, config: &Path, out: &mut impl Write) -> anyhow::Result<()> {
-        let address = self.client_socket(config)?;
-        let channel =
-            dial::dial(&address).await.with_context(|| format!("packetd at {address}"))?;
+    pub(crate) async fn run(
+        self,
+        server: &dial::Address,
+        out: &mut impl Write,
+    ) -> anyhow::Result<()> {
+        let channel = dial::dial(server).await.with_context(|| format!("packetd at {server}"))?;
         let client = Handle::register_once(channel)
             .await
-            .with_context(|| format!("packetd at {address} did not register a client"))?;
+            .with_context(|| format!("packetd at {server} did not register a client"))?;
         let offered = client.ports().await.context("Ports")?;
         let offered: Vec<port::Name> = offered.into_iter().map(|port| port.name).collect();
         let watch = watch(self.ports, &offered)?;

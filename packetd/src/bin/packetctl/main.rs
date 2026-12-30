@@ -7,7 +7,7 @@ use anyhow::Context;
 use clap::{Parser, Subcommand};
 use packet_api::v1::ErrorReason;
 use urf::ax25::wire::Path;
-use urf::dial::SocketPath;
+use urf::dial::{self, SocketPath};
 use urf::netrom::routing::Quality;
 use urf::netrom::wire::{Inp3Settings, NegativeLimit, NeighborSettings};
 use urf::packet::identity::{File, Identity, Packetd};
@@ -33,7 +33,10 @@ struct Args {
     config: std::path::PathBuf,
 
     #[arg(long)]
-    packetd: Option<SocketPath>,
+    control: Option<SocketPath>,
+
+    #[arg(long, value_name = "ADDRESS")]
+    server: Option<dial::Address>,
 
     #[arg(long)]
     check: bool,
@@ -222,9 +225,9 @@ fn read(path: &std::path::Path) -> anyhow::Result<File> {
     File::parse(&text).with_context(|| format!("{}", path.display()))
 }
 
-async fn reach(packetd: &SocketPath) -> anyhow::Result<Control> {
-    let channel = urf::dial::dial(&packetd.clone().into()).await;
-    Ok(Control::over(channel.with_context(|| format!("packetd at {packetd}"))?))
+async fn reach(control: &SocketPath) -> anyhow::Result<Control> {
+    let channel = dial::dial(&control.clone().into()).await;
+    Ok(Control::over(channel.with_context(|| format!("packetd at {control}"))?))
 }
 
 impl Change {
@@ -243,14 +246,28 @@ fn packetd_stanza(config: &std::path::Path) -> anyhow::Result<Option<Packetd>> {
     Ok(file.and_then(|file| file.packetd))
 }
 
-fn packetd(args: &Args) -> anyhow::Result<SocketPath> {
-    if let Some(given) = &args.packetd {
+fn control_socket(args: &Args) -> anyhow::Result<SocketPath> {
+    if let Some(given) = &args.control {
         return Ok(given.clone());
     }
     let named = packetd_stanza(&args.config)?;
     named.map(|packetd| packetd.control).with_context(|| {
         format!(
-            "packetd's control socket is not known: give --packetd, or a packetd stanza in {}",
+            "packetd's control socket is not known: give --control, or a packetd stanza in {}",
+            args.config.display()
+        )
+    })
+}
+
+fn server_socket(args: &Args) -> anyhow::Result<dial::Address> {
+    if let Some(given) = &args.server {
+        return Ok(given.clone());
+    }
+    let named = packetd_stanza(&args.config)?;
+    named.and_then(|packetd| packetd.server).with_context(|| {
+        format!(
+            "packetd's client socket is not known: give --server, or a server line in the \
+             packetd stanza in {}",
             args.config.display()
         )
     })
@@ -320,13 +337,13 @@ async fn run(mut args: Args) -> anyhow::Result<()> {
     }
     let command = match args.command.take() {
         Some(Command::Monitor(monitor)) => {
-            return monitor.run(&args.config, &mut std::io::stdout()).await;
+            return monitor.run(&server_socket(&args)?, &mut std::io::stdout()).await;
         }
         Some(Command::Control(command)) => command,
         None => ControlCommand::Apply,
     };
     let asked = command.asked(&args.config)?;
-    let control = reach(&packetd(&args)?).await?;
+    let control = reach(&control_socket(&args)?).await?;
     let said = asked.of(&control).await;
     print!("{}", said?);
     Ok(())

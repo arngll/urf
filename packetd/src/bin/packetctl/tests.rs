@@ -35,7 +35,7 @@ use urf::{ax25, flexnet, netrom, port, rose};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::plan::Clients;
-use super::{Args, Asked, Change, Command, monitor, packetd, plan, up};
+use super::{Args, Asked, Change, Command, control_socket, monitor, plan, server_socket, up};
 
 fn check(text: &str) -> String {
     plan::describe(&File::parse(text).unwrap().identity)
@@ -146,15 +146,15 @@ fn packetd_is_reached_at_the_control_socket_given_or_the_one_the_file_names() {
     let file = dir.path().join("packetctl.kdl");
     std::fs::write(&file, "packetd { control unix \"/run/a/control.sock\"; }\n").unwrap();
     let file = file.to_str().unwrap();
-    let named = packetd(&args(&["--config", file, "up"])).unwrap();
+    let named = control_socket(&args(&["--config", file, "up"])).unwrap();
     assert_eq!(named, "/run/a/control.sock".parse().unwrap());
     let given = args(&["--config", file, "--control", "/run/b/control.sock", "up"]);
-    assert_eq!(packetd(&given).unwrap(), "/run/b/control.sock".parse().unwrap());
+    assert_eq!(control_socket(&given).unwrap(), "/run/b/control.sock".parse().unwrap());
 }
 
 #[test]
 fn there_is_no_control_socket_unless_one_is_named() {
-    let refused = packetd(&args(&["--config", "none.kdl", "up"])).unwrap_err();
+    let refused = control_socket(&args(&["--config", "none.kdl", "up"])).unwrap_err();
     assert_eq!(
         refused.to_string(),
         "packetd's control socket is not known: give --control, or a packetd stanza in none.kdl"
@@ -678,10 +678,11 @@ packetd {
 }
 "#;
     std::fs::write(&file, packetd).unwrap();
-    let named = monitoring(&["monitor"]).client_socket(&file).unwrap();
+    let file = file.to_str().unwrap();
+    let named = server_socket(&args(&["--config", file, "monitor"])).unwrap();
     assert_eq!(named, "unix:/run/a/client.sock".parse().unwrap());
-    let given = monitoring(&["--server", "unix:/run/b/client.sock", "monitor"]);
-    assert_eq!(given.client_socket(&file).unwrap(), "unix:/run/b/client.sock".parse().unwrap());
+    let given = args(&["--config", file, "--server", "unix:/run/b/client.sock", "monitor"]);
+    assert_eq!(server_socket(&given).unwrap(), "unix:/run/b/client.sock".parse().unwrap());
 }
 
 #[test]
@@ -695,11 +696,10 @@ fn there_is_no_client_socket_unless_one_is_named() {
             file.display()
         )
     };
-    let refused = monitoring(&["monitor"]).client_socket(&file).unwrap_err();
-    assert_eq!(refused.to_string(), unknown(&file), "no file");
+    let named = || server_socket(&args(&["--config", file.to_str().unwrap(), "monitor"]));
+    assert_eq!(named().unwrap_err().to_string(), unknown(&file), "no file");
     std::fs::write(&file, "packetd { control unix \"/run/a/control.sock\"; }\n").unwrap();
-    let refused = monitoring(&["monitor"]).client_socket(&file).unwrap_err();
-    assert_eq!(refused.to_string(), unknown(&file), "a file without the line");
+    assert_eq!(named().unwrap_err().to_string(), unknown(&file), "a file without the line");
 }
 
 #[test]
@@ -755,13 +755,13 @@ fn monitor_shows_nothing_for_a_station_heard() {
 #[tokio::test]
 async fn monitor_prints_each_frame_until_packetd_ends_the_stream() {
     let (double, recorder) = Double::recording();
-    let client = serve_at(double).await.to_string();
-    let command = monitoring(&["--server", &client, "monitor", "vhf"]);
+    let server = serve_at(double).await.to_string();
+    let words = ["--server", &server, "monitor", "vhf"];
+    let (command, server) = (monitoring(&words), server_socket(&args(&words)).unwrap());
     let (mut out, printed) = std::os::unix::net::UnixStream::pair().unwrap();
     printed.set_nonblocking(true).unwrap();
     let mut printed = BufReader::new(tokio::net::UnixStream::from_std(printed).unwrap()).lines();
-    let running =
-        tokio::spawn(async move { command.run(std::path::Path::new("none.kdl"), &mut out).await });
+    let running = tokio::spawn(async move { command.run(&server, &mut out).await });
     let followed = async {
         while recorder.watching() == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
