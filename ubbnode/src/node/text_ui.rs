@@ -322,12 +322,11 @@ impl TextUi {
         let Event::Observed(seen) = event else {
             return None;
         };
-        let decoded = urf::monitor::DecodedFrame::read(seen)?;
         let num = urf::transport::numbered(&packet.ports(), &seen.port)?;
         if !state.listen.contains(num) || state.is_carried_in(seen) {
             return None;
         }
-        Some(format!("{}\n", decoded.full_text))
+        Some(format!("{}\n", urf::monitor::DecodedFrame::read(seen).full_text))
     }
 }
 

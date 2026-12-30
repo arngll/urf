@@ -65,7 +65,7 @@ pub(crate) fn watch(ports: Vec<port::Name>, offered: &[port::Name]) -> anyhow::R
 
 pub(crate) fn shown(event: &Event) -> Option<String> {
     match event {
-        Event::Observed(seen) => DecodedFrame::read(seen).map(|decoded| decoded.full_text),
+        Event::Observed(seen) => Some(DecodedFrame::read(seen).full_text),
         Event::Dropped(count) => {
             Some(format!("frames dropped because packetctl read too slowly: {count}"))
         }

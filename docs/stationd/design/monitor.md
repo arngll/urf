@@ -41,6 +41,21 @@ and the first line ends by saying so: `RR r5 modulo 8 assumed`.
 Text is printed under the line, indented four spaces, one line per line
 of the text.  Any character that is not printable is shown as a dot.
 
+A frame that packetd could not decode has no path and no control field
+to print.  Its line says so and gives its length, and its first 32
+octets follow in hexadecimal, 16 to a line:
+
+```
+14:32:09 rx vhf0  unreadable, 20 octets
+    FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF
+    FF FF FF FF
+```
+
+The address field of a frame with two digipeaters is 28 octets, so 32
+octets hold the addresses, the control field and the protocol
+identifier, which is the part of the frame that decoding reads.  The
+length says how much more there was.
+
 ## What the information says
 
 If the monitor knows the protocol a frame carries, it prints the decoded

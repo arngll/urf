@@ -26,16 +26,21 @@ const PID_IP: u8 = 0xCC;
 const PID_ARP: u8 = 0xCD;
 const PID_TEXT: u8 = 0xF0;
 
+const UNREADABLE_OCTETS_SHOWN: usize = 32;
+const UNREADABLE_OCTETS_PER_LINE: usize = 16;
+
 impl DecodedFrame {
-    pub fn read(seen: &Observed) -> Option<Self> {
+    pub fn read(seen: &Observed) -> Self {
         let (path, frame_type, lines) = match &seen.frame {
             monitor::wire::Frame::Ax25(heard) => {
-                (path(&heard.frame), ax25_type(heard), information_lines(&heard.frame))
+                (Some(path(&heard.frame)), ax25_type(heard), information_lines(&heard.frame))
             }
             monitor::wire::Frame::Arngll(frame) => {
-                (arngll_path(frame), arngll_type(frame), text_lines(&frame.payload))
+                (Some(arngll_path(frame)), arngll_type(frame), text_lines(&frame.payload))
             }
-            monitor::wire::Frame::Undecodable(_) => return None,
+            monitor::wire::Frame::Undecodable(octets) => {
+                (None, format!("unreadable, {} octets", octets.len()), hex_lines(octets))
+            }
         };
         let clock = crate::time::utc(seen.at, "%H:%M:%S");
         let direction = seen.how.direction();
@@ -43,20 +48,31 @@ impl DecodedFrame {
             Direction::Transmitted => "tx",
             Direction::Received => "rx",
         };
-        let mut full_text = format!("{clock} {way} {}  {path}  {frame_type}", seen.port);
+        let mut full_text = format!("{clock} {way} {}", seen.port);
+        if let Some(path) = path {
+            full_text.push_str("  ");
+            full_text.push_str(&path);
+        }
+        full_text.push_str("  ");
+        full_text.push_str(&frame_type);
         for line in &lines {
             full_text.push('\n');
             full_text.push_str("    ");
             full_text.push_str(line);
         }
-        Some(Self {
-            frame_type,
-            body: lines.join("\n"),
-            full_text,
-            port: seen.port.clone(),
-            direction,
-        })
+        Self { frame_type, body: lines.join("\n"), full_text, port: seen.port.clone(), direction }
     }
+}
+
+fn hex_lines(octets: &[u8]) -> Vec<String> {
+    let shown = &octets[..octets.len().min(UNREADABLE_OCTETS_SHOWN)];
+    shown
+        .chunks(UNREADABLE_OCTETS_PER_LINE)
+        .map(|line| {
+            let octets: Vec<String> = line.iter().map(|octet| format!("{octet:02X}")).collect();
+            octets.join(" ")
+        })
+        .collect()
 }
 
 fn ax25_type(heard: &Seen) -> String {
@@ -201,7 +217,7 @@ mod tests {
     }
 
     fn shown(frame: Frame) -> DecodedFrame {
-        DecodedFrame::read(&on("vhf0", frame)).unwrap()
+        DecodedFrame::read(&on("vhf0", frame))
     }
 
     fn said(pid: u8, info: &[u8]) -> String {
@@ -252,7 +268,7 @@ mod tests {
 
     fn assumed(frame: Frame) -> String {
         let seen = monitor::wire::Frame::Ax25(Seen { frame: frame.clone(), modulus_known: false });
-        DecodedFrame::read(&Observed { frame: seen, ..on("vhf0", frame) }).unwrap().frame_type
+        DecodedFrame::read(&Observed { frame: seen, ..on("vhf0", frame) }).frame_type
     }
 
     #[test]
@@ -533,7 +549,7 @@ mod tests {
         let shown = |frame: arngll::wire::Frame| {
             let frame = monitor::wire::Frame::Arngll(frame);
             let seen = Observed { frame, ..on("vhf0", ui("N7LEM", "W1AW", &[], 0xF0, b"")) };
-            DecodedFrame::read(&seen).unwrap()
+            DecodedFrame::read(&seen)
         };
         let to_one = arngll::wire::Frame {
             source: address("N7LEM"),
@@ -591,7 +607,7 @@ mod tests {
             frame: monitor::wire::Frame::Undecodable(Bytes::copy_from_slice(octets)),
             ..on("vhf0", ui("N7LEM", "W1AW", &[], 0xF0, b"x"))
         };
-        DecodedFrame::read(&seen).unwrap()
+        DecodedFrame::read(&seen)
     }
 
     #[test]
@@ -625,7 +641,7 @@ mod tests {
             ..on("udp0", ui("N7LEM", "W1AW", &[], 0xF0, b"x"))
         };
         assert_eq!(
-            DecodedFrame::read(&seen).unwrap().full_text,
+            DecodedFrame::read(&seen).full_text,
             "12:34:56 tx udp0  N7LEM>W1AW  UI pid=F0 len=1\n    x"
         );
     }
@@ -660,7 +676,7 @@ mod tests {
                     how: if tx { How::Transmitted(None) } else { How::Received(None) },
                     ..on("vhf0", frame)
                 };
-                let shown = DecodedFrame::read(&seen).unwrap();
+                let shown = DecodedFrame::read(&seen);
                 prop_assert!(shown.full_text.starts_with("12:34:56 "));
             }
         }

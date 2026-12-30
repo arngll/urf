@@ -109,7 +109,8 @@ the port, the path and the type of the frame.  What the frame carries is
 indented under it.  The node's `LISTEN` command and the web server's
 monitor page show the same text, which
 [monitor.md](../stationd/design/monitor.md) describes in full.  A frame
-that packetd cannot decode is not shown.
+that packetd cannot decode is shown as its length and its first octets
+in hexadecimal.
 
 A program that watches frames is a client of packetd, and packetd does
 not serve its clients on the control socket.  `monitor` therefore

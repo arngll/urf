@@ -85,10 +85,8 @@ struct ToLog(MonitorLog);
 
 impl Sink for ToLog {
     async fn take(&mut self, event: Event) {
-        if let Event::Observed(seen) = &event
-            && let Some(decoded) = DecodedFrame::read(seen)
-        {
-            self.0.push(decoded);
+        if let Event::Observed(seen) = &event {
+            self.0.push(DecodedFrame::read(seen));
         }
     }
 }
