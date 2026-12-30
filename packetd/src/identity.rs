@@ -11,7 +11,7 @@ use urf::netrom::routing::Quality;
 use urf::netrom::wire::{Inp3Settings, NeighborSettings};
 use urf::packet::link::Mode;
 use urf::packet::wire::Bounded;
-use urf::rose::wire::FarEnds;
+use urf::rose::wire::{FarEnds, NamedNode};
 use urf::rose::{Address, MaxCalls, Prefix};
 use urf::station;
 use urf::station::wire::NeighborOptions;
@@ -231,6 +231,7 @@ pub(crate) struct UnknownNeighbor;
 pub(crate) struct Routes {
     neighbors: BTreeMap<Via<port::Num>, Neighbor>,
     rose: Vec<RoseRoute>,
+    rose_nodes: Vec<NamedNode>,
 }
 
 impl Routes {
@@ -289,6 +290,23 @@ impl Routes {
 
     pub(crate) fn rose(&self) -> &[RoseRoute] {
         &self.rose
+    }
+
+    pub(crate) fn add_rose_node(&mut self, node: NamedNode) {
+        match self.rose_nodes.iter_mut().find(|there| there.ax25 == node.ax25) {
+            Some(there) => *there = node,
+            None => self.rose_nodes.push(node),
+        }
+    }
+
+    pub(crate) fn remove_rose_node(&mut self, node: &NamedNode) -> bool {
+        let before = self.rose_nodes.len();
+        self.rose_nodes.retain(|there| there != node);
+        self.rose_nodes.len() != before
+    }
+
+    pub(crate) fn rose_nodes(&self) -> &[NamedNode] {
+        &self.rose_nodes
     }
 
     /// The route table the ROSE routes make, longest mask first.

@@ -10,7 +10,7 @@ use urf::packet::{Control, Error};
 use urf::port;
 use urf::rose::wire::Route;
 use urf::station;
-use urf::station::wire::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove};
+use urf::station::wire::{Neighbor, NeighborOptions, NeighborRemove, RouteAdd, RouteRemove};
 
 use crate::linux;
 
@@ -118,7 +118,7 @@ async fn add_rose(control: &Control, route: Route, via: Path) -> Result<(), Errn
         };
         control.neighbor_add(neighbor).await.map_err(|why| linux::errno_of(&why))?;
     }
-    control.route_add(route).await.map_err(|why| linux::errno_of(&why))
+    control.route_add(RouteAdd::Rose(route)).await.map_err(|why| linux::errno_of(&why))
 }
 
 async fn clear_rose(control: &Control) -> Result<(), Errno> {

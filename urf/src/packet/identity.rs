@@ -12,7 +12,8 @@ use crate::packet::link::Mode;
 use crate::packet::{Control, Error};
 use crate::rose::{Address, MaxCalls};
 use crate::station::wire::{
-    Configure, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, PortIdentity, RouteRemove,
+    Configure, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, PortIdentity, RouteAdd,
+    RouteRemove,
 };
 use crate::station::{self, Id};
 use crate::{arngll, flexnet, port, rose};
@@ -230,7 +231,7 @@ impl Identity {
             control.neighbor_add(neighbor.clone()).await?;
         }
         for route in &self.routes {
-            control.route_add(route.clone()).await?;
+            control.route_add(RouteAdd::Rose(route.clone())).await?;
         }
         Ok(())
     }

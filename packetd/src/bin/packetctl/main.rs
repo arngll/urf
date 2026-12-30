@@ -19,7 +19,7 @@ use urf::rose;
 use urf::rose::MaxCalls;
 use urf::rose::wire::Route;
 use urf::station;
-use urf::station::wire::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove};
+use urf::station::wire::{Neighbor, NeighborOptions, NeighborRemove, RouteAdd, RouteRemove};
 
 use plan::Clients;
 
@@ -131,7 +131,7 @@ struct Prefixed {
 enum Change {
     NeighborAdd(Neighbor),
     NeighborRemove(NeighborRemove),
-    RouteAdd(Route),
+    RouteAdd(RouteAdd),
     RouteRemove(RouteRemove),
 }
 
@@ -211,7 +211,7 @@ fn neighbor_change(change: NeighborChange) -> anyhow::Result<Change> {
 
 fn route_change(change: RouteChange) -> anyhow::Result<Change> {
     Ok(match change {
-        RouteChange::Add { route } => Change::RouteAdd(route.parse()?),
+        RouteChange::Add { route } => Change::RouteAdd(RouteAdd::Rose(route.parse()?)),
         RouteChange::Remove { route } => Change::RouteRemove(RouteRemove::Rose(route.parse()?)),
         RouteChange::Forget { node } => Change::RouteRemove(RouteRemove::Forget(id(&node)?)),
     })

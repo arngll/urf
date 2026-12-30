@@ -33,6 +33,11 @@ message Route {
   string port = 4;
 }
 
+message NamedNode {
+  Address address = 1;
+  packet.v1.ax25.Address ax25 = 2;
+}
+
 enum Role {
   ROLE_UNSPECIFIED = 0;
   ROLE_DTE = 1;

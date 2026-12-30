@@ -365,13 +365,20 @@ message NeighborStatReply { repeated NeighborStatus neighbors = 1; }
 
 // ---- Routes ---------------------------------------------------------
 
-message RouteAddRequest { rose.Route rose = 1; }
+message RouteAddRequest {
+  oneof protocol {
+    rose.Route rose = 1;
+    rose.NamedNode rose_node = 2;
+  }
+}
+
 message RouteAddReply {}
 
 message RouteRemoveRequest {
   oneof protocol {
     netrom.Forget forget = 1;   // a learned destination (RT3)
     rose.Route rose = 2;
+    rose.NamedNode rose_node = 3;
   }
 }
 
@@ -392,6 +399,7 @@ message RouteStatReply {
   repeated rose.Route rose = 2;
   repeated Loopback loopback = 3;
   repeated flexnet.Destination flexnet = 4;
+  repeated rose.NamedNode rose_nodes = 5;
 }
 
 // ---- Information ----------------------------------------------------

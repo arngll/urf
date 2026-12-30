@@ -393,6 +393,26 @@ impl From<Route> for v1::rose::Route {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NamedNode {
+    pub ax25: station::Id,
+    pub address: Address,
+}
+
+impl TryFrom<v1::rose::NamedNode> for NamedNode {
+    type Error = Malformed;
+
+    fn try_from(node: v1::rose::NamedNode) -> Result<Self, Malformed> {
+        Ok(Self { ax25: required(node.ax25, "ax25")?, address: required(node.address, "address")? })
+    }
+}
+
+impl From<NamedNode> for v1::rose::NamedNode {
+    fn from(node: NamedNode) -> Self {
+        Self { address: Some(node.address.into()), ax25: Some(node.ax25.into()) }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::EnumIter)]
 #[strum(serialize_all = "UPPERCASE")]
 pub enum Role {

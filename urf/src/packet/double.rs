@@ -31,7 +31,9 @@ use crate::packet::calls::{
 use crate::packet::link::{Offers, Port};
 use crate::packet::wire::{Malformed, State};
 use crate::rose::wire::{CallStatus, SwitchedCall};
-use crate::station::wire::{Neighbor, NeighborRemove, NeighborStatus, RouteRemove, Routes};
+use crate::station::wire::{
+    Neighbor, NeighborRemove, NeighborStatus, RouteAdd, RouteRemove, Routes,
+};
 use crate::{ax25, netrom, port};
 
 type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
@@ -936,12 +938,20 @@ impl Recorded {
 
     fn add_route(&mut self, asked: v1::RouteAddRequest) -> Result<v1::RouteAddReply, Status> {
         self.routes_added.push(asked.clone());
-        let route = asked.rose.ok_or_else(|| Status::invalid_argument("rose"))?;
-        let route = crate::rose::wire::Route::try_from(route)
-            .map_err(|_| Status::invalid_argument("rose"))?;
+        let added = RouteAdd::try_from(asked).map_err(|_| Status::invalid_argument("route"))?;
         let routes = self.routes.get_or_insert_default();
-        if !routes.rose.iter().any(|listed| listed.same_as(&route)) {
-            routes.rose.push(route);
+        match added {
+            RouteAdd::Rose(route) => {
+                if !routes.rose.iter().any(|listed| listed.same_as(&route)) {
+                    routes.rose.push(route);
+                }
+            }
+            RouteAdd::RoseNode(node) => {
+                match routes.rose_nodes.iter_mut().find(|listed| listed.ax25 == node.ax25) {
+                    Some(listed) => *listed = node,
+                    None => routes.rose_nodes.push(node),
+                }
+            }
         }
         Ok(v1::RouteAddReply {})
     }
@@ -951,15 +961,18 @@ impl Recorded {
         asked: v1::RouteRemoveRequest,
     ) -> Result<v1::RouteRemoveReply, Status> {
         self.routes_removed.push(asked.clone());
-        let RouteRemove::Rose(route) =
-            RouteRemove::try_from(asked).map_err(|_| Status::invalid_argument("route"))?
-        else {
-            return Err(Status::unimplemented("forgetting a NET/ROM destination"));
-        };
+        let removed =
+            RouteRemove::try_from(asked).map_err(|_| Status::invalid_argument("route"))?;
         let routes = self.routes.get_or_insert_default();
-        let before = routes.rose.len();
-        routes.rose.retain(|listed| !listed.same_as(&route));
-        if routes.rose.len() == before {
+        let before = routes.rose.len() + routes.rose_nodes.len();
+        match removed {
+            RouteRemove::Forget(_) => {
+                return Err(Status::unimplemented("forgetting a NET/ROM destination"));
+            }
+            RouteRemove::Rose(route) => routes.rose.retain(|listed| !listed.same_as(&route)),
+            RouteRemove::RoseNode(node) => routes.rose_nodes.retain(|listed| *listed != node),
+        }
+        if routes.rose.len() + routes.rose_nodes.len() == before {
             let refusal = "no such route";
             return Err(crate::packet::status::refused(v1::ErrorReason::RouteNotFound, refusal));
         }

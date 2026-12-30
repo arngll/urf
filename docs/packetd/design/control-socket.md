@@ -173,7 +173,7 @@ one that disconnects everything before packetd is stopped:
 |---|---|---|
 | `Configure` | unary | Replaces the station's identity.  Unchanged from `Station.Configure`: the whole identity at once, a generation number in the reply, an expected generation in the request. |
 | `NeighborAdd`, `NeighborRemove` | unary | Adds, replaces or removes a configured neighbor.  Unchanged. |
-| `RouteAdd`, `RouteRemove` | unary | Adds or removes a ROSE route, or forgets a learned NET/ROM destination.  Unchanged. |
+| `RouteAdd`, `RouteRemove` | unary | Adds or removes a ROSE route or a named ROSE node, or forgets a learned NET/ROM destination. |
 | `ServeClients` | unary | Creates the client socket and serves it. |
 | `StartPorts` | unary | Starts the ports. |
 | `Quiesce` | unary | Disconnects every circuit and link, takes no more, and answers when they are down. |

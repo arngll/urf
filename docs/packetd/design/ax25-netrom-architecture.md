@@ -8300,15 +8300,25 @@ to 255, 0 being in NET/ROM a route that is not there.
 **Routes.**  `RouteStat` lists the NET/ROM destinations as the router
 holds them, one entry for each way to a node, with the INP3 ways first
 at the quality their time and hops are worth; the ROSE routes in the
-order they were added; the FlexNet destinations as the FlexNet thread
-holds them, each with its range of SSIDs, its cost, the neighbor it is
-reached through and whether it is held down; and the name of each AX.25,
-NET/ROM and ROSE endpoint as it was bound, since a call to one is
-answered over the loopback.  A configured neighbor is itself a
-destination, which was not learned, so `RouteRemove` does not forget it
-and answers `ROUTE_NOT_FOUND`; taking its NET/ROM settings away does.
-While no NET/ROM node is named there are no destinations to list or
-forget.
+order they were added; the ROSE nodes that the station names, each with
+its X.121 address and its AX.25 address, in the order they were added;
+the FlexNet destinations as the FlexNet thread holds them, each with its
+range of SSIDs, its cost, the neighbor it is reached through and whether
+it is held down; and the name of each AX.25, NET/ROM and ROSE endpoint
+as it was bound, since a call to one is answered over the loopback.  A
+configured neighbor is itself a destination, which was not learned, so
+`RouteRemove` does not forget it and answers `ROUTE_NOT_FOUND`; taking
+its NET/ROM settings away does.  While no NET/ROM node is named there
+are no destinations to list or forget.
+
+**Named ROSE nodes.**  `Stack` keeps the ROSE nodes that the station names
+with the ROSE routes.  They route nothing: they are there so that every
+client can read them in `RouteStat`, and a client that calls a node by name
+gives packetd the address.  An AX.25 address names one node, so adding it
+again with another X.121 address replaces the first, and two AX.25
+addresses may name one X.121 address.  `RouteRemove` takes both addresses
+of the node, and answers `ROUTE_NOT_FOUND` when there is no such node.  A
+packetd with no `rose` block refuses a named node, as it does a ROSE route.
 
 **Options.**  What a client asks of an AX.25 link replaces, for that
 link, what its port is configured with, and the link is set up and

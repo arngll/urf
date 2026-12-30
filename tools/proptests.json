@@ -1371,6 +1371,10 @@
     "round_trip": "urf packet::wire::tests::properties::rose_bind::comes_back",
     "never_panics": "urf packet::wire::tests::properties::rose_bind::altered_parses_or_is_refused"
   },
+  "urf/src/rose/wire.rs::NamedNode": {
+    "round_trip": "urf packet::wire::tests::properties::route_stat_reply::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::route_stat_reply::altered_parses_or_is_refused"
+  },
   "urf/src/rose/wire.rs::Node": {
     "round_trip": "urf packet::wire::tests::properties::configure_request::comes_back",
     "never_panics": "urf packet::wire::tests::properties::configure_request::altered_parses_or_is_refused"
@@ -1478,6 +1482,10 @@
   "urf/src/station/wire.rs::Registered": {
     "round_trip": "urf packet::wire::tests::properties::register_reply::comes_back",
     "never_panics": "urf packet::wire::tests::properties::register_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/station/wire.rs::RouteAdd": {
+    "round_trip": "urf packet::wire::tests::properties::route_add_request::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::route_add_request::altered_parses_or_is_refused"
   },
   "urf/src/station/wire.rs::RouteRemove": {
     "round_trip": "urf packet::wire::tests::properties::route_remove_request::comes_back",

@@ -473,9 +473,39 @@ impl From<NeighborStatus> for v1::NeighborStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RouteAdd {
+    Rose(rose::wire::Route),
+    RoseNode(rose::wire::NamedNode),
+}
+
+impl TryFrom<v1::RouteAddRequest> for RouteAdd {
+    type Error = Malformed;
+
+    fn try_from(request: v1::RouteAddRequest) -> Result<Self, Malformed> {
+        use v1::route_add_request::Protocol as P;
+        Ok(match request.protocol.ok_or_else(|| Malformed::absent("protocol"))? {
+            P::Rose(route) => Self::Rose(required(Some(route), "rose")?),
+            P::RoseNode(node) => Self::RoseNode(required(Some(node), "rose_node")?),
+        })
+    }
+}
+
+impl From<RouteAdd> for v1::RouteAddRequest {
+    fn from(add: RouteAdd) -> Self {
+        use v1::route_add_request::Protocol as P;
+        let protocol = match add {
+            RouteAdd::Rose(route) => P::Rose(route.into()),
+            RouteAdd::RoseNode(node) => P::RoseNode(node.into()),
+        };
+        Self { protocol: Some(protocol) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RouteRemove {
     Forget(station::Id),
     Rose(rose::wire::Route),
+    RoseNode(rose::wire::NamedNode),
 }
 
 impl TryFrom<v1::RouteRemoveRequest> for RouteRemove {
@@ -486,6 +516,7 @@ impl TryFrom<v1::RouteRemoveRequest> for RouteRemove {
         Ok(match request.protocol.ok_or_else(|| Malformed::absent("protocol"))? {
             P::Forget(forget) => Self::Forget(required(forget.node, "forget.node")?),
             P::Rose(route) => Self::Rose(required(Some(route), "rose")?),
+            P::RoseNode(node) => Self::RoseNode(required(Some(node), "rose_node")?),
         })
     }
 }
@@ -496,6 +527,7 @@ impl From<RouteRemove> for v1::RouteRemoveRequest {
         let protocol = match remove {
             RouteRemove::Forget(node) => P::Forget(v1::netrom::Forget { node: Some(node.into()) }),
             RouteRemove::Rose(route) => P::Rose(route.into()),
+            RouteRemove::RoseNode(node) => P::RoseNode(node.into()),
         };
         Self { protocol: Some(protocol) }
     }
@@ -537,6 +569,7 @@ impl From<Loopback> for v1::Loopback {
 pub struct Routes {
     pub destinations: Vec<routing::Destination>,
     pub rose: Vec<rose::wire::Route>,
+    pub rose_nodes: Vec<rose::wire::NamedNode>,
     pub flexnet: Vec<flexnet::wire::Destination>,
     pub loopback: Vec<Loopback>,
 }
@@ -548,6 +581,7 @@ impl TryFrom<v1::RouteStatReply> for Routes {
         Ok(Self {
             destinations: each(reply.destinations, "destinations")?,
             rose: each(reply.rose, "rose")?,
+            rose_nodes: each(reply.rose_nodes, "rose_nodes")?,
             flexnet: each(reply.flexnet, "flexnet")?,
             loopback: each(reply.loopback, "loopback")?,
         })
@@ -559,6 +593,7 @@ impl From<Routes> for v1::RouteStatReply {
         Self {
             destinations: wires(routes.destinations),
             rose: wires(routes.rose),
+            rose_nodes: wires(routes.rose_nodes),
             flexnet: wires(routes.flexnet),
             loopback: wires(routes.loopback),
         }

@@ -8,8 +8,7 @@ use tonic::{Response, Status};
 
 use super::Error;
 use super::protocols::{Line, Named};
-use crate::rose;
-use crate::station::wire::{Configure, Neighbor, NeighborRemove, RouteRemove, Step};
+use crate::station::wire::{Configure, Neighbor, NeighborRemove, RouteAdd, RouteRemove, Step};
 
 #[derive(Debug, Clone)]
 pub struct Control(Channel);
@@ -61,8 +60,8 @@ impl Control {
         self.control(call).await.map(drop)
     }
 
-    pub async fn route_add(&self, route: rose::wire::Route) -> Result<(), Error> {
-        let request = v1::RouteAddRequest { rose: Some(route.into()) };
+    pub async fn route_add(&self, route: RouteAdd) -> Result<(), Error> {
+        let request = v1::RouteAddRequest::from(route);
         let call =
             |mut control: ControlClient<Line>| async move { control.route_add(request).await };
         self.control(call).await.map(drop)

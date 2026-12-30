@@ -6,6 +6,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use protocol::netrom::routing::Via;
+use urf::rose::wire::NamedNode;
 use urf::station;
 use urf::station::wire::Step;
 
@@ -231,6 +232,23 @@ impl Stack {
             inner.rose_routes_changed();
         }
         Ok(removed)
+    }
+
+    pub(crate) fn add_rose_node(&self, node: NamedNode) -> Result<(), Refused> {
+        let mut inner = self.inner();
+        if inner.rose.is_none() {
+            return Err(Refused::NotOffered(NO_ROSE));
+        }
+        inner.routes.add_rose_node(node);
+        Ok(())
+    }
+
+    pub(crate) fn remove_rose_node(&self, node: &NamedNode) -> Result<bool, Refused> {
+        let mut inner = self.inner();
+        if inner.rose.is_none() {
+            return Err(Refused::NotOffered(NO_ROSE));
+        }
+        Ok(inner.routes.remove_rose_node(node))
     }
 
     pub(crate) fn routes(&self) -> Routes {

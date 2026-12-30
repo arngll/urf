@@ -141,6 +141,10 @@ fn rose_route(route: &rose::wire::Route) -> String {
     )
 }
 
+fn rose_named_node(node: &rose::wire::NamedNode) -> String {
+    format!("rose named node {} at {}", node.ax25, node.address.hyphenated())
+}
+
 fn destination(node: &Destination) -> String {
     let aliases: String = node.aliases.iter().map(|alias| format!(" {alias}")).collect();
     format!(
@@ -219,8 +223,10 @@ pub(crate) fn neighbors(table: &[NeighborStatus]) -> String {
 pub(crate) fn routes(routes: &Routes) -> String {
     let nodes = routes.destinations.iter().map(destination);
     let rose = routes.rose.iter().map(rose_route);
+    let rose_nodes = routes.rose_nodes.iter().map(rose_named_node);
     let flexnet = routes.flexnet.iter().map(flexnet_destination);
-    lines(nodes.chain(rose).chain(flexnet).chain(routes.loopback.iter().map(loopback)))
+    let loopback = routes.loopback.iter().map(loopback);
+    lines(nodes.chain(rose).chain(rose_nodes).chain(flexnet).chain(loopback))
 }
 
 fn measured(port: &Port) -> String {

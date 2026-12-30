@@ -9,11 +9,16 @@ use urf::station::wire::{Loopback, RouteRemove, Routes};
 use urf::{ax25, flexnet as urf_flexnet, netrom, rose};
 
 use super::{Service, not_offered, stopping};
-use crate::identity::RoseRoute;
+use crate::identity::{self, RoseRoute};
 use crate::{flexnet, port, router};
 
 fn not_found(what: &str) -> Status {
     status::refused(ErrorReason::RouteNotFound, format!("there is no route to {what}"))
+}
+
+fn no_named_node(node: &rose::wire::NamedNode) -> Status {
+    let why = format!("there is no ROSE node {} at {}", node.ax25, node.address);
+    status::refused(ErrorReason::RouteNotFound, why)
 }
 
 impl Service {
@@ -32,6 +37,10 @@ impl Service {
             RouteRemove::Rose(route) => {
                 let removed = self.0.stack.remove_rose(&self.rose_route(&route)?)?;
                 removed.then_some(()).ok_or_else(|| not_found(&route.prefix.to_string()))
+            }
+            RouteRemove::RoseNode(node) => {
+                let removed = self.0.stack.remove_rose_node(&node)?;
+                removed.then_some(()).ok_or_else(|| no_named_node(&node))
             }
         }
     }
@@ -66,8 +75,7 @@ impl Service {
         })
     }
 
-    fn rose_routes(&self) -> Vec<rose::wire::Route> {
-        let routes = self.0.stack.routes();
+    fn rose_routes(&self, routes: &identity::Routes) -> Vec<rose::wire::Route> {
         let given = |route: &RoseRoute| {
             Some(rose::wire::Route {
                 prefix: route.prefix,
@@ -113,9 +121,11 @@ impl Service {
             None => Vec::new(),
         };
         let destinations = known.destinations.iter();
+        let configured = self.0.stack.routes();
         Ok(Routes {
             destinations: destinations.filter_map(|known| self.destination(known)).collect(),
-            rose: self.rose_routes(),
+            rose: self.rose_routes(&configured),
+            rose_nodes: configured.rose_nodes().to_vec(),
             flexnet: flexnet.iter().filter_map(|known| self.flexnet_destination(known)).collect(),
             loopback: self.loopback_routes(),
         })
