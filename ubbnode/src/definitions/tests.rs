@@ -557,7 +557,7 @@ mod laws {
 
     #[test]
     fn every_definitions_file_is_read() {
-        assert_eq!(every_definitions_file().len(), 17);
+        assert_eq!(every_definitions_file().len(), 21);
     }
 
     proptest! {
