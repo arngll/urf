@@ -119,6 +119,97 @@ have different ARNGLL `netid`s.  A frame is tested against the network
 of the port it arrived on and is then sent on without another test, so
 the ports of a switch are on one network.
 
+### One mechanism: every port is on a switch (approved, not built)
+
+The switch was built beside the way a port repeated frames before it,
+and both are still in the code.  A port that names no switch never
+reaches the switch.  It follows three older rules instead:
+
+1. A frame that it digipeats leaves by the port named in its
+   `digipeat-to`, if it has one.
+2. Otherwise a frame that it digipeats leaves by the port that holds
+   the address it was repeated through, which may be another port than
+   the one that heard it.
+3. A call heard for an address that only another port holds is answered
+   as if that port had heard it.
+
+That is two mechanisms for one job.  The owner said on 30 December 2026
+that the switch was meant to be the one way to do this, and approved
+what follows the same day, with `bind` added.
+
+Every port is on a switch.  A port that names none
+is on a switch of its own, which has no name and which no other port
+can join.  On the air such a port behaves as a lone port does today,
+and no rule is needed to say so, because the rules of this document
+already give a switch of one port that behavior:
+
+- A frame that is not this station's to repeat or relay goes to every
+  other port of its switch.  There is none, so it goes nowhere.
+- A frame that this station digipeats or relays leaves by the port its
+  next station was last heard on, or by every port of the switch when
+  that station has not been heard.  Either way that is the one port.
+
+What goes:
+
+- `digipeat-to`.  Two ports that are to repeat for each other name the
+  same switch.  That joins them for frames that are not digipeated as
+  well, which `digipeat-to` did not do, and there is then no way to ask
+  for digipeating across two ports without joining them.  No example
+  file and no site file uses the key.
+- The second and third rules above.  A port repeats a frame only
+  through an address it holds, and answers a call only to an address it
+  holds or a client has bound there.  A station that gives each port a
+  different address and expects one port to repeat or answer for the
+  other's has to give both ports the address.  This is the one change
+  an operator could notice.
+- The refusal of a switch with one port.  A port may name a switch that
+  nothing else has joined yet.
+- In the code, every branch that asks whether a port is in a switch:
+  `Handle::is_switched`, the missing switch that `switched.of` may
+  return, `repeats_to`, `port_repeating_as`, `port_answering` as a way
+  to answer for another port, `Mac::digipeat_to`, and the fallbacks in
+  `switch/onward.rs` and `switch/spanning.rs` for a port with no
+  switch.  The tests of the three rules go with them, and the live test
+  of digipeating between two ports names a switch.
+- In `digipeat.tla`, the input port's `digipeat-to`, `RepeatsTo`, the
+  fault `IgnoresDigipeatTo` and `SentByTheHearingPort`.  The model gets
+  the switch's rule for where a digipeated frame leaves in their place.
+
+**Stations bound to a port.**  A port block may name stations that are
+always at that port:
+
+```kdl
+port "uhf" {
+    switch "lan"
+    bind "K1MAL-7" "W1AW"
+}
+```
+
+A bound station is in the switch's table from the start.  It is never
+forgotten, and a frame from it heard on another port does not move it.
+A frame whose next station is bound leaves by that port and by no
+other, so it is not sent to every port while the station is silent.
+An address is written as it is for a `key`'s `peer`, and stands for the
+AX.25 address and for the ARNGLL address of the same text.  A station
+is bound on one port of a switch, and packetd refuses a file that binds
+it on two.  On a port that shares its switch with no other, `bind`
+changes nothing, because every frame leaves by that port already.
+
+`bind` takes over most of what `digipeat-to` was for.  `digipeat-to`
+sent every frame that a port repeated out another port, whoever it was
+for.  Two ports of one switch do that already for a station the switch
+has heard, and for one it has not heard they send the frame out both.
+`bind` removes the second transmission for the stations the operator
+names.  What it does not give is a rule for stations that nobody has
+named or heard: there the switch sends to every port until the station
+is heard, as the owner chose for an unknown destination.
+
+What stays as it is: a switch of one port keeps the table of where
+stations were heard, though it decides nothing there, so that the code
+has one path; the spanning tree is off unless a `switch` block turns it
+on, and a `switch` block still has to name a switch that some port
+names.
+
 A switch may have a block of its own for the spanning tree:
 
 ```kdl
