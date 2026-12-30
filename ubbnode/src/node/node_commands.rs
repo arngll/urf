@@ -336,6 +336,7 @@ mod tests {
         assert_eq!(defs.command("c").unwrap().usage(), "C[ONNECT] [target]");
         assert_eq!(defs.command("lis").unwrap().usage(), "LIS[TEN] [port...]");
         assert!(defs.command("l").is_none(), "L is no session command");
+        assert_eq!(defs.command("idle").unwrap().usage(), "IDLE[TIME] [seconds|NONE]");
         let help = defs.help();
         let connect = help.iter().find(|e| e.command == "C[ONNECT]").unwrap();
         assert_eq!(
@@ -380,6 +381,20 @@ mod tests {
                 time: Some(IdleTime::After(std::time::Duration::from_secs(60)))
             }
         );
+        for none in ["idle none", "IDLETIME NONE", "Idle None"] {
+            assert_eq!(
+                bound(none).unwrap(),
+                NodeCommands::IdleTime { time: Some(IdleTime::Never) },
+                "{none}"
+            );
+        }
+        for (line, refused) in [
+            ("idle soon", "*** IDLETIME: soon is not a number of seconds (0-65535) or NONE"),
+            ("idle 65536", "*** IDLETIME: 65536 is not a number of seconds (0-65535) or NONE"),
+            ("idle -1", "*** IDLETIME: -1 is not a number of seconds (0-65535) or NONE"),
+        ] {
+            assert_eq!(bound(line).unwrap_err().to_bstring(), refused);
+        }
         assert_eq!(
             bound("c 1 vk2dot").unwrap(),
             NodeCommands::Connect(Target::Ax25 {
@@ -612,6 +627,45 @@ mod tests {
             say(&mut stack, &mut state, "listen off").await,
             vec![Response::Output("Listen mode OFF\n".into())]
         );
+    }
+
+    #[tokio::test]
+    async fn the_sysop_turns_the_idle_timeout_off_and_zero_goes_back_to_the_stations() {
+        let mut stack = session_stack();
+        let mut state = test_state();
+        state.proven = Proven::Callsign(Role::Sysop.into());
+        for (line, answer, limit) in [
+            ("idletime none", "Idle timeout: never\n", IdleLimit::Never),
+            ("idletime", "Idle timeout: never\n", IdleLimit::Never),
+            ("idletime 0", "Idle timeout: default (300s)\n", FIVE_MINUTES),
+            ("idletime", "Idle timeout: 300 seconds\n", FIVE_MINUTES),
+        ] {
+            assert_eq!(
+                say(&mut stack, &mut state, line).await,
+                vec![Response::Output(answer.into())]
+            );
+            assert_eq!(state.idle_limit, limit, "{line}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_caller_who_is_not_the_sysop_cannot_turn_the_idle_timeout_off() {
+        let mut stack = session_stack();
+        let mut state = test_state();
+        for proven in [
+            Proven::Nothing,
+            Proven::Callsign(Roles::default()),
+            Proven::Callsign(Role::TrafficHandler.into()),
+        ] {
+            state.proven = proven;
+            assert_eq!(
+                say(&mut stack, &mut state, "idletime none").await,
+                vec![Response::Output(
+                    "*** IDLETIME: only the sysop may turn the idle timeout off\n".into()
+                )]
+            );
+            assert_eq!(state.idle_limit, FIVE_MINUTES);
+        }
     }
 
     #[tokio::test]

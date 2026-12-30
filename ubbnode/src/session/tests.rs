@@ -188,6 +188,17 @@ async fn apply_idletime_zero_goes_back_to_no_limit_at_a_station_that_has_none() 
 }
 
 #[tokio::test]
+async fn apply_idletime_never_leaves_the_session_with_no_limit_until_another_is_set() {
+    let mut session = test_state();
+    let text = session.apply_idletime(IdleTime::Never);
+    assert_eq!(session.idle_limit, IdleLimit::Never);
+    assert_eq!(text, "Idle timeout: never\n");
+    let text = session.apply_idletime(IdleTime::Station);
+    assert_eq!(session.idle_limit, FIVE_MINUTES);
+    assert_eq!(text, "Idle timeout: default (300s)\n");
+}
+
+#[tokio::test]
 async fn defaults_are_zero() {
     let session = State::new(
         id("N7LEM"),

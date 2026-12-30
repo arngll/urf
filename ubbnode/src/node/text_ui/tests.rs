@@ -101,7 +101,7 @@ const NODE_HELP: &str = concat!(
     "  B[YE]       Disconnect from node\n",
     "  C[ONNECT]   Connect to a station or X.121 address\n",
     "  EX[IT]      Disconnect from node\n",
-    "  IDLE[TIME]  Set idle timeout in seconds; 0 for the station's\n",
+    "  IDLE[TIME]  Set idle timeout in seconds, 0 (the station's) or NONE (sysop)\n",
     "  LIS[TEN]    Set listen ports\n",
     "  PAC[LEN]    Set largest frame of new calls; a call already up keeps its size\n",
     "  PASS[WORD]  Authenticate as sysop\n",
