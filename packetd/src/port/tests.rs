@@ -80,7 +80,7 @@ impl Mac {
             heard: crate::sync::Mutex::default(),
             kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
-            peer_versions: BTreeMap::new(),
+            versions: Versions::default(),
             tx,
             busy: watch::Sender::default(),
             from_masters: crossbeam_channel::unbounded(),
@@ -139,7 +139,8 @@ impl Mac {
         peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
         tx: crossbeam_channel::Sender<crate::port::Leaving>,
     ) -> std::io::Result<Self> {
-        let mac = Self::from_config(config, peer_versions, watch::channel(true).1, tx)?;
+        let versions = Versions { peers: peer_versions, ..Versions::default() };
+        let mac = Self::from_config(config, versions, watch::channel(true).1, tx)?;
         mac.answer(Answers {
             address: Some(id),
             layer3: [(Owner::Netrom, id)].into(),
@@ -233,7 +234,12 @@ impl Mac {
         mut self,
         peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
     ) -> Self {
-        self.peer_versions = peer_versions;
+        self.versions.peers = peer_versions;
+        self
+    }
+
+    pub(crate) fn with_flexnet_neighbors_version(mut self, version: Version) -> Self {
+        self.versions.flexnet_neighbors = version;
         self
     }
 
@@ -301,7 +307,7 @@ fn mac_accessors() {
     assert_eq!(mac.digipeat_ids(), vec![id("RELAY")]);
     assert_eq!(mac.baud_rate(None).get(), 1200);
     assert_eq!(mac.kill_timeout(), Some(Duration::from_secs(600)));
-    assert!(mac.peer_versions().is_empty());
+    assert_eq!(mac.version_of(id("N7LEM")), Version::Auto);
 }
 
 #[test]
@@ -402,6 +408,41 @@ fn a_station_is_the_neighbor_of_its_exact_address_or_else_the_one_whose_range_ho
     assert_eq!(neighbor_of("N7LEM-3"), Some(id("N7LEM-3")));
     assert_eq!(neighbor_of("N7LEM-5"), Some(id("N7LEM-5")));
     assert_eq!(neighbor_of("N7LEM-8"), None);
+}
+
+#[test]
+fn an_address_in_a_flexnet_neighbors_range_speaks_their_version_unless_peers_names_it() {
+    let (mac, _rx) = test_mac();
+    let peers = BTreeMap::from([(id("N7LEM-5"), Version::V22), (id("VK2DOT"), Version::V20Plus)]);
+    let mac = mac.with_flexnet_neighbors_version(Version::V20).with_peer_versions(peers);
+    let hdlc = mode(Modulation::Afsk1200, Framing::Hdlc);
+    mac.neighbors_are(BTreeMap::from([
+        (id("N7LEM-4"), Neighbor::sent_to_in(hdlc)),
+        (id("G8BPQ"), Neighbor::sent_to_in(hdlc)),
+    ]));
+    let version_of = |call: &str| mac.version_of(id(call));
+    assert_eq!(version_of("N7LEM-1"), Version::Auto, "it is not a FlexNet neighbor yet");
+
+    mac.flexnet_ranges_are(BTreeMap::from([up_to_7("N7LEM-1")]));
+    assert_eq!(version_of("N7LEM-1"), Version::V20);
+    assert_eq!(version_of("N7LEM-4"), Version::V20);
+    assert_eq!(version_of("N7LEM-7"), Version::V20);
+    assert_eq!(version_of("N7LEM-5"), Version::V22);
+    assert_eq!(version_of("VK2DOT"), Version::V20Plus);
+    assert_eq!(version_of("G8BPQ"), Version::Auto);
+    assert_eq!(version_of("N7LEM"), Version::Auto);
+    assert_eq!(version_of("N7LEM-8"), Version::Auto);
+
+    mac.flexnet_ranges_are(BTreeMap::new());
+    assert_eq!(version_of("N7LEM-1"), Version::Auto);
+}
+
+#[test]
+fn a_flexnet_neighbor_speaks_what_any_station_does_when_no_version_is_given_for_them() {
+    let (mac, _rx) = test_mac();
+    mac.flexnet_ranges_are(BTreeMap::from([up_to_7("N7LEM-1")]));
+    assert_eq!(mac.version_of(id("N7LEM-1")), Version::Auto);
+    assert_eq!(mac.version_of(id("N7LEM-4")), Version::Auto);
 }
 
 #[test]

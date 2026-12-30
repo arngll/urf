@@ -53,6 +53,7 @@ enum Neighbors {
 struct Ours {
     call: &'static str,
     udp: u16,
+    flexnet: &'static str,
     told_speak_v20: &'static [&'static str],
     routes: &'static [Route],
     neighbors: Neighbors,
@@ -61,6 +62,7 @@ struct Ours {
 const K1URF: Ours = Ours {
     call: "K1URF",
     udp: 10294,
+    flexnet: "flexnet {}",
     told_speak_v20: &["N1FLX"],
     routes: &[TO_N1FLX],
     neighbors: Neighbors::Found,
@@ -137,7 +139,7 @@ impl Node {
             .map(|station| format!("    \"{station}\" \"v20\"\n"))
             .collect();
         let station = Station::new(ours.call, &modem)
-            .block(&format!("flexnet {{}}\npeers {{\n{peers}}}\n"))
+            .block(&format!("{}\npeers {{\n{peers}}}\n", ours.flexnet))
             .flexnet_node(HIGHEST_SSID);
         let station = match ours.neighbors {
             Neighbors::Found => station.port_with(PORT, PORT, "flexnet { find-neighbors #true; }"),
@@ -325,6 +327,21 @@ fn packetd_finds_fluxnet_by_its_announcement_and_places_the_link() {
         ax25_dial("N1FLX", USER, PORT),
         "[FluxNet node N1FLX]  type HELP\r=>Destinations:\r  N1FLX via local (0)\r  \
          K1URF via K1URF (1)\r=>73!\r",
+    );
+}
+
+#[test]
+fn packetd_told_that_flexnet_neighbors_speak_v20_joins_the_fluxnet_it_finds_with_one_sabm() {
+    let flexnet = "flexnet { version \"v20\"; }";
+    let k1urf = Ours { told_speak_v20: &[], flexnet, ..K1URF };
+    let (network, [mut k1urf]) = Network::start("N1FLX", &[k1urf]);
+    network.destinations_settle_at(&k1urf, &[through("N1FLX", "N1FLX", Ssid::S3, 1)]);
+    let frames = hellos_of(&network, &mut k1urf, ["K1URF", "N1FLX"]);
+    assert_eq!(
+        unnumbered(&between(&frames, ["K1URF", "N1FLX"])),
+        ["K1URF>N1FLX SABM p", "N1FLX>K1URF UA f"],
+        "{}",
+        network.log()
     );
 }
 

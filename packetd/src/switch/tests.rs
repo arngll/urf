@@ -3741,8 +3741,9 @@ fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases
         long_info_fields: false,
     };
     let modem_up = tokio::sync::watch::channel(true).1;
-    let mac =
-        Arc::new(port::Mac::from_config(&config, BTreeMap::new(), modem_up, port_tx).unwrap());
+    let mac = Arc::new(
+        port::Mac::from_config(&config, port::Versions::default(), modem_up, port_tx).unwrap(),
+    );
     let (handle, _mgmt_rx) = Handle::with_max_links(Arc::new(BTreeMap::from([(VHF, mac)])), 4);
     handle.start_ports();
     let raw = Frame::command_u(

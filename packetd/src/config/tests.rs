@@ -4,6 +4,7 @@
 
 use super::*;
 
+use protocol::ax25::Version;
 use urf::arngll::testing::ham;
 use urf::packet::link::Modulation;
 use urf::station::testing::id;
@@ -620,16 +621,29 @@ fn a_rose_block_with_max_calls_is_refused() {
 }
 
 #[test]
-fn a_flexnet_block_switches_flexnet_on_and_holds_no_key() {
+fn a_flexnet_block_switches_flexnet_on_and_holds_no_key_of_the_identity() {
     let with = |block: &str| format!("{MINIMAL_CONFIG}{block}");
-    assert!(!Config::parse(MINIMAL_CONFIG).unwrap().flexnet);
+    assert_eq!(Config::parse(MINIMAL_CONFIG).unwrap().flexnet, None);
     let on = Config::parse(&with("flexnet {}\n")).unwrap();
-    assert!(on.flexnet);
+    assert_eq!(on.flexnet, Some(FlexnetConfig { version: Version::Auto }));
     assert_eq!(on.summary().last().unwrap(), "flexnet");
     assert_eq!(
         refusal(&with("flexnet {\n    highest_ssid 3\n}\n")),
         "configuration does not match the schema:\n  \
          line 22: unknown key \"highest_ssid\" in flexnet"
+    );
+}
+
+#[test]
+fn a_flexnet_block_names_the_version_its_neighbors_speak_in_the_words_of_peers() {
+    let with = |word: &str| format!("{MINIMAL_CONFIG}flexnet {{\n    version \"{word}\"\n}}\n");
+    let read = |word: &str| Config::parse(&with(word)).unwrap().flexnet;
+    assert_eq!(read("v20"), Some(FlexnetConfig { version: Version::V20 }));
+    assert_eq!(read("v22-"), Some(FlexnetConfig { version: Version::V22Minus }));
+    assert_eq!(read("auto"), Some(FlexnetConfig { version: Version::Auto }));
+    assert_eq!(
+        refusal(&with("v21")),
+        "flexnet version = \"v21\": expected v20, v20+, v22, v22-, or auto"
     );
 }
 
@@ -1883,7 +1897,6 @@ peers {
 }
 "#;
     let cfg = Config::parse(input).unwrap();
-    use protocol::ax25::Version;
     assert_eq!(cfg.peers[&id("N7LEM")], Version::V20);
     assert_eq!(cfg.peers[&id("NJ7P")], Version::V20Plus);
     // The quoted form the doc shows, which a callsign with an SSID

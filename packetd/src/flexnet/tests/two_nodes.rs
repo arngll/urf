@@ -104,6 +104,42 @@ fn two_nodes_learn_each_others_range_at_the_cost_their_probes_measure() {
     assert_eq!(nodes.called.flexnet.destinations(), known);
 }
 
+fn told_flexnet_neighbors_speak_v20(mac: port::Mac) -> port::Mac {
+    mac.with_peer_versions(BTreeMap::new()).with_flexnet_neighbors_version(Version::V20)
+}
+
+fn sabm_to_n7lem() -> Frame {
+    Frame::command_u(id("N7LEM"), id("KZ2X-3"), Unnumbered::Sabm, Poll::Poll)
+}
+
+#[test]
+fn the_link_to_a_neighbor_opens_with_sabm_when_flexnet_neighbors_are_said_to_speak_v20() {
+    let start = Instant::now();
+    let n7lem = FlexnetNeighbor { at: at("N7LEM", VHF), role: Role::Active };
+    let node = FlexnetNode { addresses: kz2x_3_to_9(), neighbors: vec![n7lem] };
+    let mut station = Station::on_ports(node, start, told_flexnet_neighbors_speak_v20);
+    station.step(start);
+    assert_eq!(read(&station.sent(VHF)), [sabm_to_n7lem()]);
+}
+
+#[test]
+fn the_link_to_a_found_neighbor_opens_with_sabm_when_flexnet_neighbors_are_said_to_speak_v20() {
+    let start = Instant::now();
+    let node = FlexnetNode { addresses: kz2x_3_to_9(), neighbors: Vec::new() };
+    let mut station = Station::on_ports(node, start, |mac| {
+        told_flexnet_neighbors_speak_v20(mac).finding_flexnet_neighbors()
+    });
+    let announcement_of = |call| Frame::ui(id("FLXNET"), id(call), &[], Pid::FlexNet, b"");
+    station.step(start);
+    assert_eq!(read(&station.sent(VHF)), [announcement_of("KZ2X-3")]);
+
+    station.switch.route_frame(VHF, &announcement_of("N7LEM").encode());
+    station.step(start + TICK);
+    assert_eq!(read(&station.sent(VHF)), [announcement_of("KZ2X-3")]);
+    station.step(start + TICK * 4);
+    assert_eq!(read(&station.sent(VHF)), [sabm_to_n7lem()]);
+}
+
 fn known_to(station: &Station) -> Vec<Addresses> {
     station.flexnet.destinations().iter().map(|known| known.addresses).collect()
 }
