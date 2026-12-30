@@ -311,7 +311,7 @@ input into edges, with a hold time.
   active.
 - **Hold time default:** depends on the modulation: 50 ms for AFSK 1200,
   10 ms for G3RUH 9600, and 20 ms for QPSK and O-QPSK.  A channel with
-  several modulations uses the shortest of theirs.  `dcd-hold` in the
+  several modulations uses the shortest of theirs.  `dcd_hold` in the
   channel's KDL configuration overrides it.
 
 **What carrier detect means.**  "CD means someone else is transmitting,
@@ -513,7 +513,7 @@ the data.  With 1024 samples in a chunk that is up to 21 ms at 48 kHz when
 the demodulator keeps up, and up to four chunks more if it has fallen behind
 and its queue is full.  An AFSK 1200 station heard through an open squelch
 therefore makes the channel busy 50 to 80 ms after its preamble starts.  An
-energy detection has none of this delay.  `slot-time` is 100 ms by default,
+energy detection has none of this delay.  `slot_time` is 100 ms by default,
 which is longer.  With a slot shorter than about 80 ms, the channel can
 still read clear in the slot after a station has begun to transmit.
 

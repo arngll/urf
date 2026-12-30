@@ -43,6 +43,16 @@ pub struct Profile {
     pub coding: Code,
 }
 
+impl Profile {
+    fn coding_name(self) -> &'static str {
+        match self.coding {
+            Code::None => "none",
+            Code::ViterbiK7 => "viterbi-k7",
+            Code::LdpcTc512 => "ldpc-tc512",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Case {
     pub profile: Profile,
@@ -60,7 +70,7 @@ impl Case {
 
     pub fn parameters(self) -> Value {
         json!({
-            "modem":self.profile.modem.name(), "coding":self.profile.coding.to_string(),
+            "modem":self.profile.modem.name(), "coding":self.profile.coding_name(),
             "framing":self.profile.framing.to_string(), "sample_rate":48000,
             "snr_db":self.snr_db, "frequency_hz":self.frequency_hz,
             "drift_ppm":self.drift_ppm, "deemphasis":self.deemphasis,
@@ -90,7 +100,8 @@ fn profiles() -> Vec<Profile> {
 pub fn cases() -> BTreeMap<String, Case> {
     let mut result = BTreeMap::new();
     for profile in profiles() {
-        let prefix = format!("{}/{}/{}", profile.modem.name(), profile.coding, profile.framing);
+        let prefix =
+            format!("{}/{}/{}", profile.modem.name(), profile.coding_name(), profile.framing);
         let clean = Case {
             profile,
             snr_db: None,

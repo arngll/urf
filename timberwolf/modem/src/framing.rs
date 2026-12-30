@@ -70,7 +70,7 @@ impl Framing {
 
 /// The octet that a framing sends in its preamble and tail on a given
 /// modulation, and how many of them are sent when a channel sets no
-/// tx-delay or tx-tail.
+/// tx_delay or tx_tail.
 struct Fill {
     octet: u8,
     lead: usize,

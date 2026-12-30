@@ -52,10 +52,10 @@ fn ptt(ptt: &PttConfig) -> String {
     match ptt {
         PttConfig::NoOp => "noop".to_owned(),
         PttConfig::Serial { line: SerialLine::Rts, path } => {
-            format!("serial-rts {}", path.display())
+            format!("serial_rts {}", path.display())
         }
         PttConfig::Serial { line: SerialLine::Dtr, path } => {
-            format!("serial-dtr {}", path.display())
+            format!("serial_dtr {}", path.display())
         }
         PttConfig::Gpio { chip, line } => format!("gpio {} {line}", chip.display()),
     }

@@ -5,7 +5,7 @@ use super::viterbi::{self, Stream, TAIL};
 use crate::fec::ldpc::stream;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::Display, strum::EnumString)]
-#[strum(serialize_all = "kebab-case")]
+#[strum(serialize_all = "snake_case")]
 pub enum Code {
     None,
     ViterbiK7,

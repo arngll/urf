@@ -89,7 +89,7 @@ fn timberwolf(guest: &Guest, bins: &Bins, channel: &Channel<'_>) -> Program {
     let modulation = channel.mode.modulation.to_string().to_lowercase();
     let framing = channel.mode.framing.to_string().to_lowercase();
     let fec_level_bit = match channel.mode.framing {
-        Framing::Il2p | Framing::Il2pc => "    il2p-max-fec-bit #true\n",
+        Framing::Il2p | Framing::Il2pc => "    il2p_max_fec_bit #true\n",
         Framing::Hdlc | Framing::Fx25 | Framing::Ieee802154 => "",
     };
     let config = format!(
@@ -101,15 +101,15 @@ fn timberwolf(guest: &Guest, bins: &Bins, channel: &Channel<'_>) -> Program {
 
 channel "{name}" {{
     device "plughw:CARD=Loopback,DEV=0"
-    sample-rate 48000
+    sample_rate 48000
     modulation {{
         {modulation}
     }}
     framing "{framing}"
-{fec_level_bit}    tx-delay "300ms"
-    tx-tail "100ms"
+{fec_level_bit}    tx_delay "300ms"
+    tx_tail "100ms"
     persist 255
-    slot-time "100ms"
+    slot_time "100ms"
 }}
 "#
     );

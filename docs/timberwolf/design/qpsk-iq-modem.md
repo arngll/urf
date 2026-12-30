@@ -1506,11 +1506,11 @@ path:
 ```kdl
 channel "vhf-psk" {
     device "hw:CARD=CODEC,DEV=0"
-    sample-rate 48000
+    sample_rate 48000
     framing "hdlc"
     modulation {
         qpsk {
-            symbol-rate 1600
+            symbol_rate 1600
             baseband "carrier" 1700     // or "direct"
         }
     }
@@ -1533,7 +1533,7 @@ give one.
 timberwolf refuses to start when a PSK block asks for a signal that the
 modem cannot make or receive at the channel's sample rate.
 
-The sample rate must be a whole multiple of `symbol-rate`, with 3 to 40
+The sample rate must be a whole multiple of `symbol_rate`, with 3 to 40
 samples to a symbol.  The transmitter makes every symbol the same whole
 number of samples long, so at any other ratio it would send at a rate
 other than the configured one.  With two samples to a symbol, the
@@ -1543,7 +1543,7 @@ tested.  At the other end, the RRC filters have a fixed length, which
 covers fewer symbols the longer a symbol is, and 40 samples is the
 longest symbol with which a test receives a frame.
 
-`rrc-alpha` must be from 0.1 to 1.  A signal with no excess bandwidth
+`rrc_alpha` must be from 0.1 to 1.  A signal with no excess bandwidth
 has no symbol-rate line, which leaves the timing nothing to measure, and
 0.1 is the smallest roll-off for which the properties of the filter are
 tested ([dsp-properties.md](dsp-properties.md)).

@@ -321,7 +321,7 @@ fn parse_tls(server_children: &KdlDocument) -> Result<Option<TlsConfig>> {
 
     let key = path("key")?.context("'tls' requires 'key' (path to server private key)")?;
 
-    let client_ca = path("client-ca")?.map(PathBuf::from);
+    let client_ca = path("client_ca")?.map(PathBuf::from);
 
     Ok(Some(TlsConfig { cert: PathBuf::from(cert), key: PathBuf::from(key), client_ca }))
 }
@@ -368,9 +368,9 @@ fn refuse_repeated<'a>(key: &str, values: impl Iterator<Item = &'a str>) -> Resu
 fn parse_channel(id: &str, children: &KdlDocument) -> Result<ChannelConfig> {
     let device = kdl_str(children, "device")?.context("missing 'device'")?;
 
-    let sample_rate = kdl_integer(children, "sample-rate")?.context("missing 'sample-rate'")?;
+    let sample_rate = kdl_integer(children, "sample_rate")?.context("missing 'sample_rate'")?;
     let sample_rate =
-        ranged("sample-rate", sample_rate, LOWEST_SAMPLE_RATE.into(), u32::MAX.into())?;
+        ranged("sample_rate", sample_rate, LOWEST_SAMPLE_RATE.into(), u32::MAX.into())?;
 
     let modulations = parse_modulations(children, sample_rate)?;
 
@@ -398,13 +398,13 @@ fn parse_channel(id: &str, children: &KdlDocument) -> Result<ChannelConfig> {
 
     let ptt = parse_ptt(children)?;
 
-    let dcd_hold = duration(children, "dcd-hold")?;
+    let dcd_hold = duration(children, "dcd_hold")?;
     let tx_delay =
-        bounded_duration(children, "tx-delay", "a duration of at most 1500ms", |tx_delay| {
+        bounded_duration(children, "tx_delay", "a duration of at most 1500ms", |tx_delay| {
             (tx_delay <= LONGEST_TX_DELAY).then_some(tx_delay)
         })?;
     let tx_tail =
-        bounded_duration(children, "tx-tail", "a duration of at most 500ms", |tx_tail| {
+        bounded_duration(children, "tx_tail", "a duration of at most 500ms", |tx_tail| {
             (tx_tail <= LONGEST_TX_TAIL).then_some(tx_tail)
         })?;
     let access = parse_access(children)?;
@@ -447,7 +447,7 @@ fn parse_modulations(
                 if sample_rate < LOWEST_G3RUH_SAMPLE_RATE {
                     let reason =
                         format!("expected at least {LOWEST_G3RUH_SAMPLE_RATE} for g3ruh9600");
-                    return Err(invalid("sample-rate", sample_rate, reason).into());
+                    return Err(invalid("sample_rate", sample_rate, reason).into());
                 }
                 mods.push(ModulationConfig::G3ruh9600);
             }
@@ -493,8 +493,8 @@ fn number_within(
 fn parse_psk_config(node: &kdl::KdlNode, sample_rate: u32) -> Result<PskConfig> {
     let children = node.children().context("PSK modulation requires a configuration block")?;
 
-    let symbol_rate = number(children.get_arg("symbol-rate"), "symbol-rate")?
-        .context("PSK requires 'symbol-rate'")?;
+    let symbol_rate = number(children.get_arg("symbol_rate"), "symbol_rate")?
+        .context("PSK requires 'symbol_rate'")?;
     let samples_per_symbol = f64::from(sample_rate) / f64::from(symbol_rate);
     if samples_per_symbol.fract() != 0.0 || !SAMPLES_PER_SYMBOL.contains(&samples_per_symbol) {
         let reason = format!(
@@ -503,11 +503,11 @@ fn parse_psk_config(node: &kdl::KdlNode, sample_rate: u32) -> Result<PskConfig> 
             SAMPLES_PER_SYMBOL.start(),
             SAMPLES_PER_SYMBOL.end()
         );
-        return Err(invalid("symbol-rate", symbol_rate, reason).into());
+        return Err(invalid("symbol_rate", symbol_rate, reason).into());
     }
 
     let rrc_alpha =
-        number_within(children.get_arg("rrc-alpha"), "rrc-alpha", ROLL_OFFS)?.unwrap_or(0.25);
+        number_within(children.get_arg("rrc_alpha"), "rrc_alpha", ROLL_OFFS)?.unwrap_or(0.25);
 
     let fec = match kdl_str(children, "fec")? {
         None => Code::None,
@@ -570,16 +570,16 @@ fn parse_afsk_paths(node: &kdl::KdlNode) -> Result<Vec<AfskPathConfig>> {
 }
 
 fn parse_one_afsk_path(node: &kdl::KdlNode) -> Result<AfskPathConfig, Invalid> {
-    let pre_emphasis = boolean(node.get("pre-emphasis"), "pre-emphasis")?.unwrap_or(false);
+    let pre_emphasis = boolean(node.get("pre_emphasis"), "pre_emphasis")?.unwrap_or(false);
 
-    let dc_block = boolean(node.get("dc-block"), "dc-block")?.unwrap_or(false);
+    let dc_block = boolean(node.get("dc_block"), "dc_block")?.unwrap_or(false);
 
     let agc = boolean(node.get("agc"), "agc")?.unwrap_or(false);
 
     let window = number_within(node.get("window"), "window", WINDOWS)?.unwrap_or(1.0);
 
     let phase_correction =
-        number_within(node.get("phase-correction"), "phase-correction", 0.0..=1.0)?
+        number_within(node.get("phase_correction"), "phase_correction", 0.0..=1.0)?
             .unwrap_or(DEFAULT_PHASE_CORRECTION);
 
     Ok(AfskPathConfig { pre_emphasis, dc_block, agc, window, phase_correction })
@@ -604,12 +604,12 @@ fn parse_il2p_fec_level_bit(
     channel_children: &KdlDocument,
     framings: &[Framing],
 ) -> Result<FecLevelBit> {
-    let Some(set) = kdl_bool(channel_children, "il2p-max-fec-bit")? else {
+    let Some(set) = kdl_bool(channel_children, "il2p_max_fec_bit")? else {
         return Ok(FecLevelBit::Clear);
     };
     ensure!(
         framings.iter().any(|framing| matches!(framing, Framing::Il2p(_))),
-        "il2p-max-fec-bit requires framing 'il2p' or 'il2pc'"
+        "il2p_max_fec_bit requires framing 'il2p' or 'il2pc'"
     );
     Ok(if set { FecLevelBit::Set } else { FecLevelBit::Clear })
 }
@@ -622,12 +622,12 @@ fn parse_access(channel_children: &KdlDocument) -> Result<Access, Invalid> {
     .unwrap_or(default.persistence);
     let slot_time = bounded_duration(
         channel_children,
-        "slot-time",
+        "slot_time",
         "a duration from 10ms to 2550ms",
         SlotTime::new,
     )?
     .unwrap_or(default.slot_time);
-    let duplex = match kdl_bool(channel_children, "full-duplex")? {
+    let duplex = match kdl_bool(channel_children, "full_duplex")? {
         Some(true) => Duplex::Full,
         Some(false) => Duplex::Half,
         None => default.duplex,
@@ -646,15 +646,15 @@ fn parse_ptt(channel_children: &KdlDocument) -> Result<PttConfig> {
         [child] => child,
         several => {
             let named: Vec<&str> = several.iter().map(|line| line.name().value()).collect();
-            let expected = "expected one of noop, serial-rts, serial-dtr or gpio";
+            let expected = "expected one of noop, serial_rts, serial_dtr or gpio";
             return Err(invalid("ptt", named.join(", "), expected).into());
         }
     };
 
     match child.name().value() {
         "noop" => Ok(PttConfig::NoOp),
-        "serial-rts" => serial_ptt(child, "serial-rts", SerialLine::Rts),
-        "serial-dtr" => serial_ptt(child, "serial-dtr", SerialLine::Dtr),
+        "serial_rts" => serial_ptt(child, "serial_rts", SerialLine::Rts),
+        "serial_dtr" => serial_ptt(child, "serial_dtr", SerialLine::Dtr),
         "gpio" => {
             let chip = child
                 .get(0)

@@ -40,7 +40,7 @@ below 9600 Hz.  In the second, a correlator group correlates against its
 own pair of reference tones and passes the mark and space powers to its
 discriminators.
 
-A channel's `sample-rate` must be at least 7200 samples a second, the
+A channel's `sample_rate` must be at least 7200 samples a second, the
 lowest rate at which the properties of the AFSK receiver's parts are
 stated and tested ([dsp-properties.md](dsp-properties.md)).  A path's
 `window`, the length of its correlators in symbols, must be from 0.5 to 2.
@@ -48,10 +48,10 @@ Half a symbol is the shortest window that is tested to tell the two tones
 apart, and over more than two symbols most of what is correlated belongs
 to the neighboring ones.  At the lowest rate and the shortest window the
 correlators still have three samples to work with.  A path's
-`phase-correction` must be from 0 to 1.  timberwolf refuses to start with a
+`phase_correction` must be from 0 to 1.  timberwolf refuses to start with a
 value outside these ranges.
 
-A channel with `g3ruh9600` needs a `sample-rate` of at least 44100, the
+A channel with `g3ruh9600` needs a `sample_rate` of at least 44100, the
 lowest at which the G3RUH modem is tested.  The bounds on a PSK
 modulation's settings are given in
 [qpsk-iq-modem.md](qpsk-iq-modem.md#limits-on-the-settings).

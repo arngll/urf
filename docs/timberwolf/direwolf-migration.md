@@ -651,9 +651,9 @@ both KDL crates — decision deferred to polish phase.
 listen "unix:/run/timberwolf/modem.sock"
 
 channel "vhf" {
-    audio-in "default"
-    audio-out "default"
-    sample-rate 48000
+    audio_in "default"
+    audio_out "default"
+    sample_rate 48000
     modulation "afsk1200"
     modulation "g3ruh9600"
     ptt "rts:/dev/ttyUSB0"

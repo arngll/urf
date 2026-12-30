@@ -379,15 +379,15 @@ mod tests {
 
     #[test]
     fn a_number_is_a_float_or_an_integer() {
-        assert_eq!(number_of("rrc-alpha", &KdlValue::Float(0.25)), Ok(0.25));
-        assert_eq!(number_of("symbol-rate", &KdlValue::Integer(16000)), Ok(16000.0));
+        assert_eq!(number_of("rrc_alpha", &KdlValue::Float(0.25)), Ok(0.25));
+        assert_eq!(number_of("symbol_rate", &KdlValue::Integer(16000)), Ok(16000.0));
         assert_eq!(
-            number_of("rrc-alpha", &KdlValue::String("wide".into())),
-            Err(invalid("rrc-alpha", "wide", "expected a number"))
+            number_of("rrc_alpha", &KdlValue::String("wide".into())),
+            Err(invalid("rrc_alpha", "wide", "expected a number"))
         );
         assert_eq!(
-            invalid("rrc-alpha", "wide", "expected a number").to_string(),
-            "rrc-alpha = \"wide\": expected a number"
+            invalid("rrc_alpha", "wide", "expected a number").to_string(),
+            "rrc_alpha = \"wide\": expected a number"
         );
     }
 

@@ -8,7 +8,7 @@ static LISTEN: Section =
     Section { keys: &[with("tcp", Type::Values, values(2)), key("unix", Type::Values)] };
 
 static TLS: Section = Section {
-    keys: &[key("cert", Type::Value), key("key", Type::Value), key("client-ca", Type::Value)],
+    keys: &[key("cert", Type::Value), key("key", Type::Value), key("client_ca", Type::Value)],
 };
 
 static SERVER: Section = Section {
@@ -25,15 +25,15 @@ static AFSK1200: Section = Section {
         Type::Values,
         Args {
             positional: Positional::Exactly(0),
-            properties: &["pre-emphasis", "dc-block", "agc", "window", "phase-correction"],
+            properties: &["pre_emphasis", "dc_block", "agc", "window", "phase_correction"],
         },
     )],
 };
 
 static PSK: Section = Section {
     keys: &[
-        key("symbol-rate", Type::Value),
-        key("rrc-alpha", Type::Value),
+        key("symbol_rate", Type::Value),
+        key("rrc_alpha", Type::Value),
         key("fec", Type::Value),
         with("baseband", Type::Value, some_values()),
     ],
@@ -51,8 +51,8 @@ static MODULATION: Section = Section {
 static PTT: Section = Section {
     keys: &[
         with("noop", Type::Value, values(0)),
-        key("serial-rts", Type::Value),
-        key("serial-dtr", Type::Value),
+        key("serial_rts", Type::Value),
+        key("serial_dtr", Type::Value),
         with("gpio", Type::Value, values(2)),
     ],
 };
@@ -60,17 +60,17 @@ static PTT: Section = Section {
 static CHANNEL: Section = Section {
     keys: &[
         key("device", Type::Value),
-        key("sample-rate", Type::Value),
+        key("sample_rate", Type::Value),
         key("modulation", Type::Block(&MODULATION)),
         with("framing", Type::Value, some_values()),
-        key("il2p-max-fec-bit", Type::Value),
+        key("il2p_max_fec_bit", Type::Value),
         key("ptt", Type::Block(&PTT)),
-        key("dcd-hold", Type::Value),
-        key("tx-delay", Type::Value),
-        key("tx-tail", Type::Value),
+        key("dcd_hold", Type::Value),
+        key("tx_delay", Type::Value),
+        key("tx_tail", Type::Value),
         key("persist", Type::Value),
-        key("slot-time", Type::Value),
-        key("full-duplex", Type::Value),
+        key("slot_time", Type::Value),
+        key("full_duplex", Type::Value),
     ],
 };
 

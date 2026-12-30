@@ -163,14 +163,14 @@ results are discarded.
 timberwolf refuses to start with a time that could not work, and the
 error names the channel, the key and the bound.
 
-`slot-time` may be from 10 ms to 2550 ms, the range that the one octet of
+`slot_time` may be from 10 ms to 2550 ms, the range that the one octet of
 KISS's SlotTime can express apart from zero.  A slot of no length would
 make the TX thread draw again without waiting, so that the persistence
 would no longer matter and the thread would run without a pause while the
 channel is busy.  The upper bound also matters when timberwolf stops,
 because the thread notices the request to stop only between two slots.
 
-`tx-delay` may be at most 1500 ms and `tx-tail` at most 500 ms.  Both count
+`tx_delay` may be at most 1500 ms and `tx_tail` at most 500 ms.  Both count
 toward the 4.5 s that a burst may last (`LONGEST_BURST`, described under
 LimitReached below), and a frame that does not fit in what they leave is
 refused each time it is sent.  At these bounds 2.5 s are left, or 3000 bits
@@ -178,7 +178,7 @@ at 1200 baud.  An HDLC frame with two addresses and 255 octets of
 information needs at most 2637 of them, however many bits are stuffed.  The
 largest FX.25 block needs 2104, and the same frame in IL2P at most 2600.
 
-`dcd-hold` has no bound.
+`dcd_hold` has no bound.
 
 ## Model
 
@@ -276,7 +276,7 @@ counts them on receive, after they have happened.
 | Action | Code | Agrees? |
 |--------|------|---------|
 | Tick (DCD latch and hold) | `dcd.rs` `DcdTracker::update`, `signal_meter.rs` `process_with_dcd`, `rx_thread.rs` reader thread | Yes; hold_samples is DcdHold |
-| Defer, Key | `channel_access.rs` `contend`.  `tx_thread.rs` `Transmitter::wait_for_clear_channel` senses DCD once a slot, in KISS order.  The channel configuration sets `persist`, `slot-time` and `full-duplex`.  A burst whose first frame skips persistence wins every draw. | Yes, since in the model any draw can win, as `channel_access.cfg`; `channel_access_ignores_dcd.cfg` shows a transmitter that ignores DCD |
+| Defer, Key | `channel_access.rs` `contend`.  `tx_thread.rs` `Transmitter::wait_for_clear_channel` senses DCD once a slot, in KISS order.  The channel configuration sets `persist`, `slot_time` and `full_duplex`.  A burst whose first frame skips persistence wins every draw. | Yes, since in the model any draw can win, as `channel_access.cfg`; `channel_access_ignores_dcd.cfg` shows a transmitter that ignores DCD |
 | StartFrame | The audio write loop in `tx_thread.rs`.  TXDELAY is sent as idle octets by `timberwolf/modem/src/framing.rs`: flags for HDLC and FX.25, 0x55 for IL2P (0x1b on uncoded and LDPC-coded coherent QPSK and O-QPSK, 0xdd on K=7-coded PSK, 0x00 on differential PSK), and for IEEE 802.15.4 zero octets, its preamble symbol (IEEE Std 802.15.4-2003 6.3.1.1: the preamble field "shall be composed of 32 binary zeros") | Yes, as `channel_access.cfg`; `channel_access_no_tx_delay.cfg` shows a transmitter without TXDELAY |
 | EnterTail | The loop in `tx_thread.rs` `run_tx`.  When the preamble has nearly played, and again each time the frames sent so far have nearly played, `Burst::gather` adds every queued frame with the same modulation and framing as the first to the burst, as long as the burst's airtime stays within `LONGEST_BURST` (MaxBurst).  TXTAIL follows when a gathering adds nothing, or after the frames of one that stopped at a frame the burst cannot carry.  A frame that is queued after that waits for the next burst. | Yes, as `channel_access.cfg`; `channel_access_one_frame_per_key.cfg` shows a transmitter that keys once per frame |
 | Unkey | `PttGuard` is dropped in `tx_thread.rs` `Transmitter::transmit`, after `wait_until_played` finds that `AudioOutput::unplayed` is zero.  The cpal output includes both its queue and the device's playback latency in that value.  `Transmitter::listen_for_a_slot` follows. | Yes, as `channel_access.cfg`; `channel_access_unkeys_on_handoff.cfg` shows a transmitter that unkeys once the output has the audio |

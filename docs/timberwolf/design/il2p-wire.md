@@ -161,7 +161,7 @@ these places:
 | IL2P PIDs 0x7-0xA | Future | 0xC3, 0xC4, 0xCA, 0xCB (`il2p.c:132-141`, `il2p.c:328`) | never sent; decoded as 0xF0 (`il2p_header.c:160-163`) | 0xC3, 0xC4, 0xCA, 0xCB | never; those PIDs go Type 0 |
 | Callsign characters | DEC SIXBIT | any of 0x20-0x5F (`kiss-frame-handlers.c:154`) | decodes uppercase and digits before trailing spaces only (`il2p_header.c:463`, `:481`) | any SIXBIT | uppercase and digits, then spaces |
 | I-frame C bit | omitted; I-frames are commands | translated either way | translated either way | command | response I-frames go Type 0 |
-| Header byte 0, bit 7 (FEC level in v0.4) | reserved; clear in the examples | sent clear, not read | sent set by default; clear is read as Baseline FEC | either value, always 16 parity symbols | clear, or set on a channel with `il2p-max-fec-bit #true` |
+| Header byte 0, bit 7 (FEC level in v0.4) | reserved; clear in the examples | sent clear, not read | sent set by default; clear is read as Baseline FEC | either value, always 16 parity symbols | clear, or set on a channel with `il2p_max_fec_bit #true` |
 
 il2p-test is <https://github.com/ninocarrillo/il2p-test> at commit
 87145b8; Dire Wolf line numbers refer to `src/il2p_header.c` in the
@@ -176,7 +176,7 @@ packet that is only a header gets through.
 
 By default timberwolf sends the bit clear, as v0.6's examples and
 il2p-test do, and Dire Wolf then loses every timberwolf packet that has
-a payload.  A channel whose configuration has `il2p-max-fec-bit #true`
+a payload.  A channel whose configuration has `il2p_max_fec_bit #true`
 sends the bit set, in Type 0 and Type 1 headers alike, and all three
 implementations read its packets.  Only the scrambled header and its
 parity differ between the two forms.  The payload blocks have 16 parity

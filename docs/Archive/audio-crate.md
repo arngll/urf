@@ -197,25 +197,25 @@ blocks on the ring buffer. This avoids tokio executor latency.
 
 ```kdl
 channel "vhf" {
-    audio-in "hw:1,0"
-    audio-out "hw:1,0"
-    sample-rate 48000
+    audio_in "hw:1,0"
+    audio_out "hw:1,0"
+    sample_rate 48000
     modulation "afsk1200"
     framing "hdlc" "fx25" "il2p"  // all active simultaneously
     ptt "serial" "/dev/ttyUSB0" "rts"
 }
 
 channel "uhf-9600" {
-    audio-in "hw:2,0"
-    audio-out "hw:2,0"
-    sample-rate 48000
+    audio_in "hw:2,0"
+    audio_out "hw:2,0"
+    sample_rate 48000
     modulation "g3ruh9600"
     framing "hdlc" "il2p"
     ptt "gpio" 17
 }
 ```
 
-`audio-in` and `audio-out` name a device the way cpal's host does.
+`audio_in` and `audio_out` name a device the way cpal's host does.
 `"default"` is the host's default input or output device.  Any other
 name is first taken as the host's device id (`HostTrait::device_by_id`):
 on ALSA that is a PCM name, and cpal accepts the numeric form
@@ -225,7 +225,7 @@ first device whose description (`DeviceTrait::description`) gives that
 name, such as `"USB Audio CODEC"`.  A name that matches neither fails
 to open with `DeviceNotFound`.  cpal 0.18 no longer has
 `DeviceTrait::name`; `list_devices` reports each device's id, which
-`audio-in` and `audio-out` accept, and its description's name.
+`audio_in` and `audio_out` accept, and its description's name.
 
 ## Dependencies
 
