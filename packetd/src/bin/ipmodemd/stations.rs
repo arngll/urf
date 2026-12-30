@@ -39,6 +39,10 @@ impl Stations {
         self.strangers.contains_key(&socket)
     }
 
+    pub(crate) fn has_route(&self, station: Station, peer: usize) -> bool {
+        self.routes.has_route(station, Address::Peer(peer))
+    }
+
     pub(crate) fn heard(&mut self, frame: &[u8], peer: usize, now: Instant) {
         self.routes.heard(frame, Address::Peer(peer), now);
     }

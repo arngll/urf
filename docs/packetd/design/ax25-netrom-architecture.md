@@ -5843,10 +5843,14 @@ that address in place, because a name server that does not answer says
 nothing about the station.  Until the first lookup succeeds the route has
 no address, and a frame that could go only there is refused.
 
-A datagram is from the route whose address and port are its source.  When
-no route has both, it is from the one at that address, if the routes
-there all have one port (`peer::sender_of`), because NAT and some
+A datagram is from the routes whose address and port are its source.  When
+no route has both, it is from the ones at that address, if the routes
+there all have one port (`peer::peers_at`), because NAT and some
 implementations send from a port other than the one they listen on.
+If those routes are of several channels, the frame is received on the one
+whose route names the station that sent it most specifically, by the names
+that choose where a frame goes (`names_of` in `ipmodemd/routes.rs`) and
+then by `"*"`, and is dropped if none does.
 Frames still go to the configured port.  A datagram that is from no route
 is dropped, unless a route on the socket has the host `"*"`.  That route
 takes strangers: the address becomes one of the channel's, to be learned

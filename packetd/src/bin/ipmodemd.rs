@@ -79,7 +79,7 @@ use callers::{Expected, accept};
 use config::{Config, Reach, Remote};
 use modem::modem_server::{Modem, ModemServer};
 use peer::{NameLookup, SystemResolver};
-use routes::NotSent;
+use routes::{NotSent, Station, names_of};
 use sockets::{Sockets, Udp};
 use stations::{Address, Stations};
 
@@ -436,6 +436,10 @@ impl Channel {
         }
     }
 
+    fn has_route(&self, station: Station, peer: usize) -> bool {
+        self.reception.stations().has_route(station, peer)
+    }
+
     fn peers_on(&self, udp: usize) -> impl Iterator<Item = (usize, SocketAddr)> + Clone {
         self.peers.iter().enumerate().filter_map(move |(index, peer)| match peer {
             Peer::Udp { socket, address } if *socket == udp => Some((index, (*address.borrow())?)),
@@ -540,9 +544,15 @@ impl Ipmodemd {
                 channel.peers_on(udp).map(move |(peer, address)| ((channel, peer), address))
             });
             let frame = frame_in(&buf[..len]);
-            if let Some((channel, peer)) = peer::sender_of(from, peers) {
+            let peers = peer::peers_at(from, peers);
+            if let Some(&(channel, peer)) = peers.first() {
+                let shared = peers.iter().any(|(other, _)| !std::ptr::eq(*other, channel));
                 match frame {
+                    Some(frame) if shared => heard_at_a_shared_address(&peers, from, frame),
                     Some(frame) => channel.reception.heard(frame, peer),
+                    None if shared => {
+                        tracing::debug!(%from, len, "not a frame, at a shared address");
+                    }
                     None => channel.reception.log_not_a_frame(from, len),
                 }
                 continue;
@@ -647,6 +657,22 @@ impl Ipmodemd {
             Err(error) => refused(error),
         }
     }
+}
+
+fn heard_at_a_shared_address(peers: &[(&Channel, usize)], from: SocketAddr, frame: &[u8]) {
+    let handled_by = protocol::classify(frame).map(|frame| frame.handled_by()).unwrap_or_default();
+    let Some(&sender) = handled_by.last() else {
+        tracing::debug!(%from, "a frame with no sender, at a shared address");
+        return;
+    };
+    let names = names_of(sender).into_iter().map(Station::Named).chain([Station::Any]);
+    for name in names {
+        if let Some((channel, peer)) = peers.iter().find(|(c, peer)| c.has_route(name, *peer)) {
+            channel.reception.heard(frame, *peer);
+            return;
+        }
+    }
+    tracing::debug!(%from, %sender, "a frame whose sender no route names, at a shared address");
 }
 
 /// A TCP channel's connection, made or taken again whenever it is

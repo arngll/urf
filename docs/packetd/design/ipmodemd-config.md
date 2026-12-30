@@ -187,9 +187,16 @@ no station.  A second host whose station is not known is given a name
 once the station is, or a channel of its own until then.
 Several routes of a channel may have the same socket, host and port
 number under different names, which is how a host with several stations
-is written.  Routes of two channels may not, since ipmodemd could not
-say which channel a datagram from there belongs to.  ipmodemd refuses a key it does not
-know, with the line it is on, as the other programs do.
+is written.  Routes of two channels may too, if they are `udp` routes
+with different names, and the names then say which channel a frame from
+there belongs to, as the section on receiving describes.  If the names are
+the same too, the routes are refused, because a frame from that station
+would belong to both channels.  A TCP connection belongs to one route, whatever
+stations send frames over it, so ipmodemd refuses `tcp listen` and
+`kiss listen` routes of two channels with one socket and host.
+
+ipmodemd refuses a key it does not know, with the line it is on, as the
+other programs do.
 
 `ipmodemd --check FILE` reads the file, prints what it understood, and
 exits without binding a socket or looking up a name.  A channel's
@@ -459,6 +466,55 @@ repeater.
 A route with a host may be named `"*"` too.  It names no station, so
 every station at its address is learned, and until one is heard only
 broadcasts are sent there.
+
+## Which channel a frame is received on
+
+A datagram is from the routes whose host and port number are its source.
+If no route has both, it is from the routes that have the host, provided
+that they all have one port number, so a station whose router changes the
+port is still heard.  Usually those routes are all of one channel.  Every
+frame from the address is then received on that channel, whichever station
+sent it, and the channel learns the stations that no route names.
+
+A host may have several stations that belong on different channels, because
+their ports in `packetd.kdl` are to have different settings.  Here every
+station of F6BVP is on a channel of its own except F6BVP-5, which is with
+the other stations reached over the Internet:
+
+```kdl
+channel "inet" {
+    broadcast "NODES" "QST"
+    route "KW1U"    udp "udp0" "kw1u.net"          10093
+    route "F6BVP-5" udp "udp0" "f6bvp.example.net" 10096
+}
+channel "f6bvp" {
+    broadcast "NODES"
+    route "F6BVP" udp "udp0" "f6bvp.example.net" 10096
+}
+```
+
+When routes of several channels are at the address, ipmodemd looks for the
+station that the frame came from among their names.  That station is the
+last one that handled the frame: the last digipeater that has repeated it,
+or its source if none has, and for an ARNGLL frame the relay if the relay
+sent it, or else its source.  The most specific name wins, as it does when
+a frame is sent: a route named with the station's address, then one named
+with its callsign, and then one named `"*"`.  With the channels above, a
+frame from F6BVP-5 is received on `inet` and one from F6BVP-11 on `f6bvp`,
+and so is a frame of any other station that F6BVP-11 has repeated.  An
+ARNGLL station has no route named for it, so its frames are received there
+only on a channel whose route is named `"*"`.
+
+A frame from a station that none of those routes names is dropped, and so
+is a datagram that holds no frame, since nothing says which channel either
+belongs to.  ipmodemd logs both at debug level, with the address and, for
+a frame, the station that sent it.
+
+ipmodemd compares hosts as the file writes them when it looks for two
+routes with one name, so it does not see that two different host names
+have one address.  If they do, and routes of two channels there have the
+same name, a frame from that station is received on the channel whose name
+sorts first.
 
 ## What packetd sees
 

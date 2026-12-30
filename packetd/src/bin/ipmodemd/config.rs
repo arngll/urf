@@ -137,7 +137,18 @@ impl fmt::Display for Caller {
     }
 }
 
+impl Route {
+    fn cannot_be_told_from(&self, other: &Self) -> bool {
+        self.reach.has_the_address_of(&other.reach)
+            && (self.station == other.station || !self.reach.is_udp_peer())
+    }
+}
+
 impl Reach {
+    fn is_udp_peer(&self) -> bool {
+        matches!(self, Self::Peer(Remote::Udp { .. }))
+    }
+
     fn is_from_anywhere(&self) -> bool {
         match self {
             Self::Peer(Remote::TcpListen { caller, .. }) => *caller == Caller::Anyone,
@@ -264,8 +275,9 @@ impl Config {
             let reason = "a route whose host is \"*\" has no station to name, so its name is \"*\"";
             return Err(invalid("route", name, reason));
         }
-        self.check_address_is_free(&reach, channel).map_err(|e| e.under(&label))?;
-        Ok(Route { station, reach })
+        let route = Route { station, reach };
+        self.check_address_is_free(&route, channel).map_err(|e| e.under(&label))?;
+        Ok(route)
     }
 
     fn parse_reach(
@@ -328,7 +340,8 @@ impl Config {
         Ok(Reach::Peer(Remote::TcpListen { socket, framing, caller: Caller::At(host) }))
     }
 
-    fn check_address_is_free(&self, reach: &Reach, channel: &Channel) -> Result<(), Invalid> {
+    fn check_address_is_free(&self, route: &Route, channel: &Channel) -> Result<(), Invalid> {
+        let reach = &route.reach;
         let (socket, host) = match reach {
             Reach::Peer(Remote::Udp { socket, peer }) => {
                 (&self.udp[*socket].name, peer.to_string())
@@ -340,8 +353,11 @@ impl Config {
             Reach::Peer(Remote::TcpConnect(_) | Remote::XaxtcpConnect { .. }) => return Ok(()),
         };
         for other in &self.channels {
-            if other.routes.iter().any(|route| route.reach.has_the_address_of(reach)) {
-                let reason = format!("already on channel \"{}\" from this socket", other.name);
+            if other.routes.iter().any(|known| known.cannot_be_told_from(route)) {
+                let mut reason = format!("already on channel \"{}\" from this socket", other.name);
+                if reach.is_udp_peer() {
+                    reason.push_str(" under the same name");
+                }
                 return Err(invalid(&format!("socket \"{socket}\""), host, reason));
             }
         }

@@ -225,14 +225,17 @@ async fn first_reachable_from(
     })
 }
 
-pub(crate) fn sender_of<T>(
+pub(crate) fn peers_at<T>(
     src: SocketAddr,
     peers: impl Iterator<Item = (T, SocketAddr)> + Clone,
-) -> Option<T> {
-    if let Some((peer, _)) = peers.clone().find(|(_, addr)| *addr == src) {
-        return Some(peer);
-    }
-    let mut at_its_address = peers.filter(|(_, addr)| addr.ip() == src.ip());
-    let (peer, address) = at_its_address.next()?;
-    if at_its_address.any(|(_, other)| other != address) { None } else { Some(peer) }
+) -> Vec<T> {
+    let addresses = || peers.clone().map(|(_, address)| address);
+    let address = if addresses().any(|address| address == src) {
+        Some(src)
+    } else {
+        let mut same_host = addresses().filter(|address| address.ip() == src.ip());
+        let first = same_host.next();
+        first.filter(|first| same_host.all(|other| other == *first))
+    };
+    peers.filter(|(_, at)| Some(*at) == address).map(|(peer, _)| peer).collect()
 }

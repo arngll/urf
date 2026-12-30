@@ -14,7 +14,7 @@ use super::broadcast_line::{Broadcast, To};
 
 const MOST_LEARNED: usize = 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Station {
     Any,
     Named(Pattern),
@@ -36,6 +36,13 @@ pub(crate) fn pattern(text: &str) -> Result<Pattern, station::Error> {
         return Ok(text.parse::<Id>()?.into());
     }
     Ok(Pattern { callsign: text.parse::<Callsign>()?, ssid: None })
+}
+
+pub(crate) fn names_of(hop: Hop) -> Vec<Pattern> {
+    match hop {
+        Hop::Ax25(id) => vec![id.into(), Pattern { callsign: id.callsign(), ssid: None }],
+        Hop::Arngll(_) => Vec::new(),
+    }
 }
 
 impl fmt::Display for Station {
@@ -67,7 +74,7 @@ pub(crate) enum NotSent {
 
 #[derive(Debug)]
 pub(crate) struct Routes<A> {
-    named: HashMap<Pattern, A>,
+    routes: HashMap<Station, A>,
     broadcast: Broadcast,
     learned: heard::Table<Hop, A>,
     asked: heard::Table<u16, A>,
@@ -80,19 +87,21 @@ impl<A: Copy + Eq> Routes<A> {
         broadcast: Broadcast,
     ) -> Self {
         let mut this = Self {
-            named: HashMap::new(),
+            routes: HashMap::new(),
             broadcast,
             learned: heard::Table::holding(MOST_LEARNED),
             asked: heard::Table::holding(MOST_LEARNED),
             addresses: Vec::new(),
         };
         for (station, address) in routes {
-            if let Station::Named(pattern) = station {
-                this.named.insert(pattern, address);
-            }
+            this.routes.insert(station, address);
             this.add(address);
         }
         this
+    }
+
+    pub(crate) fn has_route(&self, station: Station, address: A) -> bool {
+        self.routes.get(&station) == Some(&address)
     }
 
     pub(crate) fn add(&mut self, address: A) {
@@ -143,9 +152,8 @@ impl<A: Copy + Eq> Routes<A> {
     }
 
     fn named(&self, hop: Hop) -> Option<A> {
-        let Hop::Ax25(id) = hop else { return None };
-        let names = [id.into(), Pattern { callsign: id.callsign(), ssid: None }];
-        names.iter().find_map(|name| self.named.get(name)).copied()
+        let mut names = names_of(hop).into_iter().map(Station::Named);
+        names.find_map(|name| self.routes.get(&name)).copied()
     }
 }
 

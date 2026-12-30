@@ -640,11 +640,17 @@ from.  If none has both, it belongs to the route that has the address,
 provided that all the routes with that address have one port, so a
 station behind NAT is heard whatever port its router sends from.
 Stations at one address with different ports are told apart only by their
-ports.  Frames for the station always go to the port number in the route.
-A datagram that belongs to no route is dropped, unless a route on the
-socket has the host `"*"`.  Such a route takes datagrams from anyone, and
-ipmodemd then sends to the address they came from until it has been silent
-for an hour.  Anyone who can reach the socket is on that channel.
+ports.  If routes of several channels have the address and port, the frame
+belongs to the channel whose route there names the station that sent it,
+or the last digipeater that repeated it, most specifically: by its
+address, then by its callsign, then with `"*"`.  A frame that none of them
+names is dropped.  Two channels may not have routes with one name at one
+address and port.  Frames for the station always go to the port number in
+the route.  A datagram that belongs to no route is dropped, unless a route
+on the socket has the host `"*"`.  Such a route takes datagrams from
+anyone, and ipmodemd then sends to the address they came from until it has
+been silent for an hour.  Anyone who can reach the socket is on that
+channel.
 
 ## `services` (both)
 
