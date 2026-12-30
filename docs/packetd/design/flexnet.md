@@ -942,9 +942,30 @@ would put frames on the air that tell nobody anything.
 
 packetd does FlexNet if its own file has a `flexnet` block, as it does
 NET/ROM and ROSE if it has a `netrom` and a `rose` block.  The block has
-no keys, so it is written `flexnet {}`.  The figures of the protocol (the
-ceiling, the room for destinations, the timers) have the values above
-and get keys there only when a network shows that one has to change.
+one key, and may be written `flexnet {}` without it.  The figures of the
+protocol (the ceiling, the room for destinations, the timers) have the
+values above and get keys there only when a network shows that one has
+to change.
+
+The key is `version`, the AX.25 version that FlexNet neighbors are taken
+to speak, in the words of the `peers` block:
+
+```kdl
+flexnet {
+    version "v20"
+}
+```
+
+It holds for a link to any address in the range of a FlexNet neighbor,
+whether the neighbor is configured or was found, and an entry for the
+address in `peers` comes before it.  Without the key such a link is
+placed as any other is, by negotiating first.  The key is there because
+a node that speaks only version 2.0 and answers neither an XID nor a
+SABME, as FluxNet does, is reached only when the tries of both have run
+out, about 40 seconds, and a neighbor that is found cannot be listed
+under `peers` beforehand.  The owner chose the key on 30 December 2026
+over a rule that FlexNet links start with SABM, which would have been a
+rule for one protocol.
 Without the block, packetd refuses an identity that names a FlexNet
 node, and PID 0xCE is one that a client may list.
 
