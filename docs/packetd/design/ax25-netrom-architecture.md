@@ -4100,7 +4100,7 @@ netrom {
 }
 
 flexnet {                   // optional: packetd does no FlexNet without it
-    version "v20"           // what FlexNet neighbors speak, as in peers; auto when unset
+    version "v20"           // what FlexNet neighbors speak, as in peers; unset, they open as any station does
 }
 
 ```
@@ -5669,11 +5669,16 @@ the state machine types.  The daemon does not need to know which version
 a peer uses; it simply delivers events and executes output actions.
 An operator names the version a station speaks in the `peers` block, and
 the version of the addresses in the ranges of the FlexNet neighbors with
-`version` in the `flexnet` block.  An entry in `peers` comes first, and a
-station that neither covers is `auto`.  The port's Mac gives the answer
-(`Mac::version_of`, a `protocol::ax25::Version`) for a link placed to the
-station and for a call from it.  Five values, each with a station behind
-it:
+`version` in the `flexnet` block.  An entry in `peers` comes first, then
+the `version` of a FlexNet range, and the port's Mac gives the answer
+(`Mac::named_version_of`, a `protocol::ax25::Version`).  A link placed to
+a station that neither covers opens as the switch remembers the last one
+to have opened, and as `auto` when it remembers nothing
+(packet-switch.md, "What a link settled").  An entry of `auto` counts as
+naming the version, so the link asks an XID first whatever is remembered.
+A call from the station is answered by the named version alone, or as
+`auto`, because what is remembered says how to ask a station and not what
+to accept from it.  Five values, each with a station behind it:
 
 | value | XID first | opens with | XID on the link | who it is for |
 |-------|-----------|------------|-----------------|---------------|
@@ -5685,7 +5690,9 @@ it:
 
 `v22-` changes only how long a call takes to open, because `auto` comes
 to the same link by asking twice.  A station under it that refuses the
-SABME, or never answers it, has refused the call, as under `v20+`.
+SABME, or never answers it, has refused the call, as under `v20+`.  Where
+`v20+` or `v22-` is only remembered the call goes on, with the SABM that
+`auto` would send next.
 
 What the stations actually do, read from source or measured on the
 wire rather than assumed:

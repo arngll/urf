@@ -441,7 +441,7 @@ pub(crate) struct Client {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FlexnetConfig {
-    pub(crate) version: protocol::ax25::Version,
+    pub(crate) version: Option<protocol::ax25::Version>,
 }
 
 /// Top-level daemon configuration.
@@ -1371,7 +1371,7 @@ fn parse_flexnet(
         let read = || -> Result<FlexnetConfig, Invalid> {
             let version = kdl_str(children, "version")?;
             let version = version.map(|word| ax25_version("version", &word)).transpose()?;
-            Ok(FlexnetConfig { version: version.unwrap_or_default() })
+            Ok(FlexnetConfig { version })
         };
         return read().map(Some).map_err(|e| e.under("flexnet").into());
     }

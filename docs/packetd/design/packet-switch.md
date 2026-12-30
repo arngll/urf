@@ -352,26 +352,26 @@ One thing is AX.25's own.  A link reckons its first T1 for one channel,
 while a frame across the switch crosses two.  Nothing is done about it:
 the smoothed round trip corrects T1 once an exchange has been timed.
 
-### What a link settled (proposed, not built)
+### What a link settled
 
-A link to a station that no `peers` line names opens as `auto` does: an
-XID first, then a SABM or SABME as the answer says, or the tentative
-SABME when nothing answers, and an XID on the link where the first
-settled nothing (ax25-netrom-architecture.md, "Interop Strategy").  That
-is right for a station nobody knows, and it costs time with most of
-them.  Linux answers no XID, so a link to it waits out two before the
-SABME and two more after.  Direwolf waits out two.  A TNC that ignores a
-SABME gets its SABM only after N2 of them have gone unanswered.  The
-next link to the same station pays all of it again, because nothing
-remembers what the last one found.  The owner asked on 30 December 2026
-for the switch to keep what a connection negotiated "until the entry
-expired; that way, repeated calls to the same node wouldn't have to
-negotiate every time."
+A link to a station whose version is not named, and of which the switch
+remembers nothing, opens as `auto` does: an XID first, then a SABM or
+SABME as the answer says, or the tentative SABME when nothing answers,
+and an XID on the link where the first settled nothing
+(ax25-netrom-architecture.md, "Interop Strategy").  That is right for a
+station nobody knows, and it costs time with most of them.  Linux answers
+no XID, so a link to it waits out two before the SABME and two more
+after.  Direwolf waits out two.  A TNC that ignores a SABME gets its SABM
+only after N2 of them have gone unanswered.  If nothing remembered what
+the last link found, the next one to the same station would pay all of it
+again.  The owner asked on 30 December 2026 for the switch to keep what a
+connection negotiated "until the entry expired; that way, repeated calls
+to the same node wouldn't have to negotiate every time."
 
 The switch already keeps each station with the port it was last heard
-on.  The proposal is that it keeps, beside that table and keyed by
-station in the same way, how the station's last negotiated link opened,
-as one of the values a `peers` line can give:
+on.  Beside that table, and keyed by station in the same way, it keeps
+how the station's last negotiated link opened, as one of the values a
+`peers` line can give:
 
 | The link opened by | Remembered as |
 | --- | --- |
@@ -380,19 +380,34 @@ as one of the values a `peers` line can give:
 | a SABME, after which it answered no XID on the link | `v20+` |
 | a SABM, because it refused or ignored the SABME | `v20` |
 
-The next link placed to the station opens as if a `peers` line named
-that value, so it goes straight to what worked.  Nothing else in the
-link changes, because the remembered value is only another source for a
-choice the link already makes.  A `peers` line still comes first, then
-the `version` of a FlexNet range, then what the switch remembers, and
-`auto` when it remembers nothing.
+A station that answers the XID on the link with an FRMR has answered none
+and is `v20+`.  One that refuses the XID before the connection with FRMR
+in both orders, or answers it with one that cannot be read, is sent a SABM
+with no SABME before it, and is `v20` once it answers that.
+
+The link itself says what it found (`Lesson` in
+`packetd/protocol/src/ax25/state.rs`), at the point where the question is
+settled: when the link comes up, or when the XID on it has been answered
+or given up on.  A link that ends before then teaches nothing, and
+neither does one that a DAMA master keeps from asking.  The table is in
+`Ports` (`packetd/protocol/src/switched.rs`), so each switch has its own,
+and a port that is in no named switch is one by itself.
+
+The next link placed to the station opens with what a `peers` line of that
+value would send, so it goes straight to what worked.  The remembered
+value is only another source for a choice the link already makes.  A
+`peers` line still comes first, then the `version` of a FlexNet range,
+then what the switch remembers, and `auto` when it remembers nothing.  A
+version that the caller asks for comes before all of them.  What a link
+opened from a remembered value runs with, before any XID agrees
+otherwise, is what `auto` would have come to by the same frame.
 
 What one end can remember is how the other answers.  What an XID agreed,
 the window, the longest I field and the kind of reject, binds both ends,
 and the other end does not know that this one remembers.  A station
 remembered as `v22` or `v22-` is therefore still asked its XID, once and
-in the place where it answers, and the values come from that exchange as
-they do now.  The time saved is that of the questions nobody answers.
+in the place where it answers, and the values come from that exchange.
+The time saved is that of the questions nobody answers.
 
 What is remembered has a time of its own, which the owner settled on
 30 December 2026: "the metadata would be cached beside the entry and
@@ -402,37 +417,27 @@ indefinitely."  The time runs from the link that negotiated, and a link
 that opened from the remembered value does not start it again.  So the
 value is used for that long however often the station is heard, and the
 first link after it has run out opens as `auto` and remembers afresh.
-The time is an hour unless the operator sets another, which the owner
-asked for the same day: "Make it configurable, default an hour."
-`remember_link` in the `node` block sets it:
-
-```kdl
-node {
-    remember_link "1h"
-}
-```
-
-It is one time for the station and not one for each switch, because a
-port that names no switch is on a switch that has no block to hold a
-key.
-
-The value also goes whenever the switch forgets which port the station
-is on, which the owner settled the same day: "It should be discarded if
-the station's port is discarded."  That happens
+The time is an hour.  The value also goes whenever the switch forgets
+which port the station is on, which the owner settled the same day: "It
+should be discarded if the station's port is discarded."  That happens
 when the station has been silent for the forgetting time, sooner in a
 switch whose tree is on, and when the table is full and the station is
-the one heard longest ago.  So a value lasts until its time is up or its
+the one heard longest ago.  So a value lasts until its hour is up or its
 station is forgotten, whichever comes first.  A station that a `bind`
 line fixes to a port is never forgotten, and what is remembered of it
-goes only when its time is up.
+goes only by the hour.  The same is true of a station that is heard only
+through a digipeater, because the switch keeps the port of the station
+that transmitted, which is the digipeater.
 
 A remembered value can be wrong before its time is up: the station has
 new software, or another station now has the address.  The link then
 fails where the value put it, and falls back from there exactly as a
 link under `auto` would, and what it settles replaces the value without
-starting its time again.  A station remembered as `v20` that has since
+starting its time again.  If the value has gone in the meantime, the
+correction is not kept.  A station remembered as `v20` that has since
 learned SABME still takes a SABM, so that one is corrected only when the
-value runs out.
+value runs out, and the same is true of one remembered as `v20+` that has
+since learned to answer an XID.
 
 A link that the station places to this one teaches too, which the owner
 settled on 30 December 2026.  A station that sends an XID command with
@@ -446,8 +451,7 @@ after an XID of its own.  What a call from the station teaches is kept
 only when nothing is remembered of it, since a link this station placed
 has found out more, and it starts the time as a negotiated link does.
 
-`packetctl neighbors` shows the remembered value beside the station,
-which it reads with `NeighborStat`.
+A link to or from a station whose version is named teaches nothing.
 
 Nothing is written to disk.  A packetd that restarts asks every station
 afresh.
@@ -809,6 +813,3 @@ fourth station comes back the same way.
 4. The modem interface has no limit on how long the modem may hold a
    frame while it waits for a clear channel, so a frame can go out later
    than the wait allows for.
-5. "What a link settled" is not built yet (urf-knn.68.661).  The owner
-   settled its open points on 30 December 2026: a link that a station
-   places to us teaches, and `packetctl` lists what is remembered.

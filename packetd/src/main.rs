@@ -313,7 +313,7 @@ fn ports_of(
 ) -> anyhow::Result<Vec<PortSetup>> {
     let versions = port::Versions {
         peers: config.peers.clone(),
-        flexnet_neighbors: config.flexnet.map(|flexnet| flexnet.version).unwrap_or_default(),
+        flexnet_neighbors: config.flexnet.and_then(|flexnet| flexnet.version),
     };
     let mut ports = Vec::new();
     for (name, handle) in modem.ports.drain() {

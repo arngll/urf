@@ -7,10 +7,12 @@ use std::time::Instant;
 use bytes::Bytes;
 use protocol::LinkFrame;
 use protocol::arngll::FrameType;
+use protocol::ax25::{Lesson, Opening};
 use protocol::hops::{Hop, Next};
 use protocol::switched::{Onward, Ports};
 use urf::arngll::link::Framing;
 use urf::ax25::codec::Addressed;
+use urf::station;
 use urf_protocol::ax25::Modulus;
 use urf_protocol::framing::info_in;
 
@@ -109,6 +111,25 @@ impl Handle {
             self.send_onward(port, frame, raw, waits.clone());
         }
         true
+    }
+
+    pub(crate) fn remembered(
+        &self,
+        port: port::Num,
+        station: station::Id,
+        now: Instant,
+    ) -> Option<Opening> {
+        self.shared.switched.of(port).lock().ports.remembered(station, now)
+    }
+
+    pub(crate) fn remember(
+        &self,
+        port: port::Num,
+        station: station::Id,
+        lesson: Lesson,
+        now: Instant,
+    ) {
+        self.shared.switched.of(port).lock().ports.remember(station, lesson, now);
     }
 
     fn is_for_this_station(&self, on: (port::Num, &port::Mac), frame: &LinkFrame) -> bool {

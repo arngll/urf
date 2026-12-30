@@ -830,6 +830,7 @@ pub(crate) struct LinkParams {
     pub(crate) frame_lifetime: Option<std::time::Duration>,
     pub(crate) dama_slave: Option<DamaSlave>,
     pub(crate) version: protocol::ax25::Version,
+    pub(crate) remembered: Option<protocol::ax25::Opening>,
     pub(crate) call_tries: Option<std::num::NonZeroU8>,
     pub(crate) window: Option<Window<127>>,
     pub(crate) least_receive_limit: u16,
@@ -900,20 +901,32 @@ impl LinkParams {
         }
     }
 
+    fn speaks_v22(&self) -> bool {
+        match self.remembered {
+            Some(opening) => opening.takes_a_sabme(),
+            None => self.version.speaks_v22(),
+        }
+    }
+
     fn dialing(self, settings: &[Setting]) -> Self {
         use protocol::ax25::Version as Speaks;
-        let version = settings.iter().fold(self.version, |version, setting| match setting {
-            Setting::Version(ax25::wire::Version::V2_0) => Speaks::V20,
-            Setting::Version(ax25::wire::Version::V2_2) if !version.speaks_v22() => Speaks::Auto,
-            _ => version,
-        });
-        Self { version, ..self }.answering(settings)
+        let asked = |params: Self, setting: &Setting| match setting {
+            Setting::Version(ax25::wire::Version::V2_0) => {
+                Self { version: Speaks::V20, remembered: None, ..params }
+            }
+            Setting::Version(ax25::wire::Version::V2_2) if !params.speaks_v22() => {
+                Self { version: Speaks::Auto, remembered: None, ..params }
+            }
+            _ => params,
+        };
+        settings.iter().fold(self, asked).answering(settings)
     }
 
     /// The context a link with `key` runs in.
     pub(crate) fn context(&self, key: &LinkKey) -> LinkContext {
         let ctx = LinkContext::new(key.local, key.remote, self.params, self.baud_rate)
             .with_version(self.version)
+            .with_remembered(self.remembered)
             .with_call_tries(self.call_tries)
             .with_window_asked(self.window)
             .with_least_receive_limit(self.least_receive_limit)
@@ -2460,10 +2473,18 @@ impl Handle {
             // v2.2 first, falling back to v2.0, unless the operator
             // says otherwise for this peer.
             version: mac.version_of(key.remote),
+            remembered: None,
             call_tries: None,
             window: None,
             least_receive_limit: mac.least_receive_limit(key.remote),
             segment_unnegotiated: mac.neighbor_has(key.remote, Workaround::SegmentUnnegotiated),
+        }
+    }
+
+    fn remembered_unless_named(&self, key: &LinkKey) -> Option<protocol::ax25::Opening> {
+        match self.shared.ports[&key.port].named_version_of(key.remote) {
+            Some(_) => None,
+            None => self.remembered(key.port, key.remote, Instant::now()),
         }
     }
 
@@ -2626,11 +2647,12 @@ impl Handle {
         use protocol::ax25::Version;
         let asked_once = |params: LinkParams| {
             let version = match modulus {
-                Modulus::Mod128 if params.version.speaks_v22() => Version::V20Plus,
+                Modulus::Mod128 if params.speaks_v22() => Version::V20Plus,
                 Modulus::Mod8 | Modulus::Mod128 => Version::V20,
             };
             LinkParams {
                 version,
+                remembered: None,
                 call_tries: Some(NonZeroU8::MIN),
                 params: params.params.with_ack_timeout(THROUGH_CALL_UNANSWERED_AFTER),
                 ..params
@@ -2717,6 +2739,7 @@ impl Handle {
             return Err(CallRefused::Stopping);
         }
         let Unplaced { entry, inbox, params } = self.unplaced(&key, &route, given);
+        let params = LinkParams { remembered: self.remembered_unless_named(&key), ..params };
         let registered = match self.get_or_insert_link(key, Entry::Link(entry)) {
             InsertOutcome::Inserted(registered) => registered,
             InsertOutcome::Existing(existing) => {

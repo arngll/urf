@@ -142,7 +142,7 @@ impl Neighbors {
 pub(crate) struct Versions {
     /// Per-peer version overrides.
     pub(crate) peers: BTreeMap<station::Id, Version>,
-    pub(crate) flexnet_neighbors: Version,
+    pub(crate) flexnet_neighbors: Option<Version>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -810,14 +810,16 @@ impl Mac {
         self.kill_timeout
     }
 
-    pub(crate) fn version_of(&self, station: station::Id) -> Version {
+    pub(crate) fn named_version_of(&self, station: station::Id) -> Option<Version> {
         if let Some(&version) = self.versions.peers.get(&station) {
-            return version;
+            return Some(version);
         }
-        if self.neighbors.read().flexnet_neighbor_of(station).is_some() {
-            return self.versions.flexnet_neighbors;
-        }
-        Version::default()
+        self.neighbors.read().flexnet_neighbor_of(station)?;
+        self.versions.flexnet_neighbors
+    }
+
+    pub(crate) fn version_of(&self, station: station::Id) -> Version {
+        self.named_version_of(station).unwrap_or_default()
     }
 }
 

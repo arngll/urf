@@ -961,7 +961,8 @@ It holds for a link to any address in the range of a FlexNet neighbor,
 whether the neighbor is configured or was found, and an entry for the
 address in `peers` comes before it.  As with such an entry, a SABME from
 a station that is taken to speak `v20` is refused with DM.  Without the
-key such a link is placed as any other is, by negotiating first.  The key
+key such a link is placed as any other is, by what the switch remembers
+of the station or else by negotiating first.  The key
 is there because a node that speaks only version 2.0 and answers neither
 an XID nor a SABME, as FluxNet does, is reached only when the tries of
 both have run out, about 40 seconds, and a neighbor that is found cannot

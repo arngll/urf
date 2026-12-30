@@ -2584,6 +2584,9 @@ impl LinkThread {
     /// Effects applied at the step's time, which the round trips they
     /// begin and end are measured from.
     fn process_effects(&mut self, effects: Effects, when: When) {
+        if let Some(lesson) = effects.lesson {
+            self.switch.remember(self.key.port, self.key.remote, lesson, self.timing.now);
+        }
         self.time(effects.round_trip);
         self.put_on_the_air(effects.transmit, when);
         for (timer, change) in effects.timers.each() {
