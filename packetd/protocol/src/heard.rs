@@ -29,6 +29,10 @@ impl<K: Copy + Eq + Hash, V: PartialEq> Table<K, V> {
         Self { forgotten_after: silence, ..self }
     }
 
+    pub fn forget_after(&mut self, silence: Duration) {
+        self.forgotten_after = silence;
+    }
+
     pub fn get(&self, key: &K) -> Option<&V> {
         self.entries.get(key).map(|entry| &entry.value)
     }

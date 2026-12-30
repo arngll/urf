@@ -114,7 +114,7 @@ impl Handle {
         if frame.path_complete() && self.takes_ax25((hearing, mac), frame) {
             return Some(Vec::new());
         }
-        let onward = switch.lock().leaves_by(Hop::Ax25(frame.path().next_hop()), now);
+        let onward = switch.lock().leaves_by(Hop::Ax25(frame.path().next_hop()), hearing, now);
         let mut ports = ports_of(onward);
         ports.retain(|&port| port == hearing || self.carries_ax25(port, frame));
         Some(ports)

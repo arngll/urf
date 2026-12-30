@@ -20,7 +20,7 @@ pub enum Onward<P> {
 
 #[derive(Debug)]
 pub struct Ports<P> {
-    joined: Vec<P>,
+    taking_part: Vec<P>,
     learned: Table<Hop, P>,
     expected: Table<u16, P>,
 }
@@ -28,10 +28,18 @@ pub struct Ports<P> {
 impl<P: Copy + Eq> Ports<P> {
     pub fn joining(ports: Vec<P>, acknowledged_within: Duration) -> Self {
         Self {
-            joined: ports,
+            taking_part: ports,
             learned: Table::holding(MOST_LEARNED),
             expected: Table::holding(MOST_EXPECTED).forgetting_after(acknowledged_within),
         }
+    }
+
+    pub fn set_taking_part(&mut self, ports: Vec<P>) {
+        self.taking_part = ports;
+    }
+
+    pub fn forget_stations_after(&mut self, silence: Duration) {
+        self.learned.forget_after(silence);
     }
 
     pub fn learn(&mut self, frame: &LinkFrame, from: P, now: Instant) {
@@ -46,11 +54,11 @@ impl<P: Copy + Eq> Ports<P> {
         let onward = match frame.next_hop() {
             Next::Group(_) => self.every_other(from),
             Next::Station(next) => match self.learned.get(&next) {
-                Some(&port) => toward(port, from),
+                Some(&port) => self.toward(port, from),
                 None => self.every_other(from),
             },
             Next::SenderOf(acknowledged) => match self.expected.take(&acknowledged) {
-                Some(port) => toward(port, from),
+                Some(port) => self.toward(port, from),
                 None => Onward::Nowhere,
             },
         };
@@ -62,16 +70,37 @@ impl<P: Copy + Eq> Ports<P> {
         onward
     }
 
-    pub fn leaves_by(&mut self, next: Hop, now: Instant) -> Onward<P> {
+    pub fn leaves_by(&mut self, next: Hop, from: P, now: Instant) -> Onward<P> {
         self.forget_silent(now);
+        if !self.takes_part(from) {
+            return Onward::Nowhere;
+        }
         match self.learned.get(&next) {
-            Some(&port) => Onward::Port(port),
-            None => Onward::Each(self.joined.clone()),
+            Some(&port) if self.takes_part(port) => Onward::Port(port),
+            Some(_) => Onward::Nowhere,
+            None => Onward::Each(self.taking_part.clone()),
+        }
+    }
+
+    fn takes_part(&self, port: P) -> bool {
+        self.taking_part.contains(&port)
+    }
+
+    fn toward(&self, port: P, from: P) -> Onward<P> {
+        if port != from && self.takes_part(from) && self.takes_part(port) {
+            Onward::Port(port)
+        } else {
+            Onward::Nowhere
         }
     }
 
     fn every_other(&self, from: P) -> Onward<P> {
-        Onward::Each(self.joined.iter().copied().filter(|&port| port != from).collect())
+        if !self.takes_part(from) {
+            return Onward::Nowhere;
+        }
+        let others: Vec<P> =
+            self.taking_part.iter().copied().filter(|&port| port != from).collect();
+        if others.is_empty() { Onward::Nowhere } else { Onward::Each(others) }
     }
 
     fn expect(&mut self, acknowledgment: u16, from: P, now: Instant) {
@@ -84,10 +113,6 @@ impl<P: Copy + Eq> Ports<P> {
         self.learned.forget_silent(now);
         self.expected.forget_silent(now);
     }
-}
-
-fn toward<P: Copy + Eq>(port: P, from: P) -> Onward<P> {
-    if port == from { Onward::Nowhere } else { Onward::Port(port) }
 }
 
 #[cfg(test)]
