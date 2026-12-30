@@ -3953,6 +3953,78 @@ fn a_link_on_a_dama_slave_port_waits_for_a_silent_master_as_long_as_the_port_say
     assert_eq!(link.link_params.context(&key).dama(), Dama::Slave(slave));
 }
 
+fn dama_slave_handle()
+-> (Handle, crossbeam_channel::Receiver<Command>, crossbeam_channel::Receiver<crate::port::Leaving>)
+{
+    let (port_tx, port_rx) = crossbeam_channel::unbounded();
+    let mac = port::Mac::station_for_tests("vhf", "NJ7P", port_tx).with_dama_slave();
+    let ports = Arc::new(BTreeMap::from([(VHF, Arc::new(mac))]));
+    let (handle, mgmt_rx) = Handle::new(ports, id("NJ7P"));
+    (handle, mgmt_rx, port_rx)
+}
+
+fn answers_a_masters_command_in_its_turn(command: Unnumbered, answer: Unnumbered) {
+    let (handle, _mgmt_rx, port_rx) = dama_slave_handle();
+    let poll = urf_protocol::ax25::Poll::Poll;
+    let command = Frame::command_u(id("NJ7P"), id("N7LEM"), command, poll).as_dama_master();
+    handle.route_frame(VHF, &command.encode());
+
+    let reports = handle.mac(VHF).unwrap().dama_reports();
+    let Ok(crate::dama::Report::Turn(turn)) = reports.try_recv() else {
+        panic!("no turn");
+    };
+    let answers: Vec<Frame> =
+        turn.answer.iter().map(|leaving| Frame::parse(leaving).unwrap()).collect();
+    assert_eq!(answers, [Frame::response_u(id("N7LEM"), id("NJ7P"), answer, Final::Final)]);
+    assert!(turn.data.is_empty() && reports.is_empty() && port_rx.is_empty());
+}
+
+#[test]
+fn a_masters_disc_for_a_link_that_is_gone_is_answered_in_its_turn() {
+    answers_a_masters_command_in_its_turn(Unnumbered::Disc, Unnumbered::Dm);
+}
+
+#[test]
+fn a_masters_test_is_answered_in_its_turn() {
+    answers_a_masters_command_in_its_turn(Unnumbered::Test, Unnumbered::Test);
+}
+
+#[test]
+fn a_masters_call_that_nobody_serves_is_refused_in_its_turn() {
+    answers_a_masters_command_in_its_turn(Unnumbered::Sabm, Unnumbered::Dm);
+}
+
+#[test]
+fn a_masters_poll_for_a_link_that_is_gone_wakes_the_links_of_its_port() {
+    use urf_protocol::ax25::{Poll, Seq, SupervisoryKind};
+    let (handle, _mgmt_rx, _port_rx) = dama_slave_handle();
+    let (entry, inbox) = LinkEntry::new();
+    handle.insert_link(LinkKey::between(VHF, "W1AW", "NJ7P"), entry);
+    let nr = Seq::zero(Modulus::Mod8);
+    let poll = Frame::command_s(id("NJ7P"), id("N7LEM"), SupervisoryKind::Rr, nr, Poll::Poll);
+
+    handle.route_frame(VHF, &poll.encode());
+    assert_eq!(inbox.polled.try_iter().count(), 0);
+    handle.route_frame(VHF, &poll.as_dama_master().encode());
+    assert_eq!(inbox.polled.try_iter().count(), 1);
+}
+
+#[test]
+fn a_masters_call_that_rang_before_it_was_refused_is_answered_outside_its_turn() {
+    let (handle, _mgmt_rx, port_rx) = dama_slave_handle();
+    let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);
+    let poll = urf_protocol::ax25::Poll::Poll;
+    let sabm = Frame::command_u(id("NJ7P-7"), id("N7LEM"), Unnumbered::Sabm, poll);
+    handle.route_frame(VHF, &sabm.as_dama_master().encode());
+    let Some(crate::listener::Incoming::Held { held, .. }) = calls.try_take() else {
+        panic!("the call rings");
+    };
+
+    drop(held);
+    assert_eq!(Frame::parse(&port_rx.try_recv().expect("a DM")).unwrap(), dm_to_n7lem());
+    assert!(handle.mac(VHF).unwrap().dama_reports().is_empty());
+}
+
 #[test]
 fn the_monitor_reads_a_links_frames_by_the_modulus_it_numbers_them_by_each_way() {
     use urf::monitor::wire::Frame as Seen;

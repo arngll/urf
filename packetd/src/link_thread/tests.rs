@@ -967,6 +967,33 @@ fn a_link_that_answers_a_masters_disc_does_so_in_the_turn_and_is_then_under_no_m
 }
 
 #[test]
+fn a_link_that_is_down_answers_a_masters_poll_with_a_dm_in_the_turn_the_poll_gives() {
+    let params = LinkParams { dama_slave: Some(SLAVE), ..test_link_params() };
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
+    let from_master = from_master(&lt);
+    let dm = Frame::response_u(id("N7LEM"), id("NJ7P"), Unnumbered::Dm, Final::Final);
+
+    deliver(&mut lt, &frame_tx, &masters_poll(0));
+    assert_eq!(turn(&from_master), (vec![dm.clone()], vec![]));
+    assert!(from_master.is_empty() && port_rx.is_empty());
+
+    let nr = Seq::zero(Modulus::Mod8);
+    let unmarked = Frame::command_s(id("NJ7P"), id("N7LEM"), SupervisoryKind::Rr, nr, Poll::Poll);
+    deliver(&mut lt, &frame_tx, &unmarked);
+    assert_eq!(sent(&port_rx, "the DM"), dm);
+    assert!(from_master.is_empty());
+}
+
+#[test]
+fn a_link_that_is_down_on_a_port_that_is_no_dama_slave_gives_the_port_no_turn() {
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+    deliver(&mut lt, &frame_tx, &masters_poll(0));
+    let dm = Frame::response_u(id("N7LEM"), id("NJ7P"), Unnumbered::Dm, Final::Final);
+    assert_eq!(sent(&port_rx, "the DM"), dm);
+    assert!(from_master(&lt).is_empty());
+}
+
+#[test]
 fn a_link_whose_thread_ends_leaves_its_port_under_no_master() {
     let params = LinkParams { dama_slave: Some(SLAVE), ..test_link_params() };
     let (mut lt, frame_tx, _port_rx, _mgmt_rx) = test_link_thread_speaking(params);

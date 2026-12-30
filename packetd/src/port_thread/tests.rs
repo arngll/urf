@@ -14,6 +14,7 @@ use crate::monitor;
 use crate::port::{Description, Waits, WentOut, num};
 use crate::subscribers::{Subscription, Told};
 
+use protocol::ax25::state::DamaSlave;
 use urf::monitor::wire::How;
 use urf::packet::link::{Framing, Mode, Modulation};
 use urf::station;
@@ -247,10 +248,14 @@ fn port_on_switch(
 }
 
 fn test_port_channels() -> (Port, TestChannels) {
+    test_port_channels_as(PortConfig::for_tests("test"))
+}
+
+fn test_port_channels_as(config: PortConfig) -> (Port, TestChannels) {
     let (in_tx, in_rx) = crossbeam_channel::bounded(16);
     let (out_tx, out_rx) = tokio::sync::mpsc::channel(16);
 
-    let config = PortConfig { channel: "test-ch".into(), ..PortConfig::for_tests("test") };
+    let config = PortConfig { channel: "test-ch".into(), ..config };
 
     let (port, switch, mgmt_rx) = port_on_switch(&config, port_handle(in_rx, out_tx));
     (port, TestChannels { _in_tx: in_tx, _out_rx: out_rx, _switch: switch, _mgmt_rx: mgmt_rx })
@@ -401,7 +406,7 @@ fn a_port_under_a_master_gives_the_modem_nothing_until_a_turn_whose_frames_skip_
     assert_eq!(given_in_one_pass(&mut port, &mut ch), []);
     assert!(port.mac.busy(Instant::now()).busy);
 
-    master.gives(dama::Turn { answer: vec![leaving(rr)], data: vec![leaving(text)] });
+    port.mac.take_turn(dama::Turn { answer: vec![leaving(rr)], data: vec![leaving(text)] });
     assert_eq!(
         given_in_one_pass(&mut port, &mut ch),
         [rr, beacon, text].map(|frame| (Bytes::from_static(frame), true))
@@ -415,6 +420,69 @@ fn a_port_under_a_master_gives_the_modem_nothing_until_a_turn_whose_frames_skip_
     assert_eq!(given_in_one_pass(&mut port, &mut ch), std::slice::from_ref(&by_carrier_sense));
     port.mac.transmit(leaving(beacon));
     assert_eq!(given_in_one_pass(&mut port, &mut ch), [by_carrier_sense]);
+}
+
+const RR_WITH_P_FROM_A_MASTER: [u8; 15] =
+    [0xAC, 0x96, 0x66, 0xB0, 0xB0, 0x40, 0xE0, 0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x41, 0x11];
+const RR_WITH_P_UNMARKED: [u8; 15] =
+    [0xAC, 0x96, 0x66, 0xB0, 0xB0, 0x40, 0xE0, 0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61, 0x11];
+const DM_WITH_F: [u8; 15] =
+    [0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x60, 0xAC, 0x96, 0x66, 0xB0, 0xB0, 0x40, 0xE1, 0x1F];
+
+fn dama_slave_port() -> (Port, TestChannels) {
+    let mut config = PortConfig::for_tests("test");
+    config.ax25.dama_slave = Some(DamaSlave { master_silence: Duration::from_secs(180) });
+    test_port_channels_as(config)
+}
+
+fn in_turn(frame: &'static [u8]) -> (Bytes, bool) {
+    (Bytes::from_static(frame), true)
+}
+
+fn by_carrier_sense(frame: &'static [u8]) -> (Bytes, bool) {
+    (Bytes::from_static(frame), false)
+}
+
+#[test]
+fn a_masters_poll_for_a_link_that_is_gone_is_a_turn_for_the_dm_and_then_the_beacon_held() {
+    let (mut port, mut ch) = dama_slave_port();
+    let _master = port.mac.master_speaks();
+    port.mac.transmit(leaving(b"beacon"));
+    assert_eq!(given_in_one_pass(&mut port, &mut ch), []);
+
+    port.switch.route_frame(num(1), &RR_WITH_P_FROM_A_MASTER);
+    assert_eq!(given_in_one_pass(&mut port, &mut ch), [in_turn(&DM_WITH_F), in_turn(b"beacon")]);
+
+    port.mac.transmit(leaving(b"the next beacon"));
+    assert_eq!(given_in_one_pass(&mut port, &mut ch), []);
+}
+
+#[test]
+fn a_masters_poll_for_a_link_that_is_gone_is_a_turn_when_no_link_is_under_a_master() {
+    let (mut port, mut ch) = dama_slave_port();
+    port.switch.route_frame(num(1), &RR_WITH_P_FROM_A_MASTER);
+    assert_eq!(given_in_one_pass(&mut port, &mut ch), [in_turn(&DM_WITH_F)]);
+
+    port.mac.transmit(leaving(b"beacon"));
+    assert_eq!(given_in_one_pass(&mut port, &mut ch), [by_carrier_sense(b"beacon")]);
+}
+
+#[test]
+fn the_dm_for_a_poll_that_is_not_marked_is_held_while_the_port_sends_in_turns() {
+    let (mut port, mut ch) = dama_slave_port();
+    let master = port.mac.master_speaks();
+    port.switch.route_frame(num(1), &RR_WITH_P_UNMARKED);
+    assert_eq!(given_in_one_pass(&mut port, &mut ch), []);
+
+    drop(master);
+    assert_eq!(given_in_one_pass(&mut port, &mut ch), [by_carrier_sense(&DM_WITH_F)]);
+}
+
+#[test]
+fn a_port_that_is_no_dama_slave_answers_a_marked_poll_by_carrier_sense() {
+    let (mut port, mut ch) = test_port_channels();
+    port.switch.route_frame(num(1), &RR_WITH_P_FROM_A_MASTER);
+    assert_eq!(given_in_one_pass(&mut port, &mut ch), [by_carrier_sense(&DM_WITH_F)]);
 }
 
 type Watching = Subscription<monitor::Event>;
@@ -446,12 +514,12 @@ fn counted_to_n7lem(port: &Port) -> u64 {
 fn a_frame_held_for_a_master_is_seen_and_counted_as_sent_when_its_turn_comes_and_not_before() {
     let (mut port, mut ch) = test_port_channels();
     let mut watching = hears_n7lem_and_then_watches(&port);
-    let master = port.mac.master_speaks();
+    let _master = port.mac.master_speaks();
     ch._switch.transmit_on_port(num(1), sabm("N7LEM", "VK3XX"), None);
     assert_eq!(given_in_one_pass(&mut port, &mut ch), []);
     assert_eq!((seen_sent(&mut watching), counted_to_n7lem(&port)), (vec![], 0));
 
-    master.gives(dama::Turn::default());
+    port.mac.take_turn(dama::Turn::default());
     assert_eq!(given_in_one_pass(&mut port, &mut ch), [(sabm("N7LEM", "VK3XX"), true)]);
     let mode = port.mac.mode_to(None, None);
     let sent = vec![(id("N7LEM"), How::Transmitted(mode))];

@@ -473,6 +473,17 @@ fn a_frame_a_dama_master_sent_says_so_in_its_source_address() {
     assert_eq!(ours.encode()[13] & 0x60, 0x60, "both reserved bits set");
 }
 
+#[test]
+fn a_dama_poll_is_a_command_with_p_set_that_a_master_sent() {
+    let rr = SupervisoryKind::Rr;
+    let command = |poll| Frame::command_s(id("NJ7P"), id("N7LEM"), rr, s8(0), poll);
+    let response = Frame::response_s(id("NJ7P"), id("N7LEM"), rr, s8(0), Final::Final);
+    assert!(command(Poll::Poll).as_dama_master().is_dama_poll());
+    assert!(!command(Poll::Poll).is_dama_poll());
+    assert!(!command(Poll::NoPoll).as_dama_master().is_dama_poll());
+    assert!(!response.as_dama_master().is_dama_poll());
+}
+
 // --- Frame::parse ---
 
 #[test]

@@ -86,12 +86,31 @@ fn what_a_port_holds_goes_by_carrier_sense_once_its_last_link_under_a_master_is_
 fn a_master_says_when_it_speaks_and_when_it_is_gone() {
     let (port, reports) = crossbeam_channel::unbounded();
     let master = Master::speaks(port);
-    master.gives(Turn { answer: vec![leaving(b"rr")], data: vec![] });
-    drop(master);
     let mut sending = Sending::default();
-    let heard: Vec<_> = reports.iter().map(|report| said(sending.hear(report))).collect();
-    assert_eq!(heard, [vec![], vec![marked(b"rr")], vec![]]);
+    assert_eq!(said(sending.hear(reports.try_recv().unwrap())), []);
+    assert!(sending.goes_in_turns());
+
+    drop(master);
+    assert_eq!(said(sending.hear(reports.try_recv().unwrap())), []);
     assert!(!sending.goes_in_turns());
+    assert!(reports.is_empty());
+}
+
+#[test]
+fn the_dm_for_a_link_that_is_gone_goes_at_once_while_another_link_is_under_a_master() {
+    let mut sending = under_a_master();
+    assert!(sending.hand_over(leaving(b"beacon")).is_none());
+    assert_eq!(said(sending.hear(turn(&[b"dm"], &[]))), [marked(b"dm"), marked(b"beacon")]);
+    assert!(!sending.is_holding());
+    assert!(sending.goes_in_turns());
+}
+
+#[test]
+fn the_dm_for_a_link_that_is_gone_is_a_turn_on_a_port_with_no_link_under_a_master() {
+    let mut sending = Sending::default();
+    assert_eq!(said(sending.hear(turn(&[b"dm"], &[]))), [marked(b"dm")]);
+    let going = sending.hand_over(leaving(b"beacon")).into_iter().collect();
+    assert_eq!(said(going), [unmarked(b"beacon")]);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -108,6 +127,13 @@ enum Station {
     Other,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum LostLink {
+    Unlisted,
+    Listed,
+    Polled,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     Arise,
@@ -115,6 +141,10 @@ enum Step {
     Call,
     Accept,
     Poll(Station),
+    LoseAnother,
+    PollStale,
+    AnswerStale,
+    LateDm,
     OtherAnswers,
     OtherEnds,
     TakeTurn,
@@ -125,13 +155,17 @@ enum Step {
     Idle,
 }
 
-const STEPS: [Step; 14] = [
+const STEPS: [Step; 18] = [
     Step::Arise,
     Step::Csma,
     Step::Call,
     Step::Accept,
     Step::Poll(Station::Us),
     Step::Poll(Station::Other),
+    Step::LoseAnother,
+    Step::PollStale,
+    Step::AnswerStale,
+    Step::LateDm,
     Step::OtherAnswers,
     Step::OtherEnds,
     Step::TakeTurn,
@@ -152,6 +186,7 @@ struct Channel {
     port: Sending,
     made: usize,
     owes: bool,
+    lost: LostLink,
     opening: Option<Station>,
     ours: Option<Ours>,
     others: bool,
@@ -166,7 +201,7 @@ enum Ours {
 }
 
 type Seen = (
-    (Link, bool, usize, bool, Option<Station>, Option<Ours>, bool),
+    (Link, bool, usize, bool, LostLink, Option<Station>, Option<Ours>, bool),
     (usize, Vec<Bytes>, Vec<Bytes>, Vec<Bytes>),
 );
 
@@ -178,6 +213,7 @@ impl Channel {
             port: Sending::default(),
             made: 0,
             owes: false,
+            lost: LostLink::Unlisted,
             opening: None,
             ours: None,
             others: false,
@@ -187,10 +223,10 @@ impl Channel {
     }
 
     fn seen(&self) -> Seen {
-        let Self { link, listed, made, owes, opening, ours, others, .. } = *self;
+        let Self { link, listed, made, owes, lost, opening, ours, others, .. } = *self;
         let held = self.port.held.iter().map(|leaving| leaving.frame.clone()).collect();
         (
-            (link, listed, made, owes, opening, ours, others),
+            (link, listed, made, owes, lost, opening, ours, others),
             (self.port.links_under_a_master, held, self.modem.clone(), self.sent.clone()),
         )
     }
@@ -201,6 +237,10 @@ impl Channel {
 
     fn is_quiet(&self) -> bool {
         self.ours.is_none() && !self.others
+    }
+
+    fn can_answer(&self) -> bool {
+        self.owes && self.mastered() || self.lost == LostLink::Polled
     }
 
     fn may(&self, step: Step) -> bool {
@@ -219,12 +259,27 @@ impl Channel {
                     && self.is_quiet()
                     && (station == Station::Other || self.listed)
             }
+            Step::LoseAnother => self.lost == LostLink::Unlisted,
+            Step::PollStale => {
+                self.opening.is_none() && self.is_quiet() && self.lost != LostLink::Unlisted
+            }
+            Step::AnswerStale => {
+                self.lost == LostLink::Polled
+                    && self.opening == Some(Station::Us)
+                    && self.ours.is_none()
+            }
+            Step::LateDm => {
+                self.lost == LostLink::Polled
+                    && !self.mastered()
+                    && self.opening != Some(Station::Us)
+                    && self.ours.is_none()
+            }
             Step::OtherAnswers => self.opening == Some(Station::Other) && !self.others,
             Step::OtherEnds => self.others,
             Step::TakeTurn => self.owes && self.mastered() && self.ours.is_none(),
             Step::EndOurs => self.ours.is_some(),
             Step::PassOver => {
-                self.opening == Some(Station::Us) && !self.owes && self.ours.is_none()
+                self.opening == Some(Station::Us) && !self.can_answer() && self.ours.is_none()
             }
             Step::Release => self.link == Link::Up,
             Step::Forget => self.mastered() && self.listed && self.opening != Some(Station::Us),
@@ -269,6 +324,19 @@ impl Channel {
                 self.opening = Some(station);
                 self.owes |= station == Station::Us;
             }
+            Step::LoseAnother => self.lost = LostLink::Listed,
+            Step::PollStale => {
+                self.opening = Some(Station::Us);
+                self.lost = LostLink::Polled;
+            }
+            Step::AnswerStale => {
+                self.lost = LostLink::Unlisted;
+                self.hears(turn(&[ANSWER], &[]));
+            }
+            Step::LateDm => {
+                self.lost = LostLink::Unlisted;
+                self.ours = Some(Ours::ByCarrierSense);
+            }
             Step::OtherAnswers => self.others = true,
             Step::OtherEnds => {
                 self.others = false;
@@ -312,14 +380,21 @@ impl Channel {
         self.port.goes_in_turns() == self.mastered()
     }
 
+    fn has_answered_if_polled(&self, next: &Self) -> bool {
+        let stops_waiting = self.opening == Some(Station::Us) && next.opening != Some(Station::Us);
+        !stops_waiting || self.ours == Some(Ours::InTurn)
+    }
+
     fn all_is_sent(mut self) -> bool {
-        const FAIR: [Step; 8] = [
+        const FAIR: [Step; 10] = [
             Step::EndOurs,
             Step::OtherEnds,
             Step::OtherAnswers,
             Step::Csma,
             Step::Arise,
             Step::TakeTurn,
+            Step::AnswerStale,
+            Step::LateDm,
             Step::Idle,
             Step::Poll(Station::Us),
         ];
@@ -342,7 +417,7 @@ impl Channel {
 }
 
 #[test]
-fn every_run_of_the_model_keeps_to_the_masters_turns_and_sends_everything() {
+fn every_run_of_the_model_keeps_to_the_masters_turns_answers_its_polls_and_sends_everything() {
     let mut seen = HashSet::new();
     let mut ahead = vec![Channel::quiet()];
     while let Some(channel) = ahead.pop() {
@@ -356,6 +431,10 @@ fn every_run_of_the_model_keeps_to_the_masters_turns_and_sends_everything() {
         for step in STEPS.into_iter().filter(|&step| channel.may(step)) {
             let mut next = channel.clone();
             next.take(step);
+            assert!(
+                channel.has_answered_if_polled(&next),
+                "PollsAreAnswered: {step:?} from {channel:?}"
+            );
             ahead.push(next);
         }
     }
