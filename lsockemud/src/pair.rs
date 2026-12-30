@@ -7,10 +7,10 @@ use std::num::NonZeroU32;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::FileExt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use rax25_wire::{Family, Kind, LONGEST_MESSAGE, Name};
-use rustix::event::{Timespec, epoll};
 use rustix::fs::MemfdFlags;
 use rustix::io::Errno;
 use rustix::ioctl::{Getter, Opcode};
@@ -23,6 +23,7 @@ use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 
 const SIOCOUTQ: Opcode = libc::TIOCOUTQ as Opcode;
+const CLOSE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Cookie(u64);
@@ -52,8 +53,6 @@ pub(crate) struct Incoming {
 pub(crate) struct Outgoing {
     socket: Arc<AsyncFd<OwnedFd>>,
 }
-
-struct Wakes(AsyncFd<OwnedFd>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Charge(NonZeroU32);
@@ -145,7 +144,10 @@ impl End {
         rustix::io::ioctl_fionbio(&fd, true)?;
         sockopt::set_socket_passcred(&fd, true)?;
         let socket_type = sockopt::socket_type(&fd)?;
-        let socket = Arc::new(register(fd)?);
+        // SAFETY: `fd` is an open `OwnedFd` that we give to the `AsyncFd`, so it
+        // stays open as long as the `AsyncFd` does and always names the same
+        // socket.
+        let socket = Arc::new(unsafe { AsyncFd::register(fd) }?);
         let buffer = vec![0; LONGEST_MESSAGE].into();
         let incoming = Incoming { socket: socket.clone(), socket_type, buffer };
         Ok(Self { incoming, outgoing: Outgoing { socket }, socket_type })
@@ -174,41 +176,16 @@ impl End {
         if !self.is_stream() {
             return self.outgoing.hung_up().await;
         }
-        let ours = self.outgoing.socket.get_ref();
         let unnamed = || io::Error::other("the program's end has no name");
-        let name = rustix::net::getpeername(ours)?.ok_or_else(unnamed)?;
-        let wakes = Wakes::of(ours.as_fd())?;
-        loop {
-            wakes.forget()?;
-            if is_free(&name, self.socket_type)? {
-                return Ok(());
-            }
-            wakes.next().await?;
+        let name = rustix::net::getpeername(self.outgoing.socket.get_ref())?.ok_or_else(unnamed)?;
+        while !is_free(&name, self.socket_type)? {
+            tokio::time::sleep(CLOSE_CHECK_INTERVAL).await;
         }
+        Ok(())
     }
 
     fn is_stream(&self) -> bool {
         self.socket_type == SocketType::STREAM
-    }
-}
-
-impl Wakes {
-    fn of(socket: BorrowedFd<'_>) -> io::Result<Self> {
-        let epoll = epoll::create(epoll::CreateFlags::CLOEXEC)?;
-        epoll::add(&epoll, socket, epoll::EventData::new_u64(0), epoll::EventFlags::ET)?;
-        Ok(Self(register(epoll)?))
-    }
-
-    fn forget(&self) -> io::Result<()> {
-        let mut events = [MaybeUninit::uninit()];
-        let now = Timespec { tv_sec: 0, tv_nsec: 0 };
-        epoll::wait(self.0.get_ref(), &mut events, Some(&now))?;
-        Ok(())
-    }
-
-    async fn next(&self) -> io::Result<()> {
-        self.0.readable().await?.clear_ready();
-        Ok(())
     }
 }
 
@@ -302,13 +279,6 @@ fn attachment(address: &[u8]) -> io::Result<OwnedFd> {
 fn socketpair(socket_type: SocketType) -> io::Result<(OwnedFd, OwnedFd)> {
     let flags = SocketFlags::CLOEXEC;
     Ok(rustix::net::socketpair(AddressFamily::UNIX, socket_type, flags, None)?)
-}
-
-fn register(fd: OwnedFd) -> io::Result<AsyncFd<OwnedFd>> {
-    // SAFETY: `fd` is an open `OwnedFd` that we give to the `AsyncFd`, so it
-    // stays open as long as the `AsyncFd` does and always names the same
-    // file.
-    Ok(unsafe { AsyncFd::register(fd) }?)
 }
 
 fn is_free(name: &SocketAddrAny, socket_type: SocketType) -> io::Result<bool> {

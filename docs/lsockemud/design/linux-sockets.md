@@ -720,11 +720,12 @@ did on the kernel's sockets.
 
 An end shut both ways reports a hang-up from then on, so lsockemud
 cannot learn from the hang-up that the program has closed its end.  It
-learns that from the name of the program's end.  The kernel releases an
-abstract name when the socket bound to it is closed by its last holder,
-and then wakes whoever waits on the other end.  Each time it is woken,
-lsockemud tries to bind a socket of its own to the name, and when that
-succeeds the program's end is closed.
+learns that from the name of the program's end, because the kernel
+releases an abstract name when the last holder of the socket bound to it
+closes it.  Once a second, lsockemud tries to bind a socket of its own
+to the name, and when that succeeds the program's end is closed.  An
+ended stream socket may therefore keep its line under `/proc/net` for up
+to a second after the program closes it.
 
 Each filler message of a non-blocking `connect` is one octet, so the
 count that librax25 gives is also the number of octets that lsockemud
