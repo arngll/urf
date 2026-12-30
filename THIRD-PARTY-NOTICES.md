@@ -130,10 +130,11 @@ out from measurements of an original node, and
 notes: the five messages and their encoding, the hello and the turns,
 how a link is timed and costed, and the rules by which routes are
 chosen, announced, held down and withdrawn.  The two models in
-`docs/packetd/formal/` and the code in `packetd/protocol/src/flexnet`
-are written from that document.  `docs/packetd/design/dama.md` takes
-what a FlexNet/32 DAMA master and slave do from FluxNet's notes in the
-same way.  None of FluxNet's code is translated.
+`docs/packetd/formal/` and the code in `urf/src/flexnet/codec.rs` and
+`packetd/protocol/src/flexnet` are written from that document.
+`docs/packetd/design/dama.md` takes what a FlexNet/32 DAMA master and
+slave do from FluxNet's notes in the same way.  None of FluxNet's code is
+translated.
 
     BSD 3-Clause License
 

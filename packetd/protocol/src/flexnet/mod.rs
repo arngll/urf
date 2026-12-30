@@ -4,7 +4,6 @@ pub mod discovery;
 pub mod peer;
 pub mod routes;
 pub mod through;
-pub mod wire;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Permits {

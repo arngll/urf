@@ -9,13 +9,13 @@ use protocol::flexnet::discovery::{Discovery, Found, Sender};
 use protocol::flexnet::peer::{Caller, Effects, LinkRequest, News, Peer, Role, Tick};
 use protocol::flexnet::routes::{self, Table};
 use protocol::flexnet::through::{MAX_UI_INFO, Onward, Passing};
-use protocol::flexnet::wire::{FLXNET, Message, Ticks};
 use protocol::netrom::routing::Via;
 use tokio::sync::oneshot;
 use tracing::{debug, info};
 use urf::ax25::codec::Frame;
 use urf::ax25::wire::Path;
 use urf::flexnet::Addresses;
+use urf::flexnet::codec::{FLXNET, Message, Ticks};
 use urf::station;
 use urf_protocol::ax25::Pid;
 

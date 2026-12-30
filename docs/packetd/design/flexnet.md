@@ -540,10 +540,12 @@ packetd.  The owner chose packetd on 29 December 2026.
 
 ## The pieces
 
-The protocol itself is written without I/O in `packetd/protocol`, in a
-module `flexnet` with four parts, as the other protocols there are.
-`wire` holds the messages as types and their encoding, and divides the
-entries a node has to send into messages.  `peer` is one neighbor's
+The protocol itself is written without I/O.  `urf::flexnet::codec` holds
+the messages as types and their encoding, and divides the entries a node
+has to send into messages.  It is in `urf`, as NET/ROM's and ROSE's codecs
+are, so that a program other than packetd can read what FlexNet nodes
+send each other.  The rest is in `packetd/protocol`, in a module
+`flexnet`, as the other protocols there are.  `peer` is one neighbor's
 link: the hello, the timing, the turns and the failures, as a state
 machine that is given messages and ticks and says what to send.
 `routes` is the table: what each neighbor announced, which is used, what

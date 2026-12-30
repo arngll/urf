@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::flexnet::wire::Announcement;
+use urf::flexnet::codec::Announcement;
 use urf::station::Ssid;
 use urf::station::testing::{id, who};
 

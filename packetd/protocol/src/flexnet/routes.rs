@@ -5,10 +5,10 @@ use std::num::NonZeroU32;
 use std::ops::RangeInclusive;
 
 use urf::flexnet::Addresses;
+use urf::flexnet::codec::{Announcement, Ceiling, Entry, Ticks};
 use urf::station::{self, Callsign, Ssid, SsidRange};
 
 use super::Permits;
-use super::wire::{Announcement, Ceiling, Entry, Ticks};
 
 const HIGHEST_CEILING: u32 = 3000;
 const LOWEST_CEILING: u32 = 16;

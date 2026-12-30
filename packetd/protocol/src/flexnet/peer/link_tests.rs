@@ -5,8 +5,8 @@ use std::collections::VecDeque;
 use proptest::prelude::*;
 
 use super::*;
-use crate::flexnet::wire::Announcement;
 use crate::tests::strategy;
+use urf::flexnet::codec::Announcement;
 use urf::station::Ssid;
 use urf::station::testing::id;
 

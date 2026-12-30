@@ -12,8 +12,8 @@ use winnow::error::ParserError;
 use winnow::prelude::*;
 use winnow::token::one_of;
 
-use urf::codec::{self, Input};
-use urf::station::{self, Callsign, Ssid, SsidRange};
+use crate::codec::{self, Input};
+use crate::station::{self, Callsign, Ssid, SsidRange};
 
 pub static FLXNET: LazyLock<station::Id> = LazyLock::new(|| "FLXNET".parse().expect("a callsign"));
 
@@ -271,3 +271,8 @@ fn ssid(octet: u8) -> Option<Ssid> {
 fn ssid_octet(ssid: Ssid) -> u8 {
     b'0' + u8::from(ssid)
 }
+
+#[cfg(test)]
+mod property_tests;
+#[cfg(test)]
+mod tests;

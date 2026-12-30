@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use urf::flexnet::codec::Ticks;
 use urf::station;
 
 use super::peer::Role;
-use super::wire::Ticks;
 use crate::netrom::routing::Via;
 
 const BETWEEN_ANNOUNCEMENTS: Ticks = Ticks(3000);

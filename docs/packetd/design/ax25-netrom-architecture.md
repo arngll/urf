@@ -121,16 +121,17 @@ holds the evidence that decided it.
 dependencies.  Contains all protocol logic as data transformations:
 ARNCE address encoding (`hamaddr` module), the AX.25 state machine, ARNGLL
 frame parsing, digipeat/relay functions, NET/ROM and ROSE routing
-and circuits, and FlexNet's messages, neighbors' links, table of
-destinations, finding of neighbors and paths through a node.  AX.25's frames, and the formats NET/ROM and ROSE send
-above the link layer (NET/ROM's headers and NODES broadcasts, ROSE's
-packets and facilities), are read and written by the `codec` modules of
-`urf::ax25`, `urf::netrom` and `urf::rose`, which other programs use
-too: a client of the packet interface reads a monitored frame's
-information field with them.  The `hamaddr` module is a shared
-foundation used by ARNGLL frames, and later by IPv6-over-ARNGLL address
-derivation.  Tested with unit tests and property tests against known
-byte sequences.
+and circuits, and FlexNet's neighbors' links, table of
+destinations, finding of neighbors and paths through a node.  AX.25's
+frames, and the formats NET/ROM, ROSE and FlexNet send above the link
+layer (NET/ROM's headers and NODES broadcasts, ROSE's packets and
+facilities, the messages between FlexNet nodes), are read and written by
+the `codec` modules of `urf::ax25`, `urf::netrom`, `urf::rose` and
+`urf::flexnet`, which other programs can use too: a client of the packet
+interface reads a monitored frame's information field with them.  The
+`hamaddr` module is a shared foundation used by ARNGLL frames, and later
+by IPv6-over-ARNGLL address derivation.  Tested with unit tests and
+property tests against known byte sequences.
 
 **`packetd`** — binary crate.  Depends on `protocol`, `packet-api`,
 `tonic`, `tokio`, `crossbeam`, `kdl`.  Contains the async modem
