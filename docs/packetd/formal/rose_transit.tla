@@ -26,8 +26,8 @@
 \* had, since the mark goes when its link comes up, so here it is a
 \* neighbor that is down.  A route is any neighbor but the caller's own.
 \*
-\* Two CALL REQUESTs that cross on one channel are settled by address.
-\* Below is the neighbors whose address sorts above this node's: there
+\* Two CALL REQUESTs that cross on one channel are settled by role.
+\* Below is the neighbors on whose link this node is the DTE: there
 \* this node's call stands and the neighbor's is discarded.  From any
 \* other neighbor the call that arrives is taken, and the one placed goes
 \* to another channel, that neighbor's own first among them, or its caller
@@ -61,7 +61,7 @@ EXTENDS Naturals, FiniteSets
 CONSTANTS
     Sides,          \* the neighbors
     N,              \* channels per neighbor
-    Below,          \* the neighbors whose address sorts above this node's
+    Below,          \* the neighbors on whose link this node is the DTE
     Ids,            \* the identities calls have
     MaxEvents,      \* bound on what the neighbors and the links start
     Retry,          \* whether a refusal by the network tries an alternative

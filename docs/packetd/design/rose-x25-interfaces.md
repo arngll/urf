@@ -210,13 +210,29 @@ it takes the incoming call on the channel and places its own again on
 another channel, as a call does when it goes to an alternative route.
 
 The two ends number their channels from opposite ends, the DTE from the
-top and the DCE from the bottom, so a collision needs every channel
-between them to be in use.  That holds only while the two roles differ,
-and X.25 does not say how two equal switches come by them.  ROSE takes
-them from the restart: the end that asked is the DTE and the end that
-answered is the DCE.  When the two RESTART REQUESTs cross, each end has
-both asked and answered, and this node then takes the roles from the
-link's two addresses: the end whose address sorts lower is the DTE.
+top and the DCE from the bottom, so two calls placed at once take
+different channels until every channel between them is in use.  A call
+that waited for the restart is the exception.  Its channel was chosen
+before the roles were known, so two such calls may name the same one,
+and the roles then decide between them.  All of this holds only while
+the two roles differ, and X.25 does not say how two equal switches come
+by them.  ROSE takes them from the restart: the end that asked is the
+DTE and the end that answered is the DCE.  When the two RESTART REQUESTs
+cross, each end has both asked and answered, and this node then takes
+the roles from the link's two addresses: the end whose address sorts
+lower is the DTE.
+
+A neighbor's request that arrives while this node's own is unanswered
+does not by itself show that the two crossed, because the neighbor may
+never have taken this node's request.  Linux, for one, drops every
+packet from a station that none of its routes names.  Such a neighbor
+asked and was answered, and is the DTE.  So the neighbor's request makes
+this node the DCE, as it always does, and T0 stops, since nothing is
+sent again on a link that is restarted.  The crossing is settled when
+the neighbor's RESTART CONFIRMATION of this node's request arrives after
+that: only a neighbor that took the request confirms it.  A CALL
+REQUEST from the neighbor always follows its confirmation, so a
+collision finds the roles settled.
 
 Linux makes itself the DCE whenever a RESTART REQUEST arrives, also one
 that crosses its own, so two Linux nodes whose requests cross are both
@@ -237,6 +253,15 @@ confirms a RESTART REQUEST that crosses its own, as Linux does, and
 discards a RESTART CONFIRMATION it was not waiting for, where Table
 C.2 would restart the link again; two ends that both confirm would
 otherwise restart each other without end.
+
+An AX.25 link that starts over and loses what this node had on it
+(ax25-netrom-architecture.md, "The users of a link") is an out of order
+condition that has been recovered, in the terms of X.25 4.6.  The calls
+on the neighbor are lost, what this node knew of the restart goes with
+them, and it asks for a restart again, so that the roles are taken anew
+from what follows.  Nothing yet marks where the old link's packets end:
+one that the link gives twice, or that was still waiting to be sent, is
+read as the new link's (urf-knn.68.655).
 
 ## A switched call
 
@@ -358,7 +383,14 @@ the two calls.  `rose_transit_data.tla` is the same two calls once both
 are up: data, an interrupt, resets, RNR and the clear that follows what
 is still held.  Neither module needs the state of the other, and one
 module for both would have to explore every combination of the two.  `rose_splice.tla` is the splice of a call to a user's
-AX.25 link, and has the resets of either side.
+AX.25 link, and has the resets of either side.  `rose_restart.tla` is
+the restart of a neighbor's link and the role each end takes from it,
+with packetd or Linux at either end.  It checks that the roles differ
+once the restart is over (`RolesDiffer`) and that both ends decide a
+call collision the same way (`CollisionsAgree`).  Each rule under
+"Calls" and "Restarts" above has a configuration that leaves the rule
+out and fails, and two more show Linux's own behavior, with and without
+`dce-when-restarts-cross` at this node.
 
 ## Order of work
 

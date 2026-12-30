@@ -1316,14 +1316,21 @@ waiting, and R9 is what Linux does with it.
 **packetd.**  packetd settles the roles so that the two ends of a link
 always differ.  The end that asked and was answered is the DTE, and the
 end that answered is the DCE.  When the two requests cross, the end
-whose address on the link sorts lower is the DTE.  In a call collision
-the DTE's call keeps the channel, as 4.1.6 has it, and the DCE takes
-the DTE's call and places its own again on another channel.
+whose address on the link sorts lower is the DTE.  packetd takes the
+requests to have crossed when the neighbor's RESTART CONFIRMATION of its
+own request arrives after the neighbor's request, and not before: a
+neighbor that never took packetd's request, as Linux does not from a
+station that none of its routes names, asked and was answered and is
+the DTE.  In a call collision the DTE's call keeps the channel, as 4.1.6
+has it, and the DCE takes the DTE's call and places its own again on
+another channel.
 
 With the `dce-when-restarts-cross` option set for a neighbor, packetd is
 the DTE after a crossing whatever the two addresses, because that
 neighbor has made itself the DCE.  The two then number from opposite
-ends, and a collision needs every channel between them to be in use.
+ends, and calls placed at once collide only when every channel between
+them is in use, or when both had waited for the restart and chose their
+channels before it.
 Without the option, packetd beside a Linux neighbor whose address sorts
 lower is also the DCE after a crossing, and the two number from the same
 end as two Linux nodes do.
