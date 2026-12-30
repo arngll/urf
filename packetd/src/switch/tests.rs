@@ -907,7 +907,7 @@ fn a_digipeated_v22_frame_goes_out_byte_for_byte_with_only_the_h_bit_set() {
 fn a_node_that_does_netrom_answers_a_sabm_to_its_own_callsign_from_a_neighbor_with_no_listener() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
     let (tap, _router) = crossbeam_channel::bounded(1);
-    let handle = handle.with_taps(Taps([(Owner::Netrom, tap)].into()));
+    let handle = handle.with_taps(Taps([(Owner::Netrom, tap.into())].into()));
     handle.neighbors_are(Owner::Netrom, BTreeSet::from([Via { id: id("N7LEM"), port: VHF }]));
     let sabm = |dialled: &str| {
         Frame::command_u(
@@ -940,7 +940,8 @@ fn a_sabm_to_the_node_from_a_station_that_is_no_neighbor_with_no_listener_is_ref
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let (netrom, _router) = crossbeam_channel::bounded(1);
     let (rose, _rose) = crossbeam_channel::bounded(1);
-    let handle = handle.with_taps(Taps([(Owner::Netrom, netrom), (Owner::Rose, rose)].into()));
+    let handle =
+        handle.with_taps(Taps([(Owner::Netrom, netrom.into()), (Owner::Rose, rose.into())].into()));
     handle.neighbors_are(Owner::Netrom, BTreeSet::from([Via { id: id("N7LEM"), port: VHF }]));
     handle.neighbors_are(Owner::Rose, BTreeSet::from([Via { id: id("KZ2X"), port: VHF }]));
 
@@ -965,7 +966,7 @@ fn a_sabm_to_the_node_from_a_station_that_is_no_neighbor_with_no_listener_is_ref
 fn a_sabm_to_the_node_from_a_rose_neighbor_is_the_network_layers() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let (rose, _rose) = crossbeam_channel::bounded(1);
-    let handle = handle.with_taps(Taps([(Owner::Rose, rose)].into()));
+    let handle = handle.with_taps(Taps([(Owner::Rose, rose.into())].into()));
     handle.neighbors_are(Owner::Rose, BTreeSet::from([Via { id: id("KZ2X"), port: VHF }]));
 
     let sabm = Frame::command_u(
@@ -1546,7 +1547,7 @@ fn a_call_whose_link_no_thread_can_run_ends_for_want_of_room_for_everyone_on_it(
 fn a_peer_whose_link_no_thread_can_run_is_answered_with_a_dm() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let (rose, _rose) = crossbeam_channel::bounded(1);
-    let handle = handle.with_taps(Taps([(Owner::Rose, rose)].into()));
+    let handle = handle.with_taps(Taps([(Owner::Rose, rose.into())].into()));
     handle.neighbors_are(Owner::Rose, BTreeSet::from([Via { id: id("KZ2X"), port: VHF }]));
     let sabm = Frame::command_u(
         id("NJ7P"),
@@ -1621,8 +1622,8 @@ fn only_a_ui_frame_to_nodes_under_the_netrom_pid_goes_to_the_routers_tap() {
     let (handle, _mgmt_rx, _port_rxs) = test_handle(&["NJ7P"]);
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
     let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
-    let handle =
-        handle.with_taps(Taps([(Owner::Netrom, netrom_tx), (Owner::Rose, rose_tx)].into()));
+    let handle = handle
+        .with_taps(Taps([(Owner::Netrom, netrom_tx.into()), (Owner::Rose, rose_tx.into())].into()));
 
     handle.route_frame(VHF, &ui_from_n7lem("QST", Pid::NetRom, b"to QST"));
     handle.route_frame(VHF, &ui_from_n7lem("NODES", Pid::NoLayer3, b"text"));
@@ -1637,7 +1638,7 @@ fn only_a_ui_frame_to_nodes_under_the_netrom_pid_goes_to_the_routers_tap() {
 fn a_nodes_broadcast_is_not_kept_for_a_node_that_does_no_netrom() {
     let (handle, _mgmt_rx, _port_rxs) = test_handle(&["NJ7P"]);
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
-    let handle = handle.with_taps(Taps([(Owner::Netrom, netrom_tx)].into()));
+    let handle = handle.with_taps(Taps([(Owner::Netrom, netrom_tx.into())].into()));
     handle.answer_on(VHF, port::Answers { address: Some(id("NJ7P")), ..port::Answers::default() });
 
     handle.route_frame(VHF, &ui_from_n7lem("NODES", urf_protocol::ax25::Pid::NetRom, b"nodes"));
@@ -1649,7 +1650,7 @@ fn a_nodes_broadcast_is_not_kept_for_a_node_that_does_no_netrom() {
 fn a_nodes_broadcast_the_routers_tap_has_no_room_for_is_lost() {
     let (handle, _mgmt_rx, _port_rxs) = test_handle(&["NJ7P"]);
     let (netrom_tx, netrom_rx) = crossbeam_channel::bounded(1);
-    let handle = handle.with_taps(Taps([(Owner::Netrom, netrom_tx)].into()));
+    let handle = handle.with_taps(Taps([(Owner::Netrom, netrom_tx.into())].into()));
 
     for info in [b"first", b"later"] {
         handle.route_frame(VHF, &ui_from_n7lem("NODES", urf_protocol::ax25::Pid::NetRom, info));
@@ -1663,7 +1664,7 @@ fn a_nodes_broadcast_the_routers_tap_has_no_room_for_is_lost() {
 fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_anyone_else() {
     let (handle, mgmt_rx, _port_rxs) = test_handle(&["NJ7P"]);
     let (netrom_tx, _netrom_rx) = crossbeam_channel::unbounded();
-    let handle = handle.with_taps(Taps([(Owner::Netrom, netrom_tx)].into()));
+    let handle = handle.with_taps(Taps([(Owner::Netrom, netrom_tx.into())].into()));
     let (_listener, calls) = handle.listeners().open(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(id("NJ7P")),
@@ -4150,7 +4151,7 @@ fn least_receive_limit_of_link(mgmt_rx: &crossbeam_channel::Receiver<Command>) -
 fn a_link_to_a_neighbor_with_long_info_fields_takes_260_octets_whichever_end_places_it() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let (rose, _rose) = crossbeam_channel::bounded(1);
-    let handle = handle.with_taps(Taps([(Owner::Rose, rose)].into()));
+    let handle = handle.with_taps(Taps([(Owner::Rose, rose.into())].into()));
     let neighbors = [Via { id: id("KZ2X"), port: VHF }, Via { id: id("VK2DOT"), port: VHF }];
     handle.neighbors_are(Owner::Rose, BTreeSet::from(neighbors));
     let options = link_option(ax25::wire::Workaround::LongInfoFields);
@@ -4196,7 +4197,7 @@ fn segments_unnegotiated_on_link(mgmt_rx: &crossbeam_channel::Receiver<Command>)
 fn a_link_to_a_neighbor_with_segment_unnegotiated_says_so_whichever_end_places_it() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let (rose, _rose) = crossbeam_channel::bounded(1);
-    let handle = handle.with_taps(Taps([(Owner::Rose, rose)].into()));
+    let handle = handle.with_taps(Taps([(Owner::Rose, rose.into())].into()));
     let neighbors = [Via { id: id("KZ2X"), port: VHF }, Via { id: id("VK2DOT"), port: VHF }];
     handle.neighbors_are(Owner::Rose, BTreeSet::from(neighbors));
     let options = link_option(ax25::wire::Workaround::SegmentUnnegotiated);
@@ -4643,7 +4644,8 @@ fn beside_a_rose_node(
     };
     let node =
         crate::identity::Identity { rose: Some(node), ..crate::identity::Identity::default() };
-    let (handle, mgmt_rx, sent) = beside_a_node(Taps([(Owner::Rose, rose)].into()), node, uhf);
+    let (handle, mgmt_rx, sent) =
+        beside_a_node(Taps([(Owner::Rose, rose.into())].into()), node, uhf);
     handle.neighbors_are(Owner::Rose, [VHF, UHF].map(|port| Via { id: id(PEER), port }).into());
     (handle, mgmt_rx, sent)
 }
@@ -4662,7 +4664,7 @@ fn beside_a_netrom_node() -> (
     let node =
         crate::identity::Identity { netrom: Some(node), ..crate::identity::Identity::default() };
     let (handle, mgmt_rx, sent) =
-        beside_a_node(Taps([(Owner::Netrom, netrom)].into()), node, "KZ2X-2");
+        beside_a_node(Taps([(Owner::Netrom, netrom.into())].into()), node, "KZ2X-2");
     handle.neighbors_are(Owner::Netrom, [VHF, UHF].map(|port| Via { id: id(PEER), port }).into());
     (handle, mgmt_rx, sent)
 }
@@ -5322,7 +5324,7 @@ fn a_clear_channel_is_told_to_netrom_and_rose_where_the_port_runs_them_and_not_t
     let (handle, _mgmt_rx, _port_rxs) = test_handle(&["vhf", "uhf"]);
     let owners = [Owner::Netrom, Owner::Rose, Owner::Flexnet];
     let heard = owners.map(|owner| (owner, crossbeam_channel::unbounded()));
-    let taps = Taps(heard.iter().map(|(owner, (tap, _))| (*owner, tap.clone())).collect());
+    let taps = Taps(heard.iter().map(|(owner, (tap, _))| (*owner, tap.clone().into())).collect());
     let handle = handle.with_taps(taps);
     let node = id("NJ7P");
     handle.mac(VHF).unwrap().answer(port::Answers {

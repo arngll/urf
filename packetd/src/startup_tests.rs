@@ -53,7 +53,7 @@ fn started_with(rose: &str, digipeat: config::Digipeat) -> Started {
         },
     };
     let (users_tx, users) = crossbeam_channel::bounded(1);
-    let rose = config.rose.as_ref().map(|_| (Owner::Rose, crossbeam_channel::bounded(1).0));
+    let rose = config.rose.as_ref().map(|_| (Owner::Rose, switch::Tap::default()));
     let taps = switch::Taps(rose.into_iter().collect());
     let (switch, commands) = switch_over(&config, &[port], taps, users_tx);
     switch.start_ports();

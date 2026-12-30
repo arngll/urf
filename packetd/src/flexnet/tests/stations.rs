@@ -68,7 +68,7 @@ impl Station {
         let (switch, asked) = switch::Handle::new(ports, own);
         let (tap_tx, tap) = crossbeam_channel::unbounded();
         let (netrom_tx, netrom) = crossbeam_channel::unbounded();
-        let taps = [(Owner::Netrom, netrom_tx), (Owner::Flexnet, tap_tx)];
+        let taps = [(Owner::Netrom, netrom_tx.into()), (Owner::Flexnet, tap_tx.into())];
         let taps = switch::Taps(taps.into());
         let switch = switch.with_taps(taps);
         let neighbors = node.neighbors.iter().map(|neighbor| neighbor.at);

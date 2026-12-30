@@ -112,7 +112,7 @@ impl LinkThread {
 impl LinkThread {
     fn runs_with_tap(&mut self, owner: Owner, tap: crossbeam_channel::Sender<switch::FromLink>) {
         self.switch.mac(self.key.port).expect("the link's port").also_runs(owner);
-        self.taps.0.insert(owner, tap);
+        self.taps.0.insert(owner, tap.into());
     }
 
     fn reap_if_idle_at(&mut self, now: Instant) {
@@ -2536,7 +2536,7 @@ fn a_netrom_write_on_a_compressing_link_goes_out_uncompressed_under_its_pid() {
 fn a_compressed_batch_carrying_netrom_reaches_the_netrom_tap() {
     let mut peer = Peer::connected(true);
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
-    peer.lt.taps.0.insert(Owner::Netrom, netrom_tx);
+    peer.lt.taps.0.insert(Owner::Netrom, netrom_tx.into());
     let data = counted_lines(600);
     assert_eq!(peer.sends(&compressed_batch_under(Pid::NetRom, &data)), vec![]);
     assert_eq!(next_tapped(&netrom_rx).data, data);
@@ -2813,7 +2813,7 @@ fn a_netrom_frame_on_a_port_with_netrom_off_is_dropped_and_the_text_after_it_rea
     let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(up()));
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
-    lt.taps.0.insert(Owner::Netrom, netrom_tx);
+    lt.taps.0.insert(Owner::Netrom, netrom_tx.into());
     let address_alone = port::Answers { address: Some(id("NJ7P")), ..port::Answers::default() };
     assert!(lt.switch.answer_on(port::num(1), address_alone));
 
@@ -2829,7 +2829,7 @@ fn a_netrom_frame_reaches_its_tap_while_text_waits_for_the_session() {
     let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(up()));
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
-    lt.taps.0.insert(Owner::Netrom, netrom_tx);
+    lt.taps.0.insert(Owner::Netrom, netrom_tx.into());
 
     // The session stops reading with its channel full of text.
     for n in 0..UP_CAPACITY {
@@ -2909,7 +2909,7 @@ fn the_pid_of_a_layer_the_port_does_not_run_is_nobodys_whatever_tap_there_is() {
     for (owner, place) in [(Owner::Rose, None), (Owner::Flexnet, Some(a_clients))] {
         let (mut lt, _frame_tx, _port_rx, _session) = connected_with_session();
         let (tap, tapped) = crossbeam_channel::unbounded();
-        lt.taps.0.insert(owner, tap.clone());
+        lt.taps.0.insert(owner, tap.clone().into());
         let pid = owner.pid();
         assert_eq!(lt.taker(pid), place);
         let log = logged_at(tracing::Level::DEBUG, || {
@@ -2931,7 +2931,7 @@ fn rose_frames_on_a_port_that_runs_no_rose_do_not_hold_up_the_text_behind_them()
     let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(up()));
     let (rose_tx, rose_rx) = crossbeam_channel::bounded(1);
-    lt.taps.0.insert(Owner::Rose, rose_tx);
+    lt.taps.0.insert(Owner::Rose, rose_tx.into());
 
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"one"));
     deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::X25Plp, b"two"));
@@ -2948,7 +2948,7 @@ fn what_waits_for_the_tap_of_a_layer_the_port_has_stopped_running_does_not_hold_
     rose_tx.send(switch::FromLink::ChannelClear(port::num(1))).unwrap();
     let (mut lt, frame_tx, _router) = calling_n7lem_for_the_router(rose_tx);
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
-    lt.taps.0.insert(Owner::Netrom, netrom_tx);
+    lt.taps.0.insert(Owner::Netrom, netrom_tx.into());
     lt.switch.neighbors_are(Owner::Rose, [n7lem()].into());
     n7lem_answers(&mut lt, &frame_tx);
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
@@ -2963,7 +2963,7 @@ fn what_waits_for_the_tap_of_a_layer_the_port_has_stopped_running_does_not_hold_
 fn the_first_netrom_frame_brings_the_router_an_end_that_writes_down_the_link() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
-    lt.taps.0.insert(Owner::Netrom, netrom_tx);
+    lt.taps.0.insert(Owner::Netrom, netrom_tx.into());
     deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA for the SABM");
 
@@ -3364,7 +3364,7 @@ fn refuses_a_session_beside(owner: Owner) {
 fn text_nobody_serves_on_a_link_the_router_uses_is_dropped_and_the_link_stays() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
-    lt.taps.0.insert(Owner::Netrom, netrom_tx);
+    lt.taps.0.insert(Owner::Netrom, netrom_tx.into());
     deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA");
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
@@ -3397,7 +3397,7 @@ fn text_on_a_link_the_router_placed_reaches_no_listener_and_the_link_stays() {
         Instant::now(),
     );
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
-    lt.taps.0.insert(Owner::Netrom, netrom_tx);
+    lt.taps.0.insert(Owner::Netrom, netrom_tx.into());
     let (_listener, calls) = lt.switch.listeners().open(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(id("NJ7P")),
@@ -3488,7 +3488,7 @@ fn peer_starts_the_link_over(lt: &mut LinkThread, frame_tx: &FrameTx) {
 fn check_the_router_is_told_that_the_link_started_over(starts_over: fn(&mut Layer3)) {
     let mut link = Layer3::beside_text();
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
-    link.lt.taps.0.insert(Owner::Netrom, netrom_tx);
+    link.lt.taps.0.insert(Owner::Netrom, netrom_tx.into());
     link.lt.switch.neighbors_are(Owner::Netrom, [n7lem()].into());
     starts_over(&mut link);
     assert!(link.lt.is_up());
@@ -3526,7 +3526,7 @@ fn the_router_is_told_that_a_link_a_neighbor_had_taken_nothing_on_started_over_a
 fn the_router_is_told_that_a_link_started_over_between_the_frames_before_and_after() {
     let (mut lt, frame_tx, _port_rx, _netrom_rx) = layer3_link();
     let (netrom_tx, netrom_rx) = crossbeam_channel::bounded(1);
-    lt.taps.0.insert(Owner::Netrom, netrom_tx);
+    lt.taps.0.insert(Owner::Netrom, netrom_tx.into());
     lt.switch.neighbors_are(Owner::Netrom, [n7lem()].into());
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"fills the tap"));
     deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::NetRom, b"before"));
@@ -3612,7 +3612,7 @@ fn a_link_a_peer_opened_offers_the_connection_when_it_comes_up() {
 fn a_link_nobody_listens_for_waits_for_its_first_frame_to_say_what_it_is() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
-    lt.taps.0.insert(Owner::Netrom, netrom_tx);
+    lt.taps.0.insert(Owner::Netrom, netrom_tx.into());
 
     // Nobody is listening for the address the peer dialled, and
     // the link stays: a NET/ROM neighbor's link is claimed by its
@@ -5025,7 +5025,7 @@ fn a_link_put_through_to_a_user_gives_its_session_frames_of_every_pid() {
     let (mut lt, frame_tx, _port_rx, mut session) = put_through_to_a_user();
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
     let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
-    lt.taps.0.insert(Owner::Netrom, netrom_tx);
+    lt.taps.0.insert(Owner::Netrom, netrom_tx.into());
     lt.runs_with_tap(Owner::Rose, rose_tx);
     let pids = [Pid::NetRom, Pid::X25Plp, Pid::ArpaInternet, Pid::Other(0x42), Pid::NoLayer3];
     for (ns, pid) in (0..).zip(pids) {
@@ -5091,7 +5091,7 @@ fn under(pid: u8, data: &'static [u8]) -> Received {
 fn a_stations_every_pid_session_is_given_every_pid_nobody_lists_in_link_order() {
     let (mut lt, frame_tx, _port_rx, mut session) = connected_with_every_pid(test_link_params());
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
-    lt.taps.0.insert(Owner::Netrom, netrom_tx);
+    lt.taps.0.insert(Owner::Netrom, netrom_tx.into());
     let calls = listing_at_nj7p(&lt, &[0xCC]);
     let frames = [(0xCD, b"arp"), (0xCC, b"ip4"), (0xF0, b"txt"), (0xCF, b"net"), (0x42, b"etc")];
     for (ns, (pid, data)) in (0..).zip(frames) {
@@ -5224,7 +5224,7 @@ fn layer3_link() -> (
         Instant::now(),
     );
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
-    lt.taps.0.insert(Owner::Netrom, netrom_tx);
+    lt.taps.0.insert(Owner::Netrom, netrom_tx.into());
     deliver(&mut lt, &frame_tx, &sabm_frame());
     assert!(is_ua(sent(&port_rx, "UA for the SABM").control()));
     (lt, frame_tx, port_rx, netrom_rx)
@@ -5282,7 +5282,7 @@ fn a_link_flexnet_uses_gives_each_layer_its_frames_and_flexnet_only_its_own() {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let (mut lt, frame_tx, _flexnet, flexnet_rx) = calling_n7lem_for_flexnet();
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
-    lt.taps.0.insert(Owner::Netrom, netrom_tx);
+    lt.taps.0.insert(Owner::Netrom, netrom_tx.into());
     n7lem_answers(&mut lt, &frame_tx);
     assert_eq!(told_flexnet(&flexnet_rx), [(key, CameUp::Called)]);
 
@@ -5414,7 +5414,7 @@ fn shared_link() -> (
     let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(up()));
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
-    lt.taps.0.insert(Owner::Netrom, netrom_tx);
+    lt.taps.0.insert(Owner::Netrom, netrom_tx.into());
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
     let mut router = next_tapped(&netrom_rx).session.expect("the router's end");
     assert_eq!(router.try_recv(), Some(up()));
@@ -5536,7 +5536,7 @@ fn a_link_only_layer3_used_ends_once_it_has_finished_and_what_it_sent_is_acknowl
 fn a_layer3_frame_either_way_puts_a_link_layer3_had_finished_with_in_use_again() {
     let heard = |lt: &mut LinkThread, frames: &FrameTx| {
         let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
-        lt.taps.0.insert(Owner::Netrom, netrom_tx);
+        lt.taps.0.insert(Owner::Netrom, netrom_tx.into());
         stepped(lt, Instant::now());
         deliver(lt, frames, &i_frame_with(1, Pid::NetRom, b"more"));
         next_tapped(&netrom_rx).session.expect("the router's end")

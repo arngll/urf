@@ -140,13 +140,13 @@ fn waiting_station_over(
         (VHF, Arc::new(as_configured(port::Mac::station_for_tests("vhf", "NJ7P", vhf_tx)))),
         (UHF, Arc::new(port::Mac::station_for_tests("uhf", "NJ7P", uhf_tx))),
     ]);
-    let (netrom_tx, netrom_tap) = crossbeam_channel::bounded(1024);
-    let (rose_tx, rose_tap) = crossbeam_channel::bounded(1024);
-    let (flexnet_tx, flexnet_tap) = crossbeam_channel::bounded(1024);
+    let netrom_tap = switch::Tap::default();
+    let rose_tap = switch::Tap::default();
+    let flexnet_tap = switch::Tap::default();
     let taps = [
-        netrom.map(|_| (Owner::Netrom, netrom_tx)),
-        rose.then_some((Owner::Rose, rose_tx)),
-        flexnet.then_some((Owner::Flexnet, flexnet_tx)),
+        netrom.map(|_| (Owner::Netrom, netrom_tap.clone())),
+        rose.then_some((Owner::Rose, rose_tap.clone())),
+        flexnet.then_some((Owner::Flexnet, flexnet_tap.clone())),
     ];
     let taps = switch::Taps(taps.into_iter().flatten().collect());
     let (switch, management) = switch::Handle::waiting(Arc::new(ports), id("NJ7P"));

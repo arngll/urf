@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use strum::IntoEnumIterator;
 use urf::ax25::codec::{Frame, Unnumbered};
 use urf::netrom::Alias;
+use urf::netrom::codec::nodes::Nodes;
 use urf::netrom::routing::Quality;
 use urf::rose::codec::facility::{Facilities, Party};
 use urf::rose::codec::packet::{Packet, PacketBody};
@@ -35,7 +36,7 @@ struct Station {
     management: crossbeam_channel::Receiver<switch::Command>,
 }
 
-pub(crate) fn netrom(tap: crossbeam_channel::Receiver<switch::FromLink>) -> Netrom {
+pub(crate) fn netrom(tap: switch::Tap) -> Netrom {
     Netrom {
         config: NetromConfig {
             quality: Quality::new(200).expect("a quality"),
@@ -55,7 +56,7 @@ pub(crate) fn netrom(tap: crossbeam_channel::Receiver<switch::FromLink>) -> Netr
     }
 }
 
-pub(crate) fn rose(tap: crossbeam_channel::Receiver<switch::FromLink>) -> Rose {
+pub(crate) fn rose(tap: switch::Tap) -> Rose {
     let config = RoseConfig {
         params: protocol::rose::state::Params::default(),
         out_of_order: Duration::from_secs(60),
@@ -81,12 +82,15 @@ fn waiting_station() -> Station {
 }
 
 fn waiting_station_doing(configure: impl FnOnce(&mut Netrom)) -> Station {
+    waiting_station_tapped(switch::Tap::default(), configure)
+}
+
+fn waiting_station_tapped(tap: switch::Tap, configure: impl FnOnce(&mut Netrom)) -> Station {
     let (wire_tx, wire) = crossbeam_channel::unbounded();
     let mac = Arc::new(port::Mac::for_tests("vhf", id("NJ7P-1"), wire_tx));
-    let (tap_tx, tap) = crossbeam_channel::bounded(1024);
     let ports = Arc::new(BTreeMap::from([(VHF, mac)]));
     let (switch, management) = switch::Handle::waiting(ports, id("NJ7P"));
-    let switch = switch.with_taps(switch::Taps([(Owner::Netrom, tap_tx)].into()));
+    let switch = switch.with_taps(switch::Taps([(Owner::Netrom, tap.clone())].into()));
     let mut netrom = netrom(tap);
     configure(&mut netrom);
     Station {
@@ -187,6 +191,42 @@ fn a_former_neighbor_is_refused_once_the_node_does_no_netrom() {
     sabm_from_vk2aaa(&station);
     assert_eq!(new_links(&station), [], "no link for a network layer that is not running");
     assert!(answered_dm(&station), "the SABM is refused");
+    station.stack.shutdown();
+}
+
+fn razors_nodes_from(neighbor: &str) -> switch::FromLink {
+    let alias = Alias::new("RAZOR").expect("an alias");
+    let nodes = Nodes { alias, entries: vec![] };
+    let via = Via { id: id(neighbor), port: VHF };
+    switch::FromLink::Nodes { via, info: nodes.encode().into() }
+}
+
+#[test]
+fn what_is_tapped_for_a_node_that_is_gone_ends_there_and_the_next_node_reads_none_of_it() {
+    let tap = switch::Tap::default();
+    let station = waiting_station_tapped(tap.clone(), |_| {});
+    station.stack.start_ports();
+    station.stack.configure(None, answering_on_vhf(Some(node()))).expect("configured");
+    station.stack.configure(None, answering_on_vhf(None)).expect("configured");
+    let (link, session) = session::attach();
+    let key = switch::LinkKey::between(VHF, "VK2AAA", "NJ7P-1");
+    let data = bytes::Bytes::from_static(b"left behind");
+    let tapped = switch::Tapped { key, data, session: Some(session) };
+    let _ = tap.try_send(switch::FromLink::Frame(tapped));
+    let _ = tap.try_send(razors_nodes_from("VK2AAA"));
+    assert!(link.room().is_err(), "the link is told that nobody has its session");
+
+    station.stack.configure(None, answering_on_vhf(Some(node()))).expect("configured");
+    tap.try_send(razors_nodes_from("VK2BBB")).expect("the router is running");
+    let router = station.stack.router().expect("running");
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let heard = testkit::polled(Duration::from_secs(5), || {
+        let routes = runtime.block_on(router.routes()).expect("the router runs");
+        let heard: Vec<station::Id> = routes.destinations.iter().map(|to| to.station).collect();
+        heard.contains(&id("VK2BBB")).then_some(heard)
+    });
+    let heard = heard.expect("the running router reads its tap");
+    assert!(!heard.contains(&id("VK2AAA")), "{heard:?}");
     station.stack.shutdown();
 }
 
@@ -337,22 +377,22 @@ fn rose_station() -> Station {
     rose_station_with_its_tap().0
 }
 
-fn rose_station_with_its_tap() -> (Station, crossbeam_channel::Sender<switch::FromLink>) {
+fn rose_station_with_its_tap() -> (Station, switch::Tap) {
     rose_station_speaking(BTreeMap::new())
 }
 
 fn rose_station_speaking(
     versions: BTreeMap<station::Id, protocol::ax25::Version>,
-) -> (Station, crossbeam_channel::Sender<switch::FromLink>) {
+) -> (Station, switch::Tap) {
     let (wire_tx, wire) = crossbeam_channel::unbounded();
     let mac = port::Mac::for_tests("vhf", id("NJ7P-1"), wire_tx).with_peer_versions(versions);
     let mac = Arc::new(mac);
-    let (tap_tx, tap) = crossbeam_channel::bounded(1024);
+    let tap = switch::Tap::default();
     let (switch, management) =
         switch::Handle::new(Arc::new(BTreeMap::from([(VHF, mac)])), id("NJ7P"));
-    let switch = switch.with_taps(switch::Taps([(Owner::Rose, tap_tx.clone())].into()));
-    let stack = Stack::new(switch.clone(), None, Some(rose(tap)), None);
-    (Station { stack, switch, wire, management }, tap_tx)
+    let switch = switch.with_taps(switch::Taps([(Owner::Rose, tap.clone())].into()));
+    let stack = Stack::new(switch.clone(), None, Some(rose(tap.clone())), None);
+    (Station { stack, switch, wire, management }, tap)
 }
 
 fn rose_node() -> Identity {
@@ -459,11 +499,11 @@ fn a_port_takes_260_octets_only_on_a_link_to_a_neighbor_with_long_info_fields() 
 
 struct RoseNeighbor {
     link: session::Attachment,
-    tap: crossbeam_channel::Sender<switch::FromLink>,
+    tap: switch::Tap,
 }
 
 impl RoseNeighbor {
-    fn up(link: session::Attachment, tap: crossbeam_channel::Sender<switch::FromLink>) -> Self {
+    fn up(link: session::Attachment, tap: switch::Tap) -> Self {
         let effective = session::Effective {
             modulus: urf_protocol::ax25::Modulus::Mod8,
             window: 4,
@@ -486,7 +526,7 @@ impl RoseNeighbor {
     fn sends(&self, packet: &Packet) {
         let key = switch::LinkKey { port: VHF, remote: id("VK2AAA"), local: id("NJ7P-1") };
         let tapped = switch::Tapped { key, data: packet.encode().into(), session: None };
-        self.tap.send(switch::FromLink::Frame(tapped)).expect("ROSE is running");
+        self.tap.try_send(switch::FromLink::Frame(tapped)).expect("ROSE is running");
     }
 
     fn next_heard(&self) -> Packet {
@@ -800,16 +840,16 @@ fn a_rose_frame_on_a_link_left_at_the_nodes_old_address_ends_that_link() {
     on_the_air.stop();
 }
 
-fn flexnet_station() -> (Station, crossbeam_channel::Sender<switch::FromLink>) {
+fn flexnet_station() -> (Station, switch::Tap) {
     let (wire_tx, wire) = crossbeam_channel::unbounded();
     let mac = Arc::new(port::Mac::for_tests("vhf", id("NJ7P-1"), wire_tx));
-    let (tap_tx, tap) = crossbeam_channel::bounded(1024);
+    let tap = switch::Tap::default();
     let ports = Arc::new(BTreeMap::from([(VHF, mac)]));
     let (switch, management) = switch::Handle::new(ports, id("NJ7P"));
-    let taps = switch::Taps([(Owner::Flexnet, tap_tx.clone())].into());
+    let taps = switch::Taps([(Owner::Flexnet, tap.clone())].into());
     let switch = switch.with_taps(taps);
-    let stack = Stack::new(switch.clone(), None, None, Some(tap));
-    (Station { stack, switch, wire, management }, tap_tx)
+    let stack = Stack::new(switch.clone(), None, None, Some(tap.clone()));
+    (Station { stack, switch, wire, management }, tap)
 }
 
 fn flexnet_node(lowest: Ssid, role: Role) -> Identity {

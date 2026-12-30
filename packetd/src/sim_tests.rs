@@ -171,8 +171,8 @@ impl Station {
         let (switch, commands) =
             switch::Handle::new(Arc::new(BTreeMap::from([(PORT, Arc::new(mac))])), id);
         let taps = [
-            (plan.protocol == Protocol::Netrom).then_some((Owner::Netrom, tap_tx.clone())),
-            rose.then_some((Owner::Rose, tap_tx)),
+            (plan.protocol == Protocol::Netrom).then_some((Owner::Netrom, tap_tx.clone().into())),
+            rose.then_some((Owner::Rose, tap_tx.into())),
         ];
         let switch = switch.with_taps(Taps(taps.into_iter().flatten().collect()));
         switch
