@@ -1,4 +1,4 @@
-# packetd's switch: frames between ports, and the choice of a port
+# packetd's switch: frames between switched ports
 
 This is a design for the owner to edit and approve.  The first of its
 stages, which is the IP modem's part, is built.  Nothing of the switch in
@@ -87,41 +87,41 @@ tree and sends no hellos.
 
 ## The switch in packetd
 
-### Bridged ports
+### Switched ports
 
 Nothing passes between two ports unless the operator says so.  A port
-block names the bridge it belongs to, and the ports that name the same
-bridge are joined:
+block names the switch it belongs to, and the ports that name the same
+switch are joined:
 
 ```kdl
 port "vhf" {
-    bridge "lan"
+    switch "lan"
 }
 port "uhf" {
-    bridge "lan"
+    switch "lan"
 }
 ```
 
-A port that names no bridge behaves as it does today.  packetd refuses
-at start a bridge with one port.
+A port that names no switch behaves as it does today.  packetd refuses
+at start a switch with one port.
 
 ### What it learns
 
 A station is an ARNGLL address.  From every ARNGLL frame it hears on a
-bridged port, the switch learns that the stations that have handled the
+switched port, the switch learns that the stations that have handled the
 frame are at that port: the source, the relay when the direction bit
 says the relay sent it, and for an acknowledgment the station that
 acknowledges.  A learned station is forgotten after an hour of silence,
-and a bridge remembers at most 1024.  A frame the port's security
+and a switch remembers at most 1024.  A frame the port's security
 refuses teaches nothing.
 
 ### Where a frame goes
 
-A frame heard on a bridged port that is not for this station, and is
+A frame heard on a switched port that is not for this station, and is
 not this station's to relay, goes to the first of these that applies.
 
 1. A frame for the broadcast address or a multicast address goes to
-   every other port of the bridge.  The station also takes it for
+   every other port of the switch.  The station also takes it for
    itself, as it does today.
 2. An acknowledgment goes to the port on which the frame it answers
    arrived.
@@ -160,21 +160,41 @@ the bit set and does not itself acknowledge; a switch is less than a
 relay, and the same holds.  The cost is time: the acknowledgment
 reaches the sender only after the frame has crossed the other channel
 and the acknowledgment has crossed both, and the sender cannot overhear
-the copy on the other channel as it can overhear a relay's.  The first
-open point is about this.
+the copy on the other channel as it can overhear a relay's.  A frame
+that asks for an acknowledgment crosses the switch all the same, as the
+owner settled on 30 December 2026: the sender's retries cover the
+delay, at the cost that the frame may be sent twice.
 
 ### AX.25
 
-The switch does not bridge AX.25 frames.  An AX.25 frame names its
-path, a digipeater marks its hop, and the link's timers reckon with the
-hops in the path.  A station on another port is reached through this
-station as a digipeater or through a network layer, as today.
+Switching is a matter of layer two, and AX.25 is a layer two as ARNGLL
+is, so the switch is to carry AX.25 frames by the same rules.  That is
+a later stage and is not part of the first.  Until it is built, a
+station on another port is reached through this station as a digipeater
+or through a network layer, as today.
+
+Nothing in the rules above is ARNGLL's alone.  A station is then an
+address of either protocol, as it already is in the modem's table, and
+the table under "What the modem keeps" says for each protocol which
+stations have handled a frame and which station is next.  The switch
+learns the first and sends the frame toward the second.  For AX.25 the
+next station is the first digipeater that has not repeated the frame,
+or the destination.  A frame whose next station is an address of ours
+is taken or digipeated as today and is not switched.
+
+Two things are AX.25's own and have to be settled when that stage is
+designed.  AX.25 has no group addresses, so which UI frames go to every
+other port needs a rule; the modem has the `broadcast` line for it.
+And a link reckons its first T1 for one channel, while a frame across
+the switch crosses two; the smoothed round trip corrects T1 once an
+exchange has been timed.
 
 ### The spanning tree
 
-Two stations that each bridge the same two channels send a group frame
-around forever, because ARNGLL does not count the hops a frame has made.
-A station that does not bridge cannot be part of a loop.  So the tree is
+Two stations that each switch between the same two channels send a
+group frame around forever, because ARNGLL does not count the hops a
+frame has made.  A station that does not switch cannot be part of a
+loop.  So the tree is
 a matter between switches, and it is kept by the algorithm Ethernet
 bridges use (IEEE 802.1D).  The rules below are that algorithm in this
 document's words.  The standard's text was not read for this draft, and
@@ -182,7 +202,7 @@ nothing here is quoted from it.
 
 Each switch has an identity, which is the station's ARNGLL address, and
 the switch with the least identity is the root of the tree.  Each switch
-says in a hello, on every bridged port, what it believes: who the root
+says in a hello, on every switched port, what it believes: who the root
 is, how many switches lie between it and the root, who it is, and which
 of its ports the hello left by.  A switch that hears a hello on a port
 keeps the best one heard there.  From what it has kept it finds the
@@ -215,63 +235,6 @@ takes and does not send on.  Its form and its period are open; a hello
 is air time on a radio channel, and the period that suits an Ethernet
 does not suit 1200 baud.
 
-## Layer three over more than one port
-
-The owner added, on the same day, what a switch in packetd makes
-possible beyond ARNGLL:
-
-> By putting a switch into packetd, however, we can do things like
-> dynamically switch between two paths when routing layer three packets,
-> based on dynamic channel conditions.  If we were passing over an RF
-> link on 2m and that gets congested but a link to the same distant end
-> is available on 70cm, we can start routing over that.  This suggests a
-> table of known nodes per protocol per port with weighted preferences
-> between them.  Note that net/ROM already does something similar.
-
-This section says what exists and what the table would be.  It is a
-direction to design, and less worked out than the bridging above.
-
-What exists.  Each network layer names a neighbor by its address and a
-port.  NET/ROM keeps, for each destination, routes through several
-neighbors, each with a quality, and uses the best.  A station heard on
-two ports is two neighbors to it, so a destination behind that station
-already has a route by each port.  But a neighbor's quality is the
-quality the operator gave its port, and it does not move with the
-channel; only INP3's measured time does.  A ROSE route and a FlexNet
-neighbor each name one port.
-
-What the switch knows that the layers do not is the state of each
-channel and of each link on it: how much of the time the modem reports
-the channel busy, how often a link's frames are sent again, and the
-round trip a link has smoothed for its T1.
-
-The table.  The switch keeps, for each protocol, each node that is known
-and each port it can be reached on, a weight.  The operator gives each
-port a preference, and the weight is that preference lowered by what the
-channel and the link are doing now.  A network layer that has data for a
-neighbor asks the switch which port to use and does not fix one itself.
-A node is the same node on two ports when its address is the same.
-
-What has to be settled before this is designed:
-
-- What moves.  A link is an AX.25 connection on one port.  Using another
-  port means another link, placed when it is wanted or kept up beside
-  the first.  A NET/ROM datagram can go by either link at any time.  A
-  ROSE call is a virtual circuit on one link and cannot move while it is
-  up, so only a new call can choose.  FlexNet measures each link's time
-  itself and routes by it, so for FlexNet the table may add nothing but
-  a second port for a neighbor.
-- How quickly it moves.  A weight that follows every busy second makes
-  traffic flap between the channels, and each change reorders what is
-  in flight.  The hold that FlexNet and INP3 put on a change is the kind
-  of rule it needs, and it is the part a model has to bound.
-- What the weights are made of, and whether one figure can stand for a
-  busy channel and a lossy link at once.
-- Where NET/ROM's own qualities go.  If the switch chooses the port,
-  NET/ROM's routes name a neighbor and the port is no longer part of
-  what it advertises or stores, which is a change to its table and to
-  its models.
-
 ## What a client sees
 
 Nothing new.  A frame for this station is taken as it is today, and a
@@ -280,7 +243,7 @@ client's ARNGLL packet is sent on the port the client names.
 ## Models and tests
 
 Each part is modeled before it is built, as NET/ROM and ROSE routing
-are.  For bridging, a model `arngll_bridge.tla` in
+are.  For switching, a model `arngll_switch.tla` in
 `docs/packetd/formal/` has a few switches joined in a triangle of
 channels, a station or two on each,
 hellos that can be lost, and frames for a group, for one station and
@@ -299,7 +262,7 @@ a port that serves before it has waited, a port that opens when its
 hellos stop, a frame sent back to the port it arrived on.
 
 The code is tested as the model is stepped, and two packetd stations
-joined through channels of the IP modem show a frame crossing a bridge.
+joined through channels of the IP modem show a frame crossing a switch.
 That is the use the modem's ARNGLL table is for.
 
 ## Stages
@@ -308,42 +271,31 @@ That is the use the modem's ARNGLL table is for.
    `arngll=#true`.  This stage is built, and ARNGLL can be tested over
    the modem.
 2. The model.
-3. Bridged ports, learning, where a frame goes, hellos and the tree,
-   together.  Bridging without the tree fails open, so it is not built
-   as a stage of its own.
+3. Switched ports, learning, where a frame goes, hellos and the tree,
+   together, for ARNGLL frames.  Switching without the tree fails open,
+   so it is not built as a stage of its own.
+4. AX.25 frames across the switch.  Later.
 
 ## Open points
 
-1. Whether a frame that asks for an acknowledgment should cross a
-   bridge at all.  The sender waits for an acknowledgment for a time
-   reckoned for one channel, and across a bridge the frame and its
-   acknowledgment each cross two.  The draft sends it on and lets the
-   sender's retries cover the delay, which may send the frame twice.
-   The other ways are for the sender to wait longer when the station is
-   known to be behind a bridge, which it cannot know from the frame, or
-   for the switch to acknowledge and take the frame on as its own, which
-   makes it a relay and is what the owner ruled a relay does not do.
-2. Whether a frame for a station nobody has heard should go nowhere, as
+1. Whether a frame for a station nobody has heard should go nowhere, as
    written, or to every port as on an Ethernet.  One case needs an
    answer either way: packetd asks a station whose counter it does not
    know for a beacon, and the request is addressed to that station.  As
-   written, the request crosses a bridge only once something the station
+   written, the request crosses a switch only once something the station
    sent has been heard on the other side.
-3. Whether AX.25 frames should be bridged too.  The draft says no.
-4. The hello: its form, its period, and whether an operator should be
+2. Which AX.25 UI frames go to every other port of a switch, for the
+   stage that carries AX.25.
+3. The hello: its form, its period, and whether an operator should be
    able to choose the root.
-5. The word `bridge` in a port block.  The modem's word, `arngll=#true`
-   on the `broadcast` line, is built as written.
-6. A frame longer than the other port carries.  The draft has not said
+4. A frame longer than the other port carries.  The draft has not said
    what happens; dropping it and counting it is the plain answer, and a
    beacon's PHY-MTU is what a sender has to go by.
-7. Whether the modem should send an ARNGLL acknowledgment to every
+5. Whether the modem should send an ARNGLL acknowledgment to every
    address of a channel, as written, or remember where the frame it
    answers came from.  The first is simpler and is enough for a test,
    and it is what is built.
-8. Layer three over more than one port: the four points under that
-   heading.  It could be a document of its own once they are settled.
-9. The ARNGLL specification.  I searched it for bridging, switching,
+6. The ARNGLL specification.  I searched it for bridging, switching,
    forwarding and hops and found nothing; I did not read it through for
-   this draft, so whether it forbids or foresees a bridge is not
+   this draft, so whether it forbids or foresees a switch is not
    settled.
