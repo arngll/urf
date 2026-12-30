@@ -626,14 +626,14 @@ The node's commands are definitions files under
 `ubbnode/src/node/definitions/`, each bound to a command set in the
 directory above: `node.kdl` (`NodeCommands`, `node_commands.rs`),
 `station.kdl` (`StationCommands`, `station_commands.rs`), `ax25.kdl`,
-`netrom.kdl` and `rose.kdl` (`network_commands.rs`), `wp.kdl`, `cms.kdl`,
-`mail.kdl`, `chat.kdl`, `convers.kdl` and `aprs.kdl`
+`netrom.kdl`, `rose.kdl` and `flexnet.kdl` (`network_commands.rs`),
+`wp.kdl`, `cms.kdl`, `mail.kdl`, `chat.kdl`, `convers.kdl` and `aprs.kdl`
 (`service_commands.rs`), and, for a sysop, `sysop.kdl` (`SysopCommands`,
 `sysop_commands.rs`) and `aprs_sysop.kdl` (`AprsSysopCommands`,
 `service_commands.rs`).  `ui.kdl` has HELP, `?` and PASSWORD, which the
 text UI reads before the stack.  `?` prints the names of the commands the
-stack has, which each parser supplies (`CommandParser::names`).  `HELP` or
-`?`  with a word looks the word up as a call would and prints that
+stack has, which each parser supplies (`CommandParser::names`).  `HELP`
+or `?`  with a word looks the word up as a call would and prints that
 command's usage and help line, or what an abbreviation stands for.  The
 stack handles `def` and `end` itself: while a definition is open, every
 line the UI is given goes to it.

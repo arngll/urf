@@ -1,0 +1,7 @@
+binds "FlexnetCommands"
+command "fc" category="Session" returns="text" {
+    help "Call a station through the FlexNet network"
+    args {
+        param "address" type="station" help="The station to call"
+    }
+}

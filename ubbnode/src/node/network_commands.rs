@@ -27,10 +27,12 @@ use urf_mail::octets;
 pub(crate) const AX25: &str = include_str!("definitions/ax25.kdl");
 pub(crate) const NETROM: &str = include_str!("definitions/netrom.kdl");
 pub(crate) const ROSE: &str = include_str!("definitions/rose.kdl");
+pub(crate) const FLEXNET: &str = include_str!("definitions/flexnet.kdl");
 
 parsed_once! { pub(crate) fn ax25_definitions() -> Binding<Ax25Commands> = AX25; }
 parsed_once! { pub(crate) fn netrom_definitions() -> Binding<NetromCommands> = NETROM; }
 parsed_once! { pub(crate) fn rose_definitions() -> Binding<RoseCommands> = ROSE; }
+parsed_once! { pub(crate) fn flexnet_definitions() -> Binding<FlexnetCommands> = FLEXNET; }
 
 #[derive(Clone)]
 pub(crate) struct NetworkHandles {
@@ -76,7 +78,7 @@ impl Commands for Ax25Commands {
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         match self {
-            Self::Call(target) => Ok(target.call("AC", &context.packet, &context.config)),
+            Self::Call(target) => Ok(target.call("AC", &context.packet, &context.config).await),
         }
     }
 }
@@ -164,7 +166,7 @@ impl Commands for NetromCommands {
     ) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::Connect { dst } => {
-                Ok(Target::Netrom { dst }.call("NC", &context.packet, &context.config))
+                Ok(Target::Netrom { dst }.call("NC", &context.packet, &context.config).await)
             }
             Self::Nodes { node } => Ok(Evaluated::text(netrom_nodes(&context.packet, node).await)),
             Self::Routes => Ok(Evaluated::text(netrom_routes(&context.packet).await)),
@@ -226,7 +228,50 @@ impl Commands for RoseCommands {
     ) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::Call { dst, called } => {
-                Ok(Target::Rose { dst, called }.call("RC", &context.packet, &context.config))
+                Ok(Target::Rose { dst, called }.call("RC", &context.packet, &context.config).await)
+            }
+        }
+    }
+}
+
+const FLEXNET_SIGNATURES: &[Signature] = &[Signature {
+    operation: "fc",
+    params: &[Reads::required("address", ValueType::Station)],
+    quals: &[],
+}];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FlexnetCommands {
+    Connect { dst: station::Id },
+}
+
+impl Bound for FlexnetCommands {
+    const NAME: &'static str = "FlexnetCommands";
+
+    fn signatures() -> &'static [Signature] {
+        FLEXNET_SIGNATURES
+    }
+
+    fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        match operation {
+            "fc" => Ok(Self::Connect { dst: bound.station("address")? }),
+            other => Err(Diagnostic::unknown(other)),
+        }
+    }
+}
+
+#[async_trait]
+impl Commands for FlexnetCommands {
+    type Context = NetworkHandles;
+
+    async fn run(
+        self,
+        context: &mut Self::Context,
+        _state: &mut State,
+    ) -> Result<Evaluated, Diagnostic> {
+        match self {
+            Self::Connect { dst } => {
+                Ok(Target::Flexnet { dst }.call("FC", &context.packet, &context.config).await)
             }
         }
     }

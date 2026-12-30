@@ -69,6 +69,7 @@ Top:     AprsSysopCommands   — if the sysop's, and APRS is configured
          CmsCommands         — always present
          NetromCommands      — if the station has a NET/ROM node
          RoseCommands        — if the station has a ROSE node
+         FlexnetCommands     — if the station has a FlexNet node
          Enter (BBS)         — if mail is configured
          Enter (CHAT)        — if chat is configured
          Enter (CONVERS)     — if CONVERS is configured
@@ -97,8 +98,9 @@ These are the commands of each parser.  The definitions are in
 - Ports: PORTS, MHEARD and its variants
 - NET/ROM: NODES, LINKS, ROUTES
 
-**AX.25** (always present), **NET/ROM** and **ROSE** (each if configured):
-- AC, NC and RC, which place a call by that protocol
+**AX.25** (always present), **NET/ROM**, **ROSE** and **FlexNet** (each if
+configured):
+- AC, NC, RC and FC, which place a call by that protocol
   ([connect-commands](connect-commands.md))
 - NNODES and NROUTES, which list NET/ROM's tables
 

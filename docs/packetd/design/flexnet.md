@@ -618,8 +618,8 @@ The packet interface places a call for a user from a digipeater endpoint
 address in the path is the one that the endpoint is bound to.  It is never
 the node's lowest address, which no endpoint may bind.  The neighbors know
 the way back to it only if it is in the node's range, so the operator
-chooses a range that covers it.  The node program has no command yet that
-places such a call.
+chooses a range that covers it.  The node program's calls do not go from
+such an endpoint yet (urf-fxq.22).
 
 A call follows the table whatever its source is.  packetd does not check
 that the source, or our address in the path of a call for a user, is in the

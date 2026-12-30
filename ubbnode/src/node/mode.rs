@@ -19,7 +19,9 @@ use crate::session::mode::Next;
 use crate::session::mode::ServiceHandles;
 use crate::session::mode::StationView;
 
-use super::network_commands::{Ax25Commands, NetromCommands, NetworkHandles, RoseCommands};
+use super::network_commands::{
+    Ax25Commands, FlexnetCommands, NetromCommands, NetworkHandles, RoseCommands,
+};
 use super::node_commands::{NodeCommands, NodeHandles};
 use super::service_commands::{AprsCommands, CmsCommands, Enter, WpCommands, WpHandles};
 use super::station_commands::{StationCommands, StationHandles};
@@ -126,6 +128,12 @@ impl Wired {
         if self.station.config.rose.is_some() {
             parsers.push(Box::new(DefinitionsParser::<RoseCommands>::new(
                 network_commands::rose_definitions().clone(),
+                networks.clone(),
+            )));
+        }
+        if self.station.config.flexnet.is_some() {
+            parsers.push(Box::new(DefinitionsParser::<FlexnetCommands>::new(
+                network_commands::flexnet_definitions().clone(),
                 networks,
             )));
         }

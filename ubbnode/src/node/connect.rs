@@ -22,13 +22,15 @@ use winnow::prelude::*;
 use winnow::token::{take_till, take_while};
 
 /// The usage line shown when CONNECT cannot parse its arguments.
-pub(crate) const USAGE: &str = "C[ONNECT] address | port address [VIA digi,...] | x121 [address]";
+pub(crate) const USAGE: &str =
+    "C[ONNECT] address | *address | port address [VIA digi,...] | x121 [address]";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Target {
     Netrom { dst: station::Id },
     Ax25 { port: Option<port::Num>, dst: station::Id, via: Vec<station::Id> },
     Rose { dst: rose::Address, called: Option<station::Id> },
+    Flexnet { dst: station::Id },
 }
 
 struct Syntax {
@@ -85,6 +87,12 @@ impl Target {
     pub(crate) fn parse(text: impl AsRef<[u8]>) -> Result<Self, Diagnostic> {
         let mut input = CONNECT.utf8(text.as_ref().trim_ascii())?;
         let first = word.parse_next(&mut input).map_err(|_| CONNECT.usage())?;
+        if let Some(address) = first.strip_prefix('*') {
+            if address.is_empty() || !input.trim().is_empty() {
+                return Err(CONNECT.usage());
+            }
+            return Ok(Self::Flexnet { dst: CONNECT.station_id(address)? });
+        }
         if let Ok(dst) = first.parse::<rose::Address>() {
             let called = next_word(&mut input).map(|raw| CONNECT.station_id(raw)).transpose()?;
             if !input.trim().is_empty() {
@@ -130,7 +138,7 @@ impl Target {
         Ok(Self::Ax25 { port, dst, via })
     }
 
-    pub(crate) fn call(
+    pub(crate) async fn call(
         self,
         verb: &str,
         packet: &urf::packetd::Protocol,
@@ -155,6 +163,19 @@ impl Target {
                 Called::Ax25 { port: Some(port.to_owned()), dst, via }
             }
             Self::Rose { dst, called } => Called::Rose { dst, called },
+            Self::Flexnet { .. } if config.flexnet.is_none() => {
+                return Evaluated::text(format!("*** {verb}: this station does not do FlexNet\n"));
+            }
+            Self::Flexnet { dst } => {
+                let destinations = match packet.networks().await {
+                    Ok(networks) => networks.routes.flexnet,
+                    Err(why) => return Evaluated::text(format!("*** {verb}: {why}\n")),
+                };
+                if !destinations.iter().any(|known| known.addresses.contains(dst)) {
+                    return Evaluated::text(format!("*** {verb}: FlexNet has no route to {dst}\n"));
+                }
+                Called::Ax25 { port: None, dst, via: Vec::new() }
+            }
         };
         Evaluated {
             value: Some(Value::Text(format!("Connecting to {called}...\n").into())),

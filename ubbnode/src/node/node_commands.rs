@@ -167,7 +167,9 @@ impl NodeCommands {
             Self::Paclen { length: Some(n) } => Ok(Evaluated::text(state.apply_paclen(n))),
             Self::IdleTime { time: None } => Ok(Evaluated::text(state.idletime_status())),
             Self::IdleTime { time: Some(time) } => Ok(Evaluated::text(state.apply_idletime(time))),
-            Self::Connect(target) => Ok(target.call("CONNECT", &handles.packet, &handles.config)),
+            Self::Connect(target) => {
+                Ok(target.call("CONNECT", &handles.packet, &handles.config).await)
+            }
             Self::Version => Ok(Evaluated::text(commands::cmd_version())),
             Self::Date => {
                 Ok(Evaluated::text(format!("{}\n", commands::cmd_date(handles.clock.now()))))

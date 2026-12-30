@@ -1,11 +1,8 @@
 # Connect commands and each network's listings
 
-`AC`, `NC`, `RC`, `NNODES` and `NROUTES` are built, each in its
-protocol's definitions.  `FC`, the `*` of `CONNECT` and the listings of
-FlexNet and ROSE are not, so `NODES` and `ROUTES` print only NET/ROM's
-tables.  `urf::packetd::Protocol::networks` gives ubbnode what they need:
-FlexNet's destinations, ROSE's routes, the neighbors and the links to
-them.
+`CONNECT`, `AC`, `NC`, `RC`, `FC`, `NNODES` and `NROUTES` are built.  The
+listings of FlexNet and ROSE are not, so `NODES` and `ROUTES` print only
+NET/ROM's tables.
 
 ## The problem
 
@@ -102,19 +99,13 @@ interface needs no way to say that a call goes by FlexNet or not at all.
 An address is matched against a destination's range of SSIDs by
 `urf::flexnet::Addresses::contains`.
 
-A call by `FC` goes out to the neighbor, but as ubbnode places calls
-today the network does not in general bring the answer back.  The source
-is the caller's own callsign with a free SSID (`Calls::place` in
-`ubbnode/src/calls.rs`), and the path has no address of ours: ubbnode
-calls from an endpoint that is bound to the source, and only a call from
-a digipeater endpoint puts our address before the neighbor's.  The network
-knows the way back to the addresses in the node's range, so the answer
-comes only when the caller's callsign is the node's and the SSID chosen is
-in its range.  For any other caller the call must carry an address of
-ours that is in the range ("Calls placed from here" in
-[flexnet.md](../../packetd/design/flexnet.md)), which neither
-`urf::transport::Called` nor `Protocol::connect` can ask for
-(urf-fxq.22).
+The answer comes back through FlexNet only when the caller's address is
+one that the network routes back to this node (urf-fxq.22).  The call is
+placed as `AC address` places one: its source is the caller's own callsign
+with a free SSID (`Calls::place` in `ubbnode/src/calls.rs`), and its path
+has no address of ours.  A call for a user that carries one is described
+under "Calls placed from here" in
+[flexnet.md](../../packetd/design/flexnet.md).
 
 `NC`, `RC` and `FC` declare their arguments in the definitions, so the
 command language checks them and writes their usage and help:
