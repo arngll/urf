@@ -262,6 +262,13 @@
     "decode_only": "IGMP reports are read from the kernel, and nothing here writes one",
     "never_panics": "ipgated::bin/ipgated ip::igmp::tests::any_octets_parse_or_are_refused"
   },
+  "urf/src/flexnet/codec.rs::Entry": {
+    "covered_by": "urf/src/flexnet/codec.rs::Message"
+  },
+  "urf/src/flexnet/codec.rs::Message": {
+    "round_trip": "urf flexnet::codec::property_tests::a_message_reads_back",
+    "never_panics": "urf flexnet::codec::property_tests::any_octets_read_or_are_refused"
+  },
   "urf/src/flexnet/wire.rs::Addresses": {
     "round_trip": "urf packet::wire::tests::properties::configure_request::comes_back",
     "never_panics": "urf packet::wire::tests::properties::configure_request::altered_parses_or_is_refused"
@@ -335,14 +342,7 @@
     "never_panics": "urf netrom::codec::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
   },
   "packetd/protocol/src/flexnet/peer.rs::Peer": {
-    "not_a_codec": "read takes a message that wire.rs has already parsed and says what the link does; it reads no bytes"
-  },
-  "packetd/protocol/src/flexnet/wire.rs::Entry": {
-    "covered_by": "packetd/protocol/src/flexnet/wire.rs::Message"
-  },
-  "packetd/protocol/src/flexnet/wire.rs::Message": {
-    "round_trip": "protocol flexnet::property_tests::a_message_reads_back",
-    "never_panics": "protocol flexnet::property_tests::any_octets_read_or_are_refused"
+    "not_a_codec": "read takes a message that urf::flexnet::codec has already parsed and says what the link does; it reads no bytes"
   },
   "packetd/protocol/src/netrom/inp3.rs::Flags": {
     "covered_by": "packetd/protocol/src/netrom/inp3.rs::RttMessage"
