@@ -541,7 +541,9 @@ who the caller is.  From a partner, a line whose first word is `S`, `SP`,
 own `mbl::send_line` always write both.  A line with neither is the `SEND`
 command, which begins a message from the callsign that is logged in.  A
 line with only one of them can only be a send line that went wrong,
-because `SEND` takes neither, and it is refused.  If the BBS cannot take the line, it answers with one
+because `SEND` takes neither, and it is refused.  The recipient ends at
+the first space or mark, so a partner may join the BBS to it, as in
+`SP VK2DOT@N7LEM`.  If the BBS cannot take the line, it answers with one
 line that says why, prompts again and stores nothing:
 
 | Answer | What is wrong with the line |
@@ -549,6 +551,7 @@ line that says why, prompts again and stores nothing:
 | `NO - MISSING SENDER` | It has no `<`, or nothing after it |
 | `NO - MISSING BID` | It has no `$`, or nothing after it |
 | `NO - MISSING BBS` | Nothing follows `@` |
+| `NO - MISSING RECIPIENT` | A mark follows the first word, with no name before it |
 | `NO - INVALID SENDER`, `BID`, `RECIPIENT` or `BBS` | What the line gives there cannot be such a name.  A BID, for example, has at most 12 octets |
 | `NO - EXTRA WORD` | It has a word that none of `<`, `@` and `$` marks |
 

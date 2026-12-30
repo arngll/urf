@@ -29,23 +29,32 @@ pub fn parse_send_line(line: impl AsRef<[u8]>) -> Option<Result<proposal::Header
     if !names_sender_or_bid {
         return None;
     }
-    let mut words = line.split(u8::is_ascii_whitespace).filter(|word| !word.is_empty());
-    let msg_type = match words.next()?.to_ascii_uppercase().as_slice() {
+    let line = line.trim_ascii_start();
+    let command_end = line.iter().position(u8::is_ascii_whitespace)?;
+    let (command, names) = line.split_at(command_end);
+    let msg_type = match command.to_ascii_uppercase().as_slice() {
         b"S" | b"SP" => message::Type::Personal,
         b"SB" => message::Type::Bulletin,
         b"ST" => message::Type::Traffic,
         _ => return None,
     };
-    let to = words.next()?;
-    Some(parse_header(msg_type, to, words))
+    Some(parse_header(msg_type, names.trim_ascii_start()))
 }
 
-fn parse_header<'a>(
-    msg_type: message::Type,
-    to: &[u8],
-    mut words: impl Iterator<Item = &'a [u8]>,
-) -> Result<proposal::Header, Malformed> {
-    let to = message::Recipient::new(to).ok_or(Malformed::Invalid(Field::Recipient))?;
+fn recipient(names: &[u8]) -> Result<(message::Recipient, &[u8]), Malformed> {
+    let ends_name = |octet: &u8| octet.is_ascii_whitespace() || matches!(octet, b'@' | b'<' | b'$');
+    let name_end = names.iter().position(ends_name).unwrap_or(names.len());
+    let (name, marked) = names.split_at(name_end);
+    if name.is_empty() {
+        return Err(Malformed::Missing(Field::Recipient));
+    }
+    let to = message::Recipient::new(name).ok_or(Malformed::Invalid(Field::Recipient))?;
+    Ok((to, marked))
+}
+
+fn parse_header(msg_type: message::Type, names: &[u8]) -> Result<proposal::Header, Malformed> {
+    let (to, marked) = recipient(names)?;
+    let mut words = marked.split(u8::is_ascii_whitespace).filter(|word| !word.is_empty());
     let mut from = None;
     let mut at_bbs = None;
     let mut bid = None;
