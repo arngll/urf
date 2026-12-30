@@ -669,6 +669,11 @@ impl Mac {
         neighbors.at(neighbor).is_some_and(|known| known.options.no_diagnostics)
     }
 
+    pub(crate) fn dce_when_restarts_cross(&self, neighbor: station::Id) -> bool {
+        let neighbors = self.neighbors.read();
+        neighbors.at(neighbor).is_some_and(|known| known.options.dce_when_restarts_cross)
+    }
+
     pub(crate) fn max_calls(&self, neighbor: station::Id) -> Option<MaxCalls> {
         let neighbors = self.neighbors.read();
         neighbors.at(neighbor)?.max_calls

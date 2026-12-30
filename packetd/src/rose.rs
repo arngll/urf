@@ -43,7 +43,7 @@ use protocol::rose::annex_c::{
     UNIDENTIFIABLE,
 };
 use protocol::rose::far_end;
-use protocol::rose::neighbor::Neighbor;
+use protocol::rose::neighbor::{self, Neighbor};
 use protocol::rose::route::Routes;
 use protocol::rose::state::{
     self, Call, CallRequest, ClearRequest, Closed, Indication, Unreadable,
@@ -986,12 +986,27 @@ impl Rose {
     /// A restart of a live interface has cleared every call on it.
     fn on_channel_zero(&mut self, via: Via<port::Num>, packet: &Packet) {
         log_a_diagnostic(via, &packet.body);
+        let when_crossed = self.role_when_restarts_cross(via);
         let Some(neighbor) = self.links.own_mut(via) else {
             debug!(neighbor = %via.id, "ROSE: channel zero from a neighbor with no link");
             return;
         };
-        let effects = neighbor.on_channel_zero(packet);
+        let effects = neighbor.on_channel_zero(packet, when_crossed);
         self.apply_channel_zero(via, effects);
+    }
+
+    fn role_when_restarts_cross(&self, via: Via<port::Num>) -> neighbor::Role {
+        let neighbor_is_dce =
+            self.switch.mac(via.port).is_some_and(|mac| mac.dce_when_restarts_cross(via.id));
+        if neighbor_is_dce || self.node < via.id {
+            neighbor::Role::Dte
+        } else {
+            neighbor::Role::Dce
+        }
+    }
+
+    fn role_with(&self, via: Via<port::Num>) -> neighbor::Role {
+        self.links.own(via).map(Neighbor::role).unwrap_or_default()
     }
 
     /// What the neighbor's restart machine made of channel zero, and
@@ -1055,7 +1070,7 @@ impl Rose {
 
     fn on_call_collision(&mut self, key: CallKey, dest: Address, src: Address, raw: Bytes) {
         let (via, lci) = key;
-        if self.node < via.id {
+        if self.role_with(via) == neighbor::Role::Dte {
             info!(neighbor = %via.id, %lci, "ROSE: a call on the channel of one placed here; dropped");
             return;
         }
@@ -1432,10 +1447,12 @@ impl Rose {
 
     fn neighbor_state(&self, via: Via<port::Num>) -> NeighborState {
         let neighbor = self.links.own(via);
-        let dce = neighbor.is_some_and(Neighbor::is_dce);
         NeighborState {
             restarted: neighbor.is_some_and(Neighbor::is_restarted),
-            role: if dce { Role::Dce } else { Role::Dte },
+            role: match self.role_with(via) {
+                neighbor::Role::Dte => Role::Dte,
+                neighbor::Role::Dce => Role::Dce,
+            },
             restart_again_at: self.timers.deadline(Timer::T0(via)),
             out_of_order_until: self.out_of_order_until(via),
             calls: self.calls.keys().filter(|key| key.0 == via).count(),

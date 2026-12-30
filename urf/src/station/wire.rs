@@ -257,6 +257,7 @@ pub struct NeighborOptions {
     pub link: BTreeSet<ax25::wire::Workaround>,
     pub call: BTreeSet<rose::wire::Workaround>,
     pub no_diagnostics: bool,
+    pub dce_when_restarts_cross: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -268,11 +269,14 @@ pub enum OptionRefused {
 }
 
 const NO_DIAGNOSTICS: &str = "nodiagnostics";
+const DCE_WHEN_RESTARTS_CROSS: &str = "dce-when-restarts-cross";
 
 impl NeighborOptions {
     pub fn add_named(&mut self, name: &str) -> Result<(), OptionRefused> {
         let added = if name == NO_DIAGNOSTICS {
             !std::mem::replace(&mut self.no_diagnostics, true)
+        } else if name == DCE_WHEN_RESTARTS_CROSS {
+            !std::mem::replace(&mut self.dce_when_restarts_cross, true)
         } else if let Ok(option) = name.parse() {
             self.link.insert(option)
         } else {
@@ -285,16 +289,21 @@ impl NeighborOptions {
         let link = self.link.iter().map(ToString::to_string);
         let call = self.call.iter().map(ToString::to_string);
         let no_diagnostics = self.no_diagnostics.then(|| NO_DIAGNOSTICS.to_owned());
-        link.chain(call).chain(no_diagnostics).collect()
+        let dce_when_restarts_cross =
+            self.dce_when_restarts_cross.then(|| DCE_WHEN_RESTARTS_CROSS.to_owned());
+        link.chain(call).chain(no_diagnostics).chain(dce_when_restarts_cross).collect()
     }
 }
 
 fn neighbor_options(neighbor: &v1::Neighbor) -> Result<NeighborOptions, Malformed> {
-    let v1::Neighbor { link_options, call_options, no_diagnostics, .. } = neighbor;
+    let v1::Neighbor {
+        link_options, call_options, no_diagnostics, dce_when_restarts_cross, ..
+    } = neighbor;
     Ok(NeighborOptions {
         link: options("link_options", link_options, ax25::wire::Workaround::known)?,
         call: options("call_options", call_options, rose::wire::Workaround::known)?,
         no_diagnostics: *no_diagnostics,
+        dce_when_restarts_cross: *dce_when_restarts_cross,
     })
 }
 
@@ -332,6 +341,7 @@ impl From<Neighbor> for v1::Neighbor {
             link_options: neighbor.options.link.into_iter().map(i32::from).collect(),
             call_options: neighbor.options.call.into_iter().map(i32::from).collect(),
             no_diagnostics: neighbor.options.no_diagnostics,
+            dce_when_restarts_cross: neighbor.options.dce_when_restarts_cross,
         }
     }
 }

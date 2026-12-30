@@ -39,13 +39,18 @@ pub struct Effects {
     pub calls_cleared: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Role {
+    #[default]
+    Dte,
+    Dce,
+}
+
 /// The link to one neighbor.
 #[derive(Debug, Default)]
 pub struct Neighbor {
     restarted: bool,
-    /// We answered the neighbor's DTE-originated request: number
-    /// channels from the bottom.
-    dce: bool,
+    role: Role,
     t0_running: bool,
     waiting: VecDeque<Bytes>,
 }
@@ -56,8 +61,8 @@ impl Neighbor {
         self.restarted
     }
 
-    pub fn is_dce(&self) -> bool {
-        self.dce
+    pub fn role(&self) -> Role {
+        self.role
     }
 
     /// How many packets wait for the link to be restarted.
@@ -97,13 +102,17 @@ impl Neighbor {
     /// to ours.  What waited goes once the link is restarted.  A
     /// restart of an interface already restarted clears its calls;
     /// one that answers or crosses ours comes before any could be up.
-    pub fn on_channel_zero(&mut self, packet: &Packet) -> Effects {
+    pub fn on_channel_zero(&mut self, packet: &Packet, when_crossed: Role) -> Effects {
         let mut out = Effects::default();
         match &packet.body {
             PacketBody::RestartRequest { cause, .. } => {
                 out.calls_cleared = self.restarted;
                 self.restarted = true;
-                self.dce = *cause == RestartCause::DteOriginated;
+                self.role = match cause {
+                    RestartCause::DteOriginated if self.t0_running => when_crossed,
+                    RestartCause::DteOriginated => Role::Dce,
+                    _ => Role::Dte,
+                };
                 self.stop_t0(&mut out);
                 out.transmit.push(on_channel_zero(PacketBody::RestartConfirmation));
             }
@@ -123,7 +132,6 @@ impl Neighbor {
     pub fn t0_expired(&mut self) -> Effects {
         let mut out = Effects::default();
         self.t0_running = false;
-        self.dce = false;
         self.ask(&mut out);
         out
     }
@@ -136,7 +144,10 @@ impl Neighbor {
 
     fn candidates(&self, max_calls: MaxCalls) -> Box<dyn Iterator<Item = u16>> {
         let range = 1..=max_calls.get();
-        if self.dce { Box::new(range) } else { Box::new(range.rev()) }
+        match self.role {
+            Role::Dte => Box::new(range.rev()),
+            Role::Dce => Box::new(range),
+        }
     }
 
     /// Ask for a restart, unless the link is restarted or a request
@@ -150,6 +161,7 @@ impl Neighbor {
     fn ask(&mut self, out: &mut Effects) {
         let cause = RestartCause::DteOriginated;
         out.transmit.push(on_channel_zero(PacketBody::RestartRequest { cause, diagnostic: 0 }));
+        self.role = Role::Dte;
         self.t0_running = true;
         out.t0 = Some(TimerChange::Start(T0));
     }

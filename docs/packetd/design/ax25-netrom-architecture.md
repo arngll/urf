@@ -3564,6 +3564,11 @@ not pick the same channel at once.  When the two requests cross, the
 side whose address on the link sorts lower is the DTE, or this node is
 if the neighbor has the `dce-when-restarts-cross` option
 ([rose-x25-interfaces.md](rose-x25-interfaces.md), "Calls").
+`Neighbor` knows neither the addresses nor the option.  `Rose` works out
+the role for a crossing each time a packet arrives on channel 0 and
+passes it to `on_channel_zero` (`Rose::role_when_restarts_cross`), so an
+option that is changed while the link is up counts from the next
+crossing on, and does not change the roles of a link already restarted.
 
 The range of channels belongs to the link with one neighbor, since a
 channel number identifies a call on one link only (section 6.1 of the
@@ -3764,12 +3769,15 @@ other.
 A
 call does with a CALL REQUEST on its channel what its state has it
 do (`rose::annex_c`).  One awaiting CALL ACCEPTED has collided with the
-neighbor's call, which happens when the two RESTART REQUESTs crossed and
-both ends number their channels from the same end.  The two addresses of
-the link decide it (`Rose::on_call_collision`), so that the two ends
-decide alike and both calls are placed.  If this node's address sorts
-lower, its call keeps the channel and the neighbor's CALL REQUEST is
-dropped.  If it sorts higher, its call is placed again on another channel
+neighbor's call.  The two ends take channels from opposite ends of the
+range, so this is rare.  It happens when every channel between them is in
+use, when each has a call that waited for the restart and so took the top
+channel before the roles were settled, or when a Linux neighbor is the
+DCE as this node is after a crossing.  The role on the link decides it
+(`Rose::on_call_collision`), and since the roles of two packetd stations
+differ, the two decide alike and both calls are placed.  If this node is
+the DTE, its call keeps the channel and the neighbor's CALL REQUEST is
+dropped.  If it is the DCE, its call is placed again on another channel
 to the same neighbor, or failing that to the next alternative, and the
 neighbor's is taken.  With neither to go to, its session is told that the
 network is congested, or, for the placed half of a switched call, the

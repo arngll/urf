@@ -150,9 +150,9 @@ Three decisions about a packet need more than that and are made in
 `packetd/src/rose.rs`.
 
 **Which end keeps the channel in a call collision.**  This depends on
-the addresses of the two ends, and on whether the call placed here has
-another channel or another neighbor to go to.  The rule is under
-"Calls", below.
+whether this node is the DTE or the DCE on the link, and on whether the
+call placed here has another channel or another neighbor to go to.  The
+rule is under "Calls", below.
 
 **Where a refused call goes next.**  In Awaiting Call Accepted the table
 says that a CLEAR REQUEST is confirmed and the call was refused.  If the
@@ -369,7 +369,7 @@ AX.25 link, and has the resets of either side.
    `rose_call.tla` follows.
 3. A channel without a call is a call with no user.  The neighbor's
    link answers Tables C.1 and C.2, and settles a call collision by
-   address.
+   its role on the link.
 4. A switched call is two calls.  `rose_transit.tla` follows.
 
 After each step the tests of `protocol` and `packetd` pass and the

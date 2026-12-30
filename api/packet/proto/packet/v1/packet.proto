@@ -323,6 +323,7 @@ message Neighbor {
   repeated rose.Workaround call_options = 7;
   optional uint32 max_calls = 8;
   bool no_diagnostics = 9;
+  bool dce_when_restarts_cross = 10;
 }
 
 message NeighborAddRequest { Neighbor neighbor = 1; }
