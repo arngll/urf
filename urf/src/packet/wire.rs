@@ -4,6 +4,7 @@
 mod tests;
 
 use std::fmt;
+use std::num::NonZeroU16;
 use std::ops::{Deref, RangeInclusive};
 use std::time::Duration;
 
@@ -184,6 +185,8 @@ pub trait Setting: calls::Value {
 
     const STREAM: Self;
 
+    fn paclen(octets: NonZeroU16) -> Result<Self, Malformed>;
+
     fn name(&self) -> Self::Name;
 
     fn conflict(_settings: &[Self]) -> Option<Conflict> {
@@ -207,6 +210,14 @@ impl<S> Default for Settings<S> {
 impl<S: Setting> Settings<S> {
     pub fn stream() -> Self {
         Self(vec![S::STREAM])
+    }
+
+    pub fn stream_with_paclen(paclen: Option<NonZeroU16>) -> Result<Self, Malformed> {
+        let mut settings = vec![S::STREAM];
+        if let Some(paclen) = paclen {
+            settings.push(S::paclen(paclen)?);
+        }
+        Ok(Self(settings))
     }
 
     pub fn new(settings: Vec<S>) -> Result<Self, Conflict> {

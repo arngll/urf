@@ -7149,7 +7149,6 @@ dependencies = [
  "jiff",
  "kdl",
  "log",
- "loom",
  "messagesd",
  "messagesd-client",
  "proptest",

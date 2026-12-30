@@ -140,10 +140,10 @@ fn paclen_of(bound: &Invocation<'_>) -> Result<Option<NonZeroU16>, Diagnostic> {
     bound
         .int_opt_as::<u16>("length")?
         .map(|n| {
-            NonZeroU16::new(n).filter(|n| n.get() <= 256).ok_or_else(|| Diagnostic::BadValue {
+            NonZeroU16::new(n).ok_or_else(|| Diagnostic::BadValue {
                 verb: bound.verb.name.clone(),
                 place: "length".to_owned(),
-                expected: "1..256".to_owned(),
+                expected: "1..65535".to_owned(),
                 got: n.to_string().into(),
             })
         })
@@ -160,10 +160,7 @@ impl NodeCommands {
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Listen { ports: None } => Ok(Evaluated::text(state.listen_status())),
             Self::Listen { ports: Some(ports) } => Ok(Evaluated::text(state.apply_listen(ports))),
-            Self::Paclen { length: None } => Ok(Evaluated::text(match state.paclen.get() {
-                Some(length) => format!("Paclen: {length}\n"),
-                None => "Paclen: default\n".to_owned(),
-            })),
+            Self::Paclen { length: None } => Ok(Evaluated::text(state.paclen_status())),
             Self::Paclen { length: Some(n) } => Ok(Evaluated::text(state.apply_paclen(n))),
             Self::IdleTime { time: None } => Ok(Evaluated::text(state.idletime_status())),
             Self::IdleTime { time: Some(time) } => Ok(Evaluated::text(state.apply_idletime(time))),

@@ -32,7 +32,6 @@
 #![allow(rustdoc::private_intra_doc_links)]
 
 pub(crate) mod definitions;
-mod sync;
 
 pub mod command;
 pub(crate) mod commands;

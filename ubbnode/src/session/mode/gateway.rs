@@ -11,7 +11,7 @@
 use urf::circuit::{Close, Queued, Reason, Received, Reset, loss_shown, reset_shown};
 
 use crate::calls::Placed;
-use crate::session::{CallersCircuit, Paclen, State};
+use crate::session::{CallersCircuit, State};
 use urf_term::{LINE_TOO_LONG, LineOrKey, Tty};
 
 use super::relay::{self, FarEnd, Then};
@@ -37,7 +37,6 @@ impl GatewayMode {
 struct Call {
     placed: Placed,
     typed: Queued,
-    paclen: Paclen,
     caller: Option<CallersCircuit>,
     reset: Option<Reset>,
 }
@@ -120,9 +119,7 @@ impl FarEnd for Call {
             LineOrKey::Key { typed, key } => [&typed[..], &[key]].concat(),
             LineOrKey::TooLong => return Then::Show(Some(LINE_TOO_LONG.into())),
         };
-        for piece in self.paclen.pieces(&octets) {
-            self.typed.push(piece);
-        }
+        self.typed.push(octets.into());
         Then::Show(None)
     }
 }
@@ -142,13 +139,8 @@ fn disconnected(close: &Close) -> String {
 impl Mode for GatewayMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         let placed = self.placed.take()?;
-        let mut call = Call {
-            placed,
-            typed: Queued::default(),
-            paclen: state.paclen.clone(),
-            caller: state.callers_circuit(),
-            reset: None,
-        };
+        let mut call =
+            Call { placed, typed: Queued::default(), caller: state.callers_circuit(), reset: None };
         let left = match state.say(tty, "Connected\n").await {
             Ok(()) => relay::relay(&mut call, tty, state).await,
             Err(_) => None,

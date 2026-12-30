@@ -31,9 +31,6 @@ messagesd-client.workspace = true
 bstr.workspace = true
 winnow.workspace = true
 
-[target.'cfg(ubbnode_loom)'.dependencies]
-loom = "0.7.2"
-
 [dev-dependencies]
 chatd = { workspace = true, features = ["test-util"] }
 chatd-client = { workspace = true, features = ["test-util"] }

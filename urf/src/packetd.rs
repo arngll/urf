@@ -24,7 +24,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::monitor::wire::{Event, Watch, Watched};
 use crate::packet::identity::Identity;
-use crate::packet::wire::Settings;
 use crate::packet::{Control, Error, Gone, Handle, calls as protocols};
 use crate::retry::Backoff;
 use crate::session;
@@ -147,12 +146,20 @@ impl Protocol {
     }
 
     pub async fn connect(&self, endpoint: Endpoint) -> Result<session::Established, ProtocolError> {
+        self.connect_with_paclen(endpoint, None).await
+    }
+
+    pub async fn connect_with_paclen(
+        &self,
+        endpoint: Endpoint,
+        paclen: Option<NonZeroU16>,
+    ) -> Result<session::Established, ProtocolError> {
         match &self.0 {
             Inner::NotConfigured => {
                 log::debug!("call to {endpoint} refused: no packetd configured");
                 Err(ProtocolError::NotConfigured)
             }
-            Inner::Attached(attached) => attached.connect(endpoint).await,
+            Inner::Attached(attached) => attached.connect(endpoint, paclen).await,
             #[cfg(any(test, feature = "test-util"))]
             Inner::Scripted(scripted) => scripted.connect(endpoint).await,
         }
@@ -455,15 +462,19 @@ impl Attached {
         let _ = tokio::time::timeout(CONNECT_TIMEOUT, handle.wait_for(Option::is_some)).await;
     }
 
-    async fn connect(&self, endpoint: Endpoint) -> Result<session::Established, ProtocolError> {
+    async fn connect(
+        &self,
+        endpoint: Endpoint,
+        paclen: Option<NonZeroU16>,
+    ) -> Result<session::Established, ProtocolError> {
         use protocols::Ax25;
         self.until_registered().await;
         let handle = self.handle()?;
         let called = endpoint.to_string();
-        let placed = match calls::Dial::try_from(endpoint).map_err(failed)? {
+        let placed = match calls::Dial::new(endpoint, paclen).map_err(failed)? {
             calls::Dial::Ax25 { from, dial } => established(handle.call::<Ax25>(from, dial).await),
-            calls::Dial::Netrom { name, user } => {
-                established(handle.call_node_or_alias(name, user, Settings::stream()).await)
+            calls::Dial::Netrom { name, user, options } => {
+                established(handle.call_node_or_alias(name, user, options).await)
             }
             calls::Dial::Rose { user, dial } => established(handle.call_rose(user, dial).await),
         };

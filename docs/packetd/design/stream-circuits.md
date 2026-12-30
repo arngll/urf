@@ -476,6 +476,12 @@ paclen.
 `call` and `kissemud`, which use the packet interface directly, ask for
 streams too.
 
+A program may ask for a paclen of its own when it places a call.  Two do,
+because their users have a `PACLEN` command: `ubbnode` for the calls that
+its connect commands place, and `kissemud` for the calls of its TNC2.
+packetd cuts that call at the paclen asked for, or at a smaller one that
+the protocol or the link sets.
+
 A program flushes where it turns from writing to reading.  For one that
 has the circuit whole, as `rfmsgsfwd` and `chatd`'s links do, the turn
 is the read itself: `Circuit::recv` flushes what was sent since the last

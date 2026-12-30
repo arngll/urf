@@ -143,6 +143,28 @@ All five commands end in the same operation, `Target::call`, which has a
 case for each kind of `Target`.  `CONNECT` chooses the kind by the shape
 of its text, and the other four are told it by their names.
 
+`PACLEN n` sets the largest frame of the calls that any of the five places
+from then on.  The number belongs to the session (`State::paclen`) and is
+read once, when a call is placed.  `Calls::place` gives it to packetd as the
+paclen option of the call, whichever protocol the call uses.  The call is a
+stream, so packetd cuts the frames, and the gateway writes each typed line
+whole ([stream-circuits.md](../../packetd/design/stream-circuits.md)).  A
+call that is already up keeps the paclen it was placed with.  Until the user
+gives a `PACLEN`, a call names none and has packetd's own.
+
+The node does not compare the number with the port's paclen, because the
+limit is packetd's to apply, and packetd does not report that it applied one.
+On an AX.25 call packetd uses the number in place of the port's paclen, up to
+the link's N1.  On a NET/ROM call it uses the smaller of the number and its
+own NET/ROM paclen.  On a ROSE call it uses the number in place of its own
+ROSE paclen, up to what the link to the neighbor carries.  There the number is
+also the longest packet the call takes: packetd resets the call when the far
+end sends a longer one, unless the neighbor or the far end has the
+`long-data-packets` option.
+
+A number that the protocol's option cannot hold, such as one over 32,639 for
+ROSE, fails the call, and the user is told why.
+
 Each protocol's commands are in a definitions file of their own, which is
 put on the stack only when the station does that protocol, as the sysop's
 commands are put there only for a sysop.  Every station does AX.25, so

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::fmt::Display;
+use std::num::NonZeroU16;
 
 use super::NotConnected;
 use crate::circuit::{Close, Loss, Reason, Received, Reset, ResetReason};
@@ -317,7 +318,7 @@ pub(super) fn not_connected<P: Carries>(why: packet::NotConnected<P>) -> NotConn
 
 pub(super) enum Dial {
     Ax25 { from: ax25::wire::Name, dial: ax25::wire::Dial },
-    Netrom { name: station::Id, user: station::Id },
+    Netrom { name: station::Id, user: station::Id, options: Settings<netrom::wire::Setting> },
     Rose { user: station::Id, dial: rose::wire::Dial },
 }
 
@@ -326,10 +327,8 @@ pub(super) fn path(via: &[station::Id]) -> Result<ax25::wire::Path, Malformed> {
         .map_err(|via| Malformed::new("via", format!("{} digipeaters are too many", via.len())))
 }
 
-impl TryFrom<Endpoint> for Dial {
-    type Error = Malformed;
-
-    fn try_from(endpoint: Endpoint) -> Result<Self, Malformed> {
+impl Dial {
+    pub(super) fn new(endpoint: Endpoint, paclen: Option<NonZeroU16>) -> Result<Self, Malformed> {
         let Endpoint { called, src } = endpoint;
         Ok(match called {
             Called::Ax25 { port, dst, via } => Self::Ax25 {
@@ -340,13 +339,17 @@ impl TryFrom<Endpoint> for Dial {
                     via: path(&via)?,
                     port,
                     mode: None,
-                    options: Settings::stream(),
+                    options: Settings::stream_with_paclen(paclen)?,
                     behalf: None,
                 },
             },
-            Called::Netrom { dst } => Self::Netrom { name: dst, user: src },
+            Called::Netrom { dst } => {
+                let options = Settings::stream_with_paclen(paclen)?;
+                Self::Netrom { name: dst, user: src, options }
+            }
             Called::Rose { dst, called } => {
-                let (via, options) = (rose::wire::Digipeaters::DIRECT, Settings::stream());
+                let via = rose::wire::Digipeaters::DIRECT;
+                let options = Settings::stream_with_paclen(paclen)?;
                 let user_data = rose::wire::UserData::default();
                 Self::Rose {
                     user: src,

@@ -19,7 +19,6 @@ mod output;
 use std::num::NonZeroU16;
 use std::sync::Arc;
 
-use bytes::Bytes;
 use jiff::Timestamp;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -146,29 +145,6 @@ impl Proven {
     }
 }
 
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Paclen(Arc<crate::sync::AtomicU16>);
-
-impl Paclen {
-    pub(crate) fn get(&self) -> Option<NonZeroU16> {
-        NonZeroU16::new(self.0.load(std::sync::atomic::Ordering::Relaxed))
-    }
-
-    pub(crate) fn set(&self, length: NonZeroU16) {
-        self.0.store(length.get(), std::sync::atomic::Ordering::Relaxed);
-    }
-
-    pub(crate) fn pieces<'a>(&self, data: &'a [u8]) -> impl Iterator<Item = Bytes> + 'a {
-        let size = self.get().map_or_else(|| data.len().max(1), |length| usize::from(length.get()));
-        data.chunks(size).map(Bytes::copy_from_slice)
-    }
-}
-
-impl PartialEq for Paclen {
-    fn eq(&self, other: &Self) -> bool {
-        self.get() == other.get()
-    }
-}
 /// What IDLETIME sets: the station's limit, or one for this session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IdleTime {
@@ -222,9 +198,7 @@ pub(crate) struct State {
     circuit: Option<CallersCircuit>,
     /// The ports that LISTEN monitors for this session.
     pub listen: PortSet,
-    /// The packet length for this session, or the default if PACLEN has not
-    /// set one.
-    pub paclen: Paclen,
+    pub paclen: Option<NonZeroU16>,
     pub idle_limit: IdleLimit,
     station_idle_limit: IdleLimit,
 }
@@ -251,7 +225,7 @@ impl State {
             call: None,
             circuit: None,
             listen: PortSet::default(),
-            paclen: Paclen::default(),
+            paclen: None,
             idle_limit: station_idle_limit,
             station_idle_limit,
         }
@@ -348,9 +322,14 @@ impl State {
     }
 
     /// Apply a paclen update and return a formatted confirmation.
-    pub(crate) fn apply_paclen(&self, val: NonZeroU16) -> String {
-        self.paclen.set(val);
-        format!("Paclen: {val}\n")
+    pub(crate) fn apply_paclen(&mut self, val: NonZeroU16) -> String {
+        self.paclen = Some(val);
+        self.paclen_status()
+    }
+
+    pub(crate) fn paclen_status(&self) -> String {
+        let paclen = self.paclen.map_or_else(|| "default".to_owned(), |length| length.to_string());
+        format!("Paclen: {paclen} (largest frame of calls placed from now on)\n")
     }
 
     /// Apply an idle timeout update and return a formatted confirmation.
@@ -582,9 +561,6 @@ pub(crate) mod mock_io {
         }
     }
 }
-
-#[cfg(all(test, ubbnode_loom))]
-mod loom_models;
 
 #[cfg(test)]
 mod tests;

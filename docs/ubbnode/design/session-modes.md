@@ -169,7 +169,8 @@ struct Maker {
 }
 
 impl Maker {
-    async fn gateway(&self, called: Called, tty: &mut Tty) -> Box<dyn Mode> { ... }
+    async fn gateway(&self, called: Called, paclen: Option<NonZeroU16>, tty: &mut Tty)
+        -> Box<dyn Mode> { ... }
     fn fbb_relay(&self, ours: SidFlags, theirs: SidFlags) -> Box<dyn Mode> { ... }
     fn didadit(&self, transfer: didadit::Transfer, state: &State) -> Box<dyn Mode> { ... }
     async fn abtp(&self, state: &State) -> Box<dyn Mode> { ... }
@@ -252,7 +253,7 @@ struct State {
     outbound: Option<Arc<dyn Outbound>>, // how much output has gone
     call: Option<Info>,     // the call packetd handed over
     listen: PortSet,
-    paclen: Paclen,
+    paclen: Option<NonZeroU16>,    // of the calls placed from now on
     idle_limit: IdleLimit,         // of this session
     station_idle_limit: IdleLimit, // what IDLETIME 0 goes back to
 }

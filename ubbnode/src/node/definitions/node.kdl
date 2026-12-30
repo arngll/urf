@@ -7,9 +7,10 @@ command "lis*ten" category="Session" help="Set listen ports" returns="text" {
         param "port" type="word" min=0 max=16 help="OFF, or the ports to listen on"
     }
 }
-command "pac*len" category="Session" help="Set packet length" returns="text" {
+command "pac*len" category="Session" returns="text" {
+    help "Set largest frame of new calls; a call already up keeps its size"
     args {
-        param "length" type="int" min=0 range="1..256"
+        param "length" type="int" min=0 range="1..65535"
     }
 }
 command "idle*time" category="Session" help="Set idle timeout in seconds; 0 for the station's" returns="text" {

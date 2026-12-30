@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeSet;
+use std::num::NonZeroU16;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -101,7 +102,11 @@ impl Calls {
         Self { caller, sources, packet, seat }
     }
 
-    pub(crate) async fn place(&self, to: Called) -> Result<Placed, Unplaced> {
+    pub(crate) async fn place(
+        &self,
+        to: Called,
+        paclen: Option<NonZeroU16>,
+    ) -> Result<Placed, Unplaced> {
         let sources = self.sources.as_ref().map_err(Clone::clone)?;
         self.packet.until_attached().await;
         let mut in_use = self.packet.status().await?.in_use();
@@ -114,7 +119,8 @@ impl Calls {
             Called::Rose { dst, .. } => Address::X121(*dst),
         };
         let endpoint = Endpoint { called: to, src };
-        let Established { circuit, port, .. } = self.packet.connect(endpoint).await?;
+        let connected = self.packet.connect_with_paclen(endpoint, paclen).await?;
+        let Established { circuit, port, .. } = connected;
         let listed = self.listed(&sessions::Placed { protocol, called, port }).await;
         Ok(Placed { circuit, listed })
     }

@@ -33,6 +33,7 @@ mod relay;
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::num::NonZeroU16;
 use std::pin::Pin;
 
 use std::sync::Arc;
@@ -378,10 +379,15 @@ impl Maker {
 
     /// Build a Gateway mode for an outbound connect, by placing the call.
     /// Returns an [`ErrorStub`] if the call fails or the user interrupts it.
-    pub(crate) async fn gateway(&self, called: Called, tty: &mut Tty) -> Box<dyn Mode> {
+    pub(crate) async fn gateway(
+        &self,
+        called: Called,
+        paclen: Option<NonZeroU16>,
+        tty: &mut Tty,
+    ) -> Box<dyn Mode> {
         use self::gateway::GatewayMode;
 
-        let connecting = self.handles.calls.place(called);
+        let connecting = self.handles.calls.place(called, paclen);
         let mut typed = Vec::new();
         tty.set_mode(urf_term::Mode::Raw);
         let answered = tokio::select! {
@@ -470,7 +476,8 @@ impl Cache {
             Next::Chat => Kind::Chat,
             Next::Convers => Kind::Convers,
             Next::Call(called) => {
-                return self.ephemeral(maker.gateway(called.clone(), tty).await);
+                let gateway = maker.gateway(called.clone(), state.paclen, tty).await;
+                return self.ephemeral(gateway);
             }
             Next::FbbRelay { partner, theirs } => {
                 return self.ephemeral(maker.fbb_relay(*partner, *theirs));

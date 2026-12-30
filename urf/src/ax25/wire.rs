@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeSet;
+use std::num::NonZeroU16;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -245,6 +246,10 @@ impl crate::packet::wire::Setting for Setting {
     type Name = OptionName;
 
     const STREAM: Self = Self::Stream(true);
+
+    fn paclen(octets: NonZeroU16) -> Result<Self, Malformed> {
+        Bounded::parse("paclen", octets.get().into()).map(Self::Paclen)
+    }
 
     fn name(&self) -> Self::Name {
         use OptionName as N;
