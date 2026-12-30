@@ -151,6 +151,19 @@ fn a_flexnet_station_names_its_node_and_highest_ssid_to_packetctl() {
 }
 
 #[test]
+fn a_flexnet_station_names_its_neighbors_to_packetctl() {
+    let modem = Address::Unix(PathBuf::from("/tmp/ether.sock"));
+    let station = Station::new("KZ2X", &modem)
+        .flexnet_node(9)
+        .flexnet_neighbor(r#"neighbor "DB0FHN" port="vhf""#)
+        .flexnet_neighbor(r#"neighbor "N7LEM-2" port="udp0" passive=#true"#);
+    assert_eq!(
+        station.to_packetctl(),
+        "arngll {\n    address \"KZ2X\"\n}\n\nflexnet {\n    id \"KZ2X\"\n    highest_ssid 9\n    neighbor \"DB0FHN\" port=\"vhf\"\n    neighbor \"N7LEM-2\" port=\"udp0\" passive=#true\n}\n"
+    );
+}
+
+#[test]
 fn a_netrom_block_spells_its_intervals() {
     assert_eq!(
         Netrom::every(5).forgetting_after(30).kdl(),
