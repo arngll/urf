@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: ISC
+
+use urf::arngll::testing::ham;
+use urf::arngll::{Group, HamAddr};
+
+use super::*;
+use crate::arngll::Direction;
+use crate::tests::frames::{ack, arngll, asking};
+
+const SECOND: Duration = Duration::from_secs(1);
+const HOUR: Duration = Duration::from_secs(60 * 60);
+const ACKNOWLEDGED_WITHIN: Duration = Duration::from_secs(18);
+
+const VHF: &str = "vhf";
+const UHF: &str = "uhf";
+const SHF: &str = "shf";
+
+fn lan() -> Ports<&'static str> {
+    Ports::joining(vec![VHF, UHF, SHF], ACKNOWLEDGED_WITHIN)
+}
+
+fn hear(
+    ports: &mut Ports<&'static str>,
+    from: &'static str,
+    raw: &[u8],
+    now: Instant,
+) -> Onward<&'static str> {
+    let frame = crate::classify(raw).unwrap();
+    ports.learn(&frame, from, now);
+    ports.onward(&frame, raw, from, now)
+}
+
+fn n7lem_to(dst: &str) -> Vec<u8> {
+    arngll(ham(dst), "N7LEM", None)
+}
+
+fn cq_from(src: &str) -> Vec<u8> {
+    arngll(HamAddr::BROADCAST, src, None)
+}
+
+#[test]
+fn a_frame_for_every_station_goes_to_every_other_port() {
+    let now = Instant::now();
+    assert_eq!(hear(&mut lan(), VHF, &cq_from("N7LEM"), now), Onward::Each(vec![UHF, SHF]));
+    assert_eq!(hear(&mut lan(), UHF, &cq_from("N7LEM"), now), Onward::Each(vec![VHF, SHF]));
+}
+
+#[test]
+fn a_frame_for_a_multicast_group_goes_to_every_other_port() {
+    let group = HamAddr::from(Group::Ipv4([1, 0, 0]));
+    let raw = arngll(group, "N7LEM", None);
+    assert_eq!(hear(&mut lan(), VHF, &raw, Instant::now()), Onward::Each(vec![UHF, SHF]));
+}
+
+#[test]
+fn a_frame_for_a_station_that_was_heard_goes_to_the_port_it_was_heard_on() {
+    let now = Instant::now();
+    let mut lan = lan();
+    hear(&mut lan, UHF, &cq_from("KZ2X"), now);
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), now), Onward::Port(UHF));
+}
+
+#[test]
+fn a_frame_for_a_station_on_the_port_it_arrived_on_goes_nowhere() {
+    let now = Instant::now();
+    let mut lan = lan();
+    hear(&mut lan, VHF, &cq_from("KZ2X"), now);
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), now), Onward::Nowhere);
+}
+
+#[test]
+fn a_frame_for_a_station_that_was_not_heard_goes_to_every_other_port() {
+    let raw = n7lem_to("KZ2X");
+    assert_eq!(hear(&mut lan(), VHF, &raw, Instant::now()), Onward::Each(vec![UHF, SHF]));
+}
+
+#[test]
+fn a_station_is_at_the_port_it_was_last_heard_on() {
+    let now = Instant::now();
+    let mut lan = lan();
+    hear(&mut lan, UHF, &cq_from("KZ2X"), now);
+    hear(&mut lan, SHF, &cq_from("KZ2X"), now + SECOND);
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), now + SECOND), Onward::Port(SHF));
+}
+
+#[test]
+fn a_station_is_forgotten_after_an_hour_of_silence() {
+    let start = Instant::now();
+    let mut lan = lan();
+    hear(&mut lan, UHF, &cq_from("KZ2X"), start);
+    let before = start + HOUR - SECOND;
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), before), Onward::Port(UHF));
+    let after = start + HOUR;
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), after), Onward::Each(vec![UHF, SHF]));
+}
+
+fn onward_to_kz2x_after_hearing_it_and_then(others: u32) -> Onward<&'static str> {
+    let start = Instant::now();
+    let mut lan = lan();
+    hear(&mut lan, UHF, &cq_from("KZ2X"), start);
+    for n in 0..others {
+        let letter = |place: u32| char::from(b'A' + u8::try_from(n / place % 26).unwrap());
+        let station = format!("W1{}{}{}", letter(676), letter(26), letter(1));
+        hear(&mut lan, SHF, &cq_from(&station), start + SECOND);
+    }
+    hear(&mut lan, VHF, &n7lem_to("KZ2X"), start + 2 * SECOND)
+}
+
+#[test]
+fn the_station_heard_longest_ago_makes_room_when_1024_are_remembered() {
+    assert_eq!(onward_to_kz2x_after_hearing_it_and_then(1022), Onward::Port(UHF));
+    assert_eq!(onward_to_kz2x_after_hearing_it_and_then(1023), Onward::Each(vec![UHF, SHF]));
+}
+
+#[test]
+fn a_frame_on_its_way_to_a_relay_goes_toward_the_relay_whatever_its_destination() {
+    let now = Instant::now();
+    let mut lan = lan();
+    hear(&mut lan, UHF, &cq_from("VK3XX"), now);
+    hear(&mut lan, SHF, &cq_from("KZ2X"), now);
+    let relay = Some(("VK3XX", Direction::Inbound));
+    for dst in [ham("KZ2X"), HamAddr::BROADCAST] {
+        let raw = arngll(dst, "N7LEM", relay);
+        assert_eq!(hear(&mut lan, VHF, &raw, now), Onward::Port(UHF));
+    }
+}
+
+#[test]
+fn a_relays_copy_teaches_where_the_relay_is_and_not_where_the_source_is() {
+    let now = Instant::now();
+    let mut lan = lan();
+    hear(&mut lan, VHF, &cq_from("N7LEM"), now);
+    let copy = arngll(ham("KZ2X"), "N7LEM", Some(("VK3XX", Direction::Outbound)));
+    hear(&mut lan, UHF, &copy, now);
+    let to_source = arngll(ham("N7LEM"), "W1AW", None);
+    assert_eq!(hear(&mut lan, SHF, &to_source, now), Onward::Port(VHF));
+    let to_relay = arngll(ham("VK3XX"), "W1AW", None);
+    assert_eq!(hear(&mut lan, SHF, &to_relay, now), Onward::Port(UHF));
+}
+
+#[test]
+fn an_acknowledgment_teaches_where_the_station_that_acknowledges_is() {
+    let now = Instant::now();
+    let mut lan = lan();
+    assert_eq!(hear(&mut lan, UHF, &ack("KZ2X", 0x1234), now), Onward::Nowhere);
+    assert_eq!(hear(&mut lan, VHF, &n7lem_to("KZ2X"), now), Onward::Port(UHF));
+}
+
+#[test]
+fn an_acknowledgment_goes_once_to_the_port_its_frame_arrived_on() {
+    let now = Instant::now();
+    let mut lan = lan();
+    let raw = asking(ham("KZ2X"), "N7LEM", None);
+    assert_eq!(hear(&mut lan, VHF, &raw, now), Onward::Each(vec![UHF, SHF]));
+    assert_eq!(hear(&mut lan, UHF, &ack("KZ2X", 0x8515), now), Onward::Port(VHF));
+    assert_eq!(hear(&mut lan, UHF, &ack("KZ2X", 0x8515), now), Onward::Nowhere);
+}
+
+#[test]
+fn an_acknowledgment_of_a_frame_that_was_not_sent_on_goes_nowhere() {
+    let now = Instant::now();
+    let mut lan = lan();
+    hear(&mut lan, VHF, &cq_from("KZ2X"), now);
+    let raw = asking(ham("KZ2X"), "N7LEM", None);
+    assert_eq!(hear(&mut lan, VHF, &raw, now), Onward::Nowhere);
+    assert_eq!(hear(&mut lan, UHF, &ack("KZ2X", 0x8515), now), Onward::Nowhere);
+}
+
+#[test]
+fn an_acknowledgment_heard_on_the_port_its_frame_arrived_on_goes_nowhere_and_uses_the_entry_up() {
+    let now = Instant::now();
+    let mut lan = lan();
+    hear(&mut lan, VHF, &asking(ham("KZ2X"), "N7LEM", None), now);
+    assert_eq!(hear(&mut lan, VHF, &ack("KZ2X", 0x8515), now), Onward::Nowhere);
+    assert_eq!(hear(&mut lan, UHF, &ack("KZ2X", 0x8515), now), Onward::Nowhere);
+}
+
+#[test]
+fn an_acknowledgment_is_not_expected_longer_than_packetd_waits_for_one() {
+    let start = Instant::now();
+    let raw = asking(ham("KZ2X"), "N7LEM", None);
+    for (after, onward) in
+        [(ACKNOWLEDGED_WITHIN - SECOND, Onward::Port(VHF)), (ACKNOWLEDGED_WITHIN, Onward::Nowhere)]
+    {
+        let mut lan = lan();
+        hear(&mut lan, VHF, &raw, start);
+        assert_eq!(hear(&mut lan, UHF, &ack("KZ2X", 0x8515), start + after), onward);
+    }
+}
+
+#[test]
+fn a_relays_copy_leaves_the_acknowledgment_going_to_the_port_the_frame_first_arrived_on() {
+    let now = Instant::now();
+    let mut lan = lan();
+    let through = |direction| asking(ham("KZ2X"), "N7LEM", Some(("VK3XX", direction)));
+    let everywhere_but_vhf = Onward::Each(vec![UHF, SHF]);
+    assert_eq!(hear(&mut lan, VHF, &through(Direction::Inbound), now), everywhere_but_vhf);
+    let copy = through(Direction::Outbound);
+    assert_eq!(hear(&mut lan, UHF, &copy, now), Onward::Each(vec![VHF, SHF]));
+    assert_eq!(hear(&mut lan, UHF, &ack("KZ2X", 0xa7e2), now), Onward::Port(VHF));
+}
+
+mod properties {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    const STATIONS: [&str; 4] = ["KZ2X", "N7LEM", "VK3XX", "W1AW"];
+
+    #[derive(Debug, Clone)]
+    struct Heard {
+        raw: Vec<u8>,
+        from: &'static str,
+        silence: Duration,
+    }
+
+    fn station() -> impl Strategy<Value = &'static str> {
+        prop::sample::select(STATIONS.to_vec())
+    }
+
+    fn relay() -> impl Strategy<Value = Option<(&'static str, Direction)>> {
+        let direction = prop::sample::select(vec![Direction::Inbound, Direction::Outbound]);
+        prop::option::of((station(), direction))
+    }
+
+    fn data() -> impl Strategy<Value = Vec<u8>> {
+        let dst = prop_oneof![
+            4 => station().prop_map(ham),
+            1 => Just(HamAddr::BROADCAST),
+        ];
+        (dst, station(), relay(), any::<bool>()).prop_map(|(dst, src, relay, asks)| {
+            if asks { asking(dst, src, relay) } else { arngll(dst, src, relay) }
+        })
+    }
+
+    fn acknowledgment() -> impl Strategy<Value = Vec<u8>> {
+        let answered = prop::sample::select(vec![0x8515, 0xa7e2]);
+        (station(), answered).prop_map(|(from, acs)| ack(from, acs))
+    }
+
+    fn heard() -> impl Strategy<Value = Heard> {
+        let raw = prop_oneof![3 => data(), 1 => acknowledgment()];
+        let from = prop::sample::select(vec![VHF, UHF, SHF]);
+        let silence = prop_oneof![0u64..30, 3590u64..3610].prop_map(Duration::from_secs);
+        (raw, from, silence).prop_map(|(raw, from, silence)| Heard { raw, from, silence })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn no_frame_goes_back_to_the_port_it_arrived_on(
+            frames in prop::collection::vec(heard(), 0..20),
+        ) {
+            let mut lan = lan();
+            let mut now = Instant::now();
+            for Heard { raw, from, silence } in frames {
+                now += silence;
+                match hear(&mut lan, from, &raw, now) {
+                    Onward::Nowhere => {}
+                    Onward::Port(port) => prop_assert_ne!(port, from),
+                    Onward::Each(ports) => {
+                        prop_assert_eq!(ports.len(), 2);
+                        prop_assert!(!ports.contains(&from));
+                    }
+                }
+            }
+        }
+    }
+}

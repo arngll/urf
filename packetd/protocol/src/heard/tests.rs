@@ -34,6 +34,15 @@ fn what_is_heard_again_has_its_new_value_and_another_hour() {
 }
 
 #[test]
+fn a_table_may_forget_sooner() {
+    let start = Instant::now();
+    let mut table = table().forgetting_after(18 * SECOND);
+    table.heard("N7LEM", 1, start);
+    assert_eq!(table.forget_silent(start + 17 * SECOND), [""; 0]);
+    assert_eq!(table.forget_silent(start + 18 * SECOND), ["N7LEM"]);
+}
+
+#[test]
 fn one_more_than_the_table_holds_takes_the_place_of_the_one_heard_longest_ago() {
     let start = Instant::now();
     let mut table = table();

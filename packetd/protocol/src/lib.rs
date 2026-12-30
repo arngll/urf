@@ -13,6 +13,7 @@ pub mod netrom;
 pub mod rose;
 pub mod seq;
 pub mod stream;
+pub mod switched;
 
 pub mod fcs;
 

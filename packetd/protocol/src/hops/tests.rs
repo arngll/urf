@@ -24,6 +24,10 @@ fn handled_by(raw: &[u8]) -> Vec<Hop> {
     crate::classify(raw).unwrap().handled_by()
 }
 
+fn sent_by(raw: &[u8]) -> Option<Hop> {
+    crate::classify(raw).unwrap().sent_by()
+}
+
 fn asks_for(raw: &[u8]) -> Option<u16> {
     crate::classify(raw).unwrap().asks_for(raw)
 }
@@ -111,4 +115,34 @@ fn a_frame_that_nobody_acknowledges_asks_for_nothing() {
     assert_eq!(asks_for(&asking(HamAddr::BROADCAST, "N7LEM", None)), None);
     assert_eq!(asks_for(&ack("N7LEM", 0x8515)), None);
     assert_eq!(asks_for(&ui("KZ2X", "N7LEM", &[])), None);
+}
+
+#[test]
+fn an_ax25_frame_was_sent_by_the_last_digipeater_that_repeated_it_or_else_by_its_source() {
+    let sent_through = |via| sent_by(&ui("KZ2X", "N7LEM", via));
+    assert_eq!(sent_through(&[]), Some(ax25("N7LEM")));
+    assert_eq!(sent_through(&[("VK2DOT", false)]), Some(ax25("N7LEM")));
+    assert_eq!(sent_through(&THROUGH_DIGIPEATERS), Some(ax25("VK2DOT")));
+    let twice = [("VK2DOT", true), ("W1AW-1", true), ("KW1U", false)];
+    assert_eq!(sent_through(&twice), Some(ax25("W1AW-1")));
+}
+
+#[test]
+fn an_n_n_alias_marked_as_repeated_is_not_the_station_that_sent_the_frame() {
+    let sent_through = |via| sent_by(&ui("APRS", "N7LEM", via));
+    assert_eq!(sent_through(&[("WIDE1", true), ("WIDE2-1", false)]), None);
+    assert_eq!(sent_through(&[("VK2DOT", true), ("WIDE2", true)]), Some(ax25("VK2DOT")));
+}
+
+#[test]
+fn an_arngll_frame_was_sent_by_its_relay_once_the_relay_has_sent_it_and_by_its_source_before() {
+    let through = |direction| arngll(ham("KZ2X"), "N7LEM/1", Some(("VK3XX", direction)));
+    assert_eq!(sent_by(&arngll(ham("KZ2X"), "N7LEM/1", None)), Some(arngll_station("N7LEM/1")));
+    assert_eq!(sent_by(&through(Direction::Inbound)), Some(arngll_station("N7LEM/1")));
+    assert_eq!(sent_by(&through(Direction::Outbound)), Some(arngll_station("VK3XX")));
+}
+
+#[test]
+fn an_acknowledgment_was_sent_by_the_station_that_acknowledges() {
+    assert_eq!(sent_by(&ack("N7LEM/1", 0x1234)), Some(arngll_station("N7LEM/1")));
 }
