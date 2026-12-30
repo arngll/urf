@@ -109,6 +109,7 @@ rose {
     address "3100123456"
     address "3100123457"
     route "3100" mask=4 via="K2ABC-7" port="vhf"
+    node "2080175526" "F6BVP-10"
 }
 reserve {
     address netrom "KZ2X-6"
@@ -130,7 +131,8 @@ port "vhf" {
          port vhf address KZ2X digipeat WIDE1-1 RELAY\n\
          neighbor W2XYZ port vhf netrom quality 192 inp3\n\
          neighbor K2ABC-7 port vhf\n\
-         rose route 3100 mask 4 via K2ABC-7 port vhf\n"
+         rose route 3100 mask 4 via K2ABC-7 port vhf\n\
+         rose named node F6BVP-10 at 2080-175526\n"
     );
 }
 
@@ -571,6 +573,7 @@ fn the_rose_nodes_far_ends_are_shown_one_to_a_line_as_the_file_gives_them() {
             station: identity,
             neighbors: vec![],
             routes: vec![to_31()],
+            rose_nodes: vec![],
         }),
         "rose node KZ2X-7 at 3100-123456\n\
          prefix \"0\" mask=0 { options { resend-after-reset } }\n\

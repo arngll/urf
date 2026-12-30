@@ -74,6 +74,7 @@ rose {
     ax25 "N7LEM"
     address "3100555123"
     route "3100" via="VK2DOT" port="vhf"
+    node "2080175526" "F6BVP-10"
 }
 arngll { address "N7LEM" }
 port "vhf" {
@@ -106,6 +107,10 @@ port "vhf" {
             neighbor: id("VK2DOT"),
             port: vhf(),
         }],
+        rose_nodes: vec![rose::wire::NamedNode {
+            ax25: id("F6BVP-10"),
+            address: "2080175526".parse::<Address>().unwrap(),
+        }],
     };
     assert_eq!(identity, Some(expected));
 }
@@ -116,6 +121,7 @@ fn station_kdl_and_packetctl_kdl_name_one_netrom_node_alike() {
         station: station::wire::Identity { netrom: Some(lemnod()), ..Default::default() },
         neighbors: vec![vk2dot(None)],
         routes: Vec::new(),
+        rose_nodes: Vec::new(),
     };
     let station = r#"
 netrom {
@@ -367,6 +373,7 @@ flexnet {
         station: station::wire::Identity { flexnet: Some(node), ..Default::default() },
         neighbors: vec![Neighbor { netrom: None, ..vk2dot(None) }],
         routes: Vec::new(),
+        rose_nodes: Vec::new(),
     };
     assert_eq!(identity, Some(expected));
 }

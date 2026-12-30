@@ -26,6 +26,7 @@ rose {
     address "2043651001"
     address "2043651002"
     route "2043" via="N7LEM" port="vhf"
+    node "2080175526" "F6BVP-10"
 }
 "#;
 
@@ -473,13 +474,18 @@ async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
         port: vhf.clone(),
     };
     control.route_add(station_wire::RouteAdd::Rose(route(3, "W1AW"))).await.unwrap();
+    let gone = rose::wire::NamedNode { ax25: id("F6BVP-8"), address: x121("2080175520") };
+    control.route_add(station_wire::RouteAdd::RoseNode(gone)).await.unwrap();
 
     let named = format!("{IDENTITY}services {{ node {{ address netrom \"OZARK\" }} }}\n");
     let attached = Attachment::to(&station, &at, &named).await;
     let there = client.neighbors().await.unwrap();
     let there: Vec<_> = there.into_iter().filter(|of| of.configured).collect();
     assert_eq!(there.iter().map(|of| of.neighbor.address).collect::<Vec<_>>(), [id("N7LEM")]);
-    assert_eq!(client.routes().await.unwrap().rose, [route(4, "N7LEM")]);
+    let routes = client.routes().await.unwrap();
+    assert_eq!(routes.rose, [route(4, "N7LEM")]);
+    let f6bvp_10 = rose::wire::NamedNode { ax25: id("F6BVP-10"), address: x121("2080175526") };
+    assert_eq!(routes.rose_nodes, [f6bvp_10]);
     let node = client.configuration().await.unwrap().identity.netrom;
     assert_eq!(
         node,

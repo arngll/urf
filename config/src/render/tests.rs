@@ -825,6 +825,12 @@ fn rose_route() -> impl Strategy<Value = rose::wire::Route> {
     )
 }
 
+fn named_nodes() -> impl Strategy<Value = Vec<rose::wire::NamedNode>> {
+    proptest::collection::btree_map(any::<station::Id>(), x121(), 0..3).prop_map(|nodes| {
+        nodes.into_iter().map(|(ax25, address)| rose::wire::NamedNode { ax25, address }).collect()
+    })
+}
+
 fn far_ends() -> impl Strategy<Value = rose::wire::FarEnds> {
     let prefix = (x121(), 0u32..=10).prop_map(|(address, digits)| address.prefix(digits));
     let options = some_of().prop_filter("an option", |options| !options.is_empty());
@@ -881,8 +887,8 @@ fn identity() -> BoxedStrategy<Identity> {
     );
     let netrom = (any::<station::Id>(), vec(netrom_route, 0..3))
         .prop_map(|(id, routes)| identity::Netrom { id, routes });
-    let rose = (rose_node(), vec(rose_route(), 0..3))
-        .prop_map(|(node, routes)| identity::Rose { node, routes });
+    let rose = (rose_node(), vec(rose_route(), 0..3), named_nodes())
+        .prop_map(|(node, routes, named_nodes)| identity::Rose { node, routes, named_nodes });
     let arngll = "[A-Z][A-Z0-9]{0,5}".prop_map(|text| urf::arngll::Address::parse(&text).unwrap());
     let mode = (
         prop_oneof![Just(Modulation::Afsk1200), Just(Modulation::G3ruh9600)],
@@ -1197,7 +1203,7 @@ fn a_station_block_says_how_long_a_shutdown_waits() {
 }
 
 #[test]
-fn a_rose_nodes_far_ends_are_written_as_prefix_blocks_with_their_options_in_one_order() {
+fn a_rose_block_is_written_with_its_named_nodes_and_its_far_ends_options_in_one_order() {
     let address = |digits: &str| digits.parse::<urf::rose::Address>().unwrap();
     let rose = identity::Rose {
         node: rose::wire::Node {
@@ -1219,10 +1225,15 @@ fn a_rose_nodes_far_ends_are_written_as_prefix_blocks_with_their_options_in_one_
             ]),
         },
         routes: vec![],
+        named_nodes: vec![rose::wire::NamedNode {
+            ax25: "F6BVP-10".parse::<station::Id>().unwrap(),
+            address: address("2080175526"),
+        }],
     };
     assert_eq!(
         super::document(vec![super::rose(&rose)]),
         "rose {\n    ax25 \"KZ2X\"\n    address \"3100123456\"\n    \
+         node \"2080175526\" \"F6BVP-10\"\n    \
          prefix \"0\" mask=0 {\n        options {\n            nointerrupts\n        }\n    }\n    \
          prefix \"2080\" {\n        options {\n            \
          message-per-packet\n            nointerrupts\n        }\n    }\n}\n"

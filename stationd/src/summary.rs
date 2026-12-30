@@ -507,7 +507,7 @@ reserve {
     }
 
     #[test]
-    fn the_summary_lists_the_rose_node_and_the_static_routes_of_both_protocols() {
+    fn the_summary_lists_the_rose_node_the_static_routes_of_both_protocols_and_the_named_nodes() {
         let got = lines(
             r#"
 station { id "KZ2X"; storage "/var/lib/urf"; sockets "/run/urf" }
@@ -523,6 +523,8 @@ rose {
     address "3100617005"
     route "2080" via="KZ2Y-11" port="vhf"
     route "3100555123" via="KZ2Z-11" port="uhf"
+    node "2080175526" "F6BVP-10"
+    node "2080175520" "F6BVP-8"
 }
 reserve { address rose "3100617003"; }
 tnc { address unix "/run/packetd/client.sock" }
@@ -542,6 +544,8 @@ lsockemud {
                 "rose: KZ2X-9 at 3100617001, covers 3100617005, 3100617002, 3100617003",
                 "rose route 2080: via KZ2Y-11 on port vhf",
                 "rose route 3100555123: via KZ2Z-11 on port uhf",
+                "rose node F6BVP-10: at 2080175526",
+                "rose node F6BVP-8: at 2080175520",
                 "reserve: rose 3100617003",
                 "tnc: unix:/run/packetd/client.sock",
                 "starts lsockemud: serves /run/lsockemud/lsockemud.sock",

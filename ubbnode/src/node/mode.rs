@@ -645,6 +645,7 @@ mod tests {
                 far_ends: urf::rose::wire::FarEnds::default(),
             },
             routes: Vec::new(),
+            named_nodes: Vec::new(),
         });
         assert_eq!(
             listing(config).await,

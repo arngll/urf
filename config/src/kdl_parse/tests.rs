@@ -2254,6 +2254,7 @@ rose {
     address "3100555123"
     route "3100" via="VK2DOT" port="vhf"
     route "2080" via="G8BPQ" port="hf" mask=2
+    node "2080175526" "F6BVP-10"
 }
 arngll {
     address "N7LEM"
@@ -2317,6 +2318,10 @@ port "hf" {}
                     port: port("hf"),
                 },
             ],
+            named_nodes: vec![rose::wire::NamedNode {
+                ax25: id("F6BVP-10"),
+                address: x121("2080175526"),
+            }],
         })
     );
     assert_eq!(config.arngll, Some(urf::arngll::Address::parse("N7LEM").unwrap()));
@@ -2451,6 +2456,10 @@ fn a_route_says_what_is_wrong_with_it() {
             r#"rose { ax25 "N7LEM"; address "3100555123"; route "3100" via="VK2DOT" port="vhf" mask=11 }"#
         ),
         "invalid value for rose route: '11' (a mask is 0 to 10 digits)"
+    );
+    assert_eq!(
+        refused(r#"rose { ax25 "N7LEM"; address "3100555123"; node "2080" "F6BVP-10" }"#),
+        "invalid value for rose node: '2080' (ROSE address must be 10 digits, got 4)"
     );
 }
 

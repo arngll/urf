@@ -75,6 +75,10 @@ fn route(prefix: &str, neighbor: &str) -> rose::wire::Route {
     }
 }
 
+fn named_node(address: &str, ax25: &str) -> rose::wire::NamedNode {
+    rose::wire::NamedNode { ax25: id(ax25), address: x121(address) }
+}
+
 #[test]
 fn a_configured_neighbor_the_file_does_not_name_is_stale_and_a_learned_one_is_not() {
     let table = [
@@ -106,6 +110,8 @@ rose {
     address "3100123456"
     address "3100123457"
     route "3100" mask=4 via="K2ABC-7" port="vhf"
+    node "2080175526" "F6BVP-10"
+    node "2080-175520" "f6bvp-8"
 }
 arngll {
     address "KZ2X"
@@ -185,6 +191,10 @@ fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it
                 neighbor("K2ABC-7", None),
             ],
             routes: vec![route("3100000000", "K2ABC-7")],
+            rose_nodes: vec![
+                named_node("2080175526", "F6BVP-10"),
+                named_node("2080175520", "F6BVP-8"),
+            ],
         }
     );
 }
@@ -216,7 +226,7 @@ flexnet {
     };
     let station = station::wire::Identity { flexnet: Some(node), ..Default::default() };
     let neighbors = vec![neighbor("DB0FHN-2", None), neighbor("N7LEM", None)];
-    assert_eq!(identity, Ok(Identity { station, neighbors, routes: vec![] }));
+    assert_eq!(identity, Ok(Identity { station, neighbors, routes: vec![], rose_nodes: vec![] }));
     assert_eq!(flexnet_given("").unwrap().station.flexnet, None);
 }
 
@@ -701,6 +711,57 @@ fn a_prefix_block_is_of_1_to_10_digits_given_once_and_its_mask_0_to_10() {
     );
 }
 
+fn nodes_named(lines: &str) -> Result<Vec<rose::wire::NamedNode>, String> {
+    let text =
+        format!("rose {{\n    ax25 \"KZ2X-7\"\n    address \"3100123456\"\n    {lines}\n}}\n");
+    let file = File::parse(&text).map_err(|refused| refused.to_string())?;
+    Ok(file.identity.rose_nodes)
+}
+
+#[test]
+fn two_rose_nodes_may_be_at_one_address() {
+    assert_eq!(
+        nodes_named("node \"2080175526\" \"F6BVP-10\"; node \"2080175526\" \"F6BVP-8\""),
+        Ok(vec![named_node("2080175526", "F6BVP-10"), named_node("2080175526", "F6BVP-8")])
+    );
+}
+
+#[test]
+fn a_rose_node_named_twice_is_refused() {
+    assert_eq!(
+        nodes_named("node \"2080175526\" \"F6BVP-10\"; node \"2080175520\" \"f6bvp-10\""),
+        Err("invalid value for rose node: 'F6BVP-10' (listed twice)".to_owned())
+    );
+}
+
+#[test]
+fn a_rose_node_is_an_x121_address_and_an_ax25_address_and_nothing_more() {
+    let refused = |line| nodes_named(line).unwrap_err();
+    assert_eq!(
+        refused("node \"2080\" \"F6BVP-10\""),
+        "invalid value for rose node: '2080' (ROSE address must be 10 digits, got 4)"
+    );
+    assert_eq!(
+        refused("node \"2080175526\" \"F6BVP-16\""),
+        "invalid value for rose node: 'F6BVP-16' (not an address: SSID out of range (0-15): 16)"
+    );
+    assert_eq!(refused("node 2080175526 \"F6BVP-10\""), "missing required parameter: rose node");
+    assert_eq!(
+        refused("node \"2080175526\" 10"),
+        "missing required parameter: rose node 2080175526"
+    );
+    assert_eq!(
+        refused("node \"2080175526\""),
+        "configuration does not match the schema:\n  \
+         line 4: \"node\" in rose takes 2 values, got 1"
+    );
+    assert_eq!(
+        refused("node \"2080175526\" \"F6BVP-10\" note=\"Paris\""),
+        "configuration does not match the schema:\n  \
+         line 4: \"node\" in rose takes no properties, got \"note\""
+    );
+}
+
 #[test]
 fn options_on_a_rose_route_are_refused_saying_where_they_go() {
     let refused = |options| {
@@ -763,6 +824,7 @@ async fn apply_puts_the_alternates_for_a_prefix_in_the_files_order() {
             far_ends: Default::default(),
         },
         routes: vec![there.clone(), alternate.clone(), new.clone()],
+        named_nodes: vec![],
     };
     let identity = Identity::new(None, None, Some(&rose), None, None, &[], &Reserve::default());
     identity.apply(&control).await.unwrap();
@@ -771,6 +833,32 @@ async fn apply_puts_the_alternates_for_a_prefix_in_the_files_order() {
     let removed = v1::RouteRemoveRequest::from(RouteRemove::Rose(alternate.clone()));
     assert_eq!(recorder.routes_removed(), [removed]);
     assert_eq!(control.routes().await.unwrap().rose, [there, alternate, new]);
+}
+
+#[tokio::test]
+async fn apply_makes_the_named_rose_nodes_those_of_the_file() {
+    let (double, recorder) = Double::recording();
+    let (_dir, control) = control(double).await;
+    recorder.neighbors_as(Vec::new());
+    let kept = named_node("2080175526", "F6BVP-10");
+    let gone = named_node("2080175511", "F6BVP-11");
+    let elsewhere = named_node("2080175500", "F6BVP-8");
+    let moved = named_node("2080175520", "F6BVP-8");
+    recorder.routes_as(Routes { rose_nodes: vec![kept, gone, elsewhere], ..Routes::default() });
+    let text = r#"
+rose {
+    ax25 "KZ2X-7"
+    address "3100123456"
+    node "2080175526" "F6BVP-10"
+    node "2080175520" "F6BVP-8"
+}
+"#;
+    File::parse(text).unwrap().identity.apply(&control).await.unwrap();
+    let removed = [gone, elsewhere].map(|node| RouteRemove::RoseNode(node).into());
+    assert_eq!(recorder.routes_removed(), removed);
+    let added = [kept, moved].map(|node| RouteAdd::RoseNode(node).into());
+    assert_eq!(recorder.routes_added(), added);
+    assert_eq!(control.routes().await.unwrap().rose_nodes, [kept, moved]);
 }
 
 #[test]
@@ -890,6 +978,7 @@ fn a_digipeaters_packetctl_file_names_only_its_port() {
             },
             neighbors: Vec::new(),
             routes: Vec::new(),
+            rose_nodes: Vec::new(),
         }
     );
 }

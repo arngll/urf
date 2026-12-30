@@ -98,6 +98,7 @@ pub(crate) fn config_with_every_network() -> urf_config::Config {
             far_ends: urf::rose::wire::FarEnds::default(),
         },
         routes: Vec::new(),
+        named_nodes: Vec::new(),
     });
     config
 }
