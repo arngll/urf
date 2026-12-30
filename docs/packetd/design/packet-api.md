@@ -143,9 +143,13 @@ Presently, the API exposes support for:
 * AX.25 (both connected and unconnected modes)
 * NET/ROM
 * The ROSE X.25 packet switch
+* FlexNet
 * ARNGLL
 
-Note that ARNGLL is an unconnected link-layer protocol.
+Note that ARNGLL is an unconnected link-layer protocol, and that FlexNet
+is a way of routing AX.25 calls from node to node.  A client that calls
+through FlexNet places an AX.25 call, so FlexNet has no endpoints, calls
+or circuits of its own.
 
 The interface is described in telephony terms: for
 connection-oriented protocols, clients place "calls" to remote
@@ -206,6 +210,7 @@ single shared package, `packet.v1`, and one package per protocol:
 * `packet.v1.ax25`,
 * `packet.v1.netrom`,
 * `packet.v1.rose`,
+* `packet.v1.flexnet`,
 * `packet.v1.arngll`
 
 The corresponding `.proto` files define all messages and their
@@ -249,12 +254,13 @@ The following RPCs are defined:
 | | `Quiesce` | unary | Disconnect every circuit and link, and take no more | Taking the Provider Down |
 | | `Configure` | unary | Set the station identity | Identity |
 | | `NeighborAdd`, `NeighborRemove` | unary | Set static neighbors | Neighbors |
-| | `RouteAdd`, `RouteRemove` | unary | Set static routes | Routes |
+| | `RouteAdd`, `RouteRemove` | unary | Set static routes, and name ROSE nodes | Routes |
 
 Each protocol package has a service of its own holding the streams,
 because a stream's messages are that protocol's: `rose.Rose.Attach`
 carries ROSE packets and nothing else.  `arngll.Arngll` has `Listen`
-only; ARNGLL has no calls.
+only; ARNGLL has no calls.  `packet.v1.flexnet` has no service, only the
+messages that the station's identity and `RouteStat` use.
 
 ---
 
@@ -360,6 +366,10 @@ ROSE call may carry two digipeater paths, one between the calling
 station and its switch and one between the called station and its own
 switch, with up to six digipeaters in the two together.
 
+A FlexNet node, or a destination that FlexNet has a route to, is a
+callsign and a range of its SSIDs, given by the lowest address and the
+highest SSID.
+
 An ARNGLL address is a HAM-64 address, and an ARNGLL frame is addressed
 to one station, to all stations, or to a multicast group.  A group
 belongs to IPv4 or to IPv6.  It is named by the last three octets of the
@@ -379,18 +389,18 @@ digits and a national number of exactly six, held in separate fields.
 A HAM-64 address is one to twelve characters from `A` to `Z`, `0` to
 `9`, `/` and `-`, folded to upper case.  (TY2 to TY6)
 
-An AX.25 PID is a number from 0 to 255.  The provider uses three of them
-for its own protocols: 0x01 for ROSE, 0x08 for segmentation, and 0xCF
-for NET/ROM.  A circuit or an unconnected packet may not use one of
-these, and an endpoint may not list one, although a raw frame, described
-under "Unconnected Packets", may use any PID.  A circuit's PID is given
-when the call is placed or answered, and does not change while the
-circuit lasts.  It must be one for which the client holds the address,
-except that a call from an endpoint that only places calls is always
-under 0xF0 and the client holds nothing for it.
-A call may instead ask for a circuit that carries every PID, described
-under "Every PID", and that too is settled when the call is placed or
-answered and does not change.  (TY7)
+An AX.25 PID is a number from 0 to 255.  The provider uses some of them
+for its own protocols: 0x01 for ROSE, 0x08 for segmentation, 0xCF for
+NET/ROM and, if it offers FlexNet, 0xCE for that.  A circuit or an
+unconnected packet may not use one of these, and an endpoint may not
+list one, although a raw frame, described under "Unconnected Packets",
+may use any PID.  A circuit's PID is given when the call is placed or
+answered, and does not change while the circuit lasts.  It must be one
+for which the client holds the address, except that a call from an
+endpoint that only places calls is always under 0xF0 and the client
+holds nothing for it.  A call may instead ask for a circuit that carries
+every PID, described under "Every PID", and that too is settled when the
+call is placed or answered and does not change.  (TY7)
 
 A **port** is a channel on which the provider sends and receives
 frames: a radio channel served by a modem, or a wire such as an IP
@@ -643,7 +653,9 @@ A `Received` event delivers an unconnected packet addressed to the
 endpoint, with its source, path, port, time of arrival and details of
 how it was received.  A `PortChanged` event says that a published
 attribute of a port the endpoint is bound on has changed, such as the
-largest frame it will carry.
+largest frame it will carry.  The figures that the provider measures on a
+port ("Information and Statistics") change all the time, so no event is
+sent when only they do, and a `PortChanged` leaves them out.
 
 A client that falls behind may miss some events, but it is always told
 so.  `Listen` may drop `Refused` notices and received packets, but never
@@ -905,7 +917,8 @@ A call from an endpoint that lists no PIDs is a text call unless its
 options say otherwise.  The `pid` option puts the circuit under another
 PID that the endpoint holds, and the `every_pid` option asks for a
 circuit that carries every PID.  A call may give one of the two but not
-both.
+both.  The `stream` option, described under "Packets", may go with `pid`
+but not with `every_pid`.
 
 A call from a digipeater endpoint is placed for another station.  The
 request names that station as `source`, and may give, in `behind`,
@@ -934,6 +947,18 @@ The provider routes every call.  If the request gives a route, the
 provider uses it.  Otherwise it uses what the station has configured for
 the destination or, failing that, a route of its own choosing.  When
 there is no route at all, the call fails with the reason `NO_ROUTE`.
+
+FlexNet is one source of such a route.  If an AX.25 call gives no route,
+the station has configured nothing for its destination, and FlexNet has a
+route there, the call goes to the neighbor that FlexNet names, on that
+neighbor's port, with the neighbor as a digipeater.  If the destination is
+the neighbor itself, or in the neighbor's range, the call goes to it
+directly.  If the source is not in the range of the station's own FlexNet
+node, the node's address goes into the path as a digipeater that has
+already repeated the call, because the network needs it to find the way
+back.  `Connected` does not list that digipeater.  FlexNet does not route
+a call whose endpoint is not bound on the neighbor's port, or one whose
+path would then have more than eight digipeaters.
 
 A call to a name bound at this station reaches it directly, unless the
 request gives a route that leads elsewhere, such as through a
@@ -988,12 +1013,13 @@ should therefore use `Reject`, and read the stream to its end.  (LC5)
 When a call connects, `Connected` gives the new circuit's descriptor and
 what was established: the addresses and path; whatever the protocol
 negotiated, such as AX.25's version, modulus, window and maximum frame
-size; the largest packet the circuit accepts as one write; and the link
-it runs over.  The link is described by its port, whether that port is a
-radio or a wire, the modulation and framing in use, the bit rate, and
-the largest frame.  For NET/ROM and ROSE, it is the link to the first
-neighbor, and the neighbor's address and the station's own address on
-that link are given with it.
+size; the largest packet the circuit accepts as one write, a limit that
+a stream does not have; and the link it runs over.  The link is
+described by its port, whether that port is a radio or a wire, the
+modulation and framing in use, the bit rate, and the largest frame.  For
+NET/ROM and ROSE, it is the link to the first neighbor, and the
+neighbor's address and the station's own address on that link are given
+with it.
 
 The port and the modulation and framing do not change while the circuit
 lasts.  An answered call keeps the mode its caller used, and a dialed
@@ -1019,12 +1045,12 @@ sends whatever has arrived on the circuit since it connected, followed
 by what arrives from then on.  A stream whose first message is anything
 else is refused with `NOT_ATTACHED_FIRST`.  (ST1)
 
-From then on, the client writes data and `Control` messages, and reads
-data, events and `ControlResponse` messages.  The kinds of data are the
-protocol's own.  AX.25 and NET/ROM have a `Data` message, and an AX.25
-one may say which PID its packet is under.  ROSE has
-`Data` and `Qualified`, the latter being data sent with the X.25 Q bit
-set.
+From then on, the client writes data and `Control` messages, and on a
+stream `Flush` messages, and reads data, events and `ControlResponse`
+messages.  The kinds of data are the protocol's own.  AX.25 and NET/ROM
+have a `Data` message, and an AX.25 one may say which PID its packet is
+under.  ROSE has `Data` and `Qualified`, the latter being data sent with
+the X.25 Q bit set.
 
 The events are these.  `Reset` says that the link or call has been reset
 and carries on, and `Loss` that data has been lost.  `Dropped` appears
@@ -1040,11 +1066,11 @@ given only the latest, ahead of the data that is waiting for it.
 A circuit is attached once, and lasts as long as the stream.  If the
 client ends the stream before the circuit has closed, or loses the
 connection that carries it, the provider disconnects the circuit as if
-the client had asked for an orderly disconnect: every packet it had
+the client had asked for an orderly disconnect: everything it had
 accepted is sent first, and the provider waits for the far end to
 acknowledge it for as long as "Ending a Circuit" allows.  What the far
-end sends in the
-meantime is discarded, because there is nobody to read it.  (ST2)
+end sends in the meantime is discarded, because there is nobody to read
+it.  (ST2)
 
 A circuit that has connected but has not been attached waits for its
 client.  Once the protocol's window is full, flow control holds the far
@@ -1053,12 +1079,18 @@ arrived, and the cause, until the client attaches and reads them.  (LC7)
 
 ### Packets
 
-A circuit carries **packets**.  Each data message a client writes is one
-packet, and the provider sends it as a unit.  A packet larger than a
-frame is fragmented by the protocol's own means, which are AX.25 v2.2
-segmentation, the NET/ROM more-follows flag or the X.25 M bit, and the
-far end reassembles it.  A provider chooses for itself how to split a
-packet into frames.  It stays within the circuit's paclen, unless the
+A circuit is a **packet** circuit or a **stream** circuit.  It is a
+packet circuit unless the client gives the `stream` option in `Connect` or
+`Answer`.  The choice lasts as long as the circuit: on a live circuit the
+option can be read, and an attempt to set it is refused with `NOT_LIVE`.
+The far end is told nothing of it.
+
+A packet circuit carries **packets**.  Each data message a client writes
+is one packet, and the provider sends it as a unit.  A packet larger
+than a frame is fragmented by the protocol's own means, which are AX.25
+v2.2 segmentation, the NET/ROM more-follows flag or the X.25 M bit, and
+the far end reassembles it.  A provider chooses for itself how to split
+a packet into frames.  It stays within the circuit's paclen, unless the
 protocol cannot count that many fragments, and it never joins two
 packets into one.
 
@@ -1067,42 +1099,66 @@ packet, as the far end sent it.  Where the protocol marks no boundaries,
 as on an AX.25 link without segmentation, each frame arrives as a packet
 of its own.  (PK1, PK2)
 
-Each circuit reports the largest packet it will accept as one write.  On
-an AX.25 link without segmentation, that is the largest information
-field the link allows, N1, whatever the circuit's PID.  It is N1 for a
-text circuit on any modulo-8 link too, because text goes there in plain
-I frames.  A link segments once the two stations have agreed to it with XID, or if the neighbor has
-the `segment-unnegotiated` option (see "Neighbors").  A larger write
-ends the stream with `INVALID_ARGUMENT`, and the circuit is then
-disconnected as it is whenever its stream ends.  The far end of an AX.25
-link can send an XID or set the link up again while a circuit lasts, and
-the largest packet can then rise or fall.  `CircuitStat` gives it as it
-is at the time.
+Each packet circuit reports the largest packet it will accept as one
+write.  On an AX.25 link without segmentation, that is the largest
+information field the link allows, N1, whatever the circuit's PID.  It
+is N1 for a text circuit on any modulo-8 link too, because text goes
+there in plain I frames.  A link segments once the two stations have
+agreed to it with XID, or if the neighbor has the `segment_unnegotiated`
+option (see "Neighbors").  A larger write ends the stream with
+`INVALID_ARGUMENT`, and the circuit is then disconnected as it is
+whenever its stream ends.  The far end of an AX.25 link can send an XID
+or set the link up again while a circuit lasts, and the largest packet
+can then rise or fall.  `CircuitStat` gives it as it is at the time.
 
 A packet arrives whole only if the far end reassembles fragments.  A far
 end that ignores the continuation marking receives the pieces as
 separate packets.
 
-There are no stream and datagram modes, as there are with sockets.  A
-client that wants a byte stream, or lines of text, builds them from the
-packets itself.  (PK3)
+A stream circuit carries octets, in the order they were written, and its
+data messages mark no boundaries in either direction.  The provider may
+send two writes in one frame or divide one among several, and what the
+client reads in one message need not be what the far end sent as one
+packet.  A write may be of any length, and an empty one is ignored.  No
+frame of a stream has the more-follows flag or the M bit, and none is a
+segment unless the link compresses its text, so a far end that does not
+reassemble loses nothing.
+
+The provider cuts a frame from a stream only when the link can send one.
+While it holds enough for a full frame, it sends full frames.  It sends a
+shorter remainder once the client has written nothing for a short time,
+which depends on how closely its recent writes followed one another, or
+once the remainder has waited as long as the provider allows.  A client
+that knows it has nothing more to write for now can say so with a `Flush`,
+described under "Control".
+
+The length of a full frame is the circuit's **effective packet size**.
+The provider lowers it when the link loses many frames, since a shorter
+frame is more likely to arrive, and raises it again as the losses stop.
+It is never more than the circuit's paclen, and `CircuitStat` gives it as
+it is at the time.
+
+A stream is under one PID, so `stream` and `every_pid` cannot be given
+together.  `Qualified` data on a ROSE stream is still in packets, which
+keep their place among the octets and have the limits of a packet circuit.
+A client that wants lines of text builds them from the packets or the
+octets itself.  (PK3)
 
 ### Every PID
 
 An AX.25 circuit ordinarily carries the packets of one PID.  A frame
 that arrives on its link under another PID goes to the provider's own
-protocol if the PID is one of its three, and otherwise to the circuit
+protocol if the PID is one of its own, and otherwise to the circuit
 under that PID, or as a ring to the endpoint that lists it.  A frame
 that none of these takes is acknowledged and dropped.  A client that
-passes a link's
-traffic on without regard to what it is needs those frames too, and asks
-for a circuit that **carries every PID** by giving the `every_pid`
-option in `Connect` or `Answer`.  The option cannot be given together
-with `pid`.  From an endpoint that lists PIDs it is malformed, because
-each of that endpoint's circuits is under one of the PIDs it lists.
-Like a circuit's PID, the choice lasts as long as the circuit: on a live
-circuit the option can be read, and an attempt to set it is refused with
-`NOT_LIVE`.
+passes a link's traffic on without regard to what it is needs those
+frames too, and asks for a circuit that **carries every PID** by giving
+the `every_pid` option in `Connect` or `Answer`.  The option cannot be
+given together with `pid`.  From an endpoint that lists PIDs it is
+malformed, because each of that endpoint's circuits is under one of the
+PIDs it lists.  Like a circuit's PID, the choice lasts as long as the
+circuit: on a live circuit the option can be read, and an attempt to set
+it is refused with `NOT_LIVE`.
 
 On such a circuit each packet the client reads says which PID it arrived
 under, and each packet the client writes may name the PID to send it
@@ -1112,11 +1168,11 @@ in one sequence, in the order in which the link delivered them.
 The PIDs a circuit carries are those for which its endpoint holds the
 address ("Addresses in Use").  The circuit of a station's endpoint
 carries every PID that no other endpoint lists at that address, except
-the three that the provider uses for its own protocols.  A frame under a
+those that the provider uses for its own protocols.  A frame under a
 PID that another endpoint lists goes to that endpoint's circuit, or
 rings it, as it does on any link.  The circuit of a digipeater endpoint
 is different, because its link runs between two other stations.  Neither
-the provider's NET/ROM and ROSE nor any other client's endpoint has a
+the provider's network protocols nor any other client's endpoint has a
 claim on what those two stations send each other, so the circuit carries
 every PID but 0x08, under which the provider still segments on that
 link.
@@ -1151,9 +1207,9 @@ stop those too.  When the client of such a circuit has no room for a
 packet, the packet is acknowledged and dropped, and the stream says how
 many were dropped before the next packet it delivers.  (ST3, ST4)
 
-When the client writes, a packet counts as accepted when the provider
-reads it from the stream.  Once the protocol's send window and the
-provider's own queue are full, the provider stops reading, and the
+When the client writes, a data message counts as accepted when the
+provider reads it from the stream.  Once the protocol's send window and
+the provider's own queue are full, the provider stops reading, and the
 client's writes wait on HTTP/2's flow control.  (ST5)
 
 Each end of the stream sets the HTTP/2 window into which it receives.
@@ -1192,6 +1248,11 @@ options to apply as the circuit is set up, and `Control` changes one
 at a time once it is running.  `Info` says which options can change on
 a live circuit.
 
+Paclen limits the length of the frames in which the client's own data is
+sent.  The provider has a paclen of its own, and a client can shorten it
+for a circuit but not lengthen it: a longer one is accepted, and the
+provider's is what takes effect.
+
 A client may ask for a **reset** of its circuit, for example because it
 joins two circuits and the other one was reset.  A reset leaves the
 circuit up and starts its data afresh in both directions: what either
@@ -1207,28 +1268,37 @@ reason is `NO_RESET` if the circuit has no reset that leaves it up, and
 the circuit is already being reset is part of that reset and is answered
 `Resetting`.  The circuit carries on after a refusal.
 
+A `Flush` is a message of its own and not a `Control`, and has no
+response.  It asks the provider to send everything the client has written
+so far on a stream as soon as the link can send it, without waiting for
+more.  It has its place among the data, so what is written after it waits
+as usual.  It marks no boundary that the far end could see.  A `Flush` on
+a packet circuit is malformed, and ends the stream with
+`INVALID_ARGUMENT`.
+
 ### Ending a Circuit
 
 There are two ways to end a circuit.  An orderly **disconnect** is a
 `Control` message, and has its place in the stream among the client's
 data.  The provider first sends everything the client wrote before it,
-waits for the far end to acknowledge it, and only then disconnects.
-The wait has a limit.  If the far end acknowledges nothing new for as
-long as the protocol's retries last, the provider gives the circuit up,
-even if the far end still answers that it is busy.  `Closed` then gives
-the cause the protocol has for a far end that stopped answering, and
-some of what the client wrote may not have arrived.  Where other
-circuits use the same link, only the circuit that is ending is given up,
-and the link stays up for the others.
-Meanwhile the client goes on receiving whatever the far end still sends,
-until the protocol's disconnect completes and `Closed` arrives.  None of
-the protocols has a half-close, so a disconnect is not a one-way
-shutdown; it ends the circuit once the data has drained.
+including what it still holds of a stream, waits for the far end to
+acknowledge it, and only then disconnects.  The wait has a limit.  If
+the far end acknowledges nothing new for as long as the protocol's
+retries last, the provider gives the circuit up, even if the far end
+still answers that it is busy.  `Closed` then gives the cause the
+protocol has for a far end that stopped answering, and some of what the
+client wrote may not have arrived.  Where other circuits use the same
+link, only the circuit that is ending is given up, and the link stays up
+for the others.  Meanwhile the client goes on receiving whatever the far
+end still sends, until the protocol's disconnect completes and `Closed`
+arrives.  None of the protocols has a half-close, so a disconnect is not
+a one-way shutdown; it ends the circuit once the data has drained.
 
 A disconnect is the last thing a client may write on the stream, except
-that it may ask for the disconnect again.  If it writes data after it,
-or a request to set or read an option or to reset the circuit, the
-stream ends with `INVALID_ARGUMENT`, while the disconnect carries on.  A client that
+that it may ask for the disconnect again.  If it writes data or a
+`Flush` after it, or a request to set or read an option, to send an
+interrupt or to reset the circuit, the stream ends with
+`INVALID_ARGUMENT`, while the disconnect carries on.  A client that
 finishes its side of the stream without asking for a disconnect is
 treated as having asked for one, and may go on reading until `Closed`.
 (LC2)
@@ -1281,6 +1351,11 @@ has been handed to the port.  For an ARNGLL frame sent with a request
 for acknowledgment, it comes once the acknowledgment arrives or the
 provider gives up.  An acknowledgment that never came is reported as
 such, not as an error.  (BN4)
+
+An ARNGLL frame is always framed as HDLC.  A link mode that an ARNGLL
+packet names therefore chooses the modulation, and one with any other
+framing is malformed.  A packet that names no mode goes out in the
+modulation of the port's default mode.
 
 An ARNGLL packet may name its protocol, and is then sent from the client
 that holds the address for that protocol.  On a network of many
@@ -1562,18 +1637,31 @@ The station's identity is set with `Configure`.  It names the NET/ROM
 node, by address and alias, with any further NET/ROM addresses that are
 the station's own; the ROSE node, by its link-layer address and the
 X.121 addresses it answers for, together with the call options for the
-far ends it exchanges calls with; the station's ARNGLL address; and, for
-each port, its address and the addresses it repeats frames for as a
-digipeater.  Each part is optional, and a protocol whose part is missing
-does not run.  Until the identity names a NET/ROM node, for example, the
-provider sends no NODES broadcasts and refuses NET/ROM endpoints and
-calls with `NOT_CONFIGURED`.
+far ends it exchanges calls with; the FlexNet node, by its range of
+addresses and its neighbors; the station's ARNGLL address; and, for each
+port, its address and the addresses it repeats frames for as a
+digipeater.  Each part is optional, with one exception given below, and
+a protocol whose part is missing does not run.  Until the identity names
+a NET/ROM node, for example, the provider sends no NODES broadcasts and
+refuses NET/ROM endpoints and calls with `NOT_CONFIGURED`.  An identity
+that names a node of a protocol the provider does not offer is refused
+with `PROTOCOL_NOT_OFFERED`.
+
+The FlexNet node's range begins at the node's own address, which is the
+one its links to its neighbors are from, and may be that address alone.
+Each of its neighbors is given by address and port, once, and need not be
+configured with `NeighborAdd`.  The provider places the link to a neighbor
+itself, unless the neighbor is marked `passive`; then it only answers the
+neighbor's call.  The provider may also find FlexNet neighbors that the
+identity does not name.
 
 An identity is malformed if it gives a port twice, or if its ROSE node
-has no X.121 address.  It is also malformed if it names a NET/ROM node
-whose address none of the station's ports has, whether as the port's own
-address or as one it repeats frames for, because no neighbor could then
-reach the node.
+has no X.121 address.  It is malformed if its FlexNet node's highest SSID
+is below its lowest, if the node lists a neighbor twice or lists one that
+is in its own range, or if the node's own address is also that of the
+NET/ROM node or of the ROSE node.  A provider that keeps a spanning tree
+among its ports needs the station's ARNGLL address for it, and to such a
+provider an identity without that address is malformed.
 
 `Configure` replaces the whole identity at once, and sending the same
 identity twice changes nothing.  Its reply carries a generation number.
@@ -1598,6 +1686,11 @@ its options from the table when it is set up and does not consult it
 again, so a `Configure` that changes nothing else in the ROSE node
 replaces the table and ends no circuit.  The new options apply to later
 calls.
+
+Changing the FlexNet part restarts FlexNet.  No client has a circuit of
+FlexNet's to lose, but the provider forgets the destinations it had
+learned and ends the calls that other stations have placed through the
+node.
 
 The identity, like the station's neighbors and routes, belongs to no
 client and outlives them all, lasting until it is replaced or the
@@ -1625,9 +1718,7 @@ station's NET/ROM or ROSE addresses that no endpoint holds is refused.
 Listing an address does not announce it.  Neighbors are told of it only
 through the aliases an endpoint advertises, while its client listens.
 The list may include the node's own address, or give an address twice,
-and neither has any effect.  Unlike the node's address, a further
-address need not belong to any port, since neighbors reach it through
-the node.
+and neither has any effect.
 
 The ROSE node's far-end options are for a ROSE implementation that is
 several nodes beyond any neighbor.  Each entry of the table is an
@@ -1648,9 +1739,9 @@ neighbor's call options or to the table applies only to later calls.
 ### Calls the Provider Handles Itself
 
 Some traffic is the provider's own business and not any client's.  When
-a neighboring node sets up an AX.25 link to the station's NET/ROM or
-ROSE node address to carry layer 3 traffic, the provider accepts it
-itself, and no client is asked.  A provider also repeats, as a
+a neighboring node sets up an AX.25 link to the address of the station's
+NET/ROM, ROSE or FlexNet node to carry layer 3 traffic, the provider
+accepts it itself, and no client is asked.  A provider also repeats, as a
 digipeater, frames whose next hop is one of the station's digipeat
 addresses.
 
@@ -1662,13 +1753,19 @@ settled only when a link is set up cannot be given with that `Answer`.
 The `Answer` is refused with `INVALID_ARGUMENT` and the reason
 `NOT_LIVE`, and the call goes on ringing.
 
+A connection request or a UI frame whose next digipeater is in the range
+of the station's FlexNet node is FlexNet's, unless a ROSE address follows
+that digipeater.  The provider sends it on toward its destination itself.
+For a connection it makes a link of its own to the next station, and joins
+the caller's link to that one.  No client takes part.
+
 A digipeater endpoint on which a client listens takes precedence over
 the provider.  A connection request whose next digipeater is the
 endpoint's address rings on the endpoint, where the provider would
-otherwise have repeated the frame or, as a ROSE switch, answered it
-itself.  Other frames through that address, if they belong to none of
-the endpoint's calls or circuits, are handled as though the endpoint
-were not there.  (DG4)
+otherwise have repeated the frame or, as a ROSE switch or a FlexNet
+node, answered it itself.  Other frames through that address, if they
+belong to none of the endpoint's calls or circuits, are handled as
+though the endpoint were not there.  (DG4)
 
 An endpoint that lists PIDs may name the stations it expects links from,
 its peers.  When a peer requests a link to the endpoint's address, the
@@ -1700,26 +1797,32 @@ limit.  Unless it does, the limit is 10 seconds.  If ROSE runs to the
 neighbor, it may give `max_calls`, from 1 to 4095, which is the highest
 channel a call with the neighbor may be on, whichever end places it.
 Without it a call may be on any channel up to 4095.  A change to the
-limit applies only to later calls.  It may also set `no_diagnostics`,
-and the provider then sends that neighbor no DIAGNOSTIC packet.
+limit applies only to later calls.  It may also set two options for
+errata in the neighbor's own X.25 packet layer.  With `no_diagnostics` the
+provider sends that neighbor no DIAGNOSTIC packet.  With
+`dce_when_restarts_cross` the provider takes the part of the DTE when its
+RESTART REQUEST and the neighbor's cross, whatever the two addresses.
 
 A neighbor may also carry options, each of which is a departure from a
 standard that errata in another implementation make necessary.  A
-neighbor carries no option that the station has not named.  There are
-two kinds, and a neighbor carries a set of each.  Its link options, the
-`Workaround` values of `ax25.proto`, describe the neighbor's own AX.25,
-and the provider applies them only to its links with that neighbor.  A
-change to them takes effect at once, on a link that is already up too.
-Its call options, the `Workaround` values of `rose.proto`, describe the
-ROSE implementation at the far end of a call, and the provider applies
-them to the calls that go through that neighbor.
+neighbor carries no option that the station has not named.  Besides the
+two just described there are two kinds, and a neighbor carries a set of
+each.  Its link options, the `Workaround` values of `ax25.proto`,
+describe the neighbor's own AX.25, and the provider applies them only to
+its links with that neighbor.  A change to them takes effect at once, on
+a link that is already up too.  Its call options, the `Workaround`
+values of `rose.proto`, describe the ROSE implementation at the far end
+of a call, and the provider applies them to the calls that go through
+that neighbor.
 
-With the link option `long-info-fields`, the provider accepts I fields
-of up to 260 octets on the neighbor's links, whatever their N1.  The
-other link option, `segment-unnegotiated`, and the call options
-`long-data-packets`, `message-per-packet`, `nointerrupts`,
-`resend-after-reset` and `confirms-collisions`, and the ROSE neighbor's
-`no_diagnostics`, work around errata described in
+With the link option `long_info_fields`, the provider accepts I fields
+of up to 260 octets on the neighbor's links, whatever their N1.  A
+provider's own configuration may set this option for a whole port, and it
+then applies to every station there.  The other link option,
+`segment_unnegotiated`, the call options `long_data_packets`,
+`message_per_packet`, `nointerrupts`, `resend_after_reset` and
+`confirms_collisions`, and the ROSE neighbor's `no_diagnostics` and
+`dce_when_restarts_cross` work around errata described in
 [linux-ax25-errata.md](/docs/design/linux-ax25-errata.md), whose
 "Options" section says what each does and which entry it is for.
 
@@ -1731,16 +1834,28 @@ brings the link up without waiting for a call, never ends it for being
 quiet, and brings it up again after it is lost.  Under ROSE it also
 restarts the link each time it comes up.  Once no route names the
 neighbor and it has no NET/ROM settings, the link is ended when nothing
-uses it, like any other.
+uses it, like any other.  FlexNet's neighbors come from the identity, and
+the provider places the links to them again in the same way, except to a
+neighbor that is `passive`.
 
 The same station can be a neighbor on two ports, with different settings
 on each.  Adding a neighbor that is already configured replaces its
 settings.  `NeighborRemove` removes a neighbor, but is refused with
-`NEIGHBOR_IN_USE` while a ROSE route still names it.  `NeighborStat`
-reads the neighbor table, which includes both the configured neighbors
-and those the provider has learned of.  It gives what the provider has
-observed of each: the mode it was heard in, the traffic it has carried,
-and recent link conditions.  (NB1 to NB3)
+`NEIGHBOR_IN_USE` while a ROSE route or the station's FlexNet node still
+names it.  `NeighborStat` reads the neighbor table, which includes both
+the configured neighbors and those the provider has learned of.  It gives
+what the provider has observed of each: the mode it was heard in, the
+traffic it has carried, and recent link conditions.  (NB1 to NB3)
+
+It also gives, as `opening`, how links to the neighbor open, if the
+provider has found that out and still remembers it.  `V22` says that the
+neighbor answered an XID before the connection.  `V22_MINUS` says that
+it took a SABME and answered an XID on the link, `V20_PLUS` that it took
+a SABME and answered no XID, and `V20` that it had to be sent a SABM.
+The provider opens the next link it places to the neighbor in the way
+that worked, instead of trying each again, unless the call or the
+provider's own configuration says which version to use.  It remembers
+this for a limited time, and then finds it out afresh.
 
 For a neighbor that a ROSE route names, or that has a link carrying
 ROSE, `NeighborStat` also gives the state of the X.25 packet layer
@@ -1756,11 +1871,13 @@ station, those switched through it, each counted once for each of its
 two channels, and those still being cleared.
 
 When a call or an unconnected packet names no link mode, frames whose
-next hop is a configured neighbor use that neighbor's mode, and other
-frames use the port's default.  A request may always name a mode
-explicitly, provided the port offers it.  `Ports` lists the modes each
-port offers, and a request for any other is refused with
-`MODE_NOT_OFFERED`.  (LM1, LM3)
+next hop is a configured neighbor, or an address in the range of one
+that is a FlexNet neighbor, use that neighbor's mode, and other frames
+use the port's default.  Of the port's default mode an ARNGLL frame uses
+only the modulation, as described under "Unconnected Packets".  A
+request may always name a mode explicitly, provided the port offers it.
+`Ports` lists the modes each port offers, and a request for any other is
+refused with `MODE_NOT_OFFERED`.  (LM1, LM3)
 
 ### Routes
 
@@ -1776,28 +1893,42 @@ number, its neighbor and its port, so two routes whose prefixes differ
 only in later digits are one route.  Adding a route that is already
 there changes nothing and leaves it where it was in the order.
 
+`RouteAdd` may instead name a ROSE node, by its X.121 address and its
+AX.25 address.  ROSE has no broadcast by which a node announces its
+address, so the station can list only the nodes it has been told of.  The
+list is for clients to read, and changes no routing.  Naming a node whose
+AX.25 address is already in the list replaces that entry, and several
+AX.25 addresses may have the same X.121 address.
+
 `RouteAdd` sets no NET/ROM routes, because NET/ROM's static routing is
-given by the NET/ROM settings of its neighbors.  `RouteRemove` removes a
-route, or makes the provider forget a NET/ROM destination it has
-learned, which it will learn again from the next broadcast that names
-it.  A request to remove a route or destination that is not there is
-refused with `ROUTE_NOT_FOUND`.
+given by the NET/ROM settings of its neighbors, and none for FlexNet,
+which learns its routes from its neighbors.  `RouteRemove` removes a
+route or a named ROSE node, or makes the provider forget a NET/ROM
+destination it has learned, which it will learn again from the next
+broadcast that names it.  A request to remove a route, node or destination
+that is not there is refused with `ROUTE_NOT_FOUND`.
 
 `RouteStat` reads the routing tables, including the routes created by
 binding names, and gives every alias by which each NET/ROM destination
-is known.  A NET/ROM route learned from broadcasts has an obsolescence
-count, the number of broadcast intervals left before it is dropped if no
-broadcast names it again.  A route given by a neighbor's settings is
-locked, which means that it does not age.  It is reported as locked and
-has no count.  (RT1 to RT5)
+is known, and every ROSE node that the station has named.  For each
+FlexNet destination it gives the range of addresses, the cost, the
+neighbor and port by which FlexNet reaches it, and whether the
+destination is held down, which means that the provider is for the
+moment not announcing the route to its own neighbors.  A call may still
+use a route that is held down.  A NET/ROM route learned from broadcasts
+has an obsolescence count, the number of broadcast intervals left before
+it is dropped if no broadcast names it again.  A route given by a
+neighbor's settings is locked, which means that it does not age.  It is
+reported as locked and has no count.  (RT1 to RT5)
 
 ### Information and Statistics
 
 `Info` describes the provider: its instance, its software and version
 for logs, the stream window figures and the keepalive interval.  It also
 says whether the provider is serving clients, whether its ports have
-been started, and the longest time that `Quiesce` takes.  For each protocol it says whether the protocol is
-offered, the largest packet it ever accepts, and which options can be
+been started, and the longest time that `Quiesce` takes.  For each
+protocol it says whether the protocol is offered, and for AX.25, NET/ROM
+and ROSE also the largest packet it ever accepts and which options can be
 changed on a live circuit.  `Ports` describes each port: its name,
 whether it is a radio or a wire, its bit rate, its largest frame, its
 paclen, its default modulation and framing, the modes it offers, and the
@@ -1806,13 +1937,26 @@ many.  A port's paclen is the length within which the provider keeps the
 station's own traffic there, and a client that chooses the length of its
 own unconnected packets should keep them within it as well.
 
+`Ports` also gives three figures that the provider measures.  `loss` is
+the number of frames reported lost for each octet sent in I frames on
+the port, and `occupancy` is the fraction of the time that the port's
+modem finds the channel occupied.  `effective_packet_size` is the size
+at which the provider would cut a stream on a new link there, in the
+port's default mode and with no digipeaters.  It is never longer than
+the port's paclen, and the provider's own configuration sets how short
+it may become.  A port on which no I frame has been sent has no `loss`,
+which is not the same as a loss of zero, and one whose modem does not
+report occupancy has no `occupancy`.  The loopback port has none of the
+three.
+
 `CircuitStat` gives one circuit's figures, by its descriptor: packets,
 bytes and frames sent and received, retransmissions, the rejects this
 station sent to ask for frames that were lost on the way here, the
 smoothed round-trip time, the window in use, what is outstanding, how
 long it has been since the far end was last heard, and the link the
-circuit runs over.  A client that wants to watch its send queue drain
-polls `CircuitStat`.
+circuit runs over.  For a stream it also gives the effective packet
+size, and the packets it counts as sent are the client's writes.  A
+client that wants to watch its send queue drain polls `CircuitStat`.
 
 The figures also count the resets that the circuit has been through.  A
 reset empties the window, so afterwards nothing is outstanding, although
@@ -1876,15 +2020,21 @@ is sent on, before the called side has accepted it.  If one side is gone
 while a clear sent on the other is not yet confirmed, only the side that
 remains is given.
 
-Finally it lists the AX.25 links the provider itself keeps to its
-NET/ROM and ROSE neighbors, which belong to no client either: the NET/ROM
-links first, then the ROSE ones, each in order of the neighbor's address
-and port.  A link is given with the neighbor, the port, the address of
-the station it is from, and the digipeaters it goes through.  Once it is
-up it also has the parameters in force, whose PID says whether it carries
-NET/ROM or ROSE, the measured round trip if there is one, and the three
-sequence numbers a client's own circuit has.  A link listed without
+It also lists the AX.25 links the provider itself keeps to its NET/ROM,
+ROSE and FlexNet neighbors, which belong to no client either: the
+NET/ROM links first, then the ROSE ones, then the FlexNet ones, each in
+order of the neighbor's address and port.  A link is given with the
+neighbor, the port, the address of the station it is from, and the
+digipeaters it goes through.  Once it is up it also has the parameters
+in force, whose PID says whether it carries NET/ROM, ROSE or FlexNet,
+the measured round trip if there is one, the three sequence numbers a
+client's own circuit has, and the time left on each of its timers with
+the number of tries, as for an AX.25 circuit.  A link listed without
 parameters is still being placed.
+
+Finally it counts the text, in packets and in octets, that arrived on
+links carrying layer 3 traffic and was discarded because nobody here read
+it.
 
 ## Errors
 
@@ -1916,10 +2066,10 @@ is `packet.v1`, are these:
 | | `STALE_INSTANCE` | Gives a descriptor from an earlier instance |
 | | `NOT_CONFIGURED` | Needs a protocol that the station's identity does not configure, or asks a provider to serve clients that has no place to serve them |
 | | `ADDRESS_NOT_AVAILABLE` | Binds or uses a NET/ROM or ROSE address that is not one of the station's; also ends the `Listen` stream of an endpoint whose address a later identity takes away |
-| | `NEIGHBOR_IN_USE` | Removes a neighbor that a route names |
+| | `NEIGHBOR_IN_USE` | Removes a neighbor that a route or the FlexNet node names |
 | `NOT_FOUND` | `UNKNOWN_DESCRIPTOR` | Gives a descriptor the provider did not issue to this client as this kind |
 | | `ENDED` | Gives the descriptor of an object that has ended |
-| | `NEIGHBOR_NOT_FOUND`, `ROUTE_NOT_FOUND` | Names a neighbor or route that is not there, or sends a NET/ROM datagram to a node there is no route to |
+| | `NEIGHBOR_NOT_FOUND`, `ROUTE_NOT_FOUND` | Names a neighbor, a route or a named ROSE node that is not there, or sends a NET/ROM datagram to a node there is no route to |
 | `ALREADY_EXISTS` | `IN_USE` | Takes or uses an address that another client holds |
 | | `ALIAS_IN_USE` | Advertises an alias already advertised |
 | `UNIMPLEMENTED` | `PROTOCOL_NOT_OFFERED` | Needs a protocol the provider does not have, or does not have on the port it names |
@@ -1975,7 +2125,10 @@ negotiation can lower values and a version 2.0 far end refuses SABME.
 An answered call has the version its caller asked for, with a SABM or a
 SABME, and the version option does not change it.  A window above 7
 cannot be asked for together with version 2.0.  T3 and the idle timeout
-may be as long as a day.
+may be as long as a day.  On a port where a DAMA master polls this
+station, T3 is the time after which the master is taken to be gone.  It is
+then never longer than the provider's own limit, whatever the client asks
+for.
 
 A link's data can be compressed if both ends offer compression when the
 link is set up, so `compression` is an option that cannot change on a
@@ -2060,33 +2213,33 @@ hold-back is how long an acknowledgment waits for data that can carry
 it.  The idle timeout is at most a day, with zero for none.
 
 Paclen is from 1 to 32,639 octets, which is the largest packet a ROSE
-circuit carries.  It limits how much of a packet goes in one DATA
+packet circuit carries.  It limits how much of a packet goes in one DATA
 packet.  A packet no longer than paclen goes in one DATA packet without
 the M bit.  A longer one goes in several of paclen, all but the last
 marked M; the far end puts them back together if it reassembles, and
-otherwise receives them as separate packets.  A circuit whose client
-gives no paclen has the provider's.  If the link to the neighbor cannot
-carry a DATA packet as long as paclen, the paclen in force is the
-longest it can carry, and a circuit set up with a longer one reports
-that as its largest packet.
+otherwise receives them as separate packets.  A stream goes in DATA
+packets no longer than paclen, none of them marked M.  A circuit whose
+client gives no paclen has the provider's, and so has one whose client
+gives a longer one.  If the link to the neighbor cannot carry a DATA
+packet that long, the paclen in force is the longest it can carry, and a
+packet circuit set up on such a link reports that as its largest packet.
 
-On a circuit whose neighbor or far end has the `message-per-packet`
+On a packet circuit whose neighbor or far end has the `message_per_packet`
 option, each packet goes in one DATA packet without the M bit, whatever
 paclen is.  The circuit's largest packet is then the most that one DATA
 packet carries on the link to the neighbor.  If the link comes to carry
 less while the circuit is up, a packet too long for it goes in several
 DATA packets, all but the last marked M, like any other.
 
-Paclen is also the packet size in force for what is received.  A DATA
-packet longer than paclen is not delivered, and resets the call with
-cause local procedure error and diagnostic 39, as X.25 resets a call on
-a packet longer than its packet size.  A client that lowers paclen on a
-circuit that is up shortens only what it sends: packets as long as the
-longest paclen the circuit has had are still delivered, since the far
-end is not told of the change.  If the circuit's neighbor or far
-end has the `long-data-packets` option, a DATA packet of any length is
-delivered instead.  A run of DATA packets marked M is delivered as the
-one packet they make.
+A client's paclen shortens only what the client sends, since the far end
+is not told of it.  What is received is held to the provider's own
+paclen, whatever the client asked for.  A DATA packet longer than that
+is not delivered, and resets the call with cause local procedure error
+and diagnostic 39, as X.25 resets a call on a packet longer than its
+packet size.  If the circuit's neighbor or far end has the
+`long_data_packets` option, a DATA packet of any length is delivered
+instead.  A run of DATA packets marked M is delivered as the one packet
+they make.
 
 A client sends an X.25 interrupt, which is one to thirty-two octets,
 with the `interrupt` control.  The provider sends it outside the flow
