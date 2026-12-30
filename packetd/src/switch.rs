@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use crossbeam_channel::{Receiver, Sender, TrySendError};
+use crossbeam_channel::{Receiver, Sender};
 use tokio::sync::{mpsc, oneshot};
 use tracing::warn;
 
@@ -265,8 +265,8 @@ impl Tap {
         tapped
     }
 
-    pub(crate) fn try_send(&self, from_link: FromLink) -> Result<(), TrySendError<FromLink>> {
-        self.0.read().try_send(from_link)
+    pub(crate) fn sender(&self) -> Sender<FromLink> {
+        self.0.read().clone()
     }
 
     pub(crate) fn is_full(&self) -> bool {
@@ -1198,7 +1198,7 @@ impl Handle {
         };
         for owner in [Owner::Netrom, Owner::Rose].into_iter().filter(|&owner| mac.runs(owner)) {
             if let Some(tap) = self.shared.taps.get(owner) {
-                let _ = tap.try_send(FromLink::ChannelClear(port));
+                let _ = tap.sender().try_send(FromLink::ChannelClear(port));
             }
         }
     }
@@ -1706,7 +1706,7 @@ impl Handle {
 
     fn tell_flexnet(&self, passing: FromLink) {
         let tap = self.shared.taps.get(Owner::Flexnet);
-        if tap.is_none_or(|tap| tap.try_send(passing).is_err()) {
+        if tap.is_none_or(|tap| tap.sender().try_send(passing).is_err()) {
             warn!("FlexNet is not taking frames that pass through the node; dropping one");
         }
     }
@@ -1783,7 +1783,7 @@ impl Handle {
         let key = heard.key;
         let user = FromLink::User(Box::new(UserLink { key, access, digis, session }));
         let tap = self.shared.taps.get(Owner::Rose);
-        if tap.is_none_or(|tap| tap.try_send(user).is_err()) {
+        if tap.is_none_or(|tap| tap.sender().try_send(user).is_err()) {
             warn!(port = %heard.key.port, remote = %key.remote, local = %key.local,
                 "ROSE is not taking users' links; refusing");
             self.refuse_along(heard, route);
@@ -1891,7 +1891,7 @@ impl Handle {
             return;
         };
         let via = Via { id: *path.src_id(), port };
-        if let Err(e) = tap.try_send(FromLink::Nodes { via, info: ui.info().clone() }) {
+        if let Err(e) = tap.sender().try_send(FromLink::Nodes { via, info: ui.info().clone() }) {
             crate::metrics::record_frame_dropped("nodes_not_tapped");
             warn!(port = %mac.name(), from = %via.id, error = %e, "NODES broadcast lost");
         }

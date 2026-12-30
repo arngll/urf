@@ -212,12 +212,12 @@ fn what_is_tapped_for_a_node_that_is_gone_ends_there_and_the_next_node_reads_non
     let key = switch::LinkKey::between(VHF, "VK2AAA", "NJ7P-1");
     let data = bytes::Bytes::from_static(b"left behind");
     let tapped = switch::Tapped { key, data, session: Some(session) };
-    let _ = tap.try_send(switch::FromLink::Frame(tapped));
-    let _ = tap.try_send(razors_nodes_from("VK2AAA"));
+    let _ = tap.sender().try_send(switch::FromLink::Frame(tapped));
+    let _ = tap.sender().try_send(razors_nodes_from("VK2AAA"));
     assert!(link.room().is_err(), "the link is told that nobody has its session");
 
     station.stack.configure(None, answering_on_vhf(Some(node()))).expect("configured");
-    tap.try_send(razors_nodes_from("VK2BBB")).expect("the router is running");
+    tap.sender().try_send(razors_nodes_from("VK2BBB")).expect("the router is running");
     let router = station.stack.router().expect("running");
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     let heard = testkit::polled(Duration::from_secs(5), || {
@@ -526,7 +526,7 @@ impl RoseNeighbor {
     fn sends(&self, packet: &Packet) {
         let key = switch::LinkKey { port: VHF, remote: id("VK2AAA"), local: id("NJ7P-1") };
         let tapped = switch::Tapped { key, data: packet.encode().into(), session: None };
-        self.tap.try_send(switch::FromLink::Frame(tapped)).expect("ROSE is running");
+        self.tap.sender().try_send(switch::FromLink::Frame(tapped)).expect("ROSE is running");
     }
 
     fn next_heard(&self) -> Packet {

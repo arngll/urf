@@ -2422,7 +2422,7 @@ impl LinkThread {
                 }
                 continue;
             };
-            match tap.try_send(from_link) {
+            match tap.sender().try_send(from_link) {
                 Ok(()) => {}
                 Err(crossbeam_channel::TrySendError::Full(from_link)) => {
                     self.untapped.push_front((owner, from_link));

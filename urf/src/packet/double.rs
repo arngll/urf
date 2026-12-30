@@ -566,6 +566,16 @@ fn listened<E: Send + 'static>(
 }
 
 impl Recorded {
+    fn needs_registration(&self) -> Result<(), Status> {
+        if self.registrations.is_empty() {
+            return Err(crate::packet::status::refused(
+                v1::ErrorReason::NotRegistered,
+                "the registration is over",
+            ));
+        }
+        Ok(())
+    }
+
     fn number(&mut self) -> u64 {
         self.numbered += 1;
         self.numbered
@@ -1527,12 +1537,13 @@ impl Recorder {
         }
     }
 
-    fn watch(&self, asked: v1::MonitorRequest) -> Events<v1::MonitorEvent> {
+    fn watch(&self, asked: v1::MonitorRequest) -> Result<Events<v1::MonitorEvent>, Status> {
         let (watcher, events) = mpsc::unbounded_channel();
         let mut recorded = self.recorded();
+        recorded.needs_registration()?;
         recorded.watches.push(asked);
         recorded.watchers.push(watcher);
-        Box::pin(UnboundedReceiverStream::new(events))
+        Ok(Box::pin(UnboundedReceiverStream::new(events)))
     }
 }
 
@@ -1567,12 +1578,7 @@ fn ports(recording: Option<&Recorder>) -> Vec<v1::Port> {
 impl Recorder {
     fn bind(&self, asked: &v1::BindRequest) -> Result<v1::Bound, Status> {
         let mut recorded = self.recorded();
-        if recorded.registrations.is_empty() {
-            return Err(crate::packet::status::refused(
-                v1::ErrorReason::NotRegistered,
-                "the registration is over",
-            ));
-        }
+        recorded.needs_registration()?;
         recorded.binds.push(asked.clone());
         recorded.at_the_stations_address(asked)?;
         if recorded.refuses(asked) {
@@ -1707,7 +1713,7 @@ impl Double {
         &self,
         asked: v1::MonitorRequest,
     ) -> Result<Response<Events<v1::MonitorEvent>>, Status> {
-        Ok(Response::new(self.recorder("monitor")?.watch(asked)))
+        Ok(Response::new(self.recorder("monitor")?.watch(asked)?))
     }
 
     fn stating(

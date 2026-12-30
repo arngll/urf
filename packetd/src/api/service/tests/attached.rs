@@ -561,20 +561,21 @@ async fn a_ui_frame_is_sent_from_a_callsign_nobody_has_bound_and_is_seen_by_the_
                 .send_ui(&vhf, id("N7LEM"), id("ID"), &via, text.clone())
                 .await
                 .unwrap();
+            let on_the_air = station.on_the_air().await;
+            station.gives_the_modem(&on_the_air);
             let waited = Duration::from_millis(50);
             if let Ok(event) = tokio::time::timeout(waited, attached.monitor.recv()).await {
-                break event.unwrap();
+                break (event.unwrap(), on_the_air);
             }
         }
     });
-    let Event::Observed(observed) = seen.await else { panic!("a frame is seen") };
+    let (Event::Observed(observed), on_the_air) = seen.await else { panic!("a frame is seen") };
     let monitor::wire::Frame::Ax25(Seen { frame, .. }) = observed.frame else {
         panic!("an AX.25 frame")
     };
     assert_eq!((frame.src, frame.dst), (id("N7LEM"), id("ID")));
     assert_eq!(frame.via.iter().map(|hop| hop.id).collect::<Vec<_>>(), [id("RELAY")]);
     assert_eq!((frame.pid, frame.info), (Some(Pid::NoLayer3), text));
-    let on_the_air = station.vhf.try_recv().unwrap();
     assert_eq!(Frame::parse(&on_the_air).unwrap().info(), &b"N7LEM beacon"[..]);
 }
 
