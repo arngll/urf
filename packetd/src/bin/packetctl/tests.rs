@@ -736,10 +736,17 @@ fn monitor_says_how_many_frames_were_dropped() {
 }
 
 #[test]
-fn monitor_shows_nothing_for_a_frame_that_cannot_be_decoded_or_a_station_heard() {
+fn monitor_shows_the_octets_of_a_frame_that_cannot_be_decoded() {
     let undecodable =
-        Observed { frame: Monitored::Undecodable(Bytes::from_static(b"?")), ..hello() };
-    assert_eq!(monitor::shown(&Event::Observed(Box::new(undecodable))), None);
+        Observed { frame: Monitored::Undecodable(Bytes::from_static(b"?!")), ..hello() };
+    assert_eq!(
+        monitor::shown(&Event::Observed(Box::new(undecodable))).as_deref(),
+        Some("14:32:07 rx vhf  unreadable, 2 octets\n    3F 21")
+    );
+}
+
+#[test]
+fn monitor_shows_nothing_for_a_station_heard() {
     let station = Station::Ax25(id("N7LEM"));
     let heard = Heard { port: vhf(), at: hello().at, station, via: vec![] };
     assert_eq!(monitor::shown(&Event::Heard(heard)), None);

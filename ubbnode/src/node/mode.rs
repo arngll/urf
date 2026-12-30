@@ -377,6 +377,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn listen_prints_a_frame_that_could_not_be_decoded() {
+        let unreadable = Event::Observed(Box::new(Observed {
+            port: "vhf0".parse::<port::Name>().unwrap(),
+            at: jiff::Timestamp::from_second(45296).unwrap(),
+            how: How::Received(None),
+            frame: Frame::Undecodable(bytes::Bytes::from_static(&[0xC0, 0x00, 0xFF])),
+        }));
+        assert_eq!(
+            listening(call_from_w1aw_5(Protocol::Ax25, "W1AW-5"), vec![unreadable]).await,
+            [
+                "N7LEM > ",
+                "Listen mode ON for port(s): 1, 2\n",
+                "N7LEM > ",
+                "12:34:56 rx vhf0  unreadable, 3 octets\n    C0 00 FF\n",
+                "73 de N7LEM\n",
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn listen_does_not_print_a_net_rom_callers_circuit_on_any_link() {
         let ours = ["N7LEM", "W1AW-5"];
         let theirs = ["W1AW-5", "N7LEM"];

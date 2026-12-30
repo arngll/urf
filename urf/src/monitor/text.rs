@@ -586,13 +586,36 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_observation_that_could_not_be_decoded_is_not_shown() {
+    fn unreadable(octets: &[u8]) -> DecodedFrame {
         let seen = Observed {
-            frame: monitor::wire::Frame::Undecodable(Bytes::from_static(b"?")),
+            frame: monitor::wire::Frame::Undecodable(Bytes::copy_from_slice(octets)),
             ..on("vhf0", ui("N7LEM", "W1AW", &[], 0xF0, b"x"))
         };
-        assert_eq!(DecodedFrame::read(&seen), None);
+        DecodedFrame::read(&seen).unwrap()
+    }
+
+    #[test]
+    fn a_frame_that_could_not_be_decoded_says_so_and_shows_its_octets() {
+        let decoded = unreadable(&[0xC0, 0x00, 0xFF]);
+        assert_eq!(decoded.frame_type, "unreadable, 3 octets");
+        assert_eq!(decoded.body, "C0 00 FF");
+        assert_eq!(decoded.full_text, "12:34:56 rx vhf0  unreadable, 3 octets\n    C0 00 FF");
+    }
+
+    #[test]
+    fn a_long_frame_that_could_not_be_decoded_shows_its_first_32_octets_16_to_a_line() {
+        let octets: Vec<u8> = (0x00..0x28).collect();
+        assert_eq!(
+            unreadable(&octets).full_text,
+            "12:34:56 rx vhf0  unreadable, 40 octets\n    \
+             00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F\n    \
+             10 11 12 13 14 15 16 17 18 19 1A 1B 1C 1D 1E 1F"
+        );
+    }
+
+    #[test]
+    fn an_empty_frame_that_could_not_be_decoded_shows_no_octets() {
+        assert_eq!(unreadable(&[]).full_text, "12:34:56 rx vhf0  unreadable, 0 octets");
     }
 
     #[test]
