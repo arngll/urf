@@ -3560,7 +3560,10 @@ answers or crosses ours comes before any call could be up.  The side
 that asked is the DTE and takes new channels from the top of the
 neighbor's range down (`new_lci`), the side that answered a DTE-originated
 request is the DCE and takes them from the bottom, so the two do
-not pick the same channel at once.
+not pick the same channel at once.  When the two requests cross, the
+side whose address on the link sorts lower is the DTE, or this node is
+if the neighbor has the `dce-when-restarts-cross` option
+([rose-x25-interfaces.md](rose-x25-interfaces.md), "Calls").
 
 The range of channels belongs to the link with one neighbor, since a
 channel number identifies a call on one link only (section 6.1 of the

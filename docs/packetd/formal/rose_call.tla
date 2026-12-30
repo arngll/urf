@@ -83,7 +83,7 @@
 \* Accepted with T1 started again, which changes nothing the model
 \* holds, so Lost is the case with none left.  A CALL REQUEST from the
 \* neighbor on the channel of a call not yet accepted (on_call_collision)
-\* is no step where this node's address sorts lower, and otherwise moves
+\* is no step where this node is the DTE on the link, and otherwise moves
 \* the call to another channel in the same way, or is Lost where there is
 \* none.  What they do to the node's other calls and its switched
 \* ones is rose_transit.tla's.

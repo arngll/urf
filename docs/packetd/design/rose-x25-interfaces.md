@@ -202,17 +202,35 @@ says Reset 27, and this node answers it so.  With
 RESET CONFIRMATION that arrives before anything else on the channel.
 
 **Calls.**  Our CALL REQUEST and the neighbor's name the same channel.
-This happens when RESTART REQUESTs crossed and both ends number their
-channels from the same end.  The two addresses of the link decide: the
-end whose address sorts lower keeps its call on the channel and
-discards the other's CALL REQUEST; the other end takes the incoming
-call on the channel and places its own again on another channel, as a
-call does when it goes to an alternative route.  Linux always gives up
-its own call for the incoming one.  If this node has the lower address
-its call stands and Linux answers it.  If it has the higher, its call
+X.25 has one end of a link the DTE and the other the DCE, and 4.1.6
+decides by that: the DTE's call stands and the DCE cancels its own.
+This node does the same.  When it is the DTE it keeps its call on the
+channel and discards the neighbor's CALL REQUEST.  When it is the DCE
+it takes the incoming call on the channel and places its own again on
+another channel, as a call does when it goes to an alternative route.
+
+The two ends number their channels from opposite ends, the DTE from the
+top and the DCE from the bottom, so a collision needs every channel
+between them to be in use.  That holds only while the two roles differ,
+and X.25 does not say how two equal switches come by them.  ROSE takes
+them from the restart: the end that asked is the DTE and the end that
+answered is the DCE.  When the two RESTART REQUESTs cross, each end has
+both asked and answered, and this node then takes the roles from the
+link's two addresses: the end whose address sorts lower is the DTE.
+
+Linux makes itself the DCE whenever a RESTART REQUEST arrives, also one
+that crosses its own, so two Linux nodes whose requests cross are both
+the DCE and both number from channel 1.  It also always gives up its own
+call for an incoming one, as a DCE does, and does not tell the program
+whose call it was (errata R9).  The per-neighbor option
+`dce-when-restarts-cross` is for such a neighbor.  With it this node is
+the DTE after a crossing whatever the addresses, so the two ends number
+from opposite ends, and in a collision this node's call stands and
+Linux answers it.  Without the option, a node whose address sorts
+higher than a Linux neighbor's is the DCE beside it after a crossing:
+calls placed at the same moment collide on channel 1, this node's call
 moves and arrives at Linux as a new one, and the first, which Linux
 took on the old channel, ends when Linux answers it there (Clear 21).
-One call survives in either order.
 
 **Restarts.**  The neighbor's link keeps its present handling.  It
 confirms a RESTART REQUEST that crosses its own, as Linux does, and

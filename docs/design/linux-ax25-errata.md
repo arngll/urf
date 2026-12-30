@@ -35,7 +35,7 @@ which of those behaviors are defects unless someone identifies them, and
 doing so is the second purpose of this list.
 
 The kernel entries were found by reading the kernel source alongside the
-standards.  For each R entry except R15, R16 and R17, and for A1, the steps under "To reproduce" were
+standards.  For each R entry except R15, R16, R17 and R18, and for A1, the steps under "To reproduce" were
 then run on a kernel by the tests in
 `interop/tests/linux/packetd/errata.rs`, which run the out-of-tree
 modules, at the commit named under Sources, in a virtual machine.  Where
@@ -106,8 +106,10 @@ station that calls in without being a neighbor in the identity file.
 These affect a call, and depend on the station at the far end of it,
 which may be the neighbor or may be several nodes beyond it.  The ROSE options can therefore be set
 either on a neighbor or on a prefix of the far end's address.  The
-exception is `nodiagnostics`, which is about the neighbor's own handling
-of a packet that belongs to no call, and can be set only on a neighbor.
+exceptions are `nodiagnostics`, which is about the neighbor's own
+handling of a packet that belongs to no call, and
+`dce-when-restarts-cross`, which is about the two ends of the neighbor's
+link.  These two can be set only on a neighbor.
 
 A neighbor's options go in an `options` block under the neighbor's line,
 inside the block for its port in the identity file.  That file is read
@@ -126,6 +128,7 @@ port "vhf" {
             resend-after-reset
             confirms-collisions
             nodiagnostics
+            dce-when-restarts-cross
         }
     }
 }
@@ -151,8 +154,8 @@ port "vhf" {
 Options for a range of ROSE addresses go in a `prefix` block inside the
 `rose` block.  They apply to every call whose far end has an address
 that begins with the digits of the prefix.  The `options` block has the
-same form as a neighbor's, but the two AX.25 options and `nodiagnostics`
-are refused in it.
+same form as a neighbor's, but the two AX.25 options, `nodiagnostics`
+and `dce-when-restarts-cross` are refused in it.
 The prefix is 1 to 10 digits, and `mask=`, as on a route, limits the
 comparison to that many leading digits:
 
@@ -177,6 +180,7 @@ rose {
 | `resend-after-reset` | neighbor or prefix | R12 | after a call is reset, packetd retransmits the DATA packets that were unacknowledged, unless the far end reset the call because it refused the packet itself |
 | `confirms-collisions` | neighbor or prefix | R15, R16 | packetd discards one CLEAR CONFIRMATION after a clear collision, and one RESET CONFIRMATION after a reset collision if it is the next packet to arrive |
 | `nodiagnostics` | neighbor | R11 | packetd sends the neighbor no DIAGNOSTIC packet, and drops the packets it would answer with one |
+| `dce-when-restarts-cross` | neighbor | R18 | after its RESTART REQUEST and the neighbor's cross, packetd is the DTE on the link whatever the two addresses: it numbers its channels from the top, and its call stands in a call collision |
 
 If the neighbor is itself a Linux node, the operator sets the ROSE
 options on the neighbor, and they apply to every call that goes through
@@ -291,6 +295,7 @@ it is reproduced here.
 | R15 | A socket that has sent a CLEAR REQUEST answers one that crosses it with a CLEAR CONFIRMATION | X.25 4.1.9 | packetd sends no confirmation after a clear collision, and answers one with a CLEAR REQUEST, diagnostic 20; if `confirms-collisions` is set, it discards the one that Linux sends |
 | R16 | A socket that has sent a RESET REQUEST answers one that crosses it with a RESET CONFIRMATION | X.25 4.4.3.3 | packetd sends no confirmation after a reset collision, and answers one with a RESET REQUEST, diagnostic 27; if `confirms-collisions` is set, it discards one that arrives before anything else |
 | R17 | ROSE does not tell a program that its call was reset | X.25 4.6.1 | packetd tells a client of each reset, and starts over the AX.25 link of a user whose call is reset; with `user-link-resets #false` it leaves the user's link alone |
+| R18 | After two RESTART REQUESTs cross, both ends are the DCE and number their channels from 1 | X.25 4.1.2 note 3, 4.1.6, Annex A notes 5 and 6 | packetd makes the end whose address sorts lower the DTE; if `dce-when-restarts-cross` is set for the neighbor, packetd is the DTE |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, except that it drops the first octet of a frame from a neighbor with `drop-first-datagram-octet` |
 | L1 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | lsockemud writes the file as the kernel did |
 | L2 | libax25's `rs_config_get_paclen` returns 128 for any name | its own header | Nothing: the function uses nothing that lsockemud provides |
@@ -877,15 +882,15 @@ There are two exceptions.  If packetd is already clearing the call on
 the channel, it only discards the CALL REQUEST, as table C.3 specifies
 for state p7.  If packetd's own CALL REQUEST on the channel is still
 awaiting an answer, the result is a call collision (state p3, which the
-table takes as normal).  If packetd's address on the link sorts lower
-than the neighbor's, its call keeps the channel and the CALL REQUEST is
-discarded.  Otherwise packetd takes the neighbor's call and places its
-own again on another channel.  Linux always gives up its own call for the
-one that arrives, so one call survives in either order.  There is no
-option, because a Linux program whose
-call is cleared calls again, and by then the channel is free.  The
-program is not told that its call was given up, as above: it finds out
-when it writes.
+table takes as normal).  If packetd is the DTE on the link, its call
+keeps the channel and the CALL REQUEST is discarded, as 4.1.6 has it.
+If it is the DCE, packetd takes the neighbor's call and places its own
+again on another channel.  R18 says which end is which.  Linux always
+gives up its own call for the one that arrives, and the program is not
+told that its call was given up, as above: it finds out when it writes.
+There is no option for this entry.  What keeps the two from colliding is
+that they number their channels from opposite ends, and the option of
+R18 is for that.
 
 **To reproduce.**  With a call up between a Linux program and a station
 behind a neighbor, send from that neighbor a CALL REQUEST on the call's
@@ -1281,6 +1286,52 @@ without it.
 `read`, send a RESET REQUEST.  The kernel answers it with a RESET
 CONFIRMATION, and `read` does not return until the next DATA packet.  The
 behavior was read in the source, and this was not run.
+
+## R18. After two RESTART REQUESTs cross, both ends number their channels from 1
+
+**Where.**  `net/rose/rose_link.c:190`, in the routine that receives
+packets on channel 0, and `net/rose/af_rose.c:385`, `rose_new_lci`.
+
+**The standard.**  One end of a link is the DTE and the other the DCE.
+For a new call the DCE takes the lowest free channel (Annex A, note 5),
+and the DTE is to take the highest (4.1.2, note 3; Annex A, note 6), so
+that the two do not choose the same channel at the same moment.  If
+they do, the DTE's call stands and the DCE cancels its own (4.1.6).
+X.25 gives the two roles in advance.  ROSE joins two equal switches and
+takes the roles from the restart: the end that sent the RESTART REQUEST
+is the DTE, and the end that received it is the DCE.
+
+**Linux.**  Each time a RESTART REQUEST arrives with the cause "DTE
+originated", which every request that Linux sends has, Linux makes
+itself the DCE on that link.  It does so also when its own RESTART
+REQUEST is still unanswered.  When two nodes ask at the same time, each
+receives the other's request and becomes the DCE, and `rose_new_lci`
+has both search upward from channel 1.
+
+**On the air.**  After such a restart, two calls placed at nearly the
+same moment, one from each end, both take the lowest free channel.
+Each CALL REQUEST arrives on a channel where the other end's call is
+waiting, and R9 is what Linux does with it.
+
+**packetd.**  packetd settles the roles so that the two ends of a link
+always differ.  The end that asked and was answered is the DTE, and the
+end that answered is the DCE.  When the two requests cross, the end
+whose address on the link sorts lower is the DTE.  In a call collision
+the DTE's call keeps the channel, as 4.1.6 has it, and the DCE takes
+the DTE's call and places its own again on another channel.
+
+With the `dce-when-restarts-cross` option set for a neighbor, packetd is
+the DTE after a crossing whatever the two addresses, because that
+neighbor has made itself the DCE.  The two then number from opposite
+ends, and a collision needs every channel between them to be in use.
+Without the option, packetd beside a Linux neighbor whose address sorts
+lower is also the DCE after a crossing, and the two number from the same
+end as two Linux nodes do.
+
+**To reproduce.**  Bring up the link between two Linux nodes so that
+each sends its RESTART REQUEST before the other's arrives, and read
+`/proc/net/rose_neigh` on both: each shows the other as a neighbor in
+DCE mode.  The behavior was read in the source, and this was not run.
 
 ## A1. An AX.25 datagram socket loses the first octet of each frame
 
