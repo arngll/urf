@@ -97,13 +97,8 @@ static PORT: Section = Section {
     ],
 };
 
-static SWITCH: Section = Section {
-    keys: &[
-        key("spanning-tree", Type::Value),
-        key("hello", Type::Value),
-        key("priority", Type::Value),
-    ],
-};
+static SWITCH: Section =
+    Section { keys: &[key("spanning-tree", Type::Value), key("priority", Type::Value)] };
 
 static INP3: Section = Section {
     keys: &[

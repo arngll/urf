@@ -5,11 +5,13 @@ use std::time::{Duration, Instant};
 
 use protocol::LinkFrame;
 use protocol::arngll::beacon::MacCommand;
-use protocol::arngll::hello::{Hello, HelloTime, Identity};
+use protocol::arngll::hello::{Hello, Identity};
 use protocol::arngll::relay::{self, Arrived};
 use protocol::arngll::{FrameInfo, FrameType};
 use protocol::switched::Ports;
-use protocol::switched::tree::{HELLO_TIMES_A_FRAME_WAITS, Heard, Standing, Tree, WAIT};
+use protocol::switched::tree::{
+    HELLO_TIME, HELLO_TIMES_A_FRAME_WAITS, Heard, Standing, Tree, WAIT,
+};
 use tracing::info;
 use urf::arngll::link::Framing;
 use urf::arngll::{Address, HamAddr};
@@ -55,7 +57,7 @@ struct Standings {
 
 impl Running {
     fn next_due(&self) -> Instant {
-        self.began + self.tree.hello_time().duration()
+        self.began + HELLO_TIME
     }
 
     fn end_hello_time(&mut self, now: Instant) {
@@ -87,10 +89,6 @@ impl Spanning {
 
     fn identity(&self, station: Address) -> Identity {
         Identity { priority: self.config.priority, address: station }
-    }
-
-    fn hello_time(&self) -> HelloTime {
-        self.running.as_ref().map_or(self.config.hello, |running| running.tree.hello_time())
     }
 
     fn standings(&self) -> Standings {
@@ -129,15 +127,17 @@ impl Switch {
     pub(super) fn new(mut ports: Ports<port::Num>, spanning: Option<Spanning>) -> Self {
         if spanning.is_some() {
             ports.set_taking_part(Vec::new());
+            ports.forget_stations_after(HELLO_TIME * u32::from(WAIT));
         }
         Self { ports, spanning }
     }
 
     pub(super) fn waits_when_sent_on(&self, now: Instant) -> Waits {
-        self.spanning.as_ref().map_or(Waits::AsLongAsItTakes, |spanning| {
-            let most = spanning.hello_time().duration() * u32::from(HELLO_TIMES_A_FRAME_WAITS);
-            Waits::SentOnUntil(now + most)
-        })
+        if self.spanning.is_some() {
+            Waits::SentOnUntil(now + HELLO_TIME * u32::from(HELLO_TIMES_A_FRAME_WAITS))
+        } else {
+            Waits::AsLongAsItTakes
+        }
     }
 
     fn until_hellos(&self, station: Address, now: Instant) -> Option<Duration> {
@@ -166,7 +166,7 @@ impl Switch {
                     running
                 }
                 _ => Running {
-                    tree: Tree::new(own, spanning.config.hello, ports.clone()),
+                    tree: Tree::new(own, ports.clone()),
                     began: now,
                     said: BTreeMap::new(),
                 },
@@ -198,7 +198,6 @@ impl Switch {
             .filter(|(_, standing)| *standing == Standing::TakesPart)
             .map(|(port, _)| port);
         self.ports.set_taking_part(taking_part.collect());
-        self.ports.forget_stations_after(spanning.hello_time().duration() * u32::from(WAIT));
         Some(result)
     }
 }

@@ -86,8 +86,7 @@ fn switches(ports: &[&PortConfig], trees: &BTreeMap<SwitchName, SpanningTree>) -
 }
 
 fn spanning_tree(tree: &SpanningTree) -> String {
-    let hello = urf::duration::friendly(tree.hello.duration());
-    format!("; spanning tree, hello {hello}, priority {}", tree.priority)
+    format!("; spanning tree, priority {}", tree.priority)
 }
 
 fn own_interval(port: &PortConfig, netrom: &NetromConfig) -> Option<String> {

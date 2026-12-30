@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use urf::arngll::Address;
 use urf::port;
 
-use crate::arngll::hello::{Hello, HelloTime, Identity};
+use crate::arngll::hello::{Hello, Identity};
 
+pub const HELLO_TIME: Duration = Duration::from_secs(60);
 const HELLOS_LOST_IN_A_ROW: u8 = 2;
 pub const HELLO_TIMES_A_FRAME_WAITS: u8 = 1;
 pub const WAIT: u8 = 2 + HELLOS_LOST_IN_A_ROW + HELLO_TIMES_A_FRAME_WAITS;
@@ -25,7 +27,7 @@ impl Heard {
     }
 
     fn rank(&self) -> impl Ord + use<> {
-        let Hello { root, switches_to_root, priority, port, hello_time: _ } = self.hello;
+        let Hello { root, switches_to_root, priority, port } = self.hello;
         (root, switches_to_root, Identity { priority, address: self.sender }, port)
     }
 
@@ -48,7 +50,6 @@ pub enum Standing {
 #[derive(Debug)]
 pub struct Tree {
     own: Identity,
-    own_hello_time: HelloTime,
     ports: BTreeMap<port::Num, Port>,
 }
 
@@ -111,13 +112,9 @@ impl Port {
 }
 
 impl Tree {
-    pub fn new(
-        own: Identity,
-        own_hello_time: HelloTime,
-        ports: impl IntoIterator<Item = port::Num>,
-    ) -> Self {
+    pub fn new(own: Identity, ports: impl IntoIterator<Item = port::Num>) -> Self {
         let ports = ports.into_iter().map(|port| (port, Port::default())).collect();
-        Self { own, own_hello_time, ports }
+        Self { own, ports }
     }
 
     pub fn hear(&mut self, heard: Heard, on: port::Num) {
@@ -146,10 +143,6 @@ impl Tree {
         self.toward_root().map(|(port, _)| port)
     }
 
-    pub fn hello_time(&self) -> HelloTime {
-        self.toward_root().map_or(self.own_hello_time, |(_, heard)| heard.hello.hello_time)
-    }
-
     pub fn hello(&self, port: port::Num) -> Hello {
         let toward_root = self.toward_root().map(|(_, heard)| &heard.hello);
         Hello {
@@ -157,7 +150,6 @@ impl Tree {
             switches_to_root: toward_root.map_or(0, |hello| hello.switches_to_root + 1),
             priority: self.own.priority,
             port: port.get(),
-            hello_time: toward_root.map_or(self.own_hello_time, |hello| hello.hello_time),
         }
     }
 

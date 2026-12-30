@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
-use protocol::arngll::hello::HelloTime;
 use protocol::ax25::state::{DamaSlave, Mod8Window, RetriesRestart};
 use protocol::netrom::transport::Window;
 use urf::arngll::HamAddr;
@@ -429,7 +428,6 @@ pub(crate) struct UserAccess {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SpanningTree {
-    pub(crate) hello: HelloTime,
     pub(crate) priority: u8,
 }
 
@@ -813,22 +811,11 @@ fn parse_switches(
 }
 
 fn parse_spanning_tree(children: &kdl::KdlDocument) -> Result<Option<SpanningTree>, Invalid> {
-    let hello = hello_time(children, "hello")?.unwrap_or(HelloTime::MINUTE);
     let priority =
         kdl_bounded(children, "priority", "an integer from 0 to 255", |n| u8::try_from(n).ok())?
             .unwrap_or(DEFAULT_PRIORITY);
     let on = kdl_bool(children, "spanning-tree")?.unwrap_or(false);
-    Ok(on.then_some(SpanningTree { hello, priority }))
-}
-
-fn hello_time(doc: &kdl::KdlDocument, field: &str) -> Result<Option<HelloTime>, Invalid> {
-    let whole_seconds = |time| {
-        HelloTime::of(time).ok_or_else(|| {
-            let expected = "expected a whole number of seconds from 1 to 65535";
-            invalid(field, format!("{time:?}"), expected)
-        })
-    };
-    kdl_duration(doc, field)?.map(whole_seconds).transpose()
+    Ok(on.then_some(SpanningTree { priority }))
 }
 
 fn parse_ports(

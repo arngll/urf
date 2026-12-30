@@ -121,18 +121,16 @@ A switch may have a block of its own for the spanning tree:
 ```kdl
 switch "lan" {
     spanning-tree #true
-    hello "1m"
     priority 128
 }
 ```
 
 `spanning-tree` turns the tree on.  It is off unless the operator sets
 it, as the owner asked on 30 December 2026, and a switch with the tree
-off sends no hellos, takes none and blocks no port.  `hello` is the
-hello time that the tree uses while this switch is its root, and
-`priority` takes part in choosing the root; both have the defaults shown
-and mean nothing with the tree off.  All three are described under "The
-spanning tree".
+off sends no hellos, takes none and blocks no port.  `priority` takes
+part in choosing the root; its default is the one shown, and it means
+nothing with the tree off.  Both are described under "The spanning
+tree".
 
 ### What it learns
 
@@ -323,21 +321,16 @@ here.  The standard's text was not read for this draft, and nothing here
 is quoted from it.
 
 A hello is a short frame that each switch sends on every switched port
-at a fixed interval, the hello time.  It is how switches find each other
-and agree on the tree.  It is an ARNGLL frame to the broadcast address
-that a switch takes and does not send on.  The hello time is the
-switch's `hello` key, one minute unless the operator says otherwise.  An
-Ethernet bridge says hello every two seconds, which is far too often at
-1200 baud; at one minute a port waits about five minutes before it
-carries other stations' frames, and the tree mends in about as long.
-Each switch counts the others' silence and its own wait in hello times,
-so the switches of one tree have to count in the same one, and nothing
-can make their operators configure the same number.  So they do not
-have to: a hello carries the root's hello time, each switch repeats in
-its own hello the one its root port heard, and every switch sends and
-counts by the root's.  A switch's own `hello` key is used only while
-that switch is the root.  Ethernet bridges do the same with their
-timers.
+once a minute.  That minute is the hello time.  A hello is how switches
+find each other and agree on the tree.  It is an ARNGLL frame to the
+broadcast address that a switch takes and does not send on.  An Ethernet
+bridge says hello every two seconds, which is far too often at 1200
+baud; at one minute a port waits about five minutes before it carries
+other stations' frames, and the tree mends in about as long.  Each
+switch counts the others' silence and its own wait in hello times, and
+the hello time is the same for every switch, because switches that
+counted differently could close a loop while one of them had not yet
+heard the root.
 
 Each switch has an identity, which is its `priority` and then the
 station's ARNGLL address, and the switch with the least identity is the
@@ -349,10 +342,9 @@ middle of the network, and its operator gives it a lower priority.
 Addresses are compared as the numbers that their eight octets make when
 they are sent, in which letters come before digits.
 
-So the hellos settle two things.  The root is the switch with the least
+So the hellos settle which switch is the root: the one with the least
 priority, and among those with the same priority the one with the least
-address.  The hello time of the whole tree is the root's.  Nothing about
-either is open.
+address.  Nothing about that is open.
 
 Each switch
 says in its hello what it believes: who the root is, how many switches
@@ -428,12 +420,12 @@ switch has to keep: it drops, and counts, a frame that has waited for a
 channel longer than that many hello times.  packetd keeps it for as long
 as the frame is its own to hold, which is until it gives the frame to
 the port's modem.  The modem then waits for a clear channel without a
-limit, and packetd cannot take the frame back (open point 6).
+limit, and packetd cannot take the frame back (open point 4).
 
 The numbers.  The rules above leave four numbers to choose.  They are
 fixed in the code and are not keys.  Two hellos in a row may be lost,
 and a frame may wait one hello time for a channel, so the wait is five
-hello times: five minutes, unless the root's operator changed `hello`.
+hello times, which is five minutes.
 A port forgets the hello it kept after three hello times of silence,
 which is one more than may be lost.  A hello that says eight switches or
 more lie between its sender and the root is not believed.  By these
@@ -507,20 +499,18 @@ octet come these, each with its most significant octet first:
 | 1 | How many switches lie between the sender and the root |
 | 1 | The sender's priority |
 | 2 | The number of the port the hello left by |
-| 2 | The root's hello time, in seconds |
 
 A frame with that command and any other length is not a hello, and a
-switch whose tree is on drops it.  The hello time is a whole number of
-seconds from 1 to 65535, and packetd refuses at start a `hello` that is
-not.  A station that is not a switch drops the frame, as it drops any
-MAC command it does not know.  On a port with security a hello is sealed
-and opened as the port's other frames for the broadcast address are, so
-the switches of one tree hold the network's key; a hello that a switch
-cannot open is to it a frame for the broadcast address like any other.
-A hello whose counter was used before, or whose sender's counter the
-switch does not know, is neither taken nor sent on.  In the second case
-the switch asks the sender for a beacon, as it does for any secured
-frame, and takes the sender's next hello.
+switch whose tree is on drops it.  A station that is not a switch drops
+the frame, as it drops any MAC command it does not know.  On a port with
+security a hello is sealed and opened as the port's other frames for the
+broadcast address are, so the switches of one tree hold the network's
+key; a hello that a switch cannot open is to it a frame for the
+broadcast address like any other.  A hello whose counter was used
+before, or whose sender's counter the switch does not know, is neither
+taken nor sent on.  In the second case the switch asks the sender for a
+beacon, as it does for any secured frame, and takes the sender's next
+hello.
 
 A switch whose tree is on needs an ARNGLL address for its identity.  The
 station's addresses are not in packetd's configuration; a client gives
@@ -547,7 +537,7 @@ those two ports.
 
 The root, the priority, the count of switches to the root and its
 ceiling, the rule for which hello a port keeps, and the hello time that
-the whole tree has to share all go.  Each switch counts in its own time
+every switch has to share all go.  Each switch counts in its own time
 only.
 
 Working it through by hand shows three things it still needs.
@@ -648,22 +638,12 @@ the modem's ARNGLL table is for.
    in the owner's absence, and are the owner's to change: the numbers,
    the shorter memory of a switch whose tree is on, the rule for a hello
    that does not go out, and the hello's layout with its command number.
-2. The model counts in one hello time throughout.  It does not check
-   the moments after the root changes to a switch with another hello
-   time, when some switches still count by the old one.
-3. The model has no switch whose tree is off, no switch that hears its
+2. The model has no switch whose tree is off, no switch that hears its
    own hello, no hello that does not go out, and no security.  What the
    document says of those was worked through by hand.
-4. The model counts the hellos that may be lost in all, where the rules
+3. The model counts the hellos that may be lost in all, where the rules
    speak of hellos lost in a row, and its runs use a silence of two
    hello times where the code uses three.
-5. Switches whose `hello` keys differ can close a loop for a time.  A
-   switch that starts counts its wait by its own key until it hears the
-   root.  One with a hello time of a second, joining a tree whose root
-   has a minute, sends frames on after six seconds, and may not hear the
-   root's hello for most of a minute.  The rules do not cover this.
-   Until they do, the operators of one tree have to give `hello` the
-   same value.
-6. The modem interface has no limit on how long the modem may hold a
+4. The modem interface has no limit on how long the modem may hold a
    frame while it waits for a clear channel, so a frame can go out later
    than the wait allows for.

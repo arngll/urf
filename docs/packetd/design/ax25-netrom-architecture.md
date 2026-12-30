@@ -4051,7 +4051,6 @@ port "axip" {
 
 switch "lan" {              // optional: a switch has no spanning tree without it
     spanning-tree #true     // default #false
-    hello "1m"              // the hello time while this switch is the root
     priority 128            // 0 to 255: the switch with the least is the root
 }
 
@@ -4095,11 +4094,10 @@ on one, ARNGLL or AX.25, is sent on to the others by the rules in
 to nothing.  packetd refuses at start a switch that only one port names
 and a port of a switch that has a `digipeat-to`, and the summary that
 `--check` prints lists each switch with its ports.  A `switch` block beside
-the port blocks turns the spanning tree of that switch on and sets its hello
-time, a whole number of seconds from 1 to 65535, and its priority.  packetd
-refuses a block for a switch that no port names, and a second block for one
-switch.  The summary gives the hello time and the priority of a switch whose
-tree is on.
+the port blocks turns the spanning tree of that switch on and sets its
+priority.  packetd refuses a block for a switch that no port names, and a
+second block for one switch.  The summary gives the priority of a switch
+whose tree is on.
 
 A port's `window-size` is 1 to 7, and 7 when it is unset.  It is the window
 of a link that exchanges no XID.  A link that an XID settles at modulo 8 has
@@ -7055,12 +7053,12 @@ a DAMA master (see DAMA slave, below).
    [packet-switch.md](packet-switch.md) has the rules.
 
    Behind the same lock is the spanning tree of a switch that has one,
-   `switched::tree::Tree`, which has no clock and does no I/O.  A frame
-   that may be a hello goes to `Handle::hear_command_to_all` before the
-   steps above, because a frame with security can be opened only once.
-   Each port's thread wakes when the next hello is due, and the first of
-   them to ask ends the hello time and says the hellos of all the
-   switch's ports (`Handle::say_due_hellos`).  After every change the
+   `switched::tree::Tree`, which has no clock and does no I/O.  A frame that
+   may be a hello goes to `Handle::hear_command_to_all` before the steps
+   above, because a frame with security can be opened only once.  Each port's
+   thread wakes when the next hello is due, one `HELLO_TIME` after the last,
+   and the first of them to ask ends the hello time and says the hellos of
+   all the switch's ports (`Handle::say_due_hellos`).  After every change the
    tree tells `switched::Ports` which ports take part.
 
    A frame on its way to a port's thread says how long it may wait there

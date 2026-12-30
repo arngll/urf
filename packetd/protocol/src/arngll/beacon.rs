@@ -160,12 +160,10 @@ pub enum Error {
     /// A MAC command with no command byte.
     #[error("MAC command frame with no command")]
     NoCommand,
-    #[error("a hello is 15 octets, not {0}")]
+    #[error("a hello is 13 octets, not {0}")]
     HelloLength(usize),
     #[error("a hello whose root is not the address of a station")]
     HelloRoot,
-    #[error("a hello with a hello time of 0 seconds")]
-    HelloTime,
 }
 
 impl<'a> ParserError<Input<'a>> for Error {
