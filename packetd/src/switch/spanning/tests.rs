@@ -43,7 +43,8 @@ impl Station {
         let ports = BTreeMap::from([port(VHF, "vhf"), port(UHF, "uhf")]);
         let (handle, _) = Handle::new(Arc::new(ports), id("NJ7P"));
         let trees = tree.map(|tree| (SwitchName::from("lan"), tree)).into_iter().collect();
-        Self { handle: handle.with_spanning_trees(&trees), leaving, now: Instant::now() }
+        let handle = handle.with_switches(&trees, crate::config::DEFAULT_REMEMBER_LINK);
+        Self { handle, leaving, now: Instant::now() }
     }
 
     fn starting() -> Self {

@@ -918,7 +918,10 @@ fn an_identity_with_no_arngll_address_is_refused_while_a_switch_has_its_spanning
     let ports = Arc::new(BTreeMap::from([(VHF, Arc::new(mac))]));
     let (switch, _management) = switch::Handle::waiting(ports, id("NJ7P"));
     let tree = crate::config::SpanningTree { priority: 128 };
-    let switch = switch.with_spanning_trees(&BTreeMap::from([("lan".into(), tree)]));
+    let switch = switch.with_switches(
+        &BTreeMap::from([("lan".into(), tree)]),
+        crate::config::DEFAULT_REMEMBER_LINK,
+    );
     let stack = Stack::new(switch, None, None, None);
 
     let unnamed = answering_on_vhf(None);

@@ -724,7 +724,10 @@ fn a_port_says_the_hello_of_its_switch_when_it_is_due() {
         port.mac = mac;
         let tree = crate::config::SpanningTree { priority: 128 };
         let (switch, _) = switch::Handle::new(ports, id("NJ7P"));
-        switch.with_spanning_trees(&BTreeMap::from([("lan".into(), tree)]))
+        switch.with_switches(
+            &BTreeMap::from([("lan".into(), tree)]),
+            crate::config::DEFAULT_REMEMBER_LINK,
+        )
     };
     let given = given_in_one_pass(&mut port, &mut ch);
     assert_eq!(given.len(), 1);

@@ -1772,6 +1772,7 @@ fn max_links_defaults_to_1024() {
     let cfg = Config::parse(MINIMAL_CONFIG).unwrap();
     assert_eq!(cfg.node.max_links, 1024);
     assert_eq!(cfg.node.disconnect_within, Duration::from_secs(30));
+    assert_eq!(cfg.node.remember_link, Duration::from_secs(3600));
 }
 
 #[test]
@@ -1819,6 +1820,18 @@ fn a_stopping_node_gives_its_links_as_long_to_disconnect_as_it_says_and_30_secon
     );
     let summary = Config::parse(&with_node("disconnect-within \"2m\"")).unwrap().summary();
     assert_eq!(summary[0], "node: max-links 1024, disconnects within 2m");
+}
+
+#[test]
+fn how_a_link_opened_is_remembered_for_as_long_as_the_node_says_and_an_hour_unless_it_does() {
+    let remembered_for = |keys: &str| Config::parse(&with_node(keys)).unwrap().node.remember_link;
+    assert_eq!(remembered_for("max-links 256"), Duration::from_secs(3600));
+    assert_eq!(remembered_for("remember_link \"10m\""), Duration::from_secs(600));
+    assert_eq!(remembered_for("remember_link 0"), Duration::ZERO);
+    assert_eq!(
+        Config::parse(&with_node("remember_link \"soon\"")).unwrap_err().to_string(),
+        "node remember_link = \"soon\": not a duration such as \"24h\" or \"90m\""
+    );
 }
 
 fn retries_restarts(config: &str) -> Vec<RetriesRestart> {

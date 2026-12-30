@@ -19,7 +19,11 @@ const UHF: &str = "uhf";
 const SHF: &str = "shf";
 
 fn lan() -> Ports<&'static str> {
-    Ports::joining(vec![VHF, UHF, SHF], ACKNOWLEDGED_WITHIN)
+    lan_remembering_links_for(HOUR)
+}
+
+fn lan_remembering_links_for(remembered_for: Duration) -> Ports<&'static str> {
+    Ports::joining(vec![VHF, UHF, SHF], ACKNOWLEDGED_WITHIN, remembered_for)
 }
 
 fn hear(
@@ -411,6 +415,18 @@ fn what_a_link_negotiated_is_remembered_for_an_hour_however_often_the_station_is
     let before = start + HOUR - SECOND;
     assert_eq!(lan.remembered(id("KZ2X"), before), Some(Opening::V20Plus));
     assert_eq!(lan.remembered(id("KZ2X"), start + HOUR), None);
+}
+
+#[test]
+fn what_a_link_negotiated_is_remembered_for_as_long_as_was_set_and_its_station_longer() {
+    let start = Instant::now();
+    let mut lan = lan_remembering_links_for(10 * MINUTE);
+    hear_kz2x(&mut lan, start);
+    lan.remember(id("KZ2X"), Lesson::Negotiated(Opening::V20Plus), start);
+    assert_eq!(lan.remembered(id("KZ2X"), start + 9 * MINUTE), Some(Opening::V20Plus));
+    let after = start + 10 * MINUTE;
+    assert_eq!(lan.remembered(id("KZ2X"), after), None);
+    assert_eq!(lan.leaves_by(Hop::Ax25(id("KZ2X")), VHF, after), Onward::Port(UHF));
 }
 
 #[test]

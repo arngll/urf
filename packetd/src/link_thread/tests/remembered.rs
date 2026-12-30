@@ -4,6 +4,7 @@ use protocol::ax25::{Lesson, Opening};
 use urf::ax25::wire;
 
 use super::*;
+use crate::config::DEFAULT_REMEMBER_LINK;
 
 const VHF: port::Num = port::num(1);
 const HOUR: Duration = Duration::from_secs(60 * 60);
@@ -21,10 +22,18 @@ struct Calling<'a> {
 }
 
 fn nj7p_as(configured: impl FnOnce(port::Mac) -> port::Mac) -> Station {
+    nj7p_remembering_for(DEFAULT_REMEMBER_LINK, configured)
+}
+
+fn nj7p_remembering_for(
+    remembered_for: Duration,
+    configured: impl FnOnce(port::Mac) -> port::Mac,
+) -> Station {
     let (tx, vhf) = crossbeam_channel::unbounded();
     let mac = configured(port::Mac::station_for_tests("vhf", "NJ7P", tx));
     let ports = Arc::new(BTreeMap::from([(VHF, Arc::new(mac))]));
     let (switch, commands) = switch::Handle::new(ports, id("NJ7P"));
+    let switch = switch.with_switches(&BTreeMap::new(), remembered_for);
     Station { switch, commands, vhf }
 }
 
@@ -157,6 +166,18 @@ fn a_call_after_what_is_remembered_has_run_out_opens_with_an_xid() {
     station.hears_vk2dot(start + HOUR - Duration::from_secs(1));
     assert_eq!(station.calls_n7lem().asks(), [UnnumberedKind::Sabm]);
     station.hears_vk2dot(start + HOUR);
+    assert_eq!(station.calls_n7lem().asks(), [UnnumberedKind::Xid]);
+}
+
+#[test]
+fn a_station_that_remembers_links_for_ten_minutes_opens_by_them_at_nine_and_not_at_ten() {
+    let minutes = |n: u64| Duration::from_secs(n * 60);
+    let start = Instant::now();
+    let station = nj7p_remembering_for(minutes(10), |mac| mac);
+    station.remembers(Opening::V20, start);
+    station.hears_vk2dot(start + minutes(9));
+    assert_eq!(station.calls_n7lem().asks(), [UnnumberedKind::Sabm]);
+    station.hears_vk2dot(start + minutes(10));
     assert_eq!(station.calls_n7lem().asks(), [UnnumberedKind::Xid]);
 }
 
