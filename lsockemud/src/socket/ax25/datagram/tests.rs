@@ -551,12 +551,17 @@ fn a_neighbors_option_is_for_its_whole_address() {
 }
 
 #[test]
-fn with_pidincl_a_datagram_socket_reads_a_frame_from_such_a_neighbor_whole() {
+fn with_pidincl_a_datagram_socket_reads_a_frame_from_such_a_neighbor_without_its_pid() {
     let socket = with_pidincl(connected(dgram()));
     let hello = text_to_kz2x_1(b"hello");
     assert_eq!(
         socket.delivery(&hello, &interfaces(), &dropping_n0calls_first_octet()),
         Some(delivery(b"hello"))
+    );
+    let empty = text_to_kz2x_1(b"");
+    assert_eq!(
+        socket.delivery(&empty, &interfaces(), &dropping_n0calls_first_octet()),
+        Some(delivery(b""))
     );
 }
 
@@ -571,11 +576,15 @@ fn a_raw_socket_reads_a_frame_from_such_a_neighbor_whole() {
 }
 
 #[test]
-fn a_datagram_socket_with_pidincl_reads_the_information_whole() {
+fn a_datagram_socket_with_pidincl_reads_the_pid_and_then_the_information() {
     let socket = with_pidincl(connected(dgram()));
     assert_eq!(
         socket.delivery(&text_to_kz2x_1(b"hello"), &interfaces(), &Neighbors::default()),
-        Some(delivery(b"hello"))
+        Some(delivery(b"\xf0hello"))
+    );
+    assert_eq!(
+        socket.delivery(&text_to_kz2x_1(b""), &interfaces(), &Neighbors::default()),
+        Some(delivery(b"\xf0"))
     );
 }
 
