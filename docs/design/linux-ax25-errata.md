@@ -237,7 +237,7 @@ neighbor "KZ2Y-5" {
 
 | Option | Entry | With the option, for this neighbor only |
 |---|---|---|
-| `drop_first_datagram_octet` | A1 | a datagram socket without `AX25_PIDINCL` loses the first octet of each frame from the neighbor, as it did in the kernel for frames from every station |
+| `drop_first_datagram_octet` | A1 | a datagram socket reads each frame from the neighbor with one octet too few, as it did in the kernel for frames from every station: without `AX25_PIDINCL` the information less its first octet, and with it the information and no PID |
 
 All of these options are implemented.  packetd takes its options from
 the identity file, from `packetctl` and through packet.v1, its gRPC
@@ -296,7 +296,7 @@ it is reproduced here.
 | R16 | A socket that has sent a RESET REQUEST answers one that crosses it with a RESET CONFIRMATION | X.25 4.4.3.3 | packetd sends no confirmation after a reset collision, and answers one with a RESET REQUEST, diagnostic 27; if `confirms_collisions` is set, it discards one that arrives before anything else |
 | R17 | ROSE does not tell a program that its call was reset | X.25 4.6.1 | packetd tells a client of each reset, and starts over the AX.25 link of a user whose call is reset; with `user_link_resets #false` it leaves the user's link alone |
 | R18 | After two RESTART REQUESTs cross, both ends are the DCE and number their channels from 1 | X.25 4.1.2 note 3, 4.1.6, Annex A notes 5 and 6 | packetd makes the end whose address sorts lower the DTE; if `dce_when_restarts_cross` is set for the neighbor, packetd is the DTE |
-| A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, except that it drops the first octet of a frame from a neighbor with `drop_first_datagram_octet` |
+| A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, with the PID in front of it under `AX25_PIDINCL`, except that it drops the first octet of what a socket reads from a neighbor with `drop_first_datagram_octet` |
 | L1 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | lsockemud writes the file as the kernel did |
 | L2 | libax25's `rs_config_get_paclen` returns 128 for any name | its own header | Nothing: the function uses nothing that lsockemud provides |
 | T1 | `ax25d` no longer listens as a digipeater for a callsign marked with an asterisk | ax25d.conf(5) | lsockemud gives a listener with `AX25_IAMDIGI` the calls sent through it, but `ax25d` never sets the option |
@@ -1376,12 +1376,14 @@ not connected received nothing, either from a frame sent before the
 connected socket was made or from the one that the connected socket
 read.
 
-**urf.**  lsockemud gives a datagram socket the whole information field.
-If a program was written to expect the loss, the operator can name the
-station that the program hears from as a `neighbor` in lsockemud's
-configuration, with the `drop_first_datagram_octet` option.  A datagram
-socket without `AX25_PIDINCL` then reads each frame from that station
-without its first octet.
+**urf.**  lsockemud gives a datagram socket the whole information field,
+and with `AX25_PIDINCL` the PID and then the information field.  If a
+program was written to expect what the kernel gave it, the operator can
+name the station that the program hears from as a `neighbor` in
+lsockemud's configuration, with the `drop_first_datagram_octet` option.
+A datagram socket then reads each frame from that station as the kernel
+gave it: without `AX25_PIDINCL` the information field less its first
+octet, and with `AX25_PIDINCL` the information field and no PID.
 
 ## L1. `read_proc_ax25_route` reads columns the file does not have
 

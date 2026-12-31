@@ -11,6 +11,7 @@ use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::{
     Binding, ControlBlock, Hold, Peer, Port, Ports, Sending, Set, administered, sending_flags,
+    with_pid,
 };
 use crate::associations::{self, Association};
 use crate::config::{self, Erratum, Neighbors};
@@ -183,19 +184,24 @@ impl Datagram {
 
     fn received(&self, packet: &Received, neighbors: &Neighbors) -> Bytes {
         match (self.kind, self.block.pidincl) {
-            (Type::Raw, Pidincl::Off) => Bytes::from([&[packet.pid][..], &packet.info].concat()),
+            (Type::Raw, Pidincl::Off) => with_pid(packet.pid, &packet.info),
             (Type::Raw, Pidincl::On) => {
                 let poll_final = PollFinal::from_bit(packet.poll, packet.command);
                 let ui = ControlField::U { kind: UnnumberedKind::Ui, poll_final };
                 let control = codec::encode_control(&ui);
                 Bytes::from([control.as_bytes(), &[packet.pid], &packet.info].concat())
             }
-            (Type::Dgram, Pidincl::Off)
-                if neighbors.reproduces(Erratum::DropFirstDatagramOctet, packet.source) =>
-            {
-                packet.info.slice(packet.info.len().min(1)..)
+            (Type::Dgram, pidincl) => {
+                let whole = match pidincl {
+                    Pidincl::Off => packet.info.clone(),
+                    Pidincl::On => with_pid(packet.pid, &packet.info),
+                };
+                if neighbors.reproduces(Erratum::DropFirstDatagramOctet, packet.source) {
+                    whole.slice(whole.len().min(1)..)
+                } else {
+                    whole
+                }
             }
-            (Type::Dgram, _) => packet.info.clone(),
         }
     }
 
