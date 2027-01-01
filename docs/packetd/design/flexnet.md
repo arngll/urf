@@ -897,8 +897,10 @@ configured for version 2.0 is sent.  The link makes one try and its T1 is
 timer.  A caller that gives up while it waits takes the onward link down
 with it.  An XID that comes before the SABM is answered by the node itself,
 because the parameters it settles are those of the caller's link and not of
-the one onward.  Any other frame that is not of a link we hold is answered
-with DM, as it would be for an address of ours.
+the one onward.  Any other frame that is not of a link we hold is treated as
+it would be for an address of ours.  A DISC, and an I, RR, RNR or REJ frame
+that is a command, is answered with DM, and a TEST command with a TEST.  A
+response, such as a UA or a DM, is not answered and goes no further.
 
 The two links are joined by the splice that also joins a ROSE user's link to
 its ROSE call (`packetd/src/splice.rs`).  It passes on what each side says
@@ -1050,8 +1052,38 @@ through the node, and is sent on.
 The DM that answers a search does not get back through the node.  The
 node sends on a UI frame, and joins two links for a SABM; a DM through
 it that belongs to no joined connection is to the node a frame for a
-link that it does not have, and goes no further.  For the search such a
-DM has to be sent on along its path, as a UI frame is.
+link that it does not have, and goes no further.
+
+*Proposed on 1 January 2027, and neither approved nor built:* the node
+sends on a DM only if it answers a polled UI frame that the node itself
+sent on a short time before.  When the node sends on a UI frame with the
+poll bit, it remembers the frame's source and destination and the port it
+went out on, for 30 seconds.  A DM with the final bit that arrives on that
+port, from that destination to that source, is sent on along its path as a
+UI frame is, and the node then forgets the entry, so that one poll lets one
+DM through.  The node remembers at most 64 polls, and one more than that
+is sent on without being remembered.  Every other DM is treated as now.
+
+Sending on every DM that belongs to no joined connection would be simpler,
+but such a DM can do harm where it arrives, because a station ends its link
+on any DM from the other end, whether or not the final bit is set.  Suppose
+the far station of a joined connection has hung up while the node still has
+text to deliver to the near one.  The link to the far station is gone, so a
+late DM from there belongs to no link the node holds.  Sent on, it would
+reach the near station under the far station's address and end its link
+before the text had arrived.  In the same way a late DM could refuse a new
+call between the two stations, or answer a call that the node had already
+let pass in silence.
+
+FluxNet sends on any DM except one that would arrive or go out as a frame
+of a link it holds, and it holds such frames back until both links of a
+joined connection have ended.  That protects a connection while the node
+has it, and not a call that comes after.  The rule proposed here sends
+nothing on unless it was asked for, and a search has the searching node as
+its source, whereas a connection through the node has a user's address, so
+the two are seldom between the same pair of stations.  Its cost is that the
+node keeps something about a UI frame, which it does not do today.  If a node does search for a station while it has a call of
+its own to that station through us, the DM can still end that call.
 
 To send a search, a client has to ask for one, and nothing in the packet
 interface sends a polled UI frame and reports the DM that answers it.
@@ -1186,7 +1218,8 @@ Each stage leaves a node that behaves correctly toward its neighbors.
 5. Finding neighbors by the `FLXNET` frames, and the search.  The
    finding of neighbors is built, as "Finding neighbors" has it.
    Of the search, passing the answering DM back through the node comes
-   next, and sending a search waits for the request that "The search"
+   next, once the owner has approved the rule that "The search" proposes
+   for it, and sending a search waits for the request that "The search"
    says the packet interface lacks.
 
 Compression is not offered at any stage.
