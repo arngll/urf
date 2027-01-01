@@ -304,6 +304,46 @@ else is not offered to them.  The profile and the record are written in one tran
 the record cannot be read or written, the profile does not change
 either, and the request fails.
 
+*Proposed on 1 January 2027, and neither approved nor built:* a profile has
+a hierarchical address beside the home BBS.  The home BBS is whatever the
+user calls it, and an Internet hostname such as `KZ2X.AMPR.ORG` is a proper
+answer.  A hostname does not say where the BBS is, though, and mail is
+routed by area, so a BBS that does not forward to KZ2X itself has no route
+for it.  The user can give both:
+
+```
+HOMEBBS KZ2X.AMPR.ORG /HIER=KZ2X.#EMA.MA.USA.NOAM
+HOMEBBS /HIER=KZ2X.#EMA.MA.USA.NOAM
+```
+
+The second leaves the home BBS as it is.  `HOMEBBS` alone shows both.  The
+qualifier takes only a hierarchical address: a BBS's callsign, its areas, and
+last a country or a continent that routing knows (`urf_mail::ha`).  Anything
+else is refused, and the answer shows an example.  The home BBS is still any
+one word.
+
+Where mail is routed by a user's home, the hierarchical address is used if
+the profile has one, and the home BBS if not.  The same address is the one
+that a change offers to the user's White Pages record, so it is what a
+broadcast says.  The White Pages record does not get a second address,
+because the line that BBSs exchange has room for one and does not say which
+kind it is.  `PROFILE`, `INFO` and the web pages show both, and a lookup by
+home BBS or by area finds a station by either.
+
+The address is a column of its own in `profiles`, `hier`, and the schema's
+version goes from 1 to 2.  `userd` refuses a database of another version,
+and starting with a new one would lose the station's profiles and its White
+Pages.  An operator who wants to keep them stops `urf`, copies
+`profiles_node.db` as a precaution, changes it with `sqlite3`, and starts the
+new programs:
+
+```
+ALTER TABLE profiles ADD COLUMN hier TEXT NOT NULL DEFAULT '';
+PRAGMA user_version = 2;
+```
+
+Passwords are in another database, which does not change.
+
 `FindKnown` answers what the station knows of one callsign: the name,
 the home BBS, the location and the postal code.  Each field comes from
 the user's own profile if the profile has it, and otherwise from the
