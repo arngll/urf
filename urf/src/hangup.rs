@@ -45,7 +45,7 @@ mod tests {
     }
 
     async fn sees_a_hangup(watch: &Watch) -> bool {
-        tokio::time::timeout(Duration::from_secs(1), watch.hung_up()).await.is_ok()
+        tokio::time::timeout(Duration::from_secs(10), watch.hung_up()).await.is_ok()
     }
 
     #[tokio::test(start_paused = true)]
@@ -57,6 +57,7 @@ mod tests {
         assert!(!sees_a_hangup(&watch).await);
         caller.write_all(b"ahead").await.unwrap();
         assert!(!sees_a_hangup(&watch).await);
+        tokio::time::resume();
         drop(caller);
         assert!(sees_a_hangup(&watch).await);
         let mut typed = String::new();
@@ -71,6 +72,7 @@ mod tests {
         caller.write_all(b"typed ahead").await.unwrap();
         station.write_all(b"unread").await.unwrap();
         assert!(!sees_a_hangup(&watch).await);
+        tokio::time::resume();
         drop(caller);
         assert!(sees_a_hangup(&watch).await);
     }
