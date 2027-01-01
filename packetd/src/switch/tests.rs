@@ -4075,6 +4075,31 @@ fn a_masters_poll_for_a_link_that_is_gone_wakes_the_links_of_its_port() {
 }
 
 #[test]
+fn a_masters_poll_heard_on_one_port_gives_no_turn_to_the_port_that_has_the_address_polled() {
+    use urf_protocol::ax25::{Poll, Seq, SupervisoryKind};
+    let (vhf_tx, vhf_rx) = crossbeam_channel::unbounded();
+    let (uhf_tx, uhf_rx) = crossbeam_channel::unbounded();
+    let vhf = port::Mac::station_for_tests("vhf", "NJ7P", vhf_tx).with_dama_slave();
+    let uhf = port::Mac::station_for_tests("uhf", "KZ2X", uhf_tx).with_dama_slave();
+    let ports = Arc::new(BTreeMap::from([(VHF, Arc::new(vhf)), (UHF, Arc::new(uhf))]));
+    let (handle, _mgmt_rx) = Handle::new(ports, id("NJ7P"));
+    let (entry, inbox) = LinkEntry::new();
+    handle.insert_link(LinkKey::between(UHF, "N7LEM", "KZ2X"), entry);
+    let nr = Seq::zero(Modulus::Mod8);
+    let rr = Frame::command_s(id("KZ2X"), id("N7LEM"), SupervisoryKind::Rr, nr, Poll::Poll);
+    let poll = rr.as_dama_master().encode();
+    let given = || (inbox.frames.try_iter().count(), inbox.polled.try_iter().count());
+
+    handle.route_frame(VHF, &poll);
+    assert_eq!(given(), (0, 0));
+    assert!(vhf_rx.is_empty() && uhf_rx.is_empty());
+    assert!([VHF, UHF].iter().all(|port| handle.mac(*port).unwrap().dama_reports().is_empty()));
+
+    handle.route_frame(UHF, &poll);
+    assert_eq!(given(), (1, 0));
+}
+
+#[test]
 fn a_masters_call_that_rang_before_it_was_refused_is_answered_outside_its_turn() {
     let (handle, _mgmt_rx, port_rx) = dama_slave_handle();
     let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);
