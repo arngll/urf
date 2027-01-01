@@ -286,16 +286,16 @@ both have the turn, and each sends everything it has.
 
 ## Neighbors that run (X)Net
 
-*Proposed on 1 January 2027, and not built.  The rest of this document
-describes what packetd does today.*
+*Approved on 1 January 2027, behind an option, and not built yet.  The
+rest of this document describes what packetd does today.*
 
-(X)Net speaks the routing link of FlexNet with differences, and packetd
-as it stands would never hold a link with one.  Its greeting has other
-octets where a FlexNet hello has two spaces, so packetd ignores it, sees
-no hello for 600 ticks, and leaves the link.  If that were mended, the
-link would fail soon after, because (X)Net sends routes, `+` and `-`
-without regard to who has the turn, and packetd fails a link for each of
-those.
+(X)Net speaks the routing link of FlexNet with differences, and a node
+that keeps the rules above never holds a link with one.  Its greeting
+has other octets where a FlexNet hello has two spaces, so the node
+ignores it, sees no hello for 600 ticks, and leaves the link.  If that
+were mended, the link would fail soon after, because (X)Net sends routes,
+`+` and `-` without regard to who has the turn, and the node fails a link
+for each of those.
 
 What follows is FluxNet's account, in its decision FD-31.  FluxNet
 worked from a description of (X)Net's behavior and has tested it only
@@ -313,16 +313,31 @@ ceiling message may end without the space or the `!`.  It may send a link
 time or a probe under PID 0xF0, and sends frames under PID 0xCF that have
 nothing to do with the routing link.
 
-**What packetd would do.**  There would be no setting for the kind of
-neighbor.  packetd would send what it sends now and accept more.
+**The option.**  The operator says which neighbors run (X)Net, with
+`xnet=#true` on the neighbor's line in the `flexnet` block:
+
+```kdl
+flexnet {
+    id "N7LEM-3"
+    neighbor "VK2DOT" port="vhf" xnet=#true
+}
+```
+
+It is `#false` if it is not given.  The rules below hold only for a
+neighbor that has the option.  Every other neighbor, and every one that
+packetd finds by itself, is held to the rules above, so a neighbor that
+breaks them by mistake is still noticed.
+
+**What packetd does for such a neighbor.**  It sends what it sends to any
+neighbor, and accepts more.
 
 - *Hello.*  A hello is `0`, an SSID character, any octets and the
   carriage return.  Its flags are its fifth octet, unless that is the
-  carriage return, and a hello without flags is accepted from any
-  neighbor, including by a node that has the extended bit itself.  A
-  second hello starts the exchange over, as now.  packetd sends its own
-  again in answer only if 600 ticks have passed since it last did, which
-  keeps two nodes from greeting each other without end.
+  carriage return, and a hello without flags is accepted, including by a
+  node that has the extended bit itself.  A second hello starts the
+  exchange over, as now.  packetd sends its own again in answer only if
+  600 ticks have passed since it last did, which keeps two nodes from
+  greeting each other without end.
 - *Turns.*  No message out of turn fails the link.  Entries are learned
   whoever has the turn.  A `+` that arrives when packetd does not have the
   turn is answered with `-` and no entries; one that arrives while it
@@ -340,20 +355,17 @@ neighbor.  packetd would send what it sends now and accept more.
 - *Entries.*  An entry that cannot be read is skipped up to the next
   space, and the rest of the message counts, its suffix included.  A cost
   above 10000 withdraws the destination.
-- *PIDs.*  A link time or a probe under PID 0xF0 from a FlexNet neighbor
-  would be read as if it came under 0xCE only where no user's session holds
-  the text of the link, because packetd's links carry every network and
-  PID 0xF0 is a user's text.  PID 0xCF on a link to a FlexNet neighbor goes
-  to NET/ROM, as it does now.
+- *PIDs.*  A link time or a probe under PID 0xF0 is read as if it came
+  under 0xCE only where no user's session holds the text of the link,
+  because packetd's links carry every network and PID 0xF0 is a user's
+  text.  PID 0xCF on the link goes to NET/ROM, as it does on any other.
 
-A neighbor that runs FlexNet sees no difference, because it sends none of
-this.  What is lost is that packetd would no longer notice a neighbor that
-breaks FlexNet's rules by mistake.  The probe and the wait for the turn
-still fail a link whose far end has stopped answering.
+The probe and the wait for the turn still fail a link whose far end has
+stopped answering.
 
-**The model.**  `flexnet_link.tla` would have a second kind of neighbor,
-one that may ask for the turn, give it away and send entries whenever it
-likes.  It would check that such a neighbor never fails the link, that
+**The model.**  `flexnet_link.tla` gets a second kind of neighbor, one
+that may ask for the turn, give it away and send entries whenever it
+likes.  It checks that such a neighbor never fails the link, that
 each node still sends everything it has, and that the messages between
 the two come to an end once neither has anything to say.
 
