@@ -98,6 +98,7 @@ mod progress {
     use std::os::fd::BorrowedFd;
     use std::time::Duration;
 
+    #[expect(clippy::unnecessary_wraps, reason = "the other systems can fail")]
     pub(super) fn limit(_socket: BorrowedFd<'_>, _most_unread: Duration) -> io::Result<()> {
         Ok(())
     }

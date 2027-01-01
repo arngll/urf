@@ -30,7 +30,7 @@ fn own_network() -> Command {
     jail
 }
 
-#[cfg(any(target_os = "dragonfly", target_os = "netbsd"))]
+#[cfg(any(target_os = "dragonfly", target_os = "illumos", target_os = "netbsd"))]
 fn own_network() -> Command {
     panic!(
         "this system gives no process a network of its own; set {INSIDE}=1 and run one test at a time \

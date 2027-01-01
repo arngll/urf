@@ -37,8 +37,8 @@ mod system {
         run("ip", &["-6", "route", "add", destination, "via", gateway]);
     }
 
-    pub(crate) fn delete_route(destination: &str) {
-        run("ip", &["route", "del", destination]);
+    pub(crate) fn delete_route(destination: &str, gateway: &str) {
+        run("ip", &["route", "del", destination, "via", gateway]);
     }
 
     pub(crate) fn mtu(device: &str) -> String {
@@ -85,8 +85,8 @@ mod system {
         run("route", &["add", "-inet6", "-net", destination, gateway]);
     }
 
-    pub(crate) fn delete_route(destination: &str) {
-        run("route", &["delete", "-net", destination]);
+    pub(crate) fn delete_route(destination: &str, gateway: &str) {
+        run("route", &["delete", "-net", destination, gateway]);
     }
 
     pub(crate) fn mtu(device: &str) -> String {
@@ -125,8 +125,8 @@ mod system {
         run("route", &["add", "-inet6", "-net", destination, gateway]);
     }
 
-    pub(crate) fn delete_route(destination: &str) {
-        run("route", &["delete", "-net", destination]);
+    pub(crate) fn delete_route(destination: &str, gateway: &str) {
+        run("route", &["delete", "-net", destination, gateway]);
     }
 
     pub(crate) fn mtu(device: &str) -> String {
@@ -139,6 +139,66 @@ mod system {
 
     pub(crate) fn neighbor_times(device: &str) -> String {
         run("ndp", &["-i", device])
+    }
+}
+
+#[cfg(target_os = "illumos")]
+mod system {
+    use super::{Command, after, run};
+
+    pub(crate) const TUN: &str = "tun3";
+    pub(crate) const TAP: &str = "tap3";
+
+    pub(crate) fn add_address(device: &str, address: &str) {
+        let (local, _) = address.split_once('/').unwrap();
+        run("ifconfig", &[device, "inet", address, local, "up"]);
+        run("route", &["add", "-net", address, local, "-interface"]);
+    }
+
+    pub(crate) fn add_ethernet_address(device: &str, address: &str) {
+        run("ifconfig", &[device, "inet", address, "up"]);
+    }
+
+    pub(crate) fn add_ipv6_address(device: &str, address: &str) {
+        if !succeeds("ifconfig", &[device, "inet6"]) {
+            run("ifconfig", &[device, "inet6", "plumb"]);
+        }
+        let (local, _) = address.split_once('/').unwrap();
+        run("ifconfig", &[device, "inet6", "addif", address, local, "up"]);
+        run("route", &["add", "-inet6", "-net", address, local, "-interface"]);
+    }
+
+    pub(crate) fn add_route(destination: &str, gateway: &str) {
+        succeeds("route", &["delete", "-net", destination, gateway]);
+        run("route", &["add", "-net", destination, gateway]);
+    }
+
+    pub(crate) fn add_ipv6_route(destination: &str, gateway: &str) {
+        succeeds("route", &["delete", "-inet6", "-net", destination, gateway]);
+        run("route", &["add", "-inet6", "-net", destination, gateway]);
+    }
+
+    pub(crate) fn delete_route(destination: &str, gateway: &str) {
+        run("route", &["delete", "-net", destination, gateway]);
+    }
+
+    pub(crate) fn mtu(device: &str) -> String {
+        after(&run("ifconfig", &[device]), "mtu")
+    }
+
+    pub(crate) fn hardware_address(device: &str) -> String {
+        let shown = after(&run("ifconfig", &[device]), "ether");
+        let octets = shown.split(':').map(|octet| u8::from_str_radix(octet, 16).unwrap());
+        octets.map(|octet| format!("{octet:02x}")).collect::<Vec<_>>().join(":")
+    }
+
+    pub(crate) fn ipv6_mtu(device: &str) -> Option<String> {
+        let args = [device, "inet6"];
+        succeeds("ifconfig", &args).then(|| after(&run("ifconfig", &args), "mtu"))
+    }
+
+    fn succeeds(program: &str, args: &[&str]) -> bool {
+        Command::new(program).args(args).output().unwrap().status.success()
     }
 }
 
@@ -167,8 +227,8 @@ mod system {
         run("route", &["add", "-inet6", "-net", destination, gateway]);
     }
 
-    pub(crate) fn delete_route(destination: &str) {
-        run("route", &["delete", "-net", destination]);
+    pub(crate) fn delete_route(destination: &str, gateway: &str) {
+        run("route", &["delete", "-net", destination, gateway]);
     }
 
     pub(crate) fn mtu(device: &str) -> String {
@@ -209,8 +269,8 @@ mod system {
         run("route", &["add", "-inet6", "-net", destination, gateway]);
     }
 
-    pub(crate) fn delete_route(destination: &str) {
-        run("route", &["delete", "-net", destination]);
+    pub(crate) fn delete_route(destination: &str, gateway: &str) {
+        run("route", &["delete", "-net", destination, gateway]);
     }
 
     pub(crate) fn mtu(device: &str) -> String {

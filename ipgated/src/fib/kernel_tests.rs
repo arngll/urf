@@ -35,7 +35,7 @@ async fn the_kernel_says_the_next_hop_and_the_devices_addresses() {
     let near = IpAddr::V4(Ipv4Addr::new(44, 0, 0, 7));
     assert_eq!(fib.next_hop(near).await.unwrap(), near);
     assert_eq!(ipv4_addresses(&mut fib).await, [here()]);
-    operator::delete_route("44.1.0.0/16");
+    operator::delete_route("44.1.0.0/16", "44.0.0.9");
     operator::add_route("44.1.0.0/16", "44.0.0.7");
     fib.changed(changes.next().await.unwrap());
     assert_eq!(fib.next_hop(FAR).await.unwrap(), near);
@@ -110,6 +110,27 @@ async fn the_device_holds_the_one_link_local_address_it_is_given() {
     let near: IpAddr = "fe80::9".parse().unwrap();
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     assert_eq!(fib.next_hop(near).await.unwrap(), near);
+}
+
+#[cfg(target_os = "illumos")]
+#[tokio::test]
+#[ignore = "makes a TUN device in a network of its own; tools/interop.sh runs it"]
+async fn the_ipv6_interface_has_the_devices_mtu_and_goes_with_the_device() {
+    if !testkit::netns::inside() {
+        return;
+    }
+    let mtu = |mtu| Mtu::new(mtu).unwrap();
+    let hardware = crate::ethernet::Address([0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00]);
+    for (name, kind) in [(TUN, Kind::Tun), (operator::TAP, Kind::Tap(hardware))] {
+        let device = Tun::open(&Name::parse(name).unwrap(), mtu(1280), kind).unwrap();
+        let (kernel, _changes) = kernel(&Name::parse(name).unwrap()).await;
+        kernel.own_link_local("fe80::5c:acff:fe70:f800".parse().unwrap()).await.unwrap();
+        assert_eq!(operator::ipv6_mtu(name).as_deref(), Some("1280"));
+        device.set_mtu(mtu(1400)).unwrap();
+        assert_eq!(operator::ipv6_mtu(name).as_deref(), Some("1400"));
+        drop(device);
+        assert_eq!(operator::ipv6_mtu(name), None);
+    }
 }
 
 #[tokio::test]

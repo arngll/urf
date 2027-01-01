@@ -150,3 +150,26 @@ async fn a_tap_device_carries_its_hardware_address() {
     let _device = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tap(address)).unwrap();
     assert_eq!(operator::hardware_address(TAP), "02:5c:ac:70:f8:00");
 }
+
+#[cfg(target_os = "illumos")]
+#[tokio::test]
+#[ignore = "makes a TAP device in a network of its own; tools/interop.sh runs it"]
+async fn the_kernel_sends_arp_from_a_tap_devices_hardware_address() {
+    if !testkit::netns::inside() {
+        return;
+    }
+    let name = Name::parse(TAP).unwrap();
+    let address = crate::ethernet::Address([0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00]);
+    let device = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tap(address)).unwrap();
+    operator::add_ethernet_address(TAP, "44.0.0.1/24");
+    let sent = async {
+        loop {
+            let frame = device.read().await.unwrap();
+            if frame[12..14] == [0x08, 0x06] {
+                break frame;
+            }
+        }
+    };
+    let sent = tokio::time::timeout(std::time::Duration::from_secs(5), sent).await.unwrap();
+    assert_eq!((&sent[6..12], &sent[22..28]), (&address.0[..], &address.0[..]));
+}

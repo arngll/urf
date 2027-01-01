@@ -5,7 +5,7 @@ use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::process::Command;
 
-use libc::c_int;
+use libc::{I_PLINK, I_POP, I_PUNLINK, I_PUSH, I_SRDOPT, I_STR, c_int};
 use tun_rs::AsyncDevice;
 use urf::interface::Name;
 
@@ -18,13 +18,6 @@ const UDP: &CStr = c"/dev/udp";
 const IP: &CStr = c"ip";
 const ARP: &CStr = c"arp";
 
-const STR: c_int = (b'S' as c_int) << 8;
-const I_PUSH: c_int = STR | 0o2;
-const I_POP: c_int = STR | 0o3;
-const I_SRDOPT: c_int = STR | 0o6;
-const I_STR: c_int = STR | 0o10;
-const I_PLINK: c_int = STR | 0o26;
-const I_PUNLINK: c_int = STR | 0o27;
 const RMSGD: c_int = 1;
 const TUNNEWPPA: c_int = ((b'T' as c_int) << 16) | 1;
 
@@ -154,45 +147,23 @@ impl Drop for Linked {
     }
 }
 
-struct Tap {
-    name: String,
-    _linked: Linked,
-}
-
-impl Tap {
-    fn open(name: &str, address: Address) -> io::Result<(OwnedFd, Self)> {
-        let unit: c_int = name
-            .strip_prefix("tap")
-            .and_then(|unit| unit.parse().ok())
-            .ok_or_else(|| refused("illumos names its TAP devices tap0, tap1 and so on"))?;
-        let frames = stream(TAP)?;
-        let mut asked = unit;
-        // SAFETY: `TUNNEWPPA` takes an `int`, the number of the device.
-        if unsafe { tell(&frames, TUNNEWPPA, &mut asked) }? != unit {
-            return Err(refused("a device of that name is in use"));
-        }
-        unplumb(name);
-        let linked = plumbed(name, unit)?;
-        // SAFETY: `I_SRDOPT` takes the read mode as an `int` and no pointer.
-        done(unsafe { libc::ioctl(frames.as_raw_fd(), I_SRDOPT, RMSGD) })?;
-        ifconfig(&[name, "ether", &written(address)])?;
-        Ok((frames, Self { name: name.to_owned(), _linked: linked }))
+fn open_tap(name: &str, address: Address) -> io::Result<(OwnedFd, Linked)> {
+    let unit: c_int = name
+        .strip_prefix("tap")
+        .and_then(|unit| unit.parse().ok())
+        .ok_or_else(|| refused("illumos names its TAP devices tap0, tap1 and so on"))?;
+    let frames = stream(TAP)?;
+    let mut asked = unit;
+    // SAFETY: `TUNNEWPPA` takes an `int`, the number of the device.
+    if unsafe { tell(&frames, TUNNEWPPA, &mut asked) }? != unit {
+        return Err(refused("a device of that name is in use"));
     }
-
-    fn set_mtu(&self, mtu: u16) -> io::Result<()> {
-        let mtu = mtu.to_string();
-        ifconfig(&[&self.name, "inet", "mtu", &mtu])?;
-        if holds(&[&self.name, "inet6"]) {
-            ifconfig(&[&self.name, "inet6", "mtu", &mtu])?;
-        }
-        Ok(())
-    }
-}
-
-impl Drop for Tap {
-    fn drop(&mut self) {
-        holds(&[&self.name, "inet6", "unplumb"]);
-    }
+    unplumb(name);
+    ifconfig(&[name, "ether", &written(address)])?;
+    let linked = plumbed(name, unit)?;
+    // SAFETY: `I_SRDOPT` takes the read mode as an `int` and no pointer.
+    done(unsafe { libc::ioctl(frames.as_raw_fd(), I_SRDOPT, RMSGD) })?;
+    Ok((frames, linked))
 }
 
 fn unplumb(name: &str) {
@@ -228,7 +199,7 @@ fn arp_stream(mut named: Lifreq) -> io::Result<OwnedFd> {
 fn beneath_udp() -> io::Result<Linked> {
     let under = stream(UDP)?;
     // SAFETY: `I_POP` takes no pointer. Its argument is not used and is 0.
-    done(unsafe { libc::ioctl(under.as_raw_fd(), I_POP, 0) })?;
+    while unsafe { libc::ioctl(under.as_raw_fd(), I_POP, 0) } == 0 {}
     push(&under, ARP)?;
     Ok(Linked { under, muxids: Vec::new() })
 }
@@ -247,21 +218,24 @@ fn plumbed(name: &str, unit: c_int) -> io::Result<Linked> {
 }
 
 pub(super) struct Opened {
+    name: String,
     device: AsyncDevice,
-    tap: Option<Tap>,
+    _linked: Option<Linked>,
 }
 
 pub(super) fn open(name: &Name, mtu: Mtu, kind: Kind) -> io::Result<Opened> {
     let Kind::Tap(address) = kind else {
         let builder = tun_rs::DeviceBuilder::new().name(name.as_str()).mtu(mtu.get());
-        return Ok(Opened { device: builder.enable(true).build_async()?, tap: None });
+        let device = builder.enable(true).build_async()?;
+        return Ok(Opened { name: name.to_string(), device, _linked: None });
     };
-    let (frames, tap) = Tap::open(name.as_str(), address)?;
-    tap.set_mtu(mtu.get())?;
+    let (frames, linked) = open_tap(name.as_str(), address)?;
     // SAFETY: `frames` is an open TAP device that we own, and `into_raw_fd`
     // hands that ownership to the `AsyncDevice`.
     let device = unsafe { AsyncDevice::from_fd(frames.into_raw_fd()) }?;
-    Ok(Opened { device, tap: Some(tap) })
+    let opened = Opened { name: name.to_string(), device, _linked: Some(linked) };
+    opened.set_mtu(mtu.get())?;
+    Ok(opened)
 }
 
 impl Opened {
@@ -274,9 +248,17 @@ impl Opened {
     }
 
     pub(super) fn set_mtu(&self, mtu: u16) -> io::Result<()> {
-        match &self.tap {
-            Some(tap) => tap.set_mtu(mtu),
-            None => self.device.set_mtu(mtu),
+        let mtu = mtu.to_string();
+        ifconfig(&[&self.name, "inet", "mtu", &mtu])?;
+        if holds(&[&self.name, "inet6"]) {
+            ifconfig(&[&self.name, "inet6", "mtu", &mtu])?;
         }
+        Ok(())
+    }
+}
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        holds(&[&self.name, "inet6", "unplumb"]);
     }
 }

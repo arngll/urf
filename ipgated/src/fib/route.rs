@@ -52,8 +52,12 @@ const RTM_NEWADDR: u8 = 0x16;
 const RTM_DELADDR: u8 = 0x17;
 const RTA_DST: i32 = 0x1;
 const RTA_GATEWAY: i32 = 0x2;
+#[cfg(target_os = "illumos")]
+const RTA_NETMASK: i32 = 0x4;
 const RTF_UP: i32 = 0x1;
 const RTF_GATEWAY: i32 = 0x2;
+#[cfg(target_os = "illumos")]
+const RTF_STATIC: i32 = 0x800;
 
 const SOCKADDR_IN: usize = 16;
 const IN_ADDRESS: Range<usize> = 4..8;
@@ -294,6 +298,18 @@ impl RouteSocket {
         Ok(())
     }
 
+    #[cfg(target_os = "illumos")]
+    async fn put_on_link(&self, ours: Ipv6Addr) -> io::Result<()> {
+        let prefix = Ipv6Addr::from_bits(ours.to_bits() & LINK_LOCAL_MASK.to_bits());
+        let sockaddrs = [prefix, ours, LINK_LOCAL_MASK].map(sockaddr_of_ipv6);
+        let addrs = RTA_DST | RTA_GATEWAY | RTA_NETMASK;
+        let route = message(RTM_ADD, RTF_UP | RTF_STATIC, addrs, &sockaddrs.concat(), self.asked());
+        match send(&self.query, &route).await {
+            Err(why) if why.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            sent => sent,
+        }
+    }
+
     #[cfg(target_os = "dragonfly")]
     async fn off_link(&self, address: Ipv6Addr) {
         while self.next_hop(address.into()).await.is_ok_and(|hop| hop == address) {
@@ -404,6 +420,8 @@ impl Kernel for RouteSocket {
                 tokio::time::timeout(ROUTE_GOES_WITHIN, self.off_link(address)).await.ok();
             }
             link_local::add(&control, &self.name, address)?;
+            #[cfg(target_os = "illumos")]
+            self.put_on_link(address).await?;
         }
         self.remove_all_but(&control, address)
     }
@@ -417,20 +435,24 @@ impl Kernel for RouteSocket {
 }
 
 fn request(destination: IpAddr, index: u32, asked: Asked) -> Vec<u8> {
+    message(RTM_GET, RTF_UP, RTA_DST, &destination_sockaddr(destination, index), asked)
+}
+
+fn message(kind: u8, flags: i32, addrs: i32, sockaddrs: &[u8], asked: Asked) -> Vec<u8> {
     let mut message = vec![0; rtm::HEADER];
-    message.extend(destination_sockaddr(destination, index));
+    message.extend_from_slice(sockaddrs);
     let length = u16::try_from(message.len()).unwrap_or(u16::MAX);
     put(&mut message, LENGTH, &length.to_ne_bytes());
     message[VERSION] = rtm::VERSION;
-    message[TYPE] = RTM_GET;
+    message[TYPE] = kind;
     if let Some(at) = rtm::HDRLEN {
         let header = u16::try_from(rtm::HEADER).unwrap_or(u16::MAX);
         put(&mut message, at, &header.to_ne_bytes());
     }
     #[cfg(target_os = "openbsd")]
     put(&mut message, rtm::TABLE, &routing_table().to_ne_bytes());
-    put(&mut message, rtm::FLAGS, &RTF_UP.to_ne_bytes());
-    put(&mut message, ADDRS, &RTA_DST.to_ne_bytes());
+    put(&mut message, rtm::FLAGS, &flags.to_ne_bytes());
+    put(&mut message, ADDRS, &addrs.to_ne_bytes());
     put(&mut message, rtm::PID, &asked.pid.to_ne_bytes());
     put(&mut message, rtm::SEQ, &asked.seq.to_ne_bytes());
     message
@@ -450,13 +472,17 @@ fn destination_sockaddr(destination: IpAddr, index: u32) -> Vec<u8> {
     match destination {
         IpAddr::V4(at) => sockaddr(libc::AF_INET, SOCKADDR_IN, IN_ADDRESS, &at.octets()),
         IpAddr::V6(at) => {
-            let mut bytes = sockaddr(libc::AF_INET6, sa::IN6, IN6_ADDRESS, &at.octets());
+            let mut bytes = sockaddr_of_ipv6(at);
             if at.is_unicast_link_local() {
                 sa::scope(&mut bytes, index);
             }
             bytes
         }
     }
+}
+
+fn sockaddr_of_ipv6(address: Ipv6Addr) -> Vec<u8> {
+    sockaddr(libc::AF_INET6, sa::IN6, IN6_ADDRESS, &address.octets())
 }
 
 fn sockaddr(family: i32, length: usize, address: Range<usize>, octets: &[u8]) -> Vec<u8> {
@@ -660,7 +686,7 @@ fn sockaddr_in6(address: Ipv6Addr) -> libc::sockaddr_in6 {
     sockaddr
 }
 
-fn ioctl<T>(control: &OwnedFd, request: Request<T>, argument: &mut T) -> io::Result<()> {
+fn ioctl<T>(control: &OwnedFd, request: &Request<T>, argument: &mut T) -> io::Result<()> {
     let argument = std::ptr::from_mut(argument);
     // SAFETY: `argument` was borrowed mutably, so it is valid for reads and
     // writes of a `T`, and whoever made the `Request<T>` promised that the
@@ -743,7 +769,7 @@ mod link_local {
         request.prefixmask = sockaddr_in6(LINK_LOCAL_MASK);
         request.lifetime.valid_for = INFINITE;
         request.lifetime.preferred_for = INFINITE;
-        ioctl(control, SIOCAIFADDR_IN6, &mut request)
+        ioctl(control, &SIOCAIFADDR_IN6, &mut request)
     }
 
     pub(super) fn remove(control: &OwnedFd, name: &str, address: Ipv6Addr) -> io::Result<()> {
@@ -752,7 +778,7 @@ mod link_local {
         let mut request: Ifreq = unsafe { std::mem::zeroed() };
         request.name = interface_name(name)?;
         request.address = sockaddr_in6(address);
-        ioctl(control, SIOCDIFADDR_IN6, &mut request)
+        ioctl(control, &SIOCDIFADDR_IN6, &mut request)
     }
 }
 
@@ -821,7 +847,7 @@ mod nd6 {
         // of them may be zero.
         let mut request: Ndireq = unsafe { std::mem::zeroed() };
         request.name = interface_name(name)?;
-        ioctl(control, SIOCGIFINFO_IN6, &mut request)?;
+        ioctl(control, &SIOCGIFINFO_IN6, &mut request)?;
         Ok(request.info.flags)
     }
 
@@ -832,7 +858,7 @@ mod nd6 {
         request.name = interface_name(name)?;
         request.info.flags = flags;
         request.info.retrans = retrans;
-        ioctl(control, SIOCSIFINFO_IN6, &mut request)
+        ioctl(control, &SIOCSIFINFO_IN6, &mut request)
     }
 }
 
@@ -881,7 +907,7 @@ mod generation {
     pub(super) async fn finish(name: &str) -> io::Result<()> {
         let mut request =
             Afreq { name: interface_name(name)?, family: libc::AF_INET6 as libc::sa_family_t };
-        ioctl(&control()?, SIOCIFAFATTACH, &mut request)
+        ioctl(&control()?, &SIOCIFAFATTACH, &mut request)
     }
 }
 
@@ -916,7 +942,8 @@ mod lif {
     const UNION: usize = 42;
 
     pub(super) const IFF_UP: u64 = 0x1;
-    pub(super) const IFF_NOLINKLOCAL: u64 = 0x0002_0000_0000_0000;
+    pub(super) const IFF_POINTOPOINT: u64 = 0x10;
+    pub(super) const IFF_NOLINKLOCAL: u64 = 0x0200_0000_0000;
 
     #[repr(C)]
     pub(super) struct Lifreq {
@@ -930,6 +957,7 @@ mod lif {
     pub(super) union Union {
         address: libc::sockaddr_in6,
         flags: u64,
+        mtu: libc::c_uint,
         pub(super) info: Info,
         padding: [u64; UNION],
     }
@@ -953,10 +981,16 @@ mod lif {
     pub(super) const SIOCSLIFADDR: Request<Lifreq> = unsafe { iow::<Lifreq>(b'i', 112) };
     // SAFETY: The request takes a pointer to the system's structure that
     // `Lifreq` is laid out as.
+    pub(super) const SIOCSLIFDSTADDR: Request<Lifreq> = unsafe { iow::<Lifreq>(b'i', 114) };
+    // SAFETY: The request takes a pointer to the system's structure that
+    // `Lifreq` is laid out as.
     const SIOCSLIFFLAGS: Request<Lifreq> = unsafe { iow::<Lifreq>(b'i', 116) };
     // SAFETY: The request takes a pointer to the system's structure that
     // `Lifreq` is laid out as.
     const SIOCGLIFFLAGS: Request<Lifreq> = unsafe { iowr::<Lifreq>(b'i', 117) };
+    // SAFETY: The request takes a pointer to the system's structure that
+    // `Lifreq` is laid out as.
+    const SIOCGLIFMTU: Request<Lifreq> = unsafe { iowr::<Lifreq>(b'i', 122) };
     // SAFETY: The request takes a pointer to the system's structure that
     // `Lifreq` is laid out as.
     pub(super) const SIOCSLIFNETMASK: Request<Lifreq> = unsafe { iow::<Lifreq>(b'i', 126) };
@@ -975,7 +1009,7 @@ mod lif {
     pub(super) fn set_address(
         control: &OwnedFd,
         name: &str,
-        command: Request<Lifreq>,
+        command: &Request<Lifreq>,
         address: Ipv6Addr,
     ) -> io::Result<()> {
         let mut request = request(name)?;
@@ -985,16 +1019,24 @@ mod lif {
 
     pub(super) fn flags(control: &OwnedFd, name: &str) -> io::Result<u64> {
         let mut request = request(name)?;
-        ioctl(control, SIOCGLIFFLAGS, &mut request)?;
+        ioctl(control, &SIOCGLIFFLAGS, &mut request)?;
         // SAFETY: `request` started as zeros, so every octet of the union is
         // initialized, and a `u64` may have any bit pattern.
         Ok(unsafe { request.union.flags })
     }
 
+    pub(super) fn mtu(control: &OwnedFd, name: &str) -> io::Result<u32> {
+        let mut request = request(name)?;
+        ioctl(control, &SIOCGLIFMTU, &mut request)?;
+        // SAFETY: `request` started as zeros, so every octet of the union is
+        // initialized, and a `c_uint` may have any bit pattern.
+        Ok(unsafe { request.union.mtu })
+    }
+
     pub(super) fn set_flags(control: &OwnedFd, name: &str, flags: u64) -> io::Result<()> {
         let mut request = request(name)?;
         request.union.flags = flags;
-        ioctl(control, SIOCSLIFFLAGS, &mut request)
+        ioctl(control, &SIOCSLIFFLAGS, &mut request)
     }
 
     pub(super) fn raise(control: &OwnedFd, name: &str, flag: u64) -> io::Result<()> {
@@ -1015,19 +1057,24 @@ mod link_local {
     use super::{LINK_LOCAL_MASK, lif};
 
     pub(super) fn add(control: &OwnedFd, name: &str, address: Ipv6Addr) -> io::Result<()> {
-        lif::set_address(control, name, lif::SIOCSLIFADDR, address)?;
-        lif::set_address(control, name, lif::SIOCSLIFNETMASK, LINK_LOCAL_MASK)?;
+        lif::set_address(control, name, &lif::SIOCSLIFADDR, address)?;
+        lif::set_address(control, name, &lif::SIOCSLIFNETMASK, LINK_LOCAL_MASK)?;
+        if lif::flags(control, name)? & lif::IFF_POINTOPOINT != 0 {
+            lif::set_address(control, name, &lif::SIOCSLIFDSTADDR, address)?;
+        }
         lif::raise(control, name, lif::IFF_UP)
     }
 
     pub(super) fn remove(control: &OwnedFd, name: &str, address: Ipv6Addr) -> io::Result<()> {
-        lif::set_address(control, name, lif::SIOCLIFREMOVEIF, address)
+        lif::set_address(control, name, &lif::SIOCLIFREMOVEIF, address)
     }
 }
 
 #[cfg(target_os = "illumos")]
 mod generation {
     use std::io;
+
+    use rustix::net::{AddressFamily, SocketType};
 
     use super::{control, lif};
 
@@ -1042,11 +1089,13 @@ mod generation {
     }
 
     async fn plumb(name: &str) -> io::Result<()> {
-        let status =
-            tokio::process::Command::new(IFCONFIG).args([name, "inet6", "plumb"]).status().await?;
+        let ipv4 = rustix::net::socket(AddressFamily::INET, SocketType::DGRAM, None)?;
+        let mtu = lif::mtu(&ipv4, name)?.to_string();
+        let arguments = [name, "inet6", "plumb", "mtu", &mtu];
+        let status = tokio::process::Command::new(IFCONFIG).args(arguments).status().await?;
         match status.success() {
             true => Ok(()),
-            false => Err(io::Error::other(format!("{IFCONFIG} {name} inet6 plumb: {status}"))),
+            false => Err(io::Error::other(format!("{IFCONFIG} {}: {status}", arguments.join(" ")))),
         }
     }
 }
@@ -1062,6 +1111,6 @@ mod neighbors {
         let mut request = lif::request(name)?;
         let info = lif::Info { maxhops: 0, reachtime: 0, reachretrans: RETRANS_MS, maxmtu: 0 };
         request.union.info = info;
-        ioctl(&control, lif::SIOCSLIFLNKINFO, &mut request)
+        ioctl(&control, &lif::SIOCSLIFLNKINFO, &mut request)
     }
 }

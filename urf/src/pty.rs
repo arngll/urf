@@ -24,7 +24,23 @@ pub fn open() -> io::Result<Pty> {
     let path = PathBuf::from(OsString::from_vec(slave_name(&master)?.into_bytes()));
     let slave =
         rustix::fs::open(&path, OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC, Mode::empty())?;
+    #[cfg(target_os = "illumos")]
+    make_terminal(&slave)?;
     Ok(Pty { master, slave, path })
+}
+
+#[cfg(target_os = "illumos")]
+fn make_terminal(slave: &OwnedFd) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    for module in [c"ptem", c"ldterm"] {
+        // SAFETY: `I_PUSH` takes the null-terminated name of a module, and
+        // `module` is a `CStr`. The system only reads it.
+        if unsafe { libc::ioctl(slave.as_raw_fd(), libc::I_PUSH, module.as_ptr()) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(any(target_os = "freebsd", target_os = "linux", target_os = "netbsd"))]
@@ -82,6 +98,14 @@ mod tests {
             File::from(pty.master).read_exact(&mut heard).unwrap();
             assert_eq!(&heard, said);
         }
+    }
+
+    #[test]
+    fn a_program_that_opens_the_path_has_a_terminal() {
+        let pty = open().unwrap();
+        let program = File::open(&pty.path).unwrap();
+        assert!(rustix::termios::isatty(&program));
+        rustix::termios::tcgetattr(&program).unwrap();
     }
 
     #[test]
