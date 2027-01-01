@@ -1567,12 +1567,10 @@ link header and the network header began, classing every frame
 `PACKET_HOST` under `ETH_P_AX25`.  Nothing was removed from the front of
 a received frame, so a `SOCK_DGRAM` socket received the same octets as a
 `SOCK_RAW` or `SOCK_PACKET` one: the KISS data octet and the whole
-frame.  packetd's monitor reports a frame decoded, and lsockemud encodes
-it again: each address with the command and response bits the frame's
-control field implies and the repeated bit of each digipeater, the
-control field in one octet or two as packetd numbered it, the PID and
-the information.  A frame packetd could not decode is delivered as the
-octets it reports.
+frame.  packetd's monitor reports the octets of each frame as they were
+on the air beside its decoded form, and lsockemud delivers those octets,
+whether or not packetd could decode the frame.  It leaves out a frame
+that packetd decoded as ARNGLL, because it is not AX.25.
 
 The address is attached to the frame in a memory file holding exactly
 the address's octets, as decision 6 says.  For a `SOCK_PACKET` socket it
@@ -2241,10 +2239,6 @@ is the same code for each.
   interfaces, where the kernel's socket saw every one, and nothing of a
   NET/ROM or ROSE interface.  Binding to one of those, or sending to
   one, fails with `ENODEV`, or with `ENXIO` for a `sendto` by index.
-* lsockemud encodes a frame delivered on a packet socket again from what
-  packetd decoded, so the reserved bits of each address are set, as
-  AX.25 asks, whatever the station that sent it set.  The kernel
-  delivered the octets as they were heard.
 * A frame sent on a packet socket must be one packet.v1 can carry and
   packetd will send.  The program's octets are read as an AX.25 frame
   whose command and response bits disagree and whose I and S frames are

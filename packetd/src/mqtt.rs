@@ -141,7 +141,7 @@ fn publish(client: &AsyncClient, topic: &str, payload: Vec<u8>) {
 }
 
 fn publish_frame(client: &AsyncClient, node: station::Id, passed: &monitor::Passed) {
-    let Observed { port, at, how, frame } = &passed.observed;
+    let Observed { port, at, how, octets, frame } = &passed.observed;
     let direction = match how {
         How::Received(_) => Direction::Rcvd,
         How::Transmitted(_) => Direction::Sent,
@@ -151,7 +151,7 @@ fn publish_frame(client: &AsyncClient, node: station::Id, passed: &monitor::Pass
         let json = serde_json::to_vec(&trace).unwrap_or_default();
         publish(client, &trace_topic(node, direction, port), json);
     }
-    publish(client, &kiss_topic(node, direction, port), passed.raw.to_vec());
+    publish(client, &kiss_topic(node, direction, port), octets.to_vec());
 }
 
 fn trace_of(

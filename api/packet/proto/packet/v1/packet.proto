@@ -242,7 +242,7 @@ message MonitorRequest {
 
 message ReceivedFrame { optional Reception reception = 1; }
 message TransmittedFrame { optional LinkMode mode = 1; }
-message Undecodable { bytes frame = 1; }
+message Undecodable {}
 
 message Observed {
   string port = 1;
@@ -251,10 +251,11 @@ message Observed {
     ReceivedFrame received = 3;
     TransmittedFrame transmitted = 4;
   }
+  bytes octets = 5;
   oneof frame {
-    ax25.Frame ax25 = 5;
-    arngll.Frame arngll = 6;
-    Undecodable undecodable = 7;
+    ax25.Frame ax25 = 6;
+    arngll.Frame arngll = 7;
+    Undecodable undecodable = 8;
   }
 }
 

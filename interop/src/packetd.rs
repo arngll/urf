@@ -68,7 +68,7 @@ pub fn ax25_frames(seen: &[Observed]) -> std::vec::Vec<Frame> {
     seen.iter()
         .filter_map(|seen| match &seen.frame {
             monitor::wire::Frame::Ax25(seen) => Some(seen.frame.clone()),
-            monitor::wire::Frame::Arngll(_) | monitor::wire::Frame::Undecodable(_) => None,
+            monitor::wire::Frame::Arngll(_) | monitor::wire::Frame::Undecodable => None,
         })
         .collect()
 }

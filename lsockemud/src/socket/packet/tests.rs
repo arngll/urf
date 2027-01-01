@@ -93,15 +93,20 @@ fn beacon() -> Frame {
     }
 }
 
-fn beacon_carried() -> Vec<u8> {
-    [&[0x00][..], &BEACON, &KZ2X_1_LAST, &[0x03, 0xf0], b"hi"].concat()
+fn beacon_octets() -> Bytes {
+    [&BEACON[..], &KZ2X_1_LAST, &[0x03, 0xf0], b"hi"].concat().into()
 }
 
-fn observed(port: &str, how: How, frame: Monitored) -> Observed {
+fn beacon_carried() -> Vec<u8> {
+    [&[0x00], &beacon_octets()[..]].concat()
+}
+
+fn observed(port: &str, how: How, octets: Bytes, frame: Monitored) -> Observed {
     Observed {
         port: port.parse::<port::Name>().unwrap(),
         at: jiff::Timestamp::UNIX_EPOCH,
         how,
+        octets,
         frame,
     }
 }
@@ -110,6 +115,7 @@ fn heard_on(port: &str) -> Observed {
     observed(
         port,
         How::Received(None),
+        beacon_octets(),
         Monitored::Ax25(Seen { frame: beacon(), modulus_known: false }),
     )
 }
@@ -118,6 +124,7 @@ fn sent_on(port: &str) -> Observed {
     observed(
         port,
         How::Transmitted(None),
+        beacon_octets(),
         Monitored::Ax25(Seen { frame: beacon(), modulus_known: false }),
     )
 }
@@ -418,10 +425,21 @@ fn a_frame_packetd_could_not_decode_is_given_as_its_octets() {
     let undecodable = observed(
         "vhf",
         How::Received(None),
-        Monitored::Undecodable(Bytes::from_static(&[1, 2, 3])),
+        Bytes::from_static(&[1, 2, 3]),
+        Monitored::Undecodable,
     );
     let delivery = Delivery { frame: vec![0x00, 1, 2, 3], address: sockaddr_pkt_ax0() };
     assert_eq!(socket.delivery(&undecodable, &interfaces()), Some(delivery));
+}
+
+#[test]
+fn a_frame_is_given_with_the_reserved_bits_its_station_sent() {
+    let socket = Packet::new(Type::Packet, Frames::Ax25);
+    let octets = [&BEACON[..], &KZ2X_1_LAST[..6], &[0x23, 0x03, 0xf0], b"hi"].concat();
+    let carried = [&[0x00], &octets[..]].concat();
+    let marked = Observed { octets: octets.into(), ..heard_on("vhf") };
+    let delivery = Delivery { frame: carried, address: sockaddr_pkt_ax0() };
+    assert_eq!(socket.delivery(&marked, &interfaces()), Some(delivery));
 }
 
 #[test]

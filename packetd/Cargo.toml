@@ -26,6 +26,7 @@ kdl.workspace = true
 tracing.workspace = true
 urf = { path = "../urf", default-features = false, features = ["telemetry", "dial", "listen", "packet-api", "port-file", "retry", "kdl", "circuit", "tcp"] }
 anyhow.workspace = true
+pcap-file.workspace = true
 clap = { workspace = true, features = ["derive"] }
 bytes.workspace = true
 camino.workspace = true

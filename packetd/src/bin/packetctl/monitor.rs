@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::io::Write;
+use std::path::PathBuf;
 
 use anyhow::{Context, bail};
 use urf::monitor::DecodedFrame;
@@ -8,10 +9,15 @@ use urf::monitor::wire::{Event, Watch, Watched};
 use urf::packet::Handle;
 use urf::{dial, port};
 
+use crate::capture::Capture;
+
 #[derive(clap::Args)]
 pub(crate) struct Command {
     #[arg(value_name = "PORT")]
     pub(crate) ports: Vec<port::Name>,
+
+    #[arg(long, value_name = "FILE")]
+    pub(crate) capture: Option<PathBuf>,
 }
 
 impl Command {
@@ -28,7 +34,11 @@ impl Command {
         let offered: Vec<port::Name> = offered.into_iter().map(|port| port.name).collect();
         let watch = watch(self.ports, &offered)?;
         let mut monitor = client.monitor(watch).await.context("Monitor")?;
+        let mut capture = self.capture.as_deref().map(Capture::create).transpose()?;
         while let Some(event) = monitor.next().await {
+            if let (Some(capture), Event::Observed(seen)) = (&mut capture, &event) {
+                capture.save(seen).context("the capture cannot be written")?;
+            }
             if let Some(text) = shown(&event) {
                 writeln!(out, "{text}")?;
                 out.flush()?;

@@ -28,7 +28,6 @@ use crate::port;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Passed {
     pub(crate) on: port::Num,
-    pub(crate) raw: Bytes,
     pub(crate) observed: Observed,
 }
 
@@ -80,14 +79,13 @@ fn data(info: &FrameInfo, payload: &[u8]) -> Option<arngll::wire::Frame> {
 pub(crate) fn decoded(
     frame: &Result<LinkFrame, ClassifyError>,
     modulus: Option<Modulus>,
-    raw: &Bytes,
 ) -> Decoded {
     let known = match frame {
         Ok(LinkFrame::Ax25(frame)) => ax25(frame, modulus).map(Decoded::Ax25),
         Ok(LinkFrame::Arngll(info, payload)) => data(info, payload).map(Decoded::Arngll),
         Err(_) => None,
     };
-    known.unwrap_or_else(|| Decoded::Undecodable(raw.clone()))
+    known.unwrap_or(Decoded::Undecodable)
 }
 
 fn relay_heard(info: &FrameInfo) -> Option<Address> {
@@ -172,7 +170,7 @@ impl Filter {
             Decoded::Arngll(frame) => {
                 self.arngll.as_ref().is_some_and(|filter| admits_arngll(filter, frame))
             }
-            Decoded::Undecodable(_) => false,
+            Decoded::Undecodable => false,
         }
     }
 }

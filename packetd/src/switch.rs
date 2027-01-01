@@ -1364,10 +1364,14 @@ impl Handle {
             _ => None,
         };
         let received = matches!(how, How::Received(_));
-        let raw = Bytes::copy_from_slice(raw);
-        let frame_seen = decoded(frame, modulus, &raw);
-        let observed = Observed { port: mac.name().clone(), at, how, frame: frame_seen };
-        let passed = Event::Frame(Passed { on, raw, observed });
+        let observed = Observed {
+            port: mac.name().clone(),
+            at,
+            how,
+            octets: Bytes::copy_from_slice(raw),
+            frame: decoded(frame, modulus),
+        };
+        let passed = Event::Frame(Passed { on, observed });
         self.shared.monitor.publish(&passed, MONITOR_BEHIND);
         for heard in frame.iter().filter(|_| received) {
             for station in stations_heard(heard, mac.name(), at) {

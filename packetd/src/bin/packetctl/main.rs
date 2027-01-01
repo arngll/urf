@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+mod capture;
 mod monitor;
 mod plan;
 

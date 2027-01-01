@@ -57,6 +57,7 @@ pub fn monitor(data: &[u8]) {
         port: "1".parse::<port::Name>().expect("a port"),
         at: jiff::Timestamp::UNIX_EPOCH,
         how: if flags & 16 != 0 { How::Transmitted(None) } else { How::Received(None) },
+        octets: bytes::Bytes::new(),
         frame: monitor::wire::Frame::Ax25(Seen { frame, modulus_known: true }),
     };
     let _ = crate::monitor::DecodedFrame::read(&seen);

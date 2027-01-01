@@ -38,8 +38,8 @@ impl DecodedFrame {
             monitor::wire::Frame::Arngll(frame) => {
                 (Some(arngll_path(frame)), arngll_type(frame), text_lines(&frame.payload))
             }
-            monitor::wire::Frame::Undecodable(octets) => {
-                (None, format!("unreadable, {} octets", octets.len()), hex_lines(octets))
+            monitor::wire::Frame::Undecodable => {
+                (None, format!("unreadable, {} octets", seen.octets.len()), hex_lines(&seen.octets))
             }
         };
         let clock = crate::time::utc(seen.at, "%H:%M:%S");
@@ -212,6 +212,7 @@ mod tests {
             port: port.parse::<port::Name>().unwrap(),
             at: at(45296),
             how: How::Received(None),
+            octets: Bytes::new(),
             frame: monitor::wire::Frame::Ax25(Seen { frame, modulus_known: true }),
         }
     }
@@ -604,7 +605,8 @@ mod tests {
 
     fn unreadable(octets: &[u8]) -> DecodedFrame {
         let seen = Observed {
-            frame: monitor::wire::Frame::Undecodable(Bytes::copy_from_slice(octets)),
+            octets: Bytes::copy_from_slice(octets),
+            frame: monitor::wire::Frame::Undecodable,
             ..on("vhf0", ui("N7LEM", "W1AW", &[], 0xF0, b"x"))
         };
         DecodedFrame::read(&seen)

@@ -303,6 +303,7 @@ mod tests {
             port: "vhf0".parse::<port::Name>().unwrap(),
             at: jiff::Timestamp::UNIX_EPOCH,
             how: How::Received(None),
+            octets: bytes::Bytes::new(),
             frame: monitor::wire::Frame::Ax25(Seen { frame, modulus_known: false }),
         };
         assert_eq!(

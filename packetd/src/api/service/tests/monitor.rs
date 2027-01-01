@@ -62,6 +62,7 @@ async fn a_frame_received_is_seen_decoded_with_its_reception_and_its_source_is_h
     let frame = observed(&mut events).await;
     assert!(frame.at >= before && frame.at <= jiff::Timestamp::now());
     assert_eq!((frame.port.as_ref(), frame.how), ("vhf", How::Received(Some(reception))));
+    assert_eq!(frame.octets, aprs(b"!x"));
     let Seen::Ax25(ax25) = frame.frame else { panic!("not an AX.25 frame") };
     assert_eq!((ax25.frame.src, ax25.frame.dst), (id("N7LEM"), id("APZ001")));
     assert_eq!((ax25.frame.pid, &ax25.frame.info[..]), (Some(Pid::NoLayer3), &b"!x"[..]));
@@ -72,7 +73,7 @@ async fn a_frame_received_is_seen_decoded_with_its_reception_and_its_source_is_h
 }
 
 #[tokio::test]
-async fn a_frame_sent_is_seen_with_its_mode_and_what_cannot_be_read_is_seen_as_bytes() {
+async fn a_frame_sent_is_seen_with_its_mode_and_one_that_cannot_be_read_as_undecodable() {
     let station = station();
     let client = station.registered().await;
     let mut events = station.monitor(&client, everything()).await.unwrap();
@@ -80,10 +81,15 @@ async fn a_frame_sent_is_seen_with_its_mode_and_what_cannot_be_read_is_seen_as_b
     station.gives_the_modem(&station.on_the_air().await);
     let sent = observed(&mut events).await;
     assert_eq!(sent.how, How::Transmitted(Some(AFSK)));
+    assert_eq!(
+        &sent.octets[..],
+        b"\xA2\xA6\xA8\x40\x40\x40\xE0\x96\xB4\x64\xB0\x40\x40\x73\x03\xF0hello"
+    );
     assert!(matches!(sent.frame, Seen::Ax25(seen) if seen.frame.src == id("KZ2X-9")));
     station.switch.route_frame(VHF, &[0xFF; 20]);
     let junk = observed(&mut events).await;
-    assert_eq!(junk.frame, Seen::Undecodable(Bytes::from_static(&[0xFF; 20])));
+    assert_eq!(junk.octets, Bytes::from_static(&[0xFF; 20]));
+    assert_eq!(junk.frame, Seen::Undecodable);
 }
 
 #[tokio::test]

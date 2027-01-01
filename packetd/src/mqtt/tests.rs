@@ -17,9 +17,8 @@ fn a_trace_names_the_frame_as_the_monitor_does() {
     );
     let mut heard = Addressed::parse(&frame.encode()).unwrap();
     heard.digipeat(&[id("RELAY")]);
-    let raw = heard.encode();
-    let classified = protocol::classify(&raw);
-    let Frame::Ax25(seen) = monitor::decoded(&classified, None, &raw) else {
+    let classified = protocol::classify(&heard.encode());
+    let Frame::Ax25(seen) = monitor::decoded(&classified, None) else {
         panic!("not an AX.25 frame");
     };
     let trace = trace_of(&seen.frame, "vhf0".into(), Direction::Rcvd, 12_345_678);

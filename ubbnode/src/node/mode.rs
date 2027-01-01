@@ -233,6 +233,7 @@ mod tests {
             port: port.parse::<port::Name>().unwrap(),
             at: jiff::Timestamp::from_second(45296).unwrap(),
             how,
+            octets: bytes::Bytes::new(),
             frame: Frame::Ax25(seen),
         }))
     }
@@ -382,7 +383,8 @@ mod tests {
             port: "vhf0".parse::<port::Name>().unwrap(),
             at: jiff::Timestamp::from_second(45296).unwrap(),
             how: How::Received(None),
-            frame: Frame::Undecodable(bytes::Bytes::from_static(&[0xC0, 0x00, 0xFF])),
+            octets: bytes::Bytes::from_static(&[0xC0, 0x00, 0xFF]),
+            frame: Frame::Undecodable,
         }));
         assert_eq!(
             listening(call_from_w1aw_5(Protocol::Ax25, "W1AW-5"), vec![unreadable]).await,

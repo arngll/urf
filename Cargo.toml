@@ -145,6 +145,7 @@ opentelemetry-appender-tracing = "0.33"
 opentelemetry-otlp = { version = "0.33", features = ["grpc-tonic", "trace", "metrics", "logs"] }
 opentelemetry_sdk = { version = "0.33", features = ["rt-tokio", "metrics", "logs"] }
 packet-api = { path = "api/packet" }
+pcap-file = "3"
 percent-encoding = "2"
 port-file = "0.1"
 prometheus-client = "0.26"

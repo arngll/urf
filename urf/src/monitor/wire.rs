@@ -201,7 +201,7 @@ impl How {
 pub enum Frame {
     Ax25(Seen),
     Arngll(relay::Frame),
-    Undecodable(Bytes),
+    Undecodable,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -209,6 +209,7 @@ pub struct Observed {
     pub port: port::Name,
     pub at: jiff::Timestamp,
     pub how: How,
+    pub octets: Bytes,
     pub frame: Frame,
 }
 
@@ -224,12 +225,13 @@ impl TryFrom<v1::Observed> for Observed {
         let frame = match observed.frame.ok_or_else(|| Malformed::absent("frame"))? {
             F::Ax25(frame) => Frame::Ax25(required(Some(frame), "ax25")?),
             F::Arngll(frame) => Frame::Arngll(required(Some(frame), "arngll")?),
-            F::Undecodable(undecodable) => Frame::Undecodable(undecodable.frame),
+            F::Undecodable(v1::Undecodable {}) => Frame::Undecodable,
         };
         Ok(Self {
             port: port_name("port", &observed.port)?,
             at: moment("at", observed.at)?,
             how,
+            octets: observed.octets,
             frame,
         })
     }
@@ -249,12 +251,13 @@ impl From<Observed> for v1::Observed {
         let frame = match observed.frame {
             Frame::Ax25(frame) => F::Ax25(frame.into()),
             Frame::Arngll(frame) => F::Arngll(frame.into()),
-            Frame::Undecodable(frame) => F::Undecodable(v1::Undecodable { frame }),
+            Frame::Undecodable => F::Undecodable(v1::Undecodable {}),
         };
         Self {
             port: observed.port.into(),
             at: Some(time::wire_timestamp(observed.at)),
             direction: Some(direction),
+            octets: observed.octets,
             frame: Some(frame),
         }
     }

@@ -1227,15 +1227,15 @@ pub(super) fn any_monitor_event() -> impl Strategy<Value = monitor::wire::Event>
     let frame = prop_oneof![
         seen.prop_map(monitor::wire::Frame::Ax25),
         relay.prop_map(monitor::wire::Frame::Arngll),
-        data().prop_map(monitor::wire::Frame::Undecodable),
+        Just(monitor::wire::Frame::Undecodable),
     ];
     let station = prop_oneof![
         any::<station::Id>().prop_map(monitor::wire::Station::Ax25),
         ham_address().prop_map(monitor::wire::Station::Arngll),
     ];
     prop_oneof![
-        (port_name(), at(), how, frame).prop_map(|(port, at, how, frame)| {
-            monitor::wire::Event::Observed(Box::new(Observed { port, at, how, frame }))
+        (port_name(), at(), how, data(), frame).prop_map(|(port, at, how, octets, frame)| {
+            monitor::wire::Event::Observed(Box::new(Observed { port, at, how, octets, frame }))
         }),
         (port_name(), at(), station, few(hop())).prop_map(|(port, at, station, via)| {
             monitor::wire::Event::Heard(monitor::wire::Heard { port, at, station, via })

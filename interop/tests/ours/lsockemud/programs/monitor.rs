@@ -6,6 +6,7 @@ use std::process::Command;
 use bytes::Bytes;
 use packet_api::v1;
 use rax25_testkit::program::{FORTIFIED, Linking, Program};
+use urf::ax25;
 use urf::monitor::Frame;
 use urf::monitor::wire::{Event, Frame as Monitored, How, Observed, Seen};
 use urf::port;
@@ -37,6 +38,7 @@ fn heard(info: &[u8]) -> Event {
         port: "vhf".parse::<port::Name>().unwrap(),
         at: jiff::Timestamp::UNIX_EPOCH,
         how: How::Received(None),
+        octets: ax25::codec::Frame::from(&frame).encode(),
         frame: Monitored::Ax25(Seen { frame, modulus_known: false }),
     };
     Event::Observed(Box::new(observed))

@@ -2,7 +2,6 @@
 
 use rax25_wire::{Call, Kind, Reply, SOCK_PACKET};
 use rustix::io::Errno;
-use urf::ax25;
 use urf::monitor::Frame;
 use urf::monitor::wire::{Direction, Frame as Monitored, Observed, Watch, Watched};
 use urf::station;
@@ -157,18 +156,16 @@ impl Packet {
         if !self.wants(&device, direction) {
             return None;
         }
-        let octets = match &observed.frame {
-            Monitored::Ax25(seen) => ax25::codec::Frame::from(&seen.frame).encode(),
-            Monitored::Undecodable(octets) => octets.clone(),
-            Monitored::Arngll(_) => return None,
-        };
+        if matches!(observed.frame, Monitored::Arngll(_)) {
+            return None;
+        }
         let address = match self.kind {
             Type::Packet => SockaddrPkt::received_on(&device.name).write(),
             Type::Raw | Type::Dgram => {
                 SockaddrLl::received_on(device.index.get(), direction).write()
             }
         };
-        Some(Delivery { frame: packet::carried(&octets), address })
+        Some(Delivery { frame: packet::carried(&observed.octets), address })
     }
 
     fn wants(&self, device: &Device, direction: Direction) -> bool {

@@ -1427,6 +1427,7 @@ mod monitoring {
             port: vhf(),
             at: jiff::Timestamp::UNIX_EPOCH,
             how: How::Received(None),
+            octets: ax25::codec::Frame::from(&beacon()).encode(),
             frame: Monitored::Ax25(Seen { frame: beacon(), modulus_known: false }),
         }))
     }

@@ -640,6 +640,9 @@ fn every_frame_on(ports: Vec<port::Name>) -> Watch {
     Watch { watched: Watched::Frames, ports, directions: vec![], ax25: None, arngll: None }
 }
 
+const HELLO: &[u8] = b"\xAE\x62\x82\xAE\x40\x40\xE0\x9C\x6E\x98\x8A\x9A\x40\x60\
+    \xA4\x8A\x98\x82\xB2\x40\xE0\xAE\x92\x88\x8A\x64\x40\x65\x03\xF0Hello\rworld";
+
 fn hello() -> Observed {
     let hop = |call, repeated| Hop { id: id(call), repeated };
     let frame = Frame {
@@ -657,6 +660,7 @@ fn hello() -> Observed {
         port: vhf(),
         at: "2026-12-29T14:32:07Z".parse().unwrap(),
         how: How::Received(None),
+        octets: Bytes::from_static(HELLO),
         frame: Monitored::Ax25(Seen { frame, modulus_known: true }),
     }
 }
@@ -665,6 +669,14 @@ fn hello() -> Observed {
 fn monitor_takes_the_ports_to_watch() {
     assert!(monitoring(&["monitor"]).ports.is_empty());
     assert_eq!(monitoring(&["monitor", "vhf", "hf"]).ports, vec![vhf(), hf()]);
+}
+
+#[test]
+fn monitor_takes_a_file_to_capture_to() {
+    assert_eq!(monitoring(&["monitor", "vhf"]).capture, None);
+    let capturing = monitoring(&["monitor", "vhf", "--capture", "vhf.pcapng"]);
+    assert_eq!(capturing.ports, vec![vhf()]);
+    assert_eq!(capturing.capture, Some("vhf.pcapng".into()));
 }
 
 #[test]
@@ -738,7 +750,7 @@ fn monitor_says_how_many_frames_were_dropped() {
 #[test]
 fn monitor_shows_the_octets_of_a_frame_that_cannot_be_decoded() {
     let undecodable =
-        Observed { frame: Monitored::Undecodable(Bytes::from_static(b"?!")), ..hello() };
+        Observed { octets: Bytes::from_static(b"?!"), frame: Monitored::Undecodable, ..hello() };
     assert_eq!(
         monitor::shown(&Event::Observed(Box::new(undecodable))).as_deref(),
         Some("14:32:07 rx vhf  unreadable, 2 octets\n    3F 21")
@@ -752,11 +764,10 @@ fn monitor_shows_nothing_for_a_station_heard() {
     assert_eq!(monitor::shown(&Event::Heard(heard)), None);
 }
 
-#[tokio::test]
-async fn monitor_prints_each_frame_until_packetd_ends_the_stream() {
+async fn prints_hello(capture: &[&str]) {
     let (double, recorder) = Double::recording();
     let server = serve_at(double).await.to_string();
-    let words = ["--server", &server, "monitor", "vhf"];
+    let words = [&["--server", &server, "monitor", "vhf"][..], capture].concat();
     let (command, server) = (monitoring(&words), server_socket(&args(&words)).unwrap());
     let (mut out, printed) = std::os::unix::net::UnixStream::pair().unwrap();
     printed.set_nonblocking(true).unwrap();
@@ -785,6 +796,21 @@ async fn monitor_prints_each_frame_until_packetd_ends_the_stream() {
     );
     assert_eq!(ended, "packetd ended the stream of frames");
     assert_eq!(recorder.watches(), vec![v1::MonitorRequest::from(every_frame_on(vec![vhf()]))]);
+}
+
+#[tokio::test]
+async fn monitor_prints_each_frame_until_packetd_ends_the_stream() {
+    prints_hello(&[]).await;
+}
+
+#[tokio::test]
+async fn monitor_saves_each_frame_it_prints_in_the_capture_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("vhf.pcapng");
+    prints_hello(&["--capture", file.to_str().unwrap()]).await;
+    let saved = std::fs::read(&file).unwrap();
+    assert_eq!(saved.len(), 156);
+    assert_eq!(&saved[96..137], HELLO);
 }
 
 fn vhf0() -> Port {

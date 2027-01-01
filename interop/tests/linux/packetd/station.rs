@@ -40,8 +40,8 @@ fn ax25_frame(observed: Observed) -> Option<Frame> {
     match observed.frame {
         monitor::wire::Frame::Ax25(seen) => Some(seen.frame),
         monitor::wire::Frame::Arngll(_) => None,
-        monitor::wire::Frame::Undecodable(octets) => {
-            panic!("packetd's monitor could not decode a frame: {octets:02x?}")
+        monitor::wire::Frame::Undecodable => {
+            panic!("packetd's monitor could not decode a frame: {:02x?}", observed.octets)
         }
     }
 }

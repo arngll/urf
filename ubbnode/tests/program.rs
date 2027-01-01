@@ -634,6 +634,7 @@ fn observed(src: &str, dst: &str) -> wire::Event {
         port: "vhf".parse::<urf::port::Name>().unwrap(),
         at: jiff::Timestamp::constant(45296, 0),
         how: How::Received(None),
+        octets: bytes::Bytes::new(),
         frame: Frame::Ax25(Seen {
             frame: urf::monitor::Frame {
                 src: id(src),

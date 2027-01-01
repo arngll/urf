@@ -7830,26 +7830,27 @@ which the specification allows.
 **Monitor** (`monitor`).  Every frame the switch receives on a port and
 every one the port transmits is an event for whoever asked to watch,
 with its port, the time, how it was received or the mode it was sent in,
-the frame decoded and the bytes as they appeared.  A frame is
-transmitted when the port gives it to the modem.  The port tells the
-switch so (`Handle::transmitted`), and the switch then counts the frame
-and shows it.  A frame that the port still holds, or that is lost
-because a queue on the way to the modem is full, is neither counted nor
-shown.  The switch reads only addresses, so the link thread records its
-modulus in its entry in the link table when the link is built and
+the frame decoded and its octets as they appeared, without the FCS.  A
+frame is transmitted when the port gives it to the modem.  The port
+tells the switch so (`Handle::transmitted`), and the switch then counts
+the frame and shows it.  A frame that the port still holds, or that is
+lost because a queue on the way to the modem is full, is neither counted
+nor shown.  The switch reads only addresses, so the link thread records
+its modulus in its entry in the link table when the link is built and
 whenever it changes, and the monitor reads a numbered frame by that
 modulus.  The modulus is that of the last SABM or SABME the link sent or
 accepted.  It is recorded before that SABM or SABME goes out, or before
 the UA to the peer's does, so the table has it before the peer can send
-a frame numbered by it.  A frame that no link of ours sends or receives is read modulo
-128 if bit 0x40 of the SSID octet of its source address is clear, which
-is how Linux marks the frames of a modulo-128 link
+a frame numbered by it.  A frame that no link of ours sends or receives
+is read modulo 128 if bit 0x40 of the SSID octet of its source address
+is clear, which is how Linux marks the frames of a modulo-128 link
 (`Path::marks_modulo_128`), and it is long enough to be read so.  Any
-other is read modulo 8 and says that its modulus is not known.  What cannot be decoded is
-given as its bytes, and so is an ARNGLL frame the interface has no
-message for: a beacon, a MAC command, or an acknowledgment.  The
-stations heard are a received frame's source, each AX.25 digipeater
-marked as having repeated it, and an ARNGLL relay that has sent it on.
+other is read modulo 8 and says that its modulus is not known.  What
+cannot be decoded is given as its octets alone, and so is an ARNGLL
+frame the interface has no message for: a beacon, a MAC command, or an
+acknowledgment.  The stations heard are a received frame's source, each
+AX.25 digipeater marked as having repeated it, and an ARNGLL relay that
+has sent it on.
 
 The filter is applied before anything is queued, so a watcher falls
 behind only on what it asked for.  Its subscribers are

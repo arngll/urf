@@ -49,7 +49,7 @@ packetd restarts.
 | `packetctl route add PREFIX MASK NEIGHBOR PORT` | Adds a ROSE route through a neighbor that is already configured. |
 | `packetctl route remove PREFIX MASK NEIGHBOR PORT` | Removes a ROSE route. |
 | `packetctl route forget NODE` | Forgets a learned NET/ROM destination. |
-| `packetctl monitor [PORT]...` | Prints each frame that packetd sends or receives on the ports named, or on every port if none is named, until it is interrupted ("Watching the frames", below). |
+| `packetctl monitor [PORT]... [--capture FILE]` | Prints each frame that packetd sends or receives on the ports named, or on every port if none is named, until it is interrupted ("Watching the frames", below).  With `--capture` it also saves each frame in a new pcapng file ("Saving the frames", below). |
 
 A ROSE route in the file does not need a separate statement for its
 neighbor.  `apply` configures the station that the route goes through as
@@ -138,6 +138,43 @@ If packetctl reads more slowly than the frames arrive, packetd drops
 some, and a line among the entries says how many.  When packetd stops,
 `monitor` says that packetd ended the stream of frames and exits with a
 failure status.  It does not connect again.
+
+### Saving the frames
+
+`packetctl monitor --capture FILE` saves the frames in a file while it
+prints them, so that they can be studied later with a program such as
+Wireshark or tcpdump:
+
+```
+$ packetctl monitor vhf0 --capture vhf0.pcapng
+```
+
+The file is in the pcapng format.  Each frame is saved whole, as it was
+on the air but without its frame check sequence, together with the time
+at which packetd saw it, to the nanosecond, and whether it was received
+or sent.  Each port is an interface of the capture, which has the port's
+name and is described in the file when the port's first frame arrives.
+
+An interface in a pcapng file has one link type, and that of a port is
+AX.25 (`LINKTYPE_AX25`, 3).  A program that reads the file would take
+any other frame on that interface for bad AX.25.  The ARNGLL frames of a
+port, and the frames that packetd cannot decode, are therefore saved on
+a second interface, which has the port's name followed by ` (not AX.25)`
+and the link type `LINKTYPE_USER0`, 147, which the format leaves for
+private use.
+
+packetctl writes each frame out to the file as it arrives, so the file
+can be read while the capture runs, and is complete up to the last frame
+when `monitor` is interrupted.  FILE must not exist yet, so that one
+capture never replaces another:
+
+```
+Error: vhf0.pcapng already exists; a capture needs a new file
+```
+
+The frames that packetd drops because packetctl reads too slowly are
+missing from the file too.  The line that says how many is printed among
+the entries, and the file does not record it.
 
 ## The file
 

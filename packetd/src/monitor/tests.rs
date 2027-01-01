@@ -21,7 +21,7 @@ fn ui(from: &str, to: &str, pid: Pid) -> Bytes {
 }
 
 fn decode(raw: &Bytes, modulus: Option<Modulus>) -> Decoded {
-    decoded(&protocol::classify(raw), modulus, raw)
+    decoded(&protocol::classify(raw), modulus)
 }
 
 fn received(raw: &Bytes) -> Event {
@@ -29,9 +29,10 @@ fn received(raw: &Bytes) -> Event {
         port: crate::port::name("vhf"),
         at: jiff::Timestamp::UNIX_EPOCH,
         how: How::Received(None),
+        octets: raw.clone(),
         frame: decode(raw, None),
     };
-    Event::Frame(Passed { on: VHF, raw: raw.clone(), observed })
+    Event::Frame(Passed { on: VHF, observed })
 }
 
 fn relayed_data(to: HamAddr, via: Option<(HamAddr, relay::Direction)>) -> Bytes {
@@ -143,7 +144,7 @@ fn an_unmarked_frame_of_no_known_link_is_read_at_modulo_8_which_is_not_known() {
 }
 
 #[test]
-fn an_arngll_data_frame_is_decoded_and_what_the_interface_cannot_say_is_its_bytes() {
+fn an_arngll_data_frame_is_decoded_and_what_the_interface_cannot_say_is_undecodable() {
     let relay = (ham("W1AW"), relay::Direction::Outbound);
     let raw = relayed_data(HamAddr::BROADCAST, Some(relay));
     let frame = arngll::wire::Frame {
@@ -169,7 +170,7 @@ fn an_arngll_data_frame_is_decoded_and_what_the_interface_cannot_say_is_its_byte
     let command = Bytes::from(command.to_vec(&says));
     let junk = Bytes::from_static(&[0xFF; 20]);
     for raw in [command, junk] {
-        assert_eq!(decode(&raw, None), Decoded::Undecodable(raw.clone()));
+        assert_eq!(decode(&raw, None), Decoded::Undecodable);
     }
 }
 

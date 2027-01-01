@@ -1439,13 +1439,18 @@ leaves out the other protocol's frames.
 
 Each frame arrives decoded as a link-layer frame, with its port, time
 and direction, and either the details of how it was received or the mode
-it was sent in.  A frame that cannot be decoded, or that these messages
-cannot describe, arrives as its bytes, and only if the request gives
-neither filter.  Decoding stops at the frame; reading the information
-field is the client's business.  APRS is a good example: an APRS client
-watches UI frames with PID 0xF0 on its ports, which catches every APRS
-frame whatever its destination, including those addressed to names other
-clients have bound.
+it was sent in.  Beside the decoded form are the frame's octets as they
+were on the air, from its first address to the end of its information,
+without the frame check sequence.  The decoded form does not keep
+everything that the octets say, such as the reserved bits of an address,
+so a client that saves frames, or that decodes them itself, uses the
+octets.  A frame that cannot be decoded, or that these messages cannot
+describe, arrives marked as undecodable, with its octets alone, and only
+if the request gives neither filter.  Decoding stops at the frame;
+reading the information field is the client's business.  APRS is a good
+example: an APRS client watches UI frames with PID 0xF0 on its ports,
+which catches every APRS frame whatever its destination, including those
+addressed to names other clients have bound.
 
 A station is heard when a frame it sent is received, and so is each
 digipeater or relay that has repeated the frame.  Filters on frames do
@@ -2145,8 +2150,8 @@ of the two that AX.25 reserves and has every station set.  Linux clears
 that bit in every frame of a modulo-128 link, so a frame in which it is
 clear is given with modulus 128, unless it is too short to be one.  In
 every other case the modulus is absent, and the frame has been read at
-modulo 8.  On a raw frame the modulus must be given for I and S frames, and an
-I frame must be a command.
+modulo 8.  On a raw frame the modulus must be given for I and S frames,
+and an I frame must be a command.
 
 A far end that has no link with this station says so with a DM, which
 ends a circuit that is up.  The reason in `Closed` then says whether the
