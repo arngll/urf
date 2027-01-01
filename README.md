@@ -98,12 +98,20 @@ On the BSDs and illumos there is no node, BBS or chat yet.  `stationd` and
 the programs it starts do not build there, because the ZeroMQ library that
 is compiled into them has no configuration for those systems.
 
-There is no modem for a sound card there yet either.  On OpenBSD
-timberwolf builds, but the audio library it uses cannot reach a sound
-card.  On FreeBSD, NetBSD and DragonFly BSD it needs the ALSA library from
-the ports or packages, and has not been tried.  It has not been tried on
-illumos either.  A station on any of them has its modem
-on another machine, or reaches others over the Internet through `ipmodemd`.
+There is no modem for a sound card there that can be relied on yet.
+timberwolf builds and its tests pass on all of them, but it has not been
+tried with a radio or a real sound card on any.
+
+* On FreeBSD, NetBSD and DragonFly BSD it needs the ALSA library from the
+  ports or packages.  On FreeBSD two stations exchanged frames over a
+  virtual cable whose buffer was 10 ms long, and none got through with a
+  buffer of 20 or 40 ms.  The cause is not known.
+* On OpenBSD and illumos the audio library that it uses cannot reach a
+  sound card.  [OpenBSD sound](docs/timberwolf/design/openbsd-sound.md)
+  proposes a way for OpenBSD.
+
+A station on any of these systems has its modem on another machine, or
+reaches others over the Internet through `ipmodemd`.
 
 `lsockemud` and `librax25`, which stand in for the sockets of Linux's
 own protocol stack, run on Linux only so far.
