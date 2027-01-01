@@ -1455,13 +1455,13 @@ mod tests {
         assert_eq!(
             said(igate.weather(&a_report(), WeatherFor::Beacon, T)),
             [
-                "is: N7LEM-9>APBPQR,TCPIP*:!4736.00N/12218.00W_180/005t072",
-                "vhf: !4736.00N/12218.00W_180/005t072",
+                "is: N7LEM-9>APBPQR,TCPIP*:!4736.00N/12218.00W_180/005g...t072",
+                "vhf: !4736.00N/12218.00W_180/005g...t072",
             ]
         );
         assert_eq!(
             said(igate.weather(&a_report(), WeatherFor::Query, T)),
-            ["vhf: !4736.00N/12218.00W_180/005t072"],
+            ["vhf: !4736.00N/12218.00W_180/005g...t072"],
             "an answer to ?WX? goes out on the air alone"
         );
     }
@@ -1471,7 +1471,10 @@ mod tests {
         let igate = weather_station(None, false);
         assert_eq!(
             said(igate.weather(&a_report(), WeatherFor::Beacon, T)),
-            ["is: N7LEM-9>APBPQR,TCPIP*:_01150800c180s005t072", "vhf: _01150800c180s005t072"]
+            [
+                "is: N7LEM-9>APBPQR,TCPIP*:_01150800c180s005g...t072",
+                "vhf: _01150800c180s005g...t072"
+            ]
         );
         let igate = weather_station(None, true);
         assert_eq!(said(igate.weather(&a_report(), WeatherFor::Beacon, T)), Vec::<String>::new());

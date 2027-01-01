@@ -33,9 +33,9 @@ pub fn report_of(report: &weather_api::Report) -> WeatherReport {
 /// Format a weather report as APRS weather data fields.
 ///
 /// Format: `ccc/sssgGGGtTTTrRRR...`, where `ccc` is the wind direction and
-/// `sss` is the wind speed.  A missing direction, speed or temperature is
-/// written as `...`, as the APRS spec requires, and any other missing field
-/// is left out.
+/// `sss` is the wind speed.  A missing direction, speed, gust or temperature
+/// is written as `...`, as the APRS spec requires, and any other missing
+/// field is left out.
 pub fn format_wx_fields(report: &WeatherReport) -> String {
     let direction = three_digits(report.wind_dir.map(|degrees| degrees.min(360)));
     let speed = three_digits(report.wind_speed);
@@ -71,7 +71,7 @@ fn format_after_wind(report: &WeatherReport) -> String {
     };
     [
         // Gust: g + 3 digits
-        field('g', report.wind_gust, 3),
+        format!("g{}", three_digits(report.wind_gust)),
         // Temperature: t + 3 chars (may be negative)
         format!("t{}", three_digits(report.temperature)),
         // Rain last hour: r + 3 digits (hundredths inch)
@@ -201,14 +201,14 @@ mod tests {
             ..Default::default()
         };
         let s = format_wx_fields(&report);
-        assert_eq!(s, "000/000t032");
+        assert_eq!(s, "000/000g...t032");
     }
 
     #[test]
     fn format_missing_wind() {
         let report = WeatherReport { temperature: Some(70), ..Default::default() };
         let s = format_wx_fields(&report);
-        assert_eq!(s, ".../...t070");
+        assert_eq!(s, ".../...g...t070");
     }
 
     #[test]
@@ -220,7 +220,7 @@ mod tests {
             ..Default::default()
         };
         let s = format_wx_fields(&report);
-        assert_eq!(s, "270/015t-10");
+        assert_eq!(s, "270/015g...t-10");
     }
 
     #[test]
@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn a_humidity_of_0_is_sent_as_1_since_h00_is_100() {
         let report = WeatherReport { humidity: Some(0), ..Default::default() };
-        assert_eq!(format_wx_fields(&report), ".../...t...h01");
+        assert_eq!(format_wx_fields(&report), ".../...g...t...h01");
     }
 
     #[test]
@@ -264,7 +264,7 @@ mod tests {
             ..Default::default()
         };
         let at: jiff::Timestamp = "2026-06-15T12:30:59Z".parse().unwrap();
-        assert_eq!(format_positionless_wx(&report, at), "_06151230c180s005t072");
+        assert_eq!(format_positionless_wx(&report, at), "_06151230c180s005g...t072");
     }
 
     #[test]
@@ -276,7 +276,7 @@ mod tests {
             ..Default::default()
         };
         let s = format_wx_position(&Position::new(42.0, -72.0), &report);
-        assert_eq!(s, "!4200.00N/07200.00W_180/005t072");
+        assert_eq!(s, "!4200.00N/07200.00W_180/005g...t072");
     }
 
     #[test]
@@ -288,7 +288,7 @@ mod tests {
             humidity: Some(65),
             ..Default::default()
         };
-        assert_eq!(format_wx_fields(&report), ".../...t072r999h65");
+        assert_eq!(format_wx_fields(&report), ".../...g...t072r999h65");
     }
 
     #[test]
@@ -296,10 +296,11 @@ mod tests {
         let report = WeatherReport {
             wind_dir: Some(270),
             wind_speed: Some(1000),
+            wind_gust: Some(1000),
             temperature: Some(-100),
             ..Default::default()
         };
-        assert_eq!(format_wx_fields(&report), "270/...t...");
+        assert_eq!(format_wx_fields(&report), "270/...g...t...");
     }
 
     prop_compose! {
