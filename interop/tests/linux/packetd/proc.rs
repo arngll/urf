@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use tokio::runtime::Runtime;
-use urf::packet::calls::{Rose, SequenceNumbers};
+use urf::packet::calls::{Ax25, Netrom, Rose, SequenceNumbers};
 use urf::packet::wire::Settings;
 use urf::packet::{Arrival, Step};
 use urf::rose::codec::packet::{Lci, Packet, PacketBody};
@@ -16,27 +16,35 @@ use crate::packetd::errata::{
     BEYOND_OFF_THE_AIR, Call, GuestAndPeer, OFF_THE_AIR, PEER, PacketdAndPeer, User, call_request,
     packet, restart_request, vhf_route,
 };
+use crate::packetd::netrom;
 use crate::packetd::peer::Peer;
 use crate::packetd::rose::{
     ADDRESS, GUEST_ADDRESS, GuestsNeighbor, LINUX_OPTIONS, NEIGHBOR, rose_call, routed,
 };
-use crate::packetd::station::{CALL, PORT, axudp};
+use crate::packetd::station::{CALL, GuestAndPacketd, PORT, axudp};
 use interop::guest::Guest;
-use interop::packetd::{Taken, bins, client_at, log_dir, rose_listen, station, until, x121};
+use interop::packetd::{
+    Taken, ax25_dial, bins, client_at, connected, log_dir, netrom_dial, node_answering,
+    rose_listen, station, until, x121,
+};
 
 const SOON: Duration = Duration::from_secs(30);
 
-fn columns(guest: &Guest, file: &str, holds: &str) -> Vec<String> {
+fn columns_when(guest: &Guest, file: &str, wanted: impl Fn(&[String]) -> bool) -> Vec<String> {
     until(
         SOON,
-        |text| format!("no line of {file} has {holds}:\n{text}"),
+        |text| format!("{file} never had the line:\n{text}"),
         || {
             let text = guest.run(&format!("cat {file}"));
-            let line = text.lines().find(|line| line.split_whitespace().any(|word| word == holds));
-            let columns = line.map(|line| line.split_whitespace().map(str::to_owned).collect());
-            columns.ok_or(text)
+            let mut lines =
+                text.lines().map(|line| line.split_whitespace().map(str::to_owned).collect());
+            lines.find(|line: &Vec<String>| wanted(line)).ok_or(text)
         },
     )
+}
+
+fn columns(guest: &Guest, file: &str, holds: &str) -> Vec<String> {
+    columns_when(guest, file, |line| line.iter().any(|column| column == holds))
 }
 
 async fn neighbor_state(client_socket: &str, neighbor: &str) -> NeighborState {
@@ -368,4 +376,111 @@ fn a_call_the_guest_switches_and_one_packetd_switches_have_the_channel_station_a
     ];
     assert_eq!([calling, called].map(Side::of_packetd), expected);
     assert_eq!(counts, [1, 1]);
+}
+
+const AX25: &str = "/proc/net/ax25";
+const NR: &str = "/proc/net/nr";
+
+#[test]
+fn a_listening_ax25_socket_has_no_far_end_and_one_it_accepted_has_the_calls_sequence_numbers() {
+    let linux = GuestAndPacketd::start(Guest::reset(), |station| station);
+    let listener = linux.guest.spawn(
+        "listener",
+        "sock",
+        &["ax25", "listen", "VM1LNX-5", "VM1LNX-1", "write", "one", "write", "two", "drain"],
+    );
+    listener.wait_for("listening\n");
+    let listening = columns(&linux.guest, AX25, "VM1LNX-5");
+    assert_eq!(
+        listening[1..23].join(" "),
+        "ax0 VM1LNX-5 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0"
+    );
+
+    let _call = linux.within("packetd's call", async {
+        let dial = ax25_dial("VM1LNX-5", CALL, PORT);
+        let mut call = connected::<Ax25>(&linux.client_socket, dial).await;
+        assert_eq!(call.hear().await.as_deref(), Some(&b"one"[..]));
+        assert_eq!(call.hear().await.as_deref(), Some(&b"two"[..]));
+        call.say("three").await;
+        call
+    });
+    let accepted = columns_when(&linux.guest, AX25, |line| {
+        line[2..4] == ["VM1LNX-5", "K1URF-0"] && line[5..8] == ["2", "1", "2"]
+    });
+    assert_eq!(accepted[4], "3");
+    assert!((1..=300).contains(&seconds(&accepted[12])), "{accepted:?}");
+    assert_eq!(accepted[13..18].join(" "), "300 0 0 0 10");
+    assert_eq!(accepted[19..23].join(" "), "32 256 0 0");
+}
+
+#[test]
+fn a_closed_ax25_socket_is_in_state_2_with_the_inode_0_while_its_disc_is_unanswered() {
+    let guest = Guest::reset();
+    let dir = log_dir();
+    let (_ipmodemd, modem) = axudp(&bins(), &dir);
+    let listener =
+        guest.spawn("listener", "sock", &["ax25", "listen", "VM1LNX-5", "VM1LNX-1", "drain"]);
+    listener.wait_for("listening\n");
+    let runtime = Runtime::new().unwrap();
+    let _silent = runtime.block_on(async {
+        let mut peer = Peer::attach(&modem, PORT, CALL, "VM1LNX-5").await;
+        peer.link().await;
+        peer
+    });
+    listener.wait_for("accepted from K1URF\n");
+    assert_eq!(columns(&guest, AX25, "VM1LNX-5")[2..5], ["VM1LNX-5", "K1URF-0", "3"]);
+    listener.stop();
+    let closed = columns(&guest, AX25, "VM1LNX-5");
+    assert_eq!(closed[2..8], ["VM1LNX-5", "K1URF-0", "2", "0", "0", "0"]);
+    assert_eq!(closed[21..], ["0", "0", "0"]);
+}
+
+#[test]
+fn a_listening_netrom_socket_has_no_user_or_far_node_and_one_it_accepted_has_both() {
+    let linux = netrom::routed();
+    let _node = linux.runtime.block_on(node_answering(&linux.client_socket, CALL));
+    netrom::heard_in_nodes(&linux);
+    let listener = linux.guest.spawn(
+        "listener",
+        "sock",
+        &["netrom", "listen", netrom::NODE, "write", "one", "write", "two", "drain"],
+    );
+    listener.wait_for("listening\n");
+    let listening = columns(&linux.guest, NR, netrom::NODE);
+    assert_eq!(
+        listening[..17].join(" "),
+        "* * VM1LNX-2 nr0 00/00 00/00 0 0 0 0 0/120 0/05 0/180 0/000 0/03 4 0"
+    );
+
+    let _call = linux.within("packetd's call", async {
+        let dial = netrom_dial(netrom::NODE, "K1URF-5");
+        let mut call = connected::<Netrom>(&linux.client_socket, dial).await;
+        assert_eq!(call.hear().await.as_deref(), Some(&b"one"[..]));
+        assert_eq!(call.hear().await.as_deref(), Some(&b"two"[..]));
+        call.say("three").await;
+        call
+    });
+    let accepted = columns_when(&linux.guest, NR, |line| {
+        line[0] == "K1URF-5" && line[7..10] == ["2", "1", "2"]
+    });
+    assert_eq!(accepted[1..4], ["K1URF-0", netrom::NODE, "nr0"]);
+    assert_eq!(accepted[6], "3");
+    assert_eq!(accepted[12..17].join(" "), "0/180 0/000 0/03 4 0");
+}
+
+#[test]
+fn a_node_with_two_routes_names_the_better_first_by_the_numbers_nr_neigh_gives_its_neighbors() {
+    let guest = Guest::reset();
+    guest.run(
+        "sudo nrparms -nodes N0DE-1 + TWOWAY 100 4 ax0 N0NE-3 N0DIG-1 N0DIG-2 && \
+         sudo nrparms -nodes N0DE-1 + TWOWAY 200 5 ax0 N0NE-2",
+    );
+    let worse = columns(&guest, "/proc/net/nr_neigh", "N0NE-3");
+    let better = columns(&guest, "/proc/net/nr_neigh", "N0NE-2");
+    assert_eq!(worse[1..3], ["N0NE-3", "ax0"]);
+    assert_eq!(worse[4..], ["0", "1", "0", "N0DIG-1", "N0DIG-2"]);
+    assert_eq!(better[1..3], ["N0NE-2", "ax0"]);
+    assert_eq!(better[4..], ["0", "1", "0"]);
+    let node = columns(&guest, "/proc/net/nr_nodes", "N0DE-1");
+    assert_eq!(node, ["N0DE-1", "TWOWAY", "1", "2", "200", "5", &better[0], "100", "4", &worse[0]]);
 }

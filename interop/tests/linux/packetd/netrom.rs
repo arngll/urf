@@ -11,7 +11,7 @@ use interop::packetd::{Netrom as NetromBlock, connected, netrom_dial, node_answe
 
 pub const NODE: &str = "VM1LNX-2";
 
-fn routed() -> GuestAndPacketd {
+pub fn routed() -> GuestAndPacketd {
     let linux = GuestAndPacketd::start(Guest::reset(), |station| {
         station
             .block(&NetromBlock::every(1).kdl())

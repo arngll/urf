@@ -2104,7 +2104,11 @@ is the same code for each.
   lsockemud answers with the same options.  An option never set reads as
   the kernel's own default, where the kernel read the value its device
   was configured with, since the port's values are part of packetd's
-  configuration.
+  configuration.  So a socket that never set `AX25_IDLE` reads 0, no
+  limit, while packetd disconnects its call once it has carried no data
+  for the port's `kill_timeout`, 10 minutes unless the configuration
+  says otherwise.  A program that sets `AX25_IDLE`, to 0 as well, has
+  the limit it asked for.
 * While the call of a blocking `connect` that a signal interrupted is
   still being placed, a `write` or `send` on the socket blocks until the
   call connects or fails, or fails with `EAGAIN` on a non-blocking
