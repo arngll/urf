@@ -22,7 +22,13 @@ const TRIES: usize = 400;
 
 /// A port reserved by a lock on its file for as long as this value lives.
 struct Held {
-    _lock: File,
+    lock: File,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        rustix::fs::flock(&self.lock, FlockOperation::Unlock).ok();
+    }
 }
 
 /// Reserve `port` against the other runs on this machine, or return
@@ -35,7 +41,7 @@ fn hold(port: u16) -> Option<Held> {
     let file =
         File::create(&path).unwrap_or_else(|e| panic!("cannot create {}: {e}", path.display()));
     rustix::fs::flock(&file, FlockOperation::NonBlockingLockExclusive).ok()?;
-    Some(Held { _lock: file })
+    Some(Held { lock: file })
 }
 
 /// `N` distinct ports that the test's processes may bind.
