@@ -909,8 +909,8 @@ impl TimerRecovery {
                 Transition::Up(Up::TimerRecovery(self), out)
             }
             Body::U { kind, .. } => {
-                let requeued = self.requeued;
-                let stay = move |inner| Up::TimerRecovery(TimerRecovery { inner, requeued });
+                let resend = self.resend;
+                let stay = move |inner| Up::TimerRecovery(TimerRecovery { inner, resend });
                 unnumbered_on(self.inner, xid, ctx, frame, kind, stay)
             }
         }

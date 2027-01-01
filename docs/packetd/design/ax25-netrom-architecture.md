@@ -1031,14 +1031,22 @@ where it leaves nothing unacknowledged, and only then does the retry
 count start over (SDL C4.5b).  Where frames are still
 unacknowledged it sends them again from V(A), the SDL's "invoke
 retransmission", with T1 running on them, and recovery goes on
-(`TimerRecovery::on_final_response`).  An RNR that answers sends
+(`TimerRecovery::on_final_response`).  They go again once for each
+enquiry (`state::Resend`).  A further RR or REJ with F set before T1 runs
+out is a copy of the answer, made by a digipeater for example, or an
+answer written before the frames reached the peer, so what it
+acknowledges is taken and nothing else happens: the frames do not go and
+T1 runs on.  The figure has each such frame send the whole window again
+(urf-knn.68.671).  Were the second transmission lost as well, the next
+enquiry would have the frames sent a third time.  An RNR that answers sends
 nothing: the SDL's "I frame pops off queue" holds what retransmission
 queued while the peer is busy, and Linux's `ax25_kick` sends nothing
 to a busy peer.  The frames go again from V(A), with T1 started
 over, as soon as an RR, final or not, command or response, says the
-peer is busy no more (`TimerRecovery::busy_cleared`), as SDL C4.5b
+peer is busy no more (`TimerRecovery::busy_cleared`), which is then the
+one time for the enquiry that is out.  SDL C4.5b
 clears the peer busy condition on any RR and C4.5a then sends what
-is queued, and as Linux's requeued frames and LinBPQ's reset LINKNS
+is queued, and Linux's requeued frames and LinBPQ's reset LINKNS
 go when their RNR condition clears.  Waiting for
 T1's next enquiry instead would cost each busy episode up to one T1 and one
 of the N2 tries.  This holds only in timer recovery: in Connected an

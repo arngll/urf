@@ -2255,7 +2255,7 @@ fn a_link_that_comes_up_on_the_ua_starts_t3() {
 #[test]
 fn in_timer_recovery_an_i_frame_leaves_t1_and_t3_alone() {
     let ctx = link_context();
-    let mut tr = TimerRecovery { inner: sent(&ctx, 1), requeued: false };
+    let mut tr = TimerRecovery { inner: sent(&ctx, 1), resend: Resend::OnAnswer };
     let effects = tr.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 1, b"x")));
     assert_eq!(effects.timers, Timers::start(TimerId::T2, ctx.params.resp_delay));
 }
@@ -2479,7 +2479,7 @@ fn recovery_with_frames_still_unacknowledged_sends_them_again_from_va() {
     }
     assert_eq!(conn.vs().value(), 3);
     conn.windows.tx.take_frames();
-    let tr = TimerRecovery { inner: conn, requeued: false };
+    let tr = TimerRecovery { inner: conn, resend: Resend::OnAnswer };
 
     // The peer's RR(F) acknowledges one: two and three go again,
     // and T1 runs on them.
@@ -2503,7 +2503,7 @@ fn recovery_with_frames_still_unacknowledged_sends_them_again_from_va() {
         .on_data_request(&ctx, urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"x"))
         .expect("room");
     conn.windows.tx.take_frames();
-    let tr = TimerRecovery { inner: conn, requeued: false };
+    let tr = TimerRecovery { inner: conn, resend: Resend::OnAnswer };
     let (mut back, effects) =
         tr.on_final_response(&ctx, SFrame::answering(SupervisoryKind::Rr, mod8(1))).recovered();
     assert_eq!(
@@ -2546,7 +2546,7 @@ fn recovering_with_three_out(ctx: &LinkContext, retries: u8) -> TimerRecovery {
     }
     conn.windows.tx.take_frames();
     conn.conditions.retry_count = retries;
-    TimerRecovery { inner: conn, requeued: false }
+    TimerRecovery { inner: conn, resend: Resend::OnAnswer }
 }
 
 #[test]
@@ -2567,7 +2567,7 @@ fn frames_that_do_not_end_recovery_leave_the_retry_count() {
 fn timer_recovery_t1_sends_enquiry() {
     let ctx = link_context();
     let conn = default_connected();
-    let tr = TimerRecovery { inner: conn, requeued: false };
+    let tr = TimerRecovery { inner: conn, resend: Resend::OnAnswer };
     let result = tr.on_t1_expired(&ctx);
 
     let Retry::Again(mut next, effects) = result else {
@@ -2599,7 +2599,7 @@ fn timer_recovery_t1_gives_up() {
     let ctx = link_context();
     let mut conn = default_connected();
     conn.conditions.retry_count = ctx.params.max_retries;
-    let tr = TimerRecovery { inner: conn, requeued: false };
+    let tr = TimerRecovery { inner: conn, resend: Resend::OnAnswer };
     let result = tr.on_t1_expired(&ctx);
 
     let Retry::GiveUp(next, effects) = result else {
@@ -2616,7 +2616,7 @@ fn timer_recovery_t1_expired_peer_busy_gives_error_u() {
     conn.conditions.retry_count = ctx.params.max_retries;
     // Set TxBusy to simulate extended peer busy.
     conn.flow = super::Busy::TX;
-    let tr = TimerRecovery { inner: conn, requeued: false };
+    let tr = TimerRecovery { inner: conn, resend: Resend::OnAnswer };
     let result = tr.on_t1_expired(&ctx);
 
     let Retry::GiveUp(next, effects) = result else {
@@ -2672,7 +2672,7 @@ fn timer_recovery_final_response_recovers() {
         conn.on_data_request(&ctx, urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"test"));
 
     conn.conditions.retry_count = 2;
-    let tr = TimerRecovery { inner: conn, requeued: false };
+    let tr = TimerRecovery { inner: conn, resend: Resend::OnAnswer };
 
     // RR F=1 with N(R)=1 — acks our frame, recovery complete, and
     // the retry count starts over.
@@ -2691,7 +2691,7 @@ fn timer_recovery_final_response_recovers() {
 fn timer_recovery_delegates_i_frame() {
     let ctx = link_context();
     let conn = default_connected();
-    let mut tr = TimerRecovery { inner: conn, requeued: false };
+    let mut tr = TimerRecovery { inner: conn, resend: Resend::OnAnswer };
 
     let _effects = tr.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 0, b"during_recovery")));
 
@@ -2715,7 +2715,7 @@ fn timer_recovery_partial_ack_does_not_stop_t1() {
     let _ = conn.on_data_request(&ctx, urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"b"));
     // V(S)=2, V(A)=0.
 
-    let tr = TimerRecovery { inner: conn, requeued: false };
+    let tr = TimerRecovery { inner: conn, resend: Resend::OnAnswer };
 
     // RR F=1 N(R)=1 — acks frame 0, frame 1 still outstanding.
     let (recovering, effects) =
@@ -2736,7 +2736,7 @@ fn timer_recovery_rnr_final_sets_tx_busy() {
         conn.on_data_request(&ctx, urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"data"));
     // V(S)=1, V(A)=0.
 
-    let tr = TimerRecovery { inner: conn, requeued: false };
+    let tr = TimerRecovery { inner: conn, resend: Resend::OnAnswer };
 
     // RNR F=1 N(R)=1 — acks the frame, but peer says "stop sending."
     let (connected, effects) =
@@ -2755,7 +2755,7 @@ fn t1_polls_a_peer_whose_final_rnr_acknowledged_everything() {
         .on_data_request(&ctx, urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"x"))
         .expect("room");
     conn.windows.tx.take_frames();
-    let (connected, _) = TimerRecovery { inner: conn, requeued: false }
+    let (connected, _) = TimerRecovery { inner: conn, resend: Resend::OnAnswer }
         .on_final_response(&ctx, SFrame::answering(SupervisoryKind::Rnr, mod8(1)))
         .recovered();
 
@@ -2873,7 +2873,7 @@ fn a_final_rnr_with_frames_unacknowledged_sends_nothing_to_the_busy_peer() {
             .expect("room");
     }
     conn.windows.tx.take_frames();
-    let tr = TimerRecovery { inner: conn, requeued: false };
+    let tr = TimerRecovery { inner: conn, resend: Resend::OnAnswer };
 
     let (mut back, effects) =
         tr.on_final_response(&ctx, SFrame::answering(SupervisoryKind::Rnr, mod8(1))).recovering();

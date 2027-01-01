@@ -14,7 +14,7 @@ use proptest::prelude::*;
 use super::recovery::Recovery;
 use super::state::{
     Answered, Busy, Connected, Disconnected, IFrame, LinkContext, NegotiatedParams, RejectMode,
-    Retry, SFrame, TimerRecovery, WindowSize,
+    Resend, Retry, SFrame, TimerRecovery, WindowSize,
 };
 use crate::tests::fixtures::link_context;
 use urf::ax25::codec::Frame;
@@ -710,7 +710,7 @@ fn apply_recovery_lifecycle(
         | LifecycleEvent::PeerLosesFrame => {
             let mut conn = tr.inner;
             apply_connected_event(&mut conn, ctx, peer, event);
-            LinkTestState::TimerRecovery(TimerRecovery { inner: conn, requeued: false })
+            LinkTestState::TimerRecovery(TimerRecovery { inner: conn, resend: Resend::OnAnswer })
         }
         // SendData rejected in TimerRecovery, T3 ignored, XID ignored, reset works.
         LifecycleEvent::PeerSabmReset => reset_by_sabm(&tr.inner, ctx, peer),
