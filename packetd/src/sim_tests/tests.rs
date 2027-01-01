@@ -246,7 +246,7 @@ fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
 
 #[test]
 fn a_called_end_that_missed_the_callers_disc_hears_dm_for_all_it_sent_acknowledged() {
-    for seed in [139, 214] {
+    for seed in [139, 380] {
         check_ends_without_a_modem_reset(seed, |protocol| match protocol {
             Protocol::Ax25 => [Reason::Shutdown, Reason::AllAcknowledged].map(Cause::Protocol),
             Protocol::Netrom | Protocol::Rose | Protocol::RoseTransit => ended(protocol),
@@ -266,7 +266,7 @@ fn check_ends_without_a_modem_reset(seed: u64, ended: fn(Protocol) -> [Cause<Rea
 
 #[test]
 fn a_called_end_whose_last_text_was_never_acknowledged_hears_a_reset_where_the_caller_hung_up() {
-    for seed in [109, 148] {
+    for seed in [25, 172] {
         let outcome = run(seed, Plan { resets: false, ..faulty(40) });
         assert_eq!(outcome.heard[1], outcome.written[0], "seed {seed}");
         assert_eq!(outcome.heard[0], outcome.written[1], "seed {seed}");
@@ -333,7 +333,7 @@ fn the_first_rose_seeds_hold() {
 #[test]
 fn counted_as_the_sdl_counts_them_retries_end_a_rose_call_whose_links_delivered_every_piece() {
     let plan = Plan { retries: RetriesRestart::WhenRecovered, resets: false, ..faulty_rose(40) };
-    let outcome = run(1070, plan);
+    let outcome = run(783, plan);
     assert_eq!(outcome.heard[1], (0..40).collect::<Vec<u32>>());
     assert_eq!(outcome.heard[0], (1_000_000..1_000_040).collect::<Vec<u32>>());
     assert_eq!(

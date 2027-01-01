@@ -6167,7 +6167,7 @@ fn a_session_is_given_the_figures_of_its_link() {
     let frames = Frames { sent: 5, again: 1, received: 5, rejects: 1, heard: Some(after(4)) };
     let call = Some(Call::Ax25(Ax25Call {
         t1: Some(after(13)),
-        t2: Some(after(4) + T2),
+        t2: Some(start + T2),
         t3: None,
         idle: Some(start + KILL_TIMEOUT),
         tries: 1,

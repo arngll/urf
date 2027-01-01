@@ -1177,7 +1177,7 @@ One configuration of each kind keeps the default, so that the count of
 the figures is still run.  The live tests of an AX.25 call between two
 packetd (`interop/tests/ours/packetd/ax25.rs`) start their stations
 without the option.  In the simulation, the first AX.25 seeds over the
-faulty channel are also run with the default count, and seed 1070 as a
+faulty channel are also run with the default count, and seed 783 as a
 ROSE call is kept as the worked example of what the option is for: with
 the default count both links fail although every piece was delivered.
 
@@ -2245,9 +2245,14 @@ The model says so too.  `AcknowledgedOnArrival` is what
 asserts: the tracked V(A) and the one derived from
 the buffer are the same number.
 
-Each frame received restarts T2; any frame with N(R) that goes out
-first (an I-frame, the RNR that enters busy, the RR that clears it)
-satisfies it; on expiry the link sends RR with V(R), in timer
+An acknowledgment is owed for a frame that moves V(R) and for the one
+that fills the window, and each such frame restarts T2.  A frame taken
+out of sequence moves nothing, so none is owed for it, though it
+restarts T2 where one is owed already.  Any frame with N(R) that goes out
+first (an I-frame, a REJ, the RNR that enters busy, the RR that clears it)
+satisfies it, as C4.4 clears acknowledge pending at a REJ
+(urf-knn.68.672).  An SREJ with F clear acknowledges nothing and leaves
+it owed; on expiry the link sends RR with V(R), in timer
 recovery as in Connected (SDL C4.5's LM-SEIZE confirm with
 acknowledge pending; Linux's `ax25_std_t2timer_expiry`).  Taking a frame
 tells the peer nothing it does not know, except where it made room:

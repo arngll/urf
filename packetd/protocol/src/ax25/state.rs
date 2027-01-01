@@ -1906,7 +1906,9 @@ impl Connected {
         // goes out first.  Acknowledging only what the session has
         // read would look, to the peer, exactly like the frame having
         // been lost.
-        self.conditions.ack_pending = true;
+        if in_sequence {
+            self.conditions.ack_pending = true;
+        }
 
         // The frame V(R) waited for ends the reject exception, so the
         // next loss is rejected in its turn (4.3.2.3, SDL C4.4c).
@@ -1919,8 +1921,12 @@ impl Connected {
         // how a session that has stopped reading stops the peer.
         if self.windows.rx.is_full() {
             self.flow.insert(Busy::RX);
+            self.conditions.ack_pending = true;
         }
 
+        if !self.conditions.ack_pending {
+            return WindowEffects::NONE;
+        }
         WindowEffects {
             timers: Timers::start(TimerId::T2, ctx.params.resp_delay),
             ..WindowEffects::NONE
@@ -2019,6 +2025,7 @@ impl Connected {
     /// already stands.
     fn reject_out_of_sequence(&mut self, ctx: &LinkContext) {
         if self.conditions.rejected.rej() {
+            self.conditions.ack_pending = false;
             self.windows.tx.push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
         }
     }
