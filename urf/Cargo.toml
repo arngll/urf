@@ -132,6 +132,9 @@ urf-protocol.workspace = true
 winnow.workspace = true
 station-api = { workspace = true, optional = true }
 
+[target.'cfg(target_os = "freebsd")'.dependencies]
+libc.workspace = true
+
 [target.'cfg(urf_loom)'.dependencies]
 loom = "0.7.2"
 

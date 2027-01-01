@@ -7299,6 +7299,7 @@ dependencies = [
  "hyper-util",
  "jiff",
  "kdl",
+ "libc",
  "log",
  "loom",
  "num_enum",
