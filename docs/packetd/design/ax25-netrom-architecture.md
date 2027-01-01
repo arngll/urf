@@ -7838,7 +7838,10 @@ because a queue on the way to the modem is full, is neither counted nor
 shown.  The switch reads only addresses, so the link thread records its
 modulus in its entry in the link table when the link is built and
 whenever it changes, and the monitor reads a numbered frame by that
-modulus.  A frame that no link of ours sends or receives is read modulo
+modulus.  The modulus is that of the last SABM or SABME the link sent or
+accepted.  It is recorded before that SABM or SABME goes out, or before
+the UA to the peer's does, so the table has it before the peer can send
+a frame numbered by it.  A frame that no link of ours sends or receives is read modulo
 8 and says that its modulus is not known.  What cannot be decoded is
 given as its bytes, and so is an ARNGLL frame the interface has no
 message for: a beacon, a MAC command, or an acknowledgment.  The

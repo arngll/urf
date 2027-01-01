@@ -3173,8 +3173,8 @@ fn a_link_asking_with_sabm_answers_each_frame_the_peer_may_send() {
 fn a_link_asking_with_sabme_answers_each_frame_the_peer_may_send() {
     for (frame, expected) in [
         (sabme_command(), ("Connected".to_string(), Modulus::Mod128, came_up())),
-        (sabm_command(), ("Disconnected".to_string(), Modulus::Mod8, collided())),
-        (frmr_response(), ("Disconnected".to_string(), Modulus::Mod8, refused_call())),
+        (sabm_command(), ("Disconnected".to_string(), Modulus::Mod128, collided())),
+        (frmr_response(), ("Disconnected".to_string(), Modulus::Mod128, refused_call())),
     ] {
         let mut ctx = link_context();
         let link = asking_with_sabme(&mut ctx);

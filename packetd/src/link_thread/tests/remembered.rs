@@ -5,6 +5,7 @@ use urf::ax25::wire;
 
 use super::*;
 use crate::config::DEFAULT_REMEMBER_LINK;
+use crate::subscribers::Told;
 
 const VHF: port::Num = port::num(1);
 const HOUR: Duration = Duration::from_secs(60 * 60);
@@ -156,6 +157,39 @@ fn a_peers_line_comes_before_what_is_remembered() {
         station.remembers(Opening::V20, Instant::now());
         assert_eq!(station.calls_n7lem().asks(), [opens], "{named:?}");
     }
+}
+
+#[test]
+fn the_monitor_reads_a_frame_right_behind_the_ua_by_the_modulus_the_link_was_asked_for_at() {
+    use urf::monitor::wire::Frame as Seen;
+    let peers = BTreeMap::from([(id("N7LEM"), Version::V20Plus)]);
+    let station = nj7p_as(|mac| mac.with_peer_versions(peers));
+    let calling = station.calls_n7lem();
+    assert_eq!(calling.asks(), [UnnumberedKind::Sabme]);
+    let mut watching = station.switch.monitor().subscribe(crate::monitor::Filter::every_frame());
+
+    let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final).encode();
+    let ready = [&ua[..ua.len() - 1], &[0x01, 0x06]].concat();
+    station.switch.route_frame(VHF, &ua);
+    station.switch.route_frame(VHF, &ready);
+    assert!(!calling.lt.is_up(), "the link has not taken the UA yet");
+
+    let mut seen = || {
+        let Some(Told::Item(crate::monitor::Event::Frame(passed))) = watching.try_recv() else {
+            panic!("no frame was seen");
+        };
+        let Seen::Ax25(seen) = passed.observed.frame else { panic!("not AX.25") };
+        (seen.frame.control, seen.modulus_known)
+    };
+    let final_ua =
+        ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Final(Final::Final) };
+    assert_eq!(seen(), (final_ua, false));
+    let three_taken = ControlField::S {
+        kind: SupervisoryKind::Rr,
+        nr: Seq::new(3, Modulus::Mod128).unwrap(),
+        poll_final: PollFinal::Final(Final::NotFinal),
+    };
+    assert_eq!(seen(), (three_taken, true));
 }
 
 #[test]

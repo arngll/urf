@@ -111,6 +111,25 @@ fn a_station_that_answers_nothing_is_asked_at_the_ports_t1_and_n2_whichever_requ
     assert_eq!(effects.indications, [Indication::Error { code: ErrorCode::G }]);
 }
 
+fn modulus_once_called(version: Version, configured: Modulus) -> Modulus {
+    let params = NegotiatedParams::defaults_at(configured);
+    let mut ctx = LinkContext::new(local(), remote(), params, NonZeroU32::new(1200).unwrap())
+        .with_version(version);
+    calls(&mut ctx);
+    ctx.modulus()
+}
+
+#[test]
+fn a_link_is_at_modulo_128_from_the_sabme_that_opens_it() {
+    assert_eq!(modulus_once_called(Version::V20Plus, Modulus::Mod8), Modulus::Mod128);
+    assert_eq!(modulus_once_called(Version::V22Minus, Modulus::Mod8), Modulus::Mod128);
+}
+
+#[test]
+fn a_link_is_at_modulo_8_from_the_sabm_that_opens_it() {
+    assert_eq!(modulus_once_called(Version::V20, Modulus::Mod128), Modulus::Mod8);
+}
+
 #[test]
 fn a_dm_or_frmr_to_the_sabme_that_followed_silence_waits_out_t1_before_the_sabm() {
     for refusal in [Unnumbered::Dm, Unnumbered::Frmr] {

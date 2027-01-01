@@ -3084,9 +3084,11 @@ impl Disconnected {
             // The operator has already said what this station speaks,
             // so there is nothing to ask it.
             (Version::V20, _) => {
+                ctx.start_over(Modulus::Mod8);
                 ConnectRequestResult::Sabm(SabmSent::new(), ask(ctx, Unnumbered::Sabm))
             }
             (Version::V20Plus | Version::V22Minus, _) => {
+                ctx.start_over(Modulus::Mod128);
                 ConnectRequestResult::Sabme(SabmeSent::new(), ask(ctx, Unnumbered::Sabme))
             }
         }
