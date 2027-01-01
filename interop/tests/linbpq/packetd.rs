@@ -25,7 +25,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use sha2_11::{Digest, Sha256};
 use urf::ax25;
-use urf::ax25::wire::Setting;
+use urf::ax25::codec::xid::HdlcOptions;
+use urf::ax25::wire::{Functions, Parameters, Setting, XidAnswer};
 use urf::monitor::Frame;
 use urf::netrom::routing::{Destination, Word};
 use urf::packet::calls::{self, Ax25, Cause};
@@ -36,7 +37,6 @@ use urf_protocol::ax25::{ControlField, Pid};
 mod digipeat;
 
 use interop::packetd as support;
-use support::ax25_listen;
 use support::{
     Address, Ether, Inp3, LONG_TIMERS, Netrom, Node, Packetd, Station, TIMERS_FOR_TWO_XID_WAITS,
     Taken, ax25_dial, bins, bpq_config, client_at, connected, drain, free_ports, greet_and_wait,
@@ -44,6 +44,7 @@ use support::{
     port_named, say_and_hang_up, serve_netrom, station, tail, unnumbered, until, until_async,
     watch,
 };
+use support::{ax25_listen, ax25_query, ax25_test, soon};
 use testkit::linbpq;
 
 fn packetd_station(modem: &Address, callsign: &str, setup: Setup) -> Station {
@@ -417,6 +418,36 @@ fn linbpq_frmrs_our_xid_and_takes_the_one_in_its_own_order() {
     assert!(
         !u.iter().any(|(kind, _)| *kind == urf_protocol::ax25::UnnumberedKind::Sabme),
         "no SABME went out for LinBPQ to refuse: {u:?}"
+    );
+}
+
+#[test]
+fn linbpq_answers_a_test_with_no_octets_and_a_query_in_its_own_order_without_a_link() {
+    let bin = linbpq_bin();
+    let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (tested, queried) = runtime.block_on(async {
+        let client = client_at(&pair.client_socket).await;
+        let _endpoint = client.bind::<Ax25>(ax25_listen("N7LEM-5")).await.unwrap();
+        let test = ax25_test("G8BPQ-1", "N7LEM-5", "udp", b"anyone there?");
+        let tested = soon(client.test(test)).await.unwrap();
+        let query = ax25_query("G8BPQ-1", "N7LEM-5", "udp");
+        (tested, soon(client.query(query)).await.unwrap())
+    });
+    assert_eq!(tested.info, Bytes::new(), "{}", pair.logs());
+    let functions = HdlcOptions::SREJ_MULTIFRAME | HdlcOptions::MOD8;
+    assert_eq!(
+        queried.answer,
+        XidAnswer::Named(Parameters {
+            functions: Some(Functions::of(functions)),
+            receive_info: Some(256),
+            receive_window: Some(4),
+            t1: Some(Duration::from_secs(3)),
+            n2: Some(10),
+            compression: false,
+        }),
+        "{}",
+        pair.logs()
     );
 }
 

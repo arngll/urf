@@ -5,7 +5,8 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use tokio::sync::mpsc;
-use urf::ax25::wire::Ended;
+use urf::ax25::codec::xid::HdlcOptions;
+use urf::ax25::wire::{Ended, Functions, Parameters, XidAnswer};
 use urf::monitor::wire::Observed;
 use urf::packet::Closed;
 use urf::packet::calls::{Ax25, Cause};
@@ -13,8 +14,9 @@ use urf_protocol::ax25::UnnumberedKind::{self, Disc, Sabm, Sabme, Ua, Xid};
 
 use interop::packetd as support;
 use support::{
-    ChildGuard, LogDir, Packetd, Station, Taken, ax25_dial, ax25_listen, bins, connected,
-    free_ports, ipmodemd, listening, log_dir, unnumbered, until, until_async, watch,
+    ChildGuard, LogDir, Packetd, Station, Taken, ax25_dial, ax25_listen, ax25_query, bins,
+    client_at, connected, free_ports, ipmodemd, listening, log_dir, soon, unnumbered, until,
+    until_async, watch,
 };
 use testkit::process::{env_path, spawn_command};
 
@@ -208,6 +210,28 @@ async fn a_call_to_their_server_without_srej_settles_modulo_128_by_xid() {
 async fn a_call_to_their_server_may_send_its_xid_once_it_is_up() {
     let seen = calling_their_server("v22-", &[]).await;
     assert_eq!(seen, [MODULO_128, XID, HANG_UP].concat());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn their_server_says_what_it_can_do_when_it_is_asked_without_a_call() {
+    let pair = Pair::start("auto");
+    let server = pair.run("async_server", &[], None, Stdio::null());
+    server.says("Awaiting connection", Duration::from_secs(10));
+    let client = client_at(&pair.client_socket).await;
+    let _endpoint = client.bind::<Ax25>(ax25_listen(OURS)).await.unwrap();
+    let queried = soon(client.query(ax25_query(THEIRS, OURS, "kiss"))).await.unwrap();
+    let functions = HdlcOptions::SREJ_MULTIFRAME | HdlcOptions::MOD128;
+    assert_eq!(
+        queried.answer,
+        XidAnswer::Named(Parameters {
+            functions: Some(Functions::of(functions)),
+            receive_info: Some(256),
+            receive_window: Some(32),
+            t1: Some(Duration::from_secs(3)),
+            n2: Some(10),
+            compression: false,
+        })
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -180,6 +180,27 @@ pub fn ax25_dial(dst: &str, src: &str, port: &str) -> (ax25::wire::Name, ax25::w
     (from, dial)
 }
 
+pub fn ax25_test(dst: &str, src: &str, port: &str, info: &'static [u8]) -> ax25::wire::Test {
+    ax25::wire::Test {
+        port: port_named(port),
+        source: station(src),
+        destination: station(dst),
+        via: ax25::wire::Path::DIRECT,
+        info: bytes::Bytes::from_static(info),
+        mode: None,
+    }
+}
+
+pub fn ax25_query(dst: &str, src: &str, port: &str) -> ax25::wire::Query {
+    ax25::wire::Query {
+        port: port_named(port),
+        source: station(src),
+        destination: station(dst),
+        via: ax25::wire::Path::DIRECT,
+        mode: None,
+    }
+}
+
 pub fn ax25_ui(dst: &str, src: &str, port: &str, info: &'static [u8]) -> ax25::wire::Send {
     ax25::wire::Send {
         port: port_named(port),
