@@ -159,6 +159,7 @@ impl Negotiation for XidParams {
             idle_timeout: Some(Duration::from_secs(180)),
             max_retries: self.retries.max(peer.retries.min(N2::MOST)),
             retries_restart: RetriesRestart::default(),
+            missing_frame_limit: None,
             xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             compression: Compression::agreed(self.supports_compress() && peer.supports_compress()),
         }

@@ -14,6 +14,7 @@ fn v22_negotiated() -> NegotiatedParams {
         idle_timeout: Some(Duration::from_secs(180)),
         max_retries: 10,
         retries_restart: RetriesRestart::WhenRecovered,
+        missing_frame_limit: None,
         xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
         compression: Compression::Off,
     }
@@ -211,6 +212,7 @@ fn negotiating_with_jnos2_keeps_our_i_field() {
             idle_timeout: Some(Duration::from_secs(180)),
             max_retries: 10,
             retries_restart: RetriesRestart::WhenRecovered,
+            missing_frame_limit: None,
             xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             compression: Compression::Off,
         }

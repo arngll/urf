@@ -106,6 +106,7 @@ fn settled_with_a_window_of(window: u8) -> NegotiatedParams {
         idle_timeout: Some(T3),
         max_retries: 10,
         retries_restart: RetriesRestart::WhenRecovered,
+        missing_frame_limit: None,
         xid_max_retries: 1,
         compression: Compression::Off,
     }

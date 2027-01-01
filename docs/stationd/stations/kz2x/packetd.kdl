@@ -25,6 +25,7 @@
 // docs/packetd/design/ax25-netrom-architecture.md says more.
 node {
     n2_restarts_on_progress #true
+    missing_frame_limit 20
 }
 
 control {

@@ -1872,6 +1872,30 @@ fn each_example_station_restarts_its_retry_counts_on_progress() {
     assert_eq!(retries_restarts(n7lem), [RetriesRestart::OnProgress; 1]);
 }
 
+fn missing_frame_limits(config: &str) -> Vec<Option<u8>> {
+    let cfg = Config::parse(config).unwrap();
+    let limit = |port: &PortConfig| port.ax25.link.missing_frame_limit.map(NonZeroU8::get);
+    cfg.ports.values().map(limit).collect()
+}
+
+#[test]
+fn a_node_says_for_every_port_how_many_polls_a_missing_frame_may_take() {
+    assert_eq!(missing_frame_limits(FULL_CONFIG), [None; 2]);
+    assert_eq!(missing_frame_limits(&with_node("missing_frame_limit 5")), [Some(5); 2]);
+    assert_eq!(
+        refusal(&with_node("missing_frame_limit 0")),
+        "node missing_frame_limit = \"0\": expected an integer from 1 to 255"
+    );
+}
+
+#[test]
+fn each_example_station_gives_a_link_up_after_20_polls_with_a_frame_missing() {
+    let kz2x = include_str!("../../../docs/stationd/stations/kz2x/packetd.kdl");
+    assert_eq!(missing_frame_limits(kz2x), [Some(20); 4]);
+    let n7lem = include_str!("../../../docs/packetd/stations/n7lem-1/packetd.kdl");
+    assert_eq!(missing_frame_limits(n7lem), [Some(20); 1]);
+}
+
 #[test]
 fn what_restarts_the_retry_count_is_true_or_false_and_not_a_ports_to_say() {
     assert_eq!(

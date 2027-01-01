@@ -205,6 +205,10 @@ pub enum Indication {
         remote: station::Id,
     },
     NoRoute,
+    MissingFrame {
+        ns: Seq,
+        polls: u8,
+    },
     /// DL-DISCONNECT Confirm: our disconnect request completed.
     DisconnectConfirm,
     /// What the peer sent that the session had not taken when the link
@@ -254,7 +258,7 @@ pub enum Indication {
 impl Indication {
     /// True if this indication signals the link has been torn down.
     ///
-    /// Terminal indications: Disconnect, NoLink, NoRoute,
+    /// Terminal indications: Disconnect, NoLink, NoRoute, MissingFrame,
     /// DisconnectConfirm, ConnectRefused, Failed, and errors with
     /// terminal codes.
     pub fn is_terminal(&self) -> bool {
@@ -262,6 +266,7 @@ impl Indication {
             Self::Disconnect { .. }
             | Self::NoLink { .. }
             | Self::NoRoute
+            | Self::MissingFrame { .. }
             | Self::DisconnectConfirm
             | Self::ConnectRefused
             | Self::Failed => true,
@@ -581,6 +586,7 @@ pub struct Configured {
     /// N2: maximum retransmission count.
     pub n2: N2,
     pub retries_restart: RetriesRestart,
+    pub missing_frame_limit: Option<NonZeroU8>,
     /// How many times an unanswered XID command goes again before the
     /// station is taken for v2.0 and the connection made with SABM.
     pub xid_retries: u8,
@@ -599,6 +605,7 @@ impl Default for Configured {
             t3: Duration::from_secs(180),
             n2: N2::new(10).expect("ten"),
             retries_restart: RetriesRestart::default(),
+            missing_frame_limit: None,
             xid_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             compression: false,
         }
@@ -618,6 +625,7 @@ impl From<Configured> for NegotiatedParams {
             idle_timeout: Some(configured.t3),
             max_retries: configured.n2.get().get(),
             retries_restart: configured.retries_restart,
+            missing_frame_limit: configured.missing_frame_limit,
             xid_max_retries: configured.xid_retries,
             compression: Compression::offered(configured.compression),
         }
@@ -682,6 +690,7 @@ pub struct NegotiatedParams {
     /// N2: maximum retry count.
     pub(crate) max_retries: u8,
     pub(crate) retries_restart: RetriesRestart,
+    pub(crate) missing_frame_limit: Option<NonZeroU8>,
     /// How many times an unanswered XID command goes again.
     ///
     /// After that, a station that answers none is taken for v2.0 and
@@ -745,6 +754,7 @@ impl NegotiatedParams {
             resp_delay: self.resp_delay,
             idle_timeout: self.idle_timeout,
             retries_restart: self.retries_restart,
+            missing_frame_limit: self.missing_frame_limit,
             xid_max_retries: self.xid_max_retries,
             ..agreed
         }
@@ -1201,6 +1211,7 @@ pub(crate) struct Conditions {
     /// data and not yet sent any would then have its new link taken
     /// for a copy.
     pub(crate) heard_numbered: bool,
+    polls_with_a_frame_missing: u8,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1505,14 +1516,30 @@ impl Connected {
 
     fn give_up(self, ctx: &LinkContext) -> (Disconnected, Effects) {
         let code = self.exhausted();
-        self.leave(ctx, Indication::Error { code })
+        self.leave(ctx, Indication::Error { code }, Final::NotFinal)
     }
 
-    pub(crate) fn leave(mut self, ctx: &LinkContext, why: Indication) -> (Disconnected, Effects) {
+    pub(crate) fn gives_up_on_the_missing_frame(&self, ctx: &LinkContext) -> bool {
+        let limit = ctx.params.missing_frame_limit;
+        limit.is_some_and(|limit| self.conditions.polls_with_a_frame_missing >= limit.get())
+    }
+
+    pub(crate) fn leave_for_the_missing_frame(self, ctx: &LinkContext) -> (Disconnected, Effects) {
+        let ns = self.windows.rx.vr();
+        let polls = self.conditions.polls_with_a_frame_missing;
+        self.leave(ctx, Indication::MissingFrame { ns, polls }, Final::Final)
+    }
+
+    pub(crate) fn leave(
+        mut self,
+        ctx: &LinkContext,
+        why: Indication,
+        f: Final,
+    ) -> (Disconnected, Effects) {
         // A station that leaves a link after an error says so with
         // DM (6.3.5, SDL C4.5c), so a peer that can hear us does
         // not go on as though the link were up.
-        let dm = Frame::response_u(ctx.remote_id, ctx.local_id, Unnumbered::Dm, Final::NotFinal);
+        let dm = Frame::response_u(ctx.remote_id, ctx.local_id, Unnumbered::Dm, f);
         // What the peer sent that the session has not taken goes
         // to it first, the window going with this state.
         let mut indications = self.undelivered();
@@ -1647,6 +1674,10 @@ impl Connected {
     /// response with F set at V(R).  It says what any owed
     /// acknowledgment would have, so none is owed.
     fn answer_poll(&mut self, ctx: &LinkContext) {
+        if self.conditions.rejected != Rejected::Nothing && !self.flow.contains(Busy::RX) {
+            self.conditions.polls_with_a_frame_missing =
+                self.conditions.polls_with_a_frame_missing.saturating_add(1);
+        }
         self.conditions.ack_pending = false;
         let answer = self.poll_answer(ctx);
         self.windows.tx.push(answer);
@@ -1906,6 +1937,7 @@ impl Connected {
         // been lost.
         if in_sequence {
             self.conditions.ack_pending = true;
+            self.conditions.polls_with_a_frame_missing = 0;
         }
 
         // The frame V(R) waited for ends the reject exception, so the

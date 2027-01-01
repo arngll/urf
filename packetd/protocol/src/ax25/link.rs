@@ -20,7 +20,7 @@ use crate::paclen::Tally;
 use crate::timers::{Attempt, TimerChange};
 use bytes::Bytes;
 use urf::ax25::codec::{Body, CommandResponse, Frame, Unnumbered};
-use urf_protocol::ax25::{ControlField, SupervisoryKind, UnnumberedKind};
+use urf_protocol::ax25::{ControlField, Final, SupervisoryKind, UnnumberedKind};
 use urf_protocol::seq::SequenceNumbers;
 
 /// The link a DAMA master stopped polling or answering: it is gone,
@@ -443,9 +443,25 @@ impl Link {
     /// to send, so the window is drained on every event.  Under a
     /// master it is [`take_turn`](Self::take_turn) that drains it.
     fn dispatched(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
-        let (mut link, mut effects) = self.dispatch(ctx, event);
+        let (link, effects) = self.dispatch(ctx, event);
+        let (mut link, mut effects) = link.unless_a_frame_never_comes(ctx, effects);
         effects.transmit.extend(link.take_frames());
         (link, effects)
+    }
+
+    fn unless_a_frame_never_comes(self, ctx: &LinkContext, effects: Effects) -> (Link, Effects) {
+        match self {
+            Link::Connected(up)
+            | Link::TimerRecovery(TimerRecovery { inner: up, .. })
+            | Link::Negotiating(Negotiating { inner: up, .. })
+                if up.gives_up_on_the_missing_frame(ctx) =>
+            {
+                let (next, mut end) = up.leave_for_the_missing_frame(ctx);
+                end.indications.splice(..0, effects.indications);
+                Transition::Disconnected(next, end).into()
+            }
+            link => (link, effects),
+        }
     }
 
     /// Dispatch an event to the current state, returning the new state
@@ -980,7 +996,7 @@ impl Negotiating {
 }
 
 fn up_without_a_route(connected: Connected, ctx: &LinkContext) -> Transition {
-    let (next, out) = connected.leave(ctx, Indication::NoRoute);
+    let (next, out) = connected.leave(ctx, Indication::NoRoute, Final::NotFinal);
     Transition::Disconnected(next, out)
 }
 
@@ -1118,6 +1134,8 @@ fn enquired(retry: Retry<TimerRecovery, WindowEffects>) -> Transition {
 mod lesson_tests;
 #[cfg(test)]
 mod loss_tests;
+#[cfg(test)]
+mod missing_frame_tests;
 #[cfg(test)]
 mod negotiating_tests;
 #[cfg(test)]

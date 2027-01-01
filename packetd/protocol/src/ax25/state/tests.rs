@@ -302,6 +302,7 @@ fn configured_parameters_start_a_link_at_modulo_8_with_rej_and_no_compression() 
         t3: Duration::from_secs(60),
         n2: N2::new(3).unwrap(),
         retries_restart: RetriesRestart::OnProgress,
+        missing_frame_limit: NonZeroU8::new(20),
         xid_retries: 2,
         compression: false,
     };
@@ -315,6 +316,7 @@ fn configured_parameters_start_a_link_at_modulo_8_with_rej_and_no_compression() 
             idle_timeout: Some(Duration::from_secs(60)),
             max_retries: 3,
             retries_restart: RetriesRestart::OnProgress,
+            missing_frame_limit: NonZeroU8::new(20),
             xid_max_retries: 2,
             compression: Compression::Off,
         }
@@ -503,6 +505,7 @@ fn indication_terminal_variants() {
     assert!(Indication::Disconnect { remote: id }.is_terminal());
     assert!(Indication::NoLink { remote: id }.is_terminal());
     assert!(Indication::NoRoute.is_terminal());
+    assert!(Indication::MissingFrame { ns: mod8(4), polls: 20 }.is_terminal());
     assert!(Indication::DisconnectConfirm.is_terminal());
     assert!(Indication::ConnectRefused.is_terminal());
     for code in [ErrorCode::G, ErrorCode::H, ErrorCode::I, ErrorCode::T, ErrorCode::U, ErrorCode::V]
@@ -3690,15 +3693,20 @@ fn a_settled_negotiation_keeps_our_own_t2_t3_and_xid_retries() {
 }
 
 #[test]
-fn a_negotiation_settled_or_not_keeps_what_starts_our_own_retry_count_again() {
-    let configured =
-        Configured { retries_restart: RetriesRestart::OnProgress, ..Default::default() };
+fn a_negotiation_settled_or_not_keeps_what_the_node_says_of_retries_and_missing_frames() {
+    let configured = Configured {
+        retries_restart: RetriesRestart::OnProgress,
+        missing_frame_limit: NonZeroU8::new(20),
+        ..Default::default()
+    };
     let mut ctx = ctx_with(NegotiatedParams::from(configured));
     let answer = xid_response_saying(&NegotiatedParams::v2_0_defaults());
     let _ = XidSent::new(Order::Figure).on_xid_response(&mut ctx, &answer);
     assert_eq!(ctx.params.retries_restart, RetriesRestart::OnProgress);
+    assert_eq!(ctx.params.missing_frame_limit, NonZeroU8::new(20));
     ctx.settle(NegotiatedParams::defaults_at(Modulus::Mod128));
     assert_eq!(ctx.params.retries_restart, RetriesRestart::OnProgress);
+    assert_eq!(ctx.params.missing_frame_limit, NonZeroU8::new(20));
 }
 
 /// A peer's XID command on a modulo-128 link that asks for modulo 8
@@ -3730,6 +3738,7 @@ fn an_xid_command_asking_for_another_modulus_is_answered_at_it_and_leaves_the_li
             idle_timeout: Some(Duration::from_secs(180)),
             max_retries: 10,
             retries_restart: RetriesRestart::WhenRecovered,
+            missing_frame_limit: None,
             xid_max_retries: 1,
             compression: Compression::Off,
         }
@@ -3949,6 +3958,7 @@ fn what_a_link_asks_for_replaces_what_its_port_is_configured_with() {
             idle_timeout: None,
             max_retries: 5,
             retries_restart: RetriesRestart::WhenRecovered,
+            missing_frame_limit: None,
             xid_max_retries: 1,
             compression: Compression::Offered,
         }

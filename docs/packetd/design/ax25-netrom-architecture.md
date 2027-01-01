@@ -407,6 +407,7 @@ pub struct NegotiatedParams {
     idle_timeout: Duration,     // T3
     max_retries: u8,            // N2
     retries_restart: RetriesRestart,  // when the count toward N2 starts over
+    missing_frame_limit: Option<NonZeroU8>,  // polls answered with one frame missing
 }
 ```
 
@@ -1180,6 +1181,31 @@ without the option.  In the simulation, the first AX.25 seeds over the
 faulty channel are also run with the default count, and seed 783 as a
 ROSE call is kept as the worked example of what the option is for: with
 the default count both links fail although every piece was delivered.
+
+N2 bounds only the station that sends.  The station that receives has no
+count in the standard: it answers each poll, and where one I frame never
+arrives while others do, its answers name that frame for as long as the
+peer asks.  A peer that starts its count over at every answer, as Linux
+does (A2 of linux-ax25-errata.md), never gives up, and the two stations
+exchange the same frames as fast as the path carries them.
+`missing_frame_limit` in the `node` block gives the receiver a count.
+Each poll that is answered while a frame is missing, which is while a REJ
+or SREJ is outstanding, adds one
+(`Conditions::polls_with_a_frame_missing`), and an I frame in sequence
+sets it back to zero.  A poll answered while this station is itself busy
+is not counted, since nothing could then be taken.  At the limit the link
+is given up as at N2 (`Connected::leave_for_the_missing_frame`), except
+that the DM is the answer to the poll and has F set, and the users are
+told that the link timed out.  The link thread does not ask for the link
+again by itself, because the peer would send on the new link what it
+could not get through on the old one.  A link under a DAMA master is polled for its turn and not for a
+missing frame, so the limit does not apply to it.
+
+The limit is off by default, since the standard's receiver has none, and
+every example configuration sets it to 20, twice the default N2.  A peer
+that counts its own retries has then given up first.  The models of
+AX.25 in `docs/packetd/formal/` have no such limit: `ax25_connected.tla`
+and the two of recovery describe the link without it.
 
 A link whose DISC is out still answers the peer, as C4.3 has it: the
 peer's DISC with UA (`AwaitingRelease::on_disc`), and
@@ -4040,6 +4066,7 @@ determines what was received.
 node {
     max_links 1024          // optional: the AX.25 links held at once
     n2_restarts_on_progress #true   // optional: count retries from the last progress
+    missing_frame_limit 20  // optional: polls answered with one frame missing, no limit when unset
     disconnect_within "30s" // optional: how long circuits and links have to disconnect as it stops
     remember_link "1h"      // optional: how long the switch remembers how a station's link opened
 }

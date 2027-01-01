@@ -122,6 +122,7 @@ pub(crate) struct NodeConfig {
     /// Maximum number of concurrent AX.25 links.  Default 1024.
     pub(crate) max_links: usize,
     pub(crate) retries_restart: RetriesRestart,
+    pub(crate) missing_frame_limit: Option<NonZeroU8>,
     pub(crate) disconnect_within: Duration,
     pub(crate) remember_link: Duration,
 }
@@ -584,7 +585,7 @@ impl Config {
         let control = parse_control(doc)?;
         let client = parse_client(doc)?;
         let modems = parse_modems(doc)?;
-        let ports = parse_ports(doc, node.retries_restart)?;
+        let ports = parse_ports(doc, &node)?;
         check_ports_on_modems(&modems, &ports)?;
         check_switch_networks(&ports)?;
         check_bound_stations(&ports)?;
@@ -622,6 +623,7 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, Error> {
             telemetry: false,
             max_links: DEFAULT_MAX_LINKS,
             retries_restart: RetriesRestart::default(),
+            missing_frame_limit: None,
             disconnect_within: DEFAULT_DISCONNECT_WITHIN,
             remember_link: DEFAULT_REMEMBER_LINK,
         });
@@ -637,6 +639,7 @@ fn parse_node_keys(children: &kdl::KdlDocument) -> Result<NodeConfig, Invalid> {
             Some(true) => RetriesRestart::OnProgress,
             Some(false) | None => RetriesRestart::WhenRecovered,
         },
+        missing_frame_limit: nonzero_u8(children, "missing_frame_limit")?,
         disconnect_within: kdl_duration(children, "disconnect_within")?
             .unwrap_or(DEFAULT_DISCONNECT_WITHIN),
         remember_link: kdl_duration(children, "remember_link")?.unwrap_or(DEFAULT_REMEMBER_LINK),
@@ -857,7 +860,7 @@ fn parse_spanning_tree(children: &kdl::KdlDocument) -> Result<Option<SpanningTre
 
 fn parse_ports(
     doc: &kdl::KdlDocument,
-    retries_restart: RetriesRestart,
+    of_node: &NodeConfig,
 ) -> Result<BTreeMap<port::Name, PortConfig>, Error> {
     let mut ports = BTreeMap::new();
 
@@ -868,7 +871,7 @@ fn parse_ports(
         let number = bounded("port", at as i128 + 1, "at most 65534 ports", |n| {
             u16::try_from(n).ok().filter(|&n| n <= port::HIGHEST).and_then(port::Num::new)
         })?;
-        let port = parse_port(node, number, retries_restart)?;
+        let port = parse_port(node, number, of_node)?;
         if ports.contains_key(&port.name) {
             return Err(invalid("port", &port.name, "duplicate port name").into());
         }
@@ -908,7 +911,7 @@ fn port_name(text: &str) -> Result<port::Name, Invalid> {
 fn parse_port(
     node: &kdl::KdlNode,
     number: port::Num,
-    retries_restart: RetriesRestart,
+    of_node: &NodeConfig,
 ) -> Result<PortConfig, Error> {
     let name = port_name(&argument(node, "port")?)?;
     let label = format!("port \"{name}\"");
@@ -919,7 +922,7 @@ fn parse_port(
             number,
             modem: required(kdl_str(children, "modem")?, "modem")?.into(),
             channel: required(kdl_str(children, "channel")?, "channel")?.into(),
-            ax25: parse_ax25_params(children, retries_restart, &medium)?,
+            ax25: parse_ax25_params(children, of_node, &medium)?,
             medium,
             switch: kdl_str(children, "switch")?.map(Into::into),
             bound: parse_bind(children)?,
@@ -1111,11 +1114,12 @@ fn parse_port_flexnet(doc: &kdl::KdlDocument) -> Result<bool, Invalid> {
 
 fn parse_ax25_params(
     doc: &kdl::KdlDocument,
-    retries_restart: RetriesRestart,
+    of_node: &NodeConfig,
     medium: &Medium,
 ) -> Result<Ax25Params, Error> {
     let mut params = Ax25Params::default();
-    params.link.retries_restart = retries_restart;
+    params.link.retries_restart = of_node.retries_restart;
+    params.link.missing_frame_limit = of_node.missing_frame_limit;
 
     if let Some(t1) = bounded_t1(doc, "t1")? {
         params.link.t1 = t1;

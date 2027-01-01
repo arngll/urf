@@ -95,6 +95,12 @@ for any station other than those it was set for.  R17 is the exception:
 its workaround concerns the users of the station's ROSE switch and not a
 neighbor, and is `user_link_resets #false` in the `rose` block.
 
+Two more settings are limits and not workarounds: `reset_limit` in the
+`rose` block (R12) and `missing_frame_limit` in the `node` block (A2).
+Each ends an exchange with a far end that repeats itself without end,
+where the standards give the receiver no bound.  They apply to every
+ROSE call and to every AX.25 link, and both are off by default.
+
 packetd's options are for errata that show on the air, and they are of
 two kinds.  `long_info_fields` and `segment_unnegotiated` are for errata
 in AX.25.  These affect the link between packetd and its neighbor, so
@@ -297,6 +303,7 @@ it is reproduced here.
 | R17 | ROSE does not tell a program that its call was reset | X.25 4.6.1 | packetd tells a client of each reset, and starts over the AX.25 link of a user whose call is reset; with `user_link_resets #false` it leaves the user's link alone |
 | R18 | After two RESTART REQUESTs cross, both ends are the DCE and number their channels from 1 | X.25 4.1.2 note 3, 4.1.6, Annex A notes 5 and 6 | packetd makes the end whose address sorts lower the DTE; if `dce_when_restarts_cross` is set for the neighbor, packetd is the DTE |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, with the PID in front of it under `AX25_PIDINCL`, except that it drops the first octet of what a socket reads from a neighbor with `drop_first_datagram_octet` |
+| A2 | AX.25 starts its retry count over at every answer to an enquiry, so a frame that never gets through is sent again without end | AX.25 figure C4.5 | packetd answers each poll; with `missing_frame_limit` set in its `node` block it gives the link up after that many polls with the same frame missing |
 | L1 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | lsockemud writes the file as the kernel did |
 | L2 | libax25's `rs_config_get_paclen` returns 128 for any name | its own header | Nothing: the function uses nothing that lsockemud provides |
 | T1 | `ax25d` no longer listens as a digipeater for a callsign marked with an asterisk | ax25d.conf(5) | lsockemud gives a listener with `AX25_IAMDIGI` the calls sent through it, but `ax25d` never sets the option |
@@ -1395,6 +1402,53 @@ lsockemud's configuration, with the `drop_first_datagram_octet` option.
 A datagram socket then reads each frame from that station as the kernel
 gave it: without `AX25_PIDINCL` the information field less its first
 octet, and with `AX25_PIDINCL` the information field and no PID.
+
+## A2. A frame that never gets through is sent again without end
+
+**Where.**  `net/ax25/ax25_std_in.c:370` and `:399`, in the RR, RNR and
+REJ cases of `ax25_std_state4_machine`.
+
+**The standard.**  The count of retries, RC, bounds recovery: at N2 the
+link is given up.  Once recovery has begun, figure C4.5 sets RC back to
+zero only when an answer acknowledges everything that was sent, which is
+when the link returns to the Connected state.
+
+**Linux.**  In state 4, timer recovery, a response with the F bit set
+stops T1 and sets the count to zero whether or not it acknowledges
+anything.  If frames are still unacknowledged, Linux stays in state 4 and
+sends them again.
+
+**On the air.**  Suppose that one I frame never reaches the other
+station, because something on the path drops it, while the frames before
+and after it get through.  The receiver answers each poll, and its N(R)
+names the missing frame each time.  Linux takes the answer, sets its
+count to zero and sends the same frames again.  Neither station is at
+fault by its own rules, no timer runs out N2 times, and the exchange goes
+on as fast as the path carries it.  This was seen on an AXUDP link
+between two stations, at about four rounds a second; the operators think
+that a gateway on the path dropped the packet each time.  R1 describes
+another way to reach the same state, in which the receiver itself
+discards the frame.
+
+**packetd.**  As the sender, packetd counts as the figures do, or with
+`n2_restarts_on_progress` starts its count over only at an answer that
+acknowledges something new.  In both cases a frame that never gets
+through ends the link at N2.
+
+As the receiver, packetd answers every poll, as the standard requires,
+and the standard gives a receiver no count of its own.  An operator can
+set one with `missing_frame_limit N` in packetd's `node` block.  After N
+polls in a row with the same I frame missing, packetd answers the last
+with DM and ends the link, and its users are told that the link timed
+out.  The frame's arrival starts the count over, and polls that arrive
+while packetd is itself busy do not count.  packetd does not ask for the
+link again, since Linux would send the same frame on the new one.  A
+value of 20 is twice the usual N2.
+
+**To reproduce.**  Hold a link with a Linux program, and have the path
+drop every I frame that has one N(S) while it carries the rest.  The
+description above is from the source and from a capture of that link; no
+test here drops a Linux station's frames in this way.
 
 ## L1. `read_proc_ax25_route` reads columns the file does not have
 

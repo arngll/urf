@@ -2743,6 +2743,14 @@ impl LinkThread {
                 );
                 self.link_ended_here(session::Closed::NoRoute);
             }
+            Indication::MissingFrame { ns, polls } => {
+                warn!(
+                    port = %self.port_name, %remote, %local, %ns, polls,
+                    "the peer has polled this many times and the I frame with this N(S) has \
+                     not come; ending the link"
+                );
+                self.link_ended_here(session::Closed::Timeout);
+            }
             Indication::DisconnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "disconnect confirmed");
                 self.link_ended_here(session::Closed::Local);

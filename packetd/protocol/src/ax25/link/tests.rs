@@ -4657,6 +4657,7 @@ fn configured_at(modulus: Modulus) -> NegotiatedParams {
         idle_timeout: Some(Duration::from_secs(180)),
         max_retries: 10,
         retries_restart: RetriesRestart::WhenRecovered,
+        missing_frame_limit: None,
         xid_max_retries: 1,
         compression: Compression::Off,
     }
