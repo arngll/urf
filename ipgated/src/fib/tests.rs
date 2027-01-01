@@ -5,11 +5,14 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Mutex;
 
+#[cfg(any(target_os = "freebsd", target_os = "linux"))]
 use urf::interface::Name;
 
 use super::*;
-#[cfg(target_os = "linux")]
-use crate::device::Device;
+#[cfg(any(target_os = "freebsd", target_os = "linux"))]
+use crate::device::{Device, Kind, Mtu, Tun};
+#[cfg(any(target_os = "freebsd", target_os = "linux"))]
+use crate::operator;
 
 #[derive(Default)]
 struct Asked {
@@ -45,6 +48,16 @@ impl Kernel for Table {
         self.asked.paced.lock().unwrap().push(family);
         Ok(())
     }
+}
+
+#[cfg(target_os = "linux")]
+async fn kernel(name: &Name) -> (linux::Netlink, linux::Changes) {
+    linux::Netlink::open(name).await.unwrap()
+}
+
+#[cfg(target_os = "freebsd")]
+async fn kernel(name: &Name) -> (route::RouteSocket, route::Changes) {
+    route::RouteSocket::open(name).unwrap()
 }
 
 const GATEWAY: IpAddr = IpAddr::V4(Ipv4Addr::new(44, 0, 0, 9));
@@ -129,34 +142,27 @@ fn a_subnet_of_31_or_32_bits_has_no_broadcast() {
     assert!(!at(32).broadcast_is(Ipv4Addr::new(44, 0, 0, 0)));
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "freebsd", target_os = "linux"))]
 #[tokio::test]
-#[ignore = "makes a TUN device in a user and network namespace; tools/interop.sh runs it"]
+#[ignore = "makes a TUN device in a network of its own; tools/interop.sh runs it"]
 async fn the_kernel_says_the_next_hop_and_the_devices_addresses() {
     if !testkit::netns::inside() {
         return;
     }
     let name = Name::parse("ipg0").unwrap();
-    let _device = crate::device::Tun::open(
-        &name,
-        crate::device::Mtu::new(256).unwrap(),
-        crate::device::Kind::Tun,
-    )
-    .unwrap();
-    let ip = |args: &[&str]| {
-        assert!(std::process::Command::new("ip").args(args).status().unwrap().success())
-    };
-    ip(&["addr", "add", "44.0.0.1/24", "dev", "ipg0"]);
-    ip(&["route", "add", "44.1.0.0/16", "via", "44.0.0.9", "dev", "ipg0"]);
-    let (kernel, mut changes) = linux::Netlink::open(&name).await.unwrap();
+    let _device = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tun).unwrap();
+    operator::add_address("ipg0", "44.0.0.1/24");
+    operator::add_route("44.1.0.0/16", "44.0.0.9");
+    let (kernel, mut changes) = kernel(&name).await;
     let mut fib = Fib::new(kernel);
     assert_eq!(fib.next_hop(FAR).await.unwrap(), GATEWAY);
     let near = IpAddr::V4(Ipv4Addr::new(44, 0, 0, 7));
     assert_eq!(fib.next_hop(near).await.unwrap(), near);
     assert_eq!(fib.addresses().await.unwrap(), [here()]);
-    ip(&["route", "del", "44.1.0.0/16"]);
+    operator::delete_route("44.1.0.0/16");
+    operator::add_route("44.1.0.0/16", "44.0.0.7");
     fib.changed(changes.next().await.unwrap());
-    assert_eq!(fib.next_hop(FAR).await.unwrap(), FAR);
+    assert_eq!(fib.next_hop(FAR).await.unwrap(), near);
 }
 
 #[test]
@@ -181,27 +187,18 @@ async fn ipv6_next_hops_and_addresses_are_kept_alike() {
     assert_eq!(fib.addresses().await.unwrap(), [here(), here6()]);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "freebsd", target_os = "linux"))]
 #[tokio::test]
-#[ignore = "makes a TUN device in a user and network namespace; tools/interop.sh runs it"]
+#[ignore = "makes a TUN device in a network of its own; tools/interop.sh runs it"]
 async fn the_kernel_says_an_ipv6_next_hop_and_the_devices_ipv6_addresses() {
     if !testkit::netns::inside() {
         return;
     }
     let name = Name::parse("ipg0").unwrap();
-    let _device = crate::device::Tun::open(
-        &name,
-        crate::device::Mtu::new(1280).unwrap(),
-        crate::device::Kind::Tun,
-    )
-    .unwrap();
-    let ip = |args: &[&str]| {
-        assert!(std::process::Command::new("ip").args(args).status().unwrap().success())
-    };
-    ip(&["link", "set", "ipg0", "up"]);
-    ip(&["-6", "addr", "add", "2001:db8::1/64", "dev", "ipg0", "nodad"]);
-    ip(&["-6", "route", "add", "2001:db8:1::/48", "via", "2001:db8::9", "dev", "ipg0"]);
-    let (kernel, _changes) = linux::Netlink::open(&name).await.unwrap();
+    let _device = Tun::open(&name, Mtu::new(1280).unwrap(), Kind::Tun).unwrap();
+    operator::add_ipv6_address("ipg0", "2001:db8::1/64");
+    operator::add_ipv6_route("2001:db8:1::/48", "2001:db8::9");
+    let (kernel, _changes) = kernel(&name).await;
     let mut fib = Fib::new(kernel);
     assert_eq!(fib.next_hop(FAR6).await.unwrap(), GATEWAY6);
     let near = IpAddr::V6(Ipv6Addr::new(0x2001, 0xDB8, 0, 0, 0, 0, 0, 7));
@@ -225,28 +222,19 @@ async fn owning_the_link_local_asks_the_kernel_and_forgets_the_addresses() {
     assert_eq!(*fib.kernel().asked.addresses.lock().unwrap(), 2);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "freebsd", target_os = "linux"))]
 #[tokio::test]
-#[ignore = "makes a TUN device in a user and network namespace; tools/interop.sh runs it"]
+#[ignore = "makes a TUN device in a network of its own; tools/interop.sh runs it"]
 async fn the_device_holds_the_one_link_local_address_it_is_given() {
     if !testkit::netns::inside() {
         return;
     }
     let name = Name::parse("ipg0").unwrap();
-    let device = crate::device::Tun::open(
-        &name,
-        crate::device::Mtu::new(1280).unwrap(),
-        crate::device::Kind::Tun,
-    )
-    .unwrap();
-    crate::device::Device::set_carrier(&device, true).unwrap();
-    let ip = |args: &[&str]| {
-        assert!(std::process::Command::new("ip").args(args).status().unwrap().success())
-    };
-    ip(&["link", "set", "ipg0", "up"]);
-    ip(&["-6", "addr", "add", "fe80::1/64", "dev", "ipg0", "nodad"]);
+    let device = Tun::open(&name, Mtu::new(1280).unwrap(), Kind::Tun).unwrap();
+    device.set_carrier(true).unwrap();
+    operator::add_ipv6_address("ipg0", "fe80::1/64");
     let ours: Ipv6Addr = "fe80::5c:acff:fe70:f800".parse().unwrap();
-    let (kernel, _changes) = linux::Netlink::open(&name).await.unwrap();
+    let (kernel, _changes) = kernel(&name).await;
     let mut fib = Fib::new(kernel);
     fib.own_link_local(ours).await.unwrap();
     fib.own_link_local(ours).await.unwrap();
@@ -263,17 +251,17 @@ async fn pacing_the_neighbors_asks_the_kernel() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-#[ignore = "makes a TAP device in a user and network namespace; tools/interop.sh runs it"]
+#[ignore = "makes a TAP device in a network of its own; tools/interop.sh runs it"]
 async fn the_kernel_keeps_packet_radios_neighbor_times_for_the_device() {
     if !testkit::netns::inside() {
         return;
     }
     let name = Name::parse("ipg0").unwrap();
     let address = crate::ethernet::Address([0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00]);
-    let mtu = |mtu| crate::device::Mtu::new(mtu).unwrap();
-    let kind = crate::device::Kind::Tap(address);
-    let device = crate::device::Tun::open(&name, mtu(256), kind).unwrap();
-    let (kernel, _changes) = linux::Netlink::open(&name).await.unwrap();
+    let mtu = |mtu| Mtu::new(mtu).unwrap();
+    let kind = Kind::Tap(address);
+    let device = Tun::open(&name, mtu(256), kind).unwrap();
+    let (kernel, _changes) = kernel(&name).await;
     let mut fib = Fib::new(kernel);
     let kept = |family: &str| {
         ["retrans_time_ms", "ucast_solicit", "mcast_solicit", "unres_qlen"].map(|what| {
@@ -286,4 +274,21 @@ async fn the_kernel_keeps_packet_radios_neighbor_times_for_the_device() {
     device.set_mtu(mtu(1280)).unwrap();
     fib.pace_neighbors(Family::Ipv6).await.unwrap();
     assert_eq!(kept("ipv6"), ["5000", "3", "3", "1"]);
+}
+
+#[cfg(target_os = "freebsd")]
+#[tokio::test]
+#[ignore = "makes a TAP device in a network of its own; tools/interop.sh runs it"]
+async fn the_kernel_keeps_packet_radios_neighbor_time_for_the_device() {
+    if !testkit::netns::inside() {
+        return;
+    }
+    let name = Name::parse("ipg0").unwrap();
+    let address = crate::ethernet::Address([0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00]);
+    let _device = Tun::open(&name, Mtu::new(1280).unwrap(), Kind::Tap(address)).unwrap();
+    let (kernel, _changes) = kernel(&name).await;
+    let mut fib = Fib::new(kernel);
+    fib.pace_neighbors(Family::Ipv6).await.unwrap();
+    let times = operator::neighbor_times("ipg0");
+    assert!(times.contains("retrans=5s0ms"), "{times}");
 }

@@ -38,6 +38,9 @@ pub(crate) enum Kind {
     Tap(crate::ethernet::Address),
 }
 
+#[cfg(target_os = "freebsd")]
+mod freebsd;
+
 #[cfg(target_os = "illumos")]
 mod illumos;
 
@@ -57,23 +60,43 @@ impl Tun {
     }
 }
 
-#[cfg(all(unix, not(target_os = "illumos")))]
+#[cfg(target_os = "freebsd")]
 impl Tun {
     pub(crate) fn open(name: &Name, mtu: Mtu, kind: Kind) -> io::Result<Self> {
-        let mut builder =
-            tun_rs::DeviceBuilder::new().name(name.as_str()).mtu(mtu.get()).enable(true);
-        builder = builder.packet_information(false);
-        if let Kind::Tap(address) = kind {
-            builder = builder.layer(tun_rs::Layer::L2).mac_addr(address.0);
-        }
-        let device = builder.build_async().map_err(other_kind)?;
-        #[cfg(target_os = "linux")]
+        freebsd::open(name, mtu, kind).map(Self)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Tun {
+    pub(crate) fn open(name: &Name, mtu: Mtu, kind: Kind) -> io::Result<Self> {
+        let device = builder(name, mtu, kind).build_async().map_err(other_kind)?;
         device.persist()?;
         Ok(Self(device))
     }
 }
 
-#[cfg(all(unix, not(target_os = "illumos")))]
+#[cfg(all(unix, not(any(target_os = "freebsd", target_os = "illumos", target_os = "linux"))))]
+impl Tun {
+    pub(crate) fn open(name: &Name, mtu: Mtu, kind: Kind) -> io::Result<Self> {
+        builder(name, mtu, kind).build_async().map(Self)
+    }
+}
+
+#[cfg(all(unix, not(any(target_os = "freebsd", target_os = "illumos"))))]
+fn builder(name: &Name, mtu: Mtu, kind: Kind) -> tun_rs::DeviceBuilder {
+    let builder = tun_rs::DeviceBuilder::new()
+        .name(name.as_str())
+        .mtu(mtu.get())
+        .enable(true)
+        .packet_information(false);
+    match kind {
+        Kind::Tun => builder,
+        Kind::Tap(address) => builder.layer(tun_rs::Layer::L2).mac_addr(address.0),
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn other_kind(why: io::Error) -> io::Error {
     if why.kind() != io::ErrorKind::InvalidInput {
         return why;

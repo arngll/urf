@@ -5,6 +5,8 @@ use std::net::{Ipv4Addr, UdpSocket};
 use bytes::Bytes;
 
 use super::*;
+#[cfg(any(target_os = "freebsd", target_os = "linux"))]
+use crate::operator;
 
 #[tokio::test]
 async fn what_the_kernel_sends_is_read_and_what_is_written_reaches_the_kernel() {
@@ -27,19 +29,6 @@ fn the_carrier_and_mtu_set_are_what_the_kernel_sees() {
 fn an_mtu_below_the_kernels_least_is_no_mtu() {
     assert_eq!(Mtu::new(67), None);
     assert_eq!(Mtu::new(68).map(Mtu::get), Some(68));
-}
-
-fn link() -> String {
-    let shown = std::process::Command::new("ip").args(["-o", "link", "show", "ipg0"]).output();
-    String::from_utf8(shown.unwrap().stdout).unwrap()
-}
-
-fn after(shown: &str, word: &str) -> Option<String> {
-    shown.split_whitespace().skip_while(|at| *at != word).nth(1).map(str::to_owned)
-}
-
-fn carrier() -> bool {
-    !link().contains("NO-CARRIER")
 }
 
 fn checksum(bytes: &[u8]) -> [u8; 2] {
@@ -67,24 +56,17 @@ fn udp(from: Ipv4Addr, to: Ipv4Addr, ports: (u16, u16), payload: &[u8]) -> Vec<u
     ip
 }
 
+#[cfg(any(target_os = "freebsd", target_os = "linux"))]
 #[tokio::test]
-#[ignore = "makes a TUN device in a user and network namespace; tools/interop.sh runs it"]
-async fn a_tun_device_is_made_its_mtu_and_carrier_set_and_it_carries_packets() {
+#[ignore = "makes a TUN device in a network of its own; tools/interop.sh runs it"]
+async fn a_tun_device_is_made_its_mtu_is_set_and_it_carries_packets() {
     if !testkit::netns::inside() {
         return;
     }
     let name = Name::parse("ipg0").unwrap();
     let device = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tun).unwrap();
-    assert_eq!(after(&link(), "mtu").as_deref(), Some("256"));
-    device.set_carrier(false).unwrap();
-    assert!(!carrier());
-    device.set_carrier(true).unwrap();
-    assert!(carrier());
-    let added = std::process::Command::new("ip")
-        .args(["addr", "add", "44.0.0.1/24", "dev", "ipg0"])
-        .status()
-        .unwrap();
-    assert!(added.success());
+    assert_eq!(operator::mtu("ipg0"), "256");
+    operator::add_address("ipg0", "44.0.0.1/24");
 
     let socket = UdpSocket::bind("44.0.0.1:0").unwrap();
     let port = socket.local_addr().unwrap().port();
@@ -108,7 +90,35 @@ async fn a_tun_device_is_made_its_mtu_and_carrier_set_and_it_carries_packets() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-#[ignore = "makes a TAP device in a user and network namespace; tools/interop.sh runs it"]
+#[ignore = "makes a TUN device in a network of its own; tools/interop.sh runs it"]
+async fn the_kernel_sees_the_carrier_that_is_set() {
+    if !testkit::netns::inside() {
+        return;
+    }
+    let name = Name::parse("ipg0").unwrap();
+    let device = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tun).unwrap();
+    device.set_carrier(false).unwrap();
+    assert!(!operator::carrier("ipg0"));
+    device.set_carrier(true).unwrap();
+    assert!(operator::carrier("ipg0"));
+}
+
+#[cfg(target_os = "freebsd")]
+#[tokio::test]
+#[ignore = "makes a TUN device in a network of its own; tools/interop.sh runs it"]
+async fn a_name_another_interface_has_is_refused() {
+    if !testkit::netns::inside() {
+        return;
+    }
+    let name = Name::parse("ipg0").unwrap();
+    let _device = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tun).unwrap();
+    let again = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tun);
+    assert_eq!(again.err().map(|why| why.kind()), Some(io::ErrorKind::AlreadyExists));
+}
+
+#[cfg(any(target_os = "freebsd", target_os = "linux"))]
+#[tokio::test]
+#[ignore = "makes a TAP device in a network of its own; tools/interop.sh runs it"]
 async fn a_tap_device_carries_its_hardware_address() {
     if !testkit::netns::inside() {
         return;
@@ -116,5 +126,5 @@ async fn a_tap_device_carries_its_hardware_address() {
     let name = Name::parse("ipg0").unwrap();
     let address = crate::ethernet::Address([0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00]);
     let _device = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tap(address)).unwrap();
-    assert_eq!(after(&link(), "link/ether").as_deref(), Some("02:5c:ac:70:f8:00"));
+    assert_eq!(operator::hardware_address("ipg0"), "02:5c:ac:70:f8:00");
 }

@@ -8,12 +8,26 @@ pub fn inside() -> bool {
     if std::env::var_os(INSIDE).is_some() {
         return true;
     }
-    let mut unshare = Command::new("unshare");
-    unshare.args(["--user", "--map-root-user", "--net", "--"]).env(INSIDE, "1");
-    if let Err(why) = run_again(&running_test(), unshare) {
-        panic!("in a user and network namespace: {why}");
+    let mut own_network = own_network();
+    own_network.env(INSIDE, "1");
+    if let Err(why) = run_again(&running_test(), own_network) {
+        panic!("with a network of its own: {why}");
     }
     false
+}
+
+#[cfg(target_os = "linux")]
+fn own_network() -> Command {
+    let mut unshare = Command::new("unshare");
+    unshare.args(["--user", "--map-root-user", "--net", "--"]);
+    unshare
+}
+
+#[cfg(target_os = "freebsd")]
+fn own_network() -> Command {
+    let mut jail = Command::new("jail");
+    jail.args(["-c", "path=/", "vnet", "command=/usr/bin/env"]);
+    jail
 }
 
 fn running_test() -> String {
